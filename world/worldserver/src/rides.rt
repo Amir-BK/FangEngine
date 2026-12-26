@@ -622,11 +622,31 @@ impl Rides {
             }
             i += 1;
         }
-        let at = match longest {
-            Some((at, _)) => at,
-            None => return false,
-        };
-        match self.records.reset(at, eyes, 0, now) {
+        match longest {
+            Some((at, _)) => self.home_again(world, at, eyes, 0, now),
+            None => false,
+        }
+    }
+
+    /// How many records there are.
+    pub fn count(&self) -> usize {
+        self.records.all().len()
+    }
+
+    /// The record at `i` is gone, and the seed's one stands at its place again, if it is not in use, nobody sits in it, nobody is near it nor
+    /// its home, and it is so long since the last was in it. Everybody is told. True if it went.
+    #[unconfined]
+    pub fn home_again(&mut self, world: &mut World, i: usize, eyes: &[Eye], after: u64, now: u64) -> bool {
+        let all = self.records.all();
+        if i >= all.len() {
+            return false;
+        }
+        let v = &all[i];
+        if self.using(v.id).is_some() || !resets::is_due(eyes, v.home.area_x, v.home.area_y, v.touched, after, now) {
+            return false;
+        }
+        // (`reset` looks at where it is, and at its places)
+        match self.records.reset(i, eyes, after, now) {
             Some(v) => {
                 let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint };
                 world.fleet_put(v.id, &gone);

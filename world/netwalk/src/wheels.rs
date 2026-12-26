@@ -653,6 +653,164 @@ fn cyclist(stamp: u32, url: &str, word: &str, kept: &str) {
     end(&check);
 }
 
+// ---- a list of records that the check writes into the save itself: nobody drives 256 cars for it
+
+// A vehicle of the seed's, as it stands there, with its ride as a record has it.
+type Parked = (Home, Stand, Vec<u8>);
+
+// Those of the chunks round a place.
+fn parked(world: &mut World, at: (f64, f64)) -> Vec<Parked> {
+    let eyes = settle_round(world, at, 4);
+    let (tx, ty) = ((at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32);
+    let mut out = Vec::new();
+    for e in eyes.iter().filter(|e| (e[0] - tx).abs() <= 2 && (e[1] - ty).abs() <= 2) {
+        for kind in [CAR, BIKE] {
+            for n in 0..24u16 {
+                let home = Home { kind: kind, cx: e[0], cy: e[1], n: n };
+                if let Some(stand) = fleet::seeded(world, &home) {
+                    out.push((home, stand, fleet::starts(world, &stand).bytes()));
+                }
+            }
+        }
+    }
+    out
+}
+
+// A record as areas' save.rt writes one, with nobody in it. `area`: the chunk that it says it is in; `ago`: seconds since the last was in it.
+fn record(out: &mut Vec<u8>, id: u32, what: &Parked, area: [i32; 2], ago: u64) {
+    let (home, stand, ride) = what;
+    let half = |c: i32| ((c + 32768) as u16).to_le_bytes();
+    out.extend_from_slice(&id.to_le_bytes());
+    out.push(home.kind);
+    out.extend_from_slice(&half(home.cx));
+    out.extend_from_slice(&half(home.cy));
+    out.extend_from_slice(&home.n.to_le_bytes());
+    out.extend_from_slice(&[stand.how, stand.style, stand.look, stand.paint, ride.len() as u8]);
+    out.extend_from_slice(ride);
+    let places = fleet::places(home.kind, stand.style);
+    out.push(places);
+    out.extend(std::iter::repeat(0).take(2 * places as usize));
+    out.extend_from_slice(&half(area[0]));
+    out.extend_from_slice(&half(area[1]));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    out.extend_from_slice(&(now - ago).to_le_bytes());
+}
+
+// The players of the save are put beside vehicles of the nearest town, and records are written into it. `room`: three players, and 256 records
+// of vehicles far away, of which some say that they are here; `again`: one player, and four records that are all but due.
+fn fill(mut world: World, save: &str, kept: &str, mode: &str) {
+    let mut check = Check::new();
+    let mids = horde::middles(&world);
+    let room = mode == "room";
+    let mut near = Vec::new();
+    let mut spots = Vec::new();
+    let mut list = String::new();
+    let mut here = Vec::new();
+    for what in parked(&mut world, mids[0]) {
+        let ride = fleet::starts(&world, &what.1);
+        match fleet::beside(&world, &ride, 0, true, &mut near) {
+            Some(spot) if spots.len() < (if room { 3 } else { 1 }) && fleet::reaches(&world, &spot, &what.1, &mut near) => {
+                let p = spot.place();
+                spots.push((p[0], p[1], p[2]));
+                list.push_str(&line_of(&what.0));
+            }
+            _ => here.push(what),
+        }
+    }
+    let at = spots.first().map_or([0, 0], |s| [(s.0 / 1000.0).floor() as i32, (s.1 / 1000.0).floor() as i32]);
+    let apart = |h: &Home| (h.cx - at[0]).abs().max((h.cy - at[1]).abs()) > 9;
+    let mut far: Vec<Parked> = Vec::new();
+    for &town in mids.iter().skip(1) {
+        if far.len() >= 256 {
+            break;
+        }
+        for what in parked(&mut world, town) {
+            if apart(&what.0) && !far.iter().any(|f| f.0 == what.0) {
+                far.push(what);
+            }
+        }
+    }
+    let moved = put_in(save, kept, &spots);
+    std::fs::write(format!("{}.homes", kept), list).unwrap();
+    let mut records = Vec::new();
+    let home = |h: &Home| [h.cx, h.cy];
+    let mut n: u16 = 0;
+    if room && far.len() >= 256 {
+        // (the oldest says that it is here; the next two are far)
+        record(&mut records, 1, &far[0], at, 3000);
+        record(&mut records, 2, &far[1], home(&far[1].0), 2900);
+        record(&mut records, 3, &far[2], home(&far[2].0), 2800);
+        for i in 3..256 {
+            record(&mut records, i as u32 + 1, &far[i], at, 2000 - i as u64);
+        }
+        n = 256;
+    } else if !room && far.len() >= 3 && !here.is_empty() {
+        // (80 of 120 s: with --sooner 60 it takes two minutes)
+        record(&mut records, 1, &far[0], home(&far[0].0), 80);
+        record(&mut records, 2, &far[1], home(&far[1].0), 0);
+        record(&mut records, 3, &far[2], at, 80);
+        record(&mut records, 4, &here[0], home(&far[0].0), 80);
+        n = 4;
+    }
+    let mut bytes = std::fs::read(save).unwrap();
+    let ok = bytes.len() > 24 && bytes[8] == 6 && bytes[bytes.len() - 2..] == [0, 0];
+    if ok {
+        bytes.truncate(bytes.len() - 2);
+        bytes.extend_from_slice(&n.to_le_bytes());
+        bytes.extend_from_slice(&records);
+        let long = (bytes.len() - 22) as u32;
+        bytes[10..14].copy_from_slice(&long.to_le_bytes());
+        reseal(&mut bytes);
+        std::fs::write(save, bytes).unwrap();
+    }
+    check.line(ok && n > 0 && moved == spots.len() && moved == (if room { 3 } else { 1 }), &format!("{} records are written into the save, and {} players put beside vehicles that are not among them", n, moved));
+    end(&check);
+}
+
+// Does everybody have the record, and has nobody?
+fn all_have(g: &Gang, id: u32) -> bool {
+    g.all.iter().all(|w| w.stands.contains_key(&id))
+}
+fn none_has(g: &Gang, id: u32) -> bool {
+    g.all.iter().all(|w| !w.stands.contains_key(&id))
+}
+
+// The list is full: the record that has been unused the longest makes room, if nobody is near it.
+fn room(stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    let came = g.arrive(256);
+    g.run(2.0);
+    let full = |g: &Gang| g.all.iter().all(|w| w.stands.len() == 256);
+    check.line(came && full(&g) && all_have(&g, 2), "three come, and hear of 256 records, none of which goes by itself");
+    let first = g.board(0, homes[0], 0);
+    g.run(1.0);
+    check.line(first && full(&g) && none_has(&g, 2) && all_have(&g, 1) && all_have(&g, 3), "one gets into a 257th: the longest unused of those nobody is near goes, everybody is told, and an older one that somebody is near stays");
+    let second = g.board(1, homes[1], 0);
+    g.run(1.0);
+    check.line(second && full(&g) && none_has(&g, 3) && all_have(&g, 1), "another into a 258th: the next one goes");
+    let third = g.board(2, homes[2], 0);
+    g.run(1.0);
+    check.line(!third && full(&g) && all_have(&g, 1) && g.all[2].id == 0, "somebody is near all of them now: the third does not get in");
+    end(&check);
+}
+
+// On a server on which everything comes back 60 times sooner: a record goes home, or stays.
+fn again(stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let mut g = Gang::new(url, word, stamp, kept);
+    let came = g.arrive(4);
+    check.line(came, "one comes, and hears of four records");
+    let went = g.until(70.0, |g| none_has(g, 1));
+    check.line(went, "one that nobody has used for two minutes, far from everybody, goes home, and he is told");
+    g.run(3.0);
+    check.line(all_have(&g, 2), "one that was used since stays");
+    check.line(all_have(&g, 3), "as does one that he is near");
+    check.line(all_have(&g, 4), "and one near whose home he is, wherever it is now");
+    end(&check);
+}
+
 pub fn part(world: World, stamp: u32, args: &[String]) {
     let a = |n: usize| args[n].as_str();
     match a(0) {
@@ -662,6 +820,9 @@ pub fn part(world: World, stamp: u32, args: &[String]) {
         "back" => back(world, stamp, a(1), a(2), a(3), a(4)),
         "beside" => beside(world, stamp, a(1), a(2), a(3)),
         "heard" => heard(stamp, a(1), a(2), a(3)),
+        "fill" => fill(world, a(1), a(2), a(3)),
+        "room" => room(stamp, a(1), a(2), a(3)),
+        "again" => again(stamp, a(1), a(2), a(3)),
         "driver" => driver(stamp, a(1), a(2), a(3)),
         "cyclist" => cyclist(stamp, a(1), a(2), a(3)),
         _ => {

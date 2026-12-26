@@ -77,17 +77,17 @@ moved() { # moved FORMAT PORT WHAT-IT-HAD
 some='[1-9][0-9]*'
 # ---- cars and bicycles (world/netwalk's wheels.rs): one car is left elsewhere and a bicycle has its rider on it when the server is killed; and a save of
 # before there were any, with a player where a parked car stands now
-# serve PORT DIR [NAME]: a server that keeps its world in DIR/world, listening; its process is in $server
+# serve PORT DIR [OPTION...]: a server that keeps its world in DIR/world, listening; its process is in $server
 serve() {
-  local log="$2/${3:-log}"
+  local log="$2/log"
   : > "$log"
-  build/worldserver --listen 127.0.0.1:$1 --save "$2/world" --steps 7200 > "$log" 2>&1 &
+  build/worldserver --listen 127.0.0.1:$1 --save "$2/world" --steps 7200 "${@:3}" > "$log" 2>&1 &
   server=$!
   for _ in $(seq 600); do grep -q 'listening on' "$log" && return 0; sleep 0.05; done
   return 1
 }
 # come PORT DIR PLAYERS: a new world in which that many have come, saved
-come() { serve $1 "$2" come && timeout 60 $N come ws://127.0.0.1:$1/ sesame "$2/kept" $3 > /dev/null; local rc=$?; finish; return $rc; }
+come() { serve $1 "$2" && timeout 60 $N come ws://127.0.0.1:$1/ sesame "$2/kept" $3 > /dev/null; local rc=$?; finish; return $rc; }
 vehicles() {
   local port=$((BASE + 40)) d=$T/wheels drivers said ok=1
   local url=ws://127.0.0.1:$port/
@@ -120,8 +120,34 @@ fifth() {
   if [ $ok = 1 ]; then echo "PASS a save of format 5 with a player where a parked car stands now: he is beside it"
   else echo "FAIL a save of format 5 with a player where a parked car stands now"; return 1; fi
 }
+# 256 records, which netwalk writes into the save: the longest unused makes room for one more
+full() {
+  local port=$((BASE + 42)) d=$T/full ok=1
+  mkdir "$d"
+  come $port "$d" 3 && $N wheels fill "$d/world" "$d/kept" room || return 1
+  serve $port "$d" || return 1
+  timeout 90 $N wheels room ws://127.0.0.1:$port/ sesame "$d/kept" || ok=0
+  finish
+  build/worldserver --check "$d/world" | grep -q ", 256 vehicles," || ok=0
+  if [ $ok = 1 ]; then echo "PASS a full list of records: the longest unused of those nobody is near goes, or one does not get in"
+  else echo "FAIL a full list of records: $(grep 'vehicles' "$d/log")"; return 1; fi
+}
+# the records that nobody has used for long go back where the seed has them; here 60 times sooner
+home() {
+  local port=$((BASE + 43)) d=$T/home ok=1
+  mkdir "$d"
+  come $port "$d" 1 && $N wheels fill "$d/world" "$d/kept" again || return 1
+  serve $port "$d" --sooner 60 --caught stay || return 1
+  timeout 120 $N wheels again ws://127.0.0.1:$port/ sesame "$d/kept" || ok=0
+  finish
+  build/worldserver --check "$d/world" | grep -q ", 3 vehicles," || ok=0
+  if [ $ok = 1 ]; then echo "PASS a record goes home two hours after its last use, if nobody is near it or its home"
+  else echo "FAIL a record that goes home: $(grep 'vehicles' "$d/log")"; return 1; fi
+}
 moves=()
 vehicles > "$T/moved7.txt" 2>&1 & moves+=($!)
+full > "$T/moved9.txt" 2>&1 & moves+=($!)
+home > "$T/moved10.txt" 2>&1 & moves+=($!)
 fifth > "$T/moved8.txt" 2>&1 & moves+=($!)
 moved 6 $((BASE + 36)) ", 12 players, $some doors, $some houses, $some things on the ground, $some zombies dead," "its 12 players have their bags; doors, houses, things, the dead and vehicles are gone" > "$T/moved6.txt" & moves+=($!)
 moved 5 $((BASE + 35)) ", 12 players, $some doors, $some houses, $some things on the ground, $some zombies dead," "its 12 players have their bags; doors, houses, things and the dead are gone" > "$T/moved5.txt" & moves+=($!)
@@ -130,7 +156,7 @@ moved 3 $((BASE + 33)) ", 12 players, $some doors, $some houses, $some things on
 moved 2 $((BASE + 32)) ", 12 players, $some doors, $some houses, 0 things on the ground, 0 zombies dead," "its 12 players have clothes, and in them what was in their pockets; doors and houses are gone" > "$T/moved2.txt" & moves+=($!)
 moved 1 $((BASE + 31)) ", 12 players, $some doors, 0 houses, 0 things on the ground, 0 zombies dead," "its 12 players are known; its doors are gone" > "$T/moved1.txt" & moves+=($!)
 for m in "${moves[@]}"; do wait $m || status=1; done
-cat "$T"/moved[1-8].txt
+cat "$T"/moved[1-9].txt "$T/moved10.txt"
 
 # ---- a save that is whole to the byte, but in which a list is not in order: it is damaged, and no world begins over it
 for n in 1 2 3; do

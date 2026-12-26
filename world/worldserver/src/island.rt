@@ -1191,6 +1191,9 @@ impl Island {
         }
         self.rounds.things(&mut self.ground, &eyes, now);
         self.rounds.graves(&mut self.horde.graves, &eyes, now);
+        if self.rounds.vehicles(&mut self.rides, &mut self.world, &eyes, now) {
+            self.renewed = true;
+        }
     }
 
     /// Opens or shuts a door for the player at `at`, if it can.

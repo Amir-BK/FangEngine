@@ -158,7 +158,9 @@ A wish to get in (13) is worked like one for a door, after everybody has moved: 
 
 Three things are heard once (21), by everybody within 100 m but the one who did it, whose own game has sounded already: a bicycle's bell (the bit `ride::BELL` going down in a rider's input that counts, at most every 12 steps), a rider coming off, and a car running into something, also one that rolls with nobody at the wheel.
 
-Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. The records are in the save, with their places empty after a restart; nothing goes back to where its seed has it unless room is needed.
+Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. The records are in the save, with their places empty after a restart.
+
+A record that nobody uses goes after two hours ([below](#on-the-ground-and-again)), and everybody is told (20, gone). When the list is full and somebody gets into one more, the record that has been unused the longest goes at once, of those that nobody is near; if there is none, one does not get in.
 
 ## Zombies
 
@@ -192,8 +194,9 @@ What nobody has touched for long enough becomes as it was, by real time, so also
 | a door is shut and whole | 2 h |
 | what was dropped is gone | 30 min |
 | the zombies of a chunk live there again, a third at a time | 20, 30 and 40 min after the last of them was killed |
+| a car or bicycle that nobody sits in and that does not roll is back where the seed has it | 2 h |
 
-**Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A client lets go of a house long before it is so far away, so it need not be told; a door it
+**Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A car or bicycle goes home only if nobody is near it and nobody near where its seed has it. A client lets go of a house long before it is so far away, so it need not be told; a door it
 keeps, so everybody on the island hears of one that is as it was made. Each step looks at 64 records of each kind and changes 8 at most.
 
 `--sooner N` makes all of it come N times sooner, to try it out: with `--sooner 60` a house is full again after 45 s.
