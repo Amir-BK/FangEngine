@@ -1881,9 +1881,26 @@ pub fn coarse(r: &Ruin, pal: &Pal, ox: f64, oy: f64, out: &mut Batch) {
     Mound::new(r, pal, COARSE).emit(&map, 1.0, out);
 }
 
-// The cracks in the outer walls of a house that is about to give way, `how_much` of them (0 to 1): from the corners and from the openings and
-// broken pieces of `holes` upwards and along. About the middle of the footprint.
-pub fn cracks(s: &HouseSpec, holes: &Vec<Cut>, how_much: f32, out: &mut Batch) {
+// A place where a crack may begin, along and up its wall, and which way it sets out (0: up, a quarter turn: along).
+#[derive(Clone, Copy)]
+struct Start {
+    t: f32,
+    h: f32,
+    way: f32,
+}
+
+// One of the corners of an opening [from, to, under, over] by `draw`, mostly an upper one, going out and away from it.
+fn corner(r: &[f32; 4], draw: f32) -> Start {
+    let lower = draw < 0.2 && r[2] > UP + 24.0;
+    let left = (draw * 37.0).fract() < 0.5;
+    let out = if left { -1.0 } else { 1.0 };
+    Start { t: if left { r[0] - 0.8 } else { r[1] + 0.8 }, h: if lower { r[2] - 0.8 } else { r[3] + 0.8 }, way: out * if lower { 2.3 } else { 0.65 } }
+}
+
+// The cracks in the outer walls of a house that is about to give way, `how_much` of them (0 to 1): thin ones from beside what is broken (`broken`),
+// from a corner of a window or a door (`openings`) and from the foot of a wall, apart from each other, with a branch or two, growing as it gives way.
+// About the middle of the footprint.
+pub fn cracks(s: &HouseSpec, broken: &Vec<Cut>, openings: &Vec<Cut>, how_much: f32, out: &mut Batch) {
     if how_much <= 0.0 {
         return;
     }
@@ -1893,74 +1910,113 @@ pub fn cracks(s: &HouseSpec, holes: &Vec<Cut>, how_much: f32, out: &mut Batch) {
     let top = (s.top() - s.base) as f32;
     let fm = s.front_b - s.d * 0.5;
     let seed = hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) as i32;
-    let dark = look(30, 25, 22, 0);
+    let dark = look(58, 50, 45, 0);
     let mut lines = Soup::new();
     for side in 0..4 {
         let half = 0.5 * if side < 2 { w } else { d };
+        let draw = |n: i32| hash2(seed ^ (side * 7919), n, 83) as f32;
+        let rect = |c: &Cut| {
+            let off = if c.along_i { s.shift } else { fm };
+            [(c.lo - off) as f32, (c.hi - off) as f32, (c.z0 - s.base) as f32, (c.z1 - s.base) as f32]
+        };
         let mut rects: Vec<[f32; 4]> = Vec::new();
-        for c in holes.iter() {
+        // where one may begin, the likeliest first
+        let mut may: Vec<Start> = Vec::new();
+        for c in broken.iter() {
             if c.side == side {
-                let off = if c.along_i { s.shift } else { fm };
-                rects.push([(c.lo - off) as f32, (c.hi - off) as f32, (c.z0 - s.base) as f32, (c.z1 - s.base) as f32]);
+                let r = rect(c);
+                may.push(corner(&r, draw(rects.len() as i32 * 3 + 1)));
+                may.push(corner(&r, draw(rects.len() as i32 * 3 + 2)));
+                rects.push(r);
             }
         }
-        // where they begin: the upper corners of the openings, then the corners of the house, then places along its foot
-        let mut starts: Vec<(f32, f32, f32)> = Vec::new();
-        for r in rects.iter() {
-            starts.push((r[0] - 1.0, r[3] + 1.0, -0.7));
-            starts.push((r[1] + 1.0, r[3] + 1.0, 0.7));
+        for c in openings.iter() {
+            if c.side == side {
+                let r = rect(c);
+                may.push(corner(&r, draw(rects.len() as i32 * 3 + 3)));
+                rects.push(r);
+            }
         }
-        let room = 8;
-        if starts.len() > room {
-            starts.truncate(room);
+        for k in 0..3 {
+            let t = (-1.0 + (k as f32 + 0.15 + 0.7 * draw(200 + k)) * 2.0 / 3.0) * (half - 6.0);
+            may.push(Start { t: t, h: UP, way: (draw(210 + k) - 0.5) * 0.9 });
         }
-        starts.push((-half + 5.0, UP, 0.45));
-        starts.push((half - 5.0, UP, -0.45));
-        let more = 2 + (half / 90.0) as i32;
-        for k in 0..more {
-            let t = (hash2(seed, side * 31 + k, 81) as f32 - 0.5) * 2.0 * (half - 20.0);
-            starts.push((t, UP, 0.0));
+        // no two close together, and only so many to a wall
+        let most = 2 + (half / 110.0) as usize;
+        let mut starts: Vec<Start> = Vec::new();
+        for c in may.iter() {
+            let free = !rects.iter().any(|r| c.t > r[0] && c.t < r[1] && c.h > r[2] && c.h < r[3]);
+            let apart = starts.iter().all(|a| (a.t - c.t) * (a.t - c.t) + (a.h - c.h) * (a.h - c.h) > 80.0 * 80.0);
+            if starts.len() < most && free && apart && c.t.abs() < half - 3.0 && c.h < top - 12.0 && c.h >= UP {
+                starts.push(*c);
+            }
         }
         for n in 0..starts.len() {
-            let draw = |k: i32| hash2(seed ^ (side * 7919), (n as i32) * 101 + k, 83) as f32;
-            let (t0, h0, way) = starts[n];
-            let first = 0.55 * draw(1) * draw(2);
+            let draw = |k: i32| hash2(seed ^ (side * 7919), 1000 + (n as i32) * 101 + k, 83) as f32;
+            // the later ones of the list begin when more of it has gone
+            let first = 0.6 * (n as f32) / (starts.len() as f32) * (0.6 + 0.4 * draw(1));
             let grown = ((how_much - first) / (1.0 - first)).max(0.0).min(1.0);
-            let long = 70.0 + draw(3) * (top - UP) * 1.1;
-            // the main crack, and a fork from a third of the way up it
-            let mut fork: Option<(f32, f32, f32, f32)> = None;
-            for branch in 0..2 {
-                let (mut t, mut h, mut a, length, mut done) = if branch == 0 {
-                    (t0, h0, way, long, 0.0)
-                } else {
-                    match fork {
-                        Some((t, h, a, done)) => (t, h, a, done + long * 0.35, done),
-                        None => break,
-                    }
+            let long = 60.0 + draw(2) * (0.55 * (top - UP)).min(150.0);
+            let thick = 0.55 + 0.45 * how_much;
+            // the crack itself, then its branches: (from where along it, how long and thick against it)
+            let branches = [(0.0, 1.0, 1.0), (0.32 + 0.12 * draw(3), 0.45, 0.65), (0.6 + 0.12 * draw(4), 0.3, 0.5)];
+            let mut from: [Option<Start>; 3] = [Some(starts[n]), None, None];
+            let many = if draw(5) < 0.55 { 2 } else { 3 };
+            for b in 0..many {
+                let start = match from[b] {
+                    Some(a) => a,
+                    None => continue,
                 };
-                let reach = long * grown;
-                let base_a = a;
+                let done_before = long * branches[b].0;
+                let length = long * branches[b].1;
+                let reach = (long * grown - done_before).max(0.0).min(length);
+                let thick = thick * branches[b].2;
+                // first its way: along the wall and up, at each bend
+                let (mut t, mut h, mut done) = (start.t, start.h, 0.0);
+                let mut path: Vec<(f32, f32, f32)> = vec![(t, h, 0.0)];
                 let mut step = 0;
-                while done < reach.min(length) && step < 40 {
-                    let seg = (8.0 + 7.0 * draw(10 + branch * 50 + step)).min(reach - done);
-                    a = base_a + (draw(30 + branch * 50 + step) - 0.5) * 1.9;
+                while done < reach - 0.5 && step < 40 {
+                    let k = (b as i32) * 50 + step;
+                    let seg = (5.0 + 7.0 * draw(10 + k)).min(reach - done);
+                    // jagged, but it keeps its way
+                    let zig = if step % 2 == 0 { 0.3 } else { -0.3 };
+                    let a = start.way + zig + (draw(160 + k) - 0.5) * 0.9;
                     let (nt, nh) = (t + seg * sin(a), h + seg * cos(a));
                     let inside = rects.iter().any(|r| nt > r[0] && nt < r[1] && nh > r[2] && nh < r[3]);
-                    if inside || nt.abs() > half - 2.0 || nh > top - 3.0 || nh < UP {
+                    if inside || nt.abs() > half - 1.5 || nh > top - 3.0 || nh < UP {
                         break;
                     }
-                    let wide = |x: f32| 0.45 + 1.5 * (1.0 - (x / long).min(1.0));
-                    let (wa, wb) = (wide(done), if done + seg >= reach - 0.5 { 0.3 } else { wide(done + seg) });
-                    let (pt, ph) = (cos(a), -sin(a));
-                    let p = |t: f32, h: f32| on_wall(w, d, side, t, h, -1.2);
-                    lines.quad(p(t - pt * wa, h - ph * wa), p(t + pt * wa, h + ph * wa), p(nt + pt * wb, nh + ph * wb), p(nt - pt * wb, nh - ph * wb), outward(side), dark);
                     t = nt;
                     h = nh;
                     done += seg;
                     step += 1;
-                    if branch == 0 && fork.is_none() && done > long * 0.35 {
-                        fork = Some((t, h, way + if draw(4) < 0.5 { -1.0 } else { 1.0 }, done));
+                    path.push((t, h, done));
+                    if b == 0 {
+                        for c in 1..3 {
+                            if from[c].is_none() && done > long * branches[c].0 {
+                                let turn = if (draw(5 + c as i32) < 0.5) == (c == 1) { -1.0 } else { 1.0 };
+                                from[c] = Some(Start { t: t, h: h, way: start.way + turn * (0.7 + 0.35 * draw(8 + c as i32)) });
+                            }
+                        }
                     }
+                }
+                // then itself: widest where it began, running out to nothing
+                let p = |t: f32, h: f32| on_wall(w, d, side, t, h, -1.0);
+                let mut edge: Option<(Vec3, Vec3)> = None;
+                for n in 1..path.len() {
+                    let (a, b) = (path[n - 1], path[n]);
+                    let wide = |x: f32| thick * (1.0 - x / done).max(0.0);
+                    let (dt, dh) = (b.0 - a.0, b.1 - a.1);
+                    let len = (dt * dt + dh * dh).sqrt().max(0.001);
+                    let (pt, ph) = (dh / len, -dt / len);
+                    let (l0, r0) = match edge {
+                        Some(e) => e,
+                        None => (p(a.0 - pt * wide(a.2), a.1 - ph * wide(a.2)), p(a.0 + pt * wide(a.2), a.1 + ph * wide(a.2))),
+                    };
+                    let wb = wide(b.2);
+                    let (l1, r1) = (p(b.0 - pt * wb, b.1 - ph * wb), p(b.0 + pt * wb, b.1 + ph * wb));
+                    lines.quad(l0, r0, r1, l1, outward(side), dark);
+                    edge = Some((l1, r1));
                 }
             }
         }

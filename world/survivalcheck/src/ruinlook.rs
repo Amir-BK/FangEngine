@@ -64,7 +64,7 @@ pub fn run(c: &mut Check) {
         let mut lines = [0usize; 2];
         for k in 0..2 {
             let mut b = Batch::new();
-            ruindraw::cracks(&s, &Vec::new(), if k == 0 { 0.3 } else { 1.0 }, &mut b);
+            ruindraw::cracks(&s, &Vec::new(), &Vec::new(), if k == 0 { 0.3 } else { 1.0 }, &mut b);
             lines[k] = b.triangle_count();
         }
         cracked = cracked && lines[0] > 0 && lines[1] > lines[0];

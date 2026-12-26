@@ -51,7 +51,8 @@ struct Ahead {
 // A house that is drawn with cracks.
 struct Cracked {
     spec: HouseSpec,
-    holes: Vec<Cut>, // where there is no wall
+    broken: Vec<Cut>,
+    openings: Vec<Cut>,
     how_much: f32,
 }
 
@@ -111,14 +112,14 @@ fn far_from(game: &Game, x: f64, y: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-// Where the wall of an open house is not: what was broken out of it, and its doorways and windows.
+// What was broken out of the walls of a house.
+fn broken(game: &Game, s: &HouseSpec) -> Vec<Cut> {
+    game.world.doors.holes.iter().filter(|h| h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy).map(|h| h.cut).collect()
+}
+
+// The doorways and windows of a house that is open.
 fn openings(game: &Game, s: &HouseSpec) -> Vec<Cut> {
     let mut out = Vec::new();
-    for h in game.world.doors.holes.iter() {
-        if h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy {
-            out.push(h.cut);
-        }
-    }
     for c in game.world.slots.iter() {
         if !c.live {
             continue;
@@ -375,19 +376,19 @@ impl RuinMeshes {
                 }
                 let how_much = ((SOUND - hold / all) / (SOUND - BAD)).max(0.0).min(1.0);
                 if how_much > 0.0 {
-                    self.groaning.push(Cracked { spec: h.spec, holes: openings(game, &h.spec), how_much: how_much as f32 });
+                    self.groaning.push(Cracked { spec: h.spec, broken: broken(game, &h.spec), openings: openings(game, &h.spec), how_much: how_much as f32 });
                 }
             }
         }
     }
 
-    fn lines(&mut self, gpu: &mut Gpu, game: &Game, s: &HouseSpec, holes: &Vec<Cut>, how_much: f32) {
+    fn lines(&mut self, gpu: &mut Gpu, game: &Game, s: &HouseSpec, broken: &Vec<Cut>, openings: &Vec<Cut>, how_much: f32) {
         let (x, y) = house_centre(s);
         if !chunk_drawn(game, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) || far_from(game, x, y) > CRACKS_SEEN {
             return;
         }
         self.batch = Batch::new();
-        ruindraw::cracks(s, holes, how_much, &mut self.batch);
+        ruindraw::cracks(s, broken, openings, how_much, &mut self.batch);
         let off = Vec3::new(((x - game.ox) * 0.01) as f32, 0.0, ((y - game.oy) * 0.01) as f32);
         for p in self.batch.positions.iter_mut() {
             *p = *p + off;
@@ -404,18 +405,20 @@ impl RuinMeshes {
         }
         for n in 0..game.world.ruins.cracks.len() {
             let c = &game.world.ruins.cracks[n];
-            let holes = openings(game, &c.spec);
-            self.lines(gpu, game, &c.spec, &holes, (1.0 - c.left / collapse::CRACKS).max(0.05).min(1.0) as f32);
+            let (out, open) = (broken(game, &c.spec), openings(game, &c.spec));
+            self.lines(gpu, game, &c.spec, &out, &open, (1.0 - c.left / collapse::CRACKS).max(0.05).min(1.0) as f32);
         }
         for n in 0..self.groaning.len() {
             let spec = self.groaning[n].spec;
             if game.world.ruins.cracks.iter().any(|c| c.spec.lcx == spec.lcx && c.spec.lcy == spec.lcy) || game.world.ruins.list.iter().any(|r| r.spec.lcx == spec.lcx && r.spec.lcy == spec.lcy) {
                 continue;
             }
-            let holes = std::mem::replace(&mut self.groaning[n].holes, Vec::new());
             let how_much = self.groaning[n].how_much;
-            self.lines(gpu, game, &spec, &holes, how_much);
-            self.groaning[n].holes = holes;
+            let out = std::mem::replace(&mut self.groaning[n].broken, Vec::new());
+            let open = std::mem::replace(&mut self.groaning[n].openings, Vec::new());
+            self.lines(gpu, game, &spec, &out, &open, how_much);
+            self.groaning[n].broken = out;
+            self.groaning[n].openings = open;
         }
         for r in game.world.ruins.list.iter() {
             let k = match self.kept.iter().find(|k| k.lot == (r.spec.lcx, r.spec.lcy)) {
