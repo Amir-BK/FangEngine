@@ -3,7 +3,7 @@
 # towns (all are told the same, they come into the world out of sight, one goes for a player and then for the other one, they are the same after a restart); the killed (away for
 # 20, 30 and 40 min, here 60 times sooner, never back where somebody is, and dead after a restart too); arcade's against hardcore's, which are slower; and 16 players in
 # 16 towns on a server that is kept to one processor, whose steps have to stay under 33 ms; and cars and bicycles (heard, a driver left alone, a cyclist caught). About 3 min.
-#   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full fists heard driver cyclist (drivers only when named); how long the 16 walk, 40 if not given; after tools/build-server.sh
+#   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full fists heard driver cyclist (drivers and cyclist only when named); how long the 16 walk, 40 if not given; after tools/build-server.sh
 # Linux; from Git Bash through tools/wsl.sh.
 [ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 set -uo pipefail
@@ -59,6 +59,7 @@ wheels() {
 }
 heard() { wheels heard $((PORT + 6)) heard "hits:0 foot:0 falls:0 foot:0 bike:5"; }
 driver() { wheels driver $((PORT + 7)) driver "car:0"; }
+# (a zombie has to come by itself, which took 5 to 144 s of the 150 in 24 runs: so it runs only when it is named, --only cyclist)
 cyclist() { wheels cyclist $((PORT + 8)) cyclist "$(printf 'bike:%d ' $(seq 0 11))"; }
 meet() {
   local url=ws://127.0.0.1:$PORT/ rc=0
@@ -157,7 +158,7 @@ drivers() {
 lanes=()
 for l in "meet" "killed" "pace arcade $((PORT + 3))" "pace hardcore $((PORT + 4))" "full" "fists" "heard" "driver" "cyclist" "drivers"; do
   set -- $l
-  [ $1 != drivers ] || [[ ",$ONLY," == *,drivers,* ]] || continue
+  [ $1 != drivers ] && [ $1 != cyclist ] || [[ ",$ONLY," == *,$1,* ]] || continue
   [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]] || continue
   "$@" > "$O/lane-$1-${2:-}.txt" 2>&1 &
   lanes+=("$!:$O/lane-$1-${2:-}.txt")

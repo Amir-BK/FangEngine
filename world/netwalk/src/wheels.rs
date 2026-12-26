@@ -627,7 +627,7 @@ fn after(z: &horde::Z) -> bool {
 }
 
 // In each of twelve towns one sits on a bicycle and rings his bell: the zombies that come catch a cyclist as they would one on foot. (Where they live is
-// another secret in every world. The first is caught after 7 to 80 s; with four towns, and as many on foot beside them, it was nobody in one run of three.)
+// another secret in every world, so how long the first takes is chance: 5 to 144 s in 24 runs.)
 fn cyclist(stamp: u32, url: &str, word: &str, kept: &str) {
     let mut check = Check::new();
     let homes = homes(kept);
