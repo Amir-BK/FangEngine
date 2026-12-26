@@ -8,12 +8,14 @@ use survival::breaking;
 use survival::building;
 use survival::door;
 use survival::structure;
+use survival::timber;
 use survival::weapon;
 
 use crate::breakwall::WallHit;
 use crate::doors::DoorAt;
 use crate::housewalk::to_world;
-use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::logs::Notch;
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_TRUNK};
 use crate::survive::{Aim, EventKind, Survival, CHEST};
 use crate::world::World;
 use crate::wreck::{made_of, PieceHit};
@@ -34,6 +36,9 @@ struct Struck {
     y: f64,
     kind: u8,
     left: f64, // of its strength, 1 to 0
+    way: (f64, f64), // the way the first blow went,
+    up: f64,   // how far above the ground it met it,
+    r: f64,    // and how thick the thing is there
 }
 
 pub struct Breaking {
@@ -55,6 +60,17 @@ impl Breaking {
 }
 
 impl Survival {
+    // The notches in the trees that have been struck and still stand.
+    pub fn notches(&self) -> Vec<Notch> {
+        let mut out = Vec::new();
+        for s in self.breaking.struck.iter() {
+            if s.kind == KIND_TRUNK {
+                out.push(Notch { x: s.x, y: s.y, ux: s.way.0, uy: s.way.1, up: s.up, r: s.r, left: s.left });
+            }
+        }
+        out
+    }
+
     pub fn break_step(&mut self, dt: f64) {
         self.breaking.told = (self.breaking.told - dt).max(0.0);
     }
@@ -348,7 +364,8 @@ impl Survival {
                 self.breaking.struck.remove(0);
                 n -= 1;
             }
-            self.breaking.struck.push(Struck { x: o.x, y: o.y, kind: o.kind, left: 1.0 });
+            let up = (at[2] - world.footing(o.x, o.y)).max(timber::STUMP.0).min(timber::STUMP.1);
+            self.breaking.struck.push(Struck { x: o.x, y: o.y, kind: o.kind, left: 1.0, way: way, up: up, r: o.hu });
         }
         let left = self.breaking.struck[n].left - part;
         self.breaking.struck[n].left = left;

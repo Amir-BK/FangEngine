@@ -24,4 +24,5 @@ pub mod royale;
 pub mod senses;
 pub mod signal;
 pub mod structure;
+pub mod timber;
 pub mod weapon;

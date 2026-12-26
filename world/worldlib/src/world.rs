@@ -19,6 +19,7 @@ use worldgen::zones::{LakeCache, REGION};
 
 use crate::airfield;
 use crate::blocks::Blocks;
+use crate::logs::Logs;
 use crate::chunk::{build_with, surf, WATER_Y, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::fleet::Fleet;
@@ -202,6 +203,7 @@ pub struct World {
     pub rooms_keep: i32, // a house that has opened stays open this far from the eye, chunks (INNER_KEEP; a round's is wider, royale.rs)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
     pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
+    pub logs: Logs, // the trees that have been felled (logs.rs); each stays as long as its tree is gone from the edits
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub fleet: Fleet, // the vehicles of a world that several play in (fleet.rs); off unless switched on
@@ -233,7 +235,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -348,6 +350,7 @@ impl World {
     // The edits of a file (or Edits::none()); every chunk is dropped.
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
+        self.logs.clear();
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
         self.log.push((self.edits_stamp, PLANE));
         self.install_edits();
@@ -363,6 +366,15 @@ impl World {
         let old_pieces = piece_marks(&was);
         self.edits = edits;
         self.install_edits();
+        if self.logs.any() && self.cache.edits.removals.len() < was.removals.len() {
+            // (a felled tree stands again: `undo`)
+            let down = &self.cache.edits.removals;
+            let count = self.logs.list.len();
+            self.logs.list.retain(|l| down.iter().any(|r| r.kind == edits::TREE && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
+            if self.logs.list.len() < count {
+                self.logs.touch();
+            }
+        }
         let new = marks(&self.cache.edits);
         let pieces = differ(&old_pieces, &piece_marks(&self.cache.edits));
         let mut rects: Vec<[f64; 4]> = Vec::new();
@@ -579,6 +591,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -598,6 +611,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -655,6 +669,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -683,6 +698,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -698,6 +714,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
         self.drop_all();
     }
 
@@ -732,6 +749,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }

@@ -2,7 +2,7 @@
 
 Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules.
 
-**Status: a plan. Nothing of it is built.** The four questions at the end are the owner's.
+**Status:** D1 (trees) is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
 ## The idea
 
@@ -23,11 +23,11 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
 ## Trees
 
 1. **The cut shows.** Where one strikes, a notch of light wood grows. In the last quarter of its strength the tree creaks with every blow: the warning.
-2. **It falls away from the blow**, slowly at first. The time goes by its height: 1.3 s for 3 m, 2.4 s for 12 m.
+2. **It falls away from the blow**, slowly at first. The time goes by its height: 1.3 s for 3 m, 2.4 s for 12 m, 4.7 s for 30 m. It is cut through where it was struck, 40 to 80 cm above the ground, and turns over the rim of its stump until something stops it: the ground, a roof, a rock, a car, a base.
 3. **It hits what is under it**, once: a walker or a feral is dead, a brute loses half, a person loses 60 of 100 under the trunk and 15 under the crown. Fences, posts and lamps go down. On a house it comes to rest against the wall, breaks the pieces it strikes (up to 3 of the top row) and
    stays leaning there. The crash is heard as today, 480 units times its size.
-4. **A stump and a log stay.** The log lies along the ground with its crown. It has one length for each piece of wood the tree is worth (`breaking::remains`: 2 to 8), and each length takes a third of the blows that felled the tree. The length that is struck goes, and its wood lies there. The first blow in the crown also gives a
-   piece for the boughs.
+4. **A stump and a log stay.** The log lies along the ground with its crown. It has one length for every 3.3 m (2 to 8). A length takes a quarter of the blows a common tree bears (a hatchet or a fire axe 2, a crowbar or a hammer 4, a bat 6); then it goes and its wood lies there: one piece, and in the first one to three lengths of the crown one more for
+   the boughs. So a piece of wood costs about three blows, as before, and a tree is worth two to three times as many pieces and as many blows.
 5. **It slows, and stops nobody on foot.** One clambers over a log at 0.4 of one's speed and through its crown at 0.6; so do zombies, and nobody needs a way round. It stops cars, and shots that go low: cover for who lies or crouches. So a belt of felled trees is worth something and is never a wall that cannot be broken.
 6. **How long.** A log stays as long as its tree is gone: for the session, and beyond it near a base (a line `log` in `fang-base.txt`). At most 120; then the one farthest from the player goes.
 
@@ -113,11 +113,13 @@ Budget as before: under 1 ms a step with 120 zombies awake, no frame over 3 ms b
 
 **Not in these slices:** a roof or an upper floor that falls by itself, and holes in roofs; burning grass; explosives; fire extinguishers; digging in rubble; mending a house beyond patches; any of it online (slice 6 of [multiplayer.md](multiplayer.md): the rules are kept in pure files so that the server can take them).
 
-## For the owner to decide
+## Decided
 
-| Question | What I would take |
+By the owner, on 26 December 2026:
+
+| Question | Answer |
 |---|---|
 | In which order? | trees, houses, fire, sieges, with PR 12 merged before fire |
-| Sieges in hardcore | only the ones a player brings on himself by noise and light; nobody is sent |
+| Sieges in hardcore | only the ones a player brings on themself by noise and light; nobody is sent |
 | How far may fire go? | as far as it finds something to burn, the street and one's own base too, within the bounds above |
 | May zombies break through walls? | wood and plaster yes, slowly and last of all; brick only brutes; concrete never |
