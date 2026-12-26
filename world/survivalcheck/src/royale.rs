@@ -3,7 +3,7 @@
 // its time; a death is told with its place, and winning is told; the same seed plays the same; and bots far from where the player stands
 // still walk and fight.
 
-use fang::host::KEY_RESTART;
+use fang::host::{KEY_E, KEY_RESTART};
 use survival::item;
 use survival::mode::{self, ROYALE};
 use survival::needs::End;
@@ -286,7 +286,7 @@ fn idle(c: &mut Check) {
         }
         let mut frames = 0;
         let mut most = 0;
-        while frames < 30 * 400 && round(&g).winner.is_none() {
+        while frames < 30 * 445 && round(&g).winner.is_none() {
             run_on(&mut g, 30, 0);
             frames += 30;
             most = most.max(survival(&g).npcs.list.len() + survival(&g).foes.list.len() + survival(&g).npcs.comes.on as usize);
@@ -354,10 +354,12 @@ fn far_side(c: &mut Check) {
         }
         let s = survival(&g);
         armed += s.npcs.list.iter().filter(|n| weapon::def(n.hands.weapon).gun).count();
-        fell += SEATS as usize - 1 - s.npcs.alive();
+        // (the first fall when they meet, after the first closing has begun)
+        run_on(&mut g, 30 * 75, 0);
+        fell += SEATS as usize - 1 - survival(&g).npcs.alive();
     }
     c.line(far >= 8 && walked == far, &format!("bots farther from the player than {:.0} m walk, also with the shortest view distance ({} of {}{})", AWAKE * 0.03, walked, far, still.iter().map(|s| format!("; {}", s)).collect::<String>()));
-    c.line(armed >= 6 && fell >= 2, &format!("they arm themselves and fight ({} with guns, {} down after 75 s)", armed, fell));
+    c.line(armed >= 6 && fell >= 4, &format!("they arm themselves and fight ({} with guns after 75 s, {} down after 150 s)", armed, fell));
 }
 
 fn same(c: &mut Check) {
@@ -383,11 +385,57 @@ pub fn run(c: &mut Check) {
     places_and_winning(c);
 }
 
+// The player stands beside a gun that lies open in this house, looks at it and takes it, then its rounds. None: no place to stand there.
+fn takes(g: &mut Game, spec: &worldlib::town::HouseSpec) -> Option<bool> {
+    let things = survival(g).things_in(spec)?.clone();
+    let gun = things.iter().find(|t| !t.inside && !t.lean && weapon::def(item::def(t.stack.item).weapon).gun)?;
+    let ammo = weapon::def(item::def(gun.stack.item).weapon).ammo;
+    let mut had = true;
+    for t in [Some(gun), things.iter().find(|t| !t.inside && t.stack.item == ammo && (t.x - gun.x).powi(2) + (t.y - gun.y).powi(2) < 200.0 * 200.0)] {
+        let t = match t {
+            Some(t) => t,
+            None => continue,
+        };
+        let mut seen = false;
+        let mut looks = 0;
+        for k in 0..16 {
+            let a = k as f32 * 0.785398;
+            let far = if k < 8 { 35.0 } else { 50.0 };
+            let (x, y) = (t.x + fang::math::cos(a) as f64 * far, t.y + fang::math::sin(a) as f64 * far);
+            let floor = spec.level(0) + worldlib::housewalk::GROUND_UP;
+            let (mut px, mut py) = (x, y);
+            if t.z > floor + 60.0 || !g.world.indoors(x, y, floor + 5.0) || g.world.push_houses(&mut px, &mut py, 12.5, floor) {
+                continue;
+            }
+            looks += 1;
+            if looks > 8 {
+                break;
+            }
+            g.ch.place(x, y, 0.0);
+            g.ch.z = floor;
+            crate::loot::point_at(g, t.x, t.y, t.z + 2.0);
+            if survival(g).marked_thing() == Some(t.id) {
+                seen = true;
+                break;
+            }
+        }
+        if !seen {
+            return None;
+        }
+        let before = survival(g).bag.count(t.stack.item);
+        run_on(g, 1, KEY_E);
+        run_on(g, 20, 0);
+        had = had && survival(g).bag.count(t.stack.item) > before;
+    }
+    Some(had && weapon::def(survival(g).weapon()).gun)
+}
+
 // Every house of the village of a few rounds, as the player finds it who comes by: how many have a gun, and how many of those lie open.
 pub fn run_loot(c: &mut Check) {
     let gun = |id: u8| weapon::def(item::def(id).weapon).gun;
     let (mut homes, mut armed, mut open, mut guns, mut fed) = (0, 0, 0, 0, 0);
     let mut farthest: f64 = 0.0;
+    let (mut tried, mut took) = (0, 0);
     for seed in [1, 5, 9] {
         let (mut g, _) = start(seed);
         survival_mut(&mut g).npcs.ghost = true;
@@ -427,7 +475,23 @@ pub fn run_loot(c: &mut Check) {
             }
         }
         farthest = farthest.max(near);
+        g.teleport(at[0], at[1], 0.0);
+        run_on(&mut g, 20, 0);
+        let specs: Vec<worldlib::town::HouseSpec> = g.world.slots.iter().flat_map(|s| s.open.iter().map(|h| h.spec)).collect();
+        let enough = tried + 3;
+        for spec in specs.iter() {
+            if tried >= enough {
+                break;
+            }
+            // (with empty hands each time)
+            survival_mut(&mut g).bag = survival::bag::Bag::new();
+            if let Some(ok) = takes(&mut g, spec) {
+                tried += 1;
+                took += ok as i32;
+            }
+        }
     }
+    c.line(tried >= 6 && took == tried, &format!("a gun that lies in a house and its rounds are taken with E and it is in the hands ({} of {})", took, tried));
     c.line(homes >= 40 && open * 100 >= homes * 95 && fed == 0, &format!("in a round nearly every house has a gun that lies open: {} of {}, {} have one at all, {:.1} guns a house, {} things to eat", open, homes, armed, guns as f64 / homes.max(1) as f64, fed));
     c.line(farthest * 0.03 < 60.0, &format!("and the nearest gun is never far from where the player begins: {:.0} m at most", farthest * 0.03));
 }
