@@ -2,6 +2,7 @@
 // last one standing. Nothing is drawn, and the player is a ghost that only keeps the world loaded. Every fight has dice of its own, from its number: the
 // same table comes out however many run side by side. tools/npc-arena.sh starts the parts and puts their tables together.
 
+use survival::bag::Stack;
 use survival::item::{self, ItemId};
 use survival::npc::{Level, Mix, Nature, Role, Skills, ALL_LEVELS};
 use survival::npcio::{Controls, View};
@@ -289,7 +290,37 @@ pub fn bands(args: &[String]) {
 
 // ---- last one standing -------------------------------------------------------------------------------------------------------------------------
 
-// `npccheck royale SEED straight|flying [COUNT]`: bots of all levels in a town with nothing in their hands, and a circle that closes.
+// What lies about for a round: two places for each who plays, with a gun and its rounds, and at every third a bandage and something to strike with.
+fn scatter(g: &mut Game, at: &Ground, count: usize, dice: &mut fang::rng::Rng) {
+    let guns: [ItemId; 8] = [item::PISTOL, item::PISTOL, item::SHOTGUN, item::SMG, item::SMG, item::AK, item::RIFLE, item::MOSIN];
+    let mut near = Vec::new();
+    let mut lain = 0;
+    for _ in 0..4000 {
+        if lain >= count * 2 {
+            return;
+        }
+        let (a, r) = (dice.next_f32() * fang::math::TWO_PI, 2300.0 * (dice.next_f32() as f64).sqrt());
+        let (x, y) = (at.x + fang::math::cos(a) as f64 * r, at.y + fang::math::sin(a) as f64 * r);
+        let z = g.world.footing(x, y);
+        let (mut fx, mut fy) = (x, y);
+        if g.world.water_over(x, y) > 0.0 || g.world.inside_building(x, y, z + 10.0, &mut near) || g.world.collide_circle(&mut fx, &mut fy, 20.0, z, &mut near) {
+            continue;
+        }
+        let gun = guns[(dice.next_u32() % 8) as usize];
+        let d = survival::weapon::def(item::def(gun).weapon);
+        let mut what = vec![(gun, 1), (d.ammo, d.magazine * 3)];
+        if lain % 3 == 0 {
+            what.push((item::BANDAGE, 1));
+            what.push((if lain % 2 == 0 { item::BAT } else { item::HATCHET }, 1));
+        }
+        for (k, w) in what.iter().enumerate() {
+            let _ = survival(g).loot.lay(x + 9.0 * k as f64, y, z, Stack { item: w.0, count: w.1 }, Vec::new());
+        }
+        lain += 1;
+    }
+}
+
+// `npccheck royale SEED straight|flying [COUNT]`: bots of all levels round a town with nothing in their hands, weapons lying about, and a circle that closes.
 pub fn royale(args: &[String]) {
     let seed = args[0].parse::<u32>().unwrap_or(1);
     let flying = args.len() > 1 && args[1] == "flying";
@@ -301,13 +332,15 @@ pub fn royale(args: &[String]) {
         return;
     }
     let mix = Mix { shares: [0.35, 0.35, 0.2, 0.1] };
+    let mut dice = fang::rng::Rng::new(seed.wrapping_mul(7919) | 1);
+    survival(&mut g).loot.ground.clear();
+    scatter(&mut g, &at, count, &mut dice);
     let s = match g.survival.as_mut() {
         Some(s) => s,
         None => return,
     };
     s.npcs_reset(seed);
     s.ballistics = flying;
-    let mut dice = fang::rng::Rng::new(seed.wrapping_mul(7919) | 1);
     let mut levels: Vec<(u32, Level)> = Vec::new();
     for k in 0..count {
         let a = k as f32 / count as f32 * fang::math::TWO_PI;
@@ -318,7 +351,6 @@ pub fn royale(args: &[String]) {
         levels.push((id, l));
     }
     s.npcs.zone = Some(Circle { x: at.x, y: at.y, radius: 2700.0, shrinks: 2500.0 / 360.0, least: 120.0, hurts: 2.0 });
-    let stock = (s.loot.shelves.houses.len(), s.loot.shelves.houses.iter().map(|h| h.things.iter().filter(|t| survival::weapon::def(item::def(t.stack.item).weapon).gun).count()).sum::<usize>());
     let mut time = 0.0;
     let mut deaths: Vec<String> = Vec::new();
     let mut dead: Vec<u32> = Vec::new();
@@ -343,9 +375,16 @@ pub fn royale(args: &[String]) {
         }
     }
     let winner = s.npcs.list.iter().find(|n| !n.dead).map(|n| n.level.name()).unwrap_or("nobody");
+    if s.npcs.alive() > 1 {
+        for n in s.npcs.list.iter().filter(|n| !n.dead) {
+            let p = n.place();
+            let far = ((p[0] - at.x) * (p[0] - at.x) + (p[1] - at.y) * (p[1] - at.y)).sqrt();
+            println!("  still there: {} {}, {} health, {} from the middle, {} up, {}, {} to go to", n.level.name(), n.mood(), n.needs.health.round(), far.round(), (p[2] - g.world.footing(p[0], p[1])).round(), if n.within { "in a house" } else { "outdoors" }, n.eyes.spots.len());
+        }
+    }
     println!(
-        "ROYALE {} {} winner {} after {} s; {} of {} found a gun, the first after {} s, {} shots ({} guns in {} houses); {}",
-        seed, if flying { "flying" } else { "straight" }, winner, time.round() as i32, armed.len(), count, first.round() as i32, shots, stock.1, stock.0, deaths.join(", ")
+        "ROYALE {} {} winner {} after {} s; {} of {} found a gun, the first after {} s, {} shots; {}",
+        seed, if flying { "flying" } else { "straight" }, winner, time.round() as i32, armed.len(), count, first.round() as i32, shots, deaths.join(", ")
     );
 }
 

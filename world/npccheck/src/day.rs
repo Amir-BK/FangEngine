@@ -447,7 +447,8 @@ fn the_dead(t: &mut Tally, g: &mut Game) {
     // zombies' bodies: what an NPC takes, the player does not find
     clear(g);
     let _ = g.teleport(0.0, 0.0, 0.0);
-    for k in 0..8u32 {
+    const BODIES: u32 = 5; // (so few that it has a use for all their rounds)
+    for k in 0..BODIES {
         survival(g).loot.bodies.push(BodyRef { id: 7000 + k, kind: foe::POLICE, x: p[0] + 100.0, y: p[1] + 90.0 * k as f64 - 360.0, z: p[2] });
     }
     let id = spawn(g, Role::Scavenger, p, false);
@@ -457,7 +458,7 @@ fn the_dead(t: &mut Tally, g: &mut Game) {
     let got = has(g, id, item::AMMO_9);
     let mut finds = 0;
     let mut rounds = 0;
-    for k in 0..8u32 {
+    for k in 0..BODIES {
         let b = survival(g).loot.bodies[k as usize];
         let _ = g.teleport(b.x + 8.0, b.y, 0.0);
         for _ in 0..3 {
@@ -473,7 +474,7 @@ fn the_dead(t: &mut Tally, g: &mut Game) {
         }
         survival(g).close_container();
     }
-    t.line(got > 0 && finds == 8 && rounds == 0, &format!("of a zombie's body it takes the rounds ({}), and the player searches it and finds the rest", got));
+    t.line(got > 0 && finds == BODIES && rounds == 0, &format!("of a zombie's body it takes the rounds ({}), and the player searches it and finds the rest", got));
 }
 
 fn stages(g: &mut Game, spec: &HouseSpec) -> (u32, u32, u32) {

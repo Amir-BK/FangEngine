@@ -487,19 +487,21 @@ impl Script {
     }
 
     // Where to: what does most good for the way there. It keeps to its choice unless there is something clearly better. `from`: with this foe about and nothing
-    // to fight with, only what may hold a weapon counts, and nothing that lies beyond the foe.
+    // to fight with, what may hold a weapon comes first, then anywhere else to look for one, away from the foe at the least; and nothing that lies beyond the foe.
     fn chooses(&self, v: &View, from: Option<&Contact>) -> Option<usize> {
         let mut best: Option<usize> = None;
         let mut most = -1.0e9;
         for k in 0..PLACES {
             let p = v.places[k];
-            if p.what == NOWHERE || p.what == COVER || p.what == AWAY || self.gave_up(p.what, p.id) {
+            if p.what == NOWHERE || p.what == COVER || (p.what == AWAY && from.is_none()) || self.gave_up(p.what, p.id) {
                 continue;
             }
+            let mut less = 0.0;
             if let Some(o) = from {
-                if (p.what != THING && p.what != BODY && p.what != HOUSE) || (p.distance > o.distance * 0.8 && wrap(p.bearing - o.bearing).abs() < 0.7) {
+                if p.what == LAST_SEEN || p.distance > o.distance * 0.8 && wrap(p.bearing - o.bearing).abs() < 0.7 || (v.zone.on && v.zone.outside && p.what != ZONE) {
                     continue;
                 }
+                less = if p.what == THING || p.what == BODY || p.what == HOUSE { 0.0 } else if p.what == AWAY { 4.0 } else { 2.0 };
             }
             // (a noise: whoever looks for a fight goes to see, the others would rather not)
             if p.what == LAST_SEEN && !(self.nature == Nature::Hostile || self.role == Role::Fighter) {
@@ -509,7 +511,7 @@ impl Script {
             if p.what == LEADER && p.distance < 90.0 && self.plan.0 != LEADER {
                 continue;
             }
-            let mut s = p.worth - p.distance / 5000.0;
+            let mut s = p.worth - p.distance / 5000.0 - less;
             if (p.what, p.id) == self.plan {
                 s += 0.12;
             }
@@ -675,6 +677,14 @@ impl Script {
         let gun = v.arm.has_gun && (v.arm.loaded + v.arm.spare > 0 || !v.arm.gun);
         if !gun {
             c.hand = Hand::Blade;
+            if v.zone.on && v.zone.outside && o.distance > AT_THROAT {
+                if let Some(z) = self.place(v, ZONE) {
+                    self.goes(v, z, c);
+                    self.face(v, v.way.bearing, 0.8, c);
+                    c.sprint = v.me.stamina > 20.0;
+                    return;
+                }
+            }
             self.closes_in(v, &o, c);
             return;
         }
