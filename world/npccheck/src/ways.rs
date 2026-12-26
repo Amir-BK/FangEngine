@@ -2,6 +2,7 @@
 // NPCs that only follow View::way; a second's walk along every direction said to be free; cover in made-up fights; ways to and from the cover; ways longer than
 // the squares of a search reach; dead ends and a wood with rocks and fences, planted for it; and what it all takes. The times are printed and not judged: they are the only thing
 // here that is not the same every run.
+// Past the leaf of an open door, which has to be shut for it; and nobody shuts a door on one who stands in it.
 //   npccheck ways          both towns
 //   npccheck ways K        only town K (0: the one in the middle of the map)
 //   npccheck ways K say    and every way, direction and place that failed
@@ -102,11 +103,18 @@ fn outdoors(g: &Game, rng: &mut Rng, mid: (f64, f64), spread: f64, near: &mut Ve
 
 // The open houses round a town, as (slot, house).
 fn houses(g: &Game, mid: (f64, f64)) -> Vec<(usize, usize)> {
+    let mut all = buildings(g, mid);
+    all.retain(|b| g.world.slots[b.0].open[b.1].spec.civic == 0);
+    all
+}
+
+// And its open buildings of every kind.
+fn buildings(g: &Game, mid: (f64, f64)) -> Vec<(usize, usize)> {
     let mut all = Vec::new();
     for i in 0..g.world.slots.len() {
         for k in 0..g.world.slots[i].open.len() {
             let h = &g.world.slots[i].open[k];
-            if h.spec.civic == 0 && (h.cx - mid.0).abs() < AROUND && (h.cy - mid.1).abs() < AROUND {
+            if (h.cx - mid.0).abs() < AROUND && (h.cy - mid.1).abs() < AROUND {
                 all.push((i, k));
             }
         }
@@ -339,6 +347,103 @@ fn barred(g: &mut Game, seed: u32, mid: (f64, f64)) -> bool {
         return lost && !entered && shut;
     }
     false
+}
+
+struct Leaves {
+    doors: usize, // open doors whose leaf stands in the room,
+    ways: usize,  // ways past them, from either side,
+    came: usize,  // those that arrived,
+    shut: usize,  // and after how many the door was shut
+    kept: usize,  // doors the player is not offered to shut while an NPC stands in them, but is without him
+}
+
+// Furniture from the end of an open door's leaf to the far wall: who wants to get to its other side has to shut the door, as somebody who came in from outside
+// and finds a chair beside the leaf. At `most` doors of a town.
+fn leaves(g: &mut Game, mid: (f64, f64), most: usize) -> Leaves {
+    let mut out = Leaves { doors: 0, ways: 0, came: 0, shut: 0, kept: 0 };
+    let mut near = Vec::new();
+    for (i, k) in buildings(g, mid) {
+        for n in 0..g.world.slots[i].open[k].doors.len() {
+            if out.doors >= most {
+                return out;
+            }
+            let at = DoorAt { slot: i, house: k, n: n };
+            let (spec, leaf, z, piece) = {
+                let h = &g.world.slots[i].open[k];
+                let d = &h.doors[n];
+                let c = &h.cuts[d.cut];
+                if !d.in_way || d.hp <= 0.0 || c.floor != 0 {
+                    continue;
+                }
+                let (z, wall) = (h.floor_z(0), (c.t0 + c.t1) * 0.5);
+                let mut b = d.rest;
+                b.z0 = z;
+                b.z1 = z + 40.0;
+                if c.along_i {
+                    if (b.f0 + b.f1) * 0.5 > wall { (b.f0, b.f1) = (b.f1, h.f1) } else { (b.f0, b.f1) = (h.f0, b.f0) }
+                } else {
+                    if (b.a0 + b.a1) * 0.5 > wall { (b.a0, b.a1) = (b.a1, h.a1) } else { (b.a0, b.a1) = (h.a0, b.a0) }
+                }
+                (h.spec, d.rest, z, b)
+            };
+            let (a, f) = ((leaf.a0 + leaf.a1) * 0.5, (leaf.f0 + leaf.f1) * 0.5);
+            let along_a = g.world.slots[i].open[k].cuts[g.world.slots[i].open[k].doors[n].cut].along_i;
+            let place = |v: f64| {
+                let (x, y) = if along_a { housewalk::to_world(&spec, a + v, f) } else { housewalk::to_world(&spec, a, f + v) };
+                [x, y, z]
+            };
+            g.world.set_door(at, false);
+            // (with the door shut there has to be a way straight across)
+            if (0..11).any(|s| !unmoved(g, place(-30.0 + 6.0 * s as f64), 11.0, &mut near)) {
+                continue;
+            }
+            out.doors += 1;
+            g.world.slots[i].open[k].pieces.push(piece);
+            for (from, to) in [(place(-30.0), place(30.0)), (place(30.0), place(-30.0))] {
+                g.world.set_door(at, true);
+                let s = g.survival.as_mut().unwrap();
+                let id = s.npc_spawn(&g.world, newcomer(from, true));
+                let e = s.npcs.at(id).unwrap();
+                s.npcs.list[e].driver = Driver::Own(follow, Vec::new());
+                s.npcs.list[e].going.go_to(Spot { what: POST, id: 1, at: to, worth: 1.0, side: 0 });
+                let mut came = false;
+                for _ in 0..240 {
+                    step(g);
+                    let s = survival(g);
+                    let e = s.npcs.at(id).unwrap();
+                    if s.npcs.list[e].going.there {
+                        came = true;
+                        break;
+                    }
+                }
+                out.ways += 1;
+                out.came += came as usize;
+                out.shut += !g.world.slots[i].open[k].doors[n].open as usize;
+                survival(g).npcs.list.clear();
+            }
+            g.world.slots[i].open[k].pieces.pop();
+            // the player before the open door, somebody in it and nobody
+            g.world.set_door(at, true);
+            let hole = g.world.door_place(at);
+            let me = {
+                let (ha, hf) = housewalk::to_local(&spec, hole.0, hole.1);
+                if along_a { housewalk::to_world(&spec, ha, hf + if f > hf { 40.0 } else { -40.0 }) } else { housewalk::to_world(&spec, ha + if a > ha { 40.0 } else { -40.0 }, hf) }
+            };
+            let s = g.survival.as_mut().unwrap();
+            s.player.x = me.0;
+            s.player.y = me.1;
+            s.player.z = z;
+            s.gaze = atan2((me.0 - hole.0) as f32, (me.1 - hole.1) as f32);
+            s.player.yaw = s.gaze;
+            let free = s.find_door(&g.world, 1.0e9).map_or(false, |u| u.at == at && u.open && !u.occupied);
+            s.npc_spawn(&g.world, newcomer([hole.0, hole.1, z], true));
+            let held = s.find_door(&g.world, 1.0e9).map_or(false, |u| u.at == at && u.occupied);
+            out.kept += (free && held) as usize;
+            s.npcs.list.clear();
+            g.world.set_door(at, false);
+        }
+    }
+    out
 }
 
 // Every direction said to be free is walked for a second: how many there were, and how many of them were blocked.
@@ -711,6 +816,7 @@ pub fn run(t: &mut Tally) {
     let at = places();
     let (mut arrived, mut all, mut walled) = (0, 0, 0);
     let mut twice = false;
+    let mut leafed = 0;
     for k in 0..at.len() {
         if only.map_or(false, |o| o != k) {
             continue;
@@ -751,6 +857,10 @@ pub fn run(t: &mut Tally) {
         t.line(of >= 24 && came * 100 >= of * 95, &format!("town {}: {} of {} ways to and from places of cover arrive in time", k, came, of));
         let kept_out = barred(&mut g, 13 + k as u32, mid);
         t.line(kept_out, &format!("town {}: a barred house is a wall: no way in, and one says so", k));
+        let l = leaves(&mut g, mid, 6);
+        leafed += l.doors;
+        t.line(l.came == l.ways && l.shut == l.ways, &format!("town {}: {} of {} ways past the leaf of an open door arrive, {} by shutting it", k, l.came, l.ways, l.shut));
+        t.line(l.kept == l.doors, &format!("town {}: nobody shuts a door on one who stands in it: {} of {}", k, l.kept, l.doors));
         // what it takes: counted and judged, timed and printed
         let (spent, plan, frame) = timed(&mut g, &list, 24);
         let secs = spent.steps as f64 / 30.0;
@@ -769,6 +879,7 @@ pub fn run(t: &mut Tally) {
             wood(t, &mut g, mid, say);
         }
     }
+    t.line(leafed > 0 || only.is_some(), &format!("{} doors with a leaf that stands in the room", leafed));
     t.line(all > 0 && arrived * 100 >= all * 95, &format!("{} of {} ways arrive in time", arrived, all));
     t.line(walled == 0, &format!("{} end inside a wall", walled));
     println!("      all of it took {:.0} ms", began.elapsed().as_secs_f64() * 1000.0);

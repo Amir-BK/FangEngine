@@ -125,7 +125,7 @@ blows, the player's too. An NPC draws its dice from its own, so the player's sho
 **The way.** Outdoors it is searched in squares of 24 units round the walker and the goal (at most 96 a side; a goal farther off is made for half the way). What stands about is grown by the body; water too deep to wade is a wall; the
 ground's slope stops nobody, as `walker::walk` has it. The way is pulled straight, and `next` is its first corner. A house is one box out there: who has to get in or out picks an outer door that is not barred or boarded up, and inside it
 goes as the zombies do (`route`: the doorways, the stairs, round the furniture), with a cache of its own, so that the zombies' stays what it was. A shut door in the way is opened after 0.4 s; a barred one is a wall. One who gets nowhere for
-a second steps aside, and after five times, or where there is no way at all, says `lost` and tries again 4 s later. A plan is made every half second outdoors and every third step indoors. A gap narrower than 50 units may be taken for shut: it need not have the middle of a square in it.
+a second shuts an open door whose leaf stands in the way (`route` takes no notice of leaves, and one with a chair beside it can close half a room; no door is shut on somebody), or else steps aside, and after five times, or where there is no way at all, says `lost` and tries again 4 s later. A plan is made every half second outdoors and every third step indoors. A gap narrower than 50 units may be taken for shut: it need not have the middle of a square in it.
 
 One whose house is shut up round it, because the player has gone away, stands still until the house is open again (`Npc::within`, `npc_awake`).
 
@@ -259,7 +259,7 @@ of instructions too. Drawing 16 figures takes about 1.4 ms of the processor in a
 - They cannot lie down, drive, throw anything, or use a crate from the sky. Their hits wear no walls.
 - A house far from the player has no things laid out, so nobody searches it. A builder boards up ground floor windows and bars doors with one beam, nothing above and no metal.
 - Cover is offered outdoors only, and fences and hedges do not hide anybody (`sight_blocked`). Whether they can use the ladders is not tried.
-- No sound when one searches or picks something up; no flinch when hit; a weapon a dead one held is not drawn, but it is in the bag.
+- No sound when one searches or picks something up; no flinch when hit; a weapon a dead one held is not drawn, but it is in the bag. The long guns on their backs are not drawn either (the player's are: `slung.rs`).
 - They are not saved: a game loaded again has others.
 
 ## Hooking up a model

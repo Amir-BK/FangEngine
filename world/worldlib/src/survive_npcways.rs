@@ -6,12 +6,14 @@ use fang::math::{cos, sin, TWO_PI};
 use survival::npcio::{COVER, ROOM, WAYS};
 
 use crate::character::BODY_RADIUS;
+use crate::doorways::{in_door, stands_in};
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD, STEP_UP};
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
-use crate::survive::{EventKind, Survival, BY_ANOTHER};
+use crate::survive::{EventKind, Survival, BY_ANOTHER, SHUT_BY_ANOTHER};
 use crate::survive_foes::{house_at, route, Graph, Wits};
 use crate::survive_npcs::{Npc, Spot, STEP};
 use crate::survive_rooms::Rooms;
+use crate::town::HouseSpec;
 use crate::world::World;
 
 pub const THERE: f64 = 26.0; // so near a place it has got there
@@ -765,7 +767,36 @@ impl Survival {
         }
     }
 
-    // Once a step: brings n.going up to date, and opens a door that is in its way.
+    // The leaf of an open door stands in the way of one that gets nowhere: it is shut, as the player would, unless somebody is in the doorway. (The ways
+    // through a house take no notice of open doors: with a chair beside it a leaf can close half a room.)
+    fn npc_leaf(&mut self, world: &mut World, n: &Npc) -> bool {
+        let p = n.place();
+        let (dx, dy) = (n.going.next[0] - p[0], n.going.next[1] - p[1]);
+        let long = (dx * dx + dy * dy).sqrt();
+        if long < 1.0 {
+            return false;
+        }
+        match world.leaf_ahead(p[0], p[1], p[2], BODY_RADIUS, dx / long, dy / long, DOOR_TOUCH, 0.3) {
+            Some(at) if !self.occupied(world, at) && !in_door(world, at, p[0], p[1], p[2], BODY_RADIUS - 1.0) => {
+                let (x, y, z) = world.door_place(at);
+                world.set_door(at, false);
+                self.event(EventKind::Door, x, y, z, SHUT_BY_ANOTHER);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    // Does an NPC, but the one whose step it is, stand in this hole of the house?
+    pub(crate) fn npc_in(&self, b: &Block, s: &HouseSpec) -> bool {
+        self.npcs.list.iter().any(|n| {
+            let p = n.place();
+            let (a, f) = to_local(s, p[0], p[1]);
+            n.id != 0 && !n.dead && stands_in(b, a, f, p[2], BODY_RADIUS - 1.0)
+        })
+    }
+
+    // Once a step: brings n.going up to date, opens a door that is in its way, and shuts one whose leaf is.
     pub fn npc_way(&mut self, world: &mut World, n: &mut Npc) {
         let p = n.place();
         let here = xy(p);
@@ -834,6 +865,12 @@ impl Survival {
                     n.going.stuck += 1;
                     if n.going.stuck >= TRIES {
                         n.going.give_up();
+                        n.going.next = here;
+                        n.going.left = far;
+                        return;
+                    }
+                    if self.npc_leaf(world, n) {
+                        n.going.forget();
                         n.going.next = here;
                         n.going.left = far;
                         return;

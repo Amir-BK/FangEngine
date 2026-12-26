@@ -962,7 +962,7 @@ impl Survival {
                 return true;
             }
         }
-        false
+        self.npc_in(&b, s)
     }
 
     // The last stage of piece `i` comes off by hand. One that is more whole than broken gives back all it cost.
