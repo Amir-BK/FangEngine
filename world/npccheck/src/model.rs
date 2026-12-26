@@ -82,6 +82,57 @@ fn own(v: &View, state: &mut Vec<f32>) -> Controls {
     controls_from(&weights(&r.values, &columns()))
 }
 
+// One layer of a real one: `weights` has a row of the outputs for each input, and then the biases. The inner loop goes over the outputs, so that the compiler
+// takes several at a time. `bent`: x / (1 + |x|) after it, a bend that costs nothing and is the same in every build.
+fn layer(input: &[f32], weights: &[f32], bent: bool, out: &mut Vec<f32>) {
+    let n = weights.len() / (input.len() + 1);
+    out.clear();
+    out.extend_from_slice(&weights[input.len() * n..]);
+    for i in 0..input.len() {
+        let x = input[i];
+        let row = &weights[i * n..i * n + n];
+        for k in 0..n {
+            out[k] += x * row[k];
+        }
+    }
+    if bent {
+        for k in 0..n {
+            out[k] = out[k] / (1.0 + out[k].abs());
+        }
+    }
+}
+
+// What an answer costs with two hidden layers of `wide`, the row and the reading of the answer with it, in microseconds: the best of many.
+pub fn cost(wide: usize) -> f64 {
+    let mut dice = Rng::new(5);
+    let mut some = |n: usize| -> Vec<f32> {
+        let mut v = Vec::new();
+        for _ in 0..n {
+            v.push((dice.next_f32() - 0.5) * 0.2);
+        }
+        v
+    };
+    let (a, b, c) = (some((view_columns() + 1) * wide), some((wide + 1) * wide), some((wide + 1) * ANSWER));
+    let v = View::new(Role::Bandit, Nature::Hostile);
+    let mut r = Row::new(false);
+    let (mut x, mut y, mut z) = (Vec::new(), Vec::new(), Vec::new());
+    let mut best = 1.0e9;
+    let mut kept = 0.0;
+    for _ in 0..400 {
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            r.view(&v);
+            layer(&r.values, &a, true, &mut x);
+            layer(&x, &b, true, &mut y);
+            layer(&y, &c, false, &mut z);
+            kept += controls_from(&z).ahead;
+        }
+        best = start.elapsed().as_secs_f64().min(best);
+    }
+    // (so that nothing of it can be left out)
+    if kept.is_nan() { -1.0 } else { best * 1.0e6 / 10.0 }
+}
+
 // How far it walks in 10 seconds, how many places it gets to, and how often it was asked.
 fn walks(outside: bool) -> (f64, usize, f32) {
     let mut g = arena(0.0, 0.0);
@@ -137,6 +188,12 @@ pub fn run(t: &mut Tally) {
     }
     t.line(names.values.len() == n && names.names.len() == n && twice == 0, &format!("a View is {} numbers, each with a name of its own", n));
     let mut r = Rng::new(77);
+    // two inputs, three outputs: 2 * (1, 2, 3) - 1 * (4, 5, 6) + (0.5, 0.25, 0)
+    let mut out = Vec::new();
+    layer(&[2.0, -1.0], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.5, 0.25, 0.0], false, &mut out);
+    let plain = out == [-1.5, -0.75, 0.0];
+    layer(&[2.0, -1.0], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.5, 0.25, 0.0], true, &mut out);
+    t.line(plain && (out[0] + 0.6).abs() < 1.0e-6 && out[2] == 0.0, "a layer of a network is its weights times its input, and its biases");
     let mut good = true;
     let mut row = Row::new(true);
     for _ in 0..2000 {

@@ -234,6 +234,9 @@ of a band growing as fast as those of strangers, a raid after a week killed whoe
 
 **Lives**, scavengers for half an hour among the zombies of a town: alive at the end 0 of 12 rookies, 4 regulars, 7 veterans, 9 elites.
 
+**What they cost the machine** (`npccheck cost`): a step of 16 in a fight takes under 0.1 ms, thirty times a second. In a town with 120 zombies hunting, 12 NPCs among them take the survival step of a frame from 0.13 to 0.30 ms on average, and from 0.6 to 1.5 ms at worst. With NPCs off nothing changes, by the count
+of instructions too. Drawing 16 figures takes about 1.4 ms of the processor in a frame, most of it bending their skin.
+
 ## Not yet
 
 - They cannot lie down, drive, throw anything, or use a crate from the sky. Their hits wear no walls.
@@ -273,10 +276,11 @@ if let Some(i) = survival.npcs.at(id) {
 From outside, for all at once: after each step of the game `r.view(&npc.view)` for every living NPC into one batch, run the model, and write `npc.controls = controls_from(row)`. The answer takes effect in the next step; a goal in it means the places of
 the View it was given.
 
-**Where the weights go.** Into a generated `.rs` file as a `const` array, as the shaders are in `fangvk/src/spv.rs`: it then works in all three builds (Rattle, Windows, browser) with no file to load. Write the multiplications by hand in plain loops, and take
-`fang::math::{exp2, log2}` for a tanh or a softmax: linked crates are not possible here.
+**Where the weights go.** Into a generated `.rs` file as a `const` array, as the shaders are in `fangvk/src/spv.rs`: it then works in all three builds (Rattle, Windows, browser) with no file to load. The multiplications are plain loops, as linked
+crates are not possible here: `layer` in `model.rs` is one layer, checked, with x / (1 + |x|) as its bend. For a tanh or a softmax there are `fang::math::{exp2, log2}`.
 
-**What it may cost.** 24 NPCs at 30 steps a second are 720 answers a second. Two hidden layers of 64 are about 31,000 multiplications, in a plain loop some 10 to 20 µs: about 1 % of one core. A larger one can answer in every third step and hold its answer between.
+**What it may cost.** 24 NPCs at 30 steps a second are 720 answers a second. With two hidden layers of 64 an answer takes 3 µs, row and all, and with 128 it takes 6 µs (`npccheck cost`, built by `rustc`): well under 1 % of one core for all of them. A much larger one can answer in every
+third step and hold its answer between.
 
 **What stays the same whoever drives.** The body has the limits: turning, the cone, bloom, climb and sway of the gun, breath, wounds, rounds in the bag. The senses are those of the NPC's `Skill`, so a model sees no more than a script of that level would. What a
 model has *not* got is the script's `reaction`, `first`, `steady` and `patience`: left alone it lays a gun as exactly as its numbers allow. To keep levels of difficulty give it the View of some steps ago (`reaction` × 30), add an error to `turn` and `tilt`, or let it

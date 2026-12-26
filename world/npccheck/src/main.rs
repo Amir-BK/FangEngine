@@ -118,6 +118,9 @@ fn main() {
         let mut g = arena(0.0, 0.0);
         println!("      16 in a fight: {} us for a step of a 30th of a second", arena::quick(&mut g).round());
         arena::horde();
+        for wide in [64, 128] {
+            println!("      a network with two hidden layers of {}: {:.1} us an answer, row and all", wide, model::cost(wide));
+        }
     }
     if t.failures > 0 {
         println!("{} FAILED", t.failures);
