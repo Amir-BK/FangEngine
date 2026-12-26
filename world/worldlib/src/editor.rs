@@ -10,7 +10,7 @@ use crate::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use crate::character::BODY_RADIUS;
 use crate::chunk::surf;
 use crate::editfile;
-use crate::game::{Game, SEEDS};
+use crate::game::{seed_name, Game};
 use crate::housechange::Raised;
 use crate::housewalk;
 use crate::indoors::{self, Copies, Met};
@@ -99,7 +99,7 @@ fn towns(organic: bool) -> &'static str {
 
 // The `world` line of the world shown.
 pub(crate) fn world_line(game: &Game) -> String {
-    format!("world {} {}", SEEDS[game.world.seed_idx], towns(game.world.organic))
+    format!("world {} {}", seed_name(game.world.seed_idx), towns(game.world.organic))
 }
 
 // What is wrong with a line by itself, without the number it would have.
@@ -842,8 +842,8 @@ impl Editor {
             return Ok(());
         }
         let e = parsed(&self.lines)?;
-        if e.world != SEEDS[game.world.seed_idx] || e.organic != game.world.organic {
-            return Err(format!("the edits are for {} {}, this is {} {}: no editing here", e.world, towns(e.organic), SEEDS[game.world.seed_idx], towns(game.world.organic)));
+        if e.world != seed_name(game.world.seed_idx) || e.organic != game.world.organic {
+            return Err(format!("the edits are for {} {}, this is {} {}: no editing here", e.world, towns(e.organic), seed_name(game.world.seed_idx), towns(game.world.organic)));
         }
         Ok(())
     }

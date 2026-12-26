@@ -77,6 +77,11 @@ pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-for
 const CHEST: f64 = 42.0; // above the feet, game units; with the camera nearer to it than this, indoors, the figure is not drawn (look.frag)
 const SQUEEZED: f64 = 52.0;
 const EYE: f64 = 60.0; // game units
+// The name of a world by World::seed_idx: a round of battle royale has an island of its own (royale.rs).
+pub fn seed_name(idx: usize) -> &'static str {
+    if idx < SEEDS.len() { SEEDS[idx] } else { "round" }
+}
+
 pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
 pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
 // Mouse look: radians per pixel of a 640-pixel-wide frame (a host with another width scales it), the limit of the free-fly pitch, and
@@ -100,7 +105,7 @@ pub struct Cam {
 
 // Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
 fn start_point(idx: usize, name: &str, relief: bool, island: u32) -> (f64, f64) {
-    if idx == 0 {
+    if idx == 0 || idx >= SEEDS.len() {
         return (0.0, 0.0);
     }
     let mut seed = worldgen::hash::Seed::new(name);
@@ -356,7 +361,7 @@ impl Game {
         if self.led.is_some() {
             return None; // (the server says what there is: shared.rs)
         }
-        if !self.char_mode || self.aboard() || self.driving() || self.boating() || self.riding() || self.dive.is_some() || self.ch.swimming || self.aloft() || bikes.down > 0.0 {
+        if !self.char_mode || self.aboard() || self.driving() || self.boating() || self.riding() || self.aloft_or_carried() || self.ch.swimming || self.aloft() || bikes.down > 0.0 {
             return None;
         }
         let bike = bikes.in_reach(self.ch.x, self.ch.y)?;
@@ -686,6 +691,7 @@ impl Game {
             if let Some(b) = self.boats.as_mut() {
                 b.start_over();
             }
+            self.royale_island();
             self.new_life();
             self.lay_royale();
             return;
@@ -772,7 +778,7 @@ impl Game {
         if self.led.is_some() {
             return None; // (as bike_in_reach)
         }
-        if !self.char_mode || self.aboard() || cars.driving() || self.boating() || self.riding() || self.ch.swimming || self.aloft() || self.dive.is_some() {
+        if !self.char_mode || self.aboard() || cars.driving() || self.boating() || self.riding() || self.ch.swimming || self.aloft() || self.aloft_or_carried() {
             return None;
         }
         let car = match cars.in_reach(self.ch.x, self.ch.y) {
@@ -804,7 +810,7 @@ impl Game {
 
     // The nearest boat within reach of the figure, wading and swimming too.
     fn boat_near(&self) -> Option<(f64, usize)> {
-        if self.led.is_some() || !self.char_mode || self.aboard() || self.driving() || self.riding() || self.aloft() || self.dive.is_some() {
+        if self.led.is_some() || !self.char_mode || self.aboard() || self.driving() || self.riding() || self.aloft() || self.aloft_or_carried() {
             return None;
         }
         match &self.boats {
@@ -993,7 +999,7 @@ impl Game {
         if let Some(y) = &self.yard {
             return (y.x, y.y);
         }
-        start_point(self.world.seed_idx, SEEDS[self.world.seed_idx], self.world.relief, self.world.island)
+        start_point(self.world.seed_idx, seed_name(self.world.seed_idx), self.world.relief, self.world.island)
     }
 
     // The towns around the player, nearest first: the distance and the middle of each, game units.
@@ -1030,6 +1036,9 @@ impl Game {
         }
         self.dive = None;
         self.landed = None;
+        if let Some(r) = self.survival.as_mut().and_then(|s| s.round.as_mut()) {
+            r.aboard = false;
+        }
         self.abandon_car();
         if !self.aboard() {
             return;
@@ -1324,7 +1333,7 @@ impl Game {
 
     // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors, or flying freely where it was left).
     pub fn character_visible(&self) -> bool {
-        if self.aboard() || self.driving() || !self.placed() {
+        if self.aboard() || self.driving() || !self.placed() || self.carried().is_some() {
             return false;
         }
         if self.boating() || self.riding() {
@@ -1342,7 +1351,7 @@ impl Game {
     // Is a plane within reach of the figure's F?
     pub fn plane_in_reach(&self) -> bool {
         match &self.flight {
-            Some(f) => self.char_mode && self.dive.is_none() && !self.ch.swimming && !self.boating() && !self.riding() && !self.aloft() && f.in_reach(self.ch.x, self.ch.y),
+            Some(f) => self.char_mode && !self.aloft_or_carried() && !self.ch.swimming && !self.boating() && !self.riding() && !self.aloft() && f.in_reach(self.ch.x, self.ch.y),
             None => false,
         }
     }
@@ -1360,6 +1369,7 @@ impl Game {
             }
             f.other_views(self.ox, self.oy, cam, self.standing_reach(), &mut out);
         }
+        self.carrier_view(&mut out);
         out
     }
 
@@ -1454,7 +1464,7 @@ impl Game {
             self.press_ride(); // (the server is asked: shared.rs)
             return;
         }
-        if self.dive.is_some() {
+        if self.aloft_or_carried() {
             return;
         }
         if self.aboard() {
@@ -1528,6 +1538,9 @@ impl Game {
     // Out in the air: the figure at a place (game units, the feet) with a speed (m/s east, south and up), facing `yaw`, and the camera
     // behind it. This is what jumping out of an aircraft does; checks call it too.
     pub fn start_dive(&mut self, at: [f64; 3], vel: [f64; 3], yaw: f32) {
+        if let Some(r) = self.survival.as_mut().and_then(|s| s.round.as_mut()) {
+            r.aboard = false;
+        }
         self.world.stream((at[0] / 1000.0).floor() as i32, (at[1] / 1000.0).floor() as i32, 1, 0);
         self.ch.place(at[0], at[1], yaw);
         self.ch.z = at[2];
@@ -1583,7 +1596,8 @@ impl Game {
             pitch: -self.boom.tilt,
             open: input.fire() && !self.prev_fire,
             // it opens by itself where the mode has mercy, and outside survival
-            auto: self.survival.is_none() || self.mode.mercy,
+            // (and in a round, which is not to be over before it has begun)
+            auto: self.survival.is_none() || self.mode.mercy || self.mode.round,
         };
         self.world.stream((d.now.x / 1000.0).floor() as i32, (d.now.y / 1000.0).floor() as i32, 1, 0);
         let yaw = d.now.yaw;
@@ -1790,6 +1804,9 @@ impl Game {
             driving = self.driving();
             riding = self.riding();
             boating = self.boating();
+            ground = self.ch.z;
+        } else if self.carried().is_some() {
+            speed_now = self.carried_frame(&hands, pressed_board || hands.fire() && !self.prev_fire);
             ground = self.ch.z;
         } else if flying {
             // the plane flies, the figure goes with it, and the camera is the plane's
@@ -2345,7 +2362,7 @@ impl Game {
         }
         // in survival its step goes here instead: there is no onslaught
         if let Some(s) = self.survival.as_mut() {
-            s.diving = self.dive.is_some();
+            s.diving = self.dive.is_some() || s.round.as_ref().map_or(false, |r| r.aboard);
             s.sights.allowed = self.sights_on;
             s.arms = self.arms_on;
             s.sights.blocked = self.pointer.console || self.bikes.as_ref().map_or(false, |b| b.riding()); // the console or the map is open, or one rides
@@ -2412,7 +2429,7 @@ impl Game {
         let cam = &self.cam;
         let world = &self.world;
         let mut x = push_label(out, 8 * s, 28 * s, s, "SEED");
-        x = push_label(out, x, 28 * s, s, SEEDS[world.seed_idx]);
+        x = push_label(out, x, 28 * s, s, seed_name(world.seed_idx));
         let (bx, by) = if self.char_mode { (ch.x, ch.y) } else { (cam.x, cam.y) };
         let b = biome_at(&world.seed, bx, by);
         push_label(out, x, 28 * s, s, biome_name(b));

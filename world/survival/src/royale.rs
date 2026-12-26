@@ -3,9 +3,9 @@
 // later be plain Rattle: small total functions, every value bounded by the table. Lengths are game units (3 cm), times milliseconds; a
 // circle's middle is told from the middle of the first one.
 
-pub const SEATS: u32 = 12;     // who begins: the player and eleven bots
-pub const START_R: i32 = 6667; // the first circle: 200 m (at 110 m half of them were dead after 30 s, before most had a weapon)
-pub const STAGES: usize = 4;
+pub const SEATS: u32 = 20;      // who begins: the player and nineteen bots
+pub const START_R: i32 = 40000; // the first circle: 1200 m, all of a round's island (worldlib's royale.rs)
+pub const STAGES: usize = 5;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Stage {
@@ -15,11 +15,13 @@ pub struct Stage {
     pub harm: u32,   // health a second from who is outside, while this stage lasts
 }
 
-// 7 minutes 5 to the last circle, which is nothing: whoever is left then has at most 13 seconds.
+// 9 minutes 50 from the end of the drop to the last circle, which is nothing: whoever is left then has at most 13 seconds. The first closing
+// is slower than a run (5.6 m a second), and the next circle is on the map from the start.
 pub const TABLE: [Stage; STAGES] = [
-    Stage { wait: 100_000, shrink: 60_000, radius: 4000, harm: 1 }, // 120 m
-    Stage { wait: 70_000, shrink: 50_000, radius: 2167, harm: 2 },  // 65 m
-    Stage { wait: 45_000, shrink: 40_000, radius: 833, harm: 4 },   // 25 m
+    Stage { wait: 90_000, shrink: 120_000, radius: 16667, harm: 1 }, // 500 m
+    Stage { wait: 70_000, shrink: 60_000, radius: 6667, harm: 2 },   // 200 m
+    Stage { wait: 60_000, shrink: 45_000, radius: 3333, harm: 3 },   // 100 m
+    Stage { wait: 45_000, shrink: 40_000, radius: 1167, harm: 5 },   // 35 m
     Stage { wait: 30_000, shrink: 30_000, radius: 0, harm: 8 },
 ];
 
@@ -64,10 +66,10 @@ pub fn inner(seed: u32, stage: usize, last: Ring) -> Ring {
 
 // Between `a` and `b`, `done` of `all`.
 fn between(a: i32, b: i32, done: u32, all: u32) -> i32 {
-    a + (b - a) * (done as i32) / (all as i32)
+    a + ((b - a) as i64 * done as i64 / all as i64) as i32
 }
 
-// The circle `ms` after the round began.
+// The circle `ms` after its clock began (once everybody is down).
 pub fn at(seed: u32, ms: u32) -> Now {
     let mut last = FIRST;
     let mut begun = 0u32;

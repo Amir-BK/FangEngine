@@ -659,6 +659,21 @@ impl World {
         self.drop_all();
     }
 
+    // Every chunk of a small island that is not there yet, the far variant, and nothing of the sea. They stay as long as `rmax` leaves the
+    // slots to them: a round of battle royale goes on everywhere at once (royale.rs).
+    pub fn load_island(&mut self) {
+        let n = (self.seed.island as f64 * 1.1 / 1000.0) as i32 + 1;
+        for cy in -n..(n + 1) {
+            for cx in -n..(n + 1) {
+                let (x, y) = (cx as f64 * 1000.0 + 500.0, cy as f64 * 1000.0 + 500.0);
+                let near = (x * x + y * y).sqrt() < self.seed.island as f64 * 1.1;
+                if near && !self.has(cx, cy) && worldgen::island::on_land(&self.seed, x, y, -900.0) {
+                    self.build_at(cx, cy, false);
+                }
+            }
+        }
+    }
+
     // The island's rivers on or off (off: the world as it was without them); every chunk is dropped. They are made now if the world is
     // an island with mountains, and again when it changes to another: a host that knows its world asks last.
     pub fn set_rivers(&mut self, on: bool) {

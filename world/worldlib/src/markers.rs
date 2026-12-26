@@ -3,7 +3,7 @@
 //
 // As text a line each: SEED ISLAND X Y NAME (worldvk keeps them in fang-markers.txt, and a tape has them in its head).
 
-use crate::game::SEEDS;
+use crate::game::seed_name;
 use crate::world::World;
 
 pub const MOST: usize = 60; // in one world
@@ -29,7 +29,7 @@ pub enum Found {
 }
 
 pub fn world_of(world: &World) -> String {
-    format!("{} {}", SEEDS[world.seed_idx], world.island)
+    format!("{} {}", seed_name(world.seed_idx), world.island)
 }
 
 // A name as it is kept: what the font has, single spaces.

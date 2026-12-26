@@ -246,6 +246,9 @@ The arena needs no window and no graphics card:
 The last two found what no short check had: a builder with nothing left but crackers who died of thirst about to eat them, survivors who waited eleven minutes for a zombie behind a fence, builders who starved in their own house, and that after half an hour nobody
 came any more. Run them after every change to what NPCs do all day or to who comes, `soak` once with `MINUTES=60`.
 
+**In the game's rounds** ([modes.md](modes.md)) the circle starts 1.2 km wide. There a bot is told of the next circle (`Circle::next`) and sets out as soon as the way takes as long as there is time; without a gun it knows of those that lie open within 270 m;
+and it wanders 30 to 85 m at a time instead of across the circle. The arena has none of this, so its numbers stand.
+
 **What the arena does not say yet.** Its world is the ring of chunks round one eye, about 180 m each way. A round of battle royale 3 km across needs the world of a server (`World::for_many`) and is not covered. And a bot is not a person: what a level is worth against
 somebody at a keyboard has to be played.
 

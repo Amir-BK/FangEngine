@@ -4,7 +4,7 @@
 use worldgen::edits::{self, Edits};
 
 use crate::carmodel::PAINTS;
-use crate::game::{Game, SEEDS};
+use crate::game::{seed_name, Game, SEEDS};
 
 // The number of a seed of the game by its name.
 pub fn seed_index(name: &str) -> Option<usize> {
@@ -99,7 +99,7 @@ pub fn from_env(game: &mut Game, host: &str) {
             std::process::exit(2);
         }
     };
-    let here = String::from(SEEDS[game.world.seed_idx]);
+    let here = String::from(seed_name(game.world.seed_idx));
     if e.world != here || e.organic != game.world.organic {
         let towns = |organic: bool| if organic { "organic" } else { "grid" };
         eprintln!("{}: {}: the file is for {} {}, the game starts in {} {}: no edits apply until that world is shown", host, path, e.world, towns(e.organic), here, towns(game.world.organic));

@@ -967,13 +967,16 @@ fn round_lines(gpu: &mut Gpu, game: &Game, s: &Survival, r: &Round, l: &Layout) 
     let left = (r.now.left + 999) / 1000;
     let text = if r.done.is_some() {
         String::from("the round is over")
+    } else if r.drops() > 0.0 {
+        let s = r.drops().ceil() as u32 + r.now.left / 1000;
+        format!("circle closes in {}:{}{}", s / 60, s % 60 / 10, s % 10)
     } else if r.now.left == 0 {
         String::from("the last circle")
     } else {
         format!("circle {} {}:{}{}", if r.now.closing { "closing" } else { "closes in" }, left / 60, left % 60 / 10, left % 10)
     };
     word(gpu, l, l.w / 2, y + 12 * l.text, &text, if r.now.closing { WHITE } else { GREY }, 0.9);
-    if r.done.is_none() {
+    if r.done.is_none() && r.drops() <= 0.0 {
         if let Some(far) = r.outside(s.player.x, s.player.y) {
             // the way to the middle, the distance to the edge
             let c = r.placed(r.now.current);

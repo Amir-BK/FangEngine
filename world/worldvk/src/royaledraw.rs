@@ -16,7 +16,7 @@ const COLOR: Color = Color { r: 110, g: 120, b: 255 };
 const BANDS: [(f64, f64, u8); 2] = [(-60.0, 80.0, 140), (80.0, 600.0, 66)];
 const PIECE: f64 = 150.0; // game units of the circle a piece stands for, within FEW..MANY pieces
 const FEW: usize = 24;
-const MANY: usize = 144;
+const MANY: usize = 400;
 const ROOM: usize = 1 << 20; // left in the dynamic buffer for what is drawn after it
 
 const LIGHT: Color = Color { r: 255, g: 196, b: 84 };

@@ -26,6 +26,7 @@ const PLANE: i32 = 3;
 const BOAT: i32 = 4;
 const BIKE: i32 = 5;
 const DIVE: i32 = 6;
+const CARRIED: i32 = 7; // in the aeroplane that a round of battle royale begins in
 const SAY_PARACHUTE: f64 = 300.0; // metres above the ground: from here down the screen says how it opens
 
 // Plain on purpose: white and light grey, and red for what has gone wrong.
@@ -71,6 +72,8 @@ impl Screen {
         self.dash.update(input, game);
         let mode = if game.aboard() {
             PLANE
+        } else if game.carried().is_some() {
+            CARRIED
         } else if game.dive.is_some() {
             DIVE
         } else if game.driving() {
@@ -169,6 +172,14 @@ impl Screen {
         } else if (self.mode == CAR && !dashed && !crate::dash::passenger(game)) || self.mode == BOAT || self.mode == BIKE {
             // (a boat has no instruments: its speed as the car's without them)
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
+        } else if let Some((line, t)) = game.carried() {
+            if !self.map.open {
+                if t < line.opens {
+                    banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, &format!("Over the island in {}", (line.opens - t).ceil() as i64));
+                } else {
+                    banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, &format!("Space: jump  ({} s left)", (line.shuts - t).max(0.0).ceil() as i64));
+                }
+            }
         } else if let Some(d) = &game.dive {
             let up = d.now.height(&game.world);
             let x = measure(gpu, left, foot, u, &format!("{}", nearest(up.max(0.0) as f32)), "m");
@@ -217,6 +228,8 @@ impl Screen {
             keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
+        } else if self.mode == CARRIED {
+            keys(gpu, u, shown, &["Space", "jump", "Mouse", "look", "M", "map"]);
         } else if self.mode == DIVE {
             if game.dive.map_or(false, |d| d.now.state == skydive::FALLS) {
                 keys(gpu, u, shown, &["W", "head down", "S", "spread", "A D", "aside", "Space", "parachute", "Mouse", "look"]);

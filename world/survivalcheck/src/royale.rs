@@ -1,19 +1,21 @@
-// royale - Battle Royale (worldlib's royale.rs, survival's royale.rs): each circle lies in the last; who is outside is hurt, who is inside
-// is not; twelve begin with nothing on free ground, another town each round, and nobody else ever comes; a round ends with one winner within
-// its time; a death is told with its place, and winning is told; the same seed plays the same; and bots far from where the player stands
-// still walk and fight.
+// royale - Battle Royale (worldlib's royale.rs and airdrop.rs, survival's royale.rs): each circle lies in the last; who is outside is hurt,
+// who is inside is not; twenty begin in the aeroplane with nothing, over another island each round, all of them come down on dry ground out of
+// doors before the circle's clock begins, and nobody else ever comes; a round ends with one winner within its time; a death is told with its
+// place, and winning is told; the same seed plays the same; and bots far from where the player stands still walk and fight.
 
-use fang::host::{KEY_E, KEY_RESTART};
+use fang::host::{KEY_E, KEY_FIRE, KEY_RESTART};
 use survival::item;
 use survival::mode::{self, ROYALE};
 use survival::needs::End;
 use survival::npc::{Nature, Role};
-use survival::royale::{self, Ring, SEATS, STAGES, START_R, TABLE};
+use survival::royale::{self, Ring, SEATS, STAGES, TABLE};
 use survival::weapon;
-use worldgen::island;
+use worldlib::airdrop::Air;
+use worldlib::flight::GU;
 use worldlib::game::Game;
 use worldlib::royale::{By, Round};
 use worldlib::survive_npcs::{AWAKE, PLAYER};
+use worldlib::world::World;
 
 use crate::harness::{input, survival, survival_mut, Check};
 
@@ -21,11 +23,9 @@ const STEP: f32 = 1.0 / 30.0;
 
 // As worldvk starts it, with `view` chunks of view distance.
 fn start_seeing(seed: u32, view: i32) -> (Game, bool) {
-    // (the ring of chunks is as the program's, FANG_VK_MAXVIEW's default; the view distance is what one sets in the menu)
-    let mut g = Game::with_options(48, true, true, true);
+    let mut g = Game::with_options(worldlib::royale::VIEW, true, true, true);
     g.world.set_detail(16);
     g.world.radius = view;
-    g.set_island(island::radius_from_km(10.0));
     g.world.set_rich(true);
     g.enable_houses();
     g.enable_cars();
@@ -102,63 +102,79 @@ fn rule(c: &mut Check) {
     }
     c.line(outside == 0, &format!("each next circle lies wholly in the last, for 4000 seeds ({} do not)", outside));
     c.line(jumps == 0, &format!("as time goes the circle only draws in, and the next is inside it ({} steps otherwise)", jumps));
-    c.line(ends == 4000 && long <= 8 * 60_000, &format!("it closes to nothing after {} s", long / 1000));
+    c.line(ends == 4000 && long <= 10 * 60_000, &format!("it closes to nothing after {} s", long / 1000));
     let refused = !ROYALE.with_voxel_build(Some(true)).with_blueprint_build(Some(true)).builds();
     c.line(refused && mode::find("royale").is_none() && mode::numbered(ROYALE.number).is_none(), "no switch builds in a round, and a server does not offer the mode");
 }
 
-// Everybody on the ring as it should be; what is wrong.
-fn seats(g: &mut Game) -> Vec<String> {
+// Dry ground out of doors with nothing on it?
+fn good(w: &World, p: [f64; 3]) -> bool {
+    let mut near = Vec::new();
+    let (mut x, mut y) = (p[0], p[1]);
+    let z = w.footing(x, y);
+    w.water_over(x, y) <= 0.0 && !w.inside_building(x, y, z + 10.0, &mut near) && !w.collide_circle(&mut x, &mut y, 10.0, z, &mut near)
+}
+
+// Everybody in the aeroplane as it should be; what is wrong.
+fn seats(g: &Game) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let r = round(g);
-    let at = r.at;
-    let alive = r.alive;
     let s = survival(g);
-    let mut places: Vec<[f64; 3]> = vec![[s.player.x, s.player.y, s.player.z]];
-    let armed = s.npcs.list.iter().filter(|n| weapon::def(n.hands.weapon).gun || n.hands.weapon != weapon::FISTS).count();
-    if armed > 0 || weapon::def(s.weapon()).gun || s.weapon() != weapon::FISTS {
+    let armed = s.npcs.list.iter().filter(|n| n.hands.weapon != weapon::FISTS).count();
+    if armed > 0 || s.weapon() != weapon::FISTS {
         out.push(format!("{} armed", armed));
     }
-    if s.npcs.list.iter().any(|n| n.role != Role::Fighter || n.nature != Nature::Hostile || n.band != 0) {
-        out.push("not all lone fighters".to_string());
+    if s.npcs.list.iter().any(|n| n.role != Role::Fighter || n.nature != Nature::Hostile || n.band != 0 || !matches!(n.air, Air::Aboard { .. })) {
+        out.push("not all lone fighters in the aeroplane".to_string());
     }
-    for n in s.npcs.list.iter() {
-        places.push(n.place());
+    if r.alive != SEATS || s.npcs.list.len() != SEATS as usize - 1 || g.carried().is_none() || g.character_visible() {
+        out.push(format!("{} alive, {} there", r.alive, s.npcs.list.len()));
     }
-    if alive != SEATS || places.len() != SEATS as usize {
-        out.push(format!("{} alive, {} there", alive, places.len()));
-    }
-    let guns = s.loot.ground.iter().filter(|t| survival::item::def(t.stack.item).weapon != weapon::FISTS && weapon::def(survival::item::def(t.stack.item).weapon).gun).count();
+    let guns = s.loot.ground.iter().filter(|t| weapon::def(item::def(t.stack.item).weapon).gun).count();
     if guns < SEATS as usize * 3 {
         out.push(format!("only {} guns lie about", guns));
     }
     if !s.foes.list.is_empty() {
         out.push(format!("{} zombies", s.foes.list.len()));
     }
-    let mut near = Vec::new();
-    for i in 0..places.len() {
-        let p = places[i];
-        let d = ((p[0] - at[0]) * (p[0] - at[0]) + (p[1] - at[1]) * (p[1] - at[1])).sqrt();
-        let (mut x, mut y) = (p[0], p[1]);
-        let z = g.world.footing(x, y);
-        if d > START_R as f64 || d < 0.5 * START_R as f64 {
-            out.push(format!("{} stands {} from the middle", i, d as i64));
-        }
-        if g.world.water_over(x, y) > 0.0 || g.world.inside_building(x, y, z + 10.0, &mut near) || g.world.collide_circle(&mut x, &mut y, 10.0, z, &mut near) {
-            out.push(format!("{} stands in something", i));
-        }
-        for k in 0..i {
-            let q = places[k];
-            if (p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) < 900.0 * 900.0 {
-                out.push(format!("{} beside {}", i, k));
-            }
-        }
+    // the way: over the island for a while, clear of its hills
+    let over = r.line.shuts - r.line.opens;
+    if over < 20.0 || r.line.opens < 3.0 || r.line.shuts > 60.0 {
+        out.push(format!("over the island from {:.0} to {:.0} s", r.line.opens, r.line.shuts));
+    }
+    let mut least: f64 = 1.0e9;
+    for k in 0..240 {
+        let p = r.line.at(k as f64 * 0.25);
+        least = least.min((p[2] - g.world.footing(p[0], p[1])) / GU);
+    }
+    if least < 290.0 {
+        out.push(format!("{:.0} m over a hill", least));
+    }
+    // the island: a small one, all of it there, its last circles on land
+    let n = (worldlib::royale::RADIUS as f64 / 1000.0) as i32;
+    let gaps = (-n..n).flat_map(|y| (-n..n).map(move |x| (x, y))).filter(|c| {
+        let (x, y) = (c.0 as f64 * 1000.0 + 500.0, c.1 as f64 * 1000.0 + 500.0);
+        worldgen::island::on_land(&g.world.seed, x, y, 0.0) && !g.world.has(c.0, c.1)
+    });
+    let gaps = gaps.count();
+    if gaps > 0 {
+        out.push(format!("{} chunks of the island are not there", gaps));
     }
     out
 }
 
+// Until everybody is down.
+fn land(g: &mut Game) {
+    while round(g).drops() > 0.0 {
+        run_on(g, 1, 0);
+    }
+}
+
 fn fall(g: &mut Game, how_many: usize) {
     let s = survival_mut(g);
+    for n in s.npcs.list.iter_mut() {
+        n.air = Air::No; // (nothing happens to who is still in the aeroplane)
+    }
     let mut left = how_many;
     for n in s.npcs.list.iter_mut() {
         if left > 0 && !n.dead {
@@ -189,43 +205,120 @@ fn perish(g: &mut Game) {
 fn rounds(c: &mut Check) {
     let (mut g, room) = start(1);
     let mut wrong: Vec<String> = Vec::new();
-    let mut towns: Vec<(i32, i32)> = Vec::new();
+    let mut islands: Vec<u32> = Vec::new();
     let mut full = room;
     for k in 0..7 {
-        for w in seats(&mut g) {
+        for w in seats(&g) {
             wrong.push(format!("round {}: {}", k, w));
         }
-        towns.push(round(&g).town);
-        // (something that the next round must not have)
+        islands.push(round(&g).island);
+        // (something that the next round must not have: it lies in the air, where the aeroplane was)
         let (x, y, z) = (survival(&g).player.x, survival(&g).player.y, survival(&g).player.z);
         let _ = survival_mut(&mut g).loot.lay(x, y, z, survival::bag::Stack { item: survival::item::SAWN_OFF, count: 1 }, Vec::new());
         perish(&mut g);
         again(&mut g);
-        full = full && !survival(&g).dead && !survival(&g).loot.ground.iter().any(|t| t.stack.item == survival::item::SAWN_OFF);
+        full = full && !survival(&g).dead && !survival(&g).loot.ground.iter().any(|t| t.z > 200.0 * GU);
     }
-    let mut other = 0;
-    for i in 0..towns.len() {
-        if !towns[..i].contains(&towns[i]) {
-            other += 1;
+    let other = (0..islands.len()).filter(|i| !islands[..*i].contains(&islands[*i])).count();
+    c.line(wrong.is_empty(), &format!("twenty begin unarmed in the aeroplane over an island that is all there, weapons lying about, no zombies ({} rounds{})", islands.len(), wrong.iter().take(6).map(|s| format!("; {}", s)).collect::<String>()));
+    c.line(other == 7 && full, &format!("after Enter the next round is another island, without the last one's things ({} islands in {} rounds)", other, islands.len()));
+}
+
+// The way down: the player jumps when he likes, or is put out; the bots come down where they mean to; nobody is hurt.
+fn drop(c: &mut Check) {
+    let mut wrong: Vec<String> = Vec::new();
+    let mut off: Vec<f64> = Vec::new();
+    let (mut town, mut all) = (0, 0);
+    let mut last: f64 = 0.0;
+    for seed in 20..26 {
+        let (mut g, _) = start(seed);
+        survival_mut(&mut g).npcs.ghost = true;
+        let line = round(&g).line;
+        let mut to: Vec<(u32, [f64; 2], bool)> = Vec::new();
+        for n in survival(&g).npcs.list.iter() {
+            if let Air::Aboard { to: t, .. } = n.air {
+                to.push((n.id, t, false));
+            }
+        }
+        // (over the sea the door is shut)
+        run_on(&mut g, 2, 0);
+        run_on(&mut g, 1, KEY_FIRE);
+        run_on(&mut g, 1, 0);
+        if g.carried().is_none() {
+            wrong.push(format!("seed {}: out over the sea", seed));
+        }
+        // half of them jump, the others are put out at the far coast
+        let when = if seed % 2 == 0 { line.opens + 6.0 } else { line.shuts };
+        while round(&g).drops() > 0.0 {
+            let now = round(&g).t;
+            let jumps = seed % 2 == 0 && now >= when && g.carried().is_some();
+            run_on(&mut g, 1, if jumps { KEY_FIRE } else { 0 });
+            if now > when + 0.1 && now < when + 0.2 && (g.dive.is_none() || g.carried().is_some()) {
+                wrong.push(format!("seed {}: the player has not jumped", seed));
+            }
+            for w in to.iter_mut() {
+                let n = match survival(&g).npcs.at(w.0) {
+                    Some(i) => &survival(&g).npcs.list[i],
+                    None => continue,
+                };
+                if !w.2 && n.air == Air::No {
+                    w.2 = true;
+                    last = last.max(round(&g).t - line.shuts);
+                    let p = n.place();
+                    let d = ((p[0] - w.1[0]).powi(2) + (p[1] - w.1[1]).powi(2)).sqrt() / GU;
+                    off.push(d);
+                    all += 1;
+                    town += ((p[0] * p[0] + p[1] * p[1]).sqrt() < 300.0 * GU) as i32;
+                    if !good(&g.world, p) {
+                        wrong.push(format!("seed {}: {} landed in something, {:.0} m off", seed, w.0, d));
+                    }
+                    // (unless somebody who was down before shot at him)
+                    if n.needs.health < 99.0 && n.hurt_by.0 == 0 {
+                        wrong.push(format!("seed {}: {} was hurt by the ground", seed, w.0));
+                    }
+                }
+            }
+        }
+        let still = to.iter().filter(|w| !w.2).count();
+        if still > 0 || g.dive.is_some() || survival(&g).needs.health < 99.0 {
+            wrong.push(format!("seed {}: {} still in the air, the player {}, {:.0} health", seed, still, if g.dive.is_some() { "too" } else { "down" }, survival(&g).needs.health));
         }
     }
-    c.line(wrong.is_empty(), &format!("twelve begin unarmed on free ground round the ring, weapons lying about, no zombies ({} rounds{})", towns.len(), wrong.iter().take(6).map(|s| format!("; {}", s)).collect::<String>()));
-    c.line(other >= 6 && full, &format!("after Enter the next round is another town, without the last one's things ({} towns in {} rounds)", other, towns.len()));
+    off.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let (half, most) = (off[off.len() / 2], off[off.len() * 95 / 100]);
+    c.line(wrong.is_empty(), &format!("all are down on dry open ground unhurt before the circle's clock begins, the last bot {:.0} s after the far coast{}", last, wrong.iter().take(8).map(|s| format!("; {}", s)).collect::<String>()));
+    c.line(half < 25.0 && most < 80.0, &format!("the bots land where they mean to: half within {:.0} m, 95 % within {:.0} m; {} of {} in the town", half, most, town, all));
 }
 
 fn inside_and_outside(c: &mut Check) {
     let (mut g, _) = start(2);
     // (nobody sees him: what hurts is the circle alone)
     survival_mut(&mut g).npcs.ghost = true;
+    land(&mut g);
+    // the first circle holds the whole island: the clock is put on to where the second one stands
+    let late = (TABLE[0].wait + TABLE[0].shrink) as f64 / 1000.0 + 1.0;
+    if let Some(r) = survival_mut(&mut g).round.as_mut() {
+        r.t += late;
+    }
+    run_on(&mut g, 1, 0);
+    let ring = round(&g).placed(round(&g).now.current);
+    g.teleport(ring[0], ring[1], 0.0);
     run_on(&mut g, 150, 0);
     let inside = survival(&g).needs.health;
-    let at = round(&g).at;
-    let there = g.teleport(at[0] + START_R as f64 + 700.0, at[1], 0.0);
+    let mut there = false;
+    for k in 0..16 {
+        let a = k as f32 * 0.3927;
+        let d = ring[2] + 1200.0;
+        there = there || g.teleport(ring[0] + fang::math::cos(a) as f64 * d, ring[1] + fang::math::sin(a) as f64 * d, 0.0) && round(&g).outside(g.ch.x, g.ch.y).is_some() && !g.ch.swimming;
+        if there {
+            break;
+        }
+    }
     let out = round(&g).outside(g.ch.x, g.ch.y);
     let before = survival(&g).needs.health;
     run_on(&mut g, 150, 0);
     let lost = before - survival(&g).needs.health;
-    c.line(inside >= 99.9 && there && out.is_some() && lost > 4.0 && lost < 6.5, &format!("unhurt inside the circle, {:.0} health gone in 5 s outside it", lost));
+    c.line(inside >= 99.9 && there && out.is_some() && lost > 5.0 * TABLE[1].harm as f64 - 1.0 && lost < 5.0 * TABLE[1].harm as f64 + 1.5, &format!("unhurt inside the circle, {:.0} health gone in 5 s outside it", lost));
     // to the end of it
     survival_mut(&mut g).needs.health = 0.5;
     run_on(&mut g, 30, 0);
@@ -237,6 +330,7 @@ fn inside_and_outside(c: &mut Check) {
 fn places_and_winning(c: &mut Check) {
     let (mut g, _) = start(3);
     survival_mut(&mut g).npcs.ghost = true;
+    // (all of them still in the aeroplane or under a canopy: nobody has shot anybody yet)
     run_on(&mut g, 30, 0);
     fall(&mut g, 3);
     run_on(&mut g, 2, 0);
@@ -244,18 +338,18 @@ fn places_and_winning(c: &mut Check) {
     let alive = round(&g).alive;
     perish(&mut g);
     let d = round(&g).done;
-    c.line(alive == 9 && slain == 3 && d.map_or(false, |d| !d.won && d.place == 9), &format!("with three down, dying is 9th of 12 ({} alive, {} by the player, place {})", alive, slain, d.map_or(0, |d| d.place)));
+    c.line(alive == SEATS - 3 && slain == 3 && d.map_or(false, |d| !d.won && d.place == SEATS - 3), &format!("with three down, dying is 17th of 20 ({} alive, {} by the player, place {})", alive, slain, d.map_or(0, |d| d.place)));
     again(&mut g);
     survival_mut(&mut g).npcs.ghost = true;
     run_on(&mut g, 30, 0);
-    fall(&mut g, 11);
+    fall(&mut g, SEATS as usize - 1);
     run_on(&mut g, 2, 0);
     let d = round(&g).done;
     let won = d.map_or(false, |d| d.won && d.place == 1 && d.by == By::Nobody) && round(&g).winner == Some(PLAYER) && !survival(&g).dead;
     let kills = survival(&g).npcs.slain;
     let health = survival(&g).needs.health;
-    run_on(&mut g, 30 * 400, 0);
-    c.line(won && kills == 11 && !survival(&g).dead && survival(&g).needs.health >= health - 0.1, &format!("the last one alive is told that he won, and the circle leaves him be ({} kills)", kills));
+    run_on(&mut g, 30 * 620, 0);
+    c.line(won && kills == SEATS - 1 && !survival(&g).dead && survival(&g).needs.health >= health - 0.1, &format!("the last one alive is told that he won, and the circle leaves him be ({} kills)", kills));
     let number = g.royale.as_ref().map_or(0, |r| r.number);
     again(&mut g);
     let fresh = g.royale.as_ref().map_or(false, |r| r.number == number + 1) && round(&g).done.is_none() && round(&g).alive == SEATS;
@@ -263,7 +357,7 @@ fn places_and_winning(c: &mut Check) {
     // both in the same step
     survival_mut(&mut g).npcs.ghost = true;
     run_on(&mut g, 30, 0);
-    fall(&mut g, 11);
+    fall(&mut g, SEATS as usize - 1);
     let s = survival_mut(&mut g);
     s.needs.health = 0.0;
     s.needs.end = End::Killed;
@@ -272,21 +366,21 @@ fn places_and_winning(c: &mut Check) {
     c.line(tie, "if the last of the others and the player fall in the same step, the player has won");
 }
 
-// Rounds that are left to run with the player standing where he began: they end, with one winner.
+// Rounds that are left to run with the player standing where he came down: they end, with one winner.
 fn idle(c: &mut Check) {
     let mut long: f64 = 0.0;
     let mut bad: Vec<String> = Vec::new();
     let mut shot = 0;
     for seed in [4, 5, 6] {
         let (mut g, _) = start(seed);
-        // (one where he began, whom the circle may take; two in the middle of the town, where the others come)
+        // (one where he came down, whom the circle may take; two in the middle of the town, where the others come)
         if seed != 4 {
-            let at = round(&g).at;
-            g.teleport(at[0], at[1], 0.0);
+            land(&mut g);
+            g.teleport(0.0, 0.0, 0.0);
         }
         let mut frames = 0;
         let mut most = 0;
-        while frames < 30 * 445 && round(&g).winner.is_none() {
+        while frames < 30 * 730 && round(&g).winner.is_none() {
             run_on(&mut g, 30, 0);
             frames += 30;
             most = most.max(survival(&g).npcs.list.len() + survival(&g).foes.list.len() + survival(&g).npcs.comes.on as usize);
@@ -307,11 +401,11 @@ fn idle(c: &mut Check) {
             None => bad.push(format!("seed {}: the player's end is not told", seed)),
         }
     }
-    c.line(bad.is_empty() && long <= 445.0, &format!("a round with a player who stands idle ends with one winner, at the latest after {:.0} s, and nobody else comes{}", long, bad.iter().map(|s| format!("; {}", s)).collect::<String>()));
+    c.line(bad.is_empty() && long <= 730.0, &format!("a round with a player who stands idle ends with one winner, at the latest after {:.0} s, and nobody else comes{}", long, bad.iter().map(|s| format!("; {}", s)).collect::<String>()));
     c.line(shot >= 1, &format!("who killed him is told: a bot with its name, level and weapon ({} of 3)", shot));
 }
 
-// The player at the ring's edge, unseen: the bots at the other side, farther than zombies and people wake elsewhere, walk and fight.
+// The player where he came down when he was put out at the far coast, unseen: the bots at the other side, farther than zombies and people wake elsewhere, walk and fight.
 fn far_side(c: &mut Check) {
     let mut far = 0;
     let mut walked = 0;
@@ -322,9 +416,10 @@ fn far_side(c: &mut Check) {
         // (the least one can set: the far side of the circle is beyond it)
         let (mut g, _) = start_seeing(seed, 4);
         survival_mut(&mut g).npcs.ghost = true;
+        land(&mut g);
         let from = (g.ch.x, g.ch.y);
         let mut who: Vec<(u32, [f64; 3], f64, bool)> = Vec::new();
-        for n in survival(&g).npcs.list.iter() {
+        for n in survival(&g).npcs.list.iter().filter(|n| !n.dead) {
             let p = n.place();
             let d = ((p[0] - from.0) * (p[0] - from.0) + (p[1] - from.1) * (p[1] - from.1)).sqrt();
             who.push((n.id, p, 0.0, d > AWAKE));
@@ -342,10 +437,13 @@ fn far_side(c: &mut Check) {
         }
         for w in who.iter() {
             if w.3 {
-                far += 1;
-                // (30 m of walking in 75 s; 10 m for one who was killed on the way)
+                // (30 m of walking in 75 s, unless he was killed on the way)
                 let fallen = survival(&g).npcs.at(w.0).map_or(true, |i| survival(&g).npcs.list[i].dead);
-                if w.2 > 1000.0 || fallen && w.2 > 330.0 {
+                if fallen && w.2 <= 330.0 {
+                    continue; // (killed where he had just come down)
+                }
+                far += 1;
+                if w.2 > 1000.0 || fallen {
                     walked += 1;
                 } else {
                     still.push(format!("seed {} number {} walked {}", seed, w.0, w.2 as i64));
@@ -365,9 +463,9 @@ fn far_side(c: &mut Check) {
 fn same(c: &mut Check) {
     let tell = |seed: u32| -> String {
         let (mut g, _) = start(seed);
-        run_on(&mut g, 30 * 60, 0);
+        run_on(&mut g, 30 * 150, 0);
         let r = round(&g);
-        let mut s = format!("{:?} {} {:.3}", r.town, r.alive, survival(&g).needs.health);
+        let mut s = format!("{:?} {} {:.3}", r.island, r.alive, survival(&g).needs.health);
         for n in survival(&g).npcs.list.iter() {
             let p = n.place();
             s.push_str(&format!(" {},{},{:.1}", p[0] as i64, p[1] as i64, n.needs.health));
@@ -381,6 +479,7 @@ fn same(c: &mut Check) {
 pub fn run(c: &mut Check) {
     rule(c);
     rounds(c);
+    drop(c);
     inside_and_outside(c);
     places_and_winning(c);
 }
@@ -440,23 +539,25 @@ pub fn run_loot(c: &mut Check) {
         let (mut g, _) = start(seed);
         survival_mut(&mut g).npcs.ghost = true;
         let at = round(&g).at;
-        let seat = [survival(&g).player.x, survival(&g).player.y];
-        let mut near: f64 = 1.0e9;
+        let to: Vec<[f64; 2]> = survival(&g).npcs.list.iter().filter_map(|n| if let Air::Aboard { to, .. } = n.air { Some(to) } else { None }).collect();
+        let mut near: Vec<f64> = vec![1.0e9; to.len()];
+        let nearer = |near: &mut Vec<f64>, x: f64, y: f64| {
+            for (i, p) in to.iter().enumerate() {
+                near[i] = near[i].min(((x - p[0]).powi(2) + (y - p[1]).powi(2)).sqrt());
+            }
+        };
         for t in survival(&g).loot.ground.iter().filter(|t| gun(t.stack.item)) {
-            near = near.min(((t.x - seat[0]).powi(2) + (t.y - seat[1]).powi(2)).sqrt());
+            nearer(&mut near, t.x, t.y);
         }
         let mut seen: Vec<(u64, u64)> = Vec::new();
         for k in 0..81 {
             let (dx, dy) = ((k % 9 - 4) as f64 * 1500.0, (k / 9 - 4) as f64 * 1500.0);
-            if (dx * dx + dy * dy).sqrt() > START_R as f64 {
-                continue;
-            }
             g.teleport(at[0] + dx, at[1] + dy, 0.0);
             run_on(&mut g, 12, 0);
             for slot in g.world.slots.iter() {
                 for h in slot.open.iter() {
                     let key = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
-                    if ((h.spec.lcx - at[0]).powi(2) + (h.spec.lcy - at[1]).powi(2)).sqrt() > START_R as f64 || !worldgen::civic::homes(h.spec.civic) || seen.contains(&key) {
+                    if !worldgen::civic::homes(h.spec.civic) || seen.contains(&key) {
                         continue;
                     }
                     if let Some(things) = survival(&g).things_in(&h.spec) {
@@ -468,13 +569,13 @@ pub fn run_loot(c: &mut Check) {
                         open += things.iter().any(|t| gun(t.stack.item) && !t.inside) as i32;
                         fed += things.iter().filter(|t| item::def(t.stack.item).food > 0.0 || t.stack.item == item::WATER).count();
                         for t in things.iter().filter(|t| gun(t.stack.item)) {
-                            near = near.min(((t.x - seat[0]).powi(2) + (t.y - seat[1]).powi(2)).sqrt());
+                            nearer(&mut near, t.x, t.y);
                         }
                     }
                 }
             }
         }
-        farthest = farthest.max(near);
+        farthest = near.iter().fold(farthest, |a, b| a.max(*b));
         g.teleport(at[0], at[1], 0.0);
         run_on(&mut g, 20, 0);
         let specs: Vec<worldlib::town::HouseSpec> = g.world.slots.iter().flat_map(|s| s.open.iter().map(|h| h.spec)).collect();
@@ -493,7 +594,7 @@ pub fn run_loot(c: &mut Check) {
     }
     c.line(tried >= 6 && took == tried, &format!("a gun that lies in a house and its rounds are taken with E and it is in the hands ({} of {})", took, tried));
     c.line(homes >= 40 && open * 100 >= homes * 95 && fed == 0, &format!("in a round nearly every house has a gun that lies open: {} of {}, {} have one at all, {:.1} guns a house, {} things to eat", open, homes, armed, guns as f64 / homes.max(1) as f64, fed));
-    c.line(farthest * 0.03 < 60.0, &format!("and the nearest gun is never far from where the player begins: {:.0} m at most", farthest * 0.03));
+    c.line(farthest * 0.03 < 250.0, &format!("and the nearest gun is never far from where one comes down: {:.0} m at most", farthest * 0.03));
 }
 
 // The long ones, parts of their own so that they run beside the others.

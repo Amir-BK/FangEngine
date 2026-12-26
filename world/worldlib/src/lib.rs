@@ -3,6 +3,7 @@
 // (game.rs). The software binary (world/world) and the Vulkan one (world/worldvk) are both a thin loop around it.
 pub mod afar; // the vehicles that stand too far off for those that keep them
 pub mod airbase;
+pub mod airdrop; // a round of battle royale begins in an aeroplane
 pub mod airfield;
 pub mod barn;
 pub mod samples; // one building of every kind, for the tools
