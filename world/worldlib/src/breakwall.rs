@@ -519,7 +519,7 @@ fn apart(p: &Vec<Vec3>, lo: f32, hi: f32, of: &dyn Fn(Vec3) -> f32) -> bool {
 }
 
 // A flat piece with straight edges cut in two: where `of` is above nothing, and where it is below.
-fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<Vec3>) {
+pub(crate) fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<Vec3>) {
     let mut yes: Vec<Vec3> = Vec::new();
     let mut no: Vec<Vec3> = Vec::new();
     for k in 0..p.len() {

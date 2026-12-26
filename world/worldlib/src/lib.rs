@@ -22,6 +22,7 @@ pub mod carbody;
 pub mod blocks;
 pub mod logs; // the trees that have been felled
 pub mod ruins; // the houses that have come down
+pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
 pub mod wreck; // broken furniture and doors

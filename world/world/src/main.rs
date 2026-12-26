@@ -141,6 +141,7 @@ fn main() {
     }
     let mut announced = false;
     let mut figures: Vec<Figure> = Vec::new(); // survival: its zombies, listed for the crowd's drawing
+    let mut ruins = worldlib::ruindraw::Plain::new(); // the houses that have come down
 
     loop {
         let input = match host.poll() {
@@ -224,6 +225,9 @@ fn main() {
             game.world.blocks.draw(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
             props.finish();
             r.draw_batch(&props, Vec3::ZERO);
+        }
+        for (mesh, at) in ruins.list(&mut game.world, game.cam.x, game.cam.y, game.ox, game.oy) {
+            r.draw_batch(mesh, at); // the houses that have come down
         }
         // the see-through propeller disc goes over everything opaque, under the HUD
         for v in game.plane_views().iter() {

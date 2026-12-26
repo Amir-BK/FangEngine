@@ -11,7 +11,7 @@ use worldgen::terrain::Ctx;
 
 use crate::collide;
 use crate::game::Game;
-use crate::housewalk::{to_local, to_world, Block, Cut, GROUND_UP, OUTER_T};
+use crate::housewalk::{self, to_local, to_world, Block, Cut, PlanSlot, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
 use crate::things;
 use crate::town::{self, HouseSpec};
@@ -23,7 +23,7 @@ pub const HEARD: u8 = 1; // it is on its way down
 pub const LANDED: u8 = 2; // it is down, and whom it hit has been hit
 
 const PULL: f64 = 327.0; // units a second faster in each: 9.81 m/s2
-const SKIRT: f64 = 0.8; // the rubble runs out so steeply round the walls, down to the ground
+pub(crate) const SKIRT: f64 = 0.8; // the rubble runs out so steeply round the walls, down to the ground
 const RUNS_OUT: f64 = 130.0; // and no farther than this
 const RISES: f64 = 0.3; // the heap begins to grow at this part of the fall
 const AT_WALLS: f64 = 0.3; // of its height it has where the walls stood
@@ -41,6 +41,8 @@ pub struct Ruin {
     pub holes: Vec<Cut>, // the pieces of its walls that were out by then, for the picture of its fall
     pub high: f64,       // the heap over its base
     pub seed: u32,
+    pub own: (i32, i32), // the chunk that draws the house as it stood (of the lot's origin, or of the footprint's middle: town::houses)
+    pub bare: bool,      // that chunk has been made again without it
 }
 
 // A house that is about to come down.
@@ -182,11 +184,12 @@ pub struct Ruins {
     pub list: Vec<Ruin>,
     pub cracks: Vec<Crack>,
     pub stamp: u64, // another whenever one gives way, lies or goes: for who keeps something made of them
+    pub within: Vec<PlanSlot>, // the plans of those on their way down, which went with their names: for who draws them (ruindraw.rs)
 }
 
 impl Ruins {
     pub fn none() -> Ruins {
-        Ruins { list: Vec::new(), cracks: Vec::new(), stamp: 0 }
+        Ruins { list: Vec::new(), cracks: Vec::new(), stamp: 0, within: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
@@ -287,9 +290,14 @@ impl World {
         for c in self.ruins.cracks.iter_mut() {
             c.left -= dt;
         }
+        let list = &self.ruins.list;
+        self.ruins.within.retain(|p| list.iter().any(|r| r.spec.lcx == p.x && r.spec.lcy == p.y && !r.lies()));
         for i in 0..self.ruins.list.len() {
             let (age, x, y) = (self.ruins.list[i].age, self.ruins.list[i].spec.lcx, self.ruins.list[i].spec.lcy);
-            if age >= collapse::TAKES || age <= 0.0 && self.drawn_yet(x, y) {
+            if !self.ruins.list[i].bare && !self.drawn_yet(x, y) {
+                self.ruins.list[i].bare = true;
+            }
+            if age >= collapse::TAKES || age <= 0.0 && !self.ruins.list[i].bare {
                 continue;
             }
             self.ruins.list[i].age = (age + dt).min(collapse::TAKES);
@@ -311,10 +319,41 @@ impl World {
 
     // Is the chunk that draws the house of this lot still to be made again without it?
     pub fn drawn_yet(&self, x: f64, y: f64) -> bool {
-        match self.get(chunk_of(x), chunk_of(y)) {
+        let (cx, cy) = match self.ruins.list.iter().find(|r| r.spec.lcx == x && r.spec.lcy == y) {
+            Some(r) => r.own,
+            None => (chunk_of(x), chunk_of(y)),
+        };
+        match self.get(cx, cy) {
             Some(i) => self.slots[i].stale,
             None => false,
         }
+    }
+
+    // The heap that house `s` would leave as it stands now, with the pieces broken out of its walls so far.
+    pub(crate) fn ruin_of(&mut self, s: &HouseSpec, stuff: u8) -> Ruin {
+        let (x, y) = town::house_centre(s);
+        let mut own = (chunk_of(x), chunk_of(y));
+        for (spec, cx, cy) in things::house_specs_near(self, x, y, 2.0).iter() {
+            if spec.lcx == s.lcx && spec.lcy == s.lcy {
+                own = (*cx, *cy);
+            }
+        }
+        let mut holes: Vec<Cut> = Vec::new();
+        for h in self.doors.holes.iter() {
+            if h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy {
+                holes.push(h.cut);
+            }
+        }
+        let ctx = Ctx::new(&self.seed, &mut self.cache, chunk_of(s.lcx), chunk_of(s.lcy));
+        let mut foot = s.base;
+        for k in 0..4 {
+            let a = s.shift + (if k % 2 == 0 { -0.5 } else { 0.5 }) * s.w;
+            let f = s.front_b - (if k / 2 == 0 { 0.0 } else { s.d });
+            let (px, py) = to_world(s, a, f);
+            foot = foot.min(ctx.ground(px, py));
+        }
+        let roof = town::far_rise(s);
+        Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: false, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32), own: own, bare: false }
     }
 
     // The house comes down. It is a house gone from the edits from now on, and what is kept under its name goes (change_edits). `near`: where the player is.
@@ -336,29 +375,20 @@ impl World {
         if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + 1 > edits::MAX_EDITS {
             return false;
         }
-        let (x, y) = town::house_centre(s);
+        let mut r = self.ruin_of(s, stuff);
+        let (x, y) = (r.x, r.y);
+        let own = r.own;
+        if let Some(i) = housewalk::find_plan(&self.plans, s) {
+            let plan = self.plans.remove(i);
+            self.ruins.within.push(plan);
+        }
         let lines = e.places.len();
         e.places.retain(|p| p.kind != edits::HOUSE || p.x != s.lcx || p.y != s.lcy);
         let placed = e.places.len() < lines;
+        r.placed = placed;
         if !placed {
             e.removals.push(edits::Removal { kind: edits::HOUSE, x: x, y: y, r: 1.5, line: 0 });
         }
-        let mut holes: Vec<Cut> = Vec::new();
-        for h in self.doors.holes.iter() {
-            if h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy {
-                holes.push(h.cut);
-            }
-        }
-        let ctx = Ctx::new(&self.seed, &mut self.cache, chunk_of(s.lcx), chunk_of(s.lcy));
-        let mut foot = s.base;
-        for k in 0..4 {
-            let a = s.shift + (if k % 2 == 0 { -0.5 } else { 0.5 }) * s.w;
-            let f = s.front_b - (if k / 2 == 0 { 0.0 } else { s.d });
-            let (px, py) = to_world(s, a, f);
-            foot = foot.min(ctx.ground(px, py));
-        }
-        let roof = town::far_rise(s);
-        let r = Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: placed, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) };
         self.ruins.cracks.retain(|c| c.spec.lcx != s.lcx || c.spec.lcy != s.lcy);
         if let Some((gx, gy)) = self.ruins.add(r, near.0, near.1) {
             for c in self.slots.iter_mut() {
@@ -384,7 +414,7 @@ impl World {
         // follow one by one.
         for i in 0..self.slots.len() {
             let (cx, cy) = (self.slots[i].cx, self.slots[i].cy);
-            if !self.slots[i].live || (cx == chunk_of(s.lcx) && cy == chunk_of(s.lcy)) {
+            if !self.slots[i].live || (cx, cy) == own {
                 continue;
             }
             if self.slots[i].stale && !was[i] {

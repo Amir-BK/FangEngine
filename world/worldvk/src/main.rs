@@ -93,6 +93,7 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod ruinmesh; // the houses that come down
 mod invdraw; // survival: the inventory window on the screen (worldlib's invwin),
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
@@ -686,6 +687,7 @@ struct Scene {
     landmarks: landmarks::Landmarks,
     afar: afardraw::AfarDraw,
     house_meshes: housemesh::HouseMeshes,
+    ruins: ruinmesh::RuinMeshes,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
@@ -752,6 +754,7 @@ impl Scene {
             landmarks: landmarks::Landmarks::new(),
             afar: afardraw::AfarDraw::new(),
             house_meshes: housemesh::HouseMeshes::new(),
+            ruins: ruinmesh::RuinMeshes::new(),
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
@@ -997,6 +1000,9 @@ impl Scene {
             }
             self.split.roads = micros(t);
         }
+        if !self.again {
+            self.ruins.update(gpu, game); // the houses that have come down (before begin_frame: it uploads)
+        }
         // one step of the birds: queued here, recorded by begin_frame before the render pass
         if self.birds_n > 0 {
             if self.birds.is_none() {
@@ -1168,6 +1174,7 @@ impl Scene {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
+        self.ruins.draw(gpu, game, &self.house_meshes, self.houses.as_ref());
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
