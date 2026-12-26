@@ -1,0 +1,257 @@
+// Aircraft on the server, for tools/check-together.sh (docs/design/vehicles.md, V4c). Like the drivers of wheels.rs, whose players these are,
+// nobody here goes ahead of the server: they send what is pressed and take what the server says. Before the check the players are put beside
+// an An-2 at the end of a runway and beside a helicopter on its spot (`carry`). What the server says of the bits of a ride is held against
+// what the same code gives here, stepped with the inputs that the server says are in them.
+
+use worldlib::fleet::{self, Home, Ride, Stand, DIVER, HELICOPTER, PLANE, STANDS};
+use worldlib::ride::MORE;
+use worldlib::obstacle::Obstacle;
+use worldlib::walker::{self, Press, STEPS};
+use worldlib::world::World;
+
+use crate::ladder::{end, put_in};
+use crate::wheels::{homes, line_of, record, settle_round, write_records, Gang, Wheel};
+use crate::Check;
+
+const METRE: f64 = 1.0 / 0.03; // game units
+const AN2: u32 = 1; // the record that `carry` writes
+// The players.
+const PILOT: usize = 0; // of the An-2
+const SECOND: usize = 1;
+const STAYS: usize = 2; // stands where they took off
+
+// ---- before the check
+
+fn carry(mut world: World, save: &str, kept: &str) {
+    let mut check = Check::new();
+    let land = walker::landing(&world);
+    let _ = world.airfield_near(land.0, land.1);
+    let mut fields: Vec<_> = world.cache.air.fixed.iter().filter(|a| a.ok).cloned().collect();
+    fields.sort_by(|a, b| (a.cx - land.0).hypot(a.cy - land.1).total_cmp(&(b.cx - land.0).hypot(b.cy - land.1)));
+    let mut near: Vec<Obstacle> = Vec::new();
+    let mut done = false;
+    for af in fields.iter() {
+        let mut found: Vec<(Home, Stand)> = Vec::new();
+        for (kind, rotor) in [(PLANE, false), (HELICOPTER, true)] {
+            let p = worldlib::flight::spot(af, rotor);
+            settle_round(&mut world, p, 2);
+            let home = Home { kind: kind, cx: (p.0 / 1000.0).floor() as i32, cy: (p.1 / 1000.0).floor() as i32, n: 0 };
+            if let Some(s) = fleet::seeded(&mut world, &home) {
+                found.push((home, s));
+            }
+        }
+        if found.len() != 2 {
+            continue;
+        }
+        let (plane, mut stand) = found[0];
+        let (heli, on) = found[1];
+        // (from its spot the An-2 runs into what stands there)
+        let at = af.world(af.end * 9200.0, 0.0);
+        stand.x = at.0.to_bits();
+        stand.y = at.1.to_bits();
+        stand.angle = (-af.end * af.dy).atan2(-af.end * af.dx).to_bits();
+        settle_round(&mut world, at, 2);
+        let ride = fleet::starts(&world, &stand);
+        let beside = fleet::beside(&world, &ride, 0, true, &mut near);
+        settle_round(&mut world, (f64::from_bits(on.x), f64::from_bits(on.y)), 2);
+        let other = fleet::starts(&world, &on);
+        let other = fleet::beside(&world, &other, 0, true, &mut near);
+        let (door, hatch) = match (beside, other) {
+            (Some(a), Some(b)) => (a.place(), b.place()),
+            _ => continue,
+        };
+        // the one who stays is three metres farther from it
+        let (dx, dy) = (door[0] - at.0, door[1] - at.1);
+        let out = 3.0 * METRE / dx.hypot(dy).max(1.0);
+        let third = [door[0] + dx * out, door[1] + dy * out, door[2]];
+        let spots: Vec<(f64, f64, f64)> = [door, door, third, hatch, hatch].iter().map(|p| (p[0], p[1], p[2])).collect();
+        let moved = put_in(save, kept, &spots);
+        std::fs::write(format!("{}.homes", kept), format!("{}{}", line_of(&plane), line_of(&heli))).unwrap();
+        let mut records = Vec::new();
+        record(&mut records, AN2, &(plane, stand, ride.bytes()), [(at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32], 0);
+        let written = write_records(save, 1, &records);
+        check.line(written && moved == 5, &format!("an An-2 is written into the save at the end of a runway, and {} players put beside it and beside a helicopter", moved));
+        done = true;
+        break;
+    }
+    if !done {
+        check.line(false, "an airfield with an An-2 and a helicopter");
+    }
+    end(&check);
+}
+
+// ---- what a ride's bits are held against
+
+// The ride that one player drives, as this program makes it from his inputs.
+struct Replay {
+    id: u32,
+    ride: Option<Ride>,
+    turn: u8,
+    upto: u32, // the last input that is in it
+    seen: usize,
+    judged: u32,
+    wrong: u32,
+    let_go: u32, // the server had more inputs than it keeps, and let some go: not judged
+}
+
+impl Replay {
+    // Taken up anew: the next that is told is where it starts.
+    fn new(g: &Gang, k: usize, id: u32) -> Replay {
+        Replay { id: id, ride: None, turn: g.all[k].turn, upto: 0, seen: g.all[k].ridden.len(), judged: 0, wrong: 0, let_go: 0 }
+    }
+
+    fn take(&mut self, world: &mut World, w: &Wheel) {
+        while self.seen < w.ridden.len() {
+            let r = &w.ridden[self.seen];
+            self.seen += 1;
+            if r.id != self.id || r.kind == DIVER {
+                continue;
+            }
+            let mut ride = match self.ride {
+                Some(ride) => ride,
+                None => {
+                    self.ride = Ride::from_bytes(r.kind, &r.bits);
+                    self.upto = r.answered;
+                    continue;
+                }
+            };
+            // the inputs that have come into it since
+            let new: Vec<(Press, u8)> = w.pressed.iter().filter(|p| p.0 > self.upto && p.0 <= r.answered).map(|p| (p.1, p.2)).collect();
+            self.upto = r.answered;
+            if new.len() > 12 {
+                self.ride = Ride::from_bytes(r.kind, &r.bits);
+                self.let_go += 1;
+                continue;
+            }
+            for (&id, t) in w.stands.iter() {
+                world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2], z: t.tilt.0, pitch: t.tilt.1, roll: t.tilt.2 });
+            }
+            let mut near = Vec::new();
+            for (press, turn) in new {
+                let press = if turn == self.turn { press } else { ride.still(&press) };
+                let c = ride.chunk();
+                world.settle(c[0], c[1], walker::NEAR);
+                let _ = fleet::step(world, &mut ride, Some(&press), &mut near);
+            }
+            self.judged += 1;
+            if ride.bytes() != r.bits {
+                self.wrong += 1;
+                self.ride = Ride::from_bytes(r.kind, &r.bits);
+            } else {
+                self.ride = Some(ride);
+            }
+        }
+    }
+
+    fn says(&self, check: &mut Check, what: &str) {
+        let ok = self.wrong == 0 && self.judged > 30 && self.let_go * 10 < self.judged;
+        check.line(ok, &format!("{}: every Ride that its pilot is told is bit for bit what this program makes of his inputs: {} told, {} not so, {} not judged", what, self.judged, self.wrong, self.let_go));
+    }
+}
+
+// ---- at the stick
+
+// What `k` presses at the stick, until it is changed: ahead over 128 puts the nose down, the lever goes by the held keys.
+fn stick(g: &mut Gang, k: usize, ahead: u8, held: u16) {
+    g.all[k].keys = (ahead, 128, held, 0);
+    g.all[k].pitch = 0;
+}
+
+fn rest_of(g: &mut Gang, k: usize) {
+    g.all[k].keys = (128, 128, 0, 0);
+    g.all[k].pitch = 16384;
+}
+
+fn flat(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+// Where `k` is told that the record stands, in game units.
+fn stands_at(g: &Gang, k: usize, id: u32) -> Option<[f64; 3]> {
+    g.all[k].stands.get(&id).map(|t| [f64::from_bits(t.at[0]), f64::from_bits(t.at[1]), 0.0])
+}
+
+fn seats(g: &Gang, k: usize, id: u32) -> Vec<u16> {
+    g.all[k].stands.get(&id).map_or(Vec::new(), |t| t.seats.iter().cloned().filter(|&s| s != 0).collect())
+}
+
+// Where `k` is told that the vehicle that moves is, in game units: x, y, z.
+fn rolls_at(g: &Gang, k: usize, id: u32) -> Option<[f64; 3]> {
+    g.all[k].rolls.get(&id).map(|r| [r.x, r.y, r.z].map(|v| ((v as f64) - 2147483648.0) / 256.0))
+}
+
+// ---- the check
+
+// On the ground: in, over to the pilot's place, out, and the aircraft stands there again for all.
+fn ground(g: &mut Gang, check: &mut Check, an2: Home) {
+    let first = g.board(PILOT, an2, AN2);
+    let second = g.board(SECOND, an2, AN2);
+    let who = [g.all[PILOT].who, g.all[SECOND].who];
+    let told = g.until(5.0, move |g| seats(g, STAYS, AN2) == who.to_vec());
+    check.line(first && second && told && g.all[PILOT].place == 0 && g.all[SECOND].place == 1, "two get into the An-2, the first at the stick, and the third is told who sits where");
+    g.run(1.0);
+    let at = stands_at(g, STAYS, AN2);
+    let out = g.leave(PILOT);
+    g.run(0.5);
+    let beside = match (at, g.all[PILOT].own) {
+        (Some(at), Some(own)) => flat(at, own) / METRE,
+        _ => 1.0e9,
+    };
+    check.line(out && beside < 8.0, &format!("the pilot gets out on the ground, and stands beside it, {:.1} m from its middle", beside));
+    g.all[SECOND].say(wire_rs::ask::Ask::Board { kind: 0, area_x: 0, area_y: 0, n: 0, id: AN2, place: 0 });
+    let over = g.until(5.0, |g| g.all[SECOND].place == 0 && g.all[SECOND].id == AN2);
+    check.line(over, "the other moves over to the stick");
+    let out = g.leave(SECOND);
+    let stood = g.until(10.0, |g| seats(g, STAYS, AN2).is_empty() && g.all[STAYS].stands.get(&AN2).map_or(false, |t| t.how == STANDS));
+    check.line(out && stood, "and out: it stands there for all, with nobody in it");
+}
+
+// Off the ground from the end of the runway: full lever, and after 20 s the nose held a little up, so that it climbs.
+fn take_off(g: &mut Gang, world: &mut World, check: &mut Check, an2: Home) -> Replay {
+    g.run(0.5);
+    let in_again = g.board(PILOT, an2, AN2) && g.board(SECOND, an2, AN2);
+    g.run(1.0);
+    let mut replay = Replay::new(g, PILOT, AN2);
+    let from = g.all[PILOT].seq;
+    let ground = g.all[PILOT].own.map_or(0.0, |o| o[2]);
+    let (mut far, mut high) = (0.0_f64, 0.0_f64);
+    let limit = g.now() + 75.0;
+    while g.now() < limit && (far < 1300.0 * METRE || high < 60.0 * METRE) {
+        let t = g.all[PILOT].seq - from;
+        let up = t > 20 * STEPS && t < 45 * STEPS;
+        stick(g, PILOT, if up { 96 } else { 128 }, MORE);
+        g.frame();
+        replay.take(world, &g.all[PILOT]);
+        if let (Some(at), Some(own)) = (rolls_at(g, STAYS, AN2), g.all[STAYS].own) {
+            far = far.max(flat(at, own));
+            high = high.max(at[2] - ground);
+        }
+    }
+    check.line(in_again && far >= 1300.0 * METRE && far <= 3100.0 * METRE && high >= 60.0 * METRE, &format!("it takes off: the one who stays is told of it {:.0} m away and {:.0} m up", far / METRE, high / METRE));
+    replay
+}
+
+fn fly(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(1), "five come: two beside an An-2 at the end of a runway, one who stays there, two beside a helicopter");
+    g.run(1.0);
+    ground(&mut g, &mut check, homes[0]);
+    let replay = take_off(&mut g, &mut world, &mut check, homes[0]);
+    replay.says(&mut check, "the An-2");
+    rest_of(&mut g, PILOT);
+    end(&check);
+}
+
+pub fn part(world: World, stamp: u32, args: &[String]) {
+    let a = |n: usize| args[n].as_str();
+    match a(0) {
+        "carry" => carry(world, a(1), a(2)),
+        "fly" => fly(world, stamp, a(1), a(2), a(3)),
+        _ => {
+            println!("no such part of netwalk airmen: {}", a(0));
+            std::process::exit(2);
+        }
+    }
+}

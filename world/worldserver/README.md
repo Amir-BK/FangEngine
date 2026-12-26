@@ -2,7 +2,7 @@
 
 Plain Rattle with contracts, proved, for Linux. The design is [docs/design/multiplayer.md](../../docs/design/multiplayer.md). It has the island that single player's survival has,
 walks every player on it by the step the clients use, and tells each of them who is near. Doors and cupboards open and shut for everybody, what lies in the houses can be taken, once, and dropped for others, and the world is still as
-it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. One wears clothes with pockets and carries things in a grid ([inventory.md](../../docs/design/inventory.md)). The zombies are the server's too, the same for everybody: they see, hear, choose somebody and come. Cars and bicycles can be got into, driven, shared and left ([below](#cars-and-bicycles)); the game itself does not do that yet, only scripted players do. There are no real fights yet: who is caught wakes at a landing place, one punch kills a zombie, and what one has can be worn, moved and dropped but not used.
+it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. One wears clothes with pockets and carries things in a grid ([inventory.md](../../docs/design/inventory.md)). The zombies are the server's too, the same for everybody: they see, hear, choose somebody and come. Cars, bicycles and aircraft can be got into, driven, flown, shared and left ([below](#cars-bicycles-and-aircraft)); the game itself does not do that yet, only scripted players do. There are no real fights yet: who is caught wakes at a landing place, one punch kills a zombie, and what one has can be worn, moved and dropped but not used.
 
 ```
 bash tools/wsl.sh tools/build-server.sh       # proves and builds, to build/worldserver
@@ -82,7 +82,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 10 drop | cell: what is in it to the ground, with all that is in it |
 | 11 pick | id u32, place u8, x u8, y u8, turned u8: what lies there into that cell; place 255: wherever there is room, as much of a stack as goes |
 | 12 open | id u32: what is in the garment that lies there? Told now, and again when it changes, until another open; 0: no more, and nothing is told |
-| 13 board | kind u8 (0 car, 1 bicycle), chunk u16, u16, which u16, id u32, place u8 (255: the first free one): into the vehicle with that record; `id` 0: into the seed's one of that kind, chunk and number (with another `id` those do not count). From a seat of the same vehicle: moving over |
+| 13 board | kind u8 (0 car, 1 bicycle, 3 aeroplane, 4 helicopter), chunk u16, u16, which u16, id u32, place u8 (255: the first free one): into the vehicle with that record; `id` 0: into the seed's one of that kind, chunk and number (with another `id` those do not count). From a seat of the same vehicle: moving over |
 | 14 leave | nothing: out of the vehicle, if it is slow enough and there is room |
 
 | From the server | |
@@ -105,8 +105,8 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 16 moved | why u8 (1: a zombie has caught it): the player's figure has been taken away, and the next "now" has it somewhere else |
 | 17 seated | turn u8, id u32, place u8: from now on this is one's turn, and one sits in that place of that vehicle, or is on foot (`id` 0) |
 | 18 ride | step u32, last input used u32, id u32, kind u8, then up to 200 bytes as a text: the vehicle one drives, as the game has it |
-| 19 rolls | step u32, count u8 (up to 64), that many of: id u32, x, y, z u32 as others have them, heading u16, pitch u8, roll u8, front wheels u8, speed u16 (23 bytes) |
-| 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls), x, y and heading as the bits of f64, style, look, paint u8, count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
+| 19 rolls | step u32, count u8 (up to 64), that many of: id u32, x, y, z u32 as others have them, heading u16, pitch u16, roll u16, front wheels u8 (an aircraft's engine), speed u16 (25 bytes) |
+| 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls or flies, 5 a wreck), x, y and heading as the bits of f64, style, look, paint u8, height u32, pitch u16, roll u16 (of a wreck, else 0), count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
 | 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
@@ -150,15 +150,17 @@ within reach. A move, or a pick, onto a place of the body that is taken is a cha
 
 **What the others see** of a player's clothes is worked out by the server from the list (`worldlib`'s `clothes::worn`, as in single player) over the looks that the player chose, once a second when it has changed.
 
-## Cars and bicycles
+## Cars, bicycles and aircraft
 
 Which there are follows from the island's seed; the server keeps a record only of what somebody has got into, at most 256 (`areas`' `fleet.rt`), and every one that nobody has touched stands where its seed has it. Standing ones stop a walker, on the server and in the clients, by one function (`worldlib`'s `fleet.rs`). One that somebody sits in, or that still rolls, is solid to nobody.
 
-A wish to get in (13) is worked like one for a door, after everybody has moved: on foot, not swimming or climbing, within reach, the vehicle slower than one gets out at, the place free. A driver drives it with his inputs, by the step that his own game takes too, and is told its bits after each report (18). Those near are told where it rolls (19); everybody is told who sits where (20). `Seated` (17) gives a player the next *turn*: an input of another turn presses nothing, so that the keys one walked up to a car with are no throttle.
+A wish to get in (13) is worked like one for a door, after everybody has moved: on foot, not swimming or climbing, within reach, the vehicle slower than one gets out at, the place free. A driver drives it with his inputs, by the step that his own game takes too, and is told its bits after each report (18). Those within 1 km are told where it rolls (19), and where an aircraft in use is from 3 km; everybody is told who sits where (20). `Seated` (17) gives a player the next *turn*: an input of another turn presses nothing, so that the keys one walked up to a car with are no throttle.
 
 Three things are heard once (21), by everybody within 100 m but the one who did it, whose own game has sounded already: a bicycle's bell (the bit `ride::BELL` going down in a rider's input that counts, at most every 12 steps), a rider coming off, and a car running into something, also one that rolls with nobody at the wheel.
 
 Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. The records are in the save, with their places empty after a restart.
+
+**Aircraft** are the An-2 and the helicopter of each airfield, and vehicles like the others: who is at the stick flies with his inputs, and one whose input does not count (it was pressed in another turn) still looks where it looked.
 
 A record that nobody uses goes after two hours ([below](#on-the-ground-and-again)), and everybody is told (20, gone). When the list is full and somebody gets into one more, the record that has been unused the longest goes at once, of those that nobody is near; if there is none, one does not get in.
 
@@ -170,8 +172,8 @@ within 57 m only out of sight. Who has only just arrived is not noticed for 10 s
 One goes for the nearest of those it sees, but does not change its mind for a small difference; out of sight it still knows for 15 s where that one is. It hears steps, less through a wall and much less of who sneaks, and the cry of another one that has noticed somebody. How it chooses, sees and hears is proved (`minds`); walls, doors and ways
 are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day on a server so far.
 
-**Cars and bicycles.** Who sits in a car is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle one is seen and caught as on foot, and makes no sound of steps. A car that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
-every 18 steps, also one that rolls with nobody in it; one that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
+**Vehicles.** Who sits in a car or an aircraft is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle one is seen and caught as on foot, and makes no sound of steps. A car that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
+every 18 steps, also one that rolls with nobody in it, and an aircraft that moves as a car at its loudest; a car that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
 
 **A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut
 door, is not caught. A blow with the left mouse button kills the nearest zombie that is in reach, in front and in sight; the client only says that it strikes, and the server lets it at most once in 20 steps. The rules are proved (`minds`, `standin.rt`).
@@ -194,9 +196,9 @@ What nobody has touched for long enough becomes as it was, by real time, so also
 | a door is shut and whole | 2 h |
 | what was dropped is gone | 30 min |
 | the zombies of a chunk live there again, a third at a time | 20, 30 and 40 min after the last of them was killed |
-| a car or bicycle that nobody sits in and that does not roll is back where the seed has it | 2 h |
+| a vehicle that nobody sits in and that does not move is back where the seed has it | 2 h |
 
-**Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A car or bicycle goes home only if nobody is near it and nobody near where its seed has it. A client lets go of a house long before it is so far away, so it need not be told; a door it
+**Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A vehicle goes home only if nobody is near it and nobody near where its seed has it. A client lets go of a house long before it is so far away, so it need not be told; a door it
 keeps, so everybody on the island hears of one that is as it was made. Each step looks at 64 records of each kind and changes 8 at most.
 
 `--sooner N` makes all of it come N times sooner, to try it out: with `--sooner 60` a house is full again after 45 s.

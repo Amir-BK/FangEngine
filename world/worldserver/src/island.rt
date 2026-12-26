@@ -1,6 +1,6 @@
 //! The island and who is on it: where everybody stands, and what is still to be done of what they pressed. The ground, the walls and the
 //! step itself are asked of worldlib (its walker.rs), which the clients walk with too. It has the book of doors as well: what is in it is so. What
-//! lies in the houses is in houses.rt, what lies on the ground in ground.rt, and the cars and bicycles and who sits in them in rides.rt.
+//! lies in the houses is in houses.rt, what lies on the ground in ground.rt, and the cars, bicycles and aircraft and who sits in them in rides.rt.
 
 use crate::dice::Dice;
 use crate::ground::{seen, Ground, Rounds};
@@ -677,8 +677,8 @@ impl Island {
                 break;
             }
             let a = self.players[at].waiting.remove(0);
-            let press = if self.players[at].seat.counts(a.turn) { a.press } else { fleet::still(&a.press) };
             let who = self.players[at].who;
+            let press = if self.players[at].seat.counts(a.turn) { a.press } else { self.rides.still(who, &a.press) };
             let (inside, place) = self.rides.seated(who);
             let mut fell = false;
             if inside == 0 {

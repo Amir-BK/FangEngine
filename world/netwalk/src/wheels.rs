@@ -1,4 +1,5 @@
-// Somebody at a wheel, for what tools/check-saves.sh and tools/check-horde.sh ask of the server's cars and bicycles (docs/design/vehicles.md).
+// Somebody at a wheel, for what tools/check-saves.sh and tools/check-horde.sh ask of the server's cars and bicycles (docs/design/vehicles.md),
+// and for the lane of aircraft (airmen.rs).
 // These drivers do not go ahead of the server on their own, as those of rides.rs do: they send what is pressed, with the turn that they were told
 // last, and take what the server says. Before a check the server's players are put beside their vehicles in its save (`carry`).
 
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 use fangnet::{Socket, State};
 use netplay::PROTOCOL;
 use wire_rs::ask::{self, Ask};
-use wire_rs::tell::{self, Tell};
+use wire_rs::tell::{self, Roll, Tell};
 use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, LIES_LEFT, LIES_RIGHT, ROLLS, STANDS};
 use worldlib::obstacle::Obstacle;
 use worldlib::ride;
@@ -28,6 +29,15 @@ pub struct Told {
     pub at: [u64; 3],
     pub looks: [u8; 3],
     pub seats: Vec<u16>,
+    pub tilt: (u32, u16, u16), // how high and how tilted a wreck lies: z, pitch, roll
+}
+
+// A `Ride` as it was told: the last input that is in it, of which vehicle (0: a jump) and its bits.
+pub struct Ridden {
+    pub answered: u32,
+    pub id: u32,
+    pub kind: u8,
+    pub bits: Vec<u8>,
 }
 
 // What one was told that has to be seen in its order.
@@ -38,12 +48,18 @@ pub enum Said {
 }
 
 pub struct Wheel {
-    socket: Option<Socket>,
+    pub socket: Option<Socket>, // None: the line is broken, or not there yet
     name: String,
     key: Vec<u8>,
     greeted: bool,
-    seq: u32,
-    turn: u8,
+    pub seq: u32,
+    pub turn: u8,
+    pub pitch: u16,
+    pub pressed: Vec<(u32, Press, u8)>, // every input that was sent: its number, what was pressed, the turn
+    pub ridden: Vec<Ridden>,
+    pub rolls: HashMap<u32, Roll>, // the last that was told of each vehicle or jumper
+    pub rolls_far: f64,            // the farthest one of them was from where he stood when told, game units
+    pub others: Vec<u16>,          // who walks near him, by the last message of the step
     pub keys: (u8, u8, u16, u16), // ahead, aside, held, yaw
     pub who: u16,
     pub id: u32,
@@ -68,7 +84,7 @@ pub struct Gang {
 
 impl Gang {
     pub fn new(url: &str, word: &str, stamp: u32, kept: &str) -> Gang {
-        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
+        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, pitch: 16384, pressed: Vec::new(), ridden: Vec::new(), rolls: HashMap::new(), rolls_far: 0.0, others: Vec::new(), keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
         Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
     }
 
@@ -94,7 +110,8 @@ impl Gang {
                 if w.who != 0 {
                     w.seq += 1;
                     let (ahead, aside, held, yaw) = w.keys;
-                    let step = Ask::Step { seq: w.seq, ahead: ahead, aside: aside, held: held, yaw: yaw, pitch: 16384, turn: w.turn };
+                    let step = Ask::Step { seq: w.seq, ahead: ahead, aside: aside, held: held, yaw: yaw, pitch: w.pitch, turn: w.turn };
+                    w.pressed.push((w.seq, Press { ahead: ahead, aside: aside, held: held, yaw: yaw, pitch: w.pitch }, w.turn));
                     w.say(step);
                 }
             }
@@ -166,7 +183,7 @@ impl Gang {
 }
 
 impl Wheel {
-    fn say(&mut self, ask: Ask) {
+    pub fn say(&mut self, ask: Ask) {
         if let Some(s) = self.socket.as_mut() {
             s.send(&ask::write(&ask));
         }
@@ -188,7 +205,10 @@ impl Wheel {
             }
             match tell::read(&m) {
                 Some(Tell::Welcome { who, .. }) => self.who = who,
-                Some(Tell::Now { own, .. }) => self.own = Some([f64::from_bits(own.x), f64::from_bits(own.y), f64::from_bits(own.z)]),
+                Some(Tell::Now { own, others, .. }) => {
+                    self.own = Some([f64::from_bits(own.x), f64::from_bits(own.y), f64::from_bits(own.z)]);
+                    self.others = others.iter().map(|o| o.who).collect();
+                }
                 Some(Tell::Seated { turn, id, place }) => {
                     self.turn = turn;
                     self.id = id;
@@ -197,13 +217,25 @@ impl Wheel {
                     self.said.push(Said::Seated(id));
                 }
                 Some(Tell::Moved { why }) => self.said.push(Said::Moved(why)),
-                Some(Tell::Ride { kind, bits, .. }) => self.ride = Ride::from_bytes(kind, &bits),
-                Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats, .. }) => {
+                Some(Tell::Ride { answered, id, kind, bits, .. }) => {
+                    self.ride = Ride::from_bytes(kind, &bits);
+                    self.ridden.push(Ridden { answered: answered, id: id, kind: kind, bits: bits });
+                }
+                Some(Tell::Rolls { list, .. }) => {
+                    for r in list {
+                        if let Some(own) = self.own {
+                            let at = |v: u32| ((v as f64) - 2147483648.0) / 256.0;
+                            self.rolls_far = self.rolls_far.max((at(r.x) - own[0]).hypot(at(r.y) - own[1]));
+                        }
+                        self.rolls.insert(r.id, r);
+                    }
+                }
+                Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats, z, pitch, roll }) => {
                     if how == GONE {
                         self.stands.remove(&id);
                     } else {
                         let home = Home { kind: kind, cx: area_x as i32 - 32768, cy: area_y as i32 - 32768, n: n };
-                        self.stands.insert(id, Told { home: home, how: how, at: [x, y, angle], looks: [style, look, paint], seats: seats });
+                        self.stands.insert(id, Told { home: home, how: how, at: [x, y, angle], looks: [style, look, paint], seats: seats, tilt: (z, pitch, roll) });
                     }
                 }
                 Some(Tell::Heard { what, loud, x, y, .. }) => {
@@ -275,7 +307,7 @@ fn hits(world: &mut World, stand: &Stand) -> bool {
 }
 
 // The chunks round a place are there.
-fn settle_round(world: &mut World, at: (f64, f64), reach: i32) -> Vec<[i32; 2]> {
+pub fn settle_round(world: &mut World, at: (f64, f64), reach: i32) -> Vec<[i32; 2]> {
     let (tx, ty) = ((at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32);
     let mut eyes = Vec::new();
     for dy in -reach..=reach {
@@ -317,12 +349,12 @@ fn find(world: &mut World, at: (f64, f64), kind: u8, fit: &dyn Fn(&mut World, &S
 }
 
 // The homes of the vehicles that the players are to get into, one a line.
-fn homes(kept: &str) -> Vec<Home> {
+pub fn homes(kept: &str) -> Vec<Home> {
     let text = std::fs::read_to_string(format!("{}.homes", kept)).unwrap();
     text.lines().map(|l| { let w: Vec<i32> = l.split(' ').map(|w| w.parse().unwrap()).collect(); Home { kind: w[0] as u8, cx: w[1], cy: w[2], n: w[3] as u16 } }).collect()
 }
 
-fn line_of(h: &Home) -> String {
+pub fn line_of(h: &Home) -> String {
     format!("{} {} {} {}\n", h.kind, h.cx, h.cy, h.n)
 }
 
@@ -388,6 +420,22 @@ fn fifth(save: &str) {
     }
     check.line(ok, "the save, which has no vehicle, is made one of format 5");
     end(&check);
+}
+
+// So many records of vehicles (`record` makes each) go into a save of format 6 that has none yet.
+pub fn write_records(save: &str, n: u16, records: &[u8]) -> bool {
+    let mut bytes = std::fs::read(save).unwrap();
+    let ok = bytes.len() > 24 && bytes[8] == 6 && bytes[bytes.len() - 2..] == [0, 0];
+    if ok {
+        bytes.truncate(bytes.len() - 2);
+        bytes.extend_from_slice(&n.to_le_bytes());
+        bytes.extend_from_slice(records);
+        let long = (bytes.len() - 22) as u32;
+        bytes[10..14].copy_from_slice(&long.to_le_bytes());
+        reseal(&mut bytes);
+        std::fs::write(save, bytes).unwrap();
+    }
+    ok
 }
 
 // The sum of a file's body, as areas' save.rt has it.
@@ -691,7 +739,7 @@ fn parked(world: &mut World, at: (f64, f64)) -> Vec<Parked> {
 }
 
 // A record as areas' save.rt writes one, with nobody in it. `area`: the chunk that it says it is in; `ago`: seconds since the last was in it.
-fn record(out: &mut Vec<u8>, id: u32, what: &Parked, area: [i32; 2], ago: u64) {
+pub fn record(out: &mut Vec<u8>, id: u32, what: &Parked, area: [i32; 2], ago: u64) {
     let (home, stand, ride) = what;
     let half = |c: i32| ((c + 32768) as u16).to_le_bytes();
     out.extend_from_slice(&id.to_le_bytes());
@@ -766,17 +814,7 @@ fn fill(mut world: World, save: &str, kept: &str, mode: &str) {
         record(&mut records, 4, &here[0], home(&far[0].0), 80);
         n = 4;
     }
-    let mut bytes = std::fs::read(save).unwrap();
-    let ok = bytes.len() > 24 && bytes[8] == 6 && bytes[bytes.len() - 2..] == [0, 0];
-    if ok {
-        bytes.truncate(bytes.len() - 2);
-        bytes.extend_from_slice(&n.to_le_bytes());
-        bytes.extend_from_slice(&records);
-        let long = (bytes.len() - 22) as u32;
-        bytes[10..14].copy_from_slice(&long.to_le_bytes());
-        reseal(&mut bytes);
-        std::fs::write(save, bytes).unwrap();
-    }
+    let ok = write_records(save, n, &records);
     check.line(ok && n > 0 && moved == spots.len() && moved == (if room { 3 } else { 1 }), &format!("{} records are written into the save, and {} players put beside vehicles that are not among them", n, moved));
     end(&check);
 }
