@@ -102,12 +102,12 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 13 lies | id u32, item u8, count u16, x, y, z u32 as others have them: so a thing lies on the ground from now on; a count of 0: it is gone |
 | 14 cargo | id u32, there u8, count u8 (up to 250), entries as in 12: the garment (in the hands) and what is in it (place 16); or `there` 0 and no entries: it is gone, out of reach, or nothing to look into |
 | 15 herd | step u32, the middle chunk u16, u16, count u16, that many zombies: all within 3 chunks of it, 15 times a second |
-| 16 moved | why u8 (1: a zombie has caught it): the player's figure has been taken away, and the next "now" has it somewhere else |
+| 16 moved | why u8 (1: a zombie has caught it, 2: it was in an aircraft that has crashed): the player's figure has been taken away, and the next "now" has it somewhere else |
 | 17 seated | turn u8, id u32, place u8: from now on this is one's turn, and one sits in that place of that vehicle, or is on foot (`id` 0) |
 | 18 ride | step u32, last input used u32, id u32, kind u8, then up to 200 bytes as a text: the vehicle one drives, as the game has it |
 | 19 rolls | step u32, count u8 (up to 64), that many of: id u32, x, y, z u32 as others have them, heading u16, pitch u16, roll u16, front wheels u8 (an aircraft's engine), speed u16 (25 bytes) |
 | 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls or flies, 5 a wreck), x, y and heading as the bits of f64, style, look, paint u8, height u32, pitch u16, roll u16 (of a wreck, else 0), count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
-| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it |
+| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something or an aircraft crashes), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8 (its two upper bits count the blows, round and round).
@@ -161,6 +161,7 @@ Three things are heard once (21), by everybody within 100 m but the one who did 
 Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. The records are in the save, with their places empty after a restart.
 
 **Aircraft** are the An-2 and the helicopter of each airfield, and vehicles like the others: who is at the stick flies with his inputs, and one whose input does not count (it was pressed in another turn) still looks where it looked.
+One that crashes carries off everybody aboard, exactly as a zombie does whom it has caught (16, why 2). The wreck falls until it lies, and nobody gets into it; what lies there is told to everybody with its height and tilt (20), stays solid, and is gone after 10 minutes.
 
 A record that nobody uses goes after two hours ([below](#on-the-ground-and-again)), and everybody is told (20, gone). When the list is full and somebody gets into one more, the record that has been unused the longest goes at once, of those that nobody is near; if there is none, one does not get in.
 
@@ -173,7 +174,7 @@ One goes for the nearest of those it sees, but does not change its mind for a sm
 are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day on a server so far.
 
 **Vehicles.** Who sits in a car or an aircraft is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle one is seen and caught as on foot, and makes no sound of steps. A car that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
-every 18 steps, also one that rolls with nobody in it, and an aircraft that moves as a car at its loudest; a car that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
+every 18 steps, also one that rolls with nobody in it, and an aircraft that moves as a car at its loudest; a car or an aircraft that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
 
 **A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut
 door, is not caught. A blow with the left mouse button kills the nearest zombie that is in reach, in front and in sight; the client only says that it strikes, and the server lets it at most once in 20 steps. The rules are proved (`minds`, `standin.rt`).
@@ -197,6 +198,7 @@ What nobody has touched for long enough becomes as it was, by real time, so also
 | what was dropped is gone | 30 min |
 | the zombies of a chunk live there again, a third at a time | 20, 30 and 40 min after the last of them was killed |
 | a vehicle that nobody sits in and that does not move is back where the seed has it | 2 h |
+| the wreck of an aircraft is gone, and the seed's one stands at its place again | 10 min |
 
 **Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A vehicle goes home only if nobody is near it and nobody near where its seed has it. A client lets go of a house long before it is so far away, so it need not be told; a door it
 keeps, so everybody on the island hears of one that is as it was made. Each step looks at 64 records of each kind and changes 8 at most.

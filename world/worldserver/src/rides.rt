@@ -165,6 +165,8 @@ pub struct Rides {
     gone: Vec<Vehicle>,
     /// What has been heard once in this step.
     heard: Vec<Sound>,
+    /// Who was aboard an aircraft that has crashed: still in their seats, until the island carries them off.
+    crashed: Vec<u16>,
 }
 
 /// Metres a second, of a speed as wire's Roll has it (32768 and 8 times the game units a second; a unit is 3 cm).
@@ -223,7 +225,7 @@ fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
 
 impl Rides {
     pub fn new() -> Rides {
-        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new() }
+        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new(), crashed: Vec::new() }
     }
 
     /// The records for a save.
@@ -408,15 +410,45 @@ impl Rides {
         *late = late.saturating_add(world.settle(c[0], c[1], walker::NEAR));
         let was = rules::rolls(&ride).speed;
         let went = rules::step(world, &mut ride, press, near);
-        // a car that runs into something, and a rider who comes off
-        let what = if ride.kind() == rules::CAR && went.bump > 0.0 { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
+        // a car that runs into something, a rider who comes off, and an aircraft that crashes
+        let crash = flies_at_all(ride.kind()) && went.fell;
+        let what = if ride.kind() == rules::CAR && went.bump > 0.0 || crash { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
         if what != 0 {
             self.heard.push(Sound { what, loud: metres(was), at: rules::seat(world, &ride, 0), by });
+        }
+        if crash && k < self.used.len() {
+            let id = self.used[k].id;
+            self.sat_in(id);
         }
         if k < self.used.len() {
             self.used[k] = Used { id: self.used[k].id, ride, rests: went.rests };
         }
         went
+    }
+
+    /// Everybody who sits in the vehicle `id` is aboard one that has crashed.
+    #[unconfined]
+    fn sat_in(&mut self, id: u32) {
+        if let Some(i) = fleet::find(self.records.all(), id) {
+            let all = self.records.all();
+            if i < all.len() {
+                let mut place: usize = 0;
+                while place < all[i].seats.len() && place < 8 {
+                    if all[i].seats[place] != 0 {
+                        self.crashed.push(all[i].seats[place]);
+                    }
+                    place += 1;
+                }
+            }
+        }
+    }
+
+    /// Who was aboard what has crashed since this was asked last.
+    #[unconfined]
+    pub fn crashed(&mut self) -> Vec<u16> {
+        let mut who: Vec<u16> = Vec::new();
+        std::mem::swap(&mut who, &mut self.crashed);
+        who
     }
 
     /// The vehicles that move with nobody at the wheel, by their numbers. `lines`: who has a line; a driver without one is nobody.
@@ -662,6 +694,12 @@ impl Rides {
     /// How many records there are.
     pub fn count(&self) -> usize {
         self.records.all().len()
+    }
+
+    /// Is the record at `i` of an aircraft that has crashed?
+    pub fn is_wrecked(&self, i: usize) -> bool {
+        let all = self.records.all();
+        i < all.len() && all[i].how == rules::WRECK
     }
 
     /// The record at `i` is gone, and the seed's one stands at its place again, if it is not in use, nobody sits in it, nobody is near it nor

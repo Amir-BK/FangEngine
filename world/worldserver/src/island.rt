@@ -39,6 +39,9 @@ const VIEW: i32 = 4;
 /// The most that is built ahead in a step: chunks, and houses' plans or rooms.
 const CHUNKS_A_STEP: i32 = 4;
 const ROOMS_A_STEP: i32 = 3;
+/// Why one is carried off, as wire's Moved has it: a zombie has caught it; its aircraft has crashed.
+const CAUGHT: u8 = 1;
+const CRASHED: u8 = 2;
 /// Pieces of rooms that are made in a step at the most, while less than so many microseconds of it have gone by.
 const ROOMS_MOST: u32 = 40;
 const MAKES_FOR: u128 = 14000;
@@ -192,9 +195,9 @@ impl Player {
 
     /// A zombie has caught it: a spot is looked for, as for one who has only just come. What it wears and carries stays with it.
     #[unconfined]
-    pub fn is_caught(&mut self) {
+    pub fn is_caught(&mut self, why: u8) {
         self.is_lost();
-        self.moved = 1;
+        self.moved = why;
         let s = self.feet.seen();
         self.left = Some(Place { x: s.x, y: s.y, z: s.z });
     }
@@ -702,8 +705,11 @@ impl Island {
                 self.players[at].answered = a.seq;
                 self.players[at].aim = press.yaw;
                 if fell {
-                    // (the rest of its inputs wait for the next step: it is out of its seat only when everybody has moved)
-                    self.players[at].seat.falls();
+                    // (the rest of its inputs wait for the next step: it is out of its seat only when everybody has moved. Whose
+                    // aircraft has crashed is carried off then, `carry`.)
+                    if self.rides.kind_of(who) == Some(fleet::BIKE) {
+                        self.players[at].seat.falls();
+                    }
                     break;
                 }
             }
@@ -807,7 +813,8 @@ impl Island {
         }
     }
 
-    /// What rolls by itself takes its step, everybody aboard goes with its seat, and riders who have come off get out.
+    /// What rolls by itself takes its step, everybody aboard goes with its seat, riders who have come off get out, and who was aboard an
+    /// aircraft that has crashed is carried off.
     #[unconfined]
     fn carry(&mut self, now: u64) {
         let mut lines: Vec<u16> = Vec::new();
@@ -831,6 +838,9 @@ impl Island {
                 self.put_out(at, 1, now);
             }
             at += 1;
+        }
+        for who in self.rides.crashed() {
+            self.carried_off(who, CRASHED, now);
         }
     }
 
@@ -871,16 +881,22 @@ impl Island {
         let mut caught: Vec<u16> = Vec::new();
         std::mem::swap(&mut caught, &mut self.horde.standin.caught);
         for &who in caught.iter() {
-            if let Some(i) = index_of(&self.players, who) {
-                if i < self.players.len() && self.players[i].placed {
-                    self.put_out(i, 2, now);
-                    if i < self.players.len() {
-                        self.players[i].is_caught();
-                    }
+            self.carried_off(who, CAUGHT, now);
+        }
+    }
+
+    /// Player `who` is out of any seat and at a landing place, as one that has only just come. `why` as wire's Moved has it.
+    #[unconfined]
+    fn carried_off(&mut self, who: u16, why: u8, now: u64) {
+        if let Some(i) = index_of(&self.players, who) {
+            if i < self.players.len() && self.players[i].placed {
+                self.put_out(i, 2, now);
+                if i < self.players.len() {
+                    self.players[i].is_caught(why);
                 }
             }
-            self.horde.forget(who);
         }
+        self.horde.forget(who);
     }
 
     /// Is all there that the next steps of this figure ask for?

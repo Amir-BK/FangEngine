@@ -3,14 +3,14 @@
 // an An-2 at the end of a runway and beside a helicopter on its spot (`carry`). What the server says of the bits of a ride is held against
 // what the same code gives here, stepped with the inputs that the server says are in them.
 
-use worldlib::fleet::{self, Home, Ride, Stand, DIVER, HELICOPTER, PLANE, STANDS};
-use worldlib::ride::MORE;
+use worldlib::fleet::{self, Home, Ride, Stand, DIVER, HELICOPTER, PLANE, STANDS, WRECK};
+use worldlib::ride::{LESS, MORE};
 use worldlib::obstacle::Obstacle;
 use worldlib::walker::{self, Press, STEPS};
 use worldlib::world::World;
 
 use crate::ladder::{end, put_in};
-use crate::wheels::{homes, line_of, record, settle_round, write_records, Gang, Wheel};
+use crate::wheels::{homes, line_of, record, settle_round, write_records, Gang, Said, Wheel};
 use crate::Check;
 
 const METRE: f64 = 1.0 / 0.03; // game units
@@ -19,6 +19,8 @@ const AN2: u32 = 1; // the record that `carry` writes
 const PILOT: usize = 0; // of the An-2
 const SECOND: usize = 1;
 const STAYS: usize = 2; // stands where they took off
+const FLIER: usize = 3; // of the helicopter
+const WITH: usize = 4;
 
 // ---- before the check
 
@@ -45,11 +47,12 @@ fn carry(mut world: World, save: &str, kept: &str) {
         }
         let (plane, mut stand) = found[0];
         let (heli, on) = found[1];
-        // (from its spot the An-2 runs into what stands there)
-        let at = af.world(af.end * 9200.0, 0.0);
+        // (from its spot the An-2 runs into what stands there; the far end of the runway is far from both spots, so that one who stays
+        // there does not keep a wreck from going)
+        let at = af.world(-af.end * 9200.0, 0.0);
         stand.x = at.0.to_bits();
         stand.y = at.1.to_bits();
-        stand.angle = (-af.end * af.dy).atan2(-af.end * af.dx).to_bits();
+        stand.angle = (af.end * af.dy).atan2(af.end * af.dx).to_bits();
         settle_round(&mut world, at, 2);
         let ride = fleet::starts(&world, &stand);
         let beside = fleet::beside(&world, &ride, 0, true, &mut near);
@@ -64,6 +67,10 @@ fn carry(mut world: World, save: &str, kept: &str) {
         let (dx, dy) = (door[0] - at.0, door[1] - at.1);
         let out = 3.0 * METRE / dx.hypot(dy).max(1.0);
         let third = [door[0] + dx * out, door[1] + dy * out, door[2]];
+        // (the wreck of a helicopter goes only when nobody is near its spot)
+        if (third[0] - hatch[0]).hypot(third[1] - hatch[1]) < 220.0 * METRE {
+            continue;
+        }
         let spots: Vec<(f64, f64, f64)> = [door, door, third, hatch, hatch].iter().map(|p| (p[0], p[1], p[2])).collect();
         let moved = put_in(save, kept, &spots);
         std::fs::write(format!("{}.homes", kept), format!("{}{}", line_of(&plane), line_of(&heli))).unwrap();
@@ -231,6 +238,41 @@ fn take_off(g: &mut Gang, world: &mut World, check: &mut Check, an2: Home) -> Re
     replay
 }
 
+// The record of that kind that `k` is told of, if there is one: its number, how it is, and how high it lies.
+fn told_of(g: &Gang, k: usize, kind: u8) -> Option<(u32, u8, u32)> {
+    g.all[k].stands.iter().find(|(_, t)| t.home.kind == kind).map(|(&id, t)| (id, t.how, t.tilt.0))
+}
+
+// Two get into the helicopter and go up with it; then the lever goes down and stays there.
+fn crash(g: &mut Gang, world: &mut World, check: &mut Check, heli: Home) {
+    let first = g.board(FLIER, heli, 0);
+    let second = g.board(WITH, heli, 0);
+    check.line(first && second && g.all[FLIER].place == 0 && g.all[WITH].place == 1, "two get into the helicopter");
+    let id = g.all[FLIER].id;
+    g.run(1.0);
+    let mut replay = Replay::new(g, FLIER, id);
+    let from = g.all[FLIER].seq;
+    let marks = [g.all[FLIER].said.len(), g.all[WITH].said.len()];
+    let limit = g.now() + 40.0;
+    while g.now() < limit && (g.all[FLIER].id != 0 || g.all[WITH].id != 0) {
+        let up = g.all[FLIER].seq - from < 8 * STEPS as u32;
+        stick(g, FLIER, 128, if up { MORE } else { LESS });
+        g.frame();
+        replay.take(world, &g.all[FLIER]);
+    }
+    rest_of(g, FLIER);
+    g.run(1.0);
+    let off = |g: &Gang, k: usize, mark: usize| g.all[k].said[mark..].contains(&Said::Moved(2)) && g.all[k].id == 0 && g.all[k].place == 2;
+    let hit = off(g, FLIER, marks[0]) && off(g, WITH, marks[1]);
+    check.line(hit, "it comes down too hard: both are carried off, and told why");
+    replay.says(check, "the helicopter");
+    let lies = g.until(30.0, |g| told_of(g, STAYS, HELICOPTER).map_or(false, |(_, how, z)| how == WRECK && z != 0));
+    let empty = seats(g, STAYS, id).is_empty();
+    check.line(lies && empty, "the one who stays is told that its wreck lies there, how high, with nobody in it");
+    let gone = g.until(40.0, move |g| !g.all[STAYS].stands.contains_key(&id));
+    check.line(gone, "and before long that it is gone (10 minutes, here 60 times sooner)");
+}
+
 fn fly(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     let mut check = Check::new();
     let homes = homes(kept);
@@ -241,6 +283,7 @@ fn fly(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     let replay = take_off(&mut g, &mut world, &mut check, homes[0]);
     replay.says(&mut check, "the An-2");
     rest_of(&mut g, PILOT);
+    crash(&mut g, &mut world, &mut check, homes[1]);
     end(&check);
 }
 
