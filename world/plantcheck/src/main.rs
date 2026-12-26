@@ -8,7 +8,7 @@
 // hip high, and the undergrowth (bushes, young trees) must stand on dry open ground too, off roads, houses and paths. Prints one line per place, the longest it took to place one chunk's plants
 // (the program does that for two chunks a frame at most) and PASS or FAIL.
 
-use worldlib::chunk::{surf, LIFT_N, WATER_Y};
+use worldlib::chunk::{surf, Chunk, LIFT_N, WATER_Y};
 use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, FERN, HEDGE_SIDE, REED, SHRUB, TURF};
 use worldlib::hedge;
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE};
@@ -55,6 +55,8 @@ fn main() {
     let mut hedges = 0usize; // runs of hedge, and the clusters of leaves on them
     let mut clipped = 0usize;
     let mut hedge_slowest = 0u128;
+    let mut hedge_most = 0usize; // clusters in one chunk
+    let mut knocked = 0usize; // hedges knocked down, one a place that has any
     for k in 0..KINDS {
         let t = groundcover::template(k);
         if t.triangle_count() == 0 || t.smooth_colors.len() != t.positions.len() || t.smooth_normals.len() != t.positions.len() {
@@ -191,6 +193,7 @@ fn main() {
                     }
                     hedges += stands.len();
                     clipped += list.len();
+                    hedge_most = hedge_most.max(list.len());
                     if again.len() != list.len() || (list.is_empty() != stands.is_empty()) {
                         wrong[5] += 1;
                     }
@@ -208,6 +211,41 @@ fn main() {
                             wrong[0] += 1;
                         }
                     }
+                }
+            }
+            // a hedge that is knocked down (a car in survival) loses its leaves when its chunk is made again, and no other does
+            let mut hit: Option<(i32, i32, Obstacle)> = None;
+            for dy in -SPAN..(SPAN + 1) {
+                for dx in -SPAN..(SPAN + 1) {
+                    for o in rich.slots[rich.get(ccx + dx, ccy + dy).unwrap()].obs.iter() {
+                        if hit.is_none() && hedge::is_hedge(o) {
+                            hit = Some((ccx + dx, ccy + dy, *o));
+                        }
+                    }
+                }
+            }
+            if let Some((cx, cy, o)) = hit {
+                let (mut was, mut now): (Vec<Plant>, Vec<Plant>) = (Vec::new(), Vec::new());
+                let before = &rich.slots[rich.get(cx, cy).unwrap()];
+                hedge::leaves(&rich.pal, before, &mut was);
+                let made = before.made;
+                let done = rich.break_things(&vec![(o.x, o.y, o.kind)]);
+                rich.stream(ccx, ccy, SPAN, 0);
+                let after = &rich.slots[rich.get(cx, cy).unwrap()];
+                hedge::leaves(&rich.pal, after, &mut now);
+                let mut alone = Vec::new();
+                let mut only = Chunk::empty();
+                only.cx = cx;
+                only.cy = cy;
+                only.detail = true;
+                only.hn = after.hn;
+                only.gcol = after.gcol.clone();
+                only.obs.push(o);
+                hedge::leaves(&rich.pal, &only, &mut alone);
+                knocked += 1;
+                if !done || after.made == made || alone.is_empty() || now.len() + alone.len() != was.len() {
+                    println!("a hedge knocked down: {} clusters of leaves, then {}; it had {}", was.len(), now.len(), alone.len());
+                    wrong[5] += 1;
                 }
             }
             let total = wrong[0] + wrong[1] + wrong[2] + wrong[3] + wrong[4] + wrong[5] + wrong[6];
@@ -229,8 +267,8 @@ fn main() {
             );
         }
     }
-    println!("hedges: {} runs, {} clusters of leaves on them, {} us at the worst for one chunk", hedges, clipped, hedge_slowest);
-    if hedges == 0 {
+    println!("hedges: {} runs, {} clusters of leaves on them, at most {} in one chunk, {} us at the worst; {} knocked down", hedges, clipped, hedge_most, hedge_slowest, knocked);
+    if hedges == 0 || knocked == 0 {
         bad += 1;
     }
     if forest {
