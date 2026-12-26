@@ -11,8 +11,13 @@ pub const VEST: u8 = 3;
 pub const LEGS: u8 = 4;
 pub const BACK: u8 = 5;
 pub const SHOULDER: u8 = 6;
+/// A blade, a bat.
 pub const SIDE: u8 = 7;
-pub const PLACES: u8 = 8;
+/// A second long gun: what goes on the shoulder goes here too.
+pub const SECOND: u8 = 8;
+/// A sidearm.
+pub const HOLSTER: u8 = 9;
+pub const PLACES: u8 = 10;
 pub const INSIDE: u8 = 16;
 
 /// Its cells, wide and high.
@@ -79,10 +84,16 @@ pub fn slot(item: u8) -> u8 {
         50 => VEST,
         51 | 55 => LEGS,
         41 | 42 | 43 | 44 => BACK,
-        18 | 19 | 28 | 29 | 30 | 60 | 61 | 64 => SHOULDER,
+        18 | 19 | 28 | 29 | 30 | 52 | 60 | 61 | 64 => SHOULDER,
         14 | 16 | 56 | 57 | 65 | 66 | 67 | 68 => SIDE,
+        17 | 62 | 63 => HOLSTER,
         _ => HANDS,
     }
+}
+
+/// The place whose things a place on the body takes: its own, but the second long gun's takes the shoulder's.
+pub fn kind(place: u8) -> u8 {
+    if place == SECOND { SHOULDER } else { place }
 }
 
 /// The room inside it, in cells wide and high; (0, 0): none.

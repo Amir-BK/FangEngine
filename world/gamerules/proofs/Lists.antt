@@ -286,5 +286,5 @@ garment_none (r ∷ rest) p none =
   let further : Nowhere rest (length rest) p 0 0 = λ j a less there. none (suc j) a (grind (less)) (grind (there)) in
   skip ∙ garment_none rest p further
 
-pub room_of : (list : List Entry) (place : ℕ) → 16 ≤ place → place < 24 → room_in list place ≡ garment list (place - 16)
+pub room_of : (list : List Entry) (place : ℕ) → 16 ≤ place → place < 26 → room_in list place ≡ garment list (place - 16)
 room_of list place low high = grind (low, high)

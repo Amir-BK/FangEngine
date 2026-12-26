@@ -2,7 +2,7 @@
 //! two overlap, place, x and y name an entry. A garment's things are in place INSIDE + its own; a garment that lies on the ground is a list of its own,
 //! the garment first, with its things in place INSIDE.
 
-use crate::things::{grid, size, slot, stack, BACK, HANDS, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
+use crate::things::{grid, kind, size, slot, stack, BACK, HANDS, HOLSTER, INSIDE, LEGS, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
 
 #[derive(Clone, Copy)]
 pub struct Entry {
@@ -54,8 +54,8 @@ pub fn grid_of(list: &[Entry], place: u8) -> (u8, u8)
 
 /// Is there anything inside what is in this place on the body?
 pub fn filled(list: &[Entry], place: u8) -> bool
-    ensures body { result ≡ true → place < 8 }
-    ensures empty { result ≡ false → place < 8 → specs.Every (λ e. e.place ≡ place + 16 → ⊥) list.now }
+    ensures body { result ≡ true → place < 10 }
+    ensures empty { result ≡ false → place < 10 → specs.Every (λ e. e.place ≡ place + 16 → ⊥) list.now }
 {
     if place >= PLACES {
         return false;
@@ -86,7 +86,7 @@ pub fn room(list: &[Entry], item: u8, place: u8, x: u8, y: u8, turned: bool, but
 {
     let (w, h) = shape(item, turned);
     if place < INSIDE {
-        if place >= PLACES || x != 0 || y != 0 || turned || (place != HANDS && slot(item) != place) {
+        if place >= PLACES || x != 0 || y != 0 || turned || (place != HANDS && slot(item) != kind(place)) {
             return false;
         }
     } else {
@@ -181,15 +181,15 @@ pub fn spot_in(list: &[Entry], item: u8, place: u8) -> Option<(u8, u8, bool)>
     None
 }
 
-/// Where a new thing goes: what is worn first (so that long guns are on the shoulder), then the grids from top to back, then the hands.
+/// Where a new thing goes: what is worn first (so that weapons are in their own places), then the grids from top to back, then the hands.
 /// Clothes are not put on by themselves.
 pub fn spot(list: &[Entry], item: u8) -> Option<Entry>
     ensures free { specs.SpotFound list.now item result }
     ensures none { result ≡ None → specs.NoSpot list.now item }
 {
-    let order = [SHOULDER, SIDE, TOP + INSIDE, VEST + INSIDE, LEGS + INSIDE, BACK + INSIDE, HANDS];
+    let order = [SHOULDER, SECOND, HOLSTER, SIDE, TOP + INSIDE, VEST + INSIDE, LEGS + INSIDE, BACK + INSIDE, HANDS];
     let mut i = 0;
-    while i < 7 {
+    while i < 9 {
         let place = order[i];
         if let Some((x, y, turned)) = spot_in(list, item, place) {
             return Some(Entry { item, count: 1, place, x, y, turned });
