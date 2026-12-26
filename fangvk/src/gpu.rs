@@ -28,7 +28,7 @@ use fang::math::Vec3;
 use crate::clouds::{self, CloudPass};
 use crate::compute::{self, Compute, Device};
 use crate::marks::{self, Marks, Passes};
-use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
+use crate::mesh::{corners_once, vertex_words, HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
 
@@ -204,7 +204,9 @@ struct MeshSlot {
     block: usize,
     offset: u64, // where the mesh starts in it
     bytes: u64, // the range it holds (aligned)
-    vertices: u32,
+    vertices: u32, // 0 for a shape with indices: what draws plain meshes leaves it alone
+    indices: u32, // upload_shape: the corners of its triangles ...
+    index_at: u64, // ... and where in the buffer their numbers start (behind its vertices, in the same range)
     center: Vec3, // bounding sphere of the vertices as given (before the draw call's offset)
     radius: f32,
 }
@@ -3115,7 +3117,20 @@ impl Gpu {
     // Copies a vertex array into GPU memory for good (until release_mesh). The vertices are in the mesh's own space; draw_mesh
     // places it with an offset. Call between frames (before begin_frame): a mesh uploaded in the middle of a frame is copied at once.
     pub fn upload_mesh(&mut self, verts: &[Vertex]) -> Result<MeshId, String> {
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: verts.len() as u32, center: Vec3::ZERO, radius: 0.0 };
+        self.upload_shape(verts, &[])
+    }
+
+    // As upload_mesh for a shape that is drawn a great many times (grove_draw, draw_trees): `verts` has each corner once and `index` the number of
+    // the corner for each of the triangles' (mesh.rs corners_once), so that the card works out a corner once and not for every triangle
+    // round it. Only those two draw such a shape.
+    pub fn upload_shape(&mut self, verts: &[Vertex], index: &[u32]) -> Result<MeshId, String> {
+        for k in index.iter() {
+            if *k as usize >= verts.len() {
+                return Err(format!("upload_shape: corner {} of {}", k, verts.len()));
+            }
+        }
+        let plain = if index.is_empty() { verts.len() as u32 } else { 0 };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: plain, indices: index.len() as u32, index_at: 0, center: Vec3::ZERO, radius: 0.0 };
         if !verts.is_empty() {
             // bounding sphere: centre of the box, farthest vertex
             let mut lo = Vec3::new(verts[0].pos[0], verts[0].pos[1], verts[0].pos[2]);
@@ -3134,9 +3149,19 @@ impl Gpu {
             }
             slot.center = c;
             slot.radius = m.sqrt();
-            let bytes = verts.len() * VERTEX_BYTES;
-            let src = verts.as_ptr() as *const u8;
+            let mut bytes = verts.len() * VERTEX_BYTES;
+            let mut src = verts.as_ptr() as *const u8;
+            let mut both: Vec<u32> = Vec::new(); // the vertices and then the indices
+            if !index.is_empty() {
+                for v in verts.iter() {
+                    both.extend_from_slice(&vertex_words(v));
+                }
+                both.extend_from_slice(index);
+                bytes = both.len() * 4;
+                src = both.as_ptr() as *const u8;
+            }
             let (block, offset, taken) = self.upload_bytes(src, bytes)?;
+            slot.index_at = offset + (verts.len() * VERTEX_BYTES) as u64;
             slot.buffer = self.blocks[block].buffer;
             slot.block = block;
             slot.offset = offset;
@@ -3206,7 +3231,7 @@ impl Gpu {
     // Makes a block of `size` bytes, all of it free; returns its index.
     fn new_block(&mut self, size: u64) -> Result<usize, String> {
         let t = Instant::now();
-        let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
+        let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_INDEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
         let mut made = None;
         if !self.staging {
             match self.direct_block(size, usage) {
@@ -3365,8 +3390,8 @@ impl Gpu {
             // SAFETY: every region is inside the staging buffer and inside the destination block, both with the transfer usages
             unsafe { vkCmdCopyBuffer(cmd, src_buf, dst, regions.len() as u32, regions.as_ptr()) };
         }
-        // make the writes visible to the vertex fetches of subsequent commands (shadow pass and main pass)
-        compute::barrier(cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+        // make the writes visible to the vertex and index fetches of subsequent commands (shadow pass and main pass)
+        compute::barrier(cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT | ACCESS_INDEX_READ_BIT);
     }
 
     // Records queued staging copies into xfer_cmd[frame_slot] without waiting, to be submitted ahead of shadows and the frame command buffer
@@ -3463,6 +3488,7 @@ impl Gpu {
         self.meshes[id].buffer = 0;
         self.meshes[id].bytes = 0;
         self.meshes[id].vertices = 0;
+        self.meshes[id].indices = 0;
         self.free_slots.push(id);
         if bytes == 0 {
             return;
@@ -4128,7 +4154,8 @@ impl Gpu {
             self.release_mesh(old);
             self.tree_mesh[slot] = usize::MAX;
         }
-        let id = self.upload_mesh(verts)?;
+        let (once, index) = corners_once(verts);
+        let id = self.upload_shape(&once, &index)?;
         self.tree_mesh[slot] = id;
         Ok(())
     }
@@ -4136,7 +4163,7 @@ impl Gpu {
     // Copies a batch of tree instances into GPU memory (until release_mesh). `center` and `radius` are a bounding sphere of the trees
     // in the batch's own space (what draw_trees adds its offset to), for culling. Call between frames.
     pub fn upload_trees(&mut self, inst: &[TreeInstance], center: Vec3, radius: f32) -> Result<MeshId, String> {
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, center: center, radius: radius };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, indices: 0, index_at: 0, center: center, radius: radius };
         if !inst.is_empty() {
             let bytes = inst.len() * TREE_INSTANCE_BYTES;
             let src = inst.as_ptr() as *const u8;
@@ -4168,13 +4195,13 @@ impl Gpu {
         self.draw_trees_part(slot, id, offset, ring, 0, u32::MAX)
     }
 
-    // draw_trees with `count` vertices of the shape from `first` on: a slot's buffer can hold several shapes (cut to what it holds).
+    // draw_trees with `count` corners of the shape's triangles from `first` on: a slot's buffer can hold several shapes (cut to what it holds).
     pub fn draw_trees_part(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) -> bool {
         if slot > 2 || !self.in_frame || self.tree_mesh[slot] == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
             return false;
         }
         let shape = self.tree_mesh[slot];
-        if !self.meshes[shape].live || self.meshes[shape].vertices == 0 {
+        if !self.meshes[shape].live || self.meshes[shape].indices == 0 {
             return false;
         }
         let center = self.meshes[id].center + offset;
@@ -4204,11 +4231,12 @@ impl Gpu {
         true
     }
 
-    // The draw of both: every record of the batch `id` as the vertices of `shape` from `first` on.
+    // The draw of both: every record of the batch `id` as the triangles of `shape` (which has indices, or none) from corner `first` on.
     fn draw_placed(&mut self, slot: usize, shape: MeshId, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) {
         let instances = self.meshes[id].vertices;
-        let first = first.min(self.meshes[shape].vertices);
-        let verts = count.min(self.meshes[shape].vertices - first);
+        let corners = self.meshes[shape].vertices.max(self.meshes[shape].indices);
+        let first = first.min(corners);
+        let verts = count.min(corners - first);
         let pipe = if slot == 2 { BOUND_ROADS } else { BOUND_TREES };
         self.use_pipeline(pipe);
         // the scenery's push constants with the tree pass's matrix, the tile's offset and the ring number
@@ -4233,11 +4261,16 @@ impl Gpu {
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];
         let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[id].buffer];
-        // SAFETY: recording with the tree pipeline bound; binding 0 holds at least `first + verts` vertices (the shape) and binding 1
-        // `instances` instance records
+        // SAFETY: recording with the tree pipeline bound; the shape has at least `first + verts` vertices in binding 0, or so many indices that all
+        // name one of its vertices there (upload_shape), and binding 1 holds `instances` instance records
         unsafe {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
-            vkCmdDraw(self.cmd, verts, instances, first, 0);
+            if self.meshes[shape].indices > 0 {
+                vkCmdBindIndexBuffer(self.cmd, bufs[0], self.meshes[shape].index_at, INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(self.cmd, verts, instances, first, 0, 0);
+            } else {
+                vkCmdDraw(self.cmd, verts, instances, first, 0);
+            }
         }
         self.bound_vb_block = usize::MAX;
         self.stats.draws += 1;

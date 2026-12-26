@@ -59,6 +59,7 @@ struct Caster {
     block: usize, // mesh pool block index (usize::MAX for dynamic/crowd/grove buffers)
     offset: u64,
     verts: u32,
+    index_at: u64, // 0, or where in `buffer` the indices of a grove's shape start (Gpu::upload_shape)
     inst: u64,
     count: u32,
     inst_buffer: u64, // where those records are: `buffer`, but for a grove
@@ -1312,7 +1313,7 @@ impl Gpu {
     // Notes of what the frame draws (see Caster).
     pub(super) fn look_cast(&mut self, buffer: u64, block: usize, offset: u64, verts: u32, at: Vec3, center: Vec3, radius: f32) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, block: block, offset: offset, verts: verts, inst: 0, count: 0, inst_buffer: buffer, grove: None, at: at, center: center, radius: radius, people: false });
+            self.look.casters.push(Caster { buffer: buffer, block: block, offset: offset, verts: verts, index_at: 0, inst: 0, count: 0, inst_buffer: buffer, grove: None, at: at, center: center, radius: radius, people: false });
         }
     }
 
@@ -1322,14 +1323,14 @@ impl Gpu {
                 Some(b) => b,
                 None => (Vec3::ZERO, -1.0),
             };
-            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
+            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, index_at: 0, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
         }
     }
 
     // As look_cast_crowd for a list of branching trees whose records are in a buffer of their own, for shadow map `map` alone.
-    pub(super) fn look_cast_grove(&mut self, buffer: u64, offset: u64, verts: u32, inst_buffer: u64, inst: u64, count: u32, wind: [f32; 4], map: usize) {
+    pub(super) fn look_cast_grove(&mut self, buffer: u64, offset: u64, index_at: u64, verts: u32, inst_buffer: u64, inst: u64, count: u32, wind: [f32; 4], map: usize) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: inst_buffer, grove: Some((wind, map)), at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: false });
+            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, index_at: index_at, inst: inst, count: count, inst_buffer: inst_buffer, grove: Some((wind, map)), at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: false });
         }
     }
 
@@ -1452,7 +1453,12 @@ impl Gpu {
                         let bufs: [u64; 2] = [c.buffer, c.inst_buffer];
                         let offs: [u64; 2] = [c.offset, c.inst];
                         vkCmdBindVertexBuffers(cmd, 0, if c.count > 0 { 2 } else { 1 }, bufs.as_ptr(), offs.as_ptr());
-                        vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                        if c.index_at > 0 {
+                            vkCmdBindIndexBuffer(cmd, c.buffer, c.index_at, INDEX_TYPE_UINT32);
+                            vkCmdDrawIndexed(cmd, c.verts, c.count, 0, 0, 0);
+                        } else {
+                            vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                        }
                         bound_buf = 0;
                     }
                 }

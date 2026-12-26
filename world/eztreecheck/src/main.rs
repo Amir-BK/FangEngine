@@ -296,6 +296,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     let mut unit = true;
     let mut mat = true;
     let mut same = true;
+    let mut shared = true;
     let mut reach = true;
     let mut clip = true;
     let mut long = true;
@@ -321,6 +322,8 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
             far = far.max((p.x * p.x + p.z * p.z).sqrt());
             len = len.max(o.length());
         }
+        // (all else is the same in the six: the two triangles share the root and the tip)
+        shared = shared && l[i * 6 + 3].color == first.color && l[i * 6 + 4].color == l[i * 6 + 2].color;
         long = long && len > (if species == TIMBER { 0.014 } else { 0.018 }) && len < 0.052;
         radii.push((far * 100000.0) as u32);
         if first.pos.y < base - 0.02 {
@@ -331,6 +334,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     c.check("normals are unit length", unit, who);
     c.check("leaves are MAT_LEAF", mat, who);
     c.check("one root, normal and shade a blade", same, who);
+    c.check("four corners a blade: 0 1 2 and 0 2 3 (groves.rs four_a_blade)", shared, who);
     c.check("corners are within LEAF_REACH", reach, who);
     c.check("corner offsets are not clipped", clip, who);
     c.check("blades are 0.018 (timber 0.014) to 0.052 long", long, who);

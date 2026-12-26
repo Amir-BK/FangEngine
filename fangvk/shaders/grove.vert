@@ -4,7 +4,8 @@
 // one variant (worldlib's eztree.rs), a tree of height 1 with its foot at the origin, from binding 1 one record per tree (mesh.rs
 // GroveInstance). Shaded by look.frag; with SHADOW the same trees seen from the sun, the light's matrix in place of the camera's.
 //
-// A blade of the leaves is six vertices that all lie at its root; the first three colour bytes hold how far the corner is from there.
+// A blade of the leaves is four vertices that all lie at its root; the first three colour bytes hold how far the corner is from there. They
+// come through indices, so gl_VertexIndex is the vertex's place in the shape, and four to a blade say which blade it is.
 // The blades' order is such that the first n of them are a fair sample of the crown, so a tree far away keeps only a share of them:
 // blade k is there while k < keep * blades, shrinks to nothing over the last quarter of those, and all are larger the fewer there are. (A
 // tree that is to have all of them whole has a keep of 4/3.)
@@ -47,7 +48,7 @@ void main() {
     bool leaf = int(mat + 0.5) == 19;
     if (leaf) {
         float kept = in_form.w * pc.wind.w;
-        float there = clamp((kept - float(gl_VertexIndex / 6)) / max(0.25 * kept, 0.001), 0.0, 1.0) * in_leaf.a; // (a dead tree keeps none)
+        float there = clamp((kept - float(gl_VertexIndex / 4)) / max(0.25 * kept, 0.001), 0.0, 1.0) * in_leaf.a; // (a dead tree keeps none)
         if (there <= 0.0) {
             gl_Position = vec4(0.0, 0.0, -1.0, 1.0); // all corners at one point outside: nothing is drawn
 #ifndef SHADOW
@@ -91,7 +92,7 @@ void main() {
         world.xz += to * (height * along) + vec2(-to.y, to.x) * (height * (0.35 * high * high * (0.004 + 0.012 * s * g) * sin(t * 1.1 + 2.0 * own)));
         world.y += height * out_ * (0.006 + 0.028 * s * g) * sin(t * 3.4 + own + 7.0 * p.x - 9.0 * p.z);
         if (leaf) {
-            float blade = float(gl_VertexIndex / 6);
+            float blade = float(gl_VertexIndex / 4);
             world += vec3(to.x, 0.6, to.y) * (height * s * (0.0015 + 0.0035 * g) * sin(t * (9.0 + fract(blade * 0.37) * 5.0) + blade * 2.4));
         }
     } else {

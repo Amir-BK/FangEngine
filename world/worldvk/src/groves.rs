@@ -11,7 +11,7 @@
 
 use fang::math::{cos, sin, Vec3};
 use fangvk::gpu::{Gpu, GroveDraw, MeshId};
-use fangvk::mesh::{GroveInstance, Vertex};
+use fangvk::mesh::{corners_once, GroveInstance, Vertex};
 use worldlib::eztree::{self, Vert, BARKS, LEAF_REACH, SPECIES, VARIANTS};
 use worldlib::farforest::TILE_GU;
 use worldlib::game::Game;
@@ -171,6 +171,23 @@ fn leaflets(blades: &Vec<Vert>, wide: f32, out: &mut Vec<Vertex>) {
     }
 }
 
+// Blades of six corners (two triangles that share the root and the tip) as four vertices and six indices each, in the blades' order: grove.vert counts
+// four to a blade, and the first so many blades are still a fair sample of the crown.
+fn four_a_blade(six: &Vec<Vertex>) -> (Vec<Vertex>, Vec<u32>) {
+    let mut four = Vec::new();
+    let mut index = Vec::new();
+    for k in 0..(six.len() / 6) {
+        let n = four.len() as u32;
+        for j in [0usize, 1, 2, 5] {
+            four.push(six[k * 6 + j]);
+        }
+        for j in [0u32, 1, 2, 0, 2, 3] {
+            index.push(n + j);
+        }
+    }
+    (four, index)
+}
+
 // The share of the trees that stand at a distance (tree_forest.glsl has the same).
 fn forest_kept(far: f32) -> f32 {
     let at = [(0.9f32, 1.13f32), (1.3, 0.70), (2.3, 0.50), (3.8, 0.35)];
@@ -211,16 +228,19 @@ impl Groves {
                 let mut shape = Shape { bark: [0 as MeshId; BARKS], bark_verts: [0u32; BARKS], leaves: 0, fine: 0, blades: (t.leaves.len() / 6) as u32 };
                 for k in 0..BARKS {
                     vertices(&t.bark[k], &mut verts);
-                    shape.bark[k] = gpu.upload_mesh(&verts)?;
+                    let (once, index) = corners_once(&verts);
+                    shape.bark[k] = gpu.upload_shape(&once, &index)?;
                     shape.bark_verts[k] = verts.len() as u32;
                 }
                 vertices(&t.leaves, &mut verts);
                 if s == eztree::PINE || s == eztree::SPRUCE || s == eztree::TIMBER {
                     slimmer(&t.leaves, &mut verts);
                 }
-                shape.leaves = gpu.upload_mesh(&verts)?;
+                let (four, index) = four_a_blade(&verts);
+                shape.leaves = gpu.upload_shape(&four, &index)?;
                 leaflets(&t.leaves, LEAFLET_WIDE[s], &mut verts);
-                shape.fine = gpu.upload_mesh(&verts)?;
+                let (four, index) = four_a_blade(&verts);
+                shape.fine = gpu.upload_shape(&four, &index)?;
                 shapes.push(shape);
             }
         }
