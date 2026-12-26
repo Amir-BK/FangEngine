@@ -58,17 +58,19 @@ Public buildings of concrete come down by the same rule; the buildings of the ai
 
 ## Collisions
 
-A car, and what it drives into, measure each other in one unit: the damage of rounds that a piece of wall takes (`breaking::bullets`: siding 16, render 18, brick 45, concrete 60).
+A car, and what it drives into, measure each other in one unit: the damage of rounds that a piece of wall takes (`breaking::bullets`: a wall between rooms 12, siding 16, render 18, brick 45, concrete 60).
 
-1. **What is hit.** A blow of `weight * (v / 97)^2` (v in units a second) on the piece of wall in the middle and the one beside it that is nearer to the car's middle line. A common car goes through siding from 42 km/h and through brick from 70; a truck (weight 2) from 30 and 50; concrete holds, and
-   wears. Cubes, boards and crafted things by the same measure. What gives way slows the car, what holds stops it. So a car opens a wall, and the house comes down by its own rule: some 18 runs at a wooden one, more than one car lives.
-2. **The car** has a condition, from 1 to 0, which is the strength it has already against an axe (`Struck` of a standing car): a wall, a trunk or another car at 40 km/h takes 0.13, at 70 km/h 0.4, at 84 km/h 0.6; less for a truck (/ 1.8) and an SUV (/ 1.3), more for a sports car (/ 0.8). A fence, a lamp, a young tree takes 0.02 to 0.06, a zombie 0.01. Rounds and blows
-   count too. A standing car that is hit loses as much.
-3. **It shows.** Under 0.5 it smokes and loses 15 % of its top speed; under 0.25 the smoke is black and it loses 40 %; at 0 the engine is dead for good and it burns. In arcade a burning car goes up after 5 s, time enough to get out; in hardcore it burns out. What is left is a black shell: cover, and metal for who takes it apart.
-4. **Who sits in it** is hurt by a sudden stop from 32 km/h on: 1 of 100 at 40 km/h, 9 at 52, 35 at 70, 66 at 84.
+1. **What is hit** takes a blow of `weight * (v / 97)^2`, v the speed across the wall in units a second: every piece that the car's front meets, as wide as the car and two rows high (three for a truck or an ambulance), with the doors, windows and boards in it. If all of them give way the car goes on into the room, with the speed that is left:
+   `v * sqrt(1 - strength / blow)`. If one holds, the pieces are worn by the part they took and the car stops or scrapes along, as before. So a common car goes through siding from 42 km/h and through brick from 70, a truck (weight 2) from 30 and 50; at full speed a car ends in the living room or behind it, a truck comes out at the back. Concrete holds, and wears. Cubes, crafted things and
+   furniture by the same measure. The house then stands or falls by its own rule: some eight runs at a wooden one.
+2. **The car** has a condition, from 1 to 0. It loses by the energy it spends: 0.13 when it stops dead from 40 km/h, 0.4 from 70, 0.6 from 84, and as much less as it keeps speed: a wooden wall costs a common car 0.14 and a truck 0.04 (a truck takes 1 / 1.8 of it, an SUV or a pickup 1 / 1.3, a sports car 1.25). A fence, a lamp, a young tree 0.02, a zombie 0.01, a brute 0.04. Rounds count too. A standing car that is hit
+   loses as much as the one that hits it.
+3. **It shows.** Under 0.6 it has a dent and a broken lamp; under 0.4 it smokes and has 85 % of its top speed; under 0.2 the smoke is black and it has 60 %; at 0 the engine is dead for good and it burns. In arcade a burning car goes up after 5 s, time enough to get out; in hardcore it burns out. What is left is a black shell: cover, and metal for who takes it apart. It stays until the car
+   that it was is due to stand where it was parked again (`homing.rs`).
+4. **Who sits in it** is hurt by a sudden loss of speed from 32 km/h on: 1 of 100 at 40 km/h, 9 at 52, 35 at 70, 66 at 84.
 5. **An aircraft** that crashes is an explosive (below) as strong as a charge, where it hits, and its wreck burns.
 
-Not yet: standing cars that are pushed aside, dents in the bodywork, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
+In a shared world everything stays as it is: walls do not break there yet. Not yet either: standing cars that are pushed aside, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
 
 ## Explosives
 
