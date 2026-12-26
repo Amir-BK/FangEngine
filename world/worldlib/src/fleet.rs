@@ -205,8 +205,17 @@ fn boat_boxes(world: &World, s: &Stand) -> Vec<([i32; 2], Obstacle)> {
     fleetboat::solid(&fleetboat::lying(world, s.style, s.paint, x, y, angle))
 }
 
+// How a bicycle leans that stands or lies.
+pub(crate) fn lean_of(how: u8) -> f32 {
+    match how {
+        LIES_LEFT => -(bikes::LYING as f32),
+        LIES_RIGHT => bikes::LYING as f32,
+        _ => bikes::ON_ITS_STAND,
+    }
+}
+
 // The number of a parked car in Home.
-fn car_number(n: i32) -> Option<u16> {
+pub(crate) fn car_number(n: i32) -> Option<u16> {
     if n >= 0 && n < MAX_PER_CHUNK as i32 {
         return Some(n as u16);
     }
@@ -451,18 +460,23 @@ impl World {
         }
         for (id, s) in self.fleet.list.iter() {
             if !s.in_use() && s.listed_in() == Some([cx, cy]) {
-                let lean = match s.how {
-                    _ if s.home.kind != BIKE => 0.0,
-                    LIES_LEFT => -(bikes::LYING as f32),
-                    LIES_RIGHT => bikes::LYING as f32,
-                    _ => bikes::ON_ITS_STAND,
-                };
+                let lean = if s.home.kind == BIKE { lean_of(s.how) } else { 0.0 };
                 out.push(Standing { id: *id, stand: *s, lean: lean });
             }
         }
         if kept {
             self.slots[i].seeds = Some(own);
         }
+    }
+
+    // Is this a shared world, whose vehicles are here?
+    pub fn fleet_is_on(&self) -> bool {
+        self.fleet.on
+    }
+
+    // The records of what stands or lies.
+    pub(crate) fn fleet_standing(&self) -> impl Iterator<Item = Stand> + '_ {
+        self.fleet.list.iter().filter(|r| !r.1.in_use() && r.1.how != GONE).map(|r| r.1)
     }
 
     // The records of the aircraft, with their numbers: those that stand, lie, or fly.

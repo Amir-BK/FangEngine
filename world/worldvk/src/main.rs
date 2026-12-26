@@ -101,6 +101,7 @@ mod heavens; // the stars and the moon's phase
 mod birds;
 mod trees;
 mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
+mod afardraw; // the vehicles that stand too far off for cardraw and the others
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod online; // a world shared with others
@@ -682,6 +683,7 @@ struct Scene {
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
+    afar: afardraw::AfarDraw,
     house_meshes: housemesh::HouseMeshes,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
@@ -747,6 +749,7 @@ impl Scene {
             plants: None,
             groves: None,
             landmarks: landmarks::Landmarks::new(),
+            afar: afardraw::AfarDraw::new(),
             house_meshes: housemesh::HouseMeshes::new(),
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
@@ -981,6 +984,7 @@ impl Scene {
                 self.house_meshes.update(gpu, game, hf, &fv.baker.front, self.tree_fill, &mut may_make);
                 hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
                 self.landmarks.update(gpu, game, hf, &fv.baker.front, self.tree_fill);
+                self.afar.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
             }
             self.split.houses = micros(t);
             let t = Instant::now();
@@ -1103,6 +1107,7 @@ impl Scene {
             hf.draw(gpu, game);
             let ring = hf.ring_number(game);
             self.landmarks.draw(gpu, game, ring);
+            self.afar.draw(gpu, game, ring);
             self.house_meshes.draw(gpu, game, ring);
         }
         if let Some(rf) = self.roads.as_mut() {
@@ -1120,6 +1125,7 @@ impl Scene {
         }
         if let Some(o) = self.online.as_mut() {
             o.draw(gpu, game, &self.camera, self.day.lamps_on(), &mut self.figures, &mut self.skin_posed);
+            self.afar.draw_rolling(gpu, game, self.far.as_ref().map(|fv| &fv.baker.front), &self.camera);
         }
         self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed); // those who are not players (FANG_NPCS)
         if game.character_visible() {

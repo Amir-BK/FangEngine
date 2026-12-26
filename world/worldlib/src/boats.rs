@@ -32,8 +32,9 @@ use crate::town;
 use crate::waves;
 use crate::world::{Raft, World};
 
-pub const FERRY_SEEN: i32 = 100; // the ferry, which is 40 m long, is there and drawn from so many chunks off: 3 km
-pub const BOAT_RADIUS: i32 = 7; // boats are settled and drawn this many chunks around the camera (less when the view is smaller)
+pub const BOAT_RADIUS: i32 = 7; // boats are solid and drawn from here this many chunks around the camera (less when the view is smaller); beyond it afar.rs has them
+const SETTLED: i32 = 100; // and there from so many chunks off (3 km),
+const FERRY_SETTLED: i32 = 200; // the ferry, which is 40 m long, from 6 km
 pub(crate) const ENTER_RANGE: f64 = 60.0; // F takes a boat from this near its outline
 pub const EXIT_SPEED: f64 = 90.0; // F gets out below this speed
 const STANDING_DEPTH: f64 = 40.0; // water one gets out into standing up
@@ -759,11 +760,19 @@ pub(crate) fn box_chunk(b: &Boat, t: &Obstacle) -> (i32, i32) {
 // ---------------------------------------------------------------- where they lie
 
 // The ground as the chunk generator makes it, chunk by chunk as it is asked for.
-struct Ground {
+pub(crate) struct Ground {
     chunks: Vec<Ctx>,
 }
 
 impl Ground {
+    pub(crate) fn new() -> Ground {
+        Ground { chunks: Vec::new() }
+    }
+
+    pub(crate) fn with(ctx: Ctx) -> Ground {
+        Ground { chunks: vec![ctx] }
+    }
+
     fn at_chunk(&mut self, world: &mut World, cx: i32, cy: i32) -> usize {
         for i in 0..self.chunks.len() {
             if self.chunks[i].cx == cx && self.chunks[i].cy == cy {
@@ -776,7 +785,7 @@ impl Ground {
     }
 
     // The height of the ground's mesh and of the still water at (x, y).
-    fn heights(&mut self, world: &mut World, x: f64, y: f64) -> (f64, f64) {
+    pub(crate) fn heights(&mut self, world: &mut World, x: f64, y: f64) -> (f64, f64) {
         let (cx, cy) = (chunk(x), chunk(y));
         let i = self.at_chunk(world, cx, cy);
         let c = &self.chunks[i];
@@ -1489,7 +1498,7 @@ impl Boats {
             }
             let b = &self.berths[i];
             // an islet's spots go all round it
-            let rad = if b.what == AT_ISLET { rad + 40 } else if b.what == AT_FERRY { FERRY_SEEN } else { rad };
+            let rad = if b.what == AT_FERRY { FERRY_SETTLED } else { SETTLED };
             if !b.settled && (chunk(b.x) - ccx).abs() <= rad && (chunk(b.y) - ccy).abs() <= rad {
                 self.settle_berth(world, i);
                 done += 1;
@@ -1941,6 +1950,10 @@ impl Boats {
 
     // ---------------------------------------------------------------- drawing
 
+    pub fn far_mesh(&self, kind: u8, paint: u8) -> &SkinMesh {
+        self.mesh(mesh_index(kind, paint, true))
+    }
+
     pub fn mesh(&self, i: usize) -> &SkinMesh {
         &self.meshes[i]
     }
@@ -1981,8 +1994,8 @@ impl Boats {
     // The boats the player has left, riding the swell at time t.
     pub fn left_views(&self, world: &World, ox: f64, oy: f64, t: f64) -> Vec<BoatView> {
         let mut out: Vec<BoatView> = Vec::new();
+        let reach = (world.radius as f64) * 1000.0;
         for b in self.left.iter() {
-            let reach = if b.kind == FERRY { FERRY_SEEN } else { world.radius } as f64 * 1000.0;
             if (b.x - ox).abs() > reach || (b.y - oy).abs() > reach {
                 continue;
             }
@@ -2029,10 +2042,19 @@ impl Boats {
         self.standing.len()
     }
 
+    // Those that lie farther off than `group` and `left_views` draw them (afar.rs).
+    pub(crate) fn beyond(&self, ccx: i32, ccy: i32, radius: i32, ox: f64, oy: f64) -> Vec<Boat> {
+        let r = BOAT_RADIUS.min(radius);
+        let reach = (radius as f64) * 1000.0;
+        let mut out: Vec<Boat> = self.standing.iter().filter(|s| !s.taken && ((chunk(s.boat.x) - ccx).abs() > r || (chunk(s.boat.y) - ccy).abs() > r)).map(|s| s.boat).collect();
+        out.extend(self.left.iter().filter(|b| (b.x - ox).abs() > reach || (b.y - oy).abs() > reach));
+        out
+    }
+
     // Standing boat i when its chunk is within `radius` chunks (and BOAT_RADIUS) of (ccx, ccy), as Cars::group.
     pub fn group(&self, i: usize, ccx: i32, ccy: i32, radius: i32) -> Option<(i32, i32, u32, &Batch)> {
         let s = &self.standing[i];
-        let r = if s.boat.kind == FERRY { FERRY_SEEN } else { BOAT_RADIUS.min(radius) };
+        let r = BOAT_RADIUS.min(radius);
         let (cx, cy) = (chunk(s.boat.x), chunk(s.boat.y));
         if s.taken || (cx - ccx).abs() > r || (cy - ccy).abs() > r {
             return None;

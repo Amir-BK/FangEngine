@@ -6,11 +6,11 @@
 use fang::math::{Mat4, Vec3};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, push_skinned, Vertex, VERTEX_BYTES};
-use worldlib::boats::{BoatView, Boats, BOAT_RADIUS};
+use worldlib::boats::{BoatView, Boats};
 use worldlib::boatshown::Afloat;
 use worldlib::game::Game;
 
-use crate::onlinefleet::KEPT_FREE;
+use crate::onlinefleet::{near, KEPT_FREE};
 
 // As the cars': a chunk farther from the camera than this (renderer units of 3 m) shows the far mesh.
 const NEAR: f32 = 20.0;
@@ -93,13 +93,12 @@ impl BoatDraw {
         gpu.draw_dynamic(&self.verts);
     }
 
-    // The boats of a shared world that move or ride the swell: the nearest first, as far as there is room for them in the frame's buffer,
-    // none beyond the chunks that boats are drawn in.
+    // The boats of a shared world that move or ride the swell: the nearest first, as far as there is room for them in the frame's buffer. Those
+    // that lie are the ones of the chunks that boats are drawn in, and none that is under way is beyond them (afardraw.rs has the others).
     fn shared(&mut self, gpu: &mut Gpu, game: &Game, boats: &Boats, skin_mats: &mut Vec<Mat4>, skin_posed: &mut Vec<Vec3>) {
-        let reach = (BOAT_RADIUS.min(game.world.radius) as f64) * 1000.0;
         let far = |a: &Afloat| (a.x - game.cam.x) * (a.x - game.cam.x) + (a.y - game.cam.y) * (a.y - game.cam.y);
         let mut all = boats.shown(&game.world, game.seconds);
-        all.retain(|a| far(a) < reach * reach);
+        all.retain(|a| !a.moves || near(game, a.x, a.y));
         all.sort_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal));
         for a in all.iter() {
             let v = boats.view(a, game.ox, game.oy, game.cam.x, game.cam.y);

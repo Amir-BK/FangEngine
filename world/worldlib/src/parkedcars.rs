@@ -14,16 +14,17 @@
 use worldgen::airbase;
 use worldgen::civic;
 use worldgen::edits::{self, chunk_of, Edits, Place};
-use worldgen::hash::{hash2, js_round, Key};
+use worldgen::hash::{hash2, js_round, Key, Seed};
 use worldgen::organic::OPiece;
 use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::rng::MixRng;
-use worldgen::roads::{KIND_STREET, OMT_F, ROAD_HW};
-use worldgen::terrain::Ctx;
+use worldgen::roads::{organic_radius, Town, KIND_STREET, OMT_F, ROAD_HW};
+use worldgen::terrain::{Cache, Ctx};
 
 use crate::carbody;
 use crate::cardrive::{hits_box, CarState};
 use crate::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
+use crate::farforest::towns_near;
 use crate::town;
 
 // The chance of a car in each slot (a slot is 480 units of street, two to a lattice segment). The original rolls 0.1 for a car at
@@ -374,6 +375,62 @@ fn station_candidates(ctx: &Ctx, out: &mut Vec<Parked>) {
             }
         }
     }
+}
+
+// Which of the 8 x 8 chunks from (cx, cy) on could have a car parked in them: bit j * 8 + i for (cx + i, cy + j). It asks the towns' plans and the
+// roads, once for all of them, and makes no context, which most chunks then never need. Not set only where parked_cars finds none; all are
+// set in a world that is not an island with roads of its own, or is edited. (The plans of the towns round there should be made: farforest's tile_ready.)
+pub fn may_park(seed: &Seed, cache: &mut Cache, edited: bool, cx: i32, cy: i32) -> u64 {
+    let net = match cache.laid(seed) {
+        Some(n) if !edited => n,
+        _ => return u64::MAX,
+    };
+    let (x0, y0) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
+    let (x1, y1) = (x0 + 8000.0, y0 + 8000.0);
+    let mut out = 0u64;
+    let mut mark = |ax: f64, ay: f64, bx: f64, by: f64, m: f64| {
+        let (i0, i1) = (chunk_of(ax.min(bx) - m).max(cx), chunk_of(ax.max(bx) + m).min(cx + 7));
+        let (j0, j1) = (chunk_of(ay.min(by) - m).max(cy), chunk_of(ay.max(by) + m).min(cy + 7));
+        for j in j0..(j1 + 1) {
+            for i in i0..(i1 + 1) {
+                out |= 1u64 << ((j - cy) * 8 + i - cx);
+            }
+        }
+    };
+    let station = STATION_SIDE + STATION_REACH + 1500.0;
+    // (a car stands beside a street's middle line, and only the streets inside a town's circle have any)
+    let mut laid: Vec<OPiece> = Vec::new();
+    net.pieces_near(x0, y0, x1, y1, CAR_GAP, &mut laid);
+    for l in net.lots.iter().filter(|l| l.civic == civic::POLICE || l.civic == civic::TERMINAL) {
+        mark(l.x, l.y, l.x, l.y, station);
+    }
+    for s in net.sites.iter() {
+        mark(s.2.x, s.2.y, s.2.x, s.2.y, s.2.half + 500.0);
+    }
+    let mut towns: Vec<Town> = Vec::new();
+    towns_near(seed, x0, y0, x1, y1, &mut towns);
+    for t in towns.iter() {
+        let (tx, ty, r) = ((t.cx as f64) * OMT_F, (t.cy as f64) * OMT_F, organic_radius(t));
+        let si = cache.org.slot(seed, &mut cache.lakes, t);
+        let plan = &cache.org.slots[si];
+        for p in plan.pieces.iter().chain(laid.iter()) {
+            let (dx, dy) = ((p.x1 + p.x2) * 0.5 - tx, (p.y1 + p.y2) * 0.5 - ty);
+            if parking_length(p) >= 1.0 && dx * dx + dy * dy < r * r {
+                mark(p.x1, p.y1, p.x2, p.y2, CAR_GAP);
+            }
+        }
+        for l in plan.lots.iter().filter(|l| l.civic == civic::POLICE) {
+            mark(l.x, l.y, l.x, l.y, station);
+        }
+    }
+    let mut fields = Vec::new();
+    cache.air.near(seed, &mut cache.towns, &mut cache.lakes, x0, y0, x1, y1, &mut fields);
+    for af in fields.iter().filter(|a| a.fenced) {
+        for b in airbase::park_bays(af).iter() {
+            mark(b.0, b.1, b.0, b.1, 0.0);
+        }
+    }
+    out
 }
 
 // The cars parked in the chunk of `ctx` (those whose middle is in it), into `out`, which is emptied first.

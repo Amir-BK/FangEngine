@@ -42,8 +42,8 @@ fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32)
 }
 
-// Is this place in the chunks that cars are drawn in?
-fn near(game: &Game, x: f64, y: f64) -> bool {
+// Is this place in the chunks that cars are drawn in? (What rolls beyond them is afardraw.rs's.)
+pub fn near(game: &Game, x: f64, y: f64) -> bool {
     let r = CAR_RADIUS.min(game.world.radius);
     ((x / 1000.0).floor() as i32 - game.ccx).abs() <= r && ((y / 1000.0).floor() as i32 - game.ccy).abs() <= r
 }
@@ -104,7 +104,7 @@ impl FleetView {
     }
 
     // The others' vehicles that roll: skinned like the driven one, the nearest first, the far mesh from a distance on, none beyond the
-    // chunks that cars are drawn in, none behind the camera, and none when the frame's buffer runs short.
+    // chunks that cars are drawn in (`near`), none behind the camera, and none when the frame's buffer runs short.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, lamps_on: f32, posed: &mut Vec<Vec3>) {
         self.drawn.clear();
         self.behind.clear();

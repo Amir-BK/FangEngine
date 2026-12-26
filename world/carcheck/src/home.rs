@@ -3,9 +3,11 @@
 
 use worldgen::island::{self, ISLETS, ISLET_AIR};
 use worldgen::places;
+use worldlib::afar::Afar;
 use worldlib::boatmodel::{FERRY, MOTOR};
 use worldlib::boats::{self, AT_FERRY, AT_QUAY, MOORED};
 use worldlib::cars::Cars;
+use worldlib::fleet::BOAT;
 use worldlib::flight::{self, GU};
 use worldlib::game::Game;
 use worldlib::homing::{AFTER, CLEAR, CLEAR_LARGE};
@@ -184,11 +186,18 @@ fn check_boats(rep: &mut Report) {
     for _i in 0..40 {
         b.stream(&mut g.world, far.0, far.1);
     }
-    let mut seen = false;
-    for i in 0..b.group_count() {
-        seen = seen || b.group(i, far.0, far.1, 24).map_or(false, |w| w.0 == chunk(dock.0) && (w.1 - chunk(dock.1)).abs() <= 1);
-    }
-    rep.check("h.ferry", seen && b.lying().iter().any(|x| x.kind == FERRY), "the ferry lies at her landing for one who is 2.7 km off", &format!("drawn {}", seen));
+    let listed = b.lying().iter().any(|x| x.kind == FERRY);
+    g.boats = Some(b);
+    (g.cam.x, g.cam.y) = (far.0 as f64 * 1000.0, far.1 as f64 * 1000.0);
+    (g.ccx, g.ccy) = far;
+    let mut a = Afar::new();
+    a.update(&mut g, false, &mut true);
+    let seen = a.list.iter().filter(|f| f.kind == BOAT && f.looks[0] == FERRY && gap((f.at[0], f.at[1]), dock) < 2000.0).count() == 1;
+    let mut b = match g.boats.take() {
+        Some(b) => b,
+        None => return,
+    };
+    rep.check("h.ferry", seen && listed, "the ferry lies at her landing for one who is 2.7 km off", &format!("drawn {}", seen));
 
     // taken to the isle and left there, she goes back
     g.world.stream(chunk(dock.0), chunk(dock.1), 3, 0);

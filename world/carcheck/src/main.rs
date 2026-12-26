@@ -17,6 +17,7 @@
 
 mod boats;
 mod sky;
+mod faraway;
 mod home;
 
 use fang::host::{Input, KEY_ALT, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
@@ -1494,11 +1495,14 @@ fn main() {
     }
     if args.len() > 1 && args[1] == "sizes" {
         home::sizes();
+        faraway::cost();
         return;
     }
     if args.len() > 1 && args[1] == "home" {
         let mut rep = Report { fails: 0 };
         home::check(&mut rep);
+        faraway::check(&mut rep);
+        faraway::check_shared(&mut rep);
         std::process::exit((rep.fails > 0) as i32);
     }
     if args.len() > 1 && args[1] == "streets" {
@@ -1525,6 +1529,8 @@ fn main() {
         sky::check(&mut rep);
         boats::check(&mut rep);
         home::check(&mut rep);
+        faraway::check(&mut rep);
+        faraway::check_shared(&mut rep);
     }
     if !rich {
         check_camera(&mut rep);

@@ -182,7 +182,7 @@ pub fn pedal_of(speed: f64, gains: f64, slows: bool) -> f32 {
 }
 
 // Is there a mesh that looks so?
-fn drawn_as(looks: &[u8; 3]) -> bool {
+pub(crate) fn drawn_as(looks: &[u8; 3]) -> bool {
     (looks[0] as usize) < ALL_STYLES && (looks[1] as usize) < carbody::LOOKS && (looks[2] as usize) < PAINTS
 }
 
@@ -799,6 +799,17 @@ impl Cars {
 
     pub fn driving(&self) -> bool {
         self.driven.is_some()
+    }
+
+    // Are the cars of a chunk drawn from here (`group`), for the camera's chunk and the view's radius? Those of the others are afar.rs's.
+    pub fn draws(&self, cx: i32, cy: i32, ccx: i32, ccy: i32, radius: i32) -> bool {
+        let r = CAR_RADIUS.min(radius);
+        (cx - ccx).abs() <= r && (cy - ccy).abs() <= r && self.group_at(cx, cy).is_some()
+    }
+
+    // The cars that the player has left: how each stands, and its style, look and paint.
+    pub fn left_ones(&self) -> Vec<(CarState, [u8; 3])> {
+        self.left.iter().filter(|l| l.tag == self.tag).map(|l| (l.state, [l.style, l.look, l.paint])).collect()
     }
 
     // The nearest standing car that F would take from (x, y): the distance to its outline, its group and its number there.

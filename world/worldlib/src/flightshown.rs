@@ -189,6 +189,28 @@ pub struct Sky {
     lying: Vec<(Landed, f32, u8)>,  // the canopies of those who have come down: where, since when (seconds), and whose colours
 }
 
+// A record's wreck: it lies as it came down (fleet::Stand).
+fn wreck(s: &Stand) -> (Plane, (f64, f64)) {
+    let (x, y, angle) = (f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle));
+    let turn = |v: u16| -> f32 { (v as i16) as f32 * (TURN / 65536.0) };
+    let z = (s.z as f64 - 2147483648.0) / 256.0;
+    let origin = flight::origin_at(x, y).0;
+    (placed_plane(s.home.kind, origin, [x, y, z], angle, turn(s.pitch), turn(s.roll), 0.0), origin)
+}
+
+// Is an aircraft of a shared world that stands or lies at (x, y) one that other_views draws?
+pub(crate) fn is_near(game: &Game, x: f64, y: f64) -> bool {
+    let reach = game.standing_reach();
+    game.flight.as_ref().map_or(false, |f| {
+        f.sky.list.iter().any(|o| {
+            let q = o.plane.drawn_pos();
+            let at = ((o.origin.0 + q.x as f64) * GU, (o.origin.1 + q.z as f64) * GU, q.y as f64 * GU);
+            let (dx, dy, dz) = (at.0 - game.cam.x, at.1 - game.cam.y, at.2 - game.cam.alt);
+            !o.flies && (at.0 - x).abs() < GU && (at.1 - y).abs() < GU && dx * dx + dy * dy + dz * dz <= reach * reach
+        })
+    })
+}
+
 impl Sky {
     pub fn new() -> Sky {
         Sky { list: Vec::new(), seed: Vec::new(), seed_at: None, rest: [None; 2], divers: Vec::new(), lying: Vec::new() }
@@ -196,6 +218,11 @@ impl Sky {
 
     // One that stands there, as the game for one has it on its spot.
     fn standing(&mut self, world: &World, kind: u8, x: f64, y: f64, angle: f64) -> (Plane, (f64, f64)) {
+        self.stands_on(kind, x, y, angle, world.footing(x, y))
+    }
+
+    // The same on ground of a given height.
+    fn stands_on(&mut self, kind: u8, x: f64, y: f64, angle: f64, ground: f64) -> (Plane, (f64, f64)) {
         let k = (kind == HELICOPTER) as usize;
         if self.rest[k].is_none() {
             // (settling one takes 240 steps of the flight model: once)
@@ -208,7 +235,7 @@ impl Sky {
             None => (0.0, 0.0, 0.0),
         };
         let origin = flight::origin_at(x, y).0;
-        (placed_plane(kind, origin, [x, y, world.footing(x, y) + high as f64 * GU], angle, pitch, roll, 0.0), origin)
+        (placed_plane(kind, origin, [x, y, ground + high as f64 * GU], angle, pitch, roll, 0.0), origin)
     }
 
     // Who is no longer in the air and was low over something with a canopy has come down there: it lies as long as one's own does.
@@ -268,15 +295,7 @@ impl Flight {
             if far(x, y) > reach * reach || !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
                 continue;
             }
-            let (plane, origin) = if s.how == WRECK {
-                // it lies as it came down (fleet::Stand)
-                let turn = |v: u16| -> f32 { (v as i16) as f32 * (TURN / 65536.0) };
-                let z = (s.z as f64 - 2147483648.0) / 256.0;
-                let origin = flight::origin_at(x, y).0;
-                (placed_plane(s.home.kind, origin, [x, y, z], angle, turn(s.pitch), turn(s.roll), 0.0), origin)
-            } else {
-                self.sky.standing(world, s.home.kind, x, y, angle)
-            };
+            let (plane, origin) = if s.how == WRECK { wreck(&s) } else { self.sky.standing(world, s.home.kind, x, y, angle) };
             next.push((far(x, y), Other { id: id, rotor: s.home.kind == HELICOPTER, flies: false, plane: plane, origin: origin }));
         }
         // the seed's on their spots: looked up again after the eye has moved some way
@@ -298,6 +317,18 @@ impl Flight {
         }
         next.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.sky.list = next.iter().map(|o| o.1).collect();
+    }
+
+    // One of the seed's or of a record that stands or lies where the chunks are not there, on ground of that height (afar.rs).
+    pub(crate) fn seed_stands(&mut self, kind: u8, x: f64, y: f64, angle: f64, ground: f64) -> (Plane, (f64, f64)) {
+        self.sky.stands_on(kind, x, y, angle, ground)
+    }
+
+    pub(crate) fn record_stands(&mut self, s: &Stand, ground: f64) -> (Plane, (f64, f64)) {
+        if s.how == WRECK {
+            return wreck(s);
+        }
+        self.sky.stands_on(s.home.kind, f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle), ground)
     }
 
     // Those as the renderers draw them: `eye` the camera (x, y, height), `reach` as `others` had it.

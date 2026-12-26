@@ -1302,22 +1302,36 @@ impl Flight {
         self.view_of(world, self.other.rotor, &self.other.plane, self.other.origin, adrift, rpm, true, (ox, oy), cam, reach)
     }
 
+    // The two that stand or lie where neither of these draws them: which it is, how it is, and its origin (afar.rs).
+    pub(crate) fn beyond(&self, world: &World, cam: (f64, f64, f64), reach: f32) -> Vec<(bool, Plane, (f64, f64))> {
+        let mut out: Vec<(bool, Plane, (f64, f64))> = Vec::new();
+        if !self.placed || self.shared {
+            return out;
+        }
+        if !self.aboard && !self.adrift[self.rotor as usize] && self.view(world, 0.0, 0.0, cam, reach).is_none() {
+            out.push((self.rotor, self.plane, self.origin));
+        }
+        if !self.adrift[self.other.rotor as usize] && self.view_other(world, 0.0, 0.0, cam, reach).is_none() {
+            out.push((self.other.rotor, self.other.plane, self.other.origin));
+        }
+        out
+    }
+
+    // (`aboard`: or in the air with nobody at the stick, which is seen from as far as in a shared world)
     fn view_of(&self, world: &World, rotor: bool, plane: &Plane, origin: (f64, f64), aboard: bool, rpm: f32, prop: bool, (ox, oy): (f64, f64), cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
         if !self.placed {
             return None;
         }
         let q = plane.drawn_pos();
         let (px, py, pz) = ((origin.0 + q.x as f64) * GU, (origin.1 + q.z as f64) * GU, (q.y as f64) * GU);
-        // (one that is in the air, or has come down where one could see it, is there from as far as in a shared world)
-        let far = !aboard && plane.crashed();
-        if !aboard && !far && !world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) {
+        if !aboard && !world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) {
             return None;
         }
         let dx = px - cam.0;
         let dy = py - cam.1;
         let dz = pz - cam.2;
         let d2 = dx * dx + dy * dy + dz * dz;
-        let lim = if aboard || far { TOLD_FROM as f64 } else { (reach as f64) * 100.0 + 800.0 };
+        let lim = if aboard { TOLD_FROM as f64 } else { (reach as f64) * 100.0 + 800.0 };
         if d2 > lim * lim {
             return None;
         }

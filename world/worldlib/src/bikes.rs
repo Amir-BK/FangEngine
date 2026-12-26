@@ -701,7 +701,7 @@ impl Other {
 }
 
 // Is there a mesh that looks so?
-fn drawn_as(looks: &[u8; 3]) -> bool {
+pub(crate) fn drawn_as(looks: &[u8; 3]) -> bool {
     (looks[0] as usize) < KINDS && (looks[2] as usize) < PAINTS
 }
 
@@ -949,7 +949,17 @@ impl Bikes {
         }
     }
 
-    fn is_taken(&self, cx: i32, cy: i32, n: i32) -> bool {
+    // As Cars::draws and Cars::left_ones: of each its place, heading, lean, kind and paint.
+    pub fn draws(&self, cx: i32, cy: i32, ccx: i32, ccy: i32, radius: i32) -> bool {
+        let r = CAR_RADIUS.min(radius);
+        (cx - ccx).abs() <= r && (cy - ccy).abs() <= r && self.group_at(cx, cy).is_some()
+    }
+
+    pub fn left_ones(&self) -> Vec<(f64, f64, f64, f32, u8, u8)> {
+        self.left.iter().filter(|l| l.tag == self.tag).map(|l| (l.x, l.y, l.angle, l.lean, l.kind, l.paint)).collect()
+    }
+
+    pub fn is_taken(&self, cx: i32, cy: i32, n: i32) -> bool {
         self.taken.iter().any(|t| t.tag == self.tag && t.cx == cx && t.cy == cy && t.n == n)
     }
 
@@ -1541,6 +1551,10 @@ impl Bikes {
     }
 
     // ---------------------------------------------------------------- drawing and reading
+
+    pub fn far_mesh(&self, kind: u8, paint: u8) -> &SkinMesh {
+        self.mesh(mesh_index(kind, paint, true))
+    }
 
     pub fn mesh(&self, i: usize) -> &SkinMesh {
         &self.meshes[i]
