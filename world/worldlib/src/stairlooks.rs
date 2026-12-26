@@ -783,7 +783,8 @@ pub(crate) fn guard(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usiz
     }
     bars(&mut p, &k, [1.5, w * 0.5, z - 1.0], [l - 1.5, w * 0.5, z - 1.0], None, 1.0e9);
     for u in [2.0, l - 2.0] {
-        newel(&mut p, &k, u, w * 0.5, z, z + RAIL_UP + 1.0);
+        // (let into the floor a little, or its underside would lie in the board's)
+        newel(&mut p, &k, u, w * 0.5, z - 0.4, z + RAIL_UP + 1.0);
     }
 }
 
@@ -809,8 +810,8 @@ pub(crate) fn outside(b: &mut Batch, fr: &Frame, pal: &Pal, d: &DoorStep, sill: 
     for v in [2.0, w - 2.0] {
         bars(&mut p, &k, [1.5, v, foot], [run, v, sill], None, 1.0e9);
         // (not as far as the wall, which can be broken out behind it)
-        bars(&mut p, &k, [run, v, sill], [run + PLATFORM - 13.0, v, sill], None, 1.0e9);
-        newel(&mut p, &k, run + PLATFORM - 13.0, v, sill, sill + RAIL_UP + 1.0);
+        bars(&mut p, &k, [run, v, sill], [run + PLATFORM - 16.0, v, sill], None, 1.0e9);
+        newel(&mut p, &k, run + PLATFORM - 16.0, v, sill, sill + RAIL_UP + 1.0);
         newel(&mut p, &k, 1.5, v, foot, foot + RAIL_UP + 1.0);
         newel(&mut p, &k, run, v, sill, sill + RAIL_UP + 1.0);
     }

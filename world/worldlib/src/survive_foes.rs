@@ -1401,7 +1401,9 @@ pub(crate) struct Wits<'a> {
 fn round_the_room(rooms: &mut Rooms, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> Option<(f64, f64)> {
     let from = storey_of(h, pz);
     let goal = on_the_storey(h, from, q, qz);
-    if on_stairs(h, p.0, p.1, pz) || from != storey_of(h, qz) && flat(p.0, p.1, goal.0, goal.1) < 24.0 {
+    let to = storey_of(h, qz);
+    let begun = from != to && h.stairs.iter().any(|s| s.floor == if from < to { from } else { from - 1 } && s.begun(p.0, p.1, from < to));
+    if on_stairs(h, p.0, p.1, pz) || begun || from != to && flat(p.0, p.1, goal.0, goal.1) < 24.0 {
         return None;
     }
     rooms.next(h, from, p, goal)

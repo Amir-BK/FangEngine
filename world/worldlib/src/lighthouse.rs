@@ -106,7 +106,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         piece(seed, floor, room, CHAIR, 60.0, 54.0, [15.0, 15.0, 30.0], 2, out);
         piece(seed, floor, room, WARDROBE, 100.0, d - OUTER_T - 11.0, [38.0, 20.0, 62.0], 2, out);
     } else if kind == SPARES {
-        piece(seed, floor, room, COUNTER, 118.0, d - OUTER_T - 13.0, [80.0, 24.0, 27.0], 2, out);
+        piece(seed, floor, room, COUNTER, 166.0, d - OUTER_T - 13.0, [80.0, 24.0, 27.0], 2, out);
         piece(seed, floor, room, WARDROBE, 80.0, OUTER_T + 11.0, [38.0, 20.0, 62.0], 0, out);
     } else if kind == LANTERN {
         piece(seed, floor, room, COUNTER, 130.0, d - OUTER_T - 9.0, [48.0, 16.0, 20.0], 2, out);
@@ -263,15 +263,15 @@ pub fn collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
     if !is(s.civic) {
         return;
     }
-    let mut add = |kind: u8, a: f64, f: f64, half: f64, z0: f64, top: f64, over: bool| {
+    let mut add = |kind: u8, a: f64, f: f64, half: (f64, f64), z0: f64, top: f64, over: bool| {
         let mut o = Obstacle::new(kind);
         let (x, y) = to_world(s, a, f);
         o.x = x;
         o.y = y;
         o.ux = -s.fy;
         o.uy = s.fx;
-        o.hu = half;
-        o.hv = half;
+        o.hu = half.0;
+        o.hv = half.1;
         o.z0 = z0;
         o.top = top;
         o.rooftop = over;
@@ -280,11 +280,17 @@ pub fn collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
     };
     let fm = s.front_b - s.d * 0.5;
     for (sa, sf) in CORNERS {
-        add(KIND_STAND, s.shift + sa * (s.w * 0.5 + 8.0), fm + sf * (s.d * 0.5 + 8.0), 12.0, s.base - 40.0, s.level(2), false);
+        add(KIND_STAND, s.shift + sa * (s.w * 0.5 + 8.0), fm + sf * (s.d * 0.5 + 8.0), (12.0, 12.0), s.base - 40.0, s.level(2), false);
     }
     let g = s.level(3) + GROUND_UP - 2.0;
-    add(KIND_BOX, s.shift, fm, s.w * 0.5 + GALLERY, g - 7.0, g + 33.0, true);
-    add(KIND_BOX, s.shift, fm, 78.0, s.top(), s.top() + 165.0, true);
+    // the gallery goes round the lantern room: a side at a time, or it would put out who stands in there
+    let (half, out) = ((GALLERY - 4.0) * 0.5, s.w * 0.5 + 4.0 + (GALLERY - 4.0) * 0.5);
+    let long = s.w * 0.5 + GALLERY;
+    for side in [-1.0, 1.0] {
+        add(KIND_BOX, s.shift + side * out, fm, (half, long), g - 7.0, g + 33.0, true);
+        add(KIND_BOX, s.shift, fm + side * out, (long, half), g - 7.0, g + 33.0, true);
+    }
+    add(KIND_BOX, s.shift, fm, (78.0, 78.0), s.top(), s.top() + 165.0, true);
 }
 
 pub fn room_colour(pal: &Pal, room: u8) -> Option<Color> {
