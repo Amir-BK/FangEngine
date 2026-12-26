@@ -6,15 +6,20 @@
 //! Boats and the ferry are vehicles as cars are (V4d): the ferry's deck is something to stand on only while she lies.
 //!
 //! A vehicle is in use from the first one who gets in until nobody sits in it and it has come to rest. In use it is ROLLS and solid to
-//! nobody. The lists of what is solid change only here: in `board` and `rest`, after everybody has moved, and in `recall`, before anybody is there.
+//! nobody, except a car that has waited for a second with somebody in it: that is HELD, and solid to all but itself (docs/design/vehicles.md, "The
+//! loose ends"). The lists of what is solid change only here: in `board`, `rest` and `go_home`, after everybody has moved, and in `recall`, before
+//! anybody is there.
 
 use crate::island::shifted;
 use areas::fleet::{self, Home, Sat, Vehicle, FLEET_MOST};
 use areas::resets::{self, Eye};
 use records::Records;
+use survival::foe::CAR_SLOWING;
 use wire::tell::{Roll, Tell, RIDE_MOST};
 use worldlib::boatmodel;
-use worldlib::fleet::{self as rules, Home as Seeds, Ride, Stand};
+use worldlib::cardrive::Way;
+use worldlib::felled::Thing as Felled;
+use worldlib::fleet::{self as rules, Bumper, Home as Seeds, Ride, Stand};
 use worldlib::fleetair;
 use worldlib::obstacle::Obstacle;
 use worldlib::ride::{self as keys, DiveRide};
@@ -35,6 +40,10 @@ pub const FALL_HEARD: u8 = 2;
 pub const CRASH_HEARD: u8 = 3;
 /// An aircraft that crashes: the zombies hear it, and it is not sent. The players' games sound it from the record that turns into a wreck.
 pub const WRECK_HEARD: u8 = 4;
+/// A car that knocks a zombie down: told also to its driver, whose own game has no zombies to hit.
+pub const ZOMBIE_HEARD: u8 = 5;
+/// A car that has waited so many steps with somebody in it is solid.
+const WAITS: u8 = 30;
 /// A bell rings no oftener than every so many steps (0.4 s).
 const BELL_AGAIN: u8 = 12;
 
@@ -47,6 +56,20 @@ struct Used {
     id: u32,
     ride: Ride,
     rests: bool,
+    /// Of a car: the inputs in a row by which it was driven and stayed where it was, the steps for which it has waited with somebody in
+    /// it, and where its box stands while it is HELD. None of it goes anywhere: not into the ride, not into the save.
+    vain: u8,
+    waits: u8,
+    held: Option<(u64, u64)>,
+}
+
+/// A car that moves, for whoever is in its way: its record's number, what it does to them (worldlib's Bumper), where it is and how fast in m/s.
+#[derive(Clone, Copy)]
+pub struct Moving {
+    pub id: u32,
+    pub by: Bumper,
+    pub at: Feet,
+    pub loud: u8,
 }
 
 /// What a player asks to get into (wire's Board): a record by its number, or with `id` 0 the seed's one by its home; 255: the first free place.
@@ -193,6 +216,10 @@ pub struct Rides {
     lain: Vec<(u32, u64)>,
     /// A boat has come to lie in this step: her boxes are solid, also where somebody swims.
     laid: bool,
+    /// What cars have run into or pushed over in this step, to be felled when everybody has moved (fences.rt).
+    broke: Vec<Felled>,
+    /// The records that the keeper wants home, which go when everybody has moved.
+    homeward: Vec<u32>,
 }
 
 /// Metres a second, of a speed as wire's Roll has it (32768 and 8 times the game units a second; a unit is 3 cm).
@@ -277,7 +304,7 @@ fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
 
 impl Rides {
     pub fn new() -> Rides {
-        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new(), crashed: Vec::new(), lain: Vec::new(), laid: false }
+        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new(), crashed: Vec::new(), lain: Vec::new(), laid: false, broke: Vec::new(), homeward: Vec::new() }
     }
 
     /// The records for a save.
@@ -465,8 +492,54 @@ impl Rides {
             return false;
         }
         match self.using(id) {
-            Some(k) => self.step_one(world, k, who, Some(press), near, late).fell,
+            Some(k) => {
+                if k >= self.used.len() {
+                    return false;
+                }
+                let was = self.used[k].ride;
+                let went = self.step_one(world, k, who, Some(press), near, late);
+                self.strains(world, k, &was, press, near);
+                went.fell
+            }
             None => false,
+        }
+    }
+
+    /// After a driver's input: a car that is driven and stays where it is pushes over what it leans on after a while, and after a longer one
+    /// is put on free ground (worldlib's `leans_on` and `works_free`).
+    #[unconfined]
+    fn strains(&mut self, world: &mut World, k: usize, was: &Ride, press: &Press, near: &mut Vec<Obstacle>) {
+        if k >= self.used.len() {
+            return;
+        }
+        let mut u = self.used[k];
+        let ahead = match rules::pushes(press) {
+            Some(ahead) => ahead,
+            None => {
+                self.used[k].vain = 0;
+                return;
+            }
+        };
+        if !rules::stayed(was, &u.ride) {
+            self.used[k].vain = 0;
+            return;
+        }
+        u.vain = u.vain.saturating_add(1);
+        if u.vain == rules::LEANS {
+            for o in rules::leans_on(world, &u.ride, ahead, near).iter() {
+                self.broke.push(Felled::of(o));
+            }
+        }
+        if u.vain >= rules::FREED {
+            let own = world.fleet_own(u.id);
+            if let Some(free) = rules::works_free(world, &u.ride, ahead, own, near) {
+                u.ride = free;
+                u.rests = true;
+            }
+            u.vain = 0;
+        }
+        if k < self.used.len() {
+            self.used[k] = u;
         }
     }
 
@@ -480,7 +553,13 @@ impl Rides {
         let c = ride.chunk();
         *late = late.saturating_add(world.settle(c[0], c[1], walker::NEAR));
         let was = rules::rolls(&ride).speed;
-        let went = rules::step(world, &mut ride, press, near);
+        let id = if k < self.used.len() { self.used[k].id } else { 0 };
+        // (what a car goes through is noted here and felled when everybody has moved: the step is the same either way)
+        let mut way = Way::new(world.fleet_own(id));
+        let went = rules::step_on(world, &mut ride, press, &mut way, near);
+        for o in way.broke.iter() {
+            self.broke.push(Felled::of(o));
+        }
         // a car that runs into something, a rider who comes off, and an aircraft that crashes
         let crash = flies_at_all(ride.kind()) && went.fell;
         let what = if crash { WRECK_HEARD } else if ride.kind() == rules::CAR && went.bump > 0.0 { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
@@ -492,7 +571,8 @@ impl Rides {
             self.sat_in(id);
         }
         if k < self.used.len() {
-            self.used[k] = Used { id: self.used[k].id, ride, rests: went.rests };
+            self.used[k].ride = ride;
+            self.used[k].rests = went.rests;
         }
         went
     }
@@ -508,6 +588,42 @@ impl Rides {
                         self.crashed.push(all[i].seats[place]);
                     }
                     place += 1;
+                }
+            }
+        }
+    }
+
+    /// What cars have run into since this was asked last.
+    pub fn broke(&mut self) -> Vec<Felled> {
+        let mut what: Vec<Felled> = Vec::new();
+        std::mem::swap(&mut what, &mut self.broke);
+        what
+    }
+
+    /// The cars that move now.
+    #[unconfined]
+    pub fn moving(&self, world: &World) -> Vec<Moving> {
+        let mut out: Vec<Moving> = Vec::new();
+        for u in self.used.iter() {
+            if let Some(by) = rules::bumper(&u.ride) {
+                out.push(Moving { id: u.id, by, at: rules::seat(world, &u.ride, 0), loud: metres(rules::rolls(&u.ride).speed) });
+            }
+        }
+        out
+    }
+
+    /// The car `m` has knocked a zombie down: it keeps so much of its speed, and everybody near hears it, its driver too.
+    #[unconfined]
+    pub fn ran_into(&mut self, m: &Moving) {
+        self.heard.push(Sound { what: ZOMBIE_HEARD, loud: m.loud, at: m.at, by: 0 });
+        if let Some(k) = self.using(m.id) {
+            if k < self.used.len() {
+                if let Ride::Car(mut c) = self.used[k].ride {
+                    let speed = f64::from_bits(c.speed);
+                    if !speed.is_nan() {
+                        c.speed = (speed * CAR_SLOWING).to_bits();
+                        self.used[k].ride = Ride::Car(c);
+                    }
                 }
             }
         }
@@ -655,7 +771,7 @@ impl Rides {
         let c = ride.chunk();
         let _ = self.records.moved(i, stand.how, ride.bytes(), shifted(c[0]), shifted(c[1]));
         if k < self.used.len() {
-            self.used[k] = Used { id, ride, rests: true };
+            self.used[k] = Used { id, ride, rests: true, vain: 0, waits: 0, held: None };
         }
         self.laid = true;
         Some(stand)
@@ -739,7 +855,8 @@ impl Rides {
                             return None;
                         }
                         let mut s = rules::stands(&ride, &seeds(v.home), looks);
-                        s.how = rules::ROLLS;
+                        // (a car that waits has its box in the list, where it is still: that is what is reached then)
+                        s.how = if self.held_at(v.id) == Some((s.x, s.y)) { rules::HELD } else { rules::ROLLS };
                         (v.id, s)
                     }
                     None => {
@@ -898,21 +1015,79 @@ impl Rides {
         // (`reset` looks at where it is, and at its places)
         match self.records.reset(i, eyes, after, now) {
             Some(v) => {
-                let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0 };
-                world.fleet_put(v.id, &gone);
-                let mut w = 0;
-                while w < self.lain.len() {
-                    if self.lain[w].0 == v.id {
-                        let _ = self.lain.remove(w);
-                    } else {
-                        w += 1;
-                    }
-                }
-                self.gone.push(v);
+                self.goes(world, v);
                 true
             }
             None => false,
         }
+    }
+
+    /// The record `v` is no more: the seed's one is there again, and everybody is to hear of it.
+    #[unconfined]
+    fn goes(&mut self, world: &mut World, v: Vehicle) {
+        let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0 };
+        world.fleet_put(v.id, &gone);
+        let mut w = 0;
+        while w < self.lain.len() {
+            if self.lain[w].0 == v.id {
+                let _ = self.lain.remove(w);
+            } else {
+                w += 1;
+            }
+        }
+        self.gone.push(v);
+    }
+
+    /// The keeper wants the record `id` at its seed's place at once, whoever is near. 0: there is none; 1: somebody sits in it; 2: it goes
+    /// when everybody has moved, in this step.
+    #[unconfined]
+    pub fn send_home(&mut self, id: u32) -> u8 {
+        let i = match fleet::find(self.records.all(), id) {
+            Some(i) => i,
+            None => return 0,
+        };
+        let all = self.records.all();
+        if i >= all.len() {
+            return 0;
+        }
+        if !fleet::vacant(&all[i].seats) {
+            return 1;
+        }
+        self.homeward.push(id);
+        2
+    }
+
+    /// Those that the keeper has sent home go. (Nobody has got in since: that is a work, and comes after.) True if one went.
+    #[unconfined]
+    pub fn go_home(&mut self, world: &mut World) -> bool {
+        let mut went = false;
+        while self.homeward.len() > 0 {
+            let id = self.homeward.remove(0);
+            if let Some(i) = fleet::find(self.records.all(), id) {
+                // (no eyes, no waiting: only that nobody sits in it)
+                let none: Vec<Eye> = Vec::new();
+                if let Some(v) = self.records.reset(i, &none, 0, 18446744073709551615) {
+                    if let Some(k) = self.using(v.id) {
+                        if k < self.used.len() {
+                            let _ = self.used.remove(k);
+                        }
+                    }
+                    // (who swims where a boat lies again is beside her)
+                    if v.home.kind == rules::BOAT {
+                        self.laid = true;
+                    }
+                    self.goes(world, v);
+                    went = true;
+                }
+            }
+        }
+        went
+    }
+
+    /// When the record at `i` was last got into or out of.
+    pub fn touched(&self, i: usize) -> u64 {
+        let all = self.records.all();
+        if i < all.len() { all[i].touched } else { 0 }
     }
 
     /// Somebody is the first to get in: from here on it is in use, and solid to nobody.
@@ -932,12 +1107,85 @@ impl Rides {
             k += 1;
         }
         if k <= self.used.len() {
-            self.used.insert(k, Used { id, ride, rests: true });
+            self.used.insert(k, Used { id, ride, rests: true, vain: 0, waits: 0, held: None });
         }
         ride
     }
 
-    /// Every vehicle in use that rests and has nobody in it is put as it stands or lies, and is not in use any more.
+    fn held_at(&self, id: u32) -> Option<(u64, u64)> {
+        let k = self.using(id)?;
+        if k < self.used.len() { self.used[k].held } else { None }
+    }
+
+    /// Is another car in use in the one that is `used[k]`?
+    #[unconfined]
+    fn is_met(&self, k: usize) -> bool {
+        if k >= self.used.len() {
+            return false;
+        }
+        let own = self.used[k].ride;
+        let mut j = 0;
+        while j < self.used.len() {
+            if j != k && rules::meets(&own, &self.used[j].ride) {
+                return true;
+            }
+            j += 1;
+        }
+        false
+    }
+
+    /// A car in use with somebody in it that has waited long enough is solid from here on (HELD); one that was, and has moved or been left, rolls
+    /// again. News only when it changes.
+    #[unconfined]
+    fn waiting(&mut self, world: &mut World, k: usize) {
+        if k >= self.used.len() || self.used[k].ride.kind() != rules::CAR {
+            return;
+        }
+        let u = self.used[k];
+        let i = match fleet::find(self.records.all(), u.id) {
+            Some(i) => i,
+            None => return,
+        };
+        let all = self.records.all();
+        if i >= all.len() {
+            return;
+        }
+        let v = &all[i];
+        let somebody = !fleet::vacant(&v.seats);
+        let mut stand = rules::stands(&u.ride, &seeds(v.home), [v.style, v.look, v.paint]);
+        match u.held {
+            Some(at) => {
+                if somebody && u.rests && at == (stand.x, stand.y) {
+                    return;
+                }
+                stand.how = rules::ROLLS;
+                world.fleet_put(u.id, &stand);
+                if k < self.used.len() {
+                    self.used[k].held = None;
+                    self.used[k].waits = 0;
+                }
+                self.news.push(u.id);
+            }
+            None => {
+                let waits = if somebody && u.rests && !self.is_met(k) { u.waits.saturating_add(1) } else { 0 };
+                let mut held = None;
+                if waits >= WAITS {
+                    stand.how = rules::HELD;
+                    if world.fleet_put(u.id, &stand) {
+                        held = Some((stand.x, stand.y));
+                        self.news.push(u.id);
+                    }
+                }
+                if k < self.used.len() {
+                    self.used[k].held = held;
+                    self.used[k].waits = waits;
+                }
+            }
+        }
+    }
+
+    /// Every vehicle in use that rests and has nobody in it is put as it stands or lies, and is not in use any more. Of the others, the cars
+    /// that wait become solid, and those that go again rolls.
     #[unconfined]
     pub fn rest(&mut self, world: &mut World, now: u64) {
         let mut k = 0;
@@ -969,7 +1217,10 @@ impl Rides {
                         let _ = self.used.remove(k);
                     }
                 }
-                None => k += 1,
+                None => {
+                    self.waiting(world, k);
+                    k += 1;
+                }
             }
         }
     }
@@ -1022,7 +1273,7 @@ impl Rides {
         }
         let v = &all[i];
         let (ride, how) = match self.ride_of(v.id) {
-            Some(ride) => (ride, rules::ROLLS),
+            Some(ride) => (ride, if self.held_at(v.id).is_some() { rules::HELD } else { rules::ROLLS }),
             None => (Ride::from_bytes(v.home.kind, &v.ride)?, v.how),
         };
         let s = rules::stands(&ride, &seeds(v.home), [v.style, v.look, v.paint]);
