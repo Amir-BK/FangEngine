@@ -294,6 +294,11 @@ impl Online {
         Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None, fleet: FleetView::new() }
     }
 
+    // What is heard once since the last frame, for whoever plays it.
+    pub fn heard(&mut self) -> Vec<netplay::Heard> {
+        std::mem::take(&mut self.session.heard)
+    }
+
     // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
     pub fn hear(&mut self, game: &mut Game, wishes: &mut Wishes, save: Option<&str>, dt: f32) {
         // (what was chosen goes out; what the others see of it, and what one sees of oneself, is as what one wears has it)

@@ -3019,6 +3019,9 @@ fn open_session(
             scene.weather_step(&mut gpu, &game, input.dt);
         }
         let game_us = micros(t);
+        if let Some(o) = scene.online.as_mut() {
+            sound.told(&game, &o.heard()); // another's bell, fall or crash
+        }
         sound.frame(&game, if paused { dt } else { input.dt });
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)

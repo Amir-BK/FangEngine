@@ -5,7 +5,8 @@
 //                       spawn stand clear of everything, the figure walks to one, F gets in, it drives along the street, into a house,
 //                       into a parked car and at a lake, F gets out, and the car is still there after the player has been far away; at a
 //                       petrol station (towns with their public buildings) it drives from the street under the canopy past the pumps
-//                       and back out, and into a pump;
+//                       and back out, and into a pump; in a shared world, what the keepers draw of the server's records, and what is heard of
+//                       one's own and the others' vehicles;
 //   carcheck streets    a tool, not a check: where the parked cars round the spawn are (grid and organic towns), for taking pictures;
 //   carcheck route N [S]  a tool: the input script (for bridge/snapshot.mjs, mouse and keys only) that walks the real binaries from the
 //                       spawn to the nearest parked car (of style S), gets in and drives N frames along its street (N = 0: stops short
@@ -19,15 +20,20 @@ use fang::math::{atan2, PI, TWO_PI};
 use worldgen::civic::FUEL;
 use worldgen::roads::OMT_F;
 use worldgen::terrain::{Cache, Ctx};
+use worldlib::bikes::{BikeState, Saddle};
 use worldlib::cardrive::{blocked, step_free, step_free_spec, vehicle_spec, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{car_mesh, car_parts, style_name, ALL_STYLES, AMBULANCE, PICKUP, POLICE, SEDAN, SPORTS, STYLES, SUV, TRUCK};
 use worldlib::cars::{Car, Cars};
 use worldlib::character::Boom;
 use worldlib::chunk::WATER_Y;
+use worldlib::convoy::Rolling;
+use worldlib::fleet::{Home, Stand, BIKE, CAR, ROLLS, STANDS};
 use worldlib::game::{Game, HudText, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR};
 use worldlib::parkedcars::{parked_cars, Parked, CAR_GAP, MAX_PER_CHUNK, STATION_N};
 use worldlib::premises;
+use worldlib::sounding::{self, Emitter};
+use worldlib::survive_sounds::{Once, Told};
 use worldlib::town::{self, openable_lots, HouseSpec};
 use worldlib::world::World;
 
@@ -1324,6 +1330,121 @@ fn check_station(rep: &mut Report, organic: bool, rich: bool) {
     rep.check("s.pump", before > 50.0 && gap >= -0.5 && gap < 12.0, &format!("a pump stops the car ({})", name), &format!("hit at {}, its front {} from the pump", fx(before, 0), fx(gap, 1)));
 }
 
+fn rolling(id: u32, kind: u8, x: f64, y: f64) -> Rolling {
+    Rolling { id: id, kind: kind, looks: [0, 0, 1], x: x, y: y, z: 0.0, angle: 0.0, pitch: 0.0, roll: 0.0, steer: 0.0, speed: 300.0, slows: false, seats: Vec::new() }
+}
+
+// Is record `id` among the standing ones the car keeper draws, and at x?
+fn parked_at(g: &Game, id: u32, x: f64) -> bool {
+    let mut list: Vec<(u32, f64, f64)> = Vec::new();
+    if let Some(c) = &g.cars {
+        c.standing_records((g.cam.x / 1000.0).floor() as i32, (g.cam.y / 1000.0).floor() as i32, g.world.radius, &mut list);
+    }
+    list.iter().any(|r| r.0 == id && r.1 == x)
+}
+
+fn stream_cars(g: &mut Game) {
+    let (ccx, ccy) = ((g.cam.x / 1000.0).floor() as i32, (g.cam.y / 1000.0).floor() as i32);
+    if let Some(c) = g.cars.as_mut() {
+        c.stream(&mut g.world, ccx, ccy);
+    }
+}
+
+fn of_patch(list: &Vec<Emitter>, patch: &str, key: u32) -> usize {
+    list.iter().filter(|e| e.patch == patch && e.key == key).count()
+}
+
+fn rung(once: &Once, preset: &str) -> usize {
+    once.rings.iter().filter(|r| r.preset == preset).count()
+}
+
+// A shared world (docs/design/vehicles.md, "Piece two"): what stands is what the server's records say, and one that is driven off is gone
+// with the next frame's streaming; one's own car and bicycle and the others' are heard, and what the server says is heard once.
+fn check_shared(rep: &mut Report) {
+    let mut g = Game::with_options(8, true, true, false);
+    g.world.radius = 3;
+    g.enable_shared();
+    g.world.reset_fleet();
+    g.world.set_fleet(true);
+    let (x, y) = (g.cam.x, g.cam.y);
+    let stand = |how: u8, x: f64| Stand { home: Home { kind: CAR, cx: 3000, cy: 3000, n: 0 }, how: how, x: x.to_bits(), y: y.to_bits(), angle: 0.0f64.to_bits(), style: 0, look: 0, paint: 1 };
+    for _i in 0..60 {
+        stream_cars(&mut g);
+    }
+    let taken = g.world.fleet_put(5, &stand(STANDS, x + 500.0));
+    stream_cars(&mut g);
+    let there = parked_at(&g, 5, x + 500.0);
+    g.world.fleet_put(5, &stand(ROLLS, x + 500.0));
+    stream_cars(&mut g);
+    let gone = !parked_at(&g, 5, x + 500.0);
+    g.world.fleet_put(5, &stand(STANDS, x - 700.0));
+    stream_cars(&mut g);
+    let moved = parked_at(&g, 5, x - 700.0);
+    rep.check("s.records", taken && there && gone && moved, "what stands is what the records say, at once", &format!("taken {}, there {}, gone when it rolls {}, left elsewhere {}", taken, there, gone, moved));
+
+    // one's own, as the server has it
+    let mut once = Once::new();
+    let mut out: Vec<Emitter> = Vec::new();
+    let own = rolling(5, CAR, x + 200.0, y);
+    let eye = (x, y, 200.0, 0.0f32);
+    for _i in 0..2 {
+        if let Some(c) = g.cars.as_mut() {
+            c.show(&g.world, Some(&own), 0.6, 500.0, eye, &input(0), 1.0);
+        }
+        sounding::sounds(&g, &mut once, DT, &mut out);
+    }
+    let (motor, tyres, hit) = (of_patch(&out, "motor", 1), of_patch(&out, "tyres", 2), rung(&once, "hit_car"));
+    rep.check("s.own", motor == 1 && tyres == 1 && hit == 1, "one's own car is heard, and its running into something once", &format!("engine {}, tyres {}, crashes {}", motor, tyres, hit));
+
+    // the others': the nearest three, not one's own, and no kind that is no car and no bicycle
+    if let Some(led) = g.led.as_mut() {
+        led.convoy.rolling.push(rolling(5, CAR, x + 200.0, y));
+        led.convoy.rolling.push(rolling(9, 2, x + 250.0, y));
+        for k in 0..4 {
+            led.convoy.rolling.push(rolling(20 + k, CAR, x + 900.0 + 300.0 * (k as f64), y));
+        }
+    }
+    if let (Some(led), Some(c)) = (g.led.as_ref(), g.cars.as_mut()) {
+        c.others(&g.world, &led.convoy, DT);
+    }
+    sounding::sounds(&g, &mut once, DT, &mut out);
+    let mut heard: Vec<u32> = Vec::new();
+    for e in out.iter().filter(|e| e.patch == "motor" && e.key >= 0x4000_0000) {
+        heard.push((e.key & 0x0fff_ffff) >> 1);
+    }
+    let fast = out.iter().any(|e| e.patch == "motor" && e.key >= 0x4000_0000 && e.inputs.iter().any(|i| i.0 == "rpm" && i.1 > 600.0));
+    rep.check("s.others", heard.len() == 3 && heard[0] == 20 && heard[1] == 21 && heard[2] == 22 && fast, "the nearest three of the others are heard", &format!("records {:?}, turning {}", heard, fast));
+
+    // the bicycle ridden, its bell and its fall; one of the others'; and what the server says is heard once
+    let mut now = BikeState::at(&g.world, x + 100.0, y, 0.0);
+    now.speed = 150.0;
+    now.pedals = true;
+    let saddle = Saddle { id: 8, was: now, now: now, part: 0.5, kind: 0, paint: 0 };
+    if let Some(c) = g.cars.as_mut() {
+        c.show(&g.world, None, 0.0, 0.0, eye, &input(0), 1.0);
+    }
+    if let Some(b) = g.bikes.as_mut() {
+        b.show(&g.world, Some(&saddle), eye, &input(0), 1.0);
+        b.bell(true, true, DT);
+        b.spill();
+    }
+    if let Some(led) = g.led.as_mut() {
+        led.convoy.rolling.clear();
+        led.convoy.rolling.push(rolling(30, BIKE, x + 600.0, y));
+    }
+    once = Once::new();
+    sounding::sounds(&g, &mut once, DT, &mut out);
+    let (mine, theirs) = (of_patch(&out, "bicycle", 14), of_patch(&out, "bicycle", 0x4000_0000 | (30 << 1)));
+    let (bell, fall) = (rung(&once, "bell"), rung(&once, "clatter"));
+    rep.check("s.bike", mine == 1 && theirs == 1 && bell == 1 && fall == 1, "one's own bicycle is heard, with its bell and its fall, and another's", &format!("own {}, another's {}, bell {}, fall {}", mine, theirs, bell, fall));
+    once = Once::new();
+    once.told(&g, Told::Bell, [x + 400.0, y, 0.0]);
+    once.told(&g, Told::Fall, [x + 400.0, y, 0.0]);
+    once.told(&g, Told::Crash, [x + 400.0, y, 0.0]);
+    let (bell, fall, hit) = (rung(&once, "bell"), rung(&once, "clatter"), rung(&once, "hit_car"));
+    rep.check("s.told", bell == 1 && fall == 1 && hit == 1, "what the server says is heard once", &format!("bell {}, fall {}, crash {}", bell, fall, hit));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut rich = false;
@@ -1356,6 +1477,7 @@ fn main() {
             check_stations(&mut rep, SEEDS[i], i, true);
         }
         check_police(&mut rep);
+        check_shared(&mut rep);
     }
     if !rich {
         check_camera(&mut rep);
