@@ -81,19 +81,21 @@ struct InUse {
 
 pub struct FleetView {
     drawn: Vec<u32>, // the others' vehicles that the last frame drew
+    behind: Vec<u32>, // and those that were behind the camera
     verts: Vec<Vertex>,
     mats: Vec<Mat4>,
 }
 
 impl FleetView {
     pub fn new() -> FleetView {
-        FleetView { drawn: Vec::new(), verts: Vec::new(), mats: Vec::new() }
+        FleetView { drawn: Vec::new(), behind: Vec::new(), verts: Vec::new(), mats: Vec::new() }
     }
 
     // The others' vehicles that roll: skinned like the driven one, the nearest first, the far mesh from a distance on, none beyond the
     // chunks that cars are drawn in, none behind the camera, and none when the frame's buffer runs short.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, lamps_on: f32, posed: &mut Vec<Vec3>) {
         self.drawn.clear();
+        self.behind.clear();
         let led = match &game.led {
             Some(l) => l,
             None => return,
@@ -104,8 +106,12 @@ impl FleetView {
         for (i, v) in led.convoy.rolling.iter().enumerate() {
             let shown_as_own = (v.kind == CAR && own_car == Some(v.id)) || (v.kind == BIKE && own_bike == Some(v.id));
             let to = place(game, v.x, v.y, v.z) - camera.position;
-            if (v.kind == CAR || v.kind == BIKE) && !shown_as_own && near(game, v.x, v.y) && to.dot(camera.forward()) > BEHIND {
-                order.push((to.length(), i));
+            if (v.kind == CAR || v.kind == BIKE) && !shown_as_own && near(game, v.x, v.y) {
+                if to.dot(camera.forward()) > BEHIND {
+                    order.push((to.length(), i));
+                } else {
+                    self.behind.push(v.id);
+                }
             }
         }
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -203,14 +209,17 @@ impl FleetView {
         }
     }
 
-    // What one sits in, and every vehicle with a record that is drawn (kind=number@place:who sits in it), for FANG_ONLINE_LOG and
-    // tools/check-online.mjs. None: there is no shared world yet.
+    // What one sits in, and every vehicle with a record that is drawn, or would be if one turned round (kind=number@place:who sits in it), for
+    // FANG_ONLINE_LOG and tools/check-online.mjs. None: there is no shared world yet.
     pub fn log(&self, game: &Game) -> Option<String> {
         let led = match &game.led {
             Some(l) => l,
             None => return None,
         };
-        let used = self.in_use(game);
+        let mut used = self.in_use(game);
+        for v in led.convoy.rolling.iter().filter(|v| self.behind.contains(&v.id)) {
+            used.push(InUse { kind: v.kind, id: v.id, x: v.x, y: v.y, z: v.z });
+        }
         let mut s = String::from("sits=-");
         if let Some(m) = led.convoy.mine {
             let at = used.iter().find(|u| u.id == m.id).map(|u| (u.x, u.y));
