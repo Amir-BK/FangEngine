@@ -20,13 +20,32 @@ layout(location = 2) flat in vec4 v_color;
 layout(location = 3) flat in vec4 v_own;
 layout(location = 4) flat in vec3 v_right;
 layout(location = 5) flat in vec3 v_up;
-layout(location = 6) flat in vec3 v_sun;
-layout(location = 7) in vec3 v_lamps;
+layout(location = 6) in vec3 v_lit;
+layout(location = 7) in vec3 v_shade;
 layout(location = 8) flat in vec3 v_haze_by;
 layout(location = 9) flat in vec3 v_haze_add;
 layout(location = 10) in float v_high;
 
 layout(location = 0) out vec4 out_color;
+
+// lk_noise, and which way it grows (by the cell), from the same four numbers.
+vec3 sloped(vec2 p, float freq) {
+    vec2 q = p * freq;
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    ivec2 m = ivec2(int(4096.0 * freq) - 1);
+    ivec2 c = ivec2(i) & m;
+    ivec2 d = (c + ivec2(1)) & m;
+    float a = lk_hash(c);
+    float b = lk_hash(ivec2(d.x, c.y));
+    float e = lk_hash(ivec2(c.x, d.y));
+    float g = lk_hash(d);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 du = 6.0 * f * (1.0 - f);
+    float low = mix(a, b, u.x);
+    float high = mix(e, g, u.x);
+    return vec3(mix(low, high, u.y), du.x * mix(b - a, g - e, u.y), du.y * (high - low));
+}
 
 // A flame's own light, in the colours it is to have on the screen.
 void flame() {
@@ -75,25 +94,20 @@ void main() {
     vec2 q = rot * v_uv;
     vec2 from = vec2(seed * 613.0, seed * 271.0);
     float big = lk_noise(from + q * 0.9 + vec2(0.04, -0.07) * t, 2.0);
-    float mid = lk_noise(from * 1.7 + q * 1.1 + vec2(-0.05, -0.11) * t, 4.0);
-    float small = lk_noise(from * 2.3 + q * 1.2 + vec2(0.07, -0.13) * t, 8.0);
-    float n = 0.55 * big + 0.30 * mid + 0.15 * small;
-    float dens = (1.0 - smoothstep(0.36, 1.02, r + (0.5 - n) * 1.05)) * (1.0 - smoothstep(0.74, 1.0, r));
+    vec3 mid = sloped(from * 1.7 + q * 1.1 + vec2(-0.05, -0.11) * t, 4.0);
+    float n = 0.68 * big + 0.32 * mid.x;
+    float dens = (1.0 - smoothstep(0.18, 1.02, r + (0.5 - n) * 0.95)) * (1.0 - smoothstep(0.70, 1.0, r));
     dens *= 1.0 + 0.30 * clamp(-v_uv.y, 0.0, 1.0); // thicker below
-    float a = v_color.a * min(dens * 1.35, 1.0) * smoothstep(0.0, min(0.45 * v_own.w, 0.30) + 0.02, v_high);
-    if (a <= 0.004) {
+    float a = v_color.a * min(dens * 1.30, 1.0) * smoothstep(0.0, min(0.45 * v_own.w, 0.30) + 0.02, v_high);
+    if (a <= 0.012) {
         discard;
     }
     vec3 l = normalize(pc.light_ambient.xyz);
-    // a round ball with lumps: the light from the sun's side of each lump, from the noise a little way towards it
+    // a round ball with lumps: a lump is lit on the side the sun is on, where the noise falls off towards it
     vec2 sun2 = rot * vec2(dot(l, v_right), dot(l, v_up));
-    float towards = 0.65 * lk_noise(from * 1.7 + q * 1.1 + vec2(-0.05, -0.11) * t + sun2 * 0.10, 4.0) + 0.35 * big;
-    float lump = clamp(0.65 * mid + 0.35 * big - towards, -0.3, 0.3);
-    vec3 toward = normalize(-v_rel);
-    vec3 face = v_right * (v_uv.x * 0.9) + v_up * (v_uv.y * 0.9) + toward * sqrt(1.0 - r2 * 0.81);
-    face = normalize(face);
-    float diff = clamp((dot(face, l) + 0.55) / 1.55 + 2.2 * lump, 0.0, 1.0);
-    vec3 albedo = lk_linear(v_color.rgb);
-    vec3 lit = albedo * (v_sun * (0.50 * diff) + lk_ambient(face) * (0.95 + 0.9 * (n - 0.5)) + v_lamps * 0.9);
-    out_color = vec4(lk_finish(lit * v_haze_by + v_haze_add) * a, a);
+    float lump = clamp(-0.22 * dot(mid.yz, sun2), -0.2, 0.2);
+    vec3 face = v_right * (v_uv.x * 0.9) + v_up * (v_uv.y * 0.9) - normalize(v_rel) * sqrt(1.0 - r2 * 0.81);
+    float diff = clamp((dot(normalize(face), l) + 0.55) / 1.55 + 0.9 * lump, 0.0, 1.0);
+    vec3 col = mix(v_shade, v_lit, diff) * (1.0 + 0.16 * (n - 0.5) + 0.12 * lump);
+    out_color = vec4(col * a, a);
 }

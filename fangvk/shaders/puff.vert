@@ -2,7 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 // Soft balls of dust and smoke, and tongues of flame (gpu/puff.rs, the richer look): one instance each, six corners of a quad. A ball's
 // quad faces the camera; a flame's stands upright and turns about the vertical only. What is the same all over a puff is worked out here,
-// once a corner: the sun on it, the lamps, the haze in front of it. puff.frag gives it its shape.
+// once a corner: a ball's colour lit and in shade (the sun, the sky, the lamps and the haze on it), the haze in front of a flame. puff.frag gives
+// it its shape; what it does for every point of a ball is little, for dust is many balls over one another.
 layout(location = 0) in vec4 in_at;    // xyz: renderer units; w: a ball's radius, or for a flame minus half its width
 layout(location = 1) in vec3 in_own;   // a ball: the ground's height it fades out towards, its seed, its turn; a flame: its height, its seed, unused
 layout(location = 2) in vec4 in_color; // rgb; a ball's thickness or how strong a flame burns
@@ -29,8 +30,8 @@ layout(location = 2) flat out vec4 v_color;   // as in_color, with what is lost 
 layout(location = 3) flat out vec4 v_own;     // 1 for a flame, seed, turn, radius
 layout(location = 4) flat out vec3 v_right;
 layout(location = 5) flat out vec3 v_up;
-layout(location = 6) flat out vec3 v_sun;     // the sun's light on a ball
-layout(location = 7) out vec3 v_lamps;        // the lamps' on it
+layout(location = 6) out vec3 v_lit;          // a ball's colour on the screen where it faces the sun
+layout(location = 7) out vec3 v_shade;        // and where it does not
 layout(location = 8) flat out vec3 v_haze_by; // the haze: a colour behind it becomes colour * by + add
 layout(location = 9) flat out vec3 v_haze_add;
 layout(location = 10) out float v_high;       // over its ground
@@ -63,8 +64,9 @@ void main() {
         up = cross(toward, right);
         v_uv = c;
         world = in_at.xyz + (right * c.x + up * c.y) * wide;
-        // one comes into it: it goes before it can be a flat sheet before the eye
-        near = smoothstep(0.6 * wide, 1.7 * wide + 0.1, far);
+        // one comes into it: it goes before the eye reaches its middle. A big one is still there far inside its own radius, or a cloud would
+        // have a room cleared round the one who stands in it.
+        near = smoothstep(0.25 + 0.1 * wide, 0.8 + 0.7 * wide, far);
         v_own = vec4(0.0, in_own.y, in_own.z, wide);
     }
     v_right = right;
@@ -75,19 +77,26 @@ void main() {
 
     vec3 l = normalize(pc.light_ambient.xyz);
     vec3 rel = middle - pc.cam_fog_end.xyz;
-    vec3 w = vec3(middle.x + lk.origin.x, middle.y, middle.z + lk.origin.y);
-    v_sun = flame ? vec3(0.0) : lk_sun(l) * lk_cloud_shade(w, l);
-    v_lamps = vec3(0.0);
-#ifdef LK_TIME
-    if (!flame) {
-        if (day.amb_below.w > 0.5) {
-            v_lamps = nt_lamps(world, vec3(0.0, 1.0, 0.0));
-        }
-        v_lamps += nt_headlamps(world, normalize(day.car.xyz - world + vec3(0.0, 1.0e-3, 0.0)));
-    }
-#endif
     v_haze_add = lk_haze(vec3(0.0), rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w);
     v_haze_by = lk_haze(vec3(1.0), rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w) - v_haze_add;
+    v_lit = vec3(0.0);
+    v_shade = vec3(0.0);
+    if (!flame) {
+        vec3 w = vec3(middle.x + lk.origin.x, middle.y, middle.z + lk.origin.y);
+        vec3 sun = lk_sun(l) * lk_cloud_shade(w, l) * 0.46;
+        vec3 lamps = vec3(0.0);
+#ifdef LK_TIME
+        if (day.amb_below.w > 0.5) {
+            lamps = nt_lamps(world, vec3(0.0, 1.0, 0.0));
+        }
+        lamps += nt_headlamps(world, normalize(day.car.xyz - world + vec3(0.0, 1.0e-3, 0.0)));
+#endif
+        // darker underneath: each corner sees more sky or more ground
+        vec3 sky = lk_ambient(normalize(right * (c.x * 0.6) + up * (c.y * 0.9) + toward * 0.5)) * 1.05 + lamps * 0.9;
+        vec3 albedo = lk_linear(in_color.rgb);
+        v_lit = lk_finish(albedo * (sun + sky) * v_haze_by + v_haze_add);
+        v_shade = lk_finish(albedo * sky * v_haze_by + v_haze_add);
+    }
 
     vec4 p = pc.vp * vec4(world, 1.0);
     gl_Position = vec4(p.x, -p.y, (p.w - p.z) * 0.5, p.w);
