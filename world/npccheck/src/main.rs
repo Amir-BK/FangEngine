@@ -10,6 +10,7 @@ mod arena;
 mod day;
 mod hands;
 mod lives;
+mod mind;
 mod model;
 mod walk;
 mod ways;
@@ -82,6 +83,9 @@ fn main() {
     let part = |name: &str| only.is_empty() || only == name;
     if part("walk") {
         walk::run(&mut t);
+    }
+    if part("mind") {
+        mind::run(&mut t);
     }
     if part("model") {
         model::run(&mut t);
