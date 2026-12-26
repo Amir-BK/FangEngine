@@ -216,7 +216,7 @@ impl<'a> View<'a> {
         if bag::lies(place).is_some() {
             return self.shown_in(place).map(|o| o.item);
         }
-        if place < INSIDE || place >= INSIDE + PLACES {
+        if place < INSIDE || place >= INSIDE + PLACES || place == FITTED {
             return None;
         }
         self.thing(Cell::on(place - INSIDE)).map(|e| e.item)
