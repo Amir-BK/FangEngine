@@ -11,11 +11,23 @@ use gamerules_rs::things;
 pub use gamerules_rs::pack::{add, join, part, shape, shift, spot, take, Entry};
 pub use gamerules_rs::things::{grid, slot, stack, BACK, HANDS, HEAD, HOLSTER, INSIDE, LEGS, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
 
-// Cell::place of the grid of the garment that is open where it lies on the ground: no place of one's own.
-// (the number is the line's, wire's ask.rt; a gun in the place SECOND has no grid that could be meant by it)
-pub const LYING: u8 = 24;
+// Cell::place of the grids of the garments within reach that are shown where they lie, one a slot: LYING + the slot. No places of one's own.
+pub const LYING: u8 = 40;
+pub const SHOWN: usize = 8;
+// The line's one number for a cell of a garment that lies on the ground, whose id goes beside it (wire's ask.rt; a gun in the place SECOND
+// has no grid that could be meant by it). Only where a wish to a server is made is a slot turned into both.
+pub const ON_LINE: u8 = 24;
 // Cell::place of the places of the gun in the hands, x the place (fit.rs): what is there is in no list.
-pub const FITTED: u8 = LYING + 1;
+pub const FITTED: u8 = 25;
+
+// The slot whose garment's grid a place is.
+pub fn lies(place: u8) -> Option<usize> {
+    if place >= LYING && ((place - LYING) as usize) < SHOWN {
+        Some((place - LYING) as usize)
+    } else {
+        None
+    }
+}
 pub const KEYS: usize = 9;
 
 // A thing by itself: on the ground, on a shelf, in a searched container.
@@ -586,7 +598,7 @@ impl Bag {
         None
     }
 
-    // `n` of what is in `from` of a list that is not one's own (the garment that is open where it lies, a thing on the ground or in a
+    // `n` of what is in `from` of a list that is not one's own (a garment that lies there, a thing on the ground or in a
     // container) goes to a cell of one's own: onto a stack or into free cells; onto full hands, or onto the place a garment is worn, it
     // changes with what is there. None: nothing was done and neither list has changed; else what has to lie on the ground.
     pub fn fetch(&mut self, src: &mut Vec<Entry>, from: Cell, to: Cell, turned: bool, n: u16, home: &mut Option<Cell>) -> Option<Vec<Entry>> {

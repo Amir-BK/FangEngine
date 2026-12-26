@@ -1088,9 +1088,6 @@ impl Survival {
                         n.day.give_up(o.spot.what, o.spot.id);
                     } else if got >= s.count {
                         let _ = self.loot.ground.remove(i);
-                        if self.loot.opened == Some(id) {
-                            self.loot.opened = None;
-                        }
                     } else {
                         self.loot.ground[i].stack.count -= got;
                     }

@@ -125,8 +125,8 @@ pub enum Tell {
     Bag { pieces: Vec<Piece> },
     /// So a thing lies on the ground from now on, at a place as Other has it. A count of 0: it is gone.
     Lies { id: u32, item: u8, count: u16, x: u32, y: u32, z: u32 },
-    /// What is in the garment one has open where it lies, the garment first (`there` 1); or it is closed now (`there` 0, no entries): it is gone,
-    /// out of reach, or nothing that can be looked into. (A look that the client itself ends, with `Open` 0, is not answered.)
+    /// What is in a garment one looks into where it lies, the garment first (`there` 1); or it is looked into no more (`there` 0, no entries):
+    /// it is gone, out of reach, or nothing that can be looked into. (A look that the client itself ends, with `Open` 0, is not answered.)
     Cargo { id: u32, there: u8, pieces: Vec<Piece> },
     /// All the zombies near a chunk (its two numbers plus 32768, from which their places are counted) after `step`. One that is not in it is not there.
     Herd { step: u32, area_x: u16, area_y: u16, list: Vec<Zombie> },

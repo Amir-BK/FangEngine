@@ -59,7 +59,7 @@ use worldlib::standin::COUNTS;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 12;
+const PROTOCOL: u16 = 13;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -661,7 +661,7 @@ fn tell_near(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
     }
 }
 
-/// Tells of what has changed in the houses, and everybody of their own bag and of the garment they have open.
+/// Tells of what has changed in the houses, and everybody of their own bag and of the garments they look into.
 #[unconfined]
 fn tell_goods(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
     let mut news = Vec::new();
@@ -682,8 +682,12 @@ fn tell_goods(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
                 g.tell(&Tell::Bag { pieces: pieces_of(&isle.players[i].bag) });
             }
             if !g.behind {
-                if let Some(t) = isle.cargo(i) {
-                    g.tell(&t);
+                let mut k = island::LOOKS_MOST;
+                while k > 0 {
+                    k -= 1;
+                    if let Some(t) = isle.cargo(i, k) {
+                        g.tell(&t);
+                    }
                 }
             }
         }

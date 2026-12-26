@@ -80,6 +80,8 @@ const TRIES: u32 = 40;
 /// What a player has asked for and that waits, and the steps from one thing done to the next.
 const WORKS_MOST: usize = 4;
 const HANDS: u32 = 6;
+/// How many garments on the ground a client can look into at once (the game's bag::SHOWN).
+pub const LOOKS_MOST: usize = 8;
 
 /// How far round a player the keeper can have the zombies killed: 60 m, squared, in 256ths of a game unit.
 const CLEARED: u64 = 262144000000;
@@ -112,6 +114,14 @@ pub struct Asked {
     pub press: Press,
     /// The turn it was pressed in (rides.rt).
     pub turn: u8,
+}
+
+/// A garment on the ground that a client looks into, what it has been told is in it, and whether it has yet to be told.
+#[derive(Drop)]
+struct Look {
+    id: u32,
+    told: Vec<Piece>,
+    fresh: bool,
 }
 
 #[derive(Drop)]
@@ -148,10 +158,8 @@ pub struct Player {
     pub rebagged: bool,
     /// What it had in the pockets of a world of before the grid inventory and there was no room for: it comes to lie at its feet.
     pub owed: Vec<Owed>,
-    /// The garment on the ground that its client looks into (0: none), what it has been told is in it, and whether it has yet to be told.
-    opened: u32,
-    told: Vec<Piece>,
-    fresh: bool,
+    /// The garments on the ground that its client looks into, LOOKS_MOST at most.
+    opened: Vec<Look>,
     /// Steps until it has a hand free for the next thing.
     busy: u32,
     /// Its turn, and what else it has of its own about seats. Where it sits is in the rides.
@@ -172,7 +180,7 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, quiet: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, seat: Seating::new(), pace: Pace::new(), tries: 0, fists: Fists { wait: 0, wants: false, count: 0 }, aim: 0, refused: 0, moved: 0, left: None }
+        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, quiet: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: Vec::new(), busy: 0, seat: Seating::new(), pace: Pace::new(), tries: 0, fists: Fists { wait: 0, wants: false, count: 0 }, aim: 0, refused: 0, moved: 0, left: None }
     }
 
     /// It stands somewhere and can walk from there. Its player is told nothing of the island before: whoever set out sooner would be put back.
@@ -202,8 +210,7 @@ impl Player {
         self.waiting.clear();
         self.works.clear();
         self.rebagged = true;
-        self.opened = 0;
-        self.told.clear();
+        self.opened.clear();
     }
 
     /// Is somebody at its keys?
@@ -232,16 +239,28 @@ impl Player {
         }
         self.waiting.clear();
         self.works.clear();
-        self.opened = 0;
-        self.told.clear();
+        self.opened.clear();
         self.fists.wants = false;
     }
 
-    /// Its client looks into the garment of that id from now on, or into none (0).
+    /// Its client looks into the garment of that id as well from now on, or (0) into none any more. With LOOKS_MOST of them another is let be:
+    /// a client ends them all and asks again for those that it wants.
     pub fn opens(&mut self, id: u32) {
-        self.opened = id;
-        self.told.clear();
-        self.fresh = true;
+        if id == 0 {
+            self.opened.clear();
+            return;
+        }
+        let mut i = 0;
+        while i < self.opened.len() {
+            if self.opened[i].id == id {
+                self.opened[i].fresh = true;
+                return;
+            }
+            i += 1;
+        }
+        if self.opened.len() < LOOKS_MOST {
+            self.opened.push(Look { id, told: Vec::new(), fresh: true });
+        }
     }
 
     /// Works out how the others see it. True: otherwise than they have been told.
@@ -1371,32 +1390,35 @@ impl Island {
         Some(pieces_of(&self.ground.things[i].list))
     }
 
-    /// What the client of the player at `at` is to hear of the garment it has open: what is in it when that is news to it, or that it is closed.
+    /// What the client of the player at `at` is to hear of the `k`-th garment that it looks into: what is in it when that is news to it, or
+    /// that it is looked into no more. (One that is no more leaves the list: they are gone through from the last.)
     #[unconfined]
-    pub fn cargo(&mut self, at: usize) -> Option<Tell>
+    pub fn cargo(&mut self, at: usize, k: usize) -> Option<Tell>
         ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
     {
-        if at >= self.players.len() || self.players[at].opened == 0 {
+        if at >= self.players.len() || k >= self.players[at].opened.len() {
             return None;
         }
-        let id = self.players[at].opened;
+        let id = self.players[at].opened[k].id;
         let inside = self.look_into(at, id);
         if at >= self.players.len() {
             return None;
         }
         let p = &mut self.players[at];
+        if k >= p.opened.len() {
+            return None;
+        }
         match inside {
             Some(pieces) => {
-                if !p.fresh && same_pieces(&p.told, &pieces) {
+                if !p.opened[k].fresh && same_pieces(&p.opened[k].told, &pieces) {
                     return None;
                 }
-                p.fresh = false;
-                p.told = pieces.clone();
+                p.opened[k].fresh = false;
+                p.opened[k].told = pieces.clone();
                 Some(Tell::Cargo { id, there: 1, pieces })
             }
             None => {
-                p.opened = 0;
-                p.told.clear();
+                let _ = p.opened.remove(k);
                 Some(Tell::Cargo { id, there: 0, pieces: Vec::new() })
             }
         }

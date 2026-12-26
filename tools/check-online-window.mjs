@@ -1,7 +1,7 @@
 // Drives the inventory window in online play, hidden: the proved server with a save that gives two players full packs, and two browsers that
 // are these players, by mouse and by keys where the window says its things are (worldvk's onlinebag.rs). Dragging, wearing what lies there,
-// changing a full pack for another, taking in hand with full hands, splitting, dropping a part, a full pack opened on the ground (one out,
-// one in, all out), walking out of reach, another taking what one has open; in the end everything is there that was there.
+// changing a full pack for another, taking in hand with full hands, splitting, dropping a part, a full pack shown where it lies (one out,
+// one in, all out), walking out of reach, another taking what one has a section of; in the end everything is there that was there.
 // Usage (Git Bash or PowerShell): node tools/check-online-window.mjs     about a minute; pictures to build/online/window-*.png
 //   first: bash tools/wsl.sh tools/build-server.sh and bash tools/wsl.sh tools/build-web.sh. check-online.mjs runs it at its end.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -259,20 +259,18 @@ try {
   see();
   check('what has nowhere to go is said to have no room, and nothing is asked of the server', a.said && a.asked === 0 && said(a) === before, [before, said(a)]);
 
-  // ---- the full pack on the ground: open, one out, one in, pictures, all out
+  // ---- the full pack on the ground: shown, one out, one in, pictures, all out
   await drag(ann, 'hands', 'ground');
   see();
   const pack = lies(a, 'tactical_pack');
   check('the full pack is put down, and what is in it goes with it', pack && on(a, 'hands') === undefined && inside(a, 'hands').length === 0, said(a));
-  if (a.looking?.id !== pack.id) await click(ann, `near${pack.id}`);
-  see();
-  check('a click opens it where it lies: what is in it is shown', a.looking?.id === pack.id && words(a.looking.things) === packed, [packed, said(a)]);
+  check('what is in it is shown where it lies, without a click', a.sections.length === 1 && a.looking.id === pack.id && words(a.looking.things) === packed, [packed, said(a)]);
   const apple = a.looking.things.find((t) => t.word === 'apple');
-  await drag(ann, `lying@${apple.at}`, freeCell(a.bag, 'in-back', 6, 7));
+  await drag(ann, `lying0@${apple.at}`, freeCell(a.bag, 'in-back', 6, 7));
   see();
   check('one thing is dragged out of it', of(a, 'apple').length === 1 && !a.looking.things.some((t) => t.word === 'apple'), said(a));
   // (a bottle is tall, and lies turned in the jeans: the pack's upper left has room for it either way)
-  await drag(ann, of(a, 'water')[0].at, 'lying@0,0');
+  await drag(ann, of(a, 'water')[0].at, 'lying0@0,0');
   see();
   check('and something is put into it', of(a, 'water').length === 0 && a.looking.things.some((t) => t.word === 'water'), said(a));
   await sleep(400);
@@ -299,7 +297,7 @@ try {
   const gone = Math.hypot(last(ann.log).at[0] - from[0], last(ann.log).at[1] - from[1]) * 0.03;
   await tap(ann, 'KeyI');
   see();
-  check('walked out of reach, the pack is neither open nor in the vicinity', !a.looking && !lies(a, 'tactical_pack'), [`${gone.toFixed(1)} m`, facing, said(a)]);
+  check('walked out of reach, the pack has no section and is not in the vicinity', !a.looking && !lies(a, 'tactical_pack'), [`${gone.toFixed(1)} m`, facing, said(a)]);
   await tap(ann, 'KeyI');
   await walkTo(ann, from);
   await tap(ann, 'KeyI');
@@ -315,7 +313,7 @@ try {
   await sleep(600);
   see();
   b = shown(bob);
-  check('when another takes the garment that is open, it shuts', had && !a.looking && !a.near.some((t) => t.id === pack.id) && on(b, 'hands') === 'tactical_pack', [had, said(a), said(b)]);
+  check('when another takes a garment that one has a section of, the section goes', had && !a.looking && !a.near.some((t) => t.id === pack.id) && on(b, 'hands') === 'tactical_pack', [had, said(a), said(b)]);
   await picture(bob, 'bob');
 
   // ---- by keys: M picks up what is marked, the arrows carry it, M puts it down

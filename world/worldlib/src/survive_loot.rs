@@ -11,7 +11,7 @@ use fang::batch::Batch;
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3};
 use fang::rng::Rng;
-use survival::bag::{self, Entry, Stack};
+use survival::bag::{self, Entry, Stack, SHOWN};
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
@@ -78,7 +78,7 @@ pub struct Loot {
     pub ground: Vec<Ground>,
     pub search: Option<Search>,       // under way
     pub container: Option<Container>, // open in its window
-    pub opened: Option<u32>,          // a garment with things in it, open where it lies (Ground::id)
+    pub shown: [u32; SHOWN],          // the garments on the ground whose grids the window shows, by slot (Ground::id; 0: free)
     made: u32,                        // the last id given to a thing on the ground
     pub within: Vec<Within>,          // the things of a house within reach, while a window is open (survive_within.rs),
     pub(crate) named: u32,            // and the last number given to one
@@ -113,9 +113,12 @@ impl Loot {
                 m.entry(e);
             }
         }
-        match self.opened {
-            Some(id) => m.int(id as i64),
-            None => m.word(u64::MAX),
+        if self.shown.iter().all(|&id| id == 0) {
+            m.word(u64::MAX);
+        } else {
+            for &id in self.shown.iter() {
+                m.int(id as i64);
+            }
         }
         if let Some(s) = &self.search {
             m.long(s.done);
@@ -163,7 +166,7 @@ impl Loot {
 
     // `seed`: the game's.
     pub fn new(seed: u32) -> Loot {
-        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, within: Vec::new(), named: 0, bodies: Vec::new(), stored: Vec::new(), rummaged: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
+        Loot { ground: Vec::new(), search: None, container: None, shown: [0; SHOWN], made: 0, within: Vec::new(), named: 0, bodies: Vec::new(), stored: Vec::new(), rummaged: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
     }
 
     // A thing comes to lie on the ground, with what is in it. Answers its id.
@@ -1351,10 +1354,7 @@ impl Survival {
         }
         self.event(EventKind::PickedUp, x, y, z, what as f64);
         if gone {
-            let taken = self.loot.ground.remove(i);
-            if self.loot.opened == Some(taken.id) {
-                self.loot.opened = None;
-            }
+            let _ = self.loot.ground.remove(i);
         } else {
             self.loot.ground[i].stack.count -= got;
         }
@@ -1421,22 +1421,6 @@ impl Survival {
             } else if s.keys.interact {
                 self.take_all();
             }
-        } else if self.loot.opened.is_some() {
-            // a garment open where it lies: it shuts when it is out of reach; E takes what there is room for, or shuts an empty one
-            let at = self.opened_at();
-            let (far, empty) = match at {
-                Some(i) => {
-                    let g = &self.loot.ground[i];
-                    (!self.reaches(g), g.cargo.len() == 0)
-                }
-                None => (true, true),
-            };
-            let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
-            if far || struck || s.keys.attack || (s.keys.interact && empty) {
-                self.loot.opened = None;
-            } else if s.keys.interact {
-                self.take_all_lying();
-            }
         } else if self.loot.search.is_some() {
             self.search_step(s);
         } else if !self.bag_open && self.signal.at_switch {
@@ -1485,9 +1469,6 @@ impl Survival {
         }
         if let Some(c) = &self.loot.container {
             return Some(if c.items.is_empty() { "Close".to_string() } else { "Take all".to_string() });
-        }
-        if let Some(i) = self.opened_at() {
-            return Some(if self.loot.ground[i].cargo.len() == 0 { "Close".to_string() } else { "Take all".to_string() });
         }
         if self.bag_open || self.loot.search.is_some() {
             return None;
@@ -1678,8 +1659,7 @@ impl Survival {
 
     // Shuts the window and ends a search.
     pub fn close_container(&mut self) {
-        self.loot.closed = self.loot.container.is_some() || self.loot.opened.is_some();
-        self.loot.opened = None;
+        self.loot.closed = self.loot.container.is_some();
         self.loot.container = None;
         self.loot.search = None;
         self.loot.source = None;

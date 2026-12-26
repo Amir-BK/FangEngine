@@ -53,16 +53,18 @@ export const last = (lines) => standing(lines.findLast((l) => /worldvk: online: 
 // ---- what a page shows, from the last lines of its log
 export function shown(p) {
   const line = p.log.findLast((l) => l.includes('worldvk: window: bag'));
-  const m = /window: bag(.*?) \| keys(.*?) \| mark (\S+) open (\d)(?: at (.+?) scroll (\S+) pointer (\S+))? \| near(.*?)(?: \| open (\d+):(\w+)(.*?))? \| asked (\d+) done (\d+) dropped (\d+) said (\d)/.exec(line ?? '');
+  const m = /window: bag(.*?) \| keys(.*?) \| mark (\S+) open (\d)(?: at (.+?) scroll (\S+) pointer (\S+))? \| near(.*?)((?: \| open \d+:\w+.*?)*) \| asked (\d+) done (\d+) dropped (\d+) said (\d)/.exec(line ?? '');
   if (!m) return null;
   const things = (text) => [...(text ?? '').matchAll(/ (\S+?):([a-z_0-9]+)x(\d+)( turned)?/g)].map((t) => ({ at: t[1], word: t[2], n: Number(t[3]) }));
+  // the sections of the window, a garment that lies there each
+  const sections = [...m[9].matchAll(/ \| open (\d+):(\w+)([^|]*)/g)].map((o) => ({ id: Number(o[1]), word: o[2], things: things(o[3]) }));
   return {
     bag: things(m[1]),
     keys: new Map([...m[2].matchAll(/ (\d):(\w+)/g)].map((k) => [k[2], Number(k[1])])),
     mark: m[3], open: m[4] === '1', spot: m[5], pointer: m[7]?.split(',').map(Number),
     near: things(m[8]).map((t) => ({ id: Number(t.at), word: t.word, n: t.n })),
-    looking: m[9] ? { id: Number(m[9]), word: m[10], things: things(m[11]) } : null,
-    asked: Number(m[12]), done: Number(m[13]), dropped: Number(m[14]), said: m[15] === '1',
+    sections, looking: sections[0] ?? null, // (the first of them: the check of the window has one at most)
+    asked: Number(m[10]), done: Number(m[11]), dropped: Number(m[12]), said: m[13] === '1',
   };
 }
 export function laid(p) {

@@ -575,7 +575,7 @@ impl SurvHud {
             Some(p) => p,
             None => return,
         };
-        let no_other = s.loot.container.is_none() && s.loot.opened.is_none();
+        let no_other = s.loot.container.is_none();
         if no_other {
             if let Some(bp_id) = s.craft.active {
                 self.craft.draw(gpu, game, s, pics, l, bp_id);
