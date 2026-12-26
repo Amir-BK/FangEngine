@@ -131,6 +131,8 @@ boats > "$O/boats.txt" 2>&1 &
 boats=$!
 live > "$O/live.txt" 2>&1 &
 live=$!
+boatlive > "$O/boatlive.txt" 2>&1 &
+boatlive=$!
 # beside it, on another one: what comes back when nobody is near, on a server where that takes seconds
 again() {
   local url=ws://127.0.0.1:$((PORT + 3))/ try s
@@ -249,6 +251,8 @@ wait $air || rc=1
 cat "$O/air.txt"
 wait $live || rc=1
 cat "$O/live.txt"
+wait $boatlive || rc=1
+cat "$O/boatlive.txt"
 wait $boats || rc=1
 cat "$O/boats.txt"
 for a in $airs; do
