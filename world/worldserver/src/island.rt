@@ -694,6 +694,9 @@ impl Island {
                 }
             } else if place == 0 && self.players[at].alone == 0 {
                 fell = self.rides.drive(&mut self.world, who, &press, &mut self.near, &mut self.late);
+                if at < self.players.len() {
+                    self.rides.bell(&self.world, who, &press, &mut self.players[at].seat);
+                }
             }
             if at < self.players.len() {
                 self.players[at].answered = a.seq;
@@ -1329,9 +1332,11 @@ impl Island {
     pub fn step(&mut self, dice: &mut Dice, now: u64) -> Vec<u16> {
         let begins = Instant::now();
         let mut gone: Vec<u16> = Vec::new();
+        self.rides.hushed();
         let mut at = 0;
         while at < self.players.len() {
             let p = &mut self.players[at];
+            p.seat.waits();
             if p.here && p.alone == 0 {
                 p.spent = p.spent.saturating_add(1);
             }

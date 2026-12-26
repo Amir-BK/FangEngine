@@ -77,6 +77,8 @@ const ASKS_MOST: u8 = 16;
 /// A step in microseconds.
 const STEP: u64 = 33333;
 
+/// So near to it one is told of what is heard once: 100 m.
+const HEARD_WITHIN: u32 = 3333;
 /// Steps from one save to the next.
 const SAVE_EVERY: u64 = 900;
 
@@ -567,6 +569,25 @@ fn tell_fleet(guests: &mut Vec<Guest>, isle: &mut Island) {
     isle.rides.told_all();
 }
 
+/// Tells those within 100 m of what was heard once in this step, but not who did it: its own game has sounded already.
+#[unconfined]
+fn tell_heard(guests: &mut Vec<Guest>, isle: &Island) {
+    for s in isle.rides.heard() {
+        let at = s.at.seen();
+        let t = Tell::Heard { what: s.what, loud: s.loud, x: at.x, y: at.y, z: at.z };
+        for g in guests.iter_mut() {
+            if g.who == 0 || g.who == s.by {
+                continue;
+            }
+            if let Some(i) = index_of(&isle.players, g.who) {
+                if i < isle.players.len() && isle.players[i].is_ready() && isle.players[i].feet.within(&s.at, HEARD_WITHIN) {
+                    g.tell(&t);
+                }
+            }
+        }
+    }
+}
+
 /// Tells every guest of the doors and the things on the ground that have changed near it, and of those that it has come near to.
 #[unconfined]
 fn tell_near(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
@@ -699,6 +720,7 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
         report(guests, isle, step);
     }
     tell_fleet(guests, isle);
+    tell_heard(guests, isle);
     tell_near(guests, isle, desk);
     tell_goods(guests, isle, desk);
     for g in guests.iter_mut() {

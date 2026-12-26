@@ -43,6 +43,7 @@ pub struct Wheel {
     pub own: Option<[f64; 3]>,
     pub ride: Option<Ride>,
     pub stands: HashMap<u32, Told>,
+    pub heard: Vec<(u8, u8, [f64; 2])>, // what was heard once: what, how fast, where
     pub closed: bool,
 }
 
@@ -57,7 +58,7 @@ pub struct Gang {
 
 impl Gang {
     pub fn new(url: &str, word: &str, stamp: u32, kept: &str) -> Gang {
-        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), closed: false }).collect();
+        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), closed: false }).collect();
         Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
     }
 
@@ -189,6 +190,10 @@ impl Wheel {
                         self.stands.insert(id, Told { home: home, how: how, at: [x, y, angle], looks: [style, look, paint], seats: seats });
                     }
                 }
+                Some(Tell::Heard { what, loud, x, y, .. }) => {
+                    let at = |v: u32| ((v as f64) - 2147483648.0) / 256.0;
+                    self.heard.push((what, loud, [at(x), at(y)]));
+                }
                 _ => {}
             }
         }
@@ -230,6 +235,29 @@ fn runway(world: &mut World, stand: &Stand, near: &mut Vec<Obstacle>) -> f64 {
     far
 }
 
+// Straight ahead with the throttle held down (a bicycle pedalled hard), does it run into something (the rider come off) within 5 s?
+fn hits(world: &mut World, stand: &Stand) -> bool {
+    let mut near = Vec::new();
+    let mut ride = fleet::starts(world, stand);
+    world.fleet_put(1, &Stand { how: ROLLS, ..*stand });
+    world.settle(stand.home.cx, stand.home.cy, walker::NEAR);
+    let held = if stand.home.kind == BIKE { walker::SPRINT } else { 0 };
+    let press = Press { ahead: 255, aside: 128, held: held, yaw: 0, pitch: 16384 };
+    let mut hit = false;
+    for _ in 0..300 {
+        let c = ride.chunk();
+        world.settle(c[0], c[1], walker::NEAR);
+        let went = fleet::step(world, &mut ride, Some(&press), &mut near);
+        if if stand.home.kind == BIKE { went.fell } else { went.bump > 0.0 } {
+            hit = true;
+            break;
+        }
+    }
+    world.fleet_put(1, &Stand { how: GONE, ..*stand });
+    world.settle(stand.home.cx, stand.home.cy, walker::NEAR);
+    hit
+}
+
 // The chunks round a place are there.
 fn settle_round(world: &mut World, at: (f64, f64), reach: i32) -> Vec<[i32; 2]> {
     let (tx, ty) = ((at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32);
@@ -246,8 +274,8 @@ fn settle_round(world: &mut World, at: (f64, f64), reach: i32) -> Vec<[i32; 2]> 
     eyes
 }
 
-// A vehicle of that kind round a place that one can walk up to and get into, and where one stands for that. A car has `room` to drive off.
-fn find(world: &mut World, at: (f64, f64), kind: u8, room: f64) -> Option<(Home, Stand, Feet)> {
+// A vehicle of that kind round a place that one can walk up to and get into, that is as `fit` says, and where one stands to get in.
+fn find(world: &mut World, at: (f64, f64), kind: u8, fit: &dyn Fn(&mut World, &Stand) -> bool) -> Option<(Home, Stand, Feet)> {
     let mut near = Vec::new();
     let eyes = settle_round(world, at, 4);
     let (tx, ty) = ((at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32);
@@ -258,7 +286,7 @@ fn find(world: &mut World, at: (f64, f64), kind: u8, room: f64) -> Option<(Home,
                 Some(s) => s,
                 None => continue,
             };
-            if room > 0.0 && runway(world, &stand, &mut near) < room {
+            if !fit(world, &stand) {
                 continue;
             }
             let ride = fleet::starts(world, &stand);
@@ -283,7 +311,8 @@ fn line_of(h: &Home) -> String {
 }
 
 // The k-th player who has come is put as the k-th of `plan` says: `car:T` or `bike:T` beside such a one in town T (0 is the nearest to the
-// landing), `foot:T` a few steps from where the player before is, `in:T` where a parked car stands.
+// landing), `foot:T` a few steps from where the player before is, `in:T` where a parked car stands. `hits:T`: a car that runs into something,
+// driven straight ahead; `falls:T`: a bicycle from which one comes off who pedals hard straight ahead (in town T or one of the next).
 fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
     let mut check = Check::new();
     let mids = horde::middles(&world);
@@ -291,11 +320,15 @@ fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
     let mut list = String::new();
     for what in plan {
         let (word, town) = what.split_once(':').unwrap();
-        let town = mids[town.parse::<usize>().unwrap()];
+        let first = town.parse::<usize>().unwrap();
+        let town = mids[first];
         let found = match word {
-            "car" => find(&mut world, town, CAR, 250.0),
-            "bike" => find(&mut world, town, BIKE, 0.0),
-            "in" => find(&mut world, town, CAR, 0.0),
+            "car" => find(&mut world, town, CAR, &|w, s| runway(w, s, &mut Vec::new()) >= 250.0),
+            "bike" => find(&mut world, town, BIKE, &|_, _| true),
+            "in" => find(&mut world, town, CAR, &|_, _| true),
+            // (not every town has a car in front of which something is in the way: the next ones are looked through then)
+            "hits" => (first..first + 8).find_map(|t| find(&mut world, mids[t], CAR, &hits)),
+            "falls" => (first..first + 8).find_map(|t| find(&mut world, mids[t], BIKE, &hits)),
             _ => None,
         };
         match found {
@@ -310,6 +343,8 @@ fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
                         spots.push((x + 30.0, y, z));
                         list.push_str(&line_of(&Home { kind: 255, cx: 0, cy: 0, n: 0 }));
                     }
+                } else {
+                    println!("     nothing found for {}", what);
                 }
             }
         }
@@ -454,6 +489,56 @@ fn beside(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     end(&check);
 }
 
+// ---- tools/check-horde.sh
+
+// So many steps with the bell's button down every other one (`every`), or held.
+fn ring(g: &mut Gang, k: usize, steps: u64, every: bool) {
+    let from = g.sent;
+    while g.sent < from + steps {
+        let down = !every || (g.sent - from) % 2 == 0;
+        g.all[k].keys.2 = if down { ride::BELL } else { 0 };
+        g.frame();
+    }
+    g.all[k].keys.2 = 0;
+    g.run(1.0);
+}
+
+// The players: one at the wheel of a car that will run into something and one on foot beside it, one on a bicycle from which he will come
+// off and one on foot beside him, and one in another town. Who does something is not told of it; who is beside is; who is far off is not.
+fn heard(stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(0), "five come: a driver and a cyclist, each with one beside them who listens, and one far away");
+    g.run(2.0);
+    let on = g.board(2, homes[2], 0);
+    check.line(on, "the cyclist gets on");
+    let of = |g: &Gang, k: usize, what: u8| g.all[k].heard.iter().filter(|h| h.0 == what).count();
+    ring(&mut g, 2, 60, false);
+    let at = g.all[2].own.unwrap_or([0.0; 3]);
+    let near = g.all[3].heard.first().map_or(1.0e9, |h| (h.2[0] - at[0]).hypot(h.2[1] - at[1]));
+    check.line(of(&g, 3, 1) == 1 && near < 60.0, &format!("a bell button held down for 2 s: the one beside hears it ring {} time, {:.1} m from the rider", of(&g, 3, 1), near * 0.03));
+    ring(&mut g, 2, 90, true);
+    let rings = of(&g, 3, 1).saturating_sub(1);
+    check.line(rings >= 6 && rings <= 8, &format!("pressed every other step for 3 s it rings {} times: no oftener than every 12 steps", rings));
+    check.line(of(&g, 2, 1) == 0 && of(&g, 4, 1) == 0, "neither the rider is told of it nor the one in another town");
+    g.all[2].keys = (255, 128, walker::SPRINT, 0);
+    let fell = g.until(12.0, |g| g.all[2].id == 0);
+    g.all[2].keys = (128, 128, 0, 0);
+    g.run(1.0);
+    let how = g.all[3].heard.iter().find(|h| h.0 == 2).map(|h| h.1);
+    check.line(fell && of(&g, 3, 2) == 1 && how.map_or(false, |v| v >= 4) && of(&g, 2, 2) == 0, &format!("the cyclist comes off: the one beside hears it, at {} m/s, and he himself is not told", how.unwrap_or(0)));
+    let in_car = g.board(0, homes[0], 0);
+    g.all[0].keys = (255, 128, 0, 0);
+    g.until(12.0, |g| g.all[1].heard.iter().any(|h| h.0 == 3));
+    g.all[0].keys = (128, 128, ride::BRAKE, 0);
+    g.run(1.0);
+    let how = g.all[1].heard.iter().find(|h| h.0 == 3).map(|h| h.1);
+    check.line(in_car && how.map_or(false, |v| v >= 1) && of(&g, 0, 3) == 0, &format!("the car runs into something: the one beside hears it, at {} m/s, and its driver is not told", how.unwrap_or(0)));
+    check.line(of(&g, 4, 1) + of(&g, 4, 2) + of(&g, 4, 3) == 0, "the one in another town has heard nothing");
+    end(&check);
+}
+
 pub fn part(world: World, stamp: u32, args: &[String]) {
     let a = |n: usize| args[n].as_str();
     match a(0) {
@@ -462,6 +547,7 @@ pub fn part(world: World, stamp: u32, args: &[String]) {
         "keep" => keep(stamp, a(1), a(2), a(3), a(4)),
         "back" => back(world, stamp, a(1), a(2), a(3), a(4)),
         "beside" => beside(world, stamp, a(1), a(2), a(3)),
+        "heard" => heard(stamp, a(1), a(2), a(3)),
         _ => {
             println!("no such part of netwalk wheels: {}", a(0));
             std::process::exit(2);

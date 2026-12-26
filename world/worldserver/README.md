@@ -107,7 +107,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 18 ride | step u32, last input used u32, id u32, kind u8, then up to 200 bytes as a text: the vehicle one drives, as the game has it |
 | 19 rolls | step u32, count u8 (up to 64), that many of: id u32, x, y, z u32 as others have them, heading u16, pitch u8, roll u8, front wheels u8, speed u16 (23 bytes) |
 | 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls), x, y and heading as the bits of f64, style, look, paint u8, count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
-| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something), how fast in m/s u8, x, y, z u32 as others have them. This server sends none yet |
+| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8 (its two upper bits count the blows, round and round).
@@ -155,6 +155,8 @@ within reach. A move, or a pick, onto a place of the body that is taken is a cha
 Which there are follows from the island's seed; the server keeps a record only of what somebody has got into, at most 256 (`areas`' `fleet.rt`), and every one that nobody has touched stands where its seed has it. Standing ones stop a walker, on the server and in the clients, by one function (`worldlib`'s `fleet.rs`). One that somebody sits in, or that still rolls, is solid to nobody.
 
 A wish to get in (13) is worked like one for a door, after everybody has moved: on foot, not swimming or climbing, within reach, the vehicle slower than one gets out at, the place free. A driver drives it with his inputs, by the step that his own game takes too, and is told its bits after each report (18). Those near are told where it rolls (19); everybody is told who sits where (20). `Seated` (17) gives a player the next *turn*: an input of another turn presses nothing, so that the keys one walked up to a car with are no throttle.
+
+Three things are heard once (21), by everybody within 100 m but the one who did it, whose own game has sounded already: a bicycle's bell (the bit `ride::BELL` going down in a rider's input that counts, at most every 12 steps), a rider coming off, and a car running into something, also one that rolls with nobody at the wheel.
 
 Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. The records are in the save, with their places empty after a restart; nothing goes back to where its seed has it unless room is needed.
 

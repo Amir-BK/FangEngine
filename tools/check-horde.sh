@@ -3,7 +3,7 @@
 # towns (all are told the same, they come into the world out of sight, one goes for a player and then for the other one, they are the same after a restart); the killed (away for
 # 20, 30 and 40 min, here 60 times sooner, never back where somebody is, and dead after a restart too); arcade's against hardcore's, which are slower; and 16 players in
 # 16 towns on a server that is kept to one processor, whose steps have to stay under 33 ms. About 3 min.
-#   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full fists; how long the 16 walk, 40 if not given; after tools/build-server.sh
+#   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full fists heard; how long the 16 walk, 40 if not given; after tools/build-server.sh
 # Linux; from Git Bash through tools/wsl.sh.
 [ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 set -uo pipefail
@@ -42,6 +42,21 @@ gather() {
   stop
   [ $rc = 0 ] && $N towns "$T/$name" "$O/$name-kept.txt" "$@"
 }
+# (cars and bicycles: world/netwalk's wheels.rs)
+# wheels NAME PORT PART "PLAN"   players come and are put beside vehicles as PLAN says, and then netwalk wheels PART goes on a server of their own
+wheels() {
+  local name=$1 port=$2 part=$3 plan=$4 rc=0 n
+  n=$(wc -w <<< "$plan")
+  serve $name-come $port
+  timeout 60 $N come ws://127.0.0.1:$port/ sesame "$O/$name-kept.txt" $n || rc=1
+  stop
+  [ $rc = 0 ] && $N wheels carry "$T/$name" "$O/$name-kept.txt" $plan || return 1
+  serve $name-1 $port "" --caught stay
+  timeout 100 $N wheels $part ws://127.0.0.1:$port/ sesame "$O/$name-kept.txt" || rc=1
+  stop || rc=1
+  return $rc
+}
+heard() { wheels heard $((PORT + 6)) heard "hits:0 foot:0 falls:0 foot:0 bike:5"; }
 meet() {
   local url=ws://127.0.0.1:$PORT/ rc=0
   gather meet $PORT 3 0 0 1 || return 1
@@ -116,7 +131,7 @@ full() {
   return $rc
 }
 lanes=()
-for l in "meet" "killed" "pace arcade $((PORT + 3))" "pace hardcore $((PORT + 4))" "full" "fists"; do
+for l in "meet" "killed" "pace arcade $((PORT + 3))" "pace hardcore $((PORT + 4))" "full" "fists" "heard"; do
   set -- $l
   [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]] || continue
   "$@" > "$O/lane-$1-${2:-}.txt" 2>&1 &

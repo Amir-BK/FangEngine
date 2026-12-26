@@ -13,6 +13,7 @@ use records::Records;
 use wire::tell::{Roll, Tell, RIDE_MOST};
 use worldlib::fleet::{self as rules, Home as Seeds, Ride, Stand};
 use worldlib::obstacle::Obstacle;
+use worldlib::ride as keys;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
@@ -22,6 +23,13 @@ ghost { from Rattle.areas.specs use all_of as areas_all_of, vehicle_short as are
 /// Vehicles are told of within 1 km, as players are (main.rt), and so many at once at the most (wire's ROLLS_MOST).
 const SEEN_FROM: u32 = 33333;
 const ROLLS_TOLD: usize = 64;
+
+/// What is heard once, by wire's Heard: a bicycle's bell, somebody who comes off a bicycle, a car that hits something.
+pub const BELL_HEARD: u8 = 1;
+pub const FALL_HEARD: u8 = 2;
+pub const CRASH_HEARD: u8 = 3;
+/// A bell rings no oftener than every so many steps (0.4 s).
+const BELL_AGAIN: u8 = 12;
 
 /// Records have numbers below this; from here on they name others in the Rolls.
 const NUMBERS: u32 = 2147483648;
@@ -45,6 +53,15 @@ pub struct Want {
     pub place: u8,
 }
 
+/// Something that was heard once in this step: what, how fast it was in metres a second, where, and who did it (0: nobody).
+#[derive(Clone, Copy)]
+pub struct Sound {
+    pub what: u8,
+    pub loud: u8,
+    pub at: Feet,
+    pub by: u16,
+}
+
 /// What a player has of its own about seats.
 #[derive(Clone, Copy)]
 pub struct Seating {
@@ -59,11 +76,14 @@ pub struct Seating {
     pub how: u8,
     /// Its last report had vehicles that roll.
     pub rolled: bool,
+    /// The bell's bit was down in its last input as a rider, and steps until it may ring again.
+    bell: bool,
+    bell_waits: u8,
 }
 
 impl Seating {
     pub fn new() -> Seating {
-        Seating { turn: 0, down: 0, off: false, news: false, how: 0, rolled: false }
+        Seating { turn: 0, down: 0, off: false, news: false, how: 0, rolled: false, bell: false, bell_waits: 0 }
     }
 
     /// It is somewhere else than it was, in a seat or out of one.
@@ -71,6 +91,22 @@ impl Seating {
         self.turn = self.turn.wrapping_add(1);
         self.news = true;
         self.how = how;
+        self.bell = false;
+    }
+
+    /// The bell's bit is `down` in an input of a rider: it rings as the bit goes down, if it has not rung for so long.
+    fn rings(&mut self, down: bool) -> bool {
+        let goes = down && !self.bell && self.bell_waits == 0;
+        self.bell = down;
+        if goes {
+            self.bell_waits = BELL_AGAIN;
+        }
+        goes
+    }
+
+    /// A step goes by.
+    pub fn waits(&mut self) {
+        self.bell_waits = self.bell_waits.saturating_sub(1);
     }
 
     /// Does what was pressed in an input of this turn count? Asked once for each input, in their order.
@@ -116,6 +152,14 @@ pub struct Rides {
     /// The records that everybody is to be told of anew, and those that are gone.
     news: Vec<u32>,
     gone: Vec<Vehicle>,
+    /// What has been heard once in this step.
+    heard: Vec<Sound>,
+}
+
+/// Metres a second, of a speed as wire's Roll has it (32768 and 8 times the game units a second; a unit is 3 cm).
+fn metres(speed: u16) -> u8 {
+    let eighths = if speed >= 32768 { speed - 32768 } else { 32768 - speed };
+    ((eighths as u32) * 3 / 800) as u8
 }
 
 /// The seed's home as worldlib names it.
@@ -153,7 +197,7 @@ fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
 
 impl Rides {
     pub fn new() -> Rides {
-        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new() }
+        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new() }
     }
 
     /// The records for a save.
@@ -251,6 +295,32 @@ impl Rides {
         }
     }
 
+    /// What was heard once in this step.
+    pub fn heard(&self) -> &[Sound] {
+        &self.heard
+    }
+
+    /// A new step: nothing has been heard in it yet.
+    pub fn hushed(&mut self) {
+        self.heard.clear();
+    }
+
+    /// After an input of `who`, with what counts as pressed in it: the rider of a bicycle may ring its bell.
+    #[unconfined]
+    pub fn bell(&mut self, world: &World, who: u16, press: &Press, seat: &mut Seating) {
+        let (id, place) = self.seated(who);
+        if id == 0 || place != 0 {
+            return;
+        }
+        let ride = match self.ride_of(id) {
+            Some(ride) => ride,
+            None => return,
+        };
+        if ride.kind() == rules::BIKE && seat.rings(press.held & keys::BELL != 0) {
+            self.heard.push(Sound { what: BELL_HEARD, loud: metres(rules::rolls(&ride).speed), at: rules::seat(world, &ride, 0), by: who });
+        }
+    }
+
     /// One step of the vehicle that a driver sits in, with what counts as pressed. True: the rider has come off.
     #[unconfined]
     pub fn drive(&mut self, world: &mut World, who: u16, press: &Press, near: &mut Vec<Obstacle>, late: &mut u32) -> bool {
@@ -259,13 +329,13 @@ impl Rides {
             return false;
         }
         match self.using(id) {
-            Some(k) => self.step_one(world, k, Some(press), near, late).fell,
+            Some(k) => self.step_one(world, k, who, Some(press), near, late).fell,
             None => false,
         }
     }
 
     #[unconfined]
-    fn step_one(&mut self, world: &mut World, k: usize, press: Option<&Press>, near: &mut Vec<Obstacle>, late: &mut u32) -> rules::Went {
+    fn step_one(&mut self, world: &mut World, k: usize, by: u16, press: Option<&Press>, near: &mut Vec<Obstacle>, late: &mut u32) -> rules::Went {
         let still = rules::Went { bump: 0.0, fell: false, rests: true };
         if k >= self.used.len() {
             return still;
@@ -273,7 +343,13 @@ impl Rides {
         let mut ride = self.used[k].ride;
         let c = ride.chunk();
         *late = late.saturating_add(world.settle(c[0], c[1], walker::NEAR));
+        let was = rules::rolls(&ride).speed;
         let went = rules::step(world, &mut ride, press, near);
+        // a car that runs into something, and a rider who comes off
+        let what = if ride.kind() == rules::CAR && went.bump > 0.0 { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
+        if what != 0 {
+            self.heard.push(Sound { what, loud: metres(was), at: rules::seat(world, &ride, 0), by });
+        }
         if k < self.used.len() {
             self.used[k] = Used { id: self.used[k].id, ride, rests: went.rests };
         }
@@ -294,7 +370,7 @@ impl Rides {
                 }
             }
             if !u.rests && (driver == 0 || !lines.contains(&driver)) {
-                let _ = self.step_one(world, k, None, near, late);
+                let _ = self.step_one(world, k, 0, None, near, late);
             }
             k += 1;
         }
