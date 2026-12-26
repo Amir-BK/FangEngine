@@ -62,6 +62,15 @@ pub struct Sound {
     pub by: u16,
 }
 
+/// A car that moves: its record's number, where it is, and how fast it goes (as wire's Roll has it, how far from 32768: eighths of a game
+/// unit a second).
+#[derive(Clone, Copy)]
+pub struct Motor {
+    pub id: u32,
+    pub at: Feet,
+    pub eighths: u16,
+}
+
 /// What a player has of its own about seats.
 #[derive(Clone, Copy)]
 pub struct Seating {
@@ -256,6 +265,29 @@ impl Rides {
 
     pub fn aboard(&self, who: u16) -> bool {
         self.sat(who).is_some()
+    }
+
+    /// What kind of vehicle a player sits in or on (worldlib's CAR, BIKE). None: on foot.
+    pub fn kind_of(&self, who: u16) -> Option<u8> {
+        let s = self.sat(who)?;
+        let all = self.records.all();
+        if s.at < all.len() { Some(all[s.at].home.kind) } else { None }
+    }
+
+    /// The cars that move now, with a driver or without one.
+    #[unconfined]
+    pub fn motors(&self, world: &World) -> Vec<Motor> {
+        let mut out: Vec<Motor> = Vec::new();
+        for u in self.used.iter() {
+            if u.ride.kind() == rules::CAR {
+                let speed = rules::rolls(&u.ride).speed;
+                let eighths = if speed >= 32768 { speed - 32768 } else { 32768 - speed };
+                if eighths > 0 {
+                    out.push(Motor { id: u.id, at: rules::seat(world, &u.ride, 0), eighths });
+                }
+            }
+        }
+        out
     }
 
     /// The number of the record that a player sits in, and its place. (0, 0): on foot.

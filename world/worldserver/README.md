@@ -168,6 +168,9 @@ within 57 m only out of sight. Who has only just arrived is not noticed for 10 s
 One goes for the nearest of those it sees, but does not change its mind for a small difference; out of sight it still knows for 15 s where that one is. It hears steps, less through a wall and much less of who sneaks, and the cry of another one that has noticed somebody. How it chooses, sees and hears is proved (`minds`); walls, doors and ways
 are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day on a server so far.
 
+**Cars and bicycles.** Who sits in a car is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle one is seen and caught as on foot, and makes no sound of steps. A car that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
+every 18 steps, also one that rolls with nobody in it; one that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
+
 **A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut
 door, is not caught. A blow with the left mouse button kills the nearest zombie that is in reach, in front and in sight; the client only says that it strikes, and the server lets it at most once in 20 steps. The rules are proved (`minds`, `standin.rt`).
 

@@ -2,16 +2,17 @@
 // These drivers do not go ahead of the server on their own, as those of rides.rs do: they send what is pressed, with the turn that they were told
 // last, and take what the server says. Before a check the server's players are put beside their vehicles in its save (`carry`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use fangnet::{Socket, State};
 use netplay::PROTOCOL;
 use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Tell};
-use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, ROLLS};
+use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, LIES_LEFT, LIES_RIGHT, ROLLS, STANDS};
 use worldlib::obstacle::Obstacle;
 use worldlib::ride;
+use worldlib::throng::{HUNTS, LOOKS, LUNGES, SEES, WINDS};
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
@@ -29,6 +30,13 @@ pub struct Told {
     pub seats: Vec<u16>,
 }
 
+// What one was told that has to be seen in its order.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Said {
+    Seated(u32),
+    Moved(u8),
+}
+
 pub struct Wheel {
     socket: Option<Socket>,
     name: String,
@@ -44,6 +52,8 @@ pub struct Wheel {
     pub ride: Option<Ride>,
     pub stands: HashMap<u32, Told>,
     pub heard: Vec<(u8, u8, [f64; 2])>, // what was heard once: what, how fast, where
+    pub herd: Vec<horde::Z>,            // the zombies as he was told of them last
+    pub said: Vec<Said>,
     pub closed: bool,
 }
 
@@ -58,7 +68,7 @@ pub struct Gang {
 
 impl Gang {
     pub fn new(url: &str, word: &str, stamp: u32, kept: &str) -> Gang {
-        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), closed: false }).collect();
+        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
         Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
     }
 
@@ -172,6 +182,10 @@ impl Wheel {
             s.send(&ask::write(&Ask::Hello { protocol: PROTOCOL, world: stamp, key: self.key.clone(), name: self.name.as_bytes().to_vec(), word: word.as_bytes().to_vec(), looks: Vec::new() }));
         }
         while let Some(m) = s.next() {
+            if m[0] == horde::HERD {
+                self.herd = horde::Report::of(0.0, &m).list;
+                continue;
+            }
             match tell::read(&m) {
                 Some(Tell::Welcome { who, .. }) => self.who = who,
                 Some(Tell::Now { own, .. }) => self.own = Some([f64::from_bits(own.x), f64::from_bits(own.y), f64::from_bits(own.z)]),
@@ -180,7 +194,9 @@ impl Wheel {
                     self.id = id;
                     self.place = place;
                     self.ride = None;
+                    self.said.push(Said::Seated(id));
                 }
+                Some(Tell::Moved { why }) => self.said.push(Said::Moved(why)),
                 Some(Tell::Ride { kind, bits, .. }) => self.ride = Ride::from_bytes(kind, &bits),
                 Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats }) => {
                     if how == GONE {
@@ -539,6 +555,104 @@ fn heard(stamp: u32, url: &str, word: &str, kept: &str) {
     end(&check);
 }
 
+// What `k` presses to keep a car moving to and fro about where it stood.
+fn about(g: &Gang, k: usize, from: [f64; 3], reverse: &mut bool) -> u8 {
+    let angle = match g.all[k].ride {
+        Some(Ride::Car(c)) => f64::from_bits(c.angle),
+        _ => 0.0,
+    };
+    let at = g.all[k].own.unwrap_or(from);
+    let along = (at[0] - from[0]) * angle.cos() + (at[1] - from[1]) * angle.sin();
+    if along > 80.0 {
+        *reverse = true;
+    } else if along < -20.0 {
+        *reverse = false;
+    }
+    if *reverse { 0 } else { 255 }
+}
+
+// One at the wheel of a car among zombies, alone: they hear it when it moves, and none of them sees him.
+fn driver(stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(0), "one comes, beside a car");
+    g.run(1.0);
+    check.line(g.board(0, homes[0], 0), "and gets in");
+    // (for 10 s after one has come no zombie takes notice)
+    g.run(11.0);
+    let off = |z: &horde::Z, g: &Gang| g.all[0].own.map_or(1.0e9, |p| horde::flat(&z.at, &p));
+    let looking = |g: &Gang| g.all[0].herd.iter().filter(|z| z.state == LOOKS && off(z, g) < 900.0).map(|z| z.id).collect::<HashSet<u32>>();
+    let watch = |g: &Gang, pursued: &mut u32| {
+        *pursued += g.all[0].herd.iter().filter(|z| after(z) && off(z, g) < 900.0).count() as u32;
+    };
+    let mut known = looking(&g);
+    let mut pursued = 0;
+    for _ in 0..50 {
+        g.run(0.1);
+        watch(&g, &mut pursued);
+    }
+    let before = looking(&g).difference(&known).count();
+    known.extend(looking(&g));
+    let mut came = HashSet::new();
+    let from = g.all[0].own.unwrap_or([0.0; 3]);
+    let mut nearest = 1.0e9_f64;
+    let mut reverse = false;
+    // to and fro until one has come near, then at a stand
+    let end_by = g.now() + 90.0;
+    while g.now() < end_by && (nearest >= 250.0 || came.is_empty()) {
+        g.all[0].keys.0 = about(&g, 0, from, &mut reverse);
+        g.run(0.1);
+        watch(&g, &mut pursued);
+        came.extend(looking(&g).difference(&known).copied());
+        nearest = g.all[0].herd.iter().fold(nearest, |n, z| n.min(off(z, &g)));
+    }
+    check.line(before == 0 && came.len() >= 1, &format!("a car that stands brings none ({} in 5 s), one that moves is heard: {} go to look", before, came.len()));
+    g.all[0].keys = (128, 128, ride::BRAKE, 0);
+    for _ in 0..150 {
+        g.run(0.1);
+        watch(&g, &mut pursued);
+        nearest = g.all[0].herd.iter().fold(nearest, |n, z| n.min(off(z, &g)));
+    }
+    let caught = g.all[0].said.iter().any(|s| matches!(s, Said::Moved(_)));
+    check.line(nearest < 300.0 && pursued == 0 && !caught && g.all[0].id != 0, &format!("zombies come up to {:.1} m from the driver: none is ever after him, and he is not caught", nearest * 0.03));
+    end(&check);
+}
+
+// Is one of them after somebody?
+fn after(z: &horde::Z) -> bool {
+    z.state == SEES || z.state == HUNTS || z.state == WINDS || z.state == LUNGES
+}
+
+// One sits on a bicycle and rings his bell, and one stands on foot beside him: the zombies that come catch the cyclist as they do the
+// one on foot.
+fn cyclist(stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(0), "two come, beside a bicycle");
+    g.run(1.0);
+    check.line(g.board(0, homes[0], 0), "and one gets on");
+    let bicycle = g.all[0].id;
+    g.run(11.0);
+    let end_by = g.now() + 150.0;
+    let mut n = 0;
+    while g.now() < end_by && !g.all[0].said.contains(&Said::Moved(1)) {
+        n += 1;
+        g.all[0].keys.2 = if n % 16 == 0 { ride::BELL } else { 0 };
+        g.run(0.1);
+    }
+    g.all[0].keys = (128, 128, 0, 0);
+    g.run(2.0);
+    let said = &g.all[0].said;
+    let in_order = said.iter().position(|s| *s == Said::Moved(1)).map_or(false, |m| m > 1 && said[m - 1] == Said::Seated(0) && said[m - 2] == Said::Seated(bicycle));
+    check.line(in_order, &format!("a cyclist is caught: he is told that he is off his bicycle and then that he has been carried off ({:?})", said));
+    let left = g.all[0].stands.get(&bicycle).map(|t| (t.how, t.seats.iter().all(|&s| s == 0)));
+    check.line(left.map_or(false, |(how, free)| free && (how == STANDS || how == LIES_LEFT || how == LIES_RIGHT)), &format!("and the bicycle is left there, standing or lying ({:?})", left));
+    check.line(g.all[1].said.contains(&Said::Moved(1)), "as is the one on foot");
+    end(&check);
+}
+
 pub fn part(world: World, stamp: u32, args: &[String]) {
     let a = |n: usize| args[n].as_str();
     match a(0) {
@@ -548,6 +662,8 @@ pub fn part(world: World, stamp: u32, args: &[String]) {
         "back" => back(world, stamp, a(1), a(2), a(3), a(4)),
         "beside" => beside(world, stamp, a(1), a(2), a(3)),
         "heard" => heard(stamp, a(1), a(2), a(3)),
+        "driver" => driver(stamp, a(1), a(2), a(3)),
+        "cyclist" => cyclist(stamp, a(1), a(2), a(3)),
         _ => {
             println!("no such part of netwalk wheels: {}", a(0));
             std::process::exit(2);

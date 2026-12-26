@@ -1402,7 +1402,7 @@ impl Island {
         }
         self.rides.rest(&mut self.world);
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
-        self.horde.step(&self.world, &self.players, &self.home);
+        self.horde.step(&self.world, &self.players, &self.rides, &self.home);
         self.take_away(now);
         let all = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));
