@@ -398,8 +398,9 @@ fn breaks(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, replay:
     g.all[FLIER].away = false;
     check.line(g.all[FLIER].id == id && still.map_or(false, |n| n > 60), &format!("he sends nothing for 4 s with his line open: he keeps the stick, and the helicopter flies on, {} steps", still.map_or(-1, |n| n as i32)));
     // (some more such steps go by before his inputs come: taken up anew)
-    g.run(0.5);
+    g.run(1.0);
     replay.body = None;
+    replay.seen = g.all[FLIER].ridden.len();
     hover(g, world, replay, 2.0);
     g.drop_line(FLIER);
     let free = g.until(20.0, move |g| g.all[WITH].stands.get(&id).map_or(false, |t| t.seats.first() == Some(&0) && t.seats.get(1) == Some(&who[1])));

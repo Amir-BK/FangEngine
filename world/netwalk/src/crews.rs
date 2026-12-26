@@ -281,6 +281,22 @@ fn motor(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, home: Ho
     check.line(back && still.map_or(false, |n| n > 60) && glided > 3.0, &format!("his line breaks for 4 s: he comes back at the wheel, and she has glided on as with nobody there, {} steps and {:.0} m", still.map_or(-1, |n| n as i32), glided));
     holds(g, world, &mut replay, 2.0);
     replay.says(check, "the motor boat", 60);
+    // his page is not shown for 4 s: the line is there, and no input comes. (Nothing moves in the first second of it.)
+    drives(g, world, &mut replay, 255, 128, 1.0);
+    holds(g, world, &mut replay, 0.3);
+    g.all[DRIVER].away = true;
+    holds(g, world, &mut replay, 0.5);
+    let at = own(g, WITH);
+    g.run(3.5);
+    replay.seen = g.all[DRIVER].ridden.len();
+    let still = replay.over_a_gap(world, g);
+    let glided = flat(own(g, WITH), at) / METRE;
+    g.all[DRIVER].away = false;
+    check.line(g.all[DRIVER].id == id && still.map_or(false, |n| n > 60) && glided > 1.0, &format!("he sends nothing for 4 s with his line open: he keeps the wheel, and she glides on, {} steps and {:.0} m", still.map_or(-1, |n| n as i32), glided));
+    // (some more such steps go by before his inputs come: taken up anew)
+    g.run(0.5);
+    replay.body = None;
+    holds(g, world, &mut replay, 2.0);
     let who = [g.all[DRIVER].who, g.all[WITH].who];
     g.drop_line(DRIVER);
     let free = g.until(25.0, move |g| seats(g, WATCH, id).first() == Some(&0) && seats(g, WATCH, id).get(1) == Some(&who[1]));

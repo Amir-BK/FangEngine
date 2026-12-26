@@ -624,6 +624,20 @@ fn reseal(bytes: &mut [u8]) {
     bytes[14..22].copy_from_slice(&sum.to_le_bytes());
 }
 
+// Where the records of vehicles end that begin with their number at `from`, if they are what the rest of the file is (`record` has the layout).
+fn records_from(bytes: &[u8], from: usize) -> Option<Vec<usize>> {
+    let n = bytes[from] as usize | (bytes[from + 1] as usize) << 8;
+    let mut at = from + 2;
+    let mut ends = Vec::new();
+    for _ in 0..n {
+        let ride = *bytes.get(at + 15)? as usize;
+        let places = *bytes.get(at + 16 + ride)? as usize;
+        at += 17 + ride + 2 * places + 12;
+        ends.push(at);
+    }
+    if n > 0 && at == bytes.len() { Some(ends) } else { None }
+}
+
 // A save of format 6 that the repository keeps is of the island as it was then: it is made one of this island's.
 pub fn restamp(stamp: u32, from: &str, to: &str) {
     let mut bytes = std::fs::read(from).unwrap();
@@ -631,6 +645,12 @@ pub fn restamp(stamp: u32, from: &str, to: &str) {
     // (the body starts with the graves, 16 bytes each, and the stamp comes after them)
     let at = 24 + 16 * (bytes[22] as usize | (bytes[23] as usize) << 8);
     bytes[at..at + 4].copy_from_slice(&stamp.to_le_bytes());
+    // (and somebody was in its vehicles a moment ago: after two hours they would go home)
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let ends = (at..bytes.len() - 2).find_map(|from| records_from(&bytes, from)).expect("no vehicles in it");
+    for end in ends {
+        bytes[end - 8..end].copy_from_slice(&now.to_le_bytes());
+    }
     reseal(&mut bytes);
     std::fs::write(to, bytes).unwrap();
 }
