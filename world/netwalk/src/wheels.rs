@@ -342,6 +342,8 @@ fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
             "car" => find(&mut world, town, CAR, &|w, s| runway(w, s, &mut Vec::new()) >= 250.0),
             "bike" => find(&mut world, town, BIKE, &|_, _| true),
             "in" => find(&mut world, town, CAR, &|_, _| true),
+            // (a car with some room ahead of it, in this town or one of the next, and not one that somebody has already)
+            "drive" => (first..mids.len()).find_map(|t| find(&mut world, mids[t], CAR, &|w, s| !list.contains(&line_of(&s.home)) && runway(w, s, &mut Vec::new()) >= 100.0)),
             // (not every town has a car in front of which something is in the way: the next ones are looked through then)
             "hits" => (first..first + 8).find_map(|t| find(&mut world, mids[t], CAR, &hits)),
             "falls" => (first..first + 8).find_map(|t| find(&mut world, mids[t], BIKE, &hits)),
@@ -811,6 +813,63 @@ fn again(stamp: u32, url: &str, word: &str, kept: &str) {
     end(&check);
 }
 
+// What a driver of many does: on through the town with the throttle down, the wheel turned now and then; where he gets nowhere he backs out.
+struct Roams {
+    was: [f64; 3],
+    since: f64,
+    back: f64, // till when he backs
+    aside: u8,
+}
+
+// So many drivers, each in a town of his own, drive for so long.
+fn drivers(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(0), &format!("{} come, each beside a car in a town of his own", g.all.len()));
+    let mut in_cars = 0;
+    for k in 0..g.all.len() {
+        in_cars += g.board(k, homes[k], 0) as usize;
+    }
+    check.line(in_cars == g.all.len(), &format!("{} get in", in_cars));
+    let mut roams: Vec<Roams> = (0..g.all.len()).map(|_| Roams { was: [0.0; 3], since: 0.0, back: 0.0, aside: 128 }).collect();
+    let mut way = vec![0.0_f64; g.all.len()];
+    let mut last: Vec<Option<[f64; 3]>> = vec![None; g.all.len()];
+    let from = g.now();
+    let mut turns = 0u32;
+    while g.now() < from + seconds {
+        let now = g.now();
+        turns += 1;
+        for (k, r) in roams.iter_mut().enumerate() {
+            let at = match g.all[k].own {
+                Some(p) => p,
+                None => continue,
+            };
+            if let Some(q) = last[k] {
+                way[k] += horde::flat(&at, &q);
+            }
+            last[k] = Some(at);
+            if horde::flat(&at, &r.was) > 100.0 {
+                r.was = at;
+                r.since = now;
+            } else if now > r.since + 1.5 && now > r.back + 1.5 {
+                r.back = now + 1.5;
+                r.aside = if (turns + k as u32) % 2 == 0 { 255 } else { 0 };
+            }
+            if now > r.back && (turns + (k as u32) * 7) % 30 == 0 {
+                r.aside = [64, 128, 128, 192][((turns / 30 + k as u32) % 4) as usize];
+            }
+            g.all[k].keys = (if now < r.back { 0 } else { 255 }, r.aside, 0, 0);
+        }
+        g.run(0.1);
+    }
+    let all: f64 = way.iter().sum();
+    let least = way.iter().fold(1.0e12_f64, |a, &b| a.min(b));
+    check.line(all * 0.03 / seconds / (way.len() as f64) > 3.0, &format!("they drive: {:.0} m in all in {:.0} s, {:.1} m/s each in the mean, the least of them {:.0} m", all * 0.03, seconds, all * 0.03 / seconds / (way.len() as f64), least * 0.03));
+    check.line(g.all.iter().all(|w| !w.closed), "every line holds");
+    end(&check);
+}
+
 pub fn part(world: World, stamp: u32, args: &[String]) {
     let a = |n: usize| args[n].as_str();
     match a(0) {
@@ -820,6 +879,7 @@ pub fn part(world: World, stamp: u32, args: &[String]) {
         "back" => back(world, stamp, a(1), a(2), a(3), a(4)),
         "beside" => beside(world, stamp, a(1), a(2), a(3)),
         "heard" => heard(stamp, a(1), a(2), a(3)),
+        "drivers" => drivers(stamp, a(1), a(2), a(3), a(4).parse().unwrap_or(40.0)),
         "fill" => fill(world, a(1), a(2), a(3)),
         "room" => room(stamp, a(1), a(2), a(3)),
         "again" => again(stamp, a(1), a(2), a(3)),

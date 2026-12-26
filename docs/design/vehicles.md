@@ -411,6 +411,16 @@ record that is news, to everybody. A change of a record forces a report as a doo
 
 Not built yet: an eye in a vehicle still asks for rooms like one on foot (nothing was measured with 16 drivers), and saves keep no vehicle.
 
+#### As built: the server's last part
+
+`worldserver` only; `netwalk/src/wheels.rs` is its scripted player.
+
+- **Saves.** The records go into the save and come back with their places empty (`Rides::recall`): taken is one whose ride can be read, that the seed still has at its home with the same looks, and whose number is below 2^31. Checked by `tools/check-saves.sh`, the server killed with a player in a seat.
+- **Home again.** `Rides::home_again` is the one way out, for `Rounds` (a few a step, two hours) and for the full list (at once, the longest unused). Both want nobody near the record nor near where the seed has it. There are no wrecks yet, so ten minutes is not used.
+- **Zombies.** A figure is marked: in a car it is not seen nor got hold of, on either vehicle it makes no steps. One that was after somebody who has got into a car goes to where it saw him last. A moving car's noise goes straight with its speed, from 450 units at a crawl to 900 from 18 m/s. A rider who comes off is heard by players only, as in the game for one; a ridden bicycle is not heard at all (in the game for one it is, a little).
+- **Cost, 16 drivers in 16 towns** (`tools/check-horde.sh --only drivers`, not in the default run; one processor, a machine that was busy with other work): the mean step was 8.8 ms at 8 m/s each and 7.7 ms at 3.6 m/s, no chunk late; 22 and 4 of 1500 steps were over 33 ms. The long ones are chunks being built. With several times more other work than processors, the drivers and the 16 who walk both missed the time, and say nothing.
+- **Rooms for a vehicle's eyes: not done,** as it is not small. All eyes of a world are alike: `stream_many` and `prefetch_house_many` give rooms to what is within 3 chunks of one, and `settle`, which every step of a ride calls round the vehicle, opens the closed houses there at once. To leave them closed takes a second kind of eye and a second `settle` (`world.rs`, `manyeyes.rs`), and it is not shown to change no bits: a closed house and an open one need not stop a vehicle alike, and the driver's own game, which goes ahead by the same step, has them open.
+
 #### The players' side (V4b)
 
 Two pieces that are built side by side on one frame that they share. The server's last part (noise, saves, resets) goes on beside both; it alone changes `.rt` files.
