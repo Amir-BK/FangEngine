@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use fang::host::{Input, BUTTON_LEFT, KEY_B, KEY_CTRL, KEY_DOWN, KEY_E, KEY_F, KEY_FIRE, KEY_LEFT, KEY_Q, KEY_R, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, BUTTON_LEFT, KEY_B, KEY_BRAKE, KEY_CTRL, KEY_DOWN, KEY_E, KEY_F, KEY_FIRE, KEY_LEFT, KEY_Q, KEY_R, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::{Vec3, PI};
 use netplay::{Player, Session};
 use wire_rs::ask::{self, Ask};
@@ -63,6 +63,7 @@ struct Peer {
     crashed: u32,    // and by a crash
     asked: Vec<u8>,  // wishes other than Board and Leave, by their first byte
     struck: u32,     // inputs in the air with a blow or a use in them
+    notches: i32,    // of the wheel, in all the inputs
 }
 
 struct Host {
@@ -226,6 +227,7 @@ impl Host {
 
     // One input of a player: what it moves goes one step on.
     fn input(&mut self, p: usize, seq: u32, press: Press, turn: u8) {
+        self.peers[p].notches += (press.held >> 8) as u8 as i8 as i32;
         let mut counts = turn == self.peers[p].turn;
         if self.peers[p].deaf > 0 {
             self.peers[p].deaf -= 1;
@@ -394,6 +396,7 @@ struct Seat {
     buttons: u8,
     dx: i32,
     dy: i32,
+    wheel: i32,
     notices: Vec<String>,
 }
 
@@ -404,7 +407,7 @@ impl Seat {
         game.world.radius = world::R_MIN;
         game.enable_shared();
         let player = Player { name: String::from("P"), looks: Vec::new(), key: Vec::new(), word: String::new() };
-        Seat { game: game, session: Session::new(player, 0), keys: 0, buttons: 0, dx: 0, dy: 0, notices: Vec::new() }
+        Seat { game: game, session: Session::new(player, 0), keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0, notices: Vec::new() }
     }
 
     fn hear(&mut self, m: &[u8]) -> bool {
@@ -416,13 +419,8 @@ impl Seat {
     }
 
     fn frame(&mut self) {
-        let input = Input { keys: self.keys, dt: FRAME as f32, buttons: self.buttons, dx: self.dx, dy: self.dy, wheel: 0 };
+        let input = Input { keys: self.keys, dt: FRAME as f32, buttons: self.buttons, dx: self.dx, dy: self.dy, wheel: self.wheel };
         self.game.update(&input);
-        // (the chunks, which the program that draws the game asks for round its camera: here round the figure, for a passenger's camera is
-        // the seen-and-heard piece's)
-        let (x, y, _) = self.game.at();
-        let (cx, cy, radius) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, self.game.world.radius);
-        self.game.world.stream(cx, cy, radius, 0);
         self.dx = 0;
         self.dy = 0;
         if let Some(led) = self.game.led.as_mut() {
@@ -632,7 +630,7 @@ fn sim_of(players: usize, spots: &[usize]) -> (Sim, Field) {
         host.settle_at(chunk);
         // (on the two sides, one behind the other)
         let feet = fleet::beside(&host.world, &ride, p as u8, true, &mut host.near).expect("room beside an aircraft");
-        host.peers.push(Peer { up: Pipe::new(), down: Pipe::new(), queue: VecDeque::new(), answered: 0, turn: 0, feet: feet, seat: None, dive: None, body: Character::new(), lost: false, deaf: 0, twice: 0, landed: 0, killed: 0, crashed: 0, asked: Vec::new(), struck: 0 });
+        host.peers.push(Peer { up: Pipe::new(), down: Pipe::new(), queue: VecDeque::new(), answered: 0, turn: 0, feet: feet, seat: None, dive: None, body: Character::new(), lost: false, deaf: 0, twice: 0, landed: 0, killed: 0, crashed: 0, asked: Vec::new(), struck: 0, notches: 0 });
         seats.push(Seat::new());
     }
     let mut sim = Sim { host: host, seats: seats, frames: 0, wrong: 0 };
@@ -765,6 +763,13 @@ fn same_flight(rotor: bool, mouse: bool) -> (u32, f32, f32) {
             if sec > 36.0 && sec < 37.0 {
                 k |= KEY_E;
             }
+            if sec > 42.0 && sec < 43.0 {
+                k |= KEY_Q;
+            }
+            // (on the roll: the wheel brakes)
+            if sec > 3.0 && sec < 3.3 {
+                k |= KEY_BRAKE;
+            }
             if (sec > 38.0 && sec < 38.2) || (sec > 39.0 && sec < 39.2) {
                 k |= KEY_R;
             }
@@ -865,9 +870,14 @@ fn circuit(check: &mut Check, bad: bool) {
         let x = (1.5 * wrap(heading - hd)).max(-0.3).min(0.3);
         stick(s, x, y);
     };
-    let off = sim.until(40.0, &mut fly, &|s: &Sim| agl(&s.host, 0) > 8.0);
-    // (the passenger, on the runway rolling or just off: F between the two is refused, or a jump's hold that is let go at once)
+    // (rolling, the passenger's F is answered at once)
+    sim.until(20.0, &mut fly, &|s: &Sim| plane_of(&s.host, 0).readouts().ias_kmh > 30.0);
+    sim.seats[1].notices.clear();
     sim.press(1, KEY_F, 0.1);
+    sim.until(1.0, &mut fly, &|_: &Sim| false);
+    let told = sim.seats[1].notices.iter().any(|n| n == "Too fast to get out");
+    check.line(told && sim.host.peers[1].seat == Some((0, 1)) && sim.led(1).convoy.mine.is_some(), &format!("{}: rolling, F is refused: {:?}", what, sim.seats[1].notices));
+    let off = sim.until(40.0, &mut fly, &|s: &Sim| agl(&s.host, 0) > 8.0);
     let mut climb = |sim: &mut Sim| hold(sim, 0, 0, 60.0, heading, 130.0);
     sim.until(25.0, &mut climb, &|s: &Sim| {
         let p = plane_of(&s.host, 0);
@@ -875,6 +885,21 @@ fn circuit(check: &mut Check, bad: bool) {
         at.1 > 50.0 && along_of(&s.host, 0, &af) > STRIP
     });
     check.line(off && agl(&sim.host, 0) > 30.0, &format!("{}: it takes off and climbs: {:.0} m over the ground", what, agl(&sim.host, 0)));
+    if !bad {
+        // (a frame's turn of the wheel falls between two inputs as often as not: two frames, so that one of them surely does)
+        let before = sim.host.peers[0].notches;
+        for _ in 0..2 {
+            sim.seats[0].wheel = 1;
+            climb(&mut sim);
+            sim.frame();
+            sim.seats[0].wheel = 0;
+            sim.frame();
+            sim.frame();
+        }
+        sim.until(1.0, &mut climb, &|_: &Sim| false);
+        let got = sim.host.peers[0].notches - before;
+        check.line(got == 2, &format!("{}: two turns of the wheel reach the server, each once: {}", what, got));
+    }
     let prompts = (sim.seats[0].game.ride_prompts(), sim.seats[1].game.ride_prompts());
     check.line(prompts.0 == vec![("F", "Jump")] && prompts.1 == vec![("F", "Jump")], &format!("{}: in the air F is for jumping, from both seats: {:?}", what, prompts));
     // the first turn, to fly back

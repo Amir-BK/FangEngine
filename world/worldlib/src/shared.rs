@@ -559,6 +559,13 @@ impl Game {
     fn aircraft_shared(&mut self, input: &Input, m: Mine) -> f32 {
         let dt = input.dt;
         let scale = self.mouse_sens / MOUSE_SENS;
+        // (the ground under a passenger, which says whether F is a jump; under one at the stick the steps have it built)
+        if m.place != 0 {
+            if let Some(r) = self.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|r| r.id == m.id)) {
+                let c = [(r.x / 1000.0).floor() as i32, (r.y / 1000.0).floor() as i32];
+                self.world.settle(c[0], c[1], walker::NEAR);
+            }
+        }
         let flies = self.flies();
         let (f, led) = match (self.flight.as_mut(), self.led.as_mut()) {
             (Some(f), Some(l)) => (f, l),
