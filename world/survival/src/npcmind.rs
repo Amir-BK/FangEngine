@@ -4,12 +4,12 @@
 // It is in one Mood at a time. `decide` changes the mood from whom it knows of and how it stands; each mood then has one function that works the
 // Controls. What separates a rookie from an elite are the numbers of its Skill, never a rule of its own. Owner: the NPC slice.
 
-use fang::math::PI;
+use fang::math::{cos, PI};
 use fang::rng::Rng;
 
 use crate::npc::{Nature, Role, Skill};
 use crate::npcaim::Aimer;
-use crate::npcio::{wrap, Contact, Controls, Hand, View, AWAY, BODY, CONTACT, COVER, FLEES, FOE, FRIEND, GO_ON, GREET, GUN, HOUSE, KNOWN, LAST_SEEN, LEADER, NOWHERE, OPENING, PERSON, PLACES, RELOADS, STAY, STRANGER, THING, WARN, WAYS, ZOMBIE, ZONE};
+use crate::npcio::{wrap, Contact, Controls, Hand, View, AWAY, BODY, CONTACT, COVER, FLEES, FOE, FRIEND, GO_ON, GREET, GUN, HOUSE, KNOWN, LAST_SEEN, LEADER, NOWHERE, OPENING, PERSON, PLACES, POST, RELOADS, STAY, STRANGER, THING, WARN, WAYS, ZOMBIE, ZONE};
 use crate::weapon;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -27,15 +27,29 @@ pub enum Mood {
 
 const ZOMBIE_NEAR: f32 = 330.0; // units: a zombie this near has to be dealt with
 const HORDE: usize = 4; // so many of them, and it runs
+const WAITS_FOR: f32 = 6.0; // seconds it waits for a zombie that comes no nearer,
+const LEAVES_IT: f32 = 45.0; // and then does not mind it
 const WARN_AT: f32 = 520.0; // a wary one speaks up this near,
 const WARN_AIMED: f32 = 1500.0; // or this far off when a gun is laid on it,
 const TOO_NEAR: f32 = 260.0; // and shoots who comes nearer than this all the same
 const WARN_FOR: f32 = 2.0; // seconds after its warning
 const AT_THROAT: f32 = 240.0; // a foe nearer than this is fought with whatever there is
+const LEASH: f32 = 450.0; // whoever follows somebody begins nothing farther than this from that one's side,
+const SLACK: f32 = 1.4; // and leaves what it is at when that is so many times as far;
+const BESIDE: f32 = 60.0; // so near is beside him,
+const BEHIND: f32 = 110.0; // and from here on it goes after him
 const SOME_WAY: f32 = 200.0; // a place nearer than this is no way out for one without a weapon
 const HOLDS_FIRE: f32 = 6.0; // seconds without a shot after which any chance is good enough
 const GIVEN_UP: usize = 6; // places it remembers not to have reached
 const GIVE_UP: f32 = 40.0; // seconds it does not try them again
+
+// A zombie it sees, and whether anything comes of it: some stand behind a fence or in the next room and get no nearer.
+struct Waits {
+    id: u32,
+    near: f32, // the nearest it has been
+    t: f32,    // seconds since it last came nearer, or either struck
+    off: f32,  // seconds it is still left alone
+}
 
 pub struct Script {
     pub skill: Skill,
@@ -61,6 +75,7 @@ pub struct Script {
     plan: (u8, u32), // the place it goes to: Place::what and id
     plan_t: f32,
     lost: Vec<(u8, u32, f32)>,
+    waits: Vec<Waits>,
     // the head
     look: f32,   // while it looks about: how far it still turns
     look_t: f32,
@@ -95,6 +110,7 @@ impl Script {
             plan: (NOWHERE, 0),
             plan_t: 0.0,
             lost: Vec::new(),
+            waits: Vec::new(),
             look: 0.0,
             look_t: 1.0,
             hide_for: 0.0,
@@ -119,6 +135,7 @@ impl Script {
         self.lost.retain(|l| l.2 > 0.0);
         let mut c = Controls::still();
         c.hand = if v.arm.has_gun { Hand::Gun } else { Hand::Blade };
+        self.waits_for(v);
         let foe = self.pick(v);
         self.decide(v, foe, &mut c);
         match self.mood {
@@ -165,6 +182,44 @@ impl Script {
         o.what == ZOMBIE || o.side == FOE || (o.side == STRANGER && self.hates.contains(&o.id))
     }
 
+    // Which zombies get no nearer: after a while it no longer stands there with the blade up, unless one gets through all the same.
+    fn waits_for(&mut self, v: &View) {
+        let struck = v.struck < 0.3 || self.down;
+        self.waits.retain(|w| v.known.iter().any(|o| o.what == ZOMBIE && o.id == w.id));
+        for o in v.known.iter() {
+            if o.what != ZOMBIE || o.age > 0.0 || o.distance > ZOMBIE_NEAR {
+                continue;
+            }
+            let k = match self.waits.iter().position(|w| w.id == o.id) {
+                Some(k) => k,
+                None => {
+                    self.waits.push(Waits { id: o.id, near: o.distance, t: 0.0, off: 0.0 });
+                    self.waits.len() - 1
+                }
+            };
+            let w = &mut self.waits[k];
+            w.t += v.dt;
+            if struck || o.distance < w.near * 0.9 - 4.0 {
+                w.near = o.distance;
+                w.t = 0.0;
+                w.off = 0.0;
+            } else if w.off > 0.0 {
+                w.off -= v.dt;
+                if w.off <= 0.0 {
+                    w.near = o.distance;
+                    w.t = 0.0;
+                }
+            } else if w.t > WAITS_FOR {
+                w.near = o.distance;
+                w.off = LEAVES_IT;
+            }
+        }
+    }
+
+    fn leaves(&self, o: &Contact) -> bool {
+        o.what == ZOMBIE && self.waits.iter().any(|w| w.id == o.id && w.off > 0.0)
+    }
+
     // Whom it has to deal with now, by the number in View::known.
     fn pick(&mut self, v: &View) -> Option<usize> {
         let mut best: Option<usize> = None;
@@ -175,7 +230,7 @@ impl Script {
                 continue;
             }
             let mut s = if o.what == ZOMBIE {
-                if o.age > 0.0 || o.distance > ZOMBIE_NEAR {
+                if o.age > 0.0 || o.distance > ZOMBIE_NEAR || self.leaves(&o) {
                     continue;
                 }
                 4.0 * (1.0 - o.distance / 420.0)
@@ -221,7 +276,7 @@ impl Script {
     fn zombies(&self, v: &View) -> usize {
         let mut n = 0;
         for o in v.known.iter() {
-            if o.what == ZOMBIE && o.age <= 0.0 && o.distance < ZOMBIE_NEAR {
+            if o.what == ZOMBIE && o.age <= 0.0 && o.distance < ZOMBIE_NEAR && !self.leaves(o) {
                 n += 1;
             }
         }
@@ -418,6 +473,10 @@ impl Script {
         if v.way.there {
             return true;
         }
+        if p.what == LEADER && v.way.on && v.way.left < BESIDE {
+            self.plan = (NOWHERE, 0);
+            return true;
+        }
         if !v.way.on {
             if self.lost.len() >= GIVEN_UP {
                 self.lost.remove(0);
@@ -493,6 +552,7 @@ impl Script {
     fn chooses(&self, v: &View, from: Option<&Contact>) -> Option<usize> {
         let mut best: Option<usize> = None;
         let mut most = -1.0e9;
+        let lead = if from.is_none() { self.place(v, LEADER).map(|k| v.places[k]) } else { None };
         for k in 0..PLACES {
             let p = v.places[k];
             if p.what == NOWHERE || p.what == COVER || (p.what == AWAY && from.is_none()) || self.gave_up(p.what, p.id) {
@@ -513,9 +573,17 @@ impl Script {
             if p.what == LAST_SEEN && !(self.nature == Nature::Hostile || self.role == Role::Fighter) {
                 continue;
             }
-            // one near its leader minds its own business
-            if p.what == LEADER && p.distance < 90.0 && self.plan.0 != LEADER {
+            // one near its leader minds its own business, but only near there: else it would turn back half way, again and again
+            if p.what == LEADER && p.distance < BEHIND && self.plan.0 != LEADER {
                 continue;
+            }
+            if let Some(l) = lead {
+                let apart = p.distance * p.distance + l.distance * l.distance - 2.0 * p.distance * l.distance * cos(p.bearing - l.bearing);
+                let far = if (p.what, p.id) == self.plan { LEASH * SLACK } else { LEASH };
+                // (where they go is up to the leader)
+                if p.what != LEADER && p.what != ZONE && (apart > far * far || p.what == POST) {
+                    continue;
+                }
             }
             let mut s = p.worth - p.distance / 5000.0 - less;
             if (p.what, p.id) == self.plan {

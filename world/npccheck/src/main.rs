@@ -1,12 +1,13 @@
 // npccheck - the checks of the people who are not players, and the arena they are tried in (docs/design/npcs.md): no window, no graphics card.
 //   npccheck                every check, PASS or FAIL
 //   npccheck PART           one of them
-//   npccheck duels|bands|royale|lives ...   tables, no checks (arena.rs, lives.rs; tools/npc-arena.sh)
+//   npccheck duels|bands|royale|lives|soak ...   tables, no checks (arena.rs, lives.rs, comes.rs; tools/npc-arena.sh)
 //   npccheck rows FILE LEVEL straight|flying [FIGHTS]   the scripted driver's Views and Controls, to train a model on (model.rs)
 //   FANG_NPC_TUNE=veteran:reaction:0.3,all:sight:2000 changes the levels for any of them
 
 mod aim;
 mod arena;
+mod comes;
 mod day;
 mod hands;
 mod lives;
@@ -76,6 +77,7 @@ fn main() {
             "bands" => return arena::bands(&args[2..]),
             "royale" => return arena::royale(&args[2..]),
             "lives" => return lives::run(&args[2..]),
+            "soak" => return comes::soak(&args[2..]),
             "rows" if args.len() > 3 => return model::rows(&args[2..]),
             _ => {}
         }
@@ -93,6 +95,9 @@ fn main() {
     }
     if part("model") {
         model::run(&mut t);
+    }
+    if part("comes") {
+        comes::run(&mut t);
     }
     if part("aim") {
         aim::run(&mut t);

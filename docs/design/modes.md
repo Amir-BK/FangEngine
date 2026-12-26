@@ -17,6 +17,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `appetite`: how fast food and water run down, beside ZombieGame's | 1: water lasts half a day of the clock (15 minutes), food two thirds | 0.5: water lasts a whole day (30 minutes), food a day and a third |
 | `markers`: the map's markers stand in the world too; the setting "Markers in World" can say otherwise | yes | yes, for now |
 | `strangers`: how many other people live on the island, beside what is designed ([npcs.md](npcs.md)) | 1 | 0.6 |
+| `company`: seconds without anybody near until somebody comes by | 240 | never |
 | `raids`: bands of bandits are sent after the player | yes | no |
 | `flesh`: the health that one point of a weapon's damage takes from a person, the player too | 18: six hits of a pistol, four of an AK, two of a Mosin | 26: four, three, one |
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |

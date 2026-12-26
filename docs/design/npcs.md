@@ -141,6 +141,8 @@ and times 24 walking (the times are printed, not judged).
 
 - **Strangers** live on the island, few of them: scavengers, builders in a house of their own, bandits here and there. They belong to a chunk, by the world's seed (one chunk in 60 with a house, one in 260 without), turn up out of sight and
   not nearer than 50 m, and are awake within 126 m of the player; the others stand still where they were, like the zombies. Their levels are drawn by the nights the player has lived through. They are not kept over a saved game.
+- **Company.** The dice can leave the towns round the start empty, and did in the world of the full game: the three nearest have nobody. So when there has been nobody within 72 m of the player for four minutes, somebody comes by: a group as it would
+  live here, from out of sight, 50 to 70 m off, on its way past the player. No bandits before the first raid is due. There are never more than 24 NPCs at a time.
 - **Raids** are bands of bandits sent after the player: from out of sight, 70 to 90 m off, to about where they are. The screen says from which side. They search for four minutes and go away when they find nobody.
 - Zombies hear, hunt and bite NPCs as they do the player, and NPCs shoot them; a kill by an NPC is not the player's.
 - A dead one lies there with its bag, to be searched like any body.
@@ -149,6 +151,7 @@ and times 24 walking (the times are printed, not judged).
 | `mode.rs` | Arcade | Hardcore |
 |---|---|---|
 | `strangers`: how many live there (1: as designed) | 1 | 0.6 |
+| `company`: seconds without anybody near the player until somebody comes by | 240 | never: being alone is the point |
 | `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then every 10 to 17 minutes; two at first, three or four after three nights, four or five after six (`npc::raiders`) | no: somebody sent after the player is not hardcore's way |
 | `flesh`: health one point of a weapon's damage takes | 18 | 26 |
 
@@ -159,15 +162,20 @@ These are first settings for the owner to change.
 While it knows of no foe, an NPC is offered errands (`survive_npcday.rs`), and what it takes is gone for the player.
 
 - **Things** on the ground within 700 units, seen or in the house with it, and in the house it is in (a front is opened first): a gun better than its own or its first, rounds for it up to four magazines, something to strike with if it has nothing, or no gun and this is better, bandages under 3, food and drink by how
-  empty it is and how few it carries (under 5), a bigger backpack, wood and nails for a builder. Everything else stays.
+  empty it is and how few it carries (under 3 of each), a bigger backpack, wood and nails for a builder. Everything else stays. What lies in the house it is in comes before the next house.
 - **Bodies** within 700 units, of zombies and NPCs, once each: 2.5 s, then the same rule. A dead NPC has all it carried on it, the rounds in its guns beside them, for as long as it lies there; the player searches it with E like any body.
-- **Houses** within 1500 units whose things are laid out (those round the player): it goes in, and is done with it when nothing useful is left or after 25 s. It remembers the last 24.
-- **A builder** takes the nearest dwelling for its own, boards up the ground floor windows and bars the outer doors but one, at the player's cost in wood, nails and time, then keeps watch inside. Short of materials, food or water it goes
-  out, no farther than 1500 units from home.
+- **Houses** within 1500 units whose things are laid out (those round the player): it goes in, and is done with it when nothing useful is left or after 25 s. It remembers the last 24. What it is on its way to it does not lose from sight when the way
+  leads away from it at first.
+- **A builder** takes the nearest dwelling for its own, boards up the ground floor windows and bars the outer doors but one, at the player's cost in wood, nails and time, then keeps watch inside, from one place and another. A house that somebody has boarded up is left alone. Short of materials, food or water it goes
+  out, no farther than 2400 units from home. In houses that are nobody's it **breaks up furniture** as the player would: what is of wood and large enough gives it wood and nails, by the player's blows, noise and yield
+  (`survival::breaking`), with the best tool it has; once it has enough for six boards it goes home and builds on. Hungry or thirsty, with nothing left to find round its house, it wanders off like anybody without a house, and comes back when it has eaten.
+- **Who goes with others** keeps behind and beside the one who leads, by where that one walks (in a house and in narrow places at its heels). While the leader is at something, or has less than 9 m to go, the others look for themselves at what
+  lies within 13 m; when it walks on they come after it. What one of them goes for, the others leave to it. Builders who came together share a house and work each for themselves.
+- **A zombie that gets no nearer** for 6 s, because it stands behind a fence or in the next room, is not waited for: it is left alone for 45 s, unless it gets through or either strikes.
 - **Eating, drinking, dressing wounds** takes 1.5 to 2.5 s, and a blow or a shot of its own stops it, as it does any errand.
 - **One without a weapon** that knows of a foe looks for something to fight with first (`Mood::Arm`): what lies nearer to it than to the foe, a body, a house. It fights with its fists only when the foe is at its throat (7 m).
 
-`npccheck day` tries each errand with a driver of its own; `npccheck alone` lets a builder and a scavenger who begins with nothing live as the game drives them.
+`npccheck day` tries each errand with a driver of its own; `npccheck alone` lets builders, a scavenger who begins with nothing and two who go together live as the game drives them, and `npccheck comes` watches who comes by in 20 minutes.
 
 ## How they look
 
@@ -193,7 +201,11 @@ The arena needs no window and no graphics card:
 | `duels` | win share, hit share and time to kill for every pair of levels, by weapon, distance and ballistics |
 | `bands` | how often a lone one of each level, and how long somebody who only stands there, lives through a band of 1 to 5 as it comes after 0, 3 and 7 nights |
 | `royale` | last one standing: 12 of mixed levels who begin with nothing, weapons lying about in a small town, and a circle that closes: who wins, how long, who kills whom with what |
-| `lives` | a scavenger alone: how long it lives, and what it dies of |
+| `lives` | a scavenger alone: how long it lives, what it dies of, and the longest it stood in one place. `build/npccheck-rustc lives SEED MINUTES builder watch` follows one, a line a second: what it does, needs and could do |
+| `soak` | the whole game as it comes, 20 minutes at a time, round somebody who cannot die and goes about the towns on foot or by car: whom one meets and when, what a step takes, who gets stuck or stands about (`who`: everybody, every ten seconds) |
+
+The last two found what no short check had: a builder with nothing left but crackers who died of thirst about to eat them, survivors who waited eleven minutes for a zombie behind a fence, builders who starved in their own house. Run them after every change
+to what NPCs do all day.
 
 **What the arena does not say yet.** Its world is the ring of chunks round one eye, about 180 m each way. A round of battle royale 3 km across needs the world of a server (`World::for_many`) and is not covered. And a bot is not a person: what a level is worth against
 somebody at a keyboard has to be played.
@@ -211,15 +223,15 @@ Measured on 26 December 2026. After a change of a number run the table again (15
 
 By distance they differ more: with an AK two elites are done in a second at 15 m and in half a minute at 80 m.
 
-**Raids**, in a town, from 40 m, both sides knowing of each other: won by the lone one with rounds at once / flying (24 fights each), and how long somebody lives who only stands there.
+**Raids**, in a town, from 40 m, both sides knowing of each other: won by the lone one with rounds at once / flying (`bands town 96`), and how long somebody lives who only stands there.
 
 | Nights lived, bandits | regular | veteran | elite | stands there |
 |---|---|---|---|---|
-| 0: two | 33 / 21 % | 83 / 71 % | 79 / 83 % | 42 s |
-| 3: three | 0 / 0 % | 25 / 13 % | 46 / 29 % | 9 s |
-| 3: four | 0 / 0 % | 17 / 0 % | 25 / 17 % | 10 s |
-| 7: four | 0 / 0 % | 13 / 0 % | 25 / 21 % | 8 s |
-| 7: five | 0 / 0 % | 4 / 4 % | 17 / 4 % | 10 s |
+| 0: two | 29 / 29 % | 74 / 67 % | 93 / 92 % | 15 s |
+| 3: three | 2 / 2 % | 32 / 27 % | 58 / 49 % | 9 s |
+| 3: four | 2 / 0 % | 19 / 11 % | 45 / 29 % | 11 s |
+| 7: four | 1 / 0 % | 15 / 10 % | 40 / 25 % | 8 s |
+| 7: five | 0 / 0 % | 6 / 3 % | 19 / 15 % | 8 s |
 
 So the first raid is a fight one can win, and a later one is not to be met in the open: a house, a door shut in time, a car or a long shot have to make up for it. The bot alone in this table uses none of them but cover. Several guns at once are what kills: with the levels
 of a band growing as fast as those of strangers, a raid after a week killed whoever stood in the open in 2 s.
@@ -228,11 +240,15 @@ of a band growing as fast as those of strangers, a raid after a week killed whoe
 
 | | rookie | regular | veteran | elite |
 |---|---|---|---|---|
-| wins, of 100 places | 2 | 6 | 17 | 20 |
-| finds a gun | 82 % | 84 % | 88 % | 90 % |
-| kills | 0.4 | 0.9 | 1.5 | 1.6 |
+| wins, of 100 places | 2 | 7 | 17 | 19 |
+| finds a gun | 86 % | 88 % | 90 % | 93 % |
+| kills | 0.4 | 0.9 | 1.5 | 1.8 |
 
-**Lives**, scavengers for half an hour among the zombies of a town: alive at the end 0 of 12 rookies, 4 regulars, 7 veterans, 9 elites.
+**Lives**, 40 scavengers of each level for half an hour among the zombies of a town: alive at the end 0 rookies, 7 regulars, 14 veterans, 12 elites, and they last 8, 11, 16 and 14 minutes on average. Against zombies the two upper levels are alike: it is numbers
+that kill, and a better aim is little help. All of 24 builders live through an hour, nine tenths of it behind their boards.
+
+**In the game** (`soak`, six walks of 20 minutes through towns): 12 to 15 come, the first is met after five and a half to eight and a half minutes, then up to 5 scavengers, now and then a builder, and 3 to 8 bandits. A step of the survival
+part takes 0.06 ms on average, one in a thousand over 2 ms, with NPCs and without.
 
 **What they cost the machine** (`npccheck cost`): a step of 16 in a fight takes under 0.1 ms, thirty times a second. In a town with 120 zombies hunting, 12 NPCs among them take the survival step of a frame from 0.13 to 0.30 ms on average, and from 0.6 to 1.5 ms at worst. With NPCs off nothing changes, by the count
 of instructions too. Drawing 16 figures takes about 1.4 ms of the processor in a frame, most of it bending their skin.

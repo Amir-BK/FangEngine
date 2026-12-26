@@ -1,13 +1,16 @@
 #!/bin/bash
 # NPCs against each other, to see what the numbers of a level are worth (docs/design/npcs.md, "Trying them out"). No window, no graphics card.
 # Usage (Git Bash or Linux, after `EXAMPLES=npccheck tools/build-rustc.sh`): bash tools/npc-arena.sh duels|bands|royale|lives [open|town] [TIMES]
+#        or: bash tools/npc-arena.sh soak [foot|car|stands] [TIMES] [hardcore] [off] [who]
 #        or: bash tools/npc-arena.sh rows build/FILE LEVEL straight|flying [FIGHTS]   what the scripted driver sees and does, to train a model on
 #   duels   every gun at three distances, in both kinds of ballistics: how many of its duels the better level wins, how long they take, hits in 100 shots (worse:better). About 1 min
 #   bands   a lone one of each level against bands of 1 to 5 as they come after no night, 3 and 7 (npc::of_group); `stands`: one who only stands there. 15 s
 #   royale  last one standing: 12 of mixed levels in the first town, who begin with nothing: TIMES rounds of each kind of ballistics
 #   lives   scavengers alone among the zombies: how long they live, and what they die of
+#   soak    20 minutes of the whole game as it comes, TIMES over, round somebody who cannot die: whom one meets, what a step takes (`off`: without NPCs), whether
+#           anybody gets stuck; `who`: everybody who came, and what he was at every ten seconds. 10 s
 #   FANG_NPC_TUNE=veteran:reaction:0.3,all:sight:2000 tries other numbers. Everything is in build/npc-arena/. It runs 6 at a time (JOBS=n), at low priority.
-[ "$1" = "--help" ] || [ -z "$1" ] && { sed -n '2,9p' "$0"; exit 0; }
+[ "$1" = "--help" ] || [ -z "$1" ] && { sed -n '2,12p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}"; run="wsl -d rattle -u root -e" ;; *) run="" ;; esac # (-e: no shell in between, which would take the $ of the jobs)
@@ -21,7 +24,8 @@ case "$what" in
   bands) for how in straight flying; do for l in stands rookie regular veteran elite; do parts+=("$l $how $ground ${times:-24}"); done; done ;;
   royale) for how in straight flying; do for k in $(seq 1 ${times:-8}); do parts+=("$k $how"); done; done ;;
   lives) for k in $(seq 1 ${times:-8}); do parts+=("$k"); done ;;
-  *) sed -n '2,9p' "$0"; exit 1 ;;
+  soak) for k in $(seq 1 ${times:-6}); do parts+=("$k 20 ${2:-foot}${4:+ ${*:4}}"); done ;; # (no blank at the end: xargs would take the next line for the rest of this one)
+  *) sed -n '2,12p' "$0"; exit 1 ;;
 esac
 # all in one call: a list of numbered jobs, so many at a time
 jobs=""; n=100

@@ -137,7 +137,7 @@ fn bloom_now(n: &Npc) -> f64 {
     weapon::bloom_recovered(n.hands.bloom, (n.hands.shot - weapon::def(n.hands.weapon).cooldown).max(0.0))
 }
 
-fn takes(n: &mut Npc, w: u8) {
+pub(crate) fn takes(n: &mut Npc, w: u8) {
     n.hands.weapon = w;
     n.hands.draw = DRAW;
     n.hands.reload = 0.0;
@@ -202,6 +202,7 @@ impl Survival {
             takes(n, weapon::FISTS);
         }
         let want = match c.hand {
+            _ if n.day.wields() => None, // (it is at work with it)
             Hand::Gun => best_gun(n),
             Hand::Blade => Some(best_blade(n)),
             _ => None,

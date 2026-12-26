@@ -668,7 +668,7 @@ beam in place, and E lifts it. What you make stays, as blocks do. It is worth it
 
 **Other people** (on in the full game; `FANG_NPCS=0` turns them off): you are not the only one alive. Scavengers go from house to house, builders board one up and live in it, bandits go about in bands. Some greet you, some warn you and shoot
 if you come nearer all the same, and bandits shoot on sight. They are players without a person behind them: they see and hear only so far, tire, bleed, run out of rounds, and zombies hunt them too. What one takes out of a house is gone, and a
-dead one can be searched. In Survival Arcade a band also comes looking for you now and then, from a quarter of an hour into a life, two at first and up to five after a week; the screen says from where. They are of four levels, from rookie to elite, and better ones turn up the more
+dead one can be searched. In Survival Arcade somebody comes by when you have been alone for a few minutes, and a band comes looking for you now and then, from a quarter of an hour into a life, two at first and up to five after a week; the screen says from where. They are of four levels, from rookie to elite, and better ones turn up the more
 nights you have lived through. In the console `npc bandit veteran 3`, `npc scavenger friendly`, `npc raid`, `npc list` and `npc clear` put them there and take them away ([docs/design/npcs.md](docs/design/npcs.md): how to tune them, how to try them
 against each other, and how to let a model drive one).
 

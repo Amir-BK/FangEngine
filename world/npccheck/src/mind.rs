@@ -3,7 +3,7 @@
 
 use fang::math::{atan2, cos, sin};
 use survival::npc::{Level, Nature, Role, Skill};
-use survival::npcio::{self, wrap, Contact, Controls, Hand, Place, View, AWAY, COVER, FOE, FRIEND, GUN, HOUSE, LAST_SEEN, PERSON, POST, STRANGER, ZOMBIE, ZONE};
+use survival::npcio::{self, wrap, Contact, Controls, Hand, Place, View, AWAY, COVER, FOE, FRIEND, GUN, HOUSE, LAST_SEEN, LEADER, PERSON, POST, STRANGER, ZOMBIE, ZONE};
 use survival::npcmind::{Mood, Script};
 use survival::weapon;
 
@@ -248,6 +248,36 @@ pub fn run(t: &mut Tally) {
     }
     t.line(acts, "a scavenger goes to the house rather than nowhere in particular, and sets to work there");
 
+    // one of a band whose leader stands still: what is far from there is not for it (it went out and turned back, for minutes), what is next to them is
+    let mut s = stage(Role::Bandit, Nature::Hostile, Level::Regular);
+    s.places.push((LEADER, 3, 0.0, -60.0, 0.25));
+    s.places.push((HOUSE, 5, 1500.0, -200.0, 0.45));
+    s.places.push((POST, 9, 250.0, 100.0, 0.2));
+    let mut walked = 0.0;
+    for _ in 0..1800 {
+        let (x, y) = (s.x, s.y);
+        s.step();
+        walked += ((s.x - x) * (s.x - x) + (s.y - y) * (s.y - y)).sqrt();
+    }
+    s.places.push((HOUSE, 6, 300.0, -200.0, 0.45));
+    let mut near = false;
+    for _ in 0..300 {
+        s.step();
+        near = near || s.sees(300.0, -200.0).1 < 30.0;
+    }
+    t.line(walked < 200.0 && near, &format!("one of a band whose leader stands still does not pace ({} units in a minute), and looks into the house beside them", walked.round()));
+    // and with a leader who walks on, past a house, it keeps up
+    let mut s = stage(Role::Bandit, Nature::Hostile, Level::Regular);
+    s.places.push((LEADER, 3, 0.0, -100.0, 0.7));
+    s.places.push((HOUSE, 6, 300.0, -400.0, 0.45));
+    let mut most: f32 = 0.0;
+    for _ in 0..600 {
+        s.places[0].3 -= 150.0 * s.v.dt;
+        s.step();
+        most = most.max(s.sees(s.places[0].2, s.places[0].3).1);
+    }
+    t.line(most < 200.0, &format!("and keeps up with one who walks on, never more than {} units behind", most.round()));
+
     // zombies: one is for the blade, a crowd is for the gun or for the legs
     let zombie = |id: u32, x: f32, y: f32| Other { what: ZOMBIE, side: FOE, id: id, x: x, y: y, v: [0.0, 0.0], seen: true, holds: npcio::BARE };
     let mut s = stage(Role::Scavenger, Nature::Wary, Level::Regular);
@@ -264,6 +294,19 @@ pub fn run(t: &mut Tally) {
     }
     s.runs(1.0);
     t.line(one.hand == Hand::Blade && three.hand == Hand::Gun && s.mind.mood == Mood::Flee, "one zombie is for the blade, three are for the gun, five for the legs");
+
+    // one that cannot get at it (two stood so for eleven minutes, it with the blade up) is left alone after a while; one that gets through is not
+    let mut s = stage(Role::Scavenger, Nature::Wary, Level::Regular);
+    s.others.push(zombie(1, 0.0, -224.0));
+    s.places.push((HOUSE, 5, 700.0, 100.0, 0.45));
+    s.runs(4.0);
+    let waits = s.mind.mood == Mood::Fight && s.x.abs() < 60.0;
+    s.runs(14.0);
+    let gone = s.sees(700.0, 100.0).1 < 30.0;
+    s.others[0].x = s.x;
+    s.others[0].y = s.y - 90.0;
+    let c = s.runs(0.3);
+    t.line(waits && gone && s.mind.mood == Mood::Fight && c.hand == Hand::Blade, "it does not wait for ever for a zombie that gets no nearer, but fights the one that gets through");
 
     let mut s = stage(Role::Bandit, Nature::Hostile, Level::Veteran);
     s.others.push(person(FOE, 1, 0.0, -500.0));

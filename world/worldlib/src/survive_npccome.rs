@@ -2,12 +2,13 @@
 // that look for the player, where the mode has it so), and the console's `npc`.
 //
 // Strangers belong to a chunk, by the world's seed: when the player comes near one that has some, they are put there, out of his sight. Whoever is far off
-// stands still (Survival::npc_awake), and the farthest are forgotten when there are too many. Nobody is kept over a saved game. Owner: the NPC slice.
+// stands still (Survival::npc_awake), and the farthest are forgotten when there are too many. Where nobody has been near for long, somebody comes by
+// (Mode::company). Nobody is kept over a saved game. Owner: the NPC slice.
 
 use fang::math::{cos, sin, PI, TWO_PI};
 use fang::rng::Rng;
 use survival::npc::{self, Mix, Nature, Role, GIVEN};
-use survival::npcio::LAST_SEEN;
+use survival::npcio::{LAST_SEEN, POST};
 use worldgen::hash::hash2;
 
 use crate::fingerprint::Mix as Print;
@@ -24,6 +25,9 @@ const TOWN: f64 = 1.0 / 60.0; // and of those with one
 const AGAIN: f64 = 1800.0; // seconds until a chunk that has had its strangers may have others
 pub const MOST: usize = 24; // NPCs at a time, the dead too
 const TRIES: usize = 5;
+const COMPANY: f64 = 2400.0; // units: somebody so near is company
+const COMES_FROM: f64 = 700.0; // or up to so much farther than NOT_NEARER they set out who come by,
+const COMES_PAST: f64 = 450.0; // and so near the player, to each side, they come at first
 
 const RAID_FIRST: f64 = 900.0; // seconds into a life
 const RAID_WAIT: f64 = 600.0; // and between two, or up to RAID_SPREAD more
@@ -38,6 +42,7 @@ pub struct Comings {
     pub on: bool, // strangers and raids come by themselves (Npcs::on alone: only whom somebody puts there)
     asked: Vec<Newcomer>, // by the console, to be placed at the next step before the player
     had: Vec<(i32, i32, f64)>, // chunks whose strangers have come, and when
+    lone: f64, // seconds since somebody was near the player
     pub age: f64, // seconds of this life
     look_t: f64,
     raid_in: f64, // seconds until the next
@@ -55,42 +60,50 @@ pub struct Raid {
 
 impl Comings {
     pub fn new(seed: u32) -> Comings {
-        Comings { on: true, asked: Vec::new(), had: Vec::new(), age: 0.0, look_t: 0.0, raid_in: RAID_FIRST, raid: None, raids: 0, rng: Rng::new(seed | 1) }
+        Comings { on: true, asked: Vec::new(), had: Vec::new(), lone: 0.0, age: 0.0, look_t: 0.0, raid_in: RAID_FIRST, raid: None, raids: 0, rng: Rng::new(seed | 1) }
     }
 
     pub(crate) fn mix(&self, m: &mut Print) {
         m.word(self.rng.state as u64);
         m.int(self.had.len() as i64);
+        m.long(self.lone);
         m.long(self.raid_in);
     }
 }
 
 // Who lives in a chunk: role, nature and how many; None: nobody. `turn`: how often it has been asked before.
-fn lives(seed: u32, cx: i32, cy: i32, turn: i32, houses: bool, share: f64) -> Option<(Role, Nature, usize)> {
+pub fn lives(seed: u32, cx: i32, cy: i32, turn: i32, houses: bool, share: f64) -> Option<(Role, Nature, usize)> {
     let salt = (seed as i32) ^ 0x4e50_4353 ^ turn.wrapping_mul(7919);
     if hash2(cx, cy, salt) >= if houses { TOWN } else { WILD } * share {
         return None;
     }
-    let (who, how, many) = (hash2(cx, cy, salt ^ 1), hash2(cx, cy, salt ^ 2), hash2(cx, cy, salt ^ 3));
+    Some(kind(houses, hash2(cx, cy, salt ^ 1), hash2(cx, cy, salt ^ 2), hash2(cx, cy, salt ^ 3)))
+}
+
+const TOWN_BANDITS: f64 = 0.80; // from there on `who` is a bandit where houses are,
+const WILD_BANDITS: f64 = 0.55; // and elsewhere
+
+// Role, nature and how many of a group, by three draws of 0 to 1.
+fn kind(houses: bool, who: f64, how: f64, many: f64) -> (Role, Nature, usize) {
     let scavenger = if how < 0.2 { Nature::Friendly } else if how < 0.85 { Nature::Wary } else { Nature::Hostile };
     let builder = if how < 0.65 { Nature::Friendly } else { Nature::Wary };
-    Some(if houses {
+    if houses {
         if who < 0.42 {
             (Role::Scavenger, scavenger, 1)
         } else if who < 0.58 {
             (Role::Scavenger, scavenger, 2)
-        } else if who < 0.80 {
+        } else if who < TOWN_BANDITS {
             (Role::Builder, builder, 1 + (many * 1.6) as usize)
         } else {
             (Role::Bandit, Nature::Hostile, 2 + (many * 2.0) as usize)
         }
     } else if who < 0.40 {
         (Role::Scavenger, scavenger, 1)
-    } else if who < 0.55 {
+    } else if who < WILD_BANDITS {
         (Role::Scavenger, scavenger, 2)
     } else {
         (Role::Bandit, Nature::Hostile, 2 + (many * 3.0) as usize)
-    })
+    }
 }
 
 pub const SHAPES: &str = "npc scavenger|builder|bandit|fighter [LEVEL or rookie:3,elite:1] [friendly|wary|hostile] [COUNT]; npc raid, list, clear, watch, tune LEVEL NAME VALUE";
@@ -111,8 +124,9 @@ impl Survival {
             self.npcs.comes.look_t = EVERY;
             self.npcs_forget();
             // (nobody lives on the test map: only who is called comes)
-            if self.npcs.comes.age > QUIET && self.npcs.list.len() < MOST && !self.foes.nobody {
+            if self.npcs.comes.age > QUIET && !self.foes.nobody {
                 self.strangers(s, world);
+                self.company(s, world);
             }
         }
     }
@@ -229,6 +243,9 @@ impl Survival {
                     Some(l) => l,
                     None => continue,
                 };
+                if self.npcs.list.len() + count > MOST {
+                    continue;
+                }
                 for _ in 0..TRIES {
                     let x = (cx as f64 + 0.1 + 0.8 * self.npcs.comes.rng.next_f32() as f64) * 1000.0;
                     let y = (cy as f64 + 0.1 + 0.8 * self.npcs.comes.rng.next_f32() as f64) * 1000.0;
@@ -242,6 +259,50 @@ impl Survival {
                     return; // (one group in a look)
                 }
             }
+        }
+    }
+
+    // Nobody has been near for long: somebody comes by, from out of sight. Before the first raid is due it is no bandit.
+    fn company(&mut self, s: &Step, world: &World) {
+        let me = self.player;
+        let near = self.npcs.list.iter().any(|n| {
+            let p = n.place();
+            !n.dead && (p[0] - me.x) * (p[0] - me.x) + (p[1] - me.y) * (p[1] - me.y) < COMPANY * COMPANY
+        });
+        self.npcs.comes.lone = if near { 0.0 } else { self.npcs.comes.lone + EVERY };
+        if self.mode.company <= 0.0 || self.npcs.comes.lone < self.mode.company {
+            return;
+        }
+        for _ in 0..TRIES {
+            let turn = self.npcs.comes.rng.next_f32() * TWO_PI;
+            let far = NOT_NEARER + COMES_FROM * self.npcs.comes.rng.next_f32() as f64;
+            let (x, y) = (me.x + cos(turn) as f64 * far, me.y + sin(turn) as f64 * far);
+            let slot = match world.get((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+                Some(i) => i,
+                None => continue,
+            };
+            if !self.arrival_ok(world, &s.aim, x, y, 14.0) {
+                continue;
+            }
+            let houses = world.slots[slot].lots.len() > 0;
+            let mut who = self.npcs.comes.rng.next_f32() as f64;
+            if self.npcs.comes.age < RAID_FIRST {
+                who *= if houses { TOWN_BANDITS } else { WILD_BANDITS };
+            }
+            let (role, nature, count) = kind(houses, who, self.npcs.comes.rng.next_f32() as f64, self.npcs.comes.rng.next_f32() as f64);
+            if self.npcs.list.len() + count > MOST {
+                return;
+            }
+            let from = self.npcs.list.len();
+            self.npc_group(world, role, nature, count, [x, y]);
+            let (a, b) = (self.npcs.comes.rng.next_f32() as f64 - 0.5, self.npcs.comes.rng.next_f32() as f64 - 0.5);
+            let at = [me.x + a * 2.0 * COMES_PAST, me.y + b * 2.0 * COMES_PAST, me.z];
+            // (a builder looks for a house where it is)
+            for n in self.npcs.list[from..].iter_mut().filter(|n| n.role != Role::Builder) {
+                n.eyes.sent = Some(Spot { what: POST, id: n.id, at: at, worth: 0.5, side: 0 });
+            }
+            self.npcs.comes.lone = 0.0;
+            return;
         }
     }
 

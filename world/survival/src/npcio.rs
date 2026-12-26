@@ -127,7 +127,7 @@ pub struct Me {
     pub indoors: bool,
     pub swimming: bool,
     pub bandages: u8,
-    pub meals: u8, // things to eat or drink
+    pub meals: u8, // things it could eat or drink now with some good
 }
 
 // What is in its hands, and what else it could take in them.

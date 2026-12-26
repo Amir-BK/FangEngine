@@ -9,10 +9,10 @@ use survival::needs;
 use survival::night;
 use survival::npc::{Nature, Role};
 use survival::npcio::{self, wrap, Air, Band, Contact, Me, Noise, Place, Way, Zone, AWAY, BARE, COVER, FOE, FRIEND, KNOWN, LAST_SEEN, LEADER, NOISES, NOWHERE, PERSON, PLACES, POST, STRANGER, WAYS, ZOMBIE, ZONE};
-use survival::item::{self, Kind};
 use survival::senses;
 
 use crate::survive::{Survival, CHEST};
+use crate::survive_npcday;
 use crate::survive_npcs::{Npc, Person, Spot, STEP};
 use crate::world::World;
 
@@ -29,6 +29,7 @@ const EAR: f64 = 0.12; // by what share of the distance a noise is put wrong
 const TALK: f64 = 1200.0; // units over which a band tells each other of a foe
 const NOISE_KEPT: f64 = 12.0; // seconds
 const RUN_TO: f64 = 900.0; // units from a foe is away
+const ON_ITS_WAY: f64 = 300.0; // units: a leader who has so far to go is on its way somewhere, else it is at something here
 const COVER_FAR: f64 = 520.0;
 
 // A noise as it was made.
@@ -510,13 +511,26 @@ impl Survival {
                 spots.push(Spot { what: LAST_SEEN, id: 0, at: r.at, worth: 0.4, side: 0 });
             }
         }
-        if let Some(l) = self.npc_leader(n) {
-            // spread out behind and beside the one who goes ahead
+        // (builders with a house work each for themselves, in and about it)
+        if let Some(l) = self.npc_leader(n).filter(|_| !n.day.settled()) {
+            let (mut course, mut on, mut within) = (l.look, true, false);
+            if let Some(k) = self.npcs.at(l.who) {
+                // (while that one is at something here there is time for what lies beside them)
+                let o = &self.npcs.list[k];
+                on = o.hands.shot < 5.0 || o.eyes.struck < 5.0 || !o.going.lost && !o.going.there && o.going.goal.map_or(false, |g| flat(l.at, g.at) > ON_ITS_WAY);
+                course = o.course;
+                within = o.within;
+            }
+            // spread out behind and beside the one who goes ahead, where there is room for it; in a house, and in a narrow place, at its heels
             let row = ((n.number as f64 - 1.0) / 2.0).floor() + 1.0;
             let wing = if n.number % 2 == 1 { 1.0 } else { -1.0 };
-            let (s, c) = (sin(l.look) as f64, cos(l.look) as f64);
+            let (s, c) = (sin(course) as f64, cos(course) as f64);
             let (back, out) = (55.0 * row, 75.0 * row * wing);
-            spots.push(Spot { what: LEADER, id: l.who, at: [l.at[0] + s * back - c * out, l.at[1] + c * back + s * out, l.at[2]], worth: 0.7, side: 0 });
+            let mut at = [l.at[0] + s * back - c * out, l.at[1] + c * back + s * out, l.at[2]];
+            if within || world.sight_blocked([l.at[0], l.at[1], l.at[2] + CHEST], [at[0], at[1], at[2] + CHEST], &mut self.npcs.near).is_some() {
+                at = l.at;
+            }
+            spots.push(Spot { what: LEADER, id: l.who, at: at, worth: if on { 0.7 } else { 0.25 }, side: 0 });
         }
         if let Some(z) = self.npcs.zone {
             let (dx, dy) = (here[0] - z.x, here[1] - z.y);
@@ -535,7 +549,10 @@ impl Survival {
         // (and with a foe about for whoever has no gun: it may look for one first)
         if worst.is_none() || !n.view.arm.has_gun {
             self.npc_errands(world, n, &mut spots);
-            self.npc_post(world, n, &mut spots);
+            // (whoever has a house stays about it)
+            if !n.day.settled() {
+                self.npc_post(world, n, &mut spots);
+            }
         }
         // (a stable order: the better first, and those alike as they came)
         let turn = in_order(spots.iter().map(|s| s.worth).collect());
@@ -582,16 +599,7 @@ impl Survival {
         let chest = n.chest();
         let here = n.place();
         let look = n.look;
-        let mut bandages = 0;
-        let mut meals = 0;
-        for e in n.bag.list.iter() {
-            let d = item::def(e.item);
-            if d.kind == Kind::Heal {
-                bandages += e.count as u32;
-            } else if d.kind == Kind::Food || d.kind == Kind::Drink {
-                meals += e.count as u32;
-            }
-        }
+        let (bandages, meals) = (survive_npcday::dressings(&n.bag), survive_npcday::meals(n));
         n.view.time = n.age;
         n.view.dt = STEP as f32;
         n.view.me = Me {

@@ -1,0 +1,224 @@
+// comes - who comes into a game by himself (survive_npccome.rs): the strangers who live there, somebody who comes by where nobody has been near for long, and
+// the raids. And `npccheck soak SEED [MINUTES] [foot|car|stands] [hardcore] [off] [who]`: the whole game as it comes, zombies, nights and all, round somebody who
+// cannot die and goes about a town and on to the next: whom one meets, and whether anything goes wrong in the long run (tools/npc-arena.sh soak). `off`: without
+// NPCs, to compare what a step takes; `who`: everybody who came, and what he was at every ten seconds.
+
+use fang::host::Input;
+use fang::math::{cos, sin};
+use fang::rng::Rng;
+use survival::mode::{self, Mode};
+use survival::needs::Needs;
+use survival::npc::Role;
+use worldlib::game::Game;
+use worldlib::survive::EventKind;
+use worldlib::survive_npccome::MOST;
+
+use crate::{survival, Tally, DT};
+
+const MET: f64 = 2000.0; // units: whoever was so near has been met
+const ON_FOOT: f64 = 140.0; // units a second
+const BY_CAR: f64 = 500.0;
+
+// Somebody who came.
+struct Guest {
+    id: u32,
+    role: Role,
+    band: u32,
+    at: f64,     // when, seconds,
+    far: f64,    // how far off,
+    shown: bool, // and in the player's sight
+    near: f64,   // the nearest it has been to the player
+    met: f64,    // when it was so near as to be met; below 0: never
+    dead: bool,
+    killer: u32,
+    told: String, // what it was last seen doing
+}
+
+struct Life {
+    guests: Vec<Guest>,
+    raids: Vec<(f64, u32)>, // when, and which band
+    most: usize,            // at a time
+    shots: usize,
+    lost: f64, // health the player lost to them and to the zombies
+    lived: u32, // nights
+    slow: Vec<f32>, // what every survival step took, ms
+    stuck: Vec<String>,
+    idle: Vec<String>, // who stood in one place for two minutes, and what for
+}
+
+fn start(mode: Mode, npcs: bool) -> Game {
+    let mut g = Game::with_options(6, true, true, false);
+    g.mode = mode;
+    g.npcs_on = npcs;
+    g.enable_survival();
+    let (x, y) = g.start_place();
+    g.teleport(x, y, 0.0);
+    g
+}
+
+// So many minutes, in which `moves` puts the player where he is next. He cannot die.
+fn life(g: &mut Game, minutes: f64, moves: &mut dyn FnMut(&mut Game, f64)) -> Life {
+    let mut l = Life { guests: Vec::new(), raids: Vec::new(), most: 0, shots: 0, lost: 0.0, lived: 0, slow: Vec::new(), stuck: Vec::new(), idle: Vec::new() };
+    let mut walks: Vec<(u32, [f64; 2], f64, f64)> = Vec::new(); // who, where it was, its age at the last look, how long it has walked since it was there
+    let mut since: Vec<f64> = Vec::new(); // and its age when it came there
+    let mut scratch = Vec::new();
+    let i = Input::idle(DT);
+    let mut time = 0.0;
+    while time < minutes * 60.0 {
+        time += DT as f64;
+        moves(g, time);
+        let s = survival(g);
+        l.lost += 100.0 - s.needs.health;
+        s.needs = Needs::new();
+        s.dead = false;
+        g.update(&i);
+        let began = std::time::Instant::now();
+        g.update_horde(&i);
+        l.slow.push((began.elapsed().as_secs_f64() * 1000.0) as f32);
+        let (cam, world) = (&g.cam, &g.world);
+        let s = match &g.survival {
+            Some(s) => s,
+            None => return l,
+        };
+        l.shots += s.events.iter().filter(|e| e.kind == EventKind::NpcShot).count();
+        l.most = l.most.max(s.npcs.list.len());
+        l.lived = s.night.lived;
+        if s.npcs.comes.raids as usize > l.raids.len() {
+            l.raids.push((time, s.npcs.comes.raid.map_or(0, |r| r.band)));
+        }
+        for n in s.npcs.list.iter() {
+            let p = n.place();
+            let (dx, dy) = (p[0] - s.player.x, p[1] - s.player.y);
+            let d = (dx * dx + dy * dy).sqrt();
+            let k = match l.guests.iter().position(|o| o.id == n.id) {
+                Some(k) => k,
+                None => {
+                    let ahead = -(dx * sin(cam.yaw) as f64) - dy * cos(cam.yaw) as f64 > 0.8 * d;
+                    let shown = ahead && world.sight_blocked([cam.x, cam.y, cam.alt], [p[0], p[1], p[2] + 45.0], &mut scratch).is_none();
+                    l.guests.push(Guest { id: n.id, role: n.role, band: n.band, at: time, far: d, shown: shown, near: d, met: -1.0, dead: false, killer: 0, told: String::new() });
+                    walks.push((n.id, [p[0], p[1]], n.age, 0.0));
+                    since.push(n.age);
+                    l.guests.len() - 1
+                }
+            };
+            let o = &mut l.guests[k];
+            if (time * 30.0) as i64 % 300 == 0 {
+                o.told.push_str(&format!("\n        {:4.0} s: {:4.0} m off, {}", time, d * 0.03, s.npc_told(n)));
+            }
+            if n.dead {
+                o.dead = true;
+                o.killer = n.killer;
+                continue;
+            }
+            o.near = o.near.min(d);
+            if d < MET && o.met < 0.0 {
+                o.met = time;
+            }
+            // whoever walks for a minute gets somewhere (its age stands still while it sleeps)
+            let w = &mut walks[k];
+            if (p[0] - w.1[0]) * (p[0] - w.1[0]) + (p[1] - w.1[1]) * (p[1] - w.1[1]) > 60.0 * 60.0 {
+                *w = (n.id, [p[0], p[1]], n.age, 0.0);
+                since[k] = n.age;
+            } else {
+                if n.age - since[k] > 120.0 {
+                    let goal = n.going.goal.map_or("nowhere".to_string(), |g| format!("{}{}", g.what, if n.going.there { ", there" } else if n.going.lost { ", no way" } else { "" }));
+                    l.idle.push(format!("{} {} {} at {} {}, {}, goes to {}, food {:.0} water {:.0}, {} at {:.0} s", n.id, n.role.name(), if n.band == 0 { 0 } else { n.number }, p[0].round(), p[1].round(), n.mood(), goal, n.needs.food, n.needs.water, if n.day.busy() { "busy" } else { "idle" }, time));
+                    since[k] = 1.0e9;
+                }
+                w.3 += if n.controls.ahead != 0.0 || n.controls.aside != 0.0 { n.age - w.2 } else { 0.0 };
+                w.2 = n.age;
+                if w.3 > 60.0 {
+                    l.stuck.push(format!("{} {} at {} {}, {}", n.id, n.role.name(), p[0].round(), p[1].round(), n.mood()));
+                    w.3 = -1.0e9;
+                }
+            }
+        }
+    }
+    l
+}
+
+pub fn run(t: &mut Tally) {
+    let mut stands = |_: &mut Game, _: f64| {};
+    let l = life(&mut start(mode::ARCADE, true), 20.0, &mut stands);
+    let came = l.guests.iter().fold(1.0e9, |a: f64, o| a.min(o.at));
+    let first = l.guests.iter().filter(|o| o.met >= 0.0).fold(1.0e9, |a: f64, o| a.min(o.met));
+    t.line(came < 345.0 && first < 900.0, &format!("arcade: where nobody lives somebody turns up after {} s, and somebody has come near after {} s", came.round(), first.round()));
+    let early = l.guests.iter().filter(|o| o.role == Role::Bandit && o.at < 900.0 && o.near < 2600.0).count();
+    t.line(early == 0, "and no bandit comes by before the first raid is due");
+    let shown = l.guests.iter().filter(|o| o.shown || o.far < 1500.0).count();
+    t.line(l.guests.len() > 2 && shown == 0, &format!("{} came in 20 minutes, out of sight and not nearer than {} m", l.guests.len(), (l.guests.iter().fold(1.0e9, |a: f64, o| a.min(o.far)) * 0.03).round()));
+    let (at, band) = if l.raids.len() > 0 { l.raids[0] } else { (0.0, 0) };
+    let near = l.guests.iter().filter(|o| o.band == band).fold(1.0e9, |a: f64, o| a.min(o.near));
+    t.line(l.raids.len() == 1 && at > 899.0 && at < 960.0 && near < 1300.0, &format!("a raid sets out after {} s and comes as near as {} m", at.round(), (near * 0.03).round()));
+    t.line(l.most <= MOST && l.stuck.len() == 0, &format!("never more than {} at a time ({}), and whoever walks gets somewhere", MOST, l.most));
+    let h = life(&mut start(mode::HARDCORE, true), 20.0, &mut stands);
+    t.line(h.raids.len() == 0 && h.guests.len() < l.guests.len(), &format!("hardcore: no raid, and {} came in 20 minutes", h.guests.len()));
+    let mut g = start(mode::ARCADE, true);
+    survival(&mut g).foes.nobody = true;
+    let e = life(&mut g, 17.0, &mut stands);
+    t.line(e.guests.len() == 0 && e.raids.len() == 0, "where nobody is wanted (the test map) nobody comes");
+}
+
+pub fn soak(args: &[String]) {
+    let seed = args[0].parse::<u32>().unwrap_or(1);
+    let minutes = if args.len() > 1 { args[1].parse::<f64>().unwrap_or(20.0) } else { 20.0 };
+    let speed = if args.iter().any(|a| a == "car") { BY_CAR } else if args.iter().any(|a| a == "stands") { 0.0 } else { ON_FOOT };
+    let mode = if args.iter().any(|a| a == "hardcore") { mode::HARDCORE } else { mode::ARCADE };
+    let mut g = start(mode, !args.iter().any(|a| a == "off"));
+    let mut dice = Rng::new(seed.wrapping_mul(7919) | 1);
+    let (x, y) = g.start_place();
+    let mut town = [x, y];
+    let mut to = town;
+    let mut stays: f64 = 20.0;
+    let mut places = 0;
+    let mut been: Vec<[f64; 2]> = vec![town];
+    // Eight places in a town, some time at each, and on to the nearest town that is new.
+    let mut goes = |g: &mut Game, _: f64| {
+        let (dx, dy) = (to[0] - g.ch.x, to[1] - g.ch.y);
+        let d = (dx * dx + dy * dy).sqrt();
+        if d > 30.0 {
+            // (through everything)
+            g.ch.x += dx / d * speed * DT as f64;
+            g.ch.y += dy / d * speed * DT as f64;
+            return;
+        }
+        stays -= DT as f64;
+        if stays > 0.0 {
+            return;
+        }
+        places += 1;
+        if places % 8 == 0 {
+            for t in g.towns_near().iter() {
+                if !been.iter().any(|b| (b[0] - t.1).abs() + (b[1] - t.2).abs() < 100.0) {
+                    town = [t.1, t.2];
+                    been.push(town);
+                    break;
+                }
+            }
+        }
+        to = [town[0] + (dice.next_f32() as f64 - 0.5) * 5000.0, town[1] + (dice.next_f32() as f64 - 0.5) * 5000.0];
+        stays = 10.0 + 30.0 * dice.next_f32() as f64;
+    };
+    let l = life(&mut g, minutes, &mut goes);
+    let met = |r: Role| l.guests.iter().filter(|o| o.met >= 0.0 && o.role == r).count();
+    let first = l.guests.iter().filter(|o| o.met >= 0.0).fold(1.0e9, |a: f64, o| a.min(o.met));
+    let (dead, by) = (l.guests.iter().filter(|o| o.dead).count(), l.guests.iter().filter(|o| o.dead && o.killer > 1).count());
+    let mut order = l.slow.clone();
+    order.sort_by(|a, b| a.total_cmp(b));
+    let all: f64 = l.slow.iter().map(|v| *v as f64).sum();
+    println!(
+        "{:3} {} {} min, {}: {} raids, {} came, at most {} at a time; met {} scavengers, {} builders, {} bandits, the first after {} s; {} dead, {} by others; {} shots; the player lost {:.0} health; a step {:.3} ms, one in a thousand over {:.1}, the worst {:.1}; got nowhere: {}, stood about: {}{}",
+        seed, mode.key, minutes, if speed == BY_CAR { "by car" } else if speed == 0.0 { "standing" } else { "on foot" }, l.raids.len(), l.guests.len(), l.most, met(Role::Scavenger), met(Role::Builder), met(Role::Bandit),
+        if first < 1.0e8 { format!("{}", first.round()) } else { "-".to_string() }, dead, by, l.shots, l.lost, all / l.slow.len() as f64, order[order.len() - 1 - order.len() / 1000], order[order.len() - 1], l.stuck.len(), l.idle.len(),
+        l.stuck.iter().chain(l.idle.iter()).map(|w| format!("\n    {}", w)).collect::<Vec<String>>().join("")
+    );
+    if args.iter().any(|a| a == "who") {
+        for o in l.guests.iter() {
+            println!("    {} {} of band {} came after {:.0} s {:.0} m off, was as near as {:.0} m{}", o.id, o.role.name(), o.band, o.at, o.far * 0.03, o.near * 0.03, o.told);
+        }
+    }
+    if l.most > MOST {
+        println!("FAIL  too many at a time");
+        std::process::exit(1);
+    }
+}

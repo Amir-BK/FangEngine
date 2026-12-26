@@ -19,14 +19,15 @@ pub struct Mode {
     pub appetite: f64, // how fast food and water run down, beside ZombieGame's (needs.rs): at 1 water lasts half a day, at a half a whole one
     pub voxel_build: bool, // Voxel Build Mode: the player can build with cubes (building.rs); the switch FANG_VOXEL_BUILD=0 or 1 says otherwise
     pub strangers: f64, // how many people live on the island (survive_npccome.rs), 1: as designed; with FANG_NPCS
+    pub company: f64,  // seconds without anybody near the player until somebody comes by; 0: never
     pub raids: bool,   // bands of bandits are sent after the player
     pub flesh: f64,    // the health that one point of a weapon's damage takes from a person (npc.rs: harm)
     pub markers: bool, // the map's markers stand in the world too (worldvk's markdraw.rs); a player may choose otherwise
     pub blueprint_build: bool, // and with world blueprints (structure.rs); the switch FANG_BLUEPRINT_BUILD=0 or 1 says otherwise
 }
 
-pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, sway: 0.6, appetite: 1.0, voxel_build: true, strangers: 1.0, raids: true, flesh: 18.0, markers: true, blueprint_build: true };
-pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, sway: 1.0, appetite: 0.5, voxel_build: false, strangers: 0.6, raids: false, flesh: 26.0, markers: true, blueprint_build: true };
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, sway: 0.6, appetite: 1.0, voxel_build: true, strangers: 1.0, company: 240.0, raids: true, flesh: 18.0, markers: true, blueprint_build: true };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, sway: 1.0, appetite: 0.5, voxel_build: false, strangers: 0.6, company: 0.0, raids: false, flesh: 26.0, markers: true, blueprint_build: true };
 
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {

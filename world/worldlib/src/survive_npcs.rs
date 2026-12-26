@@ -7,6 +7,7 @@
 // comes and goes, and the console's `npc`: survive_npccome.rs. Off (Npcs::on), nothing of all this runs, and no dice are drawn. All see everybody as
 // they were when the step began, so that nobody has an advantage from their place in the list. Owner: the NPC slice.
 
+use fang::math::atan2;
 use fang::rng::Rng;
 use survival::bag::Bag;
 use survival::item::{self, ItemId};
@@ -37,6 +38,8 @@ pub const AWAKE: f64 = 4200.0; // game units from the player: farther off they s
 const PITCH: f32 = 1.2;
 const CROUCH: f64 = 6.0; // of the way down or up in a second
 const ROOM_BETWEEN: f64 = 22.0; // two people keep this far apart
+const AT_WORK: f32 = 0.25; // radians a step it turns to what it works on
+const VEERS: f32 = 0.08; // and its course to where it walks
 pub const LIES: f64 = 240.0; // seconds a dead one stays
 
 // Who decides what an NPC does.
@@ -75,6 +78,7 @@ pub struct Npc {
     pub look: f32,    // where it looks: a yaw,
     pub pitch: f32,   // and how far up
     pub crouch: f64,  // 0 up .. 1 sneaking
+    pub course: f32,  // where it has been walking of late, a yaw: whoever follows it walks behind that, not behind where it looks
     pub sprints: bool,
     pub aims: bool,
     pub needs: Needs,
@@ -116,6 +120,7 @@ impl Npc {
             look: 0.0,
             pitch: 0.0,
             crouch: 0.0,
+            course: 0.0,
             sprints: false,
             aims: false,
             needs: Needs::new(),
@@ -358,6 +363,7 @@ impl Survival {
         n.number = c.number;
         n.dead = false;
         n.look = c.yaw;
+        n.course = c.yaw;
         n.needs.pace = self.mode.appetite;
         n.view = View::new(c.role, c.nature);
         if self.npcs.body.is_none() {
@@ -579,6 +585,12 @@ impl Survival {
         n.look = wrap_angle(n.look + c.turn);
         n.pitch = (n.pitch + c.tilt).max(-PITCH).min(PITCH);
         let busy = n.day.busy();
+        if let Some(at) = n.day.before {
+            // at work it faces what it works on, wherever its driver would look
+            let p = n.place();
+            let to = wrap_angle(atan2((p[0] - at[0]) as f32, (p[1] - at[1]) as f32) - n.look);
+            n.look = wrap_angle(n.look + to.max(-AT_WORK).min(AT_WORK));
+        }
         let (ahead, aside) = if busy { (0.0, 0.0) } else { (c.ahead, c.aside) };
         let moves = ahead * ahead + aside * aside > 0.01;
         n.sprints = c.sprint && !c.sneak && !c.aim && moves && ahead > 0.3 && n.needs.can_sprint();
@@ -590,7 +602,7 @@ impl Survival {
         if c.sneak {
             held |= walker::SNEAK;
         }
-        if n.aims || c.fire || n.hands.shot < 1.0 {
+        if n.aims || c.fire || n.hands.shot < 1.0 || n.day.before.is_some() {
             held |= walker::FACE;
         }
         let press = Press { ahead: if moves { byte(ahead) } else { 128 }, aside: if moves { byte(aside) } else { 128 }, held: held, yaw: walker::turn_of(n.look), pitch: 16384 };
@@ -598,6 +610,12 @@ impl Survival {
             walker::walk(world, body, &mut n.feet, &press, &mut self.npcs.near);
         }
         n.crouch += ((if c.sneak { 1.0 } else { 0.0 }) - n.crouch).max(-CROUCH * STEP).min(CROUCH * STEP);
+        if n.speed() > 60.0 {
+            let p = n.place();
+            let was = n.before.place();
+            let to = wrap_angle(atan2((was[0] - p[0]) as f32, (was[1] - p[1]) as f32) - n.course);
+            n.course = wrap_angle(n.course + to.max(-VEERS).min(VEERS));
+        }
         self.npc_apart(world, n);
         // its steps are heard
         n.step_t -= STEP;
