@@ -13,6 +13,7 @@ use worldlib::farbuildings::lots_of;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
 use worldlib::portside::flight;
+use worldlib::sites::CONTROL;
 use worldlib::town::HouseSpec;
 
 fn view(s: &HouseSpec, name: &str, from: (f64, f64, f64), to: (f64, f64, f64)) {
@@ -163,6 +164,11 @@ fn main() {
                 continue;
             }
             let walk = HouseWalk::new(&ctx, s, &slot.plan, s.base, true, &Doors::none());
+            if s.civic == CONTROL {
+                // (its front door and the steps before it are drawn by hand: sites::control_front)
+                let f = s.front_b;
+                view(s, &format!("k{}n{}-entrance", key, count), (150.0, f + 190.0, walk.floor_z(0) + 50.0), (0.0, f + 20.0, walk.floor_z(0) + 8.0));
+            }
             if walk.stairs.len() == 0 {
                 continue;
             }
