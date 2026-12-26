@@ -9,7 +9,7 @@
 use fang::batch::Batch;
 use fang::math::{cos, sin, Mat4, Vec3};
 use fangvk::gpu::Gpu;
-use fangvk::mesh::{push_soft, Vertex};
+use fangvk::mesh::{push_batch, push_soft, Vertex};
 use survival::bag;
 use survival::item::{self, ItemId, Kind};
 use survival::weapon;
@@ -17,7 +17,8 @@ use worldlib::character::Character;
 use worldlib::clothes;
 use worldlib::invwin::Rect;
 use worldlib::people::{self, Outfit};
-use worldlib::survive_held::build_weapon;
+use worldlib::slung::{on_back, Guns};
+use worldlib::survive_held::{build_fitted, build_weapon};
 use worldlib::survive_loot::item_meshes;
 
 const DEG: f32 = 0.017453292;
@@ -368,8 +369,8 @@ fn item_picture(id: ItemId, mesh: &Batch, chosen: &Outfit) -> Picture {
     finish(faces)
 }
 
-// The figure as it stands, dressed in `outfit`, seen from in front and a little to the side.
-fn figure_picture(outfit: Outfit) -> Picture {
+// The figure as it stands, dressed in `outfit` and with `guns` on its back, seen from in front and a little to the side.
+fn figure_picture(outfit: Outfit, guns: &Guns) -> Picture {
     let mut who = Character::new();
     who.set_rich(true);
     who.wear(outfit);
@@ -381,6 +382,12 @@ fn figure_picture(outfit: Outfit) -> Picture {
         let mut posed: Vec<Vertex> = Vec::new();
         push_soft(mesh, who.bones(), &Mat4::IDENTITY, &mut mats, &mut posed, &mut verts);
     }
+    let mut back = Batch::new();
+    for (w, at, x, y, on) in on_back(&who, &Mat4::IDENTITY, guns) {
+        // (in model metres, as the figure is here)
+        build_fitted(&mut back, w, at, x, y, on, 100.0 / who.units_per_metre());
+    }
+    push_batch(&back, &mut verts);
     let view = View::new(-22.0, 6.0);
     let mut faces: Vec<Face> = Vec::new();
     for t in 0..verts.len() / 3 {
@@ -521,7 +528,7 @@ impl Picture {
 pub struct Pictures {
     items: Vec<Picture>,
     figure: Picture,
-    dressed: Option<Outfit>,
+    dressed: Option<(Outfit, Guns)>,
     tinted: Outfit, // whose colours the clothes' pictures have
 }
 
@@ -550,12 +557,12 @@ impl Pictures {
     }
 
     // The figure is worked out again only when what it wears has changed.
-    pub fn dress(&mut self, outfit: Outfit) {
-        if self.dressed == Some(outfit) {
+    pub fn dress(&mut self, outfit: Outfit, guns: Guns) {
+        if self.dressed == Some((outfit, guns)) {
             return;
         }
-        self.dressed = Some(outfit);
-        self.figure = figure_picture(outfit);
+        self.dressed = Some((outfit, guns));
+        self.figure = figure_picture(outfit, &guns);
     }
 
     // A thing into the box `r` (that of its cells, less a margin): along the box's long side, and `turned` a quarter further.

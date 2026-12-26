@@ -94,6 +94,7 @@ pub struct Fight {
     pub coming: f64, // seconds until the blow under way lands (weapon::wind_up); 0: none is
     pub marks: Vec<Mark>,
     pub held: Option<InHand>,
+    pub slung: Vec<InHand>, // the long guns on the back, as they are drawn (slung.rs)
     pub unseen: bool, // the camera is squeezed against the player's back, who is not drawn then (look.frag): nor is what the hand holds
     last: u8, // the weapon of the step before
     blend: StanceBlend,
@@ -127,7 +128,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -809,6 +810,13 @@ impl Survival {
                     let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG || h.weapon == weapon::REVOLVER { 2.3 } else if h.weapon == weapon::SAWN_OFF { 4.0 } else { 3.2 };
                     survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
                 }
+            }
+        }
+        for h in self.fight.slung.iter() {
+            let from = out.mats.len();
+            survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, 10.0, -1.0, self.fight.loaded[h.weapon as usize] == 0, h.on, false);
+            if !self.player.indoors {
+                survive_held::keep_whole(out, from);
             }
         }
         for i in 0..self.fight.marks.len() {
