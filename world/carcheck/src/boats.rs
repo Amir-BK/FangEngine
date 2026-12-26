@@ -11,8 +11,10 @@ use worldlib::fleet::{Home, Ride, Stand, Standing, BOAT, GONE, ROLLS, STANDS};
 use worldlib::fleetboat;
 use worldlib::game::Game;
 use worldlib::ride;
+use worldlib::sounding::{self, Emitter};
+use worldlib::survive_sounds::Once;
 
-use super::{fx, input, Report};
+use super::{fx, input, rung, Report};
 
 const QUARTER: f64 = 1.5707963267948966;
 
@@ -178,6 +180,33 @@ pub fn check(rep: &mut Report) {
     still(&mut g);
     gone(&mut g, 13);
     gone(&mut g, 14);
+
+    // others' engines, the two nearest, and the oars of one who rows: once a stroke
+    g.cam.x = at.0;
+    g.cam.y = at.1;
+    g.cam.alt = water + 100.0;
+    for (id, far) in [(15u32, 900.0), (16, 300.0), (17, 1500.0)] {
+        rolls(&mut g, id, MOTOR, at.0 + far, at.1, 0.0, 0.0, &[2]);
+    }
+    let mut once = Once::new();
+    stream(&mut g, at);
+    let mut oars = Vec::new();
+    for stroke in [5.5, 6.2, 0.4, 1.2] {
+        rolls(&mut g, 18, ROW, at.0, at.1 + 200.0, stroke, 0.0, &[3]);
+        others(&mut g);
+        once.step(&g, 1.0 / 60.0);
+        oars.push(rung(&once, "oars"));
+    }
+    let mut out: Vec<Emitter> = Vec::new();
+    sounding::sounds(&g, &mut once, 1.0 / 60.0, &mut out);
+    let mut heard: Vec<u32> = out.iter().filter(|e| e.patch == "motor").map(|e| e.key & 0x00ff_ffff).collect();
+    heard.sort();
+    rep.check("b.hear", heard == [15, 16] && oars == [0, 0, 1, 1], "the two nearest engines of others' boats are heard, and a stroke of oars once", &format!("heard {:?}, strokes rung {:?}", heard, oars));
+    still(&mut g);
+    for id in 15..19 {
+        gone(&mut g, id);
+    }
+    others(&mut g);
 
     // what F says by a boat, and nothing where there is none
     let mut said: Vec<String> = Vec::new();
