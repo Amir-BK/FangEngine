@@ -496,9 +496,9 @@ impl Rides {
         who
     }
 
-    /// The vehicles that move with no input for them, by their numbers. `lines`: who has a line.
+    /// The vehicles that move with no input for them, by their numbers. `at_keys`: who has a line and sends inputs.
     #[unconfined]
-    pub fn roll(&mut self, world: &mut World, lines: &[u16], near: &mut Vec<Obstacle>, late: &mut u32) {
+    pub fn roll(&mut self, world: &mut World, at_keys: &[u16], near: &mut Vec<Obstacle>, late: &mut u32) {
         let mut k = 0;
         while k < self.used.len() {
             let u = self.used[k];
@@ -509,8 +509,8 @@ impl Rides {
                     driver = all[i].seats[0];
                 }
             }
-            if !u.rests && (driver == 0 || !lines.contains(&driver)) {
-                // A car or bicycle whose driver has no line rolls out as one with nobody at the wheel: that does no harm on the ground. An
+            if !u.rests && (driver == 0 || !at_keys.contains(&driver)) {
+                // A car or bicycle whose driver has no line, or sends nothing, rolls out as one with nobody at the wheel: that does no harm on the ground. An
                 // aircraft let go of would fall, so it flies on as with nothing pressed for as long as its pilot keeps the stick (15 s, island.rt).
                 let held = u.ride.still(&fleetair::still_flying());
                 let press = if driver != 0 && flies_at_all(u.ride.kind()) { Some(&held) } else { None };

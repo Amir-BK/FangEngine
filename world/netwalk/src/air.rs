@@ -26,7 +26,7 @@ use worldgen::airfield::{Airfield, HALF_LEN};
 
 use crate::{Check, Dice, Pipe, VIEW};
 
-const FRAME: f64 = 1.0 / 60.0; // a player's; the stand-in steps at every second one
+pub const FRAME: f64 = 1.0 / 60.0; // a player's; the stand-in steps at every second one
 const DELAY: f64 = 0.12; // seconds each way,
 const JITTER: f64 = 0.04; // and so much more or less
 const GONE_SECONDS: f64 = 5.0; // that a line is broken
@@ -392,19 +392,19 @@ impl Host {
 
 // ---------------------------------------------------------------- the players
 
-struct Seat {
-    game: Box<Game>,
-    session: Session,
-    keys: u64,
+pub struct Seat {
+    pub game: Box<Game>,
+    pub session: Session,
+    pub keys: u64,
     buttons: u8,
     dx: i32,
     dy: i32,
     wheel: i32,
-    notices: Vec<String>,
+    pub notices: Vec<String>,
 }
 
 impl Seat {
-    fn new() -> Seat {
+    pub fn new() -> Seat {
         let mut game = Box::new(Game::with_options(VIEW, true, true, false));
         game.world.pictures = false;
         game.world.radius = world::R_MIN;
@@ -413,7 +413,7 @@ impl Seat {
         Seat { game: game, session: Session::new(player, 0), keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0, notices: Vec::new() }
     }
 
-    fn hear(&mut self, m: &[u8]) -> bool {
+    pub fn hear(&mut self, m: &[u8]) -> bool {
         let g = &mut *self.game;
         match g.led.as_mut() {
             Some(led) => self.session.hear(m, led, &mut g.world, &mut g.ch),
@@ -421,7 +421,7 @@ impl Seat {
         }
     }
 
-    fn frame(&mut self) {
+    pub fn frame(&mut self) {
         let input = Input { keys: self.keys, dt: FRAME as f32, buttons: self.buttons, dx: self.dx, dy: self.dy, wheel: self.wheel };
         self.game.update(&input);
         self.dx = 0;
@@ -533,7 +533,7 @@ impl Sim {
 // ---------------------------------------------------------------- the pilot
 
 // The mouse moves the stick towards (x, y): right and pull, -1 to 1.
-fn stick(s: &mut Seat, x: f32, y: f32) {
+pub fn stick(s: &mut Seat, x: f32, y: f32) {
     let (at_x, at_y) = match &s.game.flight {
         Some(f) => (f.stick.x, f.stick.y),
         None => return,
@@ -542,7 +542,7 @@ fn stick(s: &mut Seat, x: f32, y: f32) {
     s.dy = ((y - at_y) * 90.0).round() as i32;
 }
 
-fn wrap(a: f32) -> f32 {
+pub fn wrap(a: f32) -> f32 {
     let mut a = a;
     while a > PI {
         a -= 2.0 * PI;

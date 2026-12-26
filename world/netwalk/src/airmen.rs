@@ -532,6 +532,18 @@ fn breaks(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, replay:
     let still = replay.over_a_gap(world, g);
     check.line(back && still.map_or(false, |n| n > 90), &format!("the pilot's line breaks for 5 s: he comes back at the stick, and the helicopter has flown on as with nothing pressed, {} steps", still.map_or(-1, |n| n as i32)));
     hover(g, world, replay, 2.0);
+    // his page is not shown for 4 s: the line is there, and no input comes. (Nothing moves in the first second of it.)
+    g.all[FLIER].away = true;
+    hover(g, world, replay, 0.5);
+    g.run(3.5);
+    replay.seen = g.all[FLIER].ridden.len();
+    let still = replay.over_a_gap(world, g);
+    g.all[FLIER].away = false;
+    check.line(g.all[FLIER].id == id && still.map_or(false, |n| n > 60), &format!("he sends nothing for 4 s with his line open: he keeps the stick, and the helicopter flies on, {} steps", still.map_or(-1, |n| n as i32)));
+    // (some more such steps go by before his inputs come: taken up anew)
+    g.run(0.5);
+    replay.body = None;
+    hover(g, world, replay, 2.0);
     g.drop_line(FLIER);
     let free = g.until(20.0, move |g| g.all[WITH].stands.get(&id).map_or(false, |t| t.seats.first() == Some(&0) && t.seats.get(1) == Some(&who[1])));
     let up = height(g, WITH);

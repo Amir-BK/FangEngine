@@ -15,12 +15,14 @@
 //   netwalk airmen carry SAVE KEPT, airmen fly URL WORD KEPT   aircraft and jumps (after `come` with eight), see airmen.rs
 //   netwalk air-carry SAVE KEPT   the first four beside an An-2 (after `come` with four), for tools/check-online-vehicles.mjs
 //   netwalk airmen keep URL WORD KEPT OUT, airmen back URL WORD KEPT OUT   killed while one flies and one falls (after `come` with five)
+//   netwalk airlive URL WORD KEPT plane|heli   the game itself flies and jumps on the server (after `come` with five, `airmen carry`), see airlive.rs
 //   netwalk air [keys|circuit|circuit-bad|jumps|wrong|handover]   aircraft, jumps and parachutes, with a stand-in for the server, see air.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
 //   netwalk fists PART URL WORD KEPT DEAD   who is caught, and whom a fist kills, see standin.rs
 //   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
 
 mod air;
+mod airlive;
 mod airmen;
 mod ground;
 mod horde;
@@ -1036,6 +1038,9 @@ fn main() {
     }
     if args[1] == "wheels" {
         return wheels::part(world, stamp, &args[2..]);
+    }
+    if args[1] == "airlive" {
+        return airlive::run(stamp, &args[2], &args[3], &args[4], &args[5]);
     }
     if args[1] == "airmen" {
         return airmen::part(world, stamp, &args[2..]);

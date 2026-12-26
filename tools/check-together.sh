@@ -8,7 +8,7 @@
 # the same program (netwalk's air.rs). About six minutes, nearly all of them the flights of those last two, side by side.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
-#   bash tools/check-together.sh --only air           only the lane of aircraft and jumps (netwalk's airmen.rs)
+#   bash tools/check-together.sh --only air|live      only the lane of aircraft and jumps (netwalk's airmen.rs), or that of the game itself in them (airlive.rs)
 # Linux; from Git Bash through tools/wsl.sh.
 [ "${1:-}" = "--help" ] && { sed -n '2,12p' "$0"; exit 0; }
 set -uo pipefail
@@ -53,9 +53,36 @@ air() {
   kill $s; wait $s
   return $rc
 }
-[ "${1:-}" != --only ] || { [ "${2:-}" = air ] || { echo "usage: check-together.sh --only air" >&2; exit 2; }; air; exit; }
+# (the game itself on a server, with its own prediction: three at an An-2 and two at a helicopter, side by side, see netwalk's airlive.rs; `--only live`: this alone)
+live() {
+  local url=ws://127.0.0.1:$((PORT + 6))/ kept=$O/live-kept.txt s rc heli
+  serve() {
+    : > "$O/server-$1.txt"
+    build/worldserver --listen 127.0.0.1:$((PORT + 6)) --word sesame --caught stay --save "$T/live" --steps "$2" --log 900 > "$O/server-$1.txt" 2>&1 &
+    s=$!
+    for _ in $(seq 300); do grep -q 'listening on' "$O/server-$1.txt" && break; sleep 0.1; done
+  }
+  rm -f "$T/live" "$T"/live.*
+  serve live-come 3000
+  timeout 120 "$O/netwalk" come $url sesame "$kept" 5; rc=$?
+  kill $s; wait $s
+  [ $rc = 0 ] && "$O/netwalk" airmen carry "$T/live" "$kept" || return 1
+  serve live 9000
+  NETWALK_SERVER=$s timeout 280 "$O/netwalk" airlive $url sesame "$kept" heli > "$O/live-heli.txt" & heli=$!
+  NETWALK_SERVER=$s timeout 280 "$O/netwalk" airlive $url sesame "$kept" plane; rc=$?
+  wait $heli || rc=1
+  cat "$O/live-heli.txt"
+  kill $s; wait $s
+  return $rc
+}
+if [ "${1:-}" = --only ]; then
+  case "${2:-}" in air|live) "$2"; exit;; esac
+  echo "usage: check-together.sh --only air|live" >&2; exit 2
+fi
 air > "$O/air.txt" 2>&1 &
 air=$!
+live > "$O/live.txt" 2>&1 &
+live=$!
 # beside it, on another one: what comes back when nobody is near, on a server where that takes seconds
 again() {
   local url=ws://127.0.0.1:$((PORT + 3))/ try s
@@ -172,6 +199,8 @@ wait $window || rc=1
 cat "$O/window.txt"
 wait $air || rc=1
 cat "$O/air.txt"
+wait $live || rc=1
+cat "$O/live.txt"
 for a in $airs; do
   wait "${a%:*}" || rc=1
   cat "$O/air-${a#*:}.txt"

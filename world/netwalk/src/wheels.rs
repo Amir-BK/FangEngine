@@ -52,6 +52,7 @@ pub struct Wheel {
     name: String,
     key: Vec<u8>,
     greeted: bool,
+    pub away: bool, // sends nothing that is pressed, with the line open: a page that is not shown
     pub seq: u32,
     pub turn: u8,
     pub pitch: u16,
@@ -84,7 +85,7 @@ pub struct Gang {
 
 impl Gang {
     pub fn new(url: &str, word: &str, stamp: u32, kept: &str) -> Gang {
-        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, pitch: 16384, pressed: Vec::new(), ridden: Vec::new(), rolls: HashMap::new(), rolls_far: 0.0, others: Vec::new(), keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
+        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, away: false, seq: 0, turn: 0, pitch: 16384, pressed: Vec::new(), ridden: Vec::new(), rolls: HashMap::new(), rolls_far: 0.0, others: Vec::new(), keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
         Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
     }
 
@@ -125,7 +126,7 @@ impl Gang {
                 continue;
             }
             for w in self.all.iter_mut() {
-                if w.who != 0 {
+                if w.who != 0 && !w.away {
                     w.seq += 1;
                     let (ahead, aside, held, yaw) = w.keys;
                     let step = Ask::Step { seq: w.seq, ahead: ahead, aside: aside, held: held, yaw: yaw, pitch: w.pitch, turn: w.turn };
