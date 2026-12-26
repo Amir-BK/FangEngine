@@ -4,11 +4,12 @@
 #   server-parts.sh OUT PORT WORD STEPS     the server, until it has done STEPS steps or is stopped. It keeps its world, for the next one with this OUT and PORT;
 #                                           whom a zombie catches stays where they are (tools/check-horde.sh has those that are carried off)
 #   server-parts.sh OUT mode                 whether the server refuses a mode that there is not
+#   server-parts.sh OUT word                 whether it refuses a password that is longer than a client can send, and takes the longest that one can
 #   server-parts.sh OUT load PORT FILE       FILE is the world of the next server on that PORT
 #   server-parts.sh OUT stop PORT [forget]  stops that server, and waits for its end; forget: its world too
 #   server-parts.sh OUT stamp PORT           the number of the island in the world that it keeps
 #   server-parts.sh OUT kill PORT            kills it where it stands: it saves nothing more
-[ "${1:-}" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 O=$1
@@ -34,6 +35,12 @@ elif [ $# -ge 3 ] && [ "$2" = stop ]; then
 elif [ "${2:-}" = mode ]; then
   said=$(build/worldserver --listen 127.0.0.1:0 --mode x --steps 1 2>&1 || true)
   case "$said" in usage:*"--mode arcade|hardcore"*) echo "mode x: refused" ;; *) echo "mode x: $said" ;; esac
+elif [ "${2:-}" = word ]; then
+  w=$(printf 'w%.0s' $(seq 32))
+  said=$(build/worldserver --listen 127.0.0.1:0 --word "${w}w" --steps 1 2>&1 || true)
+  case "$said" in usage:*"at most 32 bytes"*) echo "33 bytes: refused" ;; *) echo "33 bytes: $said" ;; esac
+  said=$(build/worldserver --listen 127.0.0.1:0 --word "$w" --steps 1 2>&1 || true)
+  case "$said" in "worldserver: protocol"*) echo "32 bytes: taken" ;; *) echo "32 bytes: $said" ;; esac
 elif [ $# = 4 ]; then
   build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" --title Check --mode hardcore --caught stay --save "/tmp/fang-check-$2-world" --keeper "$(printf %s "only for the check" | sha256sum | cut -c1-64)" &
   echo $! > "$O/server-$2.pid"

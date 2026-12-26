@@ -30,6 +30,7 @@ use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::terrain::Ctx;
 
 use crate::character::{eased_back, wrap_angle};
+use crate::flightshown::Sky;
 use crate::game::MOUSE_SENS;
 use crate::obstacle::Obstacle;
 use crate::world::World;
@@ -46,16 +47,18 @@ const CIRCUIT_W: f32 = 800.0; // how far left of the runway the downwind leg is
 const CIRCUIT_R: f32 = 350.0; // the turns' radius the legs are planned with
 const CIRCUIT_GAMMA: f32 = -0.04; // the descent on the base leg and the turn onto final (the scripted landing's own is -0.075)
 const CIRCUIT_CAP: f32 = -120.0; // where along the runway (from its centre, in the take-off direction) the base turn starts: the final approach starts here
-const BOARD_REACH: f64 = 6.0; // metres from the fuselage's axis within which F boards
+pub(crate) const BOARD_REACH: f64 = 6.0; // metres from the fuselage's axis within which F boards
 const ARRIVE_X: f32 = -3.2; // where the figure stands when it arrives (G): model metres, left of the nose and clear of the propeller
 const ARRIVE_Z: f32 = -4.2;
-const DOOR_X: f32 = -2.7; // where it steps out (F): beside the door, behind the wing
-const DOOR_Z: f32 = 2.0;
-const LEAVE_KMH: f32 = 5.0; // F leaves the plane on the ground below this speed
+pub(crate) const DOOR_X: f32 = -2.7; // where it steps out (F): beside the door, behind the wing
+pub(crate) const DOOR_Z: f32 = 2.0;
+pub(crate) const LEAVE_KMH: f32 = 5.0; // F leaves the plane on the ground below this speed
 pub const JUMP_HOLD: f32 = 0.5; // seconds F is held to jump out in the air
-const JUMP_AGL: f32 = 3.0; // metres: lower than this nobody jumps (a bounce on the runway is no flight)
-const IDLES_AFTER: f32 = 10.0; // seconds after the jump the An-2's lever begins to creep back,
-const IDLES_OVER: f32 = 30.0; // over this long, so that it comes down in the end
+pub(crate) const JUMP_AGL: f32 = 3.0; // metres: lower than this nobody jumps (a bounce on the runway is no flight)
+pub(crate) const IDLES_AFTER: f32 = 10.0; // seconds after the jump the An-2's lever begins to creep back,
+pub(crate) const IDLES_OVER: f32 = 30.0; // over this long, so that it comes down in the end
+// what a helicopter does that nobody holds: the cyclic lies over, the collective sinks
+pub(crate) const LET_GO: HeliControls = HeliControls { pitch: 0.1, roll: 0.3, yaw: 0.0, collective: -0.5, trim_notches: 0, auto_hover: false };
 pub const NEW_AFTER: f32 = 600.0; // seconds after a crash a new one stands on the spot,
 pub const NEW_CLEAR: f64 = 150.0; // if the player is farther from it than this, metres
 // What of the mouse moves the stick: none of it while freelook is held.
@@ -67,13 +70,13 @@ const SWEEP_POINTS: [usize; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 9]; // crash points sw
 const SWEEP_RADIUS: f64 = 10.0; // game units (30 cm)
 pub(crate) const NEAR_REFRESH: f64 = 3000.0; // the airfield under the plane is looked up again after this many game units
 // the fuselage as three walking obstacles: (model z, radius in metres)
-const CABIN_CIRCLES: [(f32, f32); 3] = [(-1.55, 1.12), (0.2, 1.27), (1.55, 0.83)];
+pub(crate) const CABIN_CIRCLES: [(f32, f32); 3] = [(-1.55, 1.12), (0.2, 1.27), (1.55, 0.83)];
 const HELI_X: f64 = 24.0; // the helicopter's spot from the An-2's: metres to its right, and ahead of it
 const HELI_Z: f64 = 8.0;
 const CROWDED: f64 = 18.0; // metres: a fresh aircraft is not put this near the other one
 const AT_SPOT: f64 = 6.0; // metres from its spot within which an aircraft counts as parked there
 const BODY_TOP: f64 = 2.0; // metres above its CG up to which the other aircraft's fuselage is run into
-const BODY_CIRCLES: [(f32, f32); 3] = [(-4.0, 1.6), (-0.5, 1.9), (3.0, 1.6)];
+pub(crate) const BODY_CIRCLES: [(f32, f32); 3] = [(-4.0, 1.6), (-0.5, 1.9), (3.0, 1.6)];
 
 // A fixed-point text of a number with one decimal, for the HUD.
 pub fn tenths(v: f32) -> String {
@@ -147,6 +150,17 @@ pub struct PlaneView {
     pub rotor: Option<f32>, // the helicopter, with its main rotor turned so far (None: an An-2)
 }
 
+// A plane that is drawn at `at` (game units), relative to the renderer's origin (ox, oy), the square of its distance from the eye `d2`.
+pub(crate) fn picture_of(plane: &Plane, at: (f64, f64, f64), (ox, oy): (f64, f64), d2: f64, rpm: f32, prop: bool, rotor: bool) -> PlaneView {
+    let near = 350.0 * GU;
+    let mut m = units::render_matrix(&plane.model_matrix(), Vec3::ZERO);
+    m.m[12] = ((at.0 - ox) * 0.01) as f32;
+    m.m[13] = (at.2 * 0.01) as f32;
+    m.m[14] = ((at.1 - oy) * 0.01) as f32;
+    let turned = if rotor { Some(plane.drawn_prop_angle()) } else { None };
+    PlaneView { model: m, pose: plane.pose(), rpm: rpm, low: d2 > near * near, prop: prop, rotor: turned }
+}
+
 // The scripted pilot: taxi to the runway, line up, take off, climb straight (and, for the circuit, fly round and land).
 pub struct Auto {
     pub mode: u8,
@@ -204,7 +218,11 @@ pub(crate) fn parked(world: &World, af: &Airfield, rotor: bool) -> (Plane, (f64,
 fn parked_on(af: &Airfield, rotor: bool, ground: f32) -> (Plane, (f64, f64)) {
     let p = spot(af, rotor);
     let d = af.park_dir();
-    let heading = atan2(d.0 as f32, -(d.1 as f32));
+    stood_on(p, atan2(d.0 as f32, -(d.1 as f32)), rotor, ground)
+}
+
+// One at rest at a place (game units) with this heading, on level ground of that height (metres).
+pub(crate) fn stood_on(p: (f64, f64), heading: f32, rotor: bool, ground: f32) -> (Plane, (f64, f64)) {
     let (origin, (px, pz)) = origin_at(p.0, p.1);
     if rotor {
         return (Plane::helicopter(px, pz, heading, ground), origin);
@@ -252,7 +270,7 @@ fn from_axis(rotor: bool, plane: &Plane, origin: (f64, f64), x: f64, y: f64) -> 
 }
 
 // Moves a point (with a radius) out of an aircraft's fuselage: three circles. True if it moved.
-pub(crate) fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut f64, r: f64) -> bool {
+pub fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut f64, r: f64) -> bool {
     let mut moved = false;
     let circles = if rotor { CABIN_CIRCLES } else { BODY_CIRCLES };
     for _pass in 0..2 {
@@ -389,6 +407,14 @@ pub struct Leaves {
     pub yaw: f32,
 }
 
+// Out of the door, on the left behind the wing, a little below.
+pub(crate) fn leaves(plane: &Plane, origin: (f64, f64)) -> Leaves {
+    let p = plane.pos + plane.att.rotate(Vec3::new(DOOR_X, -1.0, DOOR_Z));
+    let (_b, _p, hd) = plane.bank_pitch_heading();
+    let v = plane.vel;
+    Leaves { at: [(origin.0 + p.x as f64) * GU, (origin.1 + p.z as f64) * GU, (p.y as f64) * GU], vel: [v.x as f64, v.z as f64, v.y as f64], yaw: wrap_angle(-hd) }
+}
+
 // The world as the ground of an aircraft that nobody is in and that may be far from the player: where the chunk is loaded it is
 // WorldGround's, elsewhere the generator's own height (`far`, of the chunk the aircraft is over), and nothing is built or streamed for it.
 struct AloneGround<'a> {
@@ -431,6 +457,8 @@ pub struct Flight {
     pub placed: bool,  // the plane exists (it has been put on the apron), and so does the other one
     pub settled: bool, // it stands parked and is not simulated
     pub aboard: bool,
+    pub shared: bool,   // in a shared world: nothing here moves an aircraft, and `show` (flightshown.rs) says what one is in,
+    pub at_stick: bool, // and whether one flies it
     pub cam_kind: CameraKind,
     pub stick: VirtualStick,
     pub ctl: Controls, // what the player has set apart from the throttle lever: flaps, assist
@@ -447,6 +475,8 @@ pub struct Flight {
     // freelook: the camera's turn (left +) and pitch (up +) off where it would look
     free_yaw: f32,
     free_pitch: f32,
+    pub(crate) shown_keys: u64, // a shared world's (flightshown.rs): the keys of the frame before,
+    pub(crate) sky: Sky,       // and the aircraft that are not one's own
     home_checked: bool,
     spawn: (f64, f64),
     near: Option<Airfield>,
@@ -459,7 +489,7 @@ pub struct Flight {
     alone_for: [f32; 2], // seconds since the jump,
     lever: [f32; 2],    // the power lever as it was left,
     wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in
-    jump: f32,          // seconds F has been held in the air; negative: not held since it was pressed there
+    pub(crate) jump: f32, // seconds F has been held in the air; negative: not held since it was pressed there
     far: [Option<(i32, i32, Ctx)>; 2], // the generator's ground under an aircraft adrift far away, one for each kind
 }
 
@@ -476,6 +506,8 @@ impl Flight {
             placed: false,
             settled: true,
             aboard: false,
+            shared: false,
+            at_stick: false,
             cam_kind: CameraKind::Chase,
             stick: VirtualStick::new(),
             ctl: Controls::new(),
@@ -497,6 +529,8 @@ impl Flight {
             near_at: (0.0, 0.0),
             near_valid: false,
             prev_keys: 0,
+            shown_keys: 0,
+            sky: Sky::new(),
             scratch: Vec::new(),
             adrift: [false; 2],
             alone_for: [0.0; 2],
@@ -593,6 +627,9 @@ impl Flight {
     // Puts the plane on the apron of its airfield once the chunk there is loaded (or at once if `force`: the chunks are the caller's to make).
     // True if it is placed now.
     pub fn try_place(&mut self, world: &mut World) -> bool {
+        if self.shared {
+            return false;
+        }
         if self.placed {
             return true;
         }
@@ -810,20 +847,17 @@ impl Flight {
                 if rising & KEY_B != 0 {
                     self.ctl.assist = !self.ctl.assist;
                 }
-                self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-                let (mx, my) = stick_motion(input);
-                self.stick.feed(mx, my, dt);
+                let k = self.hands(input, mouse_scale);
                 let axis = |a: bool, b: bool| -> f32 { (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 }) };
                 let pitch = clamp(self.stick.elevator() + 0.78 * axis(input.down(), input.up()), -1.0, 1.0);
                 let roll = clamp(self.stick.aileron() + 0.80 * axis(input.right(), input.left()), -1.0, 1.0);
-                let yaw = axis(input.strafe_right(), input.strafe_left());
-                let coll = axis(input.thrust() || input.page_up(), input.ctrl() || input.brake() || input.page_down());
+                let coll = axis(k.throttle_up, k.throttle_down);
                 let hc = HeliControls {
                     pitch: pitch,
                     roll: roll,
-                    yaw: yaw,
+                    yaw: k.rudder,
                     collective: coll,
-                    trim_notches: input.wheel(),
+                    trim_notches: k.notches,
                     auto_hover: self.ctl.assist,
                 };
                 self.plane.step_helicopter(dt, &hc, &g);
@@ -833,7 +867,20 @@ impl Flight {
         }
         let other = if self.adrift[self.other.rotor as usize] { None } else { Some(&self.other) };
         sweep(&*world, self.rotor, &mut self.plane, self.origin, &before, other);
-        let (eye, tgt, up) = self.plane.camera(self.cam_kind);
+        self.aim(input, mouse_scale, None);
+    }
+
+    // Where the camera is this frame, now that the aircraft is where it is: behind it, standing by or in the cockpit, and turned by the
+    // free look. `seat`: where one's eyes are in its space when one looks out from another place than the pilot's.
+    pub(crate) fn aim(&mut self, input: &Input, mouse_scale: f32, seat: Option<Vec3>) {
+        let (eye, tgt, up) = match seat {
+            Some(seat) if self.cam_kind == CameraKind::Cockpit => {
+                let att = self.plane.drawn_att();
+                let eye = self.plane.drawn_pos() + att.rotate(seat);
+                (eye, eye + att.rotate(Vec3::new(0.0, 0.0, -10.0)), att.rotate(Vec3::new(0.0, 1.0, 0.0)))
+            }
+            _ => self.plane.camera(self.cam_kind),
+        };
         self.eye = eye;
         if self.rotor && self.cam_kind == CameraKind::Chase {
             let ahead = self.plane.drawn_pos() - eye;
@@ -855,6 +902,12 @@ impl Flight {
         self.tgt = tgt;
         self.up = up;
         self.freelook(input, mouse_scale);
+    }
+
+    // The free look is let go of: who has just got in looks where the camera does.
+    pub(crate) fn look_ahead(&mut self) {
+        self.free_yaw = 0.0;
+        self.free_pitch = 0.0;
     }
 
     // Alt held: the mouse looks around. Outside the camera goes around the aircraft; from the cockpit, and from where the fly-by
@@ -905,11 +958,20 @@ impl Flight {
                 0.0
             };
         }
-        self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-        let (mx, my) = stick_motion(input);
-        self.stick.feed(mx, my, dt);
+        let mut k = self.hands(input, mouse_scale);
         // down pulls, up pushes, left and right roll
         let (e, a) = key_stick(self.stick.elevator(), self.stick.aileron(), input.down(), input.up(), input.right(), input.left());
+        k.elevator = e;
+        k.aileron = a;
+        self.player.controls(&self.plane, &self.ctl, &k, dt)
+    }
+
+    // The mouse moves the stick, and the keys that are not the arrows say what they say (elevator and aileron are left to whoever asks).
+    // The game for one flies by it, and flightkeys.rs sends it to the server.
+    pub(crate) fn hands(&mut self, input: &Input, mouse_scale: f32) -> Keys {
+        self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
+        let (mx, my) = stick_motion(input);
+        self.stick.feed(mx, my, input.dt);
         let mut ru = 0.0;
         if input.strafe_right() {
             ru += 1.0;
@@ -917,17 +979,16 @@ impl Flight {
         if input.strafe_left() {
             ru -= 1.0;
         }
-        let k = Keys {
-            elevator: e,
-            aileron: a,
+        Keys {
+            elevator: 0.0,
+            aileron: 0.0,
             rudder: ru,
             // Shift, Page Up and the wheel give power; Ctrl, X and Page Down take it away
             throttle_up: input.thrust() || input.page_up(),
             throttle_down: input.ctrl() || input.brake() || input.page_down(),
             notches: input.wheel(),
             space: input.fire(),
-        };
-        self.player.controls(&self.plane, &self.ctl, &k, dt)
+        }
     }
 
     // ---------------------------------------------------------------- out of the door, and what is left behind
@@ -978,16 +1039,15 @@ impl Flight {
         self.adrift[k] = true;
         self.alone_for[k] = 0.0;
         self.lever[k] = self.plane.throttle;
-        // out of the door, on the left behind the wing, a little below
-        let (x, y, z) = self.game_of(self.plane.pos + self.plane.att.rotate(Vec3::new(DOOR_X, -1.0, DOOR_Z)));
-        let (_b, _p, hd) = self.plane.bank_pitch_heading();
-        let v = self.plane.vel;
-        Leaves { at: [x, y, z], vel: [v.x as f64, v.z as f64, v.y as f64], yaw: wrap_angle(-hd) }
+        leaves(&self.plane, self.origin)
     }
 
     // Once a frame, whoever flies: what is adrift flies on, and a wreck that has lain for NEW_AFTER is replaced on its spot, unless the
     // player (at px, py) is near that. Nothing at all happens while neither is so.
     pub fn step_alone(&mut self, world: &mut World, dt: f32, px: f64, py: f64) {
+        if self.shared {
+            return;
+        }
         for rotor in [false, true] {
             let k = rotor as usize;
             if self.adrift[k] {
@@ -1063,8 +1123,7 @@ impl Flight {
             plane.fall(dt, floor);
             let before = plane;
             if rotor {
-                let hc = HeliControls { pitch: 0.1, roll: 0.3, yaw: 0.0, collective: -0.5, trim_notches: 0, auto_hover: false };
-                plane.step_helicopter(dt, &hc, &g);
+                plane.step_helicopter(dt, &LET_GO, &g);
             } else {
                 let mut c = Controls::new();
                 c.throttle = self.lever[k] * clamp(1.0 - (self.alone_for[k] - IDLES_AFTER) / IDLES_OVER, 0.0, 1.0);
@@ -1160,6 +1219,9 @@ impl Flight {
 
     // The other aircraft, in the same way.
     pub fn view_other(&self, world: &World, ox: f64, oy: f64, cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
+        if self.shared {
+            return None; // (there is no other one: `others`, flightshown.rs, has all of a shared world's)
+        }
         let adrift = self.adrift[self.other.rotor as usize];
         let rpm = if adrift { self.other.plane.rpm } else { 0.0 };
         self.view_of(world, self.other.rotor, &self.other.plane, self.other.origin, adrift, rpm, true, (ox, oy), cam, reach)
@@ -1182,13 +1244,7 @@ impl Flight {
         if d2 > lim * lim {
             return None;
         }
-        let near = 350.0 * GU;
-        let mut m = units::render_matrix(&plane.model_matrix(), Vec3::ZERO);
-        m.m[12] = ((px - ox) * 0.01) as f32;
-        m.m[13] = (pz * 0.01) as f32;
-        m.m[14] = ((py - oy) * 0.01) as f32;
-        let turned = if rotor { Some(plane.drawn_prop_angle()) } else { None };
-        Some(PlaneView { model: m, pose: plane.pose(), rpm: rpm, low: d2 > near * near, prop: prop, rotor: turned })
+        Some(picture_of(plane, (px, py, pz), (ox, oy), d2, rpm, prop, rotor))
     }
 
     // Draws the plane with the software renderer.

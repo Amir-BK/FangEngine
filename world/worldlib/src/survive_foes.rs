@@ -25,7 +25,7 @@ use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
 use crate::fingerprint::Mix;
-use crate::housewalk::{self, to_local, to_world, Block, Cut, Flight, HouseWalk, WallRun, HEAD};
+use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD};
 use crate::ladders::Hold;
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure, Onslaught};
@@ -296,6 +296,7 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub fast: bool, // the kinds and speeds of the mode (Survival::set_mode)
+    pub nobody: bool, // no residents: only who is called comes (testmap.rs)
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
     cries: Vec<Noise>, // of those that noticed the player in this step
     pub knocks: Vec<(DoorAt, f64)>, // the blows of this step on doors, and their damage (survive_doors.rs lands and clears them)
@@ -404,7 +405,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, nobody: false, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -1177,7 +1178,7 @@ fn graph_of(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, floor:
     }
     // where one steps onto and off the stairs of this storey, far enough out to turn round the end of the rail
     for n in 0..h.stairs.len() {
-        let (foot, head) = flight_ends(&h.stairs[n], 22.0);
+        let (foot, head) = h.stairs[n].ends(22.0);
         if h.stairs[n].floor == floor {
             pts.push(foot);
         } else if h.stairs[n].floor + 1 == floor {
@@ -1247,21 +1248,6 @@ fn graph_of(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, floor:
     }
 }
 
-// The points `out` before the foot and beyond the head of a flight.
-fn flight_ends(s: &Flight, out: f64) -> ((f64, f64), (f64, f64)) {
-    let ma = (s.b.a0 + s.b.a1) * 0.5;
-    let mf = (s.b.f0 + s.b.f1) * 0.5;
-    if s.up == 0 {
-        ((ma, s.b.f1 + out), (ma, s.b.f0 - out))
-    } else if s.up == 1 {
-        ((s.b.a0 - out, mf), (s.b.a1 + out, mf))
-    } else if s.up == 2 {
-        ((ma, s.b.f0 - out), (ma, s.b.f1 + out))
-    } else {
-        ((s.b.a1 + out, mf), (s.b.a0 - out, mf))
-    }
-}
-
 // The next point on the way from p to q, both in one house (in its frame, with their feet's heights): straight if a body can walk
 // there, else by the shortest way through the inner doorways; to another storey by its stair.
 fn inside_the_house(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> (f64, f64) {
@@ -1271,9 +1257,8 @@ fn inside_the_house(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk
     // on a flight, between two floors: to its end first
     for i in 0..h.stairs.len() {
         let s = h.stairs[i];
-        if s.b.has(p.0, p.1) && pz > h.floor_z(s.floor) + 3.0 && pz < h.floor_z(s.floor + 1) - 3.0 {
-            let (foot, head) = flight_ends(&s, 14.0);
-            return if to > s.floor { head } else { foot };
+        if s.carries(p.0, p.1, pz) {
+            return s.next(p.0, p.1, to > s.floor);
         }
     }
     if from != to {
@@ -1283,10 +1268,10 @@ fn inside_the_house(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk
             if s.floor != low {
                 continue;
             }
-            let (foot, head) = flight_ends(&s, 14.0);
-            let (start, end) = if from < to { (foot, head) } else { (head, foot) };
-            if s.b.has(p.0, p.1) || flat(p.0, p.1, start.0, start.1) < 16.0 {
-                return end;
+            let (foot, head) = s.ends(14.0);
+            let start = if from < to { foot } else { head };
+            if s.begun(p.0, p.1, from < to) || flat(p.0, p.1, start.0, start.1) < 16.0 {
+                return s.next(p.0, p.1, from < to);
             }
             goal = start;
         }
@@ -1416,7 +1401,9 @@ pub(crate) struct Wits<'a> {
 fn round_the_room(rooms: &mut Rooms, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> Option<(f64, f64)> {
     let from = storey_of(h, pz);
     let goal = on_the_storey(h, from, q, qz);
-    if on_stairs(h, p.0, p.1, pz) || from != storey_of(h, qz) && flat(p.0, p.1, goal.0, goal.1) < 24.0 {
+    let to = storey_of(h, qz);
+    let begun = from != to && h.stairs.iter().any(|s| s.floor == if from < to { from } else { from - 1 } && s.begun(p.0, p.1, from < to));
+    if on_stairs(h, p.0, p.1, pz) || begun || from != to && flat(p.0, p.1, goal.0, goal.1) < 24.0 {
         return None;
     }
     rooms.next(h, from, p, goal)
@@ -1430,7 +1417,7 @@ fn on_the_storey(h: &HouseWalk, from: usize, q: (f64, f64), qz: f64) -> (f64, f6
         let low = if from < to { from } else { from - 1 };
         for i in 0..h.stairs.len() {
             if h.stairs[i].floor == low {
-                let (foot, head) = flight_ends(&h.stairs[i], 14.0);
+                let (foot, head) = h.stairs[i].ends(14.0);
                 goal = if from < to { foot } else { head };
             }
         }
@@ -1986,6 +1973,9 @@ impl Survival {
             write += 1;
         }
         self.foes.list.truncate(write);
+        if self.foes.nobody {
+            return;
+        }
         // nothing comes while flying: after landing they are put in out of sight
         if let Some(f) = s.flight {
             if f.aboard {

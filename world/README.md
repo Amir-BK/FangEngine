@@ -23,7 +23,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `world` | the world in the software renderer |
 | `worldvk` | the world on Vulkan, in a window or offscreen: the one to play |
 | `flightview` | the An-2 alone over a flat field |
-| `furnishview` | pictures of furnished floors and of single pieces |
+| `furnishview` | pictures of furnished floors of any kind of building, and of single pieces |
 | `boatview` | pictures of the two boats from several sides |
 | `posecheck` | the poses of the hands: checks every weapon at every pace and way of looking, and draws sheets of them (`tools/pose-sheet.sh`) |
 | `worldserver` | the multiplayer server, plain Rattle, proved ([README](worldserver/README.md)) |
@@ -37,10 +37,11 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `flightcheck` `aircheck` | the flight model; the aeroplane in the world |
 | `survivalcheck` | the survival game, played from a script |
 | `editcheck` | the world's edit files |
-| `carcheck` `walkcheck` | driving; walking through houses |
+| `carcheck` `walkcheck` | driving, and a shared world's vehicles and aircraft as a client shows them; walking through houses |
 | `bikecheck` | the bicycles |
 | `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |
 | `housecheck` `furnishcheck` | house plans; furniture |
+| `roomcheck` | the rooms of every kind of building as a visitor finds them: windows clear, no floor shut off, all in reach |
 | `planecheck` | no two faces that look different share a plane: furniture, rooms, roads |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
 | `namecheck` | the names of towns and their signs, the same from both compilers |

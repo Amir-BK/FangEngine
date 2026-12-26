@@ -12,7 +12,7 @@
 use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use worldgen::civic::{DINER, FUEL, SHOP};
-use worldgen::furnish::{Piece, BOOKSHELF, CHAIR, COUNTER, DESK, FRIDGE, OF_SEED, PLANT, SINK, STOVE, TABLE, TOILET, BASIN, WARDROBE};
+use worldgen::furnish::{Piece, BASIN, BOOKSHELF, CHAIR, COUNTER, DESK, FRIDGE, OF_SEED, PLANT, SINK, SOFA, STOVE, TABLE, TOILET, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 
@@ -21,6 +21,7 @@ use crate::doors::{BRASS, FRONT_HALF};
 use crate::gfx::Pal;
 use crate::housewalk::{to_world, HouseWalk, GROUND_UP, INNER_T, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_STAND};
+use crate::stairlooks;
 use crate::town::{rich_window, Frame, HouseSpec};
 
 // The kinds of the rooms (worldgen::houseplan's numbering is the homes'; a public building's are SERVICE and on).
@@ -273,21 +274,35 @@ fn furnish_shop(s: &HouseSpec, room: usize, p: &mut Put) {
                 p.shelves(side + 6.0, back + 68.0, d - 108.0, 44.0, 1);
             }
         }
-        // the till beside the way in, facing it, with its chair behind; goods on a table under the other window
-        let till = w * 0.5 + 58.0;
-        p.add(COUNTER, till, d - 64.0, 68.0, 26.0, 27.0, 3);
-        p.add(CHAIR, till + 30.0, d - 64.0, 15.0, 15.0, 30.0, 3);
+        // the till beside the way in, across from the door (its front to the door, as the way in), with its chair behind it; goods on a
+        // table under the other window. It stands clear of the windows (the front ones reach from the corners to beside the door).
+        let till = w * 0.5 + 100.0;
+        p.add(COUNTER, till, d - 60.0, 68.0, 26.0, 27.0, 0);
+        p.add(CHAIR, till, d - 86.0, 15.0, 15.0, 30.0, 0);
         p.add(TABLE, w * 0.25, d - 46.0, 62.0, 34.0, 25.0, 0);
     } else if room == 1 {
         p.shelves(face, OUTER_T + 4.0, back - 7.0, 60.0, 1);
         p.shelves(split - INNER_T * 0.5 - 6.5, OUTER_T + 4.0, back - 7.0, 60.0, 3);
         p.add(FRIDGE, 44.0, OUTER_T + 11.5, 22.0, 21.0, 58.0, 0);
+        if big_lot(s) {
+            // a store room on a big lot: a packing table in the middle, clear of the back door and the shelves
+            p.add(TABLE, split * 0.5 + 60.0, back * 0.5, 62.0, 34.0, 25.0, 0);
+        }
     } else {
         let mid = (split + w) * 0.5;
         p.add(DESK, mid, OUTER_T + 11.5, 40.0, 21.0, 25.0, 0);
         p.add(CHAIR, mid, OUTER_T + 33.0, 15.0, 15.0, 30.0, 2);
         p.add(WARDROBE, split + INNER_T * 0.5 + 11.0, OUTER_T + 30.0, 38.0, 20.0, 62.0, 1);
+        if big_lot(s) {
+            // and a shelf along the back wall, short of the side window
+            p.add(BOOKSHELF, w - 40.0, OUTER_T + 6.0, 46.0, 12.0, 60.0, 0);
+        }
     }
+}
+
+// A lot of 160 000 square units or more: the back rooms and the lavatory of a shop or a diner are furnished more.
+fn big_lot(s: &HouseSpec) -> bool {
+    s.w * s.d >= 160000.0
 }
 
 fn furnish_diner(s: &HouseSpec, room: usize, p: &mut Put) {
@@ -322,6 +337,10 @@ fn furnish_diner(s: &HouseSpec, room: usize, p: &mut Put) {
                 p.add(PLANT, u, d - OUTER_T - 12.0, 14.0, 14.0, 30.0, 0);
             }
         }
+        if big_lot(s) {
+            // a sofa bench along the back wall, beyond the counter's end and clear of the doors in it
+            p.add(SOFA, w * 0.5 + 100.0, back + 21.0, 68.0, 30.0, 28.0, 0);
+        }
     } else if room == 1 {
         // along the back wall on both sides of the back door, and a table by the wall of the lavatory
         let y = OUTER_T + 11.5;
@@ -331,9 +350,22 @@ fn furnish_diner(s: &HouseSpec, room: usize, p: &mut Put) {
         p.add(SINK, split * 0.5 + 45.0, y, 30.0, 20.0, 36.0, 0);
         p.add(COUNTER, split * 0.5 + 79.0, y, 30.0, 20.0, 30.0, 0);
         p.add(TABLE, split - INNER_T * 0.5 - 11.0, back * 0.5 + 8.0, 44.0, 20.0, 24.0, 3);
+        if big_lot(s) {
+            // a worktable in the middle of the kitchen, clear of its back door
+            p.add(TABLE, split * 0.5, back * 0.5, 62.0, 34.0, 25.0, 0);
+        }
     } else {
         p.add(TOILET, w - OUTER_T - 24.0, OUTER_T + 13.0, 17.0, 24.0, 25.0, 0);
         p.add(BASIN, w - OUTER_T - 9.5, back * 0.55, 24.0, 17.0, 28.0, 3);
+        if big_lot(s) {
+            // a second toilet and basin, and no mirror
+            p.add(TOILET, w - OUTER_T - 58.0, OUTER_T + 13.0, 17.0, 24.0, 25.0, 0);
+            p.add(BASIN, w - OUTER_T - 9.5, back * 0.8, 24.0, 17.0, 28.0, 3);
+            if s.w >= 600.0 {
+                // and a cabinet for the paper, on the back wall between the window and the toilets (the second toilet stands at w - 70)
+                p.add(COUNTER, split + 94.0, OUTER_T + 10.0, 24.0, 20.0, 30.0, 0);
+            }
+        }
     }
 }
 
@@ -537,8 +569,8 @@ pub(crate) fn closed_door(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, k
             fr.cuboid(b, u + hw - 7.0, u + hw - 4.0, f + 2.0 * way, f + 5.0 * way, sill + 32.0, sill + 36.0, pal.hex(BRASS));
         }
         b.mat = MAT_CONCRETE;
-        fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f, f + 30.0 * way, s.base - 12.0, sill, pal.kerb);
-        fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f + 30.0 * way, f + 46.0 * way, s.base - 12.0, s.base + 9.0, pal.kerb);
+        stairlooks::doorstep(b, fr, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f, f + 30.0 * way, s.base - 12.0, sill, pal.kerb);
+        stairlooks::doorstep(b, fr, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f + 28.5 * way, f + 46.0 * way, s.base - 12.0, s.base + 9.0, pal.kerb);
     }
 }
 

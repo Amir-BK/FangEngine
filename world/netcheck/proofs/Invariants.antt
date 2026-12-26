@@ -5,8 +5,9 @@ from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.netcheck.crate.given use
     saves-first_of-given, saves-impl-Dice-bags-given, saves-impl-Dice-bytes-given, saves-impl-Dice-kept-given, saves-impl-Dice-marks-given, saves-impl-Dice-old-given,
     saves-impl-Dice-people-given, saves-impl-Dice-pocketed-given, saves-impl-Dice-pockets-given, saves-impl-Dice-save-given, saves-impl-Dice-whole-given,
-    wires-impl-Dice-bytes-given, wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pieces-given, wires-impl-Dice-zombies-given
-from Rattle.netcheck.specs use all_of, bagged_short, folk_short, holder_short, house_short, placed_short
+    wires-impl-Dice-bytes-given, wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pieces-given, wires-impl-Dice-zombies-given,
+    wires-impl-Dice-rolls-given, wires-impl-Dice-seats-given, saves-impl-Dice-fleet-given
+from Rattle.netcheck.specs use all_of, bagged_short, folk_short, holder_short, house_short, placed_short, vehicle_short
 
 abbrev pub saves-impl-Dice-bytes {𝓁} : saves-impl-Dice-bytes-given {𝓁, _}
 saves-impl-Dice-bytes = record { more = λ now. length now.v ≤ now.n }
@@ -65,4 +66,16 @@ saves-impl-Dice-old = record {
   bags = λ now. (length now.bags ≤ now.have) × all_of bagged_short now.bags;
   houses = λ now. (length now.houses ≤ now.touched) × all_of house_short now.houses;
   things = λ now. length now.things ≤ now.lie;
+}
+
+abbrev pub wires-impl-Dice-rolls {𝓁} : wires-impl-Dice-rolls-given {𝓁, _}
+wires-impl-Dice-rolls = record { more = λ now. length now.v ≤ now.n }
+
+abbrev pub wires-impl-Dice-seats {𝓁} : wires-impl-Dice-seats-given {𝓁, _}
+wires-impl-Dice-seats = record { more = λ now. length now.v ≤ now.n }
+
+abbrev pub saves-impl-Dice-fleet {𝓁} : saves-impl-Dice-fleet-given {𝓁, _}
+saves-impl-Dice-fleet = record {
+  fleet = λ now. (length now.v ≤ now.many) × all_of vehicle_short now.v;
+  seats = λ now. length now.seats ≤ now.places;
 }

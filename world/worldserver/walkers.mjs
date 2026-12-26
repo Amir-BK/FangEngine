@@ -14,7 +14,7 @@ function hello(name) {
   return Buffer.concat([head, text(''), text(name), text(WORD), text('')]);
 }
 function step(seq, yaw, held) {
-  const b = Buffer.alloc(13);
+  const b = Buffer.alloc(14);
   b[0] = 2; b.writeUInt32LE(seq, 1); b[5] = 255; b[6] = 128; b.writeUInt16LE(held, 7); b.writeUInt16LE(yaw & 65535, 9); b.writeUInt16LE(16384, 11);
   return b;
 }

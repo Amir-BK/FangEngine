@@ -396,9 +396,16 @@ fn seen(b: &Batch) -> Vec<Clash> {
     found
 }
 
-fn tell(b: &Batch, f: &Clash, what: &str, cx: i32, cy: i32) {
+// (the open houses `open`, to say in which one a pair is: its lot's code, then from its left end, from its back wall and over its floor)
+fn tell(b: &Batch, f: &Clash, what: &str, cx: i32, cy: i32, open: &Vec<worldlib::housewalk::HouseWalk>) {
     let (p, q, n) = (b.colors[f.a], b.colors[f.b], b.normals[f.a]);
     println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", what, f.area, cx as f64 * 1000.0 + f.at[0], cy as f64 * 1000.0 + f.at[2], f.at[1], n.x, n.y, n.z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+    for h in open.iter() {
+        let (a, o) = worldlib::housewalk::to_local(&h.spec, cx as f64 * 1000.0 + f.at[0], cy as f64 * 1000.0 + f.at[2]);
+        if a > h.a0 - 1.0 && a < h.a1 + 1.0 && o > h.f0 - 1.0 && o < h.f1 + 1.0 {
+            println!("    in the house of code {}: {:.1} from its left end, {:.1} from its back, {:.1} over its floor", h.spec.civic, a - h.a0, o - h.f0, f.at[1] - h.floor_z(0));
+        }
+    }
 }
 
 fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, list_all: bool, worked: bool) -> usize {
@@ -472,7 +479,7 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
                 pairs += 1;
                 area += f.area;
                 if list_all || pairs <= 3 {
-                    tell(&c.land, f, what, c.cx, c.cy);
+                    tell(&c.land, f, what, c.cx, c.cy, &c.open);
                 }
             }
         }
@@ -573,7 +580,7 @@ fn outsides(lift: bool, list_all: bool, worked: bool) -> usize {
                     pairs += 1;
                     area += f.area;
                     if list_all || pairs <= 3 {
-                        tell(b, f, &if open { format!("{}, opened", what) } else { what.to_string() }, qx, qy);
+                        tell(b, f, &if open { format!("{}, opened", what) } else { what.to_string() }, qx, qy, &c.open);
                     }
                 }
             }

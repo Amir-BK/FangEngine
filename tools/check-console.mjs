@@ -93,7 +93,7 @@ function player(world, name, word = WORD) {
   let seq = 0;
   p.walk = setInterval(() => {
     if (ws.readyState !== 1 || !p.placed) return;
-    const b = Buffer.alloc(13);
+    const b = Buffer.alloc(14);
     b[0] = 2;
     b.writeUInt32LE(++seq, 1);
     b[5] = p.ahead;

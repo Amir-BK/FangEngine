@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, drop, eqb, false, leb, length, max, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
 from native.List use get_elem?
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.areas.types use goods-House as House, graves-Grave as Grave, ground-Thing as Thing, resets-Eye as Eye, save-Pocketed as Pocketed, save-Bagged as Bagged, save-Dropped as Dropped, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Old as Old, save-Save as Save, save-Whole as Whole, carry-Owed as Owed
+from Rattle.areas.types use goods-House as House, graves-Grave as Grave, ground-Thing as Thing, resets-Eye as Eye, save-Pocketed as Pocketed, save-Bagged as Bagged, save-Dropped as Dropped, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Old as Old, save-Save as Save, save-Whole as Whole, carry-Owed as Owed, fleet-Home as Home, fleet-Vehicle as Vehicle
 from Rattle.wire.specs use text_bytes
 pub from Rattle.gamerules.specs use Full, Loose, Neat, NoSpot, Within, count_in
 from Rattle.gamerules.types use pack-Entry as Entry
@@ -369,18 +369,50 @@ grave_fits g = (g.id < 2 ^ 32) × (g.area_x < 2 ^ 16) × (g.area_y < 2 ^ 16) × 
 abbrev pub whole_bytes : Whole → List ℕ
 whole_bytes w = little_endian 2 (length w.graves) ++ each_bytes grave_bytes w.graves ++ kept_bytes w.kept
 
+abbrev pub vehicle_short : Vehicle → Type 0
+vehicle_short v = (length v.ride ≤ 200) × (length v.seats ≤ 8)
+
+abbrev pub fifth_file : Whole → List ℕ
+fifth_file w = framed_as 5 (whole_bytes w)
+
+-- Format 6: a vehicle, and the body, which is that of format 5 with the vehicles behind it.
+abbrev pub saved_seat_bytes : ℕ → List ℕ
+saved_seat_bytes who = little_endian 2 who
+
+abbrev pub saved_seat_fits : ℕ → Type 0
+saved_seat_fits who = who < 2 ^ 16
+
+abbrev pub vehicle_bytes : Vehicle → List ℕ
+vehicle_bytes v =
+  little_endian 4 v.id ++ v.home.kind ∷ little_endian 2 v.home.area_x ++ little_endian 2 v.home.area_y ++ little_endian 2 v.home.n
+    ++ v.how ∷ v.style ∷ v.look ∷ v.paint ∷ text_bytes v.ride ++ length v.seats ∷ each_bytes saved_seat_bytes v.seats
+    ++ little_endian 2 v.area_x ++ little_endian 2 v.area_y ++ little_endian 8 v.touched
+
+abbrev pub vehicle_fits : Vehicle → Type 0
+vehicle_fits v =
+  (v.id < 2 ^ 32) × (v.home.area_x < 2 ^ 16) × (v.home.area_y < 2 ^ 16) × (v.home.n < 2 ^ 16) × (length v.ride ≤ 200) × (length v.seats ≤ 8)
+    × all_of saved_seat_fits v.seats × (v.area_x < 2 ^ 16) × (v.area_y < 2 ^ 16) × (v.touched < 2 ^ 64)
+
+abbrev pub six_body : Whole → List ℕ
+six_body w = whole_bytes w ++ little_endian 2 (length w.fleet) ++ each_bytes vehicle_bytes w.fleet
+
 abbrev pub all_bytes : Whole → List ℕ
-all_bytes w = framed_as 5 (whole_bytes w)
+all_bytes w = framed_as 6 (six_body w)
 
 abbrev pub whole_short : Whole → Type 0
-whole_short w = kept_short w.kept × (length w.graves ≤ 65535)
+whole_short w = kept_short w.kept × (length w.graves ≤ 65535) × (length w.fleet ≤ 65535) × all_of vehicle_short w.fleet
 
 abbrev pub whole_fits : Whole → Type 0
-whole_fits w = kept_fits w.kept × (length w.graves ≤ 65535) × all_of grave_fits w.graves
+whole_fits w =
+  kept_fits w.kept × (length w.graves ≤ 65535) × all_of grave_fits w.graves × (length w.fleet ≤ 65535) × all_of vehicle_fits w.fleet
 
 -- A file of format 4 says what was saved then, and nobody was dead.
 abbrev pub OfFourth : List ℕ → Whole → Type 0
-OfFourth bytes w = (bytes ≡ fourth_file w.kept) × (w.graves ≡ [])
+OfFourth bytes w = (bytes ≡ fourth_file w.kept) × (w.graves ≡ []) × (w.fleet ≡ [])
+
+-- And one of format 5, that there were no vehicles.
+abbrev pub OfFifth : List ℕ → Whole → Type 0
+OfFifth bytes w = (bytes ≡ fifth_file w) × (w.fleet ≡ [])
 
 -- What all the old pockets hold, with what each of their owners gets besides; and what all of them have afterwards, in lists or owed.
 abbrev pub before : ℕ → List Pocketed → ℕ
@@ -394,3 +426,85 @@ after item (b ∷ rest) = count_in item b.list + owed_in item b.owed + after ite
 abbrev pub dropped : ℕ → List Dropped → ℕ
 dropped _ [] = 0
 dropped item (t ∷ rest) = cond (eqb t.item item) t.count 0 + dropped item rest
+
+-- Vehicles (fleet.rt).
+
+-- What a list adds up to under a weight.
+abbrev pub total : {A : Type 0} → (A → ℕ) → List A → ℕ
+total _ [] = 0
+total f (a ∷ rest) = f a + total f rest
+
+-- In how many places of a vehicle, and of all of them, somebody sits.
+abbrev pub seat_is : ℕ → ℕ → ℕ
+seat_is who s = cond (eqb s who) 1 0
+
+abbrev pub holds : ℕ → Vehicle → ℕ
+holds who v = total (seat_is who) v.seats
+
+abbrev pub places : ℕ → List Vehicle → ℕ
+places who fleet = total (holds who) fleet
+
+-- How many records have an id, or are of one of the seed's.
+abbrev pub id_is : ℕ → Vehicle → ℕ
+id_is id v = cond (eqb v.id id) 1 0
+
+abbrev pub ids : ℕ → List Vehicle → ℕ
+ids id fleet = total (id_is id) fleet
+
+abbrev pub home_is : ℕ → ℕ → ℕ → ℕ → Vehicle → ℕ
+home_is kind x y n v = cond (eqb v.home.kind kind && eqb v.home.area_x x && eqb v.home.area_y y && eqb v.home.n n) 1 0
+
+abbrev pub homes : ℕ → ℕ → ℕ → ℕ → List Vehicle → ℕ
+homes kind x y n fleet = total (home_is kind x y n) fleet
+
+abbrev pub OfHome : Vehicle → Home → Type 0
+OfHome v h = (v.home.kind ≡ h.kind) × (v.home.area_x ≡ h.area_x) × (v.home.area_y ≡ h.area_y) × (v.home.n ≡ h.n)
+
+-- A record as it may be: an id that is not 0, a ride of at most 200 bytes, 1 to 8 places.
+abbrev pub well : Vehicle → Type 0
+well v = (0 < v.id) × (length v.ride ≤ 200) × (0 < length v.seats) × (length v.seats ≤ 8)
+
+-- The list as it may be: at most 256, each record well, no id and no home twice, and nobody in two places.
+abbrev pub sound_fleet : List Vehicle → Type 0
+sound_fleet fleet =
+  (length fleet ≤ 256) × all_of well fleet × ((id : ℕ) → ids id fleet ≤ 1)
+    × ((kind x y n : ℕ) → homes kind x y n fleet ≤ 1) × ((who : ℕ) → 0 < who → places who fleet ≤ 1)
+
+-- What is looked at for one record of a list.
+abbrev pub sat_once : List Vehicle → ℕ → Type 0
+sat_once fleet s = 0 < s → places s fleet ≤ 1
+
+abbrev pub passes : List Vehicle → Vehicle → Type 0
+passes fleet v =
+  well v × (ids v.id fleet ≤ 1) × (homes v.home.kind v.home.area_x v.home.area_y v.home.n fleet ≤ 1) × all_of (sat_once fleet) v.seats
+
+abbrev pub vacant : List ℕ → Type 0
+vacant [] = ⊤
+vacant (s ∷ rest) = (s ≡ 0) × vacant rest
+
+abbrev pub blank : List ℕ → List ℕ
+blank [] = []
+blank (_ ∷ rest) = 0 ∷ blank rest
+
+-- A record with others in its places, or with nobody.
+abbrev pub reseated : Vehicle → List ℕ → ℕ → Vehicle
+reseated v seats now =
+  record {
+    id = v.id; home = v.home; how = v.how; style = v.style; look = v.look; paint = v.paint; ride = v.ride; seats = seats; area_x = v.area_x;
+    area_y = v.area_y; touched = now;
+  }
+
+-- A record that has moved.
+abbrev pub carried : Vehicle → ℕ → List ℕ → ℕ → ℕ → Vehicle
+carried v how ride x y =
+  record {
+    id = v.id; home = v.home; how = how; style = v.style; look = v.look; paint = v.paint; ride = ride; seats = v.seats; area_x = x; area_y = y;
+    touched = v.touched;
+  }
+
+abbrev pub unseat : Vehicle → Vehicle
+unseat v = reseated v (blank v.seats) v.touched
+
+abbrev pub unseated : List Vehicle → List Vehicle
+unseated [] = []
+unseated (v ∷ rest) = unseat v ∷ unseated rest

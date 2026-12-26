@@ -1,6 +1,7 @@
 // furnishview - a picture of furnished floors with the roof off, or of the pieces one by one, to look at what furnish.rs and
 // furniture.rs make. Software renderer, FANG v2 frames (bridge/snapshot.mjs writes them to a PNG).
 //   furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH [FLOOR]]   the house of that plan seed: all storeys side by side, or one
+//   furnishview kind NAME N [PITCH [FLOOR]]                       the Nth sample of a kind of building (worldlib's samples.rs; roomcheck prints both)
 //   furnishview row HOUSE [PITCH]                               every kind of piece in rows, in the colours of house HOUSE
 // From Git Bash (build first: bash tools/wsl.sh EXAMPLES=furnishview tools/build-rustc.sh):
 //   MSYS_NO_PATHCONV=1 node bridge/snapshot.mjs --frames 1 --out build/p.png -- wsl -d rattle -u root -- /mnt/.../build/furnishview-rustc plan 7 3 2 800 560
@@ -14,11 +15,16 @@ use fang::render::Renderer;
 use worldgen::furnish::{
     floor_geo, furnish, kind_name, Piece, Rect, KINDS, OF_SEED,
 };
-use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
+use worldgen::hash::Seed;
+use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::houseplanner::house_plan;
 use worldgen::terrain::HOME_STOREY;
 use worldlib::furniture::{add_piece, Place};
 use worldlib::gfx::Pal;
+use worldlib::housewalk::{PlanSlot, GROUND_UP};
+use worldlib::samples::{inside, samples};
+use worldlib::sites::storey;
+use worldlib::town::HouseSpec;
 use worldlib::shapes::{pt, quad_pts};
 
 const W: i32 = 1280;
@@ -38,9 +44,7 @@ fn slab(b: &mut Batch, r: &Rect, ox: f64, h0: f64, h1: f64, col: Color) {
 }
 
 // The wall less the holes in it.
-fn draw_floor(b: &mut Batch, pal: &Pal, seed: u32, mw: i32, storeys: i32, w: f64, d: f64, only: Option<usize>) -> f64 {
-    let plan = house_plan(seed, mw, storeys);
-    let pieces = furnish(&plan, w, d, seed);
+fn draw_floor(b: &mut Batch, pal: &Pal, plan: &HousePlan, pieces: &Vec<Piece>, w: f64, d: f64, storey: f64, only: Option<usize>) -> f64 {
     let mut shown = 0;
     for k in 0..plan.floors.len() {
         if only.is_some() && only != Some(k) {
@@ -48,7 +52,7 @@ fn draw_floor(b: &mut Batch, pal: &Pal, seed: u32, mw: i32, storeys: i32, w: f64
         }
         let ox = (shown as f64) * (w + 60.0);
         shown += 1;
-        let geo = floor_geo(&plan, w, d, k);
+        let geo = floor_geo(plan, w, d, k);
         let cx = w / plan.cw as f64;
         let cy = d / plan.ch as f64;
         for room in plan.floors[k].rooms.iter() {
@@ -133,7 +137,7 @@ fn draw_floor(b: &mut Batch, pal: &Pal, seed: u32, mw: i32, storeys: i32, w: f64
             if p.floor != k {
                 continue;
             }
-            let at = Place { x: ox, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: -(k as f64) * HOME_STOREY, storey: HOME_STOREY };
+            let at = Place { x: ox, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: -(k as f64) * storey, storey: storey };
             add_piece(b, p, &at, pal);
         }
     }
@@ -171,15 +175,36 @@ fn draw_row(b: &mut Batch, pal: &Pal, house: u32) -> (f64, f64) {
     (w, d)
 }
 
+// What is built into storey k besides its furniture, moved from the world's frame (`all`, samples::inside) to the picture's, whose x runs
+// the other way: so the triangles are turned round.
+fn draw_fittings(b: &mut Batch, all: &Batch, s: &HouseSpec, k: usize, ox: f64) {
+    let (z0, z1) = ((s.level(k as i32) + GROUND_UP) * 0.01, (s.level(k as i32 + 1) + GROUND_UP) * 0.01);
+    for t in 0..all.colors.len() {
+        let p: Vec<Vec3> = (0..3).map(|c| all.positions[all.indices[t * 3 + c] as usize]).collect();
+        let mid = (p[0].y + p[1].y + p[2].y) as f64 / 3.0;
+        if mid < z0 - 0.02 || mid >= z1 - 0.02 {
+            continue;
+        }
+        let at: Vec<u32> = p.iter().map(|v| {
+            let to = Vec3::new(((ox + s.w * 0.5 - s.shift) * 0.01) as f32 - v.x, v.y - z0 as f32, v.z + ((s.d - s.front_b) * 0.01) as f32);
+            b.add_vertex(to)
+        }).collect();
+        b.mat = all.mats[t];
+        b.add_tri(at[0], at[2], at[1], all.colors[t]);
+    }
+    b.mat = MAT_PLAIN;
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut num: Vec<f64> = Vec::new();
-    for a in args.iter().skip(2) {
+    let kind = args.len() > 3 && args[1] == "kind";
+    for a in args.iter().skip(if kind { 3 } else { 2 }) {
         num.push(a.parse().expect("a number"));
     }
     let row = args.len() > 1 && args[1] == "row";
-    if !(row && num.len() >= 1) && !(args.len() > 1 && args[1] == "plan" && num.len() >= 5) {
-        eprintln!("usage: furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH] | furnishview row HOUSE [PITCH]");
+    if !kind && !(row && num.len() >= 1) && !(args.len() > 1 && args[1] == "plan" && num.len() >= 5) {
+        eprintln!("usage: furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH] | furnishview kind NAME N [PITCH [FLOOR]] | furnishview row HOUSE [PITCH]");
         std::process::exit(2);
     }
     let pal = Pal::new();
@@ -188,8 +213,29 @@ fn main() {
     let (span_x, span_y, pitch) = if row {
         let (w, d) = draw_row(&mut b, &pal, num[0] as u32);
         (w, d, if num.len() > 1 { num[1] } else { 32.0 })
+    } else if kind {
+        let all = samples(60);
+        let s = all.iter().filter(|s| s.name == args[2]).nth((num[0] as usize).max(1) - 1).expect("no such sample").spec;
+        let seed = Seed::new("dda");
+        let mut slot = PlanSlot::new(&seed, &s, 0, 0);
+        while !slot.ready() {
+            slot.furnish_next(&seed, &s);
+        }
+        let w = draw_floor(&mut b, &pal, &slot.plan, &slot.pieces, s.w, s.d, storey(s.civic), if num.len() > 2 { Some(num[2] as usize) } else { None });
+        let mut fittings = Batch::new();
+        inside(&mut fittings, &pal, &s);
+        let mut shown = 0;
+        for k in 0..slot.plan.floors.len() {
+            if num.len() <= 2 || num[2] as usize == k {
+                draw_fittings(&mut b, &fittings, &s, k, (shown as f64) * (s.w + 60.0));
+                shown += 1;
+            }
+        }
+        (w, s.d, if num.len() > 1 { num[1] } else { 62.0 })
     } else {
-        let w = draw_floor(&mut b, &pal, num[0] as u32, num[1] as i32, num[2] as i32, num[3], num[4], if num.len() > 6 { Some(num[6] as usize) } else { None });
+        let plan = house_plan(num[0] as u32, num[1] as i32, num[2] as i32);
+        let pieces = furnish(&plan, num[3], num[4], num[0] as u32);
+        let w = draw_floor(&mut b, &pal, &plan, &pieces, num[3], num[4], HOME_STOREY, if num.len() > 6 { Some(num[6] as usize) } else { None });
         (w, num[4], if num.len() > 5 { num[5] } else { 62.0 })
     };
     b.finish();

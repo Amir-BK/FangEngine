@@ -26,6 +26,7 @@ use worldgen::airfield::Airfield;
 use fang::math::{clamp, Quat, Vec3, PI};
 
 use crate::bikes::{self, BikeState};
+use crate::boatmodel;
 use crate::boats::{self, BoatState};
 use crate::cardrive::{self, CarState};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
@@ -45,6 +46,7 @@ pub const BRAKE: u16 = 16; // a car's handbrake, an aeroplane's wheel brakes
 pub const FLAPS: u16 = 32; // these two act when they go down
 pub const ASSIST: u16 = 64;
 pub const OPEN: u16 = 128; // a dive: the parachute
+pub const BELL: u16 = 16; // a bicycle's, where it has no handbrake: no step reads it, the server rings when it goes down
 
 pub const SUBSTEPS: u32 = 4; // of the flight model in a step
 
@@ -80,6 +82,22 @@ fn put64(out: &mut Vec<u8>, v: u64) {
     for k in 0..8 {
         out.push((v >> (8 * k)) as u8);
     }
+}
+
+fn get32(b: &[u8], at: usize) -> u32 {
+    let mut v = 0;
+    for k in 0..4 {
+        v |= (b[at + k] as u32) << (8 * k);
+    }
+    v
+}
+
+fn get64(b: &[u8], at: usize) -> u64 {
+    let mut v = 0;
+    for k in 0..8 {
+        v |= (b[at + k] as u64) << (8 * k);
+    }
+    v
 }
 
 // ---------------------------------------------------------------- the car
@@ -162,6 +180,15 @@ impl CarRide {
             put64(out, v);
         }
         out.push(self.style);
+    }
+
+    // What `put` wrote; None: not that many bytes.
+    pub fn get(b: &[u8]) -> Option<CarRide> {
+        if b.len() != 65 {
+            return None;
+        }
+        let f = |k: usize| get64(b, 8 * k);
+        Some(CarRide { x: f(0), y: f(1), angle: f(2), speed: f(3), steer: f(4), z: f(5), pitch: f(6), roll: f(7), style: b[64] })
     }
 }
 
@@ -265,6 +292,15 @@ impl BoatRide {
         put32(out, self.strokes);
         out.push(self.kind);
     }
+
+    // What `put` wrote; None: not that many bytes, or no kind of boat.
+    pub fn get(b: &[u8]) -> Option<BoatRide> {
+        if b.len() != 85 || b[84] as usize >= boatmodel::KINDS {
+            return None;
+        }
+        let f = |k: usize| get64(b, 8 * k);
+        Some(BoatRide { x: f(0), y: f(1), angle: f(2), vx: f(3), vy: f(4), rate: f(5), wheel: f(6), engine: f(7), stroke: f(8), stuck: f(9), strokes: get32(b, 80), kind: b[84] })
+    }
 }
 
 pub fn sail(world: &World, body: &mut Boat, ride: &mut BoatRide, press: &Press, scratch: &mut Vec<Obstacle>) -> bool {
@@ -336,6 +372,15 @@ impl BikeRide {
             put64(out, v);
         }
         out.push(self.pedals as u8 | (self.hard as u8) << 1);
+    }
+
+    // What `put` wrote; None: not that.
+    pub fn get(b: &[u8]) -> Option<BikeRide> {
+        if b.len() != 81 || b[80] > 3 {
+            return None;
+        }
+        let f = |k: usize| get64(b, 8 * k);
+        Some(BikeRide { at: [f(0), f(1), f(2)], vz: f(3), angle: f(4), speed: f(5), steer: f(6), lean: f(7), crank: f(8), spin: f(9), pedals: b[80] & 1 != 0, hard: b[80] & 2 != 0 })
     }
 }
 
@@ -561,12 +606,7 @@ impl Aircraft {
     // a wreck falls, the flight model runs, and what the plane ran into is a crash. (`world` is changed only in its caches, by the
     // look-up.)
     pub fn go(&mut self, world: &mut World, press: &Press, scratch: &mut Vec<Obstacle>) {
-        if self.plane.pos.x.abs() > flight::ORIGIN_REACH || self.plane.pos.z.abs() > flight::ORIGIN_REACH {
-            let at = self.place();
-            let (origin, _) = flight::origin_at(at[0], at[1]);
-            self.plane.shift((self.origin.0 - origin.0) as f32, (self.origin.1 - origin.1) as f32);
-            self.origin = origin;
-        }
+        self.follow();
         let rising = press.held & !self.held;
         self.held = press.held;
         if rising & ASSIST != 0 {
@@ -614,6 +654,22 @@ impl Aircraft {
             };
             wings = self.player.controls(&self.plane, &base, &k, STEP);
         }
+        self.run(world, &wings, &rotor, scratch);
+    }
+
+    // The origin comes along.
+    fn follow(&mut self) {
+        if self.plane.pos.x.abs() > flight::ORIGIN_REACH || self.plane.pos.z.abs() > flight::ORIGIN_REACH {
+            let at = self.place();
+            let (origin, _) = flight::origin_at(at[0], at[1]);
+            self.plane.shift((self.origin.0 - origin.0) as f32, (self.origin.1 - origin.1) as f32);
+            self.origin = origin;
+        }
+    }
+
+    // The step itself, with these controls (`wings` the An-2's, `rotor` the helicopter's). For one that was a wreck
+    // before the step: the height (metres) of what it comes down on.
+    fn run(&mut self, world: &mut World, wings: &Controls, rotor: &HeliControls, scratch: &mut Vec<Obstacle>) -> Option<f32> {
         let at = self.place();
         let (dx, dy) = (at[0] - self.near_at.0, at[1] - self.near_at.1);
         if !self.near_valid || dx * dx + dy * dy > flight::NEAR_REFRESH * flight::NEAR_REFRESH {
@@ -621,24 +677,138 @@ impl Aircraft {
             self.near_valid = true;
         }
         let near = world.airfield_near(self.near_at.0, self.near_at.1);
+        let mut under = None;
         if self.plane.crashed() {
             let floor = flight::under_wreck(world, &self.plane, self.origin, scratch);
             self.plane.fall(STEP, floor);
+            under = Some(floor);
         }
         let before = self.plane;
         {
             let ground = WorldGround::new(world, near, self.origin);
             if self.rotor {
-                self.plane.substeps_helicopter(SUBSTEPS, &rotor, &ground);
+                self.plane.substeps_helicopter(SUBSTEPS, rotor, &ground);
             } else {
-                self.plane.substeps(SUBSTEPS, &wings, &ground);
+                self.plane.substeps(SUBSTEPS, wings, &ground);
             }
         }
         flight::sweep(world, self.rotor, &mut self.plane, self.origin, &before, None);
+        under
+    }
+
+    // One step with nobody at the stick, as Flight::fly_alone has it by the frame; `alone`: how many there were before this one. The An-2
+    // goes on with the stick let go and its lever creeping back, the helicopter's cyclic lies over and its collective sinks. True: it has
+    // come to rest, as a wreck or on its wheels. Left on the ground at less than walking speed it is parked at once.
+    pub fn coast(&mut self, world: &mut World, alone: u16, scratch: &mut Vec<Obstacle>) -> bool {
+        self.follow();
+        if alone == 0 {
+            let rd = self.plane.readouts();
+            if !self.plane.crashed() && rd.on_ground && rd.ground_speed_kmh < flight::LEAVE_KMH {
+                self.park();
+                return true;
+            }
+            self.player.lever = self.plane.throttle;
+        }
+        self.held = 0;
+        let mut wings = Controls::new();
+        let time = (alone as f32 + 1.0) * STEP;
+        wings.throttle = self.player.lever * clamp(1.0 - (time - flight::IDLES_AFTER) / flight::IDLES_OVER, 0.0, 1.0);
+        wings.flaps = self.plane.flaps;
+        let under = self.run(world, &wings, &flight::LET_GO, scratch);
+        if self.plane.crashed() {
+            let lies = self.plane.crash_reason() != Crash::Obstacle || under.map_or(false, |floor| self.plane.pos.y <= floor + self.plane.wreck_height() + 0.05);
+            if lies {
+                self.plane.vel = Vec3::ZERO;
+                self.plane.omega = Vec3::ZERO;
+            }
+            return lies;
+        }
+        let stands = time > 2.0 && self.plane.readouts().on_ground && self.plane.vel.length_sq() < 0.25;
+        if stands {
+            self.park();
+        }
+        stands
+    }
+
+    // Where somebody leaves it in the air, and how fast.
+    pub fn leaves(&self) -> flight::Leaves {
+        flight::leaves(&self.plane, self.origin)
+    }
+
+    // It stands, and the engine is off.
+    fn park(&mut self) {
+        self.plane.vel = Vec3::ZERO;
+        self.plane.omega = Vec3::ZERO;
+        self.plane.rpm = 0.0;
+        self.plane.power = 0.0;
+        self.plane.throttle = 0.0;
+        self.player.lever = 0.0;
+        if self.rotor {
+            self.plane.heli = Some(HeliState::new());
+        }
+    }
+
+    // Somebody takes the stick of one that was without anybody: on the ground as Flight::board has it, in the air with the lever where it was
+    // left and nothing braked.
+    pub fn take(&mut self) {
+        let lever = self.player.lever;
+        let ground = self.plane.readouts().on_ground;
+        self.player.board(&self.plane);
+        if self.rotor || !ground {
+            self.player.parking = false;
+        }
+        if !ground {
+            self.player.lever = lever;
+        }
+        self.assist = !self.rotor;
+        self.flaps = self.plane.flaps;
+        self.held = 0;
     }
 }
 
 impl AirRide {
+    // What `put` wrote; None: not that many bytes.
+    pub fn get(b: &[u8]) -> Option<AirRide> {
+        if b.len() != 184 || b[148] > 7 || b[151] > 127 {
+            return None;
+        }
+        let w = |k: usize| get32(b, 4 * k);
+        let three = |k: usize| [w(k), w(k + 1), w(k + 2)];
+        Some(AirRide {
+            pos: three(0),
+            vel: three(3),
+            omega: three(6),
+            wheel_load: three(9),
+            att: [w(12), w(13), w(14), w(15)],
+            power: w(16),
+            throttle: w(17),
+            rpm: w(18),
+            flaps: w(19),
+            elev: w(20),
+            ail: w(21),
+            rud: w(22),
+            brakes: w(23),
+            steer_brk: w(24),
+            ap_int: w(25),
+            ground_below: w(26),
+            collective: w(27),
+            collective_cmd: w(28),
+            lever: w(29),
+            press: w(30),
+            notch: w(31),
+            vrs: w(32),
+            rotor_phase: w(33),
+            hand_lever: w(34),
+            hold: w(35),
+            flaps_set: w(36),
+            crash: b[148],
+            held: (b[149] as u16) | ((b[150] as u16) << 8),
+            flags: b[151],
+            origin: [get64(b, 152), get64(b, 160)],
+            near_at: [get64(b, 168), get64(b, 176)],
+        })
+    }
+
     pub fn chunk(&self) -> [i32; 2] {
         let p = vec3(self.pos);
         chunk_of((f64::from_bits(self.origin[0]) + p.x as f64) * GU, (f64::from_bits(self.origin[1]) + p.z as f64) * GU)
@@ -700,6 +870,67 @@ pub fn fly(world: &mut World, body: &mut Aircraft, ride: &mut AirRide, press: &P
     true
 }
 
+// An aircraft that somebody may leave in the air: its ride, and for how many steps nobody has been at the stick. 186 bytes.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Flown {
+    pub air: AirRide,
+    pub alone: u16,
+}
+
+impl Flown {
+    // What `put` wrote; None: not that many bytes.
+    pub fn get(b: &[u8]) -> Option<Flown> {
+        if b.len() != 186 {
+            return None;
+        }
+        Some(Flown { air: AirRide::get(&b[0..184])?, alone: (b[184] as u16) | ((b[185] as u16) << 8) })
+    }
+
+    pub fn put(&self, out: &mut Vec<u8>) {
+        self.air.put(out);
+        out.push(self.alone as u8);
+        out.push((self.alone >> 8) as u8);
+    }
+
+    // fleetair::PLANE or HELICOPTER.
+    pub fn kind(&self) -> u8 {
+        if self.air.flags & FLAG_ROTOR != 0 { crate::fleetair::HELICOPTER } else { crate::fleetair::PLANE }
+    }
+
+    // As numbers that one can fly on from.
+    pub fn body(&self) -> Aircraft {
+        let mut a = Aircraft::boarded(self.air.flags & FLAG_ROTOR != 0, Plane::new(Vec3::ZERO, 0.0), (0.0, 0.0));
+        a.sit_as(&self.air);
+        a
+    }
+}
+
+// One step of it, with what is pressed or (None) with nobody at the stick. Some(true): it has come to rest (only without anybody at the
+// stick). None: the next state would not be sound, and it stays as it was.
+pub fn fly_on(world: &mut World, ride: &mut Flown, press: Option<&Press>, scratch: &mut Vec<Obstacle>) -> Option<bool> {
+    let mut body = ride.body();
+    let mut rests = false;
+    let mut alone = 0;
+    match press {
+        Some(p) => {
+            if ride.alone > 0 && !body.plane.crashed() {
+                body.take();
+            }
+            body.go(world, p, scratch);
+        }
+        None => {
+            rests = body.coast(world, ride.alone, scratch);
+            alone = ride.alone.saturating_add(1);
+        }
+    }
+    let next = Flown { air: body.ride(), alone: alone };
+    if !next.air.sound() {
+        return None;
+    }
+    *ride = next;
+    Some(rests)
+}
+
 // ---------------------------------------------------------------- out of the door
 
 // All of a Dive.
@@ -720,6 +951,29 @@ pub struct DiveRide {
 }
 
 impl DiveRide {
+    // What `put` wrote; None: not that.
+    pub fn get(b: &[u8]) -> Option<DiveRide> {
+        if b.len() != 86 || b[84] > skydive::GLIDES || b[85] > 1 {
+            return None;
+        }
+        let f = |k: usize| get64(b, 8 * k);
+        let g = |k: usize| get32(b, 56 + 4 * k);
+        Some(DiveRide {
+            at: [f(0), f(1), f(2)],
+            vel: [f(3), f(4), f(5)],
+            pulled_at: f(6),
+            yaw: g(0),
+            tip: g(1),
+            open: g(2),
+            brakes: g(3),
+            front: g(4),
+            turn: g(5),
+            flare: g(6),
+            state: b[84],
+            braking: b[85] == 1,
+        })
+    }
+
     pub fn of(d: &Dive) -> DiveRide {
         let (braking, pulled_at) = d.inner();
         DiveRide {
@@ -755,6 +1009,13 @@ impl DiveRide {
 
     pub fn chunk(&self) -> [i32; 2] {
         chunk_of(f64::from_bits(self.at[0]), f64::from_bits(self.at[1]))
+    }
+
+    // The 86 bytes that `get` reads.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.put(&mut out);
+        out
     }
 
     pub fn sound(&self) -> bool {

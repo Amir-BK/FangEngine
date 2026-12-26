@@ -84,7 +84,7 @@ pub struct Loot {
     pub bodies: Vec<BodyRef>,         // more of them than the foes' own, for checks
     stored: Vec<Stored>,              // every searched body, with what is left in it
     pub shelves: Shelves,             // the things and fronts of the houses
-    started: bool,                    // the things near the start are there
+    pub(crate) started: bool,         // the things near the start are there
     target: Option<Target>,           // what E would do
     source: Option<Target>,           // of the search or the window
     pending: Vec<Stack>,              // what the search under way will find
@@ -855,7 +855,8 @@ pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece
 pub fn lay_house_with(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, arms: bool, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
-    let home = Home { plan: plan, w: s.w, d: s.d, planned: worldgen::civic::homes(s.civic), pieces: pieces };
+    let built = crate::civicrooms::in_the_way(s);
+    let home = Home { plan: plan, w: s.w, d: s.d, planned: worldgen::civic::homes(s.civic), pieces: pieces, built: &built };
     let lit = nightlights::lit_rooms(h, plan);
     let mut rolled: Vec<Rolled> = Vec::new();
     let mut things: Vec<(item::ItemId, usize)> = Vec::new();

@@ -1286,10 +1286,11 @@ fn bounds_of(list: &Vec<[f64; 3]>) -> ([f64; 3], [f64; 3]) {
 }
 
 // The furniture of a house as triangles: its fronts `open` or shut.
-fn triangles(pieces: &Vec<Piece>, pal: &Pal, open: f64) -> Vec<[[f64; 3]; 3]> {
+fn triangles(pieces: &Vec<Piece>, pal: &Pal, open: f64) -> Vec<(u32, [[f64; 3]; 3])> {
     let unit = pt(1.0, 0.0, 0.0).x as f64;
-    let mut solid: Vec<[[f64; 3]; 3]> = Vec::new();
-    for p in pieces.iter() {
+    let mut solid: Vec<(u32, [[f64; 3]; 3])> = Vec::new();
+    for (n, p) in pieces.iter().enumerate() {
+        let key = worldlib::survive_loot::piece_key(n, p);
         if p.state == REMOVED {
             continue;
         }
@@ -1306,7 +1307,7 @@ fn triangles(pieces: &Vec<Piece>, pal: &Pal, open: f64) -> Vec<[[f64; 3]; 3]> {
                 let v = b.positions[b.indices[3 * i + k] as usize];
                 tri[k] = [v.x as f64 / unit, v.z as f64 / unit, v.y as f64 / unit];
             }
-            solid.push(tri);
+            solid.push((key, tri));
         }
     }
     solid
@@ -1329,7 +1330,9 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
             there.x = at.0;
             there.y = at.1;
         }
-        let solid = if drawn { &open } else { &shut };
+        // (that drawer alone: a wardrobe's door beside it may swing over it)
+        let own = |k: u32| drawn && k == t.piece;
+        let solid: Vec<[[f64; 3]; 3]> = shut.iter().filter(|q| !own(q.0)).chain(open.iter().filter(|q| own(q.0))).map(|q| q.1).collect();
         out.inside += t.inside as u32;
         let points = corners(walk, &there, &meshes[t.stack.item as usize], &bounds[t.stack.item as usize]);
         let (lo, hi) = bounds_of(&points);

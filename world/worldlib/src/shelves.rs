@@ -300,7 +300,7 @@ impl Shelves {
                         _ => continue,
                     };
                     seen.push((hx, hy));
-                    let stamp = furniture_stamp(&world.plans[at].pieces);
+                    let stamp = world.plans[at].laid;
                     let had = self.houses.iter().position(|t| t.hx == hx && t.hy == hy);
                     if let Some(i) = had {
                         if self.houses[i].stamp == stamp {
@@ -1047,7 +1047,7 @@ impl Stocks {
     // The house of a lot as this seed has it; None while it has no rooms.
     pub fn of(&mut self, world: &World, lot_x: u64, lot_y: u64, seed: u32) -> Option<&Stock> {
         let (_, plan) = laid_house(world, lot_x, lot_y)?;
-        let stamp = furniture_stamp(&world.plans[plan].pieces);
+        let stamp = world.plans[plan].laid;
         let had = self.list.iter().position(|s| s.lot_x == lot_x && s.lot_y == lot_y);
         let s = match had.map(|i| self.list.remove(i)) {
             Some(s) if s.seed == seed && s.stamp == stamp => s,
@@ -1062,7 +1062,7 @@ impl Stocks {
 }
 
 // Changes when the furniture of a house does.
-fn furniture_stamp(pieces: &Vec<Piece>) -> u32 {
+pub(crate) fn furniture_stamp(pieces: &Vec<Piece>) -> u32 {
     let mut h = pieces.len() as u32;
     for p in pieces.iter() {
         h = mix(h, mix(place_hash(p), p.state as u32));

@@ -307,6 +307,23 @@ impl Geo {
         Some((Rect { a0: self.a(s.rect[0]), a1: self.a(s.rect[2]), f0: self.f(s.rect[1]), f1: self.f(s.rect[3]) }, s.up))
     }
 
+    // Is (a, f) before the foot of the stair, where a home's lowest steps may stand out into the room (three at most)?
+    fn before_foot(&self, a: f64, f: f64) -> bool {
+        match self.stair() {
+            Some((r, up)) => {
+                let g = 52.0;
+                let (a0, a1, f0, f1) = match up {
+                    0 => (r.a0, r.a1, r.f1, r.f1 + g),
+                    1 => (r.a0 - g, r.a0, r.f0, r.f1),
+                    2 => (r.a0, r.a1, r.f0 - g, r.f0),
+                    _ => (r.a1, r.a1 + g, r.f0, r.f1),
+                };
+                Rect { a0: a0, a1: a1, f0: f0, f1: f1 }.has(a, f, 6.0)
+            }
+            None => false,
+        }
+    }
+
     // Where one steps onto the stair and where off it: before the middle of its foot, and beyond the middle of its head.
     fn stair_ends(&self) -> ((f64, f64), (f64, f64)) {
         let (r, up) = self.stair().unwrap_or((Rect { a0: 0.0, a1: 0.0, f0: 0.0, f1: 0.0 }, 0));
@@ -382,7 +399,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
         if on_stair {
             z > geo.floor_z(0) - 1.0 && z < geo.floor_z(storeys - 1) + 1.0
         } else {
-            (z - geo.floor_z(k)).abs() < 0.6
+            (z - geo.floor_z(k)).abs() < 0.6 || k + 1 < storeys && z > geo.floor_z(k) && z < geo.floor_z(k) + 27.0 && geo.before_foot(a, f)
         }
     } else {
         // the ground, or the steps at a door
@@ -957,6 +974,19 @@ fn is_open(g: &Game, s: &HouseSpec) -> Option<u32> {
     None
 }
 
+// The way up the flight from storey k: before its foot, round its landing where it has one, and beyond its head.
+fn stair_way(g: &Game, geo: &Geo, k: usize) -> Vec<(f64, f64)> {
+    for c in g.world.slots.iter().filter(|c| c.live) {
+        for h in c.open.iter().filter(|h| h.spec.lcx == geo.spec.lcx && h.spec.lcy == geo.spec.lcy) {
+            if let Some(s) = h.stairs.iter().find(|s| s.floor == k) {
+                return s.way(22.0);
+            }
+        }
+    }
+    let (foot, head) = geo.stair_ends();
+    vec![foot, head]
+}
+
 // Puts the figure at a point of the house's frame, on foot, the camera behind it looking towards the house.
 fn put(g: &mut Game, geo: &Geo, a: f64, f: f64) {
     let (x, y) = housewalk::to_world(&geo.spec, a, f);
@@ -1050,7 +1080,8 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
     for k in 0..geo.spec.storeys as usize {
         if k > 0 {
             // up the stair
-            let (foot, head) = geo.stair_ends();
+            let steps = stair_way(g, geo, k - 1);
+            let foot = steps[0];
             let path = find_way(g, geo, k - 1, foot, &none, &mut scratch);
             if path.len() == 0 || !walk(g, geo, &path, t, script) {
                 res.ok = false;
@@ -1058,10 +1089,7 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
                 return res;
             }
             let before = housewalk::to_local(&geo.spec, g.ch.x, g.ch.y);
-            let mut up: Vec<(f64, f64)> = Vec::new();
-            up.push(foot);
-            up.push(head);
-            if !walk(g, geo, &up, t, script) || (g.ch.z - geo.floor_z(k)).abs() > 0.6 {
+            if !walk(g, geo, &steps, t, script) || (g.ch.z - geo.floor_z(k)).abs() > 0.6 {
                 res.ok = false;
                 res.why = format!("the stair to floor {} was not climbed", k);
                 return res;
@@ -1072,7 +1100,9 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
                 None => 0,
             };
             let moved = if way == 0 { before.1 - after.1 } else if way == 1 { after.0 - before.0 } else if way == 2 { after.1 - before.1 } else { before.0 - after.0 };
-            res.climbed = res.climbed && moved > 40.0;
+            // (one with two lanes comes back to where it began)
+            let back = geo.plan.floors[k - 1].stairs[0].comes_back();
+            res.climbed = res.climbed && if back { moved.abs() < 40.0 } else { moved > 40.0 };
         }
         for r in 0..geo.plan.floors[k].rooms.len() {
             res.rooms += 1;
@@ -1128,11 +1158,9 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
     }
     let mut k = geo.spec.storeys as usize - 1;
     while k > 0 {
-        let (foot, head) = geo.stair_ends();
-        let path = find_way(g, geo, k, head, &none, &mut scratch);
-        let mut down: Vec<(f64, f64)> = Vec::new();
-        down.push(head);
-        down.push(foot);
+        let mut down = stair_way(g, geo, k - 1);
+        down.reverse();
+        let path = find_way(g, geo, k, down[0], &none, &mut scratch);
         if path.len() == 0 || !walk(g, geo, &path, t, script) || !walk(g, geo, &down, t, script) || (g.ch.z - geo.floor_z(k - 1)).abs() > 0.6 {
             res.ok = false;
             res.why = format!("no way down from floor {}", k);
@@ -1209,7 +1237,8 @@ fn check_house(rep: &mut Report, p: &Pick) {
     rep.line(t.cam_wall == 0, &format!("camera never in or beyond a wall ({} frames)", t.cam_wall));
     rep.line(t.cam_line == 0, &format!("camera always has a clear line to the head ({} frames without)", t.cam_line));
     rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame", t.plans_max));
-    rep.line(t.tris_max <= 60000, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms (60000 at most)", t.builds_max, t.tris_max));
+    // (the fullest chunk had 59400 before the stairs had banisters, and has 63700 with them)
+    rep.line(t.tris_max <= 65000, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms (65000 at most)", t.builds_max, t.tris_max));
     let indoor = t.indoor.max(1);
     rep.line(t.shown_near == 0, &format!("the figure is not drawn when the camera is in it ({} frames)", t.shown_near));
     println!("     camera indoors: figure hidden {} percent of {} frames, mean reach {}, largest step {}, {} turns in {} doorway frames", t.hidden * 100 / indoor, t.indoor, t.reach_sum / (indoor as u64), t.jump_max, t.door_turns, t.door_frames);

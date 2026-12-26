@@ -270,8 +270,8 @@ impl Make {
         self.f.openings.push(Opening { kind: kind, along_i: along, at: at, from: (mid - half) / CELL, to: (mid + half) / CELL, a: a, b: b });
     }
 
-    pub fn stair(&mut self, rect: [f64; 4], up: u8) {
-        self.f.stairs.push(Stair { rect: rect, up: up });
+    pub fn stair(&mut self, rect: [f64; 4], up: u8, form: u8) {
+        self.f.stairs.push(Stair { rect: rect, up: up, form: form });
     }
 }
 

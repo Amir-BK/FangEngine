@@ -11,6 +11,7 @@ use worldgen::furnish::{self, stands_on, Piece, PLACED, REMOVED};
 use crate::doors::DoorAt;
 use crate::housewalk::{self, enter_box, to_local, HouseWalk, PlanSlot, NOT_APPLIED};
 use crate::indoors::piece_along;
+use crate::shelves::furniture_stamp;
 use crate::sites;
 use crate::world::World;
 
@@ -110,6 +111,7 @@ impl PlanSlot {
                 self.pieces.retain(|q| q.state != REMOVED || q.kind != p.kind || q.floor != p.floor || q.x != p.x || q.y != p.y);
             }
         }
+        self.laid = furniture_stamp(&self.pieces);
     }
 
     // Is this placed piece broken?

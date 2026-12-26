@@ -7,7 +7,7 @@
 // (housecheck golden, tools/golden/houses.mjs) shows the raw seed's plan, fallback and no-stair cases included.
 // std only, no closures.
 
-use crate::houseplan::{HousePlan, Floor, Room as OutRoom, Wall, Opening, Stair, ROOM_HALL, ROOM_LIVING, ROOM_KITCHEN, ROOM_BEDROOM, ROOM_BATHROOM, OPEN_FRONT, OPEN_BACK, OPEN_INNER, OPEN_WINDOW};
+use crate::houseplan::{FORM_STRAIGHT, HousePlan, Floor, Room as OutRoom, Wall, Opening, Stair, ROOM_HALL, ROOM_LIVING, ROOM_KITCHEN, ROOM_BEDROOM, ROOM_BATHROOM, OPEN_FRONT, OPEN_BACK, OPEN_INNER, OPEN_WINDOW};
 use crate::houserooms::{Plan, Room, LIVING, KITCHEN, BEDROOM, HALL, KIND_FRONT, KIND_INNER, UNIT, Ctx};
 use crate::housestairs::plan_stairs;
 use crate::housewalls::{plan_template, Piece};
@@ -348,6 +348,7 @@ fn convert_floor(plan: &Plan, pieces: &Vec<Piece>, stair: Option<&crate::housest
         stairs.push(Stair {
             rect: [s.i as f64, s.j as f64, (s.i + s.w) as f64, (s.j + s.h) as f64],
             up,
+            form: FORM_STRAIGHT,
         });
     }
     Floor { rooms, walls, openings, stairs }

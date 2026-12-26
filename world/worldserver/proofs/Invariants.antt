@@ -4,11 +4,16 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.areas.specs use all_of, folk_short, holder_short, house_short, placed_short
 from Rattle.worldserver.crate.given use
-    horde-impl-Horde-told-given, island-impl-Island-remember-given, island-kept_list-given, island-kept_owed-given, island-pieces_of-given, others-given
+    horde-impl-Horde-told-given, island-impl-Island-remember-given, island-impl-Island-rolling-given, island-kept_list-given, island-kept_owed-given, island-pieces_of-given, others-given, rides-impl-Rides-rolling-given
 
 abbrev pub others {𝓁} : others-given {𝓁, _}
 others = record {
   loop-i = λ now. length now.out ≤ 63;
+}
+
+abbrev pub island-impl-Island-rolling {𝓁} : island-impl-Island-rolling-given {𝓁, _}
+island-impl-Island-rolling = record {
+  divers = λ now. length now.list ≤ 64;
 }
 
 abbrev pub island-impl-Island-remember {𝓁} : island-impl-Island-remember-given {𝓁, _}
@@ -40,4 +45,9 @@ island-kept_list = record {
 abbrev pub island-kept_owed {𝓁} : island-kept_owed-given {𝓁, _}
 island-kept_owed = record {
   loop-o = λ now. length now.v ≤ 64;
+}
+
+abbrev pub rides-impl-Rides-rolling {𝓁} : rides-impl-Rides-rolling-given {𝓁, _}
+rides-impl-Rides-rolling = record {
+  loop-u = λ now. length now.list ≤ 64;
 }

@@ -51,6 +51,7 @@ mod thrill;
 mod sites;
 mod steady;
 mod swim;
+mod testmap;
 mod view;
 mod wildlife;
 
@@ -106,6 +107,7 @@ fn main() {
     if part("thrill") { thrill::run(&mut c); }
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
+    if part("testmap") { testmap::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("lens") { lens::run(&mut c); }
     if part("pads") { pads::run(&mut c); }

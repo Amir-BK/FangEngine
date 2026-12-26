@@ -9,12 +9,13 @@ use fang::color::Color;
 use survival::item::{self, ItemId};
 use worldgen::civic::{FISH_HALL, HARBOUR_OFFICE, LIGHT_KEEPER, WAREHOUSE};
 use worldgen::furnish::{furnish_room, Piece, BOOKSHELF, CHAIR, COAT_STAND, COUNTER, DESK, FRIDGE, SINK, SOFA, TABLE, WARDROBE};
-use worldgen::houseplan::{HousePlan, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
+use worldgen::houseplan::{FORM_STRAIGHT, HousePlan, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk, GROUND_UP, OUTER_T};
 use crate::obstacle::Obstacle;
+use crate::stairs::Flight;
 use crate::town::{Frame, HouseSpec};
 use crate::wharf::{self, piece, Make};
 
@@ -34,7 +35,7 @@ pub const GALLERY: f64 = 100.0; // over the floor
 pub const GALLERY_FROM: f64 = 640.0; // x of its edge
 pub const LORRY: [f64; 3] = [300.0, 75.0, 130.0]; // the sliding door's middle (x), half its width and its height
 pub const HIGH_SILL: f64 = 110.0; // the warehouse's windows over its floor
-pub const STEPS: usize = 10; // of the stair to the gallery
+pub const STEPS: usize = 14; // of the stair to the gallery
 // crates on the floor beside the lorry's way: x0, x1, y0, y1, height
 pub const FREIGHT: [[f64; 5]; 4] = [[238.0, 300.0, 24.0, 84.0, 44.0], [302.0, 366.0, 24.0, 84.0, 36.0], [258.0, 318.0, 30.0, 78.0, 74.0], [330.0, 390.0, 150.0, 210.0, 30.0]];
 
@@ -194,7 +195,7 @@ fn office(s: &HouseSpec, w: f64, h: f64) -> HousePlan {
         m.hole(OPEN_WINDOW, false, w, 290.0, 30.0, 0, -1);
         m.hole(OPEN_WINDOW, true, 0.0, 120.0, 24.0, 1, -1);
         if k == 0 {
-            m.stair([23.5, 4.0, 27.0, 13.0], 0);
+            m.stair([23.5, 4.0, 27.0, 13.0], 0, FORM_STRAIGHT);
             m.hole(OPEN_FRONT, true, h, s.w * 0.5, 21.0, 0, -1);
             m.hole(OPEN_BACK, true, 0.0, 320.0, 21.0, 0, -1);
             for x in [80.0, 368.0] {
@@ -223,22 +224,26 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         put(COUNTER, 130.0, 278.0, 130.0, 24.0, 28.0, 0);
         put(CHAIR, 130.0, 250.0, 15.0, 15.0, 30.0, 0);
         put(BOOKSHELF, wall, 215.0, 46.0, 12.0, 70.0, 1);
-        put(SOFA, w - 32.0, 344.0, 62.0, 28.0, 27.0, 3);
+        put(SOFA, w - 32.0, 340.0, 62.0, 28.0, 27.0, 3);
+        // a table to fill in papers at
+        put(TABLE, 312.0, 210.0, 62.0, 34.0, 25.0, 0);
+        put(CHAIR, 312.0, 184.0, 15.0, 15.0, 30.0, 0);
+        put(CHAIR, 312.0, 236.0, 15.0, 15.0, 30.0, 2);
         put(COAT_STAND, 28.0, d - 30.0, 12.0, 12.0, 54.0, 2);
     } else if kind == FILES && s.civic == HARBOUR_OFFICE {
-        for x in [46.0, 94.0, 188.0] {
+        for x in [46.0, 188.0] {
             put(BOOKSHELF, x, wall, 46.0, 12.0, 70.0, 0);
         }
         put(BOOKSHELF, wall, 148.0, 46.0, 12.0, 70.0, 1);
         put(TABLE, 110.0, 92.0, 62.0, 34.0, 25.0, 0);
-        put(WARDROBE, 224.0, 90.0, 38.0, 20.0, 62.0, 3);
+        put(WARDROBE, 234.0, 90.0, 38.0, 20.0, 62.0, 3); // its back to the wall of the lobby
     } else if kind == CHARTS {
         put(TABLE, 140.0, 292.0, 96.0, 56.0, 27.0, 0); // the chart table
         put(DESK, 300.0, d - 38.0, 60.0, 28.0, 26.0, 2);
         put(CHAIR, 300.0, d - 66.0, 15.0, 15.0, 30.0, 0);
         put(WARDROBE, OUTER_T + 11.0, 230.0, 38.0, 20.0, 62.0, 1);
-        put(COUNTER, w - OUTER_T - 14.0, 344.0, 62.0, 26.0, 27.0, 3);
-        put(BOOKSHELF, w - OUTER_T - 6.5, 248.0, 46.0, 12.0, 60.0, 3);
+        put(COUNTER, w - OUTER_T - 14.0, 340.0, 62.0, 26.0, 27.0, 3);
+        put(BOOKSHELF, wall, 347.0, 46.0, 12.0, 60.0, 1); // in the corner past the window at 290
     } else if kind == RADIO {
         put(DESK, 70.0, 30.0, 70.0, 28.0, 26.0, 0); // the set stands on it
         put(CHAIR, 70.0, 62.0, 15.0, 15.0, 30.0, 2);
@@ -277,7 +282,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
             }
         }
         put(COUNTER, 390.0, OUTER_T + 14.0, 90.0, 26.0, 27.0, 0);
-        put(FRIDGE, 442.0, d - OUTER_T - 14.0, 26.0, 24.0, 58.0, 2);
+        put(FRIDGE, 175.0, OUTER_T + 14.0, 26.0, 24.0, 58.0, 0);
     } else if kind == COLD {
         for x in [520.0, 580.0, 640.0] {
             put(BOOKSHELF, x, OUTER_T + 8.0, 54.0, 16.0, 66.0, 0);
@@ -304,6 +309,14 @@ pub fn tread(s: &HouseSpec, k: usize) -> Block {
     let run = (GALLERY_FROM - 480.0) / STEPS as f64;
     let x = 480.0 + (k as f64) * run;
     over_floor(s, x, x + run, OUTER_T, 62.0, 0.0, GALLERY * ((k + 1) as f64) / STEPS as f64)
+}
+
+// And the whole of it, as it is drawn.
+pub fn flight(s: &HouseSpec) -> Flight {
+    let mut q = Flight::new(0, over_floor(s, 480.0, GALLERY_FROM, OUTER_T, 62.0, 0.0, GALLERY), 1, FORM_STRAIGHT, false);
+    q.open = true;
+    q.rails = [false, true, false];
+    q
 }
 
 // The warehouse's lorry door, its windows high up, the gallery, the roof that one can walk on and the stack that leads there.

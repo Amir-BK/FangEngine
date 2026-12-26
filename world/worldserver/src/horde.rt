@@ -9,6 +9,8 @@ use minds::senses::{self, Ear, Track};
 use minds::standin::{self as rules, Act, Blow};
 use wire::near;
 use wire::tell::{self, Tell};
+use worldlib::boatmodel::ROW;
+use worldlib::fleet::{BIKE, BOAT, CAR, HELICOPTER, PLANE};
 use worldlib::horde::{residents, Body, Herd, Resident, Wish};
 use worldlib::standin::loud;
 use worldlib::walker::{Feet, SNEAKS, SWIMS};
@@ -16,6 +18,7 @@ use worldlib::world::World;
 
 use crate::dice::Dice;
 use crate::island::{shifted, Player};
+use crate::rides::{Rides, BELL_HEARD, CRASH_HEARD, WRECK_HEARD};
 use crate::standin::{self, Quarry as Prey, Standin};
 
 /// The residents of chunks so near to somebody, both ways, are awake; one that is farther than STAYS from everybody is not.
@@ -41,6 +44,11 @@ const SWIMMING: u32 = 15360;
 const CRY: u32 = 84480;
 const SHRIEK: u32 = 166400;
 pub const SEARCHING: u32 = 56320;
+/// A car that moves, in the same measure (450 units), and one that goes 600 units a second (18 m/s) or faster (900).
+const MOTOR: u32 = 115200;
+const MOTOR_MOST: u32 = 230400;
+/// ... that speed, as wire's Roll has speeds: eighths of a unit a second.
+const FLAT_OUT: u16 = 4800;
 /// A figure that is quicker than this (200 game units a second, in 256ths) runs, and one that is slower than that stands.
 const RUNS: u16 = 51200;
 const STANDS: u16 = 2560;
@@ -59,6 +67,10 @@ struct Figure {
     area: (u16, u16),
     speed: u16,
     since: u32,
+    /// It sits in a car, a motor boat, the ferry or an aircraft: none sees it or gets hold of it.
+    unseen: bool,
+    /// It sits in a car, a boat or an aircraft, or on a bicycle: it makes no steps.
+    rides: bool,
 }
 
 /// A noise, and where one goes to look that hears it.
@@ -146,10 +158,10 @@ fn find(figures: &[Figure], who: u16) -> Option<Figure> {
     None
 }
 
-/// Where somebody is whom a zombie can get hold of: not one who has only just come.
+/// Where somebody is whom a zombie can get hold of: not one who has only just come, nor one who sits where `unseen` says.
 fn known(figures: &[Figure], who: u16) -> Option<Feet> {
     match find(figures, who) {
-        Some(f) if f.since >= UNNOTICED => Some(f.feet),
+        Some(f) if f.since >= UNNOTICED && !f.unseen => Some(f.feet),
         _ => None,
     }
 }
@@ -163,6 +175,14 @@ fn state_of(m: Mind) -> u8 {
         Mind::Sees => 3,
         Mind::Hunts => 4,
     }
+}
+
+/// How far a car is heard that goes so fast.
+fn motor(eighths: u16) -> u32
+    ensures { result ≤ 230400 }
+{
+    let fast = if eighths < FLAT_OUT { eighths } else { FLAT_OUT };
+    MOTOR + (MOTOR_MOST - MOTOR) * (fast as u32) / (FLAT_OUT as u32)
 }
 
 /// One of them as a message has it, for one who is in this chunk.
@@ -182,13 +202,17 @@ impl Horde {
     }
 
     #[unconfined]
-    fn figures(players: &[Player]) -> Vec<Figure> {
+    fn figures(players: &[Player], rides: &Rides) -> Vec<Figure> {
         let mut out: Vec<Figure> = Vec::new();
         for p in players {
             if p.here && p.placed {
                 let s = p.feet.seen();
                 let c = p.feet.chunk();
-                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 } });
+                let kind = rides.kind_of(p.who);
+                // (nor one who is in the air, or in a motor boat or the ferry; who rows is seen, as a cyclist is)
+                let engined = kind == Some(BOAT) && rides.style_of(p.who) != Some(ROW);
+                let shut = engined || kind == Some(CAR) || kind == Some(PLANE) || kind == Some(HELICOPTER) || p.seat.dive.is_some();
+                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 }, unseen: shut, rides: shut || kind == Some(BIKE) || kind == Some(BOAT) });
             }
         }
         out
@@ -364,7 +388,7 @@ impl Horde {
     /// The footsteps of this moment.
     fn steps(&mut self, figures: &[Figure]) {
         for f in figures {
-            if f.speed > STANDS && f.since >= UNNOTICED && self.clock.wrapping_add(f.who as u32 * 5) % STEP_EVERY == 0 {
+            if !f.rides && f.speed > STANDS && f.since >= UNNOTICED && self.clock.wrapping_add(f.who as u32 * 5) % STEP_EVERY == 0 {
                 let loud = if f.feet.state & SWIMS != 0 {
                     SWIMMING
                 } else if f.feet.state & SNEAKS != 0 {
@@ -379,6 +403,25 @@ impl Horde {
         }
     }
 
+    /// What the vehicles make: an engine that moves, every 18 steps as steps are; a car or an aircraft that runs into something; a bicycle's bell.
+    #[unconfined]
+    fn vehicles(&mut self, world: &World, rides: &Rides) {
+        for m in rides.motors(world) {
+            if self.clock.wrapping_add(m.id.wrapping_mul(5)) % STEP_EVERY == 0 {
+                let s = m.at.seen();
+                self.noise(Place { x: s.x, y: s.y, z: s.z }, motor(m.eighths));
+            }
+        }
+        for h in rides.heard() {
+            // (a crash and a bell as in the game for one, where who comes off a bicycle is not heard by them)
+            let loud = if h.what == CRASH_HEARD || h.what == WRECK_HEARD { SHRIEK } else if h.what == BELL_HEARD { CRY } else { 0 };
+            if loud > 0 {
+                let s = h.at.seen();
+                self.noise(Place { x: s.x, y: s.y, z: s.z }, loud);
+            }
+        }
+    }
+
     /// Whom it sees when it looks round now: the choice between all of them.
     #[unconfined]
     fn looks(&mut self, world: &World, figures: &[Figure], z: &Zombie) -> u16 {
@@ -386,7 +429,7 @@ impl Horde {
         let mut seen: Vec<Seen> = Vec::new();
         for f in figures {
             let d = gap(&here, &f.at);
-            if f.since >= UNNOTICED && senses::in_sight(d, f.feet.state & SNEAKS != 0) && self.herd.sees(world, &z.body, &f.feet) {
+            if f.since >= UNNOTICED && !f.unseen && senses::in_sight(d, f.feet.state & SNEAKS != 0) && self.herd.sees(world, &z.body, &f.feet) {
                 seen.push(Seen { who: f.who, at: f.at, gap: d });
             }
         }
@@ -437,12 +480,16 @@ impl Horde {
             z.sees = if z.head.rest > 0 { 0 } else { self.looks(world, figures, &z) };
         }
         let seen = match find(figures, z.sees) {
-            Some(f) if z.sees != 0 => Some(Quarry { who: f.who, at: f.at }),
+            Some(f) if z.sees != 0 && !f.unseen => Some(Quarry { who: f.who, at: f.at }),
             _ => None,
         };
         let after = z.head.mind == Mind::Sees || z.head.mind == Mind::Hunts;
         let heard = if after || seen.is_some() || z.head.rest > 0 { None } else { self.hears(world, &z, count) };
-        let lost = if z.head.after == 0 { None } else { find(figures, z.head.after).map(|f| f.at) };
+        // (one who has got into a car or an aircraft is not known of any more: it goes to look where it saw them last)
+        let lost = match find(figures, z.head.after) {
+            Some(f) if z.head.after != 0 && !f.unseen => Some(f.at),
+            _ => None,
+        };
         let (east, south) = self.dice.ring(5000, 300, 400);
         let way = Place { x: here.x.wrapping_add(east.wrapping_mul(256)).wrapping_sub(1280000), y: here.y.wrapping_add(south.wrapping_mul(256)).wrapping_sub(1280000), z: here.z };
         let rolls = Rolls { long: (self.dice.below(1024) % 1024) as u16, way };
@@ -484,12 +531,13 @@ impl Horde {
 
     /// One step of all of them. `landing`: nobody lives near where players arrive.
     #[unconfined]
-    pub fn step(&mut self, world: &World, players: &[Player], landing: &Feet) {
+    pub fn step(&mut self, world: &World, players: &[Player], rides: &Rides, landing: &Feet) {
         self.clock = self.clock.wrapping_add(1);
         self.standin.begins();
-        let figures = Horde::figures(players);
+        let figures = Horde::figures(players, rides);
         self.people(world, &figures, landing);
         self.steps(&figures);
+        self.vehicles(world, rides);
         self.herd.begin();
         for z in self.list.iter() {
             self.herd.put(&z.body, z.head.mind == Mind::Sees || z.head.mind == Mind::Hunts);
