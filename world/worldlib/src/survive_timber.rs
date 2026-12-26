@@ -157,6 +157,13 @@ impl Survival {
         if l.told != logs::LANDED {
             return;
         }
+        // (a house that is on its way down under it holds it until it lies: then the log comes down onto the rubble)
+        if world.ruins.list.iter().any(|r| !r.lies() && (0..9).any(|k| {
+            let p = l.point(l.high * k as f64 / 8.0);
+            r.over(p[0], p[1], 10.0)
+        })) {
+            return;
+        }
         let mut propped = false;
         for k in 0..l.n {
             let (h0, h1) = l.ends(k);

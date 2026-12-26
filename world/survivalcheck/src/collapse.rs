@@ -9,6 +9,7 @@ use survival::craft;
 use survival::foe;
 use survival::item::{self, ItemId};
 use survival::needs::Needs;
+use survival::timber;
 use survival::npc::{Level, Nature, Role};
 use survival::senses::Mind;
 use survival::weapon;
@@ -17,6 +18,7 @@ use worldlib::blocks::{self, Built};
 use worldlib::survive_craft::CraftProp;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
+use worldlib::logs::{self, Log};
 use worldlib::ruins;
 use worldlib::survive::EventKind;
 use worldlib::survive_harm::{By, Harmed};
@@ -614,6 +616,46 @@ fn what_is_left(c: &mut Check, g: &mut Game) {
     raise(g);
 }
 
+// A trunk that leaned on the house comes down onto its rubble, and only when the house lies.
+fn a_log_on_it(c: &mut Check, g: &mut Game) {
+    let s = match a_home(g, 0) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let at = point(&s, 0.5, 1.0, 170.0);
+    let z = g.world.footing(at.0, at.1);
+    let high = 420.0;
+    let mut l = Log { x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+    l.rest = g.world.stops_at(&l);
+    let before = l.rest;
+    g.world.logs.add(l, at.0, at.1);
+    let far = point(&s, 0.5, 1.0, 700.0);
+    let fz = g.world.footing(far.0, far.1);
+    stand_at(g, far, fz, false);
+    wait(g, 30);
+    let held = g.world.logs.list[0].rest;
+    let mut early = !g.world.crack(&s, 0.05);
+    let mut down = false;
+    for _n in 0..600 {
+        frame(g, &input(0, 0));
+        let lies = g.world.ruins.list.iter().any(|r| r.lies());
+        down = down || lies;
+        early = early || (!lies && g.world.logs.list[0].rest != held);
+    }
+    let l = g.world.logs.list[0];
+    // how close it comes to what is under it, along the part that is over the footprint
+    let mut gap = 1.0e9;
+    for k in 0..41 {
+        let h = l.high * k as f64 / 40.0;
+        let p = l.point(h);
+        if worldlib::housechange::over(&s, p[0], p[1], 0.0) {
+            gap = f64::min(gap, p[2] - l.thick(h) - g.world.footing(p[0], p[1]));
+        }
+    }
+    let ok = down && !early && held == before && l.rest > before + 0.1 && l.lies() && gap.abs() < 8.0;
+    c.line(ok, &format!("a log that leaned on it waits for the house to lie and comes down onto the rubble: it leant {:.2} and lies at {:.2} radians, {:.0} units over the rubble", before, l.rest, gap));
+}
+
 pub fn run(c: &mut Check) {
     let mut g = game();
     thresholds(c, &mut g);
@@ -629,4 +671,6 @@ pub fn run(c: &mut Check) {
     others(c, &mut g);
     let mut g = game();
     what_is_left(c, &mut g);
+    let mut g = game();
+    a_log_on_it(c, &mut g);
 }
