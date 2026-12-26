@@ -44,9 +44,10 @@ pub enum GameMode {
     Sandbox,
     Onslaught,
     Online,
+    TestMap, // worldlib's testmap.rs
 }
 
-pub const MODE_COUNT: i32 = 7;
+pub const MODE_COUNT: i32 = 8;
 
 impl GameMode {
     pub fn index(&self) -> i32 {
@@ -58,6 +59,7 @@ impl GameMode {
             GameMode::Sandbox => 4,
             GameMode::Onslaught => 5,
             GameMode::Online => 6,
+            GameMode::TestMap => 7,
         }
     }
 
@@ -70,7 +72,8 @@ impl GameMode {
             3 => GameMode::Flight,
             4 => GameMode::Sandbox,
             5 => GameMode::Onslaught,
-            _ => GameMode::Online,
+            6 => GameMode::Online,
+            _ => GameMode::TestMap,
         }
     }
 
@@ -87,6 +90,7 @@ impl GameMode {
             GameMode::Sandbox => "Sandbox",
             GameMode::Onslaught => "Onslaught",
             GameMode::Online => "Online",
+            GameMode::TestMap => "Test Map",
         }
     }
 
@@ -99,6 +103,7 @@ impl GameMode {
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
             GameMode::Onslaught => "Endless zombie horde instancing arena",
             GameMode::Online => "Walk the island together with other players",
+            GameMode::TestMap => "A small island with every vehicle and item, no zombies",
         }
     }
 
@@ -111,12 +116,13 @@ impl GameMode {
             GameMode::Sandbox => "sandbox",
             GameMode::Onslaught => "onslaught",
             GameMode::Online => "online",
+            GameMode::TestMap => "testmap",
         }
     }
 
     // One of the ways to play the survival game?
     pub fn survival(&self) -> bool {
-        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift
+        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift || *self == GameMode::TestMap
     }
 
     pub fn from_key(s: &str) -> Option<GameMode> {
@@ -135,6 +141,8 @@ impl GameMode {
             Some(GameMode::Onslaught)
         } else if t == "online" {
             Some(GameMode::Online)
+        } else if t == "testmap" {
+            Some(GameMode::TestMap)
         } else {
             None
         }

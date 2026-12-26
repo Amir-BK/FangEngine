@@ -1232,7 +1232,7 @@ impl Survival {
                 return Some("no radio tower here".to_string());
             }
             if !self.mode.beacon {
-                return Some("not in hardcore survival".to_string());
+                return Some(self.not_here().to_string());
             }
             if full != self.signal.full() {
                 self.throw_switch();
@@ -1241,7 +1241,7 @@ impl Survival {
         }
         let sent = word == "band" || word == "brute" || word == "horde" || word == "stalker";
         if (sent && !self.mode.hunts) || (word == "crate" && !self.mode.crates) {
-            return Some("not in hardcore survival".to_string());
+            return Some(self.not_here().to_string());
         }
         if word == "crate" {
             self.drops.called = true;
@@ -1256,6 +1256,11 @@ impl Survival {
             return Some("they are coming".to_string());
         }
         None
+    }
+
+    // What the console says to a word that this way to play does without.
+    fn not_here(&self) -> &'static str {
+        if self.foes.nobody { "not on the test map (zombies 6 brings some)" } else { "not in hardcore survival" }
     }
 
     // The parts of the state, in the order report() shows them.

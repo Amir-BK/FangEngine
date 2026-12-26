@@ -25,7 +25,7 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 ## Choosing one
 
 - **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
-- **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore.
+- **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore, `FANG_TEST_MAP=1` beside it the Test Map (below).
 - **Voxel Build Mode** follows the mode; `FANG_VOXEL_BUILD=1` or `0` turns it on or off in either, also from the launcher. (The owner, 25 December 2026: cubes of 1.2 m clash with the look of the game and are not the
   building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both.)
 - **Building with blueprints** ([player-building.md](player-building.md)) is in both modes; "Blueprint Building" in the options (Audio & HUD) turns it off, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. Where there are no cubes, T is its key.
@@ -33,6 +33,16 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
   and the console show it. It is not kept in the save. A server's zombies go by `fast`, so hardcore's are slower and fewer of them are ferals. Crates and fights are not on a server yet (slice 5 of
   [multiplayer.md](multiplayer.md)): that slice must ask the mode what it may do.
 - **Checked** by `survivalcheck hardcore`: a day and a night of both side by side.
+
+## The Test Map
+
+For trying things out without looking for them: the last Game Mode in the launcher, `tools\testmap.cmd`, or `FANG_TEST_MAP=1` beside `FANG_SURVIVAL=1`. It is not a `Mode` of its own, so a server does not have it: it is arcade's rules with nobody sent
+after the player, on an island of 1.5 km radius (`worldlib/src/testmap.rs`). `FANG_ISLAND_KM` still makes it larger.
+
+- **At the start,** on the airfield's apron: every car shape, every bicycle, a full stack of every item in rows by kind, and the aircraft the airfield has. A new item or bicycle lies there by itself; a new car shape needs its line in `CARS`, or `survivalcheck testmap` fails.
+- **At the nearest shore** that suits them, a few hundred metres away: a rowing boat, a motor boat and the ferry. `tp boat` and `tp boat ferry` in the console (F1) lead there, `tp spawn` back.
+- **Nobody lives there** and nobody comes at night; `zombies 6` brings some. Hunger, thirst and wounds are as in arcade.
+- **After a death** all of it is laid out again.
 
 ## Adding a mode
 

@@ -46,9 +46,9 @@ use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
 use worldgen::edits::Edits;
 use worldgen::roads::{hub, town_at};
 
-use crate::boatmodel::{FERRY, MOTOR};
+use crate::boatmodel::{hull, FERRY, MOTOR};
 use crate::bikes::{self, Bikes};
-use crate::boats::{self, Boats};
+use crate::boats::{self, hull_point, Boat, Boats};
 use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
 use crate::editor::Editor;
@@ -66,6 +66,7 @@ use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
 use crate::skies::Skies;
 use crate::survive::{Gait, Survival};
+use crate::testmap::Yard;
 use crate::survive_rounds;
 use crate::survive_sights;
 use crate::traffic::{PlayerAt, Traffic, TrafficView};
@@ -179,6 +180,7 @@ pub struct Game {
     pub bikes: Option<Bikes>,   // the bicycles (bikes.rs); present after enable_bikes, never in a shared world
     thrown: f64,                // the speed one came off a bicycle at, for survival's step
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
+    pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (FANG_WEATHER)
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
@@ -259,6 +261,7 @@ impl Game {
             bikes: None,
             thrown: 0.0,
             boats_for: (usize::MAX, 0, false),
+            yard: None,
             traffic: None,
             skies: None,
             editor: Editor::new(),
@@ -613,6 +616,10 @@ impl Game {
                 }
             }
         }
+        if self.yard.is_some() {
+            s.foes.nobody = true;
+            s.loot.started = true; // the things to begin with lie there anyway
+        }
         s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
         let worn = crate::clothes::worn(&s.bag.list, &self.ch.chosen);
         self.ch.wear(worn);
@@ -659,8 +666,14 @@ impl Game {
         if let Some(b) = self.bikes.as_mut() {
             b.start_over();
         }
-        self.teleport(x, y, 0.0);
+        self.teleport(x, y, self.yard.map_or(0.0, |y| y.yaw));
         self.new_life();
+        if self.yard.is_some() {
+            if let Some(b) = self.boats.as_mut() {
+                b.start_over();
+            }
+            self.lay_test_map();
+        }
     }
 
     // Is the player in a car?
@@ -926,8 +939,23 @@ impl Game {
         }
     }
 
+    // The boats are told where this world's player starts, if they do not know it.
+    pub(crate) fn tell_boats(&mut self) {
+        let of = (self.world.seed_idx, self.world.island, self.world.relief);
+        if self.boats.is_some() && of != self.boats_for {
+            self.boats_for = of;
+            let start = self.start_place();
+            if let Some(b) = self.boats.as_mut() {
+                b.set_start(start);
+            }
+        }
+    }
+
     // Where this seed starts.
     pub fn start_place(&self) -> (f64, f64) {
+        if let Some(y) = &self.yard {
+            return (y.x, y.y);
+        }
         start_point(self.world.seed_idx, SEEDS[self.world.seed_idx], self.world.relief, self.world.island)
     }
 
@@ -1107,6 +1135,30 @@ impl Game {
             None => return false,
         };
         places.iter().any(|b| self.teleport(b.0, b.1, b.2))
+    }
+
+    // In the water beside the nearest ferry whose place is known, looking at her, where F gets aboard.
+    pub fn teleport_ferry(&mut self) -> bool {
+        let p = self.at();
+        let mut best: Option<(f64, Boat)> = None;
+        for b in self.boats.as_ref().map(|b| b.lying()).unwrap_or(Vec::new()) {
+            let d = (b.x - p.0) * (b.x - p.0) + (b.y - p.1) * (b.y - p.1);
+            if b.kind == FERRY && best.map_or(true, |o| d < o.0) {
+                best = Some((d, b));
+            }
+        }
+        let b = match best {
+            Some(b) => b.1,
+            None => return false,
+        };
+        let off = hull(FERRY).half as f64 + 40.0;
+        for side in [1.0, -1.0] {
+            let (x, y) = hull_point(b.x, b.y, b.angle, 0.0, side * off);
+            if self.can_swim(x, y) && self.teleport(x, y, atan2((b.x - x) as f32, (b.y - y) as f32)) {
+                return true;
+            }
+        }
+        false
     }
 
     // With the sea on: is there open water deep enough to swim in at a place? teleport() goes there if that is where it was asked to.
@@ -2109,14 +2161,7 @@ impl Game {
             self.world.stream(ccx, ccy, 1, 0);
         }
         // the boats: those of the berths near the camera (one berth a frame), and their place in the collision
-        let of = (self.world.seed_idx, self.world.island, self.world.relief);
-        if self.boats.is_some() && of != self.boats_for {
-            self.boats_for = of;
-            let start = self.start_place();
-            if let Some(b) = self.boats.as_mut() {
-                b.set_start(start);
-            }
-        }
+        self.tell_boats();
         if let Some(b) = self.boats.as_mut() {
             b.stream(&mut self.world, ccx, ccy);
         }
