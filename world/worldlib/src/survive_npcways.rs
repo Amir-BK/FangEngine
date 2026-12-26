@@ -405,20 +405,27 @@ fn guess(a: (i32, i32), b: (i32, i32)) -> u32 {
 
 impl Ways {
     // The way from p to `to` outdoors, into `path`; `left` of it is what lies beyond the last corner. False: there is none, not even towards it.
-    fn search(&mut self, world: &World, p: [f64; 3], to: [f64; 2], swims: bool, path: &mut Vec<[f64; 2]>, left: &mut f64) -> bool {
+    // `wide`: the squares lie all round the walker, not along the line to the goal: the way out of a long yard may lead away from it.
+    fn search(&mut self, world: &World, p: [f64; 3], to: [f64; 2], swims: bool, wide: bool, path: &mut Vec<[f64; 2]>, left: &mut f64) -> bool {
         self.plans = self.plans.wrapping_add(1);
         path.clear();
         *left = 0.0;
         let from = xy(p);
         // a goal too far off for the squares is made for half the way
         let long = flat(from, to);
-        let most = (MOST as f64) * CELL - 2.0 * MARGIN - CELL;
+        let half = (MOST as f64) * CELL * 0.5;
+        let most = if wide { half - MARGIN } else { (MOST as f64) * CELL - 2.0 * MARGIN - CELL };
         let share = (most / long.max(1.0)).min(1.0);
         let aim = [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share];
-        let x0 = ((from[0].min(aim[0]) - MARGIN) / CELL).floor() * CELL;
-        let y0 = ((from[1].min(aim[1]) - MARGIN) / CELL).floor() * CELL;
-        let w = (((from[0].max(aim[0]) + MARGIN - x0) / CELL).ceil() as i32).min(MOST);
-        let h = (((from[1].max(aim[1]) + MARGIN - y0) / CELL).ceil() as i32).min(MOST);
+        let (low, high) = if wide {
+            ([from[0] - half, from[1] - half], [from[0] + half, from[1] + half])
+        } else {
+            ([from[0].min(aim[0]) - MARGIN, from[1].min(aim[1]) - MARGIN], [from[0].max(aim[0]) + MARGIN, from[1].max(aim[1]) + MARGIN])
+        };
+        let x0 = (low[0] / CELL).floor() * CELL;
+        let y0 = (low[1] / CELL).floor() * CELL;
+        let w = (((high[0] - x0) / CELL).ceil() as i32).min(MOST);
+        let h = (((high[1] - y0) / CELL).ceil() as i32).min(MOST);
         let mut field = Field { x0: x0, y0: y0, w: w, h: h, swims: swims, wet: false };
         let count = (w as usize) * (h as usize);
         self.cells.clear();
@@ -502,6 +509,7 @@ impl Ways {
         let mut best = start;
         let mut nearest = first;
         let mut looked = 0;
+        let mut edge = false; // it has come to where the squares end
         while waiting > 0 && looked < SEARCH {
             let i = match self.open[(level as usize) % OPEN].pop() {
                 Some(i) => i as usize,
@@ -517,6 +525,7 @@ impl Ways {
             self.cells[i] = DONE;
             looked += 1;
             let c = ((i as i32) % w, (i as i32) / w);
+            edge = edge || c.0 == 0 || c.1 == 0 || c.0 == w - 1 || c.1 == h - 1;
             let to_go = guess(c, goal);
             if to_go < nearest {
                 nearest = to_go;
@@ -546,6 +555,10 @@ impl Ways {
             }
         }
         self.looked = self.looked.wrapping_add(looked);
+        // (all seen without the goal, but it goes on past the edge)
+        if !wide && edge && waiting == 0 && best != goal {
+            return self.search(world, p, to, swims, true, path, left);
+        }
         // the squares of the way, from the far end back
         let mut trail: Vec<[f64; 2]> = Vec::new();
         let mut c = best;
@@ -732,7 +745,7 @@ impl Survival {
         }
         let swims = n.swims();
         let mut tail = 0.0;
-        if self.npcs.ways.search(world, p, aim, swims, &mut n.going.path, &mut tail) {
+        if self.npcs.ways.search(world, p, aim, swims, false, &mut n.going.path, &mut tail) {
             n.going.tail = tail + behind;
             // (at the end of all there is, and not there)
             if n.going.path.len() == 1 && flat(here, n.going.path[0]) < PASSED * 0.5 && flat(n.going.path[0], aim) > THERE {

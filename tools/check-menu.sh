@@ -297,10 +297,12 @@ write_settings "$D/noplans.txt" blueprints=0
 run noplans "$(keys $LAUNCH)" -- --launcher & six=$!
 write_settings "$D/plans.txt" mode=hardcore blueprints=0
 run plans "$(keys $LAUNCH)" FANG_BLUEPRINT_BUILD=1 -- --launcher & seven=$!
-# ... and the Test Map, at the other end: one step to the left of arcade
+# ... and, at the other end of the list: Battle Royale one step to the left of arcade, the Test Map two
+write_settings "$D/royale.txt"
+run royale "$(keys $LEFT $LAUNCH)" -- --launcher & nine=$!
 write_settings "$D/testmap.txt"
-run testmap "$(keys $LEFT $LAUNCH)" -- --launcher & eight=$!
-wait $six $seven $eight
+run testmap "$(keys $LEFT $LEFT $LAUNCH)" -- --launcher & eight=$!
+wait $six $seven $eight $nine
 logged arcade "session open .* survival=arcade .* blueprints=1" "launcher session: arcade builds with blueprints"
 logged noplans "session open .* survival=arcade .* blueprints=0" "launcher session: not with Blueprint Building off"
 logged plans "session open .* survival=hardcore .* blueprints=1" "launcher session: FANG_BLUEPRINT_BUILD=1 wins over the setting"
@@ -310,6 +312,8 @@ logged hard "changed Game Mode -> Hardcore Survival" "launcher: hardcore surviva
 logged hard "session open mode=hardcore .* survival=hardcore ballistics=1" "launcher session: hardcore, where bullets fly"
 check hard "launcher: hardcore is kept"
 logged arcade "session open mode=survival .* survival=arcade ballistics=0" "launcher session: a kept mode=survival is arcade, whatever the switch says"
+logged royale "session open mode=royale .* survival=royale .* blueprints=0" "launcher session: Battle Royale, without building"
+if grep -q "no town has room" "$D/royale.log"; then fail "launcher session: no town for a round"; else pass "launcher session: a town has room for the round"; fi
 logged testmap "session open mode=testmap .* survival=arcade" "launcher session: the Test Map, by arcade's rules"
 if grep -q "the test map has no" "$D/testmap.log"; then fail "launcher session: something has no place on the Test Map"; else pass "launcher session: all has its place on the Test Map"; fi
 logged hardenv "session open .* survival=hardcore ballistics=1" "window: FANG_HARDCORE=1 is hardcore"

@@ -20,6 +20,7 @@ pub mod npc;
 pub mod npcaim;
 pub mod npcio;
 pub mod npcmind;
+pub mod royale;
 pub mod senses;
 pub mod signal;
 pub mod structure;
