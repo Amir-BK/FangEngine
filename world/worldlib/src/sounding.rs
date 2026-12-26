@@ -253,6 +253,16 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         }
     }
 
+    // the aeroplane of a round (airdrop.rs), whose passengers' camera flies along
+    if let Some((q, v)) = game.carrier_heard() {
+        if game.carried().is_some() {
+            ear = v;
+            rush = v.length();
+        }
+        let at = from_camera(q[0], q[1], q[2]);
+        out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: v - ear, near: PLANE_NEAR, gain: 0.9, passes: passes, side: None, once: None, inputs: vec![("rpm", 2000.0), ("load", 0.6), ("pop", 0.0)] });
+    }
+
     // out in the air: the wind in the ears by the speed through it, much less under a canopy, and the canopy's cloth
     if let Some((rushing, flap, speed, moving)) = game.air_sound() {
         ear = moving;

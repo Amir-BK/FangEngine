@@ -1392,17 +1392,20 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     let relief = settings::full("FANG_RELIEF", from_launcher);
     // FANG_RELIEF=0: no mountains
+    let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
+    // FANG_ROYALE=1 beside FANG_SURVIVAL=1, or the launcher's Battle Royale: rounds of last one standing against bots (worldlib's royale.rs)
+    let royale = survival && if from_launcher { mode == settings::GameMode::Royale } else { env_on("FANG_ROYALE") };
+    if royale {
+        max_view = worldlib::royale::VIEW; // (all of the round's island is loaded at once)
+    }
     let mut game = Game::with_options(max_view, true, true, relief);
     let old_towns = tape::old_towns(settings); // (a session of the time when towns were a choice)
     if old_towns.is_some() {
         game.start_grid_towns();
     }
     // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
-    let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
     // FANG_TEST_MAP=1 beside FANG_SURVIVAL=1, or the launcher's Test Map: a small island with one of everything (worldlib's testmap.rs)
     let test_map = survival && if from_launcher { mode == settings::GameMode::TestMap } else { env_on("FANG_TEST_MAP") };
-    // FANG_ROYALE=1 beside FANG_SURVIVAL=1, or the launcher's Battle Royale: rounds of last one standing against bots (worldlib's royale.rs)
-    let royale = survival && if from_launcher { mode == settings::GameMode::Royale } else { env_on("FANG_ROYALE") };
     if env_off("FANG_ISLAND") {
         game.set_island(0);
     } else if let Some(km) = env_float("FANG_ISLAND_KM") {
@@ -1577,7 +1580,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         eprintln!("worldvk: the test map has no place for {} things", missing);
     }
     if game.royale.is_some() && !game.lay_royale() {
-        eprintln!("worldvk: battle royale: no town has room for a round");
+        eprintln!("worldvk: battle royale: the round could not be laid out");
     }
     weather::from_env(&mut game, look_on);
     game
@@ -2685,7 +2688,7 @@ fn open_session(
     let mut map_shown = false; // the map was open then
     let mut window_esc = false; // the Escape that closed the map, or survival's bag or container, is still down
     let menu_enabled = interactive || env_on("FANG_VK_MENU") || settings.from_launcher;
-    let mut pause_menu = menu::Menu::new(menu::MenuKind::Pause, game.world.rmax);
+    let mut pause_menu = menu::Menu::new(menu::MenuKind::Pause, if game.royale.is_some() { DEFAULT_MAX_VIEW } else { game.world.rmax });
     pause_menu.open = false;
     let mut start_onslaught = settings.from_launcher && settings.mode == settings::GameMode::Onslaught;
     let mut console = console::Console::new();

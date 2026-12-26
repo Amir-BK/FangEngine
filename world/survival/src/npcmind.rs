@@ -579,7 +579,7 @@ impl Script {
         if c.ahead != 0.0 || c.aside != 0.0 {
             self.face(v, v.way.bearing, 0.4, c);
             // quietly past zombies that have not noticed it; and nobody dawdles outside of the circle, or far behind the leader
-            let hurry = p.what == ZONE && v.zone.outside || p.what == LEADER && p.distance > 450.0;
+            let hurry = p.what == ZONE && (v.zone.outside || p.side != 0) || p.what == LEADER && p.distance > 450.0;
             c.sprint = hurry && v.me.stamina > 25.0;
             if !hurry && self.skill.caution > 0.3 {
                 for o in v.known.iter() {

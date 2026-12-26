@@ -9,8 +9,11 @@ use survival::npc::Nature;
 use survival::npcio;
 use survival::weapon;
 
+use crate::airdrop::Air;
 use crate::character::{wrap_angle, Character, PLAYER_HEIGHT};
 use crate::clothes;
+use crate::convoy::Falling;
+use crate::flightshown;
 use crate::people::{self, Outfit};
 use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
 use crate::survive_npcs::{Npc, Npcs};
@@ -159,6 +162,9 @@ impl NpcShow {
         // who may be seen, the nearest first
         let mut near: Vec<(f64, usize)> = Vec::new();
         for i in 0..npcs.list.len() {
+            if let Air::Aboard { .. } = npcs.list[i].air {
+                continue;
+            }
             let p = npcs.list[i].place();
             let at = Vec3::new(((p[0] - ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - oy) * 0.01) as f32);
             let to = at - eye;
@@ -290,6 +296,14 @@ impl Figure {
             self.blend.reset();
             self.swung = n.hands.swung as f32;
         }
+        if let (Air::Falls { dive, .. }, false) = (n.air, dead) {
+            let d = Falling { who: 0, x: at[0], y: at[1], z: at[2], yaw: yaw as f64, tip: dive.tip, turn: dive.turn, open: dive.open, brakes: dive.brakes };
+            flightshown::pose_diver(world, ch, &d, seconds as f32 + n.id as f32 * 0.7, dt);
+            self.held = None;
+            return;
+        }
+        ch.set_rig(false);
+        ch.falling = None;
         ch.stand_as(&n.feet, world);
         ch.x = at[0];
         ch.y = at[1];

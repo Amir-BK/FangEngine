@@ -108,7 +108,7 @@ impl GameMode {
             GameMode::Onslaught => "Endless zombie horde instancing arena",
             GameMode::Online => "Walk the island together with other players",
             GameMode::TestMap => "A small island with every vehicle and item, no zombies",
-            GameMode::Royale => "Against 11 bots in a closing circle: the last one wins",
+            GameMode::Royale => "Jump over an island with 19 bots: the last one alive wins",
         }
     }
 

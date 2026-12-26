@@ -16,6 +16,7 @@ use crate::survive_npcday;
 use crate::survive_npcs::{Npc, Person, Spot, STEP};
 use crate::world::World;
 
+const PACE: f64 = 90.0; // units a second one gets on across country, somewhat less than it walks
 const LOOK: f64 = 0.25; // seconds between two looks,
 const LOOK_FIGHT: f64 = 0.1; // and while there is a foe
 const RAYS: usize = 8; // lines of sight in one look at most
@@ -557,7 +558,18 @@ impl Survival {
             }
             spots.push(Spot { what: LEADER, id: l.who, at: at, worth: if on { 0.7 } else { 0.25 }, side: 0 });
         }
-        if let Some(z) = self.npcs.zone {
+        if let Some((z, q)) = self.npcs.zone.and_then(|z| z.next.map(|q| (z, q))) {
+            // a round: into the circle that comes, as soon as the way there takes as long as there is time; nothing else is worth as much but
+            // a weapon close by, and outside of the present one not that either
+            let d = flat(here, [q.x, q.y, 0.0]);
+            let outside = flat(here, [z.x, z.y, 0.0]) > z.radius;
+            let way = (d - q.radius * 0.6).max(0.0);
+            if outside || d > q.radius * 0.8 && q.left < (way / PACE).max(20.0) {
+                let k = (q.radius * 0.6 / d.max(1.0)).min(1.0);
+                let at = [q.x + (here[0] - q.x) * k, q.y + (here[1] - q.y) * k, here[2]];
+                spots.push(Spot { what: ZONE, id: 1, at: at, worth: if outside { 1.3 } else { 0.55 } + way / 5000.0, side: 1 });
+            }
+        } else if let Some(z) = self.npcs.zone {
             let (dx, dy) = (here[0] - z.x, here[1] - z.y);
             let d = (dx * dx + dy * dy).sqrt();
             let deep = (z.radius * 0.6).min(d);
@@ -601,7 +613,13 @@ impl Survival {
                 let turn = n.rng.next_f32() * TWO_PI;
                 let far = 500.0 + 900.0 * n.rng.next_f32() as f64;
                 let mut at = [here[0] + cos(turn) as f64 * far, here[1] + sin(turn) as f64 * far, 0.0];
-                if let Some(z) = self.npcs.zone {
+                if self.npcs.zone.map_or(false, |z| z.next.is_some()) {
+                    // (a round's circle is wide: some way on, not across the island)
+                    at = [here[0] + cos(turn) as f64 * far * 2.0, here[1] + sin(turn) as f64 * far * 2.0, 0.0];
+                    if self.npcs.zone.map_or(false, |z| flat(at, [z.x, z.y, 0.0]) > z.radius * 0.8) {
+                        continue;
+                    }
+                } else if let Some(z) = self.npcs.zone {
                     let r = z.radius * 0.7 * n.rng.next_f32() as f64;
                     at = [z.x + cos(turn) as f64 * r, z.y + sin(turn) as f64 * r, 0.0];
                 }

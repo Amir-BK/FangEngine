@@ -35,6 +35,7 @@ use crate::world::World;
 use crate::wreck::{made_of, PieceHit};
 
 const KNOWS: f64 = 700.0; // units: things and bodies farther off it does not know of,
+const LIT: f64 = 9000.0; // in a round guns with a light over them (royaledraw.rs), and
 const HOUSES: f64 = 1500.0; // houses farther off than this,
 const FROM_HOME: f64 = 2400.0; // and a builder goes no farther from home, unless it is hungry or thirsty and has nothing left (houses do not fill up again)
 const ON_THE_WAY: f64 = 1.5; // what it is on its way to it still knows of so many times as far off: the way out of a door may lead away from it at first
@@ -588,6 +589,9 @@ impl Survival {
             Of::Ground(_) | Of::Dead(..) => {
                 // what is in the house with it, or what it sees
                 if !house_round(world, n.place()).map_or(false, |h| h.indoors(at[0], at[1], at[2] + 4.0)) {
+                    if self.mode.round && flat(n.place(), at[0], at[1]) > KNOWS {
+                        return Some(o); // (its light is seen over whatever stands between)
+                    }
                     if *rays == 0 {
                         return None;
                     }
@@ -684,9 +688,13 @@ impl Survival {
         let knows = |what: u8, id: u32, d: f64, most: f64| d <= most * if goal == (what, id) { ON_THE_WAY } else { 1.0 };
         let offer = |what: u8, id: u32, at: [f64; 3], worth: f64, of: Of| Offer { spot: Spot { what: what, id: id, at: at, worth: worth, side: 0 }, of: of };
         let mut may: Vec<Offer> = Vec::new();
+        // (in a round of battle royale a light stands over every gun, which who has none goes by)
+        let lights = self.mode.round && !n.bag.list.iter().any(|e| gun_of(e.item).is_some());
         // ---- things on the ground, and in the house it is in
         for g in self.loot.ground.iter() {
-            if !knows(THING, g.id, flat(here, g.x, g.y), KNOWS) || far(g.x, g.y) {
+            let d = flat(here, g.x, g.y);
+            let lit = lights && gun_of(g.stack.item).is_some();
+            if !knows(THING, g.id, d, if lit { LIT } else { KNOWS }) || far(g.x, g.y) {
                 continue;
             }
             // (who stays in takes only what is in with it; and a garment with things in it is left: they would be lost)
@@ -694,7 +702,10 @@ impl Survival {
             if kept || (bag::is_clothing(g.stack.item) && g.cargo.len() > 0) {
                 continue;
             }
-            let worth = useful(n, g.stack.item);
+            let mut worth = useful(n, g.stack.item);
+            if lit {
+                worth += (d - KNOWS).max(0.0) / 6000.0; // (far as it is, there is nothing better to do)
+            }
             if worth > 0.0 {
                 may.push(offer(THING, g.id, [g.x, g.y, g.z], worth, Of::Ground(g.id)));
             }

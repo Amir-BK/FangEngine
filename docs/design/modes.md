@@ -54,8 +54,13 @@ after the player, on an island of 1.5 km radius (`worldlib/src/testmap.rs`). `FA
 The launcher's last Game Mode, `tools\royale.cmd`, or `FANG_ROYALE=1` beside `FANG_SURVIVAL=1`. In `mode.rs` it is `ROYALE` (2, `royale`), not in `ALL`: a server cannot play it yet. It has arcade's numbers for sway, speed, flesh and
 bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no building, whatever a switch or a setting says; food and water do not run down; nothing of a base (`keep.rs`) is read or written.
 
-- **A round.** The player and 11 bots ([npcs.md](npcs.md); of 100, about 35 rookies, 35 regulars, 20 veterans, 10 elites) begin with a jacket, trousers and a daypack, evenly spaced on a ring of 176 m round a village or town, the player at a seat drawn
-  by lot. Weapons lie about (48 places: a gun with its rounds, at every third a bandage and a bat or hatchet), and most are in the houses. All of them are awake wherever the player stands, and a house that has opened stays open within 420 m.
+- **The island** (`worldlib`'s `royale.rs`). Every round has a small one of its own, made from its seed: a town of 90 to 180 houses in the middle, country and lakes round it, 1.9 to 3.7 square kilometres of land, nowhere more than 1130 m from the
+  middle. (The owner's idea, 26 December: smaller, and since islands are made by rule, a new one each time.) All of it is loaded before the round begins (`World::load_island`, some 3000 chunks, `World::rmax` 64 so that they keep their slots), so every bot walks,
+  shoots and is shot wherever the player is. That costs 1 to 2 s before each round and about 70 MB. Rooms open only near the player, as elsewhere: a bot far from him lives on what lies out of doors and on the dead.
+- **The drop** (`airdrop.rs`). The player and 19 bots ([npcs.md](npcs.md); of 100, about 35 rookies, 35 regulars, 20 veterans, 10 elites) sit in an An-2 with a jacket, trousers and a daypack. It flies at 45 m/s, 400 m up, straight over the island within 200 m of
+  its middle: a line and the time, no flight model. Space or F jumps once the coast is passed; 9 s before the far coast everybody still aboard is put out. The fall and the canopy are those of any jump (`skydive.rs`), but that the canopy opens by itself at 150 m. Six bots in ten make for the
+  town, the others for places within 450 m of the line; they steer the same canopies, land within 40 m of where they meant to, can be seen and shot on the way, and are bots like any other once down. Nobody in the aeroplane can be hurt.
+- **Weapons** lie about, 48 places in the town and 90 over the island (a gun with its rounds, at every third a bandage and a bat or hatchet), and most are in the houses. A bot without a gun goes for the nearest that lies open within 270 m, as a player does by the gold light over it.
 - **What the houses hold** (`loot::round_room`; the switch is `shelves.round`) is a table of its own, as nobody eats or builds: guns, each with three magazines of its rounds, the strong ones rarer; rounds, bandages, medkits, things to strike with, parts for
   guns, now and then a large pack. One room of every ground floor has a gun for certain, open on the floor; in all it is between 2 and 3 a house. The owner found no weapon in the first version, which had survival's tables (food, water, a pistol in 8 of 100 bedrooms).
   A gun that lies open within 45 m has a thin gold light over it, indoors and out (`royaledraw::lights`): a pistol on a dark floor by day was next to invisible. Walls hide it, and one in a cupboard has none, so that a look inside still pays.
@@ -63,20 +68,21 @@ bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no buil
 
 | Stage | It stands | It closes | to a radius of | Outside, health a second |
 |---|---|---|---|---|
-| start | | | 200 m | |
-| 1 | 100 s | 60 s | 120 m | 1 |
-| 2 | 70 s | 50 s | 65 m | 2 |
-| 3 | 45 s | 40 s | 25 m | 4 |
-| 4 | 30 s | 30 s | nothing | 8 |
+| start | | | 1200 m, the whole island | |
+| 1 | 90 s | 120 s | 500 m | 1 |
+| 2 | 70 s | 60 s | 200 m | 2 |
+| 3 | 60 s | 45 s | 100 m | 3 |
+| 4 | 45 s | 40 s | 35 m | 5 |
+| 5 | 30 s | 30 s | nothing | 8 |
 
-  A round is over after 7 minutes 18 at the latest. How large the first circle is sets the pace: at 110 m half of the bots were gone after about 30 s, before most had found a weapon. At 200 m, in 12 rounds of bots
-  alone, half were gone after 2 min 30 to 4 min 45 (the middle one 2 min 55) and one was left after 5 min 10 to 6 min 55 (5 min 50). A player who stands idle mostly lives until the circle takes him, after about 3 min.
+  Its clock begins 75 s after the last can have jumped, about 2 min into the round, so a round is over after 12 minutes at the latest. The seed of the circles is drawn again until each lies mostly on land and the last on a dry place. Bots know the next circle, as the
+  player does from the map, and set out in time. In six rounds of bots alone all had come down and most had a gun after 90 s, half were gone after 2 to 5 min, and one was left after 8 to 10 min 30; the circle took none or one.
 - **The end.** A death gives the place (bots left, and one) and who did it: a bot's name, level and weapon, or the circle. The last one alive is told that he won. Should the last bots and the player fall in the same step, the player has won.
-  Enter begins the next round, in another town with other loot.
-- **On the screen:** no food and water; how many are alive, the player's kills, when the circle moves or stops, and outside it the way back; on the map (which opens at its nearest) this circle in white and the next in orange; in the world a see-through wall 18 m high (`royaledraw.rs`).
+  Enter begins the next round, on another island with other loot.
+- **On the screen:** no food and water; how many are alive, the player's kills, when the circle moves or stops, and outside it the way back; on the map (which opens at the nearest view that shows it) this circle in white, the next in orange and, while one is aboard, the aeroplane's line; in the world a see-through wall 18 m high (`royaledraw.rs`).
 - **Seeds.** `FANG_ROYALE_SEED=N` names the first round's; without it a window takes the clock's and a picture or check 1. A tape has it.
-- **Checked** by `survivalcheck royale`.
-- **For the server (R1 to R5 below):** the circle's rule (R3) and its table as they are; the order of a round's end (R2): who is left, the tie, the place; the choice of a town and its seats, which needs chunks loaded and so a host of its own;
+- **Checked** by `survivalcheck`'s parts `royale`, `royaleidle`, `royaleloot` and `royalefar`.
+- **For the server (R1 to R5 below):** the circle's rule (R3) and its table as they are; the order of a round's end (R2): who is left, the tie, the place; the island and the drop: the line and the bots' falls are functions of the seed and the time, but the whole island has to be loaded, and so it needs a host of its own;
   the HUD, map rings and wall (R3) as they are. Not from here: everything about other players (R1, R4, R5).
 
 ## Adding a mode

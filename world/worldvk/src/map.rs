@@ -21,7 +21,7 @@ use fang::math::{cos, sin, TWO_PI};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
 use worldgen::roads::{HAMLET, TOWN, VILLAGE};
-use worldlib::game::{Game, SEEDS};
+use worldlib::game::{seed_name, Game};
 use worldlib::markers::{world_of, LONGEST};
 use worldlib::worldmap::{Baker, Sheet, Strip, GRID, LANDMARK, METRE, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
 
@@ -436,9 +436,9 @@ impl MapView {
             self.open = false;
             self.naming = None;
         }
-        // a round's circle is small on the widest views: the map opens at the nearest one
-        if self.open && !self.was_open && game.round().is_some() {
-            self.zoom = 0;
+        // a round's circle is small on the widest views: the map opens at the nearest one that shows it
+        if let (true, false, Some(r)) = (self.open, self.was_open, game.round()) {
+            self.zoom = if r.now.current.r as f64 > ZOOMS[0] * METRE { 1 } else { 0 };
         }
         self.was_open = self.open;
         if self.open {
@@ -633,6 +633,11 @@ impl MapView {
                 ring(&mut buf, &v, r.placed(r.now.next), 1.6 * u, CRATE);
             }
             ring(&mut buf, &v, r.placed(r.now.current), 2.6 * u, WHITE);
+            // the aeroplane's way from the place where one may jump to where everybody is put out, while he is in it
+            if r.aboard {
+                let (a, b) = (r.line.at(r.line.opens), r.line.at(r.line.shuts));
+                strip(&mut buf, &v, &Strip { x0: a[0], y0: a[1], x1: b[0], y1: b[1], hw: 0.0, kind: ROAD_RUNWAY }, 1.6 * u, WHITE);
+            }
             for i in 0..tris.len() {
                 gpu.hud_triangle(tris[i].at, tris[i].color);
             }
@@ -664,7 +669,7 @@ impl MapView {
         let title = if self.gps { nearest(sheet, game) } else { "Map".to_string() };
         gpu.hud_label(v.x0, top, text, WHITE, 1.0, &title);
         if game.survival.is_none() {
-            let seed = format!("seed {}", SEEDS[game.world.seed_idx]);
+            let seed = format!("seed {}", seed_name(game.world.seed_idx));
             gpu.hud_label(v.x0 + side - gpu.hud_label_width(text, &seed), top, text, GREY, 1.0, &seed);
         }
         let back = self.dragged && self.gps;

@@ -18,9 +18,11 @@ use survival::npcmind::{self, Script};
 use survival::senses;
 use survival::weapon;
 
+use crate::airdrop::Air;
 use crate::character::{wrap_angle, Character};
 use crate::fingerprint::Mix as Print;
 use crate::obstacle::Obstacle;
+use crate::skydive::Landed;
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_npccome::Comings;
 use crate::survive_npcday::Day;
@@ -75,6 +77,7 @@ pub struct Npc {
     pub feet: Feet,
     pub before: Feet, // a step ago: the picture is between the two
     pub within: bool, // it is in an open house
+    pub air: Air,     // in a round's aeroplane, or jumped out of it (airdrop.rs)
     pub look: f32,    // where it looks: a yaw,
     pub pitch: f32,   // and how far up
     pub crouch: f64,  // 0 up .. 1 sneaking
@@ -117,6 +120,7 @@ impl Npc {
             feet: Feet::nowhere(),
             before: Feet::nowhere(),
             within: false,
+            air: Air::No,
             look: 0.0,
             pitch: 0.0,
             crouch: 0.0,
@@ -156,6 +160,16 @@ impl Npc {
 
     pub fn place(&self) -> [f64; 3] {
         self.feet.place()
+    }
+
+    // Somewhere in the air.
+    pub(crate) fn put(&mut self, at: [f64; 3], yaw: f32) {
+        self.feet.x = at[0].to_bits();
+        self.feet.y = at[1].to_bits();
+        self.feet.z = at[2].to_bits();
+        self.feet.yaw = yaw.to_bits();
+        self.feet.speed = 0.0f32.to_bits();
+        self.look = yaw;
     }
 
     // Where its shots and blows come from, and what others look at.
@@ -243,6 +257,16 @@ pub struct Circle {
     pub shrinks: f64, // units a second
     pub least: f64,
     pub hurts: f64, // health a second from who is outside
+    pub next: Option<Next>, // a round of battle royale
+}
+
+// The circle that comes, which everybody has on the map: its middle and radius, and the seconds until the present one begins to close.
+#[derive(Clone, Copy)]
+pub struct Next {
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
+    pub left: f64,
 }
 
 pub struct Npcs {
@@ -255,6 +279,7 @@ pub struct Npcs {
     pub people: Vec<Person>,
     pub was: [f64; 2], // the player a step ago
     pub body: Option<Character>, // takes the steps of all of them
+    pub cloths: Vec<(Landed, f32, u8)>, // the canopies of those who came down: where, seconds since, whose colours
     pub near: Vec<Obstacle>,
     pub ways: Ways,
     pub heard: Vec<Heard>, // the noises since the last step
@@ -271,7 +296,7 @@ pub struct Npcs {
 
 impl Npcs {
     pub fn new(seed: u32) -> Npcs {
-        Npcs { on: false, list: Vec::new(), skills: Skills::new(), watch: false, ghost: false, reach: AWAKE, people: Vec::new(), was: [0.0, 0.0], body: None, near: Vec::new(), ways: Ways::new(), heard: Vec::new(), zone: None, comes: Comings::new(seed ^ 0x3a1d), tick: 0, left: 0.0, next_id: FIRST, next_band: 1, fallen: 0, slain: 0, rng: Rng::new(seed | 1) }
+        Npcs { on: false, list: Vec::new(), skills: Skills::new(), watch: false, ghost: false, reach: AWAKE, people: Vec::new(), was: [0.0, 0.0], body: None, cloths: Vec::new(), near: Vec::new(), ways: Ways::new(), heard: Vec::new(), zone: None, comes: Comings::new(seed ^ 0x3a1d), tick: 0, left: 0.0, next_id: FIRST, next_band: 1, fallen: 0, slain: 0, rng: Rng::new(seed | 1) }
     }
 
     // Where in the list number `id` is; None: gone, or it is the one that takes its step now.
@@ -419,6 +444,7 @@ impl Survival {
         self.npcs.list.clear();
         self.npcs.people.clear();
         self.npcs.heard.clear();
+        self.npcs.cloths.clear();
         self.npcs.zone = None;
         self.npcs.next_id = FIRST;
         self.npcs.next_band = 1;
@@ -499,7 +525,7 @@ impl Survival {
         self.npcs.was = [p.x, p.y];
         for i in 0..self.npcs.list.len() {
             let n = &self.npcs.list[i];
-            if n.dead {
+            if n.dead || matches!(n.air, Air::Aboard { .. }) {
                 continue;
             }
             let (a, b) = (n.feet.place(), n.before.place());
@@ -544,6 +570,11 @@ impl Survival {
         n.before = n.feet;
         if n.dead {
             n.down += STEP;
+        }
+        if n.air != Air::No {
+            self.npc_air(world, &mut n);
+        } else if n.dead {
+            // (it lies)
         } else if self.npc_awake(world, &n) {
             n.age += STEP;
             n.said_t = (n.said_t - STEP).max(0.0);
@@ -653,7 +684,7 @@ impl Survival {
     }
 
     // Hunger, wounds and the circle, as for the player.
-    fn npc_needs(&mut self, n: &mut Npc) {
+    pub(crate) fn npc_needs(&mut self, n: &mut Npc) {
         let e = Exertion { sprinting: n.sprints, moving: n.speed() > 1.0 };
         if n.swims() {
             n.needs.swim(STEP, n.sprints);
@@ -664,7 +695,7 @@ impl Survival {
             let (dx, dy) = (p[0] - z.x, p[1] - z.y);
             // (a round does not take the last one left, once the player's is over: royale.rs)
             let spared = self.round.as_ref().map_or(false, |r| r.done.is_some()) && self.npcs.alive() == 0;
-            if dx * dx + dy * dy > z.radius * z.radius && !n.needs.dead() && !spared {
+            if dx * dx + dy * dy > z.radius * z.radius && !n.needs.dead() && !spared && n.air == Air::No {
                 n.needs.health = (n.needs.health - z.hurts * STEP).max(0.0);
             }
         }

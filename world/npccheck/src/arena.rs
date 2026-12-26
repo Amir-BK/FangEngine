@@ -329,7 +329,7 @@ pub fn royale(args: &[String]) {
         let id = s.npc_spawn(&g.world, Newcomer { role: Role::Fighter, nature: Nature::Hostile, level: l, band: 0, number: 0, at: [x, y, 0.0], indoors: false, yaw: dice.next_f32() * fang::math::TWO_PI, kit: false });
         levels.push((id, l));
     }
-    s.npcs.zone = Some(Circle { x: at.x, y: at.y, radius: 2700.0, shrinks: 2500.0 / 360.0, least: 120.0, hurts: 2.0 });
+    s.npcs.zone = Some(Circle { x: at.x, y: at.y, radius: 2700.0, shrinks: 2500.0 / 360.0, least: 120.0, hurts: 2.0, next: None });
     let mut time = 0.0;
     let mut deaths: Vec<String> = Vec::new();
     let mut dead: Vec<(u32, u32, f64)> = Vec::new(); // who, by whom, when

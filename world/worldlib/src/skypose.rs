@@ -217,6 +217,7 @@ impl Game {
     // renderer's. Nothing without one. `far`: the mesh for a distance.
     pub fn parachute(&self, b: &mut Batch) {
         self.other_canopies(b);
+        self.bots_canopies(b);
         if let Some(d) = &self.dive {
             if d.now.state == skydive::FALLS {
                 return;
