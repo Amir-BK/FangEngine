@@ -198,7 +198,7 @@ impl Wheel {
                 }
                 Some(Tell::Moved { why }) => self.said.push(Said::Moved(why)),
                 Some(Tell::Ride { kind, bits, .. }) => self.ride = Ride::from_bytes(kind, &bits),
-                Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats }) => {
+                Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats, .. }) => {
                     if how == GONE {
                         self.stands.remove(&id);
                     } else {
@@ -443,7 +443,7 @@ fn told_line(id: u32, t: &Told, how: u8, at: [u64; 3]) -> String {
 fn inside(world: &mut World, stands: &HashMap<u32, Told>, at: [f64; 3]) -> bool {
     settle_round(world, (at[0], at[1]), 2);
     for (&id, t) in stands {
-        world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2] });
+        world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2], z: 0, pitch: 0, roll: 0 });
     }
     let feet = Feet { x: at[0].to_bits(), y: at[1].to_bits(), z: at[2].to_bits(), ..Feet::nowhere() };
     fleet::clear(world, &feet, &mut Vec::new()).is_some()
