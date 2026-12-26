@@ -9,6 +9,7 @@
 //   stepcheck times    also what a step costs, and the chunks a vehicle asks for (stderr)
 
 mod air;
+mod boats;
 mod fleet;
 mod rides;
 

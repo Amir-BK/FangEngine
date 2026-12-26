@@ -26,6 +26,7 @@ use worldgen::airfield::Airfield;
 use fang::math::{clamp, Quat, Vec3, PI};
 
 use crate::bikes::{self, BikeState};
+use crate::boatmodel;
 use crate::boats::{self, BoatState};
 use crate::cardrive::{self, CarState};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
@@ -290,6 +291,15 @@ impl BoatRide {
         }
         put32(out, self.strokes);
         out.push(self.kind);
+    }
+
+    // What `put` wrote; None: not that many bytes, or no kind of boat.
+    pub fn get(b: &[u8]) -> Option<BoatRide> {
+        if b.len() != 85 || b[84] as usize >= boatmodel::KINDS {
+            return None;
+        }
+        let f = |k: usize| get64(b, 8 * k);
+        Some(BoatRide { x: f(0), y: f(1), angle: f(2), vx: f(3), vy: f(4), rate: f(5), wheel: f(6), engine: f(7), stroke: f(8), stuck: f(9), strokes: get32(b, 80), kind: b[84] })
     }
 }
 

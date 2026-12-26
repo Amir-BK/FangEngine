@@ -13,6 +13,7 @@ use survival::bag::{self, Bag, Cell, Entry};
 
 use crate::bikes::BikeState;
 use crate::cars::wrap64;
+use crate::chunk::WATER_Y;
 use crate::character::{wrap_angle, Character};
 use crate::convoy::{Convoy, Rolling};
 use crate::doorways::DoorName;
@@ -153,6 +154,7 @@ fn pose(ride: &Ride) -> [f64; 4] {
     match ride {
         Ride::Car(r) => [f(r.x), f(r.y), f(r.z), f(r.angle)],
         Ride::Bike(r) => [f(r.at[0]), f(r.at[1]), f(r.at[2]), f(r.angle)],
+        Ride::Boat(r) => [f(r.x), f(r.y), WATER_Y, f(r.angle)],
         Ride::Air(r) => {
             let a = air_of(r);
             [a.at[0], a.at[1], a.at[2], a.angle]

@@ -19,12 +19,12 @@ use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, HELICOPTER, LIES
 use worldlib::game::SEEDS;
 use worldlib::fleetair;
 use worldlib::flight::{self, GU};
-use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_PLANE};
+use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_BOAT, KIND_CAR, KIND_PLANE};
 use worldlib::parkedcars::{parked_cars, Parked};
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
-use crate::{Check, Dice, VIEW};
+use crate::{boats, Check, Dice, VIEW};
 
 fn many() -> World {
     let mut w = World::for_many(SEEDS[walker::SEED], VIEW);
@@ -40,7 +40,7 @@ fn ring() -> World {
     w
 }
 
-fn settle(w: &mut World, c: [i32; 2]) {
+pub(crate) fn settle(w: &mut World, c: [i32; 2]) {
     if w.seed.island == 0 {
         return;
     }
@@ -48,12 +48,12 @@ fn settle(w: &mut World, c: [i32; 2]) {
     w.settle(c[0], c[1], walker::NEAR);
 }
 
-fn chunk_at(x: f64, y: f64) -> [i32; 2] {
+pub(crate) fn chunk_at(x: f64, y: f64) -> [i32; 2] {
     [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32]
 }
 
 fn is_vehicle(o: &Obstacle) -> bool {
-    o.kind == KIND_CAR || o.kind == KIND_BIKE || o.kind == KIND_PLANE
+    o.kind == KIND_CAR || o.kind == KIND_BIKE || o.kind == KIND_PLANE || o.kind == KIND_BOAT
 }
 
 // The list of a chunk in one number; None: the chunk is not there.
@@ -973,5 +973,6 @@ pub fn run(check: &mut Check, land: (f64, f64), stamp: u32, rules: u32) {
         None => check.line(false, "fleet: open ground near the landing"),
     }
     flights(check, &mut a, &mut b, land);
+    boats::run(check, &mut a, &mut b);
     requests(check);
 }

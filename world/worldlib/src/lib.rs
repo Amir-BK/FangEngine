@@ -36,6 +36,7 @@ pub mod deck;
 pub mod fishers;
 pub mod fleet; // the cars and bicycles of a shared world
 pub mod fleetair; // the aircraft and the parachutes of such a world
+pub mod fleetboat; // the boats of such a world
 pub mod lighthouse;
 pub mod port;
 mod port_cargo;

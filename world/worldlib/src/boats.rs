@@ -31,7 +31,7 @@ use crate::waves;
 use crate::world::{Raft, World};
 
 pub const BOAT_RADIUS: i32 = 7; // boats are settled and drawn this many chunks around the camera (less when the view is smaller)
-const ENTER_RANGE: f64 = 60.0; // F takes a boat from this near its outline
+pub(crate) const ENTER_RANGE: f64 = 60.0; // F takes a boat from this near its outline
 pub const EXIT_SPEED: f64 = 90.0; // F gets out below this speed
 const STANDING_DEPTH: f64 = 40.0; // water one gets out into standing up
 const SETTLE_PER_FRAME: usize = 1; // berths worked out in a frame
@@ -48,7 +48,7 @@ const MOTOR_PUSH: f64 = 167.0; // the drag at MOTOR_SPEED
 pub const FERRY_SPEED: f64 = 300.0;
 const FERRY_PUSH: f64 = 67.0; // the drag at FERRY_SPEED
 const FERRY_SLOWING: f64 = 120.0; // how fast she eases onto a shore ahead
-const FERRY_REACH: f64 = 100.0; // F takes her wheel from farther: from the walkway beside her berth too
+pub(crate) const FERRY_REACH: f64 = 100.0; // F takes her wheel from farther: from the walkway beside her berth too
 const FERRY_SWELL: f64 = 0.2; // of the swell she follows
 const BACKWARDS: f64 = 0.55; // backing water, against pulling
 const SCREW_BACKWARDS: f64 = 0.45;
@@ -323,7 +323,7 @@ fn samples(kind: u8) -> usize {
 }
 
 // The outline of a boat as a box: its middle (the hull is not quite centred), half length and half beam.
-fn outline(kind: u8, x: f64, y: f64, angle: f64) -> (f64, f64, f64, f64) {
+pub(crate) fn outline(kind: u8, x: f64, y: f64, angle: f64) -> (f64, f64, f64, f64) {
     let h = hull(kind);
     let c = hull_point(x, y, angle, ((h.bow + h.stern) * 0.5) as f64, 0.0);
     (c.0, c.1, ((h.bow - h.stern) * 0.5) as f64, (h.half * if kind == FERRY { 1.0 } else { 0.9 }) as f64)
@@ -349,7 +349,7 @@ fn box_hits(cx: f64, cy: f64, angle: f64, hl: f64, hw: f64, o: &Obstacle) -> boo
 }
 
 // The distance from (x, y) to the outline of a boat, 0 on it.
-fn outline_distance(kind: u8, bx: f64, by: f64, angle: f64, x: f64, y: f64) -> f64 {
+pub(crate) fn outline_distance(kind: u8, bx: f64, by: f64, angle: f64, x: f64, y: f64) -> f64 {
     let o = outline(kind, bx, by, angle);
     let c = js_cos(angle);
     let s = js_sin(angle);
@@ -617,7 +617,7 @@ pub fn level_at(world: &World, kind: u8, x: f64, y: f64, angle: f64) -> f64 {
 }
 
 // How a boat at rest lies on the still water: afloat level, or its bow up on the sand. (World heights of the loaded chunks.)
-fn resting(world: &World, kind: u8, x: f64, y: f64, angle: f64) -> Pose {
+pub(crate) fn resting(world: &World, kind: u8, x: f64, y: f64, angle: f64) -> Pose {
     let h = hull(kind);
     if kind == FERRY {
         return Pose { z: level_at(world, kind, x, y, angle), pitch: 0.0, roll: 0.0 }; // she does not climb the beach
@@ -744,7 +744,7 @@ pub fn boxes(b: &Boat) -> Vec<Obstacle> {
 }
 
 // The chunk that keeps a box: a small boat's is the boat's own, each of the ferry's that of its middle.
-fn box_chunk(b: &Boat, t: &Obstacle) -> (i32, i32) {
+pub(crate) fn box_chunk(b: &Boat, t: &Obstacle) -> (i32, i32) {
     if b.kind == FERRY { (chunk(t.x), chunk(t.y)) } else { (chunk(b.x), chunk(b.y)) }
 }
 
@@ -903,6 +903,78 @@ fn afloat(world: &mut World, g: &mut Ground, kind: u8, s: &Spot) -> Option<Boat>
         }
         if deep {
             return Some(Boat { kind: kind, paint: 0, x: x, y: y, angle: angle, pose: Pose { z: WATER_Y, pitch: 0.0, roll: 0.0 } });
+        }
+    }
+    None
+}
+
+// May somebody stand or swim at (x, y)?
+fn free_spot(world: &World, x: f64, y: f64, scratch: &mut Vec<Obstacle>) -> bool {
+    let z = world.footing(x, y).max(world.water(x, y) - STANDING_DEPTH);
+    let mut px = x;
+    let mut py = y;
+    !(world.collide && world.collide_solid(&mut px, &mut py, BODY_RADIUS, z, scratch))
+}
+
+// Where one gets out of a boat on to dry or shallow ground within reach: the nearest there is.
+pub(crate) fn ashore(world: &World, kind: u8, s: &BoatState, scratch: &mut Vec<Obstacle>) -> Option<(f64, f64)> {
+    let h = hull(kind);
+    let out = h.half as f64 + BODY_RADIUS + 6.0;
+    let level = level_at(world, kind, s.x, s.y, s.angle);
+    // dry ground if there is any within reach, else shallows
+    for pass in 0..2 {
+        let most = if pass == 0 { 0.0 } else { STANDING_DEPTH };
+        for ring in 0..6 {
+            let more = (ring as f64) * 18.0;
+            let mut best = 1.0e9;
+            let mut found: Option<(f64, f64)> = None;
+            for k in 0..16 {
+                let (lx, ly) = if k < 10 {
+                    // beside the hull, both sides
+                    let along = h.stern as f64 + length(kind) * ((k / 2) as f64) / 4.0;
+                    (along, if k % 2 == 0 { -out - more } else { out + more })
+                } else {
+                    // past the ends
+                    let side = ((k % 3) as f64 - 1.0) * 30.0;
+                    let end = if k < 13 { h.bow as f64 + BODY_RADIUS + 6.0 + more } else { h.stern as f64 - BODY_RADIUS - 6.0 - more };
+                    (end, side)
+                };
+                let p = hull_point(s.x, s.y, s.angle, lx, ly);
+                let deep = world.water_over(p.0, p.1);
+                let up = world.footing(p.0, p.1) - level;
+                if deep <= most && up < 45.0 && deep < best && free_spot(world, p.0, p.1, scratch) {
+                    best = deep;
+                    found = Some(p);
+                }
+            }
+            if found.is_some() {
+                return found;
+            }
+        }
+    }
+    None
+}
+
+// On to the ferry's own deck, before the wheelhouse's door.
+pub(crate) fn on_deck(s: &BoatState) -> (f64, f64) {
+    hull_point(s.x, s.y, s.angle, 0.0, boatmodel::DOOR_STEP as f64)
+}
+
+// The deck of a ferry that lies: what a walker stands on there (World::raft_surface).
+pub(crate) fn deck_of(b: &Boat) -> Raft {
+    let h = hull(FERRY);
+    Raft { x: b.x, y: b.y, ux: js_cos(b.angle), uy: js_sin(b.angle), hl: h.bow as f64 + boatmodel::FLAP as f64, hw: h.half as f64, z: WATER_Y + h.floor as f64 }
+}
+
+// Into the water beside the boat.
+pub(crate) fn overboard(world: &World, kind: u8, s: &BoatState, scratch: &mut Vec<Obstacle>) -> Option<(f64, f64)> {
+    let out = hull(kind).half as f64 + BODY_RADIUS + 6.0;
+    for side in 0..2 {
+        for k in 0..3 {
+            let p = hull_point(s.x, s.y, s.angle, (k as f64 - 1.0) * 35.0, if side == 0 { -out } else { out });
+            if free_spot(world, p.0, p.1, scratch) {
+                return Some(p);
+            }
         }
     }
     None
@@ -1161,20 +1233,55 @@ fn by_quay(world: &World, x: f64, y: f64) -> bool {
 }
 
 // The ferry's berth at the main island's landing, where the landings are built (with public buildings, as deck.rs's floors).
-fn survey_ferry(world: &World, out: &mut Vec<Berth>) {
+pub(crate) fn ferry_berth(world: &World) -> Option<Berth> {
     let net = match world.cache.laid(&world.seed) {
-        Some(n) => n,
-        None => return,
+        Some(n) if n.civic => n,
+        _ => return None,
     };
-    if !net.civic {
-        return;
-    }
-    let q = match net.places.quay(places::FERRY) {
-        Some(q) => q,
-        None => return,
-    };
+    let q = net.places.quay(places::FERRY)?;
     let (x, y) = q.at.at(FERRY_BERTH_A - hull(FERRY).stern as f64, FERRY_BERTH_O);
-    out.push(Berth { what: AT_FERRY, of: 0, x: x, y: y, want: 1, spots: vec![Spot { x: x, y: y, ix: -q.at.ux, iy: -q.at.uy }], settled: false });
+    Some(Berth { what: AT_FERRY, of: 0, x: x, y: y, want: 1, spots: vec![Spot { x: x, y: y, ix: -q.at.ux, iy: -q.at.uy }], settled: false })
+}
+
+fn survey_ferry(world: &World, out: &mut Vec<Berth>) {
+    if let Some(b) = ferry_berth(world) {
+        out.push(b);
+    }
+}
+
+// The boats of a berth, where its spots let them lie. What a berth gets does not depend on the others.
+pub(crate) fn boats_at(world: &mut World, berth: &Berth) -> Vec<Boat> {
+    let mut g = Ground { chunks: Vec::new() };
+    let mut there: Vec<Boat> = Vec::new();
+    let what = berth.what;
+    for k in 0..berth.spots.len() {
+        if there.len() >= berth.want {
+            break;
+        }
+        let s = berth.spots[k];
+        if what == AT_FERRY || what == AT_QUAY {
+            // they lie where the landing or the pier was built for them, with nothing to try
+            let (kind, paint) = if what == AT_FERRY { (FERRY, 0) } else { (MOORED[berth.of as usize].1, MOORED[berth.of as usize].4) };
+            there.push(Boat { kind: kind, paint: paint, x: s.x, y: s.y, angle: js_atan2(s.iy, s.ix), pose: Pose { z: WATER_Y, pitch: 0.0, roll: 0.0 } });
+            break;
+        }
+        if there.iter().any(|b| (b.x - s.x) * (b.x - s.x) + (b.y - s.y) * (b.y - s.y) < 450.0 * 450.0) {
+            continue;
+        }
+        let pick = draw(&world.seed, s.x, s.y, 483);
+        // rowing boats by the lakes; a motor boat now and then on the coast, more often at a village
+        let motor = if what == AT_LAKE { 0.0 } else if what == AT_VILLAGE { 0.35 } else if what == AT_ISLET { 0.25 } else { 0.18 };
+        let kind = if pick < motor { MOTOR } else { ROW };
+        let paint = ((draw(&world.seed, s.x, s.y, 484) * (PAINTS as f64)) as usize).min(PAINTS - 1) as u8;
+        let mut b = settle(world, &mut g, kind, paint, &s);
+        if b.is_none() && kind == MOTOR {
+            b = settle(world, &mut g, ROW, paint, &s);
+        }
+        if let Some(b) = b {
+            there.push(b);
+        }
+    }
+    there
 }
 
 // ---------------------------------------------------------------- the fleet
@@ -1252,44 +1359,8 @@ impl Boats {
     // Lays the boats of berth i where its spots let them.
     fn settle_berth(&mut self, world: &mut World, i: usize) {
         self.berths[i].settled = true;
-        let mut g = Ground { chunks: Vec::new() };
-        let (what, want, count) = (self.berths[i].what, self.berths[i].want, self.berths[i].spots.len());
-        let mut there = 0;
-        for k in 0..count {
-            if there >= want {
-                break;
-            }
-            let s = self.berths[i].spots[k];
-            if what == AT_FERRY || what == AT_QUAY {
-                // they lie where the landing or the pier was built for them, with nothing to try
-                let (kind, paint) = if what == AT_FERRY { (FERRY, 0) } else { (MOORED[self.berths[i].of as usize].1, MOORED[self.berths[i].of as usize].4) };
-                let angle = js_atan2(s.iy, s.ix);
-                let pose = Pose { z: WATER_Y, pitch: 0.0, roll: 0.0 };
-                self.launch(Boat { kind: kind, paint: paint, x: s.x, y: s.y, angle: angle, pose: pose }, i as u32);
-                break;
-            }
-            let mut close = false;
-            for b in self.standing.iter() {
-                // only the berth's own: what a berth gets does not depend on which berths were settled before it
-                close = close || b.berth == i as u32 && (b.boat.x - s.x) * (b.boat.x - s.x) + (b.boat.y - s.y) * (b.boat.y - s.y) < 450.0 * 450.0;
-            }
-            if close {
-                continue;
-            }
-            let pick = draw(&world.seed, s.x, s.y, 483);
-            // rowing boats by the lakes; a motor boat now and then on the coast, more often at a village
-            let motor = if what == AT_LAKE { 0.0 } else if what == AT_VILLAGE { 0.35 } else if what == AT_ISLET { 0.25 } else { 0.18 };
-            let mut kind = if pick < motor { MOTOR } else { ROW };
-            let paint = ((draw(&world.seed, s.x, s.y, 484) * (PAINTS as f64)) as usize).min(PAINTS - 1) as u8;
-            let mut b = settle(world, &mut g, kind, paint, &s);
-            if b.is_none() && kind == MOTOR {
-                kind = ROW;
-                b = settle(world, &mut g, kind, paint, &s);
-            }
-            if let Some(b) = b {
-                self.launch(b, i as u32);
-                there += 1;
-            }
+        for b in boats_at(world, &self.berths[i]) {
+            self.launch(b, i as u32);
         }
     }
 
@@ -1445,8 +1516,7 @@ impl Boats {
         world.rafts.clear();
         for b in self.lying().iter() {
             if b.kind == FERRY {
-                let h = hull(FERRY);
-                world.rafts.push(Raft { x: b.x, y: b.y, ux: js_cos(b.angle), uy: js_sin(b.angle), hl: h.bow as f64 + boatmodel::FLAP as f64, hw: h.half as f64, z: WATER_Y + h.floor as f64 });
+                world.rafts.push(deck_of(b));
             }
         }
     }
@@ -1776,68 +1846,19 @@ impl Boats {
         self.refloat(world);
     }
 
-    // May somebody stand or swim at (x, y)?
-    fn free_spot(&mut self, world: &World, x: f64, y: f64) -> bool {
-        let z = world.footing(x, y).max(world.water(x, y) - STANDING_DEPTH);
-        let mut px = x;
-        let mut py = y;
-        !(world.collide && world.collide_solid(&mut px, &mut py, BODY_RADIUS, z, &mut self.scratch))
-    }
-
-    // Where the player gets out: dry or shallow ground within reach, the nearest there is, else the water beside the boat.
+    // Where the player gets out.
     fn exit_point(&mut self, world: &World) -> Option<(f64, f64)> {
         let d = match &self.driven {
             Some(d) => *d,
             None => return None,
         };
-        let h = hull(d.kind);
-        let s = d.state;
-        let out = h.half as f64 + BODY_RADIUS + 6.0;
-        let level = level_at(world, d.kind, s.x, s.y, s.angle);
-        // dry ground if there is any within reach, else shallows
-        for pass in 0..2 {
-            let most = if pass == 0 { 0.0 } else { STANDING_DEPTH };
-            for ring in 0..6 {
-                let more = (ring as f64) * 18.0;
-                let mut best = 1.0e9;
-                let mut found: Option<(f64, f64)> = None;
-                for k in 0..16 {
-                    let (lx, ly) = if k < 10 {
-                        // beside the hull, both sides
-                        let along = h.stern as f64 + length(d.kind) * ((k / 2) as f64) / 4.0;
-                        (along, if k % 2 == 0 { -out - more } else { out + more })
-                    } else {
-                        // past the ends
-                        let side = ((k % 3) as f64 - 1.0) * 30.0;
-                        let end = if k < 13 { h.bow as f64 + BODY_RADIUS + 6.0 + more } else { h.stern as f64 - BODY_RADIUS - 6.0 - more };
-                        (end, side)
-                    };
-                    let p = hull_point(s.x, s.y, s.angle, lx, ly);
-                    let deep = world.water_over(p.0, p.1);
-                    let up = world.footing(p.0, p.1) - level;
-                    if deep <= most && up < 45.0 && deep < best && self.free_spot(world, p.0, p.1) {
-                        best = deep;
-                        found = Some(p);
-                    }
-                }
-                if found.is_some() {
-                    return found;
-                }
-            }
+        if let Some(p) = ashore(world, d.kind, &d.state, &mut self.scratch) {
+            return Some(p);
         }
         if d.kind == FERRY {
-            // on to her own deck, before the wheelhouse's door
-            return Some(hull_point(s.x, s.y, s.angle, 0.0, boatmodel::DOOR_STEP as f64));
+            return Some(on_deck(&d.state));
         }
-        for side in 0..2 {
-            for k in 0..3 {
-                let p = hull_point(s.x, s.y, s.angle, (k as f64 - 1.0) * 35.0, if side == 0 { -out } else { out });
-                if self.free_spot(world, p.0, p.1) {
-                    return Some(p);
-                }
-            }
-        }
-        None
+        overboard(world, d.kind, &d.state, &mut self.scratch)
     }
 
     // F in the boat: gets out once it is slow. Returns where the figure is (standing, or swimming) and the camera's heading.
