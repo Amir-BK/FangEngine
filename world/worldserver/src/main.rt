@@ -5,7 +5,7 @@
 //!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode MODE] [--keeper HASH] [--save FILE] [--steps N] [--sooner N] [--caught stay] [--log N]
 //!   worldserver --check FILE      says what is in a save, and whether it is whole
 //!     --listen  127.0.0.1:3020 if not given
-//!     --word    the password that a player has to know, whatever its case; none if not given
+//!     --word    the password that a player has to know, whatever its case, at most 32 bytes (a client sends no more); none if not given
 //!     --title   the server's name in a list of servers
 //!     --mode    arcade (if not given) or hardcore: how survival is played here (survival's mode.rs, docs/design/modes.md): how fast the zombies are
 //!     --keeper  the SHA-256, in hexadecimal digits, of the secret that opens the management console (keeper.rt); no console if not given
@@ -110,7 +110,7 @@ fn options() -> Option<Options> {
         let value = args.next()?;
         if name == "--listen" {
             o.listen = value;
-        } else if name == "--word" {
+        } else if name == "--word" && value.len() <= 32 {
             o.word = value;
         } else if name == "--title" && value.len() <= 32 {
             o.title = value;
@@ -737,7 +737,7 @@ fn main() -> io::Result<()> {
     let o = match options() {
         Some(o) => o,
         None => {
-            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode arcade|hardcore] [--keeper HASH] [--save FILE] [--steps N] [--sooner N] [--caught stay] [--log N]\n       worldserver --check FILE");
+            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode arcade|hardcore] [--keeper HASH] [--save FILE] [--steps N] [--sooner N] [--caught stay] [--log N]\n       worldserver --check FILE\nWORD and NAME have at most 32 bytes.");
             process::exit(2);
         }
     };
