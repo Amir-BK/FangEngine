@@ -58,7 +58,7 @@ use worldlib::standin::COUNTS;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 9;
+const PROTOCOL: u16 = 10;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
