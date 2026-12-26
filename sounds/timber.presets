@@ -1,0 +1,25 @@
+preset creak
+label A trunk that is nearly cut through
+groan 1
+level 0.75
+lasts 0.75
+grows 0.3
+
+preset falls
+label The hinge tears and the tree goes down
+cracks 1
+level 0.62
+tear 1
+rush 1
+follows 1
+
+preset down
+label It hits the ground
+thump 1
+level 0.47
+crash 1
+swish 1
+settle 1
+twigs 1
+lasts 1.7
+grows 0.8
