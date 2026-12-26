@@ -7,7 +7,7 @@ rem hold, eat or drink, C sneaks, Z lies down, Shift runs, and holds the breath 
 rem car or a boat. Night falls at 20:00. F1 opens a line for commands (help lists them).
 rem This is Survival Arcade; "FANG_HARDCORE=1" is Hardcore Survival: nobody is sent after you, no supply crates, slower zombies (docs/design/modes.md).
 rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\survive.cmd "FANG_VK_SIZE=1920x1080" "FANG_TIME=19"
-rem The world has its own weather; "FANG_WEATHER=storm" (clear, windy, rain, snow, blizzard) holds one, "FANG_REDUCE_FLASHES=1" softens lightning.
+rem The world has its own weather; "FANG_WEATHER=storm" (clear, mist, windy, rain, snow, blizzard) holds one, "FANG_REDUCE_FLASHES=1" softens lightning.
 rem Island mode is on by default (10 km radius): "FANG_ISLAND_KM=6" resizes it, "FANG_ISLAND=0" returns to the endless continent.
 rem The island has rolling land, lakes, rivers and bridges, and one network of roads that joins its towns, airfields and sites; "FANG_ROADS=0" is the
 rem straight country roads there were before, "FANG_RIVERS=0" the flatter land before that.
