@@ -36,6 +36,8 @@ const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any p
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
 const HEART_FROM: f64 = 35.0; // health below which one hears it
 const FIRST_KEY: u32 = 0x10000;
+const SMALL_TREE: f32 = 100.0; // game units: the heights of timber.patch's size 0 (3 m)
+const TALL_TREE: f32 = 833.0; // and 1 (25 m)
 const CRASH_NEAR: f32 = 40.0; // metres within which an aircraft's crash is as loud as its patch
 const FLEW: f32 = 3.0; // seconds after it was last in the air that a wreck of it is heard to come down
 
@@ -750,8 +752,17 @@ impl Once {
                 self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 16.0, 1.0);
             }
             EventKind::NightWarning | EventKind::NightFalls | EventKind::Dawn => self.quiet.push((e.kind, "the screen says it")),
-            EventKind::TreeCreaks | EventKind::TreeFalls | EventKind::TreeDown => self.quiet.push((e.kind, "no patch yet")),
+            // a tree that is felled: it is outside, and the taller the deeper, the longer and the farther heard (amount: its height)
+            EventKind::TreeCreaks => self.tree(game, "creak", chest, 8.0, e.amount),
+            EventKind::TreeFalls => self.tree(game, "falls", chest, 14.0, e.amount),
+            EventKind::TreeDown => self.tree(game, "down", chest, 22.0, e.amount),
         }
+    }
+
+    fn tree(&mut self, game: &Game, preset: &'static str, at: (f64, f64, f64), near: f32, high: f64) {
+        let size = ((high as f32 - SMALL_TREE) / (TALL_TREE - SMALL_TREE)).max(0.0).min(1.0);
+        let i = self.ring(game, "timber", preset, at, near * (0.8 + 0.4 * size), 1.0);
+        self.rings[i].inputs.push(("size", size));
     }
 
     // The zombies near by: they moan now and then, more often when they are after somebody, and one hears them walk.
