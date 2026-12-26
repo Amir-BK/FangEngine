@@ -10,6 +10,7 @@
 //   netwalk window-save IN OUT, window URL WORD [ACTIONS]   what the inventory window asks of the server, see window.rs
 //   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
+//   netwalk wheels PART ...   drivers who do not go ahead of the server: what it saves of cars and bicycles, and what zombies make of them, see wheels.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
 //   netwalk fists PART URL WORD KEPT DEAD   who is caught, and whom a fist kills, see standin.rs
 //   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
@@ -20,6 +21,7 @@ mod ladder;
 mod loot;
 mod rides;
 mod standin;
+mod wheels;
 mod window;
 
 use std::cmp::Reverse;
@@ -1014,6 +1016,9 @@ fn main() {
     }
     if args[1] == "rides" {
         return rides::run(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
+    }
+    if args[1] == "wheels" {
+        return wheels::part(world, stamp, &args[2..]);
     }
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
