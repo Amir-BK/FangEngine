@@ -768,10 +768,9 @@ fn flights(check: &mut Check, a: &mut World, b: &mut World, land: (f64, f64)) {
                         air = !air;
                         flew += air as u32;
                     }
+                    unfit += (ra.flies() && ra.stays()) as u32;
                     if t % 90 == 0 && ra.flies() {
-                        if let Ride::Air(r) = &ra {
-                            jumps += fleetair::jump(r).is_some() as u32;
-                        }
+                        jumps += ra.jump().is_some() as u32;
                         unfit += fleet::beside(a, &ra, 1, false, &mut near).is_some() as u32;
                     }
                     if t % 30 == 0 {
@@ -798,7 +797,7 @@ fn flights(check: &mut Check, a: &mut World, b: &mut World, land: (f64, f64)) {
                 settle(a, c);
                 settle(b, c);
                 unfit += (circles(a, &st) != 3 || circles(b, &st) != 3 || ring5(a, c, 1, &home) != 1 || ring5(b, c, 1, &home) != 1) as u32;
-                unfit += (ra.is_wreck() != (st.how == WRECK)) as u32;
+                unfit += (ra.is_wreck() != (st.how == WRECK) || ra.stays() != (st.how == STANDS)) as u32;
                 let up = fleet::beside(a, &ra, 0, true, &mut near);
                 apart += (up != fleet::beside(b, &ra, 0, true, &mut near)) as u32;
                 if let Some(f) = up {

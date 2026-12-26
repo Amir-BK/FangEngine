@@ -23,7 +23,7 @@ use crate::fingerprint::Mix;
 use crate::fleetair::{self, air_of};
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_PLANE};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked, MAX_PER_CHUNK, STATION_N};
-use crate::ride::{self, BikeRide, Car, CarRide, Flown};
+use crate::ride::{self, BikeRide, Car, CarRide, DiveRide, Flown};
 use crate::walker::{self, Feet, Press};
 use crate::world::World;
 
@@ -642,6 +642,22 @@ impl Ride {
         match self {
             Ride::Air(r) => air_of(r).crashed,
             _ => false,
+        }
+    }
+
+    // Does a save keep it where it is? What flies, falls or hops is not kept: the seed's stands on its spot again.
+    pub fn stays(&self) -> bool {
+        match self {
+            Ride::Air(r) => air_of(r).grounded,
+            _ => true,
+        }
+    }
+
+    // Out of the door of one that flies. None: it does not, and there is no jumping out of it.
+    pub fn jump(&self) -> Option<DiveRide> {
+        match self {
+            Ride::Air(r) => fleetair::jump(r),
+            _ => None,
         }
     }
 

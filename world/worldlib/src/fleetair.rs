@@ -11,7 +11,7 @@ use worldgen::airfield::Airfield;
 use worldgen::organic_rng::{js_cos, js_sin};
 
 use crate::bikes;
-use crate::fleet::{figure, standing};
+use crate::fleet::{figure, standing, Rolled};
 use crate::flight::{self, GU};
 use crate::housewalk::STEP_UP;
 use crate::obstacle::{Obstacle, KIND_PLANE};
@@ -25,6 +25,8 @@ use crate::world::World;
 pub const PLANE: u8 = 3; // (2 is kept for boats)
 pub const HELICOPTER: u8 = 4;
 pub const DIVER: u8 = 5; // somebody in the air: a ride, never a record
+pub const DIVERS: u32 = 2147483648; // a diver's number among what moves is this and the player's; a record's is below it
+pub const TOLD_FROM: u32 = 100000; // aircraft are told of within 3 km (game units)
 
 const QUARTER: f64 = 1.5707963267948966;
 const HIGHER: f32 = 2.0; // metres above the centre of gravity that a standing one stops walkers and cars (flight::BODY_TOP)
@@ -133,6 +135,7 @@ pub struct Air {
     pub vel: [f64; 3], // game units a second: x, y and up
     pub crashed: bool,
     pub flies: bool, // off the ground and high enough to jump
+    pub grounded: bool, // whole, and on its wheels
     pub slow: bool,  // on the ground, and slower than one gets out at
     pub engine: f32, // how fast the propeller or the rotor turns, of the most
 }
@@ -153,6 +156,7 @@ pub fn air_of(ride: &Flown) -> Air {
         vel: [v.x as f64 * GU, v.z as f64 * GU, v.y as f64 * GU],
         crashed: crashed,
         flies: !crashed && !rd.on_ground && rd.altitude_agl > flight::JUMP_AGL,
+        grounded: !crashed && rd.on_ground,
         slow: !crashed && rd.on_ground && rd.ground_speed_kmh < flight::LEAVE_KMH,
         engine: (body.plane.rpm / if body.rotor { 327.0 } else { 2200.0 }).max(0.0).min(1.0),
     }
@@ -256,6 +260,36 @@ pub fn feet_of(d: &DiveRide) -> Feet {
     feet.z = f(d.at[2]).to_bits();
     feet.yaw = d.yaw;
     feet
+}
+
+// The chunks that have to be there by the time somebody in the air comes: as Air::chunks_soon.
+pub fn dive_soon(d: &DiveRide) -> Vec<[i32; 2]> {
+    let f = f64::from_bits;
+    let mut all = feet_of(d).chunks_soon();
+    for k in 1..5 {
+        let t = (k as f64) * 0.25 * GU;
+        let c = chunk_of(f(d.at[0]) + f(d.vel[0]) * t, f(d.at[1]) + f(d.vel[1]) * t);
+        if !all.contains(&c) {
+            all.push(c);
+        }
+    }
+    all
+}
+
+// Somebody in the air, as others are told: pitch is how far the figure is tipped and roll how it turns under
+// the canopy (32768 none, 16384 either way the most), wheel how far the canopy is open and speed how far the brakes are pulled (of 255).
+pub fn dive_rolls(d: &DiveRide) -> Rolled {
+    let g = f32::from_bits;
+    let feet = feet_of(d).seen();
+    let part = |v: f32| -> f32 { v.max(0.0).min(1.0) * 255.0 + 0.5 };
+    let quarter = |v: f32| -> u16 { ((v.max(-1.0).min(1.0) * 16384.0).floor() as i32 + 32768) as u16 };
+    Rolled { x: feet.x, y: feet.y, z: feet.z, yaw: feet.yaw, pitch: quarter(g(d.tip)), roll: quarter(g(d.turn)), wheel: part(g(d.open)) as u8, speed: part(g(d.brakes)) as u16 }
+}
+
+// The tip, the turn, the canopy and the brakes again, as Dive has them.
+pub fn dive_told(r: &Rolled) -> [f32; 4] {
+    let quarter = |v: u16| -> f32 { (v as f32 - 32768.0) / 16384.0 };
+    [quarter(r.pitch), quarter(r.roll), (r.wheel as f32) / 255.0, (r.speed as f32) / 255.0]
 }
 
 // One step in the air. The parachute opens by itself. Some: down with this step, and how. A state that would not be sound is not taken.

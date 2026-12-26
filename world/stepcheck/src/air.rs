@@ -166,6 +166,7 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
     // ---- down again: over towns, their houses, the airfield and the sea, and three seconds on foot from there
     let towns = towns_of(&many.seed);
     let mut body = Character::new();
+    let (mut told, mut far) = (0.0f32, 0u32);
     let (mut on, mut apart, mut sunk, mut swam, mut killed, mut spared, mut inside) = ([0u32; 3], 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
     for n in 0..36u32 {
         let q = &towns[(n as usize * 5) % towns.len()];
@@ -205,9 +206,15 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
         while end.is_none() && t < 120 * STEPS {
             let p = fleetair::feet_of(&a).place();
             settle(many, ring, p[0], p[1]);
+            let (d, r) = (a.dive(), fleetair::dive_told(&fleetair::dive_rolls(&a)));
+            for (v, w) in [(d.tip, r[0]), (d.turn, r[1]), (d.open, r[2]), (d.brakes, r[3])] {
+                told = told.max((v - w).abs());
+            }
+            let soon = fleetair::dive_soon(&a);
             end = fleetair::dive(many, &mut a, &still);
             let two = fleetair::dive(ring, &mut b, &still);
-            apart += (a != b || end != two) as u32;
+            apart += (a != b || end != two || DiveRide::get(&a.bytes()) != Some(a)) as u32;
+            far += !soon.contains(&a.chunk()) as u32;
             b = a;
             t += 1;
         }
@@ -247,6 +254,7 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
     }
     check.line(apart == 0, &format!("parachutes: both kinds of world agree, in the air, on landing and on foot ({} apart)", apart));
     check.line(on[0] >= 3 && on[1] >= 5 && on[2] >= 5 && sunk == 0 && inside == 0, &format!("parachutes: down on the ground ({}), on roofs ({}) and in the water ({}), and on foot from there ({} sunk, {} inside a wall)", on[0], on[1], on[2], sunk, inside));
+    check.line(told < 0.0021 && far == 0, &format!("parachutes: others are told how one hangs there ({:.4} off at the most), and the chunks ahead are asked for ({} not)", told, far));
     check.line(swam == on[2], &format!("parachutes: whoever comes down at sea swims ({} of {})", swam, on[2]));
     check.line(killed >= 5 && spared == 0, &format!("parachutes: whoever is out too low for it is killed on land, and nobody else ({}, {} wrong)", killed, spared));
 }

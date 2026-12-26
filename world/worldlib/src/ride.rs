@@ -1001,6 +1001,13 @@ impl DiveRide {
         chunk_of(f64::from_bits(self.at[0]), f64::from_bits(self.at[1]))
     }
 
+    // The 86 bytes that `get` reads.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.put(&mut out);
+        out
+    }
+
     pub fn sound(&self) -> bool {
         let mut ok = f64::from_bits(self.pulled_at).is_finite();
         for k in 0..3 {

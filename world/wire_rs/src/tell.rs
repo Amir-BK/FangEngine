@@ -84,7 +84,7 @@ pub struct Zombie {
 
 /// A vehicle that moves, only to be drawn: its record's number, its place as Other has it, the heading in 65536ths of a turn, how it is pitched
 /// and rolled, how the front wheels are turned, and its speed. What the last four numbers mean is the game's. It takes 25 bytes. Somebody who
-/// falls or hangs under a parachute is one too: 2^31 and his number.
+/// falls or hangs under a parachute is one too: 2^31 and the player's number.
 #[derive(Clone, Copy)]
 pub struct Roll {
     pub id: u32,
