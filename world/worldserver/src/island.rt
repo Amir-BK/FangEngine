@@ -50,6 +50,9 @@ const SETTLES: u32 = 450;
 const WAITING_MOST: usize = 12;
 /// How many steps a figure stands on after its line has gone (15 s), before it is taken off the island.
 const STANDS_ON: u32 = 450;
+/// After so many steps without an input (1 s) nobody is at the keys, though the line is there: a browser's page that is not shown sends none.
+/// What such a one drives goes on as without its line, but it keeps its seat.
+const NO_KEYS: u32 = 30;
 /// How many figures there are on the island at the most, those that only stand on included: the longest alone makes room.
 const FIGURES_MOST: usize = 48;
 /// How many players are remembered. Then one is forgotten who is not here: who has been the shortest time.
@@ -124,6 +127,8 @@ pub struct Player {
     pub answered: u32,
     /// Steps since its line went, 0 while it has one.
     pub alone: u32,
+    /// Steps since its last input.
+    quiet: u32,
     /// Steps that it has been here with a line.
     spent: u32,
     /// Steps that its figure has stood on the island without a break: who has only just come is not noticed by the zombies.
@@ -161,7 +166,7 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, seat: Seating::new(), pace: Pace::new(), tries: 0, fists: Fists { wait: 0, wants: false, count: 0 }, aim: 0, refused: 0, moved: 0, left: None }
+        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, quiet: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, seat: Seating::new(), pace: Pace::new(), tries: 0, fists: Fists { wait: 0, wants: false, count: 0 }, aim: 0, refused: 0, moved: 0, left: None }
     }
 
     /// It stands somewhere and can walk from there. Its player is told nothing of the island before: whoever set out sooner would be put back.
@@ -182,12 +187,18 @@ impl Player {
         }
         self.here = true;
         self.alone = 0;
+        self.quiet = 0;
         self.answered = 0;
         self.waiting.clear();
         self.works.clear();
         self.rebagged = true;
         self.opened = 0;
         self.told.clear();
+    }
+
+    /// Is somebody at its keys?
+    fn has_keys(&self) -> bool {
+        self.alone == 0 && self.quiet < NO_KEYS
     }
 
     /// A zombie has caught it: a spot is looked for, as for one who has only just come. What it wears and carries stays with it.
@@ -655,6 +666,11 @@ impl Island {
             return;
         }
         self.players[at].pace.tick();
+        self.players[at].quiet = if self.players[at].waiting.len() > 0 { 0 } else { self.players[at].quiet.saturating_add(1) };
+        if !self.players[at].has_keys() {
+            // (inputs that come late after all do not make up for these steps)
+            let _ = self.players[at].pace.take();
+        }
         if !self.players[at].set {
             if self.players[at].since < SETTLES && !self.is_made(&self.players[at].feet) {
                 if at < self.players.len() {
@@ -810,13 +826,13 @@ impl Island {
     /// What rolls by itself takes its step, everybody aboard goes with its seat, and riders who have come off get out.
     #[unconfined]
     fn carry(&mut self, now: u64) {
-        let mut lines: Vec<u16> = Vec::new();
+        let mut keys: Vec<u16> = Vec::new();
         for p in self.players.iter() {
-            if p.here && p.alone == 0 {
-                lines.push(p.who);
+            if p.here && p.has_keys() {
+                keys.push(p.who);
             }
         }
-        self.rides.roll(&mut self.world, &lines, &mut self.near, &mut self.late);
+        self.rides.roll(&mut self.world, &keys, &mut self.near, &mut self.late);
         for (who, feet) in self.rides.carry(&self.world) {
             if let Some(i) = index_of(&self.players, who) {
                 if i < self.players.len() {

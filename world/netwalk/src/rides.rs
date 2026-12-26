@@ -57,6 +57,7 @@ struct Rider {
     let_go: u32,                             // of what was corrected, that right after the server had to let inputs go
     full: f64,
     fixes: Vec<String>,
+    away: bool,    // its page is not shown: nothing is sent and nothing looked at, but the line is there
     foresaw: bool, // when the server said that it came off a bicycle, it had seen that itself already
 }
 
@@ -96,7 +97,7 @@ fn new_world() -> World {
 impl Rider {
     fn new(name: &str, key: Vec<u8>, stamp: u32) -> Rider {
         let player = Player { name: name.to_string(), word: String::new(), key: key.clone(), looks: Vec::new() };
-        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), since: 0.0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), then: None, on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, let_go: 0, full: -100.0, fixes: Vec::new(), foresaw: false }
+        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), since: 0.0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), then: None, on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, let_go: 0, full: -100.0, fixes: Vec::new(), away: false, foresaw: false }
     }
 
     // A line is opened: everything that is of the line begins anew, as in a game that has lost its line.
@@ -300,6 +301,9 @@ impl Rider {
     }
 
     fn go(&mut self, now: f64, dt: f64, dice: &mut Dice, delay: f64, jitter: f64) {
+        if self.away {
+            return;
+        }
         let late = |dice: &mut Dice| (delay + jitter * ((dice.below(2001) as f64) / 1000.0 - 1.0)) / 1000.0;
         let mut state = State::Closed;
         if let Some(s) = self.socket.as_mut() {
@@ -1066,6 +1070,24 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     s.run(1.0);
     let seat = s.riders[A].seats.get(seats_before).copied();
     check.line(told && s.riders[A].sits() == (id, 0) && seat == Some((1, id, 0)), &format!("back within 15 s it still sits in it, and is told so ({:?})", seat));
+    // its page is not shown for longer than that, with the line there: no input comes
+    s.riders[B].rolls.clear();
+    s.riders[A].press = s.riders[A].way_out(120);
+    let driving = s.until(8.0, |s| s.heard_pace(B, id).map_or(false, |v| v > 480));
+    let heard = s.riders[C].heard.len();
+    s.riders[A].away = true;
+    s.riders[B].rolls.clear();
+    s.run(17.0);
+    let last = s.riders[B].rolls.iter().filter(|r| r.0 .1 == id).max_by_key(|r| r.0 .0).map(|r| r.1.speed);
+    let fastest = s.riders[B].rolls.iter().filter(|r| r.0 .1 == id).map(|r| (r.1.speed as i32 - 32768).abs()).max().unwrap_or(0);
+    let same = s.riders[C].heard[heard..].iter().filter(|h| h.0 == id).all(|h| h.2.first() == Some(&who[A]));
+    s.riders[A].press = keys(128, 128, 0, yaw);
+    s.riders[A].away = false;
+    s.run(3.0);
+    let wrong = s.riders[A].led.corrected;
+    s.run(2.0);
+    let agrees = s.riders[A].led.corrected == wrong && s.riders[A].sits() == (id, 0) && s.riders[A].led.ride.map_or(false, |r| of(&r).2 == 0.0);
+    check.line(driving && fastest > 240 && last == Some(32768) && same && agrees, &format!("it sends nothing for 17 s at {:.1} m/s, with its line open: the car rolls out and stands ({:?}), it keeps its seat ({}), and goes on from where the server has the car ({})", fastest as f64 / 8.0 * 0.03, last, same, agrees));
     s.riders[A].cut();
     let heard = s.riders[C].heard.len();
     s.run(17.0);
