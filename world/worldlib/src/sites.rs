@@ -24,6 +24,7 @@ use crate::interior::{self, face, FACE_A, FACE_F, FACE_H};
 use crate::nightlights;
 use crate::obstacle::Obstacle;
 use crate::shapes::{quad_pts, tri_pts};
+use crate::stairlooks;
 use crate::town::{Frame, HouseSpec};
 
 pub const CONTROL: u8 = 11; // the control tower; the codes below it are worldgen's (civic.rs, outposts.rs)
@@ -452,8 +453,8 @@ pub fn control_front(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, 
     fr.cuboid(b, w, w + 6.0, f - 1.0, f + 5.0, sill, top + 6.0, pal.marker);
     fr.cuboid(b, -w, w, f - 1.0, f + 5.0, top, top + 6.0, pal.marker);
     b.mat = MAT_CONCRETE;
-    fr.cuboid(b, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f, f + 30.0, s.base - 12.0, sill, pal.kerb);
-    fr.cuboid(b, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f + 30.0, f + 46.0, s.base - 12.0, sill - 9.0, pal.kerb);
+    stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f, f + 30.0, s.base - 12.0, sill, pal.kerb);
+    stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, sill - 9.0, pal.kerb);
 }
 
 // ---- the hangar -----------------------------------------------------------------------------------------------------------
@@ -625,7 +626,7 @@ pub fn add_hut(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseS
     let u = FRONT_HALF - 1.0;
     fr.cuboid(b, -u, u, hd - 1.0, hd + 2.5, s.base + GROUND_UP, s.base + GROUND_UP + s.door_h() - 1.0, col);
     b.mat = MAT_CONCRETE;
-    fr.cuboid(b, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, hd, hd + 30.0, s.base - 12.0, s.base + GROUND_UP, pal.kerb);
+    stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, hd, hd + 30.0, s.base - 12.0, s.base + GROUND_UP, pal.kerb);
 }
 
 // ---- the sheds ------------------------------------------------------------------------------------------------------------

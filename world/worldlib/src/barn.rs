@@ -17,6 +17,7 @@ use crate::civic::SERVICE;
 use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk, GROUND_UP, OUTER_T};
 use crate::shapes::{quad_pts, tri_pts};
+use crate::stairlooks;
 use crate::town::{rich_window, Frame, HouseSpec};
 
 pub const HALL: u8 = SERVICE + BARN; // the kind of its one room
@@ -310,8 +311,8 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
     }
     fr.cuboid(b, a - GATE_HALF - 5.0, a + GATE_HALF + 5.0, f - 1.0, f + 5.0, floor + GATE_HIGH - 1.0, floor + GATE_HIGH + 5.0, pal.marker);
     b.mat = fang::batch::MAT_CONCRETE;
-    fr.cuboid(b, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f, f + 30.0, s.base - 12.0, floor, pal.kerb);
-    fr.cuboid(b, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f + 30.0, f + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
+    stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f, f + 30.0, s.base - 12.0, floor, pal.kerb);
+    stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
     b.mat = MAT_PLAIN;
 }
 

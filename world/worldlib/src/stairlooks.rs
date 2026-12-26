@@ -252,6 +252,8 @@ fn run(p: &mut Pen, k: &Skin, r: &Run) {
         let thick = if wood { 1.7 } else { 0.0 };
         for n in 0..r.n + r.last as usize {
             let (a, z) = (r.u(n), r.z + r.h * (n as f64));
+            // (the one up to a landing or the floor stands before its edge, not in it, nor in the end of an open door's leaf, 0.15 before it)
+            let a = if n == r.n { a - dir * 0.27 } else { a };
             // the riser
             p.b.mat = if wood { k.coat(Part::Riser) } else { MAT_PLASTER | MAT_INDOOR };
             p.quad([[a, v0, z], [a, v1, z], [a, v1, z + r.h - thick], [a, v0, z + r.h - thick]], [a + dir * 5.0, vm, z], k.riser);
@@ -439,7 +441,8 @@ fn newel(p: &mut Pen, k: &Skin, u: f64, v: f64, z0: f64, z1: f64) {
             p.cube(u - 2.6, u + 2.6, v - 2.6, v + 2.6, z0, z0 + 6.0, body);
             p.b.mat = MAT_WOOD | MAT_INDOOR;
             p.cube(u - 2.9, u + 2.9, v - 2.9, v + 2.9, z1, z1 + 1.4, k.rail);
-            p.cube(u - 1.8, u + 1.8, v - 1.8, v + 1.8, z1 + 1.4, z1 + 3.8, k.rail);
+            // (1.8 from the post's middle an open door's leaf may stand)
+            p.cube(u - 1.65, u + 1.65, v - 1.65, v + 1.65, z1 + 1.4, z1 + 3.8, k.rail);
         }
         Finish::Timber => {
             p.b.mat = MAT_WOOD | MAT_INDOOR;
@@ -784,8 +787,16 @@ pub(crate) fn guard(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usiz
     bars(&mut p, &k, [1.5, w * 0.5, z - 1.0], [l - 1.5, w * 0.5, z - 1.0], None, 1.0e9);
     for u in [2.0, l - 2.0] {
         // (let into the floor a little, or its underside would lie in the board's)
-        newel(&mut p, &k, u, w * 0.5, z - 0.4, z + RAIL_UP + 1.0);
+        newel(&mut p, &k, u, w * 0.5, z - 0.4, z + RAIL_UP + 1.3);
     }
+}
+
+// A step before a door that is drawn by hand: from the wall's side `f0` out to `f1`, a slab that stands out a little over the darker stone below it.
+pub(crate) fn doorstep(b: &mut Batch, fr: &Frame, a0: f64, a1: f64, f0: f64, f1: f64, z0: f64, top: f64, col: Color) {
+    let way = if f1 > f0 { 1.0 } else { -1.0 };
+    let mut slab = |a0: f64, a1: f64, f0: f64, f1: f64, z0: f64, z1: f64, col: Color| fr.cuboid(b, a0, a1, f0.min(f1), f0.max(f1), z0, z1, col);
+    slab(a0 + 1.5, a1 - 1.5, f0, f1 - 1.5 * way, z0, top - 3.0, col.scaled(0.8));
+    slab(a0, a1, f0, f1, top - 3.0, top, col);
 }
 
 // The iron handrails beside the steps at an outer door, where there are more than two of them.
