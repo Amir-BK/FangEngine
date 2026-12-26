@@ -1,0 +1,121 @@
+// Two in one car, and a third who looks on, all hidden: the proved server, two browsers and the Windows exe. The three are put beside a car
+// of a town in the server's save (netwalk's rides-carry); the first browser presses F at the driver's door and drives off, the second sits
+// beside him, and the exe looks on; all three have to have the car in one place, with the same two in it.
+// It needs the client to get into a vehicle and drive it (docs/design/vehicles.md, "Piece one"). Until that is there only the first check
+// passes and the others fail, so tools/check-online.mjs runs this only with FANG_CHECK_VEHICLES=1.
+// Usage (Git Bash or PowerShell): node tools/check-online-vehicles.mjs     about a minute; writes a picture to build/online/.
+//   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
+import { spawn } from 'node:child_process';
+import { sleep, children, watch, wsl, answer, until, standing, last, hold } from './online-page.mjs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { serve, openBrowser } from './web-browser.mjs';
+
+process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+if (process.argv.includes('--help')) {
+  console.log(readFileSync('tools/check-online-vehicles.mjs', 'utf8').split('\n').slice(0, 7).join('\n'));
+  process.exit(0);
+}
+const OUT = 'build/online';
+const WORD = 'sesame';
+const PORT = 20000 + Math.floor(Math.random() * 20000);
+const SERVER = `ws://127.0.0.1:${PORT}/`;
+const METRE = 1 / 0.03; // in the game's units
+const WORLD = `/tmp/fang-check-${PORT}-world`; // (where tools/server-parts.sh keeps it)
+const KEPT = `${OUT}/vehicles-kept.txt`;
+mkdirSync(OUT, { recursive: true });
+
+let failed = 0;
+function check(what, good, seen = '') {
+  if (!good) failed++;
+  console.log(`${good ? 'PASS' : 'FAIL'} ${what}${good ? '' : `: ${typeof seen === 'string' ? seen : JSON.stringify(seen)}`}`);
+}
+// What one sits in, and the vehicles with a record that are drawn, from the last such line of a log (world/worldvk/src/onlinefleet.rs):
+// sits=ID:PLACE@X,Y or sits=-, then car=ID@X,Y:WHO+WHO or bike=... for each.
+function wheels(lines) {
+  const line = lines.findLast((l) => l.includes('online: wheels '));
+  if (!line) return null;
+  const text = line.split('online: wheels ')[1].trim();
+  const s = /^sits=(\d+):(\d)@(-?\d+),(-?\d+)/.exec(text);
+  const drawn = new Map([...text.matchAll(/ (car|bike)=(\d+)@(-?\d+),(-?\d+):(\S+)/g)].map((m) => [Number(m[2]), { kind: m[1], at: [Number(m[3]), Number(m[4])], who: /^\d/.test(m[5]) ? m[5].split('+').map(Number) : [] }]));
+  return { sits: s ? { id: Number(s[1]), place: Number(s[2]), at: [Number(s[3]), Number(s[4])] } : null, drawn };
+}
+
+const site = await serve('build/web', Number(process.env.PORT || 8796));
+let pages = [];
+const started = Date.now();
+try {
+  await wsl('bash tools/check-together.sh --build').over;
+  const server = () => wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${600 * 30}`);
+  let up = server();
+  await until('the server', 30, () => up.text.includes('worldserver: protocol'));
+  const came = await answer(`build/together/netwalk come ${SERVER} ${WORD} ${KEPT} 4`);
+  await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
+  await up.over;
+  const carried = await answer(`build/together/netwalk rides-carry ${WORLD} ${KEPT}`);
+  if (!/PASS 4 of them/.test(carried)) throw new Error(`nobody was put beside a car: ${came} ${carried}`);
+  const keys = readFileSync(KEPT, 'utf8').split('\n').map((l) => l.split(' ')[0]);
+  const file = (i) => `at=${SERVER}\nword=${WORD}\nkey=${keys[i]}\n`;
+  up = server();
+  await until('the server again', 30, () => up.text.includes('worldserver: protocol'));
+
+  // the first two are the browsers, at the two front doors; the third, farther out, the Windows exe
+  pages = await Promise.all(['build/web-profile', 'build/web-profile-2'].map((keep) => openBrowser(960, 540, { keep })));
+  const names = ['Ann', 'Bob'];
+  for (let i = 0; i < 2; i++) {
+    const p = pages[i];
+    await p.goto(`${site.url}/files.json`);
+    await p.evaluate(`localStorage.clear(); localStorage.setItem('fang/fang-online.txt', btoa(${JSON.stringify(file(i))}))`);
+    await p.goto(`${site.url}/index.html?FANG_VK_LAUNCHER=0&FANG_ONLINE=1&FANG_NAME=${names[i]}&FANG_WORD=${WORD}&FANG_ONLINE_LOG=10&FANG_SERVER=${encodeURIComponent(SERVER)}`);
+    await until(`${names[i]} on the island`, 60, () => last(p.log)?.stage === 'here');
+  }
+  mkdirSync(`${OUT}/vehicles-cid`, { recursive: true });
+  writeFileSync(`${OUT}/vehicles-cid/fang-online.txt`, file(2));
+  const exe = watch(spawn('build/worldvk.exe', ['--window'], {
+    windowsHide: true,
+    env: { ...process.env, FANG_REPORT: '0', FANG_ONLINE: '1', FANG_ONLINE_LOG: '10', FANG_SERVER: SERVER, FANG_SETTINGS: `${OUT}/vehicles-cid/settings.txt`, FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_HEADLESS: '1', FANG_VK_SOUND: '0', FANG_VK_SIZE: '960x540', FANG_VK_SECONDS: '40', FANG_VK_CAPTURE: `${OUT}/vehicles-cid.ppm` },
+  }));
+  const cid = () => exe.text.split(/\r?\n/);
+  const c0 = await until('Cid on the island', 60, () => standing(cid().findLast((l) => /online: here who /.test(l))));
+  const [a0, b0] = pages.map((p) => last(p.log));
+  const apart = [b0, c0].map((s) => Math.hypot(s.at[0] - a0.at[0], s.at[1] - a0.at[1]) / METRE);
+  check(`the three come beside a car (${apart.map((d) => d.toFixed(0)).join(' and ')} m from the first)`, apart.every((d) => d < 30), apart);
+
+  // ---- from here on it takes piece one
+  for (const p of pages) {
+    for (const kind of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type: kind, x: 480, y: 270, button: 'left', clickCount: 1 });
+  }
+  await sleep(800);
+  await hold(pages[0], 'KeyF', 110);
+  await sleep(1500);
+  await hold(pages[1], 'KeyF', 110);
+  await sleep(1500);
+  const sat = pages.map((p) => wheels(p.log)?.sits);
+  check('F at the doors: the first sits at the wheel, the second beside him', sat[0]?.place === 0 && sat[1]?.place === 1 && sat[0].id === sat[1].id, sat);
+  const stood = sat[0]?.at;
+  await hold(pages[0], 'KeyW', 2500);
+  await hold(pages[0], 'KeyS', 1500);
+  await sleep(3000);
+  const seen = [wheels(pages[0].log), wheels(pages[1].log), wheels(cid())];
+  const id = sat[0]?.id;
+  const cars = seen.map((w) => w?.drawn.get(id));
+  const off = cars.map((c) => c && cars[0] && Math.hypot(c.at[0] - cars[0].at[0], c.at[1] - cars[0].at[1]) / METRE);
+  check('the first drives off', stood && cars[0] && Math.hypot(cars[0].at[0] - stood[0], cars[0].at[1] - stood[1]) > 3 * METRE, [stood, cars[0]]);
+  check('all three have the car in one place, with the same two in it', off.every((d) => d !== undefined && d < 0.5) && cars.every((c) => c.who.join() === cars[0].who.join() && c.who.length === 2), seen.map((w) => w && [w.sits, [...w.drawn]]));
+  check('and the one that looks on sits in none', seen[2] && seen[2].sits === null, seen[2]?.sits);
+  await exe.over;
+  writeFileSync(`${OUT}/vehicles-cid.txt`, exe.text);
+  const shot = await pages[1].send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(`${OUT}/vehicles-bob.png`, Buffer.from(shot.data, 'base64'));
+} catch (e) {
+  failed++;
+  console.log(`FAIL ${e.message}`);
+} finally {
+  pages.forEach((p, i) => writeFileSync(`${OUT}/vehicles-page-${i + 1}.txt`, p.log.join('\n')));
+  await Promise.all(pages.map((p) => p.close()));
+  site.close();
+  await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT} forget`).over;
+  for (const c of children) if (c.exitCode === null) c.kill();
+}
+console.log(`${failed ? `${failed} FAILED` : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
+process.exitCode = failed ? 1 : 0;
