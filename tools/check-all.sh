@@ -69,6 +69,7 @@ fi
 step check-flight ok lin tools/check-flight.sh
 step check-air ok lin tools/check-air.sh
 step check-survival ok lin tools/check-survival.sh
+step check-npcs ok lin tools/check-npcs.sh
 step check-edits ok lin tools/check-edits.sh
 step check-weather ok lin tools/check-weather.sh
 step check-civic ok lin tools/check-civic.sh

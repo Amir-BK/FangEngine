@@ -253,6 +253,12 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Band => "band",
         EventKind::Dawn => "dawn",
         EventKind::PlayerDied => "player died",
+        EventKind::NpcShot => "npc shot",
+        EventKind::NpcSwing => "npc swing",
+        EventKind::NpcHurt => "npc hurt",
+        EventKind::NpcDied => "npc died",
+        EventKind::NpcSays => "npc says",
+        EventKind::NpcRaid => "npc raid",
     }
 }
 
@@ -503,11 +509,39 @@ impl Once {
             // hunger, thirst and bleeding hurt a little in every step: only a blow is heard
             EventKind::Hurt if e.x != s.player.x || e.y != s.player.y => {
                 let me = (s.player.x, s.player.y, s.player.z + CHEST);
-                self.ring(game, "blow", "bitten", me, 5.0, 1.0);
+                // (no zombie there: somebody's round, or his blow)
+                let person = s.npcs.on && !s.foes.list.iter().any(|z| z.alive() && flat(z.x, z.y, e.x, e.y) < 40.0);
+                self.ring(game, "blow", if person { "hit_bullet" } else { "bitten" }, me, 5.0, 1.0);
                 if !s.dead {
                     self.ring(game, "voice", "player_hurt", me, 5.0, 1.0);
                 }
             }
+            EventKind::NpcShot => {
+                self.ring(game, "gun", shot_of(e.amount as u8), chest, 8.0, 1.0);
+            }
+            EventKind::NpcSwing => {
+                self.ring(game, "blow", swing_name(e.amount as u8).unwrap_or("swing_fists"), chest, 5.0, 0.8);
+            }
+            // (hunger and the circle cost it a little in every step: only a blow is heard)
+            EventKind::NpcHurt => {
+                let same = |o: &Event| flat(o.x, o.y, e.x, e.y) < 40.0;
+                if s.events[..number].iter().any(|o| o.kind == EventKind::NpcHurt && same(o)) {
+                    self.quiet.push((e.kind, "the same blow"));
+                    return;
+                }
+                // (the player's own has been heard as his hit)
+                if !s.events.iter().any(|o| o.kind == EventKind::Hit && same(o)) {
+                    self.ring(game, "blow", "hit_bullet", chest, 4.0, 0.8);
+                }
+                self.ring(game, "voice", "player_hurt", chest, 5.0, 0.8);
+            }
+            EventKind::NpcDied => {
+                self.ring(game, "voice", "player_death", chest, 5.0, 0.8);
+                let i = self.ring(game, "blow", "falls", at, 4.0, 1.0);
+                self.rings[i].age = -0.45;
+            }
+            EventKind::NpcSays => self.quiet.push((e.kind, "the words stand over its head")),
+            EventKind::NpcRaid => self.quiet.push((e.kind, "the screen says it")),
             EventKind::PlayerDied => {
                 self.ring(game, "voice", "player_death", chest, 5.0, 1.0);
                 let i = self.ring(game, "blow", "falls", at, 5.0, 1.0);

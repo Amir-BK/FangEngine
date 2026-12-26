@@ -262,6 +262,12 @@ impl Survival {
             self.debris.burst(at, way, 2, 4.0, stuff);
             return true;
         }
+        self.piece_falls(world, m, stuff, size, way, true);
+        true
+    }
+
+    // A piece of furniture falls apart: what was in it lies about, and what can be used of it. `mine`: it is the player's doing.
+    pub(crate) fn piece_falls(&mut self, world: &mut World, m: &PieceHit, stuff: u8, size: f64, way: (f64, f64), mine: bool) {
         let (spec, floor, x, y) = {
             let h = &world.slots[m.slot].open[m.house];
             let (x, y) = to_world(&h.spec, h.a0 + m.piece.x, h.f0 + m.piece.y);
@@ -269,10 +275,14 @@ impl Survival {
         };
         self.debris.burst([x, y, floor + m.piece.base + (m.piece.height * 0.6).min(40.0)], way, 8, m.piece.hx.max(m.piece.hy), stuff);
         self.spill(&spec, &world.plans[m.plan].pieces, m.n, floor);
-        self.gone(stuff, 1.0, [x, y, floor]);
+        if mine {
+            self.gone(stuff, 1.0, [x, y, floor]);
+        } else {
+            self.event(EventKind::Breaks, x, y, floor, stuff as f64);
+            self.foes.noise(x, y, floor, breaking::CRASH);
+        }
         self.leave(world, stuff, size, x, y, floor);
         self.foes.forget_ways();
-        true
     }
 
     pub(crate) fn tell(&mut self, stuff: u8, left: f64, hard: bool) {

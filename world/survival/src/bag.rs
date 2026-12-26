@@ -359,6 +359,16 @@ impl Bag {
         got
     }
 
+    // A new garment onto its place, instead of what is worn there with all that is in it: for who is only just being dressed.
+    pub fn dress(&mut self, what: ItemId) {
+        let place = things::slot(what);
+        if !is_clothing(what) {
+            return;
+        }
+        let _ = self.lift(Cell::on(place));
+        let _ = pack::join(&mut self.list, &[loose(what, 1)], place, 0, 0, false);
+    }
+
     fn arm(&mut self, what: ItemId) {
         if item::def(what).kind != Kind::Weapon || self.hand().is_some() {
             return;

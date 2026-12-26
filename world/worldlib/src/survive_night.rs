@@ -266,6 +266,11 @@ impl Survival {
                 return false;
             }
         }
+        !self.in_view(world, aim, x, y, z)
+    }
+
+    // Could the camera see somebody who stands at (x, y, z)?
+    pub(crate) fn in_view(&mut self, world: &World, aim: &Aim, x: f64, y: f64, z: f64) -> bool {
         let dx = x - aim.eye[0];
         let dy = y - aim.eye[1];
         let flat = (dx * dx + dy * dy).sqrt();
@@ -273,10 +278,10 @@ impl Survival {
         // looking straight up or down there is no ahead: everything may be in view
         let ahead = looking < 0.05 || dx * aim.look[0] + dy * aim.look[1] > VIEW_COS * flat * looking;
         if !ahead {
-            return true;
+            return false;
         }
-        // in front of the camera: only behind a wall, head and legs both
-        world.sight_blocked(aim.eye, [x, y, z + 60.0], &mut self.scratch).is_some() && world.sight_blocked(aim.eye, [x, y, z + 15.0], &mut self.scratch).is_some()
+        // in front of the camera: unless behind a wall, head and legs both
+        world.sight_blocked(aim.eye, [x, y, z + 60.0], &mut self.scratch).is_none() || world.sight_blocked(aim.eye, [x, y, z + 15.0], &mut self.scratch).is_none()
     }
 
     // What to do now, or what is coming: a short line for the screen.

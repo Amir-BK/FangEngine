@@ -31,7 +31,7 @@ use crate::world::World;
 pub const NEXT: u8 = 255; // what the key asks for: whatever comes next there
 pub const EVENT: u8 = 100; // added to a piece's kind in the events it shares with crafting
 const HIGH: f64 = 78.0; // an opening that begins higher than this over the feet is out of reach
-const WIDE: f64 = 70.0; // no beam is long enough for a wider door
+pub(crate) const WIDE: f64 = 70.0; // no beam is long enough for a wider door
 const UNDER: f64 = 3.0; // the crosshair is on an opening, or no farther than this beside it
 const NOTICE: f64 = 3.0; // seconds
 const TOLD_FROM: f64 = 400.0; // the screen tells of blows on a piece this near
@@ -914,6 +914,26 @@ impl Survival {
         }
     }
 
+    // For who is not the player (survive_npcday.rs), which sees to the parts and the time itself: one more stage stands on piece `id`.
+    pub(crate) fn fort_raise(&mut self, world: &mut World, id: u32) {
+        let i = match world.fort(id) {
+            Some(i) => i,
+            None => return,
+        };
+        let g = &mut world.doors.forts[i];
+        g.stage += 1;
+        g.hp = structure::strength(g.kind, g.stage);
+        g.whole = g.hp;
+        g.planned = false;
+        g.filled = [0; MAX_PARTS];
+        g.progress = 0.0;
+        g.on = g.kind == BAR;
+        let f = *g;
+        world.fit_forts(f.lot_x, f.lot_y);
+        self.foes.forget_ways();
+        self.event(EventKind::CraftDone, f.x, f.y, f.z, (EVENT + f.kind) as f64);
+    }
+
     fn fort_shut(&self, world: &World, f: &Fort) -> bool {
         match world.fort_house(f) {
             Some((i, k)) => {
@@ -942,7 +962,7 @@ impl Survival {
                 return true;
             }
         }
-        false
+        self.npc_in(&b, s)
     }
 
     // The last stage of piece `i` comes off by hand. One that is more whole than broken gives back all it cost.
