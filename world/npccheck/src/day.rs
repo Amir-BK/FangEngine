@@ -13,6 +13,7 @@ use worldlib::game::Game;
 use worldlib::housewalk::HouseWalk;
 use worldlib::survive::Survival;
 use worldlib::survive_loot::BodyRef;
+use worldlib::survive_npceyes::in_order;
 use worldlib::survive_npcs::{Driver, Newcomer, Spot};
 use worldlib::town::HouseSpec;
 
@@ -169,8 +170,7 @@ fn dwellings(g: &mut Game) -> Vec<HouseSpec> {
             }
         }
     }
-    out.sort_by_key(|a| a.0 as u64);
-    out.iter().map(|a| a.1).collect()
+    in_order(out.iter().map(|a| -a.0).collect()).iter().map(|&k| out[k].1).collect()
 }
 
 fn house<'a>(g: &'a Game, spec: &HouseSpec) -> &'a HouseWalk {
