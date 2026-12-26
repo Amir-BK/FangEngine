@@ -9,7 +9,7 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof-shared}
 LIBS="worldgen gamerules_rs survival worldlib flightlib rollerlib pictureslib starlanelib"
-BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck manycheck carcheck bikecheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck eztreecheck survivalcheck editcheck rattlibcheck bricks roller pictures skyhop starlane gallery invaders jumper snake hear"
+BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck manycheck carcheck bikecheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck eztreecheck survivalcheck npccheck editcheck rattlibcheck bricks roller pictures skyhop starlane gallery invaders jumper snake hear"
 [ $# -gt 0 ] && BINS="$*"
 
 # One proof at a time for this workspace, shared by all checkouts (a Bazel output base takes about 8 GB and a cold build, so there
