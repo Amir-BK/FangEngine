@@ -309,7 +309,11 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
         vec3 sun = lk_sun(light) * 0.78;
         vec3 up = lk_ambient(vec3(0.0, 1.0, 0.0));
         vec3 side = lk_ambient(vec3(1.0, 0.0, 0.0));
+#ifdef LK_TIME
+        vec3 veil = lk_sky(lk_air_way(ray), light);
+#else
         vec3 veil = lk_sky(normalize(vec3(ray.x, 0.0, ray.z)), light);
+#endif
         vec3 under = mix(mix(side, up, 0.55), veil, 0.12) * 0.80; // the light from around at the base and at the top
         vec3 over = mix(side, up, 0.6) * 0.80;
 #endif
@@ -587,8 +591,14 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
     }
 #ifdef LOOK
     // the light so far belongs to the share 1 - through: encoded as a colour of its own and weighed again below
-    vec3 shown = lk_finish(col / max(1.0 - through, 1.0e-3));
-    vec3 near_shown = lk_finish(near_sum.rgb / max(1.0 - near_sum.a, 1.0e-3));
+    vec3 shown = col / max(1.0 - through, 1.0e-3);
+    vec3 near_shown = near_sum.rgb / max(1.0 - near_sum.a, 1.0e-3);
+#ifdef LK_TIME
+    shown = wx_misted(shown, ray, t_in, light);
+    near_shown = wx_misted(near_shown, ray, t_in, light);
+#endif
+    shown = lk_finish(shown);
+    near_shown = lk_finish(near_shown);
 #endif
     // the last little bit of transparency goes (the march stopped there)
     through = max(through - OPAQUE, 0.0) / (1.0 - OPAQUE);
@@ -635,6 +645,7 @@ vec3 sheet_light(vec3 ray, float bright, float glow_share) {
     float low = 1.0 - smoothstep(0.02, 0.30, abs(day.sun.y));
     float side = 0.35 + 0.65 * max(dot(ray, day.sun.xyz), 0.0);
     lit += day.glow.rgb * vec3(1.0, 0.85, 0.95) * (glow_share * low * side * bright);
+    lit = wx_misted(lit, ray, 1.0e5, light);
 #endif
     return lit;
 #else

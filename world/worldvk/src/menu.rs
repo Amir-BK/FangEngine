@@ -49,6 +49,7 @@ enum RowId {
     TimePreset,
     Ballistics,
     Blueprints,
+    Markers,
     Dash,
     DebugHud,
     BtnLaunch,
@@ -145,7 +146,7 @@ const LAUNCHER_GFX: [RowId; 9] = [
     RowId::Grade,
 ];
 
-const LAUNCHER_AUDIO: [RowId; 10] = [
+const LAUNCHER_AUDIO: [RowId; 11] = [
     RowId::Sound,
     RowId::Volume,
     RowId::Sensitivity,
@@ -153,6 +154,7 @@ const LAUNCHER_AUDIO: [RowId; 10] = [
     RowId::DebugHud,
     RowId::Ballistics,
     RowId::Blueprints,
+    RowId::Markers,
     RowId::BtnSave,
     RowId::BtnReset,
     RowId::BtnCharacter,
@@ -182,7 +184,7 @@ const PAUSE_GFX: [RowId; 9] = [
     RowId::Clouds,
 ];
 
-const PAUSE_AUDIO: [RowId; 10] = [
+const PAUSE_AUDIO: [RowId; 11] = [
     RowId::Sound,
     RowId::Volume,
     RowId::Sensitivity,
@@ -190,6 +192,7 @@ const PAUSE_AUDIO: [RowId; 10] = [
     RowId::DebugHud,
     RowId::Ballistics,
     RowId::Blueprints,
+    RowId::Markers,
     RowId::BtnSave,
     RowId::BtnReset,
     RowId::BtnCharacter,
@@ -706,6 +709,7 @@ impl Menu {
             RowId::DebugHud => "Debug Overlay",
             RowId::Ballistics => "Advanced Ballistics",
             RowId::Blueprints => "Blueprint Building",
+            RowId::Markers => "Markers in World",
             RowId::BtnLaunch => "LAUNCH GAME",
             RowId::BtnResume => "RESUME GAME",
             RowId::BtnSave => "SAVE SETTINGS",
@@ -757,6 +761,7 @@ impl Menu {
                 None => "In Hardcore".to_string(),
             },
             RowId::Blueprints => on_off(s.blueprints),
+            RowId::Markers => on_off(s.markers_shown()),
             RowId::CharTop => people::TOP_NAMES[o.top as usize].to_string(),
             RowId::CharTopColor => people::TOP_COLOR_NAMES[o.top_color as usize].to_string(),
             RowId::CharPants => people::PANTS_NAMES[o.pants as usize].to_string(),
@@ -880,6 +885,7 @@ impl Menu {
             RowId::DebugHud => s.debug_hud = !s.debug_hud,
             RowId::Ballistics => s.step_ballistics(dir),
             RowId::Blueprints => s.blueprints = !s.blueprints,
+            RowId::Markers => s.markers = Some(!s.markers_shown()),
             RowId::CharTop => s.outfit.step_field("top", dir),
             RowId::CharTopColor => s.outfit.step_field("color", dir),
             RowId::CharPants => s.outfit.step_field("pants", dir),

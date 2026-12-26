@@ -4,7 +4,7 @@
 
 // Made from world/gamerules/src/pack.rt by tools/strip.sh: change that file, not this one.
 
-use crate::things::{grid, size, slot, stack, BACK, HANDS, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
+use crate::things::{grid, kind, size, slot, stack, BACK, HANDS, HOLSTER, INSIDE, LEGS, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
 
 #[derive(Clone, Copy)]
 pub struct Entry {
@@ -71,7 +71,7 @@ fn meet(a: u8, a_long: u8, b: u8, b_long: u8) -> bool {
 pub fn room(list: &[Entry], item: u8, place: u8, x: u8, y: u8, turned: bool, but: Option<usize>) -> bool {
     let (w, h) = shape(item, turned);
     if place < INSIDE {
-        if place >= PLACES || x != 0 || y != 0 || turned || (place != HANDS && slot(item) != place) {
+        if place >= PLACES || x != 0 || y != 0 || turned || (place != HANDS && slot(item) != kind(place)) {
             return false;
         }
     } else {
@@ -157,12 +157,12 @@ pub fn spot_in(list: &[Entry], item: u8, place: u8) -> Option<(u8, u8, bool)> {
     None
 }
 
-/// Where a new thing goes: what is worn first (so that long guns are on the shoulder), then the grids from top to back, then the hands.
+/// Where a new thing goes: what is worn first (so that weapons are in their own places), then the grids from top to back, then the hands.
 /// Clothes are not put on by themselves.
 pub fn spot(list: &[Entry], item: u8) -> Option<Entry> {
-    let order = [SHOULDER, SIDE, TOP + INSIDE, VEST + INSIDE, LEGS + INSIDE, BACK + INSIDE, HANDS];
+    let order = [SHOULDER, SECOND, HOLSTER, SIDE, TOP + INSIDE, VEST + INSIDE, LEGS + INSIDE, BACK + INSIDE, HANDS];
     let mut i = 0;
-    while i < 7 {
+    while i < 9 {
         let place = order[i];
         if let Some((x, y, turned)) = spot_in(list, item, place) {
             return Some(Entry { item, count: 1, place, x, y, turned });
