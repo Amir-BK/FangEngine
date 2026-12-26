@@ -6,7 +6,7 @@
 
 use fang::math::{cos, sin, TWO_PI};
 use fang::rng::Rng;
-use survival::npc::{Mix, Nature, Role, GIVEN};
+use survival::npc::{self, Mix, Nature, Role, GIVEN};
 use survival::npcio::LAST_SEEN;
 use worldgen::hash::hash2;
 
@@ -197,17 +197,16 @@ impl Survival {
         }
     }
 
-    // A group of one kind round a place; its levels by the nights the player has lived through, and the first one better by one. Their band, 0 for one alone.
+    // A group of one kind round a place; its levels by the nights the player has lived through (npc::of_group). Their band, 0 for one alone.
     fn npc_group(&mut self, world: &World, role: Role, nature: Nature, count: usize, at: [f64; 2]) -> u32 {
-        let mix = Mix::after(self.night.lived);
+        let nights = self.night.lived;
         let band = if count > 1 { self.npcs.next_band } else { 0 };
         if band != 0 {
             self.npcs.next_band += 1;
         }
         let yaw = self.npcs.comes.rng.next_f32() * TWO_PI;
         for k in 0..count {
-            let drawn = mix.draw(self.npcs.comes.rng.next_f32() as f64);
-            let level = if k == 0 && count > 1 { drawn.up() } else { drawn };
+            let level = npc::of_group(nights, k, count, self.npcs.comes.rng.next_f32() as f64);
             // (round the first, where it is free)
             let mut spot = at;
             for t in 0..6 {
@@ -283,8 +282,7 @@ impl Survival {
             if !self.arrival_ok(world, &s.aim, x, y, 14.0) {
                 continue;
             }
-            let more = (self.night.lived as usize).min(2);
-            let count = 2 + more + if self.npcs.comes.rng.next_f32() < 0.4 { 1 } else { 0 };
+            let count = npc::raiders(self.night.lived, self.npcs.comes.rng.next_f32() as f64);
             let band = self.npc_group(world, Role::Bandit, Nature::Hostile, count, [x, y]);
             let (a, b) = (self.npcs.comes.rng.next_f32() as f64 - 0.5, self.npcs.comes.rng.next_f32() as f64 - 0.5);
             let at = [self.player.x + a * 2.0 * RAID_ERROR, self.player.y + b * 2.0 * RAID_ERROR, self.player.z];
@@ -341,11 +339,11 @@ impl Survival {
             None => return SHAPES.to_string(),
         };
         let mut nature = role.usual();
-        let mut mix = Mix::after(self.night.lived);
+        let mut mix: Option<Mix> = None; // the levels asked for, else those that would come by themselves
         let mut count = 1;
         for w in words[1..].iter() {
             if let Some(m) = Mix::parse(w) {
-                mix = m;
+                mix = Some(m);
             } else if let Some(n) = Nature::find(w) {
                 nature = n;
             } else if let Ok(n) = w.parse::<usize>() {
@@ -359,8 +357,11 @@ impl Survival {
             self.npcs.next_band += 1;
         }
         for k in 0..count {
-            let drawn = mix.draw(self.npcs.comes.rng.next_f32() as f64);
-            let level = if k == 0 && count > 1 { drawn.up() } else { drawn };
+            let roll = self.npcs.comes.rng.next_f32() as f64;
+            let level = match &mix {
+                Some(m) => m.draw(roll),
+                None => npc::of_group(self.night.lived, k, count, roll),
+            };
             self.npcs.comes.asked.push(Newcomer { role: role, nature: nature, level: level, band: band, number: k as u8, at: [0.0; 3], indoors: false, yaw: 0.0, kit: true });
         }
         format!("{} {} {}", count, nature.name(), role.name())

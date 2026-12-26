@@ -266,7 +266,6 @@ pub fn bands(args: &[String]) {
         return;
     }
     for nights in [0, 3, 7] {
-        let mix = Mix::after(nights);
         let mut line = format!("{:<8} {:<8} {:<4} night {}", args[0], if flying { "flying" } else { "straight" }, if town { "town" } else { "open" }, nights);
         for size in 1..5 {
             let mut won = 0.0;
@@ -275,8 +274,7 @@ pub fn bands(args: &[String]) {
                 let mut dice = fang::rng::Rng::new(5000 + k * 131 + size as u32);
                 let mut band: Vec<Level> = Vec::new();
                 for i in 0..size {
-                    let l = mix.draw(dice.next_f32() as f64);
-                    band.push(if i == 0 && size > 1 { l.up() } else { l });
+                    band.push(survival::npc::of_group(nights, i, size, dice.next_f32() as f64));
                 }
                 let o = fight(&mut g, &at, &[Side { levels: vec![level], gun: None }, Side { levels: band, gun: None }], &Fight { metres: 40.0, flying: flying, limit: 120.0, seed: 9000 + k * 53 + size as u32, prey: prey });
                 won += if o.winner == 0 { 1.0 } else if o.winner < 0 { 0.5 } else { 0.0 };

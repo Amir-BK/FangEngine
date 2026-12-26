@@ -149,7 +149,7 @@ and times 24 walking (the times are printed, not judged).
 | `mode.rs` | Arcade | Hardcore |
 |---|---|---|
 | `strangers`: how many live there (1: as designed) | 1 | 0.6 |
-| `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then every 10 to 17 minutes | no: somebody sent after the player is not hardcore's way |
+| `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then every 10 to 17 minutes; two at first, four or five after four nights (`npc::raiders`) | no: somebody sent after the player is not hardcore's way |
 | `flesh`: health one point of a weapon's damage takes | 18 | 26 |
 
 These are first settings for the owner to change.
