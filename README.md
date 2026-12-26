@@ -68,7 +68,7 @@ What you run depends on the compiler that built it:
   trained fixed-point neural network (`world/worldgen/src/townname.rs`,
   `tools/train-townname-nn.py`). With the richer look, towns get 3D vector-stroke Cyrillic
   entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
-  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; `tp marker NAME` goes there, `markers` lists them; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an island's own places. They are kept in `fang-markers.txt`, each for its own world.
+  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; markers stand in the world too, with name and distance (setting "Markers in World"); `tp marker NAME` goes there, `markers` lists them; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an island's own places. They are kept in `fang-markers.txt`, each for its own world.
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
@@ -610,6 +610,7 @@ puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [do
 
 ### Survival
 
+Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](docs/design/modes.md)).
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.

@@ -98,6 +98,7 @@ pub struct Look {
     shadow_ready: bool,
     shadow_frame: u64,
     kept_sun: Vec3,
+    phase: [[f32; 2]; CASCADES], // where each map's grid of texels lies, right and up, less than a texel (look_begin)
     kept_middle: [Vec3; CASCADES],
     kept_clip: [[f32; 16]; CASCADES],
     kept_texel: [f32; CASCADES],
@@ -165,6 +166,7 @@ impl Look {
             shadow_ready: false,
             shadow_frame: 0,
             kept_sun: Vec3::ZERO,
+            phase: [[0.0; 2]; CASCADES],
             kept_middle: [Vec3::ZERO; CASCADES],
             kept_clip: [[0.0f32; 16]; CASCADES],
             kept_texel: [0.0f32; CASCADES],
@@ -1172,7 +1174,9 @@ impl Gpu {
     }
 
     // At the start of a frame: where the four shadow maps lie. Each square's middle moves in whole texels, so that the edges of the
-    // shadows do not crawl when the camera moves. In interactive native windowed mode (without FANG_TAPE_PLAY), cascades 2 and 3
+    // shadows do not crawl when the camera moves. When the sun turns, the grid of texels turns with it, but about the middle of the square
+    // and not about the origin, which can be far off (the land is up to hundreds of units above it): there it would slide over all of
+    // the ground by many texels a second. Away from the middle it still slides a little, so far edges creep and a few of their pixels flicker. In interactive native windowed mode (without FANG_TAPE_PLAY), cascades 2 and 3
     // alternate updates while keeping their previous matrices/centers until refreshed.
     pub(super) fn look_begin(&mut self, camera: &Camera, sun: Vec3) {
         self.look.casters.clear();
@@ -1182,6 +1186,7 @@ impl Gpu {
         let side = Vec3::new(0.0, 1.0, 0.0).cross(sun);
         let right = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
         let up = sun.cross(right);
+        let (turned_right, turned_up) = if self.look.sun.length_sq() > 0.0 { (right - self.look.right, up - self.look.up) } else { (Vec3::ZERO, Vec3::ZERO) };
         self.look.right = right;
         self.look.up = up;
         self.look.sun = sun;
@@ -1194,8 +1199,15 @@ impl Gpu {
             let r = RADII[i];
             let texel = 2.0 * r / tile;
             let c = camera.position + camera.forward() * (r * 0.62);
-            let a = (c.dot(right) / texel).floor() * texel;
-            let b = (c.dot(up) / texel).floor() * texel;
+            // the sun has turned the grid about the origin: it goes back to where it was at the middle of the square
+            let mut p = self.look.phase[i];
+            p[0] += c.dot(turned_right);
+            p[1] += c.dot(turned_up);
+            p[0] -= (p[0] / texel).floor() * texel;
+            p[1] -= (p[1] / texel).floor() * texel;
+            self.look.phase[i] = p;
+            let a = ((c.dot(right) - p[0]) / texel).floor() * texel + p[0];
+            let b = ((c.dot(up) - p[1]) / texel).floor() * texel + p[1];
             let d = c.dot(sun);
             fresh_middle[i] = right * a + up * b + sun * d;
             let deep = r + REACH_UP;

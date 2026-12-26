@@ -79,6 +79,7 @@ mod groves;
 mod craftdraw; // diegetic C1 crafting: translucent blueprint ghosts and drop-zone overlay
 mod fortifydraw; // making a house fast: the plans, and their list beside the bag
 mod map; // the map on M
+mod markdraw; // and its markers in the world
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
@@ -784,6 +785,13 @@ impl Scene {
         n
     }
 
+    // The map's markers in the world; before the rest of the overlay, which lies over them.
+    fn draw_markers(&self, gpu: &mut Gpu, game: &Game, screen: &mut screen::Screen) {
+        if gpu.look_on() && !screen.map.open && screen.markers.unwrap_or(game.mode.markers) {
+            markdraw::draw(gpu, game, &self.camera, self.far.as_ref().map(|f| &f.baker.front), &mut screen.marked);
+        }
+    }
+
     fn swaps(&self) -> u64 {
         match self.far.as_ref() {
             Some(fv) => fv.swapped.len() as u64,
@@ -1354,10 +1362,14 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
     let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
+    // FANG_TEST_MAP=1 beside FANG_SURVIVAL=1, or the launcher's Test Map: a small island with one of everything (worldlib's testmap.rs)
+    let test_map = survival && if from_launcher { mode == settings::GameMode::TestMap } else { env_on("FANG_TEST_MAP") };
     if env_off("FANG_ISLAND") {
         game.set_island(0);
     } else if let Some(km) = env_float("FANG_ISLAND_KM") {
         game.set_island(worldgen::island::radius_from_km(km));
+    } else if test_map {
+        game.set_island(worldgen::island::radius_from_km(worldlib::testmap::KM));
     } else if env_on("FANG_ISLAND") || survival {
         game.set_island(worldgen::island::DEFAULT_RADIUS);
     }
@@ -1496,6 +1508,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.newcomers = true;
         game.sights_on = settings::full("FANG_SIGHTS", false);
         game.arms_on = settings::full("FANG_ARMS", false);
+        if test_map && !game.begin_test_map() {
+            eprintln!("worldvk: the test map has no airfield to lay things out on");
+        }
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();
@@ -1510,6 +1525,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
     if game.cars.is_some() && settings::full("FANG_BIKES", false) {
         game.enable_bikes();
+    }
+    let missing = game.lay_test_map();
+    if missing > 0 {
+        eprintln!("worldvk: the test map has no place for {} things", missing);
     }
     weather::from_env(&mut game, look_on);
     game
@@ -1733,6 +1752,7 @@ fn run_offscreen(width: i32, height: i32) {
 
         // the richer look draws the words on the GPU, over its finished picture (screen.rs)
         if gpu.look_on() && !hud_hidden() {
+            scene.draw_markers(&mut gpu, &game, &mut screen);
             screen.draw(&mut gpu, &game, scale);
             if game.survival.is_none() {
                 scene.day.draw_label(&mut gpu); // survival has its own clock
@@ -2016,6 +2036,9 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
     let hidden = hud_hidden();
     let look = gpu.look_on();
+    if !hidden {
+        scene.draw_markers(gpu, game, screen);
+    }
     if !hidden && (!look || screen.numbers()) {
         game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
         let mode = gpu.present_mode_name();
@@ -2123,6 +2146,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     game.set_blueprint_build(s.blueprints_now());
     screen.dash.enabled = s.dash;
     screen.debug = s.debug_hud;
+    screen.markers = s.markers;
 }
 
 fn open_window(width: i32, height: i32, headless: bool) -> Window {
@@ -2543,6 +2567,7 @@ fn open_session(
     let mut screen = screen::Screen::new();
     screen.dash.enabled = settings.dash;
     screen.debug = settings.debug_hud;
+    screen.markers = settings.markers;
     let mut sound = sound::Sound::new_with(Some(headless), settings.sound, settings.volume_f32());
     let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 

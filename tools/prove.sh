@@ -56,16 +56,16 @@ rattle_library(
 )
 B
 for lib in $LIBS; do
-  E=False; [ $lib = worldlib ] && E=True # (its table of commands is made by a const fn of its own, of str)
   D=""; case $lib in rollerlib|pictureslib|starlanelib) D=', "//rattlib"';; worldlib) D=', "//examples/worldgen", "//examples/flightlib", "//examples/survival"';; survival) D=', "//examples/gamerules_rs"';; esac
+  K=""; [ $lib = worldlib ] && K="const_eval = True,"   # its constants hold structs with a &str, as in build-server.sh
   mkdir -p "examples/$lib" && cp -r "$P/$(crate_dir $lib)/src" "examples/$lib/src"
   cat > "examples/$lib/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "$lib",
     deps = ["@rattle//library/std", "//fang"$D],
-    const_eval = $E,
     visibility = ["//visibility:public"],
+    $K
 )
 B
 done

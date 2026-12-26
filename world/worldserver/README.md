@@ -189,7 +189,7 @@ the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells e
 - **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
 - The file is of format 5. A list in it that is not in order (two things in one cell, a garment with things in it inside another) makes it a damaged file.
 - **Formats before it** are still read. One of format 4 has no dead. In one of format 3 whoever had pockets gets a T-shirt, jeans and a tactical pack, with the things in them; what has no room is owed, and laid at the player's feet when it is next there. Of format 2 there is nothing lying on the ground; format 1 has no bags or houses either.
-- **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
+- **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before. It has at most 32 bytes, as much as a client sends; with a longer `--word` the server does not start.
 - The files can be read by their owner only.
 
 ## Limits
