@@ -2,6 +2,7 @@
 //! they were made, what was dropped is gone, and zombies that were killed are back. What may be put down, picked up or reset, and when, is proved in areas (ground.rt, resets.rt); this
 //! goes round and asks.
 
+use crate::fences::Fences;
 use crate::houses::Houses;
 use crate::rides::Rides;
 use areas::graves::{self, Grave};
@@ -165,6 +166,13 @@ impl Rounds {
             }
             looks += 1;
         }
+    }
+
+    /// What cars have knocked down stands again (fences.rt tells everybody), after as long as a vehicle waits.
+    #[unconfined]
+    pub fn fences(&mut self, fences: &mut Fences, world: &mut World, eyes: &[Eye], now: u64) {
+        let after = self.after(VEHICLES_AFTER);
+        let _ = fences.stand_again(world, eyes, after, now);
     }
 
     /// Cars and bicycles go back where the seed has them (rides.rt tells everybody). True if one went.

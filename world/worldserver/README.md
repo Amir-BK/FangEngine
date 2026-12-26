@@ -46,7 +46,7 @@ makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the
 
 ## The console
 
-`console.html` is one file for the server's owner, on a PC or a phone: how the server is, who is on it and where, a message to everybody, the password, having the zombies round a player killed, sending a player off, a restart and the log. It
+`console.html` is one file for the server's owner, on a PC or a phone: how the server is, who is on it and where, a message to everybody, the password, having the zombies round a player killed, sending a player off, the vehicles that somebody has touched, each with a button that sends it home, a restart and the log. It
 needs nothing else: open it from the disk, or let any web server hand it out. It speaks to the server over the server's own WebSocket (message 5).
 
 There is a console only if the server was given the hash of a secret. Make a long random secret, keep it, and give the server its SHA-256:
@@ -64,13 +64,15 @@ others use. A restart needs something that starts the server again (Docker's res
 
 `node tools/check-console.mjs` checks the page against the server.
 
+The words of the console (`src/keeper.rt`) take `vehicles`, one line for each record (its number, what it is, where in metres east and south as `players` has it, how it is, seconds since somebody last got in or out, who sits in it), and `home NUMBER`: that record goes back to where the seed has it at once, whoever is near, if nobody sits in it. It goes in the step in which it is asked, when everybody has moved.
+
 ## Messages
 
 A WebSocket binary frame holds one message. Numbers have their lowest byte first; a text has its length in one byte before it. `PROTOCOL` in `src/main.rt` (and in `world/netplay`) goes up with every change here.
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 11), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
+| 1 hello | protocol u16 (now 12), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16 (1 runs, 2 sneaks, 4 faces that way, 8 strikes; in a vehicle its bits are `ride.rs`'s), yaw u16 (65536ths of a turn), pitch u16, turn u8 (the turn it was pressed in: one of another turn than the player's counts as nothing pressed) |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
@@ -106,8 +108,9 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 17 seated | turn u8, id u32, place u8: from now on this is one's turn, and one sits in that place of that vehicle, or is out (`id` 0), and then the place says how: 0 got out, 1 fell and is down, 2 was taken out, 3 jumped and is in the air, 4 has landed (the turn is the same as in the air) |
 | 18 ride | step u32, last input used u32, id u32, kind u8, then up to 200 bytes as a text: the vehicle one drives, as the game has it; or, with `id` 0 and kind 5, oneself in the air, after every "now" until one is down |
 | 19 rolls | step u32, count u8 (up to 64), that many of: id u32, x, y, z u32 as others have them, heading u16, pitch u16, roll u16, front wheels u8 (an aircraft's engine; a boat's steering), speed u16 (25 bytes); of a boat pitch and roll are the oars' place in the stroke and how hard the engine works |
-| 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls or flies, 5 a wreck), x, y and heading as the bits of f64, style, look, paint u8, height u32, pitch u16, roll u16 (of a wreck, else 0), count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
-| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it |
+| 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls or flies, 5 a wreck, 6 a car that waits, solid to all but itself), x, y and heading as the bits of f64, style, look, paint u8, height u32, pitch u16, roll u16 (of a wreck, else 0), count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
+| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something, 5 a car knocks a zombie down), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it (a zombie that is knocked down is heard by the driver too) |
+| 22 broke | how u8 (0 stands again, 1 has just been broken, 2 lies: told to who comes in), kind u8, x, y as the bits of f64: a fence, post or other thing that cars knock down, by its kind and place |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8 (its two upper bits count the blows, round and round).
@@ -152,7 +155,14 @@ within reach. A move, or a pick, onto a place of the body that is taken is a cha
 
 ## Cars, bicycles, boats and aircraft
 
-Which there are follows from the island's seed; the server keeps a record only of what somebody has got into, at most 256 (`areas`' `fleet.rt`), and every one that nobody has touched stands where its seed has it. Standing ones stop a walker, on the server and in the clients, by one function (`worldlib`'s `fleet.rs`). One that somebody sits in, or that still rolls, is solid to nobody.
+Which there are follows from the island's seed; the server keeps a record only of what somebody has got into, at most 256 (`areas`' `fleet.rt`), and every one that nobody has touched stands where its seed has it. Standing ones stop a walker, on the server and in the clients, by one function (`worldlib`'s `fleet.rs`). One that somebody sits in, or that still rolls, is solid to nobody, except a car that waits (below).
+
+**The loose ends** ([the design](../../docs/design/vehicles.md)), in `rides.rt` and `fences.rt`, by worldlib's rules:
+
+- **Fences and posts** go down under a car that goes through them: `step_on` says which, and they are felled when everybody has moved, so that no list of what is solid changes in the middle of a step. Everybody is told after a report of that step (22), and who comes in is told all that lie. At most 512 lie at once. One stands again, one a step at most, when it has lain two hours with nobody within 5 chunks. They are not in the save: a server that is started anew has them all standing.
+- **A stuck car.** The server counts the inputs in a row by which a driver presses on and the car stays where it was: after 11 what it leans on goes down, after 30 it is put on free ground near by. So one who holds a car against another that waits is moved after a second.
+- **A car that waits** with somebody in it for a second, with no other car in use in it, is solid to all but itself (how 6), until it moves or everybody is out. Its record says that it rolls.
+- **In the way.** Whoever stands on foot before a car that moves is pushed aside by the server, and is not hurt; the player's own game hears it in the next report.
 
 A wish to get in (13) is worked like one for a door, after everybody has moved: on foot, not climbing (and not swimming, except into a boat), within reach, the vehicle slower than one gets out at, the place free. A driver drives it with his inputs, by the step that his own game takes too, and is told its bits after each report (18). Those within 1 km are told where it rolls (19), and where an aircraft in use is from 3 km; everybody is told who sits where (20). `Seated` (17) gives a player the next *turn*: an input of another turn presses nothing, so that the keys one walked up to a car with are no throttle.
 
@@ -185,6 +195,8 @@ are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day o
 **Vehicles.** Who sits in a car, a motor boat, the ferry or an aircraft, or is in the air, is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle or in a rowing boat one is seen and caught as on foot, and makes no sound of steps. A car, a motor boat or the ferry that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
 every 18 steps, also one that rolls with nobody in it, and an aircraft that moves as a car at its loudest; a car or an aircraft that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
 
+A car that drives into one of them knocks it down from 100 units a second (3 m/s), as a punch does, and keeps 90 % of its speed; everybody near hears it (21, what 5), and it is as loud to the others as a crash. A slower car shoves it aside.
+
 **A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut
 door, is not caught. A blow with the left mouse button kills the nearest zombie that is in reach, in front and in sight; the client only says that it strikes, and the server lets it at most once in 20 steps. The rules are proved (`minds`, `standin.rt`).
 
@@ -208,6 +220,7 @@ What nobody has touched for long enough becomes as it was, by real time, so also
 | the zombies of a chunk live there again, a third at a time | 20, 30 and 40 min after the last of them was killed |
 | a vehicle that nobody sits in and that does not move is back where the seed has it | 2 h |
 | the wreck of an aircraft is gone, and the seed's one stands at its place again | 10 min |
+| a fence or post that a car has knocked down stands again | 2 h |
 
 **Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A vehicle goes home only if nobody is near it and nobody near where its seed has it. A client lets go of a house long before it is so far away, so it need not be told; a door it
 keeps, so everybody on the island hears of one that is as it was made. Each step looks at 64 records of each kind and changes 8 at most.
@@ -216,7 +229,7 @@ keeps, so everybody on the island hears of one that is as it was made. Each step
 
 ## What it keeps
 
-`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the vehicles that somebody has got into, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
+`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the vehicles that somebody has got into, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. The fences that lie are not in it. It is saved every 30 s while somebody is there, and at
 the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells everybody, goes on for a second, saves and ends.
 
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.

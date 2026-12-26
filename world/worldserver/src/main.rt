@@ -20,6 +20,7 @@
 #![targets("x86_64-linux")]
 
 mod dice;
+mod fences;
 mod ground;
 mod guest;
 mod horde;
@@ -320,6 +321,14 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
         }
         i += 1;
     }
+    // (and every fence that lies)
+    let mut i = 0;
+    while i < isle.fences.len() && at < guests.len() {
+        if let Some(t) = isle.fences.lies_at(i) {
+            guests[at].tell(&t);
+        }
+        i += 1;
+    }
     for p in isle.players.iter() {
         if p.here && p.who != who && at < guests.len() {
             guests[at].tell(&came(p.who, &p.name, &p.shown));
@@ -574,6 +583,23 @@ fn tell_fleet(guests: &mut Vec<Guest>, isle: &mut Island) {
     isle.rides.told_all();
 }
 
+/// Tells everybody which fences have been broken and which stand again.
+#[unconfined]
+fn tell_fences(guests: &mut Vec<Guest>, isle: &mut Island) {
+    let mut k = 0;
+    while k < isle.fences.news_len() {
+        if let Some(t) = isle.fences.news_at(k) {
+            for g in guests.iter_mut() {
+                if g.who != 0 {
+                    g.tell(&t);
+                }
+            }
+        }
+        k += 1;
+    }
+    isle.fences.told_all();
+}
+
 /// Tells those within 100 m of what was heard once in this step, but not who did it: its own game has sounded already.
 #[unconfined]
 fn tell_heard(guests: &mut Vec<Guest>, isle: &Island) {
@@ -724,10 +750,11 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
         }
     }
     // (a door or a vehicle that has changed is told of right after a report, so that a client knows which of its inputs came before it)
-    if step % 2 == 0 || isle.changed.len() > 0 || isle.rides.has_news() {
+    if step % 2 == 0 || isle.changed.len() > 0 || isle.rides.has_news() || isle.fences.has_news() {
         report(guests, isle, step);
     }
     tell_fleet(guests, isle);
+    tell_fences(guests, isle);
     tell_heard(guests, isle);
     tell_near(guests, isle, desk);
     tell_goods(guests, isle, desk);
