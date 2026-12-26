@@ -792,6 +792,10 @@ impl Survival {
                 self.craft_step(&s, world);
                 self.player.on_foot = false;
             }
+            // (NPCs' tracers and marks age also where the player's hands do nothing)
+            if self.npcs.on && (stands || (on_foot && self.hide.is_some())) {
+                self.fight.age(dt);
+            }
             self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
             let bar = bar && !self.fort_bar_key(world);

@@ -93,6 +93,18 @@ keeps moving is safer. The cone, bloom, climb and sway of the gun come on top, f
 One scale for everybody, `npc::harm`: a weapon's damage is made for zombies (a walker has 2.1), a person has 100 health, and a mode's `flesh` is how much of that one point of damage takes. It counts between player, NPCs and bandits alike, and is
 the number battle royale's first step (players hurt players, [modes.md](modes.md)) will need. A blow of a zombie does to an NPC what it does to the player. Stance counts: one who sneaks is lower to hit, one who lies much lower.
 
+## Hands, and zombies
+
+`survive_npchands.rs` has the rules of the player: draw (half a second), reload, cone, bloom, sway and climb, wind-up and stamina. What a person is to a shot: `npc::GIRTH` wide and `npc::stature` high, for everybody's pellets, rounds and
+blows, the player's too. An NPC draws its dice from its own, so the player's shots and the zombies fall as they would without it.
+
+- **Gun** is the one with the most damage a second times the square root of its reach, of those with rounds. One that has just come has it in hand with a full magazine, which its bag did not pay for.
+- **An empty gun does nothing**: unlike the player's trigger, an NPC's does not start a reload. The driver asks for one.
+- **Walls.** An NPC's rounds and blows stop at walls and wear nothing: only the player's do, so that nothing of his (what a broken wall says and drops) comes from somebody else's shot.
+- **Zombies** go for the player or an NPC, whom they keep (`Zombie::after`). One that knows nobody takes the nearest it sees; else it turns only to one nearer than 0.7 of the way, or when its own is dead, gone or out of reach. One that is
+  hit knows who did it. A kill or a hit by an NPC tells the player nothing: no count, no mark, and so far no sound of its own either.
+- **Fall**: a shot is meant for the one the NPC sees nearest to the line of its gun, within 0.15 radians. It learns where the round went beside that one when it gets there.
+
 ## In the game
 
 - **Strangers** live on the island, few of them: scavengers, builders in a house of their own, bandits here and there. They belong to a chunk, by the world's seed (one chunk in 60 with a house, one in 260 without), turn up out of sight and
