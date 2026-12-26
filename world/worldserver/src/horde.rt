@@ -9,7 +9,8 @@ use minds::senses::{self, Ear, Track};
 use minds::standin::{self as rules, Act, Blow};
 use wire::near;
 use wire::tell::{self, Tell};
-use worldlib::fleet::{BIKE, CAR, HELICOPTER, PLANE};
+use worldlib::boatmodel::ROW;
+use worldlib::fleet::{BIKE, BOAT, CAR, HELICOPTER, PLANE};
 use worldlib::horde::{residents, Body, Herd, Resident, Wish};
 use worldlib::standin::loud;
 use worldlib::walker::{Feet, SNEAKS, SWIMS};
@@ -66,9 +67,9 @@ struct Figure {
     area: (u16, u16),
     speed: u16,
     since: u32,
-    /// It sits in a car or an aircraft: none sees it or gets hold of it.
+    /// It sits in a car, a motor boat, the ferry or an aircraft: none sees it or gets hold of it.
     unseen: bool,
-    /// It sits in a car, in an aircraft or on a bicycle: it makes no steps.
+    /// It sits in a car, a boat or an aircraft, or on a bicycle: it makes no steps.
     rides: bool,
 }
 
@@ -157,7 +158,7 @@ fn find(figures: &[Figure], who: u16) -> Option<Figure> {
     None
 }
 
-/// Where somebody is whom a zombie can get hold of: not one who has only just come, nor one who sits in a car or an aircraft.
+/// Where somebody is whom a zombie can get hold of: not one who has only just come, nor one who sits where `unseen` says.
 fn known(figures: &[Figure], who: u16) -> Option<Feet> {
     match find(figures, who) {
         Some(f) if f.since >= UNNOTICED && !f.unseen => Some(f.feet),
@@ -208,9 +209,10 @@ impl Horde {
                 let s = p.feet.seen();
                 let c = p.feet.chunk();
                 let kind = rides.kind_of(p.who);
-                // (nor one who is in the air)
-                let shut = kind == Some(CAR) || kind == Some(PLANE) || kind == Some(HELICOPTER) || p.seat.dive.is_some();
-                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 }, unseen: shut, rides: shut || kind == Some(BIKE) });
+                // (nor one who is in the air, or in a motor boat or the ferry; who rows is seen, as a cyclist is)
+                let engined = kind == Some(BOAT) && rides.style_of(p.who) != Some(ROW);
+                let shut = engined || kind == Some(CAR) || kind == Some(PLANE) || kind == Some(HELICOPTER) || p.seat.dive.is_some();
+                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 }, unseen: shut, rides: shut || kind == Some(BIKE) || kind == Some(BOAT) });
             }
         }
         out

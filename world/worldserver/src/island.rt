@@ -21,7 +21,7 @@ use minds::choice::{gap, Place};
 use minds::standin::{is_refused, strikes, Fists};
 use std::time::Instant;
 use wire::tell::{Own, Piece, Tell};
-use worldlib::character::Character;
+use worldlib::character::{Character, SWIM_IN};
 use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::fleet;
@@ -702,6 +702,8 @@ impl Island {
                 self.dives(at, &press, now);
                 return;
             }
+            // and one on foot on a deck that has gone from under it falls into the water
+            self.falls_in(at);
         }
         while at < self.players.len() && self.players[at].waiting.len() > 0 {
             if !self.players[at].pace.take() {
@@ -749,6 +751,27 @@ impl Island {
                 }
             }
         }
+    }
+
+    /// One who sends nothing stands where the ferry's deck was, over deep water: it takes a step with nothing pressed, and swims.
+    #[unconfined]
+    fn falls_in(&mut self, at: usize) {
+        if at >= self.players.len() || self.is_up(at) || at >= self.players.len() {
+            return;
+        }
+        let mut feet = self.players[at].feet;
+        if !self.players[at].placed || feet.state & (SWIMS | CLIMBS) != 0 {
+            return;
+        }
+        let [x, y, z] = feet.place();
+        let c = feet.chunk();
+        self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
+        if !self.world.sea || self.world.water_over(x, y) <= SWIM_IN || self.world.raft_surface(x, y, z).is_some() || at >= self.players.len() {
+            return;
+        }
+        let press = Press { ahead: 128, aside: 128, held: 0, yaw: self.players[at].aim, pitch: 16384 };
+        let _ = walker::walk(&self.world, &mut self.body, &mut feet, &press, &mut self.near);
+        self.players[at].feet = feet;
     }
 
     /// One step of the fall of the player at `at`, who is in the air, by that input; and if it ends with it, the figure that stands there, or
@@ -849,8 +872,10 @@ impl Island {
         let p = &mut self.players[at];
         // (every try costs, whatever comes of it)
         p.busy = HANDS;
-        let free = p.alone == 0 && p.feet.state & (SWIMS | CLIMBS) == 0 && !p.seat.is_down() && p.seat.dive.is_none();
-        if let Some(seat) = self.rides.board(&mut self.world, p.who, &p.feet, free, want, &eyes, now, &mut self.near) {
+        let free = p.alone == 0 && p.feet.state & CLIMBS == 0 && !p.seat.is_down() && p.seat.dive.is_none();
+        // (who swims climbs into a boat, and into nothing else)
+        let swims = p.feet.state & SWIMS != 0;
+        if let Some(seat) = self.rides.board(&mut self.world, p.who, &p.feet, free, swims, want, &eyes, now, &mut self.near) {
             p.feet = seat;
             p.seat.changes(0);
             p.fists.wants = false;
@@ -1562,6 +1587,16 @@ impl Island {
             at += 1;
         }
         self.rides.rest(&mut self.world, now);
+        // (a boat that has come to lie is solid again: who swam where she is now is beside her)
+        if self.rides.laid() {
+            at = 0;
+            while at < self.players.len() {
+                if self.players[at].here && self.players[at].placed && self.players[at].set {
+                    self.clear_of_vehicles(at);
+                }
+                at += 1;
+            }
+        }
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.horde.step(&self.world, &self.players, &self.rides, &self.home);
         self.take_away(now);
