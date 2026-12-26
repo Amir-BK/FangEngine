@@ -1174,6 +1174,43 @@ fn report_place(g: &Game, x: f64, y: f64, z: f64) {
 }
 
 // A hunter on the ground floor finds the stairs to somebody on storey `high`, or (`down`) one up there those to somebody on the ground.
+// Does a hunter get from one point of a house to somebody at another, `high` storeys up or down?
+fn chase(g: &mut Game, from: (f64, f64, f64), to: (f64, f64, f64), high: usize) -> bool {
+    survival_mut(g).foes.list.clear();
+    g.ch.x = to.0;
+    g.ch.y = to.1;
+    g.ch.z = to.2;
+    let id = spawn(g, from.0, from.1, 0.0, Mind::Hunt, true);
+    survival_mut(g).foes.list[0].z = from.2;
+    // time to break down two shut doors on the way (a police station has one at each end of its stair)
+    for _t in 0..3000 * high {
+        frame(g, &input(0, 0));
+        survival_mut(g).needs = Needs::new();
+        survival_mut(g).dead = false;
+        let z = get(g, id);
+        if (z.z - g.ch.z).abs() < 30.0 && flat(z.x, z.y, g.ch.x, g.ch.y) < 80.0 {
+            return true;
+        }
+    }
+    let z = get(g, id);
+    println!("      not there: player {:.0} {:.0} {:.0}, zombie {:.0} {:.0} {:.0}", g.ch.x, g.ch.y, g.ch.z, z.x, z.y, z.z);
+    report_place(g, z.x, z.y, z.z);
+    report_place(g, g.ch.x, g.ch.y, g.ch.z);
+    false
+}
+
+// A hunter up the stairs of house k in slot i to its top storey, and down again to the ground floor (the lighthouse's go round).
+pub fn climb(c: &mut Check, g: &mut Game, (i, k): (usize, usize), name: &str) {
+    let high = g.world.slots[i].open[k].storeys - 1;
+    let pair = two_floors(&g.world.slots[i].open[k], high);
+    let (up, down) = match pair {
+        Some((low, top)) => (chase(g, low, top, high), chase(g, top, low, high)),
+        None => (false, false),
+    };
+    c.line(up && down, &format!("{}: a hunter climbs to somebody at its top ({}) and comes down again ({})", name, up, down));
+    survival_mut(g).foes.list.clear();
+}
+
 fn check_stairs(c: &mut Check, high: usize, down: bool) {
     let mut g = quiet();
     idle(&mut g, 900);
@@ -1195,30 +1232,7 @@ fn check_stairs(c: &mut Check, high: usize, down: bool) {
     let mut got = 0;
     for n in 0..floors.len() {
         let (from, to) = if down { (floors[n].1, floors[n].0) } else { floors[n] };
-        survival_mut(&mut g).foes.list.clear();
-        g.ch.x = to.0;
-        g.ch.y = to.1;
-        g.ch.z = to.2;
-        let id = spawn(&mut g, from.0, from.1, 0.0, Mind::Hunt, true);
-        survival_mut(&mut g).foes.list[0].z = from.2;
-        let before = got;
-        // time to break down two shut doors on the way (a police station has one at each end of its stair)
-        for _t in 0..3000 * high {
-            frame(&mut g, &input(0, 0));
-            survival_mut(&mut g).needs = Needs::new();
-            survival_mut(&mut g).dead = false;
-            let z = get(&g, id);
-            if (z.z - g.ch.z).abs() < 30.0 && flat(z.x, z.y, g.ch.x, g.ch.y) < 80.0 {
-                got += 1;
-                break;
-            }
-        }
-        if got == before {
-            let z = get(&g, id);
-            println!("      not there: player {:.0} {:.0} {:.0}, zombie {:.0} {:.0} {:.0}", g.ch.x, g.ch.y, g.ch.z, z.x, z.y, z.z);
-            report_place(&g, z.x, z.y, z.z);
-            report_place(&g, g.ch.x, g.ch.y, g.ch.z);
-        }
+        got += chase(&mut g, from, to, high) as usize;
     }
     println!("      hunted {} the stairs, {} storeys: {} of {}", if down { "down" } else { "up" }, high, got, floors.len());
     c.line(floors.len() > 0 && got == floors.len(), if down { "a hunter comes down the stairs to somebody on the ground floor" } else if high > 1 { "a hunter climbs both stairs to somebody on the top floor" } else { "a hunter climbs the stair to somebody upstairs" });

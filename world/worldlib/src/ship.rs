@@ -12,7 +12,7 @@ use survival::item::{self, ItemId};
 use worldgen::civic::FREIGHTER;
 use worldgen::furnish::{Piece, BED, CHAIR, COUNTER, DESK, TABLE, WARDROBE};
 use worldgen::hash::mix;
-use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
+use worldgen::houseplan::{FORM_STRAIGHT, HousePlan, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
@@ -92,7 +92,7 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     for x in [64.0, 144.0, 260.0, 340.0, 400.0] {
         g.hole(OPEN_WINDOW, true, 0.0, x, 12.0, 0, -1);
     }
-    g.stair([4.0, 1.0, 13.0, 5.0], 3);
+    g.stair([4.0, 1.0, 13.0, 5.0], 3, FORM_STRAIGHT);
     // over it the cabin, and the wheelhouse that looks over the foredeck
     let mut u = Make::new();
     u.room(CABIN, vec![[0.0, 0.0, 17.0, h]]);

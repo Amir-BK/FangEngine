@@ -25,7 +25,7 @@ use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
 use crate::fingerprint::Mix;
-use crate::housewalk::{self, to_local, to_world, Block, Cut, Flight, HouseWalk, WallRun, HEAD};
+use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD};
 use crate::ladders::Hold;
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure, Onslaught};
@@ -1177,7 +1177,7 @@ fn graph_of(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, floor:
     }
     // where one steps onto and off the stairs of this storey, far enough out to turn round the end of the rail
     for n in 0..h.stairs.len() {
-        let (foot, head) = flight_ends(&h.stairs[n], 22.0);
+        let (foot, head) = h.stairs[n].ends(22.0);
         if h.stairs[n].floor == floor {
             pts.push(foot);
         } else if h.stairs[n].floor + 1 == floor {
@@ -1247,21 +1247,6 @@ fn graph_of(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, floor:
     }
 }
 
-// The points `out` before the foot and beyond the head of a flight.
-fn flight_ends(s: &Flight, out: f64) -> ((f64, f64), (f64, f64)) {
-    let ma = (s.b.a0 + s.b.a1) * 0.5;
-    let mf = (s.b.f0 + s.b.f1) * 0.5;
-    if s.up == 0 {
-        ((ma, s.b.f1 + out), (ma, s.b.f0 - out))
-    } else if s.up == 1 {
-        ((s.b.a0 - out, mf), (s.b.a1 + out, mf))
-    } else if s.up == 2 {
-        ((ma, s.b.f0 - out), (ma, s.b.f1 + out))
-    } else {
-        ((s.b.a1 + out, mf), (s.b.a0 - out, mf))
-    }
-}
-
 // The next point on the way from p to q, both in one house (in its frame, with their feet's heights): straight if a body can walk
 // there, else by the shortest way through the inner doorways; to another storey by its stair.
 fn inside_the_house(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> (f64, f64) {
@@ -1271,9 +1256,8 @@ fn inside_the_house(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk
     // on a flight, between two floors: to its end first
     for i in 0..h.stairs.len() {
         let s = h.stairs[i];
-        if s.b.has(p.0, p.1) && pz > h.floor_z(s.floor) + 3.0 && pz < h.floor_z(s.floor + 1) - 3.0 {
-            let (foot, head) = flight_ends(&s, 14.0);
-            return if to > s.floor { head } else { foot };
+        if s.carries(p.0, p.1, pz) {
+            return s.next(p.0, p.1, to > s.floor);
         }
     }
     if from != to {
@@ -1283,10 +1267,10 @@ fn inside_the_house(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk
             if s.floor != low {
                 continue;
             }
-            let (foot, head) = flight_ends(&s, 14.0);
-            let (start, end) = if from < to { (foot, head) } else { (head, foot) };
-            if s.b.has(p.0, p.1) || flat(p.0, p.1, start.0, start.1) < 16.0 {
-                return end;
+            let (foot, head) = s.ends(14.0);
+            let start = if from < to { foot } else { head };
+            if s.begun(p.0, p.1, from < to) || flat(p.0, p.1, start.0, start.1) < 16.0 {
+                return s.next(p.0, p.1, from < to);
             }
             goal = start;
         }
@@ -1430,7 +1414,7 @@ fn on_the_storey(h: &HouseWalk, from: usize, q: (f64, f64), qz: f64) -> (f64, f6
         let low = if from < to { from } else { from - 1 };
         for i in 0..h.stairs.len() {
             if h.stairs[i].floor == low {
-                let (foot, head) = flight_ends(&h.stairs[i], 14.0);
+                let (foot, head) = h.stairs[i].ends(14.0);
                 goal = if from < to { foot } else { head };
             }
         }

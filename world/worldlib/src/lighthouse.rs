@@ -10,7 +10,7 @@ use fang::color::Color;
 use survival::item::{self, ItemId};
 use worldgen::civic::LIGHTHOUSE;
 use worldgen::furnish::{Piece, CHAIR, COUNTER, DESK, WARDROBE};
-use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
+use worldgen::houseplan::{FORM_ROUND_FLIP, FORM_STRAIGHT, HousePlan, OPEN_FRONT, OPEN_WINDOW};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
@@ -66,13 +66,11 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     for k in 0..4 {
         let mut m = Make::new();
         m.room(STORE + k as u8, vec![[0.0, 0.0, w, h]]);
-        // the flights take turns: up the left wall towards the back, up the right one towards the front
-        if k < 3 {
-            if k % 2 == 0 {
-                m.stair([1.0, 3.0, 4.0, 12.0], 0);
-            } else {
-                m.stair([11.0, 3.0, 14.0, 12.0], 2);
-            }
+        // twice round a post in the corner at the back, and the last flight, beside the lens, straight and steep up the left wall
+        if k < 2 {
+            m.stair([7.0, 0.5, 14.5, 8.0], 0, FORM_ROUND_FLIP);
+        } else if k == 2 {
+            m.stair([1.0, 3.0, 4.0, 12.0], 0, FORM_STRAIGHT);
         }
         if k == 0 {
             m.hole(OPEN_FRONT, true, h, mid, 21.0, 0, -1);
@@ -99,17 +97,17 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
 
 pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
     let kind = plan.floors[floor].rooms[room].kind;
-    let (w, d) = (s.w, s.d);
+    let d = s.d;
     if kind == STORE {
-        piece(seed, floor, room, WARDROBE, w - OUTER_T - 11.0, 52.0, [38.0, 20.0, 62.0], 3, out);
-        piece(seed, floor, room, COUNTER, w - OUTER_T - 13.0, 184.0, [66.0, 24.0, 27.0], 3, out);
+        piece(seed, floor, room, WARDROBE, OUTER_T + 11.0, 52.0, [38.0, 20.0, 62.0], 1, out);
+        piece(seed, floor, room, COUNTER, OUTER_T + 13.0, 176.0, [66.0, 24.0, 27.0], 1, out);
     } else if kind == WATCHROOM {
-        piece(seed, floor, room, DESK, 120.0, OUTER_T + 15.0, [56.0, 28.0, 26.0], 0, out);
-        piece(seed, floor, room, CHAIR, 120.0, 54.0, [15.0, 15.0, 30.0], 2, out);
+        piece(seed, floor, room, DESK, 60.0, OUTER_T + 15.0, [56.0, 28.0, 26.0], 0, out);
+        piece(seed, floor, room, CHAIR, 60.0, 54.0, [15.0, 15.0, 30.0], 2, out);
         piece(seed, floor, room, WARDROBE, 100.0, d - OUTER_T - 11.0, [38.0, 20.0, 62.0], 2, out);
     } else if kind == SPARES {
         piece(seed, floor, room, COUNTER, 118.0, d - OUTER_T - 13.0, [80.0, 24.0, 27.0], 2, out);
-        piece(seed, floor, room, WARDROBE, 98.0, OUTER_T + 11.0, [38.0, 20.0, 62.0], 0, out);
+        piece(seed, floor, room, WARDROBE, 80.0, OUTER_T + 11.0, [38.0, 20.0, 62.0], 0, out);
     } else if kind == LANTERN {
         piece(seed, floor, room, COUNTER, 130.0, d - OUTER_T - 9.0, [48.0, 16.0, 20.0], 2, out);
     }
@@ -125,9 +123,9 @@ pub fn fit(h: &mut HouseWalk) {
     let s = h.spec;
     let top = s.level(3) + GROUND_UP;
     h.pieces.push(block(&s, LENS[0], LENS[1], LENS[2], LENS[3], top, top + 76.0));
-    // the drums of oil in the corner behind the door
+    // the drums of oil by the wall opposite the stair
     let floor = s.base + GROUND_UP;
-    h.pieces.push(block(&s, 186.0, 228.0, 76.0, 112.0, floor, floor + 40.0));
+    h.pieces.push(block(&s, 12.0, 54.0, 82.0, 118.0, floor, floor + 40.0));
 }
 
 pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
@@ -138,7 +136,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     let (a0, f0) = (s.shift - s.w * 0.5, s.front_b - s.d);
     let at = |x: f64, y: f64| (fr.x - fr.fy * (a0 + x) + fr.fx * (f0 + y), fr.y + fr.fx * (a0 + x) + fr.fy * (f0 + y));
     b.mat = MAT_PLAIN | MAT_INDOOR;
-    for (x, y) in [(207.0, 86.0), (207.0, 103.0)] {
+    for (x, y) in [(33.0, 92.0), (33.0, 109.0)] {
         let (u, v) = at(x, y);
         prism(b, u, v, floor, 8.5, 38.0, 10, true, pal.hex(0x3d5a4a));
     }

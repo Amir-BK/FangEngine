@@ -40,7 +40,7 @@ All of 1200 seeds have such a place, none after a retry.
 - **Walls** are thin oriented boxes in the chunk's obstacle list, with a bottom and a top, so that upstairs walls do not stop anyone downstairs. The roof and the floors
   stop the aeroplane and the camera.
 - **Camera.** The boom shortens at walls and ceilings and the figure fades out when the camera is about to enter it. No view through a wall, ever.
-- **Looks.** Plaster walls and ceilings, wooden floors, door frames with the leaf open, window openings with a frame and no glass, a stair with treads and a rail. Every surface has its `mat`.
+- **Looks.** Plaster walls and ceilings, wooden floors, door frames with the leaf open, window openings with a frame and no glass, a stair in the house's own finish ([stairs.md](stairs.md)). Every surface has its `mat`.
 - **Not now:** furniture, opening and closing doors (survival has them: "Doors that work").
 
 ## As built (part 2: walking)

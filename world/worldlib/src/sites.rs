@@ -164,7 +164,7 @@ fn hut_plan(s: &HouseSpec) -> HousePlan {
     HousePlan { cw: cw, ch: ch, floors: vec![Floor { rooms: vec![room], walls: Vec::new(), openings: openings, stairs: Vec::new() }] }
 }
 
-// The tower has the fire lookout's stairs, without its windows; the hangar is one room.
+// The tower has the fire lookout's storeys, without its windows and with wider stairs; the hangar is one room.
 pub fn plan(s: &HouseSpec) -> HousePlan {
     if is_hut(s.civic) {
         return hut_plan(s);
@@ -181,6 +181,11 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
                 }
             }
             p.floors[k].openings = doors;
+            // up one wall of the shaft, across the back and up the other, round an open well; the last to the cab is narrower, for its floor
+            if let Some(q) = p.floors[k].stairs.first_mut() {
+                let last = k + 2 == s.storeys as usize;
+                q.rect = [0.0, 0.0, if last { 112.0 * (p.cw as f64) / s.w } else { p.cw as f64 }, 8.6];
+            }
         }
         let top = p.floors.len() - 1;
         p.floors[top].rooms[0].kind = SERVICE + CONTROL;
