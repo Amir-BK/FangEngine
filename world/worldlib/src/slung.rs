@@ -27,10 +27,10 @@ pub type Guns = [Option<(u8, [Option<ItemId>; SLOTS])>; 2];
 fn behind(pack: u8) -> f32 {
     match pack {
         people::PACK_DAYPACK => 0.298,
-        people::PACK_FIELD => 0.31,
+        people::PACK_FIELD => 0.3,
         people::PACK_HIKING => 0.363,
         people::PACK_TACTICAL => 0.328,
-        _ => 0.141,
+        _ => 0.128,
     }
 }
 

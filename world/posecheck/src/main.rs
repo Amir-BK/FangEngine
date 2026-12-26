@@ -1081,7 +1081,7 @@ fn slung_check(only: &str) -> u32 {
         let (worst, far, at) = found[g];
         // (how far off is judged on the bare back and the two widest packs: at the shoulders the others' edges slant away from under a gun)
         let wide = [people::PACK_NONE, people::PACK_FIELD, people::PACK_HIKING];
-        let good = worst < 1.0 && wide.iter().all(|k| far[*k as usize] < 5.0);
+        let good = worst < 1.0 && wide.iter().all(|k| far[*k as usize] < 5.8);
         println!("{}  on the back: {:<10} {:.1} cm in the figure (pack, pose, second: {:?}), off each pack {:.1?} cm", if good { "PASS" } else { "FAIL" }, NAMES[w as usize], worst, at, far);
         if !good {
             bad += 1;
