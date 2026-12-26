@@ -2865,6 +2865,12 @@ impl Survival {
                 z.act = Move::Recover;
                 z.act_t = 0.0;
                 z.recover = def.attack.recover_miss;
+                // what it threw itself against instead takes the blow: a crate, a barrel or a bench
+                if world.blocks.camp.len() > 0 {
+                    if let Some(id) = world.camp_ahead([z.x, z.y, z.z], r, z.dir_x, z.dir_y) {
+                        self.camp.thumps.push((id, door::blow(z.kind).0));
+                    }
+                }
             }
         } else if z.act == Move::Free {
             // a shut door between it and its quarry: beat it down
@@ -2912,6 +2918,23 @@ impl Survival {
                     let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
                     if damage > 0.0 {
                         self.fort.bashes.push((id, damage));
+                    }
+                }
+            }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.blocks.camp.len() > 0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                // and with a crate, a barrel or a bench, once there was no way round it
+                let met = world.camp_ahead([z.x, z.y, z.z], r, wx / wants, wy / wants);
+                if met.is_some() {
+                    z.kept += dt;
+                }
+                if let Some(id) = met.filter(|_i| z.kept > building::TRIES) {
+                    at_door = true;
+                    if d <= door::KEEP_RANGE {
+                        z.hunt = z.hunt.max(1.0);
+                    }
+                    let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                    if damage > 0.0 {
+                        self.camp.thumps.push((id, damage));
                     }
                 }
             }

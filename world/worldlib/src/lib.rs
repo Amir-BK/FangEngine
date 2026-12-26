@@ -151,6 +151,7 @@ pub mod survive_crate;
 pub mod survive_break;
 pub mod survive_build;
 pub mod survive_craft;
+pub mod survive_camp; // what stands in the world of one's own making, and is used there
 pub mod survive_fortify;
 pub mod splinters; // and what is seen and heard of it when they do (felled.rs)
 pub mod survive_debris;

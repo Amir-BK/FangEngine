@@ -151,6 +151,7 @@ impl Built {
 pub struct Blocks {
     pub list: Vec<Built>,
     pub stamp: u64,
+    pub camp: Vec<(u32, Obstacle)>, // the solid ones of what was crafted to stand somewhere, by number (survive_camp.rs sets it each step)
     bins: Vec<Vec<u16>>, // which are in the squares that share a number
 }
 
@@ -164,7 +165,7 @@ fn bin_of(cx: i32, cy: i32) -> usize {
 
 impl Blocks {
     pub fn none() -> Blocks {
-        Blocks { list: Vec::new(), stamp: 0, bins: Vec::new() }
+        Blocks { list: Vec::new(), stamp: 0, camp: Vec::new(), bins: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
@@ -173,6 +174,7 @@ impl Blocks {
 
     pub fn clear(&mut self) {
         self.list.clear();
+        self.camp.clear();
         self.bins.clear();
         self.stamp = self.stamp.wrapping_add(1);
     }
@@ -444,6 +446,12 @@ impl Blocks {
             let far = r + SPAN;
             if (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) <= far * far {
                 out.push(b.obstacle());
+            }
+        }
+        for (_id, o) in self.camp.iter() {
+            let far = r + o.reach();
+            if (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y) <= far * far {
+                out.push(*o);
             }
         }
     }

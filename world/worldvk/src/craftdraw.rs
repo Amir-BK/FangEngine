@@ -166,7 +166,7 @@ pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Win
     gpu.hud_label(panel.x + pad + 2, panel.y + pad + (inv.title - 7 * hs) / 2, hs, WHITE, 1.0, &head);
     gpu.hud_panel(panel.x + pad, panel.y + pad + inv.title - 3, panel.w - 2 * pad, 2, WHITE, 0.45);
     for i in 0..craft::count(s.arms) {
-        let r = craft::def(i as u8);
+        let r = craft::def(craft::nth(i, s.arms));
         let row = sketch_row(panel, inv, i);
         let ok_surf = craft::surface_ok(s.craft.surface, r.surface);
         let ok_out = !r.outdoor_only || !s.player.indoors;

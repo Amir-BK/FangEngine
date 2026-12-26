@@ -267,6 +267,7 @@ impl Game {
             s.loot.mix(&mut m);
             if !s.craft.is_empty() {
                 s.craft.mix(&mut m);
+                s.camp.mix(&mut m);
             }
             out[5] = m.get();
 

@@ -1421,6 +1421,17 @@ impl Survival {
             } else if s.keys.interact {
                 self.take_all();
             }
+        } else if let Some(k) = self.crate_open() {
+            // a crate shuts when it is out of reach, and the bag with it (E opened both); E takes what there is room for, or shuts an
+            // empty one
+            let g = &self.camp.stores[k].g;
+            let (id, far, empty) = (g.id, !self.crate_near(g), g.cargo.len() == 0);
+            let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
+            if far || struck || s.keys.attack || (s.keys.interact && empty) {
+                self.bag_open = false;
+            } else if s.keys.interact {
+                self.take_all_lying(id);
+            }
         } else if self.loot.search.is_some() {
             self.search_step(s);
         } else if !self.bag_open && self.signal.at_switch {
@@ -1431,6 +1442,7 @@ impl Survival {
         } else if !self.bag_open {
             let (target, score) = self.find_target(world, &s.aim);
             self.loot.target = target;
+            self.camp.aside = target.is_some() && score < 0.0;
             // a door that is nearer than that, or not much farther: bodies lie in doorways, and the door is what matters then (what one
             // looks straight at goes before any door)
             let score = if score < 0.0 { score } else { score + DOOR_FIRST };
@@ -1469,6 +1481,9 @@ impl Survival {
         }
         if let Some(c) = &self.loot.container {
             return Some(if c.items.is_empty() { "Close".to_string() } else { "Take all".to_string() });
+        }
+        if let Some(k) = self.crate_open() {
+            return Some(if self.camp.stores[k].g.cargo.len() == 0 { "Close".to_string() } else { "Take all".to_string() });
         }
         if self.bag_open || self.loot.search.is_some() {
             return None;

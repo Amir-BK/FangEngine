@@ -8,7 +8,7 @@ use survival::npcio::{COVER, ROOM, WAYS};
 use crate::character::BODY_RADIUS;
 use crate::doorways::{in_door, stands_in};
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD, STEP_UP};
-use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAMP, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
 use crate::survive::{EventKind, Survival, BY_ANOTHER, SHUT_BY_ANOTHER};
 use crate::survive_foes::{house_at, route, Graph, Wits};
 use crate::survive_npcs::{Npc, Spot, STEP};
@@ -201,9 +201,9 @@ fn gather(world: &World, lo: [f64; 2], hi: [f64; 2], z: f64, walls: bool, houses
     }
     let (mx, my) = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
     let half = ((hi[0] - lo[0]).max(hi[1] - lo[1])) * 0.5;
-    if world.blocks.any() {
+    if world.blocks.any() || world.blocks.camp.len() > 0 {
         world.blocks.obstacles(mx, my, half * 1.5, out);
-        out.retain(|o| o.kind != KIND_BLOCK || o.z0 < z + HEAD && o.top > z + STEP_UP);
+        out.retain(|o| o.kind != KIND_BLOCK && o.kind != KIND_CAMP || o.z0 < z + HEAD && o.top > z + STEP_UP);
     }
     world.open_houses_near(mx, my, half, houses);
     for k in 0..houses.len() {

@@ -207,8 +207,11 @@ impl Survival {
         }
     }
 
-    // The garment that is shown in slot k.
+    // The garment that is shown in slot k, or the crate that is open there.
     pub fn lying(&self, k: usize) -> Option<&Ground> {
+        if let Some(c) = self.crate_at(k) {
+            return Some(&self.camp.stores[c].g);
+        }
         match self.shown_at(k) {
             Some(i) => Some(&self.loot.ground[i]),
             None => None,
@@ -437,8 +440,9 @@ impl Survival {
     pub fn window_view(&self, outfit: Outfit) -> View<'_> {
         let mut shown: Vec<Shown> = Vec::new();
         for k in 0..SHOWN {
-            if let Some(g) = self.lying(k).filter(|g| self.reaches(g)) {
-                shown.push(Shown { slot: k as u8, id: g.id, item: g.stack.item, cargo: &g.cargo });
+            let is_crate = self.crate_at(k).is_some();
+            if let Some(g) = self.lying(k).filter(|g| if is_crate { self.crate_near(g) } else { self.reaches(g) }) {
+                shown.push(Shown { slot: k as u8, id: g.id, title: if is_crate { Some("Storage crate") } else { None }, item: g.stack.item, cargo: &g.cargo });
             }
         }
         let found = match &self.loot.container {
@@ -636,14 +640,18 @@ impl Survival {
 
     // Which they are (loot.shown, a slot each), brought up to date once a step: all that can be reached and have something in them, the
     // nearest first as they come, and those that a click has made sections of. One keeps its slot for as long as it is shown, so that a
-    // cell goes on meaning the same thing. With neither the bag nor a container open there are none; they shut and hide nothing.
+    // cell goes on meaning the same thing. A crate that E has opened has the first slot (survive_camp.rs). With neither the bag nor a container open there are none; they shut and hide nothing.
     pub(crate) fn show_lying(&mut self) {
         if !self.ui_open() {
             self.loot.shown = [0; SHOWN];
             return;
         }
         for k in 0..SHOWN {
-            if self.loot.shown[k] != 0 && self.in_reach(self.loot.shown[k]).is_none() {
+            let there = match self.crate_at(k) {
+                Some(c) => self.crate_near(&self.camp.stores[c].g),
+                None => self.in_reach(self.loot.shown[k]).is_some(),
+            };
+            if !there {
                 self.loot.shown[k] = 0;
             }
         }
@@ -703,15 +711,15 @@ impl Survival {
         }
     }
 
-    // The shown garment of slot k and its things as an inventory of their own: it in the hands, they in place INSIDE.
+    // The shown garment of slot k, or the crate, and its things as an inventory of their own: it in the hands, they in place INSIDE.
     pub(crate) fn lying_list(&self, k: usize) -> Option<Vec<Entry>> {
-        let i = self.shown_at(k)?;
-        ground_list(&self.loot.ground[i])
+        ground_list(self.lying(k)?)
     }
 
     // What is in it from now on: what `part` gives behind the garment.
     pub(crate) fn set_lying(&mut self, k: usize, list: &[Entry]) {
-        if let Some(i) = self.shown_at(k) {
+        let store = self.crate_at(k);
+        if store.is_some() || self.shown_at(k).is_some() {
             let mut with: Vec<Entry> = Vec::new();
             for n in 0..list.len() {
                 with.push(list[n]);
@@ -722,7 +730,11 @@ impl Survival {
                 for n in 1..parted.len() {
                     cargo.push(parted[n]);
                 }
-                self.loot.ground[i].cargo = cargo;
+                if let Some(c) = store {
+                    self.camp.stores[c].g.cargo = cargo;
+                } else if let Some(i) = self.shown_at(k) {
+                    self.loot.ground[i].cargo = cargo;
+                }
             }
         }
     }
