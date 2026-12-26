@@ -175,7 +175,7 @@ impl Rider {
     fn roll(&mut self, ride: &mut Ride, press: &Press) -> fleet::Went {
         let c = ride.chunk();
         self.world.settle(c[0], c[1], walker::NEAR);
-        fleet::step(&self.world, ride, Some(press), &mut self.near)
+        fleet::step(&mut self.world, ride, Some(press), &mut self.near)
     }
 
     // What is not answered yet, from where the server has it.
@@ -348,7 +348,7 @@ impl Rider {
                     if how == GONE {
                         self.records.remove(&id);
                     } else {
-                        let stand = Stand { home: home_of(kind, area_x, area_y, n), how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint };
+                        let stand = Stand { home: home_of(kind, area_x, area_y, n), how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint, z: 0, pitch: 0, roll: 0 };
                         self.records.insert(id, (stand, seats.clone()));
                     }
                 }

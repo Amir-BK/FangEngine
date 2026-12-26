@@ -882,6 +882,11 @@ impl Flown {
         out.push((self.alone >> 8) as u8);
     }
 
+    // fleetair::PLANE or HELICOPTER.
+    pub fn kind(&self) -> u8 {
+        if self.air.flags & FLAG_ROTOR != 0 { crate::fleetair::HELICOPTER } else { crate::fleetair::PLANE }
+    }
+
     // As numbers that one can fly on from.
     pub fn body(&self) -> Aircraft {
         let mut a = Aircraft::boarded(self.air.flags & FLAG_ROTOR != 0, Plane::new(Vec3::ZERO, 0.0), (0.0, 0.0));

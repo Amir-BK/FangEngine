@@ -54,8 +54,8 @@ fn wrapped(a: f64) -> f64 {
     a - TURN * (a / TURN + 0.5).floor()
 }
 
-fn small(v: u8) -> f64 {
-    ((v as i8) as f64) * (TURN / 256.0)
+fn small(v: u16) -> f64 {
+    ((v as i16) as f64) * (TURN / 65536.0)
 }
 
 fn pace(r: &Rolled) -> f64 {
