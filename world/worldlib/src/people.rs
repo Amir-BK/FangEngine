@@ -18,6 +18,7 @@ use fang::batch::{MAT_CLOTH, MAT_PLAIN, MAT_SHEEN, MAT_SKIN};
 use fang::math::{cos, sin, Vec3, PI};
 use fang::skin::SoftMesh;
 
+use crate::faces;
 use crate::rigdata::BONE_NAMES;
 
 const HIPS_TO_HEAD: f32 = 60.3;
@@ -60,6 +61,8 @@ pub const R_HAT_TRIM: u8 = 32;
 pub const R_VEST: u8 = 33;
 pub const R_VEST_TRIM: u8 = 34; // its pockets and the band under the arms
 const PLAYER_REGIONS: usize = 35;
+const R_FACE: u8 = 250; // skin, lips and beard of a sculpted head: a colour for every point (faces.rs)
+const R_TINT: u8 = 251; // Maker::ink
 
 // Customization options for the player's figure.
 pub const TOP_JACKET: u8 = 0;
@@ -165,6 +168,7 @@ pub struct Outfit {
     pub hair_color: u8,
     pub skin: u8,
     pub vest: u8,
+    pub face: u8, // faces.rs
 }
 
 fn step_u8(v: u8, n: u8, dir: i32) -> u8 {
@@ -228,6 +232,7 @@ impl Outfit {
             hair_color: 0,
             skin: 0,
             vest: VEST_NONE,
+            face: 0,
         }
     }
 
@@ -242,12 +247,13 @@ impl Outfit {
             hair_color: self.hair_color % HAIR_COLOR_COUNT,
             skin: self.skin % SKIN_COUNT,
             vest: self.vest % VEST_COUNT,
+            face: self.face % faces::FACE_COUNT,
         }
     }
 
     // As the multiplayer server passes it on. A field more goes behind these.
     pub fn to_bytes(&self) -> Vec<u8> {
-        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin, self.vest]
+        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin, self.vest, self.face]
     }
 
     // Whatever comes is something one can wear; None: too little of it.
@@ -256,7 +262,8 @@ impl Outfit {
             return None;
         }
         let vest = if b.len() > 8 { b[8] } else { VEST_NONE };
-        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest };
+        let face = if b.len() > 9 { b[9] } else { 0 };
+        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest, face: face };
         Some(o.clamped())
     }
 
@@ -277,6 +284,7 @@ impl Outfit {
             hair_color: ((g >> 16) & 255) as u8 % HAIR_COLOR_COUNT,
             skin: ((g >> 24) & 255) as u8 % SKIN_COUNT,
             vest: VEST_NONE,
+            face: 0, // (the others keep the older face until the new ones are settled)
         }
     }
 
@@ -290,6 +298,7 @@ impl Outfit {
             "hair" => self.hair = step_u8(self.hair, HAIR_COUNT, dir),
             "hair_color" | "haircolor" => self.hair_color = step_u8(self.hair_color, HAIR_COLOR_COUNT, dir),
             "skin" => self.skin = step_u8(self.skin, SKIN_COUNT, dir),
+            "face" => self.face = step_u8(self.face, faces::FACE_COUNT, dir),
             _ => {}
         }
     }
@@ -370,7 +379,14 @@ impl Outfit {
             }
             return Err("skin: light, fair, medium, tan, deep".to_string());
         }
-        Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, skin, random, reset".to_string())
+        if k == "face" {
+            if let Some(i) = match_name(v, &faces::FACE_NAMES) {
+                self.face = i;
+                return Ok(format!("face: {}", faces::FACE_NAMES[i as usize]));
+            }
+            return Err("face: classic, plain, lean, broad, soft, weathered, sharp".to_string());
+        }
+        Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, skin, face, random, reset".to_string())
     }
 
     pub fn summary(&self) -> String {
@@ -482,7 +498,7 @@ pub const PART_SKIRT: u8 = 7;
 pub const PART_HOOD: u8 = 8;
 
 fn material(region: u8) -> u8 {
-    if region == R_SKIN || region == R_HAND || region == R_LIP || region == R_BELLY {
+    if region == R_SKIN || region == R_FACE || region == R_TINT || region == R_HAND || region == R_LIP || region == R_BELLY {
         MAT_SKIN
     } else if region == R_HAIR || region == R_LOCK || region == R_BOOT || region == R_SOLE || region == R_BELT || region == R_METAL || region == R_PACK_ACCENT {
         MAT_SHEEN
@@ -520,6 +536,7 @@ struct Maker<'a> {
     height: f32,   // of the figure, for the stains
     outfit: Outfit,
     palette: [[u8; 3]; PLAYER_REGIONS],
+    ink: [u8; 3], // what R_TINT paints with
 }
 
 fn spow(v: f32) -> f32 {
@@ -698,6 +715,17 @@ impl<'a> Maker<'a> {
     // The bytes and the material of a vertex.
     fn paint(&self, region: u8, part: u8, at: Vec3) -> ([u8; 4], u8) {
         if !self.crowd {
+            if region == R_TINT {
+                return ([self.ink[0], self.ink[1], self.ink[2], 255], MAT_SKIN);
+            }
+            if region == R_FACE {
+                if let Some(f) = faces::shape(self.outfit.face) {
+                    let q = (at - self.skull(0.0)) * (1.0 / self.k);
+                    let p = &self.palette;
+                    let c = if q.z > 0.0 { f.tint(q.x, q.y, p[R_SKIN as usize], p[R_LIP as usize], p[R_HAIR as usize]) } else { p[R_SKIN as usize] };
+                    return ([c[0], c[1], c[2], 255], MAT_SKIN);
+                }
+            }
             let ri = if (region as usize) < PLAYER_REGIONS { region as usize } else { 0 };
             let c = self.palette[ri];
             return ([c[0], c[1], c[2], 255], material(region));
@@ -1128,6 +1156,125 @@ impl<'a> Maker<'a> {
 
     // ---- the head ----------------------------------------------------------------------------------------------------------
 
+    // The older skull's sizes, narrower where a sculpted head is; not round the neck and shoulders.
+    fn skull_at(&self, h: f32) -> (f32, f32, f32) {
+        let (hw, hd, back) = skull_at(h);
+        match faces::shape(self.outfit.face) {
+            Some(f) if !self.crowd => (hw * (1.0 - (1.0 - f.wide) * smooth(-2.0, 6.0, h)), hd, back),
+            _ => (hw, hd, back),
+        }
+    }
+
+    // A head with a face shaped into it.
+    fn sculpted(&mut self, f: &faces::Shape) {
+        let b = self.bone("Head");
+        let nf = faces::FRONT.len();
+        let nb = faces::BACK.len();
+        let mut list: Vec<Row> = Vec::new();
+        for h in faces::HEIGHTS.iter() {
+            let (ow, od, _back) = skull_at(*h);
+            let hw = f.half_width(*h, ow);
+            let deep = f.back(*h, od);
+            let mut p: Vec<Vec3> = Vec::new();
+            // from the middle of the front round by the left to the back, and round by the right
+            let point = |u: f32, front: bool| {
+                let x = u * hw;
+                let z = if front { f.z(x, *h, (ow, od)) } else { back_z(u.abs(), deep) };
+                self.skull(*h) + self.cm(x, 0.0, z)
+            };
+            for j in 0..nf {
+                p.push(point(faces::FRONT[j], true));
+            }
+            for j in 0..nb {
+                p.push(point(faces::BACK[j], false));
+            }
+            p.push(point(0.0, false));
+            for j in 0..nb {
+                p.push(point(-faces::BACK[nb - 1 - j], false));
+            }
+            for j in 0..(nf - 1) {
+                p.push(point(-faces::FRONT[nf - 1 - j], true));
+            }
+            list.push(Row { p: p, axis: self.skull(*h), bone: b, left: b, right: b, weight: 0.0, crease: false });
+        }
+        self.grid(&list, true, &[R_FACE], 0, [true, true]);
+        let on = |x: f32, h: f32, off: f32| {
+            let (ow, od, _back) = skull_at(h);
+            Vec3::new(x, h, f.z(x, h, (ow, od)) + off)
+        };
+        let skin = self.palette[R_SKIN as usize];
+        let hair = self.palette[R_HAIR as usize];
+        let lash = mix_rgb(scale_rgb(skin, 0.28), [30, 22, 20], 0.5);
+        for si in 0..2 {
+            let s = if si == 0 { 1.0f32 } else { -1.0 };
+            // the eye: a lens in five steps from the inner corner to the outer, flat enough to clear the hollow it lies in
+            let (cx, ch) = (3.5f32, 11.2f32);
+            let steps = 6;
+            let eye = |t: f32, up: f32, off: f32| {
+                // t -1 .. 1 across, `up` -1 the lower lid, 1 the upper one
+                let arch = 1.0 - t * t;
+                let h = ch + f.slant * t + f.eye_h * up * arch * if up > 0.0 { 1.1 } else { 0.85 };
+                let x = cx + f.eye_w * t;
+                let mid = on(x * s, ch, 0.0).z;
+                Vec3::new(x * s, h, mid + off + 0.12 * arch)
+            };
+            let out = Vec3::new(0.25 * s, 0.0, 1.0);
+            for i in 0..steps {
+                let (t0, t1) = (i as f32 / steps as f32 * 2.0 - 1.0, (i + 1) as f32 / steps as f32 * 2.0 - 1.0);
+                self.ink = if f.whites { mix_rgb([204, 196, 186], skin, 0.22) } else { scale_rgb(lash, 0.9) };
+                self.bit([eye(t0, -1.0, 0.24), eye(t1, -1.0, 0.24), eye(t1, 1.0, 0.24), eye(t0, 1.0, 0.24)], out, b);
+                // the upper lid's edge, thickest over the pupil
+                let up = |t: f32| 0.16 + 0.12 * (1.0 - t * t);
+                let (a0, a1) = (eye(t0, 1.0, 0.32), eye(t1, 1.0, 0.32));
+                self.ink = lash;
+                self.bit([a0, a1, a1 + Vec3::new(0.0, up(t1), 0.02), a0 + Vec3::new(0.0, up(t0), 0.02)], out, b);
+            }
+            if f.whites {
+                // the iris and the pupil, cut off by the lids
+                for k in 0..2 {
+                    let half = if k == 0 { 0.44 } else { 0.21 };
+                    let off = 0.29 + 0.03 * k as f32;
+                    self.ink = if k == 0 { [84, 62, 44] } else { [20, 16, 16] };
+                    let tall = if k == 0 { 0.98 } else { 0.55 };
+                    self.bit([eye(-half, -tall, off), eye(half, -tall, off), eye(half, tall, off), eye(-half, tall, off)], out, b);
+                }
+            }
+            // the brow, in three pieces that thin out towards the temple
+            self.ink = mix_rgb(hair, skin, 0.18);
+            let line = [(1.5f32, 13.1f32, 0.75f32), (3.0, 13.45, 1.0), (4.7, 13.6, 0.85), (6.2, 13.2, 0.35)];
+            let brow = |i: usize, up: f32| {
+                let (x, h, thick) = line[i];
+                on(x * s, h + f.brow_up * (i as f32 / 3.0) + (up - 0.5) * thick * f.brow_h, 0.26)
+            };
+            for i in 0..3 {
+                self.bit([brow(i, 0.0), brow(i + 1, 0.0), brow(i + 1, 1.0), brow(i, 1.0)], out, b);
+            }
+            // a nostril
+            self.ink = scale_rgb(skin, 0.4);
+            let nz = f.nose_w * 0.5 * s;
+            let under = [on(nz - 0.35, 5.35, 0.1), on(nz + 0.35, 5.35, 0.1), on(nz + 0.25, 5.65, 0.1), on(nz - 0.25, 5.65, 0.1)];
+            self.bit(under, Vec3::new(0.0, -0.4, 1.0), b);
+            // the line of the mouth, half of it
+            self.ink = scale_rgb(self.palette[R_LIP as usize], 0.42);
+            let w = f.mouth_w * s;
+            let m = [on(0.0, 3.02, 0.16), on(w * 0.55, 3.0, 0.16), on(w, 3.12, 0.16)];
+            let thick = [0.2f32, 0.18, 0.06];
+            for i in 0..2 {
+                self.bit([m[i], m[i + 1], m[i + 1] + Vec3::new(0.0, thick[i + 1], 0.0), m[i] + Vec3::new(0.0, thick[i], 0.0)], Vec3::new(0.0, 0.0, 1.0), b);
+            }
+            // the ear: close to the skull, leaning back
+            let (hw, _hd, _back) = self.skull_at(10.0);
+            let e = self.skull(8.6) + self.cm(s * (hw + 0.1), -1.4, -1.0);
+            self.tube(e, e + self.cm(0.7 * s, 5.0, -1.0), 8, 1.3, 2.2, 1.7, 3.9, b, R_SKIN, 0, [true, true]);
+        }
+    }
+
+    // A small flat piece of the face in the colour of `ink`: its corners are (x, height, z from the skull's middle), in cm.
+    fn bit(&mut self, p: [Vec3; 4], out: Vec3, bone: usize) {
+        let at = [self.skull(p[0].y) + self.cm(p[0].x, 0.0, p[0].z), self.skull(p[1].y) + self.cm(p[1].x, 0.0, p[1].z), self.skull(p[2].y) + self.cm(p[2].x, 0.0, p[2].z), self.skull(p[3].y) + self.cm(p[3].x, 0.0, p[3].z)];
+        self.plate(at, out, bone, R_TINT, 0);
+    }
+
     // The middle of the skull at a height above the head joint.
     fn skull(&self, h: f32) -> Vec3 {
         self.joint("Head") + self.cm(0.0, h, 1.5)
@@ -1135,7 +1282,7 @@ impl<'a> Maker<'a> {
 
     // How far in front of the skull's middle the face is, x cm to the side at height h (cm).
     fn face_z(&self, x: f32, h: f32, n: usize) -> f32 {
-        let (hw, hd, _back) = skull_at(h);
+        let (hw, hd, _back) = self.skull_at(h);
         // the ring is a polygon: the flat of the front faces is inside the round shape
         let mut u = (if x < 0.0 { -x } else { x }) / hw;
         u = u.min(0.95);
@@ -1147,6 +1294,12 @@ impl<'a> Maker<'a> {
     }
 
     fn head(&mut self) {
+        if !self.crowd {
+            if let Some(f) = faces::shape(self.outfit.face) {
+                self.sculpted(f);
+                return;
+            }
+        }
         let b = self.bone("Head");
         let n = if self.detail == 2 { 18 } else if self.detail == 1 { 10 } else { 7 };
         let heights: [f32; 8] = [-1.5, 2.5, 7.0, 12.0, 17.5, 21.5, 24.0, 25.4];
@@ -1158,7 +1311,7 @@ impl<'a> Maker<'a> {
                 continue;
             }
             let h = if self.detail == 0 { far[i] } else { heights[i] };
-            let (hw, hd, _back) = skull_at(h);
+            let (hw, hd, _back) = self.skull_at(h);
             list.push(self.ring(self.skull(h), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), n, hw, hd, b));
         }
         self.grid(&list, true, &[R_SKIN], 0, [true, true]);
@@ -1194,7 +1347,7 @@ impl<'a> Maker<'a> {
             let up = self.cm(0.0, 1.05, 0.0);
             self.plate([inner, outer, outer + up, inner + up], Vec3::new(0.0, 0.1, 1.0), b, if dead { R_DARK } else { R_HAIR }, 0);
             // the ears
-            let (hw, _hd, _back) = skull_at(10.0);
+            let (hw, _hd, _back) = self.skull_at(10.0);
             let e = self.skull(10.0) + self.cm(s * (hw + 0.5), -2.8, -1.0);
             self.tube(e, e + self.cm(0.6 * s, 5.4, -0.6), if self.detail == 2 { 6 } else { 4 }, 2.0, 3.2, 2.6, 4.8, b, R_SKIN, 0, [true, true]);
         }
@@ -1275,7 +1428,7 @@ impl<'a> Maker<'a> {
                         upper
                     }
                 };
-                let (hw, hd, back) = skull_at(h.min(24.6));
+                let (hw, hd, back) = self.skull_at(h.min(24.6));
                 let tuft = if cut == PART_CREST || self.detail == 0 { 0.0 } else { (hash3(i as i32, j as i32, 7, 9) - 0.35) * 1.5 };
                 let thick = grow * (1.0 - 0.3 * t * t) + 0.25 + tuft;
                 // a fringe swept to one side: the front is not the same on the left and the right
@@ -1361,7 +1514,7 @@ impl<'a> Maker<'a> {
                 continue;
             }
             let h = heights[i];
-            let (hw, hd, _back) = skull_at(h.min(24.6));
+            let (hw, hd, _back) = self.skull_at(h.min(24.6));
             let grow = if self.detail == 2 {
                 if i == 0 { -2.2 } else if i == 1 { 1.4 } else { 2.2 }
             } else {
@@ -1371,7 +1524,7 @@ impl<'a> Maker<'a> {
         }
         self.grid(&list, true, &[R_CAP], PART_CAP, [true, false]);
         // the peak, seen from above and below
-        let (_hw, hd, _back) = skull_at(17.0);
+        let (_hw, hd, _back) = self.skull_at(17.0);
         let brim = self.skull(17.4);
         if self.detail == 2 {
             // Crisp curved visor brim for the player
@@ -1409,7 +1562,7 @@ impl<'a> Maker<'a> {
         let mut regions: Vec<u8> = Vec::new();
         for i in 0..rows_spec.len() {
             let (h, grow, crease, reg) = rows_spec[i];
-            let (hw, hd, _back) = skull_at(h.min(24.6));
+            let (hw, hd, _back) = self.skull_at(h.min(24.6));
             let mut r = self.ring(self.skull(h), x, z, n, hw + grow, hd + grow, b);
             r.crease = crease;
             list.push(r);
@@ -1426,7 +1579,7 @@ impl<'a> Maker<'a> {
         let n = 16;
         let x = Vec3::new(1.0, 0.0, 0.0);
         let z = Vec3::new(0.0, 0.0, 1.0);
-        let (hw, hd, _back) = skull_at(18.5);
+        let (hw, hd, _back) = self.skull_at(18.5);
         let mut r0 = self.ring(self.skull(29.0), x, z, n, hw + 0.8, hd + 0.8, b);
         r0.crease = true;
         let mut r1 = self.ring(self.skull(27.8), x, z, n, hw + 1.8, hd + 1.8, b);
@@ -1953,7 +2106,7 @@ impl<'a> Maker<'a> {
 fn make(skel: &Skeleton, crowd: bool, detail: usize, height: f32, outfit: &Outfit) -> SoftMesh {
     let o = outfit.clamped();
     let pal = o.palette();
-    let mut m = Maker { skel: skel, mesh: SoftMesh::new(), k: 1.0, crowd: crowd, detail: detail, height: height, outfit: o, palette: pal };
+    let mut m = Maker { skel: skel, mesh: SoftMesh::new(), k: 1.0, crowd: crowd, detail: detail, height: height, outfit: o, palette: pal, ink: [0; 3] };
     let head = m.joint("Head");
     m.k = (head - m.joint("Hips")).length() / HIPS_TO_HEAD;
     m.trunk();

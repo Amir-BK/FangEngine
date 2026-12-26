@@ -677,6 +677,7 @@ impl Game {
 
     // Enter after death: a new life at the seed's start.
     fn restart_survival(&mut self) {
+        self.ch.next_look();
         let (x, y) = self.start_place();
         self.abandon_car();
         // the next round (royale.rs): its own town, and it puts the player there itself

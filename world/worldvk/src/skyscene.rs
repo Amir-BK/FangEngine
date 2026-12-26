@@ -16,6 +16,7 @@
 //   fall     one's own fall under the canopy
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
+//   faces    a row of people who differ in their faces only (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which looks)
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
 use fang::batch::Batch;
@@ -28,6 +29,8 @@ use worldlib::flight::{self, GU};
 use worldlib::flightshown::Fall;
 use worldlib::game::Game;
 use worldlib::ride::{self, Aircraft, DiveRide, Flown};
+use worldlib::faces;
+use worldlib::people::{self, Outfit};
 use worldlib::skydive::Dive;
 use worldlib::walker;
 
@@ -49,6 +52,17 @@ pub struct Scene {
     frame: u32,
     stick: Option<Flown>,
     falls: Option<DiveRide>,
+}
+
+// FANG_FACES, or two and a half metres, face on, the usual looks.
+fn faces_asked() -> [f32; 3] {
+    let mut a = [2.5, 0.0, 0.0];
+    if let Ok(v) = std::env::var("FANG_FACES") {
+        for (i, w) in v.split(',').take(3).enumerate() {
+            a[i] = w.trim().parse::<f32>().unwrap_or(a[i]);
+        }
+    }
+    a
 }
 
 impl Scene {
@@ -107,6 +121,10 @@ impl Scene {
             "crew" => (self.point(31.0, -7.0, 2.0), self.point(30.0, 0.0, 1.6)),
             "full" => (self.point(30.0, -11.0, 3.5), self.point(30.0, 0.0, 2.0)),
             "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
+            "faces" => {
+                let far = faces_asked()[0] as f64;
+                (self.point(30.0 - far, 0.0, 1.62), self.point(30.0, 0.0, 1.62))
+            }
             _ => (self.point(24.0, 14.0, 6.0), self.point(-4.0, 0.0, 1.0)),
         };
         self.eye = eye;
@@ -239,7 +257,47 @@ impl Scene {
     }
 
     // After it: the camera where the picture is taken from, and the counts.
-    pub fn after(&mut self, game: &mut Game, online: &Online, input: &Input) {
+    pub fn after(&mut self, game: &mut Game, online: &mut Online, input: &Input) {
+        if self.name == "faces" {
+            let [far, turned, set] = faces_asked();
+            let angle = self.angle(0.0) + 3.141592653589793 + turned as f64 * 3.141592653589793 / 180.0;
+            let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
+            let mut list = Vec::new();
+            let count = faces::FACE_COUNT as usize;
+            for k in 0..count {
+                let at = self.point(30.0, (k as f64 - (count as f64 - 1.0) * 0.5) * 0.62f64.max(far as f64 * 0.24), 0.0);
+                let z = game.world.footing(at[0], at[1]);
+                let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: 0, aside: 0, state: 0 };
+                let mut o = Outfit::default();
+                o.pack = people::PACK_NONE;
+                match set as i32 {
+                    1 => {
+                        o.skin = 4;
+                        o.hair_color = 1;
+                        o.top = people::TOP_TEE;
+                    }
+                    2 => {
+                        o.hair_color = 2;
+                        o.hair = people::HAIR_LONG;
+                        o.skin = 1;
+                        o.top = people::TOP_HOODIE;
+                    }
+                    3 => {
+                        o.hat = 1 + (k % 3) as u8;
+                        o.hair_color = 4;
+                        o.skin = 2;
+                    }
+                    4 => {
+                        o.hair = people::HAIR_BALD;
+                        o.top = people::TOP_NONE;
+                    }
+                    _ => {}
+                }
+                o.face = k as u8;
+                list.push((2 + k as u16, faces::FACE_NAMES[k], o.to_bytes(), seen));
+            }
+            online.pretend_stand(self.frame / 2, input.dt, &list);
+        }
         if self.free {
             let d = [self.look[0] - self.eye[0], self.look[1] - self.eye[1], self.look[2] - self.eye[2]];
             game.cam.x = self.eye[0];

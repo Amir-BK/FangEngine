@@ -10,8 +10,10 @@ use fangvk::gpu::Gpu;
 use fangvk::typing;
 use netplay::probe::{Found, Probe, Sign};
 use survival::mode;
+use worldlib::faces;
 use worldlib::people::{self, Outfit};
 
+use crate::invpics::Portrait;
 use crate::online::{self, NAME_MOST, SERVER_MOST, WORD_MOST};
 use crate::settings::{GameMode, Settings, TIME_PRESETS};
 
@@ -67,6 +69,7 @@ enum RowId {
     CharHair,
     CharHairColor,
     CharSkin,
+    CharFace,
     BtnRandomChar,
     BtnCharBack,
     BtnServers,
@@ -198,7 +201,8 @@ const PAUSE_AUDIO: [RowId; 11] = [
     RowId::BtnCharacter,
 ];
 
-const CHAR_ROWS: [RowId; 10] = [
+const CHAR_ROWS: [RowId; 11] = [
+    RowId::CharFace,
     RowId::CharTop,
     RowId::CharTopColor,
     RowId::CharPants,
@@ -404,6 +408,7 @@ pub struct Menu {
     home: Option<Probe>,          // looks for a server on this machine, as long as the list has none there
     adding: String,               // the address being typed
     entered: Option<RowId>,       // a typed row that Enter has just ended
+    portrait: Option<Portrait>, // of who is chosen, while the character page is open
     rand_seed: u32,
     prev_keys: u64,
     prev_buttons: u8,
@@ -435,6 +440,7 @@ impl Menu {
             home: None,
             adding: String::new(),
             entered: None,
+            portrait: None,
             rand_seed: 1337,
             prev_keys: 0,
             prev_buttons: 0,
@@ -488,7 +494,7 @@ impl Menu {
     fn layout(&self, w: i32, h: i32, rows_count: usize) -> Layout {
         if self.servers_page {
             Layout::new_list(w, h, rows_count)
-        } else if self.char_page && self.kind == MenuKind::Pause {
+        } else if self.char_page {
             Layout::new_docked(w, h, rows_count, true)
         } else {
             Layout::new(w, h, rows_count)
@@ -725,6 +731,7 @@ impl Menu {
             RowId::CharHair => "Hair Style",
             RowId::CharHairColor => "Hair Color",
             RowId::CharSkin => "Skin Tone",
+            RowId::CharFace => "Face",
             RowId::BtnRandomChar => "RANDOMIZE",
             RowId::BtnCharBack => "BACK",
             RowId::Name => "Your Name",
@@ -770,6 +777,7 @@ impl Menu {
             RowId::CharHair => people::HAIR_NAMES[o.hair as usize].to_string(),
             RowId::CharHairColor => people::HAIR_COLOR_NAMES[o.hair_color as usize].to_string(),
             RowId::CharSkin => people::SKIN_NAMES[o.skin as usize].to_string(),
+            RowId::CharFace => faces::FACE_NAMES[o.face as usize].to_string(),
             RowId::Name => s.online.name.clone(),
             RowId::Password => s.online.word().to_string(),
             RowId::AddServer => self.adding.clone(),
@@ -894,6 +902,7 @@ impl Menu {
             RowId::CharHair => s.outfit.step_field("hair", dir),
             RowId::CharHairColor => s.outfit.step_field("hair_color", dir),
             RowId::CharSkin => s.outfit.step_field("skin", dir),
+            RowId::CharFace => s.outfit.step_field("face", dir),
             _ => return false,
         }
         self.log_msg(&format!("changed {} -> {}", self.row_label(id), self.row_value(id, s)));
@@ -995,7 +1004,30 @@ impl Menu {
         }
     }
 
+    // A frame of the menu; the portrait is that of what is chosen after it.
     pub fn update(
+        &mut self,
+        typed: &str,
+        keys: u64,
+        buttons: u8,
+        cx: i32,
+        cy: i32,
+        dt: f32,
+        frame_w: i32,
+        frame_h: i32,
+        s: &mut Settings,
+        save_path: Option<&str>,
+    ) -> MenuAction {
+        let act = self.answer(typed, keys, buttons, cx, cy, dt, frame_w, frame_h, s, save_path);
+        if !self.char_page {
+            self.portrait = None;
+        } else if !self.portrait.as_ref().map_or(false, |p| p.shows(&s.outfit)) {
+            self.portrait = Some(Portrait::new(s.outfit));
+        }
+        act
+    }
+
+    fn answer(
         &mut self,
         typed: &str,
         keys: u64,
@@ -1222,6 +1254,10 @@ impl Menu {
             }
         }
 
+        if self.char_page {
+            self.draw_portrait(gpu, look, &l);
+        }
+
         // Rows
         for i in 0..rows.len() {
             let id = rows[i];
@@ -1323,6 +1359,31 @@ impl Menu {
             "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ESC RESUME"
         };
         draw_centered(gpu, look, l.panel.x + l.panel.w / 2, foot_y + (8.0 * l.u) as i32, l.small, TEXT_DIM, hint);
+    }
+
+    // Who is chosen, beside the page: the whole figure, and the head from near where there is room for both.
+    fn draw_portrait(&self, gpu: &mut Gpu, look: bool, l: &Layout) {
+        let gap = (16.0 * l.u) as i32;
+        let x = l.panel.x + l.panel.w + gap;
+        let room = l.w - x - (24.0 * l.u) as i32;
+        let who = match &self.portrait {
+            Some(p) if room > (120.0 * l.u) as i32 => p,
+            _ => return,
+        };
+        let box_ = Rect { x: x, y: l.panel.y, w: room.min((720.0 * l.u) as i32), h: l.panel.h };
+        box_fill(gpu, look, box_.x, box_.y, box_.w, box_.h, Color::rgb(62, 72, 82), 0.95);
+        box_outline(gpu, look, box_, PANEL_BORDER, 2);
+        let foot = 7 * l.small + 2 * gap;
+        let both = box_.w > (460.0 * l.u) as i32;
+        let whole = if both { box_.w * 40 / 100 } else { box_.w };
+        let inner = |x: i32, w: i32| crate::survhud::Rect { x: x + gap, y: box_.y + gap, w: w - 2 * gap, h: box_.h - gap - foot };
+        who.whole(gpu, inner(box_.x, whole));
+        if both {
+            who.head(gpu, inner(box_.x + whole, box_.w - whole));
+        }
+        if self.kind == MenuKind::Pause {
+            draw_centered(gpu, look, box_.x + box_.w / 2, box_.y + box_.h - gap - 7 * l.small, l.small, TEXT_ACCENT, "FROM YOUR NEXT LIFE OR GAME ON");
+        }
     }
 
     // A server's row: its name, and on the right how it stands. The chosen one has a frame and an arrow.

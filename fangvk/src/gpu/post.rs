@@ -879,6 +879,13 @@ impl Gpu {
     // A triangle of the overlay with a colour and a cover (the fourth byte) at each corner, at places given in pixels of the frame but not
     // bound to whole ones: a shape whose cover falls to nothing over its last pixel has a smooth edge. Only with the look on.
     pub fn hud_triangle(&mut self, at: [[f32; 2]; 3], color: [[u8; 4]; 3]) {
+        if !self.post.on && self.plain_triangles {
+            // (the plain overlay does not mix colours: a triangle that fades out is an outline's, and is left out)
+            if color.iter().all(|c| c[3] == 255) {
+                self.plain_triangle(at, color);
+            }
+            return;
+        }
         if !self.post.on || self.post.verts.len() + 3 > self.post.room {
             return;
         }

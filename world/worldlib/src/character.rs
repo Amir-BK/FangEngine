@@ -225,6 +225,7 @@ pub struct Character {
     mesh: SkinMesh,
     pub(crate) dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
     pub outfit: people::Outfit, // what the figure wears,
+    next: Option<people::Outfit>, // chosen in the menu for the next life
     pub chosen: people::Outfit, // and what was chosen for it: in survival it gives hair, skin and colours only (clothes.rs)
     pub held: Option<Held>, // a weapon with a haft as the last pose() has it in the hands
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
@@ -275,7 +276,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
     }
 
     pub fn invalidate_pose(&mut self) {
@@ -291,6 +292,19 @@ impl Character {
             }
         }
         self.pose_cache.valid = false;
+    }
+
+    // What is chosen in the menu while somebody is already out there: this one stays as it is, the next one looks like that (next_look).
+    pub fn choose_for_next(&mut self, outfit: people::Outfit) {
+        let next = outfit.clamped();
+        self.next = if next == self.chosen { None } else { Some(next) };
+    }
+
+    // A new life begins: with the look that was chosen meanwhile, if one was.
+    pub fn next_look(&mut self) {
+        if let Some(o) = self.next.take() {
+            self.set_outfit(o);
+        }
     }
 
     // Chooses the player's outfit (clothing, backpack, hat, hair, skin): the figure wears it.

@@ -2217,7 +2217,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     gpu.set_post_options(s.ao, s.bloom, s.grade);
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
-    game.ch.set_outfit(s.outfit);
+    game.ch.choose_for_next(s.outfit); // (who is out there already stays as he is)
     game.set_ballistics(s.ballistics_now());
     game.set_blueprint_build(s.blueprints_now());
     screen.dash.enabled = s.dash;
@@ -2267,6 +2267,7 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan launcher", e),
     };
+    gpu.plain_triangles = true; // the character page has a portrait
     let max_frames = env_frames();
     let mut script: Vec<Segment> = Vec::new();
     if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
