@@ -184,12 +184,13 @@ impl Ruin {
 pub struct Ruins {
     pub list: Vec<Ruin>,
     pub cracks: Vec<Crack>,
+    pub went: Vec<(f64, f64, Option<edits::Place>)>, // those whose rubble made room for others: where, and the line that had put the house there
     pub stamp: u64, // another whenever one gives way, lies or goes: for who keeps something made of them
 }
 
 impl Ruins {
     pub fn none() -> Ruins {
-        Ruins { list: Vec::new(), cracks: Vec::new(), stamp: 0 }
+        Ruins { list: Vec::new(), cracks: Vec::new(), went: Vec::new(), stamp: 0 }
     }
 
     pub fn any(&self) -> bool {
@@ -203,6 +204,7 @@ impl Ruins {
     pub fn clear(&mut self) {
         self.list.clear();
         self.cracks.clear();
+        self.went.clear();
         self.touch();
     }
 
@@ -257,6 +259,7 @@ impl Ruins {
             }
             let r = self.list.remove(at);
             went = Some((r.x, r.y));
+            self.went.push((r.x, r.y, r.was.filter(|_p| r.placed)));
         }
         self.list.push(r);
         self.touch();

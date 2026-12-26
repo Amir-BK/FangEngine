@@ -19,6 +19,7 @@ use worldgen::edits;
 use crate::airdrop::Air;
 use crate::character::{wrap_angle, Character};
 use crate::housechange;
+use crate::fingerprint::Mix;
 use crate::housewalk::{to_world, HouseWalk};
 use crate::ruins::{self, Ruin};
 use crate::shelves::house_key;
@@ -75,6 +76,26 @@ impl Collapses {
         Collapses { asked: Vec::new(), groaned: Vec::new(), first: None, falling: Vec::new() }
     }
 
+    // For Game::fingerprint. (Nothing while no house has groaned or is on its way down.)
+    pub(crate) fn mix(&self, m: &mut Mix) {
+        for g in self.groaned.iter() {
+            m.long(g.0);
+            m.long(g.1);
+            m.long(g.2);
+        }
+        for f in self.falling.iter() {
+            m.long(f.lot.0);
+            m.long(f.lot.1);
+            m.flag(f.player);
+            for id in f.npcs.iter() {
+                m.int(*id as i64);
+            }
+            for s in f.stacks.iter() {
+                m.stack(&s.0);
+            }
+        }
+    }
+
     // A piece that helps to hold up the house of this lot has gone.
     pub(crate) fn lost(&mut self, lot_x: f64, lot_y: f64) {
         if !self.asked.iter().any(|a| a.0 == lot_x && a.1 == lot_y) {
@@ -104,10 +125,15 @@ impl Survival {
         }
         match house {
             Some(s) => {
-                if !fleeing {
+                // from inside, by a door to the nearest side; once out, straight away from where one is by then
+                let out = !housechange::over(&s, p[0], p[1], 0.0) && housechange::over(&s, p[0], p[1], RUNS_TO - 20.0);
+                if !fleeing || out {
                     let (x, y) = housechange::beside(&s, p[0], p[1], RUNS_TO);
-                    n.going.go_to(Spot { what: FLEES_IT, id: 0, at: [x, y, world.footing(x, y)], worth: 1.0, side: 0 });
-                    n.day.stop();
+                    // (not anew at every step)
+                    if !fleeing || n.going.goal.map_or(true, |g| (g.at[0] - x).abs().max((g.at[1] - y).abs()) > 100.0) {
+                        n.going.go_to(Spot { what: FLEES_IT, id: 0, at: [x, y, world.footing(x, y)], worth: 1.0, side: 0 });
+                        n.day.stop();
+                    }
                 }
                 true
             }
@@ -142,7 +168,7 @@ impl World {
     // The houses that came down stand again: their removals are taken back, and one that a line of the edits had put there gets its line back. All of them,
     // or all but those by something built, which lie in their rubble as they were. What cracks far from anything built holds again.
     pub fn raise_ruins(&mut self, all: bool) {
-        if !self.ruins.any() && self.ruins.cracks.is_empty() {
+        if !self.ruins.any() && self.ruins.cracks.is_empty() && self.ruins.went.is_empty() {
             return;
         }
         let kept: Vec<bool> = self.ruins.list.iter().map(|r| !all && self.is_kept(r.x, r.y)).collect();
@@ -164,13 +190,29 @@ impl World {
                 e.removals.retain(|m| !(m.kind == edits::HOUSE && m.line == 0 && m.x == r.x && m.y == r.y));
             }
         }
+        // (and those whose rubble has made room for others: `true` in `gone` is one that stands again)
+        let gone: Vec<bool> = self.ruins.went.iter().map(|w| all || !self.is_kept(w.0, w.1)).collect();
+        for (k, &(x, y, was)) in self.ruins.went.iter().enumerate() {
+            if !gone[k] {
+                continue;
+            }
+            match was {
+                Some(p) => e.places.push(p),
+                None => e.removals.retain(|m| !(m.kind == edits::HOUSE && m.line == 0 && m.x == x && m.y == y)),
+            }
+        }
         for k in (0..cracks.len()).rev() {
             if !cracks[k] {
                 self.ruins.cracks.remove(k);
             }
         }
+        for k in (0..gone.len()).rev() {
+            if gone[k] {
+                self.ruins.went.remove(k);
+            }
+        }
         // (those whose houses stand again go: Ruins::agree)
-        if kept.iter().any(|k| !k) {
+        if kept.iter().any(|k| !k) || gone.iter().any(|g| *g) {
             self.change_edits(e);
         }
     }
@@ -235,6 +277,7 @@ impl Survival {
                 world.ruins.list[k].told = ruins::LANDED;
                 let stacks = self.house_lands(world, ch, &s, x, y);
                 self.lay_in_rubble(&world.ruins.list[k], stacks);
+                self.logs_come_down(world, &world.ruins.list[k].spec.clone());
             }
         }
         // (one that `undo` has put back)

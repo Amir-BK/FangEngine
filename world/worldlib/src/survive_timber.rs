@@ -16,6 +16,7 @@ use crate::obstacle::Obstacle;
 use crate::skydive;
 use crate::survive::{EventKind, Survival, CAR_SHELTER};
 use crate::survive_harm::{By, Harmed};
+use crate::town::HouseSpec;
 use crate::world::World;
 
 const CLEAR: u8 = 0; // where one is to a log that comes down
@@ -129,6 +130,14 @@ impl World {
     }
 }
 
+// Does the trunk pass over where the house at `s` stands?
+fn crosses(l: &Log, s: &HouseSpec) -> bool {
+    (0..9).any(|k| {
+        let p = l.point(l.high * k as f64 / 8.0);
+        crate::housechange::over(s, p[0], p[1], 10.0)
+    })
+}
+
 impl Survival {
     // Once a step: who has not heard of a fall hears of it, what has come down hits, and one log in turn is asked whether what holds it up is
     // still there.
@@ -151,6 +160,15 @@ impl Survival {
         self.log_leans(world, self.breaking.turn);
     }
 
+    // The house at `s` lies in its rubble: the logs that leaned on it fall on.
+    pub(crate) fn logs_come_down(&mut self, world: &mut World, s: &HouseSpec) {
+        for i in 0..world.logs.list.len() {
+            if crosses(&world.logs.list[i], s) {
+                self.log_leans(world, i);
+            }
+        }
+    }
+
     // What a log leans on can go: then it falls on.
     fn log_leans(&mut self, world: &mut World, i: usize) {
         let l = world.logs.list[i];
@@ -158,10 +176,7 @@ impl Survival {
             return;
         }
         // (a house that is on its way down under it holds it until it lies: then the log comes down onto the rubble)
-        if world.ruins.list.iter().any(|r| !r.lies() && (0..9).any(|k| {
-            let p = l.point(l.high * k as f64 / 8.0);
-            r.over(p[0], p[1], 10.0)
-        })) {
+        if world.ruins.list.iter().any(|r| !r.lies() && crosses(&l, &r.spec)) {
             return;
         }
         let mut propped = false;

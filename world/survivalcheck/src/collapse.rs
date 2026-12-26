@@ -1,6 +1,6 @@
 // Houses that give way: how many pieces and blows they bear, what does not count, the warning, and a world that takes no more changes.
 
-use fang::host::{KEY_E, KEY_UP};
+use fang::host::{KEY_E, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
 use survival::breaking;
 use survival::building;
@@ -729,18 +729,32 @@ fn many_and_public(c: &mut Check, g: &mut Game) {
         down += if g.world.raze(s, (g.ch.x, g.ch.y)) { 1 } else { 0 };
     }
     c.line(down == collapse::MOST + 1 && g.world.ruins.list.len() == collapse::MOST, &format!("of {} houses razed {} leave ruins", down, g.world.ruins.list.len()));
-    let mut s = list[0];
+    // the public buildings that stand somewhere about are razed; a kind of which none is there is asked of a home's spec instead
+    let about = worldlib::things::house_specs_near(&mut g.world, g.ch.x, g.ch.y, 30000.0);
+    let comes = [("shop", worldgen::civic::SHOP), ("barn", worldgen::civic::BARN), ("block of flats", worldgen::civic::FLATS), ("power station", worldgen::civic::POWER)];
+    let (mut real, mut asked) = (Vec::new(), Vec::new());
+    let mut ok = true;
+    let mut spec = list[0];
     let mut can = |civic: u8| {
-        s.civic = civic;
-        stuff(&s).is_some()
+        spec.civic = civic;
+        stuff(&spec).is_some()
     };
-    let comes = [worldgen::civic::SHOP, worldgen::civic::BARN, worldgen::civic::FLATS, worldgen::civic::POWER];
-    let stays = [worldgen::civic::LIGHTHOUSE, worldgen::civic::FREIGHTER];
-    let ok = comes.iter().all(|k| can(*k)) && !stays.iter().any(|k| can(*k));
-    // (the outposts, an airfield's buildings among them)
+    for (name, civic) in comes {
+        match about.iter().find(|h| h.0.civic == civic).map(|h| h.0) {
+            Some(b) => {
+                let razed = g.world.raze(&b, (b.lcx, b.lcy)) && g.world.ruins.list.iter().any(|r| r.spec.lcx == b.lcx && r.spec.lcy == b.lcy);
+                ok = ok && stuff(&b).is_some() && razed;
+                real.push(name);
+            }
+            None => {
+                ok = ok && can(civic);
+                asked.push(name);
+            }
+        }
+    }
     let outposts = (0..worldgen::civic::LOT_KINDS).filter(|k| worldgen::civic::fixed(*k)).collect::<Vec<u8>>();
-    let none = outposts.iter().all(|k| !can(*k));
-    c.line(ok && none, &format!("a shop, a barn, a block of flats and a power station come down; the lighthouse, the ship and the {} kinds of outposts and airfields do not", outposts.len()));
+    let none = outposts.iter().all(|k| !can(*k)) && !can(worldgen::civic::LIGHTHOUSE) && !can(worldgen::civic::FREIGHTER);
+    c.line(ok && none, &format!("public buildings come down ({:?} razed here; {:?} only asked of); the lighthouse, the ship and the {} kinds of outposts and airfields never do", real, asked, outposts.len()));
 }
 
 // A place to stand, clear of walls and furniture, as far back as there is one in the part of the ground floor that begins `from` across.
@@ -780,9 +794,10 @@ fn they_run(c: &mut Check, g: &mut Game) {
     // the two back corners, and one in the yard beside it
     let backs = [free_at_back(g, &s, floor, 0.0), free_at_back(g, &s, floor, 0.6)];
     let yard = point(&s, 0.5, 1.0, 60.0);
-    for (at, indoors) in [(backs[0], true), (backs[1], true), (yard, false)] {
+    for (number, (at, indoors)) in [(backs[0], true), (backs[1], true), (yard, false)].into_iter().enumerate() {
         let z = if indoors { floor } else { g.world.footing(at.0, at.1) };
-        let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Veteran, band: 0, number: 0, at: [at.0, at.1, z], indoors: indoors, yaw: 0.0, kit: false };
+        // (of one band, so that they do not fall out with each other where they meet)
+        let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Veteran, band: 9, number: number as u8, at: [at.0, at.1, z], indoors: indoors, yaw: 0.0, kit: false };
         ids.push(match g.survival.as_mut() {
             Some(sv) => sv.npc_spawn(&g.world, who),
             None => 0,
@@ -805,7 +820,13 @@ fn they_run(c: &mut Check, g: &mut Game) {
             }
         }
     }
-    // where they are as it gives way
+    // until it lies: by then nothing that flies from it reaches them
+    for _n in 0..300 {
+        quiet(g);
+        if g.world.ruins.list.iter().any(|r| r.told == ruins::LANDED) {
+            break;
+        }
+    }
     let sv = survival(g);
     let mut who: Vec<(f64, f64)> = Vec::new();
     for id in ids.iter() {
@@ -821,9 +842,122 @@ fn they_run(c: &mut Check, g: &mut Game) {
         }
     }
     let out = out_at.iter().take(2).all(|f| *f > 0 && (*f as f64) < collapse::CRACKS * 60.0);
-    let ok = cracks && out && who.len() == 3 && who.iter().all(|w| w.0 > 99.0 && w.1 > 0.0) && who[2].1 >= 150.0;
-    c.line(ok, &format!("from the back of a home of {:.1} x {:.1} m they are out after {:.1} and {:.1} s of its {:.0}, unhurt and {:.0} and {:.0} units off as it gives way; one that stood in the yard is {:.0} off",
+    let ok = cracks && out && who.len() == 3 && who.iter().all(|w| w.0 > 99.0 && w.1 >= 150.0);
+    c.line(ok, &format!("from the back of a home of {:.1} x {:.1} m they are out after {:.1} and {:.1} s of its {:.0}; when it lies all three are unhurt, {:.0}, {:.0} and {:.0} units from its walls",
         s.w * 0.03, s.d * 0.03, out_at[0] as f64 / 60.0, out_at[1] as f64 / 60.0, collapse::CRACKS, who.first().map_or(0.0, |w| w.1), who.get(1).map_or(0.0, |w| w.1), who.get(2).map_or(0.0, |w| w.1)));
+}
+
+// The player's figure gets out in time from the back of a large home, through its doors as they are (E opens them): along the way that one takes.
+fn the_figure_gets_out(c: &mut Check, g: &mut Game) {
+    let list = some_homes(g, 6000.0, 40);
+    let s = match list.iter().max_by(|a, b| (a.w * a.d).partial_cmp(&(b.w * b.d)).unwrap_or(std::cmp::Ordering::Equal)) {
+        Some(s) => *s,
+        None => return c.line(false, "there is a home"),
+    };
+    let street = point(&s, 0.5, 1.0, 700.0);
+    let z = g.world.footing(street.0, street.1);
+    before(g, &s);
+    stand_at(g, street, z, false);
+    wait(g, 60);
+    let floor = walk(g, (s.lcx, s.lcy)).map(|h| h.floor_z(0)).unwrap_or(s.base);
+    let mut told = String::new();
+    let mut ok = true;
+    for from in [0.0, 0.6] {
+        let start = free_at_back(g, &s, floor, from);
+        // the way: that of an NPC that runs from it, with time to spare
+        crate::harness::set_all_doors(g, true);
+        wait(g, 90);
+        let sv = survival_mut(g);
+        sv.npcs.on = true;
+        sv.npcs.ghost = true;
+        sv.npcs.comes.on = false;
+        let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Veteran, band: 0, number: 0, at: [start.0, start.1, floor], indoors: true, yaw: 0.0, kit: false };
+        let id = match g.survival.as_mut() {
+            Some(sv) => sv.npc_spawn(&g.world, who),
+            None => 0,
+        };
+        wait(g, 2);
+        let _ = g.world.crack(&s, 60.0);
+        let mut way: Vec<(f64, f64)> = Vec::new();
+        for _n in 0..600 {
+            quiet(g);
+            let p = match survival(g).npcs.at(id) {
+                Some(i) => survival(g).npcs.list[i].place(),
+                None => break,
+            };
+            way.push((p[0], p[1]));
+            if !worldlib::housechange::over(&s, p[0], p[1], 40.0) {
+                break;
+            }
+        }
+        g.world.ruins.cracks.clear();
+        survival_mut(g).npcs.list.clear();
+        crate::harness::set_all_doors(g, false);
+        wait(g, 90);
+        stand_at(g, start, floor, false);
+        // (to the unit: a teleport puts one out of doors)
+        (g.ch.x, g.ch.y, g.ch.z) = (start.0, start.1, floor);
+        wait(g, 10);
+        let cracks = g.world.crack(&s, collapse::CRACKS);
+        let (mut next, mut still, mut doors, mut out_at) = (0, 0, 0, 0u32);
+        let mut frames = 0;
+        while frames < 600 && g.world.ruins.list.is_empty() && out_at == 0 {
+            while next + 1 < way.len() && (way[next].0 - g.ch.x).powi(2) + (way[next].1 - g.ch.y).powi(2) < 30.0 * 30.0 {
+                next += 1;
+            }
+            if let Some(to) = way.get(next) {
+                g.boom.yaw = atan2(-((to.0 - g.ch.x) as f32), -((to.1 - g.ch.y) as f32));
+            }
+            let was = (g.ch.x, g.ch.y);
+            survival_mut(g).needs = Needs::new();
+            let press = if still >= 3 { KEY_E } else { 0 };
+            frame(g, &input(KEY_UP | KEY_THRUST | press, 0));
+            doors += seen(g, EventKind::Door);
+            frames += 1;
+            still = if press != 0 || (g.ch.x - was.0).abs() + (g.ch.y - was.1).abs() > 1.0 { 0 } else { still + 1 };
+            if !worldlib::housechange::over(&s, g.ch.x, g.ch.y, 0.0) {
+                out_at = frames;
+            }
+        }
+        ok = ok && cracks && out_at > 0 && (out_at as f64) < collapse::CRACKS * 60.0;
+        told = format!("{}{}{:.1} s ({} doors)", told, if told.is_empty() { "" } else { " and " }, out_at as f64 / 60.0, doors);
+        g.world.ruins.cracks.clear();
+        wait(g, 30);
+    }
+    c.line(ok, &format!("the player's figure gets out from the back corners of the ground floor of a home of {:.1} x {:.1} m in {} of its {:.0} s", s.w * 0.03, s.d * 0.03, told, collapse::CRACKS));
+}
+
+// A tree that falls on a house breaks its pieces, and they do not bring it down.
+fn a_tree_on_it(c: &mut Check, g: &mut Game) {
+    let s = match typical(g, breaking::SIDING, 1).or_else(|| typical(g, breaking::RENDER, 1)).or_else(|| a_home(g, 0)) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let far = point(&s, 0.5, 1.0, 700.0);
+    let fz = g.world.footing(far.0, far.1);
+    stand_at(g, far, fz, false);
+    wait(g, 30);
+    let (mut groans, mut cracks, mut broke, mut trees) = (0, 0, 0, 0);
+    // one after another from before it, until one has broken something
+    for (u, out) in [(0.5, 170.0), (0.3, 120.0), (0.7, 220.0), (0.2, 80.0)] {
+        let at = point(&s, u, 1.0, out);
+        let z = g.world.footing(at.0, at.1);
+        let high = 520.0;
+        let mut l = Log { x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+        l.rest = g.world.stops_at(&l);
+        g.world.logs.add(l, at.0, at.1);
+        trees += 1;
+        for _n in 0..150 {
+            quiet(g);
+            groans += seen(g, EventKind::HouseGroans);
+            cracks += seen(g, EventKind::HouseCracks);
+        }
+        broke = g.world.doors.holes.iter().filter(|h| h.lot_x == s.lcx && h.lot_y == s.lcy && h.left <= 0.0).count();
+        if broke > 0 {
+            break;
+        }
+    }
+    c.line(broke > 0 && cracks == 0 && g.world.ruins.list.is_empty() && g.world.ruins.cracks.is_empty(), &format!("{} falling tree(s) break {} pieces of its walls and it stands (it groans {} times)", trees, broke, groans));
 }
 
 // The least of the mean times of a step over ten batches of thirty, with 120 zombies where `at` is, in seconds.
@@ -885,6 +1019,10 @@ pub fn run(c: &mut Check) {
     many_and_public(c, &mut g);
     let mut g = game();
     they_run(c, &mut g);
+    let mut g = game();
+    the_figure_gets_out(c, &mut g);
+    let mut g = game();
+    a_tree_on_it(c, &mut g);
     let mut g = game();
     cost(c, &mut g);
 }
