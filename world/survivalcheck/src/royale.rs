@@ -476,9 +476,68 @@ fn same(c: &mut Check) {
     c.line(a == b && a != d, "the same seed plays the same, another one does not");
 }
 
+// The aeroplane as it is drawn, from the eye and from the figure, metres.
+fn drawn(g: &Game) -> Option<([f64; 3], [f64; 3])> {
+    let m = g.plane_views().last()?.model.m;
+    let at = [m[12] as f64 * 100.0 + g.ox, m[14] as f64 * 100.0 + g.oy, m[13] as f64 * 100.0];
+    let from = |p: [f64; 3]| [(at[0] - p[0]) / GU, (at[1] - p[1]) / GU, (at[2] - p[2]) / GU];
+    Some((from([g.cam.x, g.cam.y, g.cam.alt]), from([g.ch.x, g.ch.y, g.ch.z])))
+}
+
+fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+// No two frames of a real machine take the same time. The aeroplane must not shake before the eye of who sits in it, nor beside him once
+// he is out: the camera, the figure and the aeroplane are drawn as they are at one and the same time.
+fn smooth(c: &mut Check) {
+    const TIMES: [f32; 7] = [0.007, 0.016, 0.006, 0.009, 0.033, 0.008, 0.012];
+    let (mut g, _) = start(31);
+    survival_mut(&mut g).npcs.ghost = true;
+    let frame = |g: &mut Game, k: usize, keys: u64| -> f64 {
+        let mut i = input(keys, 0);
+        i.dt = TIMES[k % TIMES.len()];
+        g.update(&i);
+        g.update_horde(&i);
+        i.dt as f64
+    };
+    let opens = round(&g).line.opens;
+    let (mut frames, mut shakes) = (0, 0.0f64);
+    let mut last: Option<[f64; 3]> = None;
+    while round(&g).t < opens + 1.0 {
+        frame(&mut g, frames, 0);
+        if let Some((eye, _)) = drawn(&g) {
+            shakes = shakes.max(last.map_or(0.0, |l| apart(l, eye)));
+            last = Some(eye);
+        }
+        frames += 1;
+    }
+    c.line(last.is_some() && shakes < 0.005, &format!("the aeroplane stands still before the eye of who sits in it: it moves {:.3} m from one frame to the next at most, in {} uneven frames", shakes, frames));
+    frame(&mut g, frames, KEY_FIRE);
+    let out = g.dive.is_some();
+    // (the picture of a fall begins with its second step)
+    for k in 1..8 {
+        frame(&mut g, frames + k, 0);
+    }
+    // (he falls away from it: the speed of that, m/s, grows evenly)
+    let mut before = drawn(&g).map(|d| d.1);
+    let mut fastest = 0.0f64;
+    for k in 8..38 {
+        let dt = frame(&mut g, frames + k, 0);
+        let now = drawn(&g).map(|d| d.1);
+        fastest = match (before, now) {
+            (Some(a), Some(b)) => fastest.max(apart(a, b) / dt),
+            _ => 1.0e9,
+        };
+        before = now;
+    }
+    c.line(out && fastest < 10.0, &format!("nor does it beside who has just jumped: {:.1} m/s apart at most in the first 0.4 s", fastest));
+}
+
 pub fn run(c: &mut Check) {
     rule(c);
     rounds(c);
+    smooth(c);
     drop(c);
     inside_and_outside(c);
     places_and_winning(c);
