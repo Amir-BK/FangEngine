@@ -20,7 +20,7 @@ use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 9;
+pub const PROTOCOL: u16 = 10;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -87,6 +87,8 @@ pub fn reason(why: u8) -> &'static str {
 pub fn moved(why: u8) -> &'static str {
     match why {
         1 => "A zombie got hold of you. You wake up somewhere else, with everything you had",
+        2 => "The aircraft came down hard. You wake up somewhere else, with everything you had",
+        3 => "You fell too hard. You wake up somewhere else, with everything you had",
         _ => "You are somewhere else now",
     }
 }
@@ -188,7 +190,7 @@ impl Session {
             Tell::Moved { why } => {
                 // (it stands still until the next report, which has it in another place)
                 led.taken();
-                self.caught += 1;
+                self.caught += (why == 1) as u32;
                 self.notices.push(moved(why).to_string());
             }
             // How a record of a car or bicycle is now: what is solid here is as the server has it.

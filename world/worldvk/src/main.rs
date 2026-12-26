@@ -58,7 +58,7 @@ use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
 use worldlib::farmap::{self, FarBaker};
 use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
-use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
+use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
 use worldlib::onslaught::{Figure, Tracer};
@@ -70,6 +70,7 @@ use worldlib::world;
 mod boatdraw; // the boats (FANG_SEA=1)
 mod bikedraw;  // the bicycles (FANG_BIKES)
 mod skydraw; // the parachute
+mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -114,6 +115,7 @@ const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_V
 const LENS: f64 = 40.0; // game units: a zombie nearer to the camera is not drawn
 const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
 const TRAFFIC_RANGE: f64 = 6500.0 / 0.03; // FANG_TRAFFIC with the far pass: other aeroplanes are drawn this far, game units
+const PLANE_BEHIND: f32 = 12.0; // renderer units behind the eye's plane: an aircraft of a shared world whose middle is that far back is not drawn
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
 const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at most 64)
 const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
@@ -1119,8 +1121,16 @@ impl Scene {
         let planes = game.plane_views();
         for v in planes.iter() {
             if let Some(f) = &game.flight {
+                // a shared world has any number: none that is behind the eye, and none that does not fit (nearest come first)
+                let from = Vec3::new(v.model.m[12], v.model.m[13], v.model.m[14]) - self.camera.position;
+                if game.led.is_some() && from.dot(self.camera.forward()) < -PLANE_BEHIND {
+                    continue;
+                }
                 let parts = f.parts(v);
                 for p in parts.iter() {
+                    if game.led.is_some() && p.mesh.indices.len() * VERTEX_BYTES + onlinefleet::KEPT_FREE > gpu.dynamic_free() {
+                        continue;
+                    }
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                     gpu.draw_dynamic(&self.skin_verts);
@@ -1692,6 +1702,8 @@ fn run_offscreen(width: i32, height: i32) {
     let mut frame: i64 = 0;
     let mut timing_lines: Vec<String> = Vec::new();
     let mut sound = sound::Sound::new(None);
+    let mut sky = skyscene::Scene::from_env();
+    scene.online = sky.as_ref().map(|s| s.online());
 
     loop {
         let input = match host.poll() {
@@ -1702,7 +1714,14 @@ fn run_offscreen(width: i32, height: i32) {
         game.pointer.console = console.open || screen.map.open;
         let input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
         let seen = screen.map.for_game(&input);
+        if let Some(s) = sky.as_mut() {
+            s.before(&mut game);
+        }
         game.update(&seen);
+        if let (Some(s), Some(o)) = (sky.as_mut(), scene.online.as_mut()) {
+            s.after(&mut game, o, &input);
+            o.show_others(&mut game, input.dt, Vec::new());
+        }
         screen.set_size(gpu.width(), gpu.height());
         screen.map.can_draw = gpu.look_on();
         screen.update(&input, &mut game);
@@ -1757,6 +1776,9 @@ fn run_offscreen(width: i32, height: i32) {
             screen.draw(&mut gpu, &game, scale);
             if game.survival.is_none() {
                 scene.day.draw_label(&mut gpu); // survival has its own clock
+            }
+            if let Some(o) = &scene.online {
+                o.hud(&mut gpu, &game, &scene.camera, screen.map.open);
             }
         }
         if !hud_hidden() {

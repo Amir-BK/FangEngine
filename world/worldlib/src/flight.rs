@@ -30,6 +30,7 @@ use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::terrain::Ctx;
 
 use crate::character::{eased_back, wrap_angle};
+use crate::flightshown::Sky;
 use crate::game::MOUSE_SENS;
 use crate::obstacle::Obstacle;
 use crate::world::World;
@@ -147,6 +148,17 @@ pub struct PlaneView {
     pub low: bool,  // the distant variant
     pub prop: bool, // with the propeller (not in the cockpit view)
     pub rotor: Option<f32>, // the helicopter, with its main rotor turned so far (None: an An-2)
+}
+
+// A plane that is drawn at `at` (game units), relative to the renderer's origin (ox, oy), the square of its distance from the eye `d2`.
+pub(crate) fn picture_of(plane: &Plane, at: (f64, f64, f64), (ox, oy): (f64, f64), d2: f64, rpm: f32, prop: bool, rotor: bool) -> PlaneView {
+    let near = 350.0 * GU;
+    let mut m = units::render_matrix(&plane.model_matrix(), Vec3::ZERO);
+    m.m[12] = ((at.0 - ox) * 0.01) as f32;
+    m.m[13] = (at.2 * 0.01) as f32;
+    m.m[14] = ((at.1 - oy) * 0.01) as f32;
+    let turned = if rotor { Some(plane.drawn_prop_angle()) } else { None };
+    PlaneView { model: m, pose: plane.pose(), rpm: rpm, low: d2 > near * near, prop: prop, rotor: turned }
 }
 
 // The scripted pilot: taxi to the runway, line up, take off, climb straight (and, for the circuit, fly round and land).
@@ -463,6 +475,8 @@ pub struct Flight {
     // freelook: the camera's turn (left +) and pitch (up +) off where it would look
     free_yaw: f32,
     free_pitch: f32,
+    pub(crate) shown_keys: u64, // a shared world's (flightshown.rs): the keys of the frame before,
+    pub(crate) sky: Sky,       // and the aircraft that are not one's own
     home_checked: bool,
     spawn: (f64, f64),
     near: Option<Airfield>,
@@ -475,7 +489,7 @@ pub struct Flight {
     alone_for: [f32; 2], // seconds since the jump,
     lever: [f32; 2],    // the power lever as it was left,
     wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in
-    jump: f32,          // seconds F has been held in the air; negative: not held since it was pressed there
+    pub(crate) jump: f32, // seconds F has been held in the air; negative: not held since it was pressed there
     far: [Option<(i32, i32, Ctx)>; 2], // the generator's ground under an aircraft adrift far away, one for each kind
 }
 
@@ -515,6 +529,8 @@ impl Flight {
             near_at: (0.0, 0.0),
             near_valid: false,
             prev_keys: 0,
+            shown_keys: 0,
+            sky: Sky::new(),
             scratch: Vec::new(),
             adrift: [false; 2],
             alone_for: [0.0; 2],
@@ -831,20 +847,17 @@ impl Flight {
                 if rising & KEY_B != 0 {
                     self.ctl.assist = !self.ctl.assist;
                 }
-                self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-                let (mx, my) = stick_motion(input);
-                self.stick.feed(mx, my, dt);
+                let k = self.hands(input, mouse_scale);
                 let axis = |a: bool, b: bool| -> f32 { (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 }) };
                 let pitch = clamp(self.stick.elevator() + 0.78 * axis(input.down(), input.up()), -1.0, 1.0);
                 let roll = clamp(self.stick.aileron() + 0.80 * axis(input.right(), input.left()), -1.0, 1.0);
-                let yaw = axis(input.strafe_right(), input.strafe_left());
-                let coll = axis(input.thrust() || input.page_up(), input.ctrl() || input.brake() || input.page_down());
+                let coll = axis(k.throttle_up, k.throttle_down);
                 let hc = HeliControls {
                     pitch: pitch,
                     roll: roll,
-                    yaw: yaw,
+                    yaw: k.rudder,
                     collective: coll,
-                    trim_notches: input.wheel(),
+                    trim_notches: k.notches,
                     auto_hover: self.ctl.assist,
                 };
                 self.plane.step_helicopter(dt, &hc, &g);
@@ -854,7 +867,20 @@ impl Flight {
         }
         let other = if self.adrift[self.other.rotor as usize] { None } else { Some(&self.other) };
         sweep(&*world, self.rotor, &mut self.plane, self.origin, &before, other);
-        let (eye, tgt, up) = self.plane.camera(self.cam_kind);
+        self.aim(input, mouse_scale, None);
+    }
+
+    // Where the camera is this frame, now that the aircraft is where it is: behind it, standing by or in the cockpit, and turned by the
+    // free look. `seat`: where one's eyes are in its space when one looks out from another place than the pilot's.
+    pub(crate) fn aim(&mut self, input: &Input, mouse_scale: f32, seat: Option<Vec3>) {
+        let (eye, tgt, up) = match seat {
+            Some(seat) if self.cam_kind == CameraKind::Cockpit => {
+                let att = self.plane.drawn_att();
+                let eye = self.plane.drawn_pos() + att.rotate(seat);
+                (eye, eye + att.rotate(Vec3::new(0.0, 0.0, -10.0)), att.rotate(Vec3::new(0.0, 1.0, 0.0)))
+            }
+            _ => self.plane.camera(self.cam_kind),
+        };
         self.eye = eye;
         if self.rotor && self.cam_kind == CameraKind::Chase {
             let ahead = self.plane.drawn_pos() - eye;
@@ -876,6 +902,12 @@ impl Flight {
         self.tgt = tgt;
         self.up = up;
         self.freelook(input, mouse_scale);
+    }
+
+    // The free look is let go of: who has just got in looks where the camera does.
+    pub(crate) fn look_ahead(&mut self) {
+        self.free_yaw = 0.0;
+        self.free_pitch = 0.0;
     }
 
     // Alt held: the mouse looks around. Outside the camera goes around the aircraft; from the cockpit, and from where the fly-by
@@ -926,11 +958,20 @@ impl Flight {
                 0.0
             };
         }
-        self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-        let (mx, my) = stick_motion(input);
-        self.stick.feed(mx, my, dt);
+        let mut k = self.hands(input, mouse_scale);
         // down pulls, up pushes, left and right roll
         let (e, a) = key_stick(self.stick.elevator(), self.stick.aileron(), input.down(), input.up(), input.right(), input.left());
+        k.elevator = e;
+        k.aileron = a;
+        self.player.controls(&self.plane, &self.ctl, &k, dt)
+    }
+
+    // The mouse moves the stick, and the keys that are not the arrows say what they say (elevator and aileron are left to whoever asks).
+    // The game for one flies by it, and flightkeys.rs sends it to the server.
+    pub(crate) fn hands(&mut self, input: &Input, mouse_scale: f32) -> Keys {
+        self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
+        let (mx, my) = stick_motion(input);
+        self.stick.feed(mx, my, input.dt);
         let mut ru = 0.0;
         if input.strafe_right() {
             ru += 1.0;
@@ -938,17 +979,16 @@ impl Flight {
         if input.strafe_left() {
             ru -= 1.0;
         }
-        let k = Keys {
-            elevator: e,
-            aileron: a,
+        Keys {
+            elevator: 0.0,
+            aileron: 0.0,
             rudder: ru,
             // Shift, Page Up and the wheel give power; Ctrl, X and Page Down take it away
             throttle_up: input.thrust() || input.page_up(),
             throttle_down: input.ctrl() || input.brake() || input.page_down(),
             notches: input.wheel(),
             space: input.fire(),
-        };
-        self.player.controls(&self.plane, &self.ctl, &k, dt)
+        }
     }
 
     // ---------------------------------------------------------------- out of the door, and what is left behind
@@ -1179,6 +1219,9 @@ impl Flight {
 
     // The other aircraft, in the same way.
     pub fn view_other(&self, world: &World, ox: f64, oy: f64, cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
+        if self.shared {
+            return None; // (there is no other one: `others`, flightshown.rs, has all of a shared world's)
+        }
         let adrift = self.adrift[self.other.rotor as usize];
         let rpm = if adrift { self.other.plane.rpm } else { 0.0 };
         self.view_of(world, self.other.rotor, &self.other.plane, self.other.origin, adrift, rpm, true, (ox, oy), cam, reach)
@@ -1201,13 +1244,7 @@ impl Flight {
         if d2 > lim * lim {
             return None;
         }
-        let near = 350.0 * GU;
-        let mut m = units::render_matrix(&plane.model_matrix(), Vec3::ZERO);
-        m.m[12] = ((px - ox) * 0.01) as f32;
-        m.m[13] = (pz * 0.01) as f32;
-        m.m[14] = ((py - oy) * 0.01) as f32;
-        let turned = if rotor { Some(plane.drawn_prop_angle()) } else { None };
-        Some(PlaneView { model: m, pose: plane.pose(), rpm: rpm, low: d2 > near * near, prop: prop, rotor: turned })
+        Some(picture_of(plane, (px, py, pz), (ox, oy), d2, rpm, prop, rotor))
     }
 
     // Draws the plane with the software renderer.

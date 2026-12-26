@@ -80,6 +80,38 @@ fn about(world: &mut World, cx: i32, cy: i32) -> Vec<Parked> {
     out
 }
 
+// The seed's aircraft of the airfields that a square of the world touches, for the picture: into `out`. False: an airfield there is not
+// placed yet (that takes some milliseconds, and the host does it a step a frame), and `out` is as it was.
+pub fn parked_over(world: &mut World, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<Parked>) -> bool {
+    let seed = world.seed;
+    if world.cache.air.missing(&seed, x0, y0, x1, y1).is_some() {
+        return false;
+    }
+    let mut fields: Vec<Airfield> = Vec::new();
+    let c = &mut world.cache;
+    c.air.near(&seed, &mut c.towns, &mut c.lakes, x0, y0, x1, y1, &mut fields);
+    out.clear();
+    on_the_aprons(&fields, out);
+    true
+}
+
+// Which side a place is on: the pilot of an An-2 sits on the left, a helicopter's on the right (as flightlib's cockpit cameras have them),
+// and the places behind go by the same sides.
+pub fn on_the_left(kind: u8, place: u8) -> bool {
+    (place % 2 == 0) != (kind == HELICOPTER)
+}
+
+// The two on each airfield's apron.
+fn on_the_aprons(fields: &[Airfield], out: &mut Vec<Parked>) {
+    for af in fields.iter() {
+        let d = af.park_dir();
+        for rotor in [false, true] {
+            let p = flight::spot(af, rotor);
+            out.push(Parked { kind: if rotor { HELICOPTER } else { PLANE }, x: p.0, y: p.1, angle: atan2_fine(d.1, d.0) });
+        }
+    }
+}
+
 // The seed's aircraft whose spot is in a chunk: at most one of a kind.
 pub fn parked_in(world: &mut World, cx: i32, cy: i32) -> Vec<Parked> {
     let mut list = about(world, cx, cy);
@@ -178,11 +210,11 @@ impl Air {
         (self.at[0] + (c * ahead - s * right) * GU, self.at[1] + (s * ahead + c * right) * GU)
     }
 
-    // Where the figure of a place is while it sits there: two and two behind each other, the pilot on the left in front.
+    // Where the figure of a place is while it sits there: two and two behind each other, the pilot in front.
     pub fn seat(&self, place: u8) -> Feet {
         let row = (place / 2) as f64;
         let (front, back) = if self.kind == HELICOPTER { (0.9, 1.0) } else { (2.2, 1.1) };
-        let p = self.beside(front - back * row, if place % 2 == 0 { -0.45 } else { 0.45 });
+        let p = self.beside(front - back * row, if on_the_left(self.kind, place) { -0.45 } else { 0.45 });
         figure(p.0, p.1, self.at[2] - FLOOR * GU, self.angle)
     }
 

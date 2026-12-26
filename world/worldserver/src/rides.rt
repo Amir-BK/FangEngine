@@ -1,4 +1,4 @@
-//! The cars and bicycles that somebody has touched, on the server (docs/design/vehicles.md, "The wiring"): their records, the rides of those
+//! The cars, bicycles and aircraft that somebody has touched, on the server (docs/design/vehicles.md, "The wiring"): their records, the rides of those
 //! that are in use, getting in and out, and what is to be told of them. The rules of a step and of a way out are worldlib's (fleet.rs), which
 //! the clients call too. What a list of records may be is areas' (fleet.rt), and only the functions of `records` change it. Where a player
 //! sits is in the records and nowhere else.
@@ -12,15 +12,17 @@ use areas::resets::{self, Eye};
 use records::Records;
 use wire::tell::{Roll, Tell, RIDE_MOST};
 use worldlib::fleet::{self as rules, Home as Seeds, Ride, Stand};
+use worldlib::fleetair;
 use worldlib::obstacle::Obstacle;
-use worldlib::ride as keys;
+use worldlib::ride::{self as keys, DiveRide};
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
 ghost { from Rattle.wire.types use tell-Tell as ToldTell, tell-Roll as ToldRoll };
 ghost { from Rattle.areas.specs use all_of as areas_all_of, vehicle_short as areas_vehicle_short };
 
-/// Vehicles are told of within 1 km, as players are (main.rt), and so many at once at the most (wire's ROLLS_MOST).
+/// Vehicles are told of within 1 km, as players are (main.rt), aircraft within 3 km (worldlib's TOLD_FROM), and so many at once at the most
+/// (wire's ROLLS_MOST).
 const SEEN_FROM: u32 = 33333;
 const ROLLS_TOLD: usize = 64;
 
@@ -28,6 +30,8 @@ const ROLLS_TOLD: usize = 64;
 pub const BELL_HEARD: u8 = 1;
 pub const FALL_HEARD: u8 = 2;
 pub const CRASH_HEARD: u8 = 3;
+/// An aircraft that crashes: the zombies hear it, and it is not sent. The players' games sound it from the record that turns into a wreck.
+pub const WRECK_HEARD: u8 = 4;
 /// A bell rings no oftener than every so many steps (0.4 s).
 const BELL_AGAIN: u8 = 12;
 
@@ -62,8 +66,8 @@ pub struct Sound {
     pub by: u16,
 }
 
-/// A car that moves: its record's number, where it is, and how fast it goes (as wire's Roll has it, how far from 32768: eighths of a game
-/// unit a second).
+/// A car or an aircraft that moves: its record's number, where it is, and how fast it is heard to go (as wire's Roll has it, how far from
+/// 32768: eighths of a game unit a second). An aircraft that moves is heard as the loudest car, whatever its speed.
 #[derive(Clone, Copy)]
 pub struct Motor {
     pub id: u32,
@@ -80,9 +84,12 @@ pub struct Seating {
     down: u8,
     /// It came off in this step, and gets out when everybody has moved.
     pub off: bool,
-    /// Its client has yet to hear where it sits, and on foot how it came to be there: 0 got out, 1 fell and is down, 2 was taken out.
+    /// Its client has yet to hear where it sits, and on foot how it came to be there: 0 got out, 1 fell and is down, 2 was taken out, 3 jumped
+    /// and is in the air, 4 has landed.
     pub news: bool,
     pub how: u8,
+    /// It is in the air, out of an aircraft: it sits nowhere, and every input of its is a step of this.
+    pub dive: Option<DiveRide>,
     /// Its last report had vehicles that roll.
     pub rolled: bool,
     /// The bell's bit was down in its last input as a rider, and steps until it may ring again.
@@ -92,7 +99,7 @@ pub struct Seating {
 
 impl Seating {
     pub fn new() -> Seating {
-        Seating { turn: 0, down: 0, off: false, news: false, how: 0, rolled: false, bell: false, bell_waits: 0 }
+        Seating { turn: 0, down: 0, off: false, news: false, how: 0, dive: None, rolled: false, bell: false, bell_waits: 0 }
     }
 
     /// It is somewhere else than it was, in a seat or out of one.
@@ -101,6 +108,20 @@ impl Seating {
         self.news = true;
         self.how = how;
         self.bell = false;
+        self.dive = None;
+    }
+
+    /// Out of the door of one that flies: it is in the air from here on, in a turn of its own.
+    pub fn jumps(&mut self, dive: DiveRide) {
+        self.changes(3);
+        self.dive = Some(dive);
+    }
+
+    /// It is down. The turn stays: what is pressed goes on from a fall to a walk.
+    pub fn lands(&mut self) {
+        self.dive = None;
+        self.news = true;
+        self.how = 4;
     }
 
     /// The bell's bit is `down` in an input of a rider: it rings as the bit goes down, if it has not rung for so long.
@@ -163,6 +184,10 @@ pub struct Rides {
     gone: Vec<Vehicle>,
     /// What has been heard once in this step.
     heard: Vec<Sound>,
+    /// Who was aboard an aircraft that has crashed: still in their seats, until the island carries them off.
+    crashed: Vec<u16>,
+    /// Each wreck that lies, by its record's number, and when it came to lie: it goes so long after that, not after the last one was in it.
+    lain: Vec<(u32, u64)>,
 }
 
 /// Metres a second, of a speed as wire's Roll has it (32768 and 8 times the game units a second; a unit is 3 cm).
@@ -180,11 +205,48 @@ fn after(id: u32) -> u32 {
     if id >= NUMBERS - 1 { 1 } else { id + 1 }
 }
 
+/// For one in the air: its dive after the inputs that are answered.
+#[unconfined]
+pub fn dive_told(dive: &DiveRide, step: u32, answered: u32) -> Option<Tell>
+    ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
+{
+    let bits = dive.bytes();
+    if bits.len() > RIDE_MOST as usize {
+        return None;
+    }
+    Some(Tell::Ride { step, answered, id: 0, kind: rules::DIVER, bits })
+}
+
+/// One in the air as what moves, for whom stands at `feet`: within 3 km of it.
+#[unconfined]
+pub fn diver_rolls(dive: &DiveRide, who: u16, feet: &Feet) -> Option<Roll> {
+    if !fleetair::feet_of(dive).within(feet, fleetair::TOLD_FROM) {
+        return None;
+    }
+    let r = fleetair::dive_rolls(dive);
+    Some(Roll { id: fleetair::DIVERS + who as u32, x: r.x, y: r.y, z: r.z, angle: r.yaw, pitch: r.pitch, roll: r.roll, steer: r.wheel, speed: r.speed })
+}
+
+/// Is it an aircraft's kind?
+fn flies_at_all(kind: u8) -> bool {
+    kind == rules::PLANE || kind == rules::HELICOPTER
+}
+
+/// How high and how tilted a wreck lies, as wire's Stands has them: 0 for all else, whose height is the ground's.
+#[derive(Clone, Copy)]
+struct Tilt {
+    z: u32,
+    pitch: u16,
+    roll: u16,
+}
+
+const LEVEL: Tilt = Tilt { z: 0, pitch: 0, roll: 0 };
+
 /// How a record is told: where it is and who sits where.
-fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64) -> Tell
+fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64, tilt: Tilt) -> Tell
     ensures { specs.tell_short result }
 {
-    Tell::Stands { id: v.id, kind: v.home.kind, area_x: v.home.area_x, area_y: v.home.area_y, n: v.home.n, how, x, y, angle, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0, seats: fleet::seats_told(v) }
+    Tell::Stands { id: v.id, kind: v.home.kind, area_x: v.home.area_x, area_y: v.home.area_y, n: v.home.n, how, x, y, angle, style: v.style, look: v.look, paint: v.paint, z: tilt.z, pitch: tilt.pitch, roll: tilt.roll, seats: fleet::seats_told(v) }
 }
 
 /// Does a record of a save still mean a vehicle of this world: its ride is read and the seed names its home with the same looks? Answers how it
@@ -192,6 +254,10 @@ fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64) -> Tell
 #[unconfined]
 fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
     let ride = Ride::from_bytes(v.home.kind, &v.ride)?;
+    // (an aircraft that was in the air, or lay wrecked, is not taken: the seed's one stands on its spot again)
+    if !ride.stays() {
+        return None;
+    }
     let home = seeds(v.home);
     let seeded = rules::seeded(world, &home)?;
     if seeded.style != v.style || seeded.look != v.look || seeded.paint != v.paint {
@@ -206,7 +272,7 @@ fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
 
 impl Rides {
     pub fn new() -> Rides {
-        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new() }
+        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new(), crashed: Vec::new(), lain: Vec::new() }
     }
 
     /// The records for a save.
@@ -274,7 +340,7 @@ impl Rides {
         if s.at < all.len() { Some(all[s.at].home.kind) } else { None }
     }
 
-    /// The cars that move now, with a driver or without one.
+    /// The cars and aircraft that move now, with somebody at them or without. (A wreck that falls runs no engine.)
     #[unconfined]
     pub fn motors(&self, world: &World) -> Vec<Motor> {
         let mut out: Vec<Motor> = Vec::new();
@@ -285,6 +351,8 @@ impl Rides {
                 if eighths > 0 {
                     out.push(Motor { id: u.id, at: rules::seat(world, &u.ride, 0), eighths });
                 }
+            } else if flies_at_all(u.ride.kind()) && !u.ride.slow() && !u.ride.is_wreck() {
+                out.push(Motor { id: u.id, at: rules::seat(world, &u.ride, 0), eighths: 65535 });
             }
         }
         out
@@ -325,6 +393,18 @@ impl Rides {
                 eyes.push(c);
             }
         }
+    }
+
+    /// What an input of `who` counts as when what was pressed in it does not count: it goes by what one is at the stick or the wheel of.
+    #[unconfined]
+    pub fn still(&self, who: u16, press: &Press) -> Press {
+        let (id, place) = self.seated(who);
+        if id != 0 && place == 0 {
+            if let Some(ride) = self.ride_of(id) {
+                return ride.still(press);
+            }
+        }
+        rules::still(press)
     }
 
     /// What was heard once in this step.
@@ -377,10 +457,15 @@ impl Rides {
         *late = late.saturating_add(world.settle(c[0], c[1], walker::NEAR));
         let was = rules::rolls(&ride).speed;
         let went = rules::step(world, &mut ride, press, near);
-        // a car that runs into something, and a rider who comes off
-        let what = if ride.kind() == rules::CAR && went.bump > 0.0 { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
+        // a car that runs into something, a rider who comes off, and an aircraft that crashes
+        let crash = flies_at_all(ride.kind()) && went.fell;
+        let what = if crash { WRECK_HEARD } else if ride.kind() == rules::CAR && went.bump > 0.0 { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
         if what != 0 {
             self.heard.push(Sound { what, loud: metres(was), at: rules::seat(world, &ride, 0), by });
+        }
+        if crash && k < self.used.len() {
+            let id = self.used[k].id;
+            self.sat_in(id);
         }
         if k < self.used.len() {
             self.used[k] = Used { id: self.used[k].id, ride, rests: went.rests };
@@ -388,9 +473,32 @@ impl Rides {
         went
     }
 
-    /// The vehicles that move with nobody at the wheel, by their numbers. `lines`: who has a line; a driver without one is nobody.
+    /// Everybody who sits in the vehicle `id` is aboard one that has crashed.
+    fn sat_in(&mut self, id: u32) {
+        if let Some(i) = fleet::find(self.records.all(), id) {
+            let all = self.records.all();
+            if i < all.len() {
+                let mut place: usize = 0;
+                while place < all[i].seats.len() && place < 8 {
+                    if all[i].seats[place] != 0 {
+                        self.crashed.push(all[i].seats[place]);
+                    }
+                    place += 1;
+                }
+            }
+        }
+    }
+
+    /// Who was aboard what has crashed since this was asked last.
+    pub fn crashed(&mut self) -> Vec<u16> {
+        let mut who: Vec<u16> = Vec::new();
+        std::mem::swap(&mut who, &mut self.crashed);
+        who
+    }
+
+    /// The vehicles that move with no input for them, by their numbers. `at_keys`: who has a line and sends inputs.
     #[unconfined]
-    pub fn roll(&mut self, world: &mut World, lines: &[u16], near: &mut Vec<Obstacle>, late: &mut u32) {
+    pub fn roll(&mut self, world: &mut World, at_keys: &[u16], near: &mut Vec<Obstacle>, late: &mut u32) {
         let mut k = 0;
         while k < self.used.len() {
             let u = self.used[k];
@@ -401,8 +509,12 @@ impl Rides {
                     driver = all[i].seats[0];
                 }
             }
-            if !u.rests && (driver == 0 || !lines.contains(&driver)) {
-                let _ = self.step_one(world, k, 0, None, near, late);
+            if !u.rests && (driver == 0 || !at_keys.contains(&driver)) {
+                // A car or bicycle whose driver has no line, or sends nothing, rolls out as one with nobody at the wheel: that does no harm on the ground. An
+                // aircraft let go of would fall, so it flies on as with nothing pressed for as long as its pilot keeps the stick (15 s, island.rt).
+                let held = u.ride.still(&fleetair::still_flying());
+                let press = if driver != 0 && flies_at_all(u.ride.kind()) { Some(&held) } else { None };
+                let _ = self.step_one(world, k, 0, press, near, late);
             }
             k += 1;
         }
@@ -460,6 +572,37 @@ impl Rides {
             Some(feet) => Out::Beside(feet),
             None => Out::Nowhere,
         }
+    }
+
+    /// Out of the door of the aircraft that `who` sits in, if it flies: from every place. The seat is free, and this is the figure in the air.
+    /// None: there is no jumping out of what it sits in.
+    #[unconfined]
+    pub fn jump(&mut self, who: u16, now: u64) -> Option<DiveRide> {
+        let (id, _) = self.seated(who);
+        if id == 0 {
+            return None;
+        }
+        let dive = self.ride_of(id)?.jump()?;
+        if self.records.leave(who, now).is_none() {
+            return None;
+        }
+        self.news.push(id);
+        Some(dive)
+    }
+
+    /// Where `who` would stand who sits in an aircraft that flies, if it had to get out here. None: it sits in none; Some(None): there is no
+    /// ground to stand on below.
+    #[unconfined]
+    pub fn grounds(&self, world: &World, who: u16, near: &mut Vec<Obstacle>) -> Option<Option<Feet>> {
+        let (id, place) = self.seated(who);
+        if id == 0 {
+            return None;
+        }
+        let ride = self.ride_of(id)?;
+        if !ride.flies() {
+            return None;
+        }
+        Some(rules::beside(world, &ride, place, true, near))
     }
 
     /// Board: gets `who`, who stands at `feet`, into a vehicle, or over to another place of the one it is in. `free`: it may get into one
@@ -633,6 +776,12 @@ impl Rides {
         self.records.all().len()
     }
 
+    /// Is the record at `i` of an aircraft that has crashed?
+    pub fn is_wrecked(&self, i: usize) -> bool {
+        let all = self.records.all();
+        i < all.len() && all[i].how == rules::WRECK
+    }
+
     /// The record at `i` is gone, and the seed's one stands at its place again, if it is not in use, nobody sits in it, nobody is near it nor
     /// its home, and it is so long since the last was in it. Everybody is told. True if it went.
     #[unconfined]
@@ -645,11 +794,27 @@ impl Rides {
         if self.using(v.id).is_some() || !resets::is_due(eyes, v.home.area_x, v.home.area_y, v.touched, after, now) {
             return false;
         }
+        let id = v.id;
+        let mut w = 0;
+        while w < self.lain.len() {
+            if self.lain[w].0 == id && now < self.lain[w].1.saturating_add(after) {
+                return false;
+            }
+            w += 1;
+        }
         // (`reset` looks at where it is, and at its places)
         match self.records.reset(i, eyes, after, now) {
             Some(v) => {
                 let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0 };
                 world.fleet_put(v.id, &gone);
+                let mut w = 0;
+                while w < self.lain.len() {
+                    if self.lain[w].0 == v.id {
+                        let _ = self.lain.remove(w);
+                    } else {
+                        w += 1;
+                    }
+                }
                 self.gone.push(v);
                 true
             }
@@ -681,7 +846,7 @@ impl Rides {
 
     /// Every vehicle in use that rests and has nobody in it is put as it stands or lies, and is not in use any more.
     #[unconfined]
-    pub fn rest(&mut self, world: &mut World) {
+    pub fn rest(&mut self, world: &mut World, now: u64) {
         let mut k = 0;
         while k < self.used.len() {
             let u = self.used[k];
@@ -701,6 +866,9 @@ impl Rides {
                     let c = u.ride.chunk();
                     let _ = self.records.moved(i, stand.how, u.ride.bytes(), shifted(c[0]), shifted(c[1]));
                     self.news.push(u.id);
+                    if stand.how == rules::WRECK {
+                        self.lain.push((u.id, now));
+                    }
                     if k < self.used.len() {
                         let _ = self.used.remove(k);
                     }
@@ -726,7 +894,7 @@ impl Rides {
         ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
     {
         if k < self.gone.len() {
-            return Some(told(&self.gone[k], rules::GONE, 0, 0, 0));
+            return Some(told(&self.gone[k], rules::GONE, 0, 0, 0, LEVEL));
         }
         let k = k - self.gone.len();
         if k >= self.news.len() {
@@ -762,7 +930,9 @@ impl Rides {
             None => (Ride::from_bytes(v.home.kind, &v.ride)?, v.how),
         };
         let s = rules::stands(&ride, &seeds(v.home), [v.style, v.look, v.paint]);
-        Some(told(v, how, s.x, s.y, s.angle))
+        // (one in use that has crashed is still falling: how it will lie is not known)
+        let tilt = if how == rules::WRECK { Tilt { z: s.z, pitch: s.pitch, roll: s.roll } } else { LEVEL };
+        Some(told(v, how, s.x, s.y, s.angle, tilt))
     }
 
     /// For a driver: the bits of its vehicle after the inputs that are answered.
@@ -782,7 +952,7 @@ impl Rides {
         Some(Tell::Ride { step, answered, id, kind: ride.kind(), bits })
     }
 
-    /// The vehicles in use within 1 km of `feet`, without the one that `who` drives.
+    /// The vehicles in use within 1 km of `feet` (aircraft 3 km), without the one that `who` drives.
     #[unconfined]
     pub fn rolling(&self, world: &World, who: u16, feet: &Feet) -> Vec<Roll>
         ensures { length result ≤ 64 }
@@ -791,7 +961,8 @@ impl Rides {
         let drives = if place == 0 { inside } else { 0 };
         let mut list: Vec<Roll> = Vec::new();
         for u in self.used.iter() {
-            if u.id != drives && list.len() < ROLLS_TOLD && rules::seat(world, &u.ride, 0).within(feet, SEEN_FROM) {
+            let from = if flies_at_all(u.ride.kind()) { fleetair::TOLD_FROM } else { SEEN_FROM };
+            if u.id != drives && list.len() < ROLLS_TOLD && rules::seat(world, &u.ride, 0).within(feet, from) {
                 let r = rules::rolls(&u.ride);
                 list.push(Roll { id: u.id, x: r.x, y: r.y, z: r.z, angle: r.yaw, pitch: r.pitch, roll: r.roll, steer: r.wheel, speed: r.speed });
             }

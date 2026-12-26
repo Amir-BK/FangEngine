@@ -58,7 +58,7 @@ use worldlib::standin::COUNTS;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 9;
+const PROTOCOL: u16 = 10;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -490,7 +490,7 @@ fn others(players: &[Player], at: usize) -> Vec<Other>
     let mut i = 0;
     while i < players.len() {
         let p = &players[i];
-        if i != at && p.here && p.placed && out.len() < 63 && p.feet.within(&players[at].feet, SEEN_FROM) {
+        if i != at && p.here && p.placed && p.seat.dive.is_none() && out.len() < 63 && p.feet.within(&players[at].feet, SEEN_FROM) {
             let s = p.feet.seen();
             out.push(Other { who: p.who, x: s.x, y: s.y, z: s.z, yaw: s.yaw, speed: s.speed, aside: s.aside, state: (s.state % COUNTS) + (p.fists.count % 4) * COUNTS });
         }
@@ -538,6 +538,11 @@ fn report(guests: &mut Vec<Guest>, isle: &mut Island, step: u32) {
                 if let Some(t) = isle.rides.ride_told(p.who, step, p.answered) {
                     g.tell(&t);
                 }
+                if let Some(d) = p.seat.dive {
+                    if let Some(t) = rides::dive_told(&d, step, p.answered) {
+                        g.tell(&t);
+                    }
+                }
                 // (also the list of nobody, once, so that the last of them are taken away)
                 let had = p.seat.rolled;
                 let list = isle.rolling(i);
@@ -573,6 +578,9 @@ fn tell_fleet(guests: &mut Vec<Guest>, isle: &mut Island) {
 #[unconfined]
 fn tell_heard(guests: &mut Vec<Guest>, isle: &Island) {
     for s in isle.rides.heard() {
+        if s.what == rides::WRECK_HEARD {
+            continue;
+        }
         let at = s.at.seen();
         let t = Tell::Heard { what: s.what, loud: s.loud, x: at.x, y: at.y, z: at.z };
         for g in guests.iter_mut() {
