@@ -574,7 +574,7 @@ fn burns(c: &mut Check, g: &mut Game, spot: &Spot) {
     wait(g, 700);
     let shell = { let (px, py) = (g.ch.x, g.ch.y); cars_of(g).harmed(px, py, 1000.0).first().copied() };
     let (x, y) = shell.map_or((0.0, 0.0), |h| (h.x, h.y));
-    let found = g.cars.as_ref().and_then(|c| c.in_reach(x, y));
+    let found = g.cars.as_ref().and_then(|c| c.in_reach(&g.world, [x, y, g.world.footing(x, y)]));
     let burnt = found.map_or(false, |(_d, i, k)| g.cars.as_ref().map_or(false, |c| c.condition_of(i, k).shell()));
     if let Some((_d, i, k)) = found {
         let yaw = g.boom.yaw;

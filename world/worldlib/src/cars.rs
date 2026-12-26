@@ -45,7 +45,8 @@ use crate::world::World;
 pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
 const RING: i32 = 2 * CAR_RADIUS + 1;
 const FILL_PER_FRAME: usize = 2; // chunks whose parked cars are worked out in a frame
-const ENTER_RANGE: f64 = 60.0; // F takes a car from this near its outline,
+const ARM: f64 = 14.0; // F takes a car with no wall in between, this high over the ground (under the sill of a window),
+const ENTER_RANGE: f64 = 60.0; // from this near its outline,
 const DOOR_RANGE: f64 = 40.0; // or this near the driver's door
 const DOOR_X: f64 = 20.0;
 const DOOR_Y: f64 = 70.0;
@@ -1018,8 +1019,10 @@ impl Cars {
         }).collect()
     }
 
-    // The nearest standing car that F would take from (x, y): the distance to its outline, its group and its number there.
-    pub fn in_reach(&self, x: f64, y: f64) -> Option<(f64, usize, usize)> {
+    // The nearest standing car that F would take from `feet` (x, y, height), not one behind a wall: the distance to its outline, its group and its
+    // number there.
+    pub fn in_reach(&self, world: &World, feet: [f64; 3]) -> Option<(f64, usize, usize)> {
+        let (x, y) = (feet[0], feet[1]);
         let mut best: Option<(f64, usize, usize)> = None;
         let mut bd = 1.0e12;
         let px = (x / 1000.0).floor() as i32;
@@ -1031,11 +1034,19 @@ impl Cars {
                     None => continue,
                 };
                 for k in 0..self.groups[i].cars.len() {
-                    if let Some(d) = in_reach_of(&self.groups[i].cars[k].state, x, y) {
-                        if d < bd {
-                            bd = d;
-                            best = Some((d, i, k));
-                        }
+                    let s = self.groups[i].cars[k].state;
+                    let d = match in_reach_of(&s, x, y) {
+                        Some(d) if d < bd => d,
+                        _ => continue,
+                    };
+                    // (the wall is looked for on the way to the nearest place of its middle line)
+                    let c = world_point(&s, 1.0, 0.0);
+                    let (ux, uy) = (c.0 - s.x, c.1 - s.y);
+                    let to = ((x - s.x) * ux + (y - s.y) * uy).max(-HALF_LENGTH).min(HALF_LENGTH);
+                    let arm = feet[2].max(world.footing(s.x, s.y)) + ARM;
+                    if !world.walled([x, y, arm], [s.x + ux * to, s.y + uy * to, arm]) {
+                        bd = d;
+                        best = Some((d, i, k));
                     }
                 }
             }

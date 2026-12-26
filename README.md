@@ -621,7 +621,7 @@ things within reach: on the ground, on furniture, and in cupboards that stand op
 **Mouse:** a click takes what lies near (on a garment on the ground with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
 thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
 fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
-the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open
+the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down (as a click then does), **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
 
 **Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a

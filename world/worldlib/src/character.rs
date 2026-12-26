@@ -1710,22 +1710,33 @@ impl Boom {
         }
         let mut lifted = 0.0; // of the camera at the boom's full length
         if world.collide {
-            let mut clear = clear_of_things(world, [px, py, pa], [cx, cy, ca], reach, scratch);
+            // where it would stand if nothing had pulled it in before: what is decided from where it is may never let it out again
+            let want = if world.houses { target.min(self.door) } else { target };
+            let pivot = [px, py, pa];
+            let free = clear_of_things(world, pivot, [cx, cy, ca], want, scratch);
             // a car right behind the player: from over its roof, if there is room
-            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && world.screened([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)]) >= reach as f64 && clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
+            let roof = [cx, cy, ca + OVER_CAR / (want.max(0.3) as f64)];
+            let lift = free < want * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter(pivot, roof, WALL_GAP) >= want as f64) && world.screened(pivot, roof) >= want as f64 && clear_of_things(world, pivot, roof, want, scratch) >= want;
             let goal = if lift { 1.0 } else { 0.0 };
             self.over = if snap { goal } else { self.over + (goal - self.over) * (6.0 * dt).min(1.0) };
             if self.over < 0.01 {
                 self.over = 0.0;
             }
-            if self.over > 0.0 {
-                // on the way up or down it is still kept out of the car
-                clear = clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64)], reach, scratch);
-                lifted = OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64);
-            }
+            // on the way up or down it is still kept out of the car
+            let clear = clear_of_things(world, pivot, [cx, cy, ca + OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64)], reach, scratch);
             if clear < reach {
-                reach = clear;
-                self.t = clear;
+                if lift || free > reach {
+                    // the way there leads through the car: it is there at once, and not at the player's neck until one turns
+                    self.over = goal;
+                    reach = if lift { want } else { free };
+                    self.t = reach;
+                } else {
+                    reach = clear;
+                    self.t = clear;
+                }
+            }
+            if self.over > 0.0 {
+                lifted = OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64);
             }
         }
         if lifted == 0.0 {

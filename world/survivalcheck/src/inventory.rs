@@ -508,6 +508,31 @@ fn window(c: &mut Check) {
     press(&mut g, &mut win, KEY_M);
     c.line(count(&g, item::BEANS) == 0 && survival(&g).loot.ground.len() == 1, "window: and carried left onto the ground it falls there");
 
+    // M and then the mouse: a click puts down what M took up; on a place that does not take it, it stays in the hand
+    let mut g = game(Bag::new());
+    give(&mut g, item::NAILS, 30);
+    let mut win = Window::new();
+    press(&mut g, &mut win, KEY_I);
+    let from = survival(&g).bag.find(item::NAILS).unwrap_or(Cell::on(HANDS));
+    let to = Cell::new(legs, if from.x == 0 { 3 } else { 0 }, from.y);
+    let click = |g: &mut Game, win: &mut Window, at: Spot| {
+        point(g, win, at, 0);
+        point(g, win, at, BUTTON_LEFT);
+        drive(g, win, &input(0, 0));
+        drive(g, win, &input(0, 0));
+    };
+    point(&mut g, &mut win, Spot::Cell(from), 0);
+    press(&mut g, &mut win, KEY_M);
+    let up = win.carry.is_some();
+    click(&mut g, &mut win, Spot::Cell(Cell::on(HEAD)));
+    c.line(up && win.carry.is_some() && survival(&g).bag.find(item::NAILS) == Some(from), "window: what M took up stays in the hand at a click where it cannot go");
+    click(&mut g, &mut win, Spot::Cell(to));
+    c.line(win.carry.is_none() && survival(&g).bag.find(item::NAILS) == Some(to) && count(&g, item::NAILS) == 30, "window: and a click on a free cell puts it down there");
+    point(&mut g, &mut win, Spot::Cell(to), 0);
+    press(&mut g, &mut win, KEY_M);
+    click(&mut g, &mut win, Spot::Ground);
+    c.line(win.carry.is_none() && count(&g, item::NAILS) == 0 && survival(&g).loot.ground.len() == 1, "window: on the vicinity it falls to the ground");
+
     // by mouse: from the ground into a cell, turned on the way; a drag that cannot be changes nothing
     let mut g = game(Bag::new());
     let bottle = lay(&mut g, item::WATER, 1);
