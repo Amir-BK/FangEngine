@@ -20,6 +20,7 @@ use worldgen::zones::{LakeCache, REGION};
 use crate::airfield;
 use crate::blocks::Blocks;
 use crate::logs::Logs;
+use crate::ruins::Ruins;
 use crate::chunk::{build_with, surf, WATER_Y, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::fleet::Fleet;
@@ -204,6 +205,7 @@ pub struct World {
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
     pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
     pub logs: Logs, // the trees that have been felled (logs.rs); each stays as long as its tree is gone from the edits
+    pub ruins: Ruins, // and the houses that have come down (ruins.rs), as long as theirs is
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub fleet: Fleet, // the vehicles of a world that several play in (fleet.rs); off unless switched on
@@ -235,7 +237,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -351,6 +353,7 @@ impl World {
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
         self.logs.clear();
+        self.ruins.clear();
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
         self.log.push((self.edits_stamp, PLANE));
         self.install_edits();
@@ -361,6 +364,11 @@ impl World {
     // old and the new ones differ is logged, and the chunks there are marked stale. The levels of placed houses (Cache::levels) stay:
     // each is of the seed's ground at one place, which no edit changes.
     pub fn change_edits(&mut self, edits: Edits) {
+        self.change_edits_in(edits, None);
+    }
+
+    // The same. `only`: one house of the seed's is taken, and nothing beyond this rectangle has to do with it (ruins.rs).
+    pub(crate) fn change_edits_in(&mut self, edits: Edits, only: Option<[f64; 4]>) {
         let was = self.cache.edits.clone();
         let old = marks(&was);
         let old_pieces = piece_marks(&was);
@@ -375,11 +383,19 @@ impl World {
                 self.logs.touch();
             }
         }
+        if self.ruins.any() {
+            self.ruins.agree(&self.cache.edits);
+        }
         let new = marks(&self.cache.edits);
         let pieces = differ(&old_pieces, &piece_marks(&self.cache.edits));
         let mut rects: Vec<[f64; 4]> = Vec::new();
-        changed(&old.0, &new.0, &mut rects);
-        changed(&old.1, &new.1, &mut rects);
+        match only {
+            Some(r) => rects.push(r),
+            None => {
+                changed(&old.0, &new.0, &mut rects);
+                changed(&old.1, &new.1, &mut rects);
+            }
+        }
         let since = self.edits_stamp;
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
         for i in 0..rects.len() {
@@ -397,8 +413,13 @@ impl World {
             self.fleet_forget();
         }
         let mut homes: Vec<[f64; 4]> = Vec::new();
-        changed(&of_houses(&old.0), &of_houses(&new.0), &mut homes);
-        changed(&of_houses(&old.1), &of_houses(&new.1), &mut homes);
+        match only {
+            Some(r) => homes.push(r),
+            None => {
+                changed(&of_houses(&old.0), &of_houses(&new.0), &mut homes);
+                changed(&of_houses(&old.1), &of_houses(&new.1), &mut homes);
+            }
+        }
         if homes.len() > 0 {
             for i in 0..homes.len() {
                 self.house_log.push((self.edits_stamp, homes[i]));
@@ -592,6 +613,7 @@ impl World {
         self.doors.clear();
         self.blocks.clear();
         self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -612,6 +634,7 @@ impl World {
         self.doors.clear();
         self.blocks.clear();
         self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -670,6 +693,7 @@ impl World {
         self.doors.clear();
         self.blocks.clear();
         self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -699,6 +723,7 @@ impl World {
         self.doors.clear();
         self.blocks.clear();
         self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -715,6 +740,7 @@ impl World {
         self.doors.clear();
         self.blocks.clear();
         self.logs.clear();
+        self.ruins.clear();
         self.drop_all();
     }
 
@@ -750,6 +776,7 @@ impl World {
         self.doors.clear();
         self.blocks.clear();
         self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -862,6 +889,9 @@ impl World {
         let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
         self.made = self.made.wrapping_add(1);
         ch.made = self.made;
+        if self.ruins.any() {
+            self.ruins.stand_in(cx, cy, &mut ch.obs);
+        }
         if ch.open.len() > 0 {
             self.interiors_built = self.interiors_built.wrapping_add(1);
             for k in 0..ch.open.len() {
@@ -1750,8 +1780,21 @@ impl World {
         base + lift
     }
 
-    // The same in two parts: the terrain mesh (at a road on a bridge the mesh it is laid on), and how far a road surface stands above it.
+    // The same in two parts: the terrain mesh (at a road on a bridge the mesh it is laid on), and how far a road surface stands above it. The rubble of a
+    // house is ground too.
     pub fn base(&self, gx: f64, gy: f64) -> (f64, f64) {
+        let (base, lift) = self.bare_base(gx, gy);
+        if self.ruins.any() {
+            if let Some(z) = self.ruins.top(gx, gy) {
+                if z > base + lift {
+                    return (z, 0.0);
+                }
+            }
+        }
+        (base, lift)
+    }
+
+    fn bare_base(&self, gx: f64, gy: f64) -> (f64, f64) {
         let cx = (gx / 1000.0).floor() as i32;
         let cy = (gy / 1000.0).floor() as i32;
         match self.get(cx, cy) {

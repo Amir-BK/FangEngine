@@ -132,6 +132,9 @@ pub enum EventKind {
     TreeCreaks,   // a tree is nearly cut through: how high it is (game units), here and below
     TreeFalls,    // it begins to fall, x y z is its foot
     TreeDown,     // and has come down, x y z is the middle of its trunk
+    HouseGroans,  // so much of a house's walls is out that it will not take much more: how high it is (game units), below 0 if it is of wood, here and below
+    HouseCracks,  // it is about to come down (survival::collapse::CRACKS), x y z is the middle of its footprint
+    HouseFalls,   // and gives way
     Placed,       // the player put a block there: its kind (survival::building)
     TakenBack,    // and took one away again
     CraftPlaced,  // placed a crafting blueprint: recipe id (a plan for a house: survive_fortify::EVENT and its kind, here and below)

@@ -7,6 +7,7 @@ pub mod bag;
 pub mod ballistics;
 pub mod breaking;
 pub mod building;
+pub mod collapse;
 pub mod craft;
 pub mod door;
 pub mod fit;

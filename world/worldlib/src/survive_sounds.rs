@@ -210,6 +210,9 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::TreeCreaks => "tree creaks",
         EventKind::TreeFalls => "tree falls",
         EventKind::TreeDown => "tree down",
+        EventKind::HouseGroans => "house groans",
+        EventKind::HouseCracks => "house cracks",
+        EventKind::HouseFalls => "house falls",
         EventKind::Placed => "placed",
         EventKind::TakenBack => "taken back",
         EventKind::CraftPlaced => "craft placed",
@@ -751,6 +754,7 @@ impl Once {
             }
             EventKind::NightWarning | EventKind::NightFalls | EventKind::Dawn => self.quiet.push((e.kind, "the screen says it")),
             EventKind::TreeCreaks | EventKind::TreeFalls | EventKind::TreeDown => self.quiet.push((e.kind, "no patch yet")),
+            EventKind::HouseGroans | EventKind::HouseCracks | EventKind::HouseFalls => self.quiet.push((e.kind, "no patch yet")),
         }
     }
 
