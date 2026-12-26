@@ -445,7 +445,7 @@ impl SurvHud {
         }
         self.craft.shut(input);
         if let Some(p) = self.pics.as_mut() {
-            p.dress(outfit);
+            p.dress(outfit, s.slung());
         }
         let keys = Layout::new(self.width, self.height).keys(true);
         let mut asks = Vec::new();

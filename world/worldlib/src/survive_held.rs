@@ -869,6 +869,11 @@ pub fn build_scaled(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, size
     draw_sized(b, w, o, forward, up, 10.0, -1.0, false, [None; SLOTS], false, 0.01 * size);
 }
 
+// With what is fitted to it, `size` times as large.
+pub fn build_fitted(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, on: [Option<ItemId>; SLOTS], size: f32) {
+    draw_sized(b, w, o, forward, up, 10.0, -1.0, false, on, false, 0.01 * size);
+}
+
 pub fn draw_action(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool, on: [Option<ItemId>; SLOTS], lying: bool) {
     draw_sized(b, w, o, forward, up, shot, reload, empty, on, lying, 0.01);
 }
