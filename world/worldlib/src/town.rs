@@ -813,6 +813,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     walk.add_pieces(&slot.pieces);
     crate::barn::fit(&mut walk);
     crate::lodge::fit(&mut walk);
+    crate::civicrooms::fit(&mut walk);
     crate::wharf::fit(&mut walk);
     crate::ladders::fit(&mut walk, ctx);
     if pal.rich {
@@ -830,6 +831,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
         crate::lodge::inside(b, &fr, pal, s);
     }
     crate::wharf::inside(b, &fr, pal, s);
+    crate::civicrooms::inside(b, &fr, pal, s);
     if pal.rich {
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
     }

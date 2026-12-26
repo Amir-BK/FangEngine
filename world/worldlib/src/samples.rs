@@ -76,6 +76,7 @@ pub fn samples(houses: u32) -> Vec<Sample> {
 pub fn fit(h: &mut HouseWalk) {
     crate::barn::fit(h);
     crate::lodge::fit(h);
+    crate::civicrooms::fit(h);
     crate::wharf::fit(h);
 }
 
@@ -86,4 +87,5 @@ pub fn inside(b: &mut Batch, pal: &Pal, s: &HouseSpec) {
         crate::lodge::inside(b, &fr, pal, s);
     }
     crate::wharf::inside(b, &fr, pal, s);
+    crate::civicrooms::inside(b, &fr, pal, s);
 }
