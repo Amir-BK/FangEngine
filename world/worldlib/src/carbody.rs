@@ -371,6 +371,95 @@ fn paints(body: u8, paint: u8, worn: bool) -> Paint {
     }
 }
 
+// ---------------------------------------------------------------- from very far
+
+// A car for afar.rs, from 200 m on, where it is 25 pixels long and less: the profile, the windows and the wheels of car_mesh in some 80
+// triangles, all of it bone 0. `rich`: in the paints of this look, else in carmodel's.
+pub fn speck(look: u8, paint: u8, rich: bool) -> SkinMesh {
+    let body = look % WORN;
+    let s = shape(body);
+    let mut c = paints(body, paint, look >= WORN);
+    if !rich && body != BODY_POLICE && body != BODY_AMBULANCE {
+        c.body = paint_colour(paint);
+    }
+    let glass = Color::rgb(58, 68, 78);
+    let boxed = s.box_rear;
+    let mut b = Build { m: SkinMesh::new(), bone: 0 };
+    // the flanks and the top of the lower body, along the belt line
+    let mut line: Vec<(f32, f32)> = Vec::new();
+    for q in s.top.iter() {
+        if line.last().map_or(true, |l: &(f32, f32)| q.0 - l.0 > 5.0 || q.0 == 88.0) {
+            line.push(*q);
+        }
+    }
+    b.m.mat = c.mat;
+    for k in 1..line.len() {
+        let (a, e) = (line[k - 1], line[k]);
+        b.quad(p(a.0, -40.0, a.1), p(e.0, -40.0, e.1), p(e.0, 40.0, e.1), p(a.0, 40.0, a.1), p(0.0, 0.0, 1.0), c.body);
+        for side in [-1.0f32, 1.0] {
+            b.quad(p(a.0, side * 44.0, SILL), p(e.0, side * 44.0, SILL), p(e.0, side * 40.0, e.1), p(a.0, side * 40.0, a.1), p(0.0, side, 0.2), c.body);
+        }
+    }
+    let (tail, nose) = (belt(&s, -88.0), belt(&s, 88.0));
+    b.plate(88.0, -41.0, 41.0, SILL, nose, 1.0, c.body);
+    b.plate(-88.0, -41.0, 41.0, SILL, tail, -1.0, c.body);
+    b.m.mat = MAT_PLAIN;
+    b.plate(88.4, -40.0, 40.0, 9.5, 16.0, 1.0, c.trim);
+    b.plate(-88.4, -40.0, 40.0, 9.5, 16.0, -1.0, c.trim);
+    for side in [-1.0f32, 1.0] {
+        for w in [-1.0f32, 1.0] {
+            let (x, y) = (w * WHEEL_X as f32, side * 45.0);
+            b.quad(p(x - 9.0, y, 0.5), p(x + 9.0, y, 0.5), p(x + 14.0, y, 13.0), p(x - 14.0, y, 13.0), p(0.0, side, 0.0), c.dark);
+            b.quad(p(x - 14.0, y, 13.0), p(x + 14.0, y, 13.0), p(x + 9.0, y, 26.0), p(x - 9.0, y, 26.0), p(0.0, side, 0.0), c.dark);
+        }
+        let (y0, y1) = ((side * 24.0).min(side * 38.0), (side * 24.0).max(side * 38.0));
+        b.m.mat = MAT_CARPAINT + MAT_LIT;
+        b.plate(88.6, y0, y1, 17.5, nose - 1.5, 1.0, Color::rgb(255, 246, 208));
+        b.m.mat = MAT_TAILLAMP;
+        if !boxed {
+            b.plate(-88.6, y0, y1, tail - 9.0, tail - 1.5, -1.0, Color::rgb(150, 18, 22));
+        }
+        b.m.mat = MAT_PLAIN;
+    }
+    // the cabin: its sides pane by pane (black counts as glass), its ends, its roof
+    let at = |u: f32, side: f32, up: bool| {
+        let x = if up { s.cab[1] + (s.cab[2] - s.cab[1]) * u } else { s.cab[0] + (s.cab[3] - s.cab[0]) * u };
+        p(x, side * if up { ROOF_W } else { CAB_W }, if up { s.roof_z } else { belt(&s, x) - 0.5 })
+    };
+    let mut panes: Vec<(f32, f32, bool)> = Vec::new();
+    for q in s.panes.iter() {
+        let clear = q.2 != P_PAINT;
+        match panes.last_mut() {
+            Some(l) if l.2 == clear => l.1 = q.1,
+            _ => panes.push((q.0, q.1, clear)),
+        }
+    }
+    for side in [-1.0f32, 1.0] {
+        for q in panes.iter() {
+            b.m.mat = if q.2 { MAT_CARPAINT } else { c.mat };
+            b.quad(at(q.0, side, false), at(q.1, side, false), at(q.1, side, true), at(q.0, side, true), p(0.0, side, 0.3), if q.2 { glass } else { c.body });
+        }
+    }
+    b.m.mat = MAT_CARPAINT;
+    b.quad(at(1.0, -1.0, false), at(1.0, 1.0, false), at(1.0, 1.0, true), at(1.0, -1.0, true), p(1.0, 0.0, 0.5), glass);
+    b.quad(at(0.0, -1.0, false), at(0.0, 1.0, false), at(0.0, 1.0, true), at(0.0, -1.0, true), p(-1.0, 0.0, 0.5), if boxed { c.body } else { glass });
+    b.m.mat = c.mat;
+    b.quad(at(0.0, -1.0, true), at(1.0, -1.0, true), at(1.0, 1.0, true), at(0.0, 1.0, true), p(0.0, 0.0, 1.0), c.body);
+    b.m.mat = MAT_ENAMEL;
+    if body == BODY_TRUCK {
+        b.cube(-87.0, 12.0, -43.5, 43.5, 24.0, 74.0, Color::rgb(232, 234, 238));
+    } else if body == BODY_AMBULANCE {
+        b.cube(-87.0, 10.0, -43.5, 43.5, 24.0, 72.0, Color::rgb(240, 242, 246));
+        for side in [-1.0f32, 1.0] {
+            b.quad(p(-86.0, side * 44.2, 33.0), p(9.0, side * 44.2, 33.0), p(9.0, side * 44.2, 39.0), p(-86.0, side * 44.2, 39.0), p(0.0, side, 0.0), Color::rgb(206, 38, 36));
+        }
+    } else if body == BODY_POLICE {
+        b.cube(-18.0, -7.0, -23.0, 0.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(214, 52, 46));
+        b.cube(-18.0, -7.0, 0.0, 23.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(46, 96, 214));
+    }
+    b.m
+}
+
 // ---------------------------------------------------------------- the lower body
 
 // The cross-section of the lower body at x: half widths and heights of its lower edge, widest line, shoulder and top.

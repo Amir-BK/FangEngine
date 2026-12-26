@@ -176,7 +176,7 @@ A hamlet's jetty and what belongs to it. The yard is `a` -1700 to -600, `o` ±13
   and oars on the walls; the smokehouse, tarred dark, a low chimney, fish on rods over a cold smoke stove, a bench in the other room.
 - **Outside** (`fishers.rs`): nets drying on poles, racks of split fish, lobster pots, barrels, two boats turned keel up, a slip of logs before a shed, a fire place with benches and
   a pot, firewood, a lamp post at the jetty's end with nothing in it. The end of the track from the gate (the road brings the rest).
-- A motor boat and a rowing boat lie made fast at the jetty (`boats.rs`, `MOORED`), as a motor boat does at the port's pier; the others are on the beaches.
+- A motor boat and a rowing boat lie made fast at the jetty (`boats.rs`, `MOORED`), as a motor boat does at the port's pier and at the isle's landing; the others are on the beaches.
 
 ## The ferry
 

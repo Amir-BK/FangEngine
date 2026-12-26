@@ -1,6 +1,7 @@
 // worldlib - the part of the world example that does not draw: the chunk ring, the terrain / town / scatter / character
 // geometry as fang Batches and SkinMeshes, the character and its boom camera, and the game state with its controls and HUD
 // (game.rs). The software binary (world/world) and the Vulkan one (world/worldvk) are both a thin loop around it.
+pub mod afar; // the vehicles that stand too far off for those that keep them
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
@@ -80,6 +81,7 @@ pub mod game;
 pub mod gfx;
 pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
+pub mod homing; // when a vehicle that was left somewhere stands at its place again, in the game for one
 pub mod horde; // the zombies of a shared world, as the server asks for them
 pub mod throng; // the zombies of a shared world, as a client draws them
 pub mod mob; // ... as single player's zombies, to be drawn and heard

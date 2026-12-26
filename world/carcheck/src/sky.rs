@@ -120,11 +120,11 @@ pub fn check(rep: &mut Report) {
     let nose = g.flight.as_ref().and_then(|f| f.shown_others().iter().find(|o| o.id == 8).map(|o| o.plane.bank_pitch_heading().1)).unwrap_or(0.0);
     rep.check("a.stand", both == 2 && left == 1 && ids == vec![7, 8] && (nose + 1.15).abs() < 0.01, "the aircraft stand on their spots and where records have them, a wreck as it lies", &format!("seed {} then {}, records {:?}, wreck's nose {}", both, left, ids, fx(nose as f64, 2)));
 
-    // those that fly, out to 3 km; the two nearest engines; a crash
+    // those that fly, out to 6 km; the two nearest engines; a crash
     if let Some(led) = g.led.as_mut() {
         led.convoy.rolling.push(rolling(11, PLANE, [at.0 + 2500.0 * GU, at.1, ground + 3000.0], 0.8));
         led.convoy.rolling.push(rolling(12, HELICOPTER, [at.0 + 100.0 * GU, at.1, ground + 900.0], 0.9));
-        led.convoy.rolling.push(rolling(13, PLANE, [at.0 + 3500.0 * GU, at.1, ground + 3000.0], 0.8));
+        led.convoy.rolling.push(rolling(13, PLANE, [at.0 + 6500.0 * GU, at.1, ground + 3000.0], 0.8));
         led.convoy.rolling.push(rolling(14, PLANE, [at.0 + 800.0 * GU, at.1, ground + 3000.0], 0.7));
     }
     others(&mut g, at, DT);
@@ -141,8 +141,8 @@ pub fn check(rep: &mut Report) {
     sounding::sounds(&g, &mut once, DT, &mut out);
     let mut heard: Vec<u32> = out.iter().filter(|e| e.patch == "motor" && e.key >= 0x1000_0000 && e.key < 0x2000_0000).map(|e| e.key & 0x0fff_ffff).collect();
     heard.sort();
-    // (records 11, 12, 14 in reach of the eye's 3 km, 13 not; the standing two and the seed's one besides)
-    rep.check("a.fly", views.len() == 6 && turned > 0.0 && heard == vec![12, 14], "flying ones are drawn out to 3 km, their engines turn, and the two nearest are heard", &format!("{} drawn, rotor turned {}, heard {:?}", views.len(), fx(turned as f64, 3), heard));
+    // (records 11, 12, 14 in reach of the eye's 6 km, 13 not; the standing two and the seed's one besides)
+    rep.check("a.fly", views.len() == 6 && turned > 0.0 && heard == vec![12, 14], "flying ones are drawn out to 6 km, their engines turn, and the two nearest are heard", &format!("{} drawn, rotor turned {}, heard {:?}", views.len(), fx(turned as f64, 3), heard));
     let flew = stand(PLANE, ROLLS, [at.0 + 800.0 * GU, at.1, ground + 3000.0], 0.0);
     record(&mut g, 14, &flew);
     once.step(&g, DT);

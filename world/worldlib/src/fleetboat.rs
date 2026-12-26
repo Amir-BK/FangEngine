@@ -9,7 +9,7 @@
 use crate::boatmodel::{self, hull, FERRY, MOTOR, ROW};
 use crate::boats::{self, Berth, Boat, BoatState, Pose};
 use crate::character::{SWIM_DEPTH, SWIM_IN};
-use crate::fleet::{figure, standing};
+use crate::fleet::{figure, standing, Home};
 use crate::obstacle::Obstacle;
 use crate::ride::{self, BoatRide};
 use crate::walker::{self, Feet, Press};
@@ -65,6 +65,39 @@ pub fn boats_in(world: &mut World, cx: i32, cy: i32) -> Vec<Boat> {
     }
     world.fleet.harbour = Some(h);
     out
+}
+
+// For the picture from afar: the nearest berth within `small` of (x, y), the ferry's within `large`, that is not one of `asked`, and the boats
+// there. It is settled for it, which may take some milliseconds: one a frame.
+pub(crate) fn berth_near(world: &mut World, asked: &Vec<usize>, x: f64, y: f64, small: f64, large: f64) -> Option<(usize, Vec<(Home, Boat)>)> {
+    if world.fleet.harbour.is_none() {
+        boats_in(world, chunk_at(x, y)[0], chunk_at(x, y)[1]);
+    }
+    let mut best: Option<(f64, usize)> = None;
+    if let Some(h) = &world.fleet.harbour {
+        for i in 0..h.berths.len() {
+            let b = &h.berths[i];
+            let d = ((b.x - x) * (b.x - x) + (b.y - y) * (b.y - y)).sqrt();
+            if d < if b.what == boats::AT_FERRY { large } else { small } && best.map_or(true, |o| d < o.0) && !asked.contains(&i) {
+                best = Some((d, i));
+            }
+        }
+    }
+    let i = best?.1;
+    let mut h = world.fleet.harbour.take()?;
+    if h.boats[i].is_none() {
+        h.boats[i] = Some(boats::boats_at(world, &h.berths[i]));
+    }
+    let there: Vec<Boat> = h.boats[i].clone().unwrap_or(Vec::new());
+    world.fleet.harbour = Some(h);
+    let mut out: Vec<(Home, Boat)> = Vec::new();
+    for b in there.iter() {
+        let c = chunk_at(b.x, b.y);
+        if let Some(n) = boats_in(world, c[0], c[1]).iter().position(|o| o.x == b.x && o.y == b.y) {
+            out.push((Home { kind: BOAT, cx: c[0], cy: c[1], n: n as u16 }, *b));
+        }
+    }
+    Some((i, out))
 }
 
 // The seed's boats that are solid somewhere in a chunk, with the chunk each lies in and its number there: its own, and a ferry of the next one.

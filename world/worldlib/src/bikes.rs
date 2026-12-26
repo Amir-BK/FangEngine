@@ -32,6 +32,7 @@ use crate::convoy::{Convoy, Rolling};
 use crate::fingerprint::Mix;
 use crate::fleet::{Standing, BIKE};
 use crate::flight::Flight;
+use crate::homing::{self, Clock};
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked};
 use crate::town::{self, HouseSpec};
@@ -630,6 +631,7 @@ struct Taken {
     cx: i32,
     cy: i32,
     n: i32,
+    at: (f64, f64), // where it stood
 }
 
 #[derive(Clone, Copy)]
@@ -642,6 +644,8 @@ struct LeftBike {
     lean: f32,
     kind: u8,
     paint: u8,
+    home: Option<Taken>, // the seed's one that it was; None: it was made (the console's)
+    since: f64,          // of `clock`
 }
 
 // The one the player is on.
@@ -697,7 +701,7 @@ impl Other {
 }
 
 // Is there a mesh that looks so?
-fn drawn_as(looks: &[u8; 3]) -> bool {
+pub(crate) fn drawn_as(looks: &[u8; 3]) -> bool {
     (looks[0] as usize) < KINDS && (looks[2] as usize) < PAINTS
 }
 
@@ -709,6 +713,8 @@ pub struct Bikes {
     meshes: Vec<SkinMesh>, // every kind in every paint, near and far
     groups: Vec<Group>,
     taken: Vec<Taken>,
+    from: Option<Taken>, // the seed's one that the player is on
+    clock: Clock,
     left: Vec<LeftBike>,
     pub ridden: Option<Ridden>,
     since: f64, // seconds since the last step
@@ -873,7 +879,7 @@ impl Bikes {
         for _i in 0..(RING * RING) {
             groups.push(Group { live: false, cx: 0, cy: 0, placed: Vec::new(), bikes: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false, mark: 0 });
         }
-        Bikes { shared: false, under: 0, fleet: 0, others: Vec::new(), meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, rush: 0.0, near: Vec::new() }
+        Bikes { shared: false, under: 0, fleet: 0, others: Vec::new(), meshes: meshes, groups: groups, taken: Vec::new(), from: None, clock: Clock::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, rush: 0.0, near: Vec::new() }
     }
 
     // For Game::fingerprint.
@@ -943,7 +949,17 @@ impl Bikes {
         }
     }
 
-    fn is_taken(&self, cx: i32, cy: i32, n: i32) -> bool {
+    // As Cars::draws and Cars::left_ones: of each its place, heading, lean, kind and paint.
+    pub fn draws(&self, cx: i32, cy: i32, ccx: i32, ccy: i32, radius: i32) -> bool {
+        let r = CAR_RADIUS.min(radius);
+        (cx - ccx).abs() <= r && (cy - ccy).abs() <= r && self.group_at(cx, cy).is_some()
+    }
+
+    pub fn left_ones(&self) -> Vec<(f64, f64, f64, f32, u8, u8)> {
+        self.left.iter().filter(|l| l.tag == self.tag).map(|l| (l.x, l.y, l.angle, l.lean, l.kind, l.paint)).collect()
+    }
+
+    pub fn is_taken(&self, cx: i32, cy: i32, n: i32) -> bool {
         self.taken.iter().any(|t| t.tag == self.tag && t.cx == cx && t.cy == cy && t.n == n)
     }
 
@@ -1147,12 +1163,15 @@ impl Bikes {
             return;
         }
         let c = self.groups[i].bikes[k];
+        let mut from = None;
         if c.placed >= 0 {
-            self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.placed });
+            let t = Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.placed, at: (c.x, c.y) };
+            self.taken.push(t);
+            from = Some(t);
         } else {
             for n in 0..self.left.len() {
                 if self.left[n].id == c.left {
-                    self.left.swap_remove(n);
+                    from = self.left.swap_remove(n).home;
                     break;
                 }
             }
@@ -1160,6 +1179,7 @@ impl Bikes {
         self.rebuild(i, world);
         self.sync(i, world);
         self.put_ridden(world, c.x, c.y, c.angle, c.kind, c.paint);
+        self.from = from;
         self.off = [camera.0 - c.x, camera.1 - c.y, camera.2 - (c.z + CAM_UP)];
         self.follow_yaw = yaw;
         self.cam_yaw = yaw;
@@ -1169,6 +1189,7 @@ impl Bikes {
     pub fn put_ridden(&mut self, world: &World, x: f64, y: f64, angle: f64, kind: u8, paint: u8) {
         self.retag(world);
         let state = BikeState::at(world, x, y, angle);
+        self.from = None;
         self.ridden = Some(Ridden { state: state, before: state, kind: kind, paint: paint });
         self.since = 0.0;
         self.fell = 0.0;
@@ -1188,10 +1209,41 @@ impl Bikes {
         self.next_left = self.next_left.wrapping_add(1);
         let lean = if !lies { ON_ITS_STAND } else if self.falls_left { -(LYING as f32) } else { LYING as f32 };
         self.falls_left = false;
-        self.left.push(LeftBike { tag: self.tag, id: self.next_left, x: x, y: y, angle: angle, lean: lean, kind: kind, paint: paint });
+        self.left.push(LeftBike { tag: self.tag, id: self.next_left, x: x, y: y, angle: angle, lean: lean, kind: kind, paint: paint, home: None, since: self.clock.now });
         if let Some(i) = self.group_at(chunk_of(x), chunk_of(y)) {
             self.rebuild(i, world);
             self.sync(i, world);
+        }
+    }
+
+    // As Cars::go_home.
+    pub fn go_home(&mut self, world: &mut World, dt: f32, px: f64, py: f64) {
+        if self.shared || !self.clock.tick(dt) {
+            return;
+        }
+        let mut n = 0;
+        while n < self.left.len() {
+            let l = self.left[n];
+            let h = match l.home {
+                Some(h) if l.tag == self.tag && h.tag == l.tag && self.clock.is_due(l.since) => h,
+                _ => {
+                    n += 1;
+                    continue;
+                }
+            };
+            let away = homing::apart((l.x, l.y), (px, py), homing::CLEAR) && homing::apart(h.at, (px, py), homing::CLEAR);
+            if !away || self.left.iter().any(|o| o.tag == l.tag && o.id != l.id && !homing::apart((o.x, o.y), h.at, 2.0 * HALF_LENGTH)) {
+                n += 1;
+                continue;
+            }
+            self.left.remove(n);
+            self.taken.retain(|t| !(t.tag == h.tag && t.cx == h.cx && t.cy == h.cy && t.n == h.n));
+            for (cx, cy) in [(chunk_of(l.x), chunk_of(l.y)), (h.cx, h.cy)] {
+                if let Some(i) = self.group_at(cx, cy) {
+                    self.rebuild(i, world);
+                    self.sync(i, world);
+                }
+            }
         }
     }
 
@@ -1199,6 +1251,10 @@ impl Bikes {
     pub fn abandon(&mut self, world: &mut World, lies: bool) {
         if let Some(r) = self.ridden.take() {
             self.leave_at(world, r.state.x, r.state.y, r.state.angle, lies, r.kind, r.paint);
+            let from = self.from.take();
+            if let Some(l) = self.left.last_mut() {
+                l.home = from;
+            }
         }
     }
 
@@ -1495,6 +1551,10 @@ impl Bikes {
     }
 
     // ---------------------------------------------------------------- drawing and reading
+
+    pub fn far_mesh(&self, kind: u8, paint: u8) -> &SkinMesh {
+        self.mesh(mesh_index(kind, paint, true))
+    }
 
     pub fn mesh(&self, i: usize) -> &SkinMesh {
         &self.meshes[i]

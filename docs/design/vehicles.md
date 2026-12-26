@@ -657,3 +657,36 @@ Each protocol number is a new one for staging, so staging gets V4b, V4c, V4d or 
 **What to measure in V4a:** steps with 16 driving through 16 towns (rooms are made round an eye: a car needs walls and not rooms, so an eye in a vehicle should ask for none), and with 4 aircraft (V3: 3 % of a core each).
 
 **For the owner to change:** players are not hurt by other players' cars; 2 h until a vehicle goes home; every airfield has its own An-2 and helicopter, so there are many of them on the island. In the air (V4c): the parachute opens by itself in every shared world, which has no hardcore mode yet (alone it does not in hardcore); a hard landing does nothing short of what kills; a crash carries everybody aboard off.
+
+## Back again, and never stranded
+
+The owner, after flying (26 December 2026): the plane one jumps out of seems to vanish, it should go on and crash; vehicles should come back after a while like other things; and who flies to the southern island can be stranded there, the ferry was at neither dock.
+
+**What had happened.** The empty aircraft did fly on and crash, but it was drawn only as far as the chunks are, about 750 m: ten seconds after the jump it was gone from the picture. In the game for one, a car, a bicycle or a boat stayed where it was left for good, the ferry too, and the two aircraft at whatever airfield they were left. (A shared world has sent used vehicles home since V4a, and every airfield there has its own two aircraft.)
+
+| | In the game for one | In a shared world |
+|---|---|---|
+| Goes home, unseen | 30 minutes after it was left (`homing.rs`, `AFTER`) | 2 hours after |
+| Unseen means | nobody within 360 m of where it is or of its place; 1.5 km for aircraft and the ferry | nobody near |
+| A crashed aircraft | a new one stands on its spot after 10 minutes, nobody within 150 m | the same |
+
+- **A way off the island.** A motor boat always lies made fast at the isle's landing, in both modes (`boats.rs`, `MOORED`), the ferry goes home like the rest, and in the game for one the two aircraft wait at the isle's airfield when one comes there without them (`flight.rs`, `looks_in`). Each comes back when it was taken.
+- Vehicles that are sent home are the player's own; nothing of it is a rule of the walker's step, and the world's stamp is the same. Boats of the seed were added at the end of their list for the same reason.
+- `carcheck` has a line for each kind (`h.car`, `h.bike`, `h.boat`, `h.fly` and the others): never early, never where one could see it.
+
+## Seen from very far away
+
+The owner: vehicles should be drawn from very far away. Cars, bicycles and boats were drawn within 7 chunks (210 m), aircraft that stood within the view (750 m).
+
+| | Drawn to | There it is, at 1080 lines |
+|---|---|---|
+| Cars, boats | 3 km | 2 pixels long |
+| Aircraft, the ferry | 6 km | 3 and 6 pixels |
+| Bicycles | 600 m | 3 pixels |
+
+- **The list** (`worldlib/src/afar.rs`): what stands beyond the chunks its keeper draws, each once: never drawn twice, never missing. The seed's cars and bicycles are worked out from the seed by the functions the chunks use, nearest first, by tiles of 8 x 8 chunks. What the player moved comes from the keepers, what others moved from the server's records (every client has all of them). The seed's aircraft of a shared world are asked for by airfield, its boats one berth a frame.
+- **Which chunks can have a car** the plans of the towns say, for a whole tile at once (`parkedcars::may_park`): a chunk's context costs 0.3 ms, and only one chunk in fifty has a car. With that it is half a millisecond a frame while the ring fills (about 20 s after the start; the nearest 1.2 km at once), and 5 us a frame after.
+- **The drawing** (`worldvk/src/afardraw.rs`): one mesh for a chunk's cars, one for its bicycles, one for each of the others. Where its chunk is there it is an ordinary mesh, beyond it a landmark (`draw_landmark`). A car has a model of its own there, `carbody::speck`: the outline, windows, wheels and lamps of its shape in some 80 triangles, where the lighter of the two models near by has 1,600.
+- **What moves** out there (`draw_rolling`): the others' cars and boats are told of to 3 km, bicycles to 1 km, aircraft to 6 km. An empty aircraft in the air is seen to 6 km as well, with somebody in it or not, and so is its wreck.
+- Nothing of it is a rule: no obstacle, no sound, nothing in a replay depends on it. Without the distant terrain (`FANG_VK_FAR=0`) there is none of it.
+- `carcheck` counts them against every car there is (`f.all`, `f.may`, `f.moved`, `f.shared`, `f.ferry`); `carcheck sizes` prints what it costs.
