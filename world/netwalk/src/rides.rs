@@ -57,6 +57,7 @@ struct Rider {
     let_go: u32,                             // of what was corrected, that right after the server had to let inputs go
     full: f64,
     fixes: Vec<String>,
+    foresaw: bool, // when the server said that it came off a bicycle, it had seen that itself already
 }
 
 fn at_of(s: &Stand) -> (f64, f64, f64) {
@@ -95,7 +96,7 @@ fn new_world() -> World {
 impl Rider {
     fn new(name: &str, key: Vec<u8>, stamp: u32) -> Rider {
         let player = Player { name: name.to_string(), word: String::new(), key: key.clone(), looks: Vec::new() };
-        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), since: 0.0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), then: None, on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, let_go: 0, full: -100.0, fixes: Vec::new() }
+        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), since: 0.0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), then: None, on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, let_go: 0, full: -100.0, fixes: Vec::new(), foresaw: false }
     }
 
     // A line is opened: everything that is of the line begins anew, as in a game that has lost its line.
@@ -151,6 +152,9 @@ impl Rider {
                     self.press = keys(128, 128, 0, self.press.yaw);
                 }
                 self.at = None;
+                if id == 0 && place == 1 {
+                    self.foresaw = self.led.fell().is_some();
+                }
             }
             Some(Tell::Ride { step, id, kind, bits, .. }) => {
                 self.rides.insert(step, bits.clone());
@@ -1134,7 +1138,7 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     let down: Vec<f64> = told.iter().filter(|t| t.0 <= at + DOWN as u32).map(|t| off(t.1)).collect();
     let got_up = down.iter().fold(0.0f64, |a, &b| a.max(b));
     let moved = told.iter().fold(0.0f64, |a, t| a.max(off(t.1)));
-    check.line(fell && got_off && how.map_or(false, |h| h.1 == 0 && h.2 == 1), &format!("a rider comes off a bicycle and is told that it is down ({:?})", how));
+    check.line(fell && got_off && s.riders[D].foresaw && how.map_or(false, |h| h.1 == 0 && h.2 == 1), &format!("a rider comes off a bicycle and is told that it is down ({:?})", how));
     // (it may be pushed a little off the bicycle that lies there)
     check.line(down.len() >= 3 && got_up < 12.0 && moved > 60.0, &format!("W held: it lies still for the {} inputs that it is down, and goes then ({:.0} units before, {:.0} in the end)", DOWN, got_up, moved));
     s.run(4.0);

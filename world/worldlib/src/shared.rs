@@ -94,10 +94,14 @@ fn speed_of(led: &Led) -> f64 {
     led.convoy.rolling.iter().find(|r| r.id == m.id).map_or(0.0, |r| r.speed)
 }
 
-// Slow enough to get out?
-fn slow(led: &Led) -> bool {
-    let kind = led.convoy.mine.and_then(|m| kind_of(led, m.id));
-    speed_of(led).abs() < if kind == Some(BIKE) { bikes::GET_OFF } else { cars::EXIT_SPEED }
+// Getting out of what one sits in: under which speed, and the prompt's words. None: it is no car and no bicycle (or there is no word of it
+// yet), and F and R do nothing.
+fn getting_out(kind: Option<u8>) -> Option<(f64, &'static str)> {
+    match kind {
+        Some(CAR) => Some((cars::EXIT_SPEED, "Get out")),
+        Some(BIKE) => Some((bikes::GET_OFF, "Get off")),
+        _ => None,
+    }
 }
 
 // A car of the record's looks, standing where the record has it.
@@ -185,11 +189,13 @@ impl Game {
         if !led.placed {
             return;
         }
-        if led.convoy.mine.is_some() {
-            if slow(led) {
-                led.wishes.push(Wish::Leave);
-            } else {
-                led.said.push("Too fast to get out");
+        if let Some(m) = led.convoy.mine {
+            if let Some((under, _)) = getting_out(kind_of(led, m.id)) {
+                if speed_of(led).abs() < under {
+                    led.wishes.push(Wish::Leave);
+                } else {
+                    led.said.push("Too fast to get out");
+                }
             }
         } else if let Some(n) = led.nearby {
             if n.full {
@@ -211,16 +217,24 @@ impl Game {
             Some(m) => m,
             None => {
                 if let Some(n) = led.nearby.filter(|n| !n.full) {
-                    out.push(("F", if n.home.kind == BIKE { "Ride" } else if n.driven { "Get in" } else { "Drive" }));
+                    match n.home.kind {
+                        BIKE => out.push(("F", "Ride")),
+                        CAR => out.push(("F", if n.driven { "Get in" } else { "Drive" })),
+                        _ => {}
+                    }
                 }
                 return out;
             }
         };
+        let (under, words) = match getting_out(kind_of(led, m.id)) {
+            Some(g) => g,
+            None => return out,
+        };
         if m.place != 0 && led.convoy.seats(m.id).first() == Some(&0) {
             out.push(("R", "Take the wheel"));
         }
-        if slow(led) {
-            out.push(("F", if kind_of(led, m.id) == Some(BIKE) { "Get off" } else { "Get out" }));
+        if speed_of(led).abs() < under {
+            out.push(("F", words));
         }
         out
     }
@@ -388,7 +402,7 @@ impl Game {
         led.strikes = false;
         led.pressed = input.has(KEY_E);
         let r = input.key_r();
-        if r && !led.pressed_r && m.place != 0 && led.convoy.seats(m.id).first() == Some(&0) {
+        if r && !led.pressed_r && m.place != 0 && getting_out(kind_of(led, m.id)).is_some() && led.convoy.seats(m.id).first() == Some(&0) {
             if let Some(s) = led.convoy.stand(m.id) {
                 let home = s.home;
                 led.wishes.push(Wish::Board { id: m.id, home: home, place: 0 });
