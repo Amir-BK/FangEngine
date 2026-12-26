@@ -108,19 +108,19 @@ A bicycle is what one would look for on an island without petrol: quiet, quick o
 
 ### What the player does
 
-F beside one gets on, F below walking speed gets off and leaves it standing there. W pedals, S brakes and then walks it back, A and D steer, Shift pedals hard (survival: it costs breath like running, a little less), the mouse looks round. The figure is seen on it, pedalling.
+F beside one gets on, F below 3 m/s gets off and leaves it standing there. W pedals, S brakes and then walks it back, A and D steer, Shift pedals hard (survival: it costs breath like running, a little less), the mouse looks round. The figure is seen on it, pedalling.
 
 | | |
 |---|---|
-| Cruising, on a road | 6.5 m/s; hard 9.5. (Running is 5.6, the slowest car about 14) |
-| Off the road | 0.7 of that on grass, 0.55 on sand; none in water deeper than a hand: it stops |
-| Hills | up a slope of 1 in 10 about 0.6 of the speed; down it rolls by itself (on a road at 1 in 10 up to about 7.5 m/s), and never faster than 14 m/s |
-| Coasting and braking | from 6.5 m/s it rolls about 40 m; the brakes stop it in 4 m |
-| Turning | leans into the turn; the radius is 2 m at walking speed and grows with the speed, so that it never leans more than 35 degrees |
+| Cruising, on a road | 10 m/s; hard 14. (Running is 5.6 and sprinting 8.7 on any ground, the slowest car 14.4.) Faster than one runs 1.2 s after the start |
+| Off the road | 0.75 of that on grass, so that it still beats a runner, and a sprinter when pedalled hard; 0.65 on sand; none in water deeper than a hand: it stops |
+| Hills | up a slope of 1 in 10 about 0.6 of the speed; down it rolls by itself (on a road at 1 in 10 up to about 9 m/s), and never faster than 19 m/s |
+| Coasting and braking | from 10 m/s it rolls about 70 m; the brakes stop it in 6 m |
+| Turning | it goes where the front wheel points, and the rear one follows. Upright up to 5 m/s; faster it leans into the turn more and more, about 17 degrees when cruising and 27 at the most. The radius is 1.6 m at walking speed, 13 m when cruising and 23 m when pedalling hard |
 | Footprint | 1.75 m by 0.5 m. Doors are too narrow for it with a rider; gaps between trees are not |
-| Running into something | below 5 m/s it stops. Faster one comes off: the bicycle lies there, the figure is on its feet a moment later; survival: 4 of 100 health, 10 above 9 m/s |
+| Running into something | below 8 m/s it stops. Faster one comes off: the bicycle lies there, the figure is on its feet a moment later; survival: 4 of 100 health, 10 above 13 m/s |
 | Heard | survival: a fifth as far as walking on the same ground at cruising speed, as far as walking when pedalled hard |
-| Zombies | reach a rider as one on foot; a rider goes past a walker. A feral (5.2 m/s) is outrun on a road at any speed above that; off the road it takes pedalling hard or a slope |
+| Zombies | reach a rider as one on foot; a rider goes past a walker, and outruns a feral (5.2 m/s) on a road and on grass |
 
 One cannot shoot, strike or use things while riding. E and the bag work when it stands.
 
@@ -147,7 +147,7 @@ New: `world/worldlib/src/bikes.rs` (where they stand, the step, getting on and o
 Bicycles stand, are ridden and are seen; the finer looks and every sound (the bell too) followed as V2b, below.
 
 - **A switch of its own**, `FANG_BIKES`, on wherever the cars are in the full game, so that a tape recorded before them plays without them.
-- **Downhill** by the step: on a road a slope of 1 in 10 ends at about 7.5 m/s, and 14 m/s takes about 1 in 4. Grass rolls much slower.
+- **Downhill** by the step: on a road a slope of 1 in 10 ends at about 9 m/s, and 19 m/s takes about 3 in 10. Grass rolls much slower.
 - **"A station"** is the police station; the ferry's landing is the terminal.
 - **Where they stand:** a bicycle's end may reach a quarter of its length past a house's corner; in the checked worlds a town's share is 0.12 (grid) and 0.16 (organic), a village's 0.27.
 - **One list for the game and a server:** `bikes::bikes_in` takes a world whose chunk and the eight round it are built, and leaves out what
@@ -156,7 +156,6 @@ Bicycles stand, are ridden and are seen; the finer looks and every sound (the be
 - **Cost:** most chunks have no bicycle, so `standing_bikes` first asks every lot there may be (`terrain::lots_round`) and only then makes a
   context, without the ground's nodes (`Ctx::plan`).
 - **Houses** stay solid to a rider, open door or not.
-- **Turning:** the radius is 2 m up to about 3.5 m/s and then what a lean of 35 degrees allows: 6 m at 6.5 m/s, 13 m at 9.5.
 - **Gamepad:** a table of its own (README.md, "Gamepad").
 - `world/bikecheck` and `tools/check-bikes.sh` hold the numbers above.
 
@@ -172,6 +171,16 @@ The sounds, the bell, getting up, and the hands and head. `bikepose.rs` is new: 
 | Coming off | within `DOWN`: going over, on the side, hands and knees, one knee, standing. The camera's mouse still looks round; no key moves the figure, turns it or takes it up a ladder |
 | The bicycle that lies | it falls away from the side its rider stands on |
 | The back | as upright as the arms allow: it bends further and the chest turns with the bars until both grips are reached |
+
+### After the first play test (26 December 2026)
+
+The owner: riding is not satisfying, slow beside running, and the leaning in turns looks goofy; it should follow the front wheel and lean only when it is fast. It cruised at 6.5 m/s (4.6 on grass, slower than one runs), took 3.6 s to get there, turned about its own middle,
+and leaned the full 35 degrees from 3.7 m/s on.
+
+- **Speed:** the numbers above; most of the push is at the start (`ACCEL`, 6.5 m/s a second, falling to a third near the speed that is pedalled; a third more when pedalled hard).
+- **Steering** (`tan_wheel`): the handlebar turns the front wheel by up to 34 degrees, less the faster it goes. The rear wheel rolls along the frame and the frame turns about it. What is drawn is that same angle, and `bikecheck` (`t.wheels`) measures that each wheel goes where it points.
+- **Lean:** 0.65 of what the turn would ask of a real one, times how fast it is (nothing up to 5 m/s, all of it from 13 on), and eased.
+- **The camera** falls back a little at speed and sees up to 16 % more (`Bikes::hurry`, `Game::fov`). No part of the step.
 
 ## V3. The same bits
 

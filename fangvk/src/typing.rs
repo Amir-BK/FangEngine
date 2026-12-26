@@ -7,6 +7,7 @@ pub const BACKSPACE: char = '\u{8}';
 pub const REPORT: char = '\u{13}'; // F8: something is to be reported (worldvk's report.rs)
 pub const UP: char = '\u{11}'; // the arrow keys
 pub const DOWN: char = '\u{12}';
+pub const TAB: char = '\t';
 
 pub const MAX_TYPED: usize = 64; // what a window keeps between two calls of take_typed
 
@@ -31,6 +32,8 @@ pub fn typed(scan: usize, shift: bool) -> Option<char> {
         return Some(BACKSPACE);
     } else if scan == 0x1C {
         return Some(ENTER);
+    } else if scan == 0x0F {
+        return Some(TAB);
     } else if scan == 0x29 || scan == 0x3B {
         return Some(CONSOLE);
     } else if scan == 0x42 {
@@ -38,8 +41,24 @@ pub fn typed(scan: usize, shift: bool) -> Option<char> {
     } else {
         return None;
     };
-    if shift && b == b';' {
-        return Some(':');
+    Some(if shift { shifted(b) } else { b } as char)
+}
+
+// What Shift makes of a key: the signs of a US keyboard that fang's font has. Letters stay small, and the rest is as without it.
+// (web/input.mjs has the same list.)
+fn shifted(b: u8) -> u8 {
+    match b {
+        b';' => b':',
+        b'-' => b'_',
+        b'=' => b'+',
+        b'/' => b'?',
+        b',' => b'<',
+        b'.' => b'>',
+        b'1' => b'!',
+        b'3' => b'#',
+        b'5' => b'%',
+        b'9' => b'(',
+        b'0' => b')',
+        _ => b,
     }
-    Some(b as char)
 }

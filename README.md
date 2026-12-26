@@ -481,7 +481,10 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   wind and footsteps, with weather the rain, the gale and a thunder after each strike, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `world/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
   commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp car` (beside the nearest parked car), `tp spawn`, `tp X Y`, `tp back`,
-  `towns`, `where`, `time 21:30`, `help`. Opening it lists every command there is in this mode (in survival also what `give` takes). Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
+  `towns`, `where`, `time 21:30`, `help`. Opening it lists every command there is in this mode.
+  Under the line stands what the command takes and how the word could go on, with a note to each choice; **Tab** completes it, and pressed again takes the next choice. A word is
+  also found by its middle or by the name on the thing (`give dot`, `give canned`). `help WORD` explains one command, `clear` empties the console, Escape closes it. The words are one table,
+  `world/worldlib/src/commands.rs`: a new command gets its row there. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`world/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`world/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (the menu
@@ -598,10 +601,10 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 
 Where the full game has cars (`FANG_BIKES=0` takes the bicycles away again; `FANG_PLAIN=1 FANG_CARS=1` and the software `world` have none), a bicycle leans here and there against the front of a house: about one house in seven in
 towns and one in four in villages and at farms, and a few at a school, a police station and the ferry's landing. **F** beside one gets on,
-**F** below walking speed gets off and leaves it standing. **W** pedals, **S** brakes and then walks it back, **A**/**D** steer,
+**F** when it is slow gets off and leaves it standing. **W** pedals, **S** brakes and then walks it back, **A**/**D** steer,
 **Shift** pedals hard, the mouse looks round, the **left mouse button** rings the bell (standing too; in survival zombies hear it as far as one
-of their own cries). 6.5 m/s on a road (9.5 hard), slower on grass and sand, and it stops at water. Riding into
-something faster than 5 m/s throws the rider off. Nothing can be shot, struck or used while riding; **E** and the bag work when it stands.
+of their own cries). 10 m/s on a road (14 hard), faster than one runs also on grass, slower on sand, and it stops at water. It leans into a
+turn only when it is fast. Riding into something faster than 8 m/s throws the rider off. Nothing can be shot, struck or used while riding; **E** and the bag work when it stands.
 In survival hard pedalling costs breath, coming off costs health, and a bicycle is heard much less far than steps. The console word `bike`
 puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [docs/design/vehicles.md](docs/design/vehicles.md), V2.
 
