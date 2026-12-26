@@ -9,6 +9,7 @@
 //   roomcheck [SEEDS [NAME]]      one line for each kind of building, then ALL PASS or how many faults; SEEDS houses of each size (default 60)
 //   roomcheck list [SEEDS [NAME]] every fault, with its place
 // Build and run: bash tools/wsl.sh tools/check-rooms.sh
+use worldgen::houseplan::ROOM_HALL;
 use worldgen::furnish::*;
 use worldgen::hash::Seed;
 use worldgen::terrain::{Cache, Ctx};
@@ -250,7 +251,9 @@ fn look(ctx: &Ctx, seed: &Seed, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
             under += used;
             // (a stair hall, a landing and a storey of a tower are to go through)
             let through = worldlib::samples::passage(room.kind) || h.stairs.iter().any(|q| q.floor == k || q.floor + 1 == k) && slot.plan.floors[k].rooms.len() == 1;
-            if area > 12000.0 && used < area * BARE && !through {
+            // (and a home's hall needs its floor)
+            let least = if room.kind == ROOM_HALL { BARE * 0.7 } else { BARE };
+            if area > 12000.0 && used < area * least && !through {
                 out.push(Fault { what: 5, text: format!("floor {} room {} (kind {}): {:.1} percent of {:.0} square units", k, r, room.kind, used / area * 100.0, area) });
             }
         }

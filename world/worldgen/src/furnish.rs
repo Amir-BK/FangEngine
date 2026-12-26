@@ -1429,6 +1429,10 @@ fn place_bed(st: &Storey, plan: &HousePlan, room: &mut Room, first: usize, twin:
             }
             let mut score = sides * 45.0 + p.height + st.from_doors(x, y) * 0.2 + st.ahead(&p).min(120.0) * 0.3 + room.random() * 12.0;
             if let Some(t) = twin {
+                // (across the other's foot it would look dropped there)
+                if turn != t.turn && t.rect().grown(44.0).hits(&p.rect()) {
+                    continue;
+                }
                 score -= (x - t.x).abs() + (y - t.y).abs();
                 if turn == t.turn {
                     score += 60.0;
