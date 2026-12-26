@@ -598,7 +598,7 @@ impl Bag {
         None
     }
 
-    // `n` of what is in `from` of a list that is not one's own (the garment that is open where it lies, a thing on the ground or in a
+    // `n` of what is in `from` of a list that is not one's own (a garment that lies there, a thing on the ground or in a
     // container) goes to a cell of one's own: onto a stack or into free cells; onto full hands, or onto the place a garment is worn, it
     // changes with what is there. None: nothing was done and neither list has changed; else what has to lie on the ground.
     pub fn fetch(&mut self, src: &mut Vec<Entry>, from: Cell, to: Cell, turned: bool, n: u16, home: &mut Option<Cell>) -> Option<Vec<Entry>> {

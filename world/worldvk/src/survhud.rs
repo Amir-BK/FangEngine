@@ -4,10 +4,10 @@
 // screen slice. Screen holds one, gives it every frame's input and size and draws it in its clean overlay.
 //
 // Test switches (environment), for scripted runs without a person: FANG_SURVHUD_LOG=1 writes what happened, and the bag, to
-// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry,dressed,litter,nomap,nogps makes a state that nothing in a script can reach
+// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry,dressed,litter,packs,nomap,nogps makes a state that nothing in a script can reach
 // yet, once, on the first frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a daypack and a
 // few things, the largest clothes with things in them (instead of carry), a jacket, a full hiking pack and loose things at the
-// feet (`jacket`: the jacket alone), no map, no GPS.
+// feet (`jacket`: the jacket alone; `packs`: a filled hiking pack and jacket, an empty daypack and a few things), no map, no GPS.
 
 use fang::host::{Input, BUTTON_LEFT, KEY_CTRL};
 use fang::math::{cos, sin};
@@ -634,6 +634,26 @@ fn demo(s: &mut Survival, what: &str) {
             s.drop_parted(&jacket, x, y, z);
             s.drop_parted(&pack, x, y, z);
             for (what, n) in [(item::WATER, 1), (item::BEANS, 2), (item::AMMO_308, 12), (item::MOSIN, 1), (item::CAP, 1), (item::BANDAGE, 6)] {
+                s.drop_stack(Stack { item: what, count: n }, x, y, z);
+            }
+        } else if part == "packs" {
+            // a filled hiking pack, a filled jacket, an empty daypack and a few loose things
+            let (x, y, z) = (s.player.x, s.player.y, s.player.z);
+            let mut full = bag::Bag::empty();
+            full.add(item::HIKING_PACK, 1);
+            for (what, n) in [(item::MOSIN, 1), (item::HATCHET, 1), (item::MEDKIT, 1), (item::BEANS, 3), (item::WATER, 2), (item::CEREAL, 1), (item::WOOD, 5), (item::NAILS, 40)] {
+                full.add(what, n);
+            }
+            let pack = full.lift(Cell::on(BACK));
+            let mut with = bag::Bag::empty();
+            with.add(item::JACKET, 1);
+            for (what, n) in [(item::BEANS, 1), (item::BANDAGE, 2), (item::AMMO_9, 30)] {
+                with.add(what, n);
+            }
+            let jacket = with.lift(Cell::on(TOP));
+            s.drop_parted(&pack, x, y, z);
+            s.drop_parted(&jacket, x, y, z);
+            for (what, n) in [(item::DAYPACK, 1), (item::WATER, 1), (item::APPLE, 2), (item::AMMO_308, 12), (item::CAP, 1)] {
                 s.drop_stack(Stack { item: what, count: n }, x, y, z);
             }
         } else if part == "dressed" {

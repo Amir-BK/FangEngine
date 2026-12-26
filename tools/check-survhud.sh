@@ -106,16 +106,17 @@ expect turn "bag .*in-legs@4,1:ammo9x22 .*in-back@0,4:ammo9x23" "Ctrl takes half
 expect turn "keys 1:pistol 2:beans 4:bandage 5:water" "a drag onto a key of the hotbar binds it"
 
 # a drop that cannot be, then from the ground into a cell, onto a key, and from one's own to the ground and out of the window (demo
-# "litter": a jacket, a full hiking pack that opens, and loose things at one's feet: two cans of beans, six bandages)
-begin; go 402 410; drag 861 69; shut     # the beans onto beans in the jeans: there is no room
+# "litter": a jacket and a full hiking pack, each a section with its grid, and under them "within reach" with loose things: two cans of
+# beans, six bandages)
+begin; go 249 537; drag 861 69; shut     # the beans onto beans in the jeans: there is no room
 run refused carry,litter "$S"
 expect refused "event no room" "a drop that cannot be says so"
 refuse refused "event picked up" "... and takes nothing"
 last refused "bag .*in-legs@0,0:beansx1 in-legs@2,0:beansx1 in-back@0,0:waterx1 .*\| ground .* [0-9]+:beansx2 " "... and everything is where it was, on the body and on the ground"
 
 begin
-go 402 410; drag 963 167
-go 487 393; drag 640 655
+go 249 537; drag 963 167
+go 419 537; drag 640 655
 go 861 167; drag 420 560
 go 963 69; drag 100 300
 shut
@@ -125,12 +126,13 @@ expect ground "keys .*5:bandage" "what is dragged from the ground onto a key is 
 expect ground "event dropped: Water bottle" "a thing dragged onto the vicinity falls"
 expect ground "event dropped: Bandage" "and one dragged out of the window"
 
-# a jacket with beans and two bandages lies at one's feet: I opens it beside the bag; its things are dragged and taken out; the empty
+# a jacket with beans and two bandages lies at one's feet: with the window open it is a section beside the bag; its things are dragged and
+# taken out; the empty
 # jacket is picked up, which puts it on, and the empty T-shirt lies there in its place. The T-shirt is then dragged into the hands, and a
 # double click changes the two
-begin; go 215 69; drag 861 69; go 350 199; click; go 674 426; press $I; press $E; press $I; go 215 101; drag 674 426; twice; shut
+begin; go 215 69; drag 861 69; go 430 40; click; go 674 426; press $I; press $E; press $I; go 215 101; drag 674 426; twice; shut
 run jacket jacket "$S"
-expect jacket "open 1 \| lying jacket 0,0:beansx1 2,0:bandagex2" "the jacket is open beside the bag"
+expect jacket "open 1 \| lying jacket 0,0:beansx1 2,0:bandagex2" "what is in the jacket is shown beside the bag"
 expect jacket "bag .*in-legs@0,0:beansx1.*lying jacket 2,0:bandagex2" "a drag takes the beans out of it"
 expect jacket "event picked up: Bandage" "a click on take all takes the rest"
 expect jacket "event picked up: Jacket" "E picks the empty jacket up"
@@ -139,8 +141,8 @@ expect jacket "bag .*top:jacketx1.*hands:teex1|bag .*hands:teex1.*top:jacketx1" 
 expect jacket "bag .*top:teex1.*hands:jacketx1|bag .*hands:jacketx1.*top:teex1" "a double click puts it on, and the jacket is in the hands"
 
 # changing a garment that is worn (demo "dressed": the largest clothes, all full): the jacket that lies there, dragged onto the top,
-# takes the place of the worn one, which falls with its things, for the hands are full
-begin; go 368 427; drag 555 157; shut
+# takes (by the head of its section) the place of the worn one, which falls with its things, for the hands are full
+begin; go 260 41; drag 555 157; shut
 run wear dressed,litter "$S"
 expect wear "bag .*top:jacketx1.*in-top@0,0:beansx1" "the new jacket is on, with what was in it"
 expect wear "\| ground .* [0-9]+:jacketx1\+([3-9]|1[0-9])" "the old one lies there with all it held"
@@ -194,7 +196,7 @@ expect floor "event used: Water bottle" "E drinks"
 expect floor "event dropped: Canned beans" "... with the dropped beans on the floor"
 refuse floor "event picked up" "E leaves the floor alone"
 
-# pictures of the window, to look at, in three frames: the bag; a container; a full pack opened, the largest clothes worn; and a
+# pictures of the window, to look at, in three frames: the bag; a container; a full pack that lies there, the largest clothes worn; and a
 # thing on its way over a cell that takes it (green) and one that does not (red)
 for size in 1280x720 1920x1080 500x900; do
   begin; S+=",[5,0]]"
