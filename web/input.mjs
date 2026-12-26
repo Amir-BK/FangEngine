@@ -16,8 +16,8 @@ export const KEYS = {
 };
 
 // What a key types (fangvk's typing.rs): what a US keyboard has there.
-export const CONSOLE = 0x60, ENTER = 0x0a, BACKSPACE = 0x08, UP = 0x11, DOWN = 0x12;
-const TYPED = { Space: 0x20, Backspace: BACKSPACE, Enter: ENTER, NumpadEnter: ENTER, ArrowUp: UP, ArrowDown: DOWN, Backquote: CONSOLE, F1: CONSOLE };
+export const CONSOLE = 0x60, ENTER = 0x0a, BACKSPACE = 0x08, UP = 0x11, DOWN = 0x12, TAB = 0x09;
+const TYPED = { Space: 0x20, Backspace: BACKSPACE, Enter: ENTER, NumpadEnter: ENTER, ArrowUp: UP, ArrowDown: DOWN, Tab: TAB, Backquote: CONSOLE, F1: CONSOLE };
 function row(codes, characters) {
   codes.forEach((code, i) => (TYPED[code] = characters.charCodeAt(i)));
 }
@@ -26,6 +26,9 @@ row([...[...'1234567890'].map((d) => 'Digit' + d), 'Minus', 'Equal'], '123456789
 row([...letters('QWERTYUIOP'), 'BracketLeft', 'BracketRight'], 'qwertyuiop[]');
 row([...letters('ASDFGHJKL'), 'Semicolon', 'Quote'], "asdfghjkl;'");
 row([...letters('ZXCVBNM'), 'Comma', 'Period', 'Slash'], 'zxcvbnm,./');
+
+// What Shift makes of a key (typing.rs, shifted): the signs that fang's font has.
+const SHIFTED = { Semicolon: ':', Minus: '_', Equal: '+', Slash: '?', Comma: '<', Period: '>', Digit1: '!', Digit3: '#', Digit5: '%', Digit9: '(', Digit0: ')' };
 
 export const RECORD_BYTES = 184;
 // With Ctrl held (throttle down) only these go on to the game, as in bridge/index.html: every other Ctrl+key (reload, close, ...)
@@ -59,7 +62,7 @@ export function createInput() {
       if (!repeat) tapped.add(code);
       let c = TYPED[code];
       if (c === undefined || typed.length >= MOST_TYPED || held.has('ControlLeft') || held.has('ControlRight') || held.has('AltLeft') || held.has('AltRight')) return;
-      if (shift && code === 'Semicolon') c = 0x3a;
+      if (shift && code in SHIFTED) c = SHIFTED[code].charCodeAt(0);
       if (!(repeat && c === CONSOLE)) typed.push(c);
     },
     keyUp(code) {
