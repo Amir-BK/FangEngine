@@ -217,6 +217,19 @@ fn from_where(yaw: f32, dx: f64, dy: f64, horde: bool) -> &'static str {
     }
 }
 
+// The same for a band of people.
+fn raid_from(yaw: f32, dx: f64, dy: f64) -> &'static str {
+    let ahead = -dx * (sin(yaw) as f64) - dy * (cos(yaw) as f64);
+    let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    if side.abs() > ahead.abs() {
+        if side > 0.0 { "Armed people are looking for you: from the right" } else { "Armed people are looking for you: from the left" }
+    } else if ahead > 0.0 {
+        "Armed people are looking for you: ahead"
+    } else {
+        "Armed people are looking for you: behind you"
+    }
+}
+
 const ANOTHER: &str = "Another survivor. Night is close";
 
 impl SurvHud {
@@ -353,6 +366,9 @@ impl SurvHud {
                 self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, false));
             } else if e.kind == EventKind::Horde {
                 self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, true));
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::NpcRaid {
+                self.say(raid_from(game.cam.yaw, e.x - s.player.x, e.y - s.player.y));
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::Brute {
                 self.big = BIG;

@@ -241,6 +241,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::NpcHurt => "npc hurt",
         EventKind::NpcDied => "npc died",
         EventKind::NpcSays => "npc says",
+        EventKind::NpcRaid => "npc raid",
     }
 }
 
@@ -510,6 +511,7 @@ impl Once {
                 self.rings[i].age = -0.45;
             }
             EventKind::NpcSays => self.quiet.push((e.kind, "the words stand over its head")),
+            EventKind::NpcRaid => self.quiet.push((e.kind, "the screen says it")),
             EventKind::PlayerDied => {
                 self.ring(game, "voice", "player_death", chest, 5.0, 1.0);
                 let i = self.ring(game, "blow", "falls", at, 5.0, 1.0);

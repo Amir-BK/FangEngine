@@ -1,48 +1,304 @@
-// survive_npccome - who comes and goes of the NPCs (docs/design/npcs.md, "In the game"): the strangers that live on the island, the bands of bandits that are sent
-// after the player where the mode has it so, and the console's `npc`. Owner: the NPC slice.
+// survive_npccome - who comes and goes of the NPCs (docs/design/npcs.md, "In the game"): the strangers that live on the island, the raids (bands of bandits
+// that look for the player, where the mode has it so), and the console's `npc`.
+//
+// Strangers belong to a chunk, by the world's seed: when the player comes near one that has some, they are put there, out of his sight. Whoever is far off
+// stands still (Survival::npc_awake), and the farthest are forgotten when there are too many. Nobody is kept over a saved game. Owner: the NPC slice.
 
-use fang::math::{cos, sin};
+use fang::math::{cos, sin, TWO_PI};
 use fang::rng::Rng;
-use survival::npc::{Level, Mix, Nature, Role, GIVEN};
+use survival::npc::{Mix, Nature, Role, GIVEN};
+use survival::npcio::LAST_SEEN;
+use worldgen::hash::hash2;
 
 use crate::fingerprint::Mix as Print;
-use crate::survive::{Step, Survival};
-use crate::survive_npcs::{Newcomer, Npc};
+use crate::survive::{EventKind, Step, Survival};
+use crate::survive_npcs::{Newcomer, Npc, Spot, PLAYER};
 use crate::world::World;
+
+const EVERY: f64 = 0.7; // seconds between two looks at the chunks round the player
+const AROUND: i32 = 5; // chunks to each side
+const NOT_NEARER: f64 = 1700.0; // units: nobody turns up closer than this
+const QUIET: f64 = 90.0; // the first seconds of a life
+const WILD: f64 = 1.0 / 260.0; // how many of the chunks without a house have somebody,
+const TOWN: f64 = 1.0 / 60.0; // and of those with one
+const AGAIN: f64 = 1800.0; // seconds until a chunk that has had its strangers may have others
+pub const MOST: usize = 24; // NPCs at a time, the dead too
+const TRIES: usize = 5;
+
+const RAID_FIRST: f64 = 900.0; // seconds into a life
+const RAID_WAIT: f64 = 600.0; // and between two, or up to RAID_SPREAD more
+const RAID_SPREAD: f64 = 420.0;
+const RAID_FROM: f64 = 2300.0; // units from the player they set out,
+const RAID_FARTHER: f64 = 800.0; // or up to so much farther
+const RAID_LOOKS: f64 = 260.0; // seconds they look for him before they go home,
+const RAID_GONE: f64 = 2600.0; // and this far off they are gone
+const RAID_ERROR: f64 = 260.0; // units: they do not know exactly where he is
 
 pub struct Comings {
     pub on: bool, // strangers and raids come by themselves (Npcs::on alone: only whom somebody puts there)
     asked: Vec<Newcomer>, // by the console, to be placed at the next step before the player
+    had: Vec<(i32, i32, f64)>, // chunks whose strangers have come, and when
+    pub age: f64, // seconds of this life
+    look_t: f64,
+    raid_in: f64, // seconds until the next
+    pub raid: Option<Raid>,
+    pub raids: u32, // that have come
     rng: Rng,
+}
+
+// A band that looks for the player.
+#[derive(Clone, Copy)]
+pub struct Raid {
+    pub band: u32,
+    pub left: f64, // seconds until they give it up
 }
 
 impl Comings {
     pub fn new(seed: u32) -> Comings {
-        Comings { on: true, asked: Vec::new(), rng: Rng::new(seed | 1) }
+        Comings { on: true, asked: Vec::new(), had: Vec::new(), age: 0.0, look_t: 0.0, raid_in: RAID_FIRST, raid: None, raids: 0, rng: Rng::new(seed | 1) }
     }
 
     pub(crate) fn mix(&self, m: &mut Print) {
         m.word(self.rng.state as u64);
+        m.int(self.had.len() as i64);
+        m.long(self.raid_in);
     }
 }
 
-pub const SHAPES: &str = "npc scavenger|builder|bandit|fighter [LEVEL] [NATURE] [COUNT]; npc list, clear, tune LEVEL NAME VALUE";
+// Who lives in a chunk: role, nature and how many; None: nobody. `turn`: how often it has been asked before.
+fn lives(seed: u32, cx: i32, cy: i32, turn: i32, houses: bool, share: f64) -> Option<(Role, Nature, usize)> {
+    let salt = (seed as i32) ^ 0x4e50_4353 ^ turn.wrapping_mul(7919);
+    if hash2(cx, cy, salt) >= if houses { TOWN } else { WILD } * share {
+        return None;
+    }
+    let (who, how, many) = (hash2(cx, cy, salt ^ 1), hash2(cx, cy, salt ^ 2), hash2(cx, cy, salt ^ 3));
+    let scavenger = if how < 0.2 { Nature::Friendly } else if how < 0.85 { Nature::Wary } else { Nature::Hostile };
+    let builder = if how < 0.65 { Nature::Friendly } else { Nature::Wary };
+    Some(if houses {
+        if who < 0.42 {
+            (Role::Scavenger, scavenger, 1)
+        } else if who < 0.58 {
+            (Role::Scavenger, scavenger, 2)
+        } else if who < 0.80 {
+            (Role::Builder, builder, 1 + (many * 1.6) as usize)
+        } else {
+            (Role::Bandit, Nature::Hostile, 2 + (many * 2.0) as usize)
+        }
+    } else if who < 0.40 {
+        (Role::Scavenger, scavenger, 1)
+    } else if who < 0.55 {
+        (Role::Scavenger, scavenger, 2)
+    } else {
+        (Role::Bandit, Nature::Hostile, 2 + (many * 3.0) as usize)
+    })
+}
+
+pub const SHAPES: &str = "npc scavenger|builder|bandit|fighter [LEVEL or rookie:3,elite:1] [friendly|wary|hostile] [COUNT]; npc raid, list, clear, watch, tune LEVEL NAME VALUE";
 
 impl Survival {
     // Once a frame.
     pub(crate) fn npcs_come(&mut self, s: &Step, world: &World) {
+        if self.npcs.comes.asked.len() > 0 {
+            self.npcs_asked(world);
+        }
+        if !self.npcs.comes.on || self.dead {
+            return;
+        }
+        self.npcs.comes.age += s.dt;
+        self.raid_step(s, world);
+        self.npcs.comes.look_t -= s.dt;
+        if self.npcs.comes.look_t <= 0.0 {
+            self.npcs.comes.look_t = EVERY;
+            self.npcs_forget();
+            if self.npcs.comes.age > QUIET && self.npcs.list.len() < MOST {
+                self.strangers(s, world);
+            }
+        }
+    }
+
+    // The console's: before the player, side by side.
+    fn npcs_asked(&mut self, world: &World) {
         let asked = std::mem::replace(&mut self.npcs.comes.asked, Vec::new());
         let ahead = [-(sin(self.gaze) as f64), -(cos(self.gaze) as f64)];
         for k in 0..asked.len() {
             let mut c = asked[k];
-            // a few steps before the player, side by side
             let out = 60.0 * (k as f64 - (asked.len() as f64 - 1.0) * 0.5);
             let far = if c.nature == Nature::Hostile { 900.0 } else { 220.0 };
             c.at = [self.player.x + ahead[0] * far - ahead[1] * out, self.player.y + ahead[1] * far + ahead[0] * out, self.player.z];
             c.yaw = self.gaze + 3.1415927;
             self.npc_spawn(world, c);
         }
-        let _ = s;
+    }
+
+    // Too many, or too far: the farthest go first, and never one that can be seen from where the player is.
+    fn npcs_forget(&mut self) {
+        while self.npcs.list.len() > MOST {
+            let mut far = self.npcs.reach * self.npcs.reach;
+            let mut who: Option<usize> = None;
+            for i in 0..self.npcs.list.len() {
+                let p = self.npcs.list[i].place();
+                let d = (p[0] - self.player.x) * (p[0] - self.player.x) + (p[1] - self.player.y) * (p[1] - self.player.y);
+                if d > far {
+                    far = d;
+                    who = Some(i);
+                }
+            }
+            match who {
+                Some(i) => {
+                    self.npcs.list.remove(i);
+                }
+                None => return,
+            }
+        }
+        let now = self.npcs.comes.age;
+        // (after half an hour others may have moved in)
+        self.npcs.comes.had.retain(|h| now - h.2 < AGAIN * 8.0);
+    }
+
+    fn strangers(&mut self, s: &Step, world: &World) {
+        let (px, py) = ((self.player.x / 1000.0).floor() as i32, (self.player.y / 1000.0).floor() as i32);
+        let share = self.mode.strangers;
+        for dy in -AROUND..AROUND + 1 {
+            for dx in -AROUND..AROUND + 1 {
+                let (cx, cy) = (px + dx, py + dy);
+                let slot = match world.get(cx, cy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                let mut turn = 0;
+                let mut lately = false;
+                for h in self.npcs.comes.had.iter() {
+                    if h.0 == cx && h.1 == cy {
+                        turn += 1;
+                        lately = lately || self.npcs.comes.age - h.2 < AGAIN;
+                    }
+                }
+                if lately {
+                    continue;
+                }
+                let (role, nature, count) = match lives(self.seed, cx, cy, turn, world.slots[slot].lots.len() > 0, share) {
+                    Some(l) => l,
+                    None => continue,
+                };
+                for _ in 0..TRIES {
+                    let x = (cx as f64 + 0.1 + 0.8 * self.npcs.comes.rng.next_f32() as f64) * 1000.0;
+                    let y = (cy as f64 + 0.1 + 0.8 * self.npcs.comes.rng.next_f32() as f64) * 1000.0;
+                    let (ux, uy) = (x - self.player.x, y - self.player.y);
+                    if ux * ux + uy * uy < NOT_NEARER * NOT_NEARER || !self.arrival_ok(world, &s.aim, x, y, 14.0) {
+                        continue;
+                    }
+                    self.npc_group(world, role, nature, count, [x, y]);
+                    let now = self.npcs.comes.age;
+                    self.npcs.comes.had.push((cx, cy, now));
+                    return; // (one group in a look)
+                }
+            }
+        }
+    }
+
+    // A group of one kind round a place; its levels by the nights the player has lived through, and the first one better by one. Their band, 0 for one alone.
+    fn npc_group(&mut self, world: &World, role: Role, nature: Nature, count: usize, at: [f64; 2]) -> u32 {
+        let mix = Mix::after(self.night.lived);
+        let band = if count > 1 { self.npcs.next_band } else { 0 };
+        if band != 0 {
+            self.npcs.next_band += 1;
+        }
+        let yaw = self.npcs.comes.rng.next_f32() * TWO_PI;
+        for k in 0..count {
+            let drawn = mix.draw(self.npcs.comes.rng.next_f32() as f64);
+            let level = if k == 0 && count > 1 { drawn.up() } else { drawn };
+            // (round the first, where it is free)
+            let mut spot = at;
+            for t in 0..6 {
+                if k == 0 {
+                    break;
+                }
+                let a = (k as f32) * 2.1 + (t as f32) * 0.9;
+                let (x, y) = (at[0] + 55.0 * cos(a) as f64, at[1] + 55.0 * sin(a) as f64);
+                let (mut cx, mut cy) = (x, y);
+                let z = world.footing(x, y);
+                if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z >= world.water(x, y) && !world.inside_building(x, y, z + 10.0, &mut self.scratch) && !world.collide_circle(&mut cx, &mut cy, 14.0, z, &mut self.scratch) {
+                    spot = [x, y];
+                    break;
+                }
+            }
+            self.npc_spawn(world, Newcomer { role: role, nature: nature, level: level, band: band, number: k as u8, at: [spot[0], spot[1], 0.0], indoors: false, yaw: yaw, kit: true });
+        }
+        band
+    }
+
+    // The bands that look for the player.
+    fn raid_step(&mut self, s: &Step, world: &World) {
+        if let Some(r) = self.npcs.comes.raid {
+            let mut up = 0;
+            let mut fights = false;
+            for n in self.npcs.list.iter() {
+                if n.band == r.band && !n.dead {
+                    up += 1;
+                    fights = fights || n.eyes.known.iter().any(|k| k.what == survival::npcio::PERSON && k.id == PLAYER && k.since < 20.0);
+                }
+            }
+            let left = if fights { r.left } else { r.left - s.dt };
+            if up == 0 {
+                self.npcs.comes.raid = None;
+                return;
+            }
+            self.npcs.comes.raid = Some(Raid { band: r.band, left: left });
+            if left <= 0.0 && left > -s.dt * 1.5 {
+                // home: away from the player, and out of the world when nobody sees them go
+                for n in self.npcs.list.iter_mut() {
+                    if n.band == r.band {
+                        let p = n.place();
+                        let (ux, uy) = (p[0] - self.player.x, p[1] - self.player.y);
+                        let d = (ux * ux + uy * uy).sqrt().max(1.0);
+                        n.eyes.sent = Some(Spot { what: LAST_SEEN, id: r.band, at: [p[0] + ux / d * 2000.0, p[1] + uy / d * 2000.0, p[2]], worth: 1.0, side: 0 });
+                    }
+                }
+            }
+            if left < -5.0 {
+                let me = self.player;
+                self.npcs.list.retain(|n| {
+                    let p = n.place();
+                    let d = (p[0] - me.x) * (p[0] - me.x) + (p[1] - me.y) * (p[1] - me.y);
+                    n.band != r.band || n.dead || d < RAID_GONE * RAID_GONE
+                });
+                if left < -240.0 {
+                    self.npcs.comes.raid = None; // (whoever is left stays, as a stranger)
+                }
+            }
+            return;
+        }
+        if !self.mode.raids && self.npcs.comes.raid_in > 0.0 {
+            return;
+        }
+        self.npcs.comes.raid_in -= s.dt;
+        if self.npcs.comes.raid_in > 0.0 || self.npcs.list.len() + 5 > MOST {
+            return;
+        }
+        for _ in 0..TRIES {
+            let turn = self.npcs.comes.rng.next_f32() * TWO_PI;
+            let far = RAID_FROM + RAID_FARTHER * self.npcs.comes.rng.next_f32() as f64;
+            let (x, y) = (self.player.x + cos(turn) as f64 * far, self.player.y + sin(turn) as f64 * far);
+            if !self.arrival_ok(world, &s.aim, x, y, 14.0) {
+                continue;
+            }
+            let more = (self.night.lived as usize).min(2);
+            let count = 2 + more + if self.npcs.comes.rng.next_f32() < 0.4 { 1 } else { 0 };
+            let band = self.npc_group(world, Role::Bandit, Nature::Hostile, count, [x, y]);
+            let (a, b) = (self.npcs.comes.rng.next_f32() as f64 - 0.5, self.npcs.comes.rng.next_f32() as f64 - 0.5);
+            let at = [self.player.x + a * 2.0 * RAID_ERROR, self.player.y + b * 2.0 * RAID_ERROR, self.player.z];
+            for n in self.npcs.list.iter_mut() {
+                if n.band == band {
+                    n.eyes.sent = Some(Spot { what: LAST_SEEN, id: band, at: at, worth: 1.0, side: 0 });
+                }
+            }
+            self.npcs.comes.raid = Some(Raid { band: band, left: RAID_LOOKS });
+            self.npcs.comes.raids += 1;
+            self.npcs.comes.raid_in = RAID_WAIT + RAID_SPREAD * self.npcs.comes.rng.next_f32() as f64;
+            self.event(EventKind::NpcRaid, x, y, world.footing(x, y), count as f64);
+            return;
+        }
+        self.npcs.comes.raid_in = 0.4; // no good place: again in a moment
     }
 
     // `npc ...` of the console.
@@ -54,16 +310,30 @@ impl Survival {
         if words.len() == 0 {
             return SHAPES.to_string();
         }
-        if words[0] == "clear" {
-            self.npcs.list.clear();
-            return "all gone".to_string();
-        }
-        if words[0] == "list" {
-            return self.npc_list();
-        }
-        if words[0] == "tune" {
-            let wrong = self.npcs.skills.tune(&words[1..].join(" "));
-            return if wrong.len() == 0 && words.len() > 1 { "from the next one on".to_string() } else { "npc tune LEVEL NAME VALUE".to_string() };
+        match words[0] {
+            "clear" => {
+                self.npcs.list.clear();
+                self.npcs.comes.raid = None;
+                return "all gone".to_string();
+            }
+            "list" => return self.npc_list(),
+            "watch" => {
+                self.npcs.watch = !self.npcs.watch;
+                return if self.npcs.watch { "what they know stands over their heads".to_string() } else { "no longer".to_string() };
+            }
+            "raid" => {
+                self.npcs.comes.raid = None;
+                self.npcs.comes.raid_in = 0.0;
+                return "a band is on its way".to_string();
+            }
+            "tune" => {
+                let wrong = self.npcs.skills.tune(&words[1..].join(" "));
+                if wrong.len() > 0 || words.len() < 2 {
+                    return format!("npc tune LEVEL|all NAME VALUE; the names: {}", survival::npc::NAMES.join(" "));
+                }
+                return "from the next one on".to_string();
+            }
+            _ => {}
         }
         let role = match Role::find(words[0]) {
             Some(r) => r,
@@ -83,7 +353,7 @@ impl Survival {
                 return SHAPES.to_string();
             }
         }
-        let band = if count > 1 || role == Role::Bandit { self.npcs.next_band } else { 0 };
+        let band = if count > 1 { self.npcs.next_band } else { 0 };
         if band != 0 {
             self.npcs.next_band += 1;
         }
@@ -108,11 +378,6 @@ impl Survival {
         let p = n.place();
         let far = ((p[0] - self.player.x) * (p[0] - self.player.x) + (p[1] - self.player.y) * (p[1] - self.player.y)).sqrt() * 0.03;
         let state = if n.dead { "dead".to_string() } else { format!("hp {}", n.needs.health.ceil() as i64) };
-        format!("{} ({} {} {}) {} m, {}, {}", GIVEN[n.name as usize], n.nature.name(), n.level.name(), n.role.name(), far.round() as i64, state, survival::weapon::def(n.hands.weapon).name)
+        format!("{} ({} {} {}) {} m, {}, {}, {}", GIVEN[n.name as usize], n.nature.name(), n.level.name(), n.role.name(), far.round() as i64, state, survival::weapon::def(n.hands.weapon).name, n.mood())
     }
-}
-
-// A level's name, for who asks without the types at hand.
-pub fn level_named(word: &str) -> Option<Level> {
-    Level::find(word)
 }

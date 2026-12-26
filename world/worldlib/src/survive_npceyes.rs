@@ -67,6 +67,7 @@ pub struct Eyes {
     pub known: Vec<Known>,
     pub grudges: Vec<u32>, // people who have hurt it or its band
     pub spots: Vec<Spot>,  // as the last View offers them
+    pub sent: Option<Spot>, // somewhere it has been sent, until it is there
     pub struck: f64,       // seconds since it was last hurt,
     pub struck_at: [f64; 3], // from where
     pub passed: f64,       // and since a round last went close by
@@ -80,7 +81,7 @@ pub struct Eyes {
 
 impl Eyes {
     pub fn new() -> Eyes {
-        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, look_t: 0.0, places_t: 0.0 }
+        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), sent: None, struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, look_t: 0.0, places_t: 0.0 }
     }
 
     // Place `k` of the last View.
@@ -441,7 +442,8 @@ impl Survival {
         let base = match side(n, k.id, self.npc_band_of(k.id)) {
             FOE => 4.0,
             STRANGER => 1.0,
-            _ => 0.05,
+            // (a friend in the line of the gun has to be thought of)
+            _ => if k.seen && d < 1200.0 && (bearing(n.look, k.at[0] - n.place()[0], k.at[1] - n.place()[1]).abs() as f64) < 0.25 { 2.5 } else { 0.05 },
         };
         base * if k.seen { 1.6 } else { 1.0 / (1.0 + k.since * 0.2) } * if k.aims { 1.5 } else { 1.0 } * k.sure.max(0.2) / (0.4 + d / 1500.0)
     }
@@ -521,6 +523,13 @@ impl Survival {
             let deep = (z.radius * 0.6).min(d);
             let u = if d > 1.0 { [dx / d, dy / d] } else { [0.0, 0.0] };
             spots.push(Spot { what: ZONE, id: 1, at: [z.x + u[0] * deep, z.y + u[1] * deep, here[2]], worth: if d > z.radius * 0.85 { 1.0 } else { 0.1 }, side: 0 });
+        }
+        if let Some(s) = n.eyes.sent {
+            if flat(here, s.at) < 120.0 || n.going.lost && n.going.goal == Some(s) {
+                n.eyes.sent = None;
+            } else if worst.is_none() {
+                spots.push(s);
+            }
         }
         if worst.is_none() {
             self.npc_errands(world, n, &mut spots);

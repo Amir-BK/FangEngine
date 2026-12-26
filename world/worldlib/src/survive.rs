@@ -158,6 +158,7 @@ pub enum EventKind {
     NpcHurt,      // or is hurt: the health it cost
     NpcDied,      // or dies: its number
     NpcSays,      // or says something: survival::npcio::WARN ...
+    NpcRaid,      // a band sets out to look for the player: how many
 }
 
 #[derive(Clone, Copy)]

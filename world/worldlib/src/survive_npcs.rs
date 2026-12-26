@@ -13,7 +13,7 @@ use survival::item;
 use survival::needs::{End, Exertion, Needs};
 use survival::npc::{self, Level, Nature, Role, Skill, Skills};
 use survival::npcio::{Controls, View, BARE, BLADE, GO_ON, GUN, NOTHING, PLACES, STAY};
-use survival::npcmind::Script;
+use survival::npcmind::{self, Script};
 use survival::senses;
 use survival::weapon;
 
@@ -134,6 +134,17 @@ impl Npc {
         }
     }
 
+    // Controls::goal, of the places its eyes offer now.
+    fn goes(&mut self, goal: u8) {
+        if goal == STAY {
+            self.going.stop();
+        } else if goal != GO_ON && (goal as usize) < PLACES {
+            if let Some(spot) = self.eyes.offered(goal as usize) {
+                self.going.go_to(spot);
+            }
+        }
+    }
+
     pub fn place(&self) -> [f64; 3] {
         self.feet.place()
     }
@@ -155,6 +166,14 @@ impl Npc {
 
     pub fn swims(&self) -> bool {
         self.feet.state & walker::SWIMS != 0
+    }
+
+    // What it is about, in a word.
+    pub fn mood(&self) -> &'static str {
+        match &self.driver {
+            Driver::Script(s) => npcmind::mood_name(s.mood),
+            _ => "driven",
+        }
     }
 
     pub fn climbs(&self) -> bool {
@@ -221,6 +240,7 @@ pub struct Npcs {
     pub on: bool,
     pub list: Vec<Npc>,
     pub skills: Skills,
+    pub watch: bool,  // the console's: what they know stands over their heads
     pub ghost: bool,  // the arena's: the player is not there, for people as for zombies
     pub reach: f64,   // how far from the player they are awake (AWAKE)
     pub people: Vec<Person>,
@@ -242,7 +262,7 @@ pub struct Npcs {
 
 impl Npcs {
     pub fn new(seed: u32) -> Npcs {
-        Npcs { on: false, list: Vec::new(), skills: Skills::new(), ghost: false, reach: AWAKE, people: Vec::new(), was: [0.0, 0.0], body: None, near: Vec::new(), ways: Ways::new(), heard: Vec::new(), zone: None, comes: Comings::new(seed ^ 0x3a1d), tick: 0, left: 0.0, next_id: FIRST, next_band: 1, fallen: 0, slain: 0, rng: Rng::new(seed | 1) }
+        Npcs { on: false, list: Vec::new(), skills: Skills::new(), watch: false, ghost: false, reach: AWAKE, people: Vec::new(), was: [0.0, 0.0], body: None, near: Vec::new(), ways: Ways::new(), heard: Vec::new(), zone: None, comes: Comings::new(seed ^ 0x3a1d), tick: 0, left: 0.0, next_id: FIRST, next_band: 1, fallen: 0, slain: 0, rng: Rng::new(seed | 1) }
     }
 
     // Where in the list number `id` is; None: gone, or it is the one that takes its step now.
@@ -465,22 +485,22 @@ impl Survival {
         } else if self.npc_awake(world, &n) {
             n.age += STEP;
             n.said_t = (n.said_t - STEP).max(0.0);
+            // (whoever drives it from outside chose among the places of the View it was shown: the last one)
+            if let Driver::Outside = n.driver {
+                n.goes(n.controls.sound().goal);
+            }
             self.npc_senses(world, &mut n);
             self.npc_way(world, &mut n);
             self.npc_view(world, &mut n);
-            let answer = match &mut n.driver {
-                Driver::Script(s) => s.think(&n.view),
-                Driver::Own(f, state) => f(&n.view, state),
-                Driver::Outside => n.controls,
+            let (answer, outside) = match &mut n.driver {
+                Driver::Script(s) => (s.think(&n.view), false),
+                Driver::Own(f, state) => (f(&n.view, state), false),
+                Driver::Outside => (n.controls, true),
             };
             let c = answer.sound();
             n.controls = c;
-            if c.goal == STAY {
-                n.going.stop();
-            } else if c.goal != GO_ON && (c.goal as usize) < PLACES {
-                if let Some(spot) = n.eyes.offered(c.goal as usize) {
-                    n.going.go_to(spot);
-                }
+            if !outside {
+                n.goes(c.goal);
             }
             if c.say != NOTHING && n.said_t <= 0.0 {
                 n.said = c.say;

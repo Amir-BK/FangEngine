@@ -17,11 +17,18 @@ fn walked() -> (f64, u64, usize) {
     let (x, y) = (g.ch.x, g.ch.y);
     let s = g.survival.as_mut().unwrap();
     let a = s.npc_spawn(&g.world, one(Role::Fighter, x + 100.0, y, 0.0));
-    let _ = s.npc_spawn(&g.world, one(Role::Fighter, x + 100.0, y - 500.0, 3.1415));
     let from = survival(&mut g).npcs.list[0].place();
     let mut far: f64 = 0.0;
     let mut knew = 0;
-    for _ in 0..300 {
+    for k in 0..420 {
+        // alone for ten seconds, then there is another one before it
+        if k == 300 {
+            let s = survival(&mut g);
+            let (p, look) = (s.npcs.list[0].place(), s.npcs.list[0].look);
+            let (dx, dy) = (-(fang::math::sin(look) as f64), -(fang::math::cos(look) as f64));
+            let s = g.survival.as_mut().unwrap();
+            let _ = s.npc_spawn(&g.world, one(Role::Fighter, p[0] + dx * 300.0, p[1] + dy * 300.0, look + 3.1415));
+        }
         step(&mut g);
         let s = survival(&mut g);
         if let Some(i) = s.npcs.at(a) {

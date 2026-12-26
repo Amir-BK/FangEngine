@@ -1,11 +1,38 @@
 // npcmind - the scripted driver of an NPC (docs/design/npcs.md): from its View to its Controls. Pure: it has its skill, its nature and role, its own dice and
-// what it remembers, and knows nothing of the world but the View. Owner: the NPC slice.
+// what it remembers, and knows nothing of the world but the View. Laying the gun is npcaim.rs; everything else one decides is here.
+//
+// It is in one Mood at a time. `decide` changes the mood from whom it knows of and how it stands; each mood then has one function that works the
+// Controls. What separates a rookie from an elite are the numbers of its Skill, never a rule of its own. Owner: the NPC slice.
 
+use fang::math::PI;
 use fang::rng::Rng;
 
 use crate::npc::{Nature, Role, Skill};
 use crate::npcaim::Aimer;
-use crate::npcio::{Controls, View, NOWHERE, POST};
+use crate::npcio::{wrap, Contact, Controls, Hand, View, AWAY, BODY, CONTACT, COVER, FLEES, FOE, FRIEND, GO_ON, GREET, GUN, HOUSE, KNOWN, LAST_SEEN, LEADER, NOWHERE, OPENING, PERSON, PLACES, RELOADS, STAY, STRANGER, THING, WARN, WAYS, ZOMBIE, ZONE};
+use crate::weapon;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mood {
+    Day,    // about its business
+    Wonder, // has heard or felt something: stands and looks
+    Warn,   // a stranger comes too near
+    Fight,  // has a foe before it
+    Hide,   // behind cover, or on the way there
+    Peek,   // steps out of it
+    Search, // the foe is out of sight
+    Flee,
+}
+
+const ZOMBIE_NEAR: f32 = 330.0; // units: a zombie this near has to be dealt with
+const HORDE: usize = 4; // so many of them, and it runs
+const WARN_AT: f32 = 520.0; // a wary one speaks up this near,
+const WARN_AIMED: f32 = 1500.0; // or this far off when a gun is laid on it,
+const TOO_NEAR: f32 = 260.0; // and shoots who comes nearer than this all the same
+const WARN_FOR: f32 = 2.0; // seconds after its warning
+const HOLDS_FIRE: f32 = 6.0; // seconds without a shot after which any chance is good enough
+const GIVEN_UP: usize = 6; // places it remembers not to have reached
+const GIVE_UP: f32 = 40.0; // seconds it does not try them again
 
 pub struct Script {
     pub skill: Skill,
@@ -13,27 +40,855 @@ pub struct Script {
     pub nature: Nature,
     pub rng: Rng,
     pub aimer: Aimer,
+    pub mood: Mood,
+    pub t: f32, // seconds in it
+    foe: (u8, u32), // whom it is after: Contact::what and id
+    hates: Vec<u32>, // strangers that did not heed its warning
+    warned: Vec<u32>,
+    greeted: Vec<u32>,
+    // the trigger
+    quiet: f32,  // seconds since it last pulled it,
+    burst: f32,  // rounds of this burst still to come,
+    pause: f32,  // and seconds until the next one
+    down: bool,  // it was pulled in the last step
+    // the feet
+    strafe: f32, // 1 left, -1 right
+    strafe_t: f32,
+    round: f32,  // which way it goes round a foe: 1, -1, 0 straight
+    plan: (u8, u32), // the place it goes to: Place::what and id
+    plan_t: f32,
+    lost: Vec<(u8, u32, f32)>,
+    // the head
+    look: f32,   // while it looks about: how far it still turns
+    look_t: f32,
+    hide_for: f32,
+    out_for: f32,
+    said: f32,
 }
 
 impl Script {
     pub fn new(skill: Skill, role: Role, nature: Nature, seed: u32) -> Script {
-        Script { skill: skill, role: role, nature: nature, rng: Rng::new(seed | 1), aimer: Aimer::new(seed ^ 0x51ab) }
+        let mut rng = Rng::new(seed | 1);
+        let side = if rng.next_f32() < 0.5 { 1.0 } else { -1.0 };
+        Script {
+            skill: skill,
+            role: role,
+            nature: nature,
+            rng: rng,
+            aimer: Aimer::new(seed ^ 0x51ab),
+            mood: Mood::Day,
+            t: 0.0,
+            foe: (0, 0),
+            hates: Vec::new(),
+            warned: Vec::new(),
+            greeted: Vec::new(),
+            quiet: 0.0,
+            burst: 0.0,
+            pause: 0.0,
+            down: false,
+            strafe: side,
+            strafe_t: 0.0,
+            round: 0.0,
+            plan: (NOWHERE, 0),
+            plan_t: 0.0,
+            lost: Vec::new(),
+            look: 0.0,
+            look_t: 1.0,
+            hide_for: 0.0,
+            out_for: 0.0,
+            said: 0.0,
+        }
     }
 
     // One step of a 30th of a second.
     pub fn think(&mut self, v: &View) -> Controls {
+        let dt = v.dt;
+        self.t += dt;
+        self.quiet += dt;
+        self.said += dt;
+        self.pause -= dt;
+        self.strafe_t -= dt;
+        self.plan_t -= dt;
+        self.look_t -= dt;
+        for l in self.lost.iter_mut() {
+            l.2 -= dt;
+        }
+        self.lost.retain(|l| l.2 > 0.0);
         let mut c = Controls::still();
-        if v.way.what == NOWHERE || v.way.there || !v.way.on {
-            for k in 0..v.places.len() {
-                if v.places[k].what == POST {
-                    c.goal = k as u8;
+        c.hand = if v.arm.has_gun { Hand::Gun } else { Hand::Blade };
+        let foe = self.pick(v);
+        self.decide(v, foe, &mut c);
+        match self.mood {
+            Mood::Day => self.day(v, &mut c),
+            Mood::Wonder => self.wonders(v, &mut c),
+            Mood::Warn => self.warns(v, &mut c),
+            Mood::Fight => self.fights(v, foe, &mut c),
+            Mood::Hide => self.hides(v, foe, &mut c),
+            Mood::Peek => self.peeks(v, foe, &mut c),
+            Mood::Search => self.searches(v, &mut c),
+            Mood::Flee => self.flees(v, foe, &mut c),
+        }
+        if !c.aim {
+            self.aimer.drop();
+        }
+        self.down = c.fire;
+        c
+    }
+
+    fn roll(&mut self) -> f64 {
+        self.rng.next_f32() as f64
+    }
+
+    fn between(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.rng.next_f32()
+    }
+
+    fn to(&mut self, mood: Mood) {
+        if self.mood != mood {
+            self.mood = mood;
+            self.t = 0.0;
+        }
+    }
+
+    fn says(&mut self, c: &mut Controls, what: u8, again: f32) {
+        if self.said > again {
+            c.say = what;
+            self.said = 0.0;
+        }
+    }
+
+    fn is_foe(&self, o: &Contact) -> bool {
+        o.what == ZOMBIE || o.side == FOE || (o.side == STRANGER && self.hates.contains(&o.id))
+    }
+
+    // Whom it has to deal with now, by the number in View::known.
+    fn pick(&mut self, v: &View) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        let mut most = 0.0;
+        for k in 0..KNOWN {
+            let o = v.known[k];
+            if !o.is() || o.sure < 1.0 || !self.is_foe(&o) {
+                continue;
+            }
+            let mut s = if o.what == ZOMBIE {
+                if o.age > 0.0 || o.distance > ZOMBIE_NEAR {
+                    continue;
+                }
+                4.0 * (1.0 - o.distance / 420.0)
+            } else {
+                2.0 / (0.3 + o.distance / 1000.0) * if o.age <= 0.0 { 1.5 } else { 1.0 / (1.0 + 0.3 * o.age) } * if o.aims { 1.4 } else { 1.0 }
+            };
+            if (o.what, o.id) == self.foe {
+                s *= 1.4;
+            }
+            if s > most {
+                most = s;
+                best = Some(k);
+            }
+        }
+        let next = match best {
+            Some(k) => (v.known[k].what, v.known[k].id),
+            None => (0, 0),
+        };
+        if next != self.foe {
+            self.foe = next;
+            self.round = 0.0;
+            if next.0 == PERSON && self.roll() < self.skill.flank {
+                self.round = if v.band.size > 1 { if v.band.number % 2 == 0 { 1.0 } else { -1.0 } } else { self.strafe };
+            }
+        }
+        best
+    }
+
+    // How it stands against those it knows of: over 1 it is the stronger.
+    fn odds(&self, v: &View) -> f32 {
+        let armed = if v.arm.has_gun && v.arm.loaded + v.arm.spare > 0 { 1.0 } else if v.arm.has_blade { 0.4 } else { 0.25 };
+        let mine = v.me.health / 100.0 * armed * (0.7 + 0.6 * v.me.level) * (1.0 + 0.8 * (v.band.near as f32 - 1.0).max(0.0));
+        let mut theirs = 0.0;
+        for o in v.known.iter() {
+            if !o.is() || !self.is_foe(o) || o.age > 8.0 {
+                continue;
+            }
+            theirs += if o.what == ZOMBIE { if o.distance < ZOMBIE_NEAR { 0.18 } else { 0.0 } } else if o.holds == GUN { 0.8 } else { 0.45 };
+        }
+        if theirs > 0.0 { mine / theirs } else { 9.0 }
+    }
+
+    fn zombies(&self, v: &View) -> usize {
+        let mut n = 0;
+        for o in v.known.iter() {
+            if o.what == ZOMBIE && o.age <= 0.0 && o.distance < ZOMBIE_NEAR {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    // The best place of a kind that is offered.
+    fn place(&self, v: &View, what: u8) -> Option<usize> {
+        for k in 0..PLACES {
+            if v.places[k].what == what && !self.gave_up(what, v.places[k].id) {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    fn gave_up(&self, what: u8, id: u32) -> bool {
+        self.lost.iter().any(|l| l.0 == what && l.1 == id)
+    }
+
+    // ---- what mood it is in -------------------------------------------------------------------------------------------------------------
+
+    fn decide(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        let fighter = self.role == Role::Fighter;
+        if let Some(k) = foe {
+            let o = v.known[k];
+            let seen = o.age <= 0.0;
+            // is this one worth running from?
+            let need = 1.35 - 1.3 * self.skill.courage as f32;
+            let weak = v.me.health < self.skill.flee as f32 && (o.what == PERSON || self.zombies(v) > 1);
+            let run = !fighter && (weak || (o.what == PERSON && self.odds(v) < need) || (o.what == ZOMBIE && self.zombies(v) >= HORDE));
+            if self.mood == Mood::Flee {
+                // once it runs it runs, unless it is caught
+                if self.t > 6.0 && !run || o.what == ZOMBIE && o.distance < 75.0 || (v.me.winded && o.distance < 220.0 && seen) {
+                    self.to(Mood::Fight);
+                }
+                return;
+            }
+            if run && (self.place(v, AWAY).is_some() || o.what == ZOMBIE) && !(o.distance < 90.0 && v.me.winded) {
+                self.to(Mood::Flee);
+                self.says(c, FLEES, 8.0);
+                return;
+            }
+            match self.mood {
+                Mood::Hide | Mood::Peek => {
+                    if o.what == ZOMBIE {
+                        self.to(Mood::Fight);
+                    }
+                }
+                Mood::Fight => {
+                    if !seen && self.t > 0.3 && o.age > 0.7 {
+                        self.to(Mood::Search);
+                    } else if o.what == PERSON && self.t > self.out_for && self.wants_cover(v) {
+                        self.hide_for = self.between(0.6, 1.2) + 1.6 * self.skill.caution as f32;
+                        self.to(Mood::Hide);
+                    }
+                }
+                Mood::Search => {
+                    if seen {
+                        self.out_for = self.between(0.8, 2.2);
+                        self.to(Mood::Fight);
+                    }
+                }
+                _ => {
+                    if v.band.size > 1 && seen {
+                        self.says(c, CONTACT, 10.0);
+                    }
+                    self.out_for = self.between(0.5, 1.5);
+                    self.to(if seen { Mood::Fight } else { Mood::Search });
+                }
+            }
+            return;
+        }
+        match self.mood {
+            Mood::Flee => {
+                if self.t > 5.0 {
+                    self.to(Mood::Day);
+                }
+                return;
+            }
+            Mood::Fight | Mood::Hide | Mood::Peek | Mood::Search => self.to(Mood::Day),
+            _ => {}
+        }
+        // hurt, or shot at, by nobody it knows of; or a noise
+        if (v.struck < 0.3 || v.passed < 0.3) && self.mood != Mood::Wonder {
+            self.to(Mood::Wonder);
+            return;
+        }
+        if self.stranger(v).is_some() {
+            if self.mood != Mood::Warn {
+                self.to(Mood::Warn);
+            }
+            return;
+        }
+        if self.mood == Mood::Warn {
+            self.to(Mood::Day);
+        }
+        let n = v.noises[0];
+        if self.mood == Mood::Day && n.age < 0.2 && self.t > 1.5 && (n.loud > 600.0 || n.distance < 420.0) {
+            self.to(Mood::Wonder);
+        }
+        if self.mood == Mood::Wonder && self.t > 1.5 + 2.5 * self.skill.caution as f32 {
+            self.to(Mood::Day);
+        }
+    }
+
+    // Under fire, hurt or with an empty gun, and something to stand behind.
+    fn wants_cover(&mut self, v: &View) -> bool {
+        let pressed = v.struck < 1.5 || v.passed < 1.0;
+        let empty = v.arm.gun && (v.arm.loaded == 0 || v.arm.reload > 0.0);
+        let hurt = v.me.health < self.skill.heal as f32 && v.me.bandages > 0;
+        if !(pressed || empty || hurt) {
+            return false;
+        }
+        match self.place(v, COVER) {
+            Some(k) => v.places[k].distance < 480.0 && self.roll() < self.skill.caution * 0.08 * if hurt || empty { 2.0 } else { 1.0 },
+            None => false,
+        }
+    }
+
+    // A stranger that a wary one has to speak to: too near, or with a gun laid on it.
+    fn stranger(&self, v: &View) -> Option<usize> {
+        if self.nature != Nature::Wary {
+            return None;
+        }
+        for k in 0..KNOWN {
+            let o = v.known[k];
+            if o.what == PERSON && o.side == STRANGER && o.age <= 0.0 && o.sure >= 1.0 && (o.distance < WARN_AT || (o.aims && o.distance < WARN_AIMED)) {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    // ---- what it does in each -----------------------------------------------------------------------------------------------------------
+
+    // Turns the head towards a bearing, as fast as it is worth: 1 at once .. 0 leisurely.
+    fn face(&self, v: &View, bearing: f32, haste: f32, c: &mut Controls) {
+        let most = (1.6 + haste * (self.skill.swing as f32 - 1.6).max(0.0)) * v.dt;
+        let want = bearing * (0.12 + 0.2 * haste);
+        c.turn = want.max(-most).min(most);
+        c.tilt = (-v.me.pitch * 0.1).max(-most).min(most);
+    }
+
+    // Looks about where it stands.
+    fn looks_about(&mut self, v: &View, c: &mut Controls) {
+        if self.look_t <= 0.0 {
+            self.look = self.between(-1.4, 1.4);
+            self.look_t = self.between(1.2, 3.5);
+        }
+        let step = self.look.max(-1.6 * v.dt).min(1.6 * v.dt);
+        self.look -= step;
+        c.turn = step;
+        c.tilt = -v.me.pitch * 0.1;
+    }
+
+    // The way nearest to `bearing` that it can walk; None: hemmed in there.
+    fn open_way(&self, v: &View, bearing: f32, room: f32) -> Option<f32> {
+        let part = 2.0 * PI / WAYS as f32;
+        for off in [0, 1, -1, 2, -2, 3, -3, 4, -4] {
+            let b = wrap(bearing + off as f32 * part);
+            let k = ((b / part + WAYS as f32 + 0.5).floor() as usize) % WAYS;
+            if v.room[k] >= room {
+                return Some(b);
+            }
+        }
+        None
+    }
+
+    fn walks(&self, v: &View, bearing: f32, c: &mut Controls) {
+        if let Some(b) = self.open_way(v, bearing, 40.0) {
+            c.walk(b, 1.0);
+        }
+    }
+
+    // Sets out for place `k` and follows the way there. True: it has got there.
+    fn goes(&mut self, v: &View, k: usize, c: &mut Controls) -> bool {
+        let p = v.places[k];
+        self.plan = (p.what, p.id);
+        c.goal = k as u8;
+        if v.way.what != p.what || v.way.id != p.id {
+            return false; // (the way is known from the next step on)
+        }
+        if v.way.there {
+            return true;
+        }
+        if !v.way.on {
+            if self.lost.len() >= GIVEN_UP {
+                self.lost.remove(0);
+            }
+            self.lost.push((p.what, p.id, GIVE_UP));
+            self.plan = (NOWHERE, 0);
+            return false;
+        }
+        c.walk(v.way.bearing, 1.0);
+        false
+    }
+
+    fn day(&mut self, v: &View, c: &mut Controls) {
+        // what cannot wait: wounds, then hunger, then the magazine
+        if v.me.bandages > 0 && (v.me.bleeding > 0 || v.me.health < self.skill.heal as f32) {
+            c.hand = Hand::Bandage;
+            c.sneak = true;
+            c.goal = STAY;
+            self.looks_about(v, c);
+            return;
+        }
+        if v.me.meals > 0 && (v.me.food < 45.0 || v.me.water < 45.0) {
+            c.hand = Hand::Meal;
+            c.goal = STAY;
+            self.looks_about(v, c);
+            return;
+        }
+        if v.arm.gun && v.arm.loaded < v.arm.magazine && v.arm.spare > 0 && v.arm.reload <= 0.0 {
+            c.reload = true;
+        }
+        if self.nature == Nature::Friendly {
+            for o in v.known.iter() {
+                if o.what == PERSON && o.side == STRANGER && o.age <= 0.0 && o.sure >= 1.0 && o.distance < 420.0 && !self.greeted.contains(&o.id) {
+                    self.greeted.push(o.id);
+                    self.said = 1.0e6;
+                    self.says(c, GREET, 0.0);
                 }
             }
         }
-        if v.way.on && !v.way.there {
-            c.turn = v.way.bearing.max(-0.15).min(0.15);
-            c.walk(v.way.bearing, 1.0);
+        // where to: what does most good for the way there. It keeps to its choice unless there is something clearly better
+        let mut best: Option<usize> = None;
+        let mut most = -1.0e9;
+        for k in 0..PLACES {
+            let p = v.places[k];
+            if p.what == NOWHERE || p.what == COVER || p.what == AWAY || self.gave_up(p.what, p.id) {
+                continue;
+            }
+            // (a noise: whoever looks for a fight goes to see, the others would rather not)
+            if p.what == LAST_SEEN && !(self.nature == Nature::Hostile || self.role == Role::Fighter) {
+                continue;
+            }
+            // one near its leader minds its own business
+            if p.what == LEADER && p.distance < 90.0 && self.plan.0 != LEADER {
+                continue;
+            }
+            let mut s = p.worth - p.distance / 5000.0;
+            if (p.what, p.id) == self.plan {
+                s += 0.12;
+            }
+            if s > most {
+                most = s;
+                best = Some(k);
+            }
         }
-        c
+        let k = match best {
+            Some(k) => k,
+            None => {
+                self.looks_about(v, c);
+                return;
+            }
+        };
+        let p = v.places[k];
+        if self.goes(v, k, c) {
+            if p.what == THING || p.what == BODY || p.what == HOUSE || p.what == OPENING {
+                c.act = true;
+            }
+            self.looks_about(v, c);
+            return;
+        }
+        if c.ahead != 0.0 || c.aside != 0.0 {
+            self.face(v, v.way.bearing, 0.4, c);
+            // quietly past zombies that have not noticed it; and nobody dawdles outside of the circle, or far behind the leader
+            let hurry = p.what == ZONE && v.zone.outside || p.what == LEADER && p.distance > 450.0;
+            c.sprint = hurry && v.me.stamina > 25.0;
+            if !hurry && self.skill.caution > 0.3 {
+                for o in v.known.iter() {
+                    if o.what == ZOMBIE && o.age <= 0.0 && o.distance < 420.0 && o.towards < 25.0 {
+                        c.sneak = true;
+                    }
+                }
+            }
+        }
+    }
+
+    fn wonders(&mut self, v: &View, c: &mut Controls) {
+        c.goal = STAY;
+        let late = self.skill.reaction as f32;
+        if self.t < late {
+            return;
+        }
+        let from = if v.struck < 6.0 { v.struck_from } else if v.passed < 6.0 { v.passed_from } else { v.noises[0].bearing };
+        self.face(v, from, if v.struck < 6.0 || v.passed < 6.0 { 1.0 } else { 0.5 }, c);
+        c.sneak = self.skill.caution > 0.35;
+        // shot at from who knows where: off the line, not still in the open
+        if v.struck < 3.0 || v.passed < 2.0 {
+            if self.strafe_t <= 0.0 {
+                self.strafe = -self.strafe;
+                self.strafe_t = self.between(0.6, 1.4);
+            }
+            c.sneak = false;
+            self.walks(v, wrap(from + self.strafe * PI * 0.5), c);
+        }
+    }
+
+    // Too near: words first, the gun up, a few steps back, and then it means it.
+    fn warns(&mut self, v: &View, c: &mut Controls) {
+        let k = match self.stranger(v) {
+            Some(k) => k,
+            None => return,
+        };
+        let o = v.known[k];
+        c.goal = STAY;
+        self.face(v, o.bearing, 0.8, c);
+        if !self.warned.contains(&o.id) {
+            if o.bearing.abs() < 0.5 {
+                self.warned.push(o.id);
+                self.said = 1.0e6;
+                self.says(c, WARN, 0.0);
+                self.t = 0.0;
+            }
+            return;
+        }
+        if v.arm.gun {
+            let lay = self.aimer.step(v, &o, &self.skill);
+            c.aim = true;
+            c.turn = lay.turn;
+            c.tilt = lay.tilt;
+        }
+        self.says(c, WARN, 5.0);
+        if o.distance < TOO_NEAR * 1.5 {
+            self.walks(v, wrap(o.bearing + PI), c);
+        }
+        if self.t > WARN_FOR && (o.distance < TOO_NEAR || (o.aims && self.t > WARN_FOR + 1.5)) {
+            self.hates.push(o.id);
+        }
+    }
+
+    // Is a friend in the way of a shot along where it looks?
+    fn friend_before(&self, v: &View, far: f32) -> bool {
+        for o in v.known.iter() {
+            if o.what == PERSON && o.side == FRIEND && o.age <= 0.5 && o.distance < far && o.bearing.abs() < 0.04 + 30.0 / o.distance.max(40.0) {
+                return true;
+            }
+        }
+        false
+    }
+
+    // The trigger: when the chance is good enough, in bursts from a gun that shoots by itself, one pull at a time from the others.
+    fn trigger(&mut self, v: &View, chance: f32, o: &Contact, c: &mut Controls) {
+        let w = v.arm.weapon;
+        if v.arm.loaded == 0 || v.arm.reload > 0.0 {
+            self.burst = 0.0;
+            return;
+        }
+        let automatic = w == weapon::SMG || w == weapon::AK || w == weapon::CARBINE;
+        if self.burst > 0.0 {
+            c.fire = true;
+            self.quiet = 0.0;
+            if v.arm.wait <= v.dt {
+                self.burst -= 1.0;
+            }
+            if self.burst <= 0.0 {
+                self.pause = self.skill.pause as f32 * self.between(0.6, 1.4);
+            }
+            return;
+        }
+        // nobody waits for ever for a perfect shot, least of all with a gun laid on him
+        let hurry = (1.0 - self.quiet / HOLDS_FIRE).max(0.35) * if o.aims { 0.8 } else { 1.0 };
+        if self.pause > 0.0 || v.arm.wait > 0.0 || chance < self.skill.patience as f32 * hurry || self.friend_before(v, o.distance) {
+            return;
+        }
+        if automatic {
+            // short bursts at long range
+            let far = (o.distance / 1200.0).min(1.0);
+            self.burst = (self.skill.burst as f32 * self.between(0.7, 1.3) * (1.0 - 0.6 * far)).max(1.0).round();
+            c.fire = true;
+        } else if !self.down {
+            c.fire = true;
+            self.pause = self.skill.pause as f32 * self.between(0.2, 0.7);
+        }
+        if c.fire {
+            self.quiet = 0.0;
+        }
+    }
+
+    // How far off its gun is best.
+    fn best_range(w: u8) -> f32 {
+        match w {
+            weapon::SHOTGUN => 230.0,
+            weapon::SAWN_OFF => 140.0,
+            weapon::PISTOL => 480.0,
+            weapon::REVOLVER => 520.0,
+            weapon::SMG => 420.0,
+            weapon::CROSSBOW => 500.0,
+            weapon::AK => 850.0,
+            weapon::CARBINE => 1000.0,
+            weapon::WINCHESTER => 1100.0,
+            weapon::GARAND => 1300.0,
+            _ => 1700.0,
+        }
+    }
+
+    fn fights(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        let k = match foe {
+            Some(k) => k,
+            None => return,
+        };
+        let o = v.known[k];
+        c.goal = STAY;
+        if o.what == ZOMBIE {
+            self.fights_zombie(v, &o, c);
+            return;
+        }
+        let gun = v.arm.has_gun && (v.arm.loaded + v.arm.spare > 0 || !v.arm.gun);
+        if !gun {
+            c.hand = Hand::Blade;
+            self.closes_in(v, &o, c);
+            return;
+        }
+        c.hand = Hand::Gun;
+        if v.arm.gun && v.arm.loaded == 0 && v.arm.spare > 0 && v.arm.reload <= 0.0 {
+            c.reload = true;
+            if v.band.size > 1 {
+                self.says(c, RELOADS, 12.0);
+            }
+        }
+        let lay = self.aimer.step(v, &o, &self.skill);
+        c.aim = true;
+        c.turn = lay.turn;
+        c.tilt = lay.tilt;
+        self.trigger(v, lay.chance, &o, c);
+        // ---- the feet
+        if v.zone.on && v.zone.outside {
+            if let Some(z) = self.place(v, ZONE) {
+                self.goes(v, z, c);
+                return;
+            }
+        }
+        let best = Script::best_range(v.arm.weapon) * (1.3 - 0.6 * self.skill.press as f32);
+        let loading = v.arm.reload > 0.0 || v.arm.loaded == 0;
+        if o.distance > best * 1.35 && !loading {
+            // nearer, those who know how from the side
+            let turn = if self.round != 0.0 { self.round * 0.8 } else { 0.25 * self.strafe };
+            self.walks(v, wrap(o.bearing + turn), c);
+        } else if o.distance < best * 0.4 || (loading && o.distance < 700.0) {
+            self.walks(v, wrap(o.bearing + PI - 0.5 * self.strafe), c);
+        } else if o.distance < 760.0 {
+            // near enough that standing still is worse than the shaking of a step
+            if self.strafe_t <= 0.0 {
+                self.strafe = -self.strafe;
+                self.strafe_t = self.between(0.5, 1.7);
+            }
+            self.walks(v, wrap(o.bearing + self.strafe * PI * 0.5), c);
+        } else {
+            c.sneak = self.skill.caution > 0.4;
+        }
+        if self.friend_before(v, o.distance) {
+            self.walks(v, wrap(o.bearing + self.strafe * PI * 0.5), c);
+        }
+    }
+
+    // With a blade, or bare hands, at somebody: not straight at a gun.
+    fn closes_in(&mut self, v: &View, o: &Contact, c: &mut Controls) {
+        self.face(v, o.bearing, 1.0, c);
+        if self.strafe_t <= 0.0 {
+            self.strafe = -self.strafe;
+            self.strafe_t = self.between(0.3, 0.8);
+        }
+        let reach = weapon::def(v.arm.weapon).reach as f32;
+        if o.distance > reach * 0.8 {
+            let weave = if o.holds == GUN && o.distance > 200.0 { 0.55 * self.strafe } else { 0.0 };
+            self.walks(v, wrap(o.bearing + weave), c);
+            c.sprint = o.distance > 150.0 && v.me.stamina > 20.0;
+        }
+        c.fire = !v.arm.gun && o.distance < reach && o.bearing.abs() < 0.5 && v.arm.wait <= 0.0;
+    }
+
+    // A zombie or two are for the blade, which nobody hears; more are for the gun.
+    fn fights_zombie(&mut self, v: &View, o: &Contact, c: &mut Controls) {
+        let many = self.zombies(v);
+        let gun = v.arm.has_gun && (many >= 3 || !v.arm.has_blade || v.me.stamina < 20.0 || v.me.health < 45.0);
+        let behind = wrap(o.bearing + PI);
+        if gun {
+            c.hand = Hand::Gun;
+            if v.arm.gun {
+                let lay = self.aimer.step(v, o, &self.skill);
+                c.aim = true;
+                c.turn = lay.turn;
+                c.tilt = lay.tilt;
+                self.trigger(v, lay.chance, o, c);
+                if v.arm.loaded == 0 && v.arm.spare > 0 && v.arm.reload <= 0.0 {
+                    c.reload = true;
+                }
+            }
+            if o.distance < 240.0 {
+                self.walks(v, behind, c);
+            }
+            return;
+        }
+        c.hand = Hand::Blade;
+        self.face(v, o.bearing, 1.0, c);
+        let reach = weapon::def(v.arm.weapon).reach as f32 * 0.85;
+        let ready = !v.arm.gun && v.arm.wait <= 0.1 && v.me.stamina > 18.0;
+        if ready && o.distance < reach && o.bearing.abs() < 0.6 {
+            c.fire = true;
+        } else if ready && o.distance > reach && o.distance < 190.0 {
+            self.walks(v, o.bearing, c);
+        } else if o.distance < 110.0 {
+            // out of its reach until the arm is ready again
+            self.walks(v, behind, c);
+        }
+    }
+
+    fn hides(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        let k = match self.place(v, COVER) {
+            Some(k) => k,
+            None => {
+                self.to(Mood::Search);
+                return;
+            }
+        };
+        let o = foe.map(|k| v.known[k]);
+        let there = self.goes(v, k, c);
+        if let Some(o) = o {
+            if there || o.age > 0.0 {
+                self.face(v, o.bearing, 0.7, c);
+            } else if v.arm.gun && v.arm.loaded > 0 && v.arm.reload <= 0.0 {
+                // on the way there it shoots back
+                let lay = self.aimer.step(v, &o, &self.skill);
+                c.aim = true;
+                c.turn = lay.turn;
+                c.tilt = lay.tilt;
+                self.trigger(v, lay.chance, &o, c);
+            } else {
+                self.face(v, v.way.bearing, 1.0, c);
+                c.sprint = v.me.stamina > 15.0;
+            }
+            // it has come round, or this hides nothing
+            if there && o.age <= 0.0 && self.t > 1.0 && o.distance < 1200.0 {
+                self.out_for = self.between(1.5, 3.0);
+                self.to(Mood::Fight);
+                return;
+            }
+        }
+        if !there {
+            if self.t > 7.0 {
+                self.out_for = 3.0;
+                self.to(Mood::Fight);
+            }
+            return;
+        }
+        c.sneak = true;
+        if v.arm.gun && v.arm.loaded < v.arm.magazine && v.arm.spare > 0 {
+            c.reload = v.arm.reload <= 0.0;
+            self.hide_for = self.hide_for.max(self.t + 0.4);
+            if v.arm.loaded as f32 > v.arm.magazine as f32 * 0.6 && v.arm.reload <= 0.0 {
+                c.reload = false; // (enough for now)
+                self.hide_for = self.hide_for.min(self.t + 0.5);
+            }
+        } else if v.me.bandages > 0 && v.me.health < self.skill.heal as f32 {
+            c.hand = Hand::Bandage;
+            self.hide_for = self.t + 0.4;
+        }
+        if self.t > self.hide_for {
+            self.strafe = if v.places[k].side != 0 { v.places[k].side as f32 } else { self.strafe };
+            self.to(Mood::Peek);
+        }
+    }
+
+    // Out to the side until it sees the other, or has been out long enough.
+    fn peeks(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        let o = match foe {
+            Some(k) => v.known[k],
+            None => return,
+        };
+        c.goal = STAY;
+        self.face(v, o.bearing, 1.0, c);
+        c.aim = v.arm.gun;
+        if o.age <= 0.0 {
+            self.out_for = self.between(1.0, 2.6);
+            self.to(Mood::Fight);
+            return;
+        }
+        if self.t > 1.1 {
+            self.to(Mood::Search);
+            return;
+        }
+        self.walks(v, wrap(o.bearing + self.strafe * PI * 0.5), c);
+    }
+
+    // The foe is out of sight: a moment with the gun on where it was, then after it, the bold straight on and the clever from the side.
+    fn searches(&mut self, v: &View, c: &mut Controls) {
+        let mut o = Contact::none();
+        for k in 0..KNOWN {
+            if (v.known[k].what, v.known[k].id) == self.foe {
+                o = v.known[k];
+            }
+        }
+        if v.arm.gun && v.arm.loaded * 2 < v.arm.magazine && v.arm.spare > 0 && v.arm.reload <= 0.0 {
+            c.reload = true;
+        }
+        if v.me.bandages > 0 && v.me.health < self.skill.heal as f32 && o.age > 2.5 {
+            c.hand = Hand::Bandage;
+            c.goal = STAY;
+            c.sneak = true;
+            self.face(v, o.bearing, 0.6, c);
+            return;
+        }
+        let waits = 0.6 + 4.0 * self.skill.caution as f32 * (1.0 - 0.7 * self.skill.press as f32);
+        let k = self.place(v, LAST_SEEN);
+        if self.t < waits || k.is_none() {
+            c.goal = STAY;
+            c.aim = v.arm.gun;
+            c.sneak = self.skill.caution > 0.4;
+            self.face(v, o.bearing, 0.9, c);
+            return;
+        }
+        let k = k.unwrap_or(0);
+        if self.goes(v, k, c) {
+            // nobody here: it looks round
+            c.sneak = true;
+            self.looks_about(v, c);
+            return;
+        }
+        if self.round != 0.0 && v.places[k].distance > 500.0 && self.t < waits + 7.0 {
+            self.walks(v, wrap(v.places[k].bearing + self.round * 0.9), c);
+        }
+        // with the gun up near where it was last
+        let near = v.places[k].distance < 700.0;
+        self.face(v, if near { v.places[k].bearing } else { v.way.bearing }, 0.7, c);
+        c.aim = near && v.arm.gun;
+        c.sprint = !near && v.me.stamina > 40.0 && self.skill.press > 0.4;
+    }
+
+    fn flees(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        let from = foe.map(|k| v.known[k].bearing).unwrap_or(v.struck_from);
+        let clear = foe.map_or(true, |k| v.known[k].age > 2.5 && v.known[k].distance > 500.0);
+        if clear && self.t > 3.0 && v.me.bandages > 0 && (v.me.bleeding > 0 || v.me.health < self.skill.heal as f32) {
+            c.hand = Hand::Bandage;
+            c.goal = STAY;
+            c.sneak = true;
+            return;
+        }
+        let mut goes = from + PI;
+        match self.place(v, AWAY) {
+            Some(k) => {
+                self.goes(v, k, c);
+                if v.way.on && v.way.what == AWAY && !v.way.there {
+                    goes = v.way.bearing;
+                }
+            }
+            None => c.goal = GO_ON,
+        }
+        let goes = wrap(goes);
+        if c.ahead == 0.0 && c.aside == 0.0 {
+            self.walks(v, goes, c);
+        }
+        self.face(v, goes, 1.0, c);
+        c.sprint = goes.abs() < 1.0;
+        if v.arm.gun && v.arm.loaded == 0 && v.arm.spare > 0 && v.me.winded {
+            c.reload = true;
+        }
+    }
+}
+
+// What a mood is called, for who watches.
+pub fn mood_name(m: Mood) -> &'static str {
+    match m {
+        Mood::Day => "day",
+        Mood::Wonder => "wonders",
+        Mood::Warn => "warns",
+        Mood::Fight => "fights",
+        Mood::Hide => "hides",
+        Mood::Peek => "peeks",
+        Mood::Search => "searches",
+        Mood::Flee => "flees",
     }
 }
