@@ -20,7 +20,7 @@ use crate::obstacle::Obstacle;
 use crate::shapes::pt;
 use crate::spots::{Bounds, LEAN};
 use crate::survive::Aim;
-use crate::survive_loot::{house_seed, item_meshes, lay_house_with, mix, piece_key, place_hash, word};
+use crate::survive_loot::{house_seed, item_meshes, lay_house_by, lay_house_with, mix, piece_key, place_hash, round_table, word, Table};
 use crate::town::HouseSpec;
 use crate::walker;
 use crate::world::World;
@@ -247,6 +247,7 @@ struct Told {
 pub struct Shelves {
     pub seed: u32, // the game's: a house's own is made of it (survive_loot.rs, house_seed)
     pub arms: bool, // the newer weapons lie about (Survival::arms; a shared world always has them)
+    pub round: bool, // a round of battle royale, with a table of its own
     pub shared: bool, // a world shared with others: a house's seed and what became of it is for the server to say. Until then nothing lies in it, and it is shut
     told: Vec<Told>,
     asked: Vec<(u64, u64, f32)>, // houses that the server has been asked about, and seconds until it is asked again
@@ -262,7 +263,7 @@ pub struct Shelves {
 impl Shelves {
     pub fn new(seed: u32) -> Shelves {
         let (meshes, bounds) = item_meshes();
-        Shelves { seed: seed, arms: false, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), lying: Vec::new(), meshes: meshes, bounds: bounds }
+        Shelves { seed: seed, arms: false, round: false, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), lying: Vec::new(), meshes: meshes, bounds: bounds }
     }
 
     fn gone_of(&self, hx: i64, hy: i64, id: u64) -> u16 {
@@ -315,7 +316,9 @@ impl Shelves {
                     let lot = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
                     let seed = if self.shared { self.told.iter().find(|t| t.lot_x == lot.0 && t.lot_y == lot.1).map(|t| t.seed) } else { Some(house_seed(self.seed, world, &h.spec)) };
                     if let Some(seed) = seed {
-                        lay_house_with(seed, h, &world.plans[at].plan, &world.plans[at].pieces, &self.bounds, self.shared || self.arms, &mut things);
+                        let plan = &world.plans[at].plan;
+                        let table = if self.round { round_table(seed, plan) } else if self.shared || self.arms { Table::Arms } else { Table::Plain };
+                        lay_house_by(seed, h, plan, &world.plans[at].pieces, &self.bounds, table, &mut things);
                     } else if !self.asked.iter().any(|a| a.0 == lot.0 && a.1 == lot.1) {
                         self.asked.push((lot.0, lot.1, ASK_AGAIN));
                         self.ask.push(lot);

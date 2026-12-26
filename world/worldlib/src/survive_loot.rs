@@ -208,10 +208,18 @@ pub fn room_seed(house: u32, floor: usize, room: usize) -> u32 {
 // hold what they held; what falls to it cannot be got at. One a file placed does not count (placed_things has its contents), nor does
 // a table lamp, which holds nothing: the rolls go by how many pieces there are.
 pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
-    room_things_with(house, pieces, floor, room, kind, false, out);
+    room_things_with(house, pieces, floor, room, kind, Table::Plain, out);
 }
 
-fn room_things_with(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, arms: bool, out: &mut Vec<Rolled>) {
+// What the rooms of a game's houses are filled from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Table {
+    Plain,
+    Arms,                  // the newer weapons too
+    Round { sure: usize }, // battle royale's own (loot::round_room); this room of the ground floor has a gun for certain
+}
+
+fn room_things_with(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, table: Table, out: &mut Vec<Rolled>) {
     let mut own: Vec<usize> = Vec::new();
     let mut kinds: Vec<u8> = Vec::new();
     for i in 0..pieces.len() {
@@ -220,7 +228,11 @@ fn room_things_with(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, 
             kinds.push(pieces[i].kind);
         }
     }
-    roll_with(room_seed(house, floor, room), kind, &kinds, arms, out);
+    let seed = room_seed(house, floor, room);
+    match table {
+        Table::Round { sure } => loot::round_room(seed, floor == 0 && room == sure, kind, &kinds, out),
+        _ => roll_with(seed, kind, &kinds, table == Table::Arms, out),
+    }
     for i in 0..out.len() {
         if out[i].at != loot::NOWHERE {
             out[i].at = own[out[i].at];
@@ -230,11 +242,11 @@ fn room_things_with(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, 
 
 // The same for a room of the building `civic`: nothing in a flat that has been cleared out (flats.rs).
 pub fn things_in(civic: u8, house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
-    things_in_with(civic, house, pieces, floor, room, kind, false, out);
+    things_in_with(civic, house, pieces, floor, room, kind, Table::Plain, out);
 }
 
-pub fn things_in_with(civic: u8, house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, arms: bool, out: &mut Vec<Rolled>) {
-    room_things_with(house, pieces, floor, room, kind, arms, out);
+pub fn things_in_with(civic: u8, house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, table: Table, out: &mut Vec<Rolled>) {
+    room_things_with(house, pieces, floor, room, kind, table, out);
     if crate::flats::is(civic) && crate::flats::cleared(house, floor, room) {
         out.clear();
     }
@@ -856,11 +868,20 @@ pub fn item_meshes() -> (Vec<Batch>, Vec<Bounds>) {
 
 // Where the things of one open house lie: what its rooms and the pieces a file placed hold, each on its place.
 pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
-    lay_house_with(house, h, plan, pieces, bounds, false, out);
+    lay_house_by(house, h, plan, pieces, bounds, Table::Plain, out);
 }
 
 // `arms`: the newer weapons too. A shared world always has them.
 pub fn lay_house_with(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, arms: bool, out: &mut Vec<Thing>) {
+    lay_house_by(house, h, plan, pieces, bounds, if arms { Table::Arms } else { Table::Plain }, out);
+}
+
+// The table of a round for this house.
+pub fn round_table(house: u32, plan: &HousePlan) -> Table {
+    Table::Round { sure: mix(house, 1300) as usize % plan.floors.first().map_or(1, |f| f.rooms.len().max(1)) }
+}
+
+pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, table: Table, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
     let built = crate::civicrooms::in_the_way(s);
@@ -901,7 +922,7 @@ pub fn lay_house_with(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<
     };
     for floor in 0..h.storeys.min(plan.floors.len()) {
         for room in 0..plan.floors[floor].rooms.len() {
-            things_in_with(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, arms, &mut rolled);
+            things_in_with(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, table, &mut rolled);
             things.clear();
             for i in 0..rolled.len() {
                 things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { rolled[i].at }));
@@ -1049,6 +1070,7 @@ impl Survival {
     // The things and fronts of the houses round the player, every step: a hollow cupboard shows its fronts from a car or the air too.
     pub fn loot_keep(&mut self, world: &World, dt: f64) {
         self.loot.shelves.arms = self.arms;
+        self.loot.shelves.round = self.mode.round;
         self.loot.shelves.keep(world, self.player.x, self.player.y);
         self.loot.shelves.swing(world, dt);
     }

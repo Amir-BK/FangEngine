@@ -1203,6 +1203,7 @@ impl Scene {
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
         craftdraw::ghost(gpu, game, &mut self.skin_verts);
         fortifydraw::ghost(gpu, game, &mut self.skin_verts);
+        royaledraw::lights(gpu, game, &mut self.skin_verts);
         royaledraw::wall(gpu, game, &mut self.skin_verts);
         self.split.dynamic = micros(t);
     }

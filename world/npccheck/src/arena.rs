@@ -317,7 +317,7 @@ pub fn royale(args: &[String]) {
         None => return,
     };
     s.loot.ground.clear();
-    scatter(&g.world, &mut s.loot, at.x, at.y, 2300.0, count, &mut dice);
+    scatter(&g.world, &mut s.loot, at.x, at.y, 2300.0, count * 2, &mut dice);
     s.npcs_reset(seed);
     s.ballistics = flying;
     let mut levels: Vec<(u32, Level)> = Vec::new();

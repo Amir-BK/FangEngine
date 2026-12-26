@@ -55,7 +55,10 @@ The launcher's last Game Mode, `tools\royale.cmd`, or `FANG_ROYALE=1` beside `FA
 bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no building, whatever a switch or a setting says; food and water do not run down; nothing of a base (`keep.rs`) is read or written.
 
 - **A round.** The player and 11 bots ([npcs.md](npcs.md); of 100, about 35 rookies, 35 regulars, 20 veterans, 10 elites) begin with a jacket, trousers and a daypack, evenly spaced on a ring of 176 m round a village or town, the player at a seat drawn
-  by lot. Weapons lie about (24 places: a gun with its rounds, at every third a bandage and a bat or hatchet), and the houses have their loot. All of them are awake wherever the player stands, and a house that has opened stays open within 420 m.
+  by lot. Weapons lie about (48 places: a gun with its rounds, at every third a bandage and a bat or hatchet), and most are in the houses. All of them are awake wherever the player stands, and a house that has opened stays open within 420 m.
+- **What the houses hold** (`loot::round_room`; the switch is `shelves.round`) is a table of its own, as nobody eats or builds: guns, each with three magazines of its rounds, the strong ones rarer; rounds, bandages, medkits, things to strike with, parts for
+  guns, now and then a large pack. One room of every ground floor has a gun for certain, open on the floor; in all it is between 2 and 3 a house. The owner found no weapon in the first version, which had survival's tables (food, water, a pistol in 8 of 100 bedrooms).
+  A gun that lies open within 45 m has a thin gold light over it, indoors and out (`royaledraw::lights`): a pistol on a dark floor by day was next to invisible. Walls hide it, and one in a cupboard has none, so that a look inside still pays.
 - **The circle** (`world/survival/src/royale.rs`: pure, integers, a seed and a time say everything, so that it can become plain Rattle). Each next circle lies wholly in the last.
 
 | Stage | It stands | It closes | to a radius of | Outside, health a second |
