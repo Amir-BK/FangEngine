@@ -15,6 +15,7 @@ use survival::senses::Mind;
 use survival::weapon;
 use worldgen::edits;
 use worldlib::blocks::{self, Built};
+use worldlib::keep::ROUND;
 use worldlib::survive_craft::CraftProp;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
@@ -656,6 +657,92 @@ fn a_log_on_it(c: &mut Check, g: &mut Game) {
     c.line(ok, &format!("a log that leaned on it waits for the house to lie and comes down onto the rubble: it leant {:.2} and lies at {:.2} radians, {:.0} units over the rubble", before, l.rest, gap));
 }
 
+// Homes that can come down, nearest first from where the player stands, no two on one lot.
+fn some_homes(g: &mut Game, far: f64, n: usize) -> Vec<HouseSpec> {
+    let (x, y) = (g.ch.x, g.ch.y);
+    let mut out: Vec<HouseSpec> = Vec::new();
+    for h in worldlib::things::house_specs_near(&mut g.world, x, y, far) {
+        let s = h.0;
+        if s.civic == 0 && stuff(&s).is_some() && !out.iter().any(|o| o.lcx == s.lcx && o.lcy == s.lcy) {
+            out.push(s);
+        }
+    }
+    out.sort_by(|a, b| ((a.lcx - x).powi(2) + (a.lcy - y).powi(2)).partial_cmp(&((b.lcx - x).powi(2) + (b.lcy - y).powi(2))).unwrap_or(std::cmp::Ordering::Equal));
+    out.truncate(n);
+    out
+}
+
+fn has_ruin(g: &Game, s: &HouseSpec) -> bool {
+    g.world.ruins.list.iter().any(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy)
+}
+
+// What is kept by something built, a new life, and a round that begins.
+fn kept_and_given_back(c: &mut Check, g: &mut Game) {
+    let s = match a_home(g, 0) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let z = g.world.footing(g.ch.x, g.ch.y);
+    let others = some_homes(g, 9000.0, 60);
+    // one farther off than anything built keeps
+    let far = others.iter().find(|o| (o.lcx - s.lcx).powi(2) + (o.lcy - s.lcy).powi(2) > (3.0 * ROUND) * (3.0 * ROUND)).copied();
+    let cube = point(&s, 0.5, 1.0, 220.0);
+    let cz = g.world.footing(cube.0, cube.1);
+    let b = Built { kind: building::WOOD, x: cube.0, y: cube.1, ux: s.fx, uy: s.fy, z: cz, foot: cz, turn: blocks::EAST, over: false, left: 1.0, hid: 0 };
+    let built = g.world.blocks.add(b);
+    let away = point(&s, 0.5, 1.0, 400.0);
+    stand_at(g, away, z, false);
+    let (clean, before) = (g.fingerprint(), g.world.ruins.list.len());
+    let down = bring_down(g, &s);
+    let marked = g.fingerprint() != clean;
+    let text = g.kept();
+    let lines = text.lines().filter(|l| l.starts_with("ruin ")).count();
+    let mut again = game();
+    let _ = again.take_kept(&text);
+    wait(&mut again, 30);
+    let same = again.kept() == text && has_ruin(&again, &s) && again.world.ruins.list.iter().all(|r| r.lies());
+    c.line(built && before == 0 && down && marked && lines == 1 && same, &format!("a house that came down by something built is kept ({} line) and read again as it was", lines));
+
+    let far = match far {
+        Some(f) => f,
+        None => return c.line(false, "there is a home far off"),
+    };
+    let gone = g.world.raze(&far, (g.ch.x, g.ch.y));
+    let two = g.world.ruins.list.len();
+    g.world.renew();
+    wait(g, 30);
+    let back = g.world.house_near(far.lcx, far.lcy, 900.0).is_some();
+    let ok = gone && two == 2 && has_ruin(g, &s) && !has_ruin(g, &far) && back && g.world.edits.removals.iter().filter(|m| m.kind == edits::HOUSE).count() == 1;
+    c.line(ok, &format!("in a new life the house far from anything built stands again, and the one by it lies as it did ({} and then {} ruins)", two, g.world.ruins.list.len()));
+    // as before a round of battle royale
+    g.world.raise_ruins(true);
+    wait(g, 30);
+    let left = g.world.edits.removals.iter().filter(|m| m.kind == edits::HOUSE).count();
+    c.line(left == 0 && g.world.ruins.list.is_empty(), &format!("before a round all of them stand again ({} removals left)", left));
+}
+
+// As many ruins as a world keeps, and what comes down at all.
+fn many_and_public(c: &mut Check, g: &mut Game) {
+    let list = some_homes(g, 30000.0, collapse::MOST + 1);
+    let mut down = 0;
+    for s in list.iter() {
+        down += if g.world.raze(s, (g.ch.x, g.ch.y)) { 1 } else { 0 };
+    }
+    c.line(down == collapse::MOST + 1 && g.world.ruins.list.len() == collapse::MOST, &format!("of {} houses razed {} leave ruins", down, g.world.ruins.list.len()));
+    let mut s = list[0];
+    let mut can = |civic: u8| {
+        s.civic = civic;
+        stuff(&s).is_some()
+    };
+    let comes = [worldgen::civic::SHOP, worldgen::civic::BARN, worldgen::civic::FLATS, worldgen::civic::POWER];
+    let stays = [worldgen::civic::LIGHTHOUSE, worldgen::civic::FREIGHTER];
+    let ok = comes.iter().all(|k| can(*k)) && !stays.iter().any(|k| can(*k));
+    // (the outposts, an airfield's buildings among them)
+    let outposts = (0..worldgen::civic::LOT_KINDS).filter(|k| worldgen::civic::fixed(*k)).collect::<Vec<u8>>();
+    let none = outposts.iter().all(|k| !can(*k));
+    c.line(ok && none, &format!("a shop, a barn, a block of flats and a power station come down; the lighthouse, the ship and the {} kinds of outposts and airfields do not", outposts.len()));
+}
+
 pub fn run(c: &mut Check) {
     let mut g = game();
     thresholds(c, &mut g);
@@ -673,4 +760,8 @@ pub fn run(c: &mut Check) {
     what_is_left(c, &mut g);
     let mut g = game();
     a_log_on_it(c, &mut g);
+    let mut g = game();
+    kept_and_given_back(c, &mut g);
+    let mut g = game();
+    many_and_public(c, &mut g);
 }

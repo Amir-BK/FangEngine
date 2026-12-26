@@ -693,6 +693,7 @@ impl Game {
             if let Some(b) = self.boats.as_mut() {
                 b.start_over();
             }
+            self.world.raise_ruins(true); // (the next round finds every house standing)
             self.royale_island();
             self.new_life();
             self.lay_royale();

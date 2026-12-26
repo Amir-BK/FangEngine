@@ -12,6 +12,7 @@ use survival::item::ItemId;
 use survival::loot;
 use survival::structure;
 use survival::timber;
+use worldgen::edits;
 
 use crate::airdrop::Air;
 use crate::character::Character;
@@ -21,6 +22,7 @@ use crate::ruins::{self, Ruin};
 use crate::shelves::house_key;
 use crate::survive::{EventKind, Survival};
 use crate::survive_foes::Zombie;
+use crate::things;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
 
@@ -72,6 +74,69 @@ impl Collapses {
             self.asked.push((lot_x, lot_y));
         }
     }
+}
+
+impl World {
+    // The houses that came down stand again: their removals are taken back, and one that a line of the edits had put there gets its line back. All of them,
+    // or all but those by something built, which lie in their rubble as they were. What cracks far from anything built holds again.
+    pub fn raise_ruins(&mut self, all: bool) {
+        if !self.ruins.any() && self.ruins.cracks.is_empty() {
+            return;
+        }
+        let kept: Vec<bool> = self.ruins.list.iter().map(|r| !all && self.is_kept(r.x, r.y)).collect();
+        let cracks: Vec<bool> = self.ruins.cracks.iter().map(|c| {
+            let (x, y) = town::house_centre(&c.spec);
+            !all && self.is_kept(x, y)
+        }).collect();
+        let mut e = self.edits.clone();
+        for (k, r) in self.ruins.list.iter_mut().enumerate() {
+            if kept[k] {
+                lie_down(r);
+                continue;
+            }
+            if r.placed {
+                if let Some(p) = r.was {
+                    e.places.push(p);
+                }
+            } else {
+                e.removals.retain(|m| !(m.kind == edits::HOUSE && m.line == 0 && m.x == r.x && m.y == r.y));
+            }
+        }
+        for k in (0..cracks.len()).rev() {
+            if !cracks[k] {
+                self.ruins.cracks.remove(k);
+            }
+        }
+        // (those whose houses stand again go: Ruins::agree)
+        if kept.iter().any(|k| !k) {
+            self.change_edits(e);
+        }
+    }
+
+    // The houses of these lots come down again, and lie at once: what was kept of an earlier session (keep.rs). A lot with no house is passed over.
+    pub(crate) fn raze_again(&mut self, lots: &Vec<(f64, f64)>, near: (f64, f64)) {
+        for &(lot_x, lot_y) in lots.iter() {
+            if self.ruins.list.iter().any(|r| r.spec.lcx == lot_x && r.spec.lcy == lot_y) {
+                continue;
+            }
+            let found = things::house_specs_near(self, lot_x, lot_y, 900.0).iter().find(|h| h.0.lcx == lot_x && h.0.lcy == lot_y).map(|h| h.0);
+            if let Some(s) = found {
+                if self.raze(&s, near) {
+                    for r in self.ruins.list.iter_mut() {
+                        if r.spec.lcx == lot_x && r.spec.lcy == lot_y {
+                            lie_down(r);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// All down, and whom it hit has been hit.
+fn lie_down(r: &mut Ruin) {
+    r.age = r.age.max(collapse::TAKES);
+    r.told = ruins::LANDED;
 }
 
 // The open house of this lot.
