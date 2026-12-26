@@ -1,6 +1,6 @@
 # Destruction: trees, houses, fire, sieges
 
-Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules.
+Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules. Added on 27 December: buildings and vehicles are to be destroyed by collisions, and there are to be grenades and other explosives.
 
 **Status:** D1 (trees) and D2 (houses) are being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
@@ -17,6 +17,8 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
 |---|---|---|
 | Tree | falls for 1.3 s as a picture, lies 5 s, sinks into the ground; the wood lies at the foot at once | falls on what is in its way, stays as stump and log, is chopped up for its wood |
 | House | walls break piece by piece; the house stands however few are left | gives warning, comes down, leaves rubble |
+| Vehicles | a crash is a noise; car and driver are as whole as before | what is hit gives way by its material; the car wears out, smokes and dies, and its driver is hurt |
+| Explosives | none | grenades, pipe bombs, charges, and what in the world goes up when it is shot |
 | Fire | a puddle of 14 s that burns zombies and nothing else | goes from thing to thing, with the wind, against the rain |
 | Zombies | beat on doors, boards and cubes; all go for the same door; walls and fences are safe | spread round the house, press together, break weak walls; a siege has a beginning, waves and an end |
 
@@ -43,6 +45,42 @@ First version: a house stands or is down.
 6. **Causes.** The player's tools, falling trees, fire, brutes. A car against a wall faster than 40 km/h breaks the piece it hits and the one beside it.
 
 Public buildings of concrete come down by the same rule; the buildings of the airfield, the ship and the lighthouse cannot be broken, as today.
+
+## Collisions
+
+A car, and what it drives into, measure each other in one unit: the damage of rounds that a piece of wall takes (`breaking::bullets`: siding 16, render 18, brick 45, concrete 60).
+
+1. **What is hit.** A blow of `weight * (v / 97)^2` (v in units a second) on the piece of wall in the middle and the one beside it that is nearer to the car's middle line. A common car goes through siding from 42 km/h and through brick from 70; a truck (weight 2) from 30 and 50; concrete holds, and
+   wears. Cubes, boards and crafted things by the same measure. What gives way slows the car, what holds stops it. So a car opens a wall, and the house comes down by its own rule: some 18 runs at a wooden one, more than one car lives.
+2. **The car** has a condition, from 1 to 0, which is the strength it has already against an axe (`Struck` of a standing car): a wall, a trunk or another car at 40 km/h takes 0.13, at 70 km/h 0.4, at 84 km/h 0.6; less for a truck (/ 1.8) and an SUV (/ 1.3), more for a sports car (/ 0.8). A fence, a lamp, a young tree takes 0.02 to 0.06, a zombie 0.01. Rounds and blows
+   count too. A standing car that is hit loses as much.
+3. **It shows.** Under 0.5 it smokes and loses 15 % of its top speed; under 0.25 the smoke is black and it loses 40 %; at 0 the engine is dead for good and it burns. In arcade a burning car goes up after 5 s, time enough to get out; in hardcore it burns out. What is left is a black shell: cover, and metal for who takes it apart.
+4. **Who sits in it** is hurt by a sudden stop from 32 km/h on: 1 of 100 at 40 km/h, 9 at 52, 35 at 70, 66 at 84.
+5. **An aircraft** that crashes is an explosive (below) as strong as a charge, where it hits, and its wreck burns.
+
+Not yet: standing cars that are pushed aside, dents in the bodywork, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
+
+## Explosives
+
+One rule, `blast(place, kind)`, for whatever goes up. It asks everything round the place once and hands it to `harm` or to the code that hurts the living:
+
+- **The living**: 160 of 100 at the middle, 100 where it says "kills", nothing where it says "hurts", with the square of the way between. Behind a wall a tenth; lying down half. Brutes have more health, so they live through a grenade. It throws the dead.
+- **Walls** as rounds do, by how much is left at their distance, and only those that the blast sees. Doors, windows' boards, cubes, furniture, fences and young trees likewise; trees fall away from it.
+- **Other explosives** within "kills" go up 0.15 to 0.5 s later. Cars lose condition.
+- **It is heard**, very far, and calls whoever lives there. That is its price.
+
+| | Kills / hurts to | Wall damage, to | Heard | Where from |
+|---|---|---|---|---|
+| Grenade: 4 s after it leaves the hand | 3 m / 10 m | 40, 2.1 m: a hole in wood or render, none in brick | 90 m | military places; a few |
+| Pipe bomb: 6 s, and it whistles: zombies run to it | 4.5 m / 12 m | 60, 3 m: brick too, close by | 100 m | made of scrap, cloth and rounds (arcade) |
+| Charge: laid with E, 10 s | 7 m / 18 m | 150, 4.5 m: five pieces wide in brick, four in concrete | 180 m | military places, the port, the power station; rare |
+| Gas bottle: shot, or in a fire | 5 m / 13 m | 70, 3.6 m | 110 m | behind houses, diners, at camps |
+| Fuel drum, petrol pump, burning car | 3.6 m / 10 m | 50, 2.7 m, and what burns catches fire | 90 m | petrol stations, farms, airfields |
+
+- **Throwing.** The left button held swings the arm back, up to a second, and an arc shows where it goes (not in hardcore); let go, it flies, up to 22 m. The right button puts the pin back. It bounces off walls, floors and trees, rolls, and goes through an open door or window.
+- **People who are not players** run from one that lies near them. Zombies do not know what it is.
+- **The one who stands near** is dazed: the picture shakes, and everything sounds dull for 3 s.
+- A petrol bomb comes with the fire, in the next part: it needs what burns.
 
 ## Fire
 
@@ -105,6 +143,8 @@ It also ends when nobody has seen or heard the player for 90 s: leaving through 
 | `mode.rs` | Arcade | Hardcore | Battle Royale |
 |---|---|---|---|
 | trees, houses, the crowd's rules | yes | yes | yes (nothing is kept) |
+| collisions; explosives where they are found | yes | yes, half as many | yes, in the cupboards |
+| pipe bombs can be made; a burning car goes up | yes | no | cars yes |
 | `spreads`: fire goes from thing to thing | yes | yes | no, until bots run from it |
 | `sieges`: gathering, waves, lulls | yes | no | no |
 
@@ -116,19 +156,21 @@ What is broken stays for the session, also after a death, and beyond it only nea
 
 One after another, as they share files. Each is shown with pictures and waits for the owner's word before it is merged.
 
-PR 12 (the camp: a storage crate, a rain barrel) has to be settled before D3: fire and sieges build on two of its rules (a campfire by night draws zombies; they beat on a crate that is in their way) and change the same files. D1 and D2 touch few of its lines.
+PR 12 (the camp: a storage crate, a rain barrel) has to be settled before D5: fire and sieges build on two of its rules (a campfire by night draws zombies; they beat on a crate that is in their way) and change the same files. D1 and D2 touch few of its lines.
 
 | | Slice | Done when |
 |---|---|---|
 | D1 | **Trees**: notch, fall, stump and log, chopping up; `harm` | `survivalcheck timber`; a tree on a zombie, on a fence, on a house, on a slope; pictures of each |
 | D2 | **Houses come down**: groaning, the fall, rubble | `survivalcheck collapse`: every kind of house, with somebody inside; the map and the distance agree |
-| D3 | **Fire spreads** | `survivalcheck blaze`: a wooden and a brick house, a wood, calm, wind and rain, the bounds; step time with 160 cells |
-| D4 | **The crowd**: spreads, presses, breaks walls, calls | `survivalcheck siege`; the nights of `survival-balance.sh` before and after |
-| D5 | **The course of a siege** | a whole siege played by script to each of its ends |
+| D3 | **Collisions**: walls and vehicles | `survivalcheck crash`: every kind of car against every kind of wall, the stages of a car, its driver; a wooden house brought down |
+| D4 | **Explosives**: the blast, a grenade; then the bomb, the charge and what stands about | `survivalcheck blast`: the table above, cover, a chain, a throw through a window; pictures and a film |
+| D5 | **Fire spreads** | `survivalcheck blaze`: a wooden and a brick house, a wood, calm, wind and rain, the bounds; step time with 160 cells |
+| D6 | **The crowd**: spreads, presses, breaks walls, calls | `survivalcheck siege`; the nights of `survival-balance.sh` before and after |
+| D7 | **The course of a siege** | a whole siege played by script to each of its ends |
 
 Budget as before: under 1 ms a step with 120 zombies awake, no frame over 3 ms because of a rule. A house's chunk costs 3.4 to 5 ms to make again, so fire changes a chunk at most once a second.
 
-**Not in these slices:** a roof or an upper floor that falls by itself, and holes in roofs; burning grass; explosives; fire extinguishers; digging in rubble; mending a house beyond patches; any of it online (slice 6 of [multiplayer.md](multiplayer.md): the rules are kept in pure files so that the server can take them).
+**Not in these slices:** a roof or an upper floor that falls by itself, and holes in roofs; burning grass; fire extinguishers; digging in rubble; mending a house beyond patches; any of it online (slice 6 of [multiplayer.md](multiplayer.md): the rules are kept in pure files so that the server can take them).
 
 ## Decided
 
@@ -140,3 +182,5 @@ By the owner, on 26 December 2026:
 | Sieges in hardcore | only the ones a player brings on themself by noise and light; nobody is sent |
 | How far may fire go? | as far as it finds something to burn, the street and one's own base too, within the bounds above |
 | May zombies break through walls? | wood and plaster yes, slowly and last of all; brick only brutes; concrete never |
+
+On 27 December 2026 the owner added collisions that destroy buildings and vehicles, and grenades and other explosives. Their numbers, and that explosives come before fire, are my proposal.
