@@ -945,7 +945,7 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
             slab(b, s, 2.5, 4.4, -0.5, 0.45, 0.5, black);
             slab(b, s, 5.6, 9.6, 0.65, 1.95, 0.55, black);
             rod(b, s, 9.6, 12.6, 1.35, 0.0, 0.34, 0.34, steel);
-            slab(b, s, 9.0, 9.4, 1.95, 2.75, 0.14, black);
+            slab(b, s, 9.0, 9.4, 1.95, 2.75, 0.06, black);
             if on[fit::SIGHT].is_none() {
                 slab(b, s, -2.0, -1.6, 2.3, 2.75, 0.3, black);
             }
@@ -1344,7 +1344,7 @@ fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, on
             rod(b, s, 5.2, 19.5, 1.2, 0.0, 0.34, 0.3, black);
             slab(b, s, 12.8, 13.8, 0.85, 2.45, 0.36, black);
             slab(b, s, 17.1, 17.9, 0.8, 2.0, 0.3, black);
-            slab(b, s, 17.35, 17.65, 2.0, 2.8, 0.12, black);
+            slab(b, s, 17.35, 17.65, 2.0, 2.8, 0.08, black);
             rod(b, s, 18.5, 19.5, 1.2, 0.0, 0.45, 0.45, steel);
             if on[fit::SIGHT].is_none() {
                 slab(b, s, 4.2, 5.2, 2.1, 2.45, 0.34, black);
@@ -1396,7 +1396,7 @@ fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, on
             }
             rod(b, s, 2.9, 7.0, 1.95, 0.0, 0.36, 0.36, steel);
             slab(b, s, 2.9, 6.3, 1.2, 1.65, 0.2, steel);
-            slab(b, s, 6.4, 6.9, 2.3, 2.7, 0.09, black);
+            slab(b, s, 6.4, 6.9, 2.3, 2.7, 0.05, black);
             let cocked = if shot < 0.1 { 0.3 } else { 0.0 };
             // (no higher than the frame, or it would cover the front sight)
             slab(b, s, -1.7 + cocked, -0.9 + cocked, 1.9, 2.5 - cocked, 0.18, black);
@@ -1410,7 +1410,7 @@ fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, on
             slab(b, s, -0.8, 2.6, 0.3, 1.9, 0.78, steel);
             for side in [-0.45f32, 0.45] {
                 let h = Space { size: s.size, o: s.at(0.0, 0.0, side), x: s.x, y: s.y, z: s.z };
-                slab(b, h, -0.7, -0.1, 1.9, 2.5, 0.14, black);
+                slab(b, h, -0.7, -0.1, 1.9, 2.05, 0.14, black); // (well under the line of sight)
             }
             slab(b, s, 0.2, 2.2, -0.45, -0.2, 0.18, black);
             slab(b, s, 0.8, 1.05, -0.2, 0.3, 0.1, black);
@@ -1533,7 +1533,7 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, 
         slab(b, s, fore - 6.6, fore - 6.0, -0.23, 1.85, 0.73, blue);
     }
     slab(b, s, fore - 0.75, fore, -0.03, 1.75, 0.72, iron);
-    slab(b, s, end - 1.35, end - 0.94, 1.54, 2.33, 0.15, blue);
+    slab(b, s, end - 1.35, end - 0.94, 1.54, 2.33, 0.08, blue);
     slab(b, s, 1.0, 6.4, -0.62, 0.99, 0.72, if lever { brass } else { wood });
     slab(b, s, 0.3, 6.7, 0.9, 1.35, 0.62, iron);
     slab(b, s, 1.54, 1.78, -1.32, -0.54, 0.12, iron);
@@ -1579,7 +1579,8 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, 
             slab(b, op, -0.65, 0.25, -0.25, 0.58, 0.56, iron);
             slab(b, s, end - 1.6, end - 0.8, 0.16, 1.38, 0.4, iron);
             rod(b, s, fore, end - 0.65, 0.55, 0.0, 0.38, 0.35, blue);
-            slab(b, s, -0.1, 0.95, 0.8, 2.32, 0.77, iron);
+            slab(b, s, -0.1, 0.95, 0.8, 1.95, 0.77, iron);
+            slab(b, s, -0.1, 0.95, 1.95, 2.32, 0.34, iron); // the rear sight's block
         }
     }
     if (lever && reload >= 0.0) || (reload > 0.18 && reload < 0.73) {
