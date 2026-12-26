@@ -153,6 +153,19 @@ are looked for where the shadows of these things begin. Only outdoors: the walls
 
 These are first settings for the owner to change.
 
+## How they look
+
+Each one that is seen has a `Character` of its own, as the other players of a shared world have (`npcshow.rs` moves and poses it, `npcdraw.rs` draws it). It is the simulation's figure between its last two steps, so it moves
+smoothly at any frame rate, and nothing of the picture is read back: a tape plays the same with and without it.
+
+- **Who is drawn.** The 16 nearest that are not behind the eye, none farther than 420 m. A figure is built when one first comes into view, at most one a frame, and dropped after 5 s out of use. Without NPCs none of this runs.
+- **Clothes.** What is in its bag (`clothes::worn`); colours, hair and skin from its number, the same every time. Bandits wear dark tops and black trousers, and a cap or a beanie where the bag has nothing for the head (only in the picture).
+- **Arms.** The player's own stances (`survive_held.rs`): the gun is carried low, comes up when it aims and for a second after a shot, follows how far up it looks, is loaded and swung as the player's. A shot flashes at the muzzle.
+- **The dead** fall as the player's figure does and lie there; one that already lay there when it came into view is not seen to fall. What it held is not drawn: it is in its bag.
+- **Words** stand over the head for as long as `said_t`, up to 90 m, two or three ways of saying each thing by the number. No names. They show through walls, as the names of other players do.
+- **Watching.** `FANG_NPC_WATCH=1` (`NpcShow::watch`) writes level, role, health and where it is going over each head; `npc watch` in the console is to set the same.
+- **For pictures.** `FANG_NPC_ACT=aim,shoot,reload,run,sneak,dead,say,side` draws everybody as doing that; the simulation knows nothing of it. With `FANG_CMD`: `FANG_CMD="tp tower; at 897; npc bandit veteran 3" FANG_CMD_AT=2`.
+
 ## Trying them out
 
 Console: `npc bandit veteran 3`, `npc bandit rookie:3,elite:1 4`, `npc scavenger`, `npc builder wary`, `npc raid`, `npc list`, `npc clear`, `npc tune LEVEL NAME VALUE`, `npc watch` (what they are about, over their heads).
