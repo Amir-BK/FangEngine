@@ -630,6 +630,11 @@ fn demo(s: &mut Survival, what: &str) {
             s.bag.add(item::BANDAGE, 3);
             s.bag.add(item::AMMO_9, 45);
             s.fight.loaded[survival::weapon::PISTOL as usize] = 12;
+        } else if part == "armed" {
+            // every place for weapons full, and the hands
+            for what in [item::PISTOL, item::REVOLVER, item::AK, item::SMG, item::FIRE_AXE] {
+                s.bag.add(what, 1);
+            }
         }
     }
 }
