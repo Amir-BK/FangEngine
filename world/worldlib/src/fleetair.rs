@@ -26,7 +26,7 @@ pub const PLANE: u8 = 3; // (2 is kept for boats)
 pub const HELICOPTER: u8 = 4;
 pub const DIVER: u8 = 5; // somebody in the air: a ride, never a record
 pub const DIVERS: u32 = 2147483648; // a diver's number among what moves is this and the player's; a record's is below it
-pub const TOLD_FROM: u32 = 100000; // aircraft are told of within 3 km (game units)
+pub const TOLD_FROM: u32 = 200000; // aircraft are told of, and seen, within 6 km (game units)
 
 const QUARTER: f64 = 1.5707963267948966;
 const HIGHER: f32 = 2.0; // metres above the centre of gravity that a standing one stops walkers and cars (flight::BODY_TOP)
