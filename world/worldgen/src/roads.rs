@@ -88,6 +88,11 @@ const TOWN_SLOPE: f64 = 0.07; // the steepest upland a town stands on
 pub const LOT_SLOPE: f64 = 0.11; // and a lot
 
 pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
+    for k in 0..(seed.larges as usize).min(seed.large.len()) {
+        if (seed.large[k].0 as i32, seed.large[k].1 as i32) == (tx, ty) {
+            return Town { ok: true, tx: tx, ty: ty, cx: tx * TOWN_REGION, cy: ty * TOWN_REGION, size: LARGE, class: TOWN, r: circle(TOWN, LARGE, seed.grown) };
+        }
+    }
     let mut k = seed.key();
     k.word("town");
     k.int(tx as i64);
@@ -182,6 +187,62 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
         return Town::none(tx, ty);
     }
     Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class, r: circle(class, size, seed.grown) }
+}
+
+// An island with roads of its own has one or two large towns, each in the middle of its region.
+pub const LARGE: i32 = 15;
+const LARGE_NEAR: f64 = 3.0; // regions from the start, at least,
+const LARGE_APART: f64 = 6.0; // and from one to the other
+
+// The seed with its large towns chosen: of the regions that have room for one (on land, gentle, away from the mountains), one by a draw of its
+// own, and one far enough from that.
+pub fn with_large(seed: &Seed) -> Seed {
+    let mut s = *seed;
+    s.larges = 0;
+    if s.island == 0 {
+        return s;
+    }
+    let reach = ((s.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
+    let far = ((LARGE as f64) + FOOTPRINT_EXTRA) * OMT_F;
+    let r = circle(TOWN, LARGE, true);
+    for k in 0..s.large.len() {
+        let mut best = None;
+        let mut high = -1.0;
+        for ty in -reach..(reach + 1) {
+            for tx in -reach..(reach + 1) {
+                let away = ((tx * tx + ty * ty) as f64).sqrt();
+                let apart = |o: (i16, i16)| (((tx - o.0 as i32) * (tx - o.0 as i32) + (ty - o.1 as i32) * (ty - o.1 as i32)) as f64).sqrt();
+                if away < LARGE_NEAR || (k > 0 && apart(s.large[0]) < LARGE_APART) || crate::island::village_at(&s, tx, ty) {
+                    continue;
+                }
+                let (x, y) = (((tx * TOWN_REGION) as f64) * OMT_F, ((ty * TOWN_REGION) as f64) * OMT_F);
+                if !crate::island::on_land(&s, x, y, far + crate::island::BEACH + 1200.0) || range_near(&s, x, y, far + TOWN_MARGIN) {
+                    continue;
+                }
+                if !crate::upland::gentle_plateau(&s, x, y, r, TOWN_SLOPE) || !crate::upland::gentle_plateau(&s, x, y, r * 0.5, TOWN_SLOPE) {
+                    continue;
+                }
+                // (nearer ones first: a quarter by the way, the rest a draw)
+                let mut key = s.key();
+                key.word("large");
+                key.int(tx as i64);
+                key.int(ty as i64);
+                let score = MixRng::from_key(&key).next() - 0.25 * away / (reach as f64);
+                if score > high {
+                    high = score;
+                    best = Some((tx as i16, ty as i16));
+                }
+            }
+        }
+        match best {
+            Some(at) => {
+                s.large[k] = at;
+                s.larges = k as u8 + 1;
+            }
+            None => break,
+        }
+    }
+    s
 }
 
 // Street radius used by lakes' offTowns (organicRadiusOf).
