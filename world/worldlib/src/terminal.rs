@@ -112,7 +112,7 @@ pub fn furnish(_plan: &HousePlan, _s: &HouseSpec, seed: u32, floor: usize, room:
     } else if room == 1 {
         add(DESK, 130.0, 94.0, [46.0, 24.0, 30.0], 3);
         add(CHAIR, 102.0, 94.0, [15.0, 15.0, 30.0], 1);
-        add(BOOKSHELF, 24.0, 19.0, [34.0, 12.0, 60.0], 0);
+        add(BOOKSHELF, 31.0, 19.0, [34.0, 12.0, 60.0], 0);
         add(WARDROBE, 22.0, 82.0, [38.0, 20.0, 62.0], 1);
     } else if room == 2 {
         add(TOILET, 26.0, 158.0, [17.0, 24.0, 25.0], 1);

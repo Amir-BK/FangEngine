@@ -4,6 +4,7 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod samples; // one building of every kind, for the tools
 pub mod bikemodel;
 pub mod bikepose;
 pub mod bikes;
@@ -160,6 +161,7 @@ pub mod survive_signal;
 pub mod survive_sounds;
 pub mod things;
 mod civic;
+mod civicrooms; // what stands in the rooms of the public buildings
 pub mod ladders; // climbed on foot, and the roofs they lead to
 pub mod sites;
 pub mod outposts;

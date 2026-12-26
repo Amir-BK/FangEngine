@@ -721,7 +721,20 @@ fn sills(c: &mut Check) {
         least = least.min(t.unwrap_or(1.0e9));
         longest = longest.max(t.unwrap_or(0.0));
         let mut g = before_window(p, foe::WALKER, true, 1);
-        out += crossing(&mut g, true, 40.0).0.is_some() as usize;
+        let left = crossing(&mut g, true, 40.0).0.is_some();
+        out += left as usize;
+        if !left {
+            let z = &survival(&g).foes.list[0];
+            println!("      it did not leave by the window at {:.0} {:.0}: {:.0} across, {:.0} {:.0} off", p.inside.0, p.inside.1, across(&g, p), z.x - p.inside.0, z.y - p.inside.1);
+            if let Some((i, k)) = at_house(&g, &p.spec) {
+                for q in g.world.slots[i].open[k].pieces.iter() {
+                    let (u, v) = worldlib::housewalk::to_local(&p.spec, p.inside.0, p.inside.1);
+                    if q.a0 < u + 60.0 && q.a1 > u - 60.0 && q.f0 < v + 60.0 && q.f1 > v - 60.0 && q.z0 < p.z + 40.0 {
+                        println!("        a piece from {:.0} {:.0} to {:.0} {:.0}, {:.0} high", q.a0 - u, q.f0 - v, q.a1 - u, q.f1 - v, q.z1 - p.z);
+                    }
+                }
+            }
+        }
     }
     println!("      {} windows of {} have room behind them: a walker came in through {}, in {:.1} to {:.1} s, and out through {}", free.len(), list.len(), came, least, longest, out);
     c.line(free.len() >= 5 && came == free.len() && slow == free.len(), "a zombie climbs in through a window left as it is, and it takes long");

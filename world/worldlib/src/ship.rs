@@ -16,7 +16,7 @@ use worldgen::houseplan::{FORM_STRAIGHT, HousePlan, OPEN_FRONT, OPEN_INNER, OPEN
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
-use crate::housewalk::{to_world, HouseWalk, GROUND_UP};
+use crate::housewalk::{to_world, Block, HouseWalk, GROUND_UP};
 use crate::obstacle::{Obstacle, KIND_STAND};
 use crate::shapes::{link, prism, quad_pts, tri_pts};
 use crate::town::{Frame, HouseSpec};
@@ -122,8 +122,8 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     let (w, d) = (s.w, s.d);
     let wall = crate::housewalk::OUTER_T;
     if kind == HOLD {
-        piece(seed, floor, room, WARDROBE, 244.0, wall + 11.0, [38.0, 20.0, 62.0], 0, out);
-        piece(seed, floor, room, WARDROBE, 284.0, wall + 11.0, [38.0, 20.0, 62.0], 0, out);
+        piece(seed, floor, room, WARDROBE, 300.0, wall + 11.0, [38.0, 20.0, 62.0], 0, out); // between the portholes at 260 and 340
+        piece(seed, floor, room, WARDROBE, wall + 11.0, 200.0, [38.0, 20.0, 62.0], 1, out); // against the wall away from the cargo
         piece(seed, floor, room, COUNTER, 96.0, d - wall - 14.0, [96.0, 26.0, 27.0], 2, out);
     } else if kind == CABIN {
         piece(seed, floor, room, BED, 56.0, d - wall - 22.0, [40.0, 80.0, 18.0], 1, out);
@@ -136,7 +136,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         piece(seed, floor, room, COUNTER, w - wall - 13.0, 160.0, [130.0, 24.0, 27.0], 3, out);
         piece(seed, floor, room, DESK, 330.0, wall + 16.0, [56.0, 30.0, 26.0], 0, out);
         piece(seed, floor, room, CHAIR, 380.0, 160.0, [15.0, 15.0, 30.0], 1, out);
-        piece(seed, floor, room, WARDROBE, 312.0, d - wall - 11.0, [38.0, 20.0, 62.0], 2, out);
+        piece(seed, floor, room, WARDROBE, 296.0, 110.0, [38.0, 20.0, 62.0], 1, out); // against the cabin's wall, clear of the windows
     }
 }
 
@@ -151,18 +151,23 @@ const CRATES: [[f64; 6]; 7] = [
     [398.0, 432.0, 240.0, 278.0, 48.0, 76.0],
 ];
 
+// The cargo, and the wheel.
+pub(crate) fn standing(s: &HouseSpec) -> Vec<Block> {
+    let floor = s.base + GROUND_UP;
+    let mut out: Vec<Block> = CRATES.iter().map(|c| block(s, c[0], c[1], c[2], c[3], floor + c[4], floor + c[5])).collect();
+    let up = s.level(1) + GROUND_UP;
+    out.push(block(s, 398.0, 410.0, 143.0, 177.0, up, up + 44.0));
+    out
+}
+
 pub fn fit(h: &mut HouseWalk) {
     if !is(h.spec.civic) {
         return;
     }
     let s = h.spec;
-    let floor = s.base + GROUND_UP;
-    for c in CRATES {
-        h.pieces.push(block(&s, c[0], c[1], c[2], c[3], floor + c[4], floor + c[5]));
+    for b in standing(&s) {
+        h.pieces.push(b);
     }
-    // the wheel
-    let up = s.level(1) + GROUND_UP;
-    h.pieces.push(block(&s, 398.0, 410.0, 143.0, 177.0, up, up + 44.0));
 }
 
 pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {

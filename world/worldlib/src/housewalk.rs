@@ -18,6 +18,7 @@ use crate::flats;
 use crate::furniture::piece_box;
 use crate::ladders::Mount;
 use crate::premises;
+use crate::shelves::furniture_stamp;
 use crate::sites;
 use crate::stairlooks;
 use crate::stairs;
@@ -323,6 +324,7 @@ pub struct PlanSlot {
     pub room: usize,
     pub spec: HouseSpec,
     pub stamp: u32,         // World::edits_stamp of the edits applied to the pieces, NOT_APPLIED while some have had none
+    pub(crate) laid: u32,   // shelves::furniture_stamp of the pieces: made anew by whatever changes them, as it is asked for at every step
     pub(crate) lost: Vec<Piece>, // the pieces the player broke (wreck.rs), and what stood on them
     seed: u32,              // the house's
 }
@@ -331,7 +333,7 @@ pub(crate) const NOT_APPLIED: u32 = u32::MAX;
 
 impl PlanSlot {
     pub fn new(seed: &Seed, s: &HouseSpec, cx: i32, cy: i32) -> PlanSlot {
-        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0, spec: *s, stamp: NOT_APPLIED, lost: Vec::new(), seed: house_seed(seed, s) }
+        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0, spec: *s, stamp: NOT_APPLIED, laid: 0, lost: Vec::new(), seed: house_seed(seed, s) }
     }
 
     pub fn ready(&self) -> bool {
@@ -355,6 +357,7 @@ impl PlanSlot {
                 self.pieces.push(p);
             }
         }
+        self.laid = furniture_stamp(&self.pieces);
     }
 
     // Takes the placed pieces off the end of the list: the seed's keep their places in it.
@@ -457,6 +460,7 @@ impl PlanSlot {
             furnish_one(&self.plan, s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
             self.room += 1;
             self.stamp = NOT_APPLIED; // the new pieces have not had the edits
+            self.laid = furniture_stamp(&self.pieces);
         }
         if self.room >= self.plan.floors[self.floor].rooms.len() {
             self.floor += 1;
@@ -542,6 +546,7 @@ pub fn holds(b: &Block, a: f64, f: f64, z: f64, r: f64) -> bool {
 
 const TOUCH: f64 = 1.5; // game units: so near the camera goes past a thing that is beside the figure,
 const BESIDE: f64 = 5.0; // which is one no farther than this beyond what the camera keeps from everything
+const FAR: f64 = 1.0e9; // wherever it is
 
 // Where the segment from p to q (a, f, height) first enters the box grown by `g`, as a fraction of it; 2 if it does not.
 pub(crate) fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
@@ -1590,29 +1595,37 @@ impl HouseWalk {
         best
     }
 
-    // What the camera keeps clear of: walls, floors, the ceiling and what stands out of the walls, furniture, doors.
-    pub fn seen_block(&self, i: usize) -> Option<Block> {
-        let mut i = i;
+    // What the camera keeps clear of, walls, floors, the ceiling and what stands out of the walls, furniture, doors: those that reach into
+    // the box from lo to hi (a, f, height), or miss it by a hair.
+    fn seen_near(&self, lo: [f64; 3], hi: [f64; 3], out: &mut Vec<Block>) {
+        const HAIR: f64 = 0.01;
+        let meets = |b: &Block, more: f64| {
+            b.a1 + more > lo[0] && b.a0 - more < hi[0] && b.f1 + more > lo[1] && b.f0 - more < hi[1] && b.z1 + HAIR > lo[2] && b.z0 - HAIR < hi[2]
+        };
         for list in [&self.solid, &self.floors, &self.cover, &self.pieces] {
-            if i < list.len() {
-                return Some(list[i]);
+            for b in list.iter() {
+                if meets(b, HAIR) {
+                    out.push(*b);
+                }
             }
-            i -= list.len();
         }
-        if i < self.trim.len() {
-            let b = self.trim[i];
-            return Some(Block::new(b.a0 - PAINT_GAP, b.a1 + PAINT_GAP, b.f0 - PAINT_GAP, b.f1 + PAINT_GAP, b.z0, b.z1));
+        for b in self.trim.iter() {
+            if meets(b, PAINT_GAP + HAIR) {
+                out.push(Block::new(b.a0 - PAINT_GAP, b.a1 + PAINT_GAP, b.f0 - PAINT_GAP, b.f1 + PAINT_GAP, b.z0, b.z1));
+            }
         }
-        i -= self.trim.len();
-        if i < self.doors.len() {
-            return self.door_block(i);
+        for i in 0..self.doors.len() {
+            if let Some(b) = self.door_block(i) {
+                if meets(&b, HAIR) {
+                    out.push(b);
+                }
+            }
         }
-        let q = self.boards[i - self.doors.len()];
-        if q.lens { Some(q.b) } else { None }
-    }
-
-    pub fn seen_blocks(&self) -> usize {
-        self.solid.len() + self.floors.len() + self.cover.len() + self.pieces.len() + self.trim.len() + self.doors.len() + self.boards.len()
+        for q in self.boards.iter() {
+            if q.lens && meets(&q.b, HAIR) {
+                out.push(q.b);
+            }
+        }
     }
 
     // Moves the point the camera looks from (x, y, height) sideways until nothing upright is within `room` of it: a body stands nearer
@@ -1624,16 +1637,21 @@ impl HouseWalk {
         }
         let (mut a, mut f) = to_local(&self.spec, p[0], p[1]);
         let mut moved = false;
+        let mut near: Vec<Block> = Vec::new();
+        self.seen_near([-FAR, -FAR, p[2] - room], [FAR, FAR, p[2] + room], &mut near);
         for _turn in 0..3 {
-            for i in 0..self.seen_blocks() {
-                if let Some(b) = self.seen_block(i) {
-                    // (a little way into the room kept before a sill is out of it again; deep in a thing it stays)
-                    let deep = b.has(a - 2.0, f) && b.has(a + 2.0, f) && b.has(a, f - 2.0) && b.has(a, f + 2.0);
-                    if p[2] > b.z0 - room && p[2] < b.z1 + room && !deep && push_rect(&mut a, &mut f, room, &b) {
-                        moved = true;
-                    }
+            let mut still = true;
+            for b in near.iter() {
+                // (a little way into the room kept before a sill is out of it again; deep in a thing it stays)
+                let deep = b.has(a - 2.0, f) && b.has(a + 2.0, f) && b.has(a, f - 2.0) && b.has(a, f + 2.0);
+                if p[2] > b.z0 - room && p[2] < b.z1 + room && !deep && push_rect(&mut a, &mut f, room, b) {
+                    still = false;
                 }
             }
+            if still {
+                break;
+            }
+            moved = true;
         }
         if moved {
             let (x, y) = to_world(&self.spec, a, f);
@@ -1655,11 +1673,15 @@ impl HouseWalk {
         let (qa, qf) = to_local(&self.spec, q[0], q[1]);
         let from = [pa, pf, p[2]];
         let to = [qa, qf, q[2]];
-        for i in 0..self.seen_blocks() {
-            let b = match self.seen_block(i) {
-                Some(b) => b,
-                None => continue,
-            };
+        let mut near: Vec<Block> = Vec::new();
+        let (mut lo, mut hi) = (from, to);
+        for k in 0..3 {
+            lo[k] = from[k].min(to[k]) - grow;
+            hi[k] = from[k].max(to[k]) + grow;
+        }
+        self.seen_near(lo, hi, &mut near);
+        for b in near.iter() {
+            let b = *b;
             let t = enter_box(from, to, &b, grow);
             if t > 1.0 {
                 continue;
