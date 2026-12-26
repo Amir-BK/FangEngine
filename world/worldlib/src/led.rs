@@ -22,7 +22,7 @@ use crate::chunk::WATER_Y;
 use crate::character::{wrap_angle, Character};
 use crate::convoy::{Convoy, Rolling};
 use crate::doorways::DoorName;
-use crate::fleet::{self, Home, Ride};
+use crate::fleet::{self, Home, Ride, Way};
 use crate::fleetair::{self, air_of, DIVER};
 use crate::obstacle::Obstacle;
 use crate::ride::{self, BikeRide, BoatRide, CarRide, DiveRide, Flown, ASSIST, BRAKE, FLAPS};
@@ -455,7 +455,8 @@ impl Led {
         };
         let c = ride.chunk();
         world.settle(c[0], c[1], walker::NEAR);
-        let went = fleet::step(world, &mut ride, Some(press), &mut self.near);
+        let mut way = Way::new(self.convoy.mine.and_then(|m| world.fleet_own(m.id)));
+        let went = fleet::step_on(world, &mut ride, Some(press), &mut way, &mut self.near);
         // (whoever is in an aircraft that crashes is carried off, and is not down as who comes off a bicycle is)
         if went.fell && !matches!(ride, Ride::Air(_)) {
             self.fell = Some(seq);

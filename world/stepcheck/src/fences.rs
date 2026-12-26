@@ -228,6 +228,10 @@ fn held(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
     for _t in 0..45 {
         bump = bump.max(fleet::step_on(a, &mut other, Some(&hard()), &mut Way::new(None), &mut near).bump);
     }
+    let by = world_point(&CarState::at(spot.0, spot.1, angle), 0.0, 60.0);
+    let far = world_point(&CarState::at(spot.0, spot.1, angle), 0.0, 100.0);
+    let (q, beside, off) = (car_at(a, spot.0, spot.1, angle, 0.0), car_at(a, by.0, by.1, angle, 0.0), car_at(a, far.0, far.1, angle, 0.0));
+    check.line(fleet::meets(&q, &beside) && !fleet::meets(&q, &off), "held: whether two cars are in each other");
     s.how = ROLLS;
     a.fleet_put(5, &s);
     b.fleet_put(5, &s);

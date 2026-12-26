@@ -1193,6 +1193,14 @@ pub fn works_free(world: &World, ride: &Ride, ahead: bool, own: Option<(u64, u64
     Some(Ride::Car(Car::at(world, at.x, at.y, at.angle, style).ride()))
 }
 
+// Are two cars in each other? One that waits is not solid (HELD) before the other is out of it.
+pub fn meets(a: &Ride, b: &Ride) -> bool {
+    match (car_of(a), car_of(b)) {
+        (Some(a), Some(b)) => cardrive::hits_obstacle(&a.0, &car_obstacle(&b.0, b.1, 0.0)),
+        _ => false,
+    }
+}
+
 // A car that moves, as whoever is in its way has it.
 #[derive(Clone, Copy)]
 pub struct Bumper {

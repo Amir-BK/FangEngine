@@ -4,7 +4,7 @@ from Rattle.wire.types use ask-Ask as Ask, tell-Mark as Mark, tell-Own as Own, t
 from Rattle.wire.types.ask-Ask use Hello, Step, Looks, Who, Keep, Door as AskDoor, House as AskHouse, Take, Move, Drop as AskDrop, Pick, Open, Board, Leave
 from Rattle.wire.types.tell-Tell use
     Welcome, No, Came, Left, Now, Here, Notice, Kept, Door as TellDoor, House as TellHouse, Mark as TellMark, Bag, Lies, Cargo, Herd, Moved,
-    Seated, Ride as TellRide, Rolls, Stands, Heard
+    Seated, Ride as TellRide, Rolls, Stands, Heard, Broke
 
 abbrev pub text_bytes : List ℕ → List ℕ
 text_bytes t = length t ∷ t
@@ -148,6 +148,9 @@ lies_bytes id item count x y z =
 abbrev pub heard_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
 heard_bytes what loud x y z = what ∷ loud ∷ little_endian 4 x ++ little_endian 4 y ++ little_endian 4 z
 
+abbrev pub broke_bytes : ℕ → ℕ → ℕ → ℕ → List ℕ
+broke_bytes how kind x y = how ∷ kind ∷ little_endian 8 x ++ little_endian 8 y
+
 abbrev pub cargo_bytes : ℕ → ℕ → List Piece → List ℕ
 cargo_bytes id there pieces = little_endian 4 id ++ there ∷ length pieces ∷ each_bytes piece_bytes pieces
 
@@ -224,6 +227,7 @@ tell_bytes (Rolls step list) = 19 ∷ rolls_bytes step list
 tell_bytes (Stands id kind area_x area_y n how x y angle style look paint z pitch roll seats) =
   20 ∷ stands_bytes id kind area_x area_y n how x y angle style look paint z pitch roll seats
 tell_bytes (Heard what loud x y z) = 21 ∷ heard_bytes what loud x y z
+tell_bytes (Broke how kind x y) = 22 ∷ broke_bytes how kind x y
 
 abbrev pub tell_fits : Tell → Type 0
 tell_fits (Welcome who step key seed island options) =
@@ -253,6 +257,7 @@ tell_fits (Stands id _ area_x area_y n _ x y angle _ _ _ z pitch roll seats) =
   (id < 2 ^ 32) × (area_x < 2 ^ 16) × (area_y < 2 ^ 16) × (n < 2 ^ 16) × (x < 2 ^ 64) × (y < 2 ^ 64) × (angle < 2 ^ 64)
     × (z < 2 ^ 32) × (pitch < 2 ^ 16) × (roll < 2 ^ 16) × (length seats ≤ 8) × all_of seat_fits seats
 tell_fits (Heard _ _ x y z) = (x < 2 ^ 32) × (y < 2 ^ 32) × (z < 2 ^ 32)
+tell_fits (Broke _ _ x y) = (x < 2 ^ 64) × (y < 2 ^ 64)
 
 -- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
 abbrev pub ask_short : Ask → Type 0
@@ -293,3 +298,4 @@ tell_short (TellRide _ _ _ _ bits) = length bits ≤ 200
 tell_short (Rolls _ list) = length list ≤ 64
 tell_short (Stands _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ seats) = length seats ≤ 8
 tell_short (Heard _ _ _ _ _) = ⊤
+tell_short (Broke _ _ _ _) = ⊤

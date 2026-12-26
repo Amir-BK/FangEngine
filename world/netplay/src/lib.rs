@@ -14,13 +14,14 @@ use wire_rs::tell::{self, Piece, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
+use worldlib::felled::Thing;
 use worldlib::fleet;
 use worldlib::led::{Cargo, Led, Wish};
 use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 11;
+pub const PROTOCOL: u16 = 12;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -150,6 +151,7 @@ impl Session {
                 world.reset_doors(); // (the server says which are not as they were made)
                 // (and it has cars and bicycles that are solid, and says which of them somebody has touched. Only after the stamp)
                 world.reset_fleet();
+                world.reset_felled();
                 world.set_fleet(true);
                 self.stage = Stage::Welcome;
                 led.restart();
@@ -216,6 +218,12 @@ impl Session {
             Tell::Heard { what, loud, x, y, z } => {
                 if self.heard.len() < HEARD_MOST {
                     self.heard.push(Heard { what: what, loud: loud, at: Seen { x: x, y: y, z: z, yaw: 0, speed: 0, aside: 0, state: 0 }.place() });
+                }
+            }
+            // A fence or the like lies from now on, or stands again: out of what is solid here in the same step as there, as a door.
+            Tell::Broke { how, kind, x, y } => {
+                if world.fell(&Thing { kind: kind, x: x, y: y }, how != 0) {
+                    led.rewalk(world, body);
                 }
             }
             Tell::Now { step, answered, waiting, own, others } => {

@@ -7,6 +7,7 @@ use fang::math::{atan2, cos, sin};
 use survival::foe;
 use survival::senses;
 
+use crate::fleet::Bumper;
 use crate::obstacle::Obstacle;
 use crate::survive::CHEST;
 use crate::survive_foes::{ashore, chunk_of, come_home, flat, house_at, most_deep, plan, route, step_clear, surrounded, turned, under, wade_out, wall_radius, Graph, Zombie, INDOORS};
@@ -276,7 +277,28 @@ impl Herd {
         }
         let a = angle_of(b.turn);
         let (ux, uy) = if e > 1.0e-6 { ((ox - p[0]) / e, (oy - p[1]) / e) } else { (sin(a) as f64, cos(a) as f64) };
-        let (mut x, mut y) = (p[0] + ux * near, p[1] + uy * near);
+        self.shoved(world, i, b, (p[0] + ux * near, p[1] + uy * near));
+    }
+
+    // The i-th that was `put` is in the way of a car that moves (fleet::Bumper): a slow one pushes it aside, and it is on its feet still. True: this
+    // one knocks it down, and that is the caller's.
+    pub fn run_into(&mut self, world: &World, i: usize, b: &mut Body, by: &Bumper) -> bool {
+        let (x, y, z) = b.place();
+        let r = foe::def(b.kind).radius;
+        match by.aside(x, y, z, r) {
+            Some(_) if by.knocks() => true,
+            Some(to) => {
+                self.shoved(world, i, b, to);
+                false
+            }
+            None => false,
+        }
+    }
+
+    // It is there now, or as near as walls and the sea let it.
+    fn shoved(&mut self, world: &World, i: usize, b: &mut Body, to: (f64, f64)) {
+        let (ox, oy, oz) = b.place();
+        let (mut x, mut y) = to;
         world.collide_circle(&mut x, &mut y, wall_radius(b.kind), oz, &mut self.near);
         let to = ashore(world, b.kind, (ox, oy), (x, y));
         if !world.has(chunk_of(to.0), chunk_of(to.1)) {
