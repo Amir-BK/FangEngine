@@ -211,6 +211,22 @@ fn held(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
         None => 0,
     };
     check.line(put && !a.fleet_put(6, &bad) && boxes(a) == 1 && boxes(b) == 1 && !standing.iter().any(|t| t.id == 5), "held: a car that waits with somebody in it is solid, once, and not among those that stand to be drawn");
+    // out of it, and in again, or somebody else: its own box is in nobody's way
+    let sits = car_at(a, spot.0, spot.1, angle, 0.0);
+    let mut doors = 0;
+    for place in 0..4 {
+        let out = fleet::beside(a, &sits, place, false, &mut near);
+        if out != fleet::beside(b, &sits, place, false, &mut near) {
+            continue;
+        }
+        if let Some(f) = out {
+            let [x, y, _] = f.place();
+            let (mut px, mut py) = (x, y);
+            let stuck = a.collide_circle(&mut px, &mut py, BODY_RADIUS, a.footing(x, y), &mut near);
+            doors += (!stuck && (x - spot.0).hypot(y - spot.1) < 100.0 && fleet::reaches(a, &f, &s, &mut near) && fleet::reaches(b, &f, &s, &mut near)) as u32;
+        }
+    }
+    check.line(doors == 4, &format!("held: who gets out of it stands beside its doors, in nothing, and can get in there ({} of 4 places)", doors));
     let own = a.fleet_own(5);
     let (mut ra, mut rb) = (car_at(a, spot.0, spot.1, angle, 0.0), car_at(b, spot.0, spot.1, angle, 0.0));
     let (mut stuck, mut free) = (ra, ra);
