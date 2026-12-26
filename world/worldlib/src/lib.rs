@@ -4,6 +4,7 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod samples; // one building of every kind, for the tools
 pub mod bikemodel;
 pub mod bikepose;
 pub mod bikes;
@@ -12,6 +13,7 @@ pub mod landmarks;
 pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
+pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
 pub mod carbody;
@@ -30,9 +32,13 @@ pub mod clothes; // what the figure of single player wears
 pub mod collide;
 pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
+pub mod convoy; // and the vehicles they sit in
 pub mod cyrillic;
 pub mod deck;
 pub mod fishers;
+pub mod fleet; // the cars and bicycles of a shared world
+pub mod fleetair; // the aircraft and the parachutes of such a world
+pub mod fleetboat; // the boats of such a world
 pub mod lighthouse;
 pub mod port;
 mod port_cargo;
@@ -65,6 +71,8 @@ pub mod farroads;
 pub mod fingerprint;
 pub mod flats;
 pub mod flight;
+pub mod flightkeys;
+pub mod flightshown;
 pub mod foliage;
 pub mod furniture;
 pub mod game;
@@ -79,6 +87,8 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod stairs;
+pub mod stairlooks; // and how they look
 pub mod invwin; // survival's inventory window, without its drawing
 pub mod invshared; // and what it asks of a shared world's server
 pub mod shared; // the game in a world shared with others
@@ -158,6 +168,7 @@ pub mod survive_signal;
 pub mod survive_sounds;
 pub mod things;
 mod civic;
+mod civicrooms; // what stands in the rooms of the public buildings
 pub mod ladders; // climbed on foot, and the roofs they lead to
 pub mod sites;
 pub mod outposts;

@@ -197,10 +197,12 @@ impl World {
                         continue;
                     }
                     let gap = if dv > 0.0 { c.t0 - v } else { v - c.t1 };
-                    if gap < 0.0 || gap > r + TOUCH || self.boards_bear(h, c) > 0.0 {
+                    let leaving = (dv < 0.0) == (c.side == 0 || c.side == 2);
+                    // (inside, a low chest of drawers may stand under the window: it goes over that, as it does coming in)
+                    let touch = if leaving { LANDS[2] + 2.0 } else { TOUCH };
+                    if gap < 0.0 || gap > r + touch || self.boards_bear(h, c) > 0.0 {
                         continue;
                     }
-                    let leaving = (dv < 0.0) == (c.side == 0 || c.side == 2);
                     // (not from another storey, nor from the ground far under it)
                     if leaving && (p[2] - h.floor_z(0)).abs() > 30.0 || !leaving && goal != Some((slot, n)) {
                         continue;

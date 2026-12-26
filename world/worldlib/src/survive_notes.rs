@@ -35,7 +35,7 @@ const NOTES: [(&str, &str); 19] = [
     ("The militia left their guns when they ran.", "If you dare: the station, every cupboard."),
     ("Shopping: milk, candles, batteries.", "All crossed out. Under it: BANDAGES."),
     ("Nobody is coming with the crates to help us.", "They only want to know if we still open them."),
-    ("One came up the stairs last night.", "I count them now. There are eleven steps."),
+    ("One came up the stairs last night.", "I count them now. There are fourteen steps."),
     ("If you are bitten, tear up a shirt and bind it.", "It worked for Pavel. For two days."),
     ("To whoever takes my car: she pulls to the left.", "Do not stop for anybody."),
     ("Push them. They fall like drunks.", "Then run. Do not stay to look."),

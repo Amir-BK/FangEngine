@@ -42,7 +42,7 @@ all rooms reached, supplies), `walkcheck` and `farhousecheck` passing, pictures 
 
 1. **Ground work, shop and diner.** The predicates; two-record buildings from afar; a new module `worldlib/src/premises.rs` for plans, furniture and shells.
 2. **Petrol station.** The canopy and pumps are props of the forecourt with collision; cars can drive under (clear height 130).
-3. **Flats.** The stair hall of `civic::plan`, flights one above the other as in a house of three storeys (`Flight::hung`), balconies as scenery.
+3. **Flats.** The stair hall of `civic::plan`, flights that turn about at a landing ([stairs.md](stairs.md)), balconies as scenery.
 4. **Farms.** A barn as a second lot of a `FARM` house (`isleroads.rs`, `farms`), a yard between them, a fenced field. Farms exist on islands with roads only.
 
 ## What was built
@@ -107,7 +107,7 @@ boxes, for this kind only), `editcheck` (removed by its canopy).
 - **Building.** Four storeys of 100, a flat roof in the lot's roof colour (the stand-in has one of those), walls in one of three colours. Panel joints, the
   stair's bay standing a little proud over the front door, a roof over the door, a blue plate with a number, balconies on the upper storeys of the
   living rooms, a roof hut and aerials. The closed block takes its doors and windows from the open one's plan.
-- **Inside.** A stair hall in the middle with a front and a back door, flights one above the other (the upper two hung), a stair window at the back of
+- **Inside.** A stair hall in the middle with a front and a back door, flights that turn about at a landing between the storeys ([stairs.md](stairs.md)), a stair window at the back of
   each upper storey. On every storey two flats, left and right: the living room with its kitchen corner at the front, behind it the bedroom and the bathroom.
   The bedroom's door is off the living room and the bathroom's off the bedroom. In half the flats, by a hash, the kitchen and the bathroom are at the end of
   the house, else beside the stair. The plan is in whole cells of about 14, so worldgen's furnishing takes it.

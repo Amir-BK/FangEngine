@@ -25,8 +25,8 @@ const HOUSE_LINE: f64 = 60.0; // or else with a house whose walls are this near
 const STRIDE: f64 = 4.0; // the ray to the ground is followed in steps of this
 const BURIED: f64 = 26.0; // no more of a block than this is in the ground
 const GAP: f64 = 24.0; // and no more than this between it and the ground is filled up
-const FALL_FREE: f64 = 90.0; // a drop that does no harm
-const FALL_COSTS: f64 = 0.16; // health a unit beyond it
+pub(crate) const FALL_FREE: f64 = 90.0; // a drop that does no harm
+pub(crate) const FALL_COSTS: f64 = 0.16; // health a unit beyond it
 const TOLD_FROM: f64 = 400.0; // the screen tells of blows on a block this near
 
 // Where the next block would be, and what is against it ("" if nothing is).

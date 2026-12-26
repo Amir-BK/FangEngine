@@ -4,11 +4,13 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use List, ℕ, length, ◌+◌, ◌++◌, ◌≡◌
 from Rattle.wire.crate.given use
     tell-marks-given, tell-others-given, tell-pieces-given, tell-put_marks-given, tell-put_others-given, tell-put_pieces-given,
-    tell-put_zombies-given, tell-zombies-given
+    tell-put_zombies-given, tell-zombies-given,
+    tell-put_rolls-given, tell-put_seats-given, tell-rolls-given, tell-seats-given
 from Rattle.wire.crate.proofs.Lists use Going as ListGoing
 from Rattle.wire.crate.proofs.Others use Going
-from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, others_fit, piece_bytes, piece_fits, zombie_bytes, zombie_fits
-from Rattle.wire.types use tell-Mark as Mark, tell-Other as Other, tell-Piece as Piece, tell-Zombie as Zombie
+from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, others_fit, piece_bytes, piece_fits, zombie_bytes, zombie_fits,
+    roll_bytes, roll_fits, seat_bytes, seat_fits
+from Rattle.wire.types use tell-Mark as Mark, tell-Other as Other, tell-Piece as Piece, tell-Roll as Roll, tell-Zombie as Zombie
 
 abbrev pub tell-put_others {𝓁} : tell-put_others-given {𝓁, _}
 tell-put_others = record {
@@ -69,5 +71,37 @@ tell-zombies = record {
     × all_of zombie_fits now.out
     × ((all : List Zombie) → all_of zombie_fits all → length all ≡ now.n → now.args.r ≡ each_bytes zombie_bytes all →
         ListGoing zombie_bytes zombie_fits now.out now.r now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub tell-put_rolls {𝓁} : tell-put_rolls-given {𝓁, _}
+tell-put_rolls = record {
+  loop-o = λ now. (now.out.old ++ each_bytes roll_bytes now.o-iterator ≡ now.args.out.old ++ each_bytes roll_bytes now.list.now)
+    × (all_of roll_fits now.o-iterator → all_of roll_fits now.list.now);
+}
+
+abbrev pub tell-put_seats {𝓁} : tell-put_seats-given {𝓁, _}
+tell-put_seats = record {
+  loop-s = λ now. (now.out.old ++ each_bytes seat_bytes now.s-iterator ≡ now.args.out.old ++ each_bytes seat_bytes now.seats.now)
+    × (all_of seat_fits now.s-iterator → all_of seat_fits now.seats.now);
+}
+
+abbrev pub tell-rolls {𝓁} : tell-rolls-given {𝓁, _}
+tell-rolls = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r ≡ each_bytes roll_bytes now.out ++ now.r)
+    × all_of roll_fits now.out
+    × ((all : List Roll) → all_of roll_fits all → length all ≡ now.n → now.args.r ≡ each_bytes roll_bytes all →
+        ListGoing roll_bytes roll_fits now.out now.r now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub tell-seats {𝓁} : tell-seats-given {𝓁, _}
+tell-seats = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r ≡ each_bytes seat_bytes now.out ++ now.r)
+    × all_of seat_fits now.out
+    × ((all : List ℕ) → all_of seat_fits all → length all ≡ now.n → now.args.r ≡ each_bytes seat_bytes all →
+        ListGoing seat_bytes seat_fits now.out now.r now.left all);
   each-measure = λ now. now.left;
 }

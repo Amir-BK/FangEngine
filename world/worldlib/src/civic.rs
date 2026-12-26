@@ -4,13 +4,14 @@ use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
-use worldgen::furnish::{Piece, ARMCHAIR, BED, BOOKSHELF, CHAIR, PLANT, RUG, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
-use worldgen::hash::mix;
-use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
+use worldgen::furnish::Piece;
+use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, FORM_HALF, FORM_STRAIGHT};
 use crate::barn;
+use crate::civicrooms;
 use crate::doors::FRONT_HALF;
 use crate::flats;
 use crate::gfx::Pal;
+use crate::housewalk::INNER_T;
 use crate::lodge;
 use crate::wharf;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
@@ -102,10 +103,9 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
             hall.rects.push([0.0, 0.0, w, 16.0]);
             if k == s.storeys - 1 {
                 hall.kind += WATCH;
-            } else if k % 2 == 0 {
-                f.stairs.push(Stair { rect: [1.0, 4.5, 5.0, 11.5], up: 0 });
             } else {
-                f.stairs.push(Stair { rect: [7.0, 4.5, 11.0, 11.5], up: 2 });
+                // up along the left wall and back: the same corner on every storey, and the rest of it floor
+                f.stairs.push(Stair { rect: [0.0, 0.0, 112.0 * w / s.w, 9.0], up: 0, form: FORM_HALF });
             }
             f.rooms.push(hall);
             for side in [0.0, 1.0] {
@@ -122,7 +122,14 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
             if k == 0 {
                 opening(&mut f, OPEN_BACK, true, 0.0, 12.0, 21.0 * w / s.w, -1, 0);
                 if s.storeys > 1 {
-                    f.stairs.push(Stair { rect: [9.5, 4.8, 12.0, 11.2], up: 0 });
+                    // two lanes and a landing, where the hall leaves a way past them to the back door
+                    let cell = s.w / w;
+                    let wide = (6.0 * cell - INNER_T - 46.0).min(104.0);
+                    if wide >= 88.0 {
+                        f.stairs.push(Stair { rect: [9.0, 4.4, 9.0 + (INNER_T * 0.5 + wide) / cell, 11.2], up: 0, form: FORM_HALF });
+                    } else {
+                        f.stairs.push(Stair { rect: [9.5, 4.8, 12.0, 11.2], up: 0, form: FORM_STRAIGHT });
+                    }
                 }
             } else {
                 opening(&mut f, OPEN_WINDOW, true, 0.0, 12.0, 1.5, -1, 0);
@@ -152,7 +159,7 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     p
 }
 
-// The inner third of each wing stays clear for the door leaf and circulation.
+// What stands in each room: civicrooms.rs.
 pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
     if premises::is(s.civic) {
         premises::furnish(s, seed, room, out);
@@ -162,60 +169,7 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
         barn::furnish(s, seed, room, out);
         return;
     }
-    let add = |out: &mut Vec<Piece>, kind, x, y, hx, hy, h, turn| {
-        out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32), state: OF_SEED });
-    };
-    if s.civic == WATCH {
-        if floor == 4 {
-            add(out, DESK, 164.0, 132.0, 13.0, 34.0, 26.0, 3);
-        }
-        return;
-    }
-    if room == 0 {
-        return;
-    }
-    let left = room <= 2;
-    let rear = room % 2 == 1;
-    let x = |a: f64| if left { a } else { s.w - a };
-    let y = |f: f64| if rear { s.d * 0.5 - f } else { s.d * 0.5 + f };
-    let turn = if rear { 2 } else { 0 };
-    if s.civic == SCHOOL {
-        add(out, BOOKSHELF, x(45.0), y(15.0), 24.0, 7.0, 55.0, turn);
-        for a in [48.0, 113.0] {
-            for f in [53.0, 116.0] {
-                add(out, TABLE, x(a), y(f), 22.0, 10.0, 24.0, turn);
-                add(out, CHAIR, x(a), y(f + 21.0), 8.0, 8.0, 31.0, 2 - turn);
-            }
-        }
-    } else if s.civic == PRISON || s.civic == BASE {
-        add(out, WARDROBE, x(121.0), y(19.0), 22.0, 11.0, 60.0, turn);
-        for f in [35.0, 128.0] {
-            add(out, BED, x(56.0), y(f), 34.0, 17.0, 19.0, 1);
-        }
-    } else {
-        if s.civic == POLICE {
-            // files along the wall; upstairs, to the front, the guard sleeps
-            add(out, BOOKSHELF, x(114.0), y(15.0), 24.0, 7.0, 56.0, turn);
-            add(out, PLANT, x(20.0), y(20.0), 7.0, 7.0, 30.0, turn);
-            if floor > 0 && !rear {
-                add(out, WARDROBE, x(62.0), y(19.0), 23.0, 11.0, 62.0, turn);
-                for a in [40.0, 100.0] {
-                    add(out, BED, x(a), y(110.0), 17.0, 34.0, 19.0, turn);
-                }
-                return;
-            }
-            add(out, ARMCHAIR, x(30.0), y(62.0), 15.0, 14.0, 28.0, turn);
-            out.push(Piece { kind: RUG, floor: floor, room: room, x: x(88.0), y: y(104.0), hx: 46.0, hy: 32.0, base: 0.0, height: 1.0, turn: turn, blocks: false, house: seed, tint: mix(seed, 77 + room as u32), state: 0 });
-        }
-        add(out, WARDROBE, x(if s.civic == POLICE { 62.0 } else { 48.0 }), y(19.0), 23.0, 11.0, 62.0, turn);
-        let lab = s.civic == LAB || s.civic == POWER || s.civic == NUCLEAR;
-        add(out, if lab { COUNTER } else { DESK }, x(85.0), y(99.0), 40.0, 13.0, 26.0, turn);
-        if lab {
-            add(out, COUNTER, x(113.0), y(21.0), 34.0, 13.0, 27.0, turn);
-        } else {
-            add(out, CHAIR, x(85.0), y(125.0), 10.0, 10.0, 33.0, turn);
-        }
-    }
+    civicrooms::furnish(s, seed, floor, room, out);
 }
 
 pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, ajar: bool) {

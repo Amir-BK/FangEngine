@@ -9,9 +9,9 @@
 use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_ROCK, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use worldgen::civic::LODGE;
-use worldgen::furnish::{furnish_room, Piece, ARMCHAIR, BOOKSHELF, CHAIR, COAT_STAND, COUNTER, OF_SEED, SOFA, TABLE, WARDROBE};
+use worldgen::furnish::{furnish_room, Piece, ARMCHAIR, BOOKSHELF, CHAIR, COAT_STAND, COFFEE_TABLE, COUNTER, DRESSER, OF_SEED, PLANT, SOFA, TABLE, WARDROBE};
 use worldgen::hash::mix;
-use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN};
+use worldgen::houseplan::{FORM_STRAIGHT, Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
@@ -98,7 +98,7 @@ pub fn plan(_s: &HouseSpec) -> HousePlan {
     g.wall(true, ROW, RIGHT, cw);
     g.wall(false, LEFT, 0.0, ROW);
     g.wall(false, RIGHT, 0.0, ROW);
-    g.f.stairs.push(Stair { rect: [LEFT, STAIR[0] / CELL, LEFT + 60.0 / CELL, STAIR[1] / CELL], up: 0 });
+    g.f.stairs.push(Stair { rect: [LEFT, STAIR[0] / CELL, LEFT + 60.0 / CELL, STAIR[1] / CELL], up: 0, form: FORM_STRAIGHT });
     g.hole(OPEN_FRONT, true, ch, mid, 21.0, 0, -1);
     g.hole(OPEN_BACK, true, 0.0, mid, 21.0, 0, -1);
     g.hole(OPEN_INNER, true, ROW, 160.0, 21.0, 1, 0);
@@ -156,10 +156,8 @@ pub fn plan(_s: &HouseSpec) -> HousePlan {
 // skis: lockers and a bench to wax them on.
 pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
     let kind = plan.floors[floor].rooms[room].kind;
-    if kind != HALL && kind != SKIS {
-        if kind != LANDING {
-            furnish_room(plan, s.w, s.d, seed, floor, room, out);
-        }
+    if kind != HALL && kind != SKIS && kind != LANDING {
+        furnish_room(plan, s.w, s.d, seed, floor, room, out);
         return;
     }
     let (w, d) = (s.w, s.d);
@@ -170,9 +168,22 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     };
     if kind == SKIS {
         for k in 0..3 {
-            add(WARDROBE, w - OUTER_T - 11.0, 40.0 + (k as f64) * 40.0, 38.0, 20.0, 62.0, 3);
+            // (the third beyond the window at 124)
+            let y = if k == 2 { 172.0 } else { 40.0 + (k as f64) * 40.0 };
+            add(WARDROBE, w - OUTER_T - 11.0, y, 38.0, 20.0, 62.0, 3);
         }
         add(COUNTER, 440.0, OUTER_T + 14.0, 90.0, 26.0, 27.0, 0);
+        return;
+    }
+    if kind == LANDING {
+        // the landing over the hall, beside the stair: two armchairs with a coffee table between, and a bookshelf by the wall with no door
+        add(ARMCHAIR, 318.0, 470.0, 30.0, 28.0, 25.0, 0);
+        add(COFFEE_TABLE, 318.0, 510.0, 34.0, 20.0, 13.0, 0);
+        add(ARMCHAIR, 318.0, 550.0, 30.0, 28.0, 25.0, 2);
+        add(BOOKSHELF, 226.0, 590.0, 46.0, 12.0, 60.0, 1);
+        add(BOOKSHELF, 350.0, 603.0, 46.0, 12.0, 60.0, 3);
+        add(PLANT, 232.0, 420.0, 14.0, 14.0, 30.0, 0);
+        add(DRESSER, 348.0, 170.0, 40.0, 17.0, 25.0, 3);
         return;
     }
     let fire = (HEARTH[2] + HEARTH[3]) * 0.5;
@@ -182,7 +193,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     add(BOOKSHELF, 48.0, ROW * CELL + 12.5, 46.0, 12.0, 60.0, 0);
     add(COUNTER, 500.0, 336.0, 90.0, 26.0, 27.0, 3);
     add(BOOKSHELF, w - OUTER_T - 7.0, 384.0, 46.0, 12.0, 60.0, 3);
-    for (x, y) in [(400.0, 470.0), (508.0, 470.0), (452.0, 566.0)] {
+    for (x, y) in [(380.0, 470.0), (470.0, 470.0), (452.0, 566.0)] {
         add(TABLE, x, y, 62.0, 34.0, 25.0, 0);
         add(CHAIR, x - 14.0, y + 27.0, 15.0, 15.0, 30.0, 2);
         add(CHAIR, x + 14.0, y - 27.0, 15.0, 15.0, 30.0, 0);
@@ -197,7 +208,7 @@ fn block(s: &HouseSpec, x0: f64, x1: f64, y0: f64, y1: f64, z0: f64, z1: f64) ->
 }
 
 // The fireplace, and the rack of skis along the inner wall of their room.
-fn standing(s: &HouseSpec) -> [Block; 2] {
+pub(crate) fn standing(s: &HouseSpec) -> [Block; 2] {
     let floor = s.base + GROUND_UP;
     let rack = RIGHT * CELL + 6.0;
     [block(s, HEARTH[0], HEARTH[1], HEARTH[2], HEARTH[3], floor, s.level(1) + GROUND_UP - 6.0), block(s, rack, rack + 14.0, 40.0, 190.0, floor, floor + 60.0)]

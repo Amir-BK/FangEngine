@@ -10,7 +10,8 @@ use worldgen::houseplan::{OPEN_INNER, OPEN_WINDOW};
 use crate::gfx::Pal;
 use crate::housewalk::{to_world, Block, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
-use crate::portside::{plan, tread, wall_material, FREIGHT, GALLERY, GALLERY_FROM, HIGH_SILL, LORRY, ROOF, ROOF_BOXES, STEPS};
+use crate::portside::{flight, plan, wall_material, FREIGHT, GALLERY, GALLERY_FROM, HIGH_SILL, LORRY, ROOF, ROOF_BOXES};
+use crate::stairlooks;
 use crate::town::{rich_window, Frame, HouseSpec};
 use crate::wharf;
 
@@ -202,10 +203,8 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
             let y = 64.0 + (n as f64) * 36.0;
             cube(b, fr, at(GALLERY_FROM + 0.5, GALLERY_FROM + 3.5, y, y + 3.0, deck - 0.4, deck + 27.0), timber);
         }
-        for k in 0..STEPS {
-            let t = tread(s, k);
-            cube(b, fr, Block::new(t.a0, t.a1, t.f0 + 0.6, t.f1, t.z0, t.z1 - 0.3), pal.hex(if k % 2 == 0 { 0x9a7a50 } else { 0x86693f }));
-        }
+        stairlooks::single(b, fr, s, pal, flight(s));
+        b.mat = MAT_WOOD | MAT_INDOOR;
         // freight that was never loaded
         for n in 0..4 {
             let q = FREIGHT[n];

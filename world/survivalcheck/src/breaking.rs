@@ -294,6 +294,13 @@ pub fn spots(g: &Game) -> Vec<Spot> {
                 if floor - z > 20.0 || floor < z || g.world.collide_circle(&mut px, &mut py, 14.0, z, &mut scratch) || g.world.collide_circle(&mut qx, &mut qy, 14.0, floor, &mut scratch) {
                     continue;
                 }
+                // (nor a shelf or a wardrobe against the wall inside)
+                if [28.0, 36.0].iter().any(|t| {
+                    let (mut x, mut y) = housewalk::to_world(&h.spec, a + inward * t, u);
+                    g.world.collide_circle(&mut x, &mut y, 14.0, floor, &mut scratch)
+                }) {
+                    continue;
+                }
                 let d = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
                 out.push(Spot { lot: (h.spec.lcx, h.spec.lcy), x: m.0, y: m.1, fx: (q.0 - p.0) / d, fy: (q.1 - p.1) / d, floor: floor, stuff: stuff });
                 break;
@@ -458,7 +465,7 @@ fn walls(c: &mut Check, g: &mut Game) {
 // A window goes with the wall under it, and a blow breaks one alone.
 fn windows(c: &mut Check, g: &mut Game) {
     g.world.mend_walls();
-    calm(g, 0, 0, 3);
+    calm(g, 0, 0, 60); // (until every house with a hole is made again)
     let mut tries = 0;
     let mut alone = 0;
     let mut both = 0;

@@ -12,10 +12,13 @@ from Rattle.wire.crate.needs use
     tell-others-returns-then-not-done-clause-whole-goal,
     tell-marks-each-preserved-goal, tell-marks-returns-in_err-m-clause-whole-goal,
     tell-pieces-each-preserved-goal, tell-pieces-returns-in_err-p-clause-whole-goal,
-    tell-zombies-each-preserved-goal, tell-zombies-returns-in_err-o-clause-whole-goal
+    tell-zombies-each-preserved-goal, tell-zombies-returns-in_err-o-clause-whole-goal,
+    tell-rolls-each-preserved-goal, tell-rolls-returns-in_err-o-clause-whole-goal,
+    tell-seats-each-preserved-goal, tell-seats-returns-in_err-s-clause-whole-goal
 from Rattle.wire.crate.proofs.Lists use all_of-one-more, each_bytes-one-more, more-there as item-there, on as item-on
 from Rattle.wire.crate.proofs.Others use ended, more-there, on, others_bytes-append
-from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, piece_bytes, piece_fits, zombie_bytes, zombie_fits
+from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, piece_bytes, piece_fits, zombie_bytes, zombie_fits,
+    roll_bytes, roll_fits, seat_bytes, seat_fits
 
 pub mod Lists
 pub mod Others
@@ -141,3 +144,52 @@ tell-zombies-returns-in_err-o-clause-whole known v fit long is =
   let there = item-there zombie_bytes zombie_fits known.each.out known.each.r known.each.left v known.zombie-o.result
     (λ a rest fits at. (known.zombie-o.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
   grind (there.1, known.in_err-o.is)
+
+pub tell-rolls-each-preserved {𝓁} : tell-rolls-each-preserved-goal {𝓁}
+tell-rolls-each-preserved known =
+  let o = known.in_ok-o.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.roll-o.ensures.only o known.in_ok-o.is in
+  let more : each_bytes roll_bytes known.borrow-push.new ≡ each_bytes roll_bytes known.each.out ++ roll_bytes o =
+    ap (each_bytes roll_bytes) pushed ∙ each_bytes-one-more roll_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes roll_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes roll_bytes known.each.out) (roll_bytes o) known.borrow-roll.new)
+      ∙ ap (λ l. l ++ known.borrow-roll.new) (sym more)
+  , subst (all_of roll_fits) (sym pushed) (all_of-one-more roll_fits known.each.out o known.each.invariant.2 got.1)
+  , λ all fit long is.
+      let next = item-on roll_bytes roll_fits known.each.out known.each.r known.borrow-roll.new known.each.left all o
+        (λ a rest fits at. let read = known.roll-o.ensures.whole a rest fits at in (sym known.in_ok-o.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub tell-rolls-returns-in_err-o-clause-whole {𝓁} : tell-rolls-returns-in_err-o-clause-whole-goal {𝓁}
+tell-rolls-returns-in_err-o-clause-whole known v fit long is =
+  let there = item-there roll_bytes roll_fits known.each.out known.each.r known.each.left v known.roll-o.result
+    (λ a rest fits at. (known.roll-o.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
+  grind (there.1, known.in_err-o.is)
+
+pub tell-seats-each-preserved {𝓁} : tell-seats-each-preserved-goal {𝓁}
+tell-seats-each-preserved known =
+  let o = known.in_ok-s.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.u16-s.ensures.only o known.in_ok-s.is in
+  let fits : seat_fits o = omega in
+  let more : each_bytes seat_bytes known.borrow-push.new ≡ each_bytes seat_bytes known.each.out ++ seat_bytes o =
+    ap (each_bytes seat_bytes) pushed ∙ each_bytes-one-more seat_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes seat_bytes known.each.out ++ l) got
+      ∙ sym (append_assoc (each_bytes seat_bytes known.each.out) (seat_bytes o) known.borrow-u16.new)
+      ∙ ap (λ l. l ++ known.borrow-u16.new) (sym more)
+  , subst (all_of seat_fits) (sym pushed) (all_of-one-more seat_fits known.each.out o known.each.invariant.2 fits)
+  , λ all fit long is.
+      let next = item-on seat_bytes seat_fits known.each.out known.each.r known.borrow-u16.new known.each.left all o
+        (λ a rest fits2 at. let read = known.u16-s.ensures.whole a rest fits2 at in (sym known.in_ok-s.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub tell-seats-returns-in_err-s-clause-whole {𝓁} : tell-seats-returns-in_err-s-clause-whole-goal {𝓁}
+tell-seats-returns-in_err-s-clause-whole known v fit long is =
+  let there = item-there seat_bytes seat_fits known.each.out known.each.r known.each.left v known.u16-s.result
+    (λ a rest fits at. (known.u16-s.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
+  grind (there.1, known.in_err-s.is)

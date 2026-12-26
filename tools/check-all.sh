@@ -62,7 +62,7 @@ if [ $QUICK = 1 ] || [ -n "$WANT" ]; then step strip ok bash tools/strip.sh --ch
 if [ $QUICK = 0 ]; then
   step check-step ok bash tools/check-step.sh
   step check-together ok lin tools/check-together.sh
-  step check-horde ok lin tools/check-horde.sh --only meet,killed,pace,fists   # (its lane "full" measures milliseconds)
+  step check-horde ok lin tools/check-horde.sh --only meet,killed,pace,fists,heard,driver   # (its lane "full" measures milliseconds, and "cyclist" waits for chance)
   step check-saves ok lin tools/check-saves.sh
   step check-many ok bash tools/check-many.sh
 fi

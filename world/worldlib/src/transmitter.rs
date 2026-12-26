@@ -11,7 +11,7 @@ use fang::math::{cos, sin, Vec3, TWO_PI};
 use survival::item::{self, ItemId};
 use worldgen::civic::TRANSMITTER;
 use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, DRESSER, NIGHTSTAND, TABLE, WARDROBE};
-use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
+use worldgen::houseplan::{FORM_STRAIGHT, HousePlan, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 
 use crate::civic::SERVICE;
 use crate::cyrillic;
@@ -90,7 +90,7 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     g.room(GENERATOR, vec![[cut, 0.0, w, h]]);
     g.wall(false, PARTITION, 0.0, h);
     // the flight along the left wall, up towards the back
-    g.stair([0.75, 6.0, 4.5, 20.0], 0);
+    g.stair([0.75, 6.0, 4.5, 20.0], 0, FORM_STRAIGHT);
     g.hole(OPEN_FRONT, true, h, 240.0, 21.0, 0, -1);
     g.hole(OPEN_INNER, false, PARTITION, 372.0, 22.0, 1, 0);
     g.hole(OPEN_WINDOW, true, h, 96.0, 30.0, 0, -1);
