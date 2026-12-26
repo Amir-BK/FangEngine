@@ -33,6 +33,7 @@ use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_npceyes::Heard;
+use crate::survive_collapse;
 use crate::survive_npcs::PLAYER;
 use crate::survive_rooms::{on_stairs, Rooms};
 use crate::survive_sill::Sill;
@@ -637,6 +638,44 @@ impl Foes {
             best = Some((i, t));
         }
         best
+    }
+
+    // Everybody under this house, which has just given way, in the world or waiting: gone, with nothing left to search. Returns the living ones.
+    pub(crate) fn bury(&mut self, s: &HouseSpec) -> Vec<Zombie> {
+        let mut died: Vec<Zombie> = Vec::new();
+        let is_under = |z: &Zombie| {
+            // (one that waits to be given its place in the house has none yet; one in a window is half out of it)
+            if z.inside == INDOORS_WAITING {
+                z.lot_x == s.lcx && z.lot_y == s.lcy
+            } else {
+                survive_collapse::under(s, z.x, z.y, z.z, if z.in_window() { wall_radius(z.kind) + 8.0 } else { 0.0 }) == survive_collapse::INSIDE
+            }
+        };
+        let mut write = 0;
+        for read in 0..self.list.len() {
+            let z = self.list[read];
+            if !is_under(&z) {
+                self.list[write] = z;
+                write += 1;
+            } else if z.alive() {
+                died.push(z);
+            }
+        }
+        self.list.truncate(write);
+        for r in 0..self.records.len() {
+            let mut write = 0;
+            for read in 0..self.records[r].waiting.len() {
+                let z = self.records[r].waiting[read];
+                if !is_under(&z) {
+                    self.records[r].waiting[write] = z;
+                    write += 1;
+                } else if z.alive() {
+                    died.push(z);
+                }
+            }
+            self.records[r].waiting.truncate(write);
+        }
+        died
     }
 
     // Houses changed (survive.rs, follow_houses), at once: those who live in a changed one are out of doors.

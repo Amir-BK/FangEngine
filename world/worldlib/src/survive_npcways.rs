@@ -10,6 +10,7 @@ use crate::doorways::{in_door, stands_in};
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD, STEP_UP};
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
 use crate::survive::{EventKind, Survival, BY_ANOTHER, SHUT_BY_ANOTHER};
+use crate::survive_collapse::FLEES_IT;
 use crate::survive_foes::{house_at, route, Graph, Wits};
 use crate::survive_npcs::{Npc, Spot, STEP};
 use crate::survive_rooms::Rooms;
@@ -769,7 +770,8 @@ impl Survival {
         match found {
             Some(at) if !world.door_barred(at) && world.beam_at(at).is_none() => {
                 n.going.door += STEP;
-                if n.going.door >= DOOR_WAIT {
+                // (one that gets out of a house that comes down does not stop to open it)
+                if n.going.door >= DOOR_WAIT || n.going.goal.map_or(false, |g| g.what == FLEES_IT) {
                     let (x, y, z) = world.door_place(at);
                     world.set_door(at, true);
                     self.event(EventKind::Door, x, y, z, BY_ANOTHER);

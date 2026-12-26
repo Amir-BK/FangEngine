@@ -184,7 +184,7 @@ impl Day {
         self.offers.iter().find(|o| o.spot.what == what && o.spot.id == id).copied()
     }
 
-    fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.task = Task::Idle;
         self.work = 0.0;
         self.before = None;

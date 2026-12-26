@@ -13,6 +13,7 @@ use crate::collide;
 use crate::game::Game;
 use crate::housewalk::{to_local, to_world, Block, Cut, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
+use crate::survive_fortify::Fort;
 use crate::things;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
@@ -35,7 +36,9 @@ pub struct Ruin {
     pub y: f64,
     pub foot: f64,       // the foot of its outer walls, under the ground
     pub stuff: u8,       // what they are made of (survival::breaking)
-    pub placed: bool,    // a line of the edits had put it there
+    pub placed: bool,    // a line of the edits had put it there,
+    pub was: Option<edits::Place>, // which was this one
+    pub forts: Vec<Fort>, // what the player had made it fast with (survive_collapse.rs counts what comes back of it)
     pub age: f64,        // seconds since it gave way
     pub told: u8,        // FALLS, HEARD or LANDED: what survive_collapse.rs has made of it
     pub holes: Vec<Cut>, // the pieces of its walls that were out by then, for the picture of its fall
@@ -181,12 +184,13 @@ impl Ruin {
 pub struct Ruins {
     pub list: Vec<Ruin>,
     pub cracks: Vec<Crack>,
+    pub went: Vec<(f64, f64, Option<edits::Place>)>, // those whose rubble made room for others: where, and the line that had put the house there
     pub stamp: u64, // another whenever one gives way, lies or goes: for who keeps something made of them
 }
 
 impl Ruins {
     pub fn none() -> Ruins {
-        Ruins { list: Vec::new(), cracks: Vec::new(), stamp: 0 }
+        Ruins { list: Vec::new(), cracks: Vec::new(), went: Vec::new(), stamp: 0 }
     }
 
     pub fn any(&self) -> bool {
@@ -200,6 +204,7 @@ impl Ruins {
     pub fn clear(&mut self) {
         self.list.clear();
         self.cracks.clear();
+        self.went.clear();
         self.touch();
     }
 
@@ -254,6 +259,7 @@ impl Ruins {
             }
             let r = self.list.remove(at);
             went = Some((r.x, r.y));
+            self.went.push((r.x, r.y, r.was.filter(|_p| r.placed)));
         }
         self.list.push(r);
         self.touch();
@@ -270,12 +276,23 @@ pub fn stuff_of(s: &HouseSpec) -> Option<u8> {
 }
 
 impl World {
+    // Can this house be razed: are the edits of this world, and is there room for one more change when the other houses that crack have had theirs?
+    pub fn may_raze(&self, s: &HouseSpec) -> bool {
+        let e = &self.edits;
+        let ours = e.world.len() == self.seed.len && e.world.as_bytes() == &self.seed.name[..self.seed.len] && e.organic == self.organic;
+        let others = self.ruins.cracks.iter().filter(|c| c.spec.lcx != s.lcx || c.spec.lcy != s.lcy).count();
+        e.is_empty() || (ours && e.removals.len() + e.places.len() + others + 1 <= edits::MAX_EDITS)
+    }
+
     // The house that is about to come down after `left` seconds of cracking, unless it cracks already. False: it never does.
     pub fn crack(&mut self, s: &HouseSpec, left: f64) -> bool {
         if stuff_of(s).is_none() {
             return false;
         }
         if !self.ruins.cracks.iter().any(|c| c.spec.lcx == s.lcx && c.spec.lcy == s.lcy) {
+            if !self.may_raze(s) {
+                return false;
+            }
             self.ruins.cracks.push(Crack { spec: *s, left: left });
         }
         true
@@ -324,20 +341,20 @@ impl World {
             Some(k) => k,
             None => return false,
         };
-        let mut e = self.edits.clone();
-        let mut name = String::new();
-        for i in 0..self.seed.len {
-            name.push(self.seed.name[i] as char);
-        }
-        if e.is_empty() {
-            e.world = name.clone();
-            e.organic = self.organic;
-        }
-        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + 1 > edits::MAX_EDITS {
+        if !self.may_raze(s) {
             return false;
+        }
+        let mut e = self.edits.clone();
+        if e.is_empty() {
+            e.world.clear();
+            for i in 0..self.seed.len {
+                e.world.push(self.seed.name[i] as char);
+            }
+            e.organic = self.organic;
         }
         let (x, y) = town::house_centre(s);
         let lines = e.places.len();
+        let was = e.places.iter().find(|p| p.kind == edits::HOUSE && p.x == s.lcx && p.y == s.lcy).copied();
         e.places.retain(|p| p.kind != edits::HOUSE || p.x != s.lcx || p.y != s.lcy);
         let placed = e.places.len() < lines;
         if !placed {
@@ -349,6 +366,7 @@ impl World {
                 holes.push(h.cut);
             }
         }
+        let forts = self.doors.forts.iter().filter(|f| f.lot_x == s.lcx && f.lot_y == s.lcy).copied().collect();
         let ctx = Ctx::new(&self.seed, &mut self.cache, chunk_of(s.lcx), chunk_of(s.lcy));
         let mut foot = s.base;
         for k in 0..4 {
@@ -358,7 +376,7 @@ impl World {
             foot = foot.min(ctx.ground(px, py));
         }
         let roof = town::far_rise(s);
-        let r = Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: placed, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) };
+        let r = Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: placed, was: was, forts: forts, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) };
         self.ruins.cracks.retain(|c| c.spec.lcx != s.lcx || c.spec.lcy != s.lcy);
         if let Some((gx, gy)) = self.ruins.add(r, near.0, near.1) {
             for c in self.slots.iter_mut() {
@@ -458,8 +476,7 @@ impl Game {
             return "that one stands for good".to_string();
         }
         if cracks {
-            self.world.crack(&s, collapse::CRACKS);
-            return "it cracks".to_string();
+            return if self.world.crack(&s, collapse::CRACKS) { "it cracks".to_string() } else { "this world takes no more changes".to_string() };
         }
         if !self.world.raze(&s, (eye[0], eye[1])) {
             return "this world takes no more changes".to_string();

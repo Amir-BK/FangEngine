@@ -24,6 +24,7 @@ use crate::fingerprint::Mix as Print;
 use crate::obstacle::Obstacle;
 use crate::skydive::Landed;
 use crate::survive::{EventKind, Step, Survival, CHEST};
+use crate::survive_collapse;
 use crate::survive_npccome::Comings;
 use crate::survive_npcday::Day;
 use crate::survive_npceyes::{Eyes, Heard};
@@ -583,6 +584,7 @@ impl Survival {
                 n.goes(n.controls.sound().goal);
             }
             self.npc_senses(world, &mut n);
+            let flees = self.npc_flees(world, &mut n);
             self.npc_way(world, &mut n);
             self.npc_view(world, &mut n);
             let (answer, outside) = match &mut n.driver {
@@ -590,9 +592,12 @@ impl Survival {
                 Driver::Own(f, state) => (f(&n.view, state), false),
                 Driver::Outside => (n.controls, true),
             };
-            let c = answer.sound();
+            let mut c = answer.sound();
+            if flees {
+                survive_collapse::run_on(&n, &mut c);
+            }
             n.controls = c;
-            if !outside {
+            if !outside && !flees {
                 n.goes(c.goal);
             }
             if c.say != NOTHING && n.said_t <= 0.0 {

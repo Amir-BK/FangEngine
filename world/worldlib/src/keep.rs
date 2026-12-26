@@ -13,6 +13,7 @@
 //   piece LOTX LOTY KIND FLOOR X Y LEFT
 //   prop KIND X Y Z YAW AGE HP ON                           a crafted thing (survive_craft.rs),
 //   plan RECIPE X Y Z YAW FED FED FED PROGRESS              and a blueprint of one
+//   ruin LOTX LOTY                                          a house that came down: its removal from the edits comes with it
 //   felled KIND X Y R
 //   lies COUNT X Y Z NAME
 //   in COUNT X Y TURNED NAME                                a thing in the garment of the `lies` line before it, and its cell there
@@ -43,6 +44,7 @@ use crate::logs::{Log, FALLS};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
 use crate::survive_loot::Ground;
+use crate::town;
 use crate::world::World;
 use crate::wreck::Wreck;
 
@@ -264,6 +266,7 @@ impl World {
 
     // A new life: all is whole and shut again, but for what is round something built.
     pub fn renew(&mut self) {
+        self.raise_ruins(false);
         if !self.blocks.any() && !self.doors.forts.iter().any(|f| f.counts()) {
             self.reset_doors();
             return;
@@ -362,6 +365,18 @@ impl Game {
                 s.push_str(&format!("piece {} {} {} {} {} {} {}\n", r.lot_x, r.lot_y, r.kind, r.floor, r.x, r.y, r.left));
             }
         }
+        // (a house that came down, or is about to, by something built: its removal comes with it)
+        for r in w.ruins.list.iter() {
+            if w.is_kept(r.x, r.y) {
+                s.push_str(&format!("ruin {} {}\n", r.spec.lcx, r.spec.lcy));
+            }
+        }
+        for c in w.ruins.cracks.iter() {
+            let (x, y) = town::house_centre(&c.spec);
+            if w.is_kept(x, y) {
+                s.push_str(&format!("ruin {} {}\n", c.spec.lcx, c.spec.lcy));
+            }
+        }
         // (those with a line are the edits file's own)
         for r in w.cache.edits.removals.iter() {
             if r.line == 0 && r.kind <= edits::HEDGE && w.is_kept(r.x, r.y) {
@@ -403,6 +418,7 @@ impl Game {
         let mut walls: Vec<WallHole> = Vec::new();
         let mut pieces: Vec<Wreck> = Vec::new();
         let mut felled: Vec<edits::Removal> = Vec::new();
+        let mut ruined: Vec<(f64, f64)> = Vec::new();
         let mut logs: Vec<Log> = Vec::new();
         let mut lying: Vec<Ground> = Vec::new();
         let mut forts: Vec<Fort> = Vec::new();
@@ -429,6 +445,7 @@ impl Game {
                 "plan" => plans.extend(plan_of(&mut w)),
                 "felled" => felled.extend(felled_of(&mut w)),
                 "log" => logs.extend(log_of(&mut w)),
+                "ruin" => ruined.extend(number(&mut w).zip(number(&mut w))),
                 "lies" => {
                     let g = lying_of(&mut w);
                     open = g.is_some();
@@ -447,6 +464,8 @@ impl Game {
             return 0;
         }
         self.world.put_kept(blocks, doors, walls, pieces, forts);
+        // (before what lies about, some of which lies on their rubble)
+        self.world.raze_again(&ruined, (self.ch.x, self.ch.y));
         // a log without its `felled` line is dropped, and one whose tree the world does not take away
         logs.retain(|l| felled.iter().any(|r| r.kind == edits::TREE && r.x == l.x && r.y == l.y));
         if felled.len() > 0 {

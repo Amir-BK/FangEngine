@@ -199,6 +199,12 @@ fn cell_words(cell: Cell) -> String {
     }
 }
 
+// Is the player near enough to a house at (x, y) to hear it (survival::collapse)?
+fn heard(s: &Survival, x: f64, y: f64) -> bool {
+    let (dx, dy) = (x - s.player.x, y - s.player.y);
+    dx * dx + dy * dy < survival::collapse::GROAN_HEARD * survival::collapse::GROAN_HEARD
+}
+
 // Which side of the screen a band comes from.
 const BIG: f32 = 6.0; // seconds
 
@@ -438,6 +444,12 @@ impl SurvHud {
                 self.say("Something walks round the house");
             } else if e.kind == EventKind::Rises {
                 self.say("It was not dead");
+            } else if e.kind == EventKind::HouseGroans && s.collapse.first == Some((e.x, e.y)) && heard(s, e.x, e.y) {
+                self.say("The house groans. Its walls will not hold much longer");
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::HouseCracks && heard(s, e.x, e.y) {
+                self.say("It is coming down. Get out!");
+                self.message_left *= 1.6;
             } else if e.kind == EventKind::Reward {
                 self.say(if e.amount < 20.0 { "Ten in a row. A crate for you" } else { "What a run. A crate for you" });
                 self.message_left *= 1.6;

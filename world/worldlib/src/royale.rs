@@ -265,6 +265,7 @@ impl Game {
         self.dive = None;
         self.landed = None;
         self.world.island = RADIUS;
+        self.world.raise_ruins(true); // (a round finds every house standing)
         self.world.set_seed(&island_name(island_of(seed)), NAMED + number as usize % 1_000_000);
         self.world.rooms_keep = ROOMS_KEEP;
         self.world.stream(0, 0, NEAR, 0);

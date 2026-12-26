@@ -203,6 +203,7 @@ pub struct Game {
     fly_pitch: f32,      // the mouse's pitch of the free-fly camera on top of the automatic one (0 until the mouse moves)
     fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
     pub(crate) snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
+    rubbled: bool, // it comes down with a house that fell from under it
     prev_restart: bool,
     prev_gear: bool,
     prev_board: bool,
@@ -286,6 +287,7 @@ impl Game {
             fly_pitch: 0.0,
             fly_mul: 1.0,
             snap: true,
+            rubbled: false,
             prev_restart: false,
             prev_gear: false,
             prev_board: false,
@@ -1693,6 +1695,9 @@ impl Game {
             let (x, y, _heading) = self.at();
             self.world.raze(&s, (x, y));
         }
+        // on a house that is on its way down the floor goes from under one: one falls onto what is left of it
+        let falling = self.world.ruins.any() && self.world.ruins.list.iter().any(|r| !r.lies() && r.over(self.ch.x, self.ch.y, 10.0));
+        self.rubbled = falling || (self.rubbled && self.ch.drop > 0.0);
         let survival = self.survival.is_some() || self.led.is_some(); // no other worlds, aeroplanes and flying cameras there
         let mut again = false; // Enter after death, in survival
         if let Some(s) = &self.survival {
@@ -2046,9 +2051,10 @@ impl Game {
                 // (out of a window one jumps by survive_window.rs)
                 if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
                     self.ch.drop = 0.0;
-                } else if self.ch.drop > 0.0 || perched || self.world.may_fall(ox, oy, was) {
+                } else if self.ch.drop > 0.0 || perched || self.rubbled || self.world.may_fall(ox, oy, was) {
                     let high = self.ch.come_down(was, dt);
-                    if let Some(s) = self.survival.as_mut() {
+                    // (with a house that comes down under one it is the house that hurts: survive_collapse.rs)
+                    if let Some(s) = self.survival.as_mut().filter(|_s| !self.rubbled) {
                         s.fell(high);
                     }
                 }

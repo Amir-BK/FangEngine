@@ -32,6 +32,7 @@ use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
 use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
+use crate::survive_collapse::Collapses;
 use crate::survive_build::Building;
 use crate::survive_craft::Craft;
 use crate::survive_fortify::Fortify;
@@ -365,6 +366,7 @@ pub struct Survival {
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub breaking: Breaking,
+    pub collapse: Collapses, // houses that give way (survive_collapse.rs)
     pub building: Building,
     pub craft: Craft,
     pub fort: Fortify,
@@ -487,6 +489,7 @@ impl Survival {
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             breaking: Breaking::new(),
+            collapse: Collapses::new(),
             building: Building::new(),
             craft: Craft::new(),
             fort: Fortify::new(),
@@ -595,6 +598,7 @@ impl Survival {
         // E and the bag work on a bicycle that stands
         let stands = self.ride.map_or(false, |r| r.speed < bikes::REST);
         let was_in = self.player.indoors && self.player.on_foot; // (before this frame, in which its house may be another)
+        let before = (self.player.x, self.player.y, self.player.z);
         self.player.x = ch.x;
         self.player.y = ch.y;
         self.player.z = ch.z;
@@ -763,6 +767,7 @@ impl Survival {
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
+        self.collapse_falls(world, ch, before);
         self.follow_houses(world, ch, was_in);
         self.follow_furniture(world);
         self.stalk_step(&s, world);
@@ -845,6 +850,7 @@ impl Survival {
         self.rounds_step(dt, world);
         // (after all that may have moved, taken or let fall something: the garments that the window shows with their grids)
         self.show_lying();
+        self.collapse_ask(world); // after all the step's blows
         // the figure wears what is worn (what was chosen for it gives the colours)
         ch.wear(crate::clothes::worn(&self.bag.list, &ch.chosen));
         // last, so that whoever was hit in this step is already falling in this frame's picture
@@ -888,7 +894,8 @@ impl Survival {
         }
         self.foes.follow_houses(world, &mut change);
         self.loot_follow_houses(world, &mut change);
-        if self.caught_in && self.player.on_foot && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
+        // (on the rubble of a house that came down one falls to it, as on any: game.rs)
+        if self.caught_in && self.player.on_foot && !world.ruins.over(ch.x, ch.y) && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
             ch.z = world.floor_under(ch.x, ch.y, ch.z);
             ch.drop = 0.0;
             self.player.z = ch.z;

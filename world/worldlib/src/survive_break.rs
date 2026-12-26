@@ -363,6 +363,10 @@ impl Survival {
         let across = (m.cut.t0 + m.cut.t1) * 0.5;
         let (x, y) = if m.cut.along_i { to_world(&h.spec, mid, across) } else { to_world(&h.spec, across, mid) };
         let floor = h.floor_z(m.cut.floor);
+        // (what holds the house up: it is asked how it stands when all blows of the step have landed)
+        if m.cut.floor == 0 && m.cut.side >= 0 && m.stuff != breaking::WINDOW {
+            self.collapse.lost(h.spec.lcx, h.spec.lcy);
+        }
         self.debris.burst([x, y, (m.cut.z0 + m.cut.z1) * 0.5], way, 9, (m.cut.hi - m.cut.lo) * 0.5, m.stuff);
         self.gone(m.stuff, 1.0, [x, y, floor]);
         if self.breaking.by.is_none() {
