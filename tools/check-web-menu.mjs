@@ -99,7 +99,7 @@ try {
   for (let i = 0; i < 4; i++) await key('ArrowDown');
   await key('Enter');
   await key('Tab');
-  for (let i = 0; i < 6; i++) await key('ArrowDown');
+  for (let i = 0; i < 8; i++) await key('ArrowDown');
   await key('Enter');
   await sleep(400);
   const text = await kept('fang-settings.txt');
