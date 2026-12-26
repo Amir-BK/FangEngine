@@ -15,6 +15,7 @@
 // Every number is printed as an integer, a fixed-point text built by hand or the hex of its bits, so the text is the same from every
 // build; tools/check-cars.sh compares them. Exit status 1 if anything fails.
 
+mod boats;
 mod sky;
 
 use fang::host::{Input, KEY_ALT, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
@@ -1512,6 +1513,7 @@ fn main() {
         check_police(&mut rep);
         check_shared(&mut rep);
         sky::check(&mut rep);
+        boats::check(&mut rep);
     }
     if !rich {
         check_camera(&mut rep);

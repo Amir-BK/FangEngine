@@ -169,7 +169,7 @@ impl Scene {
             "motor" => self.rolls(game, 1, MOTOR, self.point(game, 0.0, 0.0, 0.0), across, 250.0, 0.5, &[2, 3, 4, 5]),
             "ferry" => self.rolls(game, 1, FERRY, self.point(game, 0.0, 0.0, 0.0), across, 150.0, 0.0, &[2, 3, 4, 5, 6, 7]),
             "shore" => {
-                self.record(game, 1, ROW, STANDS, self.point(game, -1000.0, -150.0, 0.0), self.angle(2.4), &[]);
+                self.record(game, 1, ROW, STANDS, self.point(game, -650.0, -450.0, 0.0), self.angle(2.4), &[]);
                 self.rolls(game, 2, MOTOR, self.point(game, -500.0, 100.0, 0.0), across, 200.0, 0.0, &[2, 3]);
             }
             "oars" => self.own(game, ROW, 45.0, 0, &[0, 2]),
