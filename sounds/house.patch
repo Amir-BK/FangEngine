@@ -98,8 +98,9 @@ smash0  = bandpass in=other*slam hz=620*deep*vary q=0.7
 blows   = blow*(1.1*h0*boom0+2.4*burst0+1.7*smash0)
 
 # and everything above it on the way down
-hit_at  = 0.75*falls_for
-going   = envelope at=0.05 attack=hit_at hold=0.25 decay=1.7+0.5*size
+hit_at  = falls_for
+surge   = envelope at=0.02 attack=0.1 hold=hit_at+0.1 decay=1.7+0.5*size
+going   = surge*(0.55+0.45*clamp(t/hit_at,0,1))
 body    = lowpass  in=third hz=(500+260*quick)*deep q=0.8
 hiss    = bandpass in=white hz=1700 q=0.5
 rubble  = grains   rate=170*clamp(1-(t-hit_at)/1.2,0,1) hz=1000*deep spread=0.8 length=0.028 thump=0.8 seed=10

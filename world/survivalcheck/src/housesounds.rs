@@ -73,7 +73,8 @@ pub fn run(c: &mut Check) {
     g.ch.place(x, y, 0.0);
     g.ch.z = own.base + housewalk::GROUND_UP;
     quiet(&mut g, 0, 2);
-    let street = !g.world.indoors(g.ch.x, g.ch.y, g.ch.z) && heard(&mut g, EventKind::HouseFalls, &own, 200.0).1.iter().all(|e| e.gain == 1.0 && e.passes > 10000.0);
+    let out = heard(&mut g, EventKind::HouseFalls, &own, 200.0).1;
+    let street = !g.world.indoors(g.ch.x, g.ch.y, g.ch.z) && out.len() == 1 && out[0].gain == 1.0 && out[0].passes > 10000.0;
     c.line(street, "in the street it is heard as it is");
     g.ch.place(ox, oy, 0.0);
     g.ch.z = own.base + housewalk::GROUND_UP;
