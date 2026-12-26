@@ -425,7 +425,8 @@ pub fn ground_factor(world: &World, x: f64, y: f64) -> f64 {
 }
 
 // The obstacles round a bicycle whose footprint at (x, y, angle) they overlap. `old`: where it was; what it overlapped there does not
-// hold it as long as it goes away from it (a bicycle that stood close against something can be taken out).
+// hold it as long as it goes away from it (a bicycle that stood close against something can be taken out). A felled tree that it was in already, for
+// it has come down on it, does not hold it at all.
 fn blocked(near: &[Obstacle], x: f64, y: f64, angle: f64, z: f64, old: (f64, f64, f64)) -> bool {
     for o in near.iter() {
         if o.rooftop || !o.blocks_at(z) || !overlaps(o, x, y, angle) {
@@ -433,6 +434,9 @@ fn blocked(near: &[Obstacle], x: f64, y: f64, angle: f64, z: f64, old: (f64, f64
         }
         let far = |a: f64, b: f64| (a - o.x) * (a - o.x) + (b - o.y) * (b - o.y);
         if overlaps(o, old.0, old.1, old.2) && far(x, y) > far(old.0, old.1) {
+            continue;
+        }
+        if o.kind == KIND_LOG && near.iter().any(|b| b.kind == KIND_LOG && b.own_cx == o.own_cx && overlaps(b, old.0, old.1, old.2)) {
             continue;
         }
         return true;

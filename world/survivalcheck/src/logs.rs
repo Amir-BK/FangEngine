@@ -9,6 +9,7 @@ use survival::needs::Needs;
 use survival::senses::Mind;
 use survival::timber;
 use survival::weapon;
+use worldlib::bikes::{self, BikeState};
 use worldlib::cardrive::{self, CarState};
 use worldlib::character::{Boom, Character, BODY_RADIUS};
 use worldlib::game::Game;
@@ -575,6 +576,31 @@ fn cube(c: &mut Check, g: &mut Game, at: (f64, f64), way: (f64, f64)) {
     c.line(refused > 0 && inside == 0, &format!("a cube is refused in a log ({} places looked at are, none allowed)", refused));
 }
 
+// Pedalled for four seconds at the trunk's middle, and then from under it: a bicycle stops, and one that a log lies on gets away.
+fn bicycle(c: &mut Check, g: &mut Game, at: (f64, f64), way: (f64, f64)) {
+    made(g, at, way, 14.0, 20.0, 440.0, 440.0, 1.6);
+    let l = g.world.logs.list[0];
+    let angle = (l.ux).atan2(-l.uy);
+    let go = (-l.uy, l.ux);
+    let p = l.point(150.0);
+    let ride = |g: &mut Game, back: f64, angle: f64| -> (f64, f64) {
+        let mut bike = BikeState::at(&g.world, p[0] - go.0 * back, p[1] - go.1 * back, angle);
+        let from = (bike.x, bike.y);
+        let press = Press { ahead: 255, aside: 128, held: 0, yaw: 0, pitch: 0 };
+        let mut near = Vec::new();
+        let mut fast = 0.0f64;
+        for _n in 0..120 {
+            bike = bikes::ride_step(&bike, &press, &g.world, None, &mut near).0;
+            fast = fast.max(bike.speed);
+        }
+        (flat(from.0, from.1, bike.x, bike.y), fast)
+    };
+    let (went, fast) = ride(g, 200.0, angle);
+    c.line(went < 200.0 - 10.0 && fast > 100.0, &format!("a bicycle at {:.0} stops at the trunk, {:.0} before its middle", fast, 200.0 - went));
+    let (across, aslant) = (ride(g, 0.0, angle).0, ride(g, 0.0, angle + 0.5).0);
+    c.line(across > 150.0 && aslant > 150.0, &format!("one that a log lies on is ridden away, across and aslant of it: {:.0}, {:.0}", across, aslant));
+}
+
 // Beside the logs nothing is other than without them; and what they change is at them.
 fn nothing(c: &mut Check, g: &mut Game) {
     let kept: Vec<Log> = g.world.logs.list.clone();
@@ -709,6 +735,7 @@ pub fn run(c: &mut Check) {
     sight(c, &mut g, at, way);
     shot(c, &mut g, at, way);
     car(c, &mut g, at, way);
+    bicycle(c, &mut g, at, way);
     cube(c, &mut g, at, way);
     landing(c, &mut g, at, way);
     g.world.logs.clear();

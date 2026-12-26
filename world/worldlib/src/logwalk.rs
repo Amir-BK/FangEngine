@@ -29,15 +29,14 @@ const BINS: usize = 256;
 const MARGIN: f64 = 300.0; // within this; who asks about more looks at all of them
 const MOST_SQUARES: i32 = 12; // a longer line than these looks at all of them
 
-#[derive(Clone)]
 pub(crate) struct Squares {
     bins: Vec<Vec<u16>>, // which are about the squares that share a number
-    all: Vec<u16>,       // and every one
+    count: usize,        // of how many logs they were made
 }
 
 impl Squares {
     pub(crate) fn none() -> Squares {
-        Squares { bins: Vec::new(), all: Vec::new() }
+        Squares { bins: Vec::new(), count: 0 }
     }
 }
 
@@ -101,8 +100,8 @@ impl Logs {
     // The squares again, after a change of the list (Logs::touch). A log is about those that the box round its whole length, grown by MARGIN (or as far as its boughs reach), is in:
     // that does not ask how far it has fallen, or what is left of it.
     pub(crate) fn sort(&mut self) {
-        self.squares.all.clear();
         self.squares.bins.clear();
+        self.squares.count = self.list.len();
         if self.list.len() == 0 {
             return;
         }
@@ -124,17 +123,30 @@ impl Logs {
                     }
                 }
             }
-            self.squares.all.push(i as u16);
         }
     }
 
-    // Those that may be within `aside` of (x, y), by number.
-    fn about(&self, x: f64, y: f64, aside: f64) -> &[u16] {
-        if self.squares.bins.len() == 0 || aside > MARGIN {
-            return &self.squares.all;
-        }
-        &self.squares.bins[bin_of(square(x), square(y))]
+    // Are the squares of the list as it is? (A change of its length that was not followed by `touch` must cost time only.)
+    fn sorted(&self) -> bool {
+        self.squares.bins.len() > 0 && self.squares.count == self.list.len()
     }
+
+    // Those that may be within `aside` of (x, y), by number. None: any of them may.
+    fn about(&self, x: f64, y: f64, aside: f64) -> Option<&[u16]> {
+        if !self.sorted() || aside > MARGIN {
+            return None;
+        }
+        Some(&self.squares.bins[bin_of(square(x), square(y))])
+    }
+}
+
+// The number of the k-th of those, and how many they are.
+fn nth(some: Option<&[u16]>, k: usize) -> usize {
+    some.map_or(k, |s| s[k] as usize)
+}
+
+fn many(some: Option<&[u16]>, all: usize) -> usize {
+    some.map_or(all, |s| s.len())
 }
 
 // The stretches of the log that are there, as h from and to.
@@ -210,8 +222,9 @@ impl Logs {
         let mut best = -1.0e18f64;
         let mut ground = 0.0;
         let mut known = false;
-        for &i in self.about(x, y, MARGIN).iter() {
-            let l = &self.list[i as usize];
+        let some = self.about(x, y, MARGIN);
+        for k in 0..many(some, self.list.len()) {
+            let l = &self.list[nth(some, k)];
             if !l.lies() || far(l, x, y, l.r + BESIDE.max(STUMP_BESIDE)) {
                 continue;
             }
@@ -256,8 +269,9 @@ impl Logs {
         let mut pace = 1.0f64;
         let mut ground = 0.0;
         let mut known = false;
-        for &i in self.about(x, y, MARGIN).iter() {
-            let l = &self.list[i as usize];
+        let some = self.about(x, y, MARGIN);
+        for k in 0..many(some, self.list.len()) {
+            let l = &self.list[nth(some, k)];
             if !l.lies() || far(l, x, y, (l.r + BESIDE).max(BOUGHS * l.crown_r)) {
                 continue;
             }
@@ -291,8 +305,9 @@ impl Logs {
     pub fn push(&self, world: &World, x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
         let mut moved = false;
         let mut list_of: Vec<(f64, f64)> = Vec::new();
-        for &i in self.about(*x, *y, MARGIN).iter() {
-            let l = &self.list[i as usize];
+        let some = self.about(*x, *y, MARGIN);
+        for k in 0..many(some, self.list.len()) {
+            let l = &self.list[nth(some, k)];
             if !l.lies() || far(l, *x, *y, l.r + r) {
                 continue;
             }
@@ -330,8 +345,10 @@ impl Logs {
     // The walls of the logs for who looks for a way, as boxes: those that reach within `room` of (x, y) and stop a body whose feet are at z.
     pub fn ways(&self, world: &World, x: f64, y: f64, room: f64, z: f64, out: &mut Vec<Obstacle>) {
         let mut list_of: Vec<(f64, f64)> = Vec::new();
-        for &i in self.about(x, y, room + 150.0).iter() {
-            let (i, l) = (i as usize, &self.list[i as usize]);
+        let some = self.about(x, y, room + 150.0);
+        for k in 0..many(some, self.list.len()) {
+            let i = nth(some, k);
+            let l = &self.list[i];
             if !l.lies() || far(l, x, y, room + 2.0 * (l.r + BOX)) {
                 continue;
             }
@@ -350,8 +367,10 @@ impl Logs {
 
     // What the logs are to vehicles, the falling and whatever else asks for obstacles (World::obstacles_near): the boxes within r of (x, y).
     pub fn obstacles(&self, world: &World, x: f64, y: f64, r: f64, out: &mut Vec<Obstacle>) {
-        for &i in self.about(x, y, r + 150.0).iter() {
-            let (i, l) = (i as usize, &self.list[i as usize]);
+        let some = self.about(x, y, r + 150.0);
+        for k in 0..many(some, self.list.len()) {
+            let i = nth(some, k);
+            let l = &self.list[i];
             if !l.lies() || far(l, x, y, r + 2.0 * (l.r + BOX)) {
                 continue;
             }
@@ -387,7 +406,8 @@ impl Logs {
         let mut best = 2.0f64;
         let (cx0, cx1) = (square(a[0].min(b[0])), square(a[0].max(b[0])));
         let (cy0, cy1) = (square(a[1].min(b[1])), square(a[1].max(b[1])));
-        if self.squares.bins.len() == 0 || (cx1 - cx0 + 1).saturating_mul(cy1 - cy0 + 1) > MOST_SQUARES {
+        let (wide, deep) = (cx1 - cx0 + 1, cy1 - cy0 + 1);
+        if !self.sorted() || wide > MOST_SQUARES || deep > MOST_SQUARES || wide * deep > MOST_SQUARES {
             for l in self.list.iter() {
                 best = best.min(met(l, a, b));
             }
