@@ -650,6 +650,8 @@ Protocol 12; the save stays format 6. The rules are worldlib's (`cardrive.rs`, `
 - **A car left where a fence lay** is in it when the fence stands again. That does not stop it: nothing that gives way stops a car that is in it already.
 - **The console** (`console.html`) lists the vehicles that somebody has touched, with a button that sends one home.
 - **Told to 3 km:** cars, since they are drawn as far ("Seen from very far away"); boats and aircraft to 6 km, bicycles to 1 km.
+- **The count of a stuck car** begins anew with an input that does not count (one that came too late, or of another turn).
+- **Not checked:** somebody who arrives while a car waits, getting in and out of one that waits, a walker under a car as it becomes solid, `home` on a vehicle with somebody in it, the limit of 512, and the two hours in real time (the lane makes seconds of them).
 - **For the owner to change:** what was broken stands again after a restart; people are pushed and not hurt, however fast the car.
 
 ### In steps
