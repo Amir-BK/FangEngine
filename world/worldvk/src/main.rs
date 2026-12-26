@@ -71,6 +71,7 @@ mod boatdraw; // the boats (FANG_SEA=1)
 mod bikedraw;  // the bicycles (FANG_BIKES)
 mod skydraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
+mod seascene; // and made-up boats (FANG_SHORE)
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -1703,7 +1704,8 @@ fn run_offscreen(width: i32, height: i32) {
     let mut timing_lines: Vec<String> = Vec::new();
     let mut sound = sound::Sound::new(None);
     let mut sky = skyscene::Scene::from_env();
-    scene.online = sky.as_ref().map(|s| s.online());
+    let mut sea = seascene::Scene::from_env();
+    scene.online = sky.as_ref().map(|s| s.online()).or_else(|| sea.as_ref().map(|s| s.online()));
 
     loop {
         let input = match host.poll() {
@@ -1717,7 +1719,14 @@ fn run_offscreen(width: i32, height: i32) {
         if let Some(s) = sky.as_mut() {
             s.before(&mut game);
         }
+        if let Some(s) = sea.as_mut() {
+            s.before(&mut game);
+        }
         game.update(&seen);
+        if let (Some(s), Some(o)) = (sea.as_mut(), scene.online.as_mut()) {
+            s.after(&mut game, o, &input);
+            o.show_others(&mut game, input.dt, Vec::new());
+        }
         if let (Some(s), Some(o)) = (sky.as_mut(), scene.online.as_mut()) {
             s.after(&mut game, o, &input);
             o.show_others(&mut game, input.dt, Vec::new());
