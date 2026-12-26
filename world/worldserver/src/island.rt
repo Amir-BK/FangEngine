@@ -21,7 +21,7 @@ use minds::choice::{gap, Place};
 use minds::standin::{is_refused, strikes, Fists};
 use std::time::Instant;
 use wire::tell::{Own, Piece, Tell};
-use worldlib::character::{Character, SWIM_IN};
+use worldlib::character::Character;
 use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::fleet;
@@ -753,7 +753,7 @@ impl Island {
         }
     }
 
-    /// One who sends nothing stands where the ferry's deck was, over deep water: it takes a step with nothing pressed, and swims.
+    /// One who sends nothing stands where the ferry's deck was, over water: it takes a step with nothing pressed, and swims or stands on the bottom.
     #[unconfined]
     fn falls_in(&mut self, at: usize) {
         if at >= self.players.len() || self.is_up(at) || at >= self.players.len() {
@@ -766,7 +766,7 @@ impl Island {
         let [x, y, z] = feet.place();
         let c = feet.chunk();
         self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
-        if !self.world.sea || self.world.water_over(x, y) <= SWIM_IN || self.world.raft_surface(x, y, z).is_some() || at >= self.players.len() {
+        if !self.world.sea || self.world.water_over(x, y) <= 0.0 || self.world.raft_surface(x, y, z).is_some() || at >= self.players.len() {
             return;
         }
         let press = Press { ahead: 128, aside: 128, held: 0, yaw: self.players[at].aim, pitch: 16384 };
@@ -817,6 +817,35 @@ impl Island {
     /// Is the figure of the player at `at` off the ground: in a vehicle, or in the air?
     fn is_up(&self, at: usize) -> bool {
         at < self.players.len() && (self.players[at].seat.dive.is_some() || self.rides.aboard(self.players[at].who))
+    }
+
+    /// Somebody who swims or wades where a ferry has come to lie is on her deck from then on. (Pushed out box by box, as from a car, it would go
+    /// from one part of her hull into the next.)
+    #[unconfined]
+    fn onto_deck(&mut self, at: usize) {
+        if at >= self.players.len() || self.is_up(at) || at >= self.players.len() {
+            return;
+        }
+        let mut feet = self.players[at].feet;
+        let c = feet.chunk();
+        self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
+        let [x, y, z] = feet.place();
+        // (asked from high above, this says whether (x, y) is within her outline, and how high her deck is; who stands on it is as high)
+        let deck = match self.world.raft_surface(x, y, 1000000.0) {
+            Some(deck) => deck,
+            None => return,
+        };
+        if !(z < deck) || at >= self.players.len() {
+            return;
+        }
+        feet.z = deck.to_bits();
+        feet.state = feet.state & !SWIMS;
+        // (a step with nothing pressed: out of her wheelhouse's walls, should it be in one)
+        let press = Press { ahead: 128, aside: 128, held: 0, yaw: self.players[at].aim, pitch: 16384 };
+        let _ = walker::walk(&self.world, &mut self.body, &mut feet, &press, &mut self.near);
+        if at < self.players.len() {
+            self.players[at].feet = feet;
+        }
     }
 
     /// Saved in a seat, or in a world without vehicles: where a car or bicycle stands now, it is put beside it.
@@ -1592,6 +1621,7 @@ impl Island {
             at = 0;
             while at < self.players.len() {
                 if self.players[at].here && self.players[at].placed && self.players[at].set {
+                    self.onto_deck(at);
                     self.clear_of_vehicles(at);
                 }
                 at += 1;

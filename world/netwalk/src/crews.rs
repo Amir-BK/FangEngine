@@ -202,6 +202,18 @@ fn ferry(g: &mut Gang, world: &mut World, check: &mut Check, home: Home) {
     g.run(2.0);
     let fell = [DECK, IDLE, RAIL].map(|k| deck - own(g, k)[2]);
     check.line(fell.iter().all(|&d| d > 25.0), &format!("her deck is gone with that: the three who stood on it are in the water, also the one who sends nothing ({:.0}, {:.0}, {:.0} units lower)", fell[0], fell[1], fell[2]));
+    // he gets out again before she has moved: she lies over those who swim where she is
+    let out = g.leave(HELM);
+    let lies = g.until(10.0, move |g| how(g, WATCH, id) == STANDS && empty(g, WATCH, id));
+    g.run(1.0);
+    let stands = g.all[WATCH].stands.clone();
+    let clear = [DECK, IDLE, RAIL].map(|k| !inside(world, &stands, own(g, k)));
+    let up = [DECK, IDLE, RAIL].map(|k| own(g, k)[2] - WATER_Y);
+    let aboard = [DECK, IDLE, RAIL].map(|k| (own(g, k)[2] - deck).abs() < 8.0);
+    check.line(out && lies && clear == [true; 3] && aboard == [true; 3], &format!("he gets out before she moves: she lies again over the three who swim there, and they are on her deck, not in her hull ({:?}; {:.0}, {:.0}, {:.0} units over the sea)", clear, up[0], up[1], up[2]));
+    let again = climbs_in(g, HELM, id);
+    g.run(2.0);
+    check.line(again && g.all[HELM].place == 0 && deck - own(g, RAIL)[2] > 25.0, "and gets to her wheel again, and they are in the water again");
     let second = climbs_in(g, RAIL, id);
     check.line(second && g.all[RAIL].place == 1 && (own(g, RAIL)[2] - deck).abs() < 8.0, "one of them climbs aboard from the water, and stands at her rail");
     let mut replay = Replay::new(g, HELM, id);

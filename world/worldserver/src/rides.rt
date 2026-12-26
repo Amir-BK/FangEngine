@@ -597,6 +597,14 @@ impl Rides {
             return Out::Not;
         }
         self.news.push(id);
+        // (a ferry that lies is not in use any more, also for whoever gets in later in this step)
+        if lies.is_some() {
+            if let Some(k) = self.using(id) {
+                if k < self.used.len() {
+                    let _ = self.used.remove(k);
+                }
+            }
+        }
         match spot {
             Some(feet) => Out::Beside(feet),
             None => Out::Nowhere,
