@@ -20,7 +20,6 @@ const FAR: f32 = 100.0; // renderer units (about 300 m): beyond this from the ca
 const NEAR: f32 = 16.0; // up to here a cut face has its rings, and a stump its splinters
 const TWIGS: f32 = 8.0; // heights from the camera up to which the bark of a chopped log has every twig,
 const BOUGHS: f32 = 22.0; // and then its larger branches
-const SETTLED: f64 = 1.0; // seconds after it has come down, when a log has stopped stirring
 const BIRCH_LEAN: f32 = 0.15; // a birch leaning further than this has its marks laid on (grove.vert has the same)
 const MARKED: f32 = 13.3; // and they are drawn this near (40 m)
 const LIFT: f32 = 0.065; // game units they lie off the bark (2 mm)
@@ -136,7 +135,8 @@ pub struct Shown {
     pub runs: Vec<(u8, u8)>, // from and to of each run of lengths that are there, in 250ths of the tree's height
     pub stump: Option<(MeshId, u32)>,
     pub bark: Option<(MeshId, u32)>, // a log with lengths missing has a bark of its own
-    index: usize,                    // of it in world.logs
+    index: usize,                    // of it in world.logs,
+    made: usize,                     // and of what is made for it
     level: usize,                    // of the bark its meshes are made of
 }
 
@@ -147,14 +147,15 @@ struct Made {
     slope: f32,
     stump: Option<(usize, MeshId, u32)>,     // its level of bark, the mesh and its vertices
     bark: Option<(usize, u16, MeshId, u32)>, // the same, and the lengths that are gone
+    faces: Option<(u64, Option<MeshId>)>,    // its cut faces, splinters and marks, as seen from the tree's foot, and what they were made for (asks)
 }
 
 pub struct Timber {
     pub shown: Vec<Shown>,
     made: Vec<Made>,
     pub shapes: Vec<(u8, u8, TreeMesh)>, // of the trees, by species and variant; without leaves
-    faces: Option<MeshId>, // the cut faces and notches of all that lies still
-    key: (u64, u64, i64, i64),
+    notches: Option<MeshId>, // of the trees that stand
+    key: (u64, i64, i64),    // and what they were made for
     verts: Vec<Vertex>,
     timing: bool, // FANG_VK_TIMING=1: says where each felled tree is, the first time it is drawn
 }
@@ -520,7 +521,7 @@ impl Timber {
             Ok(v) => v == "1",
             Err(_) => false,
         };
-        Timber { shown: Vec::new(), made: Vec::new(), shapes: Vec::new(), faces: None, key: (0, 0, 0, 0), verts: Vec::new(), timing: timing }
+        Timber { shown: Vec::new(), made: Vec::new(), shapes: Vec::new(), notches: None, key: (0, 0, 0), verts: Vec::new(), timing: timing }
     }
 
     fn shape(&mut self, species: u8, variant: u8) -> usize {
@@ -561,6 +562,9 @@ impl Timber {
             if let Some((_, _, id, _)) = m.bark {
                 gpu.release_mesh(id);
             }
+            if let Some((_, Some(id))) = m.faces {
+                gpu.release_mesh(id);
+            }
         }
         if !game.world.logs.any() || !gpu.look_on() {
             return;
@@ -585,7 +589,7 @@ impl Timber {
                     if self.timing {
                         eprintln!("worldvk: timber: kind {} at {:.0} {:.0}, ground {:.0}, slope {:.2}, lean {:.2}, {:.0} long, cut at {:.0}", tree.species, l.x, l.y, l.z, slope, l.rest, l.high, l.cut);
                     }
-                    self.made.push(Made { x: l.x, y: l.y, slope: slope, stump: None, bark: None });
+                    self.made.push(Made { x: l.x, y: l.y, slope: slope, stump: None, bark: None, faces: None });
                     self.made.len() - 1
                 }
             };
@@ -649,7 +653,7 @@ impl Timber {
                 Some((_, _, id, n)) if l.gone != 0 => Some((id, n)),
                 _ => None,
             };
-            self.shown.push(Shown { pose: pose, stand: stand, tree: tree, runs: codes, stump: stump, bark: bark, index: index, level: level });
+            self.shown.push(Shown { pose: pose, stand: stand, tree: tree, runs: codes, stump: stump, bark: bark, index: index, made: k, level: level });
         }
     }
 
@@ -670,9 +674,22 @@ impl Timber {
         bits
     }
 
-    // The cut faces, splinters and birch marks of the felled tree `s`, as plain triangles.
-    fn ends(&self, out: &mut Vec<Vertex>, game: &Game, s: &Shown) {
+    // What the cut faces, splinters and marks of `s` depend on once it lies still.
+    fn asks(game: &Game, s: &Shown) -> u64 {
+        let l = &game.world.logs.list[s.index];
+        let mut sum: u64 = 0xcbf2_9ce4_8422_2325;
+        for v in [l.rest.to_bits(), l.gone as u64, s.level as u64 * 2 + if Timber::marked(game, s) { 1 } else { 0 }, Timber::close(game, s)].iter() {
+            sum = (sum ^ *v).wrapping_mul(0x0100_0000_01b3);
+        }
+        sum
+    }
+
+    // The cut faces, splinters and birch marks of the felled tree `s`, as plain triangles, seen from `origin`.
+    fn ends(&self, out: &mut Vec<Vertex>, game: &Game, s: &Shown, origin: Vec3) {
         let l = game.world.logs.list[s.index];
+        let (mut pose, mut stand) = (s.pose, s.stand);
+        pose.foot = pose.foot - origin;
+        stand.foot = stand.foot - origin;
         let trunk = match self.shapes.iter().find(|x| x.0 == s.tree.species && x.1 == s.tree.variant) {
             Some(x) => &x.2.trunk[s.level],
             None => return,
@@ -680,9 +697,9 @@ impl Timber {
         let eye = game.cam_pos;
         let cut = (s.pose.cut as f32) / s.tree.height;
         let near = (s.stand.foot - eye).length() < NEAR;
-        face(out, &s.stand, trunk, cut, 1.0, near);
+        face(out, &stand, trunk, cut, 1.0, near);
         if near {
-            splinters(out, &s.stand, trunk, cut, (l.ux as f32, l.uy as f32));
+            splinters(out, &stand, trunk, cut, (l.ux as f32, l.uy as f32));
         }
         let marked = Timber::marked(game, s);
         let bits = l.x.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ l.y.to_bits();
@@ -691,57 +708,42 @@ impl Timber {
             let low = cut + (r.0 as f32) / s.tree.height;
             if marked {
                 let high = if r.1 < l.high - 0.5 { cut + (r.1 as f32) / s.tree.height } else { 1.0 };
-                marks(out, &s.pose, trunk, seed, low, high);
+                marks(out, &pose, trunk, seed, low, high);
             }
             let near = (s.pose.place(Vec3::new(0.0, low, 0.0)) - eye).length() < NEAR;
-            face(out, &s.pose, trunk, low, -1.0, near);
+            face(out, &pose, trunk, low, -1.0, near);
             if r.1 < l.high - 0.5 {
                 let high = cut + (r.1 as f32) / s.tree.height;
                 let near = (s.pose.place(Vec3::new(0.0, high, 0.0)) - eye).length() < NEAR;
-                face(out, &s.pose, trunk, high, 1.0, near);
+                face(out, &pose, trunk, high, 1.0, near);
             }
         }
     }
 
-    // What is drawn as plain triangles: cut faces and notches (kept while nothing of them changes), those of what is still falling, and the
-    // trees of the plain look.
+    // What is drawn as plain triangles: the notches in trees that stand (kept while there is no blow more), each felled tree's cut faces, splinters
+    // and marks (kept once it lies still), and the trees of the plain look.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
         let notches = match &game.survival {
             Some(s) => s.notches(),
             None => Vec::new(),
         };
-        if !game.world.logs.any() && notches.is_empty() {
-            if let Some(m) = self.faces.take() {
+        let mut sum: u64 = 0xcbf2_9ce4_8422_2325;
+        for n in notches.iter() {
+            for v in [n.x.to_bits(), n.y.to_bits(), n.left.to_bits()].iter() {
+                sum = (sum ^ *v).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        let key = (sum, game.ccx as i64, game.ccy as i64);
+        if notches.is_empty() || self.key != key {
+            if let Some(m) = self.notches.take() {
                 gpu.release_mesh(m);
             }
+        }
+        if !game.world.logs.any() && notches.is_empty() {
             return;
         }
-        // something else to show: a blow more, a log that has come to rest, one that is near enough now or gone from sight
-        let mut sum: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut mix = |v: u64| sum = (sum ^ v).wrapping_mul(0x0100_0000_01b3);
-        for n in notches.iter() {
-            mix(n.x.to_bits());
-            mix(n.y.to_bits());
-            mix(n.left.to_bits());
-        }
-        for s in self.shown.iter() {
-            let l = &game.world.logs.list[s.index];
-            mix(l.x.to_bits());
-            mix(s.level as u64 * 4 + if Timber::marked(game, s) { 2 } else { 0 } + if l.age >= l.takes + SETTLED { 1 } else { 0 });
-            mix(Timber::close(game, s));
-        }
-        let key = (game.world.logs.stamp, sum, game.ccx as i64, game.ccy as i64);
-        if self.faces.is_none() || self.key != key {
-            if let Some(m) = self.faces.take() {
-                gpu.release_mesh(m);
-            }
+        if self.notches.is_none() && !notches.is_empty() {
             let mut out: Vec<Vertex> = Vec::new();
-            for s in self.shown.iter() {
-                let l = &game.world.logs.list[s.index];
-                if l.age >= l.takes + SETTLED {
-                    self.ends(&mut out, game, s);
-                }
-            }
             for n in notches.iter() {
                 if game.world.logs.list.iter().any(|l| l.x == n.x && l.y == n.y) {
                     continue;
@@ -758,19 +760,39 @@ impl Timber {
             }
             if !out.is_empty() {
                 if let Ok(m) = gpu.upload_mesh(&out) {
-                    self.faces = Some(m);
+                    self.notches = Some(m);
                     self.key = key;
                 }
             }
         }
-        if let Some(m) = self.faces {
+        if let Some(m) = self.notches {
             gpu.draw_mesh(m, Vec3::ZERO);
         }
         let mut moving: Vec<Vertex> = Vec::new();
-        for s in self.shown.iter() {
-            let l = &game.world.logs.list[s.index];
-            if l.age < l.takes + SETTLED {
-                self.ends(&mut moving, game, s);
+        for i in 0..self.shown.len() {
+            let l = game.world.logs.list[self.shown[i].index];
+            if !l.still() {
+                self.ends(&mut moving, game, &self.shown[i], Vec3::ZERO);
+                continue;
+            }
+            let k = self.shown[i].made;
+            let origin = Vec3::new(((l.x - game.ox) * 0.01) as f32, 0.0, ((l.y - game.oy) * 0.01) as f32);
+            let asks = Timber::asks(game, &self.shown[i]);
+            let have = match self.made[k].faces {
+                Some((was, _)) => was == asks,
+                None => false,
+            };
+            if !have {
+                if let Some((_, Some(id))) = self.made[k].faces.take() {
+                    gpu.release_mesh(id);
+                }
+                let mut out: Vec<Vertex> = Vec::new();
+                self.ends(&mut out, game, &self.shown[i], origin);
+                let mesh = if out.is_empty() { None } else { gpu.upload_mesh(&out).ok() };
+                self.made[k].faces = Some((asks, mesh));
+            }
+            if let Some((_, Some(id))) = self.made[k].faces {
+                gpu.draw_mesh(id, origin);
             }
         }
         let mut plain = Batch::new();

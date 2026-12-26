@@ -71,6 +71,11 @@ impl Log {
         self.age >= self.takes
     }
 
+    // Whether it has stopped stirring as well: from now on it is drawn the same in every frame.
+    pub fn still(&self) -> bool {
+        self.age >= self.takes + SETTLES
+    }
+
     // The middle of the trunk at `h`. (At -cut, where the tree's foot has gone in the picture.)
     pub fn point(&self, h: f64) -> [f64; 3] {
         let a = self.lean() as f32;
