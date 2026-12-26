@@ -117,16 +117,18 @@ impl Survival {
         }
     }
 
-    // The console's: before the player, together, where they are seen.
+    // The console's: before the player, each group together, where they are seen.
     fn npcs_asked(&mut self, world: &World) {
         let asked = std::mem::replace(&mut self.npcs.comes.asked, Vec::new());
-        if asked.len() == 0 {
-            return;
-        }
-        let at = self.before_player(world, if asked[0].nature == Nature::Hostile { 900.0 } else { 220.0 });
+        let mut at = [0.0; 2];
+        let mut first = 0;
         for k in 0..asked.len() {
             let mut c = asked[k];
-            let spot = self.beside(world, at, k);
+            if k == 0 || c.band != asked[k - 1].band || c.nature != asked[k - 1].nature {
+                at = self.before_player(world, if c.nature == Nature::Hostile { 900.0 } else { 220.0 });
+                first = k;
+            }
+            let spot = self.beside(world, at, k - first);
             c.at = [spot[0], spot[1], self.player.z];
             c.yaw = self.gaze + PI;
             self.npc_spawn(world, c);

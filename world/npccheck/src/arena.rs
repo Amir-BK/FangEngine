@@ -2,6 +2,7 @@
 // last one standing. Nothing is drawn, and the player is a ghost that only keeps the world loaded. Every fight has dice of its own, from its number: the
 // same table comes out however many run side by side. tools/npc-arena.sh starts the parts and puts their tables together.
 
+use fang::host::Input;
 use survival::bag::Stack;
 use survival::item::{self, ItemId};
 use survival::npc::{Level, Mix, Nature, Role, Skills, ALL_LEVELS};
@@ -446,4 +447,59 @@ pub fn quick(g: &mut Game) -> f64 {
     let steps = (o.time / STEP).max(1.0);
     let _ = survival(g);
     start.elapsed().as_secs_f64() * 1.0e6 / steps
+}
+
+// What a frame (a 60th of a second) of the whole survival step costs in a town, with 120 zombies hunting all the time and `count` NPCs among them, who are not
+// let die: mean, 99th percentile and worst, in milliseconds. The player is there for the zombies.
+fn beside(count: usize) -> (f64, f64, f64) {
+    let mut g = arena(0.0, 0.0);
+    let at = town_ground(&mut g);
+    if !goes_to(&mut g, &at) {
+        return (-1.0, -1.0, -1.0);
+    }
+    let mut dice = fang::rng::Rng::new(9);
+    let i = Input::idle(1.0 / 60.0);
+    let roles = [Role::Bandit, Role::Bandit, Role::Bandit, Role::Bandit, Role::Scavenger, Role::Scavenger, Role::Scavenger, Role::Scavenger, Role::Builder, Role::Builder, Role::Fighter, Role::Fighter];
+    let s = g.survival.as_mut().unwrap();
+    s.npcs_reset(5);
+    s.npcs.ghost = false;
+    for k in 0..count {
+        let (a, d) = (dice.next_f32() * fang::math::TWO_PI, 300.0 + 900.0 * dice.next_f32() as f64);
+        let role = roles[k % roles.len()];
+        let to = [at.x + fang::math::cos(a) as f64 * d, at.y + fang::math::sin(a) as f64 * d, 0.0];
+        let _ = s.npc_spawn(&g.world, Newcomer { role: role, nature: role.usual(), level: Level::Veteran, band: if role == Role::Bandit { 1 } else { 0 }, number: k as u8, at: to, indoors: false, yaw: a, kit: true });
+    }
+    let mut times: Vec<f64> = Vec::new();
+    let mut total = 0.0;
+    for f in 0..1860 {
+        let s = g.survival.as_mut().unwrap();
+        while s.foes.alive() < 120 {
+            let (a, d) = (dice.next_f32() * fang::math::TWO_PI, 150.0 + 1200.0 * dice.next_f32() as f64);
+            let (x, y) = (at.x + fang::math::cos(a) as f64 * d, at.y + fang::math::sin(a) as f64 * d);
+            let _ = s.foes.spawn(survival::foe::WALKER, x, y, g.world.footing(x, y), a, survival::senses::Mind::Hunt, true);
+        }
+        s.needs = survival::needs::Needs::new();
+        s.dead = false;
+        for n in s.npcs.list.iter_mut() {
+            n.needs = survival::needs::Needs::new();
+        }
+        g.update(&i);
+        let start = std::time::Instant::now();
+        g.update_horde(&i);
+        // (the first second: everybody plans a way at once)
+        if f >= 60 {
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            total += ms;
+            times.push(ms);
+        }
+    }
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    (total / times.len() as f64, times[times.len() * 99 / 100], times[times.len() - 1])
+}
+
+pub fn horde() {
+    for count in [0, 12] {
+        let (mean, high, worst) = beside(count);
+        println!("      120 zombies hunting and {} NPCs among them: a frame's survival step {:.3} ms, one in a hundred over {:.3} ms, the worst {:.3} ms", count, mean, high, worst);
+    }
 }

@@ -117,6 +117,7 @@ fn main() {
     if part("cost") {
         let mut g = arena(0.0, 0.0);
         println!("      16 in a fight: {} us for a step of a 30th of a second", arena::quick(&mut g).round());
+        arena::horde();
     }
     if t.failures > 0 {
         println!("{} FAILED", t.failures);
