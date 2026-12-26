@@ -445,6 +445,8 @@ pub struct Flight {
     pub placed: bool,  // the plane exists (it has been put on the apron), and so does the other one
     pub settled: bool, // it stands parked and is not simulated
     pub aboard: bool,
+    pub shared: bool,   // in a shared world: nothing here moves an aircraft, and `show` (flightshown.rs) says what one is in,
+    pub at_stick: bool, // and whether one flies it
     pub cam_kind: CameraKind,
     pub stick: VirtualStick,
     pub ctl: Controls, // what the player has set apart from the throttle lever: flaps, assist
@@ -490,6 +492,8 @@ impl Flight {
             placed: false,
             settled: true,
             aboard: false,
+            shared: false,
+            at_stick: false,
             cam_kind: CameraKind::Chase,
             stick: VirtualStick::new(),
             ctl: Controls::new(),
@@ -607,6 +611,9 @@ impl Flight {
     // Puts the plane on the apron of its airfield once the chunk there is loaded (or at once if `force`: the chunks are the caller's to make).
     // True if it is placed now.
     pub fn try_place(&mut self, world: &mut World) -> bool {
+        if self.shared {
+            return false;
+        }
         if self.placed {
             return true;
         }
@@ -998,6 +1005,9 @@ impl Flight {
     // Once a frame, whoever flies: what is adrift flies on, and a wreck that has lain for NEW_AFTER is replaced on its spot, unless the
     // player (at px, py) is near that. Nothing at all happens while neither is so.
     pub fn step_alone(&mut self, world: &mut World, dt: f32, px: f64, py: f64) {
+        if self.shared {
+            return;
+        }
         for rotor in [false, true] {
             let k = rotor as usize;
             if self.adrift[k] {

@@ -10,6 +10,7 @@ use survival::weapon::FISTS;
 use crate::bikes::{self, BikeState, Bikes, Saddle};
 use crate::cardrive::{self, CarState};
 use crate::cars::{self, Cars};
+use crate::flight::Flight;
 use crate::convoy::{Convoy, Rolling};
 use crate::doorways::Seeker;
 use crate::fleet::{self, Home, Stand, Standing, BIKE, CAR, ROLLS};
@@ -145,9 +146,11 @@ impl Game {
     // Before the first frame: the world as every player and the server have it. The figure waits at the landing, unseen, until the server says where it is.
     pub fn enable_shared(&mut self) {
         walker::dress(&mut self.world);
-        self.flight = None;
         self.boats = None;
         // (the same keepers as in the game for one, which draw what the server has and move nothing)
+        let mut flight = Flight::new();
+        flight.shared = true;
+        self.flight = Some(flight);
         let mut cars = Cars::new();
         cars.shared = true;
         self.cars = Some(cars);

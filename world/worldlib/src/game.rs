@@ -1646,7 +1646,7 @@ impl Game {
         if let Some(l) = self.landed.as_mut() {
             l.1 += dt;
         }
-        let flying = self.aboard();
+        let mut flying = self.aboard();
         let mut driving = self.driving();
         let boating = self.boating();
         let mut riding = self.riding();
@@ -1697,6 +1697,7 @@ impl Game {
             // (before all the others: in a shared world the server's step has every frame, also aboard)
             speed_now = self.walk_shared(input, sneak_key);
             // (one may have got in or out in this frame: the camera below is for what is so now)
+            flying = self.aboard();
             driving = self.driving();
             riding = self.riding();
             ground = self.ch.z;

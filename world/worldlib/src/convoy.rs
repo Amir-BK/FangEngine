@@ -3,12 +3,15 @@
 // Data only: led.rs drives one's own, the keepers (cars.rs, bikes.rs) draw, and what is solid is fleet.rs's.
 
 use crate::fleet::{Rolled, Stand, CAR, GONE, ROLLS};
+use crate::fleetair::{self, DIVERS};
 use crate::walker::{Seen, STEPS};
 
 const HELD: usize = 24; // reports of one vehicle that are kept
 const GONE_AFTER: f64 = 30.0; // steps without a word: too far off
 const FAR: f64 = 1000.0; // game units between two reports: put elsewhere, not driven
 const SLOWS: f64 = 450.0; // game units a second lost in a second: a car that only rolls out loses 300 (cardrive::COAST), one that brakes 700
+
+const DOWN_AFTER: f64 = 4.0; // steps without a word of one who jumped (a report comes every other step): down
 
 const TURN: f64 = 6.283185307179586;
 
@@ -31,10 +34,24 @@ pub struct Rolling {
     pub angle: f64,
     pub pitch: f64, // radians, nose up
     pub roll: f64,  // +y side down; a bicycle's lean
-    pub steer: f64, // -1 to 1, as the ride has it
+    pub steer: f64, // -1 to 1, as the ride has it; an aircraft's: how fast its engine turns, 0 to 1 of the most
     pub speed: f64, // game units a second along the heading
     pub slows: bool, // a car's brake lamps
     pub seats: Vec<u16>, // who sits where, 0 for nobody
+}
+
+// Somebody who has jumped and is not down yet, as he is to be drawn now.
+#[derive(Clone, Copy)]
+pub struct Falling {
+    pub who: u16,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64, // the feet
+    pub yaw: f64, // as a figure's
+    pub tip: f32, // as skydive::Dive has them
+    pub turn: f32,
+    pub open: f32,
+    pub brakes: f32,
 }
 
 struct Record {
@@ -47,7 +64,8 @@ struct Record {
 pub struct Convoy {
     pub mine: Option<Mine>,
     pub rolling: Vec<Rolling>, // the others', and one's own while somebody else drives it; made anew by `advance`
-    list: Vec<Record>, // by their numbers
+    pub falling: Vec<Falling>, // the others in the air, made anew by `advance`
+    list: Vec<Record>, // by their numbers; from DIVERS on they are players', and have no stand
 }
 
 fn wrapped(a: f64) -> f64 {
@@ -64,13 +82,14 @@ fn pace(r: &Rolled) -> f64 {
 
 impl Convoy {
     pub fn new() -> Convoy {
-        Convoy { mine: None, rolling: Vec::new(), list: Vec::new() }
+        Convoy { mine: None, rolling: Vec::new(), falling: Vec::new(), list: Vec::new() }
     }
 
     // One is let in, or the line is gone.
     pub fn forget(&mut self) {
         self.mine = None;
         self.rolling.clear();
+        self.falling.clear();
         self.list.clear();
     }
 
@@ -155,6 +174,7 @@ impl Convoy {
     // Once a frame. `at`: the server's step that is drawn (Company::now).
     pub fn advance(&mut self, at: Option<f64>) {
         self.rolling.clear();
+        self.falling.clear();
         let at = match at {
             Some(at) => at,
             None => return,
@@ -163,6 +183,7 @@ impl Convoy {
             Some(m) if m.place == 0 => m.id,
             _ => 0,
         };
+        self.list.retain(|r| r.id < DIVERS || r.past.len() > 0);
         for r in self.list.iter_mut() {
             while r.past.len() > 2 && r.past[1].0 <= at {
                 r.past.remove(0);
@@ -171,7 +192,9 @@ impl Convoy {
                 r.past.clear();
             }
             let stand = match r.stand {
-                Some(s) if s.how == ROLLS && r.id != drives && r.past.len() > 0 => s,
+                Some(s) if s.how == ROLLS && r.id != drives && r.past.len() > 0 => Some(s),
+                // (one who jumped is in the reports until he is down, and on foot from the next one on)
+                None if r.id >= DIVERS && r.past.last().map_or(false, |p| at - p.0 <= DOWN_AFTER) => None,
                 _ => continue,
             };
             let (s, a) = r.past[0];
@@ -183,7 +206,18 @@ impl Convoy {
             let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
             let turn = |a: f64, b: f64| wrapped(a + wrapped(b - a) * t);
             let heading = |r: &Rolled| (r.yaw as f64) * (TURN / 65536.0);
-            let wheel = |r: &Rolled| ((r.wheel as f64) - 128.0) / 127.0;
+            let stand = match stand {
+                Some(s) => s,
+                None => {
+                    let (c, d) = (fleetair::dive_told(&a), fleetair::dive_told(&b));
+                    let part = |k: usize| c[k] + (d[k] - c[k]) * (t as f32);
+                    let (x, y, z) = (mix(p[0], q[0], u), mix(p[1], q[1], u), mix(p[2], q[2], u));
+                    self.falling.push(Falling { who: (r.id - DIVERS) as u16, x: x, y: y, z: z, yaw: turn(heading(&a), heading(&b)), tip: part(0), turn: part(1), open: part(2), brakes: part(3) });
+                    continue;
+                }
+            };
+            let flies = fleetair::is_aircraft(stand.home.kind);
+            let wheel = |r: &Rolled| if flies { (r.wheel as f64) / 255.0 } else { ((r.wheel as f64) - 128.0) / 127.0 };
             let lost = if e > s { (pace(&a).abs() - pace(&b).abs()) * (STEPS as f64) / (e - s) } else { 0.0 };
             self.rolling.push(Rolling {
                 id: r.id,

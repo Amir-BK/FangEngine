@@ -67,6 +67,8 @@ pub mod farroads;
 pub mod fingerprint;
 pub mod flats;
 pub mod flight;
+pub mod flightkeys;
+pub mod flightshown;
 pub mod foliage;
 pub mod furniture;
 pub mod game;
