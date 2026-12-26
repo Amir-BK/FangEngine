@@ -78,12 +78,26 @@ A **mix** is a share for each level. A band draws each member from its mix and i
 
 ## Aim, in both kinds of ballistics
 
-`npcaim.rs` works out the true lay first: straight at the chest where rounds are there at once; with flying rounds the drop for the judged distance (`ballistics::lift`), the lead from the time of flight and the judged speed, and the wind.
-Then come the errors of the level. The lay starts `first` off and closes in with `settle`; `steady` wanders about it and grows with one's own movement, a blow just taken and a tired breath; one who runs across is followed `track` seconds late. With
-flying rounds the distance is judged wrong by up to `range`, and only `lead` and `windage` of what is needed is given. After a miss it has seen, `correct` of that is taken out, so somebody shooting from far off walks its shots in, and one who
-keeps moving is safer. The cone, bloom, climb and sway of the gun come on top, from the body, as for a player.
+`npcaim.rs` works out the true lay first: straight at the chest where rounds are there at once; with flying rounds the drop for the judged distance (`ballistics::lift` against the sights' zero), the lead from the time of flight and the judged speed, and the drift
+of the wind, the last two from one flight followed with `ballistics::step` and kept until gun, sights or distance (3 %) change. What it answers in each step (`Lay`) is how much to turn and tilt, no more than `swing`, and the chance that a shot fired now hits.
 
-**What must hold** (`npccheck`): in both kinds of ballistics a better level hits more often and wins its duels against a worse one, at every distance its gun is made for; and long shots are harder with flying rounds than without.
+Then come the errors of the level. The gun moves `reaction` seconds after a new target; the lay starts `first` off and closes in with `settle`; `steady` wanders about it and grows with one's own movement, a blow just taken and a tired breath. One who runs
+across is followed `track` seconds late, and a change of direction leaves the gun behind again. With flying rounds the distance is judged wrong by up to `range`, and only `lead` and `windage` of what is needed is given.
+
+**Misses teach, in both kinds of ballistics.** After a miss it has seen (`View::fall`), `correct` of what the gun's own straying does not explain is taken out: as an angle for one who stands, as a time held ahead for one who goes across, which turns about
+with him. So somebody shooting from far off walks its shots in, one who keeps moving is safer, and a better level learns faster. The body must therefore fill `View::fall` for every shot: radians by which it passed the chest of its mark, as that stood when
+the round came by, left and up positive.
+
+**The chance** is its own judgement: what it still has to turn, how unsteady it knows it is, the cone, and the size of the target. It does not know its first error or how far its hand trails. It does not wait for better than it can ever have (a
+shotgun's cloud at 50 m), and one who waits long for a good shot takes a worse one.
+
+The cone, bloom, climb and sway of the gun come on top, from the body, as for a player.
+
+**What must hold** (`npccheck aim`): the true lay hits; in every case a better level hits no less often a second, and elite clearly more often than rookie, in both kinds of ballistics; and a moving target at 50 m and beyond is hit less with flying rounds (but
+for the shotgun, whose cloud finds what its line of five misses). The duels of the arena will ask the same of whole fights.
+
+**Numbers of `npc.rs` that the check sets itself, and that the table should take:** `burst` 6, 4, 4, 4 and `pause` 0.9, 0.55, 0.5, 0.45 (else a regular gets off fewer rounds a second than a rookie, and an elite's pistol never comes back to rest between
+shots), and `lead` 0.65 for a regular.
 
 ## What a weapon does to a person
 
