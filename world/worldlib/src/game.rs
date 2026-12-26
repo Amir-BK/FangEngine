@@ -173,7 +173,7 @@ pub struct Game {
     pub landed: Option<(Landed, f32)>, // how the last dive ended, and how long ago, seconds
     pub chute_hue: u8,                 // the colours of the parachute (chute.rs)
     pub dive_at_start: Option<f64>,    // FANG_DIVE: metres up, in the first frame
-    prev_fire: bool,            // space in the last frame: the parachute is opened by a press
+    pub(crate) prev_fire: bool,            // space in the last frame: the parachute is opened by a press
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub boats: Option<Boats>,   // the boats (boats.rs); present while the deep sea is on (set_sea)
     pub bikes: Option<Bikes>,   // the bicycles (bikes.rs); present after enable_bikes, and in a shared world
@@ -2397,6 +2397,12 @@ impl Game {
         if aboard {
             if let Some(f) = &self.flight {
                 flight_hud(f, width, height, s, out);
+            }
+            if self.led.is_some() {
+                let mut x6 = 8 * s;
+                for (key, words) in self.ride_prompts() {
+                    x6 = push_label(out, x6, height - 60 * s, s, &format!("{} {}", key, words.to_uppercase()));
+                }
             }
         } else if driving || boating || riding {
             let kmh = round_i32(speed_kmh(self.speed_now));
