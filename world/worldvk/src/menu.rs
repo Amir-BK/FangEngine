@@ -1255,7 +1255,7 @@ impl Menu {
         }
 
         if self.char_page {
-            self.draw_portrait(gpu, look, &l);
+            self.draw_portrait(gpu, look, &l, s);
         }
 
         // Rows
@@ -1362,7 +1362,7 @@ impl Menu {
     }
 
     // Who is chosen, beside the page: the whole figure, and the head from near where there is room for both.
-    fn draw_portrait(&self, gpu: &mut Gpu, look: bool, l: &Layout) {
+    fn draw_portrait(&self, gpu: &mut Gpu, look: bool, l: &Layout, s: &Settings) {
         let gap = (16.0 * l.u) as i32;
         let x = l.panel.x + l.panel.w + gap;
         let room = l.w - x - (24.0 * l.u) as i32;
@@ -1382,7 +1382,9 @@ impl Menu {
             who.head(gpu, inner(box_.x + whole, box_.w - whole));
         }
         if self.kind == MenuKind::Pause {
-            draw_centered(gpu, look, box_.x + box_.w / 2, box_.y + box_.h - gap - 7 * l.small, l.small, TEXT_ACCENT, "FROM YOUR NEXT LIFE OR GAME ON");
+            // (only survival by oneself has a next life in the same game)
+            let lives = s.mode.survival();
+            draw_centered(gpu, look, box_.x + box_.w / 2, box_.y + box_.h - gap - 7 * l.small, l.small, TEXT_ACCENT, if lives { "FROM YOUR NEXT LIFE ON" } else { "FROM YOUR NEXT GAME ON" });
         }
     }
 
