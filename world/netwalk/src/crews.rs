@@ -315,7 +315,9 @@ fn motor(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, home: Ho
     let out = g.leave(WITH);
     let lies = g.until(30.0, move |g| how(g, WATCH, id) == STANDS && empty(g, WATCH, id));
     g.run(1.0);
-    check.line(slow && out && lies && swims(world, g, WITH), "the other gets out, swims, and the motor boat lies there with a record");
+    // (where that is, the water may be shallow enough to stand in)
+    let wet = water(world, g, WITH);
+    check.line(slow && out && lies && (wet.0 <= SWIM_IN || swims(world, g, WITH)) && wet.1 < SWIM_IN + 1.0, &format!("the other gets out, and the motor boat lies there with a record: he is in {:.0} units of water, and {:.0} under it", wet.0, wet.1));
     let stands = g.all[WITH].stands.clone();
     check.line(!inside(world, &stands, own(g, WITH)), "and he is not in her hull");
 }
