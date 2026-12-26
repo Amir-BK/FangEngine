@@ -273,12 +273,23 @@ pub fn stuff_of(s: &HouseSpec) -> Option<u8> {
 }
 
 impl World {
+    // Can this house be razed: are the edits of this world, and is there room for one more change when the other houses that crack have had theirs?
+    pub fn may_raze(&self, s: &HouseSpec) -> bool {
+        let e = &self.edits;
+        let ours = e.world.len() == self.seed.len && e.world.as_bytes() == &self.seed.name[..self.seed.len] && e.organic == self.organic;
+        let others = self.ruins.cracks.iter().filter(|c| c.spec.lcx != s.lcx || c.spec.lcy != s.lcy).count();
+        e.is_empty() || (ours && e.removals.len() + e.places.len() + others + 1 <= edits::MAX_EDITS)
+    }
+
     // The house that is about to come down after `left` seconds of cracking, unless it cracks already. False: it never does.
     pub fn crack(&mut self, s: &HouseSpec, left: f64) -> bool {
         if stuff_of(s).is_none() {
             return false;
         }
         if !self.ruins.cracks.iter().any(|c| c.spec.lcx == s.lcx && c.spec.lcy == s.lcy) {
+            if !self.may_raze(s) {
+                return false;
+            }
             self.ruins.cracks.push(Crack { spec: *s, left: left });
         }
         true
@@ -327,17 +338,16 @@ impl World {
             Some(k) => k,
             None => return false,
         };
-        let mut e = self.edits.clone();
-        let mut name = String::new();
-        for i in 0..self.seed.len {
-            name.push(self.seed.name[i] as char);
-        }
-        if e.is_empty() {
-            e.world = name.clone();
-            e.organic = self.organic;
-        }
-        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + 1 > edits::MAX_EDITS {
+        if !self.may_raze(s) {
             return false;
+        }
+        let mut e = self.edits.clone();
+        if e.is_empty() {
+            e.world.clear();
+            for i in 0..self.seed.len {
+                e.world.push(self.seed.name[i] as char);
+            }
+            e.organic = self.organic;
         }
         let (x, y) = town::house_centre(s);
         let lines = e.places.len();
@@ -463,8 +473,7 @@ impl Game {
             return "that one stands for good".to_string();
         }
         if cracks {
-            self.world.crack(&s, collapse::CRACKS);
-            return "it cracks".to_string();
+            return if self.world.crack(&s, collapse::CRACKS) { "it cracks".to_string() } else { "this world takes no more changes".to_string() };
         }
         if !self.world.raze(&s, (eye[0], eye[1])) {
             return "this world takes no more changes".to_string();

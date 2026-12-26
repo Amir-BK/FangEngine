@@ -1,0 +1,370 @@
+// Houses that give way: how many pieces and blows they bear, what does not count, the warning, and a world that takes no more changes.
+
+use survival::breaking;
+use survival::collapse;
+use survival::needs::Needs;
+use survival::weapon;
+use worldgen::edits;
+use worldlib::game::Game;
+use worldlib::housewalk::{to_world, HouseWalk};
+use worldlib::survive::EventKind;
+use worldlib::survive_harm::{By, Harmed};
+use worldlib::town::HouseSpec;
+
+use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
+
+const KINDS: [(u8, &str); 3] = [(breaking::SIDING, "wooden"), (breaking::RENDER, "rendered"), (breaking::BRICK, "brick")];
+
+// A frame with nobody about who was not put there, and a player who neither tires nor starves.
+fn quiet(g: &mut Game) {
+    survival_mut(g).needs = Needs::new();
+    frame(g, &input(0, 0));
+}
+
+fn wait(g: &mut Game, frames: u32) {
+    for _n in 0..frames {
+        quiet(g);
+    }
+}
+
+fn game() -> Game {
+    let mut g = new_game();
+    survival_mut(&mut g).foes.nobody = true;
+    survival_mut(&mut g).newcomer = false;
+    wait(&mut g, 60);
+    survival_mut(&mut g).foes.list.clear();
+    g
+}
+
+// The open house of this lot, and its slot and number there.
+fn walk_of(g: &Game, lot: (f64, f64)) -> Option<(usize, usize)> {
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            let s = &g.world.slots[i].open[k].spec;
+            if g.world.slots[i].live && s.lcx == lot.0 && s.lcy == lot.1 {
+                return Some((i, k));
+            }
+        }
+    }
+    None
+}
+
+fn walk<'a>(g: &'a Game, lot: (f64, f64)) -> Option<&'a HouseWalk> {
+    walk_of(g, lot).map(|(i, k)| &g.world.slots[i].open[k])
+}
+
+// The homes with rooms round here.
+fn homes(g: &Game) -> Vec<HouseSpec> {
+    let mut out = Vec::new();
+    for i in 0..g.world.slots.len() {
+        for h in g.world.slots[i].open.iter() {
+            if g.world.slots[i].live && h.spec.civic == 0 {
+                out.push(h.spec);
+            }
+        }
+    }
+    out
+}
+
+fn stuff(s: &HouseSpec) -> Option<u8> {
+    worldlib::ruins::stuff_of(s)
+}
+
+// Puts the player before the house's front, and waits for its rooms.
+fn before(g: &mut Game, s: &HouseSpec) {
+    g.teleport(s.lcx + s.fx * (s.front_b + 150.0), s.lcy + s.fy * (s.front_b + 150.0), 0.0);
+    wait(g, 30);
+}
+
+// A home of this stuff that is neither the smallest nor the largest, the player before it; `storeys` 0: of any number. None if none turns up.
+fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
+    let (hx, hy) = (g.ch.x, g.ch.y);
+    for n in 0..30 {
+        if n > 0 {
+            let (dx, dy) = (((n % 5) as f64 - 2.0) * 5000.0, ((n / 5) as f64 - 2.0) * 5000.0);
+            g.teleport(hx + dx, hy + dy, 0.0);
+            wait(g, 60);
+        }
+        let mut list: Vec<HouseSpec> = homes(g).into_iter().filter(|s| stuff(s) == Some(what) && (storeys == 0 || s.storeys == storeys)).collect();
+        if list.len() > 0 {
+            list.sort_by(|a, b| (a.w * a.d).partial_cmp(&(b.w * b.d)).unwrap_or(std::cmp::Ordering::Equal));
+            let s = list[list.len() / 2];
+            before(g, &s);
+            return Some(s);
+        }
+    }
+    None
+}
+
+// A column of the ground floor's outer walls: a blow from `p` to `q` at height `z` meets it.
+#[derive(Clone, Copy)]
+struct Column {
+    p: (f64, f64),
+    q: (f64, f64),
+    z: f64,
+    side: i32,
+}
+
+fn columns(g: &Game, lot: (f64, f64)) -> Vec<Column> {
+    let mut out: Vec<(Column, f64)> = Vec::new();
+    let h = match walk(g, lot) {
+        Some(h) => h,
+        None => return Vec::new(),
+    };
+    let floor = h.floor_z(0);
+    for w in h.walls.iter() {
+        if w.floor != 0 {
+            continue;
+        }
+        let side = if w.along_i {
+            if w.b.f0 <= h.f0 + 0.01 { 0 } else if w.b.f1 >= h.f1 - 0.01 { 1 } else { continue }
+        } else if w.b.a0 <= h.a0 + 0.01 {
+            2
+        } else if w.b.a1 >= h.a1 - 0.01 {
+            3
+        } else {
+            continue
+        };
+        let (u0, u1, q0, q1) = if w.along_i { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
+        let mut u = u0 + 2.0;
+        while u < u1 {
+            for z in [floor + 40.0, floor + 12.0] {
+                let at = |v: f64| if w.along_i { to_world(&h.spec, u, v) } else { to_world(&h.spec, v, u) };
+                // from outside in
+                let (from, to) = if side % 2 == 0 { (q0 - 8.0, q1 + 4.0) } else { (q1 + 8.0, q0 - 4.0) };
+                let (p, q) = (at(from), at(to));
+                if let Some(m) = g.world.wall_met([p.0, p.1, z], [q.0, q.1, z], true) {
+                    if m.cut.floor == 0 && m.cut.side == side && m.stuff != breaking::WINDOW && !out.iter().any(|c| c.0.side == side && (c.1 - m.cut.lo).abs() < 0.01) {
+                        out.push((Column { p: p, q: q, z: z, side: side }, m.cut.lo));
+                        break;
+                    }
+                }
+            }
+            u += 6.0;
+        }
+    }
+    out.iter().map(|c| c.0).collect()
+}
+
+// Breaks what the line from p to q meets as a car would, if `counts` says it is what was meant. (No step passes.)
+fn break_at(g: &mut Game, p: [f64; 3], q: [f64; 3], counts: &dyn Fn(i32, usize) -> bool) -> bool {
+    let m = match g.world.wall_met(p, q, true) {
+        Some(m) => m,
+        None => return false,
+    };
+    if m.stuff == breaking::WINDOW || g.world.wall_gone(&m) || !counts(m.cut.side, m.cut.floor) {
+        return false;
+    }
+    let mut s = g.survival.take();
+    let gave = s.as_mut().map_or(false, |s| s.harm(&mut g.world, Harmed::Wall(m, (1.0, 0.0)), 1.0, By::Car));
+    g.survival = s;
+    gave
+}
+
+// Breaks the piece of that column and lets a step pass. False: there was nothing to break.
+fn knock(g: &mut Game, c: &Column) -> bool {
+    let gave = break_at(g, [c.p.0, c.p.1, c.z], [c.q.0, c.q.1, c.z], &|_side, _floor| true);
+    quiet(g);
+    gave
+}
+
+// The columns with the four sides taking turns.
+fn round_about(list: &Vec<Column>) -> Vec<Column> {
+    let mut by: [Vec<Column>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for c in list.iter() {
+        by[c.side as usize].push(*c);
+    }
+    let mut out = Vec::new();
+    for n in 0..list.len() {
+        for side in [0, 2, 1, 3] {
+            if n < by[side].len() {
+                out.push(by[side][n]);
+            }
+        }
+    }
+    out
+}
+
+fn whole_again(g: &mut Game) {
+    g.world.mend_walls();
+    g.world.ruins.cracks.clear();
+    wait(g, 5);
+}
+
+// How many columns until it groans and until it cracks, broken in this order. (0: never)
+fn bears(g: &mut Game, order: &Vec<Column>) -> (u32, u32) {
+    let (mut groans, mut cracks) = (0, 0);
+    let mut n = 0;
+    for c in order.iter() {
+        if !knock(g, c) {
+            continue;
+        }
+        n += 1;
+        if seen(g, EventKind::HouseGroans) > 0 && groans == 0 {
+            groans = n;
+        }
+        if seen(g, EventKind::HouseCracks) > 0 {
+            cracks = n;
+            break;
+        }
+        // (so that the next is heard as well)
+        wait(g, 1);
+    }
+    (groans, cracks)
+}
+
+fn blows(n: u32, what: u8, w: u8) -> u32 {
+    n * (breaking::blows(w, what) - 1.0e-6).ceil() as u32
+}
+
+fn thresholds(c: &mut Check, g: &mut Game) {
+    for (what, name) in KINDS {
+        let s = match typical(g, what, 0) {
+            Some(s) => s,
+            None => {
+                c.line(false, &format!("there is a {} home", name));
+                continue;
+            }
+        };
+        let lot = (s.lcx, s.lcy);
+        let list = columns(g, lot);
+        let held = walk(g, lot).map(|h| h.held(&g.world.doors)).unwrap_or([(0, 0); 4]);
+        let all: u32 = held.iter().map(|h| h.1 as u32).sum();
+        let order = round_about(&list);
+        let (groans, cracks) = bears(g, &order);
+        let said = g.world.ruins.cracks.len();
+        whole_again(g);
+        // under 60 % of them hold when it groans first, under 40 % (or two sides have none) when it cracks
+        let ok = list.len() as u32 == all && groans > 0 && cracks > groans && said == 1 && ((all - groans) as f64) < 0.6 * all as f64 && ((all - groans + 1) as f64) >= 0.6 * all as f64;
+        println!("      {} home of {:.1} x {:.1} m, {} storeys, sides of {} {} {} {} columns", name, s.w * 0.03, s.d * 0.03, s.storeys, held[0].1, held[1].1, held[2].1, held[3].1);
+        c.line(ok, &format!("a {} house groans when {} of its {} columns are out and comes down at {}: {} and {} blows of a hatchet, {} and {} of a sledge", name, groans, all, cracks,
+            blows(groans, what, weapon::HATCHET), blows(cracks, what, weapon::HATCHET), blows(groans, what, weapon::SLEDGE), blows(cracks, what, weapon::SLEDGE)));
+    }
+}
+
+// The pieces of inner walls and upper storeys hold nothing up; two whole sides open bring it down.
+fn what_counts(c: &mut Check, g: &mut Game) {
+    let s = match typical(g, breaking::SIDING, 2).or_else(|| typical(g, breaking::RENDER, 2)) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home of two storeys"),
+    };
+    let lot = (s.lcx, s.lcy);
+    let mut targets: Vec<([f64; 3], [f64; 3])> = Vec::new();
+    if let Some(h) = walk(g, lot) {
+        for w in h.walls.iter() {
+            let inner = w.floor == 0 && if w.along_i { w.b.f0 > h.f0 + 0.01 && w.b.f1 < h.f1 - 0.01 } else { w.b.a0 > h.a0 + 0.01 && w.b.a1 < h.a1 - 0.01 };
+            if !inner && w.floor == 0 {
+                continue;
+            }
+            let (u0, u1, q0, q1) = if w.along_i { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
+            let mut u = u0 + 3.0;
+            while u < u1 {
+                let at = |v: f64| if w.along_i { to_world(&h.spec, u, v) } else { to_world(&h.spec, v, u) };
+                let (p, q) = (at(q0 - 2.0), at(q1 + 2.0));
+                let z = h.floor_z(w.floor) + 40.0;
+                targets.push(([p.0, p.1, z], [q.0, q.1, z]));
+                u += 25.0;
+            }
+        }
+    }
+    let (mut inner, mut heard) = (0, 0);
+    for (p, q) in targets {
+        if break_at(g, p, q, &|side, floor| floor > 0 || side < 0) {
+            inner += 1;
+            quiet(g);
+            heard += seen(g, EventKind::HouseGroans) + seen(g, EventKind::HouseCracks);
+        }
+    }
+    c.line(inner > 8 && heard == 0 && g.world.ruins.cracks.is_empty(), &format!("{} pieces of inner walls and of the upper storey go, and the house neither groans nor cracks", inner));
+    whole_again(g);
+
+    // the two sides with the fewest columns, so that most of them still hold
+    let list = columns(g, lot);
+    let mut count = [0usize; 4];
+    for col in list.iter() {
+        count[col.side as usize] += 1;
+    }
+    let mut order = [0usize, 1, 2, 3];
+    order.sort_by(|a, b| count[*a].cmp(&count[*b]));
+    let two: Vec<Column> = list.iter().filter(|col| col.side as usize == order[0] || col.side as usize == order[1]).copied().collect();
+    let mut cracked = 0;
+    let mut n = 0;
+    for col in two.iter() {
+        n += if knock(g, col) { 1 } else { 0 };
+        cracked += seen(g, EventKind::HouseCracks);
+    }
+    let share = 1.0 - n as f64 / list.len() as f64;
+    c.line(cracked == 1 && share >= 0.4, &format!("with two whole sides open it comes down, though {:.0} % of its columns hold ({} of {} are out)", share * 100.0, n, list.len()));
+    whole_again(g);
+}
+
+// The warning lasts so long, and the first groan is told once.
+fn warning(c: &mut Check, g: &mut Game) {
+    let s = match typical(g, breaking::SIDING, 0).or_else(|| typical(g, breaking::RENDER, 0)) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let order = round_about(&columns(g, (s.lcx, s.lcy)));
+    let (mut groans, mut firsts, mut frames) = (0, 0, 0);
+    let mut cracked = false;
+    for col in order.iter() {
+        if !knock(g, col) {
+            continue;
+        }
+        groans += seen(g, EventKind::HouseGroans);
+        firsts += if survival(g).collapse.first.is_some() { 1 } else { 0 };
+        if seen(g, EventKind::HouseCracks) > 0 {
+            cracked = true;
+            break;
+        }
+        // (a house is not heard to groan again within 2 s)
+        wait(g, 130);
+    }
+    while cracked && frames < 600 && g.world.ruins.list.is_empty() {
+        quiet(g);
+        frames += 1;
+    }
+    let secs = frames as f64 / 60.0;
+    c.line(cracked && groans > 1 && firsts == 1 && (secs - collapse::CRACKS).abs() < 0.1, &format!("it groans {} times, the first of them for the screen, and gives way {:.2} s after it cracks", groans, secs));
+}
+
+// A world with as many changes as it takes: the house stands on, and groans.
+fn no_change_left(c: &mut Check, g: &mut Game) {
+    let s = match typical(g, breaking::SIDING, 0).or_else(|| typical(g, breaking::RENDER, 0)) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let mut e = edits::Edits::none();
+    for i in 0..g.world.seed.len {
+        e.world.push(g.world.seed.name[i] as char);
+    }
+    e.organic = g.world.organic;
+    for n in 0..edits::MAX_EDITS {
+        e.removals.push(edits::Removal { kind: edits::TREE, x: 3.0e8 + n as f64, y: 3.0e8, r: 1.0, line: 0 });
+    }
+    g.world.change_edits(e);
+    wait(g, 60);
+    before(g, &s);
+    let order = round_about(&columns(g, (s.lcx, s.lcy)));
+    let (mut groans, mut cracks) = (0, 0);
+    for col in order.iter() {
+        if knock(g, col) {
+            groans += seen(g, EventKind::HouseGroans);
+            cracks += seen(g, EventKind::HouseCracks);
+        }
+        wait(g, 130);
+    }
+    wait(g, 240);
+    c.line(cracks == 0 && groans > 1 && g.world.ruins.list.is_empty() && walk(g, (s.lcx, s.lcy)).is_some() && !g.world.may_raze(&s), &format!("in a world that takes no more changes a house with all its {} columns out stands on and groans ({} times)", order.len(), groans));
+}
+
+pub fn run(c: &mut Check) {
+    let mut g = game();
+    thresholds(c, &mut g);
+    let mut g = game();
+    what_counts(c, &mut g);
+    let mut g = game();
+    warning(c, &mut g);
+    let mut g = game();
+    no_change_left(c, &mut g);
+}

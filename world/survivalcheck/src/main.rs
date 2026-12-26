@@ -11,6 +11,7 @@ mod breaking;
 mod building;
 mod craft;
 mod clothes_report;
+mod collapse;
 mod keep;
 mod wreck;
 mod doors;
@@ -98,6 +99,7 @@ fn main() {
     if part("breaking") { breaking::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
     if part("logs") { logs::run(&mut c); }
+    if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }

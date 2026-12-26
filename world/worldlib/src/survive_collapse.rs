@@ -74,11 +74,10 @@ impl Survival {
             let z = spec.base;
             let high = spec.top() - spec.base;
             let amount = if stuff == breaking::SIDING { -high } else { high };
-            if how == collapse::GIVES_WAY {
-                if world.crack(&spec, collapse::CRACKS) {
-                    self.event(EventKind::HouseCracks, x, y, z, amount);
-                    self.foes.noise(x, y, z, collapse::GROAN_HEARD);
-                }
+            // (in a world that takes no more changes it goes on standing, and groans)
+            if how == collapse::GIVES_WAY && world.crack(&spec, collapse::CRACKS) {
+                self.event(EventKind::HouseCracks, x, y, z, amount);
+                self.foes.noise(x, y, z, collapse::GROAN_HEARD);
                 continue;
             }
             match self.collapse.groaned.iter().position(|g| g.0 == lx && g.1 == ly) {
