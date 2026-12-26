@@ -78,7 +78,7 @@ pub struct Stand {
 
 // A vehicle of the seed's as its chunk has it.
 #[derive(Clone, Copy)]
-pub(crate) struct Own {
+pub struct Own {
     stand: Stand,
     lean: f32,
     obs: Obstacle,
