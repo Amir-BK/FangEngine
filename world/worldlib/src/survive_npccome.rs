@@ -2,8 +2,9 @@
 // that look for the player, where the mode has it so), and the console's `npc`.
 //
 // Strangers belong to a chunk, by the world's seed: when the player comes near one that has some, they are put there, out of his sight. Whoever is far off
-// stands still (Survival::npc_awake), and the farthest are forgotten when there are too many. Where nobody has been near for long, somebody comes by
-// (Mode::company). Nobody is kept over a saved game. Owner: the NPC slice.
+// stands still (Survival::npc_awake). There are never more than MOST: the farthest of those who sleep are forgotten when others come nearer by. Where nobody has
+// been near for long, somebody comes by (Mode::company). Nobody comes or goes where the player can see it, and nobody is kept over a saved game. Owner: the NPC
+// slice.
 
 use fang::math::{cos, sin, PI, TWO_PI};
 use fang::rng::Rng;
@@ -12,7 +13,8 @@ use survival::npcio::{LAST_SEEN, POST};
 use worldgen::hash::hash2;
 
 use crate::fingerprint::Mix as Print;
-use crate::survive::{EventKind, Step, Survival};
+use crate::npcshow::DRAWN;
+use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_npcs::{Newcomer, Npc, Spot, PLAYER};
 use crate::world::World;
 
@@ -24,6 +26,7 @@ const WILD: f64 = 1.0 / 260.0; // how many of the chunks without a house have so
 const TOWN: f64 = 1.0 / 60.0; // and of those with one
 const AGAIN: f64 = 1800.0; // seconds until a chunk that has had its strangers may have others
 pub const MOST: usize = 24; // NPCs at a time, the dead too
+const GROUP: usize = 5; // the largest that comes at once
 const TRIES: usize = 5;
 const COMPANY: f64 = 2400.0; // units: somebody so near is company
 const COMES_FROM: f64 = 700.0; // or up to so much farther than NOT_NEARER they set out who come by,
@@ -122,7 +125,7 @@ impl Survival {
         self.npcs.comes.look_t -= s.dt;
         if self.npcs.comes.look_t <= 0.0 {
             self.npcs.comes.look_t = EVERY;
-            self.npcs_forget();
+            self.npcs_forget(s, world);
             // (nobody lives on the test map: only who is called comes)
             if self.npcs.comes.age > QUIET && !self.foes.nobody {
                 self.strangers(s, world);
@@ -193,25 +196,51 @@ impl Survival {
         at
     }
 
-    // Too many, or too far: the farthest go first, and never one that can be seen from where the player is.
-    fn npcs_forget(&mut self) {
-        while self.npcs.list.len() > MOST {
-            let mut far = self.npcs.reach * self.npcs.reach;
-            let mut who: Option<usize> = None;
-            for i in 0..self.npcs.list.len() {
-                let p = self.npcs.list[i].place();
-                let d = (p[0] - self.player.x) * (p[0] - self.player.x) + (p[1] - self.player.y) * (p[1] - self.player.y);
-                if d > far {
-                    far = d;
-                    who = Some(i);
+    // How far somebody is from the player, and whether nobody would see it if he were gone.
+    fn may_go(&mut self, world: &World, aim: &Aim, k: usize) -> (f64, bool) {
+        let p = self.npcs.list[k].place();
+        let (ux, uy) = (p[0] - self.player.x, p[1] - self.player.y);
+        let d = (ux * ux + uy * uy).sqrt();
+        (d, d > DRAWN || !self.in_view(world, aim, p[0], p[1], p[2]))
+    }
+
+    // Who may be forgotten to make room: who sleeps and is not seen; how far off, and who. Empty as long as there is room for everybody.
+    fn sleepers(&mut self, world: &World, aim: &Aim) -> Vec<(f64, u32)> {
+        let mut may = Vec::new();
+        if self.npcs.list.len() + GROUP > MOST {
+            for k in 0..self.npcs.list.len() {
+                let (d, unseen) = self.may_go(world, aim, k);
+                if unseen && d > self.npcs.reach {
+                    may.push((d, self.npcs.list[k].id));
                 }
             }
-            match who {
-                Some(i) => {
-                    self.npcs.list.remove(i);
+        }
+        may
+    }
+
+    // Room for `count` more, `off` units from the player: the farthest of `may` make way, if they are farther off than that. False: there is none, and nobody went.
+    fn room_for(&mut self, may: &[(f64, u32)], count: usize, off: f64) -> bool {
+        let need = (self.npcs.list.len() + count).saturating_sub(MOST);
+        if may.iter().filter(|m| m.0 > off).count() < need {
+            return false;
+        }
+        for _ in 0..need {
+            let mut far = (0.0, 0);
+            for m in may.iter() {
+                if m.0 > far.0 && self.npcs.list.iter().any(|n| n.id == m.1) {
+                    far = *m;
                 }
-                None => return,
             }
+            self.npcs.list.retain(|n| n.id != far.1);
+        }
+        true
+    }
+
+    // Too many (the console asks nobody whether there is room).
+    fn npcs_forget(&mut self, s: &Step, world: &World) {
+        if self.npcs.list.len() > MOST {
+            let may = self.sleepers(world, &s.aim);
+            self.room_for(&may, 0, 0.0);
         }
         let now = self.npcs.comes.age;
         // (after half an hour others may have moved in)
@@ -221,6 +250,7 @@ impl Survival {
     fn strangers(&mut self, s: &Step, world: &World) {
         let (px, py) = ((self.player.x / 1000.0).floor() as i32, (self.player.y / 1000.0).floor() as i32);
         let share = self.mode.strangers;
+        let may = self.sleepers(world, &s.aim);
         for dy in -AROUND..AROUND + 1 {
             for dx in -AROUND..AROUND + 1 {
                 let (cx, cy) = (px + dx, py + dy);
@@ -243,14 +273,12 @@ impl Survival {
                     Some(l) => l,
                     None => continue,
                 };
-                if self.npcs.list.len() + count > MOST {
-                    continue;
-                }
                 for _ in 0..TRIES {
                     let x = (cx as f64 + 0.1 + 0.8 * self.npcs.comes.rng.next_f32() as f64) * 1000.0;
                     let y = (cy as f64 + 0.1 + 0.8 * self.npcs.comes.rng.next_f32() as f64) * 1000.0;
                     let (ux, uy) = (x - self.player.x, y - self.player.y);
-                    if ux * ux + uy * uy < NOT_NEARER * NOT_NEARER || !self.arrival_ok(world, &s.aim, x, y, 14.0) {
+                    let off = (ux * ux + uy * uy).sqrt();
+                    if off < NOT_NEARER || !self.arrival_ok(world, &s.aim, x, y, 14.0) || !self.room_for(&may, count, off) {
                         continue;
                     }
                     self.npc_group(world, role, nature, count, [x, y]);
@@ -290,7 +318,8 @@ impl Survival {
                 who *= if houses { TOWN_BANDITS } else { WILD_BANDITS };
             }
             let (role, nature, count) = kind(houses, who, self.npcs.comes.rng.next_f32() as f64, self.npcs.comes.rng.next_f32() as f64);
-            if self.npcs.list.len() + count > MOST {
+            let may = self.sleepers(world, &s.aim);
+            if !self.room_for(&may, count, far) {
                 return;
             }
             let from = self.npcs.list.len();
@@ -351,12 +380,16 @@ impl Survival {
                 }
             }
             if left < -5.0 {
-                let me = self.player;
-                self.npcs.list.retain(|n| {
-                    let p = n.place();
-                    let d = (p[0] - me.x) * (p[0] - me.x) + (p[1] - me.y) * (p[1] - me.y);
-                    n.band != r.band || n.dead || d < RAID_GONE * RAID_GONE
-                });
+                let mut k = 0;
+                while k < self.npcs.list.len() {
+                    let goes = self.npcs.list[k].band == r.band && !self.npcs.list[k].dead;
+                    let (d, unseen) = if goes { self.may_go(world, &s.aim, k) } else { (0.0, false) };
+                    if unseen && d > RAID_GONE {
+                        self.npcs.list.remove(k);
+                    } else {
+                        k += 1;
+                    }
+                }
                 if left < -240.0 {
                     self.npcs.comes.raid = None; // (whoever is left stays, as a stranger)
                 }
@@ -367,7 +400,7 @@ impl Survival {
             return;
         }
         self.npcs.comes.raid_in -= s.dt;
-        if self.npcs.comes.raid_in > 0.0 || self.npcs.list.len() + 5 > MOST {
+        if self.npcs.comes.raid_in > 0.0 {
             return;
         }
         for _ in 0..TRIES {
@@ -378,6 +411,10 @@ impl Survival {
                 continue;
             }
             let count = npc::raiders(self.night.lived, self.npcs.comes.rng.next_f32() as f64);
+            let may = self.sleepers(world, &s.aim);
+            if !self.room_for(&may, count, far) {
+                break;
+            }
             let band = self.npc_group(world, Role::Bandit, Nature::Hostile, count, [x, y]);
             let (a, b) = (self.npcs.comes.rng.next_f32() as f64 - 0.5, self.npcs.comes.rng.next_f32() as f64 - 0.5);
             let at = [self.player.x + a * 2.0 * RAID_ERROR, self.player.y + b * 2.0 * RAID_ERROR, self.player.z];
@@ -392,7 +429,7 @@ impl Survival {
             self.event(EventKind::NpcRaid, x, y, world.footing(x, y), count as f64);
             return;
         }
-        self.npcs.comes.raid_in = 0.4; // no good place: again in a moment
+        self.npcs.comes.raid_in = 0.4; // no good place or no room: again in a moment
     }
 
     // `npc ...` of the console.
