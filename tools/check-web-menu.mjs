@@ -135,7 +135,7 @@ try {
   await ready();
   s = await state();
   check('quitting a game leads to the launcher', since('launcher open') && !s.over, s);
-  for (const [clicks, mode] of [[1, 'hardcore'], [1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught']]) {
+  for (const [clicks, mode] of [[1, 'hardcore'], [1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught'], [2, 'testmap']]) {
     mark = page.log.length;
     for (let i = 0; i < clicks; i++) await click(NEXT_MODE);
     await click(LAUNCH);

@@ -605,7 +605,7 @@ impl Console {
                 self.say("there are no boats (an island with FANG_SEA=1 has them)");
                 return false;
             }
-            done = game.teleport_boat();
+            done = if arg2 == "ferry" { game.teleport_ferry() } else { game.teleport_boat() };
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
@@ -631,7 +631,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town, airfield, car, boat, spawn, coast, marker NAME, back or X Y; on an island tower, memorial, port, village, ferry, lodge");
+            self.say("tp town, airfield, car, boat, boat ferry, spawn, coast, marker NAME, back or X Y; on an island tower, memorial, port, village, ferry, lodge");
             return false;
         }
         if done {
