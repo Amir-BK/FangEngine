@@ -93,6 +93,7 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod timberdraw; // felled trees and the notches in those that stand
 mod invdraw; // survival: the inventory window on the screen (worldlib's invwin),
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
@@ -657,6 +658,7 @@ struct Scene {
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
+    timber: timberdraw::Timber,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
     ribbon: Vec<Vertex>,
@@ -723,6 +725,7 @@ impl Scene {
             horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
+            timber: timberdraw::Timber::new(),
             bones: Vec::new(),
             batch: Vec::new(),
             ribbon: Vec::new(),
@@ -1095,10 +1098,12 @@ impl Scene {
         if let Some(pf) = self.plants.as_ref() {
             pf.draw(gpu, game);
         }
+        self.timber.prepare(gpu, game);
         if let Some(g) = self.groves.as_mut() {
             let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
-            g.draw(gpu, game, rad, edge, self.trees.as_ref());
+            g.draw(gpu, game, rad, edge, self.trees.as_ref(), &self.timber);
         }
+        self.timber.draw(gpu, game);
         self.split.chunks = micros(t);
         let t = Instant::now();
         if let Some(tf) = self.trees.as_mut() {

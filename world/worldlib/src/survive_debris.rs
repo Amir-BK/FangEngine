@@ -173,7 +173,7 @@ fn felled(out: &mut Batch, f: &Felled, ox: f64, oy: f64) {
 }
 
 // A box along the trunk from `h0` to `h1`, `w` to either side of its middle (`q` to the side, `p` before).
-fn beam(out: &mut Batch, at: &dyn Fn(f64, f64, f64) -> Vec3, h0: f64, h1: f64, w: f64, q: f64, p: f64, col: Color) {
+pub(crate) fn beam(out: &mut Batch, at: &dyn Fn(f64, f64, f64) -> Vec3, h0: f64, h1: f64, w: f64, q: f64, p: f64, col: Color) {
     let inside = at((h0 + h1) * 0.5, p, q);
     let c = |k: usize, h: f64| -> Vec3 {
         let (a, b) = [(-w, -w), (w, -w), (w, w), (-w, w)][k % 4];
