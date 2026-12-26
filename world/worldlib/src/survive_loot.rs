@@ -84,7 +84,7 @@ pub struct Loot {
     pub bodies: Vec<BodyRef>,         // more of them than the foes' own, for checks
     stored: Vec<Stored>,              // every searched body, with what is left in it
     pub shelves: Shelves,             // the things and fronts of the houses
-    started: bool,                    // the things near the start are there
+    pub(crate) started: bool,         // the things near the start are there
     target: Option<Target>,           // what E would do
     source: Option<Target>,           // of the search or the window
     pending: Vec<Stack>,              // what the search under way will find
