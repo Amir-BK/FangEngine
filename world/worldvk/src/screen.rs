@@ -223,6 +223,8 @@ impl Screen {
             } else {
                 keys(gpu, u, shown, &["A D", "turn", "W", "dive", "S", "brakes, flare", "Mouse", "look"]);
             }
+        } else if self.mode == BOAT && crate::dash::passenger(game) {
+            keys(gpu, u, shown, &["Mouse", "look", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == BOAT {
             keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == BIKE {

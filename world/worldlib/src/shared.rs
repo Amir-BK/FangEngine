@@ -1,9 +1,10 @@
 // shared - the game in a world shared with others (docs/design/multiplayer.md): the figure goes on foot by the server's step (led.rs), with the keys of
-// survival, and nothing is here that the server does not have: no boats and aeroplanes to get into, no editing. E works the door in front, a cupboard,
+// survival, and nothing is here that the server does not have: no editing. E works the door in front, a cupboard,
 // a thing in a house or one on the ground: the server is asked, and does it. F gets into a car or onto a bicycle and out of it, which the server does
 // too (docs/design/vehicles.md, "Piece one: going ahead"); what one drives goes ahead of the server as the figure does (led.rs). Aircraft are
 // the same ("Aircraft, jumps and parachutes"): F gets in and out, held in the air it jumps, and one who has jumped falls ahead of the server
-// too. What is seen of an aircraft and a fall is flightshown.rs.
+// too. What is seen of an aircraft and a fall is flightshown.rs. Boats and the ferry are got into as cars are, on foot and swimming, and what one
+// rows or steers goes ahead like a car; what is seen of them is boatshown.rs.
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_CTRL, KEY_E};
 use fang::math::PI;
@@ -12,6 +13,8 @@ use flightlib::model::{self, VirtualStick};
 use survival::weapon::FISTS;
 
 use crate::bikes::{self, BikeState, Bikes, Saddle};
+use crate::boats::{self, BoatState, Boats};
+use crate::boatshown::{self, Aboard, Own};
 use crate::cardrive::{self, CarState};
 use crate::cars::{self, Cars};
 use crate::character::Boom;
@@ -19,8 +22,9 @@ use crate::flight::{self, Flight, GU};
 use crate::flightshown;
 use crate::convoy::{Convoy, Mine, Rolling};
 use crate::doorways::Seeker;
-use crate::fleet::{self, Home, Stand, Standing, BIKE, CAR, HELICOPTER, ROLLS};
+use crate::fleet::{self, Home, Stand, Standing, BIKE, BOAT, CAR, HELICOPTER, ROLLS, STANDS};
 use crate::fleetair;
+use crate::fleetboat;
 use crate::game::{Game, MOUSE_SENS};
 use crate::ladders;
 use crate::led::{Led, Wish};
@@ -34,13 +38,14 @@ use crate::walker::{self, Feet, Press, FACE, SNEAK, SPRINT};
 use crate::world::World;
 
 const LEVEL: f32 = crate::character::LEVEL_TILT;
-const NEAR_BY: f64 = 400.0; // game units: no vehicle whose middle is farther can be in reach (an An-2's tail is farthest out)
+const NEAR_BY: f64 = 500.0; // game units: no vehicle whose middle is farther can be in reach (a corner of the ferry is farthest out)
 
 // The vehicle that F would take.
 #[derive(Clone, Copy)]
 pub(crate) struct Nearby {
     id: u32, // its record, 0: the seed's own, which `home` names
     home: Home,
+    style: u8,
     full: bool,   // there is no place free,
     driven: bool, // somebody is at the wheel
 }
@@ -52,8 +57,9 @@ fn height_of(world: &World, r: &Rolling) -> f32 {
 }
 
 // The nearest vehicle that the figure may get into from where it is (fleet::reaches): one that stands or lies, or one that somebody sits
-// in, as it is drawn.
-fn nearest(world: &mut World, feet: &Feet, convoy: &Convoy) -> Option<Nearby> {
+// in, as it is drawn. Who swims (`swims`) is offered boats alone; between a boat and another, the boat unless the other is as near or nearer, as in
+// the game for one (Game::boat_in_reach), a boat going by the distance to its outline.
+fn nearest(world: &mut World, feet: &Feet, convoy: &Convoy, swims: bool) -> Option<Nearby> {
     let [x, y, _] = feet.place();
     let mut there: Vec<(u32, Stand)> = Vec::new();
     let mut list: Vec<Standing> = Vec::new();
@@ -76,20 +82,40 @@ fn nearest(world: &mut World, feet: &Feet, convoy: &Convoy) -> Option<Nearby> {
     }
     let mut near: Vec<Obstacle> = Vec::new();
     let mut best: Option<(f64, Nearby)> = None;
+    let mut boat: Option<(f64, Nearby)> = None;
     for (id, s) in there.iter() {
-        if s.home.kind != CAR && s.home.kind != BIKE && !fleetair::is_aircraft(s.home.kind) {
+        let floats = s.home.kind == BOAT;
+        if !floats && (swims || (s.home.kind != CAR && s.home.kind != BIKE && !fleetair::is_aircraft(s.home.kind))) {
             continue;
         }
-        let (dx, dy) = (f64::from_bits(s.x) - x, f64::from_bits(s.y) - y);
-        let far = (dx * dx + dy * dy).sqrt();
-        if far > NEAR_BY || best.map_or(false, |b| b.0 <= far) || !fleet::reaches(world, feet, s, &mut near) {
+        let (sx, sy, angle) = (f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle));
+        let (dx, dy) = (sx - x, sy - y);
+        let far = if floats { boats::outline_distance(s.style, sx, sy, angle, x, y) } else { (dx * dx + dy * dy).sqrt() };
+        let than = if floats { &boat } else { &best };
+        if (dx * dx + dy * dy).sqrt() > NEAR_BY || than.map_or(false, |b| b.0 <= far) || !fleet::reaches(world, feet, s, &mut near) {
             continue;
         }
         let seats: &[u16] = if *id == 0 { &[] } else { convoy.seats(*id) };
         let taken = seats.iter().filter(|w| **w != 0).count();
-        best = Some((far, Nearby { id: *id, home: s.home, full: taken >= fleet::places(s.home.kind, s.style) as usize, driven: seats.first().map_or(false, |w| *w != 0) }));
+        let found = Some((far, Nearby { id: *id, home: s.home, style: s.style, full: taken >= fleet::places(s.home.kind, s.style) as usize, driven: seats.first().map_or(false, |w| *w != 0) }));
+        if floats {
+            boat = found;
+        } else {
+            best = found;
+        }
     }
-    best.map(|b| b.1)
+    let other = best.map(|(far, n)| {
+        let near_as = match there.iter().find(|s| s.1.home == n.home && s.0 == n.id) {
+            Some((_, s)) if s.home.kind == CAR => cars::in_reach_of(&CarState::at(f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle)), x, y).unwrap_or(far),
+            Some((_, s)) if s.home.kind == BIKE => bikes::outline(f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle), x, y),
+            _ => far,
+        };
+        (near_as, n)
+    });
+    match (boat, other) {
+        (Some(b), Some(o)) => Some(if o.0 <= b.0 { o.1 } else { b.1 }),
+        (b, o) => b.or(o).map(|n| n.1),
+    }
 }
 
 // The kind of what one sits in (the record says it; None: no record yet).
@@ -105,6 +131,8 @@ fn speed_of(led: &Led) -> f64 {
     };
     if m.place == 0 {
         return match led.ride {
+            // (a boat goes sideways too, and the server's rule for getting out goes by that)
+            Some(fleet::Ride::Boat(b)) => boatshown::speed_of(&b),
             Some(r) => (fleet::rolls(&r).speed as f64 - 32768.0) / 8.0,
             None => 0.0,
         };
@@ -118,12 +146,13 @@ fn unseen(led: &Led, m: Mine) -> bool {
     m.place != 0 && led.convoy.stand(m.id).map_or(false, |s| s.how == ROLLS) && !led.convoy.rolling.iter().any(|r| r.id == m.id)
 }
 
-// Getting out of what one sits in: under which speed, and the prompt's words. None: it is no car and no bicycle (or there is no word of it
+// Getting out of what one sits in: under which speed, and the prompt's words. None: it is no car, bicycle or boat (or there is no word of it
 // yet), and F and R do nothing.
 fn getting_out(kind: Option<u8>) -> Option<(f64, &'static str)> {
     match kind {
         Some(CAR) => Some((cars::EXIT_SPEED, "Get out")),
         Some(BIKE) => Some((bikes::GET_OFF, "Get off")),
+        Some(BOAT) => Some((boats::EXIT_SPEED, "Get out")),
         _ => None,
     }
 }
@@ -151,14 +180,14 @@ fn driving_keys(input: &Input, kind: Option<u8>) -> Press {
         return press;
     }
     let mut press = Press { ahead: 128, aside: 128, held: 0, yaw: 0, pitch: 0 };
-    if kind == Some(CAR) {
+    if kind == Some(CAR) || kind == Some(BOAT) {
         if input.up() != input.down() {
             press.ahead = if input.up() { 255 } else { 1 };
         }
         if input.right() != input.left() {
             press.aside = if input.right() { 255 } else { 1 };
         }
-        if input.fire() {
+        if input.fire() && kind == Some(CAR) {
             press.held |= BRAKE;
         }
     }
@@ -169,7 +198,7 @@ impl Game {
     // Before the first frame: the world as every player and the server have it. The figure waits at the landing, unseen, until the server says where it is.
     pub fn enable_shared(&mut self) {
         walker::dress(&mut self.world);
-        self.boats = None;
+        self.boats = Some(Boats::shared());
         // (the same keepers as in the game for one, which draw what the server has and move nothing)
         let mut flight = Flight::new();
         flight.shared = true;
@@ -264,6 +293,7 @@ impl Game {
                         BIKE => out.push(("F", "Ride")),
                         CAR => out.push(("F", if n.driven { "Get in" } else { "Drive" })),
                         k if fleetair::is_aircraft(k) => out.push(("F", if n.driven { "Get in" } else { "Board" })),
+                        BOAT => out.push(("F", if n.driven { "Get in" } else { boatshown::board_words(n.style) })),
                         _ => {}
                     }
                 }
@@ -287,7 +317,8 @@ impl Game {
             None => return out,
         };
         if m.place != 0 && led.convoy.seats(m.id).first() == Some(&0) {
-            out.push(("R", "Take the wheel"));
+            let boat = led.convoy.stand(m.id).filter(|s| s.home.kind == BOAT).map(|s| s.style);
+            out.push(("R", boat.map_or("Take the wheel", boatshown::wheel_words)));
         }
         if speed_of(led).abs() < under {
             out.push(("F", words));
@@ -325,7 +356,7 @@ impl Game {
             }
             _ => {}
         }
-        self.show_ride(None, None, 0.0, 0.0, input);
+        self.show_ride(None, None, None, 0.0, 0.0, input);
         self.show_sky(input);
         // (the server may have had one down before it was so here)
         self.come_down();
@@ -406,8 +437,8 @@ impl Game {
         } else {
             self.ch.rising = None;
         }
-        // (what F would take, as E's below: not with the hands busy)
-        led.nearby = if led.placed && !led.bag_open && !self.ch.swimming && !self.ch.climbing && down <= 0.0 { nearest(&mut self.world, &led.feet, &led.convoy) } else { None };
+        // (what F would take, as E's below: not with the hands busy; who swims may get into a boat)
+        led.nearby = if led.placed && !led.bag_open && !self.ch.climbing && down <= 0.0 { nearest(&mut self.world, &led.feet, &led.convoy, self.ch.swimming) } else { None };
         self.world.step_doors(dt as f64);
         if led.placed {
             led.shelves.wait(dt);
@@ -431,8 +462,11 @@ impl Game {
     }
 
     // The keepers draw one's own vehicle, or none, and their chase cameras follow it (each looks after the other's too: only one is there).
-    fn show_ride(&mut self, car: Option<&Rolling>, saddle: Option<&Saddle>, pedal: f64, bump: f64, input: &Input) {
+    fn show_ride(&mut self, car: Option<&Rolling>, saddle: Option<&Saddle>, boat: Option<&Own>, pedal: f64, bump: f64, input: &Input) {
         let eye = (self.cam.x, self.cam.y, self.cam.alt, self.cam.yaw);
+        if let Some(b) = self.boats.as_mut() {
+            b.show(&self.world, boat, eye, input, self.mouse_sens, self.seconds);
+        }
         if let Some(c) = self.cars.as_mut() {
             c.show(&self.world, car, pedal, bump, eye, input, self.mouse_sens);
         }
@@ -477,6 +511,7 @@ impl Game {
             Some(m) => m,
             None => return 0.0,
         };
+        let first = !led.aboard;
         led.aboard = true;
         led.nearby = None;
         led.door = None;
@@ -504,6 +539,7 @@ impl Game {
         led.advance(&mut self.world, &mut self.ch, &press, dt);
         let stand = led.convoy.stand(m.id).copied();
         let (mut car, mut saddle, mut pedal) = (None, None, 0.0);
+        let mut boat: Option<Own> = None;
         let bump = led.bump;
         led.bump = 0.0;
         if let Some(s) = stand {
@@ -532,6 +568,17 @@ impl Game {
                 };
                 // (before the server has said how it goes: as it was last drawn, or as the record has it)
                 car = seen.or_else(|| led.seen.clone().filter(|r| r.id == m.id)).or_else(|| Some(parked(&self.world, m.id, &s, led.convoy.seats(m.id))));
+            } else if s.home.kind == BOAT {
+                // (at the wheel as led.rs has it; beside it as the others see it, and where it lies when nobody is)
+                let told = if m.place == 0 {
+                    led.boat_shown().map(|r| (fleetboat::state_of(&r), true))
+                } else {
+                    led.convoy.rolling.iter().find(|r| r.id == m.id).map(|r| (boatshown::state_told(r), false))
+                };
+                let lies = if s.how == STANDS { Some((BoatState::at(f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle)), false)) } else { None };
+                let last = self.boats.as_ref().filter(|b| b.own() == Some(m.id)).and_then(|b| b.driven.map(|d| (d.state, false)));
+                let (state, counted) = told.or(lies).or(last).unwrap_or((BoatState::at(f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle)), false));
+                boat = Some(Own { id: m.id, kind: s.style, paint: s.paint, state: state, counted: counted });
             }
         }
         led.seen = car.clone();
@@ -539,7 +586,8 @@ impl Game {
             led.jumped = false;
         }
         let speed = speed_of(led);
-        self.show_ride(car.as_ref(), saddle.as_ref(), pedal, bump, input);
+        self.show_ride(car.as_ref(), saddle.as_ref(), boat.as_ref(), pedal, bump, input);
+        self.sit_aboard(m, first, dt);
         let led = match self.led.as_mut() {
             Some(l) => l,
             None => return 0.0,
@@ -560,6 +608,34 @@ impl Game {
         led.shelves.keep(&self.world, self.ch.x, self.ch.y);
         led.shelves.swing(&self.world, dt as f64);
         speed.abs() as f32
+    }
+
+    // One's own figure in a boat: on its seat, or standing at the ferry's rail. `first`: the frame in which one got in.
+    fn sit_aboard(&mut self, m: Mine, first: bool, dt: f32) {
+        let (world, seconds) = (&self.world, self.seconds);
+        let a = match self.boats.as_ref().and_then(|b| b.find(world, m.id, seconds)) {
+            Some(a) => a,
+            None => return,
+        };
+        match boatshown::aboard(&a, m.place) {
+            Aboard::Sits(seat) => {
+                self.ch.sit(seat, dt);
+                self.ch.x = a.x;
+                self.ch.y = a.y;
+                self.ch.z = a.pose.z;
+                self.ch.yaw = bikes::yaw_of(a.angle);
+            }
+            Aboard::Stands(at, yaw) => {
+                if first || self.ch.seated() {
+                    self.ch.place(at[0], at[1], yaw);
+                }
+                self.ch.x = at[0];
+                self.ch.y = at[1];
+                self.ch.z = at[2];
+                self.ch.yaw = yaw;
+                self.ch.animate(dt);
+            }
+        }
     }
 
     // A frame in an aircraft. The pilot's keys go ahead to it, as the driver's do; a passenger's are only answered. F held in the air is
@@ -639,7 +715,7 @@ impl Game {
         led.shelves.keep(&self.world, self.ch.x, self.ch.y);
         led.shelves.swing(&self.world, dt as f64);
         let speed = speed_of(led).abs() as f32;
-        self.show_ride(None, None, 0.0, 0.0, input);
+        self.show_ride(None, None, None, 0.0, 0.0, input);
         self.show_fall(None, input);
         speed
     }

@@ -777,7 +777,7 @@ impl Game {
 
     // The nearest boat within reach of the figure, wading and swimming too.
     fn boat_near(&self) -> Option<(f64, usize)> {
-        if !self.char_mode || self.aboard() || self.driving() || self.riding() || self.aloft() || self.dive.is_some() {
+        if self.led.is_some() || !self.char_mode || self.aboard() || self.driving() || self.riding() || self.aloft() || self.dive.is_some() {
             return None;
         }
         match &self.boats {
@@ -1705,7 +1705,7 @@ impl Game {
         }
         let mut flying = self.aboard();
         let mut driving = self.driving();
-        let boating = self.boating();
+        let mut boating = self.boating();
         let mut riding = self.riding();
         if flying || driving || boating || self.dive.is_some() {
             // put into something else by the console: nobody gets up later from a fall before it
@@ -1713,7 +1713,7 @@ impl Game {
                 b.down = 0.0;
             }
         }
-        if !boating && self.ch.seated() {
+        if !boating && self.ch.seated() && self.led.is_none() {
             // another world (another island, rivers or town layout) took the boat away from under him
             let (x, y, yaw) = (self.ch.x, self.ch.y, self.cam.yaw);
             self.put_figure(x, y, yaw);
@@ -1757,6 +1757,7 @@ impl Game {
             flying = self.aboard();
             driving = self.driving();
             riding = self.riding();
+            boating = self.boating();
             ground = self.ch.z;
         } else if flying {
             // the plane flies, the figure goes with it, and the camera is the plane's
@@ -2207,6 +2208,9 @@ impl Game {
             }
             if let Some(b) = self.bikes.as_mut() {
                 b.others(&self.world, &led.convoy, input.dt);
+            }
+            if let Some(b) = self.boats.as_mut() {
+                b.others(&self.world, &led.convoy, input.dt, self.seconds);
             }
         }
         if !self.char_mode {

@@ -199,7 +199,7 @@ impl Hands {
                 return self.keys.step(pad, 10, &bike(), look, dt);
             }
             // (who sits beside the driver keeps the keys of walking: R, for a free wheel, is among them)
-            if game.driving() && l.convoy.mine.map_or(false, |m| m.place == 0) {
+            if (game.driving() || game.boating()) && l.convoy.mine.map_or(false, |m| m.place == 0) {
                 return self.keys.step(pad, 5, &car(), look, dt);
             }
             return self.keys.step(pad, 6, &walk(), look, dt);

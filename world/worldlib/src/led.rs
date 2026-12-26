@@ -25,7 +25,7 @@ use crate::doorways::DoorName;
 use crate::fleet::{self, Home, Ride};
 use crate::fleetair::{self, air_of, DIVER};
 use crate::obstacle::Obstacle;
-use crate::ride::{self, BikeRide, CarRide, DiveRide, Flown, ASSIST, BRAKE, FLAPS};
+use crate::ride::{self, BikeRide, BoatRide, CarRide, DiveRide, Flown, ASSIST, BRAKE, FLAPS};
 use crate::shared::Nearby;
 use crate::shelves::{Shelves, Target};
 use crate::skydive::{self, Landed};
@@ -847,6 +847,31 @@ impl Led {
         let f = f64::from_bits;
         let part = |a: u64, b: u64| mix(f(a), f(b), t).to_bits();
         Some(CarRide { x: at[0].to_bits(), y: at[1].to_bits(), z: at[2].to_bits(), angle: at[3].to_bits(), speed: part(was.speed, now.speed), steer: part(was.steer, now.steer), pitch: part(was.pitch, now.pitch), roll: part(was.roll, now.roll), style: now.style })
+    }
+
+    // The boat that one rows or steers, as it is to be drawn: between its last two steps, moved by what is left of a correction.
+    pub fn boat_shown(&self) -> Option<BoatRide> {
+        let (now, at) = match (self.ride, self.vehicle_at()) {
+            (Some(Ride::Boat(r)), Some(at)) => (r, at),
+            _ => return None,
+        };
+        let was = match self.ride_before {
+            Some(Ride::Boat(r)) => r,
+            _ => now,
+        };
+        let t = (self.since / STEP).max(0.0).min(1.0) as f64;
+        let f = f64::from_bits;
+        let part = |a: u64, b: u64| mix(f(a), f(b), t).to_bits();
+        // (the stroke goes round: at its end it is back at 0, and it is there too from the step in which the oars are let go)
+        let turn = 6.283185307179586;
+        let (from, to) = (f(was.stroke), f(now.stroke));
+        let stroke = if f(now.engine) == 0.0 {
+            to
+        } else {
+            let s = mix(from, if to < from { to + turn } else { to }, t);
+            if s >= turn { s - turn } else { s }
+        };
+        Some(BoatRide { x: at[0].to_bits(), y: at[1].to_bits(), angle: at[3].to_bits(), vx: part(was.vx, now.vx), vy: part(was.vy, now.vy), rate: part(was.rate, now.rate), wheel: part(was.wheel, now.wheel), engine: part(was.engine, now.engine), stroke: stroke.to_bits(), stuck: now.stuck, strokes: now.strokes, kind: now.kind })
     }
 
     // The bicycle that one rides: its last two steps, moved by what is left of a correction, and how far from the first to the second.

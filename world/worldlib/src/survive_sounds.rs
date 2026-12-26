@@ -12,6 +12,7 @@ use survival::senses::Mind;
 use survival::weapon;
 
 use crate::boatmodel::ROW;
+use crate::boats::Driven;
 use crate::fleet::WRECK;
 use crate::fleetair;
 use crate::game::Game;
@@ -30,6 +31,7 @@ const FEET_MOST: usize = 4; // of so many of them, the nearest
 const VOICE_FAR: f64 = 2000.0; // and its voice this near
 const MOANS_MOST: usize = 3; // so many moan at once,
 const CALLS_MOST: usize = 4; // and beside them so many call out
+const OARS_FAR: f64 = 4000.0; // game units (120 m): another's oars are not heard from farther off
 const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
 const HEART_FROM: f64 = 35.0; // health below which one hears it
@@ -90,6 +92,7 @@ pub struct Once {
     beat: f32, // until the next beat of a heart near death
     swam: bool, // the player was swimming a frame ago
     strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
+    rowed: (u32, u32), // a shared world: the nearest of the others' rowing boats and its strokes then
     bells: u32,   // the bicycle's bell and falls a frame ago (bikes.rs)
     spills: u32,
     bumped: bool, // a shared world: one's own car was running into something a frame ago
@@ -255,7 +258,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, bells: 0, spills: 0, bumped: false, flew: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -276,6 +279,7 @@ impl Once {
             }
         }
         self.oars(game);
+        self.others_oars(game);
         self.parachute(game);
         self.bicycle(game);
         self.bumps(game);
@@ -973,6 +977,36 @@ impl Once {
         }
         self.strokes = d.state.strokes;
         if d.state.engine != 0.0 {
+            let at = (d.state.x, d.state.y, d.pose.z + 10.0);
+            let i = self.ring(game, "oar", "oars", at, 6.0, 1.0);
+            self.rings[i].inputs.push(("force", (0.6 * d.state.engine.abs()) as f32));
+        }
+    }
+
+    // In a shared world, the oars of the nearest of the others' rowing boats: one sound as each of its strokes begins.
+    fn others_oars(&mut self, game: &Game) {
+        let boats = match &game.boats {
+            Some(b) => b,
+            None => return,
+        };
+        let mut best: Option<(f64, u32, Driven)> = None;
+        for (id, d) in boats.sailing() {
+            let (dx, dy) = (d.state.x - game.cam.x, d.state.y - game.cam.y);
+            let far = dx * dx + dy * dy;
+            if d.kind == ROW && far < OARS_FAR * OARS_FAR && best.as_ref().map_or(true, |b| far < b.0) {
+                best = Some((far, id, d));
+            }
+        }
+        let (id, d) = match best {
+            Some(b) => (b.1, b.2),
+            None => {
+                self.rowed = (0, 0);
+                return;
+            }
+        };
+        let was = self.rowed;
+        self.rowed = (id, d.state.strokes);
+        if was.0 == id && was.1 != d.state.strokes && d.state.engine != 0.0 {
             let at = (d.state.x, d.state.y, d.pose.z + 10.0);
             let i = self.ring(game, "oar", "oars", at, 6.0, 1.0);
             self.rings[i].inputs.push(("force", (0.6 * d.state.engine.abs()) as f32));

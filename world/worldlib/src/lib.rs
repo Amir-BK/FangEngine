@@ -12,6 +12,7 @@ pub mod landmarks;
 pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
+pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
 pub mod carbody;

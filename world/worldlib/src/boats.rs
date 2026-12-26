@@ -20,6 +20,7 @@ use worldgen::organic_rng::{js_atan2, js_cos, js_sin};
 use worldgen::roads::{town_at, OMT_F};
 use worldgen::terrain::Ctx;
 
+use crate::boatshown::Sea;
 use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, FERRY, KINDS, MOTOR, PAINTS, ROW};
 use crate::character::BODY_RADIUS;
 use crate::chunk::{surf, WATER_Y};
@@ -138,10 +139,10 @@ pub struct Berth {
     pub settled: bool,
 }
 
-struct Standing {
+pub(crate) struct Standing {
     boat: Boat,
     berth: u32,
-    taken: bool,
+    pub(crate) taken: bool,
     batch: Batch,
     far: Batch,
     stamp: u32,
@@ -155,9 +156,9 @@ pub struct Driven {
     pub pose: Pose,
     pub spin: f64, // of the propeller, radians
     pub aground: bool,
-    heave: [f64; 3], // the swell's height, pitch and roll as the hull has followed it
-    trim: f64,
-    lean: f64,
+    pub(crate) heave: [f64; 3], // the swell's height, pitch and roll as the hull has followed it
+    pub(crate) trim: f64,
+    pub(crate) lean: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -241,33 +242,34 @@ pub fn seated_in(kind: u8, m: &Moving, dead: bool) -> Seated {
 pub struct Boats {
     meshes: Vec<SkinMesh>, // every kind in every paint, near and far
     pub berths: Vec<Berth>,
-    standing: Vec<Standing>,
-    left: Vec<Boat>,
+    pub(crate) standing: Vec<Standing>,
+    pub(crate) left: Vec<Boat>,
     pub driven: Option<Driven>,
     pub left_at: Option<(f64, f64)>, // where the boat the player got out of last lies (the map)
     start: (f64, f64),
     tag: u64,
     stamps: u32,
-    wake: Vec<WakePoint>,
+    pub(crate) wake: Vec<WakePoint>,
     wake_wait: f64,
-    off: [f64; 3], // the chase camera, as cars.rs has it
-    follow_yaw: f32,
+    pub(crate) off: [f64; 3], // the chase camera, as cars.rs has it
+    pub(crate) follow_yaw: f32,
     look_yaw: f32,
     look_pitch: f32,
     idle: f32,
     pub cam_yaw: f32,
     pub cam_pitch: f32,
     scratch: Vec<Obstacle>,
+    pub(crate) shared: Option<Sea>, // a world that several play in: what the server has is drawn, and nothing moves (boatshown.rs)
 }
 
 const LOOK_HOLD: f32 = 2.5;
 const CAM_UP: f64 = 80.0;
 const FERRY_CAM_UP: f64 = 220.0; // over her wheelhouse
 
-fn cam_up(kind: u8) -> f64 {
+pub(crate) fn cam_up(kind: u8) -> f64 {
     if kind == FERRY { FERRY_CAM_UP } else { CAM_UP }
 }
-const CAM_PITCH: f32 = -0.24;
+pub(crate) const CAM_PITCH: f32 = -0.24;
 
 fn wrap(a: f32) -> f32 {
     a - TWO_PI * ((a + PI) / TWO_PI).floor()
@@ -659,19 +661,19 @@ fn lift(kind: u8, trim: f64, lean: f64) -> f64 {
     trim.abs() * (-h.stern as f64) + lean.abs() * (h.half as f64) * 0.8
 }
 
-fn model_matrix(x: f64, y: f64, angle: f64, pose: &Pose, ox: f64, oy: f64) -> Mat4 {
+pub(crate) fn model_matrix(x: f64, y: f64, angle: f64, pose: &Pose, ox: f64, oy: f64) -> Mat4 {
     let t = Vec3::new(((x - ox) * 0.01) as f32, (pose.z * 0.01) as f32, ((y - oy) * 0.01) as f32);
     Mat4::translation(t).mul(&Mat4::rotation_y(-(angle as f32))).mul(&Mat4::rotation_z(pose.pitch as f32)).mul(&Mat4::rotation_x(pose.roll as f32))
 }
 
 // How a boat that was left lies on the swell at time t.
-fn riding(world: &World, b: &Boat, t: f64) -> Pose {
+pub(crate) fn riding(world: &World, b: &Boat, t: f64) -> Pose {
     let w = swell(world, b.kind, b.x, b.y, b.angle, t);
     let still = resting(world, b.kind, b.x, b.y, b.angle);
     Pose { z: still.z + w[0], pitch: still.pitch + w[1], roll: w[2] }
 }
 
-fn mesh_index(kind: u8, paint: u8, far: bool) -> usize {
+pub(crate) fn mesh_index(kind: u8, paint: u8, far: bool) -> usize {
     ((kind as usize) * PAINTS + (paint as usize)) * 2 + (far as usize)
 }
 
@@ -1295,7 +1297,14 @@ impl Boats {
                 meshes.push(boat_mesh(k as u8, p as u8, true));
             }
         }
-        Boats { meshes: meshes, berths: Vec::new(), standing: Vec::new(), left: Vec::new(), driven: None, left_at: None, start: (0.0, 0.0), tag: 0, stamps: 0, wake: Vec::new(), wake_wait: 0.0, off: [0.0, 0.0, 0.0], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, cam_yaw: 0.0, cam_pitch: 0.0, scratch: Vec::new() }
+        Boats { meshes: meshes, berths: Vec::new(), standing: Vec::new(), left: Vec::new(), driven: None, left_at: None, start: (0.0, 0.0), tag: 0, stamps: 0, wake: Vec::new(), wake_wait: 0.0, off: [0.0, 0.0, 0.0], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, cam_yaw: 0.0, cam_pitch: 0.0, scratch: Vec::new(), shared: None }
+    }
+
+    // For a world that several play in (Game::enable_shared): the boats that lie are the server's records' and the seed's.
+    pub fn shared() -> Boats {
+        let mut b = Boats::new();
+        b.shared = Some(Sea::new());
+        b
     }
 
     // Where the player of this world starts: a boat lies on the coast nearest to it.
@@ -1343,7 +1352,7 @@ impl Boats {
         self.wake.clear();
     }
 
-    fn launch(&mut self, b: Boat, berth: u32) {
+    pub(crate) fn launch(&mut self, b: Boat, berth: u32) {
         let ox = (chunk(b.x) as f64) * 1000.0;
         let oy = (chunk(b.y) as f64) * 1000.0;
         let mut batch = Batch::new();
@@ -1456,6 +1465,10 @@ impl Boats {
 
     // Once a frame, after the world has streamed: the berths near (ccx, ccy) get their boats, and the loaded chunks know of them.
     pub fn stream(&mut self, world: &mut World, ccx: i32, ccy: i32) {
+        if self.shared.is_some() {
+            self.lie(world, ccx, ccy, BOAT_RADIUS.min(world.radius - 1));
+            return;
+        }
         self.retag(world);
         if !world.sea {
             return;
@@ -1600,7 +1613,7 @@ impl Boats {
         }
     }
 
-    fn begin(&mut self, b: &Boat) {
+    pub(crate) fn begin(&mut self, b: &Boat) {
         self.left_at = None;
         self.driven = Some(Driven { state: BoatState::at(b.x, b.y, b.angle), kind: b.kind, paint: b.paint, pose: b.pose, spin: 0.0, aground: false, heave: [0.0, 0.0, 0.0], trim: b.pose.pitch, lean: 0.0 });
         self.wake.clear();
@@ -1720,7 +1733,7 @@ impl Boats {
     }
 
     // The drawn hull: it follows the swell, trims when it planes and leans into a turn.
-    fn pose(&self, world: &World, d: &mut Driven, dt: f64, t: f64) {
+    pub(crate) fn pose(&self, world: &World, d: &mut Driven, dt: f64, t: f64) {
         let u = d.state.ahead();
         let w = swell(world, d.kind, d.state.x, d.state.y, d.state.angle, t);
         let k = (18.0 * dt).min(1.0);
@@ -1757,7 +1770,7 @@ impl Boats {
         d.spin = wrap64(d.spin + d.state.engine * 60.0 * dt);
     }
 
-    fn follow_wake(&mut self, d: &Driven, dt: f64) {
+    pub(crate) fn follow_wake(&mut self, d: &Driven, dt: f64) {
         let mut keep = 0;
         for i in 0..self.wake.len() {
             self.wake[i].age += dt;
@@ -1779,7 +1792,7 @@ impl Boats {
     }
 
     // The chase camera, as the cars' (cars.rs).
-    fn chase(&mut self, d: &Driven, input: &Input, mouse_sens: f32) {
+    pub(crate) fn chase(&mut self, d: &Driven, input: &Input, mouse_sens: f32) {
         let dt = input.dt;
         let a = d.state.angle as f32;
         let behind = atan2(-cos(a), -sin(a));
@@ -1885,7 +1898,7 @@ impl Boats {
     }
 
     // What moves on the driven boat.
-    fn moving(d: &Driven) -> Moving {
+    pub(crate) fn moving(d: &Driven) -> Moving {
         let s = &d.state;
         let steer = s.wheel as f32;
         if d.kind != ROW {
@@ -1945,6 +1958,15 @@ impl Boats {
                 add(&s.boat, &s.boat.pose);
             }
         }
+        if self.shared.is_some() {
+            for a in self.shown(world, t).iter() {
+                let b = Boat { kind: a.kind, paint: a.paint, x: a.x, y: a.y, angle: a.angle, pose: a.pose };
+                if near(&b) {
+                    add(&b, &a.pose);
+                }
+            }
+            return;
+        }
         for b in self.left.iter() {
             if near(b) {
                 add(b, &riding(world, b, t));
@@ -1996,6 +2018,13 @@ impl Boats {
             if let Some((cx, cy, _stamp, b)) = self.group(i, ccx, ccy, world.radius) {
                 r.draw_batch(b, Vec3::new(((cx - ccx) * 10) as f32, 0.0, ((cy - ccy) * 10) as f32));
             }
+        }
+        if self.shared.is_some() {
+            for a in self.shown(world, t).iter() {
+                let v = self.view(a, ox, oy, ox, oy);
+                r.draw_skinned(self.mesh(v.mesh), &v.bones, &v.model);
+            }
+            return;
         }
         for v in self.left_views(world, ox, oy, t).iter() {
             r.draw_skinned(self.mesh(v.mesh), &v.bones, &v.model);

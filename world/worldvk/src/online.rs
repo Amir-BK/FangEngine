@@ -12,7 +12,8 @@ use netplay::probe;
 use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
-use worldlib::fleet::{BIKE, CAR};
+use worldlib::fleet::{BIKE, BOAT, CAR};
+use worldlib::boatshown::{self, Aboard};
 use worldlib::fleetair;
 use worldlib::flightshown;
 use worldlib::game::Game;
@@ -275,6 +276,7 @@ struct Body {
     seen: bool, // it is somewhere in this frame
     far: f64,   // game units from the eye
     dives: Option<f32>, // he is in the air: how far the canopy is open
+    rails: bool,        // he stands at a ferry's rail: named with her, as who sits
 }
 
 pub struct Online {
@@ -400,11 +402,12 @@ impl Online {
                 None => {
                     let mut ch = Character::new();
                     ch.set_rich(true);
-                    self.bodies.push(Body { who: who, ch: ch, blows: Blows::new(), seen: false, far: 0.0, dives: None });
+                    self.bodies.push(Body { who: who, ch: ch, blows: Blows::new(), seen: false, far: 0.0, dives: None, rails: false });
                     self.bodies.len() - 1
                 }
             };
             let b = &mut self.bodies[at];
+            b.rails = false;
             let wears = worn(&company.list[i]);
             if b.ch.outfit != wears {
                 b.ch.set_outfit(wears);
@@ -430,6 +433,35 @@ impl Online {
             // Who sits in a vehicle is not on foot: a cyclist rides his bicycle, and who is in a car sits on its seats, behind the glass,
             // as who is in an aircraft does.
             let seated = game.led.as_ref().and_then(|l| l.convoy.seat_of(who).and_then(|(id, place)| l.convoy.stand(id).map(|s| (id, place, s.home.kind))));
+            if let Some((id, place, _)) = seated.filter(|s| s.2 == BOAT) {
+                b.seen = false;
+                if b.ch.riding() {
+                    b.ch.place(b.ch.x, b.ch.y, b.ch.yaw);
+                }
+                if let Some(a) = game.boats.as_ref().and_then(|boats| boats.find(&game.world, id, game.seconds)) {
+                    let (dx, dy) = (a.x - game.cam.x, a.y - game.cam.y);
+                    b.far = (dx * dx + dy * dy).sqrt();
+                    b.seen = true;
+                    match boatshown::aboard(&a, place) {
+                        Aboard::Sits(s) => {
+                            b.ch.sit(s, dt);
+                            (b.ch.x, b.ch.y, b.ch.z) = (a.x, a.y, a.pose.z);
+                        }
+                        Aboard::Stands(at, yaw) => {
+                            if b.ch.seated() {
+                                b.ch.place(at[0], at[1], yaw);
+                            }
+                            (b.ch.x, b.ch.y, b.ch.z) = (at[0], at[1], at[2]);
+                            b.ch.yaw = yaw;
+                            b.rails = true;
+                            if b.far < DRAWN {
+                                b.ch.animate(dt);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if let Some((id, place, kind)) = seated.filter(|s| s.2 == CAR || s.2 == BIKE || fleetair::is_aircraft(s.2)) {
                 b.seen = false;
                 if (kind == BIKE && b.ch.seated()) || (kind != BIKE && b.ch.riding()) {
@@ -500,7 +532,7 @@ impl Online {
         let p = led.shown().at;
         let mut others = String::new();
         for b in self.bodies.iter() {
-            if b.seen && b.dives.is_none() && !b.ch.seated() {
+            if b.seen && b.dives.is_none() && !b.ch.seated() && !b.rails {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
@@ -561,7 +593,7 @@ impl Online {
             let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
             let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
             for b in self.bodies.iter() {
-                if !b.seen || b.far > NAMED || b.ch.seated() {
+                if !b.seen || b.far > NAMED || b.ch.seated() || b.rails {
                     // (who sits in a car is named in the car's line)
                     continue;
                 }

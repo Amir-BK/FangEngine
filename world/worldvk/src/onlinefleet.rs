@@ -1,6 +1,7 @@
 // onlinefleet - the vehicles of a world shared with others (docs/design/vehicles.md, "Piece two"): the cars and bicycles that roll, drawn
-// every frame from the convoy, the names of who sits in the cars and aircraft, and what the log says of all of them. Cars and bicycles that
-// stand or lie are the keepers' (cardraw, bikedraw); aircraft are all flightshown.rs's and drawn with one's own (main.rs).
+// every frame from the convoy, the names of who sits in the cars, boats and aircraft, and what the log says of all of them. Cars and bicycles that
+// stand or lie are the keepers' (cardraw, bikedraw); boats are all drawn by boatdraw; aircraft are all flightshown.rs's and drawn with one's
+// own (main.rs).
 
 use fang::camera::Camera;
 use fang::color::Color;
@@ -11,7 +12,8 @@ use worldlib::boats::{Pose, Seated};
 use worldlib::carbody;
 use worldlib::cars::CAR_RADIUS;
 use worldlib::company::Fellow;
-use worldlib::fleet::{BIKE, CAR};
+use worldlib::fleet::{BIKE, BOAT, CAR};
+use worldlib::boatmodel::FERRY;
 use worldlib::fleetair::{self, HELICOPTER, PLANE};
 use worldlib::flight::GU;
 use worldlib::flightshown;
@@ -30,6 +32,8 @@ const LAMPS_ON: f32 = 0.3; // the day's lamps are on from here (Daylight::lamps_
 const OVER_ROOF: f64 = 85.0; // game units from the road to the names over a car,
 const OVER_PLANE: f64 = 130.0; // and from the centre of gravity to those over the An-2
 const OVER_HELICOPTER: f64 = 100.0; // and the helicopter
+const OVER_BOAT: f64 = 110.0; // and from the water to those over a boat
+const OVER_FERRY: f64 = 260.0; // and over the ferry's wheelhouse
 const NAMED: f32 = 340.0; // renderer units: as far as other players are named
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const SEEN_INSIDE: f64 = 3000.0; // game units (90 m): farther off nothing is made out through a car's glass
@@ -170,6 +174,12 @@ impl FleetView {
                 out.push(InUse { kind: v.kind, id: v.id, x: v.x, y: v.y, z: v.z });
             }
         }
+        // boats: every one with a record that is near, lying or under way (boatdraw draws them)
+        if let Some(b) = &game.boats {
+            for a in b.shown(&game.world, game.seconds).iter().filter(|a| a.id != 0 && near(game, a.x, a.y)) {
+                out.push(InUse { kind: BOAT, id: a.id, x: a.x, y: a.y, z: a.pose.z });
+            }
+        }
         // aircraft: one's own, and the others' with a record (flightshown.rs draws them)
         if let Some(f) = &game.flight {
             if let Some(m) = led.convoy.mine.filter(|_| f.aboard) {
@@ -199,6 +209,7 @@ impl FleetView {
                 CAR => OVER_ROOF,
                 PLANE => OVER_PLANE,
                 HELICOPTER => OVER_HELICOPTER,
+                BOAT => if led.convoy.stand(car.id).map_or(false, |s| s.style == FERRY) { OVER_FERRY } else { OVER_BOAT },
                 _ => continue,
             };
             let mut text = String::new();
@@ -259,6 +270,7 @@ impl FleetView {
                 CAR => "car",
                 PLANE => "plane",
                 HELICOPTER => "heli",
+                BOAT => "boat",
                 _ => "bike",
             };
             s.push_str(&format!(" {}={}@{:.0},{:.0}:{}", word, u.id, u.x, u.y, who));
