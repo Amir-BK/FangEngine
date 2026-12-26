@@ -23,6 +23,8 @@ const SHAPES: usize = SPECIES * VARIANTS;
 const STEPS: usize = 9; // lists by the share of the blades kept: more than 1/2, more than 1/4 ...
 const PARTS: usize = STEPS + BARKS + 1; // of a shape: its lists of leaves, those of its bark, and one of the leaflets
 const LEAFLETS: usize = STEPS + BARKS;
+// The parts in the order in which they are drawn, the nearest trees' first, so that near leaves and trunks hide what is behind them before that is shaded.
+const TURN: [usize; PARTS] = [LEAFLETS, STEPS, 0, 1, STEPS + 1, 2, 3, 4, 5, STEPS + 2, 6, 7, 8];
 const LISTS: usize = SHAPES * PARTS;
 const MAPS: usize = 4;
 const LASTING: usize = 2; // shadow maps from this one on keep their lists for REUSE frames
@@ -336,12 +338,13 @@ impl Groves {
 
     // Sends the lists to the GPU, draws them (or, with `map`, casts their shadows into that map).
     fn send(&mut self, gpu: &mut Gpu, time: f32, map: Option<usize>) {
-        for k in 0..LISTS {
+        for n in 0..LISTS {
+            let part = TURN[n / SHAPES];
+            let k = n % SHAPES * PARTS + part;
             if self.lists[k].trees.is_empty() {
                 continue;
             }
             let shape = &self.shapes[k / PARTS];
-            let part = k % PARTS;
             if let Some(first) = gpu.grove_load(&self.lists[k].trees) {
                 let count = self.lists[k].trees.len() as u32;
                 let mut d = GroveDraw { shape: shape.leaves, verts: 0, blades: shape.blades, first: first, count: count, time: time };
@@ -457,8 +460,9 @@ impl Groves {
         }
     }
 
-    // The trees of the chunks within `rad` of the camera's, up to `edge` if there are stand-ins beyond it.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, rad: i32, edge: Option<Edge>, field: Option<&TreeField>) {
+    // The trees of the `chunks` (counted from the camera's, near to far: so the trees of a list are about in that order too), up to `edge` if there are
+    // stand-ins beyond it.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, chunks: &Vec<(i32, i32)>, edge: Option<Edge>, field: Option<&TreeField>) {
         let mut eye = game.cam_pos;
         if let Some(e) = edge {
             eye.z -= e.shift;
@@ -510,69 +514,67 @@ impl Groves {
                 slack = DRIFT;
             }
             self.clear();
-            for dy in -rad..(rad + 1) {
-                for dx in -rad..(rad + 1) {
-                    let i = match game.world.get(game.ccx + dx, game.ccy + dy) {
-                        Some(i) => i,
-                        None => continue,
-                    };
-                    let wood = &game.world.slots[i].grove;
-                    let low = if dx.abs() <= UNDER_CHUNKS && dy.abs() <= UNDER_CHUNKS && pass < 3 { wood.under.len() } else { 0 };
-                    if wood.trees.is_empty() && low == 0 {
-                        continue;
-                    }
-                    let half = (wood.high - wood.low) * 0.005;
-                    let mid = Vec3::new((dx * 10) as f32 + 5.0, wood.low * 0.01 + half, (dy * 10) as f32 + 5.0);
-                    let far = (9.8f32 * 9.8 + half * half).sqrt(); // the chunk's corner and a crown's reach beyond it
-                    let seen = if pass == 0 { gpu.in_view(mid, far) } else { gpu.in_shadow_map(pass - 1, mid, far + slack) };
-                    if !seen {
-                        continue;
-                    }
-                    for n in 0..(wood.trees.len() + low) {
-                        let under = n >= wood.trees.len();
-                        let t = if under { wood.under[n - wood.trees.len()] } else { wood.trees[n] };
-                        let foot = Vec3::new((dx * 10) as f32 + t.x * 0.01, t.h * 0.01, (dy * 10) as f32 + t.y * 0.01);
-                        let height = t.height * 0.01;
-                        let c = Vec3::new(foot.x, foot.y + 0.5 * height, foot.z);
-                        // the stand-in has nearly grown before the crown begins to go (tree_forest.glsl)
-                        let mut whole = 1.0f32;
-                        if under {
-                            let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
-                            let t = ((ax * ax + az * az).sqrt() - UNDER[0]) / (UNDER[1] - UNDER[0]);
-                            if t >= 1.0 {
-                                continue;
-                            }
-                            let t = t.max(0.0);
-                            whole = 1.0 - t * t * (3.0 - 2.0 * t);
-                        } else if let Some(e) = edge {
-                            let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
-                            let t = (((ax * ax + az * az).sqrt() - e.end + e.wide) / e.wide - 0.4) / 0.6;
-                            if t >= 1.0 {
-                                continue;
-                            }
-                            let t = t.max(0.0);
-                            whole = 1.0 - t * t * (3.0 - 2.0 * t);
-                        }
-                        let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
-                        if pass > 0 {
-                            if gpu.in_shadow_map(pass - 1, c, 0.68 * height + slack) {
-                                self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
-                            }
+            for &(dx, dy) in chunks.iter() {
+                let i = match game.world.get(game.ccx + dx, game.ccy + dy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                let wood = &game.world.slots[i].grove;
+                let low = if dx.abs() <= UNDER_CHUNKS && dy.abs() <= UNDER_CHUNKS && pass < 3 { wood.under.len() } else { 0 };
+                if wood.trees.is_empty() && low == 0 {
+                    continue;
+                }
+                let half = (wood.high - wood.low) * 0.005;
+                let mid = Vec3::new((dx * 10) as f32 + 5.0, wood.low * 0.01 + half, (dy * 10) as f32 + 5.0);
+                let far = (9.8f32 * 9.8 + half * half).sqrt(); // the chunk's corner and a crown's reach beyond it
+                let seen = if pass == 0 { gpu.in_view(mid, far) } else { gpu.in_shadow_map(pass - 1, mid, far + slack) };
+                if !seen {
+                    continue;
+                }
+                for n in 0..(wood.trees.len() + low) {
+                    let under = n >= wood.trees.len();
+                    let t = if under { wood.under[n - wood.trees.len()] } else { wood.trees[n] };
+                    let foot = Vec3::new((dx * 10) as f32 + t.x * 0.01, t.h * 0.01, (dy * 10) as f32 + t.y * 0.01);
+                    let height = t.height * 0.01;
+                    let c = Vec3::new(foot.x, foot.y + 0.5 * height, foot.z);
+                    // the stand-in has nearly grown before the crown begins to go (tree_forest.glsl)
+                    let mut whole = 1.0f32;
+                    if under {
+                        let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
+                        let t = ((ax * ax + az * az).sqrt() - UNDER[0]) / (UNDER[1] - UNDER[0]);
+                        if t >= 1.0 {
                             continue;
                         }
-                        if !gpu.in_view(c, 0.68 * height) {
+                        let t = t.max(0.0);
+                        whole = 1.0 - t * t * (3.0 - 2.0 * t);
+                    } else if let Some(e) = edge {
+                        let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
+                        let t = (((ax * ax + az * az).sqrt() - e.end + e.wide) / e.wide - 0.4) / 0.6;
+                        if t >= 1.0 {
                             continue;
                         }
-                        let away = ((c - eye).length() / height).max(0.01);
-                        let near = FULL / away;
-                        let keep = (near * near).max(FEWEST / blades).min(WHOLE);
-                        let fine = ((COARSE - away) / (COARSE - FINE)).max(0.0).min(1.0);
-                        let bark = if away < BARK_NEAR { 0 } else if away < BARK_MIDDLE { 1 } else { 2 };
-                        let next = if bark == 0 { BARK_NEAR } else { BARK_MIDDLE };
-                        let twigs = if bark < 2 { ((next - away) / (BARK_THIN * next)).max(0.0).min(1.0) } else { 1.0 };
-                        self.put(&t, foot, keep, bark, twigs, fine, whole);
-                        self.drawn += 1;
+                        let t = t.max(0.0);
+                        whole = 1.0 - t * t * (3.0 - 2.0 * t);
                     }
+                    let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
+                    if pass > 0 {
+                        if gpu.in_shadow_map(pass - 1, c, 0.68 * height + slack) {
+                            self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
+                        }
+                        continue;
+                    }
+                    if !gpu.in_view(c, 0.68 * height) {
+                        continue;
+                    }
+                    let away = ((c - eye).length() / height).max(0.01);
+                    let near = FULL / away;
+                    let keep = (near * near).max(FEWEST / blades).min(WHOLE);
+                    let fine = ((COARSE - away) / (COARSE - FINE)).max(0.0).min(1.0);
+                    let bark = if away < BARK_NEAR { 0 } else if away < BARK_MIDDLE { 1 } else { 2 };
+                    let next = if bark == 0 { BARK_NEAR } else { BARK_MIDDLE };
+                    let twigs = if bark < 2 { ((next - away) / (BARK_THIN * next)).max(0.0).min(1.0) } else { 1.0 };
+                    self.put(&t, foot, keep, bark, twigs, fine, whole);
+                    self.drawn += 1;
                 }
             }
             if lasting {

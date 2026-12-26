@@ -1097,7 +1097,7 @@ impl Scene {
         }
         if let Some(g) = self.groves.as_mut() {
             let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
-            g.draw(gpu, game, rad, edge, self.trees.as_ref());
+            g.draw(gpu, game, &self.chunk_order, edge, self.trees.as_ref());
         }
         self.split.chunks = micros(t);
         let t = Instant::now();
