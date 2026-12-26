@@ -70,7 +70,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 9), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
+| 1 hello | protocol u16 (now 11), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16 (1 runs, 2 sneaks, 4 faces that way, 8 strikes; in a vehicle its bits are `ride.rs`'s), yaw u16 (65536ths of a turn), pitch u16, turn u8 (the turn it was pressed in: one of another turn than the player's counts as nothing pressed) |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
