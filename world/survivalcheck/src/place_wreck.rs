@@ -84,6 +84,9 @@ pub fn built(c: &mut Check, g: &mut Game, port: &Quay, village: &Quay) {
     let wreck = port.at.at(-520.0, 1900.0);
     enter(c, g, civic::FREIGHTER, wreck, 1, "the wreck");
     enter(c, g, civic::LIGHTHOUSE, port.at.at(3450.0, 60.0), 1, "the lighthouse");
+    for at in houses(g, civic::LIGHTHOUSE) {
+        crate::foes::climb(c, g, at, "the lighthouse");
+    }
     enter(c, g, civic::SMOKEHOUSE, village.at.at(-1300.0, -550.0), 1, "the smokehouse");
     enter(c, g, civic::BOATSHED, village.at.at(-640.0, 750.0), 2, "the boat sheds");
     for (a, o, name) in [(-950.0, -760.0, "a fish rack"), (-1520.0, 425.0, "a line of nets"), (-1120.0, -720.0, "a barrel"), (-720.0, -300.0, "a turned boat"), (1825.0, 0.0, "the lamp post on the jetty's end")] {

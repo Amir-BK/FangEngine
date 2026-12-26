@@ -17,6 +17,7 @@ use crate::civic::SERVICE;
 use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk, GROUND_UP, OUTER_T};
 use crate::shapes::{quad_pts, tri_pts};
+use crate::stairlooks;
 use crate::town::{rich_window, Frame, HouseSpec};
 
 pub const HALL: u8 = SERVICE + BARN; // the kind of its one room
@@ -92,6 +93,10 @@ pub fn furnish(s: &HouseSpec, seed: u32, room: usize, out: &mut Vec<Piece>) {
         add(BOOKSHELF, OUTER_T + 6.5, d * 0.42 + 23.0 + (k as f64) * 47.0, 46.0, 12.0, 60.0, 1);
     }
     add(WARDROBE, OUTER_T + 11.0, d - OUTER_T - 40.0, 38.0, 20.0, 62.0, 1);
+    // the free end of the other side wall, where the lot is deep enough for it: a second bench, clear of the window and the first one
+    if d >= 400.0 {
+        add(COUNTER, w - OUTER_T - 14.0, d * 0.84, 68.0, 26.0, 27.0, 3);
+    }
 }
 
 // The front door's hole is the double door's, whatever the plan's cells make of it.
@@ -310,8 +315,8 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
     }
     fr.cuboid(b, a - GATE_HALF - 5.0, a + GATE_HALF + 5.0, f - 1.0, f + 5.0, floor + GATE_HIGH - 1.0, floor + GATE_HIGH + 5.0, pal.marker);
     b.mat = fang::batch::MAT_CONCRETE;
-    fr.cuboid(b, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f, f + 30.0, s.base - 12.0, floor, pal.kerb);
-    fr.cuboid(b, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f + 30.0, f + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
+    stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f, f + 30.0, s.base - 12.0, floor, pal.kerb);
+    stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
     b.mat = MAT_PLAIN;
 }
 

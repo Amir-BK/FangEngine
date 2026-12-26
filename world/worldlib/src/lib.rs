@@ -4,6 +4,7 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod samples; // one building of every kind, for the tools
 pub mod bikemodel;
 pub mod bikepose;
 pub mod bikes;
@@ -86,6 +87,8 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod stairs;
+pub mod stairlooks; // and how they look
 pub mod invwin; // survival's inventory window, without its drawing
 pub mod invshared; // and what it asks of a shared world's server
 pub mod shared; // the game in a world shared with others
@@ -159,6 +162,7 @@ pub mod survive_signal;
 pub mod survive_sounds;
 pub mod things;
 mod civic;
+mod civicrooms; // what stands in the rooms of the public buildings
 pub mod ladders; // climbed on foot, and the roofs they lead to
 pub mod sites;
 pub mod outposts;

@@ -117,6 +117,11 @@ fn build(h: &HouseWalk, floor: usize, goal: (f64, f64), now: f64) -> Option<Fiel
         if s.floor == floor || s.floor + 1 == floor {
             fill(&mut f, s.b.a0 + ROOM, s.b.a1 - ROOM, s.b.f0 + ROOM, s.b.f1 - ROOM);
         }
+        if s.floor == floor {
+            for b in s.sides(ROOM * 0.6) {
+                fill(&mut f, b.a0, b.a1, b.f0, b.f1);
+            }
+        }
     }
     for r in h.rails.iter() {
         if r.floor == floor {
@@ -240,5 +245,5 @@ impl Rooms {
 
 // Is (a, b), feet at z, on a flight between two floors?
 pub fn on_stairs(h: &HouseWalk, a: f64, b: f64, z: f64) -> bool {
-    h.stairs.iter().any(|s: &Flight| s.b.has(a, b) && z > h.floor_z(s.floor) + 3.0 && z < h.floor_z(s.floor + 1) - 3.0)
+    h.stairs.iter().any(|s: &Flight| s.carries(a, b, z))
 }

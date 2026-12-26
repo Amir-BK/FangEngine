@@ -51,8 +51,8 @@ const PI: f64 = 3.141592653589793;
 const APRON_HU: f64 = 2400.0;
 const APRON_HV: f64 = 1280.0;
 const APRON_V0: f64 = 1220.0; // centre of the apron beyond the runway edge
-const HANGAR_HU: f64 = 550.0;
-const HANGAR_HV: f64 = 400.0;
+pub const HANGAR_HU: f64 = 550.0;
+pub const HANGAR_HV: f64 = 400.0;
 const HANGAR_V0: f64 = 1900.0;
 const PARK_V0: f64 = 700.0;
 // The places a control tower can stand, best first: how far from the hangar's middle towards the middle of the runway, and how far beyond
