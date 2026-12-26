@@ -207,7 +207,10 @@ pub fn check(rep: &mut Report) {
 
     // one's own at the oars: 30 steps a second, 60 pictures
     stream(&mut g, at);
-    let boat = ride::Boat::at(at.0, at.1, 0.0, ROW).ride();
+    // (the stroke near its end, so that it goes round while looked at)
+    let mut boat = ride::Boat::at(at.0, at.1, 0.0, ROW);
+    boat.state.stroke = 4.0;
+    let boat = boat.ride();
     record(&mut g, 30, &stand(ROW, ROLLS, at.0, at.1, 0.0), &[1, 0, 0, 0, 0, 0, 0, 0]);
     if let Some(led) = g.led.as_mut() {
         led.seated(0, 30, 0);
@@ -226,7 +229,7 @@ pub fn check(rep: &mut Report) {
                 let step = ((now.0 - was.0) * (now.0 - was.0) + (now.1 - was.1) * (now.1 - was.1)).sqrt();
                 let cam = ((now.2 - was.2) * (now.2 - was.2) + (now.3 - was.3) * (now.3 - was.3)).sqrt();
                 let turned = now.4 - was.4;
-                back += (turned < 0.0 && turned > -3.0) as u32;
+                back += (turned < 0.0 && turned > -6.0) as u32;
                 // (after it has got under way and the camera has settled)
                 if frame > 40 {
                     least = least.min(step);
