@@ -64,6 +64,7 @@ struct Peer {
     asked: Vec<u8>,  // wishes other than Board and Leave, by their first byte
     struck: u32,     // inputs in the air with a blow or a use in them
     notches: i32,    // of the wheel, in all the inputs
+    drops: u32,      // inputs still to be lost
 }
 
 struct Host {
@@ -326,7 +327,9 @@ impl Host {
             while let Some(m) = self.peers[p].up.get(self.now) {
                 match ask::read(&m) {
                     Some(Ask::Step { seq, ahead, aside, held, yaw, pitch, turn }) => {
-                        if self.dice.below(100) >= self.loses {
+                        if self.peers[p].drops > 0 {
+                            self.peers[p].drops -= 1;
+                        } else if self.dice.below(100) >= self.loses {
                             self.peers[p].queue.push_back((seq, Press { ahead: ahead, aside: aside, held: held, yaw: yaw, pitch: pitch }, turn));
                         }
                     }
@@ -630,7 +633,7 @@ fn sim_of(players: usize, spots: &[usize]) -> (Sim, Field) {
         host.settle_at(chunk);
         // (on the two sides, one behind the other)
         let feet = fleet::beside(&host.world, &ride, p as u8, true, &mut host.near).expect("room beside an aircraft");
-        host.peers.push(Peer { up: Pipe::new(), down: Pipe::new(), queue: VecDeque::new(), answered: 0, turn: 0, feet: feet, seat: None, dive: None, body: Character::new(), lost: false, deaf: 0, twice: 0, landed: 0, killed: 0, crashed: 0, asked: Vec::new(), struck: 0, notches: 0 });
+        host.peers.push(Peer { up: Pipe::new(), down: Pipe::new(), queue: VecDeque::new(), answered: 0, turn: 0, feet: feet, seat: None, dive: None, body: Character::new(), lost: false, deaf: 0, twice: 0, landed: 0, killed: 0, crashed: 0, asked: Vec::new(), struck: 0, notches: 0, drops: 0 });
         seats.push(Seat::new());
     }
     let mut sim = Sim { host: host, seats: seats, frames: 0, wrong: 0 };
@@ -1123,23 +1126,31 @@ fn wrong(check: &mut Check) {
         sim.put_craft(0, af.cx, af.cy, (af.dy).atan2(af.dx), 220.0, 36.0);
         sim.run(1.0);
         sim.press(0, KEY_F, 0.8);
-        // to the last metres
+        // to the last metres under the canopy
+        let low = if late { 6.0 } else { 15.0 };
         let near = sim.until(120.0, &mut |_: &mut Sim| {}, &|s: &Sim| {
             let f = s.host.peers[0].feet.place();
-            s.host.peers[0].dive.is_some() && f[2] - s.host.world.footing(f[0], f[1]) < 6.0 * GU
+            s.host.peers[0].dive.is_some() && f[2] - s.host.world.footing(f[0], f[1]) < low * GU
         });
         let before = sim.counts(0);
         if late {
-            // (the server falls behind: for a second it has none of the inputs)
-            sim.until(1.0, &mut |s: &mut Sim| s.host.peers[0].queue.clear(), &|_: &Sim| false);
+            // (the server falls behind: 40 inputs never reach it, fewer than the client keeps, so one is down here before it says a word again)
+            sim.host.peers[0].drops = 40;
+            let here = sim.until(30.0, &mut |_: &mut Sim| {}, &|s: &Sim| !s.led(0).in_air());
+            let back = sim.until(5.0, &mut |_: &mut Sim| {}, &|s: &Sim| s.led(0).in_air() && s.seats[0].game.dive.is_some() && s.host.peers[0].dive.is_some());
+            check.line(here && back, &format!("{}: the server has one in the air still, and so one falls on", what));
         } else {
+            // (the server is ahead: it takes the next inputs twice)
             sim.host.peers[0].twice = 40;
+            let there = sim.until(30.0, &mut |_: &mut Sim| {}, &|s: &Sim| s.host.peers[0].landed == 1);
+            sim.run(0.5);
+            check.line(there && !sim.led(0).in_air() && sim.seats[0].game.dive.is_none() && sim.led(0).feet.place() == sim.host.peers[0].feet.place(), &format!("{}: down here too as soon as one is told", what));
         }
         sim.until(30.0, &mut |_: &mut Sim| {}, &|s: &Sim| s.host.peers[0].landed == 1);
         sim.run(3.0);
         let q = &sim.host.peers[0];
         let after = sim.counts(0);
-        check.line(near && q.landed == 1 && !sim.led(0).in_air() && sim.seats[0].game.dive.is_none() && sim.led(0).feet.place() == q.feet.place() && after.1 > before.1, &format!("{}: put right: {} corrections, and one stands where the server has it, the canopy laid: {}", what, after.1 - before.1, sim.seats[0].game.landed.is_some()));
+        check.line(near && q.landed == 1 && !sim.led(0).in_air() && sim.seats[0].game.dive.is_none() && sim.led(0).feet.place() == q.feet.place() && after.1 > before.1 && sim.seats[0].game.landed.is_some(), &format!("{}: put right: {} corrections, and one stands where the server has it, the canopy laid: {}", what, after.1 - before.1, sim.seats[0].game.landed.is_some()));
         sim.press(0, KEY_UP, 1.0);
         sim.run(2.0);
         let still = sim.counts(0).1;

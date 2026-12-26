@@ -542,6 +542,11 @@ impl Led {
                 self.kept[i].after = self.take(world, body, k.seq, k.turn, &k.press).0;
             }
         }
+        // (in the air again: the picture takes up the canopy, so the next landing is one to tell of)
+        if let Aloft::Falls(_) = self.aloft {
+            self.told_down = None;
+            self.landed = None;
+        }
     }
 
     // One input: taken here, kept, and to be sent. False: not now (the server has not said where the figure is, or too many wait).
