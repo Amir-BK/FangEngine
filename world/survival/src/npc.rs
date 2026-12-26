@@ -254,7 +254,9 @@ impl Skills {
     pub fn tune(&mut self, text: &str) -> Vec<String> {
         let mut wrong: Vec<String> = Vec::new();
         for part in text.split(',') {
-            let words: Vec<&str> = part.split_whitespace().collect();
+            // (with colons instead of spaces too: an argument on the way to WSL cannot hold a space)
+            let spaced = part.replace(':', " ");
+            let words: Vec<&str> = spaced.split_whitespace().collect();
             if words.len() == 0 {
                 continue;
             }

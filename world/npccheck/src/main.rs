@@ -1,10 +1,16 @@
 // npccheck - the checks of the people who are not players, and the arena they are tried in (docs/design/npcs.md): no window, no graphics card.
 //   npccheck                every check, PASS or FAIL
 //   npccheck PART           one of them
+//   npccheck duels|bands|royale|lives ...   tables, no checks (arena.rs, lives.rs; tools/npc-arena.sh)
+//   npccheck rows FILE LEVEL straight|flying [FIGHTS]   the scripted driver's Views and Controls, to train a model on (model.rs)
+//   FANG_NPC_TUNE=veteran:reaction:0.3,all:sight:2000 changes the levels for any of them
 
 mod aim;
+mod arena;
 mod day;
 mod hands;
+mod lives;
+mod model;
 mod walk;
 mod ways;
 
@@ -47,6 +53,7 @@ pub fn arena(x: f64, y: f64) -> Game {
     s.director.on = false;
     s.npcs.ghost = true;
     s.npcs.comes.on = false;
+    arena::tuned(&mut s.npcs.skills);
     g
 }
 
@@ -61,10 +68,23 @@ pub fn step(g: &mut Game) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let only = if args.len() > 1 { args[1].clone() } else { String::new() };
+    if args.len() > 2 {
+        match only.as_str() {
+            "duels" => return arena::duels(&args[2..]),
+            "bands" => return arena::bands(&args[2..]),
+            "royale" => return arena::royale(&args[2..]),
+            "lives" => return lives::run(&args[2..]),
+            "rows" if args.len() > 3 => return model::rows(&args[2..]),
+            _ => {}
+        }
+    }
     let mut t = Tally { failures: 0 };
     let part = |name: &str| only.is_empty() || only == name;
     if part("walk") {
         walk::run(&mut t);
+    }
+    if part("model") {
+        model::run(&mut t);
     }
     if part("aim") {
         aim::run(&mut t);
@@ -77,6 +97,15 @@ fn main() {
     }
     if part("day") {
         day::run(&mut t);
+    }
+    for (name, flying) in [("straight", false), ("flying", true)] {
+        if part(name) {
+            arena::levels(&mut t, flying);
+        }
+    }
+    if part("cost") {
+        let mut g = arena(0.0, 0.0);
+        println!("      16 in a fight: {} us for a step of a 30th of a second", arena::quick(&mut g).round());
     }
     if t.failures > 0 {
         println!("{} FAILED", t.failures);

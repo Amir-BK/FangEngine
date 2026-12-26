@@ -29,9 +29,11 @@ ZombieGame has nothing to port here: its NPCs are givers of quests without damag
 | `world/survival/src/npcio.rs` | `View` and `Controls`, and both as rows of numbers for a model. Pure |
 | `world/survival/src/npcaim.rs` | laying a gun: the solution with drop, lead and wind, and the errors of a level. Pure |
 | `world/survival/src/npcmind.rs` | `Script`: the scripted driver. Pure: a View in, Controls out, its own dice |
-| `world/worldlib/src/survive_npcs.rs` | `Npcs` in `Survival`: who there is, their step, coming and going, being hurt and dying |
+| `world/worldlib/src/survive_npcs.rs` | `Npcs` in `Survival`: who there is, and one step of each |
 | `world/worldlib/src/survive_npceyes.rs` | the eyes and ears: from the world to a View |
-| `world/worldlib/src/survive_npchands.rs` | the body's hands: shots, blows, reloading, taking, bandaging, boarding up |
+| `world/worldlib/src/survive_npchands.rs` | the body's hands: shots, blows, reloading, being hurt |
+| `world/worldlib/src/survive_npcday.rs` | the day's work: taking, searching, boarding up, eating, bandaging |
+| `world/worldlib/src/survive_npccome.rs` | who comes and goes: strangers, raids, the console's `npc` |
 | `world/worldlib/src/survive_npcways.rs` | the way to a place, round what stands about and through doors |
 | `world/worldlib/src/npcshow.rs`, `world/worldvk/src/npcdraw.rs` | their figures in the picture |
 | `world/npccheck` | the arena: duels, bands, last one standing, and the checks; `tools/npc-arena.sh` runs it |
@@ -55,7 +57,8 @@ foe was last known, a way out, the middle of the zone.
 
 **Controls**: ahead and aside (-1 to 1), turn and tilt (radians in this step), sprint, sneak, aim, fire, reload, act (E: take, open, search, work), which hand (keep, gun, blade, bandage, food), and which place it goes to.
 
-**Rates.** The body takes the 30 steps a second of `walker`. The eyes look 10 times a second while there is a foe and 4 times else, each NPC in a step of its own; the driver answers in every step with what it last saw, so that aim is smooth.
+**Rates.** The body takes the 30 steps a second of `walker`. The eyes look 10 times a second while there is a foe and 4 times else; between two looks they follow whom they see. The View is made anew and the driver answers in every step, so that
+aim is smooth. An NPC cannot lie down yet: Controls has no button for it.
 
 ## Levels, natures and mixes
 
@@ -92,9 +95,9 @@ the number battle royale's first step (players hurt players, [modes.md](modes.md
 
 ## In the game
 
-- **Strangers** live on the island, few of them: scavengers, builders in a house of their own, a camp of bandits here and there. They belong to a chunk, by the world's seed, and are awake within about 2 chunks of the player; the others stand
-  still where they were, like the zombies.
-- **Raids** are bands of bandits sent after the player. They come from out of sight to where the player was heard, search, and go away when they find nobody.
+- **Strangers** live on the island, few of them: scavengers, builders in a house of their own, bandits here and there. They belong to a chunk, by the world's seed (one chunk in 60 with a house, one in 260 without), turn up out of sight and
+  not nearer than 50 m, and are awake within 126 m of the player; the others stand still where they were, like the zombies. Their levels are drawn by the nights the player has lived through. They are not kept over a saved game.
+- **Raids** are bands of 2 to 5 bandits sent after the player: from out of sight, 70 to 90 m off, to about where he is. The screen says from which side. They search for four minutes and go away when they find nobody.
 - Zombies hear, hunt and bite NPCs as they do the player, and NPCs shoot them; a kill by an NPC is not the player's.
 - A dead one lies there with its bag, to be searched like any body.
 - An NPC says little, in words over its head: a wary one warns before it shoots.
@@ -102,14 +105,14 @@ the number battle royale's first step (players hurt players, [modes.md](modes.md
 | `mode.rs` | Arcade | Hardcore |
 |---|---|---|
 | `strangers`: how many live there (1: as designed) | 1 | 0.6 |
-| `raids`: bands are sent after the player | yes, from the second hour of a life | no: somebody sent after the player is not hardcore's way |
+| `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then every 10 to 17 minutes | no: somebody sent after the player is not hardcore's way |
 | `flesh`: health one point of a weapon's damage takes | 18 | 26 |
 
 These are first settings for the owner to change.
 
 ## Trying them out
 
-Console: `npc bandit veteran 3`, `npc scavenger`, `npc builder wary`, `npc list`, `npc clear`, `npc tune LEVEL NAME VALUE`, `npc watch` (what the nearest knows and wants, over its head).
+Console: `npc bandit veteran 3`, `npc bandit rookie:3,elite:1 4`, `npc scavenger`, `npc builder wary`, `npc raid`, `npc list`, `npc clear`, `npc tune LEVEL NAME VALUE`, `npc watch` (what they are about, over their heads).
 
 The arena needs no window and no graphics card:
 
@@ -124,7 +127,55 @@ The arena needs no window and no graphics card:
 
 ## Hooking up a model
 
-See "Hooking up a model" at the end, written with slice D.
+An NPC does not know who drives it. `Npc::driver` is one of three (`survive_npcs.rs`):
+
+| `Driver` | Who decides | For |
+|---|---|---|
+| `Script(Box<Script>)` | `npcmind.rs` | the game |
+| `Own(fn(&View, &mut Vec<f32>) -> Controls, Vec<f32>)` | a function, and the numbers it remembers between two steps | a small model inside the game |
+| `Outside` | whoever steps the game: reads `Npc::view` after a step and writes `Npc::controls` for the next | a model asked for all NPCs at once, training, a test, a person |
+
+**What it gets and gives.** `npcio::Row` writes a View as 382 numbers between -1 and 1 and `controls_from` reads `ANSWER` = 31 numbers as Controls: four values, six buttons (down over a half), and a choice of hand, goal and words (the largest of
+each group). `Row::new(true)` gives the name of every column too. Bearings are a cosine and a sine; what is not there is 0. `VERSION` goes up when a column comes, goes or changes its meaning: keep it with the weights, and do not use weights of another.
+
+**The least that runs**, checked by `npccheck model` (`world/npccheck/src/model.rs`, with weights set by hand):
+
+```rust
+fn own(v: &View, state: &mut Vec<f32>) -> Controls {
+    let mut r = Row::new(false);
+    r.view(v);
+    controls_from(&network(&r.values, state)) // yours: 382 numbers in, 31 out; `state` for a recurrent one, empty at first
+}
+
+let id = survival.npc_spawn(&world, newcomer);
+if let Some(i) = survival.npcs.at(id) {
+    survival.npcs.list[i].driver = Driver::Own(own, Vec::new());
+}
+```
+
+From outside, for all at once: after each step of the game `r.view(&npc.view)` for every living NPC into one batch, run the model, and write `npc.controls = controls_from(row)`. The answer takes effect in the next step; a goal in it means the places of
+the View it was given.
+
+**Where the weights go.** Into a generated `.rs` file as a `const` array, as the shaders are in `fangvk/src/spv.rs`: it then works in all three builds (Rattle, Windows, browser) with no file to load. Write the multiplications by hand in plain loops, and take
+`fang::math::{exp2, log2}` for a tanh or a softmax: linked crates are not possible here.
+
+**What it may cost.** 24 NPCs at 30 steps a second are 720 answers a second. Two hidden layers of 64 are about 31,000 multiplications, in a plain loop some 10 to 20 µs: about 1 % of one core. A larger one can answer in every third step and hold its answer between.
+
+**What stays the same whoever drives.** The body has the limits: turning, the cone, bloom, climb and sway of the gun, breath, wounds, rounds in the bag. The senses are those of the NPC's `Skill`, so a model sees no more than a script of that level would. What a
+model has *not* got is the script's `reaction`, `first`, `steady` and `patience`: left alone it lays a gun as exactly as its numbers allow. To keep levels of difficulty give it the View of some steps ago (`reaction` × 30), add an error to `turn` and `tilt`, or let it
+decide only where to go and leave the gun to the script: `Script::think(v)` first, then the model's `ahead`, `aside`, `sneak` and `goal` over it. That last way is the one to try first: it is the smallest model, and the levels stay as they have been tuned.
+
+**A run must stay a run.** Same weights, same input, same bits: no clock, no threads, `f32` and `fang::math` only. Then tapes, reports and the checks go on working. A model outside that is not exact has to be recorded with its answers.
+
+**What to train it on.** The script is the first teacher:
+
+```
+bash tools/npc-arena.sh rows build/elite.f32 elite flying 200
+```
+
+writes a row for every step of everybody in 200 fights: fight, NPC, 382 columns of the View, 31 of the answer (`f32`, little-endian; `elite.f32.txt` names them). In numpy: `np.fromfile("elite.f32", "<f4").reshape(-1, 415)`. After that it can play itself: `Survival::npcs_alone`
+is one step of the arena without anything else (about 10 µs an NPC), `npcs_reset(seed)` begins anew, and `world/npccheck/src/arena.rs` shows how a fight is set up, who won and what it cost. Give its NPCs `Driver::Outside` there and put it through `duels` and `bands` beside the
+four levels: that says which level it is worth.
 
 ## The server
 

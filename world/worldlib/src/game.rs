@@ -580,6 +580,8 @@ impl Game {
         s.arms = self.arms_on;
         s.npcs.on = self.npcs_on;
         if let Some(old) = &self.survival {
+            s.npcs.skills = old.npcs.skills; // (as they have been tuned)
+            s.npcs.watch = old.npcs.watch;
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;

@@ -9,7 +9,7 @@
 
 use fang::rng::Rng;
 use survival::bag::Bag;
-use survival::item;
+use survival::item::{self, ItemId};
 use survival::needs::{End, Exertion, Needs};
 use survival::npc::{self, Level, Nature, Role, Skill, Skills};
 use survival::npcio::{Controls, View, BARE, BLADE, GO_ON, GUN, NOTHING, PLACES, STAY};
@@ -325,6 +325,15 @@ pub struct Newcomer {
     pub kit: bool, // with what one of its kind carries; else with nothing
 }
 
+// Clothes with room in them, and nothing else.
+fn dress(bag: &mut Bag) {
+    *bag = Bag::new();
+    bag.clear();
+    bag.add(item::JACKET, 1);
+    bag.add(item::CARGO_PANTS, 1);
+    bag.add(item::DAYPACK, 1);
+}
+
 fn byte(v: f32) -> u8 {
     (v * 127.0 + 128.5).floor().max(1.0).min(255.0) as u8
 }
@@ -364,11 +373,7 @@ impl Survival {
         body.sneaking = false;
         n.feet = body.feet();
         n.before = n.feet;
-        n.bag = Bag::new();
-        n.bag.clear();
-        n.bag.add(item::JACKET, 1);
-        n.bag.add(item::CARGO_PANTS, 1);
-        n.bag.add(item::DAYPACK, 1);
+        dress(&mut n.bag);
         if c.kit {
             let rolls = [rng.next_f32() as f64, rng.next_f32() as f64, rng.next_f32() as f64];
             for (what, count) in npc::kit(c.role, c.level, self.arms, rolls) {
@@ -380,6 +385,50 @@ impl Survival {
         n.rng = rng;
         self.npcs.list.push(n);
         id
+    }
+
+    // What it has is taken from it, but for its clothes, and it gets this instead, the best gun in its hands and loaded.
+    pub fn npc_gives(&mut self, id: u32, what: &[(ItemId, u16)]) {
+        if let Some(i) = self.npcs.at(id) {
+            let mut n = std::mem::replace(&mut self.npcs.list[i], Npc::nobody());
+            dress(&mut n.bag);
+            for w in what {
+                n.bag.add(w.0, w.1);
+            }
+            n.hands = Hands::new();
+            self.npc_ready(&mut n);
+            self.npcs.list[i] = n;
+        }
+    }
+
+    // The arena's: nobody is left, and all that follows is decided by `seed`.
+    pub fn npcs_reset(&mut self, seed: u32) {
+        self.npcs.list.clear();
+        self.npcs.people.clear();
+        self.npcs.heard.clear();
+        self.npcs.zone = None;
+        self.npcs.next_id = FIRST;
+        self.npcs.next_band = 1;
+        self.npcs.fallen = 0;
+        self.npcs.tick = 0;
+        self.npcs.rng = Rng::new(seed.wrapping_mul(0x9e37_79b1) | 1);
+        self.foes.noises.clear();
+        self.fight.rounds.clear();
+        self.loot.bodies.clear();
+        self.events.clear();
+    }
+
+    // The arena's step, STEP seconds: NPCs and their rounds, without a player, zombies or anything to look at.
+    pub fn npcs_alone(&mut self, world: &mut World) {
+        self.events.clear();
+        for n in self.foes.noises.iter() {
+            self.npcs.heard.push(Heard { x: n.x, y: n.y, z: n.z, radius: n.radius });
+        }
+        self.foes.noises.clear();
+        self.npcs.tick = self.npcs.tick.wrapping_add(1);
+        self.npcs_once(world);
+        self.rounds_step(STEP * 0.5, world);
+        self.rounds_step(STEP * 0.5, world);
     }
 
     // All of them, once a frame, after the zombies.
