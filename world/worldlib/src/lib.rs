@@ -119,6 +119,7 @@ pub mod shapes;
 pub mod skies;
 pub mod skilift;
 pub mod skydive;
+pub mod slung;
 pub mod skypose;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor
@@ -158,6 +159,13 @@ pub mod survive_window;
 pub mod survive_within;
 pub mod survive_night;
 pub mod survive_notes;
+pub mod survive_npcs; // people who are not players (docs/design/npcs.md)
+pub mod survive_npccome;
+pub mod survive_npcday;
+pub mod survive_npceyes;
+pub mod survive_npchands;
+pub mod survive_npcways;
+pub mod npcshow; // their figures in the picture
 pub mod survive_rounds;
 pub mod survive_signal;
 pub mod survive_sounds;

@@ -15,6 +15,7 @@ use survival::fit;
 use survival::foe;
 use survival::item;
 use survival::needs::SWING_COST;
+use survival::npc::GIRTH;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::item::ItemId;
 use survival::weapon;
@@ -25,6 +26,8 @@ use crate::onslaught::Tracer;
 use crate::strikes;
 use crate::survive::{Aim, EventKind, Step, Survival, CHEST};
 use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
+use crate::survive_npchands::{Shooter, Struck};
+use crate::survive_npcs::PLAYER;
 use crate::survive_rounds::Flying;
 use crate::survive_sights;
 use crate::survive_steady;
@@ -94,6 +97,7 @@ pub struct Fight {
     pub coming: f64, // seconds until the blow under way lands (weapon::wind_up); 0: none is
     pub marks: Vec<Mark>,
     pub held: Option<InHand>,
+    pub slung: Vec<InHand>, // the long guns on the back, as they are drawn (slung.rs)
     pub unseen: bool, // the camera is squeezed against the player's back, who is not drawn then (look.frag): nor is what the hand holds
     last: u8, // the weapon of the step before
     blend: StanceBlend,
@@ -127,7 +131,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -149,7 +153,7 @@ impl Fight {
         self.swung = 10.0;
     }
 
-    fn age(&mut self, dt: f64) {
+    pub(crate) fn age(&mut self, dt: f64) {
         let mut k = 0;
         while k < self.tracers.len() {
             self.tracers[k].ttl -= dt as f32;
@@ -186,7 +190,7 @@ fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, eye: f64, scratch: 
     ([x, y, eye], aim.dir)
 }
 
-const BOLT_BACK: f32 = 0.6; // of the bolts that hit a zombie or the ground, so many lie there to be taken again
+pub(crate) const BOLT_BACK: f32 = 0.6; // of the bolts that hit a zombie or the ground, so many lie there to be taken again
 
 const SHOVE_COST: f64 = 22.0; // stamina
 const SHOVE_WAIT: f64 = 0.9; // seconds between two
@@ -362,7 +366,8 @@ impl Survival {
         for k in 0..def.pellets {
             let a = (yaw + weapon::pellet_offset(w, k) + off) as f32;
             let b = weapon::Bullet { px: px, py: py, x: from[0], y: from[1], z: from[2], ux: cos(a) as f64, uy: sin(a) as f64, slope: slope };
-            self.pellet(world, b, w, muzzle);
+            let by = self.player_shooter();
+            self.pellet(world, b, w, muzzle, &by);
         }
     }
 
@@ -603,12 +608,13 @@ impl Survival {
             let a = (yaw + weapon::pellet_offset(w, k) + turn) as f32;
             let p = (pitch + tip).max(-1.5).min(1.5) as f32;
             let b = weapon::Bullet { px: px, py: py, x: origin[0], y: origin[1], z: origin[2], ux: cos(a) as f64, uy: sin(a) as f64, slope: (sin(p) / cos(p)) as f64 };
-            self.pellet(world, b, w, muzzle);
+            let by = self.player_shooter();
+            self.pellet(world, b, w, muzzle, &by);
         }
     }
 
-    // One bullet: stopped by what stands in its way or the ground, and it hurts the first zombie on it.
-    fn pellet(&mut self, world: &mut World, b: weapon::Bullet, w: u8, muzzle: [f64; 3]) {
+    // One bullet: stopped by what stands in its way or the ground, and it hurts the first zombie or person on it. `by`: whose it is. What it met.
+    pub(crate) fn pellet(&mut self, world: &mut World, b: weapon::Bullet, w: u8, muzzle: [f64; 3], by: &Shooter) -> Option<Struck> {
         let def = weapon::def(w);
         let far = weapon::flight(w);
         let len = (1.0 + b.slope * b.slope).sqrt();
@@ -637,7 +643,7 @@ impl Survival {
         // the zombies it could meet
         let mut targets: Vec<weapon::Target> = Vec::new();
         let mut index: Vec<usize> = Vec::new();
-        let chest = [b.px, b.py, self.player.lowered(self.player.z + CHEST, lying::CHEST_UP)];
+        let chest = [b.px, b.py, by.chest];
         for i in 0..self.foes.list.len() {
             let z = self.foes.list[i];
             if !z.alive() {
@@ -654,23 +660,55 @@ impl Survival {
             targets.push(weapon::Target { x: z.x, y: z.y, z: z.z, radius: kind.radius, scale: kind.scale });
             index.push(i);
         }
+        // and, after them in `targets`, the people
+        let mut people: Vec<weapon::Target> = Vec::new();
+        let mut who: Vec<u32> = Vec::new();
+        self.npc_targets(by.by, &mut people, &mut who);
+        let mut them: Vec<u32> = Vec::new();
+        for k in 0..people.len() {
+            let o = people[k];
+            let touching = weapon::point_blank(o.x - b.px, o.y - b.py, b.ux, b.uy, o.radius);
+            if !touching && weapon::segment_distance(o.x, o.y, from[0], from[1], from[0] + b.ux * far, from[1] + b.uy * far) > o.radius + weapon::HIT_SLACK {
+                continue;
+            }
+            if touching && world.sight_blocked(chest, [o.x, o.y, o.z + CHEST * o.scale], &mut self.scratch).is_some() {
+                continue;
+            }
+            targets.push(o);
+            them.push(who[k]);
+        }
+        let mut met: Option<Struck> = None;
         let end = match weapon::shot_hit(&targets, b, w, far * t) {
+            Some((k, zone, along)) if k >= index.len() => {
+                let id = them[k - index.len()];
+                met = Some(Struck::Person(id));
+                let o = self.person_place(id);
+                let near = (along - targets[k].radius * 0.6).max(0.0);
+                let at = [from[0] + b.ux * near, from[1] + b.uy * near, from[2] + b.slope * near];
+                self.person_hit(id, def.damage, zone == weapon::ZONE_HEAD, at, by);
+                self.fight.mark(at, true);
+                if w == weapon::CROSSBOW {
+                    self.bolt_of(world, [o[0], o[1], o[2] + 8.0], by);
+                }
+                at
+            }
             Some((k, zone, along)) => {
                 let i = index[k];
+                met = Some(Struck::Zombie(i));
                 let z = self.foes.list[i];
                 let kind = foe::def(z.kind);
                 let head = zone == weapon::ZONE_HEAD;
                 // a head shot counts two and a half times and no vest helps against it
                 let damage = if head { def.damage * weapon::HEADSHOT_MULT } else { def.damage };
                 let push = if z.kind == foe::BRUTE { weapon::KNOCK_BRUTE } else { def.push };
-                if self.hurt_zombie(world, i, damage, !head, b.px, b.py, def.stagger, push) && head {
+                if self.hurt_zombie_by(world, i, damage, !head, b.px, b.py, def.stagger, push, by.by) && head && by.by == PLAYER {
                     self.event(EventKind::Headshot, z.x, z.y, z.z, z.kind as f64);
                 }
                 let near = (along - kind.radius * 0.6).max(0.0);
                 let at = [from[0] + b.ux * near, from[1] + b.uy * near, from[2] + b.slope * near];
                 self.fight.mark(at, true);
                 if w == weapon::CROSSBOW {
-                    self.bolt_back(world, [z.x, z.y, z.z + 8.0]);
+                    self.bolt_of(world, [z.x, z.y, z.z + 8.0], by);
                 }
                 at
             }
@@ -678,17 +716,31 @@ impl Survival {
                 let at = [from[0] + d[0] * reach * t, from[1] + d[1] * reach * t, from[2] + d[2] * reach * t];
                 if t < 1.0 {
                     self.fight.mark(at, false);
-                    self.chip(world, at, d, w);
+                    // (only the player's rounds wear what they hit)
+                    if by.by == PLAYER {
+                        self.chip(world, at, d, w);
+                    }
                     if w == weapon::CROSSBOW && ground {
-                        self.bolt_back(world, at);
+                        self.bolt_of(world, at, by);
                     }
                 }
                 at
             }
         };
+        self.npc_passed(from, end, by, met);
         // a bolt draws no streak
         if w != weapon::CROSSBOW {
             self.fight.tracers.push(Tracer { ax: muzzle[0], ay: muzzle[1], az: muzzle[2] as f32, bx: end[0], by: end[1], bz: end[2] as f32, ttl: TRACER_LIFE });
+        }
+        met
+    }
+
+    // The bolt of `by` has come down at `at`: the player's is drawn for now, an NPC's was drawn when it was shot.
+    pub(crate) fn bolt_of(&mut self, world: &World, at: [f64; 3], by: &Shooter) {
+        if by.by == PLAYER {
+            self.bolt_back(world, at);
+        } else if by.bolt {
+            self.bolt_lies(world, at);
         }
     }
 
@@ -696,9 +748,13 @@ impl Survival {
     // gun's shots move.)
     pub(crate) fn bolt_back(&mut self, world: &World, at: [f64; 3]) {
         if self.fight.rng.next_f32() < BOLT_BACK {
-            let z = world.stand(at[0], at[1], at[2]);
-            let _ = self.loot.lay(at[0], at[1], z, Stack { item: item::BOLTS, count: 1 }, Vec::new());
+            self.bolt_lies(world, at);
         }
+    }
+
+    fn bolt_lies(&mut self, world: &World, at: [f64; 3]) {
+        let z = world.stand(at[0], at[1], at[2]);
+        let _ = self.loot.lay(at[0], at[1], z, Stack { item: item::BOLTS, count: 1 }, Vec::new());
     }
 
     // A blow goes where the camera looks: the nearest zombie in the weapon's arc, with no wall between.
@@ -709,12 +765,21 @@ impl Survival {
         self.loud(NOISE_MELEE);
         let fx = -(sin(yaw) as f64);
         let fy = -(cos(yaw) as f64);
-        if let Some((i, near)) = self.struck_by(world, yaw, w) {
+        let by = self.player_shooter();
+        let person = self.person_struck(world, by.by, by.from, by.chest, yaw, w);
+        if let Some((i, near)) = self.struck_by(world, yaw, w).filter(|z| person.map_or(true, |p| z.1 <= p.1)) {
             let z = self.foes.list[i];
             let kind = foe::def(z.kind);
             let d = near.sqrt().max(1.0);
             let at = [z.x - (z.x - px) / d * kind.radius * 0.6, z.y - (z.y - py) / d * kind.radius * 0.6, z.z + 38.0 * kind.scale];
             self.hurt_zombie(world, i, def.damage, false, px, py, def.stagger, def.push);
+            self.fight.mark(at, true);
+            self.fight.met = true;
+        } else if let Some((who, far)) = person {
+            let o = self.person_place(who);
+            let d = far.sqrt().max(1.0);
+            let at = [o[0] - (o[0] - px) / d * GIRTH * 0.6, o[1] - (o[1] - py) / d * GIRTH * 0.6, o[2] + 38.0];
+            self.person_hit(who, def.damage, false, at, &by);
             self.fight.mark(at, true);
             self.fight.met = true;
         } else if self.hack(world, aim, fx, fy, w) {
@@ -809,6 +874,13 @@ impl Survival {
                     let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG || h.weapon == weapon::REVOLVER { 2.3 } else if h.weapon == weapon::SAWN_OFF { 4.0 } else { 3.2 };
                     survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
                 }
+            }
+        }
+        for h in self.fight.slung.iter() {
+            let from = out.mats.len();
+            survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, 10.0, -1.0, self.fight.loaded[h.weapon as usize] == 0, h.on, false);
+            if !self.player.indoors {
+                survive_held::keep_whole(out, from);
             }
         }
         for i in 0..self.fight.marks.len() {

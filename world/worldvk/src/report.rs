@@ -153,6 +153,7 @@ impl Reports {
                 }
             }
 
+            gpu.look_again();
             scene.record(gpu, game);
             super::draw_hud(gpu, game, scene, screen, console, rates, menu);
             // the first picture is the report's: as the last frame was, without the form

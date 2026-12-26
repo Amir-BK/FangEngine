@@ -455,7 +455,7 @@ impl SurvHud {
             let mut side = 0;
             for i in 0..s.foes.list.len() {
                 let z = &s.foes.list[i];
-                if !z.alive() || z.knock > 0.0 || z.mind != Mind::Hunt || (z.z - s.player.z).abs() > 40.0 {
+                if !z.alive() || z.knock > 0.0 || z.mind != Mind::Hunt || z.after != 0 || (z.z - s.player.z).abs() > 40.0 {
                     continue;
                 }
                 let dx = z.x - s.player.x;

@@ -107,6 +107,7 @@ mod online; // a world shared with others
 mod onlinefleet; // its vehicles
 mod basefile; // what was built, in a file (FANG_BASE)
 mod onlinebag; // and what one has there
+mod npcdraw; // the people who are not players (worldlib's npcshow)
 mod menu;
 
 const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
@@ -692,6 +693,7 @@ struct Scene {
     birds: Option<birds::Birds>, // made at the first frame
     dt: f32,              // the frame's time step, seconds (the birds' step)
     online: Option<online::Online>, // the server and the other players, in a shared world
+    npcs: npcdraw::NpcDraw,         // the figures of those who are not players
 }
 
 impl Scene {
@@ -755,6 +757,7 @@ impl Scene {
             birds_n: birds_n,
             birds: None,
             online: None,
+            npcs: npcdraw::NpcDraw::new(),
             dt: 0.0,
         }
     }
@@ -793,6 +796,9 @@ impl Scene {
     fn draw_markers(&self, gpu: &mut Gpu, game: &Game, screen: &mut screen::Screen) {
         if gpu.look_on() && !screen.map.open && screen.markers.unwrap_or(game.mode.markers) {
             markdraw::draw(gpu, game, &self.camera, self.far.as_ref().map(|f| &f.baker.front), &mut screen.marked);
+        }
+        if !screen.map.open {
+            self.npcs.hud(gpu, game, &self.camera); // and what people say
         }
     }
 
@@ -1115,6 +1121,7 @@ impl Scene {
         if let Some(o) = self.online.as_mut() {
             o.draw(gpu, game, &self.camera, self.day.lamps_on(), &mut self.figures, &mut self.skin_posed);
         }
+        self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed); // those who are not players (FANG_NPCS)
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
@@ -1520,11 +1527,15 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.newcomers = true;
         game.sights_on = settings::full("FANG_SIGHTS", false);
         game.arms_on = settings::full("FANG_ARMS", false);
+        game.npcs_on = settings::full("FANG_NPCS", false);
         if test_map && !game.begin_test_map() {
             eprintln!("worldvk: the test map has no airfield to lay things out on");
         }
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
+            for w in s.npcs.skills.tune(&std::env::var("FANG_NPC_TUNE").unwrap_or(String::new())).iter() {
+                eprintln!("FANG_NPC_TUNE: \"{}\" is no LEVEL NAME VALUE (docs/design/npcs.md)", w);
+            }
             let env_time = std::env::var("FANG_TIME").ok();
             let preset_time = match settings {
                 Some(st) if !st.time_preset_value().is_empty() => Some(st.time_preset_value().to_string()),

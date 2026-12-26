@@ -19,7 +19,7 @@ use crate::character::{wrap_angle, Character};
 use crate::rig::{self, Held};
 use crate::rigdata;
 use crate::strikes;
-use crate::survive::{Event, EventKind};
+use crate::survive::{Event, EventKind, BY_ANOTHER, SHUT_BY_ANOTHER};
 use crate::survive_held::{self, Reach};
 use crate::world::World;
 
@@ -588,8 +588,8 @@ impl Character {
                     let g = if e.x == px && e.y == py { Gesture::Stow } else { Gesture::Take };
                     self.motion.begin(g, [e.x, e.y, e.z]);
                 }
-                EventKind::Door => self.motion.begin(Gesture::Work, [e.x, e.y, self.z + 34.0]),
-                EventKind::Opened => self.motion.begin(Gesture::Work, [e.x, e.y, e.z]),
+                EventKind::Door if e.amount != BY_ANOTHER && e.amount != SHUT_BY_ANOTHER => self.motion.begin(Gesture::Work, [e.x, e.y, self.z + 34.0]),
+                EventKind::Opened if e.amount != BY_ANOTHER => self.motion.begin(Gesture::Work, [e.x, e.y, e.z]),
                 EventKind::Used if on_foot => {
                     let what = e.amount as u8;
                     match item::def(what).kind {

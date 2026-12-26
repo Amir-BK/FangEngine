@@ -2,10 +2,10 @@
 // the keys, things dragged from the ground and from a container, the window (worldlib's invwin) by keys, mouse and pad, and that
 // nothing is made or lost by any of it.
 
-use fang::host::{Input, BUTTON_LEFT, KEY_1, KEY_BRAKE, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I, KEY_M, KEY_R, KEY_RIGHT};
+use fang::host::{Input, BUTTON_LEFT, KEY_1, KEY_BRAKE, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I, KEY_M, KEY_R, KEY_RIGHT, KEY_UP};
 use fang::pad::{Pad, PAD_LB, PAD_LT, PAD_NORTH, PAD_RB, PAD_RIGHT, PAD_SOUTH};
 use fang::rng::Rng;
-use survival::bag::{Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, HOLSTER, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
+use survival::bag::{Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, HOLSTER, INSIDE, LEGS, LYING, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
 use survival::item::{self, ItemId, Kind};
 use worldlib::game::Game;
 use worldlib::invwin::{self, Held, Layout, Rect, Spot, Window};
@@ -274,6 +274,30 @@ fn slung(c: &mut Check) {
     }
     let all = [item::PISTOL, item::AK, item::SMG, item::BAT, 255].iter().all(|w| held.iter().filter(|h| *h == w).count() == 2);
     c.line(all && count(&g, item::PISTOL) == 1 && count(&g, item::AK) == 1 && count(&g, item::SMG) == 1 && count(&g, item::BAT) == 1, "the wheel takes each of four weapons in hand and puts it back, with the pockets full");
+
+    // what is on the back is what is in the two places, wherever the wheel is and wherever he goes
+    let mut wrong = 0;
+    let mut most = 0;
+    for i in 0..60 {
+        if i % 6 == 0 {
+            survival_mut(&mut g).cycle_weapon(1);
+        }
+        frame(&mut g, &input(if i % 20 < 12 { KEY_UP } else { 0 }, 0));
+        let mut want: Vec<u8> = Vec::new();
+        for place in [SHOULDER, SECOND] {
+            if let Some(what) = on(&g, place) {
+                want.push(item::def(what).weapon);
+            }
+        }
+        let back = &survival(&g).fight.slung;
+        let is: Vec<u8> = back.iter().map(|h| h.weapon).collect();
+        let near = back.iter().all(|h| (h.at[0] - g.ch.x).abs() < 40.0 && (h.at[1] - g.ch.y).abs() < 40.0 && h.at[2] - g.ch.z > 5.0 && h.at[2] - g.ch.z < 70.0);
+        most = most.max(is.len());
+        if is != want || !near {
+            wrong += 1;
+        }
+    }
+    c.line(wrong == 0 && most == 2, "the long guns that are not in the hands are on his back, there and nowhere else");
 }
 
 // ---- things from the ground and from a container, to where they are dragged ------------------------------------------

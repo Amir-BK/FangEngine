@@ -202,6 +202,9 @@ impl Game {
 
             let mut m = Mix::new();
             s.foes.mix(&mut m);
+            if s.npcs.on {
+                s.npcs.mix(&mut m); // (only then, so that older tapes agree)
+            }
             out[3] = m.get();
 
             let mut m = Mix::new();

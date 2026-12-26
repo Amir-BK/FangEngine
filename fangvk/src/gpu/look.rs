@@ -94,10 +94,11 @@ pub struct Look {
     pass_keep: u64,
     framebuffer: u64,
     framebuffer_keep: u64,
-    tape_play: bool,
     shadow_ready: bool,
     shadow_frame: u64,
+    again: bool, // the next frame is the last one drawn once more (look_again)
     kept_sun: Vec3,
+    kept_origin: [f32; 2],
     phase: [[f32; 2]; CASCADES], // where each map's grid of texels lies, right and up, less than a texel (look_begin)
     kept_middle: [Vec3; CASCADES],
     kept_clip: [[f32; 16]; CASCADES],
@@ -162,10 +163,11 @@ impl Look {
             pass_keep: 0,
             framebuffer: 0,
             framebuffer_keep: 0,
-            tape_play: false,
             shadow_ready: false,
             shadow_frame: 0,
+            again: false,
             kept_sun: Vec3::ZERO,
+            kept_origin: [0.0; 2],
             phase: [[0.0; 2]; CASCADES],
             kept_middle: [Vec3::ZERO; CASCADES],
             kept_clip: [[0.0f32; 16]; CASCADES],
@@ -230,11 +232,11 @@ impl Gpu {
         if self.look.pipes[0] == 0 || self.in_frame {
             return;
         }
+        if !rest && !self.look.on {
+            self.look.shadow_ready = false; // the maps were not kept up meanwhile (this is called every frame: only a change counts)
+        }
         self.look.on = !rest;
         self.post.on = !rest;
-        if !rest {
-            self.look.shadow_ready = false;
-        }
     }
 
     // Tells the look where the renderer's origin is in the world (x and z in renderer units), so that the patterns of the ground, the
@@ -265,6 +267,12 @@ impl Gpu {
             }
             None => self.look.wind = 0.0,
         }
+    }
+
+    // The frame that follows is the last one drawn once more, as under a form over a world that stands still: the shadow maps take no new
+    // turn, so that the picture is the same to the byte. Call before begin_frame.
+    pub fn look_again(&mut self) {
+        self.look.again = true;
     }
 
     // The time for what moves in the look (the water), seconds. It repeats every 65536: the wave speeds in look.glsl are whole
@@ -465,7 +473,6 @@ impl Gpu {
             _ => DEFAULT_MAP_SIDE,
         };
         self.look.tile = self.look.map_side / 2;
-        self.look.tape_play = std::env::var("FANG_TAPE_PLAY").is_ok();
         let map_side = self.look.map_side;
         let tile = self.look.tile;
 
@@ -1176,8 +1183,9 @@ impl Gpu {
     // At the start of a frame: where the four shadow maps lie. Each square's middle moves in whole texels, so that the edges of the
     // shadows do not crawl when the camera moves. When the sun turns, the grid of texels turns with it, but about the middle of the square
     // and not about the origin, which can be far off (the land is up to hundreds of units above it): there it would slide over all of
-    // the ground by many texels a second. Away from the middle it still slides a little, so far edges creep and a few of their pixels flicker. In interactive native windowed mode (without FANG_TAPE_PLAY), cascades 2 and 3
-    // alternate updates while keeping their previous matrices/centers until refreshed.
+    // the ground by many texels a second. Away from the middle it still slides a little, so far edges creep and a few of their pixels flicker. In native windowed mode cascades 2 and 3
+    // alternate updates while keeping their previous matrices/centers until refreshed; a replayed tape takes the same turns, so that its
+    // pictures are the session's.
     pub(super) fn look_begin(&mut self, camera: &Camera, sun: Vec3) {
         self.look.casters.clear();
         self.look.pending_crowd_bounds = None;
@@ -1233,11 +1241,15 @@ impl Gpu {
 
         let full_update = !self.windowed
             || cfg!(target_arch = "wasm32")
-            || self.look.tape_play
             || !self.look.shadow_ready
+            || self.look.origin != self.look.kept_origin // the kept matrices are for places from the origin
             || sun.dot(self.look.kept_sun) < 0.999999;
         let mut update = [true; CASCADES];
-        if !full_update {
+        let again = self.look.again && self.look.shadow_ready;
+        self.look.again = false;
+        if again {
+            update = self.look.shadow_update;
+        } else if !full_update {
             let jump2 = (fresh_middle[2] - self.look.kept_middle[2]).length() > 12.0;
             let jump3 = (fresh_middle[3] - self.look.kept_middle[3]).length() > 30.0;
             let even = (self.look.shadow_frame & 1) == 0;
@@ -1246,8 +1258,11 @@ impl Gpu {
         }
         self.look.shadow_update = update;
         self.look.kept_sun = sun;
+        self.look.kept_origin = self.look.origin;
         self.look.shadow_ready = true;
-        self.look.shadow_frame = self.look.shadow_frame.wrapping_add(1);
+        if !again {
+            self.look.shadow_frame = self.look.shadow_frame.wrapping_add(1);
+        }
 
         let mut block = [0.0f32; BLOCK_BYTES / 4];
         for i in 0..CASCADES {

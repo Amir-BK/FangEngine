@@ -132,11 +132,19 @@ pub fn hole(c: &Cut) -> Block {
 impl HouseWalk {
     // What door `n` stops: shut, its whole hole; open, its leaf if that stands in the room; broken down, nothing.
     pub fn door_block(&self, n: usize) -> Option<Block> {
+        match self.open_leaf(n) {
+            Some(b) => Some(b),
+            None => self.shut_block(n),
+        }
+    }
+
+    // The leaf of an open one, if it stands in the room.
+    pub fn open_leaf(&self, n: usize) -> Option<Block> {
         let d = &self.doors[n];
         if d.hp > 0.0 && d.open && d.in_way {
             return Some(d.rest);
         }
-        self.shut_block(n)
+        None
     }
 
     pub fn shut_block(&self, n: usize) -> Option<Block> {
@@ -446,6 +454,15 @@ impl World {
     // The shut door that a walker of radius r at (x, y), feet at z, which wants to go along the unit vector (dx, dy), is up against: not
     // more than `touch` away and ahead (the cosine is at least `ahead`); the one whose middle is nearest.
     pub fn door_ahead(&self, x: f64, y: f64, z: f64, r: f64, dx: f64, dy: f64, touch: f64, ahead: f64) -> Option<DoorAt> {
+        self.door_by(x, y, z, r, dx, dy, touch, ahead, false)
+    }
+
+    // The same of an open door whose leaf stands in the room: the one whose leaf it is up against.
+    pub fn leaf_ahead(&self, x: f64, y: f64, z: f64, r: f64, dx: f64, dy: f64, touch: f64, ahead: f64) -> Option<DoorAt> {
+        self.door_by(x, y, z, r, dx, dy, touch, ahead, true)
+    }
+
+    fn door_by(&self, x: f64, y: f64, z: f64, r: f64, dx: f64, dy: f64, touch: f64, ahead: f64, open: bool) -> Option<DoorAt> {
         let mut best = 1.0e12;
         let mut found = None;
         let cx0 = ((x - SPAN) / 1000.0).floor() as i32;
@@ -467,7 +484,7 @@ impl World {
                     let da = -h.spec.fy * dx + h.spec.fx * dy;
                     let df = h.spec.fx * dx + h.spec.fy * dy;
                     for n in 0..h.doors.len() {
-                        let b = match h.shut_block(n) {
+                        let b = match if open { h.open_leaf(n) } else { h.shut_block(n) } {
                             Some(b) => b,
                             None => continue,
                         };

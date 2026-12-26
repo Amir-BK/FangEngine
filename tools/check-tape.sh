@@ -39,8 +39,8 @@ HOUSES="[[200,0],[1,0,0,20],[10,0],[1,512],[2,0],[1,0,0,0,1],[8,0],[1,0,0,0,2],[
 record boat 920 "$BOAT" "FANG_CMD=tp boat; time 11:00" FANG_VK_SIZE=1280x720 &
 # (both on the land without rivers and in the original's grid towns: the clicks and the typed places are houses of that world)
 record houses 470 "$HOUSES" FANG_RIVERS=0 FANG_ORGANIC=0 "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|remove furniture 955 -552.3 floor 1|place sofa 1139 -561 floor 1|`' &
-# (beside it, without survival, the eye in a room: the dining table picked up by a click and put down further right)
-ROOM="[[200,0],[1,0,-54,-76],[8,0],[1,0,0,0,1],[6,0],[1,0,150,70],[8,0],[1,0,0,0,1],[8,0],[75,0]]"
+# (beside it, without survival, the eye in a room: the dining table picked up by a click on its top, between the two near chairs, and put down nearer)
+ROOM="[[200,0],[1,0,-92,-104],[8,0],[1,0,0,0,1],[6,0],[1,0,-40,75],[8,0],[1,0,0,0,1],[8,0],[75,0]]"
 record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_RIVERS=0 FANG_ORGANIC=0 FANG_VK_START=1110,-748,62,180,-22 "FANG_CMD=edit; at 280; save $D/room.txt" FANG_VK_SIZE=1280x720 &
 wait
 # down a scope with advanced ballistics: the tap, the next distance, the wheel, the breath held, a shot, a walk, another, lowered. Once because the mode is

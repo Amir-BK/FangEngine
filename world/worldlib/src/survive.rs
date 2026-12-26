@@ -49,6 +49,7 @@ use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
 use crate::survive_night::Night;
+use crate::survive_npcs::Npcs;
 use crate::survive_sights::Sights;
 use crate::survive_steady::Steady;
 use crate::survive_signal::Signal;
@@ -76,6 +77,9 @@ const WIND_EVERY: u32 = 3;
 const WIND_HEALTH: f64 = 8.0;
 const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
 
+pub const BY_ANOTHER: f64 = 2.0; // the amount of a door or a cupboard that somebody other than the player has opened: their figure keeps still
+pub const SHUT_BY_ANOTHER: f64 = -1.0; // and of a door that such a one has shut
+
 // What happened. `x, y, z` is where, `amount` what it says below.
 #[derive(Clone, Copy, PartialEq)]
 pub enum EventKind {
@@ -90,7 +94,7 @@ pub enum EventKind {
     Attack,       // a zombie began a wind-up: its kind
     ZombieDied,   // its kind
     Headshot,     // and of a bullet in the head: its kind
-    Door,         // a door opened or closed: 1 open, 0 closed
+    Door,         // a door opened or closed: 1 open, 0 closed, BY_ANOTHER open and not by the player, SHUT_BY_ANOTHER closed so
     DoorHit,      // a zombie struck a door: the damage
     DoorBroken,   // and broke it down
     CrateComes,   // supply crate number `amount` is on its way down
@@ -138,7 +142,7 @@ pub enum EventKind {
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
-    Opened,       // a piece of furniture was opened or shut, x y z is its front: 1 open, 0 shut
+    Opened,       // a piece of furniture was opened or shut, x y z is its front: 1 open, 0 shut, BY_ANOTHER as with a door
     PickedUp,     // the item, x y z is where it lay
     Used,         // the item eaten, drunk or used
     Dropped,      // the item
@@ -152,6 +156,12 @@ pub enum EventKind {
     Band,         // a band has caught the player's scent (survive_director.rs): how many
     Dawn,         // nights lived through
     PlayerDied,   // zombies killed
+    NpcShot,      // one who is no player shoots (survive_npcs.rs): the weapon
+    NpcSwing,     // or strikes
+    NpcHurt,      // or is hurt: the health it cost
+    NpcDied,      // or dies: its number
+    NpcSays,      // or says something: survival::npcio::WARN ...
+    NpcRaid,      // a band sets out to look for the player: how many
 }
 
 #[derive(Clone, Copy)]
@@ -377,6 +387,7 @@ pub struct Survival {
     streak_left: f64,    // and seconds until that ends
     streak_kills: u32,   // the kills counted so far
     pub haunt: Haunt, // who is in a house that looked empty
+    pub npcs: Npcs,   // people who are not players (docs/design/npcs.md)
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
@@ -500,6 +511,7 @@ impl Survival {
             streak_left: 0.0,
             streak_kills: 0,
             haunt: Haunt::new(seed ^ 0x4a0f7),
+            npcs: Npcs::new(seed ^ 0x9bc5),
             seed: seed,
             senses: (1.0, 1.0),
             scratch: Vec::new(),
@@ -748,6 +760,7 @@ impl Survival {
         self.knock_doors(world);
         self.thump_blocks(world);
         self.bash_forts(world);
+        self.npcs_step(&s, world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
@@ -781,6 +794,10 @@ impl Survival {
                 self.loot_step(&s, world, ch, boom);
                 self.craft_step(&s, world);
                 self.player.on_foot = false;
+            }
+            // (NPCs' tracers and marks age also where the player's hands do nothing)
+            if self.npcs.on && (stands || (on_foot && self.hide.is_some())) {
+                self.fight.age(dt);
             }
             self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
@@ -1215,6 +1232,9 @@ impl Survival {
         }
         if word == "fort" {
             return Some(self.fort_command(arg));
+        }
+        if word == "npc" {
+            return Some(self.npc_command(arg));
         }
         if word == "heal" {
             self.needs = Needs::new();
