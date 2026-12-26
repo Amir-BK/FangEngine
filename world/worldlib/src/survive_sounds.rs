@@ -5,18 +5,21 @@
 use fang::rng::Rng;
 use survival::breaking;
 use survival::building;
+use survival::collapse;
 use survival::fit;
 use survival::foe;
 use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
 use survival::timber;
 use survival::weapon;
+use worldgen::edits::chunk_of;
 
 use crate::boatmodel::ROW;
 use crate::boats::Driven;
 use crate::fleet::WRECK;
 use crate::fleetair;
 use crate::game::Game;
+use crate::housechange;
 use crate::ladders::RUNG;
 use crate::mob::Mob;
 use crate::obstacle::Obstacle;
@@ -33,13 +36,16 @@ const VOICE_FAR: f64 = 2000.0; // and its voice this near
 const MOANS_MOST: usize = 3; // so many moan at once,
 const CALLS_MOST: usize = 4; // and beside them so many call out
 const OARS_FAR: f64 = 4000.0; // game units (120 m): another's oars are not heard from farther off
-const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is, but for a felled tree's
+const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is, but for a felled tree's and a house's
 const TREE_KEEP: f32 = 5.4; // which lasts as long as the tallest takes to fall (timber.patch's `once`)
+const HOUSE_KEEP: f32 = 5.6; // house.patch's `once`
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
 const HEART_FROM: f64 = 35.0; // health below which one hears it
 const FIRST_KEY: u32 = 0x10000;
 const SMALL_TREE: f32 = 100.0; // game units: the heights of timber.patch's size 0 (3 m)
 const TALL_TREE: f32 = 833.0; // and 1 (25 m)
+const LOW_HOUSE: f32 = 100.0; // game units: the heights of house.patch's size 0, one storey,
+const HIGH_HOUSE: f32 = 300.0; // and 1, three
 const CRASH_NEAR: f32 = 40.0; // metres within which an aircraft's crash is as loud as its patch
 const FLEW: f32 = 3.0; // seconds after it was last in the air that a wreck of it is heard to come down
 
@@ -155,6 +161,25 @@ fn blade(w: u8) -> bool {
 
 fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt()
+}
+
+// Is the player in the house whose footprint holds (x, y): in one that stands, or in the rubble of one that has just given way?
+fn in_that_house(game: &Game, x: f64, y: f64) -> bool {
+    let c = &game.ch;
+    if game.world.ruins.list.iter().any(|r| r.over(c.x, c.y, 0.0) && r.over(x, y, 0.0)) {
+        return true;
+    }
+    let (cx, cy) = (chunk_of(c.x), chunk_of(c.y));
+    for dy in -1..2 {
+        for dx in -1..2 {
+            if let Some(i) = game.world.get(cx + dx, cy + dy) {
+                if game.world.slots[i].open.iter().any(|h| h.indoors(c.x, c.y, c.z + 30.0) && housechange::over(&h.spec, x, y, 0.0)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 // A zombie's voice goes where the zombie goes. True: it is over, for that one is gone, or dead and this is not its last breath.
@@ -762,7 +787,10 @@ impl Once {
             EventKind::TreeCreaks => self.tree(game, "creak", chest, 8.0, e.amount),
             EventKind::TreeFalls => self.tree(game, "falls", chest, 14.0, e.amount),
             EventKind::TreeDown => self.tree(game, "down", chest, 13.0, e.amount),
-            EventKind::HouseGroans | EventKind::HouseCracks | EventKind::HouseFalls => self.quiet.push((e.kind, "no patch yet")),
+            // a house that will not stand: the taller the deeper and farther heard (amount: how high it is, below 0 if it is of wood)
+            EventKind::HouseGroans => self.house(game, "groan", e, 14.0),
+            EventKind::HouseCracks => self.house(game, "cracks", e, 18.0),
+            EventKind::HouseFalls => self.house(game, "falls", e, 60.0),
         }
     }
 
@@ -773,6 +801,19 @@ impl Once {
         r.keep = TREE_KEEP;
         r.inputs.push(("size", size));
         r.inputs.push(("falls_for", timber::falls_in(high) as f32));
+    }
+
+    // At the middle of its footprint. In it one hears it all round and undulled; from another house it comes through the walls.
+    fn house(&mut self, game: &Game, preset: &'static str, e: Event, near: f32) {
+        let size = ((e.amount.abs() as f32 - LOW_HOUSE) / (HIGH_HOUSE - LOW_HOUSE)).max(0.0).min(1.0);
+        let i = self.ring(game, "house", preset, (e.x, e.y, e.z + CHEST), near * (0.8 + 0.4 * size), 1.0);
+        let r = &mut self.rings[i];
+        r.inside = if in_that_house(game, e.x, e.y) { None } else { Some(false) };
+        r.keep = HOUSE_KEEP;
+        r.inputs.push(("size", size));
+        r.inputs.push(("wood", if e.amount < 0.0 { 1.0 } else { 0.0 }));
+        r.inputs.push(("warn_for", collapse::CRACKS as f32));
+        r.inputs.push(("falls_for", collapse::TAKES as f32));
     }
 
     // The zombies near by: they moan now and then, more often when they are after somebody, and one hears them walk.

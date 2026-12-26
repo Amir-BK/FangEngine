@@ -50,6 +50,7 @@ mod sights;
 mod signal;
 mod thrill;
 mod treesounds;
+mod housesounds;
 mod sites;
 mod steady;
 mod swim;
@@ -108,6 +109,7 @@ fn main() {
     if part("director") { director::run(&mut c); }
     if part("thrill") { thrill::run(&mut c); }
     if part("treesounds") { treesounds::run(&mut c); }
+    if part("housesounds") { housesounds::run(&mut c); }
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }

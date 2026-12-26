@@ -81,7 +81,7 @@ play_all() {
     "$bin" play ${s//:/ } "$dir" > "$dir/${s//:/-}.txt" & pids+=($!)
   done
   # what is played once: four takes of each; one job a patch, and a step on each kind of ground
-  for m in gun door blow handling voice step thunder fire siren chute bell timber; do {
+  for m in gun door blow handling voice step thunder fire siren chute bell timber house; do {
     st=0
     for s in $(sed -n 's/^preset //p' sounds/$m.presets); do
       if [ $m = step ]; then
@@ -90,6 +90,8 @@ play_all() {
         for g in "0.05 1" "0.3 0.15" "1 0"; do "$bin" play thunder $s takes "$dir" far=${g% *} crack=${g#* } > "$dir/thunder-far${g% *}.txt" || st=1; done
       elif [ $m = timber ]; then
         for g in "0 1.3" "0.5 2.7" "1 4.1"; do "$bin" play timber $s takes "$dir" size=${g% *} falls_for=${g#* } > "$dir/timber-$s-size${g% *}.txt" || st=1; done
+      elif [ $m = house ]; then
+        for g in "0 0" "1 0" "0 1" "1 1"; do "$bin" play house $s takes "$dir" size=${g% *} wood=${g#* } > "$dir/house-$s-size${g% *}-wood${g#* }.txt" || st=1; done
       else "$bin" play $m $s takes "$dir" > "$dir/$m-$s-takes.txt" || st=1; fi
     done
     exit $st; } & pids+=($!)
@@ -116,5 +118,5 @@ if [ $# -gt 0 ]; then
 fi
 status=0
 play_all build/hear-rustc "$O" || status=1
-for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/{wind,flutter,bicycle,rain,gale,river}-*.txt "$O"/{thunder,gun,door,blow,handling,voice,step,chute,bell,timber}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
+for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/{wind,flutter,bicycle,rain,gale,river}-*.txt "$O"/{thunder,gun,door,blow,handling,voice,step,chute,bell,timber,house}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
 exit $status

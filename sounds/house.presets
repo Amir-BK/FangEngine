@@ -1,0 +1,25 @@
+preset groan
+label The house shifts: a warning
+shift 1
+level 1.3
+lasts 1.5
+grows 0.4
+
+preset cracks
+label It cracks, faster and faster, before it goes
+snaps 1
+litter 1
+swell 1
+lasts 0
+warned 1
+
+preset falls
+label It comes down
+blow 1
+roar 1
+roof 1
+settle 1
+dust 1
+level 2.2
+lasts 4.3
+grows 0.5
