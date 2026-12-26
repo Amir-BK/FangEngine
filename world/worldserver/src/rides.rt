@@ -3,6 +3,8 @@
 //! the clients call too. What a list of records may be is areas' (fleet.rt), and only the functions of `records` change it. Where a player
 //! sits is in the records and nowhere else.
 //!
+//! Boats and the ferry are vehicles as cars are (V4d): the ferry's deck is something to stand on only while she lies.
+//!
 //! A vehicle is in use from the first one who gets in until nobody sits in it and it has come to rest. In use it is ROLLS and solid to
 //! nobody. The lists of what is solid change only here: in `board` and `rest`, after everybody has moved, and in `recall`, before anybody is there.
 
@@ -11,6 +13,7 @@ use areas::fleet::{self, Home, Sat, Vehicle, FLEET_MOST};
 use areas::resets::{self, Eye};
 use records::Records;
 use wire::tell::{Roll, Tell, RIDE_MOST};
+use worldlib::boatmodel;
 use worldlib::fleet::{self as rules, Home as Seeds, Ride, Stand};
 use worldlib::fleetair;
 use worldlib::obstacle::Obstacle;
@@ -66,7 +69,7 @@ pub struct Sound {
     pub by: u16,
 }
 
-/// A car or an aircraft that moves: its record's number, where it is, and how fast it is heard to go (as wire's Roll has it, how far from
+/// A car, a boat with an engine or an aircraft that moves: its record's number, where it is, and how fast it is heard to go (as wire's Roll has it, how far from
 /// 32768: eighths of a game unit a second). An aircraft that moves is heard as the loudest car, whatever its speed.
 #[derive(Clone, Copy)]
 pub struct Motor {
@@ -188,6 +191,8 @@ pub struct Rides {
     crashed: Vec<u16>,
     /// Each wreck that lies, by its record's number, and when it came to lie: it goes so long after that, not after the last one was in it.
     lain: Vec<(u32, u64)>,
+    /// A boat has come to lie in this step: her boxes are solid, also where somebody swims.
+    laid: bool,
 }
 
 /// Metres a second, of a speed as wire's Roll has it (32768 and 8 times the game units a second; a unit is 3 cm).
@@ -272,7 +277,7 @@ fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
 
 impl Rides {
     pub fn new() -> Rides {
-        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new(), crashed: Vec::new(), lain: Vec::new() }
+        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new(), crashed: Vec::new(), lain: Vec::new(), laid: false }
     }
 
     /// The records for a save.
@@ -340,12 +345,31 @@ impl Rides {
         if s.at < all.len() { Some(all[s.at].home.kind) } else { None }
     }
 
-    /// The cars and aircraft that move now, with somebody at them or without. (A wreck that falls runs no engine.)
+    /// What the vehicle is that a player sits in, by its record's `style` (of a boat: boatmodel's ROW, MOTOR or FERRY). None: on foot.
+    pub fn style_of(&self, who: u16) -> Option<u8> {
+        let s = self.sat(who)?;
+        let all = self.records.all();
+        if s.at < all.len() { Some(all[s.at].style) } else { None }
+    }
+
+    /// Has a boat come to lie since this was asked last?
+    pub fn laid(&mut self) -> bool {
+        let laid = self.laid;
+        self.laid = false;
+        laid
+    }
+
+    /// The cars, motor boats, ferry and aircraft that move now, with somebody at them or without. (A wreck that falls runs no engine, and a
+    /// rowing boat has none.)
     #[unconfined]
     pub fn motors(&self, world: &World) -> Vec<Motor> {
         let mut out: Vec<Motor> = Vec::new();
         for u in self.used.iter() {
-            if u.ride.kind() == rules::CAR {
+            let motor_boat = match u.ride {
+                Ride::Boat(r) => r.kind != boatmodel::ROW,
+                _ => false,
+            };
+            if u.ride.kind() == rules::CAR || motor_boat {
                 let speed = rules::rolls(&u.ride).speed;
                 let eighths = if speed >= 32768 { speed - 32768 } else { 32768 - speed };
                 if eighths > 0 {
@@ -553,6 +577,8 @@ impl Rides {
         if id == 0 {
             return Out::Not;
         }
+        // (so that the last one off the ferry finds a deck under him, she lies first)
+        let lies = self.lies_for(world, id);
         let spot = match self.ride_of(id) {
             Some(ride) => {
                 let c = ride.chunk();
@@ -562,6 +588,9 @@ impl Rides {
             None => None,
         };
         if spot.is_none() && !forced {
+            if let Some(stand) = lies {
+                world.fleet_put(id, &Stand { how: rules::ROLLS, ..stand });
+            }
             return Out::Stays;
         }
         if self.records.leave(who, now).is_none() {
@@ -572,6 +601,56 @@ impl Rides {
             Some(feet) => Out::Beside(feet),
             None => Out::Nowhere,
         }
+    }
+
+    /// The ferry with one aboard only, slow enough that he gets out: she stops and lies from now on, and her deck is there. Answers how she stands.
+    #[unconfined]
+    fn lies_for(&mut self, world: &mut World, id: u32) -> Option<Stand> {
+        let k = self.using(id)?;
+        if k >= self.used.len() || !self.used[k].ride.slow() {
+            return None;
+        }
+        let mut boat = match self.used[k].ride {
+            Ride::Boat(r) => r,
+            _ => return None,
+        };
+        if boat.kind != boatmodel::FERRY {
+            return None;
+        }
+        let i = fleet::find(self.records.all(), id)?;
+        let all = self.records.all();
+        if i >= all.len() {
+            return None;
+        }
+        let v = &all[i];
+        let mut aboard: u8 = 0;
+        let mut place: usize = 0;
+        while place < v.seats.len() && place < 8 {
+            if v.seats[place] != 0 {
+                aboard = aboard.saturating_add(1);
+            }
+            place += 1;
+        }
+        if aboard != 1 {
+            return None;
+        }
+        // (nothing moves her, and nothing is pressed: 0 is 0.0 in the bits of f64)
+        boat.vx = 0;
+        boat.vy = 0;
+        boat.rate = 0;
+        boat.wheel = 0;
+        boat.engine = 0;
+        boat.stuck = 0;
+        let ride = Ride::Boat(boat);
+        let stand = rules::stands(&ride, &seeds(v.home), [v.style, v.look, v.paint]);
+        world.fleet_put(id, &stand);
+        let c = ride.chunk();
+        let _ = self.records.moved(i, stand.how, ride.bytes(), shifted(c[0]), shifted(c[1]));
+        if k < self.used.len() {
+            self.used[k] = Used { id, ride, rests: true };
+        }
+        self.laid = true;
+        Some(stand)
     }
 
     /// Out of the door of the aircraft that `who` sits in, if it flies: from every place. The seat is free, and this is the figure in the air.
@@ -590,8 +669,8 @@ impl Rides {
         Some(dive)
     }
 
-    /// Where `who` would stand who sits in an aircraft that flies, if it had to get out here. None: it sits in none; Some(None): there is no
-    /// ground to stand on below.
+    /// Where `who` would stand who sits in an aircraft that flies or in a boat that is in use, for a save: below the one, beside the other, and on
+    /// the ferry's deck, which is there again when she lies after a restart. None: it sits in neither; Some(None): there is nowhere to stand.
     #[unconfined]
     pub fn grounds(&self, world: &World, who: u16, near: &mut Vec<Obstacle>) -> Option<Option<Feet>> {
         let (id, place) = self.seated(who);
@@ -599,16 +678,22 @@ impl Rides {
             return None;
         }
         let ride = self.ride_of(id)?;
-        if !ride.flies() {
+        if let Ride::Boat(r) = ride {
+            if r.kind == boatmodel::FERRY {
+                // (the first place at her rail)
+                return Some(Some(rules::seat(world, &ride, 1)));
+            }
+        } else if !ride.flies() {
             return None;
         }
         Some(rules::beside(world, &ride, place, true, near))
     }
 
     /// Board: gets `who`, who stands at `feet`, into a vehicle, or over to another place of the one it is in. `free`: it may get into one
-    /// from where it is. `eyes`: where players are, for making room. Answers where it sits now; None: nothing has changed.
+    /// from where it is. `swims`: it is in the water, and gets into nothing but a boat. `eyes`: where players are, for making room. Answers where
+    /// it sits now; None: nothing has changed.
     #[unconfined]
-    pub fn board(&mut self, world: &mut World, who: u16, feet: &Feet, free: bool, want: Want, eyes: &[Eye], now: u64, near: &mut Vec<Obstacle>) -> Option<Feet> {
+    pub fn board(&mut self, world: &mut World, who: u16, feet: &Feet, free: bool, swims: bool, want: Want, eyes: &[Eye], now: u64, near: &mut Vec<Obstacle>) -> Option<Feet> {
         let home = Home { kind: want.kind, area_x: want.area_x, area_y: want.area_y, n: want.n };
         let (inside, own) = self.seated(who);
         if inside != 0 {
@@ -659,7 +744,7 @@ impl Rides {
             }
             None => (0, rules::seeded(world, &seeds(home))?),
         };
-        if !rules::reaches(world, feet, &stand, near) {
+        if (swims && stand.home.kind != rules::BOAT) || !rules::reaches(world, feet, &stand, near) {
             return None;
         }
         let id = if id != 0 {
@@ -863,6 +948,9 @@ impl Rides {
             match put {
                 Some((i, stand)) => {
                     world.fleet_put(u.id, &stand);
+                    if stand.home.kind == rules::BOAT {
+                        self.laid = true;
+                    }
                     let c = u.ride.chunk();
                     let _ = self.records.moved(i, stand.how, u.ride.bytes(), shifted(c[0]), shifted(c[1]));
                     self.news.push(u.id);
