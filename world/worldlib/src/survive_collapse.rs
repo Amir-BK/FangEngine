@@ -2,16 +2,23 @@
 // little of it holds. Which house it is and where its rubble lies: ruins.rs; the numbers: survival::collapse; where its pieces go: survive_break.rs. A world
 // in which no house loses a piece is as it was. Ours, not ZombieGame's.
 
+use survival::bag::{Entry, Stack};
 use survival::breaking;
+use survival::building;
 use survival::collapse;
+use survival::craft::{self, Output};
 use survival::foe;
+use survival::item::ItemId;
+use survival::loot;
+use survival::structure;
 use survival::timber;
 
 use crate::airdrop::Air;
 use crate::character::Character;
 use crate::housechange;
-use crate::housewalk::HouseWalk;
-use crate::ruins;
+use crate::housewalk::{to_world, HouseWalk};
+use crate::ruins::{self, Ruin};
+use crate::shelves::house_key;
 use crate::survive::{EventKind, Survival};
 use crate::survive_foes::Zombie;
 use crate::town::{self, HouseSpec};
@@ -35,11 +42,15 @@ pub(crate) fn under(s: &HouseSpec, x: f64, y: f64, z: f64, margin: f64) -> u8 {
     }
 }
 
-// Of a house that is on its way down: whom it has hurt already, so that nobody is hurt again when it lies.
+const MOST_STACKS: usize = 16; // that lie in the rubble of what was in a house
+const OUT_OF_STUBS: f64 = 24.0; // from the walls, where nothing of them stands on
+
+// Of a house that is on its way down: whom it has hurt already, so that nobody is hurt again when it lies, and what will lie in its rubble then.
 struct Falling {
     lot: (f64, f64),
     player: bool,
     npcs: Vec<u32>,
+    stacks: Vec<(Stack, Vec<Entry>)>,
 }
 
 // What survival keeps of the houses that give way.
@@ -92,10 +103,11 @@ impl Survival {
             let (s, x, y) = (r.spec, r.x, r.y);
             if told == ruins::FALLS {
                 world.ruins.list[k].told = ruins::HEARD;
-                self.house_falls(ch, before, &s, x, y);
+                self.house_falls(world, ch, before, k);
             } else if told == ruins::HEARD && lies {
                 world.ruins.list[k].told = ruins::LANDED;
-                self.house_lands(world, ch, &s, x, y);
+                let stacks = self.house_lands(world, ch, &s, x, y);
+                self.lay_in_rubble(&world.ruins.list[k], stacks);
             }
         }
         // (one that `undo` has put back)
@@ -103,12 +115,14 @@ impl Survival {
         self.collapse.falling.retain(|f| list.iter().any(|r| r.spec.lcx == f.lot.0 && r.spec.lcy == f.lot.1));
     }
 
-    // It gives way: whoever is in it is hit, and the zombies in it are under it for good.
-    fn house_falls(&mut self, ch: &Character, before: (f64, f64, f64), s: &HouseSpec, x: f64, y: f64) {
+    // It gives way: whoever is in it is hit, the zombies in it are under it for good, and what was in and on it goes under with it.
+    fn house_falls(&mut self, world: &mut World, ch: &Character, before: (f64, f64, f64), k: usize) {
+        let (s, x, y) = (world.ruins.list[k].spec, world.ruins.list[k].x, world.ruins.list[k].y);
+        let s = &s;
         let amount = if ruins::stuff_of(s) == Some(breaking::SIDING) { s.base - s.top() } else { s.top() - s.base };
         self.event(EventKind::HouseFalls, x, y, s.base, amount);
         self.foes.noise(x, y, s.base, collapse::FALL_HEARD);
-        let mut hit = Falling { lot: (s.lcx, s.lcy), player: false, npcs: Vec::new() };
+        let mut hit = Falling { lot: (s.lcx, s.lcy), player: false, npcs: Vec::new(), stacks: Vec::new() };
 
         let near = (before.0 - ch.x).abs() < 60.0 && (before.1 - ch.y).abs() < 60.0;
         let z = if near { before.2.max(ch.z) } else { ch.z };
@@ -150,13 +164,174 @@ impl Survival {
         for z in died.iter() {
             self.collapse_kill(z);
         }
+        hit.stacks = self.what_is_left(&world.ruins.list[k]);
+        self.built_left(world, k, &mut hit.stacks);
         self.collapse.falling.push(hit);
     }
 
-    // It lies: whoever stood by it is struck by what flew, once.
-    fn house_lands(&mut self, world: &World, ch: &Character, s: &HouseSpec, x: f64, y: f64) {
+    // Of what lay in the house's furniture, as it would have been found now, and of what lay on its floors, a third: those stacks. The rest is gone.
+    fn what_is_left(&mut self, r: &Ruin) -> Vec<(Stack, Vec<Entry>)> {
+        let s = &r.spec;
+        let mut all: Vec<(Stack, Vec<Entry>)> = Vec::new();
+        let (hx, hy) = house_key(s);
+        for h in self.loot.shelves.houses.iter_mut() {
+            if h.hx == hx && h.hy == hy {
+                for t in h.things.iter() {
+                    all.push((t.stack, Vec::new()));
+                }
+                h.things.clear();
+            }
+        }
+        let mut write = 0;
+        for read in 0..self.loot.ground.len() {
+            let g = &self.loot.ground[read];
+            if housechange::over(s, g.x, g.y, 0.0) && g.z > s.base - 100.0 {
+                all.push((g.stack, g.cargo.clone()));
+            } else {
+                self.loot.ground.swap(write, read);
+                write += 1;
+            }
+        }
+        self.loot.ground.truncate(write);
+
+        let most = ((all.len() as f64 * collapse::LOOT_LEFT).ceil() as usize).min(MOST_STACKS);
+        let mut chosen: Vec<(f64, usize)> = Vec::new();
+        for n in 0..all.len() {
+            let draw = r.draw(n as i32, 40);
+            if draw < collapse::LOOT_LEFT {
+                chosen.push((draw, n));
+            }
+        }
+        chosen.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        chosen.iter().take(most).map(|c| (all[c.1].0, all[c.1].1.clone())).collect()
+    }
+
+    // What the player built in and on it is gone; half of what it was made of lies in the rubble.
+    fn built_left(&mut self, world: &mut World, k: usize, stacks: &mut Vec<(Stack, Vec<Entry>)>) {
+        let s = world.ruins.list[k].spec;
+        let mut made: Vec<(ItemId, u32)> = Vec::new();
+        let add = |made: &mut Vec<(ItemId, u32)>, what: ItemId, count: u16| {
+            if count > 0 {
+                match made.iter().position(|m| m.0 == what) {
+                    Some(i) => made[i].1 += count as u32,
+                    None => made.push((what, count as u32)),
+                }
+            }
+        };
+
+        // cubes, as taking them back would give
+        let mut i = 0;
+        while i < world.blocks.list.len() {
+            let b = world.blocks.list[i];
+            if housechange::over(&s, b.x, b.y, building::SIDE * 0.5) {
+                let _ = world.blocks.remove(i);
+                let d = building::def(b.kind);
+                if b.left > building::WHOLE {
+                    add(&mut made, d.item, d.cost);
+                }
+                self.foes.forget_ways();
+            } else {
+                i += 1;
+            }
+        }
+        // boards, patches and bars
+        for f in world.ruins.list[k].forts.iter() {
+            for n in 0..f.stage {
+                let stage = structure::stage(f.kind, n);
+                if n + 1 < f.stage || structure::whole_enough(f.kind, f.stage, f.hp) {
+                    for p in stage.parts.iter() {
+                        add(&mut made, p.item, p.count);
+                    }
+                } else {
+                    for p in breaking::remains(stage.stuff, 1.0) {
+                        add(&mut made, p.0, p.1);
+                    }
+                }
+            }
+            if f.planned {
+                let next = f.next();
+                for n in 0..next.parts.len() {
+                    add(&mut made, next.parts[n].item, f.filled[n]);
+                }
+            }
+        }
+        // what was crafted and stands there, and what is only planned
+        let mut i = 0;
+        while i < self.craft.props.len() {
+            let p = &self.craft.props[i];
+            let (kind, there) = (p.kind, housechange::over(&s, p.x, p.y, 0.0));
+            if !there {
+                i += 1;
+                continue;
+            }
+            for id in 0..craft::count(true) {
+                let r = craft::def(id as u8);
+                if let Output::Prop(made_kind) = r.out {
+                    if made_kind == kind {
+                        for n in 0..r.part_count {
+                            add(&mut made, r.parts[n].item, r.parts[n].count);
+                        }
+                    }
+                }
+            }
+            self.craft.props.remove(i);
+        }
+        let mut i = 0;
+        while i < self.craft.blueprints.len() {
+            let b = &self.craft.blueprints[i];
+            if !housechange::over(&s, b.x, b.y, 0.0) {
+                i += 1;
+                continue;
+            }
+            let r = craft::def(b.recipe);
+            for n in 0..r.part_count {
+                add(&mut made, r.parts[n].item, b.filled[n]);
+            }
+            let id = b.id;
+            self.craft.blueprints.remove(i);
+            if self.craft.active == Some(id) {
+                self.craft.active = None;
+            }
+            if self.craft.assembling == Some(id) {
+                self.craft.assembling = None;
+                self.craft.by_key = false;
+            }
+        }
+
+        let mut list: Vec<Stack> = Vec::new();
+        for (what, count) in made {
+            let half = (count as f64 * collapse::BUILT_LEFT) as u32;
+            if half > 0 {
+                loot::put_in(&mut list, Stack { item: what, count: half.min(u16::MAX as u32) as u16 });
+            }
+        }
+        for stack in list {
+            stacks.push((stack, Vec::new()));
+        }
+    }
+
+    // It lies in its rubble now: each stack at a place of its own, on top. What came to lie there while it fell is lifted onto it.
+    fn lay_in_rubble(&mut self, r: &Ruin, stacks: Vec<(Stack, Vec<Entry>)>) {
+        let s = &r.spec;
+        for g in self.loot.ground.iter_mut() {
+            if let Some(top) = r.top(g.x, g.y, 1.0).filter(|_t| housechange::over(s, g.x, g.y, 0.0)) {
+                g.z = g.z.max(top);
+            }
+        }
+        let inset = OUT_OF_STUBS;
+        for n in 0..stacks.len() {
+            let u = (r.draw(n as i32, 41) - 0.5) * (s.w - 2.0 * inset).max(0.0);
+            let v = (r.draw(n as i32, 42) - 0.5) * (s.d - 2.0 * inset).max(0.0);
+            let (x, y) = to_world(s, s.shift + u, s.front_b - s.d * 0.5 + v);
+            let z = r.top(x, y, 1.0).unwrap_or(s.base);
+            let _ = self.loot.lay(x, y, z, stacks[n].0, stacks[n].1.clone());
+        }
+    }
+
+    // It lies: whoever stood by it is struck by what flew, once. Returns what is to lie in the rubble.
+    fn house_lands(&mut self, world: &World, ch: &Character, s: &HouseSpec, x: f64, y: f64) -> Vec<(Stack, Vec<Entry>)> {
         let lot = (s.lcx, s.lcy);
-        let mut hit = Falling { lot: lot, player: false, npcs: Vec::new() };
+        let mut hit = Falling { lot: lot, player: false, npcs: Vec::new(), stacks: Vec::new() };
         if let Some(k) = self.collapse.falling.iter().position(|f| f.lot == lot) {
             hit = self.collapse.falling.remove(k);
         }
@@ -202,6 +377,7 @@ impl Survival {
             let p = n.place();
             !(n.dead && n.air == Air::No && under(s, p[0], p[1], p[2], 0.0) != CLEAR)
         });
+        hit.stacks
     }
 
     // One that a falling house has killed counts as the player's.

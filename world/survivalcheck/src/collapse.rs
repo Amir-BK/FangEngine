@@ -1,15 +1,20 @@
 // Houses that give way: how many pieces and blows they bear, what does not count, the warning, and a world that takes no more changes.
 
-use fang::host::KEY_UP;
+use fang::host::{KEY_E, KEY_UP};
 use fang::math::atan2;
 use survival::breaking;
+use survival::building;
 use survival::collapse;
+use survival::craft;
 use survival::foe;
+use survival::item::{self, ItemId};
 use survival::needs::Needs;
 use survival::npc::{Level, Nature, Role};
 use survival::senses::Mind;
 use survival::weapon;
 use worldgen::edits;
+use worldlib::blocks::{self, Built};
+use worldlib::survive_craft::CraftProp;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
 use worldlib::ruins;
@@ -518,6 +523,97 @@ fn others(c: &mut Check, g: &mut Game) {
     c.line(man.map_or(false, |m| !m.0 && (m.1 - (100.0 - collapse::INSIDE)).abs() < 1.0 && !m.2), &format!("a person in it is hurt as the player is, and is in no house after: {:?}", man));
 }
 
+// The stacks that lie where the house stood: how many, how many of them are of each of `what`, and how many are not up on the rubble and clear of the stubs.
+fn in_rubble(g: &Game, s: &HouseSpec, what: [ItemId; 2]) -> (usize, [u32; 2], usize) {
+    let (mut stacks, mut units, mut low) = (0, [0, 0], 0);
+    let r = match g.world.ruins.list.iter().find(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy) {
+        Some(r) => r,
+        None => return (0, units, 0),
+    };
+    for t in survival(g).loot.ground.iter() {
+        if !worldlib::housechange::over(s, t.x, t.y, 0.0) {
+            continue;
+        }
+        stacks += 1;
+        for n in 0..2 {
+            units[n] += if t.stack.item == what[n] { t.stack.count as u32 } else { 0 };
+        }
+        let (a, f) = worldlib::housewalk::to_local(s, t.x, t.y);
+        let stub = r.stubs().iter().any(|b| a > b.a0 && a < b.a1 && f > b.f0 && f < b.f1);
+        if r.top(t.x, t.y, 1.0).map_or(true, |top| (t.z - top).abs() > 1.0) || stub {
+            low += 1;
+        }
+    }
+    (stacks, units, low)
+}
+
+// Goes to each stack that lies where the house stood and presses E. Returns how many were picked up.
+fn takes_all(g: &mut Game, s: &HouseSpec) -> usize {
+    let lie: Vec<(u32, f64, f64, f64)> = survival(g).loot.ground.iter().filter(|t| worldlib::housechange::over(s, t.x, t.y, 0.0)).map(|t| (t.id, t.x, t.y, t.z)).collect();
+    let mut taken = 0;
+    for (id, x, y, z) in lie {
+        g.teleport(x - 20.0, y, 0.0);
+        g.ch.z = z;
+        g.boom.yaw = atan2(-1.0, 0.0);
+        g.ch.yaw = g.boom.yaw;
+        survival_mut(g).needs = Needs::new();
+        wait_on(g, 10);
+        for _n in 0..4 {
+            frame(g, &input(KEY_E, 0));
+            wait_on(g, 20);
+            if !survival(g).loot.ground.iter().any(|t| t.id == id) {
+                taken += 1;
+                break;
+            }
+            // (or a neighbour of it was nearer: the next press takes the next)
+        }
+    }
+    taken
+}
+
+// What is left in the rubble: of what was in the house, and of what was built there.
+fn what_is_left(c: &mut Check, g: &mut Game) {
+    let s = match a_home(g, 0) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let lay = point(&s, 0.5, 1.0, 300.0);
+    let z = g.world.footing(lay.0, lay.1);
+    stand_at(g, lay, z, false);
+    wait(g, 120);
+    let had = survival(g).things_in(&s).map_or(0, |t| t.len());
+    let floor = walk(g, (s.lcx, s.lcy)).map(|h| h.floor_z(0)).unwrap_or(s.base);
+    let what = [item::SCRAP, item::WOOD];
+    let down = bring_down(g, &s);
+    let (stacks, units, low) = in_rubble(g, &s, what);
+    let most = (had as f64 * collapse::LOOT_LEFT).ceil() as usize;
+    c.line(down && had > 0 && stacks > 0 && stacks <= most.min(16) && low == 0, &format!("of {} things in its furniture {} stacks lie in the rubble, on it and clear of the stubs ({} are not)", had, stacks, low));
+    let taken = takes_all(g, &s);
+    c.line(taken == stacks, &format!("standing on the rubble one takes them up with E: {} of {}", taken, stacks));
+    raise(g);
+    survival_mut(g).loot.ground.retain(|t| !worldlib::housechange::over(&s, t.x, t.y, 0.0));
+
+    // the same house, with 12 metal cubes, a campfire and a blueprint in it
+    wait(g, 120);
+    let mid = point(&s, 0.5, 0.5, 0.0);
+    for n in 0..12 {
+        let p = point(&s, 0.3 + 0.1 * (n % 4) as f64, 0.35 + 0.15 * (n / 4) as f64, 0.0);
+        let b = Built { kind: building::METAL, x: p.0, y: p.1, ux: s.fx, uy: s.fy, z: floor, foot: floor, turn: blocks::EAST, over: false, left: 1.0, hid: 0 };
+        if !g.world.blocks.add(b) {
+            println!("      cube {} finds no room", n);
+        }
+    }
+    let cubes = g.world.blocks.list.len() as u32;
+    survival_mut(g).craft.props.push(CraftProp { id: 9001, kind: craft::PROP_CAMPFIRE, x: mid.0, y: mid.1, z: floor, yaw: 0.0, age: 0.0, hp: 1.0, on: false });
+    let down = bring_down(g, &s);
+    let (with, more, low) = in_rubble(g, &s, what);
+    let (scrap, wood) = (more[0] - units[0], more[1] - units[1]);
+    // a metal cube costs 2 scrap, a campfire 3 wood and 1 cloth
+    let gone = g.world.blocks.list.is_empty() && survival(g).craft.props.is_empty();
+    c.line(down && gone && scrap == cubes && wood == 1 && low == 0 && with > stacks, &format!("{} metal cubes and a campfire in it are gone, and half of what they cost lies there as well: {} scrap and {} wood", cubes, scrap, wood));
+    raise(g);
+}
+
 pub fn run(c: &mut Check) {
     let mut g = game();
     thresholds(c, &mut g);
@@ -531,4 +627,6 @@ pub fn run(c: &mut Check) {
     the_player(c, &mut g);
     let mut g = game();
     others(c, &mut g);
+    let mut g = game();
+    what_is_left(c, &mut g);
 }
