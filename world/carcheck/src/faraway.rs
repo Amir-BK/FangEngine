@@ -4,11 +4,12 @@
 use worldgen::island;
 use worldgen::places;
 use worldgen::terrain::Ctx;
-use worldlib::afar::{Afar, BIKES_SEEN, CARS_SEEN};
+use worldlib::afar::{self, Afar, BIKES_SEEN, CARS_SEEN, LARGE_SEEN};
 use worldlib::bikes;
-use worldlib::boatmodel::FERRY;
+use worldlib::boatmodel::{FERRY, ROW};
 use worldlib::boats::{self, AT_FERRY};
 use worldlib::cars::Cars;
+use worldlib::convoy::Rolling;
 use worldlib::fleet::{Home, Stand, BIKE, BOAT, CAR, ROLLS, STANDS, WRECK};
 use worldlib::fleetair::{HELICOPTER, PLANE};
 use worldlib::flight;
@@ -216,6 +217,16 @@ pub fn check_shared(rep: &mut Report) {
     g.world.fleet_put(9, &moved);
     let sails = look(&mut a, &mut g);
     rep.check("f.ferry", there.len() == 1 && then.len() == 1 && then[0].0 == at.0 + 9000.0 && sails.len() == 0, "so is the ferry, from 5 km, at her landing and where she was left", &format!("{:?}, then {:?}, under way {:?}", there, then, sails));
+}
+
+// What is under way out there. A boat's oars and engine are told where a car has its nose and its lean.
+pub fn check_under_way(rep: &mut Report) {
+    let told = |kind: u8, style: u8| Rolling { id: 1, kind: kind, looks: [style, 0, 0], x: 5.0, y: 6.0, z: 70.0, angle: 0.5, pitch: 0.2, roll: -0.3, steer: 0.0, speed: 100.0, slows: false, seats: Vec::new() };
+    let car = afar::under_way(&told(CAR, 0), -1.5);
+    let row = afar::under_way(&told(BOAT, ROW), -1.5);
+    let ok = (car.at[2], car.pitch, car.roll) == (70.0, 0.2, -0.3) && (row.at[2], row.pitch, row.roll) == (-1.5, 0.0, 0.0);
+    let far = [afar::seen_from(&told(CAR, 0)), afar::seen_from(&told(BIKE, 0)), afar::seen_from(&told(BOAT, ROW)), afar::seen_from(&told(BOAT, FERRY))];
+    rep.check("f.sails", ok && far == [CARS_SEEN, BIKES_SEEN, CARS_SEEN, LARGE_SEEN], "a car under way far off is tilted as told, a boat lies level on the water; the ferry is seen as far as at her landing", &format!("the boat {} {} {}, {:?}", row.at[2], row.pitch, row.roll, far));
 }
 
 // The same while the cars are out of the game.

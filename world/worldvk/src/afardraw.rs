@@ -7,7 +7,8 @@ use fang::camera::Camera;
 use fang::math::{Mat4, Vec3};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_skinned, TreeInstance, Vertex, VERTEX_BYTES};
-use worldlib::afar::{Afar, Far, Meshes, BIKES_SEEN, CARS_SEEN};
+use worldlib::afar::{self, Afar, Meshes};
+use worldlib::chunk::WATER_Y;
 use worldlib::farmap::Layer;
 use worldlib::fleet::{BIKE, BOAT, CAR};
 use worldlib::game::Game;
@@ -124,25 +125,26 @@ impl AfarDraw {
             None => return,
         };
         for v in led.convoy.rolling.iter() {
-            let seen = if v.kind == BIKE { BIKES_SEEN } else { CARS_SEEN };
+            let seen = afar::seen_from(v);
             let (dx, dy) = (v.x - game.cam.x, v.y - game.cam.y);
             if (v.kind != CAR && v.kind != BIKE && v.kind != BOAT) || near(game, v.x, v.y) || dx * dx + dy * dy > seen * seen {
                 continue;
             }
-            let to = Vec3::new(((v.x - game.ox) * 0.01) as f32, (v.z * 0.01) as f32, ((v.y - game.oy) * 0.01) as f32) - camera.position;
+            let there = chunk_drawn(game, (v.x / 1000.0).floor() as i32, (v.y / 1000.0).floor() as i32);
+            let ground = if there { None } else { layer.and_then(|l| l.ground_at(v.x, v.y)) };
+            let water = if there { game.world.water(v.x, v.y) } else { ground.as_ref().map_or(WATER_Y, |g| g.h.max(WATER_Y)) };
+            let f = afar::under_way(v, water);
+            let to = Vec3::new(((v.x - game.ox) * 0.01) as f32, (f.at[2] * 0.01) as f32, ((v.y - game.oy) * 0.01) as f32) - camera.position;
             if to.dot(camera.forward()) < 0.0 {
                 continue;
             }
             let mut k = 1.0f32;
-            if !chunk_drawn(game, (v.x / 1000.0).floor() as i32, (v.y / 1000.0).floor() as i32) {
-                let rise = layer.and_then(|l| l.ground_at(v.x, v.y)).map_or(0.0, |g| ((g.h - v.z) * 0.01) as f32);
-                if rise > 0.0 {
-                    k = (1.0 + (rise + 0.1) / to.y.min(-0.001)).max(0.85);
-                }
+            let rise = ground.map_or(0.0, |g| ((g.h - f.at[2]) * 0.01) as f32);
+            if rise > 0.0 {
+                k = (1.0 + (rise + 0.1) / to.y.min(-0.001)).max(0.85);
             }
             let eye = camera.position;
             let nearer = Mat4::translation(eye).mul(&Mat4::scaling(k)).mul(&Mat4::translation(Vec3::ZERO - eye));
-            let f = Far { kind: v.kind, looks: if v.kind == CAR { v.looks } else { [v.looks[0], 0, v.looks[2]] }, at: [v.x, v.y, v.z], angle: v.angle, pitch: v.pitch as f32, roll: v.roll as f32, plane: None };
             self.verts.clear();
             let (mats, posed, verts) = (&mut self.skin_mats, &mut self.skin_posed, &mut self.verts);
             self.meshes.parts(game, &f, game.ox, game.oy, &mut |mesh, bones, model| push_skinned(mesh, bones, &nearer.mul(model), mats, posed, verts));

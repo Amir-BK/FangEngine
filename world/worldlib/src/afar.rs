@@ -23,6 +23,7 @@ use crate::carmodel::{PAINTS, WHEEL_X, WHEEL_Y};
 use crate::cars;
 use crate::farforest::{tile_ready, TILE_CHUNKS, TILE_GU};
 use crate::farhouses::PLAN_MARGIN;
+use crate::convoy::Rolling;
 use crate::fingerprint::Mix;
 use crate::fleet::{self, Home, Stand, BIKE, BOAT, CAR, HELICOPTER, PLANE};
 use crate::fleetair;
@@ -62,6 +63,25 @@ impl Far {
         for v in [self.at[0], self.at[1], self.at[2], self.angle] {
             m.word(v.to_bits());
         }
+    }
+}
+
+// Another's vehicle under way, as it is drawn out here. Of a boat the nose and the lean are told as other things (fleetboat::told: the oars and the
+// engine), and it floats on the water there, at `water`.
+pub fn under_way(v: &Rolling, water: f64) -> Far {
+    let looks = if v.kind == CAR { v.looks } else { [v.looks[0], 0, v.looks[2]] };
+    let (z, pitch, roll) = if v.kind == BOAT { (water, 0.0, 0.0) } else { (v.z, v.pitch as f32, v.roll as f32) };
+    Far { kind: v.kind, looks: looks, at: [v.x, v.y, z], angle: v.angle, pitch: pitch, roll: roll, plane: None }
+}
+
+// How far such a one is drawn, game units.
+pub fn seen_from(v: &Rolling) -> f64 {
+    if v.kind == BIKE {
+        BIKES_SEEN
+    } else if v.kind == BOAT && v.looks[0] == FERRY {
+        LARGE_SEEN
+    } else {
+        CARS_SEEN
     }
 }
 

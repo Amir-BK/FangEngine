@@ -72,8 +72,8 @@ impl Fences {
         }
     }
 
-    /// One that has lain for `after` seconds with nobody near stands again, one a step at the most. A vehicle that is near enough to be in it has
-    /// somebody near: its own.
+    /// One that has lain for `after` seconds with nobody near stands again, one a step at the most. A car that was left in its
+    /// place is in it then, which does not stop it (cardrive.rs).
     #[unconfined]
     pub fn stand_again(&mut self, world: &mut World, eyes: &[Eye], after: u64, now: u64) -> bool {
         let mut looks = 0;

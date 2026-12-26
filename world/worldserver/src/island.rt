@@ -22,7 +22,7 @@ use minds::choice::{gap, Place};
 use minds::standin::{is_refused, strikes, Fists};
 use std::time::Instant;
 use wire::tell::{Own, Piece, Tell};
-use worldlib::character::Character;
+use worldlib::character::{Character, BODY_RADIUS};
 use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::fleet;
@@ -1020,6 +1020,12 @@ impl Island {
                 let p = &self.players[at];
                 if p.here && p.placed && p.set && p.seat.dive.is_none() && !self.rides.aboard(p.who) {
                     let feet = p.feet;
+                    let [x, y, z] = feet.place();
+                    // (nearly always nobody: only then is the world round it needed)
+                    if m.by.touches(x, y, z, BODY_RADIUS).is_none() {
+                        at += 1;
+                        continue;
+                    }
                     let c = feet.chunk();
                     self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
                     if let Some(next) = fleet::pushed(&self.world, &mut self.body, &feet, &m.by, &mut self.near) {

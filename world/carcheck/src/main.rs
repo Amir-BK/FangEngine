@@ -1503,6 +1503,7 @@ fn main() {
         home::check(&mut rep);
         faraway::check(&mut rep);
         faraway::check_shared(&mut rep);
+        faraway::check_under_way(&mut rep);
         std::process::exit((rep.fails > 0) as i32);
     }
     if args.len() > 1 && args[1] == "streets" {
@@ -1531,6 +1532,7 @@ fn main() {
         home::check(&mut rep);
         faraway::check(&mut rep);
         faraway::check_shared(&mut rep);
+        faraway::check_under_way(&mut rep);
     }
     if !rich {
         check_camera(&mut rep);

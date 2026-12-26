@@ -29,9 +29,10 @@ use worldlib::world::World;
 ghost { from Rattle.wire.types use tell-Tell as ToldTell, tell-Roll as ToldRoll };
 ghost { from Rattle.areas.specs use all_of as areas_all_of, vehicle_short as areas_vehicle_short };
 
-/// Vehicles are told of within 1 km, as players are (main.rt), aircraft within 3 km (worldlib's TOLD_FROM), and so many at once at the most
-/// (wire's ROLLS_MOST).
-const SEEN_FROM: u32 = 33333;
+/// Bicycles are told of within 1 km, as players are (main.rt), cars within 3 km, as far as they are drawn (worldlib's afar.rs), boats, of which
+/// one is the ferry, and aircraft within 6 km (worldlib's TOLD_FROM), and so many at once at the most (wire's ROLLS_MOST).
+const BIKES_FROM: u32 = 33333;
+const CARS_FROM: u32 = 100000;
 const ROLLS_TOLD: usize = 64;
 
 /// What is heard once, by wire's Heard: a bicycle's bell, somebody who comes off a bicycle, a car that hits something.
@@ -1084,12 +1085,6 @@ impl Rides {
         went
     }
 
-    /// When the record at `i` was last got into or out of.
-    pub fn touched(&self, i: usize) -> u64 {
-        let all = self.records.all();
-        if i < all.len() { all[i].touched } else { 0 }
-    }
-
     /// Somebody is the first to get in: from here on it is in use, and solid to nobody.
     #[unconfined]
     fn start(&mut self, world: &mut World, id: u32, stand: &Stand) -> Ride {
@@ -1317,7 +1312,7 @@ impl Rides {
         Some(Tell::Ride { step, answered, id, kind: ride.kind(), bits })
     }
 
-    /// The vehicles in use within 1 km of `feet` (aircraft 3 km), without the one that `who` drives.
+    /// The vehicles in use that are told of to one at `feet`, without the one that `who` drives.
     #[unconfined]
     pub fn rolling(&self, world: &World, who: u16, feet: &Feet) -> Vec<Roll>
         ensures { length result ≤ 64 }
@@ -1326,7 +1321,8 @@ impl Rides {
         let drives = if place == 0 { inside } else { 0 };
         let mut list: Vec<Roll> = Vec::new();
         for u in self.used.iter() {
-            let from = if flies_at_all(u.ride.kind()) { fleetair::TOLD_FROM } else { SEEN_FROM };
+            let kind = u.ride.kind();
+            let from = if kind == rules::BIKE { BIKES_FROM } else if kind == rules::CAR { CARS_FROM } else { fleetair::TOLD_FROM };
             if u.id != drives && list.len() < ROLLS_TOLD && rules::seat(world, &u.ride, 0).within(feet, from) {
                 let r = rules::rolls(&u.ride);
                 list.push(Roll { id: u.id, x: r.x, y: r.y, z: r.z, angle: r.yaw, pitch: r.pitch, roll: r.roll, steer: r.wheel, speed: r.speed });

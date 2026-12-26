@@ -284,7 +284,7 @@ Who was saved where a vehicle stands now (all of staging's saves are from before
 | `Ask::Step { .., turn }` | as before, and the turn it was pressed in |
 | `Tell::Seated { turn, id, place }` | from now on this is one's turn; in that place of that vehicle, or on foot (`id` 0). Right before the report whose place is the new turn's ("The wiring") |
 | `Tell::Ride { step, answered, what, id, bits }` | after a `Now` for whoever drives or dives: the ride's bits (65 a car, 81 a bicycle, 85 a boat, 86 a dive, 184 an aircraft), which only worldlib reads. 15 a second: 1 to 3 KB/s for a driver |
-| `Tell::Rolls { step, list }` | what moves within 1 km (aircraft 3 km): number, place, heading, pitch and roll, the front wheels, the speed. 23 bytes each, at most 64 |
+| `Tell::Rolls { step, list }` | what moves within 3 km (bicycles 1 km, boats and aircraft 6 km): number, place, heading, pitch and roll, the front wheels, the speed. 23 bytes each, at most 64 |
 | `Tell::Stands { id, home, how, place, looks, seats }` | how a record is now: gone (the seed's stands there again), stands, lies to the left or right, or rolls; who sits where. **Told to everybody, wherever they are**: all of them on arrival, then each change right after a report, as a door's. 256 of them are 12 KB once, and nobody has to keep book of who has heard what |
 | `Tell::Broke { how, kind, x, y }` | a fence, a post or the like that a car went through: 1 just now, 2 it lies (on arrival), 0 it stands again; named by its kind and exact place (V4e) |
 
@@ -390,7 +390,7 @@ moving over, everything else is refused. Every try costs `HANDS`, whatever comes
 
 **Down:** after a fall the next `bikes::DOWN` inputs (24) are nothing pressed, counted from the one he fell with, so that a client that saw it coming counts the same.
 
-**Told, in this order**, in the step it happens in: `Seated` (before `Moved`, and before the report: the feet in the next `Now` are of that turn; on foot `place` says how: 0 got out, 1 fell and is down, 2 taken out), `Now`, `Herd`, for a driver `Ride` with the same `step` and `answered`, `Rolls` (those in use within 1 km but not the one he drives; not sent when there are none and were none in the last report), then `Stands` for each
+**Told, in this order**, in the step it happens in: `Seated` (before `Moved`, and before the report: the feet in the next `Now` are of that turn; on foot `place` says how: 0 got out, 1 fell and is down, 2 taken out), `Now`, `Herd`, for a driver `Ride` with the same `step` and `answered`, `Rolls` (those in use that are near enough to be seen, but not the one he drives; not sent when there are none and were none in the last report), then `Stands` for each
 record that is news, to everybody. A change of a record forces a report as a door's does. Whoever comes in gets all records after `Welcome`, before his first `Now`. Moving is no news: a `Stands` of one in use is where it was when somebody last got in or out.
 
 **The save:** `fleet::copy`. When it is read: `clear_seats`; a record is taken only if its ride can be read (`from_bytes`) and `seeded` still names its home with the same looks; one that rolled stands or lies where it was. The next number is above all of them.
@@ -537,7 +537,7 @@ A diver is in the same list: `id` is 2^31 + his number, and the fields are his: 
 #### As built: aircraft seen and heard
 
 - **One's own** (`worldlib/src/flightshown.rs`): `Flight::show` puts the plane between the last two steps, with what is left of a correction moving and turning the picture, and `Plane::show` (flightlib) lets the chase and fly-by cameras go on from where they were: at 60 pictures a second from 30 steps both move evenly (`check-cars`, `a.smooth`). The propeller turns by the engine's speed; no step has it. V changes the camera; a passenger has no dials, numbers or warnings, only the holding of F and "R Take the stick" while the first place is free. His look out of the cabin is from the seat in the two front places, and from outside the window at his side behind them: the cabins have no inside. `Game::show_fall` and `show_landing` move figure, camera and canopy as the game for one does; what a landing costs is the server's.
-- **The others'** are in `Flight::others`, once a frame: the flying ones of the convoy out to 3 km, with nobody aboard too; those that stand and the wrecks where records have them, and the seed's on their spots, as far as one's own parked one is seen in the game for one. One that stands is level on the ground at its spot; its height and pitch are settled once for each kind. A wreck lies by its record's `z`, `pitch` and `roll`. Aircraft are drawn with one's own (`main.rs`), the nearest first, none behind the camera and none that does not fit the frame's vertex buffer.
+- **The others'** are in `Flight::others`, once a frame: the flying ones of the convoy out to 6 km, with nobody aboard too; those that stand and the wrecks where records have them, and the seed's on their spots, as far as one's own parked one is seen in the game for one. One that stands is level on the ground at its spot; its height and pitch are settled once for each kind. A wreck lies by its record's `z`, `pitch` and `roll`. Aircraft are drawn with one's own (`main.rs`), the nearest first, none behind the camera and none that does not fit the frame's vertex buffer.
 - **Aboard** another's aircraft the figures sit at their places and are drawn within 90 m. The glass of both is opaque, so little of them is seen. Nobody who sits or dives is drawn on foot.
 - **Divers:** `flightshown::pose_diver` tips the figure and brings his legs under him; the canopies are made with one's own (`Game::parachute`), with less to them beyond 80 m, the colours by the player's number (one's own too). The name is over the canopy. No server says that somebody has landed where the client draws him: who is no longer told of and was lower than 6 m with a canopy out has come down there, and it lies for 8 s.
 - **Sounds:** the engines of the nearest two others within 3 km, with the Doppler that their speed over the ground gives. An aircraft that was in the air or rolling and whose record turns into a wreck is heard to crash, so a server need not say so. One's own engine, wind and canopy sound as in the game for one.
@@ -640,6 +640,18 @@ Protocol 12; the save stays format 6. The rules are worldlib's (`cardrive.rs`, `
 - **The picture** of the chunk is made again without the thing by the queue that makes chunks, so a few frames after `Broke`, twice the work of one chunk. What is solid changes at once.
 - **A picture of it** without a server: `bash tools/sea-shots.sh fence`.
 
+#### As built: the loose ends on the server
+
+`fences.rt` has the list of what lies; the rest is in `rides.rt`, `horde.rt` (zombies), `island.rt` (`make_way`: people) and `keeper.rt` (the console's words). Its scripted players are `netwalk/src/loose.rs` (`check-together.sh --only loose`) and the lane `runs` of `check-horde.sh`.
+
+- **The order in a step:** everybody moves; who is in the way of a car is pushed; what was broken is felled; what the keeper sends home goes; a car that waits becomes solid or rolls again; the zombies move, and fall. Then the report, the records and `Broke`. What has lain long enough stands again one a step at most.
+- **Only the server** pushes people and zombies and slows the car for a zombie, so a driver who runs one over is corrected by one `Ride`, and somebody who is pushed by the reports while it lasts. Nothing else of the drive is corrected, through fences too, with 100 ms of delay and 40 ms of unevenness.
+- **Who holds a car against one that waits** is put on free ground after a second, as one who holds it against a wall is.
+- **A car left where a fence lay** is in it when the fence stands again. That does not stop it: nothing that gives way stops a car that is in it already.
+- **The console** (`console.html`) lists the vehicles that somebody has touched, with a button that sends one home.
+- **Told to 3 km:** cars, since they are drawn as far ("Seen from very far away"); boats and aircraft to 6 km, bicycles to 1 km.
+- **For the owner to change:** what was broken stands again after a restart; people are pushed and not hurt, however fast the car.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").
@@ -687,6 +699,6 @@ The owner: vehicles should be drawn from very far away. Cars, bicycles and boats
 - **The list** (`worldlib/src/afar.rs`): what stands beyond the chunks its keeper draws, each once: never drawn twice, never missing. The seed's cars and bicycles are worked out from the seed by the functions the chunks use, nearest first, by tiles of 8 x 8 chunks. What the player moved comes from the keepers, what others moved from the server's records (every client has all of them). The seed's aircraft of a shared world are asked for by airfield, its boats one berth a frame.
 - **Which chunks can have a car** the plans of the towns say, for a whole tile at once (`parkedcars::may_park`): a chunk's context costs 0.3 ms, and only one chunk in fifty has a car. With that it is half a millisecond a frame while the ring fills (about 20 s after the start; the nearest 1.2 km at once), and 5 us a frame after.
 - **The drawing** (`worldvk/src/afardraw.rs`): one mesh for a chunk's cars, one for its bicycles, one for each of the others. Where its chunk is there it is an ordinary mesh, beyond it a landmark (`draw_landmark`). A car has a model of its own there, `carbody::speck`: the outline, windows, wheels and lamps of its shape in some 80 triangles, where the lighter of the two models near by has 1,600.
-- **What moves** out there (`draw_rolling`): the others' cars and boats are told of to 3 km, bicycles to 1 km, aircraft to 6 km. An empty aircraft in the air is seen to 6 km as well, with somebody in it or not, and so is its wreck.
+- **What moves** out there (`draw_rolling`): the others' cars are told of to 3 km, boats and aircraft to 6 km, bicycles to 1 km. An empty aircraft in the air is seen to 6 km as well, with somebody in it or not, and so is its wreck.
 - Nothing of it is a rule: no obstacle, no sound, nothing in a replay depends on it. Without the distant terrain (`FANG_VK_FAR=0`) there is none of it.
-- `carcheck` counts them against every car there is (`f.all`, `f.may`, `f.moved`, `f.shared`, `f.ferry`); `carcheck sizes` prints what it costs.
+- `carcheck` counts them against every car there is (`f.all`, `f.may`, `f.moved`, `f.shared`, `f.ferry`, `f.sails`); `carcheck sizes` prints what it costs.
