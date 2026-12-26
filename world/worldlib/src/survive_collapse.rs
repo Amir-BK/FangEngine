@@ -10,18 +10,21 @@ use survival::craft::{self, Output};
 use survival::foe;
 use survival::item::ItemId;
 use survival::loot;
+use survival::npcio::{Controls, GO_ON, TURN};
 use survival::structure;
 use survival::timber;
+use fang::math::atan2;
 use worldgen::edits;
 
 use crate::airdrop::Air;
-use crate::character::Character;
+use crate::character::{wrap_angle, Character};
 use crate::housechange;
 use crate::housewalk::{to_world, HouseWalk};
 use crate::ruins::{self, Ruin};
 use crate::shelves::house_key;
 use crate::survive::{EventKind, Survival};
 use crate::survive_foes::Zombie;
+use crate::survive_npcs::{Npc, Spot};
 use crate::things;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
@@ -46,6 +49,10 @@ pub(crate) fn under(s: &HouseSpec, x: f64, y: f64, z: f64, margin: f64) -> u8 {
 
 const MOST_STACKS: usize = 16; // that lie in the rubble of what was in a house
 const OUT_OF_STUBS: f64 = 24.0; // from the walls, where nothing of them stands on
+
+const KEEPS_OFF: f64 = 150.0; // NPCs do not stay nearer to the walls of a house that cracks or comes down
+const RUNS_TO: f64 = 250.0;   // and run so far from them
+pub(crate) const FLEES_IT: u8 = 250; // what their way is for then (none of npcio's places)
 
 // Of a house that is on its way down: whom it has hurt already, so that nobody is hurt again when it lies, and what will lie in its rubble then.
 struct Falling {
@@ -74,6 +81,61 @@ impl Collapses {
             self.asked.push((lot_x, lot_y));
         }
     }
+}
+
+impl Survival {
+    // NPCs do not stay in or by a house that cracks or is on its way down. True while `n` is getting away from one.
+    pub(crate) fn npc_flees(&mut self, world: &World, n: &mut Npc) -> bool {
+        let p = n.place();
+        let fleeing = n.going.goal.map_or(false, |g| g.what == FLEES_IT);
+        // (who has run stays off until it lies, and does not turn back at the first step past the line)
+        let keeps = if fleeing { RUNS_TO + KEEPS_OFF } else { KEEPS_OFF };
+        let near = |s: &HouseSpec| housechange::over(s, p[0], p[1], keeps) && p[2] < s.top() + town::far_rise(s) + 30.0;
+        let mut house: Option<HouseSpec> = None;
+        for c in world.ruins.cracks.iter() {
+            if near(&c.spec) {
+                house = Some(c.spec);
+            }
+        }
+        for r in world.ruins.list.iter() {
+            if !r.lies() && near(&r.spec) {
+                house = Some(r.spec);
+            }
+        }
+        match house {
+            Some(s) => {
+                if !fleeing {
+                    let (x, y) = housechange::beside(&s, p[0], p[1], RUNS_TO);
+                    n.going.go_to(Spot { what: FLEES_IT, id: 0, at: [x, y, world.footing(x, y)], worth: 1.0, side: 0 });
+                    n.day.stop();
+                }
+                true
+            }
+            None => {
+                if fleeing {
+                    n.going.stop();
+                }
+                false
+            }
+        }
+    }
+}
+
+// Legs and nothing else: towards the next point of its way, as fast as they will.
+pub(crate) fn run_on(n: &Npc, c: &mut Controls) {
+    let p = n.place();
+    let (dx, dy) = ((p[0] - n.going.next[0]) as f32, (p[1] - n.going.next[1]) as f32);
+    let turn = if dx * dx + dy * dy > 1.0 { wrap_angle(atan2(dx, dy) - n.look) } else { 0.0 };
+    c.turn = turn.max(-TURN).min(TURN);
+    c.ahead = if !n.going.there && turn.abs() < 1.0 && dx * dx + dy * dy > 1.0 { 1.0 } else { 0.0 };
+    c.aside = 0.0;
+    c.sprint = true;
+    c.sneak = false;
+    c.aim = false;
+    c.fire = false;
+    c.reload = false;
+    c.act = false;
+    c.goal = GO_ON;
 }
 
 impl World {

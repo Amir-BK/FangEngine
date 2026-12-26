@@ -743,6 +743,89 @@ fn many_and_public(c: &mut Check, g: &mut Game) {
     c.line(ok && none, &format!("a shop, a barn, a block of flats and a power station come down; the lighthouse, the ship and the {} kinds of outposts and airfields do not", outposts.len()));
 }
 
+// A place to stand, clear of walls and furniture, as far back as there is one in the part of the ground floor that begins `from` across.
+fn free_at_back(g: &mut Game, s: &HouseSpec, floor: f64, from: f64) -> (f64, f64) {
+    let mut near = Vec::new();
+    for row in 0..12 {
+        for k in 0..5 {
+            let at = point(s, from + 0.08 + 0.06 * k as f64, 0.1 + 0.07 * row as f64, 0.0);
+            let (mut x, mut y) = at;
+            g.world.collide_circle(&mut x, &mut y, 16.0, floor, &mut near);
+            if (x - at.0).abs() < 0.001 && (y - at.1).abs() < 0.001 {
+                return at;
+            }
+        }
+    }
+    point(s, 0.5, 0.5, 0.0)
+}
+
+// People do not stay: from the back of the largest home round here one is out and away before it gives way.
+fn they_run(c: &mut Check, g: &mut Game) {
+    let list = some_homes(g, 6000.0, 40);
+    let s = match list.iter().max_by(|a, b| (a.w * a.d).partial_cmp(&(b.w * b.d)).unwrap_or(std::cmp::Ordering::Equal)) {
+        Some(s) => *s,
+        None => return c.line(false, "there is a home"),
+    };
+    let street = point(&s, 0.5, 1.0, 700.0);
+    let z = g.world.footing(street.0, street.1);
+    before(g, &s);
+    stand_at(g, street, z, false);
+    wait(g, 60);
+    let floor = walk(g, (s.lcx, s.lcy)).map(|h| h.floor_z(0)).unwrap_or(s.base);
+    let sv = survival_mut(g);
+    sv.npcs.on = true;
+    sv.npcs.ghost = true;
+    sv.npcs.comes.on = false;
+    let mut ids = Vec::new();
+    // the two back corners, and one in the yard beside it
+    let backs = [free_at_back(g, &s, floor, 0.0), free_at_back(g, &s, floor, 0.6)];
+    let yard = point(&s, 0.5, 1.0, 60.0);
+    for (at, indoors) in [(backs[0], true), (backs[1], true), (yard, false)] {
+        let z = if indoors { floor } else { g.world.footing(at.0, at.1) };
+        let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Veteran, band: 0, number: 0, at: [at.0, at.1, z], indoors: indoors, yaw: 0.0, kit: false };
+        ids.push(match g.survival.as_mut() {
+            Some(sv) => sv.npc_spawn(&g.world, who),
+            None => 0,
+        });
+    }
+    wait(g, 2);
+    let cracks = g.world.crack(&s, collapse::CRACKS);
+    let mut frames = 0;
+    let mut out_at = [0u32; 3];
+    while frames < 600 && g.world.ruins.list.is_empty() {
+        quiet(g);
+        frames += 1;
+        let sv = survival(g);
+        for n in 0..3 {
+            if out_at[n] == 0 && sv.npcs.at(ids[n]).map_or(false, |i| {
+                let p = sv.npcs.list[i].place();
+                !worldlib::housechange::over(&s, p[0], p[1], 0.0)
+            }) {
+                out_at[n] = frames;
+            }
+        }
+    }
+    // where they are as it gives way
+    let sv = survival(g);
+    let mut who: Vec<(f64, f64)> = Vec::new();
+    for id in ids.iter() {
+        if let Some(i) = sv.npcs.at(*id) {
+            let n = &sv.npcs.list[i];
+            let p = n.place();
+            // (how far out of its walls)
+            let mut off = 0.0;
+            while !worldlib::housechange::over(&s, p[0], p[1], off) && off < 1000.0 {
+                off += 5.0;
+            }
+            who.push((n.needs.health, off));
+        }
+    }
+    let out = out_at.iter().take(2).all(|f| *f > 0 && (*f as f64) < collapse::CRACKS * 60.0);
+    let ok = cracks && out && who.len() == 3 && who.iter().all(|w| w.0 > 99.0 && w.1 > 0.0) && who[2].1 >= 150.0;
+    c.line(ok, &format!("from the back of a home of {:.1} x {:.1} m they are out after {:.1} and {:.1} s of its {:.0}, unhurt and {:.0} and {:.0} units off as it gives way; one that stood in the yard is {:.0} off",
+        s.w * 0.03, s.d * 0.03, out_at[0] as f64 / 60.0, out_at[1] as f64 / 60.0, collapse::CRACKS, who.first().map_or(0.0, |w| w.1), who.get(1).map_or(0.0, |w| w.1), who.get(2).map_or(0.0, |w| w.1)));
+}
+
 pub fn run(c: &mut Check) {
     let mut g = game();
     thresholds(c, &mut g);
@@ -764,4 +847,6 @@ pub fn run(c: &mut Check) {
     kept_and_given_back(c, &mut g);
     let mut g = game();
     many_and_public(c, &mut g);
+    let mut g = game();
+    they_run(c, &mut g);
 }
