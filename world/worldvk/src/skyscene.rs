@@ -12,6 +12,7 @@
 //   cabin    a passenger's look out of the cabin (FANG_SKY_PLACE: the place, 1 to 7)
 //   ride     the same passenger's outside camera
 //   crew     two sitting in a helicopter on the ground, seen from near
+//   full     an An-2 on the ground with all eight aboard, seen from near
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
 use fang::batch::Batch;
@@ -99,7 +100,8 @@ impl Scene {
             "divers" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
             "wreck" => (self.point(14.0, 14.0, 4.0), self.point(30.0, 0.0, 2.0)),
             "crew" => (self.point(31.0, -7.0, 2.0), self.point(30.0, 0.0, 1.6)),
-            "crowd" => (self.point(-30.0, 0.0, 3.0), self.point(30.0, 0.0, 30.0)),
+            "full" => (self.point(30.0, -11.0, 3.5), self.point(30.0, 0.0, 2.0)),
+            "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
             _ => (self.point(24.0, 14.0, 6.0), self.point(-4.0, 0.0, 1.0)),
         };
         self.eye = eye;
@@ -170,6 +172,11 @@ impl Scene {
                 let stood = worldlib::fleetair::stood(&game.world, HELICOPTER, self.point(30.0, 0.0, 0.0)[0], self.point(30.0, 0.0, 0.0)[1], self.angle(0.0));
                 let at = stood.body().place();
                 self.record(game, 1, HELICOPTER, STANDS, at, self.angle(0.0), 0.0, 0.0, &[2, 3]);
+            }
+            "full" => {
+                let stood = worldlib::fleetair::stood(&game.world, PLANE, self.point(30.0, 0.0, 0.0)[0], self.point(30.0, 0.0, 0.0)[1], self.angle(0.0));
+                let at = stood.body().place();
+                self.record(game, 1, PLANE, STANDS, at, self.angle(0.0), 0.0, 0.0, &[2, 3, 4, 5, 6, 7, 8, 9]);
             }
             "cabin" | "ride" => {
                 let at = self.point(-150.0, 60.0, 90.0);

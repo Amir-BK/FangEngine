@@ -44,7 +44,7 @@ pub struct Gauges {
     pub damage: Option<f32>,
 }
 
-// Does one sit beside who drives (a shared world)? A passenger has no dials.
+// Does one sit beside or behind who drives or flies (a shared world)? A passenger has no dials.
 pub fn passenger(game: &Game) -> bool {
     game.led.as_ref().and_then(|l| l.convoy.mine).map_or(false, |m| m.place != 0)
 }
@@ -101,7 +101,7 @@ impl Dash {
         }
         // one unit is a pixel of a 1280 x 720 frame; a narrow frame makes them smaller still, so that both corners fit
         let u = (gpu.height() as f32 / 720.0).min(gpu.width() as f32 / 1100.0).max(0.6);
-        if game.aboard() {
+        if game.aboard() && !passenger(game) {
             if let Some(f) = &game.flight {
                 if f.rotor {
                     helicopter(gpu, f, u);

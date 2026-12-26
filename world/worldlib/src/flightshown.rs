@@ -26,6 +26,8 @@ use crate::world::World;
 
 const TURN: f32 = 2.0 * PI;
 const ROW: f32 = 1.1; // metres from one row of seats to the one behind
+const CABIN_EYE: f32 = 0.48; // metres over the An-2's centre of gravity: its cabin windows, and the eyes of one who sits behind the cockpit
+const AT_WINDOW: f32 = 1.6; // metres beside the middle of either: outside its window, far enough that the hull leaves most of the view free
 const LOW: f64 = 6.0; // metres over the floor at which one who is told of no longer has come down
 const CANOPY_NEAR: f64 = 80.0; // metres: farther off a canopy has less to it
 const SEEN_INSIDE: f64 = 90.0; // metres: farther off nothing is made out through an aircraft's windows
@@ -90,10 +92,14 @@ impl Flight {
             let p = told_plane(world, r, origin, 0.0);
             let row = (place / 2) as f32;
             let left = place % 2 == 0;
+            // In front he looks out as from the stick, from his side. Behind, from outside the window at his side: the cabins have no
+            // inside to look at, and from within them one would see through everything.
+            let side = if left { -1.0 } else { 1.0 };
+            let front = place < 2;
             eyes = Some(if rotor {
-                Vec3::new(if left || place == 1 { -0.4 } else { 0.4 }, 0.48, -1.12 + ROW * row)
+                Vec3::new(side * if front { 0.4 } else { AT_WINDOW }, 0.48, -1.12 + ROW * row)
             } else {
-                Vec3::new(if left { PILOT_EYE.x } else { -PILOT_EYE.x }, PILOT_EYE.y, PILOT_EYE.z + ROW * row)
+                Vec3::new(side * if front { -PILOT_EYE.x } else { AT_WINDOW }, an2_eye(place), PILOT_EYE.z + ROW * row)
             });
             (p, rotor, origin)
         } else {
@@ -125,6 +131,11 @@ impl Flight {
         }
         self.aim(input, mouse_scale, eyes);
     }
+}
+
+// How high the eyes are of one at `place` of the An-2: the two in front sit up in the cockpit.
+fn an2_eye(place: u8) -> f32 {
+    if place < 2 { PILOT_EYE.y } else { CABIN_EYE }
 }
 
 // A flight model that is only drawn: at (x, y, z) in game units, its origin `origin`, the nose at `angle` in the x, y plane, `prop` how far
@@ -325,7 +336,7 @@ pub fn figure_aboard(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3
     }
     // the seat, metres ahead of the centre of gravity, above it and to the right (two and two, the pilot's side on the left)
     let row = (place / 2) as f32;
-    let (ahead, up, side) = if rotor { (1.12 - ROW * row, -0.27, 0.4) } else { (-PILOT_EYE.z - ROW * row, PILOT_EYE.y - 0.75, -PILOT_EYE.x) };
+    let (ahead, up, side) = if rotor { (1.12 - ROW * row, -0.27, 0.4) } else { (-PILOT_EYE.z - ROW * row, an2_eye(place) - 0.75, -PILOT_EYE.x) };
     let side = if place % 2 == 0 { -side } else { side };
     let in_space = |ahead: f32, up: f32, side: f32| Vec3::new(ahead, up, side) * ((GU / 100.0) as f32);
     let reach = if place == 0 { 0.4 } else { 0.25 }; // the pilot's hands are out to the stick, another's in his lap
