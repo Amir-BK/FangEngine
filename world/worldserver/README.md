@@ -107,7 +107,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 18 ride | step u32, last input used u32, id u32, kind u8, then up to 200 bytes as a text: the vehicle one drives, as the game has it |
 | 19 rolls | step u32, count u8 (up to 64), that many of: id u32, x, y, z u32 as others have them, heading u16, pitch u8, roll u8, front wheels u8, speed u16 (23 bytes) |
 | 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls), x, y and heading as the bits of f64, style, look, paint u8, count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
-| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something), how fast in m/s u8, x, y, z u32 as others have them. This server sends none yet |
+| 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8 (its two upper bits count the blows, round and round).
@@ -156,7 +156,11 @@ Which there are follows from the island's seed; the server keeps a record only o
 
 A wish to get in (13) is worked like one for a door, after everybody has moved: on foot, not swimming or climbing, within reach, the vehicle slower than one gets out at, the place free. A driver drives it with his inputs, by the step that his own game takes too, and is told its bits after each report (18). Those near are told where it rolls (19); everybody is told who sits where (20). `Seated` (17) gives a player the next *turn*: an input of another turn presses nothing, so that the keys one walked up to a car with are no throttle.
 
-Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. Nothing of this is saved yet, and nothing goes back to where its seed has it unless room is needed.
+Three things are heard once (21), by everybody within 100 m but the one who did it, whose own game has sounded already: a bicycle's bell (the bit `ride::BELL` going down in a rider's input that counts, at most every 12 steps), a rider coming off, and a car running into something, also one that rolls with nobody at the wheel.
+
+Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. The records are in the save, with their places empty after a restart.
+
+A record that nobody uses goes after two hours ([below](#on-the-ground-and-again)), and everybody is told (20, gone). When the list is full and somebody gets into one more, the record that has been unused the longest goes at once, of those that nobody is near; if there is none, one does not get in.
 
 ## Zombies
 
@@ -165,6 +169,9 @@ within 57 m only out of sight. Who has only just arrived is not noticed for 10 s
 
 One goes for the nearest of those it sees, but does not change its mind for a small difference; out of sight it still knows for 15 s where that one is. It hears steps, less through a wall and much less of who sneaks, and the cry of another one that has noticed somebody. How it chooses, sees and hears is proved (`minds`); walls, doors and ways
 are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day on a server so far.
+
+**Cars and bicycles.** Who sits in a car is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle one is seen and caught as on foot, and makes no sound of steps. A car that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
+every 18 steps, also one that rolls with nobody in it; one that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
 
 **A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut
 door, is not caught. A blow with the left mouse button kills the nearest zombie that is in reach, in front and in sight; the client only says that it strikes, and the server lets it at most once in 20 steps. The rules are proved (`minds`, `standin.rt`).
@@ -187,23 +194,24 @@ What nobody has touched for long enough becomes as it was, by real time, so also
 | a door is shut and whole | 2 h |
 | what was dropped is gone | 30 min |
 | the zombies of a chunk live there again, a third at a time | 20, 30 and 40 min after the last of them was killed |
+| a car or bicycle that nobody sits in and that does not roll is back where the seed has it | 2 h |
 
-**Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A client lets go of a house long before it is so far away, so it need not be told; a door it
+**Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A car or bicycle goes home only if nobody is near it and nobody near where its seed has it. A client lets go of a house long before it is so far away, so it need not be told; a door it
 keeps, so everybody on the island hears of one that is as it was made. Each step looks at 64 records of each kind and changes 8 at most.
 
 `--sooner N` makes all of it come N times sooner, to try it out: with `--sooner 60` a house is full again after 45 s.
 
 ## What it keeps
 
-`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
+`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the vehicles that somebody has got into, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
 the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells everybody, goes on for a second, saves and ends.
 
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.
 - **At the start** the newest whole one of `FILE`, `FILE.new` and `FILE.prev` is taken. A damaged `FILE` is put aside as `FILE.bad`. If there are saves but none can be read, the server does not start (exit status 3) and leaves them as they are.
-- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses, its dead and what lies on its ground are left out, and the file is put aside with that world's stamp in its name. So before a new version goes up: `--check` on a copy of the save says its stamp and what is in it, and that is what starts over if the new server's stamp is another one.
+- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses, its dead, its vehicles and what lies on its ground are left out, and the file is put aside with that world's stamp in its name. So before a new version goes up: `--check` on a copy of the save says its stamp and what is in it, and that is what starts over if the new server's stamp is another one.
 - **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
 - The file is of format 6. A list in it that is not in order (two things in one cell, a garment with things in it inside another, a vehicle listed twice or a player in two places) makes it a damaged file.
-- **Vehicles** have their place in the format, but this server does not save them yet: it writes an empty list, and leaves out what a file holds. Who was saved in a seat is put beside whatever stands there when he comes back.
+- **Vehicles.** When a save is read nobody sits anywhere. A record is taken if its ride can be read, the seed still has that vehicle at its home with the same looks, and its number is below 2^31; one that was in use stands, or a bicycle lies, as its ride says. New numbers are above all of them. The log says how many of the file's were taken (`2 of 2 vehicles`), and `--check` how many the file holds. Who was saved in a seat, or where a car or bicycle stands now, is put beside it when he comes back.
 - **Formats before it** are still read. One of format 5 has no vehicles, one of format 4 no dead. In one of format 3 whoever had pockets gets a T-shirt, jeans and a tactical pack, with the things in them; what has no room is owed, and laid at the player's feet when it is next there. Of format 2 there is nothing lying on the ground; format 1 has no bags or houses either.
 - **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
 - The files can be read by their owner only.

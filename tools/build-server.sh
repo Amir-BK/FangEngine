@@ -27,12 +27,14 @@ if [ ! -f MODULE.bazel ]; then
 fi
 for c in $CRATES; do rm -rf "world/$c" && cp -r "$P/world/$c" "world/$c"; done
 # the ground, the walls and the step on foot: crates in the Rust dialect, whose build files are made here, as in prove.sh (every one under
-# examples/). They are proved with the rest: memory safety.
-lib() { printf 'load("@rattle//bazel:rules.bzl", "rattle_library")\nrattle_library(name = "%s", deps = ["@rattle//library/std"%s], visibility = ["//visibility:public"])\n' "$1" "$2"; }
+# examples/). They are proved with the rest: memory safety. worldlib has const_eval: its table of the console's commands is a constant of
+# structs with a &str, whose layout is in another crate (the same in prove.sh).
+lib() { printf 'load("@rattle//bazel:rules.bzl", "rattle_library")\nrattle_library(name = "%s", deps = ["@rattle//library/std"%s]%s, visibility = ["//visibility:public"])\n' "$1" "$2" "${3:-}"; }
 rm -rf fang examples && mkdir -p fang examples && cp -r "$P/fang/src" fang/src && lib fang "" > fang/BUILD.bazel
 for c in worldgen gamerules_rs survival flightlib worldlib; do
   D=', "//fang"'; [ $c = survival ] && D=', "//fang", "//examples/gamerules_rs"'; [ $c = worldlib ] && D=', "//fang", "//examples/worldgen", "//examples/flightlib", "//examples/survival"'
-  mkdir -p examples/$c && cp -r "$P/world/$c/src" examples/$c/src && lib $c "$D" > examples/$c/BUILD.bazel
+  K=""; [ $c = worldlib ] && K=', const_eval = True'
+  mkdir -p examples/$c && cp -r "$P/world/$c/src" examples/$c/src && lib $c "$D" "$K" > examples/$c/BUILD.bazel
 done
 # What a verdict may leave out or assume has to be listed in a crate's Bazel file (the compiler refuses an axiom that is not), so nothing of
 # the kind may stand there: no `proved`, `unproved`, `axioms`, and no foreign code, which comes with axioms.

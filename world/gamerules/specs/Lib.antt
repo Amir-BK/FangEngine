@@ -49,9 +49,14 @@ slot_of i =
     (cond (eqb i 50) 3
     (cond (eqb i 51 || eqb i 55) 4
     (cond (eqb i 41 || eqb i 42 || eqb i 43 || eqb i 44) 5
-    (cond (eqb i 18 || eqb i 19 || eqb i 28 || eqb i 29 || eqb i 30 || eqb i 60 || eqb i 61 || eqb i 64) 6
+    (cond (eqb i 18 || eqb i 19 || eqb i 28 || eqb i 29 || eqb i 30 || eqb i 52 || eqb i 60 || eqb i 61 || eqb i 64) 6
     (cond (eqb i 14 || eqb i 16 || eqb i 56 || eqb i 57 || eqb i 65 || eqb i 66 || eqb i 67 || eqb i 68) 7
-    0))))))
+    (cond (eqb i 17 || eqb i 62 || eqb i 63) 9
+    0)))))))
+
+-- The place whose things a place on the body takes: the second long gun's takes the shoulder's.
+abbrev pub kind_of : ℕ → ℕ
+kind_of place = cond (eqb place 8) 6 place
 
 abbrev pub grid_size : ℕ → ℕ × ℕ
 grid_size i =
@@ -87,12 +92,12 @@ garment [] _ = (0, 0)
 garment (e ∷ rest) p = cond (eqb e.place p && eqb e.x 0 && eqb e.y 0) (grid_size e.item) (garment rest p)
 
 abbrev pub room_in : List Entry → ℕ → ℕ × ℕ
-room_in list place = cond (leb 16 place && ltb place 24) (garment list (place - 16)) (0, 0)
+room_in list place = cond (leb 16 place && ltb place 26) (garment list (place - 16)) (0, 0)
 
 -- The list takes such a thing there, as far as the place and its size go: on the body where it belongs (or in the hands), in a grid inside it.
 abbrev pub Fits : List Entry → ℕ → ℕ → ℕ → ℕ → Bool → Type 0
 Fits list item place x y turned =
-  (place < 16 → (place < 8) × (x ≡ 0) × (y ≡ 0) × (turned ≡ false) × (0 < place → slot_of item ≡ place))
+  (place < 16 → (place < 10) × (x ≡ 0) × (y ≡ 0) × (turned ≡ false) × (0 < place → slot_of item ≡ kind_of place))
     × (16 ≤ place → (x + wide item turned ≤ (room_in list place).0) × (y + high item turned ≤ (room_in list place).1))
 
 -- The entry `e` has no cell in common with a thing of that size at that cell, and it is not in the same place on the body.
@@ -174,7 +179,7 @@ laid place x y turned e = record { item = e.item; count = e.count; place = place
 
 -- Where the things inside a garment lie that is laid at `place`.
 abbrev pub inside_of : ℕ → ℕ
-inside_of place = cond (ltb place 8) (place + 16) 16
+inside_of place = cond (ltb place 10) (place + 16) 16
 
 -- What `at` answers: the first entry whose upper left cell that is, or none.
 abbrev pub Cell : Entry → ℕ → ℕ → ℕ → Type 0
@@ -223,10 +228,10 @@ stack_size i =
 abbrev pub NoFree : List Entry → ℕ → ℕ → Type 0
 NoFree list item place = (x y : ℕ) (turned : Bool) → Fits list item place x y turned → Clear list item place x y turned None → ⊥
 
--- Nor any cell of any place that a new thing may go to: the shoulder, the side, the grids of what is worn, the hands.
+-- Nor any cell of any place that a new thing may go to: the shoulder, the second long gun's, the sidearm's, the side, the grids of what is worn, the hands.
 abbrev pub NoSpot : List Entry → ℕ → Type 0
 NoSpot list item =
-  NoFree list item 6 × NoFree list item 7 × NoFree list item 18 × NoFree list item 19 × NoFree list item 20 × NoFree list item 21
+  NoFree list item 6 × NoFree list item 8 × NoFree list item 9 × NoFree list item 7 × NoFree list item 18 × NoFree list item 19 × NoFree list item 20 × NoFree list item 21
     × NoFree list item 0
 
 -- Every stack of the item holds all that a stack may.

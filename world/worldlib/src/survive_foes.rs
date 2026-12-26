@@ -296,6 +296,7 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub fast: bool, // the kinds and speeds of the mode (Survival::set_mode)
+    pub nobody: bool, // no residents: only who is called comes (testmap.rs)
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
     cries: Vec<Noise>, // of those that noticed the player in this step
     pub knocks: Vec<(DoorAt, f64)>, // the blows of this step on doors, and their damage (survive_doors.rs lands and clears them)
@@ -404,7 +405,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, nobody: false, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -1986,6 +1987,9 @@ impl Survival {
             write += 1;
         }
         self.foes.list.truncate(write);
+        if self.foes.nobody {
+            return;
+        }
         // nothing comes while flying: after landing they are put in out of sight
         if let Some(f) = s.flight {
             if f.aboard {

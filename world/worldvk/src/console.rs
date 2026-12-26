@@ -1,5 +1,7 @@
 // console - a line to type commands into while playing: ` (the key left of 1) or F1 opens and closes it, Escape closes it. While it is
-// open the game sees no keys and no mouse, but goes on. Opening it lists every command (`commands`).
+// open the game sees no keys and no mouse, but goes on. Opening it lists every command. Under the line stands what the command takes and
+// how the word begun could go on; Tab completes it, and goes through the choices when there are several. What there is to list, explain
+// and offer is worldlib's commands.rs: a command added to run(), survival_run() or the editor gets its row there.
 // FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode
 // (FANG_CMD_AT=N: after the Nth frame's update instead; `at N` among them: what follows, after the Nth). The words that edit the world
 // are worldlib's (editor.rs); `edit` turns edit mode on and off (pointer.rs).
@@ -8,11 +10,11 @@ use fang::color::Color;
 use fang::math::{atan2, cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
-use survival::item;
 use worldgen::roads::{floor_div, town_at, OMT_F, TOWN_REGION};
 use worldgen::townname::town_name;
 use worldlib::carbody::{BODY_AMBULANCE, BODY_ESTATE, BODY_HATCH, BODY_PICKUP, BODY_POLICE, BODY_SEDAN, BODY_SPORTS, BODY_SUV, BODY_TRUCK, BODY_VAN};
 use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
+use worldlib::commands::{self, Offer};
 use worldlib::editor;
 use worldlib::game::Game;
 use worldlib::landmarks::named;
@@ -24,65 +26,34 @@ use crate::daylight::Daylight;
 const LINES: usize = 14; // of what was said, over the line being typed: more would cover the middle, which `what` looks at
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 13] = [
-    "tp town        the nearest town (tp town 2: the second nearest ...)",
-    "tp airfield    nearest field    heli / plane    beside that one there",
-    "tp car         beside the nearest parked car    tp boat: the nearest boat at a shore (F gets in)",
-    "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
-    "bike           a bicycle beside you    jump 600: skydiving, from so many metres up (space opens)",
-    "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
-    "tp X Y         a place, in the units that where shows    tp marker NAME: a marker of the map",
-    "towns          the towns around, nearest first    markers: the map's, right click on it sets one",
-    "map            the map, open or closed (as M does)    where: where you are",
-    "time 21:30     the time of day (with the richer look)",
-    "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (richer look)",
-    "onslaught      the zombie horde begins (as O does)",
-    "settings       the settings menu (or Esc)    help edit: changing the world; edit (F2): aim and click",
-];
-
-const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambulance";
-
-// Every command, in at most LINES rows, for the game that runs (opening the console shows it; HELP says more). A command added to run(),
-// survival_run() or the editor goes in here too.
-fn commands(game: &Game, look: bool) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    // (an island's own places, which HELP leaves out)
-    let mut own = String::new();
-    if let Some(net) = game.world.cache.laid(&game.world.seed) {
-        for n in named(net) {
-            if !own.contains(n.word) {
-                own.push_str(n.word);
-                own.push_str(", ");
-            }
-        }
-    }
-    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}{}back or X Y   heli  plane  jump 600  towns  markers  where  map", own, if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
-    out.push(format!("DRIVE  car {} (paint 0 to 7){}", CARS, if game.bikes.is_some() { "   bike" } else { "" }));
-    if look {
-        out.push(format!("SKY    time 21:30   weather {} auto off", worldgen::weather::WORDS.join(" ")));
-    } else if game.survival.is_some() {
-        out.push("SKY    time 21:30".to_string());
-    }
-    if game.survival.is_some() {
-        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   fit PART".to_string());
-    } else {
-        out.push("FIGHT  onslaught".to_string());
-    }
-    out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
-    out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]  pack NAME  hat NAME".to_string());
-    if game.survival.is_some() {
-        // (the items' words go on in the same row, or there would be one too many)
-        out.push(format!("OTHER  help   settings   crash, crash later   give ITEM 5: {}", item::WORDS.join(" ")));
-    } else {
-        out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
-    }
-    out
-}
+const OFFERED: usize = 6; // rows of choices under the line
 
 // Where one arrives at an island's own place (worldlib's landmarks.rs), if it has it.
 fn landmark(game: &Game, word: &str) -> Option<(f64, f64, f32)> {
     let net = game.world.cache.laid(&game.world.seed)?;
     named(net).iter().find(|n| n.word.eq_ignore_ascii_case(word)).map(|n| n.before)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ink {
+    Hint,
+    Word,
+    Chosen,
+    Note,
+}
+
+// A piece of a row under the line: `at` characters from the left.
+struct Part {
+    at: usize,
+    ink: Ink,
+    text: String,
+}
+
+impl Part {
+    // (cut where the row ends)
+    fn new(at: usize, ink: Ink, text: &str, wide: usize) -> Part {
+        Part { at: at, ink: ink, text: text.chars().take(wide.saturating_sub(at)).collect() }
+    }
 }
 
 pub struct Console {
@@ -91,6 +62,8 @@ pub struct Console {
     doomed: bool,
     pub want_menu: bool,
     line: String,
+    offer: Offer,            // how the line could go on
+    chosen: Option<usize>,   // the choice Tab has put into the line; the offer is then still that of the text before
     said: Vec<String>,
     history: Vec<String>,
     at: usize, // the line of the history shown (its length: the new one)
@@ -102,7 +75,7 @@ pub struct Console {
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, doomed: false, want_menu: false, map_toggle: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
+        Console { open: false, doomed: false, want_menu: false, map_toggle: false, line: String::new(), offer: Offer::none(), chosen: None, said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
     }
 
     pub fn take_menu(&mut self) -> bool {
@@ -173,15 +146,20 @@ impl Console {
     // What was typed since the last frame.
     pub fn feed(&mut self, typed: &str, game: &mut Game, day: &mut Daylight, look: bool) {
         for c in typed.chars() {
+            if c == typing::TAB {
+                if self.open {
+                    self.tab(game, look);
+                }
+                continue;
+            }
+            self.chosen = None;
             if c == typing::CONSOLE {
                 self.open = !self.open;
                 self.line.clear();
                 self.at = self.history.len();
                 if self.open {
                     self.said.clear();
-                    for row in commands(game, look) {
-                        self.say(&row);
-                    }
+                    self.list(game, look);
                 }
             } else if !self.open {
                 continue;
@@ -209,7 +187,58 @@ impl Console {
             } else if self.line.len() < MAX_LINE {
                 self.line.push(if c == ';' { ':' } else { c }); // no Shift needed for a time
             }
+            self.look_up(game, look);
         }
+    }
+
+    fn look_up(&mut self, game: &Game, look: bool) {
+        self.offer = if self.open && !self.line.trim().is_empty() { commands::offer(game, look, &self.line) } else { Offer::none() };
+    }
+
+    // Tab: the word as far as it is certain, then one choice after the other.
+    fn tab(&mut self, game: &Game, look: bool) {
+        if self.chosen.is_none() {
+            self.offer = commands::offer(game, look, &self.line);
+        }
+        let n = self.offer.choices.len();
+        if n == 0 {
+            return;
+        }
+        if self.chosen.is_none() && !self.line.trim().is_empty() {
+            let common = commands::common(&self.offer, &self.line);
+            if n == 1 || self.offer.begin == 1 {
+                let word = self.offer.choices[0].word.clone();
+                self.put(&word);
+                self.line.push(' ');
+                self.look_up(game, look);
+                return;
+            }
+            if !common.is_empty() {
+                self.put(&common);
+                self.look_up(game, look);
+                return;
+            }
+        }
+        let i = match self.chosen {
+            Some(i) => (i + 1) % n,
+            None => 0,
+        };
+        let word = self.offer.choices[i].word.clone();
+        self.put(&word);
+        self.chosen = Some(i);
+    }
+
+    // The word being typed, replaced.
+    fn put(&mut self, word: &str) {
+        self.line.truncate(self.offer.start);
+        self.line.push_str(word);
+    }
+
+    fn list(&mut self, game: &Game, look: bool) {
+        for row in commands::overview(game, look) {
+            self.say(&row);
+        }
+        self.say("Tab completes a word or takes the next choice. Up: the last line again. help WORD explains one");
     }
 
     // One answer, wrapped at spaces.
@@ -266,17 +295,16 @@ impl Console {
                 return game.pointer.on; // the console closes: the mode is at work only without it
             }
             "help" => {
-                self.said.clear();
-                let survival = game.survival.is_some();
-                for i in 0..HELP.len() {
-                    if survival && HELP[i].starts_with("onslaught") {
-                        self.say("give beans 5   fit red_dot (to the gun)   heal   night (it falls)   zombies 6   fly (up, and back)");
-                        self.say("band   brute   horde   crate   stalker: each comes now   tp wardrobe   tower on|off");
-                    } else {
-                        self.say(HELP[i]);
+                if arg.is_empty() {
+                    self.said.clear();
+                    self.list(game, look);
+                } else {
+                    for row in commands::explain(game, look, arg) {
+                        self.say(&row);
                     }
                 }
             }
+            "clear" => self.said.clear(),
             "heli" | "plane" => {
                 let from = game.at();
                 if game.select_aircraft(words[0] == "heli") {
@@ -577,7 +605,7 @@ impl Console {
                 self.say("there are no boats (an island with FANG_SEA=1 has them)");
                 return false;
             }
-            done = game.teleport_boat();
+            done = if arg2 == "ferry" { game.teleport_ferry() } else { game.teleport_boat() };
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
@@ -603,7 +631,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town, airfield, car, boat, spawn, coast, marker NAME, back or X Y; on an island tower, memorial, port, village, ferry, lodge");
+            self.say("tp town, airfield, car, boat, boat ferry, spawn, coast, marker NAME, back or X Y; on an island tower, memorial, port, village, ferry, lodge");
             return false;
         }
         if done {
@@ -612,6 +640,46 @@ impl Console {
             self.say("there is no place to stand there");
         }
         done
+    }
+
+    // What stands under the line, `wide` characters a row: what the command takes and does, and the choices. A few of them each have a row with
+    // their note; many stand side by side, and the note of the one chosen (or first) under them.
+    fn below(&self, wide: usize) -> Vec<Vec<Part>> {
+        let mut out: Vec<Vec<Part>> = Vec::new();
+        let list = &self.offer.choices;
+        if !self.offer.hint.is_empty() {
+            out.push(vec![Part::new(0, Ink::Hint, &self.offer.hint, wide)]);
+        }
+        if list.is_empty() {
+            return out;
+        }
+        let mut longest = 0;
+        for c in list.iter() {
+            longest = longest.max(c.word.len());
+        }
+        let ink = |i: usize| if self.chosen == Some(i) { Ink::Chosen } else { Ink::Word };
+        let cell = longest + 2;
+        if list.len() <= OFFERED {
+            for i in 0..list.len() {
+                out.push(vec![Part::new(2, ink(i), &list[i].word, wide), Part::new(2 + cell, Ink::Note, &list[i].note, wide)]);
+            }
+            return out;
+        }
+        let across = ((wide - 2) / cell).max(1);
+        let rows = (list.len() + across - 1) / across;
+        let seen = rows.min(OFFERED - 1);
+        let at = self.chosen.unwrap_or(0);
+        let first = (at / across + 1).max(seen) - seen;
+        for r in first..(first + seen) {
+            let mut row: Vec<Part> = Vec::new();
+            for i in (r * across)..((r + 1) * across).min(list.len()) {
+                row.push(Part::new(2 + (i - r * across) * cell, ink(i), &list[i].word, wide));
+            }
+            out.push(row);
+        }
+        let note = if list[at].note.is_empty() { String::new() } else { format!(": {}", list[at].note) };
+        out.push(vec![Part::new(2, Ink::Note, &format!("{} of {}   {}{}", at + 1, list.len(), list[at].word, note), wide)]);
+        out
     }
 
     pub fn draw(&self, gpu: &mut Gpu) {
@@ -624,15 +692,38 @@ impl Console {
         let w = gpu.width();
         let scale = ((gpu.height() as f32) / 480.0 + 0.5).max(1.0) as i32;
         let step = 11 * scale;
-        let rows = (self.said.len() + 1) as i32;
+        let (left, top) = (8 * scale, 6 * scale);
+        let below = self.below(((w - 2 * left) / (6 * scale)).max(20) as usize);
+        // all of it stays over the middle; what is offered takes the place of the oldest answers
+        let room = ((gpu.height() / 2 - 10 * scale) / step).max(8) as usize;
+        let shown = self.said.len().min(room.saturating_sub(1 + below.len()));
+        let rows = (shown + 1 + below.len()) as i32;
         gpu.hud_panel(0, 0, w, rows * step + 10 * scale, Color::rgb(16, 16, 16), 0.8);
-        for i in 0..self.said.len() {
-            gpu.hud_text(8 * scale, 6 * scale + (i as i32) * step, scale, Color::rgb(200, 200, 200), &self.said[i]);
+        let mut y = top;
+        for i in (self.said.len() - shown)..self.said.len() {
+            let color = if self.said[i].starts_with("> ") { Color::rgb(140, 170, 200) } else { Color::rgb(200, 200, 200) };
+            gpu.hud_text_cased(left, y, scale, color, &self.said[i]);
+            y += step;
         }
-        let y = 6 * scale + (rows - 1) * step;
-        gpu.hud_text(8 * scale, y, scale, Color::rgb(255, 255, 255), &format!("> {}", self.line));
-        let x = 8 * scale + ((self.line.len() as i32) + 2) * 6 * scale;
+        gpu.hud_text_cased(left, y, scale, Color::rgb(255, 255, 255), &format!("> {}", self.line));
+        let x = left + ((self.line.len() as i32) + 2) * 6 * scale;
         gpu.hud_rect(x, y, scale.max(2), 7 * scale, Color::rgb(255, 255, 255));
+        for row in below.iter() {
+            y += step;
+            for p in row.iter() {
+                let x = left + (p.at as i32) * 6 * scale;
+                if p.ink == Ink::Chosen {
+                    gpu.hud_rect(x - scale, y - scale, (p.text.len() as i32) * 6 * scale + scale, 10 * scale, Color::rgb(56, 108, 168));
+                }
+                let color = match p.ink {
+                    Ink::Hint => Color::rgb(230, 200, 120),
+                    Ink::Word => Color::rgb(150, 205, 150),
+                    Ink::Chosen => Color::rgb(255, 255, 255),
+                    Ink::Note => Color::rgb(150, 150, 150),
+                };
+                gpu.hud_text_cased(x, y, scale, color, &p.text);
+            }
+        }
         // the middle of the view: what `what` and `remove` look at
         let (cx, cy) = (w / 2, gpu.height() / 2);
         gpu.hud_rect(cx - 4 * scale - scale / 2, cy - scale / 2, 9 * scale, scale, Color::rgb(255, 255, 255));

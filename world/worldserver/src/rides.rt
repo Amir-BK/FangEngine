@@ -4,7 +4,7 @@
 //! sits is in the records and nowhere else.
 //!
 //! A vehicle is in use from the first one who gets in until nobody sits in it and it has come to rest. In use it is ROLLS and solid to
-//! nobody. The lists of what is solid change only here, in `board` and `rest`: after everybody has moved.
+//! nobody. The lists of what is solid change only here: in `board` and `rest`, after everybody has moved, and in `recall`, before anybody is there.
 
 use crate::island::shifted;
 use areas::fleet::{self, Home, Sat, Vehicle, FLEET_MOST};
@@ -13,14 +13,26 @@ use records::Records;
 use wire::tell::{Roll, Tell, RIDE_MOST};
 use worldlib::fleet::{self as rules, Home as Seeds, Ride, Stand};
 use worldlib::obstacle::Obstacle;
+use worldlib::ride as keys;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
 ghost { from Rattle.wire.types use tell-Tell as ToldTell, tell-Roll as ToldRoll };
+ghost { from Rattle.areas.specs use all_of as areas_all_of, vehicle_short as areas_vehicle_short };
 
 /// Vehicles are told of within 1 km, as players are (main.rt), and so many at once at the most (wire's ROLLS_MOST).
 const SEEN_FROM: u32 = 33333;
 const ROLLS_TOLD: usize = 64;
+
+/// What is heard once, by wire's Heard: a bicycle's bell, somebody who comes off a bicycle, a car that hits something.
+pub const BELL_HEARD: u8 = 1;
+pub const FALL_HEARD: u8 = 2;
+pub const CRASH_HEARD: u8 = 3;
+/// A bell rings no oftener than every so many steps (0.4 s).
+const BELL_AGAIN: u8 = 12;
+
+/// Records have numbers below this; from here on they name others in the Rolls.
+const NUMBERS: u32 = 2147483648;
 
 /// A vehicle that is in use: its number, all that its next step depends on, and whether it has come to rest.
 #[derive(Clone, Copy)]
@@ -41,6 +53,24 @@ pub struct Want {
     pub place: u8,
 }
 
+/// Something that was heard once in this step: what, how fast it was in metres a second, where, and who did it (0: nobody).
+#[derive(Clone, Copy)]
+pub struct Sound {
+    pub what: u8,
+    pub loud: u8,
+    pub at: Feet,
+    pub by: u16,
+}
+
+/// A car that moves: its record's number, where it is, and how fast it goes (as wire's Roll has it, how far from 32768: eighths of a game
+/// unit a second).
+#[derive(Clone, Copy)]
+pub struct Motor {
+    pub id: u32,
+    pub at: Feet,
+    pub eighths: u16,
+}
+
 /// What a player has of its own about seats.
 #[derive(Clone, Copy)]
 pub struct Seating {
@@ -55,11 +85,14 @@ pub struct Seating {
     pub how: u8,
     /// Its last report had vehicles that roll.
     pub rolled: bool,
+    /// The bell's bit was down in its last input as a rider, and steps until it may ring again.
+    bell: bool,
+    bell_waits: u8,
 }
 
 impl Seating {
     pub fn new() -> Seating {
-        Seating { turn: 0, down: 0, off: false, news: false, how: 0, rolled: false }
+        Seating { turn: 0, down: 0, off: false, news: false, how: 0, rolled: false, bell: false, bell_waits: 0 }
     }
 
     /// It is somewhere else than it was, in a seat or out of one.
@@ -67,6 +100,22 @@ impl Seating {
         self.turn = self.turn.wrapping_add(1);
         self.news = true;
         self.how = how;
+        self.bell = false;
+    }
+
+    /// The bell's bit is `down` in an input of a rider: it rings as the bit goes down, if it has not rung for so long.
+    fn rings(&mut self, down: bool) -> bool {
+        let goes = down && !self.bell && self.bell_waits == 0;
+        self.bell = down;
+        if goes {
+            self.bell_waits = BELL_AGAIN;
+        }
+        goes
+    }
+
+    /// A step goes by.
+    pub fn waits(&mut self) {
+        self.bell_waits = self.bell_waits.saturating_sub(1);
     }
 
     /// Does what was pressed in an input of this turn count? Asked once for each input, in their order.
@@ -112,6 +161,14 @@ pub struct Rides {
     /// The records that everybody is to be told of anew, and those that are gone.
     news: Vec<u32>,
     gone: Vec<Vehicle>,
+    /// What has been heard once in this step.
+    heard: Vec<Sound>,
+}
+
+/// Metres a second, of a speed as wire's Roll has it (32768 and 8 times the game units a second; a unit is 3 cm).
+fn metres(speed: u16) -> u8 {
+    let eighths = if speed >= 32768 { speed - 32768 } else { 32768 - speed };
+    ((eighths as u32) * 3 / 800) as u8
 }
 
 /// The seed's home as worldlib names it.
@@ -120,7 +177,7 @@ fn seeds(h: Home) -> Seeds {
 }
 
 fn after(id: u32) -> u32 {
-    if id >= 4294967295 { 1 } else { id + 1 }
+    if id >= NUMBERS - 1 { 1 } else { id + 1 }
 }
 
 /// How a record is told: where it is and who sits where.
@@ -130,9 +187,75 @@ fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64) -> Tell
     Tell::Stands { id: v.id, kind: v.home.kind, area_x: v.home.area_x, area_y: v.home.area_y, n: v.home.n, how, x, y, angle, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0, seats: fleet::seats_told(v) }
 }
 
+/// Does a record of a save still mean a vehicle of this world: its ride is read and the seed names its home with the same looks? Answers how it
+/// stands: one that was in use stands or lies as its ride says.
+#[unconfined]
+fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
+    let ride = Ride::from_bytes(v.home.kind, &v.ride)?;
+    let home = seeds(v.home);
+    let seeded = rules::seeded(world, &home)?;
+    if seeded.style != v.style || seeded.look != v.look || seeded.paint != v.paint {
+        return None;
+    }
+    let mut stand = rules::stands(&ride, &home, [v.style, v.look, v.paint]);
+    if v.how != rules::ROLLS {
+        stand.how = v.how;
+    }
+    Some(stand)
+}
+
 impl Rides {
     pub fn new() -> Rides {
-        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new() }
+        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new(), heard: Vec::new() }
+    }
+
+    /// The records for a save.
+    pub fn copy(&self) -> Vec<Vehicle>
+        ensures short { (length result ≤ 256) × areas_all_of areas_vehicle_short result }
+    {
+        self.records.copy()
+    }
+
+    /// The records of a save of this world, before anybody is there: every place is empty. One is taken if it still means a vehicle here
+    /// (`stand_of`) and its number is one that a record can have.
+    #[unconfined]
+    pub fn recall(&mut self, world: &mut World, mut list: Vec<Vehicle>) {
+        let mut k = 0;
+        while k < list.len() {
+            if list[k].id < NUMBERS && stand_of(world, &list[k]).is_some() {
+                k += 1;
+            } else {
+                let _ = list.remove(k);
+            }
+        }
+        // (a list that was read is sound, and stays so with fewer in it)
+        self.records = match Records::of(list) {
+            Some(records) => records,
+            None => return,
+        };
+        let mut last = 0;
+        let mut i = 0;
+        while i < self.records.all().len() {
+            let all = self.records.all();
+            if i < all.len() {
+                let v = &all[i];
+                let id = v.id;
+                if let Some(stand) = stand_of(world, v) {
+                    if v.how != stand.how {
+                        if let Some(ride) = Ride::from_bytes(v.home.kind, &v.ride) {
+                            let (area_x, area_y) = (v.area_x, v.area_y);
+                            let _ = self.records.moved(i, stand.how, ride.bytes(), area_x, area_y);
+                        }
+                    }
+                    world.fleet_put(id, &stand);
+                }
+                if id > last {
+                    last = id;
+                }
+            }
+            i += 1;
+        }
+        self.next = after(last);
     }
 
     /// Where a player sits. None: on foot.
@@ -142,6 +265,29 @@ impl Rides {
 
     pub fn aboard(&self, who: u16) -> bool {
         self.sat(who).is_some()
+    }
+
+    /// What kind of vehicle a player sits in or on (worldlib's CAR, BIKE). None: on foot.
+    pub fn kind_of(&self, who: u16) -> Option<u8> {
+        let s = self.sat(who)?;
+        let all = self.records.all();
+        if s.at < all.len() { Some(all[s.at].home.kind) } else { None }
+    }
+
+    /// The cars that move now, with a driver or without one.
+    #[unconfined]
+    pub fn motors(&self, world: &World) -> Vec<Motor> {
+        let mut out: Vec<Motor> = Vec::new();
+        for u in self.used.iter() {
+            if u.ride.kind() == rules::CAR {
+                let speed = rules::rolls(&u.ride).speed;
+                let eighths = if speed >= 32768 { speed - 32768 } else { 32768 - speed };
+                if eighths > 0 {
+                    out.push(Motor { id: u.id, at: rules::seat(world, &u.ride, 0), eighths });
+                }
+            }
+        }
+        out
     }
 
     /// The number of the record that a player sits in, and its place. (0, 0): on foot.
@@ -181,6 +327,32 @@ impl Rides {
         }
     }
 
+    /// What was heard once in this step.
+    pub fn heard(&self) -> &[Sound] {
+        &self.heard
+    }
+
+    /// A new step: nothing has been heard in it yet.
+    pub fn hushed(&mut self) {
+        self.heard.clear();
+    }
+
+    /// After an input of `who`, with what counts as pressed in it: the rider of a bicycle may ring its bell.
+    #[unconfined]
+    pub fn bell(&mut self, world: &World, who: u16, press: &Press, seat: &mut Seating) {
+        let (id, place) = self.seated(who);
+        if id == 0 || place != 0 {
+            return;
+        }
+        let ride = match self.ride_of(id) {
+            Some(ride) => ride,
+            None => return,
+        };
+        if ride.kind() == rules::BIKE && seat.rings(press.held & keys::BELL != 0) {
+            self.heard.push(Sound { what: BELL_HEARD, loud: metres(rules::rolls(&ride).speed), at: rules::seat(world, &ride, 0), by: who });
+        }
+    }
+
     /// One step of the vehicle that a driver sits in, with what counts as pressed. True: the rider has come off.
     #[unconfined]
     pub fn drive(&mut self, world: &mut World, who: u16, press: &Press, near: &mut Vec<Obstacle>, late: &mut u32) -> bool {
@@ -189,13 +361,13 @@ impl Rides {
             return false;
         }
         match self.using(id) {
-            Some(k) => self.step_one(world, k, Some(press), near, late).fell,
+            Some(k) => self.step_one(world, k, who, Some(press), near, late).fell,
             None => false,
         }
     }
 
     #[unconfined]
-    fn step_one(&mut self, world: &mut World, k: usize, press: Option<&Press>, near: &mut Vec<Obstacle>, late: &mut u32) -> rules::Went {
+    fn step_one(&mut self, world: &mut World, k: usize, by: u16, press: Option<&Press>, near: &mut Vec<Obstacle>, late: &mut u32) -> rules::Went {
         let still = rules::Went { bump: 0.0, fell: false, rests: true };
         if k >= self.used.len() {
             return still;
@@ -203,7 +375,13 @@ impl Rides {
         let mut ride = self.used[k].ride;
         let c = ride.chunk();
         *late = late.saturating_add(world.settle(c[0], c[1], walker::NEAR));
+        let was = rules::rolls(&ride).speed;
         let went = rules::step(world, &mut ride, press, near);
+        // a car that runs into something, and a rider who comes off
+        let what = if ride.kind() == rules::CAR && went.bump > 0.0 { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
+        if what != 0 {
+            self.heard.push(Sound { what, loud: metres(was), at: rules::seat(world, &ride, 0), by });
+        }
         if k < self.used.len() {
             self.used[k] = Used { id: self.used[k].id, ride, rests: went.rests };
         }
@@ -224,7 +402,7 @@ impl Rides {
                 }
             }
             if !u.rests && (driver == 0 || !lines.contains(&driver)) {
-                let _ = self.step_one(world, k, None, near, late);
+                let _ = self.step_one(world, k, 0, None, near, late);
             }
             k += 1;
         }
@@ -444,11 +622,31 @@ impl Rides {
             }
             i += 1;
         }
-        let at = match longest {
-            Some((at, _)) => at,
-            None => return false,
-        };
-        match self.records.reset(at, eyes, 0, now) {
+        match longest {
+            Some((at, _)) => self.home_again(world, at, eyes, 0, now),
+            None => false,
+        }
+    }
+
+    /// How many records there are.
+    pub fn count(&self) -> usize {
+        self.records.all().len()
+    }
+
+    /// The record at `i` is gone, and the seed's one stands at its place again, if it is not in use, nobody sits in it, nobody is near it nor
+    /// its home, and it is so long since the last was in it. Everybody is told. True if it went.
+    #[unconfined]
+    pub fn home_again(&mut self, world: &mut World, i: usize, eyes: &[Eye], after: u64, now: u64) -> bool {
+        let all = self.records.all();
+        if i >= all.len() {
+            return false;
+        }
+        let v = &all[i];
+        if self.using(v.id).is_some() || !resets::is_due(eyes, v.home.area_x, v.home.area_y, v.touched, after, now) {
+            return false;
+        }
+        // (`reset` looks at where it is, and at its places)
+        match self.records.reset(i, eyes, after, now) {
             Some(v) => {
                 let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0 };
                 world.fleet_put(v.id, &gone);
@@ -607,7 +805,7 @@ pub mod records {
     use areas::fleet::{self, Sat, Vehicle};
     use areas::resets::{self, Eye};
 
-    ghost { from Rattle.areas.specs use sound_fleet as areas_sound_fleet };
+    ghost { from Rattle.areas.specs use sound_fleet as areas_sound_fleet, unseated as areas_unseated, all_of as areas_all_of, vehicle_short as areas_vehicle_short };
 
     /// The records, always a sound list: at most 256, each well formed, no number and no home twice, nobody in two places. The invariant is
     /// part of the type, so no code can make or change one without proving it, whatever a line asks for.
@@ -622,6 +820,19 @@ pub mod records {
             ensures { result.list ≡ [] }
         {
             Records { list: Vec::new() }
+        }
+
+        /// The records of a list that was read from a file, with nobody in any place. None: the list is not sound.
+        pub fn of(list: Vec<Vehicle>) -> Option<Records>
+            ensures empty { (r : types.rides-records-Records) → result ≡ Some r → r.list ≡ areas_unseated list }
+            ensures refused { result ≡ None → areas_sound_fleet list → ⊥ }
+        {
+            let mut all = list;
+            fleet::clear_seats(&mut all);
+            if !fleet::is_sound(&all) {
+                return None;
+            }
+            Some(Records { list: all })
         }
 
         /// To read.
@@ -676,7 +887,8 @@ pub mod records {
 
         /// The list for a save: all of it, since it is sound.
         pub fn copy(&self) -> Vec<Vehicle>
-            ensures { result ≡ self.now.list }
+            ensures same { result ≡ self.now.list }
+            ensures short { (length result ≤ 256) × areas_all_of areas_vehicle_short result }
         {
             fleet::copy(&self.list)
         }

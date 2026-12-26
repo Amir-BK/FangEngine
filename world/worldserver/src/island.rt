@@ -694,6 +694,9 @@ impl Island {
                 }
             } else if place == 0 && self.players[at].alone == 0 {
                 fell = self.rides.drive(&mut self.world, who, &press, &mut self.near, &mut self.late);
+                if at < self.players.len() {
+                    self.rides.bell(&self.world, who, &press, &mut self.players[at].seat);
+                }
             }
             if at < self.players.len() {
                 self.players[at].answered = a.seq;
@@ -1188,6 +1191,9 @@ impl Island {
         }
         self.rounds.things(&mut self.ground, &eyes, now);
         self.rounds.graves(&mut self.horde.graves, &eyes, now);
+        if self.rounds.vehicles(&mut self.rides, &mut self.world, &eyes, now) {
+            self.renewed = true;
+        }
     }
 
     /// Opens or shuts a door for the player at `at`, if it can.
@@ -1224,7 +1230,7 @@ impl Island {
         }
     }
 
-    /// What was saved. The players and their bags are always taken. The doors, the houses, what lies on the ground and the dead only if they are of the same world;
+    /// What was saved. The players and their bags are always taken. The doors, the houses, what lies on the ground, the dead and the vehicles only if they are of the same world;
     /// in another one nobody stands where they stood. And what was taken out of the houses counts only while the same things are rolled for them.
     #[unconfined]
     pub fn recall(&mut self, w: Whole) {
@@ -1263,6 +1269,7 @@ impl Island {
             }
             self.ground.recall(k.things);
             self.horde.graves = w.graves;
+            self.rides.recall(&mut self.world, w.fleet);
         }
         self.houses.secret = k.secret;
     }
@@ -1310,7 +1317,7 @@ impl Island {
                 dead.push(*g);
             }
         }
-        Whole { kept: Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }, graves: dead, fleet: Vec::new() }
+        Whole { kept: Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }, graves: dead, fleet: self.rides.copy() }
     }
 
     /// The zombies round a player are dead: 60 m each way. Answers how many.
@@ -1328,9 +1335,11 @@ impl Island {
     pub fn step(&mut self, dice: &mut Dice, now: u64) -> Vec<u16> {
         let begins = Instant::now();
         let mut gone: Vec<u16> = Vec::new();
+        self.rides.hushed();
         let mut at = 0;
         while at < self.players.len() {
             let p = &mut self.players[at];
+            p.seat.waits();
             if p.here && p.alone == 0 {
                 p.spent = p.spent.saturating_add(1);
             }
@@ -1396,7 +1405,7 @@ impl Island {
         }
         self.rides.rest(&mut self.world);
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
-        self.horde.step(&self.world, &self.players, &self.home);
+        self.horde.step(&self.world, &self.players, &self.rides, &self.home);
         self.take_away(now);
         let all = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));

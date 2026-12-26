@@ -77,6 +77,8 @@ const ASKS_MOST: u8 = 16;
 /// A step in microseconds.
 const STEP: u64 = 33333;
 
+/// So near to it one is told of what is heard once: 100 m.
+const HEARD_WITHIN: u32 = 3333;
 /// Steps from one save to the next.
 const SAVE_EVERY: u64 = 900;
 
@@ -567,6 +569,25 @@ fn tell_fleet(guests: &mut Vec<Guest>, isle: &mut Island) {
     isle.rides.told_all();
 }
 
+/// Tells those within 100 m of what was heard once in this step, but not who did it: its own game has sounded already.
+#[unconfined]
+fn tell_heard(guests: &mut Vec<Guest>, isle: &Island) {
+    for s in isle.rides.heard() {
+        let at = s.at.seen();
+        let t = Tell::Heard { what: s.what, loud: s.loud, x: at.x, y: at.y, z: at.z };
+        for g in guests.iter_mut() {
+            if g.who == 0 || g.who == s.by {
+                continue;
+            }
+            if let Some(i) = index_of(&isle.players, g.who) {
+                if i < isle.players.len() && isle.players[i].is_ready() && isle.players[i].feet.within(&s.at, HEARD_WITHIN) {
+                    g.tell(&t);
+                }
+            }
+        }
+    }
+}
+
 /// Tells every guest of the doors and the things on the ground that have changed near it, and of those that it has come near to.
 #[unconfined]
 fn tell_near(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
@@ -699,6 +720,7 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
         report(guests, isle, step);
     }
     tell_fleet(guests, isle);
+    tell_heard(guests, isle);
     tell_near(guests, isle, desk);
     tell_goods(guests, isle, desk);
     for g in guests.iter_mut() {
@@ -743,7 +765,7 @@ fn check(path: &str) -> io::Result<()> {
         Some(w) => {
             let k = &w.kept;
             let s = &k.save;
-            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} zombies dead, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), w.graves.len(), clock().saturating_sub(s.at), bytes.len());
+            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} zombies dead, {} vehicles, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), w.graves.len(), w.fleet.len(), clock().saturating_sub(s.at), bytes.len());
             Ok(())
         }
         None => {
@@ -784,8 +806,9 @@ fn recall(path: &str, isle: &mut Island, desk: &mut Desk) -> bool {
                 }
             }
             desk.recall(&k.save.word, &k.save.given);
+            let held = w.fleet.len();
             isle.recall(w);
-            println!("worldserver: {} zombies dead, {} things on the ground, {} players, {} doors and {} houses from {}", isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
+            println!("worldserver: {} of {} vehicles, {} zombies dead, {} things on the ground, {} players, {} doors and {} houses from {}", isle.rides.len(), held, isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
             true
         }
         Found::Broken(why) => {
@@ -918,7 +941,7 @@ fn main() -> io::Result<()> {
     if let Some(s) = &store {
         let now = clock();
         s.end(now, &save::write_all(&isle.remember(now, &desk.word, &desk.given)))?;
-        println!("worldserver: the world is saved, {} zombies dead, {} things on the ground, {} players, {} doors and {} houses", isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len());
+        println!("worldserver: the world is saved, {} vehicles, {} zombies dead, {} things on the ground, {} players, {} doors and {} houses", isle.rides.len(), isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len());
     }
     Ok(())
 }

@@ -1181,23 +1181,26 @@ impl Survival {
     // The console's words for survival (give, fit, heal, night, band); None if `word` is none of them.
     pub fn command(&mut self, word: &str, arg: &str) -> Option<String> {
         if word == "give" {
-            let mut parts = arg.split_whitespace();
-            let what = match parts.next() {
-                Some(w) => item::find(w),
-                None => None,
-            };
+            // the item's name may be several words: "red dot sight 2"
+            let parts: Vec<&str> = arg.split_whitespace().collect();
+            let mut what = item::find(&parts.join(" "));
+            let mut count = None;
+            if what.is_none() && parts.len() > 1 {
+                what = item::find(&parts[..(parts.len() - 1)].join(" "));
+                count = match parts[parts.len() - 1].parse::<u16>() {
+                    Ok(n) => Some(n),
+                    Err(_) => return Some("give ITEM COUNT".to_string()),
+                };
+            }
             let what = match what {
                 Some(w) => w,
-                None => return Some("give ITEM [COUNT] (beans, water, pistol, ammo9 ...)".to_string()),
+                None => return Some("give ITEM COUNT (beans, water, pistol, ammo9 ...; help give lists them)".to_string()),
             };
-            let count = match parts.next() {
-                Some(n) => match n.parse::<u16>() {
-                    Ok(n) => n,
-                    Err(_) => return Some("give ITEM [COUNT]".to_string()),
-                },
-                None => item::def(what).pickup,
-            };
+            let count = count.unwrap_or(item::def(what).pickup);
             let got = self.bag.add(what, count);
+            if got == 0 && count > 0 {
+                return Some(format!("no room in the bag for {}", item::def(what).name));
+            }
             let mut said = "given ".to_string();
             said.push_str(&got.to_string());
             said.push(' ');
@@ -1232,7 +1235,7 @@ impl Survival {
                 return Some("no radio tower here".to_string());
             }
             if !self.mode.beacon {
-                return Some("not in hardcore survival".to_string());
+                return Some(self.not_here().to_string());
             }
             if full != self.signal.full() {
                 self.throw_switch();
@@ -1241,7 +1244,7 @@ impl Survival {
         }
         let sent = word == "band" || word == "brute" || word == "horde" || word == "stalker";
         if (sent && !self.mode.hunts) || (word == "crate" && !self.mode.crates) {
-            return Some("not in hardcore survival".to_string());
+            return Some(self.not_here().to_string());
         }
         if word == "crate" {
             self.drops.called = true;
@@ -1256,6 +1259,11 @@ impl Survival {
             return Some("they are coming".to_string());
         }
         None
+    }
+
+    // What the console says to a word that this way to play does without.
+    fn not_here(&self) -> &'static str {
+        if self.foes.nobody { "not on the test map (zombies 6 brings some)" } else { "not in hardcore survival" }
     }
 
     // The parts of the state, in the order report() shows them.

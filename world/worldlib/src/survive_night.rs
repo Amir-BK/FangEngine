@@ -327,6 +327,9 @@ impl Survival {
         if self.needs.food < DIRE {
             return if food { "Hungry: eat something" } else { "Find something to eat" }.to_string();
         }
+        if self.foes.nobody {
+            return "Test map: E takes, F drives, the boats: F1, tp boat or tp boat ferry".to_string();
+        }
         if self.clock.is_night() {
             let mut line = if self.mode.hunts { "Hold out until dawn, " } else { "Dark until dawn, " }.to_string();
             line.push_str(&minutes(self.clock.seconds_until(night::NIGHT_UNTIL)));
