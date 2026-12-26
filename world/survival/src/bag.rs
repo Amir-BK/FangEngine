@@ -9,10 +9,11 @@ use gamerules_rs::pack;
 use gamerules_rs::things;
 
 pub use gamerules_rs::pack::{add, join, part, shape, shift, spot, take, Entry};
-pub use gamerules_rs::things::{grid, slot, stack, BACK, HANDS, HEAD, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
+pub use gamerules_rs::things::{grid, slot, stack, BACK, HANDS, HEAD, HOLSTER, INSIDE, LEGS, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
 
 // Cell::place of the grid of the garment that is open where it lies on the ground: no place of one's own.
-pub const LYING: u8 = INSIDE + PLACES;
+// (the number is the line's, wire's ask.rt; a gun in the place SECOND has no grid that could be meant by it)
+pub const LYING: u8 = 24;
 // Cell::place of the places of the gun in the hands, x the place (fit.rs): what is there is in no list.
 pub const FITTED: u8 = LYING + 1;
 pub const KEYS: usize = 9;

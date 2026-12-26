@@ -130,14 +130,16 @@ check('an idle frame', [f.more, String(f.keys), f.buttons, f.mouse, f.size, f.re
 // keys and typing
 for (const code of ['KeyM', 'KeyA', 'ShiftLeft']) window_.fire('keydown', { code, shiftKey: true });
 window_.fire('keydown', { code: 'Semicolon', shiftKey: true });
+window_.fire('keydown', { code: 'Minus', shiftKey: true });
+window_.fire('keydown', { code: 'Tab' });
 window_.fire('keydown', { code: 'Backquote' });
 window_.fire('keydown', { code: 'Backquote', repeat: true });
 for (const code of ['Enter', 'Backspace', 'ArrowUp', 'ArrowDown', 'F1']) window_.fire('keydown', { code });
 f = frame();
-check('keys down, the high bits too', String(f.keys), String(['KeyM', 'KeyA', 'ShiftLeft', 'Enter', 'ArrowUp', 'ArrowDown'].reduce((m, c) => m | KEYS[c], 0n)));
-check('what was typed', f.typed, [...'ma:`\n\b\x11\x12`'].map((c) => c.charCodeAt(0)));
+check('keys down, the high bits too', String(f.keys), String(['KeyM', 'KeyA', 'ShiftLeft', 'Minus', 'Tab', 'Enter', 'ArrowUp', 'ArrowDown'].reduce((m, c) => m | KEYS[c], 0n)));
+check('what was typed', f.typed, [...'ma:_\t`\n\b\x11\x12`'].map((c) => c.charCodeAt(0)));
 check('typed once only', frame().typed, []);
-for (const code of ['KeyM', 'KeyA', 'ShiftRight', 'Semicolon', 'Backquote', 'Enter', 'Backspace', 'ArrowUp', 'ArrowDown', 'F1']) window_.fire('keyup', { code });
+for (const code of ['KeyM', 'KeyA', 'ShiftRight', 'Semicolon', 'Minus', 'Tab', 'Backquote', 'Enter', 'Backspace', 'ArrowUp', 'ArrowDown', 'F1']) window_.fire('keyup', { code });
 check('keys up (either Shift lets go of both)', String(frame().keys), '0');
 window_.fire('keydown', { code: 'ControlLeft' });
 window_.fire('keydown', { code: 'KeyW' });
