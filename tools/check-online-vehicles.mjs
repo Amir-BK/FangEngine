@@ -1,12 +1,12 @@
 // Two in one car, and a third who looks on, all hidden: the proved server, two browsers and the Windows exe. The three are put beside a car
 // of a town in the server's save (netwalk's rides-carry); the first browser walks up to the driver's door, presses F and drives off, the
 // second sits beside him, and the exe looks on; all three have to have the car in one place, with the same two in it.
-// tools/check-online.mjs runs it at its end.
+// tools/check-online.mjs runs it at its end. An aircraft is taken the same way once netwalk can put the three beside one (air-carry).
 // Usage (Git Bash or PowerShell): node tools/check-online-vehicles.mjs     two to three minutes; writes a picture to build/online/.
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn } from 'node:child_process';
 import { sleep, children, watch, wsl, answer, until, standing, last, hold } from './online-page.mjs';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
 
@@ -29,15 +29,16 @@ function check(what, good, seen = '') {
   if (!good) failed++;
   console.log(`${good ? 'PASS' : 'FAIL'} ${what}${good ? '' : `: ${typeof seen === 'string' ? seen : JSON.stringify(seen)}`}`);
 }
-// What one sits in, and the vehicles with a record that are drawn, from the last such line of a log (world/worldvk/src/onlinefleet.rs):
-// sits=ID:PLACE@X,Y or sits=-, then car=ID@X,Y:WHO+WHO or bike=... for each.
+// What one sits in, the vehicles with a record that are drawn and who is in the air, from the last such line of a log
+// (world/worldvk/src/onlinefleet.rs): sits=ID:PLACE@X,Y or sits=-, then car=ID@X,Y:WHO+WHO (bike=, plane=, heli=) for each and diver=WHO@X,Y.
 function wheels(lines) {
   const line = lines.findLast((l) => l.includes('online: wheels '));
   if (!line) return null;
   const text = line.split('online: wheels ')[1].trim();
   const s = /^sits=(\d+):(\d)@(-?\d+),(-?\d+)/.exec(text);
-  const drawn = new Map([...text.matchAll(/ (car|bike)=(\d+)@(-?\d+),(-?\d+):(\S+)/g)].map((m) => [Number(m[2]), { kind: m[1], at: [Number(m[3]), Number(m[4])], who: /^\d/.test(m[5]) ? m[5].split('+').map(Number) : [] }]));
-  return { sits: s ? { id: Number(s[1]), place: Number(s[2]), at: [Number(s[3]), Number(s[4])] } : null, drawn };
+  const drawn = new Map([...text.matchAll(/ (car|bike|plane|heli)=(\d+)@(-?\d+),(-?\d+):(\S+)/g)].map((m) => [Number(m[2]), { kind: m[1], at: [Number(m[3]), Number(m[4])], who: /^\d/.test(m[5]) ? m[5].split('+').map(Number) : [] }]));
+  const divers = [...text.matchAll(/ diver=(\d+)@(-?\d+),(-?\d+)/g)].map((m) => ({ who: Number(m[1]), at: [Number(m[2]), Number(m[3])] }));
+  return { sits: s ? { id: Number(s[1]), place: Number(s[2]), at: [Number(s[3]), Number(s[4])] } : null, drawn, divers };
 }
 
 // Runs in the page: walks towards `to`, looking at every line of the log, and stops beside it; window.arrived when it is there.
@@ -146,6 +147,40 @@ try {
   writeFileSync(`${OUT}/vehicles-cid.txt`, exe.text);
   const shot = await pages[1].send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(`${OUT}/vehicles-bob.png`, Buffer.from(shot.data, 'base64'));
+
+  // ---- an aircraft: it takes a server that lets one in (the server's piece) and netwalk's `air-carry`, which puts the four beside one as
+  // rides-carry does beside a car and prints `a plane at X Y`
+  const lane = readdirSync('world/netwalk/src').some((f) => readFileSync(`world/netwalk/src/${f}`, 'utf8').includes('"air-carry"'));
+  if (!lane) {
+    console.log('SKIP the aircraft: netwalk has no air-carry yet');
+  } else {
+    await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
+    await up.over;
+    const put = await answer(`build/together/netwalk air-carry ${WORLD} ${KEPT}`);
+    const plane = /a plane at (-?\d+) (-?\d+)/.exec(put);
+    if (!plane) throw new Error(`nobody was put beside an aircraft: ${put}`);
+    up = server();
+    await until('the server once more', 30, () => up.text.includes('worldserver: protocol'));
+    for (const [i, p] of pages.entries()) {
+      await p.goto(`${site.url}/index.html?FANG_VK_LAUNCHER=0&FANG_ONLINE=1&FANG_NAME=${names[i]}&FANG_WORD=${WORD}&FANG_ONLINE_LOG=10&FANG_SERVER=${encodeURIComponent(SERVER)}`);
+      await until(`${names[i]} on the island`, 60, () => last(p.log)?.stage === 'here');
+      for (const kind of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type: kind, x: 480, y: 270, button: 'left', clickCount: 1 });
+    }
+    await sleep(800);
+    await pages[0].evaluate(`(${walkUp.toString()})(${JSON.stringify([Number(plane[1]), Number(plane[2])])})`);
+    await until('the first at the aircraft', 20, () => pages[0].evaluate('window.arrived'));
+    await sleep(800);
+    await hold(pages[0], 'KeyF', 110);
+    await sleep(1500);
+    await hold(pages[1], 'KeyF', 110);
+    await sleep(1500);
+    const aboard = pages.map((p) => wheels(p.log)?.sits);
+    check('F at its doors: the first at the stick, the second behind or beside him', aboard[0]?.place === 0 && aboard[1]?.place > 0 && aboard[0].id === aboard[1].id, aboard);
+    await hold(pages[0], 'ShiftLeft', 2500);
+    await sleep(1500);
+    const both = pages.map((p) => wheels(p.log)?.drawn.get(aboard[0]?.id));
+    check('both have the aircraft, with the same two in it', both.every((c) => c && (c.kind === 'plane' || c.kind === 'heli') && c.who.length === 2) && Math.hypot(both[1].at[0] - both[0].at[0], both[1].at[1] - both[0].at[1]) < 3 * METRE, both);
+  }
 } catch (e) {
   failed++;
   console.log(`FAIL ${e.message}`);
