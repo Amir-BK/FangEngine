@@ -57,6 +57,7 @@ const int LIT = 32; // added to a material that can give light of its own
 #ifdef LK_TIME
 const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::batch MAT_LAMP)
 #include "night_scene.glsl"
+#include "roomlight.glsl"
 #define WEATHER 1
 #endif
 
@@ -89,6 +90,10 @@ float line_seen(float width, float pixel) {
 }
 
 #include "street.glsl"
+#include "rooms.glsl"
+#if !defined(ROAD) && !defined(THINGS) && !defined(LEAVES)
+#define WALLS 1 // trees, plants, zombies, people and the far roads have none, and each of their pipelines is compiled by itself: without them it takes a browser a quarter less
+#endif
 
 // A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the
 // shallow to deep share. The water thins to the wet sand of the bed at its edge, along a line that noise makes of the mesh's straight
@@ -159,11 +164,22 @@ void main() {
 #else
     int packed_mat = int(v_mat + 0.5);
     int mat = packed_mat & 127;
-    int grain = packed_mat >> 7; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
+    int grain = (packed_mat >> 7) & 255; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
+#ifdef WALLS
+    rm_kept = 0.5 * float(packed_mat >> 15);
+#endif
     bool indoor = mat >= INDOOR;
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#endif
+    // the walls, floors and ceilings of rooms have numbers that mean ground, bark and earth outdoors: nothing below is to take them for that
+    int finish = 0;
+#ifdef WALLS
+    if (indoor && (mat == ROOM_WALL || mat == ROOM_FLOOR || mat == ROOM_CEILING)) {
+        finish = mat;
+        mat = mat == ROOM_FLOOR ? WOOD : PLASTER;
+    }
 #endif
 #ifdef WEATHER
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
@@ -229,6 +245,7 @@ void main() {
     vec3 tinge = vec3(1.0); // ... and its colour
     float shaded = 1.0; // of the sunlight that the shadow maps let through
     float outside = 1.0; // the share of the sun beyond their reach
+    bool glazed = false; // the inner side of glass bricks
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     if (grain > 0 && abs(n.y) > 0.98) {
@@ -238,6 +255,11 @@ void main() {
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
     float up = abs(n.y) > 0.98 ? dot(w.xz, flat_n) : w.y / sqrt(max(1.0 - n.y * n.y, 0.02));
 
+#ifdef WALLS
+    if (finish != 0) {
+        col = rm_finish(finish, col, v_color, along, up, w.y, grain, pixel, spec, gloss);
+    } else
+#endif
     if (mat == SIDING) {
         // boards 18 cm high, each a little different, with a shadow under the lip of the one above
         float b = up / 0.06;
@@ -286,7 +308,7 @@ void main() {
         float wave = sin(c * 6.2831853);
         vec3 t = vec3(-flat_n.y, 0.0, flat_n.x);
         n = normalize(n + t * (0.55 * s * wave));
-        float f = fract(up / 0.13);
+        float f = abs(v_normal.y) < 0.3 ? fract(up / 0.80) * 6.0 : fract(up / 0.13); // (a wall's sheets are 2.4 m long)
         col *= 1.0 - s * 0.35 * smoothstep(0.12, 0.0, f);
         col *= 0.88 + 0.24 * lk_noise(vec2(along, up), 1.0);
     } else if (mat == VERGE && v_normal.y > 0.03) {
@@ -410,6 +432,21 @@ void main() {
         col *= 0.70 + 0.16 * a + 0.12 * b + 0.30 * seen(0.016, pixel) * (grain - 0.5);
         spec = 0.10;
         gloss = 12.0;
+#ifdef WALLS
+    } else if (mat == GLASS && grain == 253) {
+        // splinters left in a frame, too dirty to be seen through but in half of the samples
+        col = vec3(0.150, 0.160, 0.145) * (0.55 + 0.8 * mix(lk_noise(vec2(along, up), 16.0), 0.35, rm_kept));
+        mirror = 0.06 + 0.60 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
+        spec = 1.2;
+        gloss = 160.0;
+#ifdef SAMPLE_MASK
+        gl_SampleMask[0] = 0x55;
+#endif
+    } else if (mat == GLASS && grain >= 254 && !indoor && abs(v_normal.y) < 0.3) {
+        // glass bricks: with the grain 254 their side in the room, which shows the daylight that falls on the other
+        glazed = grain == 254;
+        col = rm_bricks(col, vec2(along, up), glazed, pixel, spec, gloss, mirror);
+#endif
     } else if (mat == GLASS) {
         col *= 0.10;
         mirror = 0.12 + 0.75 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
@@ -522,6 +559,14 @@ void main() {
     } else if (mat >= SKIN && mat <= SHEEN) {
         lk_person(mat, n, view, col, wrap, spec, gloss);
     }
+#ifdef WALLS
+    if (grain > 0 && !indoor && abs(v_normal.y) < 0.3 && (mat == SIDING || mat == BRICK || mat == PLASTER || mat == CONCRETE || mat == TILE)) {
+        float h = (fract(w.y / OUT_RUN - float(255 - grain) / 255.0 + 0.01) - 0.01) * OUT_RUN;
+        col = rm_outside(mat, lk_linear(v_color), col, vec2(along, w.y), h, pixel);
+    } else if (!indoor && (mat == SHINGLE && v_normal.y < 0.98 || mat == TILE && v_normal.y < 0.9995)) {
+        col = rm_roof(col, vec2(along, up), pixel);
+    }
+#endif
 
     if (mat == WATER) {
         vec3 c = water(pos, w, view, l, pixel);
@@ -534,10 +579,19 @@ void main() {
         col = mix(col, lk_water_bed(w.xz, pixel), smoothstep(0.001, 0.012, -pos.y));
     }
 
+    if (indoor && !(mat >= SKIN && mat <= SHEEN)) {
+        col = rm_faded(col);
+    }
     vec3 gn = road ? face : normalize(v_normal);
+    vec3 lit_at = pos;
+    if (glazed) {
+        n = -n;
+        gn = -gn;
+        lit_at += gn * 0.16;
+    }
 #ifdef WEATHER
     float wet = 0.0;
-    if (!indoor && day.air.x + day.air.y > 0.0) {
+    if (!indoor && !glazed && day.air.x + day.air.y > 0.0) {
         float before = through;
         wet = wx_surface(mat, w, pos, gn, view, pixel, col, n, spec, gloss, mirror, through);
         float keep_t = before > 0.0 ? through / before : (day.air.y > 0.0 ? 1.0 - day.air.y : 1.0);
@@ -551,13 +605,27 @@ void main() {
     float sun = 0.0;
     if (diff > 0.0) {
         cshade = lk_cloud_shade(w, l);
-        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * cshade;
+        sun = shaded * sun_shadow(lit_at, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * cshade;
 #ifdef LK_TIME
         sun = nt_sun(sun, cshade, indoor);
 #endif
     }
     vec3 light = lk_sun(l);
-    vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n) * ground_ao));
+    vec3 around = indoor ? lk_room(n) : lk_ambient(n) * ground_ao;
+#ifdef LK_TIME
+    if (indoor) {
+        around *= 1.0 - 0.65 * smoothstep(5.0, 16.0, length(v_rel)) * (1.0 - day.sun.w); // (as rl_light has it for the houses it knows)
+    }
+#endif
+#if defined(LK_TIME) && !defined(ROAD)
+    // in a house that is near, the light of the room, whatever it falls on
+    vec3 room;
+    float in_room = glazed ? 0.0 : rl_light(pos, n, 0.10 + wrap, room);
+    if (in_room > 0.0) {
+        around = mix(around, room, min(in_room, 1.0));
+    }
+#endif
+    vec3 lit = col * (light * (diff * sun) + around);
     if (sheen > 0.0) {
         float grazing = pow(1.0 - max(dot(n, -view), 0.0), 3.0);
         lit += light * vec3(0.30, 0.34, 0.14) * (sheen * grazing * (0.30 + 0.70 * sun) * max(l.y, 0.0));
@@ -573,6 +641,9 @@ void main() {
         if (mat >= CARPAINT && mat <= TAILLAMP) {
             // a car is rounded: the ground shows low on its sides and the change to the sky is soft
             seen_in_it = mix(BELOW, seen_in_it, smoothstep(-0.28, 0.06, down));
+        }
+        if (mat == GLASS) { // nobody has cleaned it
+            seen_in_it = mix(seen_in_it, vec3(dot(seen_in_it, vec3(0.30, 0.59, 0.11))), 0.5) * 0.8;
         }
         lit = mix(lit, seen_in_it, mirror);
     }

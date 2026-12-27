@@ -1,7 +1,7 @@
 // skies - the weather as the game has it (docs/design/weather.md): which spell it is now, the wind, how wet the ground is, how much snow lies and
 // where lightning strikes. The rules are worldgen's (weather.rs, exact ports); here is their state, moved on by the steps' own dt and nothing
 // else, so that a run is a function of its input. Nobody who draws is known here: worldvk's weather.rs reads it. Off (Game::skies is None) unless
-// FANG_WEATHER or the console asks for it.
+// a host asks for it: worldvk does, but for its plain checks. In a shared world its clock is the server's (keep_to), so everybody has the same.
 
 use worldgen::hash::Seed;
 use worldgen::weather::{self, Strike, Timeline, Weather, Wind, Winds};
@@ -11,6 +11,9 @@ const EASE: f64 = 8.0; // seconds that a change by hand takes; the spells' own c
 const STORM_MIN: f64 = 0.6; // lightning from this much of a storm on (lightning-view.js)
 const SEARCH: f64 = 6000.0; // and from so far round the camera, game units
 const JUMP: f64 = 1.5; // a longer step than this strikes nothing
+const SETTLED: f64 = 3600.0; // so much of the past decides how wet the ground is and how much snow lies when one comes into the middle of it
+const ASTRAY: f64 = 20.0; // seconds off the server's clock from which it is not caught up with but set
+const CATCH_UP: f64 = 1.0; // of what it is off, in a second
 const HELD_COVER: f64 = 0.8; // the snow that lies when a run starts in a snow spell (a blizzard: all of it)
 
 // The last strike that was let through (at most three spikes a second are: weather.rs SAFE_GAP_MS).
@@ -46,6 +49,7 @@ pub struct Skies {
     pub wet: f64,          // wet ground, 0 to 1
     pub bolt: Option<Bolt>,
     pub claps: Vec<Clap>,  // the thunders of the last seconds, oldest first
+    off: f64, // seconds that the server's clock is ahead of `time`; 0 in a world of one's own
     seed: Seed,
     line: Timeline,
     winds: Winds,
@@ -76,12 +80,35 @@ impl Skies {
             wet: 0.0,
             bolt: None,
             claps: Vec::new(),
+            off: 0.0,
             seed: *seed,
             line: Timeline::new(seed),
             winds: winds,
             last_spike: -1.0e9,
             strikes: Vec::new(),
         }
+    }
+
+    // The seed's own weather from the second `to` on, with the ground as the last hour has left it.
+    pub fn at(seed: &Seed, to: f64) -> Skies {
+        let mut s = Skies::new(seed);
+        s.time = (to - SETTLED).max(0.0);
+        while s.time < to {
+            let dt = (to - s.time).min(1.0);
+            s.step(dt.max(1.0e-3), 0.0, 0.0);
+        }
+        s.bolt = None;
+        s.claps.clear();
+        s
+    }
+
+    // The server's clock says `to` seconds now: a little off is caught up with in the steps that come, more is set.
+    pub fn keep_to(&mut self, to: f64) {
+        if (to - self.time).abs() > ASTRAY {
+            let seed = self.seed;
+            *self = Skies::at(&seed, to);
+        }
+        self.off = to - self.time;
     }
 
     // FANG_WEATHER: `auto`, `auto:SECONDS` (the seed's weather from that moment on) or a spell's name, which a run then starts in the middle of.
@@ -96,15 +123,7 @@ impl Skies {
                 Ok(x) if x >= 0.0 && x < 1.0e7 => x,
                 _ => return None,
             };
-            // the ground as the last hour has left it
-            s.time = (to - 3600.0).max(0.0);
-            while s.time < to {
-                let dt = (to - s.time).min(1.0);
-                s.step(dt.max(1.0e-3), 0.0, 0.0);
-            }
-            s.bolt = None;
-            s.claps.clear();
-            return Some(s);
+            return Some(Skies::at(seed, to));
         }
         let spell = weather::spell_named(t)?;
         s.held = Some(spell);
@@ -159,6 +178,8 @@ impl Skies {
             return;
         }
         let was = self.time;
+        // (never back: a strike would come twice)
+        let dt = (dt * (1.0 + (CATCH_UP * self.off).max(-0.5).min(0.5))).max(1.0e-6);
         self.time += dt;
         self.now = match self.held {
             Some(k) => weather::forced(k),

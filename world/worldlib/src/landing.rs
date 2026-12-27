@@ -5,7 +5,7 @@
 // Places are the landing's: a out to sea, o to its left. Kept free: the ramp's right half (o 110 to 250) for a car to the ferry, the middle for
 // who walks, and the sea beside her berth (boats.rs).
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::places::{Quay, FERRY_ISLE};
@@ -30,6 +30,19 @@ const STOP: f64 = 1080.0; // where cars wait for the ramp to come down, along `a
 const PAROM: [u8; 5] = [18, 3, 19, 17, 15];
 const TIMES: [u8; 10] = [19, 3, 20, 18, 11, 20, 3, 16, 11, 8];
 const HOURS: [[u8; 5]; 4] = [[35, 42, 45, 35, 35], [36, 35, 45, 38, 35], [36, 39, 45, 35, 35], [36, 43, 45, 38, 35]];
+
+// Steel, the signs' board and their letters; in the richer look tarnished, faded and dull. What is drawn next is weathered then, from
+// `foot` up (rooms.glsl, rm_outside).
+fn old_iron(y: &mut Yard, foot: f64) -> (Color, Color, Color) {
+    let pal = y.p.pal;
+    if !pal.rich {
+        y.p.b.mat = MAT_ENAMEL;
+        return (pal.hex(STEEL), pal.hex(BOARD), pal.hex(WHITE));
+    }
+    y.p.b.mat = MAT_CONCRETE;
+    y.p.b.grain = crate::roompaint::foot_byte(foot);
+    (pal.hex(0x8e877a), pal.hex(0x5c7874), pal.hex(0xbab39d))
+}
 
 // What the landing is built into: the chunk's part of it, in the landing's frame.
 struct Yard<'a, 'b> {
@@ -167,9 +180,8 @@ fn barriers(y: &mut Yard, z: f64, mirrored: bool) {
 
 // ПАРОМ over the road: two steel posts and a board across, its letters to who comes and to who goes.
 fn gantry(y: &mut Yard, z: f64) {
-    let (steel, board, white) = (y.p.pal.hex(STEEL), y.p.pal.hex(BOARD), y.p.pal.hex(WHITE));
+    let (steel, board, white) = old_iron(y, z - 60.0);
     let a = -780.0;
-    y.p.b.mat = MAT_ENAMEL;
     for o in [-290.0, 290.0] {
         y.post(a, o, 10.0, z - 5.0, z + 230.0, steel);
         y.cuboid(a - 16.0, a + 16.0, o - 16.0, o + 16.0, z - 5.0, z + 8.0, steel);
@@ -182,18 +194,19 @@ fn gantry(y: &mut Yard, z: f64) {
     y.cuboid(a - 5.0, a + 5.0, -130.0, 130.0, z + 172.0, z + 220.0, board);
     y.words(a - 6.0, 0.0, z + 197.0, -1.0, 0.0, &PAROM, 210.0, 34.0, white);
     y.words(a + 6.0, 0.0, z + 197.0, 1.0, 0.0, &PAROM, 210.0, 34.0, white);
+    y.p.b.grain = GRAIN_NONE;
 }
 
 // The board with the times, beside the road: nobody has sailed by them for years.
 fn timetable(y: &mut Yard, z: f64) {
-    let (steel, board, white) = (y.p.pal.hex(STEEL), y.p.pal.hex(BOARD), y.p.pal.hex(WHITE));
+    let (steel, board, white) = old_iron(y, z - 60.0);
     let (a, o) = (-880.0, -360.0);
-    y.p.b.mat = MAT_ENAMEL;
     for s in [-60.0, 60.0] {
         y.cuboid(a + s - 5.0, a + s + 5.0, o - 5.0, o + 5.0, z - 4.0, z + 30.0, steel);
     }
     y.cuboid(a - 74.0, a + 74.0, o - 5.0, o + 5.0, z + 30.0, z + 134.0, board);
     y.solid(a - 74.0, a + 74.0, o - 5.0, o + 5.0, z - 4.0, z + 134.0);
+    y.p.b.grain = GRAIN_NONE;
     if !y.p.detail {
         return;
     }
@@ -227,13 +240,14 @@ fn dolphin(y: &mut Yard, a: f64, o: f64, z: f64) {
 
 // A lamp that does not light.
 fn lamp(y: &mut Yard, a: f64, o: f64, z: f64, toward: f64) {
-    let (steel, dark) = (y.p.pal.hex(STEEL), y.p.pal.hex(DARK));
-    y.p.b.mat = MAT_ENAMEL;
+    let dark = y.p.pal.hex(DARK);
+    let (steel, _, _) = old_iron(y, z - 60.0);
     y.post(a, o, 5.0, z - 4.0, z + 170.0, steel);
     if !y.p.far {
         y.cuboid(a - 2.0, a + 2.0, o.min(o + toward * 34.0), o.max(o + toward * 34.0), z + 164.0, z + 168.0, steel);
     }
     y.cuboid(a - 8.0, a + 8.0, o + toward * 34.0 - 9.0, o + toward * 34.0 + 9.0, z + 156.0, z + 166.0, dark);
+    y.p.b.grain = GRAIN_NONE;
 }
 
 pub fn add(p: &mut Patch, q: &Quay) {

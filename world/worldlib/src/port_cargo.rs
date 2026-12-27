@@ -1,7 +1,7 @@
 // port_cargo - what waits on the quay to be moved: containers, some open so that one goes in, the one stack that is a way up to the warehouse's
 // roof (portside::STACK), crates, fish boxes, rope, a lift truck and a boat on trestles.
 
-use fang::batch::{MAT_CONCRETE, MAT_PLAIN, MAT_SIDING, MAT_WOOD};
+use fang::batch::{MAT_CONCRETE, MAT_PLAIN, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 
 use crate::port::Kit;
@@ -14,6 +14,9 @@ const HIGH: f64 = 86.0;
 const SKIN: f64 = 4.0; // of an open one's walls
 
 const PAINT: [u32; 6] = [0x8f3b2e, 0x2f5b73, 0x3f6b4a, 0xa06a28, 0x6d6f70, 0x74332f];
+
+// (in the richer look: faded, on corrugated iron that rusts; the iron is drawn darker than its colour)
+const FADED: [u32; 6] = [0xa87468, 0x748c98, 0x7e9078, 0xb09870, 0x989890, 0x9a706a];
 
 // The containers about the quay: middle (a, o), 0 long along `a` or 1 along `o`, how many on each other, open (0: no, 1: its end toward +a or
 // +o, -1: the other), colour.
@@ -32,7 +35,8 @@ pub fn add(k: &mut Kit) {
     for n in 0..8 {
         let (a, o, along, levels, open, c) = YARD[n];
         for l in 0..levels {
-            let col = k.p.pal.hex(PAINT[(c + l as usize * 2) % 6]);
+            let i = (c + l as usize * 2) % 6;
+            let col = k.hue(PAINT[i], FADED[i]);
             let h = k.ground(a) + (l as f64) * HIGH;
             // (from afar an open one is as good as shut)
             let shown = if l == 0 && !k.p.far { open } else { 0 };
@@ -68,10 +72,10 @@ fn container(k: &mut Kit, a: f64, o: f64, across: bool, h: f64, col: Color, open
         }
     };
     let (hu, hv) = (LONG * 0.5, WIDE * 0.5);
-    let frame = col.scaled(0.55);
+    let frame = col.scaled(if k.p.pal.rich { 0.72 } else { 0.55 });
     let inside = col.scaled(0.45);
     let top = h + HIGH - 0.6;
-    k.mat(MAT_SIDING);
+    k.worn(MAT_SIDING, MAT_TILE, h - 12.0);
     if open == 0 {
         let b = q(-hu, hu, -hv, hv);
         k.cuboid(b[0], b[1], b[2], b[3], h, top, col);
@@ -90,7 +94,7 @@ fn container(k: &mut Kit, a: f64, o: f64, across: bool, h: f64, col: Color, open
         k.mat(MAT_WOOD);
         let floor = q(-hu + SKIN, hu - SKIN, -hv + SKIN, hv - SKIN);
         k.cuboid(floor[0], floor[1], floor[2], floor[3], h, h + 1.2, k.p.pal.hex(0x4a3a2a));
-        k.mat(MAT_SIDING);
+        k.worn(MAT_SIDING, MAT_TILE, h - 12.0);
         // one door swung right back against the side, the other gone
         let door = if e > 0.0 { q(hu - 38.0, hu, hv + 1.0, hv + 4.0) } else { q(-hu, -hu + 38.0, hv + 1.0, hv + 4.0) };
         k.cuboid(door[0], door[1], door[2], door[3], h + 1.0, top - 2.0, col.scaled(0.85));
@@ -109,7 +113,7 @@ fn container(k: &mut Kit, a: f64, o: f64, across: bool, h: f64, col: Color, open
     if k.p.far {
         return;
     }
-    k.mat(MAT_PLAIN);
+    k.worn(MAT_PLAIN, MAT_CONCRETE, h - 12.0);
     // the frames at the corners
     for u in [-hu - 1.0, hu - 5.0] {
         for v in [-hv - 1.0, hv - 5.0] {
@@ -139,7 +143,8 @@ fn container(k: &mut Kit, a: f64, o: f64, across: bool, h: f64, col: Color, open
         }
     }
     // its number, on both long sides
-    let white = k.p.pal.hex(0xd8d4c4);
+    let white = k.hue(0xd8d4c4, 0xaea994);
+    k.mat(MAT_PLAIN);
     let ids = [35 + (number / 10) as u8, 35 + (number % 10) as u8, 2, 35 + ((number * 3 + 4) % 10) as u8];
     for v in [-1.0, 1.0] {
         let (ta, to, fa, fo) = if across { (a + v * (hv + 2.0), o - 30.0, v, 0.0) } else { (a - 30.0, o + v * (hv + 2.0), 0.0, v) };
@@ -159,7 +164,7 @@ fn stack(k: &mut Kit) {
                 crate_box(k, s[0] + 0.3, s[1] - 0.3, s[2] + 0.5, s[3] - 0.5, z + s[4], z + s[5]);
             }
         } else {
-            let col = k.p.pal.hex(PAINT[(n * 3 + 1) % 6]);
+            let col = k.hue(PAINT[(n * 3 + 1) % 6], FADED[(n * 3 + 1) % 6]);
             // (turned: long along `a`)
             container(k, a, o, false, z + s[4], col, 0, 40 + n);
             if s[4] == 0.0 {
@@ -170,11 +175,11 @@ fn stack(k: &mut Kit) {
 }
 
 fn crate_box(k: &mut Kit, a0: f64, a1: f64, o0: f64, o1: f64, h0: f64, h1: f64) {
-    let wood = k.p.pal.hex(0x93774f);
-    k.mat(MAT_WOOD);
+    let wood = k.hue(0x93774f, 0x67645b); // (grey weathered planks)
+    k.worn(MAT_WOOD, MAT_SIDING, h0 - 20.0);
     k.cuboid(a0, a1, o0, o1, h0, h1 - 0.2, wood);
     if k.p.detail {
-        let dark = wood.scaled(0.65);
+        let dark = wood.scaled(if k.p.pal.rich { 0.74 } else { 0.65 });
         k.cuboid(a0 - 0.7, a1 + 0.7, o0 - 0.7, o1 + 0.7, h1 - 5.0, h1 - 2.0, dark);
         k.cuboid(a0 - 0.6, a1 + 0.6, o0 - 0.6, o1 + 0.6, h0 + 2.0, h0 + 5.0, dark);
     }
@@ -216,7 +221,7 @@ fn crates(k: &mut Kit) {
             crate::shapes::prism(k.p.b, lx, ly, z + 4.0, 16.0, 3.0, 9, true, rope.scaled(0.8));
         }
     }
-    let barrel = k.p.pal.hex(0x2f5b73);
+    let barrel = k.hue(0x2f5b73, 0x62747a);
     let barrels: [[f64; 2]; 5] = [[-650.0, -520.0], [-650.0, -483.0], [-615.0, -502.0], [560.0, -1100.0], [-640.0, 1180.0]];
     for n in 0..5 {
         let (a, o) = (barrels[n][0], barrels[n][1]);
@@ -226,7 +231,7 @@ fn crates(k: &mut Kit) {
         let z = k.ground(a);
         let (x, y) = k.at.at(a, o);
         let (lx, ly) = (x - k.p.ox(), y - k.p.oy());
-        k.mat(MAT_PLAIN);
+        k.worn(MAT_PLAIN, MAT_CONCRETE, z - 20.0);
         crate::shapes::prism(k.p.b, lx, ly, z, 16.0, 40.0, 9, true, if n % 2 == 0 { barrel } else { barrel.scaled(0.7) });
         k.block(a - 15.0, a + 15.0, o - 15.0, o + 15.0, z, z + 40.0, false);
     }
@@ -234,7 +239,7 @@ fn crates(k: &mut Kit) {
 
 // Stacks of fish boxes by the fish hall, one of them spilled.
 fn boxes(k: &mut Kit) {
-    let blue = k.p.pal.hex(0x3d6f86);
+    let blue = k.hue(0x3d6f86, 0x667c82);
     let fish = k.p.pal.hex(0xaab4b6);
     let z = k.at.z;
     let stacks: [(f64, f64, i32); 7] = [(-690.0, 1190.0, 4), (-690.0, 1232.0, 3), (-690.0, 1274.0, 4), (-650.0, 1210.0, 2), (-690.0, 1780.0, 3), (-690.0, 1822.0, 2), (-600.0, 1120.0, 1)];
@@ -268,10 +273,10 @@ fn truck(k: &mut Kit, a: f64, o: f64) {
         return;
     }
     let z = k.ground(a);
-    let yellow = k.p.pal.hex(0xc7862a);
+    let yellow = k.hue(0xc7862a, 0xa68c58);
     let dark = k.p.pal.hex(0x2b2827);
-    let wood = k.p.pal.hex(0x93774f);
-    k.mat(MAT_PLAIN);
+    let wood = k.hue(0x93774f, 0x67645b);
+    k.worn(MAT_PLAIN, MAT_CONCRETE, z - 20.0);
     k.cuboid(a - 40.0, a + 30.0, o - 26.0, o + 26.0, z + 10.0, z + 38.0, yellow);
     k.cuboid(a - 46.0, a - 40.0, o - 27.0, o + 27.0, z + 8.0, z + 46.0, dark);
     for da in [-30.0, 20.0] {
@@ -305,8 +310,8 @@ fn boat(k: &mut Kit, a: f64, o: f64) {
         return;
     }
     let z = k.ground(a);
-    let white = k.p.pal.hex(0xc9c5b6);
-    let red = k.p.pal.hex(0x8d3a30);
+    let white = k.hue(0xc9c5b6, 0xa8a496);
+    let red = k.hue(0x8d3a30, 0x86584c);
     let wood = k.p.pal.hex(0x6e573c);
     k.mat(MAT_WOOD);
     for da in [-60.0, 55.0] {

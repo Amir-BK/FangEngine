@@ -6,7 +6,7 @@
 // one that only the detailed chunks had would appear at the detail radius (480 m); it costs a few hundred triangles on the few
 // chunks of an airfield.
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_DIRT, MAT_GLASS, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_DIRT, MAT_GLASS, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
@@ -17,8 +17,9 @@ use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE, RIDGE_U};
 use crate::shapes::{pt, prism, quad_pts, tri_pts};
 use crate::housewalk::HouseWalk;
+use crate::oldbase;
 use crate::sites::{self, Ask};
-use crate::town::{road_poly, strip, HouseSpec};
+use crate::town::{road_poly, strip, weathered, Frame, HouseSpec};
 
 const LIFT_RUNWAY: f64 = 3.0;
 const LIFT_APRON: f64 = 4.0;
@@ -59,6 +60,18 @@ pub fn tower_paint(pal: &Pal, k: usize) -> Color {
     } else {
         pal.marker
     }
+}
+
+// The tower's boxes with their colours, as it is drawn from afar: the richer look has narrower bands and a lower cab, under a plant room.
+pub fn tower_boxes(pal: &Pal) -> Vec<([f64; 3], Color)> {
+    if pal.rich {
+        return oldbase::tower_boxes(pal);
+    }
+    let mut out = Vec::new();
+    for k in 0..TOWER.len() {
+        out.push((TOWER[k], tower_paint(pal, k)));
+    }
+    out
 }
 
 // The painted strips of every runway in its own frame, each (from u, to u, the middle's v, half width): the centre line's dashes, spread
@@ -191,14 +204,18 @@ fn add_hangar(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, ox: f64, oy: f
     let inside = pt(mid.0 - ox, (floor + top) * 0.5, mid.1 - oy);
     let wall = pal.walls[1];
     let roof = pal.roofs[1];
+    let was = b.grain;
+    let byte = weathered(pal, &spec, top + HANGAR_RISE);
+    b.grain = byte;
     for i in 0..4 {
         if roomy {
             break;
         }
         let j = (i + 1) % 4;
-        b.mat = MAT_SIDING;
+        b.mat = sites::hangar_skin(pal);
         quad_pts(b, pt(cx[i], floor, cy[i]), pt(cx[j], floor, cy[j]), pt(cx[j], top, cy[j]), pt(cx[i], top, cy[i]), inside, wall);
     }
+    b.grain = was;
     // the gabled roof: the ridge runs along the runway (u), from the middle of the left end to the middle of the right end
     let mut pxs = [Vec3::ZERO; 4];
     let mut mids = [Vec3::ZERO; 4];
@@ -211,8 +228,10 @@ fn add_hangar(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, ox: f64, oy: f
     quad_pts(b, pxs[0], pxs[1], mids[1], mids[3], inside, roof);
     b.mat = MAT_TILE;
     quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
+    b.grain = byte;
     tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
     tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
+    b.grain = was;
     if ask.houses {
         sites::hangar_front(b, pal, ox, oy, &spec, ask, !roomy);
         return;
@@ -244,7 +263,17 @@ fn tower_obstacle(af: &Airfield, t: &[f64; 4]) -> Obstacle {
 // The control tower: its boxes (TOWER), white posts and a sill round the cab's glass, a door that faces the runway, and a mast.
 fn add_tower(b: &mut Batch, ctx: &Ctx, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
     let spec = tower_spec(af, t);
-    if ask.houses && sites::add_control(b, ctx, pal, ox, oy, &spec, ask, open) {
+    let roomy = ask.houses && sites::add_control(b, ctx, pal, ox, oy, &spec, ask, open);
+    if pal.rich {
+        let fr = Frame { x: spec.lcx - ox, y: spec.lcy - oy, fx: spec.fx, fy: spec.fy };
+        if !roomy {
+            oldbase::tower_closed(b, &fr, pal, &spec, ask.inner);
+            sites::control_front(b, pal, ox, oy, &spec, ask);
+        }
+        oldbase::tower_dress(b, &fr, pal, &spec, roomy || ask.inner);
+        return;
+    }
+    if roomy {
         tower_roof(b, af, t, pal, ox, oy);
         return;
     }
@@ -367,7 +396,11 @@ fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) 
 fn tower_here(b: &mut Batch, ctx: &Ctx, af: &Airfield, t: &[f64; 4], pal: &Pal, x_lo: f64, y_lo: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
     let c = af.world(t[0], t[1]);
     if in_chunk(c.0, c.1, x_lo, y_lo) {
+        let first = b.colors.len();
+        let own = crate::upkeep::own(pal, c.0, c.1);
+        let pal = own.as_ref().unwrap_or(pal);
         add_tower(b, ctx, af, t, pal, x_lo, y_lo, ask, open);
+        crate::upkeep::mark(b, first, pal);
     }
 }
 
@@ -376,7 +409,11 @@ fn hangar_here(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, x_lo: f64, y_
     let h = af.hangar();
     let c = af.world(h[0], h[1]);
     if in_chunk(c.0, c.1, x_lo, y_lo) {
+        let first = b.colors.len();
+        let own = crate::upkeep::own(pal, c.0, c.1);
+        let pal = own.as_ref().unwrap_or(pal);
         add_hangar(b, ctx, af, pal, x_lo, y_lo, ask, open);
+        crate::upkeep::mark(b, first, pal);
     }
 }
 

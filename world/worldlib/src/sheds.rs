@@ -48,7 +48,9 @@ pub fn storey(civic: u8) -> Option<f64> {
 
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
     if s.civic == SMOKEHOUSE {
-        pal.hex(0x66564a)
+        pal.hex(if pal.rich { 0xb6ac9a } else { 0x66564a }) // (the tar has weathered grey)
+    } else if pal.rich {
+        pal.hex([0xc6c0ae, 0xbab29f][s.wi & 1])
     } else {
         pal.hex([0x8d877a, 0x7e776a][s.wi & 1])
     }
@@ -280,12 +282,27 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         None => return,
     };
     let wall = wall_colour(pal, s);
-    let roof = pal.hex(if smoke { 0x2c2a2a } else { 0x6a6258 });
-    let trim = pal.hex(if smoke { 0x241f1b } else { 0x5b5348 });
+    let roof = pal.hex(match (smoke, pal.rich) {
+        (true, false) => 0x2c2a2a,
+        (false, false) => 0x6a6258,
+        (true, true) => 0x57534c,
+        (false, true) => 0x767064,
+    });
+    let trim = pal.hex(match (smoke, pal.rich) {
+        (true, false) => 0x241f1b,
+        (false, false) => 0x5b5348,
+        (true, true) => 0x6a6258,
+        (false, true) => 0x7a7264,
+    });
     b.mat = MAT_SIDING;
+    let was = b.grain;
+    if pal.rich {
+        b.grain = crate::town::weathered(pal, s, top + high);
+    }
     for (f, way) in [(f0, -1.0), (f1, 1.0)] {
         tri_pts(b, fr.at(a0, f, top), fr.at(a1, f, top), fr.at(am, f, top + high), fr.at(am, f - way * 60.0, top), wall);
     }
+    b.grain = was;
     let slope = high / (s.w * 0.5);
     let over = 16.0;
     let low = top - slope * over;
@@ -308,18 +325,35 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         fr.cuboid(b, ca - 5.0, ca + 5.0, cf - 5.0, cf + 5.0, s.base - 12.0, top, trim);
     }
     let floor = s.base + GROUND_UP;
+    if pal.rich && near {
+        crate::oldtrade::gutters(b, fr, pal, s, low - 2.0, over);
+        // boards nailed over where others rotted, on the end away from the doors
+        let w = crate::walls::Walls::of(fr, s);
+        let was = crate::oldtrade::weather(b, MAT_SIDING, floor - 20.0);
+        let u = f0 + s.d * if smoke { 0.55 } else { 0.66 };
+        if crate::upkeep::left(pal) {
+            w.flat(b, 2, [u - 30.0, u + 22.0], [floor + 6.0, floor + 27.0], 0.5, pal.hex(0xada598));
+            w.flat(b, 2, [u - 14.0, u + 34.0], [floor + 27.0, floor + 41.0], 0.5, pal.hex(0x8d8272));
+        }
+        b.grain = was;
+    }
     if smoke {
         // the chimney over the smoke room, low and black at the lip
         let ca = am + 80.0;
         b.mat = MAT_BRICK;
-        fr.cuboid(b, ca - 20.0, ca + 20.0, f0 + 40.0, f0 + 82.0, top + 20.0, top + high + 30.0, pal.hex(0x8a6150));
+        fr.cuboid(b, ca - 20.0, ca + 20.0, f0 + 40.0, f0 + 82.0, top + 20.0, top + high + 30.0, pal.hex(if pal.rich { 0x8c7a6c } else { 0x8a6150 }));
         b.mat = MAT_CONCRETE;
         fr.cuboid(b, ca - 24.0, ca + 24.0, f0 + 36.0, f0 + 86.0, top + high + 30.0, top + high + 37.0, pal.hex(0x262321));
         return;
     }
     // the two leaves of the wide door, slid to the sides along their rail
     b.mat = MAT_WOOD;
-    let leaf = pal.hex(0x7a5a40);
+    let leaf = pal.hex(if pal.rich { 0x8a7a68 } else { 0x7a5a40 });
+    let was = b.grain;
+    if pal.rich {
+        b.mat = MAT_SIDING;
+        b.grain = crate::roompaint::foot_byte(floor - 20.0);
+    }
     for (k, sg) in [(0, -1.0), (1, 1.0)] {
         let (u0, u1) = (am + sg * (GATE_HALF + 2.0), am + sg * (s.w * 0.5 - 4.0));
         let (u0, u1) = (u0.min(u1), u0.max(u1));
@@ -332,13 +366,14 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
             link(b, fr.at(u0 + 6.0, f1 + 5.0 + skew, floor + 20.0), fr.at(u1 - 6.0, f1 + 5.0 + skew, floor + GATE_HIGH - 14.0), 2.0, 2.0, trim);
         }
     }
+    b.grain = was;
     b.mat = MAT_PLAIN;
     fr.cuboid(b, a0 + 2.0, a1 - 2.0, f1 + 0.5, f1 + 7.0, floor + GATE_HIGH + 3.0, floor + GATE_HIGH + 8.0, pal.hex(0x3b3936));
     if !near {
         return;
     }
     // a lifebuoy by the small door and floats strung under the front gable
-    let cork = pal.hex(0xa2633c);
+    let cork = pal.hex(if pal.rich { 0x8a6a52 } else { 0xa2633c });
     for k in 0..7 {
         let u = am - 66.0 + 22.0 * (k as f64);
         let z = top + 14.0 - 3.0 * ((k * (6 - k)) as f64) * 0.5;

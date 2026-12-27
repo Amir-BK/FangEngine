@@ -568,6 +568,9 @@ impl Online {
         // (how many zombies are drawn, and the nearest three)
         let zombies = game.mob.as_ref().map_or(String::new(), |m| m.words(p[0], p[1]));
         eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{}{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, zombies, led.shelves.lying.len(), self.line.trouble);
+        if let (Some(k), Some(at)) = (&game.skies, led.server_time) {
+            eprintln!("worldvk: shared weather: {} rain {:.2} wet {:.2} at {:.2} server {:.2}", k.word(), k.rain, k.wet, k.time, at);
+        }
         if let Some(wheels) = self.fleet.log(game) {
             eprintln!("worldvk: online: wheels {}", wheels);
         }

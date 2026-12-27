@@ -13,6 +13,7 @@
 [ "$1" = "--help" ] && { sed -n '2,12p' "$0"; exit 0; }
 set -e
 cd "$(dirname "$0")/.."
+bash tools/shaders.sh --check > /dev/null  # (says what to run if spv.rs is not made from the shaders)
 . tools/crates.sh
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 T=x86_64-pc-windows-gnu

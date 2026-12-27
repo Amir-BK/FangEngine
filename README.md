@@ -382,7 +382,7 @@ plus a lean in the instance transform.
 ### Flying: an An-2, airfields and a far view
 
 Every village or larger town has a 600 by 40 m grass airstrip outside it, with an apron, a hangar, a
-31 m control tower (white and orange, to find the field by from the air), a windsock and a dirt track to
+31 m control tower (white and orange, in the richer look grey with a worn red and white band, to find the field by from the air), a windsock and a dirt track to
 the nearest road. Press `G` to go to the nearest one. An Antonov An-2
 biplane stands on the apron: walk up, press `F` to board, and fly.
 
@@ -468,7 +468,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground (`FANG_VK_CLOUDS`: volumetric ones to fly through), and
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
-  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
+  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. They have stood empty for years:
+  walls weathered outside, rooms with old paper, paint and furniture and a few things left behind, lit by day through their windows
+  ([docs/design/bleak.md](docs/design/bleak.md)). Near the camera
   dense grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
@@ -498,11 +500,11 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
   one still sees where one walks. At night street lamps light the road below them, windows and porch lamps are warm, the rooms with
   somebody at home are lit in an open house too, and the car one drives has headlamps. With none of the three every picture is as before.
-- **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `mist`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
+- **Weather** (in the richer look; on in every way to play; `FANG_WEATHER=clear`, `mist`, `windy`, `rain`, `storm`, `snow`, `blizzard` or `off`; the console's `weather WORD`;
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
   close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
-  player in survival. Without the switch every picture is as before.
+  player in survival. On a server everybody has the same weather.
 - **Distant trees** (with the distant terrain; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two

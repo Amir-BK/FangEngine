@@ -10,7 +10,7 @@ use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::host::Input;
 use fang::math::{cos, sin, Vec3, PI};
-use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS};
+use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_STARS};
 use fangvk::mesh::{push_batch, Puff, Vertex};
 use survival::crash;
 use worldlib::cardrive::HALF_LENGTH;
@@ -18,12 +18,14 @@ use worldlib::statuepark_hall;
 use worldlib::survive_fire;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
+use worldlib::roomlight::{RoomLight, VECS};
 use worldlib::shapes::quad_pts;
 use worldlib::tower;
 
 use crate::heavens;
 use crate::weather::Air;
 
+const _ROOMS_FIT: [u8; VECS] = [0; DAY_ROOM_VECS]; // (does not compile unless the shader's block has the room that roomlight.rs fills)
 const RISE: f32 = 5.75; // the sun comes up and goes down, hours
 const SET: f32 = 19.25;
 const SUN_HIGH: f32 = 42.0; // its height at noon, degrees
@@ -59,6 +61,8 @@ const USED_EASE: f32 = 0.012; // of the way in a frame, as the eyes get used to 
 const USED_MOST: f32 = 2.2;
 const DEEP_EASE: f32 = 0.08; // the same into the bunker
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
+const ROOM_EASE: f32 = 0.04; // the same for the eyes in a dim room by day,
+const ROOM_MOST: f32 = 1.1; // which see so much more there: the windows glare
 const TORCH_BY_DAY: f32 = 0.75;
 const THROUGH_UP: f32 = 0.42; // the player's chest, renderer units
 const THROUGH: f32 = 0.36; // so wide round it what is before it is seen through,
@@ -224,6 +228,9 @@ pub struct Daylight {
     deep: f32, // is the eye in the bunker (worldlib's bunker.rs)? 0 to 1: no day gets there
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
+    rooms: RoomLight, // by which windows light gets into the rooms near the camera,
+    dim: f32,  // and how used the eyes are to the one it is in,
+    eye: [f64; 3], // where that was
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -234,6 +241,7 @@ pub struct Daylight {
     lit: f32,  // how bright that lamp is now
     clock: f64, // the game's seconds where there is no survival to count them: a sum of the frames' times, so a session replays
     verts: Vec<Vertex>,
+    dark: u32, // FANG_DARK, for pictures of rooms: 1 the power is out as in survival, 2 and a torch where the camera is
 }
 
 // FANG_TIME=HH:MM (also HH) as hours.
@@ -280,6 +288,9 @@ impl Daylight {
             deep: 0.0,
             inside: 0.0,
             used: 0.0,
+            rooms: RoomLight::new(),
+            dim: 0.0,
+            eye: [1.0e9; 3],
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -290,6 +301,7 @@ impl Daylight {
             lit: 0.0,
             clock: 0.0,
             verts: Vec::new(),
+            dark: std::env::var("FANG_DARK").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0),
         };
         let time = std::env::var("FANG_TIME").ok();
         let day = std::env::var("FANG_DAY").ok();
@@ -437,7 +449,7 @@ impl Daylight {
         }
         let h = self.hours;
         // (a scene's `lights on`: as before it all happened)
-        let dark = game.survival.is_some() && !game.stage.as_ref().map_or(false, |s| s.scene.lights);
+        let dark = (game.survival.is_some() || self.dark > 0) && !game.stage.as_ref().map_or(false, |s| s.scene.lights);
         let mut k = self.light(h, if dark { DARK_LEAST } else { 0.0 });
         let clear = match &self.air {
             Some(a) => a.disc(),
@@ -538,6 +550,24 @@ impl Daylight {
                 for c in 0..4 {
                     self.block[o + 4 + i * 4 + c] = s[c];
                 }
+            }
+        }
+        // the rooms of the houses near the camera, and the eyes that get used to them
+        let key = light_direction(h, phase.behind);
+        let eye = [camera_at.x as f64 * 100.0 + game.ox, camera_at.z as f64 * 100.0 + game.oy, camera_at.y as f64 * 100.0];
+        self.rooms.gather(&game.world, eye, game.ox, game.oy, [key.x as f64, key.y as f64, key.z as f64], &mut self.block[DAY_ROOMS * 4..(DAY_ROOMS + DAY_ROOM_VECS) * 4]);
+        let dim = if self.rooms.inside >= 0.0 { 1.0 - smooth(0.05, 0.90, self.rooms.inside as f32) } else { 0.0 };
+        // (somebody who is somewhere else at once has been there a while)
+        let far = (eye[0] - self.eye[0]).abs() + (eye[1] - self.eye[1]).abs() + (eye[2] - self.eye[2]).abs() > 300.0;
+        self.eye = eye;
+        self.dim += (dim - self.dim) * if far { 1.0 } else { ROOM_EASE };
+        let exposure = exposure * (1.0 + ROOM_MOST * self.dim * (1.0 - night));
+        self.block[15] = exposure;
+        if self.dark == 2 && game.survival.is_none() {
+            let from = camera_at + forward * TORCH_AHEAD;
+            let torch = [from.x, from.y, from.z, lamps.max(TORCH_BY_DAY), forward.x, forward.y, forward.z, 0.0];
+            for i in 0..8 {
+                self.block[36 + i] = torch[i];
             }
         }
         if let Some(s) = &game.survival {
