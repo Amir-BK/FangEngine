@@ -18,7 +18,7 @@ layout(location = 1) in vec3 v_color;
 layout(location = 2) in vec3 v_rel;
 layout(location = 3) flat in float v_mat;
 #ifdef PLANTS
-layout(location = 4) in float v_shade; // what hardly changes over a blade of grass: plant.vert has worked it out
+layout(location = 4) in vec3 v_shade; // what hardly changes over a blade of grass: plant.vert has worked it out
 layout(location = 5) in vec3 v_keep;
 layout(location = 6) in vec3 v_air;
 #endif
@@ -134,7 +134,7 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
 }
 
 #ifdef PLANTS
-#define CLOUD_SHADE(w, l) v_shade
+#define CLOUD_SHADE(w, l) v_shade.x
 #else
 #define CLOUD_SHADE(w, l) lk_cloud_shade(w, l)
 #endif

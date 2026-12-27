@@ -34,14 +34,15 @@ const vec2 LEAVES = vec2(12.0, 1.0);     // ... and of all else
 #if defined(FAR) && defined(LK_TIME)
 #define LIGHT_HERE 1
 // With the time of day, which the game always has, what hardly changes over a blade is worked out here, once a corner, and not once a pixel, where
-// blade lies over blade: the tones of the meadow, the clouds' shade and the haze. (look.frag with PLANTS; it was more than half of what the grass cost.)
+// blade lies over blade: the tones of the meadow, the clouds' shade, the haze and where snow lies. (look.frag with PLANTS; it was more than half of what the
+// grass cost.)
 #define LK_SET 0 // the look's own set
 #include "look.glsl"
 float seen(float size, float pixel) {
     return clamp(1.6 - 3.2 * pixel / size, 0.0, 1.0);
 }
 #include "meadow.glsl"
-layout(location = 4) out float v_shade; // how much of the sun the clouds let through
+layout(location = 4) out vec3 v_shade;  // how much of the sun the clouds let through; how much snow lies here and its bumps (weather_scene.glsl)
 layout(location = 5) out vec3 v_keep;   // so much of a colour comes through the air ...
 layout(location = 6) out vec3 v_air;    // ... and this is added on the way
 #endif
@@ -75,7 +76,7 @@ void main() {
         v_rel = vec3(0.0);
         v_mat = 0.0;
 #ifdef LIGHT_HERE
-        v_shade = 1.0;
+        v_shade = vec3(1.0, 0.0, 0.0);
         v_keep = vec3(0.0);
         v_air = vec3(0.0);
 #endif
@@ -124,7 +125,12 @@ void main() {
     if (mat == 18) {
         v_color = meadow(v_color, w.xz, length(v_rel) * 0.0015 * sight, lk_noise(w.xz + 11.0, 4.0));
     }
-    v_shade = lk_cloud_shade(w, l);
+    v_shade = vec3(lk_cloud_shade(w, l), 0.0, 0.0);
+    if (day.air.y > 0.0) {
+        float start = mat == 18 ? 0.0 : 0.15; // grass and leaves, as in wx_surface
+        v_shade.y = wx_lying(w.xz, length(v_rel) * 0.0015 * sight, clamp((day.air.y - start) / (1.0 - start), 0.0, 1.0));
+        v_shade.z = lk_noise(w.xz, 2.0) - 0.5;
+    }
     v_air = lk_haze(vec3(0.0), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w);
     v_keep = lk_haze(vec3(1.0), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w) - v_air;
 #endif
