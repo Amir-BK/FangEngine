@@ -8,15 +8,49 @@ use fang::math::{atan2, cos, sin};
 use worldgen::furnish::{REMOVED, RUG};
 use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::terrain::{Cache, Ctx};
+use worldlib::airfield;
 use worldlib::doors::Doors;
 use worldlib::farbuildings::lots_of;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
-use worldlib::town::{wall_material, HouseSpec};
+use worldlib::town::{self, wall_material, HouseSpec};
 
 const EYE: f64 = 58.0; // above the floor, as the camera of the game indoors
 const STEP: f64 = 12.0;
 const TURNS: usize = 24;
+const CLEAR: f64 = 45.0; // so far the eye stays from windows and doorways, whose frames would fill the picture
+
+// Is a point of the world in a house's footprint, or so near to it?
+fn inside(s: &HouseSpec, x: f64, y: f64, near: f64) -> bool {
+    let (a, f) = housewalk::to_local(s, x, y);
+    (a - s.shift).abs() < s.w * 0.5 + near && f > s.front_b - s.d - near && f < s.front_b + near
+}
+
+// A place outside from which a side of the house is seen: `out` 1 the front, -1 the back. No other house stands there or between.
+fn outside(s: &HouseSpec, all: &Vec<(HouseSpec, f64, f64)>, out: f64) -> Option<(f64, f64)> {
+    let face = if out > 0.0 { s.front_b } else { s.front_b - s.d };
+    let size = s.w.max(s.d).max((s.top() - s.base) * 1.7);
+    for back in [0.95, 0.75, 1.2, 0.6] {
+        for turn in [32.0, -32.0, 20.0, -20.0, 45.0, -45.0, 5.0f32] {
+            let t = turn / 57.29578;
+            let (a, f) = (s.shift + sin(t) as f64 * size * back, face + out * cos(t) as f64 * size * back);
+            let (x, y) = housewalk::to_world(s, a, f);
+            let mut free = true;
+            for n in 0..20 {
+                let u = n as f64 / 20.0;
+                let (px, py) = housewalk::to_world(s, a + (s.shift - a) * u, f + (face - f) * u);
+                for o in all.iter() {
+                    let own = o.0.lcx == s.lcx && o.0.lcy == s.lcy;
+                    free = free && !(!own && inside(&o.0, px, py, 25.0));
+                }
+            }
+            if free && !inside(s, x, y, 30.0) {
+                return Some((a, f));
+            }
+        }
+    }
+    None
+}
 
 fn view(s: &HouseSpec, name: &str, from: (f64, f64, f64), to: (f64, f64, f64)) {
     let (x, y) = housewalk::to_world(s, from.0, from.1);
@@ -71,6 +105,14 @@ fn room(h: &HouseWalk, slot: &PlanSlot, k: usize, r: usize, name: &str) {
             }
             let near = |x: f64, y: f64| !h.inside_footprint(x, y) || h.wall_at(k, x, y);
             if near(a - 12.0, f) || near(a + 12.0, f) || near(a, f - 12.0) || near(a, f + 12.0) {
+                continue;
+            }
+            let by_cut = |c: &worldlib::housewalk::Cut| {
+                let (u, v) = if c.along_i { (a, f) } else { (f, a) };
+                let (du, dv) = ((c.lo - u).max(u - c.hi).max(0.0), (c.t0 - v).max(v - c.t1).max(0.0));
+                c.floor == k && du * du + dv * dv < CLEAR * CLEAR
+            };
+            if h.cuts.iter().any(by_cut) {
                 continue;
             }
             let (x, y) = (a - h.a0, f - h.f0);
@@ -158,6 +200,9 @@ fn main() {
         let ctx = Ctx::new(&g.world.seed, &mut cache, cx, cy);
         let mut list = Vec::new();
         lots_of(&ctx, cx, cy, &mut list);
+        airfield::add_lots(&ctx, cx, cy, &mut list); // the control tower and the hangar
+        let mut all = Vec::new();
+        town::houses(&ctx, cx, cy, 900.0, &mut all);
         for s in list.iter() {
             let key = (s.storeys, wall_material(s));
             if had.len() >= want || s.civic != kind || kind == 0 && had.contains(&key) {
@@ -174,10 +219,17 @@ fn main() {
             let n = had.len();
             had.push(key);
             let top = s.top() - s.base;
-            let f = s.front_b;
-            view(s, &format!("h{}-front", n), (s.shift + s.w * 0.62, f + 330.0, s.base + 70.0), (s.shift - s.w * 0.04, f - 40.0, s.base + top * 0.52));
-            view(s, &format!("h{}-back", n), (s.shift - s.w * 0.70, f - s.d - 330.0, s.base + 90.0), (s.shift, f - s.d + 40.0, s.base + top * 0.52));
-            for k in 0..slot.plan.floors.len().min(3) {
+            for (what, out) in [("front", 1.0), ("back", -1.0)] {
+                if let Some((a, f)) = outside(s, &all, out) {
+                    let (x, y) = housewalk::to_world(s, a, f);
+                    let face = if out > 0.0 { s.front_b } else { s.front_b - s.d };
+                    view(s, &format!("h{}-{}", n, what), (a, f, ctx.ground(x, y).max(s.base - 30.0) + EYE + 12.0), (s.shift, face, s.base + top * 0.50));
+                }
+            }
+            for k in 0..slot.plan.floors.len() {
+                if k >= 3 && k + 1 < slot.plan.floors.len() {
+                    continue; // (of a tower: its foot and its top)
+                }
                 for r in 0..slot.plan.floors[k].rooms.len() {
                     room(&walk, &slot, k, r, &format!("h{}-{}{}{}", n, k, room_name(slot.plan.floors[k].rooms[r].kind), r));
                 }

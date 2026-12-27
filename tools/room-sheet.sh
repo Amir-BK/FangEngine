@@ -3,9 +3,10 @@
 # Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/room-sheet.sh NAME [PATTERN [N [KIND]]]
 #   PATTERN: only views whose name has it (a grep -E pattern, e.g. 'living|kitchen'); N homes (default 4), or N buildings of a KIND (its
 #   number, worldgen's civic.rs). Writes build/shots/rooms-NAME.png and the single pictures build/shots/rm-NAME-VIEW.png.
-#   VIEWS=FILE takes the views from a file: the places an earlier run printed (build/rooms-NAME.txt), so that two builds are compared from the same spots.
+#   VIEWS=FILE takes the views from a file: the places an earlier run printed (build/rooms-NAME.txt), so that two builds are compared from the same spots
+#   (tools/bleak-views.txt: a house, the barracks and the control tower); BIN=NAME with another program of build/ (shot.sh).
 #   GAME="NAME=value ..." goes to the program, default late morning with the power out as in survival: FANG_TIME=11:30 FANG_DARK=1 (2: and a torch).
-[ "$1" = "--help" ] || [ $# -lt 1 ] && { sed -n '2,8p' "$0"; exit 0; }
+[ "$1" = "--help" ] || [ $# -lt 1 ] && { sed -n '2,9p' "$0"; exit 0; }
 cd "$(dirname "$0")/.." || exit 1
 n=$1; pat=${2:-.}; shift; shift
 mkdir -p build/shots
@@ -22,13 +23,13 @@ while read -r v x y a h p; do
   ( sleep $(( i * 12 / 10 )); bash tools/shot.sh "rm-$n-$v" "$x" "$y" "$a" "$h" "$p" FANG_ISLAND=1 FANG_CIVIC=1 FANG_ROADS=1 FANG_VK_VIEW=5 FANG_VK_FAR=0 FANG_VK_CLOUDS=0 FANG_VK_HUD=0 $GAME > /dev/null ) < /dev/null &
   i=$((i + 1))
   while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-5}" ]; do wait -n || true; i=0; done
-done < <(grep -E "$pat" "$VIEWS")
+done < <(grep -v "^#" "$VIEWS" | grep -E "$pat")
 wait
 python - "$n" "$VIEWS" "$pat" <<'P'
 import sys, re, os
 from PIL import Image, ImageDraw
 n, views, pat = sys.argv[1:4]
-names = [l.split()[0] for l in open(views) if l.strip() and re.search(pat, l)]
+names = [l.split()[0] for l in open(views) if l.strip() and l[0] != '#' and re.search(pat, l)]
 got = [(m, 'build/shots/rm-%s-%s.png' % (n, m)) for m in names]
 got = [(m, p) for m, p in got if os.path.exists(p)]
 W, H, C = 640, 400, 3
