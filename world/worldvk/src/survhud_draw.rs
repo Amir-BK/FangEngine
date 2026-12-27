@@ -709,6 +709,18 @@ pub fn does(what: ItemId) -> String {
     if what == item::CLOTH || what == item::DIRTY_CLOTHES {
         return "Stops bleeding, for want of a bandage".to_string();
     }
+    // (what G throws or lays: survive_blast.rs, survive_fire.rs)
+    let word = match what {
+        item::FIRE_BOTTLE => "G throws it: burns where it breaks",
+        item::GRENADE => "G throws it: goes up in 4 seconds",
+        item::PIPE_BOMB => "G throws it: draws zombies, up in 6 seconds",
+        item::CHARGE => "G lays it, on a wall too: up in 10 seconds",
+        item::GAS_BOTTLE => "G lays it: goes up when it is shot or burns",
+        _ => "",
+    };
+    if !word.is_empty() {
+        return word.to_string();
+    }
     if item::filled(what).is_some() && d.kind == Kind::Material {
         return "Fill it at a rain barrel".to_string();
     }
