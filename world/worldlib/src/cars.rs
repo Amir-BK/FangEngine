@@ -336,6 +336,7 @@ pub struct Cars {
     shake_size: f32,           // and how much
     pub crafted: Vec<(u32, u8, f64)>, // the crafted things it can run into: number, kind, what is left (survival says, before a step)
     rooms: Rooms,              // what stands in its way in houses with holes
+    indoors: bool,             // the view is in the house with it
     meshes: Vec<SkinMesh>, // every style in every paint
     rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
     shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
@@ -600,6 +601,7 @@ impl Cars {
             shake_size: 0.0,
             crafted: Vec::new(),
             rooms: Rooms::new(),
+            indoors: false,
             stamps: 0,
             next_left: 0,
             off: [0.0, 0.0, 0.0],
@@ -1790,14 +1792,30 @@ impl Cars {
         };
         let px = d.state.x;
         let py = d.state.y;
-        // (in a house it looks from under the ceiling, and past its walls as they are)
-        let indoors = self.rooms.floor(px, py).is_some();
-        let pz = d.z + if indoors { CAM_IN } else { CAM_UP };
+        // In a house it looks from under the ceiling, and past its walls as they are; but as long as the end of the car towards it sticks
+        // out of the hole, the view stays outside, and with a tall one, over whose roof there is little to see, as long as that end shows.
+        let off = self.off;
+        let round = (off[0] * off[0] + off[1] * off[1]).sqrt().max(1.0);
+        let over = |r: f64| self.rooms.floor(px + off[0] * r / round, py + off[1] * r / round).is_some();
+        let within = over(0.0);
+        let mut indoors = within && over(HALF_LENGTH + if self.indoors { -10.0 } else { 10.0 });
+        let tall = roof_top(d.style);
+        let shows = indoors && tall + 8.0 > CAM_IN && {
+            let k = HALF_LENGTH / round;
+            let end = [px + off[0] * k, py + off[1] * k, d.z + tall * if self.indoors { 0.9 } else { 0.5 }];
+            world.house_enter(end, [px + off[0], py + off[1], d.z + CAM_UP + off[2]], 1.0) >= 1.0
+        };
+        indoors = indoors && !shows;
+        self.indoors = indoors;
+        let pz = d.z + if indoors { CAM_IN.max(tall + 8.0) } else { CAM_UP };
         let mut t = 1.0f64;
         if world.collide {
-            t = world.clear_way([px, py, pz], self.off, CHASE_ROOM, !indoors, &mut self.scratch).max(CHASE_MIN);
-            if indoors {
-                t = t.min(world.house_enter([px, py, pz], [px + self.off[0], py + self.off[1], pz + self.off[2]], CAM_GAP)).max(CHASE_MIN);
+            t = world.clear_way([px, py, pz], off, CHASE_ROOM, !within, &mut self.scratch).max(CHASE_MIN);
+            if within && !shows {
+                let from = if indoors { 0.0 } else { ((HALF_LENGTH + 10.0) / round).min(1.0) };
+                let at = |k: f64| [px + off[0] * k, py + off[1] * k, pz + off[2] * k];
+                let free = from + (1.0 - from) * world.house_enter(at(from), at(1.0), CAM_GAP);
+                t = t.min(free.max(if indoors { 0.04 } else { CHASE_MIN }));
             }
             // (a sign one drives past does not make the camera leap: it goes there, in `step`)
             self.unseen = world.screened([px, py, pz], [px + self.off[0], py + self.off[1], pz + self.off[2]]).max(CHASE_MIN);
