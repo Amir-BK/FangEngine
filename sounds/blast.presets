@@ -20,10 +20,10 @@ preset charge
 label A packed charge
 size 1
 crack 1.8
-thump 1.7
-tail 1.4
+thump 2.2
+tail 2.4
 rattle 1
-level 3
+level 3.6
 
 preset gas
 label A gas bottle
@@ -35,7 +35,7 @@ whoosh 1.2
 lead 0.24
 fire 0.9
 rattle 0.6
-level 1.9
+level 1.6
 
 preset fuel
 label A fuel tank or pump
@@ -47,7 +47,7 @@ whoosh 1
 lead 0.14
 fire 1.5
 rattle 0.4
-level 1.9
+level 1.6
 
 preset crash
 label An aircraft strikes the ground
@@ -57,7 +57,7 @@ thump 1.5
 tail 1.4
 fire 1
 rattle 1.2
-level 2.2
+level 1.9
 
 preset pin
 label The pin out of a grenade
@@ -83,7 +83,7 @@ preset fuse
 label A pipe bomb's fuse
 hiss 1
 whistle 1
-level 0.8
+level 0.3
 
 preset ears
 label The ears after a blast
