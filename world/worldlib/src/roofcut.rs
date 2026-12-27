@@ -442,6 +442,13 @@ fn beside(b: &Batch, t: usize, at: &[f32; 4], lowest: f32) -> bool {
         || (p[0].z < at[2] && p[1].z < at[2] && p[2].z < at[2]) || (p[0].z > at[3] && p[1].z > at[3] && p[2].z > at[3])
 }
 
+// Has a thing with its middle at (a, f), of half sizes (x, y), lost its footing: its middle is in a hole, or more than a fifth of its foot is over them?
+fn footless(torn: &Vec<Torn>, a: f64, f: f64, x: f64, y: f64) -> bool {
+    let over = |a: f64, f: f64| torn.iter().any(|t| t.covers(a, f));
+    let in_hole = (0..25).filter(|i| over(a + x * 0.45 * ((i % 5) - 2) as f64, f + y * 0.45 * ((i / 5) - 2) as f64)).count();
+    over(a, f) || in_hole > 5
+}
+
 // Which triangles from `first` on are things that stand on the roof with their foot in a hole: the chimney and its cap, a ventilator. They go whole.
 fn fallen(b: &Batch, fr: &Frame, r: &Roof, torn: &Vec<Torn>, first: usize) -> Vec<bool> {
     let count = b.colors.len();
@@ -455,7 +462,7 @@ fn fallen(b: &Batch, fr: &Frame, r: &Roof, torn: &Vec<Torn>, first: usize) -> Ve
             Some((lo, hi)) => {
                 let (a, f) = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
                 let stands = lo[2] > r.top - 1.5 && hi[2] > r.under(a, f) + 16.0 && hi[0] - lo[0] <= 110.0 && hi[1] - lo[1] <= 110.0;
-                if stands && torn.iter().any(|h| h.covers(a, f)) {
+                if stands && footless(torn, a, f, (hi[0] - lo[0]) * 0.5, (hi[1] - lo[1]) * 0.5) {
                     for n in t..t + 12 {
                         gone[n - first] = true;
                     }
@@ -886,7 +893,7 @@ fn attic_floor(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, torn: &Vec<Torn>)
     for p in parts.iter() {
         for n in 2..p.len() {
             let at = |q: P| fr.at(q[0], q[1], q[2]);
-            tri_pts(b, at(p[0]), at(p[n - 1]), at(p[n]), below, pal.hex(DUST));
+            tri_pts(b, at(p[0]), at(p[n - 1]), at(p[n]), below, pal.hex(if pal.rich { DUST } else { DARK_ROOM })); // (the plain look has no shadows to make a hole of it)
         }
     }
 }
@@ -1185,7 +1192,7 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, ctx: &Ctx, pal: &Pal,
     if near && !hall {
         if let Some((cu, cv)) = town::chimney(s) {
             // the stack goes on down to the ceiling
-            if !torn.iter().any(|t| t.covers(cu, cv)) {
+            if !footless(&torn, cu, cv, 17.0, 17.0) {
                 b.mat = MAT_BRICK;
                 fr.cuboid(b, cu - 16.5, cu + 16.5, cv - 16.5, cv + 16.5, r.top - 0.4, r.top + r.rise * 0.4, pal.walls[2].scaled(0.8));
             }
