@@ -161,10 +161,12 @@ impl Screen {
                             }
                         }
                         if rd.on_ground && !self.map.open {
-                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
+                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if !f.plane.running { "Hold Shift to start the rotor" } else if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
                         }
                     }
-                    if f.player.parking && !self.map.open {
+                    if !f.rotor && !f.plane.running && rd.on_ground && !self.map.open {
+                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Hold Shift to start the engine");
+                    } else if f.player.parking && !self.map.open {
                         banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
                     }
                 }
@@ -202,8 +204,13 @@ impl Screen {
                 prompt(gpu, foot, u, "F", if word == "ROW" { "row" } else { "drive boat" });
             } else if game.bike_in_reach().is_some() {
                 prompt(gpu, foot, u, "F", "ride");
-            } else if game.car_in_reach().is_some() {
-                prompt(gpu, foot, u, "F", "drive");
+            } else if let Some(word) = game.car_prompt() {
+                // (one that burns or has burnt out is not taken: the line says what it is)
+                if word == "F DRIVE" {
+                    prompt(gpu, foot, u, "F", "drive");
+                } else {
+                    prompt(gpu, foot, u, "", if word == "ON FIRE" { "on fire" } else { "burnt out" });
+                }
             } else if game.plane_in_reach() {
                 prompt(gpu, foot, u, "F", "board");
             }

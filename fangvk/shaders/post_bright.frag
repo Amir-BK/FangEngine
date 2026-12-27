@@ -6,7 +6,7 @@ layout(set = 0, binding = 0) uniform sampler2D u_scene;
 layout(push_constant) uniform Post {
     vec4 cam;
     vec4 size;
-    vec4 v; // zw: one over the size of the target
+    vec4 v; // x: how much of 1 - alpha is for dust, not for a glow (0: there is none); zw: one over the size of the target
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -17,7 +17,7 @@ void main() {
     vec3 sum = vec3(0.0);
     for (int i = 0; i < 4; i++) {
         vec4 c = textureLod(u_scene, uv + step * vec2((i & 1) * 2 - 1, (i >> 1) * 2 - 1), 0.0);
-        sum += c.rgb * (1.0 - c.a);
+        sum += c.rgb * (max(1.0 - c.a - pc.v.x, 0.0) / (1.0 - pc.v.x));
     }
     out_color = vec4(sum * 0.25, 1.0);
 }

@@ -11,6 +11,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 |---|---|
 | `worldgen` | the world from its seed, as numbers: terrain, towns, roads, houses, furniture. No drawing |
 | `worldlib` | the game that does not draw: chunks and their geometry, the figure, cars, zombies, the state and its controls |
+| | its modules are in layers, world, figure, vehicles, survival and game, and use only what is below them ([layers.txt](worldlib/layers.txt), `node tools/check-layers.mjs`) |
 | `flightlib` | the An-2: its mesh and flight model ([README](flightlib/README.md)) |
 | `survival` | the rules of the survival game: items, needs, weapons, zombies, loot |
 | `gate` `wire` | plain Rattle, proved: the multiplayer server's connections, and its messages ([README](worldserver/README.md)) |

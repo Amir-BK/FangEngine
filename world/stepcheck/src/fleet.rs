@@ -698,6 +698,7 @@ fn flights(check: &mut Check, a: &mut World, b: &mut World, land: (f64, f64)) {
     let mut hash = Mix::new();
     let (mut apart, mut unfit, mut once, mut steps, mut flew) = (0u32, 0u32, 0u32, 0u32, 0u32);
     let (mut jumps, mut wrecks, mut stood, mut out, mut restless, mut rides, mut entered) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+    let (mut wound, mut jerks) = (0u32, 0u32); // left on the ground with the engine going: it ran down before it stood; and did not only slow down
     let ring5 = |w: &mut World, c: [i32; 2], id: u32, home: &Home| -> u32 {
         // how often the vehicles of the chunks round there have it
         let mut n = 0;
@@ -751,13 +752,14 @@ fn flights(check: &mut Check, a: &mut World, b: &mut World, land: (f64, f64)) {
                 settle(a, c);
                 settle(b, c);
                 unfit += (circles(a, &s) != 0 || circles(b, &s) != 0 || ring5(a, c, 0, &home) != 0) as u32;
-                let up = if rotor { [2, 9, 16][n] } else { [4, 45, 50][n] };
+                let up = if rotor { [2, 15, 22][n] } else { [4, 49, 54][n] };
                 let (mut t, mut rests, mut air) = (0, false, false);
+                let mut turns = 255u8;
                 while !rests && t < 420 * walker::STEPS {
                     let c = ra.chunk();
                     settle(a, c);
                     settle(b, c);
-                    let press = Press { ahead: if rotor && t > 5 * walker::STEPS || !rotor && n == 2 && t > 24 * walker::STEPS && t < 27 * walker::STEPS { if rotor { 255 } else { 40 } } else { 128 }, aside: 128, held: MORE, ..fleetair::still_flying() };
+                    let press = Press { ahead: if rotor && t > 11 * walker::STEPS || !rotor && n == 2 && t > 28 * walker::STEPS && t < 31 * walker::STEPS { if rotor { 255 } else { 40 } } else { 128 }, aside: 128, held: MORE, ..fleetair::still_flying() };
                     let p = if t < up * walker::STEPS { Some(&press) } else { None };
                     let (one, two) = (fleet::step(a, &mut ra, p, &mut near), fleet::step(b, &mut rb, p, &mut near));
                     if ra != rb || one != two || fleet::rolls(&ra) != fleet::rolls(&rb) || fleet::chunks_soon(&ra) != fleet::chunks_soon(&rb) {
@@ -783,11 +785,17 @@ fn flights(check: &mut Check, a: &mut World, b: &mut World, land: (f64, f64)) {
                             hash.word(v);
                         }
                     }
+                    if n == 0 && p.is_none() {
+                        let now = fleet::rolls(&ra).wheel;
+                        jerks += (now > turns || one.rests && now != 0) as u32;
+                        turns = now;
+                    }
                     rests = one.rests && p.is_none();
                     t += 1;
                     steps += 1;
                 }
                 restless += !rests as u32;
+                wound += (n == 0 && t > (up + 2) * walker::STEPS) as u32;
                 // down: it stands or it is a wreck, solid where it is, and in the list of one chunk
                 let st = fleet::stands(&ra, &home, [0, 0, 0]);
                 apart += (st != fleet::stands(&rb, &home, [0, 0, 0])) as u32;
@@ -821,6 +829,7 @@ fn flights(check: &mut Check, a: &mut World, b: &mut World, land: (f64, f64)) {
     check.line(rides >= 8 && apart == 0, &format!("fleet, aircraft: both kinds of world fly, seat and set down the same ({} rides, {} steps, {} apart)", rides, steps, apart));
     check.line(once * 3 == rides && entered == rides, &format!("fleet, aircraft: each stands on its spot once and solid, and one gets in there ({} and {})", once, entered));
     check.line(flew * 2 >= rides && jumps >= 20, &format!("fleet, aircraft: they got off the ground {} times, and one can jump there ({} times)", flew, jumps));
+    check.line(wound * 3 == rides && jerks == 0, &format!("fleet, aircraft: left with the engine going it runs down, slower and slower, and only then stands ({} of {}, {} not so)", wound, rides / 3, jerks));
     check.line(unfit == 0 && restless == 0, &format!("fleet, aircraft: solid and listed once wherever they come down, gone from the spot meanwhile and back when no record names them ({} not so, {} still going)", unfit, restless));
     check.line(wrecks >= 4 && stood >= 4 && out >= rides / 2, &format!("fleet, aircraft: some crash and some stand, and who was aboard is put beside them ({} wrecks, {} standing, {} out)", wrecks, stood, out));
 }

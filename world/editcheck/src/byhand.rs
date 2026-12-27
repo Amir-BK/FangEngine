@@ -294,6 +294,9 @@ fn animals(t: &mut Tally) {
     let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     g.enable_survival();
+    if let Some(s) = g.survival.as_mut() {
+        s.wildlife.set_on(true); // (the game has none for now)
+    }
     for _i in 0..300 {
         let raw = fang::host::Input::idle(1.0 / 30.0);
         g.update(&raw);

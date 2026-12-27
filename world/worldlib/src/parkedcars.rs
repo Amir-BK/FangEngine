@@ -22,7 +22,7 @@ use worldgen::roads::{organic_radius, Town, KIND_STREET, OMT_F, ROAD_HW};
 use worldgen::terrain::{Cache, Ctx};
 
 use crate::carbody;
-use crate::cardrive::{hits_box, CarState};
+use crate::carbox::{hits_box, CarState};
 use crate::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
 use crate::farforest::towns_near;
 use crate::town;

@@ -15,7 +15,7 @@ use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::invwin::{self, View, Window};
 use worldlib::royale::{By, Done, Round};
-use worldlib::survive::Survival;
+use worldlib::survive::{Blow, Survival};
 use worldlib::survive_lying;
 use worldlib::survive_sights;
 
@@ -304,6 +304,8 @@ impl SurvHud {
                 prompt(gpu, base, l.u, "E", if front { "close front door" } else { "close door" });
             } else if p == "Doorway blocked" {
                 word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
+            } else if p == "The trap door is in use" {
+                word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody is in the way of the trap door", GREY, 1.0);
             } else if p == "The switch is dead" {
                 word(gpu, &l, l.w / 2, base - 7 * l.text, "the switch is dead", GREY, 1.0);
             } else {
@@ -701,6 +703,9 @@ pub fn does(what: ItemId) -> String {
     if what == item::CLOTH || what == item::DIRTY_CLOTHES {
         return "Stops bleeding, for want of a bandage".to_string();
     }
+    if item::filled(what).is_some() && d.kind == Kind::Material {
+        return "Fill it at a rain barrel".to_string();
+    }
     if d.kind == Kind::Material {
         return "Crafting material".to_string();
     }
@@ -1008,7 +1013,8 @@ fn round_over(gpu: &mut Gpu, s: &Survival, l: &Layout, d: &Done) {
         By::Circle => String::from("The circle killed you"),
         By::Zombies => String::from("Zombies killed you"),
         By::Npc { name, level, weapon } => format!("Killed by {} ({}) with {}{}", name, level, if weapon == "fists" { "" } else { "the " }, weapon),
-        By::Other(end) => String::from(if end == End::Killed { "You died" } else { end_words(end) }),
+        By::Other(End::Killed) if s.blow != Blow::Zombies && s.blow != Blow::Person => String::from(blow_words(s.blow)),
+        By::Other(end) => String::from(end_words(end)),
     };
     word(gpu, l, l.w / 2, middle as i32, &why, WHITE, 1.0);
     let time = d.time as u64;
@@ -1211,15 +1217,27 @@ fn end_words(end: End) -> &'static str {
         End::Hunger => "You starved",
         End::Bleeding => "You bled to death",
         End::Drowned => "You drowned",
-        End::Killed => "Zombies killed you",
-        End::Alive => "You died",
+        End::Killed | End::Alive => "You died",
+    }
+}
+
+// What a blow came from that was the end.
+fn blow_words(blow: Blow) -> &'static str {
+    match blow {
+        Blow::Zombies => "Zombies killed you",
+        Blow::Person => "Somebody killed you",
+        Blow::Tree => "A falling tree killed you",
+        Blow::House => "A falling house killed you",
+        Blow::Fire => "You burned to death",
+        Blow::Fall => "A fall killed you",
+        Blow::Crash => "A car crash killed you",
     }
 }
 
 fn death(gpu: &mut Gpu, s: &Survival, l: &Layout, best_kills: u32, best_seconds: f64) {
     gpu.hud_panel(0, 0, l.w, l.h, BLACK, 0.55);
     let middle = 0.5 * (l.h as f32);
-    banner(gpu, middle - 40.0 * l.u, 44.0 * l.u, RED, end_words(s.needs.end));
+    banner(gpu, middle - 40.0 * l.u, 44.0 * l.u, RED, if s.needs.end == End::Killed { blow_words(s.blow) } else { end_words(s.needs.end) });
     let lived = s.seconds as u64;
     let rows = [format!("nights lived   {}", s.night.lived), format!("zombies killed {}", s.kills), format!("time           {}:{}{}", lived / 60, lived % 60 / 10, lived % 10)];
     let wide = gpu.hud_label_width(l.text, &rows[0]).max(gpu.hud_label_width(l.text, &rows[1])).max(gpu.hud_label_width(l.text, &rows[2]));

@@ -23,6 +23,7 @@ use crate::cardrive::{self, ground_pose, CarState};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
 use crate::cars::{self, Smashed};
 use crate::convoy::{Convoy, Falling, Rolling};
+use crate::crashing::{self, Burst, Knock};
 use crate::fleet::{BIKE, BOAT, CAR};
 use crate::fleetair::{self, PLANE};
 use crate::game::{Game, SEEDS};
@@ -123,16 +124,16 @@ struct Follow {
     v: [f64; 3],
     angle: f64,
     w: f64,
-    young: bool, // only its first frame is known, and so not yet how fast it turns
+    young: bool, // only its first frame is known, and so not yet how fast it goes and turns
     goes: [f64; 3], // how fast they go, taken over a moment: people stop and start from one step to the next
 }
 
-// The spring over `dt` seconds: `to` and `to_v` are where it is drawn at the end of them, and how fast that goes.
-fn spring(x: &mut f64, v: &mut f64, to: f64, to_v: f64, stiff: f64, dt: f64) {
+// The spring over `dt` seconds: `to` is where it is drawn at the end of them, `went` how fast that got there, and `to_v` the speed it is to take on.
+fn spring(x: &mut f64, v: &mut f64, (to, went): (f64, f64), to_v: f64, stiff: f64, dt: f64) {
     let n = (dt * 240.0).ceil().max(1.0) as usize;
     let h = dt / n as f64;
     for k in 1..(n + 1) {
-        let there = to - to_v * (dt - h * k as f64);
+        let there = to - went * (dt - h * k as f64);
         *v += h * (stiff * stiff * (there - *x) + 2.0 * stiff * (to_v - *v));
         *x += h * *v;
     }
@@ -977,7 +978,10 @@ impl Stage {
                     _ => {}
                 }
             }
-            for who in whos.iter() {
+            for (n, who) in whos.iter().enumerate() {
+                if whos[..n].contains(who) {
+                    continue; // (ridden with and looked at: one spring)
+                }
                 // (who sits in something goes as that does)
                 let k = match who {
                     Who::Person(i) => self.actors[*i].sits.map_or(*i, |s| people + s.0),
@@ -996,9 +1000,14 @@ impl Stage {
                     Some(j) if dt > 0.0 && nth == self.followed => {
                         let f = &mut self.follows[j].1;
                         for c in 0..3 {
-                            f.goes[c] += (v[c] - f.goes[c]) * if wheels { 1.0 } else { (4.0 * dt).min(1.0) };
+                            if f.young {
+                                (f.at[c], f.v[c], f.goes[c]) = (to[c], v[c], v[c]);
+                                continue;
+                            }
+                            // (a car that breaks a fence loses speed from one step to the next)
+                            f.goes[c] += (v[c] - f.goes[c]) * (if wheels { 12.0 } else { 4.0 } * dt).min(1.0);
                             let stiff = if c < 2 { if wheels { 9.0 } else { 5.0 } } else if flies { 8.0 } else { 2.5 };
-                            spring(&mut f.at[c], &mut f.v[c], to[c], f.goes[c], stiff, dt);
+                            spring(&mut f.at[c], &mut f.v[c], (to[c], v[c]), f.goes[c], stiff, dt);
                         }
                         // (the shorter way round; a vehicle turns as its way does, a person when it likes)
                         let turn = |d: f64| d - (d / TAU + 0.5).floor() * TAU;
@@ -1009,7 +1018,7 @@ impl Stage {
                             f.w = pace;
                         }
                         f.young = false;
-                        spring(&mut f.angle, &mut f.w, goal, pace, if wheels { 6.0 } else { 3.0 }, dt);
+                        spring(&mut f.angle, &mut f.w, (goal, pace), pace, if wheels { 6.0 } else { 3.0 }, dt);
                     }
                     _ => {}
                 }
@@ -1143,13 +1152,30 @@ impl Stage {
             let next = CarState { speed: r.speed, ..CarState::at(r.at[0] + js_cos(r.angle) * far, r.at[1] + js_sin(r.angle) * far, r.angle) };
             world.obstacles_near(next.x, next.y, 160.0, &mut near);
             let mut smashed: Vec<Smashed> = Vec::new();
-            let at = cars::in_the_way(&next, r.speed > cardrive::LAMP_FROM, &near, &mut smashed);
+            let mut trees: Vec<Obstacle> = Vec::new();
+            let at = cars::in_the_way(&next, r.speed > cardrive::LAMP_FROM, &near, &mut smashed, &mut trees);
             if at.len() > 0 && world.break_things(&at) {
                 for t in smashed.iter() {
                     s.planks(t, r.angle, r.speed, r.at[2]);
                     r.speed *= cardrive::SMASH_KEEPS;
                 }
             }
+            // trees fall to the side, and the walls of a house that is open break as they do before a car that is driven
+            let mut felled: Vec<Smashed> = Vec::new();
+            for o in trees.iter() {
+                if cars::fell(world, o, (r.at[0], r.at[1]), (js_cos(r.angle), js_sin(r.angle)), &mut felled) {
+                    r.speed *= cardrive::SMASH_KEEPS;
+                }
+            }
+            for t in felled.iter() {
+                s.planks(t, r.angle, r.speed, r.at[2]);
+            }
+            let car = CarState { speed: r.speed, ..CarState::at(r.at[0], r.at[1], r.angle) };
+            let mut knocks: Vec<Knock> = Vec::new();
+            if let Burst::Through(speed) = crashing::burst(world, &car, self.scene.vehicles[v].looks[0], r.at[2], dt, &[], &mut knocks) {
+                r.speed = speed.max(r.speed * 0.6);
+            }
+            s.knocked(world, &knocks);
         }
         if fleetair::is_aircraft(kind) && r.crashes {
             // its nose, its middle and the ends of its wings

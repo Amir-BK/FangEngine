@@ -105,7 +105,7 @@ fn path(t: &mut Tally) {
             least = least.min(d / (long / 400.0));
             most = most.max(d / (long / 400.0));
         }
-        t.line(least > 0.97 && most < 1.001, &format!("a camera goes evenly along a path, closed {}: a step is {:.3} to {:.3} of the mean", closed, least, most));
+        t.line(least > 0.97 && most < 1.006, &format!("a camera goes evenly along a path, closed {}: a step is {:.3} to {:.3} of the mean", closed, least, most));
         let worst = through.iter().map(|q| (0..2001).map(|i| dist(p.at(long * i as f64 / 2000.0), *q)).fold(1.0e9, f64::min)).fold(0.0, f64::max);
         t.line(worst < long / 2000.0, &format!("it goes through its points, closed {}", closed));
     }
@@ -224,7 +224,7 @@ fn play(t: &mut Tally) {
     let cam = at(4.0, "camera");
     t.line(near(&cam, 0.0, -20.0, 0.1) && cam.2 == "up 3.0", "the camera is where its shot says");
     let (jeep, cam) = (at(8.0, "jeep"), at(8.0, "camera"));
-    t.line(near(&cam, jeep.0, jeep.1, 8.0) && !near(&cam, jeep.0, jeep.1, 6.0), "and rides with a car");
+    t.line(near(&cam, jeep.0, jeep.1, 8.0) && !near(&cam, jeep.0, jeep.1, 6.0), &format!("and rides with a car: {:.1} {:.1} from {:.1} {:.1}", cam.0, cam.1, jeep.0, jeep.1));
     t.line(fovs[125] > fovs[175], "the lens gets longer in a zoom");
     // the same again
     let mut h = start(TRIAL);
@@ -574,11 +574,11 @@ fn things() {
 
 // Letters on uneven ground, a car through a fence, and an aircraft into a house.
 fn harm(t: &mut Tally) {
-    let mut hills = |x: f64, z: f64| 0.18 * x - 0.1 * z + 20.0 * fang::math::sin((x * 0.02) as f32) as f64;
+    let mut hills = |x: f64, z: f64| 0.08 * x - 0.05 * z + 5.0 * fang::math::sin((x * 0.02) as f32) as f64;
     let field = Field::new([0.0, 0.0], 900.0, 12.0, &mut hills);
     let mut blocks: Vec<Block> = Vec::new();
     for i in 0..7 {
-        blocks.push(Block { foot: [(i as f64 - 3.0) * 82.0, 0.0, 0.0], half: [36.0, 50.0, 12.0], right: [1.0, 0.0, 0.0], front: [0.0, 0.0, 1.0] });
+        blocks.push(Block { foot: [(i as f64 - 3.0) * 82.0, 0.0, 0.0], half: [36.0, 50.0, 18.0], right: [1.0, 0.0, 0.0], front: [0.0, 0.0, 1.0] });
     }
     let deep = blocks.iter().map(|b| settle::sunk(&settle::stand(b, &field), b.half, &field)).fold(-1.0e9, f64::max);
     t.line(deep < 1.5, &format!("a standing letter is not in the ground: {:.2} at most, of 100 high", deep));

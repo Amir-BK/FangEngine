@@ -1120,6 +1120,8 @@ pub(crate) fn in_the_way(s: &HouseSpec) -> Vec<BuiltIn> {
         blocks.extend(crate::barn::standing(s));
     } else if crate::ship::is(s.civic) {
         blocks.extend(crate::ship::standing(s));
+    } else if crate::bunker::is(s.civic) {
+        blocks.extend(crate::bunker::kept_clear(s));
     }
     let (a, f) = (s.shift - s.w * 0.5, s.front_b - s.d);
     for b in blocks {

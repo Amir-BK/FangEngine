@@ -111,7 +111,9 @@ impl Flight {
             self.plane.shift((self.origin.0 - origin.0) as f32, (self.origin.1 - origin.1) as f32);
         }
         // the propeller goes on from where it was drawn: no step of the server has it
-        let from = if boarded { 0.0 } else { self.plane.prop_angle };
+        let id = stick.map(|s| s.id).or(seat.map(|s| s.0.id)).unwrap_or(0);
+        let from = if boarded { self.turned(id) } else { self.plane.prop_angle };
+        self.sky.own = id;
         p.prop_angle = (from + spin(p.rpm, rotor) * input.dt) % TURN;
         if boarded || rotor != self.rotor {
             self.plane = p;
@@ -158,6 +160,7 @@ pub fn told_plane(world: &World, r: &Rolling, origin: (f64, f64), prop: f32) -> 
     let go = (r.speed / GU) as f32;
     p.vel = Vec3::new(r.angle.cos() as f32 * go, 0.0, r.angle.sin() as f32 * go);
     p.rpm = r.steer as f32 * full_rpm(rotor);
+    p.running = r.steer > 0.0;
     p.power = r.steer as f32; // (the lever is not told: how fast the engine turns says how hard it works)
     if world.has((r.x / 1000.0).floor() as i32, (r.y / 1000.0).floor() as i32) {
         let (ap, _) = p.inner();
@@ -182,6 +185,7 @@ pub struct Other {
 
 pub struct Sky {
     pub list: Vec<Other>, // nearest first, made anew by `others`
+    own: u32, // the record of the aircraft one is or was last in: its propeller or rotor goes on from where `Flight::plane` has it
     seed: Vec<Parked>,    // the seed's on the airfields round `seed_at`
     seed_at: Option<(f64, f64, f64)>,
     rest: [Option<(f32, f32, f32)>; 2], // how one of each kind ([An-2, helicopter]) stands on level ground: height, pitch, roll
@@ -213,7 +217,7 @@ pub(crate) fn is_near(game: &Game, x: f64, y: f64) -> bool {
 
 impl Sky {
     pub fn new() -> Sky {
-        Sky { list: Vec::new(), seed: Vec::new(), seed_at: None, rest: [None; 2], divers: Vec::new(), lying: Vec::new() }
+        Sky { list: Vec::new(), own: 0, seed: Vec::new(), seed_at: None, rest: [None; 2], divers: Vec::new(), lying: Vec::new() }
     }
 
     // One that stands there, as the game for one has it on its spot.
@@ -260,6 +264,17 @@ impl Sky {
 }
 
 impl Flight {
+    // How far the propeller or the rotor of a record's aircraft was turned when it was drawn last; 0: it was not.
+    fn turned(&self, id: u32) -> f32 {
+        if id == 0 {
+            return 0.0;
+        }
+        if let Some(o) = self.sky.list.iter().find(|o| o.id == id) {
+            return o.plane.prop_angle;
+        }
+        if id == self.sky.own { self.plane.prop_angle } else { 0.0 }
+    }
+
     // The aircraft of a shared world that are not one's own, as `others` has them.
     pub fn shown_others(&self) -> &[Other] {
         &self.sky.list
@@ -281,7 +296,7 @@ impl Flight {
             }
             let rotor = r.kind == HELICOPTER;
             // the propeller goes on from where it was
-            let was = self.sky.list.iter().find(|o| o.id == r.id).map_or(0.0, |o| o.plane.prop_angle);
+            let was = self.turned(r.id);
             let prop = (was + spin(r.steer as f32 * full_rpm(rotor), rotor) * dt) % TURN;
             let origin = flight::origin_at(r.x, r.y).0;
             next.push((far(r.x, r.y), Other { id: r.id, rotor: rotor, flies: true, plane: told_plane(world, r, origin, prop), origin: origin }));
@@ -295,7 +310,10 @@ impl Flight {
             if far(x, y) > reach * reach || !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
                 continue;
             }
-            let (plane, origin) = if s.how == WRECK { wreck(&s) } else { self.sky.standing(world, s.home.kind, x, y, angle) };
+            let (mut plane, origin) = if s.how == WRECK { wreck(&s) } else { self.sky.standing(world, s.home.kind, x, y, angle) };
+            if s.how == STANDS {
+                plane.turned_to(self.turned(id)); // (it has run down, and stays as it stopped)
+            }
             next.push((far(x, y), Other { id: id, rotor: s.home.kind == HELICOPTER, flies: false, plane: plane, origin: origin }));
         }
         // the seed's on their spots: looked up again after the eye has moved some way

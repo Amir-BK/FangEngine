@@ -11,9 +11,9 @@ use survival::npcio::{wrap, Arm, Controls, Fall, Hand, FRIEND, HURT, LONG_AGO, P
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
 
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::lying;
-use crate::survive::{EventKind, Survival, CHEST};
+use crate::survive::{Blow, EventKind, Survival, CHEST};
 use crate::survive_fight::BOLT_BACK;
 use crate::survive_npceyes::side;
 use crate::survive_npcs::{Npc, PLAYER, STEP};
@@ -427,7 +427,7 @@ impl Survival {
         let harm = npc::harm(damage, head, self.mode.flesh);
         if who == PLAYER {
             self.royale_struck(by.by);
-            self.hurt_player(harm, by.from[0], by.from[1], by.from[2], harm >= npc::BLEEDS_FROM);
+            self.hurt_player_by(Blow::Person, harm, by.from, harm >= npc::BLEEDS_FROM);
             return;
         }
         // (the player is shown that it met somebody, as with a zombie)

@@ -754,7 +754,12 @@ impl Survival {
         };
         if usable(what) {
             if self.needs.consume(item::def(what)) != Consumed::Nothing {
-                let _ = bag::take(&mut list, i, 1);
+                match item::leaves(what) {
+                    Some(rest) => list[i].item = rest,
+                    None => {
+                        let _ = bag::take(&mut list, i, 1);
+                    }
+                }
                 self.set_lying(k, &list);
                 self.used(what);
             }

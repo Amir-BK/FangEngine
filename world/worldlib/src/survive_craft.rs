@@ -15,7 +15,7 @@ use survival::item::{self, ItemId};
 use worldgen::civic;
 use worldgen::furnish::{COFFEE_TABLE, COUNTER, DESK, REMOVED, TABLE};
 
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::housewalk::{self, to_world};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::sites;
@@ -319,8 +319,8 @@ impl Survival {
             yaw = self.gaze; // (across the way that is looked, also with a bench near by)
         }
         if self.craft.blueprints.len() >= craft::MAX_BLUEPRINTS {
-            self.craft.say("Too many blueprints");
-            return Err("Too many blueprints");
+            self.craft.say(craft::PLANS_FULL);
+            return Err(craft::PLANS_FULL);
         }
         let id = self.craft.next_id;
         self.craft.next_id += 1;
@@ -546,7 +546,8 @@ impl Survival {
         let r = craft::def(self.craft.blueprints[bi].recipe);
         if self.craft.props.len() >= craft::MAX_PROPS {
             if let Output::Prop(_) = r.out {
-                self.craft.say(crate::survive_camp::FULL);
+                self.craft.say(craft::PROPS_FULL);
+                self.fort_say(craft::PROPS_FULL); // (the other is seen beside the open bag only)
                 return;
             }
         }
@@ -580,6 +581,15 @@ impl Survival {
                     hp: hp,
                     on: kind == PROP_CAMPFIRE || kind == PROP_WORK_LIGHT,
                 });
+            }
+        }
+        // the water is used up, and not the bottle
+        for k in 0..r.part_count {
+            if let Some(rest) = item::leaves(r.parts[k].item) {
+                let got = self.bag.add(rest, r.parts[k].count);
+                if got < r.parts[k].count {
+                    self.drop_stack(Stack { item: rest, count: r.parts[k].count - got }, bp.x, bp.y, bp.z);
+                }
             }
         }
         self.craft.say(r.name);

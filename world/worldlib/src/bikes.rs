@@ -29,14 +29,14 @@ use crate::cardrive::{self, hits_box, CarState};
 use crate::cars::{Cars, CAR_RADIUS};
 use crate::character::{eased_back, Pedals, BODY_RADIUS};
 use crate::convoy::{Convoy, Rolling};
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
+use crate::feet::{self, Press};
 use crate::fleet::{Standing, BIKE};
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
-use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
+use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_LOG};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked};
 use crate::town::{self, HouseSpec};
-use crate::walker::{self, Press};
 use crate::world::World;
 
 // ---------------------------------------------------------------- the numbers (the table of docs/design/vehicles.md)
@@ -425,7 +425,8 @@ pub fn ground_factor(world: &World, x: f64, y: f64) -> f64 {
 }
 
 // The obstacles round a bicycle whose footprint at (x, y, angle) they overlap. `old`: where it was; what it overlapped there does not
-// hold it as long as it goes away from it (a bicycle that stood close against something can be taken out).
+// hold it as long as it goes away from it (a bicycle that stood close against something can be taken out). A felled tree that it was in already, for
+// it has come down on it, does not hold it at all.
 fn blocked(near: &[Obstacle], x: f64, y: f64, angle: f64, z: f64, old: (f64, f64, f64)) -> bool {
     for o in near.iter() {
         if o.rooftop || !o.blocks_at(z) || !overlaps(o, x, y, angle) {
@@ -433,6 +434,9 @@ fn blocked(near: &[Obstacle], x: f64, y: f64, angle: f64, z: f64, old: (f64, f64
         }
         let far = |a: f64, b: f64| (a - o.x) * (a - o.x) + (b - o.y) * (b - o.y);
         if overlaps(o, old.0, old.1, old.2) && far(x, y) > far(old.0, old.1) {
+            continue;
+        }
+        if o.kind == KIND_LOG && near.iter().any(|b| b.kind == KIND_LOG && b.own_cx == o.own_cx && overlaps(b, old.0, old.1, old.2)) {
             continue;
         }
         return true;
@@ -496,7 +500,7 @@ pub fn ride_step(was: &BikeState, press: &Press, world: &World, plane: Option<&F
     let aside = (press.aside as i32) - 128;
     let pedal = ahead > 0;
     let brake = ahead < 0;
-    s.hard = pedal && press.held & walker::SPRINT != 0;
+    s.hard = pedal && press.held & feet::SPRINT != 0;
     s.pedals = pedal && s.speed >= 0.0;
     let (c, n) = (js_cos(s.angle), js_sin(s.angle));
     // the ground under the wheels
@@ -853,7 +857,7 @@ fn in_something(world: &World, p: &Placed, z: f64, near: &mut Vec<Obstacle>) -> 
     }
     world.obstacles_near(p.x, p.y, AROUND, near);
     world.felled_near(p.x, p.y, AROUND, near);
-    near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
+    near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && o.kind != KIND_LOG && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
 }
 
 // The bicycles that stand in chunk (cx, cy): the one answer for the game and for a server. They are those of standing_bikes that nothing else
@@ -1629,6 +1633,6 @@ pub fn press_of(input: &Input, breath: bool) -> Press {
     if input.left() {
         aside -= 128;
     }
-    let held = if breath && input.keys & KEY_THRUST != 0 { walker::SPRINT } else { 0 };
+    let held = if breath && input.keys & KEY_THRUST != 0 { feet::SPRINT } else { 0 };
     Press { ahead: ahead as u8, aside: aside as u8, held: held, yaw: 0, pitch: 0 }
 }

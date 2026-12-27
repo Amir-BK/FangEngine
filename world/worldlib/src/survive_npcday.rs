@@ -184,7 +184,7 @@ impl Day {
         self.offers.iter().find(|o| o.spot.what == what && o.spot.id == id).copied()
     }
 
-    fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.task = Task::Idle;
         self.work = 0.0;
         self.before = None;
@@ -1070,6 +1070,7 @@ impl Survival {
             Task::Use(what) => {
                 if let Some(cell) = n.bag.find(what) {
                     let _ = n.bag.use_at(cell, &mut n.needs);
+                    let _ = n.bag.spend(item::EMPTY_BOTTLE, 1); // (it knows no use for one)
                 }
             }
             Task::Take(o) => match o.of {

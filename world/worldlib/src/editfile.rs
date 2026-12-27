@@ -3,18 +3,9 @@
 
 use worldgen::edits::{self, Edits};
 
+use crate::seeds::seed_index;
 use crate::carmodel::PAINTS;
 use crate::game::{seed_name, Game, SEEDS};
-
-// The number of a seed of the game by its name.
-pub fn seed_index(name: &str) -> Option<usize> {
-    for i in 0..SEEDS.len() {
-        if SEEDS[i] == name {
-            return Some(i);
-        }
-    }
-    None
-}
 
 pub fn seed_names() -> String {
     let mut s = String::new();

@@ -768,12 +768,13 @@ impl Gpu {
             self.post_step(AO_A, ao, P_BLUR, S_BLUR_Y, [0.0, 1.0, 0.0, 0.0]);
             self.post.ao_ready = true;
         }
+        let veil = if self.puffs.used > 0 { puff::VEIL } else { 0.0 };
         let bloom = self.post.bloom;
         if bloom || !self.post.bloom_ready {
             let (qw, qh) = self.post.size[GLOW_A];
             let (tx, ty) = (1.0 / (qw as f32), 1.0 / (qh as f32));
             let spread = ((self.height as f32) / 720.0).max(1.0);
-            self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [0.0, 0.0, tx, ty]);
+            self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [veil, 0.0, tx, ty]);
             for k in 0..2 {
                 let step = if k == 0 { spread } else { spread * 2.2 };
                 self.post_step(GLOW_B, bloom, P_BLOOM, S_BLOOM_X, [tx * step, 0.0, tx, ty]);
@@ -781,7 +782,7 @@ impl Gpu {
             }
             self.post.bloom_ready = true;
         }
-        let flags = [if ao { 1.0 } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, if ao { self.post.lens[0] } else { 0.0 }];
+        let flags = [if ao { 1.0 + self.post.lens[0] } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, veil];
         let (pass, fb, w, h) = (self.post.pass_final, self.post.final_fb, self.width, self.height);
         self.post_open(pass, fb, w, h, P_COMPOSE, S_COMPOSE, flags);
         self.post_overlay();

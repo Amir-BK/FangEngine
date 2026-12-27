@@ -1,6 +1,6 @@
 // wharf - the houses of the places an island has one of (worldgen::places, docs/design/landmarks.md): the transmitter hall, the port's, the
 // fishermen's sheds and the ferry's terminals. Every rule about a kind of house (civic.rs, town.rs, housewalk.rs, interior.rs, ...) asks here, and
-// here each is handed to the file it is made in: transmitter.rs, portside.rs, ship.rs, lighthouse.rs, sheds.rs, terminal.rs, which all have the same functions. What
+// here each is handed to the file it is made in: transmitter.rs, portside.rs, ship.rs, lighthouse.rs, sheds.rs, terminal.rs, bunker.rs, which all have the same functions. What
 // those files share is below: the maker of a plan, the closed house read off its plan, and a plain hall.
 
 use fang::batch::Batch;
@@ -14,10 +14,10 @@ use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk};
 use crate::obstacle::Obstacle;
 use crate::town::{rich_window, Frame, HouseSpec};
-use crate::{lighthouse, portside, sheds, ship, terminal, transmitter};
+use crate::{bunker, lighthouse, portside, sheds, ship, terminal, transmitter};
 
 pub fn is(civic: u8) -> bool {
-    transmitter::is(civic) || portside::is(civic) || ship::is(civic) || lighthouse::is(civic) || sheds::is(civic) || terminal::is(civic)
+    transmitter::is(civic) || portside::is(civic) || ship::is(civic) || lighthouse::is(civic) || sheds::is(civic) || terminal::is(civic) || bunker::is(civic)
 }
 
 // Storeys, roof and looks (town.rs's HouseSpec), from the lot's own.
@@ -34,6 +34,8 @@ pub fn spec(s: HouseSpec) -> HouseSpec {
         sheds::spec(s)
     } else if terminal::is(s.civic) {
         terminal::spec(s)
+    } else if bunker::is(s.civic) {
+        bunker::spec(s)
     } else {
         s
     }
@@ -53,6 +55,8 @@ pub fn storey(civic: u8) -> Option<f64> {
         sheds::storey(civic)
     } else if terminal::is(civic) {
         terminal::storey(civic)
+    } else if bunker::is(civic) {
+        bunker::storey(civic)
     } else {
         None
     }
@@ -71,6 +75,8 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         sheds::wall_colour(pal, s)
     } else if terminal::is(s.civic) {
         terminal::wall_colour(pal, s)
+    } else if bunker::is(s.civic) {
+        bunker::wall_colour(pal, s)
     } else {
         pal.walls[s.wi]
     }
@@ -90,6 +96,8 @@ pub fn wall_material(s: &HouseSpec) -> u8 {
         sheds::wall_material(s)
     } else if terminal::is(s.civic) {
         terminal::wall_material(s)
+    } else if bunker::is(s.civic) {
+        bunker::wall_material(s)
     } else {
         fang::batch::MAT_PLASTER
     }
@@ -109,6 +117,8 @@ pub fn rise(s: &HouseSpec) -> Option<f64> {
         sheds::rise(s)
     } else if terminal::is(s.civic) {
         terminal::rise(s)
+    } else if bunker::is(s.civic) {
+        bunker::rise(s)
     } else {
         None
     }
@@ -127,6 +137,8 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
         sheds::plan(s)
     } else if terminal::is(s.civic) {
         terminal::plan(s)
+    } else if bunker::is(s.civic) {
+        bunker::plan(s)
     } else {
         hall(s, crate::civic::SERVICE + s.civic)
     }
@@ -145,6 +157,8 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         sheds::furnish(plan, s, seed, floor, room, out);
     } else if terminal::is(s.civic) {
         terminal::furnish(plan, s, seed, floor, room, out);
+    } else if bunker::is(s.civic) {
+        bunker::furnish(plan, s, seed, floor, room, out);
     }
 }
 
@@ -162,6 +176,8 @@ pub fn fit(h: &mut HouseWalk) {
         sheds::fit(h);
     } else if terminal::is(h.spec.civic) {
         terminal::fit(h);
+    } else if bunker::is(h.spec.civic) {
+        bunker::fit(h);
     }
 }
 
@@ -179,6 +195,8 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
         sheds::inside(b, fr, pal, s);
     } else if terminal::is(s.civic) {
         terminal::inside(b, fr, pal, s);
+    } else if bunker::is(s.civic) {
+        bunker::inside(b, fr, pal, s);
     }
 }
 
@@ -196,6 +214,8 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
         sheds::closed(b, fr, pal, s, near, ajar);
     } else if terminal::is(s.civic) {
         terminal::closed(b, fr, pal, s, near, ajar);
+    } else if bunker::is(s.civic) {
+        bunker::closed(b, fr, pal, s, near, ajar);
     }
 }
 
@@ -213,6 +233,8 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         sheds::exterior(b, fr, pal, s, near);
     } else if terminal::is(s.civic) {
         terminal::exterior(b, fr, pal, s, near);
+    } else if bunker::is(s.civic) {
+        bunker::exterior(b, fr, pal, s, near);
     }
 }
 
@@ -234,12 +256,12 @@ pub fn collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
 }
 
 pub fn room_colour(pal: &Pal, room: u8) -> Option<Color> {
-    transmitter::room_colour(pal, room).or(portside::room_colour(pal, room)).or(ship::room_colour(pal, room)).or(lighthouse::room_colour(pal, room)).or(sheds::room_colour(pal, room)).or(terminal::room_colour(pal, room))
+    transmitter::room_colour(pal, room).or(portside::room_colour(pal, room)).or(ship::room_colour(pal, room)).or(lighthouse::room_colour(pal, room)).or(sheds::room_colour(pal, room)).or(terminal::room_colour(pal, room)).or(bunker::room_colour(pal, room))
 }
 
 // What is found in a kind of room: at least so many things, up to so many more less one, each one of these.
 pub fn supplies(room: u8) -> Option<(u32, u32, &'static [ItemId])> {
-    transmitter::supplies(room).or(portside::supplies(room)).or(ship::supplies(room)).or(lighthouse::supplies(room)).or(sheds::supplies(room)).or(terminal::supplies(room))
+    transmitter::supplies(room).or(portside::supplies(room)).or(ship::supplies(room)).or(lighthouse::supplies(room)).or(sheds::supplies(room)).or(terminal::supplies(room)).or(bunker::supplies(room))
 }
 
 // ---------------------------------------------------------------- for the files above

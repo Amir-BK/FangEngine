@@ -8,8 +8,8 @@ layout(set = 0, binding = 3) uniform sampler2D u_glow;
 
 layout(push_constant) uniform Post {
     vec4 cam;
-    vec4 size; // of the full picture: width, height; samples; how far off it is sharp (with v.w)
-    vec4 v;    // x: ambient occlusion on, y: glow on, z: grade on, w: the lens's blur, of the width (0: all is sharp)
+    vec4 size; // of the full picture: width, height; samples; how far off it is sharp (with v.x)
+    vec4 v;    // x: ambient occlusion on, and what it is over 1 is the lens's blur, of the width (0: all is sharp); y: glow on, z: grade on, w: how far below 1 the alpha goes for dust in front (0: there is none)
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -36,7 +36,7 @@ float shade(ivec2 p) {
 
 // Half the width of the circle a point so far off becomes, pixels: the thin lens's.
 float circle(float d) {
-    return min(0.5 * pc.v.w * pc.size.x * abs(d - pc.size.w) / max(d, 0.001), pc.size.x * 0.02);
+    return min(0.5 * (pc.v.x - 1.0) * pc.size.x * abs(d - pc.size.w) / max(d, 0.001), pc.size.x * 0.02);
 }
 
 // The scene through the lens, in two layers. What is as far off as the pixel or farther comes in as far as the pixel's own circle reaches; over it
@@ -96,7 +96,7 @@ void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 scene = texelFetch(u_scene, p, 0);
     vec3 c = scene.rgb;
-    if (pc.v.w > 0.0) {
+    if (pc.v.x > 1.0) {
         c = lens(p, c);
     }
     if (pc.v.x > 0.5) {
@@ -104,6 +104,9 @@ void main() {
         // to be in shadow (nearly all sky light), a bright one to be in the sun (mostly not). What glows is left alone.
         float lum = dot(c, vec3(0.30, 0.59, 0.11));
         float share = mix(0.90, 0.55, smoothstep(0.30, 0.75, lum)) * scene.a;
+        if (pc.v.w > 0.0) {
+            share *= clamp(1.0 - (1.0 - scene.a) / pc.v.w, 0.0, 1.0); // (the corners behind the dust are not in it)
+        }
         c *= 1.0 - (1.0 - shade(p)) * share;
     }
     if (pc.v.z > 0.5) {

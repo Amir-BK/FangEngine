@@ -342,6 +342,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             ch.forest = zone_for_chunk(seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
         }
     }
+    let mouth = if detail { crate::bunker::opening(&ctx, ox, oy) } else { None };
     let up = Vec3::new(0.0, -1.0, 0.0);
     // water_data of the nodes under water quads, each worked out once
     let mut wet = [Color::BLACK; 121];
@@ -364,7 +365,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             let v01 = (k + NODES) as u32;
             let v11 = (k + NODES + 1) as u32;
             b.mat = MAT_GROUND;
-            if pal.rich && b.smooth_colors.len() >= 121 {
+            if let Some(m) = mouth.filter(|m| crate::bunker::meets(m, (i as f64) * 100.0, (j as f64) * 100.0)) {
+                let bare = ground_colour(&ctx, look, pal, xc, yc, h00, 0.0, w, 0.0);
+                for t in [[v00, v01, v10], [v10, v01, v11]] {
+                    crate::bunker::less_mouth(&mut b, &m, t, bare);
+                }
+            } else if pal.rich && b.smooth_colors.len() >= 121 {
                 // the richer look draws with the vertices' own colours, so the triangles' face colours are never read
                 let c = b.smooth_colors[k];
                 b.add_tri(v00, v01, v10, c);

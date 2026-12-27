@@ -17,7 +17,7 @@ use survival::needs;
 
 use crate::character::BODY_RADIUS;
 use crate::collide::sight_enter;
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::obstacle::{Obstacle, KIND_CAMP};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
@@ -26,7 +26,6 @@ use crate::survive_foes::wall_radius;
 use crate::survive_loot::{slab, Ground};
 use crate::world::World;
 
-pub const FULL: &str = "Too much stands about already";
 const IN_CRATE: u32 = 1 << 30; // the bit that a crate's number has in Loot::shown, and that of a thing on the ground has not
 const TRIED: [f64; 3] = [66.0, 54.0, 44.0]; // how far ahead a thing is put: farther off first
 const STEEP: f64 = 30.0; // no higher or lower than this from where one stands
@@ -180,7 +179,7 @@ impl Survival {
     // The place for one on the ground before the player.
     pub fn camp_spot(&mut self, world: &World, kind: u8, outdoors: bool) -> Result<[f64; 3], &'static str> {
         if self.craft.props.len() >= craft::MAX_PROPS {
-            return Err(FULL);
+            return Err(craft::PROPS_FULL);
         }
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         let (fx, fy) = (-(sin(self.gaze) as f64), -(cos(self.gaze) as f64));
@@ -306,7 +305,13 @@ impl Survival {
             self.event(EventKind::Opened, p.x, p.y, p.z, 1.0);
             return;
         }
-        if self.camp.stores[k].water < 1.0 {
+        // (what one carries is filled first: who is thirsty can drink from that, and there is no other way to say which)
+        let full = if self.camp.stores[k].water >= camp::BOTTLE { self.bag.to_fill() } else { None };
+        if let Some((cell, what)) = full {
+            self.camp.stores[k].water -= camp::BOTTLE;
+            self.bag.turn_into(cell, what);
+            self.event(EventKind::PickedUp, p.x, p.y, p.z + 30.0, what as f64);
+        } else if self.camp.stores[k].water < 1.0 {
             self.fort_say("The rain fills it");
         } else if self.needs.water > needs::MAX - camp::DRINK * 0.25 {
             self.fort_say("You are not thirsty");
@@ -325,6 +330,10 @@ impl Survival {
             return if n == 0 { "Open the crate (empty)".to_string() } else { format!("Open the crate ({} inside)", n) };
         }
         let water = k.map_or(0.0, |k| self.camp.stores[k].water);
+        if let (Some((cell, _)), true) = (self.bag.to_fill(), water >= camp::BOTTLE) {
+            let what = if self.bag.get(cell).map_or(false, |e| e.item == item::EMPTY_BOTTLE) { "bottle" } else { "canteen" };
+            return format!("Fill the {} ({} of {})", what, water.floor(), camp::BARREL_HOLDS);
+        }
         if water < 1.0 { "Rain barrel: no water yet".to_string() } else { format!("Drink rain water ({} of {})", water.floor(), camp::BARREL_HOLDS) }
     }
 
@@ -479,7 +488,7 @@ impl Survival {
     }
 
     // What was in one that is gone lies where it stood.
-    fn camp_spill(&mut self, p: &CraftProp) {
+    pub(crate) fn camp_spill(&mut self, p: &CraftProp) {
         let k = match self.camp.store_of(p.id) {
             Some(k) => k,
             None => return,
@@ -531,7 +540,7 @@ impl Survival {
     }
 
     // Takes so much of what thing `id` bears; at nothing it is gone, and what was in it lies there.
-    fn camp_wear(&mut self, world: &mut World, id: u32, damage: f64) {
+    pub(crate) fn camp_wear(&mut self, world: &mut World, id: u32, damage: f64) {
         // (one blow may have broken it before the next lands)
         let i = match self.craft.props.iter().position(|p| p.id == id) {
             Some(i) => i,
