@@ -563,7 +563,7 @@ impl Daylight {
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
         let count = self.fires(game, camera_at, count, gpu.look_on());
-        let count = self.wrecks(game, camera_at, count, gpu.look_on());
+        let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
         let count = self.park_flame(game, camera_at, count);
         self.eyes(game, camera_at, night);
         self.tower(game, camera_at);
@@ -781,7 +781,7 @@ impl Daylight {
 
     // Harmed cars (worldlib's cars.rs): thin smoke from the bonnet, black when it is worse, flames from the bonnet and the windows while
     // one burns, and a little from the shell for a minute after. Only the few nearest, and nothing where every car is whole.
-    fn wrecks(&mut self, game: &Game, eye: Vec3, n: usize, soft: bool) -> usize {
+    fn wrecks(&mut self, game: &Game, eye: Vec3, night: f32, n: usize, soft: bool) -> usize {
         let cars = match &game.cars {
             Some(c) => c,
             None => return n,
@@ -800,9 +800,9 @@ impl Daylight {
             let seed = (w.x.abs() % 503.0) as f32 + (w.y.abs() % 251.0) as f32;
             if w.dead < 0.0 {
                 if soft && w.whole >= crash::SMOULDERS {
-                    self.trailed(bonnet, t, seed, 9, 1.4, 0.24, 0.6, Color::rgb(132, 130, 128), trail);
+                    self.trailed(bonnet, t, seed, 14, 1.4, 0.24, 0.42, Color::rgb(132, 130, 128), trail);
                 } else if soft {
-                    self.trailed(bonnet, t, seed, 11, 2.2, 0.34, 0.8, Color::rgb(34, 31, 29), trail);
+                    self.trailed(bonnet, t, seed, 18, 2.4, 0.40, 0.62, Color::rgb(34, 31, 29), trail);
                 }
             } else if w.dead < crash::BURNS {
                 let much = ((w.dead as f32) * 0.7 + 0.3).min(1.0).min((crash::BURNS - w.dead) as f32 * 0.25 + 0.35);
@@ -822,9 +822,9 @@ impl Daylight {
                     }
                 }
                 if soft {
-                    self.trailed(middle + Vec3::new(0.0, 0.7, 0.0), t, seed, 12, 3.6, 0.55, 0.8 * much, Color::rgb(28, 25, 23), trail);
+                    self.trailed(middle + Vec3::new(0.0, 0.7, 0.0), t, seed, 22, 4.4, 0.62, 0.62 * much, Color::rgb(28, 25, 23), trail);
                 }
-                n = if n < FIRE_LAMPS { self.glow(n, middle + Vec3::new(0.0, 0.9, 0.0), much * (0.6 + 0.07 * sin(t * 17.0))) } else { n };
+                n = if n < FIRE_LAMPS { self.glow(n, middle + Vec3::new(0.0, 0.9, 0.0), much * (0.6 + 0.07 * sin(t * 17.0)) * (0.25 + 0.75 * night)) } else { n };
             } else if soft {
                 let left = 1.0 - ((w.dead - crash::BURNS) / SHELL_SMOKES) as f32;
                 self.trailed(middle + Vec3::new(0.0, 0.45, 0.0), t * 0.7, seed, 6, 1.4, 0.22, 0.4 * left, Color::rgb(96, 92, 90), trail);

@@ -397,15 +397,15 @@ pub fn burn(m: &mut SkinMesh) {
         let h = cell(c.x).wrapping_mul(73856093) ^ cell(c.y).wrapping_mul(19349663) ^ cell(c.z).wrapping_mul(83492791);
         let h = (h >> 7) % 16;
         let col = if bone != 0 {
-            Color::rgb(70, 48, 38)
-        } else if h < 3 {
-            Color::rgb(108, 60, 34)
-        } else if h < 5 {
-            Color::rgb(78, 46, 32)
+            Color::rgb(84, 60, 48)
+        } else if h < 4 {
+            Color::rgb(124, 72, 42)
         } else if h < 7 {
-            Color::rgb(64, 60, 57)
+            Color::rgb(92, 56, 40)
+        } else if h < 10 {
+            Color::rgb(86, 81, 77)
         } else {
-            Color::rgb(30, 27, 25)
+            Color::rgb(48, 44, 41)
         };
         for j in 0..3 {
             m.indices[keep * 3 + j] = k[j];

@@ -110,6 +110,18 @@ A car, and what it drives into, measure each other in one unit: the damage of ro
 
 In a shared world everything stays as it is: walls do not break there yet. Not yet either: standing cars that are pushed aside, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
 
+**As built** (27 December 2026). The rules and all numbers: `survival/src/crash.rs`; what the front of a car meets in a house, and what gives way: `worldlib/src/crashing.rs`, in the car's own step (`cars.rs`); what comes of it for the things and the driver: `survive_crash.rs`; the look of a bent car: `cardents.rs`.
+Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y PERCENT SECONDS`) makes a car so much whole.
+
+- **Speeds** (km/h) from which a car goes through a wall between rooms, siding, render and brick: a common car 36, 42, 44.5 and 70, so brick only at the second run, for its top speed is 65; pickup and SUV 32, 37, 39, 62; police 35, 40, 42, 67; sports car 38, 44, 47, 74; truck 26, 30, 31.5, 50; ambulance 29, 33, 35, 56. A common car at 65 stands in the
+  room with 49 km/h left and can back out through its hole. Runs at siding until the engine is dead: 4, pickup and SUV 5, police 3, sports car 2, truck 12.
+- **Its ends keep what they ran into.** From 0.08 lost at one end that is dented and one of its lamps broken, from 0.3 it is crumpled and both are; the light on the road goes with them. A car that was only shot looks scratched and dusty. The plain look shows none of it.
+- **A fence costs 0.012**, not 0.02: 30 m of it were 0.3 of a car.
+- **A car that burns is not boarded any more.** Who sits in one is told, has three seconds and then loses 4 of 100 a second for the rest of the 20. In the arcade game nothing goes up yet: that comes with the explosives.
+- **Standing cars** that are run into or shot are harmed like the others, and become cars that were left there: half an hour later, with nobody near, a whole one is parked there again.
+- **Cost:** 0.003 ms a step away from houses, 0.04 ms at a wall.
+- Open: only standing cars are harmed by shots, a driven one is not; what is thinner than the gap between two feelers of the car's front (a junction's post) can slip through it; the engine that dies and the fire have no sound of their own.
+
 ## Explosives
 
 One rule, `blast(place, kind)`, for whatever goes up. It asks everything round the place once and hands it to `harm` or to the code that hurts the living:
