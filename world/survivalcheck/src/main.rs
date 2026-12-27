@@ -83,6 +83,7 @@ fn part(name: &str) -> bool {
 }
 
 fn main() {
+    worldlib::reuse::on(); // it makes the same islands over and over
     foes::modes();
     if balance::asked() { return; } // `balance PLACE`: how hard the nights are
     // `survivalcheck golden-needs`: only the needs and bag printer, for tools/golden/survival-needs.mjs

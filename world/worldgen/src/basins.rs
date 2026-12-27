@@ -44,6 +44,7 @@ pub struct Basin {
 }
 
 // A lake on the ground's nodes: `wet` has a byte for each node of the box from (i0, j0), w x h nodes.
+#[derive(Clone)]
 pub struct Pool {
     pub level: f64,
     pub i0: i32,

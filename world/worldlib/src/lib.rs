@@ -144,6 +144,7 @@ pub mod pointer;
 mod pointer_rooms;
 pub mod ragdoll;
 pub mod reach; // arms and legs put where they have to be
+pub mod reuse; // worlds that share what they have worked out, for the check programs
 pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod oldbase; // an airfield's control tower and barracks in the richer look
 pub mod oldcivic; // the outside of the state's buildings in the richer look

@@ -1509,6 +1509,7 @@ fn session(x: f64, y: f64, keys: &str) {
 }
 
 fn main() {
+    worldlib::reuse::on(); // it makes the same islands over and over
     let mut r = Report { fails: 0 };
     let args: Vec<String> = std::env::args().collect();
     for i in 1..args.len() {

@@ -78,6 +78,16 @@ fn triangles(g: &Game) -> BTreeMap<(i32, i32), Vec<Tri>> {
     out
 }
 
+// How far the box round the triangle is from the point: the triangle is no nearer.
+fn away(p: [f64; 3], t: &Tri) -> f64 {
+    let gap = |k: usize| {
+        let (lo, hi) = (t[0][k].min(t[1][k]).min(t[2][k]), t[0][k].max(t[1][k]).max(t[2][k]));
+        (lo - p[k]).max(p[k] - hi).max(0.0)
+    };
+    let d = [gap(0), gap(1), gap(2)];
+    dot(d, d).sqrt()
+}
+
 // How broad it is: a lamp post or a railing hides nothing.
 fn breadth(t: &Tri) -> f64 {
     let (e, f, g) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(t[2], t[1]));
@@ -167,7 +177,9 @@ pub fn run(c: &mut Check) {
                     }
                 }
             }
-            let first = |d: [f64; 3], broad: f64| {
+            // (the rays through the picture ask only for what is nearer than CLOSE, and the longest of them are 1.55 long at a distance of 1)
+            let beside: Vec<&Tri> = near.iter().filter(|t| away(eye, t) < CLOSE * 1.6).copied().collect();
+            let first = |near: &Vec<&Tri>, d: [f64; 3], broad: f64| {
                 let mut best = 1.0e9f64;
                 for t in near.iter() {
                     if let Some(r) = meets(eye, d, t) {
@@ -183,7 +195,7 @@ pub fn run(c: &mut Check) {
             for k in 0..(COLS * ROWS) {
                 let (u, w) = ((((k % COLS) as f64 + 0.5) / COLS as f64 * 2.0 - 1.0) * TAN_W, (((k / COLS) as f64 + 0.5) / ROWS as f64 * 2.0 - 1.0) * TAN_H);
                 let d = [ahead[0] + right[0] * u + up[0] * w, ahead[1] + right[1] * u + up[1] * w, ahead[2] + up[2] * w];
-                let r = first(d, 0.0);
+                let r = first(&beside, d, 0.0);
                 if r < CLOSE {
                     close += 1;
                     at = [eye[0] + d[0] * r, eye[1] + d[1] * r, eye[2] + d[2] * r];
@@ -192,7 +204,7 @@ pub fn run(c: &mut Check) {
             let mut covered = !boom.close;
             for h in [36.0, 54.0] {
                 let d = sub([x, y, floor + h], eye);
-                let r = first(d, 7.0);
+                let r = first(&near, d, 7.0);
                 if r > 0.9 {
                     covered = false;
                 } else {

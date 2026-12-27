@@ -29,7 +29,7 @@ mod things;
 mod trees;
 
 fn usage() {
-    eprintln!("usage: editcheck [check FILE | things SEED grid|organic X Y R [rooms] | times] [relief]");
+    eprintln!("usage: editcheck [check FILE | things SEED grid|organic X Y R [rooms] | times | part [K]] [relief]");
     std::process::exit(2);
 }
 
@@ -48,6 +48,34 @@ impl Tally {
             self.failed += 1;
             println!("FAIL {}", what);
         }
+    }
+}
+
+// What it checks, in parts that do not depend on each other: `editcheck part K` is one of them alone, `editcheck part` says how many there are.
+const PARTS: usize = 7;
+
+fn run_part(k: usize, t: &mut Tally) {
+    match k {
+        0 => {
+            parser::run(t);
+            trees::run(t);
+            dressing::run(t);
+            cars::run(t);
+        }
+        1 => partial::run(t),
+        2 => {
+            console::run(t);
+            commands::run(t);
+            kept::run(t);
+            pointer::run(t);
+        }
+        3 => houses::run(t),
+        4 => {
+            byhand::run(t);
+            furniture::run(t);
+        }
+        5 => inroom::run(t),
+        _ => handroom::run(t),
     }
 }
 
@@ -74,24 +102,22 @@ fn main() {
         handroom::times();
         return;
     }
-    if args.len() != 0 {
+    let mut only = PARTS;
+    if args.len() > 0 && args[0] == "part" {
+        only = if args.len() > 1 { args[1].parse().unwrap_or(PARTS) } else { PARTS };
+        if only >= PARTS {
+            println!("{}", PARTS);
+            return;
+        }
+    } else if args.len() != 0 {
         usage();
     }
     let mut t = Tally { passed: 0, failed: 0 };
-    parser::run(&mut t);
-    trees::run(&mut t);
-    dressing::run(&mut t);
-    cars::run(&mut t);
-    partial::run(&mut t);
-    console::run(&mut t);
-    commands::run(&mut t);
-    kept::run(&mut t);
-    pointer::run(&mut t);
-    houses::run(&mut t);
-    byhand::run(&mut t);
-    furniture::run(&mut t);
-    inroom::run(&mut t);
-    handroom::run(&mut t);
+    for k in 0..PARTS {
+        if only == PARTS || only == k {
+            run_part(k, &mut t);
+        }
+    }
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {
