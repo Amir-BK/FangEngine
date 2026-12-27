@@ -4,7 +4,7 @@
 // The harbour was left in one night: a load still hangs, a lift truck stands where its driver stepped down, suitcases wait by the pier.
 // Everything here is in the port's own frame: `a` out to sea, `o` to the left of that (places::Spot).
 
-use fang::batch::{MAT_ASPHALT, MAT_CONCRETE, MAT_PAINT, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{GRAIN_NONE, MAT_ASPHALT, MAT_CONCRETE, MAT_PAINT, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::places::{Quay, Spot};
@@ -60,6 +60,21 @@ impl Kit<'_, '_> {
 
     pub fn mat(&mut self, m: u8) {
         self.p.b.mat = m;
+        self.p.b.grain = GRAIN_NONE;
+    }
+
+    // In the richer look `rich`, weathered from a foot at height `foot` (rooms.glsl, rm_outside); else `plain`.
+    pub fn worn(&mut self, plain: u8, rich: u8, foot: f64) {
+        self.mat(plain);
+        if self.p.pal.rich {
+            self.p.b.mat = rich;
+            self.p.b.grain = crate::roompaint::foot_byte(foot);
+        }
+    }
+
+    // A colour of the plain look, and what has become of it in the richer one.
+    pub fn hue(&self, plain: u32, rich: u32) -> Color {
+        self.p.pal.hex(if self.p.pal.rich { rich } else { plain })
     }
 
     // What stops people and cars there, from h0 to h1. `over`: only overhead, one goes under it.

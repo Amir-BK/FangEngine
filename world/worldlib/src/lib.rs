@@ -128,6 +128,7 @@ pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod oldbase; // an airfield's control tower and barracks in the richer look
 pub mod oldcivic; // the outside of the state's buildings in the richer look
 pub mod oldarms; // the arms that lie about, and what is fitted to them
+mod oldtrade; // the outsides of shop, cafe and station in the richer look, and what other old buildings share with them
 pub mod olditems; // how the things that lie about look after years; the loot goes by their older shapes
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
 pub mod roompaint; // what rooms are papered, painted and laid with
