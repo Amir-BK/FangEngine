@@ -232,7 +232,8 @@ For the 400 frames in which the plants are made the main thread needs 0.8 to 1.2
 **What it does not do.** Beyond 440 m the ground is bare, as it was. Blades glitter more than bare ground: with the view turning a pixel a frame, 58, 68 and 87 of 1000 pixels of the open meadow change by more than 30 of 255 from one frame to
 the next at 4, 6 and 8 times (27, 19 and 19 before; the grass on foot 42); on the slope with trees it is as before. Like the plants on foot, they throw no shadows.
 
-Without a scope, over iron sights too, the pictures have the same bits as before: 884 frames of 13 walks on the RTX 5080, in a storm, in snow and at night among them.
+Without a scope, over iron sights too, the pictures have the same bits as before: 884 frames of 13 walks on the RTX 5080, in a storm, in snow and at night among them, and 105 frames
+in worlds without an island.
 
 ## The world
 

@@ -612,7 +612,7 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
     let w01 = biome_weights(seed, ox, oy + 1000.0);
     let w11 = biome_weights(seed, ox + 1000.0, oy + 1000.0);
     // Well inland no spot is on the beach. That is asked once, for the chunk's middle, as finding the way to the coast for every spot took up to half the time.
-    // The 10000 are ample: in 600,000 chunks that only just pass, on 35 islands, no spot was nearer to the coast than 5300, and the beach ends at 780.
+    // The 10000 are ample: on 170 islands, from the royale's small one to the largest, no spot of a chunk that passes was nearer to the coast than 5300; the beach ends at 780.
     const SHORE: f64 = worldgen::island::BEACH * 0.65;
     let inland = worldgen::island::on_land(seed, ox + 500.0, oy + 500.0, SHORE + 10000.0);
     let i0 = (ox / STEP).ceil() as i32;
