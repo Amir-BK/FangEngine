@@ -32,6 +32,7 @@ use crate::rig::Held;
 use crate::skydive;
 use crate::skypose::{self, Falling};
 use crate::rigdata;
+use crate::stance;
 use crate::survive_held::{self, Overlay, Reach};
 use crate::waves;
 use crate::world::World;
@@ -254,6 +255,8 @@ pub struct Character {
     pub heads_down: bool, // the key that brought him over the edge onto it is still down: it goes on down
     pub(crate) hang: f32, // 0 as on foot .. 1 as drawn on a ladder
     pub(crate) rungs: Option<Hold>, // the one he is drawn on
+    rest: Clip, // the stand with nothing in the hands (stance.rs)
+    pub(crate) easy: f32,  // how much of it there is: 1 with empty hands, 0 with a weapon, whose holds are made for the clip's stand
     pose_cache: PoseCache,
 }
 
@@ -269,6 +272,7 @@ impl Character {
             let nb = rigdata::BONES;
             clips.push(Clip::from_flat(rigdata::CLIP_FPS, n, nb, rigdata::clip_rot(c), &rigdata::CLIP_HIPS[s * 3..(s + n) * 3]));
         }
+        let rest = stance::relaxed(&skel, &clips[rigdata::CLIP_IDLE]);
         let upm = PLAYER_HEIGHT / height;
         let mut natural = [0.0f32; rigdata::CLIPS];
         for c in 0..rigdata::CLIPS {
@@ -276,7 +280,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, rest: rest, easy: 1.0, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
     }
 
     pub fn invalidate_pose(&mut self) {
@@ -1004,8 +1008,30 @@ impl Character {
             prev_rate = -prev_rate;
         }
         self.anim.advance(&self.clips, dt, rate, prev_rate);
+        self.ease(dt);
         if self.lively() {
             self.motion_advance(dt);
+        }
+    }
+
+    // Of the stand there is in the pose, the share that is a rest and not a fighter's stand.
+    fn ease(&mut self, dt: f32) {
+        let want = if self.arms.on { 1.0 - self.arms.weight.max(0.0).min(1.0) } else { 1.0 };
+        self.easy += (want - self.easy) * (8.0 * dt).min(1.0);
+        let stood = if self.gait == rigdata::CLIP_IDLE {
+            self.anim.weight()
+        } else if self.anim.previous() == rigdata::CLIP_IDLE {
+            1.0 - self.anim.weight()
+        } else {
+            0.0
+        };
+        let w = self.easy * stood;
+        if w > 0.001 {
+            let mut at_rest = Pose::new(rigdata::BONES);
+            self.rest.sample(self.anim.phase(), &mut at_rest);
+            let mut p = Pose::new(rigdata::BONES);
+            Pose::blend(&self.anim.pose, &at_rest, w, &mut p);
+            self.anim.pose.copy_from(&p);
         }
     }
 
