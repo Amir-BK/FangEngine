@@ -28,6 +28,7 @@ pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
 pub mod roofs; // and holes in roofs
+pub mod roofcut; // and how they look
 pub mod wreck; // broken furniture and doors
 pub mod cardrive;
 pub mod carmodel;

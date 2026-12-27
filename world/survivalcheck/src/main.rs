@@ -46,6 +46,7 @@ mod played;
 mod rivers;
 mod roads;
 mod roofs;
+mod rooflook;
 mod rounds;
 mod ruinlook;
 mod royale;
@@ -103,6 +104,7 @@ fn main() {
     if part("breaking") { breaking::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
     if part("roofs") { roofs::run(&mut c); }
+    if part("rooflook") { rooflook::run(&mut c); }
     if part("logs") { logs::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
