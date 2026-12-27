@@ -5,7 +5,8 @@
 //
 // Everything is drawn by the chunk its middle is in, and stops walkers, shots and aircraft in every chunk near it.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::basins::land;

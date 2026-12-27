@@ -99,7 +99,7 @@ pub fn wall_material(s: &HouseSpec) -> u8 {
     } else if bunker::is(s.civic) {
         bunker::wall_material(s)
     } else {
-        fang::batch::MAT_PLASTER
+        crate::mats::MAT_PLASTER
     }
 }
 

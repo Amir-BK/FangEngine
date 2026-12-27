@@ -3,7 +3,8 @@
 // sites.rs and civic.rs, the same in both looks. In two places the picture has more than they have: the tower's cab, 5.8 m high for them, has a
 // ceiling at 3.2 m with a deck and a plant room over it, and in the shaft's solid walls are strips of glass bricks.
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE, MAT_ENAMEL, MAT_GLASS, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_BRICK, MAT_CONCRETE, MAT_ENAMEL, MAT_GLASS, MAT_INDOOR, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 

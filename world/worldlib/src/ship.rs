@@ -5,7 +5,8 @@
 //
 // Places are the plan's, in units: x along the house from its after end, y from the back wall to the front (the quay's side).
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use survival::item::{self, ItemId};

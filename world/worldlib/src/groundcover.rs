@@ -4,7 +4,8 @@
 // (plant.vert). Where they stand is a function of the place alone, read from a chunk built with everything: its heights, road cells,
 // obstacles, ground colours and airfields. Nothing collides with them, and nothing here touches the world.
 
-use fang::batch::{Batch, MAT_GRASS, MAT_LEAF, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_GRASS, MAT_LEAF};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{biome_weights, SWAMP};

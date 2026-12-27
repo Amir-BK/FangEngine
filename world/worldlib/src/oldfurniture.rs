@@ -6,7 +6,8 @@
 // given there, or less than 0.5 under them, never over. A face that nobody sees is left out: the back of what stands against a wall, the
 // underside near the floor. The pieces must cost no more triangles than the old ones (furnishview count).
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_GLASS, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_ENAMEL, MAT_GLASS, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, TWO_PI};
 use worldgen::furnish::{

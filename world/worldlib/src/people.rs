@@ -13,7 +13,8 @@
 // posed meshes and is still many different people.
 
 use fang::anim::Skeleton;
-use fang::batch::{MAT_CLOTH, MAT_PLAIN, MAT_SHEEN, MAT_SKIN};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CLOTH, MAT_SHEEN, MAT_SKIN};
 use fang::math::{cos, sin, Vec3, PI};
 use fang::skin::SoftMesh;
 

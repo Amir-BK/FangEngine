@@ -1,7 +1,8 @@
 // port_cargo - what waits on the quay to be moved: containers, some open so that one goes in, the one stack that is a way up to the warehouse's
 // roof (portside::STACK), crates, fish boxes, rope, a lift truck and a boat on trestles.
 
-use fang::batch::{MAT_CONCRETE, MAT_PLAIN, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CONCRETE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 
 use crate::port::Kit;

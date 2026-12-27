@@ -9,7 +9,8 @@
 // forest's stand-in too: worldvk's trees.rs), a broadleaf tree or a swamp cypress a ten-sided double pyramid on a three-sided trunk
 // (sixteen), a rock a four-sided pyramid.
 
-use fang::batch::{Batch, MAT_BARK, MAT_FOLIAGE, MAT_PLAIN, MAT_ROCK};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_BARK, MAT_FOLIAGE, MAT_ROCK};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{DESERT, SWAMP};

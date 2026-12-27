@@ -16,7 +16,8 @@
 //   cluttercheck [SEEDS]        the counts, then ALL PASS or how many faults; SEEDS houses of each size (default 30)
 //   cluttercheck list [SEEDS]   every fault, with its place
 // Build and run: bash tools/wsl.sh tools/check-clutter.sh
-use fang::batch::{Batch, MAT_INDOOR};
+use fang::batch::Batch;
+use worldlib::mats::MAT_INDOOR;
 use worldgen::furnish::{MIRROR, PICTURE, RUG};
 use worldgen::hash::{mix, Seed};
 use worldgen::terrain::{Cache, Ctx};

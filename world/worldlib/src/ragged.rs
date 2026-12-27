@@ -6,7 +6,8 @@
 // where broken meets whole, so none stands in the middle of a hole or across a doorway or a window that is left. Where a tooth is and how
 // long it is goes by its place in the wall and the lot, never by how many there are, so that nothing jumps when more breaks away.
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_BRICK, MAT_INDOOR, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use survival::breaking;

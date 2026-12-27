@@ -4,7 +4,8 @@
 // The harbour was left in one night: a load still hangs, a lift truck stands where its driver stepped down, suitcases wait by the pier.
 // Everything here is in the port's own frame: `a` out to sea, `o` to the left of that (places::Spot).
 
-use fang::batch::{GRAIN_NONE, MAT_ASPHALT, MAT_CONCRETE, MAT_PAINT, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_ASPHALT, MAT_CONCRETE, MAT_PAINT, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::places::{Quay, Spot};

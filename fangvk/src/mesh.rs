@@ -13,7 +13,7 @@ use fang::skin::{SkinMesh, SoftMesh, SoftVert};
 #[derive(Clone, Copy)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    pub normal: [i8; 4], // x, y, z as signed normalized bytes, and the material (fang::batch MAT_ constants; only the richer look reads it)
+    pub normal: [i8; 4], // x, y, z as signed normalized bytes, and the material (Batch::mat; only the richer look reads it)
     pub color: [u8; 4],  // r, g, b, a (a batch's triangles: the grain of a level one, fang::batch; 255 is none)
 }
 

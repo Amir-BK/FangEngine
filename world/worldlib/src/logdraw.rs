@@ -3,7 +3,8 @@
 // a few splinters stand out of each end. The branching
 // trees of the richer look are worldvk's (timberdraw.rs). Also the notch of an axe in a plain trunk.
 
-use fang::batch::{Batch, MAT_ENAMEL};
+use fang::batch::Batch;
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::Vec3;
 

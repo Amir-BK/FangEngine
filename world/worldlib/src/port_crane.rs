@@ -1,7 +1,8 @@
 // port_crane - the portal crane on the quay, 25 m high: four legs on rails that a lorry drives between, a deck on them, a machine house with
 // its counterweight, a cab of glass and a lattice jib to the sea with a load that never came down. What is thick is drawn from afar too.
 
-use fang::batch::{MAT_CONCRETE, MAT_GLASS, MAT_PLAIN, MAT_SIDING};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CONCRETE, MAT_GLASS, MAT_SIDING};
 
 use crate::deck::LIFT;
 use crate::port::Kit;

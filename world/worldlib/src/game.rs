@@ -1780,10 +1780,10 @@ impl Game {
             }
         }
         self.auto_start();
-        if input.gear() && !self.prev_gear && !survival {
+        if input.key_g() && !self.prev_gear && !survival {
             self.press_gear();
         }
-        self.prev_gear = input.gear();
+        self.prev_gear = input.key_g();
         let dead = match &self.survival {
             Some(s) => s.dead,
             None => false,
@@ -1791,15 +1791,15 @@ impl Game {
         if let Some(high) = self.dive_at_start.take() {
             self.jump_from(high);
         }
-        let pressed_board = input.board() && !self.prev_board;
+        let pressed_board = input.key_f() && !self.prev_board;
         if pressed_board && !dead {
             self.press_board();
         }
-        self.prev_board = input.board();
+        self.prev_board = input.key_f();
         // F held in the air: out of the door
         if self.aboard() && self.led.is_none() && !dead {
             let out = match self.flight.as_mut() {
-                Some(f) => f.hold_jump(input.board(), pressed_board, dt),
+                Some(f) => f.hold_jump(input.key_f(), pressed_board, dt),
                 None => None,
             };
             if let Some(l) = out {
@@ -2533,7 +2533,7 @@ impl Game {
         if self.aboard() {
             self.onslaught.lift = self.ch.z - self.world.footing(self.ch.x, self.ch.y);
         }
-        self.onslaught.update(input.dt, input.onslaught(), &self.world, self.ch.x, self.ch.y, self.ch.z);
+        self.onslaught.update(input.dt, input.key_o(), &self.world, self.ch.x, self.ch.y, self.ch.z);
     }
 
     // What F would do to a boat here: "ROW" or "DRIVE BOAT".

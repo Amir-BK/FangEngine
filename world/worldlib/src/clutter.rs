@@ -8,7 +8,8 @@
 // (boards on a window, a broken wall, a piece a file put there, a place where loot lies), so that such a change moves nothing else.
 // Everything is in the house's own frame, as housewalk.rs has it: `a` across the front, `f` forward, `z` the height.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{POLICE, SCHOOL};

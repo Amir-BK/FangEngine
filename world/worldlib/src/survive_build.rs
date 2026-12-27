@@ -3,7 +3,8 @@
 // themselves: blocks.rs. A block goes against the side of the one looked at, or else on the ground, in line with what stands near.
 // Zombies that are kept from somebody beat on what is in their way. Ours, not ZombieGame's.
 
-use fang::batch::{Batch, MAT_LIT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_LIT;
 use fang::color::Color;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_R, KEY_T};
 use survival::bag::Stack;

@@ -1,7 +1,8 @@
 // portside_looks - what is seen of the port's houses besides their walls and furniture (portside.rs): signs, roofs, the bay over the sea, the
 // warehouse's sliding door and its gallery, and what stands about them outside.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_ROCK, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_ROCK, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{FISH_HALL, HARBOUR_OFFICE, LIGHT_KEEPER, WAREHOUSE};

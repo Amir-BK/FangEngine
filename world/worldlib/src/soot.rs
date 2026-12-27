@@ -4,7 +4,8 @@
 // corners get colours of their own (Batch::corner_colors), so that the soot fades without an edge and a house's chunk stays about as large as it
 // was. Without a burnt part nothing is touched: not one triangle, not one colour. Ours, not ZombieGame's.
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_CONCRETE, MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_ROOM_CEILING, MAT_ROOM_FLOOR, MAT_ROOM_WALL, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_ROOM_CEILING, MAT_ROOM_FLOOR, MAT_ROOM_WALL, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use survival::blaze;

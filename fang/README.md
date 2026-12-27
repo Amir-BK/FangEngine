@@ -13,7 +13,7 @@ a page that shows a game in the browser, and a game made with it.
 | `skin`, `anim` | skinned meshes, skeletons, clips and fading between them |
 | `host`, `pad` | input and frames over stdin and stdout, one frame for each input; a gamepad as that input |
 | `rng` | a small generator that gives the same numbers for the same seed |
-| `reports` | the folder in which FangEngine keeps recorded sessions; other programs do not need it |
+| `reports` | the folder in which rattlib keeps recorded sessions and what was reported about them (`FANG_REPORT=1`) |
 
 ## A picture
 

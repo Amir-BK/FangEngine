@@ -1,7 +1,8 @@
 // shapes - small low-poly solids added to a fang Batch. Coordinates are game units local to the chunk: x and y on the ground,
 // h up; SCALE turns them into fang units (Fang X = game x, Fang Y = height, Fang Z = game y).
 
-use fang::batch::{grain_along, Batch, GRAIN_NONE, MAT_CONCRETE, MAT_INDOOR, MAT_LIT, MAT_WOOD};
+use fang::batch::{grain_along, Batch, GRAIN_NONE};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_LIT, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::hash::hash_int;

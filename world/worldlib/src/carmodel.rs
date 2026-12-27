@@ -7,7 +7,8 @@
 // same formula as game x, y (cardrive::world_point), so with a car heading east +y is south. In the mesh, Fang X is car x, Fang Y is
 // car z and Fang Z is car y.
 
-use fang::batch::{MAT_ENAMEL, MAT_GLASS, MAT_PLAIN};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_ENAMEL, MAT_GLASS};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use fang::skin::SkinMesh;

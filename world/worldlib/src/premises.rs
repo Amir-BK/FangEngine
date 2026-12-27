@@ -9,7 +9,8 @@
 // canopy over its pumps and the price board. Those are placed from the kiosk's front alone (`f` forward from it), near enough to stay
 // on the lot's level pad.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use worldgen::civic::{DINER, FUEL, SHOP};
 use worldgen::furnish::{Piece, BASIN, BOOKSHELF, CHAIR, COUNTER, DESK, FRIDGE, OF_SEED, PLANT, SINK, SOFA, STOVE, TABLE, TOILET, WARDROBE};

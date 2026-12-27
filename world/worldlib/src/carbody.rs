@@ -9,7 +9,8 @@
 // Built in car units (x forward, +y the driver's side, z up); a triangle is wound by the way it has to face (`out`). The glass is one
 // layer: look.frag lets the inside show through it, so the inside is modelled and everything in it faces the windows.
 
-use fang::batch::{MAT_CARGLASS, MAT_CARPAINT, MAT_ENAMEL, MAT_GLASS, MAT_LIT, MAT_PLAIN, MAT_TAILLAMP};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CARGLASS, MAT_CARPAINT, MAT_ENAMEL, MAT_GLASS, MAT_LIT, MAT_TAILLAMP};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use fang::skin::SkinMesh;

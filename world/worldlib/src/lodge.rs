@@ -6,7 +6,8 @@
 // Places are the plan's, in units: x along the front from the end at `a` = shift - w/2, y from the back wall to the front. The kitchen, the
 // bedrooms and the bathroom are homes' rooms, which worldgen furnishes: rooms on whole cells of 16, walls on half ones, as flats.rs has them.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_ROCK, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_ROCK, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use worldgen::civic::LODGE;
 use worldgen::furnish::{furnish_room, Piece, ARMCHAIR, BOOKSHELF, CHAIR, COAT_STAND, COFFEE_TABLE, COUNTER, DRESSER, OF_SEED, PLANT, SOFA, TABLE, WARDROBE};

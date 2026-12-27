@@ -5,7 +5,8 @@
 //
 // Places are the plan's, in units: x along the front, y from the back wall to the front.
 
-use fang::batch::{Batch, MAT_BRICK, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_BRICK, MAT_CONCRETE, MAT_INDOOR, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use survival::item::{self, ItemId};
 use worldgen::civic::{BOATSHED, SMOKEHOUSE};

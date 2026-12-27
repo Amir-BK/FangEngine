@@ -1,6 +1,7 @@
 // Compound furniture in site-local coordinates. One chunk owns each mesh.
 // Neighbour chunks collect the same solids for walking, driving and flight.
-use fang::batch::{Batch, MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::hash::hash2;

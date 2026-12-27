@@ -2,7 +2,8 @@
 // on five terraces, and the stairs between them. The statue is memorial.rs's; the hall and the mound statuepark_hall.rs, the figures statuepark_figures.rs.
 // Everything is in the park's frame: a from the statue down to the gate, o to its left, z the height over the sea.
 
-use fang::batch::{MAT_BARK, MAT_CONCRETE, MAT_FOLIAGE, MAT_PLAIN, MAT_ROCK, MAT_WATER, MAT_WOOD};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_BARK, MAT_CONCRETE, MAT_FOLIAGE, MAT_ROCK, MAT_WATER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::places::Park;
