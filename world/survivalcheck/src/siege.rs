@@ -1208,6 +1208,22 @@ fn meanwhile(c: &mut Check) {
     c.line(bands == Some((0, true)), &format!("siege course: the director sends nobody while one is on ({:?} in 150 s)", bands));
 }
 
+// The house comes down under a siege, its man just out of it.
+fn comes_down(c: &mut Check) {
+    let fell = besieged(10).map(|(mut g, at)| {
+        go(&mut g, 600);
+        let h = &g.world.slots[at.slot].open[at.k];
+        let spec = h.spec;
+        let (x, y) = to_world(&spec, (h.a0 + h.a1) * 0.5, h.f0 - 500.0);
+        g.ch.place(x, y, 0.0);
+        g.ch.z = g.world.footing(x, y);
+        let down = g.world.raze(&spec, (x, y));
+        let end = end_after(&mut g, 200);
+        (down, end.0, phase(&g).is_none())
+    });
+    c.line(fell.map_or(false, |f| f.0 && f.1.map_or(false, |how| how == 3.0 || how == 4.0) && f.2), &format!("siege course: the house comes down with its man out of it: the siege ends as one he left ({:?})", fell));
+}
+
 fn course_cost(c: &mut Check) {
     let (mut g, _at) = match besieged(40) {
         Some(v) => v,
@@ -1239,6 +1255,7 @@ pub fn run(c: &mut Check) {
     ends(c);
     nights(c);
     meanwhile(c);
+    comes_down(c);
     course_cost(c);
     spread(c, false);
     spread(c, true);
