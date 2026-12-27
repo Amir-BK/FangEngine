@@ -17,6 +17,7 @@ use worldgen::terrain::HOME_STOREY;
 
 use crate::gfx::Pal;
 use crate::oldfurniture;
+use crate::roomuse;
 use crate::shapes::{pt, quad_pts, tri_pts};
 
 // Where a house's frame (furnish.rs: x along the plan's i, y along its j, from the plan's cell 0,0) lies in the world.
@@ -30,12 +31,13 @@ pub struct Place {
     pub vy: f64,
     pub z: f64, // the height of the ground floor
     pub storey: f64, // from one floor to the next
+    pub(crate) used: u8, // what its room is used for (roomuse.rs), which the richer look goes by
 }
 
 impl Place {
     // The house frame as the world's own, on height 0.
     pub fn flat() -> Place {
-        Place { x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: 0.0, storey: HOME_STOREY }
+        Place { x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: 0.0, storey: HOME_STOREY, used: roomuse::HOME }
     }
 
     pub fn at(&self, a: f64, b: f64, h: f64) -> Vec3 {
@@ -260,7 +262,7 @@ pub fn hollows(kind: u8, w: f64, d: f64, h: f64, out: &mut Vec<Hollow>) {
 
 // A piece being built.
 pub(crate) struct Kit {
-    at: Place,
+    pub(crate) at: Place,
     x: f64,
     y: f64,
     fx: f64, // its front, in the house's frame
@@ -634,6 +636,10 @@ pub fn add_board(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, light: u8) {
         TV => (c.wood, MAT_WOOD),
         _ => (c.wood_light, MAT_WOOD),
     };
+    let (col, mat) = match own_front(p, at, pal) {
+        Some(q) => q,
+        None => (col, mat),
+    };
     let mut list: Vec<Front> = Vec::new();
     fronts(p.kind, w, p.height, &mut list);
     let (mut u0, mut u1, mut h0, mut h1) = (w, -w, p.height, 0.0f64);
@@ -672,6 +678,13 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         TV => (c.wood, c.black, MAT_WOOD),
         _ => (c.wood_light, c.black, MAT_WOOD),
     };
+    let (col, mat) = match own_front(p, at, pal) {
+        Some(q) => q,
+        None => (col, mat),
+    };
+    let steel = pal.rich && p.kind == WARDROBE && roomuse::lockers(at.used);
+    // (one locker in three has a door that does not shut)
+    let ajar = steel && oldfurniture::ajar(p);
     // (the richer look's refrigerator has yellowed doors, round shoulders on the upper one, rust at the foot of the lower one,
     // and handles that keep to the box)
     let old = pal.rich && p.kind == FRIDGE;
@@ -702,12 +715,13 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
             continue;
         }
         // a door: `along` it from the hinge, `out` from its back face
-        let turn = (e * 1.75) as f32;
+        let slack = if ajar && n == 1 { 1.0 - e } else { 0.0 };
+        let turn = (e * 1.75 + slack * 0.04) as f32;
         let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
         let (hinge, side) = if f.right { (f.u1, -1.0) } else { (f.u0, 1.0) };
         let hinge_v = face_v - 0.5;
         let at_uv = |along: f64, out: f64| (hinge + side * (along * ca - out * sa), hinge_v + along * sa + out * ca);
-        let len = f.u1 - f.u0;
+        let len = f.u1 - f.u0 - slack * 1.8;
         let thick = if p.kind == FRIDGE { 1.0 } else { 0.8 };
         if old && n == 1 {
             b.mat = mat;
@@ -718,6 +732,10 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         if old && n == 0 {
             b.mat = MAT_PLAIN | light;
             oldfurniture::door_rust(&k, b, pal, hinge, side, hinge_v, turn, len, f.h0);
+        }
+        if steel {
+            b.mat = MAT_PLAIN | light;
+            oldfurniture::vents_open(&k, b, pal, hinge, side, hinge_v, turn, len, thick, f.h1);
         }
         let (k0, k1, h0, h1) = if p.kind == FRIDGE {
             // long handles near the middle of the front
@@ -730,6 +748,36 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         k.prism(b, knob_mat, knob, [at_uv(k0, thick), at_uv(k1, thick), at_uv(k1, out), at_uv(k0, out)], h0, h1);
     }
     b.mat = was;
+}
+
+// The fronts of a piece whose room gives it colours of its own: a locker, a counter at work.
+fn own_front(p: &Piece, at: &Place, pal: &Pal) -> Option<(Color, u8)> {
+    if !pal.rich {
+        None
+    } else if p.kind == WARDROBE && roomuse::lockers(at.used) {
+        Some((oldfurniture::locker_paint(pal, p.house).scaled(1.1), MAT_PLAIN))
+    } else if p.kind == COUNTER && counter_of(pal, at.used).is_some() {
+        counter_of(pal, at.used).map(|q| (q.1, q.3))
+    } else {
+        None
+    }
+}
+
+// A counter's body, front, top and material where it is not a kitchen's: a police or a ticket counter of dark panels, a workshop's bench, a
+// laboratory's chipped white one with a stained black top, a shop's in faded paint.
+fn counter_of(pal: &Pal, used: u8) -> Option<(Color, Color, Color, u8)> {
+    let q: (u32, u32, u32, u8) = if used == roomuse::OFFICE {
+        (0x4c3a2b, 0x5e4833, 0x7d684c, MAT_WOOD)
+    } else if used == roomuse::PARTS || used == roomuse::STORE {
+        (0x565c52, 0x646a5e, 0x8a7356, MAT_WOOD)
+    } else if used == roomuse::LAB {
+        (0x808074, 0x8b8a7d, 0x3b403c, MAT_PLAIN)
+    } else if used == roomuse::SALES {
+        (0x6d776c, 0x7e877a, 0x7f6a4e, MAT_WOOD)
+    } else {
+        return None;
+    };
+    Some((pal.hex(q.0), pal.hex(q.1), pal.hex(q.2), q.3))
 }
 
 fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
@@ -813,7 +861,12 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
             k.round(b, MAT_ENAMEL, c.white, 0.0, 0.0, 2.5, 5.0, top, h, 1.0, 8);
         }
         COUNTER => {
-            k.cabinet(b, p.kind, hollow, c.cabinet, c.cabinet.scaled(1.07), c.black, c.stone, MAT_PLAIN);
+            let own = if pal.rich { counter_of(pal, at.used) } else { None };
+            let (body, front, top, mat) = match own {
+                Some(q) => q,
+                None => (c.cabinet, c.cabinet.scaled(1.07), c.stone, MAT_PLAIN),
+            };
+            k.cabinet(b, p.kind, hollow, body, front, c.black, top, mat);
         }
         SINK => {
             let top = h - 6.0;

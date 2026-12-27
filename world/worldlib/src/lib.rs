@@ -196,6 +196,7 @@ pub mod survive_sounds;
 pub mod things;
 mod civic;
 mod civicrooms; // what stands in the rooms of the public buildings
+mod roomuse; // what a room is used for, as its furniture looks
 pub mod ladders; // climbed on foot, and the roofs they lead to
 pub mod sites;
 pub mod outposts;
