@@ -684,7 +684,7 @@ against each other, and how to let a model drive one).
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.
-Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
+The engine stands until you ask for power: hold **Shift**. A rotor needs 8 seconds before it lifts, the An-2 3.5 before it idles; left behind, they wind down, and whoever gets in again starts from there. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
 The lift lever stays where it is let go: a tap moves it a little, holding moves it faster. Its notch in the middle (the lamp LEVEL) holds the height, and
 the lever stops there on the way. To land, slow down and tap **Ctrl**: below 25 m the helicopter lets itself down gently and stops its drift, unless it
 drops fast. Holding **F** in the air jumps out ([Flying](#flying-an-an-2-airfields-and-a-far-view)). **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
