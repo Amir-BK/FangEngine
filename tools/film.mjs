@@ -2,6 +2,7 @@
 // Usage: node tools/film.mjs OUT.mp4 FPS HOLD FROM TO COMMAND [ARG ...]     TO 0: to the end of the scene, which the game says
 //   BLUR=5: a picture is the mean of so many moments in the first half of its time, as behind a film camera's shutter (light is added, not
 //   the numbers of the picture, so a bright thing keeps its brightness in its trail)     SUPER=2: the game's picture is so many times as wide and high
+//   SPANS="1-3,14-16.4": only these seconds are wanted; what lies between them is played and left black, so that the seconds of the film stay the scene's
 import { spawn } from 'node:child_process';
 import { spawnGame } from '../bridge/gameproc.mjs';
 
@@ -88,6 +89,11 @@ const picture = async (kept) => {
   return mean();
 };
 const from = Math.round(Number(fromText) * fps);
+const spans = (process.env.SPANS || '').split(',').filter(Boolean).map((t) => t.split('-').map((v) => Number(v) * fps));
+if (spans.some((s) => s.length !== 2 || !(s[0] < s[1]))) fail(new Error('SPANS has to be FROM-TO[,FROM-TO ...] in seconds'));
+// (a picture more at each end: a cut may fall between two)
+const wanted = (i) => i >= from && (!spans.length || spans.some((s) => i >= s[0] - 1 && i <= s[1] + 1));
+const black = Buffer.alloc(wide * high * 4);
 const to = Math.round((Number(toText) || length) * fps);
 const enc = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${wide}x${high}`, '-r', String(fps), '-i', '-',
   '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true });
@@ -95,7 +101,9 @@ enc.on('error', fail);
 enc.stdin.on('error', () => {}); // (its exit status says it)
 const ended = new Promise((res) => enc.on('close', res));
 for (let i = 0; i < to; i++) {
-  const frame = await picture(i >= from);
+  const kept = wanted(i);
+  const played = await picture(kept);
+  const frame = kept ? played : black;
   if (i >= from && !enc.stdin.write(frame)) {
     await Promise.race([new Promise((res) => enc.stdin.once('drain', res)), ended]);
   }

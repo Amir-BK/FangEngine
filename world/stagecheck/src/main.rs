@@ -616,7 +616,7 @@ fn things() {
     let n = |i: usize| a.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
     let text = std::fs::read_to_string(&a[0]).unwrap_or_default();
     let mut g = start_in(&text, true);
-    for l in g.stage.as_ref().map_or(Vec::new(), |s| s.things(&g.world, n(1), n(2), n(3))) {
+    for l in g.stage.as_ref().map_or(Vec::new(), |s| s.things(&mut g.world, n(1), n(2), n(3))) {
         println!("{}", l);
     }
     g.update(&Input::idle(0.02));

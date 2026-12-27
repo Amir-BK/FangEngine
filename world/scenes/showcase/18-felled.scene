@@ -1,0 +1,12 @@
+# A tall pine comes down on a house, opens its roof and brings it down; somebody gets out from under it. 14 s.
+island dead-signal km 10
+origin town
+time 10:30
+weather windy
+length 14
+person ann at 96 58 face 270
+at 0 do remove all {102 52} within 170
+at 0 do place tree pine {84 64} size 1.6
+at 1.5 do fell {84 64} turn {face -20}
+at 3.6 ann run 112 50
+shot 0 to 14 at 106 53 up 2.2 look 84 56 up 7 to 82 52 up 3 lens 20

@@ -8,6 +8,7 @@ use fang::color::Color;
 use fang::host::Input;
 use fang::math::{atan2, Quat, Vec3};
 use fang::rng::Rng;
+use survival::breaking;
 use survival::foe;
 use survival::item::ItemId;
 use survival::needs::Needs;
@@ -31,6 +32,7 @@ use crate::game::{Game, SEEDS};
 use crate::landmarks;
 use crate::letters::letters;
 use crate::obstacle::Obstacle;
+use crate::ruins;
 use crate::settle::{self, Block, Field, Pose, Track};
 use crate::skydive::{self, Dive, Diving, Pull};
 use crate::skies::Skies;
@@ -1099,13 +1101,19 @@ impl Stage {
     }
 
     // What stands round a place that is loaded: houses, and what a car goes through. For whoever writes a scene.
-    pub fn things(&self, world: &World, x: f64, y: f64, reach: f64) -> Vec<String> {
+    pub fn things(&self, world: &mut World, x: f64, y: f64, reach: f64) -> Vec<String> {
         let at = self.xy(x, y);
         let mut near: Vec<Obstacle> = Vec::new();
         world.obstacles_near(at.0, at.1, reach * M, &mut near);
         let mut out = Vec::new();
         for o in near.iter() {
             let what = if o.house { "house" } else if cardrive::breaks(o) { if o.is_box() { "fence or bench" } else { "post" } } else if cardrive::is_lamp(o) { "lamp" } else if cardrive::is_heavy(o) { "young tree or shed" } else if o.is_box() { "other box" } else { "trunk or pole" };
+            let what = match if o.house { world.house_near(o.x, o.y, 200.0).and_then(|h| ruins::stuff_of(&h)) } else { None } {
+                Some(breaking::SIDING) => "wooden house",
+                Some(breaking::BRICK) => "brick house",
+                Some(breaking::RENDER) => "rendered house",
+                _ => what,
+            };
             let p = self.local([o.x, o.y, 0.0]);
             let turn = js_atan2(self.axis[0] * o.uy - self.axis[1] * o.ux, self.axis[0] * o.ux + self.axis[1] * o.uy) / RAD;
             out.push(format!("{} at {:.1} {:.1} face {:.0}, {:.1} by {:.1} m, {:.1} high", what, p.0, p.1, turn, o.hu * 2.0 / M, o.hv * 2.0 / M, (o.top - o.z0) / M));
@@ -1282,7 +1290,7 @@ impl Stage {
                     for _ in 0..4 {
                         s.planks(&t, r.angle, r.speed * 0.4, z);
                     }
-                    // (docs/design/scenes.md, "Destruction": when explosives are in, `s.blast(world, CHARGE, [x, y, z], 0)` goes here)
+                    s.blast(world, survival::blast::CRASH, [x, y, z], 0);
                     self.struck.push(([x, y, z], v));
                     r.path = None;
                     r.speed = 0.0;

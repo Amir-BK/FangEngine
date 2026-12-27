@@ -95,7 +95,7 @@ Where no shot is, the last one holds, or the player has his eyes back. Shots may
 **A mistake says so**, as in an edit file: every bad line, with its number, what was expected and what was found; the game does not start (exit status 2). A path that leaves the island or an order for somebody who is dead is no mistake.
 
 **A camera does not go through the ground and does not tremble.** Its path is told by a few points; where the ground between them is higher it is lifted, softly, so that it keeps over half of the height its points have (the log says by how much).
-With whom it rides or looks at it goes by a spring, not by every bump of the road and every turn of a head. `shake` turns it, it never moves it. `build/stagecheck-rustc --things FILE.scene X Y R` lists the houses, and what a car can go through, within R metres of a place. `bash tools/wsl.sh tools/check-camera.sh` measures each shot: the lowest place over the ground, and the trembling in mm.
+With whom it rides or looks at it goes by a spring, not by every bump of the road and every turn of a head. `shake` turns it, it never moves it. `build/stagecheck-rustc --things FILE.scene X Y R` lists the houses with what they are made of (only wood and render give way to a crowd, and a car comes slower out of brick), and what a car can go through, within R metres of a place. `bash tools/wsl.sh tools/check-camera.sh` measures each shot: the lowest place over the ground, and the trembling in mm.
 
 **A car goes through** garden and farm fences (not the airfield's wire), benches, bins, lamps, young trees and sheds, with planks flying, as in the game; trees it can fell fall to the side, and the walls of a house within reach (below) break before it, brick too, for it cannot stop. `at T NAME crash` (an aircraft): the first thing it touches from then on ends its flight. It throws zombies aside, not people.
 
@@ -135,7 +135,7 @@ The farther a lens reaches, the more it shows of what is only meant for afar: st
 ## Offline
 
 A game has 16 ms for a frame, so it draws less of what is far and builds what comes into view a little at a time: things pop up before a camera that flies fast or
-comes near. A film can wait. `FINAL=1 bash tools/film.sh FILE.scene` takes it as it is to be, about 2 s a picture at 1920x1080:
+comes near. A film can wait. `FINAL=1 bash tools/film.sh FILE.scene` takes it as it is to be, RATE:
 
 - **Nothing is on its way** (`FANG_OFFLINE=1`, `worldvk`'s `offline.rs`): before a frame is drawn there are all chunks of the view in full detail (1.8 km, not 480 m), all rooms
   within 420 m (not 90), all plants, stand-ins and maps. So a picture depends on where the camera is, not on how it came there; `tools/check-offline.sh` tests that.
@@ -148,8 +148,10 @@ Try with `SHEET=1`, look at a part with `OFFLINE=1 FROM=.. TO=..`, and take the 
 
 ## The showcase
 
-`world/scenes/showcase/` is the film of what the engine can do, as sixteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films `bash tools/cut.sh world/scenes/showcase/short.cut` then cuts a film of a minute and a half out of them: the list says which seconds of which scene, and how many times as fast.
-them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes/showcase 05 ferry`) only those. **Game** is what the game does by itself, only looked at; **staged** is told by the scene.
+`world/scenes/showcase/` is the film of what the engine can do, as scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films
+them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes/showcase 05 ferry`) only those.
+`FILM=1 FINAL=1 bash tools/cut.sh world/scenes/showcase/short.cut` makes the film of a hundred seconds: the list says which seconds of which scene, and how many times as fast, and only those are filmed.
+Rehearse it first with `OFFLINE=1 SIZE=640x360` in place of `FINAL=1`: a scene plays out a little differently with other steps, so a sheet at 10 pictures a second does not show exactly what the film will. **Game** is what the game does by itself, only looked at; **staged** is told by the scene.
 
 | Scene | Shows | How | Waits for |
 |---|---|---|---|
@@ -167,17 +169,25 @@ them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes
 | `12-port` | port, crane, lighthouse at evening | staged camera, the game's island | |
 | `02-people` | four people from near | staged walk | characters |
 | `13-fences` | a police car after a pickup, through gardens | staged drive, the game's breaking | |
-| `14-crash` | an aeroplane into a house, which comes down | staged flight; the blast and the collapse are the game's | explosives |
+| `14-crash` | an aeroplane ploughs into a block of flats and burns; the block comes down | game (`dive`, `raze`) | |
 | `15-walls` | a pickup in by one wall of a house, out by another | staged drive, the game's breaking | |
-| `16-charges`, `17-fire` (branch `film-test`) | a street brought down; a house that burns by night | game | explosives, fire |
-| not written | trees felled, a siege, animals | game | sieges |
+| `16-charges` | a street brought down, house after house | game | |
+| `17-fire` | a house burns by night, two get away from the horde before it | game | |
+| `18-felled` | a pine falls on a house and opens its roof; the house comes down | game (`fell`) | |
+| `19-street` | two run, the horde behind them goes up with the street | staged run, the game's blasts | |
+| `20-siege` | the horde is drawn into a house, and the house goes up with it | game | |
+| `21-lamps` | a pickup on the pavement takes the lamps with it | staged drive, the game's breaking | |
+| not written | animals | game | animals |
 
 Waits for "characters": it can be filmed today, but the new figures (branch `faces`) will replace those in it.
 
 ### Destruction
 
-- **The crash.** `Stage::runs_into` finds the moment and the place. When explosives are merged, `s.blast(world, survival::blast::CRASH, [x, y, z], 0)` goes there, and the aircraft is no longer drawn (`film-test` has both).
-- **The collapse.** One crash does not bring a block of flats down: `at T do raze {X Y} cracks` a second later does (master has that word). `do boom charge {X Y}` and `do burn {X Y} wide W` come with explosives and fire.
+- **The crash.** `at T do dive {X Y} {face D} UP SPEED FROM` sends the game's own aeroplane (`dive heli` the helicopter): it goes on through what it strikes, blows up in there, and its broken wreck burns. It has no wings of a path: from farther off than about 130 m it climbs over what it is to hit, so try with `SHEET=1`. `at T NAME crash` is for a staged aircraft: it goes up where it first touches something.
+- **The collapse.** One crash does not bring a block of flats down: `at T do raze {X Y} cracks` does, some 5 s after it begins to crack.
+- **What a crowd breaks.** Zombies take a door or a window before a wall, so a house whose wall is to give way needs all its doors barred, and half a minute.
+- **Lamps** fall to a car from 27 km/h on, and it speeds up by 3 m/s each second: give it a run-up of 50 m or more.
+- **Empty ground.** `remove all {X Y} within R` (R in the console's units, 33 to a metre) clears it for a scene, but not the saplings of a wood: put a house on those.
 - **The camera** stands outside the dust: about 45 m off, and the shot holds 10 s after the blow. Rooms and walls that break exist only within about 100 m of the camera (420 m with `OFFLINE=1`).
 
 ## Later

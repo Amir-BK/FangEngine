@@ -2,7 +2,7 @@
 # Cuts one short film out of the films of scenes, by an edit list; the scenes are not filmed again.
 # Usage (Git Bash, after tools/film.sh or reel.sh): bash tools/cut.sh LIST.cut [OUT.mp4]    (OUT: build/films/LIST.mp4, and a sheet LIST.png)
 #   A line of the list: NAME FROM TO [xK]     seconds FROM to TO of build/films/NAME.mp4; xK: K times as fast (a whole number), its frames blended
-#   FILM=1  first films those seconds of every scene in the list (tools/film.sh with its SIZE, FINAL ...; AT_ONCE=2), as build/films/NAME-cut.mp4
+#   FILM=1  first films those seconds of every scene in the list, black between them (tools/film.sh with its SIZE, FINAL ...; AT_ONCE=2), as build/films/NAME-cut.mp4
 #   # begins a comment. FPS=50 (of the film, and of FILM=1), CRF=N (19; larger is smaller), FADE=S (0.5: out of black at the start, into it at the end), TILES=N (40).
 [ "$1" = "--help" ] || [ -z "$1" ] && { sed -n '2,7p' "$0"; exit 0; }
 cd "$(dirname "$0")/.." || exit 2
@@ -13,14 +13,14 @@ out=${2:-$D/$name.mp4}
 FADE=${FADE:-0.5}
 export FPS=${FPS:-50}
 if [ "$FILM" = 1 ]; then
-  one() { # SCENE NAME FROM TO WAIT: the first ones start 1.5 s apart, for AMD's driver may crash when several start at once
-    sleep "$5"; rm -f "build/films/$2-cut.from"
-    FROM=$3 TO=$4 bash tools/film.sh "$1" "$2-cut" > "build/films/$2-cut.reel" 2>&1 && echo "$3" > "build/films/$2-cut.from" || { echo "FAIL $2: $(grep -E "line [0-9]|failed" "build/films/$2-cut.reel" | head -3)"; exit 1; }
+  one() { # SCENE NAME FROM TO SPANS WAIT: the first ones start 1.5 s apart, for AMD's driver may crash when several start at once
+    sleep "$6"; rm -f "build/films/$2-cut.from"
+    FROM=$3 TO=$4 SPANS=$5 bash tools/film.sh "$1" "$2-cut" > "build/films/$2-cut.reel" 2>&1 && echo "$3" > "build/films/$2-cut.from" || { echo "FAIL $2: $(grep -E "line [0-9]|failed" "build/films/$2-cut.reel" | head -3)"; exit 1; }
   }
   export -f one
   mkdir -p $D; dir=$(dirname "$1")
-  sed 's/#.*//; s/\r//' "$1" | awk -v d="$dir" -v m="${AT_ONCE:-2}" 'NF { if (!($1 in a)) { o[n++] = $1; a[$1] = $2; b[$1] = $3 } if ($2 < a[$1]) a[$1] = $2; if ($3 > b[$1]) b[$1] = $3 }
-    END { for (i = 0; i < n; i++) print d "/" o[i] ".scene", o[i], a[o[i]], b[o[i]], i < m ? i * 1.5 : 0 }' | xargs -L 1 -P "${AT_ONCE:-2}" bash -c 'one "$@"' _ || exit 1
+  sed 's/#.*//; s/\r//' "$1" | awk -v d="$dir" -v m="${AT_ONCE:-2}" 'NF { if (!($1 in a)) { o[n++] = $1; a[$1] = $2; b[$1] = $3 } else s[$1] = s[$1] ","; s[$1] = s[$1] $2 "-" $3; if ($2 < a[$1]) a[$1] = $2; if ($3 > b[$1]) b[$1] = $3 }
+    END { for (i = 0; i < n; i++) print d "/" o[i] ".scene", o[i], a[o[i]], b[o[i]], s[o[i]], i < m ? i * 1.5 : 0 }' | xargs -L 1 -P "${AT_ONCE:-2}" bash -c 'one "$@"' _ || exit 1
 fi
 inputs=() graph= joined= n=0 total=0
 while read -r film from to fast rest; do
