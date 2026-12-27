@@ -20,21 +20,22 @@ use fang::skin::SkinMesh;
 use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
+use crate::angles::wrap64;
 use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, Lets, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::{eased_back, BODY_RADIUS};
 use crate::collide::{CHASE_MIN, CHASE_ROOM};
 use crate::convoy::{Convoy, Rolling};
+use crate::digest::Mix;
 use crate::drivetrain::{self, Drivetrain, Rules};
-use crate::editfile;
-use crate::fingerprint::Mix;
 use crate::fleet::{Standing, CAR};
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
 use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK, STATION_N};
+use crate::seeds;
 use crate::world::World;
 
 pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
@@ -238,11 +239,6 @@ fn wrap(a: f32) -> f32 {
     a - TWO_PI * ((a + PI) / TWO_PI).floor()
 }
 
-pub(crate) fn wrap64(a: f64) -> f64 {
-    let two = 6.283185307179586;
-    a - two * ((a + 3.141592653589793) / two).floor()
-}
-
 fn model_matrix(state: &CarState, z: f64, pitch: f64, roll: f64, ox: f64, oy: f64) -> Mat4 {
     let t = Vec3::new(((state.x - ox) * 0.01) as f32, (z * 0.01) as f32, ((state.y - oy) * 0.01) as f32);
     Mat4::translation(t).mul(&Mat4::rotation_y(-(state.angle as f32))).mul(&Mat4::rotation_z(pitch as f32)).mul(&Mat4::rotation_x(roll as f32))
@@ -360,7 +356,7 @@ fn car_at(world: &World, state: CarState, style: u8, paint: u8, look: u8, parked
 // Do the edits still place the car `t` stands for, in the world it was taken in?
 fn still_placed(world: &World, t: &Taken) -> bool {
     let e = &world.edits;
-    match editfile::seed_index(&e.world) {
+    match seeds::seed_index(&e.world) {
         Some(s) => (s as u32) * 2 + (e.organic as u32) == t.tag && placed_numbers(e, t.cx, t.cy).contains(&t.n),
         None => false,
     }

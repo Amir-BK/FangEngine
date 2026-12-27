@@ -578,13 +578,13 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     if !o.prop {
         return None;
     }
-    if crate::cardrive::is_lamp(o) {
+    if crate::carbox::is_lamp(o) {
         return Some((breaking::LAMP, 1.0));
     }
-    if crate::cardrive::is_heavy(o) {
+    if crate::carbox::is_heavy(o) {
         return Some((breaking::SHED, 1.0));
     }
-    if !crate::cardrive::breaks(o) {
+    if !crate::carbox::breaks(o) {
         return None;
     }
     if o.kind == KIND_FENCE {
@@ -599,9 +599,9 @@ pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
         &[edits::TREE]
     } else if o.kind == KIND_ROCK {
         &[edits::ROCK]
-    } else if crate::cardrive::is_lamp(o) {
+    } else if crate::carbox::is_lamp(o) {
         &[edits::LAMP]
-    } else if crate::cardrive::is_heavy(o) {
+    } else if crate::carbox::is_heavy(o) {
         &[edits::SHED]
     } else if o.kind == KIND_POLE {
         &[edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING]
