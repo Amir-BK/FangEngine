@@ -26,6 +26,7 @@ pub mod npcio;
 pub mod npcmind;
 pub mod royale;
 pub mod senses;
+pub mod siege;
 pub mod signal;
 pub mod camp;
 pub mod structure;

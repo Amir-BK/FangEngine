@@ -50,6 +50,7 @@ mod played;
 mod rivers;
 mod roads;
 mod roofs;
+mod siege;
 mod rooflook;
 mod rounds;
 mod ruinlook;
@@ -122,6 +123,7 @@ fn main() {
     if part("craft") { craft::run(&mut c); }
     if part("crash") { crash::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
+    if part("siege") { siege::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
