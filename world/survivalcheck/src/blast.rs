@@ -1238,12 +1238,13 @@ fn lured(c: &mut Check) {
     let bz = g.world.footing(bx, by) + 3.0;
     survival_mut(&mut g).light(blast::PIPE_BOMB, item::PIPE_BOMB, [bx, by, bz], [0.0, 0.0, 0.0], 30.0, PLAYER);
     settle(&mut g, 0.8);
-    let early = within(&g, &ids, bx, by, 150.0);
+    // (who makes for the bomb before it calls)
+    let early = survival(&g).foes.list.iter().filter(|z| z.mind == Mind::Investigate && (z.goal_x - bx).hypot(z.goal_y - by) < 30.0).count();
     settle(&mut g, 7.0);
     let came = within(&g, &ids, bx, by, 130.0);
     let stays = within(&g, &vec![close], g.ch.x, g.ch.y, 80.0);
-    println!("      ({} of 9 at it before it calls, {} after 7 s; the one at the player's side {} by him)", early, came, stays);
-    c.line(came == 9 && stays == 1, "a pipe bomb draws the crowd off the player, the brute too, and not the one that has him at hand");
+    println!("      ({} of 9 make for it 0.8 s after the throw, {} are at it after 8 s; the one at the player's side {} by him)", early, came, stays);
+    c.line(early == 0 && came == 9 && stays == 1, "a pipe bomb draws the crowd off the player, the brute too, and not the one that has him at hand");
     survival_mut(&mut g).blasts.lit.clear();
     survival_mut(&mut g).foes.list.clear();
 
