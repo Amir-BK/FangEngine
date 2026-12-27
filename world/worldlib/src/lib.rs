@@ -17,6 +17,7 @@ pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
 pub mod cam;
+pub mod blazeshow; // what is seen of a fire: flames, smoke, light, sparks
 pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
