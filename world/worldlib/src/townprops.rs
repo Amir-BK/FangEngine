@@ -1996,14 +1996,17 @@ fn draw_crop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
 
 fn draw_flowers(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
     let n = ((p.len / 19.0) as i32).max(2);
-    let bloom = pal.hex([0xe0394f, 0xf0b428, 0x9d5fd0, 0xf27ea0][(p.tint & 3) as usize]);
+    // (nobody has weeded or watered them: dry heads on brown stalks)
+    let blooms = if pal.rich { [0x6e4a3c, 0x8c7440, 0x6a5a63, 0x85695a] } else { [0xe0394f, 0xf0b428, 0x9d5fd0, 0xf27ea0] };
+    let bloom = pal.hex(blooms[(p.tint & 3) as usize]);
+    let green = pal.hex(if pal.rich { 0x5d6338 } else { 0x5a8c3c });
     b.mat = MAT_FOLIAGE;
     for i in 0..n {
         let a = -p.len * 0.5 + ((i as f64) + 0.5) * p.len / (n as f64);
         let x = l.x + l.ux * a;
         let y = l.y + l.uy * a;
         let h = surf(hn, x, y);
-        blob(b, x, y, h + 4.0, 9.0, 6.0, 8.0, 5, (p.seed as u32).wrapping_add(i as u32), pal.hex(0x5a8c3c));
+        blob(b, x, y, h + 4.0, 9.0, 6.0, 8.0, 5, (p.seed as u32).wrapping_add(i as u32), green);
         for j in 0..3 {
             let dx = (draw(p.seed, i * 3 + j, 357) - 0.5) * 14.0;
             let dy = (draw(p.seed, i * 3 + j, 358) - 0.5) * 8.0;

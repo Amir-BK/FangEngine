@@ -37,7 +37,7 @@ mod puff; // soft dust, smoke and flames
 pub use puff::MOST_PUFFS;
 pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
-pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS}; // the block of the time of day (Gpu::look_day)
+pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_STARS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
 mod sprite; // pictures, texel by texel (rattlib's sprites and textured shapes)
 pub use sprite::PictureVertex;
@@ -2325,7 +2325,7 @@ impl Gpu {
             self.cloud.shade_mem = m;
             self.cloud.shade_view = v;
             let (layout, sets) = self.look_set();
-            self.cloud.create_look(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], layout, sets)?;
+            self.cloud.create_look(self.device, self.pipeline_cache, self.modules[2], layout, sets)?;
             self.look_shade(v);
         }
         Ok(())
@@ -3549,6 +3549,7 @@ impl Gpu {
         if self.in_frame {
             return Err("begin_frame called twice without end_frame".to_string());
         }
+        self.look_ready()?;
         self.sync_window()?;
         let slot = self.frame_slot;
         self.sync_slot_mirrors();

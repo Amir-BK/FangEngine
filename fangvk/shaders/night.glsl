@@ -7,6 +7,8 @@
 
 const int LK_LAMPS = 48;
 const int LK_STARS = 64;
+const int RL_RECTS = 2 * 5; // where the rooms and the openings are in day.room (worldlib's roomlight.rs)
+const int RL_LIGHTS = RL_RECTS + 2 * 128;
 
 layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 sun;       // xyz: towards the sun (below the horizon at night), w: how much it is night (0 to 1)
@@ -29,6 +31,13 @@ layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 star[LK_STARS]; // the brightest stars. xyz: towards one, w: its brightness (0 to 1), plus 2 for a red one, 4 for a blue one
     vec4 mist;      // the layer of mist on the low ground (weather.glsl): x its density by unit of way (0: none), y its depth, z the height it lies at,
                     // w and haze.w the eye's place among its banks, which drift (east and south, in the noise's period)
+    vec4 room[RL_LIGHTS + 2 * 320]; // the houses nearest the eye, for roomlight.glsl. Of each of two: the corner of its footprint on the ground
+                    // floor (renderer units), how much of this light counts (0: no house); the way of its front, its width and depth; the
+                    // height of a storey, the lowest listed, how many, how high they reach; the first rectangle of each storey; how far the top
+                    // one stands out over the others.
+                    // Of a rectangle of a room: a0, a1, f0, f1; its first opening, how many, what it throws back of the sky's light, of the
+                    // sun's. Of an opening: a, f, h, the way its light goes; half its size, and how open it is (then -1), or the light of the
+                    // room behind it, of the sky's and of the sun's
 } day;
 
 vec3 lk_sun(vec3 l) {

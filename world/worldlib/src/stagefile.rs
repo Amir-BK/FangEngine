@@ -229,6 +229,7 @@ pub struct Scene {
     pub edits: Option<String>,
     pub time: Option<String>,
     pub weather: Option<String>,
+    pub decay: Option<u8>, // how far the buildings have gone down, 0 to 100 (upkeep.rs); None: as the mode has it
     pub lights: bool, // street lamps and windows, which are dark in the game (the power is out)
     pub length: f64,
     pub points: Vec<(String, Spot)>,
@@ -729,6 +730,7 @@ impl Scene {
             edits: None,
             time: None,
             weather: None,
+            decay: None,
             lights: false,
             length: 0.0,
             points: Vec::new(),
@@ -808,6 +810,7 @@ impl Scene {
             "weather" => {
                 self.weather = Some(weather_of(w)?);
             }
+            "weathering" => self.decay = Some(w.num("0 (kept) to 100 (left for years)", 0.0, 100.0)? as u8),
             "lights" => {
                 let on = w.word("on or off")?;
                 if on != "on" && on != "off" {
@@ -965,7 +968,7 @@ impl Scene {
                 }
                 self.shots.push(s);
             }
-            _ => return wanted("island, origin, edits, time, weather, lights, length, point, path, person, vehicle, zombies, player, at, text or shot", Some(what)),
+            _ => return wanted("island, origin, edits, time, weather, weathering, lights, length, point, path, person, vehicle, zombies, player, at, text or shot", Some(what)),
         }
         w.end()
     }

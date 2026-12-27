@@ -52,6 +52,7 @@ shot 9 to 14 at 40 14 up 1.5 look ann lens 50 aperture 2 focus ann
 | `origin MARK\|X Y [turn D]` | what places are counted from; `airfield` without the line. A mark: `airfield`, `town` (the nearest to the middle of the island, or without an `island` line to where a game begins), `middle`, `tower`, `memorial`, `port`, `village` (the fishermen's), `ferry`, `lodge`; of these last ones a small island lacks some. Their axis is the way one arrives, out to sea at the water |
 | `edits FILE` | an edit file (`edits.md`) beside this one. Its `world` line names the seed, so for now it only fits an `island` that is one of the game's seeds |
 | `time HH:MM`, `weather WORD` | the clock at the start (it goes on, as in the game); a weather that is held |
+| `weathering N` | how weathered the buildings are, 0 (kept) to 100 (left for years); without it as the mode has it, 100 in survival (`bleak.md`) |
 | `lights on` | street lamps and windows by night: the game has none, for there the power is out |
 | `length S` | seconds; without it the end of the last shot |
 | `point NAME P` | a name for a place |

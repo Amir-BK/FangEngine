@@ -96,6 +96,7 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod clutterdraw; // what lies about in the open houses near the camera
 mod timberdraw; // felled trees and the notches in those that stand
 mod ruinmesh; // the houses that come down
 mod invdraw; // survival: the inventory window on the screen (worldlib's invwin),
@@ -669,6 +670,7 @@ struct Scene {
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
+    clutter: clutterdraw::ClutterDraw,
     timber: timberdraw::Timber,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
@@ -741,6 +743,7 @@ impl Scene {
             horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
+            clutter: clutterdraw::ClutterDraw::new(),
             timber: timberdraw::Timber::new(),
             bones: Vec::new(),
             batch: Vec::new(),
@@ -1214,6 +1217,7 @@ impl Scene {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
+        self.clutter.draw(gpu, game);
         self.ruins.draw(gpu, game, &self.house_meshes, self.houses.as_ref());
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {
@@ -1335,6 +1339,15 @@ fn follow_clock(day: &mut daylight::Daylight, game: &Game, look: bool) {
     }
     if let Some(s) = &game.survival {
         day.follow(s.clock.hour as f32, s.clock.day);
+    }
+}
+
+// How far the buildings of the richer look have gone down (worldlib's upkeep.rs): what FANG_DECAY=0 to 100 says, or else the scene,
+// or else the mode.
+fn age_buildings(game: &mut Game, scene: Option<u8>) {
+    let decay = env_number("FANG_DECAY").map_or(scene.unwrap_or(game.mode.decay), |n| n.max(0).min(100) as u8);
+    if game.world.is_rich() && decay != game.world.decay() {
+        game.world.set_decay(decay);
     }
 }
 
@@ -1609,6 +1622,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
         game.mode = if undead { survival::mode::ZOMBIE_ROYALE } else if royale { survival::mode::ROYALE } else if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        age_buildings(&mut game, scene.as_ref().and_then(|s| s.decay));
         // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
         game.ballistics = match settings {
             Some(st) => st.ballistics_now(),
@@ -1644,6 +1658,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             let t = if env_time.is_some() { env_time } else { preset_time };
             s.set_clock(t, std::env::var("FANG_DAY").ok());
         }
+    } else {
+        age_buildings(&mut game, scene.as_ref().and_then(|s| s.decay));
     }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
     if game.cars.is_some() && settings::full("FANG_BIKES", false) {
@@ -1776,6 +1792,27 @@ impl Timing {
     }
 }
 
+// FANG_VK_TOUR=n:x,y,alt,heading,pitch/...: from the place of FANG_VK_START on to the next of these every n frames, so that one run takes pictures
+// of many places (tools/room-sheet.sh): starting takes far longer than a picture.
+fn tour() -> (i64, Vec<[f64; 5]>) {
+    let mut stops = Vec::new();
+    let v = match std::env::var("FANG_VK_TOUR") {
+        Ok(v) => v,
+        Err(_) => return (0, stops),
+    };
+    let (hold, list) = match v.split_once(':') {
+        Some((n, list)) => (n.trim().parse::<i64>().unwrap_or(0), list),
+        None => (0, ""),
+    };
+    for part in list.split('/') {
+        let n: Vec<f64> = part.split(',').filter_map(|p| p.trim().parse::<f64>().ok()).collect();
+        if n.len() == 5 {
+            stops.push([n[0], n[1], n[2], n[3], n[4]]);
+        }
+    }
+    (hold, stops)
+}
+
 fn run_offscreen(width: i32, height: i32) {
     let mut opts = GpuOptions::from_env();
     opts.look = Some(settings::full("FANG_VK_LOOK", false));
@@ -1822,6 +1859,7 @@ fn run_offscreen(width: i32, height: i32) {
         None => 0,
     };
     let pose = env_on("FANG_VK_POSE");
+    let (hold, stops) = tour();
     let mut frame: i64 = 0;
     let mut timing_lines: Vec<String> = Vec::new();
     let mut sound = sound::Sound::new(None);
@@ -1843,6 +1881,10 @@ fn run_offscreen(width: i32, height: i32) {
         }
         if let Some(s) = sea.as_mut() {
             s.before(&mut game);
+        }
+        if hold > 0 && frame % hold == 0 && frame / hold >= 1 && frame / hold <= stops.len() as i64 {
+            let v = stops[(frame / hold - 1) as usize];
+            game.put_camera(v[0], v[1], v[2], v[3], v[4]);
         }
         game.update(&seen);
         if let (Some(s), Some(o)) = (sea.as_mut(), scene.online.as_mut()) {
@@ -1876,7 +1918,7 @@ fn run_offscreen(width: i32, height: i32) {
         }
         pointerdraw::aim(&mut game, &console);
         sound.frame(&game, input.dt);
-        let filling = fill || frame <= prefill;
+        let filling = fill || frame <= prefill || hold > 0 && (frame - 1) % hold < 3;
         if offline {
             game.world.complete(game.ccx, game.ccy);
         } else if filling {
@@ -2807,14 +2849,15 @@ fn open_session(
     }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
-            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={}",
+            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={} decay={}",
             settings.summary(),
             if game.cars.is_some() { 1 } else { 0 },
             if game.world.houses { 1 } else { 0 },
             if game.world.relief { 1 } else { 0 },
             if game.survival.is_some() { game.mode.key } else { "none" },
             if game.survival.as_ref().map(|s| s.ballistics).unwrap_or(false) { 1 } else { 0 },
-            if game.survival.as_ref().map(|s| s.mode.blueprint_build).unwrap_or(false) { 1 } else { 0 }
+            if game.survival.as_ref().map(|s| s.mode.blueprint_build).unwrap_or(false) { 1 } else { 0 },
+            game.world.decay()
         );
     }
     let mut outcome = SessionOutcome::Quit;

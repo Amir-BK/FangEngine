@@ -47,8 +47,17 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
     s
 }
 
-// Dark red or weathered boards.
+// Dark red or weathered boards. In the richer look what is left of the red, and grey, light enough to tell the boards apart in the shade.
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
+    if pal.rich {
+        let tones: [u32; 4] = [0xbc9482, 0xb08c7e, 0xb8ae9c, 0xc2b4a0];
+        return pal.hex(tones[s.wi & 3]);
+    }
+    boards_colour(pal, s)
+}
+
+// What its boards are inside.
+fn boards_colour(pal: &Pal, s: &HouseSpec) -> Color {
     let tones: [u32; 4] = [0x8a3b2c, 0x74302a, 0x7d6c55, 0x8b7b64];
     pal.hex(tones[s.wi & 3])
 }
@@ -176,11 +185,12 @@ pub(crate) fn gate(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, t: f64, 
         fr.cuboid(b, u0, u1, f + 5.2, f + 7.0, floor + 1.0, floor + GATE_HIGH - 1.0, wood);
         // white braces: a rail at the foot, one at the head and one across
         b.mat = MAT_PLAIN;
+        let brace = if pal.rich { crate::oldtrade::eaves(pal) } else { pal.trim };
         for z in [8.0, GATE_HIGH - 14.0] {
-            fr.cuboid(b, u0 + 3.0, u1 - 3.0, f + 7.0, f + 7.8, floor + z, floor + z + 6.0, pal.marker);
+            fr.cuboid(b, u0 + 3.0, u1 - 3.0, f + 7.0, f + 7.8, floor + z, floor + z + 6.0, brace);
         }
         let p = |u: f64, z: f64| fr.at(u, f + 7.6, floor + z);
-        quad_pts(b, p(u0 + 3.0, 14.0), p(u0 + 10.0, 14.0), p(u1 - 3.0, GATE_HIGH - 14.0), p(u1 - 10.0, GATE_HIGH - 14.0), fr.at(u0, f, floor), pal.marker);
+        quad_pts(b, p(u0 + 3.0, 14.0), p(u0 + 10.0, 14.0), p(u1 - 3.0, GATE_HIGH - 14.0), p(u1 - 10.0, GATE_HIGH - 14.0), fr.at(u0, f, floor), brace);
     }
 }
 
@@ -189,7 +199,7 @@ fn rail(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     let z = s.base + GROUND_UP + GATE_HIGH + 6.0;
     let reach = GATE_HALF + LEAF_W + 4.0;
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, s.shift - reach, s.shift + reach, s.front_b - 1.0, s.front_b + 9.0, z, z + 5.0, pal.hex(0x3a3330));
+    fr.cuboid(b, s.shift - reach, s.shift + reach, s.front_b - 1.0, s.front_b + 9.0, z, z + 5.0, pal.hex(if pal.rich { 0x6e5646 } else { 0x3a3330 }));
 }
 
 // The inside of the hall that the walls do not say: the roof's underside and the gables, the tie beams, the loft with its hay, the posts
@@ -204,7 +214,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, h: &HouseWalk, worked
     let (f0, f1) = (back + OUTER_T, s.front_b - OUTER_T);
     let boards = pal.hex(BOARD);
     let timber = pal.hex(0x6a5138);
-    let wall = wall_colour(pal, s).scaled(0.9);
+    let wall = boards_colour(pal, s).scaled(0.9);
     // the underside of the two slopes, a hair under the roof's own, and the gables from inside
     b.mat = MAT_WOOD | MAT_INDOOR;
     let above = fr.at(mid, (back + s.front_b) * 0.5, top + rise + 200.0);
@@ -276,8 +286,12 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     if near {
         b.mat = MAT_PLAIN;
         for q in [[-34.0, -30.0, 14.0, 74.0], [30.0, 34.0, 14.0, 74.0], [-30.0, 30.0, 70.0, 74.0], [-30.0, 30.0, 10.0, 14.0], [-2.0, 2.0, 14.0, 70.0]] {
-            fr.cuboid(b, a + q[0], a + q[1], f - 0.2, f + 2.4, top + q[2], top + q[3], pal.marker); // (its back is inside the door)
+            let frame = if pal.rich { crate::oldtrade::eaves(pal) } else { pal.trim };
+            fr.cuboid(b, a + q[0], a + q[1], f - 0.2, f + 2.4, top + q[2], top + q[3], frame); // (its back is inside the door)
         }
+    }
+    if pal.rich && near {
+        worn(b, fr, pal, s);
     }
     b.mat = MAT_PLAIN;
 }
@@ -311,9 +325,9 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
     gate(b, fr, pal, s, if ajar { 1.0 } else { 0.0 }, pal.door);
     b.mat = MAT_PLAIN;
     for u in [a - GATE_HALF - 5.0, a + GATE_HALF - 1.0] {
-        fr.cuboid(b, u, u + 6.0, f - 1.0, f + 5.0, floor, floor + GATE_HIGH - 1.0, pal.marker);
+        fr.cuboid(b, u, u + 6.0, f - 1.0, f + 5.0, floor, floor + GATE_HIGH - 1.0, pal.trim);
     }
-    fr.cuboid(b, a - GATE_HALF - 5.0, a + GATE_HALF + 5.0, f - 1.0, f + 5.0, floor + GATE_HIGH - 1.0, floor + GATE_HIGH + 5.0, pal.marker);
+    fr.cuboid(b, a - GATE_HALF - 5.0, a + GATE_HALF + 5.0, f - 1.0, f + 5.0, floor + GATE_HIGH - 1.0, floor + GATE_HIGH + 5.0, pal.trim);
     b.mat = fang::batch::MAT_CONCRETE;
     stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f, f + 30.0, s.base - 12.0, floor, pal.kerb);
     stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
@@ -322,5 +336,26 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
 
 // The boards of the walls inside.
 pub fn room_colour(pal: &Pal, s: &HouseSpec) -> Color {
-    wall_colour(pal, s).scaled(0.85)
+    boards_colour(pal, s).scaled(0.85)
+}
+
+// The richer look: gutters, a meter box by the big door, boards nailed over rotten ones.
+fn worn(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
+    let w = crate::walls::Walls::of(fr, s);
+    let floor = s.base + GROUND_UP;
+    let rise = s.w * 0.32; // town.rs, roof_rise
+    let slope = rise / (s.w * 0.5);
+    let over = (12.0 / slope).min(26.0).max(8.0); // (town.rs, roof_on)
+    crate::oldtrade::gutters(b, fr, pal, s, s.top() - slope * over, over);
+    crate::oldtrade::meter(b, &w, pal, 0, s.shift + GATE_HALF + LEAF_W + 16.0, floor + 40.0);
+    let was = crate::oldtrade::weather(b, MAT_SIDING, floor - 20.0);
+    for (side, u, z) in [(1, s.shift - s.w * 0.28, 8.0), (2, w.f[0] + s.d * 0.7, 40.0), (3, w.f[0] + s.d * 0.62, 12.0)] {
+        if !crate::upkeep::left(pal) {
+            break;
+        }
+        w.flat(b, side, [u - 34.0, u + 26.0], [floor + z, floor + z + 24.0], 0.5, pal.hex(0xb4ac9e));
+        w.flat(b, side, [u - 18.0, u + 40.0], [floor + z + 24.0, floor + z + 36.0], 0.5, pal.hex(0x857a6a));
+    }
+    b.grain = was;
+    b.mat = MAT_PLAIN;
 }
