@@ -477,7 +477,8 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             return pose;
         }
         let forward = (f + u * (0.22 * kick)).normalized();
-        let grip = r * (0.10 + sx) + u * (0.02 + sy) + f * (0.40 - 0.05 * kick);
+        // the arms out before the face, a little bent: the gun at the height of the chin, near the middle
+        let grip = r * (0.055 + sx) + u * (0.10 + sy) + f * (0.53 - 0.05 * kick);
         let cup = grip - u * 0.025 - r * 0.032 - f * 0.015;
         let arms = Overlay {
             on: true,
@@ -512,25 +513,44 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let grip = flat.at(0.16 + sx, -0.21 + 0.04 * h.crouch + sy, out + 0.04 * h.crouch);
         return two_hands(flat, grip, forward, up, fx, fy, round, -0.22, 0.0);
     }
-    // Pistol un-aimed carry: purposeful right-hand low-ready, left arm relaxed with clip.
+    // A short gun that is not aimed.
     let (sx, sy, syaw, spitch) = sway(h, 0.75);
-    let forward = flat.at(-0.08 + syaw, -0.42 + spitch, 0.90).normalized();
+    if h.sprint {
+        // in the right hand alone, which goes to and fro with the stride as the free one does, the muzzle ahead and down
+        let swing = sin(h.phase * TWO_PI);
+        let forward = flat.at(-0.10, -0.50 + 0.18 * swing, 0.86).normalized();
+        let grip = flat.at(0.23, -0.30 + 0.05 * swing, 0.17 + 0.11 * swing);
+        return short_hold(flat, grip, forward, across(y, forward), None, -0.06);
+    }
+    // In both hands low before the belt, the arms nearly hanging and the muzzle to the ground some way ahead.
+    let forward = flat.at(-0.10 + syaw, -0.72 + spitch, 0.68).normalized();
     let up = across(y, forward);
-    let grip = flat.at(0.18 + sx, -0.24 + 0.03 * h.crouch + sy, 0.22);
+    let grip = flat.at(0.045 + sx, -0.36 + 0.06 * h.crouch + sy, 0.29 + 0.03 * h.crouch);
+    let side = forward.cross(up).normalized();
+    let cup = grip - up * 0.025 - side * 0.032 - forward * 0.015;
+    short_hold(flat, grip, forward, up, Some(cup), -0.06)
+}
+
+// A short gun in the right hand, and the left one round it at `cup`, or free.
+fn short_hold(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, cup: Option<Vec3>, twist: f32) -> Stance {
+    let side = forward.cross(up).normalized();
     let arms = Overlay {
         on: true,
-        twist: -0.06,
+        twist: twist,
         lean: 0.0,
         weight: 1.0,
         rw: 1.0,
-        lw: 0.0,
+        lw: if cup.is_some() { 1.0 } else { 0.0 },
         key: None,
         kw: 0.0,
         two: false,
         chest: 0.0,
         head: 0.0,
-        right: reach_palm(flat, grip, forward, 0.65, -flat.right),
-        left: None,
+        right: reach_palm(f, grip, forward, 0.65, -side),
+        left: match cup {
+            Some(c) => reach_palm(f, c, (forward + side * 0.55).normalized(), -0.65, side),
+            None => None,
+        },
     };
     Stance { arms: arms, follow: false, forward: forward, up: up }
 }
@@ -727,7 +747,7 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
         weapon::PISTOL => {
             slab(b, s, -1.2, 4.8, 1.0, 2.2, 0.55, steel);
             slab(b, s, -0.9, 3.4, 0.4, 1.0, 0.45, black);
-            block(b, s, -0.9, 0.6, -1.7, 0.5, -1.7, 0.5, 0.48, -0.7, black);
+            block(b, s, -0.55, 0.6, -1.7, 0.5, -1.7, 0.5, 0.48, -0.35, black);
             slab(b, s, 0.6, 2.0, -0.2, 0.05, 0.18, black);
             slab(b, s, 1.8, 2.0, 0.0, 0.45, 0.18, black);
         }
@@ -1097,8 +1117,8 @@ fn parts(b: &mut Batch, s: Space, w: u8, reload: f32, on: [Option<ItemId>; SLOTS
             let y = -SMG_DROP * drop;
             match w {
                 weapon::PISTOL => {
-                    block(b, s, -1.45, -0.05, -3.9, -1.7, -3.9, -1.7, 0.4, -0.6, steel);
-                    slab(b, s, -2.2, -0.5, -4.25, -3.9, 0.52, black);
+                    block(b, s, -0.82, 0.18, -3.9, -1.7, -3.9, -1.7, 0.4, -0.35, steel);
+                    slab(b, s, -1.32, -0.02, -4.25, -3.9, 0.52, black);
                 }
                 weapon::SMG => block(b, s, SMG_WELL - 0.2, SMG_WELL + 1.2, y - 7.6, y - 5.2, y - 7.6, y - 5.2, 0.36, 0.25, steel),
                 weapon::AK => {

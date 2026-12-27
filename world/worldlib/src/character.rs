@@ -243,7 +243,7 @@ pub struct Character {
     seated: Option<Seated>, // in a boat (boats.rs)
     riding: Option<Pedals>, // on a bicycle (bikes.rs)
     pub(crate) rising: Option<f32>, // came off one: how far up again, 0 to 1 (bikepose.rs)
-    hands_closed: bool, // the meshes' hands are curled round a bar (bikepose.rs)
+    hands: bikepose::Hands, // how the meshes' hands are: open, or curled round what they hold (bikepose.rs)
     pub(crate) falling: Option<Falling>, // out of an aircraft (skypose.rs)
     rig: Option<Rig>, // the parachute on the back, in place of what is worn there
     // on a ladder (ladders.rs)
@@ -274,7 +274,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
     }
 
     pub fn invalidate_pose(&mut self) {
@@ -284,9 +284,9 @@ impl Character {
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed = if on { Some(people::survivor_with(&self.skel, &self.outfit)) } else { None };
-        if self.hands_closed {
+        if self.hands != bikepose::Hands::Open {
             if let Some(m) = self.dressed.as_mut() {
-                bikepose::close_soft(&self.skel, m);
+                bikepose::close_soft(&self.skel, m, self.hands);
             }
         }
         self.pose_cache.valid = false;
@@ -329,14 +329,14 @@ impl Character {
         }
         if dressed {
             let mut m = people::survivor_with(&self.skel, &o);
-            if self.hands_closed {
-                bikepose::close_soft(&self.skel, &mut m);
+            if self.hands != bikepose::Hands::Open {
+                bikepose::close_soft(&self.skel, &mut m, self.hands);
             }
             self.dressed = Some(m);
         } else {
             let (mut m, _h) = body::build_with_outfit(&self.skel, &o);
-            if self.hands_closed {
-                bikepose::close_skin(&self.skel, &mut m);
+            if self.hands != bikepose::Hands::Open {
+                bikepose::close_skin(&self.skel, &mut m, self.hands);
             }
             self.mesh = m;
         }
@@ -1136,8 +1136,15 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
-        if self.hands_closed != self.riding.is_some() {
-            self.hands_closed = self.riding.is_some();
+        let hands = if self.riding.is_some() {
+            bikepose::Hands::Bar
+        } else if self.arms.on && self.arms.weight > 0.3 && self.seated.is_none() {
+            bikepose::Hands::Weapon
+        } else {
+            bikepose::Hands::Open
+        };
+        if self.hands != hands {
+            self.hands = hands;
             self.rebuild(self.dressed.is_some()); // the hands curled round the grips, or open again
         }
         if let Some(s) = self.seated {

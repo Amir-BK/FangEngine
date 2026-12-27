@@ -210,7 +210,7 @@ fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
     let ch = &f.ch;
     let gun = weapon::def(w).gun;
     let mut out = [0.0f32; FAULTS];
-    let armed = [strikes::two_handed(w) || (gun && survive_held::gun_hold(w).map_or(true, |g| g.0)) || (gun && (d.raised || d.reload >= 0.0)), true];
+    let armed = [strikes::two_handed(w) || (gun && survive_held::gun_hold(w).map_or(true, |g| g.0)) || (gun && (d.raised || d.reload >= 0.0 || d.pace != 3)), true];
     let across = (between(ch, LEFT[0]).0 - between(ch, RIGHT[0]).0).normalized();
     for n in 0..2 {
         if !armed[n] {
