@@ -296,16 +296,21 @@ impl Survival {
         let (x, y, z) = world.door_place(d);
         self.debris.burst([x, y, z + 32.0], way, 9, 16.0, breaking::DOOR);
         self.breaking.broken += 1;
-        self.event(EventKind::DoorBroken, x, y, z, 0.0);
+        // (what burns through a door is not heard: it is the fire that is)
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::DoorBroken, x, y, z, 0.0);
+            self.loud(breaking::CRASH);
+        }
         self.forts_fall(world);
-        self.loud(breaking::CRASH);
         self.leave(world, breaking::DOOR, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, z);
     }
 
     // Something else runs into a door (survive_harm.rs): `part` of its strength is taken off it, its bar first.
     pub(crate) fn wear_door(&mut self, world: &mut World, d: DoorAt, part: f64, way: (f64, f64)) -> bool {
         let (x, y, z) = world.door_place(d);
-        self.event(EventKind::DoorHit, x, y, z, 1.0);
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::DoorHit, x, y, z, 1.0);
+        }
         if !world.door_breaks(d) {
             return false;
         }
@@ -335,7 +340,9 @@ impl Survival {
             let (x, y) = to_world(&h.spec, h.a0 + m.piece.x, h.f0 + m.piece.y);
             [x, y, h.floor_z(m.piece.floor) + m.piece.base + (m.piece.height * 0.6).min(40.0)]
         };
-        self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+        }
         if world.hurt_piece(m, part.min(1.0)) > 0.0 {
             self.debris.burst(at, way, 2, 4.0, stuff);
             return false;
@@ -378,8 +385,15 @@ impl Survival {
             (h.spec, h.floor_z(m.piece.floor), x, y)
         };
         self.debris.burst([x, y, floor + m.piece.base + (m.piece.height * 0.6).min(40.0)], way, 8, m.piece.hx.max(m.piece.hy), stuff);
-        self.spill(&spec, &world.plans[m.plan].pieces, m.n, floor);
-        if mine {
+        let burns = self.breaking.by == Some(By::Fire);
+        if burns {
+            self.spill_burnt(&spec, &world.plans[m.plan].pieces, m.n, floor);
+        } else {
+            self.spill(&spec, &world.plans[m.plan].pieces, m.n, floor);
+        }
+        if burns {
+            self.breaking.broken += 1;
+        } else if mine {
             self.gone(stuff, 1.0, [x, y, floor]);
         } else {
             self.event(EventKind::Breaks, x, y, floor, stuff as f64);

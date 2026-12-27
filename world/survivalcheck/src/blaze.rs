@@ -11,16 +11,20 @@ use survival::item;
 use survival::needs::Needs;
 use survival::npc::{Level, Nature, Role};
 use survival::senses::Mind;
+use worldgen::furnish;
 use worldgen::island;
 use worldlib::breakwall;
+use worldlib::housewalk;
 use worldlib::game::Game;
 use worldlib::housewalk::to_world;
 use worldlib::obstacle::{Obstacle, KIND_CAR};
 use worldlib::roofs::RoofHole;
+use worldlib::shelves::house_key;
 use worldlib::survive::EventKind;
-use worldlib::survive_blaze::What;
+use worldlib::survive_blaze::{Part, What};
 use worldlib::survive_craft::CraftProp;
 use worldlib::survive_npcs::Newcomer;
+use worldlib::wreck;
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
@@ -577,6 +581,91 @@ fn cars_and_bottles(c: &mut Check) {
     c.line(booms > 0, "a gas bottle that the flames reach goes up");
 }
 
+// What stands on a house's ground floor: pieces that burn, doors, and things on its shelves.
+fn standing(g: &Game, s: &HouseSpec) -> (usize, usize, usize) {
+    let plan = housewalk::find_plan(&g.world.plans, s).unwrap_or(0);
+    let pieces = g.world.plans[plan].pieces.iter().filter(|p| p.floor == 0 && p.state != furnish::REMOVED && wreck::made_of(p.kind).map_or(false, |m| blaze::lasts(m.1, 1.0) > 0.0)).count();
+    let mut doors = 0;
+    for slot in g.world.slots.iter() {
+        for h in slot.open.iter().filter(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy) {
+            doors += h.doors.iter().filter(|d| h.cuts[d.cut].floor == 0 && d.hp > 0.0).count();
+        }
+    }
+    let key = house_key(s);
+    let things = survival(g).loot.shelves.houses.iter().find(|h| (h.hx, h.hy) == key).map_or(0, |h| h.things.len());
+    (pieces, doors, things)
+}
+
+// The parts of this house's ground floor, or of its top one, at this age.
+fn storey(g: &Game, s: &HouseSpec, floor: u8, age: f64) -> Vec<(usize, f64)> {
+    let of = |p: &Part| matches!(p.what, What::Room { lot_x, lot_y, floor: f, .. } if lot_x == s.lcx && lot_y == s.lcy && f == floor);
+    survival(g).blaze.parts.iter().enumerate().filter(|p| of(p.1)).map(|p| (p.0, age)).collect()
+}
+
+fn holes_of(g: &Game, s: &HouseSpec) -> usize {
+    g.world.doors.roofs.iter().filter(|r| r.lot_x == s.lcx && r.lot_y == s.lcy).count()
+}
+
+// What a room loses: its furniture after twenty to fifty seconds, its doors after thirty-five, the roof over it after a minute.
+fn loses(c: &mut Check) {
+    let mut g = game();
+    let s = match home(&mut g, breaking::SIDING, 2) {
+        Some(s) => s,
+        None => return c.line(false, "there is a wooden house"),
+    };
+    let (x, y) = to_world(&s, s.shift, s.front_b + 220.0);
+    let at = (x, y, g.world.footing(x, y));
+    g.teleport(x, y, 0.0);
+    wait(&mut g, 90);
+    list_house(&mut g, &s);
+    let wood_lies = |g: &Game| survival(g).loot.ground.iter().filter(|t| t.stack.item == item::WOOD).count();
+    let (before, lay, wood0) = (standing(&g, &s), survival(&g).loot.ground.len(), wood_lies(&g));
+    let held = storey(&g, &s, 0, 19.0);
+    held_for(&mut g, 150, at, &held);
+    let young = standing(&g, &s);
+    let held = storey(&g, &s, 0, 34.0);
+    held_for(&mut g, 150, at, &held);
+    let older = standing(&g, &s);
+    let held = storey(&g, &s, 0, 51.0);
+    held_for(&mut g, 150, at, &held);
+    let after = standing(&g, &s);
+    let (fell, wood1) = (survival(&g).loot.ground.len() - lay, wood_lies(&g));
+    c.line(before.0 > 3 && young.0 == before.0 && older.0 < before.0 && after.0 == 0, &format!("the {} pieces of furniture on a burning floor all stand after 19 s, {} after 34 s and none after 51 s", before.0, older.0));
+    c.line(before.1 > 0 && young.1 == before.1 && older.1 == before.1 && after.1 == 0, &format!("its {} doors stand at 34 s and are gone at 51 s", before.1));
+    let gone = before.2 - after.2;
+    c.line(gone >= 6 && fell > 0 && fell * 2 < gone && wood1 == wood0, &format!("of {} things that lay in them {} are on the floor, and no wood is left of any of it", gone, fell));
+    let held = storey(&g, &s, 1, 59.0);
+    held_for(&mut g, 150, at, &held);
+    let none = holes_of(&g, &s);
+    let held = storey(&g, &s, 1, 70.0);
+    held_for(&mut g, 600, at, &held);
+    let holes = holes_of(&g, &s);
+    c.line(held.len() > 4 && none == 0 && holes >= 2 && holes <= 4, &format!("the roof stands over a room that has burnt for 59 s, and after a minute has {} holes, of {} rooms under it", holes, held.len()));
+}
+
+// A crate with things in it burns: every third thing is left.
+fn a_crate(c: &mut Check) {
+    let mut g = game();
+    let z = g.world.footing(g.ch.x + 200.0, g.ch.y);
+    let (x, y) = (g.ch.x + 200.0, g.ch.y);
+    survival_mut(&mut g).craft.put_prop(CraftProp { id: 0, kind: craft::PROP_CRATE, x: x, y: y, z: z, yaw: 0.0, age: 0.0, hp: 1.0, on: false });
+    wait(&mut g, 4);
+    for n in 0..9 {
+        if let Some(k) = survival(&g).camp.stores.first().map(|_| 0) {
+            survival_mut(&mut g).camp.stores[k].g.cargo.push(survival::bag::Entry { item: item::BEANS, count: 1, place: survival::bag::INSIDE, x: n, y: 0, turned: false });
+        }
+    }
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    for _n in 0..(90 * 60) {
+        quiet(&mut g);
+        if survival(&g).craft.props.is_empty() {
+            break;
+        }
+    }
+    let left: u16 = survival(&g).loot.ground.iter().filter(|t| t.stack.item == item::BEANS && (t.x - x).abs() < 100.0 && (t.y - y).abs() < 100.0).map(|t| t.stack.count).sum();
+    c.line(survival(&g).craft.props.is_empty() && left == 3, &format!("a crate with 9 things in it burns, and {} of them lie there", left));
+}
+
 // What needs a wooden house of two storeys with the player in it, or at it.
 fn in_a_house(c: &mut Check) {
     let mut g = game();
@@ -615,6 +704,8 @@ pub fn run(c: &mut Check) {
     a_campfire(c);
     water(c);
     cars_and_bottles(c);
+    loses(c);
+    a_crate(c);
     a_wood(c);
     twice(c);
 }

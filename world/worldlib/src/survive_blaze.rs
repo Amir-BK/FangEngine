@@ -10,18 +10,22 @@ use survival::building;
 use survival::camp;
 use survival::craft;
 use survival::structure;
+use worldgen::furnish::{self, Piece};
 use worldgen::hash::mixed;
 
 use crate::breakwall::{self, WallHit};
 use crate::digest::Mix;
+use crate::doors::DoorAt;
 use crate::housechange;
-use crate::housewalk::{to_local, to_world, HouseWalk};
+use crate::housewalk::{self, to_local, to_world, HouseWalk};
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAMP, KIND_CAR, KIND_LOG};
 use crate::survive::{Blow, EventKind, Step, Survival};
+use crate::roofs::RoofHole;
 use crate::survive_harm::{By, Harmed};
 use crate::survive_rounds::WIND_FULL;
 use crate::town::HouseSpec;
 use crate::world::World;
+use crate::wreck::{self, PieceHit};
 
 const TOUCHES: f64 = 6.0; // game units: what is no farther off than this is beside it, and not across a gap
 const TURNS: usize = 10; // each part is warmed in one of so many steps
@@ -66,12 +70,13 @@ pub struct Part {
     pub age: f64,   // seconds since it caught, below 0 before that
     pub lasts: f64, // so many it burns
     pub from: (f64, f64), // where it caught, or will: the place of its plan that got the most warmth
+    pub spent: bool, // it burnt out before it came into the list: nothing more goes with it
     asked: f64,     // its age when it last looked for what is about it
 }
 
 impl Part {
     fn new(what: What, at: [f64; 3], u: (f64, f64), half: (f64, f64), high: f64, lasts: f64) -> Part {
-        Part { what: what, at: at, u: u, half: half, high: high, heat: 0.0, age: -1.0, lasts: lasts, from: (at[0], at[1]), asked: -2.0 * AGAIN }
+        Part { what: what, at: at, u: u, half: half, high: high, heat: 0.0, age: -1.0, lasts: lasts, from: (at[0], at[1]), spent: false, asked: -2.0 * AGAIN }
     }
 
     pub fn alight(&self) -> bool {
@@ -170,14 +175,16 @@ pub struct House {
     pub low_z: f64,   // and the height of its floor
     pub airy: bool,   // so much of its walls or roof is open that no smoke stays
     told: bool,       // the player has been told to get down
-    walls: f64,       // seconds until it loses what has burnt through
+    walls: f64,       // seconds until it loses what has burnt through,
+    roofed: u8,       // how often its roof has been burnt open,
+    swept: bool,      // and whether it has lost what it was to since the last of it went out
 }
 
 impl House {
     pub fn new(h: &HouseWalk) -> House {
         let along = ((h.a1 - h.a0) / blaze::ROOM).round().max(1.0).min(200.0) as u8;
         let deep = ((h.f1 - h.f0) / blaze::ROOM).round().max(1.0).min(200.0) as u8;
-        House { spec: h.spec, along: along, deep: deep, storeys: h.storeys.min(200) as u8, wooden: breakwall::outer_stuff(&h.spec) == Some(breaking::SIDING), smoke: 0.0, low: 0, low_z: 0.0, airy: false, told: false, walls: WALLS }
+        House { spec: h.spec, along: along, deep: deep, storeys: h.storeys.min(200) as u8, wooden: breakwall::outer_stuff(&h.spec) == Some(breaking::SIDING), smoke: 0.0, low: 0, low_z: 0.0, airy: false, told: false, walls: WALLS, roofed: 0, swept: false }
     }
 
     fn is(&self, lot: (f64, f64)) -> bool {
@@ -413,6 +420,7 @@ impl Survival {
                         if let What::Room { floor, i, j, .. } = p.what {
                             if world.doors.is_burnt(h.spec.lcx, h.spec.lcy, floor, i, j) {
                                 p.age = p.lasts;
+                                p.spent = true;
                             }
                         }
                     }
@@ -881,39 +889,48 @@ impl Survival {
         }
     }
 
-    // What has burnt through of the houses' walls goes, all of a house at once.
+    // What a house loses to the fire goes together, so that its chunk is made again once for all of it: what has burnt through of its walls, the furniture
+    // and doors in its parts, its roof over them. At most every two seconds for one house, and never for two houses in one step.
     fn blaze_walls(&mut self, world: &mut World, dt: f64) {
+        let mut taken = false;
         for k in 0..self.blaze.houses.len() {
             self.blaze.houses[k].walls -= dt;
-            if self.blaze.houses[k].walls > 0.0 {
+            if taken || self.blaze.houses[k].walls > 0.0 {
                 continue;
             }
             self.blaze.houses[k].walls = WALLS;
             let house = self.blaze.houses[k];
             let lot = (house.spec.lcx, house.spec.lcy);
             let mut ages: Vec<(u8, u8, u8, f64)> = Vec::new(); // of its parts that burn or have burnt
+            let mut tops: Vec<Part> = Vec::new(); // of those of the top storey whose roof is to open
+            let mut alight = false;
             for p in self.blaze.parts.iter() {
                 if let What::Room { lot_x, lot_y, floor, i, j } = p.what {
-                    if (lot_x, lot_y) == lot && p.age >= 0.0 {
+                    if (lot_x, lot_y) == lot && p.age >= 0.0 && !p.spent {
                         ages.push((floor, i, j, p.age));
+                        alight = alight || p.alight();
+                        if floor + 1 == house.storeys && p.age >= blaze::ROOF {
+                            tops.push(*p);
+                        }
                     }
                 }
-            }
-            if ages.is_empty() {
-                continue;
             }
             let (slot, at) = match home_of(world, lot) {
                 Some(h) => h,
                 None => continue,
             };
+            self.blaze.houses[k].swept = !alight;
+            if ages.is_empty() {
+                continue;
+            }
+            let age_of = |floor: usize, cell: (u8, u8)| ages.iter().find(|p| p.0 as usize == floor && (p.1, p.2) == cell).map(|p| p.3);
             let h = &world.slots[slot].open[at];
             let mut gone: Vec<WallHit> = Vec::new();
             for (cut, stuff) in h.wall_pieces().iter() {
                 let (u, v) = ((cut.lo + cut.hi) * 0.5, (cut.t0 + cut.t1) * 0.5);
                 let (a, f) = if cut.along_i { (u, v) } else { (v, u) };
-                let (i, j) = house.cell(h, a, f);
-                let age = match ages.iter().find(|p| p.0 as usize == cut.floor && p.1 == i && p.2 == j) {
-                    Some(p) => p.3,
+                let age = match age_of(cut.floor, house.cell(h, a, f)) {
+                    Some(age) => age,
                     None => continue,
                 };
                 let ends = if *stuff == breaking::WINDOW { GLASS } else { blaze::HOUSE * blaze::through(mixed(house.spec.lcx + a, house.spec.lcy + f, (cut.z0 - house.spec.base) as i32)) };
@@ -921,15 +938,87 @@ impl Survival {
                     gone.push(WallHit { t: 0.0, slot: slot, house: at, cut: *cut, stuff: *stuff });
                 }
             }
+            let mut pieces: Vec<PieceHit> = Vec::new();
+            if let Some(plan) = housewalk::find_plan(&world.plans, &house.spec).filter(|n| world.plans[*n].ready()) {
+                for (n, p) in world.plans[plan].pieces.iter().enumerate() {
+                    let burns = wreck::made_of(p.kind).map_or(false, |m| blaze::lasts(m.1, 1.0) > 0.0);
+                    if p.state == furnish::REMOVED || p.floor >= h.storeys || !burns {
+                        continue;
+                    }
+                    let goes = blaze::FURNITURE.0 + (blaze::FURNITURE.1 - blaze::FURNITURE.0) * mixed(house.spec.lcx + p.x, house.spec.lcy + p.y, 5420 + p.floor as i32);
+                    if age_of(p.floor, house.cell(h, h.a0 + p.x, h.f0 + p.y)).map_or(false, |age| age >= goes) {
+                        pieces.push(PieceHit { t: 0.0, slot: slot, house: at, plan: plan, n: n, piece: *p });
+                    }
+                }
+            }
+            let mut doors: Vec<DoorAt> = Vec::new();
+            for n in 0..h.doors.len() {
+                let d = DoorAt { slot: slot, house: at, n: n };
+                if h.doors[n].hp <= 0.0 || !world.door_breaks(d) {
+                    continue;
+                }
+                let (x, y, _z) = world.door_place(d);
+                let (a, f) = to_local(&house.spec, x, y);
+                if age_of(h.cuts[h.doors[n].cut].floor, house.cell(h, a, f)).map_or(false, |age| age >= blaze::DOOR) {
+                    doors.push(d);
+                }
+            }
+            taken = gone.len() > 0 || pieces.len() > 0 || doors.len() > 0;
             for m in gone.iter() {
                 let _ = self.harm(world, Harmed::Wall(*m, (0.0, 0.0)), 1.0, By::Fire);
             }
+            for m in pieces.iter() {
+                let _ = self.harm(world, Harmed::Piece(*m, (0.0, 0.0)), 1.0, By::Fire);
+            }
+            for d in doors.iter() {
+                let _ = self.harm(world, Harmed::Door(*d, (0.0, 0.0)), 1.0, By::Fire);
+            }
+            taken = self.blaze_roof(world, k, &tops) || taken;
             for (floor, i, j, age) in ages.iter() {
-                if *age >= blaze::SOOT {
-                    if world.doors.burns(lot.0, lot.1, *floor, *i, *j) {
-                        world.slots[slot].stale = true;
-                    }
+                if *age >= blaze::SOOT && world.doors.burns(lot.0, lot.1, *floor, *i, *j) {
+                    world.slots[slot].stale = true;
+                    taken = true;
                 }
+            }
+        }
+    }
+
+    // The roof opens over the parts of the top storey that have burnt long enough: a hole half as long and as wide as the part.
+    fn blaze_roof(&mut self, world: &mut World, k: usize, tops: &Vec<Part>) -> bool {
+        let house = self.blaze.houses[k];
+        if !house.wooden && !house.spec.pitched {
+            return false;
+        }
+        let mut opened = false;
+        for p in tops.iter() {
+            if self.blaze.houses[k].roofed >= blaze::ROOFS {
+                break;
+            }
+            if world.doors.roof_hole(&house.spec, p.at[0], p.at[1]).is_some() {
+                continue;
+            }
+            // (a hole has its long side first)
+            let (long, wide, way) = if p.half.0 >= p.half.1 { (p.half.0, p.half.1, p.u) } else { (p.half.1, p.half.0, (-p.u.1, p.u.0)) };
+            if world.open_roof(&house.spec, RoofHole::new(&house.spec, p.at[0], p.at[1], way.0, way.1, long * 0.5, wide * 0.5)) {
+                self.blaze.houses[k].roofed += 1;
+                self.logs_come_down(world, &house.spec);
+                opened = true;
+            }
+        }
+        opened
+    }
+
+    // What lay in or on a piece of furniture that burns is gone, but for a third of it, which falls to the floor.
+    pub(crate) fn spill_burnt(&mut self, spec: &HouseSpec, pieces: &Vec<Piece>, n: usize, floor: f64) {
+        let before = self.loot.ground.len();
+        self.spill(spec, pieces, n, floor);
+        let mut k = before;
+        while k < self.loot.ground.len() {
+            let g = &self.loot.ground[k];
+            if mixed(g.x + g.stack.item as f64, g.y, 5421) < blaze::LEFT_OF_IT {
+                k += 1;
+            } else {
+                let _ = self.loot.ground.remove(k);
             }
         }
     }
@@ -939,7 +1028,10 @@ impl Survival {
         let mut k = 0;
         while k < self.blaze.houses.len() {
             let lot = (self.blaze.houses[k].spec.lcx, self.blaze.houses[k].spec.lcy);
-            if self.blaze.parts.iter().any(|p| p.lot() == Some(lot) && (p.alight() || (p.age < 0.0 && p.heat > 0.0))) {
+            // (and one that has burnt stays until it has lost what it was to)
+            let house = self.blaze.houses[k];
+            let owes = !house.swept && self.blaze.parts.iter().any(|p| p.lot() == Some(lot) && p.age >= 0.0 && !p.spent);
+            if owes || self.blaze.parts.iter().any(|p| p.lot() == Some(lot) && (p.alight() || (p.age < 0.0 && p.heat > 0.0))) {
                 k += 1;
                 continue;
             }

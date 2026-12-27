@@ -39,6 +39,12 @@ pub const CAR_LOSES: f64 = 1.0 / 25.0; // of a common car's condition a second, 
 pub const SEARS_BY: f64 = 10.0; // who stands this near a fence, a hedge or a length of a tree that burns is in it,
 pub const SEARS_BY_TREE: f64 = 40.0; // and this near the trunk of a tree
 
+pub const FURNITURE: (f64, f64) = (20.0, 50.0); // seconds after its part caught at which a piece of furniture goes, each at its own,
+pub const DOOR: f64 = 35.0; // a door,
+pub const ROOF: f64 = 60.0; // and the roof over a part of the top storey opens
+pub const ROOFS: u8 = 4; // at most so often in one house
+pub const LEFT_OF_IT: f64 = 1.0 / 3.0; // of what lay in what burns falls to the floor
+
 pub const MOST: usize = 160; // parts that burn at once,
 pub const HOUSES: usize = 3; // and houses; what is over that waits
 pub const SPARE: usize = 1000; // with no more changes than these left in a world nothing more catches outdoors
