@@ -222,6 +222,7 @@ pub struct Daylight {
     label: f32, // seconds the time is still shown
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
+    calm: bool, // no strong flashes (blastdraw.rs)
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -277,6 +278,7 @@ impl Daylight {
             label: 0.0,
             inside: 0.0,
             used: 0.0,
+            calm: crate::blastdraw::calm(),
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -565,7 +567,7 @@ impl Daylight {
         let count = self.fires(game, camera_at, count, gpu.look_on());
         let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
         let count = self.park_flame(game, camera_at, count);
-        let count = crate::blastdraw::lamps(game, &mut self.block, count);
+        let count = crate::blastdraw::lamps(game, &mut self.block, count, self.calm);
         self.eyes(game, camera_at, night);
         self.tower(game, camera_at);
         self.block[35] = count as f32;

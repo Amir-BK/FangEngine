@@ -121,8 +121,9 @@ pub struct Throw {
 
 pub fn throw(what: ItemId) -> Throw {
     match what {
-        item::GRENADE => Throw { speed: 560.0, lift: 0.16, bounce: 0.38, slides: 0.72, rolls: 420.0, half: 2.2 },
-        item::PIPE_BOMB => Throw { speed: 520.0, lift: 0.16, bounce: 0.25, slides: 0.6, rolls: 600.0, half: 1.6 },
+        // (thrown over the shoulder it rolls some 3 m on from where it strikes: farther, and nobody could aim with it)
+        item::GRENADE => Throw { speed: 560.0, lift: 0.16, bounce: 0.32, slides: 0.42, rolls: 700.0, half: 2.2 },
+        item::PIPE_BOMB => Throw { speed: 520.0, lift: 0.16, bounce: 0.22, slides: 0.38, rolls: 800.0, half: 1.6 },
         item::CHARGE => Throw { speed: 0.0, lift: 0.0, bounce: 0.0, slides: 0.0, rolls: 0.0, half: 2.4 },
         item::GAS_BOTTLE => Throw { speed: 0.0, lift: 0.0, bounce: 0.0, slides: 0.0, rolls: 0.0, half: 5.0 },
         // (it breaks on the first thing it meets: survive_fire.rs)

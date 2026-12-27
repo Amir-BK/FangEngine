@@ -114,6 +114,7 @@ pub struct BlastDraw {
     seen: Vec<Seen>,
     scorches: Vec<Scorch>,
     lived: f64, // Survival::seconds a frame ago
+    pub calm: bool,
     batch: Batch,
     verts: Vec<Vertex>,
     scratch: Vec<Obstacle>,
@@ -449,6 +450,14 @@ fn hull(batch: &mut Batch, h: &Hull, ox: f64, oy: f64) {
     batch.mat = was;
 }
 
+// FANG_REDUCE_FLASHES=1 (weather.rs has the lightning's side of it): no white ball, a weak light, and the picture stays still.
+pub fn calm() -> bool {
+    match std::env::var("FANG_REDUCE_FLASHES") {
+        Ok(v) => v.trim() == "1",
+        Err(_) => false,
+    }
+}
+
 // How the picture is turned for who stands near a blast or is still dazed by one: added to the camera's own turn. None: not at all.
 pub fn shake(game: &Game) -> Option<Quat> {
     let s = game.survival.as_ref()?;
@@ -495,7 +504,7 @@ pub fn shake(game: &Game) -> Option<Quat> {
 
 // The lamps of what goes up and what is lit, into the light's block from lamp `n` on (night_scene.glsl: from 6 a fire's light, from 2 a red one,
 // below 2 a warm white one). Returns the next free one.
-pub fn lamps(game: &Game, block: &mut [f32], n: usize) -> usize {
+pub fn lamps(game: &Game, block: &mut [f32], n: usize, calm: bool) -> usize {
     let s = match &game.survival {
         Some(s) => s,
         None => return n,
@@ -519,7 +528,7 @@ pub fn lamps(game: &Game, block: &mut [f32], n: usize) -> usize {
         let l = look(b.kind);
         if b.age < LIGHTS {
             let k = 1.0 - b.age / LIGHTS;
-            let k = k * k;
+            let k = k * k * if calm { 0.2 } else { 1.0 };
             put(b.at[0], b.at[1], b.at[2] + 60.0, 6.0 + l.light * k);
             // whiter at first: a second lamp, high over it, that sends its light down
             put(b.at[0], b.at[1], b.at[2] + 260.0, 1.45 * k);
@@ -566,7 +575,7 @@ fn dot(batch: &mut Batch, at: Vec3, eye: Vec3, half: f32, col: Color) {
 
 impl BlastDraw {
     pub fn new() -> BlastDraw {
-        BlastDraw { seen: Vec::new(), scorches: Vec::new(), lived: 0.0, batch: Batch::new(), verts: Vec::new(), scratch: Vec::new() }
+        BlastDraw { seen: Vec::new(), scorches: Vec::new(), lived: 0.0, calm: calm(), batch: Batch::new(), verts: Vec::new(), scratch: Vec::new() }
     }
 
     fn put(&mut self, gpu: &mut Gpu, alpha: u8) {
@@ -674,7 +683,7 @@ impl BlastDraw {
         for (part, alpha, col) in [(0.55, 255u8, Color::rgb(250, 246, 252)), (0.75, 105, Color::rgb(246, 240, 250)), (1.0, 40, Color::rgb(255, 214, 130))] { // (the outer shells faint: a hard rim reads as a bubble)
             for n in near.iter() {
                 let b = &s.blasts.booms[n.1];
-                if b.age < FLASHES {
+                if b.age < FLASHES && !self.calm {
                     let r = look(b.kind).flash * (0.7 + 6.0 * b.age) * part;
                     globe(&mut self.batch, place(game, b.at[0], b.at[1], b.at[2] + 4.0), (r * 0.01) as f32, col);
                 }
@@ -756,9 +765,20 @@ impl BlastDraw {
                 }
                 gone += long;
             }
-            // the ring where it strikes: level on the ground, else upright across the way it came
-            let end = arc[arc.len() - 1];
-            let before = arc[arc.len() - 2];
+            // the ring where it comes to lie, or where it strikes if it does not go on: level on the ground, else upright across the way it came
+            let on = &s.blasts.on;
+            let strikes = arc[arc.len() - 1];
+            let end = on.last().copied().unwrap_or(strikes);
+            let before = if on.len() > 1 { on[on.len() - 2] } else if on.len() == 1 { strikes } else { arc[arc.len() - 2] };
+            // (and the way there from where it strikes)
+            let mut last = strikes;
+            for q in on.iter() {
+                let long = ((q[0] - last[0]) * (q[0] - last[0]) + (q[1] - last[1]) * (q[1] - last[1]) + (q[2] - last[2]) * (q[2] - last[2])).sqrt();
+                if long >= DOTS * 0.4 {
+                    spots.push(*q);
+                    last = *q;
+                }
+            }
             let low = game.world.stand(end[0], end[1], end[2]);
             let level = end[2] - low < 6.0;
             let (dx, dy) = (end[0] - before[0], end[1] - before[1]);

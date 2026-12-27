@@ -913,7 +913,7 @@ impl Scene {
         self.camera.orientation = game.cam_orient;
         self.camera.fov_y = game.fov();
         // the picture shakes for who stands near a blast (only the picture: what is aimed by stays as it is)
-        if let Some(q) = blastdraw::shake(game) {
+        if let Some(q) = blastdraw::shake(game).filter(|_q| !self.blasts.calm) {
             self.camera.orientation = self.camera.orientation.mul(q);
         }
         self.t_prepare = 0;

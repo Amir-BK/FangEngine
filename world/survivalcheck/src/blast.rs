@@ -109,6 +109,7 @@ fn thrown(c: &mut Check) {
         frame(&mut g, &input(KEY_G, 0));
     }
     let arc = survival(&g).blasts.arc.clone();
+    let shown = survival(&g).blasts.on.last().copied().unwrap_or([0.0; 3]);
     frame(&mut g, &input(0, 0));
     let flew = seen(&g, EventKind::Throws) == 1 && survival(&g).blasts.lit.len() == 1 && survival(&g).bag.count(item::GRENADE) == 2;
     let (mut off, mut struck, mut first, mut up) = (0.0f64, 0, None, 0);
@@ -143,7 +144,9 @@ fn thrown(c: &mut Check) {
     c.line(flew && off < 14.0 && apart < 20.0, "let go, the grenade goes the way that was shown");
     let low = g.world.stand(lies[0], lies[1], lies[2]);
     let rolled = ((lies[0] - g.ch.x).powi(2) + (lies[1] - g.ch.y).powi(2)).sqrt() - far;
-    c.line(struck >= 2 && (lies[2] - low).abs() < 3.0 && rolled > 30.0 && rolled < 330.0, &format!("it bounces, rolls {:.1} m on and lies on the ground", rolled * 0.03));
+    c.line(struck >= 2 && (lies[2] - low).abs() < 3.0 && rolled > 30.0 && rolled < 150.0, &format!("it bounces, rolls {:.1} m on and lies on the ground", rolled * 0.03));
+    let beside = ((lies[0] - shown[0]).powi(2) + (lies[1] - shown[1]).powi(2)).sqrt();
+    c.line(beside < 20.0, &format!("{:.2} m from where the ring was", beside * 0.03));
     c.line(up == 1 && (frames as f64 / 60.0 - 4.0).abs() < 0.05, &format!("and goes up {:.2} s after it left the hand", frames as f64 / 60.0));
     let made = survival(&g).blasts.lit.is_empty() && survival(&g).blasts.booms.len() == 1;
     for _n in 0..900 {
@@ -582,7 +585,8 @@ fn window_side(h: &HouseWalk, w: &Cut) -> (f64, f64) {
     (inward, edge)
 }
 
-// From where something lies in a room: a place in it that is seen, and one within a grenade's reach behind a wall.
+// From where something lies in a room: a place in it that is seen, and one within a grenade's reach behind a wall (well behind: who stands there
+// shifts a little).
 fn neighbours(g: &Game, h: &HouseWalk, lies: [f64; 3]) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
     let floor = h.floor_z(0);
     let mut scratch = Vec::new();
@@ -601,7 +605,10 @@ fn neighbours(g: &Game, h: &HouseWalk, lies: [f64; 3]) -> (Option<(f64, f64)>, O
             same = Some((x, y));
         }
         if !chest && !knees && next.is_none() && d <= 96.0 {
-            next = Some((x, y));
+            let hidden = |dx: f64, dy: f64, scratch: &mut Vec<Obstacle>| [16.0, 42.0].iter().all(|up| g.world.sight_blocked(from, [x + dx, y + dy, floor + up], scratch).is_some());
+            if hidden(12.0, 0.0, &mut scratch) && hidden(-12.0, 0.0, &mut scratch) && hidden(0.0, 12.0, &mut scratch) && hidden(0.0, -12.0, &mut scratch) {
+                next = Some((x, y));
+            }
         }
     }
     (same, next)
@@ -976,6 +983,21 @@ fn costs(c: &mut Check) {
     }
     println!("      (pieces of walls the world keeps after it: {}; the step after one piece alone gives way: {:.2} ms)", pieces, again);
     c.line(best[0].0 - quiet_frame < 8.0 && best[1].0 - quiet_frame < 1.0, "a charge between houses with 40 near takes under 8 ms, a grenade with 20 under 1 ms");
+    // holding G: the whole way, every step
+    survival_mut(&mut g).foes.list.clear();
+    let _ = survival_mut(&mut g).bag.add(item::GRENADE, 1);
+    survival_mut(&mut g).blasts.chosen = item::GRENADE;
+    let mut held = 1.0e9;
+    for n in 0..60 {
+        whole(&mut g);
+        let from = std::time::Instant::now();
+        frame(&mut g, &input(KEY_G, 0));
+        if n > 15 {
+            held = from.elapsed().as_secs_f64().min(held / 1000.0) * 1000.0;
+        }
+    }
+    let points = (survival(&g).blasts.arc.len(), survival(&g).blasts.on.len());
+    c.line(points.0 > 5 && points.1 > 5 && held - quiet_frame < 1.0, &format!("while G is held the way a grenade will go costs {:.2} ms a step ({} and {} points of it)", held - quiet_frame, points.0, points.1));
 }
 
 // What can go up besides what is thrown: a gas bottle that a round goes into, that burning petrol reaches or that stands by a campfire; a petrol

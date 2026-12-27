@@ -30,7 +30,7 @@ const FROM_HAND: f64 = 14.0; // over the chest, where it leaves the hand
 const SOFT: f64 = 30.0; // slower than this towards what it meets it does not bounce: it rolls
 const RESTS: f64 = 12.0; // and slower than this on level ground it lies still
 const ARC_STEP: f64 = 1.0 / 30.0;
-const ARC_MOST: usize = 90; // points of the way that is shown
+const ARC_MOST: usize = 90; // points of the way that is shown, to what it first meets
 const SMOKES: f64 = 14.0; // seconds that what went up is kept for the picture
 const MOST: usize = 24; // things that are lit at once: for one more the oldest goes
 const RAISED: f64 = 12.0; // over where it went off: from there it is seen what is between
@@ -159,7 +159,8 @@ pub struct Blasts {
     pub booms: Vec<Boom>,
     pub chosen: ItemId,  // what G throws or lays
     pub held: f64,       // seconds G has been held with something to throw, 0: it is not
-    pub arc: Vec<[f64; 3]>, // where it would go, while the picture shows it: from the hand to what it first meets
+    pub arc: Vec<[f64; 3]>, // where it would go, while the picture shows it: from the hand to what it first meets,
+    pub on: Vec<[f64; 3]>,  // and on from there, to where it comes to lie or goes up
     pub lays: Option<Place>, // where it would be laid
     pub dazed: f64,      // how dazed the player still is, 0 to 1 (survival::blast::dazes)
     put_back: bool,      // the right button has put it back, and G is still down
@@ -175,7 +176,7 @@ pub struct Blasts {
 
 impl Blasts {
     pub fn new() -> Blasts {
-        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1, spare: None, hulls: Vec::new(), cars: Vec::new(), seat: (0.0, 0), worn: Vec::new(), heats: Vec::new() }
+        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), on: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1, spare: None, hulls: Vec::new(), cars: Vec::new(), seat: (0.0, 0), worn: Vec::new(), heats: Vec::new() }
     }
 
     // Are the hands at it (the buttons and the wheel are for this, then)?
@@ -705,6 +706,7 @@ impl Survival {
     pub fn arm_step(&mut self, s: &Step, world: &World, may: bool, down: bool, back: bool, turns: i32) -> Option<ItemId> {
         self.blasts.wait -= s.dt;
         self.blasts.arc.clear();
+        self.blasts.on.clear();
         self.blasts.lays = None;
         let mut has = [false; 5];
         for k in 0..has.len() {
@@ -755,6 +757,15 @@ impl Survival {
                 if met {
                     break;
                 }
+            }
+            // (a fire bottle breaks there, what has a fuse bounces and rolls)
+            let fuse = blast::of_item(what).map_or(0.0, |k| blast::def(k).fuse);
+            for _n in self.blasts.arc.len()..(fuse / ARC_STEP) as usize {
+                if v == [0.0, 0.0, 0.0] {
+                    break;
+                }
+                fly(world, &mut at, &mut v, &t, ARC_STEP, &mut scratch);
+                self.blasts.on.push(at);
             }
             self.scratch = scratch;
         }

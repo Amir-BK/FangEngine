@@ -165,7 +165,9 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 - **In hardcore** half as many of all of it, no pipe bombs, no arc in the picture while G is held, and a burning car only burns out. (My proposal; the owner has not said yet what hardcore is to have.)
 - **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into goes up, once, burns for half a minute and stays there as a black hull.
 - **None in a shared world**: not on the ground, not in a crate, not on the dead.
-- Open: no button for G on a gamepad; no switch for the shaking picture; the light of a blast goes through walls.
+- **The ring shows where a thing comes to lie**, not where it first strikes: a grenade bounces and rolls some 3 m on. Thrown low along the ground it rolls up to 7.
+- `FANG_REDUCE_FLASHES=1`, the switch for gentle lightning, takes the white flash away and keeps the picture still.
+- Open: no button for G on a gamepad; the light of a blast goes through walls.
 
 ## Fire
 
