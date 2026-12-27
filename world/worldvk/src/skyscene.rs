@@ -17,7 +17,7 @@
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
 //   faces    a row of planar people (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which row: choices())
-//   pair     today's survivor and the planar one, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces, but SET 1: running, 2: crouched
+//   pair     a man and a woman, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces, but SET 1: running, 2: crouched
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
 use fang::batch::Batch;
@@ -66,18 +66,16 @@ fn choices(set: i32) -> Vec<[u8; 11]> {
         1 => (0..5).map(|k| plain([people::BODY_MAN, k, 0, 0, 0, 1])).collect(),
         2 => (0..5).map(|k| plain([people::BODY_WOMAN, k, 0, 0, 0, 2])).collect(),
         3 => (0..5).map(|k| plain([people::BODY_MAN, 0, k, 0, 0, 4])).collect(),
-        4 => vec![plain([1, 0, 3, 1, 4, 5]), plain([2, 2, 0, 1, 3, 3]), plain([1, 1, 4, 2, 1, 7]), plain([2, 1, 0, 3, 1, 0]), plain([1, 4, 2, 4, 2, 6])],
+        4 => vec![plain([0, 0, 3, 1, 4, 5]), plain([1, 2, 0, 1, 3, 3]), plain([0, 1, 4, 2, 1, 7]), plain([1, 1, 0, 3, 1, 0]), plain([0, 4, 2, 4, 2, 6])],
         // the tops: jacket, hoodie, vest, T-shirt, none (with every kind of trousers' shape)
-        5 | 6 => (0..5).map(|k| [set as u8 - 4, [0, 2][set as usize - 5], [1, 0][set as usize - 5], k, 0, [1, 3, 0, 2, 4][k as usize], k, [0, 1, 2, 3, 6][k as usize], 0, 0, 0]).collect(),
+        5 | 6 => (0..5).map(|k| [set as u8 - 5, [0, 2][set as usize - 5], [1, 0][set as usize - 5], k, 0, [1, 3, 0, 2, 4][k as usize], k, [0, 1, 2, 3, 6][k as usize], 0, 0, 0]).collect(),
         // the packs over different tops, and the hats
-        7 | 8 => (0..5).map(|k| [set as u8 - 6, [0, 1][set as usize - 7], [3, 0][set as usize - 7], k, 0, [5, 1, 4, 3, 2][k as usize], [3, 0, 1, 3, 0][k as usize], [1, 0, 1, 2, 3][k as usize], k, [1, 3, 2, 1, 2][k as usize], [0, 0, 0, 1, 1][k as usize]]).collect(),
+        7 | 8 => (0..5).map(|k| [set as u8 - 7, [0, 1][set as usize - 7], [3, 0][set as usize - 7], k, 0, [5, 1, 4, 3, 2][k as usize], [3, 0, 1, 3, 0][k as usize], [1, 0, 1, 2, 3][k as usize], k, [1, 3, 2, 1, 2][k as usize], [0, 0, 0, 1, 1][k as usize]]).collect(),
         // hats over every cut
-        9 => (0..5).map(|k| [1 + k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
-        // the classic figure in its widest
-        10 => vec![[0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1], [1, 0, 1, 0, 0, 1, 0, 1, 3, 3, 1]],
+        9 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
         // strangers, as the game makes them up
-        11 | 12 => (0..5).map(|k| { let o = worldlib::npcshow::looks(k + 5 * (set as u32 - 11)); [o.body, o.hair, o.beard, o.hair_color, o.skin, o.top_color, o.top, o.pants, o.pack, o.hat, o.vest] }).collect(),
-        _ => vec![plain([1, 0, 1, 0, 0, 1]), plain([2, 2, 0, 0, 0, 2])],
+        10 | 11 => (0..5).map(|k| { let o = worldlib::npcshow::looks(k + 5 * (set as u32 - 10)); [o.body, o.hair, o.beard, o.hair_color, o.skin, o.top_color, o.top, o.pants, o.pack, o.hat, o.vest] }).collect(),
+        _ => vec![plain([0, 0, 1, 0, 0, 1]), plain([1, 2, 0, 0, 0, 2])],
     }
 }
 
@@ -317,8 +315,7 @@ impl Scene {
                 let mut o = Outfit::default();
                 o.pack = people::PACK_NONE;
                 if pair {
-                    o.body = k as u8 * people::BODY_MAN;
-                    o.beard = people::BEARD_STUBBLE;
+                    o.body = k as u8;
                 } else {
                     let c = choice[k];
                     o.body = c[0];
@@ -333,7 +330,7 @@ impl Scene {
                     o.hat = c[9];
                     o.vest = c[10];
                 }
-                list.push((2 + k as u16, if pair { ["Today", "Test"][k & 1] } else { people::BODY_NAMES[o.body as usize] }, o.to_bytes(), seen));
+                list.push((2 + k as u16, people::BODY_NAMES[o.body as usize], o.to_bytes(), seen));
             }
             online.pretend_stand(self.frame / 2, input.dt, &list);
         }

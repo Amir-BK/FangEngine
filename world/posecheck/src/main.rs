@@ -1005,7 +1005,7 @@ fn lying_sheet(w: u8, what: &str) {
 fn dressed(column: usize) -> Outfit {
     let mut o = Outfit::default();
     o.pack = people::PACK_NONE;
-    o.body = sheet_body();
+    o.body = sheet_body().unwrap_or(people::BODY_MAN);
     o.top = [people::TOP_TEE, people::TOP_NONE, people::TOP_NONE, people::TOP_TEE, people::TOP_HOODIE, people::TOP_JACKET, people::TOP_JACKET, people::TOP_JACKET][column];
     o.top_color = [0, 0, 0, 6, 7, 3, 1, 3][column];
     if column == 1 {
@@ -1106,10 +1106,10 @@ const GUNS_ON_BACK: [u8; 9] =
 
 // The figure of a sheet of poses: the clay one, or with FANG_BODY=1 or 2 the man in a jacket or the woman in a T-shirt with a pack.
 fn dress_for_sheet(ch: &mut Character) {
-    let body = sheet_body();
-    if body == people::BODY_CLASSIC {
-        return;
-    }
+    let body = match sheet_body() {
+        Some(b) => b,
+        None => return,
+    };
     let mut o = carrying(body, if body == people::BODY_MAN { people::PACK_NONE } else { people::PACK_DAYPACK });
     o.top = if body == people::BODY_MAN { people::TOP_JACKET } else { people::TOP_TEE };
     ch.set_rich(true);
@@ -1123,11 +1123,12 @@ fn draw_figure(r: &mut Renderer, ch: &Character, m: &Mat4) {
     }
 }
 
-// FANG_BODY: the body that the pictures show (people.rs: 0 classic, 1 the man, 2 the woman).
-fn sheet_body() -> u8 {
-    match std::env::var("FANG_BODY") {
-        Ok(v) => v.trim().parse::<u8>().unwrap_or(0),
-        Err(_) => 0,
+// FANG_BODY: the body that the pictures show, 1 the man, 2 the woman; None: the clay figure where there is a choice.
+fn sheet_body() -> Option<u8> {
+    match std::env::var("FANG_BODY").unwrap_or_default().trim() {
+        "1" => Some(people::BODY_MAN),
+        "2" => Some(people::BODY_WOMAN),
+        _ => None,
     }
 }
 
@@ -1218,7 +1219,7 @@ fn looks(guns: bool) {
                 let mut f = Figure::new(Vec::new());
                 f.ch.set_rich(rich);
                 // the two rows of a run: eight moments of one figure
-                let o = if guns { carrying(sheet_body(), if c < 5 { c as u8 } else if c == 6 { people::PACK_DAYPACK } else { people::PACK_NONE }) } else if running { dressed(if row == 2 { 5 } else { 6 }) } else { dressed(c) };
+                let o = if guns { carrying(sheet_body().unwrap_or(people::BODY_MAN), if c < 5 { c as u8 } else if c == 6 { people::PACK_DAYPACK } else { people::PACK_NONE }) } else if running { dressed(if row == 2 { 5 } else { 6 }) } else { dressed(c) };
                 f.ch.set_outfit(o);
                 let mut d = STANDING;
                 if running || c == if guns { 5 } else { 7 } {

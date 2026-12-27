@@ -26,15 +26,12 @@ pub type Guns = [Option<(u8, [Option<ItemId>; SLOTS])>; 2];
 // How far behind the middle of the legs the back ends, with a pack or without (people.rs), model metres.
 fn behind(o: &people::Outfit) -> f32 {
     match o.pack {
-        // the planar people (planar.rs) are slimmer, and their largest pack has its depth in the middle, where no gun hangs
-        people::PACK_HIKING if o.body != people::BODY_CLASSIC => 0.3,
-        people::PACK_NONE if o.body == people::BODY_MAN => 0.115,
-        people::PACK_NONE if o.body == people::BODY_WOMAN => 0.1,
         people::PACK_DAYPACK => 0.298,
         people::PACK_FIELD => 0.3,
-        people::PACK_HIKING => 0.363,
+        people::PACK_HIKING => 0.3, // (its depth is in the middle, where no gun hangs)
         people::PACK_TACTICAL => 0.328,
-        _ => 0.128,
+        _ if o.body == people::BODY_WOMAN => 0.1,
+        _ => 0.115,
     }
 }
 

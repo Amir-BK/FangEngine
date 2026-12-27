@@ -777,7 +777,7 @@ impl Menu {
             RowId::CharPack => people::PACK_NAMES[o.pack as usize].to_string(),
             RowId::CharHat => people::HAT_NAMES[o.hat as usize].to_string(),
             RowId::CharHair => people::HAIR_NAMES[o.hair as usize].to_string(),
-            RowId::CharBeard => if o.body == people::BODY_CLASSIC { "-".to_string() } else { people::BEARD_NAMES[o.beard as usize].to_string() },
+            RowId::CharBeard => people::BEARD_NAMES[o.beard as usize].to_string(),
             RowId::CharHairColor => people::HAIR_COLOR_NAMES[o.hair_color as usize].to_string(),
             RowId::CharSkin => people::SKIN_NAMES[o.skin as usize].to_string(),
             RowId::CharBody => people::BODY_NAMES[o.body as usize].to_string(),
