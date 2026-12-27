@@ -73,11 +73,6 @@ impl Sock {
         Sock { now: p, was: p, speed: [Vec3::ZERO; JOINTS], turn: 0.0, beat: [0.0; 4], time: None, left: 0.0 }
     }
 
-    // Nobody sees one: the next time it starts as it hangs then.
-    pub fn rest(&mut self) {
-        self.time = None;
-    }
-
     // On to the game's time `seconds`; `wind`: which way it blows (radians, 0 east, a quarter turn south) and how hard with its gust, None without weather.
     pub fn follow(&mut self, seconds: f64, wind: Option<(f64, f64)>) {
         let (dir, blow) = wind.unwrap_or(FAIR);

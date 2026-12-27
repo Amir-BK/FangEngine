@@ -2,14 +2,14 @@
 // every mast whose chunk is drawn. The mast itself is part of the chunk. Only in the richer look, as there.
 
 use fang::batch::Batch;
-use fang::math::Vec3;
+use fang::camera::Camera;
+use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
-use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
+use fangvk::mesh::{push_batch, Vertex};
 use worldlib::airfield::POLE_H;
 use worldlib::game::Game;
 use worldlib::windsock::Sock;
 
-use crate::onlinefleet::KEPT_FREE;
 use crate::trees::chunk_drawn;
 
 // Farther from the camera than this (renderer units of 3 m) fewer triangles do: the sock is some 15 pixels long there.
@@ -38,14 +38,18 @@ impl SockDraw {
         }
     }
 
-    // After the chunks' meshes: moves the cloth on to the game's time and draws it. A frame drawn again is the same.
+    // After every update of the game, with the weather's, whether a sock is in view or not: so how it hangs depends on the game's time and wind alone.
+    pub fn step(&mut self, game: &Game) {
+        if game.world.pal.rich {
+            self.sock.follow(game.seconds, game.skies.as_ref().map(|s| (s.wind.dir, s.blow)));
+        }
+    }
+
+    // After the chunks' meshes. A frame drawn again is the same.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
         self.masts.retain(|m| game.world.get(m.1, m.2) == Some(m.0));
-        if self.masts.is_empty() {
-            self.sock.rest();
-            return;
-        }
-        self.sock.follow(game.seconds, game.skies.as_ref().map(|s| (s.wind.dir, s.blow)));
+        // through a scope it is as large as from so much nearer
+        let zoom = tan(game.fov() * 0.5) / tan(Camera::new().fov_y * 0.5);
         for m in self.masts.iter() {
             if !chunk_drawn(game, m.1, m.2) {
                 continue;
@@ -56,12 +60,10 @@ impl SockDraw {
                 continue;
             }
             self.batch = Batch::new();
-            self.sock.shape(&game.world.pal, foot, POLE_H, to.length() > FAR, &mut self.batch);
+            self.sock.shape(&game.world.pal, foot, POLE_H, to.length() * zoom > FAR, &mut self.batch);
             self.verts.clear();
             push_batch(&self.batch, &mut self.verts);
-            if self.verts.len() * VERTEX_BYTES + KEPT_FREE <= gpu.dynamic_free() {
-                gpu.draw_dynamic(&self.verts);
-            }
+            gpu.draw_dynamic(&self.verts);
         }
     }
 }

@@ -791,6 +791,7 @@ impl Scene {
         }
         gpu.close_sky(Some(self.weather.fair), self.weather.closed);
         self.cloud_time += dt as f64 * self.weather.cloud_pace;
+        self.socks.step(game);
     }
 
     // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
