@@ -4,8 +4,9 @@
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_G};
 use fang::math::{atan2, cos, sin, PI};
 use flightlib::model::Crash;
-use survival::craft::PROP_CAMPFIRE;
-use survival::mode::{ARCADE, HARDCORE};
+use survival::craft::{self, PROP_CAMPFIRE};
+use survival::loot::Rolled;
+use survival::mode::{ARCADE, HARDCORE, ROYALE};
 use survival::npc::{Level, Nature, Role};
 use survival::weapon;
 use survival::bag::Stack;
@@ -16,10 +17,21 @@ use survival::foe;
 use survival::item;
 use survival::needs::Needs;
 use survival::senses::Mind;
+use worldgen::edits::chunk_of;
+use worldgen::furnish::Piece;
+use worldgen::houseplan::{ROOM_BEDROOM, ROOM_KITCHEN};
+use worldgen::terrain::Ctx;
 use worldlib::blocks::{self, Built};
+use worldlib::doors::Doors;
+use worldlib::shelves::{Thing, NO_KEY};
+use worldlib::airdrop::Air;
+use worldlib::survive_blast::Hull;
+use worldlib::survive_craft::Blueprint;
+use worldlib::survive_loot::{explosives_in, item_meshes, lay_house_by, lay_house_with, round_table, things_in_with, Table};
+use worldlib::{premises, sheds, ship, sites};
 use worldlib::breakwall::outer_stuff;
 use worldlib::game::Game;
-use worldlib::housewalk::{to_local, to_world, Cut, HouseWalk};
+use worldlib::housewalk::{to_local, to_world, Cut, HouseWalk, PlanSlot};
 use worldlib::obstacle::{Obstacle, KIND_TRUNK};
 use worldlib::survive::EventKind;
 use worldlib::survive_craft::CraftProp;
@@ -901,7 +913,7 @@ fn costs(c: &mut Check) {
     if by_one {
         println!("      (no two houses near enough to each other: by the wall of one)");
     }
-    // the whole step in which a lit one goes up, and the one after (the chunk is made again then): the first time and the best of five
+    // the whole step in which a lit one goes up, and the one after (the chunk is made again then): the first time and the best of twelve
     let mut first = [(0.0, 0.0); 2];
     let mut best = [(1.0e9, 1.0e9); 2];
     let mut quiet_frame = 1.0e9;
@@ -910,7 +922,7 @@ fn costs(c: &mut Check) {
         frame(g, &input(0, 0));
         from.elapsed().as_secs_f64() * 1000.0
     };
-    for round in 0..5 {
+    for round in 0..12 {
         g.world.mend_walls();
         for (n, (kind, crowd)) in [(blast::CHARGE, 40), (blast::GRENADE, 20)].into_iter().enumerate() {
             let at = if n == 0 { at } else { [g.ch.x + 40.0, g.ch.y, g.ch.z + 3.0] };
@@ -1413,6 +1425,266 @@ fn twice(c: &mut Check) {
     c.line(a == b, "the same run twice gives the same fingerprint");
 }
 
+// The bots of a round run from it as anybody does: a charge lit beside one that has landed.
+fn round_runs(c: &mut Check) {
+    // (as worldvk starts one)
+    let mut g = Game::with_options(worldlib::royale::VIEW, true, true, true);
+    g.world.set_detail(16);
+    g.world.radius = 8;
+    g.world.set_rich(true);
+    g.enable_houses();
+    g.enable_cars();
+    g.set_sea(true);
+    g.set_roads(true);
+    g.mode = ROYALE;
+    g.arms_on = true;
+    g.newcomers = true;
+    g.begin_royale(7);
+    g.enable_survival();
+    g.enable_bikes();
+    let room = g.lay_royale();
+    let mut i = input(0, 0);
+    i.dt = 1.0 / 30.0;
+    let mut bot = None;
+    for n in 0..6000 {
+        g.update(&i);
+        g.update_horde(&i);
+        if n % 30 == 0 {
+            bot = survival(&g).npcs.list.iter().find(|p| !p.dead && p.air == Air::No && !p.within && g.world.water(p.place()[0], p.place()[1]) < p.place()[2] - 10.0).map(|p| (p.id, p.place()));
+            if bot.is_some() {
+                break;
+            }
+        }
+    }
+    let (id, p) = match bot {
+        Some(b) => b,
+        None => return c.line(false, "a bot of a round comes down"),
+    };
+    let at = [p[0] + 100.0, p[1], g.world.footing(p[0] + 100.0, p[1]) + 3.0];
+    survival_mut(&mut g).light(blast::CHARGE, item::CHARGE, at, [0.0, 0.0, 0.0], 30.0, 0);
+    let mut fled = false;
+    for _n in 0..150 {
+        g.update(&i);
+        g.update_horde(&i);
+        fled = fled || survival(&g).npcs.at(id).map_or(false, |k| survival(&g).npcs.list[k].going.goal.map_or(false, |s| s.what == FLEES_IT));
+    }
+    let far = survival(&g).npcs.at(id).map_or(0.0, |k| (survival(&g).npcs.list[k].place()[0] - at[0]).hypot(survival(&g).npcs.list[k].place()[1] - at[1]));
+    c.line(room && fled && far > 250.0, &format!("and in a round a bot runs from it too: {:.1} m off after 5 s", far * 0.03));
+}
+
+// ---- where they are found ------------------------------------------------------------------------------------------------
+
+fn goes(id: item::ItemId) -> bool {
+    id >= item::GRENADE && id <= item::GAS_BOTTLE
+}
+
+// Of 6000 rooms of a kind: in how many of a hundred there is a grenade, a charge, a gas bottle, and how many grenades a hundred have.
+fn rates(kind: u8, arms: bool, much: f64) -> (f64, f64, f64, f64) {
+    let pieces: Vec<Piece> = Vec::new();
+    let mut rolled: Vec<Rolled> = Vec::new();
+    let mut n = [0u32; 4];
+    for k in 0..6000u32 {
+        rolled.clear();
+        explosives_in(k.wrapping_mul(0x9E3779B1), &pieces, 0, 1, kind, false, arms, much, &mut rolled);
+        let of = |id: item::ItemId| rolled.iter().filter(|r| r.stack.item == id).count() as u32;
+        n[0] += (of(item::GRENADE) > 0) as u32;
+        n[1] += of(item::CHARGE);
+        n[2] += of(item::GAS_BOTTLE);
+        n[3] += of(item::GRENADE);
+    }
+    (n[0] as f64 / 60.0, n[1] as f64 / 60.0, n[2] as f64 / 60.0, n[3] as f64 / 60.0)
+}
+
+fn about(is: f64, meant: f64) -> bool {
+    (is - meant).abs() <= 0.12 * meant
+}
+
+fn found(c: &mut Check) {
+    let mut g = quiet();
+    let specs = crate::loot::town_houses(&mut g, 300);
+    let (_meshes, sizes) = item_meshes();
+    let mut rolled: Vec<Rolled> = Vec::new();
+    let (mut rooms, mut lay, mut moved, mut added, mut others, mut shelved, mut server) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+    let mut per = [[0u32; 3]; 3];
+    let mut fire = 0u32;
+    const SEEDS: u32 = 16;
+    for s in specs.iter() {
+        let s = *s;
+        let mut slot = PlanSlot::new(&g.world.seed, &s, 0, 0);
+        while !slot.ready() {
+            slot.furnish_next(&g.world.seed, &s);
+        }
+        let house = survival(&g).house_loot_seed(&g.world, &s);
+        for floor in 0..(s.storeys as usize).min(slot.plan.floors.len()) {
+            for room in 0..slot.plan.floors[floor].rooms.len() {
+                rooms += 1;
+                let kind = slot.plan.floors[floor].rooms[room].kind;
+                // (many rolls of each room, or the rare ones are all chance)
+                for k in 0..SEEDS {
+                    let seed = house.wrapping_add(k.wrapping_mul(0x9E3779B1));
+                    for m in 0..3 {
+                        let much = if m == 0 { ARCADE.explosives } else if m == 1 { HARDCORE.explosives } else { ROYALE.explosives };
+                        rolled.clear();
+                        explosives_in(seed, &slot.pieces, floor, room, kind, m == 2, false, much, &mut rolled);
+                        for r in rolled.iter() {
+                            per[m][if r.stack.item == item::GRENADE { 0 } else if r.stack.item == item::CHARGE { 1 } else { 2 }] += 1;
+                        }
+                    }
+                    things_in_with(s.civic, seed, &slot.pieces, floor, room, kind, round_table(seed, &slot.plan), &mut rolled);
+                    fire += rolled.iter().filter(|r| r.stack.item == item::FIRE_BOTTLE).count() as u32;
+                }
+            }
+        }
+        // the same house laid with them and without: everything else lies where it lay
+        let seed = g.world.seed;
+        let ctx = Ctx::new(&seed, &mut g.world.cache, chunk_of(s.lcx), chunk_of(s.lcy));
+        let mut doors = Doors::none();
+        doors.worked = true;
+        let mut walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base - 10.0, g.world.pal.rich, &doors);
+        walk.add_pieces(&slot.pieces);
+        for table in [Table::Arms, round_table(house, &slot.plan)] {
+            let mut bare: Vec<Thing> = Vec::new();
+            let mut with: Vec<Thing> = Vec::new();
+            lay_house_by(house, &walk, &slot.plan, &slot.pieces, &sizes, table, 0.0, &mut bare);
+            lay_house_by(house, &walk, &slot.plan, &slot.pieces, &sizes, table, 1.0, &mut with);
+            lay += bare.len() as u32;
+            shelved += bare.iter().filter(|t| goes(t.stack.item)).count() as u32;
+            for a in bare.iter() {
+                moved += !with.iter().any(|b| b.id == a.id && b.x == a.x && b.y == a.y && b.z == a.z && b.stack.item == a.stack.item && b.stack.count == a.stack.count && b.turn == a.turn) as u32;
+            }
+            for b in with.iter() {
+                if !bare.iter().any(|a| a.id == b.id) {
+                    added += 1;
+                    others += (!goes(b.stack.item) || (b.stack.item == item::GAS_BOTTLE && b.piece != NO_KEY)) as u32;
+                }
+            }
+        }
+        // (what a server lays for a shared world)
+        let mut stock: Vec<Thing> = Vec::new();
+        lay_house_with(house, &walk, &slot.plan, &slot.pieces, &sizes, true, &mut stock);
+        server += stock.iter().filter(|t| goes(t.stack.item)).count() as u32;
+    }
+    let share = |n: u32| n as f64 * 100.0 / (rooms.max(1) * SEEDS) as f64;
+    println!("      in {} rooms of {} houses of towns, per hundred rooms: grenades, charges, gas bottles", rooms, specs.len());
+    for m in 0..3 {
+        println!("        {:8} {:5.2} {:5.2} {:5.2}", ["arcade", "hardcore", "a round"][m], share(per[m][0]), share(per[m][1]), share(per[m][2]));
+    }
+    println!("      (a round has {:.2} fire bottles in them)", share(fire));
+    c.line(moved == 0 && others == 0 && shelved == 0 && lay > 1000 && added > 20, &format!("what else lies in {} houses lies where it lay ({} things, {} moved), and {} that go up are added", specs.len(), lay, moved, added));
+    let quarter = per[2][1] as f64 / per[2][0].max(1) as f64;
+    c.line(per[2][0] < fire && per[2][0] * 2 > fire && (quarter - 0.25).abs() < 0.04, &format!("a round has grenades a little rarer than fire bottles, and {:.2} charges to a grenade", quarter));
+
+    // the rooms that no town has, many of each
+    use worldgen::civic::{POLICE, POWER};
+    const SERVICE: u8 = premises::SALES - worldgen::civic::SHOP;
+    let store = rates(SERVICE + sites::STORE, false, 1.0);
+    let police = rates(SERVICE + POLICE, true, 1.0);
+    let hold = rates(ship::HOLD, false, 1.0);
+    let power = rates(SERVICE + POWER, false, 1.0);
+    let kitchen = rates(ROOM_KITCHEN, false, 1.0);
+    let back = [rates(premises::STOREROOM, false, 1.0), rates(premises::KITCHEN, false, 1.0), rates(sheds::SHED, false, 1.0)];
+    let none = [rates(ROOM_BEDROOM, false, 1.0), rates(premises::BACKROOM, false, 1.0), rates(SERVICE + sites::HANGAR, false, 1.0), rates(SERVICE + POLICE, false, 1.0)];
+    let half = (rates(SERVICE + sites::STORE, false, HARDCORE.explosives), rates(ROOM_KITCHEN, false, HARDCORE.explosives));
+    println!("      of a hundred rooms: a store hut has a grenade in {:.1} ({:.1} grenades) and a charge in {:.1}, an evidence room {:.1}, a hold {:.1} charges, a power station {:.1}, a home's kitchen {:.1} gas bottles, the back rooms {:.1} {:.1} {:.1}", store.0, store.3, store.1, police.0, hold.1, power.1, kitchen.2, back[0].2, back[1].2, back[2].2);
+    c.line(about(store.0, 33.3) && about(store.3, 50.0) && about(store.1, 20.0) && about(police.0, 10.0) && about(hold.1, 20.0) && about(power.1, 20.0) && about(kitchen.2, 11.1) && back.iter().all(|r| about(r.2, 33.3)) && police.1 + police.2 == 0.0 && hold.0 + hold.2 == 0.0, "each kind of room has them as often as it should");
+    c.line(none.iter().all(|r| r.0 + r.1 + r.2 == 0.0) && about(half.0.0, 16.7) && about(half.0.1, 10.0) && about(half.1.2, 5.6), &format!("other rooms have none, and hardcore half as many: {:.1}, {:.1}, {:.1}", half.0.0, half.0.1, half.1.2));
+
+    // a barracks and a police station: their arms room and no other
+    let (mut built, mut grenades, mut many) = ([0u32; 2], [0u32; 2], 0u32);
+    for k in 0..8 {
+        let police = k % 2;
+        let mut s = specs[k * 7];
+        s.civic = if police == 1 { POLICE } else { worldgen::outposts::BASE };
+        s.storeys = if police == 1 { 2 } else { 1 };
+        let mut slot = PlanSlot::new(&g.world.seed, &s, 0, 0);
+        while !slot.ready() {
+            slot.furnish_next(&g.world.seed, &s);
+        }
+        let seed = g.world.seed;
+        let ctx = Ctx::new(&seed, &mut g.world.cache, chunk_of(s.lcx), chunk_of(s.lcy));
+        let doors = Doors::none();
+        let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base - 10.0, g.world.pal.rich, &doors);
+        let mut in_room: Vec<u64> = Vec::new();
+        for n in 0..300u32 {
+            let mut with: Vec<Thing> = Vec::new();
+            lay_house_by(n.wrapping_mul(0x9E3779B1), &walk, &slot.plan, &slot.pieces, &sizes, Table::Arms, 1.0, &mut with);
+            built[police] += 1;
+            for t in with.iter().filter(|t| t.stack.item == item::GRENADE) {
+                grenades[police] += 1;
+                let room = t.id >> 24;
+                if !in_room.contains(&room) {
+                    in_room.push(room);
+                }
+            }
+        }
+        many = many.max(in_room.len() as u32);
+    }
+    let per = [0, 1].map(|n: usize| grenades[n] as f64 * 100.0 / built[n] as f64);
+    c.line(many == 1 && about(per[0], 50.0) && (per[1] - 10.0).abs() < 3.0, &format!("they are in the arms room alone: {:.0} grenades in a hundred barracks, {:.0} in a hundred police stations", per[0], per[1]));
+
+    // bodies and crates
+    let mut g = quiet();
+    let had = |g: &Game, kind: u8| (1..=8000u32).filter(|id| survival(g).body_holds(*id, kind).iter().any(|s| s.item == item::GRENADE)).count() as f64 / 80.0;
+    let two = |g: &Game| (1..=2000u32).filter(|n| survival(g).crate_probe(*n).iter().filter(|s| s.item == item::GRENADE).map(|s| s.count).sum::<u16>() == 2).count() as f64 / 20.0;
+    let (soldiers, walkers, crates) = (had(&g, foe::SOLDIER), had(&g, foe::WALKER), two(&g));
+    survival_mut(&mut g).mode = HARDCORE;
+    let fewer = had(&g, foe::SOLDIER);
+    survival_mut(&mut g).mode = ARCADE;
+    survival_mut(&mut g).loot.shelves.shared = true;
+    let (none, no_crate) = (had(&g, foe::SOLDIER), two(&g));
+    c.line(about(soldiers, 12.5) && walkers == 0.0 && about(fewer, 6.25) && about(crates, 50.0), &format!("a grenade is on {:.1} of a hundred dead soldiers ({:.1} in hardcore) and on no walker, two are in {:.0} of a hundred crates", soldiers, fewer, crates));
+    c.line(none == 0.0 && no_crate == 0.0 && server == 0, "a shared world has none: not on the dead, not in a crate, not in a server's houses");
+}
+
+// ---- the pipe bomb is made -----------------------------------------------------------------------------------------------
+
+fn made(c: &mut Check) {
+    let mut g = quiet();
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    let listed = survival_mut(&mut g).craft_command("list").contains("pipe_bomb");
+    survival_mut(&mut g).craft.put_blueprint(Blueprint { id: 0, recipe: craft::PIPE, x: x + 40.0, y: y, z: z, yaw: 0.0, filled: [0; craft::MAX_PARTS], progress: 0.0, noise_step: 0 });
+    for (what, n) in [(item::SCRAP, 2), (item::TAPE, 1), (item::SHELLS, 4)] {
+        survival_mut(&mut g).bag.add(what, n);
+    }
+    survival_mut(&mut g).craft_command("feed");
+    let said = survival_mut(&mut g).craft_command("finish");
+    let has = survival(&g).bag.count(item::PIPE_BOMB);
+    let r = craft::def(craft::PIPE);
+    c.line(listed && craft::find("pipe_bomb") == Some(craft::PIPE) && r.surface == craft::SURFACE_TABLE && r.seconds == 6.0 && has == 1 && survival(&g).bag.count(item::SHELLS) == 0, &format!("a pipe bomb is made of 2 scrap, tape and 4 shells, at a table ({})", said));
+    survival_mut(&mut g).mode = HARDCORE;
+    let hard = survival_mut(&mut g).craft_command("list").contains("pipe_bomb");
+    let placed = match g.survival.as_mut() {
+        Some(sv) => sv.craft_place(&g.world, craft::PIPE),
+        None => Ok(0),
+    };
+    c.line(!hard && placed == Err("unknown recipe") && craft::count_with(true, false) == craft::count(true) && craft::count_with(false, true) == craft::count(false) + 1 && craft::nth_with(craft::count(false), false, true) == craft::PIPE, "and not in hardcore; the other recipes keep their numbers");
+}
+
+// ---- what is kept of it --------------------------------------------------------------------------------------------------
+
+fn kept(c: &mut Check) {
+    let mut g = quiet();
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    let block = Built { kind: building::WOOD, x: x + 200.0, y: y, ux: 1.0, uy: 0.0, z: z + 0.1, foot: z - 3.3, turn: blocks::WEST, over: false, left: 1.0, hid: 0 };
+    let added = g.world.blocks.add(block);
+    let hull = |at: f64| Hull { x: at, y: y, z: z, ux: 0.6, uy: 0.8, hu: 13.0, hv: 10.0, high: 68.0 };
+    survival_mut(&mut g).blasts.hulls.push(hull(x + 400.0));
+    survival_mut(&mut g).blasts.hulls.push(hull(x + 5000.0));
+    survival_mut(&mut g).light(blast::GRENADE, item::GRENADE, [x + 600.0, y, z + 40.0], [0.0, 0.0, 0.0], 30.0, PLAYER);
+    let text = g.kept();
+    let lines = |t: &str, word: &str| t.lines().filter(|l| l.starts_with(word)).count();
+    let mut h = new_game();
+    let took = h.take_kept(&text);
+    let back = survival(&h).blasts.hulls.iter().filter(|q| q.x == x + 400.0 && q.hu == 13.0 && q.ux == 0.6).count();
+    c.line(added && took == 1 && lines(&text, "hull ") == 1 && back == 1 && survival(&h).blasts.hulls.len() == 1 && survival(&h).blasts.lit.is_empty(), "a burnt-out pump by a base is kept with it, one line; what is lit is not");
+    survival_mut(&mut g).dead = true;
+    frame(&mut g, &input(fang::host::KEY_RESTART, 0));
+    for _n in 0..120 {
+        frame(&mut g, &input(0, 0));
+    }
+    c.line(survival(&g).blasts.hulls.len() == 1 && survival(&g).blasts.hulls[0].x == x + 400.0 && survival(&g).blasts.lit.is_empty(), "a new life has it by the base, and every other pump whole");
+}
+
 pub fn run(c: &mut Check) {
     rules(c);
     thrown(c);
@@ -1427,5 +1699,9 @@ pub fn run(c: &mut Check) {
     pumps(c);
     lured(c);
     people(c);
+    round_runs(c);
+    found(c);
+    made(c);
+    kept(c);
     twice(c);
 }

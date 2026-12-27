@@ -12,13 +12,13 @@ use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3};
 use fang::rng::Rng;
 use survival::bag::{self, Entry, Stack, SHOWN};
-use survival::foe::FoeKind;
+use survival::foe::{self, FoeKind};
 use survival::item;
 use survival::loot::{self, Rolled};
 use survival::weapon;
 use worldgen::furnish::front_of;
 use worldgen::furnish::{stands_on, Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
-use worldgen::houseplan::{HousePlan, ROOM_HALL};
+use worldgen::houseplan::{HousePlan, ROOM_HALL, ROOM_KITCHEN};
 
 use crate::doorways::Seeker;
 use crate::character::Boom;
@@ -503,6 +503,89 @@ pub fn roll_with(seed: u32, kind: u8, kinds: &Vec<u8>, arms: bool, out: &mut Vec
     }
 }
 
+// ---- what goes up (docs/design/destruction.md, "Explosives"): in how many of a hundred rooms, all times Mode::explosives
+
+const GRENADES_STORE: f64 = 100.0 / 3.0; // the barracks' arms room and an airfield's store hut: one or two
+const GRENADES_POLICE: f64 = 10.0; // the police's evidence room: one
+const CHARGES_STORE: f64 = 20.0; // an airfield's store hut, the freighter's hold, a power station
+const BOTTLES_KITCHEN: f64 = 100.0 / 9.0; // a home's kitchen
+const BOTTLES_BACK: f64 = 100.0 / 3.0; // a shop's store room, a diner's kitchen, a fisherman's shed and smokehouse
+const ROUND_GRENADES: [f64; 2] = [3.7, 1.8]; // in a round: in a room, and in each of its pieces with fronts; a little rarer than fire bottles
+const ROUND_CHARGES: [f64; 2] = [0.9, 0.45];
+
+fn hundredth(rng: &mut Rng) -> f64 {
+    (rng.next_f32() as f64) * 100.0
+}
+
+// What goes up that one room has, after everything else it holds and by a generator of its own, so that nothing that is found without them moves.
+// `arms_room`: one of the barracks' or the police's (civicrooms.rs). A gas bottle stands on the floor, the rest lie where a room's things do.
+pub fn explosives_in(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, round: bool, arms_room: bool, much: f64, out: &mut Vec<Rolled>) {
+    use crate::{premises, sheds, ship, sites};
+    use worldgen::civic::{POLICE, POWER};
+    const SERVICE: u8 = crate::civic::SERVICE;
+    let mut into: Vec<usize> = Vec::new();
+    for i in 0..pieces.len() {
+        let p = &pieces[i];
+        if p.floor == floor && p.room == room && p.state != PLACED && p.kind != TABLE_LAMP && loot::searchable(p.kind) {
+            into.push(i);
+        }
+    }
+    let mut rng = Rng::new(room_seed(house, floor, room) ^ 0x60A7_B175);
+    // where a thing of the room lies: in one of its pieces, and on the floor where there is none
+    let pick = (rng.next_f32() * (into.len() as f32)) as usize;
+    let at = if into.is_empty() { loot::NOWHERE } else { into[pick.min(into.len() - 1)] };
+    let grenade = hundredth(&mut rng);
+    let second = hundredth(&mut rng);
+    let charge = hundredth(&mut rng);
+    let bottle = hundredth(&mut rng);
+    let one = |what: item::ItemId, at: usize| Rolled { stack: Stack { item: what, count: 1 }, at: at };
+    let kitchen = kind == ROOM_KITCHEN;
+    if round {
+        // (four in ten of a room's lie open on the floor)
+        let lies = if second < 40.0 { loot::NOWHERE } else { at };
+        if grenade < ROUND_GRENADES[0] * much {
+            out.push(one(item::GRENADE, lies));
+        }
+        if charge < ROUND_CHARGES[0] * much {
+            out.push(one(item::CHARGE, lies));
+        }
+        for i in 0..into.len() {
+            let g = hundredth(&mut rng);
+            let c = hundredth(&mut rng);
+            if !loot::has_fronts(pieces[into[i]].kind) || out.iter().any(|o| o.at == into[i]) {
+                continue;
+            }
+            if g < ROUND_GRENADES[1] * much {
+                out.push(one(item::GRENADE, into[i]));
+            } else if c < ROUND_CHARGES[1] * much {
+                out.push(one(item::CHARGE, into[i]));
+            }
+        }
+        if (kitchen || kind == premises::KITCHEN) && bottle < BOTTLES_KITCHEN * much {
+            out.push(one(item::GAS_BOTTLE, loot::NOWHERE));
+        }
+        return;
+    }
+    let store = kind == SERVICE + sites::STORE;
+    let police = kind == SERVICE + POLICE;
+    let military = store || (arms_room && !police);
+    let grenades = if military { GRENADES_STORE } else if arms_room { GRENADES_POLICE } else { 0.0 };
+    if grenade < grenades * much {
+        out.push(one(item::GRENADE, at));
+        if military && second < 50.0 {
+            out.push(one(item::GRENADE, at));
+        }
+    }
+    if (store || kind == ship::HOLD || kind == SERVICE + POWER) && charge < CHARGES_STORE * much {
+        out.push(one(item::CHARGE, at));
+    }
+    let back = kind == premises::STOREROOM || kind == premises::KITCHEN || kind == sheds::SHED || kind == sheds::BENCH;
+    let bottles = if kitchen { BOTTLES_KITCHEN } else if back { BOTTLES_BACK } else { 0.0 };
+    if bottle < bottles * much {
+        out.push(one(item::GAS_BOTTLE, loot::NOWHERE));
+    }
+}
+
 // All of a room but that garment.
 fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     if kind >= crate::civic::SERVICE {
@@ -897,12 +980,12 @@ pub fn item_meshes() -> (Vec<Batch>, Vec<Bounds>) {
 
 // Where the things of one open house lie: what its rooms and the pieces a file placed hold, each on its place.
 pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
-    lay_house_by(house, h, plan, pieces, bounds, Table::Plain, out);
+    lay_house_by(house, h, plan, pieces, bounds, Table::Plain, 0.0, out);
 }
 
 // `arms`: the newer weapons too. A shared world always has them.
 pub fn lay_house_with(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, arms: bool, out: &mut Vec<Thing>) {
-    lay_house_by(house, h, plan, pieces, bounds, if arms { Table::Arms } else { Table::Plain }, out);
+    lay_house_by(house, h, plan, pieces, bounds, if arms { Table::Arms } else { Table::Plain }, 0.0, out);
 }
 
 // The table of a round for this house.
@@ -910,7 +993,8 @@ pub fn round_table(house: u32, plan: &HousePlan) -> Table {
     Table::Round { sure: mix(house, 1300) as usize % plan.floors.first().map_or(1, |f| f.rooms.len().max(1)) }
 }
 
-pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, table: Table, out: &mut Vec<Thing>) {
+// `much`: how much of what goes up lies there (Mode::explosives; none in a shared world, whose server knows nothing of it).
+pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, table: Table, much: f64, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
     let built = crate::civicrooms::in_the_way(s);
@@ -952,6 +1036,14 @@ pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Pi
     for floor in 0..h.storeys.min(plan.floors.len()) {
         for room in 0..plan.floors[floor].rooms.len() {
             things_in_with(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, table, &mut rolled);
+            // (what goes up comes after all of that; a flat that has been cleared out has none)
+            if much > 0.0 && !(crate::flats::is(s.civic) && crate::flats::cleared(house, floor, room)) {
+                let round = match table {
+                    Table::Round { .. } => true,
+                    _ => false,
+                };
+                explosives_in(house, pieces, floor, room, plan.floors[floor].rooms[room].kind, round, crate::civicrooms::arms_room(s, floor, room), much, &mut rolled);
+            }
             things.clear();
             for i in 0..rolled.len() {
                 things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { rolled[i].at }));
@@ -965,6 +1057,10 @@ pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Pi
             spots::lay(&home, floor, room, &own, &things, bounds, mix(room_seed(house, floor, room), 0x5b07), h.hollow, &mut laid);
             for i in 0..laid.len() {
                 if let Some(l) = laid[i] {
+                    // (a gas bottle stands on the floor, or is not there)
+                    if rolled[i].stack.item == item::GAS_BOTTLE && l.piece != NO_PIECE {
+                        continue;
+                    }
                     add(&l, rolled[i].stack, ((floor as u64) << 40) | ((room as u64) << 24) | i as u64);
                 }
             }
@@ -1100,6 +1196,7 @@ impl Survival {
     pub fn loot_keep(&mut self, world: &World, dt: f64) {
         self.loot.shelves.arms = self.arms;
         self.loot.shelves.round = self.mode.round;
+        self.loot.shelves.explosives = self.mode.explosives;
         self.loot.shelves.keep(world, self.player.x, self.player.y);
         self.loot.shelves.swing(world, dt);
     }
@@ -1168,6 +1265,12 @@ impl Survival {
         self.loot.stored_at(Key { what: IN_CRATE, hx: 0, hy: 0, n: n as u64 }).is_some()
     }
 
+    // For the check of what lies in the supply crate `n`.
+    #[doc(hidden)]
+    pub fn crate_probe(&self, n: u32) -> Vec<Stack> {
+        self.roll_source(&Target { key: Key { what: IN_CRATE, hx: 0, hy: 0, n: n as u64 }, thing: 0, index: 0, x: 0.0, y: 0.0, z: 0.0, rx: 0.0, ry: 0.0 })
+    }
+
     // For the check's timing of what E would act on.
     #[doc(hidden)]
     pub fn find_probe(&mut self, world: &World, aim: &Aim) -> bool {
@@ -1191,8 +1294,18 @@ impl Survival {
                 return items;
             }
         }
+        // (in a shared world none of what goes up is ever rolled)
+        let much = if self.loot.shelves.shared { 0.0 } else { self.mode.explosives };
         if t.key.what == IN_CRATE {
             loot::crate_contents(n, &mut out);
+            // every other crate has two grenades besides (the one that answers the tower is three crates)
+            let (first, many) = if n >= loot::BIG_CRATE { (n - loot::BIG_CRATE, 3) } else { (n, 1) };
+            for k in 0..many {
+                if ((mix(mix(self.seed, 0xc4a7), first + k) % 2000) as f64) < 1000.0 * much {
+                    loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
+                    loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
+                }
+            }
             return out;
         }
         loot::body_contents(mix(mix(self.seed, 0xb0d7), n), t.thing, self.arms || self.loot.shelves.shared, &mut out);
@@ -1209,6 +1322,10 @@ impl Survival {
             if out.is_empty() && had > 0 {
                 loot::put_in(&mut out, Stack { item: item::BANDAGE, count: 1 });
             }
+        }
+        // one dead soldier in eight has a grenade (by dice of its own)
+        if t.thing == foe::SOLDIER && ((mix(mix(self.seed, 0x64e7), n) % 8000) as f64) < 1000.0 * much {
+            loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
         }
         out
     }

@@ -610,6 +610,12 @@ impl Game {
                     let _ = s.loot.lay(g.x, g.y, g.z, g.stack, g.cargo.clone());
                 }
             }
+            // and a burnt-out pump by one stays burnt out
+            for h in old.blasts.hulls.iter() {
+                if self.royale.is_none() && self.world.is_kept(h.x, h.y) {
+                    s.blasts.hulls.push(*h);
+                }
+            }
             // and so does what was crafted to stand in the world, wherever that is (in this world, not one before it), with what is in it
             if self.royale.is_none() && old.fort.born == Some(self.world.wiped) {
                 for p in old.craft.props.iter() {

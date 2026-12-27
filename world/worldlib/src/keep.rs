@@ -16,6 +16,7 @@
 //   plan RECIPE X Y Z YAW FED FED FED PROGRESS              and a blueprint of one
 //   ruin LOTX LOTY                                          a house that came down: its removal from the edits comes with it
 //   felled KIND X Y R
+//   hull X Y Z UX UY HU HV HIGH                             a petrol pump that has gone up (survive_blast.rs): it goes up no more
 //   lies COUNT X Y Z NAME
 //   in COUNT X Y TURNED NAME                                a thing in the garment of the `lies` line before it, or the crate of the
 //                                                           `prop` line, and its cell there
@@ -44,6 +45,7 @@ use crate::game::Game;
 use crate::grove::GroveTree;
 use crate::housewalk::Cut;
 use crate::logs::{Log, FALLS};
+use crate::survive_blast::Hull;
 use crate::survive_camp::{self, Store};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
@@ -137,7 +139,7 @@ fn prop_of(w: &mut SplitWhitespace) -> Option<CraftProp> {
 }
 
 fn plan_of(w: &mut SplitWhitespace) -> Option<Blueprint> {
-    let recipe = whole(w, (craft::COUNT - 1) as f64)? as u8;
+    let recipe = whole(w, (craft::ALL - 1) as f64)? as u8;
     let r = craft::def(recipe);
     let mut b = Blueprint { id: 0, recipe: recipe, x: number(w)?, y: number(w)?, z: number(w)?, yaw: number(w)? as f32, filled: [0; craft::MAX_PARTS], progress: 0.0, noise_step: 0 };
     for k in 0..craft::MAX_PARTS {
@@ -145,6 +147,11 @@ fn plan_of(w: &mut SplitWhitespace) -> Option<Blueprint> {
     }
     b.progress = number(w)?.max(0.0).min(r.seconds);
     Some(b)
+}
+
+fn hull_of(w: &mut SplitWhitespace) -> Option<Hull> {
+    let h = Hull { x: number(w)?, y: number(w)?, z: number(w)?, ux: number(w)?, uy: number(w)?, hu: number(w)?, hv: number(w)?, high: number(w)? };
+    if (h.ux * h.ux + h.uy * h.uy - 1.0).abs() < 1.0e-3 && h.hu > 0.0 && h.hv > 0.0 && h.high > 0.0 { Some(h) } else { None }
 }
 
 fn piece_of(w: &mut SplitWhitespace) -> Option<Wreck> {
@@ -420,6 +427,11 @@ impl Game {
                     n += 1;
                 }
             }
+            for h in v.blasts.hulls.iter() {
+                if w.is_kept(h.x, h.y) {
+                    s.push_str(&format!("hull {} {} {} {} {} {} {} {}\n", h.x, h.y, h.z, h.ux, h.uy, h.hu, h.hv, h.high));
+                }
+            }
         }
         s
     }
@@ -438,6 +450,7 @@ impl Game {
         let mut forts: Vec<Fort> = Vec::new();
         let mut props: Vec<(CraftProp, Store)> = Vec::new();
         let mut plans: Vec<Blueprint> = Vec::new();
+        let mut hulls: Vec<Hull> = Vec::new();
         let mut here = false;
         // what the last line was that something may be in, if it made sense
         let (mut open, mut stands) = (false, false);
@@ -475,6 +488,7 @@ impl Game {
                     }
                 }
                 "plan" => plans.extend(plan_of(&mut w)),
+                "hull" => hulls.extend(hull_of(&mut w)),
                 "felled" => felled.extend(felled_of(&mut w)),
                 "log" => logs.extend(log_of(&mut w)),
                 "ruin" => ruined.extend(number(&mut w).zip(number(&mut w))),
@@ -525,6 +539,11 @@ impl Game {
             }
             for b in plans {
                 v.craft.put_blueprint(b);
+            }
+            for h in hulls {
+                if !v.blasts.hulls.iter().any(|q| q.x == h.x && q.y == h.y) {
+                    v.blasts.hulls.push(h);
+                }
             }
         }
         built

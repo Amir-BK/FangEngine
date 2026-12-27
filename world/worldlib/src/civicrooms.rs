@@ -143,6 +143,12 @@ fn role(s: &HouseSpec, floor: usize, room: usize) -> u8 {
     roles[n]
 }
 
+// Where arms are stored: the barracks' company office with its arms store, the police's evidence room. Grenades are found there (survive_loot.rs).
+pub fn arms_room(s: &HouseSpec, floor: usize, room: usize) -> bool {
+    let what = if s.civic == BASE { ARMOURY } else if s.civic == POLICE { EVIDENCE } else { return false };
+    room >= 1 && room <= 4 && role(s, floor, room) == what
+}
+
 // A room's frame and what is kept free in it: `a` and `b` of the plan's openings say whose they are.
 fn frame(geo: &FloorGeo, floor: usize, room: usize, x0: f64, y0: f64, dx: f64, dy: f64, w: f64, d: f64) -> Room {
     let mut r = Room { floor: floor, room: room, x0: x0, y0: y0, dx: dx, dy: dy, w: w, d: d, door: d, door_end: d, doors: Vec::new(), windows: Vec::new(), stairs: Vec::new(), pieces: Vec::new(), fits: Vec::new() };
