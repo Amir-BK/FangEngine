@@ -2,6 +2,7 @@
 // break a rule of the placer; this asks what a visitor sees, of the open house as worldlib builds it, homes and public buildings alike:
 //   window  a piece that stands higher than the sill before a window, or one on the wall that laps over a window's frame or sill
 //   door    a piece in a doorway, or within 26 of one
+//   way     a piece in the straight way between two doors that face each other across a room
 //   pocket  floor that a body could stand on in the empty room and still could, but that the furniture has shut off
 //   use     a piece that cannot be got at where it is used: a bed at one of its long sides or its foot, a chair at any, others at their front
 //   back    a piece for a wall (a wardrobe, a shelf, a stove) that shows its back to the room
@@ -24,7 +25,7 @@ const STEP: f64 = 4.0;
 const POCKET: f64 = 784.0; // square units of standing room (places for a body's middle) that make a pocket: a body's own width squared
 const REACH: f64 = 30.0;
 const BARE: f64 = 0.045;
-const NAMES: [&str; 8] = ["window", "door", "pocket", "use", "back", "bare", "wall", "loot"];
+const NAMES: [&str; 9] = ["window", "door", "pocket", "use", "back", "bare", "wall", "loot", "way"];
 
 struct Grid {
     a0: f64,
@@ -200,6 +201,26 @@ fn look(ctx: &Ctx, seed: &Seed, bounds: &Vec<worldlib::spots::Bounds>, s: &Sampl
                 }
             }
         }
+        for (i, c) in h.cuts.iter().enumerate() {
+            for e in h.cuts.iter().skip(i + 1) {
+                let (lo, hi) = (c.lo.max(e.lo), c.hi.min(e.hi));
+                if !c.door || !e.door || c.floor != k || e.floor != k || c.along_i != e.along_i || hi - lo < 2.0 * BODY {
+                    continue;
+                }
+                let (from, to) = if c.t1 < e.t0 { (c.t1, e.t0) } else { (e.t1, c.t0) };
+                let mid = (lo + hi) * 0.5;
+                let (x0, x1, y0, y1) = if c.along_i { (mid - BODY, mid + BODY, from + 1.0, to - 1.0) } else { (from + 1.0, to - 1.0, mid - BODY, mid + BODY) };
+                // (one room: no wall between them)
+                if to - from < 30.0 || h.solid.iter().any(|w| w.z0 < z + 30.0 && w.z1 > z + 8.0 && meet(w, x0, x1, y0, y1)) {
+                    continue;
+                }
+                for (_, p, b) in here.iter() {
+                    if p.blocks && !raised(p) && b.z0 < z + 40.0 && meet(b, x0, x1, y0, y1) {
+                        out.push(Fault { what: 8, text: name(p) });
+                    }
+                }
+            }
+        }
         for (_, p, b) in here.iter() {
             let hung = p.kind == PICTURE || p.kind == MIRROR;
             if !raised(p) && h.solid.iter().chain(h.rails.iter().map(|r| &r.b)).any(|w| w.z0 < b.z1 - 1.0 && w.z1 > b.z0 + 1.0 && meet(w, b.a0 + 0.5, b.a1 - 0.5, b.f0 + 0.5, b.f1 - 0.5)) {
@@ -300,7 +321,7 @@ fn main() {
         let hands: Vec<_> = names.iter().map(|name| {
             let (all, seed, ctx, bounds) = (&all, &seed, &ctx, &bounds);
             sc.spawn(move || {
-                let mut count = [0usize; 8];
+                let mut count = [0usize; 9];
                 let (mut houses, mut rooms, mut area, mut under) = (0, 0, 0.0, 0.0);
                 let mut said = String::new();
                 for s in all.iter().filter(|s| s.name == *name) {

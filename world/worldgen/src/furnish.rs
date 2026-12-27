@@ -2120,6 +2120,31 @@ pub fn furnish_room(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usiz
     furnish_round(plan, width, depth, seed, k, r, &Vec::new(), out);
 }
 
+// Between two doors of a room that face each other the straight way stays free: nobody walks round a table to the door before him.
+fn facing(st: &Storey, plan: &HousePlan, room: &mut Room) {
+    let list = &st.geo.holes;
+    for i in 0..list.len() {
+        for j in i + 1..list.len() {
+            let (p, q) = (&list[i], &list[j]);
+            let (lo, hi) = (p.lo.max(q.lo), p.hi.min(q.hi));
+            if !p.door || !q.door || p.along_x != q.along_x || hi - lo < 2.0 * BODY {
+                continue;
+            }
+            let (from, to) = if p.t1 < q.t0 { (p.t1, q.t0) } else { (q.t1, p.t0) };
+            let mid = (lo + hi) * 0.5;
+            let way = |a: f64, e: f64| if p.along_x { rect(mid - BODY, a, mid + BODY, e) } else { rect(a, mid - BODY, e, mid + BODY) };
+            let all = way(from + 1.0, to - 1.0);
+            if to - from < 30.0 || st.geo.walls.iter().any(|w| w.r.hits(&all)) {
+                continue;
+            }
+            let c = way((from + to) * 0.5, (from + to) * 0.5);
+            if room_at(&st.cells, plan, st.w, st.d, (c.x0 + c.x1) * 0.5, (c.y0 + c.y1) * 0.5) == room.index as i32 {
+                room.keep.push(all);
+            }
+        }
+    }
+}
+
 // The same with places that nothing may stand in: ways through the room that its doors do not tell of.
 pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, ways: &Vec<Rect>, out: &mut Vec<Piece>) {
     let house = house_colour(seed);
@@ -2128,6 +2153,7 @@ pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usi
     for n in 0..ways.len() {
         room.keep.push(ways[n]);
     }
+    facing(&st, plan, &mut room);
     if room.kind == ROOM_BEDROOM {
         bedroom(&st, plan, &mut room);
     } else if room.kind == ROOM_LIVING {

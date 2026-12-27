@@ -81,7 +81,7 @@ struct Caster {
 
 pub struct Look {
     pub on: bool,
-    pub(super) origin: [f32; 2], // where the renderer's origin is in the world, repeating every 4096 units (Gpu::look_origin)
+    pub(super) origin: [f32; 2], // where the renderer's origin is in the world, -4096 to 4096 and then again (Gpu::look_origin)
     pub(super) time: f32, // seconds, repeating (Gpu::look_time)
     pub(super) wind: f32, // the wind of the weather as shaders/wind.glsl reads it, 0 without (Gpu::look_wind) ...
     blown: [f32; 2], // ... and the renderer's origin less the way it has come, repeating as `origin` does
@@ -252,8 +252,11 @@ impl Gpu {
     // Tells the look where the renderer's origin is in the world (x and z in renderer units), so that the patterns of the ground, the
     // walls and the clouds stay where they are when the origin moves. Call before begin_frame.
     pub fn look_origin(&mut self, x: f64, z: f64) {
+        // The noise repeats every 4096 units, but tiles, boards and papers on a floor do not: where this jumps they are others. So it jumps
+        // 4096 units from the world's middle, out at sea, and not at 0, in the middle of a town. The numbers get no larger than with one period.
         let p = 4096.0f64;
-        self.look.origin = [(x - (x / p).floor() * p) as f32, (z - (z / p).floor() * p) as f32];
+        let wrap = |v: f64| (v - ((v + p) / (2.0 * p)).floor() * 2.0 * p) as f32;
+        self.look.origin = [wrap(x), wrap(z)];
     }
 
     // The ground of the chunks gives way to the far pass's from `near` to `far` units from the eye (0, 0: it does not). The far pass has to be

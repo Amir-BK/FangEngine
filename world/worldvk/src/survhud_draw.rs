@@ -364,21 +364,22 @@ impl SurvHud {
             prompt(gpu, base - (shove * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
         }
         if s.breaking.told > 0.0 && s.door_told <= 0.0 && !s.dead {
-            // what the player is breaking
-            let y = base - (108.0 * l.u) as i32;
-            let mut told = s.breaking.named.to_string();
+            // of what the player is breaking only what the eye cannot see (no name, no bar: the owner, 2026-12-27)
+            let told = if s.breaking.hard { "too hard for this" } else if s.breaking.left <= 0.0 && s.breaking.low { "too small to get through" } else { "" };
+            let y = base - (108.0 * l.u) as i32 - 10 * l.text;
             if let Some(at) = s.breaking.at {
+                // zombies at a wall of the player's: which, and which way
+                let mut told = s.breaking.named.to_string();
                 told.push_str(match side_of(game.cam.yaw, at[0] - s.player.x, at[1] - s.player.y) {
                     0 => " ahead",
                     1 => " behind you",
                     2 => " to the left",
                     _ => " to the right",
                 });
-            }
-            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 && s.breaking.low { ": broken, but too small to get through" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
-            word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
-            if !s.breaking.hard {
-                strip(gpu, &l, y, s.breaking.left, WHITE);
+                told.push_str(if s.breaking.left <= 0.0 { ": broken" } else { "" });
+                word(gpu, &l, l.w / 2, y, &told, WHITE, 1.0);
+            } else if !told.is_empty() {
+                word(gpu, &l, l.w / 2, y, told, GREY, 1.0);
             }
         }
         if s.door_told > 0.0 {
