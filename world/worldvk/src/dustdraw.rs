@@ -157,20 +157,20 @@ impl<'a> Out<'a> {
             let strong = rise(part, begins, begins + 0.25) * (0.55 + 0.45 * part);
             let ((x, y), (ox, oy)) = h.wall((k as f64 + h.draw(k, 2)) / many as f64);
             let eaves = k % 2 == 0;
-            for i in 0..4 {
-                let run = t * (0.85 + 0.4 * h.draw(k, 3)) + i as f64 * 0.25 + h.draw(k, 4);
+            for i in 0..6 {
+                let run = t * (0.85 + 0.4 * h.draw(k, 3)) + i as f64 / 6.0 + 0.1 * h.draw(k * 6 + i, 7) + h.draw(k, 4);
                 let run = run - run.floor();
-                let n = k * 4 + i;
+                let n = k * 6 + i;
                 let thick = strong * rise(run, 0.0, 0.15) * (1.0 - rise(run, 0.55, 1.0));
                 if eaves {
                     // from the eaves down, spreading
                     let z = h.spec.base + h.walls - run * run * h.walls * 0.85;
-                    let out = 22.0 + 18.0 * run;
-                    self.ball(x + ox * out, y + oy * out, z, from, 15.0 + 30.0 * run, col, thick, h.draw(n, 5), h.draw(n, 6) * 6.3);
+                    let out = 20.0 + 16.0 * run;
+                    self.ball(x + ox * out, y + oy * out, z, from, 9.0 + 30.0 * run, col, thick * (0.5 - 0.28 * run), h.draw(n, 5), h.draw(n, 6) * 6.3);
                 } else {
                     let out = 20.0 + 70.0 * eased(run, 0.45);
                     let wide = 26.0 + 38.0 * run;
-                    self.ball(x + ox * out, y + oy * out, h.spec.base + 10.0 + 26.0 * run, from, wide, col, 0.95 * thick, h.draw(n, 5), h.draw(n, 6) * 6.3);
+                    self.ball(x + ox * out, y + oy * out, h.spec.base + 6.0 + 20.0 * run, from, wide, col, 0.42 * thick, h.draw(n, 5), h.draw(n, 6) * 6.3);
                 }
             }
         }
