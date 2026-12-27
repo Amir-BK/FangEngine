@@ -60,6 +60,7 @@ case $TARGET in
   *) echo "error: unknown TARGET $TARGET" >&2; exit 2 ;;
 esac
 
+bash "$P/tools/shaders.sh" --check > /dev/null  # (says what to run if spv.rs is not made from the shaders)
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
 W=$(mktemp -d)
 NEW=""   # the standard library being compiled, until it is renamed into the cache
