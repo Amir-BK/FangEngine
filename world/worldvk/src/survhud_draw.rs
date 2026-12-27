@@ -879,6 +879,29 @@ const DOOR_FAR: f64 = 620.0;
 
 // What is being built with, what is against it, and the keys.
 fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
+    if survival::framing::is(s.building.kind) {
+        // a piece of a house (survive_raise.rs)
+        let (told, bad) = s.raise_line();
+        if s.fort_progress().is_some() {
+            return; // (what is being hammered at is told there)
+        }
+        word(gpu, l, l.w / 2, base - (34.0 * l.u) as i32 - 7 * l.text, &told, if bad { GREY } else { WHITE }, 1.0);
+        let mut line: Vec<&str> = vec!["Left mouse", "plan"];
+        if s.raise.first {
+            line.push("Right mouse");
+            line.push("drop the plan");
+        } else if s.raise.piece.is_some() {
+            line.push("Hold right mouse");
+            line.push("take down");
+        }
+        if s.raise.wants {
+            line.push(if s.raise.plan.map(|p| p.ready()).unwrap_or(false) { "Hold E" } else { "E" });
+            line.push("build");
+        }
+        line.extend(["Wheel", "kind", "T", "done"]);
+        crate::screen::keys_at(gpu, base, l.u, 1.0, &line);
+        return;
+    }
     let d = building::def(s.building.kind);
     let mut told = d.name.to_string();
     told.push_str(", ");

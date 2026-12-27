@@ -187,7 +187,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 | Door bar | beam, metal on it | 1 wood 2 nails; 1 scrap | 15, 12 | 1.8, 1.4 s, 220 |
 
 - **Planning.** T before the opening that is looked at, within 62 units of the wall: planks, at a window T again a plate, then nothing. A plan costs nothing; dropping it gives back all that was brought, onto the floor if the bag is full. With the bag open the rows of
-  FORTIFY do the same for one kind, in both modes. The console word is `fort` (`planks`, `plate`, `patch`, `bar`, `list`).
+  BUILD (FORTIFY until F3) do the same for one kind, in both modes. The console word is `fort` (`planks`, `plate`, `patch`, `bar`, `list`).
 - **Building.** E brings all that is at hand, from the bag first and then from the floor within 85 units; held, it hammers. Letting go, a blow or stepping away stops the work where it is. With the key still down the next plank follows while there is material.
   A new stage mends what is under it.
 - **Taking down.** E held at a finished piece, 0.9 s a stage: all of its materials if more than half of that stage is left, else what breaking it leaves.
@@ -215,7 +215,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 - The panes: a window has no broken state, so a zombie climbs through and the glass looks as before.
 - Pieces and patches on houses that are not open yet (far off) are not drawn.
 - Sliding doors (hangars, the barn's front) and doors wider than 70 units take no beam. No sounds of their own: they use those of crafting.
-- Slices F3 to F5.
+- Slices F4 and F5.
 
 ## As built: slice F2 (26 December 2026)
 
@@ -256,4 +256,41 @@ The campfire, the spikes, the workbench and the work light were there already as
 - No climbing over things (vaulting), so a crate closes a doorway. The owner lets that stand for now, and the recipes, times and noises are provisional.
 - Bullets and sight go through crates and barrels. Cars and other vehicles stop at them and do not break them.
 - The way-finding of zombies in houses does not know them; they are found by walking into them.
+- Shared worlds (F5).
+
+## As built: slice F3 (27 December 2026)
+
+Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `worldlib/src/survive_raise.rs`. The pieces stand among the blocks (`blocks.rs`) and are drawn by `worldlib/src/frames.rs`. Zombies' way in: `worldlib/src/cellways.rs`. Saving: `keep.rs`. Check: `survivalcheck cabin`.
+
+| Piece | Stages | Each costs | Bears | Hammering |
+|---|---|---|---|---|
+| Floor, 40 by 40 | 1 | 3 wood, 6 nails | 20 | 2.4 s, heard at 230 |
+| Wall | studs, planks, metal | 2 wood 4 nails; the same; 2 scrap 2 nails 1 tape | 10, 8, 18 | 1.8, 1.8, 2.6 s, 220 to 310 |
+| Doorway | frame, door | 2 wood 4 nails; the same and 1 scrap | 12, 10 (its bars: 9 more, free) | 1.8, 2.4 s, 230 and 220 |
+| Window wall | frame, then 1 to 4 boards or a plate | 2 wood 4 nails; boards and plate as in F1 | 12, then as in F1 | 1.8 s, 230, then as in F1 |
+
+- **Planning.** T, where no opening and no piece is looked at, begins it; a click on a row beside the open bag does so in both modes. A see-through piece shows where the next one goes, and says why when it cannot. The wheel or R changes the piece, the left button plans it, for nothing, and T ends it.
+  The right button drops the plan that is looked at. Up to 200 plans may be there at once; those nothing was brought to are not kept.
+- **Where they go.** The first floor tile is in line with a house if one is within 60 units, 5 above the ground; the next ones go against it, and a step of up to 22 is taken where the ground rises. Under a tile are posts down to the ground, 160 at most, and in no more than 60 of water. Walls go on the edges of tiles, or on the ground
+  (which may slope by 26 under one). Where walls end or meet there is a post, which costs nothing.
+- **Building** is as in F1: E brings what is at hand, held it hammers. With the key still down planks follow on the studs and a door in its frame, then the nearest plan in reach that there is material for, floors first. T at a piece that stands plans its next stage. Metal is never planned by itself. One works within 62 units of a piece, which is less far than one plans; from farther off E says to step closer.
+- **Taking down.** While planning, the right button held, 0.9 s a stage: all of its materials if more than half of the stage is left, else what breaking it leaves. (E is taken: it opens doors.)
+- **What it stops.** Studs stop bodies, not sight, shots or a spear; planks stop all three. Bullets wear planks down and do metal no harm. An axe takes a wall apart stage by stage.
+- **The door.** E opens it away from oneself and shuts it, unless somebody stands in it. B puts bars on, in 2 s, on the side one stands on, and only from there does E take them off. Bars do not mend a door that is worn.
+- **Zombies** come in by an open door, also when that is on the far side. Where all is shut they go to whatever takes least to get through and what lies on the way there, and beat on that. In the check a walker is in through a shut door in 21 s, a barred one in 40 s, and a bare window wall in 27 s.
+  They do not climb in at built windows.
+- **Kept.** Pieces are `block` lines in `fang-base.txt`, as cubes are, and plans that something was brought to are `frame` lines.
+
+**Otherwise than planned above**
+
+- Right button, not E, takes pieces down.
+- A wall is one tile long and stands on a tile's edge; there are no corner posts to build.
+- Zombies do not wait 2 s before a built wall when it is the way in that they chose.
+
+**Not there**
+
+- Roofs, stairs, upper floors and being indoors (F4). So it rains into a house of one's own, and a barrel fills in it.
+- Nobody climbs through a built window, neither the player nor zombies.
+- Bots do not use built doors.
+- Grass grows through a low floor.
 - Shared worlds (F5).

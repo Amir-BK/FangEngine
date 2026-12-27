@@ -37,6 +37,7 @@ use crate::survive_build::Building;
 use crate::survive_craft::Craft;
 use crate::survive_camp::Camp;
 use crate::survive_fortify::Fortify;
+use crate::survive_raise::Raise;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
@@ -387,6 +388,7 @@ pub struct Survival {
     pub building: Building,
     pub craft: Craft,
     pub fort: Fortify,
+    pub raise: Raise, // and building one's own
     pub camp: Camp, // what was crafted to stand in the world: what is in it, and what is done at it
     pub rain: f64, // how hard it rains, 0 to 1 (skies.rs); 0 without weather
     pub shove_wait: f64, // seconds until the next shove
@@ -513,6 +515,7 @@ impl Survival {
             building: Building::new(),
             craft: Craft::new(),
             fort: Fortify::new(),
+            raise: Raise::new(),
             camp: Camp::new(),
             rain: 0.0,
             shove_wait: 0.0,
@@ -842,9 +845,10 @@ impl Survival {
                 self.fight.age(dt);
             }
             self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
+            self.raise_step(&s, world, ch, on_foot && !busy && self.hide.is_none(), input.buttons & BUTTON_RIGHT != 0);
             self.camp_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
-            let bar = bar && !self.fort_bar_key(world) && !self.camp_key();
+            let bar = bar && !self.fort_bar_key(world) && !self.raise_bar() && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);

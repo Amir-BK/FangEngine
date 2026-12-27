@@ -38,7 +38,7 @@ pub struct Stage {
     pub stuff: u8, // breaking::*
 }
 
-fn stage_of(name: &'static str, wood: u16, nails: u16, scrap: u16, tape: u16, hp: f64, seconds: f64, noise: f64) -> Stage {
+pub(crate) fn stage_of(name: &'static str, wood: u16, nails: u16, scrap: u16, tape: u16, hp: f64, seconds: f64, noise: f64) -> Stage {
     let mut parts = [Part { item: item::WOOD, count: 0 }; MAX_PARTS];
     let mut n = 0;
     for (id, count) in [(item::WOOD, wood), (item::SCRAP, scrap), (item::NAILS, nails), (item::TAPE, tape)] {

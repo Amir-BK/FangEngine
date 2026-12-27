@@ -9,6 +9,7 @@ use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_R, KEY_T};
 use survival::bag::Stack;
 use survival::building::{self, REACH, SIDE};
 use survival::door;
+use survival::framing;
 use survival::item;
 
 use crate::blocks::{self, Blocks, Built};
@@ -64,27 +65,41 @@ impl Survival {
     // The keys of it, before the step's others. `able`: on foot, on land and not in hiding. Only where the mode has Voxel Build Mode (mode.rs).
     pub fn build_keys(&mut self, pressed: u64, wheel: i32, able: bool) {
         self.land();
-        if !able || self.dead || !self.mode.voxel_build {
+        // (the pieces of a house are planned with the same hands: survive_raise.rs)
+        let framed = framing::is(self.building.kind);
+        self.raise.ended = false;
+        if !able || self.dead || !(self.mode.voxel_build || (framed && self.mode.blueprint_build)) {
             self.building.on = false;
         } else if !self.ui_open() && pressed & KEY_T != 0 {
+            self.raise.ended = framed && self.building.on;
             self.building.on = !self.building.on;
             self.building.wait = 0.0;
+        }
+        if framed && !self.building.on {
+            self.building.kind = building::WOOD;
         }
         if !self.building.on || self.ui_open() {
             self.building.spot = None;
             self.building.back = None;
             return;
         }
-        if pressed & KEY_R != 0 {
-            self.building.kind = building::next(self.building.kind, 1);
-        } else if wheel != 0 {
-            self.building.kind = building::next(self.building.kind, if wheel > 0 { 1 } else { -1 });
+        let by = if pressed & KEY_R != 0 { 1 } else { wheel.signum() };
+        if by != 0 {
+            let kind = self.building.kind;
+            self.building.kind = if framed { framing::code(framing::next(framing::kind_of(kind), by), 1) } else { building::next(kind, by) };
         }
     }
 
     pub fn build_step(&mut self, world: &mut World, aim: &Aim, flight: Option<&Flight>, ch: &mut Character, input: &Input, clicked: u8, dt: f64) {
         self.building.wait -= dt;
         if !self.building.on || self.ui_open() {
+            return;
+        }
+        if framing::is(self.building.kind) {
+            let ready = self.building.wait <= 0.0;
+            if self.raise_build(world, aim, flight, input, clicked, ready) {
+                self.building.wait = building::EVERY;
+            }
             return;
         }
         self.seek_spot(world, aim, flight);
@@ -343,6 +358,11 @@ impl Survival {
                 f.z = world.stand(f.x, f.y, b.z);
             }
         }
+        for p in self.craft.props.iter_mut() {
+            if b.has(p.x, p.y) && p.z > b.z && p.z < b.top() + 4.0 {
+                p.z = world.stand(p.x, p.y, b.z);
+            }
+        }
         self.foes.forget_ways();
     }
 
@@ -364,6 +384,9 @@ impl Survival {
 
     // Takes a part of a block's strength. True if that was the end of it.
     pub fn wear_block(&mut self, world: &mut World, i: usize, part: f64, told: bool) -> bool {
+        if world.blocks.list[i].framed() {
+            return self.wear_frame(world, i, part, told);
+        }
         let stuff = building::def(world.blocks.list[i].kind).stuff;
         world.blocks.list[i].left -= part;
         let b = world.blocks.list[i];

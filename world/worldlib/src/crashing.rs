@@ -187,7 +187,7 @@ fn met(world: &World, car: &CarState, level: f64, rows: usize, reach: f64, craft
                 }
             }
             if world.blocks.any() {
-                let (t, n) = world.blocks.enter(p, q, 0.0);
+                let (t, n) = world.blocks.struck(p, q);
                 if t <= 1.0 {
                     let b = world.blocks.list[n];
                     let stuff = survival::building::def(b.kind).stuff;

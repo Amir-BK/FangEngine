@@ -129,7 +129,7 @@ impl Survival {
             if let Some(m) = world.log_met(a, b, self.player.z, slope) {
                 let mut first = tw.min(tt);
                 if world.blocks.any() {
-                    first = first.min(world.blocks.enter(a, b, 0.0).0);
+                    first = first.min(world.blocks.struck(a, b).0);
                 }
                 first = first.min(world.fort_met(a, b).map(|m| m.0).unwrap_or(2.0));
                 first = first.min(world.door_met(a, b).map(|m| m.0).unwrap_or(2.0));
@@ -143,7 +143,7 @@ impl Survival {
         }
         // something the player built
         if world.blocks.any() {
-            let (t, i) = world.blocks.enter(a, b, 0.0);
+            let (t, i) = world.blocks.struck(a, b);
             if t <= 1.0 && t <= tw.min(tt) && stop > t - 0.08 {
                 if posts {
                     return false;
@@ -245,6 +245,9 @@ impl Survival {
     pub(crate) fn chip_by(&mut self, world: &mut World, at: [f64; 3], d: [f64; 3], damage: f64) {
         let a = [at[0] - d[0] * 3.0, at[1] - d[1] * 3.0, at[2] - d[2] * 3.0];
         let b = [at[0] + d[0] * 5.0, at[1] + d[1] * 5.0, at[2] + d[2] * 5.0];
+        if self.chip_frame(world, a, b, damage) {
+            return;
+        }
         if let Some(m) = world.wall_met(a, b, false) {
             let part = breaking::worn(damage, m.stuff, 1.0);
             self.hit_wall(world, &m, part, at, (d[0], d[1]), false);

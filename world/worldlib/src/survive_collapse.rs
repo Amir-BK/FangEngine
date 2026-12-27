@@ -393,13 +393,25 @@ impl Survival {
             let b = world.blocks.list[i];
             if housechange::over(&s, b.x, b.y, building::SIDE * 0.5) {
                 let _ = world.blocks.remove(i);
+                self.foes.forget_ways();
+                if b.framed() {
+                    for m in Survival::frame_gives(world, &b) {
+                        add(&mut made, m.0, m.1);
+                    }
+                    continue;
+                }
                 let d = building::def(b.kind);
                 if b.left > building::WHOLE {
                     add(&mut made, d.item, d.cost);
                 }
-                self.foes.forget_ways();
             } else {
                 i += 1;
+            }
+        }
+        // and what was only planned there
+        while let Some(i) = world.blocks.plans.iter().position(|p| housechange::over(&s, p.b.x, p.b.y, building::SIDE * 0.5)) {
+            for m in world.blocks.plans.remove(i).brought() {
+                add(&mut made, m.0, m.1);
             }
         }
         // boards, patches and bars

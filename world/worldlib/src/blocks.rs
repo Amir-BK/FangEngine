@@ -1,6 +1,8 @@
 // blocks - what the player has built: cubes of planks or metal and flights of steps (survival::building). Here is their geometry: walkers
 // stand on them and are stopped by them, they stop sight, shots, cars and the camera, and they are drawn. Placing them is survive_build.rs.
 // With none built every question is answered at once and nothing in the world is other than it was.
+// The floors, walls, doorways and window walls of a house of one's own (survival::framing) stand among them: thin, with holes to see and go
+// through. What they look like is frames.rs, how they are built survive_raise.rs. Their plans are kept here too.
 //
 // A block has its own frame: its middle (x, y) and the unit axis u = (ux, uy), v = (-uy, ux). Those that touch share one.
 
@@ -8,7 +10,11 @@ use fang::batch::{Batch, MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
 use survival::building::{self, SIDE, STAIRS};
 use survival::door;
+use survival::framing::{self, Solids};
+use survival::item::ItemId;
+use survival::structure::{self, Stage, MAX_PARTS};
 
+use crate::frames;
 use crate::housewalk::{enter_box, push_rect, Block, STEP_UP};
 use crate::obstacle::{Obstacle, KIND_BLOCK};
 use crate::shapes::{pt, quad_pts};
@@ -31,6 +37,8 @@ pub const WEST: u8 = 2;
 pub const SOUTH: u8 = 3;
 pub const TOP: u8 = 4;
 pub const UNDER: u8 = 5;
+
+const CORNER: f64 = 3.0; // where two walls of a house meet they take up this much of each other
 
 #[derive(Clone, Copy)]
 pub struct Built {
@@ -58,7 +66,31 @@ impl Built {
     }
 
     pub fn top(&self) -> f64 {
-        self.z + SIDE
+        self.z + if self.framed() { framing::tall(framing::kind_of(self.kind)) } else { SIDE }
+    }
+
+    // Is it a piece of a house (survival::framing)?
+    pub fn framed(&self) -> bool {
+        framing::is(self.kind)
+    }
+
+    // Half of what it takes up across its axis.
+    pub fn half(&self) -> f64 {
+        if self.framed() { framing::half_across(framing::kind_of(self.kind)) } else { HALF }
+    }
+
+    // An open door?
+    pub fn open(&self) -> bool {
+        self.framed() && framing::kind_of(self.kind) == framing::DOORWAY && self.turn & framing::OPEN != 0
+    }
+
+    // What of a piece of a house stops bodies, or sight.
+    fn solids(&self, bodies: bool) -> Solids {
+        if bodies { framing::bodies(self.kind, self.open()) } else { framing::blinds(self.kind, self.open()) }
+    }
+
+    fn solid(&self, s: &framing::Solid) -> Block {
+        Block::new(s.u.0, s.u.1, s.v.0, s.v.1, self.z + s.z.0, self.z + s.z.1)
     }
 
     // How far up the flight (u, v) is: -HALF at its foot.
@@ -100,7 +132,7 @@ impl Built {
 
     pub fn has(&self, x: f64, y: f64) -> bool {
         let (u, v) = self.local(x, y);
-        u.abs() <= HALF && v.abs() <= HALF
+        u.abs() <= HALF && v.abs() <= self.half()
     }
 
     // The place next to it on that side, for a block of the same frame.
@@ -122,11 +154,13 @@ impl Built {
             return false;
         }
         let (dx, dy) = (o.x - self.x, o.y - self.y);
-        // two squares: apart if they are along one of the four axes
+        let (one_v, two_v) = (self.half(), o.half());
+        let touch = if self.framed() || o.framed() { CORNER } else { 1.0 };
+        // two boxes: apart if they are along one of the four axes
         for a in [(self.ux, self.uy), (-self.uy, self.ux), (o.ux, o.uy), (-o.uy, o.ux)] {
-            let one = HALF * ((self.ux * a.0 + self.uy * a.1).abs() + (-self.uy * a.0 + self.ux * a.1).abs());
-            let two = HALF * ((o.ux * a.0 + o.uy * a.1).abs() + (-o.uy * a.0 + o.ux * a.1).abs());
-            if (dx * a.0 + dy * a.1).abs() > one + two - 1.0 {
+            let one = HALF * (self.ux * a.0 + self.uy * a.1).abs() + one_v * (-self.uy * a.0 + self.ux * a.1).abs();
+            let two = HALF * (o.ux * a.0 + o.uy * a.1).abs() + two_v * (-o.uy * a.0 + o.ux * a.1).abs();
+            if (dx * a.0 + dy * a.1).abs() > one + two - touch {
                 return false;
             }
         }
@@ -146,12 +180,90 @@ impl Built {
         o.rooftop = self.over;
         o
     }
+
+    // Is a body of radius r with its feet at z in what of a piece of a house stops bodies?
+    pub fn catches(&self, x: f64, y: f64, r: f64, z: f64) -> bool {
+        let (u, v) = self.local(x, y);
+        let s = self.solids(true);
+        (0..s.count).any(|k| {
+            let c = self.solid(&s.list[k]);
+            let (gu, gv) = (u - u.max(c.a0).min(c.a1), v - v.max(c.f0).min(c.f1));
+            Blocks::bars(&c, z) && gu * gu + gv * gv < r * r
+        })
+    }
+
+    // What a piece of a house still bears before there is a way through it.
+    pub fn holds(&self) -> f64 {
+        let (kind, count) = (framing::kind_of(self.kind), framing::stage_of(self.kind));
+        let mut hp = self.left * framing::strength(kind, count);
+        if kind == framing::DOORWAY && count == framing::BARRED {
+            hp -= framing::worn_by(self.turn);
+        }
+        if kind == framing::DOORWAY { (hp - framing::strength(kind, 1)).max(1.0) } else { hp }
+    }
+
+    // The same of a piece of a house, for each thing in it that stops bodies.
+    fn obstacles(&self, out: &mut Vec<Obstacle>) {
+        let s = self.solids(true);
+        for k in 0..s.count {
+            let c = self.solid(&s.list[k]);
+            let mut o = self.obstacle();
+            let (x, y) = self.world((c.a0 + c.a1) * 0.5, (c.f0 + c.f1) * 0.5);
+            o.x = x;
+            o.y = y;
+            o.hu = (c.a1 - c.a0) * 0.5;
+            o.hv = (c.f1 - c.f0) * 0.5;
+            o.z0 = c.z0;
+            o.top = c.z1;
+            out.push(o);
+        }
+    }
+}
+
+// The next stage of a piece of a house that is planned, and what was brought for it. `b.kind` is what it will be then.
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub b: Built,
+    pub filled: [u16; MAX_PARTS],
+    pub progress: f64, // seconds worked on it
+}
+
+impl Plan {
+    pub fn stage(&self) -> Stage {
+        framing::stage(framing::kind_of(self.b.kind), framing::stage_of(self.b.kind) - 1)
+    }
+
+    pub fn fed(&self) -> bool {
+        self.filled.iter().any(|n| *n > 0)
+    }
+
+    pub fn ready(&self) -> bool {
+        structure::all_fed(&self.stage(), &self.filled)
+    }
+
+    // What was brought, to be given back.
+    pub fn brought(&self) -> Vec<(ItemId, u16)> {
+        let s = self.stage();
+        (0..MAX_PARTS).map(|k| (s.parts[k].item, self.filled[k])).filter(|m| m.1 > 0).collect()
+    }
+}
+
+// A door on its way.
+#[derive(Clone, Copy)]
+pub struct Swing {
+    pub at: [f64; 3],
+    pub far: bool,  // the side it opens to
+    pub open: bool, // where it goes
+    pub done: f64,  // 0 to 1
 }
 
 pub struct Blocks {
     pub list: Vec<Built>,
     pub stamp: u64,
     pub camp: Vec<(u32, Obstacle)>, // the solid ones of what was crafted to stand somewhere, by number (survive_camp.rs sets it each step)
+    pub plans: Vec<Plan>,
+    pub swings: Vec<Swing>,
+    pub framed: bool, // is there a piece of a house among them?
     bins: Vec<Vec<u16>>, // which are in the squares that share a number
 }
 
@@ -165,7 +277,7 @@ fn bin_of(cx: i32, cy: i32) -> usize {
 
 impl Blocks {
     pub fn none() -> Blocks {
-        Blocks { list: Vec::new(), stamp: 0, camp: Vec::new(), bins: Vec::new() }
+        Blocks { list: Vec::new(), stamp: 0, camp: Vec::new(), plans: Vec::new(), swings: Vec::new(), framed: false, bins: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
@@ -175,6 +287,9 @@ impl Blocks {
     pub fn clear(&mut self) {
         self.list.clear();
         self.camp.clear();
+        self.plans.clear();
+        self.swings.clear();
+        self.framed = false;
         self.bins.clear();
         self.stamp = self.stamp.wrapping_add(1);
     }
@@ -197,6 +312,19 @@ impl Blocks {
         b
     }
 
+    // Piece `i` of a house is another now: a stage more or less, its door open or shut.
+    pub fn become_kind(&mut self, i: usize, kind: u8, turn: u8, left: f64) {
+        self.list[i].kind = kind;
+        self.list[i].turn = turn;
+        self.list[i].left = left;
+        self.stamp = self.stamp.wrapping_add(1);
+    }
+
+    // The plan that is for the place of this one.
+    pub fn plan_at(&self, b: &Built) -> Option<usize> {
+        self.plans.iter().position(|p| (p.b.x - b.x).abs() < 1.0 && (p.b.y - b.y).abs() < 1.0 && (p.b.z - b.z).abs() < 1.0)
+    }
+
     // After a change at (x, y): the squares, and which sides are covered there.
     fn sort(&mut self, x: f64, y: f64) {
         self.bins.clear();
@@ -207,14 +335,18 @@ impl Blocks {
             let b = bin_of(square(self.list[i].x), square(self.list[i].y));
             self.bins[b].push(i as u16);
         }
+        self.framed = self.list.iter().any(|b| b.framed());
         for i in self.pick(x - SIDE, x + SIDE, y - SIDE, y + SIDE) {
             let b = self.list[i];
+            if b.framed() {
+                continue;
+            }
             let mut hid = 0;
             for side in 0..6u8 {
                 let (x, y, z) = b.beside(side);
                 if let Some(k) = self.at(x, y, z) {
                     // (one that is turned, or a flight, leaves something to see)
-                    if self.list[k].kind != STAIRS && (self.list[k].ux - b.ux).abs() + (self.list[k].uy - b.uy).abs() < 0.01 {
+                    if self.list[k].kind != STAIRS && !self.list[k].framed() && (self.list[k].ux - b.ux).abs() + (self.list[k].uy - b.uy).abs() < 0.01 {
                         hid |= 1 << side;
                     }
                 }
@@ -224,7 +356,7 @@ impl Blocks {
     }
 
     // Those that may reach into the rectangle.
-    fn pick(&self, x0: f64, x1: f64, y0: f64, y1: f64) -> Vec<usize> {
+    pub(crate) fn pick(&self, x0: f64, x1: f64, y0: f64, y1: f64) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
         if self.list.len() == 0 {
             return out;
@@ -281,14 +413,14 @@ impl Blocks {
         false
     }
 
-    // The nearest one to (x, y) within `far` in plan that is about at the height z.
+    // The nearest cube to (x, y) within `far` in plan that is about at the height z.
     pub fn nearest(&self, x: f64, y: f64, z: f64, far: f64) -> Option<usize> {
         let mut best = far * far;
         let mut found = None;
         for i in self.pick(x - far, x + far, y - far, y + far) {
             let b = &self.list[i];
             let d = (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y);
-            if d < best && (b.z - z).abs() < far {
+            if d < best && (b.z - z).abs() < far && !b.framed() {
                 best = d;
                 found = Some(i);
             }
@@ -304,7 +436,7 @@ impl Blocks {
         for i in self.pick(x, x, y, y) {
             let b = &self.list[i];
             let (u, v) = b.local(x, y);
-            if u.abs() > HALF || v.abs() > HALF {
+            if u.abs() > HALF || v.abs() > b.half() {
                 continue;
             }
             let h = b.height(u, v);
@@ -320,12 +452,74 @@ impl Blocks {
         b.foot < z + TALL && b.height(u, v) > z + STEP_UP
     }
 
+    // The same of a part of a piece of a house.
+    fn bars(c: &Block, z: f64) -> bool {
+        c.z0 < z + TALL && c.z1 > z + STEP_UP
+    }
+
+    // Where a walker of radius r with its feet at z that goes straight from p to q first comes against a piece of a house, as a fraction of
+    // the way, and against which.
+    pub fn barrier(&self, p: (f64, f64), q: (f64, f64), z: f64, r: f64) -> Option<(f64, usize)> {
+        if !self.framed {
+            return None;
+        }
+        let mut best = 1.0;
+        let mut which = None;
+        for i in self.pick(p.0.min(q.0) - r, p.0.max(q.0) + r, p.1.min(q.1) - r, p.1.max(q.1) + r) {
+            let b = &self.list[i];
+            if !b.framed() {
+                continue;
+            }
+            let (pu, pv) = b.local(p.0, p.1);
+            let (qu, qv) = b.local(q.0, q.1);
+            let s = b.solids(true);
+            for k in 0..s.count {
+                let mut c = b.solid(&s.list[k]);
+                if !Blocks::bars(&c, z) {
+                    continue;
+                }
+                c.z0 = -1.0;
+                c.z1 = 1.0;
+                let t = enter_box([pu, pv, 0.0], [qu, qv, 0.0], &c, r);
+                if t < best || (t <= best && which.is_none()) {
+                    best = t;
+                    which = Some(i);
+                }
+            }
+        }
+        which.map(|i| (best, i))
+    }
+
+    // Nobody gets through a wall in one step, however fast: where one who would go from p to q is held up, if a wall is between.
+    pub fn hold(&self, p: (f64, f64), q: (f64, f64), z: f64) -> Option<(f64, f64)> {
+        let (t, _i) = self.barrier(p, q, z, 0.0)?;
+        if t <= 0.0 {
+            return None; // (in it already: it is pushed out)
+        }
+        let long = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt().max(1.0e-6);
+        let t = (t - 0.5 / long).max(0.0);
+        Some((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t))
+    }
+
     // Pushes a disc of radius r out of them. True if it moved.
     pub fn push(&self, x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
         let mut moved = false;
         for i in self.pick(*x - r, *x + r, *y - r, *y + r) {
             let b = &self.list[i];
             let (mut u, mut v) = b.local(*x, *y);
+            if b.framed() {
+                let s = b.solids(true);
+                for k in 0..s.count {
+                    let c = b.solid(&s.list[k]);
+                    if Blocks::bars(&c, z) && push_rect(&mut u, &mut v, r, &c) {
+                        let p = b.world(u, v);
+                        *x = p.0;
+                        *y = p.1;
+                        moved = true;
+                    }
+                }
+                continue;
+            }
             if !Blocks::stops(b, u.max(-HALF).min(HALF), v.max(-HALF).min(HALF), z) {
                 continue;
             }
@@ -348,6 +542,28 @@ impl Blocks {
         for i in self.pick(x - far, x + far, y - far, y + far) {
             let b = &self.list[i];
             let (u, v) = b.local(x, y);
+            if b.framed() {
+                let s = b.solids(true);
+                for k in 0..s.count {
+                    let c = b.solid(&s.list[k]);
+                    if !Blocks::bars(&c, z) {
+                        continue;
+                    }
+                    let q = b.world(u.max(c.a0).min(c.a1), v.max(c.f0).min(c.f1));
+                    let (gx, gy) = (q.0 - x, q.1 - y);
+                    let gap = (gx * gx + gy * gy).sqrt();
+                    if gap > far || (gap > 1.0e-6 && (gx * dx + gy * dy) / gap < door::BASH_AHEAD) {
+                        continue;
+                    }
+                    // (on the scale of the cubes', which goes by their middles)
+                    let d = (gap + HALF) * (gap + HALF);
+                    if d < best {
+                        best = d;
+                        found = Some(i);
+                    }
+                }
+                continue;
+            }
             let (nu, nv) = (u.max(-HALF).min(HALF), v.max(-HALF).min(HALF));
             if !Blocks::stops(b, nu, nv, z) {
                 continue;
@@ -371,7 +587,17 @@ impl Blocks {
     // ---- sight, shots and the camera ------------------------------------------------------------------------------------
 
     // Where the line from p to q first is in one of them grown by `grow`, as a fraction of it, and in which; 2 if in none.
+    // (One sees and shoots between the studs of a wall.)
     pub fn enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> (f64, usize) {
+        self.first(p, q, grow, false)
+    }
+
+    // The same for a blow or a car, which the studs stop too.
+    pub fn struck(&self, p: [f64; 3], q: [f64; 3]) -> (f64, usize) {
+        self.first(p, q, 0.0, true)
+    }
+
+    fn first(&self, p: [f64; 3], q: [f64; 3], grow: f64, bodies: bool) -> (f64, usize) {
         let grow = grow.max(SEAM);
         let mut best = 2.0;
         let mut which = 0;
@@ -379,6 +605,17 @@ impl Blocks {
             let b = &self.list[i];
             let (pu, pv) = b.local(p[0], p[1]);
             let (qu, qv) = b.local(q[0], q[1]);
+            if b.framed() {
+                let s = b.solids(bodies);
+                for k in 0..s.count {
+                    let t = enter_box([pu, pv, p[2]], [qu, qv, q[2]], &b.solid(&s.list[k]), grow);
+                    if t < best {
+                        best = t;
+                        which = i;
+                    }
+                }
+                continue;
+            }
             for k in 0..b.parts() {
                 let t = enter_box([pu, pv, p[2]], [qu, qv, q[2]], &b.part(k), grow);
                 if t < best {
@@ -390,13 +627,16 @@ impl Blocks {
         (best, which)
     }
 
-    // The block a ray from p to q meets first, how far along, and through which side; a flight counts as the whole cube. One that p is
+    // The cube a ray from p to q meets first, how far along, and through which side; a flight counts as the whole cube. One that p is
     // in is not met.
     pub fn met(&self, p: [f64; 3], q: [f64; 3]) -> Option<(usize, f64, u8)> {
         let mut best = 1.0;
         let mut found = None;
         for i in self.along(p, q) {
             let b = &self.list[i];
+            if b.framed() {
+                continue;
+            }
             let (pu, pv) = b.local(p[0], p[1]);
             let (qu, qv) = b.local(q[0], q[1]);
             let t = enter_box([pu, pv, p[2]], [qu, qv, q[2]], &Block::new(-HALF, HALF, -HALF, HALF, b.foot, b.top()), SEAM);
@@ -423,8 +663,12 @@ impl Blocks {
         for _turn in 0..3 {
             for i in self.pick(p[0] - room, p[0] + room, p[1] - room, p[1] + room) {
                 let b = &self.list[i];
-                for k in 0..b.parts() {
-                    let c = b.part(k);
+                let s = if b.framed() { Some(b.solids(false)) } else { None };
+                for k in 0..s.map(|s| s.count).unwrap_or(b.parts()) {
+                    let c = match &s {
+                        Some(s) => b.solid(&s.list[k]),
+                        None => b.part(k),
+                    };
                     if p[2] <= c.z0 - room || p[2] >= c.z1 + room {
                         continue;
                     }
@@ -445,7 +689,11 @@ impl Blocks {
             let b = &self.list[i];
             let far = r + SPAN;
             if (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) <= far * far {
-                out.push(b.obstacle());
+                if b.framed() {
+                    b.obstacles(out);
+                } else {
+                    out.push(b.obstacle());
+                }
             }
         }
         for (_id, o) in self.camp.iter() {
@@ -472,7 +720,9 @@ impl Blocks {
         for i in 0..self.list.len() {
             let b = &self.list[i];
             let far = (b.x - x).abs().max((b.y - y).abs());
-            if far < FAR {
+            if far < FAR && b.framed() {
+                frames::draw(self, i, ox, oy, far < NEAR, out);
+            } else if far < FAR {
                 draw_one(b, ox, oy, far < NEAR, i, out);
             }
         }
@@ -582,8 +832,12 @@ fn draw_one(b: &Built, ox: f64, oy: f64, near: bool, seed: usize, out: &mut Batc
 // The edges of a block that is not there yet, as thin bars.
 pub fn outline(b: &Built, ox: f64, oy: f64, col: Color, out: &mut Batch) {
     const W: f64 = 0.7;
-    for n in 0..b.parts() {
-        let c = b.part(n);
+    let s = if b.framed() { Some(b.solids(true)) } else { None };
+    for n in 0..s.map(|s| s.count).unwrap_or(b.parts()) {
+        let c = match &s {
+            Some(s) => b.solid(&s.list[n]),
+            None => b.part(n),
+        };
         let (lo, hi) = ([c.a0, c.f0, b.z.max(c.z0)], [c.a1, c.f1, c.z1]);
         for axis in 0..3 {
             for k in 0..4 {
