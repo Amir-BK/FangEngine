@@ -1555,6 +1555,10 @@ fn door_lured(c: &mut Check) {
         whole(&mut g);
         frame(&mut g, &input(0, 0));
         beat = beat.max(survival(&g).foes.list.iter().filter(|z| z.bash.beating()).count());
+        if beat > 0 {
+            // (now: a plain door holds six of them for three seconds, and inside they have the player at hand)
+            break;
+        }
     }
     let at_door = within(&g, &ids, out.0, out.1, 110.0);
     let z = g.world.footing(far.0, far.1);
