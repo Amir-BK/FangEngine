@@ -10,7 +10,7 @@ use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLAS
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3};
 use survival::{breaking, collapse};
-use worldgen::hash::{hash2, hash_int};
+use worldgen::hash::{hash2, hash_int, mixed};
 use worldgen::terrain::Ctx;
 
 use crate::breakwall::halves;
@@ -106,12 +106,36 @@ impl Soup {
     }
 }
 
+// What is left of a thing of this colour after a fire: black char, a little of what it was through it, here and there white ash. `burnt`: how much
+// of the house burnt (Ruin::burnt); `n` and `salt` say which triangle, so that it stays as it is while the piece moves.
+fn charred(col: Color, mat: u8, burnt: f32, n: usize, salt: f64) -> Color {
+    if burnt <= 0.0 {
+        return col;
+    }
+    let (h, g) = (mixed(n as f64, salt, 8801) as f32, mixed(n as f64, salt, 8802) as f32);
+    let m = mat & 31;
+    if h < 0.08 {
+        col.mix(Color::rgb(186, 182, 174), 0.85 * burnt)
+    } else if h < 0.2 {
+        col.mix(Color::rgb(108, 102, 95), 0.85 * burnt)
+    } else if m == MAT_WOOD {
+        col.mix(Color::rgb(19, 15, 12), burnt * (0.86 + 0.12 * g))
+    } else if m == MAT_BRICK || m == MAT_CONCRETE {
+        // (masonry is sooty, not burnt)
+        col.mix(Color::rgb(58, 48, 44), burnt * (0.45 + 0.35 * g))
+    } else {
+        col.mix(Color::rgb(33, 30, 28), burnt * (0.7 + 0.28 * g))
+    }
+}
+
 // From the house's frame to the renderer's about (ox, oy).
 struct Map {
     o: Vec3,
     a: Vec3,
     h: Vec3,
     f: Vec3,
+    burnt: f32, // the house was, this much
+    salt: f64,
 }
 
 impl Map {
@@ -123,7 +147,16 @@ impl Map {
             a: Vec3::new(-fy * 0.01, 0.0, fx * 0.01),
             h: Vec3::new(0.0, 0.01, 0.0),
             f: Vec3::new(fx * 0.01, 0.0, fy * 0.01),
+            burnt: 0.0,
+            salt: s.lcx + s.lcy,
         }
+    }
+
+    // As new(), of a house that has come down.
+    fn of(r: &Ruin, ox: f64, oy: f64) -> Map {
+        let mut map = Map::new(&r.spec, ox, oy);
+        map.burnt = r.burnt as f32;
+        map
     }
 
     fn at(&self, p: Vec3) -> Vec3 {
@@ -150,7 +183,11 @@ impl Map {
             }
             out.mat = if whole { l.mat } else { l.mat & !(MAT_LIT | MAT_INDOOR) };
             out.grain = GRAIN_NONE;
-            out.add_tri_pts(put(s.pts[t * 3]), put(s.pts[t * 3 + 1]), put(s.pts[t * 3 + 2]), l.col);
+            if self.burnt > 0.5 {
+                out.mat &= !MAT_LIT;
+            }
+            let col = charred(l.col, l.mat, self.burnt, t, self.salt + s.pts[0].x as f64);
+            out.add_tri_pts(put(s.pts[t * 3]), put(s.pts[t * 3 + 1]), put(s.pts[t * 3 + 2]), col);
         }
     }
 }
@@ -1644,12 +1681,12 @@ impl Broken {
 
     // What an open house had within, `down` under where it stood: drawn with the rest for the first INSIDE_SEEN seconds, until the walls are over it.
     pub fn within_of(&self, r: &Ruin, ox: f64, oy: f64, down: f32, out: &mut Batch) {
-        Map::new(&r.spec, ox, oy).emit(out, &self.inside, self.inside.look.len(), Quat::IDENTITY, Vec3::new(0.0, -down, 0.0), true);
+        Map::of(r, ox, oy).emit(out, &self.inside, self.inside.look.len(), Quat::IDENTITY, Vec3::new(0.0, -down, 0.0), true);
     }
 
     // All of it but that as it is `r.age` seconds after it gave way, about (ox, oy): as it stood at 0, as it lies from collapse::TAKES on.
     pub fn draw(&self, r: &Ruin, ox: f64, oy: f64, out: &mut Batch) {
-        let map = Map::new(&r.spec, ox, oy);
+        let map = Map::of(r, ox, oy);
         let heaped = r.heaped();
         map.emit(out, &self.stubs, self.stubs.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
         map.emit(out, &self.stay, self.stay.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
@@ -1668,7 +1705,7 @@ impl Broken {
 
     // The small stuff, for when one is near.
     pub fn small(&self, r: &Ruin, ox: f64, oy: f64, out: &mut Batch) {
-        Map::new(&r.spec, ox, oy).emit(out, &self.litter, self.litter.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
+        Map::of(r, ox, oy).emit(out, &self.litter, self.litter.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
     }
 
     // For the check (survivalcheck ruinlook): as it lies, how far the lowest corner of a piece is over what is under it (none should be), how far
@@ -1872,14 +1909,15 @@ impl Mound {
         // (within the walls it is a dusty floor in a dark room at first, and the pieces it is made of show as it comes up: who is in there sees it)
         let shown = (h * 5.0).min(1.0);
         let floor = Color::rgb(58, 50, 42);
-        for t in self.tris.iter() {
+        for (n, t) in self.tris.iter().enumerate() {
             let (a, b, c) = (at[t.0 as usize], at[t.1 as usize], at[t.2 as usize]);
             if a.y < under && b.y < under && c.y < under {
                 continue;
             }
             let early = shown < 1.0 && !self.pts[t.0 as usize].skirt && !self.pts[t.1 as usize].skirt && !self.pts[t.2 as usize].skirt;
             out.mat = if early && shown < 0.5 { MAT_DIRT | MAT_INDOOR } else { t.3.mat };
-            out.add_tri_pts(map.at(a), map.at(b), map.at(c), if early { floor.mix(t.3.col, shown) } else { t.3.col });
+            let col = charred(if early { floor.mix(t.3.col, shown) } else { t.3.col }, t.3.mat, map.burnt, n, map.salt);
+            out.add_tri_pts(map.at(a), map.at(b), map.at(c), col);
         }
     }
 }
@@ -1893,7 +1931,7 @@ pub fn within_down(r: &Ruin) -> f32 {
 
 // The heap and the stubs alone, for far off.
 pub fn coarse(r: &Ruin, pal: &Pal, ox: f64, oy: f64, out: &mut Batch) {
-    let map = Map::new(&r.spec, ox, oy);
+    let map = Map::of(r, ox, oy);
     let mut stubs = Soup::new();
     standing(r, pal, &mut stubs);
     map.emit(out, &stubs, stubs.look.len(), Quat::IDENTITY, Vec3::ZERO, true);

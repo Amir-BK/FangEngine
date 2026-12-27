@@ -862,6 +862,7 @@ pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f
         // where a tree has come down on it: the whole house is in the batch, its rooms among it
         crate::roofcut::add(b, before, &fr, ctx, pal, s, &walk.roofs, Some(&walk), true);
     }
+    crate::soot::add(b, before, &fr, s, doors);
     b.mat = MAT_PLAIN;
     walk
 }
@@ -1029,6 +1030,7 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
         crate::roofcut::add(b, first, &fr, ctx, pal, spec, &doors.roofs, None, detail);
         b.mat = MAT_PLAIN;
     }
+    crate::soot::add(b, first, &fr, spec, doors);
 }
 
 // The closed house as edit mode shows it before it stands (pointer.rs). No window of it is lit: which are is drawn by the house's name,

@@ -73,6 +73,7 @@ mod skydraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
+mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -1865,6 +1866,7 @@ fn run_offscreen(width: i32, height: i32) {
         }
 
         // the richer look draws the words on the GPU, over its finished picture (screen.rs)
+        scene.day.blaze.veil(&mut gpu); // (a house's smoke about the eye: under all the words)
         if gpu.look_on() && !hud_hidden() {
             scene.draw_markers(&mut gpu, &game, &mut screen);
             screen.draw(&mut gpu, &game, scale);
@@ -2153,6 +2155,7 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
     let hidden = hud_hidden();
     let look = gpu.look_on();
+    scene.day.blaze.veil(gpu); // (a house's smoke about the eye: under all the rest)
     if !hidden {
         scene.draw_markers(gpu, game, screen);
     }

@@ -228,6 +228,7 @@ pub struct Daylight {
     porch: Nearest,
     extra: Batch, // the points of light of far lamps and the porch lanterns, made anew each frame
     pub puffs: Vec<Puff>, // the flames and the smoke of the fires, in the richer look; dustdraw.rs draws them with the dust
+    pub blaze: crate::blazedraw::Blaze, // fire that goes from thing to thing
     beacon: Batch, // the radio tower's lamp and the glow round it
     halo: Batch,
     lit: f32,  // how bright that lamp is now
@@ -283,7 +284,7 @@ impl Daylight {
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
             extra: Batch::new(),
-            puffs: Vec::new(),
+            puffs: Vec::new(), blaze: crate::blazedraw::Blaze::new(),
             beacon: Batch::new(),
             halo: Batch::new(),
             lit: 0.0,
@@ -432,6 +433,10 @@ impl Daylight {
     pub fn apply(&mut self, gpu: &mut Gpu, game: &Game, camera_at: Vec3, forward: Vec3, env: &mut Environment) -> Result<(), String> {
         self.puffs.clear();
         if !self.on {
+            // the plain look has no light of the hour, but what burns is to be seen in it too: small flames and the sparks
+            self.extra = Batch::new();
+            self.blaze.frame(game, camera_at);
+            self.blaze.points(game, camera_at, false, &mut self.extra);
             return gpu.look_day(None);
         }
         let h = self.hours;
@@ -564,6 +569,12 @@ impl Daylight {
         self.extra = Batch::new();
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
+        self.blaze.frame(game, camera_at);
+        let count = self.blaze.lamps(game, camera_at, &mut self.block, count, night, self.calm);
+        if gpu.look_on() {
+            self.blaze.puffs(game, night, &mut self.puffs);
+        }
+        self.blaze.points(game, camera_at, gpu.look_on(), &mut self.extra);
         let count = self.fires(game, camera_at, count, gpu.look_on());
         let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
         let count = self.park_flame(game, camera_at, count);
@@ -999,7 +1010,8 @@ impl Daylight {
             push_batch(&self.halo, &mut self.verts);
             gpu.draw_beacon(&self.verts, (46.0 * self.lit) as u8);
         }
-        if !self.on || self.extra.triangle_count() == 0 {
+        // (with no hour's light there is nothing in `extra` but a fire's)
+        if self.extra.triangle_count() == 0 {
             return;
         }
         self.verts.clear();
@@ -1009,7 +1021,7 @@ impl Daylight {
 }
 
 // A small diamond facing the eye (`look` is from the eye to it).
-fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32, col: Color) {
+pub(crate) fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32, col: Color) {
     let side = look.cross(Vec3::new(0.0, 1.0, 0.0));
     let side = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
     let up = side.cross(look);

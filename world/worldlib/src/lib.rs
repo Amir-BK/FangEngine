@@ -17,6 +17,7 @@ pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
 pub mod cam;
+pub mod blazeshow; // what is seen of a fire: flames, smoke, light, sparks
 pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
@@ -145,6 +146,7 @@ pub mod skydive;
 pub mod slung;
 pub mod skypose;
 pub mod sounding;
+pub mod soot; // what a fire leaves on a house that still stands
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;
 pub mod provisions;

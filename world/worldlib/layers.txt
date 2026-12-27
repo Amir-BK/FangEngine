@@ -15,7 +15,7 @@ waves zombie_pose
 layer world
 chunk collide manyeyes world
 bridge deck eztree falls fardetail farbuildings farforest farhouses farmap farroads felled floors foliage groundcover grove hedge logdraw logs logwalk scatter
-breakwall civic civicrooms doors doorways flats furniture housechange housewalk indoors interior ladders pieces premises roofcut roofs ruindraw ruins spots stairlooks stairs wreck
+breakwall civic civicrooms doors doorways flats furniture housechange housewalk indoors interior ladders pieces premises roofcut roofs ruindraw ruins soot spots stairlooks stairs wreck
 airbase airfield barn carbox fishers landing landmarks lighthouse lodge memorial nightlights outposts parkedcars parks paving port port_cargo port_crane portside
 portside_looks roadsigns samples screens sheds ship sites skilift statuepark statuepark_figures statuepark_hall street terminal things tower town townprops townsign
 transmitter waterpoints wharf worldmap
@@ -38,7 +38,7 @@ survive_timber survive_window survive_within
 
 # The game that puts it all together, its keys, its sounds, and the editor.
 layer game
-afar airdrop commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
+afar airdrop blazeshow commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
 pointer_rooms royale shared slung sounding survive_sounds testmap weather_sounds wordsbreak
 
 # Links that go up, still to be undone.

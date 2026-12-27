@@ -2,7 +2,7 @@
 // zombies' voices. It hangs on Survival::events, on the feet of the figures as they are drawn and on a timer for every zombie near by.
 // It reads the game and changes nothing in it, and its dice are its own. sounding.rs puts what it finds into the frame's list.
 
-use fang::math::{cos, sin};
+use fang::math::{cos, sin, Vec3};
 use fang::rng::Rng;
 use survival::blast;
 use survival::breaking;
@@ -15,6 +15,7 @@ use survival::senses::Mind;
 use survival::timber;
 use survival::weapon;
 use worldgen::edits::chunk_of;
+use worldgen::hash::mixed;
 
 use crate::boatmodel::ROW;
 use crate::boats::Driven;
@@ -25,8 +26,9 @@ use crate::housechange;
 use crate::ladders::RUNG;
 use crate::mob::Mob;
 use crate::obstacle::Obstacle;
-use crate::sounding::ground;
+use crate::sounding::{ground, Emitter};
 use crate::survive::{Event, EventKind, Survival, CHEST};
+use crate::survive_blaze::What;
 use crate::survive_foes::{Foes, Zombie};
 
 const PLANTS: f32 = 0.02; // the phase of the walk, the jog and the sprint at which the left foot lands; the right one half a cycle later
@@ -55,6 +57,10 @@ const AT_ONCE: f64 = 2000.0; // within which it is heard as it happens (60 m); b
 const SOUND: f64 = 11400.0; // game units a second
 const CRACK_GONE: f64 = 12000.0; // game units beyond AT_ONCE over which the crack goes out of a blast and the low part is left
 const BLAST_KEEP: f32 = 7.0; // blast.patch's `once`
+const FIRE_KEY: u32 = 0x6000_0000; // and a number from the place: the loops of what burns
+const FIRE_HEARD: f32 = 150.0; // metres: no fire is heard from farther off
+const GROUP: f64 = 400.0; // game units: what burns out of doors nearer than this to each other is heard as one
+const BURST: f64 = 30.0; // seconds after which a house alight is open to the air, its windows out
 const BLASTS: [(&str, f32); 6] = [("grenade", 28.0), ("pipe", 34.0), ("charge", 70.0), ("gas", 42.0), ("fuel", 46.0), ("crash", 60.0)]; // by survival::blast's kinds: preset, and metres within which it is as loud as that
 
 // Why a sound may end before it is over.
@@ -668,7 +674,17 @@ impl Once {
             EventKind::Bursts => {
                 self.ring(game, "fire", "bottle", chest, 12.0, 1.0);
             }
-            EventKind::Catches | EventKind::Hisses => {} // (they have no sounds yet)
+            EventKind::Catches => {
+                // a room or a tree goes up louder than a plank; many at once are one noise
+                let large = e.amount as u8 == breaking::PARTITION || e.amount as u8 == breaking::TREE;
+                if self.rings.iter().filter(|r| r.patch == "fire" && r.preset != "bottle" && r.age < 0.5).count() < 2 {
+                    let (preset, near) = if large { ("room", 12.0) } else { ("catches", 6.0) };
+                    self.ring(game, "fire", preset, at, near, 1.0);
+                }
+            }
+            EventKind::Hisses => {
+                self.ring(game, "fire", "hiss", at, 5.0, 1.0);
+            }
             EventKind::Explodes => self.blast(game, s, e),
             EventKind::Lays => {
                 self.ring(game, "blast", "lay", chest, 4.0, 1.0);
@@ -1301,4 +1317,81 @@ impl Once {
             r.inputs.push(("mud", g.2));
         }
     }
+}
+
+// What burns is heard as long as it does: the nearest three of the houses alight and of the fires out of doors (those near each other are one),
+// each a loop of sounds/blaze.patch, the fainter the farther, and dull through walls (`walls`, Hz, and the share `keeps` of the loudness)
+// while they stand. `from_camera`: a point of the world as the mixer hears it.
+pub fn fires<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, indoors: bool, passes: f32, walls: f32, keeps: f32, out: &mut Vec<Emitter>) {
+    let s = match &game.survival {
+        Some(s) => s,
+        None => return,
+    };
+    if !s.blaze.any() {
+        return;
+    }
+    // (where, how big from 0 to 1, a house's and whether it is still closed up, and what names the loop)
+    let mut all: Vec<([f64; 3], f32, bool, bool, u32)> = Vec::new();
+    for house in s.blaze.houses.iter() {
+        let lot = (house.spec.lcx, house.spec.lcy);
+        let (mut at, mut n, mut oldest) = ([0.0; 3], 0, 0.0f64);
+        for p in s.blaze.parts.iter() {
+            if let What::Room { lot_x, lot_y, .. } = p.what {
+                if (lot_x, lot_y) == lot && p.alight() {
+                    for k in 0..3 {
+                        at[k] += p.at[k];
+                    }
+                    n += 1;
+                    oldest = oldest.max(p.age);
+                }
+            }
+        }
+        if n > 0 {
+            for k in 0..3 {
+                at[k] /= n as f64;
+            }
+            let size = (0.25 + n as f32 / 16.0).min(1.0);
+            all.push((at, size, true, oldest < BURST, named(lot.0, lot.1)));
+        }
+    }
+    // (by the squares of a grid, so that a loop keeps its name: the middle of what burns in the square, and how hard)
+    let mut groups: Vec<((f64, f64), [f64; 3], f64)> = Vec::new();
+    for p in s.blaze.parts.iter() {
+        if matches!(p.what, What::Room { .. }) || !p.alight() {
+            continue;
+        }
+        let square = ((p.at[0] / GROUP).floor(), (p.at[1] / GROUP).floor());
+        let v = p.vigour().max(0.01);
+        let at = [p.at[0] * v, p.at[1] * v, p.at[2] * v];
+        match groups.iter_mut().find(|g| g.0 == square) {
+            Some(g) => {
+                for k in 0..3 {
+                    g.1[k] += at[k];
+                }
+                g.2 += v;
+            }
+            None => groups.push((square, at, v)),
+        }
+    }
+    for g in groups.iter() {
+        let at = [g.1[0] / g.2, g.1[1] / g.2, g.1[2] / g.2];
+        all.push((at, (0.08 + g.2 as f32 * 0.12).min(0.6), false, false, named(g.0 .0, g.0 .1)));
+    }
+    let mut near: Vec<(f32, usize)> = all.iter().enumerate().map(|(k, f)| (from_camera(f.0[0], f.0[1], f.0[2]).length(), k)).filter(|f| f.0 < FIRE_HEARD).collect();
+    near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut scratch: Vec<Obstacle> = Vec::new();
+    let head = [game.ch.x, game.ch.y, game.ch.z + 50.0];
+    for &(_, k) in near.iter().take(3) {
+        let (at, size, house, closed, key) = all[k];
+        // (who is in the house that burns has no wall between)
+        let same = house && indoors && (at[0] - game.ch.x).abs() < GROUP && (at[1] - game.ch.y).abs() < GROUP;
+        let through = !same && (indoors || closed) && game.world.sight_blocked(head, [at[0], at[1], at[2].max(game.ch.z + 5.0)], &mut scratch).is_some();
+        let metres = if house { 6.0 + 8.0 * size } else { 2.0 + 6.0 * size };
+        out.push(Emitter { key: key, patch: "blaze", preset: if house { "house" } else { "open" }, at: from_camera(at[0], at[1], at[2]), motion: Vec3::ZERO, near: metres, gain: if through { keeps } else { 1.0 }, passes: if through { walls } else { passes }, side: None, once: None, inputs: vec![("size", size)] });
+    }
+}
+
+// The key of the loop of a fire at a place.
+fn named(x: f64, y: f64) -> u32 {
+    FIRE_KEY | (mixed(x.floor(), y.floor(), 7750) * 16_777_215.0) as u32
 }
