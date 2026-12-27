@@ -240,8 +240,8 @@ impl<'a> Out<'a> {
 
     // The dark column over it: it rises, drifts with the wind, thins out and is gone.
     fn column(&mut self, b: &Boom, l: &Look, col: Color, share: f64, larger: f64, wind: (f64, f64), room: f64) {
-        let many = ((if l.rolls { 34.0 } else if l.column > 60.0 { 24.0 } else { 14.0 }) * share) as usize + 4;
-        let lasts = if l.rolls { 6.0 } else if l.column > 60.0 { 2.6 } else { 0.9 }; // seconds smoke still comes: so long it is a column
+        let many = ((if l.rolls { 34.0 } else if l.column > 60.0 { 24.0 } else { 20.0 }) * share) as usize + 4;
+        let lasts = if l.rolls { 6.0 } else if l.column > 60.0 { 2.6 } else { 2.2 }; // seconds smoke still comes: so long it is a column
         for k in 0..many {
             let n = k + 300;
             let start = if l.rolls { 0.5 } else { 0.06 } + lasts * (k as f64 + draws(b.id, n, 1)) / many as f64;

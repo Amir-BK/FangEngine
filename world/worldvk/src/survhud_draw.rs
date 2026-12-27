@@ -1234,7 +1234,7 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         if s.blasts.held > 0.0 {
             let goes = if blast::throw(what).speed > 0.0 { "throw" } else { "lay" };
             let line = ["let go", goes, "right", "put back", "wheel", "next"];
-            let foot = gpu.height() - (44.0 * l.u) as i32; // over the line of keys
+            let foot = gpu.height() - (96.0 * l.u) as i32; // over the hotbar, under what E would do
             crate::screen::keys_at(gpu, foot, l.u, 1.0, if kinds > 1 { &line } else { &line[0..4] });
         }
     }
