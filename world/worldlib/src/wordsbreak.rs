@@ -50,7 +50,7 @@ impl Game {
     // lengths K (from 0), and with `breaks K ...` it lies at once and is broken before them; with `snaps K` it breaks before K when it comes down (0: not
     // at all).
     pub fn fell_word(&mut self, arg: &str, eye: [f64; 3], dir: [f64; 3]) -> String {
-        let usage = "fell, fell X Y, fell X Y turn DEGREES (notch PERCENT, less LENGTH ..., breaks LENGTH ..., snaps LENGTH)".to_string();
+        let usage = "fell, fell X Y, fell X Y turn DEGREES (notch PERCENT, less LENGTH ..., breaks LENGTH ..., snaps LENGTH, burnt)".to_string();
         let mut at: Vec<f64> = Vec::new();
         let mut turn: Vec<f64> = Vec::new();
         let mut notch: Vec<f64> = Vec::new();
@@ -58,9 +58,11 @@ impl Game {
         let mut breaks: Vec<f64> = Vec::new();
         let mut snaps: Vec<f64> = Vec::new();
         let mut lies = false;
+        let mut burnt = false; // it has burnt: black and bare, as after a fire
         let mut group = 0;
         for w in arg.split_whitespace() {
             match w {
+                "burnt" => burnt = true,
                 "turn" => group = 1,
                 "notch" => group = 2,
                 "less" => {
@@ -118,6 +120,7 @@ impl Game {
         }
         let last = self.world.logs.list.len() - 1;
         let l = &mut self.world.logs.list[last];
+        l.burnt = burnt;
         // (the lengths a word names are those a tree of this height has)
         if snaps.len() == 1 || lies {
             l.snaps = 0;
@@ -153,13 +156,23 @@ impl Game {
     pub fn raze_word(&mut self, arg: &str, eye: [f64; 3], dir: [f64; 3]) -> String {
         let mut at: Vec<f64> = Vec::new();
         let (mut cracks, mut lies) = (false, false);
+        let mut burnt: Option<f64> = None; // how much of it has burnt
+        let mut told = false; // the next number is that
         for w in arg.split_whitespace() {
             match w {
                 "cracks" => cracks = true,
                 "lies" => lies = true,
+                "burnt" => {
+                    burnt = Some(1.0);
+                    told = true;
+                }
                 _ => match w.parse::<f64>() {
+                    Ok(v) if told => {
+                        burnt = Some(v.max(0.0).min(1.0));
+                        told = false;
+                    }
                     Ok(v) => at.push(v),
-                    Err(_) => return "raze, raze X Y (cracks, lies)".to_string(),
+                    Err(_) => return "raze, raze X Y (cracks, lies, burnt SHARE)".to_string(),
                 },
             }
         }
@@ -176,6 +189,10 @@ impl Game {
         }
         if !self.world.raze(&s, (eye[0], eye[1])) {
             return "this world takes no more changes".to_string();
+        }
+        if let Some(share) = burnt {
+            let last = self.world.ruins.list.len() - 1;
+            self.world.ruins.list[last].burnt = share;
         }
         if lies {
             let last = self.world.ruins.list.len() - 1;

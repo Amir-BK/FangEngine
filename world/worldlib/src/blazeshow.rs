@@ -550,8 +550,8 @@ impl<'a> Build<'a> {
                 let turn = 3.14159 * (0.15 + 0.7 * r(1));
                 let thick = l.thick(h) * 0.98;
                 let side = cosf(turn) * thick;
-                let heat = left * (0.45 + 0.25 * sinf(self.t * (1.3 + r(2)) + r(3) * 6.283));
-                self.show.sparks.push(Spark { at: [p[0] - l.uy * side, p[1] + l.ux * side, p[2] + sinf(turn) * thick], half: 0.8 + 1.4 * r(4) * left, heat: heat as f32 });
+                let heat = left * (0.28 + 0.2 * sinf(self.t * (1.3 + r(2)) + r(3) * 6.283));
+                self.show.sparks.push(Spark { at: [p[0] - l.uy * side, p[1] + l.ux * side, p[2] + sinf(turn) * thick], half: 0.6 + 1.0 * r(4) * left, heat: heat as f32 });
             }
         }
     }
