@@ -26,6 +26,7 @@ mod flow;
 mod fight;
 mod fit;
 mod foes;
+mod cabin;
 mod camp;
 mod fortify;
 mod hardcore;
@@ -134,6 +135,7 @@ fn main() {
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }
     if part("crash") { crash::run(&mut c); }
+    if part("cabin") { cabin::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }
     if part("camp") { camp::run(&mut c); }

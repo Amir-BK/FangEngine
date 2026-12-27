@@ -24,6 +24,7 @@ pub mod bridge;
 pub mod carbody;
 pub mod carbox; // a car as a box on the ground
 pub mod blocks;
+pub mod cellways;
 pub mod logfly; // and one that a car has struck, in flight
 pub mod logs; // the trees that have been felled
 pub mod logwalk; // and a log as something in the way
@@ -101,6 +102,7 @@ pub mod flightkeys;
 pub mod floors; // what is under a place
 pub mod flightshown;
 pub mod foliage;
+pub mod frames;
 pub mod furniture;
 pub mod game;
 pub mod gfx;
@@ -208,6 +210,7 @@ pub mod survive_build;
 pub mod survive_craft;
 pub mod survive_camp; // what stands in the world of one's own making, and is used there
 pub mod survive_fortify;
+pub mod survive_raise;
 pub mod splinters; // and what is seen and heard of it when they do (felled.rs)
 pub mod survive_debris;
 pub mod survive_haunt;

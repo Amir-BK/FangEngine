@@ -684,9 +684,12 @@ in it: sneak, or get out. **E** with a bottle or canteen of water puts out what 
 wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
 What you build stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
-**Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row of FORTIFY beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
+**Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row of BUILD beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
 a beam behind the door, and costs nothing; T again takes the plan back. **E** brings the wood, nails, scrap and tape you have, and holding it hammers, which is heard. Holding E at a finished piece takes it down again. For a door's beam use **B** instead: held it builds, pressed it puts the
 beam in place, and E lifts it. Where a door was beaten down, hold **B** in the doorway to board it up. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
+**A house of your own** (single player): press **T** in the open, or click Floor, Wall, Doorway or Window wall beside the open bag. A see-through piece shows where it goes; the left button plans it, the wheel changes the piece, the right button drops a plan, and **T** ends planning. Then **E** brings the
+materials and, held, builds: studs first, then planks, and a door in a doorway. **T** at a wall plans metal on it, at a window wall boards. **E** opens and shuts your door, **B** bars it from inside. Zombies walk in where it is open, and beat on the weakest place where it is not. To take a piece down, press **T**
+away from it, as if to plan another, and then hold the right button on it. There are no roofs yet.
 **A camp:** the list beside the open bag (**I**) also has a storage crate, a rain barrel, a campfire, spikes, a workbench and a work light. Click one, then **E** brings what it takes and, held, builds it. **E** opens the crate, which keeps what you put in it even after you die, and drinks from the
 barrel, which fills when it rains, or fills an empty bottle or canteen there. Hold **B** to take one down again. A fire is seen from afar at night, by zombies too.
 "Blueprint Building" in the menu (Audio & HUD) or `FANG_BLUEPRINT_BUILD=0` turns building off.

@@ -6,7 +6,9 @@
 //
 // The text, one thing a line, every number written so that it is read as the same one:
 //   world NAME SWITCHES                                     which world it is of: in another one nothing of it is taken
-//   block KIND X Y UX UY Z FOOT TURN OVER LEFT
+//   block KIND X Y UX UY Z FOOT TURN OVER LEFT              a cube, or a piece of a house of one's own (survival::framing),
+//   frame KIND X Y UX UY Z FOOT TURN OVER LEFT FED FED FED PROGRESS
+//                                                           and what was brought to the plan of one, or of its next stage
 //   door LOTX LOTY N FRONT OPEN HP BARRED MENDS
 //   wall LOTX LOTY FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LEFT
 //   fort LOTX LOTY KIND FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LOW STAGE HP WHOLE PLANNED FED FED FED PROGRESS ON X Y Z
@@ -35,12 +37,13 @@ use survival::bag::{self, Entry, Stack, INSIDE};
 use survival::building;
 use survival::camp;
 use survival::craft;
+use survival::framing;
 use survival::item;
 use survival::structure;
 use survival::timber;
 use worldgen::edits;
 
-use crate::blocks::Built;
+use crate::blocks::{Built, Plan};
 use crate::breakwall::WallHole;
 use crate::doors::{Burnt, DoorRecord};
 use crate::eztree;
@@ -82,20 +85,39 @@ fn flag(w: &mut SplitWhitespace) -> Option<bool> {
 }
 
 fn block_of(w: &mut SplitWhitespace) -> Option<Built> {
+    let kind = whole(w, 255.0).map(|k| k as u8).filter(|k| building::known(*k))?;
     let b = Built {
-        kind: whole(w, (building::KINDS - 1) as f64)? as u8,
+        kind: kind,
         x: number(w)?,
         y: number(w)?,
         ux: number(w)?,
         uy: number(w)?,
         z: number(w)?,
         foot: number(w)?,
-        turn: whole(w, 3.0)? as u8,
+        turn: whole(w, if framing::is(kind) { 255.0 } else { 3.0 })? as u8,
         over: flag(w)?,
         left: number(w)?,
         hid: 0,
     };
     if (b.ux * b.ux + b.uy * b.uy - 1.0).abs() < 1.0e-3 && b.left > 0.0 && b.left <= 1.0 { Some(b) } else { None }
+}
+
+fn frame_of(w: &mut SplitWhitespace) -> Option<Plan> {
+    let b = block_of(w)?;
+    if !b.framed() || framing::stage_of(b.kind) > framing::stages(framing::kind_of(b.kind)) {
+        return None;
+    }
+    let mut p = Plan { b: b, filled: [0; structure::MAX_PARTS], progress: 0.0 };
+    let s = p.stage();
+    for k in 0..structure::MAX_PARTS {
+        p.filled[k] = whole(w, s.parts[k].count as f64)? as u16;
+    }
+    p.progress = number(w)?.max(0.0).min(s.seconds);
+    if p.fed() { Some(p) } else { None }
+}
+
+fn block_text(b: &Built) -> String {
+    format!("{} {} {} {} {} {} {} {} {} {}", b.kind, b.x, b.y, b.ux, b.uy, b.z, b.foot, b.turn, bit(b.over), b.left)
 }
 
 fn door_of(w: &mut SplitWhitespace) -> Option<DoorRecord> {
@@ -294,6 +316,7 @@ impl World {
     // Is (x, y) near enough to something built that it stays as it is?
     pub fn is_kept(&self, x: f64, y: f64) -> bool {
         self.blocks.list.iter().any(|b| (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) < ROUND * ROUND)
+            || self.blocks.plans.iter().any(|p| p.fed() && (p.b.x - x) * (p.b.x - x) + (p.b.y - y) * (p.b.y - y) < ROUND * ROUND)
             || self.doors.forts.iter().any(|f| f.counts() && (f.x - x) * (f.x - x) + (f.y - y) * (f.y - y) < ROUND * ROUND)
     }
 
@@ -310,11 +333,13 @@ impl World {
     // A new life: all is whole and shut again, but for what is round something built.
     pub fn renew(&mut self) {
         self.raise_ruins(false);
-        if !self.blocks.any() && !self.doors.forts.iter().any(|f| f.counts()) {
+        if !self.has_built() {
             self.reset_doors();
             return;
         }
         let blocks = self.blocks.list.clone();
+        let mut plans = self.blocks.plans.clone();
+        plans.retain(|p| p.fed());
         let mut doors = self.doors.list.clone();
         let mut walls = self.doors.holes.clone();
         let mut open = self.doors.roofs.clone();
@@ -333,7 +358,7 @@ impl World {
         doused.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         self.reset_doors();
         self.put_burnt(burnt, doused);
-        self.put_kept(blocks, doors, walls, open, pieces, forts);
+        self.put_kept(blocks, plans, doors, walls, open, pieces, forts);
     }
 
     // What of its houses is black, in a world that has nothing of the kind.
@@ -348,10 +373,26 @@ impl World {
         self.doors.doused = doused;
     }
 
+    // Does something stand in this world that a player built, or was something brought for it?
+    fn has_built(&self) -> bool {
+        self.blocks.any() || self.blocks.plans.iter().any(|p| p.fed()) || self.doors.forts.iter().any(|f| f.counts())
+    }
+
     // Puts what was kept into a world that has nothing of the kind.
-    fn put_kept(&mut self, blocks: Vec<Built>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, open: Vec<RoofHole>, pieces: Vec<Wreck>, forts: Vec<Fort>) {
+    fn put_kept(&mut self, blocks: Vec<Built>, plans: Vec<Plan>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, open: Vec<RoofHole>, pieces: Vec<Wreck>, forts: Vec<Fort>) {
         for b in blocks {
             self.blocks.add(b);
+        }
+        for p in plans {
+            // (what goes on a piece only on that one)
+            let n = framing::stage_of(p.b.kind);
+            let fits = match self.blocks.at(p.b.x, p.b.y, p.b.z).map(|i| self.blocks.list[i].kind) {
+                Some(k) => framing::is(k) && n > 1 && framing::stage_of(k) == n - 1,
+                None => n == 1,
+            };
+            if fits && self.blocks.plan_at(&p.b).is_none() {
+                self.blocks.plans.push(p);
+            }
         }
         // the houses there are made again with it
         let mut lots: Vec<(f64, f64)> = Vec::new();
@@ -403,13 +444,16 @@ impl Game {
         let w = &self.world;
         let mut s = String::new();
         let crafted = self.survival.as_ref().map(|v| v.craft.props.len() > 0 || v.craft.blueprints.iter().any(|b| b.filled.iter().any(|n| *n > 0))).unwrap_or(false);
-        if !w.blocks.any() && !w.doors.forts.iter().any(|f| f.counts()) && !crafted {
+        if !w.has_built() && !crafted {
             return s;
         }
         let lot = |x: f64, y: f64| -> bool { w.is_kept(x, y) || w.doors.forts.iter().any(|f| f.counts() && f.lot_x == x && f.lot_y == y) };
         s.push_str(&format!("world {}\n", self.mark()));
         for b in w.blocks.list.iter() {
-            s.push_str(&format!("block {} {} {} {} {} {} {} {} {} {}\n", b.kind, b.x, b.y, b.ux, b.uy, b.z, b.foot, b.turn, bit(b.over), b.left));
+            s.push_str(&format!("block {}\n", block_text(b)));
+        }
+        for p in w.blocks.plans.iter().filter(|p| p.fed()) {
+            s.push_str(&format!("frame {} {} {} {} {}\n", block_text(&p.b), p.filled[0], p.filled[1], p.filled[2], p.progress));
         }
         for r in w.doors.list.iter() {
             if lot(r.lot_x, r.lot_y) {
@@ -510,6 +554,7 @@ impl Game {
     // world's. A line that makes no sense is passed over.
     pub fn take_kept(&mut self, text: &str) -> usize {
         let mut blocks: Vec<Built> = Vec::new();
+        let mut frames: Vec<Plan> = Vec::new();
         let mut doors: Vec<DoorRecord> = Vec::new();
         let mut walls: Vec<WallHole> = Vec::new();
         let mut roofs: Vec<RoofHole> = Vec::new();
@@ -543,6 +588,7 @@ impl Game {
             }
             match word {
                 "block" => blocks.extend(block_of(&mut w)),
+                "frame" => frames.extend(frame_of(&mut w)),
                 "door" => doors.extend(door_of(&mut w)),
                 "wall" => walls.extend(wall_of(&mut w)),
                 "roof" => roofs.extend(hole_of(&mut w)),
@@ -596,12 +642,12 @@ impl Game {
                 _ => {}
             }
         }
-        let built = blocks.len() + forts.len() + props.len() + plans.len();
+        let built = blocks.len() + frames.len() + forts.len() + props.len() + plans.len();
         if built == 0 {
             return 0;
         }
         self.world.put_burnt(burnt, doused);
-        self.world.put_kept(blocks, doors, walls, roofs, pieces, forts);
+        self.world.put_kept(blocks, frames, doors, walls, roofs, pieces, forts);
         // (before what lies about, some of which lies on their rubble)
         self.world.raze_again(&ruined, (self.ch.x, self.ch.y));
         for r in self.world.ruins.list.iter_mut() {

@@ -92,7 +92,7 @@ pub struct Loot {
     rummaged: Vec<Stored>,            // what NPCs left on a zombie's body that the player has not searched (survive_npcday.rs)
     pub shelves: Shelves,             // the things and fronts of the houses
     pub(crate) started: bool,         // the things near the start are there
-    target: Option<Target>,           // what E would do
+    pub(crate) target: Option<Target>,           // what E would do
     pub(crate) source: Option<Target>, // of the search or the window
     pending: Vec<Stack>,              // what the search under way will find
     from_x: f64,                      // where it began
@@ -1774,7 +1774,9 @@ impl Survival {
             self.door = self.find_door(world, score);
             if s.keys.interact && !self.loot.closed {
                 let boards = self.fort.first; // (what is looked at goes before a door beside it)
-                if let Some(u) = self.door.filter(|_u| !boards) {
+                if self.raise_early() && self.raise_use(world) {
+                    // (a plan or a door of one's own house, looked at)
+                } else if let Some(u) = self.door.filter(|_u| !boards) {
                     self.use_door(world, u);
                     self.door = self.find_door(world, score);
                 } else if self.craft.target.is_some() || self.craft.target_prop.is_some() {
@@ -1786,10 +1788,12 @@ impl Survival {
                     }
                 } else if self.fort_use(world) {
                     // (that was for a plan on a window or a hole)
+                } else if self.raise_use(world) {
+                    // (and that for one of a house of one's own, or its door)
                 } else if let Some(t) = self.loot.target {
                     self.use_target(t);
                     self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
-                } else {
+                } else if !self.raise_lacks() {
                     self.fort_undo();
                 }
             }
@@ -1819,6 +1823,9 @@ impl Survival {
             }
             return Some(if self.signal.full() { "Switch the tower back to its hum" } else { "Switch the tower to full power" }.to_string());
         }
+        if let Some(words) = self.raise_prompt(true).filter(|_w| self.raise_early()) {
+            return Some(words);
+        }
         if let Some(u) = self.door.as_ref().filter(|_u| !self.fort.first) {
             if let Some(words) = self.fort_door_prompt() {
                 return Some(words);
@@ -1831,12 +1838,12 @@ impl Survival {
         if let Some(cp) = self.craft_prompt() {
             return Some(cp);
         }
-        if let Some(words) = self.fort_prompt(true) {
+        if let Some(words) = self.fort_prompt(true).or_else(|| self.raise_prompt(true)) {
             return Some(words);
         }
         let t = match self.loot.target {
             Some(t) => t,
-            None => return self.fort_prompt(false),
+            None => return self.raise_prompt(false).or_else(|| self.fort_prompt(false)),
         };
         let mut words = String::new();
         if let Some(w) = self.loot.shelves.words(&t) {

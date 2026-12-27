@@ -657,6 +657,9 @@ impl Survival {
             if touching && world.sight_blocked(chest, [z.x, z.y, z.z + CHEST * kind.scale], &mut self.scratch).is_some() {
                 continue;
             }
+            if !touching && world.blocks.shields(from, to, z.x, z.y) {
+                continue;
+            }
             targets.push(weapon::Target { x: z.x, y: z.y, z: z.z, radius: kind.radius, scale: kind.scale });
             index.push(i);
         }
@@ -672,6 +675,9 @@ impl Survival {
                 continue;
             }
             if touching && world.sight_blocked(chest, [o.x, o.y, o.z + CHEST * o.scale], &mut self.scratch).is_some() {
+                continue;
+            }
+            if !touching && world.blocks.shields(from, to, o.x, o.y) {
                 continue;
             }
             targets.push(o);

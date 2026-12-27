@@ -110,7 +110,11 @@ fn doors(g: &Game) -> u64 {
         m.long(b.y);
         m.long(b.z);
         m.long(b.left);
+        if b.framed() {
+            m.int(b.turn as i64);
+        }
     }
+    crate::survive_raise::mix(&g.world.blocks.plans, &mut m);
     // (nothing where no tree has been felled)
     for l in g.world.logs.list.iter() {
         m.long(l.x);

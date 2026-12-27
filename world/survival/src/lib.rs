@@ -16,6 +16,7 @@ pub mod crash;
 pub mod door;
 pub mod fit;
 pub mod foe;
+pub mod framing;
 pub mod item;
 pub mod loot;
 pub mod mode;

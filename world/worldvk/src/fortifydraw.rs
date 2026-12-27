@@ -6,10 +6,12 @@ use fang::batch::Batch;
 use fang::color::Color;
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
-use survival::structure;
+use survival::framing;
+use survival::structure::{self, Stage};
 use worldlib::game::Game;
 use worldlib::invwin;
 use worldlib::survive::Survival;
+use worldlib::survive_raise;
 
 use crate::craftdraw;
 use crate::survhud::{Layout, Rect};
@@ -26,11 +28,16 @@ const AMBER: Color = Color { r: 255, g: 215, b: 105 };
 
 // After everything opaque.
 pub fn ghost(gpu: &mut Gpu, game: &Game, verts: &mut Vec<Vertex>) {
-    if game.survival.is_none() || !game.world.doors.forts.iter().any(|f| f.planned) {
+    let s = match &game.survival {
+        Some(s) => s,
+        None => return,
+    };
+    if !s.building.on && game.world.blocks.plans.is_empty() && !game.world.doors.forts.iter().any(|f| f.planned) {
         return;
     }
     let mut batch = Batch::new();
     game.world.draw_fort_plans(game.ox, game.oy, &mut batch);
+    s.draw_raise_spot(game.ox, game.oy, &mut batch);
     if batch.triangle_count() == 0 {
         return;
     }
@@ -41,6 +48,18 @@ pub fn ghost(gpu: &mut Gpu, game: &Game, verts: &mut Vec<Vertex>) {
     }
 }
 
+// The rows of the list: what goes on an opening, and then what a house of one's own is built from.
+const ROWS: u8 = structure::KINDS + framing::PLACED;
+
+// What a row asks for, what it is called, and its first stage.
+fn entry(k: u8) -> (u8, &'static str, Stage) {
+    if k < structure::KINDS {
+        return (k, structure::name(k), structure::stage(k, 0));
+    }
+    let kind = k - structure::KINDS;
+    (survive_raise::ASK + kind, framing::name(kind), framing::stage(kind, 0))
+}
+
 fn unit(inv: &invwin::Layout) -> f32 {
     ((inv.h as f32) / 720.0).min((inv.w as f32) / 1100.0).max(0.7)
 }
@@ -49,7 +68,7 @@ fn unit(inv: &invwin::Layout) -> f32 {
 fn list_rect(s: &Survival, inv: &invwin::Layout) -> Option<Rect> {
     let over = craftdraw::sketches_rect(inv, s.recipes())?;
     let u = unit(inv);
-    let high = (6.0 * u) as i32 * 2 + inv.title + (structure::KINDS as i32) * (24.0 * u) as i32;
+    let high = (6.0 * u) as i32 * 2 + inv.title + (ROWS as i32) * (24.0 * u) as i32;
     let y = if over.y + over.h + 6 + high <= inv.h - 4 { over.y + over.h + 6 } else { over.y - 6 - high };
     if y < 4 { None } else { Some(Rect { x: over.x, y: y, w: over.w, h: high }) }
 }
@@ -67,9 +86,9 @@ pub fn clicked(s: &Survival, inv: &invwin::Layout, x: i32, y: i32) -> Option<u8>
         return None;
     }
     let panel = list_rect(s, inv)?;
-    for k in 0..structure::KINDS {
+    for k in 0..ROWS {
         if row(panel, inv, k).has(x, y) {
-            return Some(k);
+            return Some(entry(k).0);
         }
     }
     None
@@ -93,14 +112,15 @@ pub fn draw_list(gpu: &mut Gpu, s: &Survival, win: &invwin::Window, inv: &invwin
     };
     let pad = (6.0 * unit(inv)) as i32;
     gpu.hud_panel(panel.x, panel.y, panel.w, panel.h, BLACK, 0.72);
-    let (head, col) = if s.fort.notice_left > 0.0 { (s.fort.notice, AMBER) } else { ("FORTIFY", WHITE) };
+    let (head, col) = if s.fort.notice_left > 0.0 { (s.fort.notice, AMBER) } else { ("BUILD", WHITE) };
     let hs = fitting(gpu, if s.fort.notice_left > 0.0 { inv.small } else { inv.text }, head, panel.w - 2 * pad - 4);
     gpu.hud_label(panel.x + pad + 2, panel.y + pad + (inv.title - 7 * hs) / 2, hs, col, 1.0, head);
     gpu.hud_panel(panel.x + pad, panel.y + pad + inv.title - 3, panel.w - 2 * pad, 2, WHITE, 0.45);
-    for k in 0..structure::KINDS {
+    for k in 0..ROWS {
         let r = row(panel, inv, k);
-        let first = structure::stage(k, 0);
-        let here = s.fort.offers[k as usize];
+        let (_asks, name, first) = entry(k);
+        // (a house is begun anywhere)
+        let here = k >= structure::KINDS || s.fort.offers[k as usize];
         let have = first.parts.iter().all(|p| s.bag.count(p.item) >= p.count as u32);
         let hover = win.by_mouse && r.has(win.px, win.py);
         gpu.hud_panel(r.x, r.y, r.w, r.h, WHITE, if hover { 0.24 } else { 0.08 });
@@ -117,7 +137,6 @@ pub fn draw_list(gpu: &mut Gpu, s: &Survival, win: &invwin::Window, inv: &invwin
         }
         let cs = fitting(gpu, inv.small, &cost, r.w / 2);
         let cw = gpu.hud_label_width(cs, &cost);
-        let name = structure::name(k);
         let ns = fitting(gpu, inv.small, name, r.w - cw - 12);
         let alpha = if here { 1.0 } else { 0.62 };
         gpu.hud_label(r.x + 4, r.y + (r.h - 7 * ns) / 2, ns, if !here { GREY } else if have { GREEN } else { WHITE }, alpha, name);

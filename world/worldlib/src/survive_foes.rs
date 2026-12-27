@@ -25,6 +25,7 @@ use worldgen::roads::Town;
 use crate::digest::Mix;
 use crate::lying;
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
+use crate::cellways::Cells;
 use crate::character::Boom;
 use crate::character::{Character, SWIM_IN};
 use crate::breakwall::{self, Length, WallHit};
@@ -375,6 +376,7 @@ pub struct Foes {
     cell_pos: Vec<u32>,
     cell_items: Vec<u32>,
     graphs: Vec<Graph>,
+    cells: Cells, // and the ways through what players have built
     rooms: Rooms,
     graph_tick: u32,
     siege: Siege, // who is at which way into a house
@@ -468,7 +470,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, kept: false, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, siege: Siege::new(), doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, kept: false, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), cells: Cells::new(), rooms: Rooms::new(), graph_tick: 0, siege: Siege::new(), doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -728,6 +730,7 @@ impl Foes {
         }
         self.graphs.clear();
         self.rooms.clear();
+        self.cells.clear();
     }
 
     // Furniture changed (survive.rs, follow_furniture) and the chunks are built again: everybody who stands in a piece that stops
@@ -749,12 +752,14 @@ impl Foes {
         }
         self.graphs.clear();
         self.rooms.clear();
+        self.cells.clear();
     }
 
     // The ways through houses are found anew where somebody walks.
     pub(crate) fn forget_ways(&mut self) {
         self.graphs.clear();
         self.rooms.clear();
+        self.cells.clear();
     }
 
     // Then, when the chunks are built again: everybody, in the world or waiting, and the bodies.
@@ -785,6 +790,7 @@ impl Foes {
         }
         self.graphs.clear();
         self.rooms.clear();
+        self.cells.clear();
     }
 
     // Is there a record of the chunk, and at which place is it (or would it be)?
@@ -3775,6 +3781,12 @@ impl Survival {
                             None if z.rung == ALOFT => (z.goal_x, z.goal_y, true),
                             None => route(&mut self.foes.graphs, &mut self.foes.graph_tick, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal, if looking { None } else { Some(Wits { sills: z.kind != foe::BRUTE, pathed: z.pathed, rooms: &mut self.foes.rooms, scratch: &mut self.scratch }) }),
                         };
+                        // (what the player has built outdoors: through its open doors, or round it, or to what gives soonest, and that is beaten at once)
+                        let round = if way.2 { None } else { self.foes.cells.way(world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), &mut self.scratch) };
+                        if round.map(|p| p.2).unwrap_or(false) {
+                            z.kept = z.kept.max(building::TRIES + 1.0);
+                        }
+                        let way = round.map(|p| (p.0, p.1, true)).unwrap_or(way);
                         wx = way.0;
                         wy = way.1;
                         routed = way.2;
@@ -3851,6 +3863,10 @@ impl Survival {
             y = oy + out.1;
         }
         if x != z.x || y != z.y {
+            if let Some(p) = world.blocks.hold((ox, oy), (x, y), z.z) {
+                x = p.0;
+                y = p.1;
+            }
             world.collide_circle(&mut x, &mut y, r, z.z, &mut self.scratch);
             let to = ashore(world, z.kind, (ox, oy), (x, y));
             shored = to.2;
@@ -4242,8 +4258,13 @@ impl Survival {
         let dy = z.y - from_y;
         let d = (dx * dx + dy * dy).sqrt();
         if d > 0.001 && !z.climbs() {
+            let (ox, oy) = (z.x, z.y);
             z.x += dx / d * push;
             z.y += dy / d * push;
+            if let Some(p) = world.blocks.hold((ox, oy), (z.x, z.y), z.z) {
+                z.x = p.0;
+                z.y = p.1;
+            }
             world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
             z.z = world.stand(z.x, z.y, z.z);
         }
@@ -4308,8 +4329,13 @@ impl Survival {
         }
         // (one on a ladder or in a window holds on, until it dies)
         if d > 0.001 && !z.climbs() && !z.in_window() {
+            let (ox, oy) = (z.x, z.y);
             z.x += dx / d * push;
             z.y += dy / d * push;
+            if let Some(p) = world.blocks.hold((ox, oy), (z.x, z.y), z.z) {
+                z.x = p.0;
+                z.y = p.1;
+            }
             world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
             z.z = world.stand(z.x, z.y, z.z);
         }

@@ -194,7 +194,7 @@ impl Screen {
             let (foot, open) = match &game.survival {
                 Some(s) => {
                     let tired = s.player.swimming && s.needs.stamina <= 0.0;
-                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() || tired { 30.0 } else { 0.0 };
+                    let above = if s.building.on { 64.0 } else if s.use_prompt().is_some() || s.search_progress().is_some() || tired { 30.0 } else { 0.0 };
                     ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead || self.map.open)
                 }
                 None => (foot, self.map.open),

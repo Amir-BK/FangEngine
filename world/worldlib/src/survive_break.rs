@@ -6,6 +6,7 @@ use fang::math::{cos, sin};
 use survival::bag::Stack;
 use survival::breaking;
 use survival::building;
+use survival::framing;
 use survival::door;
 use survival::structure;
 use survival::timber;
@@ -27,6 +28,7 @@ const LOW: f64 = -0.8; // how steeply a blow that would meet nothing goes down a
 const ASIDE: f64 = 0.17; // the cosine of how far from straight ahead (80 degrees) a blow goes for what is under the crosshair
 // the cosine and sine of the ways a blow looks for a post beside straight ahead: 25 and 50 degrees, right and left
 const SIDES: [(f64, f64); 4] = [(0.9063, -0.4226), (0.9063, 0.4226), (0.6428, -0.766), (0.6428, 0.766)];
+const FRAY: f64 = 95.0; // with a zombie so near a blow is meant for that
 const TOLD: f64 = 2.5; // seconds the screen says how much is left
 const KEPT: usize = 60; // struck things remembered; the oldest is whole again after that
 
@@ -50,6 +52,7 @@ pub struct Breaking {
     pub named: &'static str, // what it is called,
     pub hard: bool, // and whether this weapon does it no harm
     pub low: bool, // what broke last left a hole that one cannot walk through
+    pub at: Option<[f64; 3]>, // where it is, if it is zombies that beat it: the screen says which way that is
     pub broken: u32, // things and pieces of wall broken in this life
     pub scrapped: Vec<(f64, f64)>, // cars taken apart in this step: Game tells Cars, which has them
     pub shot: Vec<(f64, f64, f64, bool)>, // and those that shots have met: where, the damage, and whether they were the player's
@@ -60,7 +63,7 @@ pub struct Breaking {
 
 impl Breaking {
     pub fn new() -> Breaking {
-        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, broken: 0, scrapped: Vec::new(), shot: Vec::new(), beaten: Vec::new(), by: None, turn: 0 }
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, at: None, broken: 0, scrapped: Vec::new(), shot: Vec::new(), beaten: Vec::new(), by: None, turn: 0 }
     }
 }
 
@@ -98,25 +101,25 @@ impl Survival {
         // (not behind the figure's back)
         if far > 1.0 && far < reach && dx * fx + dy * fy > far * ASIDE {
             // a little farther than the point itself, which is on the face of what is meant
-            if self.hack_at(world, (dx / far, dy / far), (far + 6.0).min(reach), slope, w, false) {
+            if self.hack_at(world, (dx / far, dy / far), (far + 6.0).min(reach), slope, w, false, false) {
                 return true;
             }
         }
-        if self.hack_at(world, (fx, fy), reach, slope, w, false) {
+        if self.hack_at(world, (fx, fy), reach, slope, w, false, false) {
             return true;
         }
         for k in 0..SIDES.len() {
             let (c, s) = SIDES[k];
-            if self.hack_at(world, (fx * c - fy * s, fx * s + fy * c), reach, slope, w, true) {
+            if self.hack_at(world, (fx * c - fy * s, fx * s + fy * c), reach, slope, w, true, false) {
                 return true;
             }
         }
         // low furniture before the feet
-        self.hack_at(world, (fx, fy), reach, slope.min(LOW), w, false)
+        self.hack_at(world, (fx, fy), reach, slope.min(LOW), w, false, true)
     }
 
-    // The same along one way. `posts`: only what stands on one foot.
-    fn hack_at(&mut self, world: &mut World, way: (f64, f64), reach: f64, slope: f64, w: u8, posts: bool) -> bool {
+    // The same along one way. `posts`: only what stands on one foot; `low`: it goes lower than it was meant to, and the floor is not in its way.
+    fn hack_at(&mut self, world: &mut World, way: (f64, f64), reach: f64, slope: f64, w: u8, posts: bool, low: bool) -> bool {
         let (fx, fy) = way;
         let a = [self.player.x, self.player.y, self.player.z + CHEST];
         let b = [a[0] + fx * reach, a[1] + fy * reach, a[2] + slope * reach];
@@ -130,7 +133,7 @@ impl Survival {
             if let Some(m) = world.log_met(a, b, self.player.z, slope) {
                 let mut first = tw.min(tt);
                 if world.blocks.any() {
-                    first = first.min(world.blocks.enter(a, b, 0.0).0);
+                    first = first.min(world.blocks.struck(a, b).0);
                 }
                 first = first.min(world.fort_met(a, b).map(|m| m.0).unwrap_or(2.0));
                 first = first.min(world.door_met(a, b).map(|m| m.0).unwrap_or(2.0));
@@ -144,14 +147,23 @@ impl Survival {
         }
         // something the player built
         if world.blocks.any() {
-            let (t, i) = world.blocks.enter(a, b, 0.0);
-            if t <= 1.0 && t <= tw.min(tt) && stop > t - 0.08 {
+            let (t, i) = world.blocks.struck(a, b);
+            let own = t <= 1.0 && world.blocks.list[i].framed();
+            let floor = own && framing::kind_of(world.blocks.list[i].kind) == framing::FLOOR;
+            if t <= 1.0 && t <= tw.min(tt) && stop > t - 0.08 && !(low && floor) {
                 if posts {
                     return false;
                 }
                 let at = [a[0] + fx * reach * t, a[1] + fy * reach * t, a[2] + slope * reach * t];
                 self.fight.mark(at, false);
                 let d = building::def(world.blocks.list[i].kind);
+                // (a blow that was meant for a zombie, and missed it, does one's own house no harm)
+                let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+                if own && self.foes.list.iter().any(|z| z.alive() && (z.z - pz).abs() < FRAY && (z.x - px) * (z.x - px) + (z.y - py) * (z.y - py) < FRAY * FRAY) {
+                    self.loud(breaking::KNOCK);
+                    self.event(EventKind::Chop, at[0], at[1], at[2], d.stuff as f64);
+                    return true;
+                }
                 let part = breaking::blow(w, d.stuff, d.size);
                 self.loud(breaking::KNOCK);
                 if part <= 0.0 {
@@ -246,6 +258,9 @@ impl Survival {
     pub(crate) fn chip_by(&mut self, world: &mut World, at: [f64; 3], d: [f64; 3], damage: f64) {
         let a = [at[0] - d[0] * 3.0, at[1] - d[1] * 3.0, at[2] - d[2] * 3.0];
         let b = [at[0] + d[0] * 5.0, at[1] + d[1] * 5.0, at[2] + d[2] * 5.0];
+        if self.chip_frame(world, a, b, damage) {
+            return;
+        }
         if let Some(m) = world.wall_met(a, b, false) {
             let part = breaking::worn(damage, m.stuff, 1.0);
             self.hit_wall(world, &m, part, at, (d[0], d[1]), false);
@@ -415,6 +430,7 @@ impl Survival {
         self.breaking.told = TOLD;
         self.breaking.hard = hard;
         self.breaking.low = false;
+        self.breaking.at = None;
     }
 
     // `blow`: by hand, which is heard as a blow; a bullet is heard as a shot.

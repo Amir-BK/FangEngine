@@ -109,7 +109,7 @@ impl Survival {
         }
         let hit = match self.pressed_against(f, d, world) {
             Some(i) => Some((i, weapon::ZONE_BODY, 0.0)),
-            None => self.on_way(f.by.by, a, b, t),
+            None => self.on_way(world, f.by.by, a, b, t),
         };
         let end = match hit {
             Some((_, _, s)) => s,
@@ -188,13 +188,13 @@ impl Survival {
     }
 
     // The first zombie or person on the way from a to b of a round of `by`, no farther along it than `t`: which, where and at what share.
-    fn on_way(&self, by: u32, a: [f64; 3], b: [f64; 3], t: f64) -> Option<(Struck, u8, f64)> {
+    fn on_way(&self, world: &World, by: u32, a: [f64; 3], b: [f64; 3], t: f64) -> Option<(Struck, u8, f64)> {
         let mut targets: Vec<weapon::Target> = Vec::new();
         let mut index: Vec<usize> = Vec::new();
         for i in 0..self.foes.list.len() {
             let z = &self.foes.list[i];
             let kind = foe::def(z.kind);
-            if z.alive() && weapon::segment_distance(z.x, z.y, a[0], a[1], b[0], b[1]) <= kind.radius + weapon::HIT_SLACK {
+            if z.alive() && weapon::segment_distance(z.x, z.y, a[0], a[1], b[0], b[1]) <= kind.radius + weapon::HIT_SLACK && !world.blocks.shields(a, b, z.x, z.y) {
                 targets.push(weapon::Target { x: z.x, y: z.y, z: z.z, radius: kind.radius, scale: kind.scale });
                 index.push(i);
             }
@@ -205,7 +205,7 @@ impl Survival {
         let mut them: Vec<u32> = Vec::new();
         for k in 0..people.len() {
             let o = people[k];
-            if weapon::segment_distance(o.x, o.y, a[0], a[1], b[0], b[1]) <= o.radius + weapon::HIT_SLACK {
+            if weapon::segment_distance(o.x, o.y, a[0], a[1], b[0], b[1]) <= o.radius + weapon::HIT_SLACK && !world.blocks.shields(a, b, o.x, o.y) {
                 targets.push(o);
                 them.push(who[k]);
             }
