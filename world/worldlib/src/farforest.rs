@@ -202,8 +202,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
 }
 
 // A branching tree beyond the chunks as the chunk would list it (x and y from the tile's corner, on the far map's ground), and its rank
-// (0 to 1: how early it goes with the distance). Only the tiles of the bands up to WOODS_BAND list them.
-pub const WOODS_BAND: i32 = 1;
+// (0 to 1: how early it goes with the distance). Only the tiles of the bands up to WOODS_BAND list them: to 9 km, which one sees through a scope as
+// though it were little more than 1.
+pub const WOODS_BAND: i32 = 4;
 
 #[derive(Clone, Copy)]
 pub struct FarTree {
@@ -321,7 +322,7 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
             let col = grove::crown_colour(pal, &ts, kind, gx, gy);
             out.push(tall_stand_in(p.x, p.y, ox, oy, g.h, th, grove::spread_of(&ts), kind, roll(gx, gy, 63), col, roll(gx, gy, 29)));
             if band <= WOODS_BAND {
-                woods.push(FarTree { tree: grove::tree(pal, &ts, kind, th, p.x - ox, p.y - oy, g.h, gx, gy), rank: roll(gx, gy, 63) as f32 });
+                woods.push(FarTree { tree: grove::tree_with(pal, &ts, kind, th, p.x - ox, p.y - oy, g.h, gx, gy, col), rank: roll(gx, gy, 63) as f32 });
             }
         } else {
             out.push(stand_in(p.x, p.y, ox, oy, g.h, th * scale, ratio, col, roll(gx, gy, 29)));
@@ -515,7 +516,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 let col = grove::crown_colour(pal, &ts, kind, gx, gy);
                 out.push(tall_stand_in(x, y, ox, oy, g.h, height / scale, grove::spread_of(&ts), kind, rt / p, col, roll(gx, gy, 29)));
                 if band <= WOODS_BAND {
-                    woods.push(FarTree { tree: grove::tree(pal, &ts, kind, height / scale, x - ox, y - oy, g.h, gx, gy), rank: (rt / p) as f32 });
+                    woods.push(FarTree { tree: grove::tree_with(pal, &ts, kind, height / scale, x - ox, y - oy, g.h, gx, gy, col), rank: (rt / p) as f32 });
                 }
                 continue;
             }

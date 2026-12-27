@@ -149,6 +149,14 @@ void main() {
     vec3 dy = dFdy(v_rel);
     float pixel = max(length(dx), length(dy)); // the size of a pixel on the surface, units
     vec3 col = lk_linear(v_color);
+#ifdef LEAVES
+    // The branching trees' leaves have a shader of their own: the compiler leaves out what is for other materials, and as none of it can `discard`
+    // (the sieve below is not for leaves), the graphics card drops what is hidden before it is shaded.
+    int mat = CROWN;
+    const int grain = 0;
+    const bool indoor = false;
+    const bool shines = false;
+#else
     int packed_mat = int(v_mat + 0.5);
     int mat = packed_mat & 127;
     int grain = packed_mat >> 7; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
@@ -156,13 +164,14 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#endif
 #ifdef WEATHER
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
         out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
         return;
     }
 #endif
-#if defined(LK_TIME) && !defined(ROAD)
+#if defined(LK_TIME) && !defined(ROAD) && !defined(LEAVES)
     // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
     if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;

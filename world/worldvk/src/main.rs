@@ -1082,6 +1082,8 @@ impl Scene {
         }
         gpu.look_rest(self.range > 0); // distances are read from the plain picture
         gpu.skip_sky(self.far_on && self.far.is_some());
+        let round = game.survival.as_ref().map_or(false, |s| s.scope_shown());
+        gpu.seen_square(if round { worldlib::survive_sights::SCOPE_ROUND + 0.01 } else { 0.0 });
         let t = Instant::now();
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
@@ -1091,6 +1093,7 @@ impl Scene {
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
         }
+        self.held.ring(gpu, game);
         if gpu.look_on() {
             if self.chunk_order_rad != rad {
                 self.chunk_order.clear();
@@ -1126,7 +1129,7 @@ impl Scene {
         self.timber.prepare(gpu, game);
         if let Some(g) = self.groves.as_mut() {
             let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
-            g.draw(gpu, game, rad, edge, self.trees.as_ref(), &self.timber);
+            g.draw(gpu, game, &self.chunk_order, edge, self.trees.as_ref(), &self.timber);
         }
         self.timber.draw(gpu, game);
         self.split.chunks = micros(t);
