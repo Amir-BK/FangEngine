@@ -1,7 +1,7 @@
 // portside_looks - what is seen of the port's houses besides their walls and furniture (portside.rs): signs, roofs, the bay over the sea, the
 // warehouse's sliding door and its gallery, and what stands about them outside.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_ROCK, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_ROCK, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{FISH_HALL, HARBOUR_OFFICE, LIGHT_KEEPER, WAREHOUSE};
@@ -10,7 +10,7 @@ use worldgen::houseplan::{OPEN_INNER, OPEN_WINDOW};
 use crate::gfx::Pal;
 use crate::housewalk::{to_world, Block, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
-use crate::portside::{flight, plan, wall_material, FREIGHT, GALLERY, GALLERY_FROM, HIGH_SILL, LORRY, ROOF, ROOF_BOXES};
+use crate::portside::{flight, plan, wall_colour, wall_material, FREIGHT, GALLERY, GALLERY_FROM, HIGH_SILL, LORRY, ROOF, ROOF_BOXES};
 use crate::stairlooks;
 use crate::town::{rich_window, Frame, HouseSpec};
 use crate::wharf;
@@ -31,9 +31,16 @@ fn text(b: &mut Batch, fr: &Frame, a: f64, f: f64, h: f64, da: f64, df: f64, ids
 }
 
 // A board with a word, flat on the front (df) or on an end (da).
-fn board(b: &mut Batch, fr: &Frame, pal: &Pal, a: f64, f: f64, h: f64, da: f64, df: f64, half: f64, high: f64, ids: &[u8], back: u32) {
+fn board(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, a: f64, f: f64, h: f64, da: f64, df: f64, half: f64, high: f64, ids: &[u8], back: u32) {
     b.mat = MAT_PLAIN;
-    let col = pal.hex(back);
+    let mut col = pal.hex(back);
+    let was = b.grain;
+    if pal.rich {
+        // (faded, on rusty iron)
+        col = col.mix(pal.hex(0x8d8778), 0.34);
+        b.mat = MAT_CONCRETE;
+        b.grain = crate::roompaint::foot_byte(h - 150.0);
+    }
     let (tall, out) = (high * 0.5 + 6.0, 2.5);
     if da == 0.0 {
         let (f0, f1) = ((f + df * 0.5).min(f + df * out), (f + df * 0.5).max(f + df * out));
@@ -41,6 +48,14 @@ fn board(b: &mut Batch, fr: &Frame, pal: &Pal, a: f64, f: f64, h: f64, da: f64, 
     } else {
         let (a0, a1) = ((a + da * 0.5).min(a + da * out), (a + da * 0.5).max(a + da * out));
         fr.cuboid(b, a0, a1, f - half, f + half, h - tall, h + tall, col);
+    }
+    b.grain = was;
+    if pal.rich {
+        b.mat = MAT_PLAIN;
+        let origin = fr.at(a + da * (out + 0.7), f + df * (out + 0.7), h);
+        let n = (fr.at(a + da * (out + 1.7), f + df * (out + 1.7), h) - origin).normalized();
+        crate::oldtrade::worn_word(b, s, origin, n, ids, high, pal.hex(0xbdb69f));
+        return;
     }
     text(b, fr, a + da * (out + 0.7), f + df * (out + 0.7), h, da, df, ids, high, pal.hex(0xe8e2ca));
 }
@@ -75,13 +90,29 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     let back = front - s.d;
     let top = s.top();
     let floor = s.base + GROUND_UP;
-    let dark = pal.hex(0x35302c);
-    let pale = pal.hex(0xd8d4c6);
+    let dark = pal.hex(if pal.rich { 0x5c554c } else { 0x35302c });
+    let pale = pal.hex(if pal.rich { 0x9a968a } else { 0xd8d4c6 });
+    let tin = if pal.rich { crate::roompaint::tin(pal) } else { dark };
     if s.civic == HARBOUR_OFFICE {
-        crate::town::roof_on(b, fr, pal, s, wall_material(s));
+        if pal.rich {
+            // no thick slab of an edge: the walls go on over the flat roof under tin
+            b.mat = MAT_SHINGLE;
+            fr.cuboid(b, mid - half + 1.0, mid + half - 1.0, back + 1.0, front - 1.0, top + 0.4, top + 4.0, pal.roofs[s.ri]);
+            crate::oldtrade::roof_edge(b, fr, pal, s, wall_material(s), wall_colour(pal, s), 19.0);
+            let was = crate::oldtrade::weather(b, MAT_CONCRETE, top - 150.0);
+            fr.cuboid(b, mid - 90.0, mid - 40.0, back + s.d * 0.5 - 30.0, back + s.d * 0.5 + 20.0, top + 4.0, top + 34.0, pale);
+            b.grain = was;
+        } else {
+            crate::town::roof_on(b, fr, pal, s, wall_material(s));
+        }
         // a band between the storeys, and the bay upstairs over the sea
         let up = s.level(1) + GROUND_UP;
         b.mat = MAT_PLAIN;
+        let was = b.grain;
+        if pal.rich {
+            b.mat = MAT_CONCRETE;
+            b.grain = crate::roompaint::foot_byte(s.base);
+        }
         fr.cuboid(b, mid - half - 1.0, mid + half + 1.0, front - 1.0, front + 2.0, up - 8.0, up - 1.0, pale);
         let (w, low, high) = (80.0, s.level(1) + 34.0, s.level(1) + 94.0);
         fr.cuboid(b, mid - w, mid + w, front + 0.5, front + ORIEL, low - 6.0, low + 8.0, pale);
@@ -92,10 +123,25 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         for u in [-w, w - 4.0] {
             fr.cuboid(b, mid + u, mid + u + 4.0, front + 0.5, front + ORIEL - 5.0, low + 8.0, low + 14.0, pale);
         }
+        b.grain = was;
+        if pal.rich {
+            // boards over one of the bay's panes, what is left of a pipe, a meter box, posters
+            b.mat = MAT_PLAIN;
+            for (k, z) in [(0, low + 16.0), (1, low + 31.0), (2, low + 45.0)] {
+                let o = front + ORIEL + 0.4 + 0.4 * k as f64;
+                fr.cuboid(b, mid + w * 0.36, mid + w - 3.0, o - 0.4, o, z, z + 9.0 - k as f64, pal.hex(0x857d6c));
+            }
+            let walls = crate::walls::Walls::of(fr, s);
+            crate::oldtrade::pipe(b, &walls, pal, 0, mid + half - 9.0, s.base, top - 2.0);
+            crate::oldtrade::pipe(b, &walls, pal, 1, mid - half + 9.0, s.base, top - 2.0);
+            crate::oldtrade::meter(b, &walls, pal, 0, mid - half + 26.0, floor + 40.0);
+            crate::oldtrade::posters(b, &walls, pal, s, 0, mid - 62.0, floor + 30.0);
+            crate::oldtrade::patch(b, &walls, pal, 1, mid + half * 0.45, floor + 20.0);
+        }
         // ПОРТ on the front, and on the end toward the street
         let word = [18, 17, 19, 21];
-        board(b, fr, pal, mid, front + 5.0, top + 10.0, 0.0, 1.0, 76.0, 28.0, &word, 0x24435c);
-        board(b, fr, pal, mid - half, mid + front - s.d * 0.5, s.level(1) + 10.5, -1.0, 0.0, 80.0, 34.0, &word, 0x24435c); // (between the windows' frames)
+        board(b, fr, pal, s, mid, front + 5.0, top + 10.0, 0.0, 1.0, 76.0, 28.0, &word, 0x24435c);
+        board(b, fr, pal, s, mid - half, mid + front - s.d * 0.5, s.level(1) + 10.5, -1.0, 0.0, 80.0, 34.0, &word, 0x24435c); // (between the windows' frames)
         // the mast on the roof with its yard, and a vane
         b.mat = MAT_PLAIN;
         let (ma, mf) = (mid + 140.0, back + 90.0);
@@ -107,16 +153,22 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         let roof = top + ROOF;
         b.mat = MAT_CONCRETE;
         fr.cuboid(b, mid - half, mid + half, back, front, top + 0.4, roof, pal.hex(0x55524d));
-        let trim = pal.hex(0x6a4434);
+        let trim = if pal.rich { tin } else { pal.hex(0x6a4434) };
+        let under = if pal.rich { top - 2.0 } else { top - 8.0 };
         for q in [[-half - 3.0, half + 3.0, -3.0, 0.0], [-half - 3.0, half + 3.0, s.d, s.d + 3.0], [half, half + 3.0, 0.0, s.d]] {
-            fr.cuboid(b, mid + q[0], mid + q[1], back + q[2], back + q[3], top - 8.0, roof + 4.0, trim);
+            fr.cuboid(b, mid + q[0], mid + q[1], back + q[2], back + q[3], under, roof + 4.0, trim);
         }
         // (no coping on the side one steps over from the containers)
-        fr.cuboid(b, mid - half - 3.0, mid - half, back, front, top - 8.0, roof - 0.6, trim);
+        fr.cuboid(b, mid - half - 3.0, mid - half, back, front, under, roof - 0.6, trim);
         for n in 0..4 {
             let q = ROOF_BOXES[n];
             b.mat = if n == 3 { MAT_WOOD } else { MAT_SIDING };
-            cube(b, fr, wharf::block(s, q[0], q[1], q[2], q[3], roof, roof + q[4]), pal.hex(if n == 3 { 0x6e573c } else { 0x8c8e8a }));
+            let was = b.grain;
+            if pal.rich {
+                b.grain = crate::roompaint::foot_byte(roof - 20.0);
+            }
+            cube(b, fr, wharf::block(s, q[0], q[1], q[2], q[3], roof, roof + q[4]), pal.hex(if n == 3 { if pal.rich { 0x8a8272 } else { 0x6e573c } } else { 0x8c8e8a }));
+            b.grain = was;
         }
         // the sliding door's rail and its leaf, run right open
         let m = mid - half + LORRY[0];
@@ -124,7 +176,13 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         fr.cuboid(b, m - LORRY[1] - 6.0, m + LORRY[1] + LEAF + 6.0, front - 1.0, front + 9.0, floor + LORRY[2] + 6.0, floor + LORRY[2] + 12.0, dark);
         let (u0, u1) = (m + LORRY[1] + 1.0, m + LORRY[1] + 1.0 + LEAF);
         b.mat = MAT_SIDING;
-        fr.cuboid(b, u0, u1, front + 3.0, front + 7.0, floor + 1.0, floor + LORRY[2] + 4.0, pal.hex(0x4d6a62));
+        let was = b.grain;
+        if pal.rich {
+            b.mat = MAT_TILE;
+            b.grain = crate::roompaint::foot_byte(floor - 10.0);
+        }
+        fr.cuboid(b, u0, u1, front + 3.0, front + 7.0, floor + 1.0, floor + LORRY[2] + 4.0, pal.hex(if pal.rich { 0x819a8e } else { 0x4d6a62 }));
+        b.grain = was;
         b.mat = MAT_PLAIN;
         for h in [floor + 10.0, floor + LORRY[2] - 14.0] {
             fr.cuboid(b, u0 + 4.0, u1 - 4.0, front + 7.0, front + 8.0, h, h + 7.0, dark);
@@ -132,14 +190,24 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         text(b, fr, (u0 + u1) * 0.5, front + 8.4, floor + 74.0, 0.0, 1.0, &[42], 54.0, pale);
         // СКЛАД over the door, and its number on the end toward the street
         let word = [20, 13, 14, 3, 7];
-        board(b, fr, pal, m, front, floor + LORRY[2] + 36.0, 0.0, 1.0, 74.0, 26.0, &word, 0x2e2a27);
-        board(b, fr, pal, mid + half, back + s.d * 0.5, floor + 108.0, 1.0, 0.0, 34.0, 56.0, &[42], 0x2e2a27);
+        board(b, fr, pal, s, m, front, floor + LORRY[2] + 36.0, 0.0, 1.0, 74.0, 26.0, &word, 0x2e2a27);
+        board(b, fr, pal, s, mid + half, back + s.d * 0.5, floor + 108.0, 1.0, 0.0, 34.0, 56.0, &[42], 0x2e2a27);
         if near {
             // downpipes
             b.mat = MAT_PLAIN;
             for u in [mid - half + 6.0, mid + half - 10.0] {
-                fr.cuboid(b, u, u + 5.0, front + 0.5, front + 5.0, s.base, top, dark);
-                fr.cuboid(b, u, u + 5.0, back - 5.0, back - 0.5, s.base, top, dark);
+                fr.cuboid(b, u, u + 5.0, front + 0.5, front + 5.0, s.base, top, tin);
+                fr.cuboid(b, u, u + 5.0, back - 5.0, back - 0.5, s.base, top, tin);
+            }
+            if pal.rich {
+                let walls = crate::walls::Walls::of(fr, s);
+                crate::oldtrade::meter(b, &walls, pal, 0, mid + half - 34.0, floor + 40.0);
+                crate::oldtrade::blocked(b, &walls, pal, 1, mid + half * 0.55, floor + 34.0, 24.0, 34.0, false);
+                let was = crate::oldtrade::weather(b, MAT_TILE, s.base);
+                for (u, z) in [(mid - half * 0.62, 14.0), (mid + half * 0.08, 52.0)] {
+                    walls.flat(b, 1, [u - 36.0, u + 30.0], [s.base + z, s.base + z + 52.0], 0.6, pal.hex(0x929a94));
+                }
+                b.grain = was;
             }
         }
     } else if s.civic == FISH_HALL {
@@ -147,21 +215,37 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         // a blue dado of tiles round the foot of the front, the name over it, and on the end toward the street
         let word = [19, 30, 4, 3];
         b.mat = MAT_PLAIN;
-        let blue = 0x2f6078;
-        board(b, fr, pal, mid - half + 240.0, front, top - 26.0, 0.0, 1.0, 88.0, 32.0, &word, blue);
-        board(b, fr, pal, mid - half, back + s.d * 0.5, floor + 90.0, -1.0, 0.0, 80.0, 30.0, &word, blue);
+        let blue = if pal.rich { 0x56727a } else { 0x2f6078 };
+        board(b, fr, pal, s, mid - half + 240.0, front, top - 26.0, 0.0, 1.0, 88.0, 32.0, &word, blue);
+        board(b, fr, pal, s, mid - half, back + s.d * 0.5, floor + 90.0, -1.0, 0.0, 80.0, 30.0, &word, blue);
         // two round vents on the ridge and the cold room's pipes on the far end
         let rh = wharf::rise(s).unwrap_or(70.0);
         b.mat = MAT_SIDING;
+        let was = b.grain;
+        if pal.rich {
+            b.mat = MAT_CONCRETE;
+            b.grain = crate::roompaint::foot_byte(top - 100.0);
+        }
         for u in [-180.0, 120.0] {
             fr.cuboid(b, mid + u - 18.0, mid + u + 18.0, back + s.d * 0.5 - 18.0, back + s.d * 0.5 + 18.0, top + rh, top + rh + 34.0, pal.hex(0x8c8e8a));
             fr.cuboid(b, mid + u - 26.0, mid + u + 26.0, back + s.d * 0.5 - 26.0, back + s.d * 0.5 + 26.0, top + rh + 34.0, top + rh + 40.0, dark);
         }
         b.mat = MAT_SIDING;
+        if pal.rich {
+            b.mat = MAT_CONCRETE;
+            b.grain = crate::roompaint::foot_byte(s.base);
+        }
         fr.cuboid(b, mid + half + 0.5, mid + half + 34.0, back + 40.0, back + 120.0, s.base, s.base + 62.0, pal.hex(0x8c8e8a));
+        b.grain = was;
         b.mat = MAT_PLAIN;
         for f in [back + 56.0, back + 96.0] {
             fr.cuboid(b, mid + half + 0.6, mid + half + 7.0, f, f + 7.0, s.base + 62.0, top - 14.0, dark);
+        }
+        if pal.rich && near {
+            let walls = crate::walls::Walls::of(fr, s);
+            crate::oldtrade::meter(b, &walls, pal, 0, mid + half - 30.0, floor + 40.0);
+            crate::oldtrade::posters(b, &walls, pal, s, 0, mid - half + 240.0, floor + 26.0);
+            crate::oldtrade::patch(b, &walls, pal, 1, mid - 150.0, floor + 30.0);
         }
     } else if s.civic == LIGHT_KEEPER {
         crate::town::roof_on(b, fr, pal, s, wall_material(s));
@@ -171,12 +255,17 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         b.mat = MAT_PLAIN;
         fr.cuboid(b, mid + 34.0, mid + 44.0, front + 0.5, front + 9.0, floor + 62.0, floor + 74.0, dark);
         b.mat = MAT_WOOD;
-        fr.cuboid(b, mid + half + 1.0, mid + half + 31.0, front - 60.0, front - 30.0, s.base, s.base + 46.0, pal.hex(0x5d4a35));
+        fr.cuboid(b, mid + half + 1.0, mid + half + 31.0, front - 60.0, front - 30.0, s.base, s.base + 46.0, pal.hex(if pal.rich { 0x827a6a } else { 0x5d4a35 }));
         if near {
             for r in 0..4 {
                 for n in 0..7 {
                     let (f, h) = (back + 90.0 + (n as f64) * 15.0, s.base + (r as f64) * 10.0);
-                    fr.cuboid(b, mid - half - 24.0, mid - half - 1.0, f, f + 13.0, h, h + 9.0, pal.hex(if (n + r) % 3 == 0 { 0xa98a5e } else { 0x7c6040 }));
+                    fr.cuboid(b, mid - half - 24.0, mid - half - 1.0, f, f + 13.0, h, h + 9.0, pal.hex(match ((n + r) % 3 == 0, pal.rich) {
+                        (true, false) => 0xa98a5e,
+                        (false, false) => 0x7c6040,
+                        (true, true) => 0x988a74,
+                        (false, true) => 0x756a5a,
+                    }));
                 }
             }
         }

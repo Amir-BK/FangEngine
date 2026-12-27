@@ -645,7 +645,8 @@ pub(crate) const ROOF_THICK: f64 = 7.0; // a pitched one's tiles, over the shape
 pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8) {
     let wall = crate::civic::wall_colour(pal, s);
     let roof = pal.roofs[s.ri];
-    let trim = roompaint::woodwork(pal, s);
+    let old = pal.rich && (crate::barn::is(s.civic) || crate::lodge::is(s.civic) || crate::portside::is(s.civic));
+    let trim = if old { crate::oldtrade::eaves(pal) } else { roompaint::woodwork(pal, s) };
     let roof_mat = if (s.ri + s.wi) % 3 == 0 { MAT_TILE } else { MAT_SHINGLE };
     let a0 = s.shift - s.w * 0.5;
     let a1 = s.shift + s.w * 0.5;

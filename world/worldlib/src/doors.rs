@@ -212,7 +212,7 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
         if barn::is(h.spec.civic) {
             barn::gate(b, fr, pal, &h.spec, t, wood);
         } else {
-            sites::gate(b, fr, &h.spec, t, wood);
+            sites::gate(b, fr, pal, &h.spec, t, wood);
         }
         return;
     }
