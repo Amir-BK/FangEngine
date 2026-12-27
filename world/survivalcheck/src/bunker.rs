@@ -25,6 +25,7 @@ fn bring() -> Option<(Game, Deep)> {
     let mut g = Game::with_options(6, true, true, true);
     g.set_island(worldgen::island::DEFAULT_RADIUS);
     g.set_roads(true);
+    g.world.pal.rich = true; // as it is played: rooms are lit then
     g.enable_survival();
     survival_mut(&mut g).director.on = false;
     let d = g.world.deep?;
@@ -55,15 +56,17 @@ fn put(g: &mut Game, x: f64, y: f64, z: f64, to: (f64, f64)) {
     g.boom = Boom::new(yaw);
 }
 
-// The floor that can be walked to from (x, y, z), over both storeys: the places, in the bunker's own frame.
-fn reached(h: &HouseWalk, x: f64, y: f64, z: f64) -> Vec<(f64, f64, f64)> {
+// The floor that can be walked to from (x, y, z), over both storeys: the places, in the bunker's own frame, and which one each was reached from.
+fn reached(h: &HouseWalk, x: f64, y: f64, z: f64) -> Vec<(f64, f64, f64, usize)> {
     let (nx, ny) = (((h.a1 - h.a0) / CELL) as usize, ((h.f1 - h.f0) / CELL) as usize);
     let at = |i: usize, j: usize| (h.a0 + (i as f64 + 0.5) * CELL, h.f0 + (j as f64 + 0.5) * CELL);
     let (a, f) = to_local(&h.spec, x, y);
     let mut been = vec![[false; 2]; nx * ny];
-    let mut out: Vec<(f64, f64, f64)> = Vec::new();
-    let mut todo = vec![(((a - h.a0) / CELL) as usize, ((f - h.f0) / CELL) as usize, z)];
-    while let Some((i, j, z)) = todo.pop() {
+    let mut out: Vec<(f64, f64, f64, usize)> = vec![(a, f, z, 0)];
+    let mut next = 0;
+    while next < out.len() {
+        let (i, j, z, me) = (((out[next].0 - h.a0) / CELL) as usize, ((out[next].1 - h.f0) / CELL) as usize, out[next].2, next);
+        next += 1;
         for (di, dj) in [(0i32, 1i32), (1, 0), (0, -1), (-1, 0)] {
             let (p, q) = (i as i32 + di, j as i32 + dj);
             if p < 0 || q < 0 || p >= nx as i32 || q >= ny as i32 {
@@ -84,12 +87,53 @@ fn reached(h: &HouseWalk, x: f64, y: f64, z: f64) -> Vec<(f64, f64, f64)> {
             let k = if s > h.floor_z(1) - 52.0 { 1 } else { 0 };
             if !been[q * nx + p][k] {
                 been[q * nx + p][k] = true;
-                out.push((a, f, s));
-                todo.push((p, q, s));
+                out.push((a, f, s, me));
             }
         }
     }
     out
+}
+
+// The figure walks by keys from where it is to the place nearest to (x, y) of the plan on storey k. How far from it he ends, or None if he was somewhere on
+// the way where the world has no floor of the bunker's under him.
+fn walk_to(g: &mut Game, x: f64, y: f64, k: usize) -> Option<f64> {
+    let (mut way, h) = {
+        let b = house(g, true)?.2;
+        let floors = reached(b, g.ch.x, g.ch.y, g.ch.z);
+        let far = |p: &(f64, f64, f64, usize)| (p.0 - b.a0 - x).hypot(p.1 - b.f0 - y) + 10.0 * (p.2 - b.floor_z(k)).abs();
+        let mut at = 0;
+        for i in 0..floors.len() {
+            if far(&floors[i]) < far(&floors[at]) {
+                at = i;
+            }
+        }
+        let mut way = Vec::new();
+        while at != 0 {
+            way.push((floors[at].0, floors[at].1));
+            at = floors[at].3;
+        }
+        (way, b.spec)
+    };
+    let end = *way.first()?;
+    for _n in 0..3000 {
+        let (a, f) = to_local(&h, g.ch.x, g.ch.y);
+        while way.last().map_or(false, |p| (p.0 - a).hypot(p.1 - f) < 14.0) {
+            way.pop();
+        }
+        let p = match way.last() {
+            Some(p) => to_world(&h, p.0, p.1),
+            None => break,
+        };
+        g.boom = Boom::new(atan2((g.ch.x - p.0) as f32, (g.ch.y - p.1) as f32));
+        quiet(g, KEY_UP, 1);
+        let b = house(g, true)?.2;
+        let floor = b.surface(g.ch.x, g.ch.y, g.ch.z)?;
+        if (floor.0 - g.ch.z).abs() > 12.0 || (g.world.stand(g.ch.x, g.ch.y, g.ch.z) - floor.0).abs() > 0.01 || !g.world.under(g.cam.x, g.cam.y, g.cam.alt) {
+            return None;
+        }
+    }
+    let (a, f) = to_local(&h, g.ch.x, g.ch.y);
+    Some((a - end.0).hypot(f - end.1))
 }
 
 // Holds the forward key until `done`, at most so many frames; the highest the camera was over the feet, and the largest leap of the feet.
@@ -217,6 +261,35 @@ pub fn run(c: &mut Check) {
     }
     c.line(bad == 0, &format!("every room of both storeys can be walked to from the ladder (places in each:{})", told));
 
+    // ---- the same on foot, into the corners, which are in other chunks than the hut, and against the walls there
+    put(&mut g, back.0, back.1, hold.foot, (hold.x, hold.y));
+    let mut told = String::new();
+    let mut fine = true;
+    for (what, x, y, k, wall) in [("the officer's", 320.0, 150.0, 1, (320.0, -200.0)), ("the map table", 40.0, 230.0, 0, (-200.0, 230.0)), ("the pumps", 740.0, 420.0, 0, (1000.0, 420.0)), ("the washroom", 740.0, 540.0, 1, (740.0, 900.0))] {
+        let came = walk_to(&mut g, x, y, k);
+        let c = ((g.ch.x / 1000.0).floor() as i32, (g.ch.y / 1000.0).floor() as i32);
+        let to = {
+            let b = house(&g, true).unwrap().2;
+            to_world(&h, b.a0 + wall.0, b.f0 + wall.1)
+        };
+        g.boom = Boom::new(atan2((g.ch.x - to.0) as f32, (g.ch.y - to.1) as f32));
+        quiet(&mut g, KEY_UP, 150);
+        let b = house(&g, true).unwrap().2;
+        let (a, f) = to_local(&h, g.ch.x, g.ch.y);
+        let kept = a > b.a0 + 12.0 && a < b.a1 - 12.0 && f > b.f0 + 12.0 && f < b.f1 - 12.0 && (g.ch.z - b.floor_z(k)).abs() < 1.0;
+        fine = fine && came.map_or(false, |d| d < 20.0) && kept;
+        told.push_str(&format!("; {} {} in chunk {} {}, {}", what, came.map_or(String::from("not reached"), |d| format!("{:.0} off", d)), c.0, c.1, if kept { "kept in" } else { "through the wall" }));
+    }
+    c.line(fine, &format!("the figure walks there by its keys{}", told));
+
+    // ---- what lies there
+    let (mut things, mut out) = (0, 0);
+    for s in survival(&g).loot.shelves.houses.iter().filter(|s| s.lot() == (h.lcx.to_bits(), h.lcy.to_bits())) {
+        things += s.things.len();
+        out += s.things.iter().filter(|t| !g.world.under(t.x, t.y, t.z + 1.0)).count();
+    }
+    c.line(things > 20 && out == 0, &format!("{} things lie in it, {} of them not in its rooms", things, out));
+
     // ---- who is there
     let slot = at.slot;
     let mut list = Vec::new();
@@ -230,14 +303,18 @@ pub fn run(c: &mut Check) {
 
     // ---- one that is after somebody: down, up, and not through a shut one
     let desk = to_world(&h, -30.0, 230.0);
-    let ways = [("down to who is below", hold.at(30.0, -70.0), floor, desk, hold.foot, true), ("up to who is in the hut", back, hold.foot, hold.at(30.0, -70.0), floor, true), ("not up through the shut one", back, hold.foot, hold.at(30.0, -70.0), floor, false)];
+    let table = {
+        let b = house(&g, true).unwrap().2;
+        (to_world(&h, b.a0 + 40.0, b.f0 + 230.0), b.floor_z(0))
+    };
+    let ways = [("through the bunker to the map table", back, hold.foot, table.0, table.1, true), ("down to who is below", hold.at(30.0, -70.0), floor, desk, hold.foot, true), ("up to who is in the hut", back, hold.foot, hold.at(30.0, -70.0), floor, true), ("not up through the shut one", back, hold.foot, hold.at(30.0, -70.0), floor, false)];
     for (what, from, z0, who, z1, open) in ways {
         g.world.set_door(at, open);
         put(&mut g, who.0, who.1, z1, (hold.x, hold.y));
         survival_mut(&mut g).foes.list.clear();
         let id = survival_mut(&mut g).foes.spawn(survival::foe::WALKER, from.0, from.1, z0, 0.0, Mind::Hunt, true);
         let mut n = 0;
-        while n < 1500 {
+        while n < if open { 3000 } else { 1500 } {
             let s = survival_mut(&mut g);
             s.needs = survival::needs::Needs::new();
             s.foes.list.retain(|z| z.id == id);
@@ -247,12 +324,12 @@ pub fn run(c: &mut Check) {
             put(&mut g, who.0, who.1, z1, (hold.x, hold.y));
             frame(&mut g, &input(0, 0));
             n += 1;
-            if find(&g, id).map_or(false, |z| (z.z - z1).abs() < 2.0 && z.rung == GROUNDED) {
+            if find(&g, id).map_or(false, |z| (z.z - z1).abs() < 2.0 && z.rung == GROUNDED && (z.x - who.0).hypot(z.y - who.1) < 90.0) {
                 break;
             }
         }
         let z = find(&g, id);
-        let came = z.map_or(false, |z| (z.z - z1).abs() < 2.0);
+        let came = z.map_or(false, |z| (z.z - z1).abs() < 2.0 && (!open || (z.x - who.0).hypot(z.y - who.1) < 90.0));
         c.line(z.is_some() && came == open, &format!("a hunter comes {} ({:.1} s, at {:.0} of {:.0})", what, n as f64 / 60.0, z.map_or(0.0, |z| z.z - z0), z1 - z0));
     }
 }

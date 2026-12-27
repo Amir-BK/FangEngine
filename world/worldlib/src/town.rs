@@ -887,7 +887,9 @@ fn light_doors(h: &mut HouseWalk, plan: &HousePlan) {
         for k in 0..2 {
             let v = if k == 0 { c.t0 - 10.0 } else { c.t1 + 10.0 };
             let (a, f) = if c.along_i { (u, v) } else { (v, u) };
-            h.doors[n].lit[k] = nightlights::lit_at(&lit, h, plan, c.floor, a, f);
+            // (a trap door counts as over the hut's only storey, and lies in the room there)
+            let floor = if c.side == housewalk::HATCH { 0 } else { c.floor };
+            h.doors[n].lit[k] = nightlights::lit_at(&lit, h, plan, floor, a, f);
         }
     }
 }
