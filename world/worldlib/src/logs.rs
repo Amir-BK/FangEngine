@@ -9,6 +9,7 @@
 
 use fang::math::{atan2, cos, exp2, log2, sin};
 use survival::timber;
+use worldgen::edits;
 use worldgen::hash::mixed;
 
 use crate::collide;
@@ -35,6 +36,7 @@ pub const THROUGH: u8 = 4; // it falls on through what it has broken of a house:
 
 const APART: f64 = 12.0; // game units between the places where what stops it is looked for
 const HELD_UP: f64 = 0.12; // of the crown's radius its boughs hold the trunk off the ground, at most
+const BLACK_STUMPS: usize = 300; // of burnt-out trees so many stumps are kept at most
 const HELD_MOST: f64 = 14.0; // so far
 const LOOK: f64 = 6.0; // game units between the places where the last one it rests on is looked for
 const NO_TURN: f64 = 0.02; // radians: less than this is not seen to turn,
@@ -431,12 +433,21 @@ impl Logs {
     // Puts one more there; if there are too many trees, the farthest from (x, y) goes with all its parts. (The numbers of the others change.)
     pub fn add(&mut self, l: Log, x: f64, y: f64) {
         self.list.push(l);
-        while self.list.iter().filter(|l| l.part == 0).count() > timber::MOST {
+        // (black stumps are counted by themselves: they never crowd out a tree that lies)
+        self.bound(x, y, false, timber::MOST);
+        self.bound(x, y, true, BLACK_STUMPS);
+        self.touch();
+    }
+
+    // No more trees than `most`, of the black stumps or of all the others: the farthest from (x, y) goes first.
+    fn bound(&mut self, x: f64, y: f64, black: bool, most: usize) {
+        let of = |l: &Log| (l.burnt && l.is_stump()) == black;
+        while self.list.iter().filter(|l| l.part == 0 && of(l)).count() > most {
             let mut far = -1.0;
             let mut at = 0;
             for i in 0..self.list.len() {
                 let (dx, dy) = (self.list[i].x - x, self.list[i].y - y);
-                if dx * dx + dy * dy > far {
+                if dx * dx + dy * dy > far && of(&self.list[i]) {
                     far = dx * dx + dy * dy;
                     at = i;
                 }
@@ -444,7 +455,29 @@ impl Logs {
             let (tx, ty) = (self.list[at].x, self.list[at].y);
             self.list.retain(|l| l.x != tx || l.y != ty);
         }
-        self.touch();
+    }
+
+    // Of the black trees only the `lie` nearest to (x, y) keep their trunks: of the others a stump stays.
+    fn stumps(&mut self, x: f64, y: f64, lie: usize) {
+        let mut far: Vec<(f64, f64, f64)> = Vec::new(); // of those that lie: how far off, squared, and which tree
+        for l in self.list.iter() {
+            if l.burnt && !l.is_stump() && !far.iter().any(|f| f.1 == l.x && f.2 == l.y) {
+                far.push(((l.x - x) * (l.x - x) + (l.y - y) * (l.y - y), l.x, l.y));
+            }
+        }
+        if far.len() <= lie {
+            return;
+        }
+        far.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        for f in far.iter().skip(lie) {
+            self.list.retain(|l| l.x != f.1 || l.y != f.2 || l.part == 0);
+            for l in self.list.iter_mut().filter(|l| l.x == f.1 && l.y == f.2) {
+                for k in l.first..l.end {
+                    l.gone |= 1 << k;
+                }
+                (l.told, l.takes, l.age) = (LANDED, 0.0, 0.0);
+            }
+        }
     }
 }
 
@@ -467,25 +500,78 @@ impl World {
         if o.kind != KIND_TRUNK {
             return false;
         }
-        let tree = self.grown_at(o.x, o.y);
-        let z = self.footing(o.x, o.y);
-        let cut = up.max(timber::STUMP.0).min(timber::STUMP.1);
-        let high = (o.crown_top.max(o.top) - z - cut).max(40.0);
+        let mut l = self.cut_through(o, way, up);
         let one: Vec<(f64, f64, u8)> = [(o.x, o.y, o.kind)].to_vec();
         if !self.break_things(&one) {
             return false;
         }
+        self.gives_way(&mut l);
+        self.logs.add(l, near.0, near.1);
+        true
+    }
+
+    // The tree of `o` as a log that begins to fall the way `way`, cut through `up` above the ground.
+    fn cut_through(&mut self, o: &Obstacle, way: (f64, f64), up: f64) -> Log {
+        let tree = self.grown_at(o.x, o.y);
+        let z = self.footing(o.x, o.y);
+        let cut = up.max(timber::STUMP.0).min(timber::STUMP.1);
+        let high = (o.crown_top.max(o.top) - z - cut).max(40.0);
         let n = timber::lengths(high);
         let crown = (o.crown_z0 - z - cut).max(0.0).min(high);
-        let mut l = Log { x: o.x, y: o.y, part: 0, z: z, ux: way.0, uy: way.1, r: o.hu, cut: cut, high: high, crown: crown, crown_r: o.crown_r, rest: LEVEL, takes: 0.0, age: 0.0, told: FALLS, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: tree, burnt: false };
-        l.rest = self.stops_at(&l);
+        Log { x: o.x, y: o.y, part: 0, z: z, ux: way.0, uy: way.1, r: o.hu, cut: cut, high: high, crown: crown, crown_r: o.crown_r, rest: LEVEL, takes: 0.0, age: 0.0, told: FALLS, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: tree, burnt: false }
+    }
+
+    // Where it will come to lie, and where it will break then.
+    fn gives_way(&mut self, l: &mut Log) {
+        l.rest = self.stops_at(l);
         l.takes = l.gets_to(l.rest);
         // (and into how many lengths, so that one of them ends where it will break)
-        let (snaps, lengths) = self.breaks_where(&l, 1, true);
+        let (snaps, lengths) = self.breaks_where(l, 1, true);
         l.snaps = snaps;
         l.n = lengths;
         l.end = lengths;
-        self.logs.add(l, near.0, near.1);
+    }
+
+    // Trees that have burnt out give way together, in one change of the world, each the way given with it. Black logs without a crown come of those nearest
+    // to `near`, and stumps of the others (Logs::stumps). Their obstacles are looked for only in the chunks by them: to search all that stands is dear.
+    // False: the world takes no more changes, and they stand.
+    pub(crate) fn fell_burnt(&mut self, trees: &Vec<(Obstacle, (f64, f64))>, near: (f64, f64), lie: usize) -> bool {
+        if trees.len() > self.changes_left() {
+            return false;
+        }
+        let mut logs: Vec<Log> = Vec::new();
+        let mut e = self.own_edits();
+        for (o, way) in trees.iter() {
+            let up = o.top - self.footing(o.x, o.y);
+            let mut l = self.cut_through(o, *way, up);
+            (l.burnt, l.crown, l.crown_r) = (true, l.high, 0.0);
+            logs.push(l);
+            e.removals.push(edits::Removal { kind: edits::TREE, x: o.x, y: o.y, r: 1.5, line: 0 });
+        }
+        let chunk = |v: f64| (v / 1000.0).floor() as i32;
+        for i in 0..self.slots.len() {
+            let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+            if live && trees.iter().any(|t| (chunk(t.0.x) - cx).abs() <= 1 && (chunk(t.0.y) - cy).abs() <= 1) {
+                self.slots[i].obs.retain(|o| o.kind != KIND_TRUNK || !trees.iter().any(|t| (o.x - t.0.x).abs() < 0.01 && (o.y - t.0.y).abs() < 0.01));
+            }
+        }
+        self.change_edits(e);
+        // (the farthest are stumps at once, and nothing is asked about how they would fall)
+        let far = |l: &Log| (l.x - near.0) * (l.x - near.0) + (l.y - near.1) * (l.y - near.1);
+        logs.sort_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal));
+        for (n, mut l) in logs.into_iter().enumerate() {
+            if n < lie {
+                self.gives_way(&mut l);
+            } else {
+                for k in 0..l.n {
+                    l.gone |= 1 << k;
+                }
+                l.told = LANDED;
+            }
+            self.logs.add(l, near.0, near.1);
+        }
+        self.logs.stumps(near.0, near.1, lie);
+        self.logs.touch();
         true
     }
 

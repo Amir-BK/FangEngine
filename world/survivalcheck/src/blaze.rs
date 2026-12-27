@@ -11,6 +11,7 @@ use survival::item;
 use survival::needs::Needs;
 use survival::npc::{Level, Nature, Role};
 use survival::senses::Mind;
+use worldgen::edits;
 use worldgen::furnish;
 use worldgen::island;
 use worldlib::breakwall;
@@ -181,6 +182,8 @@ fn a_house(c: &mut Check, what: u8, name: &str) {
     let (mut all, mut groans, mut cracks, mut falls, mut most) = (0.0, 0.0, 0.0, 0.0, 0);
     let mut slow: Vec<(f64, f64)> = Vec::new();
     let mut sum = 0.0;
+    let (mut heaps_from, mut heaps_till, mut near_caught, mut far_caught) = (0.0, 0.0, false, false);
+    let mut crates: Vec<u32> = Vec::new();
     for n in 0..(300 * 60) {
         let t = std::time::Instant::now();
         quiet(&mut g);
@@ -193,6 +196,30 @@ fn a_house(c: &mut Check, what: u8, name: &str) {
         if all == 0.0 && r.0 > 0 && r.1 == r.0 {
             all = at;
         }
+        if survival(&g).blaze.parts.iter().any(|p| matches!(p.what, What::Heap { lot_x, lot_y, .. } if lot_x == s.lcx && lot_y == s.lcy)) {
+            if heaps_from == 0.0 {
+                heaps_from = at;
+                heaps(c, &mut g, &s);
+                survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0));
+                // a crate three metres beside them, and one fifteen
+                for far in [100.0, 500.0] {
+                    let (cx, cy) = to_world(&s, s.shift - s.w * 0.5 - far, s.front_b - s.d * 0.5);
+                    let z = g.world.footing(cx, cy);
+                    crates.push(survival_mut(&mut g).craft.put_prop(CraftProp { id: 0, kind: craft::PROP_CRATE, x: cx, y: cy, z: z, yaw: 0.0, age: 0.0, hp: 1.0, on: false }));
+                }
+            }
+            heaps_till = at;
+            // (the houses about have caught from it: here it is the heaps alone that light the crates)
+            let sv = survival_mut(&mut g);
+            sv.blaze.parts.retain(|p| matches!(p.what, What::Heap { .. } | What::Prop { .. }));
+            sv.blaze.houses.clear();
+        }
+        for b in survival(&g).blaze.parts.iter() {
+            if let What::Prop { id } = b.what {
+                near_caught = near_caught || (b.alight() && crates.first() == Some(&id));
+                far_caught = far_caught || (b.alight() && crates.get(1) == Some(&id));
+            }
+        }
         for (kind, when) in [(EventKind::HouseGroans, &mut groans), (EventKind::HouseCracks, &mut cracks), (EventKind::HouseFalls, &mut falls)] {
             if *when == 0.0 && seen(&g, kind) > 0 {
                 *when = at;
@@ -203,6 +230,10 @@ fn a_house(c: &mut Check, what: u8, name: &str) {
         }
     }
     let holes = g.world.doors.holes.len() - fp.min(g.world.doors.holes.len());
+    if what == breaking::SIDING {
+        let lasted = heaps_till - heaps_from;
+        c.line(lasted > 59.0 && lasted < 95.0 && near_caught && !far_caught, &format!("the heaps burn for {:.0} s, set alight a crate 3 m beside them ({}), and not one 15 m off ({})", lasted, near_caught, far_caught));
+    }
     println!("  {}: {:.0} x {:.0}, {} parts, all alight after {:.0} s, groans at {:.0}, cracks at {:.0}, falls at {:.0}; {} holes, {} parts black; frames of {:.2} ms, the longest {:?}", name, s.w, s.d, most, all, groans, cracks, falls, holes, g.world.doors.burnt.len(), sum / slow.len() as f64, longest(&mut slow));
     if what == breaking::SIDING {
         c.line(all > 30.0 && all < 130.0, "a wooden house lit in one corner is alight all over within two minutes");
@@ -215,6 +246,18 @@ fn a_house(c: &mut Check, what: u8, name: &str) {
         wait(&mut g, 60);
         c.line(alight(&g) == 0, "what has burnt out does not burn again");
     }
+}
+
+// A wooden house that has come down while it burnt: what goes on burning, how long, and whom and what it burns. (The house is still in the list when
+// this is called, so that its heaps are counted from the frame in which they are.)
+fn heaps(c: &mut Check, g: &mut Game, s: &HouseSpec) {
+    let of = |p: &Part| matches!(p.what, What::Heap { lot_x, lot_y, .. } if lot_x == s.lcx && lot_y == s.lcy);
+    let burnt = g.world.ruins.list.iter().find(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy).map_or(0.0, |r| r.burnt);
+    let list: Vec<Part> = survival(g).blaze.parts.iter().filter(|p| of(p)).copied().collect();
+    let smoulders = list.iter().all(|p| p.lasts >= 60.0 && p.lasts <= 90.0);
+    c.line(list.len() >= 4 && list.len() <= 8 && smoulders && burnt > 0.5, &format!("it goes on burning in {} heaps over its footprint, and {:.0}% of it had burnt", list.len(), burnt * 100.0));
+    let climbs = list.first().map_or(false, |p| p.sears(p.at[0], p.at[1], g.world.footing(p.at[0], p.at[1])));
+    c.line(climbs, "and burns who climbs over it");
 }
 
 // Burning petrol outside a wall: a wooden house catches, one of brick does not.
@@ -274,7 +317,7 @@ fn a_wood(c: &mut Check) {
         let o = near[0];
         let z = g.world.footing(o.x, o.y);
         light(&mut g, [o.x, o.y, z + 5.0], 150.0);
-        let (mut n, mut most, mut longest, mut first) = (0, 0, 0.0f64, 0);
+        let (mut n, mut most, mut longest, mut first, mut trees) = (0, 0, 0.0f64, 0, 0);
         let mut last = 0.0;
         for k in 0..(180 * 60) {
             let t = std::time::Instant::now();
@@ -283,6 +326,7 @@ fn a_wood(c: &mut Check) {
             n += seen(&g, EventKind::Catches) as usize;
             first = if k == 0 { n } else { first };
             most = most.max(alight(&g));
+            trees = trees.max(survival(&g).blaze.trees_alight());
             if alight(&g) > 0 {
                 last = k as f64 / 60.0;
             }
@@ -290,6 +334,9 @@ fn a_wood(c: &mut Check) {
         let crown = near.iter().map(|o| o.crown_r).sum::<f64>() / near.len() as f64;
         println!("  a wood with {} trees within 12 m, crowns of {:.0}, wind {:.1}: {} lit, {} more caught in three minutes, at most {} at once, the last out after {:.0} s; {} logs, {} changes; longest frame {:.1} ms", m, crown, wind, first, n - first, most, last, g.world.logs.list.len(), g.world.edits.removals.len(), longest * 1000.0);
         after.push(n - first);
+        if wind > 0.5 {
+            c.line(trees <= 60, &format!("in the storm {} trees at most burn at once", trees));
+        }
     }
     c.line(after[0] <= 8, "in calm weather a few trees that burn take a few others with them at most");
     c.line(after[2] > after[0] + 10, "with a strong wind the wood burns");
@@ -581,6 +628,103 @@ fn cars_and_bottles(c: &mut Check) {
     c.line(booms > 0, "a gas bottle that the flames reach goes up");
 }
 
+// What becomes of trees that burn out: black logs of the nearest, stumps of the others, no wood of them, and they do not burn again. So many an hour.
+fn black_trees(c: &mut Check) {
+    let mut g = game();
+    let (x, y, _m) = wood(&mut g);
+    g.teleport(x, y, 0.0);
+    wait(&mut g, 60);
+    survival_mut(&mut g).loot.ground.clear();
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0));
+    let z = g.world.footing(x, y);
+    let mut near: Vec<Obstacle> = Vec::new();
+    let (mut caught, mut changes, mut felled, mut most, mut longest) = (0, 0, 0, 0, 0.0f64);
+    let mut was = 0;
+    for n in 0..(380 * 60) {
+        // (the player goes on to another wood every forty seconds, and all the trees about it are lit, each at its own foot)
+        if n % 2400 == 0 {
+            let k = n / 2400;
+            let (x, y) = (x + ((k % 3) as f64 - 1.0) * 5000.0, y + ((k / 3) as f64 - 1.0) * 5000.0);
+            g.teleport(x, y, 0.0);
+            wait(&mut g, 60);
+            g.world.obstacles_near(x, y, 2500.0, &mut near);
+            for o in near.iter().filter(|o| breakwall::stuff_of(o).map_or(false, |s| s.0 == breaking::TREE)) {
+                let z = g.world.footing(o.x, o.y);
+                light(&mut g, [o.x, o.y, z + 5.0], 2.0);
+            }
+        }
+        let t = std::time::Instant::now();
+        quiet(&mut g);
+        longest = longest.max(t.elapsed().as_secs_f64());
+        caught += survival(&g).events.iter().filter(|e| e.kind == EventKind::Catches && e.amount == breaking::TREE as f64).count();
+        most = most.max(survival(&g).blaze.trees_alight());
+        let now = g.world.edits.removals.iter().filter(|r| r.kind == edits::TREE).count();
+        changes += if now > was { 1 } else { 0 };
+        felled += now.saturating_sub(was);
+        was = now;
+    }
+    let lie = g.world.logs.list.iter().filter(|l| l.burnt && l.part == 0 && !l.is_stump()).count();
+    let stumps = g.world.logs.list.iter().filter(|l| l.burnt && l.part == 0 && l.is_stump()).count();
+    println!("  {} trees caught, {} at once at most; {} gave way in {} changes of the world; {} black logs, {} stumps; longest frame {:.1} ms", caught, most, felled, changes, lie, stumps, longest * 1000.0);
+    c.line(caught == 300 && most == 60, &format!("{} trees burn at once at most, and after {} in an hour no more catch", most, caught));
+    c.line(changes * 2 < felled, &format!("trees that end within a second of one another go in one change of the world: {} in {}", felled, changes));
+    c.line(lie > 0 && lie <= 24 && stumps > lie, &format!("{} of them lie as black logs, the nearest, and of the others {} black stumps stay", lie, stumps));
+    let wood_lies = survival(&g).loot.ground.iter().filter(|t| t.stack.item == item::WOOD).count();
+    let crowned = g.world.logs.list.iter().filter(|l| l.burnt && l.crown_r > 0.0).count();
+    light(&mut g, [x, y, z + 5.0], 600.0);
+    let again = survival(&g).blaze.parts.iter().filter(|p| matches!(p.what, What::Length { .. })).count();
+    c.line(wood_lies == 0 && crowned == 0 && again == 0, &format!("a black log has no crown ({} have), gives no wood ({} lies) and does not catch again ({})", crowned, wood_lies, again));
+}
+
+// Rain on what burns in the open and under a roof.
+fn rain(c: &mut Check) {
+    let mut g = game();
+    let (x, y) = (g.ch.x + 200.0, g.ch.y);
+    let z = g.world.footing(x, y);
+    survival_mut(&mut g).craft.put_prop(CraftProp { id: 0, kind: craft::PROP_CRATE, x: x, y: y, z: z, yaw: 0.0, age: 0.0, hp: 1.0, on: false });
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0));
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    quiet(&mut g);
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.8));
+    let (mut out, mut hissed) = (0.0, false);
+    for n in 0..(60 * 60) {
+        quiet(&mut g);
+        hissed = hissed || seen(&g, EventKind::Hisses) > 0;
+        if out == 0.0 && alight(&g) == 0 {
+            out = n as f64 / 60.0;
+        }
+    }
+    let stands = !survival(&g).craft.props.is_empty();
+    c.line(out > 5.0 && out <= 30.0 && hissed && stands, &format!("rain puts out a crate that burns in the open after {:.0} s, and it stands", out));
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    quiet(&mut g);
+    let wet = alight(&g);
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0));
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    quiet(&mut g);
+    c.line(wet == 0 && alight(&g) > 0, "nothing catches in the open while it rains, and when it is dry it does again");
+    // a house: two rooms at the top, one of them under a hole
+    let s = match home(&mut g, breaking::SIDING, 2) {
+        Some(s) => s,
+        None => return c.line(false, "there is a wooden house"),
+    };
+    survival_mut(&mut g).blaze.parts.clear();
+    survival_mut(&mut g).blaze.houses.clear();
+    list_house(&mut g, &s);
+    let (a, b) = (room(&g, &s, 0, 0, 1), room(&g, &s, 1, 0, 1));
+    let q = survival(&g).blaze.parts[a];
+    g.world.open_roof(&s, RoofHole::new(&s, q.at[0], q.at[1], 1.0, 0.0, 30.0, 20.0));
+    for k in [a, b] {
+        let p = &mut survival_mut(&mut g).blaze.parts[k];
+        (p.heat, p.age) = (1.0, 10.0);
+    }
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.8));
+    wait(&mut g, 35 * 60);
+    let (p, r) = (survival(&g).blaze.parts[a], survival(&g).blaze.parts[b]);
+    let black = g.world.doors.is_burnt(s.lcx, s.lcy, 1, 0, 0) && g.world.doors.is_doused(s.lcx, s.lcy, 1, 0, 0);
+    c.line(!p.alight() && r.alight() && black, "under a hole in the roof the rain puts a room out, black, and under a whole one it burns on");
+}
+
 // What stands on a house's ground floor: pieces that burn, doors, and things on its shelves.
 fn standing(g: &Game, s: &HouseSpec) -> (usize, usize, usize) {
     let plan = housewalk::find_plan(&g.world.plans, s).unwrap_or(0);
@@ -707,5 +851,7 @@ pub fn run(c: &mut Check) {
     loses(c);
     a_crate(c);
     a_wood(c);
+    black_trees(c);
+    rain(c);
     twice(c);
 }

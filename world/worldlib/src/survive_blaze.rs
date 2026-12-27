@@ -18,9 +18,10 @@ use crate::digest::Mix;
 use crate::doors::DoorAt;
 use crate::housechange;
 use crate::housewalk::{self, to_local, to_world, HouseWalk};
-use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAMP, KIND_CAR, KIND_LOG};
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAMP, KIND_CAR, KIND_LOG, KIND_TRUNK};
 use crate::survive::{Blow, EventKind, Step, Survival};
 use crate::roofs::RoofHole;
+use crate::ruins::Ruin;
 use crate::survive_harm::{By, Harmed};
 use crate::survive_rounds::WIND_FULL;
 use crate::town::HouseSpec;
@@ -71,12 +72,14 @@ pub struct Part {
     pub lasts: f64, // so many it burns
     pub from: (f64, f64), // where it caught, or will: the place of its plan that got the most warmth
     pub spent: bool, // it burnt out before it came into the list: nothing more goes with it
+    pub wet: f64,    // seconds for which it does not catch: water was thrown on it
+    rained: f64,     // seconds it has burnt in the rain
     asked: f64,     // its age when it last looked for what is about it
 }
 
 impl Part {
     fn new(what: What, at: [f64; 3], u: (f64, f64), half: (f64, f64), high: f64, lasts: f64) -> Part {
-        Part { what: what, at: at, u: u, half: half, high: high, heat: 0.0, age: -1.0, lasts: lasts, from: (at[0], at[1]), spent: false, asked: -2.0 * AGAIN }
+        Part { what: what, at: at, u: u, half: half, high: high, heat: 0.0, age: -1.0, lasts: lasts, from: (at[0], at[1]), spent: false, wet: 0.0, rained: 0.0, asked: -2.0 * AGAIN }
     }
 
     pub fn alight(&self) -> bool {
@@ -144,6 +147,10 @@ impl Part {
     // Does the height z go with it?
     pub fn at_height(&self, z: f64) -> bool {
         z > self.at[2] - FEET && z < self.at[2] + self.high + FEET
+    }
+
+    fn is_tree(&self) -> bool {
+        matches!(self.what, What::Thing { stuff: breaking::TREE, .. })
     }
 
     fn stuff(&self) -> u8 {
@@ -231,16 +238,24 @@ pub struct Blaze {
     airs: f64,         // seconds until the next look at whether smoke gets out
     choke: f64,        // seconds the player has stood in smoke since it last took health,
     others: f64,       // and the same clock for everybody who is not the player
+    clock: f64,        // seconds of the game,
+    trees: Vec<f64>,   // when the trees that caught in the last hour of them did,
+    felling: f64,      // and seconds until those that have burnt out go
     near: Vec<Part>, // (kept between steps for its room)
 }
 
 impl Blaze {
     pub fn new() -> Blaze {
-        Blaze { parts: Vec::new(), houses: Vec::new(), held: None, turn: 0, pools: 0.0, tick: 0, airs: 0.0, choke: 0.0, others: 0.0, near: Vec::new() }
+        Blaze { parts: Vec::new(), houses: Vec::new(), held: None, turn: 0, pools: 0.0, tick: 0, airs: 0.0, choke: 0.0, others: 0.0, clock: 0.0, trees: Vec::new(), felling: 0.0, near: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
         !self.parts.is_empty()
+    }
+
+    // How many trees burn.
+    pub fn trees_alight(&self) -> usize {
+        self.parts.iter().filter(|p| p.alight() && p.is_tree()).count()
     }
 
     // How many parts burn.
@@ -272,6 +287,13 @@ impl Blaze {
                 m.long(p.heat);
                 m.long(p.age);
             }
+            if p.wet > 0.0 || p.rained > 0.0 {
+                m.long(p.wet);
+                m.long(p.rained);
+            }
+        }
+        if !self.trees.is_empty() {
+            m.long(self.trees.len() as f64);
         }
         for h in self.houses.iter() {
             if h.smoke > 0.0 {
@@ -418,7 +440,7 @@ impl Survival {
                     // (what has burnt there before does not burn again)
                     for p in out[first..].iter_mut() {
                         if let What::Room { floor, i, j, .. } = p.what {
-                            if world.doors.is_burnt(h.spec.lcx, h.spec.lcy, floor, i, j) {
+                            if world.doors.is_burnt(h.spec.lcx, h.spec.lcy, floor, i, j) && !world.doors.is_doused(h.spec.lcx, h.spec.lcy, floor, i, j) {
                                 p.age = p.lasts;
                                 p.spent = true;
                             }
@@ -430,7 +452,7 @@ impl Survival {
         // felled trees
         for l in world.logs.list.iter() {
             let (dx, dy) = (l.x - x, l.y - y);
-            if dx * dx + dy * dy > (l.high + r) * (l.high + r) || !l.lies() {
+            if dx * dx + dy * dy > (l.high + r) * (l.high + r) || !l.lies() || l.burnt {
                 continue;
             }
             for k in 0..l.n {
@@ -539,6 +561,10 @@ impl Survival {
                 }
             }
         }
+        self.blaze.clock += s.dt;
+        while self.blaze.trees.first().map_or(false, |t| *t < self.blaze.clock - 3600.0) {
+            let _ = self.blaze.trees.remove(0);
+        }
         self.blaze_hot(s, world);
         if !self.blaze.any() {
             return;
@@ -549,12 +575,17 @@ impl Survival {
             if p.age >= 0.0 {
                 p.age += s.dt;
             }
+            if p.wet > 0.0 {
+                p.wet = (p.wet - s.dt).max(0.0);
+            }
         }
+        self.blaze_rain(world, rain);
         self.blaze_looks(world, wind, rain);
         self.blaze_warms(s.dt, wind, rain);
         self.blaze_sparks(world, s.dt, wind, rain);
-        self.blaze_catches(world);
+        self.blaze_catches(world, rain);
         self.blaze_ends(world);
+        self.blaze_trees(world, s.dt);
         self.blaze_walls(world, s.dt);
         self.blaze_smoke(world, s.dt);
         self.blaze_forgets();
@@ -695,16 +726,50 @@ impl Survival {
     }
 
     // A house that is no longer there with its rooms: it has come down, or the player has left it. (What becomes of one that is left: the rules' slice.)
-    fn blaze_houses(&mut self, world: &World) {
+    // A house that is not open any more is not in the list any more. One that has come down is black by so much as it had burnt, and goes on burning in
+    // heaps if it did then.
+    fn blaze_houses(&mut self, world: &mut World) {
         let mut k = 0;
         while k < self.blaze.houses.len() {
-            let lot = (self.blaze.houses[k].spec.lcx, self.blaze.houses[k].spec.lcy);
+            let house = self.blaze.houses[k];
+            let lot = (house.spec.lcx, house.spec.lcy);
             if home_of(world, lot).is_some() {
                 k += 1;
                 continue;
             }
+            if let Some(r) = world.ruins.list.iter().position(|r| r.spec.lcx == lot.0 && r.spec.lcy == lot.1) {
+                let (mut burnt, mut alight) = (0, false);
+                for p in self.blaze.parts.iter().filter(|p| p.lot() == Some(lot)) {
+                    burnt += if p.age >= 0.0 { 1 } else { 0 };
+                    alight = alight || p.alight();
+                }
+                let all = house.along as f64 * house.deep as f64 * house.storeys as f64;
+                let ruin = &mut world.ruins.list[r];
+                ruin.burnt = ruin.burnt.max((burnt as f64 / all).min(1.0));
+                if alight {
+                    self.blaze_heaps(ruin);
+                }
+            }
             self.blaze.parts.retain(|p| p.lot() != Some(lot));
             let _ = self.blaze.houses.remove(k);
+        }
+    }
+
+    // What burns of a house that has come down: heaps over its footprint, two deep.
+    fn blaze_heaps(&mut self, r: &Ruin) {
+        let s = r.spec;
+        let n = ((s.w * s.d / (blaze::HEAP * blaze::HEAP)).round() as usize).max(blaze::HEAPS.0).min(blaze::HEAPS.1);
+        let along = (n + 1) / 2;
+        let (w, d) = (s.w / along as f64, s.d * 0.5);
+        for j in 0..2 {
+            for i in 0..along {
+                let (x, y) = to_world(&s, s.shift - s.w * 0.5 + (i as f64 + 0.5) * w, s.front_b - s.d + (j as f64 + 0.5) * d);
+                let lasts = blaze::SMOULDERS.0 + (blaze::SMOULDERS.1 - blaze::SMOULDERS.0) * mixed(x, y, 5430);
+                let what = What::Heap { lot_x: s.lcx, lot_y: s.lcy, k: (j * along + i) as u8 };
+                let mut p = Part::new(what, [x, y, s.base], (-s.fy, s.fx), (w * 0.5, d * 0.5), r.high + blaze::HEAP_OVER, lasts);
+                (p.heat, p.age) = (1.0, 0.0);
+                self.blaze.parts.push(p);
+            }
         }
     }
 
@@ -815,15 +880,21 @@ impl Survival {
         }
     }
 
-    fn blaze_catches(&mut self, world: &World) {
+    fn blaze_catches(&mut self, world: &World, rain: f64) {
         let mut alight = self.blaze.alight();
+        let mut trees = self.blaze.trees_alight();
         for n in 0..self.blaze.parts.len() {
             let p = self.blaze.parts[n];
             if p.age >= 0.0 || p.heat < 1.0 {
                 continue;
             }
+            // what is wet does not catch, nor any more tree after so many in an hour
+            if p.wet > 0.0 || (rain >= blaze::DOUSES && self.in_the_open(world, &p)) || (p.is_tree() && self.blaze.trees.len() >= blaze::TREES_AN_HOUR) {
+                self.blaze.parts[n].heat = 0.0;
+                continue;
+            }
             // what is over the bounds waits
-            let waits = alight >= blaze::MOST || match p.lot() {
+            let waits = alight >= blaze::MOST || (p.is_tree() && trees >= blaze::TREES_AT_ONCE) || match p.lot() {
                 Some(l) => {
                     let (houses, this) = self.blaze.houses_alight(l);
                     !this && houses >= blaze::HOUSES
@@ -836,6 +907,10 @@ impl Survival {
             }
             self.blaze.parts[n].age = 0.0;
             alight += 1;
+            if p.is_tree() {
+                trees += 1;
+                self.blaze.trees.push(self.blaze.clock);
+            }
             self.event(EventKind::Catches, p.at[0], p.at[1], p.at[2] + p.high * 0.5, p.stuff() as f64);
         }
     }
@@ -847,7 +922,7 @@ impl Survival {
         let mut n = 0;
         while n < self.blaze.parts.len() && ended < ENDS {
             let p = self.blaze.parts[n];
-            if p.age < p.lasts || p.age < 0.0 || p.lot().is_some() {
+            if p.age < p.lasts || p.age < 0.0 || p.lot().is_some() || p.is_tree() {
                 n += 1;
                 continue;
             }
@@ -883,10 +958,88 @@ impl Survival {
             }
         }
         if !things.is_empty() {
-            // (a tree falls some way of its own)
             let turn = (mixed(things[0].0.x, things[0].0.y, 5401) * 6.283) as f32;
             let _ = self.harm(world, Harmed::Things(things, (fang::math::cos(turn) as f64, fang::math::sin(turn) as f64)), 1.0, By::Fire);
         }
+    }
+
+    // Trees that burn out within a second of one another go in one change of the world, each falling some way of its own.
+    fn blaze_trees(&mut self, world: &mut World, dt: f64) {
+        let ended = |p: &Part| p.is_tree() && p.age >= p.lasts && p.age >= 0.0;
+        if !self.blaze.parts.iter().any(ended) {
+            return;
+        }
+        if self.blaze.felling <= 0.0 {
+            self.blaze.felling = blaze::TOGETHER;
+        }
+        self.blaze.felling -= dt;
+        if self.blaze.felling > 0.0 {
+            return;
+        }
+        let mut trees: Vec<(Obstacle, (f64, f64))> = Vec::new();
+        for p in self.blaze.parts.iter().filter(|p| ended(p)) {
+            world.obstacles_near(p.at[0], p.at[1], 1.0, &mut self.scratch);
+            if let Some(o) = self.scratch.iter().find(|o| o.kind == KIND_TRUNK && o.x == p.at[0] && o.y == p.at[1]) {
+                let turn = (mixed(o.x, o.y, 5401) * 6.283) as f32;
+                trees.push((*o, (fang::math::cos(turn) as f64, fang::math::sin(turn) as f64)));
+            }
+        }
+        self.blaze.parts.retain(|p| !ended(p));
+        if !trees.is_empty() && world.fell_burnt(&trees, (self.player.x, self.player.y), blaze::BLACK_LIE) {
+            self.breaking.broken += trees.len() as u32;
+        }
+    }
+
+    // Rain puts out what burns under the open sky, each after its own seconds of it: what is left stands, a house's part black, and may catch again when it is
+    // dry. Looked at once a second.
+    fn blaze_rain(&mut self, world: &mut World, rain: f64) {
+        if rain < blaze::DOUSES || self.blaze.tick % SECOND != 0 {
+            return;
+        }
+        let mut n = 0;
+        while n < self.blaze.parts.len() {
+            let p = self.blaze.parts[n];
+            if !p.alight() || !self.in_the_open(world, &p) {
+                n += 1;
+                continue;
+            }
+            self.blaze.parts[n].rained += 1.0;
+            if p.rained + 1.0 < blaze::DOUSED.0 + (blaze::DOUSED.1 - blaze::DOUSED.0) * mixed(p.at[0], p.at[1], 5431) {
+                n += 1;
+                continue;
+            }
+            self.put_out(world, n);
+            // (rubble that is out is rubble, and nothing more)
+            if let What::Heap { .. } = p.what {
+                let _ = self.blaze.parts.remove(n);
+            } else {
+                n += 1;
+            }
+        }
+    }
+
+    // Is this part under the open sky? A part of a house only where the roof over it is open; all else unless a whole roof is over it.
+    fn in_the_open(&self, world: &World, p: &Part) -> bool {
+        match p.what {
+            What::Room { floor, .. } => p.lot().and_then(|l| self.blaze.house(l)).map_or(false, |h| floor + 1 == h.storeys && world.doors.roof_hole(&h.spec, p.at[0], p.at[1]).is_some()),
+            What::Heap { .. } => true,
+            _ => !world.slots.iter().filter(|s| s.live).any(|s| s.open.iter().any(|h| housechange::over(&h.spec, p.at[0], p.at[1], 0.0) && p.at[2] < h.spec.top() && world.doors.roof_hole(&h.spec, p.at[0], p.at[1]).is_none())),
+        }
+    }
+
+    // Part n of the list is out, as if it had never burnt: but what it has lost is lost, and a part of a house stays black.
+    fn put_out(&mut self, world: &mut World, n: usize) {
+        let p = self.blaze.parts[n];
+        if let What::Room { lot_x, lot_y, floor, i, j } = p.what {
+            if world.doors.douses(lot_x, lot_y, floor, i, j) {
+                if let Some((slot, _)) = home_of(world, (lot_x, lot_y)) {
+                    world.slots[slot].stale = true;
+                }
+            }
+        }
+        let q = &mut self.blaze.parts[n];
+        (q.heat, q.age, q.rained, q.asked, q.from) = (0.0, -1.0, 0.0, -2.0 * AGAIN, (q.at[0], q.at[1]));
+        self.event(EventKind::Hisses, p.at[0], p.at[1], p.at[2] + p.high * 0.5, 0.0);
     }
 
     // What a house loses to the fire goes together, so that its chunk is made again once for all of it: what has burnt through of its walls, the furniture
@@ -1031,7 +1184,7 @@ impl Survival {
             // (and one that has burnt stays until it has lost what it was to)
             let house = self.blaze.houses[k];
             let owes = !house.swept && self.blaze.parts.iter().any(|p| p.lot() == Some(lot) && p.age >= 0.0 && !p.spent);
-            if owes || self.blaze.parts.iter().any(|p| p.lot() == Some(lot) && (p.alight() || (p.age < 0.0 && p.heat > 0.0))) {
+            if owes || self.blaze.parts.iter().any(|p| p.lot() == Some(lot) && (p.alight() || p.wet > 0.0 || (p.age < 0.0 && p.heat > 0.0))) {
                 k += 1;
                 continue;
             }
@@ -1040,7 +1193,7 @@ impl Survival {
         }
         let (x, y) = (self.player.x, self.player.y);
         let burns = self.blaze.parts.iter().any(|p| p.alight());
-        self.blaze.parts.retain(|p| p.lot().is_some() || (((p.at[0] - x).abs() < LEFT && (p.at[1] - y).abs() < LEFT) && (p.heat > 0.0 || p.age >= 0.0 || burns)));
+        self.blaze.parts.retain(|p| p.lot().is_some() || (((p.at[0] - x).abs() < LEFT && (p.at[1] - y).abs() < LEFT) && (p.heat > 0.0 || p.age >= 0.0 || p.wet > 0.0 || burns)));
     }
 
     // For the console: "burn X Y [wide W]".

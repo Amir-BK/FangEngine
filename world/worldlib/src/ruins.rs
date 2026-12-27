@@ -3,6 +3,7 @@
 // over, with the stubs of its walls in the way. Whom it falls on is survive_collapse.rs; the numbers are survival::collapse. With none down every
 // question is answered at once and nothing in the world is other than it was.
 
+use survival::blaze;
 use survival::collapse;
 use survival::item::ItemId;
 use worldgen::edits::{self, chunk_of, Edits};
@@ -398,6 +399,9 @@ impl World {
         }
         let mut e = self.own_edits();
         let mut r = self.ruin_of(s, stuff);
+        // (how much of it had burnt: its parts that are black, of so many as it has)
+        let rooms = (s.w / blaze::ROOM).round().max(1.0) * (s.d / blaze::ROOM).round().max(1.0) * s.storeys.max(1) as f64;
+        r.burnt = (self.doors.burnt.iter().filter(|b| b.lot_x == s.lcx && b.lot_y == s.lcy).count() as f64 / rooms).min(1.0);
         let (x, y) = (r.x, r.y);
         let own = r.own;
         if let Some(i) = housewalk::find_plan(&self.plans, s) {

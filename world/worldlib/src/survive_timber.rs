@@ -869,7 +869,7 @@ impl Survival {
         }
         for k in 0..3 {
             let h = l.crown + (l.high - l.crown) * (0.2 + 0.3 * (k as f64));
-            if l.has(l.length_at(h)) {
+            if !l.burnt && l.has(l.length_at(h)) {
                 self.debris.burst(l.point(h), (l.ux, l.uy), 8, l.crown_r * 0.6, breaking::LEAVES);
             }
         }
@@ -928,7 +928,10 @@ impl Survival {
             let off = l.thick(mid) + off;
             let (x, y) = (p[0] + sx * off, p[1] + sy * off);
             let lies = world.stand(x, y, world.footing(x, y));
-            self.drop_stack(Stack { item: item::WOOD, count: timber::wood(j, l.n, l.r, l.crown / l.high) }, x, y, lies);
+            // (a black log is charcoal through: nothing of it is wood)
+            if !l.burnt {
+                self.drop_stack(Stack { item: item::WOOD, count: timber::wood(j, l.n, l.r, l.crown / l.high) }, x, y, lies);
+            }
             self.breaking.broken += 1;
         }
         world.logs.touch();

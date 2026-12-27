@@ -45,6 +45,20 @@ pub const ROOF: f64 = 60.0; // and the roof over a part of the top storey opens
 pub const ROOFS: u8 = 4; // at most so often in one house
 pub const LEFT_OF_IT: f64 = 1.0 / 3.0; // of what lay in what burns falls to the floor
 
+// What is left. A house that comes down while it burns goes on burning, in so many heaps: one for each square of this side of its footprint.
+pub const HEAP: f64 = 220.0;
+pub const HEAPS: (usize, usize) = (4, 8);
+pub const SMOULDERS: (f64, f64) = (60.0, 90.0); // seconds a heap lasts
+pub const HEAP_OVER: f64 = 40.0; // it burns this high over the rubble
+pub const BLACK_LIE: usize = 24; // of the trees that have burnt out this many nearest the player lie; of the others a stump stays
+pub const TOGETHER: f64 = 1.0; // seconds in which the trees that end go in one change of the world
+pub const TREES_AT_ONCE: usize = 60; // so many burn at once at most,
+pub const TREES_AN_HOUR: usize = 300; // and so many in an hour of the game: then no tree catches
+
+// Rain from this strength puts out what burns under the open sky, after so many seconds of it, and nothing there catches while it lasts.
+pub const DOUSES: f64 = 0.5;
+pub const DOUSED: (f64, f64) = (8.0, 28.0);
+
 pub const MOST: usize = 160; // parts that burn at once,
 pub const HOUSES: usize = 3; // and houses; what is over that waits
 pub const SPARE: usize = 1000; // with no more changes than these left in a world nothing more catches outdoors
