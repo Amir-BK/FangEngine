@@ -80,7 +80,8 @@ things up in its docs instead of guessing.
 - After changing `world/wire` run `bash tools/strip.sh`: it writes `world/wire_rs`, the same without contracts, for the clients. Never edit that.
 - After changing a shader run `bash tools/wsl.sh tools/shaders.sh`; it regenerates `fangvk/src/spv.rs`. Never edit or hand-merge
   that file. The browser's shaders are made from the same sources: `bash tools/wsl.sh tools/shaders-web.sh` regenerates
-  `web/shaders.mjs` and `fangvk/src/spv_web.rs` (`build-web.sh` says when it is due).
+  `web/shaders.mjs` and `fangvk/src/spv_web.rs`. The builds refuse such a file when it is not what the shaders give. Where both sides of
+  a merge changed a shader git stops at them: settle the shaders themselves, run both scripts in this order, and `git add` what they wrote.
 
 ## What to check, and when
 
