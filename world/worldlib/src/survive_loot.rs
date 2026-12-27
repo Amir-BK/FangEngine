@@ -32,6 +32,7 @@ use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Ta
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_foes::Body;
+use crate::survive_blast::Lit;
 use crate::survive_within::Within;
 use crate::town::HouseSpec;
 use crate::world::World;
@@ -636,6 +637,48 @@ pub fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len:
     quad_pts(out, corner(-l, w, 0.0), corner(l, w, 0.0), corner(l, w, high), corner(-l, w, high), inside, col);
     quad_pts(out, corner(-l, -w, 0.0), corner(-l, w, 0.0), corner(-l, w, high), corner(-l, -w, high), inside, col);
     quad_pts(out, corner(l, -w, 0.0), corner(l, w, 0.0), corner(l, w, high), corner(l, -w, high), inside, col);
+}
+
+// Where a lit thing's own frame lies: the foot of it in the world, and its three axes as the renderer has them (x, up, south): its length, what
+// is up on it, its width. It tumbles end over end while it flies fast and comes to lie flat as it slows; one on a wall lies flat against that.
+fn lit_frame(l: &Lit) -> ([f64; 3], Vec3, Vec3, Vec3) {
+    let half = survival::blast::throw(l.what).half;
+    if l.off[2] < 0.5 {
+        let up = Vec3::new(l.off[0] as f32, 0.0, l.off[1] as f32);
+        let along = Vec3::new(-l.off[1] as f32, 0.0, l.off[0] as f32);
+        let back = half * 0.5;
+        return ([l.at[0] - l.off[0] * back, l.at[1] - l.off[1] * back, l.at[2]], along, up, along.cross(up));
+    }
+    let speed = (l.v[0] * l.v[0] + l.v[1] * l.v[1] + l.v[2] * l.v[2]).sqrt();
+    let flat = (l.roll / 3.14159265 + 0.5).floor() * 3.14159265;
+    let tilt = (flat + (l.roll - flat) * (speed / 150.0).min(1.0)) as f32;
+    let (c, s) = (cos(l.yaw as f32), sin(l.yaw as f32));
+    let (ct, st) = (cos(tilt), sin(tilt));
+    let x = Vec3::new(c * ct, st, s * ct);
+    let y = Vec3::new(-c * st, ct, -s * st);
+    // (it tumbles about its middle, so the foot goes round that)
+    let foot = [l.at[0] - y.x as f64 * half, l.at[1] - y.z as f64 * half, l.at[2] - y.y as f64 * half];
+    (foot, x, y, Vec3::new(-s, 0.0, c))
+}
+
+// The place `along` the length of a lit thing and `up` over its foot.
+pub fn lit_point(l: &Lit, along: f64, up: f64) -> [f64; 3] {
+    let (foot, x, y, _) = lit_frame(l);
+    [foot[0] + x.x as f64 * along + y.x as f64 * up, foot[1] + x.z as f64 * along + y.z as f64 * up, foot[2] + x.y as f64 * along + y.y as f64 * up]
+}
+
+// The shape of a lit thing where it is and as it is turned, about (ox, oy) as the origin.
+pub fn lit_shape(out: &mut Batch, ox: f64, oy: f64, l: &Lit) {
+    let (v, t) = (out.positions.len(), out.normals.len());
+    shape(out, 0.0, 0.0, 0.0, 0.0, l.what);
+    let (foot, x, y, z) = lit_frame(l);
+    let at = pt(foot[0] - ox, foot[2], foot[1] - oy);
+    for p in out.positions[v..].iter_mut() {
+        *p = at + x * p.x + y * p.y + z * p.z;
+    }
+    for n in out.normals[t..].iter_mut() {
+        *n = x * n.x + y * n.y + z * n.z;
+    }
 }
 
 // Our own small shapes for a thing on the ground, a little larger than life so that they are seen.

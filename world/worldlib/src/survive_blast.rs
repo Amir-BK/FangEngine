@@ -368,8 +368,7 @@ impl Survival {
 
     pub fn blast_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         for l in self.blasts.lit.iter() {
-            let low = l.at[2] - blast::throw(l.what).half;
-            crate::survive_loot::shape(out, l.at[0] - ox, l.at[1] - oy, low, (l.yaw + l.roll) as f32, l.what);
+            crate::survive_loot::lit_shape(out, ox, oy, l);
         }
     }
 
