@@ -11,15 +11,13 @@ use survival::foe;
 use survival::item::ItemId;
 use survival::loot;
 use survival::npcio::{Controls, GO_ON, TURN};
-use survival::structure;
 use survival::timber;
 use fang::math::atan2;
 use worldgen::edits;
 
-use crate::airdrop::Air;
 use crate::character::{wrap_angle, Character};
+use crate::digest::Mix;
 use crate::housechange;
-use crate::fingerprint::Mix;
 use crate::housewalk::{to_world, HouseWalk};
 use crate::ruins::{self, Ruin};
 use crate::shelves::house_key;
@@ -316,7 +314,7 @@ impl Survival {
         let mut ids: Vec<(u32, u8)> = Vec::new();
         for n in self.npcs.list.iter_mut() {
             let p = n.place();
-            if n.air != Air::No || !housechange::over(s, p[0], p[1], 0.0) {
+            if n.aloft() || !housechange::over(s, p[0], p[1], 0.0) {
                 continue;
             }
             n.within = false; // (no house holds them now: they are not to wait for its rooms)
@@ -405,25 +403,8 @@ impl Survival {
             }
         }
         // boards, patches and bars
-        for f in world.ruins.list[k].forts.iter() {
-            for n in 0..f.stage {
-                let stage = structure::stage(f.kind, n);
-                if n + 1 < f.stage || structure::whole_enough(f.kind, f.stage, f.hp) {
-                    for p in stage.parts.iter() {
-                        add(&mut made, p.item, p.count);
-                    }
-                } else {
-                    for p in breaking::remains(stage.stuff, 1.0) {
-                        add(&mut made, p.0, p.1);
-                    }
-                }
-            }
-            if f.planned {
-                let next = f.next();
-                for n in 0..next.parts.len() {
-                    add(&mut made, next.parts[n].item, f.filled[n]);
-                }
-            }
+        for b in world.ruins.list[k].back.iter() {
+            add(&mut made, b.0, b.1);
         }
         // what was crafted and stands there, and what is only planned
         let mut i = 0;
@@ -516,7 +497,7 @@ impl Survival {
         let mut ids: Vec<u32> = Vec::new();
         for n in self.npcs.list.iter() {
             let p = n.place();
-            if n.air == Air::No && !n.dead && by(p[0], p[1], p[2]) && !hit.npcs.contains(&n.id) {
+            if !n.aloft() && !n.dead && by(p[0], p[1], p[2]) && !hit.npcs.contains(&n.id) {
                 ids.push(n.id);
             }
         }
@@ -546,7 +527,7 @@ impl Survival {
         // the dead under it are not seen again
         self.npcs.list.retain(|n| {
             let p = n.place();
-            !(n.dead && n.air == Air::No && under(s, p[0], p[1], p[2], 0.0) != CLEAR)
+            !(n.dead && !n.aloft() && under(s, p[0], p[1], p[2], 0.0) != CLEAR)
         });
         hit.stacks
     }

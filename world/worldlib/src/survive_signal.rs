@@ -12,7 +12,7 @@ use worldgen::island;
 use worldgen::organic::OPiece;
 
 use crate::cars::Cars;
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::housewalk::{GROUND_UP, OUTER_T};
 use crate::survive::{EventKind, Survival};
 use crate::town::organic_spec_of;

@@ -40,7 +40,7 @@ pub struct Command {
 pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
-pub const COMMANDS: [Command; 44] = [
+pub const COMMANDS: [Command; 45] = [
     Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
     Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
     Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
@@ -83,6 +83,7 @@ pub const COMMANDS: [Command; 44] = [
     Command { group: "LOOK", word: "hat", usage: "KIND", when: When::Always, help: "the hat on your head" },
     Command { group: "OTHER", word: "help", usage: "COMMAND", when: When::Always, help: "what a command does and takes; help edit: changing the world" },
     Command { group: "OTHER", word: "clear", usage: "", when: When::Always, help: "empty the console" },
+    Command { group: "OTHER", word: "animals", usage: "on or off", when: When::Survival, help: "deer, foxes and rabbits; off until they are redrawn" },
     Command { group: "OTHER", word: "settings", usage: "", when: When::Always, help: "the settings menu (Esc)" },
     Command { group: "OTHER", word: "crash", usage: "later", when: When::Always, help: "end the game, for tests" },
 ];
@@ -300,7 +301,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
             }
         }
         add(&mut out, "none", "take all off");
-    } else if first == "tower" && n == 1 {
+    } else if (first == "tower" || first == "animals") && n == 1 {
         add_all(&mut out, &["on", "off"], "");
     } else if first == "craft" && n == 1 {
         add(&mut out, "list", "every recipe");

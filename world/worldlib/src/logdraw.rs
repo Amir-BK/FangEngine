@@ -7,8 +7,7 @@ use fang::color::Color;
 use fang::math::Vec3;
 
 use crate::logs::{Log, Notch};
-use crate::shapes::{pt, quad_pts};
-use crate::survive_debris::beam;
+use crate::shapes::{beam, pt, quad_pts};
 use crate::world::World;
 
 const FAR: f64 = 10000.0; // game units: farther off none is drawn

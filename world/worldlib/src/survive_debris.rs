@@ -9,7 +9,7 @@ use survival::breaking;
 
 use crate::grove::{self, GroveTree, Shapes};
 use crate::obstacle::Obstacle;
-use crate::shapes::{pt, quad_pts, SCALE};
+use crate::shapes::{beam, pt, SCALE};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_loot::slab;
 use crate::world::World;
@@ -170,20 +170,6 @@ fn felled(out: &mut Batch, f: &Felled, ox: f64, oy: f64) {
             beam(out, &at, h, h + f.high * 0.09, wide * 0.5, side * wide * 0.45, if k % 3 == 0 { wide * 0.3 } else { -wide * 0.2 }, if k % 2 == 0 { Color::rgb(70, 104, 52) } else { Color::rgb(58, 90, 46) });
         }
     }
-}
-
-// A box along the trunk from `h0` to `h1`, `w` to either side of its middle (`q` to the side, `p` before).
-pub(crate) fn beam(out: &mut Batch, at: &dyn Fn(f64, f64, f64) -> Vec3, h0: f64, h1: f64, w: f64, q: f64, p: f64, col: Color) {
-    let inside = at((h0 + h1) * 0.5, p, q);
-    let c = |k: usize, h: f64| -> Vec3 {
-        let (a, b) = [(-w, -w), (w, -w), (w, w), (-w, w)][k % 4];
-        at(h, p + a, q + b)
-    };
-    for k in 0..4 {
-        quad_pts(out, c(k, h0), c(k + 1, h0), c(k + 1, h1), c(k, h1), inside, col);
-    }
-    quad_pts(out, c(0, h1), c(1, h1), c(2, h1), c(3, h1), inside, col);
-    quad_pts(out, c(0, h0), c(1, h0), c(2, h0), c(3, h0), inside, col);
 }
 
 impl Debris {

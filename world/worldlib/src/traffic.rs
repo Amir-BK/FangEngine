@@ -29,7 +29,7 @@ use worldgen::rng::MixRng;
 use worldgen::roads::{town_at, Town, OMT_F, TOWN_REGION, VILLAGE};
 use worldgen::terrain::altitude_at;
 
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::flight::{PlaneView, GU};
 use crate::world::World;
 

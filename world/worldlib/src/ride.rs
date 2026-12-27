@@ -26,16 +26,16 @@ use worldgen::airfield::Airfield;
 
 use fang::math::{clamp, Quat, Vec3, PI};
 
+use crate::angles;
 use crate::bikes::{self, BikeState};
 use crate::boatmodel;
 use crate::boats::{self, BoatState};
 use crate::cardrive::{self, CarState, Way};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
-use crate::cars;
+use crate::feet::{angle_of, Press, STEP};
 use crate::flight::{self, WorldGround, GU};
 use crate::obstacle::Obstacle;
 use crate::skydive::{self, Dive, Landed, Pull};
-use crate::walker::{angle_of, Press, STEP};
 use crate::world::World;
 
 // Press::held in a vehicle
@@ -156,7 +156,7 @@ impl Car {
         let throttle = lever(press.ahead);
         let steer = -lever(press.aside); // (a positive wheel turns left)
         let mut next = cardrive::drive_on(&self.state, self.style, throttle, steer, press.held & BRAKE != 0, STEP, world, None, way, scratch);
-        next.angle = cars::wrap64(next.angle);
+        next.angle = angles::wrap64(next.angle);
         self.state = next;
         self.pose = cardrive::ground_pose(world, &next, WHEEL_X, WHEEL_Y);
     }

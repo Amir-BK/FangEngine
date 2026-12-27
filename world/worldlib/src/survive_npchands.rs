@@ -11,7 +11,7 @@ use survival::npcio::{wrap, Arm, Controls, Fall, Hand, FRIEND, HURT, LONG_AGO, P
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
 
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::lying;
 use crate::survive::{Blow, EventKind, Survival, CHEST};
 use crate::survive_fight::BOLT_BACK;

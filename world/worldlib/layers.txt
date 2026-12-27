@@ -1,0 +1,75 @@
+# The layers of worldlib, the lowest first. A module may use its own layer and those below it, never one above: so the world can be built without
+# vehicles, and vehicles without survival. `node tools/check-layers.mjs` checks it (check-all.sh does, too).
+#
+# A new module: write its name into the lowest layer that what it uses allows.
+# The check fails on a new link that goes up: move what is asked for down (a type, a constant or a rule that both need goes into a small module of
+# its own, as feet.rs, reach.rs and carbox.rs did), or turn the call round, so that the upper one asks the lower. Not another line of `up`,
+# unless the lead agrees: those lines are what is still to be undone, and there should only ever be fewer.
+
+# Shapes, colours, numbers and models that know of no world.
+layer base
+angles bikemodel boatmodel body cam carbody carmodel chute clock cyrillic digest drivetrain feet gfx homing obstacle people provisions rigdata seeds shapes skies
+waves zombie_pose
+
+# What the seed has, as geometry and as what stops one: ground, plants, roads, towns, buildings and their rooms. One piece for now: its modules use each other in circles.
+layer world
+chunk collide manyeyes world
+bridge deck eztree falls fardetail farbuildings farforest farhouses farmap farroads felled floors foliage groundcover grove hedge logdraw logs logwalk scatter
+breakwall civic civicrooms doors doorways flats furniture housechange housewalk indoors interior ladders pieces premises ruindraw ruins spots stairlooks stairs wreck
+airbase airfield barn carbox fishers landing landmarks lighthouse lodge memorial nightlights outposts parkedcars parks paving port port_cargo port_crane portside
+portside_looks roadsigns samples screens sheds ship sites skilift statuepark statuepark_figures statuepark_hall street terminal things tower town townprops townsign
+transmitter waterpoints wharf worldmap
+
+# A person's body: how it stands, moves and falls.
+layer figure
+character clothes lying motion ragdoll reach rig strikes
+
+# What one drives, rides, sails, flies and falls from, alone or in a shared world.
+layer vehicles
+bikepose bikes boats boatshown cardrive cars convoy fleet fleetair fleetboat flight ride skydive skypose traffic
+
+# The survival game's rules: what one carries, zombies, people who are not players, loot. The step on foot is here because it asks what lies in the houses.
+layer survival
+animal blocks horde invwin onslaught shelves splinters standin throng walker wildlife
+survive survive_bag survive_break survive_build survive_camp survive_collapse survive_craft survive_crate survive_debris survive_director survive_doors survive_fight survive_fire
+survive_fit survive_foes survive_fortify survive_harm survive_haunt survive_held survive_hide survive_loot survive_lying survive_night survive_notes survive_npccome survive_npcday
+survive_npceyes survive_npchands survive_npcs survive_npcways survive_rooms survive_rounds survive_sights survive_signal survive_sill survive_stalk survive_steady
+survive_timber survive_window survive_within
+
+# The game that puts it all together, its keys, its sounds, and the editor.
+layer game
+afar airdrop commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
+pointer_rooms royale shared slung sounding survive_sounds testmap weather_sounds wordsbreak
+
+# Links that go up, still to be undone.
+
+# The world owns what others put into it: vehicles, what a player has built, boards on doors. To be undone when vehicles become a module of their own.
+up world > fleet
+up chunk > fleet
+up world > blocks
+up doors > survive_fortify
+up housewalk > survive_fortify
+
+# The figure knows every way it can sit, ride and fall. It should be handed a pose.
+up character > bikepose
+up character > boats
+up character > skydive
+up character > skypose
+up character > survive_sights
+up motion > survive
+
+# A ladder moves the figure on it itself.
+up ladders > character
+up ladders > reach
+
+# Aircraft: what is seen of them reads the whole game; the harm of a fall and the wind are survival's numbers.
+up flight > flightshown
+up skypose > game
+up skypose > survive_rounds
+up fleetair > survive_build
+
+# Battle royale and a shared world's bag are asked by survival, not the other way round.
+up survive > royale
+up survive_npcs > airdrop
+up survive_npccome > npcshow
+up invwin > invshared

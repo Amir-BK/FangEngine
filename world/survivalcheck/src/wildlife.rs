@@ -10,7 +10,7 @@ use worldlib::obstacle::{Obstacle, KIND_ROCK};
 use worldlib::survive_loot::{room_things, shape, Loot};
 use worldlib::wildlife::{Animal, Wildlife, DEER, FOX, RABBIT};
 
-use crate::harness::{frame, input, new_game, survival, Check};
+use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
 
 fn provisions(c: &mut Check) {
     let mut pieces = Vec::new();
@@ -65,6 +65,12 @@ pub fn run(c: &mut Check) {
     let mut g = new_game();
     g.teleport(22500.0, 0.0, 0.0);
     frame(&mut g, &input(0, 0));
+    let _ = survival_mut(&mut g).command("animals", "on");
+    frame(&mut g, &input(0, 0));
+    let back = !survival(&g).wildlife.animals.is_empty();
+    let _ = survival_mut(&mut g).command("animals", "off");
+    frame(&mut g, &input(0, 0));
+    c.line(back && survival(&g).wildlife.animals.is_empty(), "the console's animals on brings them into a life, off takes them away");
     let s = survival(&g);
     let mut p = s.player;
     let mut w = Wildlife::new();
@@ -78,6 +84,12 @@ pub fn run(c: &mut Check) {
         ok = ok && v.z > WATER_Y && (v.stack.item == item::BERRIES || v.stack.item == item::MUSHROOMS);
     }
     c.line(ok, "wildlife and forage placed on dry ground in the countryside");
+    // as a life begins: no animals, and the same patches
+    let mut none = Wildlife::without_animals();
+    let mut left = Loot::new(s.seed);
+    none.step(&g.world, &p, s.seed, 0.016, false, &mut left);
+    let same = left.ground.len() == loot.ground.len() && left.ground.iter().zip(loot.ground.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.stack.item == b.stack.item);
+    c.line(same && none.animals.is_empty() && s.wildlife.animals.is_empty(), "a life has no animals for now, and its forage lies where it does with them");
     loot.ground.clear();
     p.x += 12000.0;
     w.step(&g.world, &p, s.seed, 0.016, false, &mut loot);
