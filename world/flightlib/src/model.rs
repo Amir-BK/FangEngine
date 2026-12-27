@@ -509,6 +509,15 @@ impl Plane {
         }
     }
 
+    // Puts a wreck there, turned so: whoever moves it does it by rules of their own.
+    pub fn lay(&mut self, pos: Vec3, att: Quat) {
+        self.pos = pos;
+        self.att = att;
+        self.vel = Vec3::ZERO;
+        self.omega = Vec3::ZERO;
+        self.hold_drawn();
+    }
+
     // How far below 'pos' the wreck's lowest point is, as it is turned.
     pub fn wreck_height(&self) -> f32 {
         if self.heli.is_none() {

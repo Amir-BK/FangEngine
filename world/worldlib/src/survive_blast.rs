@@ -5,6 +5,7 @@
 
 use fang::batch::Batch;
 use survival::bag::Stack;
+use survival::plough;
 use survival::blast::{self, Blast, Throw};
 use survival::building::{self, SIDE};
 use survival::craft::PROP_CAMPFIRE;
@@ -923,7 +924,7 @@ impl Survival {
         }
         if b.burns > 0.0 {
             let ground = world.stand(at[0], at[1], at[2]);
-            self.burn_at(at[0], at[1], ground, b.burns, if pump { 2.0 } else { 1.0 });
+            self.burn_at(at[0], at[1], ground, b.burns, if pump { 2.0 } else if kind == blast::CRASH { plough::POOL_LASTS } else { 1.0 });
         }
     }
 

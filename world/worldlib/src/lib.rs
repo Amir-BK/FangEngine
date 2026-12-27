@@ -178,6 +178,7 @@ pub mod survive_sights;
 pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
+pub mod survive_plough; // an aircraft goes on through what it strikes
 pub mod survive_blast;
 pub mod survive_blaze;
 pub mod survive_break;

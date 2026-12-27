@@ -5,6 +5,7 @@
 
 pub mod bag;
 pub mod ballistics;
+pub mod plough;
 pub mod blast;
 pub mod blaze;
 pub mod breaking;

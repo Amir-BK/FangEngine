@@ -348,6 +348,12 @@ impl Game {
             m.real(f.plane.flaps);
             m.flag(f.rotor);
             m.long(f.other.origin.0);
+            // (nothing while neither has flown into something)
+            for p in f.ploughs.iter().flatten() {
+                for v in [p.vel[0], p.vel[1], p.vel[2], p.went, p.age, p.turns, p.wings[0], p.wings[1]] {
+                    m.long(v);
+                }
+            }
             m.long(f.other.origin.1);
             m.vec(f.other.plane.pos);
             out[9] = m.get();

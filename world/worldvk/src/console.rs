@@ -418,6 +418,10 @@ impl Console {
                     self.say(&said);
                 }
             }
+            "dive" => {
+                let said = game.dive_word(line.trim()[4..].trim());
+                self.say(&said);
+            }
             "wreck" => {
                 if game.led.is_some() {
                     self.say("not in a shared world");

@@ -7,6 +7,7 @@ mod balance;
 mod ballistics;
 mod director;
 mod boats;
+mod plough;
 mod blast;
 mod blaze;
 mod blastsounds;
@@ -113,6 +114,7 @@ fn main() {
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("blast") { blast::run(&mut c); }
+    if part("plough") { plough::run(&mut c); }
     if part("blaze") { blaze::run(&mut c); }
     if part("blastsounds") { blastsounds::run(&mut c); }
     if part("timber") { timber::run(&mut c); }

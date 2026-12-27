@@ -229,4 +229,24 @@ impl Game {
             _ => "no car there that can be harmed".to_string(),
         }
     }
+
+    // `dive [heli] X Y HEADING [UP] [SPEED] [FROM]`: the aeroplane comes flying at (x, y) from so many metres off, `up` metres over the ground, with nobody in it but the
+    // player who is aboard.
+    pub fn dive_word(&mut self, arg: &str) -> String {
+        let v: Vec<f64> = arg.split_whitespace().filter_map(|w| w.parse::<f64>().ok()).collect();
+        let rotor = arg.starts_with("heli");
+        if v.len() < 3 || self.survival.is_none() || self.led.is_some() {
+            return "dive [heli] X Y HEADING [METRES UP] [METRES A SECOND] [FROM METRES OFF] (only in survival)".to_string();
+        }
+        let ground = self.world.footing(v[0], v[1]);
+        let up = v.get(3).copied().unwrap_or(4.0);
+        let speed = v.get(4).copied().unwrap_or(42.0).max(20.0).min(75.0);
+        match self.flight.as_mut() {
+            Some(f) => {
+                f.sent(rotor, v[0], v[1], ground, v[2].to_radians() as f32, up, v.get(5).copied().unwrap_or(90.0), speed as f32);
+                "it comes".to_string()
+            }
+            None => "no aircraft here".to_string(),
+        }
+    }
 }

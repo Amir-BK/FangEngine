@@ -119,7 +119,9 @@ A car, and what it drives into, measure each other in one unit: the damage of ro
 3. **It shows.** Under 0.6 it has a dent and a broken lamp; under 0.4 it smokes and has 85 % of its top speed; under 0.2 the smoke is black and it has 60 %; at 0 the engine is dead for good and it burns. In arcade a burning car goes up after 5 s, time enough to get out; in hardcore it burns out. What is left is a black shell: cover, and metal for who takes it apart. It stays until the car
    that it was is due to stand where it was parked again (`homing.rs`).
 4. **Who sits in it** is hurt by a sudden loss of speed from 32 km/h on: 1 of 100 at 40 km/h, 9 at 52, 35 at 70, 66 at 84.
-5. **An aircraft** that crashes is an explosive (below) as strong as a charge, where it hits, and its wreck burns.
+5. **An aircraft** does not stop at the first wall (`survival/src/plough.rs`, `worldlib/src/survive_plough.rs`). It weighs 4.5 cars, a helicopter 2, and goes on through what gives way to its body, each piece taking from its speed; it tears the roof open where it comes in from above, throws trees and lamps, and stops at what holds. Its wings break what they can and are
+   torn off after some fifteen pieces of a wooden wall. At 150 km/h it ends in the house or just behind it. It goes up 6 m after its body went into a wall, or where it stops, not at a sign or a branch on the way; its fuel sets the house alight, and a black, broken wreck stays (`flightlib/src/broken.rs`) until there is a new aircraft. Slower than 32 km/h it only stops, and goes up there.
+   Checks: `survivalcheck plough`. The console: `dive [heli] X Y HEADING [METRES UP] [METRES A SECOND] [FROM METRES OFF]`.
 
 In a shared world everything stays as it is: walls do not break there yet. Not yet either: standing cars that are pushed aside, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
 

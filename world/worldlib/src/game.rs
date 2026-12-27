@@ -2453,7 +2453,11 @@ impl Game {
             s.thrown = self.thrown;
             self.thrown = 0.0;
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
-            // an aircraft that has crashed goes up (in the next step)
+            // an aircraft that has struck something goes on through it, and goes up (in the next step)
+            if let Some(f) = self.flight.as_mut() {
+                f.goes_on = true;
+                s.plough_step(&mut self.world, f, (input.dt as f64).min(0.1));
+            }
             if let Some((at, aboard)) = self.flight.as_mut().and_then(|f| f.wreck_to_blow()) {
                 let by = if aboard { crate::survive_npcs::PLAYER } else { 0 };
                 s.light(survival::blast::CRASH, survival::item::GAS_BOTTLE, at, [0.0, 0.0, 0.0], 0.0, by);
