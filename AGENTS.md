@@ -142,5 +142,5 @@ A program or library that uses a crate of the world goes in `world/`, anything e
 
 ## Files several slices touch
 
-`world/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
+`world/worldvk/src/main.rs`, `world/GUIDE.md` (what a player can press or switch) and `fangvk/README.md` are edited by most slices. Keep your change there small and
 local (one block, one paragraph), so that merges stay mechanical.

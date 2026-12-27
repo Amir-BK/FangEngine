@@ -1,6 +1,6 @@
 # Moving the world to its own folder
 
-Status: steps 1 to 4 are done on the branch `world-folder`, 2026-12-23. Step 5 waits.
+Status: steps 1 to 4 are done on the branch `world-folder`, 2026-12-23. Step 5 was done on 2026-12-27: the text is in `world/GUIDE.md`, beside `world/README.md`.
 
 The procedural world has outgrown `examples/`. This moves it to a top-level `world/`, in the same repository, so that `examples/` holds only
 small programs that show the engine. It changes paths and scripts, not behaviour: every picture, hash and program name stays as it is.

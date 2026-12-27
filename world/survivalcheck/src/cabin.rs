@@ -693,6 +693,83 @@ fn fray(c: &mut Check, x: f64, y: f64) {
     c.line(gaps >= 3, "a new wall goes into the gap there is, before the edges between the tiles");
 }
 
+fn ablaze(c: &mut Check, x: f64, y: f64) {
+    // a fire bottle's fire at the foot of a wall of planks: all of the hut goes, piece by piece
+    let mut g = start();
+    let n = hut(&mut g, x, y, 2, HUNG, 0);
+    calm(&mut g, 0, 0, 0.0, 30);
+    let b = match g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == WALL).copied() {
+        Some(b) => b,
+        None => return c.line(false, "the hut has a wall"),
+    };
+    let held = |g: &mut Game| survival_mut(g).blaze.held = Some(([0.0, 0.0], 0.0)); // no wind, no rain
+    held(&mut g);
+    let s = g.survival.as_mut().unwrap();
+    s.warm(&g.world, [b.x, b.y, b.z + 2.0], 20.0, 10.0);
+    let mut thin = false;
+    let mut half = 0;
+    for t in 0..180 {
+        put_off(&mut g, x, y);
+        held(&mut g);
+        calm(&mut g, 0, 0, 0.0, 60);
+        thin = thin || survival(&g).blaze.parts.iter().any(|p| p.at == [b.x, b.y, b.z] && p.high > 80.0 && p.half.0.min(p.half.1) < 3.0);
+        if t == 45 {
+            half = g.world.blocks.list.len();
+        }
+        if g.world.blocks.list.is_empty() {
+            break;
+        }
+    }
+    let left = g.world.blocks.list.len();
+    c.line(n > 8 && thin && half < n && left == 0, &format!("fire: a hut of {} pieces burns down from one wall ({} after 45 s, {} in the end), and a wall burns as high as it is", n, half, left));
+    // metal on its walls does not burn, nor what is behind it
+    let mut g = start();
+    let _ = hut(&mut g, x, y, 3, HUNG, 0);
+    let walls = |g: &Game| g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == WALL && framing::stage_of(b.kind) == 3).count();
+    let before = walls(&g);
+    let b = g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == WALL).copied().unwrap_or(g.world.blocks.list[0]);
+    held(&mut g);
+    let s = g.survival.as_mut().unwrap();
+    s.warm(&g.world, [b.x, b.y, b.z + 40.0], 20.0, 10.0);
+    let metal = |g: &Game| survival(g).blaze.parts.iter().any(|p| g.world.blocks.at(p.at[0], p.at[1], p.at[2]).map_or(false, |i| building::def(g.world.blocks.list[i].kind).stuff == survival::breaking::PLATE));
+    let mut caught = metal(&g);
+    for _t in 0..20 {
+        put_off(&mut g, x, y);
+        held(&mut g);
+        calm(&mut g, 0, 0, 0.0, 60);
+        caught = caught || metal(&g);
+    }
+    c.line(before > 4 && !caught, &format!("fire: none of {} walls with metal on them catches", before));
+    // a grenade: a thin wall is reached where it stands, whichever way it stands, and up to its top
+    let mut took = [0; 3];
+    for (k, up) in [(0, 10.0), (1, 10.0), (2, 85.0)] {
+        let mut g = start();
+        let _ = hut(&mut g, x, y, 2, HUNG, 0);
+        let across = k == 1;
+        let b = match g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == WALL && (b.ux.abs() < 0.5) == across).copied() {
+            Some(b) => b,
+            None => return c.line(false, "the hut has walls both ways"),
+        };
+        let out = if (b.world(0.0, 12.0).0 - x).abs() + (b.world(0.0, 12.0).1 - y).abs() > (b.world(0.0, -12.0).0 - x).abs() + (b.world(0.0, -12.0).1 - y).abs() { 12.0 } else { -12.0 };
+        let at = b.world(0.0, out);
+        put_off(&mut g, x, y);
+        let whole: f64 = g.world.blocks.list.iter().map(|b| b.left * building::def(b.kind).hp).sum();
+        let s = g.survival.as_mut().unwrap();
+        s.blast(&mut g.world, survival::blast::GRENADE, [at.0, at.1, b.z + up], 0);
+        calm(&mut g, 0, 0, 0.0, 30);
+        let rest: f64 = g.world.blocks.list.iter().map(|b| b.left * building::def(b.kind).hp).sum();
+        took[k] = (whole - rest).round() as i32;
+    }
+    c.line(took.iter().all(|t| *t > 10) && (took[0] - took[1]).abs() < 12, &format!("a grenade at a wall takes {} and {} of the hut, by the way the wall runs, and {} at its top", took[0], took[1], took[2]));
+}
+
+// The figure stands well away from the hut.
+fn put_off(g: &mut Game, x: f64, y: f64) {
+    if (g.ch.x - x).abs() + (g.ch.y - y).abs() < 380.0 {
+        put(g, x + 420.0, y, -1.0, 0.0);
+    }
+}
+
 fn broken(c: &mut Check, x: f64, y: f64) {
     let mut g = start();
     let _ = hut(&mut g, x, y, 3, HUNG, 0);
@@ -1041,6 +1118,7 @@ pub fn run(c: &mut Check) {
     doors(c, &mut g, x, y);
     siege(c, &mut g, x, y);
     fray(c, x, y);
+    ablaze(c, x, y);
     broken(c, x, y);
     muddle(c, x, y);
     ground(c);
