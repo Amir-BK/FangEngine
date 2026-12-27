@@ -668,7 +668,7 @@ fn locker(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hollow: bool
         // (the one that does not shut hangs out at its free edge, and shows the dark beside it)
         let (near, far) = if f.right { (f.u1, f.u0) } else { (f.u0, f.u1) };
         let way = if near > far { -1.0 } else { 1.0 };
-        let (free, v0, v1) = if open { (far - way * 2.0, hd - 1.25, hd - 0.05) } else { (far, hd - 0.6, hd - 0.6) };
+        let (free, v0, v1) = if open { (far - way * 2.0, hd - 1.25, hd - 0.36) } else { (far, hd - 0.6, hd - 0.6) };
         if open {
             patch(k, b, slot, f.u0, f.u1, hd - 1.3, f.h0, f.h1);
         }
