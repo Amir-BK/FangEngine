@@ -192,7 +192,8 @@ fn dot(x: f32, y: f32) -> Shape {
 fn comma(x: f32, y: f32) -> Shape {
     let r = 0.115;
     let o = oval(x, y, r, r);
-    solid(Pen::new().arc(o, 0.0, 250.0).curve([x + 0.03, y - 0.16], [x - 0.085, y - 0.275], 4).to(x - 0.01, y - 0.285).curve([x + 0.12, y - 0.17], [x + r, y], 6))
+    let pen = Pen::new().arc(o, 0.0, 270.0).curve([x + 0.012, y - 0.205], [x - 0.088, y - 0.258], 10);
+    solid(pen.to(x - 0.09, y - 0.286).to(x - 0.067, y - 0.299).to(x - 0.038, y - 0.296).curve([x + 0.125, y - 0.2], [x + r, y], 14))
 }
 
 fn tick(x: f32) -> Shape {
@@ -204,8 +205,8 @@ fn letter_b() -> Glyph {
     let over = tall(0.35, 0.44, 1.0, 0.275);
     let w = waist(under, over, 0.44, 0.605);
     let pen = Pen::new().to(0.0, 0.0).arc(under, -90.0, under.angle(w)).arc(over, over.angle(w), 90.0).to(0.0, 1.0);
-    let low = tall(under.x, THIN, 0.445, 0.12);
-    let high = tall(over.x, 0.6, 1.0 - THIN, 0.11);
+    let low = tall(under.x, THIN, 0.445, 0.115);
+    let high = tall(over.x, 0.6, 1.0 - THIN, 0.09);
     let a = Pen::new().to(STEM, THIN).arc(low, -90.0, 90.0).to(STEM, 0.445);
     let b = Pen::new().to(STEM, 0.6).arc(high, -90.0, 90.0).to(STEM, 1.0 - THIN);
     glyph(FLAT, BOWL, vec![holed(pen, vec![a, b])])
@@ -222,7 +223,7 @@ fn letter_p(leg: bool) -> Glyph {
     }
     let q = bowl.at(-58.0);
     let foot = 0.725;
-    let wide = 0.245;
+    let wide = 0.21;
     let j = meet([foot - wide, 0.0], [q[0] - wide, q[1]], [0.0, base], [1.0, base]);
     let pen = pen.pt(j).to(foot - wide, 0.0).to(foot, 0.0).arc(bowl, -58.0, 90.0).to(0.0, 1.0);
     glyph(FLAT, SLOPE + 0.015, vec![holed(pen, vec![hole])])
@@ -281,7 +282,7 @@ fn figure_5() -> Glyph {
     // where the top of the bowl runs into the neck
     let c = (0.255 - out.x) / out.rx;
     let top = atan2((1.0 - c * c).sqrt(), c) * (180.0 / PI);
-    let pen = Pen::new().arc(out, -153.0, top).to(0.29, 1.0 - THIN).to(0.63, 1.0 - THIN).to(0.63, 1.0).to(0.095, 1.0).to(0.052, 0.487).arc(inner, 112.0, -153.0);
+    let pen = Pen::new().arc(out, -153.0, top).to(0.29, 1.0 - THIN).to(0.63, 1.0 - THIN).to(0.63, 1.0).to(0.095, 1.0).to(0.052, 0.487).arc(inner, 96.0, -153.0);
     one(OPEN, BOWL, pen)
 }
 
@@ -351,13 +352,13 @@ fn cut(o: Oval, a: P, b: P, side: P) -> Pen {
 
 // The ampersand: two round parts, a leg that runs from the upper one to the baseline and an arm that rises from it.
 fn ampersand() -> Glyph {
-    let over = tall(0.375, 0.47, 1.0 + OVER, 0.27);
-    let over_in = tall(over.x, 0.47 + 0.155, 1.0 + OVER - 0.155, 0.105);
+    let over = tall(0.375, 0.47, 1.0 + OVER, 0.28);
+    let over_in = tall(over.x, 0.47 + 0.155, 1.0 + OVER - 0.155, 0.095);
     let under = tall(0.345, -OVER, 0.6, 0.345);
     let under_in = tall(under.x, -OVER + THIN, 0.6 - 0.15, 0.16);
     // the two edges of the leg: the lower one touches the upper round part
     let foot = 0.635;
-    let wide = 0.275;
+    let wide = 0.25;
     let t = over.at(over.touch([foot, 0.0], -1.0));
     let low = [foot, 0.0];
     let high0 = [foot + wide, 0.0];
@@ -366,7 +367,7 @@ fn ampersand() -> Glyph {
     let (e, _) = over.cross(high0, high1);
     // the arm
     let (r0, r1) = ([0.945, 0.53], [0.66, 0.11]);
-    let (l0, l1) = ([0.725, 0.53], [0.44, 0.11]);
+    let (l0, l1) = ([0.715, 0.53], [0.43, 0.11]);
     let c = meet(r0, r1, high0, high1);
     let d = meet(l0, l1, high0, high1);
     let to = over.angle(t);
@@ -387,7 +388,7 @@ fn design(c: char) -> Option<Glyph> {
     let h = THIN;
     Some(match c.to_ascii_uppercase() {
         'A' => {
-            let (w, apex, leg) = (0.91, 0.2, 0.225);
+            let (w, apex, leg) = (0.91, 0.2, 0.205);
             let k = (w - apex) * 0.5;
             let (lo, hi) = (0.2, 0.365);
             let pen = Pen::new().to(0.0, 0.0).to(leg, 0.0).to(leg + k * lo, lo).to(w - leg - k * lo, lo).to(w - leg, 0.0).to(w, 0.0).to(w - k, 1.0).to(k, 1.0);
@@ -428,9 +429,9 @@ fn design(c: char) -> Option<Glyph> {
             let (a, b) = ([s, 0.28], [0.755, 1.0]);
             let n = meet(a, b, [0.0, 0.62], [1.0, 0.62]);
             let foot = 0.79;
-            let wide = 0.26;
+            let wide = 0.216;
             let j = meet(a, b, [foot - wide, 0.0], [n[0] - wide, n[1]]);
-            let pen = Pen::new().to(0.0, 0.0).to(s, 0.0).pt(a).pt(j).to(foot - wide, 0.0).to(foot, 0.0).pt(n).pt(b).to(0.505, 1.0).to(s, 0.595).to(s, 1.0).to(0.0, 1.0);
+            let pen = Pen::new().to(0.0, 0.0).to(s, 0.0).pt(a).pt(j).to(foot - wide, 0.0).to(foot, 0.0).pt(n).pt(b).to(0.51, 1.0).to(s, 0.592).to(s, 1.0).to(0.0, 1.0);
             one(FLAT, SLOPE, pen)
         }
         'L' => one(FLAT, SLOPE, Pen::new().to(0.0, 0.0).to(0.555, 0.0).to(0.555, h).to(s, h).to(s, 1.0).to(0.0, 1.0)),
@@ -441,7 +442,7 @@ fn design(c: char) -> Option<Glyph> {
         }
         'N' => {
             let (w, s) = (0.81, 0.18);
-            let pen = Pen::new().to(0.0, 0.0).to(s, 0.0).to(s, 0.69).to(w - s - 0.055, 0.0).to(w, 0.0).to(w, 1.0).to(w - s, 1.0).to(w - s, 0.31).to(s + 0.055, 1.0).to(0.0, 1.0);
+            let pen = Pen::new().to(0.0, 0.0).to(s, 0.0).to(s, 0.69).to(w - s - 0.04, 0.0).to(w, 0.0).to(w, 1.0).to(w - s, 1.0).to(w - s, 0.31).to(s + 0.04, 1.0).to(0.0, 1.0);
             one(FLAT, FLAT, pen)
         }
         'O' => glyph(BOWL, BOWL, vec![ring(ROUND, 0.5, ROUND, ROUND, SIDE + 0.005, h + 0.008)]),
@@ -451,7 +452,7 @@ fn design(c: char) -> Option<Glyph> {
             let inner = oval(ROUND, 0.5, ROUND - SIDE - 0.005, ROUND - h - 0.008);
             // the tail: a slanted bar from inside the counter to below the ring
             let (a0, a1) = ([0.53, 0.33], [0.93, -0.07]);
-            let (b0, b1) = ([0.65, 0.45], [1.05, 0.05]);
+            let (b0, b1) = ([0.665, 0.465], [1.065, 0.065]);
             let (_, ao) = out.cross(a0, a1);
             let (_, bo) = out.cross(b0, b1);
             let (_, ai2) = inner.cross(a0, a1);
@@ -477,12 +478,12 @@ fn design(c: char) -> Option<Glyph> {
             one(FLAT, FLAT, pen)
         }
         'V' => {
-            let (w, foot, arm) = (0.89, 0.21, 0.225);
+            let (w, foot, arm) = (0.89, 0.2, 0.202);
             let k = (w - foot) * 0.5;
             one(SLOPE, SLOPE, Pen::new().to(k, 0.0).to(w - k, 0.0).to(w, 1.0).to(w - arm, 1.0).to(w * 0.5, 1.0 - (w * 0.5 - arm) / k).to(arm, 1.0).to(0.0, 1.0))
         }
         'W' => {
-            let (w, arm, x1, x2, m) = (1.32, 0.215, 0.23, 0.455, 0.11);
+            let (w, arm, x1, x2, m) = (1.32, 0.196, 0.23, 0.43, 0.1);
             let mid = w * 0.5;
             let notch = meet([x2, 0.0], [mid + m, 1.0], [w - x2, 0.0], [mid - m, 1.0]);
             let p = meet([arm, 1.0], [arm + x1, 0.0], [x1, 0.0], [mid - m, 1.0]);
@@ -490,7 +491,7 @@ fn design(c: char) -> Option<Glyph> {
             one(SLOPE, SLOPE, pen)
         }
         'X' => {
-            let (w, arm, top) = (0.85, 0.245, 0.025);
+            let (w, arm, top) = (0.85, 0.222, 0.025);
             let (a0, a1) = ([0.0, 0.0], [w - top - arm, 1.0]); // rising, left edge
             let (b0, b1) = ([arm, 0.0], [w - top, 1.0]); // rising, right edge
             let (c0, c1) = ([w - arm, 0.0], [top, 1.0]); // falling, left edge
@@ -499,14 +500,14 @@ fn design(c: char) -> Option<Glyph> {
             one(SLOPE, SLOPE, pen)
         }
         'Y' => {
-            let (w, arm, fork) = (0.84, 0.245, 0.44);
+            let (w, arm, fork) = (0.84, 0.222, 0.44);
             let (a, b) = ((w - s) * 0.5, (w + s) * 0.5);
             let run = (w - b) / (1.0 - fork);
             let low = 1.0 - (w * 0.5 - arm) / run;
             one(SLOPE, SLOPE, Pen::new().to(a, 0.0).to(b, 0.0).to(b, fork).to(w, 1.0).to(w - arm, 1.0).to(w * 0.5, low).to(arm, 1.0).to(0.0, 1.0).to(a, fork))
         }
         'Z' => {
-            let (w, bar) = (0.72, 0.265);
+            let (w, bar) = (0.72, 0.232);
             one(OPEN, OPEN, Pen::new().to(0.0, 0.0).to(w, 0.0).to(w, h).to(bar, h).to(w - 0.02, 1.0 - h).to(w - 0.02, 1.0).to(0.03, 1.0).to(0.03, 1.0 - h).to(w - 0.02 - bar, 1.0 - h).to(0.0, h))
         }
         '0' => glyph(BOWL, BOWL, vec![ring(0.365, 0.5, 0.365, ROUND, SIDE, h)]),
@@ -524,7 +525,7 @@ fn design(c: char) -> Option<Glyph> {
         }
         '5' => figure_5(),
         '6' => figure_6(false),
-        '7' => one(SLOPE, SLOPE, Pen::new().to(0.11, 0.0).to(0.355, 0.0).to(0.67, 1.0 - h).to(0.67, 1.0).to(0.0, 1.0).to(0.0, 1.0 - h).to(0.67 - 0.245, 1.0 - h)),
+        '7' => one(SLOPE, SLOPE, Pen::new().to(0.11, 0.0).to(0.315, 0.0).to(0.67, 1.0 - h).to(0.67, 1.0).to(0.0, 1.0).to(0.0, 1.0 - h).to(0.67 - 0.205, 1.0 - h)),
         '8' => figure_8(),
         '9' => figure_6(true),
         '.' => glyph(BOWL, BOWL, vec![dot(0.115, 0.108)]),
