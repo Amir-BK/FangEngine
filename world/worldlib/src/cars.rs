@@ -71,12 +71,31 @@ const ROLLS_OUT: f64 = -150.0; // losing more than this a second, the throttle i
 pub struct Condition {
     pub whole: f64, // 1 to 0,
     pub dead: f64,  // the seconds since its engine died, below 0 while it runs,
-    pub bent: [f64; 2], // and what of it running into things has cost at the front and at the tail
+    pub bent: [f64; 2], // what of it running into things has cost at the front and at the tail,
+    by: u32,        // and whose doing the end of its engine was: DRIVER, another's number, or 0: nobody's
+}
+
+pub const DRIVER: u32 = 1; // who plays (survive_npcs::PLAYER)
+
+// What has come over a dead car in a step.
+#[derive(Clone, Copy, PartialEq)]
+enum Comes {
+    Nothing,
+    GoesUp,   // it has burned so long that its tank may go up (crash::GOES_UP),
+    BurntOut, // and it is a black shell
+}
+
+// A car that has just burned so long: its middle, whose doing it was, and whether it is the one that is driven.
+#[derive(Clone, Copy)]
+pub struct Ripe {
+    pub at: [f64; 3],
+    pub by: u32,
+    pub driven: bool,
 }
 
 impl Condition {
     pub fn new() -> Condition {
-        Condition { whole: 1.0, dead: -1.0, bent: [0.0, 0.0] }
+        Condition { whole: 1.0, dead: -1.0, bent: [0.0, 0.0], by: 0 }
     }
 
     // What is left of the light of its head lamps, 1 to 0: one is broken with a dented front, both with a crumpled one.
@@ -96,28 +115,41 @@ impl Condition {
         self.dead >= crash::BURNS
     }
 
-    // The one place a dead car's time goes by, driven or left: what is to happen so long after its engine died (an explosion in the arcade
-    // game) hangs here. True if it has just burnt out.
-    fn age(&mut self, dt: f64) -> bool {
+    // The one place a dead car's time goes by, driven or left: what is to happen so long after its engine died hangs here.
+    fn age(&mut self, dt: f64) -> Comes {
         if self.dead < 0.0 {
-            return false;
+            return Comes::Nothing;
         }
-        let burnt = self.shell();
+        let was = self.dead;
         self.dead += dt;
-        !burnt && self.shell()
+        if was < crash::BURNS && self.dead >= crash::BURNS {
+            Comes::BurntOut
+        } else if was < crash::GOES_UP && self.dead >= crash::GOES_UP {
+            Comes::GoesUp
+        } else {
+            Comes::Nothing
+        }
+    }
+
+    // It has gone up: a black shell from now on, crumpled at both ends.
+    fn gone_up(&mut self) {
+        self.dead = self.dead.max(crash::BURNS);
+        for k in 0..2 {
+            self.bent[k] = self.bent[k].max(crash::CRUMPLED);
+        }
     }
 
     // It loses `part` of its condition by running into something with its front (`end` 1) or its tail (-1), or otherwise (0). True if that
-    // kills the engine.
-    fn knocked(&mut self, part: f64, end: f64) -> bool {
+    // kills the engine. `by`: whose doing it is.
+    fn knocked(&mut self, part: f64, end: f64, by: u32) -> bool {
         if end != 0.0 {
             self.bent[(end < 0.0) as usize] += part;
         }
-        self.take(part)
+        self.take(part, by)
     }
 
     // The same without a trace.
-    fn take(&mut self, part: f64) -> bool {
+    fn take(&mut self, part: f64, by: u32) -> bool {
         if part <= 0.0 || self.whole <= 0.0 {
             return false;
         }
@@ -127,6 +159,7 @@ impl Condition {
         }
         self.whole = 0.0;
         self.dead = 0.0;
+        self.by = by;
         true
     }
 }
@@ -329,7 +362,8 @@ pub struct Cars {
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
     pub struck: Vec<Knock>,    // what the car ran into in this frame, for survival to carry on with (survive_crash.rs)
     pub hurt: f64,             // the health the driver lost in this frame by stopping so fast
-    pub dies: Vec<(f64, f64, f64, bool)>, // the engines that have died since survival was last told: where, and whether it is the driven one's
+    pub dies: Vec<(f64, f64, f64, bool)>, // the engines that have died since survival was last told: where, and whether it is the driven one's,
+    pub ripe: Vec<Ripe>,       // and those that have burned long enough to go up
     shock: f64,                // the speed lost in the collision under way, km/h,
     shock_for: f64,            // and for how many seconds more it is the same one
     shake: f32,                // seconds the picture still shakes from it,
@@ -594,6 +628,7 @@ impl Cars {
             struck: Vec::new(),
             hurt: 0.0,
             dies: Vec::new(),
+            ripe: Vec::new(),
             shock: 0.0,
             shock_for: 0.0,
             shake: 0.0,
@@ -1139,9 +1174,20 @@ impl Cars {
         }
         // a car that was left burning burns out
         let mut shells: Vec<(i32, i32)> = Vec::new();
-        for l in self.left.iter_mut() {
-            if l.cond.age(dt as f64) {
-                shells.push(((l.state.x / 1000.0).floor() as i32, (l.state.y / 1000.0).floor() as i32));
+        for n in 0..self.left.len() {
+            let comes = self.left[n].cond.age(dt as f64);
+            if comes == Comes::Nothing {
+                continue;
+            }
+            let l = self.left[n];
+            let (cx, cy) = ((l.state.x / 1000.0).floor() as i32, (l.state.y / 1000.0).floor() as i32);
+            if comes == Comes::BurntOut {
+                shells.push((cx, cy));
+            } else if let (true, Some(i)) = (l.tag == self.tag, self.group_at(cx, cy)) {
+                // (out of everybody's sight it only burns out)
+                if let Some(c) = self.groups[i].cars.iter().find(|c| c.left == l.id) {
+                    self.ripe.push(Ripe { at: [l.state.x, l.state.y, c.z], by: l.cond.by, driven: false });
+                }
             }
         }
         for (cx, cy) in shells {
@@ -1332,10 +1378,10 @@ impl Cars {
                 }
             }
             for (x, y, style, at) in hit {
-                self.harm_end(world, x, y, crash::loss(style, v, after), at);
+                self.harm_end(world, x, y, crash::loss(style, v, after), at, DRIVER);
             }
         }
-        if d.cond.knocked(part, end) {
+        if d.cond.knocked(part, end, DRIVER) {
             self.dies.push((d.state.x, d.state.y, d.z, true));
         }
     }
@@ -1357,11 +1403,56 @@ impl Cars {
     // The standing car at (x, y) loses `part` of its condition (it was shot): from then on it is one that was left there, and goes home when
     // its time comes, if it was a parked one.
     pub fn harm_at(&mut self, world: &mut World, x: f64, y: f64, part: f64) -> bool {
-        self.harm_end(world, x, y, part, 0.0)
+        self.harm_end(world, x, y, part, 0.0, DRIVER)
+    }
+
+    // The standing car at (x, y) stood near something that went up: `part` of a common one's condition.
+    pub fn blast_at(&mut self, world: &mut World, x: f64, y: f64, part: f64, by: u32) -> bool {
+        let style = match self.group_at((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+            Some(i) => self.groups[i].cars.iter().find(|c| (c.state.x - x).abs() <= 0.01 && (c.state.y - y).abs() <= 0.01).map(|c| c.style),
+            None => None,
+        };
+        match style {
+            Some(style) => self.harm_end(world, x, y, part / crash::stout(style), 0.0, by),
+            None => false,
+        }
+    }
+
+    // And the driven one.
+    pub fn blast_driven(&mut self, part: f64, by: u32) {
+        if !self.smash || self.shared || part <= 0.0 {
+            return;
+        }
+        if let Some(d) = &mut self.driven {
+            if d.cond.take(part / crash::stout(d.style), by) {
+                self.dies.push((d.state.x, d.state.y, d.z, true));
+            }
+        }
+        self.dress();
+    }
+
+    // This one has gone up, the driven one or one that was left (Cars::ripe).
+    pub fn goes_up(&mut self, world: &mut World, r: &Ripe) {
+        if r.driven {
+            if let Some(d) = &mut self.driven {
+                d.cond.gone_up();
+            }
+            self.dress();
+            return;
+        }
+        for l in self.left.iter_mut() {
+            if l.tag == self.tag && l.state.x == r.at[0] && l.state.y == r.at[1] {
+                l.cond.gone_up();
+            }
+        }
+        if let Some(i) = self.group_at((r.at[0] / 1000.0).floor() as i32, (r.at[1] / 1000.0).floor() as i32) {
+            self.rebuild(i, world);
+            self.sync(i, world);
+        }
     }
 
     // The same by something that ran into its front (`end` 1), its tail (-1) or its side (0).
-    fn harm_end(&mut self, world: &mut World, x: f64, y: f64, part: f64, end: f64) -> bool {
+    fn harm_end(&mut self, world: &mut World, x: f64, y: f64, part: f64, end: f64, by: u32) -> bool {
         if !self.smash || self.shared || part <= 0.0 {
             return false;
         }
@@ -1378,7 +1469,7 @@ impl Cars {
             if cond.whole <= 0.0 {
                 return false;
             }
-            if cond.knocked(part, end) {
+            if cond.knocked(part, end, by) {
                 self.dies.push((x, y, c.z, false));
             }
             let home = self.leave_place(i, &c);
@@ -1397,7 +1488,7 @@ impl Cars {
             return;
         }
         if let Some(d) = &mut self.driven {
-            if d.cond.knocked(part, if d.state.speed < 0.0 { -1.0 } else { 1.0 }) {
+            if d.cond.knocked(part, if d.state.speed < 0.0 { -1.0 } else { 1.0 }, DRIVER) {
                 self.dies.push((d.state.x, d.state.y, d.z, true));
             }
         }
@@ -1451,7 +1542,7 @@ impl Cars {
     // what it has lost it lost by running into things, most of it with its front.
     pub fn set_whole(&mut self, world: &mut World, x: f64, y: f64, whole: f64, dead: f64) -> bool {
         let lost = 1.0 - whole.clamp(0.0, 1.0);
-        let cond = Condition { whole: 1.0 - lost, dead: if whole <= 0.0 { dead.max(0.0) } else { -1.0 }, bent: [lost * 0.8, lost * 0.2] };
+        let cond = Condition { whole: 1.0 - lost, dead: if whole <= 0.0 { dead.max(0.0) } else { -1.0 }, bent: [lost * 0.8, lost * 0.2], by: 0 };
         if let Some(d) = &mut self.driven {
             if (d.state.x - x).abs() <= 0.01 && (d.state.y - y).abs() <= 0.01 {
                 d.cond = cond;
@@ -1550,7 +1641,9 @@ impl Cars {
         self.hurt = 0.0;
         self.shake = (self.shake - dt).max(0.0);
         // with its engine dead the pedals only brake; a harmed one has less of its engine
-        d.cond.age(dt as f64);
+        if d.cond.age(dt as f64) == Comes::GoesUp {
+            self.ripe.push(Ripe { at: [d.state.x, d.state.y, d.z], by: d.cond.by, driven: true });
+        }
         if d.cond.dead >= 0.0 {
             if throttle * d.state.speed >= 0.0 {
                 throttle = 0.0;

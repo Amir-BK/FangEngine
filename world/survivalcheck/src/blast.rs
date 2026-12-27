@@ -1,7 +1,7 @@
 // blast - checks of what goes up (worldlib survive_blast.rs, survival blast.rs): the hand that throws or lays it, the way it flies, its fuse, and what a blast does to who
 // stands there, to what stands there and to what else can go up.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_G};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_F, KEY_G, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin, PI};
 use flightlib::model::Crash;
 use survival::craft::{self, PROP_CAMPFIRE};
@@ -12,6 +12,7 @@ use survival::weapon;
 use survival::bag::Stack;
 use survival::blast;
 use survival::breaking;
+use survival::crash;
 use survival::building;
 use survival::foe;
 use survival::item;
@@ -30,6 +31,8 @@ use worldlib::survive_craft::Blueprint;
 use worldlib::survive_loot::{explosives_in, item_meshes, lay_house_by, lay_house_with, round_table, things_in_with, Table};
 use worldlib::{premises, sheds, ship, sites};
 use worldlib::breakwall::outer_stuff;
+use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
+use worldlib::carmodel::{SEDAN, TRUCK};
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, Cut, HouseWalk, PlanSlot};
 use worldlib::obstacle::{Obstacle, KIND_TRUNK};
@@ -768,10 +771,11 @@ fn things(c: &mut Check) {
     for n in 0..600 {
         whole(&mut g);
         frame(&mut g, &input(0, 0));
-        let e = seen(&g, EventKind::Explodes);
+        most = most.max(seen(&g, EventKind::Explodes));
+        // (a car that stands by may go up a while after them)
+        let e = survival(&g).events.iter().filter(|e| e.kind == EventKind::Explodes && e.amount != blast::FUEL as f64).count();
         if e > 0 {
             ups += e;
-            most = most.max(e);
             first = if first == 0 { n } else { first };
             last = n;
         }
@@ -1033,6 +1037,131 @@ fn tank(g: &mut Game, at: [f64; 3]) {
         s.tank_goes_up(&g.world, at, 0);
     }
     g.survival = s;
+}
+
+// A car that stands at (x, y), across the way from the player.
+fn stand_car(g: &mut Game, x: f64, y: f64, angle: f64, style: u8) {
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, x, y, angle, style, 0);
+        cars.abandon(&mut g.world);
+    }
+}
+
+// What is left of the car at (x, y), and the seconds since its engine died.
+fn car_at(g: &Game, x: f64, y: f64) -> (f64, f64) {
+    g.cars.as_ref().and_then(|c| c.harmed(x, y, 5.0).first().copied()).map_or((1.0, -1.0), |h| (h.whole, h.dead))
+}
+
+fn scrap_all(g: &mut Game) {
+    if let Some(cars) = g.cars.as_mut() {
+        for (s, _look) in cars.left_ones() {
+            cars.scrap(&mut g.world, s.x, s.y);
+        }
+        cars.driven = None;
+    }
+    let s = survival_mut(g);
+    s.foes.list.clear();
+    s.fires.burning.clear();
+    s.blasts.lit.clear();
+    whole(g);
+}
+
+// Cars: what goes up beside one takes of it, and one that has burned for a while goes up itself, where the mode has that.
+fn cars(c: &mut Check) {
+    let mut g = quiet();
+    let way = match lane(&mut g, 900.0) {
+        Some(w) => w,
+        None => return c.line(false, "there is open ground"),
+    };
+    let (px, py) = (g.ch.x, g.ch.y);
+    let (x, y) = (px + way.0 * 700.0, py + way.1 * 700.0);
+    let (dx, dy) = (-way.1, way.0); // along the car
+    let angle = atan2(dy as f32, dx as f32) as f64;
+    let z = g.world.footing(x, y);
+    let mut said = Vec::new();
+    let mut left = Vec::new();
+    for style in [SEDAN, TRUCK] {
+        for k in 0..blast::KINDS as u8 {
+            stand_car(&mut g, x, y, angle, style);
+            frame(&mut g, &input(0, 0));
+            // on the ground close to its side
+            boom(&mut g, k, [x - way.0 * (HALF_WIDTH + 6.0), y - way.1 * (HALF_WIDTH + 6.0), z + 3.0], 0);
+            frame(&mut g, &input(0, 0));
+            left.push(car_at(&g, x, y).0);
+            said.push(format!("{} {:.2}", NAMES[k as usize], left[left.len() - 1]));
+            scrap_all(&mut g);
+        }
+    }
+    println!("      left of a sedan: {}; of a truck: {}", said[..6].join(", "), said[6..].join(", "));
+    c.line(left[0] > 0.2 && left[0] < 0.4 && left[1] == 0.0 && left[2] == 0.0 && left[6] > 0.55 && left[7] > 0.0 && left[8] == 0.0, "a grenade beside a car takes seven tenths of it, a pipe bomb kills its engine; a truck bears one of those, but no charge");
+
+    // the one the player sits in
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, x, y, angle, SEDAN, 0);
+    }
+    for _n in 0..3 {
+        frame(&mut g, &input(0, 0));
+    }
+    boom(&mut g, blast::GRENADE, [x - way.0 * (HALF_WIDTH + 6.0), y - way.1 * (HALF_WIDTH + 6.0), z + 3.0], 0);
+    frame(&mut g, &input(0, 0));
+    let mine = g.cars.as_ref().and_then(|q| q.driven).map_or(1.0, |d| d.cond.whole);
+    let health = survival(&g).needs.health;
+    c.line(mine > 0.2 && mine < 0.7 && health > 20.0 && health < 90.0, &format!("so does one beside the car one sits in: {:.2} of it is left, and {:.0} of the driver", mine, health));
+    scrap_all(&mut g);
+    g.teleport(px, py, 0.0);
+
+    // shot dead by the player: it goes up after its time, and what that kills counts for them
+    let run = |g: &mut Game| -> (f64, u32, f64, usize, f64) {
+        stand_car(g, x, y, angle, SEDAN);
+        let near = (x + dx * (2.0 * HALF_LENGTH + 40.0), y + dy * (2.0 * HALF_LENGTH + 40.0));
+        stand_car(g, near.0, near.1, angle, SEDAN);
+        frame(g, &input(0, 0));
+        let kills = survival(g).kills;
+        survival_mut(g).foes.spawn(foe::WALKER, x - way.0 * 100.0, y - way.1 * 100.0, z, 0.0, Mind::Idle, false);
+        if let Some(cars) = g.cars.as_mut() {
+            cars.harm_at(&mut g.world, x, y, 1.0);
+        }
+        let mut at = 0.0;
+        for n in 1..421 {
+            hold_still(g);
+            frame(g, &input(0, 0));
+            if at == 0.0 && seen(g, EventKind::Explodes) > 0 {
+                at = n as f64 / 60.0;
+            }
+        }
+        let (_whole, dead) = car_at(g, x, y);
+        (at, survival(g).kills - kills, dead, survival(g).fires.burning.len(), car_at(g, near.0, near.1).0)
+    };
+    let (at, kills, dead, fires, near) = run(&mut g);
+    c.line((at - crash::GOES_UP).abs() < 0.1 && kills == 1 && dead >= crash::BURNS && fires == 1, &format!("in the arcade game a car goes up {:.2} s after its engine died, kills who stands 3 m off for whoever shot it, burns and is a black shell", at));
+    c.line(near < 0.6 && near > 0.2, &format!("the next one in the row, 1.2 m from it, keeps {:.2}", near));
+    scrap_all(&mut g);
+    survival_mut(&mut g).mode = HARDCORE;
+    let (at, kills, dead, fires, _near) = run(&mut g);
+    c.line(at == 0.0 && kills == 0 && dead > crash::GOES_UP && dead < crash::BURNS && fires == 0, "in the hardcore game it burns out and nothing goes up");
+    survival_mut(&mut g).mode = ARCADE;
+    scrap_all(&mut g);
+
+    // with somebody in it: who stays, and who gets out in time and runs
+    let mut fate = Vec::new();
+    for stays in [true, false] {
+        g.teleport(x, y, 0.0);
+        if let Some(cars) = g.cars.as_mut() {
+            cars.put_driven(&g.world, x, y, angle, SEDAN, 0);
+        }
+        frame(&mut g, &input(0, 0));
+        if let Some(d) = g.cars.as_mut().and_then(|q| q.driven.as_mut()) {
+            d.cond.whole = 0.0;
+            d.cond.dead = 0.0;
+        }
+        for n in 0..400 {
+            let keys = if stays || n < 120 { 0 } else if n == 120 { KEY_F } else { KEY_UP | KEY_THRUST };
+            frame(&mut g, &input(keys, 0));
+        }
+        fate.push((survival(&g).dead, survival(&g).needs.health));
+        scrap_all(&mut g);
+    }
+    c.line(fate[0].0 && !fate[1].0 && fate[1].1 > 50.0, &format!("who stays in a burning car dies when it goes up; who gets out after two seconds and runs keeps {:.0} of 100", fate[1].1));
 }
 
 fn set_alight(c: &mut Check) {
@@ -1723,6 +1852,7 @@ pub fn run(c: &mut Check) {
     things(c);
     charges(c);
     costs(c);
+    cars(c);
     set_alight(c);
     house_bottle(c);
     pumps(c);

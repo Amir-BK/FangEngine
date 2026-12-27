@@ -75,7 +75,7 @@ pub fn rounds(b: &Blast, d: f64) -> f64 {
 }
 
 // How many rounds' damage breaks a thing of this stuff: what rounds take (breaking::bullets), and for what they do no harm a number of its own.
-// 0: a blast leaves it as it is (rocks, and cars).
+// 0: a blast leaves it as it is (rocks; a car has CAR).
 pub fn strength(stuff: u8) -> f64 {
     let n = breaking::bullets(stuff);
     if n > 0.0 {
@@ -92,6 +92,9 @@ pub fn strength(stuff: u8) -> f64 {
         _ => 0.0,
     }
 }
+
+// What a common car bears of a blast, in rounds (crash::stout: another one): a grenade beside it takes some 70 of 100, a pipe bomb all of it.
+pub const CAR: f64 = 55.0;
 
 // How dazed somebody is who lived through it, 0 to 1: the picture shakes and the ears ring by it.
 pub fn dazes(b: &Blast, d: f64) -> f64 {

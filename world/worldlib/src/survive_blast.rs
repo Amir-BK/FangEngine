@@ -46,6 +46,7 @@ const SKIN: f64 = 1.5; // a round that comes so near a pump's box has struck it,
 const PUMP_HOLDS: f64 = 2.5; // and so many pistol rounds' damage it takes: two do not do it, three do, also from a little off
 const SLOW: [f64; 2] = [2.0, 4.0]; // seconds until what burning petrol reaches goes up, least and most
 const WARMS: f64 = 40.0; // what stands so near a lit campfire
+const SEATED: f64 = 55.0; // a car reaches so far round who sits in it
 const WARM: f64 = 20.0; // goes up after so many seconds
 
 // Something that will go up: it flies, rolls, lies, or sticks to a wall.
@@ -166,13 +167,15 @@ pub struct Blasts {
     next: u32,
     spare: Option<Debris>, // takes what flies of the walls while a blast breaks them: it makes its own few
     pub hulls: Vec<Hull>, // the pumps that have gone up
+    pub cars: Vec<(f64, f64, f64, u32)>, // the cars that what went up in this step has met: where, the part of a common one's condition, and whose doing
+    pub seat: (f64, u32),        // the same for the one the player sits in, which is no thing of the world (game.rs hands both to Cars)
     worn: Vec<(f64, f64, f64)>,  // pumps that rounds have gone into: where, and the damage so far
     heats: Vec<(SetOff, f64)>,   // what stands by a campfire, and for how many seconds
 }
 
 impl Blasts {
     pub fn new() -> Blasts {
-        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1, spare: None, hulls: Vec::new(), worn: Vec::new(), heats: Vec::new() }
+        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1, spare: None, hulls: Vec::new(), cars: Vec::new(), seat: (0.0, 0), worn: Vec::new(), heats: Vec::new() }
     }
 
     // Are the hands at it (the buttons and the wheel are for this, then)?
@@ -342,10 +345,10 @@ fn open_to(world: &World, rays: Rays, to: [f64; 3], own: f64, scratch: &mut Vec<
     if len <= own {
         return true;
     }
-    // (on from the last of the way that is in what it went up in)
+    // (on from the last of the way that is in what it went up in: a car is up to 100 from its middle to its corner)
     if let Some(o) = rays.own {
         let mut leaves = 0.0;
-        for n in 1..33 {
+        for n in 1..54 {
             let t = (2.0 * n as f64 / len).min(1.0);
             if in_box(&o, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t], 0.5) {
                 leaves = (2.0 * (n + 1) as f64 / len).min(1.0);
@@ -411,6 +414,7 @@ struct Struck {
     props: Vec<(u32, f64)>,                               // by number, the damage
     things: Vec<(Obstacle, u8, f64, f64, (f64, f64))>,    // stuff, size, part
     logs: Vec<(usize, u8, f64, f64)>,                     // the log, the length, the part, how far
+    cars: Vec<(f64, f64, f64)>,                           // where it stands, the part of a common one's condition
 }
 
 // The piece of a wall whose cut is `c`: how far it is from the blast, and whether the blast sees it (then its middle too).
@@ -489,9 +493,23 @@ fn walls_met(world: &World, slot: usize, house: usize, b: &Blast, at: [f64; 3], 
     }
 }
 
+// The point of it that is nearest to `p`.
+fn near_in(o: &Obstacle, p: [f64; 3]) -> [f64; 3] {
+    let (dx, dy) = (p[0] - o.x, p[1] - o.y);
+    let (x, y) = if o.is_box() {
+        let u = (dx * o.ux + dy * o.uy).max(-o.hu).min(o.hu);
+        let v = (dy * o.ux - dx * o.uy).max(-o.hv).min(o.hv);
+        (o.x + u * o.ux - v * o.uy, o.y + u * o.uy + v * o.ux)
+    } else {
+        let k = (o.hu / (dx * dx + dy * dy).sqrt().max(o.hu).max(1.0e-6)).min(1.0);
+        (o.x + dx * k, o.y + dy * k)
+    };
+    [x, y, p[2].max(o.z0).min(o.top)]
+}
+
 // Everything that stands there and takes something from it.
 fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scratch: &mut Vec<Obstacle>) -> Struck {
-    let mut out = Struck { walls: Vec::new(), doors: Vec::new(), furniture: Vec::new(), forts: Vec::new(), cubes: Vec::new(), props: Vec::new(), things: Vec::new(), logs: Vec::new() };
+    let mut out = Struck { walls: Vec::new(), doors: Vec::new(), furniture: Vec::new(), forts: Vec::new(), cubes: Vec::new(), props: Vec::new(), things: Vec::new(), logs: Vec::new(), cars: Vec::new() };
     let door = blast::strength(breaking::DOOR);
     for i in 0..world.slots.len() {
         if !world.houses || !world.slots[i].live {
@@ -591,33 +609,33 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
     }
     // fences, hedges, benches, posts, sheds and trees
     let mut near: Vec<Obstacle> = Vec::new();
-    world.obstacles_near(at[0], at[1], b.reach + 20.0, &mut near);
+    world.obstacles_near(at[0], at[1], b.reach + 20.0 + from.own.map_or(0.0, |o| o.hu), &mut near);
     for o in near.iter() {
-        if o.kind == KIND_CAR || o.kind == KIND_ROCK || is_pump(o) {
+        if o.kind == KIND_ROCK || is_pump(o) {
             continue;
         }
+        let car = o.kind == KIND_CAR;
         let (stuff, size) = match breakwall::stuff_of(o) {
             Some(q) => q,
             None => continue,
         };
-        // the nearest point of its footprint
-        let (dx, dy) = (at[0] - o.x, at[1] - o.y);
-        let (x, y) = if o.is_box() {
-            let u = (dx * o.ux + dy * o.uy).max(-o.hu).min(o.hu);
-            let v = (dy * o.ux - dx * o.uy).max(-o.hv).min(o.hv);
-            (o.x + u * o.ux - v * o.uy, o.y + u * o.uy + v * o.ux)
-        } else {
-            let k = (o.hu / (dx * dx + dy * dy).sqrt().max(o.hu).max(1.0e-6)).min(1.0);
-            (o.x + dx * k, o.y + dy * k)
+        let q = near_in(o, at);
+        let full = if car { blast::CAR } else { blast::strength(stuff) * size };
+        // (from a car that goes up to the next one it is as far as from its side or its end)
+        let d = match from.own {
+            Some(own) if car => apart(near_in(&own, q), q),
+            _ => apart(at, q),
         };
-        let q = [x, y, at[2].max(o.z0).min(o.top)];
-        let full = blast::strength(stuff) * size;
-        let part = if full > 0.0 { blast::rounds(b, apart(at, q)) / full } else { 0.0 };
+        let part = if full > 0.0 { blast::rounds(b, d) / full } else { 0.0 };
         let way = away(at, o.x, o.y);
         // (a trunk stops the sight itself; a fence does not)
         let own = if o.kind == KIND_TRUNK { o.hu + 6.0 } else { 6.0 };
         if part > 0.0 && open_to(world, from, [q[0], q[1], q[2].max(from.p[2] - RAISED + 4.0).min(o.top)], own, scratch) {
-            out.things.push((*o, stuff, size, part, way));
+            if car {
+                out.cars.push((o.x, o.y, part));
+            } else {
+                out.things.push((*o, stuff, size, part, way));
+            }
         }
     }
     // what lies of felled trees
@@ -861,6 +879,9 @@ impl Survival {
         let hit = struck(world, self, &b, at, from, &mut scratch);
         let sets_off = self.blast_sets_off(world, &b, at, from, &mut scratch);
         self.scratch = scratch;
+        for (x, y, part) in hit.cars.iter() {
+            self.blasts.cars.push((*x, *y, *part, by));
+        }
         self.blast_living(world, &b, at, from, by);
         self.blast_breaks(world, at, hit);
         self.blast_lights(sets_off, by);
@@ -877,11 +898,15 @@ impl Survival {
         let tall = timber::TALL + (timber::PRONE - timber::TALL) * p.low;
         // the player: what it takes, and how dazed it leaves them
         let mut mine = (0.0, 0.0);
+        let shut = !p.on_foot && self.ride.is_none();
         let d = upright(at, p.x, p.y, p.z, tall);
         if !self.dead && d < b.hurts * 1.5 {
             let n = stopped(world, from, p.x, p.y, p.z, tall, &mut scratch);
             let lies = self.lying || p.low > 0.5;
             mine = (blast::harm(b, d) * share(n) * if lies { blast::LYING } else { 1.0 }, blast::dazes(b, d) * if n >= 2 { 0.5 } else { 1.0 });
+            if shut {
+                self.blasts.seat = (self.blasts.seat.0 + blast::rounds(b, d - SEATED) / blast::CAR * share(n), by);
+            }
         }
         let mut people: Vec<(u32, f64)> = Vec::new();
         for k in 0..self.npcs.list.len() {
@@ -918,7 +943,6 @@ impl Survival {
         self.scratch = scratch;
         if mine.0 > 0.0 {
             // (through hurt_player_by, which lets less through to who sits in something: here half gets to them)
-            let shut = !p.on_foot && self.ride.is_none();
             let harm = if shut { mine.0 * 0.5 / CAR_SHELTER } else { mine.0 };
             self.hurt_player_by(Blow::Blast, harm, at, false);
         }

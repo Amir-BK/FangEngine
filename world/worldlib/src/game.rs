@@ -1841,7 +1841,6 @@ impl Game {
         } else if driving {
             // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
             if let Some(c) = self.cars.as_mut() {
-                c.smash = self.survival.is_some();
                 c.step(&mut self.world, self.flight.as_ref(), &hands, self.mouse_sens);
             }
             let mut speed = 0.0;
@@ -2175,6 +2174,7 @@ impl Game {
         }
         // and what was left somewhere goes back to its place
         if let Some(c) = self.cars.as_mut() {
+            c.smash = self.survival.is_some(); // (whether somebody drives or not: standing ones are shot at too)
             c.go_home(&mut self.world, dt, px, py);
         }
         if let Some(b) = self.bikes.as_mut() {
@@ -2410,6 +2410,15 @@ impl Game {
                     c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT);
                 }
                 s.breaking.shot.clear();
+                // and what has gone up near one; then those that have burned long enough go up themselves
+                for k in 0..s.blasts.cars.len() {
+                    let (x, y, part, by) = s.blasts.cars[k];
+                    c.blast_at(&mut self.world, x, y, part, by);
+                }
+                s.blasts.cars.clear();
+                c.blast_driven(s.blasts.seat.0, s.blasts.seat.1);
+                s.blasts.seat = (0.0, 0);
+                s.tanks_go_up(&mut self.world, c);
                 s.car_crafted(&mut c.crafted);
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;

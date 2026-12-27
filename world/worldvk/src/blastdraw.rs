@@ -16,11 +16,12 @@ use worldgen::noise::smooth;
 use worldlib::game::Game;
 use worldlib::obstacle::Obstacle;
 use worldlib::shapes::{pt, quad_pts, tri_pts};
-use worldlib::survive_blast::{Boom, Lit};
+use worldlib::survive_blast::{Boom, Hull, Lit};
 use worldlib::{housechange, ruins, sounding, survive_loot};
 
 const BOOMS: usize = 6;              // drawn at once, the nearest
 const FEWER_BEYOND: f64 = 8000.0;    // fewer and larger balls farther off than 240 m,
+const HULLS_WITHIN: f64 = 9000.0;    // burnt pumps are drawn so near,
 const NONE_BEYOND: f64 = 40000.0;    // and none beyond 1.2 km
 const FLASHES: f64 = 0.05;           // seconds the ball of the flash is seen: three frames
 const LIGHTS: f64 = 0.35;            // and its light on everything round it fades for so long
@@ -411,11 +412,9 @@ fn globe(batch: &mut Batch, mid: Vec3, r: f32, col: Color) {
     }
 }
 
-// A burnt-out petrol pump: a black, rusty, torn casing, a little larger than the pump so that it hides it. At (x, y) on the floor `z`, half as
-// wide as hu along `turn` and hv across it, `high` high.
-#[allow(dead_code)] // (the rules' list of them is not there yet)
-pub fn hull(batch: &mut Batch, x: f64, y: f64, z: f64, hu: f64, hv: f64, high: f64, turn: f32) {
-    let (ux, uy) = (cos(turn) as f64, sin(turn) as f64);
+// A burnt-out petrol pump: a black, rusty, torn casing, a little larger than the pump, so that it hides it.
+fn hull(batch: &mut Batch, h: &Hull, ox: f64, oy: f64) {
+    let (x, y, z, ux, uy, hu, hv, high) = (h.x - ox, h.y - oy, h.z, h.ux, h.uy, h.hu, h.hv, h.high);
     let at = |u: f64, v: f64, h: f64| pt(x + ux * u - uy * v, z + h, y + uy * u + ux * v);
     let (hu, hv) = (hu + 0.8, hv + 0.8);
     let black = Color::rgb(30, 27, 25);
@@ -426,7 +425,7 @@ pub fn hull(batch: &mut Batch, x: f64, y: f64, z: f64, hu: f64, hv: f64, high: f
     // the four sides in strips, each with its own height, torn at the top, some rusty
     const STRIPS: usize = 4;
     let inside = at(0.0, 0.0, high * 0.4);
-    let seed = (x.abs() % 8191.0) as i32 + (y.abs() % 4093.0) as i32;
+    let seed = (h.x.abs() % 8191.0) as i32 + (h.y.abs() % 4093.0) as i32;
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
     for side in 0..4 {
         let (a, b) = (corners[side], corners[(side + 1) % 4]);
@@ -599,7 +598,8 @@ impl BlastDraw {
         }
         self.lived = s.seconds;
         let way = s.blasts.arc.len() > 1 || s.blasts.lays.is_some();
-        if s.blasts.booms.is_empty() && s.blasts.lit.is_empty() && self.scorches.is_empty() && !way {
+        let hulls: Vec<Hull> = s.blasts.hulls.iter().filter(|h| flat(h.x, h.y, game.cam.x, game.cam.y) < HULLS_WITHIN).copied().collect();
+        if s.blasts.booms.is_empty() && s.blasts.lit.is_empty() && self.scorches.is_empty() && hulls.is_empty() && !way {
             self.seen.clear();
             return;
         }
@@ -622,6 +622,10 @@ impl BlastDraw {
         }
         self.seen.retain(|k| k.there);
         self.draw_scorches(gpu, game);
+        for h in hulls.iter() {
+            hull(&mut self.batch, h, game.ox, game.oy);
+        }
+        self.put(gpu, 255);
 
         // the nearest few
         let mut near: Vec<(u64, usize)> = Vec::new();

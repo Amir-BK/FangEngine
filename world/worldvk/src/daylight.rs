@@ -695,10 +695,10 @@ impl Daylight {
             let much = f.strength() as f32;
             let foot = Vec3::new(((f.x - game.ox) * 0.01) as f32, (f.z * 0.01) as f32, ((f.y - game.oy) * 0.01) as f32);
             let seed = (f.x.abs() % 503.0) as f32 + (f.y.abs() % 251.0) as f32;
-            let many = if soft { PATCH_FLAMES } else { FIRE_FLAMES };
+            let many = (if soft { PATCH_FLAMES } else { FIRE_FLAMES } as f64 * (f.wide / survive_fire::WIDE).max(0.5).min(1.6)) as usize;
             for k in 0..many {
                 // spread evenly over the round patch
-                let far = ((k as f32 + 0.5) / many as f32).sqrt() * (survive_fire::WIDE as f32) * 0.0095 * much;
+                let far = ((k as f32 + 0.5) / many as f32).sqrt() * (f.wide as f32) * 0.0095 * much;
                 let turn = k as f32 * 2.39996;
                 let high = 0.62 - 0.30 * (far / 0.95);
                 let at = foot + Vec3::new(cos(turn) * far, 0.0, sin(turn) * far);

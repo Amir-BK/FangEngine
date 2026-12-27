@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_F, KEY_UP};
+use survival::mode::HARDCORE;
 use survival::breaking;
 use survival::crash;
 use survival::needs::Needs;
@@ -547,8 +548,15 @@ fn drawn(c: &mut Check, g: &mut Game, spot: &Spot) {
     whole(g);
 }
 
-// Burning with the driver in it, the shell after, and what an axe gets of it.
+// Burning with the driver in it, the shell after, and what an axe gets of it: in the hardcore game, where nothing goes up (the arcade one: blast.rs).
 fn burns(c: &mut Check, g: &mut Game, spot: &Spot) {
+    let was = survival(g).mode;
+    survival_mut(g).mode = HARDCORE;
+    burns_out(c, g, spot);
+    survival_mut(g).mode = was;
+}
+
+fn burns_out(c: &mut Check, g: &mut Game, spot: &Spot) {
     away(g, spot, carmodel::SEDAN, 0.0);
     set_driven(g, 0.0);
     revive(g);
