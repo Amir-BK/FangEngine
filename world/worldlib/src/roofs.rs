@@ -8,7 +8,9 @@ use worldgen::hash::mixed;
 
 use crate::doors::Doors;
 use crate::game::Game;
-use crate::housewalk::{to_local, HouseWalk};
+use crate::breakwall::same;
+use crate::housewalk::{to_local, HouseWalk, OUTER_T, SLAB};
+use crate::obstacle::Obstacle;
 use crate::ruins::stuff_of;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
@@ -128,6 +130,67 @@ impl Doors {
         }
         let (a, f) = to_local(s, x, y);
         self.roofs.iter().find(|h| h.is_of(s) && h.covers(a, f, 1.0))
+    }
+}
+
+// How near a wall between rooms a trunk that is sampled along its line counts as on it.
+const BY: f64 = 6.0;
+
+// What is left under a hole. A person falls through to the floor of the top storey; a trunk comes down until a wall holds it.
+impl World {
+    // The open house whose box `o` is, if there is a hole in its roof over (x, y).
+    pub(crate) fn holed(&self, o: &Obstacle, x: f64, y: f64) -> Option<&HouseWalk> {
+        if self.doors.roofs.is_empty() || !o.house || !self.doors.roofs.iter().any(|r| r.lot_x == o.lot_x && r.lot_y == o.lot_y) {
+            return None;
+        }
+        let i = self.get(o.own_cx, o.own_cy)?;
+        let h = self.slots[i].open.iter().find(|h| h.spec.lcx == o.lot_x && h.spec.lcy == o.lot_y)?;
+        self.doors.roof_hole(&h.spec, x, y)?;
+        Some(h)
+    }
+
+    // The top of what still stands of the outer wall of this side (Cut::side) at `u` along it, on the top storey: the lowest whole piece there
+    // under the broken ones. At the lowest the ceiling of the storey below it (of a house of one storey, its floor).
+    pub(crate) fn wall_top(&self, h: &HouseWalk, side: i32, u: f64) -> f64 {
+        let top = h.storeys - 1;
+        let mut z = h.top();
+        for column in h.outer_columns(side, top).iter() {
+            let c = column[0].0;
+            if u < c.lo || u > c.hi {
+                continue;
+            }
+            for (cut, _window) in column.iter() {
+                if !self.doors.holes.iter().any(|w| w.left <= 0.0 && w.lot_x == h.spec.lcx && w.lot_y == h.spec.lcy && same(&w.cut, cut)) {
+                    break;
+                }
+                z = cut.z0;
+            }
+        }
+        z.max(if top > 0 { h.floor_z(top) - SLAB } else { h.floor_z(0) })
+    }
+
+    // What a trunk comes to rest on at (a, f) of the house's frame, under a hole: the outer wall there, a wall between rooms, else the floor.
+    pub(crate) fn rests_in(&self, h: &HouseWalk, a: f64, f: f64) -> f64 {
+        let top = h.storeys - 1;
+        let (a0, a1, f0, f1) = h.foot(top);
+        let mut wall: Option<f64> = None;
+        for (side, at, u) in [(0, f < f0 + OUTER_T, a), (1, f > f1 - OUTER_T, a), (2, a < a0 + OUTER_T, f), (3, a > a1 - OUTER_T, f)] {
+            if at {
+                let z = self.wall_top(h, side, u);
+                wall = Some(wall.map_or(z, |w| w.max(z)));
+            }
+        }
+        if let Some(z) = wall {
+            return z;
+        }
+        for i in 0..h.walls.len() {
+            let w = h.walls[i];
+            let u = if w.along_i { a } else { f };
+            if w.floor == top && a >= w.b.a0 - BY && a <= w.b.a1 + BY && f >= w.b.f0 - BY && f <= w.b.f1 + BY && !h.open_at(i, u, h.ceil_z(top) - 4.0, false) {
+                return h.ceil_z(top);
+            }
+        }
+        h.floor_z(top)
     }
 }
 

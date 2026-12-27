@@ -3,6 +3,7 @@
 // survive_timber.rs. Heights and radii are game units (3 cm).
 
 use crate::breaking;
+use fang::math::cos;
 
 pub const MOST: usize = 120; // felled trees in a world; the farthest from the player goes for one more
 pub const PARTS: usize = 4; // a tree breaks into no more
@@ -21,9 +22,37 @@ pub const TALL: f64 = 60.0; // a figure; a zombie this by its scale,
 pub const PRONE: f64 = 20.0; // and one that lies
 
 pub const THINGS: usize = 6; // at most so many of the street's things go under one trunk, those nearest the stump
-pub const PIECES: usize = 3; // and pieces of a house's wall
 pub const CUBE_LOSES: f64 = 0.5; // of its full strength, a cube that holds it up
-pub const BRICK_LOSES: f64 = 0.5; // and a piece of a brick wall it leans on; wood and render go, concrete stays
+
+// A trunk that comes down on a house strikes with so many rounds, as walls bear them (breaking::bullets): by the square of its radius and of its
+// length, and by how far it turned on its way.
+const BLOW: f64 = 100.0; // rounds for a trunk of
+const BLOW_RADIUS: f64 = 10.0; // this radius
+const BLOW_LONG: f64 = 700.0; // and this length,
+const BLOW_TURN: f64 = 1.5; // times this, times 1 - cos of the angle it turned through
+pub const WALL_SHARE: f64 = 2.0 / 3.0; // of it, at most, the wall under the trunk takes; the rest is the roof's
+pub const WINDOW_COSTS: f64 = 4.0; // of the blow, a window in the way
+pub const CORNER_HOLDS: f64 = 2.0; // a piece of the outermost column of a side bears so much more
+
+// Then the roof is broken open along the trunk, from the eaves, as far as what is left of the blow goes: so many rounds for each 100 units of it.
+pub const ROOF_TILED: f64 = 14.0; // a pitched one, of tiles or shingles,
+pub const ROOF_FLAT: f64 = 24.0; // and a flat one (of concrete, it holds: roofs.rs)
+pub const HOLE_LEAST: f64 = 40.0; // no hole is shorter
+pub const HOLE_EAVES: f64 = 14.0; // it starts so far out from the wall, over its eaves
+pub const HOLE_WIDE: (f64, f64) = (12.0, 26.0); // as wide as the trunk and so much to each side, least and most,
+pub const HOLE_STRONG: f64 = 260.0; // the most with a blow of this many rounds
+pub const PART_THROUGH: f64 = 40.0; // a part that lies on a roof by itself goes in under its middle if its blow is more than this,
+pub const PART_HOLE: f64 = 0.7; // through a hole so much of its length
+
+pub const FALLS_IN: f64 = 25.0; // health a person in the top storey loses to what falls with it,
+pub const NEAR_HOLE: f64 = 40.0; // no farther than this from the hole; a zombie BRUSHED
+pub const WRECKS: f64 = 0.5; // of its full strength, what is under the hole: a door, furniture, what the player built
+
+// The blow of a trunk of this radius and length that has turned through `turned` radians.
+pub fn blow(radius: f64, long: f64, turned: f64) -> f64 {
+    let (r, l) = (radius / BLOW_RADIUS, long / BLOW_LONG);
+    BLOW * r * r * l * l * BLOW_TURN * (1.0 - cos(turned as f32) as f64)
+}
 
 pub const ARMS: f64 = 62.0; // a blow reaches a trunk whose lower side is no higher above the feet
 pub const HANGS: f64 = 40.0; // a length with its lower side so high above the ground hangs

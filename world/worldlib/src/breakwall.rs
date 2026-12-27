@@ -135,6 +135,46 @@ impl HouseWalk {
         out
     }
 
+    // The columns of the outer wall of this side (Cut::side) on storey k, along it, each with its pieces as they break, from the top down (true: a
+    // window). For what is broken from above: a tree's blow (survive_timber.rs).
+    pub(crate) fn outer_columns(&self, side: i32, k: usize) -> Vec<Vec<(Cut, bool)>> {
+        let mut out: Vec<Vec<(Cut, bool)>> = Vec::new();
+        for i in 0..self.walls.len() {
+            if self.walls[i].floor != k || self.side_of(i) != side || self.wall_stuff(i).is_none() {
+                continue;
+            }
+            let (_u0, _u1, q0, q1) = self.run_of(i);
+            let (floor, top) = (self.floor_z(k), self.ceil_z(k));
+            for (lo, hi, window) in self.columns(i) {
+                let whole = Cut { floor: k, door: false, front: false, along_i: self.walls[i].along_i, lo: lo, hi: hi, t0: q0, t1: q1, z0: floor, z1: top, side: side };
+                let mut pieces: Vec<(Cut, bool)> = Vec::new();
+                match window {
+                    Some(n) => {
+                        let win = self.cuts[n];
+                        if top - win.z1 > 0.5 {
+                            pieces.push((Cut { z0: win.z1, ..whole }, false));
+                        }
+                        pieces.push((win, true));
+                        if win.z0 - floor > 0.5 {
+                            pieces.push((Cut { z1: win.z0, ..whole }, false));
+                        }
+                    }
+                    None => {
+                        let rows = ((top - floor) / ROW).round().max(1.0);
+                        for r in 0..(rows as usize) {
+                            let at = rows - 1.0 - r as f64;
+                            pieces.push((Cut { z0: floor + (top - floor) * at / rows, z1: floor + (top - floor) * (at + 1.0) / rows, ..whole }, false));
+                        }
+                    }
+                }
+                out.push(pieces);
+            }
+        }
+        // (one wall to a side, as a rule, and its columns in order but for those beside a window)
+        out.sort_by(|a, b| a[0].0.lo.partial_cmp(&b[0].0.lo).unwrap_or(std::cmp::Ordering::Equal));
+        out
+    }
+
     // The columns wall i breaks in: from, to, and the window (in `cuts`) each is under and over.
     fn columns(&self, i: usize) -> Vec<(f64, f64, Option<usize>)> {
         let w = self.walls[i];

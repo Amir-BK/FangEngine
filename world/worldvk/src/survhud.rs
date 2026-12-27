@@ -445,7 +445,7 @@ impl SurvHud {
             } else if e.kind == EventKind::Rises {
                 self.say("It was not dead");
             } else if e.kind == EventKind::HouseGroans && s.collapse.first == Some((e.x, e.y)) && heard(s, e.x, e.y) {
-                self.say("The house groans. Its walls will not hold much longer");
+                self.say(if s.collapse.tree_on_it { "A tree lies on the house, and it groans. It will not hold much longer" } else { "The house groans. Its walls will not hold much longer" });
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::HouseCracks && heard(s, e.x, e.y) {
                 self.say("It is coming down. Get out!");

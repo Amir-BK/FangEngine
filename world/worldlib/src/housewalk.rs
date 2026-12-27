@@ -1539,7 +1539,7 @@ impl HouseWalk {
         }
         for i in 0..self.decks.len() {
             let b = self.decks[i];
-            if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) {
+            if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) && !self.roofs.iter().any(|h| h.covers(a, f, 1.0)) {
                 best = Some(b.z1);
             }
         }
@@ -1685,6 +1685,10 @@ impl HouseWalk {
         self.seen_near(lo, hi, &mut near);
         for b in near.iter() {
             let b = *b;
+            // (the top ceiling, or a flat roof, where it has a hole)
+            if !self.roofs.is_empty() && b.z0 >= self.ceil_z(self.storeys - 1) - 0.01 && self.through_roof(from, to, &b) {
+                continue;
+            }
             let t = enter_box(from, to, &b, grow);
             if t > 1.0 {
                 continue;
@@ -1796,11 +1800,30 @@ impl HouseWalk {
         let top = if self.cover.is_empty() { 0 } else { 1 };
         for i in 0..floors + top {
             let b = if i < floors { self.floors[i] } else { self.cover[0] };
-            best = best.min(enter_box(from, to, &b, 0.0));
+            if i < floors || !self.through_roof(from, to, &b) {
+                best = best.min(enter_box(from, to, &b, 0.0));
+            }
         }
         for i in 0..self.decks.len() {
-            best = best.min(enter_box(from, to, &self.decks[i], 0.0));
+            if !self.through_roof(from, to, &self.decks[i]) {
+                best = best.min(enter_box(from, to, &self.decks[i], 0.0));
+            }
         }
         best
+    }
+
+    // Does the line from `from` to `to` (a, f, height) pass this flat part of the roof, or the ceiling under it, through a hole in it?
+    fn through_roof(&self, from: [f64; 3], to: [f64; 3], b: &Block) -> bool {
+        if self.roofs.is_empty() || (to[2] - from[2]).abs() < 1.0e-9 {
+            return false;
+        }
+        let t = ((b.z0 + b.z1) * 0.5 - from[2]) / (to[2] - from[2]);
+        if t <= 0.0 || t >= 1.0 {
+            return false;
+        }
+        let (a, f) = (from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t);
+        // (the ceiling's hole is the smaller: roofs.rs)
+        let part = if b.z0 < self.top() { 0.85 } else { 1.0 };
+        self.roofs.iter().any(|h| h.covers(a, f, part))
     }
 }

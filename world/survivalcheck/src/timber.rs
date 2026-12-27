@@ -507,7 +507,7 @@ fn house(c: &mut Check) {
         if landed && rest < 1.4 && who.is_some() {
             leaning += 1;
             let count = mine.len();
-            holed += if count >= 1 && count <= timber::PIECES { 1 } else { 0 };
+            holed += if count >= 1 && count <= 24 { 1 } else { 0 };
             most = most.max(count);
             bricks += mine.iter().filter(|w| w.left > 0.0).count();
             whole += mine.iter().filter(|w| w.left <= 0.0).count();
@@ -519,7 +519,7 @@ fn house(c: &mut Check) {
         }
         survival_mut(&mut g).foes.list.clear();
     }
-    c.line(leaning > 0 && holed == leaning && said == 0, &format!("on a house it leans, with 1 to {} pieces of the top of a wall struck ({} at most; {} out, {} of brick half broken): {} of {}", timber::PIECES, most, whole, bricks, holed, leaning));
+    c.line(leaning > 0 && holed == leaning && said == 0, &format!("on a house it comes down on the wall, and 1 to {} pieces under it are struck ({} at most; {} out, {} half broken): {} of {}", 24, most, whole, bricks, holed, leaning));
     c.line(sheltered > 0 && safe == sheltered, &format!("and nobody is hurt under its roof: {} of {}", safe, sheltered));
 }
 
