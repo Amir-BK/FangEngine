@@ -417,6 +417,7 @@ pub struct Survival {
     siren_left: f64,
     pub fires: Fires,
     pub blasts: Blasts,
+    pub toss: crate::survive_held::Toss,
     pub signal: Signal, // the radio tower's (survive_signal.rs)
     siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
@@ -547,6 +548,7 @@ impl Survival {
             siren_left: 0.0,
             fires: Fires::new(),
             blasts: Blasts::new(),
+            toss: crate::survive_held::Toss::none(),
             signal: Signal::new(),
             siren_t: 0.0,
             streak: 0,
@@ -818,6 +820,7 @@ impl Survival {
         let out = self.arm_step(&s, world, arm, input.keys & KEY_G != 0, clicked & BUTTON_RIGHT != 0, input.wheel);
         self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
         self.blast_step(&s, world, out);
+        self.toss.unseen();
         self.door = None;
         self.loot_keep(world, dt);
         if !self.dead {
@@ -833,6 +836,7 @@ impl Survival {
                     }
                     self.fight_step(&s, world, ch, boom);
                     self.build_step(world, &s.aim, s.flight, ch, input, clicked, dt);
+                    self.toss_step(&s, ch, boom); // (the arm that throws: its pose goes over the weapon's)
                 }
                 self.loot_step(&s, world, ch, boom);
                 if !busy && self.hide.is_none() {
@@ -1261,6 +1265,7 @@ impl Survival {
         self.debris_props(ox, oy, out);
         self.fire_props(ox, oy, out);
         self.blast_props(ox, oy, out);
+        self.toss_props(ox, oy, out);
         self.build_props(ox, oy, out);
         self.craft_solid_props(ox, oy, out);
         self.camp_props(ox, oy, out);

@@ -565,6 +565,7 @@ impl Daylight {
         let count = self.fires(game, camera_at, count, gpu.look_on());
         let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
         let count = self.park_flame(game, camera_at, count);
+        let count = crate::blastdraw::lamps(game, &mut self.block, count);
         self.eyes(game, camera_at, night);
         self.tower(game, camera_at);
         self.block[35] = count as f32;

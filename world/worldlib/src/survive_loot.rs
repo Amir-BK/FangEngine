@@ -29,11 +29,12 @@ use crate::character::Character;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
-use crate::shapes::{prism, pt, quad_pts};
+use crate::shapes::{prism, pt, quad_pts, tri_pts};
 use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_foes::Body;
+use crate::survive_blast::Lit;
 use crate::survive_within::Within;
 use crate::town::HouseSpec;
 use crate::world::World;
@@ -701,6 +702,160 @@ pub fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len:
     quad_pts(out, corner(l, -w, 0.0), corner(l, w, 0.0), corner(l, w, high), corner(l, -w, high), inside, col);
 }
 
+// Where a lit thing's own frame lies: the foot of it in the world, and its three axes as the renderer has them (x, up, south): its length, what
+// is up on it, its width. It tumbles end over end while it flies fast and comes to lie flat as it slows; one on a wall lies flat against that.
+fn lit_frame(l: &Lit) -> ([f64; 3], Vec3, Vec3, Vec3) {
+    let half = survival::blast::throw(l.what).half;
+    if l.off[2] < 0.5 {
+        let up = Vec3::new(l.off[0] as f32, 0.0, l.off[1] as f32);
+        let along = Vec3::new(-l.off[1] as f32, 0.0, l.off[0] as f32);
+        let back = half * 0.5;
+        return ([l.at[0] - l.off[0] * back, l.at[1] - l.off[1] * back, l.at[2]], along, up, along.cross(up));
+    }
+    let speed = (l.v[0] * l.v[0] + l.v[1] * l.v[1] + l.v[2] * l.v[2]).sqrt();
+    let flat = (l.roll / 3.14159265 + 0.5).floor() * 3.14159265;
+    let tilt = (flat + (l.roll - flat) * (speed / 150.0).min(1.0)) as f32;
+    let (c, s) = (cos(l.yaw as f32), sin(l.yaw as f32));
+    let (ct, st) = (cos(tilt), sin(tilt));
+    let x = Vec3::new(c * ct, st, s * ct);
+    let y = Vec3::new(-c * st, ct, -s * st);
+    // (it tumbles about its middle, so the foot goes round that)
+    let foot = [l.at[0] - y.x as f64 * half, l.at[1] - y.z as f64 * half, l.at[2] - y.y as f64 * half];
+    (foot, x, y, Vec3::new(-s, 0.0, c))
+}
+
+// The place `along` the length of a lit thing and `up` over its foot.
+pub fn lit_point(l: &Lit, along: f64, up: f64) -> [f64; 3] {
+    let (foot, x, y, _) = lit_frame(l);
+    [foot[0] + x.x as f64 * along + y.x as f64 * up, foot[1] + x.z as f64 * along + y.z as f64 * up, foot[2] + x.y as f64 * along + y.y as f64 * up]
+}
+
+// The shape of a lit thing where it is and as it is turned, about (ox, oy) as the origin.
+pub fn lit_shape(out: &mut Batch, ox: f64, oy: f64, l: &Lit) {
+    let (v, t) = (out.positions.len(), out.normals.len());
+    shape(out, 0.0, 0.0, 0.0, 0.0, l.what);
+    let (foot, x, y, z) = lit_frame(l);
+    let at = pt(foot[0] - ox, foot[2], foot[1] - oy);
+    for p in out.positions[v..].iter_mut() {
+        *p = at + x * p.x + y * p.y + z * p.z;
+    }
+    for n in out.normals[t..].iter_mut() {
+        *n = x * n.x + y * n.y + z * n.z;
+    }
+}
+
+// A round bar lying along `turn`, its middle `z` high, from `from` to `to` along it and `r` thick to each side, closed at both ends.
+fn bar(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, from: f64, to: f64, r: f64, col: Color) {
+    const SIDES: usize = 8;
+    let (ux, uy) = (cos(turn) as f64, sin(turn) as f64);
+    let at = |a: f64, k: usize| -> Vec3 {
+        let w = (k as f32 + 0.5) / SIDES as f32 * 6.2831853;
+        let (side, up) = (cos(w) as f64 * r, sin(w) as f64 * r);
+        pt(x + ux * a - uy * side, z + up, y + uy * a + ux * side)
+    };
+    let mid = |a: f64| pt(x + ux * a, z, y + uy * a);
+    let inside = mid((from + to) * 0.5);
+    for k in 0..SIDES {
+        quad_pts(out, at(from, k), at(to, k), at(to, k + 1), at(from, k + 1), inside, col);
+        tri_pts(out, mid(from), at(from, k), at(from, k + 1), inside, col);
+        tri_pts(out, mid(to), at(to, k), at(to, k + 1), inside, col);
+    }
+}
+
+// A round body about the upright through (x, y): its outline as (height over z, radius) from the foot up, one side of it dented at the middle ring
+// `dent` (none: outside the outline).
+fn turned(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, outline: &[(f64, f64)], dent: usize, col: Color) {
+    const SIDES: usize = 10;
+    let at = |i: usize, k: usize| -> Vec3 {
+        let w = turn + (k % SIDES) as f32 / SIDES as f32 * 6.2831853;
+        let pushed = if i == dent && k % SIDES == 1 { 0.74 } else { 1.0 };
+        let r = outline[i].1 * pushed;
+        pt(x + cos(w) as f64 * r, z + outline[i].0, y + sin(w) as f64 * r)
+    };
+    for i in 1..outline.len() {
+        let inside = pt(x, z + (outline[i - 1].0 + outline[i].0) * 0.5, y);
+        for k in 0..SIDES {
+            quad_pts(out, at(i - 1, k), at(i - 1, k + 1), at(i, k + 1), at(i, k), inside, col);
+        }
+    }
+}
+
+// A round ribbed grenade with its lever down one side and the ring of its pin.
+fn grenade(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let green = Color::rgb(78, 92, 56);
+    let groove = Color::rgb(40, 48, 30);
+    let steel = Color::rgb(150, 154, 160);
+    let brass = Color::rgb(186, 156, 84);
+    prism(out, x, y, z, 1.5, 0.5, 8, false, green);
+    prism(out, x, y, z + 0.5, 2.3, 1.0, 8, true, green);
+    prism(out, x, y, z + 1.5, 2.1, 0.35, 8, false, groove);
+    prism(out, x, y, z + 1.85, 2.6, 1.1, 8, true, green);
+    prism(out, x, y, z + 2.95, 2.1, 0.35, 8, false, groove);
+    prism(out, x, y, z + 3.3, 2.3, 1.0, 8, true, green);
+    prism(out, x, y, z + 4.3, 1.4, 0.6, 8, true, green);
+    prism(out, x, y, z + 4.9, 0.85, 1.1, 8, true, steel);
+    // the lever: over the top and down the side
+    slab(out, x, y, z + 5.7, turn, 1.1, 2.2, 1.1, 0.45, steel);
+    slab(out, x, y, z + 2.4, turn, 2.65, 0.5, 1.1, 3.5, steel);
+    // the ring, standing out from the other side
+    for (along, up, len, high) in [(-1.7, 4.9, 1.9, 0.4), (-1.7, 6.5, 1.9, 0.4), (-0.9, 5.2, 0.4, 1.4), (-2.5, 5.2, 0.4, 1.4)] {
+        slab(out, x, y, z + up, turn, along, len, 0.4, high, brass);
+    }
+}
+
+// A length of pipe with a cap on each end, tape round its middle and a fuse out of one end.
+fn pipe_bomb(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let iron = Color::rgb(108, 112, 118);
+    let cap = Color::rgb(66, 68, 72);
+    let tape = Color::rgb(174, 62, 44);
+    let cord = Color::rgb(206, 190, 150);
+    bar(out, x, y, z + 2.1, turn, -4.2, 4.2, 1.55, iron);
+    bar(out, x, y, z + 2.1, turn, -5.6, -3.9, 2.1, cap);
+    bar(out, x, y, z + 2.1, turn, 3.9, 5.6, 2.1, cap);
+    bar(out, x, y, z + 2.1, turn, -1.7, 1.2, 1.82, tape);
+    // the fuse: out of the cap and up
+    bar(out, x, y, z + 2.2, turn, 5.6, 6.5, 0.28, cord);
+    slab(out, x, y, z + 2.0, turn, 6.6, 0.45, 0.45, 1.8, cord);
+}
+
+// A packed charge: a brick of it in sand-coloured wrapping, two turns of tape, a small case with its lamp and a wire.
+fn charge(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let sand = Color::rgb(166, 150, 104);
+    let tape = Color::rgb(58, 60, 46);
+    let case = Color::rgb(70, 78, 62);
+    let wire = Color::rgb(200, 74, 44);
+    // (in lengths side by side, the two taped ones a little fatter: a band laid over one long block shows through it in a small picture)
+    slab(out, x, y, z, turn, -3.875, 1.25, 6.6, 3.4, sand);
+    slab(out, x, y, z, turn, -2.6, 1.3, 7.0, 3.75, tape);
+    slab(out, x, y, z, turn, 0.0, 3.9, 6.6, 3.4, sand);
+    slab(out, x, y, z, turn, 2.6, 1.3, 7.0, 3.75, tape);
+    slab(out, x, y, z, turn, 3.875, 1.25, 6.6, 3.4, sand);
+    slab(out, x, y, z + 3.4, turn, 0.2, 3.4, 3.4, 1.2, case);
+    slab(out, x, y, z + 3.6, turn, -2.9, 2.8, 0.45, 0.45, wire);
+    slab(out, x, y, z + 2.6, turn, -4.55, 0.45, 0.45, 1.45, wire);
+    slab(out, x, y, z + 4.6, turn, 0.6, 1.0, 1.0, 0.55, Color::rgb(228, 56, 40));
+}
+
+// A red gas bottle, dented, on its foot ring, with the valve on top inside its collar.
+fn gas_bottle(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let red = Color::rgb(184, 56, 40);
+    let dark = Color::rgb(92, 36, 30);
+    let steel = Color::rgb(150, 154, 160);
+    let brass = Color::rgb(188, 156, 80);
+    turned(out, x, y, z, turn, &[(0.0, 4.6), (1.3, 4.6)], 9, dark);
+    turned(out, x, y, z, turn, &[(1.0, 4.4), (2.2, 5.3), (6.8, 5.3), (11.0, 5.3), (12.6, 4.5), (13.5, 3.0), (14.0, 1.2)], 2, red);
+    // the paler band that says what it is
+    turned(out, x, y, z, turn, &[(9.0, 5.36), (10.4, 5.36)], 9, Color::rgb(230, 214, 186));
+    // the valve and its wheel
+    prism(out, x, y, z + 13.9, 0.95, 1.6, 6, false, brass);
+    prism(out, x, y, z + 15.5, 1.8, 0.6, 8, true, steel);
+    // the collar: two cheeks and the grip over them
+    for side in [-1.0, 1.0] {
+        slab(out, x, y, z + 12.8, turn + 1.5708, side * 2.9, 0.7, 3.4, 4.2, red);
+        slab(out, x, y, z + 16.4, turn + 1.5708, side * 2.2, 2.1, 3.4, 0.7, red);
+    }
+}
+
 // Our own small shapes for a thing on the ground, a little larger than life so that they are seen.
 pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
     let _ = shaped(out, x, y, z, turn, id);
@@ -729,31 +884,13 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         prism(out, x, y, z + 8.0, 1.4, 3.0, 6, false, Color::rgb(80, 132, 72));
         slab(out, x, y, z + 10.5, turn, 1.2, 3.6, 2.2, 4.0, Color::rgb(226, 88, 40));
     } else if id == item::GRENADE {
-        let green = Color::rgb(70, 82, 52);
-        prism(out, x, y, z, 1.9, 1.0, 8, false, green);
-        prism(out, x, y, z + 1.0, 2.6, 2.6, 8, true, green);
-        prism(out, x, y, z + 3.6, 1.9, 0.8, 8, true, green);
-        prism(out, x, y, z + 4.4, 0.8, 1.2, 6, true, steel);
-        slab(out, x, y, z + 2.2, turn, 2.4, 0.9, 1.2, 3.2, steel);
+        grenade(out, x, y, z, turn);
     } else if id == item::PIPE_BOMB {
-        slab(out, x, y, z + 0.4, turn, 0.0, 9.0, 2.6, 2.6, Color::rgb(96, 98, 100));
-        slab(out, x, y, z, turn, -4.8, 1.6, 3.4, 3.4, dark);
-        slab(out, x, y, z, turn, 4.8, 1.6, 3.4, 3.4, dark);
-        slab(out, x, y, z + 0.2, turn, 0.6, 2.2, 3.0, 3.0, Color::rgb(170, 60, 44));
-        slab(out, x, y, z + 1.4, turn, 6.4, 2.0, 0.6, 0.6, pale);
+        pipe_bomb(out, x, y, z, turn);
     } else if id == item::CHARGE {
-        slab(out, x, y, z, turn, 0.0, 9.0, 7.0, 3.6, Color::rgb(150, 138, 98));
-        slab(out, x, y, z + 0.1, turn, -2.2, 1.2, 7.3, 3.8, dark);
-        slab(out, x, y, z + 0.1, turn, 2.2, 1.2, 7.3, 3.8, dark);
-        slab(out, x, y, z + 3.6, turn, 0.0, 3.0, 4.0, 1.0, Color::rgb(60, 66, 58));
-        slab(out, x, y, z + 4.6, turn, 0.6, 0.8, 0.8, 0.4, Color::rgb(220, 50, 40));
+        charge(out, x, y, z, turn);
     } else if id == item::GAS_BOTTLE {
-        let red = Color::rgb(178, 58, 42);
-        prism(out, x, y, z, 5.6, 1.2, 10, false, dark);
-        prism(out, x, y, z + 1.2, 5.0, 12.0, 10, false, red);
-        prism(out, x, y, z + 13.2, 3.8, 1.8, 10, true, red);
-        prism(out, x, y, z + 15.0, 1.0, 1.6, 6, true, steel);
-        prism(out, x, y, z + 16.6, 2.6, 0.8, 8, true, dark);
+        gas_bottle(out, x, y, z, turn);
     } else if id == item::WATER {
         prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(96, 168, 222));
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, false, Color::rgb(150, 204, 236));

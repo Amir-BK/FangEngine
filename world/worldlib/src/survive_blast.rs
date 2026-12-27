@@ -1350,8 +1350,7 @@ impl Survival {
     pub fn blast_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         // (a pump, a car or a wreck that is about to go up is there already)
         for l in self.blasts.lit.iter().filter(|l| l.kind != blast::FUEL && l.kind != blast::CRASH) {
-            let low = l.at[2] - blast::throw(l.what).half;
-            crate::survive_loot::shape(out, l.at[0] - ox, l.at[1] - oy, low, (l.yaw + l.roll) as f32, l.what);
+            crate::survive_loot::lit_shape(out, ox, oy, l);
         }
     }
 

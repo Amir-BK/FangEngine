@@ -2,7 +2,9 @@
 // zombies' voices. It hangs on Survival::events, on the feet of the figures as they are drawn and on a timer for every zombie near by.
 // It reads the game and changes nothing in it, and its dice are its own. sounding.rs puts what it finds into the frame's list.
 
+use fang::math::{cos, sin};
 use fang::rng::Rng;
+use survival::blast;
 use survival::breaking;
 use survival::building;
 use survival::collapse;
@@ -48,6 +50,12 @@ const LOW_HOUSE: f32 = 100.0; // game units: the heights of house.patch's size 0
 const HIGH_HOUSE: f32 = 300.0; // and 1, three
 const CRASH_NEAR: f32 = 40.0; // metres within which an aircraft's crash is as loud as its patch
 const FLEW: f32 = 3.0; // seconds after it was last in the air that a wreck of it is heard to come down
+const BLAST_HEARD: f64 = 30000.0; // game units (900 m): farther off nothing that goes up is heard
+const AT_ONCE: f64 = 2000.0; // within which it is heard as it happens (60 m); beyond, as late as sound takes
+const SOUND: f64 = 11400.0; // game units a second
+const CRACK_GONE: f64 = 12000.0; // game units beyond AT_ONCE over which the crack goes out of a blast and the low part is left
+const BLAST_KEEP: f32 = 7.0; // blast.patch's `once`
+const BLASTS: [(&str, f32); 6] = [("grenade", 28.0), ("pipe", 34.0), ("charge", 70.0), ("gas", 42.0), ("fuel", 46.0), ("crash", 60.0)]; // by survival::blast's kinds: preset, and metres within which it is as loud as that
 
 // Why a sound may end before it is over.
 #[derive(Clone, Copy, PartialEq)]
@@ -111,6 +119,9 @@ pub struct Once {
     spills: u32,
     bumped: bool, // a shared world: one's own car was running into something a frame ago
     flew: Vec<(u32, f32)>, // and the aircraft that were in the air or rolling lately: record, and seconds since
+    gripped: bool,          // a grenade was in the player's fist a frame ago
+    stunned: f64,           // Blasts::dazed a frame ago
+    fuses: Vec<(u32, u32)>, // the pipe bombs that are heard to burn: which, and the sound's key
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -310,7 +321,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), gripped: false, stunned: 0.0, fuses: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -341,6 +352,8 @@ impl Once {
                 // a new life
                 self.rings.clear();
                 self.near.clear();
+                self.fuses.clear();
+                self.stunned = 0.0;
             }
             self.lived = s.seconds;
             self.stop(s);
@@ -349,6 +362,7 @@ impl Once {
             }
             self.zombies(game, &s.foes, (s.player.x, s.player.y), dt);
             self.heart(game, s, dt);
+            self.explosives(game, s);
         }
         if let Some(m) = &game.mob {
             self.shared(game, m, dt);
@@ -652,11 +666,24 @@ impl Once {
             EventKind::Bursts => {
                 self.ring(game, "fire", "bottle", chest, 12.0, 1.0);
             }
-            EventKind::Explodes => {
-                // (a stand-in, until it has a sound of its own)
-                self.ring(game, "fire", "bottle", chest, 60.0, 1.0);
+            EventKind::Explodes => self.blast(game, s, e),
+            EventKind::Lays => {
+                self.ring(game, "blast", "lay", chest, 4.0, 1.0);
             }
-            EventKind::Lays | EventKind::Bounces | EventKind::Beeps => self.quiet.push((e.kind, "no sound yet")),
+            EventKind::Bounces => {
+                // by how fast it came
+                let hard = ((e.amount as f32 - 40.0) / 300.0).max(0.0).min(1.0);
+                let i = self.ring(game, "blast", "bounce", (e.x, e.y, e.z), 6.0, 0.35 + 0.65 * hard);
+                self.rings[i].inputs.push(("hard", hard));
+            }
+            EventKind::Beeps => {
+                // (a charge counts aloud; a pipe bomb only hisses)
+                if s.blasts.lit.iter().any(|l| l.kind == blast::CHARGE && l.at[0] == e.x && l.at[1] == e.y) {
+                    self.ring(game, "blast", "beep", (e.x, e.y, e.z), 9.0, 1.0);
+                } else {
+                    self.quiet.push((e.kind, "the fuse hisses"));
+                }
+            }
             EventKind::Stalker => {
                 // a breath, low and near
                 let i = self.ring(game, "voice", "feral_moan", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
@@ -828,6 +855,90 @@ impl Once {
         r.inputs.push(("wood", if e.amount < 0.0 { 1.0 } else { 0.0 }));
         r.inputs.push(("warn_for", collapse::CRACKS as f32));
         r.inputs.push(("falls_for", collapse::TAKES as f32));
+    }
+
+    // What goes up (`e.amount`: survival::blast's kind). Far off it comes as late as sound takes and without its crack; in a house or between
+    // walls it is shorter and more comes rattling down.
+    fn blast(&mut self, game: &Game, s: &Survival, e: Event) {
+        let (dx, dy, dz) = (e.x - s.player.x, e.y - s.player.y, e.z - s.player.z);
+        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+        if d > BLAST_HEARD {
+            self.quiet.push((e.kind, "too far off"));
+            return;
+        }
+        let (preset, near) = BLASTS[(e.amount as usize).min(5)];
+        let walls = self.walls_round(game, (e.x, e.y, e.z));
+        let i = self.ring(game, "blast", preset, (e.x, e.y, e.z + 30.0), near, 1.0);
+        let r = &mut self.rings[i];
+        r.keep = BLAST_KEEP;
+        if d > AT_ONCE {
+            r.age = -(d / SOUND) as f32;
+        }
+        r.inputs.push(("far", ((d - AT_ONCE) / CRACK_GONE).max(0.0).min(1.0) as f32));
+        r.inputs.push(("walls", walls));
+    }
+
+    // How much is round a place to throw a blast back: all in a house; in the open by how many of eight ways meet a wall within 12 m.
+    fn walls_round(&mut self, game: &Game, at: (f64, f64, f64)) -> f32 {
+        if game.world.indoors(at.0, at.1, at.2 + 5.0) {
+            return 1.0;
+        }
+        let from = [at.0, at.1, at.2 + 40.0];
+        let mut hit = 0;
+        for i in 0..8 {
+            let a = i as f32 * 0.785398;
+            let to = [from[0] + cos(a) as f64 * 400.0, from[1] + sin(a) as f64 * 400.0, from[2]];
+            if game.world.sight_blocked(from, to, &mut self.scratch).is_some() {
+                hit += 1;
+            }
+        }
+        (hit as f32 / 5.0).min(1.0)
+    }
+
+    // What of the explosives is heard without an event: the pin as a grenade is taken in the fist, the fuse of every pipe bomb as long as it
+    // burns, from where it is, and the tone in the ears of who has just been dazed.
+    fn explosives(&mut self, game: &Game, s: &Survival) {
+        let gripped = s.blasts.held > 0.0 && s.blasts.chosen == item::GRENADE;
+        if gripped && !self.gripped {
+            self.ring(game, "blast", "pin", (s.player.x, s.player.y, s.player.z + CHEST), 3.0, 1.0);
+        }
+        self.gripped = gripped;
+        if s.blasts.dazed > self.stunned + 0.02 && !s.dead {
+            let i = self.ring(game, "blast", "ears", (s.player.x, s.player.y, s.player.z + CHEST), 5.0, (s.blasts.dazed as f32).max(0.3));
+            let r = &mut self.rings[i];
+            r.keep = BLAST_KEEP;
+            r.inside = None;
+        }
+        self.stunned = s.blasts.dazed;
+        for l in &s.blasts.lit {
+            if l.kind == blast::PIPE_BOMB && !self.fuses.iter().any(|f| f.0 == l.id) {
+                let i = self.ring(game, "blast", "fuse", (l.at[0], l.at[1], l.at[2]), 10.0, 1.0);
+                self.rings[i].keep = BLAST_KEEP;
+                self.fuses.push((l.id, self.rings[i].key));
+            }
+        }
+        let mut k = 0;
+        while k < self.fuses.len() {
+            let (id, key) = self.fuses[k];
+            let lit = s.blasts.lit.iter().find(|l| l.id == id);
+            match lit {
+                Some(l) => {
+                    for r in self.rings.iter_mut() {
+                        if r.key == key {
+                            r.x = l.at[0];
+                            r.y = l.at[1];
+                            r.z = l.at[2];
+                        }
+                    }
+                    k += 1;
+                }
+                None => {
+                    // it has gone up, or was taken
+                    self.rings.retain(|r| r.key != key);
+                    self.fuses.remove(k);
+                }
+            }
+        }
     }
 
     // The zombies near by: they moan now and then, more often when they are after somebody, and one hears them walk.
