@@ -135,14 +135,15 @@ fn mend_doors(g: &mut Game, at: Home) {
     }
 }
 
-// The doors and the windows of the house shut for good: an iron plate over each window, and doors that no blow tells on.
+// The outer doors and the windows of the house shut for good: an iron plate over each window, and doors that no blow tells on.
 fn shut_for_good(g: &mut Game, at: Home) {
     let h = &g.world.slots[at.slot].open[at.k];
     let (spec, windows): (HouseSpec, Vec<Cut>) = (h.spec, h.cuts.iter().filter(|q| !q.door && q.side >= 0 && q.floor == 0).copied().collect());
     for q in windows.iter() {
         fort(g, &spec, q, PLATE, 1, 1.0e6);
     }
-    for d in g.world.slots[at.slot].open[at.k].doors.iter_mut() {
+    let h = &mut g.world.slots[at.slot].open[at.k];
+    for d in h.doors.iter_mut().filter(|d| h.cuts[d.cut].side >= 0) {
         d.hp = 1.0e6;
         d.open = false;
     }
@@ -235,6 +236,29 @@ fn walls(c: &mut Check) {
     } else {
         c.line(false, "siege: there is a house of concrete");
     }
+}
+
+// A house of siding one length of whose wall has behind it a corner from which there is no way on: where that is from the start, which face, and
+// how far along it.
+const CUPBOARD: (f64, f64) = (-473.0, 7101.0);
+const CUPBOARD_SIDE: u8 = 3;
+const CUPBOARD_AT: f64 = 452.0;
+
+fn cupboard(c: &mut Check) {
+    let (mut g, at) = match kept(CUPBOARD) {
+        Some(v) => v,
+        None => return c.line(false, "siege: there is the house with a corner that leads nowhere"),
+    };
+    // they stand before that length, nearer to it than to any other
+    for n in 0..6 {
+        let h = &g.world.slots[at.slot].open[at.k];
+        let (x, y) = to_world(&h.spec, h.a1 + 120.0 + 40.0 * ((n / 3) as f64), CUPBOARD_AT + 40.0 * ((n % 3) as f64 - 1.0));
+        spawn(&mut g, x, y, 0.0, Mind::Hunt, true);
+    }
+    walk(&mut g, 5400);
+    let there = g.world.doors.holes.iter().filter(|w| w.cut.side == CUPBOARD_SIDE as i32 && w.cut.lo - 20.0 < CUPBOARD_AT && w.cut.hi + 20.0 > CUPBOARD_AT).count();
+    let elsewhere = g.world.doors.holes.len() - there;
+    c.line(there == 0 && elsewhere > 0, &format!("siege: nobody breaks into a room from which there is no way on: {} pieces of the wall before it struck, {} of other walls", there, elsewhere));
 }
 
 // The ways in that are chosen now: each with how many chose it.
@@ -573,6 +597,7 @@ pub fn run(c: &mut Check) {
     press(c);
     walls(c);
     breach(c);
+    cupboard(c);
     neighbours(c);
     out_the_back(c);
     called(c);

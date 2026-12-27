@@ -1706,7 +1706,7 @@ pub(crate) struct Siege {
     ways: Vec<Ways>,
     crowds: Vec<Crowd>,
     rank: Vec<u32>, // of each zombie of the list, at its way in
-    blows: Vec<(WallHit, f64, (f64, f64))>, // of this step on walls: the piece, how much of it, and the way it is pushed in
+    blows: Vec<(WallHit, f64, (f64, f64), (f64, f64))>, // of this step on walls: the piece, how much of it, the way it is pushed in, the house's lot
 }
 
 impl Siege {
@@ -2138,7 +2138,7 @@ impl Survival {
                     let through = flat(from.0, from.1, to.0, to.1).max(1.0);
                     let way = ((to.0 - from.0) / through, (to.1 - from.1) / through);
                     if let Some(bears) = siege::wall_bears(e.stuff, z.kind == foe::BRUTE) {
-                        self.foes.siege.blows.push((WallHit { t: 0.0, slot: a.slot, house: a.house, cut: piece, stuff: e.stuff }, damage / bears, way));
+                        self.foes.siege.blows.push((WallHit { t: 0.0, slot: a.slot, house: a.house, cut: piece, stuff: e.stuff }, damage / bears, way, (h.spec.lcx, h.spec.lcy)));
                     }
                 }
                 None => {
@@ -2156,9 +2156,9 @@ impl Survival {
     // The blows of this step's zombies land on walls.
     pub(crate) fn siege_lands(&mut self, world: &mut World) {
         for n in 0..self.foes.siege.blows.len() {
-            let (m, part, way) = self.foes.siege.blows[n];
-            // (one blow may have broken it before the next lands)
-            if world.wall_gone(&m) {
+            let (m, part, way, lot) = self.foes.siege.blows[n];
+            // (one blow may have broken it, or brought the house down, before the next lands)
+            if world.slots[m.slot].open.get(m.house).map_or(true, |h| (h.spec.lcx, h.spec.lcy) != lot) || world.wall_gone(&m) {
                 continue;
             }
             let h = &world.slots[m.slot].open[m.house];
@@ -3629,11 +3629,11 @@ impl Survival {
                     self.foe_takes_sill(i, &mut z, l);
                 }
             }
-            // who beats on something calls those about who have nothing better to do
+            // who beats on something at its way into a house calls those about who have nothing better to do
             if z.siege.holler > 0.0 {
                 z.siege.holler -= dt;
             }
-            if at_door && z.bash.beating() && z.siege.holler <= 0.0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            if at_door && at.map_or(false, |a| a.near) && z.bash.beating() && z.siege.holler <= 0.0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
                 self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: siege::HOLLER, carries: 1.0 });
                 z.siege.holler = siege::HOLLER_EVERY;
             }
