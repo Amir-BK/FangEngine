@@ -161,10 +161,12 @@ impl Screen {
                             }
                         }
                         if rd.on_ground && !self.map.open {
-                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
+                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if !f.plane.running { "Hold Shift to start the rotor" } else if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
                         }
                     }
-                    if f.player.parking && !self.map.open {
+                    if !f.rotor && !f.plane.running && rd.on_ground && !self.map.open {
+                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Hold Shift to start the engine");
+                    } else if f.player.parking && !self.map.open {
                         banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
                     }
                 }

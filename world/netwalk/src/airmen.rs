@@ -432,7 +432,7 @@ fn crash(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, heli: Ho
     g.run(1.0);
     let mut replay = Replay::new(g, FLIER, id);
     let from = g.all[FLIER].seq;
-    while g.all[FLIER].seq - from < 8 * STEPS as u32 && g.all[FLIER].id != 0 {
+    while g.all[FLIER].seq - from < 14 * STEPS as u32 && g.all[FLIER].id != 0 {
         stick(g, FLIER, 128, MORE);
         g.frame();
         replay.take(world, &g.all[FLIER]);
@@ -480,7 +480,7 @@ fn keep(stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
     check.line(g.arrive(1), "five come: two beside an An-2, one who stays there, two beside a helicopter");
     g.run(1.0);
     let in_plane = g.board(PILOT, homes[0], AN2);
-    g.press(PILOT, 128, 128, MORE, 3.0);
+    g.press(PILOT, 128, 128, MORE, 6.5);
     g.press(PILOT, 128, 128, LESS | BRAKE, 8.0);
     g.press(PILOT, 128, 128, BRAKE, 2.0);
     let left = g.leave(PILOT);

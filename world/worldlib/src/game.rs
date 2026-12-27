@@ -2655,7 +2655,9 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
                 out.push(HudText { x: x2, y: y2, scale: s, color: Color::rgb(255, 70, 60), text: "VRS".to_string() });
                 x2 += font::text_width("VRS", s) + 6 * s;
             }
-            if rd.rpm < flightlib::helicopter::MIN_FLY_RPM {
+            if !f.plane.running {
+                x2 = push_label(out, x2, y2, s, "SHIFT TO START");
+            } else if rd.rpm < flightlib::helicopter::MIN_FLY_RPM {
                 x2 = push_label(out, x2, y2, s, "STARTING");
             } else if rd.on_ground {
                 x2 = push_label(out, x2, y2, s, "SHIFT TO LIFT");
