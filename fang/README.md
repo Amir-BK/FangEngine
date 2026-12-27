@@ -59,6 +59,6 @@ be repeated exactly. The protocol is described at the top of `src/host.rs`. For 
 ## What is proved
 
 Memory safety: no access outside its bounds. It is not proved that the pictures are right, and a program may still panic. The sources are
-`.rs` files, which cannot hold contracts, so there is nothing more here for a proof to say.
+`.rs` files without contracts, so the proof says nothing about what a function returns.
 
 MIT. The dead zone in `src/pad.rs` is adapted from gilrs (THIRD-PARTY-NOTICES.md). Versions are `0.x`: names may still change.
