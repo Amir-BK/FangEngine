@@ -17,6 +17,11 @@ layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_color;
 layout(location = 2) in vec3 v_rel;
 layout(location = 3) flat in float v_mat;
+#ifdef PLANTS
+layout(location = 4) in float v_shade; // what hardly changes over a blade of grass: plant.vert has worked it out
+layout(location = 5) in vec3 v_keep;
+layout(location = 6) in vec3 v_air;
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -71,17 +76,7 @@ float seen(float size, float pixel) {
 #include "weather_scene.glsl"
 #endif
 
-// What the ground and the blades of grass on it have alike, so that a tuft grows out of the colour under it: wide patches, and
-// darker and dried ones. `c` is the noise of the patches a step across.
-vec3 meadow(vec3 col, vec2 p, float pixel, float c) {
-    float green = clamp((col.g - max(col.r, col.b)) * 14.0, 0.0, 1.0);
-    col = lk_ground(col, p, pixel);
-    float s3 = seen(0.25, pixel);
-    col *= 1.0 + 0.45 * s3 * (c - 0.5);
-    col = mix(col, col * vec3(0.72, 0.88, 0.70), green * 0.5 * smoothstep(0.55, 0.9, c) * s3);
-    float straw = smoothstep(0.62, 0.86, lk_noise(p + 29.0, 1.0)) * seen(1.0, pixel);
-    return mix(col, col * vec3(1.24, 1.08, 0.72), green * 0.5 * straw);
-}
+#include "meadow.glsl"
 
 // A thin line (a joint, a lip) `width` units wide: how much of it to draw, fading to its average before it is a pixel wide.
 float line_seen(float width, float pixel) {
@@ -133,6 +128,12 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     return mix(dry, col, there);
 }
 
+#ifdef PLANTS
+#define CLOUD_SHADE(w, l) v_shade
+#else
+#define CLOUD_SHADE(w, l) lk_cloud_shade(w, l)
+#endif
+
 // The road and the gardens as a car's side mirrors them, where the ray goes down.
 const vec3 BELOW = vec3(0.10, 0.10, 0.09);
 
@@ -148,11 +149,22 @@ void main() {
     vec3 dx = dFdx(v_rel);
     vec3 dy = dFdy(v_rel);
     float pixel = max(length(dx), length(dy)); // the size of a pixel on the surface, units
+#ifdef PLANTS
+    vec3 col = v_color; // (linear already)
+#else
     vec3 col = lk_linear(v_color);
+#endif
 #ifdef LEAVES
     // The branching trees' leaves have a shader of their own: the compiler leaves out what is for other materials, and as none of it can `discard`
     // (the sieve below is not for leaves), the graphics card drops what is hidden before it is shaded.
     int mat = CROWN;
+    const int grain = 0;
+    const bool indoor = false;
+    const bool shines = false;
+#elif defined(PLANTS)
+    // So do the plants through a scope (plant.vert with FAR), for the same reason: they are of three materials, GRASS, LEAF and none, and while one looks
+    // through a scope nothing stands between the camera and the player.
+    int mat = int(v_mat + 0.5);
     const int grain = 0;
     const bool indoor = false;
     const bool shines = false;
@@ -171,7 +183,7 @@ void main() {
         return;
     }
 #endif
-#if defined(LK_TIME) && !defined(ROAD) && !defined(LEAVES)
+#if defined(LK_TIME) && !defined(ROAD) && !defined(LEAVES) && !defined(PLANTS)
     // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
     if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
@@ -208,8 +220,12 @@ void main() {
         }
     }
 #endif
+#ifdef PLANTS
+    const bool road = false;
+#else
     // the streets' own normal is that of the triangle, as theirs carries data
     bool road = mat >= STREET && mat <= VERGE;
+#endif
     Foot foot = sk_foot(dx, dy);
     vec3 face = vec3(0.0, 1.0, 0.0);
     if (road) {
@@ -238,6 +254,10 @@ void main() {
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
     float up = abs(n.y) > 0.98 ? dot(w.xz, flat_n) : w.y / sqrt(max(1.0 - n.y * n.y, 0.02));
 
+#ifdef PLANTS
+    if (mat == 0) {
+        // its own colour
+#else
     if (mat == SIDING) {
         // boards 18 cm high, each a little different, with a shadow under the lip of the one above
         float b = up / 0.06;
@@ -448,8 +468,11 @@ void main() {
         n = normalize(n + 0.7 * seen(0.2, pixel) * vec3(a - 0.5, 0.0, b - 0.5) + 0.8 * seen(0.125, pixel) * vec3(c - 0.5, b - 0.5, a - c));
         wrap = 0.35;
         through = 0.08;
+#endif
     } else if (mat == GRASS) {
+#ifndef PLANTS
         col = meadow(col, w.xz, min(pixel, length(v_rel) * 0.0015), lk_noise(w.xz + 11.0, 4.0));
+#endif
         wrap = 0.35;
         through = 0.08;
     } else if (mat == LEAF) {
@@ -457,6 +480,7 @@ void main() {
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);
         wrap = 0.45;
         through = 0.18;
+#ifndef PLANTS
     } else if (mat == CROWN || mat == FARCROWN) {
         // light falls through leaves and from one to the next: the shaded side of a crown is a deep green, not black
         // (no lk_green: that is for the palette's vivid greens, and grove.rs's are muted ones, which it would make vivid. The film curve deepens
@@ -521,8 +545,10 @@ void main() {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
     } else if (mat >= SKIN && mat <= SHEEN) {
         lk_person(mat, n, view, col, wrap, spec, gloss);
+#endif
     }
 
+#ifndef PLANTS
     if (mat == WATER) {
         vec3 c = water(pos, w, view, l, pixel);
         // the sun's glitter glows (post_bright.frag): nothing else on a lake is this bright
@@ -533,6 +559,7 @@ void main() {
         // only a lake's bed lies below zero: the ground at the water's edge is the wet sand the water thins to (the water is at -0.015)
         col = mix(col, lk_water_bed(w.xz, pixel), smoothstep(0.001, 0.012, -pos.y));
     }
+#endif
 
     vec3 gn = road ? face : normalize(v_normal);
 #ifdef WEATHER
@@ -550,7 +577,7 @@ void main() {
     float cshade = -1.0;
     float sun = 0.0;
     if (diff > 0.0) {
-        cshade = lk_cloud_shade(w, l);
+        cshade = CLOUD_SHADE(w, l);
         sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * cshade;
 #ifdef LK_TIME
         sun = nt_sun(sun, cshade, indoor);
@@ -579,7 +606,7 @@ void main() {
     if (through > 0.0) {
         float back = max(dot(view, l), 0.0);
         if (cshade < 0.0) {
-            cshade = lk_cloud_shade(w, l);
+            cshade = CLOUD_SHADE(w, l);
         }
         lit += light * col * (inner > 0.0 ? vec3(1.12, 1.08, 0.72) : vec3(1.1, 1.15, 0.45)) * (through * back * back * back * cshade);
     }
@@ -595,6 +622,9 @@ void main() {
     lit = nt_surface(lit, col, v_color, n, pos, w, view, wet, mix(36.0, 120.0, wet), mat, indoor, shines, glow);
     shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
+#ifdef PLANTS
+    out_color = vec4(lk_finish(lit * v_keep + v_air), 1.0 - shine);
+#else
     // with a sea the water is drawn over this and lets it through (water.frag): what lies under the sea's level has the light of
     // the way through the water already
     vec3 hazed = v_rel; // under the sea the air ends at the surface
@@ -624,6 +654,7 @@ void main() {
     }
 #endif
     out_color = vec4(lk_finish(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
+#endif
 #ifdef ROAD
     out_color.a = min(length(v_normal), 1.0); // the distant road strips blend over the ground (tree.vert, road.frag)
 #endif

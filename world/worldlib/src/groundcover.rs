@@ -390,6 +390,118 @@ pub fn template(kind: usize) -> Batch {
     b
 }
 
+// ---- the shapes some way off -------------------------------------------------------------------------------------------
+
+// A blade as one triangle, as wide as blade() and turf() have it on the whole: `half` is half its width at the root.
+fn sliver(b: &mut Batch, root: (f64, f64), out: (f64, f64), height: f64, half: f64, bend: f64, low: f64, high: f64) {
+    let side = (-out.1 * half, out.0 * half);
+    let n = Vec3::new((out.0 * 0.2) as f32, 1.0, (out.1 * 0.2) as f32);
+    let a = vert(b, root.0 - side.0, 0.0, root.1 - side.1, n, factor(low));
+    let c = vert(b, root.0 + side.0, 0.0, root.1 + side.1, n, factor(low));
+    let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, n, factor(high));
+    b.add_tri(a, c, tip, Color::WHITE);
+}
+
+// tuft() of slivers: the same blades.
+fn slivers(b: &mut Batch, blades: i32, spread: f64, width: f64, bend: f64, low: f64) {
+    b.mat = MAT_GRASS;
+    for i in 0..blades {
+        let t = (i as f64) / (blades as f64);
+        let out = around(t + 0.07 * roll(i, blades, 81));
+        let far = spread * (0.25 + 0.75 * roll(i, blades, 82));
+        let height = low + (1.0 - low) * roll(i, blades, 83);
+        sliver(b, (out.0 * far, out.1 * far), out, height, width * 0.65, bend * (0.5 + roll(i, blades, 84)), 0.74, 1.13);
+    }
+}
+
+// A flat thing of two triangles, its corners at `x` and `z` from the middle (x, y, z).
+fn diamond(b: &mut Batch, x: f64, y: f64, z: f64, dx: f64, dz: f64, slope: f64, col: Color) {
+    let n = Vec3::new(slope as f32, 1.0, 0.0);
+    let e = vert(b, x + dx, y - dx * slope, z, n, col);
+    let s = vert(b, x, y, z + dz, n, col);
+    let w = vert(b, x - dx, y + dx * slope, z, n, col);
+    let o = vert(b, x, y, z - dz, n, col);
+    b.add_tri(e, s, w, Color::WHITE);
+    b.add_tri(e, w, o, Color::WHITE);
+}
+
+// The shape of one kind of plant as a scope shows it from where it looks some 24 m away (worldvk's scopeplants.rs): the same outline and as much leaf
+// from a third of the triangles. None: the kind keeps its shape. (Ferns and bushes do: with broad leaves in place of their many small ones ferns look like maples, and bushes like heaps of dashes.)
+pub fn far_template(kind: usize) -> Option<Batch> {
+    let mut b = Batch::new();
+    if kind == GRASS {
+        slivers(&mut b, 14, 0.95, 0.15, 0.45, 0.5);
+    } else if kind == DRY {
+        slivers(&mut b, 9, 0.35, 0.06, 0.75, 0.45);
+    } else if kind == MEADOW {
+        slivers(&mut b, 7, 0.45, 0.11, 0.38, 0.45);
+        for i in 0..3 {
+            let out = around((i as f64) / 3.0 + 0.2);
+            let (x, z) = (out.0 * 0.32, out.1 * 0.32);
+            let y = 0.95 + 0.2 * roll(i, 11, 100);
+            stalk(&mut b, (out.0 * 0.06, out.1 * 0.06), x, y, z, 0.022, factor(0.9), factor(1.15));
+            // the seeds: a spindle seen from the side
+            let n = Vec3::new(0.0, 1.0, 0.0);
+            let c = factor(1.27);
+            let l = vert(&mut b, x - 0.035, y - 0.10, z, n, c);
+            let r = vert(&mut b, x + 0.035, y - 0.10, z, n, c);
+            let t = vert(&mut b, x, y + 0.10, z, n, c);
+            b.add_tri(l, r, t, Color::WHITE);
+        }
+    } else if kind == FLOWER_WHITE || kind == FLOWER_YELLOW || kind == FLOWER_VIOLET {
+        let petals = if kind == FLOWER_WHITE { Color::rgb(236, 231, 211) } else if kind == FLOWER_YELLOW { Color::rgb(239, 199, 49) } else { Color::rgb(167, 120, 190) }; // (with a little of the heart's yellow)
+        for i in 0..3 {
+            let out = around((i as f64) / 3.0 + 0.11);
+            let lean = 0.10 + 0.25 * roll(i, 5, 85);
+            let height = 0.62 + 0.38 * roll(i, 5, 86);
+            let (x, z) = (out.0 * (0.1 + lean), out.1 * (0.1 + lean));
+            b.mat = MAT_GRASS;
+            stalk(&mut b, (out.0 * 0.1, out.1 * 0.1), x, height, z, 0.035, factor(0.8), factor(0.95));
+            b.mat = MAT_PLAIN;
+            diamond(&mut b, x, height, z, 0.17, 0.17, 0.2, petals);
+        }
+        b.mat = MAT_GRASS;
+        for i in 0..4 {
+            let out = around((i as f64) / 4.0 + 0.3);
+            sliver(&mut b, (out.0 * 0.08, out.1 * 0.08), out, 0.42, 0.14 * 0.65, 0.22, 0.74, 1.13);
+        }
+    } else if kind == REED {
+        b.mat = MAT_LEAF;
+        for i in 0..7 {
+            let out = around((i as f64) / 7.0);
+            let far = 0.06 + 0.14 * roll(i, 7, 90);
+            let height = 0.7 + 0.3 * roll(i, 7, 91);
+            let bend = 0.05 + 0.18 * roll(i, 7, 92);
+            sliver(&mut b, (out.0 * far, out.1 * far), out, height, 0.05 * 0.65, bend, 0.74, 1.13);
+            if i % 3 == 0 {
+                b.mat = MAT_PLAIN;
+                let (x, z) = (out.0 * (far + bend * 0.7), out.1 * (far + bend * 0.7));
+                let n = Vec3::new(out.0 as f32, 0.6, out.1 as f32);
+                let brown = Color::rgb(112, 76, 46);
+                let lo = vert(&mut b, x, height * 0.74, z, n, brown);
+                let hi = vert(&mut b, x, height * 1.02, z, n, brown);
+                let l = vert(&mut b, x - 0.03, height * 0.88, z - 0.03, n, brown);
+                let r = vert(&mut b, x + 0.03, height * 0.88, z + 0.03, n, brown);
+                b.add_tri(lo, r, hi, Color::WHITE);
+                b.add_tri(lo, hi, l, Color::WHITE);
+                b.mat = MAT_LEAF;
+            }
+        }
+    } else if kind == TURF {
+        b.mat = MAT_GRASS;
+        for i in 0..16 {
+            let at = around(0.618034 * (i as f64));
+            let far = 1.75 * (((i as f64) + 0.5) / 16.0).sqrt();
+            let wide = 0.055 + 0.025 * roll(i, 16, 113);
+            sliver(&mut b, (at.0 * far, at.1 * far), around(roll(i, 16, 110)), 0.55 + 0.5 * roll(i, 16, 111), wide * 1.175, 0.14 + 0.34 * roll(i, 16, 112), 0.76, 1.14);
+        }
+    } else {
+        return None;
+    }
+    b.finish();
+    Some(b)
+}
+
 // ---- where they stand --------------------------------------------------------------------------------------------------
 
 fn between(p: u8, q: u8, t: f64) -> u8 {
@@ -499,6 +611,10 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
     let w10 = biome_weights(seed, ox + 1000.0, oy);
     let w01 = biome_weights(seed, ox, oy + 1000.0);
     let w11 = biome_weights(seed, ox + 1000.0, oy + 1000.0);
+    // Well inland no spot is on the beach. That is asked once, for the chunk's middle, as finding the way to the coast for every spot took up to half the time.
+    // The 10000 are ample: in 600,000 chunks that only just pass, on 35 islands, no spot was nearer to the coast than 5300, and the beach ends at 780.
+    const SHORE: f64 = worldgen::island::BEACH * 0.65;
+    let inland = worldgen::island::on_land(seed, ox + 500.0, oy + 500.0, SHORE + 10000.0);
     let i0 = (ox / STEP).ceil() as i32;
     let i1 = ((ox + 1000.0) / STEP).ceil() as i32;
     let j0 = (oy / STEP).ceil() as i32;
@@ -582,7 +698,8 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let clump = vnoise2(x / 130.0, y / 130.0, 72);
             let tall = vnoise2(x / 240.0, y / 240.0, 73);
             let patch = vnoise2(x / 290.0, y / 290.0, 74);
-            if !(seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.65) && !wet && !dry && lush > 0.0 && house > 42.0 {
+            let on_beach = !inland && !worldgen::island::on_land(seed, x, y, SHORE);
+            if !on_beach && !wet && !dry && lush > 0.0 && house > 42.0 {
                 // (a patch may lie 33 from its spot and reach 7 beyond that: none comes through a wall)
                 // the turf between the tufts: dense in the open, mown on a lawn, thin under trees and where the ground is bare
                 let much = lush * if house < 380.0 { 0.95 } else if under { 0.34 } else { 0.55 + 0.45 * (clump * 1.6).min(1.0) };
@@ -614,7 +731,6 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let size: f64;
             let mut col = ground;
             let mut lawn = false; // mown grass stands closer: two tufts to a spot
-            let on_beach = seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.65;
             if on_beach {
                 if !wet && r > 0.985 && h >= water + 2.0 {
                     kind = PEBBLE;

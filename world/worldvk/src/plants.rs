@@ -1,6 +1,7 @@
 // plants - the ground cover and the leaf sprays of the richer look on the GPU: for every chunk near the camera a batch of instance
 // records for each kind of plant, made from the chunk as it is (worldlib's groundcover.rs), a couple of chunks a frame, before the
-// camera is close enough to see them; drawn with fangvk's plant pipeline, which shrinks them away with distance and sways them.
+// camera is close enough to see them; drawn with fangvk's plant pipeline, which shrinks them away with distance and sways them. What a rifle
+// scope shows is scopeplants.rs's.
 
 use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
@@ -12,12 +13,12 @@ use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, PEBBLE, SHRUB, TURF
 const END_GROUND: f32 = 20.0;
 const END_CROWN: f32 = 28.0;
 const END_TURF: f32 = 13.0; // the thin blades (39 m), which the ground's own pattern of grass takes over from
-const RANKS: usize = 16;
+pub const RANKS: usize = 16;
 const AHEAD: f64 = 800.0; // game units beyond the farthest plant drawn at which a chunk's plants are made
 const HIGH: f64 = 4000.0; // game units above the ground from which nothing is drawn or made
 const PER_FRAME: usize = 1; // a chunk's turf makes this 0.3 ms, 0.8 at the worst
-const SIDE: usize = 4; // the turf of a chunk is drawn in SIDE x SIDE tiles, each only as far as it is seen
-const TILES: usize = SIDE * SIDE;
+pub const SIDE: usize = 4; // the turf of a chunk is drawn in SIDE x SIDE tiles, each only as far as it is seen
+pub const TILES: usize = SIDE * SIDE;
 
 #[derive(Clone, Copy)]
 struct Resident {
@@ -33,7 +34,7 @@ struct Resident {
 }
 
 // The tile of the turf at (x, y) of a chunk, game units.
-fn tile_of(x: f64, y: f64) -> usize {
+pub fn tile_of(x: f64, y: f64) -> usize {
     let side = 1000.0 / (SIDE as f64);
     let i = ((x / side).max(0.0) as usize).min(SIDE - 1);
     let j = ((y / side).max(0.0) as usize).min(SIDE - 1);
@@ -58,7 +59,7 @@ fn end_of(kind: usize) -> f32 {
 }
 
 pub struct PlantField {
-    shapes: [MeshId; KINDS],
+    pub shapes: [MeshId; KINDS],
     slots: Vec<Resident>, // by world slot
     live: Vec<usize>,     // indices into `slots` that are currently live
     list: Vec<Plant>,
@@ -80,7 +81,7 @@ fn across(v: f64) -> u16 {
     (((v * 0.01 + 3.0) / 16.0) * 65535.0 + 0.5).max(0.0).min(65535.0) as u16
 }
 
-fn record(p: &Plant) -> TreeInstance {
+pub fn record(p: &Plant) -> TreeInstance {
     TreeInstance { pos: [across(p.x), (p.h + 0.5).max(0.0).min(65535.0) as u16, across(p.y), ((p.turn as u16) << 8) | (p.rank as u16)], tint: [p.col.r, p.col.g, p.col.b, p.size] }
 }
 

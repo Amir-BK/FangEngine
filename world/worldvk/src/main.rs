@@ -85,6 +85,7 @@ mod map; // the map on M
 mod markdraw; // and its markers in the world
 mod royaledraw; // the wall of a battle royale's circle
 mod plants;
+mod scopeplants; // the same through a rifle scope
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
@@ -686,6 +687,7 @@ struct Scene {
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
+    scope_plants: Option<scopeplants::ScopePlants>, // the same for a rifle scope
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
     afar: afardraw::AfarDraw,
@@ -755,6 +757,7 @@ impl Scene {
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
+            scope_plants: None,
             groves: None,
             landmarks: landmarks::Landmarks::new(),
             afar: afardraw::AfarDraw::new(),
@@ -1041,6 +1044,17 @@ impl Scene {
                 if let Err(e) = pf.update(gpu, game) {
                     fail("cannot upload the plants", e);
                 }
+                if self.scope_plants.is_none() {
+                    self.scope_plants = Some(match scopeplants::ScopePlants::new(gpu, game, pf.shapes) {
+                        Ok(p) => p,
+                        Err(e) => fail("cannot make the plants for a scope", e),
+                    });
+                }
+            }
+            if let Some(sp) = self.scope_plants.as_mut().filter(|_p| !self.again) {
+                if let Err(e) = sp.update(gpu, game, self.camera.forward(), self.dt as f32, self.tree_fill) {
+                    fail("cannot upload the plants for a scope", e);
+                }
             }
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
@@ -1091,6 +1105,9 @@ impl Scene {
                 self.chunk_order.sort_by_key(|&(dx, dy)| dx * dx + dy * dy);
                 self.chunk_order_rad = rad;
             }
+            if let (true, Some(sp)) = (round, self.scope_plants.as_ref()) {
+                sp.draw(gpu, game); // first: the ground is dearer to shade, and they hide much of it
+            }
             for &(dx, dy) in self.chunk_order.iter() {
                 if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
                     if let Some(m) = self.resident[i].mesh {
@@ -1109,7 +1126,7 @@ impl Scene {
                 }
             }
         }
-        if let Some(pf) = self.plants.as_ref() {
+        if let (false, Some(pf)) = (round, self.plants.as_ref()) {
             pf.draw(gpu, game);
         }
         self.timber.prepare(gpu, game);
