@@ -5,8 +5,10 @@
 //   furnishview row HOUSE [PITCH]                               every kind of piece in rows, in the colours of house HOUSE
 //   furnishview close KIND HOUSE [SIZE [TINT [PITCH]]]          one piece from the front, from both sides at an angle and nearly from the side, large;
 //                                                               KIND is its number (worldgen's furnish.rs), SIZE the Nth of its sizes (from 0)
+//   furnishview looks KIND HOUSE [PITCH]                        one kind with the looks (tints) 0 to 11, to see how they differ
 //   furnishview count                                           no picture: triangles of every kind in both looks, and any vertex outside its box
-// The word `rich` anywhere draws the richer look (Pal::dress, as the game in the renderer has it).
+// The word `rich` anywhere draws the richer look (Pal::dress, as the game in the renderer has it), the word `open` draws
+// what can be opened in `close` with its doors and drawers out.
 // From Git Bash (build first: bash tools/wsl.sh EXAMPLES=furnishview tools/build-rustc.sh):
 //   MSYS_NO_PATHCONV=1 node bridge/snapshot.mjs --frames 1 --out build/p.png -- wsl -d rattle -u root -- /mnt/.../build/furnishview-rustc plan 7 3 2 800 560
 // Walls are cut low (the back one of the house is left higher) so that one sees in.
@@ -233,7 +235,7 @@ fn count() {
 
 // One piece four times on a floor, two behind two: from the front, at an angle from either side and nearly from the side. Returns how wide
 // and deep that floor is and how high the piece.
-fn draw_close(b: &mut Batch, pal: &Pal, kind: u8, house: u32, size: usize, tint: u32) -> (f64, f64, f64) {
+fn draw_close(b: &mut Batch, pal: &Pal, kind: u8, house: u32, size: usize, tint: u32, open: bool) -> (f64, f64, f64) {
     let all = sizes_of(kind);
     let (w, d, h) = all[size % all.len()];
     let reach = (w * w + d * d).sqrt();
@@ -245,9 +247,30 @@ fn draw_close(b: &mut Batch, pal: &Pal, kind: u8, house: u32, size: usize, tint:
         let (ca, sa) = (fang::math::cos(a) as f64, fang::math::sin(a) as f64);
         let at = Place { x: cx, y: cy, ux: ca, uy: sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
         let p = piece_of(kind, (w, d, h), 0.0, 0.0, 0.0, house, tint);
-        add_piece(b, &p, &at, pal);
+        if open && opens(kind) {
+            add_hollow(b, &p, &at, pal);
+            add_fronts(b, &p, &at, pal, 0.7, 0);
+        } else {
+            add_piece(b, &p, &at, pal);
+        }
     }
     let (sx, sy) = (cell_x * 2.0, cell_y * 2.0);
+    let q = [pt(0.0, -0.15, 0.0), pt(sx, -0.15, 0.0), pt(sx, -0.15, sy), pt(0.0, -0.15, sy)];
+    b.mat = MAT_PLAIN;
+    quad_pts(b, q[0], q[1], q[2], q[3], pt(sx * 0.5, -10.0, sy * 0.5), pal.hex(0x8d897e));
+    (sx, sy, h)
+}
+
+// One kind with twelve looks, in three rows of four, turned a little. Returns as draw_close does.
+fn draw_looks(b: &mut Batch, pal: &Pal, kind: u8, house: u32) -> (f64, f64, f64) {
+    let (w, d, h) = sizes_of(kind)[0];
+    let (cell_x, cell_y) = (w.max(d) * 1.2 + 3.0, d.max(h) * 1.25 + 3.0);
+    let (ca, sa) = (fang::math::cos(0.2) as f64, fang::math::sin(0.2) as f64);
+    for i in 0..12 {
+        let at = Place { x: (i % 4) as f64 * cell_x + cell_x * 0.5, y: (i / 4) as f64 * cell_y + cell_y * 0.5, ux: ca, uy: sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
+        add_piece(b, &piece_of(kind, (w, d, h), 0.0, 0.0, 0.0, house, i as u32), &at, pal);
+    }
+    let (sx, sy) = (cell_x * 4.0, cell_y * 3.0);
     let q = [pt(0.0, -0.15, 0.0), pt(sx, -0.15, 0.0), pt(sx, -0.15, sy), pt(0.0, -0.15, sy)];
     b.mat = MAT_PLAIN;
     quad_pts(b, q[0], q[1], q[2], q[3], pt(sx * 0.5, -10.0, sy * 0.5), pal.hex(0x8d897e));
@@ -294,11 +317,14 @@ fn main() {
     let mut args: Vec<String> = std::env::args().collect();
     let rich = args.iter().any(|a| a == "rich");
     args.retain(|a| a != "rich");
+    let open = args.iter().any(|a| a == "open");
+    args.retain(|a| a != "open");
     if args.len() > 1 && args[1] == "count" {
         count();
         return;
     }
-    let close = args.len() > 1 && args[1] == "close";
+    let looks = args.len() > 1 && args[1] == "looks";
+    let close = looks || (args.len() > 1 && args[1] == "close");
     let mut num: Vec<f64> = Vec::new();
     let kind = args.len() > 3 && args[1] == "kind";
     for a in args.iter().skip(if kind { 3 } else { 2 }) {
@@ -306,7 +332,7 @@ fn main() {
     }
     let row = args.len() > 1 && args[1] == "row";
     if !kind && !(row && num.len() >= 1) && !(close && num.len() >= 2) && !(args.len() > 1 && args[1] == "plan" && num.len() >= 5) {
-        eprintln!("usage: furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH] | furnishview kind NAME N [PITCH [FLOOR]] | furnishview row HOUSE [PITCH] | furnishview close KIND HOUSE [SIZE [TINT [PITCH]]] | furnishview count, and the word rich");
+        eprintln!("usage: furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH] | furnishview kind NAME N [PITCH [FLOOR]] | furnishview row HOUSE [PITCH] | furnishview close KIND HOUSE [SIZE [TINT [PITCH]]] | furnishview looks KIND HOUSE [PITCH] | furnishview count, and the words rich and open");
         std::process::exit(2);
     }
     let mut pal = Pal::new();
@@ -319,9 +345,13 @@ fn main() {
         let get = |i: usize, or: f64| if num.len() > i { num[i] } else { or };
         let house = num[1] as u32;
         let kind = num[0] as u8;
-        let (span_x, span_y, high) = draw_close(&mut b, &pal, kind, house, get(2, 0.0) as usize, get(3, (house * 31 + kind as u32) as f64) as u32);
+        let (span_x, span_y, high) = if looks {
+            draw_looks(&mut b, &pal, kind, house)
+        } else {
+            draw_close(&mut b, &pal, kind, house, get(2, 0.0) as usize, get(3, (house * 31 + kind as u32) as f64) as u32, open)
+        };
         b.finish();
-        show(&b, span_x, span_y, high, get(4, 28.0) as f32);
+        show(&b, span_x, span_y, high, get(if looks { 2 } else { 4 }, 28.0) as f32);
         return;
     }
     let (span_x, span_y, pitch) = if row {
@@ -368,9 +398,9 @@ fn show(b: &Batch, span_x: f64, span_y: f64, high: f64, pitch: f32) {
     let pitch = pitch * PI / 180.0;
     let tan_y = fang::math::tan(fov * 0.5);
     let tan_x = tan_y * (W as f32) / (H as f32);
-    let up = (span_y as f32) * 0.01 * fang::math::sin(pitch) + (high as f32) * 0.01 * fang::math::cos(pitch) * 0.7;
-    let dist = ((span_x as f32) * 0.0056 / tan_x).max(up * 0.5 / tan_y) + 0.2;
-    let target = Vec3::new((span_x * 0.005) as f32, (high * 0.003) as f32, (span_y * 0.005) as f32);
+    let up = (span_y as f32) * 0.01 * fang::math::sin(pitch) + (high as f32) * 0.01 * fang::math::cos(pitch);
+    let dist = ((span_x as f32) * 0.0058 / tan_x).max(up * 0.56 / tan_y) + (span_y as f32) * 0.002;
+    let target = Vec3::new((span_x * 0.005) as f32, (high * 0.004) as f32, (span_y * 0.005) as f32);
     r.camera.fov_y = fov;
     r.camera.near = 0.2;
     r.camera.far = 900.0;

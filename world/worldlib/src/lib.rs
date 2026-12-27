@@ -107,6 +107,7 @@ pub mod markers; // the places marked on the map
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
 pub mod obstacle;
+mod oldfurniture; // the furniture of the richer look
 pub mod onslaught;
 pub mod padkeys;
 pub mod parkedcars;
