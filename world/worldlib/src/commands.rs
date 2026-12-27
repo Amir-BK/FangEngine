@@ -40,7 +40,7 @@ pub struct Command {
 pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
-pub const COMMANDS: [Command; 49] = [
+pub const COMMANDS: [Command; 50] = [
     Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
     Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
     Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
@@ -62,6 +62,7 @@ pub const COMMANDS: [Command; 49] = [
     Command { group: "FIGHT", word: "band", usage: "", when: When::Hunts, help: "a band comes now" },
     Command { group: "FIGHT", word: "brute", usage: "", when: When::Hunts, help: "a brute comes now" },
     Command { group: "FIGHT", word: "horde", usage: "", when: When::Hunts, help: "a horde comes now" },
+    Command { group: "FIGHT", word: "siege", usage: "N", when: When::Hunts, help: "N gather round the house you are in; siege end ends it" },
     Command { group: "FIGHT", word: "stalker", usage: "", when: When::Hunts, help: "something follows you" },
     Command { group: "FIGHT", word: "crate", usage: "", when: When::Crates, help: "a supply crate is dropped" },
     Command { group: "FIGHT", word: "boom", usage: "KIND X Y", when: When::Survival, help: "it goes up where you look, or at X Y: grenade, pipe, charge, gas, fuel, crash" },
@@ -323,6 +324,9 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
         for k in 0..structure::KINDS {
             add(&mut out, structure::key(k), structure::name(k));
         }
+    } else if first == "siege" && n == 1 {
+        add(&mut out, "12", "how many come");
+        add(&mut out, "end", "the siege that is on is over");
     } else if first == "npc" && n == 1 {
         for r in npc::ROLES {
             add(&mut out, r.name(), &format!("one comes; {} if nothing else is said", r.usual().name()));

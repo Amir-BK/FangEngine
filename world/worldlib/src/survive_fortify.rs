@@ -1,7 +1,7 @@
 // survive_fortify - making a house fast (docs/design/player-building.md, tier 0): boards or a metal sheet over its windows, patches over
 // the holes in its walls, a beam behind a door. As in crafting (survive_craft.rs) a piece is planned first, which costs nothing; then
 // materials are brought to it; then it is hammered together while the key is held, which is heard. A piece snaps to an opening the house
-// has: a window, a broken piece of a wall (breakwall.rs), a shut door. The pieces are kept with what else became of the houses, in
+// has: a window, a broken piece of a wall (breakwall.rs), a shut door, a doorway whose door was beaten down. The pieces are kept with what else became of the houses, in
 // Doors::forts, and an open house has what they stop in HouseWalk::boards. Rules: survival::structure. Ours, not ZombieGame's.
 
 use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_WOOD};
@@ -251,10 +251,11 @@ fn apart(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 }
 
 // What the screen calls it when it is struck.
-fn told_name(kind: u8) -> &'static str {
-    match kind {
+fn told_name(f: &Fort) -> &'static str {
+    match f.kind {
         PLANKS => "the boards",
         PLATE => "the window plate",
+        PATCH if f.cut.door => "the boarded doorway",
         PATCH => "the wall patch",
         _ => "the door's beam",
     }
@@ -490,10 +491,12 @@ impl Survival {
                         let c = if n < h.cuts.len() { h.cuts[n] } else { h.holes[n - h.cuts.len()] };
                         let kind = if n >= h.cuts.len() {
                             PATCH
-                        } else if c.door {
-                            BAR
-                        } else {
+                        } else if !c.door {
                             PLANKS
+                        } else if h.doors.iter().any(|q| q.cut == n && q.hp <= 0.0) {
+                            PATCH // (a doorway without its door is closed as a hole is)
+                        } else {
+                            BAR
                         };
                         let (u, v) = if c.along_i { (a, f) } else { (f, a) };
                         let low = v < (c.t0 + c.t1) * 0.5;
@@ -502,7 +505,7 @@ impl Survival {
                         if (want != NEXT && want != kind) || d < 0.0 || d > structure::REACH || u < c.lo - structure::SIDE || u > c.hi + structure::SIDE || c.z0 - pz > HIGH || c.z1 < pz + 4.0 {
                             continue;
                         }
-                        if kind == PLANKS && (c.side < 0 || h.window_gone(&c)) {
+                        if kind == PLANKS && (c.side < 0 || h.window_gone(&c)) || (kind == PATCH && c.door && c.hi - c.lo > WIDE) {
                             continue;
                         }
                         if kind == BAR {
@@ -561,9 +564,9 @@ impl Survival {
             None => {
                 self.fort_say(match want {
                     PLANKS | PLATE => "Stand before a window",
-                    PATCH => "Stand before a hole in a wall",
+                    PATCH => "Stand before a hole in a wall, or where a door was",
                     BAR => "Stand inside, before a shut door",
-                    _ => "No window, hole or shut door here",
+                    _ => "No window, hole or door here",
                 });
                 return;
             }
@@ -664,21 +667,21 @@ impl Survival {
         f.planned && (0..MAX_PARTS).any(|k| structure::missing(&s, &f.filled, k) > 0 && (self.bag.count(s.parts[k].item) > 0 || self.fort_lying(f.x, f.y, s.parts[k].item).is_some()))
     }
 
+    // So many of a thing are in the bag, or lie loose near (x, y).
+    fn fort_at_hand(&self, x: f64, y: f64, id: ItemId) -> u32 {
+        let mut have = self.bag.count(id);
+        for g in self.loot.ground.iter() {
+            if g.stack.item == id && g.cargo.is_empty() && (g.z - self.player.z).abs() < 45.0 && apart(g.x, g.y, x, y) < craft::LOOSE_PULL {
+                have += g.stack.count as u32;
+            }
+        }
+        have
+    }
+
     // Is there enough at hand for the whole next stage?
     fn fort_affords(&self, f: &Fort) -> bool {
         let s = f.next();
-        for k in 0..MAX_PARTS {
-            let mut have = self.bag.count(s.parts[k].item);
-            for g in self.loot.ground.iter() {
-                if g.stack.item == s.parts[k].item && g.cargo.is_empty() && (g.z - self.player.z).abs() < 45.0 && apart(g.x, g.y, f.x, f.y) < craft::LOOSE_PULL {
-                    have += g.stack.count as u32;
-                }
-            }
-            if have < s.parts[k].count as u32 {
-                return false;
-            }
-        }
-        true
+        (0..MAX_PARTS).all(|k| self.fort_at_hand(f.x, f.y, s.parts[k].item) >= s.parts[k].count as u32)
     }
 
     // Brings what is at hand to the plan of a piece, from the bag first, then what lies near it. How many things that were.
@@ -760,11 +763,31 @@ impl Survival {
         }
     }
 
-    // B at a door that has a bar, or a plan of one. True if that was what B was for.
-    pub fn fort_bar_key(&mut self, world: &mut World) -> bool {
+    // B where a door was: plans what comes next there, brings it, and puts it up for as long as it is held.
+    fn fort_board_up(&mut self, world: &mut World, aim: &Aim) -> bool {
+        if self.fort_doorway_prompt().is_none() {
+            return false;
+        }
+        let o = match self.fort_seek(world, aim, PATCH).filter(|o| o.cut.door) {
+            Some(o) => o,
+            None => return false,
+        };
+        if world.fort_on(&o).is_none() {
+            self.fort_new(world, &o, PATCH);
+        }
+        if let Some(i) = world.fort_on(&o) {
+            world.doors.forts[i].planned = true;
+            let id = world.doors.forts[i].id;
+            let _ = self.fort_press(world, id, 2);
+        }
+        true
+    }
+
+    // B at a door that has a bar, or a plan of one, or where a door was. True if that was what B was for.
+    pub fn fort_bar_key(&mut self, world: &mut World, aim: &Aim) -> bool {
         let f = match self.fort.bar {
             Some(f) if self.fort.bar_side && self.barring.is_none() && !self.ui_open() && self.loot.search.is_none() => f,
-            _ => return false,
+            _ => return self.fort_board_up(world, aim),
         };
         let i = match world.fort(f.id) {
             Some(i) => i,
@@ -1052,7 +1075,7 @@ impl Survival {
         self.event(EventKind::Chop, f.x, f.y, f.z, stuff as f64);
         if told {
             self.tell(stuff, left / f.whole.max(1.0), false);
-            self.breaking.named = told_name(f.kind);
+            self.breaking.named = told_name(&f);
         }
         world.doors.forts[i].hp = left;
         if stays == f.stage {
@@ -1191,7 +1214,7 @@ impl Survival {
     pub fn fort_bar_prompt(&self) -> Option<String> {
         let f = match self.fort.bar.filter(|_f| self.fort.bar_side && self.barring.is_none() && !self.dead) {
             Some(f) => f,
-            None => return self.camp_prompt(),
+            None => return self.fort_doorway_prompt().or_else(|| self.camp_prompt()),
         };
         if f.stage > 0 && !f.on {
             return Some("put the beam up".to_string());
@@ -1205,9 +1228,30 @@ impl Survival {
         Some(format!("Hold B: take down the {}", structure::stage(f.kind, f.stage - 1).name))
     }
 
+    // What B would do where a door was beaten down, if all of it is at hand: the doorway takes what a hole in a wall takes.
+    pub fn fort_doorway_prompt(&self) -> Option<String> {
+        if !self.mode.blueprint_build || self.dead || self.ui_open() || self.loot.search.is_some() || self.barring.is_some() || self.fort.work.is_some() || self.hide_at.is_some() {
+            return None;
+        }
+        // (a door within reach goes first, unless this is what one looks at)
+        let o = self.fort.spot.filter(|o| o.kind == PATCH && o.cut.door && (self.door.is_none() || o.miss < UNDER))?;
+        let (stage, brought) = match self.fort.target {
+            Some(f) => (f.stage, if f.planned { f.filled } else { [0; MAX_PARTS] }),
+            None => (0, [0; MAX_PARTS]),
+        };
+        if stage >= structure::stages(PATCH) {
+            return None;
+        }
+        let s = structure::stage(PATCH, stage);
+        if !(0..MAX_PARTS).all(|k| self.fort_at_hand(o.at[0], o.at[1], s.parts[k].item) >= structure::missing(&s, &brought, k) as u32) {
+            return None;
+        }
+        Some(["Hold B: board up the doorway", "Hold B: planks across the doorway", "Hold B: metal over the planks"][stage as usize].to_string())
+    }
+
     // What T would do here, for who has something to do it with.
     pub fn fort_hint(&self) -> Option<&'static str> {
-        if !self.mode.blueprint_build || self.mode.voxel_build || self.dead || self.fort.work.is_some() {
+        if !self.mode.blueprint_build || self.mode.voxel_build || self.dead || self.fort.work.is_some() || self.fort_doorway_prompt().is_some() {
             return None;
         }
         let o = self.fort.spot?;

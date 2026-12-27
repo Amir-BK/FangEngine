@@ -324,6 +324,11 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::NpcDied => "npc died",
         EventKind::NpcSays => "npc says",
         EventKind::NpcRaid => "npc raid",
+        EventKind::SiegeBegins => "siege begins",
+        EventKind::SiegeGroan => "siege groan",
+        EventKind::SiegeAssault => "siege assault",
+        EventKind::SiegeLull => "siege lull",
+        EventKind::SiegeOver => "siege over",
     }
 }
 
@@ -654,6 +659,17 @@ impl Once {
                 self.ring(game, "voice", "howl", (e.x + 260.0, e.y, e.z + HEAD), 22.0, 1.0);
                 self.ring(game, "voice", "walker_alert", (e.x, e.y + 260.0, e.z + HEAD), 26.0, 1.0);
             }
+            // one of those who gather round the house: a moan that carries
+            EventKind::SiegeGroan => {
+                self.ring(game, "voice", "walker_moan", (e.x, e.y, e.z + HEAD), 16.0, 1.0);
+            }
+            // the assault begins: a howl from where they come, and a runner's cry
+            EventKind::SiegeAssault => {
+                self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
+                self.ring(game, "voice", "feral_alert", (e.x, e.y, e.z + HEAD), 18.0, 1.0);
+            }
+            EventKind::SiegeBegins | EventKind::SiegeLull => self.quiet.push((e.kind, "it is heard of its zombies")),
+            EventKind::SiegeOver => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Brute | EventKind::Charge => {
                 self.ring(game, "voice", "brute_alert", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
             }
@@ -980,6 +996,8 @@ impl Once {
             n.kept = false;
         }
         let (px, py) = ear;
+        // (in the lull of a siege those who have fallen back are quiet)
+        let hush = game.survival.as_ref().and_then(|s| s.course.as_ref()).filter(|c| c.rules.phase == survival::siege::LULL);
         let mut walkers: Vec<(f64, usize)> = Vec::new(); // those whose steps are heard, the nearest first
         for i in 0..foes.list.len() {
             let z = foes.list[i];
@@ -1006,7 +1024,7 @@ impl Once {
             if self.near[at].wait <= 0.0 {
                 let r = self.rng.next_f32();
                 self.near[at].wait = if after { 3.0 + 4.0 * r } else { 18.0 + 24.0 * r }; // a moan ought to mean something
-                if z.knock <= 0.0 && self.voices(true) < MOANS_MOST {
+                if z.knock <= 0.0 && !hush.map_or(false, |c| c.member(z.id).is_some()) && self.voices(true) < MOANS_MOST {
                     self.say(game, &z, 0, 0.0);
                 }
             }
