@@ -126,6 +126,8 @@ pub mod parkedcars;
 pub mod parks;
 mod waterpoints;
 pub mod paving;
+pub mod planar; // the planar test pair
+mod planardata;
 pub mod people; // the dressed figures of the richer look
 pub mod pieces;
 pub mod premises;
@@ -146,6 +148,7 @@ pub mod skies;
 pub mod skilift;
 pub mod skydive;
 pub mod slung;
+mod stance;
 pub mod skypose;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor

@@ -647,6 +647,11 @@ impl FarView {
 }
 
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
+// FANG_PLANAR=1: the near zombies are the planar test one (worldlib's planar.rs).
+fn planar_asked() -> bool {
+    env_number("FANG_PLANAR").map_or(false, |n| n > 0)
+}
+
 struct Scene {
     resident: Vec<Resident>,
     resident_live: Vec<usize>, // indices into `resident` with a mesh uploaded
@@ -659,6 +664,7 @@ struct Scene {
     skin_posed: Vec<Vec3>,
     camera: Camera,
     // the crowd (onslaught mode)
+    stand_ins: Vec<worldlib::onslaught::Figure>, // the zombies of a picture's scene (skyscene.rs)
     horde_ready: bool,
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
@@ -730,6 +736,7 @@ impl Scene {
             skin_mats: Vec::new(),
             skin_posed: Vec::new(),
             camera: camera,
+            stand_ins: Vec::new(),
             horde_ready: false,
             horde_kept: Vec::new(),
             figs: Vec::new(),
@@ -948,6 +955,10 @@ impl Scene {
                 m.figures(&mut self.figs);
                 Some((m.own_poses(), &[], &[]))
             }
+            (None, None) if !self.stand_ins.is_empty() => {
+                self.figs.clear();
+                Some((&[], &[], &[]))
+            }
             (None, None) => None,
         };
         if let Some((own, dolls, tracers)) = horde {
@@ -968,6 +979,7 @@ impl Scene {
                 let aside = (dx * wy - dy * wx).abs() / far;
                 at_eye || f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
             });
+            self.figs.extend_from_slice(&self.stand_ins);
             game.onslaught.set_own(own); // the richer look: the near zombies' own bones
             game.onslaught.prepare_figures(&self.figs, dolls, tracers, game.ox, game.oy, &cull, game.reach - 2.0);
         }
@@ -1198,7 +1210,7 @@ impl Scene {
                 }
             }
         }
-        if game.onslaught.on || game.survival.is_some() || game.mob.is_some() {
+        if game.onslaught.on || game.survival.is_some() || game.mob.is_some() || !self.stand_ins.is_empty() {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
@@ -1388,6 +1400,7 @@ fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
     game.ch.set_rich(true);
+    game.onslaught.set_planar(planar_asked());
     if s.look {
         game.onslaught.set_rich(true); // its zombies dressed, as in survival
     }
@@ -1475,6 +1488,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(s) = settings {
         game.ch.set_outfit(s.outfit);
     }
+    game.onslaught.set_planar(planar_asked());
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
         game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
@@ -1838,6 +1852,8 @@ fn run_offscreen(width: i32, height: i32) {
         if let (Some(s), Some(o)) = (sky.as_mut(), scene.online.as_mut()) {
             s.after(&mut game, o, &input);
             o.show_others(&mut game, input.dt, Vec::new());
+            scene.stand_ins.clear();
+            s.dead(&game, &mut scene.stand_ins);
             s.animals(&game, &mut scene.held.animals);
         }
         screen.set_size(gpu.width(), gpu.height());
@@ -2284,7 +2300,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     gpu.set_post_options(s.ao, s.bloom, s.grade);
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
-    game.ch.set_outfit(s.outfit);
+    game.ch.choose_for_next(s.outfit); // (who is out there already stays as he is)
     game.set_ballistics(s.ballistics_now());
     game.set_blueprint_build(s.blueprints_now());
     screen.dash.enabled = s.dash;
@@ -2334,6 +2350,7 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan launcher", e),
     };
+    gpu.plain_triangles = true; // the character page has a portrait
     let max_frames = env_frames();
     let mut script: Vec<Segment> = Vec::new();
     if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
