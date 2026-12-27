@@ -281,12 +281,12 @@ impl<'a> Build<'a> {
         let (a0, a1, f0, f1) = cell_of(h, house, i, j);
         let z = h.floor_z(floor as usize);
         let tall = h.ceil_z(floor as usize) - z;
-        let (na, nf) = (((a1 - a0) / 36.0).round().max(1.0) as i32, ((f1 - f0) / 36.0).round().max(1.0) as i32);
+        let (na, nf) = (((a1 - a0) / 32.0).round().max(1.0) as i32, ((f1 - f0) / 32.0).round().max(1.0) as i32);
         for m in 0..nf {
             for n in 0..na {
                 let key = (p.at[0] + n as f64 * 13.0 + p.at[2], p.at[1] + m as f64 * 7.0);
                 let r = |k: i32| draw(key.0, key.1, 300 + k);
-                if r(0) > share * 0.7 {
+                if r(0) > share * 0.85 {
                     continue;
                 }
                 let a = a0 + (a1 - a0) * (n as f64 + 0.15 + 0.7 * r(1)) / na as f64;
@@ -295,7 +295,7 @@ impl<'a> Build<'a> {
                 if !p.flames(x, y, 0.0) {
                     continue;
                 }
-                self.flame([x, y, z + 1.0], 8.0 + 9.0 * r(3), (12.0 + 34.0 * r(4)) * v, v, r(5), WITHIN);
+                self.flame([x, y, z + 1.0], 9.0 + 15.0 * r(3) * r(3), (12.0 + 26.0 * r(4) + 34.0 * r(6) * r(6)) * v, v * (0.75 + 0.25 * r(7)), r(5), WITHIN);
             }
         }
         // up the walls of the house that the part has
@@ -466,7 +466,7 @@ impl<'a> Build<'a> {
     }
 
     // Under the ceilings of the storeys that burn and of those above: the thicker it is, the lower it hangs, at 1 to a standing man's chest.
-    fn within(&mut self, h: &HouseWalk, house: &House, budget: &mut usize) {
+    fn within(&mut self, h: &HouseWalk, house: &House, ducked: bool, budget: &mut usize) {
         if house.smoke <= 0.02 {
             return;
         }
@@ -474,7 +474,7 @@ impl<'a> Build<'a> {
         for k in house.low as usize..h.storeys {
             let (under, ceil) = smoke_under(h, house, k);
             let (w, d) = (h.a1 - h.a0 - 70.0, h.f1 - h.f0 - 70.0);
-            let (na, nf) = ((w / 62.0).round().max(1.0) as i32, (d / 62.0).round().max(1.0) as i32);
+            let (na, nf) = ((w / 80.0).round().max(1.0) as i32, (d / 80.0).round().max(1.0) as i32);
             let layers = if ceil - under > 34.0 { 2 } else { 1 };
             for layer in 0..layers {
                 for m in 0..nf {
@@ -484,12 +484,12 @@ impl<'a> Build<'a> {
                         }
                         let r = |j: i32| draw(s.lcx + n as f64 * 17.0 + k as f64 * 5.0, s.lcy + m as f64 * 23.0, 800 + layer * 8 + j);
                         let swim = self.t * (0.16 + 0.1 * r(0)) + r(1) * 6.283;
-                        let a = h.a0 + 35.0 + w * (n as f64 + 0.5) / na as f64 + 14.0 * sinf(swim);
-                        let f = h.f0 + 35.0 + d * (m as f64 + 0.5) / nf as f64 + 14.0 * cosf(swim * 0.8);
+                        let a = h.a0 + 35.0 + w * (n as f64 + 0.2 + 0.6 * r(6)) / na as f64 + 14.0 * sinf(swim);
+                        let f = h.f0 + 35.0 + d * (m as f64 + 0.2 + 0.6 * r(7)) / nf as f64 + 14.0 * cosf(swim * 0.8);
                         let (x, y) = to_world(s, a, f);
                         let z = if layer == 0 { ceil - 12.0 } else { under + 24.0 };
-                        let thick = (0.45 + 0.4 * house.smoke) * (0.8 + 0.2 * r(2)) * rise(house.smoke, 0.0, 0.35);
-                        self.show.smoke.push(Smoke { at: [x, y, z], wide: 40.0 + 8.0 * r(3), col: [72, 66, 60], thick: thick as f32, seed: (r(4) * 997.0) as f32, turn: (r(5) * 6.283 + 0.07 * self.t) as f32, floor: under - 5.0, warm: 0.0 });
+                        let thick = (0.45 + 0.4 * house.smoke) * (0.8 + 0.2 * r(2)) * rise(house.smoke, 0.0, 0.35) * if ducked { 0.5 } else { 1.0 };
+                        self.show.smoke.push(Smoke { at: [x, y, z], wide: 50.0 + 12.0 * r(3), col: [72, 66, 60], thick: thick as f32, seed: (r(4) * 997.0) as f32, turn: (r(5) * 6.283 + 0.07 * self.t) as f32, floor: under - 5.0, warm: 0.0 });
                         *budget -= 1;
                     }
                 }
@@ -563,7 +563,23 @@ pub fn smoke_under(h: &HouseWalk, house: &House, k: usize) -> (f64, f64) {
     (ceil - (ceil - floor - 40.0).max(0.0) * house.smoke, ceil)
 }
 
-// How thick the smoke is about the eye, 0 to 1.
+// The height of the player's own eyes over the floor he stands on: upright, crouched, flat.
+fn head(game: &Game) -> f64 {
+    let ch = &game.ch;
+    ch.z + if ch.sneaking { 43.0 } else { 54.0 } - ch.prone as f64 * 32.0
+}
+
+// The storey of house h a point of the plan and the height z are in, if they are in it.
+fn inside(h: &HouseWalk, x: f64, y: f64, z: f64) -> Option<usize> {
+    let (a, f) = to_local(&h.spec, x, y);
+    if !h.inside_footprint(a, f) {
+        return None;
+    }
+    (0..h.storeys).find(|&k| z >= h.floor_z(k) - 6.0 && z < h.ceil_z(k) + 6.0)
+}
+
+// How thick the smoke is about the player's eyes, 0 to 1: the camera hangs over his shoulder, but it is what he can see that counts. Where
+// the camera is in a house and he is not, it is the camera's eye.
 fn about(game: &Game, s: &Survival, eye: [f64; 3]) -> f64 {
     for house in s.blaze.houses.iter() {
         let (i, n) = match home_of(&game.world, (house.spec.lcx, house.spec.lcy)) {
@@ -571,14 +587,16 @@ fn about(game: &Game, s: &Survival, eye: [f64; 3]) -> f64 {
             None => continue,
         };
         let h = &game.world.slots[i].open[n];
-        let (a, f) = to_local(&h.spec, eye[0], eye[1]);
-        if !h.inside_footprint(a, f) {
-            continue;
-        }
-        for k in house.low as usize..h.storeys {
-            let (under, ceil) = smoke_under(h, house, k);
-            if eye[2] >= h.floor_z(k) - 6.0 && eye[2] < ceil + 6.0 {
-                return house.smoke * rise(eye[2], under - 9.0, under + 9.0);
+        let near = (eye[0] - game.ch.x).abs() + (eye[1] - game.ch.y).abs() < 400.0;
+        let his = if near { inside(h, game.ch.x, game.ch.y, game.ch.z + 1.0) } else { None };
+        let at = match his {
+            Some(k) => Some((k, head(game), 1.0, 13.0)),
+            None => inside(h, eye[0], eye[1], eye[2]).map(|k| (k, eye[2], -9.0, 9.0)),
+        };
+        if let Some((k, z, from, to)) = at {
+            if k >= house.low as usize {
+                let under = smoke_under(h, house, k).0;
+                return house.smoke * rise(z, under + from, under + to);
             }
         }
     }
@@ -679,8 +697,17 @@ impl Show {
             b.sparks(k, detail(d as f64));
         }
         let mut within = MOST_WITHIN;
-        for house in s.blaze.houses.iter() {
-            let d = far(house.spec.lcx, house.spec.lcy);
+        // the nearest first, the one the eye is in before any: what is under their ceilings has to be shared out
+        let mut houses: Vec<(u64, usize)> = Vec::new();
+        for (k, house) in s.blaze.houses.iter().enumerate() {
+            let spec = &house.spec;
+            let (x, y) = to_world(spec, spec.shift, spec.front_b - spec.d * 0.5);
+            houses.push((far(x, y) as u64, k));
+        }
+        houses.sort_by_key(|h| h.0);
+        for &(d, k) in houses.iter() {
+            let d = d as f64;
+            let house = &s.blaze.houses[k];
             let (slot, at) = match home_of(&game.world, (house.spec.lcx, house.spec.lcy)) {
                 Some(h) => h,
                 None => continue,
@@ -690,7 +717,9 @@ impl Show {
                 b.leaks(h, house, &s.blaze.parts, detail(d));
             }
             if d < ROOMS {
-                b.within(h, house, &mut within);
+                // (one who has got down under it sees: it is thinner for his camera, which is not)
+                let ducked = inside(h, game.ch.x, game.ch.y, game.ch.z + 1.0).map_or(false, |k| head(game) < smoke_under(h, house, k).0 + 7.0);
+                b.within(h, house, ducked, &mut within);
             }
         }
         b.lights(game, s);

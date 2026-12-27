@@ -1860,6 +1860,7 @@ fn run_offscreen(width: i32, height: i32) {
         }
 
         // the richer look draws the words on the GPU, over its finished picture (screen.rs)
+        scene.day.blaze.veil(&mut gpu); // (a house's smoke about the eye: under all the words)
         if gpu.look_on() && !hud_hidden() {
             scene.draw_markers(&mut gpu, &game, &mut screen);
             screen.draw(&mut gpu, &game, scale);
