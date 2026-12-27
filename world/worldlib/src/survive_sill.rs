@@ -5,12 +5,14 @@
 
 use fang::math::atan2;
 use survival::door;
+use survival::siege::{BEAT, CLIMB};
 use survival::structure::{BAR, PATCH};
 use worldgen::civic;
 
 use crate::doors::DoorAt;
 use crate::housewalk::{to_local, to_world, Cut, HouseWalk};
 use crate::obstacle::Obstacle;
+use crate::survive_fortify::Fort;
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_foes::{Zombie, GROUNDED, THROUGH};
 use crate::world::World;
@@ -27,8 +29,6 @@ const PRONE: f64 = 1.25; // radians it leans there: the hole is lower than one s
 const TOUCH: f64 = 6.0; // this near the wall counts as at it,
 const AHEAD: f64 = 0.5; // if the window is ahead (the cosine)
 const SIDE: f64 = 4.0; // so far beside the frame one still gets hold of it
-const TOLL: f64 = 700.0; // the way round to a door that the climb is worth: about what a walker walks meanwhile,
-const BEAT: f64 = 100.0; // and the same for each point of what a shut door or the boards still bear
 
 // One climb: from where to where, over which sill.
 #[derive(Clone, Copy)]
@@ -103,22 +103,41 @@ fn fits(h: &HouseWalk, c: &Cut) -> bool {
     !c.door && c.side >= 0 && c.floor == 0 && h.spec.civic != civic::POLICE && c.hi - c.lo >= WIDE && c.z1 - c.z0 >= HIGH
 }
 
+// Is it boards over window `c`, on one of its faces, or a patch in the hole `c`, of house `h`? A plan stops nobody.
+fn covers(f: &Fort, h: &HouseWalk, c: &Cut) -> bool {
+    if f.stage == 0 || f.kind == BAR || f.lot_x != h.spec.lcx || f.lot_y != h.spec.lcy {
+        return false;
+    }
+    // (a hole one walks through is of several pieces, and one patch closes it)
+    let mid = (f.cut.lo + f.cut.hi) * 0.5;
+    let part = f.kind == PATCH && f.cut.floor == c.floor && f.cut.side == c.side && mid > c.lo && mid < c.hi;
+    part || crate::breakwall::same(&f.cut, c)
+}
+
 impl World {
-    // What the boards over a window, on both its faces, or the patches in a hole still bear. A plan stops nobody.
-    fn boards_bear(&self, h: &HouseWalk, c: &Cut) -> f64 {
+    // What the boards over a window, on both its faces, or the patches in a hole still bear.
+    pub(crate) fn boards_bear(&self, h: &HouseWalk, c: &Cut) -> f64 {
         let mut sum = 0.0;
         for f in self.doors.forts.iter() {
-            if f.stage == 0 || f.kind == BAR || f.lot_x != h.spec.lcx || f.lot_y != h.spec.lcy {
-                continue;
-            }
-            // (a hole one walks through is of several pieces, and one patch closes it)
-            let mid = (f.cut.lo + f.cut.hi) * 0.5;
-            let part = f.kind == PATCH && f.cut.floor == c.floor && f.cut.side == c.side && mid > c.lo && mid < c.hi;
-            if part || crate::breakwall::same(&f.cut, c) {
+            if covers(f, h, c) {
                 sum += f.hp;
             }
         }
         sum
+    }
+
+    // The boards over window `c`, or the patch in the hole `c`, of those on its two faces the one nearest (x, y): its number.
+    pub(crate) fn boards_at(&self, h: &HouseWalk, c: &Cut, x: f64, y: f64) -> Option<u32> {
+        let mut near = 1.0e12;
+        let mut found = None;
+        for f in self.doors.forts.iter() {
+            let d = (f.x - x).abs() + (f.y - y).abs();
+            if covers(f, h, c) && d < near {
+                near = d;
+                found = Some(f.id);
+            }
+        }
+        found
     }
 
     // The climb through window `c` for a body of radius r, `leaving` the house or coming in; `u`: where along the wall. None if there is
@@ -156,18 +175,23 @@ impl World {
     // through.
     pub fn sill_toll(&self, h: &HouseWalk, c: &Cut, leaving: bool, r: f64, scratch: &mut Vec<Obstacle>) -> Option<(f64, [f64; 3])> {
         let s = self.sill_of(h, c, leaving, (c.lo + c.hi) * 0.5, r, scratch)?;
-        Some((TOLL + BEAT * self.boards_bear(h, c), s.to))
+        Some((CLIMB + BEAT * self.boards_bear(h, c), s.to))
     }
 
     // The same of the outer doorway or the broken hole `c` of house `k` in `slot`: nothing if it stands open.
     pub fn door_toll(&self, slot: usize, k: usize, c: &Cut) -> f64 {
+        BEAT * self.door_bears(slot, k, c).0
+    }
+
+    // What is in the way there still bears, and the door there if it is shut.
+    pub(crate) fn door_bears(&self, slot: usize, k: usize, c: &Cut) -> (f64, Option<usize>) {
         let h = &self.slots[slot].open[k];
         for n in 0..h.doors.len() {
             if h.shut_block(n).is_some() && crate::breakwall::same(&h.cuts[h.doors[n].cut], c) {
-                return BEAT * self.door_holds(DoorAt { slot: slot, house: k, n: n }).0;
+                return (self.door_holds(DoorAt { slot: slot, house: k, n: n }).0, Some(n));
             }
         }
-        BEAT * self.boards_bear(h, c)
+        (self.boards_bear(h, c), None)
     }
 
     // The climb before one of radius r at (x, y), feet at z, that wants to go along the unit vector (dx, dy) and is held by the wall under

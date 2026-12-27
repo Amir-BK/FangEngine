@@ -23,7 +23,7 @@ pub const COLUMN: f64 = 40.0; // about as wide as a doorway
 const ROW: f64 = 33.0;
 const SLIVER: f64 = 6.0; // a stretch of wall narrower than this is a post
 const POST: f64 = 14.0; // a blow on a post this near a piece is one on the piece
-const WAY_WIDE: f64 = 28.0; // a body gets through a hole this wide
+pub(crate) const WAY_WIDE: f64 = 28.0; // a body gets through a hole this wide
 const WAY_HIGH: f64 = 56.0; // and this high
 const SPAN: f64 = 1000.0; // as world.rs: nothing of a house is farther than this from the chunk that draws it
 const HANGS: f64 = 17.0; // what hangs on a wall stands out less than this
@@ -50,6 +50,14 @@ pub struct WallHit {
 
 pub(crate) fn same(a: &Cut, b: &Cut) -> bool {
     a.floor == b.floor && a.along_i == b.along_i && (a.lo - b.lo).abs() < 0.01 && (a.hi - b.hi).abs() < 0.01 && (a.t0 - b.t0).abs() < 0.01 && (a.z0 - b.z0).abs() < 0.01 && (a.z1 - b.z1).abs() < 0.01
+}
+
+// A length of an outer wall of the ground floor with neither a door nor a window in it, which a crowd may break through (survive_foes.rs): the
+// columns it breaks in, one or two, each about as wide as a doorway.
+#[derive(Clone, Copy)]
+pub(crate) struct Length {
+    pub cols: [Cut; 2],
+    pub n: usize,
 }
 
 // Takes c0..c1 out of the stretches.
@@ -173,6 +181,42 @@ impl HouseWalk {
         // (one wall to a side, as a rule, and its columns in order but for those beside a window)
         out.sort_by(|a, b| a[0].0.lo.partial_cmp(&b[0].0.lo).unwrap_or(std::cmp::Ordering::Equal));
         out
+    }
+
+    // The lengths of the house's outer walls, each `long` wide at most.
+    pub(crate) fn lengths(&self, long: f64, out: &mut Vec<Length>) {
+        for i in 0..self.walls.len() {
+            let side = self.side_of(i);
+            if side < 0 || self.walls[i].floor > 0 || self.wall_stuff(i).is_none() {
+                continue;
+            }
+            let (_u0, _u1, q0, q1) = self.run_of(i);
+            let (floor, top) = (self.floor_z(0), self.ceil_z(0));
+            let mut list: Vec<(f64, f64)> = self.columns(i).iter().filter(|c| c.2.is_none()).map(|c| (c.0, c.1)).collect();
+            list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let along_i = self.walls[i].along_i;
+            let column = |(lo, hi): (f64, f64)| Cut { floor: 0, door: false, front: false, along_i: along_i, lo: lo, hi: hi, t0: q0, t1: q1, z0: floor, z1: top, side: side };
+            let mut k = 0;
+            while k < list.len() {
+                let a = list[k];
+                // (two that stand side by side, if they are not too wide together)
+                if k + 1 < list.len() && list[k + 1].0 - a.1 < 0.5 && list[k + 1].1 - a.0 <= long + COLUMN * 0.25 {
+                    out.push(Length { cols: [column(a), column(list[k + 1])], n: 2 });
+                    k += 2;
+                } else {
+                    out.push(Length { cols: [column(a), column(a)], n: 1 });
+                    k += 1;
+                }
+            }
+        }
+    }
+
+    // Piece number `row` from the floor of a column of a length, as piece_at has it.
+    pub(crate) fn column_piece(&self, col: &Cut, row: usize) -> Cut {
+        let (floor, top) = (col.z0, col.z1);
+        let rows = ((top - floor) / ROW).round().max(1.0);
+        let at = (row as f64).min(rows - 1.0);
+        Cut { z0: floor + (top - floor) * at / rows, z1: floor + (top - floor) * (at + 1.0) / rows, ..*col }
     }
 
     // The columns wall i breaks in: from, to, and the window (in `cuts`) each is under and over.
@@ -768,6 +812,16 @@ impl World {
             }
         }
         top >= floor + HEAD
+    }
+
+    // What is left of a piece of a wall of house `h`: 1 whole, 0 a hole.
+    pub(crate) fn piece_left(&self, h: &HouseWalk, c: &Cut) -> f64 {
+        for w in self.doors.holes.iter() {
+            if w.lot_x == h.spec.lcx && w.lot_y == h.spec.lcy && same(&w.cut, c) {
+                return w.left.max(0.0);
+            }
+        }
+        1.0
     }
 
     // Is the piece of wall that was met a hole by now? (The house is made again with it only in the next frame: until then a second pellet of

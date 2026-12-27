@@ -815,6 +815,7 @@ impl Survival {
         self.thump_blocks(world);
         self.bash_forts(world);
         self.thump_camp(world);
+        self.siege_lands(world);
         self.npcs_step(&s, world);
         self.royale_step(s.dt, world);
         self.hide_dragged(ch);

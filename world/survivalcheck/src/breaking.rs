@@ -642,7 +642,8 @@ fn followed(c: &mut Check, g: &mut Game) {
                 if let Some(z) = survival(g).foes.list.iter().find(|z| z.id == id) {
                     // at arm's length of the player, 45 behind the wall
                     let (dx, dy) = (z.x - g.ch.x, z.y - g.ch.y);
-                    near = near || dx * dx + dy * dy < 40.0 * 40.0;
+                    // (one still climbing in by an open window beside the spot has come through no wall)
+                    near = near || (hole || !z.in_window()) && dx * dx + dy * dy < 40.0 * 40.0;
                 }
             }
             if hole {
