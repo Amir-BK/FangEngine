@@ -222,17 +222,17 @@ which is as far as the chunks are built with everything.
 - `groundcover::cover` asks once a chunk whether it is near a beach, not for each of 1,480 spots. It places the same plants (2,764 chunks compared, ten stretches of coast among them) in 34 to 60% of the time away from the coast. The
   plants without a scope gain as much.
 
-**Cost** (RTX 5080, 3840x2160, 4x MSAA, old and new drawing by turns in one run, medians of 110 to 810 undisturbed frames each; game as of `master` `6686872e`):
+**Cost** (RTX 5080, 3840x2160, 4x MSAA, old and new drawing by turns in one run, medians of 110 to 810 undisturbed frames each; the meadow as of `master` `24c7b4ec`, the others as of `6686872e`):
 
 | View | Times | GPU before, scene / frame, ms | Now | Triangles of plants |
 |---|---|---|---|---|
-| Open meadow, uphill, nothing but grass (the dearest found among 45 random places) | 4 | 3.98 / 5.54 | 4.71 / 6.31 | 0.9 M |
-| | 6 | 3.89 / 5.18 | 4.82 / 6.14 | 1.2 M |
-| | 8 | 3.99 / 5.04 | 4.88 / 5.96 | 1.2 M |
-| The same in the rain (as of `24c7b4ec`) | 4 | 4.18 / 7.74 | 4.87 / 8.52 | 0.9 M |
+| Open meadow, uphill, nothing but grass (the dearest found among 45 random places) | 4 | 4.01 / 5.56 | 4.75 / 6.32 | 0.9 M |
+| | 6 | 3.91 / 5.20 | 4.87 / 6.20 | 1.2 M |
+| | 8 | 4.04 / 5.07 | 4.95 / 6.03 | 1.2 M |
+| The same in the rain | 4 | 4.18 / 7.74 | 4.87 / 8.52 | 0.9 M |
 | | 6 | 4.08 / 6.44 | 5.04 / 7.48 | 1.2 M |
 | | 8 | 4.20 / 5.21 | 5.17 / 6.23 | 1.2 M |
-| The same in snow (as of `24c7b4ec`) | 4 | 4.20 / 7.69 | 4.92 / 8.51 | 0.9 M |
+| The same in snow | 4 | 4.20 / 7.69 | 4.92 / 8.51 | 0.9 M |
 | | 6 | 4.05 / 6.40 | 5.06 / 7.47 | 1.2 M |
 | | 8 | 4.17 / 5.15 | 5.18 / 6.20 | 1.2 M |
 | A slope with trees | 4 | 3.93 / 5.48 | 4.24 / 5.81 | 0.9 M |
@@ -241,12 +241,13 @@ which is as far as the chunks are built with everything.
 | | 8 | 4.34 / 5.49 | 4.84 / 6.00 | 1.3 M |
 
 In a storm, in a blizzard and at night it is much the same: in the open meadow the frame takes 0.7 to 1.1 ms more. (In rain and snow the march through the thick clouds takes up to 2.7 ms
-of the frame, with the grass and without. Street lamps, which every pixel would have to ask, do not burn in survival.)
+of the frame, with the grass and without.) Fires and lamps are dearer in the grass than on the ground, as every pixel asks each of them: with 8 of them at night the meadow takes 0.8 to 1.2 ms
+more, with 48, the most there can be, 1.5 to 2.4. (Street lamps do not burn in survival.) Should that ever be too much, their light can be worked out once a corner too.
 
 For the 400 frames in which the plants are made the main thread needs 0.8 to 1.2 ms more a frame. After that no frame is long because of them: in four rounds of raising the scope, zooming, turning and lowering it no moment was dear in each.
 
 **What it does not do.** Beyond 440 m the ground is bare, as it was. Blades glitter more than bare ground: with the view turning a pixel a frame, 58, 68 and 87 of 1000 pixels of the open meadow change by more than 30 of 255 from one frame to
-the next at 4, 6 and 8 times (27, 19 and 19 before; the grass on foot 42); on the slope with trees it is as before. Like the plants on foot, they throw no shadows. Under full snow a
+the next at 4, 6 and 8 times (27, 19 and 19 before; the grass on foot 42); on the slope with trees it is as before (all under a clear sky). Like the plants on foot, they throw no shadows. Under full snow a
 meadow was plain white where the plants ended. Now blades stick out of the snow there as they do near by, so it is greyer through the scope than on foot.
 
 **In play** whoever lies in a meadow is harder to find through the scope than on bare ground: of bodies in the grass 90 to 215 m away it hides a third to four fifths, of those who stand less than a tenth. That holds for the player alone.
