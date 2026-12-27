@@ -24,7 +24,7 @@ drawn narrower, since they stand for needles.
 most 140 m): the stand-in grows inside the crown first, then the leaves, the bark and the shadow go. Where the ring lies follows the nearest
 chunk that is missing (`trees.rs`: `Edge`), at once when it comes nearer and slowly when it moves out.
 **The first stand-in is the tree itself.** From the chunks out to 1.5 km `farforest::build_woods` lists the
-very trees the chunks will have there, and `groves.rs` (`draw_beyond`) draws them with the same leaves, so the chunks' edge, which comes as near
+very trees the chunks will have there (to 9 km, which only a scope shows), and `groves.rs` (`gather_beyond`) draws them with the same leaves, so the chunks' edge, which comes as near
 as 440 m in fast flight, shows as little as it can. They throw shadows into the two widest maps (`cast_beyond`, to 990 m), on each other and on the far ground
 (`far.frag`: `near_shadow`); leaves beyond the maps get the share of the sun that a crown gets on average. The smooth shape takes over between
 1.05 and 1.5 km, where a tree is some ten pixels high, and changes to its lighter form tree by tree round 3 km (`tree_forest.glsl`: `SWAP`).
@@ -130,7 +130,7 @@ The owner asked whether impostors (pictures of a tree on a flat card, as other e
 Hardly: perfect ones that cost nothing and cast no shadow would save 0.2 to 0.5 ms on foot and 1.0 ms above a forest. Three changes that leave the picture as it is save 0.5 ms where a
 survival game starts, 2.6 ms in dense forest and 2.1 ms above it.
 
-Scene pass / whole frame of the GPU in ms, one change on top of the other. RTX 5080, 3840x2160, 4x MSAA, 24 chunks, finished builds by turns (A B C C B A) with the forest complete, the median of the
+Scene pass / whole frame of the GPU in ms, one change on top of the other, in the game as of commit `1e7e3bb4`. RTX 5080, 3840x2160, 4x MSAA, 24 chunks, finished builds by turns (A B C C B A) with the forest complete, the median of the
 seconds in which no other program slowed the card (17 to 25 of them, 5 to 8 in the last column):
 
 | | On foot where a survival game starts, 10:00 (4.7 M triangles) | On foot in dense forest, 10:00, `tp 1862500 28500`, no island (13 M) | Free camera 45 m above that forest, 10:00 |
@@ -164,6 +164,35 @@ wind, tint, night lamps and four shadow maps.
 
 **What is left** where a game starts, with the outlines, is 7.05 ms, about 0.3 of it trees in the picture and 0.5 all shadows: 3.7 the rest of the scene, 2.0 clouds, 0.5 the last pass. The next gain is there. On the
 built-in Radeon of a Ryzen (1280x720) the same place took 124 ms before, 114 with all four changes and 111 without trees.
+
+## Through a rifle scope (27 December 2026)
+
+How finely a tree is drawn went by how far away it stands, and so a scope showed the blades of a far tree 4 to 8 times as large as they were meant to be seen: crowns of a few dozen large flat pieces, and from 1.5 km on
+the smooth shapes. But the picture in a scope is narrow, 8 times magnified a sixty-fourth of what one sees without it, so there is room for trees as fine as near ones.
+
+- **A distance counts as much as it looks** (`trees.rs`: `sight`, the tangent of half the field of view to that of the usual 60 degrees; 1 without a scope, where nothing changes). Leaves, leaflets, bark, undergrowth (to 420 m) and the edge to
+  the smooth shapes go by it. The far tiles list the trees themselves to 9 km now, not 1.5 (`farforest::WOODS_BAND`), at any time, since the scope may be raised at any moment. Which trees stand still in the wind goes by the real distance as before.
+- **A budget** (`groves.rs`: `SCOPE_TRIANGLES`, 5 million, what a wood seen from inside has without a scope). All trees of the picture are put aside first. Then `affordable` finds how many times the leaves that go with their size they can
+  have for that: at most 8 times (`FINEST`), in dense forest less than once. It goes by what is in view alone, not by the last frame or by a time, so the same view is always the same picture, and it changes evenly as the view does.
+- **Only the circle counts.** `Gpu::seen_square` tells the engine that the rest is black: what lies wholly outside is not drawn, and the ring itself comes first, so that nothing behind it is shaded.
+- The view cuts from over the shoulder into the scope, so the change of detail is never seen. Zooming and turning change it evenly.
+- **Felled trees** show out to where they look 300 m away (`timberdraw.rs`: `FAR`). Raised towards a felled wood the scope would ask for all its logs at once: those that only it shows are made ready eight a frame.
+
+**Cost** (RTX 5080, 3840x2160, 4x MSAA, finished builds by turns, both with the three changes above; game as of commit `01b449fe`). It is no dearer than before, because the black is not shaded any more:
+
+| View | GPU before, scene / frame, ms | Now | Triangles of trees before | Now |
+|---|---|---|---|---|
+| 8 times, the edge of a wood at 900 m | 4.21 / 5.99 | 4.19 / 6.08 | 0.07 M | 5.6 M |
+| 4 times, the same | 5.67 / 8.07 | 4.11 / 6.50 | 0.12 M | 5.3 M |
+| 8 times, woods at 3 km | 5.21 / 6.44 | 3.89 / 5.11 | smooth shapes | 3.2 M |
+| 4 times, in dense forest | 7.07 / 9.32 | 4.17 / 6.44 | 2.3 M | 6.0 M |
+
+The main thread executes 6 to 12% more instructions a frame while one looks through the scope. The longer lists of the far tiles cost 0.55 thousand million instructions once, over the 10,000 tiles made at a start.
+
+**What it does not do.** Fine leaves glitter more than large pieces did. With the view turning a pixel a frame, so many pixels in a thousand of the trees' change by more than 30 of 255 from one frame to the next: 358 on foot; through the scope
+at 900 m 432 (279 before) at 4 times and 265 (119) at 8 times; at 3 to 5 km 242 (132). Grass still ends 39 to 60 m from the eye, so the ground beyond is bare in the scope, as it was.
+
+Without a scope the picture is the same: 51 of 51 views have the same bits on the built-in Radeon and the six compared on the RTX 5080 too, among them the iron sights.
 
 ## The world
 
