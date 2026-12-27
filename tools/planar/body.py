@@ -365,6 +365,7 @@ def zombie():
         mud=lambda p:min(1,.1+.55*ss(.5,.85,noise(p,.17,51))+.75*(1-ss(10,46,p[1])))
         def legs():
             k0=[(66,8.3,.2,4.9,5.2,0),(52,8.2,1.0,5.2,5.6,.1),(47,8.2,.8,5.1,5.4,.15),(40,8.2,-.8,4.6,5.4,.1),(28,8.2,-1.6,4.2,5.2,.1),(16,8.2,-2.4,3.2,3.8,0),(9,8.2,-2.8,3.4,4.0,0)]
+            if s>0: k0=[(y,o,p-.3,u*.8,v*.8,0) for y,o,p,u,v,_ in k0]
             tube(F,k0,7,'y','skin',w_leg,s); R=tube(F,LG,8,'y','jeans',w_leg,s,skip=gone); last=R[-1]; mid=sum(last)/8
             if s>0:
                 rag=[p-np.array((0,(4.2 if i%2 else .8)*(1 if i%3 else 1.4),0)) for i,p in enumerate(last)]

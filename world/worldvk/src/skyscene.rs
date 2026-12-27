@@ -17,7 +17,7 @@
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
 //   faces    a row of people who differ in their faces only (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which looks)
-//   pair     today's survivor and the planar one, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces
+//   pair     today's survivor and the planar one, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces, but SET 1: running, 2: crouched
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
 use fang::batch::Batch;
@@ -103,7 +103,7 @@ impl Scene {
         let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
         for k in 0..2 {
             let at = self.point(30.0, (k as f64 + 0.5) * PAIR_STEP, 0.0);
-            let pose = if k == 0 { zombie_pose::SHARED_IDLE } else { zombie_pose::SHARED_SHAMBLE + 5 };
+            let pose = if faces_asked()[2] == 1.0 { zombie_pose::SHARED_RUN + 4 + 6 * k } else if faces_asked()[2] == 2.0 { zombie_pose::SHARED_ATTACK + 6 + 12 * k } else if k == 0 { zombie_pose::SHARED_IDLE } else { zombie_pose::SHARED_SHAMBLE + 5 };
             out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: 0, variant: 0, pose: pose as u16, id: 8 + 5 * k as u32, own: 0, doll: 0 });
         }
     }
@@ -283,12 +283,14 @@ impl Scene {
             let angle = self.angle(0.0) + 3.141592653589793 + turned as f64 * 3.141592653589793 / 180.0;
             let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
             let mut list = Vec::new();
+            // "pair": 1 they run, 2 they walk crouched
+            let (speed, state) = if pair && set == 1.0 { (42000, 0) } else if pair && set == 2.0 { (9000, walker::SNEAKS) } else { (0, 0) };
             let count = if pair { 2 } else { faces::PLANAR as usize };
             for k in 0..count {
                 let aside = if pair { k as f64 * PAIR_STEP - 1.5 * PAIR_STEP } else { (k as f64 - (count as f64 - 1.0) * 0.5) * 0.62f64.max(far as f64 * 0.24) };
                 let at = self.point(30.0, aside, 0.0);
                 let z = game.world.footing(at[0], at[1]);
-                let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: 0, aside: 0, state: 0 };
+                let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: speed, aside: 0, state: state as u8 };
                 let mut o = Outfit::default();
                 o.pack = people::PACK_NONE;
                 match set as i32 {
