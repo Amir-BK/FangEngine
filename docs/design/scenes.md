@@ -135,7 +135,7 @@ The farther a lens reaches, the more it shows of what is only meant for afar: st
 ## Offline
 
 A game has 16 ms for a frame, so it draws less of what is far and builds what comes into view a little at a time: things pop up before a camera that flies fast or
-comes near. A film can wait. `FINAL=1 bash tools/film.sh FILE.scene` takes it as it is to be, RATE:
+comes near. A film can wait. `FINAL=1 bash tools/film.sh FILE.scene` takes it as it is to be, slowly: the showcase's 140 s, 7,000 pictures of 1920x1080 with blur, took 68 min, three scenes at once:
 
 - **Nothing is on its way** (`FANG_OFFLINE=1`, `worldvk`'s `offline.rs`): before a frame is drawn there are all chunks of the view in full detail (1.8 km, not 480 m), all rooms
   within 420 m (not 90), all plants, stand-ins and maps. So a picture depends on where the camera is, not on how it came there; `tools/check-offline.sh` tests that.

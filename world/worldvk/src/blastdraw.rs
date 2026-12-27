@@ -28,6 +28,7 @@ const LIGHTS: f64 = 0.35;            // and its light on everything round it fad
 const GONE: f64 = 13.8;              // seconds by which all of it has gone (the game keeps the Boom for 14)
 const DEBRIS: f64 = 3.5;             // seconds what flew lies before it goes
 const SPARKS: f64 = 0.45;            // and so long the sparks fly
+const AT_THE_EYE: f32 = 0.45;        // (1.35 m) no stone is drawn so near the eye, where it would fill the picture
 const SCORCHES: usize = 16;          // at most; the oldest goes
 const SCORCH_SEEN: f64 = 5000.0;     // so near one is drawn (150 m)
 const AROUND: usize = 24;            // corners of a scorched place's edge
@@ -339,26 +340,37 @@ fn flying(game: &Game, b: &Boom, l: &Look, col: Color, share: f64, eye: Vec3, ba
         [b.at[0] + cos(turn) as f64 * flat * t, b.at[1] + sin(turn) as f64 * flat * t, b.at[2] + sin(up) as f64 * speed * t - 0.5 * blast::GRAVITY * t * t]
     };
     let many = (l.chunks as f64 * share) as usize;
+    // on a roof or an upper floor: what flies beyond its edge falls on to what is there
+    let aloft = b.ground > game.world.bare_ground(b.at[0], b.at[1], b.ground) + 30.0;
     batch.mat = MAT_PLAIN;
     for k in 0..many {
         let n = k + 400;
         let speed = l.throws * (0.35 + 0.65 * draws(b.id, n, 3));
         let size = (1.4 + 3.8 * draws(b.id, n, 4) * draws(b.id, n, 4)) * if share < 1.0 { 1.6 } else { 1.0 };
-        // when it comes down again (on the level under the blast)
+        // when it comes down again on a level
         let up = sin((0.25 + 1.2 * draws(b.id, n, 2)) as f32) as f64 * speed;
-        let high = (b.at[2] - b.ground - size * 0.4).max(0.0);
-        let lands = (up + (up * up + 2.0 * blast::GRAVITY * high).sqrt()) / blast::GRAVITY;
+        let falls = |level: f64| -> f64 {
+            let high = (b.at[2] - level - size * 0.4).max(0.0);
+            (up + (up * up + 2.0 * blast::GRAVITY * high).sqrt()) / blast::GRAVITY
+        };
+        let mut level = b.ground;
+        let mut lands = falls(level);
+        if aloft && a >= lands {
+            let at = path(n, lands, speed);
+            level = game.world.stand(at[0], at[1], b.ground).min(b.ground);
+            lands = falls(level);
+        }
         let t = a.min(lands);
         let mut p = path(n, t, speed);
         if a >= lands {
-            p[2] = b.ground + size * 0.4;
+            p[2] = level + size * 0.4;
         }
         let size = size * (1.0 - rise(a, DEBRIS - 0.6, DEBRIS));
         if size < 0.1 {
             continue;
         }
         let spin = (t * (4.0 + 9.0 * draws(b.id, n, 5)) + 6.3 * draws(b.id, n, 6)) as f32;
-        let dark = 0.45 + 0.4 * draws(b.id, n, 7);
+        let dark = 0.75 + 0.25 * draws(b.id, n, 7); // (darker, and its side away from the sun is black before the sky)
         let c = Color::rgb((col.r as f64 * dark) as u8, (col.g as f64 * dark) as u8, (col.b as f64 * dark) as u8);
         let corner = |i: usize| -> Vec3 {
             let (dx, dy, dz) = [(1.0, 1.0, 1.0), (-1.0, -0.6, 0.7), (-0.5, 0.9, -1.0), (0.8, -0.9, -0.8)][i];
@@ -366,6 +378,9 @@ fn flying(game: &Game, b: &Boom, l: &Look, col: Color, share: f64, eye: Vec3, ba
             place(game, p[0] + (dx * co - dy * s) * size, p[1] + (dx * s + dy * co) * size, p[2] + dz * size * 0.8)
         };
         let inside = place(game, p[0], p[1], p[2]);
+        if (inside - eye).length_sq() < AT_THE_EYE * AT_THE_EYE {
+            continue;
+        }
         for f in [(0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)] {
             tri_pts(batch, corner(f.0), corner(f.1), corner(f.2), inside, c);
         }

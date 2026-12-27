@@ -2,10 +2,10 @@
 # Films a scene (docs/design/scenes.md): plays it offscreen, no window, with its sound, and writes a film and a contact sheet. The same file gives the same film.
 # Usage (Git Bash, after tools/build-vk-rustc.sh; needs ffmpeg): bash tools/film.sh FILE.scene [NAME]     writes build/films/NAME.mp4 and NAME.png (NAME: the file's)
 #   SHEET=1        only a quick look: 10 pictures a second, small, no sound; NAME-look.mp4 and NAME-look.png. Begin with this
-#   FINAL=1        the film itself, slowly (about a second a picture): nothing pops up, detail far off, 4 samples a pixel
+#   FINAL=1        the film itself, slowly (1 to 2 s a picture of 1920x1080 with blur): nothing pops up, detail far off, 4 samples a pixel
 #                  (offline.rs; SUPER=2 is its part, OFFLINE=1 only what does not pop)
 #   BLUR=5         blur by movement, as behind a film camera's shutter: on by itself but for SHEET=1 (and FPS=40, which it does not go into); BLUR=1: none
-#   FROM=4 TO=9    only these seconds (what is before them is played, not kept)     FPS=50  pictures a second: 50, 40, 25, 20, 10
+#   FROM=4 TO=9    only these seconds (what is before them is played, not kept); SPANS=1-3,6-9: only those, black between     FPS=50  pictures a second: 50, 40, 25, 20, 10
 #   SIZE=1920x1080 the picture; 1920x804 is the wide format (2.39 to 1)             TILES=20  pictures in the sheet
 #   LOG=1          a line each second with where everybody is, in metres of the scene     NAME=value after NAME goes to the program
 #   A mistake in the file: every bad line with its number, and exit status 1.
