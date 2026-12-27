@@ -1,13 +1,15 @@
 // stairlooks - how the stairs of the open houses look (docs/design/stairs.md): a finish for each kind of building, and four for homes. The shapes, and
 // what stops a walker, are stairs.rs's: every step, banister and guard rail here is drawn from the same numbers.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3};
 use worldgen::civic::{BARN, FIRE, FLATS, FREIGHTER, HARBOUR_OFFICE, LIGHTHOUSE, LODGE, POLICE, POWER, SCHOOL, TRANSMITTER, WAREHOUSE};
 use worldgen::hash::hash2;
 use worldgen::outposts::WATCH;
 
+use crate::civic::SERVICE;
+use crate::flats::STAIRWELL;
 use crate::gfx::Pal;
 use crate::roompaint;
 use crate::housewalk::{DoorStep, HouseWalk, PLATFORM, SLAB, TREAD_RUN};
@@ -622,7 +624,60 @@ pub(crate) fn draw(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize
         k.panel = roompaint::aged(pal, 0xdcd6c7);
         k.plastered = true;
     }
-    flight(&mut Pen { b: b, fr: fr, s: s }, &k);
+    let mut p = Pen { b: b, fr: fr, s: s };
+    flight(&mut p, &k);
+    if s.walled {
+        let room = if h.spec.civic == FLATS { STAIRWELL } else { SERVICE };
+        let q = if pal.rich { roompaint::wall(pal, &h.spec, s.floor, 0, room) } else { roompaint::Finish { mat: MAT_PLASTER | MAT_INDOOR, col: k.panel } };
+        p.b.mat = q.mat;
+        if pal.rich {
+            p.b.grain = roompaint::height_byte(s.b.z0);
+        }
+        below(&mut p, q.col);
+        p.b.grain = GRAIN_NONE;
+    }
+}
+
+// The walls under a walled one, up to its underside: nobody bangs his head on what he cannot get under.
+fn below(p: &mut Pen, col: Color) {
+    let s = p.s;
+    let (l, w, z0, lane) = (s.run(), s.wide(), s.b.z0, s.lane);
+    let (r, low, mid) = (l - lane, s.low(), z0 + s.rise() * 0.5);
+    let n = (s.count() / 2 - 1) as f64;
+    let step = s.rise() / (s.count() as f64);
+    // the undersides as run() and landing() draw them
+    let first = |u: f64| z0 + step * n * u / r - 5.0;
+    let back = |u: f64| mid + step * n * (r - u) / r - 5.0;
+    let flat = mid - 7.0;
+    let from = 5.0 * r / (step * n); // where the first comes off the floor
+    let well = w - 2.0 * lane > 20.0;
+    // along the stair at `v`, seen from the side `out`
+    let mut along = |v: f64, out: f64, u0: f64, u1: f64, h0: f64, h1: f64| {
+        p.quad([[u0, v, z0], [u1, v, z0], [u1, v, h1], [u0, v, h0]], [(u0 + u1) * 0.5, v - out * 5.0, z0], col);
+    };
+    let to = if well { r } else { low };
+    along(lane - 0.3, 1.0, from, to, z0, first(to));
+    if s.rails[0] {
+        along(0.3, -1.0, from, r, z0, first(r));
+        along(0.3, -1.0, r, l, flat, flat);
+    }
+    if s.rails[1] {
+        along(w - 0.3, 1.0, low, r, back(low), back(r));
+        along(w - 0.3, 1.0, r, l, flat, flat);
+    }
+    if well {
+        along(w - lane + 0.3, -1.0, low, r, back(low), back(r));
+    }
+    let mut across = |u: f64, out: f64, v0: f64, v1: f64, h: f64| {
+        p.quad([[u, v0, z0], [u, v1, z0], [u, v1, h], [u, v0, h]], [u - out * 5.0, (v0 + v1) * 0.5, z0], col);
+    };
+    across(low, -1.0, if well { w - lane } else { lane - 0.3 }, w - 0.3, back(low));
+    if well {
+        across(r + 0.3, -1.0, lane, w - lane, flat);
+    }
+    if s.rails[2] {
+        across(l - 0.3, 1.0, 0.3, w - 0.3, flat);
+    }
 }
 
 // One that is no house's flight, in the finish of its building (the warehouse's, to its gallery).

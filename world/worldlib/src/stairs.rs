@@ -30,6 +30,7 @@ pub struct Flight {
     pub up: u8, // the way it first climbs: 0 towards the back, 1 towards +a, 2 towards the front, 3 towards -a
     pub hung: bool, // it stands over the flight below, in the hole that one comes up through: open underneath
     pub open: bool, // and so is one of steel or planks on any floor
+    pub walled: bool, // a HALF one that is open, but walled in below wherever nobody could stand upright
     pub form: u8, // the plan's (houseplan.rs)
     pub lane: f64, // how wide the lanes of a HALF are, and its landing deep
     pub toe: f64, // how far before the hole a straight one begins
@@ -57,7 +58,7 @@ impl Ramp {
 
 impl Flight {
     pub fn new(floor: usize, b: Block, up: u8, form: u8, hung: bool) -> Flight {
-        let mut s = Flight { floor: floor, b: b, up: up, hung: hung, open: false, form: form, lane: 0.0, toe: 0.0, turn: 0, rails: [false; 3], skirt: [false; 3] };
+        let mut s = Flight { floor: floor, b: b, up: up, hung: hung, open: false, walled: false, form: form, lane: 0.0, toe: 0.0, turn: 0, rails: [false; 3], skirt: [false; 3] };
         s.lane = if s.wide() > 200.0 { 56.0 } else { ((s.wide() - 8.0) * 0.5).max(20.0) };
         s
     }
@@ -253,6 +254,15 @@ impl Flight {
         !self.hung && !self.open
     }
 
+    // Where the way back up of a walled one is too low to stand under: the wall is there, across the lane.
+    pub fn low(&self) -> f64 {
+        let r = self.run() - self.lane;
+        match self.ramps().last() {
+            Some(q) => ((q.z0 - HUNG_T - HEADROOM - self.b.z0) / (q.z0 - q.z1) * r).max(0.0).min(r),
+            None => 0.0,
+        }
+    }
+
     // Its banisters: the lines a rail follows, as thin ramps at the height of the steps. One ends where the rail round the hole above it takes over.
     pub fn banisters(&self) -> Vec<Ramp> {
         let mut out = Vec::new();
@@ -361,6 +371,11 @@ impl Flight {
         }
         let mut moved = false;
         for q in self.ramps().iter() {
+            if self.walled && q.z1 < q.z0 && z < self.b.z0 + 12.0 {
+                // (one on the floor below it comes up against its wall)
+                moved = push_rect(a, f, r, &self.block(self.low(), q.u1, q.v0, q.v1, self.b.z0, q.z1)) || moved;
+                continue;
+            }
             let (u, _) = self.local(*a, *f);
             let u = u.max(q.u0).min(q.u1);
             let h = q.at(u);
@@ -579,7 +594,7 @@ impl Flight {
             for k in 0..steps {
                 let top = foot + h * ((k + 1) as f64);
                 let (u0, u1) = if up || level { (q.u0 + g * (k as f64), q.u0 + g * ((k + 1) as f64)) } else { (end - g * ((k + 1) as f64), end - g * (k as f64)) };
-                let z0 = if self.closed() { self.b.z0 } else { (top - HUNG_T).max(self.b.z0) };
+                let z0 = if self.closed() || self.walled && top - HUNG_T < self.b.z0 + HEADROOM { self.b.z0 } else { (top - HUNG_T).max(self.b.z0) };
                 out.push(self.block(u0, u1, q.v0, q.v1, z0, top));
             }
         }
