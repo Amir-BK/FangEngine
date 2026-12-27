@@ -26,7 +26,7 @@ const OLD_WOOD: u32 = 0x6b4f36;
 const SPLINTER: u32 = 0xcaa977;
 const LATH: u32 = 0xae9064;
 const FELT: u32 = 0x35302c;
-const DUST: u32 = 0x8b847a;
+const DUST: u32 = 0x9b8a72;
 const PLASTER_WHITE: u32 = 0xd8d2c4;
 const DARK_ROOM: u32 = 0x39322b;
 
@@ -689,7 +689,7 @@ fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn
             let up = !board && pick < 0.13;
             let reach = if up { 2.0 + 3.0 * t.draw(k + 3) } else if board { 4.0 + 12.0 * t.draw(k + 3) } else { 3.0 + 8.0 * t.draw(k + 3) };
             let lift = if up { 6.0 + 6.0 * t.draw(k + 4) } else { -6.0 * t.draw(k + 4) * t.draw(k + 9) };
-            let z = if board { 0.4 } else { r.thick() - 2.0 };
+            let z = if board { 0.4 } else { r.thick() - 1.85 }; // (its top a hair over the tiles': no two faces in one plane)
             let skew = (t.draw(k + 6) - 0.5) * 6.0;
             let thick = if board { 1.6 } else { 2.0 };
             let base = |v: (f64, f64)| -> P { [v.0 - inward.0 * 0.6, v.1 - inward.1 * 0.6, r.under(v.0, v.1) + z] };
