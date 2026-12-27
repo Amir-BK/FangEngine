@@ -15,7 +15,9 @@ use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
 use survival::senses::{self, Brain, Mind};
 use worldgen::biome::biome_at;
+use worldgen::outposts;
 use worldgen::rng::MixRng;
+use worldgen::roads::Town;
 
 use crate::lying;
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
@@ -31,6 +33,7 @@ use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
+use crate::sites;
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_npceyes::Heard;
 use crate::survive_npcs::PLAYER;
@@ -1613,11 +1616,48 @@ impl Survival {
     }
 }
 
-// The residents of a chunk, by the numbers of population.js: how many by habitat and biome, which kinds, some in the houses, the
-// rest outdoors and clear of them, half of those in a built chunk before a front door. Nobody near (sx, sy), where the life began.
+// What stands in the nine chunks round one and is lived by, outside the settlements: houses with an airfield's buildings, and the posts (foe::LONE_POST).
+fn lone_round(world: &World, cx: i32, cy: i32) -> (u32, u32) {
+    let (mut houses, mut posts) = (0, 0);
+    for dy in -1..2 {
+        for dx in -1..2 {
+            let (x, y) = (cx + dx, cy + dy);
+            let slot = match world.get(x, y) {
+                Some(i) => i,
+                None => continue,
+            };
+            for o in world.slots[slot].obs.iter() {
+                if o.kind != KIND_BOX || !o.house || o.own_cx != x || o.own_cy != y || crate::barn::is(o.civic) {
+                    continue;
+                }
+                if o.civic >= outposts::NUCLEAR && o.civic <= outposts::WATCH {
+                    posts += 1;
+                } else if !sites::of_sites(o.civic) || o.civic == sites::CONTROL || o.civic == sites::HANGAR || o.civic == sites::GATEHOUSE || o.civic == sites::STORE {
+                    houses += 1;
+                }
+            }
+        }
+    }
+    (houses, posts)
+}
+
+// The size of the largest settlement that the point lies in, 0 outside them.
+fn settlement(towns: &[Town], organic: bool, x: f64, y: f64) -> i32 {
+    let mut size = 0;
+    for k in 0..towns.len() {
+        if in_town(&towns[k..k + 1], organic, x, y, 0.0) {
+            size = size.max(towns[k].size);
+        }
+    }
+    size
+}
+
+// The residents of a chunk: how many by the settlement it lies in (foe.rs, "who lives where"), or with `everywhere` by the numbers of
+// population.js, by habitat and biome alone; which kinds, some in the houses, the rest outdoors and clear of them, half of those in a
+// built chunk before a front door. Nobody near (sx, sy), where the life began.
 // Only what is the same however the chunk was streamed is asked of the world: its houses and its ground. `salt`: 0, or a number that a server
 // mixes in and keeps to itself (horde.rs), so that nobody can tell from the seed who lives where.
-pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, out: &mut Vec<Zombie>) {
+pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, everywhere: bool, out: &mut Vec<Zombie>) {
     let ox = (cx as f64) * CHUNK;
     let oy = (cy as f64) * CHUNK;
     let mx = ox + CHUNK * 0.5;
@@ -1631,7 +1671,9 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
     let doors = houses.len() as u32;
     let mut towns = Vec::new();
     towns_near(&world.seed, ox, oy, ox + CHUNK, oy + CHUNK, &mut towns);
-    let habitat = foe::habitat(in_town(&towns, world.organic, mx, my, 0.0), doors);
+    let size = settlement(&towns, world.organic, mx, my);
+    let habitat = foe::habitat(size > 0, doors);
+    let biome = biome_at(&world.seed, mx, my);
     let mut key = world.seed.key();
     key.word("residents");
     key.int(cx as i64);
@@ -1640,8 +1682,18 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
         key.int(salt as i64);
     }
     let mut r = MixRng::from_key(&key);
-    let count = foe::resident_count(habitat, biome_at(&world.seed, mx, my), r.next()).min(8) as usize;
-    if count == 0 {
+    let roll = r.next();
+    let count = if everywhere {
+        foe::resident_count(habitat, biome, roll)
+    } else if size > 0 {
+        foe::whole(foe::in_settlement(habitat, size, biome), roll)
+    } else {
+        let (houses, posts) = lone_round(world, cx, cy);
+        foe::whole(foe::in_country(houses, posts, biome), roll)
+    };
+    let count = count.min(8) as usize;
+    // (a police station has its two whatever the count says)
+    if count == 0 && !houses.iter().any(|s| s.civic == worldgen::civic::POLICE) {
         return;
     }
     let slot = match world.get(cx, cy) {
@@ -1889,7 +1941,7 @@ impl Survival {
                 continue;
             }
             let mut born: Vec<Zombie> = Vec::new();
-            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, &mut born);
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, true, &mut born);
             let at = self.foes.record_at(cx, cy);
             self.foes.records[at].planned = true;
             for mut z in born {
@@ -2135,7 +2187,7 @@ impl Survival {
             }
             let at = self.foes.record_at(cx, cy);
             let mut born: Vec<Zombie> = Vec::new();
-            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, &mut born);
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, false, &mut born);
             self.foes.records[at].planned = true;
             for n in 0..born.len() {
                 self.foes.records[at].waiting.push(born[n]);

@@ -74,7 +74,7 @@ Owns every shared file. A small game that runs end to end, with each rule in its
 
 Then the lead joins them, balances one night, and writes the scripted run.
 
-**On purpose unlike the original** (`senses.rs`): the undisturbed stand 1.5 to 4 s and stroll 3 to 7 s (ZombieGame: 3 to 7 and 1.5 to 3), so that fewer are statues; `tools/golden/survival-foes.mjs` knows. How zombies move is in [motion-and-things.md](motion-and-things.md).
+**On purpose unlike the original** (`senses.rs`): the undisturbed stand 1.5 to 4 s and stroll 3 to 7 s (ZombieGame: 3 to 7 and 1.5 to 3), so that fewer are statues; `tools/golden/survival-foes.mjs` knows. How many live where is ours too ("As built: foes"); the original's numbers stay in `foe.rs`, for Zombie Royale and the comparison. How zombies move is in [motion-and-things.md](motion-and-things.md).
 
 ## Beside it, independent of survival
 
@@ -322,8 +322,7 @@ Shops, diners, petrol stations, blocks of flats and the barns beside the farmhou
   police, medicine at the laboratory, field rations, rifle rounds and the odd submachine gun at a base (`civiccheck` counts them).
 - **From afar** the buildings have stand-ins (`farhouses.rs`), and everything else of a site (the memorial, water towers, walls, tanks, cooling
   towers) is the chunks' own geometry out to 12 km (`outposts::pieces`, `worldvk/src/landmarks.rs`), each chunk's piece drawn while that chunk is not;
-  only rods and wires under 30 cm are left out. **Missing**: far versions of a town square's monument; a road to a country site; more zombies
-  there than elsewhere.
+  only rods and wires under 30 cm are left out. **Missing**: far versions of a town square's monument; a road to a country site.
 
 ## As built: fight
 
@@ -371,9 +370,21 @@ The zombies are the original's: minds (idle, wander, investigate, chase, hunt), 
 checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares senses, minds and tables with the JavaScript (`survivalcheck golden`; 28882 cases, all agree).
 
 - **A life starts with nobody within 600 units** (wave 0 put ten walkers in front). Checks that want somebody at hand call `crate::foes::hunters(&mut g)`; in the game's own terms that is `Survival::foes_hunters(world, x, y, yaw, count)`.
-- **Residents** are a pure function of the seed, the chunk and the place the life began: numbers by habitat and biome as `population.js`, planned when a chunk comes within 3 of the player, put into the world only where he cannot see it
+- **Residents** are a pure function of the seed, the chunk and the place the life began: numbers by the settlement (see "Who lives where"), planned when a chunk comes within 3 of the player, put into the world only where he cannot see it
   (never within 300; within 1900 not in front of the camera with a free line), put away 4 chunks off as they are. At most 90 by day and 60 at night are in the world, so that the pack finds room under `AWAKE_CAP`; a quarter of that is held
   for residents of houses, whose rooms come later than the streets. The killed stay dead. Past 1900 units a resident may appear in open view. What is left of a pack after dawn is kept like the residents.
+- **Who lives where** (`foe.rs`: `in_settlement`, `in_country`; the owner, 27 December 2026: too many zombies in the wild, which is not DayZ's way, and their number should go with the size of the place). ZombieGame's numbers had 150 to a square
+  kilometre of open country, eight round every lone house, and as many to a street in a hamlet as in a town. Now a settlement's chunks have (size - 1) x 0.08 of them, so the smallest hamlets have 8 % and the largest towns 64 %; a lone house or an
+  airfield's building has one or two about it, each building of a base, prison, laboratory or power station five, the wild three to a square kilometre. Averages over the default island, from `manycheck census towns` and `census country`:
+
+  | | Houses | Zombies before | now |
+  |---|---|---|---|
+  | Hamlet, size 2 and 3 | 8, 23 | 49, 109 | 4, 18 |
+  | Village, 4 to 6 | 25, 51, 74 | 145, 249, 343 | 32, 79, 138 |
+  | Town, 7 to 9 | 94, 128, 163 | 454, 582, 732 | 221, 323, 466 |
+  | A square kilometre of the wild | | 152 | 2 |
+
+  A large town had more than the 90 that may be up at once, so it feels much as it did. A server has the same rule. Zombie Royale keeps the old numbers ([modes.md](modes.md)). In arcade the director still sends its bands and hordes, wherever the player is.
 - **Numbers are never used twice in a life** (spawned ones count up, residents carry their chunk and place in the high half).
 - **Noises** are answered by the first `foes_step` that sees them, then cleared, so one made later in a step (a shot, a search) is heard in the next.
 - **Eyes** look every 0.2 s, spread over the steps, range and cone before the ray.

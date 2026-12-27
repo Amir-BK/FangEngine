@@ -181,6 +181,37 @@ pub fn resident_count(habitat: u8, biome: i32, roll: f64) -> u32 {
     wanted.round().max(0.0) as u32
 }
 
+// ---- who lives where (ours) -----------------------------------------------------------------------------------------------------
+//
+// The original's numbers above are now those of a round only (Zombie Royale, whose dead are everywhere). They have 150 zombies to a square kilometre
+// of open country, and as many to a street in a hamlet as in a town. Here they live in the settlements, the more to a street the larger the
+// place is, a few by a lone house, and next to none in the wild.
+
+pub const TOWN_STEP: f64 = 0.08; // of per_chunk, for every size of a settlement over 1: hamlets are 2 and 3, villages 4 to 6, towns 7 to 9
+pub const LONE_HOUSE: f64 = 0.15; // to each of the nine chunks round a house outside the settlements, or round an airfield's building
+pub const LONE_POST: f64 = 0.6; // the same round a building of a base, a prison, a laboratory or a power station
+pub const LONE_MOST: f64 = 3.0;
+pub const STRAY: f64 = 0.003; // to a chunk of the wild: three to a square kilometre
+
+// How many live in a chunk of a settlement of this size; `habitat` as above.
+pub fn in_settlement(habitat: u8, size: i32, biome: i32) -> f64 {
+    let share = (((size - 1) as f64) * TOWN_STEP).max(TOWN_STEP).min(1.0);
+    per_chunk(habitat) * share * zombie_scale(biome, habitat)
+}
+
+// And in one outside them, with so many houses and posts in the nine chunks round it.
+pub fn in_country(houses: u32, posts: u32, biome: i32) -> f64 {
+    if houses + posts == 0 {
+        return STRAY * zombie_scale(biome, WILD);
+    }
+    ((houses as f64) * LONE_HOUSE + (posts as f64) * LONE_POST).min(LONE_MOST) * zombie_scale(biome, ISOLATED)
+}
+
+// So many, the part of one by `roll` in [0, 1): over many chunks the mean is `wanted`.
+pub fn whole(wanted: f64, roll: f64) -> u32 {
+    (wanted + roll).floor().max(0.0) as u32
+}
+
 // ---- hit by a car (public/vehicles.js, sim/knockdown.js) ------------------------------------------------------------------------
 
 pub const CAR_MIN_HIT: f64 = 100.0; // game units a second: slower, and a car only nudges
