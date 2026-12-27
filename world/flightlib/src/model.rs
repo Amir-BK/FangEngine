@@ -560,7 +560,7 @@ impl Plane {
         self.fly_pos = self.fly_pos + d;
     }
 
-    // For a host that has the aircraft's state from elsewhere (a shared world's, worldlib's flightshown.rs) and only shows it: from now on
+    // For a host that has the aircraft's state from elsewhere (a shared world's) and only shows it: from now on
     // the plane is as `now` has it, drawn just so, and the cameras that look on go on from where they were, `dt` seconds after the frame
     // before. The chase camera lags as it does after `step`, and by as much at any frame rate. (`now`'s origin is this one's.)
     pub fn show(&mut self, now: &Plane, dt: f32) {
@@ -605,7 +605,7 @@ impl Plane {
         self.update_cameras();
     }
 
-    // For a host that takes the plane a fixed time on instead of by frame times (worldlib's ride.rs): exactly `n` substeps with nothing
+    // For a host that takes the plane a fixed time on instead of by frame times (a lockstep game): exactly `n` substeps with nothing
     // in the collector before or after. No cameras that look on from outside are moved.
     pub fn substeps<G: Ground>(&mut self, n: u32, c: &Controls, ground: &G) {
         self.acc = 0.0;

@@ -1,0 +1,13 @@
+{
+  "name": "flightlib",
+  "version": "0.1.0",
+  "description": "A biplane (Antonov An-2) and a light helicopter to fly: flight models in fixed steps, their meshes, autopilots for take-off and landing, cameras and crashes. The world is asked for ground through one small trait. Proved memory-safe.",
+  "license": "MIT",
+  "repository": "https://github.com/Amir-BK/FangEngine",
+  "keywords": ["flight", "aircraft", "helicopter", "simulation", "game", "physics"],
+  "root": "src/lib.rs",
+  "rattle": "rattle-foundation@0.1.0-preview.3",
+  "dependencies": {
+    "fang": { "path": "../../fang", "version": "^0.1.0" }
+  }
+}

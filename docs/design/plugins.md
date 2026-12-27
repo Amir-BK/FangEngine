@@ -6,7 +6,7 @@ or ties one down changes its row here. It goes on from the layers of `worldlib` 
 **In short**
 
 - The engine never uses the game (`tools/check-engine.sh`). Inside the game only programs use Vulkan, never the libraries.
-- Ready to be used elsewhere: `fang`, `rattlib`, `fangsynth`, `flightlib`, and `worldgen` but for a clear interface.
+- Ready to be used elsewhere: `fang`, `rattlib`, `fangsynth`, `flightlib` and `worldgen`. None is published.
 - Next to be taken out of the game: cars, then boats and bicycles.
 - The look of the island (its streets, trees, water, weather and night) is written into the Vulkan renderer and is the hardest to separate.
 
@@ -46,8 +46,11 @@ A crate that another game can add without taking ours:
 
 1. It uses the engine and other plugins only, never `worldlib` or `survival`.
 2. What it needs of a world it asks through a small trait, as `flightlib` does: `Ground` gives a height and a surface, and `FlatGround` is one to start with.
-3. It has a README that can be read alone, and a small program in `examples/` that uses it without `world/`.
+3. It has a README that can be read alone, which begins with a small program and what that prints, and one or more programs in its own `bins/` (they go into the
+   package) that use it without the rest of the repository.
 4. It proves memory-safe.
+
+`tools/check-plugins.sh` checks 1, 3 and, with `--bell`, 4.
 
 The game uses the same crate. A plugin is not a copy.
 
@@ -62,9 +65,9 @@ them. They can be used from this repository.
 |---|---|---|---|---|
 | Core, software renderer | `fang` | no | accepted, packed, not published | |
 | Small-game library | `rattlib` | no; a window needs `rattlib-vk` | accepted, packed, not published | |
-| Synthesiser | `fangsynth` | no | accepted | a README and a manifest |
-| Aircraft | `flightlib` | no | accepted | a name of its own, an example outside `world/`, a manifest |
-| World from a seed | `worldgen` | no | accepted | 45 public modules: say which few are the interface. README, the notice of FastNoiseLite, a manifest |
+| Synthesiser | `fangsynth` | no | accepted with its program, not published | |
+| Aircraft | `flightlib` | no | accepted with its program, not published | the names of these three are general ones, and a published name stays: decide before |
+| World from a seed | `worldgen` | no | accepted with its program, not published | its interface is `land.rs`, in metres; the game itself does not go through it, so change it when the game's world gets a new switch (`Land::island`) |
 | Cars | `worldlib`: `cars` `cardrive` `crashing` `drivetrain` `carmodel` `carbody` `cardents` | no | tied | they ask `World` for ground and obstacles, and `survival` for harm |
 | Boats, bicycles | `worldlib`: `boats` `bikes` and their models | no | tied | the same, and the figure that sits on them |
 | Seats, a shared fleet | `worldlib`: `ride` `fleet` | no | tied | figure, world and network at once; after the vehicles themselves |
@@ -78,7 +81,7 @@ About twenty links in `worldlib` still go up from one layer to a higher one; `la
 
 ## Order
 
-1. **The three that stand alone** (`flightlib`, `fangsynth`, `worldgen`): README, notices, an example each.
+1. **The three that stand alone** (`flightlib`, `fangsynth`, `worldgen`): prepared, to be published by the owner after `fang`.
 2. **Cars:** the pilot for taking something out of `worldlib`. Done when a small program drives a car over ground of its own, and the game's
    driving steps and pictures are the same bits as before.
 3. **Boats and bicycles** the same way.

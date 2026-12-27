@@ -4,6 +4,7 @@ node_modules/
 .rattlebell/
 rattlebell.lock
 /*/*.tgz
+/world/*/*.tgz
 bridge/test.png
 work/
 .claude/worktrees/

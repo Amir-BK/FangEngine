@@ -1,0 +1,11 @@
+{
+  "name": "worldgen",
+  "version": "0.1.0",
+  "description": "An island from a name: ground, sea, rivers, forests, named towns with streets, roads, runways and weather, all pure functions of the name. Asked in metres, drawn by nobody: the renderer is yours. No dependencies. Proved memory-safe.",
+  "license": "MIT",
+  "repository": "https://github.com/Amir-BK/FangEngine",
+  "keywords": ["terrain", "world-generation", "procedural", "island", "roads", "noise", "game"],
+  "root": "src/lib.rs",
+  "rattle": "rattle-foundation@0.1.0-preview.3",
+  "dependencies": {}
+}

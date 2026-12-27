@@ -154,3 +154,17 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## fdlibm, as in FreeBSD's msun
+
+- Source: https://github.com/freebsd/freebsd-src, `lib/msun` (`k_sin.c`, `k_cos.c`, `e_rem_pio2.c`, `s_sin.c`, `s_cos.c`, `s_atan.c`, `e_atan2.c`).
+- Used in: `world/worldgen/src/organic_rng.rs` (sine, cosine and arctangent that are the same on every machine). Modified.
+
+```
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
