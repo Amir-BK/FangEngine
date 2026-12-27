@@ -226,6 +226,7 @@ pub struct Daylight {
     lit: f32,  // how bright that lamp is now
     clock: f64, // the game's seconds where there is no survival to count them: a sum of the frames' times, so a session replays
     verts: Vec<Vertex>,
+    dark: u32, // FANG_DARK, for pictures of rooms: 1 the power is out as in survival, 2 and a torch where the camera is
 }
 
 // FANG_TIME=HH:MM (also HH) as hours.
@@ -280,6 +281,7 @@ impl Daylight {
             lit: 0.0,
             clock: 0.0,
             verts: Vec::new(),
+            dark: std::env::var("FANG_DARK").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0),
         };
         let time = std::env::var("FANG_TIME").ok();
         let day = std::env::var("FANG_DAY").ok();
@@ -425,12 +427,13 @@ impl Daylight {
             return gpu.look_day(None);
         }
         let h = self.hours;
-        let mut k = self.light(h, if game.survival.is_some() { DARK_LEAST } else { 0.0 });
+        let power_out = game.survival.is_some() || self.dark > 0;
+        let mut k = self.light(h, if power_out { DARK_LEAST } else { 0.0 });
         let clear = match &self.air {
             Some(a) => a.disc(),
             None => 1.0,
         };
-        if game.survival.is_some() {
+        if power_out {
             // the power is out and nobody is at home: the moon is all there is
             let night = k[24];
             for i in 1..4 {
@@ -457,7 +460,7 @@ impl Daylight {
             k[23] *= 1.0 + USED_MOST * self.used;
         }
         let (exposure, night, stars, lamps, windows) = (k[23], k[24], k[25], k[26], k[27]);
-        let street = if game.survival.is_some() { 0.0 } else { lamps };
+        let street = if power_out { 0.0 } else { lamps };
         for i in 0..self.block.len() {
             self.block[i] = 0.0;
         }
@@ -508,6 +511,13 @@ impl Daylight {
                 for c in 0..4 {
                     self.block[o + 4 + i * 4 + c] = s[c];
                 }
+            }
+        }
+        if self.dark == 2 && game.survival.is_none() {
+            let from = camera_at + forward * TORCH_AHEAD;
+            let torch = [from.x, from.y, from.z, lamps.max(TORCH_BY_DAY), forward.x, forward.y, forward.z, 0.0];
+            for i in 0..8 {
+                self.block[36 + i] = torch[i];
             }
         }
         if let Some(s) = &game.survival {

@@ -25,6 +25,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `worldvk` | the world on Vulkan, in a window or offscreen: the one to play |
 | `flightview` | the An-2 alone over a flat field |
 | `furnishview` | pictures of furnished floors of any kind of building, and of single pieces |
+| `roomview` | where to stand to see houses and each of their rooms; `tools/room-sheet.sh` takes the pictures |
 | `boatview` | pictures of the two boats from several sides |
 | `posecheck` | the poses of the hands: checks every weapon at every pace and way of looking, and draws sheets of them (`tools/pose-sheet.sh`) |
 | `worldserver` | the multiplayer server, plain Rattle, proved ([README](worldserver/README.md)) |
