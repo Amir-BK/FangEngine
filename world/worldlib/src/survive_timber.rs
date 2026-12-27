@@ -10,16 +10,15 @@ use survival::item;
 use survival::timber;
 use worldgen::furnish;
 
-use crate::airdrop::Air;
 use crate::breakwall::{self, stuff_of, WallHit};
 use crate::doors::DoorAt;
+use crate::floors;
 use crate::housechange;
 use crate::housewalk::{self, to_local, to_world, HouseWalk};
 use crate::logs::{self, Log};
 use crate::obstacle::Obstacle;
 use crate::roofs::{self, RoofHole};
 use crate::ruins;
-use crate::skydive;
 use crate::survive::{Blow, EventKind, Survival, CAR_SHELTER};
 use crate::survive_harm::{By, Harmed};
 use crate::town::{self, HouseSpec};
@@ -55,6 +54,14 @@ fn above(world: &World, l: &Log, h: f64) -> f64 {
     p[2] - l.thick(h) - world.footing(p[0], p[1])
 }
 
+// Does any of the lengths beyond the k-th hang in the air?
+pub(crate) fn hangs_beyond(world: &World, l: &Log, k: u8) -> bool {
+    ((k + 1)..l.end).any(|j| {
+        let (h0, h1) = l.ends(j);
+        l.has(j) && (above(world, l, (h0 + h1) * 0.5) > timber::HANGS || above(world, l, h1) > timber::HANGS)
+    })
+}
+
 // Where somebody at (x, y), feet at `feet` and so tall, is to the log as it lies: a roof or a cube over their head that it lies on keeps it off.
 fn under(world: &World, l: &Log, x: f64, y: f64, feet: f64, tall: f64, near: &mut Vec<Obstacle>) -> (u8, [f64; 3]) {
     let none = (CLEAR, [0.0, 0.0, 0.0]);
@@ -75,7 +82,7 @@ fn under(world: &World, l: &Log, x: f64, y: f64, feet: f64, tall: f64, near: &mu
     } else {
         return none;
     };
-    let over = skydive::floor(world, x, y, 1.0e9, near).0;
+    let over = floors::floor(world, x, y, 1.0e9, near).0;
     if over >= feet + tall - 1.0 && p[2] > over {
         return none;
     }
@@ -502,11 +509,7 @@ impl Survival {
     fn log_hits_npcs(&mut self, world: &World, tree: &[Log]) {
         let mut hit: Vec<(u32, f64, [f64; 3])> = Vec::new();
         for n in self.npcs.list.iter() {
-            let aloft = match n.air {
-                Air::No => false,
-                _ => true,
-            };
-            if n.dead || aloft {
+            if n.dead || n.aloft() {
                 continue;
             }
             let p = n.place();
@@ -729,11 +732,7 @@ impl Survival {
         let mut hit: Vec<(u32, f64)> = Vec::new();
         for n in self.npcs.list.iter() {
             let q = n.place();
-            let aloft = match n.air {
-                Air::No => false,
-                _ => true,
-            };
-            if n.dead || aloft {
+            if n.dead || n.aloft() {
                 continue;
             }
             match where_is(q[0], q[1], q[2]) {
@@ -783,7 +782,7 @@ impl Survival {
             }
         }
         for d in doors {
-            let _ = self.harm(world, Harmed::Door(d), timber::WRECKS, By::Tree);
+            let _ = self.harm(world, Harmed::Door(d, (l.ux, l.uy)), timber::WRECKS, By::Tree);
         }
         for m in pieces {
             let _ = self.harm(world, Harmed::Piece(m, (l.ux, l.uy)), timber::WRECKS, By::Tree);
@@ -808,7 +807,7 @@ impl Survival {
         }
         let props: Vec<u32> = self.craft.props.iter().filter(|p| there(p.x, p.y, p.z)).map(|p| p.id).collect();
         for id in props {
-            let _ = self.harm(world, Harmed::Prop(id), timber::WRECKS, By::Tree);
+            let _ = self.harm(world, Harmed::Crafted(id), timber::WRECKS, By::Tree);
         }
     }
 
@@ -889,17 +888,9 @@ impl Survival {
         let l = world.logs.list[m.log].as_it_lies();
         let k = m.length;
         // with more of it up in the air beyond, all that is beyond goes with the struck length, and is as strong as that together
-        let mut hangs = false;
-        for j in (k + 1)..l.end {
-            let (h0, h1) = l.ends(j);
-            hangs = hangs || (l.has(j) && (above(world, &l, (h0 + h1) * 0.5) > timber::HANGS || above(world, &l, h1) > timber::HANGS));
-        }
-        let end = if hangs { l.end } else { k + 1 };
-        let mut together = 0;
-        for j in k..end {
-            together += if l.has(j) { 1 } else { 0 };
-        }
-        let left = (if l.at == k { l.left } else { 1.0 }) - part / (together as f64);
+        let end = if hangs_beyond(world, &l, k) { l.end } else { k + 1 };
+        let go: Vec<u8> = (k..end).filter(|&j| l.has(j)).collect();
+        let left = (if l.at == k { l.left } else { 1.0 }) - part / (go.len() as f64);
         world.logs.list[m.log].at = k;
         world.logs.list[m.log].left = if left > 1.0e-6 { left } else { 0.0 };
         if left > 1.0e-6 {
@@ -907,44 +898,48 @@ impl Survival {
             self.tell(breaking::TREE, left, false);
             return;
         }
-        self.weighs_on(world, &l);
-        for j in k..end {
-            if !l.has(j) {
-                continue;
-            }
-            world.logs.list[m.log].gone |= 1 << (j as u16);
+        for &j in go.iter() {
             let (h0, h1) = l.ends(j);
-            let mid = (h0 + h1) * 0.5;
-            let p = l.point(mid);
-            // beside its middle, on the player's side
-            let (mut sx, mut sy) = (-l.uy, l.ux);
-            if (self.player.x - p[0]) * sx + (self.player.y - p[1]) * sy < 0.0 {
-                sx = -sx;
-                sy = -sy;
-            }
-            let off = l.thick(mid) + OFF;
-            let (x, y) = (p[0] + sx * off, p[1] + sy * off);
-            let lies = world.stand(x, y, world.footing(x, y));
-            self.drop_stack(Stack { item: item::WOOD, count: timber::wood(j, l.n, l.r, l.crown / l.high) }, x, y, lies);
-            self.debris.burst(p, way, 6, (h1 - h0) * 0.3, breaking::TREE);
-            self.breaking.broken += 1;
+            self.debris.burst(l.point((h0 + h1) * 0.5), way, 6, (h1 - h0) * 0.3, breaking::TREE);
         }
-        world.logs.touch();
         let (h0, h1) = l.ends(k);
         let p = l.point((h0 + h1) * 0.5);
         self.event(EventKind::Breaks, p[0], p[1], p[2], breaking::TREE as f64);
         self.tell(breaking::TREE, 0.0, false);
-        // a part of which nothing is left is gone (the stump stays)
-        if l.part > 0 && world.logs.list[m.log].is_stump() {
-            world.logs.list.remove(m.log);
-            world.logs.touch();
-        } else if hangs {
-            self.log_leans(world, m.log); // what is left may not be held up any more
+        let to = (self.player.x, self.player.y);
+        self.lengths_go(world, m.log, &go, to, OFF);
+    }
+
+    // These lengths of log `i` go, and leave their wood `off` beside it, on the side of `to`. What is left of the tree may not be held up any more, and
+    // falls on. (A part of which nothing is left goes out of the list.)
+    pub(crate) fn lengths_go(&mut self, world: &mut World, i: usize, go: &[u8], to: (f64, f64), off: f64) {
+        let l = world.logs.list[i].as_it_lies();
+        self.weighs_on(world, &l);
+        for &j in go.iter() {
+            world.logs.list[i].gone |= 1 << (j as u16);
+            let (h0, h1) = l.ends(j);
+            let mid = (h0 + h1) * 0.5;
+            let p = l.point(mid);
+            let (mut sx, mut sy) = (-l.uy, l.ux);
+            if (to.0 - p[0]) * sx + (to.1 - p[1]) * sy < 0.0 {
+                sx = -sx;
+                sy = -sy;
+            }
+            let off = l.thick(mid) + off;
+            let (x, y) = (p[0] + sx * off, p[1] + sy * off);
+            let lies = world.stand(x, y, world.footing(x, y));
+            self.drop_stack(Stack { item: item::WOOD, count: timber::wood(j, l.n, l.r, l.crown / l.high) }, x, y, lies);
+            self.breaking.broken += 1;
         }
-        // nor may the other parts of the tree
+        world.logs.touch();
+        // (the stump stays)
+        if l.part > 0 && world.logs.list[i].is_stump() {
+            world.logs.list.remove(i);
+            world.logs.touch();
+        }
         for i in 0..world.logs.list.len() {
             let q = world.logs.list[i];
-            if q.x == l.x && q.y == l.y && q.part != l.part {
+            if q.x == l.x && q.y == l.y {
                 self.log_leans(world, i);
             }
         }

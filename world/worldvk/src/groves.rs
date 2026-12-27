@@ -67,6 +67,7 @@ struct Shape {
     leaves: MeshId,
     blades: u32,
     fine: MeshId,
+    roots: (f32, f32), // the lowest and the highest that a blade or one of its leaflets is rooted, in 250ths of the tree's height (grove.vert)
 }
 
 // Trees that share a draw, and the largest share of the blades among them.
@@ -215,7 +216,7 @@ impl Groves {
         for s in 0..SPECIES {
             for v in 0..VARIANTS {
                 let t = eztree::tree(s, v);
-                let mut shape = Shape { bark: [0 as MeshId; BARKS], bark_verts: [0u32; BARKS], leaves: 0, fine: 0, blades: (t.leaves.len() / 6) as u32 };
+                let mut shape = Shape { bark: [0 as MeshId; BARKS], bark_verts: [0u32; BARKS], leaves: 0, fine: 0, blades: (t.leaves.len() / 6) as u32, roots: (1000.0, -1000.0) };
                 for k in 0..BARKS {
                     vertices(&t.bark[k], &mut verts);
                     shape.bark[k] = gpu.upload_mesh(&verts)?;
@@ -227,6 +228,12 @@ impl Groves {
                 }
                 shape.leaves = gpu.upload_mesh(&verts)?;
                 leaflets(&t.leaves, LEAFLET_WIDE[s], &mut verts);
+                for q in t.leaves.iter() {
+                    shape.roots = (shape.roots.0.min(q.pos.y * 250.0), shape.roots.1.max(q.pos.y * 250.0));
+                }
+                for q in verts.iter() {
+                    shape.roots = (shape.roots.0.min(q.pos[1] * 250.0), shape.roots.1.max(q.pos[1] * 250.0));
+                }
                 shape.fine = gpu.upload_mesh(&verts)?;
                 shapes.push(shape);
                 wood.push((s as u8, v as u8, TreeMesh { bark: t.bark, leaves: Vec::new(), trunk: t.trunk }));
@@ -289,7 +296,7 @@ impl Groves {
             leaf: [p.cut, p.widest, p.ground, 255],
             bark: [t.bark.r, t.bark.g, t.bark.b, (twigs * 255.0) as u8],
         };
-        if bark < BARKS && s.bark.is_none() {
+        if bark < BARKS && !s.own {
             self.lists[shape * PARTS + STEPS + bark].trees.push(r);
         }
         if t.thin <= 0.0 {
@@ -298,7 +305,12 @@ impl Groves {
         let keep = keep * t.thin;
         r.form[3] = keep;
         r.leaf = [t.leaf.r, t.leaf.g, t.leaf.b, 255];
+        let roots = self.shapes[shape].roots;
         for run in s.runs.iter() {
+            // (a part that has none of the crown: its blades would all be worked through for nothing)
+            if (run.1 as f32) <= roots.0 || (run.0 as f32) > roots.1 {
+                continue;
+            }
             r.bark = [run.0, run.1, p.ground, 0];
             if fine > 0.0 {
                 r.leaf[3] = (fine * 255.0) as u8;
@@ -347,8 +359,8 @@ impl Groves {
             if s.runs.is_empty() {
                 continue;
             }
-            let c = s.pose.place(Vec3::new(0.0, 0.5, 0.0));
-            if !seen(gpu, c, 0.68 * height) {
+            let c = s.mid;
+            if !seen(gpu, c, s.reach) {
                 continue;
             }
             let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;

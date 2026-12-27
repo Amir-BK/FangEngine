@@ -392,6 +392,10 @@ impl SurvHud {
                 self.say(if s.unseen() { "Keep still. They lose the trail" } else { "They saw you get in" });
             } else if e.kind == EventKind::TooFast {
                 self.say("Stop the car first: Space");
+            } else if e.kind == EventKind::CarDies && e.amount > 0.0 {
+                self.say("The engine is dead");
+            } else if e.kind == EventKind::CarBurns {
+                self.say(if s.mode.tanks { "The car is burning and will blow up: get out (F)" } else { "The car is burning: get out (F)" });
             } else if e.kind == EventKind::Spoils {
                 self.say(if s.streak / 10 % 2 == 1 { "From the bonnet: 15 rounds and a bandage" } else { "From the bonnet: 15 rounds" });
             } else if e.kind == EventKind::Stalker {
@@ -420,6 +424,8 @@ impl SurvHud {
                 self.say("What followed you is dead. It had a medkit");
             } else if e.kind == EventKind::Decoy {
                 self.say("The siren keeps them busy. Get away from it");
+            } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::GRENADE && s.bag.count(item::GRENADE) == 1 {
+                self.say("G throws the grenade");
             } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::FIRE_BOTTLE && s.bag.count(item::FIRE_BOTTLE) == 1 {
                 self.say("G throws the fire bottle");
             } else if e.kind == EventKind::Smelt {
@@ -492,10 +498,10 @@ impl SurvHud {
             self.win.update(input, &view, self.width, self.height, keys, &mut asks);
             if s.loot.container.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
                 let inv_l = self.win.layout(&view, self.width, self.height, keys);
-                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, survival::craft::count(s.arms)) {
-                    for ri in 0..survival::craft::count(s.arms) {
+                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, s.recipes()) {
+                    for ri in 0..s.recipes() {
                         if crate::craftdraw::sketch_row(panel, &inv_l, ri).has(self.win.px, self.win.py) {
-                            asks.push(worldlib::survive::Action::CraftPlace(survival::craft::nth(ri, s.arms)));
+                            asks.push(worldlib::survive::Action::CraftPlace(s.recipe(ri)));
                             break;
                         }
                     }

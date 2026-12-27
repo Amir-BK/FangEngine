@@ -5,10 +5,12 @@
 
 pub mod bag;
 pub mod ballistics;
+pub mod blast;
 pub mod breaking;
 pub mod building;
 pub mod collapse;
 pub mod craft;
+pub mod crash;
 pub mod door;
 pub mod fit;
 pub mod foe;

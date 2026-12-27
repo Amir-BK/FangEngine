@@ -1,18 +1,17 @@
-// survive_harm - damage that is no blow of the player's: a falling tree's, and later a fire's, a zombie's or a collapsing house's. It goes
+// survive_harm - damage that is no blow of the player's: a falling tree's or a car's, and later a fire's, a zombie's or a collapsing house's. It goes
 // on to where things break by the player's hand (survive_break.rs, survive_build.rs, survive_fortify.rs), so that they break the same way;
 // but the screen says nothing of it and the crosshair shows no mark. Ours, not ZombieGame's.
 
 use survival::breaking;
-use survival::camp;
 use survival::structure;
 
 use crate::breakwall::WallHit;
 use crate::doors::DoorAt;
 use crate::housewalk::to_world;
 use crate::obstacle::Obstacle;
-use crate::survive::{EventKind, Survival};
+use crate::survive::Survival;
 use crate::world::World;
-use crate::wreck::{made_of, PieceHit};
+use crate::wreck::PieceHit;
 
 // What is harmed.
 pub enum Harmed {
@@ -21,9 +20,9 @@ pub enum Harmed {
     Block(usize),              // a cube the player built
     Fort(usize),               // boards over a window, or a patch
     Things(Vec<(Obstacle, u8, f64)>, (f64, f64)), // things of the world: each with what it is made of and its size (breakwall::stuff_of),
-    Door(DoorAt),              // a door of an open house,
+    Door(DoorAt, (f64, f64)), // a door with its bar,
     Piece(PieceHit, (f64, f64)), // a piece of furniture,
-    Prop(u32),                 // and what the player has set up (survive_camp.rs), by its number
+    Crafted(u32),             // and something crafted that stands, by its number: of it `part` is of what it bears whole
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,6 +31,7 @@ pub enum By {
     Fire,
     Zombie,
     Car,
+    Blast,
 }
 
 const BURSTS: usize = 3; // places at which several pieces that go together throw bits,
@@ -60,24 +60,6 @@ impl Survival {
                 let f = world.doors.forts[i];
                 self.wear_fort(world, i, part * structure::strength(f.kind, f.stage), false)
             }
-            Harmed::Door(d) => self.door_gives(world, d, part),
-            Harmed::Piece(m, way) => match made_of(m.piece.kind) {
-                Some((_named, stuff, size)) => {
-                    let gone = world.hurt_piece(&m, part) <= 0.0;
-                    if gone {
-                        self.piece_falls(world, &m, stuff, size, way, false);
-                    }
-                    gone
-                }
-                None => false,
-            },
-            Harmed::Prop(id) => match self.craft.prop(id).map(|p| p.kind) {
-                Some(kind) => {
-                    self.camp_wear(world, id, part * camp::bears(kind));
-                    self.craft.prop(id).is_none()
-                }
-                None => false,
-            },
             Harmed::Things(list, way) => {
                 let mut used: Vec<(Obstacle, u8, f64)> = Vec::new();
                 let mut fell = false;
@@ -95,6 +77,15 @@ impl Survival {
                 }
                 (!used.is_empty() && self.things_give(world, &used, way)) || fell
             }
+            Harmed::Door(d, way) => self.wear_door(world, d, part, way),
+            Harmed::Piece(m, way) => self.wear_piece(world, &m, part, way),
+            Harmed::Crafted(id) => match self.craft.props.iter().find(|p| p.id == id).map(|p| p.kind) {
+                Some(kind) => {
+                    self.camp_wear(world, id, part * survival::camp::bears(kind));
+                    !self.craft.props.iter().any(|p| p.id == id)
+                }
+                None => false,
+            },
         };
         self.breaking.by = None;
         gave
@@ -130,19 +121,6 @@ impl Survival {
         self.breaking.broken += (broke.len() - 1) as u32;
         self.forts_fall(world);
         self.foes.forget_ways();
-        true
-    }
-
-    fn door_gives(&mut self, world: &mut World, d: DoorAt, part: f64) -> bool {
-        let (x, y, z) = world.door_place(d);
-        if !world.door_breaks(d) || !world.hack_door(d, part) {
-            return false;
-        }
-        self.debris.burst([x, y, z + 32.0], (0.0, 0.0), BITS, 16.0, breaking::DOOR);
-        self.breaking.broken += 1;
-        self.event(EventKind::DoorBroken, x, y, z, 0.0);
-        self.forts_fall(world);
-        self.leave(world, breaking::DOOR, 1.0, x, y, z);
         true
     }
 }

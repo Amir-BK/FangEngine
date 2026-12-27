@@ -5,6 +5,7 @@ pub mod afar; // the vehicles that stand too far off for those that keep them
 pub mod airbase;
 pub mod airdrop; // a round of battle royale begins in an aeroplane
 pub mod airfield;
+pub mod angles;
 pub mod barn;
 pub mod samples; // one building of every kind, for the tools
 pub mod bikemodel;
@@ -15,15 +16,18 @@ pub mod landmarks;
 pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
+pub mod cam;
 pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
 pub mod carbody;
+pub mod carbox; // a car as a box on the ground
 pub mod blocks;
 pub mod logs; // the trees that have been felled
 pub mod logwalk; // and a log as something in the way
 pub mod ruins; // the houses that have come down
 pub mod logdraw; // and how the plain ones are drawn, with their notches
+pub mod wordsbreak; // the console's words for both
 pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
@@ -31,6 +35,7 @@ pub mod roofs; // and holes in roofs
 pub mod wreck; // broken furniture and doors
 pub mod cardrive;
 pub mod carmodel;
+pub mod cardents; // the look of a car that ran into things
 pub mod cars;
 pub mod character;
 pub mod chunk;
@@ -43,7 +48,9 @@ pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
 pub mod cyrillic;
 pub mod deck;
+pub mod digest;
 pub mod felled; // what cars have knocked down in a shared world
+pub mod feet; // a figure on foot as numbers
 pub mod fishers;
 pub mod fleet; // the cars and bicycles of a shared world
 pub mod fleetair; // the aircraft and the parachutes of such a world
@@ -81,6 +88,7 @@ pub mod fingerprint;
 pub mod flats;
 pub mod flight;
 pub mod flightkeys;
+pub mod floors; // what is under a place
 pub mod flightshown;
 pub mod foliage;
 pub mod furniture;
@@ -115,16 +123,19 @@ pub mod parks;
 mod waterpoints;
 pub mod paving;
 pub mod people; // the dressed figures of the richer look
+pub mod pieces;
 pub mod premises;
 pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;
 pub mod ragdoll;
+pub mod reach; // arms and legs put where they have to be
 pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod royale; // a round of last one standing, alone against bots
 pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
 pub mod scatter;
+pub mod seeds;
 pub mod screens; // what hides the view though it stops nobody: signs, awnings, eaves
 pub mod shapes;
 pub mod skies;
@@ -154,8 +165,11 @@ pub mod survive_sights;
 pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
+pub mod survive_blast;
 pub mod survive_break;
 pub mod survive_collapse; // what a house that gives way does
+pub mod crashing; // what a car runs into in a house
+pub mod survive_crash; // and what comes of it
 pub mod survive_harm; // what breaks without a blow of the player's
 pub mod survive_timber; // what a felled tree does
 pub mod survive_build;

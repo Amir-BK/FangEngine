@@ -7,9 +7,12 @@ mod balance;
 mod ballistics;
 mod director;
 mod boats;
+mod blast;
+mod blastsounds;
 mod breaking;
 mod building;
 mod craft;
+mod crash;
 mod clothes_report;
 mod collapse;
 mod keep;
@@ -101,6 +104,8 @@ fn main() {
     if part("lying") { lying::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
+    if part("blast") { blast::run(&mut c); }
+    if part("blastsounds") { blastsounds::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
     if part("roofs") { roofs::run(&mut c); }
     if std::env::args().any(|a| a == "roofsurvey") { roofs::survey(&mut c); }
@@ -111,6 +116,7 @@ fn main() {
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }
+    if part("crash") { crash::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
     if part("motion") { motion::run(&mut c); }

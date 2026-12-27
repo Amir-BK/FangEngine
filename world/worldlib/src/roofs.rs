@@ -2,17 +2,16 @@
 // and through the ceiling of the top storey under it. They are kept with the doors and the broken pieces of the walls (Doors::roofs), named by the house's lot
 // and in the house's own frame, so that a house has them whether it is open or closed, and after it was out of sight. Ours, not ZombieGame's.
 
-use fang::math::{cos, sin, PI};
+use fang::math::{cos, sin};
 use survival::breaking;
 use worldgen::hash::mixed;
 
 use crate::doors::Doors;
-use crate::game::Game;
 use crate::breakwall::same;
 use crate::housewalk::{to_local, HouseWalk, OUTER_T, SLAB};
 use crate::obstacle::Obstacle;
 use crate::ruins::stuff_of;
-use crate::town::{self, HouseSpec};
+use crate::town::HouseSpec;
 use crate::world::World;
 
 pub const OF_A_HOUSE: usize = 8; // holes in one roof at most,
@@ -219,43 +218,5 @@ impl World {
             self.slots[i].stale = true;
         }
         true
-    }
-}
-
-impl Game {
-    // The console's word `hole`: one in the roof over X Y, or in the middle of that of the house one looks at.
-    pub fn hole_word(&mut self, arg: &str, eye: [f64; 3], dir: [f64; 3]) -> String {
-        let say = "hole X Y (turn D, long L, wide W)".to_string();
-        let mut at: Vec<f64> = Vec::new();
-        let (mut turn, mut long, mut wide) = (0.0, 90.0, 28.0);
-        let mut w = arg.split_whitespace();
-        while let Some(word) = w.next() {
-            let named = word == "turn" || word == "long" || word == "wide";
-            let v = match if named { w.next().unwrap_or("") } else { word }.parse::<f64>() {
-                Ok(v) => v,
-                Err(_) => return say,
-            };
-            match word {
-                "turn" => turn = v,
-                "long" => long = v,
-                "wide" => wide = v,
-                _ => at.push(v),
-            }
-        }
-        let house = if at.len() == 2 { self.world.house_near(at[0], at[1], 900.0) } else { self.world.house_met(eye, dir, 4000.0) };
-        let s = match house {
-            Some(s) => s,
-            None => return "no house there".to_string(),
-        };
-        let (x, y) = if at.len() == 2 { (at[0], at[1]) } else { town::house_centre(&s) };
-        if !may_open(&s) {
-            return "that roof holds".to_string();
-        }
-        let t = turn as f32 * PI / 180.0;
-        if self.world.open_roof(&s, RoofHole::new(&s, x, y, sin(t) as f64, -cos(t) as f64, long, wide)) {
-            "a hole in the roof".to_string()
-        } else {
-            "not there".to_string()
-        }
     }
 }

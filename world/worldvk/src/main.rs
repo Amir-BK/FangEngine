@@ -72,6 +72,7 @@ mod bikedraw;  // the bicycles (FANG_BIKES)
 mod skydraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
+mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -695,6 +696,7 @@ struct Scene {
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
     dust: dustdraw::DustDraw,           // ... and the dust of what comes down
+    blasts: blastdraw::BlastDraw,       // ... and what goes up
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
     split: frames::Split, // where this frame's `record` went (frames.rs)
@@ -764,6 +766,7 @@ impl Scene {
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
             dust: dustdraw::DustDraw::new(),
+            blasts: blastdraw::BlastDraw::new(),
             cloud_time: 0.0,
             again: false,
             split: frames::NO_SPLIT,
@@ -909,6 +912,10 @@ impl Scene {
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
         self.camera.fov_y = game.fov();
+        // the picture shakes for who stands near a blast (only the picture: what is aimed by stays as it is)
+        if let Some(q) = blastdraw::shake(game).filter(|_q| !self.blasts.calm) {
+            self.camera.orientation = self.camera.orientation.mul(q);
+        }
         self.t_prepare = 0;
         self.t_pose = 0;
         self.t_fill = 0;
@@ -1215,6 +1222,7 @@ impl Scene {
             }
         }
         if self.range == 0 {
+            self.blasts.draw(gpu, game, self.camera.position, &mut self.day.puffs); // (its balls are sorted with all others)
             self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }

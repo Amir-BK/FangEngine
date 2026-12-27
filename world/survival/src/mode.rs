@@ -27,17 +27,21 @@ pub struct Mode {
     pub round: bool,  // a round of last one standing (royale.rs): no building, whatever a switch or a setting says, and nothing is kept
     pub residents: f64, // of the zombies that live in a place, how many do: 1 all, 0 none. (In a round those of the whole island are up from the start)
     pub gunfire: f64, // how much farther a shot is heard by them than senses::NOISE_SHOT says
+    pub explosives: f64, // how many grenades, charges and gas bottles lie about, 1: as designed (blast.rs)
+    pub pipe_bombs: bool, // the player can make them
+    pub tanks: bool,  // a car that burns goes up after a while
+    pub arc: bool,    // while G is held the picture shows where the thing will go
 }
 
-pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, sway: 0.6, appetite: 1.0, voxel_build: true, strangers: 1.0, company: 240.0, raids: true, flesh: 18.0, markers: true, blueprint_build: true, round: false, residents: 1.0, gunfire: 1.0 };
-pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, sway: 1.0, appetite: 0.5, voxel_build: false, strangers: 0.6, company: 0.0, raids: false, flesh: 26.0, markers: true, blueprint_build: true, round: false, residents: 1.0, gunfire: 1.0 };
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, sway: 0.6, appetite: 1.0, voxel_build: true, strangers: 1.0, company: 240.0, raids: true, flesh: 18.0, markers: true, blueprint_build: true, round: false, residents: 1.0, gunfire: 1.0, explosives: 1.0, pipe_bombs: true, tanks: true, arc: true };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, sway: 1.0, appetite: 0.5, voxel_build: false, strangers: 0.6, company: 0.0, raids: false, flesh: 26.0, markers: true, blueprint_build: true, round: false, residents: 1.0, gunfire: 1.0, explosives: 0.5, pipe_bombs: false, tanks: false, arc: false };
 // Battle Royale, alone against bots: arcade's numbers for the body and the guns, and nothing else is sent. Food and water do not run down (appetite 0).
 // Not in ALL: a server looks its `--mode` up there, and cannot play this one yet.
-pub const ROYALE: Mode = Mode { number: 2, key: "royale", name: "Battle Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true, residents: 0.0, gunfire: 1.0 };
+pub const ROYALE: Mode = Mode { number: 2, key: "royale", name: "Battle Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true, residents: 0.0, gunfire: 1.0, explosives: 1.0, pipe_bombs: false, tanks: true, arc: true };
 
 // The same with the dead still about: they live all over the island, a shot brings those within 85 m of it, and they beat down doors and climb through
 // windows as anywhere. Nobody is sent after anybody.
-pub const ZOMBIE_ROYALE: Mode = Mode { number: 3, key: "zombie-royale", name: "Zombie Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true, residents: 0.5, gunfire: 3.0 };
+pub const ZOMBIE_ROYALE: Mode = Mode { number: 3, key: "zombie-royale", name: "Zombie Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true, residents: 0.5, gunfire: 3.0, explosives: 1.0, pipe_bombs: false, tanks: true, arc: true };
 
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {

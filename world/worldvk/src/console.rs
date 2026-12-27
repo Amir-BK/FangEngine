@@ -375,6 +375,14 @@ impl Console {
                     self.say(&said);
                 }
             }
+            "boom" => {
+                let said = match game.survival.as_mut() {
+                    Some(_) if game.led.is_some() => "not in a shared world".to_string(),
+                    Some(s) => s.boom_word(&mut game.world, line.trim()[4..].trim(), eye, dir),
+                    None => "only in survival".to_string(),
+                };
+                self.say(&said);
+            }
             "raze" => {
                 if game.led.is_some() {
                     self.say("not in a shared world");
@@ -388,6 +396,14 @@ impl Console {
                     self.say("not in a shared world");
                 } else {
                     let said = game.hole_word(line.trim()[4..].trim(), eye, dir);
+                    self.say(&said);
+                }
+            }
+            "wreck" => {
+                if game.led.is_some() {
+                    self.say("not in a shared world");
+                } else {
+                    let said = game.wreck_word(line.trim()[5..].trim());
                     self.say(&said);
                 }
             }

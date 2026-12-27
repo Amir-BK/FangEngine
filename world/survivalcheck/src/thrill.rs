@@ -315,7 +315,9 @@ fn burning(c: &mut Check) {
     frame(&mut g, &input(0, 0));
     survival_mut(&mut g).bag.add(item::FIRE_BOTTLE, 2);
     frame(&mut g, &input(KEY_G, 0));
-    let thrown = seen(&g, EventKind::Throws);
+    let early = seen(&g, EventKind::Throws);
+    frame(&mut g, &input(0, 0)); // (it flies when G is let go)
+    let thrown = seen(&g, EventKind::Throws) + early * 10;
     let mut at = None;
     for _n in 0..300 {
         if at.is_none() {

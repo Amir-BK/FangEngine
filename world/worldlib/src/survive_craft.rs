@@ -15,7 +15,7 @@ use survival::item::{self, ItemId};
 use worldgen::civic;
 use worldgen::furnish::{COFFEE_TABLE, COUNTER, DESK, REMOVED, TABLE};
 
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::housewalk::{self, to_world};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::sites;
@@ -283,8 +283,17 @@ impl Survival {
         (SURFACE_GROUND, [gx, gy, gz], yaw)
     }
 
+    // How many recipes there are here, and which is the i-th of them: those of the guns' parts and of the pipe bomb are not in every mode.
+    pub fn recipes(&self) -> usize {
+        craft::count_with(self.arms, self.mode.pipe_bombs)
+    }
+
+    pub fn recipe(&self, i: usize) -> u8 {
+        craft::nth_with(i, self.arms, self.mode.pipe_bombs)
+    }
+
     pub fn craft_unlocked(&self, recipe_id: u8) -> bool {
-        if (recipe_id as usize) >= craft::COUNT {
+        if (recipe_id as usize) >= craft::ALL {
             return false;
         }
         (self.craft.unlocked & (1u32 << recipe_id)) != 0
@@ -292,7 +301,7 @@ impl Survival {
 
     // Places a zero-cost translucent blueprint on the best nearby surface.
     pub fn craft_place(&mut self, world: &World, recipe_id: u8) -> Result<u32, &'static str> {
-        if !craft::is_there(recipe_id, self.arms) {
+        if !craft::is_there_with(recipe_id, self.arms, self.mode.pipe_bombs) {
             return Err("unknown recipe");
         }
         if !self.craft_unlocked(recipe_id) {
@@ -931,8 +940,8 @@ impl Survival {
         let trimmed = arg.trim();
         if trimmed.is_empty() || trimmed == "list" {
             let mut out = String::from("craft:");
-            for i in 0..craft::count(self.arms) {
-                let r = craft::def(craft::nth(i, self.arms));
+            for i in 0..self.recipes() {
+                let r = craft::def(self.recipe(i));
                 out.push_str(&format!(" {} ({})", r.key, craft::surface_name(r.surface)));
             }
             return out;

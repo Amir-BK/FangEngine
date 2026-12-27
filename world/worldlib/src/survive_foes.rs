@@ -10,6 +10,7 @@
 use fang::anim::Pose;
 use fang::math::{atan2, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
+use survival::blast;
 use survival::building;
 use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
@@ -17,6 +18,7 @@ use survival::senses::{self, Brain, Mind};
 use worldgen::biome::biome_at;
 use worldgen::rng::MixRng;
 
+use crate::digest::Mix;
 use crate::lying;
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
@@ -24,7 +26,6 @@ use crate::character::{Character, SWIM_IN};
 use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
-use crate::fingerprint::Mix;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD};
 use crate::ladders::Hold;
 use crate::obstacle::{Obstacle, KIND_BOX};
@@ -108,6 +109,11 @@ pub const GOES_UP: u8 = 1;
 pub const GOES_DOWN: u8 = 2;
 pub const ALOFT: u8 = 3; // up where one leads
 pub const THROUGH: u8 = 4; // in a window (survive_sill.rs)
+const LURES: f64 = 800.0; // a lit pipe bomb is heard so far off (half as far through walls),
+const LURES_AFTER: f64 = 1.0; // from so many seconds after the throw on,
+const LURE_KEEPS: f64 = 110.0; // by all but those who have their prey so near,
+const LURE_HASTE: f64 = 1.25; // and they run to it, so much faster than they walk at somebody,
+const LURE_STANDS: f64 = 40.0; // and stand round it from so near
 const CLIMB: f64 = 30.0; // units a second, of one that walks at CLIMB_WALK; the quicker climb quicker
 const CLIMB_WALK: f64 = 98.0;
 const CLIMB_ACROSS: f64 = 60.0; // over the edge
@@ -328,6 +334,7 @@ pub struct Foes {
     flings: Vec<Fling>,     // hit in this step: foes_dolls makes their bodies
     far_rng: Rng,           // the dice of those too far away to notice anything: theirs, so that they change nobody's
     pub car_drag: f64,      // what the driven car keeps of its speed after this step's hits (Game::update_horde applies it)
+    pub car_cost: f64,      // and what of its condition they cost it
     next_id: u32,
     rng: Rng,
     pub bite_wait: f64, // until the next bite may land
@@ -434,7 +441,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -2242,6 +2249,7 @@ impl Survival {
     // is left in foes.car_drag. Where they go is their bodies' business (foes_dolls), dead or not.
     fn foes_run_over(&mut self, s: &Step) {
         self.foes.car_drag = 1.0;
+        self.foes.car_cost = 0.0;
         let cars = match s.cars {
             Some(c) => c,
             None => return,
@@ -2276,6 +2284,7 @@ impl Survival {
                 z.let_go();
             }
             self.foes.car_drag *= foe::CAR_SLOWING;
+            self.foes.car_cost += if z.kind == foe::BRUTE { survival::crash::BRUTE } else { survival::crash::WALKER };
             let damage = foe::car_damage(speed);
             z.hp -= damage;
             self.event(EventKind::Hit, z.x, z.y, z.z, damage);
@@ -2513,6 +2522,34 @@ impl Survival {
         z.legs(dt as f32, if gone > 5.0 { foe_cycles(s.crowd, z.kind, gone.min(z.speed)) } else { 0.0 });
     }
 
+    // The lit pipe bomb that has this one's ear: where it lies. It leaves what it is at for it, unless whom it is after is at its hand (`d` away). One
+    // near enough hears it at one of its looks, and keeps at it until it goes up.
+    fn foe_lured(&mut self, world: &World, z: &Zombie, prey: &Prey, d: f64) -> Option<(f64, f64)> {
+        // (at its hand: near, on its floor, and nothing between)
+        if self.blasts.lit.iter().all(|l| l.kind != blast::PIPE_BOMB) || (prey.alive && d < LURE_KEEPS && (prey.z - z.z).abs() < RISE_LIMIT && self.foes_clear(world, z, prey)) {
+            return None;
+        }
+        let ear = [z.x, z.y, z.z + EYE * foe::def(z.kind).scale];
+        let mut best: Option<(f64, f64, f64)> = None;
+        for k in 0..self.blasts.lit.len() {
+            let l = self.blasts.lit[k];
+            if l.kind != blast::PIPE_BOMB || l.age < LURES_AFTER {
+                continue;
+            }
+            let to = flat(z.x, z.y, l.at[0], l.at[1]);
+            if to >= LURES || best.map_or(false, |b| to >= b.2) {
+                continue;
+            }
+            // (one that makes for it already need not hear it again; it may still be rolling)
+            let at_it = z.mind == Mind::Investigate && flat(z.goal_x, z.goal_y, l.at[0], l.at[1]) < 30.0;
+            if !at_it && (z.look_t > 0.0 || (to > LURES * 0.5 && world.sight_blocked(ear, [l.at[0], l.at[1], l.at[2] + 8.0], &mut self.scratch).is_some())) {
+                continue;
+            }
+            best = Some((l.at[0], l.at[1], to));
+        }
+        best.map(|b| (b.0, b.1))
+    }
+
     // Propagate an alert when a zombie spots the player or begins an attack, waking nearby idle/wandering zombies.
     fn foes_alert(&mut self, world: &World, src: usize, x: f64, y: f64, z_h: f64, tx: f64, ty: f64, radius: f64) {
         let ear_src = [x, y, z_h + EYE];
@@ -2653,7 +2690,14 @@ impl Survival {
         // ---- senses: eyes in turns, ears whenever there is something to hear
         z.look_t -= dt;
         let mut heard: Option<(f64, f64)> = None;
-        if z.rest > 0.0 {
+        // (a pipe bomb that beeps takes both)
+        let lure = self.foe_lured(world, &z, &prey, d);
+        if lure.is_some() {
+            z.sees = false;
+            if z.look_t <= 0.0 {
+                z.look_t += LOOK_EVERY;
+            }
+        } else if z.rest > 0.0 {
             z.sees = false;
         } else {
             if z.look_t <= 0.0 {
@@ -2687,7 +2731,7 @@ impl Survival {
         if !z.pack && z.hunt > LONGEST_HUNT {
             z.hunt = senses::HUNT_MEMORY;
         }
-        if z.pack && prey.alive && z.mind != Mind::Chase {
+        if z.pack && prey.alive && z.mind != Mind::Chase && lure.is_none() {
             z.mind = Mind::Hunt;
             z.hunt = FOREVER;
         }
@@ -2697,7 +2741,23 @@ impl Survival {
         let mut brain = Brain { mind: z.mind, goal_x: z.goal_x, goal_y: z.goal_y, timer: z.timer, hunt: z.hunt, face_x: z.face_x, face_y: z.face_y };
         let roll1 = self.foes.rng.next_f32() as f64;
         let roll2 = self.foes.rng.next_f32() as f64;
-        let (mut mx, mut my) = senses::think(&mut brain, z.x, z.y, seen, heard, quarry, z.speed, dt, roll1, roll2);
+        let (mut mx, mut my) = match lure {
+            None => senses::think(&mut brain, z.x, z.y, seen, heard, quarry, z.speed, dt, roll1, roll2),
+            Some(at) => {
+                brain = Brain { mind: Mind::Investigate, goal_x: at.0, goal_y: at.1, timer: senses::INVESTIGATE_NOISE, hunt: 0.0, face_x: z.face_x, face_y: z.face_y };
+                let to = flat(z.x, z.y, at.0, at.1);
+                if to > 1.0e-6 {
+                    brain.face_x = (at.0 - z.x) / to;
+                    brain.face_y = (at.1 - z.y) / to;
+                }
+                // (not all at one distance: they make a ring)
+                if to > LURE_STANDS + 12.0 * (z.id % 3) as f64 {
+                    (brain.face_x * z.speed * dt, brain.face_y * z.speed * dt)
+                } else {
+                    (0.0, 0.0)
+                }
+            }
+        };
         z.mind = brain.mind;
         z.goal_x = brain.goal_x;
         z.goal_y = brain.goal_y;
@@ -2781,7 +2841,9 @@ impl Survival {
                     my *= pace;
                 } else {
                     let looking = z.mind == Mind::Investigate;
-                    let urgency = if looking {
+                    let urgency = if lure.is_some() {
+                        LURE_HASTE
+                    } else if looking {
                         0.85
                     } else if z.mind == Mind::Chase && z.sees && z.kind == foe::FERAL {
                         1.05
@@ -3324,6 +3386,15 @@ impl Survival {
         }
         self.foes.list[i] = z;
         killed
+    }
+
+    // The body of the one who was killed last is not only knocked over: it flies, `speed` units a second the way it goes down and `up` upwards.
+    pub(crate) fn fling_far(&mut self, speed: f32, up: f32) {
+        if let Some(f) = self.foes.flings.last_mut() {
+            f.kick.low = speed * 0.8;
+            f.kick.high = speed;
+            f.kick.up = up;
+        }
     }
 
     // The bodies of those who fell: made for who was hit in this step, moved, and followed by the zombie they belong to, dead (it is

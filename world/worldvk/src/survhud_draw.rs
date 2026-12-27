@@ -6,6 +6,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, tan};
 use fangvk::gpu::Gpu;
 use survival::bag::{self, Bag, BACK, HEAD, VEST};
+use survival::blast;
 use survival::building;
 use survival::item::{self, ItemId, Kind};
 use survival::needs::End;
@@ -386,7 +387,8 @@ impl SurvHud {
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if red { RED } else { WHITE }, 1.0);
             strip(gpu, &l, y, s.door_left, if red { RED } else { WHITE });
         }
-        if self.aim_keys > 0.0 {
+        if self.aim_keys > 0.0 && s.blasts.held <= 0.0 {
+            // (while G is held the arm has a line of its own, and the right button another meaning)
             let alpha = self.aim_keys.min(1.0);
             let mut told: Vec<&str> = Vec::new();
             let mut tell = |key: &'static str, what: &'static str| {
@@ -460,6 +462,12 @@ impl SurvHud {
         if s.needs.health < 30.0 {
             for side in 0..4 {
                 edge(gpu, l, side, deep, BLACK, 0.6);
+            }
+        }
+        if s.blasts.dazed > 0.0 && !s.dead {
+            // still dazed by a blast: a little darker all round
+            for side in 0..4 {
+                edge(gpu, l, side, deep, BLACK, 0.45 * s.blasts.dazed as f32);
             }
         }
         // one that is after the player and close, out of the picture: a faint edge on its side
@@ -700,6 +708,18 @@ pub fn does(what: ItemId) -> String {
     }
     if what == item::CLOTH || what == item::DIRTY_CLOTHES {
         return "Stops bleeding, for want of a bandage".to_string();
+    }
+    // (what G throws or lays: survive_blast.rs, survive_fire.rs)
+    let word = match what {
+        item::FIRE_BOTTLE => "G throws it: burns where it breaks",
+        item::GRENADE => "G throws it: goes up in 4 seconds",
+        item::PIPE_BOMB => "G throws it: draws zombies, up in 6 seconds",
+        item::CHARGE => "G lays it, on a wall too: up in 10 seconds",
+        item::GAS_BOTTLE => "G lays it: goes up when it is shot or burns",
+        _ => "",
+    };
+    if !word.is_empty() {
+        return word.to_string();
     }
     if item::filled(what).is_some() && d.kind == Kind::Material {
         return "Fill it at a rain barrel".to_string();
@@ -1197,13 +1217,42 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         let t = format!("sights {:.0} m", s.zero_of(w));
         gpu.hud_label(x - 8 * l.text - gpu.hud_label_width(l.text, &t), y, l.text, GREY, 1.0, &t);
     }
-    let bottles = s.bag.count(item::FIRE_BOTTLE);
-    if bottles > 0 && s.player.on_foot {
-        let t = format!("fire bottle {}", bottles);
+    let what = s.blasts.chosen;
+    let left = s.bag.count(what);
+    if left > 0 && s.player.on_foot {
+        let t = format!("{} {}", item::def(what).name.to_lowercase(), left);
         let x = right - gpu.hud_label_width(l.text, &t);
         let y = y - if def.gun && s.fight.reload_left > 0.0 { 28 } else { 12 } * l.text; // above what tells of the reloading
-        gpu.hud_label(x, y, l.text, GREY, 1.0, &t);
-        gpu.hud_label(x - 9 * l.text, y, l.text, WHITE, 1.0, "G");
+        let mut kinds = 0;
+        for id in blast::ORDER.iter() {
+            if s.bag.count(*id) > 0 {
+                kinds += 1;
+            }
+        }
+        if s.blasts.held > 0.0 && kinds > 1 {
+            // while G is held: all there is in one row, the chosen one bright
+            let mut x = right;
+            for i in 0..blast::ORDER.len() {
+                let id = blast::ORDER[blast::ORDER.len() - 1 - i];
+                let n = s.bag.count(id);
+                if n == 0 {
+                    continue;
+                }
+                let t = format!("{} {}", item::def(id).name.to_lowercase(), n);
+                x -= gpu.hud_label_width(l.text, &t);
+                gpu.hud_label(x, y, l.text, if id == what { WHITE } else { GREY }, if id == what { 1.0 } else { 0.7 }, &t);
+                x -= 12 * l.text;
+            }
+        } else {
+            gpu.hud_label(x, y, l.text, GREY, 1.0, &t);
+            gpu.hud_label(x - 9 * l.text, y, l.text, WHITE, 1.0, "G");
+        }
+        if s.blasts.held > 0.0 {
+            let goes = if blast::throw(what).speed > 0.0 { "throw" } else { "lay" };
+            let line = ["let go", goes, "right", "put back", "wheel", "next"];
+            let foot = gpu.height() - (96.0 * l.u) as i32; // over the hotbar, under what E would do
+            crate::screen::keys_at(gpu, foot, l.u, 1.0, if kinds > 1 { &line } else { &line[0..4] });
+        }
     }
 }
 
@@ -1228,6 +1277,8 @@ fn blow_words(blow: Blow) -> &'static str {
         Blow::House => "A falling house killed you",
         Blow::Fire => "You burned to death",
         Blow::Fall => "A fall killed you",
+        Blow::Blast => "An explosion killed you",
+        Blow::Crash => "A car crash killed you",
     }
 }
 

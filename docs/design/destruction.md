@@ -2,7 +2,7 @@
 
 Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules. Added on 27 December: buildings and vehicles are to be destroyed by collisions, and there are to be grenades and other explosives.
 
-**Status:** D1 (trees) is built and waits for the owner; D2 (houses) is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
+**Status:** D1 (trees), D2 (houses) and D3 (collisions) are in `master` since 27 December 2026; D4 (explosives) is built and waits for the owner; what a falling tree does to a house is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
 ## The idea
 
@@ -100,7 +100,7 @@ A car, and what it drives into, measure each other in one unit: the damage of ro
 
 1. **What is hit** takes a blow of `weight * (v / 97)^2`, v the speed across the wall in units a second: every piece that the car's front meets, as wide as the car and two rows high (three for a truck or an ambulance), with the doors, windows and boards in it. If all of them give way the car goes on into the room, with the speed that is left:
    `v * sqrt(1 - strength / blow)`. If one holds, the pieces are worn by the part they took and the car stops or scrapes along, as before. So a common car goes through siding from 42 km/h and through brick from 70, a truck (weight 2) from 30 and 50; at full speed a car ends in the living room or behind it, a truck comes out at the back. Concrete holds, and wears. Cubes, crafted things and
-   furniture by the same measure. The house then stands or falls by its own rule: some eight runs at a wooden one.
+   furniture by the same measure, but furniture, which stands loose, at half its strength. The house then stands or falls by its own rule: some eight runs at a wooden one.
 2. **The car** has a condition, from 1 to 0. It loses by the energy it spends: 0.13 when it stops dead from 40 km/h, 0.4 from 70, 0.6 from 84, and as much less as it keeps speed: a wooden wall costs a common car 0.14 and a truck 0.04 (a truck takes 1 / 1.8 of it, an SUV or a pickup 1 / 1.3, a sports car 1.25). A fence, a lamp, a young tree 0.02, a zombie 0.01, a brute 0.04. Rounds count too. A standing car that is hit
    loses as much as the one that hits it.
 3. **It shows.** Under 0.6 it has a dent and a broken lamp; under 0.4 it smokes and has 85 % of its top speed; under 0.2 the smoke is black and it has 60 %; at 0 the engine is dead for good and it burns. In arcade a burning car goes up after 5 s, time enough to get out; in hardcore it burns out. What is left is a black shell: cover, and metal for who takes it apart. It stays until the car
@@ -109,6 +109,18 @@ A car, and what it drives into, measure each other in one unit: the damage of ro
 5. **An aircraft** that crashes is an explosive (below) as strong as a charge, where it hits, and its wreck burns.
 
 In a shared world everything stays as it is: walls do not break there yet. Not yet either: standing cars that are pushed aside, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
+
+**As built** (27 December 2026). The rules and all numbers: `survival/src/crash.rs`; what the front of a car meets in a house, and what gives way: `worldlib/src/crashing.rs`, in the car's own step (`cars.rs`); what comes of it for the things and the driver: `survive_crash.rs`; the look of a bent car: `cardents.rs`.
+Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y PERCENT SECONDS`) makes a car so much whole.
+
+- **Speeds** (km/h) from which a car goes through a wall between rooms, siding, render and brick: a common car 36, 42, 44.5 and 70, so brick only at the second run, for its top speed is 65; pickup and SUV 32, 37, 39, 62; police 35, 40, 42, 67; sports car 38, 44, 47, 74; truck 26, 30, 31.5, 50; ambulance 29, 33, 35, 56. A common car at 65 stands in the
+  room with 49 km/h left and can back out through its hole. Runs at siding until the engine is dead: 4, pickup and SUV 5, police 3, sports car 2, truck 12.
+- **Its ends keep what they ran into.** From 0.08 lost at one end that is dented and one of its lamps broken, from 0.3 it is crumpled and both are; the light on the road goes with them. A car that was only shot looks scratched and dusty. The plain look shows none of it.
+- **A fence costs 0.012**, not 0.02: 30 m of it were 0.3 of a car.
+- **A car that burns is not boarded any more.** Who sits in one is told, has three seconds and then loses 4 of 100 a second for the rest of the 20. Where the mode has `tanks` (all but hardcore) it goes up five seconds after its engine died ("Explosives", below).
+- **Standing cars** that are run into or shot are harmed like the others, and become cars that were left there: half an hour later, with nobody near, a whole one is parked there again.
+- **Cost:** 0.003 ms a step away from houses, 0.04 ms at a wall.
+- Open: only standing cars are harmed by shots, a driven one is not; what is thinner than the gap between two feelers of the car's front (a junction's post) can slip through it; the engine that dies and the fire have no sound of their own.
 
 ## Explosives
 
@@ -122,15 +134,41 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 | | Kills / hurts to | Wall damage, to | Heard | Where from |
 |---|---|---|---|---|
 | Grenade: 4 s after it leaves the hand | 3 m / 10 m | 40, 2.1 m: a hole in wood or render, none in brick | 90 m | military places; a few |
-| Pipe bomb: 6 s, and it whistles: zombies run to it | 4.5 m / 12 m | 60, 3 m: brick too, close by | 100 m | made of scrap, cloth and rounds (arcade) |
+| Pipe bomb: 6 s, and it whistles: zombies run to it | 4.5 m / 12 m | 60, 3 m: brick too, close by | 100 m | made of scrap, tape and shells (arcade) |
 | Charge: laid with E, 10 s | 7 m / 18 m | 150, 4.5 m: five pieces wide in brick, four in concrete | 180 m | military places, the port, the power station; rare |
-| Gas bottle: shot, or in a fire | 5 m / 13 m | 70, 3.6 m | 110 m | behind houses, diners, at camps |
+| Gas bottle: shot, or in a fire | 5 m / 13 m | 70, 3.6 m | 110 m | kitchens, the back rooms of shops and diners, camps |
 | Fuel drum, petrol pump, burning car | 3.6 m / 10 m | 50, 2.7 m, and what burns catches fire | 90 m | petrol stations, farms, airfields |
 
-- **Throwing.** The left button held swings the arm back, up to a second, and an arc shows where it goes (not in hardcore); let go, it flies, up to 22 m. The right button puts the pin back. It bounces off walls, floors and trees, rolls, and goes through an open door or window.
+- **Throwing.** With G, the key that throws fire bottles already. Held, it swings the arm back and an arc shows where the thing will go (not in hardcore); let go, it flies, up to 28 m; a tap throws at once, as before. The wheel takes the next kind that is in the bag, the right button puts it back. It bounces off walls, floors and trees, rolls,
+  and goes through an open door or window. A charge and a gas bottle are laid down the same way: a charge sticks to the wall one looks at.
+- **A gas bottle is a thing one can carry**, 4 x 4 cells in the bag: put it by a door, wait, and shoot it. (So nothing new has to stand in the world, whose pictures stay as they are.)
 - **People who are not players** run from one that lies near them. Zombies do not know what it is.
 - **The one who stands near** is dazed: the picture shakes, and everything sounds dull for 3 s.
 - A petrol bomb comes with the fire, in the next part: it needs what burns.
+
+**As built** (27 December 2026). The rules and all numbers: `survival/src/blast.rs`; what is thrown, laid and lit, and what a blast meets: `worldlib/src/survive_blast.rs`; flash, fire, dust, smoke and scorched ground: `worldvk/src/blastdraw.rs`, all worked out from the blast's age; the sounds:
+`sounds/blast.patch`. Checks: `survivalcheck blast blastsounds`. In the console `boom grenade X Y` (or `pipe`, `charge`, `gas`, `fuel`, `crash`; `up 60`, `in 3`) lets one go up, `give grenade 5` fills the bag.
+
+| | Kills a person or a walker / a soldier / a brute, to | Hole in siding / render / brick / concrete, pieces wide x high | A common car beside it |
+|---|---|---|---|
+| Grenade | 3 m / 1.1 m / not | 4x2 / 3x2 / none / none | loses 0.7 |
+| Pipe bomb | 4.5 m / 2.7 m / not | 5x3 / 4x3 / 3x2 / none | dead |
+| Charge | 6.9 m / 6.3 m / 3.5 m | 8x3 / 7x3 / 8x3 / 6x3 | dead |
+| Gas bottle | 5 m / 3.3 m / not | 6x3 / 5x3 / 5x3 / 4x2 | dead |
+| Petrol pump, car | 3.6 m / 1.2 m / not | 4x3 / 3x3 / 3x2 / none | loses 0.9 |
+
+- **Four charges bring a home down**, of wood, render or brick, by the house's own rule: two at each end. From the corners it takes five or six. (Counted on
+  forty homes of the played island, one to three storeys; one of them, a brick bungalow of 21 m, took six either way, another one five.)
+- **One a step.** What a blast sets off waits its turn, so ten gas bottles in a row go up one after another in a second, and none costs a frame. The step in which a charge goes up between two houses with 40 zombies near takes 1 to 2 ms; the picture of a blast 0.1 to 0.3 ms.
+- **A charge is laid with G** like everything else, not with E. It beeps, faster and faster; a pipe bomb's fuse spits, and zombies within 24 m leave what they are at and run to it.
+- **Where they are:** 47 grenades in a hundred barracks, 10 in a hundred police stations, in every second hut of an airfield's store and one time in five a charge, on every eighth dead soldier; gas bottles 1.3 to a hundred rooms, in kitchens and the back rooms of shops. In a round of the royale about ten grenades, two charges and a gas
+  bottle to a hundred rooms.
+- **In hardcore** half as many of all of it, no pipe bombs, no arc in the picture while G is held, and a burning car only burns out. (My proposal; the owner has not said yet what hardcore is to have.)
+- **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into goes up, once, burns for half a minute and stays there as a black hull.
+- **None in a shared world**: not on the ground, not in a crate, not on the dead.
+- **The ring shows where a thing comes to lie**, not where it first strikes: a grenade bounces and rolls some 3 m on. Thrown low along the ground it rolls up to 7.
+- `FANG_REDUCE_FLASHES=1`, the switch for gentle lightning, takes the white flash away and keeps the picture still.
+- Open: no button for G on a gamepad; the light of a blast goes through walls.
 
 ## Fire
 

@@ -123,6 +123,7 @@ impl Survival {
         }
         let met = hit.map(|h| h.0);
         self.npc_passed(a, to, &f.by, met);
+        self.round_past(world, a, to, ballistics::damage(&f.round), f.by.by);
         self.round_told(f, a, to, met, met.is_some() || stopped);
         if let Some((Struck::Person(who), zone, _)) = hit {
             let w = f.round.weapon;
