@@ -1,0 +1,463 @@
+// dustdraw - the dust of what comes down: a house that cracks and falls (worldlib's ruins.rs) and a felled tree that lands (logs.rs), as soft
+// balls of dust (fangvk's Puff). All of it is worked out from the thing, numbers of its own and the time since, so there is no list of particles
+// to step; all that is kept is since when each has been coming down. One that is first seen down has no dust. The fires' flames and smoke
+// (daylight.rs) are drawn with it, so that all are sorted as one. Lengths here are game units (3 cm).
+
+use fang::color::Color;
+use fang::math::{cos, sin, Vec3};
+use fangvk::gpu::Gpu;
+use fangvk::mesh::Puff;
+use survival::{breaking, collapse};
+use worldgen::hash::{hash2, hash_int};
+use worldgen::noise::smooth;
+use worldlib::game::Game;
+use worldlib::housewalk::to_world;
+use worldlib::logs::Log;
+use worldlib::town::{far_rise, house_centre, HouseSpec};
+
+const HOUSES: usize = 3;          // at once, the nearest
+const FEWER_BEYOND: f64 = 13333.0; // fewer and larger balls farther off than 400 m,
+const NONE_BEYOND: f64 = 30000.0;  // and none beyond 900 m
+const GONE: f64 = 12.0;           // seconds after a house gave way by which its dust has gone
+const TRICKLES: f64 = 1.2; // the last of what trickled while a house cracked is gone so long after it gave way, seconds
+const TREE_GONE: f64 = 1.5;       // and after a tree has landed
+
+// What is kept of a house or a log: where it is, which says which one it is, and when it began (game.seconds), once it has.
+struct Since {
+    x: f64,
+    y: f64,
+    part: u8,    // of a felled tree
+    at: Option<f64>,
+    there: bool, // still in the world's list
+}
+
+fn find(list: &mut Vec<Since>, x: f64, y: f64, part: u8) -> Option<usize> {
+    for i in 0..list.len() {
+        if list[i].x == x && list[i].y == y && list[i].part == part {
+            list[i].there = true;
+            return Some(i);
+        }
+    }
+    None
+}
+
+// A house as its dust sees it: its walls in its own frame, their height and the whole height, and the number its balls draw theirs from.
+struct House {
+    spec: HouseSpec,
+    a0: f64,
+    a1: f64,
+    f0: f64,
+    f1: f64,
+    walls: f64,
+    high: f64,
+    seed: i32,
+}
+
+impl House {
+    fn new(s: &HouseSpec) -> House {
+        let walls = s.top() - s.base;
+        House { spec: *s, a0: s.shift - s.w * 0.5, a1: s.shift + s.w * 0.5, f0: s.front_b - s.d, f1: s.front_b, walls: walls, high: walls + 0.5 * far_rise(s), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) as i32 }
+    }
+
+    // A number of its own for each thing about ball n, 0 to 1.
+    fn draw(&self, n: usize, k: i32) -> f64 {
+        hash2(self.seed, n as i32, 911 + k)
+    }
+
+    // The point `part` (0 to 1) of the way round its walls, and the way out there, in the world.
+    fn wall(&self, part: f64) -> ((f64, f64), (f64, f64)) {
+        let (w, d) = (self.a1 - self.a0, self.f1 - self.f0);
+        let mut at = part.max(0.0).min(0.9999) * 2.0 * (w + d);
+        let (a, f, oa, of);
+        if at < w {
+            a = self.a0 + at;
+            f = self.f1;
+            oa = 0.0;
+            of = 1.0;
+        } else if at < w + d {
+            at -= w;
+            a = self.a1;
+            f = self.f1 - at;
+            oa = 1.0;
+            of = 0.0;
+        } else if at < 2.0 * w + d {
+            at -= w + d;
+            a = self.a1 - at;
+            f = self.f0;
+            oa = 0.0;
+            of = -1.0;
+        } else {
+            at -= 2.0 * w + d;
+            a = self.a0;
+            f = self.f0 + at;
+            oa = -1.0;
+            of = 0.0;
+        }
+        let p = to_world(&self.spec, a, f);
+        let q = to_world(&self.spec, a + oa, f + of);
+        (p, (q.0 - p.0, q.1 - p.1))
+    }
+}
+
+// 0 up to `from`, 1 from `to` on, softly between.
+fn rise(t: f64, from: f64, to: f64) -> f64 {
+    smooth(((t - from) / (to - from)).max(0.0).min(1.0))
+}
+
+// 1 - e^(-t / slow): fast at first, then slower and slower, towards 1.
+fn eased(t: f64, slow: f64) -> f64 {
+    1.0 - fang::math::exp2((-t / slow * 1.4427) as f32) as f64
+}
+
+fn colour(stuff: u8) -> Color {
+    match stuff {
+        breaking::SIDING => Color::rgb(174, 160, 138),
+        breaking::BRICK => Color::rgb(170, 148, 138),
+        _ => Color::rgb(190, 184, 174),
+    }
+}
+
+fn pale(c: Color) -> Color {
+    Color::rgb(c.r.saturating_add(36), c.g.saturating_add(36), c.b.saturating_add(36))
+}
+
+// Where the balls go: the game's place to the renderer's.
+struct Out<'a> {
+    game: &'a Game,
+    puffs: &'a mut Vec<Puff>,
+}
+
+impl<'a> Out<'a> {
+    // A ball at (x, y, z) with radius `wide`; it fades out towards what one would stand on under it, looked for from `from` down.
+    fn ball(&mut self, x: f64, y: f64, z: f64, from: f64, wide: f64, col: Color, thick: f64, seed: f64, turn: f64) {
+        if thick <= 0.004 {
+            return;
+        }
+        let ground = self.game.world.stand(x, y, from);
+        let at = Vec3::new(((x - self.game.ox) * 0.01) as f32, (z.max(ground + 0.25 * wide) * 0.01) as f32, ((y - self.game.oy) * 0.01) as f32);
+        self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, col, thick as f32, (seed * 997.0) as f32, turn as f32, (ground * 0.01) as f32));
+    }
+
+    // When what left its wall at `start` is all gone, in seconds from then: every ball is by GONE, each at a time of its own.
+    fn ends(start: f64, draw: f64) -> f64 {
+        (GONE - start) * (0.85 + 0.15 * draw)
+    }
+
+    // While it cracks, `t` seconds of it gone: thin trickles down from under the eaves and little clouds along the foot of the walls, more towards the end.
+    // Once it has given way no more begin, and those in the air run out.
+    fn cracking(&mut self, h: &House, col: Color, t: f64) {
+        let part = (t / collapse::CRACKS).max(0.0).min(1.0);
+        let many = 24 + ((h.a1 - h.a0 + h.f1 - h.f0) / 60.0) as usize;
+        let col = pale(col); // it is off the face of the wall, and no darker than that
+        let from = h.spec.base + 60.0;
+        for k in 0..many {
+            // each begins at a time of its own
+            let begins = h.draw(k, 1) * 0.8;
+            if part < begins {
+                continue;
+            }
+            let strong = rise(part, begins, begins + 0.25) * (0.55 + 0.45 * part);
+            let ((x, y), (ox, oy)) = h.wall((k as f64 + h.draw(k, 2)) / many as f64);
+            let eaves = k % 2 == 0;
+            for i in 0..6 {
+                let pace = 0.85 + 0.4 * h.draw(k, 3);
+                let run = t * pace + i as f64 / 6.0 + 0.1 * h.draw(k * 6 + i, 7) + h.draw(k, 4);
+                let run = run - run.floor();
+                if t - run / pace > collapse::CRACKS {
+                    continue;
+                }
+                let n = k * 6 + i;
+                let thick = strong * rise(run, 0.0, 0.15) * (1.0 - rise(run, 0.55, 1.0));
+                if eaves {
+                    // from the eaves down, spreading
+                    let z = h.spec.base + h.walls - run * run * h.walls * 0.85;
+                    let out = 20.0 + 16.0 * run;
+                    self.ball(x + ox * out, y + oy * out, z, from, 9.0 + 30.0 * run, col, thick * (0.5 - 0.28 * run), h.draw(n, 5), h.draw(n, 6) * 6.3);
+                } else {
+                    let out = 20.0 + 70.0 * eased(run, 0.45);
+                    let wide = 26.0 + 38.0 * run;
+                    self.ball(x + ox * out, y + oy * out, h.spec.base + 6.0 + 20.0 * run, from, wide, col, 0.42 * thick, h.draw(n, 5), h.draw(n, 6) * 6.3);
+                }
+            }
+        }
+    }
+
+    // `t` seconds after it gave way. `share`: of the balls, fewer far off, and `larger` by as much.
+    fn falling(&mut self, h: &House, col: Color, t: f64, share: f64, larger: f64, wind: (f64, f64)) {
+        let (w, d) = (h.a1 - h.a0, h.f1 - h.f0);
+        let size = 40.0 + w * d * 0.00038;
+        let many = size.max(60.0).min(150.0) * share;
+        let base = h.spec.base;
+        let from = base + 90.0;
+        // the wind takes it, once it hangs in the air
+        let gone = (t - 1.6 * eased(t, 1.6)).max(0.0);
+        let (wx, wy) = (wind.0 * gone, wind.1 * gone);
+        let hits = 0.7 * collapse::TAKES; // the roof does
+        // first a low skirt all along the foot of the walls, without a gap in it
+        let skirt = (many * 0.2) as usize;
+        for k in 0..skirt {
+            let n = k + 5000;
+            let s = t - 0.06 * h.draw(n, 0);
+            if s <= 0.0 {
+                continue;
+            }
+            let ((x, y), (ox, oy)) = h.wall((k as f64 + 0.3 * h.draw(n, 1)) / skirt as f64);
+            let out = 25.0 + (110.0 + 90.0 * h.draw(n, 2)) * eased(s, 0.5);
+            let wide = (80.0 + (30.0 + 25.0 * h.draw(n, 3)) * eased(s, 0.5) + 6.0 * s) * larger;
+            let thick = 0.9 * rise(s, 0.0, 0.1) * (1.0 - rise(s, 1.8, 6.0));
+            self.ball(x + ox * out + wx, y + oy * out + wy, base + 0.25 * wide, from, wide, col, thick, h.draw(n, 4), h.draw(n, 5) * 6.3 + 0.2 * s);
+        }
+        // shot out at the foot of the walls: they roll outwards along the ground, grow and slow down. A second wave when the roof hits.
+        let jets = (many * 0.3) as usize;
+        for k in 0..jets {
+            let n = k + 1000;
+            let second = k % 3 == 2;
+            let start = if second { hits + 0.2 * h.draw(n, 0) } else { 0.3 * h.draw(n, 0) * h.draw(n, 0) };
+            let s = t - start;
+            if s <= 0.0 {
+                continue;
+            }
+            let ((x, y), (ox, oy)) = h.wall((k as f64 + 0.8 * h.draw(n, 1)) / jets as f64);
+            let reach = 200.0 + 200.0 * h.draw(n, 2);
+            let out = reach * eased(s, 0.75) * if second { 0.75 } else { 1.0 } + 8.0 * s;
+            let aside = (h.draw(n, 3) - 0.5) * 90.0 * eased(s, 1.0);
+            let wide = (62.0 + (45.0 + 40.0 * h.draw(n, 4)) * eased(s, 0.6) + 8.0 * s) * larger;
+            let z = base + 0.45 * wide + 55.0 * h.draw(n, 5) * eased(s, 1.8);
+            let thick = 0.95 * rise(s, 0.0, 0.12) * (0.8 + 0.2 * rise(s, 0.2, 0.7)) * (1.0 - 0.4 * rise(s, 1.5, 4.0)) * (1.0 - rise(s, 6.0, Out::ends(start, h.draw(n, 6))));
+            self.ball(x + ox * out - oy * aside + wx, y + oy * out + ox * aside + wy, z, from, wide, col, thick, h.draw(n, 7), h.draw(n, 8) * 6.3 + 0.2 * s);
+        }
+        // spilling from the walls as they go, high and low: they are behind it before they are down
+        let spill = (many * 0.13) as usize;
+        for k in 0..spill {
+            let n = k + 4000;
+            let s = t - (0.15 + 0.85 * h.draw(n, 0));
+            if s <= 0.0 {
+                continue;
+            }
+            let ((x, y), (ox, oy)) = h.wall((k as f64 + 0.8 * h.draw(n, 1)) / spill as f64);
+            let out = 15.0 + (30.0 + 110.0 * h.draw(n, 2)) * eased(s, 0.7);
+            let z = base + 30.0 + h.walls * 0.9 * h.draw(n, 3) * (1.0 - 0.6 * eased(s, 1.2)) + 8.0 * s;
+            let wide = (85.0 + (30.0 + 30.0 * h.draw(n, 4)) * eased(s, 0.5) + 7.0 * s) * larger;
+            let thick = 0.93 * rise(s, 0.0, 0.4) * (1.0 - 0.45 * rise(s, 1.4, 4.0)) * (1.0 - rise(s, 5.5, Out::ends(t - s, h.draw(n, 5))));
+            self.ball(x + ox * out + wx, y + oy * out + wy, z, from, wide, col, thick, h.draw(n, 6), h.draw(n, 7) * 6.3 + 0.2 * s);
+        }
+        // a column over the middle, to half as high again as the house was
+        let column = (many * 0.15) as usize;
+        for k in 0..column {
+            let n = k + 2000;
+            let start = 0.05 + 1.0 * h.draw(n, 0);
+            let s = t - start;
+            if s <= 0.0 {
+                continue;
+            }
+            let (a, f) = (h.a0 + w * (0.15 + 0.7 * h.draw(n, 1)), h.f0 + d * (0.15 + 0.7 * h.draw(n, 2)));
+            let (x, y) = to_world(&h.spec, a, f);
+            let up = (k as f64 + h.draw(n, 3)) / column as f64; // evenly up the column
+            let top = h.high * (0.25 + 1.25 * up);
+            let low = h.walls * 0.4 * h.draw(n, 4);
+            let z = base + low + (top - low).max(0.0) * eased(s, 0.55) - 6.0 * s;
+            let wide = (90.0 + (40.0 + 40.0 * h.draw(n, 5)) * eased(s, 0.7) + 8.0 * s) * larger;
+            let thick = 0.92 * rise(s, 0.0, 0.5) * (1.0 - 0.35 * rise(s, 2.0, 4.5)) * (1.0 - rise(s, 6.0, Out::ends(start, h.draw(n, 6))));
+            self.ball(x + wx * 1.3, y + wy * 1.3, z, from, wide, col, thick, h.draw(n, 7), h.draw(n, 8) * 6.3 + 0.15 * s);
+        }
+        // the great burst as the roof hits: all over where the house stood, outwards and up
+        let burst = (many * 0.22) as usize;
+        let (mx, my) = house_centre(&h.spec);
+        for k in 0..burst {
+            let n = k + 3000;
+            let s = t - (hits - 0.28 + 0.3 * h.draw(n, 0));
+            if s <= 0.0 {
+                continue;
+            }
+            // over the whole floor, row by row, every other one low
+            let (a, f) = (h.a0 + w * (((k / 2) as f64 * 0.618034 + 0.15 * h.draw(n, 1)) % 1.0), h.f0 + d * ((2 * k + 1) as f64 / (2 * burst) as f64));
+            let low = k % 2 == 0;
+            let (x, y) = to_world(&h.spec, a, f);
+            let (dx, dy) = (x - mx, y - my);
+            let long = (dx * dx + dy * dy).sqrt().max(1.0);
+            let out = (if low { 20.0 + 100.0 * h.draw(n, 3) } else { 60.0 + 190.0 * h.draw(n, 3) }) * eased(s, 0.6);
+            let z = if low { base + 25.0 + 30.0 * h.draw(n, 4) + 20.0 * eased(s, 0.8) } else { base + 50.0 + h.walls * 0.8 * h.draw(n, 4) + (30.0 + 140.0 * h.draw(n, 5)) * eased(s, 0.5) - 9.0 * s };
+            let wide = (105.0 + (65.0 + 45.0 * h.draw(n, 6)) * eased(s, 0.35) + 9.0 * s) * larger;
+            let thick = 0.96 * rise(s, 0.0, 0.15) * (1.0 - 0.4 * rise(s, 1.8, 4.5)) * (1.0 - rise(s, 6.0, Out::ends(t - s, h.draw(n, 7))));
+            self.ball(x + dx / long * out + wx, y + dy / long * out + wy, z, from, wide, col, thick, h.draw(n, 8), h.draw(n, 9) * 6.3 - 0.18 * s);
+        }
+    }
+
+    // `t` seconds after a felled tree, or a part of one, landed: dust and earth along its trunk and where its crown came down.
+    fn landing(&mut self, l: &Log, t: f64, larger: f64) {
+        let seed = hash_int(l.x.floor() as i32, l.y.floor() as i32) as i32;
+        let draw = |n: usize, k: i32| hash2(seed, n as i32 + 100 * l.part as i32, 977 + k);
+        let (low, top) = (l.low(), l.top());
+        let share = ((top - low) / l.high).max(0.35); // of the balls of a whole tree
+        let fade = rise(t, 0.0, 0.08) * (1.0 - rise(t, 0.35, TREE_GONE));
+        let from = l.z + 100.0;
+        for k in 0..26usize {
+            let crown = k >= 12;
+            if crown && top <= l.crown || draw(k, 6) > share {
+                continue;
+            }
+            let bough = l.crown.max(low);
+            let h = if crown { bough + (top - bough) * draw(k, 0) } else { low + (top - low) * (k as f64 + draw(k, 0)) / 12.0 };
+            let p = l.point(h);
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let across = side * (0.5 + 0.5 * draw(k, 1)) * if crown { l.crown_r * 0.8 + 40.0 * eased(t, 0.5) } else { l.thick(h) + 45.0 * eased(t, 0.4) };
+            let (x, y) = (p[0] - l.uy * across, p[1] + l.ux * across);
+            let wide = if crown { 24.0 + 34.0 * eased(t, 0.5) } else { 14.0 + 26.0 * eased(t, 0.4) } * larger;
+            let ground = self.game.world.stand(x, y, from);
+            let z = ground + 0.35 * wide + (15.0 + 45.0 * draw(k, 2)) * eased(t, 0.45);
+            let col = if draw(k, 3) < 0.5 { Color::rgb(128, 108, 84) } else { Color::rgb(158, 140, 112) };
+            self.ball(x, y, z, from, wide, col, if crown { 0.7 } else { 0.85 } * fade, draw(k, 4), draw(k, 5) * 6.3);
+        }
+    }
+}
+
+pub struct DustDraw {
+    houses: Vec<Since>,
+    cracked: Vec<(f64, f64)>, // the lots of those that crack, or did when they gave way
+    trees: Vec<Since>,
+    puffs: Vec<Puff>,
+}
+
+impl DustDraw {
+    pub fn new() -> DustDraw {
+        DustDraw { houses: Vec::new(), cracked: Vec::new(), trees: Vec::new(), puffs: Vec::new() }
+    }
+
+    // After everything opaque: the dust of this frame, and `fires` (their flames and smoke) with it.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, fires: &[Puff]) {
+        if !gpu.look_on() {
+            return;
+        }
+        self.puffs.clear();
+        self.puffs.extend_from_slice(fires);
+        let eye = (game.ox + game.cam_pos.x as f64 * 100.0, game.oy + game.cam_pos.z as f64 * 100.0);
+        if game.world.ruins.any() || game.world.ruins.cracks.len() > 0 {
+            self.of_houses(game, eye);
+        } else {
+            self.houses.clear();
+            self.cracked.clear();
+        }
+        if game.world.logs.any() {
+            self.of_trees(game, eye);
+        } else {
+            self.trees.clear();
+        }
+        if self.puffs.len() > 0 {
+            gpu.draw_puffs(&mut self.puffs, game.seconds as f32);
+        }
+    }
+
+    fn of_houses(&mut self, game: &Game, eye: (f64, f64)) {
+        let now = game.seconds;
+        for s in self.houses.iter_mut() {
+            s.there = false;
+        }
+        // those with dust in the air, with how far off they are: a house that cracks (its seconds gone) or one that fell (which of the list)
+        let mut near: Vec<(u64, bool, usize, f64)> = Vec::new();
+        let far = |x: f64, y: f64| ((x - eye.0) * (x - eye.0) + (y - eye.1) * (y - eye.1)).sqrt();
+        for i in 0..game.world.ruins.cracks.len() {
+            let c = &game.world.ruins.cracks[i];
+            let (x, y) = house_centre(&c.spec);
+            near.push((far(x, y) as u64, true, i, collapse::CRACKS - c.left));
+            if !self.cracked.contains(&(c.spec.lcx, c.spec.lcy)) {
+                self.cracked.push((c.spec.lcx, c.spec.lcy));
+            }
+        }
+        for i in 0..game.world.ruins.list.len() {
+            let r = &game.world.ruins.list[i];
+            let falling = !r.lies();
+            let at = match find(&mut self.houses, r.spec.lcx, r.spec.lcy, 0) {
+                Some(k) => {
+                    // one that has given way again (it was built again in between) begins anew
+                    if falling && self.houses[k].at.map_or(true, |a| now - a > collapse::TAKES + 0.5) {
+                        self.houses[k].at = Some(now - r.age);
+                    }
+                    self.houses[k].at
+                }
+                None => {
+                    let at = if falling { Some(now - r.age) } else { None };
+                    self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true });
+                    at
+                }
+            };
+            if let Some(a) = at {
+                if now - a < GONE {
+                    near.push((far(r.x, r.y) as u64, false, i, now - a));
+                }
+            }
+        }
+        self.houses.retain(|s| s.there);
+        near.sort_by_key(|n| n.0);
+        let wind = match &game.skies {
+            Some(s) => {
+                let a = s.wind.dir as f32;
+                let speed = 25.0 + 160.0 * s.blow;
+                (cos(a) as f64 * speed, sin(a) as f64 * speed)
+            }
+            None => (36.0, 24.0),
+        };
+        let mut drawn = 0;
+        for k in 0..near.len() {
+            let (dist, cracking, i, t) = near[k];
+            if drawn >= HOUSES || dist as f64 > NONE_BEYOND {
+                break;
+            }
+            drawn += 1;
+            let mut out = Out { game: game, puffs: &mut self.puffs };
+            let beyond = dist as f64 > FEWER_BEYOND;
+            let (share, larger) = if beyond { (0.4, 1.45) } else { (1.0, 1.0) };
+            if cracking {
+                if !beyond {
+                    let c = &game.world.ruins.cracks[i];
+                    out.cracking(&House::new(&c.spec), colour(worldlib::ruins::stuff_of(&c.spec).unwrap_or(breaking::RENDER)), t);
+                }
+            } else {
+                let r = &game.world.ruins.list[i];
+                let h = House::new(&r.spec);
+                if t < TRICKLES && !beyond && self.cracked.contains(&(r.spec.lcx, r.spec.lcy)) {
+                    out.cracking(&h, colour(r.stuff), collapse::CRACKS + t);
+                }
+                out.falling(&h, colour(r.stuff), t, share, larger, wind);
+            }
+        }
+    }
+
+    fn of_trees(&mut self, game: &Game, eye: (f64, f64)) {
+        let now = game.seconds;
+        for s in self.trees.iter_mut() {
+            s.there = false;
+        }
+        for i in 0..game.world.logs.list.len() {
+            let l = &game.world.logs.list[i];
+            let found = find(&mut self.trees, l.x, l.y, l.part);
+            if !l.lies() {
+                // on its way down (again, if what it leant on has gone)
+                match found {
+                    Some(k) => self.trees[k].at = None,
+                    None => self.trees.push(Since { x: l.x, y: l.y, part: l.part, at: None, there: true }),
+                }
+                continue;
+            }
+            let k = match found {
+                Some(k) => k,
+                None => continue, // it lay already when first seen
+            };
+            let since = l.age - l.takes;
+            let at = match self.trees[k].at {
+                Some(a) => a,
+                None => {
+                    self.trees[k].at = Some(now - since);
+                    now - since
+                }
+            };
+            let t = now - at;
+            let (dx, dy) = (l.x - eye.0, l.y - eye.1);
+            let dist = (dx * dx + dy * dy).sqrt();
+            if t < TREE_GONE && dist < NONE_BEYOND {
+                let mut out = Out { game: game, puffs: &mut self.puffs };
+                out.landing(l, t, if dist > FEWER_BEYOND { 1.45 } else { 1.0 });
+            }
+        }
+        self.trees.retain(|s| s.there);
+    }
+}

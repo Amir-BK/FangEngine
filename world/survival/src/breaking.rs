@@ -133,7 +133,7 @@ pub fn remains(stuff: u8, size: f64) -> [(ItemId, u16); 2] {
         JOINERY => [(item::WOOD, if size < 1.0 { 1 } else { 2 }), if size < 1.0 { none } else { (item::NAILS, 2) }],
         CLOTH => [(item::CLOTH, 2), (item::WOOD, 1)],
         APPLIANCE => [(item::SCRAP, 3), none],
-        CAR => [(item::SCRAP, 8), (item::CLOTH, 2)],
+        CAR => [(item::SCRAP, if size < 1.0 { 4 } else { 8 }), (item::CLOTH, if size < 1.0 { 1 } else { 2 })], // (of a burnt shell half)
         CONCRETE => [(item::SCRAP, 1), none],
         DOOR => [(item::WOOD, 2), (item::NAILS, 2)],
         _ => [none, none],

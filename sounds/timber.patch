@@ -1,0 +1,124 @@
+patch timber
+about A tree that is felled: the standing trunk that groans, the hinge of wood that tears as it goes and the rush of its leaves, the blow on the ground, and the trunk that breaks in two.
+once  5.4
+
+in    size      0.5       0..1     How tall: 0 a tree of 3 m, 1 one of 25 m or more (deeper, slower, longer, louder)
+in    falls_for 2.7  s    0.9..5   Seconds from the last blow until it lands: how long the fall is heard
+
+knob  groan     0         0..3     The slow creaks of a standing trunk
+knob  groan_hz  21   Hz   12..40   How fast the wood sticks and slips
+knob  cracks    0         0..3     The hinge of wood breaks
+knob  tear      0         0..3     and tears, rising
+knob  rush      0         0..3     The air through the leaves on the way down
+knob  thump     0         0..3     The trunk meets the ground
+knob  crash     0         0..3     Boughs that break under it
+knob  swish     0         0..3     Leaves thrown about
+knob  settle    0         0..3     The smaller second thump as it settles
+knob  twigs     0         0..3     What comes down after
+knob  breaking  0         0..3     The trunk breaks in two
+knob  lasts     1    s    0.3..3   How long it is heard, for a small tree
+knob  grows     0.2  s    0..3     and how much longer for a tall one
+knob  follows   0         0..1     1: it lasts as long as the fall does, whatever `lasts` and `grows` say
+knob  level     1         0..4     Loudness
+
+t       = clock
+slow    = 1+0.5*size
+deep    = 1-0.3*size
+vary    = chance  low=0.92 high=1.09 seed=5
+white   = noise   seed=1
+other   = noise   seed=2
+uneven  = drift    seconds=0.06 seed=3
+quick   = drift    seconds=0.02 seed=4
+
+# the standing trunk: two creaks, each a little faster as it goes, rung in thick wood
+moan1   = envelope at=0.02 attack=0.14*slow hold=0.06*slow decay=0.24*slow
+moan2   = envelope at=0.33*slow attack=0.1*slow hold=0.07*slow decay=0.19*slow
+pace    = groan_hz*vary*max(0.6,min(1.7,1+0.35*uneven+0.2*quick+0.5*max(0,t-0.33*slow)))
+grip    = pulse    hz=pace*(1-0.15*size) width=0.07
+bole1   = bandpass in=grip hz=190*deep*vary q=7
+bole2   = bandpass in=grip hz=390*deep*vary*(1+0.2*t) q=9
+bole3   = bandpass in=grip hz=800*deep*vary*(1+0.15*t) q=8
+fibres  = lowpass  in=white*(moan1+moan2) hz=420*deep q=0.8
+groans  = groan*((moan1+0.85*moan2)*(2.4*bole1+1.8*bole2+0.9*bole3)+0.12*fibres)
+
+# the hinge gives: three cracks, the last the worst
+snap1   = envelope at=0.01 attack=0.002 decay=0.06
+snap2   = envelope at=0.19*slow attack=0.002 decay=0.05
+snap3   = envelope at=0.41*slow*vary attack=0.002 decay=0.11*slow
+snaps   = 0.7*snap1+0.6*snap2+snap3
+split   = bandpass in=white*snaps hz=1700*deep*vary q=0.9
+bright  = highpass in=other*snaps hz=2600
+knock   = bandpass in=white*snaps hz=230*deep*vary q=5
+crack   = cracks*(1.5*split+0.5*bright+3*knock)
+
+# then it tears, faster and higher as it goes over
+fall    = falls_for
+way     = clamp(t/fall,0,1)
+pull    = envelope at=0.1 attack=0.3*fall hold=0.35*fall decay=0.9*fall
+stick   = pulse    hz=(17+38*way)*vary*(1+0.3*uneven+0.25*quick)*(1-0.2*size) width=0.09
+grain1  = bandpass in=stick hz=deep*(330+420*way) q=6
+grain2  = bandpass in=stick hz=deep*(760+900*way) q=7
+slivers = grains   rate=65*clamp(1-0.8*way,0,1) hz=2300 spread=0.8 length=0.009 seed=6
+tears   = tear*(pull*(1.5*grain1+1.1*grain2)+0.35*slivers)
+
+# the air through the crown: swells all the way down, to the blow on the ground
+gust    = envelope at=0.2 attack=fall-0.2 decay=0.6
+hiss    = bandpass in=other hz=deep*(420+1500*way*way) q=0.8
+leafy   = highpass in=white hz=2400
+low     = lowpass  in=white hz=300*deep q=0.7
+rustle  = grains   rate=20+110*way*way hz=3600 spread=0.6 length=0.014 seed=7
+rushes  = rush*gust*gust*(1.1*hiss+0.22*leafy*(1+0.4*quick)+0.9*low+0.3*rustle)
+
+# on the ground: the deep thump
+hit     = envelope attack=0.003 decay=0.3+0.3*size
+boom    = sine     hz=vary*(64-18*size)*(1+1.1*pow(0.001,t/0.12))
+earth   = lowpass  in=white*hit hz=260*deep+90 q=0.8
+slam    = envelope attack=0.001 decay=0.07
+butt    = bandpass in=other*slam hz=170*deep*vary q=3
+thumps  = thump*(1.2*hit*boom+2.2*earth+2.2*butt)
+
+# the boughs that break under it
+brk1    = envelope at=0.02 attack=0.002 decay=0.07
+brk2    = envelope at=0.1*vary*slow attack=0.002 decay=0.09
+brk3    = envelope at=0.23*vary*slow attack=0.002 decay=0.12
+limbs   = bandpass in=other*(brk1+0.8*brk2+0.65*brk3) hz=1150*deep*vary q=1.1
+shards  = grains   rate=240*pow(0.001,t/(0.75*slow)) hz=2500*deep spread=0.8 length=0.017 thump=0.3 seed=8
+crashes = crash*(1.6*limbs+0.75*shards)
+
+# the leaves it throws about
+spread  = envelope at=0.03 attack=0.09 decay=1.5*slow
+foliage = bandpass in=white hz=3300*vary q=0.5
+swishes = swish*spread*foliage*(1+0.45*uneven+0.35*quick)
+
+# it settles
+again   = envelope at=0.5*slow*vary attack=0.005 decay=0.22+0.12*size
+thud    = sine     hz=vary*(70-18*size)
+soil    = lowpass  in=other*again hz=330*deep q=0.8
+settles = settle*(again*thud+1.8*soil)
+
+# and twigs after it
+after   = clamp((t-0.6*slow)*5,0,1)*pow(0.001,max(0,t-0.6*slow)/(3.2*slow))
+bits    = grains   rate=38*after hz=3900 spread=0.6 length=0.007 thump=0.2 seed=9
+tail    = 1.5*twigs*bits
+
+# the trunk breaks in two: one hard dry crack, a few smaller ones after it, and fibres that tear
+bang    = envelope at=0.004 attack=0.001 decay=0.11*slow
+after1  = envelope at=0.09*slow*vary attack=0.001 decay=0.04
+after2  = envelope at=0.17*slow attack=0.001 decay=0.03
+after3  = envelope at=0.27*slow*vary attack=0.001 decay=0.05
+after4  = envelope at=0.39*slow attack=0.001 decay=0.035
+pops    = bang+0.55*after1+0.38*after2+0.5*after3+0.27*after4
+dry     = highpass in=other*pops hz=1500*deep
+body    = bandpass in=white*pops hz=720*deep*vary q=1.3
+trunk1  = bandpass in=white*pops hz=165*deep*vary q=5
+trunk2  = bandpass in=white*pops hz=410*deep*vary q=8
+torn    = envelope at=0.015 attack=0.03 hold=0.1*slow decay=0.3*slow
+strands = grains   rate=300*pow(0.001,t/(0.55*slow)) hz=2600*deep spread=0.8 length=0.008 seed=10
+rip     = pulse    hz=(75+30*uneven)*vary*(1-0.25*size) width=0.1
+ripped  = bandpass in=rip hz=900*deep*vary q=4
+snapped = breaking*((1.3-0.7*size)*dry+2.4*body+(2.2+3.4*size)*trunk1+(1.4+1.2*size)*trunk2+0.55*strands*torn+1.1*torn*ripped)
+
+ends    = envelope hold=follows*fall+(1-follows)*min(lasts+grows*size,2.75) decay=0.3+0.1*follows
+whole   = level*(0.55+0.45*size)*ends*(groans+crack+tears+rushes+thumps+crashes+swishes+settles+tail+snapped)
+bent    = drive    in=whole amount=1.2
+out     = highpass in=bent hz=28
