@@ -64,7 +64,8 @@ Ordinary towns get more too: 2 blocks at size 7, 4 at 8 and 6 at 9, of the first
 - **Blocks.** Kind `BLOCK`: today's flats with three, four or five storeys and eight paints. Kind `TOWER`: the same plan with seven storeys, four to a town. Of 460 to 540 lots 105 to 130 are blocks.
 - **Checked.** `civiccheck large` (all seeds: what stands where, nothing on top of anything), `walkcheck large` (a figure goes through a block of each height and a tower: all 63 rooms, in at the door and out again), `roomcheck`, and that the default pictures are the same without the switch.
 - **Cost.** A street of the centre draws 4.90 million triangles where one of today's largest town draws 4.34 million (+13 %). The frame that opens a building takes 4.8 ms for four storeys, 7.7 for five, 10.5 for a tower (15 at worst), because two blocks can stand in one chunk. That has to come down before every world has large towns: only the storeys near the eye furnished, or a chunk's rooms made over several frames.
-- **Known.** The ground between the blocks is lawn everywhere: the centre wants paving. A flat of 540 x 460 has a bathroom with too little in it (today's flats too). More zombies in the centre are left to the branch `zombie-ecology`. A save knows that its world has large towns (`World::mark`).
+- **Found on the way.** Nearly half the bathrooms of all flats, today's too, had no toilet and one in six no bath: the rule that throws out what cannot be searched (`flats::faced`) took them for cupboards. They stay now.
+- **Known.** The ground between the blocks is lawn everywhere: the centre wants paving. One flat's bathroom in nine is too narrow for a bath and has only toilet, basin and cupboard. More zombies in the centre are left to the branch `zombie-ecology`. A save knows that its world has large towns (`World::mark`).
 
 ## Slices
 
