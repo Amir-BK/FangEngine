@@ -325,6 +325,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     rolling(game, &from_camera, ear, walls, keeps, out);
     flying(game, &from_camera, ear, walls, keeps, out);
     rivers(game, cam, walls, keeps, out);
+    crate::survive_sounds::fires(game, &from_camera, indoors, passes, HOUSE, HOUSE_KEEPS, out);
     radio(game, &from_camera, out);
 
     // what rings; from the other side of a house wall it is dull and faint, but not through an open door or a window
