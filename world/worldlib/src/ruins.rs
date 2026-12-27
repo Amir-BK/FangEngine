@@ -281,10 +281,8 @@ pub fn stuff_of(s: &HouseSpec) -> Option<u8> {
 impl World {
     // Can this house be razed: are the edits of this world, and is there room for one more change when the other houses that crack have had theirs?
     pub fn may_raze(&self, s: &HouseSpec) -> bool {
-        let e = &self.edits;
-        let ours = e.world.len() == self.seed.len && e.world.as_bytes() == &self.seed.name[..self.seed.len] && e.organic == self.organic;
         let others = self.ruins.cracks.iter().filter(|c| c.spec.lcx != s.lcx || c.spec.lcy != s.lcy).count();
-        e.is_empty() || (ours && e.removals.len() + e.places.len() + others + 1 <= edits::MAX_EDITS)
+        others + 1 <= self.changes_left()
     }
 
     // The house that is about to come down after `left` seconds of cracking, unless it cracks already. False: it never does.
@@ -384,14 +382,7 @@ impl World {
         if !self.may_raze(s) {
             return false;
         }
-        let mut e = self.edits.clone();
-        if e.is_empty() {
-            e.world.clear();
-            for i in 0..self.seed.len {
-                e.world.push(self.seed.name[i] as char);
-            }
-            e.organic = self.organic;
-        }
+        let mut e = self.own_edits();
         let mut r = self.ruin_of(s, stuff);
         let (x, y) = (r.x, r.y);
         let own = r.own;
