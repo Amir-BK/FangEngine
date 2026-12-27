@@ -513,6 +513,7 @@ pub struct Flight {
     wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in,
     left_for: [f32; 2], // seconds it has stood where somebody left it,
     fresh: [bool; 2],   // and whether nobody has been in it since it was put on a spot
+    blown: [bool; 2],   // a wreck that has gone up (survival's blast)
     looks_in: f32,      // seconds until it is seen again to where the two belong
     pub(crate) jump: f32, // seconds F has been held in the air; negative: not held since it was pressed there
     far: [Option<(i32, i32, Ctx)>; 2], // the generator's ground under an aircraft adrift far away, one for each kind
@@ -563,6 +564,7 @@ impl Flight {
             wrecked: [0.0; 2],
             left_for: [0.0; 2],
             fresh: [true; 2],
+            blown: [false; 2],
             looks_in: 0.0,
             jump: -1.0,
             far: [None, None],
@@ -597,6 +599,24 @@ impl Flight {
 
     pub fn crashed(&self) -> bool {
         self.placed && self.plane.crashed()
+    }
+
+    // An aircraft that has crashed goes up, once: with somebody in it where it hits, else when it is down. That place (game units), and
+    // whether somebody sat in it.
+    pub(crate) fn wreck_to_blow(&mut self) -> Option<([f64; 3], bool)> {
+        for rotor in [false, true] {
+            let k = rotor as usize;
+            let in_use = rotor == self.rotor;
+            let (plane, origin) = if in_use { (&self.plane, self.origin) } else { (&self.other.plane, self.other.origin) };
+            if !self.placed || !plane.crashed() {
+                self.blown[k] = false;
+            } else if !self.blown[k] && !self.adrift[k] {
+                self.blown[k] = true;
+                let at = [(origin.0 + plane.pos.x as f64) * GU, (origin.1 + plane.pos.z as f64) * GU, plane.pos.y as f64 * GU];
+                return Some((at, in_use && self.aboard));
+            }
+        }
+        None
     }
 
     // Moves the flight model's origin to the multiple of ORIGIN_STEP nearest the game point (gx, gy), with everything that is held in

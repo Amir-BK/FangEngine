@@ -3,6 +3,7 @@
 // in which no house loses a piece is as it was. Ours, not ZombieGame's.
 
 use survival::bag::{Entry, Stack};
+use survival::blast;
 use survival::breaking;
 use survival::building;
 use survival::collapse;
@@ -10,7 +11,7 @@ use survival::craft::{self, Output};
 use survival::foe;
 use survival::item::ItemId;
 use survival::loot;
-use survival::npcio::{Controls, GO_ON, TURN};
+use survival::npcio::{wrap, Controls, GO_ON, TURN};
 use survival::structure;
 use survival::timber;
 use fang::math::atan2;
@@ -53,6 +54,9 @@ const OUT_OF_STUBS: f64 = 24.0; // from the walls, where nothing of them stands 
 
 const KEEPS_OFF: f64 = 150.0; // NPCs do not stay nearer to the walls of a house that cracks or comes down
 const RUNS_TO: f64 = 250.0;   // and run so far from them
+const NOTICES_LIT: f64 = 420.0; // a lit thing this near is noticed, if it is seen or beeps,
+const LIES_FIRST: f64 = 0.5; // when it has lain so long,
+const RUNS_FROM: f64 = 460.0; // and they run this far from it
 pub(crate) const FLEES_IT: u8 = 250; // what their way is for then (none of npcio's places)
 
 // Of a house that is on its way down: whom it has hurt already, so that nobody is hurt again when it lies, and what will lie in its rubble then.
@@ -105,10 +109,48 @@ impl Collapses {
 }
 
 impl Survival {
-    // NPCs do not stay in or by a house that cracks or is on its way down. True while `n` is getting away from one.
+    // Where the nearest lit thing lies that `n` gets away from: one that has lain there half a second, near enough, and seen or heard to beep. Who
+    // runs already does not have to see it again.
+    fn npc_minds_lit(&mut self, world: &World, n: &Npc, fleeing: bool) -> Option<[f64; 3]> {
+        let p = n.place();
+        let eye = n.eye();
+        let mut best: Option<(f64, [f64; 3])> = None;
+        for k in 0..self.blasts.lit.len() {
+            let l = self.blasts.lit[k];
+            // (a pump, a car or a wreck that is about to go up is not seen to be)
+            if l.lies < LIES_FIRST || l.kind == blast::FUEL || l.kind == blast::CRASH {
+                continue;
+            }
+            let d = (l.at[0] - p[0]).hypot(l.at[1] - p[1]);
+            if d >= if fleeing { RUNS_FROM + 60.0 } else { NOTICES_LIT } || best.map_or(false, |b| d >= b.0) {
+                continue;
+            }
+            let beeps = l.kind == blast::PIPE_BOMB || l.kind == blast::CHARGE;
+            let ahead = || (wrap(atan2(-((l.at[0] - p[0]) as f32), -((l.at[1] - p[1]) as f32)) - n.look).abs() as f64) < n.skill.view;
+            if fleeing || beeps || (ahead() && self.npc_line(world, eye, [l.at[0], l.at[1], l.at[2] + 4.0])) {
+                best = Some((d, l.at));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    // NPCs do not stay by a thing that is about to go up, nor in or by a house that cracks or is on its way down. True while `n` is getting away
+    // from one.
     pub(crate) fn npc_flees(&mut self, world: &World, n: &mut Npc) -> bool {
         let p = n.place();
         let fleeing = n.going.goal.map_or(false, |g| g.what == FLEES_IT);
+        if let Some(at) = self.npc_minds_lit(world, n, fleeing) {
+            // straight away from it
+            let (dx, dy) = (p[0] - at[0], p[1] - at[1]);
+            let d = dx.hypot(dy);
+            let (ux, uy) = if d > 1.0 { (dx / d, dy / d) } else { (1.0, 0.0) };
+            let (x, y) = (at[0] + ux * RUNS_FROM, at[1] + uy * RUNS_FROM);
+            if !fleeing || n.going.goal.map_or(true, |g| (g.at[0] - x).abs().max((g.at[1] - y).abs()) > 100.0) {
+                n.going.go_to(Spot { what: FLEES_IT, id: 0, at: [x, y, world.footing(x, y)], worth: 1.0, side: 0 });
+                n.day.stop();
+            }
+            return true;
+        }
         // (who has run stays off until it lies, and does not turn back at the first step past the line)
         let keeps = if fleeing { RUNS_TO + KEEPS_OFF } else { KEEPS_OFF };
         let near = |s: &HouseSpec| housechange::over(s, p[0], p[1], keeps) && p[2] < s.top() + town::far_rise(s) + 30.0;

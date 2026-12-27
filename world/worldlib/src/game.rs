@@ -2386,6 +2386,11 @@ impl Game {
             s.thrown = self.thrown;
             self.thrown = 0.0;
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
+            // an aircraft that has crashed goes up (in the next step)
+            if let Some((at, aboard)) = self.flight.as_mut().and_then(|f| f.wreck_to_blow()) {
+                let by = if aboard { crate::survive_npcs::PLAYER } else { 0 };
+                s.light(survival::blast::CRASH, survival::item::GAS_BOTTLE, at, [0.0, 0.0, 0.0], 0.0, by);
+            }
             // a car that has run into zombies is that much slower (the step only reads the cars)
             if let Some(c) = self.cars.as_mut() {
                 if let Some(d) = c.driven.as_mut() {

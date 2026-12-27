@@ -728,6 +728,7 @@ impl Survival {
             }
         };
         self.npc_passed(from, end, by, met);
+        self.round_past(world, from, end, def.damage, by.by);
         // a bolt draws no streak
         if w != weapon::CROSSBOW {
             self.fight.tracers.push(Tracer { ax: muzzle[0], ay: muzzle[1], az: muzzle[2] as f32, bx: end[0], by: end[1], bz: end[2] as f32, ttl: TRACER_LIFE });

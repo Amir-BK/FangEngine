@@ -2,7 +2,12 @@
 // stands there, to what stands there and to what else can go up.
 
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_G};
-use fang::math::{cos, sin};
+use fang::math::{atan2, cos, sin, PI};
+use flightlib::model::Crash;
+use survival::craft::PROP_CAMPFIRE;
+use survival::mode::{ARCADE, HARDCORE};
+use survival::npc::{Level, Nature, Role};
+use survival::weapon;
 use survival::bag::Stack;
 use survival::blast;
 use survival::breaking;
@@ -17,11 +22,13 @@ use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, Cut, HouseWalk};
 use worldlib::obstacle::{Obstacle, KIND_TRUNK};
 use worldlib::survive::EventKind;
+use worldlib::survive_craft::CraftProp;
 use worldlib::survive_loot::Ground;
-use worldlib::survive_npcs::PLAYER;
+use worldlib::survive_npcs::{Newcomer, PLAYER};
 use worldlib::town::HouseSpec;
 
-use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
+use crate::fight::{aim_at, arm, hold_still};
+use crate::harness::{set_all_doors, frame, input, new_game, seen, survival, survival_mut, Check};
 
 // A quiet game with nobody near and nothing in the bag, on open ground.
 fn quiet() -> Game {
@@ -955,6 +962,432 @@ fn costs(c: &mut Check) {
     c.line(best[0].0 - quiet_frame < 8.0 && best[1].0 - quiet_frame < 1.0, "a charge between houses with 40 near takes under 8 ms, a grenade with 20 under 1 ms");
 }
 
+// What can go up besides what is thrown: a gas bottle that a round goes into, that burning petrol reaches or that stands by a campfire; a petrol
+// station's pumps; a car; a wreck of an aircraft.
+fn bottle(g: &mut Game, x: f64, y: f64) {
+    let z = g.world.footing(x, y);
+    let _ = survival_mut(g).loot.lay(x, y, z, Stack { item: item::GAS_BOTTLE, count: 1 }, Vec::new());
+}
+
+fn bottles(g: &Game) -> usize {
+    survival(g).loot.ground.iter().filter(|t| t.stack.item == item::GAS_BOTTLE).count()
+}
+
+// Seconds until something goes up, at most `most`: None if nothing does.
+fn goes_up_after(g: &mut Game, most: f64) -> Option<f64> {
+    for n in 0..(most * 60.0) as u32 {
+        whole(g);
+        frame(g, &input(0, 0));
+        if seen(g, EventKind::Explodes) > 0 {
+            return Some((n + 1) as f64 / 60.0);
+        }
+    }
+    None
+}
+
+fn settle(g: &mut Game, seconds: f64) {
+    for _n in 0..(seconds * 60.0) as u32 {
+        whole(g);
+        frame(g, &input(0, 0));
+    }
+}
+
+// Aims the pistol at the point and shoots until something goes up: how many shots it took.
+fn shoot_at(g: &mut Game, at: [f64; 3], most: u32) -> Option<u32> {
+    arm(g, weapon::PISTOL);
+    let z = g.world.footing(at[0], at[1]);
+    survival_mut(g).foes.spawn(foe::WALKER, at[0], at[1], z, 0.0, Mind::Idle, false);
+    aim_at(g, at[2] - z, BUTTON_RIGHT);
+    survival_mut(g).foes.list.clear();
+    for shot in 1..most + 1 {
+        whole(g);
+        frame(g, &input(0, BUTTON_RIGHT | BUTTON_LEFT));
+        let mut up = seen(g, EventKind::Explodes);
+        for _n in 0..30 {
+            whole(g);
+            frame(g, &input(0, BUTTON_RIGHT));
+            up += seen(g, EventKind::Explodes);
+        }
+        if up > 0 {
+            return Some(shot);
+        }
+    }
+    None
+}
+
+fn tank(g: &mut Game, at: [f64; 3]) {
+    let mut s = g.survival.take();
+    if let Some(s) = s.as_mut() {
+        s.tank_goes_up(&g.world, at, 0);
+    }
+    g.survival = s;
+}
+
+fn set_alight(c: &mut Check) {
+    let mut g = quiet();
+    let way = match lane(&mut g, 420.0) {
+        Some(w) => w,
+        None => return c.line(false, "there is open ground"),
+    };
+    let (x, y) = (g.ch.x + way.0 * 300.0, g.ch.y + way.1 * 300.0);
+    g.boom.yaw = atan2(-(way.0 as f32), -(way.1 as f32));
+    let z = g.world.footing(x, y);
+    let mut shots = Vec::new();
+    for flies in [false, true] {
+        g.set_ballistics(Some(flies));
+        bottle(&mut g, x, y);
+        let kills = survival(&g).kills;
+        let near = survival_mut(&mut g).foes.spawn(foe::WALKER, x + way.0 * 90.0, y + way.1 * 90.0, z, 0.0, Mind::Idle, false);
+        let _ = near;
+        arm(&mut g, weapon::PISTOL);
+        survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false);
+        aim_at(&mut g, 8.0, BUTTON_RIGHT);
+        survival_mut(&mut g).foes.list.clear();
+        survival_mut(&mut g).foes.spawn(foe::WALKER, x + way.0 * 90.0, y + way.1 * 90.0, z, 0.0, Mind::Idle, false);
+        let mut took = 0;
+        let mut up = 0;
+        while took < 4 && up == 0 {
+            took += 1;
+            for n in 0..30 {
+                whole(&mut g);
+                hold_still(&mut g);
+                frame(&mut g, &input(0, if n == 0 { BUTTON_RIGHT | BUTTON_LEFT } else { BUTTON_RIGHT }));
+                up += seen(&g, EventKind::Explodes);
+            }
+        }
+        shots.push((took, up, bottles(&g), survival(&g).kills - kills));
+        survival_mut(&mut g).foes.list.clear();
+        survival_mut(&mut g).fires.burning.clear();
+        settle(&mut g, 0.5);
+    }
+    g.set_ballistics(None);
+    println!("      (shots, blasts, bottles left, the shooter's kills: without ballistics {:?}, with {:?})", shots[0], shots[1]);
+    c.line(shots.iter().all(|s| s.0 <= 2 && s.1 == 1 && s.2 == 0 && s.3 == 1), "a round into a gas bottle sends it up, with and without ballistics, and the shooter gets the kills");
+
+    bottle(&mut g, x, y);
+    survival_mut(&mut g).set_fire(x + 40.0, y, z);
+    let after = goes_up_after(&mut g, 8.0);
+    c.line(after.map_or(false, |t| t >= 1.95 && t <= 4.1), &format!("burning petrol that reaches one sends it up after {:.2} s", after.unwrap_or(0.0)));
+    survival_mut(&mut g).fires.burning.clear();
+    settle(&mut g, 1.0);
+
+    let fire = |g: &mut Game, on: bool| {
+        let s = survival_mut(g);
+        s.craft.props.clear();
+        s.craft.props.push(CraftProp { id: 900, kind: PROP_CAMPFIRE, x: x + 30.0, y: y, z: z, yaw: 0.0, age: 0.0, hp: 10.0, on: on });
+    };
+    bottle(&mut g, x, y);
+    fire(&mut g, true);
+    let after = goes_up_after(&mut g, 25.0);
+    c.line(after.map_or(false, |t| (t - 20.0).abs() < 0.1), &format!("one by a lit campfire goes up after {:.2} s", after.unwrap_or(0.0)));
+    survival_mut(&mut g).fires.burning.clear();
+    bottle(&mut g, x, y);
+    fire(&mut g, true);
+    let early = goes_up_after(&mut g, 10.0);
+    fire(&mut g, false);
+    let put_out = goes_up_after(&mut g, 15.0);
+    fire(&mut g, true);
+    survival_mut(&mut g).craft.props[0].x = x + 60.0;
+    let far = goes_up_after(&mut g, 25.0);
+    c.line(early.is_none() && put_out.is_none() && far.is_none() && bottles(&g) == 1, "a fire that is put out in time, or 60 units off, leaves it");
+    survival_mut(&mut g).craft.props.clear();
+    survival_mut(&mut g).loot.ground.retain(|t| t.stack.item != item::GAS_BOTTLE);
+
+    // a car (the cars' side calls it)
+    let at = [x, y, z];
+    tank(&mut g, at);
+    let arcade = goes_up_after(&mut g, 0.5).is_some();
+    survival_mut(&mut g).fires.burning.clear();
+    settle(&mut g, 1.0);
+    survival_mut(&mut g).mode = HARDCORE;
+    tank(&mut g, at);
+    let hardcore = goes_up_after(&mut g, 0.5).is_some();
+    survival_mut(&mut g).mode = ARCADE;
+    c.line(arcade && !hardcore, "a car's tank goes up in arcade and not in hardcore");
+
+    // an aircraft that crashes
+    if let Some(f) = g.flight.as_mut() {
+        if f.placed {
+            f.plane.crash_into(Crash::Obstacle);
+        }
+    }
+    let placed = g.flight.as_ref().map_or(false, |f| f.placed);
+    let placed = placed
+        || (g.teleport_airfield() && {
+            settle(&mut g, 2.0);
+            if let Some(f) = g.flight.as_mut() {
+                f.plane.crash_into(Crash::Obstacle);
+            }
+            g.flight.as_ref().map_or(false, |f| f.placed)
+        });
+    if placed {
+        let mut up = 0;
+        for _n in 0..900 {
+            whole(&mut g);
+            frame(&mut g, &input(0, 0));
+            up += seen(&g, EventKind::Explodes);
+        }
+        c.line(up == 1, "a wreck of an aircraft goes up, once");
+    } else {
+        println!("      (no aircraft stands near the start: the wreck is not checked here)");
+    }
+}
+
+// The pumps of a station: their boxes, as the game keeps them.
+fn pumps_near(g: &Game) -> Vec<Obstacle> {
+    let mut list = Vec::new();
+    g.world.obstacles_near(g.ch.x, g.ch.y, 2500.0, &mut list);
+    list.retain(|o| o.hu == 13.0 && o.hv == 10.0);
+    list
+}
+
+fn pumps(c: &mut Check) {
+    let mut g = quiet();
+    let (hx, hy) = (g.ch.x, g.ch.y);
+    let mut found = pumps_near(&g);
+    for n in 0..120 {
+        if !found.is_empty() {
+            break;
+        }
+        let ring = n / 8 + 1;
+        let turn = (n % 8) as f32 * 0.785398;
+        g.teleport(hx + (cos(turn) as f64) * 4500.0 * ring as f64, hy + (sin(turn) as f64) * 4500.0 * ring as f64, 0.0);
+        for _k in 0..30 {
+            whole(&mut g);
+            frame(&mut g, &input(0, 0));
+        }
+        found = pumps_near(&g);
+    }
+    if found.is_empty() {
+        return c.line(false, "there is a petrol station");
+    }
+    // the player off to a side from which the first is seen
+    let p = found[0];
+    let mid = [p.x, p.y, p.z0 + 44.0];
+    let mut stood = false;
+    let mut scratch = Vec::new();
+    for k in 0..32 {
+        let a = 6.283185 * k as f32 / 32.0;
+        let (x, y) = (p.x + (cos(a) as f64) * 420.0, p.y + (sin(a) as f64) * 420.0);
+        g.teleport(x, y, 0.0);
+        settle(&mut g, 0.5);
+        let eye = [g.ch.x, g.ch.y, g.ch.z + 50.0];
+        let to = [mid[0] + (eye[0] - mid[0]) * 0.06, mid[1] + (eye[1] - mid[1]) * 0.06, mid[2]];
+        if g.world.sight_blocked(eye, to, &mut scratch).is_none() {
+            g.boom.yaw = atan2(-((p.x - g.ch.x) as f32), -((p.y - g.ch.y) as f32));
+            stood = true;
+            break;
+        }
+    }
+    if !stood {
+        return c.line(false, "a pump can be seen");
+    }
+    survival_mut(&mut g).foes.list.clear();
+    let took = shoot_at(&mut g, mid, 6);
+    let hulls = survival(&g).blasts.hulls.len();
+    let burns = survival(&g).fires.burning.iter().map(|f| f.lasts).fold(0.0, f64::max);
+    survival_mut(&mut g).set_fire(hx, hy, 0.0);
+    let bottle_burns = survival(&g).fires.burning.last().map_or(1.0, |f| f.lasts);
+    survival_mut(&mut g).fires.burning.pop();
+    c.line(took == Some(3) && hulls >= 1 && (burns - 2.0 * bottle_burns).abs() < 0.01, &format!("{:?} pistol rounds send a pump up; it leaves its hull and burns {:.0} s, twice a bottle's", took, burns));
+    // the other one is near enough to go with it
+    settle(&mut g, 1.0);
+    let both = survival(&g).blasts.hulls.len();
+    let gap = if found.len() > 1 { (found[1].x - p.x).hypot(found[1].y - p.y) } else { 0.0 };
+    let h = survival(&g).blasts.hulls.first().copied();
+    c.line(both == 2 && h.map_or(false, |h| h.hu == 13.0 && h.hv == 10.0 && h.high == 68.0), &format!("the other, {:.1} m off, goes with it", gap * 0.03));
+    survival_mut(&mut g).fires.burning.clear();
+    settle(&mut g, 1.0);
+    let again = shoot_at(&mut g, mid, 4);
+    survival_mut(&mut g).set_fire(p.x, p.y, p.z0 + 10.0);
+    let burnt = goes_up_after(&mut g, 6.0);
+    c.line(again.is_none() && burnt.is_none() && survival(&g).blasts.hulls.len() == 2, "a burnt-out pump goes up no more");
+}
+
+// A pipe bomb calls the dead off whom they hunt; people who are not players get away from what is lit.
+fn hunters(g: &mut Game, way: (f64, f64), from: f64, n: u32, pack: bool) -> Vec<u32> {
+    let mut ids = Vec::new();
+    for k in 0..n {
+        let side = (k as f64 - (n as f64 - 1.0) * 0.5) * 30.0;
+        let back = from + 20.0 * (k % 3) as f64;
+        let (x, y) = (g.ch.x + way.0 * back - way.1 * side, g.ch.y + way.1 * back + way.0 * side);
+        let z = g.world.footing(x, y);
+        let kind = if k == 0 { foe::BRUTE } else { foe::WALKER };
+        ids.push(survival_mut(g).foes.spawn(kind, x, y, z, 0.0, Mind::Hunt, pack));
+    }
+    ids
+}
+
+// Of those, how many are within `r` of (x, y).
+fn within(g: &Game, ids: &Vec<u32>, x: f64, y: f64, r: f64) -> usize {
+    survival(g).foes.list.iter().filter(|z| z.alive() && ids.contains(&z.id) && (z.x - x).hypot(z.y - y) < r).count()
+}
+
+fn lured(c: &mut Check) {
+    let mut g = quiet();
+    let way = match lane(&mut g, 420.0) {
+        Some(w) => w,
+        None => return c.line(false, "there is open ground"),
+    };
+    // a crowd hunting the player in the open, and one that has him within reach
+    let ids = hunters(&mut g, way, 270.0, 9, true);
+    let (bx, by) = (g.ch.x + way.0 * 390.0, g.ch.y + way.1 * 390.0);
+    let (cx, cy) = (g.ch.x - way.0 * 50.0, g.ch.y - way.1 * 50.0);
+    let z = g.world.footing(cx, cy);
+    let close = survival_mut(&mut g).foes.spawn(foe::WALKER, cx, cy, z, 0.0, Mind::Hunt, true);
+    let bz = g.world.footing(bx, by) + 3.0;
+    survival_mut(&mut g).light(blast::PIPE_BOMB, item::PIPE_BOMB, [bx, by, bz], [0.0, 0.0, 0.0], 30.0, PLAYER);
+    settle(&mut g, 0.8);
+    let early = within(&g, &ids, bx, by, 150.0);
+    settle(&mut g, 7.0);
+    let came = within(&g, &ids, bx, by, 130.0);
+    let stays = within(&g, &vec![close], g.ch.x, g.ch.y, 80.0);
+    println!("      ({} of 9 at it before it calls, {} after 7 s; the one at the player's side {} by him)", early, came, stays);
+    c.line(came == 9 && stays == 1, "a pipe bomb draws the crowd off the player, the brute too, and not the one that has him at hand");
+    survival_mut(&mut g).blasts.lit.clear();
+    survival_mut(&mut g).foes.list.clear();
+
+    // a grenade calls nobody
+    let ids = hunters(&mut g, way, 270.0, 9, true);
+    survival_mut(&mut g).light(blast::GRENADE, item::GRENADE, [bx, by, bz], [0.0, 0.0, 0.0], 30.0, PLAYER);
+    settle(&mut g, 4.0);
+    c.line(within(&g, &ids, bx, by, 130.0) == 0, "a grenade calls nobody");
+    survival_mut(&mut g).blasts.lit.clear();
+    survival_mut(&mut g).foes.list.clear();
+
+    // and they are gone with it: it goes up among them
+    let ids = hunters(&mut g, way, 270.0, 9, true);
+    let kills = survival(&g).kills;
+    survival_mut(&mut g).light(blast::PIPE_BOMB, item::PIPE_BOMB, [bx, by, bz], [0.0, 0.0, 0.0], 8.0, PLAYER);
+    settle(&mut g, 8.5);
+    let dead = survival(&g).kills - kills;
+    c.line(dead >= 7 && within(&g, &ids, bx, by, 1000.0) <= 2, &format!("and when it goes up {} of the 9 die of it", dead));
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).blasts.lit.clear();
+    survival_mut(&mut g).fires.burning.clear();
+
+    door_lured(c);
+}
+
+// A crowd beating on the player's door is called off it.
+fn door_lured(c: &mut Check) {
+    let mut g = quiet();
+    let face = match face_of(&mut g, breaking::SIDING, true).or_else(|| face_of(&mut g, breaking::RENDER, true)) {
+        Some(f) => f,
+        None => return c.line(false, "there is a home"),
+    };
+    let _ = face;
+    // an outer door of a home: the player inside it, the crowd outside
+    let mut chosen = None;
+    for s in g.world.slots.iter() {
+        for h in s.open.iter().filter(|h| s.live && h.spec.civic == 0) {
+            for w in h.cuts.iter().filter(|w| w.door && w.floor == 0) {
+                let (inward, edge) = window_side(h, w);
+                let mid = (w.lo + w.hi) * 0.5;
+                let spot = |d: f64| if w.along_i { to_world(&h.spec, mid, edge + inward * d) } else { to_world(&h.spec, edge + inward * d, mid) };
+                let low = if w.along_i { w.t0 < h.f0 + 1.0 || w.t1 > h.f1 - 1.0 } else { w.t0 < h.a0 + 1.0 || w.t1 > h.a1 - 1.0 };
+                if low && h.indoors(spot(60.0).0, spot(60.0).1, h.floor_z(0) + 2.0) && chosen.is_none() {
+                    chosen = Some((spot(60.0), spot(-60.0), spot(-420.0), h.floor_z(0)));
+                }
+            }
+        }
+    }
+    let (inside, out, far, floor) = match chosen {
+        Some(v) => v,
+        None => return c.line(false, "there is a home with a door"),
+    };
+    g.teleport(inside.0, inside.1, 0.0);
+    set_all_doors(&mut g, false);
+    settle(&mut g, 0.5);
+    let mut ids = Vec::new();
+    for k in 0..6 {
+        let side = (k as f64 - 2.5) * 14.0;
+        let dir = ((out.0 - inside.0) / 120.0, (out.1 - inside.1) / 120.0);
+        let (x, y) = (out.0 - dir.1 * side + dir.0 * (k % 2) as f64 * 25.0, out.1 + dir.0 * side + dir.1 * (k % 2) as f64 * 25.0);
+        let z = g.world.footing(x, y);
+        ids.push(survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Hunt, true));
+    }
+    let mut beat = 0;
+    for _n in 0..240 {
+        whole(&mut g);
+        frame(&mut g, &input(0, 0));
+        beat = beat.max(survival(&g).foes.list.iter().filter(|z| z.bash.beating()).count());
+    }
+    let at_door = within(&g, &ids, out.0, out.1, 110.0);
+    let z = g.world.footing(far.0, far.1);
+    survival_mut(&mut g).light(blast::PIPE_BOMB, item::PIPE_BOMB, [far.0, far.1, z + 3.0], [0.0, 0.0, 0.0], 30.0, PLAYER);
+    settle(&mut g, 9.0);
+    let came = within(&g, &ids, far.0, far.1, 160.0);
+    let beating = survival(&g).foes.list.iter().filter(|z| z.bash.beating()).count();
+    println!("      ({} at the door, {} beating on it; 9 s after the bomb {} by the bomb, {} beating; {} units from the door to it)", at_door, beat, came, beating, (far.0 - out.0).hypot(far.1 - out.1) as i64);
+    let _ = floor;
+    c.line(beat >= 1 && at_door >= 4 && came >= 5 && beating == 0, "and a crowd that beats on the player's door leaves it for the bomb");
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).blasts.lit.clear();
+}
+
+// A person who is not a player, `at` from the player's left or right, looking the way `yaw`.
+fn person(g: &mut Game, x: f64, y: f64, yaw: f32) -> u32 {
+    let z = g.world.footing(x, y);
+    let who = Newcomer { role: Role::Scavenger, nature: Nature::Friendly, level: Level::Veteran, band: 0, number: 0, at: [x, y, z], indoors: false, yaw: yaw, kit: false };
+    match g.survival.as_mut() {
+        Some(sv) => {
+            sv.npcs.on = true;
+            sv.npc_spawn(&g.world, who)
+        }
+        None => 0,
+    }
+}
+
+const FLEES_IT: u8 = 250; // (worldlib's survive_collapse.rs)
+
+// Did the person get away from what lay there lit at (x, y), how far it was from it in the end, and did it die?
+fn runs(kind: u8, what: item::ItemId, faces: bool) -> Option<(bool, f64, bool)> {
+    let mut g = quiet();
+    let way = lane(&mut g, 400.0)?;
+    let (px, py) = (g.ch.x + way.0 * 90.0, g.ch.y + way.1 * 90.0);
+    let (x, y) = (px + way.0 * 160.0, py + way.1 * 160.0);
+    // (a yaw looks along (-sin, -cos))
+    let at_it = atan2(-(way.0 as f32), -(way.1 as f32));
+    let id = person(&mut g, px, py, if faces { at_it + PI } else { at_it });
+    let id_at = |g: &Game| survival(g).npcs.at(id).map(|i| (survival(g).npcs.list[i].place(), survival(g).npcs.list[i].dead));
+    // (it looks towards (x, y) when `faces`)
+    let look = atan2(-((x - px) as f32), -((y - py) as f32));
+    if let Some(i) = survival(&g).npcs.at(id) {
+        survival_mut(&mut g).npcs.list[i].look = if faces { look } else { look + PI };
+    }
+    let z = g.world.footing(x, y) + 3.0;
+    survival_mut(&mut g).light(kind, what, [x, y, z], [0.0, 0.0, 0.0], 3.5, 0);
+    let mut fled = false;
+    for _n in 0..200 {
+        whole(&mut g);
+        if let Some(i) = survival(&g).npcs.at(id) {
+            // (it is held looking at the grenade, or away from it, until it has made up its mind)
+            if kind == blast::GRENADE && !fled {
+                survival_mut(&mut g).npcs.list[i].look = if faces { look } else { look + PI };
+            }
+        }
+        frame(&mut g, &input(0, 0));
+        // (what its way is for while it gets away: a number of its own)
+        fled = fled || survival(&g).npcs.at(id).map_or(false, |i| survival(&g).npcs.list[i].going.goal.map_or(false, |s| s.what == FLEES_IT));
+    }
+    let (p, _) = id_at(&g)?;
+    let far = (p[0] - x).hypot(p[1] - y);
+    settle(&mut g, 1.0);
+    let dead = id_at(&g).map_or(true, |v| v.1);
+    Some((fled, far, dead))
+}
+
+fn people(c: &mut Check) {
+    let seen = runs(blast::GRENADE, item::GRENADE, true);
+    let unseen = runs(blast::GRENADE, item::GRENADE, false);
+    let heard = runs(blast::CHARGE, item::CHARGE, false);
+    println!("      (from 160 units, got away, how far 3.3 s later, died: who sees a grenade {:?}; who has it behind him {:?}; who has a charge behind him {:?})", seen, unseen, heard);
+    c.line(seen.map_or(false, |r| r.0 && r.1 > 300.0 && !r.2), "a person runs from a grenade that lies where he sees it");
+    c.line(heard.map_or(false, |r| r.0 && r.1 > 300.0), "and from a charge that he hears beep behind him");
+    c.line(unseen.map_or(false, |r| !r.0), "a grenade behind his back he does not notice");
+}
+
 fn twice(c: &mut Check) {
     let run = || {
         let mut g = quiet();
@@ -989,5 +1422,9 @@ pub fn run(c: &mut Check) {
     things(c);
     charges(c);
     costs(c);
+    set_alight(c);
+    pumps(c);
+    lured(c);
+    people(c);
     twice(c);
 }

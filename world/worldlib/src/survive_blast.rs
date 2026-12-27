@@ -7,15 +7,16 @@ use fang::batch::Batch;
 use survival::bag::Stack;
 use survival::blast::{self, Blast, Throw};
 use survival::building::{self, SIDE};
+use survival::craft::PROP_CAMPFIRE;
 use survival::item::{self, ItemId};
-use survival::{breaking, camp, foe, structure, timber};
+use survival::{breaking, camp, foe, structure, timber, weapon};
 use worldgen::furnish::REMOVED;
 
 use crate::breakwall::{self, WallHit};
 use crate::doors::{self, DoorAt};
 use crate::fingerprint::Mix;
 use crate::housewalk::{self, enter_box, piece_block, to_local, to_world, Block, Cut, HouseWalk, STEP_UP};
-use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
 use crate::survive::{Aim, EventKind, Step, Survival, CAR_SHELTER};
 use crate::survive_debris::Debris;
 use crate::survive_harm::By;
@@ -38,6 +39,13 @@ const FLUNG: f32 = 175.0; // units a second the dead fly who stood where it kill
 const UPWARDS: f32 = 75.0; // and as many up
 const BITS: usize = 24; // flying pieces of what one blast breaks, or about
 const FELT: f64 = 8.0; // a wall is felt for its pieces so finely
+const BOTTLE: f64 = 17.0; // a gas bottle on the ground stands so high,
+const PIERCES: f64 = 5.0; // and a round that passes this near to its middle line goes into it
+const SKIN: f64 = 1.5; // a round that comes so near a pump's box has struck it,
+const PUMP_HOLDS: f64 = 2.5; // and so many pistol rounds' damage it takes: two do not do it, three do, also from a little off
+const SLOW: [f64; 2] = [2.0, 4.0]; // seconds until what burning petrol reaches goes up, least and most
+const WARMS: f64 = 40.0; // what stands so near a lit campfire
+const WARM: f64 = 20.0; // goes up after so many seconds
 
 // Something that will go up: it flies, rolls, lies, or sticks to a wall.
 #[derive(Clone, Copy)]
@@ -53,14 +61,71 @@ pub struct Lit {
     pub age: f64,     // seconds since it left the hand
     pub left: f64,    // seconds until it goes up
     pub by: u32,      // whose it is: PLAYER, an NPC's number, 0: nobody's
+    pub lies: f64,    // seconds it has lain still
 }
 
 // What a blast sets off.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum SetOff {
     Lit(u32, [f64; 3]),       // one that is lit already, by its number
     Ground(u32),              // a thing that lies on the ground, by its number
     Shelf(i64, i64, u64),     // one of a house's things
+    Pump([f64; 3]),           // a petrol pump, by its middle
+}
+
+// A pump that has gone up stands on, burnt out: its middle on the ground, half widths along the unit axis (ux, uy) and across it, its height.
+#[derive(Clone, Copy)]
+pub struct Hull {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub ux: f64,
+    pub uy: f64,
+    pub hu: f64,
+    pub hv: f64,
+    pub high: f64,
+}
+
+// A petrol pump, by its box: the two of a station (premises.rs) and the one of an airbase's fuel depot (airbase.rs).
+fn is_pump(o: &Obstacle) -> bool {
+    let tall = o.top - o.z0;
+    (o.kind == KIND_STAND && o.hu == 13.0 && o.hv == 10.0 && (tall - 78.0).abs() < 0.5) || (o.kind == KIND_FENCE && o.hu == 24.0 && o.hv == 16.0 && (tall - 70.0).abs() < 0.5)
+}
+
+fn pump_hull(o: &Obstacle) -> Hull {
+    let z = o.z0 + if o.kind == KIND_STAND { 10.0 } else { 8.0 }; // (its box begins a little under the ground)
+    Hull { x: o.x, y: o.y, z: z, ux: o.ux, uy: o.uy, hu: o.hu, hv: o.hv, high: o.top - z }
+}
+
+fn pump_middle(o: &Obstacle) -> [f64; 3] {
+    let h = pump_hull(o);
+    [h.x, h.y, h.z + h.high * 0.5]
+}
+
+// Is the point in the pump's box, `grow` wider all round?
+fn in_box(o: &Obstacle, p: [f64; 3], grow: f64) -> bool {
+    let (dx, dy) = (p[0] - o.x, p[1] - o.y);
+    (dx * o.ux + dy * o.uy).abs() <= o.hu + grow && (dy * o.ux - dx * o.uy).abs() <= o.hv + grow && p[2] >= o.z0 - grow && p[2] <= o.top + grow
+}
+
+// How near the way from a to b passes the upright line over `foot`, `high` long.
+fn passes(a: [f64; 3], b: [f64; 3], foot: [f64; 3], high: f64) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    // the nearest is where the way comes nearest to the line in plan, or to one of its ends
+    let flat = d[0] * d[0] + d[1] * d[1];
+    let mut tries = [0.0; 3];
+    tries[0] = if flat > 0.0 { ((foot[0] - a[0]) * d[0] + (foot[1] - a[1]) * d[1]) / flat } else { 0.0 };
+    for (k, z) in [foot[2], foot[2] + high].iter().enumerate() {
+        let long = flat + d[2] * d[2];
+        tries[k + 1] = if long > 0.0 { ((foot[0] - a[0]) * d[0] + (foot[1] - a[1]) * d[1] + (*z - a[2]) * d[2]) / long } else { 0.0 };
+    }
+    let mut best = 1.0e18;
+    for t in tries {
+        let t = t.max(0.0).min(1.0);
+        let p = [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t];
+        best = f64::min(best, upright(p, foot[0], foot[1], foot[2], high));
+    }
+    best
 }
 
 // Seconds until another goes up that stands at `at`: its place's, not the dice's.
@@ -99,11 +164,14 @@ pub struct Blasts {
     wait: f64,
     next: u32,
     spare: Option<Debris>, // takes what flies of the walls while a blast breaks them: it makes its own few
+    pub hulls: Vec<Hull>, // the pumps that have gone up
+    worn: Vec<(f64, f64, f64)>,  // pumps that rounds have gone into: where, and the damage so far
+    heats: Vec<(SetOff, f64)>,   // what stands by a campfire, and for how many seconds
 }
 
 impl Blasts {
     pub fn new() -> Blasts {
-        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1, spare: None }
+        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1, spare: None, hulls: Vec::new(), worn: Vec::new(), heats: Vec::new() }
     }
 
     // Are the hands at it (the buttons and the wheel are for this, then)?
@@ -120,6 +188,17 @@ impl Blasts {
                 m.long(l.v[k]);
             }
             m.long(l.left);
+        }
+        for h in self.hulls.iter() {
+            m.long(h.x);
+            m.long(h.y);
+        }
+        for w in self.worn.iter() {
+            m.long(w.0);
+            m.long(w.2);
+        }
+        for h in self.heats.iter() {
+            m.long(h.1);
         }
     }
 }
@@ -248,11 +327,36 @@ fn floor_between(world: &World, from: [f64; 3], to: [f64; 3]) -> bool {
     false
 }
 
+// Where the rays of a blast go out from, and the box it was in (a pump, a car), which is not in their way.
+#[derive(Clone, Copy)]
+struct Rays {
+    p: [f64; 3],
+    own: Option<Obstacle>,
+}
+
 // Is there nothing between them but what stands at `to` itself, within `own` of it?
-fn open_to(world: &World, from: [f64; 3], to: [f64; 3], own: f64, scratch: &mut Vec<Obstacle>) -> bool {
-    let len = apart(from, to);
+fn open_to(world: &World, rays: Rays, to: [f64; 3], own: f64, scratch: &mut Vec<Obstacle>) -> bool {
+    let mut from = rays.p;
+    let mut len = apart(from, to);
     if len <= own {
         return true;
+    }
+    // (on from the last of the way that is in what it went up in)
+    if let Some(o) = rays.own {
+        let mut leaves = 0.0;
+        for n in 1..33 {
+            let t = (2.0 * n as f64 / len).min(1.0);
+            if in_box(&o, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t], 0.5) {
+                leaves = (2.0 * (n + 1) as f64 / len).min(1.0);
+            }
+        }
+        for k in 0..3 {
+            from[k] += (to[k] - from[k]) * leaves;
+        }
+        len = apart(from, to);
+        if len <= own {
+            return true;
+        }
     }
     if let Some(t) = world.sight_blocked(from, to, scratch) {
         if t * len < len - own {
@@ -262,8 +366,10 @@ fn open_to(world: &World, from: [f64; 3], to: [f64; 3], own: f64, scratch: &mut 
     !floor_between(world, from, to)
 }
 
-// Where the rays of a blast go out from: over where it went off, and clear of what that was in (a pump, a car).
-fn rays_from(world: &World, at: [f64; 3], scratch: &mut Vec<Obstacle>) -> [f64; 3] {
+// The rays of a blast that goes off at `at`: from over it, and clear of what that was in.
+fn rays_from(world: &World, at: [f64; 3], scratch: &mut Vec<Obstacle>) -> Rays {
+    world.obstacles_near(at[0], at[1], 2.0, scratch);
+    let own = scratch.iter().find(|o| (o.kind == KIND_CAR || is_pump(o)) && in_box(o, at, 1.0)).copied();
     let mut p = [at[0], at[1], at[2] + RAISED];
     for _i in 0..12 {
         if !world.sight_blocked(p, [p[0] + 0.5, p[1], p[2]], scratch).map_or(false, |t| t <= 0.0) {
@@ -271,7 +377,7 @@ fn rays_from(world: &World, at: [f64; 3], scratch: &mut Vec<Obstacle>) -> [f64; 
         }
         p[2] += 8.0;
     }
-    p
+    Rays { p: p, own: own }
 }
 
 // How far one whose feet are at (x, y, z), so tall, is from it: from the nearest point of the line up through them.
@@ -280,7 +386,7 @@ fn upright(at: [f64; 3], x: f64, y: f64, z: f64, tall: f64) -> f64 {
 }
 
 // How much of them something is between: the rays to the chest and to the knees that are stopped.
-fn stopped(world: &World, from: [f64; 3], x: f64, y: f64, z: f64, tall: f64, scratch: &mut Vec<Obstacle>) -> u8 {
+fn stopped(world: &World, from: Rays, x: f64, y: f64, z: f64, tall: f64, scratch: &mut Vec<Obstacle>) -> u8 {
     let mut n = 0;
     for part in [0.7, 0.27] {
         n += if open_to(world, from, [x, y, z + tall * part], 2.0, scratch) { 0 } else { 1 };
@@ -307,7 +413,7 @@ struct Struck {
 }
 
 // The piece of a wall whose cut is `c`: how far it is from the blast, and whether the blast sees it (then its middle too).
-fn cut_met(world: &World, h: &HouseWalk, c: &Cut, at: [f64; 3], from: [f64; 3], most: f64, scratch: &mut Vec<Obstacle>) -> Option<(f64, [f64; 3])> {
+fn cut_met(world: &World, h: &HouseWalk, c: &Cut, at: [f64; 3], from: Rays, most: f64, scratch: &mut Vec<Obstacle>) -> Option<(f64, [f64; 3])> {
     let (a, f) = to_local(&h.spec, at[0], at[1]);
     let p = [a, f, at[2]];
     let b = doors::hole(c);
@@ -332,7 +438,7 @@ fn cut_met(world: &World, h: &HouseWalk, c: &Cut, at: [f64; 3], from: [f64; 3], 
 }
 
 // The windows and the pieces of the walls of one open house that the blast takes something from.
-fn walls_met(world: &World, slot: usize, house: usize, b: &Blast, at: [f64; 3], from: [f64; 3], out: &mut Vec<(WallHit, f64, [f64; 3])>, scratch: &mut Vec<Obstacle>) {
+fn walls_met(world: &World, slot: usize, house: usize, b: &Blast, at: [f64; 3], from: Rays, out: &mut Vec<(WallHit, f64, [f64; 3])>, scratch: &mut Vec<Obstacle>) {
     let h = &world.slots[slot].open[house];
     let (a, f) = to_local(&h.spec, at[0], at[1]);
     // the panes go as far as the blast hurts
@@ -383,7 +489,7 @@ fn walls_met(world: &World, slot: usize, house: usize, b: &Blast, at: [f64; 3], 
 }
 
 // Everything that stands there and takes something from it.
-fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: [f64; 3], scratch: &mut Vec<Obstacle>) -> Struck {
+fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scratch: &mut Vec<Obstacle>) -> Struck {
     let mut out = Struck { walls: Vec::new(), doors: Vec::new(), furniture: Vec::new(), forts: Vec::new(), cubes: Vec::new(), props: Vec::new(), things: Vec::new(), logs: Vec::new() };
     let door = blast::strength(breaking::DOOR);
     for i in 0..world.slots.len() {
@@ -469,7 +575,7 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: [f64; 3], 
         let def = building::def(c.kind);
         let full = blast::strength(def.stuff) * def.size;
         let part = if full > 0.0 { blast::rounds(b, apart(at, near)) / full } else { 0.0 };
-        if part > 0.0 && open_to(world, from, near_point(from, &cube, 2.0), 8.0, scratch) {
+        if part > 0.0 && open_to(world, from, near_point(from.p, &cube, 2.0), 8.0, scratch) {
             out.cubes.push(([c.x, c.y, c.z], part));
         }
     }
@@ -486,7 +592,7 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: [f64; 3], 
     let mut near: Vec<Obstacle> = Vec::new();
     world.obstacles_near(at[0], at[1], b.reach + 20.0, &mut near);
     for o in near.iter() {
-        if o.kind == KIND_CAR || o.kind == KIND_ROCK {
+        if o.kind == KIND_CAR || o.kind == KIND_ROCK || is_pump(o) {
             continue;
         }
         let (stuff, size) = match breakwall::stuff_of(o) {
@@ -509,7 +615,7 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: [f64; 3], 
         let way = away(at, o.x, o.y);
         // (a trunk stops the sight itself; a fence does not)
         let own = if o.kind == KIND_TRUNK { o.hu + 6.0 } else { 6.0 };
-        if part > 0.0 && open_to(world, from, [q[0], q[1], q[2].max(from[2] - RAISED + 4.0).min(o.top)], own, scratch) {
+        if part > 0.0 && open_to(world, from, [q[0], q[1], q[2].max(from.p[2] - RAISED + 4.0).min(o.top)], own, scratch) {
             out.things.push((*o, stuff, size, part, way));
         }
     }
@@ -646,6 +752,7 @@ impl Survival {
         if let Some(what) = out.filter(|w| *w != item::FIRE_BOTTLE) {
             self.let_go(s, world, what);
         }
+        self.heat_step(s.dt, world);
         if self.blasts.lit.is_empty() {
             return;
         }
@@ -655,6 +762,7 @@ impl Survival {
             let was = l.left;
             l.age += s.dt;
             l.left -= s.dt;
+            l.lies = if l.v == [0.0, 0.0, 0.0] { l.lies + s.dt } else { 0.0 };
             if l.v != [0.0, 0.0, 0.0] {
                 let struck = fly(world, &mut l.at, &mut l.v, &blast::throw(l.what), s.dt, &mut scratch);
                 l.roll += (l.v[0] * l.v[0] + l.v[1] * l.v[1]).sqrt() * s.dt * 0.03;
@@ -722,7 +830,7 @@ impl Survival {
         let id = self.blasts.next;
         self.blasts.next = id.wrapping_add(1);
         let yaw = fang::math::atan2(-v[0] as f32, -v[1] as f32) as f64;
-        self.blasts.lit.push(Lit { id: id, kind: kind, what: what, at: at, v: v, off: [0.0, 0.0, 1.0], yaw: yaw, roll: 0.0, age: 0.0, left: left, by: by });
+        self.blasts.lit.push(Lit { id: id, kind: kind, what: what, at: at, v: v, off: [0.0, 0.0, 1.0], yaw: yaw, roll: 0.0, age: 0.0, left: left, by: by, lies: 0.0 });
     }
 
     // Something of this kind goes up at `at`, lit by `by`. The one way for all of them, and all of it in this step: first the living are hurt, as the
@@ -736,6 +844,18 @@ impl Survival {
         self.event(EventKind::Explodes, at[0], at[1], at[2], kind as f64);
         self.foes.noise(at[0], at[1], at[2], b.heard);
         let mut scratch = std::mem::replace(&mut self.scratch, Vec::new());
+        // the pump it is, if it is one that goes up: burnt out from now on
+        let mut pump = false;
+        if kind == blast::FUEL {
+            world.obstacles_near(at[0], at[1], 30.0, &mut scratch);
+            for o in scratch.iter() {
+                if is_pump(o) && in_box(o, at, 1.0) && !self.gone_up(o) {
+                    self.blasts.hulls.push(pump_hull(o));
+                    self.blasts.worn.retain(|w| (w.0, w.1) != (o.x, o.y));
+                    pump = true;
+                }
+            }
+        }
         let from = rays_from(world, at, &mut scratch);
         let hit = struck(world, self, &b, at, from, &mut scratch);
         let sets_off = self.blast_sets_off(world, &b, at, from, &mut scratch);
@@ -745,12 +865,12 @@ impl Survival {
         self.blast_lights(sets_off, by);
         if b.burns > 0.0 {
             let ground = world.stand(at[0], at[1], at[2]);
-            self.burn_at(at[0], at[1], ground, b.burns, 1.0);
+            self.burn_at(at[0], at[1], ground, b.burns, if pump { 2.0 } else { 1.0 });
         }
     }
 
     // Everybody who is there: the player, people who are not players, zombies.
-    fn blast_living(&mut self, world: &World, b: &Blast, at: [f64; 3], from: [f64; 3], by: u32) {
+    fn blast_living(&mut self, world: &World, b: &Blast, at: [f64; 3], from: Rays, by: u32) {
         let mut scratch = std::mem::replace(&mut self.scratch, Vec::new());
         let p = self.player;
         let tall = timber::TALL + (timber::PRONE - timber::TALL) * p.low;
@@ -1014,8 +1134,16 @@ impl Survival {
 
     // What it sets off: what is lit and stands where it kills goes up too, and charges and gas bottles that lie there. Each after its own time, by
     // its place.
-    fn blast_sets_off(&mut self, world: &World, b: &Blast, at: [f64; 3], from: [f64; 3], scratch: &mut Vec<Obstacle>) -> Vec<SetOff> {
+    fn blast_sets_off(&mut self, world: &World, b: &Blast, at: [f64; 3], from: Rays, scratch: &mut Vec<Obstacle>) -> Vec<SetOff> {
         let mut out = Vec::new();
+        let mut pumps = Vec::new();
+        world.obstacles_near(at[0], at[1], b.kills + 30.0, &mut pumps);
+        for o in pumps.iter() {
+            let mid = pump_middle(o);
+            if is_pump(o) && !self.gone_up(o) && apart(at, mid) <= b.kills && open_to(world, from, mid, 30.0, scratch) {
+                out.push(SetOff::Pump(mid));
+            }
+        }
         for l in self.blasts.lit.iter() {
             if apart(at, l.at) <= b.kills && open_to(world, from, [l.at[0], l.at[1], l.at[2] + 2.0], 4.0, scratch) {
                 out.push(SetOff::Lit(l.id, l.at));
@@ -1039,7 +1167,12 @@ impl Survival {
 
     fn blast_lights(&mut self, list: Vec<SetOff>, by: u32) {
         for one in list.iter() {
+            // (one for which there is no room among the lit stays where it lies)
+            if self.blasts.lit.len() >= MOST {
+                break;
+            }
             match *one {
+                SetOff::Pump(mid) => self.light_pump(mid, chain_after(mid), by),
                 SetOff::Lit(id, at) => {
                     let soon = chain_after(at);
                     for l in self.blasts.lit.iter_mut() {
@@ -1051,31 +1184,171 @@ impl Survival {
                 SetOff::Ground(id) => {
                     if let Some(n) = self.loot.ground.iter().position(|g| g.id == id) {
                         let g = self.loot.ground.remove(n);
-                        self.lit_where_it_lies(g.stack, [g.x, g.y, g.z], by);
+                        let soon = chain_after([g.x, g.y, g.z]);
+                        self.lit_where_it_lies(g.stack, [g.x, g.y, g.z], soon, by);
                     }
                 }
                 SetOff::Shelf(hx, hy, id) => {
                     if let Some(t) = self.loot.shelves.thing(hx, hy, id) {
-                        let _ = self.loot.shelves.took(hx, hy, id, t.stack.count);
-                        self.lit_where_it_lies(t.stack, [t.x, t.y, t.z], by);
+                        self.set_off(*one, chain_after([t.x, t.y, t.z]), by);
                     }
                 }
             }
         }
     }
 
-    // A charge or a gas bottle that lay at `at` (its bottom) is lit: one for each of a stack, one after another.
-    fn lit_where_it_lies(&mut self, stack: Stack, at: [f64; 3], by: u32) {
+    // A charge or a gas bottle that lay at `at` (its bottom) is lit: one for each of a stack, one after another, the first in `soon` seconds.
+    fn lit_where_it_lies(&mut self, stack: Stack, at: [f64; 3], soon: f64, by: u32) {
         let kind = if stack.item == item::CHARGE { blast::CHARGE } else { blast::GAS };
-        let soon = chain_after(at);
         for n in 0..stack.count.min(4) {
             let mid = [at[0], at[1], at[2] + blast::throw(stack.item).half];
             self.light(kind, stack.item, mid, [0.0, 0.0, 0.0], soon + (n as f64) * blast::CHAIN[0], by);
         }
     }
 
+    fn gone_up(&self, o: &Obstacle) -> bool {
+        self.blasts.hulls.iter().any(|h| h.x == o.x && h.y == o.y)
+    }
+
+    // The pump whose middle is `mid` is to go up in `left` seconds (or sooner, if it was to already).
+    fn light_pump(&mut self, mid: [f64; 3], left: f64, by: u32) {
+        for l in self.blasts.lit.iter_mut() {
+            if l.kind == blast::FUEL && apart(l.at, mid) < 20.0 {
+                if left < l.left {
+                    l.left = left;
+                    l.by = by;
+                }
+                return;
+            }
+        }
+        self.light(blast::FUEL, item::GAS_BOTTLE, mid, [0.0, 0.0, 0.0], left, by);
+    }
+
+    // One that stands or lies (a gas bottle, a pump) is to go up in `left` seconds.
+    fn set_off(&mut self, one: SetOff, left: f64, by: u32) {
+        match one {
+            SetOff::Pump(mid) => self.light_pump(mid, left, by),
+            SetOff::Ground(id) => {
+                if let Some(n) = self.loot.ground.iter().position(|g| g.id == id) {
+                    let g = self.loot.ground.remove(n);
+                    self.lit_where_it_lies(g.stack, [g.x, g.y, g.z], left, by);
+                }
+            }
+            SetOff::Shelf(hx, hy, id) => {
+                if let Some(t) = self.loot.shelves.thing(hx, hy, id) {
+                    let _ = self.loot.shelves.took(hx, hy, id, t.stack.count);
+                    self.lit_where_it_lies(t.stack, [t.x, t.y, t.z], left, by);
+                }
+            }
+            SetOff::Lit(..) => {}
+        }
+    }
+
+    // The gas bottles that stand on the ground or a floor: each with its foot.
+    fn bottles(&self, out: &mut Vec<(SetOff, [f64; 3])>) {
+        for g in self.loot.ground.iter().filter(|g| g.stack.item == item::GAS_BOTTLE) {
+            out.push((SetOff::Ground(g.id), [g.x, g.y, g.z]));
+        }
+        for h in self.loot.shelves.houses.iter() {
+            for t in h.things.iter().filter(|t| t.stack.item == item::GAS_BOTTLE && t.stack.count > 0) {
+                out.push((SetOff::Shelf(h.hx, h.hy, t.id), [t.x, t.y, t.z]));
+            }
+        }
+    }
+
+    // A round (or a pellet) has gone from a to b with so much damage in it: a gas bottle that it passed through goes up, and a pump takes it.
+    pub(crate) fn round_past(&mut self, world: &World, a: [f64; 3], b: [f64; 3], damage: f64, by: u32) {
+        let mut near = Vec::new();
+        self.bottles(&mut near);
+        for (one, foot) in near {
+            if passes(a, b, foot, BOTTLE) <= PIERCES {
+                self.set_off(one, 0.0, by);
+            }
+        }
+        let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let mut scratch = std::mem::replace(&mut self.scratch, Vec::new());
+        world.obstacles_near(mid[0], mid[1], apart(a, b) * 0.5 + 30.0, &mut scratch);
+        let mut seen: Vec<(f64, f64)> = Vec::new(); // (a pump by the edge of a chunk may be kept by both)
+        for o in scratch.iter() {
+            if !is_pump(o) || self.gone_up(o) || in_box(o, a, SKIN) || seen.contains(&(o.x, o.y)) {
+                continue; // (a way that begins in it was counted when it came in)
+            }
+            seen.push((o.x, o.y));
+            let local = |p: [f64; 3]| [(p[0] - o.x) * o.ux + (p[1] - o.y) * o.uy, (p[1] - o.y) * o.ux - (p[0] - o.x) * o.uy, p[2]];
+            let body = Block { a0: -o.hu, a1: o.hu, f0: -o.hv, f1: o.hv, z0: o.z0, z1: o.top };
+            if !in_box(o, b, SKIN) && enter_box(local(a), local(b), &body, SKIN) >= 1.0 {
+                continue;
+            }
+            let n = match self.blasts.worn.iter().position(|w| (w.0, w.1) == (o.x, o.y)) {
+                Some(n) => n,
+                None => {
+                    self.blasts.worn.push((o.x, o.y, 0.0));
+                    self.blasts.worn.len() - 1
+                }
+            };
+            self.blasts.worn[n].2 += damage;
+            if self.blasts.worn[n].2 >= PUMP_HOLDS * weapon::def(weapon::PISTOL).damage {
+                self.light_pump(pump_middle(o), 0.0, by);
+            }
+        }
+        self.scratch = scratch;
+    }
+
+    // What burning petrol has reached goes up after a while, and what stands by a lit campfire after a longer one.
+    fn heat_step(&mut self, dt: f64, world: &World) {
+        let campfires = self.craft.props.iter().any(|p| p.kind == PROP_CAMPFIRE && p.on);
+        if self.fires.burning.is_empty() && !campfires {
+            self.blasts.heats.clear();
+            return;
+        }
+        let mut near = Vec::new();
+        self.bottles(&mut near);
+        let mut scratch = std::mem::replace(&mut self.scratch, Vec::new());
+        // (and the pumps round each of the fires)
+        let mut round: Vec<(f64, f64, f64)> = self.fires.burning.iter().map(|f| (f.x, f.y, f.wide)).collect();
+        round.extend(self.craft.props.iter().filter(|p| p.kind == PROP_CAMPFIRE && p.on).map(|p| (p.x, p.y, WARMS)));
+        for (x, y, r) in round {
+            world.obstacles_near(x, y, r + 20.0, &mut scratch);
+            for o in scratch.iter() {
+                if is_pump(o) && !self.gone_up(o) {
+                    let mid = pump_middle(o);
+                    if !near.iter().any(|n| n.0 == SetOff::Pump(mid)) {
+                        near.push((SetOff::Pump(mid), [o.x, o.y, pump_hull(o).z]));
+                    }
+                }
+            }
+        }
+        self.scratch = scratch;
+        let mut heats = Vec::new();
+        for (one, foot) in near {
+            // (how far it stands from a pump's side, not from its middle)
+            let girth = if let SetOff::Pump(_) = one { 16.0 } else { 0.0 };
+            let within = |x: f64, y: f64, z: f64, r: f64| (foot[0] - x) * (foot[0] - x) + (foot[1] - y) * (foot[1] - y) < (r + girth) * (r + girth) && (foot[2] - z).abs() < 60.0;
+            if self.fires.burning.iter().any(|f| within(f.x, f.y, f.z, f.wide * f.strength())) {
+                let n = mix(mix(foot[0] as i64 as u32, foot[1] as i64 as u32), foot[2] as i64 as u32) % 1000;
+                self.set_off(one, SLOW[0] + (SLOW[1] - SLOW[0]) * (n as f64) / 1000.0, 0);
+            } else if self.craft.props.iter().any(|p| p.kind == PROP_CAMPFIRE && p.on && within(p.x, p.y, p.z, WARMS)) {
+                let so_far = self.blasts.heats.iter().find(|h| h.0 == one).map_or(0.0, |h| h.1) + dt;
+                if so_far >= WARM {
+                    self.set_off(one, 0.0, 0);
+                } else {
+                    heats.push((one, so_far));
+                }
+            }
+        }
+        self.blasts.heats = heats;
+    }
+
+    // A car that has burned long enough goes up (for the cars' side to call): where it is, and whose doing it was.
+    pub fn tank_goes_up(&mut self, _world: &World, at: [f64; 3], by: u32) {
+        if self.mode.tanks {
+            self.light(blast::FUEL, item::GAS_BOTTLE, at, [0.0, 0.0, 0.0], 0.0, by);
+        }
+    }
+
     pub fn blast_props(&self, ox: f64, oy: f64, out: &mut Batch) {
-        for l in self.blasts.lit.iter() {
+        // (a pump, a car or a wreck that is about to go up is there already)
+        for l in self.blasts.lit.iter().filter(|l| l.kind != blast::FUEL && l.kind != blast::CRASH) {
             let low = l.at[2] - blast::throw(l.what).half;
             crate::survive_loot::shape(out, l.at[0] - ox, l.at[1] - oy, low, (l.yaw + l.roll) as f32, l.what);
         }
