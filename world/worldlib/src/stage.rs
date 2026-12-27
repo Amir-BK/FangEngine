@@ -367,7 +367,8 @@ impl Stage {
         if let Some((v, _)) = self.actors[i].sits {
             // whoever has something to do on foot gets out, as soon as the vehicle stands
             let r = &self.rollers[v];
-            let stands = r.speed < 0.3 * M && has_round(world, r.at[0], r.at[1]) && r.at[2] - r.gear - ground(world, r.at[0], r.at[1]) < 1.2 * M;
+            let under_way = r.want > 0.0 && r.path.map_or(false, |p| self.paths[p].closed || r.through || r.s < self.paths[p].length());
+            let stands = !under_way && r.speed < 0.3 * M && has_round(world, r.at[0], r.at[1]) && r.at[2] - r.gear - ground(world, r.at[0], r.at[1]) < 1.2 * M;
             let on_foot = matches!(order, Order::Leave | Order::To(..) | Order::Along(..) | Order::Fight) || matches!(order, Order::Board(w, _) if w != v);
             if stands && on_foot {
                 self.get_out(s, world, i);
