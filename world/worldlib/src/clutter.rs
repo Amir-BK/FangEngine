@@ -923,67 +923,46 @@ fn suitcase(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
     s
 }
 
-// A garment lying spread: its body and two arms, one of them bent. `z`: it lies this high.
-fn spread(s: &mut Shape, q: &Pose, z: f64, col: Color, dice: &mut Dice) {
-    let under = [0.0, 0.0, z - 3.0];
-    let waist = dice.between(-1.5, 1.5);
-    s.quad(q, [[-5.0, -7.0, z], [5.0, -8.0, z], [4.0 + waist, 5.0, z + 0.3], [-4.5 + waist, 6.0, z + 0.3]], under, col, MAT_PLAIN);
-    // the neck
-    s.tri(q, [[-2.2, 5.9 + 0.1, z + 0.3], [1.8, 5.2 + 0.1, z + 0.3], [0.0, 2.5, z + 0.7]], under, col.scaled(0.55), MAT_PLAIN);
-    let dark = col.scaled(0.86);
-    let out = dice.between(10.0, 14.0);
-    let low = dice.between(-6.0, 3.0);
-    s.quad(q, [[4.3, 4.0, z + 0.55], [out, low, z + 0.55], [out - 1.0, low - 3.0, z + 0.55], [4.3, 0.0, z + 0.55]], under, dark, MAT_PLAIN);
-    let far = dice.between(9.0, 12.0);
-    s.quad(q, [[-4.4, 4.5, z + 0.55], [-far, 6.5, z + 0.55], [-far - 1.0, 3.0, z + 0.55], [-4.6, 0.5, z + 0.55]], under, dark, MAT_PLAIN);
-    s.quad(q, [[-far + 0.5, 6.3, z + 0.8], [-far - 3.5, -1.0, z + 0.8], [-far - 6.0, 1.0, z + 0.8], [-far - 1.0, 4.0, z + 0.8]], under, dark, MAT_PLAIN);
-}
-
-// A pair of trousers thrown down: the waist, and two legs apart with their knees bent.
-fn trousers(s: &mut Shape, q: &Pose, z: f64, col: Color, dice: &mut Dice) {
-    let under = [0.0, 0.0, z - 3.0];
-    s.quad(q, [[-4.0, -2.0, z], [4.0, -2.0, z], [3.8, 2.5, z + 0.2], [-3.8, 2.5, z + 0.2]], under, col.scaled(0.85), MAT_PLAIN);
-    for side in [-1.0, 1.0] {
-        let knee = [side * dice.between(3.5, 7.0), dice.between(9.0, 12.0)];
-        let foot = [knee[0] + side * dice.between(-2.0, 4.0), knee[1] + dice.between(7.0, 10.0)];
-        s.quad(q, [[side * 0.4, 2.5, z + 0.45], [side * 3.9, 2.5, z + 0.45], [knee[0] + side * 1.8, knee[1], z + 0.45], [knee[0] - side * 1.6, knee[1], z + 0.45]], under, col, MAT_PLAIN);
-        s.quad(q, [[knee[0] - side * 1.6, knee[1], z + 0.7], [knee[0] + side * 1.8, knee[1], z + 0.7], [foot[0] + side * 1.5, foot[1], z + 0.7], [foot[0] - side * 1.3, foot[1], z + 0.7]], under, col.scaled(1.12), MAT_PLAIN);
-    }
-}
-
-// Clothes pulled out and left: a low rumpled heap, a shirt and a pair of trousers beside it.
+// Clothes pulled out and left in a heap: one rumple of cloth in three colours, its hem along the floor and its middle in folds. (None
+// is laid out by itself: that would pass for a garment to pick up.)
 fn clothes(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
     let mut s = Shape::new();
-    let dyes = [0x66798d, 0x8d6658, 0xa09478, 0x707d5c, 0x85647a, 0xaaa48f];
+    let dyes = [0x66747f, 0x80665a, 0x938a75, 0x687055, 0x74606e, 0xa29d89];
     let q = q.moved(0.0, 0.0, 0.0, dice.between(-0.9, 0.9));
     let first = (dice.next() * 6.0) as usize;
     let dye = |i: usize| pal.hex(dyes[(first + i) % 6]);
-    // the heap: two rings of folds, low and uneven
-    let heap = q.moved(-7.0, 0.0, 0.0, dice.between(-3.14, 3.14));
-    let mut outer = [[0.0f64; 3]; 8];
-    let mut inner = [[0.0f64; 3]; 8];
-    for i in 0..8 {
-        let t = i as f64 * 0.78539816339;
-        let r = dice.between(7.0, 11.5);
-        outer[i] = [r * js_cos(t), r * 0.75 * js_sin(t), ABOVE];
-        let t = t + dice.between(0.1, 0.6);
-        let r = dice.between(2.5, 6.0);
-        inner[i] = [r * js_cos(t), r * 0.75 * js_sin(t), if i % 2 == 0 { dice.between(3.6, 5.2) } else { dice.between(1.4, 2.6) }];
+    let high = dice.between(5.0, 6.5);
+    let mut p = [[0.0f64; 3]; 30];
+    for j in 0..5 {
+        for i in 0..6 {
+            let x = -14.0 + 5.6 * i as f64 + dice.between(-1.6, 1.6);
+            let y = -9.0 + 4.5 * j as f64 + dice.between(-1.3, 1.3);
+            let edge = i == 0 || i == 5 || j == 0 || j == 4;
+            // (the corners are drawn in: nothing laid out has this shape)
+            let pull = if (i == 0 || i == 5) && (j == 0 || j == 4) { dice.between(0.75, 0.88) } else { 1.0 };
+            let up = if edge { dice.between(0.0, 0.15) } else if (i + j) % 2 == 0 { high * dice.between(0.75, 1.0) } else { high * dice.between(0.35, 0.65) };
+            p[j * 6 + i] = [x * pull, y * pull, ABOVE + up];
+        }
     }
-    let top = [dice.between(-2.0, 2.0), dice.between(-1.5, 1.5), 3.4];
-    for i in 0..8 {
-        let j = (i + 1) % 8;
-        let col = dye(i / 3);
-        let col = if i % 2 == 0 { col } else { col.scaled(0.74) };
-        s.tri(&heap, [outer[i], outer[j], inner[i]], [0.0, 0.0, -3.0], col, MAT_PLAIN);
-        s.tri(&heap, [outer[j], inner[j], inner[i]], [0.0, 0.0, -3.0], col.scaled(1.12), MAT_PLAIN);
-        s.tri(&heap, [inner[i], inner[j], top], [0.0, 0.0, -3.0], dye((i + 1) / 3).scaled(0.9), MAT_PLAIN);
+    let under = [0.0, 0.0, -6.0];
+    for j in 0..4 {
+        for i in 0..5 {
+            let n = j * 6 + i;
+            let garment = if i + j / 2 < 3 { 0 } else if i + j / 2 < 5 { 1 } else { 3 };
+            // (one colour for both halves: where a cell folds over they would flicker)
+            let c = if (i + j) % 2 == 0 { dye(garment) } else { dye(garment).scaled(0.78) };
+            s.tri(&q, [p[n], p[n + 1], p[n + 7]], under, c, MAT_PLAIN);
+            s.tri(&q, [p[n], p[n + 7], p[n + 6]], under, c, MAT_PLAIN);
+        }
     }
-    let shirt = q.moved(9.0, -2.0, 0.0, dice.between(-1.0, 1.0));
-    spread(&mut s, &shirt, ABOVE + 0.3, dye(5), dice);
-    if dice.next() < 0.6 {
-        let legs = q.moved(dice.between(-6.0, 6.0), 8.0, 0.0, dice.between(-1.6, -0.9));
-        trousers(&mut s, &legs, ABOVE + 1.4, dye(3).scaled(0.9), dice);
+    // a sleeve and a leg trail out of it onto the floor
+    for i in 0..2 {
+        let col = dye(if i == 0 { 1 } else { 4 }).scaled(0.9);
+        let at = q.moved(if i == 0 { -9.0 } else { 6.0 }, 4.0, 0.0, if i == 0 { dice.between(0.3, 1.0) } else { dice.between(-1.0, -0.2) });
+        let (z, low) = (high * 0.6 + 0.4 * i as f64, ABOVE + 0.5 + 0.3 * i as f64);
+        let bend = dice.between(-4.0, 4.0);
+        s.quad(&at, [[-3.0, 0.0, z], [3.0, 0.0, z], [bend + 2.6, 8.0, low], [bend - 2.6, 8.0, low]], [0.0, 4.0, -6.0], col, MAT_PLAIN);
+        s.quad(&at, [[bend - 2.6, 8.0, low], [bend + 2.6, 8.0, low], [bend * 2.0 + 2.1, 14.0, low], [bend * 2.0 - 2.1, 14.0, low]], [bend, 11.0, -6.0], col.scaled(1.12), MAT_PLAIN);
     }
     s
 }
@@ -1317,16 +1296,42 @@ fn floor_of(h: &HouseWalk, pieces: &Vec<Piece>, k: usize) -> (Floor, Vec<usize>)
     let (nx, ny) = (((a1 - a0) / STEP).ceil() as usize, ((f1 - f0) / STEP).ceil() as usize);
     let mut g = Floor { a0: a0, f0: f0, nx: nx, ny: ny, free: vec![true; nx * ny] };
     let z = h.floor_z(k);
-    for i in 0..h.solid.len() {
-        let b = h.solid[i];
-        if b.z0 < z + 50.0 && b.z1 > z + 8.0 {
+    // the walls with their doorways cut out of them, as they were built: a wall broken since moves nothing
+    for i in 0..h.walls.len() {
+        let w = h.walls[i];
+        if w.floor != k {
+            continue;
+        }
+        let (mut from, to) = if w.along_i { (w.b.a0, w.b.a1) } else { (w.b.f0, w.b.f1) };
+        let (q0, q1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
+        while from < to - 0.1 {
+            // the next doorway along it
+            let mut next = (to, to);
+            for n in 0..h.cuts.len() {
+                let c = h.cuts[n];
+                if c.door && c.floor == k && c.along_i == w.along_i && c.t1.min(q1) - c.t0.max(q0) > 0.5 && c.hi > from && c.lo < next.0 {
+                    next = (c.lo, c.hi);
+                }
+            }
+            let end = next.0.min(to);
+            if end > from + 0.1 {
+                g.shut(&if w.along_i { Block::new(from, end, w.b.f0, w.b.f1, w.b.z0, w.b.z1) } else { Block::new(w.b.a0, w.b.a1, from, end, w.b.z0, w.b.z1) });
+            }
+            from = next.1;
+        }
+    }
+    // the leaves that stand free are in a walker's way, those against a wall are not
+    for i in 0..h.leaves.len() {
+        let b = h.leaves[i].b;
+        if h.leaves[i].floor == k && h.solid.iter().any(|q| q.a0 == b.a0 && q.a1 == b.a1 && q.f0 == b.f0 && q.f1 == b.f1 && q.z0 == b.z0 && q.z1 == b.z1) {
             g.shut(&b);
         }
     }
     for i in 0..pieces.len() {
         let p = &pieces[i];
         let b = piece_block(&h.spec, p);
-        if p.floor == k && p.state != PLACED && b.z1 > z + 8.0 {
+        // (only what stops a walker)
+        if p.floor == k && p.blocks && p.state != PLACED && b.z0 < z + 50.0 && b.z1 > z + 8.0 {
             g.shut(&b);
         }
     }
@@ -1414,7 +1419,7 @@ fn half_of(kind: u8) -> f64 {
     match kind {
         BOX => 13.0,
         SUITCASE => 15.0,
-        CLOTHES => 24.0,
+        CLOTHES => 21.0,
         ROLL => 27.0,
         BOARDS => 28.0,
         BOOKS => 16.0,

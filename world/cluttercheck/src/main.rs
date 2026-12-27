@@ -12,6 +12,7 @@
 //   budget   more triangles than a storey or a house may have
 //   again    a second run that differs from the first
 //   mat      a triangle that is not lit as inside a house
+//   since    after a wall or window is broken or a window boarded: something moved, or what is in the way stayed
 //   cluttercheck [SEEDS]        the counts, then ALL PASS or how many faults; SEEDS houses of each size (default 30)
 //   cluttercheck list [SEEDS]   every fault, with its place
 // Build and run: bash tools/wsl.sh tools/check-clutter.sh
@@ -19,14 +20,16 @@ use fang::batch::{Batch, MAT_INDOOR};
 use worldgen::furnish::{MIRROR, PICTURE, RUG};
 use worldgen::hash::{mix, Seed};
 use worldgen::terrain::{Cache, Ctx};
+use worldlib::breakwall::WallHole;
 use worldlib::clutter::{self, Face, Item, Keep};
 use worldlib::doors::Doors;
 use worldlib::gfx::Pal;
-use worldlib::housewalk::{piece_block, to_local, Block, HouseWalk, PlanSlot};
+use worldlib::housewalk::{piece_block, to_local, Block, Cut, HouseWalk, PlanSlot};
 use worldlib::samples::{samples, Sample};
 use worldlib::shelves::{Shelves, Thing};
+use worldlib::survive_fortify::Board;
 
-const WHAT: [&str; 12] = ["room", "piece", "doorway", "swing", "stairs", "window", "loot", "flicker", "cut off", "budget", "again", "mat"];
+const WHAT: [&str; 13] = ["room", "piece", "doorway", "swing", "stairs", "window", "loot", "flicker", "cut off", "budget", "again", "mat", "since"];
 const ROOM: usize = 0;
 const PIECE: usize = 1;
 const DOORWAY: usize = 2;
@@ -39,6 +42,7 @@ const CUTOFF: usize = 8;
 const BUDGET: usize = 9;
 const AGAIN: usize = 10;
 const MAT: usize = 11;
+const SINCE: usize = 12;
 
 const STEP: f64 = 4.0;
 const BODY: f64 = 11.0; // half a walker's width, when it picks its way through
@@ -206,6 +210,7 @@ struct Tally {
     looted: usize, // things left out for the loot, over all rolls
     rolled: usize, // things times rolls
     on_loot: usize, // without `stays`: things within 10 of loot that lies on or in a piece
+    changed: (usize, usize), // windows broken and boarded, and things that gave way to it
 }
 
 // How far (a, f) is from the plan of a box.
@@ -423,6 +428,8 @@ fn look(ctx: &Ctx, seed: &Seed, pal: &Pal, shelves: &Shelves, s: &Sample, worked
         }
     }
 
+    changes(ctx, pal, s, &slot, &doors, &h, &items, &name, t);
+
     // loot, laid as a few games would
     for roll in 0..ROLLS {
         let mut things: Vec<Thing> = Vec::new();
@@ -448,6 +455,56 @@ fn look(ctx: &Ctx, seed: &Seed, pal: &Pal, shelves: &Shelves, s: &Sample, worked
             if near_loot(it, &every) {
                 fault(t, LOOT, Some(it), format!("roll {}", roll));
             }
+        }
+    }
+}
+
+// Two windows that have something of the clutter by them: one is broken out of its wall, the other boarded. What the house has stays
+// the same, what is in the way of either goes, and nothing else does.
+fn changes(ctx: &Ctx, pal: &Pal, s: &Sample, slot: &PlanSlot, doors: &Doors, h: &HouseWalk, items: &Vec<Item>, name: &str, t: &mut Tally) {
+    let by = |c: &Cut| -> Block {
+        let (lo, hi) = (c.lo, c.hi);
+        if c.along_i { Block::new(lo, hi, c.t0 - 9.0, c.t1 + 9.0, c.z0, c.z1) } else { Block::new(c.t0 - 9.0, c.t1 + 9.0, lo, hi, c.z0, c.z1) }
+    };
+    let hung: Vec<Cut> = h.cuts.iter().filter(|c| !c.door && c.side >= 0 && items.iter().any(|it| it.kind == clutter::CURTAIN && it.floor == c.floor && it.parts.iter().any(|p| meet(p, &by(c), 0.0)))).cloned().collect();
+    if hung.is_empty() {
+        return;
+    }
+    // (and a piece of a wall inside)
+    let mut broken: Vec<Cut> = vec![hung[0]];
+    if let Some(w) = h.walls.iter().skip(4).find(|w| w.floor == 0) {
+        let (lo, hi) = if w.along_i { (w.b.a0 + 4.0, w.b.a0 + 36.0) } else { (w.b.f0 + 4.0, w.b.f0 + 36.0) };
+        let (t0, t1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
+        broken.push(Cut { floor: 0, door: false, front: false, along_i: w.along_i, lo: lo, hi: hi, t0: t0, t1: t1, z0: h.floor_z(0), z1: h.floor_z(0) + 40.0, side: -1 });
+    }
+    let mut after = Doors { worked: doors.worked, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() };
+    for c in broken.iter() {
+        after.holes.push(WallHole { lot_x: s.spec.lcx, lot_y: s.spec.lcy, cut: *c, left: 0.0 });
+    }
+    let mut g = HouseWalk::new(ctx, &s.spec, &slot.plan, s.spec.base, true, &after);
+    g.add_pieces(&slot.pieces);
+    worldlib::samples::fit(&mut g);
+    let boarded = if hung.len() > 1 { Some(hung[1]) } else { None };
+    if let Some(c) = boarded {
+        let b = if c.along_i { Block::new(c.lo, c.hi, c.t0 - 2.0, c.t1 + 2.0, c.z0 + 8.0, c.z0 + 16.0) } else { Block::new(c.t0 - 2.0, c.t1 + 2.0, c.lo, c.hi, c.z0 + 8.0, c.z0 + 16.0) };
+        g.boards.push(Board { b: b, body: false, sight: true, lens: true, floor: g.floor_z(c.floor) });
+    }
+    let now = clutter::place(pal, &g, &slot.plan, &slot.pieces);
+    if now.len() != items.len() || now.iter().zip(items.iter()).any(|(a, b)| a.kind != b.kind || a.faces.len() != b.faces.len() || a.faces.iter().zip(b.faces.iter()).any(|(x, y)| x.p != y.p)) {
+        t.faults.push(Fault { what: SINCE, text: format!("{}: since: what the house has moved", name) });
+    }
+    t.changed.0 += 1;
+    for it in items.iter() {
+        let stays = clutter::stays(&g, it, &slot.pieces, &Vec::new());
+        let at_broken = broken.iter().any(|c| c.floor == it.floor && it.parts.iter().any(|p| meet(p, &by(c), -6.5)));
+        let at_boards = boarded.map_or(false, |c| c.floor == it.floor && it.kind == clutter::CURTAIN && it.parts.iter().any(|p| meet(p, &by(&c), -8.0)));
+        let in_boards = boarded.map_or(false, |c| c.floor == it.floor && it.kind == clutter::CURTAIN && it.parts.iter().any(|p| meet(p, &by(&c), 0.0)));
+        let in_hole = it.floor == hung[0].floor && it.kind == clutter::CURTAIN && it.parts.iter().any(|p| meet(p, &by(&hung[0]), 0.0));
+        if !stays {
+            t.changed.1 += 1;
+        }
+        if !stays && !at_broken && !at_boards || stays && (in_boards || in_hole) {
+            t.faults.push(Fault { what: SINCE, text: format!("{}: since: {} floor {} room {} {}", name, clutter::NAMES[it.kind as usize], it.floor, it.room, if stays { "stayed" } else { "went" }) });
         }
     }
 }
@@ -497,6 +554,8 @@ fn main() {
         t.looted += q.looted;
         t.rolled += q.rolled;
         t.on_loot += q.on_loot;
+        t.changed.0 += q.changed.0;
+        t.changed.1 += q.changed.1;
         t.faults.extend(q.faults);
     }
     println!("{} houses (each with doors that work and without), {} rooms, {} things", t.houses, t.rooms, t.things);
@@ -504,18 +563,19 @@ fn main() {
     println!("things in a room: {:.1} on average; rooms with 0..15 and more: {:?}", t.things as f64 / t.rooms.max(1) as f64, t.in_rooms);
     println!("{}", (0..22).map(|i| format!("{} {}", clutter::NAMES[i], t.kinds[i])).collect::<Vec<_>>().join(", "));
     println!("loot: {:.2} percent of the things give way to it; {:.2} percent are within 10 of one on or in a piece", t.looted as f64 * 100.0 / t.rolled.max(1) as f64, t.on_loot as f64 * 100.0 / t.rolled.max(1) as f64);
-    let mut count = [0usize; 12];
+    println!("broken and boarded: {} houses, {} things gave way", t.changed.0, t.changed.1);
+    let mut count = [0usize; 13];
     for f in t.faults.iter() {
         count[f.what] += 1;
     }
-    println!("{}", (0..12).map(|i| format!("{} {}", WHAT[i], count[i])).collect::<Vec<_>>().join(", "));
+    println!("{}", (0..13).map(|i| format!("{} {}", WHAT[i], count[i])).collect::<Vec<_>>().join(", "));
     if list {
         t.faults.sort_by(|a, b| a.text.cmp(&b.text));
         for f in t.faults.iter() {
             println!("  {}", f.text);
         }
     } else {
-        for w in 0..12 {
+        for w in 0..13 {
             if let Some(f) = t.faults.iter().find(|f| f.what == w) {
                 println!("  {}", f.text);
             }
