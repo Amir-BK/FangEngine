@@ -22,7 +22,7 @@ fn switches(e_world: &str, organic: bool, relief: bool) {
 }
 
 pub fn things(args: &[String], relief: bool, rooms: bool) -> i32 {
-    let idx = match editfile::seed_index(&args[0]) {
+    let idx = match worldlib::seeds::seed_index(&args[0]) {
         Some(i) => i,
         None => {
             eprintln!("expected a seed of the game ({}), found '{}'", editfile::seed_names(), args[0]);
@@ -303,7 +303,7 @@ pub fn check(path: &str, relief: bool) -> i32 {
             return 2;
         }
     };
-    let idx = match editfile::seed_index(&e.world) {
+    let idx = match worldlib::seeds::seed_index(&e.world) {
         Some(i) => i,
         None => return 2,
     };
