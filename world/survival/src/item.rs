@@ -92,7 +92,11 @@ pub const SCOPE: ItemId = 76;
 pub const FOREGRIP: ItemId = 77;
 pub const BIPOD: ItemId = 78;
 pub const BIG_MAGAZINE: ItemId = 79;
-pub const COUNT: usize = 80;
+pub const GRENADE: ItemId = 80; // the ids from here to 83 go up: survival::blast
+pub const PIPE_BOMB: ItemId = 81;
+pub const CHARGE: ItemId = 82;
+pub const GAS_BOTTLE: ItemId = 83;
+pub const COUNT: usize = 84;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -211,6 +215,10 @@ fn table(id: ItemId) -> ItemDef {
         FOREGRIP => row("Foregrip", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         BIPOD => row("Bipod", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         BIG_MAGAZINE => row("Extended magazine", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        GRENADE => row("Grenade", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        PIPE_BOMB => row("Pipe bomb", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        CHARGE => row("Demolition charge", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        GAS_BOTTLE => row("Gas bottle", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         _ => row("Dirty clothes", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
     }
 }
@@ -225,7 +233,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer", "ammo762", "ammo556", "ammo44", "bolts", "suppressor", "muffler", "red_dot", "scope", "foregrip", "bipod", "big_magazine"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer", "ammo762", "ammo556", "ammo44", "bolts", "suppressor", "muffler", "red_dot", "scope", "foregrip", "bipod", "big_magazine", "grenade", "pipe_bomb", "charge", "gas_bottle"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

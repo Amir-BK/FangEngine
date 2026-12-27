@@ -152,6 +152,7 @@ pub mod survive_sights;
 pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
+pub mod survive_blast;
 pub mod survive_break;
 pub mod survive_collapse; // what a house that gives way does
 pub mod survive_harm; // what breaks without a blow of the player's

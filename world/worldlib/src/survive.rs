@@ -40,6 +40,7 @@ use crate::survive_fortify::Fortify;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
+use crate::survive_blast::Blasts;
 use crate::survive_fire::Fires;
 use crate::survive_stalk::Stalk;
 use crate::survive_window::Leap;
@@ -111,8 +112,12 @@ pub enum EventKind {
     Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
     Smelt,        // somebody smells the player in it
     Dragged,      // and drags them out
-    Throws,       // the player throws a fire bottle
-    Bursts,       // and it breaks and burns there
+    Throws,       // the player throws the item `amount` (survive_blast.rs, survive_fire.rs)
+    Bursts,       // a fire bottle breaks and burns there
+    Lays,         // the player lays down the item `amount`: a charge, a gas bottle
+    Bounces,      // something thrown strikes a wall or the ground: how fast it came
+    Beeps,        // a charge or a pipe bomb burns down: seconds left
+    Explodes,     // something goes up: what (survival::blast's kinds)
     TooFast,      // F in a car that rolls
     Spoils,       // so many rounds from the bonnet, for a row of road kills
     Stalker,      // the player sees the one that follows, for the `amount`-th time
@@ -394,6 +399,7 @@ pub struct Survival {
     pub siren_yaw: f64,  // and how the car stands
     siren_left: f64,
     pub fires: Fires,
+    pub blasts: Blasts,
     pub signal: Signal, // the radio tower's (survive_signal.rs)
     siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
@@ -522,6 +528,7 @@ impl Survival {
             siren_yaw: 0.0,
             siren_left: 0.0,
             fires: Fires::new(),
+            blasts: Blasts::new(),
             signal: Signal::new(),
             siren_t: 0.0,
             streak: 0,
@@ -700,7 +707,7 @@ impl Survival {
         let held = self.gait(input);
         self.player.sneaking = self.sneaking && !busy;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !busy && !self.ui_open() && !self.building.on && (input.buttons & BUTTON_RIGHT != 0 || self.sights.up);
+        self.player.aiming = on_foot && !busy && !self.ui_open() && !self.building.on && !self.blasts.busy() && (input.buttons & BUTTON_RIGHT != 0 || self.sights.up);
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
         }
@@ -748,7 +755,7 @@ impl Survival {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, harm);
             }
         }
-        let free = !self.ui_open() && !self.building.on; // (the buttons and the wheel are the builder's)
+        let free = !self.ui_open() && !self.building.on && !self.blasts.busy(); // (the buttons and the wheel are the builder's, or the arm's that will throw)
         if self.dead || aboard || boating || riding || busy {
             self.fight_rest(ch);
         } else if driving {
@@ -787,8 +794,10 @@ impl Survival {
         self.debris_step(&s, world);
         self.break_step(dt);
         self.timber_step(world);
-        let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && !self.player.lying && !self.lie_between && pressed & KEY_G != 0;
-        self.fire_step(&s, world, thrown);
+        let arm = on_foot && !climbing && !self.hid && !self.ui_open() && !self.player.lying && !self.lie_between;
+        let out = self.arm_step(&s, world, arm, input.keys & KEY_G != 0, clicked & BUTTON_RIGHT != 0, input.wheel);
+        self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
+        self.blast_step(&s, world, out);
         self.door = None;
         self.loot_keep(world, dt);
         if !self.dead {
@@ -1152,8 +1161,8 @@ impl Survival {
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         // down the sights one aims without a button, and walks
         let up = self.sights.up;
-        let aim = free && !self.building.on && (input.buttons & BUTTON_RIGHT != 0 || up);
-        let attack = free && input.buttons & BUTTON_LEFT != 0;
+        let aim = free && !self.building.on && !self.blasts.busy() && (input.buttons & BUTTON_RIGHT != 0 || up);
+        let attack = free && !self.blasts.busy() && input.buttons & BUTTON_LEFT != 0;
         if self.player.swimming || self.player.climbing {
             // the sprint key swims, or climbs, fast; no sneaking, aiming or facing where one looks
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
@@ -1223,6 +1232,7 @@ impl Survival {
         self.crate_props(ox, oy, out);
         self.debris_props(ox, oy, out);
         self.fire_props(ox, oy, out);
+        self.blast_props(ox, oy, out);
         self.build_props(ox, oy, out);
         self.craft_solid_props(ox, oy, out);
         self.camp_props(ox, oy, out);

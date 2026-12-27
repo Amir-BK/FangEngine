@@ -40,7 +40,7 @@ pub struct Command {
 pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
-pub const COMMANDS: [Command; 44] = [
+pub const COMMANDS: [Command; 45] = [
     Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
     Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
     Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
@@ -64,6 +64,7 @@ pub const COMMANDS: [Command; 44] = [
     Command { group: "FIGHT", word: "horde", usage: "", when: When::Hunts, help: "a horde comes now" },
     Command { group: "FIGHT", word: "stalker", usage: "", when: When::Hunts, help: "something follows you" },
     Command { group: "FIGHT", word: "crate", usage: "", when: When::Crates, help: "a supply crate is dropped" },
+    Command { group: "FIGHT", word: "boom", usage: "KIND X Y", when: When::Survival, help: "it goes up where you look, or at X Y: grenade, pipe, charge, gas, fuel, crash" },
     Command { group: "FIGHT", word: "tower", usage: "on or off", when: When::Beacon, help: "the radio tower's power" },
     Command { group: "FIGHT", word: "fly", usage: "", when: When::Survival, help: "fly freely, and back" },
     Command { group: "FIGHT", word: "onslaught", usage: "", when: When::Open, help: "the zombie horde begins (O)" },

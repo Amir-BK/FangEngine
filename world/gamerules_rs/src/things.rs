@@ -24,7 +24,7 @@ pub const INSIDE: u8 = 16;
 pub fn size(item: u8) -> (u8, u8) {
     match item {
         0 | 1 | 3 | 7 => (2, 2),       // cans, chips, peanut butter
-        2 | 4 | 5 | 8 | 53 | 79 => (1, 2),  // bars, crackers, a soda, a fire bottle, a long magazine
+        2 | 4 | 5 | 8 | 53 | 79 | 81 => (1, 2),  // bars, crackers, a soda, a fire bottle, a long magazine, a pipe bomb
         9 | 10 => (2, 3),              // cereal, an MRE
         11 => (1, 3),                  // a water bottle
         13 => (3, 3),                  // a medkit
@@ -41,10 +41,10 @@ pub fn size(item: u8) -> (u8, u8) {
         52 => (5, 3),                  // the submachine gun
         23 => (1, 4),                  // wood
         26 | 27 => (2, 2),             // scrap, dirty clothes
-        31 | 34 => (2, 2),             // bread, jam
+        31 | 34 | 82 => (2, 2),        // bread, jam, a charge
         32 | 58 | 59 => (2, 1),        // cheese, jam bread, cheese bread
         73 | 74 | 76 | 78 => (2, 1),   // suppressors, a scope, a bipod
-        41 => (4, 4),                  // the packs
+        41 | 83 => (4, 4),             // the packs (and a gas bottle)
         42 => (5, 5),
         43 | 44 => (6, 6),
         45 => (2, 2),                  // hats

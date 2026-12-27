@@ -608,7 +608,7 @@ fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "grenade", "pipe bomb", "charge", "gas bottle"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -665,6 +665,32 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         prism(out, x, y, z, 3.0, 8.0, 8, true, Color::rgb(64, 112, 58));
         prism(out, x, y, z + 8.0, 1.4, 3.0, 6, false, Color::rgb(80, 132, 72));
         slab(out, x, y, z + 10.5, turn, 1.2, 3.6, 2.2, 4.0, Color::rgb(226, 88, 40));
+    } else if id == item::GRENADE {
+        let green = Color::rgb(70, 82, 52);
+        prism(out, x, y, z, 1.9, 1.0, 8, false, green);
+        prism(out, x, y, z + 1.0, 2.6, 2.6, 8, true, green);
+        prism(out, x, y, z + 3.6, 1.9, 0.8, 8, true, green);
+        prism(out, x, y, z + 4.4, 0.8, 1.2, 6, true, steel);
+        slab(out, x, y, z + 2.2, turn, 2.4, 0.9, 1.2, 3.2, steel);
+    } else if id == item::PIPE_BOMB {
+        slab(out, x, y, z + 0.4, turn, 0.0, 9.0, 2.6, 2.6, Color::rgb(96, 98, 100));
+        slab(out, x, y, z, turn, -4.8, 1.6, 3.4, 3.4, dark);
+        slab(out, x, y, z, turn, 4.8, 1.6, 3.4, 3.4, dark);
+        slab(out, x, y, z + 0.2, turn, 0.6, 2.2, 3.0, 3.0, Color::rgb(170, 60, 44));
+        slab(out, x, y, z + 1.4, turn, 6.4, 2.0, 0.6, 0.6, pale);
+    } else if id == item::CHARGE {
+        slab(out, x, y, z, turn, 0.0, 9.0, 7.0, 3.6, Color::rgb(150, 138, 98));
+        slab(out, x, y, z + 0.1, turn, -2.2, 1.2, 7.3, 3.8, dark);
+        slab(out, x, y, z + 0.1, turn, 2.2, 1.2, 7.3, 3.8, dark);
+        slab(out, x, y, z + 3.6, turn, 0.0, 3.0, 4.0, 1.0, Color::rgb(60, 66, 58));
+        slab(out, x, y, z + 4.6, turn, 0.6, 0.8, 0.8, 0.4, Color::rgb(220, 50, 40));
+    } else if id == item::GAS_BOTTLE {
+        let red = Color::rgb(178, 58, 42);
+        prism(out, x, y, z, 5.6, 1.2, 10, false, dark);
+        prism(out, x, y, z + 1.2, 5.0, 12.0, 10, false, red);
+        prism(out, x, y, z + 13.2, 3.8, 1.8, 10, true, red);
+        prism(out, x, y, z + 15.0, 1.0, 1.6, 6, true, steel);
+        prism(out, x, y, z + 16.6, 2.6, 0.8, 8, true, dark);
     } else if id == item::WATER {
         prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(96, 168, 222));
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, false, Color::rgb(150, 204, 236));

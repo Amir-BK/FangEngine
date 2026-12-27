@@ -86,12 +86,14 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 | | Kills / hurts to | Wall damage, to | Heard | Where from |
 |---|---|---|---|---|
 | Grenade: 4 s after it leaves the hand | 3 m / 10 m | 40, 2.1 m: a hole in wood or render, none in brick | 90 m | military places; a few |
-| Pipe bomb: 6 s, and it whistles: zombies run to it | 4.5 m / 12 m | 60, 3 m: brick too, close by | 100 m | made of scrap, cloth and rounds (arcade) |
+| Pipe bomb: 6 s, and it whistles: zombies run to it | 4.5 m / 12 m | 60, 3 m: brick too, close by | 100 m | made of scrap, tape and shells (arcade) |
 | Charge: laid with E, 10 s | 7 m / 18 m | 150, 4.5 m: five pieces wide in brick, four in concrete | 180 m | military places, the port, the power station; rare |
-| Gas bottle: shot, or in a fire | 5 m / 13 m | 70, 3.6 m | 110 m | behind houses, diners, at camps |
+| Gas bottle: shot, or in a fire | 5 m / 13 m | 70, 3.6 m | 110 m | kitchens, the back rooms of shops and diners, camps |
 | Fuel drum, petrol pump, burning car | 3.6 m / 10 m | 50, 2.7 m, and what burns catches fire | 90 m | petrol stations, farms, airfields |
 
-- **Throwing.** The left button held swings the arm back, up to a second, and an arc shows where it goes (not in hardcore); let go, it flies, up to 22 m. The right button puts the pin back. It bounces off walls, floors and trees, rolls, and goes through an open door or window.
+- **Throwing.** With G, the key that throws fire bottles already. Held, it swings the arm back and an arc shows where the thing will go (not in hardcore); let go, it flies, up to 28 m; a tap throws at once, as before. The wheel takes the next kind that is in the bag, the right button puts it back. It bounces off walls, floors and trees, rolls,
+  and goes through an open door or window. A charge and a gas bottle are laid down the same way: a charge sticks to the wall one looks at.
+- **A gas bottle is a thing one can carry**, 4 x 4 cells in the bag: put it by a door, wait, and shoot it. (So nothing new has to stand in the world, whose pictures stay as they are.)
 - **People who are not players** run from one that lies near them. Zombies do not know what it is.
 - **The one who stands near** is dazed: the picture shakes, and everything sounds dull for 3 s.
 - A petrol bomb comes with the fire, in the next part: it needs what burns.

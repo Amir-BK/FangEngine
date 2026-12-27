@@ -1193,9 +1193,10 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         let t = format!("sights {:.0} m", s.zero_of(w));
         gpu.hud_label(x - 8 * l.text - gpu.hud_label_width(l.text, &t), y, l.text, GREY, 1.0, &t);
     }
-    let bottles = s.bag.count(item::FIRE_BOTTLE);
-    if bottles > 0 && s.player.on_foot {
-        let t = format!("fire bottle {}", bottles);
+    let what = s.blasts.chosen;
+    let left = s.bag.count(what);
+    if left > 0 && s.player.on_foot {
+        let t = format!("{} {}", item::def(what).name.to_lowercase(), left);
         let x = right - gpu.hud_label_width(l.text, &t);
         let y = y - if def.gun && s.fight.reload_left > 0.0 { 28 } else { 12 } * l.text; // above what tells of the reloading
         gpu.hud_label(x, y, l.text, GREY, 1.0, &t);
