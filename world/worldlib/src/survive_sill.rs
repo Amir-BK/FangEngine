@@ -126,6 +126,20 @@ impl World {
         sum
     }
 
+    // The boards over window `c`, or the patch in the hole `c`, of those on its two faces the one nearest (x, y): its number.
+    pub(crate) fn boards_at(&self, h: &HouseWalk, c: &Cut, x: f64, y: f64) -> Option<u32> {
+        let mut near = 1.0e12;
+        let mut found = None;
+        for f in self.doors.forts.iter() {
+            let d = (f.x - x).abs() + (f.y - y).abs();
+            if covers(f, h, c) && d < near {
+                near = d;
+                found = Some(f.id);
+            }
+        }
+        found
+    }
+
     // The climb through window `c` for a body of radius r, `leaving` the house or coming in; `u`: where along the wall. None if there is
     // no getting up to it, or nowhere to come down (a wardrobe behind it is as good as boards).
     fn sill_of(&self, h: &HouseWalk, c: &Cut, leaving: bool, u: f64, r: f64, scratch: &mut Vec<Obstacle>) -> Option<Sill> {
