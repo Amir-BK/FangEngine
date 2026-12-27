@@ -7,22 +7,19 @@
 
 use fang::math::{clamp, cos, sin, PI};
 
-use crate::character::{wrap_angle, BODY_RADIUS, SWIM_IN};
+use crate::character::{wrap_angle, BODY_RADIUS};
 use crate::feet::STEP;
 use crate::flight::GU;
+use crate::floors::roof_of;
+pub use crate::floors::{floor, GROUND, ROOF, WATER}; // (Landed::on is one of the three)
 use crate::housewalk::STEP_UP;
-use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX};
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_LOG};
 use crate::world::World;
 
 // Dive::state
 pub const FALLS: u8 = 0;
 pub const OPENS: u8 = 1; // the canopy fills
 pub const GLIDES: u8 = 2;
-
-// Landed::on
-pub const GROUND: u8 = 0;
-pub const ROOF: u8 = 1; // a roof, a deck, or what the player has built
-pub const WATER: u8 = 2; // too deep to stand in
 
 const G: f64 = 9.81;
 const FALL_SPREAD: f64 = 48.0; // the steady falls of the three postures, m/s
@@ -145,47 +142,6 @@ fn toward(v: f32, to: f32, most: f32) -> f32 {
     v + clamp(to - v, -most, most)
 }
 
-// The height of the roof of a box at a point: of an open house as one stands on it.
-fn roof_of(world: &World, o: &Obstacle, x: f64, y: f64) -> f64 {
-    if world.houses && world.opened(o) { world.roof_top(o, x, y) } else { o.roof_at(x, y) }
-}
-
-// What is under somebody at (x, y) whose feet are at z: the height and what it is (GROUND, ROOF, WATER). Roofs and decks count from above.
-pub fn floor(world: &World, x: f64, y: f64, z: f64, near: &mut Vec<Obstacle>) -> (f64, u8) {
-    let mut high = world.footing(x, y);
-    let mut on = GROUND;
-    let water = world.water(x, y);
-    if water - high > SWIM_IN {
-        high = water;
-        on = WATER;
-    }
-    if world.collide {
-        world.obstacles_near(x, y, 1.0, near);
-        for k in 0..near.len() {
-            let o = near[k];
-            let (mut px, mut py) = (x, y);
-            if o.kind == KIND_BOX && o.push_out(&mut px, &mut py, 0.5) {
-                let roof = roof_of(world, &o, x, y);
-                if roof > high && roof <= z + STEP_UP {
-                    high = roof;
-                    on = ROOF;
-                }
-            }
-        }
-    }
-    let built = world.blocks.surface(x, y, z);
-    let deck = world.raft_surface(x, y, z);
-    for s in [built, deck] {
-        if let Some(h) = s {
-            if h > high {
-                high = h;
-                on = ROOF;
-            }
-        }
-    }
-    (high, on)
-}
-
 // Moves a body at (x, y, z) out of the walls, trunks and rocks it is in. True if it moved.
 fn walls(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<Obstacle>) -> bool {
     if !world.collide {
@@ -195,7 +151,7 @@ fn walls(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<Obstacl
     let mut moved = false;
     for k in 0..near.len() {
         let o = near[k];
-        if o.kind == KIND_BLOCK && world.blocks.any() {
+        if o.kind == KIND_BLOCK && world.blocks.any() || o.kind == KIND_LOG {
             continue; // (they say themselves whom they stop)
         }
         let top = if o.is_box() { roof_of(world, &o, *x, *y) } else { o.top };
@@ -204,7 +160,22 @@ fn walls(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<Obstacl
         }
         moved = o.push_out(x, y, BODY_RADIUS) || moved;
     }
+    moved = world.logs.any() && world.logs.push(world, x, y, BODY_RADIUS, z) || moved;
     world.blocks.push(x, y, BODY_RADIUS, z) || moved
+}
+
+// floor, and the felled trees: one lands on their hump, or on top of a trunk. (They are ground to a figure, and `floor` is also asked how far a tree
+// falls, which does not rest on another: logs.rs.)
+fn landing(world: &World, x: f64, y: f64, z: f64, near: &mut Vec<Obstacle>) -> (f64, u8) {
+    let under = floor(world, x, y, z, near);
+    if world.logs.any() {
+        if let Some(h) = world.logs.surface(world, x, y, z) {
+            if h > under.0 {
+                return (h, GROUND);
+            }
+        }
+    }
+    under
 }
 
 // The speed and posture one step on, in free fall.
@@ -322,7 +293,7 @@ pub fn step(d: &mut Dive, world: &World, p: &Pull) -> Option<Landed> {
         let (mut x, mut y, z) = (x0 + dx * t, y0 + dy * t, z0 + dz * t);
         let (wx, wy) = (x, y);
         let hit = walls(world, &mut x, &mut y, d.z, &mut near);
-        let under = floor(world, x, y, d.z, &mut near);
+        let under = landing(world, x, y, d.z, &mut near);
         d.x = x;
         d.y = y;
         d.z = z;
@@ -345,7 +316,7 @@ pub fn step(d: &mut Dive, world: &World, p: &Pull) -> Option<Landed> {
                 }
             }
             d.z = z0 + dz;
-            let under = floor(world, x, y, z, &mut near);
+            let under = landing(world, x, y, z, &mut near);
             if d.z < under.0 {
                 d.z = under.0; // the next step lands her
             }

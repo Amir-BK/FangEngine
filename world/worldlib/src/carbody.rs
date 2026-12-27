@@ -9,7 +9,7 @@
 // Built in car units (x forward, +y the driver's side, z up); a triangle is wound by the way it has to face (`out`). The glass is one
 // layer: look.frag lets the inside show through it, so the inside is modelled and everything in it faces the windows.
 
-use fang::batch::{MAT_CARGLASS, MAT_CARPAINT, MAT_ENAMEL, MAT_LIT, MAT_PLAIN, MAT_TAILLAMP};
+use fang::batch::{MAT_CARGLASS, MAT_CARPAINT, MAT_ENAMEL, MAT_GLASS, MAT_LIT, MAT_PLAIN, MAT_TAILLAMP};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use fang::skin::SkinMesh;
@@ -28,6 +28,9 @@ pub const BODY_TRUCK: u8 = 8;
 pub const BODY_AMBULANCE: u8 = 9;
 pub const WORN: u8 = 16; // added to a shape: an old car
 pub const LOOKS: usize = 32; // shapes and wear: variant() is below this
+pub const BURNT: u8 = PAINTS as u8; // the paint of a burnt shell, after the real ones
+
+const TYRELESS: f32 = 0.66; // of a wheel is left when the tyre has burnt off: the car stands lower on its rims
 
 pub fn look_for_style(style: u8) -> u8 {
     match style {
@@ -371,6 +374,51 @@ fn paints(body: u8, paint: u8, worn: bool) -> Paint {
     }
 }
 
+// ---------------------------------------------------------------- burnt out
+
+// What a fire leaves of a car's mesh, this one's or carmodel's: no glass and no lamps, the paint black with rust come through in patches,
+// and the tyres gone, so that it sits on its rims.
+pub fn burn(m: &mut SkinMesh) {
+    let down = (WHEEL_R as f32) * (1.0 - TYRELESS) * 0.01;
+    for i in 0..m.positions.len() {
+        let q = m.positions[i];
+        m.positions[i] = if m.bones[i] == 0 { Vec3::new(q.x, q.y - down, q.z) } else { Vec3::new(q.x * TYRELESS, q.y * TYRELESS - down, q.z) };
+    }
+    let mut keep = 0;
+    for t in 0..m.colors.len() {
+        if m.mats[t] == MAT_CARGLASS || m.mats[t] == MAT_GLASS {
+            continue;
+        }
+        let k = [m.indices[t * 3], m.indices[t * 3 + 1], m.indices[t * 3 + 2]];
+        let bone = m.bones[k[0] as usize] as usize;
+        let c = (m.positions[k[0] as usize] + m.positions[k[1] as usize] + m.positions[k[2] as usize]) * (1.0 / 3.0) + bone_rest(bone);
+        // patches about half a metre across; more rust on what lies flat
+        let cell = |v: f32| (v * 3.3 + 40.0) as u32;
+        let h = cell(c.x).wrapping_mul(73856093) ^ cell(c.y).wrapping_mul(19349663) ^ cell(c.z).wrapping_mul(83492791);
+        let h = (h >> 7) % 16;
+        let col = if bone != 0 {
+            Color::rgb(84, 60, 48)
+        } else if h < 4 {
+            Color::rgb(124, 72, 42)
+        } else if h < 7 {
+            Color::rgb(92, 56, 40)
+        } else if h < 10 {
+            Color::rgb(86, 81, 77)
+        } else {
+            Color::rgb(48, 44, 41)
+        };
+        for j in 0..3 {
+            m.indices[keep * 3 + j] = k[j];
+        }
+        m.colors[keep] = col;
+        m.mats[keep] = MAT_PLAIN;
+        keep += 1;
+    }
+    m.colors.truncate(keep);
+    m.mats.truncate(keep);
+    m.indices.truncate(keep * 3);
+}
+
 // ---------------------------------------------------------------- from very far
 
 // A car for afar.rs, from 200 m on, where it is 25 pixels long and less: the profile, the windows and the wheels of car_mesh in some 80
@@ -456,6 +504,9 @@ pub fn speck(look: u8, paint: u8, rich: bool) -> SkinMesh {
     } else if body == BODY_POLICE {
         b.cube(-18.0, -7.0, -23.0, 0.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(214, 52, 46));
         b.cube(-18.0, -7.0, 0.0, 23.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(46, 96, 214));
+    }
+    if paint == BURNT {
+        burn(&mut b.m);
     }
     b.m
 }
@@ -1442,6 +1493,9 @@ pub fn car_mesh(look: u8, paint: u8, far: bool) -> SkinMesh {
         if l > b.m.radius {
             b.m.radius = l;
         }
+    }
+    if paint == BURNT {
+        burn(&mut b.m);
     }
     b.m
 }
