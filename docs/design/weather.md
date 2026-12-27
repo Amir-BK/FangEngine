@@ -90,6 +90,8 @@ porch or a tree gives no shelter; there is no fog spell in the rules, as the ori
 - **Rain comes in sheets** (`sheet`): the share of drops that fall at a place follows a pattern that the wind carries over the land.
 - **The wind in what grows** (`shaders/wind.glsl`, `Gpu::look_wind`). One float carries direction and strength, as the 128 bytes of push constants were full but for that one. The way the wind has come is summed on the
   CPU and taken off the plants' places, so gusts travel with it and nothing jumps when it turns or grows. Without weather the float is 0 and a branch keeps the old small sway: pictures without `FANG_WEATHER` were the same to the byte.
+- **The windsocks** (`worldlib/src/windsock.rs`, drawn by `worldvk/src/sockdraw.rs`) hang on a chain of eleven joints that `Skies::wind` and `blow` push, in steps of 1/120 s of the game's time. The wind is the same
+  everywhere, so one chain does for every airfield, near and far. The clouds do not turn with this wind (`cloud.frag` has its own, fixed), and aircraft do not feel it. `tools/check-weather.sh` checks how the sock hangs.
 - **Drops keep their fall whatever the camera does**, so where one is now depends on the camera's way too. A tape replays that way, so it still plays the same (`tools/check-tape.sh`).
 
 ## As built: the sound
