@@ -3014,15 +3014,23 @@ impl Survival {
         let ahead = world_point(&d.state, 1.0, 0.0);
         let fx = ahead.0 - d.state.x;
         let fy = ahead.1 - d.state.y;
+        self.foes_struck((d.state.x, d.state.y, d.z), (fx, fy), speed);
+        if self.npcs.on {
+            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+        }
+    }
+
+    // A car at `at` that points the way (fx, fy) against the zombies in its way (a scene's too: stage.rs).
+    pub(crate) fn foes_struck(&mut self, at: (f64, f64, f64), (fx, fy): (f64, f64), speed: f64) {
         let way = if speed > 0.0 { 1.0 } else { -1.0 };
         for i in 0..self.foes.list.len() {
             let mut z = self.foes.list[i];
-            if !z.alive() || z.car_wait > 0.0 || (z.z - d.z).abs() > 60.0 {
+            if !z.alive() || z.car_wait > 0.0 || (z.z - at.2).abs() > 60.0 {
                 continue;
             }
             let r = foe::def(z.kind).radius;
-            let dx = z.x - d.state.x;
-            let dy = z.y - d.state.y;
+            let dx = z.x - at.0;
+            let dy = z.y - at.1;
             let along = dx * fx + dy * fy;
             let side = -dx * fy + dy * fx;
             if along.abs() > HALF_LENGTH + r || side.abs() > HALF_WIDTH + r {
@@ -3061,8 +3069,24 @@ impl Survival {
             }
             self.foes.list[i] = z;
         }
-        if self.npcs.on {
-            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+    }
+
+    // Every zombie that is up goes for number `who` of the people, or (0) to a place (a scene's order: stage.rs).
+    pub(crate) fn foes_hunt(&mut self, who: u32, at: [f64; 3]) {
+        for z in self.foes.list.iter_mut() {
+            if !z.alive() {
+                continue;
+            }
+            z.goal_x = at[0];
+            z.goal_y = at[1];
+            z.after = who;
+            if who != 0 {
+                z.mind = Mind::Hunt;
+                z.hunt = 30.0;
+            } else {
+                z.mind = Mind::Investigate;
+                z.timer = flat(z.x, z.y, at[0], at[1]) / z.speed.max(1.0) * 2.0;
+            }
         }
     }
 

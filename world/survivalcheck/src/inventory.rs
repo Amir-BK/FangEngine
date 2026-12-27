@@ -89,6 +89,19 @@ fn garments(c: &mut Check) {
     let s = survival(&g);
     c.line(s.bag.list.len() == 2 && s.bag.get(Cell::on(TOP)).map(|e| e.item) == Some(item::TEE) && s.bag.get(Cell::on(LEGS)).map(|e| e.item) == Some(item::JEANS), "a life starts in a T-shirt and jeans, with nothing in them");
 
+    // a look that is chosen in the menu meanwhile is the next one's, not this one's
+    let mut g = game(Bag::new());
+    let (was, mut other) = (g.ch.outfit, g.ch.chosen);
+    other.hair = people::HAIR_LONG;
+    other.skin = 4;
+    g.ch.choose_for_next(other);
+    tap(&mut g, KEY_E);
+    let same = g.ch.outfit == was;
+    survival_mut(&mut g).dead = true;
+    tap(&mut g, fang::host::KEY_RESTART);
+    tap(&mut g, KEY_E);
+    c.line(same && !survival(&g).dead && g.ch.outfit.hair == people::HAIR_LONG && g.ch.outfit.skin == 4, "a look chosen in the menu waits for the next life");
+
     // a jacket with things in it: dropped, picked up, worn again
     let mut g = game(Bag::new());
     give(&mut g, item::JACKET, 1);

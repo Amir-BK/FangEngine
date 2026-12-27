@@ -4,7 +4,7 @@
 // corners get colours of their own (Batch::corner_colors), so that the soot fades without an edge and a house's chunk stays about as large as it
 // was. Without a burnt part nothing is touched: not one triangle, not one colour. Ours, not ZombieGame's.
 
-use fang::batch::{Batch, MAT_INDOOR};
+use fang::batch::{Batch, GRAIN_NONE, MAT_INDOOR, MAT_PLASTER, MAT_ROOM_CEILING, MAT_ROOM_FLOOR, MAT_ROOM_WALL, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use survival::blaze;
@@ -259,6 +259,29 @@ fn darkened(c: Color, soot: f64) -> Color {
     Color { r: one(c.r, BLACK.r), g: one(c.g, BLACK.g), b: one(c.b, BLACK.b) }
 }
 
+// A room's paper and paint do not outlive a fire: what is black is bare plaster and boards. (Those finishes keep their kind in the lowest bits of their
+// colour, and a shade of it would name another one: roompaint.rs.)
+fn bare(mat: u8) -> u8 {
+    if mat == MAT_ROOM_WALL || mat == MAT_ROOM_CEILING {
+        MAT_PLASTER | MAT_INDOOR
+    } else if mat == MAT_ROOM_FLOOR {
+        MAT_WOOD | MAT_INDOOR
+    } else {
+        mat
+    }
+}
+
+fn other(a: Color, b: Color) -> bool {
+    a.r != b.r || a.g != b.g || a.b != b.b
+}
+
+fn strip(b: &mut Batch, t: usize) {
+    if bare(b.mats[t]) != b.mats[t] {
+        b.mats[t] = bare(b.mats[t]);
+        b.grains[t] = GRAIN_NONE;
+    }
+}
+
 // The shade between a triangle's corners: what does not blend draws it in that.
 fn between(c: [Color; 3]) -> Color {
     let one = |x: u8, y: u8, z: u8| ((x as u32 + y as u32 + z as u32) / 3) as u8;
@@ -330,7 +353,11 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, doors:
         if hi[0] - lo[0] <= SMALL && hi[1] - lo[1] <= SMALL && hi[2] - lo[2] <= SMALL {
             if face == Face::Within {
                 // (what stands in a room: of one shade with it, each face a little other)
-                b.colors[t] = darkened(col, sooty.within(k, mid, hash2(t as i32, k as i32, 7903)));
+                let shade = darkened(col, sooty.within(k, mid, hash2(t as i32, k as i32, 7903)));
+                if other(shade, col) {
+                    b.colors[t] = shade;
+                    strip(b, t);
+                }
             } else if sooty.at(face, k, mid) > 0.01 {
                 let own = [darkened(col, sooty.at(face, k, wide(at[0]))), darkened(col, sooty.at(face, k, wide(at[1]))), darkened(col, sooty.at(face, k, wide(at[2])))];
                 b.colors[t] = between(own);
@@ -351,6 +378,7 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, doors:
             let own = [shade(at[0]), shade(at[1]), shade(at[2])];
             b.colors[t] = between(own);
             b.corner_colors.push((t as u32, own));
+            strip(b, t);
             continue;
         }
         let plumed = match face {
@@ -387,13 +415,15 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, doors:
                 pieces.append(&mut rest);
             }
         }
-        (b.mat, b.grain) = (b.mats[t], b.grains[t]);
+        let (whole, own_grain) = (b.mats[t], b.grains[t]);
         let mut taken = false; // the triangle itself is its first piece
         for p in pieces.iter() {
             let mut shades: Vec<Color> = Vec::new();
             for q in p.iter() {
                 shades.push(darkened(col, sooty.at(face, k, wide(of(*q)))));
             }
+            let black = shades.iter().any(|c| other(*c, col)) && bare(whole) != whole;
+            (b.mat, b.grain) = if black { (bare(whole), GRAIN_NONE) } else { (whole, own_grain) };
             for n in 2..p.len() {
                 let own = [shades[0], shades[n - 1], shades[n]];
                 let flat = between(own);
@@ -407,6 +437,8 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, doors:
                         b.indices[t * 3 + m] = v;
                     }
                     b.colors[t] = flat;
+                    b.mats[t] = b.mat;
+                    b.grains[t] = b.grain;
                     b.corner_colors.push((t as u32, own));
                 }
             }

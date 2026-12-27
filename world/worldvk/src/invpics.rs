@@ -45,6 +45,7 @@ struct Face {
     near: f32,
     c: [[u8; 3]; 3],
     at: [[f32; 3]; 3],
+    deep: [f32; 3], // how near each corner is
 }
 
 #[derive(Clone, Copy)]
@@ -312,7 +313,7 @@ fn garment_picture(shape: &Vec<Patch>, main: u8, paint: &Vec<[u8; 3]>) -> Pictur
                 // (only the trunk and the sleeves make the outline: what is sewn on lies inside it, on another level)
                 at[k] = [q.p[half[k]][0] / 100.0, q.p[half[k]][1] / 100.0, 0.0];
             }
-            faces.push(Face { p: p, near: i as f32, c: [c, c, c], at: at });
+            faces.push(Face { p: p, near: i as f32, deep: [i as f32; 3], c: [c, c, c], at: at });
         }
     }
     let mut picture = finish(faces);
@@ -357,16 +358,112 @@ fn item_picture(id: ItemId, mesh: &Batch, chosen: &Outfit) -> Picture {
         let mut p = [[0.0f32; 2]; 3];
         let mut at = [[0.0f32; 3]; 3];
         let mut near = 0.0;
+        let mut deep = [0.0f32; 3];
         for k in 0..3 {
             let v = mesh.positions[mesh.indices[t * 3 + k] as usize];
             at[k] = [v.x, v.y, v.z];
             let (s, d) = view.project(at[k]);
             p[k] = s;
             near += d / 3.0;
+            deep[k] = d;
         }
-        faces.push(Face { p: p, near: near, c: [c, c, c], at: at });
+        faces.push(Face { p: p, near: near, deep: deep, c: [c, c, c], at: at });
     }
     finish(faces)
+}
+
+// A long triangle has no one distance, so the order of the picture can be wrong round it: halved until no side is over `most`.
+fn halved(list: Vec<Face>, most: f32) -> Vec<Face> {
+    let mut todo = list;
+    let mut done: Vec<Face> = Vec::new();
+    while let Some(f) = todo.pop() {
+        let mut long = (0.0f32, 0usize);
+        for k in 0..3 {
+            let (a, b) = (f.at[k], f.at[(k + 1) % 3]);
+            let d = ((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])).sqrt();
+            if d > long.0 {
+                long = (d, k);
+            }
+        }
+        if long.0 <= most {
+            done.push(f);
+            continue;
+        }
+        let (i, j, k) = (long.1, (long.1 + 1) % 3, (long.1 + 2) % 3);
+        let mid = |a: f32, b: f32| (a + b) * 0.5;
+        let p = [mid(f.p[i][0], f.p[j][0]), mid(f.p[i][1], f.p[j][1])];
+        let at = [mid(f.at[i][0], f.at[j][0]), mid(f.at[i][1], f.at[j][1]), mid(f.at[i][2], f.at[j][2])];
+        let near = mid(f.deep[i], f.deep[j]);
+        let c = [((f.c[i][0] as u16 + f.c[j][0] as u16) / 2) as u8, ((f.c[i][1] as u16 + f.c[j][1] as u16) / 2) as u8, ((f.c[i][2] as u16 + f.c[j][2] as u16) / 2) as u8];
+        for (one, two) in [(i, true), (j, false)] {
+            // (the way round stays)
+            let q = if two { [one, 3, k] } else { [3, one, k] };
+            let pick = |n: usize| if n == 3 { (p, at, near, c) } else { (f.p[n], f.at[n], f.deep[n], f.c[n]) };
+            let (x, y, z) = (pick(q[0]), pick(q[1]), pick(q[2]));
+            let deep = [x.2, y.2, z.2];
+            todo.push(Face { p: [x.0, y.0, z.0], near: (deep[0] + deep[1] + deep[2]) / 3.0, deep: deep, c: [x.3, y.3, z.3], at: [x.1, y.1, z.1] });
+        }
+    }
+    done
+}
+
+// Leaves out the triangles that nothing is seen of: what lies under hair and clothes must not come through where the order is wrong.
+fn seen_only(faces: Vec<Face>) -> Vec<Face> {
+    const ACROSS: f32 = 700.0; // dots over the figure's height
+    let (mut x0, mut y0, mut x1, mut y1) = (1.0e9f32, 1.0e9f32, -1.0e9f32, -1.0e9f32);
+    for f in faces.iter() {
+        for p in f.p.iter() {
+            (x0, x1) = (x0.min(p[0]), x1.max(p[0]));
+            (y0, y1) = (y0.min(p[1]), y1.max(p[1]));
+        }
+    }
+    let scale = ACROSS / (y1 - y0).max(1.0e-6);
+    let slack = 1.5 / scale;
+    let (w, h) = (((x1 - x0) * scale) as usize + 2, ACROSS as usize + 2);
+    let mut depth = vec![-1.0e9f32; w * h];
+    let mut keep = vec![false; faces.len()];
+    for round in 0..2 {
+        for (n, f) in faces.iter().enumerate() {
+            let q: Vec<[f32; 2]> = f.p.iter().map(|p| [(p[0] - x0) * scale, (p[1] - y0) * scale]).collect();
+            let area = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]);
+            if area.abs() < 1.0e-6 {
+                continue;
+            }
+            let lo = [q[0][0].min(q[1][0]).min(q[2][0]), q[0][1].min(q[1][1]).min(q[2][1])];
+            let hi = [q[0][0].max(q[1][0]).max(q[2][0]), q[0][1].max(q[1][1]).max(q[2][1])];
+            let mut dots = 0;
+            for y in (lo[1] as usize)..=(hi[1] as usize).min(h - 1) {
+                for x in (lo[0] as usize)..=(hi[0] as usize).min(w - 1) {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let b = ((px - q[0][0]) * (q[2][1] - q[0][1]) - (py - q[0][1]) * (q[2][0] - q[0][0])) / area;
+                    let c = ((q[1][0] - q[0][0]) * (py - q[0][1]) - (q[1][1] - q[0][1]) * (px - q[0][0])) / area;
+                    if b < 0.0 || c < 0.0 || b + c > 1.0 {
+                        continue;
+                    }
+                    dots += 1;
+                    let d = f.deep[0] + (f.deep[1] - f.deep[0]) * b + (f.deep[2] - f.deep[0]) * c;
+                    let at = &mut depth[y * w + x];
+                    if round == 0 {
+                        *at = at.max(d);
+                    } else if d >= *at - slack * 0.25 {
+                        keep[n] = true;
+                    }
+                }
+            }
+            if dots == 0 && round == 1 {
+                // (smaller than a dot: by its middle)
+                let (x, y) = (((q[0][0] + q[1][0] + q[2][0]) / 3.0) as usize, ((q[0][1] + q[1][1] + q[2][1]) / 3.0) as usize);
+                keep[n] = f.near >= depth[y.min(h - 1) * w + x.min(w - 1)] - slack;
+            }
+        }
+    }
+    let mut n = 0;
+    let mut faces = faces;
+    faces.retain(|_| {
+        n += 1;
+        keep[n - 1]
+    });
+    faces
 }
 
 // The figure as it stands, dressed in `outfit` and with `guns` on its back, seen from in front and a little to the side.
@@ -395,6 +492,7 @@ fn figure_picture(outfit: Outfit, guns: &Guns) -> Picture {
         let mut at = [[0.0f32; 3]; 3];
         let mut c = [[0u8; 3]; 3];
         let mut near = 0.0;
+        let mut deep = [0.0f32; 3];
         let mut out = 0.0;
         for k in 0..3 {
             let v = verts[t * 3 + k];
@@ -406,13 +504,14 @@ fn figure_picture(outfit: Outfit, guns: &Guns) -> Picture {
             let (s, d) = view.project(v.pos);
             p[k] = s;
             near += d / 3.0;
+            deep[k] = d;
         }
         if out <= -0.05 {
             continue;
         }
-        faces.push(Face { p: p, near: near, c: c, at: at });
+        faces.push(Face { p: p, near: near, deep: deep, c: c, at: at });
     }
-    finish(faces)
+    finish(seen_only(halved(seen_only(faces), 0.045)))
 }
 
 // A corner of a triangle on its way to the frame.
@@ -477,6 +576,11 @@ impl Picture {
     // Into the box `r`, as large as it goes without being drawn out of shape by more than `give` (1: not at all). `quarters`: turned
     // that many quarter turns, clockwise on the screen.
     fn draw(&self, gpu: &mut Gpu, r: Rect, quarters: u8, give: f32, alpha: f32, clip: (i32, i32)) {
+        self.draw_in(gpu, r, quarters, give, alpha, clip, (-1.0e9, 1.0e9));
+    }
+
+    // The same, with what is left or right of `sides` pressed flat on them.
+    fn draw_in(&self, gpu: &mut Gpu, r: Rect, quarters: u8, give: f32, alpha: f32, clip: (i32, i32), sides: (f32, f32)) {
         if r.w < 2 || r.h < 2 || self.tris.is_empty() || gpu.hud_room() < self.tris.len() * 3 * 7 {
             return;
         }
@@ -495,7 +599,7 @@ impl Picture {
                 3 => [p[1], self.wide - p[0]],
                 _ => p,
             };
-            [x0 + q[0] * sx, y0 + q[1] * sy]
+            [(x0 + q[0] * sx).max(sides.0).min(sides.1), y0 + q[1] * sy]
         };
         for t in self.tris.iter() {
             let mut s = [Spot { at: [0.0; 2], c: [0; 4] }; 3];
@@ -522,6 +626,34 @@ impl Picture {
                 put(gpu, &[p, q, out(q), out(p)], clip);
             }
         }
+    }
+}
+
+// Who is chosen on the menu's character page: the figure, and its head from near. (Not Pictures: that makes every item's picture too.)
+pub struct Portrait {
+    of: Outfit,
+    figure: Picture,
+}
+
+impl Portrait {
+    pub fn new(of: Outfit) -> Portrait {
+        Portrait { of: of, figure: figure_picture(of, &[None; 2]) }
+    }
+
+    pub fn shows(&self, o: &Outfit) -> bool {
+        self.of == *o
+    }
+
+    pub fn whole(&self, gpu: &mut Gpu, r: Rect) {
+        self.figure.draw(gpu, r, 0, 1.0, 1.0, (r.y, r.y + r.h));
+    }
+
+    // The head and the shoulders fill the box `r`; what is below them is cut off.
+    pub fn head(&self, gpu: &mut Gpu, r: Rect) {
+        const PART: f32 = 0.235; // of the figure's height
+        let high = ((r.h as f32) / PART) as i32;
+        let all = Rect { x: r.x - high, y: r.y, w: r.w + 2 * high, h: high };
+        self.figure.draw_in(gpu, all, 0, 1.0, 1.0, (r.y, r.y + r.h), (r.x as f32, (r.x + r.w) as f32));
     }
 }
 

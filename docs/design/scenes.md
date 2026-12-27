@@ -52,25 +52,28 @@ shot 9 to 14 at 40 14 up 1.5 look ann lens 50 aperture 2 focus ann
 | `origin MARK\|X Y [turn D]` | what places are counted from; `airfield` without the line. A mark: `airfield`, `town` (the nearest to the middle of the island, or without an `island` line to where a game begins), `middle`, `tower`, `memorial`, `port`, `village` (the fishermen's), `ferry`, `lodge`; of these last ones a small island lacks some. Their axis is the way one arrives, out to sea at the water |
 | `edits FILE` | an edit file (`edits.md`) beside this one. Its `world` line names the seed, so for now it only fits an `island` that is one of the game's seeds |
 | `time HH:MM`, `weather WORD` | the clock at the start (it goes on, as in the game); a weather that is held |
+| `weathering N` | how weathered the buildings are, 0 (kept) to 100 (left for years); without it as the mode has it, 100 in survival (`bleak.md`) |
 | `lights on` | street lamps and windows by night: the game has none, for there the power is out |
 | `length S` | seconds; without it the end of the last shot |
 | `point NAME P` | a name for a place |
 | `path NAME P, P, ... [closed]` | a smooth curve through the places |
-| `person NAME at P [face D] [role R] [mood N] [level L] [gun ITEM] [side N]` | also `in VEHICLE [seat K]` instead of `at`. Those of one `side` are friends. Until it has an order it stands still |
+| `person NAME at P [face D] [role R] [mood N] [level L] [gun ITEM] [with ITEM] [tough] [side N]` | `with`: another weapon it carries (more than one: `with` again); `tough`: nothing hurts it, so that a take ends as it is written. Also `in VEHICLE [seat K]` instead of `at`. Those of one `side` are friends. Until it has an order it stands still |
 | `vehicle NAME KIND at P [face D] [paint N]` | sedan, hatch, estate, pickup, van, police, sports, suv, truck, ambulance, plane, helicopter, rowboat, motorboat, ferry (these on water that is deep enough), bicycle, bicycle2, bicycle3 |
 | `text "WORDS" at P [face D] [high M] [deep M] [paint R G B] [side R G B] [from A] [to B] [rise S] [level] [drop M [loose D]]` | solid letters that stand in the world, with light, shadow and focus: M metres high, looking towards D (180 without it); from second A to B, coming out of the ground in S seconds. Each stands on the ground under it and leans with the slope, unless they are up in the air or `level`. `drop M`: they are let go M metres up, one after another, fall, bounce, knock against each other and come to rest on the terrain; most stay on their feet and one or two topple, `loose D` turns each up to about D degrees first, so that they tumble and lie as they fell |
 | `zombies N at P [within M]` | they stand about there and notice people by themselves |
 | `player at P [face D] [gun ITEM]` | somebody plays: outside of the shots the view and the keys are his. Without the line nobody is there, and nobody sees or hurts the camera |
 | `at T NAME ORDER` | from second T on; the next order ends the one before |
+| `at T zombies hunt NAME` or `hunt P` | all that are up go for somebody, or to a place; they still take who comes nearer |
 | `at T time HH:MM [over S]` | the hour goes there in S seconds, always forward: sun, moon, shadows and lamps with it |
 | `at T weather WORD` | another weather; it comes in about 8 s |
 | `at T clouds N` | they go N times as fast (for an hour that flies) |
 | `at T do COMMAND` | a command of the game's console, for what the game does itself: `do place house small {40 10} turn {face 90}`, `do npc bandit 3`. `{P}` becomes the console's numbers for a place, `{face D}` for an angle |
 | `shot A to B ...` | the camera from second A to B |
 
-**Orders of a person:** `walk|run|sprint|sneak PATH-or-P`, `hold`, `face P`, `aim P`, `fire P [for S]`, `fight` or `live` (its own head takes over, as in the game: it may well run from ten zombies, and a `role builder` takes a house and boards it up), `jump [open M] [to P]` (out of an aircraft; the parachute opens M metres up, 250 without it, and is steered to P), `board VEHICLE [seat K]`, `leave`, `say warn|greet|contact`, `die`.
+**Orders of a person:** `walk|run|sprint|sneak PATH-or-P`, `hold`, `face P`, `aim P`, `fire P [for S]`, `strike P` (runs up to it and strikes with what it has in its hands), `draw ITEM` (it goes on with what it does), `reload`, `fight` or `live` (its own head takes over, as in the game: it may well run from ten zombies, and a `role builder` takes a house and boards it up), `jump [open M] [to P]` (out of an aircraft; the parachute opens M metres up, 250 without it, and is steered to P), `board VEHICLE [seat K]`, `leave`, `say warn|greet|contact`, `die`.
 Somebody who sits and gets something to do on foot (`leave` too) gets out as soon as the vehicle stands.
-For `face`, `aim` and `fire` the word `zombies` is a place too: the nearest one that is up.
+**Legs and hands at once:** after `walk`, `run` or `sneak` to somewhere may stand `face P`, `aim P` or `fire P [for S]`: `at 9 bo run -13 -1 fire zombies` backs off and shoots (at about half the pace, and straight there, not round walls; who sprints cannot). `low` after `hold`, `face`, `aim` or `fire`: crouched.
+For `face`, `aim`, `fire` and `strike` the word `zombies` is a place too: the nearest one that is up.
 **Orders of a vehicle:** `drive PATH speed K [through]` (km/h; it stops at the end of the path unless `through`, and goes round a `closed` one for ever), `stop`.
 
 **A shot** has one place for the camera: `at P`, `on PATH`, or `ride UNIT AHEAD RIGHT UP` (metres in the unit's own frame); and after it, in any order:
@@ -94,7 +97,7 @@ Where no shot is, the last one holds, or the player has his eyes back. Shots may
 **A camera does not go through the ground and does not tremble.** Its path is told by a few points; where the ground between them is higher it is lifted, softly, so that it keeps over half of the height its points have (the log says by how much).
 With whom it rides or looks at it goes by a spring, not by every bump of the road and every turn of a head. `shake` turns it, it never moves it. `build/stagecheck-rustc --things FILE.scene X Y R` lists the houses, and what a car can go through, within R metres of a place. `bash tools/wsl.sh tools/check-camera.sh` measures each shot: the lowest place over the ground, and the trembling in mm.
 
-**A car goes through** garden and farm fences (not the airfield's wire), benches, bins, lamps, young trees and sheds, with planks flying, as in the game; trees it can fell fall to the side, and the walls of a house within reach (below) break before it, brick too, for it cannot stop. `at T NAME crash` (an aircraft): the first thing it touches from then on ends its flight.
+**A car goes through** garden and farm fences (not the airfield's wire), benches, bins, lamps, young trees and sheds, with planks flying, as in the game; trees it can fell fall to the side, and the walls of a house within reach (below) break before it, brick too, for it cannot stop. `at T NAME crash` (an aircraft): the first thing it touches from then on ends its flight. It throws zombies aside, not people.
 
 Who is sent into deep water swims. A wake is drawn for one boat or swimmer, the nearest as the shot begins. `LOG=1` lists the marks of the island in metres of the scene.
 
@@ -145,7 +148,7 @@ Try with `SHEET=1`, look at a part with `OFFLINE=1 FROM=.. TO=..`, and take the 
 
 ## The showcase
 
-`world/scenes/showcase/` is the film of what the engine can do, as sixteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films
+`world/scenes/showcase/` is the film of what the engine can do, as sixteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films `bash tools/cut.sh world/scenes/showcase/short.cut` then cuts a film of a minute and a half out of them: the list says which seconds of which scene, and how many times as fast.
 them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes/showcase 05 ferry`) only those. **Game** is what the game does by itself, only looked at; **staged** is told by the scene.
 
 | Scene | Shows | How | Waits for |
@@ -157,8 +160,8 @@ them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes
 | `05-sea` | motor boat, rowing boat, shoreline, swimming | staged; the swimming is the game's | characters |
 | `06-ferry` | ferry with people on deck | staged | characters |
 | `07-weather` | a day and a night, storm, snow, lit windows | staged | |
-| `08-building` | a house taken and boarded up | game (`live`), but for the light in the room | characters |
-| `09-night` | four against sixty zombies | game's shots and zombies, staged places | characters |
+| `08-building` | somebody goes to take a house, by his own head (boarding it up needs a camera that stays out of the walls) | game (`live`) | characters |
+| `09-night` | a fighting retreat: two run while two shoot, a machete, two cars that drive out through the horde | staged moves, the game's shots, blows and falls | characters |
 | `10-placing` | houses, trees and a car placed live | the editor's commands | |
 | `11-bicycles` | three bicycles | staged | characters |
 | `12-port` | port, crane, lighthouse at evening | staged camera, the game's island | |

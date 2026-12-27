@@ -6,7 +6,7 @@
 // where broken meets whole, so none stands in the middle of a hole or across a doorway or a window that is left. Where a tooth is and how
 // long it is goes by its place in the wall and the lot, never by how many there are, so that nothing jumps when more breaks away.
 
-use fang::batch::{Batch, MAT_BRICK, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use survival::breaking;
@@ -17,6 +17,7 @@ use crate::barn;
 use crate::gfx::Pal;
 use crate::housewalk::{Cut, HouseWalk};
 use crate::interior::room_colour;
+use crate::roompaint;
 use crate::shapes::{quad_pts, tri_pts};
 use crate::town::{self, Frame};
 
@@ -189,14 +190,15 @@ impl<'a> Draw<'a> {
         if w.along_i { self.fr.at(u, v, z) } else { self.fr.at(v, u, z) }
     }
 
-    // What the face of a wall at v shows near u, z: outdoors the wall, indoors the room's paint, between them the core.
-    fn skin(&self, w: &Wall, u: f64, v: f64) -> (Color, u8) {
-        let side = if v <= w.q0 + 0.05 { -1.0 } else if v >= w.q1 - 0.05 { 1.0 } else { return (self.core, MAT_PLASTER) };
+    // What the face of a wall at v shows near u, z: outdoors the wall, indoors the room's paint, between them the core; its colour, its material and the
+    // byte that goes with that (as interior.rs draws the wall beside it).
+    fn skin(&self, w: &Wall, u: f64, v: f64) -> (Color, u8, u8) {
+        let side = if v <= w.q0 + 0.05 { -1.0 } else if v >= w.q1 - 0.05 { 1.0 } else { return (self.core, MAT_PLASTER, GRAIN_NONE) };
         if side == w.out {
-            return if w.stuff == breaking::RENDER { (self.pal.hex(0x8b7263), MAT_BRICK) } else { (self.outer, self.wall_mat) };
+            return if w.stuff == breaking::RENDER { (self.pal.hex(0x8b7263), MAT_BRICK, GRAIN_NONE) } else { (self.outer, self.wall_mat, town::weathered(self.pal, &self.h.spec, self.h.top())) };
         }
         if barn::is(self.h.spec.civic) {
-            return (barn::room_colour(self.pal, &self.h.spec), MAT_SIDING | MAT_INDOOR);
+            return (barn::room_colour(self.pal, &self.h.spec), MAT_SIDING | MAT_INDOOR, GRAIN_NONE);
         }
         let at = if side < 0.0 { w.q0 - 4.0 } else { w.q1 + 4.0 };
         let (a, f) = if w.along_i { (u, at) } else { (at, u) };
@@ -206,7 +208,11 @@ impl<'a> Draw<'a> {
         let k = w.floor.min(self.plan.floors.len().max(1) - 1);
         let r = self.plan.floors[k].room_at(ci, cj, self.plan.cw, self.plan.ch);
         let room = if r >= 0 { self.plan.floors[k].rooms[r as usize].kind } else { worldgen::houseplan::ROOM_HALL };
-        (room_colour(self.pal, room), if room == crate::bunker::HUT { MAT_SIDING } else { MAT_PLASTER } | MAT_INDOOR)
+        if self.pal.rich && !h.buried && room != crate::bunker::HUT {
+            let q = roompaint::wall(self.pal, &h.spec, w.floor, r, room);
+            return (q.col, q.mat, roompaint::height_byte(w.floor_z));
+        }
+        (room_colour(self.pal, room), if room == crate::bunker::HUT { MAT_SIDING } else { MAT_PLASTER } | MAT_INDOOR, GRAIN_NONE)
     }
 
     // A piece of the wall: the shape `p` (u, z), star-shaped about its first corner, from v0 to v1 of the thickness. `against` has a bit
@@ -223,13 +229,15 @@ impl<'a> Draw<'a> {
         let (iu, iz) = (p[0].0 + (mu - p[0].0) * 0.3, p[0].1 + (mz - p[0].1) * 0.3);
         let inside = self.point(w, iu, (v0 + v1) * 0.5, iz);
         for v in [v0, v1] {
-            let (col, mat) = self.skin(w, mu, v);
+            let (col, mat, grain) = self.skin(w, mu, v);
             self.b.mat = mat;
+            self.b.grain = grain;
             for k in 2..n {
                 let (a, b, c) = (self.point(w, p[0].0, v, p[0].1), self.point(w, p[k - 1].0, v, p[k - 1].1), self.point(w, p[k].0, v, p[k].1));
                 tri_pts(self.b, a, b, c, inside, col);
             }
         }
+        self.b.grain = GRAIN_NONE;
         // (a partition breaks pale, whatever the house is built of)
         let core = if w.stuff == breaking::PARTITION { core_colour(self.pal, MAT_PLASTER) } else { self.core };
         self.b.mat = MAT_PLASTER;
@@ -998,7 +1006,8 @@ pub(crate) fn add(b: &mut Batch, fr: &Frame, h: &HouseWalk, plan: &HousePlan, pa
         }
     }
     let wall_mat = town::wall_material(&h.spec);
-    let (tris, was) = (b.colors.len(), b.mat);
+    let (tris, was, grain) = (b.colors.len(), b.mat, b.grain);
+    b.grain = GRAIN_NONE;
     let mut d = Draw { b: b, fr: fr, h: h, pal: pal, plan: plan, outer: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, core: core_colour(pal, wall_mat), lot: (h.spec.lcx.round() as i32, h.spec.lcy.round() as i32) };
     for (w, edges, long) in walls.iter() {
         // each wall its share of the house's triangles, by the length of its edges, and drawn as coarsely as that asks
@@ -1021,6 +1030,7 @@ pub(crate) fn add(b: &mut Batch, fr: &Frame, h: &HouseWalk, plan: &HousePlan, pa
         cut_back(d.b, tris + HOUSE_MOST, v);
     }
     d.b.mat = was;
+    d.b.grain = grain;
 }
 
 // The same alone, for the checks: the house's triangles about the point (ox, oy) of the world.

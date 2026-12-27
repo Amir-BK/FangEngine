@@ -300,22 +300,36 @@ fn streak(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, side: Vec3, mat: i8, down: bo
     }
 }
 
-// FANG_WEATHER to the game.
+pub const AUTO: &str = "auto";
+
+// FANG_WEATHER to the game; without it the world's own weather, but for a plain check and for a tape from before that (it would play differently).
 pub fn from_env(game: &mut Game, look: bool) {
-    if let Ok(v) = std::env::var("FANG_WEATHER") {
+    if let Some(v) = crate::settings::weather() {
+        if v == AUTO {
+            if look {
+                game.begin_weather();
+            }
+            return;
+        }
+        if v == "off" || v == "0" {
+            return;
+        }
         if !look {
             eprintln!("worldvk: FANG_WEATHER needs the richer look (FANG_VK_LOOK=1)");
             return;
         }
         game.skies = Skies::start(&game.world.seed, &v);
         if game.skies.is_none() {
-            eprintln!("worldvk: ignoring FANG_WEATHER={} (want auto, clear, mist, windy, rain, storm, snow or blizzard)", v);
+            eprintln!("worldvk: ignoring FANG_WEATHER={} (want auto, off, clear, mist, windy, rain, storm, snow or blizzard)", v);
         }
     }
 }
 
 // The console's `weather WORD`: what to say about it.
 pub fn command(game: &mut Game, word: &str) -> String {
+    if game.led.is_some() && !word.is_empty() {
+        return "the weather of a shared world is everybody's".to_string();
+    }
     if word == "off" {
         game.skies = None;
     } else if !word.is_empty() {

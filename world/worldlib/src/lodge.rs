@@ -57,7 +57,8 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
 }
 
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
-    let tones: [u32; 2] = [0x776046, 0x68523c];
+    // (in the richer look grey with weather: the boards can be made out in the shade)
+    let tones: [u32; 2] = if pal.rich { [0xc0b29c, 0xb2a692] } else { [0x776046, 0x68523c] };
     pal.hex(tones[s.wi % 2])
 }
 
@@ -294,8 +295,8 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
 // and the name.
 pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     crate::town::roof_on(b, fr, pal, s, MAT_SIDING);
-    let timber = pal.hex(TIMBER);
-    let rail = pal.hex(RAIL);
+    let timber = pal.hex(if pal.rich { 0x6c6256 } else { TIMBER });
+    let rail = pal.hex(if pal.rich { 0x8c7c68 } else { RAIL });
     let (a, f) = (s.shift, s.front_b);
     let top = s.top();
     let high = rise(s);
@@ -319,7 +320,14 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         fr.cuboid(b, a + e, a + e + 4.0, f, edge - 4.0, floor + BALCONY_RAIL - 4.0, floor + BALCONY_RAIL, timber);
         fr.cuboid(b, a + e + 1.0, a + e + 3.0, f, edge - 4.0, floor + 2.0, floor + 20.0, rail);
     }
-    fr.cuboid(b, a - BALCONY_HALF, a + BALCONY_HALF, edge - 3.0, edge - 1.0, floor + 2.0, floor + 20.0, rail);
+    if pal.rich && crate::upkeep::left(pal) {
+        // some of the rail's boards are gone
+        for (u0, u1) in [(-BALCONY_HALF, -150.0), (-118.0, 92.0), (112.0, BALCONY_HALF)] {
+            fr.cuboid(b, a + u0, a + u1, edge - 3.0, edge - 1.0, floor + 2.0, floor + 20.0, rail);
+        }
+    } else {
+        fr.cuboid(b, a - BALCONY_HALF, a + BALCONY_HALF, edge - 3.0, edge - 1.0, floor + 2.0, floor + 20.0, rail);
+    }
     // the beams of the gable
     let slope = high / (s.w * 0.5);
     let half = (high - 76.0) / slope;
@@ -332,11 +340,11 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     }
     // shutters beside the upper windows of the front, one of them gone
     b.mat = MAT_WOOD;
-    let green = pal.hex(0x3f5a45);
+    let green = pal.hex(if pal.rich { 0x6c786a } else { 0x3f5a45 });
     let foot = s.level(1) + SILL;
     for (k, u) in [(0, 108.0), (1, 468.0)] {
         for side in [-1.0, 1.0] {
-            if k == 1 && side > 0.0 {
+            if k == 1 && side > 0.0 && (!pal.rich || crate::upkeep::left(pal)) {
                 continue;
             }
             let m = start + u + side * 48.0;
@@ -345,7 +353,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     }
     // a pair of old skis crossed on the gable
     b.mat = MAT_PLAIN;
-    let ski = pal.hex(0xd8c9a0);
+    let ski = pal.hex(if pal.rich { 0x9c9074 } else { 0xd8c9a0 });
     for sg in [-1.0, 1.0] {
         let p = |u: f64, z: f64| fr.at(a + sg * u, f + 1.5 + 0.6 * sg, top + z);
         quad_pts(b, p(-34.0, 12.0), p(-29.0, 9.0), p(33.0, 52.0), p(28.0, 55.0), fr.at(a, f - 10.0, top + 30.0), ski);
@@ -355,7 +363,23 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     b.mat = MAT_WOOD;
     fr.cuboid(b, a - 66.0, a + 66.0, edge, edge + 3.0, floor - 6.0, floor + 24.0, timber);
     b.mat = MAT_PLAIN;
-    crate::civic::letters(b, fr, pal, &word, a, edge + 3.0, floor - 6.0, 4.2, 1.0);
+    if !pal.rich {
+        crate::civic::letters(b, fr, &word, a, edge + 3.0, floor - 6.0, 4.2, 1.0, crate::civic::ivory(pal));
+        return;
+    }
+    crate::oldtrade::worn_letters(b, fr, pal, s, &word, a, edge + 3.0, floor - 6.0, 4.2, timber);
+    let w = crate::walls::Walls::of(fr, s);
+    let slope = high / (s.w * 0.5);
+    crate::oldtrade::gutters(b, fr, pal, s, top - slope * 16.0, 16.0);
+    crate::oldtrade::meter(b, &w, pal, 0, start + 34.0, s.base + GROUND_UP + 38.0);
+    crate::oldtrade::posters(b, &w, pal, s, 0, a + 40.0, s.base + GROUND_UP + 30.0);
+    let was = crate::oldtrade::weather(b, MAT_SIDING, s.base);
+    for (side, u, z) in [(1, a - 130.0, 30.0), (1, a + 150.0, 118.0)] {
+        w.flat(b, side, [u - 34.0, u + 26.0], [s.base + z, s.base + z + 24.0], 0.5, pal.hex(0xb4ac9e));
+        w.flat(b, side, [u - 18.0, u + 40.0], [s.base + z + 24.0, s.base + z + 36.0], 0.5, pal.hex(0x857a6a));
+    }
+    b.grain = was;
+    b.mat = MAT_PLAIN;
 }
 
 // The balcony, over everybody's heads, its posts and the chimney.

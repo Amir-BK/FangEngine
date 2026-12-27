@@ -1,7 +1,7 @@
 # Weather
 
-Rain, thunderstorms, snow, blizzards and wind in the world, after ZombieGame's (`weather.js`, `public/engine/weather/`). Off by default, and then every frame and every
-text is byte for byte as before.
+Rain, thunderstorms, snow, blizzards and wind in the world, after ZombieGame's (`weather.js`, `public/engine/weather/`). On in every way to play since 2026-12-27 (the owner: "everything should"); off with
+`FANG_WEATHER=off` or `FANG_PLAIN=1`, and then every frame and every text is byte for byte as before.
 
 ## Decisions
 
@@ -11,7 +11,7 @@ text is byte for byte as before.
 - **Three layers.** `worldgen/src/weather.rs`: the rules, no state of the game. `worldlib/src/skies.rs`: `Skies`, the state in `Game` (`game.skies: Option<Skies>`), moved on by the
   steps' own dt, never by a clock on the wall. `worldvk/src/weather.rs`: what is drawn. Nothing in the first two knows how it is drawn.
 - **Switch.** `FANG_WEATHER=auto` (the seed's own spells) or `clear`, `windy`, `rain`, `storm`, `snow`, `blizzard` (held); the console's `weather WORD` the same while playing.
-  A change by hand eases in over some seconds, `FANG_WEATHER` starts with the ground already wet or white. `tools/survive.cmd` sets `auto`; `tools/fly.cmd` does not, as it has not got the richer look.
+  A change by hand eases in over some seconds, `FANG_WEATHER` starts with the ground already wet or white. Without the switch it is `auto` wherever there is the richer look: launcher, battle royale, browser, online ("As built: everywhere").
 - **It is seen in the richer look** (`FANG_VK_LOOK=1`), and brings a time of day with it (12:00 if none is set): the weather changes the block of light that `daylight.rs` already
   sends, so the scenery, the sky, the distant ground and the clouds stay one picture. All shader code for it is inside `LK_TIME`: the pictures without a time cannot change.
 - **Survival reads it as the original does**: in rain zombies see (up to 35 %) and hear (up to 40 %) less far. Being cold and wet waits for the slice that brings warmth.
@@ -23,7 +23,7 @@ text is byte for byte as before.
 | Light | sun and shadows fade, sky and ambient go grey (storm: slate), stars and moon go, exposure as it was; lamps and windows come on in a dark storm |
 | Clouds | the share of the sky covered rises (`Gpu::close_sky`), the wind drives them faster (their clock runs faster) |
 | Haze | rain and snow thicken the air near the ground: a haze with a density and a height, in `lk_haze`, so that from an aeroplane it lies below |
-| Ground | wet: darker, glossy, puddles where it is flat, rings in them; snow: by the way a surface faces, soft ground first, roads later and never all |
+| Ground | wet: darker, glossy, puddles where it is level, on soil too, with a rim and rings in them ("As built: puddles"); snow: by the way a surface faces, soft ground first, roads later and never all |
 | In the air | streaks and flakes in two boxes round the camera, repeating through the world; none under a building's roof. The air goes along with a camera that moves (below) |
 | Plants and trees | grass, flowers, bushes, trees and the trees' shadows bow with the wind's direction and strength, in gusts that run over the land |
 | Lightning | the strikes of the rules: a flash of the sky and the light, and a bolt; never more than three flashes a second |
@@ -91,6 +91,26 @@ porch or a tree gives no shelter; there is no fog spell in the rules, as the ori
 - **The wind in what grows** (`shaders/wind.glsl`, `Gpu::look_wind`). One float carries direction and strength, as the 128 bytes of push constants were full but for that one. The way the wind has come is summed on the
   CPU and taken off the plants' places, so gusts travel with it and nothing jumps when it turns or grows. Without weather the float is 0 and a branch keeps the old small sway: pictures without `FANG_WEATHER` were the same to the byte.
 - **Drops keep their fall whatever the camera does**, so where one is now depends on the camera's way too. A tape replays that way, so it still plays the same (`tools/check-tape.sh`).
+
+## As built: everywhere
+
+- **One place** says it (`settings::weather`): the switch, else `auto`; nothing with `FANG_PLAIN=1`, and nothing on a tape that has no word of it, which was recorded without. A new tape always has the word. A scene ([scenes.md](scenes.md)) has the weather it names, else none.
+- **A round of battle royale** begins somewhere in the first day of its island's weather (`Royale::weather_from`, by the round's seed), with the ground as the hour before has left it. The first minutes of
+  every world are dry, and a round is hardly longer than those.
+- **Online it goes by the server's clock.** Every report has the server's step; the weather is a function of the seed and of seconds, so nothing new is sent (`Skies::keep_to`). A client that is a little off
+  catches up, one that is more than 20 s off is set, with the ground as it should be by then. `weather WORD` is not for a shared world. A server that is started again begins at the first spell again.
+- **The server's zombies do not know of it**: they see and hear as far as in dry weather. That needs the rules in plain Rattle.
+
+## As built: puddles
+
+- **What was wrong.** Puddles were there from the first slice and nobody saw them. On a road they were dark stains without an edge; on grass and forest floor at most 2.5 % of the level
+  ground had one, where ZombieGame has about a fifth; the rings were 6 cm wide.
+- **Now** (`weather_scene.glsl`, `wx_puddle`): ZombieGame's shares and its way of growing (`puddle-mask.js`: small ones first, which then run together), with our own noise. Up to 4.4 degrees of slope
+  they are whole, up to 8 they get smaller. Round them the ground is soaked dark, and a thin bright line marks where the water ends.
+- **They give back more of the sky than still water does** (a fifth from straight above, not 4 %): with the true share a puddle at one's feet is a stain again. Only the sky and the lamps are in
+  them, no trees and no houses.
+- **Distance.** They fade before a pixel covers 1.3 units; wet soil is as dark near as far (0.30), so no line runs where the chunks end.
+- **Pictures only.** Nothing in the game knows where a puddle is: no splash, no sound, no slip. ZombieGame's splashes need the same noise on the CPU, bit for bit.
 
 ## As built: the sound
 

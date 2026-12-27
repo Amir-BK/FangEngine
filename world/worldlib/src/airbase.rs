@@ -16,6 +16,7 @@ use crate::gfx::Pal;
 use crate::housewalk::HouseWalk;
 use crate::nightlights::{Lamp, LAMP_STREET};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, RIDGE_V, WIRE};
+use crate::roompaint::aged;
 use crate::shapes::{disc, link, prism, pt, quad_pts};
 use crate::sites::{self, Ask};
 use crate::town::{road_poly, Frame, HouseSpec};
@@ -97,9 +98,9 @@ fn upright(b: &mut Batch, x: f64, y: f64, lo: f64, hi: f64, half: f64, col: Colo
 // One panel of the fence: its post, the mesh between rails (diamonds only near the camera) and three strands of barbed wire on arms
 // that lean out. `g` and `h`: the ground and the fence's height at its two ends.
 fn draw_panel(b: &mut Batch, pal: &Pal, p: &Panel, g: [f64; 2], h: [f64; 2], end_post: bool, ox: f64, oy: f64, detail: bool) {
-    let steel = pal.hex(0x8d948c);
-    let post = pal.hex(0x596059);
-    let barb = pal.hex(0x3f4441);
+    let steel = aged(pal, 0x8d948c);
+    let post = aged(pal, 0x596059);
+    let barb = aged(pal, 0x3f4441);
     // t along it, z at the full fence's height above the ground, `out` outwards
     let at = |t: f64, z: f64, out: f64| {
         let k = (h[0] + (h[1] - h[0]) * t) / plan::FENCE_H;
@@ -277,11 +278,11 @@ fn disc_part(b: &mut Batch, c: Vec3, p: Vec3, q: Vec3, behind: Vec3, col: Color)
 fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f64, oy: f64, detail: bool) {
     let fr = frame_of(s, ox, oy);
     let (u, v) = (s.hu, s.hv);
-    let steel = pal.hex(0x596059);
-    let concrete = pal.hex(0xb4b1a6);
-    let white = pal.hex(0xe5ddc6);
-    let red = pal.hex(0xb44336);
-    let dark = pal.hex(0x33373a);
+    let steel = aged(pal, 0x596059);
+    let concrete = aged(pal, 0xb4b1a6);
+    let white = aged(pal, 0xe5ddc6);
+    let red = aged(pal, 0xb44336);
+    let dark = aged(pal, 0x33373a);
     b.mat = MAT_PLAIN;
     if s.kind == plan::GATE_POST {
         fr.cuboid(b, -u, u, -v, v, g - 10.0, g + s.h, white);
@@ -303,7 +304,7 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
         link(b, fr.at(-u, 0.0, g + 12.0), fr.at(u, 0.0, g + s.h - 4.0), 2.5, 2.5, steel);
     } else if s.kind == plan::BARRIER {
         b.mat = MAT_ENAMEL;
-        fr.cuboid(b, -u, u, -v, v, g - 6.0, g + s.h, pal.hex(0xd9a23a));
+        fr.cuboid(b, -u, u, -v, v, g - 6.0, g + s.h, aged(pal, 0xd9a23a));
         // the arm, raised: it leans over towards the road
         let way = plan::dir_a(af);
         let foot = (s.x - ox, s.y - oy);
@@ -329,7 +330,7 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
     } else if s.kind == plan::WARN_SIGN {
         b.mat = MAT_ENAMEL;
         fr.cuboid(b, -u, u, -v, v, g + 40.0, g + s.h, red);
-        fr.cuboid(b, -u + 4.0, u - 4.0, -v - 0.5, v + 0.5, g + 44.0, g + s.h - 4.0, pal.hex(0xe7c84a));
+        fr.cuboid(b, -u + 4.0, u - 4.0, -v - 0.5, v + 0.5, g + 44.0, g + s.h - 4.0, aged(pal, 0xe7c84a));
         // an exclamation mark between two lines of writing, on both faces
         fr.cuboid(b, -3.0, 3.0, -v - 1.0, v + 1.0, g + 58.0, g + 76.0, dark);
         fr.cuboid(b, -3.0, 3.0, -v - 1.0, v + 1.0, g + 49.0, g + 54.0, dark);
@@ -354,15 +355,15 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
             fr.cuboid(b, a - 14.0, a + 14.0, -v * 0.8, v * 0.8, g - 6.0, g + 56.0, concrete);
         }
         b.mat = MAT_ENAMEL;
-        drum(b, &fr, u, v - 3.0, g + s.h - v, pal.hex(0xc9cbc2), pal.hex(0xa9aca3));
+        drum(b, &fr, u, v - 3.0, g + s.h - v, aged(pal, 0xc9cbc2), aged(pal, 0xa9aca3));
         fr.cuboid(b, -12.0, 12.0, -12.0, 12.0, g + s.h - 8.0, g + s.h + 5.0, steel);
         for a in [-u * 0.35, u * 0.35] {
-            fr.cuboid(b, a - 6.0, a + 6.0, -v + 1.0, v - 1.0, g + s.h - v - 5.0, g + s.h - v + 5.0, pal.hex(0x8d4732));
+            fr.cuboid(b, a - 6.0, a + 6.0, -v + 1.0, v - 1.0, g + s.h - v - 5.0, g + s.h - v + 5.0, aged(pal, 0x8d4732));
         }
         link(b, fr.at(-u - 2.0, 0.0, g + s.h - v), fr.at(-u - 2.0, 0.0, g + 8.0), 5.0, 5.0, dark);
     } else if s.kind == plan::PUMP {
         b.mat = MAT_ENAMEL;
-        fr.cuboid(b, -u, u, -v, v, g - 4.0, g + s.h, pal.hex(0x8d3a30));
+        fr.cuboid(b, -u, u, -v, v, g - 4.0, g + s.h, aged(pal, 0x8d3a30));
         fr.cuboid(b, -u * 0.7, u * 0.7, -v - 1.0, v + 1.0, g + 34.0, g + s.h - 8.0, white);
         link(b, fr.at(u, 0.0, g + 40.0), fr.at(u + 14.0, 8.0, g + 6.0), 3.0, 3.0, dark);
         link(b, fr.at(u + 14.0, 8.0, g + 6.0), fr.at(u - 8.0, v + 6.0, g + 30.0), 3.0, 3.0, dark);
@@ -378,12 +379,12 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
         for a in [-21.0, 21.0] {
             head.cuboid(b, a - 12.0, a + 12.0, 0.0, 16.0, g + s.h - 22.0, g + s.h - 6.0, dark);
             b.mat = MAT_GLASS + MAT_LIT;
-            head.cuboid(b, a - 10.0, a + 10.0, 16.0, 17.5, g + s.h - 20.0, g + s.h - 8.0, pal.hex(0xd9d6b8));
+            head.cuboid(b, a - 10.0, a + 10.0, 16.0, 17.5, g + s.h - 20.0, g + s.h - 8.0, aged(pal, 0xd9d6b8));
             b.mat = MAT_PLAIN;
         }
     } else if s.kind == plan::CRATE {
-        let wood = pal.hex(0x8a7048);
-        let batten = pal.hex(0x5f4c32);
+        let wood = aged(pal, 0x8a7048);
+        let batten = aged(pal, 0x5f4c32);
         let high = if s.h > 60.0 { 2 } else { 1 };
         for k in 0..high {
             let lo = g + (k as f64) * 46.0 - 4.0;
@@ -397,7 +398,7 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
             }
         }
     } else if s.kind == plan::BAGS {
-        let sand = pal.hex(0x9a8c66);
+        let sand = aged(pal, 0x9a8c66);
         b.mat = MAT_CLOTH;
         let n = (u * 2.0 / 34.0).ceil().max(1.0) as i32;
         let len = u * 2.0 / (n as f64);
@@ -449,7 +450,11 @@ pub(crate) fn add_huts(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, ox: f
     huts(&ctx.air, af, &mut specs);
     for i in 0..specs.len() {
         if owns(specs[i].lcx, specs[i].lcy, ox, oy) {
+            let first = b.colors.len();
+            let own = crate::upkeep::own(pal, specs[i].lcx, specs[i].lcy);
+            let pal = own.as_ref().unwrap_or(pal);
             sites::add_hut(b, ctx, pal, ox, oy, &specs[i], ask, open);
+            crate::upkeep::mark(b, first, pal);
         }
     }
 }

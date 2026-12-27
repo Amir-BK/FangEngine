@@ -40,6 +40,10 @@ pub const MAT_CARPAINT: u8 = 23; // a car of the richer look: paint under a clea
 pub const MAT_CARGLASS: u8 = 24; // its windows: the look lets what is behind them show through
 pub const MAT_TAILLAMP: u8 = 25; // its tail lamps (with MAT_LIT): the drawing knows them by this and brightens them while it brakes
 // 94 and 95 (30 and 31 with MAT_INDOOR) are the rain and the snow in the air (weather_scene.glsl); 30 and 31 are taken too: look.frag's CROWN and FARCROWN, which grove.vert and tree.vert give the branching trees
+// the walls, floors and ceilings of rooms (fangvk's rooms.glsl): the numbers of ground, bark and earth, which no room has, with MAT_INDOOR
+pub const MAT_ROOM_WALL: u8 = 64 + 6; // its grain is not one: it says how high the room's floor is
+pub const MAT_ROOM_FLOOR: u8 = 64 + 12;
+pub const MAT_ROOM_CEILING: u8 = 64 + 15;
 pub const MAT_LEAF: u8 = 19; // small leaves: ferns, reeds and the sprays on the near trees' crowns
 
 // Which way a pattern runs on a level triangle (the boards of a floor or a table), as a heading of 255 steps in half a turn. A wall and a roof

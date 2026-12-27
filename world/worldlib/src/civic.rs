@@ -13,6 +13,9 @@ use crate::flats;
 use crate::gfx::Pal;
 use crate::housewalk::INNER_T;
 use crate::lodge;
+use crate::oldbase;
+use crate::oldcivic;
+use crate::roompaint::aged;
 use crate::wharf;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
 use crate::premises;
@@ -57,16 +60,16 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
 // Its walls, near and far: timber for a lookout, bare or painted concrete for the state's own compounds.
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
     match s.civic {
-        WATCH => pal.hex(0x9a7850),
+        WATCH => pal.hex(if pal.rich { 0x968a76 } else { 0x9a7850 }),
         PRISON => pal.hex(0xb9b5a6),
-        BASE | crate::sites::GATEHOUSE => pal.hex(0xc3c1a2),
+        BASE | crate::sites::GATEHOUSE => pal.hex(if pal.rich { 0xc2b188 } else { 0xc3c1a2 }), // (once the army's ochre)
         crate::sites::STORE => pal.hex(0x80877c),
         SHOP | DINER | FUEL => premises::wall_colour(pal, s),
         FLATS => flats::wall_colour(pal, s),
         worldgen::civic::BARN => barn::wall_colour(pal, s),
         worldgen::civic::LODGE => lodge::wall_colour(pal, s),
         k if wharf::is(k) => wharf::wall_colour(pal, s),
-        _ => pal.walls[s.wi],
+        _ => crate::roompaint::house_wall(pal, s),
     }
 }
 
@@ -230,7 +233,7 @@ fn glyph_width(i: usize) -> usize {
 }
 
 // The columns a word takes: its letters' and one between two.
-fn word_width(word: &[usize]) -> i32 {
+pub(crate) fn word_width(word: &[usize]) -> i32 {
     let mut count: i32 = -1;
     for j in 0..word.len() {
         count += glyph_width(word[j]) as i32 + 1;
@@ -240,7 +243,7 @@ fn word_width(word: &[usize]) -> i32 {
 
 // A word on a face at `f`, its middle at `a`, the foot of its letters 4.5 above z, a dot `step` wide. `dir` 1: on a face to the front,
 // -1: on one to the back.
-pub(crate) fn letters(b: &mut Batch, fr: &Frame, pal: &Pal, word: &[usize], a: f64, f: f64, z: f64, step: f64, dir: f64) {
+pub(crate) fn letters(b: &mut Batch, fr: &Frame, word: &[usize], a: f64, f: f64, z: f64, step: f64, dir: f64, paint: Color) {
     let glyphs = [[7,5,5,5,5], [7,5,5,5,7], [21,21,14,21,21], [2,5,7,5,5], [7,5,7,4,4],
         [5,5,7,5,5], [7,5,7,3,5], [17,27,21,17,17], [9,11,13,9,9], [3,5,5,5,5],
         [10,10,10,15,1], [21,21,21,21,31], [5,5,6,5,5], [7,2,2,2,2], [6,1,7,1,6],
@@ -259,15 +262,21 @@ pub(crate) fn letters(b: &mut Batch, fr: &Frame, pal: &Pal, word: &[usize], a: f
                 }
                 let x = left - (glyph_width(id) - col) as f64 * step;
                 let p = |u: f64, h| fr.at(if dir > 0.0 { u } else { 2.0 * a - u }, f + 0.6 * dir, h);
-                quad_pts(b, p(x,bottom), p(x+step,bottom), p(x+step,bottom+step), p(x,bottom+step), fr.at(a,f,z), pal.hex(0xffefca));
+                quad_pts(b, p(x,bottom), p(x+step,bottom), p(x+step,bottom+step), p(x,bottom+step), fr.at(a,f,z), paint);
             }
         }
         left -= (glyph_width(id) + 1) as f64 * step;
     }
 }
 
-pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
-    let word = match s.civic {
+// The colour of the letters on a sign, unless it has its own.
+pub(crate) fn ivory(pal: &Pal) -> Color {
+    aged(pal, 0xffefca)
+}
+
+// The word on a building's sign.
+pub(crate) fn word_of(civic: u8) -> Vec<usize> {
+    match civic {
         POLICE => vec![7,8,9,8,10,8,6],
         FIRE => vec![0,1,2,3,4,5,3,6],
         SCHOOL => vec![11,12,1,9,3],
@@ -279,13 +288,17 @@ pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u
         DINER => vec![12,3,22,23],
         FUEL => FUEL_WORD.to_vec(),
         _ => vec![16,1,5,3],
-    };
+    }
+}
+
+pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
+    let word = word_of(s.civic);
     let a = s.shift;
     let (f, z) = if premises::is(s.civic) { (s.front_b + 9.0, s.base + premises::fascia(s.civic) + 0.5) } else { (s.front_b + 14.0, s.base + 106.0) };
     let step = 4.2;
     let w = word_width(&word) as f64 * step * 0.5;
-    fr.cuboid(b, a - w - 8.0, a + w + 8.0, f - 15.0, f, z, z + 30.0, pal.hex(paint));
-    letters(b, fr, pal, &word, a, f, z, step, 1.0);
+    fr.cuboid(b, a - w - 8.0, a + w + 8.0, f - 15.0, f, z, z + 30.0, aged(pal, paint));
+    letters(b, fr, &word, a, f, z, step, 1.0, ivory(pal));
 }
 
 pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
@@ -328,6 +341,14 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
         wharf::exterior(b, fr, pal, s, near);
         return;
     }
+    if s.civic == BASE && pal.rich {
+        oldbase::barracks(b, fr, pal, s, near);
+        return;
+    }
+    if pal.rich && civicrooms::is(s.civic) {
+        oldcivic::exterior(b, fr, pal, s, near);
+        return;
+    }
     let paint = match s.civic {
         POWER | NUCLEAR => 0x8d4732,
         FIRE => 0xad3127,
@@ -338,9 +359,9 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
         WATCH => 0x91391c,
         _ => 0x515452,
     };
-    let accent = pal.hex(paint);
-    let dark = pal.hex(0x343d40);
-    let chalk = pal.hex(0xd4d1bb);
+    let accent = aged(pal, paint);
+    let dark = aged(pal, 0x343d40);
+    let chalk = aged(pal, 0xd4d1bb);
     let a = s.shift;
     let f = s.front_b;
     let z = s.base;

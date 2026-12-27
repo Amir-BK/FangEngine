@@ -180,7 +180,7 @@ pub struct Game {
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
     pub royale: Option<Royale>,    // battle royale (royale.rs): each life is a round
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
-    pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (FANG_WEATHER)
+    pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (begin_weather)
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
     island_choice: Option<u32>,   // explicit host choice for island radius (None lets enable_survival default it on)
     pub markers: Markers,         // the places marked on the map (markers.rs)
@@ -686,6 +686,7 @@ impl Game {
 
     // Enter after death: a new life at the seed's start.
     fn restart_survival(&mut self) {
+        self.ch.next_look();
         let (x, y) = self.start_place();
         self.abandon_car();
         // the next round (royale.rs): its own town, and it puts the player there itself
@@ -2413,13 +2414,21 @@ impl Game {
         self.sling();
     }
 
+    // The world's own weather from now on. A round of battle royale begins somewhere in it: the first minutes of every world are dry.
+    pub fn begin_weather(&mut self) {
+        self.skies = Some(Skies::at(&self.world.seed, self.royale.as_ref().map_or(0.0, |r| r.weather_from())));
+    }
+
     // The weather moves on. In survival rain hides and drowns out the player.
     fn update_skies(&mut self, dt: f64) {
         if let Some(k) = self.skies.as_mut() {
             if k.of_another(&self.world.seed) {
                 let held = k.held;
-                *k = Skies::new(&self.world.seed);
+                *k = Skies::at(&self.world.seed, self.royale.as_ref().map_or(0.0, |r| r.weather_from()));
                 k.held = held;
+            }
+            if let Some(at) = self.led.as_ref().and_then(|l| l.server_time) {
+                k.keep_to(at);
             }
             k.step(dt, self.cam.x, self.cam.y);
         }

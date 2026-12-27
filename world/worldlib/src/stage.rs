@@ -9,6 +9,7 @@ use fang::host::Input;
 use fang::math::{atan2, Quat, Vec3};
 use fang::rng::Rng;
 use survival::foe;
+use survival::item::ItemId;
 use survival::needs::Needs;
 use survival::npcio::{wrap, Controls, POST};
 use survival::npcmind::Script;
@@ -36,6 +37,7 @@ use crate::skies::Skies;
 use crate::stagefile::{self, Bit, Focus, Order, Origin, Pace, Scene, Spot, Stand, Start, Who, MARKS};
 use crate::stagepath::{between, Path};
 use crate::survive::Survival;
+use crate::survive_npchands;
 use crate::survive_npcs::{self, Driver, Newcomer, Npc, Npcs};
 use crate::walker;
 use crate::world::World;
@@ -53,6 +55,7 @@ const BONNET: f64 = 0.9 * M; // and of a car
 const LOWEST: f64 = 0.25 * M; // a camera over the ground
 const SOFT: f64 = 0.4 * M;
 const G: f64 = 9.81 * M;
+const STRIKES_AT: f64 = 0.8; // of its reach: so near a blow is struck
 const TAU: f64 = 360.0 * RAD;
 const WAKE_EVERY: f64 = 0.2; // seconds between two points of a boat's wake,
 const WAKE_LASTS: f64 = 6.0; // and how old one gets (as boats.rs has it)
@@ -69,6 +72,8 @@ pub struct Lens {
 struct Actor {
     id: u32, // Npc::id
     order: Order,
+    eyes: Order, // what it does on its way (Cue::eyes),
+    low: bool,   // and crouched
     since: f64, // the second of the order
     way: Vec<[f64; 3]>, // the points it goes to,
     k: usize,           // and which it is on its way to
@@ -77,6 +82,22 @@ struct Actor {
     kept: Option<Npc>, // while it sits
     last: ([f64; 3], f64), // where it was seen last: the dead are taken away in the end
     falls: Option<Fall>,   // it has jumped (`kept` has it until it is down)
+}
+
+// A weapon into somebody's bag, with a magazine, and into the hands.
+fn arm(n: &mut Npc, what: ItemId, now: bool) {
+    let w = weapon::of_item(Some(what));
+    let d = weapon::def(w);
+    if n.bag.count(what) == 0 {
+        n.bag.add(what, 1);
+        n.hands.loaded[w as usize] = d.magazine;
+        if d.gun {
+            n.bag.add(d.ammo, d.magazine);
+        }
+    }
+    if now {
+        survive_npchands::takes(n, w);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -498,7 +519,7 @@ impl Stage {
     // ---- orders
 
     // Orders to nobody: the hour, the sky and the console.
-    fn give_world(&mut self, s: &Survival, skies: &mut Option<Skies>, world: &World, order: Order) {
+    fn give_world(&mut self, s: &mut Survival, skies: &mut Option<Skies>, world: &World, order: Order) {
         match order {
             Order::Time(hour, over) => {
                 let now = s.clock.hour;
@@ -514,6 +535,10 @@ impl Stage {
                 }
             }
             Order::Clouds(pace) => self.haste[1] = pace,
+            Order::Hunt(at) => {
+                let who = if let Spot::Person(i) = at { self.actors[i].id } else { 0 };
+                s.foes_hunt(who, self.now(Some(&s.npcs), world, at, false));
+            }
             Order::Do(k) => {
                 let mut line = String::new();
                 for b in self.scene.commands[k].iter() {
@@ -595,14 +620,14 @@ impl Stage {
                 n.going.stop();
                 s.npcs.list.push(n);
             }
-            let order = self.actors[i].order;
+            let (order, eyes, low) = (self.actors[i].order, self.actors[i].eyes, self.actors[i].low);
             if order != Order::Hold {
-                self.give(s, world, Who::Person(i), order); // what it was told in the air
+                self.give(s, world, Who::Person(i), order, eyes, low); // what it was told in the air
             }
         }
     }
 
-    fn give(&mut self, s: &mut Survival, world: &World, who: Who, order: Order) {
+    fn give(&mut self, s: &mut Survival, world: &World, who: Who, order: Order, eyes: Order, low: bool) {
         if let (Who::Person(i), Order::Jump(open, to)) = (who, order) {
             self.jump(world, i, open, to);
             return;
@@ -636,6 +661,12 @@ impl Stage {
                 }
                 return; // (and goes on with what it does)
             }
+            Order::Draw(what) => {
+                if let Some(k) = s.npcs.at(self.actors[i].id) {
+                    arm(&mut s.npcs.list[k], what, true);
+                }
+                return;
+            }
             Order::Die => {
                 if let Some(k) = s.npcs.at(self.actors[i].id) {
                     let mut n = std::mem::replace(&mut s.npcs.list[k], Npc::nobody());
@@ -663,6 +694,8 @@ impl Stage {
         let time = self.time;
         let a = &mut self.actors[i];
         a.order = order;
+        a.eyes = eyes;
+        a.low = low;
         a.since = time;
         a.way = way;
         a.k = 0;
@@ -687,10 +720,11 @@ impl Stage {
             let r = &self.rollers[v];
             let under_way = r.want > 0.0 && r.path.map_or(false, |p| self.paths[p].closed || r.through || r.s < self.paths[p].length());
             let stands = !under_way && r.speed < 0.3 * M && has_round(world, r.at[0], r.at[1]) && r.at[2] - r.gear - ground(world, r.at[0], r.at[1]) < 1.2 * M;
-            let on_foot = matches!(order, Order::Leave | Order::To(..) | Order::Along(..) | Order::Fight) || matches!(order, Order::Board(w, _) if w != v);
+            let on_foot = matches!(order, Order::Leave | Order::To(..) | Order::Along(..) | Order::Strike(_) | Order::Fight) || matches!(order, Order::Board(w, _) if w != v);
             if stands && on_foot {
                 self.get_out(s, world, i);
-                self.give(s, world, Who::Person(i), if order == Order::Leave { Order::Hold } else { order });
+                let (eyes, low) = (self.actors[i].eyes, self.actors[i].low);
+                self.give(s, world, Who::Person(i), if order == Order::Leave { Order::Hold } else { order }, eyes, low);
             }
             return;
         }
@@ -721,6 +755,11 @@ impl Stage {
             }
             Order::Along(p, _) => pace = Some(p),
             Order::Board(v, seat) => {
+                if self.free_seat(v).is_none() {
+                    eprintln!("scene: {:.1}: there is no free seat in {} for {}", self.time, self.scene.vehicles[v].name, self.scene.people[i].name);
+                    self.actors[i].order = Order::Hold;
+                    return;
+                }
                 let seat = if seat == 255 { self.free_seat(v).unwrap_or(0) } else { seat };
                 let door = self.door(v, seat);
                 if flat(here, door) < AT_DOOR {
@@ -731,13 +770,31 @@ impl Stage {
                 pace = Some(Pace::Run);
                 goal = Some([door[0], door[1], ground(world, door[0], door[1])]);
             }
+            Order::Strike(at) => {
+                look = self.mark(s, world, here, at);
+                let w = weapon::def(s.npcs.list[k].hands.weapon);
+                let reach = if w.gun { 0.8 * M } else { w.reach * STRIKES_AT };
+                if let Some(to) = look {
+                    if flat(here, to) > reach {
+                        pace = Some(Pace::Run);
+                        goal = Some([to[0], to[1], ground(world, to[0], to[1])]);
+                    }
+                }
+            }
+            Order::Reload => c.reload = self.time - self.actors[i].since < 0.5,
+            _ => {}
+        }
+        // what it looks at and shoots at: all it does, or on its way
+        let hands = if self.actors[i].eyes != Order::Hold { self.actors[i].eyes } else { order };
+        match hands {
             Order::Face(at) => look = self.mark(s, world, here, at),
             Order::Aim(at) | Order::Fire(at, _) => {
                 look = self.mark(s, world, here, at);
-                c.aim = true;
+                c.aim = look.is_some();
             }
             _ => {}
         }
+        c.sneak = self.actors[i].low;
         if goal.is_none() && pace.is_some() {
             // on to the next point of the way
             let a = &mut self.actors[i];
@@ -758,28 +815,39 @@ impl Stage {
                 }
             }
         }
-        let fires = match order {
+        let fires = match hands {
             Order::Fire(_, seconds) => self.time - self.actors[i].since < seconds,
+            Order::Strike(_) => goal.is_none(),
             _ => false,
         };
+        let tough = self.scene.people[i].tough;
         let n = &mut s.npcs.list[k];
+        if tough {
+            n.needs = Needs::new();
+        }
         n.needs.stamina = 100.0;
         n.strolls = pace == Some(Pace::Walk);
         let mut level = 0.0f32;
         if let Some(to) = goal {
             n.going.go_to(survive_npcs::Spot { what: POST, id: 1, at: to, worth: 1.0, side: 0 });
             // the way the planner has found, or straight on while it has none
-            let planned = !n.going.lost && !n.going.there && n.going.left > 0.0 && (n.going.next[0] != 0.0 || n.going.next[1] != 0.0);
+            // (nor does it look for one with its eyes on a mark: who backs off slowly would seem to be stuck, and step aside)
+            let planned = hands == order && !n.going.lost && !n.going.there && n.going.left > 0.0 && (n.going.next[0] != 0.0 || n.going.next[1] != 0.0);
             let next = if planned && flat(here, [n.going.next[0], n.going.next[1], 0.0]) > 1.0 { [n.going.next[0], n.going.next[1], here[2]] } else { to };
             let turn = wrap(yaw_to(here, next) - n.look);
-            c.turn = (turn * 0.35).max(-0.22).min(0.22);
-            c.ahead = if turn.abs() < 1.0 { 1.0 } else { 0.0 };
+            if look.is_some() && hands != order {
+                // its legs go there, and its eyes stay on the mark (below)
+                c.walk(turn, 1.0);
+            } else {
+                c.turn = (turn * 0.35).max(-0.22).min(0.22);
+                c.ahead = if turn.abs() < 1.0 { 1.0 } else { 0.0 };
+            }
             c.sprint = pace == Some(Pace::Sprint);
             c.sneak = pace == Some(Pace::Sneak);
         } else {
             n.going.stop();
         }
-        if let Some(at) = look {
+        if let Some(at) = look.filter(|_| goal.is_none() || !matches!(order, Order::Strike(_))) {
             let from = n.chest();
             c.turn = (wrap(yaw_to(from, at) - n.look) * 0.35).max(-0.22).min(0.22);
             if c.aim {
@@ -1190,6 +1258,11 @@ impl Stage {
             }
             s.knocked(world, &knocks);
         }
+        let r = &self.rollers[v];
+        if kind == CAR && r.speed > foe::CAR_MIN_HIT {
+            s.foes_struck((r.at[0], r.at[1], r.at[2] - r.gear), (js_cos(r.angle), js_sin(r.angle)), r.speed);
+        }
+        let r = &mut self.rollers[v];
         if fleetair::is_aircraft(kind) && r.crashes {
             // its nose, its middle and the ends of its wings
             let (c, n) = (js_cos(r.angle), js_sin(r.angle));
@@ -1562,8 +1635,11 @@ impl Game {
                     n.hands.loaded[w as usize] = weapon::def(w).magazine;
                     n.bag.add(weapon::def(w).ammo, weapon::def(w).magazine);
                 }
+                for g in p.with.iter() {
+                    arm(n, *g, false);
+                }
             }
-            st.actors.push(Actor { id: id, order: Order::Hold, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None, last: (at, st.angle(p.face)), falls: None });
+            st.actors.push(Actor { id: id, order: Order::Hold, eyes: Order::Hold, low: false, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None, last: (at, st.angle(p.face)), falls: None });
             if let Start::Sits(v, seat) = p.start {
                 st.sit(&mut s, i, v, seat);
                 if st.actors[i].sits.is_none() {
@@ -1623,9 +1699,9 @@ impl Game {
                 let c = st.scene.cues[st.cue];
                 st.cue += 1;
                 if c.who == Who::World {
-                    st.give_world(&s, &mut self.skies, &self.world, c.order);
+                    st.give_world(&mut s, &mut self.skies, &self.world, c.order);
                 } else {
-                    st.give(&mut s, &self.world, c.who, c.order);
+                    st.give(&mut s, &self.world, c.who, c.order, c.eyes, c.low);
                 }
             }
             st.sky_on(&mut s, dt);

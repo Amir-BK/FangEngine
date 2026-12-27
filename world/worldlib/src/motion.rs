@@ -744,7 +744,7 @@ impl Character {
             let shift = sin(m.time * TWO_PI / 7.3) + 0.35 * sin(m.time * TWO_PI / 3.1);
             let side = shift.max(-1.0).min(1.0) * calm;
             p.root.x += 0.05 * side;
-            p.root.y -= (0.012 + 0.012 * side.abs()) * calm;
+            p.root.y -= 0.0024 * (1.0 + side.abs()) * calm; // (little: the knees stay straight)
             reach::turn(skel, p, SPINE0, about_z(0.045 * side)); // the chest stays over the middle
             // a look to one side, then after a while to the other
             let t = m.time - (m.time / 11.0).floor() * 11.0;
@@ -794,7 +794,8 @@ impl Character {
         };
         let mut c = Pose::new(rigdata::BONES);
         self.clips[clip].sample_once(frame / rigdata::CLIP_FPS, &mut c);
-        p.layer(&c, &PUNCH, smooth(r / 0.05) * (1.0 - smooth((r - 0.2) / 0.26)));
+        // (from arms that hang it is a long way in three steps: evenly)
+        p.layer(&c, &PUNCH, (r / 0.05).min(1.0) * (1.0 - smooth((r - 0.2) / 0.26)));
         // the trunk turns through it (the right shoulder comes forward with a turn to the left), leans and drives from the hips
         let (yaw, lean, drop, go) = (if jab { -0.16 } else { 0.32 }, 0.14, 0.05, 0.1);
         let twist = yaw * e;
@@ -896,9 +897,9 @@ impl Character {
                     let deep = 1.0 - smooth((h - 0.2) / 0.7);
                     let walking = 1.0 - 0.75 * smooth(self.speed / 60.0);
                     let stand = (1.0 - self.crouch) * walking;
-                    p.root.y -= 0.48 * deep * e * stand;
+                    p.root.y -= 0.55 * deep * e * stand;
                     p.root.z -= 0.04 * deep * e * stand;
-                    let bend = 0.22 + 0.8 * deep;
+                    let bend = 0.22 + 0.95 * deep;
                     reach::turn(skel, p, SPINE0, about_x(bend * 0.6 * e * walking));
                     reach::turn(skel, p, SPINE2, about_x(bend * 0.4 * e * walking));
                     reach::turn(skel, p, NECK, about_x(-0.2 * e));

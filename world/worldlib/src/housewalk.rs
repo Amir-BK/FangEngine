@@ -833,7 +833,7 @@ impl HouseWalk {
             if c.side < 0 || !self.rich || self.window_gone(&c) {
                 continue;
             }
-            let far = if c.door { 5.0 } else { 9.0 };
+            let far = if c.door { 1.5 } else { 3.5 };
             let (v0, v1) = if c.side == 1 || c.side == 3 { (c.t1, c.t1 + far) } else { (c.t0 - far, c.t0) };
             let mut lists = [(c.lo - 8.0, c.hi + 8.0, c.z0 - 3.0, c.z1 + 5.0), (0.0, 0.0, 0.0, 0.0)];
             let mut count = 1;
@@ -1399,7 +1399,7 @@ impl HouseWalk {
                 self.floors.push(rects[q]);
             }
         }
-        let top = self.ceil_z(self.storeys - 1);
+        let top = crate::oldbase::ceiling(self, self.storeys - 1);
         let (a0, a1, f0, f1) = self.foot(self.storeys - 1);
         let mut lid = vec![Block::new(a0, a1, f0, f1, top, self.top() + 2.0)];
         if let Some(w) = if self.buried { self.well } else { None } {
