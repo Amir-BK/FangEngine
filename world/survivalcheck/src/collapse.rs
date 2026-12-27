@@ -45,7 +45,7 @@ fn wait(g: &mut Game, frames: u32) {
     }
 }
 
-fn game() -> Game {
+pub(crate) fn game() -> Game {
     let mut g = new_game();
     survival_mut(&mut g).foes.nobody = true;
     survival_mut(&mut g).newcomer = false;
@@ -67,12 +67,12 @@ fn walk_of(g: &Game, lot: (f64, f64)) -> Option<(usize, usize)> {
     None
 }
 
-fn walk<'a>(g: &'a Game, lot: (f64, f64)) -> Option<&'a HouseWalk> {
+pub(crate) fn walk<'a>(g: &'a Game, lot: (f64, f64)) -> Option<&'a HouseWalk> {
     walk_of(g, lot).map(|(i, k)| &g.world.slots[i].open[k])
 }
 
 // The homes with rooms round here.
-fn homes(g: &Game) -> Vec<HouseSpec> {
+pub(crate) fn homes(g: &Game) -> Vec<HouseSpec> {
     let mut out = Vec::new();
     for i in 0..g.world.slots.len() {
         for h in g.world.slots[i].open.iter() {
@@ -89,13 +89,13 @@ fn stuff(s: &HouseSpec) -> Option<u8> {
 }
 
 // Puts the player before the house's front, and waits for its rooms.
-fn before(g: &mut Game, s: &HouseSpec) {
+pub(crate) fn before(g: &mut Game, s: &HouseSpec) {
     g.teleport(s.lcx + s.fx * (s.front_b + 150.0), s.lcy + s.fy * (s.front_b + 150.0), 0.0);
     wait(g, 30);
 }
 
 // A home of this stuff that is neither the smallest nor the largest, the player before it; `storeys` 0: of any number. None if none turns up.
-fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
+pub(crate) fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
     let (hx, hy) = (g.ch.x, g.ch.y);
     for n in 0..30 {
         if n > 0 {
@@ -116,14 +116,14 @@ fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
 
 // A column of the ground floor's outer walls: a blow from `p` to `q` at height `z` meets it.
 #[derive(Clone, Copy)]
-struct Column {
-    p: (f64, f64),
-    q: (f64, f64),
-    z: f64,
-    side: i32,
+pub(crate) struct Column {
+    pub(crate) p: (f64, f64),
+    pub(crate) q: (f64, f64),
+    pub(crate) z: f64,
+    pub(crate) side: i32,
 }
 
-fn columns(g: &Game, lot: (f64, f64)) -> Vec<Column> {
+pub(crate) fn columns(g: &Game, lot: (f64, f64)) -> Vec<Column> {
     let mut out: Vec<(Column, f64)> = Vec::new();
     let h = match walk(g, lot) {
         Some(h) => h,
@@ -180,14 +180,14 @@ fn break_at(g: &mut Game, p: [f64; 3], q: [f64; 3], counts: &dyn Fn(i32, usize) 
 }
 
 // Breaks the piece of that column and lets a step pass. False: there was nothing to break.
-fn knock(g: &mut Game, c: &Column) -> bool {
+pub(crate) fn knock(g: &mut Game, c: &Column) -> bool {
     let gave = break_at(g, [c.p.0, c.p.1, c.z], [c.q.0, c.q.1, c.z], &|_side, _floor| true);
     quiet(g);
     gave
 }
 
 // The columns with the four sides taking turns.
-fn round_about(list: &Vec<Column>) -> Vec<Column> {
+pub(crate) fn round_about(list: &Vec<Column>) -> Vec<Column> {
     let mut by: [Vec<Column>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     for c in list.iter() {
         by[c.side as usize].push(*c);
@@ -664,7 +664,7 @@ fn a_log_on_it(c: &mut Check, g: &mut Game) {
     let at = point(&s, 0.5, 1.0, 170.0);
     let z = g.world.footing(at.0, at.1);
     let high = 420.0;
-    let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+    let mut l = Log { post: 0, flight: None, part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None, burnt: false };
     l.rest = g.world.stops_at(&l);
     let before = l.rest;
     g.world.logs.add(l, at.0, at.1);
@@ -981,7 +981,7 @@ fn a_tree_on_it(c: &mut Check, g: &mut Game) {
         let at = point(&s, u, 1.0, out);
         let z = g.world.footing(at.0, at.1);
         let high = 520.0;
-        let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+        let mut l = Log { post: 0, flight: None, part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None, burnt: false };
         l.rest = g.world.stops_at(&l);
         g.world.logs.add(l, at.0, at.1);
         trees += 1;

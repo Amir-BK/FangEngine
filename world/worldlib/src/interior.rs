@@ -6,7 +6,7 @@
 // is solid over some heights. A face is drawn only where a solid meets something that is not, so no two faces share a plane and nothing
 // is left open however the walls of a plan meet.
 
-use fang::batch::{grain_along, Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{grain_along, Batch, GRAIN_NONE, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
@@ -17,6 +17,7 @@ use crate::flats;
 use crate::gfx::Pal;
 use crate::housewalk::{Block, Cut, HouseWalk, PLATFORM, TREAD_RUN};
 use crate::premises;
+use crate::ragged;
 use crate::roompaint;
 use crate::shapes::{quad_pts, tri_pts};
 use crate::sites;
@@ -169,7 +170,7 @@ struct Paint {
     core: Color, // of a wall where it is broken
 }
 
-fn room_colour(pal: &Pal, room: u8) -> Color {
+pub(crate) fn room_colour(pal: &Pal, room: u8) -> Color {
     if let Some(c) = premises::room_colour(pal, room) {
         c
     } else if let Some(c) = flats::room_colour(pal, room) {
@@ -639,54 +640,11 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
     }
 }
 
-// The jagged edge of what is broken out of the walls: stumps of boards and lumps of plaster, each a little shorter or longer. They
-// stand in from the wall's faces, and nothing collides with them.
-fn ragged(b: &mut Batch, fr: &Frame, h: &HouseWalk, paint: &Paint) {
-    b.mat = MAT_PLASTER;
-    for i in 0..h.walls.len() {
-        let w = h.walls[i];
-        let (q0, q1) = if w.along_i { (w.b.f0 + 1.5, w.b.f1 - 1.5) } else { (w.b.a0 + 1.5, w.b.a1 - 1.5) };
-        let list = h.hollows(i);
-        for n in 0..list.len() {
-            let (lo, hi) = (list[n].0, list[n].1);
-            for m in 0..list[n].2.len() {
-                let (z0, z1) = list[n].2[m];
-                let mut k = 0;
-                let mut z = z0 + 1.0;
-                while z + 9.0 < z1 {
-                    for side in 0..2 {
-                        let u = if side == 0 { lo } else { hi };
-                        let beyond = if side == 0 { lo - 1.0 } else { hi + 1.0 };
-                        let len = 1.5 + 6.0 * uneven(u + q0, z);
-                        if !h.open_at(i, beyond, z + 4.0, true) && len < (hi - lo) * 0.4 {
-                            let (u0, u1) = if side == 0 { (u - 0.5, u + len) } else { (u - len, u + 0.5) };
-                            let high = 5.0 + 3.0 * uneven(z, u);
-                            if w.along_i {
-                                fr.cuboid(b, u0, u1, q0, q1, z, z + high, paint.core);
-                            } else {
-                                fr.cuboid(b, q0, q1, u0, u1, z, z + high, paint.core);
-                            }
-                        }
-                    }
-                    k += 1;
-                    z = z0 + 1.0 + 10.0 * (k as f64);
-                }
-            }
-        }
-    }
-}
-
-// A number from 0 to 1 that goes with a place.
-fn uneven(a: f64, b: f64) -> f64 {
-    let v = (a * 12.9898 + b * 78.233).abs() * 0.37;
-    v - v.floor()
-}
-
 // Everything of an open house but its roof. `fr` is the house's frame relative to the chunk. A top storey that stands out over the others
 // is left to sites.rs.
 pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &HousePlan, wall_mat: u8) {
     let sides = if pal.rich { roompaint::reveal(pal) } else { roompaint::Finish { mat: MAT_PLAIN | MAT_INDOOR, col: pal.trim } };
-    let mut paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: if pal.rich { sides.col } else { pal.trim }, reveal: sides.col, reveal_mat: sides.mat, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c), core: pal.hex(if wall_mat == MAT_SIDING { 0x9b8058 } else if wall_mat == MAT_BRICK { 0x8a5140 } else { 0xa8a092 }) };
+    let mut paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: if pal.rich { sides.col } else { pal.trim }, reveal: sides.col, reveal_mat: sides.mat, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c), core: ragged::core_colour(pal, wall_mat) };
     if h.buried {
         let (ceiling, floor) = crate::bunker::concrete(pal);
         paint.ceiling = ceiling;
@@ -768,9 +726,7 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
         }
         frame(b, fr, pal, &h.spec, &c, h.rich, frame_width(h, &c));
     }
-    if h.holes.len() > 0 {
-        ragged(b, fr, h, &paint);
-    }
+    ragged::add(b, fr, h, plan, pal);
     for n in 0..h.leaves.len() {
         leaf(b, fr, h, pal, n, h.rich);
     }

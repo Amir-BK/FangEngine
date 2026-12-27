@@ -1233,8 +1233,9 @@ impl Stage {
             // trees fall to the side, and the walls of a house that is open break as they do before a car that is driven
             let mut felled: Vec<Smashed> = Vec::new();
             for o in trees.iter() {
-                if cars::fell(world, o, (r.at[0], r.at[1]), (js_cos(r.angle), js_sin(r.angle)), &mut felled) {
-                    r.speed *= cardrive::SMASH_KEEPS;
+                let weight = survival::crash::weight(self.scene.vehicles[v].looks[0]);
+                if let Some(keeps) = cars::fell(world, o, (r.at[0], r.at[1]), (js_cos(r.angle), js_sin(r.angle)), r.speed, weight, &mut felled) {
+                    r.speed *= keeps;
                 }
             }
             for t in felled.iter() {

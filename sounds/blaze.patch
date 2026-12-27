@@ -1,0 +1,26 @@
+patch blaze
+about What burns, for as long as it does: the crackle and snapping of a small fire; in a house the roar of it, with cracks and things that fall.
+
+in    size       0.3       0..1    smooth 600 ms   How much burns: 0.1 a fence, 1 a whole house
+
+knob  roar       1         0..3         The draught
+knob  crackle    1         0..3         Small wood
+knob  falls      1         0..3         What gives way within
+knob  level      1         0..4         Loudness
+
+white   = noise     seed=1
+other   = noise     seed=2
+slow    = drift     seconds=1.7 seed=3
+quick   = drift     seconds=0.23 seed=4
+breathe = clamp(1 + 0.35*slow + 0.25*quick, 0.4, 1.8)
+
+low     = lowpass   in=other hz=110+240*size q=0.8
+middle  = bandpass  in=other hz=380+190*quick q=0.6
+roaring = roar * pow(size,1.4) * breathe * (1.7*low + 0.9*middle)
+high    = highpass  in=white hz=3600
+small   = grains    rate=9+38*size hz=1800 spread=0.9 length=0.006 thump=0.25 seed=5
+snaps   = grains    rate=1.2+4*size hz=750 spread=0.7 length=0.03 thump=0.6 seed=6
+drops   = grains    rate=0.6*size*size hz=170 spread=0.8 length=0.13 thump=1 seed=7
+
+sum     = roaring + 0.05*high*breathe + crackle*(0.8*small + 0.95*snaps) + falls*drops
+out     = limiter   in=level*sum at=0.45

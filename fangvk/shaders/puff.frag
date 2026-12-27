@@ -47,7 +47,8 @@ vec3 sloped(vec2 p, float freq) {
     return vec3(mix(low, high, u.y), du.x * mix(b - a, g - e, u.y), du.y * (high - low));
 }
 
-// A flame's own light, in the colours it is to have on the screen.
+// A flame's own light, in the colours it is to have on the screen. A small one is one tongue; a wide one is a row of tongues, each about as wide
+// as a small flame, on a ragged foot.
 void flame() {
     float t = pc.clock.x;
     float seed = fract(v_own.y * 0.1031);
@@ -55,19 +56,42 @@ void flame() {
     float y = v_uv.y * 1.2;  // in heights
     float rate = 2.2 + 1.3 * fract(seed * 7.13); // (no two move in step)
     vec2 from = vec2(seed * 613.0, seed * 271.0);
-    float sway = lk_noise(from + vec2(x * 0.6, y * 1.4 - t * rate), 2.0) - 0.5;
-    float lick = lk_noise(from * 1.7 + vec2(x * 1.1, y * 1.6 - t * rate * 1.6), 4.0) - 0.5;
-    float fine = lk_noise(from * 2.3 + vec2(x * 1.9, y * 2.6 - t * rate * 2.3), 8.0) - 0.5;
-    float xw = x + sway * 1.3 * y + lick * 0.5 * y;
-    // the body: round at its foot, narrowing to the top, where the noise breaks it into tongues
-    float body = (1.05 - 0.85 * y) * sqrt(clamp(y * 5.0 + 0.12, 0.0, 1.0));
-    float d = body - abs(xw) + (lick + 0.6 * fine) * (0.15 + 1.5 * y * y) - 1.4 * max(y - 0.85, 0.0);
-    float a = smoothstep(-0.04, 0.34, d) * smoothstep(1.2, 0.75, y) * smoothstep(1.0, 0.82, abs(v_uv.x)) * smoothstep(1.0, 0.9, v_uv.y) * smoothstep(0.0, 0.07, y);
+    float many = clamp(v_own.w / 0.17, 1.0, 6.0);
+    float broad = smoothstep(1.0, 1.9, many);
+    float a = 0.0;
+    float heat = 0.0;
+    if (broad < 1.0) {
+        float sway = lk_noise(from + vec2(x * 0.6, y * 1.4 - t * rate), 2.0) - 0.5;
+        float lick = lk_noise(from * 1.7 + vec2(x * 1.1, y * 1.6 - t * rate * 1.6), 4.0) - 0.5;
+        float fine = lk_noise(from * 2.3 + vec2(x * 1.9, y * 2.6 - t * rate * 2.3), 8.0) - 0.5;
+        float xw = x + sway * 1.3 * y + lick * 0.5 * y;
+        // the body: round at its foot, narrowing to the top, where the noise breaks it into tongues
+        float body = (1.05 - 0.85 * y) * sqrt(clamp(y * 5.0 + 0.12, 0.0, 1.0));
+        float d = body - abs(xw) + (lick + 0.6 * fine) * (0.15 + 1.5 * y * y) - 1.4 * max(y - 0.85, 0.0);
+        a = smoothstep(-0.04, 0.34, d) * smoothstep(1.2, 0.75, y) * smoothstep(1.0, 0.82, abs(v_uv.x)) * smoothstep(1.0, 0.9, v_uv.y) * smoothstep(0.0, 0.07, y);
+        heat = clamp(d * 1.1 + 0.82 - 1.5 * y + 0.5 * fine, 0.0, 1.0);
+    }
+    if (broad > 0.0) {
+        float u = x * many;                                // in widths of a small one
+        float v = y * clamp(v_own.z / 0.7, 1.0, 3.0);      // and heights
+        float sway = lk_noise(from + vec2(u * 0.35, v * 0.8 - t * rate * 0.8), 2.0) - 0.5;
+        u += sway * 1.1 * min(v, 1.2);
+        float comb = lk_noise(from * 1.3 + vec2(u * 0.42, -t * 0.8), 2.0);
+        float lick = lk_noise(from * 1.7 + vec2(u * 0.75, v - t * rate * 1.4), 4.0) - 0.5;
+        float fine = lk_noise(from * 2.3 + vec2(u * 1.25, v * 1.7 - t * rate * 2.0), 8.0) - 0.5;
+        float side = clamp(1.0 - x * x * 0.8, 0.0, 1.0);
+        float up = y / ((0.30 + 0.80 * comb) * sqrt(side) + 0.02); // of the tongue that is here, 1 at its tip
+        float d = 1.0 - up + (lick * 1.25 + fine * 0.75) * (0.35 + 0.75 * min(up, 1.3));
+        float foot = smoothstep(-0.06, 0.34, v - 0.30 * (1.0 - side) + (lick * 0.5 + fine * 0.45) * 0.55);
+        float thick = smoothstep(0.0, 0.4, d) * foot * smoothstep(1.0, 0.8, abs(v_uv.x)) * smoothstep(1.0, 0.9, v_uv.y);
+        float hot = clamp(0.18 + 0.32 * foot + 0.45 * min(d, 0.8) - 0.5 * up + 0.9 * lick + 0.6 * fine, 0.0, 1.0);
+        a = mix(a, thick, broad);
+        heat = mix(heat, hot, broad);
+    }
     a *= v_color.a;
     if (a <= 0.003) {
         discard;
     }
-    float heat = clamp(d * 1.1 + 0.82 - 1.5 * y + 0.5 * fine, 0.0, 1.0);
     vec3 col = mix(vec3(0.42, 0.04, 0.02), vec3(0.92, 0.26, 0.03), smoothstep(0.0, 0.36, heat));
     col = mix(col, vec3(1.0, 0.56, 0.08), smoothstep(0.36, 0.68, heat));
     col = mix(col, vec3(1.0, 0.84, 0.36), smoothstep(0.74, 1.0, heat));

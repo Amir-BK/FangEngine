@@ -72,13 +72,16 @@ pub struct Batch {
     // that can blend across a triangle uses them in place of the triangle's, so that rolling ground shows no facets.
     pub smooth_colors: Vec<Color>,
     pub smooth_normals: Vec<Vec3>,
+    // Triangles, by their number and in rising order, whose corners have each a colour of their own (soot that fades across a wall); the same
+    // renderer blends those.
+    pub corner_colors: Vec<(u32, [Color; 3])>,
     pub center: Vec3,       // bounding sphere
     pub radius: f32,
 }
 
 impl Batch {
     pub fn new() -> Batch {
-        Batch { positions: Vec::new(), indices: Vec::new(), colors: Vec::new(), normals: Vec::new(), mats: Vec::new(), mat: MAT_PLAIN, grains: Vec::new(), grain: GRAIN_NONE, smooth_colors: Vec::new(), smooth_normals: Vec::new(), center: Vec3::ZERO, radius: 0.0 }
+        Batch { positions: Vec::new(), indices: Vec::new(), colors: Vec::new(), normals: Vec::new(), mats: Vec::new(), mat: MAT_PLAIN, grains: Vec::new(), grain: GRAIN_NONE, smooth_colors: Vec::new(), smooth_normals: Vec::new(), corner_colors: Vec::new(), center: Vec3::ZERO, radius: 0.0 }
     }
     pub fn add_vertex(&mut self, p: Vec3) -> u32 {
         self.positions.push(p);

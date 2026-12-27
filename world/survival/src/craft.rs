@@ -106,6 +106,23 @@ fn make3(id: u8, key: &'static str, name: &'static str, surface: u8, out: Output
     Recipe { id: id, key: key, name: name, surface: surface, out: out, parts: [a, b, c], part_count: 3, seconds: seconds, noise: noise, outdoor_only: outdoor_only }
 }
 
+// The pipe bomb's, which only some modes have (Mode::pipe_bombs): it is after the others and not among the COUNT of them.
+pub const PIPE: u8 = 15;
+pub const ALL: usize = 16; // with it
+
+// count, nth and is_there in a mode with pipe bombs or without.
+pub fn count_with(arms: bool, pipes: bool) -> usize {
+    count(arms) + if pipes { 1 } else { 0 }
+}
+
+pub fn nth_with(i: usize, arms: bool, pipes: bool) -> u8 {
+    if pipes && i == count(arms) { PIPE } else { nth(i, arms) }
+}
+
+pub fn is_there_with(id: u8, arms: bool, pipes: bool) -> bool {
+    if id == PIPE { pipes } else { is_there(id, arms) }
+}
+
 // How many of them there are: one makes a part for a gun, so without guns that take parts (Survival::arms) it is not among them.
 pub fn count(arms: bool) -> usize {
     if arms { COUNT } else { COUNT - 1 }
@@ -120,7 +137,7 @@ pub fn is_there(id: u8, arms: bool) -> bool {
     (id as usize) < COUNT && (arms || id as usize != MUFFLER)
 }
 
-// All 15 crafting recipes. Ground recipes work anywhere flat; Table recipes work on house tables/counters/desks (or benches);
+// The crafting recipes. Ground recipes work anywhere flat; Table recipes work on house tables/counters/desks (or benches);
 // Bench recipes require a barn/hangar workbench or a player-built Field workbench.
 pub fn def(id: u8) -> Recipe {
     match id {
@@ -229,6 +246,14 @@ pub fn def(id: u8) -> Recipe {
             part(item::NAILS, 6, 12.0, 4.0, 0.0, 0.4),
             3.0, 210.0, false,
         ),
+        15 => make3(
+            15, "pipe_bomb", "Pipe bomb", SURFACE_TABLE,
+            Output::Item(item::PIPE_BOMB, 1),
+            part(item::SCRAP, 2, -10.0, 0.0, 0.0, 0.3),
+            part(item::TAPE, 1, 0.0, 9.0, 0.0, -0.2),
+            part(item::SHELLS, 4, 11.0, -2.0, 0.0, 0.2),
+            6.0, 380.0, false,
+        ),
         _ => make2(
             12, "muffler", "Scrap suppressor", SURFACE_BENCH,
             Output::Item(item::MUFFLER, 1),
@@ -245,7 +270,7 @@ pub fn find(word: &str) -> Option<u8> {
         let c = if c >= 'A' && c <= 'Z' { ((c as u8) + 32) as char } else { c };
         want.push(if c == ' ' { '_' } else { c });
     }
-    for i in 0..COUNT {
+    for i in 0..ALL {
         let r = def(i as u8);
         let mut rname = String::new();
         for c in r.name.chars() {
@@ -257,7 +282,7 @@ pub fn find(word: &str) -> Option<u8> {
         }
     }
     match want.parse::<usize>() {
-        Ok(n) if n < COUNT => Some(n as u8),
+        Ok(n) if n < ALL => Some(n as u8),
         _ => None,
     }
 }

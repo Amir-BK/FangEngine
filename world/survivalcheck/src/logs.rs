@@ -4,6 +4,7 @@
 
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin, PI};
+use survival::blast;
 use survival::building::{self, SIDE};
 use survival::foe;
 use survival::needs::Needs;
@@ -133,7 +134,7 @@ fn lay(g: &mut Game, mut l: Log, at: (f64, f64), way: (f64, f64)) {
 fn made(g: &mut Game, at: (f64, f64), way: (f64, f64), r: f64, cut: f64, high: f64, crown: f64, rest: f64) {
     let z = g.world.footing(at.0, at.1);
     let n = timber::lengths(high);
-    let l = Log { x: at.0, y: at.1, part: 0, z: z, ux: way.0, uy: way.1, r: r, cut: cut, high: high, crown: crown, crown_r: 60.0, rest: rest, takes: 1.0, age: 100.0, told: LANDED, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: None };
+    let l = Log { x: at.0, y: at.1, part: 0, z: z, ux: way.0, uy: way.1, r: r, cut: cut, high: high, crown: crown, crown_r: 60.0, rest: rest, takes: 1.0, age: 100.0, told: LANDED, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: None, post: 0, flight: None, burnt: false };
     g.world.logs.clear();
     g.world.logs.add(l, at.0, at.1);
 }
@@ -857,6 +858,51 @@ fn over_cube(c: &mut Check, g: &mut Game, at: (f64, f64), way: (f64, f64)) {
     g.world.logs.clear();
 }
 
+// A felled tree leans on two cubes at so much of its length. A charge laid there takes the cubes and what it wears through of the trunk; what hung beyond
+// goes with that, nothing of the rest hangs in the air afterwards, and its wood lies there.
+fn blasted(c: &mut Check, g: &mut Game, tree: Log, at: (f64, f64), way: (f64, f64)) {
+    let mut lines = Vec::new();
+    let mut good = true;
+    for part in [0.3, 0.5, 0.7] {
+        g.world.blocks.clear();
+        g.world.logs.clear();
+        survival_mut(g).foes.list.clear();
+        put(g, at.0 - way.0 * 700.0, at.1 - way.1 * 700.0, way.0, way.1);
+        let (x, y) = (at.0 + way.0 * tree.high * part, at.1 + way.1 * tree.high * part);
+        let ground = g.world.footing(x, y);
+        for up in 0..2 {
+            let z = ground + SIDE * up as f64;
+            let _ = g.world.blocks.add(Built { kind: building::WOOD, x: x, y: y, ux: way.0, uy: way.1, z: z, foot: z, turn: blocks::WEST, over: up > 0, left: 1.0, hid: 0 });
+        }
+        lay(g, tree, at, way);
+        calm(g, 0, 30);
+        let has = |g: &Game| g.world.logs.list.iter().map(|l| (0..l.n).filter(|&k| l.has(k)).count()).sum::<usize>();
+        let (had, leant) = (has(g), g.world.logs.list[0].rest);
+        let lay_there = survival(g).loot.ground.len();
+        let mut s = g.survival.take();
+        if let Some(s) = s.as_mut() {
+            s.blast(&mut g.world, blast::CHARGE, [x, y - 30.0, ground + 40.0], 0);
+        }
+        g.survival = s;
+        calm(g, 0, 300);
+        // the lowest any of its lengths has either end over the ground, and the highest of those
+        let mut hangs = -99.0f64;
+        for l in g.world.logs.list.iter() {
+            for k in (0..l.n).filter(|&k| l.has(k)) {
+                let up = |h: f64| l.point(h)[2] - l.thick(h) - g.world.footing(l.point(h)[0], l.point(h)[1]);
+                let (h0, h1) = l.ends(k);
+                hangs = hangs.max(up(h0).min(up(h1)));
+            }
+        }
+        let wood = survival(g).loot.ground.len() - lay_there;
+        good = good && has(g) < had && wood > 0 && g.world.blocks.list.is_empty() && hangs < timber::HANGS && all_still(g);
+        lines.push(format!("at {:.0} of 100 (leaning {:.2}): {} of {} lengths left, {} things lie, none hangs higher than {:.0}", part * 100.0, leant, has(g), had, wood, hangs));
+    }
+    c.line(good, &format!("a charge under a felled tree that leans on cubes {}", lines.join("; ")));
+    g.world.blocks.clear();
+    g.world.logs.clear();
+}
+
 // Lying on open ground, a made-up tree that cracks: the farther part turns aside, and is in the way where it lies and not where the trunk was.
 fn turned_aside(c: &mut Check, g: &mut Game, at: (f64, f64), way: (f64, f64)) {
     let mut found = None;
@@ -1108,7 +1154,8 @@ fn stepped(at: (f64, f64), way: (f64, f64), breaks: bool) -> Cost {
 
 const PLACES: [(f64, f64); 4] = [(12000.0, 12000.0), (9000.0, -9000.0), (-5000.0, 3000.0), (6000.0, 6000.0)]; // woods, woods, streets, a few houses in woods
 const EACH: usize = 120; // trees at each place
-const HEIGHTS: [f64; 5] = [7.0, 12.0, 16.0, 22.0, 100.0]; // metres: the bounds of the rows of the table
+const ROWS: usize = 5; // (a number: the prover does not work out HEIGHTS.len() in a constant)
+const HEIGHTS: [f64; ROWS] = [7.0, 12.0, 16.0, 22.0, 100.0]; // metres: the bounds of the rows of the table
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -1174,7 +1221,7 @@ fn all_still(g: &Game) -> bool {
 }
 
 fn survey(c: &mut Check, g: &mut Game) {
-    let mut rows = [Row { felled: 0, broke: 0, parts: [0; 3], edges: 0 }; HEIGHTS.len()];
+    let mut rows = [Row { felled: 0, broke: 0, parts: [0; 3], edges: 0 }; ROWS];
     let (mut low_ground, mut shortest, mut most, mut outside, mut most_more, mut most_less, mut wood, mut whole_wood) = (0, 1.0e9f64, 0, 0, 0i32, 0i32, 0u32, 0u32);
     let (mut unheld, mut unmet, mut falls, mut moving) = (0, 0, 0, 0);
     let mut gap = Worst { value: -1.0e9, x: 0.0, y: 0.0, part: 0 };
@@ -1210,7 +1257,7 @@ fn survey(c: &mut Check, g: &mut Game) {
             }
             moving += if all_still(g) { 0 } else { 1 };
             let tall = (o.crown_top.max(o.top) - g.world.footing(o.x, o.y)) * 0.03;
-            let row = HEIGHTS.iter().position(|&h| tall < h).unwrap_or(HEIGHTS.len() - 1);
+            let row = HEIGHTS.iter().position(|&h| tall < h).unwrap_or(ROWS - 1);
             let parts = g.world.logs.list.len();
             rows[row].felled += 1;
             most = most.max(parts);
@@ -1449,6 +1496,7 @@ pub fn run(c: &mut Check) {
     g.world.logs.clear();
     survey(c, &mut g);
     over_cube(c, &mut g, at, way);
+    blasted(c, &mut g, large, at, way);
     turned_aside(c, &mut g, at, way);
     hurt_once(c, &mut g, at, way);
     let (_falls, hinged) = over_houses(c, &mut g);

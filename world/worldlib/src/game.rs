@@ -331,6 +331,15 @@ impl Game {
         (eye, [f.x as f64, f.z as f64, f.y as f64])
     }
 
+    // The picture of this frame is taken from `at` (game units, height), facing a compass heading in degrees and tilted by `pitch`, whoever's camera it
+    // was: for pictures. The next update() puts it back.
+    pub fn see_from(&mut self, at: [f64; 3], heading: f64, pitch: f64) {
+        self.cam_pos = Vec3::new(((at[0] - self.ox) * 0.01) as f32, (at[2] * 0.01) as f32, ((at[1] - self.oy) * 0.01) as f32);
+        let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), (-heading * 0.017453292519943295) as f32);
+        let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), (pitch * 0.017453292519943295) as f32);
+        self.cam_orient = qy.mul(qx).normalized();
+    }
+
     // Puts cars in the world (FANG_CARS=1 in the binaries).
     pub fn enable_cars(&mut self) {
         self.cars = Some(Cars::new());
@@ -599,6 +608,12 @@ impl Game {
             for g in old.loot.ground.iter() {
                 if self.royale.is_none() && self.world.is_kept(g.x, g.y) {
                     let _ = s.loot.lay(g.x, g.y, g.z, g.stack, g.cargo.clone());
+                }
+            }
+            // and a burnt-out pump by one stays burnt out
+            for h in old.blasts.hulls.iter() {
+                if self.royale.is_none() && self.world.is_kept(h.x, h.y) {
+                    s.blasts.hulls.push(*h);
                 }
             }
             // and so does what was crafted to stand in the world, wherever that is (in this world, not one before it), with what is in it
@@ -1874,7 +1889,6 @@ impl Game {
         } else if driving {
             // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
             if let Some(c) = self.cars.as_mut() {
-                c.smash = self.survival.is_some();
                 c.step(&mut self.world, self.flight.as_ref(), &hands, self.mouse_sens);
             }
             let mut speed = 0.0;
@@ -2208,6 +2222,7 @@ impl Game {
         }
         // and what was left somewhere goes back to its place
         if let Some(c) = self.cars.as_mut() {
+            c.smash = self.survival.is_some(); // (whether somebody drives or not: standing ones are shot at too)
             c.go_home(&mut self.world, dt, px, py);
         }
         if let Some(b) = self.bikes.as_mut() {
@@ -2447,6 +2462,15 @@ impl Game {
             s.thrown = self.thrown;
             self.thrown = 0.0;
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
+            // an aircraft that has struck something goes on through it, and goes up (in the next step)
+            if let Some(f) = self.flight.as_mut() {
+                f.goes_on = true;
+                s.plough_step(&mut self.world, f, (input.dt as f64).min(0.1));
+            }
+            if let Some((at, aboard)) = self.flight.as_mut().and_then(|f| f.wreck_to_blow()) {
+                let by = if aboard { crate::survive_npcs::PLAYER } else { 0 };
+                s.light(survival::blast::CRASH, survival::item::GAS_BOTTLE, at, [0.0, 0.0, 0.0], 0.0, by);
+            }
             // a car that has run into zombies is that much slower (the step only reads the cars)
             if let Some(c) = self.cars.as_mut() {
                 // what it ran into has been seen to; and the car learns what is crafted, for its next step
@@ -2456,10 +2480,31 @@ impl Game {
                 c.harm_driven(s.foes.car_cost);
                 s.foes.car_cost = 0.0;
                 for k in 0..s.breaking.shot.len() {
-                    let (x, y, damage) = s.breaking.shot[k];
-                    c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT);
+                    let (x, y, damage, mine) = s.breaking.shot[k];
+                    if c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT) && mine {
+                        s.tell(survival::breaking::CAR, c.whole_at(x, y).unwrap_or(0.0), false);
+                    }
                 }
                 s.breaking.shot.clear();
+                for k in 0..s.breaking.beaten.len() {
+                    let (o, part, way) = s.breaking.beaten[k];
+                    if let Some(left) = c.beat(&mut self.world, o.x, o.y, part) {
+                        s.tell(survival::breaking::CAR, left, false);
+                        if left <= 0.0 {
+                            let _ = s.things_give(&mut self.world, &[(o, survival::breaking::CAR, 1.0)].to_vec(), way);
+                        }
+                    }
+                }
+                s.breaking.beaten.clear();
+                // and what has gone up near one; then those that have burned long enough go up themselves
+                for k in 0..s.blasts.cars.len() {
+                    let (x, y, part, by) = s.blasts.cars[k];
+                    c.blast_at(&mut self.world, x, y, part, by);
+                }
+                s.blasts.cars.clear();
+                c.blast_driven(s.blasts.seat.0, s.blasts.seat.1);
+                s.blasts.seat = (0.0, 0);
+                s.tanks_go_up(&mut self.world, c);
                 s.car_crafted(&mut c.crafted);
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;
@@ -2469,6 +2514,12 @@ impl Game {
                     c.scrap(&mut self.world, x, y);
                 }
                 s.breaking.scrapped.clear();
+            } else {
+                // (where there are no cars nobody takes what is meant for them)
+                s.breaking.shot.clear();
+                s.breaking.scrapped.clear();
+                s.blasts.cars.clear();
+                s.blasts.seat = (0.0, 0);
             }
             return;
         }
