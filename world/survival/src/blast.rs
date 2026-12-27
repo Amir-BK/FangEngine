@@ -2,6 +2,7 @@
 // how a thing leaves the hand, and which one G takes. Pure: whom and what it meets is worldlib's survive_blast.rs. Lengths are game units (3 cm), times seconds,
 // health is a person's 100, and walls are measured in the damage of rounds (breaking::bullets).
 
+use crate::breaking;
 use crate::item::{self, ItemId};
 
 pub const GRENADE: u8 = 0;
@@ -70,6 +71,25 @@ pub fn rounds(b: &Blast, d: f64) -> f64 {
     } else {
         let k = d.max(0.0) / b.reach;
         b.rounds * (1.0 - k * k)
+    }
+}
+
+// How many rounds' damage breaks a thing of this stuff: what rounds take (breaking::bullets), and for what they do no harm a number of its own.
+// 0: a blast leaves it as it is (rocks, and cars).
+pub fn strength(stuff: u8) -> f64 {
+    let n = breaking::bullets(stuff);
+    if n > 0.0 {
+        return n;
+    }
+    match stuff {
+        breaking::WINDOW | breaking::POTTERY | breaking::TRINKET => 4.0,
+        breaking::LEAVES | breaking::CLOTH => 8.0,
+        breaking::PLANKS | breaking::JOINERY => 16.0,
+        breaking::DOOR => 24.0,
+        breaking::APPLIANCE => 30.0,
+        breaking::POST | breaking::LAMP => 45.0,
+        breaking::PLATE | breaking::SHED => 60.0,
+        _ => 0.0,
     }
 }
 

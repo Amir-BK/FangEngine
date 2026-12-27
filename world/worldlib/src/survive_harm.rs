@@ -24,6 +24,7 @@ pub enum By {
     Fire,
     Zombie,
     Car,
+    Blast,
 }
 
 impl Survival {

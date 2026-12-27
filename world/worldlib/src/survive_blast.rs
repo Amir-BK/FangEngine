@@ -5,15 +5,24 @@
 
 use fang::batch::Batch;
 use survival::bag::Stack;
-use survival::blast::{self, Throw};
+use survival::blast::{self, Blast, Throw};
+use survival::building::{self, SIDE};
 use survival::item::{self, ItemId};
+use survival::{breaking, camp, foe, structure, timber};
+use worldgen::furnish::REMOVED;
 
+use crate::breakwall::{self, WallHit};
+use crate::doors::{self, DoorAt};
 use crate::fingerprint::Mix;
-use crate::housewalk::STEP_UP;
-use crate::obstacle::Obstacle;
-use crate::survive::{Aim, EventKind, Step, Survival};
+use crate::housewalk::{self, enter_box, piece_block, to_local, to_world, Block, Cut, HouseWalk, STEP_UP};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
+use crate::survive::{Aim, EventKind, Step, Survival, CAR_SHELTER};
+use crate::survive_debris::Debris;
+use crate::survive_harm::By;
+use crate::survive_loot::mix;
 use crate::survive_npcs::PLAYER;
 use crate::world::World;
+use crate::wreck::{made_of, PieceHit};
 
 const FROM_HAND: f64 = 14.0; // over the chest, where it leaves the hand
 const SOFT: f64 = 30.0; // slower than this towards what it meets it does not bounce: it rolls
@@ -22,6 +31,13 @@ const ARC_STEP: f64 = 1.0 / 30.0;
 const ARC_MOST: usize = 90; // points of the way that is shown
 const SMOKES: f64 = 14.0; // seconds that what went up is kept for the picture
 const MOST: usize = 24; // things that are lit at once: for one more the oldest goes
+const RAISED: f64 = 12.0; // over where it went off: from there it is seen what is between
+const SHOVED: f64 = 6.0; // a zombie that lives through it is moved so far,
+const REELS: f64 = 0.8; // and reels for so many seconds
+const FLUNG: f32 = 175.0; // units a second the dead fly who stood where it kills,
+const UPWARDS: f32 = 75.0; // and as many up
+const BITS: usize = 24; // flying pieces of what one blast breaks, or about
+const FELT: f64 = 8.0; // a wall is felt for its pieces so finely
 
 // Something that will go up: it flies, rolls, lies, or sticks to a wall.
 #[derive(Clone, Copy)]
@@ -37,6 +53,20 @@ pub struct Lit {
     pub age: f64,     // seconds since it left the hand
     pub left: f64,    // seconds until it goes up
     pub by: u32,      // whose it is: PLAYER, an NPC's number, 0: nobody's
+}
+
+// What a blast sets off.
+#[derive(Clone, Copy)]
+enum SetOff {
+    Lit(u32, [f64; 3]),       // one that is lit already, by its number
+    Ground(u32),              // a thing that lies on the ground, by its number
+    Shelf(i64, i64, u64),     // one of a house's things
+}
+
+// Seconds until another goes up that stands at `at`: its place's, not the dice's.
+fn chain_after(at: [f64; 3]) -> f64 {
+    let n = mix(mix(at[0] as i64 as u32, at[1] as i64 as u32), at[2] as i64 as u32) % 1000;
+    blast::CHAIN[0] + (blast::CHAIN[1] - blast::CHAIN[0]) * (n as f64) / 1000.0
 }
 
 // What has gone up, for the picture: it is kept as long as its smoke.
@@ -68,11 +98,12 @@ pub struct Blasts {
     put_back: bool,      // the right button has put it back, and G is still down
     wait: f64,
     next: u32,
+    spare: Option<Debris>, // takes what flies of the walls while a blast breaks them: it makes its own few
 }
 
 impl Blasts {
     pub fn new() -> Blasts {
-        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1 }
+        Blasts { lit: Vec::new(), booms: Vec::new(), chosen: item::FIRE_BOTTLE, held: 0.0, arc: Vec::new(), lays: None, dazed: 0.0, put_back: false, wait: 0.0, next: 1, spare: None }
     }
 
     // Are the hands at it (the buttons and the wheel are for this, then)?
@@ -167,6 +198,350 @@ fn fly(world: &World, at: &mut [f64; 3], v: &mut [f64; 3], t: &Throw, dt: f64, s
     }
     *at = to;
     struck
+}
+
+// ---- what a blast meets
+
+fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+// The way from where it went off to (x, y), a unit vector in plan.
+fn away(at: [f64; 3], x: f64, y: f64) -> (f64, f64) {
+    let (dx, dy) = (x - at[0], y - at[1]);
+    let d = (dx * dx + dy * dy).sqrt();
+    if d > 1.0e-6 { (dx / d, dy / d) } else { (1.0, 0.0) }
+}
+
+// The point of a box of a house's frame that is nearest to p (of that frame), `inset` inside its edges where it is wide enough.
+fn near_point(p: [f64; 3], b: &Block, inset: f64) -> [f64; 3] {
+    let within = |v: f64, lo: f64, hi: f64| if hi - lo <= inset * 2.0 { (lo + hi) * 0.5 } else { v.max(lo + inset).min(hi - inset) };
+    [within(p[0], b.a0, b.a1), within(p[1], b.f0, b.f1), within(p[2], b.z0, b.z1)]
+}
+
+// Is the floor of an upper storey of an open house between them? (The walls do not know of floors: sight_blocked looks through them.)
+fn floor_between(world: &World, from: [f64; 3], to: [f64; 3]) -> bool {
+    if (from[2] - to[2]).abs() < 1.0 {
+        return false;
+    }
+    let (mx, my) = ((from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5);
+    let half = apart(from, to) * 0.5;
+    for i in 0..world.slots.len() {
+        if !world.slots[i].live {
+            continue;
+        }
+        for h in world.slots[i].open.iter() {
+            if h.storeys < 2 || (h.cx - mx).abs() > h.reach + half || (h.cy - my).abs() > h.reach + half {
+                continue;
+            }
+            let (pa, pf) = to_local(&h.spec, from[0], from[1]);
+            let (qa, qf) = to_local(&h.spec, to[0], to[1]);
+            let ground = h.floor_z(0);
+            for b in h.floors.iter() {
+                if b.z1 > ground + 1.0 && enter_box([pa, pf, from[2]], [qa, qf, to[2]], b, 0.0) < 1.0 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+// Is there nothing between them but what stands at `to` itself, within `own` of it?
+fn open_to(world: &World, from: [f64; 3], to: [f64; 3], own: f64, scratch: &mut Vec<Obstacle>) -> bool {
+    let len = apart(from, to);
+    if len <= own {
+        return true;
+    }
+    if let Some(t) = world.sight_blocked(from, to, scratch) {
+        if t * len < len - own {
+            return false;
+        }
+    }
+    !floor_between(world, from, to)
+}
+
+// Where the rays of a blast go out from: over where it went off, and clear of what that was in (a pump, a car).
+fn rays_from(world: &World, at: [f64; 3], scratch: &mut Vec<Obstacle>) -> [f64; 3] {
+    let mut p = [at[0], at[1], at[2] + RAISED];
+    for _i in 0..12 {
+        if !world.sight_blocked(p, [p[0] + 0.5, p[1], p[2]], scratch).map_or(false, |t| t <= 0.0) {
+            break;
+        }
+        p[2] += 8.0;
+    }
+    p
+}
+
+// How far one whose feet are at (x, y, z), so tall, is from it: from the nearest point of the line up through them.
+fn upright(at: [f64; 3], x: f64, y: f64, z: f64, tall: f64) -> f64 {
+    apart(at, [x, y, at[2].max(z).min(z + tall)])
+}
+
+// How much of them something is between: the rays to the chest and to the knees that are stopped.
+fn stopped(world: &World, from: [f64; 3], x: f64, y: f64, z: f64, tall: f64, scratch: &mut Vec<Obstacle>) -> u8 {
+    let mut n = 0;
+    for part in [0.7, 0.27] {
+        n += if open_to(world, from, [x, y, z + tall * part], 2.0, scratch) { 0 } else { 1 };
+    }
+    n
+}
+
+// What of the harm gets to them then.
+fn share(stopped: u8) -> f64 {
+    if stopped == 0 { 1.0 } else if stopped == 1 { 0.5 } else { blast::COVERED }
+}
+
+// What stands there and takes something, judged before any of it gives way. Each with the part of its strength it loses, or the damage, and
+// the way it is pushed.
+struct Struck {
+    walls: Vec<(WallHit, f64, [f64; 3])>, // the piece, its part, its middle
+    doors: Vec<(DoorAt, f64, (f64, f64))>,
+    furniture: Vec<(PieceHit, u8, f64, f64, (f64, f64))>, // stuff, size, part
+    forts: Vec<(u32, f64)>,                               // by number, the damage
+    cubes: Vec<([f64; 3], f64)>,                          // by place
+    props: Vec<(u32, f64)>,                               // by number, the damage
+    things: Vec<(Obstacle, u8, f64, f64, (f64, f64))>,    // stuff, size, part
+    logs: Vec<(usize, u8, f64, f64)>,                     // the log, the length, the part, how far
+}
+
+// The piece of a wall whose cut is `c`: how far it is from the blast, and whether the blast sees it (then its middle too).
+fn cut_met(world: &World, h: &HouseWalk, c: &Cut, at: [f64; 3], from: [f64; 3], most: f64, scratch: &mut Vec<Obstacle>) -> Option<(f64, [f64; 3])> {
+    let (a, f) = to_local(&h.spec, at[0], at[1]);
+    let p = [a, f, at[2]];
+    let b = doors::hole(c);
+    let near = near_point(p, &b, 0.0);
+    let d = apart(p, near);
+    if d >= most {
+        return None;
+    }
+    // on the face of the wall that is turned to the blast
+    let across = if c.along_i { f } else { a };
+    let face = if across < (c.t0 + c.t1) * 0.5 { c.t0 - 1.0 } else { c.t1 + 1.0 };
+    let mid = [(b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5, (b.z0 + b.z1) * 0.5];
+    for mut q in [near_point(p, &b, 3.0), mid] {
+        q[if c.along_i { 1 } else { 0 }] = face;
+        let (x, y) = to_world(&h.spec, q[0], q[1]);
+        if open_to(world, from, [x, y, q[2]], 3.0, scratch) {
+            let (x, y) = to_world(&h.spec, mid[0], mid[1]);
+            return Some((d, [x, y, mid[2]]));
+        }
+    }
+    None
+}
+
+// The windows and the pieces of the walls of one open house that the blast takes something from.
+fn walls_met(world: &World, slot: usize, house: usize, b: &Blast, at: [f64; 3], from: [f64; 3], out: &mut Vec<(WallHit, f64, [f64; 3])>, scratch: &mut Vec<Obstacle>) {
+    let h = &world.slots[slot].open[house];
+    let (a, f) = to_local(&h.spec, at[0], at[1]);
+    // the panes go as far as the blast hurts
+    for c in h.cuts.iter() {
+        if c.door || h.window_gone(c) {
+            continue;
+        }
+        if let Some((_d, mid)) = cut_met(world, h, c, at, from, b.hurts, scratch) {
+            out.push((WallHit { t: 0.0, slot: slot, house: house, cut: *c, stuff: breaking::WINDOW }, 1.0, mid));
+        }
+    }
+    let mut met: Vec<Cut> = Vec::new();
+    for w in h.walls.iter() {
+        let near = near_point([a, f, at[2]], &w.b, 0.0);
+        if apart([a, f, at[2]], near) >= b.reach {
+            continue;
+        }
+        let (lo, hi, q0, q1) = if w.along_i { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
+        let u = if w.along_i { a } else { f };
+        let mut s = lo.max(u - b.reach) + 1.0;
+        while s < hi.min(u + b.reach) {
+            let mut z = w.b.z0.max(h.floor_z(w.floor)).max(at[2] - b.reach) + 1.0;
+            while z < w.b.z1.min(at[2] + b.reach) {
+                // a short line through the wall there
+                let (p, q) = if w.along_i { (to_world(&h.spec, s, q0 - 0.5), to_world(&h.spec, s, q1 + 0.5)) } else { (to_world(&h.spec, q0 - 0.5, s), to_world(&h.spec, q1 + 0.5, s)) };
+                let found = h.piece_met([p.0, p.1, z], [q.0, q.1, z], true);
+                z += FELT;
+                let (cut, stuff) = match found {
+                    Some((_t, cut, stuff)) if stuff != breaking::WINDOW => (cut, stuff),
+                    _ => continue,
+                };
+                if met.iter().any(|c| breakwall::same(c, &cut)) {
+                    continue;
+                }
+                met.push(cut);
+                let m = WallHit { t: 0.0, slot: slot, house: house, cut: cut, stuff: stuff };
+                let full = blast::strength(stuff);
+                if full <= 0.0 || world.wall_gone(&m) {
+                    continue;
+                }
+                if let Some((d, mid)) = cut_met(world, h, &cut, at, from, b.reach, scratch) {
+                    out.push((m, blast::rounds(b, d) / full, mid));
+                }
+            }
+            s += FELT;
+        }
+    }
+}
+
+// Everything that stands there and takes something from it.
+fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: [f64; 3], scratch: &mut Vec<Obstacle>) -> Struck {
+    let mut out = Struck { walls: Vec::new(), doors: Vec::new(), furniture: Vec::new(), forts: Vec::new(), cubes: Vec::new(), props: Vec::new(), things: Vec::new(), logs: Vec::new() };
+    let door = blast::strength(breaking::DOOR);
+    for i in 0..world.slots.len() {
+        if !world.houses || !world.slots[i].live {
+            continue;
+        }
+        for k in 0..world.slots[i].open.len() {
+            let h = &world.slots[i].open[k];
+            if (h.cx - at[0]).abs() > h.reach + b.hurts || (h.cy - at[1]).abs() > h.reach + b.hurts {
+                continue;
+            }
+            walls_met(world, i, k, b, at, from, &mut out.walls, scratch);
+            let (a, f) = to_local(&h.spec, at[0], at[1]);
+            let p = [a, f, at[2]];
+            for n in 0..h.doors.len() {
+                let d = match h.door_block(n) {
+                    Some(d) => d,
+                    None => continue,
+                };
+                let near = near_point(p, &d, 0.0);
+                let part = blast::rounds(b, apart(p, near)) / door;
+                let who = DoorAt { slot: i, house: k, n: n };
+                if part <= 0.0 || !world.door_breaks(who) {
+                    continue;
+                }
+                // on its face that is turned to the blast
+                let mut q = near_point(p, &d, 3.0);
+                let thin = if d.a1 - d.a0 < d.f1 - d.f0 { 0 } else { 1 };
+                let (lo, hi) = if thin == 0 { (d.a0, d.a1) } else { (d.f0, d.f1) };
+                q[thin] = if p[thin] < (lo + hi) * 0.5 { lo - 1.0 } else { hi + 1.0 };
+                let (x, y) = to_world(&h.spec, q[0], q[1]);
+                if open_to(world, from, [x, y, q[2]], 3.0, scratch) {
+                    out.doors.push((who, part, away(at, x, y)));
+                }
+            }
+            let plan = match housewalk::find_plan(&world.plans, &h.spec) {
+                Some(p) if world.plans[p].ready() => p,
+                _ => continue,
+            };
+            for n in 0..world.plans[plan].pieces.len() {
+                let piece = world.plans[plan].pieces[n];
+                if piece.state == REMOVED {
+                    continue;
+                }
+                let (stuff, size) = match made_of(piece.kind) {
+                    Some((_name, stuff, size)) => (stuff, size),
+                    None => continue,
+                };
+                let block = piece_block(&h.spec, &piece);
+                let near = near_point(p, &block, 0.0);
+                let full = blast::strength(stuff) * size;
+                let part = if full > 0.0 { blast::rounds(b, apart(p, near)) / full } else { 0.0 };
+                if part <= 0.0 {
+                    continue;
+                }
+                let q = near_point(p, &block, 1.0);
+                let (x, y) = to_world(&h.spec, q[0], q[1]);
+                if open_to(world, from, [x, y, q[2]], 6.0, scratch) {
+                    let m = PieceHit { t: 0.0, slot: i, house: k, plan: plan, n: n, piece: piece };
+                    out.furniture.push((m, stuff, size, part, away(at, x, y)));
+                }
+            }
+        }
+    }
+    // boards over windows and patches (a door's bar is met with its door)
+    for f in world.doors.forts.iter() {
+        if f.stage == 0 || f.kind == structure::BAR {
+            continue;
+        }
+        let d = (apart(at, [f.x, f.y, f.z]) - (f.cut.hi - f.cut.lo) * 0.5).max(0.0);
+        let (stuff, size) = structure::face(f.kind, f.stage);
+        let full = blast::strength(stuff) * size;
+        let part = if full > 0.0 { blast::rounds(b, d) / full } else { 0.0 };
+        let way = away(at, f.x, f.y);
+        if part > 0.0 && open_to(world, from, [f.x - way.0 * 2.0, f.y - way.1 * 2.0, f.z], 10.0, scratch) {
+            out.forts.push((f.id, part * structure::strength(f.kind, f.stage)));
+        }
+    }
+    for c in world.blocks.list.iter() {
+        let h = SIDE * 0.5;
+        let cube = Block::new(c.x - h, c.x + h, c.y - h, c.y + h, c.z, c.z + SIDE);
+        let near = near_point(at, &cube, 0.0);
+        let def = building::def(c.kind);
+        let full = blast::strength(def.stuff) * def.size;
+        let part = if full > 0.0 { blast::rounds(b, apart(at, near)) / full } else { 0.0 };
+        if part > 0.0 && open_to(world, from, near_point(from, &cube, 2.0), 8.0, scratch) {
+            out.cubes.push(([c.x, c.y, c.z], part));
+        }
+    }
+    for p in s.craft.props.iter() {
+        let (stuff, size) = camp::stuff(p.kind);
+        let full = blast::strength(stuff) * size;
+        let d = upright(at, p.x, p.y, p.z, 28.0);
+        let part = if full > 0.0 { blast::rounds(b, d) / full } else { 0.0 };
+        if part > 0.0 && open_to(world, from, [p.x, p.y, p.z + 14.0], 24.0, scratch) {
+            out.props.push((p.id, part * camp::bears(p.kind)));
+        }
+    }
+    // fences, hedges, benches, posts, sheds and trees
+    let mut near: Vec<Obstacle> = Vec::new();
+    world.obstacles_near(at[0], at[1], b.reach + 20.0, &mut near);
+    for o in near.iter() {
+        if o.kind == KIND_CAR || o.kind == KIND_ROCK {
+            continue;
+        }
+        let (stuff, size) = match breakwall::stuff_of(o) {
+            Some(q) => q,
+            None => continue,
+        };
+        // the nearest point of its footprint
+        let (dx, dy) = (at[0] - o.x, at[1] - o.y);
+        let (x, y) = if o.is_box() {
+            let u = (dx * o.ux + dy * o.uy).max(-o.hu).min(o.hu);
+            let v = (dy * o.ux - dx * o.uy).max(-o.hv).min(o.hv);
+            (o.x + u * o.ux - v * o.uy, o.y + u * o.uy + v * o.ux)
+        } else {
+            let k = (o.hu / (dx * dx + dy * dy).sqrt().max(o.hu).max(1.0e-6)).min(1.0);
+            (o.x + dx * k, o.y + dy * k)
+        };
+        let q = [x, y, at[2].max(o.z0).min(o.top)];
+        let full = blast::strength(stuff) * size;
+        let part = if full > 0.0 { blast::rounds(b, apart(at, q)) / full } else { 0.0 };
+        let way = away(at, o.x, o.y);
+        // (a trunk stops the sight itself; a fence does not)
+        let own = if o.kind == KIND_TRUNK { o.hu + 6.0 } else { 6.0 };
+        if part > 0.0 && open_to(world, from, [q[0], q[1], q[2].max(from[2] - RAISED + 4.0).min(o.top)], own, scratch) {
+            out.things.push((*o, stuff, size, part, way));
+        }
+    }
+    // what lies of felled trees
+    let full = blast::strength(breaking::TREE);
+    for i in 0..world.logs.list.len() {
+        let l = &world.logs.list[i];
+        if !l.lies() {
+            continue;
+        }
+        for k in 0..l.n {
+            if !l.has(k) {
+                continue;
+            }
+            let (h0, h1) = l.ends(k);
+            let mut d = 1.0e9;
+            let mut to = [0.0; 3];
+            for h in [h0, (h0 + h1) * 0.5, h1] {
+                let p = l.point(h);
+                let e = (apart(at, p) - l.thick(h)).max(0.0);
+                if e < d {
+                    d = e;
+                    to = p;
+                }
+            }
+            let part = blast::rounds(b, d) / full;
+            if part > 0.0 && open_to(world, from, to, l.thick(h0) + 8.0, scratch) {
+                out.logs.push((i, k, part, d));
+            }
+        }
+    }
+    out
 }
 
 impl Survival {
@@ -289,19 +664,14 @@ impl Survival {
             }
             // a pipe bomb and a charge are heard to burn down: once a second, and four times in each of the last two
             let beat = if l.left < 2.0 { 0.25 } else { 1.0 };
-            if l.kind != blast::GRENADE && (was / beat).floor() != (l.left / beat).floor() && l.left > 0.0 {
+            if (l.kind == blast::PIPE_BOMB || l.kind == blast::CHARGE) && (was / beat).floor() != (l.left / beat).floor() && l.left > 0.0 {
                 self.event(EventKind::Beeps, l.at[0], l.at[1], l.at[2], l.left);
             }
             self.blasts.lit[i] = l;
         }
         self.scratch = scratch;
-        // (one that goes up can light others, which wait for their own time)
-        let mut i = 0;
-        while i < self.blasts.lit.len() {
-            if self.blasts.lit[i].left > 0.0 {
-                i += 1;
-                continue;
-            }
+        // one a step: what is due at the same time goes up in the steps after it
+        if let Some(i) = self.blasts.lit.iter().position(|l| l.left <= 0.0) {
             let l = self.blasts.lit.remove(i);
             self.blast(world, l.kind, l.at, l.by);
         }
@@ -355,8 +725,9 @@ impl Survival {
         self.blasts.lit.push(Lit { id: id, kind: kind, what: what, at: at, v: v, off: [0.0, 0.0, 1.0], yaw: yaw, roll: 0.0, age: 0.0, left: left, by: by });
     }
 
-    // Something of this kind goes up at `at`, lit by `by`. The one way for all of them.
-    pub fn blast(&mut self, world: &mut World, kind: u8, at: [f64; 3], _by: u32) {
+    // Something of this kind goes up at `at`, lit by `by`. The one way for all of them, and all of it in this step: first the living are hurt, as the
+    // walls stand before it, then the walls and things, then what else it sets off.
+    pub fn blast(&mut self, world: &mut World, kind: u8, at: [f64; 3], by: u32) {
         let b = blast::def(kind);
         let id = self.blasts.next;
         self.blasts.next = id.wrapping_add(1);
@@ -364,6 +735,343 @@ impl Survival {
         self.blasts.booms.push(Boom { id: id, kind: kind, at: at, ground: ground, age: 0.0 });
         self.event(EventKind::Explodes, at[0], at[1], at[2], kind as f64);
         self.foes.noise(at[0], at[1], at[2], b.heard);
+        let mut scratch = std::mem::replace(&mut self.scratch, Vec::new());
+        let from = rays_from(world, at, &mut scratch);
+        let hit = struck(world, self, &b, at, from, &mut scratch);
+        let sets_off = self.blast_sets_off(world, &b, at, from, &mut scratch);
+        self.scratch = scratch;
+        self.blast_living(world, &b, at, from, by);
+        self.blast_breaks(world, at, hit);
+        self.blast_lights(sets_off, by);
+        if b.burns > 0.0 {
+            let ground = world.stand(at[0], at[1], at[2]);
+            self.burn_at(at[0], at[1], ground, b.burns, 1.0);
+        }
+    }
+
+    // Everybody who is there: the player, people who are not players, zombies.
+    fn blast_living(&mut self, world: &World, b: &Blast, at: [f64; 3], from: [f64; 3], by: u32) {
+        let mut scratch = std::mem::replace(&mut self.scratch, Vec::new());
+        let p = self.player;
+        let tall = timber::TALL + (timber::PRONE - timber::TALL) * p.low;
+        // the player: what it takes, and how dazed it leaves them
+        let mut mine = (0.0, 0.0);
+        let d = upright(at, p.x, p.y, p.z, tall);
+        if !self.dead && d < b.hurts * 1.5 {
+            let n = stopped(world, from, p.x, p.y, p.z, tall, &mut scratch);
+            let lies = self.lying || p.low > 0.5;
+            mine = (blast::harm(b, d) * share(n) * if lies { blast::LYING } else { 1.0 }, blast::dazes(b, d) * if n >= 2 { 0.5 } else { 1.0 });
+        }
+        let mut people: Vec<(u32, f64)> = Vec::new();
+        for k in 0..self.npcs.list.len() {
+            let n = &self.npcs.list[k];
+            if n.dead {
+                continue;
+            }
+            let q = n.place();
+            let tall = timber::TALL * (1.0 - 0.25 * n.crouch);
+            let d = upright(at, q[0], q[1], q[2], tall);
+            if d < b.hurts {
+                let harm = blast::harm(b, d) * share(stopped(world, from, q[0], q[1], q[2], tall, &mut scratch));
+                if harm > 0.0 {
+                    people.push((n.id, harm));
+                }
+            }
+        }
+        // by their places in the list: who, what it takes, and how near they are
+        let mut dead: Vec<(usize, f64, f64)> = Vec::new();
+        for i in 0..self.foes.list.len() {
+            let z = &self.foes.list[i];
+            if !z.alive() || (z.x - at[0]).abs() > b.hurts || (z.y - at[1]).abs() > b.hurts {
+                continue;
+            }
+            let tall = if z.knock > 0.0 { timber::PRONE } else { timber::TALL * foe::def(z.kind).scale };
+            let d = upright(at, z.x, z.y, z.z, tall);
+            if d < b.hurts {
+                let harm = blast::harm(b, d) * share(stopped(world, from, z.x, z.y, z.z, tall, &mut scratch));
+                if harm > 0.0 {
+                    dead.push((i, harm * blast::ZOMBIE, d));
+                }
+            }
+        }
+        self.scratch = scratch;
+        if mine.0 > 0.0 {
+            // (through hurt_player, which lets less through to who sits in something: here half gets to them)
+            let shut = !p.on_foot && self.ride.is_none();
+            let harm = if shut { mine.0 * 0.5 / CAR_SHELTER } else { mine.0 };
+            self.hurt_player(harm, at[0], at[1], at[2], false);
+        }
+        if !self.dead && !self.needs.dead() {
+            self.blasts.dazed = self.blasts.dazed.max(mine.1);
+        }
+        for (id, harm) in people.iter() {
+            self.npc_hurt(*id, *harm, by, at);
+        }
+        for (i, damage, d) in dead.iter() {
+            let z = self.foes.list[*i];
+            let dies = z.hp - damage <= 1.0e-6;
+            let killed = self.hurt_zombie_by(world, *i, *damage, false, at[0], at[1], REELS, if dies { 0.0 } else { SHOVED }, by);
+            if killed {
+                if *d <= b.kills {
+                    self.fling_far(FLUNG, UPWARDS);
+                }
+            } else if by == 0 {
+                // nobody did it: they are not told where the player is (they come to the noise)
+                let q = &mut self.foes.list[*i];
+                q.mind = z.mind;
+                q.hunt = z.hunt;
+                q.after = z.after;
+                q.rest = z.rest;
+                q.face_x = z.face_x;
+                q.face_y = z.face_y;
+            }
+        }
+    }
+
+    // What stands there gives way, or is worn. It is one crash: one sound of it, a few flying pieces, and nothing tells the player of it.
+    fn blast_breaks(&mut self, world: &mut World, at: [f64; 3], hit: Struck) {
+        if hit.walls.is_empty() && hit.doors.is_empty() && hit.furniture.is_empty() && hit.forts.is_empty() && hit.cubes.is_empty() && hit.props.is_empty() && hit.things.is_empty() && hit.logs.is_empty() {
+            return;
+        }
+        let events = self.events.len();
+        let noises = self.foes.noises.len();
+        let spare = self.blasts.spare.take().unwrap_or_else(|| Debris::new(1));
+        let real = std::mem::replace(&mut self.debris, spare);
+        self.breaking.by = Some(By::Blast);
+        let mut broke: Vec<([f64; 3], (f64, f64), u8)> = Vec::new();
+        for (m, part, mid) in hit.walls.iter() {
+            if world.wall_gone(m) {
+                continue;
+            }
+            let way = away(at, mid[0], mid[1]);
+            self.hit_wall(world, m, *part, *mid, way, false);
+            if world.wall_gone(m) {
+                broke.push((*mid, way, m.stuff));
+            }
+        }
+        for (who, part, way) in hit.doors.iter() {
+            let (x, y, z) = world.door_place(*who);
+            let mut part = *part;
+            // a bar holds first, and what is more than it bears goes on into the door
+            if let Some(n) = world.beam_at(*who) {
+                let damage = world.doors.full * part;
+                part = (damage - world.doors.forts[n].hp).max(0.0) / world.doors.full;
+                world.shake_door(*who);
+                let _ = self.wear_fort(world, n, damage, false);
+            }
+            if part > 0.0 && world.hack_door(*who, part) {
+                self.breaking.broken += 1;
+                self.event(EventKind::DoorBroken, x, y, z, 0.0);
+                self.forts_fall(world);
+                self.leave(world, breaking::DOOR, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, z);
+                self.foes.forget_ways();
+                broke.push(([x, y, z + 32.0], *way, breaking::DOOR));
+            }
+        }
+        for (id, damage) in hit.forts.iter() {
+            if let Some(n) = world.doors.forts.iter().position(|f| f.id == *id) {
+                let f = world.doors.forts[n];
+                let _ = self.wear_fort(world, n, *damage, false);
+                if world.doors.forts.iter().find(|g| g.id == *id).map_or(true, |g| g.stage < f.stage) {
+                    broke.push(([f.x, f.y, f.z], away(at, f.x, f.y), structure::face(f.kind, f.stage).0));
+                }
+            }
+        }
+        for (place, part) in hit.cubes.iter() {
+            if let Some(n) = world.blocks.list.iter().position(|c| c.x == place[0] && c.y == place[1] && c.z == place[2]) {
+                let stuff = building::def(world.blocks.list[n].kind).stuff;
+                if self.wear_block(world, n, *part, false) {
+                    broke.push(([place[0], place[1], place[2] + SIDE * 0.5], away(at, place[0], place[1]), stuff));
+                }
+            }
+        }
+        for (m, stuff, size, part, way) in hit.furniture.iter() {
+            if world.hurt_piece(m, *part) <= 0.0 {
+                self.piece_falls(world, m, *stuff, *size, *way, false);
+                let h = &world.slots[m.slot].open[m.house];
+                let (x, y) = to_world(&h.spec, h.a0 + m.piece.x, h.f0 + m.piece.y);
+                broke.push(([x, y, h.floor_z(m.piece.floor) + m.piece.base + m.piece.height * 0.5], *way, *stuff));
+            }
+        }
+        for n in 0..hit.props.len() {
+            self.camp.thumps.push(hit.props[n]);
+        }
+        if !hit.props.is_empty() {
+            self.thump_camp(world);
+        }
+        // trees fall away from it, each its own way; the rest gives way in one change of the world
+        let mut used: Vec<(Obstacle, u8, f64)> = Vec::new();
+        let mut felled: Vec<(Obstacle, (f64, f64), f64)> = Vec::new();
+        let mut gives = (0.0, 0.0);
+        for (o, stuff, size, part, way) in hit.things.iter() {
+            let (left, up) = self.wear_thing(world, o, *stuff, *part, [o.x, o.y, o.top.min(at[2] + 20.0)], *way);
+            if left > 0.0 {
+                continue;
+            }
+            if *stuff == breaking::TREE {
+                felled.push((*o, *way, up));
+            } else {
+                used.push((*o, *stuff, *size));
+                gives = (gives.0 + way.0, gives.1 + way.1);
+            }
+        }
+        let spare = std::mem::replace(&mut self.debris, real);
+        self.blasts.spare = Some(spare);
+        for (o, way, up) in felled.iter() {
+            let _ = self.fells(world, o, *way, *up);
+        }
+        if !used.is_empty() {
+            let long = (gives.0 * gives.0 + gives.1 * gives.1).sqrt().max(1.0e-6);
+            let _ = self.things_give(world, &used, (gives.0 / long, gives.1 / long));
+        }
+        self.blast_logs(world, at, &hit.logs);
+        self.breaking.by = None;
+        // some of the pieces fly: about BITS in all, of all the places that broke
+        let every = (broke.len() * 3 + BITS - 1) / BITS;
+        for n in 0..broke.len() {
+            if n % every.max(1) == 0 {
+                let (mid, way, stuff) = broke[n];
+                self.debris.burst(mid, way, 3, 16.0, stuff);
+            }
+        }
+        // one sound of all of it: of a wall or a thing before a pane or a door
+        let mut heard = None;
+        for k in events..self.events.len() {
+            let e = &self.events[k];
+            let rank = match e.kind {
+                EventKind::Breaks if e.amount != breaking::WINDOW as f64 => 3,
+                EventKind::DoorBroken => 2,
+                EventKind::Breaks => 1,
+                _ => 0,
+            };
+            if rank > heard.map_or(0, |h: (i32, usize)| h.0) {
+                heard = Some((rank, k));
+            }
+        }
+        let mut k = events;
+        let mut was = events;
+        while k < self.events.len() {
+            let crash = matches!(self.events[k].kind, EventKind::Breaks | EventKind::Chop | EventKind::DoorBroken);
+            if crash && heard.map_or(true, |h| h.1 != was) {
+                let _ = self.events.remove(k);
+            } else {
+                k += 1;
+            }
+            was += 1;
+        }
+        // (and zombies heard the blast, which is farther than any of it)
+        self.foes.noises.truncate(noises);
+    }
+
+    // Lengths of felled trees: those that it wears through are gone and leave their wood; the nearest of the rest is left worn.
+    fn blast_logs(&mut self, world: &mut World, at: [f64; 3], hit: &Vec<(usize, u8, f64, f64)>) {
+        if hit.is_empty() {
+            return;
+        }
+        let mut worn: Vec<(usize, u8, f64, f64)> = Vec::new();
+        let mut any = false;
+        for (i, k, part, d) in hit.iter() {
+            let l = world.logs.list[*i];
+            let had = if l.at == *k { l.left } else { 1.0 };
+            if *part < had - 1.0e-6 {
+                match worn.iter().position(|w| w.0 == *i) {
+                    Some(n) => {
+                        if *d < worn[n].3 {
+                            worn[n] = (*i, *k, had - part, *d);
+                        }
+                    }
+                    None => worn.push((*i, *k, had - part, *d)),
+                }
+                continue;
+            }
+            world.logs.list[*i].gone |= 1 << (*k as u16);
+            any = true;
+            let (h0, h1) = l.ends(*k);
+            let mid = (h0 + h1) * 0.5;
+            let p = l.point(mid);
+            // beside its middle, on the far side
+            let (mut sx, mut sy) = (-l.uy, l.ux);
+            if (p[0] - at[0]) * sx + (p[1] - at[1]) * sy < 0.0 {
+                sx = -sx;
+                sy = -sy;
+            }
+            let (x, y) = (p[0] + sx * (l.thick(mid) + 10.0), p[1] + sy * (l.thick(mid) + 10.0));
+            let lies = world.stand(x, y, world.footing(x, y));
+            self.drop_stack(Stack { item: item::WOOD, count: timber::wood(*k, l.n, l.r, l.crown / l.high) }, x, y, lies);
+            self.breaking.broken += 1;
+            self.event(EventKind::Breaks, p[0], p[1], p[2], breaking::TREE as f64);
+        }
+        for (i, k, left, _d) in worn.iter() {
+            if world.logs.list[*i].has(*k) {
+                world.logs.list[*i].at = *k;
+                world.logs.list[*i].left = *left;
+            }
+        }
+        if any {
+            world.logs.touch();
+        }
+    }
+
+    // What it sets off: what is lit and stands where it kills goes up too, and charges and gas bottles that lie there. Each after its own time, by
+    // its place.
+    fn blast_sets_off(&mut self, world: &World, b: &Blast, at: [f64; 3], from: [f64; 3], scratch: &mut Vec<Obstacle>) -> Vec<SetOff> {
+        let mut out = Vec::new();
+        for l in self.blasts.lit.iter() {
+            if apart(at, l.at) <= b.kills && open_to(world, from, [l.at[0], l.at[1], l.at[2] + 2.0], 4.0, scratch) {
+                out.push(SetOff::Lit(l.id, l.at));
+            }
+        }
+        let near = |x: f64, y: f64, z: f64, scratch: &mut Vec<Obstacle>| apart(at, [x, y, z]) <= b.kills && open_to(world, from, [x, y, z + 6.0], 8.0, scratch);
+        for g in self.loot.ground.iter() {
+            if (g.stack.item == item::CHARGE || g.stack.item == item::GAS_BOTTLE) && near(g.x, g.y, g.z, scratch) {
+                out.push(SetOff::Ground(g.id));
+            }
+        }
+        for h in self.loot.shelves.houses.iter() {
+            for t in h.things.iter() {
+                if (t.stack.item == item::CHARGE || t.stack.item == item::GAS_BOTTLE) && near(t.x, t.y, t.z, scratch) {
+                    out.push(SetOff::Shelf(h.hx, h.hy, t.id));
+                }
+            }
+        }
+        out
+    }
+
+    fn blast_lights(&mut self, list: Vec<SetOff>, by: u32) {
+        for one in list.iter() {
+            match *one {
+                SetOff::Lit(id, at) => {
+                    let soon = chain_after(at);
+                    for l in self.blasts.lit.iter_mut() {
+                        if l.id == id {
+                            l.left = l.left.min(soon);
+                        }
+                    }
+                }
+                SetOff::Ground(id) => {
+                    if let Some(n) = self.loot.ground.iter().position(|g| g.id == id) {
+                        let g = self.loot.ground.remove(n);
+                        self.lit_where_it_lies(g.stack, [g.x, g.y, g.z], by);
+                    }
+                }
+                SetOff::Shelf(hx, hy, id) => {
+                    if let Some(t) = self.loot.shelves.thing(hx, hy, id) {
+                        let _ = self.loot.shelves.took(hx, hy, id, t.stack.count);
+                        self.lit_where_it_lies(t.stack, [t.x, t.y, t.z], by);
+                    }
+                }
+            }
+        }
+    }
+
+    // A charge or a gas bottle that lay at `at` (its bottom) is lit: one for each of a stack, one after another.
+    fn lit_where_it_lies(&mut self, stack: Stack, at: [f64; 3], by: u32) {
+        let kind = if stack.item == item::CHARGE { blast::CHARGE } else { blast::GAS };
+        let soon = chain_after(at);
+        for n in 0..stack.count.min(4) {
+            let mid = [at[0], at[1], at[2] + blast::throw(stack.item).half];
+            self.light(kind, stack.item, mid, [0.0, 0.0, 0.0], soon + (n as f64) * blast::CHAIN[0], by);
+        }
     }
 
     pub fn blast_props(&self, ox: f64, oy: f64, out: &mut Batch) {

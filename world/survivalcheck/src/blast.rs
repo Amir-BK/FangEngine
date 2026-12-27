@@ -1,11 +1,25 @@
-// blast - checks of what goes up (worldlib survive_blast.rs, survival blast.rs): the hand that throws or lays it, the way it flies, its fuse. (What a blast does
-// comes with the rules' slice.)
+// blast - checks of what goes up (worldlib survive_blast.rs, survival blast.rs): the hand that throws or lays it, the way it flies, its fuse, and what a blast does to who
+// stands there, to what stands there and to what else can go up.
 
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_G};
+use fang::math::{cos, sin};
+use survival::bag::Stack;
 use survival::blast;
+use survival::breaking;
+use survival::building;
+use survival::foe;
 use survival::item;
+use survival::needs::Needs;
+use survival::senses::Mind;
+use worldlib::blocks::{self, Built};
+use worldlib::breakwall::outer_stuff;
 use worldlib::game::Game;
+use worldlib::housewalk::{to_local, to_world, Cut, HouseWalk};
+use worldlib::obstacle::{Obstacle, KIND_TRUNK};
 use worldlib::survive::EventKind;
+use worldlib::survive_loot::Ground;
+use worldlib::survive_npcs::PLAYER;
+use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
@@ -136,6 +150,9 @@ fn laid(c: &mut Check) {
         _ => false,
     };
     c.line(ok && seen(&g, EventKind::Lays) == 1 && survival(&g).bag.count(item::CHARGE) == 0, "a charge is laid where the picture showed it, within reach");
+    // (out of its way: the figure goes where it does not hurt)
+    let (x, y) = (g.ch.x, g.ch.y);
+    g.teleport(x + 900.0, y, 0.0);
     let mut beeps = 0;
     let mut secs = 0.0;
     for n in 0..700 {
@@ -156,8 +173,821 @@ fn laid(c: &mut Check) {
     c.line(there == 1 && s.loot.ground.len() == before + 1 && s.blasts.lit.is_empty() && s.bag.count(item::GAS_BOTTLE) == 0, "a gas bottle stands there as a thing that can be taken up again");
 }
 
+// ---- what a blast does
+
+const NAMES: [&str; 6] = ["grenade", "pipe bomb", "charge", "gas bottle", "fuel", "crash"];
+
+fn boom(g: &mut Game, kind: u8, at: [f64; 3], by: u32) {
+    let mut s = g.survival.take();
+    if let Some(s) = s.as_mut() {
+        s.blast(&mut g.world, kind, at, by);
+    }
+    g.survival = s;
+}
+
+// The player whole again, with nothing that makes a blow count for less.
+fn whole(g: &mut Game) {
+    let s = survival_mut(g);
+    s.needs = Needs::new();
+    s.dead = false;
+    s.newcomer = false;
+    s.lying = false;
+    s.blasts.dazed = 0.0;
+}
+
+// A way from the player with flat open ground for `len` units.
+fn lane(g: &mut Game, len: f64) -> Option<(f64, f64)> {
+    let mut scratch = Vec::new();
+    let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
+    for k in 0..64 {
+        let a = 6.283185 * (k as f32) / 64.0;
+        let (ux, uy) = (cos(a) as f64, sin(a) as f64);
+        let mut free = true;
+        let mut d = 20.0;
+        while d <= len && free {
+            let (x0, y0) = (px + ux * d, py + uy * d);
+            let (mut x, mut y) = (x0, y0);
+            let ground = g.world.footing(x, y);
+            g.world.collide_circle(&mut x, &mut y, 25.0, ground, &mut scratch);
+            free = x == x0 && y == y0 && (ground - pz).abs() < 14.0 && g.world.sight_blocked([px, py, pz + 20.0], [x0, y0, ground + 20.0], &mut scratch).is_none();
+            d += 20.0;
+        }
+        if free {
+            return Some((ux, uy));
+        }
+    }
+    None
+}
+
+// The farthest, in steps of 5, at which one of a kind dies of what goes up at `at`, going off it along `way`. `kind` None: the player.
+fn dies_within(g: &mut Game, what: u8, at: [f64; 3], way: (f64, f64), kind: Option<u8>, lies: bool) -> f64 {
+    let mut far = -1.0;
+    let mut d = 5.0;
+    while d <= 320.0 {
+        let (x, y) = (at[0] + way.0 * d, at[1] + way.1 * d);
+        survival_mut(g).foes.list.clear();
+        whole(g);
+        let z = g.world.footing(x, y);
+        let dead = match kind {
+            Some(k) => {
+                let id = survival_mut(g).foes.spawn(k, x, y, z, 0.0, Mind::Idle, false);
+                boom(g, what, at, 0);
+                !survival(g).foes.list.iter().any(|f| f.id == id && f.alive())
+            }
+            None => {
+                // (the figure itself is put there and back: no step passes)
+                let was = (g.ch.x, g.ch.y, g.ch.z);
+                let s = survival_mut(g);
+                s.player.x = x;
+                s.player.y = y;
+                s.player.z = z;
+                s.player.low = if lies { 1.0 } else { 0.0 };
+                s.lying = lies;
+                boom(g, what, at, 0);
+                let s = survival_mut(g);
+                s.player.x = was.0;
+                s.player.y = was.1;
+                s.player.z = was.2;
+                s.player.low = 0.0;
+                s.needs.dead()
+            }
+        };
+        if dead {
+            far = d;
+        }
+        d += 5.0;
+    }
+    survival_mut(g).foes.list.clear();
+    survival_mut(g).fires.burning.clear();
+    whole(g);
+    far
+}
+
+fn living(c: &mut Check) {
+    let mut g = quiet();
+    let way = match lane(&mut g, 400.0) {
+        Some(w) => w,
+        None => return c.line(false, "there is open ground"),
+    };
+    let (x, y) = (g.ch.x + way.0 * 60.0, g.ch.y + way.1 * 60.0);
+    let at = [x, y, g.world.footing(x, y) + 3.0];
+    let mut table: Vec<[f64; 5]> = Vec::new();
+    println!("      dies out to (units, 33 are a metre): player, walker, soldier, brute, player lying");
+    for k in 0..blast::KINDS as u8 {
+        let row = [dies_within(&mut g, k, at, way, None, false), dies_within(&mut g, k, at, way, Some(foe::WALKER), false), dies_within(&mut g, k, at, way, Some(foe::SOLDIER), false), dies_within(&mut g, k, at, way, Some(foe::BRUTE), false), dies_within(&mut g, k, at, way, None, true)];
+        println!("      {:<10} {:>4} {:>4} {:>4} {:>4} {:>4}", NAMES[k as usize], row[0], row[1], row[2], row[3], row[4]);
+        table.push(row);
+    }
+    let kills = (0..blast::KINDS).all(|k| (table[k][0] - blast::def(k as u8).kills).abs() <= 8.0 && (table[k][1] - blast::def(k as u8).kills).abs() <= 8.0);
+    c.line(kills, "in the open a person and a walker die as far as the kind kills");
+    let harder = (0..blast::KINDS).all(|k| table[k][2] < table[k][1] && table[k][3] < table[k][2] && table[k][4] < table[k][0]);
+    c.line(harder && table[blast::GRENADE as usize][3] < 0.0, "a soldier and a brute take more, a brute lives through a grenade, and lying helps");
+
+    // thrown, not only knocked over: how far the body of a walker lies from where it stood
+    let mut flung: Vec<f64> = Vec::new();
+    for (k, d) in [(blast::GRENADE, 40.0), (blast::CHARGE, 80.0), (blast::PIPE_BOMB, 90.0)] {
+        survival_mut(&mut g).foes.list.clear();
+        let (px, py) = (at[0] + way.0 * d, at[1] + way.1 * d);
+        let z = g.world.footing(px, py);
+        let id = survival_mut(&mut g).foes.spawn(foe::WALKER, px, py, z, 0.0, Mind::Idle, false);
+        for _n in 0..2 {
+            whole(&mut g);
+            frame(&mut g, &input(0, 0));
+        }
+        let from = survival(&g).foes.list.iter().find(|f| f.id == id).map(|f| (f.x, f.y));
+        let from = from.unwrap_or((px, py));
+        boom(&mut g, k, at, 0);
+        for _n in 0..240 {
+            whole(&mut g);
+            frame(&mut g, &input(0, 0));
+        }
+        let to = survival(&g).foes.list.iter().find(|f| f.id == id).map_or(from, |f| (f.x, f.y));
+        flung.push((to.0 - from.0) * way.0 + (to.1 - from.1) * way.1);
+    }
+    c.line(flung.iter().all(|d| *d >= 55.0 && *d <= 150.0), &format!("the dead are thrown: {:.1}, {:.1} and {:.1} m away from it", flung[0] * 0.03, flung[1] * 0.03, flung[2] * 0.03));
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).fires.burning.clear();
+
+    // a zombie that lives through it staggers and knows who did it; the player's own counts for them and can kill them
+    whole(&mut g);
+    let (px, py) = (at[0] + way.0 * 140.0, at[1] + way.1 * 140.0);
+    let z = g.world.footing(px, py);
+    let id = survival_mut(&mut g).foes.spawn(foe::WALKER, px, py, z, 0.0, Mind::Idle, false);
+    boom(&mut g, blast::GRENADE, at, PLAYER);
+    let reels = survival(&g).foes.list.iter().find(|f| f.id == id).map_or(false, |f| f.alive() && f.stagger >= 0.79 && f.hp < 2.0 && f.after == 0);
+    let kills = survival(&g).kills;
+    let z = g.world.footing(at[0], at[1]);
+    survival_mut(&mut g).foes.list.clear();
+    let near = survival_mut(&mut g).foes.spawn(foe::WALKER, at[0] + way.0 * 30.0, at[1] + way.1 * 30.0, z, 0.0, Mind::Idle, false);
+    boom(&mut g, blast::GRENADE, at, PLAYER);
+    let counted = survival(&g).kills == kills + 1 && !survival(&g).foes.list.iter().any(|f| f.id == near && f.alive());
+    c.line(reels && counted, "who lives through it reels, and who throws gets the kills");
+    survival_mut(&mut g).foes.list.clear();
+    whole(&mut g);
+    let feet = [g.ch.x, g.ch.y, g.ch.z + 2.0];
+    boom(&mut g, blast::GRENADE, feet, PLAYER);
+    let own = survival(&g).needs.dead();
+    whole(&mut g);
+    let beside = [g.ch.x + way.0 * 170.0, g.ch.y + way.1 * 170.0, g.ch.z + 2.0];
+    boom(&mut g, blast::GRENADE, beside, PLAYER);
+    let s = survival(&g);
+    let dazed = s.blasts.dazed;
+    let hurt = 100.0 - s.needs.health;
+    c.line(own && !s.needs.dead() && hurt > 30.0 && hurt < 80.0 && dazed > 0.5, &format!("one's own grenade kills, and {:.1} m off it takes {:.0} health and dazes by {:.2}", 170.0 * 0.03, hurt, dazed));
+}
+
+// A plain stretch of an outer wall of a house of this stuff: the middle of its longest run of whole columns, on the outer face.
+#[derive(Clone, Copy)]
+struct Face {
+    spec: HouseSpec,
+    at: (f64, f64),     // the middle of the run
+    out: (f64, f64),    // away from the house
+    along: (f64, f64),
+    floor: f64,
+    wide: f64,          // of the run
+    end: (f64, f64),    // the house's corner at one end of the wall
+}
+
+fn face_of_house(h: &HouseWalk) -> Option<Face> {
+    let floor = h.floor_z(0);
+    let mut best: Option<Face> = None;
+    for w in h.walls.iter() {
+        if w.floor != 0 {
+            continue;
+        }
+        let low = if w.along_i { w.b.f0 <= h.f0 + 0.01 } else { w.b.a0 <= h.a0 + 0.01 };
+        let high = if w.along_i { w.b.f1 >= h.f1 - 0.01 } else { w.b.a1 >= h.a1 - 0.01 };
+        if !low && !high {
+            continue;
+        }
+        let (u0, u1, q0, q1) = if w.along_i { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
+        let face = if low { q0 } else { q1 };
+        let at = |u: f64, v: f64| if w.along_i { to_world(&h.spec, u, v) } else { to_world(&h.spec, v, u) };
+        let mut plain: Vec<(f64, f64)> = Vec::new();
+        let mut u = u0 + 2.0;
+        while u < u1 {
+            let (p, q) = (at(u, q0 - 4.0), at(u, q1 + 4.0));
+            let below = h.piece_met([p.0, p.1, floor + 15.0], [q.0, q.1, floor + 15.0], true);
+            let above = h.piece_met([p.0, p.1, floor + 75.0], [q.0, q.1, floor + 75.0], true);
+            if let (Some((_t, a, s)), Some((_u, b, s2))) = (below, above) {
+                if s != breaking::WINDOW && s2 == s && (a.lo - b.lo).abs() < 0.1 && a.z0 < floor + 1.0 && !plain.iter().any(|c| (c.0 - a.lo).abs() < 0.1) {
+                    plain.push((a.lo, a.hi));
+                }
+            }
+            u += 4.0;
+        }
+        plain.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut n = 0;
+        while n < plain.len() {
+            let mut m = n;
+            while m + 1 < plain.len() && (plain[m + 1].0 - plain[m].1).abs() < 0.2 {
+                m += 1;
+            }
+            let (lo, hi) = (plain[n].0, plain[m].1);
+            if best.map_or(true, |b| hi - lo > b.wide + 0.1) {
+                let mid = at((lo + hi) * 0.5, face);
+                let off = at((lo + hi) * 0.5, face + if low { -1.0 } else { 1.0 });
+                let on = at((lo + hi) * 0.5 + 1.0, face);
+                best = Some(Face { spec: h.spec, at: mid, out: (off.0 - mid.0, off.1 - mid.1), along: (on.0 - mid.0, on.1 - mid.1), floor: floor, wide: hi - lo, end: at(u0, face) });
+            }
+            n = m + 1;
+        }
+    }
+    best
+}
+
+// The widest such stretch of a house of this stuff round here, the player brought near it; other places are tried if there is none.
+fn face_of(g: &mut Game, stuff: u8, homes: bool) -> Option<Face> {
+    let (hx, hy) = (g.ch.x, g.ch.y);
+    for n in 0..60 {
+        if n > 0 {
+            let ring = (n + 4) / 8 + 1;
+            let turn = (n % 8) as f32 * 0.785398;
+            g.teleport(hx + (cos(turn) as f64) * 3500.0 * ring as f64, hy + (sin(turn) as f64) * 3500.0 * ring as f64, 0.0);
+            for _k in 0..40 {
+                whole(g);
+                frame(g, &input(0, 0));
+            }
+        }
+        let mut best: Option<Face> = None;
+        for i in 0..g.world.slots.len() {
+            for h in g.world.slots[i].open.iter() {
+                if !g.world.slots[i].live || outer_stuff(&h.spec) != Some(stuff) || (homes && h.spec.civic != 0) {
+                    continue;
+                }
+                if let Some(f) = face_of_house(h) {
+                    if f.wide >= 70.0 && best.map_or(true, |b| f.wide > b.wide) {
+                        best = Some(f);
+                    }
+                }
+            }
+        }
+        if let Some(f) = best {
+            g.teleport(f.at.0 + f.out.0 * 260.0, f.at.1 + f.out.1 * 260.0, 0.0);
+            for _k in 0..40 {
+                whole(g);
+                frame(g, &input(0, 0));
+            }
+            return Some(f);
+        }
+    }
+    None
+}
+
+fn same_piece(a: &Cut, b: &Cut) -> bool {
+    a.along_i == b.along_i && a.floor == b.floor && (a.lo - b.lo).abs() < 0.1 && (a.t0 - b.t0).abs() < 0.1 && (a.z0 - b.z0).abs() < 0.1 && (a.hi - b.hi).abs() < 0.1
+}
+
+// The pieces of the house's walls that are broken, windows apart.
+fn holes(g: &Game, spec: &HouseSpec) -> Vec<Cut> {
+    let mut out = Vec::new();
+    let h = g.world.slots.iter().flat_map(|s| s.open.iter()).find(|h| h.spec.lcx == spec.lcx && h.spec.lcy == spec.lcy);
+    for w in g.world.doors.holes.iter() {
+        if w.lot_x == spec.lcx && w.lot_y == spec.lcy && w.left <= 0.0 && h.map_or(true, |h| !h.cuts.iter().any(|c| !c.door && same_piece(c, &w.cut))) {
+            out.push(w.cut);
+        }
+    }
+    out
+}
+
+// How many columns wide and pieces high the hole is that a blast `off` units out from the face makes, at the height `up` over the floor.
+fn hole_of(g: &mut Game, f: &Face, kind: u8, off: f64, up: f64) -> (usize, usize, usize) {
+    g.world.mend_walls();
+    whole(g);
+    boom(g, kind, [f.at.0 + f.out.0 * off, f.at.1 + f.out.1 * off, f.floor + up], 0);
+    let list = holes(g, &f.spec);
+    // by columns: where each begins, and how many of its pieces are gone
+    let mut across: Vec<(f64, usize)> = Vec::new();
+    for c in list.iter() {
+        // (those of the face itself: of its wall, on the ground floor)
+        let mid = (c.lo + c.hi) * 0.5;
+        let (x, y) = if c.along_i { to_world(&f.spec, mid, (c.t0 + c.t1) * 0.5) } else { to_world(&f.spec, (c.t0 + c.t1) * 0.5, mid) };
+        if c.floor != 0 || ((x - f.at.0) * f.out.0 + (y - f.at.1) * f.out.1).abs() > 12.0 {
+            continue;
+        }
+        match across.iter().position(|a| (a.0 - c.lo).abs() < 0.1) {
+            Some(n) => across[n].1 += 1,
+            None => across.push((c.lo, 1)),
+        }
+    }
+    g.world.mend_walls();
+    survival_mut(g).fires.burning.clear();
+    (across.len(), across.iter().map(|a| a.1).max().unwrap_or(0), list.len())
+}
+
+fn walls(c: &mut Check) {
+    let mut g = quiet();
+    let kinds = [(breaking::SIDING, "siding", true), (breaking::RENDER, "render", true), (breaking::BRICK, "brick", true), (breaking::CONCRETE, "concrete", false)];
+    println!("      holes, columns wide x pieces high (pieces in all), laid against the wall / from 1 m before it:");
+    let mut table: Vec<Vec<(usize, usize, usize)>> = Vec::new();
+    let mut far: Vec<Vec<(usize, usize, usize)>> = Vec::new();
+    for (stuff, name, homes) in kinds {
+        let f = match face_of(&mut g, stuff, homes) {
+            Some(f) => f,
+            None => {
+                c.line(false, &format!("there is a wall of {}", name));
+                return;
+            }
+        };
+        let (mut near, mut off) = (Vec::new(), Vec::new());
+        let mut line = format!("      {:<9} (a run {:.1} m)", name, f.wide * 0.03);
+        for k in 0..blast::KINDS as u8 {
+            let up = if k == blast::CHARGE { 40.0 } else { 10.0 };
+            let a = hole_of(&mut g, &f, k, 2.0, up);
+            let b = hole_of(&mut g, &f, k, 33.0, up);
+            line.push_str(&format!("  {} {}x{}({})/{}x{}({})", NAMES[k as usize], a.0, a.1, a.2, b.0, b.1, b.2));
+            near.push(a);
+            off.push(b);
+        }
+        println!("{}", line);
+        table.push(near);
+        far.push(off);
+    }
+    let n = |t: &Vec<Vec<(usize, usize, usize)>>, stuff: usize, k: u8| t[stuff][k as usize].2;
+    c.line(n(&table, 0, blast::GRENADE) > 0 && n(&table, 1, blast::GRENADE) > 0 && n(&table, 2, blast::GRENADE) == 0 && n(&table, 3, blast::GRENADE) == 0, "a grenade opens wood and render and nothing of brick or concrete");
+    c.line(n(&table, 2, blast::PIPE_BOMB) > 0 && n(&table, 2, blast::CHARGE) >= 6 && n(&table, 3, blast::CHARGE) >= 4 && n(&table, 2, blast::CHARGE) > n(&table, 2, blast::PIPE_BOMB), "a pipe bomb opens brick close by, a charge tears a wide hole into brick and concrete");
+    c.line((0..4).all(|s| (0..blast::KINDS).all(|k| far[s][k].0 <= table[s][k].0 && far[s][k].1 <= table[s][k].1)), "farther off the hole is no wider and no higher");
+    // two grenades in one place open brick
+    let brick = match face_of(&mut g, breaking::BRICK, true) {
+        Some(f) => f,
+        None => return c.line(false, "there is a brick home"),
+    };
+    g.world.mend_walls();
+    let at = [brick.at.0 + brick.out.0 * 2.0, brick.at.1 + brick.out.1 * 2.0, brick.floor + 10.0];
+    boom(&mut g, blast::GRENADE, at, 0);
+    let first = holes(&g, &brick.spec).len();
+    boom(&mut g, blast::GRENADE, at, 0);
+    c.line(first == 0 && !holes(&g, &brick.spec).is_empty(), "two grenades in one place open brick");
+    // a charge at a corner opens both walls
+    g.world.mend_walls();
+    let corner = (brick.end.0 + brick.out.0 * 8.0 - brick.along.0 * 8.0, brick.end.1 + brick.out.1 * 8.0 - brick.along.1 * 8.0);
+    boom(&mut g, blast::CHARGE, [corner.0, corner.1, brick.floor + 30.0], 0);
+    let list = holes(&g, &brick.spec);
+    let both = list.iter().any(|h| h.along_i) && list.iter().any(|h| !h.along_i);
+    c.line(both && list.len() >= 4, &format!("a charge at a corner opens both walls there, {} pieces", list.len()));
+    // nobody dies behind a wall, whatever goes off outside it
+    g.world.mend_walls();
+    let mut behind: Vec<f64> = Vec::new();
+    let mut open: Vec<f64> = Vec::new();
+    for (stuff, _name, homes) in kinds {
+        let f = match face_of(&mut g, stuff, homes) {
+            Some(f) => f,
+            None => continue,
+        };
+        for k in 0..blast::KINDS as u8 {
+            g.world.mend_walls();
+            survival_mut(&mut g).foes.list.clear();
+            whole(&mut g);
+            let at = [f.at.0 + f.out.0 * 2.0, f.at.1 + f.out.1 * 2.0, f.floor + 10.0];
+            let id = survival_mut(&mut g).foes.spawn(foe::WALKER, f.at.0 - f.out.0 * 30.0, f.at.1 - f.out.1 * 30.0, f.floor, 0.0, Mind::Idle, false);
+            boom(&mut g, k, at, 0);
+            let z = survival(&g).foes.list.iter().find(|z| z.id == id).map(|z| z.hp);
+            behind.push(foe::def(foe::WALKER).hp - z.unwrap_or(0.0));
+            open.push(blast::harm(&blast::def(k), 32.0) * blast::ZOMBIE);
+        }
+    }
+    let most = behind.iter().zip(open.iter()).map(|(b, o)| b / o).fold(0.0, f64::max);
+    c.line(most > 0.05 && most < 0.11, &format!("behind a wall a tenth gets through ({:.2} at most), and nobody dies of it", most));
+    survival_mut(&mut g).foes.list.clear();
+    g.world.mend_walls();
+}
+
+// Which way is into the house from a window, and where the wall it is in stands.
+fn window_side(h: &HouseWalk, w: &Cut) -> (f64, f64) {
+    let low = if w.along_i { w.t0 < h.f0 + 1.0 } else { w.t0 < h.a0 + 1.0 };
+    let inward = if low { 1.0 } else { -1.0 };
+    let edge = if w.along_i { if low { h.f0 } else { h.f1 } } else if low { h.a0 } else { h.a1 };
+    (inward, edge)
+}
+
+// From where something lies in a room: a place in it that is seen, and one within a grenade's reach behind a wall.
+fn neighbours(g: &Game, h: &HouseWalk, lies: [f64; 3]) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+    let floor = h.floor_z(0);
+    let mut scratch = Vec::new();
+    let (mut same, mut next) = (None, None);
+    for n in 0..240 {
+        let a = 6.283185 * (n % 40) as f32 / 40.0;
+        let d = 25.0 + 14.0 * (n / 40) as f64;
+        let (x, y) = (lies[0] + (cos(a) as f64) * d, lies[1] + (sin(a) as f64) * d);
+        if !h.indoors(x, y, floor + 2.0) {
+            continue;
+        }
+        let from = [lies[0], lies[1], lies[2] + 12.0];
+        let chest = g.world.sight_blocked(from, [x, y, floor + 42.0], &mut scratch).is_none();
+        let knees = g.world.sight_blocked(from, [x, y, floor + 16.0], &mut scratch).is_none();
+        if chest && knees && same.is_none() {
+            same = Some((x, y));
+        }
+        if !chest && !knees && next.is_none() && d <= 96.0 {
+            next = Some((x, y));
+        }
+    }
+    (same, next)
+}
+
+// The rooms: who is in the one a grenade goes off in dies, who is in the next one lives; panes, the door, the furniture.
+fn indoors(c: &mut Check) {
+    let mut g = quiet();
+    if face_of(&mut g, breaking::SIDING, true).or_else(|| face_of(&mut g, breaking::RENDER, true)).is_none() {
+        return c.line(false, "there is a home");
+    }
+    // a home with a window on the ground floor whose room has a neighbour behind an inner wall
+    let mut chosen = None;
+    for i in 0..g.world.slots.len() {
+        for (k, h) in g.world.slots[i].open.iter().enumerate() {
+            if !g.world.slots[i].live || h.spec.civic != 0 || chosen.is_some() {
+                continue;
+            }
+            let floor = h.floor_z(0);
+            for w in h.cuts.iter().filter(|w| !w.door && w.floor == 0) {
+                let (inward, edge) = window_side(h, w);
+                let mid = (w.lo + w.hi) * 0.5;
+                let p = if w.along_i { to_world(&h.spec, mid, edge + inward * 45.0) } else { to_world(&h.spec, edge + inward * 45.0, mid) };
+                if h.indoors(p.0, p.1, floor + 2.0) && neighbours(&g, h, [p.0, p.1, floor + 3.0]).1.is_some() {
+                    chosen = Some((i, k, *w));
+                    break;
+                }
+            }
+        }
+    }
+    let (i, k, w) = match chosen {
+        Some(v) => v,
+        None => return c.line(false, "there is a room with a window and a neighbour"),
+    };
+    // a grenade thrown in through that window
+    let h = &g.world.slots[i].open[k];
+    let (spec, floor) = (h.spec, h.floor_z(0));
+    let (a0, f0) = (h.a0, h.f0);
+    let (inward, edge) = window_side(h, &w);
+    let mid = (w.lo + w.hi) * 0.5;
+    let spot = |d: f64| if w.along_i { to_world(&spec, mid, edge + inward * d) } else { to_world(&spec, edge + inward * d, mid) };
+    let out = spot(-70.0);
+    let in_at = spot(1.0);
+    let z = (w.z0 + w.z1) * 0.5;
+    let (dx, dy) = (in_at.0 - out.0, in_at.1 - out.1);
+    let long = (dx * dx + dy * dy).sqrt();
+    let speed = 560.0;
+    let t = long / speed;
+    survival_mut(&mut g).light(blast::GRENADE, item::GRENADE, [out.0, out.1, z], [dx / long * speed, dy / long * speed, 0.5 * blast::GRAVITY * t], 4.0, PLAYER);
+    for _n in 0..180 {
+        whole(&mut g);
+        frame(&mut g, &input(0, 0));
+    }
+    let lies = survival(&g).blasts.lit.first().map(|l| l.at);
+    let inside = lies.map_or(false, |p| g.world.slots[i].open[k].indoors(p[0], p[1], p[2]));
+    c.line(inside, "a grenade goes in through an open window and lies in the room");
+    let lies = match lies {
+        Some(p) => p,
+        None => return,
+    };
+    // one in the room with it and one behind the nearest inner wall
+    let (same, next) = neighbours(&g, &g.world.slots[i].open[k], lies);
+    let (same, next) = match (same, next) {
+        (Some(a), Some(b)) => (a, b),
+        _ => return c.line(false, "the room has a neighbour within the grenade's reach"),
+    };
+    survival_mut(&mut g).foes.list.clear();
+    let one = survival_mut(&mut g).foes.spawn(foe::WALKER, same.0, same.1, floor, 0.0, Mind::Idle, false);
+    let other = survival_mut(&mut g).foes.spawn(foe::WALKER, next.0, next.1, floor, 0.0, Mind::Idle, false);
+    let pieces = |g: &Game| worldlib::housewalk::find_plan(&g.world.plans, &spec).map_or(0, |p| g.world.plans[p].pieces.iter().filter(|p| p.state != worldgen::furnish::REMOVED).count());
+    let furniture = pieces(&g);
+    let windows_whole = |g: &Game| g.world.slots[i].open[k].cuts.iter().filter(|w| !w.door && !g.world.wall_gone(&worldlib::breakwall::WallHit { t: 0.0, slot: i, house: k, cut: **w, stuff: breaking::WINDOW })).count();
+    let glass = windows_whole(&g);
+    whole(&mut g);
+    for _n in 0..120 {
+        whole(&mut g);
+        frame(&mut g, &input(0, 0));
+        if survival(&g).blasts.lit.is_empty() {
+            break;
+        }
+    }
+    let alive = |g: &Game, id: u32| survival(g).foes.list.iter().any(|z| z.id == id && z.alive());
+    let breaks = seen(&g, EventKind::Breaks);
+    c.line(!alive(&g, one) && alive(&g, other), "it kills who is in the room and leaves who is in the next one");
+    for _n in 0..20 {
+        whole(&mut g);
+        frame(&mut g, &input(0, 0));
+    }
+    let left = windows_whole(&g);
+    c.line(left < glass && left > 0, &format!("panes break where the blast sees them: {} of {} are left, with one sound of it ({})", left, glass, breaks));
+    c.line(pieces(&g) < furniture, &format!("furniture in the room goes to pieces: {} of {} pieces left", pieces(&g), furniture));
+    // a shut door, and what goes off on the doorstep
+    g.world.mend_walls();
+    crate::harness::set_all_doors(&mut g, false);
+    for _n in 0..90 {
+        whole(&mut g);
+        frame(&mut g, &input(0, 0));
+    }
+    let h = &g.world.slots[i].open[k];
+    let door = (0..h.doors.len()).find(|n| !h.doors[*n].open && h.cuts[h.doors[*n].cut].floor == 0 && h.cuts[h.doors[*n].cut].side >= 0);
+    let door = match door {
+        Some(n) => worldlib::doors::DoorAt { slot: i, house: k, n: n },
+        None => return c.line(false, "the home has a shut door"),
+    };
+    let cut = h.cuts[h.doors[door.n].cut];
+    let mid = (cut.lo + cut.hi) * 0.5;
+    let low = if cut.along_i { cut.t0 < f0 + 1.0 } else { cut.t0 < a0 + 1.0 };
+    let face = if low { cut.t0 - 10.0 } else { cut.t1 + 10.0 };
+    let p = if cut.along_i { to_world(&spec, mid, face) } else { to_world(&spec, face, mid) };
+    boom(&mut g, blast::GRENADE, [p.0, p.1, floor + 4.0], 0);
+    c.line(g.world.door_holds(door).0 <= 0.0, "a grenade on the doorstep breaks a shut door");
+    g.world.mend_walls();
+}
+
+// Cubes, trees, what is lit and what lies there.
+fn things(c: &mut Check) {
+    let mut g = quiet();
+    let way = match lane(&mut g, 420.0) {
+        Some(w) => w,
+        None => return c.line(false, "there is open ground"),
+    };
+    // a wall of the player's cubes: three wide, two high
+    let (x, y) = (g.ch.x + way.0 * 300.0, g.ch.y + way.1 * 300.0);
+    let ground = g.world.footing(x, y);
+    for n in -1..2 {
+        for up in 0..2 {
+            let (bx, by) = (x - way.1 * 40.0 * n as f64, y + way.0 * 40.0 * n as f64);
+            let z = ground + 40.0 * up as f64;
+            let _ = g.world.blocks.add(Built { kind: building::WOOD, x: bx, y: by, ux: way.0, uy: way.1, z: z, foot: z, turn: blocks::EAST, over: up > 0, left: 1.0, hid: 0 });
+        }
+    }
+    let built = g.world.blocks.list.len();
+    boom(&mut g, blast::GRENADE, [x - way.0 * 24.0, y - way.1 * 24.0, ground + 10.0], 0);
+    let after = g.world.blocks.list.len();
+    boom(&mut g, blast::CHARGE, [x - way.0 * 24.0, y - way.1 * 24.0, ground + 10.0], 0);
+    c.line(built == 6 && after < built && after > 0 && g.world.blocks.list.is_empty(), &format!("cubes: a grenade takes {} of a wall of {}, a charge all of it", built - after, built));
+    // a tree falls away from it
+    let mut near: Vec<Obstacle> = Vec::new();
+    let mut tree = None;
+    for ring in 1..30 {
+        g.world.obstacles_near(g.ch.x, g.ch.y, 200.0 * ring as f64, &mut near);
+        tree = near.iter().find(|o| o.kind == KIND_TRUNK && o.hu < 12.0).copied();
+        if tree.is_some() {
+            break;
+        }
+    }
+    let tree = match tree {
+        Some(t) => t,
+        None => return c.line(false, "there is a tree"),
+    };
+    let logs = g.world.logs.list.len();
+    let at = [tree.x - tree.hu - 6.0, tree.y, tree.z0 + 8.0];
+    boom(&mut g, blast::PIPE_BOMB, at, 0);
+    let log = g.world.logs.list.get(logs).copied();
+    c.line(log.map_or(false, |l| l.ux > 0.9), "a tree falls away from it");
+    // what is lit or lies there goes up too, one a step
+    survival_mut(&mut g).foes.list.clear();
+    let (x, y) = (g.ch.x + way.0 * 420.0, g.ch.y + way.1 * 420.0);
+    for n in 0..10 {
+        let (px, py) = (x - way.0 * 40.0 * n as f64, y - way.1 * 40.0 * n as f64);
+        let z = g.world.footing(px, py);
+        let _ = survival_mut(&mut g).loot.lay(px, py, z, Stack { item: item::GAS_BOTTLE, count: 1 }, Vec::new());
+    }
+    let z = g.world.footing(x, y);
+    survival_mut(&mut g).light(blast::GRENADE, item::GRENADE, [x + way.0 * 30.0, y + way.1 * 30.0, z + 2.0], [0.0, 0.0, 0.0], 0.1, 0);
+    let (mut ups, mut most, mut first, mut last) = (0, 0, 0, 0);
+    for n in 0..600 {
+        whole(&mut g);
+        frame(&mut g, &input(0, 0));
+        let e = seen(&g, EventKind::Explodes);
+        if e > 0 {
+            ups += e;
+            most = most.max(e);
+            first = if first == 0 { n } else { first };
+            last = n;
+        }
+    }
+    let lay = survival(&g).loot.ground.iter().filter(|t: &&Ground| t.stack.item == item::GAS_BOTTLE).count();
+    c.line(ups == 11 && most == 1 && lay == 0, &format!("ten gas bottles in a row go up like a string of beads, over {:.1} s, never two in a step", (last - first) as f64 / 60.0));
+}
+
+// Charges against the outer walls, one after another, until the home cracks: how many it takes.
+fn charges(c: &mut Check) {
+    let mut g = quiet();
+    let mut lines = Vec::new();
+    let mut fell = 0;
+    for (stuff, name) in [(breaking::SIDING, "wooden"), (breaking::RENDER, "rendered"), (breaking::BRICK, "brick")] {
+        let f = match face_of(&mut g, stuff, true) {
+            Some(f) => f,
+            None => {
+                lines.push(format!("no {} home", name));
+                continue;
+            }
+        };
+        g.world.mend_walls();
+        let spec = f.spec;
+        let h = g.world.slots.iter().flat_map(|s| s.open.iter()).find(|h| h.spec.lcx == spec.lcx && h.spec.lcy == spec.lcy);
+        let (a0, a1, f0, f1, floor) = match h {
+            Some(h) => (h.a0, h.a1, h.f0, h.f1, h.floor_z(0)),
+            None => continue,
+        };
+        // the two short ends, a third and two thirds along each, then the same of the long sides
+        let deep = f1 - f0;
+        let wide = a1 - a0;
+        let mut places = Vec::new();
+        for side in [a0 - 4.0, a1 + 4.0] {
+            for k in [0.28, 0.72] {
+                places.push(to_world(&spec, side, f0 + deep * k));
+            }
+        }
+        for side in [f1 + 4.0, f0 - 4.0] {
+            for k in [0.28, 0.72] {
+                places.push(to_world(&spec, a0 + wide * k, side));
+            }
+        }
+        let mut used = 0;
+        let mut gives = false;
+        for p in places {
+            used += 1;
+            boom(&mut g, blast::CHARGE, [p.0, p.1, floor + 20.0], 0);
+            let held = g.world.slots.iter().flat_map(|s| s.open.iter()).find(|h| h.spec.lcx == spec.lcx && h.spec.lcy == spec.lcy).map(|h| h.held(&g.world.doors));
+            gives = held.map_or(false, |h| survival::collapse::state(&h) == survival::collapse::GIVES_WAY);
+            if gives {
+                break;
+            }
+        }
+        // and it does come down
+        let mut down = false;
+        for _n in 0..420 {
+            whole(&mut g);
+            survival_mut(&mut g).foes.list.clear();
+            frame(&mut g, &input(0, 0));
+            down = g.world.ruins.list.iter().any(|r| r.spec.lcx == spec.lcx && r.spec.lcy == spec.lcy);
+            if down {
+                break;
+            }
+        }
+        fell += if down { 1 } else { 0 };
+        lines.push(format!("{} {:.0} x {:.0} m, {} storey: {}{}", name, wide * 0.03, deep * 0.03, spec.storeys, used, if down { "" } else if gives { " and it has not fallen" } else { " and it stands" }));
+    }
+    println!("      charges against the outer walls, the ends first, two to a side: {}", lines.join("; "));
+    c.line(fell == 3, "charges bring a home of each kind down");
+}
+
+// The middle of the narrowest way between two open houses, if it is narrower than a charge reaches from both walls.
+fn between(g: &Game) -> Option<(f64, f64, f64)> {
+    let list: Vec<&HouseWalk> = g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.open.iter()).collect();
+    let mut best: Option<(f64, f64, f64)> = None;
+    for a in list.iter() {
+        for b in list.iter() {
+            if a.spec.lcx == b.spec.lcx && a.spec.lcy == b.spec.lcy {
+                continue;
+            }
+            // along the outline of one, how near the footprint of the other comes
+            for n in 0..40 {
+                let k = (n % 10) as f64 / 9.0;
+                let (u, v) = match n / 10 {
+                    0 => (a.a0 + (a.a1 - a.a0) * k, a.f0),
+                    1 => (a.a0 + (a.a1 - a.a0) * k, a.f1),
+                    2 => (a.a0, a.f0 + (a.f1 - a.f0) * k),
+                    _ => (a.a1, a.f0 + (a.f1 - a.f0) * k),
+                };
+                let p = to_world(&a.spec, u, v);
+                let (pa, pf) = to_local(&b.spec, p.0, p.1);
+                let q = to_world(&b.spec, pa.max(b.a0).min(b.a1), pf.max(b.f0).min(b.f1));
+                let gap = (p.0 - q.0).hypot(p.1 - q.1);
+                if gap > 20.0 && gap < 280.0 && best.map_or(true, |c| gap < c.2) {
+                    best = Some(((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5, gap));
+                }
+            }
+        }
+    }
+    best
+}
+
+// The two blasts whose cost is bounded.
+fn costs(c: &mut Check) {
+    let mut g = quiet();
+    let face = match face_of(&mut g, breaking::SIDING, true).or_else(|| face_of(&mut g, breaking::RENDER, true)) {
+        Some(f) => f,
+        None => return c.line(false, "there is a home"),
+    };
+    // between two houses, if two stand so near to each other that it touches both; else by the one
+    let (hx, hy) = (g.ch.x, g.ch.y);
+    let mut at = None;
+    for n in 0..25 {
+        if n > 0 {
+            g.teleport(hx + ((n % 5) as f64 - 2.0) * 2500.0, hy + ((n / 5) as f64 - 2.0) * 2500.0, 0.0);
+            for _k in 0..40 {
+                whole(&mut g);
+                frame(&mut g, &input(0, 0));
+            }
+        }
+        at = between(&g);
+        if at.is_some() {
+            break;
+        }
+    }
+    let by_one = at.is_none();
+    let at = match at {
+        Some((x, y, gap)) => {
+            println!("      (between two houses {:.1} m apart)", gap * 0.03);
+            g.teleport(x + 200.0, y + 200.0, 0.0);
+            for _k in 0..40 {
+                whole(&mut g);
+                frame(&mut g, &input(0, 0));
+            }
+            [x, y, g.world.footing(x, y) + 10.0]
+        }
+        None => [face.at.0 + face.out.0 * 40.0, face.at.1 + face.out.1 * 40.0, face.floor + 10.0],
+    };
+    if by_one {
+        println!("      (no two houses near enough to each other: by the wall of one)");
+    }
+    // the whole step in which a lit one goes up, and the one after (the chunk is made again then): the first time and the best of five
+    let mut first = [(0.0, 0.0); 2];
+    let mut best = [(1.0e9, 1.0e9); 2];
+    let mut quiet_frame = 1.0e9;
+    let ms = |g: &mut Game| {
+        let from = std::time::Instant::now();
+        frame(g, &input(0, 0));
+        from.elapsed().as_secs_f64() * 1000.0
+    };
+    for round in 0..5 {
+        g.world.mend_walls();
+        for (n, (kind, crowd)) in [(blast::CHARGE, 40), (blast::GRENADE, 20)].into_iter().enumerate() {
+            let at = if n == 0 { at } else { [g.ch.x + 40.0, g.ch.y, g.ch.z + 3.0] };
+            survival_mut(&mut g).foes.list.clear();
+            for k in 0..crowd {
+                let a = 6.283185 * k as f32 / crowd as f32;
+                let d = 60.0 + 7.0 * (k % 13) as f64;
+                let (x, y) = (at[0] + (cos(a) as f64) * d, at[1] + (sin(a) as f64) * d);
+                let z = g.world.footing(x, y);
+                let _ = survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false);
+            }
+            for _k in 0..3 {
+                whole(&mut g);
+                quiet_frame = f64::min(quiet_frame, ms(&mut g));
+            }
+            whole(&mut g);
+            survival_mut(&mut g).light(kind, item::GRENADE, at, [0.0, 0.0, 0.0], 0.001, 0);
+            let up = ms(&mut g);
+            whole(&mut g);
+            let after = ms(&mut g);
+            if round == 0 {
+                first[n] = (up, after);
+            }
+            best[n] = (f64::min(best[n].0, up), f64::min(best[n].1, after));
+            if round == 0 {
+                println!("      ({}: {} pieces of walls open, {} zombies left)", kind, g.world.doors.holes.iter().filter(|h| h.left <= 0.0).count(), survival(&g).foes.list.iter().filter(|z| z.alive()).count());
+            }
+        }
+    }
+    println!("      the step in which it goes up / the next, ms (a quiet step: {:.2}): a charge with 40 zombies first {:.2} / {:.2}, best {:.2} / {:.2}; a grenade with 20 first {:.2} / {:.2}, best {:.2} / {:.2}", quiet_frame, first[0].0, first[0].1, best[0].0, best[0].1, first[1].0, first[1].1, best[1].0, best[1].1);
+    let pieces = g.world.doors.holes.len();
+    // for comparison: the step after one piece of a wall gives way without a blast, in which the chunk is made again too
+    g.world.mend_walls();
+    for _k in 0..5 {
+        whole(&mut g);
+        let _ = ms(&mut g);
+    }
+    let one = (0..8).find_map(|n| {
+        let a = 6.283185 * n as f32 / 8.0;
+        g.world.wall_met([at[0], at[1], at[2] + 20.0], [at[0] + (cos(a) as f64) * 250.0, at[1] + (sin(a) as f64) * 250.0, at[2] + 20.0], false)
+    });
+    let mut again = 0.0;
+    if let Some(m) = one {
+        g.world.hurt_wall(&m, 1.0);
+        whole(&mut g);
+        again = ms(&mut g);
+    }
+    println!("      (pieces of walls the world keeps after it: {}; the step after one piece alone gives way: {:.2} ms)", pieces, again);
+    c.line(best[0].0 - quiet_frame < 8.0 && best[1].0 - quiet_frame < 1.0, "a charge between houses with 40 near takes under 8 ms, a grenade with 20 under 1 ms");
+}
+
+fn twice(c: &mut Check) {
+    let run = || {
+        let mut g = quiet();
+        survival_mut(&mut g).bag.add(item::GRENADE, 1);
+        g.cam.pitch = -0.2;
+        frame(&mut g, &input(KEY_G, 0));
+        for _n in 0..360 {
+            frame(&mut g, &input(0, 0));
+        }
+        let (x, y) = (g.ch.x + 120.0, g.ch.y);
+        let z = g.world.footing(x, y);
+        for _n in 0..5 {
+            let _ = survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false);
+        }
+        boom(&mut g, blast::CHARGE, [x, y, z + 5.0], PLAYER);
+        for _n in 0..120 {
+            frame(&mut g, &input(0, 0));
+        }
+        g.fingerprint()
+    };
+    let (a, b) = (run(), run());
+    c.line(a == b, "the same run twice gives the same fingerprint");
+}
+
 pub fn run(c: &mut Check) {
     rules(c);
     thrown(c);
     laid(c);
+    living(c);
+    walls(c);
+    indoors(c);
+    things(c);
+    charges(c);
+    costs(c);
+    twice(c);
 }

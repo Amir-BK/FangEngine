@@ -3326,6 +3326,15 @@ impl Survival {
         killed
     }
 
+    // The body of the one who was killed last is not only knocked over: it flies, `speed` units a second the way it goes down and `up` upwards.
+    pub(crate) fn fling_far(&mut self, speed: f32, up: f32) {
+        if let Some(f) = self.foes.flings.last_mut() {
+            f.kick.low = speed * 0.8;
+            f.kick.high = speed;
+            f.kick.up = up;
+        }
+    }
+
     // The bodies of those who fell: made for who was hit in this step, moved, and followed by the zombie they belong to, dead (it is
     // searched where it lies) or alive (it gets up there).
     pub fn foes_dolls(&mut self, s: &Step, world: &World) {

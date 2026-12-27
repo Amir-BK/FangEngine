@@ -43,12 +43,14 @@ pub struct Fire {
     pub y: f64,
     pub z: f64,
     pub age: f64,
+    pub wide: f64,  // how far it spreads from there,
+    pub lasts: f64, // and seconds it burns
 }
 
 impl Fire {
     // How far it has spread, and how much is left of it: 0 to 1.
     pub fn strength(&self) -> f64 {
-        (self.age / FULL).min(1.0).min((LASTS - self.age) / 2.5).max(0.0)
+        (self.age / FULL).min(1.0).min((self.lasts - self.age) / 2.5).max(0.0)
     }
 }
 
@@ -116,7 +118,7 @@ impl Survival {
         for f in self.fires.burning.iter_mut() {
             f.age += s.dt;
         }
-        self.fires.burning.retain(|f| f.age < LASTS);
+        self.fires.burning.retain(|f| f.age < f.lasts);
         self.burn_foes(world, s.dt);
         self.fires.scorch -= s.dt;
         if self.player.on_foot && !self.dead && self.fires.scorch <= 0.0 {
@@ -129,17 +131,22 @@ impl Survival {
     }
 
     pub fn set_fire(&mut self, x: f64, y: f64, z: f64) {
-        if self.fires.burning.len() >= MOST {
-            self.fires.burning.remove(0);
-        }
-        self.fires.burning.push(Fire { x: x, y: y, z: z, age: 0.0 });
+        self.burn_at(x, y, z, WIDE, 1.0);
         self.foes.noise(x, y, z, HEARD);
         self.event(EventKind::Bursts, x, y, z, 0.0);
     }
 
+    // Petrol burns there, `wide` units round and so many times as long as a bottle's: without the breaking of one (a blast is heard by itself).
+    pub(crate) fn burn_at(&mut self, x: f64, y: f64, z: f64, wide: f64, times: f64) {
+        if self.fires.burning.len() >= MOST {
+            self.fires.burning.remove(0);
+        }
+        self.fires.burning.push(Fire { x: x, y: y, z: z, age: 0.0, wide: wide, lasts: LASTS * times });
+    }
+
     fn in_fire(&self, x: f64, y: f64, z: f64) -> Option<Fire> {
         for f in self.fires.burning.iter() {
-            let r = WIDE * f.strength();
+            let r = f.wide * f.strength();
             if (x - f.x) * (x - f.x) + (y - f.y) * (y - f.y) < r * r && (z - f.z).abs() < FLOOR {
                 return Some(*f);
             }
