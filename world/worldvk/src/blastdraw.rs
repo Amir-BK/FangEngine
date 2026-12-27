@@ -667,7 +667,7 @@ impl BlastDraw {
         }
         self.put(gpu, 255);
         // the flash: a ball within a ball within a ball (a lamp's glass that is bluer than red shines by day as by night, so the heart is so)
-        for (part, alpha, col) in [(0.6, 255u8, Color::rgb(250, 246, 252)), (0.85, 170, Color::rgb(246, 240, 250)), (1.15, 85, Color::rgb(255, 214, 130))] {
+        for (part, alpha, col) in [(0.55, 255u8, Color::rgb(250, 246, 252)), (0.75, 105, Color::rgb(246, 240, 250)), (1.0, 40, Color::rgb(255, 214, 130))] { // (the outer shells faint: a hard rim reads as a bubble)
             for n in near.iter() {
                 let b = &s.blasts.booms[n.1];
                 if b.age < FLASHES {
