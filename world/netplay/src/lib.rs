@@ -249,6 +249,7 @@ impl Session {
             self.throng.advance(at);
         }
         led.convoy.advance(self.company.now());
+        led.server_time = self.company.now().map(|step| step * worldlib::walker::STEP as f64);
         for why in led.said.drain(..) {
             self.notices.push(why.to_string());
         }

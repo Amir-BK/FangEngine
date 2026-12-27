@@ -56,6 +56,13 @@ vec3 wx_lamps(vec3 pos, vec3 n, vec3 view, float gloss) {
     return sum * (0.5 / day.zenith.w);
 }
 
+// Where puddles lie: how far a place is under (over 0) or above the water, in the noise's own measure. They stay where they are, come up small, grow
+// and run together as it gets wetter. The shares are those of ZombieGame's puddle-mask.js: about a fifth of level ground when all is soaked.
+float wx_puddle(vec2 p, float pixel, float wet, float soaked) {
+    float a = 0.62 * lk_noise(p + 131.0, 1.0) + 0.28 * lk_noise(p + 17.0, 2.0) + 0.10 * mix(0.5, lk_noise(p + 71.0, 8.0), seen(0.125, pixel));
+    return a - mix(0.80, soaked, smoothstep(0.05, 1.0, wet));
+}
+
 // `gn` is the surface's own normal, without its pattern. Changes its colour, normal and shine; returns how wet it is to the eye (0 to 1).
 float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through) {
     float wet = day.air.x;
@@ -73,29 +80,40 @@ float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, ino
     float shine = 0.0;
     if (wet > 0.0) {
         float facing = smoothstep(-0.2, 0.6, gn.y);
-        float dark = hard ? 0.42 : mat == DIRT || mat == VERGE || roof ? 0.38 : wall || other ? 0.28 : car ? 0.0 : 0.22;
+        float dark = hard ? 0.42 : mat == DIRT || mat == VERGE || roof ? 0.38 : wall || other ? 0.28 : car ? 0.0 : mat == GROUND || mat == GRASS ? 0.30 : 0.22; // (0.30: as wx_ground has it far away)
         col *= 1.0 - dark * wet * mix(0.45, 1.0, facing);
         float film = hard ? 1.0 : roof ? 0.6 : car ? 0.5 : leafy ? 0.25 : other ? 0.3 : 0.0;
         float puddle = 0.0;
-        if ((hard || mat == DIRT || mat == VERGE || mat == GROUND) && gn.y > 0.99) {
-            float a = 0.62 * lk_noise(w.xz + 131.0, 0.5) + 0.38 * lk_noise(w.xz + 17.0, 2.0);
-            float most = hard ? 0.60 : mat == GROUND ? 0.80 : 0.70;
-            puddle = smoothstep(0.0, 0.05, a - mix(1.0, most, wet)) * smoothstep(0.99, 0.997, gn.y) * clamp(1.6 - 1.2 * pixel, 0.0, 1.0);
+        float rim = 0.0;
+        if ((hard || mat == DIRT || mat == VERGE || mat == GROUND) && gn.y > 0.99 && pos.y > 0.0) {
+            float level = clamp(1.6 - 1.2 * pixel, 0.0, 1.0) * smoothstep(0.0, 0.15, wet);
+            // on a slope they are smaller, not fainter
+            float under = wx_puddle(w.xz, pixel, wet, hard ? 0.63 : mat == GROUND ? 0.65 : 0.62) - 0.22 * (1.0 - smoothstep(0.99, 0.997, gn.y));
+            puddle = smoothstep(0.0, 0.015, under) * level;
+            rim = smoothstep(0.0, 0.008, under) * (1.0 - smoothstep(0.012, 0.035, under)) * level;
+            // the ground round a puddle is soaked through
+            col *= 1.0 - (hard ? 0.15 : 0.30) * smoothstep(-0.07, 0.0, under) * level;
+            if (soft) {
+                film = max(film, 0.5 * smoothstep(-0.05, 0.0, under) * level);
+            }
         }
         float c = max(dot(-view, gn), 0.0);
         float grazing = pow(1.0 - c, 5.0);
         if (film > 0.0) {
-            mirror = max(mirror, wet * film * facing * (0.02 + 0.42 * grazing));
+            mirror = max(mirror, wet * film * facing * (0.03 + 0.47 * grazing));
             spec = max(spec, 0.28 * wet * film * facing);
             gloss = mix(gloss, max(gloss, 60.0), wet * film);
             shine = wet * film * facing * 0.6;
         }
         if (puddle > 0.0) {
-            vec2 g = wx_rings(w.xz, lk.origin.z, day.air.z, pixel);
+            // the small rings of every drop, and the wide ones of the big drops, which one sees from standing height
+            vec2 g = wx_rings(w.xz, lk.origin.z, day.air.z, pixel) + wx_rings(0.5 * w.xz + 7.0, 0.8 * lk.origin.z, day.air.z, 0.5 * pixel);
             n = normalize(mix(n, vec3(-g.x, 1.0, -g.y), puddle));
             col *= 1.0 - 0.45 * puddle;
+            // more of the sky than still water gives back, or from above a puddle is a dark stain; a bright line where the water ends
             float cp = max(dot(-view, n), 0.0);
-            mirror = mix(mirror, 0.04 + 0.80 * pow(1.0 - cp, 5.0), puddle);
+            float back = 0.20 + 0.66 * pow(1.0 - cp, 4.0) + 0.08 * rim + 0.30 * min(length(g), 1.0);
+            mirror = mix(mirror, min(back, 0.90), puddle);
             gloss = mix(gloss, 300.0, puddle);
             shine = mix(shine, 1.0, puddle);
         } else if (hard) {

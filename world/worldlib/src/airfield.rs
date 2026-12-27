@@ -39,7 +39,7 @@ const BARS_A_SIDE: i32 = 5; // on each side of the centre line, at each end
 const MARKER_STEP: f64 = HALF_LEN * 2.0 / 12.0; // 50 m
 pub const HANGAR_WALL: f64 = 200.0;
 pub const HANGAR_RISE: f64 = 120.0;
-const POLE_H: f64 = 330.0;
+pub const POLE_H: f64 = 330.0;
 
 // The control tower: square boxes on top of each other, each (foot above the tower's floor, height, half width) in game units. The shaft
 // is white, orange and white, the last box the glazed cab; 31 m in all, over any tree. Each is a box that a record of farhouses.rs can
@@ -338,8 +338,23 @@ fn tower_roof(b: &mut Batch, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy
     prism(b, x, y, top + TOWER_RISE, 5.0, TOWER_MAST, 4, true, pal.sock);
 }
 
+// The foot of the windsock's pole in chunk (cx, cy), if one stands there.
+pub fn sock_foot(ctx: &Ctx, cx: i32, cy: i32) -> Option<[f64; 3]> {
+    for k in 0..ctx.air.len() {
+        let p = ctx.air[k].pole_pos();
+        if in_chunk(p.0, p.1, (cx as f64) * 1000.0, (cy as f64) * 1000.0) {
+            return Some([p.0, p.1, ctx.air[k].alt]);
+        }
+    }
+    None
+}
+
 // The windsock: a pole with three tapering bands (orange, white, orange) streaming downwind.
 fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) {
+    if pal.rich {
+        crate::windsock::mast(b, pal, x, y, base, POLE_H); // the sock itself moves (windsock.rs)
+        return;
+    }
     // the pole
     b.mat = MAT_PLAIN;
     prism(b, x, y, base, 5.0, POLE_H, 4, false, pal.marker);

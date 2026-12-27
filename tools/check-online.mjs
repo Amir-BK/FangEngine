@@ -415,6 +415,10 @@ try {
   const seen = ann.log.map(standing).findLast((s) => s?.others.has(c.who));
   check('and is seen where it is', seen && Math.hypot(...seen.others.get(c.who).map((v, k) => v - c.at[k])) < 0.05 * METRE, seen);
 
+  // ---- the weather goes by the server's clock, for all of them
+  const skies = [ann.log, bob.log, lines].map((log) => log.map((l) => /shared weather: (\S+) rain (\S+) wet (\S+) at (\S+) server (\S+)/.exec(l)).filter(Boolean).at(-1));
+  check('all three have the weather of the server\'s clock', skies.every((m) => m && Math.abs(m[4] - m[5]) < 0.5), skies.map((m) => m?.[0]));
+
   // ---- what they wear is what each has chosen
   const sees = (log, name) => log.findLast((l) => l.includes(`online: ${name} wears `))?.split(' wears ')[1].trim();
   const cids = ann.log.filter((l) => /online: Cid strikes/.test(l)).length;
