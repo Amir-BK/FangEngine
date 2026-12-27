@@ -90,6 +90,7 @@ mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
+mod sockdraw; // the windsocks, which move
 mod sound; // what is heard (FANG_VK_SOUND=1)
 mod ridges; // the far ground's fine heights on the mountains
 mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
@@ -699,6 +700,7 @@ struct Scene {
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
+    socks: sockdraw::SockDraw, // the airfields' windsocks
     afar: afardraw::AfarDraw,
     house_meshes: housemesh::HouseMeshes,
     ruins: ruinmesh::RuinMeshes,
@@ -772,6 +774,7 @@ impl Scene {
             plants: None,
             groves: None,
             landmarks: landmarks::Landmarks::new(),
+            socks: sockdraw::SockDraw::new(),
             afar: afardraw::AfarDraw::new(),
             house_meshes: housemesh::HouseMeshes::new(),
             ruins: ruinmesh::RuinMeshes::new(),
@@ -805,6 +808,7 @@ impl Scene {
         }
         gpu.close_sky(Some(self.weather.fair), self.weather.closed);
         self.cloud_time += dt as f64 * self.weather.cloud_pace * self.cloud_haste;
+        self.socks.step(game);
     }
 
     // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
@@ -885,6 +889,7 @@ impl Scene {
                             Ok(m) => {
                                 self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch };
                                 self.resident_live.push(i);
+                                self.socks.note(game, i);
                             }
                             Err(e) => fail("cannot upload a chunk", e),
                         }
@@ -1166,6 +1171,7 @@ impl Scene {
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.bikes.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.sky.draw(gpu, game);
+        self.socks.draw(gpu, game);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();
