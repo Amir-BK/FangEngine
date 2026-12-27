@@ -7,6 +7,7 @@ use fang::math::{cos, sin};
 use survival::breaking;
 use survival::camp;
 use survival::crash;
+use survival::needs::End;
 use survival::structure;
 
 use crate::breakwall::WallHit;
@@ -15,15 +16,17 @@ use crate::carmodel::roof_top;
 use crate::cars::Cars;
 use crate::collide::sight_enter;
 use crate::doors::DoorAt;
-use crate::housewalk::{to_world, Block, HouseWalk};
+use crate::game::Game;
+use crate::housewalk::{to_local, to_world, Block, HouseWalk};
 use crate::obstacle::{Obstacle, KIND_BOX};
-use crate::survive::Survival;
+use crate::survive::{EventKind, Survival};
 use crate::survive_harm::{By, Harmed};
 use crate::world::World;
 use crate::wreck::{made_of, PieceHit};
 
 const ACROSS: [f64; 5] = [-47.0, -23.0, 0.0, 23.0, 47.0]; // where the rays leave the front: no column of 40 slips between two of them
 const ROW: f64 = 33.0; // as tall as a row of a wall's pieces about is (breakwall.rs)
+const THIN: f64 = 12.0; // a wall this thin across the car's way has a ray of its own
 const INSET: f64 = 3.0; // the rays begin this far behind the front,
 const AHEAD: f64 = 4.0; // and look so far beyond where the front comes in this step
 const SPREAD: f64 = 94.0; // at a slant, how much farther the other corner is from a wall than the first, at most
@@ -124,11 +127,32 @@ fn met(world: &World, car: &CarState, level: f64, rows: usize, reach: f64, craft
             None => out.push(m),
         }
     };
-    for k in 0..ACROSS.len() {
+    // and one at each thin wall that runs the car's way, which would slip between them
+    let mut across_at: Vec<f64> = ACROSS.to_vec();
+    let front = world_point(car, end * HALF_LENGTH, 0.0);
+    let side = {
+        let o = world_point(car, 0.0, 1.0);
+        (o.0 - car.x, o.1 - car.y)
+    };
+    for (i, k) in near_houses(world, front.0, front.1) {
+        let h = &world.slots[i].open[k];
+        for w in h.walls.iter().filter(|w| w.floor == 0) {
+            let (p, q) = (to_world(&h.spec, w.b.a0, w.b.f0), to_world(&h.spec, w.b.a1, w.b.f1));
+            let lateral = |o: (f64, f64)| (o.0 - car.x) * side.0 + (o.1 - car.y) * side.1;
+            let ahead = |o: (f64, f64)| ((o.0 - car.x) * c + (o.1 - car.y) * s) * end;
+            let (l0, l1) = (lateral(p), lateral(q));
+            let (a0, a1) = (ahead(p).min(ahead(q)), ahead(p).max(ahead(q)));
+            let mid = (l0 + l1) * 0.5;
+            if (l1 - l0).abs() < THIN && mid.abs() <= ACROSS[ACROSS.len() - 1] && a1 > HALF_LENGTH - INSET && a0 < HALF_LENGTH + reach {
+                across_at.push(mid);
+            }
+        }
+    }
+    for k in 0..across_at.len() {
         for row in 0..rows {
             let z = level + ROW * 0.5 + ROW * (row as f64) - 2.0;
-            let from = world_point(car, end * (HALF_LENGTH - INSET), ACROSS[k]);
-            let to = world_point(car, end * (HALF_LENGTH + reach), ACROSS[k]);
+            let from = world_point(car, end * (HALF_LENGTH - INSET), across_at[k]);
+            let to = world_point(car, end * (HALF_LENGTH + reach), across_at[k]);
             let p = [from.0, from.1, z];
             let q = [to.0, to.1, z];
             let d = [q[0] - p[0], q[1] - p[1], 0.0];
@@ -138,7 +162,13 @@ fn met(world: &World, car: &CarState, level: f64, rows: usize, reach: f64, craft
                     let h = &world.slots[w.slot].open[w.house];
                     let spec = h.spec;
                     let left = world.doors.holes.iter().find(|o| o.lot_x == spec.lcx && o.lot_y == spec.lcy && same_cut(&o.cut, &w.cut)).map_or(1.0, |o| o.left);
-                    add(Met { what: Target::Wall(w), full: crash::strength(w.stuff), left: left, across: across(h, w.cut.along_i, c, s), t: w.t, at: here(w.t) }, &mut out);
+                    // a ray that comes in between a wall's two faces has met its end: then what goes along the wall goes into it (one that starts in the wall is a corner that touches it)
+                    let at = here(w.t);
+                    let (a, f) = to_local(&spec, at[0], at[1]);
+                    let thick = if w.cut.along_i { f } else { a };
+                    let side = across(h, w.cut.along_i, c, s);
+                    let into = if w.t > 1.0e-6 && thick > w.cut.t0 + 0.1 && thick < w.cut.t1 - 0.1 { (1.0 - side * side).max(0.0).sqrt() } else { side };
+                    add(Met { what: Target::Wall(w), full: crash::strength(w.stuff), left: left, across: into, t: w.t, at: at }, &mut out);
                 }
             }
             if let Some((t, door)) = world.door_met(p, q) {
@@ -368,9 +398,48 @@ impl Survival {
         }
     }
 
+    // The driver is hurt by the car they sit in: stopping too fast, or burning. Its shelter is from bites, and counts for nothing here.
+    pub(crate) fn car_hurts(&mut self, damage: f64, at: (f64, f64, f64), felt: bool) {
+        if self.dead || damage <= 0.0 {
+            return;
+        }
+        self.lying = false;
+        self.needs.hurt(damage);
+        if self.needs.dead() {
+            self.needs.end = End::Killed;
+        }
+        if felt {
+            self.event(EventKind::Hurt, at.0, at.1, at.2, damage);
+        }
+    }
+
+    // What has happened to the cars in this frame, and to whoever sits in one.
+    pub(crate) fn car_step(&mut self, world: &mut World, cars: &Cars, dt: f64) {
+        if let Some(d) = cars.driven {
+            let at = (d.state.x, d.state.y, d.z);
+            let burns = d.cond.dead;
+            if burns >= crash::CATCHES && burns < crash::BURNS {
+                if burns - dt < crash::CATCHES {
+                    self.event(EventKind::CarBurns, at.0, at.1, at.2, 0.0);
+                }
+                // (it is felt once a second, not sixty times)
+                let felt = burns.floor() > (burns - dt).floor();
+                self.car_hurts(crash::SCORCHES * dt, at, false);
+                if felt && !self.dead {
+                    self.event(EventKind::Hurt, at.0, at.1, at.2, crash::SCORCHES);
+                }
+            }
+            self.car_hurts(cars.hurt, at, true);
+        }
+        for e in cars.dies.iter() {
+            self.event(EventKind::CarDies, e.0, e.1, e.2, if e.3 { 1.0 } else { 0.0 });
+        }
+        self.crash_step(world, cars);
+    }
+
     // What the car did in its step (cars.struck): the things are broken, and the walls it has broken fall. Walls last, for what hangs on
     // them falls with them, and forts and blocks from the last to the first, so that the numbers of the others stay.
-    pub(crate) fn crash_step(&mut self, world: &mut World, cars: &Cars) {
+    fn crash_step(&mut self, world: &mut World, cars: &Cars) {
         if cars.struck.is_empty() {
             return;
         }
@@ -409,6 +478,35 @@ impl Survival {
                     self.breaking.by = None;
                 }
             }
+        }
+    }
+}
+
+impl Game {
+    // The console's word `wreck`: the standing car nearest to X Y, or without them the driven one, is PERCENT whole; at 0, SECONDS after
+    // its engine died.
+    pub fn wreck_word(&mut self, arg: &str) -> String {
+        const SAYS: &str = "wreck PERCENT, or wreck X Y PERCENT (and at 0: the seconds it has burnt)";
+        let mut v: Vec<f64> = Vec::new();
+        for w in arg.split_whitespace() {
+            match w.parse::<f64>() {
+                Ok(n) => v.push(n),
+                Err(_) => return SAYS.to_string(),
+            }
+        }
+        let cars = match self.cars.as_mut() {
+            Some(c) => c,
+            None => return "no cars here".to_string(),
+        };
+        let driven = cars.driven.map(|d| (d.state.x, d.state.y));
+        let (at, part, dead) = match (v.len(), driven) {
+            (1, Some(at)) => (Some(at), v[0], 0.0),
+            (3, _) | (4, _) => (cars.nearest(v[0], v[1]), v[2], if v.len() == 4 { v[3] } else { 0.0 }),
+            _ => return SAYS.to_string(),
+        };
+        match at {
+            Some(at) if cars.set_whole(&mut self.world, at.0, at.1, part / 100.0, dead) => format!("the car at {} {} is {} of 100 whole", at.0 as i64, at.1 as i64, part as i64),
+            _ => "no car there that can be harmed".to_string(),
         }
     }
 }

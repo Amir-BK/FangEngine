@@ -147,7 +147,7 @@ pub enum EventKind {
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
-    Crash,        // the player's car ran into something, at `amount` units a second
+    Crash,        // the player's car ran into something, at `amount` units a second (or lost so much of its speed in it)
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
@@ -171,6 +171,8 @@ pub enum EventKind {
     NpcDied,      // or dies: its number
     NpcSays,      // or says something: survival::npcio::WARN ...
     NpcRaid,      // a band sets out to look for the player: how many
+    CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
+    CarBurns,     // and the player sits in it while it burns
 }
 
 #[derive(Clone, Copy)]
@@ -624,7 +626,7 @@ impl Survival {
                     self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
                 }
             }
-            self.crash_step(world, c);
+            self.car_step(world, c, dt);
         }
         self.player.loud = 0.0;
         if let Some(b) = boats {

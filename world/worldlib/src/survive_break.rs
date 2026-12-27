@@ -52,13 +52,14 @@ pub struct Breaking {
     pub low: bool, // what broke last left a hole that one cannot walk through
     pub broken: u32, // things and pieces of wall broken in this life
     pub scrapped: Vec<(f64, f64)>, // cars taken apart in this step: Game tells Cars, which has them
+    pub shot: Vec<(f64, f64, f64)>, // and those that shots have met: where, and the damage
     pub(crate) by: Option<By>, // while something other than the player's own blow breaks (survive_harm.rs): the screen says nothing of it
     pub(crate) turn: usize,    // the log that is asked next whether what it leans on is still there (survive_timber.rs)
 }
 
 impl Breaking {
     pub fn new() -> Breaking {
-        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, broken: 0, scrapped: Vec::new(), by: None, turn: 0 }
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, broken: 0, scrapped: Vec::new(), shot: Vec::new(), by: None, turn: 0 }
     }
 }
 
@@ -252,6 +253,9 @@ impl Survival {
         // (from farther off: a trunk is met a little before its bark, and nothing is met by who stands in it)
         let a = [at[0] - d[0] * 12.0, at[1] - d[1] * 12.0, at[2] - d[2] * 12.0];
         if let Some((_t, o, stuff, size)) = world.thing_met(a, b, at[2] - 20.0, &mut self.scratch) {
+            if stuff == breaking::CAR {
+                self.breaking.shot.push((o.x, o.y, damage));
+            }
             if stuff == breaking::TREE {
                 let part = breaking::worn(damage, stuff, size);
                 self.hit_thing(world, &o, stuff, size, part, at, (d[0], d[1]), false);
@@ -528,7 +532,9 @@ impl Survival {
         for (o, stuff, size) in list.iter() {
             let ground = self.debris.topples(world, o, *stuff, way, 0.0, None);
             self.gone(*stuff, *size, [o.x, o.y, ground]);
-            self.leave(world, *stuff, *size, o.x - way.0 * 8.0, o.y - way.1 * 8.0, ground);
+            // (a car's box says whether it is a burnt shell, which gives less: cars.rs)
+            let worth = if o.kind == KIND_CAR { o.size } else { *size };
+            self.leave(world, *stuff, worth, o.x - way.0 * 8.0, o.y - way.1 * 8.0, ground);
         }
         true
     }

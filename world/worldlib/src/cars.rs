@@ -17,6 +17,7 @@ use fang::host::{Input, BUTTON_LEFT};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
+use survival::crash;
 use survival::timber;
 use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
@@ -51,6 +52,8 @@ pub const EXIT_SPEED: f64 = 80.0; // F gets out below this speed (about 9 km/h)
 const STEER_LOCK: f32 = 0.5; // how far the front wheels are drawn turned, radians at full lock
 const CAM_BACK: f64 = 460.0; // the chase camera: its distance from a point above the car
 const CAM_UP: f64 = 75.0;
+const SHOCK_LASTS: f64 = 0.05; // seconds in which speed lost again belongs to the same collision
+const SHAKES: f32 = 0.3; // seconds the picture shakes after the driver has been thrown about
 const CAM_IN: f64 = 66.0; // in a house: the point above the car, and how near its walls the camera may come
 const CAM_GAP: f64 = 6.0;
 const CAM_PITCH: f32 = -0.22;
@@ -59,6 +62,64 @@ const STRIDE: f64 = 300.0;  // farther than this in one frame and one of the oth
 const STARTS: f64 = 20.0;   // game units a second gained in a second: slower than STARTS_FROM and gaining no more, a car is not being driven off
 const STARTS_FROM: f64 = 5.0;
 const ROLLS_OUT: f64 = -150.0; // losing more than this a second, the throttle is shut (cardrive::COAST is 300)
+
+// What a car has been through (survival::crash).
+#[derive(Clone, Copy)]
+pub struct Condition {
+    pub whole: f64, // 1 to 0,
+    pub dead: f64,  // and the seconds since its engine died, below 0 while it runs
+}
+
+impl Condition {
+    pub fn new() -> Condition {
+        Condition { whole: 1.0, dead: -1.0 }
+    }
+
+    // Burnt out.
+    pub fn shell(&self) -> bool {
+        self.dead >= crash::BURNS
+    }
+
+    // It loses `part` of its condition. True if that kills the engine.
+    fn take(&mut self, part: f64) -> bool {
+        if part <= 0.0 || self.whole <= 0.0 {
+            return false;
+        }
+        self.whole -= part;
+        if self.whole >= 1.0e-6 {
+            return false;
+        }
+        self.whole = 0.0;
+        self.dead = 0.0;
+        true
+    }
+}
+
+// A harmed car, for its smoke and fire (daylight.rs): where it is, how it goes and how it is.
+#[derive(Clone, Copy)]
+pub struct HarmedCar {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub angle: f64,
+    pub speed: f64,    // units a second along its heading; 0 of one that stands
+    pub style: u8,
+    pub driven: bool,
+    pub whole: f64,
+    pub dead: f64,     // seconds since its engine died, below 0 while it runs
+    pub id: u32,       // a number of its own, for its smoke to differ from others'
+}
+
+// The look and paint a car is drawn in: dented, one is as an old one, and a shell is black.
+fn shown(c: Condition, look: u8, paint: u8) -> (u8, u8) {
+    if c.shell() {
+        (look % carbody::WORN, carbody::BURNT)
+    } else if c.whole < crash::DENTED && look < carbody::WORN {
+        (look + carbody::WORN, paint)
+    } else {
+        (look, paint)
+    }
+}
 
 // A car that stands somewhere in a chunk.
 #[derive(Clone, Copy)]
@@ -72,6 +133,7 @@ pub struct Car {
     pub roll: f64,
     parked: i32, // its number among the chunk's parked cars (Parked::n), or -1
     left: u32,   // for a car the player left: its number (else 0)
+    pub cond: Condition, // (of a left one, as it was when the chunk's cars were worked out; the left one itself has the rest)
 }
 
 struct Group {
@@ -107,6 +169,7 @@ struct LeftCar {
     look: u8,
     home: Option<Taken>, // the parked one that it was; None: it was made (the console's)
     since: f64,          // of `clock`
+    cond: Condition,
 }
 
 // Has it the pickup's engine (slower, deeper), and not a car's?
@@ -133,6 +196,7 @@ pub struct Driven {
     pub bump: f64,     // the speed it ran into something at this frame, else 0
     pub braking: bool, // the brake lamps are lit
     pub train: Drivetrain, // the engine it would have, for the dials and the sound: nothing drives by it
+    pub cond: Condition,
 }
 
 // The driven car as a renderer draws it: the mesh (Cars::mesh), its bones and the model matrix.
@@ -219,6 +283,12 @@ pub struct Cars {
     pub smashed: Vec<Smashed>, // in this frame
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
     pub struck: Vec<Knock>,    // what the car ran into in this frame, for survival to carry on with (survive_crash.rs)
+    pub hurt: f64,             // the health the driver lost in this frame by stopping so fast
+    pub dies: Vec<(f64, f64, f64, bool)>, // the engines that have died since survival was last told: where, and whether it is the driven one's
+    shock: f64,                // the speed lost in the collision under way, km/h,
+    shock_for: f64,            // and for how many seconds more it is the same one
+    shake: f32,                // seconds the picture still shakes from it,
+    shake_size: f32,           // and how much
     pub crafted: Vec<(u32, u8, f64)>, // the crafted things it can run into: number, kind, what is left (survival says, before a step)
     rooms: Rooms,              // what stands in its way in houses with holes
     meshes: Vec<SkinMesh>, // every style in every paint
@@ -375,7 +445,7 @@ fn car_at(world: &World, state: CarState, style: u8, paint: u8, look: u8, parked
     let mut rooms = Rooms::new(); // one that was left in a house stands on its floor
     survive_crash::rooms(world, state.x, state.y, style, &mut rooms);
     let p = ground_pose_in(world, &state, WHEEL_X, WHEEL_Y, Some(&rooms));
-    Car { state: state, style: style, paint: paint, look: look, z: p.0, pitch: p.1, roll: p.2, parked: parked, left: left }
+    Car { cond: Condition::new(), state: state, style: style, paint: paint, look: look, z: p.0, pitch: p.1, roll: p.2, parked: parked, left: left }
 }
 
 // Do the edits still place the car `t` stands for, in the world it was taken in?
@@ -389,7 +459,16 @@ fn still_placed(world: &World, t: &Taken) -> bool {
 
 // Where the mesh of a look in a paint is kept among the shapes.
 fn shape_index(look: u8, paint: u8, far: bool) -> usize {
-    ((look as usize) * PAINTS + (paint as usize)) * 2 + (far as usize)
+    ((look as usize) * (PAINTS + 1) + (paint as usize)) * 2 + (far as usize)
+}
+
+// And the plain ones: by style and paint, the burnt ones after them.
+fn plain_index(style: u8, paint: u8) -> usize {
+    if paint == carbody::BURNT {
+        ALL_STYLES * PAINTS + (style as usize)
+    } else {
+        (style as usize) * PAINTS + (paint as usize)
+    }
 }
 
 impl Cars {
@@ -415,6 +494,19 @@ impl Cars {
         }
         m.int(self.taken.len() as i64);
         m.int(self.left.len() as i64);
+        // (only where something is harmed: an unharmed world prints as it did)
+        if let Some(d) = &self.driven {
+            if d.cond.whole < 1.0 {
+                m.long(d.cond.whole);
+                m.long(d.cond.dead);
+            }
+        }
+        for l in self.left.iter() {
+            if l.cond.whole < 1.0 {
+                m.long(l.cond.whole);
+                m.long(l.cond.dead);
+            }
+        }
         m.real(self.follow_yaw);
     }
 
@@ -424,6 +516,11 @@ impl Cars {
             for p in 0..PAINTS {
                 meshes.push(car_mesh(s as u8, p as u8));
             }
+        }
+        for s in 0..ALL_STYLES {
+            let mut m = car_mesh(s as u8, 0);
+            carbody::burn(&mut m);
+            meshes.push(m);
         }
         let mut groups: Vec<Group> = Vec::new();
         for _i in 0..(RING * RING) {
@@ -449,6 +546,12 @@ impl Cars {
             smashed: Vec::new(),
             stuck: 0.0,
             struck: Vec::new(),
+            hurt: 0.0,
+            dies: Vec::new(),
+            shock: 0.0,
+            shock_for: 0.0,
+            shake: 0.0,
+            shake_size: 0.0,
             crafted: Vec::new(),
             rooms: Rooms::new(),
             stamps: 0,
@@ -548,7 +651,7 @@ impl Cars {
 
     // The mesh of a car of the richer look is made if it is not there yet (its far one too).
     fn ensure(&mut self, look: u8, paint: u8) {
-        while self.shapes.len() < carbody::LOOKS * PAINTS * 2 {
+        while self.shapes.len() < carbody::LOOKS * (PAINTS + 1) * 2 {
             self.shapes.push(SkinMesh::new());
         }
         for far in [false, true] {
@@ -613,7 +716,7 @@ impl Cars {
         }
         for l in self.left.iter() {
             if l.tag == self.tag && (l.state.x / 1000.0).floor() as i32 == cx && (l.state.y / 1000.0).floor() as i32 == cy {
-                cars.push(car_at(world, l.state, l.style, l.paint, l.look, -1, l.id));
+                cars.push(Car { cond: l.cond, ..car_at(world, l.state, l.style, l.paint, l.look, -1, l.id) });
             }
         }
         self.bake_group(i, cars);
@@ -627,12 +730,13 @@ impl Cars {
         let mut far = Batch::new();
         for k in 0..cars.len() {
             let c = cars[k];
+            let (look, paint) = shown(c.cond, c.look, c.paint);
             if self.rich {
-                self.ensure(c.look, c.paint);
-                bake(&mut b, &self.shapes[shape_index(c.look, c.paint, false)], &c, ox, oy);
-                bake(&mut far, &self.shapes[shape_index(c.look, c.paint, true)], &c, ox, oy);
+                self.ensure(look, paint);
+                bake(&mut b, &self.shapes[shape_index(look, paint, false)], &c, ox, oy);
+                bake(&mut far, &self.shapes[shape_index(look, paint, true)], &c, ox, oy);
             } else {
-                bake(&mut b, &self.meshes[(c.style as usize) * PAINTS + (c.paint as usize)], &c, ox, oy);
+                bake(&mut b, &self.meshes[plain_index(c.style, paint)], &c, ox, oy);
             }
         }
         b.finish();
@@ -710,7 +814,11 @@ impl Cars {
         }
         obs.truncate(keep);
         for c in g.cars.iter() {
-            obs.push(car_obstacle(&c.state, c.z, roof_top(c.style)));
+            let mut o = car_obstacle(&c.state, c.z, roof_top(c.style));
+            if c.cond.shell() {
+                o.size = 0.5; // (taken apart it gives half: survive_break.rs)
+            }
+            obs.push(o);
         }
         g.dirty = false;
     }
@@ -833,7 +941,10 @@ impl Cars {
 
     // The cars that the player has left: how each stands, and its style, look and paint.
     pub fn left_ones(&self) -> Vec<(CarState, [u8; 3])> {
-        self.left.iter().filter(|l| l.tag == self.tag).map(|l| (l.state, [l.style, l.look, l.paint])).collect()
+        self.left.iter().filter(|l| l.tag == self.tag).map(|l| {
+            let (look, paint) = shown(l.cond, l.look, l.paint);
+            (l.state, [l.style, look, paint])
+        }).collect()
     }
 
     // The nearest standing car that F would take from (x, y): the distance to its outline, its group and its number there.
@@ -886,11 +997,17 @@ impl Cars {
             return;
         }
         let c = self.groups[i].cars[k];
+        let cond = self.condition(&c);
+        if cond.shell() {
+            return; // (a burnt one does not go anywhere)
+        }
         if self.rich {
             self.ensure(c.look, c.paint);
         }
         self.from = self.leave_place(i, &c);
-        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
+        self.shock_for = 0.0;
+        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)), cond: cond });
+        self.dress();
         self.rebuild(i, world);
         self.sync(i, world);
         self.off = [camera.0 - c.state.x, camera.1 - c.state.y, camera.2 - (c.z + CAM_UP)];
@@ -949,7 +1066,27 @@ impl Cars {
 
     // Once a frame in the game for one, the player at (px, py): a car that was left somewhere is parked where it was at first again, by homing.rs.
     pub fn go_home(&mut self, world: &mut World, dt: f32, px: f64, py: f64) {
-        if self.shared || !self.clock.tick(dt) {
+        if self.shared {
+            return;
+        }
+        // a car that was left burning burns out
+        let mut shells: Vec<(i32, i32)> = Vec::new();
+        for l in self.left.iter_mut() {
+            if l.cond.dead >= 0.0 {
+                let burnt = l.cond.shell();
+                l.cond.dead += dt as f64;
+                if !burnt && l.cond.shell() {
+                    shells.push(((l.state.x / 1000.0).floor() as i32, (l.state.y / 1000.0).floor() as i32));
+                }
+            }
+        }
+        for (cx, cy) in shells {
+            if let Some(i) = self.group_at(cx, cy) {
+                self.rebuild(i, world);
+                self.sync(i, world);
+            }
+        }
+        if !self.clock.tick(dt) {
             return;
         }
         let mut n = 0;
@@ -988,7 +1125,7 @@ impl Cars {
         };
         self.next_left = self.next_left.wrapping_add(1);
         let state = CarState::at(d.state.x, d.state.y, d.state.angle);
-        self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: state, style: d.style, paint: d.paint, look: d.look, home: self.from.take(), since: self.clock.now });
+        self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: state, style: d.style, paint: d.paint, look: d.look, home: self.from.take(), since: self.clock.now, cond: d.cond });
         self.driven = None;
         if let Some(i) = self.group_at((state.x / 1000.0).floor() as i32, (state.y / 1000.0).floor() as i32) {
             self.rebuild(i, world);
@@ -1029,7 +1166,8 @@ impl Cars {
         }
         let c = car_at(world, state, style, paint, look, -1, 0);
         self.from = None;
-        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
+        self.shock_for = 0.0;
+        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(style)), cond: Condition::new() });
         self.off = [0.0, 0.0, 0.0];
         self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
         self.look_yaw = 0.0;
@@ -1090,6 +1228,185 @@ impl Cars {
                 car.speed *= cardrive::SMASH_KEEPS;
             }
         }
+    }
+
+    // What the car loses, and its driver, by what it went through in this step and by stopping or slowing so fast (`collided`).
+    fn collide(&mut self, world: &mut World, d: &mut Driven, before: &CarState, collided: bool, dt: f64) {
+        let mut part = crash::STREET * (self.smashed.len() as f64);
+        let v = before.speed.abs();
+        let after = if before.speed * d.state.speed <= 0.0 { 0.0 } else { d.state.speed.abs() };
+        let end = if before.speed < 0.0 { -1.0 } else { 1.0 };
+        let reach = v * dt + 6.0;
+        let front = world_point(before, end * (HALF_LENGTH + reach), 0.0);
+        self.shock_for -= dt;
+        if self.shock_for <= 0.0 {
+            self.shock = 0.0;
+        }
+        // (nothing comes of running into a thing slowly, nor of running into a lake's edge, which is no thing)
+        if collided && (v >= crash::FROM || self.shock > 0.0) && world.footing(front.0, front.1) >= world.water(front.0, front.1) {
+            part += crash::loss(d.style, v, after);
+            let lost = self.shock + (v - after) * cardrive::KMH_PER_SPEED;
+            self.hurt = crash::driver(lost) - crash::driver(self.shock);
+            self.shock = lost;
+            self.shock_for = SHOCK_LASTS;
+            if self.hurt > 0.0 {
+                self.shake = SHAKES;
+                self.shake_size = (self.hurt as f32 / 30.0 + 0.4).min(1.5);
+            }
+            // the standing cars it has run into take the same
+            let on = world_point(before, end * reach, 0.0);
+            let probe = CarState::at(on.0, on.1, before.angle);
+            let mut hit: Vec<(f64, f64, u8)> = Vec::new();
+            for g in self.groups.iter() {
+                for c in g.cars.iter() {
+                    let (ux, uy) = (cos(c.state.angle as f32) as f64, sin(c.state.angle as f32) as f64);
+                    if g.live && cardrive::hits_box(&probe, c.state.x, c.state.y, ux, uy, HALF_LENGTH, HALF_WIDTH) {
+                        hit.push((c.state.x, c.state.y, c.style));
+                    }
+                }
+            }
+            for (x, y, style) in hit {
+                self.harm_at(world, x, y, crash::loss(style, v, after));
+            }
+        }
+        if d.cond.take(part) {
+            self.dies.push((d.state.x, d.state.y, d.z, true));
+        }
+    }
+
+    // The mesh the driven one is drawn with as it is now: dented or burnt out it is another.
+    fn dress(&mut self) {
+        if let Some(d) = self.driven {
+            if self.rich {
+                let (look, paint) = shown(d.cond, d.look, d.paint);
+                self.ensure(look, paint);
+            }
+        }
+    }
+
+    // What a standing car has been through.
+    fn condition(&self, c: &Car) -> Condition {
+        self.left.iter().find(|l| c.left != 0 && l.id == c.left).map_or(c.cond, |l| l.cond)
+    }
+
+    // The standing car at (x, y) loses `part` of its condition (something ran into it, or it was shot): from then on it is one that was
+    // left there, and goes home when its time comes, if it was a parked one.
+    pub fn harm_at(&mut self, world: &mut World, x: f64, y: f64, part: f64) -> bool {
+        if !self.smash || self.shared || part <= 0.0 {
+            return false;
+        }
+        let i = match self.group_at((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+            Some(i) => i,
+            None => return false,
+        };
+        for k in 0..self.groups[i].cars.len() {
+            let c = self.groups[i].cars[k];
+            if (c.state.x - x).abs() > 0.01 || (c.state.y - y).abs() > 0.01 {
+                continue;
+            }
+            let mut cond = self.condition(&c);
+            if cond.whole <= 0.0 {
+                return false;
+            }
+            if cond.take(part) {
+                self.dies.push((x, y, c.z, false));
+            }
+            let home = self.leave_place(i, &c);
+            self.next_left = self.next_left.wrapping_add(1);
+            self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: c.state, style: c.style, paint: c.paint, look: c.look, home: home, since: self.clock.now, cond: cond });
+            self.rebuild(i, world);
+            self.sync(i, world);
+            return true;
+        }
+        false
+    }
+
+    // The driven car loses `part` of its condition (zombies that it runs into).
+    pub fn harm_driven(&mut self, part: f64) {
+        if !self.smash || self.shared {
+            return;
+        }
+        if let Some(d) = &mut self.driven {
+            if d.cond.take(part) {
+                self.dies.push((d.state.x, d.state.y, d.z, true));
+            }
+        }
+        self.dress();
+    }
+
+    // The picture's knock from a collision, (up, clockwise) in radians, as Fight::jolt: nothing aims by it.
+    pub fn jolt(&self) -> (f32, f32) {
+        if self.shake <= 0.0 || self.driven.is_none() {
+            return (0.0, 0.0);
+        }
+        let left = self.shake / SHAKES;
+        let e = left * left * cos((SHAKES - self.shake) * 48.0) * self.shake_size;
+        (-0.014 * e, -0.02 * e)
+    }
+
+    // Every car that is not whole, within `far` of (x, y), the nearest first.
+    pub fn harmed(&self, x: f64, y: f64, far: f64) -> Vec<HarmedCar> {
+        let mut out: Vec<HarmedCar> = Vec::new();
+        if let Some(d) = &self.driven {
+            if d.cond.whole < 1.0 {
+                out.push(HarmedCar { x: d.state.x, y: d.state.y, z: d.z, angle: d.state.angle, speed: d.state.speed, style: d.style, driven: true, whole: d.cond.whole, dead: d.cond.dead, id: 0 });
+            }
+        }
+        for l in self.left.iter() {
+            if l.cond.whole < 1.0 && l.tag == self.tag {
+                let z = match self.group_at((l.state.x / 1000.0).floor() as i32, (l.state.y / 1000.0).floor() as i32) {
+                    Some(i) => self.groups[i].cars.iter().find(|c| c.left == l.id).map(|c| c.z),
+                    None => None,
+                };
+                if let Some(z) = z {
+                    out.push(HarmedCar { x: l.state.x, y: l.state.y, z: z, angle: l.state.angle, speed: 0.0, style: l.style, driven: false, whole: l.cond.whole, dead: l.cond.dead, id: l.id });
+                }
+            }
+        }
+        out.retain(|h| (h.x - x) * (h.x - x) + (h.y - y) * (h.y - y) <= far * far);
+        let d2 = |h: &HarmedCar| (h.x - x) * (h.x - x) + (h.y - y) * (h.y - y);
+        let mut i = 1;
+        while i < out.len() {
+            let mut j = i;
+            while j > 0 && d2(&out[j]) < d2(&out[j - 1]) {
+                out.swap(j, j - 1);
+                j -= 1;
+            }
+            i += 1;
+        }
+        out
+    }
+
+    // For checks and the console: the car at (x, y), driven or standing, is this much whole, its engine dead for `dead` seconds if at all.
+    pub fn set_whole(&mut self, world: &mut World, x: f64, y: f64, whole: f64, dead: f64) -> bool {
+        let cond = Condition { whole: whole.clamp(0.0, 1.0), dead: if whole <= 0.0 { dead.max(0.0) } else { -1.0 } };
+        if let Some(d) = &mut self.driven {
+            if (d.state.x - x).abs() <= 0.01 && (d.state.y - y).abs() <= 0.01 {
+                d.cond = cond;
+                self.dress();
+                return true;
+            }
+        }
+        // (a scratch makes it one that was left there; then its condition is written)
+        if !self.harm_at(world, x, y, 1.0e-9) {
+            return false;
+        }
+        let id = self.next_left;
+        for l in self.left.iter_mut() {
+            if l.id == id {
+                l.cond = cond;
+            }
+        }
+        if let Some(i) = self.group_at((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+            self.rebuild(i, world);
+            self.sync(i, world);
+        }
+        true
+    }
+
+    // Is the standing car k of group i a burnt shell?
+    pub fn burnt(&self, i: usize, k: usize) -> bool {
+        i < self.groups.len() && k < self.groups[i].cars.len() && self.condition(&self.groups[i].cars[k]).shell()
     }
 
     // A car in survival is never lost for good: when the pedals have done nothing for a while it is put on the nearest free ground.
@@ -1158,6 +1475,16 @@ impl Cars {
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
         self.struck.clear();
+        self.hurt = 0.0;
+        self.shake = (self.shake - dt).max(0.0);
+        // with its engine dead the pedals only brake; a harmed one has less of its engine
+        if d.cond.dead >= 0.0 {
+            d.cond.dead += dt as f64;
+            if throttle * d.state.speed >= 0.0 {
+                throttle = 0.0;
+            }
+        }
+        let power = crash::power(d.cond.whole);
         let breaks = self.smash && !self.shared;
         if breaks {
             survive_crash::rooms(world, d.state.x, d.state.y, d.style, &mut self.rooms);
@@ -1169,10 +1496,10 @@ impl Cars {
             // the walls that gave way are in what is solid until the house is made again: it waits where it is for this step
             d.state.speed = speed;
         } else {
-            d.state = if self.rooms.lots.is_empty() {
+            d.state = if self.rooms.lots.is_empty() && power == 1.0 {
                 cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch)
             } else {
-                cardrive::drive_in(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &self.rooms, &mut self.scratch)
+                cardrive::drive_in(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &self.rooms, power, &mut self.scratch)
             };
             d.state.angle = wrap64(d.state.angle);
             // (held by its own handbrake it is not stuck)
@@ -1182,14 +1509,21 @@ impl Cars {
         let lost = if before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { before.speed.abs() - d.state.speed.abs() };
         let ran = lost > cardrive::vehicle_spec(d.style).brake * (dt as f64) + 6.0;
         d.bump = if before.speed.abs() > BUMP_FROM && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
-        match burst {
-            Burst::Through(_) => d.bump = lost,
+        let through = match burst {
+            Burst::Through(_) => {
+                d.bump = lost;
+                true
+            }
             Burst::Holds(wears) => {
                 if ran {
                     survive_crash::wear(world, &wears, &mut self.struck);
                 }
+                false
             }
-            Burst::Clear => {}
+            Burst::Clear => false,
+        };
+        if breaks {
+            self.collide(world, &mut d, &before, through || ran, dt as f64);
         }
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes
@@ -1207,6 +1541,7 @@ impl Cars {
         d.pitch += (p.1 - d.pitch) * ka;
         d.roll += (p.2 - d.roll) * ka;
         self.driven = Some(d);
+        self.dress();
         self.chase(&d, input, mouse_sens);
     }
 
@@ -1423,7 +1758,8 @@ impl Cars {
             None => return None,
         };
         let bones = bones_of(d.state.steer, d.spin);
-        let mesh = if self.rich { shape_index(d.look, d.paint, false) } else { (d.style as usize) * PAINTS + (d.paint as usize) };
+        let (look, paint) = shown(d.cond, d.look, d.paint);
+        let mesh = if self.rich { shape_index(look, paint, false) } else { plain_index(d.style, paint) };
         Some(CarView { mesh: mesh, bones: bones, model: model_matrix(&d.state, d.z, d.pitch, d.roll, ox, oy), braking: d.braking })
     }
 

@@ -803,6 +803,13 @@ impl Game {
         Some(car)
     }
 
+    // What the screen says beside a standing car.
+    fn car_prompt(&self) -> Option<&'static str> {
+        let (_d, group, k) = self.car_in_reach()?;
+        let burnt = self.cars.as_ref().map_or(false, |c| c.burnt(group, k));
+        Some(if burnt { "BURNT OUT" } else { "F DRIVE" })
+    }
+
     // Is the player in a boat?
     pub fn boating(&self) -> bool {
         match &self.boats {
@@ -2329,7 +2336,12 @@ impl Game {
             }
         }
         if let Some(s) = &self.survival {
-            let (up, round) = s.fight.jolt();
+            let (mut up, mut round) = s.fight.jolt();
+            if let Some(c) = &self.cars {
+                let shaken = c.jolt();
+                up += shaken.0;
+                round += shaken.1;
+            }
             if up != 0.0 || round != 0.0 {
                 let knock = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), up).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), round));
                 self.cam_orient = self.cam_orient.mul(knock).normalized();
@@ -2390,6 +2402,15 @@ impl Game {
             if let Some(c) = self.cars.as_mut() {
                 // what it ran into has been seen to; and the car learns what is crafted, for its next step
                 c.struck.clear();
+                c.dies.clear();
+                c.hurt = 0.0;
+                c.harm_driven(s.foes.car_cost);
+                s.foes.car_cost = 0.0;
+                for k in 0..s.breaking.shot.len() {
+                    let (x, y, damage) = s.breaking.shot[k];
+                    c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT);
+                }
+                s.breaking.shot.clear();
                 s.car_crafted(&mut c.crafted);
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;
@@ -2505,8 +2526,8 @@ impl Game {
                     push_label(out, 8 * s, height - 24 * s, s, "TOO TIRED TO SWIM FAST - GET ASHORE");
                 } else if self.bike_in_reach().is_some() {
                     push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
-                } else if self.car_in_reach().is_some() {
-                    push_label(out, 8 * s, height - 24 * s, s, "F DRIVE");
+                } else if let Some(word) = self.car_prompt() {
+                    push_label(out, 8 * s, height - 24 * s, s, word);
                 } else if self.plane_in_reach() {
                     push_label(out, 8 * s, height - 24 * s, s, "F BOARD");
                 }
@@ -2565,8 +2586,12 @@ impl Game {
             push_label(out, 8 * s, height - 24 * s, s, &format!("{} {}", key, words.to_uppercase()));
         } else if self.bike_in_reach().is_some() {
             push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
-        } else if self.car_in_reach().is_some() {
-            push_label(out, 8 * s, height - 24 * s, s, if world.airfield { "G AIRFIELD  F DRIVE" } else { "F DRIVE" });
+        } else if let Some(word) = self.car_prompt() {
+            if world.airfield {
+                push_label(out, 8 * s, height - 24 * s, s, &format!("G AIRFIELD  {}", word));
+            } else {
+                push_label(out, 8 * s, height - 24 * s, s, word);
+            }
         } else if world.airfield {
             push_label(out, 8 * s, height - 24 * s, s, if self.plane_in_reach() { "G AIRFIELD  F BOARD" } else { "G AIRFIELD" });
         }

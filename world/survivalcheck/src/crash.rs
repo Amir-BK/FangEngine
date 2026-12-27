@@ -1,17 +1,27 @@
 // Cars that run into things: from which speed each goes through which wall, where it is then, and what it leaves alone.
 
-use fang::host::KEY_UP;
+use std::time::Instant;
+
+use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_F, KEY_UP};
 use survival::breaking;
 use survival::crash;
 use survival::needs::Needs;
+use survival::{building, foe, item};
+use worldlib::blocks::{self, Built};
 use worldlib::cardrive::{self, world_point, CarState};
 use worldlib::carmodel;
+use worldlib::cars::Cars;
+use worldlib::character::Boom;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, HouseWalk};
+use worldlib::obstacle::{Obstacle, KIND_FENCE};
 use worldlib::survive::EventKind;
+use worldlib::survive_crash;
+use survival::senses::Mind;
 use worldlib::town::HouseSpec;
 
-use crate::harness::{frame, input, new_game, seen, survival_mut, Check};
+use crate::breaking::arm;
+use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
 const WALLS: [(u8, &str); 4] = [(breaking::PARTITION, "between rooms"), (breaking::SIDING, "siding"), (breaking::RENDER, "render"), (breaking::BRICK, "brick")];
 const STYLES: [(u8, &str); 7] = [(carmodel::SEDAN, "sedan"), (carmodel::PICKUP, "pickup"), (carmodel::POLICE, "police"), (carmodel::SPORTS, "sports"), (carmodel::SUV, "suv"), (carmodel::TRUCK, "truck"), (carmodel::AMBULANCE, "ambulance")];
@@ -19,8 +29,15 @@ const KMH: f64 = cardrive::KMH_PER_SPEED;
 
 // A frame with nobody about, and a player who neither tires nor starves.
 fn quiet(g: &mut Game, keys: u64) {
-    survival_mut(g).needs = Needs::new();
+    revive(g);
     frame(g, &input(keys, 0));
+}
+
+// Well again, whatever the last crash did.
+fn revive(g: &mut Game) {
+    let s = survival_mut(g);
+    s.needs = Needs::new();
+    s.dead = false;
 }
 
 fn wait(g: &mut Game, frames: u32) {
@@ -408,6 +425,460 @@ fn same(c: &mut Check) {
     c.line(gone > 0 && prints[0] == prints[1], "the same run twice gives the same world, hole for hole");
 }
 
+// ---------------------------------------------------------------- what the car is left like
+
+fn cars_of(g: &mut Game) -> &mut Cars {
+    g.cars.as_mut().expect("cars")
+}
+
+// What is left of the driven car.
+fn whole_of(g: &Game) -> f64 {
+    g.cars.as_ref().and_then(|c| c.driven).map_or(-1.0, |d| d.cond.whole)
+}
+
+fn set_driven(g: &mut Game, part: f64) {
+    if let Some(d) = cars_of(g).driven.as_mut() {
+        d.cond.whole = part;
+        d.cond.dead = if part <= 0.0 { 0.0 } else { -1.0 };
+    }
+}
+
+// The car facing away from the house at the spot, on the free ground there, at `speed`.
+fn away(g: &mut Game, spot: &Spot, style: u8, speed: f64) {
+    let turned = Spot { spec: spot.spec, at: spot.at, angle: spot.angle + std::f64::consts::PI };
+    let into = CarState::at(spot.at.0, spot.at.1, spot.angle);
+    let start = world_point(&into, -100.0, 0.0);
+    let at = Spot { spec: turned.spec, at: world_point(&CarState::at(start.0, start.1, turned.angle), cardrive::HALF_LENGTH + 1.0, 0.0), angle: turned.angle };
+    put(g, &at, style, 1.0, speed);
+}
+
+fn costs(c: &mut Check, g: &mut Game, spot: &Spot) {
+    let mut said = Vec::new();
+    let mut lives = Vec::new();
+    let mut sound = true;
+    let mut all = true;
+    for (style, name) in STYLES {
+        let top = cardrive::vehicle_spec(style).max_speed;
+        let mut left = 1.0;
+        let mut runs = 0;
+        let mut dies = 0;
+        while left > 0.0 && runs < 60 {
+            whole(g);
+            put(g, spot, style, 1.0, top);
+            set_driven(g, left);
+            quiet(g, 0);
+            dies += seen(g, EventKind::CarDies);
+            let wall = left - whole_of(g);
+            for _n in 0..29 {
+                quiet(g, 0);
+                dies += seen(g, EventKind::CarDies);
+            }
+            runs += 1;
+            if runs == 1 {
+                said.push(format!("{} {:.2} ({:.2})", name, wall, 1.0 - whole_of(g)));
+                // the rule: the wall takes what its strength is to the car's weight, whatever the speed
+                let rule = 9.45e-7 * 9409.0 * breaking::bullets(breaking::SIDING) / crash::weight(style) / crash::stout(style);
+                sound &= (wall - rule).abs() < 0.005;
+            }
+            left = whole_of(g);
+        }
+        all &= dies == 1 && left == 0.0;
+        lives.push(format!("{} {}", name, runs));
+    }
+    c.line(sound, &format!("a run into siding at top speed costs for the wall (with what is met in the room behind it): {}", said.join(", ")));
+    c.line(all, &format!("and the engine is dead after so many such runs, once: {}", lives.join(", ")));
+    whole(g);
+}
+
+fn stages(c: &mut Check, g: &mut Game, spot: &Spot) {
+    let style = carmodel::SEDAN;
+    let top = cardrive::vehicle_spec(style).max_speed;
+    let mut said = Vec::new();
+    let mut right = true;
+    for (part, power) in [(1.0, 1.0), (0.5, 1.0), (0.3, 0.85), (0.1, 0.6)] {
+        // from just under its cap it gets to the cap and no further
+        away(g, spot, style, top * power - 30.0);
+        set_driven(g, part);
+        for _n in 0..10 {
+            quiet(g, KEY_UP);
+        }
+        let fast = speed_of(g);
+        away(g, spot, style, 0.0);
+        set_driven(g, part);
+        for _n in 0..20 {
+            quiet(g, KEY_UP);
+        }
+        said.push(format!("{:.1} left: {:.1} km/h, {:.1} after 20 frames from a stand", part, fast * KMH, speed_of(g) * KMH));
+        right &= (fast - top * power).abs() < 1.0;
+        whole(g);
+    }
+    c.line(right, &format!("less is left of its engine the more a car has taken: {}", said.join("; ")));
+    away(g, spot, style, 300.0);
+    set_driven(g, 0.0);
+    for _n in 0..200 {
+        quiet(g, KEY_UP);
+    }
+    let rolled = speed_of(g);
+    away(g, spot, style, 0.0);
+    set_driven(g, 0.0);
+    for _n in 0..30 {
+        quiet(g, KEY_UP);
+    }
+    c.line(rolled.abs() < 1.0 && speed_of(g).abs() < 1.0, "with its engine dead it rolls to a stand and the throttle does nothing");
+    whole(g);
+}
+
+// The driven one is drawn whatever it has been through, in the richer look too, where each look has a mesh that must have been made.
+fn drawn(c: &mut Check, g: &mut Game, spot: &Spot) {
+    g.world.set_rich(true);
+    let mut sizes = Vec::new();
+    for (part, dead) in [(0.5, -1.0), (0.0, crash::BURNS + 1.0)] {
+        away(g, spot, carmodel::SEDAN, 0.0);
+        set_driven(g, part);
+        if let Some(d) = cars_of(g).driven.as_mut() {
+            d.cond.dead = dead;
+        }
+        wait(g, 2);
+        let cars = cars_of(g);
+        sizes.push(cars.driven_view(0.0, 0.0).map_or(0, |v| cars.mesh(v.mesh).colors.len()));
+    }
+    c.line(sizes.iter().all(|n| *n > 100), &format!("a dented car and a burnt one are drawn: {} and {} triangles", sizes[0], sizes[1]));
+    g.world.set_rich(false);
+    whole(g);
+}
+
+// Burning with the driver in it, the shell after, and what an axe gets of it.
+fn burns(c: &mut Check, g: &mut Game, spot: &Spot) {
+    away(g, spot, carmodel::SEDAN, 0.0);
+    set_driven(g, 0.0);
+    revive(g);
+    let health = survival(g).needs.health;
+    let mut told = 0;
+    let mut at = [0.0f64; 3];
+    for n in 1..601 {
+        frame(g, &input(0, 0));
+        told += seen(g, EventKind::CarBurns);
+        if n == 170 {
+            at[0] = health - survival(g).needs.health;
+        }
+        if n == 600 {
+            at[1] = health - survival(g).needs.health;
+        }
+    }
+    c.line(told == 1 && at[0] < 0.1 && at[1] > 26.0 && at[1] < 30.0, &format!("who stays in a burning car is told once, loses nothing in three seconds ({:.1}) and {:.0} of health by ten", at[0], at[1]));
+    frame(g, &input(KEY_F, 0));
+    wait(g, 30);
+    let out = !cars_of(g).driving();
+    c.line(out, "and can get out");
+    // twenty seconds after the engine died
+    wait(g, 700);
+    let shell = { let (px, py) = (g.ch.x, g.ch.y); cars_of(g).harmed(px, py, 1000.0).first().copied() };
+    let (x, y) = shell.map_or((0.0, 0.0), |h| (h.x, h.y));
+    let found = g.cars.as_ref().and_then(|c| c.in_reach(x, y));
+    let burnt = found.map_or(false, |(_d, i, k)| g.cars.as_ref().map_or(false, |c| c.burnt(i, k)));
+    if let Some((_d, i, k)) = found {
+        let yaw = g.boom.yaw;
+        let cam = (g.cam.x, g.cam.y, g.cam.alt);
+        if let Some(cars) = g.cars.as_mut() {
+            cars.board(&mut g.world, i, k, yaw, cam);
+        }
+    }
+    c.line(shell.map_or(false, |h| h.dead >= crash::BURNS) && burnt && !cars_of(g).driving(), "after that it is a black shell that nobody drives");
+    // and what an axe gets of it, beside what it gets of a whole one
+    let mut got = Vec::new();
+    for round in 0..2 {
+        if round == 1 {
+            whole(g);
+            away(g, spot, carmodel::SEDAN, 0.0);
+            frame(g, &input(KEY_F, 0));
+            wait(g, 30);
+        }
+        let car = stands(g, x, y);
+        got.push(chopped(g, car));
+    }
+    c.line(got[0].0 == 4 && got[0].1 == 1 && got[1].0 == 8 && got[1].1 == 2, &format!("an axe gets {} scrap and {} cloth of the shell, {} and {} of a whole car", got[0].0, got[0].1, got[1].0, got[1].1));
+    whole(g);
+}
+
+// The standing car at (x, y): where it is and its heading.
+fn stands(g: &Game, x: f64, y: f64) -> Option<(f64, f64, f64)> {
+    let mut list = Vec::new();
+    g.cars.as_ref()?.standing((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, &mut list);
+    list.iter().find(|c| (c.state.x - x).abs() < 0.1 && (c.state.y - y).abs() < 0.1).map(|c| (c.state.x, c.state.y, c.state.angle))
+}
+
+fn chopped(g: &mut Game, car: Option<(f64, f64, f64)>) -> (u32, u32) {
+    let (x, y, angle) = match car {
+        Some(c) => c,
+        None => return (0, 0),
+    };
+    survival_mut(g).loot.ground.clear();
+    arm(g, item::FIRE_AXE);
+    // at its side, looking at it
+    let at = world_point(&CarState::at(x, y, angle), 0.0, cardrive::HALF_WIDTH + 30.0);
+    let yaw = fang::math::atan2(-((x - at.0) as f32), -((y - at.1) as f32));
+    g.ch.place(at.0, at.1, yaw);
+    g.boom = Boom::new(yaw);
+    wait(g, 70);
+    let mut broke = 0;
+    for _n in 0..1200 {
+        survival_mut(g).needs = Needs::new();
+        frame(g, &input(0, BUTTON_LEFT));
+        broke += seen(g, EventKind::Breaks);
+        if broke > 0 {
+            break;
+        }
+    }
+    wait(g, 60);
+    let of = |id: item::ItemId| survival(g).loot.ground.iter().filter(|t| t.stack.item == id).map(|t| t.stack.count as u32).sum::<u32>();
+    (of(item::SCRAP), of(item::CLOTH))
+}
+
+// A car one got out of keeps what it has taken; so does a parked one that something ran into, until it goes home.
+fn kept(c: &mut Check, g: &mut Game, spot: &Spot) {
+    away(g, spot, carmodel::SEDAN, 0.0);
+    set_driven(g, 0.45);
+    frame(g, &input(KEY_F, 0));
+    wait(g, 30);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let left = cars_of(g).harmed(px, py, 1000.0).first().map_or(-1.0, |h| h.whole);
+    frame(g, &input(KEY_F, 0));
+    wait(g, 2);
+    c.line((left - 0.45).abs() < 1.0e-9 && (whole_of(g) - 0.45).abs() < 1.0e-9, &format!("left and boarded again it is as it was ({:.2})", whole_of(g)));
+    whole(g);
+    // a parked one, run into at 40 km/h
+    let mut list = Vec::new();
+    let (cx, cy) = ((g.ch.x / 1000.0).floor() as i32, (g.ch.y / 1000.0).floor() as i32);
+    let mut parked = None;
+    let mut near = Vec::new();
+    for dy in -2..3 {
+        for dx in -2..3 {
+            g.cars.as_ref().map(|c| c.standing(cx + dx, cy + dy, &mut list));
+            for car in list.iter() {
+                // broadside, with room to come at it
+                let at = world_point(&car.state, 0.0, cardrive::HALF_WIDTH + cardrive::HALF_LENGTH + 6.0);
+                let from = CarState::at(at.0, at.1, car.state.angle - std::f64::consts::FRAC_PI_2);
+                if parked.is_none() && !cardrive::blocked(&from, &g.world, None, &mut near) {
+                    parked = Some((car.state, from));
+                }
+            }
+        }
+    }
+    let (theirs, from) = match parked {
+        Some(p) => p,
+        None => return c.line(false, "there is a parked car to run into"),
+    };
+    let speed = 40.0 / KMH;
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, from.x, from.y, from.angle, carmodel::SEDAN, 0);
+    }
+    if let Some(d) = cars_of(g).driven.as_mut() {
+        d.state.speed = speed;
+    }
+    wait(g, 10);
+    let mine = 1.0 - whole_of(g);
+    let other = cars_of(g).harmed(theirs.x, theirs.y, 5.0).first().map_or(0.0, |h| 1.0 - h.whole);
+    let their = list.iter().find(|p| (p.state.x - theirs.x).abs() < 0.1 && (p.state.y - theirs.y).abs() < 0.1).map(|p| p.style);
+    g.cars.as_ref().map(|c| c.standing((theirs.x / 1000.0).floor() as i32, (theirs.y / 1000.0).floor() as i32, &mut list));
+    let style = list.iter().find(|p| (p.state.x - theirs.x).abs() < 0.1 && (p.state.y - theirs.y).abs() < 0.1).map(|p| p.style).or(their).unwrap_or(0);
+    c.line(mine > 0.08 && mine < 0.2 && (mine - other * crash::stout(style)).abs() < 0.005, &format!("a parked car that is run into at 40 km/h takes {:.3} (stout {}), the sedan that did it {:.3}", other, crash::stout(style), mine));
+    cars_of(g).driven = None;
+    let far = (theirs.x + 20000.0, theirs.y);
+    if let Some(cars) = g.cars.as_mut() {
+        cars.go_home(&mut g.world, 1801.0, far.0, far.1);
+    }
+    let back = cars_of(g).harmed(theirs.x, theirs.y, 5.0).is_empty();
+    let there = stands(g, theirs.x, theirs.y).is_some();
+    c.line(back && there, "half an hour later, with nobody near, it stands whole where it was parked");
+    whole(g);
+}
+
+// Rounds harm a car that stands: a pistol's by its damage.
+fn shot(c: &mut Check, g: &mut Game, spot: &Spot) {
+    away(g, spot, carmodel::SEDAN, 0.0);
+    frame(g, &input(KEY_F, 0));
+    wait(g, 30);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let car = cars_of(g).nearest(px, py).and_then(|(x, y)| stands(g, x, y));
+    let (x, y, angle) = match car {
+        Some(c) => c,
+        None => return c.line(false, "there is a car to shoot at"),
+    };
+    arm(g, item::PISTOL);
+    let at = world_point(&CarState::at(x, y, angle), 0.0, cardrive::HALF_WIDTH + 90.0);
+    let yaw = fang::math::atan2(-((x - at.0) as f32), -((y - at.1) as f32));
+    g.ch.place(at.0, at.1, yaw);
+    g.boom = Boom::new(yaw);
+    wait(g, 30);
+    for _n in 0..3 {
+        frame(g, &input(0, BUTTON_LEFT));
+        wait(g, 30);
+    }
+    let lost = 1.0 - cars_of(g).harmed(x, y, 5.0).first().map_or(1.0, |h| h.whole);
+    c.line(lost > 0.01 && lost < 0.1, &format!("three presses of the trigger on a pistol take {:.3} of a car", lost));
+    whole(g);
+}
+
+// The driver's health after stopping dead against a parked car's side.
+fn driver(c: &mut Check, g: &mut Game, spot: &Spot) {
+    let mut said = Vec::new();
+    let mut right = true;
+    for kmh in [25.0, 40.0, 52.0, 70.0, 84.0] {
+        // another car across the way, on the free ground
+        away(g, spot, carmodel::SEDAN, 0.0);
+        let mine = cars_of(g).driven.map(|d| d.state).expect("a car");
+        let across = world_point(&mine, cardrive::HALF_LENGTH + cardrive::HALF_WIDTH + 4.0, 0.0);
+        if let Some(cars) = g.cars.as_mut() {
+            cars.put_driven(&g.world, across.0, across.1, mine.angle + std::f64::consts::FRAC_PI_2, carmodel::SEDAN, 1);
+        }
+        frame(g, &input(KEY_F, 0));
+        wait(g, 30);
+        away(g, spot, carmodel::SEDAN, kmh / KMH);
+        revive(g);
+        let health = survival(g).needs.health;
+        for _n in 0..10 {
+            frame(g, &input(0, 0));
+        }
+        let lost = health - survival(g).needs.health;
+        said.push(format!("{:.0} km/h: {:.1}", kmh, lost));
+        right &= (lost - crash::driver(kmh)).abs() < 1.5;
+        cars_of(g).driven = None;
+        cars_of(g).start_over();
+        wait(g, 30);
+    }
+    c.line(right, &format!("the driver who stops dead loses of 100 health {}", said.join(", ")));
+    whole(g);
+}
+
+// A wall of blocks before a car at top speed: does it get past it?
+fn past_blocks(g: &mut Game, spot: &Spot, kind: u8) -> (bool, usize) {
+    away(g, spot, carmodel::SEDAN, cardrive::vehicle_spec(carmodel::SEDAN).max_speed);
+    let car = cars_of(g).driven.map(|d| d.state).expect("a car");
+    for k in -2..3 {
+        for up in 0..2 {
+            let at = world_point(&car, cardrive::HALF_LENGTH + 40.0, (k as f64) * building::SIDE);
+            let z = g.world.footing(at.0, at.1) + (up as f64) * building::SIDE;
+            let b = Built { kind: kind, x: at.0, y: at.1, ux: 1.0, uy: 0.0, z: z, foot: z, turn: blocks::EAST, over: blocks::Blocks::is_over(z, g.world.footing(at.0, at.1)), left: 1.0, hid: 0 };
+            g.world.blocks.add(b);
+        }
+    }
+    wait(g, 40);
+    let along = cars_of(g).driven.map_or(0.0, |d| ((d.state.x - car.x) * (car.angle as f32).cos() as f64) + ((d.state.y - car.y) * (car.angle as f32).sin() as f64));
+    let gone = 10 - g.world.blocks.list.len();
+    g.world.blocks.clear();
+    whole(g);
+    (along > cardrive::HALF_LENGTH + 60.0, gone)
+}
+
+fn bases(c: &mut Check, g: &mut Game, spot: &Spot) {
+    let wood = past_blocks(g, spot, building::WOOD);
+    let plate = past_blocks(g, spot, building::METAL);
+    c.line(wood.0 && wood.1 >= 2 && !plate.0 && plate.1 == 0, &format!("a sedan at top speed goes through a wall of wooden cubes ({} gone, past it: {}) and not through one of plate ({} gone, past it: {})", wood.1, wood.0, plate.1, plate.0));
+}
+
+fn zombies(c: &mut Check, g: &mut Game, spot: &Spot) {
+    away(g, spot, carmodel::SEDAN, 600.0);
+    let car = cars_of(g).driven.map(|d| d.state).expect("a car");
+    survival_mut(g).foes.list.clear();
+    for k in 0..10 {
+        let at = world_point(&car, cardrive::HALF_LENGTH + 20.0 + 30.0 * ((k / 2) as f64), if k % 2 == 0 { -18.0 } else { 18.0 });
+        let z = g.world.stand(at.0, at.1, g.ch.z);
+        survival_mut(g).foes.spawn(foe::WALKER, at.0, at.1, z, 0.0, Mind::Idle, false);
+    }
+    for n in 0..90 {
+        quiet(g, if n < 80 { KEY_UP } else { KEY_DOWN });
+    }
+    let lost = 1.0 - whole_of(g);
+    c.line(lost > 0.079 && lost < 0.101, &format!("ten walkers cost the car {:.2}", lost));
+    survival_mut(g).foes.list.clear();
+    whole(g);
+    // the last of its condition may go to a zombie: that is told like any other death of the engine
+    away(g, spot, carmodel::SEDAN, 600.0);
+    set_driven(g, 0.005);
+    let car = cars_of(g).driven.map(|d| d.state).expect("a car");
+    let at = world_point(&car, cardrive::HALF_LENGTH + 20.0, 0.0);
+    let z = g.world.stand(at.0, at.1, g.ch.z);
+    survival_mut(g).foes.spawn(foe::WALKER, at.0, at.1, z, 0.0, Mind::Idle, false);
+    let mut told = 0;
+    for _n in 0..30 {
+        quiet(g, KEY_UP);
+        told += seen(g, EventKind::CarDies);
+    }
+    c.line(told == 1 && whole_of(g) == 0.0, &format!("a walker that takes the last of it is told as the engine's death, once ({})", told));
+    survival_mut(g).foes.list.clear();
+    whole(g);
+}
+
+// How long a fence piece is, and so what 30 m of fence cost.
+fn fences(c: &mut Check, g: &mut Game) {
+    g.world.set_rich(true); // the towns have no fences without it
+    wait(g, 200);
+    let mut long = Vec::new();
+    for slot in g.world.slots.iter() {
+        for o in slot.obs.iter() {
+            let o: &Obstacle = o;
+            if slot.live && o.kind == KIND_FENCE && cardrive::breaks(o) {
+                long.push(2.0 * o.hu);
+            }
+        }
+    }
+    let mean = long.iter().sum::<f64>() / (long.len().max(1) as f64);
+    let cost = (1000.0 / mean).ceil() * crash::STREET;
+    // (each piece costs crash::STREET, so what 30 m cost is how long the pieces are)
+    c.line(long.len() > 20 && cost <= 0.32, &format!("30 m of fence cost {:.2} ({} fence pieces about, {:.0} units long on average)", cost, long.len(), mean));
+}
+
+// Where there is no survival, and in a shared world, no wall breaks and no car is harmed.
+fn elsewhere(c: &mut Check, g: &mut Game, spot: &Spot) {
+    whole(g);
+    cars_of(g).shared = true;
+    put(g, spot, carmodel::SEDAN, 1.0, 600.0);
+    wait(g, 30);
+    let shared = g.world.doors.holes.is_empty() && whole_of(g) == 1.0;
+    cars_of(g).shared = false;
+    whole(g);
+    let mut bare = Game::with_options(6, true, true, false);
+    bare.enable_cars();
+    for _n in 0..60 {
+        frame(&mut bare, &input(0, 0));
+    }
+    bare.teleport(spot.spec.lcx + spot.spec.fx * (spot.spec.front_b + 150.0), spot.spec.lcy + spot.spec.fy * (spot.spec.front_b + 150.0), 0.0);
+    for _n in 0..60 {
+        frame(&mut bare, &input(0, 0));
+    }
+    put(&mut bare, spot, carmodel::SEDAN, 1.0, 600.0);
+    for _n in 0..30 {
+        frame(&mut bare, &input(0, 0));
+    }
+    c.line(shared && bare.world.doors.holes.is_empty() && whole_of(&bare) == 1.0, "in a shared world, and in one without survival, no wall breaks and no car is harmed");
+}
+
+// What the look ahead costs: with no house near, and in the step that goes through a wall.
+fn cost(c: &mut Check, g: &mut Game, spot: &Spot) {
+    let car = |at: (f64, f64)| {
+        let mut s = CarState::at(at.0, at.1, spot.angle);
+        s.speed = 600.0;
+        s
+    };
+    let into = CarState::at(spot.at.0, spot.at.1, spot.angle);
+    let near = car(world_point(&into, -cardrive::HALF_LENGTH - 1.0, 0.0));
+    let far = car(world_point(&into, -2000.0, 0.0));
+    let z = walk_of(g, &spot.spec).map_or(0.0, |h| h.floor_z(0) - 18.0);
+    let mut out = Vec::new();
+    let mut times = [0.0f64; 2];
+    for (n, at) in [far, near].iter().enumerate() {
+        let start = Instant::now();
+        for _k in 0..200 {
+            out.clear();
+            let _ = survive_crash::burst(&mut g.world, at, carmodel::SEDAN, z, 0.0, &Vec::new(), &mut out);
+        }
+        times[n] = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
+    }
+    whole(g);
+    // (the walls give way only the first time: the others look through the hole)
+    c.line(times[1] < 0.1, &format!("the look ahead takes {:.4} ms away from houses and {:.4} ms at a wall", times[0], times[1]));
+}
+
 pub fn run(c: &mut Check) {
     let mut g = game();
     table(c, &mut g);
@@ -415,4 +886,21 @@ pub fn run(c: &mut Check) {
     slower(c, &mut g);
     aslant(c, &mut g);
     same(c);
+    let mut g = game();
+    let spot = match find(&mut g, breaking::SIDING, 260.0) {
+        Some(s) => s,
+        None => return c.line(false, "there is a wooden wall with a long run up to it"),
+    };
+    costs(c, &mut g, &spot);
+    stages(c, &mut g, &spot);
+    drawn(c, &mut g, &spot);
+    burns(c, &mut g, &spot);
+    kept(c, &mut g, &spot);
+    shot(c, &mut g, &spot);
+    driver(c, &mut g, &spot);
+    bases(c, &mut g, &spot);
+    zombies(c, &mut g, &spot);
+    fences(c, &mut g);
+    cost(c, &mut g, &spot);
+    elsewhere(c, &mut g, &spot);
 }

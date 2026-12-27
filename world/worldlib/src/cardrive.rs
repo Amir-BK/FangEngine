@@ -579,16 +579,19 @@ impl Way {
 
 // The same with a `way` through fences and posts: each that the car is in now and was not before is knocked down, and costs some of its speed.
 pub fn drive_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, way: Option<&mut Way>, scratch: &mut Vec<Obstacle>) -> CarState {
-    driven_on(car, style, throttle, steer, handbrake, dt, world, plane, way, None, scratch)
+    driven_on(car, style, throttle, steer, handbrake, dt, world, plane, way, None, 1.0, scratch)
 }
 
 // The frame of a car that can be inside a house (survival for one).
-pub fn drive_in(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, rooms: &Rooms, scratch: &mut Vec<Obstacle>) -> CarState {
-    driven_on(car, style, throttle, steer, handbrake, dt, world, plane, None, Some(rooms), scratch)
+// `power`: what a harmed one has left of its top speed and pull.
+pub fn drive_in(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, rooms: &Rooms, power: f64, scratch: &mut Vec<Obstacle>) -> CarState {
+    driven_on(car, style, throttle, steer, handbrake, dt, world, plane, None, Some(rooms), power, scratch)
 }
 
-fn driven_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, mut way: Option<&mut Way>, rooms: Option<&Rooms>, scratch: &mut Vec<Obstacle>) -> CarState {
-    let spec = vehicle_spec(style);
+fn driven_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, mut way: Option<&mut Way>, rooms: Option<&Rooms>, power: f64, scratch: &mut Vec<Obstacle>) -> CarState {
+    let mut spec = vehicle_spec(style);
+    spec.max_speed *= power;
+    spec.accel *= power;
     let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
     let h = (dt as f64) / (n as f64);
     let mut c = *car;

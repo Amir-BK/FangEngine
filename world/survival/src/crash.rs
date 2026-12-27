@@ -67,3 +67,70 @@ pub fn rows(style: u8) -> usize {
 pub fn keeps(taken: f64) -> f64 {
     (1.0 - taken).max(0.0).sqrt()
 }
+
+// What is left of a car, 1 to 0, and from which its looks and its engine change.
+pub const DENTED: f64 = 0.6; // a dent and a broken head lamp,
+pub const SMOKES: f64 = 0.4; // smoke from the bonnet, and less of its engine,
+pub const SMOULDERS: f64 = 0.2; // black smoke, and less again; at nothing the engine is dead
+
+pub const BURNS: f64 = 20.0; // seconds a car burns once its engine is dead; a black shell after that
+pub const CATCHES: f64 = 3.0; // seconds of burning before it harms who stays in it,
+pub const SCORCHES: f64 = 4.0; // and then so much of their health (of 100) a second
+
+pub const STREET: f64 = 0.02; // of its condition a car loses for each fence, post or tree it goes through,
+pub const WALKER: f64 = 0.01; // each walker it runs into
+pub const BRUTE: f64 = 0.04; // and each brute
+pub const SHOT: f64 = 60.0; // the damage of shots (ballistics::damage) that a whole car takes
+
+const COSTS: f64 = 9.45e-7; // of its condition a common car loses for each unit of speed squared it loses in a collision
+const DRIVER_FROM: f64 = 32.0; // km/h lost at once from which the driver is harmed,
+const DRIVER_COSTS: f64 = 0.0242; // and by so much of 100 health for each km/h over it, squared
+
+// How much of a collision a car of this style shrugs off, against a common car.
+pub fn stout(style: u8) -> f64 {
+    match style {
+        1 => 1.3, // pickup
+        3 => 0.8, // sports
+        4 => 1.3, // suv
+        5 => 1.8, // truck
+        6 => 1.4, // ambulance
+        _ => 1.0,
+    }
+}
+
+// The condition a car of this style loses that goes from the speed `before` to `after` in a collision.
+pub fn loss(style: u8, before: f64, after: f64) -> f64 {
+    COSTS * (before * before - after * after).max(0.0) / stout(style)
+}
+
+// The share of its top speed and pull that a car of this condition still has.
+pub fn power(whole: f64) -> f64 {
+    if whole < SMOULDERS {
+        0.6
+    } else if whole < SMOKES {
+        0.85
+    } else {
+        1.0
+    }
+}
+
+// How a car of this condition is: 0 whole, 1 dented, 2 smoking, 3 smoking black, 4 its engine dead.
+pub fn stage(whole: f64) -> u8 {
+    if whole <= 0.0 {
+        4
+    } else if whole < SMOULDERS {
+        3
+    } else if whole < SMOKES {
+        2
+    } else if whole < DENTED {
+        1
+    } else {
+        0
+    }
+}
+
+// The health (of 100) a driver loses who loses `lost` km/h at once.
+pub fn driver(lost: f64) -> f64 {
+    let over = (lost - DRIVER_FROM).max(0.0);
+    DRIVER_COSTS * over * over
+}
