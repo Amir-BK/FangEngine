@@ -229,7 +229,7 @@ fn look(ctx: &Ctx, seed: &Seed, pal: &Pal, shelves: &Shelves, s: &Sample, worked
     while !slot.ready() {
         slot.furnish_next(seed, &spec);
     }
-    let doors = Doors { worked: worked, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() };
+    let doors = Doors { worked: worked, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() };
     let mut h = HouseWalk::new(ctx, &spec, &slot.plan, spec.base, true, &doors);
     h.add_pieces(&slot.pieces);
     worldlib::samples::fit(&mut h);
@@ -477,7 +477,7 @@ fn changes(ctx: &Ctx, pal: &Pal, s: &Sample, slot: &PlanSlot, doors: &Doors, h: 
         let (t0, t1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
         broken.push(Cut { floor: 0, door: false, front: false, along_i: w.along_i, lo: lo, hi: hi, t0: t0, t1: t1, z0: h.floor_z(0), z1: h.floor_z(0) + 40.0, side: -1 });
     }
-    let mut after = Doors { worked: doors.worked, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() };
+    let mut after = Doors { worked: doors.worked, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() };
     for c in broken.iter() {
         after.holes.push(WallHole { lot_x: s.spec.lcx, lot_y: s.spec.lcy, cut: *c, left: 0.0 });
     }
