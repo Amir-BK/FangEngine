@@ -234,6 +234,16 @@ impl World {
     }
 
     pub fn sight_blocked(&self, a: [f64; 3], b: [f64; 3], scratch: &mut Vec<Obstacle>) -> Option<f64> {
+        self.line_blocked(a, b, false, scratch)
+    }
+
+    // Is there a building's wall, floor or roof, or something built of cubes, on the line from a to b? As sight_blocked, without what stands about.
+    pub fn walled(&self, a: [f64; 3], b: [f64; 3]) -> bool {
+        let mut scratch: Vec<Obstacle> = Vec::new();
+        self.line_blocked(a, b, true, &mut scratch).is_some()
+    }
+
+    fn line_blocked(&self, a: [f64; 3], b: [f64; 3], walls: bool, scratch: &mut Vec<Obstacle>) -> Option<f64> {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let x0 = a[0].min(b[0]);
         let x1 = a[0].max(b[0]);
@@ -253,7 +263,7 @@ impl World {
                     for k in 0..list.len() {
                         let o = &list[k];
                         let kind = o.kind;
-                        if kind != KIND_BOX && kind != KIND_CAR && kind != KIND_TRUNK && kind != KIND_ROCK && kind != KIND_STAND {
+                        if kind != KIND_BOX && (walls || (kind != KIND_CAR && kind != KIND_TRUNK && kind != KIND_ROCK && kind != KIND_STAND)) {
                             continue;
                         }
                         let reach = if o.is_box() { o.reach() } else { o.hu };

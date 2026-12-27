@@ -433,7 +433,7 @@ fn looking(t: &mut Tally) {
         for _i in 0..60 {
             c.stream(&mut g.world, ccx, ccy);
         }
-        if let Some((_d, i, k)) = c.in_reach(px, py) {
+        if let Some((_d, i, k)) = c.in_reach(&g.world, [px, py, ph]) {
             c.board(&mut g.world, i, k, 0.0, (px, py, 500.0));
             taken = c.driving();
         }

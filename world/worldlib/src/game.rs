@@ -366,8 +366,8 @@ impl Game {
         if !self.char_mode || self.aboard() || self.driving() || self.boating() || self.riding() || self.aloft_or_carried() || self.ch.swimming || self.aloft() || bikes.down > 0.0 {
             return None;
         }
-        let bike = bikes.in_reach(self.ch.x, self.ch.y)?;
-        if let Some(car) = self.cars.as_ref().and_then(|c| c.in_reach(self.ch.x, self.ch.y)) {
+        let bike = bikes.in_reach(&self.world, [self.ch.x, self.ch.y, self.ch.z])?;
+        if let Some(car) = self.cars.as_ref().and_then(|c| c.in_reach(&self.world, [self.ch.x, self.ch.y, self.ch.z])) {
             if car.0 <= bike.0 {
                 return None;
             }
@@ -791,7 +791,7 @@ impl Game {
         if !self.char_mode || self.aboard() || cars.driving() || self.boating() || self.riding() || self.ch.swimming || self.aloft() || self.aloft_or_carried() {
             return None;
         }
-        let car = match cars.in_reach(self.ch.x, self.ch.y) {
+        let car = match cars.in_reach(&self.world, [self.ch.x, self.ch.y, self.ch.z]) {
             Some(c) => c,
             None => return None,
         };
@@ -852,7 +852,7 @@ impl Game {
             return Some(boat);
         }
         if let Some(c) = &self.cars {
-            if let Some(car) = c.in_reach(self.ch.x, self.ch.y) {
+            if let Some(car) = c.in_reach(&self.world, [self.ch.x, self.ch.y, self.ch.z]) {
                 if car.0 <= boat.0 {
                     return None;
                 }

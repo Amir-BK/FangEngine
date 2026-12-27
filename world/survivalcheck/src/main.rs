@@ -51,6 +51,7 @@ mod place_wreck;
 mod places;
 mod played;
 mod rivers;
+mod reach;
 mod roads;
 mod roofs;
 mod siege;
@@ -135,6 +136,7 @@ fn main() {
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
+    if part("reach") { reach::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }

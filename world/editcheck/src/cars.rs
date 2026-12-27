@@ -101,7 +101,7 @@ pub fn run(t: &mut Tally) {
     let taken = list[all - 1];
     let other = list[0];
     let mut boarded = false;
-    if let Some((_d, i, k)) = cars.in_reach(taken.x, taken.y) {
+    if let Some((_d, i, k)) = cars.in_reach(&w, [taken.x, taken.y, w.footing(taken.x, taken.y)]) {
         cars.board(&mut w, i, k, 0.0, (taken.x, taken.y, 500.0));
         boarded = cars.driving();
     }

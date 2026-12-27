@@ -126,7 +126,7 @@ pub fn check(rep: &mut Report) {
         for _i in 0..300 {
             c.stream(&mut g.world, chunk(p.0), chunk(p.1));
         }
-        let found = c.in_reach(p.0, p.1);
+        let found = c.in_reach(&g.world, [p.0, p.1, g.world.footing(p.0, p.1)]);
         if let Some((_, i, k)) = found {
             c.board(&mut g.world, i, k, 0.0, (p.0, p.1, 100.0));
         }

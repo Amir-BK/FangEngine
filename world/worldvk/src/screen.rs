@@ -312,9 +312,15 @@ pub fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
     gpu.hud_label(x, base as i32 - 7 * scale, scale, color, 1.0, text);
 }
 
-// A key and what it does, in the middle.
+// A key and what it does, in the middle; in smaller letters if it would run into the longest line over survival's bars, low on the left
+// (survhud_draw.rs), but in none smaller than that line's.
 pub fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
-    let scale = size(21.0 * u);
+    let least = size(14.0 * u);
+    let side = (36.0 * u) as i32 + gpu.hud_label_width(least, "your noise carries 100 m");
+    let mut scale = size(21.0 * u);
+    while scale > least && gpu.hud_label_width(scale, key) + 6 * scale + gpu.hud_label_width(scale, what) > gpu.width() - 2 * side {
+        scale -= 1;
+    }
     let kw = gpu.hud_label_width(scale, key) + 6 * scale;
     let x = (gpu.width() - kw - gpu.hud_label_width(scale, what)) / 2;
     gpu.hud_label(x, base - 7 * scale, scale, WHITE, 1.0, key);

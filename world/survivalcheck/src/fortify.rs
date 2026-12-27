@@ -62,7 +62,7 @@ pub(crate) struct Place {
     cut: Cut,
     pub(crate) z: f64,
     pub(crate) inside: (f64, f64, f32),
-    outside: (f64, f64, f32),
+    pub(crate) outside: (f64, f64, f32),
 }
 
 fn place_of(spec: &HouseSpec, q: &Cut, z: f64) -> Place {
