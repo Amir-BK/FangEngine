@@ -350,6 +350,9 @@ fn worn(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     crate::oldtrade::meter(b, &w, pal, 0, s.shift + GATE_HALF + LEAF_W + 16.0, floor + 40.0);
     let was = crate::oldtrade::weather(b, MAT_SIDING, floor - 20.0);
     for (side, u, z) in [(1, s.shift - s.w * 0.28, 8.0), (2, w.f[0] + s.d * 0.7, 40.0), (3, w.f[0] + s.d * 0.62, 12.0)] {
+        if !crate::upkeep::left(pal) {
+            break;
+        }
         w.flat(b, side, [u - 34.0, u + 26.0], [floor + z, floor + z + 24.0], 0.5, pal.hex(0xb4ac9e));
         w.flat(b, side, [u - 18.0, u + 40.0], [floor + z + 24.0, floor + z + 36.0], 0.5, pal.hex(0x857a6a));
     }

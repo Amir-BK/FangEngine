@@ -600,7 +600,7 @@ pub fn hangar_front(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, a
     let f = s.front_b;
     b.mat = MAT_PLAIN;
     fr.cuboid(b, s.w * -0.5, s.w * 0.5, f - 1.0, f + 8.0, pad + GATE_TOP, pad + GATE_TOP + 8.0, if pal.rich { roompaint::tin(pal) } else { pal.trim });
-    if pal.rich {
+    if pal.rich && crate::upkeep::left(pal) {
         hangar_patches(b, &fr, pal, s);
     }
     if !closed {

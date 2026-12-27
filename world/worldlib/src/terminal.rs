@@ -230,7 +230,8 @@ fn weathered_exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near:
     let was = crate::oldtrade::weather(b, MAT_CONCRETE, top - 160.0);
     // (the band, past the glass end)
     fr.cuboid(b, start + s.w, start + s.w + 14.0, back - 8.0, f + 8.0, top - 12.0, top - 6.0, green);
-    fr.cuboid(b, start + CELL * 17.0, start + s.w - 130.0, f, f + 8.0, top - 12.0, top - 6.0, green);
+    let end = if crate::upkeep::left(pal) { 130.0 } else { 86.8 };
+    fr.cuboid(b, start + CELL * 17.0, start + s.w - end, f, f + 8.0, top - 12.0, top - 6.0, green);
     fr.cuboid(b, start + s.w - 86.0, start + s.w, f, f + 8.0, top - 12.0, top - 6.0, green.scaled(0.9));
     fr.cuboid(b, start + DOORS - 54.0, start + DOORS + 54.0, f + 8.6, f + 11.0, top - 6.0, top + 24.0, pal.hex(0x5c7874));
     b.grain = was;
@@ -240,7 +241,7 @@ fn weathered_exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near:
     }
     let origin = fr.at(start + DOORS, f + 11.8, top + 9.0);
     let n = (fr.at(start + DOORS, f + 12.8, top + 9.0) - origin).normalized();
-    crate::oldtrade::worn_word(b, s, origin, n, &PAROM, 20.0, pal.hex(0xbdb69f));
+    crate::oldtrade::worn_word(b, pal, s, origin, n, &PAROM, 20.0, pal.hex(0xbdb69f));
     if near {
         let walls = crate::walls::Walls::of(fr, s);
         crate::oldtrade::pipe(b, &walls, pal, 0, start + 9.0, s.base, top - 2.0);

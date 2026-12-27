@@ -1234,7 +1234,9 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
             b.mat = MAT_PLASTER | MAT_INDOOR;
             fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z0 + 40.0, pal.hex(0x6b7563));
             fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0 + 40.0, k.z1, pal.hex(0xa39f8e));
-            marks(b, fr, pal, &k, n as u32);
+            if crate::upkeep::left(pal) {
+                marks(b, fr, pal, &k, n as u32);
+            }
         } else if q.look == AS_IS {
             fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, worn(pal, q.colour));
         }
@@ -1337,7 +1339,9 @@ fn board_face(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, q: &Fit, k: &
             f.rect(lo + 4.0, hi - 4.0 - (mix(seed, i) % 20) as f64, h, h + 0.5, 0.12, ink);
         }
         f.rect(lo + long * 0.33, lo + long * 0.33 + 0.6, z0 + 3.0, z1 - 3.0, 0.24, ink);
-        f.scrap(lo, z1, long * 0.14, 8.0, 0.36, pal.hex(0x6e5c43));
+        if crate::upkeep::left(pal) {
+            f.scrap(lo, z1, long * 0.14, 8.0, 0.36, pal.hex(0x6e5c43));
+        }
         return;
     }
     // notices: 0 a plan of the house, 1 wanted men, 2 what to do in a fire, 3 half torn down, 4 nothing left but the pins
@@ -1347,6 +1351,8 @@ fn board_face(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, q: &Fit, k: &
         let pair: [u32; 2] = if s.civic == POLICE { [1, 0] } else if s.civic == SCHOOL { [3, 2] } else if s.civic == FIRE { [2, 0] } else if s.civic == POWER { [0, 4] } else if s.civic == NUCLEAR { [2, 3] } else if s.civic == PRISON { [2, 4] } else if s.civic == LAB { [4, 3] } else { [2, 3] };
         pair[(q.floor + roll(s) as usize % 2) % 2]
     };
+    // (in a house in order somebody sees to it)
+    let what = if pal.upkeep == crate::upkeep::KEPT && what >= 3 { 2 } else { what };
     let turn = |i: u32| ((mix(seed, i) % 9) as f32 - 4.0) * 0.022;
     let u = |t: f64| lo + long * t;
     if what == 0 {
@@ -1440,6 +1446,8 @@ fn cabinet(b: &mut Batch, fr: &Frame, pal: &Pal, k: &Block, n: u32) {
         let (p, q, r) = (face.p(mid + 4.0, lid - 16.0, 0.3), face.p(mid + 13.0, lid - 16.0, 0.3), face.p(mid + 8.5, lid - 8.0, 0.3));
         tri_pts(face.b, p, q, r, inside, pal.hex(0x9a8233));
         face.rect(mid + 8.0, mid + 9.0, lid - 14.0, lid - 11.0, 0.45, dark);
-        face.scrap(k.f0 + 3.0, k.z0 + 12.0, 9.0, 8.0, 0.45, pal.hex(0x6e4a30));
+        if crate::upkeep::left(pal) {
+            face.scrap(k.f0 + 3.0, k.z0 + 12.0, 9.0, 8.0, 0.45, pal.hex(0x6e4a30));
+        }
     }
 }

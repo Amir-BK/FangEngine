@@ -426,7 +426,7 @@ void main() {
 #ifdef WALLS
     } else if (mat == GLASS && grain == 253) {
         // splinters left in a frame, too dirty to be seen through but in half of the samples
-        col = vec3(0.150, 0.160, 0.145) * (0.55 + 0.8 * lk_noise(vec2(along, up), 16.0));
+        col = vec3(0.150, 0.160, 0.145) * (0.55 + 0.8 * mix(lk_noise(vec2(along, up), 16.0), 0.35, rm_kept));
         mirror = 0.06 + 0.60 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
         spec = 1.2;
         gloss = 160.0;

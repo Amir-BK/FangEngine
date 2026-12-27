@@ -622,6 +622,11 @@ pub(crate) fn ajar(p: &Piece) -> bool {
     mix(p.tint, 112) % 3 == 0
 }
 
+// How many places in a hundred of a shelf have something on them: more where somebody still fills them.
+fn stock(pal: &Pal, few: u32) -> u32 {
+    few + (90 - few.min(90)) * pal.upkeep as u32 / crate::upkeep::KEPT as u32
+}
+
 // A steel locker of two doors, in the box of the wardrobe it is: vents at the head of each door, and rust at the foot.
 fn locker(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hollow: bool) {
     let hw = k.w * 0.5;
@@ -682,7 +687,7 @@ fn locker(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hollow: bool
         let u = free - way * 2.2;
         let at = f.h0 + (f.h1 - f.h0) * 0.55;
         quad(k, b, c.black, [(u - 0.5, on(u - 0.5) + 0.12, at), (u + 0.5, on(u + 0.5) + 0.12, at), (u + 0.5, on(u + 0.5) + 0.12, at + 4.0), (u - 0.5, on(u - 0.5) + 0.12, at + 4.0)], (0.0, 1.0, 0.0));
-        if n == 0 {
+        if n == 0 && crate::upkeep::left(pal) {
             tri(k, b, pal.hex(0x6e4c32), [(a, on(a), f.h0 + 0.2), (a + way * 5.0, on(a + way * 5.0), f.h0 + 0.2), (a + way * 1.5, on(a + way * 1.5), f.h0 + 4.5)], (0.0, 1.0, 0.0));
         }
     }
@@ -1662,7 +1667,7 @@ fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
         b.mat = MAT_PLAIN;
         if used == roomuse::SALES {
             // near empty
-            if n % 100 >= 45 {
+            if n % 100 >= stock(pal, 45) {
                 continue;
             }
             if kind < 2 {
@@ -1683,7 +1688,7 @@ fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
                 jar(k, b, pal, um, v1 - round, round * 0.8, y, r.tall * 0.8, n >> 8);
             }
         } else if used == roomuse::STORE || used == roomuse::BARN_STORE {
-            if n % 100 >= 65 {
+            if n % 100 >= stock(pal, 65) {
                 continue;
             }
             let back_too = if open { BACK } else { 0 };
@@ -1706,7 +1711,7 @@ fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
                 disc(k, b, back.scaled(0.6), um, vm, round * 0.45, y + r.tall * 0.35 + 0.12, 1.0, 4);
             }
         } else if used == roomuse::PARTS {
-            if n % 100 >= 70 {
+            if n % 100 >= stock(pal, 70) {
                 continue;
             }
             if kind < 2 {
@@ -1727,7 +1732,7 @@ fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
                 }
             }
         } else if used == roomuse::LAB {
-            if n % 100 >= 50 {
+            if n % 100 >= stock(pal, 50) {
                 continue;
             }
             for j in 0..2 {
@@ -1738,7 +1743,7 @@ fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
             }
         } else {
             // binders, or a bundle of papers
-            if n % 100 >= 80 {
+            if n % 100 >= stock(pal, 80) {
                 continue;
             }
             if kind == 3 {

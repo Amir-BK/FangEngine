@@ -512,7 +512,7 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
         let gone = (crate::roompaint::chance(s, 0, 7.0, 7510) * 4.0) as i32 % 4;
         for k in 0..4 {
             let (u, v) = (a - half + each * k as f64, a - half + each * (k + 1) as f64 - 0.8);
-            if k == gone {
+            if k == gone && crate::upkeep::left(pal) {
                 b.mat = MAT_PLAIN;
                 fr.cuboid(b, u, v + 0.8, front - 4.0, front - 2.0, z + CANOPY_UNDER + 6.0, z + CANOPY_UNDER + 9.0, pal.hex(0x4e463d));
                 continue;

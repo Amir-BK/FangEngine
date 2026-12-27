@@ -239,6 +239,9 @@ pub(crate) fn meter(b: &mut Batch, w: &Walls, pal: &Pal, side: usize, u: f64, z:
 
 // A wall patched with mortar that does not match, in two pieces.
 pub(crate) fn patch(b: &mut Batch, w: &Walls, pal: &Pal, side: usize, u: f64, z: f64) {
+    if !upkeep::left(pal) {
+        return;
+    }
     let was = weather(b, MAT_CONCRETE, z - 120.0);
     w.flat(b, side, [u - 24.0, u + 18.0], [z, z + 26.0], 0.45, pal.hex(0x9a968a));
     w.flat(b, side, [u - 8.0, u + 26.0], [z + 26.0, z + 39.0], 0.45, pal.hex(0x8e8a7e));
@@ -247,6 +250,9 @@ pub(crate) fn patch(b: &mut Batch, w: &Walls, pal: &Pal, side: usize, u: f64, z:
 
 // An opening that has been bricked up (`brick`) or boarded over: its frame and lintel stayed.
 pub(crate) fn blocked(b: &mut Batch, w: &Walls, pal: &Pal, side: usize, u: f64, z: f64, half: f64, high: f64, brick: bool) {
+    if pal.upkeep == upkeep::KEPT {
+        return;
+    }
     let was = weather(b, MAT_CONCRETE, z - 120.0);
     let frame = pal.hex(0x8b877a);
     w.rib(b, side, [u - half - 3.0, u + half + 3.0], [z + high, z + high + 6.0], 1.4, ALL, frame);
@@ -355,14 +361,14 @@ pub(crate) fn gutters(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, low: 
 }
 
 // The same for a word of cyrillic.rs on an upright face that looks along `n`, its middle at `origin`, `high` units tall.
-pub(crate) fn worn_word(b: &mut Batch, s: &HouseSpec, origin: Vec3, n: Vec3, ids: &[u8], high: f64, col: Color) {
+pub(crate) fn worn_word(b: &mut Batch, pal: &Pal, s: &HouseSpec, origin: Vec3, n: Vec3, ids: &[u8], high: f64, col: Color) {
     let right = Vec3::new(n.z, 0.0, -n.x);
     let up = Vec3::new(0.0, 1.0, 0.0);
     let cell = high as f32 * 0.01;
     let count = ids.len();
     let advance = cell * 0.56 * 1.34;
     let total = count as f32 * advance - cell * 0.56 * 0.34;
-    let crooked = (chance(s, 0, 8.0, 7511) * count as f64) as usize % count;
+    let crooked = if upkeep::left(pal) { (chance(s, 0, 8.0, 7511) * count as f64) as usize % count } else { count };
     for k in 0..count {
         let mid = origin + right * (-0.5 * total + k as f32 * advance + cell * 0.28);
         // (the crooked one stands a little proud: it may lie across a neighbour)
@@ -370,8 +376,8 @@ pub(crate) fn worn_word(b: &mut Batch, s: &HouseSpec, origin: Vec3, n: Vec3, ids
         let from = b.positions.len();
         crate::cyrillic::add_text(b, mid, right, up, n, &ids[k..k + 1], 1000.0, cell, high as f32 * 0.0008, col.scaled(if (k * 3 + crooked) % 4 == 0 { 0.82 } else { 1.0 }));
         if k == crooked && count > 1 {
-            let angle = if chance(s, 0, 9.0, 7512) < 0.5 { 0.20 } else { -0.20 };
-            tilt(b, from, mid + up * (cell * 0.4), right, angle, high * 0.08);
+            let angle = if chance(s, 0, 9.0, 7512) < 0.5 { 0.10 } else { -0.10 };
+            tilt(b, from, mid + up * (cell * 0.4), right, angle, high * 0.10);
         }
     }
 }

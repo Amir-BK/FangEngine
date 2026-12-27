@@ -87,6 +87,30 @@ and aerials (`town.rs`), lintels and floor courses of concrete on brick houses (
 - What the picture has and the rules do not: the tower's roof is still a flat 208 wide at the old height (who lands there stands in the air over the deck), its cab windows are as tall as before for a bullet, and on the
   barracks the ridge covers the feet of somebody on the roof by up to half a metre.
 
+### Public buildings
+
+Outside: `oldcivic.rs` has the state's (police, school, fire station, power stations, laboratory, prison, lookout), `oldtrade.rs` shop, cafe and petrol station and what others share with them (letters that hang
+crooked or are gone, awnings, posters, bricked-up windows, gutters); port, barn, lodge and the airfield's sheds have theirs in their own modules. Inside, `roomuse.rs` tells the furniture what its building is for: school desks
+in classrooms, steel lockers for wardrobes, goods, spares or binders on shelves instead of books, oilcloth only in homes and the cafe. Sheds have bare boards and a concrete floor.
+
+### How weathered
+
+Asked for by the owner on 2026-12-27, also for scenarios that are less of an apocalypse. A building is drawn as it was built, and `upkeep.rs` lays the years on it by a level of its own:
+
+| Level | |
+|---|---|
+| `KEPT` | in good order: paint, plaster and roof whole, every letter in its place, panes in the windows, nothing lying about |
+| `WORN` | lived in and in need of paint: streaks, a little plaster off, most panes whole |
+| `LEFT` | nobody there for years: the look described above, and what the game has |
+
+A world has one number, `World::set_decay`, from 0 (all `KEPT`) over 50 (all `WORN`) to 100 (all `LEFT`, as without it). Between those each building draws its level by its place, so a street has some of each, and a higher
+number never makes one of them better. `FANG_DECAY=0` to `100` sets it for a session. No menu, mode or scenario does yet, and no single building can be given a level by name.
+
+- `upkeep::own` gives the palette of one building with its level, `upkeep::mark` tells the shader: the highest bit of a triangle's material and the lowest two of its red. A building that is `LEFT` has no mark, so it is drawn as ever.
+- In `rooms.glsl` the wear goes by `rm_kept`: it moves the thresholds that were there, no pattern more. What is drawn asks `upkeep::left(pal)`: anything new that is damage does so too.
+- It is the state of a building and not its style: a kept one still has the dull colours of its time. Furniture is the same old furniture; items, cars, fences and streets do not know of it.
+- Only the picture: one climbs and shoots through a whole pane as through an empty frame.
+
 ### Furniture
 
 `oldfurniture.rs`: 25 of the 27 kinds have new shapes, in the same boxes, with the same drawers and shelves, so loot lies where it lay. One of each kind costs 1,926 triangles,
@@ -142,7 +166,7 @@ out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose
 - Fences, grass, hedges, sky, parked cars and the figure are now the most cartoonish things beside the houses.
 - Rooms are four to six times as large as real ones, so they look empty however they are furnished: in nine homes a living room has 71 m2 in the middle, a bedroom and a hall 82, a kitchen 55, a bathroom 27
   (`roomview` prints them). That is the biggest step still missing towards ARMA's rooms.
-- Shops, the diner, schools, the police and fire stations and the prison have the finishes, light and furniture, but nobody has gone through them one by one.
+- The transmitter's hall, the lab's benches and the plaster ceilings over board walls in sheds are the weakest of the public rooms; the fish hall still has tiles under its shelves.
 - A heap of clothes reads worst of the clutter. A dead fridge far away shows a dim slot under its shoulders.
 - Not tried together with the houses that collapse and the furniture that cars shove (on `master` since). A merge has conflicts in seven files, two of them generated.
 
@@ -153,7 +177,7 @@ out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose
 3. **Smaller rooms** in the house plans, more of them to a house. Every house changes, with its doors, loot and saves.
 4. **Light and seeing.** By day a room is darker from the street and in its corners, so who is inside is harder to see, and duller things are harder to spot. Loot and rules are as before.
 
-Then, without the owner: the other 61 things, one public building after another, more kinds of clutter.
+Then, without the owner: more kinds of clutter, and what is under "Not done".
 
 ## Pictures
 

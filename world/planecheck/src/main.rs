@@ -51,6 +51,11 @@ struct Clash {
     round: Vec<[f64; 3]>, // points of the area, off its middle
 }
 
+// FANG_DECAY=0 to 100: the houses as well kept as that says (worldlib's upkeep.rs)
+fn decay() -> u8 {
+    std::env::var("FANG_DECAY").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(100)
+}
+
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -422,6 +427,7 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
     }
     w.set_organic(organic);
     w.set_rich(true);
+    w.set_decay(decay());
     w.set_houses(true);
     w.radius = reach;
     let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
@@ -519,6 +525,7 @@ fn outsides(lift: bool, list_all: bool, worked: bool) -> usize {
     w.set_roads(true);
     w.set_organic(true);
     w.set_rich(true);
+    w.set_decay(decay());
     w.set_houses(true);
     let net = match w.cache.laid(&w.seed) {
         Some(n) => n,

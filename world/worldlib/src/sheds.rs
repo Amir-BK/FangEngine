@@ -331,8 +331,10 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         let w = crate::walls::Walls::of(fr, s);
         let was = crate::oldtrade::weather(b, MAT_SIDING, floor - 20.0);
         let u = f0 + s.d * if smoke { 0.55 } else { 0.66 };
-        w.flat(b, 2, [u - 30.0, u + 22.0], [floor + 6.0, floor + 27.0], 0.5, pal.hex(0xada598));
-        w.flat(b, 2, [u - 14.0, u + 34.0], [floor + 27.0, floor + 41.0], 0.5, pal.hex(0x8d8272));
+        if crate::upkeep::left(pal) {
+            w.flat(b, 2, [u - 30.0, u + 22.0], [floor + 6.0, floor + 27.0], 0.5, pal.hex(0xada598));
+            w.flat(b, 2, [u - 14.0, u + 34.0], [floor + 27.0, floor + 41.0], 0.5, pal.hex(0x8d8272));
+        }
         b.grain = was;
     }
     if smoke {

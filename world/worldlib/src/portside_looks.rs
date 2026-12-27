@@ -54,7 +54,7 @@ fn board(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, a: f64, f: f64, h:
         b.mat = MAT_PLAIN;
         let origin = fr.at(a + da * (out + 0.7), f + df * (out + 0.7), h);
         let n = (fr.at(a + da * (out + 1.7), f + df * (out + 1.7), h) - origin).normalized();
-        crate::oldtrade::worn_word(b, s, origin, n, ids, high, pal.hex(0xbdb69f));
+        crate::oldtrade::worn_word(b, pal, s, origin, n, ids, high, pal.hex(0xbdb69f));
         return;
     }
     text(b, fr, a + da * (out + 0.7), f + df * (out + 0.7), h, da, df, ids, high, pal.hex(0xe8e2ca));
@@ -128,6 +128,9 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
             // boards over one of the bay's panes, what is left of a pipe, a meter box, posters
             b.mat = MAT_PLAIN;
             for (k, z) in [(0, low + 16.0), (1, low + 31.0), (2, low + 45.0)] {
+                if !crate::upkeep::left(pal) {
+                    break;
+                }
                 let o = front + ORIEL + 0.4 + 0.4 * k as f64;
                 fr.cuboid(b, mid + w * 0.36, mid + w - 3.0, o - 0.4, o, z, z + 9.0 - k as f64, pal.hex(0x857d6c));
             }
@@ -244,7 +247,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         if pal.rich && near {
             let walls = crate::walls::Walls::of(fr, s);
             crate::oldtrade::meter(b, &walls, pal, 0, mid + half - 30.0, floor + 40.0);
-            crate::oldtrade::posters(b, &walls, pal, s, 0, mid - half + 240.0, floor + 26.0);
+            crate::oldtrade::posters(b, &walls, pal, s, 0, mid - half + 312.0, floor + 26.0); // (between the door and the next window)
             crate::oldtrade::patch(b, &walls, pal, 1, mid - 150.0, floor + 30.0);
         }
     } else if s.civic == LIGHT_KEEPER {

@@ -320,7 +320,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         fr.cuboid(b, a + e, a + e + 4.0, f, edge - 4.0, floor + BALCONY_RAIL - 4.0, floor + BALCONY_RAIL, timber);
         fr.cuboid(b, a + e + 1.0, a + e + 3.0, f, edge - 4.0, floor + 2.0, floor + 20.0, rail);
     }
-    if pal.rich {
+    if pal.rich && crate::upkeep::left(pal) {
         // some of the rail's boards are gone
         for (u0, u1) in [(-BALCONY_HALF, -150.0), (-118.0, 92.0), (112.0, BALCONY_HALF)] {
             fr.cuboid(b, a + u0, a + u1, edge - 3.0, edge - 1.0, floor + 2.0, floor + 20.0, rail);
@@ -344,7 +344,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     let foot = s.level(1) + SILL;
     for (k, u) in [(0, 108.0), (1, 468.0)] {
         for side in [-1.0, 1.0] {
-            if k == 1 && side > 0.0 {
+            if k == 1 && side > 0.0 && (!pal.rich || crate::upkeep::left(pal)) {
                 continue;
             }
             let m = start + u + side * 48.0;
