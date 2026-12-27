@@ -12,7 +12,7 @@ use fang::anim::Pose;
 use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, Vec3};
-use worldgen::civic::{DINER, FIRE, FLATS, POLICE, SCHOOL, SHOP};
+use worldgen::civic::{DINER, FIRE, POLICE, SCHOOL, SHOP};
 use worldgen::hash::mix as mix_word;
 use worldgen::houseplan::OPEN_WINDOW;
 use worldgen::terrain::Ctx;
@@ -137,7 +137,7 @@ impl Hold {
 
 // Of a flat roof's rim: how far it stands out of the wall, how far in its inside is, and the crest and the deck over the walls' top.
 fn rim(kind: u8) -> Option<(f64, f64, f64, f64)> {
-    if kind == FLATS {
+    if flats::is(kind) {
         Some((3.0, 8.0, 12.0, 4.0)) // flats.rs, exterior
     } else if kind == SHOP || kind == DINER {
         Some((7.0, 10.0, 21.0, 4.0)) // premises.rs, exterior

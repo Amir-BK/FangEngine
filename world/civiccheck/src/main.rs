@@ -12,7 +12,8 @@ use survival::item;
 // The barns (worldlib::barn) are laid out on lots of their sizes, and on every seed's island each one beside a farmhouse is held against
 // the world: level, on dry land, clear of roads, water and other lots, its door to be walked to from a road; and no farmhouse and no road
 // sign moves for them.
-// The ski lodge and the cable car of every island: skilift.rs.
+// The ski lodge and the cable car of every island: skilift.rs. The large towns an island can have: large.rs.
+mod large;
 mod places;
 mod skilift;
 
@@ -994,6 +995,15 @@ fn main() {
         println!("{}", if skilift::run(&args[2]) { "PASS" } else { "FAIL" });
         return;
     }
+    // civiccheck large: only the large towns
+    if args.len() > 1 && args[1] == "large" {
+        let mut ok = true;
+        for name in SEEDS.iter() {
+            ok = large::run(name) && ok;
+        }
+        println!("{}", if ok { "PASS" } else { "FAIL" });
+        return;
+    }
     // civiccheck places [SEED]: only the houses of the places, on one seed (3 s) or all of them
     if args.len() > 1 && args[1] == "places" {
         let mut ok = true;
@@ -1036,6 +1046,7 @@ fn main() {
         if asked(PLANS + k) {
             ok = skilift::run(SEEDS[k]) && ok;
             ok = places::run(SEEDS[k]) && ok;
+            ok = large::run(SEEDS[k]) && ok;
         }
     }
     for organic in [false, true] {

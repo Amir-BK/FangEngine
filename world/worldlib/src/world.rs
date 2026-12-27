@@ -197,6 +197,7 @@ pub struct World {
     pub flow: bool,   // those rivers have rapids and falls and are seen to run (docs/design/flow.md); on, FANG_FLOW=0 turns it off
     pub sea: bool,    // a deep sea to swim and sail in (docs/design/water.md); FANG_SEA=1 turns it on (off by default)
     pub roads: bool,  // one network of roads for the island (worldgen::isleroads); FANG_ROADS=1 turns it on (off by default)
+    pub large: bool,  // and it has large towns (worldgen::roads::with_large): to be set before `set_roads`; FANG_LARGE_TOWNS=1 turns it on (off by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
@@ -237,7 +238,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, large: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -618,6 +619,7 @@ impl World {
         self.seed.roads = self.roads;
         self.seed.grown = self.grown;
         self.seed_idx = idx;
+        self.find_large();
         self.renew_cache();
         self.install_edits();
         self.doors.clear();
@@ -781,6 +783,7 @@ impl World {
             self.seed.rivers = true;
             self.seed.civic = true;
         }
+        self.find_large();
         self.renew_cache();
         self.install_edits();
         self.doors.clear();
@@ -789,6 +792,14 @@ impl World {
         self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
+    }
+
+    // The places of the large towns, if it is to have any. (After everything else about the seed is settled.)
+    fn find_large(&mut self) {
+        self.seed.larges = 0;
+        if self.large && self.seed.laid() {
+            self.seed = worldgen::roads::with_large(&self.seed);
+        }
     }
 
     // The largest view distance this world was made for (the host's choice), and the distance within which chunks get everything.

@@ -10,7 +10,7 @@
 
 use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
 use fang::color::Color;
-use worldgen::civic::FLATS;
+use worldgen::civic::{BLOCK, FLATS, TOWER};
 use survival::loot::searchable;
 use worldgen::furnish::{floor_geo, front_of, furnish_round, rect, FloorGeo, Piece, Rect, CHAIR, DESK, FLOOR_LAMP, MIRROR, PICTURE, PLANT, RUG, TABLE, TABLE_LAMP};
 use worldgen::hash::{hash2, mix};
@@ -23,7 +23,6 @@ use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::town::{rich_window, Frame, HouseSpec};
 
 pub const STAIRWELL: u8 = SERVICE + FLATS; // the kind of the room with the stair; nothing stands in it
-pub const STOREYS: i32 = 4;
 pub const FLAT_ROOMS: usize = 4; // of one flat: living room, kitchen corner, bedroom, bathroom, in this order after the stairwell
 
 const CELL: f64 = 14.0;
@@ -43,17 +42,35 @@ const TABLE_CLEAR: f64 = 36.0; // round a kitchen's table: its chairs, and a bod
 const EMPTY_SHARE: u32 = 50; // of the flats have been cleared out, percent
 
 pub fn is(civic: u8) -> bool {
-    civic == FLATS
+    worldgen::civic::flats(civic)
+}
+
+// How many storeys: four, those of a large town three to five by their lot, and its towers seven.
+fn storeys(s: &HouseSpec) -> i32 {
+    if s.civic == TOWER {
+        7
+    } else if s.civic == BLOCK {
+        let d = hash2(s.lcx.floor() as i32, s.lcy.floor() as i32, 911);
+        if d < 0.25 { 3 } else if d < 0.7 { 4 } else { 5 }
+    } else {
+        4
+    }
 }
 
 pub fn spec(mut s: HouseSpec) -> HouseSpec {
-    s.storeys = STOREYS;
+    s.storeys = storeys(&s);
     s.pitched = false;
     s.ridge_lat = false;
     s
 }
 
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
+    if s.civic != FLATS {
+        // more of them stand together in a large town, so there are more paints
+        let tones: [u32; 8] = [0xc9c6bb, 0xd3c29a, 0xb7c2c6, 0xc7a58c, 0xd9d3c4, 0xa9b39a, 0xc9b48a, 0xb9a79c];
+        let n = hash2(s.lcx.floor() as i32, s.lcy.floor() as i32, 912) * if s.civic == TOWER { 3.0 } else { 8.0 };
+        return pal.hex(tones[(n as usize).min(7)]);
+    }
     let tones: [u32; 3] = [0xc9c6bb, 0xd3c29a, 0xb7c2c6];
     pal.hex(tones[s.wi % 3])
 }
@@ -194,14 +211,14 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     let l = layout(s);
     let (cw, ch) = (l.cw as f64, l.ch as f64);
     let mut floors = Vec::new();
-    for k in 0..STOREYS as usize {
+    for k in 0..s.storeys as usize {
         let mut m = Make { l: l, w: s.w, f: Floor { rooms: Vec::new(), walls: Vec::new(), openings: Vec::new(), stairs: Vec::new() } };
         m.f.rooms.push(Room { kind: STAIRWELL, rects: vec![[l.hall - 0.5, 0.0, cw - l.hall - 0.5, ch]] });
         for at in [l.hall, cw - l.hall] {
             m.f.walls.push(Wall { along_i: false, outer: false, at: at, from: 0.0, to: ch });
         }
         // the stair: up along the first flat's wall to a landing, and back beside it
-        if k + 1 < STOREYS as usize {
+        if k + 1 < s.storeys as usize {
             let run = (s.d * 0.4).max(144.0).min(176.0);
             m.f.stairs.push(Stair { rect: [l.hall, STAIR_BACK / l.cy, l.hall + STAIR_WIDE / l.cx, (STAIR_FOOT + run) / l.cy], up: 0, form: FORM_HALF });
         }
@@ -314,7 +331,7 @@ pub fn balconies(s: &HouseSpec) -> Vec<(usize, usize, f64)> {
     let mid = 12.0 + wide * if wide < 230.0 { 0.5 } else { 0.3 };
     let a0 = s.shift - s.w * 0.5;
     let mut out = Vec::new();
-    for k in 1..STOREYS as usize {
+    for k in 1..s.storeys as usize {
         out.push((k, 0, a0 + mid));
         out.push((k, 1, a0 + s.w - mid));
     }
@@ -420,7 +437,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         digits(b, fr, pal, number(s), a, f + 4.6, sill + 95.0, 2.8);
         // the joints between the panels: at every floor, and up the walls where no window is
         b.mat = MAT_CONCRETE;
-        for k in 1..STOREYS {
+        for k in 1..s.storeys {
             let z = s.level(k) + GROUND_UP - 4.0;
             for side in [-1.0, 1.0] {
                 let (u0, u1) = (a + side * hall, a + side * (w + 1.0));

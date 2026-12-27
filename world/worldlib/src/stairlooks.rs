@@ -4,7 +4,7 @@
 use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3};
-use worldgen::civic::{BARN, FIRE, FLATS, FREIGHTER, HARBOUR_OFFICE, LIGHTHOUSE, LODGE, POLICE, POWER, SCHOOL, TRANSMITTER, WAREHOUSE};
+use worldgen::civic::{flats, BARN, FIRE, FREIGHTER, HARBOUR_OFFICE, LIGHTHOUSE, LODGE, POLICE, POWER, SCHOOL, TRANSMITTER, WAREHOUSE};
 use worldgen::hash::hash2;
 use worldgen::outposts::WATCH;
 
@@ -45,7 +45,7 @@ pub fn finish(s: &HouseSpec) -> Finish {
         Finish::Iron
     } else if s.civic == HARBOUR_OFFICE {
         Finish::Dark
-    } else if !worldgen::civic::homes(s.civic) || s.civic == FLATS {
+    } else if !worldgen::civic::homes(s.civic) || flats(s.civic) {
         Finish::Concrete
     } else {
         let t = hash2(s.lcx.floor() as i32, s.lcy.floor() as i32, 7301);
@@ -117,7 +117,7 @@ fn skin(pal: &Pal, s: &HouseSpec) -> Skin {
                 SCHOOL => (0x5f8a78, 0x8a4a34),
                 FIRE => (0x8c3f35, 0x7c3a30),
                 POWER => (0x6b7178, 0xb9973a),
-                FLATS => {
+                k if flats(k) => {
                     if pick < 0.5 { (0x4f7a83, 0x8a4a34) } else { (0x5d7d58, 0x7d4636) }
                 }
                 _ => (0x64706b, 0x5d655f),

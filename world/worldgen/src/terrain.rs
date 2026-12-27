@@ -192,7 +192,7 @@ impl Cache {
     // The island's roads if they are there and of this world.
     pub fn laid(&self, seed: &Seed) -> Option<&crate::isleroads::IsleRoads> {
         if let Some(r) = &self.roads {
-            if seed.laid() && r.sh == seed.sh && r.island == seed.island && r.civic == seed.civic {
+            if seed.laid() && r.sh == seed.sh && r.island == seed.island && r.larges == seed.larges && r.civic == seed.civic {
                 return Some(r);
             }
         }
@@ -214,7 +214,7 @@ impl Cache {
         }
         let mut have = false;
         if let Some(r) = &self.isle {
-            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown && r.flow == seed.flow;
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown && r.larges == seed.larges && r.flow == seed.flow;
         }
         if !have {
             self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
@@ -228,7 +228,7 @@ impl Cache {
         }
         have = false;
         if let Some(r) = &self.roads {
-            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.civic == seed.civic;
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.larges == seed.larges && r.civic == seed.civic;
         }
         if let Some(r) = &self.isle {
             if !have {

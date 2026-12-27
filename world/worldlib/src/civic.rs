@@ -2,7 +2,7 @@
 use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
-use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};
+use worldgen::civic::{DINER, FIRE, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::Piece;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, FORM_HALF, FORM_STRAIGHT};
@@ -62,7 +62,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         BASE | crate::sites::GATEHOUSE => pal.hex(0xc3c1a2),
         crate::sites::STORE => pal.hex(0x80877c),
         SHOP | DINER | FUEL => premises::wall_colour(pal, s),
-        FLATS => flats::wall_colour(pal, s),
+        k if flats::is(k) => flats::wall_colour(pal, s),
         worldgen::civic::BARN => barn::wall_colour(pal, s),
         worldgen::civic::LODGE => lodge::wall_colour(pal, s),
         k if wharf::is(k) => wharf::wall_colour(pal, s),

@@ -72,6 +72,7 @@ const HANGAR_RISE: f64 = 120.0;
 const HANGAR_PAINT: usize = 1; // its walls' and its roof's place in the palette
 
 // A box with a gable roof, as a record holds one.
+#[derive(Clone, Copy)]
 struct Block {
     x: f64, // the middle of the footprint
     y: f64,
@@ -132,6 +133,14 @@ fn push(mut b: Block, height: f64, ox: f64, oy: f64, chunk: u8, out: &mut Vec<Tr
         b.rise = 6.0;
         out.push(record(&b, ox, oy));
         owners.push(chunk);
+        if wall > 2.0 * whole {
+            // (seven storeys take a third box, in the middle)
+            let mut c = b;
+            c.floor += (wall - whole) * 0.5;
+            c.ground += (wall - whole) * 0.5;
+            out.push(record(&c, ox, oy));
+            owners.push(chunk);
+        }
         b.rise = rise;
         b.floor += wall - whole;
         b.ground += wall - whole; // as a tower's boxes: the gap is the lowest one's (tree.vert's depth pull)

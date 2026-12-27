@@ -2,7 +2,7 @@
 
 Asked for by the owner on 27 December 2026: "I've never seen them in game, were they missing from the world gen? it would be nice to have more varieties of apartment buildings and to have 1-2 'large towns' on default sized island".
 
-Status: a design with measurements. Built so far is only the choice of the places (`roads::with_large`); nothing calls it.
+Status: the first slice is built, as a trial behind a switch: `FANG_LARGE_TOWNS=1`. Without it no world changes. Whether to go on is the owner's decision, by the pictures.
 
 ## How it is today
 
@@ -56,6 +56,15 @@ Ordinary towns get more too: 2 blocks at size 7, 4 at 8 and 6 at 9, of the first
 - **What counts by size or class today:** the reach of a town for airfields (`airfield.rs`: 12 000 and 14 400 units are too small), `civic::blocks_of_flats`, `organic::MAX_LOTS` (1400 is enough), `worldmap.rs`, `signs.rs`, `townname.rs` (a large town has a name that sounds like one).
 - **Destruction.** A block of flats is rendered masonry or brick; it comes down by the one rule (`collapse.rs`), and one of seven storeys leaves a heap that is higher than `ruins.rs` makes today. The tower is concrete: it only loses windows and pieces of wall.
 - **Fire** may climb a slab; at most three houses burn at once.
+
+## As built: the first slice
+
+- **Places.** `World::large` before `World::set_roads` (the game: `FANG_LARGE_TOWNS=1`) gives the seed its large towns. All six islands of the game get two. A place counts by how much of its ground can be built on (at 97 points, by the rule for a lot); before that a town could have a quarter of streets without houses.
+- **Rings** (`civic::assign_large`, `organic::place_lots`). In the centre the lots are narrower and less deep, close together and right behind the pavement; two thirds of them are blocks of flats, the rest shops, two diners, the police and the square. What is too shallow for a block there is a town house: three storeys, a flat roof, never of wood. In the middle ring half of the estates have blocks, with schools, playgrounds and shops between them. The edge is as before.
+- **Blocks.** Kind `BLOCK`: today's flats with three, four or five storeys and eight paints. Kind `TOWER`: the same plan with seven storeys, four to a town. Of 460 to 540 lots 105 to 130 are blocks.
+- **Checked.** `civiccheck large` (all seeds: what stands where, nothing on top of anything), `walkcheck large` (a figure goes through a block of each height and a tower: all 63 rooms, in at the door and out again), `roomcheck`, and that the default pictures are the same without the switch.
+- **Cost.** A street of the centre draws 4.90 million triangles where one of today's largest town draws 4.34 million (+13 %). The frame that opens a building takes 4.8 ms for four storeys, 7.7 for five, 10.5 for a tower (15 at worst), because two blocks can stand in one chunk. That has to come down before every world has large towns: only the storeys near the eye furnished, or a chunk's rooms made over several frames.
+- **Known.** The ground between the blocks is lawn everywhere: the centre wants paving. A flat of 540 x 460 has a bathroom with too little in it (today's flats too). More zombies in the centre are left to the branch `zombie-ecology`. A save knows that its world has large towns (`World::mark`).
 
 ## Slices
 

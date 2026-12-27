@@ -3,7 +3,8 @@
 use crate::hash::Seed;
 use crate::organic::OLot;
 use crate::outposts::NUCLEAR;
-use crate::roads::{dir_x, dir_y, lattice_of, lot_at, organic_radius, region_of, Lot, Town, TownCache, HAMLET, OMT_F, TOWN, WN};
+use crate::hash::mixed;
+use crate::roads::{dir_x, dir_y, is_large, lattice_of, lot_at, organic_radius, region_of, Lot, Town, TownCache, HAMLET, OMT_F, TOWN, WN};
 use crate::rng::MixRng;
 
 pub const POLICE: u8 = 1;
@@ -20,6 +21,8 @@ pub const SHOP: u8 = 20;
 pub const DINER: u8 = 21;
 pub const FUEL: u8 = 22; // a petrol station: a kiosk at the back of its lot, and before it a canopy over two pumps
 pub const FLATS: u8 = 23; // a block of flats of four storeys (worldlib::flats)
+pub const BLOCK: u8 = 26; // one of a large town, three to five storeys
+pub const TOWER: u8 = 29; // and one of seven
 pub const LODGE: u8 = 25; // the ski lodge of an island (skilift.rs, worldlib::lodge)
 // The buildings of the places an island has one of (places.rs). From 50 on: a room's kind is worldlib's SERVICE and the building's code, and
 // SERVICE + 30 to 36 are rooms of the shops and the lodge.
@@ -56,10 +59,46 @@ pub fn blocks_of_flats(class: i32, size: i32) -> usize {
     }
 }
 
+// A block of flats, of whatever kind?
+pub fn flats(kind: u8) -> bool {
+    kind == FLATS || kind == BLOCK || kind == TOWER
+}
+
 // Are a lot's rooms a home's: a house's, or a flat's?
 pub fn homes(kind: u8) -> bool {
-    planned(kind) || kind == FLATS || kind == LODGE
+    planned(kind) || flats(kind) || kind == LODGE
 }
+
+// The rings of a large town (roads::LARGE), in shares of its radius: up to here the centre, where the blocks stand close along the streets, and up to here
+// the estates, blocks of flats with houses between them.
+pub const CENTRE: f64 = 0.3;
+pub const ESTATES: f64 = 0.65;
+
+// What it has, in the order it is given out: a kind, how many, and from which to which share of the radius they stand. What the centre has left are blocks of
+// flats, and of the estates' lots those of every other part of them.
+const LARGE_HAS: [(u8, usize, f64, f64); 16] = [
+    (SQUARE, 1, 0.0, 0.2),
+    (POLICE, 1, 0.0, 0.3),
+    (TOWER, 4, 0.05, 0.36),
+    (SCHOOL, 2, 0.32, 0.62),
+    (FIRE, 1, 0.3, 0.5),
+    (FIRE, 1, 0.65, 0.95),
+    (POLICE, 1, 0.5, 0.85),
+    (POWER, 1, 0.7, 1.0),
+    (SQUARE, 2, 0.35, 0.65),
+    (PLAYGROUND, 5, 0.3, 0.68),
+    (FUEL, 3, 0.6, 1.0),
+    (SHOP, 9, 0.0, 0.3),
+    (DINER, 3, 0.0, 0.3),
+    (SHOP, 6, 0.34, 0.65),
+    (DINER, 1, 0.34, 0.65),
+    (SHOP, 4, 0.65, 1.0),
+];
+const LARGE_APART: f64 = 0.35; // of the radius: two of a kind stand no nearer to each other than this if it can be had
+const ESTATE: f64 = 2600.0; // units: an estate is about so wide,
+const ESTATES_FLATS: f64 = 0.5; // and this share of them has blocks of flats
+const BLOCK_WIDE: f64 = 512.0; // no block stands on a lot that is narrower
+const BLOCK_DEEP: f64 = 360.0; // or less deep
 
 // What the station asks of a lot: this deep, and this far from the centre in town radii.
 pub const FUEL_DEEP: f64 = 480.0;
@@ -110,6 +149,10 @@ pub struct Site {
 
 fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
     if t.class == HAMLET {
+        return;
+    }
+    if is_large(t) {
+        assign_large(sites, kinds);
         return;
     }
     let mut school = (0.0, 0.0);
@@ -180,6 +223,61 @@ fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
             if kind == SCHOOL {
                 school = (sites[best].px, sites[best].py);
             }
+        }
+    }
+}
+
+// The kinds of a large town's lots.
+fn assign_large(sites: &mut Vec<Site>, kinds: &[u8]) {
+    let mut given: Vec<(u8, usize)> = Vec::new(); // each kind and the site that has it
+    for (kind, count, from, to) in LARGE_HAS {
+        if kind != TOWER && !kinds.contains(&kind) {
+            continue;
+        }
+        for _ in 0..count {
+            let mut best = None;
+            let mut high = f64::NEG_INFINITY;
+            for i in 0..sites.len() {
+                let s = &sites[i];
+                if s.kind != 0 || s.d < BLOCK_DEEP || s.radius < from || s.radius >= to || (kind == FUEL && s.d < FUEL_DEEP) || (kind == TOWER && s.w < BLOCK_WIDE) {
+                    continue;
+                }
+                let road = if s.through { 1.0 } else { 0.0 };
+                let likes = match kind {
+                    SQUARE => s.w / 800.0 + s.d / 800.0 - s.radius * 3.0,
+                    SCHOOL => s.w / 250.0 + s.d / 400.0 - road * 0.5,
+                    PLAYGROUND => -road,
+                    TOWER => -(s.w - 600.0).abs() / 200.0,
+                    POWER => (s.w + s.d) / 900.0 - road,
+                    FUEL => road * 6.0,
+                    _ => road * 1.5,
+                };
+                // (far from the others of its kind, in shares of the radius)
+                let mut apart = 1.0f64;
+                for (other, at) in given.iter() {
+                    if *other == kind {
+                        let o = &sites[*at];
+                        let far = ((o.px - s.px) * (o.px - s.px) + (o.py - s.py) * (o.py - s.py)).sqrt();
+                        let radius = (s.px * s.px + s.py * s.py).sqrt() / s.radius.max(1.0e-6);
+                        apart = apart.min(far / (radius * LARGE_APART));
+                    }
+                }
+                let score = likes + 5.0 * apart + 0.6 * mixed(s.px, s.py, 7100 + kind as i32);
+                if score > high {
+                    high = score;
+                    best = Some(i);
+                }
+            }
+            if let Some(i) = best {
+                sites[i].kind = kind;
+                given.push((kind, i));
+            }
+        }
+    }
+    for s in sites.iter_mut() {
+        let estate = mixed((s.px / ESTATE).floor(), (s.py / ESTATE).floor(), 7140) < ESTATES_FLATS;
+        if s.kind == 0 && s.w >= BLOCK_WIDE && s.d >= BLOCK_DEEP && (s.radius < CENTRE || (s.radius < ESTATES && estate)) {
+            s.kind = BLOCK;
         }
     }
 }

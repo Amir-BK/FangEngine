@@ -410,6 +410,14 @@ pub fn organic_spec_of(seed: &Seed, lot: &OLot) -> HouseSpec {
         storeys = 1 + storeys / 3;
         pitched = true;
     }
+    if lot.civic == 0 && worldgen::roads::in_centre(seed, lot.tx, lot.ty, lot.px, lot.py) {
+        // between the blocks of a large town's centre: a town house, tall, with a flat roof, and never of wood
+        storeys = 3;
+        pitched = false;
+        while (wi * 5 + ri * 3 + 3) % 7 < 3 {
+            ri = (ri + 1) % 4; // (see wall_material)
+        }
+    }
     crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: lot.x, lcy: lot.y, fx: lot.fx, fy: lot.fy, w: lot.w, d: lot.d, front_b: lot.front_b, shift: lot.shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: lot.alt, door_side: 0 })
 }
 

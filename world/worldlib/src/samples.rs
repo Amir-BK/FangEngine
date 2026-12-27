@@ -49,7 +49,9 @@ pub fn samples(houses: u32) -> Vec<Sample> {
     for n in 0..4 {
         for (w, d) in [(512.0, 360.0), (620.0, 460.0), (800.0, 620.0)] {
             add("flats", lot(FLATS, n, w, d, 4));
+            add("flats of a large town", lot(BLOCK, n, w, d, 4));
         }
+        add("tower", lot(TOWER, n, 560.0 + n as f64 * 30.0, 460.0, 7));
     }
     let towns = [("police", POLICE), ("school", SCHOOL), ("fire station", FIRE), ("power station", POWER), ("shop", SHOP), ("diner", DINER), ("petrol station", FUEL)];
     for (name, civic) in towns {
