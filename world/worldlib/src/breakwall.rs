@@ -749,7 +749,7 @@ impl World {
         0.0
     }
 
-    // Every wall whole again (a new life).
+    // Every wall and roof whole again (a new life).
     pub fn mend_walls(&mut self) {
         for i in 0..self.slots.len() {
             if !self.slots[i].live {
@@ -762,11 +762,15 @@ impl World {
                 let near = (((h.lot_x / 1000.0).floor() as i32) - self.slots[i].cx).abs() <= 1 && (((h.lot_y / 1000.0).floor() as i32) - self.slots[i].cy).abs() <= 1;
                 any = any || (h.left <= 0.0 && near);
             }
+            for h in self.doors.roofs.iter() {
+                any = any || ((h.lot_x / 1000.0).floor() as i32 - self.slots[i].cx).abs() <= 1 && ((h.lot_y / 1000.0).floor() as i32 - self.slots[i].cy).abs() <= 1;
+            }
             if any {
                 self.slots[i].stale = true;
             }
         }
         self.doors.holes.clear();
+        self.doors.roofs.clear();
     }
 
     // The branching tree whose foot is at (x, y).

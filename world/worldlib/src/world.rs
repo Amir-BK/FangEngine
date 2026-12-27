@@ -482,6 +482,15 @@ impl World {
             }
         }
         let mut k = 0;
+        while k < self.doors.roofs.len() {
+            let (x, y) = (self.doors.roofs[k].lot_x, self.doors.roofs[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.roofs.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut k = 0;
         while k < self.doors.forts.len() {
             let (x, y) = (self.doors.forts[k].lot_x, self.doors.forts[k].lot_y);
             if change.renamed(self, x, y) {

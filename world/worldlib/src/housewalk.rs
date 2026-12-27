@@ -165,6 +165,7 @@ pub struct HouseWalk {
     pub stairs: Vec<Flight>,
     pub holes: Vec<Cut>,    // the pieces of its walls that are broken (breakwall.rs), windows among them; none of them is in `cuts`
     pub ways: Vec<Cut>,     // and where one can walk through them
+    pub roofs: Vec<crate::roofs::RoofHole>, // the holes in its roof, and in the ceiling of its top storey under them (roofs.rs)
     pub solid: Vec<Block>,  // walls with the doorways cut out of them, what is over the doorways, and door leaves standing free
     pub rails: Vec<WallRun>, // round the stair holes (floor: the storey they stand on)
     pub floors: Vec<Block>, // what is stood on indoors: z1 the floor, z0 the ceiling below it
@@ -715,6 +716,7 @@ impl HouseWalk {
         crate::transmitter::reshape(&mut h); // its ground floor's tall windows
         h.add_stairs(plan);
         h.add_holes(doors);
+        h.add_roofs(doors);
         h.add_ways(ctx);
         h.add_solid();
         h.add_leaves(doors);
@@ -753,6 +755,7 @@ impl HouseWalk {
             stairs: Vec::new(),
             holes: Vec::new(),
             ways: Vec::new(),
+            roofs: Vec::new(),
             solid: Vec::new(),
             rails: Vec::new(),
             floors: Vec::new(),

@@ -13,6 +13,7 @@ use crate::breakwall::WallHole;
 use crate::barn;
 use crate::gfx::Pal;
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
+use crate::roofs::RoofHole;
 use crate::shapes::quad_pts;
 use crate::sites;
 use crate::survive_fortify::Fort;
@@ -47,12 +48,13 @@ pub struct Doors {
     pub list: Vec<DoorRecord>,
     pub wrecks: Vec<Wreck>,   // the furniture that was struck or broken (wreck.rs),
     pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs),
+    pub roofs: Vec<RoofHole>, // the holes in their roofs (roofs.rs),
     pub forts: Vec<Fort>,     // and what the houses are made fast with (survive_fortify.rs)
 }
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() }
+        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new() }
     }
 
     // Every house as it was made.
@@ -60,6 +62,7 @@ impl Doors {
         self.list.clear();
         self.wrecks.clear();
         self.holes.clear();
+        self.roofs.clear();
         self.forts.clear();
     }
 
@@ -68,6 +71,7 @@ impl Doors {
         self.list.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.wrecks.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.holes.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+        self.roofs.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.forts.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
     }
 

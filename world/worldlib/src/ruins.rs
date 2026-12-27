@@ -13,6 +13,7 @@ use crate::collide;
 use crate::game::Game;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, PlanSlot, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
+use crate::roofs::RoofHole;
 use crate::survive_fortify::Fort;
 use crate::things;
 use crate::town::{self, HouseSpec};
@@ -41,7 +42,8 @@ pub struct Ruin {
     pub forts: Vec<Fort>, // what the player had made it fast with (survive_collapse.rs counts what comes back of it)
     pub age: f64,        // seconds since it gave way
     pub told: u8,        // FALLS, HEARD or LANDED: what survive_collapse.rs has made of it
-    pub holes: Vec<Cut>, // the pieces of its walls that were out by then, for the picture of its fall
+    pub holes: Vec<Cut>, // the pieces of its walls that were out by then, for the picture of its fall,
+    pub roofs: Vec<RoofHole>, // and the holes in its roof
     pub high: f64,       // the heap over its base
     pub seed: u32,
     pub own: (i32, i32), // the chunk that draws the house as it stood (of the lot's origin, or of the footprint's middle: town::houses)
@@ -344,8 +346,8 @@ impl World {
         }
     }
 
-    // The heap that house `s` would leave as it stands now, with the pieces broken out of its walls so far.
-    pub(crate) fn ruin_of(&mut self, s: &HouseSpec, stuff: u8) -> Ruin {
+    // The chunk that draws this house.
+    pub(crate) fn drawn_by(&mut self, s: &HouseSpec) -> (i32, i32) {
         let (x, y) = town::house_centre(s);
         let mut own = (chunk_of(x), chunk_of(y));
         for (spec, cx, cy) in things::house_specs_near(self, x, y, 2.0).iter() {
@@ -353,6 +355,13 @@ impl World {
                 own = (*cx, *cy);
             }
         }
+        own
+    }
+
+    // The heap that house `s` would leave as it stands now, with the pieces broken out of its walls so far.
+    pub(crate) fn ruin_of(&mut self, s: &HouseSpec, stuff: u8) -> Ruin {
+        let (x, y) = town::house_centre(s);
+        let own = self.drawn_by(s);
         let mut holes: Vec<Cut> = Vec::new();
         for h in self.doors.holes.iter() {
             if h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy {
@@ -369,7 +378,7 @@ impl World {
             foot = foot.min(ctx.ground(px, py));
         }
         let roof = town::far_rise(s);
-        Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: false, was: None, forts: forts, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32), own: own, bare: false }
+        Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: false, was: None, forts: forts, age: 0.0, told: FALLS, holes: holes, roofs: self.doors.roofs.iter().filter(|h| h.is_of(s)).copied().collect(), high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32), own: own, bare: false }
     }
 
     // The house comes down. It is a house gone from the edits from now on, and what is kept under its name goes (change_edits). `near`: where the player is.

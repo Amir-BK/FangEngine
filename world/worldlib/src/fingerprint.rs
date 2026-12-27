@@ -135,6 +135,11 @@ fn doors(g: &Game) -> u64 {
         m.long(h.cut.z0);
         m.long(h.left);
     }
+    for h in g.world.doors.roofs.iter() {
+        for v in [h.lot_x, h.lot_y, h.a, h.f, h.ua, h.uf, h.long, h.wide] {
+            m.long(v);
+        }
+    }
     for w in g.world.doors.wrecks.iter() {
         m.long(w.lot_x);
         m.long(w.lot_y);

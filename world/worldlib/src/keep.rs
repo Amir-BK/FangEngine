@@ -47,6 +47,7 @@ use crate::game::Game;
 use crate::grove::GroveTree;
 use crate::housewalk::Cut;
 use crate::logs::{Log, Off, FALLS};
+use crate::roofs::{self, RoofHole};
 use crate::survive_camp::{self, Store};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
@@ -112,6 +113,11 @@ fn wall_of(w: &mut SplitWhitespace) -> Option<WallHole> {
     let (lot_x, lot_y) = (number(w)?, number(w)?);
     let cut = cut_of(w)?;
     Some(WallHole { lot_x: lot_x, lot_y: lot_y, cut: cut, left: number(w)? })
+}
+
+fn hole_of(w: &mut SplitWhitespace) -> Option<RoofHole> {
+    let h = RoofHole { lot_x: number(w)?, lot_y: number(w)?, a: number(w)?, f: number(w)?, ua: number(w)?, uf: number(w)?, long: number(w)?, wide: number(w)? };
+    if h.is_sound() { Some(h) } else { None }
 }
 
 // A piece that could stand so: no more stages than there are, as strong as they are, and no more brought than the next one takes.
@@ -289,6 +295,7 @@ impl World {
         let blocks = self.blocks.list.clone();
         let mut doors = self.doors.list.clone();
         let mut walls = self.doors.holes.clone();
+        let mut open = self.doors.roofs.clone();
         let mut pieces = self.doors.wrecks.clone();
         let mut forts = self.doors.forts.clone();
         forts.retain(|f| self.is_kept(f.x, f.y));
@@ -296,13 +303,14 @@ impl World {
         let lots: Vec<(f64, f64)> = forts.iter().map(|f| (f.lot_x, f.lot_y)).collect();
         doors.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         walls.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
+        open.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         pieces.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         self.reset_doors();
-        self.put_kept(blocks, doors, walls, pieces, forts);
+        self.put_kept(blocks, doors, walls, open, pieces, forts);
     }
 
     // Puts what was kept into a world that has nothing of the kind.
-    fn put_kept(&mut self, blocks: Vec<Built>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, pieces: Vec<Wreck>, forts: Vec<Fort>) {
+    fn put_kept(&mut self, blocks: Vec<Built>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, open: Vec<RoofHole>, pieces: Vec<Wreck>, forts: Vec<Fort>) {
         for b in blocks {
             self.blocks.add(b);
         }
@@ -314,12 +322,17 @@ impl World {
         for r in walls.iter() {
             lots.push((r.lot_x, r.lot_y));
         }
+        for r in open.iter() {
+            lots.push((r.lot_x, r.lot_y));
+        }
         for r in pieces.iter() {
             lots.push((r.lot_x, r.lot_y));
             self.plan_again(r.lot_x, r.lot_y);
         }
         self.doors.list = doors;
         self.doors.holes = walls;
+        self.doors.roofs = open;
+        self.doors.roofs.truncate(roofs::MOST);
         self.doors.wrecks = pieces;
         for f in forts {
             lots.push((f.lot_x, f.lot_y));
@@ -367,6 +380,11 @@ impl Game {
         for r in w.doors.holes.iter() {
             if lot(r.lot_x, r.lot_y) {
                 s.push_str(&format!("wall {} {} {} {}\n", r.lot_x, r.lot_y, cut_text(&r.cut), r.left));
+            }
+        }
+        for h in w.doors.roofs.iter() {
+            if lot(h.lot_x, h.lot_y) {
+                s.push_str(&format!("roof {} {} {} {} {} {} {} {}\n", h.lot_x, h.lot_y, h.a, h.f, h.ua, h.uf, h.long, h.wide));
             }
         }
         for f in w.doors.forts.iter() {
@@ -441,6 +459,7 @@ impl Game {
         let mut blocks: Vec<Built> = Vec::new();
         let mut doors: Vec<DoorRecord> = Vec::new();
         let mut walls: Vec<WallHole> = Vec::new();
+        let mut roofs: Vec<RoofHole> = Vec::new();
         let mut pieces: Vec<Wreck> = Vec::new();
         let mut felled: Vec<edits::Removal> = Vec::new();
         let mut ruined: Vec<(f64, f64)> = Vec::new();
@@ -470,6 +489,7 @@ impl Game {
                 "block" => blocks.extend(block_of(&mut w)),
                 "door" => doors.extend(door_of(&mut w)),
                 "wall" => walls.extend(wall_of(&mut w)),
+                "roof" => roofs.extend(hole_of(&mut w)),
                 "piece" => pieces.extend(piece_of(&mut w)),
                 "fort" => forts.extend(fort_of(&mut w)),
                 "prop" => {
@@ -512,7 +532,7 @@ impl Game {
         if built == 0 {
             return 0;
         }
-        self.world.put_kept(blocks, doors, walls, pieces, forts);
+        self.world.put_kept(blocks, doors, walls, roofs, pieces, forts);
         // (before what lies about, some of which lies on their rubble)
         self.world.raze_again(&ruined, (self.ch.x, self.ch.y));
         // a log without its `felled` line is dropped, and one whose tree the world does not take away
