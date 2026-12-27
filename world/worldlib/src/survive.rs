@@ -20,11 +20,11 @@ use worldgen::edits::Edits;
 
 use crate::bikes::{self, Riding};
 use crate::boats::Boats;
+use crate::cam::Cam;
 use crate::cars::Cars;
 use crate::character::{Boom, Character, SWIM_IN};
 use crate::clock::Clock;
 use crate::flight::Flight;
-use crate::game::Cam;
 use crate::housechange::HouseChange;
 use crate::lying;
 use crate::obstacle::Obstacle;
@@ -32,6 +32,7 @@ use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
 use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
+use crate::survive_collapse::Collapses;
 use crate::survive_build::Building;
 use crate::survive_craft::Craft;
 use crate::survive_camp::Camp;
@@ -64,7 +65,7 @@ pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one count
 const STREAK_DRIVING: f64 = 9.0; // and at the wheel
 const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
 const SPOILS: u16 = 15; // rounds for as many from a car, and every other time a bandage
-const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
+pub(crate) const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
 const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
 const NEARLY: f64 = 32.0; // health below which bites do less,
 const NEARLY_BITES: f64 = 0.7;
@@ -130,6 +131,13 @@ pub enum EventKind {
     Shove,        // `amount` zombies pushed back
     Chop,         // a blow met a thing or a wall: what it is made of (survival::breaking)
     Breaks,       // and that gave way
+    TreeCreaks,   // a tree is nearly cut through: how high it is (game units), here and below
+    TreeFalls,    // it begins to fall, x y z is its foot
+    TreeDown,     // and has come down, x y z is the middle of its trunk
+    HouseGroans,  // so much of a house's walls is out that it will not take much more: how high it is (game units), below 0 if it is of wood, here and below
+    HouseCracks,  // it is about to come down (survival::collapse::CRACKS), x y z is the middle of its footprint
+    HouseFalls,   // and gives way
+    TreeSnaps,    // its trunk breaks there
     Placed,       // the player put a block there: its kind (survival::building)
     TakenBack,    // and took one away again
     CraftPlaced,  // placed a crafting blueprint: recipe id (a plan for a house: survive_fortify::EVENT and its kind, here and below)
@@ -140,7 +148,7 @@ pub enum EventKind {
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
-    Crash,        // the player's car ran into something, at `amount` units a second
+    Crash,        // the player's car ran into something, at `amount` units a second (or lost so much of its speed in it)
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
@@ -164,6 +172,20 @@ pub enum EventKind {
     NpcDied,      // or dies: its number
     NpcSays,      // or says something: survival::npcio::WARN ...
     NpcRaid,      // a band sets out to look for the player: how many
+    CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
+    CarBurns,     // and the player sits in it while it burns
+}
+
+// What a blow to the player came from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Blow {
+    Zombies,
+    Person,
+    Tree,
+    House,
+    Fire,
+    Fall,
+    Crash, // the car they sat in stopped too fast
 }
 
 #[derive(Clone, Copy)]
@@ -353,6 +375,7 @@ pub struct Survival {
     pub director: Director,
     pub stalk: Stalk,
     gasped: f64,          // when the player last got a moment to get away
+    pub blow: Blow,       // what the last blow to the player came from (for the screen: it says what killed one)
     pub leap: Option<Leap>,    // out of a window,
     pub leap_at: Option<Leap>, // the one E, held, would take
     pub leap_hold: Option<f64>, // the seconds it has been held for that
@@ -360,6 +383,7 @@ pub struct Survival {
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub breaking: Breaking,
+    pub collapse: Collapses, // houses that give way (survive_collapse.rs)
     pub building: Building,
     pub craft: Craft,
     pub fort: Fortify,
@@ -459,7 +483,7 @@ impl Survival {
             sights: Sights::new(),
             steady: Steady::new(),
             loot: Loot::new(seed),
-            wildlife: crate::wildlife::Wildlife::new(),
+            wildlife: crate::wildlife::Wildlife::without_animals(),
             door: None,
             barring: None,
             slip: None,
@@ -477,6 +501,7 @@ impl Survival {
             director: Director::new(seed ^ 0xd12ec),
             stalk: Stalk::new(seed ^ 0x57a1c),
             gasped: -1.0e9,
+            blow: Blow::Zombies,
             leap: None,
             leap_at: None,
             leap_hold: None,
@@ -484,6 +509,7 @@ impl Survival {
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             breaking: Breaking::new(),
+            collapse: Collapses::new(),
             building: Building::new(),
             craft: Craft::new(),
             fort: Fortify::new(),
@@ -594,6 +620,7 @@ impl Survival {
         // E and the bag work on a bicycle that stands
         let stands = self.ride.map_or(false, |r| r.speed < bikes::REST);
         let was_in = self.player.indoors && self.player.on_foot; // (before this frame, in which its house may be another)
+        let before = (self.player.x, self.player.y, self.player.z);
         self.player.x = ch.x;
         self.player.y = ch.y;
         self.player.z = ch.z;
@@ -614,6 +641,7 @@ impl Survival {
                     self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
                 }
             }
+            self.car_step(world, c, dt);
         }
         self.player.loud = 0.0;
         if let Some(b) = boats {
@@ -734,6 +762,7 @@ impl Survival {
                 self.needs.hurt(harm);
                 if self.needs.dead() {
                     self.needs.end = End::Killed;
+                    self.blow = Blow::Fall;
                 }
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, harm);
             }
@@ -762,6 +791,7 @@ impl Survival {
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
+        self.collapse_falls(world, ch, before);
         self.follow_houses(world, ch, was_in);
         self.follow_furniture(world);
         self.stalk_step(&s, world);
@@ -775,6 +805,7 @@ impl Survival {
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
+        self.timber_step(world);
         let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && !self.player.lying && !self.lie_between && pressed & KEY_G != 0;
         self.fire_step(&s, world, thrown);
         self.door = None;
@@ -845,6 +876,7 @@ impl Survival {
         self.rounds_step(dt, world);
         // (after all that may have moved, taken or let fall something: the garments that the window shows with their grids)
         self.show_lying();
+        self.collapse_ask(world); // after all the step's blows
         // the figure wears what is worn (what was chosen for it gives the colours)
         ch.wear(crate::clothes::worn(&self.bag.list, &ch.chosen));
         // last, so that whoever was hit in this step is already falling in this frame's picture
@@ -888,7 +920,8 @@ impl Survival {
         }
         self.foes.follow_houses(world, &mut change);
         self.loot_follow_houses(world, &mut change);
-        if self.caught_in && self.player.on_foot && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
+        // (on the rubble of a house that came down one falls to it, as on any: game.rs)
+        if self.caught_in && self.player.on_foot && !world.ruins.over(ch.x, ch.y) && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
             ch.z = world.floor_under(ch.x, ch.y, ch.z);
             ch.drop = 0.0;
             self.player.z = ch.z;
@@ -1095,10 +1128,18 @@ impl Survival {
         self.events.push(Event { kind: kind, x: x, y: y, z: z, amount: amount });
     }
 
-    // A blow from (from_x, from_y, from_z); `bleed`: it leaves a bleeding stack.
+    // A blow of a zombie's from (from_x, from_y, from_z); `bleed`: it leaves a bleeding stack.
     pub fn hurt_player(&mut self, damage: f64, from_x: f64, from_y: f64, from_z: f64, bleed: bool) {
+        self.hurt_player_by(Blow::Zombies, damage, [from_x, from_y, from_z], bleed);
+    }
+
+    // The same, of `what`.
+    pub fn hurt_player_by(&mut self, what: Blow, damage: f64, from: [f64; 3], bleed: bool) {
         if self.dead {
             return;
+        }
+        if !self.needs.dead() {
+            self.blow = what;
         }
         // a blow gets one up (hunger, thirst and the like do not come this way)
         self.lying = false;
@@ -1120,7 +1161,7 @@ impl Survival {
         if bleed {
             self.needs.bleed();
         }
-        self.event(EventKind::Hurt, from_x, from_y, from_z, damage);
+        self.event(EventKind::Hurt, from[0], from[1], from[2], damage);
     }
 
     // The weapon in hand (weapon::*).
@@ -1256,6 +1297,15 @@ impl Survival {
         }
         if word == "npc" {
             return Some(self.npc_command(arg));
+        }
+        if word == "animals" {
+            let on = match arg {
+                "on" => true,
+                "off" => false,
+                _ => return Some("animals on|off".to_string()),
+            };
+            self.wildlife.set_on(on);
+            return Some(if on { "animals live here" } else { "no animals" }.to_string());
         }
         if word == "heal" {
             self.needs = Needs::new();

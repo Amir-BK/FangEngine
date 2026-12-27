@@ -33,6 +33,8 @@ use crate::spv;
 use crate::sys::*;
 
 mod grove; // branching trees in great number
+mod puff; // soft dust, smoke and flames
+pub use puff::MOST_PUFFS;
 pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS}; // the block of the time of day (Gpu::look_day)
@@ -73,8 +75,9 @@ const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
 const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
 const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin without the look
-const BOUND_LEAVES: u32 = 9; // ... and their leaves
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
+const BOUND_PUFF: u32 = 9; // the look's dust, smoke and flames (puff.rs); no twin without the look
+const BOUND_LEAVES: u32 = 10; // the leaves of those trees (grove.rs)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -318,6 +321,7 @@ pub struct Gpu {
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
     grove: grove::GroveBuffer, // the frame's records of the branching trees
+    puffs: puff::PuffBuffer,   // and of the dust, smoke and flames
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -577,6 +581,7 @@ impl Gpu {
             textures: Vec::new(),
             tex_free: Vec::new(),
             grove: grove::GroveBuffer::off(),
+            puffs: puff::PuffBuffer::off(),
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -3684,6 +3689,7 @@ impl Gpu {
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
         self.grove.used = 0;
+        self.puffs.used = 0;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.bound_vb_block = usize::MAX;
@@ -4892,6 +4898,7 @@ impl Drop for Gpu {
             self.destroy_post();
             self.destroy_look();
             self.destroy_grove();
+            self.destroy_puffs();
             self.destroy_sprites();
             self.compute.destroy();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);

@@ -11,7 +11,8 @@
 use fang::anim::{Pose, Skeleton};
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI};
 
-use crate::survive_held::{bone_frame, point_palm, shoulders, turn, PALM};
+use crate::reach::{bone_frame, point_palm, shoulders, turn, PALM};
+
 
 const SPINE: [usize; 3] = [1, 2, 3];
 const CHEST: usize = 3;

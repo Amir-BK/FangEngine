@@ -12,13 +12,13 @@ use worldgen::terrain::Ctx;
 
 use worldgen::houseplanner::house_plan;
 use crate::barn;
+use crate::pieces::furniture_stamp;
 use crate::survive_fortify::Board;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::flats;
 use crate::furniture::piece_box;
 use crate::ladders::Mount;
 use crate::premises;
-use crate::shelves::furniture_stamp;
 use crate::sites;
 use crate::stairlooks;
 use crate::stairs;

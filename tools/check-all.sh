@@ -4,7 +4,7 @@
 #   --branch: what a branch runs before it is merged, 3 min (7 beside much other work): the builds, layouts, engine, flight and default pictures, and the STEPs named
 #   --only: just the STEPs named, by the names it prints (check-frames uses the builds that are there)     --quick skips the proofs and what is for the multiplayer server
 #   without a switch: everything; that is the daily run's job (tools/check-daily.sh)
-# Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the engine without the world, the proofs, the multiplayer server, its clients and its chunks for many players, the three-way checks
+# Steps: that worldlib's modules use only what is in their layer or below, the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the engine without the world, the proofs, the multiplayer server, its clients and its chunks for many players, the three-way checks
 # (flight, air, survival, edits, civic, weather), faces that share a plane, places to land on the island, the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
 # The whole output is in build/check-all.log. Checkouts may run this at the same time: what they share (the standard library cache,
 # the proof workspace) is locked in the scripts that use it. Run only one per checkout: they share its build/ folder.
@@ -16,7 +16,7 @@ usage() { echo "usage: check-all.sh [--quick | --branch [STEP ...] | --only STEP
 case "${1:-}" in
   "") ;;
   --quick) QUICK=1; [ $# = 1 ] || usage ;;
-  --branch) shift; WANT=" build-vk build-vk-O3 check-vk-layout check-engine strip check-flight build-vk-rustc build-world-rustc check-frames $* " ;;
+  --branch) shift; WANT=" check-layers build-vk build-vk-O3 check-vk-layout check-engine strip check-flight build-vk-rustc build-world-rustc check-frames $* " ;;
   --only) shift; [ $# -gt 0 ] || usage; WANT=" $* " ;;
   *) usage ;;
 esac
@@ -51,6 +51,7 @@ no_warnings() { ! grep -ai 'warning' "$OUT" | grep -v 'this code is specialized'
 proved() { grep -q '^bazel build exit status: 0;' "$OUT" && ! grep -q '^NOT PROVED' "$OUT"; }
 lin() { bash tools/wsl.sh "$@"; }
 
+step check-layers ok node tools/check-layers.mjs
 step build-vk ok lin tools/build-vk.sh
 step build-vk-O3 no_warnings lin tools/build-vk.sh -O3
 step check-vk-layout ok lin tools/check-vk-layout.sh

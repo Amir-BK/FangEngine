@@ -20,10 +20,12 @@ use worldgen::furnish::front_of;
 use worldgen::furnish::{stands_on, Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
+pub use crate::pieces::piece_key;
+pub(crate) use crate::pieces::{mix, place_hash};
+use crate::digest::Mix;
 use crate::doorways::Seeker;
 use crate::character::Boom;
 use crate::character::Character;
-use crate::fingerprint::Mix;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
@@ -88,7 +90,7 @@ pub struct Loot {
     pub shelves: Shelves,             // the things and fronts of the houses
     pub(crate) started: bool,         // the things near the start are there
     target: Option<Target>,           // what E would do
-    source: Option<Target>,           // of the search or the window
+    pub(crate) source: Option<Target>, // of the search or the window
     pending: Vec<Stack>,              // what the search under way will find
     from_x: f64,                      // where it began
     from_y: f64,
@@ -187,15 +189,6 @@ impl Loot {
     }
 }
 
-pub(crate) fn mix(a: u32, b: u32) -> u32 {
-    let mut h = a ^ b.wrapping_mul(0x9E3779B1);
-    h ^= h >> 16;
-    h = h.wrapping_mul(0x85EBCA6B);
-    h ^= h >> 13;
-    h = h.wrapping_mul(0xC2B2AE35);
-    h ^ (h >> 16)
-}
-
 // The loot seed of a house in a game with this seed: the game's and the lot's.
 pub fn house_seed(seed: u32, world: &World, spec: &HouseSpec) -> u32 {
     mix(seed, housewalk::house_seed(&world.seed, spec))
@@ -270,21 +263,6 @@ pub fn placed_room_kind(spec: &HouseSpec, plan: &HousePlan, p: &Piece) -> u8 {
         ROOM_HALL
     } else {
         plan.floors[p.floor].rooms[p.room].kind
-    }
-}
-
-pub(crate) fn place_hash(p: &Piece) -> u32 {
-    let tenth = |v: f64| (v * 10.0).round() as i64 as u32;
-    mix(mix(mix(p.floor as u32 + 1, p.kind as u32 + 1), tenth(p.x)), tenth(p.y))
-}
-
-// The number a piece's contents are kept under (Key::n): its place in the house's list for one of the seed's; for one a file placed,
-// whose place in the list goes by the other lines, its storey, kind and place, with the top bit set.
-pub fn piece_key(n: usize, p: &Piece) -> u32 {
-    if p.state == PLACED {
-        0x8000_0000 | place_hash(p)
-    } else {
-        n as u32
     }
 }
 

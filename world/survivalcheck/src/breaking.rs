@@ -24,7 +24,7 @@ use worldlib::survive::EventKind;
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
-fn arm(g: &mut Game, id: item::ItemId) {
+pub(crate) fn arm(g: &mut Game, id: item::ItemId) {
     let s = survival_mut(g);
     let _ = s.bag.lift(Cell::on(HANDS));
     let mut home = None;
@@ -37,7 +37,7 @@ fn arm(g: &mut Game, id: item::ItemId) {
 }
 
 // The figure at a place, looking along (fx, fy); `tilt` down is what a player does to look at something low.
-fn put(g: &mut Game, x: f64, y: f64, z: f64, fx: f64, fy: f64) {
+pub(crate) fn put(g: &mut Game, x: f64, y: f64, z: f64, fx: f64, fy: f64) {
     let yaw = atan2(-fx as f32, -fy as f32);
     g.ch.place(x, y, yaw);
     g.ch.z = g.world.stand(x, y, z);
@@ -52,7 +52,7 @@ fn calm(g: &mut Game, keys: u64, buttons: u8, frames: u32) -> u32 {
         survival_mut(g).foes.list.clear();
         survival_mut(g).needs = Needs::new();
         frame(g, &input(keys, buttons));
-        broken += seen(g, EventKind::Breaks);
+        broken += seen(g, EventKind::Breaks) + seen(g, EventKind::TreeFalls);
     }
     broken
 }
@@ -90,7 +90,7 @@ fn there(g: &Game, o: &Obstacle) -> bool {
 }
 
 // The nearest thing made of this with room to stand before it, and the way one then looks.
-fn find(g: &Game, stuff: u8, skip: usize) -> Option<(Obstacle, f64, f64, f64)> {
+pub(crate) fn find(g: &Game, stuff: u8, skip: usize) -> Option<(Obstacle, f64, f64, f64)> {
     let mut list: Vec<(f64, Obstacle, f64, f64, f64)> = Vec::new();
     let mut scratch = Vec::new();
     for i in 0..g.world.slots.len() {
@@ -157,7 +157,8 @@ fn things(c: &mut Check, g: &mut Game) {
             let removals = g.world.edits.removals.len();
             let n = blows(g, want + 6);
             let more = lying(g, left, o.x, o.y, 90.0) - before;
-            let gets: u32 = breaking::remains(stuff, size).iter().filter(|r| r.0 == left).map(|r| r.1 as u32).sum();
+            // (a tree's wood is in its log: timber.rs)
+            let gets: u32 = if stuff == breaking::TREE { 0 } else { breaking::remains(stuff, size).iter().filter(|r| r.0 == left).map(|r| r.1 as u32).sum() };
             let lines = g.world.edits.removals.len() - removals;
             c.line(n == want && !there(g, &o) && more == gets && lines <= 6, &format!("a {} breaks at blow {} of the {} ({} by the rules), and leaves {} {} ({} edits)", name, n, weapon::def(w).name, want, more, item::def(left).name, lines));
         }
@@ -219,7 +220,8 @@ fn things(c: &mut Check, g: &mut Game) {
             if let Some(s) = g.survival.as_mut() {
                 s.events.clear();
                 s.chip(world, [o.x - fx * o.hu, o.y - fy * o.hu, z], [fx, fy, 0.0], weapon::RIFLE);
-                gone = s.events.iter().any(|e| e.kind == EventKind::Breaks);
+                // (it is told of in the next step)
+                gone = !there(g, &o);
             }
             shots += 1;
         }
