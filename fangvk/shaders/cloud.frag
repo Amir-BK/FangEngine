@@ -303,8 +303,11 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
     if (t_in < t_end) {
         float horiz = max(length(ray.xz), 0.02);
         float mu = dot(ray, light);
-        float phase = 0.55 * henyey(mu, 0.55) + 0.45 * henyey(mu, -0.2);
-        phase = 0.60 + 0.40 * min(phase, 5.0);
+        // Per-octave Mie phase: sharper forward silver-lining peak on direct light, widening with each order of scattering.
+        float p0 = 0.42 + 0.58 * (0.78 * min(henyey(mu, 0.82), 11.0) + 0.22 * henyey(mu, -0.25));
+        float p1 = 0.52 + 0.48 * (0.65 * min(henyey(mu, 0.50), 4.0) + 0.35 * henyey(mu, -0.12));
+        float p2 = 0.68 + 0.32 * henyey(mu, 0.20);
+        float away = 1.0 - smoothstep(0.0, 0.85, mu);
 #ifdef LOOK
         vec3 sun = lk_sun(light) * 0.78;
         vec3 up = lk_ambient(vec3(0.0, 1.0, 0.0));
@@ -331,6 +334,10 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
         bool inside = false;
         int empty = 0;
         float tau = 0.0;
+#ifdef LOOK
+        float far_vis = 1.0;
+        float sky_col = 0.0;
+#endif
         int lit_age = 0; // samples since the ray came into this cloud
         // One loop with one look at the field, whatever the look is for: a step, the search for a sliver or the way back to the surface. (As
         // loops of their own inside the step's they cost half the pass: all the pixels of a group wait for the one that is searching.)
@@ -388,6 +395,25 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
                     continue;
                 }
                 tau = sum * SHADING;
+#ifdef LOOK
+                vec3 here = eye + ray * at;
+                float span = c.v[8].y - c.v[8].x;
+                // Long-range cloud-on-cloud shadows beyond the ~164-unit local sun march, reading the shadow map's vertical column density (u_vol.g)
+                // so the sample's own cloud is not double-counted and high sun naturally leaves the cloud layer.
+                float far_tau = 0.0;
+                vec3 fp1 = here + light * 260.0;
+                if (fp1.y < c.v[8].y + SWING) {
+                    float w1 = 1.0 - smoothstep(c.v[8].x + 0.45 * span, c.v[8].y + SWING, fp1.y);
+                    far_tau += textureLod(u_vol, fract(fp1.xz / PERIOD), 0.0).g * w1;
+                }
+                vec3 fp2 = here + light * 580.0;
+                if (fp2.y < c.v[8].y + SWING) {
+                    float w2 = 1.0 - smoothstep(c.v[8].x + 0.45 * span, c.v[8].y + SWING, fp2.y);
+                    far_tau += textureLod(u_vol, fract(fp2.xz / PERIOD), 0.0).g * (1.15 * w2);
+                }
+                far_vis = exp(-far_tau * 0.95);
+                sky_col = textureLod(u_vol, fract(here.xz / PERIOD), 0.0).g;
+#endif
             }
             if (mode == SURFACE) {
                 // halving: hi is in the cloud and lo is not
@@ -549,17 +575,40 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
             mode = STEP;
             // the light straight from the sun, and what has been scattered a few, some and many times: each reaches deeper than the last
             // (and turns a little blue on the way, as shade under an open sky does)
-            vec3 e = vec3(0.52 * phase * exp(-tau) + 0.36 * exp(-0.38 * tau)) + vec3(0.70, 0.96, 1.55) * (0.18 * exp(-0.10 * tau) + 0.05 * exp(-0.034 * tau));
-            e *= fold;
-            float open = mix(exp(-2.2 * deep * (1.0 - high)), 1.0, 0.30); // how much of the sky this place sees
+            float o0 = 0.52 * p0 * exp(-tau);
+            float o1 = 0.36 * p1 * exp(-0.38 * tau);
+            float o2 = 0.18 * p2 * exp(-0.10 * tau);
+            float o3 = 0.05 * exp(-0.034 * tau);
+#ifdef LOOK
+            o0 *= far_vis;
+            o1 *= far_vis;
+            o2 *= mix(1.0, far_vis, 0.40);
+            o3 *= mix(1.0, far_vis, 0.20);
+#endif
+            vec3 e = vec3(o0 + o1) + vec3(0.70, 0.96, 1.55) * (o2 + o3);
+            // Beer-Powder dark-edge relief when looking away from the sun; eased out towards it so silver linings stay bright
+            float powder = 1.0 - exp(-2.2 * tau);
+            float eff_fold = mix(fold, mix(0.84, 1.0, fold), 0.45);
+            e *= mix(1.0, 0.32 + 1.25 * powder, 0.62 * away) * eff_fold;
             float h = level;
 #ifdef LOOK
-            vec3 ambient = mix(under, over, smoothstep(0.0, 0.55, h));
-#else
-            vec3 ambient = mix(c.v[11].rgb, c.v[12].rgb, smoothstep(0.0, 0.55, h));
+            float occ = max(deep, sky_col);
+            float open = mix(exp(-2.0 * occ * (1.0 - high)), 1.0, 0.22);
+            vec3 ground_albedo = vec3(0.42, 0.35, 0.22);
+#ifdef LK_TIME
+            if (day.air.y > 0.0) {
+                ground_albedo = mix(ground_albedo, vec3(0.55, 0.58, 0.62), day.air.y);
+            }
 #endif
+            vec3 bounce = (lk_ambient(vec3(0.0, -1.0, 0.0)) * 0.28 + ground_albedo * sun * (0.26 * smoothstep(0.0, 0.35, light.y)))
+                * (1.0 - smoothstep(0.0, 0.50, h)) * (0.45 + 0.55 * (1.0 - sky_col));
+            vec3 ambient = mix(under, over, smoothstep(0.0, 0.55, h)) * (1.1 - 0.2 * d) * open * eff_fold + bounce;
+#else
+            float open = mix(exp(-2.2 * deep * (1.0 - high)), 1.0, 0.30); // how much of the sky this place sees
+            vec3 ambient = mix(c.v[11].rgb, c.v[12].rgb, smoothstep(0.0, 0.55, h));
             // thin stuff glows, thick is grey: what gives the flat base its form
-            ambient *= (1.1 - 0.2 * d) * open * fold;
+            ambient *= (1.1 - 0.2 * d) * open * eff_fold;
+#endif
 #ifdef LOOK
 #ifdef LK_TIME
             float far_off = lk_haze_share(at, c.v[6].w, c.v[7].w);
