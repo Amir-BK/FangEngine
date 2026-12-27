@@ -144,7 +144,7 @@ fn draw_floor(b: &mut Batch, pal: &Pal, plan: &HousePlan, pieces: &Vec<Piece>, w
             if p.floor != k {
                 continue;
             }
-            let at = Place { x: ox, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: -(k as f64) * storey, storey: storey };
+            let at = Place { x: ox, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: -(k as f64) * storey, storey: storey, used: 0 };
             add_piece(b, p, &at, pal);
         }
     }
@@ -246,7 +246,7 @@ fn draw_close(b: &mut Batch, pal: &Pal, kind: u8, house: u32, size: usize, tint:
         let (cx, cy) = ((i % 2) as f64 * cell_x + cell_x * 0.5, (i / 2) as f64 * cell_y + cell_y * 0.5);
         let a = (TURNS[i] as f32) * PI / 180.0;
         let (ca, sa) = (fang::math::cos(a) as f64, fang::math::sin(a) as f64);
-        let at = Place { x: cx, y: cy, ux: -ca, uy: -sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
+        let at = Place { x: cx, y: cy, ux: -ca, uy: -sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY, used: 0 };
         let p = piece_of(kind, (w, d, h), 0.0, 0.0, 0.0, house, tint);
         if open && opens(kind) {
             add_hollow(b, &p, &at, pal);
@@ -268,7 +268,7 @@ fn draw_looks(b: &mut Batch, pal: &Pal, kind: u8, house: u32) -> (f64, f64, f64)
     let (cell_x, cell_y) = (w.max(d) * 1.2 + 3.0, d.max(h) * 1.25 + 3.0);
     let (ca, sa) = (fang::math::cos(0.2) as f64, fang::math::sin(0.2) as f64);
     for i in 0..12 {
-        let at = Place { x: (i % 4) as f64 * cell_x + cell_x * 0.5, y: (i / 4) as f64 * cell_y + cell_y * 0.5, ux: -ca, uy: -sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
+        let at = Place { x: (i % 4) as f64 * cell_x + cell_x * 0.5, y: (i / 4) as f64 * cell_y + cell_y * 0.5, ux: -ca, uy: -sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY, used: 0 };
         add_piece(b, &piece_of(kind, (w, d, h), 0.0, 0.0, 0.0, house, i as u32), &at, pal);
     }
     let (sx, sy) = (cell_x * 4.0, cell_y * 3.0);

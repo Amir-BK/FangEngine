@@ -37,7 +37,7 @@ pub struct Command {
     pub when: When,
 }
 
-pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
+pub const GROUPS: [&str; 8] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "BREAK", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
 pub const COMMANDS: [Command; 50] = [
@@ -65,17 +65,17 @@ pub const COMMANDS: [Command; 50] = [
     Command { group: "FIGHT", word: "siege", usage: "N", when: When::Hunts, help: "N gather round the house you are in; siege end ends it" },
     Command { group: "FIGHT", word: "stalker", usage: "", when: When::Hunts, help: "something follows you" },
     Command { group: "FIGHT", word: "crate", usage: "", when: When::Crates, help: "a supply crate is dropped" },
-    Command { group: "FIGHT", word: "boom", usage: "KIND X Y", when: When::Survival, help: "it goes up where you look, or at X Y: grenade, pipe, charge, gas, fuel, crash" },
+    Command { group: "BREAK", word: "boom", usage: "KIND X Y", when: When::Survival, help: "it goes up where you look, or at X Y: grenade, pipe, charge, gas, fuel, crash" },
     Command { group: "FIGHT", word: "tower", usage: "on or off", when: When::Beacon, help: "the radio tower's power" },
     Command { group: "FIGHT", word: "fly", usage: "", when: When::Survival, help: "fly freely, and back" },
     Command { group: "FIGHT", word: "onslaught", usage: "", when: When::Open, help: "the zombie horde begins (O)" },
     Command { group: "BUILD", word: "place", usage: "THING X Y turn D size S", when: When::Always, help: "put a thing where you look, or at X Y" },
     Command { group: "BUILD", word: "remove", usage: "KIND X Y within R", when: When::Always, help: "take away what you look at, or what is there" },
-    Command { group: "BUILD", word: "fell", usage: "X Y turn D", when: When::Always, help: "the tree you look at falls, or the one at X Y" },
-    Command { group: "BUILD", word: "raze", usage: "X Y", when: When::Always, help: "the house you look at comes down, or the one at X Y" },
-    Command { group: "BUILD", word: "burn", usage: "X Y wide W", when: When::Survival, help: "set alight what you look at, or what is at X Y" },
-    Command { group: "BUILD", word: "hole", usage: "X Y turn D long L wide W", when: When::Always, help: "a hole in the roof of the house you look at, or over X Y" },
-    Command { group: "BUILD", word: "wreck", usage: "X Y PERCENT SECONDS", when: When::Survival, help: "the car at X Y, or the one you drive, is so much whole; SECONDS dead" },
+    Command { group: "BREAK", word: "fell", usage: "X Y turn D", when: When::Always, help: "the tree you look at falls, or the one at X Y" },
+    Command { group: "BREAK", word: "raze", usage: "X Y", when: When::Always, help: "the house you look at comes down, or the one at X Y" },
+    Command { group: "BREAK", word: "burn", usage: "X Y wide W", when: When::Survival, help: "set alight what you look at, or what is at X Y" },
+    Command { group: "BREAK", word: "hole", usage: "X Y turn D long L wide W", when: When::Always, help: "a hole in the roof of the house you look at, or over X Y" },
+    Command { group: "BREAK", word: "wreck", usage: "X Y PERCENT SECONDS", when: When::Survival, help: "the car at X Y, or the one you drive, is so much whole; SECONDS dead" },
     Command { group: "BUILD", word: "what", usage: "", when: When::Always, help: "what you look at" },
     Command { group: "BUILD", word: "undo", usage: "", when: When::Always, help: "take back the last change to the world" },
     Command { group: "BUILD", word: "save", usage: "FILE", when: When::Always, help: "write the changes; no FILE: where they came from" },

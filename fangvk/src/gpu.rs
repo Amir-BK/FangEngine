@@ -78,6 +78,7 @@ const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin wi
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
 const BOUND_PUFF: u32 = 9; // the look's dust, smoke and flames (puff.rs); no twin without the look
 const BOUND_LEAVES: u32 = 10; // the leaves of those trees (grove.rs)
+const BOUND_PLANTS_FAR: u32 = 11; // the plants through a scope (look.rs draw_plants_far)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -3860,6 +3861,17 @@ impl Gpu {
         for k in 0..6 {
             let p = self.planes[k];
             if p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < -r {
+                return false;
+            }
+        }
+        true
+    }
+
+    // The same for a box along the axes: its middle, and half of its sides.
+    pub fn box_in_view(&self, c: Vec3, half: Vec3) -> bool {
+        for k in 0..6 {
+            let p = self.planes[k];
+            if p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < -(p[0].abs() * half.x + p[1].abs() * half.y + p[2].abs() * half.z) {
                 return false;
             }
         }

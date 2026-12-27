@@ -199,9 +199,62 @@ the smooth shapes. But the picture in a scope is narrow, 8 times magnified a six
 The main thread executes 6 to 12% more instructions a frame while one looks through the scope. The longer lists of the far tiles cost 0.55 thousand million instructions once, over the 10,000 tiles made at a start, and 13 to 25 MB of memory (of 1.3 GB), on foot too.
 
 **What it does not do.** Fine leaves glitter more than large pieces did. With the view turning a pixel a frame, so many pixels in a thousand of the trees' change by more than 30 of 255 from one frame to the next: 358 on foot; through the scope
-at 900 m 432 (279 before) at 4 times and 265 (119) at 8 times; at 3 to 5 km 242 (132). Grass still ends 39 to 60 m from the eye, so the ground beyond is bare in the scope, as it was.
+at 900 m 432 (279 before) at 4 times and 265 (119) at 8 times; at 3 to 5 km 242 (132).
 
 Without a scope the picture is the same: 51 of 51 views have the same bits on the built-in Radeon and the six compared on the RTX 5080 too, among them the iron sights.
+
+### Grass and small plants
+
+Without a scope the plants of the ground end 39 to 84 m from the eye (`plants.rs`), so the ground was bare just where one aims. While one looks through a scope `scopeplants.rs` draws the same plants in their place, out to 440 m,
+which is as far as the chunks are built with everything.
+
+- **They are made ahead.** One looks into the scope 0.2 s after the tap, and the plants of the 790 chunks round one take 0.4 to 0.6 ms each. So they are made from the moment on that somebody on foot has a gun with a scope in hand: two
+  chunks a frame, first those in a cone in front, which are done after 36 frames, then the others from near to far, in all some 400 frames. That is a count and not a time, so a replay has the same pictures. Walking brings a few new
+  chunks a second, at the rim, where plants have no height yet. A chunk that comes while one looks grows out of the ground in 0.4 s; to see that, one has to raise the gun the moment it comes to hand and turn at once. A minute after
+  the gun is put away they are let go. They take some 36 MB on the card.
+- **How many stand goes by how far off they look**, and by nothing else (`plant.vert` with `FAR`): the blades of grass get fewer from where they look 21 m away, all else from 36 m, and the blades that are left are up to 4 times as wide,
+  so that the ground stays as green. So turning changes nothing, and walking and zooming change it evenly.
+- **Fewer triangles some way off** (`groundcover::far_template`): from where it looks 18 to 30 m away a blade is one triangle and not two or three. The plants of a tile change over one class of ranks after the other, never all at once. Ferns and
+  bushes keep their shape: with broad leaves in place of their many small ones they looked like maples and like heaps of dashes.
+- **Grass lies over grass.** In the open meadow at 8 times 17 million pixels of plants are drawn into a circle of 3 million. Three things make that affordable (added cost on the slope at 8 times): a fragment shader without `discard`, so that
+  the card drops what is hidden before it is shaded (1.26 to 0.96 ms); the plants come before the ground, which is dearer to shade and which they hide (0.77); and what hardly changes over a blade, the tones of the meadow, the clouds' shade,
+  the haze and where snow lies, is worked out once a corner and not once a pixel (0.34, and in snow another 0.22).
+- `groundcover::cover` asks once a chunk whether it is near a beach, not for each of 1,480 spots. It places the same plants (2,764 chunks compared, ten stretches of coast among them) in 34 to 60% of the time away from the coast. The
+  plants without a scope gain as much.
+
+**Cost** (RTX 5080, 3840x2160, 4x MSAA, old and new drawing by turns in one run, medians of 110 to 810 undisturbed frames each; the meadow as of `master` `24c7b4ec`, the others as of `6686872e`):
+
+| View | Times | GPU before, scene / frame, ms | Now | Triangles of plants |
+|---|---|---|---|---|
+| Open meadow, uphill, nothing but grass (the dearest found among 45 random places) | 4 | 4.01 / 5.56 | 4.75 / 6.32 | 0.9 M |
+| | 6 | 3.91 / 5.20 | 4.87 / 6.20 | 1.2 M |
+| | 8 | 4.04 / 5.07 | 4.95 / 6.03 | 1.2 M |
+| The same in the rain | 4 | 4.18 / 7.74 | 4.87 / 8.52 | 0.9 M |
+| | 6 | 4.08 / 6.44 | 5.04 / 7.48 | 1.2 M |
+| | 8 | 4.20 / 5.21 | 5.17 / 6.23 | 1.2 M |
+| The same in snow | 4 | 4.20 / 7.69 | 4.92 / 8.51 | 0.9 M |
+| | 6 | 4.05 / 6.40 | 5.06 / 7.47 | 1.2 M |
+| | 8 | 4.17 / 5.15 | 5.18 / 6.20 | 1.2 M |
+| A slope with trees | 4 | 3.93 / 5.48 | 4.24 / 5.81 | 0.9 M |
+| | 8 | 3.83 / 4.82 | 4.17 / 5.19 | 0.9 M |
+| In a wood with ferns | 4 | 4.76 / 6.39 | 5.00 / 6.65 | 1.0 M |
+| | 8 | 4.34 / 5.49 | 4.84 / 6.00 | 1.3 M |
+
+In a storm, in a blizzard and at night it is much the same: in the open meadow the frame takes 0.7 to 1.1 ms more. (In rain and snow the march through the thick clouds takes up to 2.7 ms
+of the frame, with the grass and without.) Fires and lamps are dearer in the grass than on the ground, as every pixel asks each of them: with 8 of them at night the meadow takes 0.8 to 1.2 ms
+more, with 48, the most there can be, 1.5 to 2.4. (Street lamps do not burn in survival.) Should that ever be too much, their light can be worked out once a corner too.
+
+For the 400 frames in which the plants are made the main thread needs 0.8 to 1.2 ms more a frame. After that no frame is long because of them: in four rounds of raising the scope, zooming, turning and lowering it no moment was dear in each.
+
+**What it does not do.** Beyond 440 m the ground is bare, as it was. Blades glitter more than bare ground: with the view turning a pixel a frame, 58, 68 and 87 of 1000 pixels of the open meadow change by more than 30 of 255 from one frame to
+the next at 4, 6 and 8 times (27, 19 and 19 before; the grass on foot 42); on the slope with trees it is as before (all under a clear sky). Like the plants on foot, they throw no shadows. Under full snow a
+meadow was plain white where the plants ended. Now blades stick out of the snow there as they do near by, so it is greyer through the scope than on foot.
+
+**In play** whoever lies in a meadow is harder to find through the scope than on bare ground: of bodies in the grass 90 to 215 m away it hides a third to four fifths, of those who stand less than a tenth. That holds for the player alone.
+Computer players and zombies see as far as before, whatever grows there.
+
+Without a scope, over iron sights too, the pictures have the same bits as before: 1,020 frames of 15 walks on the RTX 5080, in a storm, in rain, in snow and at night among them, and 105 frames
+in worlds without an island.
 
 ## The world
 

@@ -40,6 +40,9 @@ const FRAME: f64 = 8.0; // nothing that lies on a wall comes this near an openin
 
 // The colour of a wall where it is broken.
 pub(crate) fn core_colour(pal: &Pal, wall_mat: u8) -> Color {
+    if pal.rich && wall_mat == MAT_BRICK {
+        return pal.hex(0x6f5449); // (as brown as those bricks have gone)
+    }
     pal.hex(if wall_mat == MAT_SIDING { 0x9b8058 } else if wall_mat == MAT_BRICK { 0x8a5140 } else { 0xa8a092 })
 }
 
