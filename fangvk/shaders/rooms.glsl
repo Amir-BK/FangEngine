@@ -42,19 +42,22 @@ vec3 rm_piece(vec2 p, float freq) {
     return best;
 }
 
-// Is the paint gone at p? It goes in patches, more of them the higher `much` (0 to 1), whose edges are those of pieces, `freq` to a unit.
+// What breaks off goes in patches: the field that says where.
 float rm_worn(vec2 p) {
     return 0.65 * lk_noise(p + 57.0, 2.0) + 0.35 * lk_noise(p + 31.0, 8.0);
 }
 
-float rm_gone(vec2 p, float freq, float much, float pixel) {
-    float at = 0.80 - 0.32 * much;
-    float f = rm_worn(p);
-    if (f < at - 0.16) {
-        return 0.0;
-    }
-    return mix(smoothstep(at - 0.04, at + 0.04, f), step(at, rm_worn(rm_piece(p, freq).xy)), seen(1.0 / freq, pixel));
-}
+// What every finish is worked out from, once for all of them: a compiler copies a function into each place that calls it, and with these in the
+// wall, the floor and the ceiling a browser needed a third longer to get the shader ready.
+struct Wear {
+    float big; // slow to fine noise at the place
+    float mid;
+    float fine;
+    float grit;
+    float crack; // (not on floors)
+    float off;   // the paint, the plaster or the linoleum is gone, in pieces with straight edges
+    vec2 cell;   // of ceilings: the middle of the piece that the place is in
+};
 
 // Where water got in and dried: a tinge with a brown rim, where the field `f` is above `at`.
 vec3 rm_stain(vec3 c, float f, float at) {
@@ -118,17 +121,17 @@ float rm_tongue(vec2 p, float h, float strip, int salt, float ragged) {
 }
 
 // `p`: along the wall and up it; `h`: above the floor.
-vec3 rm_wall(vec3 col, int kind, int variety, vec2 p, float h, float pixel, inout float spec, inout float gloss) {
-    float big = lk_noise(p + 3.0, 1.0);
-    float mid = lk_noise(p + 19.0, 4.0);
-    float fine = lk_noise(p + 41.0, 16.0);
-    float grit = lk_noise(p + 5.0, 64.0);
+vec3 rm_wall(vec3 col, int kind, int variety, vec2 p, float h, Wear w, float pixel, inout float spec, inout float gloss) {
+    float big = w.big;
+    float mid = w.mid;
+    float fine = w.fine;
+    float grit = w.grit;
     float near = seen(0.0156, pixel);
     float mottle = 0.82 + 0.20 * big + 0.12 * (mid - 0.5) + 0.08 * (fine - 0.5) + 0.08 * near * (grit - 0.5);
     float age = 0.56 * big + 0.34 * mid + 0.10 * fine;
     vec3 lime = (kind == 0 ? col : RM_LIME) * mottle;
     lime = rm_stain(lime, age, 0.70);
-    lime *= 1.0 - 0.45 * rm_crack(p, pixel);
+    lime *= 1.0 - 0.45 * w.crack;
     vec3 c = lime;
     float skirt = 0.034;
     if (kind == 1 && h < 0.82) {
@@ -155,10 +158,9 @@ vec3 rm_wall(vec3 col, int kind, int variety, vec2 p, float h, float pixel, inou
         // oil paint to breast height, thick and shiny, over an older coat
         c = col * (mottle + 0.05);
         c *= 1.0 - 0.22 * smoothstep(0.55, 0.95, lk_noise(vec2(p.x * 16.0, p.y * 1.5), 1.0)) * smoothstep(0.35, 0.7, big); // what ran down it
-        float off = rm_gone(p, 20.0, 0.24 + 0.42 * exp(-9.0 * h), pixel);
-        c = mix(c, mix(RM_LIME * 0.80, RM_CEMENT, smoothstep(0.45, 0.60, mid)) * (0.85 + 0.3 * fine), off);
+        c = mix(c, mix(RM_LIME * 0.80, RM_CEMENT, smoothstep(0.45, 0.60, mid)) * (0.85 + 0.3 * fine), w.off);
         c = mix(c, col * 0.45, smoothstep(0.466, 0.468, h));
-        spec = 0.35 * (1.0 - off);
+        spec = 0.35 * (1.0 - w.off);
         gloss = 32.0;
     } else if (kind == 3 && h < 0.60) {
         // tiles of 15 cm, some cracked, some gone
@@ -180,8 +182,7 @@ vec3 rm_wall(vec3 col, int kind, int variety, vec2 p, float h, float pixel, inou
         skirt = 0.0;
     } else {
         // plaster fallen off the bricks or the laths
-        float off = rm_gone(p + 77.0, 11.0, 0.14 + 0.10 * exp(-5.0 * h), pixel);
-        c = mix(c, RM_CEMENT * (0.80 + 0.45 * fine + 0.2 * near * (grit - 0.5)), off);
+        c = mix(c, RM_CEMENT * (0.80 + 0.45 * fine + 0.2 * near * (grit - 0.5)), w.off);
     }
     // damp and dirt climb from the floor
     float tide = h - 0.13 * mid - 0.05 * fine;
@@ -342,12 +343,17 @@ vec3 rm_litter(vec3 c, vec2 p, float pixel, float much) {
 }
 
 // `p`: across the boards and along them.
-vec3 rm_floor(vec3 col, int kind, int variety, vec2 p, float pixel, inout float spec, inout float gloss) {
-    float big = lk_noise(p + 3.0, 1.0);
-    float mid = lk_noise(p + 19.0, 4.0);
-    float grit = lk_noise(p + 5.0, 64.0);
+vec3 rm_floor(vec3 col, int kind, int variety, vec2 p, Wear w, float pixel, inout float spec, inout float gloss) {
+    float big = w.big;
+    float mid = w.mid;
+    float grit = w.grit;
     float worn = smoothstep(0.40, 0.74, 0.55 * big + 0.45 * mid);
     float near = seen(0.0156, pixel);
+    // the grain of the wood; in parquet each square's runs across that of the next
+    vec2 square = p / 0.133;
+    ivec2 t = ivec2(floor(square));
+    bool turn = ((t.x + t.y) & 1) == 0;
+    float vein = lk_noise(kind == 1 ? (turn ? vec2(p.x * 40.0, p.y * 4.0) : vec2(p.y * 40.0, p.x * 4.0)) : vec2(p.x * 40.0, p.y * 2.0), 1.0);
     vec3 c;
     if (kind == 0) {
         // boards of 14 cm, painted once and walked bare
@@ -357,7 +363,6 @@ vec3 rm_floor(vec3 col, int kind, int variety, vec2 p, float pixel, inout float 
         float e = p.y / 1.15 + lk_hash(ivec2(int(k), 3));
         float ke = floor(e);
         float tone = lk_hash(ivec2(int(k), int(ke) + 17));
-        float vein = lk_noise(vec2(p.x * 40.0, p.y * 2.0), 1.0);
         float s = seen(0.047, pixel);
         vec3 bare = vec3(0.165, 0.142, 0.116) * (0.72 + 0.55 * vein);
         c = col * (1.0 + s * 0.26 * (tone - 0.5)) * (0.90 + 0.16 * big);
@@ -368,16 +373,12 @@ vec3 rm_floor(vec3 col, int kind, int variety, vec2 p, float pixel, inout float 
         gloss = 18.0;
     } else if (kind == 1) {
         // parquet in squares of five blocks, some of them gone
-        vec2 q = p / 0.133;
-        ivec2 t = ivec2(floor(q));
-        vec2 f = fract(q);
-        bool turn = ((t.x + t.y) & 1) == 0;
+        vec2 f = fract(square);
         float a = (turn ? f.x : f.y) * 5.0;
         float l = turn ? f.y : f.x;
         ivec2 id = ivec2(t.x * 7 + int(a), t.y * 5 + 31);
         float roll = lk_hash(id);
         float s = seen(0.027, pixel);
-        float vein = lk_noise(turn ? vec2(p.x * 40.0, p.y * 4.0) : vec2(p.y * 40.0, p.x * 4.0), 1.0);
         c = col * (0.84 + 0.18 * big) * (1.0 + s * (0.26 * (lk_hash(id + 7) - 0.5) + 0.20 * (vein - 0.5)));
         c = mix(c, vec3(0.160, 0.138, 0.110) * (0.8 + 0.4 * vein), 0.65 * worn);
         float joint = max(smoothstep(0.90, 0.96, abs(fract(a) - 0.5) * 2.0), smoothstep(0.970, 0.985, abs(l - 0.5) * 2.0));
@@ -398,9 +399,8 @@ vec3 rm_floor(vec3 col, int kind, int variety, vec2 p, float pixel, inout float 
         c = mix(c, vec3(0.170, 0.142, 0.110) * (0.8 + 0.4 * mid), 0.55 * worn);
         float seam = abs(fract(p.x / 0.5) - 0.5) * 0.5;
         c *= 1.0 - 0.5 * (1.0 - smoothstep(0.0012, 0.0036, seam)) * line_seen(0.003, pixel);
-        float off = rm_gone(p + 7.0, 9.0, 0.10, pixel);
-        c = mix(c, vec3(0.095, 0.078, 0.060) * (0.7 + 0.6 * lk_noise(vec2(p.x * 40.0, p.y * 2.0), 1.0)), off);
-        spec = 0.28 * (1.0 - worn) * (1.0 - off);
+        c = mix(c, vec3(0.095, 0.078, 0.060) * (0.7 + 0.6 * vein), w.off);
+        spec = 0.28 * (1.0 - worn) * (1.0 - w.off);
         gloss = 26.0;
     } else {
         // small fired tiles, brown and ochre or two greys, some cracked and some gone
@@ -418,27 +418,26 @@ vec3 rm_floor(vec3 col, int kind, int variety, vec2 p, float pixel, inout float 
     }
     // the dirt of years, dust and grit
     c *= 0.80 + 0.26 * smoothstep(0.15, 0.65, lk_noise(p + 29.0, 2.0));
-    c = mix(c, vec3(0.165, 0.150, 0.125), 0.30 * smoothstep(0.60, 0.95, 0.5 * lk_noise(p + 37.0, 8.0) + 0.5 * mid));
+    c = mix(c, vec3(0.165, 0.150, 0.125), 0.30 * smoothstep(0.60, 0.95, 0.5 * w.fine + 0.5 * mid));
     c *= 1.0 - 0.40 * near * smoothstep(0.82, 0.95, grit);
     return rm_litter(c, p, pixel, 0.055);
 }
 
 // `rain`: how much of it has come through, 0 to 3.
-vec3 rm_ceiling(vec3 col, int rain, vec2 p, float pixel) {
-    float big = lk_noise(p + 3.0, 1.0);
-    float mid = lk_noise(p + 19.0, 4.0);
-    float fine = lk_noise(p + 41.0, 16.0);
+vec3 rm_ceiling(vec3 col, int rain, vec2 p, Wear w, float pixel) {
+    float big = w.big;
+    float mid = w.mid;
+    float fine = w.fine;
     float f = 0.64 * big + 0.30 * mid + 0.06 * fine;
     vec3 c = col * (0.88 + 0.14 * big + 0.08 * (fine - 0.5));
-    c *= 1.0 - 0.45 * rm_crack(p, pixel);
+    c *= 1.0 - 0.45 * w.crack;
     if (rain > 0) {
         float at = 0.80 - 0.05 * float(rain);
         c = rm_stain(c, f, at);
         c = mix(c, c * vec3(0.80, 0.76, 0.68), smoothstep(at + 0.02, at + 0.20, f));
         // the plaster has come down off the laths where it was wet longest
         float s = seen(0.10, pixel);
-        vec2 q = rm_piece(p, 10.0).xy;
-        float g = 0.64 * lk_noise(q + 3.0, 1.0) + 0.36 * lk_noise(q + 19.0, 4.0);
+        float g = 0.64 * lk_noise(w.cell + 3.0, 1.0) + 0.36 * lk_noise(w.cell + 19.0, 4.0);
         float off = mix(smoothstep(at + 0.07, at + 0.13, f), step(at + 0.10, g), s) * smoothstep(at - 0.05, at + 0.03, f);
         float lath = smoothstep(0.10, 0.22, abs(fract(p.x / 0.0165) - 0.5)) * seen(0.0165, pixel);
         c = mix(c, vec3(0.120, 0.102, 0.080) * (0.55 + 0.75 * lath) * (0.8 + 0.4 * mid), off);
@@ -450,13 +449,50 @@ vec3 rm_ceiling(vec3 col, int rain, vec2 p, float pixel) {
 vec3 rm_finish(int what, vec3 col, vec3 tint, float along, float up, float y, int byte, float pixel, inout float spec, inout float gloss) {
     int kind = int(tint.b * 255.0 + 0.5) & 3;
     int variety = int(tint.g * 255.0 + 0.5) & 3;
-    if (what == ROOM_FLOOR) {
-        return rm_floor(col, kind, variety, vec2(along, up), pixel, spec, gloss);
-    }
-    if (what == ROOM_CEILING) {
-        return rm_ceiling(col, kind, vec2(along, up), pixel);
-    }
+    vec2 p = vec2(along, what == ROOM_WALL ? y : up);
     // (a hair below the floor is not the top of the storey below)
     float h = byte > 0 ? fract(y / ROOM_RUN - float(255 - byte) / 255.0 + 0.016) * ROOM_RUN - 0.02 : 0.60;
-    return rm_wall(col, kind, variety, vec2(along, y), h, pixel, spec, gloss);
+    Wear w;
+    w.big = lk_noise(p + 3.0, 1.0);
+    w.mid = lk_noise(p + 19.0, 4.0);
+    w.fine = lk_noise(p + 41.0, 16.0);
+    w.grit = what == ROOM_CEILING ? 0.5 : lk_noise(p + 5.0, 64.0);
+    w.crack = what == ROOM_FLOOR ? 0.0 : rm_crack(p, pixel);
+    // what breaks off here: pieces `freq` to a unit, 0 for nothing; the more of them the higher `much` (0 to 1)
+    vec2 from = p;
+    float freq = 0.0;
+    float much = 0.0;
+    if (what == ROOM_CEILING) {
+        freq = kind > 0 ? 10.0 : 0.0;
+    } else if (what == ROOM_FLOOR) {
+        if (kind == 2) {
+            from = p + 7.0;
+            freq = 9.0;
+            much = 0.10;
+        }
+    } else if (kind == 2 && h < 0.475) {
+        freq = 20.0;
+        much = 0.24 + 0.42 * exp(-9.0 * h);
+    } else if (!(kind == 1 && h < 0.82) && !(kind == 3 && h < 0.60)) {
+        from = p + 77.0;
+        freq = 11.0;
+        much = 0.14 + 0.10 * exp(-5.0 * h);
+    }
+    w.off = 0.0;
+    w.cell = p;
+    if (freq > 0.0) {
+        float at = 0.80 - 0.32 * much;
+        float f = what == ROOM_CEILING ? 1.0 : rm_worn(from);
+        if (f >= at - 0.16) {
+            w.cell = rm_piece(from, freq).xy;
+            w.off = mix(smoothstep(at - 0.04, at + 0.04, f), step(at, rm_worn(w.cell)), seen(1.0 / freq, pixel));
+        }
+    }
+    if (what == ROOM_FLOOR) {
+        return rm_floor(col, kind, variety, p, w, pixel, spec, gloss);
+    }
+    if (what == ROOM_CEILING) {
+        return rm_ceiling(col, kind, p, w, pixel);
+    }
+    return rm_wall(col, kind, variety, p, h, w, pixel, spec, gloss);
 }

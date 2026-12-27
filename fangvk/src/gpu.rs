@@ -2299,7 +2299,7 @@ impl Gpu {
             self.cloud.shade_mem = m;
             self.cloud.shade_view = v;
             let (layout, sets) = self.look_set();
-            self.cloud.create_look(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], layout, sets)?;
+            self.cloud.create_look(self.device, self.pipeline_cache, self.modules[2], layout, sets)?;
             self.look_shade(v);
         }
         Ok(())
@@ -3491,6 +3491,7 @@ impl Gpu {
         if self.in_frame {
             return Err("begin_frame called twice without end_frame".to_string());
         }
+        self.look_ready()?;
         self.sync_window()?;
         let slot = self.frame_slot;
         self.sync_slot_mirrors();

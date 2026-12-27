@@ -91,6 +91,9 @@ float line_seen(float width, float pixel) {
 
 #include "street.glsl"
 #include "rooms.glsl"
+#if !defined(ROAD) && !defined(THINGS)
+#define WALLS 1 // trees, plants, zombies, people and the far roads have none, and each of their pipelines is compiled by itself: without them it takes a browser a third less
+#endif
 
 // A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the
 // shallow to deep share. The water thins to the wet sand of the bed at its edge, along a line that noise makes of the mesh's straight
@@ -160,10 +163,12 @@ void main() {
     mat = shines ? mat - LIT : mat;
     // the walls, floors and ceilings of rooms have numbers that mean ground, bark and earth outdoors: nothing below is to take them for that
     int finish = 0;
+#ifdef WALLS
     if (indoor && (mat == ROOM_WALL || mat == ROOM_FLOOR || mat == ROOM_CEILING)) {
         finish = mat;
         mat = mat == ROOM_FLOOR ? WOOD : PLASTER;
     }
+#endif
 #ifdef WEATHER
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
         out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
@@ -238,9 +243,12 @@ void main() {
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
     float up = abs(n.y) > 0.98 ? dot(w.xz, flat_n) : w.y / sqrt(max(1.0 - n.y * n.y, 0.02));
 
+#ifdef WALLS
     if (finish != 0) {
         col = rm_finish(finish, col, v_color, along, up, w.y, grain, pixel, spec, gloss);
-    } else if (mat == SIDING) {
+    } else
+#endif
+    if (mat == SIDING) {
         // boards 18 cm high, each a little different, with a shadow under the lip of the one above
         float b = up / 0.06;
         float k = floor(b);
@@ -412,6 +420,7 @@ void main() {
         col *= 0.70 + 0.16 * a + 0.12 * b + 0.30 * seen(0.016, pixel) * (grain - 0.5);
         spec = 0.10;
         gloss = 12.0;
+#ifdef WALLS
     } else if (mat == GLASS && grain == 253) {
         // splinters left in a frame, too dirty to be seen through but in half of the samples
         col = vec3(0.150, 0.160, 0.145) * (0.55 + 0.8 * lk_noise(vec2(along, up), 16.0));
@@ -425,6 +434,7 @@ void main() {
         // glass bricks: with the grain 254 their side in the room, which shows the daylight that falls on the other
         glazed = grain == 254;
         col = rm_bricks(col, vec2(along, up), glazed, pixel, spec, gloss, mirror);
+#endif
     } else if (mat == GLASS) {
         col *= 0.10;
         mirror = 0.12 + 0.75 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
@@ -537,12 +547,14 @@ void main() {
     } else if (mat >= SKIN && mat <= SHEEN) {
         lk_person(mat, n, view, col, wrap, spec, gloss);
     }
+#ifdef WALLS
     if (grain > 0 && !indoor && abs(v_normal.y) < 0.3 && (mat == SIDING || mat == BRICK || mat == PLASTER || mat == CONCRETE || mat == TILE)) {
         float h = (fract(w.y / OUT_RUN - float(255 - grain) / 255.0 + 0.01) - 0.01) * OUT_RUN;
         col = rm_outside(mat, lk_linear(v_color), col, vec2(along, w.y), h, pixel);
     } else if (!indoor && (mat == SHINGLE && v_normal.y < 0.98 || mat == TILE && v_normal.y < 0.9995)) {
         col = rm_roof(col, vec2(along, up), pixel);
     }
+#endif
 
     if (mat == WATER) {
         vec3 c = water(pos, w, view, l, pixel);
