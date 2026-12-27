@@ -1,8 +1,8 @@
 # The world
 
 The game made with Fang: an endless procedural world to walk, drive, fly and survive in. The engine is `fang/`, `fangvk/`, `fangsound/`,
-`fangsynth/` and `rattlib/`, and never uses anything from here (`tools/check-engine.sh` checks that). What the world does, its switches and
-how to run it are in the [main README](../README.md); the designs are in [docs/design](../docs/design).
+`fangsynth/` and `rattlib/`, and never uses anything from here (`tools/check-engine.sh` checks that). What the world does, its keys, its switches and
+how to run it are in [the guide](GUIDE.md); the designs are in [docs/design](../docs/design).
 
 Each folder is one crate, built by name with the scripts in `tools/` (`bash tools/wsl.sh EXAMPLES=walkcheck tools/build-rustc.sh`). A program
 that uses a crate from here belongs here too, not in `examples/`.
