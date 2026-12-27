@@ -310,6 +310,8 @@ pub fn survey(c: &mut Check) {
     let mut g = new_game();
     survival_mut(&mut g).foes.nobody = true;
     survival_mut(&mut g).newcomer = false;
+    g.world.set_rich(true);
+    g.world.set_forest(true);
     wait(&mut g, 90);
     let grown = match sizes(&g) {
         Some(q) => q,
