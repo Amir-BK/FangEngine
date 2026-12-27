@@ -23,6 +23,17 @@ impl Held {
         Held { animals: Vec::new(), verts: Vec::new(), block_mesh: None, block_key: (0, 0, 0, 0, 0, 0), block_key_valid: false, block_batch: Batch::new() }
     }
 
+    // The black round a scope, before all that it hides, which is not shaded then (`draw` has it again, behind itself).
+    pub fn ring(&mut self, gpu: &mut Gpu, game: &Game) {
+        if let Some(s) = game.survival.as_ref().filter(|s| s.scope_shown()) {
+            let mut batch = Batch::new();
+            s.scope_props(game.ox, game.oy, &mut batch);
+            self.verts.clear();
+            push_batch(&batch, &mut self.verts);
+            gpu.draw_dynamic(&self.verts);
+        }
+    }
+
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
         let mut batch = Batch::new();
         match &game.survival {

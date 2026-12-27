@@ -1,0 +1,24 @@
+# Four survivors hold the runway's end against sixty at dusk. 16 s.
+island dead-signal km 10
+origin airfield
+time 18:20
+weather mist
+length 16
+person ann at 0 -3 gun rifle level elite side 1
+person bo at 1 0 gun shotgun level elite side 1
+person cy at 0 3 gun rifle level elite side 1
+person di at -1 6 gun pistol level elite side 1
+zombies 30 at 34 0 within 12
+zombies 30 at 52 0 within 14
+at 0 ann aim zombies
+at 0 bo aim zombies
+at 0 cy aim zombies
+at 0 di aim zombies
+at 2 ann fire zombies
+at 3 bo fire zombies
+at 2.4 cy fire zombies
+at 2.8 di fire zombies
+path push -7 -7 up 1.6, -5 -5 up 1.7, -4 -4 up 2
+shot 0 to 6 on push look 20 0 up 1 lens 28 aperture 2.8 focus ann shake 0.7
+shot 6 to 11 at 14 -5 up 0.6 look cy lens 40 aperture 2 shake 0.8
+shot 11 to 16 at -6 2 up 4 look 25 0 lens 30 shake 0.6

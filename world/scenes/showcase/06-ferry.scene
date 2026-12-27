@@ -1,0 +1,17 @@
+# The ferry with people on deck. 12 s.
+island dead-signal km 10
+origin ferry
+time 07:30
+weather windy
+length 12
+path out 330 -160, 330 0, 330 260
+path crane 300 -112 up 1.4, 296 -96 up 4, 292 -70 up 12
+vehicle boat ferry at 330 -160
+person cap in boat seat 0
+person a in boat seat 1
+person b in boat seat 2
+person c in boat seat 3
+person d in boat seat 4
+at 0 boat drive out speed 30 through
+shot 0 to 6 on crane look boat lens 50
+shot 6 to 12 ride boat 24 -16 8 look boat lens 26
