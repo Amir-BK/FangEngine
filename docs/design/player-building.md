@@ -280,7 +280,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `
 - **The door.** E opens it away from oneself and shuts it, unless somebody stands in it. B puts bars on, in 2 s, on the side one stands on, and only from there does E take them off. Bars do not mend a door that is worn.
 - **Zombies** come in by an open door, also when that is on the far side. Where all is shut they go to whatever takes least to get through and what lies on the way there, and beat on that. In the check a walker is in through a shut door in 21 s, a barred one in 40 s, and a bare window wall in 27 s.
   They do not climb in at built windows.
-- **Blasts, fire, aircraft, trees.** A blast takes of a piece what its distance to it says, with all of its stages. What is planks or studs outside burns, in 35 s and with all of its stages, and sets alight what is beside it; metal outside does not catch, but the floor under it does. An aeroplane or a helicopter breaks through walls as through a town house's. A falling tree
+- **Blasts, fire, aircraft, trees.** A blast takes of a piece what its distance to it says, with all of its stages. What is planks or studs outside burns, in 35 s and with all of its stages, and sets alight what is beside it; a metal wall does not catch, but lit from inside such a house loses its floor, its door and its windows. An aeroplane or a helicopter breaks through walls as through a town house's. A falling tree
   comes to lie on a wall and wears it. A car at speed goes through studs and planks, not through metal.
 - **Kept.** Pieces are `block` lines in `fang-base.txt`, as cubes are, and plans that something was brought to are `frame` lines.
 

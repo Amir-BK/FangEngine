@@ -981,6 +981,21 @@ fn burns(c: &mut Check, x: f64, y: f64) {
         survival_mut(&mut g).blaze.parts.clear();
     }
     c.line(left[0] == 0 && left[1] == n, "a hut of planks burns down from one corner, and one with metal on that wall does not catch there");
+    // lit from inside its floor burns away under it, and what has no metal; the metal walls stay
+    n = hut(&mut g, x, y, 3, HUNG, 2);
+    let metal = g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == WALL && framing::stage_of(b.kind) == 3).count();
+    let z = door(&g).z;
+    light(&mut g, [x, y, z + 5.0]);
+    calm(&mut g, 0, 0, 0.0, 60 * 5);
+    for _n in 0..240 {
+        if survival(&g).blaze.alight() == 0 {
+            break;
+        }
+        calm(&mut g, 0, 0, 0.0, 60);
+    }
+    let stay = g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == WALL && framing::stage_of(b.kind) == 3).count();
+    let rest = g.world.blocks.list.len();
+    c.line(metal >= 9 && stay == metal && rest == metal, &format!("lit from inside, a hut with metal walls loses its floor and what has no metal: {} of {} pieces left, {} of them metal of {}", rest, n, stay, metal));
 }
 
 // An aeroplane goes through walls of planks as through a town house's, and slows; the hut is torn open.
