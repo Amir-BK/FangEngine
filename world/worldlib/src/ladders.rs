@@ -17,12 +17,13 @@ use worldgen::hash::mix as mix_word;
 use worldgen::houseplan::OPEN_WINDOW;
 use worldgen::terrain::Ctx;
 
-use crate::character::{wrap_angle, Character, BODY_RADIUS};
+use crate::angles::wrap_angle;
+use crate::character::{Character, BODY_RADIUS};
 use crate::gfx::Pal;
 use crate::housewalk::{to_local, to_world, Block, HouseWalk, GROUND_UP, HEAD};
 use crate::obstacle::Obstacle;
+use crate::reach::Reach;
 use crate::rigdata;
-use crate::survive_held::Reach;
 use crate::town::{Frame, HouseSpec};
 use crate::world::World;
 use crate::{barn, civic, flats};

@@ -20,11 +20,11 @@ use worldgen::edits::Edits;
 
 use crate::bikes::{self, Riding};
 use crate::boats::Boats;
+use crate::cam::Cam;
 use crate::cars::Cars;
 use crate::character::{Boom, Character, SWIM_IN};
 use crate::clock::Clock;
 use crate::flight::Flight;
-use crate::game::Cam;
 use crate::housechange::HouseChange;
 use crate::lying;
 use crate::obstacle::Obstacle;
@@ -459,7 +459,7 @@ impl Survival {
             sights: Sights::new(),
             steady: Steady::new(),
             loot: Loot::new(seed),
-            wildlife: crate::wildlife::Wildlife::new(),
+            wildlife: crate::wildlife::Wildlife::without_animals(),
             door: None,
             barring: None,
             slip: None,
@@ -1256,6 +1256,15 @@ impl Survival {
         }
         if word == "npc" {
             return Some(self.npc_command(arg));
+        }
+        if word == "animals" {
+            let on = match arg {
+                "on" => true,
+                "off" => false,
+                _ => return Some("animals on|off".to_string()),
+            };
+            self.wildlife.set_on(on);
+            return Some(if on { "animals live here" } else { "no animals" }.to_string());
         }
         if word == "heal" {
             self.needs = Needs::new();

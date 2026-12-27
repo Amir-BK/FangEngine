@@ -11,7 +11,7 @@ use worldgen::furnish::{self, stands_on, Piece, PLACED, REMOVED};
 use crate::doors::DoorAt;
 use crate::housewalk::{self, enter_box, to_local, HouseWalk, PlanSlot, NOT_APPLIED};
 use crate::indoors::piece_along;
-use crate::shelves::furniture_stamp;
+use crate::pieces::furniture_stamp;
 use crate::sites;
 use crate::world::World;
 

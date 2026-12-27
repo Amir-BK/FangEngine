@@ -14,8 +14,8 @@ use survival::fit::{self, SLOTS};
 use survival::item::{self, ItemId};
 use survival::weapon;
 
+use crate::cam::Cam;
 use crate::character::{Boom, Character};
-use crate::game::Cam;
 use crate::survive::{Aim, Survival, AIM_RANGE};
 use crate::survive_fight::InHand;
 use crate::survive_held::{self, Holding};

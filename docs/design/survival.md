@@ -265,6 +265,9 @@ from `loot_step`, which runs after `foes_step`: that must hear the list before c
 
 ### Wildlife and local supplies
 
+**The animals are off since 27 December 2026** (owner: too much like a cartoon, and good for nothing yet). `Survival` starts with `Wildlife::without_animals()`; berries and mushrooms
+grow where they always did. `animals on` in the F1 console brings them back for the rest of the life. What follows describes them as they are when they are on.
+
 In Survival, use `C` to sneak up on wildlife. Deer graze in clearings, rabbits hop away from foxes, and foxes sniff the ground and
 give chase. Moving fast or firing a shot scares animals at greater distances. These are ambient animals with no damage or drops.
 On a fresh default world, try `tp 21160 -1470` in the F1 console to see a deer or `tp 22263 530` for a fox.

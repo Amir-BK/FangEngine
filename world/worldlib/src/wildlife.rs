@@ -7,8 +7,8 @@ use survival::item;
 use worldgen::hash::mix;
 
 use survival::senses;
+use crate::angles::wrap_angle;
 use crate::animal;
-use crate::character::wrap_angle;
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_TRUNK};
 use crate::survive::Player;
@@ -40,6 +40,7 @@ pub struct Animal {
 
 pub struct Wildlife {
     pub animals: Vec<Animal>,
+    on: bool, // whether animals live here; berries and mushrooms grow either way
     visited: Vec<(i32, i32)>,
     forage: Vec<(i32, i32)>,
     scratch: Vec<Obstacle>,
@@ -93,7 +94,22 @@ fn clear(world: &World, x: f64, y: f64, r: f64, scratch: &mut Vec<Obstacle>) -> 
 
 impl Wildlife {
     pub fn new() -> Wildlife {
-        Wildlife { animals: Vec::new(), visited: Vec::new(), forage: Vec::new(), scratch: Vec::new(), centre: (0.0, 0.0), refresh: 0.0 }
+        Wildlife { animals: Vec::new(), on: true, visited: Vec::new(), forage: Vec::new(), scratch: Vec::new(), centre: (0.0, 0.0), refresh: 0.0 }
+    }
+
+    // As a life of the game begins: no animals until they are drawn anew and are good for something (docs/design/survival.md).
+    pub fn without_animals() -> Wildlife {
+        let mut w = Wildlife::new();
+        w.on = false;
+        w
+    }
+
+    // Animals or none. Nothing that has been laid out or picked changes: a patch is in the ledger, and an animal's place is only its own.
+    pub fn set_on(&mut self, on: bool) {
+        self.on = on;
+        self.animals.clear();
+        self.visited.clear();
+        self.refresh = 0.0;
     }
 
     // The animals where a house now rises go beside it: walking, they keep out of walls, and one inside would stay there.
@@ -153,7 +169,10 @@ impl Wildlife {
                 None => continue,
             };
             if resident {
-                self.animals.push(Animal::new(kind, x, y, z, key));
+                // (its place is used up also when there are no animals, so that the patch is where it always was)
+                if self.on {
+                    self.animals.push(Animal::new(kind, x, y, z, key));
+                }
                 resident = false;
                 continue;
             }

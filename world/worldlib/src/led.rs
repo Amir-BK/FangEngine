@@ -16,8 +16,8 @@
 use fang::math::exp2;
 use survival::bag::{self, Bag, Cell, Entry};
 
+use crate::angles::wrap64;
 use crate::bikes::BikeState;
-use crate::cars::wrap64;
 use crate::chunk::WATER_Y;
 use crate::character::{wrap_angle, Character};
 use crate::convoy::{Convoy, Rolling};

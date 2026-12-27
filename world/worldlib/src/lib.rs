@@ -5,6 +5,7 @@ pub mod afar; // the vehicles that stand too far off for those that keep them
 pub mod airbase;
 pub mod airdrop; // a round of battle royale begins in an aeroplane
 pub mod airfield;
+pub mod angles;
 pub mod barn;
 pub mod samples; // one building of every kind, for the tools
 pub mod bikemodel;
@@ -15,10 +16,12 @@ pub mod landmarks;
 pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
+pub mod cam;
 pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
 pub mod carbody;
+pub mod carbox; // a car as a box on the ground
 pub mod blocks;
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
@@ -38,7 +41,9 @@ pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
 pub mod cyrillic;
 pub mod deck;
+pub mod digest;
 pub mod felled; // what cars have knocked down in a shared world
+pub mod feet; // a figure on foot as numbers
 pub mod fishers;
 pub mod fleet; // the cars and bicycles of a shared world
 pub mod fleetair; // the aircraft and the parachutes of such a world
@@ -110,16 +115,19 @@ pub mod parks;
 mod waterpoints;
 pub mod paving;
 pub mod people; // the dressed figures of the richer look
+pub mod pieces;
 pub mod premises;
 pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;
 pub mod ragdoll;
+pub mod reach; // arms and legs put where they have to be
 pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod royale; // a round of last one standing, alone against bots
 pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
 pub mod scatter;
+pub mod seeds;
 pub mod screens; // what hides the view though it stops nobody: signs, awnings, eaves
 pub mod shapes;
 pub mod skies;

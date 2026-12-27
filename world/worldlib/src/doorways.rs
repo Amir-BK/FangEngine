@@ -106,7 +106,7 @@ impl Seeker {
                         let m = to_world(&h.spec, ma, mf);
                         let to_near = if gap < 1.0 { 1.0 } else { self.facing(q.0 - px, q.1 - py, gap) }; // in the doorway: whichever way
                         let to_mid = self.facing(m.0 - px, m.1 - py, whole.max(1.0));
-                        let s = match crate::shelves::score_of(gap, to_near.max(to_mid)) {
+                        let s = match score_of(gap, to_near.max(to_mid)) {
                             Some(s) => s,
                             None => continue,
                         };
@@ -354,5 +354,17 @@ impl World {
         let q = to_world(&h.spec, qa, qf);
         let back = if gap > 6.0 { 3.0 / gap } else { 0.0 };
         self.sight_blocked([x, y, z + EYE], [q.0 + (x - q.0) * back, q.1 + (y - q.1) * back, z + EYE], near_by).is_none()
+    }
+}
+
+pub(crate) const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
+const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
+
+// The score of something `d` away, `facing` the cosine of how far to the side it is (less is better); None if it is not in front.
+pub fn score_of(d: f64, facing: f64) -> Option<f64> {
+    if facing < FACING {
+        None
+    } else {
+        Some(d + (1.0 - facing) * TURN_COST)
     }
 }
