@@ -30,9 +30,9 @@ F=[ # region, tone, corners
  (S,.97,'u3 l3 zyg temb'),
  # cheeks
  (S,1.02,'ns nc l1'),(S,1.03,'nc q1 ck l1'),(S,1.05,'l1 ck l2'),(S,1.05,'l2 ck cko l3'),(S,1.0,'l3 cko zyg'),
- (S,.99,'temb zyg earf'),(S,.97,'zyg earm earf'),(S,.98,'cko q4 zyg'),(S,.95,'zyg q4 earm'),
+ (S,.99,'temb zyg earf'),(S,.97,'zyg earm earf'),(S,.98,'cko q4 zyg'),(B,.95,'zyg q4 earm'),
  (S,1.0,'ck q1 q3'),(S,.99,'ck q3 cko'),(S,.97,'cko q3 q4'),
- (B,1.0,'q1 q2 q3'),(B,.98,'q3 q2 jm'),(B,.96,'q3 jm q4'),(B,.95,'q4 jm jawc'),(B,.95,'q4 jawc earm'),
+ (S,1.0,'q1 q2 q3'),(B,.98,'q3 q2 jm'),(B,.96,'q3 jm q4'),(B,.95,'q4 jm jawc'),(B,.95,'q4 jawc earm'),
  # mouth
  (B,1.0,'phil lipt lp'),(B,1.0,'phil lp mc q1'),(B,1.0,'q1 mc q2'),
  (L,.90,'lipt seam lm lp'),(L,.90,'lp lm mc'),(L,1.05,'seam lipb lb lm'),(L,1.05,'lm lb mc'),
@@ -46,6 +46,23 @@ F=[ # region, tone, corners
 EAR=dict(a=(8.0,12.4,-.2),b=(7.8,7.6,.2),r1=(8.9,13.3,-1.2),r2=(9.7,12.6,-3.0),r3=(9.6,10.0,-3.5),r4=(8.7,7.3,-1.4),c=(8.25,10.4,-1.5),k=(7.9,11.6,-3.0),k2=(7.7,8.6,-2.2))
 EF=[('ear',1.0,'a r1 c'),('ear',1.0,'r1 r2 c'),('ear',.92,'r2 r3 c'),('ear',1.02,'r3 r4 c'),('ear',.98,'r4 b c'),('ear',.72,'b a c'),
     ('back',.9,'a k r1'),('back',.9,'r1 k r2'),('back',.9,'r2 k k2 r3'),('back',.9,'r3 k2 r4'),('back',.9,'r4 k2 b')]
+def changed(**k):
+    """the head with some of its corners moved by (x, h, z)"""
+    v=dict(V)
+    for n,d in k.items(): v[n]=tuple(a+b for a,b in zip(v[n],d))
+    return v
+# The man: the plain head with a longer, squarer jaw, and the hollow of the cheek one plane from the bone down to it.
+MAN=changed(chin=(0,-.55,.15),chinb=(0,-.6,0),cs=(.45,-.5,.1),cb=(.5,-.6,0),jm=(.45,-.55,.25),jmb=(.6,-.6,.1),jawc=(.15,-.7,.2),jawb=(.3,-.8,0),
+ q3=(-.15,-.1,-.25),q4=(-.1,-.1,-.1),q2=(.2,-.2,-.1),q1=(.15,-.1,-.15),ck=(.25,.35,-.1),cko=(-.05,.1,.1),dent=(0,-.2,0),
+ brm=(0,-.3,.25),bri=(0,-.2,.15),bro=(0,-.25,.2),lp=(0,-.05,0),lb=(0,.1,0),lipb=(0,.12,-.05),tip=(0,-.1,0),bridge=(0,.1,.25),nb=(0,.1,.2),eu1=(0,-.08,0),eu2=(0,-.1,0),l1=(0,-.1,-.1),l2=(0,-.1,-.05))
+# The woman: smaller below the eyes, no ridge over them, a finer nose, fuller lips.
+WOMAN=changed(chin=(0,.55,-.25),chinb=(0,.6,-.3),cs=(-.75,.5,-.3),cb=(-.8,.55,-.3),jm=(-.75,.6,-.2),jmb=(-.6,.5,-.1),jawc=(-.65,.5,0),jawb=(-.7,.5,0),earm=(-.35,0,0),earf=(-.3,0,0),
+ q4=(-.6,0,-.05),q3=(-.45,.1,.1),q2=(-.35,.2,-.05),q1=(-.15,0,0),zyg=(-.4,0,0),cko=(-.35,.15,.1),ck=(-.1,.35,.1),thr=(-.4,0,0),
+ brm=(0,.15,-.45),bri=(0,.1,-.4),bro=(-.3,.15,-.25),glab=(0,0,-.35),tem=(-.35,0,-.1),temb=(-.35,0,0),temh=(-.2,0,0),sid=(-.3,0,0),sidt=(-.2,0,0),forea=(0,0,.1),fore=(0,0,.15),
+ tip=(0,.35,-.75),nt=(-.15,.3,-.65),nw=(-.3,.15,-.4),nc=(-.35,0,-.1),nn=(-.15,.2,-.4),sept=(0,.3,-.4),bridge=(0,.1,-.5),nb=(-.12,.1,-.4),root=(0,0,-.2),nr=(-.05,0,-.1),ns=(-.2,0,-.05),
+ eu1=(0,.18,0),eu2=(.1,.22,0),eo=(.2,.25,0),el1=(0,-.1,0),el2=(.05,-.05,0),u1=(0,.25,-.2),u2=(0,.3,-.2),u0=(0,.1,-.15),u3=(0,.25,-.1),
+ lipt=(0,.05,.15),lp=(-.05,.1,.15),mc=(-.25,.05,0),lipb=(0,-.3,.15),lb=(0,-.3,.15),dent=(0,.1,-.15),phil=(0,.1,-.15),bs=(-.3,0,0),ns1=(-.6,0,0),nb1=(-.4,0,0),nk1=(-.5,0,0))
+WBROW=[((1.45,12.75,10.0),.5),((4.0,13.3,9.4),.5),((6.1,12.5,7.5),.2)]
 PAL=dict(skin=(190,146,118),beard=(142,108,88),lip=(168,112,96),ear=(192,138,112),back=(180,134,108),hair=(70,54,44),white=(196,190,178),iris=(78,60,46),pupil=(26,22,22),lash=(60,42,36),brow=(66,50,42))
 def clip(poly,opening):
     # convex opening (x,h)
@@ -79,7 +96,8 @@ def minus(poly,hole):
         if len(left)<3: break
     return out
 EYE=(3.4,10.9)
-def polys(V=V,F=F):
+BROW=[((1.25,12.15,10.4),.95),((3.8,12.8,10.05),.95),((6.3,12.15,7.8),.4)]
+def polys(V=V,F=F,line=BROW):
     """every polygon of half a head: (region,tone,[points],outward)"""
     c=np.array((0,9.5,1.0)); P=[]
     for r,t,names in F:
@@ -105,7 +123,6 @@ def polys(V=V,F=F):
         d=lambda j,s: up[j]+np.array((0,s*w[j],.10))
         P.append(('lash',1,[d(i,-.35),d(i+1,-.35),d(i+1,.75),d(i,.75)],out))
     # the brow: a bar with an upper and a front plane
-    line=[((1.25,12.15,10.4),.95),((3.8,12.8,10.05),.95),((6.3,12.15,7.8),.4)]
     for i in range(2):
         (p,a),(q,b)=line[i],line[i+1]; p,q=np.array(p),np.array(q)
         up=lambda s:np.array((0,s,-.12*s)); back=np.array((-.12,.25,-.7))

@@ -651,9 +651,14 @@ impl Settings {
                     self.outfit.skin = n;
                     self.outfit = self.outfit.clamped();
                 }
-            } else if key == "outfit_face" {
+            } else if key == "outfit_body" {
                 if let Ok(n) = val.parse::<u8>() {
-                    self.outfit.face = n;
+                    self.outfit.body = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_beard" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.beard = n;
                     self.outfit = self.outfit.clamped();
                 }
             }
@@ -698,7 +703,8 @@ impl Settings {
             format!("outfit_hair={}", self.outfit.hair),
             format!("outfit_hair_color={}", self.outfit.hair_color),
             format!("outfit_skin={}", self.outfit.skin),
-            format!("outfit_face={}", self.outfit.face),
+            format!("outfit_body={}", self.outfit.body),
+            format!("outfit_beard={}", self.outfit.beard),
         ]
     }
 

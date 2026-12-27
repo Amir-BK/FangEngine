@@ -16,7 +16,7 @@
 //   fall     one's own fall under the canopy
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
-//   faces    a row of people who differ in their faces only (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which looks)
+//   faces    a row of planar people (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which row: choices())
 //   pair     today's survivor and the planar one, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces, but SET 1: running, 2: crouched
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
@@ -30,7 +30,6 @@ use worldlib::flight::{self, GU};
 use worldlib::flightshown::Fall;
 use worldlib::game::Game;
 use worldlib::ride::{self, Aircraft, DiveRide, Flown};
-use worldlib::faces;
 use worldlib::people::{self, Outfit};
 use worldlib::skydive::Dive;
 use worldlib::walker;
@@ -57,6 +56,17 @@ pub struct Scene {
     frame: u32,
     stick: Option<Flown>,
     falls: Option<DiveRide>,
+}
+
+// "faces": who stands there by FANG_FACES' last number: body, hair, beard, hair colour, skin, colour of the top.
+fn choices(set: i32) -> Vec<[u8; 6]> {
+    match set {
+        1 => (0..5).map(|k| [people::BODY_MAN, k, 0, 0, 0, 1]).collect(),
+        2 => (0..5).map(|k| [people::BODY_WOMAN, k, 0, 0, 0, 2]).collect(),
+        3 => (0..5).map(|k| [people::BODY_MAN, 0, k, 0, 0, 4]).collect(),
+        4 => vec![[1, 0, 3, 1, 4, 5], [2, 2, 0, 1, 3, 3], [1, 1, 4, 2, 1, 7], [2, 1, 0, 3, 1, 0], [1, 4, 2, 4, 2, 6]],
+        _ => vec![[1, 0, 1, 0, 0, 1], [2, 2, 0, 0, 0, 2]],
+    }
 }
 
 // FANG_FACES, or two and a half metres, face on, the usual looks.
@@ -285,7 +295,8 @@ impl Scene {
             let mut list = Vec::new();
             // "pair": 1 they run, 2 they walk crouched
             let (speed, state) = if pair && set == 1.0 { (42000, 0) } else if pair && set == 2.0 { (9000, walker::SNEAKS) } else { (0, 0) };
-            let count = if pair { 2 } else { faces::PLANAR as usize };
+            let choice = choices(set as i32);
+            let count = if pair { 2 } else { choice.len() };
             for k in 0..count {
                 let aside = if pair { k as f64 * PAIR_STEP - 1.5 * PAIR_STEP } else { (k as f64 - (count as f64 - 1.0) * 0.5) * 0.62f64.max(far as f64 * 0.24) };
                 let at = self.point(30.0, aside, 0.0);
@@ -293,31 +304,19 @@ impl Scene {
                 let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: speed, aside: 0, state: state as u8 };
                 let mut o = Outfit::default();
                 o.pack = people::PACK_NONE;
-                match set as i32 {
-                    1 => {
-                        o.skin = 4;
-                        o.hair_color = 1;
-                        o.top = people::TOP_TEE;
-                    }
-                    2 => {
-                        o.hair_color = 2;
-                        o.hair = people::HAIR_LONG;
-                        o.skin = 1;
-                        o.top = people::TOP_HOODIE;
-                    }
-                    3 => {
-                        o.hat = 1 + (k % 3) as u8;
-                        o.hair_color = 4;
-                        o.skin = 2;
-                    }
-                    4 => {
-                        o.hair = people::HAIR_BALD;
-                        o.top = people::TOP_NONE;
-                    }
-                    _ => {}
+                if pair {
+                    o.body = k as u8 * people::BODY_MAN;
+                    o.beard = people::BEARD_STUBBLE;
+                } else {
+                    let c = choice[k];
+                    o.body = c[0];
+                    o.hair = c[1];
+                    o.beard = c[2];
+                    o.hair_color = c[3];
+                    o.skin = c[4];
+                    o.top_color = c[5];
                 }
-                o.face = if pair { k as u8 * faces::PLANAR } else { k as u8 };
-                list.push((2 + k as u16, if pair { ["Today", "Test"][k & 1] } else { faces::FACE_NAMES[k] }, o.to_bytes(), seen));
+                list.push((2 + k as u16, if pair { ["Today", "Test"][k & 1] } else { people::BODY_NAMES[o.body as usize] }, o.to_bytes(), seen));
             }
             online.pretend_stand(self.frame / 2, input.dt, &list);
         }

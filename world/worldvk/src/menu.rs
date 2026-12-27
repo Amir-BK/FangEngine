@@ -10,7 +10,6 @@ use fangvk::gpu::Gpu;
 use fangvk::typing;
 use netplay::probe::{Found, Probe, Sign};
 use survival::mode;
-use worldlib::faces;
 use worldlib::people::{self, Outfit};
 
 use crate::invpics::Portrait;
@@ -67,9 +66,10 @@ enum RowId {
     CharPack,
     CharHat,
     CharHair,
+    CharBeard,
     CharHairColor,
     CharSkin,
-    CharFace,
+    CharBody,
     BtnRandomChar,
     BtnCharBack,
     BtnServers,
@@ -201,14 +201,15 @@ const PAUSE_AUDIO: [RowId; 11] = [
     RowId::BtnCharacter,
 ];
 
-const CHAR_ROWS: [RowId; 11] = [
-    RowId::CharFace,
+const CHAR_ROWS: [RowId; 12] = [
+    RowId::CharBody,
     RowId::CharTop,
     RowId::CharTopColor,
     RowId::CharPants,
     RowId::CharPack,
     RowId::CharHat,
     RowId::CharHair,
+    RowId::CharBeard,
     RowId::CharHairColor,
     RowId::CharSkin,
     RowId::BtnRandomChar,
@@ -729,9 +730,10 @@ impl Menu {
             RowId::CharPack => "Backpack",
             RowId::CharHat => "Headwear",
             RowId::CharHair => "Hair Style",
+            RowId::CharBeard => "Facial Hair",
             RowId::CharHairColor => "Hair Color",
             RowId::CharSkin => "Skin Tone",
-            RowId::CharFace => "Face",
+            RowId::CharBody => "Body",
             RowId::BtnRandomChar => "RANDOMIZE",
             RowId::BtnCharBack => "BACK",
             RowId::Name => "Your Name",
@@ -769,15 +771,19 @@ impl Menu {
             },
             RowId::Blueprints => on_off(s.blueprints),
             RowId::Markers => on_off(s.markers_shown()),
+            // (all that is drawn on the planar bodies yet)
+            RowId::CharTop if o.body != people::BODY_CLASSIC => people::TOP_NAMES[people::TOP_TEE as usize].to_string(),
+            RowId::CharPack | RowId::CharHat if o.body != people::BODY_CLASSIC => "-".to_string(),
             RowId::CharTop => people::TOP_NAMES[o.top as usize].to_string(),
             RowId::CharTopColor => people::TOP_COLOR_NAMES[o.top_color as usize].to_string(),
             RowId::CharPants => people::PANTS_NAMES[o.pants as usize].to_string(),
             RowId::CharPack => people::PACK_NAMES[o.pack as usize].to_string(),
             RowId::CharHat => people::HAT_NAMES[o.hat as usize].to_string(),
             RowId::CharHair => people::HAIR_NAMES[o.hair as usize].to_string(),
+            RowId::CharBeard => if o.body == people::BODY_CLASSIC { "-".to_string() } else { people::BEARD_NAMES[o.beard as usize].to_string() },
             RowId::CharHairColor => people::HAIR_COLOR_NAMES[o.hair_color as usize].to_string(),
             RowId::CharSkin => people::SKIN_NAMES[o.skin as usize].to_string(),
-            RowId::CharFace => faces::FACE_NAMES[o.face as usize].to_string(),
+            RowId::CharBody => people::BODY_NAMES[o.body as usize].to_string(),
             RowId::Name => s.online.name.clone(),
             RowId::Password => s.online.word().to_string(),
             RowId::AddServer => self.adding.clone(),
@@ -900,9 +906,10 @@ impl Menu {
             RowId::CharPack => s.outfit.step_field("pack", dir),
             RowId::CharHat => s.outfit.step_field("hat", dir),
             RowId::CharHair => s.outfit.step_field("hair", dir),
+            RowId::CharBeard => s.outfit.step_field("beard", dir),
             RowId::CharHairColor => s.outfit.step_field("hair_color", dir),
             RowId::CharSkin => s.outfit.step_field("skin", dir),
-            RowId::CharFace => s.outfit.step_field("face", dir),
+            RowId::CharBody => s.outfit.step_field("body", dir),
             _ => return false,
         }
         self.log_msg(&format!("changed {} -> {}", self.row_label(id), self.row_value(id, s)));
@@ -970,7 +977,12 @@ impl Menu {
             }
             RowId::BtnRandomChar => {
                 self.rand_seed = self.rand_seed.wrapping_add(1);
+                let body = s.outfit.body; // (whose body it is stays)
                 s.outfit = Outfit::random(self.rand_seed);
+                s.outfit.body = body;
+                if body == people::BODY_MAN {
+                    s.outfit.beard = (self.rand_seed.wrapping_mul(0x9e3779b1) >> 24) as u8 % people::BEARD_COUNT;
+                }
                 self.set_status("Randomized look", true);
                 self.log_msg(&format!("random outfit {}", s.outfit.summary()));
                 MenuAction::SettingsChanged
