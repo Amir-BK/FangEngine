@@ -365,9 +365,9 @@ fn chair(k: &Kit, b: &mut Batch, c: &Paints, house: u32) {
         leg(k, b, dark, (s * (hw - 1.2), -hd + 0.6), (s * (hw - 1.9), -hd + 1.4), 0.5, 0.7, 0.0, 13.6, SIDES);
         leg(k, b, dark, (s * (hw - 1.9), -hd + 1.4), (s * (hw - 1.4), -hd + 0.8), 0.7, 0.6, 13.6, h, SIDES);
     }
-    // the seat, narrower at the back
-    let (f, r, vf, vb) = (hw - 0.4, hw - 1.3, hd - 0.2, -hd + 0.8);
-    let (s0, s1) = if cushion { (12.6, 13.8) } else { (13.6, 15.0) };
+    // the seat, a little narrower at the back (things lie on all of it, at 15)
+    let (f, r, vf, vb) = (hw - 0.15, hw - 0.5, hd - 0.2, -hd + 0.8);
+    let (s0, s1) = if cushion { (13.2, 14.5) } else { (13.6, 15.0) };
     let base = [(-r, vb, s0), (r, vb, s0), (f, vf, s0), (-f, vf, s0)];
     let up = [(-r, vb, s1), (r, vb, s1), (f, vf, s1), (-f, vf, s1)];
     let out = [(0.0, -1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0)];
@@ -378,7 +378,7 @@ fn chair(k: &Kit, b: &mut Batch, c: &Paints, house: u32) {
     if cushion {
         b.mat = MAT_PLAIN;
         let col = if mix(house, 42) % 2 == 0 { c.fabric } else { c.accent };
-        let crown = [(-r + 0.8, vb + 1.5, 15.0), (r - 0.8, vb + 1.5, 15.0), (f - 1.0, vf - 1.0, 15.0), (-f + 1.0, vf - 1.0, 15.0)];
+        let crown = [(-r + 0.5, vb + 1.3, 15.0), (r - 0.5, vb + 1.3, 15.0), (f - 0.6, vf - 0.6, 15.0), (-f + 0.6, vf - 0.6, 15.0)];
         quad(k, b, col, crown, (0.0, 0.0, 1.0));
         for i in 0..4 {
             let j = (i + 1) % 4;
@@ -679,7 +679,7 @@ fn coffee_table(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
     let top = k.h - 1.2;
-    let cut = 3.0;
+    let cut = 1.0; // (no more: things lie almost into the corners)
     b.mat = MAT_WOOD;
     let q = [(-hw + cut, -hd), (hw - cut, -hd), (hw, -hd + cut), (hw, hd - cut), (hw - cut, hd), (-hw + cut, hd), (-hw, hd - cut), (-hw, -hd + cut)];
     let up = (0.0, 0.0, 1.0);
