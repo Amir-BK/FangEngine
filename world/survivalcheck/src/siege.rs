@@ -7,7 +7,8 @@ use survival::foe;
 use survival::needs::Needs;
 use survival::senses::Mind;
 use survival::siege::{self, DOOR, HOLE, WALL, WINDOW};
-use survival::structure::{BAR, MAX_PARTS, PLATE};
+use survival::mode::HARDCORE;
+use survival::structure::{self, BAR, MAX_PARTS, PLATE};
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, Cut};
 use worldlib::survive_fortify::Fort;
@@ -264,11 +265,22 @@ fn grid() -> Option<(Game, Home)> {
     Some((g, at))
 }
 
-fn spread(c: &mut Check) {
+// The front door of the house: which of its doors.
+fn front(g: &Game, at: Home) -> usize {
+    let h = &g.world.slots[at.slot].open[at.k];
+    h.doors.iter().position(|d| h.cuts[d.cut].front && h.cuts[d.cut].side >= 0).unwrap_or(0)
+}
+
+fn spread(c: &mut Check, barred: bool) {
     let (mut g, at) = match grid() {
         Some(v) => v,
         None => return c.line(false, "siege: the grid town has its house with two doors"),
     };
+    if barred {
+        let h = &g.world.slots[at.slot].open[at.k];
+        let (spec, cut) = (h.spec, h.cuts[h.doors[front(&g, at)].cut]);
+        fort(&mut g, &spec, &cut, BAR, 2, structure::strength(BAR, 2));
+    }
     ring(&mut g, at, 12, 520.0);
     let mut was: Vec<(u32, u8, u8, i64)> = Vec::new();
     let mut changes = 0;
@@ -277,6 +289,9 @@ fn spread(c: &mut Check) {
     for f in 0..3600 {
         walk(&mut g, 1);
         mend_doors(&mut g, at);
+        for f in g.world.doors.forts.iter_mut() {
+            f.hp = f.whole;
+        }
         for z in survival(&g).foes.list.iter() {
             if z.siege.way == siege::NONE {
                 continue;
@@ -303,7 +318,208 @@ fn spread(c: &mut Check) {
         }
     }
     let rate = changes as f64 / (zombie_frames.max(1) as f64 / 3600.0);
-    c.line(held >= 3 && held <= 5 && rate < 0.1, &format!("siege: twelve walkers against a house with two doors and six windows, all shut, are at {} places after 15 s; one changes its place {:.3} times a minute", held, rate));
+    let how = if barred { "the front door barred" } else { "all shut" };
+    c.line(held >= 3 && held <= 5 && rate < 0.1, &format!("siege: twelve walkers against a house with two doors and six windows, {}, are at {} places after 15 s; one changes its place {:.3} times a minute", how, held, rate));
+}
+
+// What `count` walkers that have only one door to go for take from it in 10 s, once they are all there.
+fn at_one_door(count: u32) -> Option<f64> {
+    let (mut g, at) = kept(BRICK)?;
+    let n = front(&g, at);
+    g.world.slots[at.slot].open[at.k].doors[n].hp = 200.0;
+    ring(&mut g, at, count, 520.0);
+    walk(&mut g, 1200);
+    let before = g.world.slots[at.slot].open[at.k].doors[n].hp;
+    walk(&mut g, 600);
+    Some(before - g.world.slots[at.slot].open[at.k].doors[n].hp)
+}
+
+fn press(c: &mut Check) {
+    let (few, many) = (at_one_door(3).unwrap_or(0.0), at_one_door(12).unwrap_or(0.0));
+    let times = many / few.max(1.0e-6);
+    c.line(times > 1.7 && times < 2.4, &format!("siege: at one door three walkers take {:.1} blows from it in 10 s, twelve take {:.1}: {:.2} times as much", few, many, times));
+}
+
+// One of two doors gives way with twelve walkers at the house.
+fn breach(c: &mut Check) {
+    let (mut g, at) = match grid() {
+        Some(v) => v,
+        None => return c.line(false, "siege: the grid town has its house with two doors"),
+    };
+    shut_for_good(&mut g, at);
+    // (doors that take less than the walls, so that it is the doors they go for)
+    for d in g.world.slots[at.slot].open[at.k].doors.iter_mut() {
+        d.hp = 40.0;
+    }
+    ring(&mut g, at, 12, 520.0);
+    let ids: Vec<u32> = survival(&g).foes.list.iter().map(|z| z.id).collect();
+    walk(&mut g, 900);
+    // the door at which most are
+    let at_door = |g: &Game, n: usize| {
+        let h = &g.world.slots[at.slot].open[at.k];
+        let q = h.cuts[h.doors[n].cut];
+        survival(g).foes.list.iter().filter(|z| z.siege.way == DOOR && z.siege.side as i32 == q.side && (z.siege.at - (q.lo + q.hi) * 0.5).abs() < 8.0).count()
+    };
+    let doors = g.world.slots[at.slot].open[at.k].doors.len();
+    let n = (0..doors).max_by_key(|&n| at_door(&g, n)).unwrap_or(0);
+    let before = at_door(&g, n);
+    g.world.slots[at.slot].open[at.k].doors[n].hp = 1.0;
+    let mut gave = 0;
+    while g.world.slots[at.slot].open[at.k].doors[n].hp > 0.0 && gave < 600 {
+        walk(&mut g, 1);
+        gave += 1;
+    }
+    walk(&mut g, 180);
+    // who is in the house, and who is outside still and bound for that door
+    let count = |g: &Game| {
+        let h = &g.world.slots[at.slot].open[at.k];
+        let q = h.cuts[h.doors[n].cut];
+        let (mut inside, mut bound) = (0, 0);
+        // (only the twelve: who lives hereabouts may have turned up)
+        for z in survival(g).foes.list.iter().filter(|z| ids.contains(&z.id)) {
+            if h.indoors(z.x, z.y, z.z + 30.0) {
+                inside += 1;
+            } else if z.siege.way == DOOR && z.siege.side as i32 == q.side && (z.siege.at - (q.lo + q.hi) * 0.5).abs() < 8.0 {
+                bound += 1;
+            }
+        }
+        (inside, bound)
+    };
+    let (soon, bound) = count(&g);
+    walk(&mut g, 420);
+    let later = count(&g).0;
+    c.line(gave < 600 && soon + bound == 12 && later >= 6, &format!("siege: a door gives way with {} of twelve at it: 3 s later {} are in and the other {} are bound for it; 10 s later {} are in", before, soon, bound, later));
+}
+
+// Two houses side by side: the walls and doors of the one that nobody is in are let be.
+fn neighbours(c: &mut Check) {
+    let (mut g, at) = match kept(WOODEN) {
+        Some(v) => v,
+        None => return c.line(false, "siege: there is a wooden house"),
+    };
+    let lot = |g: &Game| (g.world.slots[at.slot].open[at.k].spec.lcx, g.world.slots[at.slot].open[at.k].spec.lcy);
+    let (lx, ly) = lot(&g);
+    let (cx, cy) = (g.world.slots[at.slot].open[at.k].cx, g.world.slots[at.slot].open[at.k].cy);
+    // they come from beyond the house next door
+    for n in 0..8 {
+        let (a, x, y) = around((cx, cy), &g.world, -0.4 + 0.1 * (n as f32), 1000.0);
+        spawn(&mut g, x, y, a, Mind::Hunt, true);
+    }
+    let mut other = 0;
+    for _f in 0..3600 {
+        walk(&mut g, 1);
+        other += survival(&g).foes.list.iter().filter(|z| z.siege.way != siege::NONE && !z.siege.same_house(lx, ly)).count();
+    }
+    let (mine, theirs) = (g.world.doors.holes.iter().filter(|w| w.lot_x == lx && w.lot_y == ly).count(), g.world.doors.holes.iter().filter(|w| w.lot_x != lx || w.lot_y != ly).count());
+    c.line(other == 0 && mine > 0 && theirs == 0, &format!("siege: two houses side by side: {} pieces struck of the walls of the one with somebody in it, {} of the other's", mine, theirs));
+}
+
+// Who was in the house is out behind it.
+fn out_the_back(c: &mut Check) {
+    let (mut g, at) = match grid() {
+        Some(v) => v,
+        None => return c.line(false, "siege: the grid town has its house with two doors"),
+    };
+    shut_for_good(&mut g, at);
+    ring(&mut g, at, 8, 520.0);
+    walk(&mut g, 600);
+    let held = survival(&g).foes.list.iter().filter(|z| z.siege.way != siege::NONE).count();
+    let h = &g.world.slots[at.slot].open[at.k];
+    let cut = h.cuts[h.doors[front(&g, at)].cut];
+    // (the face opposite the front door's)
+    let (ma, mf) = ((h.a0 + h.a1) * 0.5, (h.f0 + h.f1) * 0.5);
+    let (u, v) = match cut.side {
+        0 => (ma, h.f1 + 160.0),
+        1 => (ma, h.f0 - 160.0),
+        2 => (h.a1 + 160.0, mf),
+        _ => (h.a0 - 160.0, mf),
+    };
+    let (x, y) = to_world(&h.spec, u, v);
+    g.ch.place(x, y, 0.0);
+    g.ch.z = g.world.footing(x, y);
+    walk(&mut g, 900);
+    let holding = survival(&g).foes.list.iter().filter(|z| z.siege.way != siege::NONE).count();
+    let by = survival(&g).foes.list.iter().filter(|z| flat(z.x, z.y, x, y) < 100.0).count();
+    c.line(held >= 6 && holding == 0 && by >= 6, &format!("siege: {} of eight are at ways into the house; 15 s after its man is out behind it {} still are, and {} stand by him", held, holding, by));
+}
+
+// Who beats on a door calls who stands about.
+fn called(c: &mut Check) {
+    let (mut g, at) = match kept(BRICK) {
+        Some(v) => v,
+        None => return c.line(false, "siege: there is a brick house"),
+    };
+    let h = &g.world.slots[at.slot].open[at.k];
+    let q = h.cuts[h.doors[front(&g, at)].cut];
+    let mid = (q.lo + q.hi) * 0.5;
+    let (u, v) = if q.along_i { (mid, if q.side == 0 { q.t0 } else { q.t1 }) } else { (if q.side == 2 { q.t0 } else { q.t1 }, mid) };
+    let door = to_world(&h.spec, u, v);
+    let out = flat(door.0, door.1, h.cx, h.cy).max(1.0);
+    let way = (((door.0 - h.cx) / out) as f32, ((door.1 - h.cy) / out) as f32);
+    let ang = fang::math::atan2(way.1, way.0);
+    let (a, x, y) = around(door, &g.world, ang, 160.0);
+    spawn(&mut g, x, y, a, Mind::Hunt, true);
+    let mut ids = [0u32; 2];
+    for (n, far) in [(0, 500.0), (1, 760.0)] {
+        let (_a, x, y) = around(door, &g.world, ang + 0.2, far);
+        let z = g.world.footing(x, y);
+        ids[n] = survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false);
+    }
+    let mut near = [1.0e9f64; 2];
+    let mut roused = [None; 2];
+    for f in 0..1500 {
+        walk(&mut g, 1);
+        for z in survival(&g).foes.list.iter() {
+            if let Some(n) = ids.iter().position(|&id| id == z.id) {
+                near[n] = near[n].min(flat(z.x, z.y, door.0, door.1));
+                if roused[n].is_none() && z.mind != Mind::Idle && z.mind != Mind::Wander {
+                    roused[n] = Some(f as f64 / 60.0);
+                }
+            }
+        }
+    }
+    c.line(roused[0].is_some() && near[0] < 250.0 && roused[1].is_none(), &format!("siege: a walker beats on a door: one that stood 500 units off is roused {} and comes to {:.0} units; one 760 units off {}", when(roused[0]), near[0], if roused[1].is_none() { "hears nothing" } else { "is roused too" }));
+}
+
+// Hardcore: whoever they were after is gone, and it is quiet.
+fn goes_away(c: &mut Check) {
+    let mut g = Game::with_options(6, true, true, false);
+    g.mode = HARDCORE;
+    g.enable_survival();
+    survival_mut(&mut g).director.on = false;
+    survival_mut(&mut g).foes.nobody = true;
+    walk(&mut g, 240);
+    let (sx, sy) = (g.ch.x, g.ch.y);
+    let at = match home(&mut g, sx + WOODEN.0, sy + WOODEN.1) {
+        Some(at) => at,
+        None => return c.line(false, "siege: there is a wooden house"),
+    };
+    stand_in(&mut g, at);
+    shut_for_good(&mut g, at);
+    let (cx, cy) = (g.world.slots[at.slot].open[at.k].cx, g.world.slots[at.slot].open[at.k].cy);
+    for n in 0..8 {
+        let (a, x, y) = around((cx, cy), &g.world, 0.8 * (n as f32), 420.0);
+        spawn(&mut g, x, y, a, Mind::Hunt, false);
+    }
+    walk(&mut g, 600);
+    let held = survival(&g).foes.list.iter().filter(|z| z.siege.way != siege::NONE).count();
+    g.teleport(cx + 3000.0, cy, 0.0);
+    walk(&mut g, 2400);
+    let after = survival(&g).foes.list.iter().filter(|z| z.mind == Mind::Chase || z.mind == Mind::Hunt || z.siege.way != siege::NONE).count();
+    c.line(held >= 6 && after == 0, &format!("siege: hardcore: {} of eight are at ways into the house; 40 s after its man is gone {} are still after him", held, after));
+}
+
+// The same played twice.
+fn twice(c: &mut Check) {
+    let run = || {
+        kept(WOODEN).map(|(mut g, at)| {
+            ring(&mut g, at, 12, 520.0);
+            walk(&mut g, 2700);
+            (g.fingerprint(), g.world.doors.holes.len())
+        })
+    };
+    let (a, b) = (run(), run());
+    c.line(a.is_some() && a.map(|v| v.1 > 0).unwrap_or(false) && a.map(|v| v.0) == b.map(|v| v.0), "siege: twelve walkers through a wooden wall, played twice, leave the same fingerprint");
 }
 
 fn cost(c: &mut Check) {
@@ -352,7 +568,15 @@ fn cost(c: &mut Check) {
 
 pub fn run(c: &mut Check) {
     rules(c);
-    spread(c);
+    spread(c, false);
+    spread(c, true);
+    press(c);
     walls(c);
+    breach(c);
+    neighbours(c);
+    out_the_back(c);
+    called(c);
+    goes_away(c);
+    twice(c);
     cost(c);
 }

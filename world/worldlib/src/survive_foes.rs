@@ -329,6 +329,9 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
         m.long(z.siege.waited);
         m.flag(z.siege.again);
     }
+    if z.siege.holler > 0.0 {
+        m.long(z.siege.holler);
+    }
 }
 
 pub struct Foes {
@@ -419,6 +422,7 @@ impl Foes {
         for i in 0..self.list.len() {
             mix_zombie(&self.list[i], m);
         }
+        self.siege.mix(m);
         for r in self.records.iter() {
             m.int(r.cx as i64);
             m.int(r.cy as i64);
@@ -1686,7 +1690,19 @@ struct At {
     behind: u32, // how many of them wait behind the front row
 }
 
+// A house that is at a siege, from step to step: what held at it, and whither the crowd is called since something gave way.
+struct Watch {
+    lot_x: f64,
+    lot_y: f64,
+    shut: Vec<(u8, u8, f64)>, // the doors and windows that still bore blows
+    holes: Vec<(u8, f64)>,
+    call: Place,      // what gave way last,
+    spot: (f64, f64), // where that is in the world,
+    left: f64,        // and for how long yet whoever is at the house goes there
+}
+
 pub(crate) struct Siege {
+    watch: Vec<Watch>,
     ways: Vec<Ways>,
     crowds: Vec<Crowd>,
     rank: Vec<u32>, // of each zombie of the list, at its way in
@@ -1695,7 +1711,7 @@ pub(crate) struct Siege {
 
 impl Siege {
     fn new() -> Siege {
-        Siege { ways: Vec::new(), crowds: Vec::new(), rank: Vec::new(), blows: Vec::new() }
+        Siege { watch: Vec::new(), ways: Vec::new(), crowds: Vec::new(), rank: Vec::new(), blows: Vec::new() }
     }
 
     fn crowd(&mut self, p: &Place) -> usize {
@@ -1706,6 +1722,23 @@ impl Siege {
         }
         self.crowds.push(Crowd { place: *p, there: 0, near: 0 });
         self.crowds.len() - 1
+    }
+
+    fn mix(&self, m: &mut Mix) {
+        for w in self.watch.iter() {
+            m.long(w.lot_x);
+            m.long(w.lot_y);
+            for s in w.shut.iter() {
+                m.int(s.0 as i64);
+                m.int(s.1 as i64);
+                m.long(s.2);
+            }
+            for h in w.holes.iter() {
+                m.int(h.0 as i64);
+                m.long(h.1);
+            }
+            m.long(w.left);
+        }
     }
 }
 
@@ -1801,9 +1834,9 @@ fn walls(world: &World, slot: usize, k: usize, scratch: &mut Vec<Obstacle>, out:
 
 impl Survival {
     // Before the zombies take their steps: who is bound for which way into a house, and who of them is in front.
-    fn siege_tally(&mut self, world: &World) {
+    fn siege_tally(&mut self, world: &World, dt: f64) {
+        self.siege_watch(world, dt);
         let s = &mut self.foes.siege;
-        s.ways.clear();
         s.crowds.clear();
         s.rank.clear();
         let mut at: Vec<(usize, f64, usize)> = Vec::new();
@@ -1832,6 +1865,78 @@ impl Survival {
             rank = if n > 0 && at[n - 1].0 == at[n].0 { rank + 1 } else { 0 };
             s.rank[at[n].2] = rank;
         }
+    }
+
+    // What gave way at the houses that are at a siege since the step before: everybody at such a house chooses anew, and those near the breach
+    // go there for a while.
+    fn siege_watch(&mut self, world: &World, dt: f64) {
+        self.foes.siege.ways.clear();
+        for w in self.foes.siege.watch.iter_mut() {
+            w.left = (w.left - dt).max(0.0);
+        }
+        let mut lots: Vec<(f64, f64)> = Vec::new();
+        let called = self.foes.siege.watch.iter().filter(|w| w.left > 0.0).map(|w| (w.lot_x, w.lot_y));
+        for lot in self.foes.list.iter().filter(|z| z.alive() && z.siege.way != siege::NONE).map(|z| (z.siege.lot_x, z.siege.lot_y)).chain(called) {
+            if !lots.contains(&lot) {
+                lots.push(lot);
+            }
+        }
+        self.foes.siege.watch.retain(|w| lots.contains(&(w.lot_x, w.lot_y)));
+        for &(lot_x, lot_y) in lots.iter() {
+            let (slot, house) = match open_house(world, lot_x, lot_y) {
+                Some(v) => v,
+                None => continue,
+            };
+            let n = self.siege_ways(world, slot, house);
+            let h = &world.slots[slot].open[house];
+            let list = &self.foes.siege.ways[n].list;
+            let shut: Vec<(u8, u8, f64)> = list.iter().filter(|e| e.way != siege::WALL && e.blows > 0.0).map(|e| (e.way, e.cut.side as u8, e.mid)).collect();
+            let holes: Vec<(u8, f64)> = list.iter().filter(|e| e.way == siege::HOLE).map(|e| (e.cut.side as u8, e.mid)).collect();
+            let w = match self.foes.siege.watch.iter().position(|w| w.lot_x == lot_x && w.lot_y == lot_y) {
+                Some(w) => w,
+                None => {
+                    self.foes.siege.watch.push(Watch { lot_x: lot_x, lot_y: lot_y, shut: shut, holes: holes, call: Place::none(), spot: (0.0, 0.0), left: 0.0 });
+                    continue;
+                }
+            };
+            let old = &mut self.foes.siege.watch[w];
+            let gave = list.iter().find(|e| {
+                let (side, mid) = (e.cut.side as u8, e.mid);
+                e.way != siege::WALL && e.blows <= 0.0 && old.shut.iter().any(|s| s.0 == e.way && s.1 == side && (s.2 - mid).abs() < 8.0)
+                    || e.way == siege::HOLE && !old.holes.iter().any(|o| o.0 == side && (o.1 - mid).abs() < 8.0)
+            });
+            old.shut = shut;
+            old.holes = holes;
+            if let Some(e) = gave {
+                let p = face_point(h, e.cut.side as u8, e.mid, 0.0);
+                old.call = Place { way: e.way, lot_x: lot_x, lot_y: lot_y, side: e.cut.side as u8, at: e.mid, ..Place::none() };
+                old.spot = to_world(&h.spec, p.0, p.1);
+                old.left = siege::CALL_FOR;
+                for z in self.foes.list.iter_mut() {
+                    if z.siege.way != siege::NONE && z.siege.same_house(lot_x, lot_y) {
+                        z.siege.way = siege::NONE;
+                    }
+                }
+            }
+        }
+    }
+
+    // The breach that zombie `z` is called to, of ways `w` of the house: the one that gave way there lately, if it is near enough, can get through
+    // there and gets on from behind it.
+    fn siege_called(&mut self, world: &World, z: &Zombie, w: usize, prey: &Prey) -> Option<Entry> {
+        let (slot, house) = (self.foes.siege.ways[w].slot, self.foes.siege.ways[w].house);
+        let h = &world.slots[slot].open[house];
+        let call = self.foes.siege.watch.iter().find(|c| c.left > 0.0 && c.lot_x == h.spec.lcx && c.lot_y == h.spec.lcy)?;
+        if flat(z.x, z.y, call.spot.0, call.spot.1) > siege::CALL_FAR {
+            return None;
+        }
+        let place = call.call;
+        let e = self.foes.siege.ways[w].list.iter().find(|e| place.same(&Place { way: e.way, side: e.cut.side as u8, at: e.mid, ..place })).copied()?;
+        let goal = on_the_storey(h, 0, to_local(&h.spec, prey.x, prey.y), prey.z);
+        if e.way == siege::WINDOW && z.kind == foe::BRUTE || e.way != siege::DOOR && !self.foes.rooms.joined(h, 0, e.inside, goal) {
+            return None;
+        }
+        Some(e)
     }
 
     // The ways into a house, looked up once a step.
@@ -1924,6 +2029,7 @@ impl Survival {
         let mut rank = self.foes.siege.rank.get(i).copied().unwrap_or(u32::MAX);
         let mut behind = 0;
         let mut anew = false; // it chooses again
+        let called = self.siege_called(world, z, w, prey);
         if let Some(e) = mine {
             let row = siege::room(e.way);
             behind = self.foes.siege.crowds.iter().find(|c| c.place.same(&z.siege)).map_or(0, |c| c.near.saturating_sub(row));
@@ -1947,8 +2053,10 @@ impl Survival {
                 z.siege.waited = 0.0;
             }
         }
-        if mine.is_none() || anew {
-            let chosen = match self.siege_choose(world, z, w, prey) {
+        // (a call takes it from what it was at, and holds it there)
+        let turns = called.map_or(false, |c| !z.siege.same(&Place { way: c.way, side: c.cut.side as u8, at: c.mid, ..z.siege }));
+        if mine.is_none() || anew || turns {
+            let chosen = match called.or_else(|| self.siege_choose(world, z, w, prey)) {
                 Some(e) => e,
                 None => {
                     z.siege.way = siege::NONE;
@@ -1997,29 +2105,28 @@ impl Survival {
         // whoever touches what is in the way is in front, whatever the count says
         let held = wants > 0.0 && gone < wants * 0.5;
         let (along, out) = off_way(h, e, to_local(&h.spec, z.x, z.y));
+        // (behind a full front row: it pushes, and is no less after somebody for it)
+        if a.rank >= siege::room(e.way) {
+            door::bash(&mut z.bash, false, z.kind, self.foes.age, dt);
+            if d <= door::KEEP_RANGE {
+                z.hunt = z.hunt.max(1.0);
+            }
+            return true;
+        }
         let touching = held && match e.door {
             Some(n) => world.door_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants, door::BASH_TOUCH, door::BASH_AHEAD).map_or(false, |at| at.slot == a.slot && at.house == a.house && at.n == n),
             None if e.way == siege::WALL => along.abs() <= e.half && out <= r + door::BASH_TOUCH,
             None => world.fort_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants).is_some(),
         };
-        if !touching {
-            if a.rank >= siege::room(e.way) {
-                // (behind a full front row: it pushes, and is no less after somebody for it)
-                door::bash(&mut z.bash, false, z.kind, self.foes.age, dt);
-                if d <= door::KEEP_RANGE {
-                    z.hunt = z.hunt.max(1.0);
-                }
-                return true;
-            }
-            // (the first of them has to touch it; those beside that one reach past its shoulder)
-            if !(held && a.rank > 0 && along.abs() <= e.half + 30.0 && out <= r + 45.0) {
-                return false;
-            }
+        // (the first of them has to touch it; those beside that one reach past its shoulder)
+        if !touching && !(held && a.rank > 0 && along.abs() <= e.half + 30.0 && out <= r + 45.0) {
+            return false;
         }
         if d <= door::KEEP_RANGE {
             z.hunt = z.hunt.max(1.0);
         }
-        let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+        // (and harder for those who push from behind)
+        let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt) * siege::press(a.behind);
         if damage > 0.0 {
             match e.door {
                 Some(n) => self.foes.knocks.push((DoorAt { slot: a.slot, house: a.house, n: n }, damage)),
@@ -2484,7 +2591,7 @@ impl Survival {
         let prey = Prey { who: 0, x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot || self.ride.is_some() { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, lying: p.lying, mid: p.lowered(p.z + CHEST, lying::CHEST_UP), light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
         let others = self.foes_others(world, dt);
         self.foes_grid();
-        self.siege_tally(world);
+        self.siege_tally(world, dt);
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {
                 self.foe_step(s, world, i, &prey, &others);
@@ -3521,6 +3628,14 @@ impl Survival {
                     at_door = true;
                     self.foe_takes_sill(i, &mut z, l);
                 }
+            }
+            // who beats on something calls those about who have nothing better to do
+            if z.siege.holler > 0.0 {
+                z.siege.holler -= dt;
+            }
+            if at_door && z.bash.beating() && z.siege.holler <= 0.0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: siege::HOLLER, carries: 1.0 });
+                z.siege.holler = siege::HOLLER_EVERY;
             }
             if !at_door && z.kept > 0.0 {
                 z.kept = (z.kept - dt * 0.4).max(0.0);
