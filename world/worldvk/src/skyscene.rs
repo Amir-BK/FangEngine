@@ -66,7 +66,8 @@ fn animals_asked() -> [f64; 4] {
 }
 
 impl Scene {
-    // The scene "animals": WHAT 0 a hind and a stag stand, 1 they graze, 2 they walk, 3 they run, 4 a fox and a rabbit; a fraction is how far through a stride.
+    // The scene "animals": WHAT 0 a hind and a stag stand, 1 they graze, 2 they walk, 3 they run, 4 to 7 the same of a fox and a rabbit; a fraction
+    // is how far through a stride. 8 and 9 a deer, 10 and 11 a fox, 12 and 13 a rabbit in eight moments of a stride, slow and at full speed.
     pub fn animals(&self, game: &Game, out: &mut Vec<Animal>) {
         out.clear();
         if self.name != "animals" || !self.ready {
@@ -74,17 +75,23 @@ impl Scene {
         }
         let [_, turned, what, ahead] = animals_asked();
         let (what, part) = (what.floor() as i32, what - what.floor());
-        for k in 0..2 {
-            let at = self.point(ahead, [-1.9, 0.35][k], 0.0);
-            let kind = if what != 4 { DEER } else if k == 0 { FOX } else { RABBIT };
+        let moments = what >= 8;
+        for k in 0..(if moments { 8 } else { 2 }) {
+            let small = what >= 4 && what != 8 && what != 9;
+            let kind = if moments { [DEER, FOX, RABBIT][((what - 8) / 2 % 3) as usize] } else if what < 4 { DEER } else if k == 0 { FOX } else { RABBIT };
+            let does = if moments { 2 + (what & 1) } else { what & 3 };
+            // (the moments in two rows, the first four behind)
+            let wide = if kind == DEER { 2.4 } else if kind == FOX { 1.15 } else { 0.6 };
+            let (on, right) = if moments { (if k < 4 { wide } else { 0.0 }, ((k & 3) as f64 - 1.5) * wide) } else if small { (0.0, [-0.75, 0.25][k]) } else { (0.0, [-1.9, 0.35][k]) };
+            let at = self.point(ahead + on, right, 0.0);
             let mut a = Animal::new(kind, at[0], at[1], game.world.footing(at[0], at[1]), 7);
             a.yaw = (self.angle(-QUARTER) + turned * QUARTER / 90.0) as f32;
-            a.stag = k == 1;
+            a.stag = k == 1 && !moments;
             a.idle = 0.4;
-            a.graze = if what == 1 { 1.0 } else { 0.0 };
-            a.speed = if what == 2 { 33.0 } else if what == 3 { 219.0 } else { 0.0 };
-            a.alarm = if what == 3 { 1.0 } else { 0.0 };
-            a.stride = (part + 0.35 * k as f64) as f32 * 6.2831855;
+            a.graze = if does == 1 { 1.0 } else { 0.0 };
+            a.speed = if does == 2 { [33.0, 22.0, 26.0][kind as usize] } else if does == 3 { [219.0, 149.0, 172.0][kind as usize] } else { 0.0 };
+            a.alarm = if does == 3 { 1.0 } else { 0.0 };
+            a.stride = (if moments { k as f64 / 8.0 } else { part + 0.35 * k as f64 }) as f32 * 6.2831855;
             out.push(a);
         }
     }
@@ -149,7 +156,9 @@ impl Scene {
             "full" => (self.point(30.0, -11.0, 3.5), self.point(30.0, 0.0, 2.0)),
             "animals" => {
                 let [far, _, _, ahead] = animals_asked();
-                (self.point(ahead - far, 0.0, 1.6), self.point(ahead, 0.0, 0.85))
+                // (small ones from lower down)
+                let small = animals_asked()[2] >= 4.0 && (animals_asked()[2] < 8.0 || animals_asked()[2] >= 10.0);
+                (self.point(ahead - far, 0.0, if small { 0.75 } else { 1.6 }), self.point(ahead, 0.0, if small { 0.25 } else { 0.85 }))
             }
             "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
             _ => (self.point(24.0, 14.0, 6.0), self.point(-4.0, 0.0, 1.0)),
@@ -288,7 +297,7 @@ impl Scene {
         if self.name == "animals" {
             let [_, turned, _, ahead] = animals_asked();
             let angle = self.angle(-QUARTER) + turned * QUARTER / 90.0;
-            let at = self.point(ahead, 1.9, 0.0);
+            let at = self.point(ahead, if animals_asked()[2] < 4.0 { 1.9 } else if animals_asked()[2] < 8.0 { 0.95 } else { 9.0 }, 0.0);
             let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
             let z = game.world.footing(at[0], at[1]);
             let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: 0, aside: 0, state: 0 };

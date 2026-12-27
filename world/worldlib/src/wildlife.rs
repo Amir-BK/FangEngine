@@ -275,6 +275,15 @@ impl Wildlife {
     }
 }
 
+// It goes on by a part of a stride at the speed it has, and this is how far that takes it: for checks.
+pub fn goes(a: &mut Animal, strides: f32) -> f32 {
+    let far = strides * TWO_PI / animal::pace(a);
+    a.x += (cos(a.yaw) * far) as f64;
+    a.y += (sin(a.yaw) * far) as f64;
+    a.stride = wrap_angle(a.stride + strides * TWO_PI);
+    far
+}
+
 // These, wherever they are: for pictures.
 pub fn draw_all(list: &[Animal], ox: f64, oy: f64, out: &mut Batch) {
     out.mat = MAT_PLAIN;

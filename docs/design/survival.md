@@ -268,9 +268,11 @@ from `loot_step`, which runs after `foes_step`: that must hear the list before c
 **The animals are off since 27 December 2026** (owner: too much like a cartoon, and good for nothing yet). `Survival` starts with `Wildlife::without_animals()`; berries and mushrooms
 grow where they always did. `animals on` in the F1 console brings them back for the rest of the life. What follows describes them as they are when they are on.
 
-**Being drawn anew**, to stand beside the planar people. The deer is done (`worldlib/src/deer.rs`): a hind, or one time in three a stag, about 105 cm at the withers and a tenth more. One skin
+**Being drawn anew**, to stand beside the planar people. The deer (`worldlib/src/deer.rs`): a hind, or one time in three a stag, about 105 cm at the withers and a tenth more. One skin
 of flat planes runs from the rump to the muzzle, in worn colours. The legs are solved from the hooves, and a hoof that carries stands still on the ground: one after another at a walk, in bounds at full
-speed. At two rests out of three it grazes. The fox and the rabbit are still as they first were (`animal.rs`). `FANG_SKY=animals` pictures them beside a man (`worldvk/src/skyscene.rs`; `FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD`).
+speed. At two rests out of three it grazes. The fox (`fox.rs`) trots, runs stretched out with its brush behind it and noses along
+the ground; the rabbit (`rabbit.rs`) sits on its long hind feet and goes by leaps. All three share the skin, the legs and the steps of `beast.rs`; `survivalcheck wildlife` measures that no planted foot
+slides or sinks. `FANG_SKY=animals` pictures them beside a man, or in eight moments of a stride (`worldvk/src/skyscene.rs`; `FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD`).
 
 In Survival, use `C` to sneak up on wildlife. Deer graze in clearings, rabbits hop away from foxes, and foxes sniff the ground and
 give chase. Moving fast or firing a shot scares animals at greater distances. These are ambient animals with no damage or drops.
