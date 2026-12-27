@@ -423,10 +423,10 @@ fn bed(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
         for i in 0..2 {
             let s = if i == 0 { -1.0 } else { 1.0 };
             let u = s * (hw - 0.7);
-            slab(k, b, paint, u - 0.6, u + 0.6, -hd + 0.1, -hd + 1.2, 0.0, h, FRONT | LEFT | RIGHT);
+            slab(k, b, paint, u - 0.6, u + 0.6, -hd + 0.1, -hd + 1.2, 0.0, h, SIDES);
             slab(k, b, paint, u - 0.6, u + 0.6, hd - 1.0, hd - 0.05, 0.0, foot_h, SIDES);
         }
-        slab(k, b, paint, -hw + 1.3, hw - 1.3, -hd + 0.25, -hd + 1.0, h - 1.5, h - 0.3, TOP | FRONT);
+        slab(k, b, paint, -hw + 1.3, hw - 1.3, -hd + 0.25, -hd + 1.0, h - 1.5, h - 0.3, TOP | FRONT | BACK);
         slab(k, b, paint, -hw + 1.3, hw - 1.3, hd - 0.9, hd - 0.2, foot_h - 1.5, foot_h - 0.3, TOP | FRONT | BACK);
         for i in 0..3 {
             let u = (i as f64 - 1.0) * hw * 0.45;
@@ -443,6 +443,8 @@ fn bed(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
         b.mat = MAT_WOOD;
         // the headboard: its top rises to the middle
         let v1 = -hd + 1.8;
+        patch_back(k, b, c.wood_dark, -hw, hw, -hd, 4.0, h - 2.5);
+        tri(k, b, c.wood_dark, [(-hw, -hd, h - 2.5), (hw, -hd, h - 2.5), (0.0, -hd, h)], (0.0, -1.0, 0.0));
         patch(k, b, c.wood, -hw, hw, v1, 4.0, h - 2.5);
         tri(k, b, c.wood, [(-hw, v1, h - 2.5), (hw, v1, h - 2.5), (0.0, v1, h)], (0.0, 1.0, 0.0));
         for i in 0..2 {
@@ -509,7 +511,8 @@ fn veneer(k: &Kit, b: &mut Batch, c: &Paints, kind: u8, hollow: bool) {
         leg(k, b, c.wood_dark, (s * (hw - 1.3), hd - 2.4), (s * (hw - 2.2), hd - 2.8), 0.55, 1.1, 0.0, 3.0, FRONT | outer);
         leg(k, b, c.wood_dark, (s * (hw - 1.3), -hd + 1.4), (s * (hw - 2.2), -hd + 1.8), 0.55, 1.1, 0.0, 3.0, FRONT | outer);
     }
-    let body = c.wood;
+    // the set's cabinet is dark, with lighter doors
+    let (body, front) = if kind == TV { (c.wood_dark, c.wood) } else { (c.wood, c.wood_light) };
     if !hollow {
         slab(k, b, body, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, 3.0, under, FRONT | LEFT | RIGHT);
     } else {
@@ -538,6 +541,8 @@ fn veneer(k: &Kit, b: &mut Batch, c: &Paints, kind: u8, hollow: bool) {
             }
         }
     }
+    // the back, in one board (seen when a car has shoved it off its wall)
+    patch_back(k, b, c.wood_dark, -hw + 0.4, hw - 0.4, -hd, 3.0, height);
     // (only a high one shows the underside of its overhang)
     let below = if under > 40.0 { UNDER } else { 0 };
     slab(k, b, c.wood_dark, -hw, hw, -hd, hd, under, height, TOP | FRONT | LEFT | RIGHT | below);
@@ -549,15 +554,16 @@ fn veneer(k: &Kit, b: &mut Batch, c: &Paints, kind: u8, hollow: bool) {
     for n in 0..list.len() {
         let f = list[n];
         let tall = f.h1 - f.h0;
-        patch(k, b, c.wood_light, f.u0, f.u1, hd - 0.9, f.h0, f.h1);
+        // (where add_fronts draws the shut one: its face, and the handles' places)
+        patch(k, b, front, f.u0, f.u1, hd - 0.6, f.h0, f.h1);
         if f.drawer {
             let m = (f.u0 + f.u1) * 0.5;
             let at = f.h0 + tall * 0.55;
             patch(k, b, c.black, m - 2.5, m + 2.5, hd - 0.1, at, at + 1.0);
         } else {
-            let (u, to) = if f.right { (f.u0 + 1.0, RIGHT) } else { (f.u1 - 2.0, LEFT) };
+            let (u, to) = if f.right { (f.u0 + 1.6, RIGHT) } else { (f.u1 - 2.6, LEFT) };
             let at = f.h0 + tall * 0.55;
-            slab(k, b, c.black, u, u + 1.0, hd - 0.9, hd - 0.1, at, at + 4.0, FRONT | to);
+            slab(k, b, c.black, u, u + 1.0, hd - 0.6, hd - 0.1, at, at + 4.0, FRONT | to);
         }
     }
 }
@@ -659,7 +665,7 @@ fn desk(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     slab(k, b, c.wood, -hw, hw, -hd, hd, top - 1.3, top, TOP | SIDES);
     leg(k, b, c.wood_dark, (-hw + 1.4, hd - 1.8), (-hw + 2.4, hd - 2.8), 0.6, 1.1, 0.0, top - 1.3, FRONT | LEFT | RIGHT);
     leg(k, b, c.wood_dark, (-hw + 1.4, -hd + 1.8), (-hw + 2.4, -hd + 2.8), 0.6, 1.1, 0.0, top - 1.3, FRONT | LEFT | RIGHT);
-    slab(k, b, c.wood_dark, hw - 13.0, hw - 1.0, -hd + 1.0, hd - 2.0, 0.0, top - 1.3, FRONT | LEFT | RIGHT);
+    slab(k, b, c.wood_dark, hw - 13.0, hw - 1.0, -hd + 1.0, hd - 2.0, 0.0, top - 1.3, SIDES);
     for i in 0..2 {
         let (h0, h1) = if i == 0 { (3.4, 11.0) } else { (12.0, top - 2.6) };
         patch(k, b, c.wood_light, hw - 12.2, hw - 1.8, hd - 1.85, h0, h1);
@@ -717,7 +723,7 @@ fn shoulder(e: f64, h0: f64, h1: f64) -> [(f64, f64); 6] {
 
 // How high the board may be that stands for the doors of a far refrigerator: under its shoulders.
 pub(crate) fn fridge_board(h: f64) -> f64 {
-    h - 3.4
+    h - 3.0
 }
 
 // A refrigerator of the fifties with round shoulders, bar handles and rust at its foot. Its doors are where `fronts` has them.
@@ -741,6 +747,8 @@ fn fridge(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, hollow: bool) {
         quad(k, b, dim, [(s * hw, v0, 2.0), (s * hw, v1, 2.0), (s * hw, v1, sh), (s * hw, v0, sh)], (s, 0.0, 0.0));
     }
     lies(k, b, white, -hw + cut, hw - cut, v0, nose, h);
+    patch_back(k, b, dim, -hw, hw, v0, 2.0, sh);
+    quad(k, b, dim, [(-hw, v0, sh), (hw, v0, sh), (hw - cut, v0, h), (-hw + cut, v0, h)], (0.0, -1.0, 0.0));
     quad(k, b, white, [(-hw + cut, v1, h - 1.0), (hw - cut, v1, h - 1.0), (hw - cut, nose, h), (-hw + cut, nose, h)], (0.0, 1.0, 1.0));
     if !hollow {
         // the front of the shell, round the doors
@@ -764,11 +772,11 @@ fn fridge(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, hollow: bool) {
         }
         return;
     }
-    // the doors: the upper one round-shouldered too
-    let door = c.white.mix(white, 0.7);
-    slab(k, b, door, -hw + 0.3, hw - 0.3, v1, hd - 1.0, 2.5, split - 0.4, TOP | FRONT | LEFT | RIGHT);
+    // the doors, where add_fronts draws them shut: the upper one round-shouldered too
+    let door = door_white(c, pal);
+    slab(k, b, door, -hw + 0.3, hw - 0.3, v1, hd - 0.5, 2.5, split - 0.4, TOP | FRONT | LEFT | RIGHT);
     let q = shoulder(hw - 0.3, split + 0.4, h - 1.2);
-    let v = hd - 1.0;
+    let v = hd - 0.5;
     let ahead = (0.0, 1.0, 0.0);
     quad(k, b, door, [(q[0].0, v, q[0].1), (q[1].0, v, q[1].1), (q[2].0, v, q[2].1), (q[5].0, v, q[5].1)], ahead);
     quad(k, b, door, [(q[5].0, v, q[5].1), (q[2].0, v, q[2].1), (q[3].0, v, q[3].1), (q[4].0, v, q[4].1)], ahead);
@@ -778,13 +786,25 @@ fn fridge(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, hollow: bool) {
         quad(k, b, door.scaled(0.9), [(a.0, v1, a.1), (e.0, v1, e.1), (e.0, v, e.1), (a.0, v, a.1)], out[i]);
     }
     let handle = c.steel.scaled(1.12);
-    slab(k, b, handle, -hw + 2.0, -hw + 3.4, hd - 1.0, hd, split - 14.0, split - 3.0, FRONT | LEFT | RIGHT);
-    slab(k, b, handle, -hw + 2.0, -hw + 3.4, hd - 1.0, hd, split + 3.0, split + 12.0, FRONT | LEFT | RIGHT);
-    // rust coming up from the foot
+    slab(k, b, handle, -hw + 2.0, -hw + 3.4, v, hd, split - 15.4, split - 2.9, FRONT | LEFT | RIGHT);
+    slab(k, b, handle, -hw + 2.0, -hw + 3.4, v, hd, split + 2.9, split + 12.9, FRONT | LEFT | RIGHT);
     b.mat = MAT_PLAIN;
+    door_rust(k, b, pal, hw - 0.3, -1.0, hd - 1.5, 0.0, 2.0 * hw - 0.6, 2.5);
+}
+
+// The refrigerator's doors: its yellowed enamel.
+pub(crate) fn door_white(c: &Paints, pal: &Pal) -> Color {
+    c.white.mix(yellowed(c, pal), 0.7)
+}
+
+// Rust coming up from the foot of the lower door, as far as it has swung (the measures are upper_door's).
+pub(crate) fn door_rust(k: &Kit, b: &mut Batch, pal: &Pal, hinge: f64, side: f64, hinge_v: f64, turn: f32, len: f64, h0: f64) {
+    let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
+    let at = |along: f64, h: f64| (hinge + side * (along * ca - 1.12 * sa), hinge_v + along * sa + 1.12 * ca, h);
+    let look = (-side * sa, ca, 0.0);
     let rust = pal.hex(0x86603f);
-    quad(k, b, rust, [(hw - 8.0, v + 0.12, 2.5), (hw - 0.6, v + 0.12, 2.5), (hw - 0.6, v + 0.12, 7.5), (hw - 3.4, v + 0.12, 4.6)], ahead);
-    tri(k, b, rust.scaled(0.8), [(-hw + 3.0, v + 0.12, 2.5), (-hw + 7.5, v + 0.12, 2.5), (-hw + 4.6, v + 0.12, 4.4)], ahead);
+    quad(k, b, rust, [at(7.7, h0), at(0.3, h0), at(0.3, h0 + 5.0), at(3.1, h0 + 2.1)], look);
+    tri(k, b, rust.scaled(0.8), [at(len - 2.7, h0), at(len - 7.2, h0), at(len - 4.3, h0 + 1.9)], look);
 }
 
 // The upper door of the refrigerator as it swings: add_fronts's door with the corners cut. `hinge` and `hinge_v` are where it turns,
@@ -826,6 +846,7 @@ fn stove(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal) {
         quad(k, b, white.scaled(0.94), [(s * hw, -hd, 0.0), (s * hw, fv, 0.0), (s * hw, fv, low), (s * hw, -hd, low)], (s, 0.0, 0.0));
         quad(k, b, white.scaled(0.94), [(s * hw, -hd, low), (s * hw, fv, low), (s * hw, tv, top), (s * hw, -hd, top)], (s, 0.0, 0.0));
     }
+    patch_back(k, b, white.scaled(0.9), -hw, hw, -hd, 0.0, top);
     // a low upstand at the back
     slab(k, b, white, -hw, hw, -hd, -hd + 1.0, top, k.h, TOP | FRONT);
     // the knobs on the panel
@@ -964,11 +985,12 @@ fn toilet(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     let white = c.white.mix(pal.hex(0xb9ae92), 0.25);
     slab(k, b, white.scaled(0.94), -hw + 1.0, hw - 1.0, -hd, -hd + 6.5, 10.0, h - 1.5, FRONT | LEFT | RIGHT | UNDER);
     slab(k, b, white, -hw + 0.5, hw - 0.5, -hd, -hd + 7.0, h - 1.5, h, TOP | FRONT | LEFT | RIGHT);
+    patch_back(k, b, white.scaled(0.9), -hw + 1.0, hw - 1.0, -hd, 10.0, h);
     let r = (k.w * 0.42).min((k.d - 7.0) * 0.5);
     let v = hd - r * 1.2;
     // the outlet to the wall, the foot with its waist and the bowl that widens from it
     slab(k, b, white.scaled(0.86), -2.2, 2.2, -hd, v, 6.5, 10.0, TOP | LEFT | RIGHT);
-    block(k, b, white.scaled(0.9), [-r * 0.62, r * 0.62, v - r * 0.82, v + r * 0.82], 0.0, [-r * 0.48, r * 0.48, v - r * 0.62, v + r * 0.62], 6.0, FRONT | LEFT | RIGHT);
+    block(k, b, white.scaled(0.9), [-r * 0.62, r * 0.62, v - r * 0.82, v + r * 0.82], 0.0, [-r * 0.48, r * 0.48, v - r * 0.62, v + r * 0.62], 6.0, SIDES);
     wall(k, b, white.scaled(0.92), 0.0, v, r * 0.62, r, 5.4, 12.6, 1.2, 8);
     for i in 0..8 {
         let (a, e) = (ring(0.0, v, r, 1.2, 8, i), ring(0.0, v, r, 1.2, 8, i + 1));
@@ -1373,6 +1395,7 @@ fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
         slab(k, b, c.wood, u0, u1, -hd, hd, 0.0, under, FRONT | LEFT | RIGHT);
     }
     patch(k, b, c.wood_dark, -hw + 1.8, hw - 1.8, -hd + 1.2, 0.0, under);
+    patch_back(k, b, c.wood_dark, -hw, hw, -hd, 0.0, k.h);
     let count = shelves(k.h);
     let step = (k.h - 2.0) / count as f64;
     let mut rows: Vec<Book> = Vec::new();

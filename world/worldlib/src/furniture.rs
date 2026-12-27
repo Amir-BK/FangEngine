@@ -643,8 +643,10 @@ pub fn add_board(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, light: u8) {
         h0 = h0.min(f.h0);
         h1 = h1.max(f.h1);
     }
+    let mut col = col;
     if pal.rich && p.kind == FRIDGE {
         h1 = h1.min(oldfurniture::fridge_board(p.height));
+        col = oldfurniture::door_white(&c, pal);
     }
     if u1 > u0 {
         let v = d * 0.5 - 1.4;
@@ -670,6 +672,10 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         TV => (c.wood, c.black, MAT_WOOD),
         _ => (c.wood_light, c.black, MAT_WOOD),
     };
+    // (the richer look's refrigerator has yellowed doors, round shoulders on the upper one, rust at the foot of the lower one,
+    // and handles that keep to the box)
+    let old = pal.rich && p.kind == FRIDGE;
+    let col = if old { oldfurniture::door_white(&c, pal) } else { col };
     let mat = mat | light;
     let knob_mat = if p.kind == FRIDGE { MAT_ENAMEL | light } else { MAT_PLAIN | light };
     let e = open * open * (3.0 - 2.0 * open);
@@ -703,13 +709,15 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         let at_uv = |along: f64, out: f64| (hinge + side * (along * ca - out * sa), hinge_v + along * sa + out * ca);
         let len = f.u1 - f.u0;
         let thick = if p.kind == FRIDGE { 1.0 } else { 0.8 };
-        // (the upper door of the richer look's refrigerator has round shoulders, and its handles keep to the box)
-        let old = pal.rich && p.kind == FRIDGE;
         if old && n == 1 {
             b.mat = mat;
             oldfurniture::upper_door(&k, b, col, hinge, side, hinge_v, turn, len, f.h0, f.h1);
         } else {
             k.prism(b, mat, col, [at_uv(0.0, 0.0), at_uv(len, 0.0), at_uv(len, thick), at_uv(0.0, thick)], f.h0, f.h1);
+        }
+        if old && n == 0 {
+            b.mat = MAT_PLAIN | light;
+            oldfurniture::door_rust(&k, b, pal, hinge, side, hinge_v, turn, len, f.h0);
         }
         let (k0, k1, h0, h1) = if p.kind == FRIDGE {
             // long handles near the middle of the front
