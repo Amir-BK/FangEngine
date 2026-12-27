@@ -1685,6 +1685,17 @@ struct Ways {
     list: Vec<Entry>,
 }
 
+// Whether there is room on both sides of a column of a house's wall. To find that out costs more than all else about the ways in, and it hardly
+// changes, so it is kept for ROOM_KEPT seconds.
+struct WallRoom {
+    lot: (f64, f64),
+    side: i32,
+    lo: f64,
+    fits: bool,
+}
+
+const ROOM_KEPT: f64 = 1.0;
+
 // How many have chosen one way, and how many of them are at it.
 struct Crowd {
     place: Place,
@@ -1717,6 +1728,8 @@ struct Watch {
 pub(crate) struct Siege {
     watch: Vec<Watch>,
     ways: Vec<Ways>,
+    room: Vec<WallRoom>,
+    room_for: f64, // how much longer that is kept
     crowds: Vec<Crowd>,
     rank: Vec<u32>, // of each zombie of the list, at its way in
     orders: Vec<Order>, // and what the course of a siege tells it (survive_course.rs)
@@ -1726,7 +1739,7 @@ pub(crate) struct Siege {
 
 impl Siege {
     fn new() -> Siege {
-        Siege { watch: Vec::new(), ways: Vec::new(), crowds: Vec::new(), rank: Vec::new(), orders: Vec::new(), blows: Vec::new(), fences: Vec::new() }
+        Siege { watch: Vec::new(), ways: Vec::new(), room: Vec::new(), room_for: 0.0, crowds: Vec::new(), rank: Vec::new(), orders: Vec::new(), blows: Vec::new(), fences: Vec::new() }
     }
 
     fn crowd(&mut self, p: &Place) -> usize {
@@ -1808,7 +1821,7 @@ fn openings(world: &World, slot: usize, k: usize, scratch: &mut Vec<Obstacle>, o
 
 // The lengths of wall of house `k` in `slot` that a crowd may break through: of each the column that is beaten, the one of which least is left. Only
 // where the hole will be a way: the ground outside no more than a step below, and room to stand behind it.
-fn walls(world: &World, slot: usize, k: usize, scratch: &mut Vec<Obstacle>, out: &mut Vec<Entry>) {
+fn walls(world: &World, slot: usize, k: usize, room: &mut Vec<WallRoom>, scratch: &mut Vec<Obstacle>, out: &mut Vec<Entry>) {
     let h = &world.slots[slot].open[k];
     let stuff = match breakwall::outer_stuff(&h.spec) {
         Some(s) => s,
@@ -1830,9 +1843,18 @@ fn walls(world: &World, slot: usize, k: usize, scratch: &mut Vec<Obstacle>, out:
                 continue;
             }
             let mut e = entry_of(siege::WALL, &col, left, None);
-            let out_there = to_world(&h.spec, e.first.0, e.first.1);
-            let (mut x, mut y) = to_world(&h.spec, e.second.0, e.second.1);
-            if floor - world.footing(out_there.0, out_there.1) > STEP_UP - 1.0 || world.collide_circle(&mut x, &mut y, r, floor, scratch) {
+            let lot = (h.spec.lcx, h.spec.lcy);
+            let fits = match room.iter().find(|q| q.lot == lot && q.side == col.side as i32 && q.lo == col.lo) {
+                Some(q) => q.fits,
+                None => {
+                    let out_there = to_world(&h.spec, e.first.0, e.first.1);
+                    let (mut x, mut y) = to_world(&h.spec, e.second.0, e.second.1);
+                    let fits = floor - world.footing(out_there.0, out_there.1) <= STEP_UP - 1.0 && !world.collide_circle(&mut x, &mut y, r, floor, scratch);
+                    room.push(WallRoom { lot: lot, side: col.side as i32, lo: col.lo, fits: fits });
+                    fits
+                }
+            };
+            if !fits {
                 continue;
             }
             e.stuff = stuff;
@@ -1896,6 +1918,11 @@ impl Survival {
     // go there for a while.
     fn siege_watch(&mut self, world: &World, dt: f64) {
         self.foes.siege.ways.clear();
+        self.foes.siege.room_for -= dt;
+        if self.foes.siege.room_for <= 0.0 {
+            self.foes.siege.room.clear();
+            self.foes.siege.room_for = ROOM_KEPT;
+        }
         for w in self.foes.siege.watch.iter_mut() {
             w.left = (w.left - dt).max(0.0);
         }
@@ -1974,7 +2001,7 @@ impl Survival {
         }
         let mut list: Vec<Entry> = Vec::new();
         openings(world, slot, house, &mut self.scratch, &mut list);
-        walls(world, slot, house, &mut self.scratch, &mut list);
+        walls(world, slot, house, &mut self.foes.siege.room, &mut self.scratch, &mut list);
         self.foes.siege.ways.push(Ways { slot: slot, house: house, list: list });
         self.foes.siege.ways.len() - 1
     }
