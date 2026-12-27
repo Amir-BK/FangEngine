@@ -7,7 +7,7 @@
 #   (tools/bleak-views.txt: a house, the barracks and the control tower); BIN=NAME with another program of build/ (shot.sh).
 #   GAME="NAME=value ..." goes to the program, default late morning with the power out as in survival: FANG_TIME=11:30 FANG_DARK=1 (2: and a torch).
 #   LIGHTS="day dark night" makes a sheet in each of these lights at once, NAME-day and so on: 11:30 with the power, 11:30 without, 23:00 with a torch.
-#   One run of the program takes the pictures of many places (FANG_VK_TOUR), HOLD frames at each (default 45); JOBS=n runs a sheet (default 2, the views shared out).
+#   One run of the program takes the pictures of many places (FANG_VK_TOUR), HOLD frames at each (default 60: the camera takes that long to come to rest); JOBS=n runs a sheet (default 2, the views shared out).
 [ "$1" = "--help" ] || [ $# -lt 1 ] && { sed -n '2,11p' "$0"; exit 0; }
 cd "$(dirname "$0")/.." || exit 1
 n=$1; pat=${2:-.}; shift; shift
@@ -17,7 +17,7 @@ if [ -z "$VIEWS" ]; then
   VIEWS=build/rooms-$n.txt
   bash tools/wsl.sh tools/room-views.sh "$@" > "$VIEWS" || { cat "$VIEWS"; exit 1; }
 fi
-hold=${HOLD:-45}; jobs=${JOBS:-2}
+hold=${HOLD:-60}; jobs=${JOBS:-2}
 export SIZE=${SIZE:-960x600}
 mapfile -t list < <(grep -v "^#" "$VIEWS" | grep -E "$pat")
 [ ${#list[@]} -gt 0 ] || { echo "room-sheet: no view has '$pat'"; exit 1; }

@@ -526,6 +526,8 @@ void main() {
     if (grain > 0 && !indoor && abs(v_normal.y) < 0.3 && (mat == SIDING || mat == BRICK || mat == PLASTER || mat == CONCRETE)) {
         float h = (fract(w.y / OUT_RUN - float(255 - grain) / 255.0 + 0.01) - 0.01) * OUT_RUN;
         col = rm_outside(mat, lk_linear(v_color), col, vec2(along, w.y), h, pixel);
+    } else if (!indoor && (mat == SHINGLE || mat == TILE) && v_normal.y < 0.98) {
+        col = rm_roof(col, vec2(along, up), pixel);
     }
 
     if (mat == WATER) {

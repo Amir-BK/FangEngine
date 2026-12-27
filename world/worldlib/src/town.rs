@@ -686,6 +686,33 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
                 quad_pts(b, at(0.0, u, top + rh - 4.0), at(v, u, low - 4.0), at(v, u, low + thick), at(0.0, u, top + rh + thick), mid, trim);
             }
         }
+        if pal.rich && s.civic == 0 {
+            // tin gutters under the eaves, and pipes down two corners
+            let tin = roompaint::tin(pal);
+            b.mat = MAT_PLAIN;
+            for k in 0..2 {
+                let sg = if k == 0 { 1.0 } else { -1.0 };
+                let v = sg * (span + over + 1.2);
+                let q = |v: f64, u: f64, h: f64| at(v, u * (len - 1.0), h);
+                let (near, far, high, deep) = (v, v + sg * 5.0, low + 2.0, low - 2.6);
+                let mid = at(v + sg * 2.5, 0.0, low);
+                quad_pts(b, q(far, -1.0, high), q(far, 1.0, high), q(far, 1.0, deep), q(far, -1.0, deep), mid, tin);
+                quad_pts(b, q(near, -1.0, deep), q(near, 1.0, deep), q(far, 1.0, deep), q(far, -1.0, deep), mid, tin);
+                quad_pts(b, q(near, -1.0, high - 0.4), q(near, 1.0, high - 0.4), q(far, 1.0, high - 0.4), q(far, -1.0, high - 0.4), mid, pal.hex(0x3a3a37));
+                // (the pipe stands a hand off the wall, clear of the corner board)
+                let u = sg * (len - 18.0 - 9.0);
+                let corner = |dv: f64, du: f64, h: f64| at(sg * (span + 2.0 + dv), u + du, h);
+                let foot = s.base + 10.0;
+                for n in 0..3 {
+                    let (p0, p1) = if n == 0 { ((0.0, -1.7), (3.4, -1.7)) } else if n == 1 { ((3.4, -1.7), (3.4, 1.7)) } else { ((3.4, 1.7), (0.0, 1.7)) };
+                    quad_pts(b, corner(p0.0, p0.1, foot), corner(p1.0, p1.1, foot), corner(p1.0, p1.1, top - 9.0), corner(p0.0, p0.1, top - 9.0), corner(1.7, 0.0, top), tin);
+                    // the bend out to the gutter
+                    let out = over - 2.0;
+                    quad_pts(b, corner(p0.0, p0.1, top - 9.0), corner(p1.0, p1.1, top - 9.0), corner(p1.0 + out, p1.1, low - 1.0), corner(p0.0 + out, p0.1, low - 1.0), corner(1.7 + out * 0.5, 0.0, (top - 10.0 + low) * 0.5), tin);
+                }
+            }
+            aerial(b, fr, pal, s, top + rh, if s.ridge_lat { (am - (len - 18.0) * 0.4, fm) } else { (am, fm - (len - 18.0) * 0.4) });
+        }
         if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) && !crate::lodge::is(s.civic) && !crate::wharf::is(s.civic) {
             // a chimney near one end of the ridge, a little down the slope
             let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
@@ -726,6 +753,22 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
     }
 }
 
+// A television aerial on some of the roofs, at `at`, its foot at height `z`.
+fn aerial(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, z: f64, at: (f64, f64)) {
+    if roompaint::chance(s, 0, z - s.base, 7451) > 0.55 {
+        return;
+    }
+    let steel = pal.hex(0x6a6c6b);
+    let (a, f) = at;
+    b.mat = MAT_PLAIN;
+    fr.cuboid(b, a - 0.8, a + 0.8, f - 0.8, f + 0.8, z - 6.0, z + 78.0, steel);
+    fr.cuboid(b, a - 0.6, a + 0.6, f - 26.0, f + 22.0, z + 70.0, z + 71.2, steel);
+    for n in 0..5 {
+        let (v, half) = (f - 24.0 + 11.0 * (n as f64), 15.0 - 1.8 * (n as f64));
+        fr.cuboid(b, a - half, a + half, v - 0.5, v + 0.5, z + 71.2, z + 72.2, steel);
+    }
+}
+
 // The walls of a home with a flat roof go on over it, under a narrow coping of zinc.
 fn parapet(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8, wall: Color) {
     let (a0, a1, f0, f1) = (s.shift - s.w * 0.5, s.shift + s.w * 0.5, s.front_b - s.d, s.front_b);
@@ -755,6 +798,7 @@ fn parapet(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8, wa
     fr.cuboid(b, a0 - o, a1 + o, f0 - o, f0 + i, z0, z1, tin);
     fr.cuboid(b, a0 - o, a0 + i, f0 + i, f1 - i, z0, z1, tin);
     fr.cuboid(b, a1 - i, a1 + o, f0 + i, f1 - i, z0, z1, tin);
+    aerial(b, fr, pal, s, top + 4.0, (am + 30.0, fm - 10.0));
     // the head of the stairwell's shaft, tarred
     b.mat = MAT_CONCRETE;
     fr.cuboid(b, am - 90.0, am - 40.0, fm - 30.0, fm + 20.0, top + 4.0, top + 34.0, pal.plinth);

@@ -268,6 +268,22 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
     return mix(c, dot(c, vec3(0.30, 0.59, 0.11)) * vec3(1.04, 1.00, 0.92), 0.22);
 }
 
+// A roof of tiles or shingles: moss where it stays wet, soot and rain in streaks, and here and there a course that has slipped. `p`: across it and
+// down it.
+vec3 rm_roof(vec3 c, vec2 p, float pixel) {
+    float big = lk_noise(p + 7.0, 0.5);
+    float mid = lk_noise(p + 19.0, 2.0);
+    float fine = lk_noise(p + 41.0, 16.0);
+    c = mix(c, dot(c, vec3(0.30, 0.59, 0.11)) * vec3(1.08, 1.00, 0.90), 0.30) * (0.72 + 0.34 * mid);
+    float run = lk_noise(vec2(p.x * 6.0, p.y * 0.5) + 31.0, 1.0);
+    c *= 1.0 - 0.38 * smoothstep(0.45, 0.80, run);
+    float moss = smoothstep(0.50, 0.66, 0.45 * big + 0.35 * mid + 0.20 * fine);
+    c = mix(c, vec3(0.088, 0.094, 0.048) * (0.7 + 0.6 * fine), 0.72 * moss);
+    vec2 q = rm_piece(p, 8.0).xy;
+    float gone = step(0.80, 0.6 * lk_noise(q + 11.0, 1.0) + 0.4 * lk_noise(q + 23.0, 4.0));
+    return mix(c, vec3(0.050, 0.043, 0.036), 0.85 * gone * seen(0.12, pixel));
+}
+
 // Sheets of paper left lying, one at most to a patch of 75 cm.
 vec3 rm_litter(vec3 c, vec2 p, float pixel, float much) {
     vec2 q = p / 0.25;

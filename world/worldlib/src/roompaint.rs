@@ -161,8 +161,8 @@ pub fn inner_door(pal: &Pal, s: &HouseSpec) -> Color {
 
 // The walls of a home: its material has its own colours.
 pub fn house_wall(pal: &Pal, s: &HouseSpec) -> Color {
-    const BRICKS: [u32; 4] = [0xa0988c, 0x8c857b, 0xaca290, 0x969289]; // (the shader's bricks are redder than this, its mortar is this)
-    const TIMBERS: [u32; 4] = [0x8a8478, 0x7d6b57, 0x838b7b, 0x848c8e]; // bare and grey, brown, and what is left of green and of blue paint
+    const BRICKS: [u32; 4] = [0xb3aa9d, 0x9f978c, 0xbdb3a0, 0xa9a59b]; // (the shader's bricks are redder than this, its mortar is this)
+    const TIMBERS: [u32; 4] = [0xa8a294, 0x99856d, 0xa0a593, 0xa1a7a7]; // bare and grey, brown, and what is left of green and of blue paint
     if !pal.rich || s.civic != 0 {
         return pal.walls[s.wi];
     }

@@ -121,8 +121,8 @@ impl Pal {
     // The richer look on or off, and with it the colours of buildings: in the richer look those that nobody has painted for years
     // (docs/design/bleak.md; roompaint.rs has more of them).
     pub fn dress(&mut self, on: bool) {
-        const OLD_WALLS: [u32; 4] = [0xbfb69f, 0xa5a89a, 0xb39d72, 0x9f9d96]; // cream, green gone grey, ochre, cement
-        const OLD_ROOFS: [u32; 4] = [0x7f5d52, 0x656c70, 0x7c7d72, 0x6f6054]; // red, slate, moss, brown
+        const OLD_WALLS: [u32; 4] = [0xd2cab6, 0xbcc0b2, 0xcbbb95, 0xb8b6ae]; // cream, green gone grey, ochre, cement
+        const OLD_ROOFS: [u32; 4] = [0x7d6156, 0x686d6f, 0x77776c, 0x6d6157]; // red, slate, moss, brown
         self.rich = on;
         for i in 0..4 {
             self.walls[i] = self.hex(if on { OLD_WALLS[i] } else { WALLS[i] });
