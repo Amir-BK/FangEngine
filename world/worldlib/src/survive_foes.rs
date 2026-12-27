@@ -320,6 +320,7 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub fast: bool, // the kinds and speeds of the mode (Survival::set_mode)
+    pub kept: bool, // none is put away or lost for being far from the player (stage.rs)
     pub nobody: bool, // no residents: only who is called comes (testmap.rs)
     pub all_up: bool, // those of the whole island are in the world from the start, wherever the player is (foes_everywhere)
     shots: Vec<(f64, f64)>, // where the latest shots fell, while they are all up
@@ -439,7 +440,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, kept: false, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -2176,7 +2177,7 @@ impl Survival {
         let mut write = 0;
         for read in 0..self.foes.list.len() {
             let mut z = self.foes.list[read];
-            if z.alive() {
+            if z.alive() && !self.foes.kept {
                 if z.pack {
                     if flat(z.x, z.y, p.x, p.y) > PACK_LOST {
                         continue;
@@ -2327,15 +2328,23 @@ impl Survival {
         let ahead = world_point(&d.state, 1.0, 0.0);
         let fx = ahead.0 - d.state.x;
         let fy = ahead.1 - d.state.y;
+        self.foes_struck((d.state.x, d.state.y, d.z), (fx, fy), speed);
+        if self.npcs.on {
+            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+        }
+    }
+
+    // A car at `at` that points the way (fx, fy) against the zombies in its way (a scene's too: stage.rs).
+    pub(crate) fn foes_struck(&mut self, at: (f64, f64, f64), (fx, fy): (f64, f64), speed: f64) {
         let way = if speed > 0.0 { 1.0 } else { -1.0 };
         for i in 0..self.foes.list.len() {
             let mut z = self.foes.list[i];
-            if !z.alive() || z.car_wait > 0.0 || (z.z - d.z).abs() > 60.0 {
+            if !z.alive() || z.car_wait > 0.0 || (z.z - at.2).abs() > 60.0 {
                 continue;
             }
             let r = foe::def(z.kind).radius;
-            let dx = z.x - d.state.x;
-            let dy = z.y - d.state.y;
+            let dx = z.x - at.0;
+            let dy = z.y - at.1;
             let along = dx * fx + dy * fy;
             let side = -dx * fy + dy * fx;
             if along.abs() > HALF_LENGTH + r || side.abs() > HALF_WIDTH + r {
@@ -2374,8 +2383,24 @@ impl Survival {
             }
             self.foes.list[i] = z;
         }
-        if self.npcs.on {
-            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+    }
+
+    // Every zombie that is up goes for number `who` of the people, or (0) to a place (a scene's order: stage.rs).
+    pub(crate) fn foes_hunt(&mut self, who: u32, at: [f64; 3]) {
+        for z in self.foes.list.iter_mut() {
+            if !z.alive() {
+                continue;
+            }
+            z.goal_x = at[0];
+            z.goal_y = at[1];
+            z.after = who;
+            if who != 0 {
+                z.mind = Mind::Hunt;
+                z.hunt = 30.0;
+            } else {
+                z.mind = Mind::Investigate;
+                z.timer = flat(z.x, z.y, at[0], at[1]) / z.speed.max(1.0) * 2.0;
+            }
         }
     }
 

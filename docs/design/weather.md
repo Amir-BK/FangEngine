@@ -94,7 +94,7 @@ porch or a tree gives no shelter; there is no fog spell in the rules, as the ori
 
 ## As built: everywhere
 
-- **One place** says it (`settings::weather`): the switch, else `auto`; nothing with `FANG_PLAIN=1`, and nothing on a tape that has no word of it, which was recorded without. A new tape always has the word.
+- **One place** says it (`settings::weather`): the switch, else `auto`; nothing with `FANG_PLAIN=1`, and nothing on a tape that has no word of it, which was recorded without. A new tape always has the word. A scene ([scenes.md](scenes.md)) has the weather it names, else none.
 - **A round of battle royale** begins somewhere in the first day of its island's weather (`Royale::weather_from`, by the round's seed), with the ground as the hour before has left it. The first minutes of
   every world are dry, and a round is hardly longer than those.
 - **Online it goes by the server's clock.** Every report has the server's step; the weather is a function of the seed and of seconds, so nothing new is sent (`Skies::keep_to`). A client that is a little off

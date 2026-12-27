@@ -3,6 +3,7 @@
 # build/libfangvk.rlib (and the rlibs that tools/build-rustc.sh makes). Needs libvulkan.so.1 at run time, nothing else.
 set -e
 cd "$(dirname "$0")/.."
+bash tools/shaders.sh --check > /dev/null  # (says what to run if spv.rs is not made from the shaders)
 mkdir -p build
 . tools/crates.sh
 EXAMPLES=" " bash tools/build-rustc.sh   # the rlibs only (a blank, since an empty value would mean the default list)

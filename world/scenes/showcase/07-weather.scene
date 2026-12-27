@@ -1,0 +1,15 @@
+# One street through a day and all weathers: storm, clear night, snow. 30 s.
+island dead-signal km 10
+origin town
+time 11:00
+weather clear
+lights on
+length 30
+path slow 30 -30 up 9, 24 -22 up 8, 16 -14 up 7
+at 0 clouds 30
+at 0 time 23:00 over 18
+at 3 weather storm
+at 11 weather clear
+at 18 time 09:00 over 11
+at 18 weather snow
+shot 0 to 30 on slow look 80 26 up 5 lens 24

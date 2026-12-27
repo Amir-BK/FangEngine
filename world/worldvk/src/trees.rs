@@ -556,7 +556,7 @@ impl TreeField {
             self.scan_y = py;
             self.scan_at = at;
         }
-        let n = if fill { FILL_RATE.max(self.rate) } else { self.rate };
+        let n = if crate::offline::on() { usize::MAX } else if fill { FILL_RATE.max(self.rate) } else { self.rate };
         let mut built = 0usize;
         let mut waited = 0usize;
         let mut made_us: u64 = 0;

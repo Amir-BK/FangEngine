@@ -16,6 +16,8 @@
 //   fall     one's own fall under the canopy
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
+//   faces    a row of planar people (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which row: choices())
+//   pair     a man and a woman, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces, but SET 1: running, 2: crouched
 //   animals  what lives in the wild, with a man beside it (FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD: how far off, how far they turn, animals())
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
@@ -34,10 +36,14 @@ use worldlib::skydive::Dive;
 use worldlib::walker;
 use worldlib::wildlife::{Animal, DEER, FOX, RABBIT};
 
+use worldlib::onslaught::Figure;
+use worldlib::zombie_pose;
+
 use crate::online::{Online, Wishes};
 
 const QUARTER: f64 = 1.5707963267948966;
 const ME: u16 = 1;
+const PAIR_STEP: f64 = 0.95; // metres between those of "pair"
 
 pub struct Scene {
     name: String,
@@ -52,6 +58,38 @@ pub struct Scene {
     frame: u32,
     stick: Option<Flown>,
     falls: Option<DiveRide>,
+}
+
+// "faces": who stands there by FANG_FACES' last number: body, hair, beard, hair colour, skin, colour of the top; then top, trousers, pack,
+// hat, vest.
+fn choices(set: i32) -> Vec<[u8; 11]> {
+    let plain = |c: [u8; 6]| [c[0], c[1], c[2], c[3], c[4], c[5], people::TOP_TEE, 0, 0, 0, 0];
+    match set {
+        1 => (0..5).map(|k| plain([people::BODY_MAN, k, 0, 0, 0, 1])).collect(),
+        2 => (0..5).map(|k| plain([people::BODY_WOMAN, k, 0, 0, 0, 2])).collect(),
+        3 => (0..5).map(|k| plain([people::BODY_MAN, 0, k, 0, 0, 4])).collect(),
+        4 => vec![plain([0, 0, 3, 1, 4, 5]), plain([1, 2, 0, 1, 3, 3]), plain([0, 1, 4, 2, 1, 7]), plain([1, 1, 0, 3, 1, 0]), plain([0, 4, 2, 4, 2, 6])],
+        // the tops: jacket, hoodie, vest, T-shirt, none (with every kind of trousers' shape)
+        5 | 6 => (0..5).map(|k| [set as u8 - 5, [0, 2][set as usize - 5], [1, 0][set as usize - 5], k, 0, [1, 3, 0, 2, 4][k as usize], k, [0, 1, 2, 3, 6][k as usize], 0, 0, 0]).collect(),
+        // the packs over different tops, and the hats
+        7 | 8 => (0..5).map(|k| [set as u8 - 7, [0, 1][set as usize - 7], [3, 0][set as usize - 7], k, 0, [5, 1, 4, 3, 2][k as usize], [3, 0, 1, 3, 0][k as usize], [1, 0, 1, 2, 3][k as usize], k, [1, 3, 2, 1, 2][k as usize], [0, 0, 0, 1, 1][k as usize]]).collect(),
+        // hats over every cut
+        9 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
+        // strangers, as the game makes them up
+        10 | 11 => (0..5).map(|k| { let o = worldlib::npcshow::looks(k + 5 * (set as u32 - 10)); [o.body, o.hair, o.beard, o.hair_color, o.skin, o.top_color, o.top, o.pants, o.pack, o.hat, o.vest] }).collect(),
+        _ => vec![plain([0, 0, 1, 0, 0, 1]), plain([1, 2, 0, 0, 0, 2])],
+    }
+}
+
+// FANG_FACES, or two and a half metres, face on, the usual looks.
+fn faces_asked() -> [f32; 3] {
+    let mut a = [2.5, 0.0, 0.0];
+    if let Ok(v) = std::env::var("FANG_FACES") {
+        for (i, w) in v.split(',').take(3).enumerate() {
+            a[i] = w.trim().parse::<f32>().unwrap_or(a[i]);
+        }
+    }
+    a
 }
 
 // FANG_ANIMALS, or from six metres off, side on, standing, 30 m ahead of the aircraft's spots.
@@ -119,6 +157,20 @@ impl Scene {
         o
     }
 
+    // The zombies of "pair": one stands, one strikes.
+    pub fn dead(&self, game: &Game, out: &mut Vec<Figure>) {
+        if self.name != "pair" || !self.ready {
+            return;
+        }
+        let angle = self.angle(0.0) + 3.141592653589793 + faces_asked()[1] as f64 * 3.141592653589793 / 180.0;
+        let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
+        for k in 0..2 {
+            let at = self.point(30.0, (k as f64 + 0.5) * PAIR_STEP, 0.0);
+            let pose = if faces_asked()[2] == 1.0 { zombie_pose::SHARED_RUN + 4 + 6 * k } else if faces_asked()[2] == 2.0 { zombie_pose::SHARED_ATTACK + 6 + 12 * k } else if k == 0 { zombie_pose::SHARED_IDLE } else { zombie_pose::SHARED_SHAMBLE + 5 };
+            out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: 0, variant: 0, pose: pose as u16, id: 8 + 5 * k as u32, own: 0, doll: 0 });
+        }
+    }
+
     // A point beside the middle of the two spots: metres the way they face and to the right of it, and above the ground there.
     fn point(&self, ahead: f64, right: f64, up: f64) -> [f64; 3] {
         let (dx, dy) = self.along;
@@ -161,6 +213,10 @@ impl Scene {
                 (self.point(ahead - far, 0.0, if small { 0.75 } else { 1.6 }), self.point(ahead, 0.0, if small { 0.25 } else { 0.85 }))
             }
             "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
+            "faces" | "pair" => {
+                let far = faces_asked()[0] as f64;
+                (self.point(30.0 - far, 0.0, 1.62), self.point(30.0, 0.0, 1.62))
+            }
             _ => (self.point(24.0, 14.0, 6.0), self.point(-4.0, 0.0, 1.0)),
         };
         self.eye = eye;
@@ -294,6 +350,43 @@ impl Scene {
 
     // After it: the camera where the picture is taken from, and the counts.
     pub fn after(&mut self, game: &mut Game, online: &mut Online, input: &Input) {
+        if self.name == "faces" || self.name == "pair" {
+            let pair = self.name == "pair";
+            let [far, turned, set] = faces_asked();
+            let angle = self.angle(0.0) + 3.141592653589793 + turned as f64 * 3.141592653589793 / 180.0;
+            let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
+            let mut list = Vec::new();
+            // "pair": 1 they run, 2 they walk crouched
+            let (speed, state) = if pair && set == 1.0 { (42000, 0) } else if pair && set == 2.0 { (9000, walker::SNEAKS) } else { (0, 0) };
+            let choice = choices(set as i32);
+            let count = if pair { 2 } else { choice.len() };
+            for k in 0..count {
+                let aside = if pair { k as f64 * PAIR_STEP - 1.5 * PAIR_STEP } else { (k as f64 - (count as f64 - 1.0) * 0.5) * 0.62f64.max(far as f64 * 0.24) };
+                let at = self.point(30.0, aside, 0.0);
+                let z = game.world.footing(at[0], at[1]);
+                let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: speed, aside: 0, state: state as u8 };
+                let mut o = Outfit::default();
+                o.pack = people::PACK_NONE;
+                if pair {
+                    o.body = k as u8;
+                } else {
+                    let c = choice[k];
+                    o.body = c[0];
+                    o.hair = c[1];
+                    o.beard = c[2];
+                    o.hair_color = c[3];
+                    o.skin = c[4];
+                    o.top_color = c[5];
+                    o.top = c[6];
+                    o.pants = c[7];
+                    o.pack = c[8];
+                    o.hat = c[9];
+                    o.vest = c[10];
+                }
+                list.push((2 + k as u16, people::BODY_NAMES[o.body as usize], o.to_bytes(), seen));
+            }
+            online.pretend_stand(self.frame / 2, input.dt, &list);
+        }
         if self.name == "animals" {
             let [_, turned, _, ahead] = animals_asked();
             let angle = self.angle(-QUARTER) + turned * QUARTER / 90.0;

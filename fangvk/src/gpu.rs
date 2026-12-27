@@ -340,6 +340,7 @@ pub struct Gpu {
     bound_pipe: u32,         // which of the scenery pipelines is bound (BOUND_WORLD, BOUND_HORDE, BOUND_BLEND)
     bound_vb_block: usize,   // pool block currently bound at binding 0 offset 0 (usize::MAX if none)
     hud_verts: Vec<HudVertex>,
+    pub plain_triangles: bool, // hud_triangle draws without the look too (the launcher's portrait)
     // windowed mode (all zero offscreen)
     windowed: bool,
     vsync: bool,
@@ -600,6 +601,7 @@ impl Gpu {
             bound_pipe: BOUND_WORLD,
             bound_vb_block: usize::MAX,
             hud_verts: Vec::new(),
+            plain_triangles: false,
             windowed: false,
             vsync: true,
             follow_window: false,
@@ -3740,6 +3742,17 @@ impl Gpu {
     }
 
     // ---- overlay (HUD) ---------------------------------------------------------------------------------------------
+
+    // hud_triangle's, without the look.
+    fn plain_triangle(&mut self, at: [[f32; 2]; 3], color: [[u8; 4]; 3]) {
+        if self.hud_verts.len() + 3 > HUD_MAX_VERTICES {
+            return;
+        }
+        let (sx, sy) = (2.0 / (self.width as f32), 2.0 / (self.height as f32));
+        for i in 0..3 {
+            self.hud_verts.push(HudVertex { x: at[i][0] * sx - 1.0, y: at[i][1] * sy - 1.0, color: color[i] });
+        }
+    }
 
     // Adds a solid rectangle to the overlay, drawn over the finished picture at the end of the frame. Pixel coordinates are those
     // of the frame (the top left is 0, 0), whatever the size of the window. Drawn in the order they are added.

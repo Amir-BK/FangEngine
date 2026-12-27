@@ -85,6 +85,7 @@ pub struct Npc {
     pub crouch: f64,  // 0 up .. 1 sneaking
     pub course: f32,  // where it has been walking of late, a yaw: whoever follows it walks behind that, not behind where it looks
     pub sprints: bool,
+    pub strolls: bool, // it walks upright, no faster than a player sneaks (stage.rs asks for it)
     pub aims: bool,
     pub needs: Needs,
     pub bag: Bag,
@@ -133,6 +134,7 @@ impl Npc {
             crouch: 0.0,
             course: 0.0,
             sprints: false,
+            strolls: false,
             aims: false,
             needs: Needs::new(),
             bag: Bag::empty(),
@@ -652,7 +654,7 @@ impl Survival {
             // (one body for everybody: its pace on a felled tree is this one's)
             let p = n.feet.place();
             body.log_pace = world.logs.pace(world, p[0], p[1], p[2]) as f32;
-            walker::walk(world, body, &mut n.feet, &press, &mut self.npcs.near);
+            walker::walk_so(world, body, &mut n.feet, &press, n.strolls, &mut self.npcs.near);
         }
         n.crouch += ((if c.sneak { 1.0 } else { 0.0 }) - n.crouch).max(-CROUCH * STEP).min(CROUCH * STEP);
         if n.speed() > 60.0 {
