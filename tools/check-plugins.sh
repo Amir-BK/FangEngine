@@ -2,9 +2,10 @@
 # Checks the crates that other games can take as packages (docs/design/plugins.md): each one is copied out with what its rattlebell.json names and nothing else,
 # the first rust block of its README is compiled and has to print what the README says (its first text block), and its programs in bins/ run.
 # Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-plugins.sh [--bell] [NAME ...]     15 s
-#   --bell   also `bell check`, which proves every package memory-safe with rattlebell's compiler: 2 min, needs bell (https://rattlebell.com) and the network
+#   --bell   also with rattlebell's compiler: `bell check` proves every package memory-safe, and the README's program and those in bins/, each as a package that
+#            depends on it (bell 0.11.0 passes over bins/ itself), and they have to print and write the same as with rustc: needs bell (https://rattlebell.com) and the network
 # The pictures and sounds of the programs are left in build/plugins/.
-[ "$1" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 . tools/crates.sh
@@ -56,15 +57,43 @@ proof() {
   if (cd "$W/$(dir "$1")" && bell install && bell check) > "build/plugins/bell-$1.txt" 2>&1; then echo "PASS bell check $1 ($((SECONDS - s)) s)"
   else echo "FAIL bell check $1 (build/plugins/bell-$1.txt)"; tail -5 "build/plugins/bell-$1.txt"; return 1; fi
 }
+program() {   # CRATE PROGRAM SOURCE EXPECTED: a package of its own that uses the crate
+  local d f
+  local s=$SECONDS
+  local at=$W/try-$2
+  local log=build/plugins/bell-$2.txt
+  mkdir -p "$at/src" "$at/run" && cp "$3" "$at/src/main.rs"
+  d="\"$1\": { \"path\": \"../$(dir "$1")\", \"version\": \"^0.1.0\" }"
+  for f in $(needs "$1"); do d="$d, \"$f\": { \"path\": \"../$(dir "$f")\", \"version\": \"^0.1.0\" }"; done
+  echo "{ \"name\": \"try_$2\", \"version\": \"0.1.0\", \"description\": \"a trial\", \"license\": \"MIT\", \"root\": \"src/main.rs\", \"rattle\": \"rattle-foundation@0.1.0-preview.3\", \"dependencies\": { $d } }" > "$at/rattlebell.json"
+  (cd "$at" && bell install && bell build) > "$log" 2>&1 || { echo "FAIL bell build $2 ($log)"; return 1; }
+  (cd "$at" && bell run) > "$at/out.txt" 2>> "$log" || { echo "FAIL bell run $2 ($log)"; return 1; }
+  diff "$4" "$at/out.txt" || { echo "FAIL $2 prints something else with bell (>) than with rustc (<)"; return 1; }
+  for f in "$at"/*.ppm "$at"/*.wav; do
+    [ ! -f "$f" ] || cmp "$f" "build/plugins/$(basename "$f")" || { echo "FAIL $2 writes another $(basename "$f") with bell"; return 1; }
+  done
+  (cd "$at" && bell check) >> "$log" 2>&1 || { echo "FAIL bell check $2 ($log)"; tail -5 "$log"; return 1; }
+  echo "PASS $2 with bell: the same output, proved ($((SECONDS - s)) s)"
+}
 mkdir -p "$W/lib"
 lib fang || exit 1
 PIDS=()
 for n in $NAMES; do one "$n" & PIDS+=($!); done
-if [ $BELL = 1 ]; then
+rc=0
+for p in "${PIDS[@]}"; do wait "$p" || rc=1; done
+PIDS=()
+if [ $BELL = 1 ] && [ $rc = 0 ]; then
   export PATH=/root/.local/bin:$PATH RATTLEBELL_UPDATE_NOTICE=off RATTLEBELL_ANIMATION=off
   command -v bell > /dev/null || { echo "FAIL there is no bell here"; exit 1; }
-  for n in $NAMES; do proof "$n" & PIDS+=($!); done
+  for n in $NAMES; do
+    proof "$n" & PIDS+=($!)
+    [ -d "$W/$(dir "$n")/bins" ] || continue
+    program "$n" "${n}_readme" "$W/$n-readme.rs" "$W/$n-readme.txt" & PIDS+=($!)
+    for b in "$W/$(dir "$n")"/bins/*/; do
+      b=$(basename "$b")
+      program "$n" "$b" "$W/$(dir "$n")/bins/$b/src/main.rs" "build/plugins/$b.txt" & PIDS+=($!)
+    done
+  done
 fi
-rc=0
 for p in "${PIDS[@]}"; do wait "$p" || rc=1; done
 exit $rc

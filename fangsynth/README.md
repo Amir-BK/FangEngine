@@ -50,8 +50,7 @@ It prints:
 two seconds, heard and not too loud
 ```
 
-`bins/bicycle_bell` goes on from here: the mixer, a sound that is played once, one that rides past from left to right, and a WAV file
-(`bell x fangsynth bicycle_bell` once it is published).
+`bins/bicycle_bell` goes on from here: the mixer, a sound that is played once, one that rides past from left to right, and a WAV file.
 
 ## Patches
 

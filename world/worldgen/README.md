@@ -42,7 +42,7 @@ Vzletny, a village at -115 950
 29 roads, 1 runways
 ```
 
-`bins/island_map` draws the map of an island into `island.ppm` and prints its weather (`bell x worldgen island_map` once it is published).
+`bins/island_map` draws the map of an island into `island.ppm` and prints its weather.
 
 ## The interface: `worldgen::land`
 

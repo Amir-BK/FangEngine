@@ -47,7 +47,7 @@ It prints:
 ten metres up
 ```
 
-`bins/first_flight` flies the same and draws the plane from behind into `flight.ppm` (`bell x flightlib first_flight` once it is published).
+`bins/first_flight` flies the same and draws the plane from behind into `flight.ppm`.
 
 ## Units and axes
 
