@@ -282,21 +282,11 @@ fn rgb(c: Color) -> [u8; 3] {
 
 // A runway's centre dashes and threshold bars, where airfield.rs has them (not the edge markers: a metre each, too small out here).
 fn markings(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, af: &Airfield, col: [u8; 3]) {
-    let mut u = -HALF_LEN + 1000.0;
-    while u + 800.0 < HALF_LEN - 1000.0 {
-        let a = af.world(u, 0.0);
-        let b = af.world(u + 800.0, 0.0);
-        strip_line(layer, out, ox, oy, a.0, a.1, b.0, b.1, 30.0, col, LIFT_MARK);
-        u += 2000.0;
-    }
-    for end in 0..2 {
-        let (u0, u1) = if end == 0 { (-HALF_LEN + 200.0, -HALF_LEN + 700.0) } else { (HALF_LEN - 700.0, HALF_LEN - 200.0) };
-        for q in 0..6 {
-            let v = ((q as f64) - 2.5) * 200.0;
-            let a = af.world(u0, v);
-            let b = af.world(u1, v);
-            strip_line(layer, out, ox, oy, a.0, a.1, b.0, b.1, 40.0, col, LIFT_MARK);
-        }
+    for m in crate::airfield::markings().iter() {
+        let a = af.world(m[0], m[2]);
+        let b = af.world(m[1], m[2]);
+        // (without the overlap of `emit`: no strip lies beside another, and a thin line would come out half as wide again)
+        strip_line(layer, out, ox, oy, a.0, a.1, b.0, b.1, m[3] - OVERLAP, col, LIFT_MARK);
     }
 }
 
