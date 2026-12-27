@@ -4,7 +4,7 @@ import { SHADERS } from './shaders.mjs';
 
 const NONE = 0xffffffff;
 const MAKE = { BUFFER: 1, IMAGE: 2, VIEW: 3, SAMPLER: 4, MODULE: 5, LAYOUT: 6, PASS: 7, FRAMEBUFFER: 8, PIPELINE: 9, COMPUTE: 10, SET: 11, WRITE_SET: 12, CANVAS_IMAGE: 13 };
-const OP = { BEGIN_PASS: 1, NEXT_SUBPASS: 2, END_PASS: 3, PIPELINE: 4, VIEWPORT: 5, SCISSOR: 6, BLEND: 7, VERTEX_BUFFERS: 8, PUSH: 9, DRAW: 10, COPY_BUFFER: 11, COPY_TO_IMAGE: 12, BLIT: 13, CLEAR: 14, DISPATCH: 15, SETS: 16, READ: 17 };
+const OP = { BEGIN_PASS: 1, NEXT_SUBPASS: 2, END_PASS: 3, PIPELINE: 4, VIEWPORT: 5, SCISSOR: 6, BLEND: 7, VERTEX_BUFFERS: 8, PUSH: 9, DRAW: 10, COPY_BUFFER: 11, COPY_TO_IMAGE: 12, BLIT: 13, CLEAR: 14, DISPATCH: 15, SETS: 16, READ: 17, INDEX_BUFFER: 18, DRAW_INDEXED: 19 };
 
 // Vulkan's numbers, as far as the renderer uses them
 const TEXTURE_FORMAT = { 9: 'r8unorm', 37: 'rgba8unorm', 44: 'bgra8unorm', 100: 'r32float', 126: 'depth32float' };
@@ -114,7 +114,7 @@ class WebGpu {
         const b = { size: (size + 3) & ~3, host, dirty: [], uniform: (usage & 16) !== 0, gpu: null };
         // a staging buffer is only copied from, and one that is only copied to is for reading back: neither needs to be on the GPU
         if (!host || (usage & ~3) !== 0) {
-          b.gpu = device.createBuffer({ size: b.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | (usage & 128 ? GPUBufferUsage.VERTEX : 0) | (usage & 16 ? GPUBufferUsage.UNIFORM : 0) | (usage & 32 ? GPUBufferUsage.STORAGE : 0) });
+          b.gpu = device.createBuffer({ size: b.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | (usage & 128 ? GPUBufferUsage.VERTEX : 0) | (usage & 64 ? GPUBufferUsage.INDEX : 0) | (usage & 16 ? GPUBufferUsage.UNIFORM : 0) | (usage & 32 ? GPUBufferUsage.STORAGE : 0) });
         }
         this.objects.set(id, b);
         break;
@@ -356,6 +356,7 @@ class WebGpu {
     let pipeline = null;
     let sets = [null, null];
     let vertexBuffers = []; // [{ buffer, offset }]
+    let indexBuffer = null; // { buffer, offset }
     let viewport = null;
     let scissor = null;
     let blend = null;
@@ -490,9 +491,16 @@ class WebGpu {
           for (let k = 0; k < n; k++) sets[first + k] = objects.get(w[i++]);
           break;
         }
-        case OP.DRAW: {
-          const [vertices, instances, firstVertex, firstInstance] = [w[i], w[i + 1], w[i + 2], w[i + 3]];
-          i += 4;
+        case OP.INDEX_BUFFER:
+          indexBuffer = { buffer: objects.get(w[i]), offset: w[i + 1] };
+          i += 2;
+          break;
+        case OP.DRAW:
+        case OP.DRAW_INDEXED: {
+          const indexed = op === OP.DRAW_INDEXED;
+          const [count, instances, first, base] = [w[i], w[i + 1], w[i + 2], indexed ? w[i + 3] | 0 : 0]; // base: added to every index
+          const firstInstance = w[i + (indexed ? 4 : 3)];
+          i += indexed ? 5 : 4;
           if (!pipeline.gpu) break; // still being compiled (see `ready`)
           bind(pass);
           if (told.viewport !== viewport) {
@@ -515,11 +523,19 @@ class WebGpu {
             }
             if (v.buffer.host) {
               const { stride, instance } = pipeline.buffers[k];
-              const first = instance ? firstInstance : firstVertex;
-              mark(v.buffer, v.offset + first * stride, v.offset + (first + (instance ? instances : vertices)) * stride);
+              if (instance) mark(v.buffer, v.offset + firstInstance * stride, v.offset + (firstInstance + instances) * stride);
+              else if (indexed) mark(v.buffer, v.offset, v.buffer.size); // which vertices the indices name is not known here
+              else mark(v.buffer, v.offset + first * stride, v.offset + (first + count) * stride);
             }
           }
-          pass.draw(vertices, instances, firstVertex, firstInstance);
+          if (indexed) {
+            if (told.index !== indexBuffer) {
+              pass.setIndexBuffer(indexBuffer.buffer.gpu, 'uint32', indexBuffer.offset);
+              told.index = indexBuffer;
+            }
+            if (indexBuffer.buffer.host) mark(indexBuffer.buffer, indexBuffer.offset + first * 4, indexBuffer.offset + (first + count) * 4);
+            pass.drawIndexed(count, instances, first, base, firstInstance);
+          } else pass.draw(count, instances, first, firstInstance);
           this.frame.draws++;
           break;
         }

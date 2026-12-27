@@ -722,8 +722,10 @@ fn same_flight(rotor: bool, mouse: bool) -> (u32, f32, f32) {
     let (mut differ, mut far, mut high) = (0, 0.0_f32, 0.0_f32);
     let mut held = 0u64;
     for t in 0..1800u32 {
-        // (the engine starts first)
-        let sec = t as f32 / 30.0 - if rotor { 6.0 } else { 3.5 };
+        // (the engine starts first, and the hand on the mouse waits for it too: while the tail comes up on the roll, the wheels on the ground
+        // make up to 0.7 m by the end out of the mouse's 32767ths)
+        let late = if rotor { 180 } else { 105 };
+        let sec = (t as f32 - late as f32) / 30.0;
         let rd = f.plane.readouts();
         high = high.max(rd.altitude_agl);
         let mut k = 0u64;
@@ -788,9 +790,9 @@ fn same_flight(rotor: bool, mouse: bool) -> (u32, f32, f32) {
                 k |= KEY_CTRL;
             }
         }
-        held = if t % 30 == 0 { dice.below(4) as u64 } else { held };
+        held = if t >= late && (t - late) % 30 == 0 { dice.below(4) as u64 } else { held };
         let (mut dx, mut dy) = (0, 0);
-        if mouse && t > 300 && held == 1 {
+        if mouse && t > late + 300 && held == 1 {
             dx = dice.below(7) as i32 - 3;
             dy = dice.below(5) as i32 - 2;
         }

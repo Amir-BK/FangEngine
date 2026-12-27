@@ -119,6 +119,14 @@ impl Console {
                 self.script(&commands, game, day, look);
             }
         }
+        // what a scene has the console do (stage.rs, `at T do`)
+        let wants = match game.stage.as_mut() {
+            Some(s) => std::mem::replace(&mut s.wants, Vec::new()),
+            None => return,
+        };
+        for w in wants.iter() {
+            self.script(w, game, day, look);
+        }
     }
 
     fn script(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {

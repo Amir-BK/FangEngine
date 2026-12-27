@@ -58,8 +58,19 @@ wheels() {
   return $rc
 }
 heard() { wheels heard $((PORT + 6)) heard "hits:0 foot:0 falls:0 foot:0 bike:5"; }
-driver() { wheels driver $((PORT + 7)) driver "car:0 foot:0"; }
-runs() { wheels runs $((PORT + 10)) runs "car:0 foot:0"; }
+# (on one server in five nobody lives near enough to hear the car: then once more on another, where others live)
+driver() {
+  local out rc=0
+  out=$(wheels driver $((PORT + 7)) driver "busy:0 foot:0") || rc=1
+  if [ $rc = 1 ] && grep -q ': 0 go to look' <<< "$out"; then
+    echo "     nobody by the car heard it: once more, on a server where others live"
+    rm -rf "$T/driver"
+    rc=0; out=$(wheels driver $((PORT + 7)) driver "busy:0 foot:0") || rc=1
+  fi
+  echo "$out"
+  return $rc
+}
+runs() { wheels runs $((PORT + 10)) runs "busy:0 foot:0"; }
 # (a zombie has to come by itself, which took 5 to 144 s of the 150 in 24 runs: so it runs only when it is named, --only cyclist)
 cyclist() { wheels cyclist $((PORT + 8)) cyclist "$(printf 'bike:%d ' $(seq 0 11))"; }
 meet() {

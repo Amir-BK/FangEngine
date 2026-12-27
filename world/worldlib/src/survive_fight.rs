@@ -853,6 +853,11 @@ impl Survival {
         self.event(EventKind::Shove, px, py, pz, count as f64);
     }
 
+    // Is the black round a scope drawn (Sights::scope_props), so that one sees only what is in its circle?
+    pub fn scope_shown(&self) -> bool {
+        self.fight.held.is_some() && !self.fight.unseen && self.sights.scoped()
+    }
+
     // The weapon in hand, the muzzle flash and the marks, for Survival::props.
     pub fn fight_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         let place = |p: [f64; 3]| Vec3::new(((p[0] - ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - oy) * 0.01) as f32);

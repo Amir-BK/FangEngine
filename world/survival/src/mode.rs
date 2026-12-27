@@ -41,7 +41,7 @@ pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Su
 // Not in ALL: a server looks its `--mode` up there, and cannot play this one yet.
 pub const ROYALE: Mode = Mode { number: 2, key: "royale", name: "Battle Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true, residents: 0.0, gunfire: 1.0, explosives: 1.0, pipe_bombs: false, tanks: true, arc: true, spreads: false, sieges: false };
 
-// The same with the dead still about: they live all over the island, a shot brings those within 85 m of it, and they beat down doors and climb through
+// The same with the dead still about: they live all over the island (by ZombieGame's numbers: Survival::foes_everywhere), a shot brings those within 85 m of it, and they beat down doors and climb through
 // windows as anywhere. Nobody is sent after anybody.
 pub const ZOMBIE_ROYALE: Mode = Mode { number: 3, key: "zombie-royale", name: "Zombie Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true, residents: 0.5, gunfire: 3.0, explosives: 1.0, pipe_bombs: false, tanks: true, arc: true, spreads: false, sieges: false };
 

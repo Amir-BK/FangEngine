@@ -296,13 +296,24 @@ pub fn run(c: &mut Check) {
     // ---- who is there
     let slot = at.slot;
     let mut list = Vec::new();
-    worldlib::survive_foes::plan(&g.world, g.world.slots[slot].cx, g.world.slots[slot].cy, 0.0, 0.0, false, 0, &mut list);
+    worldlib::survive_foes::plan(&g.world, g.world.slots[slot].cx, g.world.slots[slot].cy, 0.0, 0.0, false, 0, false, &mut list);
     let (mut n, mut lost) = (0, 0);
     for z in list.iter_mut().filter(|z| z.lot_x == h.lcx && z.lot_y == h.lcy) {
         n += 1;
         lost += !(worldlib::survive_foes::come_home(&g.world, z) && g.world.under(z.x, z.y, z.z + 1.0)) as u32;
     }
     c.line(n == survival::foe::IN_BUNKER.len() && lost == 0, &format!("{} wait in it, {} of them not in its rooms", n, lost));
+    // whoever lives on the hill has a number of his own (a server's salts: other people each time)
+    let (mut twice, mut above) = (0, 0);
+    for salt in 1..401 {
+        list.clear();
+        worldlib::survive_foes::plan(&g.world, g.world.slots[slot].cx, g.world.slots[slot].cy, 0.0, 0.0, false, salt, false, &mut list);
+        above += list.len().saturating_sub(survival::foe::IN_BUNKER.len());
+        for a in 0..list.len() {
+            twice += list[..a].iter().any(|z| z.id == list[a].id) as u32;
+        }
+    }
+    c.line(above > 0 && twice == 0, &format!("of {} on the hill over it, {} have the number of one below", above, twice));
 
     // ---- one that is after somebody: down, up, and not through a shut one
     let desk = to_world(&h, -30.0, 230.0);

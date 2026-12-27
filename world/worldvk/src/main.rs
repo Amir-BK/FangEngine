@@ -69,7 +69,9 @@ use worldlib::world;
 
 mod boatdraw; // the boats (FANG_SEA=1)
 mod bikedraw;  // the bicycles (FANG_BIKES)
-mod skydraw; // the parachute
+mod skydraw;
+mod offline;   // every frame finished before it is drawn (FANG_OFFLINE)
+mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
@@ -511,7 +513,8 @@ impl FarView {
         let moved = (px - self.last_x).abs().max((py - self.last_y).abs());
         self.last_x = px;
         self.last_y = py;
-        if !self.baker.covers(&seed, px, py, ext * FAR_SYNC) {
+        let whole = if offline::on() { self.trigger } else { ext * FAR_SYNC }; // (a film waits for its maps)
+        if !self.baker.covers(&seed, px, py, whole) {
             let t = Instant::now();
             self.bake_whole(gpu, game);
             self.sync_bakes += 1;
@@ -706,6 +709,8 @@ struct Scene {
     dt: f32,              // the frame's time step, seconds (the birds' step)
     online: Option<online::Online>, // the server and the other players, in a shared world
     npcs: npcdraw::NpcDraw,         // the figures of those who are not players
+    cloud_haste: f64,               // a scene's `clouds`; else 1
+    stage: stagedraw::StageDraw,    // the vehicles of a scene (FANG_SCENE)
 }
 
 impl Scene {
@@ -775,6 +780,8 @@ impl Scene {
             birds: None,
             online: None,
             npcs: npcdraw::NpcDraw::new(),
+            cloud_haste: 1.0,
+            stage: stagedraw::StageDraw::new(),
             dt: 0.0,
         }
     }
@@ -791,7 +798,7 @@ impl Scene {
             self.day.on = false;
         }
         gpu.close_sky(Some(self.weather.fair), self.weather.closed);
-        self.cloud_time += dt as f64 * self.weather.cloud_pace;
+        self.cloud_time += dt as f64 * self.weather.cloud_pace * self.cloud_haste;
     }
 
     // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
@@ -912,6 +919,12 @@ impl Scene {
         gpu.cloud_anchor(game.ox * 0.01, game.oy * 0.01, self.cloud_time);
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
+        self.cloud_haste = game.stage.as_ref().map_or(1.0, |s| s.haste());
+        if let Some(s) = game.stage.as_mut() {
+            s.aspect = (gpu.width() as f32) / (gpu.height() as f32);
+        }
+        let lens = game.stage.as_ref().and_then(|s| s.lens);
+        gpu.set_lens(lens.map_or(0.0, |l| l.blur as f32), lens.map_or(0.0, |l| (l.focus * 0.01) as f32));
         self.camera.fov_y = game.fov();
         // the picture shakes for who stands near a blast (only the picture: what is aimed by stays as it is)
         if let Some(q) = blastdraw::shake(game).filter(|_q| !self.blasts.calm) {
@@ -955,7 +968,8 @@ impl Scene {
             let far = (wx * wx + wy * wy).sqrt().max(1.0);
             let lens = LENS.min(far * 0.42).max(24.0);
             // (down the sights the camera is at the eye, and there is no way from it to the player to keep clear)
-            let at_eye = game.boom.sights >= worldlib::survive_sights::SWAP;
+            // (nor is there in a shot of a scene)
+            let at_eye = game.boom.sights >= worldlib::survive_sights::SWAP || game.stage.as_ref().map_or(false, |s| s.filming());
             self.figs.retain(|f| {
                 let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
                 let along = (dx * wx + dy * wy) / far;
@@ -1076,6 +1090,8 @@ impl Scene {
         }
         gpu.look_rest(self.range > 0); // distances are read from the plain picture
         gpu.skip_sky(self.far_on && self.far.is_some());
+        let round = game.survival.as_ref().map_or(false, |s| s.scope_shown());
+        gpu.seen_square(if round { worldlib::survive_sights::SCOPE_ROUND + 0.01 } else { 0.0 });
         let t = Instant::now();
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
@@ -1085,6 +1101,7 @@ impl Scene {
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
         }
+        self.held.ring(gpu, game);
         if gpu.look_on() {
             if self.chunk_order_rad != rad {
                 self.chunk_order.clear();
@@ -1120,7 +1137,7 @@ impl Scene {
         self.timber.prepare(gpu, game);
         if let Some(g) = self.groves.as_mut() {
             let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
-            g.draw(gpu, game, rad, edge, self.trees.as_ref(), &self.timber);
+            g.draw(gpu, game, &self.chunk_order, edge, self.trees.as_ref(), &self.timber);
         }
         self.timber.draw(gpu, game);
         self.split.chunks = micros(t);
@@ -1152,6 +1169,7 @@ impl Scene {
             o.draw(gpu, game, &self.camera, self.day.lamps_on(), &mut self.figures, &mut self.skin_posed);
             self.afar.draw_rolling(gpu, game, self.far.as_ref().map(|fv| &fv.baker.front), &self.camera);
         }
+        self.stage.draw(gpu, game, &self.camera, self.day.lamps_on(), self.dt, &mut self.figures, &mut self.skin_posed);
         self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed); // those who are not players (FANG_NPCS)
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
@@ -1417,9 +1435,14 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
-    let relief = settings::full("FANG_RELIEF", from_launcher);
+    if offline::on() {
+        max_view = max_view.max(offline::VIEW);
+    }
+    // FANG_SCENE=FILE: units, orders and a cinematic camera (worldlib's stage.rs, docs/design/scenes.md)
+    let scene = worldlib::stage::from_env("worldvk");
+    let relief = settings::full("FANG_RELIEF", from_launcher) && scene.as_ref().map_or(true, |s| s.relief);
     // FANG_RELIEF=0: no mountains
-    let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
+    let survival = scene.is_some() || if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
     // FANG_ROYALE=1 beside FANG_SURVIVAL=1, or the launcher's Battle Royale: rounds of last one standing against bots (worldlib's royale.rs)
     // FANG_ROYALE_ZOMBIES=1 beside that, or the launcher's Zombie Royale: with zombies
     let royale = survival && if from_launcher { mode.royale() } else { env_on("FANG_ROYALE") };
@@ -1443,6 +1466,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.set_island(worldgen::island::radius_from_km(worldlib::testmap::KM));
     } else if env_on("FANG_ISLAND") || survival {
         game.set_island(worldgen::island::DEFAULT_RADIUS);
+    }
+    if let Some(s) = &scene {
+        game.stage_island(s);
     }
     game.host_streams = host_streams;
     // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (simple trees and rocks, asphalt only)
@@ -1483,6 +1509,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
                 game.world.radius = n.max(world::R_MIN).min(game.world.rmax);
             }
         }
+    }
+    if offline::on() {
+        game.world.radius = offline::VIEW.min(game.world.rmax);
+        game.world.set_detail(world::DETAIL_ALL);
+        game.world.rooms_from = offline::ROOMS;
+        game.world.rooms_keep = offline::ROOMS;
     }
     // FANG_VK_START=x,y,alt,heading[,pitch]: the free-fly camera starts at game point (x, y), alt game units up, facing a compass heading in degrees
     // (0 north, 90 east) and pitch degrees (default -5); the free-fly height limit rises to alt if need be. For looking at a place without flying there.
@@ -1538,6 +1570,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
+    if let Some(path) = scene.as_ref().and_then(|s| s.edits.as_ref()) {
+        match worldlib::editfile::load(path) {
+            Ok(e) => game.set_edits(e),
+            Err(errors) => fail("the edits of the scene", format!("{}: {}", path, errors.join("; "))),
+        }
+    }
     // a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
     if settings::full("FANG_SEA", false) && game.world.island != 0 {
         game.set_sea(true);
@@ -1555,7 +1593,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
-    let want_survival = if from_launcher {
+    let want_survival = if scene.is_some() {
+        true
+    } else if from_launcher {
         mode.survival()
     } else {
         env_on("FANG_SURVIVAL")
@@ -1576,7 +1616,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             Some(st) => Some(st.blueprints_now()),
             None => settings::blueprints_told(),
         });
-        game.newcomers = true;
+        game.newcomers = scene.is_none();
         game.sights_on = settings::full("FANG_SIGHTS", false);
         game.arms_on = settings::full("FANG_ARMS", false);
         game.npcs_on = settings::full("FANG_NPCS", false);
@@ -1612,6 +1652,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         eprintln!("worldvk: battle royale: the round could not be laid out");
     }
     weather::from_env(&mut game, look_on);
+    if let Some(s) = scene {
+        if let Err(e) = game.begin_stage(s) {
+            fail("the scene", e);
+        }
+    }
     game
 }
 
@@ -1752,7 +1797,8 @@ fn run_offscreen(width: i32, height: i32) {
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
         timing.on = v == "1";
     }
-    let fill = env_on("FANG_VK_FILL");
+    let offline = offline::on();
+    let fill = env_on("FANG_VK_FILL") || offline;
     let range_alpha = match std::env::var("FANG_VK_RANGE") {
         Ok(v) => v.trim() == "alpha",
         Err(_) => false,
@@ -1836,7 +1882,9 @@ fn run_offscreen(width: i32, height: i32) {
         pointerdraw::aim(&mut game, &console);
         sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
-        if filling {
+        if offline {
+            game.world.complete(game.ccx, game.ccy);
+        } else if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
         }
         for e in eyes.iter().filter(|e| e.len() >= 5 && frame as f64 >= e.get(5).copied().unwrap_or(0.0) && (frame as f64) < e.get(6).copied().unwrap_or(1.0e9)) {

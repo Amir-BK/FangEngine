@@ -1,0 +1,12 @@
+# In the game's own way: somebody goes to take a house, by his own head. 6 s. (Boarding up its window needs a camera that stays out of the walls: to be found again).
+# (What he does by himself changes when the camera or anybody else is put elsewhere: look at it again; LOG=1 says where he goes.)
+island dead-signal km 10
+origin town
+time 16:00
+weather windy
+lights on
+length 6.4
+person bob at 6 4 role builder level elite
+person cat at 0 0 role builder
+at 0 bob live
+shot 0 to 6.4 at 30 -30 up 14 look bob lens 35

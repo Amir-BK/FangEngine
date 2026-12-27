@@ -17,8 +17,9 @@ use worldlib::logs::{Log, Notch};
 use worldlib::skydive;
 
 use crate::groves::vertices;
+use crate::trees::sight;
 
-const FAR: f32 = 100.0; // renderer units (about 300 m): beyond this from the camera no log is drawn
+const FAR: f32 = 100.0; // renderer units (about 300 m): beyond this from the camera no log is drawn (through a scope: beyond what looks as far)
 const NEAR: f32 = 16.0; // up to here a cut face has its rings, and a stump its splinters
 const TWIGS: f32 = 8.0; // heights from the camera up to which the bark of a chopped log has every twig,
 const BOUGHS: f32 = 22.0; // and then its larger branches
@@ -974,7 +975,13 @@ impl Timber {
             return None;
         }
         vertices(verts, &mut self.verts);
-        match gpu.upload_mesh(&self.verts) {
+        // the trees' pipelines take corners by their numbers (Gpu::upload_shape). Each has its own here: a log is drawn once a frame, so to look
+        // for those that are the same would cost more than it saves
+        let mut index: Vec<u32> = Vec::new();
+        for k in 0..self.verts.len() {
+            index.push(k as u32);
+        }
+        match gpu.upload_shape(&self.verts, &index) {
             Ok(m) => Some((m, self.verts.len() as u32)),
             Err(_) => None,
         }
@@ -1077,6 +1084,8 @@ impl Timber {
             return;
         }
         let eye = game.cam_pos;
+        let sight = sight(game);
+        let mut far_ones = 8; // so many that only the scope shows are made ready in a frame: raised towards a felled wood it would ask for all at once
         let mut may_make = true;
         for index in 0..game.world.logs.list.len() {
             let l = game.world.logs.list[index];
@@ -1091,12 +1100,18 @@ impl Timber {
             }
             let mid = l.point(if l.whole() { l.high * 0.5 } else { l.middle() });
             let off = Vec3::new(((mid[0] - game.ox) * 0.01) as f32, (mid[2] * 0.01) as f32, ((mid[1] - game.oy) * 0.01) as f32) - eye;
-            if off.length() > FAR {
+            if off.length() * sight > FAR {
                 continue;
             }
             let k = match self.made.iter().position(|m| m.x == l.x && m.y == l.y && m.part == l.part) {
                 Some(k) => k,
                 None => {
+                    if off.length() > FAR {
+                        if far_ones == 0 {
+                            continue;
+                        }
+                        far_ones -= 1;
+                    }
                     let slope = slope_under(game, &l);
                     if self.timing {
                         eprintln!("worldvk: timber: kind {} at {:.0} {:.0}, ground {:.0}, slope {:.2}, lean {:.2}, {:.0} long, cut at {:.0}, part {} lengths {} to {} of {}", tree.species, l.x, l.y, l.z, slope, l.rest, l.high, l.cut, l.part, l.first, l.end, l.n);

@@ -50,6 +50,10 @@ pub mod collide;
 pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
+pub mod stage; // a scene: units, orders and a cinematic camera (docs/design/scenes.md)
+pub mod stagefile;
+pub mod stagepath;
+pub mod settle; // letters that stand or fall on uneven ground
 pub mod cyrillic;
 pub mod deck;
 pub mod digest;
@@ -213,6 +217,7 @@ pub mod things;
 mod civic;
 mod civicrooms; // what stands in the rooms of the public buildings
 pub mod ladders; // climbed on foot, and the roofs they lead to
+pub mod letters; // solid 3D capitals for titles in the landscape
 pub mod sites;
 pub mod outposts;
 mod memorial;

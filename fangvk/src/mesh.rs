@@ -2,7 +2,7 @@
 //
 // A vertex is a position, a unit normal and a colour (20 bytes). The look is flat-shaded low-poly, so every triangle has its
 // own three vertices that all carry the face normal and the face colour (no sharing, no index buffer); the lighting itself
-// is done per fragment in the shader.
+// is done per fragment in the shader. Shapes that are drawn a great many times, the trees', are the exception: corners_once.
 
 use fang::batch::{Batch, GRAIN_NONE};
 use fang::color::Color;
@@ -18,6 +18,42 @@ pub struct Vertex {
 }
 
 pub const VERTEX_BYTES: usize = 20;
+
+// A vertex as the words the graphics card reads.
+pub fn vertex_words(v: &Vertex) -> [u32; VERTEX_BYTES / 4] {
+    let n = v.normal;
+    [v.pos[0].to_bits(), v.pos[1].to_bits(), v.pos[2].to_bits(), u32::from_le_bytes([n[0] as u8, n[1] as u8, n[2] as u8, n[3] as u8]), u32::from_le_bytes(v.color)]
+}
+
+// The corners of a list of triangles with every different one kept once, in the order in which they first come, and for each corner of `verts` the
+// number of the one it is: what Gpu::upload_shape takes. The card then works out a corner once for all the triangles round it.
+pub fn corners_once(verts: &[Vertex]) -> (Vec<Vertex>, Vec<u32>) {
+    let mut size = 16usize;
+    while size < verts.len() * 2 {
+        size *= 2;
+    }
+    let mut table: Vec<u32> = vec![u32::MAX; size]; // numbers of kept corners: each is at the first place that was free from its own on
+    let mut kept: Vec<Vertex> = Vec::new();
+    let mut index: Vec<u32> = Vec::new();
+    for v in verts.iter() {
+        let words = vertex_words(v);
+        let mut h = 0u32;
+        for k in 0..words.len() {
+            h = (h ^ words[k]).wrapping_mul(0x9E3779B1);
+            h ^= h >> 15;
+        }
+        let mut at = (h as usize) & (size - 1);
+        while table[at] != u32::MAX && vertex_words(&kept[table[at] as usize]) != words {
+            at = (at + 1) & (size - 1);
+        }
+        if table[at] == u32::MAX {
+            table[at] = kept.len() as u32;
+            kept.push(*v);
+        }
+        index.push(table[at]);
+    }
+    (kept, index)
+}
 
 // A unit-range float as a signed normalized byte.
 fn snorm(v: f32) -> i8 {

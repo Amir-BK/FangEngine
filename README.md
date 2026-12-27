@@ -491,6 +491,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   switches each off). The screen shows a short key hint and, in the car and the plane,
   instrument dials (speed, revs and gear; airspeed, horizon, height, climb, heading, throttle, flaps; without them, in the menu, the
   plain numbers); **Tab** adds the numbers of the debug text at the top left, under whatever window is open.
+- **Scenes and films** ([docs/design/scenes.md](docs/design/scenes.md)): a text file says which island, who and what is on it (people, vehicles, zombies), what they are to do and when,
+  and how a camera with a focal length, an aperture and a focus films them, on splines or riding along. `FANG_SCENE=world/scenes/pickup.scene` plays one, `bash tools/film.sh world/scenes/pickup.scene` makes a film of it.
 - **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `world/worldvk/src/daylight.rs`,
   `fangvk/shaders/night.glsl`): `FANG_TIME` sets the hour, `.` steps it on by one (with Shift back; tap it, Shift also climbs while
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which

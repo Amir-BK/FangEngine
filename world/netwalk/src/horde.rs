@@ -69,15 +69,24 @@ pub fn flat(a: &[f64; 3], b: &[f64; 3]) -> f64 {
 
 // The middles of the towns, the nearest to the landing first, no two so near that they share zombies.
 pub(crate) fn middles(world: &World) -> Vec<(f64, f64)> {
+    middles_by(world, false)
+}
+
+// The same with the real towns before villages and hamlets, which have few zombies or hardly any (foe.rs, "who lives where").
+pub(crate) fn crowded(world: &World) -> Vec<(f64, f64)> {
+    middles_by(world, true)
+}
+
+fn middles_by(world: &World, large_first: bool) -> Vec<(f64, f64)> {
     let home = walker::landing(world);
     let r = 250000.0;
     let mut towns = Vec::new();
     towns_near(&world.seed, home.0 - r, home.1 - r, home.0 + r, home.1 + r, &mut towns);
     let far = |p: &(f64, f64)| (p.0 - home.0).hypot(p.1 - home.1);
-    let mut all: Vec<(f64, f64)> = towns.iter().map(|t| ((t.cx as f64) * 960.0, (t.cy as f64) * 960.0)).collect();
-    all.sort_by(|a, b| far(a).partial_cmp(&far(b)).unwrap());
+    let mut all: Vec<(i32, (f64, f64))> = towns.iter().map(|t| (if large_first { -t.class } else { 0 }, ((t.cx as f64) * 960.0, (t.cy as f64) * 960.0))).collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0).then(far(&a.1).partial_cmp(&far(&b.1)).unwrap()));
     let mut out: Vec<(f64, f64)> = Vec::new();
-    for t in all {
+    for (_, t) in all {
         if out.iter().all(|o| (o.0 - t.0).hypot(o.1 - t.1) > 9000.0) {
             out.push(t);
         }
@@ -108,7 +117,7 @@ fn open_spots(s: &mut Stage3, at: (f64, f64), count: usize) -> Vec<(f64, f64, f6
 pub fn towns(world: World, save: &str, kept: &str, which: &[String]) {
     let mut check = Check::new();
     let which: Vec<usize> = which.iter().map(|w| w.parse().unwrap()).collect();
-    let mids = middles(&world);
+    let mids = crowded(&world);
     let mut s = Stage3::new(world, 0.0, 0.0);
     let mut free: HashMap<usize, Vec<(f64, f64, f64)>> = HashMap::new();
     let mut spots = Vec::new();
