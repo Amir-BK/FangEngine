@@ -2,7 +2,8 @@
 // start from PIECE_PARTS of ZombieGame's furniture-models.js, with more parts where one comes close to them.
 //
 // A piece is drawn in its own measures: u across its front (to its own right is positive), v from its back to its front, both from
-// the middle, and h up from its bottom. Everything stays inside the box of piece_box, so what is seen is what stops a walker.
+// the middle, and h up from its bottom. Everything stays inside the box of piece_box, so what is seen is what stops a walker. In the
+// richer look most kinds have the shapes of oldfurniture.rs.
 
 use fang::batch::{Batch, MAT_ENAMEL, MAT_GLASS, MAT_PLAIN, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
@@ -15,6 +16,7 @@ use worldgen::hash::mix;
 use worldgen::terrain::HOME_STOREY;
 
 use crate::gfx::Pal;
+use crate::oldfurniture;
 use crate::shapes::{pt, quad_pts, tri_pts};
 
 // Where a house's frame (furnish.rs: x along the plan's i, y along its j, from the plan's cell 0,0) lies in the world.
@@ -59,22 +61,22 @@ pub fn piece_box(p: &Piece, storey: f64) -> Box3 {
 }
 
 // One house's colours.
-struct Paints {
-    wood: Color,
-    wood_dark: Color,
-    wood_light: Color,
-    fabric: Color,
-    fabric_dark: Color,
-    accent: Color,
-    linen: Color,
-    white: Color,
-    steel: Color,
-    black: Color,
-    stone: Color,
-    cabinet: Color, // the kitchen's fronts
-    leaf: Color,
-    pot: Color,
-    shade: Color,
+pub(crate) struct Paints {
+    pub(crate) wood: Color,
+    pub(crate) wood_dark: Color,
+    pub(crate) wood_light: Color,
+    pub(crate) fabric: Color,
+    pub(crate) fabric_dark: Color,
+    pub(crate) accent: Color,
+    pub(crate) linen: Color,
+    pub(crate) white: Color,
+    pub(crate) steel: Color,
+    pub(crate) black: Color,
+    pub(crate) stone: Color,
+    pub(crate) cabinet: Color, // the kitchen's fronts
+    pub(crate) leaf: Color,
+    pub(crate) pot: Color,
+    pub(crate) shade: Color,
 }
 
 fn paints(pal: &Pal, house: u32) -> Paints {
@@ -110,7 +112,7 @@ fn paints(pal: &Pal, house: u32) -> Paints {
 // The same in the richer look: bought in the seventies and left behind (docs/design/bleak.md).
 fn old_paints(pal: &Pal, house: u32) -> Paints {
     // veneer: polished brown, dark, honey gone dull, grey
-    const WOODS: [[u32; 3]; 4] = [[0x7a5b42, 0x543d2d, 0x927053], [0x5f4636, 0x43322a, 0x765b49], [0x8f7552, 0x665239, 0xa58a66], [0x7b7063, 0x574f46, 0x94897b]];
+    const WOODS: [[u32; 3]; 4] = [[0x7a5b42, 0x543d2d, 0x927053], [0x5f4636, 0x43322a, 0x765b49], [0x8f7552, 0x665239, 0xa58a66], [0x6e6152, 0x4d4339, 0x857663]];
     const FABRICS: [[u32; 2]; 6] = [[0x7b6a50, 0x5c4f3c], [0x6f5748, 0x534136], [0x72745a, 0x555743], [0x84503f, 0x613b30], [0x86774f, 0x65593b], [0x6b6a66, 0x50504d]];
     const ACCENTS: [u32; 6] = [0x7d4a3a, 0x6f7a58, 0x9a7c44, 0x6e5448, 0x5c6b66, 0x84654a];
     const CABINETS: [u32; 4] = [0xbdb7a4, 0x93a08f, 0xa39878, 0x9aa4a3];
@@ -141,14 +143,14 @@ pub fn opens(kind: u8) -> bool {
 }
 
 // The body of one that opens: how high it is with its top, how thick the top, and its fronts in columns and rows.
-struct Cab {
-    height: f64,
-    lid: f64,
-    cols: i32,
-    rows: i32,
+pub(crate) struct Cab {
+    pub(crate) height: f64,
+    pub(crate) lid: f64,
+    pub(crate) cols: i32,
+    pub(crate) rows: i32,
 }
 
-fn cab(kind: u8, w: f64, h: f64) -> Cab {
+pub(crate) fn cab(kind: u8, w: f64, h: f64) -> Cab {
     match kind {
         NIGHTSTAND => Cab { height: h, lid: 1.5, cols: 1, rows: 2 },
         WARDROBE => Cab { height: h, lid: 2.5, cols: 2, rows: 1 },
@@ -210,7 +212,7 @@ pub struct Hollow {
 }
 
 // The shelves of one with doors, as the carcass has them: the heights of their tops.
-fn boards(kind: u8, w: f64, h: f64, out: &mut Vec<f64>) {
+pub(crate) fn boards(kind: u8, w: f64, h: f64, out: &mut Vec<f64>) {
     out.clear();
     if kind == FRIDGE {
         let split = h * 0.62;
@@ -257,20 +259,20 @@ pub fn hollows(kind: u8, w: f64, d: f64, h: f64, out: &mut Vec<Hollow>) {
 }
 
 // A piece being built.
-struct Kit {
+pub(crate) struct Kit {
     at: Place,
     x: f64,
     y: f64,
     fx: f64, // its front, in the house's frame
     fy: f64,
     z: f64,
-    w: f64, // its width, depth and height
-    d: f64,
-    h: f64,
+    pub(crate) w: f64, // its width, depth and height
+    pub(crate) d: f64,
+    pub(crate) h: f64,
 }
 
 impl Kit {
-    fn p(&self, u: f64, v: f64, h: f64) -> Vec3 {
+    pub(crate) fn p(&self, u: f64, v: f64, h: f64) -> Vec3 {
         self.at.at(self.x + self.fy * u + self.fx * v, self.y - self.fx * u + self.fy * v, self.z + h)
     }
 
@@ -641,6 +643,11 @@ pub fn add_board(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, light: u8) {
         h0 = h0.min(f.h0);
         h1 = h1.max(f.h1);
     }
+    let mut col = col;
+    if pal.rich && p.kind == FRIDGE {
+        h1 = h1.min(oldfurniture::fridge_board(p.height));
+        col = oldfurniture::door_white(&c, pal);
+    }
     if u1 > u0 {
         let v = d * 0.5 - 1.4;
         k.cube(b, mat | light, col, u0, u1, v, v + 0.6, h0, h1);
@@ -665,6 +672,10 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         TV => (c.wood, c.black, MAT_WOOD),
         _ => (c.wood_light, c.black, MAT_WOOD),
     };
+    // (the richer look's refrigerator has yellowed doors, round shoulders on the upper one, rust at the foot of the lower one,
+    // and handles that keep to the box)
+    let old = pal.rich && p.kind == FRIDGE;
+    let col = if old { oldfurniture::door_white(&c, pal) } else { col };
     let mat = mat | light;
     let knob_mat = if p.kind == FRIDGE { MAT_ENAMEL | light } else { MAT_PLAIN | light };
     let e = open * open * (3.0 - 2.0 * open);
@@ -698,7 +709,16 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         let at_uv = |along: f64, out: f64| (hinge + side * (along * ca - out * sa), hinge_v + along * sa + out * ca);
         let len = f.u1 - f.u0;
         let thick = if p.kind == FRIDGE { 1.0 } else { 0.8 };
-        k.prism(b, mat, col, [at_uv(0.0, 0.0), at_uv(len, 0.0), at_uv(len, thick), at_uv(0.0, thick)], f.h0, f.h1);
+        if old && n == 1 {
+            b.mat = mat;
+            oldfurniture::upper_door(&k, b, col, hinge, side, hinge_v, turn, len, f.h0, f.h1);
+        } else {
+            k.prism(b, mat, col, [at_uv(0.0, 0.0), at_uv(len, 0.0), at_uv(len, thick), at_uv(0.0, thick)], f.h0, f.h1);
+        }
+        if old && n == 0 {
+            b.mat = MAT_PLAIN | light;
+            oldfurniture::door_rust(&k, b, pal, hinge, side, hinge_v, turn, len, f.h0);
+        }
         let (k0, k1, h0, h1) = if p.kind == FRIDGE {
             // long handles near the middle of the front
             let (lo, hi) = if n == 0 { (f.h1 - 15.0, f.h1 - 2.5) } else { (f.h0 + 2.5, f.h0 + 12.5) };
@@ -706,7 +726,8 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         } else {
             (len - 2.6, len - 1.6, f.h0 + tall * 0.55, f.h0 + tall * 0.55 + 4.0)
         };
-        k.prism(b, knob_mat, knob, [at_uv(k0, thick), at_uv(k1, thick), at_uv(k1, thick + 0.8), at_uv(k0, thick + 0.8)], h0, h1);
+        let out = if old { thick + 0.5 } else { thick + 0.8 };
+        k.prism(b, knob_mat, knob, [at_uv(k0, thick), at_uv(k1, thick), at_uv(k1, out), at_uv(k0, out)], h0, h1);
     }
     b.mat = was;
 }
@@ -722,6 +743,10 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
     let hd = d * 0.5;
     let h = p.height;
     let other = if mix(p.tint, 5) % 2 == 0 { c.accent } else { c.fabric };
+    if pal.rich && oldfurniture::mesh(&k, b, &c, pal, p, hollow) {
+        b.mat = was;
+        return;
+    }
     match p.kind {
         BED => bed(&k, b, &c, other),
         NIGHTSTAND => {
