@@ -1699,6 +1699,27 @@ impl Timing {
     }
 }
 
+// FANG_VK_TOUR=n:x,y,alt,heading,pitch/...: from the place of FANG_VK_START on to the next of these every n frames, so that one run takes pictures
+// of many places (tools/room-sheet.sh): starting takes far longer than a picture.
+fn tour() -> (i64, Vec<[f64; 5]>) {
+    let mut stops = Vec::new();
+    let v = match std::env::var("FANG_VK_TOUR") {
+        Ok(v) => v,
+        Err(_) => return (0, stops),
+    };
+    let (hold, list) = match v.split_once(':') {
+        Some((n, list)) => (n.trim().parse::<i64>().unwrap_or(0), list),
+        None => (0, ""),
+    };
+    for part in list.split('/') {
+        let n: Vec<f64> = part.split(',').filter_map(|p| p.trim().parse::<f64>().ok()).collect();
+        if n.len() == 5 {
+            stops.push([n[0], n[1], n[2], n[3], n[4]]);
+        }
+    }
+    (hold, stops)
+}
+
 fn run_offscreen(width: i32, height: i32) {
     let mut opts = GpuOptions::from_env();
     opts.look = Some(settings::full("FANG_VK_LOOK", false));
@@ -1744,6 +1765,7 @@ fn run_offscreen(width: i32, height: i32) {
         None => 0,
     };
     let pose = env_on("FANG_VK_POSE");
+    let (hold, stops) = tour();
     let mut frame: i64 = 0;
     let mut timing_lines: Vec<String> = Vec::new();
     let mut sound = sound::Sound::new(None);
@@ -1765,6 +1787,10 @@ fn run_offscreen(width: i32, height: i32) {
         }
         if let Some(s) = sea.as_mut() {
             s.before(&mut game);
+        }
+        if hold > 0 && frame % hold == 0 && frame / hold >= 1 && frame / hold <= stops.len() as i64 {
+            let v = stops[(frame / hold - 1) as usize];
+            game.put_camera(v[0], v[1], v[2], v[3], v[4]);
         }
         game.update(&seen);
         if let (Some(s), Some(o)) = (sea.as_mut(), scene.online.as_mut()) {
@@ -1795,7 +1821,7 @@ fn run_offscreen(width: i32, height: i32) {
         }
         pointerdraw::aim(&mut game, &console);
         sound.frame(&game, input.dt);
-        let filling = fill || frame <= prefill;
+        let filling = fill || frame <= prefill || hold > 0 && (frame - 1) % hold < 3;
         if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
         }

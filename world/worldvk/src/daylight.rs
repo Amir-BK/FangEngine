@@ -10,13 +10,14 @@ use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::host::Input;
 use fang::math::{cos, sin, Vec3, PI};
-use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS};
+use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_STARS};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::cardrive::HALF_LENGTH;
 use worldlib::statuepark_hall;
 use worldlib::survive_fire;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
+use worldlib::roomlight::RoomLight;
 use worldlib::shapes::quad_pts;
 use worldlib::tower;
 
@@ -53,6 +54,8 @@ const DARK_LEAST: f32 = 0.6; // of a full moon's light on a night without one: w
 const USED_EASE: f32 = 0.012; // of the way in a frame, as the eyes get used to the dark
 const USED_MOST: f32 = 2.2;
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
+const ROOM_EASE: f32 = 0.04; // the same for the eyes in a dim room by day,
+const ROOM_MOST: f32 = 1.1; // which see so much more there: the windows glare
 const TORCH_BY_DAY: f32 = 0.75;
 const THROUGH_UP: f32 = 0.42; // the player's chest, renderer units
 const THROUGH: f32 = 0.36; // so wide round it what is before it is seen through,
@@ -217,6 +220,9 @@ pub struct Daylight {
     label: f32, // seconds the time is still shown
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
+    rooms: RoomLight, // by which windows light gets into the rooms near the camera,
+    dim: f32,  // and how used the eyes are to the one it is in,
+    eye: [f64; 3], // where that was
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -272,6 +278,9 @@ impl Daylight {
             label: 0.0,
             inside: 0.0,
             used: 0.0,
+            rooms: RoomLight::new(),
+            dim: 0.0,
+            eye: [1.0e9; 3],
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -513,6 +522,17 @@ impl Daylight {
                 }
             }
         }
+        // the rooms of the houses near the camera, and the eyes that get used to them
+        let key = light_direction(h, phase.behind);
+        let eye = [camera_at.x as f64 * 100.0 + game.ox, camera_at.z as f64 * 100.0 + game.oy, camera_at.y as f64 * 100.0];
+        self.rooms.gather(&game.world, eye, game.ox, game.oy, [key.x as f64, key.y as f64, key.z as f64], &mut self.block[DAY_ROOMS * 4..(DAY_ROOMS + DAY_ROOM_VECS) * 4]);
+        let dim = if self.rooms.inside >= 0.0 { 1.0 - smooth(0.05, 0.90, self.rooms.inside as f32) } else { 0.0 };
+        // (somebody who is somewhere else at once has been there a while)
+        let far = (eye[0] - self.eye[0]).abs() + (eye[1] - self.eye[1]).abs() + (eye[2] - self.eye[2]).abs() > 300.0;
+        self.eye = eye;
+        self.dim += (dim - self.dim) * if far { 1.0 } else { ROOM_EASE };
+        let exposure = exposure * (1.0 + ROOM_MOST * self.dim * (1.0 - night));
+        self.block[15] = exposure;
         if self.dark == 2 && game.survival.is_none() {
             let from = camera_at + forward * TORCH_AHEAD;
             let torch = [from.x, from.y, from.z, lamps.max(TORCH_BY_DAY), forward.x, forward.y, forward.z, 0.0];

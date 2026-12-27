@@ -31,7 +31,9 @@ pub const DAY_HEAD: usize = 14;
 pub const DAY_STARS: usize = 64; // the brightest stars, after one vector for the moon and the turn of the sky
 pub const DAY_HEAVEN: usize = DAY_HEAD + DAY_LAMPS;
 pub const DAY_MIST: usize = DAY_HEAVEN + 1 + DAY_STARS;
-pub const DAY_FLOATS: usize = (DAY_MIST + 1) * 4;
+pub const DAY_ROOMS: usize = DAY_MIST + 1; // the rooms of the nearest houses (night.glsl's `room`)
+pub const DAY_ROOM_VECS: usize = 906;
+pub const DAY_FLOATS: usize = (DAY_ROOMS + DAY_ROOM_VECS) * 4;
 
 const P_SKY: usize = 0;
 const P_WORLD: usize = 1;

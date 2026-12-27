@@ -447,7 +447,7 @@ fn add_cab(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
     let (a0, a1, f0, f1) = h.foot(k);
     let floor = h.floor_z(k);
     let under = h.ceil_z(k - 1);
-    let white = Skin { mat: MAT_PLASTER, col: pal.marker };
+    let white = Skin { mat: MAT_PLASTER, col: pal.trim };
     let room = Skin { mat: MAT_PLASTER | MAT_INDOOR, col: pal.hex(0xcfc8ba) };
     shell(b, fr, h, k, OUTER_T, [under, h.top()], h.ceil_z(k), h.ceil_z(k), &white, &room);
     b.mat = MAT_PLASTER | MAT_INDOOR;
@@ -464,18 +464,18 @@ fn add_cab(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
     for n in 0..h.stairs.len() {
         let q = h.stairs[n].b;
         if h.stairs[n].floor + 1 == k {
-            face(b, fr, FACE_A, q.a0, q.f0, q.f1, under, floor, 1.0, pal.marker);
-            face(b, fr, FACE_A, q.a1, q.f0, q.f1, under, floor, -1.0, pal.marker);
-            face(b, fr, FACE_F, q.f0, q.a0, q.a1, under, floor, 1.0, pal.marker);
-            face(b, fr, FACE_F, q.f1, q.a0, q.a1, under, floor, -1.0, pal.marker);
+            face(b, fr, FACE_A, q.a0, q.f0, q.f1, under, floor, 1.0, pal.trim);
+            face(b, fr, FACE_A, q.a1, q.f0, q.f1, under, floor, -1.0, pal.trim);
+            face(b, fr, FACE_F, q.f0, q.a0, q.a1, under, floor, 1.0, pal.trim);
+            face(b, fr, FACE_F, q.f1, q.a0, q.a1, under, floor, -1.0, pal.trim);
         }
     }
     // what stands out over the shaft, from below
     b.mat = MAT_PLASTER;
-    face(b, fr, FACE_H, under, a0, a1, f0, h.f0, -1.0, pal.marker);
-    face(b, fr, FACE_H, under, a0, a1, h.f1, f1, -1.0, pal.marker);
-    face(b, fr, FACE_H, under, a0, h.a0, h.f0, h.f1, -1.0, pal.marker);
-    face(b, fr, FACE_H, under, h.a1, a1, h.f0, h.f1, -1.0, pal.marker);
+    face(b, fr, FACE_H, under, a0, a1, f0, h.f0, -1.0, pal.trim);
+    face(b, fr, FACE_H, under, a0, a1, h.f1, f1, -1.0, pal.trim);
+    face(b, fr, FACE_H, under, a0, h.a0, h.f0, h.f1, -1.0, pal.trim);
+    face(b, fr, FACE_H, under, h.a1, a1, h.f0, h.f1, -1.0, pal.trim);
 }
 
 // The front door of a tower drawn closed, where the open one has it, with its frame and steps.
@@ -494,9 +494,9 @@ pub fn control_front(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, 
         fr.cuboid(b, -w, w, f - 1.0, f + 2.5, sill, top, pal.door);
     }
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, -w - 6.0, -w, f - 1.0, f + 5.0, sill, top + 6.0, pal.marker);
-    fr.cuboid(b, w, w + 6.0, f - 1.0, f + 5.0, sill, top + 6.0, pal.marker);
-    fr.cuboid(b, -w, w, f - 1.0, f + 5.0, top, top + 6.0, pal.marker);
+    fr.cuboid(b, -w - 6.0, -w, f - 1.0, f + 5.0, sill, top + 6.0, pal.trim);
+    fr.cuboid(b, w, w + 6.0, f - 1.0, f + 5.0, sill, top + 6.0, pal.trim);
+    fr.cuboid(b, -w, w, f - 1.0, f + 5.0, top, top + 6.0, pal.trim);
     b.mat = MAT_CONCRETE;
     stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f, f + 30.0, s.base - 12.0, sill, pal.kerb);
     stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, sill - 9.0, pal.kerb);
@@ -560,7 +560,7 @@ pub fn hangar_front(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, a
     let pad = s.base + GROUND_UP - HANGAR_UP;
     let f = s.front_b;
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, s.w * -0.5, s.w * 0.5, f - 1.0, f + 8.0, pad + GATE_TOP, pad + GATE_TOP + 8.0, pal.marker);
+    fr.cuboid(b, s.w * -0.5, s.w * 0.5, f - 1.0, f + 8.0, pad + GATE_TOP, pad + GATE_TOP + 8.0, pal.trim);
     if !closed {
         return;
     }

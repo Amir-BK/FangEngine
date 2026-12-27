@@ -83,6 +83,9 @@ fn paints(pal: &Pal, house: u32) -> Paints {
     const FABRICS: [[u32; 2]; 6] = [[0x6f8796, 0x536977], [0x8a9a72, 0x6b7a57], [0xa86a58, 0x835044], [0x9c8a74, 0x796a58], [0x6c6f8c, 0x52546e], [0xb0925c, 0x8a7145]];
     const ACCENTS: [u32; 6] = [0xb8654a, 0x4f7d80, 0xc59a4a, 0x8a5c74, 0x5e7a52, 0x53698f];
     const CABINETS: [u32; 4] = [0xd9d5c9, 0x8fa394, 0x93a3b5, 0xc8b79a];
+    if pal.rich {
+        return old_paints(pal, house);
+    }
     let w = WOODS[(mix(house, 1) % 4) as usize];
     let f = FABRICS[(mix(house, 2) % 6) as usize];
     Paints {
@@ -101,6 +104,34 @@ fn paints(pal: &Pal, house: u32) -> Paints {
         leaf: pal.hex(0x4f7a3c),
         pot: pal.hex(0xa8664a),
         shade: pal.hex(0xeadfb6),
+    }
+}
+
+// The same in the richer look: bought in the seventies and left behind (docs/design/bleak.md).
+fn old_paints(pal: &Pal, house: u32) -> Paints {
+    // veneer: polished brown, dark, honey gone dull, grey
+    const WOODS: [[u32; 3]; 4] = [[0x7a5b42, 0x543d2d, 0x927053], [0x5f4636, 0x43322a, 0x765b49], [0x8f7552, 0x665239, 0xa58a66], [0x7b7063, 0x574f46, 0x94897b]];
+    const FABRICS: [[u32; 2]; 6] = [[0x7b6a50, 0x5c4f3c], [0x6f5748, 0x534136], [0x72745a, 0x555743], [0x84503f, 0x613b30], [0x86774f, 0x65593b], [0x6b6a66, 0x50504d]];
+    const ACCENTS: [u32; 6] = [0x7d4a3a, 0x6f7a58, 0x9a7c44, 0x6e5448, 0x5c6b66, 0x84654a];
+    const CABINETS: [u32; 4] = [0xbdb7a4, 0x93a08f, 0xa39878, 0x9aa4a3];
+    let w = WOODS[(mix(house, 1) % 4) as usize];
+    let f = FABRICS[(mix(house, 2) % 6) as usize];
+    Paints {
+        wood: pal.hex(w[0]),
+        wood_dark: pal.hex(w[1]),
+        wood_light: pal.hex(w[2]),
+        fabric: pal.hex(f[0]),
+        fabric_dark: pal.hex(f[1]),
+        accent: pal.hex(ACCENTS[(mix(house, 3) % 6) as usize]),
+        linen: pal.hex(0xb7ad98),
+        white: pal.hex(0xbdbbaf),
+        steel: pal.hex(0x868783),
+        black: pal.hex(0x2f2e2c),
+        stone: pal.hex(0x5c5a55),
+        cabinet: pal.hex(CABINETS[(mix(house, 4) % 4) as usize]),
+        leaf: pal.hex(0x6e6440), // (nobody has watered it)
+        pot: pal.hex(0x86604c),
+        shade: pal.hex(0xb3a37c),
     }
 }
 

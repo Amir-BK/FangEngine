@@ -50,6 +50,7 @@ pub struct Pal {
     pub apron: Color,
     pub track: Color,
     pub marker: Color,
+    pub trim: Color, // the woodwork of buildings: frames, posts, barge boards
     pub sock: Color,
     pub water_shallow: Rgb,
     pub water_deep: Rgb,
@@ -87,6 +88,7 @@ impl Pal {
             apron: Color::BLACK,
             track: Color::BLACK,
             marker: Color::BLACK,
+            trim: Color::BLACK,
             sock: Color::BLACK,
             water_shallow: hex_rgb(WATER_SHALLOW),
             water_deep: hex_rgb(WATER_DEEP),
@@ -95,13 +97,6 @@ impl Pal {
         p.asphalt_patch = p.hex(ASPHALT_PATCH);
         p.kerb = p.hex(KERB);
         p.dash = p.hex(DASH);
-        for i in 0..4 {
-            p.walls[i] = p.hex(WALLS[i]);
-            p.roofs[i] = p.hex(ROOFS[i]);
-        }
-        p.plinth = p.hex(PLINTH);
-        p.door = p.hex(DOOR);
-        p.glass = p.hex(GLASS);
         for i in 0..3 {
             p.canopy[i] = p.hex(CANOPY[i]);
         }
@@ -119,7 +114,24 @@ impl Pal {
         p.track = p.hex(0x9c8560);
         p.marker = p.hex(DASH);
         p.sock = p.hex(0xe86a24);
+        p.dress(false);
         p
+    }
+
+    // The richer look on or off, and with it the colours of buildings: in the richer look those that nobody has painted for years
+    // (docs/design/bleak.md; roompaint.rs has more of them).
+    pub fn dress(&mut self, on: bool) {
+        const OLD_WALLS: [u32; 4] = [0xbfb69f, 0xa5a89a, 0xb39d72, 0x9f9d96]; // cream, green gone grey, ochre, cement
+        const OLD_ROOFS: [u32; 4] = [0x7f5d52, 0x656c70, 0x7c7d72, 0x6f6054]; // red, slate, moss, brown
+        self.rich = on;
+        for i in 0..4 {
+            self.walls[i] = self.hex(if on { OLD_WALLS[i] } else { WALLS[i] });
+            self.roofs[i] = self.hex(if on { OLD_ROOFS[i] } else { ROOFS[i] });
+        }
+        self.plinth = self.hex(if on { 0x7f7c74 } else { PLINTH });
+        self.door = self.hex(if on { 0x6b5342 } else { DOOR });
+        self.glass = self.hex(if on { 0x59676c } else { GLASS });
+        self.trim = self.hex(if on { 0xaca694 } else { DASH });
     }
 
     fn chan(&self, v: f64) -> u8 {

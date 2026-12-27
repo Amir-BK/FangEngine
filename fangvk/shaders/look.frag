@@ -57,6 +57,7 @@ const int LIT = 32; // added to a material that can give light of its own
 #ifdef LK_TIME
 const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::batch MAT_LAMP)
 #include "night_scene.glsl"
+#include "roomlight.glsl"
 #define WEATHER 1
 #endif
 
@@ -89,6 +90,7 @@ float line_seen(float width, float pixel) {
 }
 
 #include "street.glsl"
+#include "rooms.glsl"
 
 // A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the
 // shallow to deep share. The water thins to the wet sand of the bed at its edge, along a line that noise makes of the mesh's straight
@@ -156,6 +158,12 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+    // the walls, floors and ceilings of rooms have numbers that mean ground, bark and earth outdoors: nothing below is to take them for that
+    int finish = 0;
+    if (indoor && (mat == ROOM_WALL || mat == ROOM_FLOOR || mat == ROOM_CEILING)) {
+        finish = mat;
+        mat = mat == ROOM_FLOOR ? WOOD : PLASTER;
+    }
 #ifdef WEATHER
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
         out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
@@ -229,7 +237,9 @@ void main() {
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
     float up = abs(n.y) > 0.98 ? dot(w.xz, flat_n) : w.y / sqrt(max(1.0 - n.y * n.y, 0.02));
 
-    if (mat == SIDING) {
+    if (finish != 0) {
+        col = rm_finish(finish, col, v_color, along, up, w.y, grain, pixel, spec, gloss);
+    } else if (mat == SIDING) {
         // boards 18 cm high, each a little different, with a shadow under the lip of the one above
         float b = up / 0.06;
         float k = floor(b);
@@ -513,6 +523,10 @@ void main() {
     } else if (mat >= SKIN && mat <= SHEEN) {
         lk_person(mat, n, view, col, wrap, spec, gloss);
     }
+    if (grain > 0 && !indoor && abs(v_normal.y) < 0.3 && (mat == SIDING || mat == BRICK || mat == PLASTER || mat == CONCRETE)) {
+        float h = (fract(w.y / OUT_RUN - float(255 - grain) / 255.0 + 0.01) - 0.01) * OUT_RUN;
+        col = rm_outside(mat, lk_linear(v_color), col, vec2(along, w.y), h, pixel);
+    }
 
     if (mat == WATER) {
         vec3 c = water(pos, w, view, l, pixel);
@@ -525,6 +539,9 @@ void main() {
         col = mix(col, lk_water_bed(w.xz, pixel), smoothstep(0.001, 0.012, -pos.y));
     }
 
+    if (indoor && !(mat >= SKIN && mat <= SHEEN)) {
+        col = rm_faded(col);
+    }
     vec3 gn = road ? face : normalize(v_normal);
 #ifdef WEATHER
     float wet = 0.0;
@@ -548,7 +565,16 @@ void main() {
 #endif
     }
     vec3 light = lk_sun(l);
-    vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n) * ground_ao));
+    vec3 around = indoor ? lk_room(n) : lk_ambient(n) * ground_ao;
+#if defined(LK_TIME) && !defined(ROAD)
+    // in a house that is near, the light of the room, whatever it falls on
+    vec3 room;
+    float in_room = rl_light(pos, n, 0.10 + wrap, room);
+    if (in_room > 0.0) {
+        around = mix(around, room + rl_base(n), min(in_room, 1.0));
+    }
+#endif
+    vec3 lit = col * (light * (diff * sun) + around);
     if (sheen > 0.0) {
         float grazing = pow(1.0 - max(dot(n, -view), 0.0), 3.0);
         lit += light * vec3(0.30, 0.34, 0.14) * (sheen * grazing * (0.30 + 0.70 * sun) * max(l.y, 0.0));

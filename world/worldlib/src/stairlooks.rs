@@ -9,6 +9,7 @@ use worldgen::hash::hash2;
 use worldgen::outposts::WATCH;
 
 use crate::gfx::Pal;
+use crate::roompaint;
 use crate::housewalk::{DoorStep, HouseWalk, PLATFORM, SLAB, TREAD_RUN};
 use crate::shapes::{quad_pts, tri_pts};
 use crate::sites::CONTROL;
@@ -96,11 +97,19 @@ impl Skin {
 
 fn skin(pal: &Pal, s: &HouseSpec) -> Skin {
     let kind = finish(s);
-    let c = |v: u32| pal.hex(v);
+    let c = |v: u32| roompaint::aged(pal, v);
     let of = |tread: u32, riser: u32, string: u32, panel: u32, bar: u32, rail: u32, edge: u32| Skin { kind: kind, tread: c(tread), riser: c(riser), string: c(string), panel: c(panel), bar: c(bar), rail: c(rail), edge: c(edge), plastered: false };
     let pick = hash2(s.lcx.floor() as i32, s.lcy.floor() as i32, 7302);
     match kind {
-        Finish::Oak => of(0xa58566, 0xe6e0d2, 0xe6e0d2, 0xdcd6c7, 0xeae5d8, 0x7a5f47, 0xa58566),
+        Finish::Oak => {
+            let mut k = of(0xa58566, 0xe6e0d2, 0xe6e0d2, 0xdcd6c7, 0xeae5d8, 0x7a5f47, 0xa58566);
+            if pal.rich {
+                // the paint is that of the frames
+                let paint = roompaint::woodwork(pal, s);
+                (k.riser, k.string, k.panel, k.bar) = (paint.scaled(0.92), paint, paint.scaled(0.96), paint);
+            }
+            k
+        }
         Finish::Dark => {
             let runner = if pick < 0.35 { 0x9a4540 } else if pick < 0.7 { 0x4f7a67 } else { 0x4d6690 };
             of(0x86694d, 0x755a42, 0x7a5f46, 0x846850, 0x755a42, 0x5f4937, runner)

@@ -177,10 +177,10 @@ pub(crate) fn gate(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, t: f64, 
         // white braces: a rail at the foot, one at the head and one across
         b.mat = MAT_PLAIN;
         for z in [8.0, GATE_HIGH - 14.0] {
-            fr.cuboid(b, u0 + 3.0, u1 - 3.0, f + 7.0, f + 7.8, floor + z, floor + z + 6.0, pal.marker);
+            fr.cuboid(b, u0 + 3.0, u1 - 3.0, f + 7.0, f + 7.8, floor + z, floor + z + 6.0, pal.trim);
         }
         let p = |u: f64, z: f64| fr.at(u, f + 7.6, floor + z);
-        quad_pts(b, p(u0 + 3.0, 14.0), p(u0 + 10.0, 14.0), p(u1 - 3.0, GATE_HIGH - 14.0), p(u1 - 10.0, GATE_HIGH - 14.0), fr.at(u0, f, floor), pal.marker);
+        quad_pts(b, p(u0 + 3.0, 14.0), p(u0 + 10.0, 14.0), p(u1 - 3.0, GATE_HIGH - 14.0), p(u1 - 10.0, GATE_HIGH - 14.0), fr.at(u0, f, floor), pal.trim);
     }
 }
 
@@ -276,7 +276,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     if near {
         b.mat = MAT_PLAIN;
         for q in [[-34.0, -30.0, 14.0, 74.0], [30.0, 34.0, 14.0, 74.0], [-30.0, 30.0, 70.0, 74.0], [-30.0, 30.0, 10.0, 14.0], [-2.0, 2.0, 14.0, 70.0]] {
-            fr.cuboid(b, a + q[0], a + q[1], f - 0.2, f + 2.4, top + q[2], top + q[3], pal.marker); // (its back is inside the door)
+            fr.cuboid(b, a + q[0], a + q[1], f - 0.2, f + 2.4, top + q[2], top + q[3], pal.trim); // (its back is inside the door)
         }
     }
     b.mat = MAT_PLAIN;
@@ -311,9 +311,9 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
     gate(b, fr, pal, s, if ajar { 1.0 } else { 0.0 }, pal.door);
     b.mat = MAT_PLAIN;
     for u in [a - GATE_HALF - 5.0, a + GATE_HALF - 1.0] {
-        fr.cuboid(b, u, u + 6.0, f - 1.0, f + 5.0, floor, floor + GATE_HIGH - 1.0, pal.marker);
+        fr.cuboid(b, u, u + 6.0, f - 1.0, f + 5.0, floor, floor + GATE_HIGH - 1.0, pal.trim);
     }
-    fr.cuboid(b, a - GATE_HALF - 5.0, a + GATE_HALF + 5.0, f - 1.0, f + 5.0, floor + GATE_HIGH - 1.0, floor + GATE_HIGH + 5.0, pal.marker);
+    fr.cuboid(b, a - GATE_HALF - 5.0, a + GATE_HALF + 5.0, f - 1.0, f + 5.0, floor + GATE_HIGH - 1.0, floor + GATE_HIGH + 5.0, pal.trim);
     b.mat = fang::batch::MAT_CONCRETE;
     stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f, f + 30.0, s.base - 12.0, floor, pal.kerb);
     stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);

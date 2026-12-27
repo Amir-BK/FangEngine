@@ -613,7 +613,7 @@ impl World {
 
     // The richer geometry on or off (Pal::rich); every chunk is dropped, those built with the first view included.
     pub fn set_rich(&mut self, on: bool) {
-        self.pal.rich = on;
+        self.pal.dress(on);
         self.drop_all();
     }
 

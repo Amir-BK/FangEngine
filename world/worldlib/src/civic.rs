@@ -66,7 +66,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         worldgen::civic::BARN => barn::wall_colour(pal, s),
         worldgen::civic::LODGE => lodge::wall_colour(pal, s),
         k if wharf::is(k) => wharf::wall_colour(pal, s),
-        _ => pal.walls[s.wi],
+        _ => crate::roompaint::house_wall(pal, s),
     }
 }
 

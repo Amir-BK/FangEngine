@@ -384,7 +384,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     let (out, t, high) = (5.0, 8.0, 18.0);
     for edge in [[a - w - out, a + w + out, f - t, f + out], [a - w - out, a + w + out, f - s.d - out, f - s.d + t], [a - w - out, a - w + t, f - s.d + t, f - t], [a + w - t, a + w + out, f - s.d + t, f - t]] {
         fr.cuboid(b, edge[0], edge[1], edge[2], edge[3], roof - 1.0, roof + high, wall);
-        fr.cuboid(b, edge[0] - 2.0, edge[1] + 2.0, edge[2] - 2.0, edge[3] + 2.0, roof + high, roof + high + 3.0, pal.marker);
+        fr.cuboid(b, edge[0] - 2.0, edge[1] + 2.0, edge[2] - 2.0, edge[3] + 2.0, roof + high, roof + high + 3.0, pal.trim);
     }
     b.mat = MAT_PLAIN;
     let low = s.base + fascia(s.civic);
@@ -561,9 +561,9 @@ pub(crate) fn closed_door(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, k
     fr.cuboid(b, u - hw, u + hw, f - 3.0, f + 3.0, sill + 0.5, top, if dim { pal.hex(0x252524) } else { pal.door });
     b.mat = MAT_PLAIN;
     for q in [u - hw - 6.0, u + hw] {
-        fr.cuboid(b, q, q + 6.0, f - 1.0, f + 6.0 * way, sill, top + 6.0, pal.marker);
+        fr.cuboid(b, q, q + 6.0, f - 1.0, f + 6.0 * way, sill, top + 6.0, pal.trim);
     }
-    fr.cuboid(b, u - hw, u + hw, f - 1.0, f + 6.0 * way, top, top + 6.0, pal.marker);
+    fr.cuboid(b, u - hw, u + hw, f - 1.0, f + 6.0 * way, top, top + 6.0, pal.trim);
     if near {
         if !dim {
             fr.cuboid(b, u + hw - 7.0, u + hw - 4.0, f + 2.0 * way, f + 5.0 * way, sill + 32.0, sill + 36.0, pal.hex(BRASS));
@@ -598,7 +598,7 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
                 let panes = ((hw * 2.0 / 42.0 + 0.5) as i32).max(2);
                 for k in 1..panes {
                     let q = u - hw + hw * 2.0 * (k as f64) / (panes as f64);
-                    fr.cuboid(b, q - 1.5, q + 1.5, s.front_b - 1.0, s.front_b + 3.0, s.base + low, s.base + top, pal.marker);
+                    fr.cuboid(b, q - 1.5, q + 1.5, s.front_b - 1.0, s.front_b + 3.0, s.base + low, s.base + top, pal.trim);
                 }
             }
             continue;
