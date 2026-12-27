@@ -710,7 +710,7 @@ impl Draw<'_> {
     fn upper(&mut self) {
         // the bunks' second beds
         for x in [38.0, 112.0, 186.0] {
-            for (u, v) in [(-23.5, 14.0), (21.5, 14.0), (-23.5, 109.0), (21.5, 109.0)] {
+            for (u, v) in [(-23.5, 13.5), (21.5, 13.5), (-23.5, 109.0), (21.5, 109.0)] {
                 self.bx(P, [x + u, x + u + 2.0], [v, v + 2.0], [0.0, 66.0], 0x4a5046);
             }
             self.bx(P, [x - 23.0, x + 23.0], [15.0, 110.0], [48.0, 50.5], 0x4a5046);
@@ -849,7 +849,7 @@ impl Draw<'_> {
         b.mat = MAT_PLASTER | MAT_INDOOR;
         let grey = self.pal.hex(0x74746e);
         for (axis, p, u0, u1, dir) in [(0, w.a0, w.f0, w.f1, 1.0), (0, w.a1, w.f0, w.f1, -1.0), (1, w.f0, w.a0, w.a1, 1.0), (1, w.f1, w.a0, w.a1, -1.0)] {
-            crate::interior::face(b, fr, axis, p, u0, u1, w.z0, w.z1 - LEAF, dir, grey);
+            crate::interior::face(b, fr, axis, p, u0, u1, w.z0 + 1.0, w.z1 - LEAF, dir, grey); // (from the ceiling: under it are the room's walls)
         }
         b.mat = W;
         let timber = self.pal.hex(0x5b4a38);
