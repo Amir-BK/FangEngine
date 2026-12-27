@@ -475,7 +475,7 @@ impl Groves {
     }
 
     // The felled trees, into pass `pass` of the frame (0 the picture, then the shadow maps).
-    fn logs(&mut self, gpu: &mut Gpu, timber: &Timber, eye: Vec3, sight: f32, time: f32, pass: usize) {
+    fn logs(&mut self, gpu: &mut Gpu, timber: &Timber, eye: Vec3, sight: f32, farther: f32, time: f32, pass: usize) {
         self.clear();
         let map = if pass == 0 { None } else { Some(pass - 1) };
         let seen = |gpu: &Gpu, c: Vec3, r: f32| if pass == 0 { gpu.in_view(c, r) } else { gpu.in_shadow_map(pass - 1, c, r) };
@@ -502,7 +502,7 @@ impl Groves {
             let (keep, bark, twigs, fine) = if pass > 0 {
                 ((MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0)
             } else {
-                let away = ((c - eye).length() * sight / height).max(0.01);
+                let away = ((c - eye).length() * sight / (height * farther)).max(0.01);
                 let near = FULL / away;
                 self.drawn += 1;
                 // (through a scope as fine as those that stand: sort_waiting)
@@ -745,7 +745,7 @@ impl Groves {
         for pass in 0..(MAPS + 1) {
             let magnified = pass == 0 && sight < 1.0;
             if !timber.shown.is_empty() && !magnified {
-                self.logs(gpu, timber, eye, sight, time, pass);
+                self.logs(gpu, timber, eye, sight, farther, time, pass);
             }
             let map = if pass == 0 { None } else { Some(pass - 1) };
             let lasting = pass > LASTING;
@@ -872,7 +872,7 @@ impl Groves {
                 self.send_beyond(gpu, time);
             }
             if magnified && !timber.shown.is_empty() {
-                self.logs(gpu, timber, eye, sight, time, pass);
+                self.logs(gpu, timber, eye, sight, farther, time, pass);
             }
             if lasting {
                 std::mem::swap(&mut self.lists, &mut self.kept[pass - 1 - LASTING].lists);
