@@ -147,7 +147,7 @@ Try with `SHEET=1`, look at a part with `OFFLINE=1 FROM=.. TO=..`, and take the 
 
 ## The showcase
 
-`world/scenes/showcase/` is the film of what the engine can do, as sixteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films
+`world/scenes/showcase/` is the film of what the engine can do, as sixteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films `bash tools/cut.sh world/scenes/showcase/short.cut` then cuts a film of a minute and a half out of them: the list says which seconds of which scene, and how many times as fast.
 them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes/showcase 05 ferry`) only those. **Game** is what the game does by itself, only looked at; **staged** is told by the scene.
 
 | Scene | Shows | How | Waits for |
