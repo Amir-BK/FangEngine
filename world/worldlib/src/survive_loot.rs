@@ -12,26 +12,29 @@ use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3};
 use fang::rng::Rng;
 use survival::bag::{self, Entry, Stack, SHOWN};
-use survival::foe::FoeKind;
+use survival::foe::{self, FoeKind};
 use survival::item;
 use survival::loot::{self, Rolled};
 use survival::weapon;
 use worldgen::furnish::front_of;
 use worldgen::furnish::{stands_on, Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
-use worldgen::houseplan::{HousePlan, ROOM_HALL};
+use worldgen::houseplan::{HousePlan, ROOM_HALL, ROOM_KITCHEN};
 
+pub use crate::pieces::piece_key;
+pub(crate) use crate::pieces::{mix, place_hash};
+use crate::digest::Mix;
 use crate::doorways::Seeker;
 use crate::character::Boom;
 use crate::character::Character;
-use crate::fingerprint::Mix;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
-use crate::shapes::{prism, pt, quad_pts};
+use crate::shapes::{prism, pt, quad_pts, tri_pts};
 use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_foes::Body;
+use crate::survive_blast::Lit;
 use crate::survive_within::Within;
 use crate::town::HouseSpec;
 use crate::world::World;
@@ -187,15 +190,6 @@ impl Loot {
     }
 }
 
-pub(crate) fn mix(a: u32, b: u32) -> u32 {
-    let mut h = a ^ b.wrapping_mul(0x9E3779B1);
-    h ^= h >> 16;
-    h = h.wrapping_mul(0x85EBCA6B);
-    h ^= h >> 13;
-    h = h.wrapping_mul(0xC2B2AE35);
-    h ^ (h >> 16)
-}
-
 // The loot seed of a house in a game with this seed: the game's and the lot's.
 pub fn house_seed(seed: u32, world: &World, spec: &HouseSpec) -> u32 {
     mix(seed, housewalk::house_seed(&world.seed, spec))
@@ -270,21 +264,6 @@ pub fn placed_room_kind(spec: &HouseSpec, plan: &HousePlan, p: &Piece) -> u8 {
         ROOM_HALL
     } else {
         plan.floors[p.floor].rooms[p.room].kind
-    }
-}
-
-pub(crate) fn place_hash(p: &Piece) -> u32 {
-    let tenth = |v: f64| (v * 10.0).round() as i64 as u32;
-    mix(mix(mix(p.floor as u32 + 1, p.kind as u32 + 1), tenth(p.x)), tenth(p.y))
-}
-
-// The number a piece's contents are kept under (Key::n): its place in the house's list for one of the seed's; for one a file placed,
-// whose place in the list goes by the other lines, its storey, kind and place, with the top bit set.
-pub fn piece_key(n: usize, p: &Piece) -> u32 {
-    if p.state == PLACED {
-        0x8000_0000 | place_hash(p)
-    } else {
-        n as u32
     }
 }
 
@@ -390,7 +369,7 @@ fn place_clothes(kind: u8) -> loot::Chances {
 
 // ---- the newer weapons, their rounds and what is fitted to a gun (docs/design/arms.md, "Where they are found"); only with the switch for them
 
-// What a room of a kind may hold of them: (item, in how many of 1000 such rooms). One draw over the list, so that each comes as often as it says and
+// What a room of a kind may hold of them, or of what water is carried in: (item, in how many of 1000 such rooms). One draw over the list, so that each comes as often as it says and
 // no room has two.
 pub fn place_arms(kind: u8) -> loot::Chances {
     use crate::{barn, lodge, portside, premises, sheds, ship, sites};
@@ -405,21 +384,23 @@ pub fn place_arms(kind: u8) -> loot::Chances {
     const HANGAR_ROOM: u8 = SERVICE + sites::HANGAR;
     const GATE_ROOM: u8 = SERVICE + sites::GATEHOUSE;
     match kind {
-        BASE_ROOM => &[(item::AK, 40), (item::CARBINE, 60), (item::SUPPRESSOR, 40), (item::RED_DOT, 40), (item::SCOPE, 30), (item::FOREGRIP, 30), (item::BIPOD, 30), (item::BIG_MAGAZINE, 40), (item::AMMO_762, 60), (item::AMMO_556, 60)],
+        BASE_ROOM => &[(item::AK, 40), (item::CARBINE, 60), (item::SUPPRESSOR, 40), (item::RED_DOT, 40), (item::SCOPE, 30), (item::FOREGRIP, 30), (item::BIPOD, 30), (item::BIG_MAGAZINE, 40), (item::AMMO_762, 60), (item::AMMO_556, 60), (item::CANTEEN, 40), (item::EMPTY_CANTEEN, 60)],
         worldgen::houseplan::ROOM_BEDROOM => &[(item::AK, 2), (item::REVOLVER, 8), (item::AMMO_44, 6)],
-        GATE_ROOM => &[(item::CARBINE, 30)],
+        GATE_ROOM => &[(item::CARBINE, 30), (item::HALF_CANTEEN, 40)],
         POLICE_ROOM => &[(item::REVOLVER, 40), (item::SUPPRESSOR, 20), (item::RED_DOT, 40), (item::BIG_MAGAZINE, 30)],
-        barn::HALL => &[(item::REVOLVER, 10), (item::SAWN_OFF, 12), (item::CROSSBOW, 12), (item::MACHETE, 20), (item::SLEDGE, 20), (item::BOLTS, 10)],
-        lodge::HALL => &[(item::REVOLVER, 10), (item::CROSSBOW, 20), (item::SCOPE, 20)],
-        sheds::SHED => &[(item::SAWN_OFF, 8), (item::CROSSBOW, 10), (item::MACHETE, 25), (item::CROWBAR, 30), (item::BOLTS, 10)],
+        barn::HALL => &[(item::REVOLVER, 10), (item::SAWN_OFF, 12), (item::CROSSBOW, 12), (item::MACHETE, 20), (item::SLEDGE, 20), (item::BOLTS, 10), (item::EMPTY_CANTEEN, 40)],
+        lodge::HALL => &[(item::REVOLVER, 10), (item::CROSSBOW, 20), (item::SCOPE, 20), (item::CANTEEN, 60)],
+        sheds::SHED => &[(item::SAWN_OFF, 8), (item::CROSSBOW, 10), (item::MACHETE, 25), (item::CROWBAR, 30), (item::BOLTS, 10), (item::EMPTY_CANTEEN, 40)],
         sheds::BENCH => &[(item::SAWN_OFF, 10), (item::CROWBAR, 40)],
-        WATCH_ROOM => &[(item::CROSSBOW, 25), (item::SCOPE, 40)],
+        WATCH_ROOM => &[(item::CROSSBOW, 25), (item::SCOPE, 40), (item::HALF_CANTEEN, 100)],
         portside::WAREHOUSE_ROOM => &[(item::MACHETE, 20), (item::CROWBAR, 40), (item::SLEDGE, 20)],
-        FIRE_ROOM => &[(item::FIRE_AXE, 150)],
+        FIRE_ROOM => &[(item::FIRE_AXE, 150), (item::EMPTY_CANTEEN, 60)],
         ship::HOLD => &[(item::FIRE_AXE, 40)],
         SCHOOL_ROOM => &[(item::FIRE_AXE, 15)],
-        premises::BACKROOM => &[(item::CROWBAR, 40)],
+        premises::BACKROOM => &[(item::CROWBAR, 40), (item::EMPTY_BOTTLE, 80)],
         HANGAR_ROOM => &[(item::SLEDGE, 30)],
+        worldgen::houseplan::ROOM_KITCHEN => &[(item::EMPTY_BOTTLE, 80), (item::EMPTY_CANTEEN, 8)],
+        premises::KITCHEN | premises::DINING => &[(item::EMPTY_BOTTLE, 120)],
         _ => &[],
     }
 }
@@ -500,6 +481,89 @@ pub fn roll_with(seed: u32, kind: u8, kinds: &Vec<u8>, arms: bool, out: &mut Vec
     roll_for(seed, kind, kinds, out);
     if arms {
         weapons_of(seed, kind, kinds, out);
+    }
+}
+
+// ---- what goes up (docs/design/destruction.md, "Explosives"): in how many of a hundred rooms, all times Mode::explosives
+
+const GRENADES_STORE: f64 = 100.0 / 3.0; // the barracks' arms room and an airfield's store hut: one or two
+const GRENADES_POLICE: f64 = 10.0; // the police's evidence room: one
+const CHARGES_STORE: f64 = 20.0; // an airfield's store hut, the freighter's hold, a power station
+const BOTTLES_KITCHEN: f64 = 100.0 / 9.0; // a home's kitchen
+const BOTTLES_BACK: f64 = 100.0 / 3.0; // a shop's store room, a diner's kitchen, a fisherman's shed and smokehouse
+const ROUND_GRENADES: [f64; 2] = [3.7, 1.8]; // in a round: in a room, and in each of its pieces with fronts; a little rarer than fire bottles
+const ROUND_CHARGES: [f64; 2] = [0.9, 0.45];
+
+fn hundredth(rng: &mut Rng) -> f64 {
+    (rng.next_f32() as f64) * 100.0
+}
+
+// What goes up that one room has, after everything else it holds and by a generator of its own, so that nothing that is found without them moves.
+// `arms_room`: one of the barracks' or the police's (civicrooms.rs). A gas bottle stands on the floor, the rest lie where a room's things do.
+pub fn explosives_in(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, round: bool, arms_room: bool, much: f64, out: &mut Vec<Rolled>) {
+    use crate::{premises, sheds, ship, sites};
+    use worldgen::civic::{POLICE, POWER};
+    const SERVICE: u8 = crate::civic::SERVICE;
+    let mut into: Vec<usize> = Vec::new();
+    for i in 0..pieces.len() {
+        let p = &pieces[i];
+        if p.floor == floor && p.room == room && p.state != PLACED && p.kind != TABLE_LAMP && loot::searchable(p.kind) {
+            into.push(i);
+        }
+    }
+    let mut rng = Rng::new(room_seed(house, floor, room) ^ 0x60A7_B175);
+    // where a thing of the room lies: in one of its pieces, and on the floor where there is none
+    let pick = (rng.next_f32() * (into.len() as f32)) as usize;
+    let at = if into.is_empty() { loot::NOWHERE } else { into[pick.min(into.len() - 1)] };
+    let grenade = hundredth(&mut rng);
+    let second = hundredth(&mut rng);
+    let charge = hundredth(&mut rng);
+    let bottle = hundredth(&mut rng);
+    let one = |what: item::ItemId, at: usize| Rolled { stack: Stack { item: what, count: 1 }, at: at };
+    let kitchen = kind == ROOM_KITCHEN;
+    if round {
+        // (four in ten of a room's lie open on the floor)
+        let lies = if second < 40.0 { loot::NOWHERE } else { at };
+        if grenade < ROUND_GRENADES[0] * much {
+            out.push(one(item::GRENADE, lies));
+        }
+        if charge < ROUND_CHARGES[0] * much {
+            out.push(one(item::CHARGE, lies));
+        }
+        for i in 0..into.len() {
+            let g = hundredth(&mut rng);
+            let c = hundredth(&mut rng);
+            if !loot::has_fronts(pieces[into[i]].kind) || out.iter().any(|o| o.at == into[i]) {
+                continue;
+            }
+            if g < ROUND_GRENADES[1] * much {
+                out.push(one(item::GRENADE, into[i]));
+            } else if c < ROUND_CHARGES[1] * much {
+                out.push(one(item::CHARGE, into[i]));
+            }
+        }
+        if (kitchen || kind == premises::KITCHEN) && bottle < BOTTLES_KITCHEN * much {
+            out.push(one(item::GAS_BOTTLE, loot::NOWHERE));
+        }
+        return;
+    }
+    let store = kind == SERVICE + sites::STORE;
+    let police = kind == SERVICE + POLICE;
+    let military = store || (arms_room && !police);
+    let grenades = if military { GRENADES_STORE } else if arms_room { GRENADES_POLICE } else { 0.0 };
+    if grenade < grenades * much {
+        out.push(one(item::GRENADE, at));
+        if military && second < 50.0 {
+            out.push(one(item::GRENADE, at));
+        }
+    }
+    if (store || kind == ship::HOLD || kind == SERVICE + POWER) && charge < CHARGES_STORE * much {
+        out.push(one(item::CHARGE, at));
+    }
+    let back = kind == premises::STOREROOM || kind == premises::KITCHEN || kind == sheds::SHED || kind == sheds::BENCH;
+    let bottles = if kitchen { BOTTLES_KITCHEN } else if back { BOTTLES_BACK } else { 0.0 };
+    if bottle < bottles * much {
+        out.push(one(item::GAS_BOTTLE, loot::NOWHERE));
     }
 }
 
@@ -608,7 +672,7 @@ fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "grenade", "pipe bomb", "charge", "gas bottle"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -636,6 +700,160 @@ pub fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len:
     quad_pts(out, corner(-l, w, 0.0), corner(l, w, 0.0), corner(l, w, high), corner(-l, w, high), inside, col);
     quad_pts(out, corner(-l, -w, 0.0), corner(-l, w, 0.0), corner(-l, w, high), corner(-l, -w, high), inside, col);
     quad_pts(out, corner(l, -w, 0.0), corner(l, w, 0.0), corner(l, w, high), corner(l, -w, high), inside, col);
+}
+
+// Where a lit thing's own frame lies: the foot of it in the world, and its three axes as the renderer has them (x, up, south): its length, what
+// is up on it, its width. It tumbles end over end while it flies fast and comes to lie flat as it slows; one on a wall lies flat against that.
+fn lit_frame(l: &Lit) -> ([f64; 3], Vec3, Vec3, Vec3) {
+    let half = survival::blast::throw(l.what).half;
+    if l.off[2] < 0.5 {
+        let up = Vec3::new(l.off[0] as f32, 0.0, l.off[1] as f32);
+        let along = Vec3::new(-l.off[1] as f32, 0.0, l.off[0] as f32);
+        let back = half * 0.5;
+        return ([l.at[0] - l.off[0] * back, l.at[1] - l.off[1] * back, l.at[2]], along, up, along.cross(up));
+    }
+    let speed = (l.v[0] * l.v[0] + l.v[1] * l.v[1] + l.v[2] * l.v[2]).sqrt();
+    let flat = (l.roll / 3.14159265 + 0.5).floor() * 3.14159265;
+    let tilt = (flat + (l.roll - flat) * (speed / 150.0).min(1.0)) as f32;
+    let (c, s) = (cos(l.yaw as f32), sin(l.yaw as f32));
+    let (ct, st) = (cos(tilt), sin(tilt));
+    let x = Vec3::new(c * ct, st, s * ct);
+    let y = Vec3::new(-c * st, ct, -s * st);
+    // (it tumbles about its middle, so the foot goes round that)
+    let foot = [l.at[0] - y.x as f64 * half, l.at[1] - y.z as f64 * half, l.at[2] - y.y as f64 * half];
+    (foot, x, y, Vec3::new(-s, 0.0, c))
+}
+
+// The place `along` the length of a lit thing and `up` over its foot.
+pub fn lit_point(l: &Lit, along: f64, up: f64) -> [f64; 3] {
+    let (foot, x, y, _) = lit_frame(l);
+    [foot[0] + x.x as f64 * along + y.x as f64 * up, foot[1] + x.z as f64 * along + y.z as f64 * up, foot[2] + x.y as f64 * along + y.y as f64 * up]
+}
+
+// The shape of a lit thing where it is and as it is turned, about (ox, oy) as the origin.
+pub fn lit_shape(out: &mut Batch, ox: f64, oy: f64, l: &Lit) {
+    let (v, t) = (out.positions.len(), out.normals.len());
+    shape(out, 0.0, 0.0, 0.0, 0.0, l.what);
+    let (foot, x, y, z) = lit_frame(l);
+    let at = pt(foot[0] - ox, foot[2], foot[1] - oy);
+    for p in out.positions[v..].iter_mut() {
+        *p = at + x * p.x + y * p.y + z * p.z;
+    }
+    for n in out.normals[t..].iter_mut() {
+        *n = x * n.x + y * n.y + z * n.z;
+    }
+}
+
+// A round bar lying along `turn`, its middle `z` high, from `from` to `to` along it and `r` thick to each side, closed at both ends.
+fn bar(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, from: f64, to: f64, r: f64, col: Color) {
+    const SIDES: usize = 8;
+    let (ux, uy) = (cos(turn) as f64, sin(turn) as f64);
+    let at = |a: f64, k: usize| -> Vec3 {
+        let w = (k as f32 + 0.5) / SIDES as f32 * 6.2831853;
+        let (side, up) = (cos(w) as f64 * r, sin(w) as f64 * r);
+        pt(x + ux * a - uy * side, z + up, y + uy * a + ux * side)
+    };
+    let mid = |a: f64| pt(x + ux * a, z, y + uy * a);
+    let inside = mid((from + to) * 0.5);
+    for k in 0..SIDES {
+        quad_pts(out, at(from, k), at(to, k), at(to, k + 1), at(from, k + 1), inside, col);
+        tri_pts(out, mid(from), at(from, k), at(from, k + 1), inside, col);
+        tri_pts(out, mid(to), at(to, k), at(to, k + 1), inside, col);
+    }
+}
+
+// A round body about the upright through (x, y): its outline as (height over z, radius) from the foot up, one side of it dented at the middle ring
+// `dent` (none: outside the outline).
+fn turned(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, outline: &[(f64, f64)], dent: usize, col: Color) {
+    const SIDES: usize = 10;
+    let at = |i: usize, k: usize| -> Vec3 {
+        let w = turn + (k % SIDES) as f32 / SIDES as f32 * 6.2831853;
+        let pushed = if i == dent && k % SIDES == 1 { 0.74 } else { 1.0 };
+        let r = outline[i].1 * pushed;
+        pt(x + cos(w) as f64 * r, z + outline[i].0, y + sin(w) as f64 * r)
+    };
+    for i in 1..outline.len() {
+        let inside = pt(x, z + (outline[i - 1].0 + outline[i].0) * 0.5, y);
+        for k in 0..SIDES {
+            quad_pts(out, at(i - 1, k), at(i - 1, k + 1), at(i, k + 1), at(i, k), inside, col);
+        }
+    }
+}
+
+// A round ribbed grenade with its lever down one side and the ring of its pin.
+fn grenade(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let green = Color::rgb(78, 92, 56);
+    let groove = Color::rgb(40, 48, 30);
+    let steel = Color::rgb(150, 154, 160);
+    let brass = Color::rgb(186, 156, 84);
+    prism(out, x, y, z, 1.5, 0.5, 8, false, green);
+    prism(out, x, y, z + 0.5, 2.3, 1.0, 8, true, green);
+    prism(out, x, y, z + 1.5, 2.1, 0.35, 8, false, groove);
+    prism(out, x, y, z + 1.85, 2.6, 1.1, 8, true, green);
+    prism(out, x, y, z + 2.95, 2.1, 0.35, 8, false, groove);
+    prism(out, x, y, z + 3.3, 2.3, 1.0, 8, true, green);
+    prism(out, x, y, z + 4.3, 1.4, 0.6, 8, true, green);
+    prism(out, x, y, z + 4.9, 0.85, 1.1, 8, true, steel);
+    // the lever: over the top and down the side
+    slab(out, x, y, z + 5.7, turn, 1.1, 2.2, 1.1, 0.45, steel);
+    slab(out, x, y, z + 2.4, turn, 2.65, 0.5, 1.1, 3.5, steel);
+    // the ring, standing out from the other side
+    for (along, up, len, high) in [(-1.7, 4.9, 1.9, 0.4), (-1.7, 6.5, 1.9, 0.4), (-0.9, 5.2, 0.4, 1.4), (-2.5, 5.2, 0.4, 1.4)] {
+        slab(out, x, y, z + up, turn, along, len, 0.4, high, brass);
+    }
+}
+
+// A length of pipe with a cap on each end, tape round its middle and a fuse out of one end.
+fn pipe_bomb(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let iron = Color::rgb(108, 112, 118);
+    let cap = Color::rgb(66, 68, 72);
+    let tape = Color::rgb(174, 62, 44);
+    let cord = Color::rgb(206, 190, 150);
+    bar(out, x, y, z + 2.1, turn, -4.2, 4.2, 1.55, iron);
+    bar(out, x, y, z + 2.1, turn, -5.6, -3.9, 2.1, cap);
+    bar(out, x, y, z + 2.1, turn, 3.9, 5.6, 2.1, cap);
+    bar(out, x, y, z + 2.1, turn, -1.7, 1.2, 1.82, tape);
+    // the fuse: out of the cap and up
+    bar(out, x, y, z + 2.2, turn, 5.6, 6.5, 0.28, cord);
+    slab(out, x, y, z + 2.0, turn, 6.6, 0.45, 0.45, 1.8, cord);
+}
+
+// A packed charge: a brick of it in sand-coloured wrapping, two turns of tape, a small case with its lamp and a wire.
+fn charge(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let sand = Color::rgb(166, 150, 104);
+    let tape = Color::rgb(58, 60, 46);
+    let case = Color::rgb(70, 78, 62);
+    let wire = Color::rgb(200, 74, 44);
+    // (in lengths side by side, the two taped ones a little fatter: a band laid over one long block shows through it in a small picture)
+    slab(out, x, y, z, turn, -3.875, 1.25, 6.6, 3.4, sand);
+    slab(out, x, y, z, turn, -2.6, 1.3, 7.0, 3.75, tape);
+    slab(out, x, y, z, turn, 0.0, 3.9, 6.6, 3.4, sand);
+    slab(out, x, y, z, turn, 2.6, 1.3, 7.0, 3.75, tape);
+    slab(out, x, y, z, turn, 3.875, 1.25, 6.6, 3.4, sand);
+    slab(out, x, y, z + 3.4, turn, 0.2, 3.4, 3.4, 1.2, case);
+    slab(out, x, y, z + 3.6, turn, -2.9, 2.8, 0.45, 0.45, wire);
+    slab(out, x, y, z + 2.6, turn, -4.55, 0.45, 0.45, 1.45, wire);
+    slab(out, x, y, z + 4.6, turn, 0.6, 1.0, 1.0, 0.55, Color::rgb(228, 56, 40));
+}
+
+// A red gas bottle, dented, on its foot ring, with the valve on top inside its collar.
+fn gas_bottle(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32) {
+    let red = Color::rgb(184, 56, 40);
+    let dark = Color::rgb(92, 36, 30);
+    let steel = Color::rgb(150, 154, 160);
+    let brass = Color::rgb(188, 156, 80);
+    turned(out, x, y, z, turn, &[(0.0, 4.6), (1.3, 4.6)], 9, dark);
+    turned(out, x, y, z, turn, &[(1.0, 4.4), (2.2, 5.3), (6.8, 5.3), (11.0, 5.3), (12.6, 4.5), (13.5, 3.0), (14.0, 1.2)], 2, red);
+    // the paler band that says what it is
+    turned(out, x, y, z, turn, &[(9.0, 5.36), (10.4, 5.36)], 9, Color::rgb(230, 214, 186));
+    // the valve and its wheel
+    prism(out, x, y, z + 13.9, 0.95, 1.6, 6, false, brass);
+    prism(out, x, y, z + 15.5, 1.8, 0.6, 8, true, steel);
+    // the collar: two cheeks and the grip over them
+    for side in [-1.0, 1.0] {
+        slab(out, x, y, z + 12.8, turn + 1.5708, side * 2.9, 0.7, 3.4, 4.2, red);
+        slab(out, x, y, z + 16.4, turn + 1.5708, side * 2.2, 2.1, 3.4, 0.7, red);
+    }
 }
 
 // Our own small shapes for a thing on the ground, a little larger than life so that they are seen.
@@ -666,35 +884,33 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         prism(out, x, y, z + 8.0, 1.4, 3.0, 6, false, Color::rgb(80, 132, 72));
         slab(out, x, y, z + 10.5, turn, 1.2, 3.6, 2.2, 4.0, Color::rgb(226, 88, 40));
     } else if id == item::GRENADE {
-        let green = Color::rgb(70, 82, 52);
-        prism(out, x, y, z, 1.9, 1.0, 8, false, green);
-        prism(out, x, y, z + 1.0, 2.6, 2.6, 8, true, green);
-        prism(out, x, y, z + 3.6, 1.9, 0.8, 8, true, green);
-        prism(out, x, y, z + 4.4, 0.8, 1.2, 6, true, steel);
-        slab(out, x, y, z + 2.2, turn, 2.4, 0.9, 1.2, 3.2, steel);
+        grenade(out, x, y, z, turn);
     } else if id == item::PIPE_BOMB {
-        slab(out, x, y, z + 0.4, turn, 0.0, 9.0, 2.6, 2.6, Color::rgb(96, 98, 100));
-        slab(out, x, y, z, turn, -4.8, 1.6, 3.4, 3.4, dark);
-        slab(out, x, y, z, turn, 4.8, 1.6, 3.4, 3.4, dark);
-        slab(out, x, y, z + 0.2, turn, 0.6, 2.2, 3.0, 3.0, Color::rgb(170, 60, 44));
-        slab(out, x, y, z + 1.4, turn, 6.4, 2.0, 0.6, 0.6, pale);
+        pipe_bomb(out, x, y, z, turn);
     } else if id == item::CHARGE {
-        slab(out, x, y, z, turn, 0.0, 9.0, 7.0, 3.6, Color::rgb(150, 138, 98));
-        slab(out, x, y, z + 0.1, turn, -2.2, 1.2, 7.3, 3.8, dark);
-        slab(out, x, y, z + 0.1, turn, 2.2, 1.2, 7.3, 3.8, dark);
-        slab(out, x, y, z + 3.6, turn, 0.0, 3.0, 4.0, 1.0, Color::rgb(60, 66, 58));
-        slab(out, x, y, z + 4.6, turn, 0.6, 0.8, 0.8, 0.4, Color::rgb(220, 50, 40));
+        charge(out, x, y, z, turn);
     } else if id == item::GAS_BOTTLE {
-        let red = Color::rgb(178, 58, 42);
-        prism(out, x, y, z, 5.6, 1.2, 10, false, dark);
-        prism(out, x, y, z + 1.2, 5.0, 12.0, 10, false, red);
-        prism(out, x, y, z + 13.2, 3.8, 1.8, 10, true, red);
-        prism(out, x, y, z + 15.0, 1.0, 1.6, 6, true, steel);
-        prism(out, x, y, z + 16.6, 2.6, 0.8, 8, true, dark);
+        gas_bottle(out, x, y, z, turn);
     } else if id == item::WATER {
         prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(96, 168, 222));
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, false, Color::rgb(150, 204, 236));
         prism(out, x, y, z + 11.5, 1.7, 1.5, 6, true, pale);
+    } else if id == item::EMPTY_BOTTLE {
+        // clear, and its cap beside it
+        prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(206, 220, 224));
+        prism(out, x, y, z + 9.0, 1.4, 2.5, 6, true, Color::rgb(186, 204, 210));
+        prism(out, x + 4.6, y, z, 1.7, 1.2, 6, true, Color::rgb(70, 120, 176));
+    } else if id == item::CANTEEN || id == item::HALF_CANTEEN || id == item::EMPTY_CANTEEN {
+        // a field flask in its cover; how far the blue goes up is how full it is (bands on top of each other: one round the other shows through in the pictures)
+        let olive = Color::rgb(92, 102, 62);
+        let wet = if id == item::CANTEEN { 6.4 } else if id == item::HALF_CANTEEN { 3.2 } else { 0.0 };
+        prism(out, x, y, z, 4.6, 0.8, 10, false, olive);
+        if wet > 0.0 {
+            prism(out, x, y, z + 0.8, 4.6, wet, 10, false, Color::rgb(96, 168, 222));
+        }
+        prism(out, x, y, z + 0.8 + wet, 4.6, 7.2 - wet, 10, true, olive);
+        prism(out, x, y, z + 8.0, 1.8, 1.8, 8, false, steel);
+        prism(out, x, y, z + 9.8, 2.1, 1.6, 8, true, dark);
     } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 || id == item::AMMO_762 || id == item::AMMO_556 || id == item::AMMO_44 {
         let box_col = if id == item::SHELLS { Color::rgb(176, 48, 40) } else if id == item::AMMO_308 { Color::rgb(70, 92, 60) } else if id == item::AMMO_762 { Color::rgb(150, 82, 44) } else if id == item::AMMO_556 { Color::rgb(64, 84, 112) } else if id == item::AMMO_44 { Color::rgb(222, 214, 190) } else { Color::rgb(196, 160, 64) };
         slab(out, x, y, z, turn, 0.0, 10.0, 7.0, 5.0, box_col);
@@ -897,12 +1113,12 @@ pub fn item_meshes() -> (Vec<Batch>, Vec<Bounds>) {
 
 // Where the things of one open house lie: what its rooms and the pieces a file placed hold, each on its place.
 pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
-    lay_house_by(house, h, plan, pieces, bounds, Table::Plain, out);
+    lay_house_by(house, h, plan, pieces, bounds, Table::Plain, 0.0, out);
 }
 
 // `arms`: the newer weapons too. A shared world always has them.
 pub fn lay_house_with(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, arms: bool, out: &mut Vec<Thing>) {
-    lay_house_by(house, h, plan, pieces, bounds, if arms { Table::Arms } else { Table::Plain }, out);
+    lay_house_by(house, h, plan, pieces, bounds, if arms { Table::Arms } else { Table::Plain }, 0.0, out);
 }
 
 // The table of a round for this house.
@@ -910,7 +1126,8 @@ pub fn round_table(house: u32, plan: &HousePlan) -> Table {
     Table::Round { sure: mix(house, 1300) as usize % plan.floors.first().map_or(1, |f| f.rooms.len().max(1)) }
 }
 
-pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, table: Table, out: &mut Vec<Thing>) {
+// `much`: how much of what goes up lies there (Mode::explosives; none in a shared world, whose server knows nothing of it).
+pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, table: Table, much: f64, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
     let built = crate::civicrooms::in_the_way(s);
@@ -952,6 +1169,14 @@ pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Pi
     for floor in 0..h.storeys.min(plan.floors.len()) {
         for room in 0..plan.floors[floor].rooms.len() {
             things_in_with(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, table, &mut rolled);
+            // (what goes up comes after all of that; a flat that has been cleared out has none)
+            if much > 0.0 && !(crate::flats::is(s.civic) && crate::flats::cleared(house, floor, room)) {
+                let round = match table {
+                    Table::Round { .. } => true,
+                    _ => false,
+                };
+                explosives_in(house, pieces, floor, room, plan.floors[floor].rooms[room].kind, round, crate::civicrooms::arms_room(s, floor, room), much, &mut rolled);
+            }
             things.clear();
             for i in 0..rolled.len() {
                 things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { rolled[i].at }));
@@ -965,6 +1190,10 @@ pub fn lay_house_by(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Pi
             spots::lay(&home, floor, room, &own, &things, bounds, mix(room_seed(house, floor, room), 0x5b07), h.hollow, &mut laid);
             for i in 0..laid.len() {
                 if let Some(l) = laid[i] {
+                    // (a gas bottle stands on the floor, or is not there)
+                    if rolled[i].stack.item == item::GAS_BOTTLE && l.piece != NO_PIECE {
+                        continue;
+                    }
                     add(&l, rolled[i].stack, ((floor as u64) << 40) | ((room as u64) << 24) | i as u64);
                 }
             }
@@ -1100,6 +1329,7 @@ impl Survival {
     pub fn loot_keep(&mut self, world: &World, dt: f64) {
         self.loot.shelves.arms = self.arms;
         self.loot.shelves.round = self.mode.round;
+        self.loot.shelves.explosives = self.mode.explosives;
         self.loot.shelves.keep(world, self.player.x, self.player.y);
         self.loot.shelves.swing(world, dt);
     }
@@ -1168,6 +1398,12 @@ impl Survival {
         self.loot.stored_at(Key { what: IN_CRATE, hx: 0, hy: 0, n: n as u64 }).is_some()
     }
 
+    // For the check of what lies in the supply crate `n`.
+    #[doc(hidden)]
+    pub fn crate_probe(&self, n: u32) -> Vec<Stack> {
+        self.roll_source(&Target { key: Key { what: IN_CRATE, hx: 0, hy: 0, n: n as u64 }, thing: 0, index: 0, x: 0.0, y: 0.0, z: 0.0, rx: 0.0, ry: 0.0 })
+    }
+
     // For the check's timing of what E would act on.
     #[doc(hidden)]
     pub fn find_probe(&mut self, world: &World, aim: &Aim) -> bool {
@@ -1191,8 +1427,18 @@ impl Survival {
                 return items;
             }
         }
+        // (in a shared world none of what goes up is ever rolled)
+        let much = if self.loot.shelves.shared { 0.0 } else { self.mode.explosives };
         if t.key.what == IN_CRATE {
             loot::crate_contents(n, &mut out);
+            // every other crate has two grenades besides (the one that answers the tower is three crates)
+            let (first, many) = if n >= loot::BIG_CRATE { (n - loot::BIG_CRATE, 3) } else { (n, 1) };
+            for k in 0..many {
+                if ((mix(mix(self.seed, 0xc4a7), first + k) % 2000) as f64) < 1000.0 * much {
+                    loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
+                    loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
+                }
+            }
             return out;
         }
         loot::body_contents(mix(mix(self.seed, 0xb0d7), n), t.thing, self.arms || self.loot.shelves.shared, &mut out);
@@ -1209,6 +1455,10 @@ impl Survival {
             if out.is_empty() && had > 0 {
                 loot::put_in(&mut out, Stack { item: item::BANDAGE, count: 1 });
             }
+        }
+        // one dead soldier in eight has a grenade (by dice of its own)
+        if t.thing == foe::SOLDIER && ((mix(mix(self.seed, 0x64e7), n) % 8000) as f64) < 1000.0 * much {
+            loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
         }
         out
     }

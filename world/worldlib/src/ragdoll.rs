@@ -9,7 +9,7 @@
 
 use fang::math::{Mat4, Quat, Vec3};
 
-use crate::cardrive::{HALF_LENGTH, HALF_WIDTH};
+use crate::carbox::{HALF_LENGTH, HALF_WIDTH};
 use crate::obstacle::Obstacle;
 use crate::rigdata::{BONES, PARENTS, REST_POS};
 use crate::world::World;

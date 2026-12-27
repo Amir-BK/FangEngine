@@ -478,7 +478,7 @@ pub fn house_gone(edits: &Edits, s: &HouseSpec) -> bool {
 }
 
 // The collision volume of a house: the footprint rectangle, from the floor to the walls' top, with the roof's profile above.
-pub(crate) fn house_obstacle(s: &HouseSpec) -> Obstacle {
+pub fn house_obstacle(s: &HouseSpec) -> Obstacle {
     let lx = -s.fy;
     let ly = s.fx;
     let am = s.shift;
@@ -621,6 +621,20 @@ fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat
 
 pub(crate) const ROOF_THICK: f64 = 7.0; // a pitched one's tiles, over the shape that is met
 
+// Where the chimney stands, in the house's frame: near one end of the ridge, a little down the slope. None: the house has none.
+pub(crate) fn chimney(s: &HouseSpec) -> Option<(f64, f64)> {
+    if !s.pitched || (s.wi + s.storeys as usize) % 3 == 0 || crate::barn::is(s.civic) || crate::lodge::is(s.civic) || crate::wharf::is(s.civic) {
+        return None;
+    }
+    let span = if s.ridge_lat { s.d * 0.5 } else { s.w * 0.5 };
+    let len = (if s.ridge_lat { s.w * 0.5 } else { s.d * 0.5 }) + 18.0;
+    let am = s.shift;
+    let fm = (s.front_b - s.d + s.front_b) * 0.5;
+    let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
+    let cv = span * 0.22;
+    Some(if s.ridge_lat { (am + cu, fm + cv) } else { (am + cv, fm + cu) })
+}
+
 // The same, in a frame the caller has.
 pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8) {
     let wall = crate::civic::wall_colour(pal, s);
@@ -666,11 +680,7 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
                 quad_pts(b, at(0.0, u, top + rh - 4.0), at(v, u, low - 4.0), at(v, u, low + thick), at(0.0, u, top + rh + thick), mid, trim);
             }
         }
-        if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) && !crate::lodge::is(s.civic) && !crate::wharf::is(s.civic) {
-            // a chimney near one end of the ridge, a little down the slope
-            let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
-            let cv = span * 0.22;
-            let (ca, cf) = if s.ridge_lat { (am + cu, fm + cv) } else { (am + cv, fm + cu) };
+        if let Some((ca, cf)) = chimney(s) {
             b.mat = MAT_BRICK;
             fr.cuboid(b, ca - 17.0, ca + 17.0, cf - 17.0, cf + 17.0, top + rh * 0.4, top + rh + 34.0, pal.walls[2]);
             b.mat = MAT_CONCRETE;
@@ -803,7 +813,7 @@ fn plain_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, cxs: &[
 }
 
 // A house with rooms: its walls with their openings and everything inside (interior.rs), under the closed house's roof.
-fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot, doors: &Doors) -> HouseWalk {
+pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot, doors: &Doors) -> HouseWalk {
     let mut cxs = [0.0f64; 4];
     let mut cys = [0.0f64; 4];
     house_corners(s, &mut cxs, &mut cys);
@@ -847,6 +857,10 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
         let mid = house_centre(s);
         b.mat = wall_mat;
         plain_roof(b, pal, ox, oy, s, &cxs, &cys, top, pt(mid.0 - ox, (floor_y + top) * 0.5, mid.1 - oy));
+    }
+    if !walk.roofs.is_empty() {
+        // where a tree has come down on it: the whole house is in the batch, its rooms among it
+        crate::roofcut::add(b, before, &fr, ctx, pal, s, &walk.roofs, Some(&walk), true);
     }
     b.mat = MAT_PLAIN;
     walk
@@ -1010,6 +1024,10 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
         } else {
             fr.cuboid(b, v - 1.5, v + 1.5, c.lo, c.hi, c.z0, c.z1, pal.hex(0x252524));
         }
+    }
+    if !doors.roofs.is_empty() {
+        crate::roofcut::add(b, first, &fr, ctx, pal, spec, &doors.roofs, None, detail);
+        b.mat = MAT_PLAIN;
     }
 }
 

@@ -317,10 +317,12 @@ vec3 sk_loose(vec2 p, float across, vec2 dir, float half_width, float wear, floa
     float wide = sk_wide(f, vec2(-dir.y, dir.x));
     bool disc = kind == SK_DISC_GRAVEL || kind == SK_DISC_TRACK;
     bool earth = kind == SK_TRACK || kind == SK_SPILL_EARTH || kind == SK_DISC_TRACK;
-    // wandering at three sizes: a step, a stride and a hand
-    float n1 = lk_noise(p + 2.0, 1.0) - 0.5;
-    float n2 = (lk_noise(p + 6.0, 4.0) - 0.5) * sk_seen(16.0, f);
-    float n3 = (lk_noise(p + 11.0, 16.0) - 0.5) * sk_seen(5.0, f);
+    // wandering at three non-orthogonal sizes: a step, a stride and a hand
+    const mat2 L1 = mat2(2.0, 1.0, -1.0, 2.0);
+    const mat2 L2 = mat2(1.0, 1.0, -1.0, 1.0);
+    float n1 = lk_noise(L1 * p + 2.0, 0.5) - 0.5;
+    float n2 = (lk_noise(L2 * p + 6.0, 4.0) - 0.5) * sk_seen(16.0, f);
+    float n3 = (lk_noise(L1 * p + 11.0, 8.0) - 0.5) * sk_seen(5.0, f);
     float n4 = (lk_noise(p + 23.0, 64.0) - 0.5) * sk_seen(1.5, f); // and a crumb
     float mott = lk_noise(p + 31.0, 0.25);
     float ragged = a + 34.0 * n1 + 20.0 * n2 + 9.0 * n3;
@@ -396,6 +398,7 @@ vec3 sk_loose(vec2 p, float across, vec2 dir, float half_width, float wear, floa
         col = mix(col, SK_EARTH * 1.12 * (0.80 + 0.40 * mott), solid * (1.0 - ruts));
     }
     cover = max(cover, solid);
+    col *= 1.0 - 0.14 * exp(-pow((ragged - half_width) / 14.0, 2.0)) * (1.0 - solid);
     return col;
 }
 
@@ -461,18 +464,19 @@ float sk_blade(vec2 q, float cell, int salt, ivec2 mask, float share, Foot f, ou
 // tufts grow out of). Changes it about evenly both ways, and not at all far off.
 vec3 sk_turf(vec3 col, vec2 p, float green, float sand, Foot f) {
     // (not on snow or other very pale ground, where crumbs and pebbles would look like dirt)
-    float near = clamp(1.9 - f.major / 2.6, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.62, dot(col, vec3(0.30, 0.60, 0.10))));
+    float near = clamp(1.9 - f.major / 8.5, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.62, dot(col, vec3(0.30, 0.60, 0.10))));
     if (near <= 0.0) {
         return col;
     }
     float tone;
     // worn spots where the soil shows: browner and duller than the grass round them
-    float soil = smoothstep(0.62, 0.84, 0.65 * lk_noise(p + 23.0, 2.0) + 0.35 * lk_noise(p + 5.0, 8.0)) * green;
+    float soil = smoothstep(0.62, 0.84, 0.65 * lk_noise(mat2(2.0, 1.0, -1.0, 2.0) * p + 23.0, 1.0) + 0.35 * lk_noise(mat2(1.0, -2.0, 2.0, 1.0) * p + 5.0, 4.0)) * green;
     float lum = dot(col, vec3(0.30, 0.60, 0.10));
     col = mix(col, lum * vec3(1.02, 0.93, 0.58), 0.75 * near * soil);
     // blades lie in clumps, thick here and thin there
-    float clump = lk_noise(p + 51.0, 4.0);
-    float blades = near * green * (1.0 - 0.7 * soil);
+    float clump = lk_noise(mat2(2.0, 1.0, -1.0, 2.0) * p + 51.0, 2.0);
+    float blade_fade = clamp(1.6 - f.major / 4.2, 0.0, 1.0);
+    float blades = blade_fade * green * (1.0 - 0.7 * soil) * (1.0 - smoothstep(0.45, 0.62, lum));
     if (blades > 0.0) {
         float share = 0.65 + 0.8 * clump;
         float s = sk_blade(p * 16.0, 6.25, 101, ivec2(65535), share, f, tone);
@@ -481,7 +485,10 @@ vec3 sk_turf(vec3 col, vec2 p, float green, float sand, Foot f) {
         s = sk_blade(mat2(1.0, -1.0, 1.0, 1.0) * p * 8.0 + 0.5, 8.84, 111, ivec2(32767), share, f, tone);
         col *= 1.0 + blades * s * (tone > 0.5 ? tone * vec3(0.34, 0.31, 0.12) : vec3(-0.26, -0.20, -0.20));
     }
-    col *= 1.0 + near * 0.13 * (lk_noise(p + 61.0, 32.0) - 0.5) * sk_seen(3.0, f);
+    // subtle micro-cavity darkening in troughs between turf clumps and soil crumbs
+    float fine_grain = lk_noise(p + 61.0, 32.0);
+    col *= exp(-0.55 * max(clump - fine_grain, 0.0) * near * (0.45 + 0.55 * green));
+    col *= 1.0 + near * 0.15 * (fine_grain - 0.5) * sk_seen(3.0, f);
     float bare = max(soil, 0.4 * (1.0 - green));
     float s = sk_stones(p, 32.0, 121, 0.7, f, tone);
     col *= 1.0 + near * s * (0.25 + 0.75 * bare) * (tone > 0.55 ? 0.18 : -0.22);
@@ -493,7 +500,11 @@ vec3 sk_turf(vec3 col, vec2 p, float green, float sand, Foot f) {
 
 // The gravel between a pavement and the ground, over the ground's colour there (already through meadow()). `t` 0 at the pavement.
 vec3 sk_verge(vec3 col, vec2 p, float t, Foot f) {
-    float ragged = t + 0.75 * (lk_noise(p + 2.0, 8.0) - 0.5) * sk_seen(10.0, f) + 0.55 * (lk_noise(p + 6.0, 2.0) - 0.5);
+    const mat2 V1 = mat2(2.0, 1.0, -1.0, 2.0);
+    const mat2 V2 = mat2(1.0, 1.0, -1.0, 1.0);
+    float ragged = t + 0.55 * (lk_noise(V1 * p + 6.0, 1.0) - 0.5)
+                     + 0.45 * (lk_noise(V2 * p + 2.0, 4.0) - 0.5) * sk_seen(10.0, f)
+                     + 0.25 * (lk_noise(V1 * p + 13.0, 8.0) - 0.5) * sk_seen(4.0, f);
     float g = 1.0 - smoothstep(0.42, 0.80, ragged);
     float tone;
     vec3 gravel = SK_GRAVEL * (0.72 + 0.34 * lk_noise(p + 4.0, 1.0) + 0.22 * lk_noise(p + 8.0, 4.0));
@@ -502,6 +513,7 @@ vec3 sk_verge(vec3 col, vec2 p, float t, Foot f) {
     s = sk_stones(p + 0.57, 16.0, 151, 0.18, f, tone);
     gravel = mix(gravel, mix(vec3(0.17, 0.16, 0.135), vec3(0.40, 0.38, 0.33), tone), s);
     col = mix(col, gravel, g);
+    col *= 1.0 - 0.16 * exp(-pow((ragged - 0.62) / 0.22, 2.0)) * (1.0 - g);
     // a few stones strayed into the grass
     s = sk_stones(p + 0.91, 16.0, 161, 0.07 * (1.0 - t), f, tone);
     return mix(col, vec3(0.34, 0.32, 0.27), s * (1.0 - g));

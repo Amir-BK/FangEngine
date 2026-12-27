@@ -19,6 +19,7 @@ const HOUSES: usize = 3;          // at once, the nearest
 const FEWER_BEYOND: f64 = 13333.0; // fewer and larger balls farther off than 400 m,
 const NONE_BEYOND: f64 = 30000.0;  // and none beyond 900 m
 const GONE: f64 = 12.0;           // seconds after a house gave way by which its dust has gone
+const TRICKLES: f64 = 1.2; // the last of what trickled while a house cracked is gone so long after it gave way, seconds
 const TREE_GONE: f64 = 1.5;       // and after a tree has landed
 
 // What is kept of a house or a log: where it is, which says which one it is, and when it began (game.seconds), once it has.
@@ -143,6 +144,7 @@ impl<'a> Out<'a> {
     }
 
     // While it cracks, `t` seconds of it gone: thin trickles down from under the eaves and little clouds along the foot of the walls, more towards the end.
+    // Once it has given way no more begin, and those in the air run out.
     fn cracking(&mut self, h: &House, col: Color, t: f64) {
         let part = (t / collapse::CRACKS).max(0.0).min(1.0);
         let many = 24 + ((h.a1 - h.a0 + h.f1 - h.f0) / 60.0) as usize;
@@ -157,20 +159,24 @@ impl<'a> Out<'a> {
             let strong = rise(part, begins, begins + 0.25) * (0.55 + 0.45 * part);
             let ((x, y), (ox, oy)) = h.wall((k as f64 + h.draw(k, 2)) / many as f64);
             let eaves = k % 2 == 0;
-            for i in 0..4 {
-                let run = t * (0.85 + 0.4 * h.draw(k, 3)) + i as f64 * 0.25 + h.draw(k, 4);
+            for i in 0..6 {
+                let pace = 0.85 + 0.4 * h.draw(k, 3);
+                let run = t * pace + i as f64 / 6.0 + 0.1 * h.draw(k * 6 + i, 7) + h.draw(k, 4);
                 let run = run - run.floor();
-                let n = k * 4 + i;
+                if t - run / pace > collapse::CRACKS {
+                    continue;
+                }
+                let n = k * 6 + i;
                 let thick = strong * rise(run, 0.0, 0.15) * (1.0 - rise(run, 0.55, 1.0));
                 if eaves {
                     // from the eaves down, spreading
                     let z = h.spec.base + h.walls - run * run * h.walls * 0.85;
-                    let out = 22.0 + 18.0 * run;
-                    self.ball(x + ox * out, y + oy * out, z, from, 15.0 + 30.0 * run, col, thick, h.draw(n, 5), h.draw(n, 6) * 6.3);
+                    let out = 20.0 + 16.0 * run;
+                    self.ball(x + ox * out, y + oy * out, z, from, 9.0 + 30.0 * run, col, thick * (0.5 - 0.28 * run), h.draw(n, 5), h.draw(n, 6) * 6.3);
                 } else {
                     let out = 20.0 + 70.0 * eased(run, 0.45);
                     let wide = 26.0 + 38.0 * run;
-                    self.ball(x + ox * out, y + oy * out, h.spec.base + 10.0 + 26.0 * run, from, wide, col, 0.95 * thick, h.draw(n, 5), h.draw(n, 6) * 6.3);
+                    self.ball(x + ox * out, y + oy * out, h.spec.base + 6.0 + 20.0 * run, from, wide, col, 0.42 * thick, h.draw(n, 5), h.draw(n, 6) * 6.3);
                 }
             }
         }
@@ -307,13 +313,14 @@ impl<'a> Out<'a> {
 
 pub struct DustDraw {
     houses: Vec<Since>,
+    cracked: Vec<(f64, f64)>, // the lots of those that crack, or did when they gave way
     trees: Vec<Since>,
     puffs: Vec<Puff>,
 }
 
 impl DustDraw {
     pub fn new() -> DustDraw {
-        DustDraw { houses: Vec::new(), trees: Vec::new(), puffs: Vec::new() }
+        DustDraw { houses: Vec::new(), cracked: Vec::new(), trees: Vec::new(), puffs: Vec::new() }
     }
 
     // After everything opaque: the dust of this frame, and `fires` (their flames and smoke) with it.
@@ -328,6 +335,7 @@ impl DustDraw {
             self.of_houses(game, eye);
         } else {
             self.houses.clear();
+            self.cracked.clear();
         }
         if game.world.logs.any() {
             self.of_trees(game, eye);
@@ -351,10 +359,13 @@ impl DustDraw {
             let c = &game.world.ruins.cracks[i];
             let (x, y) = house_centre(&c.spec);
             near.push((far(x, y) as u64, true, i, collapse::CRACKS - c.left));
+            if !self.cracked.contains(&(c.spec.lcx, c.spec.lcy)) {
+                self.cracked.push((c.spec.lcx, c.spec.lcy));
+            }
         }
         for i in 0..game.world.ruins.list.len() {
             let r = &game.world.ruins.list[i];
-            let falling = r.age > 0.0 && !r.lies();
+            let falling = !r.lies();
             let at = match find(&mut self.houses, r.spec.lcx, r.spec.lcy, 0) {
                 Some(k) => {
                     // one that has given way again (it was built again in between) begins anew
@@ -365,9 +376,7 @@ impl DustDraw {
                 }
                 None => {
                     let at = if falling { Some(now - r.age) } else { None };
-                    if r.age > 0.0 {
-                        self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true });
-                    }
+                    self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true });
                     at
                 }
             };
@@ -404,7 +413,11 @@ impl DustDraw {
                 }
             } else {
                 let r = &game.world.ruins.list[i];
-                out.falling(&House::new(&r.spec), colour(r.stuff), t, share, larger, wind);
+                let h = House::new(&r.spec);
+                if t < TRICKLES && !beyond && self.cracked.contains(&(r.spec.lcx, r.spec.lcy)) {
+                    out.cracking(&h, colour(r.stuff), collapse::CRACKS + t);
+                }
+                out.falling(&h, colour(r.stuff), t, share, larger, wind);
             }
         }
     }

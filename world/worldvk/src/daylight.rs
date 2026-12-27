@@ -12,6 +12,7 @@ use fang::host::Input;
 use fang::math::{cos, sin, Vec3, PI};
 use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS};
 use fangvk::mesh::{push_batch, Puff, Vertex};
+use survival::crash;
 use worldlib::cardrive::HALF_LENGTH;
 use worldlib::statuepark_hall;
 use worldlib::survive_fire;
@@ -40,6 +41,9 @@ const FLAME_SEEN: f32 = 60.0; // the park's flame lights and moves this near
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
 const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
 const FLARE_HIGH: f32 = 7.0; // and how high they go
+const SMOKE_SEEN: f64 = 13300.0; // game units (400 m) within which a harmed car smokes and burns to be seen,
+const SMOKERS: usize = 4; // the nearest so many,
+const SHELL_SMOKES: f64 = 60.0; // and seconds for which a burnt shell smokes on
 const GLOW_FROM: f32 = 18.0; // a lamp farther than this gets a point of light over its head, which grows until GLOW_FULL
 const GLOW_FULL: f32 = 55.0;
 const STREET_LIGHT: f32 = 8.5; // how far a lamp's light goes (night_scene.glsl), renderer units
@@ -218,6 +222,7 @@ pub struct Daylight {
     label: f32, // seconds the time is still shown
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
+    calm: bool, // no strong flashes (blastdraw.rs)
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -273,6 +278,7 @@ impl Daylight {
             label: 0.0,
             inside: 0.0,
             used: 0.0,
+            calm: crate::blastdraw::calm(),
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -484,7 +490,8 @@ impl Daylight {
                 let a = d.state.angle as f32;
                 let p = d.pitch as f32;
                 let at = Vec3::new(((d.state.x - game.ox) * 0.01) as f32, (d.z * 0.01) as f32, ((d.state.y - game.oy) * 0.01) as f32);
-                let car = [at.x, at.y, at.z, lamps, cos(a) * cos(p), sin(p), sin(a) * cos(p), (HALF_LENGTH * 0.01) as f32];
+                let on = lamps * d.cond.lamps();
+                let car = [at.x, at.y, at.z, on, cos(a) * cos(p), sin(p), sin(a) * cos(p), (HALF_LENGTH * 0.01) as f32];
                 for i in 0..8 {
                     self.block[36 + i] = car[i];
                 }
@@ -558,7 +565,9 @@ impl Daylight {
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
         let count = self.fires(game, camera_at, count, gpu.look_on());
+        let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
         let count = self.park_flame(game, camera_at, count);
+        let count = crate::blastdraw::lamps(game, &mut self.block, count, self.calm);
         self.eyes(game, camera_at, night);
         self.tower(game, camera_at);
         self.block[35] = count as f32;
@@ -688,10 +697,10 @@ impl Daylight {
             let much = f.strength() as f32;
             let foot = Vec3::new(((f.x - game.ox) * 0.01) as f32, (f.z * 0.01) as f32, ((f.y - game.oy) * 0.01) as f32);
             let seed = (f.x.abs() % 503.0) as f32 + (f.y.abs() % 251.0) as f32;
-            let many = if soft { PATCH_FLAMES } else { FIRE_FLAMES };
+            let many = (if soft { PATCH_FLAMES } else { FIRE_FLAMES } as f64 * (f.wide / survive_fire::WIDE).max(0.5).min(1.6)) as usize;
             for k in 0..many {
                 // spread evenly over the round patch
-                let far = ((k as f32 + 0.5) / many as f32).sqrt() * (survive_fire::WIDE as f32) * 0.0095 * much;
+                let far = ((k as f32 + 0.5) / many as f32).sqrt() * (f.wide as f32) * 0.0095 * much;
                 let turn = k as f32 * 2.39996;
                 let high = 0.62 - 0.30 * (far / 0.95);
                 let at = foot + Vec3::new(cos(turn) * far, 0.0, sin(turn) * far);
@@ -773,6 +782,60 @@ impl Daylight {
         n
     }
 
+    // Harmed cars (worldlib's cars.rs): thin smoke from the bonnet, black when it is worse, flames from the bonnet and the windows while
+    // one burns, and a little from the shell for a minute after. Only the few nearest, and nothing where every car is whole.
+    fn wrecks(&mut self, game: &Game, eye: Vec3, night: f32, n: usize, soft: bool) -> usize {
+        let cars = match &game.cars {
+            Some(c) => c,
+            None => return n,
+        };
+        let list = cars.harmed((eye.x as f64) * 100.0 + game.ox, (eye.z as f64) * 100.0 + game.oy, SMOKE_SEEN);
+        let mut n = n;
+        let t = game.seconds as f32;
+        for w in list.iter().filter(|w| w.whole < crash::SMOKES && w.dead < crash::BURNS + SHELL_SMOKES).take(SMOKERS) {
+            let (dx, dy) = (cos(w.angle as f32), sin(w.angle as f32));
+            let ahead = Vec3::new(dx, 0.0, dy);
+            let side = Vec3::new(-dy, 0.0, dx);
+            let middle = Vec3::new(((w.x - game.ox) * 0.01) as f32, (w.z * 0.01) as f32, ((w.y - game.oy) * 0.01) as f32);
+            let bonnet = middle + ahead * (((HALF_LENGTH - 24.0) * 0.01) as f32) + Vec3::new(0.0, 0.36, 0.0);
+            // (what a moving one lets out stays behind it)
+            let trail = ahead * ((w.speed * 0.01) as f32);
+            let seed = (w.x.abs() % 503.0) as f32 + (w.y.abs() % 251.0) as f32;
+            if w.dead < 0.0 {
+                if soft && w.whole >= crash::SMOULDERS {
+                    self.trailed(bonnet, t, seed, 14, 1.4, 0.24, 0.42, Color::rgb(132, 130, 128), trail);
+                } else if soft {
+                    self.trailed(bonnet, t, seed, 18, 2.4, 0.40, 0.62, Color::rgb(34, 31, 29), trail);
+                }
+            } else if w.dead < crash::BURNS {
+                let much = ((w.dead as f32) * 0.7 + 0.3).min(1.0).min((crash::BURNS - w.dead) as f32 * 0.25 + 0.35);
+                for k in 0..10usize {
+                    // four on the bonnet, three out of the windows of each side
+                    let at = if k < 4 {
+                        bonnet + ahead * (0.14 * (k % 2) as f32 - 0.07) + side * (0.34 * (k / 2) as f32 - 0.17) + Vec3::new(0.0, -0.04, 0.0)
+                    } else {
+                        let way = if k % 2 == 0 { 1.0 } else { -1.0 };
+                        middle + ahead * (0.26 * ((k - 4) / 2) as f32 - 0.36) + side * (way * 0.42) + Vec3::new(0.0, 0.4, 0.0)
+                    };
+                    if soft {
+                        let high = 0.34 + 0.05 * ((k * 3) % 4) as f32;
+                        self.puffs.push(Puff::flame(at, 0.12, high * much, much, seed + k as f32 * 37.3));
+                    } else {
+                        self.flame(eye, at, t, k, 0.36 * much, 0.055 * much);
+                    }
+                }
+                if soft {
+                    self.trailed(middle + Vec3::new(0.0, 0.7, 0.0), t, seed, 22, 4.4, 0.62, 0.62 * much, Color::rgb(28, 25, 23), trail);
+                }
+                n = if n < FIRE_LAMPS { self.glow(n, middle + Vec3::new(0.0, 0.9, 0.0), much * (0.6 + 0.07 * sin(t * 17.0)) * (0.25 + 0.75 * night)) } else { n };
+            } else if soft {
+                let left = 1.0 - ((w.dead - crash::BURNS) / SHELL_SMOKES) as f32;
+                self.trailed(middle + Vec3::new(0.0, 0.45, 0.0), t * 0.7, seed, 6, 1.4, 0.22, 0.4 * left, Color::rgb(96, 92, 90), trail);
+            }
+        }
+        n
+    }
+
     // The flame in the hall of the park (worldlib's statuepark_hall.rs): it burns day and night, with tongues that move and a light that
     // flickers softly. Slow on purpose: flashes harm some people.
     fn park_flame(&mut self, game: &Game, eye: Vec3, n: usize) -> usize {
@@ -800,6 +863,11 @@ impl Daylight {
 
     // Smoke over a fire: `many` balls that climb `high` from `at` one after the other, grow and fade, each new one of a shape of its own.
     fn smoke(&mut self, at: Vec3, t: f32, seed: f32, many: usize, high: f32, wide: f32, thick: f32, col: Color) {
+        self.trailed(at, t, seed, many, high, wide, thick, col, Vec3::ZERO);
+    }
+
+    // The same from a source that moves at `speed`: every ball stays where it was let out.
+    fn trailed(&mut self, at: Vec3, t: f32, seed: f32, many: usize, high: f32, wide: f32, thick: f32, col: Color, speed: Vec3) {
         for k in 0..many {
             let part = t * 0.42 + k as f32 / many as f32;
             let round = part.floor();
@@ -807,7 +875,7 @@ impl Daylight {
             let own = seed + k as f32 * 17.0 + (round % 64.0) * 5.3;
             // it leans off as it climbs
             let lean = part * part * high * 0.3;
-            let p = at + Vec3::new(lean + 0.35 * wide * sin(own), part * high, lean * 0.5 + 0.35 * wide * cos(own * 1.7));
+            let p = at + Vec3::new(lean + 0.35 * wide * sin(own), part * high, lean * 0.5 + 0.35 * wide * cos(own * 1.7)) - speed * (part / 0.42);
             let much = thick * (part * 5.0).min(1.0) * (1.0 - part);
             self.puffs.push(Puff::cloud(p, wide * (0.55 + 1.0 * part), col, much, own, part, at.y - 10.0));
         }

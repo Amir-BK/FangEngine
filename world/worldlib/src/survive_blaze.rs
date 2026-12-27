@@ -9,11 +9,10 @@ use survival::building;
 use survival::camp;
 use survival::craft;
 use survival::structure;
-use worldgen::edits;
 use worldgen::hash::mixed;
 
 use crate::breakwall::{self, WallHit};
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::housechange;
 use crate::housewalk::{to_local, to_world, HouseWalk};
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAMP, KIND_CAR, KIND_LOG};
@@ -45,6 +44,7 @@ pub enum What {
     Block { kind: u8 },              // a cube the player built
     Prop { id: u32 },                // something crafted that stands there
     Board { id: u32 },               // what is nailed over an opening of a house (survive_fortify.rs)
+    Heap { lot_x: f64, lot_y: f64, k: u8 }, // of the rubble of a house that came down while it burnt: its lot, and which of its heaps
 }
 
 #[derive(Clone, Copy)]
@@ -279,21 +279,6 @@ impl HouseWalk {
         self.each_piece(&mut out);
         out.retain(|(c, stuff)| blaze::lasts(*stuff, 1.0) > 0.0 && !self.window_gone(c));
         out
-    }
-}
-
-impl World {
-    // How many more changes this world takes (edits): none if those there are are another world's.
-    pub fn changes_left(&self) -> usize {
-        let e = &self.edits;
-        let ours = e.world.len() == self.seed.len && e.world.as_bytes() == &self.seed.name[..self.seed.len] && e.organic == self.organic;
-        if e.is_empty() {
-            edits::MAX_EDITS
-        } else if ours {
-            edits::MAX_EDITS - (e.removals.len() + e.places.len()).min(edits::MAX_EDITS)
-        } else {
-            0
-        }
     }
 }
 
@@ -664,7 +649,7 @@ impl Survival {
                     }
                 }
                 What::Prop { id } => self.camp_burns(world, id),
-                What::Room { .. } => {}
+                What::Room { .. } | What::Heap { .. } => {}
             }
         }
         if !things.is_empty() {

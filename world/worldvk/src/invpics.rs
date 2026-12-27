@@ -141,7 +141,7 @@ fn finish(faces: Vec<Face>) -> Picture {
 fn view_of(id: ItemId) -> (f32, f32) {
     if id == item::BEANS || id == item::SOUP || id == item::SODA || id == item::PEANUT_BUTTER || id == item::APPLE {
         (0.0, 26.0)
-    } else if id == item::WATER || id == item::FIRE_BOTTLE || id == item::GRENADE || id == item::GAS_BOTTLE {
+    } else if id == item::WATER || id == item::FIRE_BOTTLE || id == item::EMPTY_BOTTLE || id == item::CANTEEN || id == item::HALF_CANTEEN || id == item::EMPTY_CANTEEN || id == item::GRENADE || id == item::GAS_BOTTLE {
         (0.0, 12.0)
     } else if id == item::BANDAGE {
         (0.0, 40.0)

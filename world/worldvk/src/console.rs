@@ -399,6 +399,22 @@ impl Console {
                     self.say(&said);
                 }
             }
+            "hole" => {
+                if game.led.is_some() {
+                    self.say("not in a shared world");
+                } else {
+                    let said = game.hole_word(line.trim()[4..].trim(), eye, dir);
+                    self.say(&said);
+                }
+            }
+            "wreck" => {
+                if game.led.is_some() {
+                    self.say("not in a shared world");
+                } else {
+                    let said = game.wreck_word(line.trim()[5..].trim());
+                    self.say(&said);
+                }
+            }
             "where" => {
                 let p = game.at();
                 self.say(&format!("{} {}", p.0 as i64, p.1 as i64));

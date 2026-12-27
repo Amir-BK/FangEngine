@@ -2,64 +2,11 @@
 // a tape and its replay). From the exact bits of the values that decide what happens next, the dice among them; what is only drawn is
 // left out. A part that is not in the game is 0.
 
-use fang::math::Vec3;
-use survival::bag::{Cell, Entry, Stack};
-
+pub use crate::digest::Mix;
 use crate::game::Game;
 
 pub const PARTS: usize = 14;
 pub const NAMES: [&str; PARTS] = ["player", "needs", "bag", "foes", "fight", "loot", "night", "animals", "cars", "flight", "traffic", "horde", "chunks", "doors"];
-
-// 64-bit FNV-1a taken a word at a time, with a shift so that the high bits come down.
-pub struct Mix {
-    h: u64,
-}
-
-impl Mix {
-    pub fn new() -> Mix {
-        Mix { h: 0xcbf29ce484222325 }
-    }
-    pub fn word(&mut self, v: u64) {
-        let x = (self.h ^ v).wrapping_mul(0x100000001b3);
-        self.h = x ^ (x >> 29);
-    }
-    pub fn int(&mut self, v: i64) {
-        self.word(v as u64);
-    }
-    pub fn flag(&mut self, v: bool) {
-        self.word(if v { 1 } else { 0 });
-    }
-    pub fn long(&mut self, v: f64) {
-        self.word(v.to_bits());
-    }
-    pub fn real(&mut self, v: f32) {
-        self.word(v.to_bits() as u64);
-    }
-    pub fn vec(&mut self, v: Vec3) {
-        self.real(v.x);
-        self.real(v.y);
-        self.real(v.z);
-    }
-    pub fn cell(&mut self, c: Cell) {
-        self.int(c.place as i64);
-        self.int(c.x as i64);
-        self.int(c.y as i64);
-    }
-
-    pub fn entry(&mut self, e: &Entry) {
-        self.int(e.item as i64);
-        self.int(e.count as i64);
-        self.cell(Cell::of(e));
-        self.flag(e.turned);
-    }
-
-    pub fn stack(&mut self, s: &Stack) {
-        self.word(((s.item as u64) << 16) | (s.count as u64));
-    }
-    pub fn get(&self) -> u64 {
-        self.h
-    }
-}
 
 fn player(g: &Game) -> u64 {
     let mut m = Mix::new();
@@ -134,6 +81,11 @@ fn doors(g: &Game) -> u64 {
         m.long(h.cut.lo);
         m.long(h.cut.z0);
         m.long(h.left);
+    }
+    for h in g.world.doors.roofs.iter() {
+        for v in [h.lot_x, h.lot_y, h.a, h.f, h.ua, h.uf, h.long, h.wide] {
+            m.long(v);
+        }
     }
     for w in g.world.doors.wrecks.iter() {
         m.long(w.lot_x);

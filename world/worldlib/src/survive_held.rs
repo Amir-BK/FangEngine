@@ -5,210 +5,19 @@
 // The arms work in the model's space (+Y up, +Z forward, +X the figure's left), in model metres; a weapon's own space has x along
 // the barrel or haft from the middle of the fist, y up and z right, in game units (3 cm).
 
-use fang::anim::{Pose, Skeleton};
 use fang::batch::{Batch, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
-use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
+use fang::math::{cos, sin, Vec3, PI, TWO_PI};
 use survival::fit::{self, SLOTS};
 use survival::item::{self, ItemId};
 use survival::weapon;
 
-use crate::rig::{self, Held, Key};
+pub use crate::reach::{pose_arms, pose_leg, shoulders, Overlay, Reach, HAND_R, PALM, UPPER_R};
+use crate::character::{Boom, Character};
+use crate::rig;
+use crate::shapes::pt;
 use crate::strikes;
-
-pub const UPPER_R: usize = 11;
-pub const HAND_R: usize = 13;
-const ARM_R: [usize; 3] = [11, 12, 13]; // upper arm, forearm, hand (rigdata::BONE_NAMES)
-const ARM_L: [usize; 3] = [7, 8, 9];
-const SPINE1: usize = 2;
-const SPINE2: usize = 3;
-const NECK: usize = 4;
-const HEAD: usize = 5;
-
-pub const PALM: f32 = 0.065; // from the wrist to the middle of the fist, model metres
-
-// Where one hand goes: the middle of its fist from the middle of the shoulders, the way the hand points, the way the elbow goes,
-// and the way the palm faces (ZERO skips palm roll alignment).
-#[derive(Clone, Copy)]
-pub struct Reach {
-    pub grip: Vec3,
-    pub hand: Vec3,
-    pub pole: Vec3,
-    pub palm: Vec3,
-}
-
-// Arms turned on top of the clip (Character::pose). `on` false: the clip as it is.
-#[derive(Clone, Copy)]
-pub struct Overlay {
-    pub on: bool,
-    pub twist: f32,  // the chest turned about the upright, left positive; the head still looks ahead
-    pub lean: f32,   // cheek-weld head tilt toward the right shoulder when aiming long guns
-    pub weight: f32, // 0: the clip, 1: the stance
-    pub rw: f32,     // per-hand blend weights (0..1)
-    pub lw: f32,
-    pub key: Option<Key>, // a weapon with a haft, held or swung (rig.rs), and how much of it
-    pub kw: f32,
-    pub two: bool,
-    pub chest: f32, // turned to the left after a look aside
-    pub head: f32,
-    pub right: Option<Reach>,
-    pub left: Option<Reach>,
-}
-
-impl Overlay {
-    pub fn none() -> Overlay {
-        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, key: None, kw: 0.0, two: false, chest: 0.0, head: 0.0, right: None, left: None }
-    }
-}
-
-// The model-space rotation and position of bone `i` in `pose`.
-pub(crate) fn bone_frame(skel: &Skeleton, pose: &Pose, i: usize) -> (Vec3, Quat) {
-    let mut path = [0usize; 12];
-    let mut n = 0;
-    let mut k = i as i32;
-    while k >= 0 && n < 12 {
-        path[n] = k as usize;
-        n += 1;
-        k = skel.parents[k as usize];
-    }
-    let mut p = pose.root;
-    let mut q = pose.rot[path[n - 1]];
-    let mut m = n - 1;
-    while m > 0 {
-        m -= 1;
-        let j = path[m];
-        p = p + q.rotate(skel.rest_pos[j]);
-        q = q.mul(pose.rot[j]);
-    }
-    (p, q)
-}
-
-// The rotation that takes the unit vector a onto the unit vector b.
-fn between(a: Vec3, b: Vec3) -> Quat {
-    let d = a.dot(b);
-    if d < -0.999 {
-        let side = a.cross(Vec3::new(1.0, 0.0, 0.0));
-        let side = if side.length() < 0.01 { a.cross(Vec3::new(0.0, 0.0, 1.0)) } else { side };
-        return Quat::from_axis_angle(side.normalized(), PI);
-    }
-    let c = a.cross(b);
-    Quat::new(c.x, c.y, c.z, 1.0 + d).normalized()
-}
-
-// Bone `i` turned by `r`, a rotation in the model's space.
-pub(crate) fn turn(skel: &Skeleton, pose: &mut Pose, i: usize, r: Quat) {
-    if skel.parents[i] < 0 {
-        pose.rot[i] = r.mul(pose.rot[i]).normalized();
-        return;
-    }
-    let parent = bone_frame(skel, pose, skel.parents[i] as usize).1;
-    pose.rot[i] = parent.conjugate().mul(r).mul(parent).mul(pose.rot[i]).normalized();
-}
-
-// Bone `i` pointed along `dir` (its own +Y), `weight` of the way.
-pub(crate) fn point(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, weight: f32) {
-    let parent = bone_frame(skel, pose, skel.parents[i] as usize).1;
-    let now = parent.mul(pose.rot[i]);
-    let along = now.rotate(Vec3::new(0.0, 1.0, 0.0));
-    let new = parent.conjugate().mul(between(along, dir.normalized())).mul(now).normalized();
-    pose.rot[i] = pose.rot[i].nlerp(new, weight);
-}
-
-// Bone `i` pointed along `dir` (its own +Y) and rolled so its bind-pose palm points toward `palm`, `weight` of the way.
-pub(crate) fn point_palm(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, palm: Vec3, weight: f32) {
-    if weight <= 0.001 {
-        return;
-    }
-    let u = dir.normalized();
-    let parent = bone_frame(skel, pose, skel.parents[i] as usize).1;
-    let now = parent.mul(pose.rot[i]);
-    let along = now.rotate(Vec3::new(0.0, 1.0, 0.0));
-    let mut world_q = between(along, u).mul(now).normalized();
-    if palm.length_sq() > 0.0001 {
-        let local_palm = skel.inverse_bind(i).transform_dir(Vec3::new(0.0, -1.0, 0.0)).normalized();
-        let cur_p = world_q.rotate(local_palm);
-        let cur_proj = cur_p - u * cur_p.dot(u);
-        let want_proj = palm - u * palm.dot(u);
-        if cur_proj.length_sq() > 0.0001 && want_proj.length_sq() > 0.0001 {
-            let a = cur_proj.normalized();
-            let b = want_proj.normalized();
-            let ang = atan2(a.cross(b).dot(u), a.dot(b));
-            world_q = Quat::from_axis_angle(u, ang).mul(world_q).normalized();
-        }
-    }
-    let new = parent.conjugate().mul(world_q).normalized();
-    pose.rot[i] = pose.rot[i].nlerp(new, weight);
-}
-
-// Two bones: the elbow is put where both reach, on the side `pole` says.
-pub(crate) fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: Vec3, to: Reach, weight: f32) {
-    if weight <= 0.001 {
-        return;
-    }
-    let shoulder = bone_frame(skel, pose, bones[0]).0;
-    let hand = to.hand.normalized();
-    let wrist = middle + to.grip - hand * PALM;
-    let a = skel.rest_pos[bones[1]].length();
-    let b = skel.rest_pos[bones[2]].length();
-    let way = wrist - shoulder;
-    let d = way.length().max((a - b).max(b - a) + 0.01).min(a + b - 0.002);
-    let u = way.normalized();
-    let x = (a * a - b * b + d * d) / (2.0 * d);
-    let h = (a * a - x * x).max(0.0).sqrt();
-    let side = (to.pole - u * to.pole.dot(u)).normalized();
-    let elbow = shoulder + u * x + side * h;
-    if to.palm.length_sq() > 0.0001 {
-        rig::bend(skel, pose, bones, elbow - shoulder, shoulder + u * d - elbow, side.cross(u), weight);
-    } else {
-        point(skel, pose, bones[0], elbow - shoulder, weight);
-        let from = bone_frame(skel, pose, bones[1]).0;
-        point(skel, pose, bones[1], shoulder + u * d - from, weight);
-    }
-    point_palm(skel, pose, bones[2], hand, to.palm, weight);
-    if to.palm.length_sq() > 0.0001 {
-        rig::share_roll(skel, pose, bones);
-    }
-}
-
-// The point midway between the shoulders, which a Reach's grip is from.
-pub fn shoulders(skel: &Skeleton, pose: &Pose) -> Vec3 {
-    (bone_frame(skel, pose, ARM_L[0]).0 + bone_frame(skel, pose, ARM_R[0]).0) * 0.5
-}
-
-// A leg (thigh, shin, foot) bent so that the ankle is at `ankle`, the foot along `toes`, the knee towards `pole`.
-pub fn pose_leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], ankle: Vec3, toes: Vec3, pole: Vec3) {
-    let grip = ankle + toes.normalized() * PALM;
-    arm(skel, pose, bones, Vec3::ZERO, Reach { grip: grip, hand: toes, pole: pole, palm: Vec3::ZERO }, 1.0);
-}
-
-// Returns the weapon with a haft as the fists have it; `rolls`: Held's of the step before.
-pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay, rolls: [f32; 2]) -> Option<Held> {
-    let up = Vec3::new(0.0, 1.0, 0.0);
-    rig::look_round(skel, pose, o.chest, o.head);
-    if o.twist != 0.0 {
-        let half = Quat::from_axis_angle(up, o.twist * o.weight * 0.5);
-        turn(skel, pose, SPINE1, half);
-        turn(skel, pose, SPINE2, half);
-        turn(skel, pose, NECK, Quat::from_axis_angle(up, -o.twist * o.weight * 0.85));
-    }
-    if o.lean != 0.0 {
-        let w = o.lean * o.weight;
-        let tilt = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -w).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), w * 0.45));
-        turn(skel, pose, HEAD, tilt);
-    }
-    let mut held = None;
-    if let Some(k) = &o.key {
-        held = Some(rig::hold(skel, pose, k, o.two, o.weight * o.kw, rolls));
-    }
-    let middle = (bone_frame(skel, pose, ARM_L[0]).0 + bone_frame(skel, pose, ARM_R[0]).0) * 0.5;
-    if let Some(r) = o.right {
-        arm(skel, pose, ARM_R, middle, r, o.weight * o.rw);
-    }
-    if let Some(r) = o.left {
-        arm(skel, pose, ARM_L, middle, r, o.weight * o.lw);
-    }
-    held
-}
+use crate::survive::{EventKind, Step, Survival};
 
 // ---- stances --------------------------------------------------------------------------------------------------------------
 
@@ -1601,6 +1410,230 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, 
         rod(b, eject, -0.65, 0.65, 0.0, 0.0, 0.2, 0.18, brass);
         if w == weapon::GARAND && empty {
             slab(b, eject, -1.5, 0.1, 1.5, 2.8, 0.46, blue);
+        }
+    }
+}
+
+// ---- the arm that throws ---------------------------------------------------------------------------------------------------
+
+const BACK: f32 = 0.25; // seconds in which the arm goes back with the thing in its fist, and comes down again
+const SWING: f32 = 0.3; // over and forward,
+const AFTER: f32 = 0.55; // and back to what it did before
+const PUT: f32 = 0.4;   // both arms forward and down to put a thing down,
+const RISEN: f32 = 0.6; // and up again
+
+// What is seen of the arm that throws and lays; what leaves the hand and when is survive_blast.rs's. All of it is for the eye alone.
+pub struct Toss {
+    back: f32,       // how far the arm has gone back, 0 to 1
+    thrown: f32,     // seconds since it threw (below 0: it did not),
+    laid: f32,       // and since it put a thing down
+    what: ItemId,    // what is in the fist
+    thing: Option<([f64; 3], f32)>, // where that is drawn, and how it is turned
+    view: Option<([f64; 3], [f64; 3])>, // seen from the eyes: the camera and its way, and the arm is drawn before it
+    colors: [[u8; 3]; 3], // skin, sleeve, cuff
+}
+
+impl Toss {
+    pub fn none() -> Toss {
+        Toss { back: 0.0, thrown: -1.0, laid: -1.0, what: item::FIRE_BOTTLE, thing: None, view: None, colors: [[0; 3]; 3] }
+    }
+
+    // Before a step: nothing of it is shown until the step says so.
+    pub fn unseen(&mut self) {
+        self.thing = None;
+        self.view = None;
+    }
+
+    fn idle(&self) -> bool {
+        self.back <= 0.0 && self.thrown < 0.0 && self.laid < 0.0
+    }
+}
+
+// One hand's place from the middle of the shoulders, and the way it points.
+fn tossing(grip: Vec3, hand: Vec3, out: f32) -> Reach {
+    Reach { grip: grip, hand: hand.normalized(), pole: Vec3::new(out, -0.55, -0.25).normalized(), palm: Vec3::ZERO }
+}
+
+// A piece of the arm seen from the eyes, a six-sided rod from one place (game units about the origin) to another.
+fn forearm(out: &mut Batch, from: [f64; 3], to: [f64; 3], r0: f32, r1: f32, c: Color) {
+    let (a, b) = (pt(from[0], from[2], from[1]), pt(to[0], to[2], to[1]));
+    let long = (b - a).length().max(0.001);
+    let x = (b - a) * (1.0 / long);
+    let side = x.cross(Vec3::new(0.0, 1.0, 0.0));
+    let y = if side.length_sq() > 0.001 { side.normalized().cross(x) } else { Vec3::new(1.0, 0.0, 0.0) };
+    rod(out, Space { o: a, size: 0.01, x: x, y: y, z: x.cross(y) }, 0.0, long * 100.0, 0.0, 0.0, r0, r1, c);
+}
+
+// What the fight's arms give way to, `amount` of the way: the right arm to `right`, the left to `left`.
+fn give_way(was: Overlay, right: Reach, left: Option<Reach>, twist: f32, amount: f32) -> Overlay {
+    let mut o = was;
+    let kept = if was.on { was.weight } else { 0.0 };
+    let (rw, lw) = (if was.right.is_some() { kept * was.rw } else { 0.0 }, if was.left.is_some() { kept * was.lw } else { 0.0 });
+    o.on = true;
+    o.weight = 1.0;
+    o.right = Some(match was.right { Some(r) if rw > 0.0 => lerp_reach(r, right, amount), _ => right });
+    o.rw = rw + (1.0 - rw) * amount;
+    match left {
+        Some(l) => {
+            o.left = Some(match was.left { Some(r) if lw > 0.0 => lerp_reach(r, l, amount), _ => l });
+            o.lw = lw + (1.0 - lw) * amount;
+        }
+        None => o.lw = lw * (1.0 - amount),
+    }
+    o.twist = was.twist * kept * (1.0 - amount) + twist * amount;
+    o.lean = was.lean * kept * (1.0 - amount);
+    o.chest = was.chest * (1.0 - amount);
+    o.key = None;
+    o.kw = 0.0;
+    o.two = false;
+    o
+}
+
+impl Survival {
+    // Once a step on foot, after the hands have their weapon (survive_fight.rs), whose arms this takes over for a while.
+    pub fn toss_step(&mut self, s: &Step, ch: &mut Character, boom: &Boom) {
+        let dt = s.dt as f32;
+        let mut t = std::mem::replace(&mut self.toss, Toss::none());
+        let held = self.blasts.held > 0.0;
+        if held {
+            t.what = self.blasts.chosen;
+            t.back = (t.back + dt / BACK).min(1.0);
+            t.thrown = -1.0;
+            t.laid = -1.0;
+        } else {
+            t.back = (t.back - dt / BACK).max(0.0);
+        }
+        if t.thrown >= 0.0 {
+            t.thrown += dt;
+            if t.thrown > AFTER {
+                t.thrown = -1.0;
+            }
+        }
+        if t.laid >= 0.0 {
+            t.laid += dt;
+            if t.laid > RISEN {
+                t.laid = -1.0;
+            }
+        }
+        for e in self.events.iter() {
+            if e.kind == EventKind::Throws {
+                t.what = if e.amount as ItemId == 0 { item::FIRE_BOTTLE } else { e.amount as ItemId };
+                t.thrown = 0.0;
+                t.laid = -1.0;
+                t.back = 0.0;
+            } else if e.kind == EventKind::Lays {
+                t.what = e.amount as ItemId;
+                t.thrown = -1.0;
+                t.laid = 0.0;
+                t.back = 0.0;
+            }
+        }
+        t.thing = None;
+        t.view = None;
+        if t.idle() {
+            self.toss = t;
+            return;
+        }
+        let thrown_kind = survival::blast::throw(t.what).speed > 0.0;
+        // ready: the hand behind the ear, the other towards where it will go; a heavy thing that will be put down hangs at the side
+        let ready = if thrown_kind {
+            tossing(Vec3::new(-0.3, 0.13, -0.24), Vec3::new(0.0, 0.8, -0.6), -1.0)
+        } else {
+            tossing(Vec3::new(-0.3, -0.44, -0.06), Vec3::new(0.0, -1.0, 0.1), -1.0)
+        };
+        let ahead = tossing(Vec3::new(0.2, -0.04, 0.42), Vec3::new(0.0, -0.1, 1.0), 1.0);
+        let (right, left, twist, amount) = if t.thrown >= 0.0 {
+            let k = [0.0, 0.08, 0.16, SWING];
+            let grip = along(&k, &[ready.grip, Vec3::new(-0.24, 0.36, 0.04), Vec3::new(-0.1, 0.12, 0.54), Vec3::new(0.06, -0.34, 0.36)], t.thrown);
+            let hand = along(&k, &[ready.hand, Vec3::new(0.0, 1.0, 0.1), Vec3::new(0.0, 0.1, 1.0), Vec3::new(0.2, -0.8, 0.5)], t.thrown);
+            let twist = along(&k, &[Vec3::new(-0.5, 0.0, 0.0), Vec3::new(-0.2, 0.0, 0.0), Vec3::new(0.25, 0.0, 0.0), Vec3::new(0.4, 0.0, 0.0)], t.thrown).x;
+            let amount = 1.0 - ((t.thrown - SWING) / (AFTER - SWING)).max(0.0).min(1.0);
+            (tossing(grip, hand, -1.0), Some(tossing(Vec3::new(0.22, -0.22, 0.18), Vec3::new(0.0, -0.6, 0.8), 1.0)), twist, amount)
+        } else if t.laid >= 0.0 {
+            let down = tossing(Vec3::new(-0.11, -0.46, 0.44), Vec3::new(0.0, -0.6, 0.8), -1.0);
+            let both = tossing(Vec3::new(0.11, -0.46, 0.44), Vec3::new(0.0, -0.6, 0.8), 1.0);
+            let amount = (t.laid / (PUT * 0.5)).min(1.0) * (1.0 - ((t.laid - PUT) / (RISEN - PUT)).max(0.0).min(1.0));
+            (down, Some(both), 0.0, amount)
+        } else {
+            let a = t.back * t.back * (3.0 - 2.0 * t.back);
+            (ready, if thrown_kind { Some(ahead) } else { None }, if thrown_kind { -0.5 } else { 0.0 }, a)
+        };
+        if amount > 0.0 {
+            ch.arms = give_way(ch.arms, right, left, twist, amount);
+            ch.invalidate_pose();
+            self.fight.held = None; // (the weapon is let hang meanwhile)
+        }
+        let colors = ch.outfit.palette();
+        t.colors = [colors[0], colors[3], colors[4]];
+        let in_fist = t.thrown < 0.0 && t.laid < 0.0;
+        if boom.sights >= crate::survive_sights::SWAP || boom.close {
+            t.view = Some((s.aim.eye, s.aim.look));
+        } else if in_fist {
+            let model = ch.pose(ch.x, ch.y);
+            let bones = ch.bones();
+            if bones.len() > HAND_R {
+                let wrist = bones[HAND_R].transform_point(Vec3::ZERO);
+                let on = bones[HAND_R].transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
+                let grip = model.transform_point(wrist + on * PALM);
+                t.thing = Some(([ch.x + (grip.x as f64) * 100.0, ch.y + (grip.z as f64) * 100.0, (grip.y as f64) * 100.0], ch.yaw));
+            }
+        }
+        self.toss = t;
+    }
+
+    // The thing in the fist, and seen from the eyes the arm that holds it.
+    pub fn toss_props(&self, ox: f64, oy: f64, out: &mut Batch) {
+        let t = &self.toss;
+        if t.idle() {
+            return;
+        }
+        let in_fist = t.thrown < 0.0 && t.laid < 0.0;
+        let half = survival::blast::throw(t.what).half;
+        if let Some((eye, look)) = t.view {
+            // the camera's right and up, in the game's axes
+            let flat = (look[0] * look[0] + look[1] * look[1]).sqrt().max(0.01);
+            let right = [-look[1] / flat, look[0] / flat, 0.0];
+            let up = [-look[2] * look[0] / flat, -look[2] * look[1] / flat, flat];
+            if t.thrown > SWING {
+                return; // (it has gone out of the picture)
+            }
+            // the fist: right of the eye, up beside it when ready, across and down as it throws (right, up, ahead, game units)
+            let low = Vec3::new(16.0, -24.0, 34.0);
+            let fist = if t.thrown >= 0.0 {
+                let k = [0.0, 0.08, 0.16, SWING];
+                along(&k, &[Vec3::new(17.0, -7.0, 34.0), Vec3::new(13.0, -1.0, 40.0), Vec3::new(4.0, -7.0, 50.0), Vec3::new(-6.0, -25.0, 42.0)], t.thrown)
+            } else if t.laid >= 0.0 {
+                let a = (t.laid / PUT).min(1.0);
+                Vec3::new(12.0, -14.0 - 12.0 * a, 34.0 + 12.0 * a)
+            } else {
+                let a = t.back * t.back * (3.0 - 2.0 * t.back);
+                low + (Vec3::new(17.0, -9.0, 34.0) - low) * a
+            };
+            let world = |x: f32, y: f32, z: f32| -> [f64; 3] {
+                let (x, y, z) = (x as f64, y as f64, z as f64);
+                [eye[0] + right[0] * x + up[0] * y + look[0] * z - ox, eye[1] + right[1] * x + up[1] * y + look[1] * z - oy, eye[2] + right[2] * x + up[2] * y + look[2] * z]
+            };
+            out.mat = MAT_PLAIN;
+            let rgb = |c: [u8; 3]| Color::rgb(c[0], c[1], c[2]);
+            let (skin, sleeve, cuff) = (rgb(t.colors[0]), rgb(t.colors[1]), rgb(t.colors[2]));
+            let (x, y, z) = (fist.x, fist.y, fist.z);
+            forearm(out, world(x + 9.0, y - 20.0, z - 12.0), world(x + 1.6, y - 4.4, z - 2.8), 3.6, 2.4, sleeve);
+            forearm(out, world(x + 1.6, y - 4.4, z - 2.8), world(x + 0.8, y - 2.8, z - 1.8), 2.5, 1.9, cuff);
+            forearm(out, world(x + 0.9, y - 3.2, z - 2.0), world(x, y - 0.3, z), 1.9, 2.1, skin);
+            if in_fist {
+                // (smaller than it lies on the ground, where it is made to be seen)
+                let p = world(x, y, z);
+                let from = out.positions.len();
+                crate::survive_loot::shape(out, p[0], p[1], p[2] - half * 0.6, 0.9, t.what);
+                let mid = pt(p[0], p[2], p[1]);
+                for v in out.positions[from..].iter_mut() {
+                    *v = mid + (*v - mid) * 0.65;
+                }
+            }
+            return;
+        }
+        if let Some((p, yaw)) = t.thing {
+            crate::survive_loot::shape(out, p[0] - ox, p[1] - oy, p[2] - half, yaw, t.what);
         }
     }
 }

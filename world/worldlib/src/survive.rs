@@ -20,11 +20,11 @@ use worldgen::edits::Edits;
 
 use crate::bikes::{self, Riding};
 use crate::boats::Boats;
+use crate::cam::Cam;
 use crate::cars::Cars;
 use crate::character::{Boom, Character, SWIM_IN};
 use crate::clock::Clock;
 use crate::flight::Flight;
-use crate::game::Cam;
 use crate::housechange::HouseChange;
 use crate::lying;
 use crate::obstacle::Obstacle;
@@ -155,7 +155,7 @@ pub enum EventKind {
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
-    Crash,        // the player's car ran into something, at `amount` units a second
+    Crash,        // the player's car ran into something, at `amount` units a second (or lost so much of its speed in it)
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
@@ -179,6 +179,8 @@ pub enum EventKind {
     NpcDied,      // or dies: its number
     NpcSays,      // or says something: survival::npcio::WARN ...
     NpcRaid,      // a band sets out to look for the player: how many
+    CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
+    CarBurns,     // and the player sits in it while it burns
 }
 
 // What a blow to the player came from.
@@ -190,6 +192,8 @@ pub enum Blow {
     House,
     Fire,
     Fall,
+    Blast,
+    Crash, // the car they sat in stopped too fast
 }
 
 #[derive(Clone, Copy)]
@@ -416,6 +420,7 @@ pub struct Survival {
     pub fires: Fires,
     pub blasts: Blasts,
     pub blaze: Blaze,
+    pub toss: crate::survive_held::Toss,
     pub signal: Signal, // the radio tower's (survive_signal.rs)
     siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
@@ -489,7 +494,7 @@ impl Survival {
             sights: Sights::new(),
             steady: Steady::new(),
             loot: Loot::new(seed),
-            wildlife: crate::wildlife::Wildlife::new(),
+            wildlife: crate::wildlife::Wildlife::without_animals(),
             door: None,
             barring: None,
             slip: None,
@@ -547,6 +552,7 @@ impl Survival {
             fires: Fires::new(),
             blasts: Blasts::new(),
             blaze: Blaze::new(),
+            toss: crate::survive_held::Toss::none(),
             signal: Signal::new(),
             siren_t: 0.0,
             streak: 0,
@@ -649,6 +655,7 @@ impl Survival {
                     self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
                 }
             }
+            self.car_step(world, c, dt);
         }
         self.player.loud = 0.0;
         if let Some(b) = boats {
@@ -818,6 +825,7 @@ impl Survival {
         self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
         self.blast_step(&s, world, out);
         self.blaze_step(&s, world);
+        self.toss.unseen();
         self.door = None;
         self.loot_keep(world, dt);
         if !self.dead {
@@ -833,6 +841,7 @@ impl Survival {
                     }
                     self.fight_step(&s, world, ch, boom);
                     self.build_step(world, &s.aim, s.flight, ch, input, clicked, dt);
+                    self.toss_step(&s, ch, boom); // (the arm that throws: its pose goes over the weapon's)
                 }
                 self.loot_step(&s, world, ch, boom);
                 if !busy && self.hide.is_none() {
@@ -1261,6 +1270,7 @@ impl Survival {
         self.debris_props(ox, oy, out);
         self.fire_props(ox, oy, out);
         self.blast_props(ox, oy, out);
+        self.toss_props(ox, oy, out);
         self.build_props(ox, oy, out);
         self.craft_solid_props(ox, oy, out);
         self.camp_props(ox, oy, out);
@@ -1308,6 +1318,15 @@ impl Survival {
         }
         if word == "npc" {
             return Some(self.npc_command(arg));
+        }
+        if word == "animals" {
+            let on = match arg {
+                "on" => true,
+                "off" => false,
+                _ => return Some("animals on|off".to_string()),
+            };
+            self.wildlife.set_on(on);
+            return Some(if on { "animals live here" } else { "no animals" }.to_string());
         }
         if word == "heal" {
             self.needs = Needs::new();

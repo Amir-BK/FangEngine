@@ -9,9 +9,11 @@ mod director;
 mod boats;
 mod blast;
 mod blaze;
+mod blastsounds;
 mod breaking;
 mod building;
 mod craft;
+mod crash;
 mod clothes_report;
 mod collapse;
 mod keep;
@@ -47,7 +49,10 @@ mod places;
 mod played;
 mod rivers;
 mod roads;
+mod roofs;
+mod rooflook;
 mod rounds;
+mod ruinlook;
 mod royale;
 mod sea;
 mod sight;
@@ -87,6 +92,7 @@ fn main() {
     if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
+    if part("ruinlook") { ruinlook::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
     if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); ladders::built(&mut c); }
@@ -102,13 +108,19 @@ fn main() {
     if part("breaking") { breaking::run(&mut c); }
     if part("blast") { blast::run(&mut c); }
     if part("blaze") { blaze::run(&mut c); }
+    if part("blastsounds") { blastsounds::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
+    if part("roofs") { roofs::run(&mut c); }
+    if std::env::args().any(|a| a == "roofsurvey") { roofs::survey(&mut c); }
+    if std::env::args().any(|a| a == "rooftable") { roofs::table(&mut c); }
+    if part("rooflook") { rooflook::run(&mut c); }
     if part("logs") { logs::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }
+    if part("crash") { crash::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
     if part("motion") { motion::run(&mut c); }

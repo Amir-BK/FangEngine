@@ -7,22 +7,19 @@
 
 use fang::math::{clamp, cos, sin, PI};
 
-use crate::character::{wrap_angle, BODY_RADIUS, SWIM_IN};
+use crate::character::{wrap_angle, BODY_RADIUS};
+use crate::feet::STEP;
 use crate::flight::GU;
+use crate::floors::roof_of;
+pub use crate::floors::{floor, GROUND, ROOF, WATER}; // (Landed::on is one of the three)
 use crate::housewalk::STEP_UP;
-use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_LOG};
-use crate::walker::STEP;
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_LOG};
 use crate::world::World;
 
 // Dive::state
 pub const FALLS: u8 = 0;
 pub const OPENS: u8 = 1; // the canopy fills
 pub const GLIDES: u8 = 2;
-
-// Landed::on
-pub const GROUND: u8 = 0;
-pub const ROOF: u8 = 1; // a roof, a deck, or what the player has built
-pub const WATER: u8 = 2; // too deep to stand in
 
 const G: f64 = 9.81;
 const FALL_SPREAD: f64 = 48.0; // the steady falls of the three postures, m/s
@@ -143,47 +140,6 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 // `v` goes towards `to` by no more than `most`.
 fn toward(v: f32, to: f32, most: f32) -> f32 {
     v + clamp(to - v, -most, most)
-}
-
-// The height of the roof of a box at a point: of an open house as one stands on it.
-fn roof_of(world: &World, o: &Obstacle, x: f64, y: f64) -> f64 {
-    if world.houses && world.opened(o) { world.roof_top(o, x, y) } else { o.roof_at(x, y) }
-}
-
-// What is under somebody at (x, y) whose feet are at z: the height and what it is (GROUND, ROOF, WATER). Roofs and decks count from above.
-pub fn floor(world: &World, x: f64, y: f64, z: f64, near: &mut Vec<Obstacle>) -> (f64, u8) {
-    let mut high = world.footing(x, y);
-    let mut on = GROUND;
-    let water = world.water(x, y);
-    if water - high > SWIM_IN {
-        high = water;
-        on = WATER;
-    }
-    if world.collide {
-        world.obstacles_near(x, y, 1.0, near);
-        for k in 0..near.len() {
-            let o = near[k];
-            let (mut px, mut py) = (x, y);
-            if o.kind == KIND_BOX && o.push_out(&mut px, &mut py, 0.5) {
-                let roof = roof_of(world, &o, x, y);
-                if roof > high && roof <= z + STEP_UP {
-                    high = roof;
-                    on = ROOF;
-                }
-            }
-        }
-    }
-    let built = world.blocks.surface(x, y, z);
-    let deck = world.raft_surface(x, y, z);
-    for s in [built, deck] {
-        if let Some(h) = s {
-            if h > high {
-                high = h;
-                on = ROOF;
-            }
-        }
-    }
-    (high, on)
 }
 
 // Moves a body at (x, y, z) out of the walls, trunks and rocks it is in. True if it moved.

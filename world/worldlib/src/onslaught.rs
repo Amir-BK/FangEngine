@@ -29,7 +29,7 @@ use fang::skin::{PosedMesh, SkinMesh, SoftMesh};
 
 use crate::body;
 use crate::character::{wrap_angle, PLAYER_HEIGHT};
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::obstacle::Obstacle;
 use crate::people;
 use crate::ragdoll::Doll;

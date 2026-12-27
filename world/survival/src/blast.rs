@@ -2,6 +2,7 @@
 // how a thing leaves the hand, and which one G takes. Pure: whom and what it meets is worldlib's survive_blast.rs. Lengths are game units (3 cm), times seconds,
 // health is a person's 100, and walls are measured in the damage of rounds (breaking::bullets).
 
+use crate::breaking;
 use crate::item::{self, ItemId};
 
 pub const GRENADE: u8 = 0;
@@ -73,6 +74,34 @@ pub fn rounds(b: &Blast, d: f64) -> f64 {
     }
 }
 
+// How far round it a sheet of so many rounds' strength breaks that is `d` off at the nearest: a roof over it or under it. 0: it holds.
+pub fn opens(b: &Blast, d: f64, bears: f64) -> f64 {
+    let far = b.reach * b.reach * (1.0 - bears / b.rounds).max(0.0);
+    (far - d * d).max(0.0).sqrt()
+}
+
+// How many rounds' damage breaks a thing of this stuff: what rounds take (breaking::bullets), and for what they do no harm a number of its own.
+// 0: a blast leaves it as it is (rocks; a car has CAR).
+pub fn strength(stuff: u8) -> f64 {
+    let n = breaking::bullets(stuff);
+    if n > 0.0 {
+        return n;
+    }
+    match stuff {
+        breaking::WINDOW | breaking::POTTERY | breaking::TRINKET => 4.0,
+        breaking::LEAVES | breaking::CLOTH => 8.0,
+        breaking::PLANKS | breaking::JOINERY => 16.0,
+        breaking::DOOR => 24.0,
+        breaking::APPLIANCE => 30.0,
+        breaking::POST | breaking::LAMP => 45.0,
+        breaking::PLATE | breaking::SHED => 60.0,
+        _ => 0.0,
+    }
+}
+
+// What a common car bears of a blast, in rounds (crash::stout: another one): a grenade beside it takes some 70 of 100, a pipe bomb all of it.
+pub const CAR: f64 = 55.0;
+
 // How dazed somebody is who lived through it, 0 to 1: the picture shakes and the ears ring by it.
 pub fn dazes(b: &Blast, d: f64) -> f64 {
     (1.0 - (d - b.kills) / (b.hurts * 1.5 - b.kills)).max(0.0).min(1.0)
@@ -98,8 +127,9 @@ pub struct Throw {
 
 pub fn throw(what: ItemId) -> Throw {
     match what {
-        item::GRENADE => Throw { speed: 560.0, lift: 0.16, bounce: 0.38, slides: 0.72, rolls: 420.0, half: 2.2 },
-        item::PIPE_BOMB => Throw { speed: 520.0, lift: 0.16, bounce: 0.25, slides: 0.6, rolls: 600.0, half: 1.6 },
+        // (thrown over the shoulder it rolls some 3 m on from where it strikes: farther, and nobody could aim with it)
+        item::GRENADE => Throw { speed: 560.0, lift: 0.16, bounce: 0.32, slides: 0.42, rolls: 700.0, half: 2.2 },
+        item::PIPE_BOMB => Throw { speed: 520.0, lift: 0.16, bounce: 0.22, slides: 0.38, rolls: 800.0, half: 1.6 },
         item::CHARGE => Throw { speed: 0.0, lift: 0.0, bounce: 0.0, slides: 0.0, rolls: 0.0, half: 2.4 },
         item::GAS_BOTTLE => Throw { speed: 0.0, lift: 0.0, bounce: 0.0, slides: 0.0, rolls: 0.0, half: 5.0 },
         // (it breaks on the first thing it meets: survive_fire.rs)

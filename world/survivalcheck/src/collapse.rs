@@ -18,6 +18,7 @@ use worldgen::edits;
 use worldlib::blocks::{self, Built};
 use worldlib::keep::ROUND;
 use worldlib::survive_craft::CraftProp;
+use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
 use worldlib::logs::{self, Log, Off};
@@ -26,7 +27,7 @@ use worldlib::survive::{Blow, EventKind};
 use worldlib::survive_harm::{By, Harmed};
 use worldlib::survive_loot::Ground;
 use worldlib::survive_npcs::Newcomer;
-use worldlib::town::HouseSpec;
+use worldlib::town::{house_centre, HouseSpec};
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
@@ -44,7 +45,7 @@ fn wait(g: &mut Game, frames: u32) {
     }
 }
 
-fn game() -> Game {
+pub(crate) fn game() -> Game {
     let mut g = new_game();
     survival_mut(&mut g).foes.nobody = true;
     survival_mut(&mut g).newcomer = false;
@@ -66,12 +67,12 @@ fn walk_of(g: &Game, lot: (f64, f64)) -> Option<(usize, usize)> {
     None
 }
 
-fn walk<'a>(g: &'a Game, lot: (f64, f64)) -> Option<&'a HouseWalk> {
+pub(crate) fn walk<'a>(g: &'a Game, lot: (f64, f64)) -> Option<&'a HouseWalk> {
     walk_of(g, lot).map(|(i, k)| &g.world.slots[i].open[k])
 }
 
 // The homes with rooms round here.
-fn homes(g: &Game) -> Vec<HouseSpec> {
+pub(crate) fn homes(g: &Game) -> Vec<HouseSpec> {
     let mut out = Vec::new();
     for i in 0..g.world.slots.len() {
         for h in g.world.slots[i].open.iter() {
@@ -88,13 +89,13 @@ fn stuff(s: &HouseSpec) -> Option<u8> {
 }
 
 // Puts the player before the house's front, and waits for its rooms.
-fn before(g: &mut Game, s: &HouseSpec) {
+pub(crate) fn before(g: &mut Game, s: &HouseSpec) {
     g.teleport(s.lcx + s.fx * (s.front_b + 150.0), s.lcy + s.fy * (s.front_b + 150.0), 0.0);
     wait(g, 30);
 }
 
 // A home of this stuff that is neither the smallest nor the largest, the player before it; `storeys` 0: of any number. None if none turns up.
-fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
+pub(crate) fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
     let (hx, hy) = (g.ch.x, g.ch.y);
     for n in 0..30 {
         if n > 0 {
@@ -115,14 +116,14 @@ fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
 
 // A column of the ground floor's outer walls: a blow from `p` to `q` at height `z` meets it.
 #[derive(Clone, Copy)]
-struct Column {
-    p: (f64, f64),
-    q: (f64, f64),
-    z: f64,
-    side: i32,
+pub(crate) struct Column {
+    pub(crate) p: (f64, f64),
+    pub(crate) q: (f64, f64),
+    pub(crate) z: f64,
+    pub(crate) side: i32,
 }
 
-fn columns(g: &Game, lot: (f64, f64)) -> Vec<Column> {
+pub(crate) fn columns(g: &Game, lot: (f64, f64)) -> Vec<Column> {
     let mut out: Vec<(Column, f64)> = Vec::new();
     let h = match walk(g, lot) {
         Some(h) => h,
@@ -179,14 +180,14 @@ fn break_at(g: &mut Game, p: [f64; 3], q: [f64; 3], counts: &dyn Fn(i32, usize) 
 }
 
 // Breaks the piece of that column and lets a step pass. False: there was nothing to break.
-fn knock(g: &mut Game, c: &Column) -> bool {
+pub(crate) fn knock(g: &mut Game, c: &Column) -> bool {
     let gave = break_at(g, [c.p.0, c.p.1, c.z], [c.q.0, c.q.1, c.z], &|_side, _floor| true);
     quiet(g);
     gave
 }
 
 // The columns with the four sides taking turns.
-fn round_about(list: &Vec<Column>) -> Vec<Column> {
+pub(crate) fn round_about(list: &Vec<Column>) -> Vec<Column> {
     let mut by: [Vec<Column>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     for c in list.iter() {
         by[c.side as usize].push(*c);
@@ -663,7 +664,7 @@ fn a_log_on_it(c: &mut Check, g: &mut Game) {
     let at = point(&s, 0.5, 1.0, 170.0);
     let z = g.world.footing(at.0, at.1);
     let high = 420.0;
-    let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+    let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None, burnt: false };
     l.rest = g.world.stops_at(&l);
     let before = l.rest;
     g.world.logs.add(l, at.0, at.1);
@@ -980,7 +981,7 @@ fn a_tree_on_it(c: &mut Check, g: &mut Game) {
         let at = point(&s, u, 1.0, out);
         let z = g.world.footing(at.0, at.1);
         let high = 520.0;
-        let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+        let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None, burnt: false };
         l.rest = g.world.stops_at(&l);
         g.world.logs.add(l, at.0, at.1);
         trees += 1;
@@ -1014,6 +1015,46 @@ fn step_time(g: &mut Game, at: (f64, f64)) -> f64 {
         least = f64::min(least, from.elapsed().as_secs_f64() / 30.0);
     }
     least
+}
+
+// What is kept under a house's name goes at once when it comes down: its doors, the broken pieces of its walls, what lay in its furniture. Its name and its
+// middle may be in two chunks.
+fn nothing_kept(c: &mut Check, g: &mut Game) {
+    let chunk = |x: f64| (x / 1000.0).floor();
+    let list = homes(g);
+    let (mut asked, mut apart, mut stay) = (0, 0, 0);
+    for s in list.iter() {
+        let (x, y) = house_centre(s);
+        let split = chunk(x) != chunk(s.lcx) || chunk(y) != chunk(s.lcy);
+        if (!split && asked - apart >= 3) || (split && apart >= 6) {
+            continue;
+        }
+        let (i, k) = match walk_of(g, (s.lcx, s.lcy)) {
+            Some(v) => v,
+            None => continue,
+        };
+        g.world.set_door(DoorAt { slot: i, house: k, n: 0 }, true);
+        let cols = columns(g, (s.lcx, s.lcy));
+        if cols.is_empty() || !knock(g, &cols[0]) {
+            continue;
+        }
+        let name = (s.lcx.floor(), s.lcy.floor());
+        let kept = |g: &Game| {
+            let d = &g.world.doors;
+            let things = survival(g).loot.shelves.houses.iter().filter(|h| (h.hx as f64, h.hy as f64) == name).count();
+            d.list.iter().filter(|r| r.lot_x == s.lcx && r.lot_y == s.lcy).count() + d.holes.iter().filter(|r| r.lot_x == s.lcx && r.lot_y == s.lcy).count() + things
+        };
+        let before = kept(g);
+        if before < 2 || !g.world.raze(s, (g.ch.x, g.ch.y)) {
+            continue;
+        }
+        let doors = g.world.doors.list.iter().any(|r| r.lot_x == s.lcx && r.lot_y == s.lcy) || g.world.doors.holes.iter().any(|r| r.lot_x == s.lcx && r.lot_y == s.lcy);
+        quiet(g);
+        stay += if doors || kept(g) > 0 { 1 } else { 0 };
+        asked += 1;
+        apart += if split { 1 } else { 0 };
+    }
+    c.line(asked >= 3 && apart >= 1 && stay == 0, &format!("{} of {} houses that came down leave something under their name ({} have their name and their middle in two chunks)", stay, asked, apart));
 }
 
 fn cost(c: &mut Check, g: &mut Game) {
@@ -1061,6 +1102,8 @@ pub fn run(c: &mut Check) {
     the_figure_gets_out(c, &mut g);
     let mut g = game();
     a_tree_on_it(c, &mut g);
+    let mut g = game();
+    nothing_kept(c, &mut g);
     let mut g = game();
     cost(c, &mut g);
 }
