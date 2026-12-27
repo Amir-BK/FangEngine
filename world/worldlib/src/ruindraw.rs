@@ -487,6 +487,8 @@ fn ghost(world: &mut World, r: &Ruin) -> Batch {
         }
         _ => town::ghost_house(&mut b, &ctx, &world.pal, r.x, r.y, s, world.doors.worked),
     }
+    // what a tree had broken out of its roof stays out of its pieces
+    crate::roofcut::cut(&mut b, 0, &town::Frame { x: s.lcx - r.x, y: s.lcy - r.y, fx: s.fx, fy: s.fy }, s, &r.roofs);
     b
 }
 
