@@ -20,9 +20,9 @@ use worldlib::keep::ROUND;
 use worldlib::survive_craft::CraftProp;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
-use worldlib::logs::{self, Log};
+use worldlib::logs::{self, Log, Off};
 use worldlib::ruins;
-use worldlib::survive::EventKind;
+use worldlib::survive::{Blow, EventKind};
 use worldlib::survive_harm::{By, Harmed};
 use worldlib::survive_loot::Ground;
 use worldlib::survive_npcs::Newcomer;
@@ -458,7 +458,7 @@ fn the_player(c: &mut Check, g: &mut Game) {
         let down = bring_down(g, &s);
         wait_on(g, 60);
         let lost = had - survival(g).needs.health;
-        ok = ok && down && (lost - cost).abs() < 1.0 && on_top(g) && survival(g).needs.bleeding == 0;
+        ok = ok && down && (lost - cost).abs() < 1.0 && on_top(g) && survival(g).needs.bleeding == 0 && (cost == 0.0 || survival(g).blow == Blow::House);
         told = format!("{}{}{} {:.0} (from {:.0} to {:.0} over the floor)", told, if told.is_empty() { "" } else { ", " }, name, lost, from.2 - ground, g.ch.z - ground);
         survival_mut(g).needs = Needs::new();
         raise(g);
@@ -663,7 +663,7 @@ fn a_log_on_it(c: &mut Check, g: &mut Game) {
     let at = point(&s, 0.5, 1.0, 170.0);
     let z = g.world.footing(at.0, at.1);
     let high = 420.0;
-    let mut l = Log { x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+    let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
     l.rest = g.world.stops_at(&l);
     let before = l.rest;
     g.world.logs.add(l, at.0, at.1);
@@ -980,7 +980,7 @@ fn a_tree_on_it(c: &mut Check, g: &mut Game) {
         let at = point(&s, u, 1.0, out);
         let z = g.world.footing(at.0, at.1);
         let high = 520.0;
-        let mut l = Log { x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+        let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
         l.rest = g.world.stops_at(&l);
         g.world.logs.add(l, at.0, at.1);
         trees += 1;

@@ -33,6 +33,29 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
 5. **It slows, and stops nobody on foot.** One clambers over a log at 0.4 of one's speed and through its crown at 0.6; so do zombies, and nobody needs a way round. Only where a thick trunk lies too high to climb (46 units) and too low to walk under (52) does it stop a body: of 205 trees 4 % of their length, never more than 27 % of one. It stops cars, and shots that go low: cover for who lies or crouches. So a belt of felled trees is worth something and is never a wall that cannot be broken.
 6. **How long.** A log stays as long as its tree is gone: for the session, and beyond it near a base (a line `log` in `fang-base.txt`). At most 120; then the one farthest from the player goes.
 
+### Trees that break, and what they do to a house
+
+Asked for by the owner on 27 December 2026: "trees falling down should have a chance to crack in the middle and break to multiple pieces, would be EXTRA cool if it'd happen where they actually impact the ground or buildings (and if they could BREAK buildings wow that would be sweet, dependong the building I guess, but at least some damage)".
+
+**The trunk breaks where it strikes.** Measured on 550 trees: they are 2 to 29 m tall, half of them over 16 m. On open ground a tree meets it with the last quarter of its length, with the trunk at most 60 cm above it before that; one that falls on a house strikes eaves or ridge at 40 to 90 % of its length.
+
+| What it strikes | Where it breaks | How likely |
+|---|---|---|
+| An edge (eaves, ridge, rock, car, cube, a bank) with more than a fifth of it, and more than 3 m, in the air beyond | just beyond that edge | 0.9; 0.5 for one under 6 m |
+| The ground, with its whole length | between 0.42 and 0.75 of its length | 0 up to 7 m, 0.5 at 16 m, 0.65 at most |
+
+- **A part that breaks off is a log of its own** (`logs.rs`: `part`, `first`, `end`, `off`), with the whole tree's measures, its own lengths and its own place. So it falls, strikes, is clambered over, stops cars and is chopped up by the code that is there. It may break again when it comes down; at most four parts of a tree, none under 2.7 m.
+- **Whether and where is settled when it is cut** (`snaps`), and again when a log falls on or a part breaks off: a break is always between two of its lengths, and how many lengths it has is chosen so that one ends just beyond the edge. So it does not depend on what is loaded when it lands, and a log that is read back is never asked again. All chance is drawn from the tree's place: the same for everybody and in every replay.
+- **How it moves.** Beyond an edge it turns on over it until it meets the roof, the far slope or the ground. If it would hang there steeply it comes off and falls to the ground beyond, or in some cases stays leaning. On level ground both parts jump a little, and the farther one slides on 6 to 22 units and comes to lie askew by 4 to 16 degrees.
+- **What one sees and hears:** a crack, chips, and two torn ends with long splinters of light wood instead of the flat face of a cut.
+- A tree is worth as much wood as before (a piece more or less where it has another number of lengths). 120 trees are kept with all their parts.
+
+**A house takes the blow** (after the houses that come down are merged), in the walls' own measure, rounds (room wall 12, wood 16, render 18, brick 45, concrete 60): `100 * (r / 10)^2 * (length / 700)^2 * 1.5 * (1 - cos lean)`. That is about 25 for a common tree of the forest, 120 for one that stands by a house, 260 for the largest.
+
+1. **The wall under it.** The blow is spent piece by piece from where the trunk strikes, downwards and to the sides: a breach like a V, 1 piece of a wooden wall for a small tree and up to 14 for a large one, 1 to 5 of brick. Concrete only loses its windows.
+2. **The house comes down by its one rule** (`survival::collapse`), which gets a load: the blows of the trees that lie on it, divided by about a quarter of what all its outer walls bear. It groans when it has less than 0.6 of its columns plus the load, and falls under 0.4 plus the load. So a wooden house of one storey falls to one large tree, one of two storeys to two, a brick house hardly ever; and who chops the tree away takes the load off.
+3. **The roof** breaks open along the trunk, as wide as the trunk and 10 to 25 units on each side, with torn edges and broken rafters, and the ceiling of the top storey with it: from the room one sees the sky and the trunk. Roofs of concrete stay whole. Whoever stands under it in the top storey is hit. A slice of its own: fire and explosives need holes in roofs too.
+
 **As built** (26 December 2026). Rules: `survival/src/timber.rs`; where a log is and how it falls: `worldlib/src/logs.rs`; what it hits, chopping it up: `survive_timber.rs`; as something in the way: `logwalk.rs`; one entry for whatever a tree, a fire, a zombie or a car breaks:
 `survive_harm.rs`. Checks: `survivalcheck timber logs treesounds`. What came to it while building:
 

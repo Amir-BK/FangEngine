@@ -4,7 +4,7 @@
 
 use fang::batch::Batch;
 use fang::color::Color;
-use fang::math::{cos, sin, Vec3};
+use fang::math::Vec3;
 
 use crate::logs::{Log, Notch};
 use crate::shapes::{pt, quad_pts};
@@ -18,18 +18,19 @@ const UNDER: Color = Color { r: 150, g: 112, b: 70 };
 
 fn log(out: &mut Batch, l: &Log, ox: f64, oy: f64) {
     // the stump
-    let stand = |h: f64, p: f64, q: f64| -> Vec3 { pt(l.x - ox + l.ux * p - l.uy * q, l.z + h, l.y - oy + l.uy * p + l.ux * q) };
-    beam(out, &stand, -3.0, l.cut, l.r * 0.95, 0.0, 0.0, BARK);
-    beam(out, &stand, l.cut, l.cut + 0.6, l.r * 0.8, 0.0, 0.0, WOOD);
+    if l.part == 0 {
+        let stand = |h: f64, p: f64, q: f64| -> Vec3 { pt(l.x - ox + l.ux * p - l.uy * q, l.z + h, l.y - oy + l.uy * p + l.ux * q) };
+        beam(out, &stand, -3.0, l.cut, l.r * 0.95, 0.0, 0.0, BARK);
+        beam(out, &stand, l.cut, l.cut + 0.6, l.r * 0.8, 0.0, 0.0, WOOD);
+    }
     if l.is_stump() {
         return;
     }
-    let lean = l.lean() as f32;
-    let (s, c) = (sin(lean) as f64, cos(lean) as f64);
+    let lie = l.now();
     // a point `h` up the trunk, `q` to its side and `p` before it
     let at = |h: f64, p: f64, q: f64| -> Vec3 {
-        let m = l.point(h);
-        pt(m[0] - ox + l.ux * c * p - l.uy * q, m[2] - s * p, m[1] - oy + l.uy * c * p + l.ux * q)
+        let m = lie.point(h);
+        pt(m[0] - ox + lie.ux * lie.up * p - lie.uy * q, m[2] - lie.out * p, m[1] - oy + lie.uy * lie.up * p + lie.ux * q)
     };
     for k in 0..l.n {
         if !l.has(k) {
