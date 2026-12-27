@@ -63,6 +63,10 @@ pub const DOUSED: (f64, f64) = (8.0, 28.0);
 pub const WATER_REACH: f64 = 70.0;
 pub const WET: f64 = 60.0;
 
+// A burning house is seen and heard: every so many seconds, from so far at most, when a third of it or more burns.
+pub const ROARS: f64 = 4.0;
+pub const ROAR: f64 = 900.0;
+
 pub const MOST: usize = 160; // parts that burn at once,
 pub const HOUSES: usize = 3; // and houses; what is over that waits
 pub const SPARE: usize = 1000; // with no more changes than these left in a world nothing more catches outdoors

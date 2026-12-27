@@ -276,6 +276,16 @@ impl Blaze {
         self.houses.iter().position(|h| h.smoke >= blaze::THICK && z > h.low_z - UNDER && z < h.spec.top() - 10.0 && housechange::over(&h.spec, x, y, 0.0))
     }
 
+    // How many parts of the house of this lot burn.
+    pub fn alight_in(&self, lot: (f64, f64)) -> usize {
+        self.parts.iter().filter(|p| p.alight() && p.lot() == Some(lot)).count()
+    }
+
+    // Is (x, y) in a house with a part alight, or by its walls?
+    pub fn burns_at(&self, x: f64, y: f64) -> bool {
+        self.houses.iter().any(|h| housechange::over(&h.spec, x, y, 10.0) && self.alight_in((h.spec.lcx, h.spec.lcy)) > 0)
+    }
+
     pub fn house(&self, lot: (f64, f64)) -> Option<&House> {
         self.houses.iter().find(|h| h.is(lot))
     }
@@ -569,6 +579,7 @@ impl Survival {
             let _ = self.blaze.trees.remove(0);
         }
         self.blaze_hot(s, world);
+        self.blaze_others();
         if !self.blaze.any() {
             return;
         }
@@ -624,6 +635,32 @@ impl Survival {
         if tick % SECOND == 0 && self.blaze.parts.iter().any(|p| p.alight()) {
             self.blaze_cars(world);
             self.blaze_sets_off(world);
+        }
+    }
+
+    // What the others make of it: the dead hear a house that burns and come to see; people who are not the player take what burns for walls on their ways.
+    fn blaze_others(&mut self) {
+        if self.blaze.tick % SECOND == 0 {
+            self.npcs.ways.hot.clear();
+            if self.npcs.on {
+                for p in self.blaze.parts.iter().filter(|p| p.alight()) {
+                    let mut o = Obstacle::new(KIND_CAMP);
+                    (o.x, o.y, o.ux, o.uy, o.hu, o.hv) = (p.at[0], p.at[1], p.u.0, p.u.1, p.half.0, p.half.1);
+                    (o.z0, o.top) = (p.at[2], p.at[2] + p.high);
+                    self.npcs.ways.hot.push(o);
+                }
+            }
+        }
+        if self.blaze.tick % (blaze::ROARS * SECOND as f64) as u32 == 0 {
+            for k in 0..self.blaze.houses.len() {
+                let h = self.blaze.houses[k];
+                let n = self.blaze.alight_in((h.spec.lcx, h.spec.lcy));
+                if n > 0 {
+                    let share = n as f64 / (h.along as f64 * h.deep as f64 * h.storeys as f64);
+                    let (x, y) = to_world(&h.spec, h.spec.shift, h.spec.front_b - h.spec.d * 0.5);
+                    self.foes.noise(x, y, h.spec.base, blaze::ROAR * (0.3 + 2.1 * share).min(1.0));
+                }
+            }
         }
     }
 

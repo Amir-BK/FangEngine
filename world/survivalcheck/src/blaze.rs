@@ -783,6 +783,58 @@ fn kept_black(c: &mut Check) {
     c.line(burnt(&g) > 0.0 && (burnt(&h) - burnt(&g)).abs() < 1.0e-9, &format!("and how much of a ruin had burnt ({:.1}%)", burnt(&g) * 100.0));
 }
 
+// The dead hear a house that burns, and a person who is in it gets out.
+fn others(c: &mut Check) {
+    let mut g = game();
+    let s = match home(&mut g, breaking::SIDING, 2) {
+        Some(s) => s,
+        None => return c.line(false, "there is a wooden house"),
+    };
+    list_house(&mut g, &s);
+    let held: Vec<(usize, f64)> = storey(&g, &s, 0, 10.0).into_iter().take(8).collect();
+    let (mx, my) = to_world(&s, s.shift, s.front_b - s.d * 0.5);
+    let far = (g.ch.x, g.ch.y, g.ch.z);
+    let place = |d: f64| to_world(&s, s.shift, s.front_b + d);
+    let mut ids = Vec::new();
+    for d in [650.0, 1500.0] {
+        let (x, y) = place(d);
+        let z = g.world.footing(x, y);
+        ids.push(survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false));
+    }
+    let came = |g: &Game, id: u32| survival(g).foes.list.iter().find(|q| q.id == id).map_or(0.0, |q| ((q.x - mx) * (q.x - mx) + (q.y - my) * (q.y - my)).sqrt());
+    let was = (came(&g, ids[0]), came(&g, ids[1]));
+    held_for(&mut g, 12 * 60, far, &held);
+    let now = (came(&g, ids[0]), came(&g, ids[1]));
+    c.line(was.0 - now.0 > 80.0 && (was.1 - now.1).abs() < 130.0, &format!("a zombie twenty metres from a house that burns comes ({:.0} units nearer), one forty-five off does not ({:.0})", was.0 - now.0, was.1 - now.1));
+    survival_mut(&mut g).foes.list.clear();
+    let floor = survival(&g).blaze.parts[room(&g, &s, 0, 0, 0)].at;
+    {
+        let sv = survival_mut(&mut g);
+        sv.npcs.on = true;
+        sv.npcs.ghost = true;
+        sv.npcs.comes.on = false;
+    }
+    let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Veteran, band: 0, number: 0, at: floor, indoors: true, yaw: 0.0, kit: false };
+    let npc = match g.survival.as_mut() {
+        Some(sv) => sv.npc_spawn(&g.world, who),
+        None => 0,
+    };
+    let inside = |g: &Game| survival(g).npcs.at(npc).map_or(false, |i| {
+        let p = survival(g).npcs.list[i].place();
+        worldlib::housechange::over(&s, p[0], p[1], 0.0)
+    });
+    let began = inside(&g);
+    let burning: Vec<(usize, f64)> = vec![(room(&g, &s, 1, 0, 1), 10.0)];
+    let mut out = 0.0;
+    for n in 0..(20 * 60) {
+        held_for(&mut g, 1, far, &burning);
+        if out == 0.0 && !inside(&g) {
+            out = n as f64 / 60.0;
+        }
+    }
+    c.line(began && out > 0.0 && !inside(&g), &format!("a person who is in a house that catches gets out of it ({:.0} s)", out));
+}
+
 // Water on what burns: with E, from near, when E would do nothing else.
 fn water_on_it(c: &mut Check) {
     let mut g = game();
@@ -1001,6 +1053,7 @@ pub fn run(c: &mut Check) {
     black_trees(c);
     water_on_it(c);
     rain(c);
+    others(c);
     left_behind(c);
     kept_black(c);
     twice(c);
