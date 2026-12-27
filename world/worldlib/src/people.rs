@@ -247,7 +247,7 @@ impl Outfit {
             hair_color: 0,
             skin: 0,
             vest: VEST_NONE,
-            body: BODY_CLASSIC,
+            body: BODY_MAN,
             beard: BEARD_NONE,
         }
     }
@@ -279,6 +279,7 @@ impl Outfit {
             return None;
         }
         let vest = if b.len() > 8 { b[8] } else { VEST_NONE };
+        // (without one it is an older game's, and he looks as he does there)
         let body = if b.len() > 9 { b[9] } else { BODY_CLASSIC };
         let beard = if b.len() > 10 { b[10] } else { BEARD_NONE };
         let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest, body: body, beard: beard };
@@ -292,18 +293,25 @@ impl Outfit {
         let mut g = h.wrapping_add(0x7f4a7c15).wrapping_mul(0x85ebca6b);
         g = (g ^ (g >> 13)).wrapping_mul(0xc2b2ae35);
         g ^= g >> 16;
+        let mut k = g.wrapping_add(0x3c6ef372).wrapping_mul(0x85ebca6b);
+        k = (k ^ (k >> 13)).wrapping_mul(0xc2b2ae35);
+        k ^= k >> 16;
+        // a man or a woman, as often the one as the other; every second man is shaven
+        let woman = k & 1 == 1;
+        let hair = ((g >> 8) & 255) as u8 % HAIR_COUNT;
+        let beard = if woman || k & 2 == 0 { BEARD_NONE } else { ((k >> 8) & 255) as u8 % BEARD_COUNT };
         Outfit {
             top: (h & 255) as u8 % TOP_CHOICES,
             top_color: ((h >> 8) & 255) as u8 % TOP_COLOR_COUNT,
             pants: ((h >> 16) & 255) as u8 % PANTS_CHOICES,
             pack: ((h >> 24) & 255) as u8 % PACK_COUNT,
             hat: (g & 255) as u8 % HAT_COUNT,
-            hair: ((g >> 8) & 255) as u8 % HAIR_COUNT,
+            hair: if woman && hair == HAIR_BALD { HAIR_LONG } else { hair },
             hair_color: ((g >> 16) & 255) as u8 % HAIR_COLOR_COUNT,
             skin: ((g >> 24) & 255) as u8 % SKIN_COUNT,
             vest: VEST_NONE,
-            body: BODY_CLASSIC, // (until the clothes are drawn for the planar bodies too)
-            beard: BEARD_NONE,
+            body: if woman { BODY_WOMAN } else { BODY_MAN },
+            beard: beard,
         }
     }
 

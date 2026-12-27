@@ -75,6 +75,8 @@ fn choices(set: i32) -> Vec<[u8; 11]> {
         9 => (0..5).map(|k| [1 + k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
         // the classic figure in its widest
         10 => vec![[0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1], [1, 0, 1, 0, 0, 1, 0, 1, 3, 3, 1]],
+        // strangers, as the game makes them up
+        11 | 12 => (0..5).map(|k| { let o = worldlib::npcshow::looks(k + 5 * (set as u32 - 11)); [o.body, o.hair, o.beard, o.hair_color, o.skin, o.top_color, o.top, o.pants, o.pack, o.hat, o.vest] }).collect(),
         _ => vec![plain([1, 0, 1, 0, 0, 1]), plain([2, 2, 0, 0, 0, 2])],
     }
 }
