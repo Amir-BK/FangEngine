@@ -383,6 +383,14 @@ impl Console {
                 };
                 self.say(&said);
             }
+            "burn" => {
+                let said = match game.survival.as_mut() {
+                    Some(_) if game.led.is_some() => "not in a shared world".to_string(),
+                    Some(s) => s.burn_word(&game.world, line.trim()[4..].trim(), eye, dir),
+                    None => "only in survival".to_string(),
+                };
+                self.say(&said);
+            }
             "raze" => {
                 if game.led.is_some() {
                     self.say("not in a shared world");

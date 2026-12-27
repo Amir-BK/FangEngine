@@ -41,6 +41,7 @@ use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
 use crate::survive_blast::Blasts;
+use crate::survive_blaze::Blaze;
 use crate::survive_fire::Fires;
 use crate::survive_stalk::Stalk;
 use crate::survive_window::Leap;
@@ -118,6 +119,7 @@ pub enum EventKind {
     Bounces,      // something thrown strikes a wall or the ground: how fast it came
     Beeps,        // a charge or a pipe bomb burns down: seconds left
     Explodes,     // something goes up: what (survival::blast's kinds)
+    Catches,      // something catches fire: what it is made of (survival::breaking's kinds), x y z is its middle
     TooFast,      // F in a car that rolls
     Spoils,       // so many rounds from the bonnet, for a row of road kills
     Stalker,      // the player sees the one that follows, for the `amount`-th time
@@ -413,6 +415,7 @@ pub struct Survival {
     siren_left: f64,
     pub fires: Fires,
     pub blasts: Blasts,
+    pub blaze: Blaze,
     pub signal: Signal, // the radio tower's (survive_signal.rs)
     siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
@@ -543,6 +546,7 @@ impl Survival {
             siren_left: 0.0,
             fires: Fires::new(),
             blasts: Blasts::new(),
+            blaze: Blaze::new(),
             signal: Signal::new(),
             siren_t: 0.0,
             streak: 0,
@@ -813,6 +817,7 @@ impl Survival {
         let out = self.arm_step(&s, world, arm, input.keys & KEY_G != 0, clicked & BUTTON_RIGHT != 0, input.wheel);
         self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
         self.blast_step(&s, world, out);
+        self.blaze_step(&s, world);
         self.door = None;
         self.loot_keep(world, dt);
         if !self.dead {

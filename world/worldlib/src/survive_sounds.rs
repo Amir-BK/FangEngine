@@ -268,6 +268,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Bounces => "bounces",
         EventKind::Beeps => "beeps",
         EventKind::Explodes => "explodes",
+        EventKind::Catches => "catches",
         EventKind::Decoy => "decoy",
         EventKind::Stalker => "stalker",
         EventKind::StalkerComes => "stalker comes",
@@ -650,6 +651,7 @@ impl Once {
             EventKind::Bursts => {
                 self.ring(game, "fire", "bottle", chest, 12.0, 1.0);
             }
+            EventKind::Catches => {} // (it has no sound yet)
             EventKind::Explodes => {
                 // (a stand-in, until it has a sound of its own)
                 self.ring(game, "fire", "bottle", chest, 60.0, 1.0);

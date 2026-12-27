@@ -482,6 +482,9 @@ impl Survival {
 
     pub(crate) fn gone(&mut self, stuff: u8, size: f64, at: [f64; 3]) {
         self.breaking.broken += 1;
+        if self.breaking.by == Some(By::Fire) && stuff != breaking::WINDOW {
+            return; // (it is the fire that is heard)
+        }
         self.event(EventKind::Breaks, at[0], at[1], at[2], stuff as f64);
         let far = breaking::CRASH * size.max(1.0);
         match self.breaking.by {
@@ -503,6 +506,9 @@ impl Survival {
 
     // What can be picked up of it. `z`: about the height it lies at.
     pub(crate) fn leave(&mut self, world: &World, stuff: u8, size: f64, x: f64, y: f64, z: f64) {
+        if self.breaking.by == Some(By::Fire) {
+            return;
+        }
         let list = breaking::remains(stuff, size);
         for k in 0..list.len() {
             let (id, count) = list[k];

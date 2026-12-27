@@ -41,18 +41,29 @@ pub struct DoorRecord {
     pub mends: u8,
 }
 
+// A part of a house that has burnt (survive_blaze.rs): it is black, and does not burn again.
+#[derive(Clone, Copy)]
+pub struct Burnt {
+    pub lot_x: f64,
+    pub lot_y: f64,
+    pub floor: u8, // which part it is: survive_blaze::House
+    pub i: u8,
+    pub j: u8,
+}
+
 pub struct Doors {
     pub worked: bool, // doors are shut at first and can be worked; off: they all stand open for good
     pub full: f64,    // what a door bears
     pub list: Vec<DoorRecord>,
     pub wrecks: Vec<Wreck>,   // the furniture that was struck or broken (wreck.rs),
     pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs),
-    pub forts: Vec<Fort>,     // and what the houses are made fast with (survive_fortify.rs)
+    pub forts: Vec<Fort>,     // what the houses are made fast with (survive_fortify.rs)
+    pub burnt: Vec<Burnt>,    // and what of them has burnt
 }
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() }
+        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new(), burnt: Vec::new() }
     }
 
     // Every house as it was made.
@@ -61,6 +72,7 @@ impl Doors {
         self.wrecks.clear();
         self.holes.clear();
         self.forts.clear();
+        self.burnt.clear();
     }
 
     // What is kept of the house of this lot goes.
@@ -69,6 +81,20 @@ impl Doors {
         self.wrecks.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.holes.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.forts.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+        self.burnt.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+    }
+
+    pub fn is_burnt(&self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
+        self.burnt.iter().any(|b| b.lot_x == lot_x && b.lot_y == lot_y && b.floor == floor && b.i == i && b.j == j)
+    }
+
+    // This part of a house is black from now on. False: it was already.
+    pub(crate) fn burns(&mut self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
+        if self.is_burnt(lot_x, lot_y, floor, i, j) {
+            return false;
+        }
+        self.burnt.push(Burnt { lot_x: lot_x, lot_y: lot_y, floor: floor, i: i, j: j });
+        true
     }
 
     pub fn find(&self, s: &HouseSpec, n: usize) -> Option<usize> {

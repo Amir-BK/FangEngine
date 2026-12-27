@@ -240,6 +240,7 @@ impl Game {
             }
             s.collapse.mix(&mut m);
             s.blasts.mix(&mut m);
+            s.blaze.mix(&mut m);
             out[3] = m.get();
 
             let mut m = Mix::new();

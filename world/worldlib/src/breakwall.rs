@@ -171,6 +171,41 @@ impl HouseWalk {
         out
     }
 
+    // Every piece the walls break in (as piece_at has them), with what it is made of, windows among them.
+    pub(crate) fn each_piece(&self, out: &mut Vec<(Cut, u8)>) {
+        for i in 0..self.walls.len() {
+            let stuff = match self.wall_stuff(i) {
+                Some(k) => k,
+                None => continue,
+            };
+            let w = self.walls[i];
+            let (_u0, _u1, q0, q1) = self.run_of(i);
+            let (z0, z1) = (self.floor_z(w.floor), self.ceil_z(w.floor));
+            let rows = ((z1 - z0) / ROW).round().max(1.0);
+            let side = self.side_of(i);
+            let mut last = self.cuts.len(); // the window of the column before
+            for (lo, hi, window) in self.columns(i).iter() {
+                let c = Cut { floor: w.floor, door: false, front: false, along_i: w.along_i, lo: *lo, hi: *hi, t0: q0, t1: q1, z0: z0, z1: z1, side: side };
+                match window {
+                    Some(n) => {
+                        let win = self.cuts[*n];
+                        if *n != last {
+                            last = *n;
+                            out.push((win, breaking::WINDOW));
+                        }
+                        out.push((Cut { z1: win.z0, ..c }, stuff));
+                        out.push((Cut { z0: win.z1, ..c }, stuff));
+                    }
+                    None => {
+                        for k in 0..(rows as i32) {
+                            out.push((Cut { z0: z0 + (z1 - z0) * k as f64 / rows, z1: z0 + (z1 - z0) * (k as f64 + 1.0) / rows, ..c }, stuff));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // The piece of wall i at `u` along it and the height z, and whether it is the window itself.
     fn piece_at(&self, i: usize, u: f64, z: f64) -> Option<(Cut, bool)> {
         let w = self.walls[i];

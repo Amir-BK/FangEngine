@@ -23,6 +23,7 @@ use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_foes::wall_radius;
+use crate::survive_harm::By;
 use crate::survive_loot::{slab, Ground};
 use crate::world::World;
 
@@ -528,6 +529,14 @@ impl Survival {
         }
         self.debris.burst(at, way, 2, 4.0, stuff);
         self.camp_wear(world, id, part * camp::bears(kind));
+    }
+
+    // Thing `id` has burnt.
+    pub(crate) fn camp_burns(&mut self, world: &mut World, id: u32) {
+        let left = self.craft.prop(id).map_or(0.0, |p| p.hp);
+        self.breaking.by = Some(By::Fire);
+        self.camp_wear(world, id, left + 1.0);
+        self.breaking.by = None;
     }
 
     // Takes so much of what thing `id` bears; at nothing it is gone, and what was in it lies there.

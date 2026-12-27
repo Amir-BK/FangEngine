@@ -8,6 +8,7 @@ mod ballistics;
 mod director;
 mod boats;
 mod blast;
+mod blaze;
 mod breaking;
 mod building;
 mod craft;
@@ -100,6 +101,7 @@ fn main() {
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("blast") { blast::run(&mut c); }
+    if part("blaze") { blaze::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
     if part("logs") { logs::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }

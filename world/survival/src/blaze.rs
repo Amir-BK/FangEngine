@@ -1,0 +1,115 @@
+// blaze - the pure rules of fire that goes from thing to thing (docs/design/destruction.md, "Fire"): what burns and for how long, how much warmth one part gives
+// another, across a gap, up or down and with the wind, what rain takes of it, and when a piece of wall has burnt through. Which parts there are and what
+// becomes of them is worldlib's (survive_blaze.rs). Ours, not ZombieGame's.
+
+use crate::breaking;
+
+pub const ROOM: f64 = 130.0; // game units: a house burns in parts about so wide and so long, each a storey high,
+pub const HOUSE: f64 = 170.0; // and each for so many seconds
+pub const LOG: f64 = 60.0; // a length of a felled tree
+pub const TREE: f64 = 40.0; // a tree of common size
+
+pub const CATCH: f64 = 14.0; // seconds after which what is beside a part in full flames burns too
+pub const POOL: f64 = 5.0; // and what stands in burning petrol
+const ABOVE: f64 = 3.0; // so many times as much warmth goes straight up,
+const BELOW: f64 = 0.35; // down,
+const ABOVE_BESIDE: f64 = 0.8; // up and to the side,
+const BELOW_BESIDE: f64 = 0.1; // and down and to the side
+const LOWER: f64 = 0.6; // across a gap to what is a storey lower
+const COOLS: f64 = 1.0 / 50.0; // of the warmth that sets it alight a part loses this much a second
+const SOFT: f64 = 55.0; // across a gap this wide comes half of it
+const LEAST: f64 = 0.1; // what is less than this part of what cools away is nothing
+const WIND: f64 = 1.5; // so much more of it, and across gaps so much wider, with a wind of full strength
+const DRAUGHT: f64 = 0.6; // the same within a house
+const RISES: f64 = 8.0; // seconds until a part is in full flames
+const FADES: f64 = 0.3; // the last share of its time, in which it burns lower,
+const EMBERS: f64 = 0.15; // down to this
+pub const SHELL: f64 = 0.12; // of the warmth outside this gets in through the windows of a house of brick, plaster or concrete, and out of it
+pub const SOOT: f64 = 40.0; // seconds after which a part of a house is black, and does not burn a second time
+const BURNT: f64 = 0.5; // of its part's time, after which the first pieces of a wooden wall have burnt through
+
+pub const MOST: usize = 160; // parts that burn at once,
+pub const HOUSES: usize = 3; // and houses; what is over that waits
+pub const SPARE: usize = 1000; // with no more changes than these left in a world nothing more catches outdoors
+
+pub const SPARKS_FROM: f64 = 0.4; // the wind that carries sparks,
+pub const SPARKS_FAR: (f64, f64) = (330.0, 830.0); // so far (10 to 25 m),
+pub const SPARKS_EVERY: f64 = 12.0; // about one in so many seconds from a part in full flames, in a wind of full strength,
+pub const SPARKS_ASIDE: f64 = 0.35; // up to this many radians off the wind's way
+
+pub const SMOKE_FROM: usize = 3; // parts alight in a house after which there is smoke in it,
+pub const SMOKE: f64 = 2.0; // which takes this much health a second from who stands upright
+
+// Seconds a thing burns, 0 of what does not. `size`: a tree's (breaking::tree_size).
+pub fn lasts(stuff: u8, size: f64) -> f64 {
+    match stuff {
+        breaking::LEAVES | breaking::PLANKS | breaking::JOINERY | breaking::CLOTH | breaking::TRINKET => 20.0,
+        breaking::DOOR | breaking::SHED | breaking::WINDOW => 35.0,
+        breaking::SIDING | breaking::PARTITION => HOUSE,
+        breaking::TREE => TREE * size,
+        _ => 0.0,
+    }
+}
+
+// How much of the warmth that reaches it a thing takes up: what is green is slow to catch, so a wood does not go up for one tree in calm weather.
+pub fn takes(stuff: u8) -> f64 {
+    match stuff {
+        breaking::TREE => 0.6,
+        breaking::LEAVES => 0.7,
+        _ => 1.0,
+    }
+}
+
+// How high it burns, 0 to 1, so many seconds after it caught.
+pub fn vigour(age: f64, lasts: f64) -> f64 {
+    if age < 0.0 || age >= lasts {
+        return 0.0;
+    }
+    (age / RISES).min(1.0) * ((lasts - age) / (FADES * lasts)).max(EMBERS).min(1.0)
+}
+
+fn blown(along: f64, most: f64) -> f64 {
+    if along > 0.0 { 1.0 + most * along } else { 1.0 / (1.0 - along) }
+}
+
+// The warmth a part in full flames gives another each second, in shares of what sets that alight, across a gap in the open. `along`: the wind's strength on
+// the way from the one to the other, below 0 against it. `lower`: the other is a storey or more below it.
+pub fn across(gap: f64, along: f64, lower: bool) -> f64 {
+    let w = blown(along, WIND);
+    let far = gap / (SOFT * w);
+    let gives = w / (1.0 + far * far) / CATCH * if lower { LOWER } else { 1.0 };
+    if gives < COOLS * LEAST { 0.0 } else { gives }
+}
+
+// How far from a part something can get warmth from it, along that wind.
+pub fn reach(along: f64) -> f64 {
+    let w = blown(along, WIND);
+    SOFT * w * (w / CATCH / (COOLS * LEAST) - 1.0).max(0.0).sqrt()
+}
+
+// The same between two parts that touch. `up`: the other is above it (1), below it (-1) or level with it (0); `beside`: not straight above or below.
+pub fn within(up: i32, beside: bool, along: f64) -> f64 {
+    let k = if up == 0 { 1.0 } else if up > 0 { if beside { ABOVE_BESIDE } else { ABOVE } } else if beside { BELOW_BESIDE } else { BELOW };
+    let w = if along > 0.0 { 1.0 + DRAUGHT * along } else { 1.0 / (1.0 - 0.4 * along) };
+    k * w / CATCH
+}
+
+// Does a part give off a spark in this second? `wind`: its strength; `draw`: 0 to 1.
+pub fn sparks(vigour: f64, wind: f64, rain: f64, draw: f64) -> bool {
+    wind >= SPARKS_FROM && draw * SPARKS_EVERY < vigour * wind * dry(rain)
+}
+
+// What rain leaves of it in the open: nothing from half strength on.
+pub fn dry(rain: f64) -> f64 {
+    (1.0 - 2.0 * rain).max(0.0).min(1.0)
+}
+
+// The warmth of a part after dt seconds in which it got `gets` a second. At 1 it burns.
+pub fn warms(heat: f64, gets: f64, dt: f64) -> f64 {
+    (heat + (gets - COOLS) * dt).max(0.0)
+}
+
+// When a piece of a wooden wall has burnt through, as a share of its part's time. `draw`: the piece's own, 0 to 1.
+pub fn through(draw: f64) -> f64 {
+    BURNT + (1.0 - BURNT) * draw
+}
