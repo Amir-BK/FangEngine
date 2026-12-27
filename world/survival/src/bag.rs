@@ -512,6 +512,7 @@ impl Bag {
                 }
             }
         }
+        self.bind_first(what); // (one that is filled is a drink, and gets a free key like one that is found)
     }
 
     // Something that water goes into, and what it is then: a canteen before a bottle, one that is begun before an empty one.

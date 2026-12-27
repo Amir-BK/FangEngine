@@ -656,6 +656,17 @@ fn vessels(c: &mut Check) {
     tap(&mut g, KEY_E);
     c.line(words == "Fill the canteen (7 of 10)" && then == "Fill the bottle (3 of 10)" && last == "Drink rain water (1 of 10)", "E says what it will fill, or that one drinks");
     c.line(full && all && dry && water(&g) == 0.0 && survival(&g).needs.water > 45.0 && survival(&g).bag.hot[0] == Some(item::CANTEEN), "the canteen is filled first, then the bottle, and what is left is drunk");
+    // one who has found nothing but empties
+    let mut g = start();
+    let _ = set(&mut g, PROP_BARREL, 60.0);
+    survival_mut(&mut g).bag.add(item::EMPTY_BOTTLE, 1);
+    if let Some(s) = survival_mut(&mut g).camp.stores.first_mut() {
+        s.water = 2.0;
+    }
+    let before = survival(&g).key_of(item::Kind::Drink);
+    calm(&mut g, 0, 2);
+    tap(&mut g, KEY_E);
+    c.line(before.is_none() && survival(&g).key_of(item::Kind::Drink).is_some(), "a bottle that is filled gets a key, as one that is found");
     // out of a pack that lies there
     let mut g = start();
     let (x, y, z) = (survival(&g).player.x, survival(&g).player.y, survival(&g).player.z);
