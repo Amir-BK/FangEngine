@@ -54,6 +54,7 @@ mod roads;
 mod roofs;
 mod siege;
 mod rooflook;
+mod ragged;
 mod rounds;
 mod ruinlook;
 mod royale;
@@ -120,6 +121,7 @@ fn main() {
     if std::env::args().any(|a| a == "roofsurvey") { roofs::survey(&mut c); }
     if std::env::args().any(|a| a == "rooftable") { roofs::table(&mut c); }
     if part("rooflook") { rooflook::run(&mut c); }
+    if part("ragged") { ragged::run(&mut c); }
     if part("logs") { logs::run(&mut c); }
     if part("knocks") { knocks::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
