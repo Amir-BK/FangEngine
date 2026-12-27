@@ -617,6 +617,12 @@ impl World {
         self.drop_all();
     }
 
+    // How far the buildings of the richer look have gone down, 0 (kept) to 100 (upkeep.rs); every chunk is dropped.
+    pub fn set_decay(&mut self, decay: u8) {
+        self.pal.decay = decay.min(100);
+        self.drop_all();
+    }
+
     // Tall branching trees in place of the plain ones, with the richer look (Pal::forest); every chunk is dropped.
     pub fn set_forest(&mut self, on: bool) {
         self.pal.forest = on && self.pal.rich;

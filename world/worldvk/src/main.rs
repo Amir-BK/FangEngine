@@ -1437,6 +1437,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
+        // FANG_DECAY=0 to 100: how far the buildings have gone down, from well kept to left for years (worldlib's upkeep.rs)
+        if let Some(n) = env_number("FANG_DECAY") {
+            game.world.set_decay(n.max(0).min(100) as u8);
+        }
         game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);

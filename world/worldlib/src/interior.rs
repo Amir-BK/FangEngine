@@ -22,6 +22,7 @@ use crate::shapes::{quad_pts, tri_pts};
 use crate::sites;
 use crate::stairlooks;
 use crate::town::{weathered, Frame, HouseSpec};
+use crate::upkeep;
 use crate::walls;
 
 pub(crate) const FACE_A: usize = 0; // a face across `a`, one across `f`, a level one
@@ -487,6 +488,17 @@ pub(crate) fn window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, c: &Cu
         let (u0, u1) = (if p == 0 { lo + w } else { u0 + 1.6 }, if p + 1 == panes { hi - w } else { u1 - 1.6 });
         if split || p == 0 {
             bar(b, u0, u1, rail, rail + 2.0, [false, false, true, true]);
+        }
+        if !upkeep::left(pal) && roompaint::chance(s, c.floor, u0 + c.t0, 7443) >= 0.6 * upkeep::wear(pal) {
+            // a whole pane, seen from both sides
+            let v = v_out - out * 4.7;
+            b.mat = MAT_GLASS;
+            b.grain = roompaint::SPLINTERS;
+            for side in [-1.0, 1.0] {
+                quad_pts(b, at(u0, v, z0 + w), at(u1, v, z0 + w), at(u1, v, z1 - w), at(u0, v, z1 - w), at((u0 + u1) * 0.5, v + side * 4.0, z0 + w), pal.glass);
+            }
+            b.grain = GRAIN_NONE;
+            continue;
         }
         // splinters of glass in the corners, seen from both sides
         let k = roompaint::chance(s, c.floor, u0 + c.t0, 7442);

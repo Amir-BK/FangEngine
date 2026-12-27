@@ -1265,10 +1265,13 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         let (spec, px, py) = list[k];
         if px >= x_lo && px < x_hi && py >= y_lo && py < y_hi {
             let first = b.colors.len();
+            let own = crate::upkeep::own(pal, spec.lcx, spec.lcy);
+            let pal = own.as_ref().unwrap_or(pal);
             draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
             if detail {
                 crate::screens::collect(b, first, x_lo, y_lo, Some(&spec), screens);
             }
+            crate::upkeep::mark(b, first, pal);
         }
         crate::civic::rooftop_collision(&spec, obs);
         crate::premises::forecourt_collision(&spec, obs);

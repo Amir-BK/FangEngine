@@ -273,6 +273,9 @@ fn lay(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal:
     if (s.x-ox-500.0).abs().max((s.y-oy-500.0).abs()) > s.half+800.0 || s.kind == WATCH {
         return;
     }
+    let first = b.colors.len();
+    let own = crate::upkeep::own(pal, s.x, s.y);
+    let pal = own.as_ref().unwrap_or(pal);
     let mut yard = Yard { s: s, ox: ox, oy: oy, obs: Vec::new(), far: far, rich: pal.rich };
     if s.kind == MEMORIAL {
         crate::memorial::add(b, obs, lift, s, pal, ox, oy, face);
@@ -340,4 +343,5 @@ fn lay(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal:
         obs.push(yard.obs[k]);
     }
     b.mat = MAT_PLAIN;
+    crate::upkeep::mark(b, first, pal);
 }

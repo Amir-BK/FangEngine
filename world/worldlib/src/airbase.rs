@@ -393,7 +393,11 @@ pub(crate) fn add_huts(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, ox: f
     huts(&ctx.air, af, &mut specs);
     for i in 0..specs.len() {
         if owns(specs[i].lcx, specs[i].lcy, ox, oy) {
+            let first = b.colors.len();
+            let own = crate::upkeep::own(pal, specs[i].lcx, specs[i].lcy);
+            let pal = own.as_ref().unwrap_or(pal);
             sites::add_hut(b, ctx, pal, ox, oy, &specs[i], ask, open);
+            crate::upkeep::mark(b, first, pal);
         }
     }
 }

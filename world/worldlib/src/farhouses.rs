@@ -156,7 +156,10 @@ fn house(s: &HouseSpec, ground: f64, pal: &Pal) -> Block {
     let (dx, dy, along, across) = if along_lateral { (-s.fy, s.fx, s.w, s.d) } else { (s.fx, s.fy, s.d, s.w) };
     let mut c = crate::civic::wall_colour(pal, s);
     if pal.rich && wall_material(s) == MAT_BRICK {
-        c = Color::rgb(c.scaled(0.741).r, c.scaled(0.713).g, c.scaled(0.692).b); // look.frag's bricks seen from afar (far_brick), as rooms.glsl has aged them
+        // (one that is looked after keeps the bricks' own colour)
+        let own = crate::upkeep::own(pal, s.lcx, s.lcy);
+        let up = 1.0 - crate::upkeep::wear(own.as_ref().unwrap_or(pal)) as f32;
+        c = Color::rgb(c.scaled(0.741 + 0.25 * up).r, c.scaled(0.713 + 0.14 * up).g, c.scaled(0.692 + 0.10 * up).b); // look.frag's bricks seen from afar (far_brick), as rooms.glsl has aged them
     }
     Block { x: cx, y: cy, dx: dx, dy: dy, along: code(along, DIM_MIN, DIM_STEP), across: code(across, DIM_MIN, DIM_STEP), storeys: (s.storeys - 1).max(0).min(2) as u32, section: s.civic == worldgen::outposts::WATCH, rise: far_rise(s), floor: s.base - 10.0, ground: ground, wall: [c.r, c.g, c.b], roof: s.ri }
 }

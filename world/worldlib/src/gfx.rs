@@ -25,9 +25,12 @@ fn encode(c: f64) -> f64 {
     1.055 * ((lo + hi) * 0.5) - 0.055
 }
 
+#[derive(Clone)]
 pub struct Pal {
     lut: Vec<u8>,
     pub rich: bool, // for the Vulkan backend's richer look: smooth ground, houses with eaves, window frames and chimneys (off: as ever)
+    pub decay: u8, // with `rich`: how far the world's buildings have gone down, 0 to 100 (upkeep.rs); 100 is the game's look
+    pub upkeep: u8, // the level of the building that is drawn with this palette
     pub forest: bool, // with `rich`: the trees are tall and branching (grove.rs); chunks list them and draw none
     pub asphalt: Color,
     pub asphalt_patch: Color,
@@ -66,6 +69,8 @@ impl Pal {
         let mut p = Pal {
             lut: lut,
             rich: false,
+            decay: 100,
+            upkeep: 0,
             forest: false,
             asphalt: Color::BLACK,
             asphalt_patch: Color::BLACK,

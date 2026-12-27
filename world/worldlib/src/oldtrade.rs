@@ -15,6 +15,7 @@ use crate::premises;
 use crate::roompaint::{self, chance};
 use crate::shapes::quad_pts;
 use crate::town::{Frame, HouseSpec};
+use crate::upkeep;
 use crate::walls::{Walls, ALL};
 
 // What is used next is `mat`, weathered from a foot at height `foot` (fangvk/shaders/rooms.glsl, rm_outside). Returns the grain to put back.
@@ -76,6 +77,8 @@ pub(crate) fn worn_letters(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, 
     let n = word.len();
     let crooked = (chance(s, 0, 1.0, 7501) * n as f64) as usize % n;
     let gone = if n > 5 { (crooked + 2 + (chance(s, 0, 2.0, 7502) * (n - 3) as f64) as usize) % n } else { n };
+    // (looked after: every letter in its place)
+    let (crooked, gone) = if upkeep::left(pal) { (crooked, gone) } else { (n, n) };
     let paint = chalk(pal);
     let right = fr.at(-100.0, 0.0, 0.0) - fr.at(0.0, 0.0, 0.0);
     let mut left = a + word_width(word) * step * 0.5;
@@ -110,7 +113,7 @@ pub(crate) fn fascia(b: &mut Batch, w: &Walls, pal: &Pal, s: &HouseSpec, u: f64,
             free.push(k);
         }
     }
-    let (gone, hung) = if free.len() < 2 {
+    let (gone, hung) = if free.len() < 2 || !upkeep::left(pal) {
         (-1, -1)
     } else {
         let g = (chance(s, 0, 4.0, 7504) * free.len() as f64) as usize % free.len();
@@ -155,7 +158,9 @@ fn awning(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, z: f64, col: Colo
     fr.cuboid(b, a - half, a + half, f + 43.0, f + 45.0, z, z + 2.0, iron);
     let canvas = pal.hex(0xa79f8a);
     let each = half * 2.0 / 7.0;
-    let lost = (chance(s, 0, 6.0, 7507) * 4.0) as usize + 1;
+    let whole = !upkeep::left(pal);
+    let bare = bare && !whole;
+    let lost = if whole { 9 } else { (chance(s, 0, 6.0, 7507) * 4.0) as usize + 1 };
     for k in 0..7 {
         if bare && k != lost {
             continue;
@@ -166,7 +171,7 @@ fn awning(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, z: f64, col: Colo
         let (u, v) = (a - half + each * k as f64, a - half + each * (k + if bare { 3 } else { 1 }) as f64);
         let cloth = if k % 2 == 0 { col } else { canvas };
         // (a torn strip stops short)
-        let torn = !bare && (k == (lost + 3) % 7);
+        let torn = !bare && (!whole && k == (lost + 3) % 7);
         let (out, low) = if bare { (44.0, z - 26.0) } else if torn { (22.0, z + 4.4) } else { (44.0, z + 2.4) };
         if bare {
             // the rag hangs from the front bar
@@ -267,6 +272,9 @@ pub(crate) fn blocked(b: &mut Batch, w: &Walls, pal: &Pal, side: usize, u: f64, 
 
 // What is left of posters: torn paper on paper.
 pub(crate) fn posters(b: &mut Batch, w: &Walls, pal: &Pal, s: &HouseSpec, side: usize, u: f64, z: f64) {
+    if pal.upkeep == upkeep::KEPT {
+        return;
+    }
     b.mat = MAT_PLAIN;
     let p = |u: f64, z: f64, o: f64| w.at(side, u, o, z);
     let paper: [u32; 3] = [0x9c9582, 0x857264, 0x747a72];

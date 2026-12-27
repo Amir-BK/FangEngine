@@ -28,6 +28,7 @@ use crate::pieces::furniture_stamp;
 use crate::roompaint;
 use crate::shapes::{quad_pts, tri_pts};
 use crate::town::{Frame, HouseSpec};
+use crate::upkeep;
 use crate::world::World;
 
 pub const STOREY_TRIS: usize = 1500; // the most for one storey,
@@ -1529,6 +1530,7 @@ fn fill(m: &Room, pieces: &Vec<Piece>, out: &mut Vec<Item>) {
     for i in 0..rects.len() {
         area += (rects[i][2] - rects[i][0] + 1.0) * cw * (rects[i][3] - rects[i][1] + 1.0) * ch;
     }
+    let worn = upkeep::wear(pal);
     let bare = m.dice(1).next() < 0.13;
     let wet = kind == ROOM_BATHROOM;
     let living = home && (kind == ROOM_LIVING || kind == ROOM_BEDROOM);
@@ -1593,7 +1595,7 @@ fn fill(m: &Room, pieces: &Vec<Piece>, out: &mut Vec<Item>) {
             hung_up += 1;
         }
         let mut dice = m.dice(130 + i as u32);
-        if broken < 1 && dice.next() < 0.22 {
+        if broken < 1 && dice.next() < 0.22 * worn {
             let q = w.wall.pose((w.c.lo + w.c.hi) * 0.5, t.floor);
             if m.add(out, GLASS, 3, glass(pal, &q, w.c.hi - w.c.lo, &mut dice)) {
                 broken += 1;
@@ -1602,7 +1604,7 @@ fn fill(m: &Room, pieces: &Vec<Piece>, out: &mut Vec<Item>) {
     }
 
     // what came through the ceiling, by the same roll as its stain
-    let rain = roompaint::rain(&h.spec, k, r as i32);
+    let rain = roompaint::rain(pal, &h.spec, k, r as i32);
     let fell = m.dice(5).next();
     if rain >= 2 && fell < 0.9 || rain == 1 && fell < 0.25 {
         m.loose(out, PLASTER, 140, 17.0, 14.0, 44.0);
@@ -1639,11 +1641,11 @@ fn fill(m: &Room, pieces: &Vec<Piece>, out: &mut Vec<Item>) {
     }
 
     // a chair on its side
-    if !bare && (home && kind == ROOM_LIVING || kitchen || !home) && m.dice(8).next() < 0.45 {
+    if !bare && (home && kind == ROOM_LIVING || kitchen || !home) && m.dice(8).next() < 0.45 * worn {
         m.loose(out, CHAIR, 150, 22.0, 22.0, 40.0);
     }
     // broken crockery
-    if kitchen && m.dice(9).next() < 0.75 {
+    if kitchen && m.dice(9).next() < 0.75 * worn {
         m.loose(out, CROCKERY, 160, 16.0, 12.0, 26.0);
     }
 
@@ -1656,6 +1658,8 @@ fn fill(m: &Room, pieces: &Vec<Piece>, out: &mut Vec<Item>) {
     if wet {
         things = things.min(2);
     }
+    // (a house in order has nothing lying about)
+    things = (things as f64 * worn + 0.5) as usize;
     let first = (m.dice(12).next() * list.len() as f64) as usize;
     let step = if list.len() % 2 == 0 { 3 } else { 2 };
     let mut low: Vec<Stretch> = Vec::new();
@@ -1735,6 +1739,8 @@ pub fn place(pal: &Pal, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) ->
     if !wanted(&h.spec) {
         return all;
     }
+    let own = upkeep::own(pal, h.spec.lcx, h.spec.lcy);
+    let pal = own.as_ref().unwrap_or(pal);
     let storeys = h.storeys.min(plan.floors.len());
     let budget = STOREY_TRIS.min(HOUSE_TRIS / storeys.max(1));
     for k in 0..storeys {
@@ -1822,6 +1828,9 @@ pub fn stays(h: &HouseWalk, it: &Item, pieces: &Vec<Piece>, keep: &Vec<Keep>) ->
 // The clutter of an open house into `b`, about (ox, oy). `keep`: where loot lies in it.
 pub fn build(b: &mut Batch, pal: &Pal, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, keep: &Vec<Keep>, ox: f64, oy: f64) {
     let s = &h.spec;
+    let own = upkeep::own(pal, s.lcx, s.lcy);
+    let pal = own.as_ref().unwrap_or(pal);
+    let first = b.colors.len();
     let items = place(pal, h, plan, pieces);
     let lit = nightlights::lit_rooms(h, plan);
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
@@ -1844,6 +1853,7 @@ pub fn build(b: &mut Batch, pal: &Pal, h: &HouseWalk, plan: &HousePlan, pieces: 
         }
     }
     b.mat = MAT_PLAIN;
+    upkeep::mark(b, first, pal);
 }
 
 // ---- which houses have theirs drawn

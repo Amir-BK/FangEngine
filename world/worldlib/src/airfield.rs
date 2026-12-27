@@ -381,7 +381,11 @@ fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) 
 fn tower_here(b: &mut Batch, ctx: &Ctx, af: &Airfield, t: &[f64; 4], pal: &Pal, x_lo: f64, y_lo: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
     let c = af.world(t[0], t[1]);
     if in_chunk(c.0, c.1, x_lo, y_lo) {
+        let first = b.colors.len();
+        let own = crate::upkeep::own(pal, c.0, c.1);
+        let pal = own.as_ref().unwrap_or(pal);
         add_tower(b, ctx, af, t, pal, x_lo, y_lo, ask, open);
+        crate::upkeep::mark(b, first, pal);
     }
 }
 
@@ -390,7 +394,11 @@ fn hangar_here(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, x_lo: f64, y_
     let h = af.hangar();
     let c = af.world(h[0], h[1]);
     if in_chunk(c.0, c.1, x_lo, y_lo) {
+        let first = b.colors.len();
+        let own = crate::upkeep::own(pal, c.0, c.1);
+        let pal = own.as_ref().unwrap_or(pal);
         add_hangar(b, ctx, af, pal, x_lo, y_lo, ask, open);
+        crate::upkeep::mark(b, first, pal);
     }
 }
 

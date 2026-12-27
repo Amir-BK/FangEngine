@@ -156,7 +156,10 @@ void main() {
     vec3 col = lk_linear(v_color);
     int packed_mat = int(v_mat + 0.5);
     int mat = packed_mat & 127;
-    int grain = packed_mat >> 7; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
+    int grain = (packed_mat >> 7) & 255; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
+#ifdef WALLS
+    rm_kept = 0.5 * float(packed_mat >> 15);
+#endif
     bool indoor = mat >= INDOOR;
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4

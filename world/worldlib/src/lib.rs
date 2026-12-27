@@ -130,6 +130,7 @@ pub mod oldcivic; // the outside of the state's buildings in the richer look
 pub mod oldarms; // the arms that lie about, and what is fitted to them
 mod oldtrade; // the outsides of shop, cafe and station in the richer look, and what other old buildings share with them
 pub mod olditems; // how the things that lie about look after years; the loot goes by their older shapes
+pub mod upkeep; // how well a building of the richer look has been looked after
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
 pub mod roompaint; // what rooms are papered, painted and laid with
 pub mod royale; // a round of last one standing, alone against bots

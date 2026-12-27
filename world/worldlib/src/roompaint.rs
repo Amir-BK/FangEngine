@@ -16,6 +16,7 @@ use crate::premises;
 use crate::sites::{CONTROL, GATEHOUSE};
 use crate::town::{wall_material, HouseSpec};
 use crate::transmitter;
+use crate::upkeep;
 
 // The finishes of a wall, by the shader's numbers ...
 const LIME: u8 = 0; // whitewash with a little colour in it
@@ -142,14 +143,17 @@ pub fn floor(pal: &Pal, s: &HouseSpec, k: usize, r: i32, room: u8, wet: bool) ->
 }
 
 // How much rain has come through the ceiling of room `r` of storey `k`, 0 to 3: it comes in at the top.
-pub fn rain(s: &HouseSpec, k: usize, r: i32) -> u8 {
+pub fn rain(pal: &Pal, s: &HouseSpec, k: usize, r: i32) -> u8 {
+    if !upkeep::left(pal) {
+        return if pal.upkeep == upkeep::WORN && k + 1 >= s.storeys as usize && roll(s, k, r, 7431) >= 0.70 { 1 } else { 0 };
+    }
     let t = roll(s, k, r, 7431);
     if k + 1 >= s.storeys as usize { if t < 0.20 { 0 } else if t < 0.55 { 1 } else if t < 0.85 { 2 } else { 3 } } else if t < 0.60 { 0 } else if t < 0.90 { 1 } else { 2 }
 }
 
 // The ceiling of room `r` of storey `k`: the finish says how much rain has come through it.
 pub fn ceiling(pal: &Pal, s: &HouseSpec, k: usize, r: i32) -> Finish {
-    of(pal, MAT_ROOM_CEILING, 0xc6c2b4, rain(s, k, r), 0)
+    of(pal, MAT_ROOM_CEILING, 0xc6c2b4, rain(pal, s, k, r), 0)
 }
 
 // The byte of a wall that says how high the floor of its room is (rooms.glsl): what is left of it over whole RUNs.
@@ -201,7 +205,8 @@ pub fn aged(pal: &Pal, hex: u32) -> Color {
     if !pal.rich {
         return pal.hex(hex);
     }
-    pal.hex(hex).mix(pal.hex(0x7a7264), 0.36).scaled(0.90)
+    let worn = upkeep::wear(pal) as f32;
+    pal.hex(hex).mix(pal.hex(0x7a7264), 0.12 + 0.24 * worn).scaled(0.98 - 0.08 * worn)
 }
 
 // The bytes that make something else of glass (look.frag): glass bricks, from outside and from the room, and splinters in a frame.

@@ -167,7 +167,7 @@ fn name(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: Color) {
         let one = [word[j]];
         let half = word_width(&one) as f64 * step * 0.5;
         // (a word of three letters keeps them all)
-        let gone = word.len() > 4 && j == off;
+        let gone = word.len() > 4 && j == off && crate::upkeep::left(pal);
         let col = if gone { board.mix(pal.hex(0x6d4a38), 0.55) } else { pal.hex(0xb7b09b).scaled(0.90 + 0.10 * chance(s, 0, j as f64, 7464) as f32) };
         letters(b, fr, &one, left - half, f, z, step, 1.0, col);
         left -= half * 2.0 + step;
