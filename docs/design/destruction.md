@@ -2,7 +2,7 @@
 
 Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules. Added on 27 December: buildings and vehicles are to be destroyed by collisions, and there are to be grenades and other explosives.
 
-**Status:** D1 (trees), D2 (houses) and D3 (collisions) are in `master` since 27 December 2026; D4 (explosives) is built and waits for the owner; what a falling tree does to a house is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
+**Status:** D1 (trees), D2 (houses) and D3 (collisions) are in `master` since 27 December 2026; D4 (explosives) and what a falling tree does to a house are built and wait for the owner; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
 ## The idea
 
@@ -55,6 +55,19 @@ Asked for by the owner on 27 December 2026: "trees falling down should have a ch
 1. **The wall under it.** The blow is spent piece by piece from where the trunk strikes, downwards and to the sides: a breach like a V, 1 piece of a wooden wall for a small tree and up to 14 for a large one, 1 to 5 of brick. Concrete only loses its windows.
 2. **The house comes down by its one rule** (`survival::collapse`), which gets a load: the blows of the trees that lie on it, divided by about a quarter of what all its outer walls bear. It groans when it has less than 0.6 of its columns plus the load, and falls under 0.4 plus the load. So a wooden house of one storey falls to one large tree, one of two storeys to two, a brick house hardly ever; and who chops the tree away takes the load off.
 3. **The roof** breaks open along the trunk, as wide as the trunk and 10 to 25 units on each side, with torn edges and broken rafters, and the ceiling of the top storey with it: from the room one sees the sky and the trunk. Roofs of concrete stay whole. Whoever stands under it in the top storey is hit. A slice of its own: fire and explosives need holes in roofs too.
+
+**As built, trees on houses** (27 December 2026). Rules: `survival/src/timber.rs` (`blow`) and `collapse.rs` (the load); what the trunk does to the house: `survive_timber.rs`; the holes: `worldlib/src/roofs.rs`, how they look: `roofcut.rs`. Checks: `survivalcheck roofs rooflook`; `roofsurvey` fells a tree onto each of 200
+houses, `rooftable` prints the numbers. The console: `hole X Y turn D long L wide W`. What came to it while building:
+
+- **The wall takes at most two thirds of the blow, the roof the rest:** 14 rounds for every 3 m of tiles, 24 of a flat roof; one of concrete holds, and so do blocks of flats. The trunk falls on through the hole until it rests on the walls. If the hole would be under 1.2 m the roof holds and the trunk lies on it.
+- **Of 200 houses:** a tree of 8 m did nothing to any; one of 18 m tore a hole in 28 of 67 roofs and broke a piece of wall in 18; one of 28 m tore all of 66, on the average over 7 m, broke six pieces of wall, and brought 13 of the houses down at once. Trees of 28 m until it is down, for one, two and three storeys: wood 1, 2, 4;
+  render 1, 2, 3; brick 3, and with more storeys never. Who chops the tree away in time takes its load off; the screen says that the house groans under it.
+- **In the top storey** a person under the hole loses 25 of 100, a zombie reels, and doors, furniture and what the player built there lose half their strength. A tree that goes through is in the room: chop it up.
+- **Blasts open roofs too** (`blast::opens`). Laid on tiles, from the middle to the edge: a grenade 1.7 m, a pipe bomb 2.6, a gas bottle 3.2, a charge or an aircraft 4.3. From the floor under a flat roof only a charge does, 2.7 m; from the storey below nothing.
+- **The hole** is cut out of the drawn roof and ceiling, straight down. Round it are the tiles' broken edge, rafters and laths with splinters, the loft with its joists, plaster that hangs into the room, and tiles and laths on the floor. Closed houses in the distance show the same one, and a falling house keeps it. Chimneys that stand over a hole are gone.
+  Light, rain and snow come in. Making a house's chunk again costs 0.3 to 0.5 ms more for one hole and 1.1 for three on the largest house.
+- At most 8 holes in a house and 240 in a world. Near a base they stay beyond the session (a line `roof`); in a new life the roofs are whole again.
+- The step in which a large tree lands on a house takes 5 to 7 ms, once.
 
 **As built** (26 December 2026). Rules: `survival/src/timber.rs`; where a log is and how it falls: `worldlib/src/logs.rs`; what it hits, chopping it up: `survive_timber.rs`; as something in the way: `logwalk.rs`; one entry for whatever a tree, a fire, a zombie or a car breaks:
 `survive_harm.rs`. Checks: `survivalcheck timber logs treesounds`. What came to it while building:
@@ -258,7 +271,7 @@ PR 12 (the camp: a storage crate, a rain barrel) has to be settled before D5: fi
 
 Budget as before: under 1 ms a step with 120 zombies awake, no frame over 3 ms because of a rule. A house's chunk costs 3.4 to 5 ms to make again, so fire changes a chunk at most once a second.
 
-**Not in these slices:** a roof or an upper floor that falls by itself, and holes in roofs; burning grass; fire extinguishers; digging in rubble; mending a house beyond patches; any of it online (slice 6 of [multiplayer.md](multiplayer.md): the rules are kept in pure files so that the server can take them).
+**Not in these slices:** a roof or an upper floor that falls by itself; burning grass; fire extinguishers; digging in rubble; mending a house beyond patches; any of it online (slice 6 of [multiplayer.md](multiplayer.md): the rules are kept in pure files so that the server can take them).
 
 ## Decided
 
