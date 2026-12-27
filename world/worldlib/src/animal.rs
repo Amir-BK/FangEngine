@@ -12,12 +12,12 @@ const CREAM: Color = Color { r: 248, g: 229, b: 192 };
 const RUSSET: Color = Color { r: 207, g: 82, b: 30 };
 const GREY: Color = Color { r: 153, g: 132, b: 111 };
 
-// Radians of `stride` for every game unit gone at this speed (game units a second).
-pub fn pace(kind: u8, speed: f32) -> f32 {
-    if kind != DEER {
+// Radians of `stride` for every game unit gone at the speed it has. (A large deer takes longer strides, or its hooves would slide.)
+pub fn pace(a: &Animal) -> f32 {
+    if a.kind != DEER {
         return 0.164;
     }
-    TWO_PI * 3.0 / (deer::WALK + (deer::RUN - deer::WALK) * deer::gallop(speed))
+    TWO_PI * 3.0 / (deer::WALK + (deer::RUN - deer::WALK) * deer::gallop(a.speed)) / deer::scale(a)
 }
 
 pub fn draw(b: &mut Batch, a: &Animal, ox: f64, oy: f64) {

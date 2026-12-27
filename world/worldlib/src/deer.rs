@@ -35,6 +35,11 @@ pub const RUN: f32 = 290.0;
 const WALK_STANDS: f32 = 0.6;
 const RUN_STANDS: f32 = 0.26;
 
+// How large this one is beside the middling hind.
+pub fn scale(a: &Animal) -> f32 {
+    a.size * (if a.stag { 1.1 } else { 1.0 })
+}
+
 // 0 at a walk, 1 at full speed.
 pub fn gallop(speed: f32) -> f32 {
     ease((speed - 45.0) / 110.0)
@@ -238,7 +243,7 @@ const HEAD: [[f32; 4]; 6] = [[3.0, 7.0, -8.0, 5.9], [9.0, 7.4, -8.6, 6.6], [14.5
 
 pub fn draw(batch: &mut Batch, a: &Animal, f: Local) {
     let seed = (a.size * 40000.0) as u32;
-    let mut m = Body { b: batch, f: f, k: CM * a.size * (if a.stag { 1.1 } else { 1.0 }), seed: seed };
+    let mut m = Body { b: batch, f: f, k: CM * scale(a), seed: seed };
     let graze = ease(a.graze);
     let moving = (a.speed / 25.0).min(1.0);
     let run = gallop(a.speed);

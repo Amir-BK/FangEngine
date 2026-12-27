@@ -333,7 +333,7 @@ impl Animal {
                     self.y = y;
                     self.z = z;
                     self.yaw = yaw + bend;
-                    self.stride = wrap_angle(self.stride + step * animal::pace(self.kind, self.speed));
+                    self.stride = wrap_angle(self.stride + step * animal::pace(self));
                     return;
                 }
             }
