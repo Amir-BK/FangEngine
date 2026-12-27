@@ -10,7 +10,7 @@ use worldlib::obstacle::{Obstacle, KIND_ROCK};
 use worldlib::survive_loot::{room_things, shape, Loot};
 use worldlib::wildlife::{Animal, Wildlife, DEER, FOX, RABBIT};
 
-use crate::harness::{frame, input, new_game, survival, Check};
+use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
 
 fn provisions(c: &mut Check) {
     let mut pieces = Vec::new();
@@ -65,6 +65,12 @@ pub fn run(c: &mut Check) {
     let mut g = new_game();
     g.teleport(22500.0, 0.0, 0.0);
     frame(&mut g, &input(0, 0));
+    let _ = survival_mut(&mut g).command("animals", "on");
+    frame(&mut g, &input(0, 0));
+    let back = !survival(&g).wildlife.animals.is_empty();
+    let _ = survival_mut(&mut g).command("animals", "off");
+    frame(&mut g, &input(0, 0));
+    c.line(back && survival(&g).wildlife.animals.is_empty(), "the console's animals on brings them into a life, off takes them away");
     let s = survival(&g);
     let mut p = s.player;
     let mut w = Wildlife::new();

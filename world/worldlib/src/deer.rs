@@ -14,14 +14,14 @@ use crate::wildlife::Animal;
 
 const CM: f32 = 1.0 / 3.0; // of a game unit
 
-const COAT: Color = Color { r: 148, g: 110, b: 78 };
-const BACK: Color = Color { r: 118, g: 87, b: 63 };
-const FLANK: Color = Color { r: 158, g: 122, b: 89 };
+const COAT: Color = Color { r: 146, g: 115, b: 87 };
+const BACK: Color = Color { r: 116, g: 91, b: 70 };
+const FLANK: Color = Color { r: 157, g: 128, b: 99 };
 const BELLY: Color = Color { r: 178, g: 152, b: 122 };
 const PATCH: Color = Color { r: 192, g: 166, b: 130 }; // the rump
-const MANE: Color = Color { r: 112, g: 86, b: 66 };
-const SHANK: Color = Color { r: 126, g: 99, b: 78 };
-const FACE: Color = Color { r: 134, g: 106, b: 82 };
+const MANE: Color = Color { r: 108, g: 87, b: 70 };
+const SHANK: Color = Color { r: 126, g: 104, b: 85 };
+const FACE: Color = Color { r: 136, g: 112, b: 90 };
 const CHIN: Color = Color { r: 182, g: 164, b: 142 };
 const DARK: Color = Color { r: 34, g: 28, b: 26 };
 const HOOF: Color = Color { r: 46, g: 40, b: 36 };

@@ -54,7 +54,7 @@ pub struct Scene {
     falls: Option<DiveRide>,
 }
 
-// FANG_ANIMALS, or six metres, side on, standing, on the grass.
+// FANG_ANIMALS, or from six metres off, side on, standing, 30 m ahead of the aircraft's spots.
 fn animals_asked() -> [f64; 4] {
     let mut a = [6.0, 0.0, 0.0, 30.0];
     if let Ok(v) = std::env::var("FANG_ANIMALS") {
@@ -133,6 +133,10 @@ impl Scene {
             self.along = af.park_dir();
             game.world.stream((self.at.0 / 1000.0).floor() as i32, (self.at.1 / 1000.0).floor() as i32, 2, 0);
             self.ground = game.world.footing(self.at.0, self.at.1);
+        }
+        if self.name == "animals" {
+            let p = self.point(animals_asked()[3], 0.0, 0.0);
+            self.ground = game.world.footing(p[0], p[1]);
         }
         let (eye, look) = match self.name.as_str() {
             "pilot" | "cabin" | "ride" | "helicabin" | "free" | "fall" => ([0.0; 3], [0.0; 3]),
