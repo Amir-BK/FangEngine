@@ -5,11 +5,12 @@ use fang::math::{cos, sin};
 use survival::door;
 
 use crate::doors::{hole, DoorAt, DoorRecord};
-use crate::housewalk::{to_local, to_world, Block, HEAD};
+use crate::housewalk::{to_local, to_world, Block, Cut, HATCH, HEAD, STEP_UP};
 use crate::obstacle::Obstacle;
 use crate::world::World;
 
 pub const BODY: f64 = 12.0; // the player's radius
+const UNDER: f64 = 100.0; // a trap door is reached from so far below it
 const EYE: f64 = 40.0; // what one sees from, above the feet
 const BODY_LESS: f64 = 0.25; // what the camera looks at goes before what the figure faces
 const GUIDE_FROM: f64 = 150.0; // game units before a door within which the way is mended,
@@ -34,6 +35,7 @@ pub struct DoorUse {
     pub front: bool,    // the front door of the house
     pub bare: bool,     // it is shut and may be barred
     pub ahead: bool,    // the camera looks at it, not only the figure, and it is not off to a side: else B leaves it alone
+    pub hatch: bool,    // it is a trap door
     pub worn: bool,     // its bars were struck, and there are boards to mend them
 }
 
@@ -42,6 +44,11 @@ pub fn stands_in(b: &Block, a: f64, f: f64, z: f64, r: f64) -> bool {
     let ea = a - a.max(b.a0).min(b.a1);
     let ef = f - f.max(b.f0).min(b.f1);
     ea * ea + ef * ef < r * r && z + HEAD > b.z0 && z < b.z1
+}
+
+// Is a door on the storey of who stands at z? A trap door is reached from the ladder under it, too.
+fn level_with(c: &Cut, b: &Block, z: f64) -> bool {
+    z + if c.side == HATCH { UNDER } else { HEAD } >= b.z0 && z <= b.z0 + HEAD
 }
 
 // Who looks for a door: where the feet are, which way the camera and the figure look, and the door that was struck just now.
@@ -90,7 +97,7 @@ impl Seeker {
                             ma = a.max(b.a0 + 21.0).min(b.a1 - 21.0); // the big door is worked from anywhere before it
                         }
                         let whole = ((ma - a) * (ma - a) + (mf - f) * (mf - f)).sqrt();
-                        if d.hp <= 0.0 || whole > door::REACH || pz + HEAD < b.z0 || pz > b.z0 + HEAD || (!d.open && b.has(a, f)) {
+                        if d.hp <= 0.0 || whole > door::REACH || !level_with(&h.cuts[d.cut], &b, pz) || (!d.open && b.has(a, f) && pz + STEP_UP > b.z0) {
                             continue;
                         }
                         let (qa, qf) = (a.max(b.a0).min(b.a1), f.max(b.f0).min(b.f1));
@@ -99,7 +106,7 @@ impl Seeker {
                         let m = to_world(&h.spec, ma, mf);
                         let to_near = if gap < 1.0 { 1.0 } else { self.facing(q.0 - px, q.1 - py, gap) }; // in the doorway: whichever way
                         let to_mid = self.facing(m.0 - px, m.1 - py, whole.max(1.0));
-                        let s = match crate::shelves::score_of(gap, to_near.max(to_mid)) {
+                        let s = match score_of(gap, to_near.max(to_mid)) {
                             Some(s) => s,
                             None => continue,
                         };
@@ -123,7 +130,7 @@ impl Seeker {
                             continue;
                         }
                         near = rank;
-                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, front: h.cuts[d.cut].front, ahead: seen >= AHEAD, barred: barred, bare: !d.barred, worn: d.barred && !d.open && d.hp > 0.0 && d.hp < world.doors.full + door::BARS && d.mends < door::MENDS });
+                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, front: h.cuts[d.cut].front, ahead: seen >= AHEAD, hatch: h.cuts[d.cut].side == HATCH, barred: barred, bare: !d.barred && h.cuts[d.cut].side != HATCH, worn: d.barred && !d.open && d.hp > 0.0 && d.hp < world.doors.full + door::BARS && d.mends < door::MENDS });
                     }
                 }
             }
@@ -168,7 +175,7 @@ pub fn guide(world: &World, (lx, ly): (f64, f64), (x, y): (f64, f64), z: f64, dt
                 for n in 0..h.doors.len() {
                     let cut = &h.cuts[h.doors[n].cut];
                     let b = hole(cut);
-                    if z + HEAD < b.z0 || z > b.z0 + 30.0 {
+                    if cut.side == HATCH || z + HEAD < b.z0 || z > b.z0 + 30.0 {
                         continue;
                     }
                     let (ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
@@ -339,7 +346,7 @@ impl World {
             ma = a.max(b.a0 + 21.0).min(b.a1 - 21.0);
         }
         let whole = ((ma - a) * (ma - a) + (mf - f) * (mf - f)).sqrt();
-        if d.hp <= 0.0 || whole > door::REACH + SLACK || z + HEAD < b.z0 || z > b.z0 + HEAD {
+        if d.hp <= 0.0 || whole > door::REACH + SLACK || !level_with(&h.cuts[d.cut], &b, z) {
             return false;
         }
         let (qa, qf) = (a.max(b.a0).min(b.a1), f.max(b.f0).min(b.f1));
@@ -347,5 +354,17 @@ impl World {
         let q = to_world(&h.spec, qa, qf);
         let back = if gap > 6.0 { 3.0 / gap } else { 0.0 };
         self.sight_blocked([x, y, z + EYE], [q.0 + (x - q.0) * back, q.1 + (y - q.1) * back, z + EYE], near_by).is_none()
+    }
+}
+
+pub(crate) const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
+const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
+
+// The score of something `d` away, `facing` the cosine of how far to the side it is (less is better); None if it is not in front.
+pub fn score_of(d: f64, facing: f64) -> Option<f64> {
+    if facing < FACING {
+        None
+    } else {
+        Some(d + (1.0 - facing) * TURN_COST)
     }
 }

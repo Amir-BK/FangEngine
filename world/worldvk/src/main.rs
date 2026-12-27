@@ -76,6 +76,7 @@ mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
+mod dustdraw; // dust where houses and trees come down, and the flames and smoke of fires
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
 mod craftdraw; // diegetic C1 crafting: translucent blueprint ghosts and drop-zone overlay
@@ -93,6 +94,8 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod timberdraw; // felled trees and the notches in those that stand
+mod ruinmesh; // the houses that come down
 mod invdraw; // survival: the inventory window on the screen (worldlib's invwin),
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
@@ -657,6 +660,7 @@ struct Scene {
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
+    timber: timberdraw::Timber,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
     ribbon: Vec<Vertex>,
@@ -686,9 +690,11 @@ struct Scene {
     landmarks: landmarks::Landmarks,
     afar: afardraw::AfarDraw,
     house_meshes: housemesh::HouseMeshes,
+    ruins: ruinmesh::RuinMeshes,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
+    dust: dustdraw::DustDraw,           // ... and the dust of what comes down
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
     split: frames::Split, // where this frame's `record` went (frames.rs)
@@ -723,6 +729,7 @@ impl Scene {
             horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
+            timber: timberdraw::Timber::new(),
             bones: Vec::new(),
             batch: Vec::new(),
             ribbon: Vec::new(),
@@ -752,9 +759,11 @@ impl Scene {
             landmarks: landmarks::Landmarks::new(),
             afar: afardraw::AfarDraw::new(),
             house_meshes: housemesh::HouseMeshes::new(),
+            ruins: ruinmesh::RuinMeshes::new(),
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
+            dust: dustdraw::DustDraw::new(),
             cloud_time: 0.0,
             again: false,
             split: frames::NO_SPLIT,
@@ -997,6 +1006,9 @@ impl Scene {
             }
             self.split.roads = micros(t);
         }
+        if !self.again {
+            self.ruins.update(gpu, game); // the houses that have come down (before begin_frame: it uploads)
+        }
         // one step of the birds: queued here, recorded by begin_frame before the render pass
         if self.birds_n > 0 {
             if self.birds.is_none() {
@@ -1018,10 +1030,12 @@ impl Scene {
                 });
             }
             if game.world.pal.forest && self.groves.is_none() {
-                self.groves = Some(match groves::Groves::new(gpu) {
+                let mut g = match groves::Groves::new(gpu) {
                     Ok(g) => g,
                     Err(e) => fail("cannot make the branching trees", e),
-                });
+                };
+                self.timber.shapes = std::mem::replace(&mut g.wood, Vec::new());
+                self.groves = Some(g);
             }
             if let Some(pf) = self.plants.as_mut() {
                 if let Err(e) = pf.update(gpu, game) {
@@ -1095,10 +1109,12 @@ impl Scene {
         if let Some(pf) = self.plants.as_ref() {
             pf.draw(gpu, game);
         }
+        self.timber.prepare(gpu, game);
         if let Some(g) = self.groves.as_mut() {
             let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
-            g.draw(gpu, game, rad, edge, self.trees.as_ref());
+            g.draw(gpu, game, rad, edge, self.trees.as_ref(), &self.timber);
         }
+        self.timber.draw(gpu, game);
         self.split.chunks = micros(t);
         let t = Instant::now();
         if let Some(tf) = self.trees.as_mut() {
@@ -1168,6 +1184,7 @@ impl Scene {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
+        self.ruins.draw(gpu, game, &self.house_meshes, self.houses.as_ref());
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
@@ -1198,6 +1215,7 @@ impl Scene {
             }
         }
         if self.range == 0 {
+            self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
@@ -1774,6 +1792,7 @@ fn run_offscreen(width: i32, height: i32) {
         if let (Some(s), Some(o)) = (sky.as_mut(), scene.online.as_mut()) {
             s.after(&mut game, o, &input);
             o.show_others(&mut game, input.dt, Vec::new());
+            s.animals(&game, &mut scene.held.animals);
         }
         screen.set_size(gpu.width(), gpu.height());
         screen.map.can_draw = gpu.look_on();

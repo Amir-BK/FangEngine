@@ -20,10 +20,12 @@ use worldgen::furnish::front_of;
 use worldgen::furnish::{stands_on, Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
+pub use crate::pieces::piece_key;
+pub(crate) use crate::pieces::{mix, place_hash};
+use crate::digest::Mix;
 use crate::doorways::Seeker;
 use crate::character::Boom;
 use crate::character::Character;
-use crate::fingerprint::Mix;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
@@ -88,7 +90,7 @@ pub struct Loot {
     pub shelves: Shelves,             // the things and fronts of the houses
     pub(crate) started: bool,         // the things near the start are there
     target: Option<Target>,           // what E would do
-    source: Option<Target>,           // of the search or the window
+    pub(crate) source: Option<Target>, // of the search or the window
     pending: Vec<Stack>,              // what the search under way will find
     from_x: f64,                      // where it began
     from_y: f64,
@@ -187,15 +189,6 @@ impl Loot {
     }
 }
 
-pub(crate) fn mix(a: u32, b: u32) -> u32 {
-    let mut h = a ^ b.wrapping_mul(0x9E3779B1);
-    h ^= h >> 16;
-    h = h.wrapping_mul(0x85EBCA6B);
-    h ^= h >> 13;
-    h = h.wrapping_mul(0xC2B2AE35);
-    h ^ (h >> 16)
-}
-
 // The loot seed of a house in a game with this seed: the game's and the lot's.
 pub fn house_seed(seed: u32, world: &World, spec: &HouseSpec) -> u32 {
     mix(seed, housewalk::house_seed(&world.seed, spec))
@@ -273,21 +266,6 @@ pub fn placed_room_kind(spec: &HouseSpec, plan: &HousePlan, p: &Piece) -> u8 {
     }
 }
 
-pub(crate) fn place_hash(p: &Piece) -> u32 {
-    let tenth = |v: f64| (v * 10.0).round() as i64 as u32;
-    mix(mix(mix(p.floor as u32 + 1, p.kind as u32 + 1), tenth(p.x)), tenth(p.y))
-}
-
-// The number a piece's contents are kept under (Key::n): its place in the house's list for one of the seed's; for one a file placed,
-// whose place in the list goes by the other lines, its storey, kind and place, with the top bit set.
-pub fn piece_key(n: usize, p: &Piece) -> u32 {
-    if p.state == PLACED {
-        0x8000_0000 | place_hash(p)
-    } else {
-        n as u32
-    }
-}
-
 // Where the piece kept under `key` is in the list now.
 fn piece_of(pieces: &Vec<Piece>, key: u32) -> Option<usize> {
     for n in 0..pieces.len() {
@@ -345,7 +323,7 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
 // What the room of a public building may hold to wear (loot::garment): packs and vests where police and soldiers were, work
 // clothes in sheds, port and industry, what a hiker takes along up on the mountain.
 fn place_clothes(kind: u8) -> loot::Chances {
-    use crate::{barn, lighthouse, lodge, portside, premises, sheds, ship, sites, transmitter};
+    use crate::{barn, bunker, lighthouse, lodge, portside, premises, sheds, ship, sites, transmitter};
     use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
     use worldgen::outposts::{BASE, NUCLEAR, PRISON, WATCH};
     const SERVICE: u8 = crate::civic::SERVICE;
@@ -367,6 +345,8 @@ fn place_clothes(kind: u8) -> loot::Chances {
         GATE_ROOM => &[(item::VEST, 80), (item::JACKET, 60), (item::CAP, 60)],
         WATCH_ROOM => &[(item::BOONIE, 120), (item::JACKET, 60), (item::VEST, 60), (item::HIKING_PACK, 80)],
         CONTROL_ROOM => &[(item::JACKET, 100), (item::CAP, 50)],
+        bunker::BUNKS => &[(item::VEST, 120), (item::CARGO_PANTS, 120), (item::BOONIE, 80), (item::JACKET, 80)],
+        bunker::STORES | bunker::ARMOURY => &[(item::VEST, 160), (item::TACTICAL_PACK, 160)],
         PRISON_ROOM => &[(item::TEE, 100), (item::JEANS, 100), (item::BEANIE, 50)],
         SCHOOL_ROOM => &[(item::DAYPACK, 180), (item::HOODIE, 40), (item::CAP, 30)],
         FIRE_ROOM => &[(item::JACKET, 150), (item::CARGO_PANTS, 100)],
@@ -393,7 +373,7 @@ fn place_clothes(kind: u8) -> loot::Chances {
 // What a room of a kind may hold of them, or of what water is carried in: (item, in how many of 1000 such rooms). One draw over the list, so that each comes as often as it says and
 // no room has two.
 pub fn place_arms(kind: u8) -> loot::Chances {
-    use crate::{barn, lodge, portside, premises, sheds, ship, sites};
+    use crate::{barn, bunker, lodge, portside, premises, sheds, ship, sites};
     use worldgen::civic::{FIRE, POLICE, SCHOOL};
     use worldgen::outposts::{BASE, WATCH};
     const SERVICE: u8 = crate::civic::SERVICE;
@@ -418,6 +398,13 @@ pub fn place_arms(kind: u8) -> loot::Chances {
         FIRE_ROOM => &[(item::FIRE_AXE, 150), (item::EMPTY_CANTEEN, 60)],
         ship::HOLD => &[(item::FIRE_AXE, 40)],
         SCHOOL_ROOM => &[(item::FIRE_AXE, 15)],
+        // (the island's one bunker: worth the climb)
+        bunker::ARMOURY => &[(item::CARBINE, 260), (item::AK, 220), (item::BIG_MAGAZINE, 120), (item::SUPPRESSOR, 100), (item::SCOPE, 100), (item::RED_DOT, 100), (item::FOREGRIP, 100)],
+        bunker::GUARD => &[(item::CARBINE, 120), (item::REVOLVER, 80), (item::RED_DOT, 60)],
+        bunker::OFFICER => &[(item::REVOLVER, 250)],
+        bunker::STORES => &[(item::CROWBAR, 80), (item::EMPTY_CANTEEN, 120)],
+        bunker::MESS => &[(item::HALF_CANTEEN, 120)],
+        bunker::HUT => &[(item::CROWBAR, 60), (item::MACHETE, 40), (item::EMPTY_CANTEEN, 80)],
         premises::BACKROOM => &[(item::CROWBAR, 40), (item::EMPTY_BOTTLE, 80)],
         HANGAR_ROOM => &[(item::SLEDGE, 30)],
         worldgen::houseplan::ROOM_KITCHEN => &[(item::EMPTY_BOTTLE, 80), (item::EMPTY_CANTEEN, 8)],
@@ -1516,6 +1503,9 @@ impl Survival {
             if let Some(words) = self.fort_door_prompt() {
                 return Some(words);
             }
+            if u.hatch {
+                return Some(if u.occupied { "The trap door is in use" } else if u.open { "Close trap door" } else { "Open trap door" }.to_string());
+            }
             return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });
         }
         if let Some(cp) = self.craft_prompt() {
@@ -1682,7 +1672,7 @@ impl Survival {
                 z = world.floor_under(x, y, z);
             } else {
                 // (a new house's ground may have come up over it)
-                z = z.max(world.footing(x, y));
+                z = z.max(world.bare_ground(x, y, z));
             }
             self.loot.ground[k].x = x;
             self.loot.ground[k].y = y;

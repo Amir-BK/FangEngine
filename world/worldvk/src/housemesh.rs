@@ -308,6 +308,17 @@ impl HouseMeshes {
         }
     }
 
+    // Does the piece of chunk (cx, cy) that is drawn while the chunk is not have the building of `lot` in it (ruinmesh.rs)?
+    pub fn holds(&self, cx: i32, cy: i32, lot: (f64, f64)) -> bool {
+        if self.radius <= 0.0 {
+            return false;
+        }
+        match &self.at[self.slot(cx, cy)] {
+            Some(p) => p.cx == cx && p.cy == cy && p.mesh.is_some() && p.lots.iter().any(|l| *l == lot),
+            None => false,
+        }
+    }
+
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, ring: f32) {
         self.drawn = 0;
         for s in self.held.iter() {

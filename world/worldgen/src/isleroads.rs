@@ -927,6 +927,10 @@ impl IsleRoads {
                 l.idx = out.lots.len() as i32;
                 out.lots.push(l);
             }
+            // (the last of all, so that nothing else moves for it)
+            if let Some(hut) = crate::bunker::build(seed, water, towns, fields, sites, &out) {
+                out.lots.push(hut);
+            }
         }
         let mut lot_middles: Vec<[f64; 2]> = Vec::new();
         for i in 0..out.lots.len() {

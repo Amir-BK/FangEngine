@@ -659,6 +659,7 @@ impl Sim {
             let flat = Vec3::new(nose.x, 0.0, nose.z).normalized();
             body.plane.vel = flat * speed;
             body.player.parking = false;
+            body.plane.running = true;
             if body.rotor {
                 body.assist = true;
                 body.plane.rpm = 327.0;
@@ -721,7 +722,8 @@ fn same_flight(rotor: bool, mouse: bool) -> (u32, f32, f32) {
     let (mut differ, mut far, mut high) = (0, 0.0_f32, 0.0_f32);
     let mut held = 0u64;
     for t in 0..1800u32 {
-        let sec = t as f32 / 30.0;
+        // (the engine starts first)
+        let sec = t as f32 / 30.0 - if rotor { 6.0 } else { 3.5 };
         let rd = f.plane.readouts();
         high = high.max(rd.altitude_agl);
         let mut k = 0u64;

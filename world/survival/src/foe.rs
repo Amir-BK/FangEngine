@@ -140,6 +140,7 @@ pub const START_CLEAR: f64 = 600.0; // nobody this near the place a life begins
 pub const INDOOR_SHARE: f64 = 0.5; // of a built chunk's residents, those that go indoors
 pub const OCCUPIED_CHANCE: f64 = 0.7; // of a house having anyone at all
 pub const ON_DUTY: [FoeKind; 2] = [POLICE, WALKER]; // ours: who is always in a police station,
+pub const IN_BUNKER: [FoeKind; 5] = [SOLDIER, WALKER, SOLDIER, WALKER, SOLDIER]; // and in the bunker under the mountains (worldlib's bunker.rs),
 pub const DUTY_CLEAR: f64 = 250.0; // if it is not this near the place a life begins
 pub const PER_HOUSE: usize = 2; // residents in one house at most (the original: two a room)
 

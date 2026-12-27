@@ -11,6 +11,7 @@ use worldgen::airfield::Airfield;
 use worldgen::organic_rng::{js_cos, js_sin};
 
 use crate::bikes;
+use crate::feet::{self, Feet, Press};
 use crate::fleet::{figure, standing, Rolled};
 use crate::flight::{self, GU};
 use crate::housewalk::STEP_UP;
@@ -19,7 +20,6 @@ use crate::parkedcars::atan2_fine;
 use crate::ride::{self, Aircraft, DiveRide, Flown};
 use crate::skydive::{self, Dive, Landed};
 use crate::survive_build;
-use crate::walker::{self, Feet, Press};
 use crate::world::World;
 
 pub const PLANE: u8 = 3; // (2 is kept for boats)
@@ -362,7 +362,7 @@ pub fn still_flying() -> Press {
 }
 
 pub fn still_diving(d: &DiveRide) -> Press {
-    Press { ahead: 128, aside: 128, held: 0, yaw: walker::turn_of(f32::from_bits(d.yaw)), pitch: LEVEL }
+    Press { ahead: 128, aside: 128, held: 0, yaw: feet::turn_of(f32::from_bits(d.yaw)), pitch: LEVEL }
 }
 
 // The flight model as others are told of it, for the picture: where, and which way (Air::heading, pitch and roll in radians).

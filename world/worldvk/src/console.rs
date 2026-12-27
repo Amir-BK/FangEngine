@@ -30,6 +30,9 @@ const OFFERED: usize = 6; // rows of choices under the line
 
 // Where one arrives at an island's own place (worldlib's landmarks.rs), if it has it.
 fn landmark(game: &Game, word: &str) -> Option<(f64, f64, f32)> {
+    if word.eq_ignore_ascii_case("bunker") {
+        return game.world.deep.map(|d| d.before()); // (no map tells of it, and neither does the list of names)
+    }
     let net = game.world.cache.laid(&game.world.seed)?;
     named(net).iter().find(|n| n.word.eq_ignore_ascii_case(word)).map(|n| n.before)
 }
@@ -367,6 +370,30 @@ impl Console {
                     panic!("crash: typed in the console");
                 }
             }
+            "fell" => {
+                if game.led.is_some() {
+                    self.say("not in a shared world");
+                } else {
+                    let said = game.fell_word(line.trim()[4..].trim(), eye, dir);
+                    self.say(&said);
+                }
+            }
+            "raze" => {
+                if game.led.is_some() {
+                    self.say("not in a shared world");
+                } else {
+                    let said = game.raze_word(line.trim()[4..].trim(), eye, dir);
+                    self.say(&said);
+                }
+            }
+            "wreck" => {
+                if game.led.is_some() {
+                    self.say("not in a shared world");
+                } else {
+                    let said = game.wreck_word(line.trim()[5..].trim());
+                    self.say(&said);
+                }
+            }
             "where" => {
                 let p = game.at();
                 self.say(&format!("{} {}", p.0 as i64, p.1 as i64));
@@ -624,6 +651,8 @@ impl Console {
             if let Some(p) = self.back {
                 done = game.teleport(p.0, p.1, p.2);
             }
+        } else if arg.eq_ignore_ascii_case("bunker") && !arg2.is_empty() {
+            done = game.teleport_bunker(arg2.parse::<usize>().unwrap_or(0).wrapping_sub(1)); // `tp bunker N`: under its lamp N
         } else if let Some(at) = landmark(game, arg) {
             done = game.teleport(at.0, at.1, at.2);
         } else if let (Ok(x), Ok(y)) = (arg.parse::<f64>(), arg2.parse::<f64>()) {

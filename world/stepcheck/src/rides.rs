@@ -182,6 +182,7 @@ impl Bodies {
         p.wind = Vec3::new(4.0, 5.0, 6.0);
         p.power = 0.8;
         p.throttle = 0.7;
+        p.running = !p.running;
         p.rpm = 1234.0;
         p.flaps = 0.6;
         p.elev = 0.3;
@@ -404,6 +405,8 @@ fn drive_by(plan: &Plan, s: &Live, t: u32, dice: &mut Dice, held: &mut Press, le
         (Script::Drop, _) => press(128, 128, ride::LESS, jog, 0.2),
         (Script::Into, _) => press(128, 128, 0, 0.0, 0.07),
         (Script::Tour, Live::Air(a)) => {
+            // (the rotor winds up first)
+            let (sec, t) = (sec - 6.0, if t < 6 * STEPS { 0 } else { t - 6 * STEPS });
             let rd = a.plane.readouts();
             let (lever, skids) = match a.plane.heli {
                 Some(h) => (h.lever, h.skid_contact),
@@ -850,7 +853,7 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
 
         let spot = flight::spot(&af, true);
         find(many, ring, spot);
-        let mut tour = plan("heli", HELI, Script::Tour, Live::Air(Aircraft::parked(ring, &af, true)), 90);
+        let mut tour = plan("heli", HELI, Script::Tour, Live::Air(Aircraft::parked(ring, &af, true)), 96);
         tour.tx = spot.0;
         tour.ty = spot.1;
         plans.push(tour);
@@ -859,6 +862,7 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
         let mut h = Plane::helicopter(m.0, m.1, ht, (ground / GU) as f32);
         h.pos.y += 150.0;
         h.vel.y = -8.0;
+        h.running = true;
         h.rpm = 327.0;
         h.wheel_load = [0.0, 0.0, 0.0];
         if let Some(mut s) = h.heli {
@@ -886,6 +890,7 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
         plans.push(plan("dice-An-2", WINGS, Script::AirDice, Live::Air(flying(from, af.alt, 300.0, ht, 40.0)), 30));
         let mut h = Plane::helicopter(m.0, m.1, ht, (af.alt / GU) as f32);
         h.pos.y += 200.0;
+        h.running = true;
         h.rpm = 327.0;
         h.wheel_load = [0.0, 0.0, 0.0];
         if let Some(mut s) = h.heli {
@@ -972,6 +977,7 @@ pub fn adrift(check: &mut Check, many: &mut World, ring: &mut World, land: (f64,
         let (o, m) = from_origin(af.cx, af.cy);
         let mut h = Plane::helicopter(m.0, m.1, ht, (af.alt / GU) as f32);
         h.pos.y += agl;
+        h.running = true;
         h.rpm = 327.0;
         h.wheel_load = [0.0, 0.0, 0.0];
         if let Some(mut s) = h.heli {

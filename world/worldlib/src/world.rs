@@ -19,6 +19,8 @@ use worldgen::zones::{LakeCache, REGION};
 
 use crate::airfield;
 use crate::blocks::Blocks;
+use crate::logs::Logs;
+use crate::ruins::Ruins;
 use crate::chunk::{build_with, surf, WATER_Y, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::fleet::Fleet;
@@ -198,10 +200,13 @@ pub struct World {
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
+    pub deep: Option<crate::bunker::Deep>, // the island's bunker (bunker.rs), whether its rooms are there now or not
     pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
     pub rooms_keep: i32, // a house that has opened stays open this far from the eye, chunks (INNER_KEEP; a round's is wider, royale.rs)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
     pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
+    pub logs: Logs, // the trees that have been felled (logs.rs); each stays as long as its tree is gone from the edits
+    pub ruins: Ruins, // and the houses that have come down (ruins.rs), as long as theirs is
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub fleet: Fleet, // the vehicles of a world that several play in (fleet.rs); off unless switched on
@@ -233,7 +238,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -276,6 +281,7 @@ impl World {
         self.cache.roads = laid;
         self.cache.signs = signs;
         self.cache.ready_isle(&self.seed);
+        self.deep = crate::bunker::deep(&self.cache, &self.seed);
     }
 
     fn set_open_slot(&mut self, i: usize, has_open: bool) {
@@ -348,6 +354,8 @@ impl World {
     // The edits of a file (or Edits::none()); every chunk is dropped.
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
+        self.logs.clear();
+        self.ruins.clear();
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
         self.log.push((self.edits_stamp, PLANE));
         self.install_edits();
@@ -358,16 +366,38 @@ impl World {
     // old and the new ones differ is logged, and the chunks there are marked stale. The levels of placed houses (Cache::levels) stay:
     // each is of the seed's ground at one place, which no edit changes.
     pub fn change_edits(&mut self, edits: Edits) {
+        self.change_edits_in(edits, None);
+    }
+
+    // The same. `only`: one house of the seed's is taken, and nothing beyond this rectangle has to do with it (ruins.rs).
+    pub(crate) fn change_edits_in(&mut self, edits: Edits, only: Option<[f64; 4]>) {
         let was = self.cache.edits.clone();
         let old = marks(&was);
         let old_pieces = piece_marks(&was);
         self.edits = edits;
         self.install_edits();
+        if self.logs.any() && self.cache.edits.removals.len() < was.removals.len() {
+            // (a felled tree stands again: `undo`)
+            let down = &self.cache.edits.removals;
+            let count = self.logs.list.len();
+            self.logs.list.retain(|l| down.iter().any(|r| r.kind == edits::TREE && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
+            if self.logs.list.len() < count {
+                self.logs.touch();
+            }
+        }
+        if self.ruins.any() {
+            self.ruins.agree(&self.cache.edits);
+        }
         let new = marks(&self.cache.edits);
         let pieces = differ(&old_pieces, &piece_marks(&self.cache.edits));
         let mut rects: Vec<[f64; 4]> = Vec::new();
-        changed(&old.0, &new.0, &mut rects);
-        changed(&old.1, &new.1, &mut rects);
+        match only {
+            Some(r) => rects.push(r),
+            None => {
+                changed(&old.0, &new.0, &mut rects);
+                changed(&old.1, &new.1, &mut rects);
+            }
+        }
         let since = self.edits_stamp;
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
         for i in 0..rects.len() {
@@ -385,8 +415,13 @@ impl World {
             self.fleet_forget();
         }
         let mut homes: Vec<[f64; 4]> = Vec::new();
-        changed(&of_houses(&old.0), &of_houses(&new.0), &mut homes);
-        changed(&of_houses(&old.1), &of_houses(&new.1), &mut homes);
+        match only {
+            Some(r) => homes.push(r),
+            None => {
+                changed(&of_houses(&old.0), &of_houses(&new.0), &mut homes);
+                changed(&of_houses(&old.1), &of_houses(&new.1), &mut homes);
+            }
+        }
         if homes.len() > 0 {
             for i in 0..homes.len() {
                 self.house_log.push((self.edits_stamp, homes[i]));
@@ -494,22 +529,40 @@ impl World {
         &BREAKS
     }
 
+    // How many more changes this world takes: none if the edits there are are another world's.
+    pub fn changes_left(&self) -> usize {
+        let e = &self.edits;
+        let ours = e.world.len() == self.seed.len && e.world.as_bytes() == &self.seed.name[..self.seed.len] && e.organic == self.organic;
+        if e.is_empty() {
+            edits::MAX_EDITS
+        } else if ours {
+            edits::MAX_EDITS - (e.removals.len() + e.places.len()).min(edits::MAX_EDITS)
+        } else {
+            0
+        }
+    }
+
+    // A copy of its edits to add to, which has this world's name if there were none yet.
+    pub(crate) fn own_edits(&self) -> edits::Edits {
+        let mut e = self.edits.clone();
+        if e.is_empty() {
+            e.world.clear();
+            for i in 0..self.seed.len {
+                e.world.push(self.seed.name[i] as char);
+            }
+            e.organic = self.organic;
+        }
+        e
+    }
+
     // The fences, hedges, benches and small posts whose own places are `at` are knocked down (a car in survival): out of what stops
     // one at once, and out of the picture when their chunk is made again, by a removal like the editor's. False if the edits are
     // another world's, or too many.
     pub fn break_things(&mut self, at: &Vec<(f64, f64, u8)>) -> bool {
-        let mut e = self.edits.clone();
-        let mut name = String::new();
-        for i in 0..self.seed.len {
-            name.push(self.seed.name[i] as char);
-        }
-        if e.is_empty() {
-            e.world = name.clone();
-            e.organic = self.organic;
-        }
-        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + at.len() * BREAKS.len() > edits::MAX_EDITS {
+        if at.len() * BREAKS.len() > self.changes_left() {
             return false;
         }
+        let mut e = self.own_edits();
         for i in 0..at.len() {
             if at[i].2 == KIND_TRUNK {
                 e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
@@ -532,18 +585,10 @@ impl World {
 
     // What was felled near a base in an earlier session goes again (keep.rs), as break_things() did it.
     pub(crate) fn fell_again(&mut self, felled: Vec<edits::Removal>) {
-        let mut e = self.edits.clone();
-        let mut name = String::new();
-        for i in 0..self.seed.len {
-            name.push(self.seed.name[i] as char);
-        }
-        if e.is_empty() {
-            e.world = name.clone();
-            e.organic = self.organic;
-        }
-        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + felled.len() > edits::MAX_EDITS {
+        if felled.len() > self.changes_left() {
             return;
         }
+        let mut e = self.own_edits();
         e.removals.extend(felled);
         self.change_edits(e);
     }
@@ -579,6 +624,8 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -598,6 +645,8 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -634,6 +683,7 @@ impl World {
         self.airfield = on;
         self.cache.air.on = on;
         self.cache.ready_isle(&self.seed);
+        self.deep = crate::bunker::deep(&self.cache, &self.seed);
         self.drop_all();
     }
 
@@ -655,6 +705,8 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -683,6 +735,8 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -698,6 +752,8 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
+        self.ruins.clear();
         self.drop_all();
     }
 
@@ -732,6 +788,8 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.logs.clear();
+        self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
@@ -844,6 +902,9 @@ impl World {
         let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
         self.made = self.made.wrapping_add(1);
         ch.made = self.made;
+        if self.ruins.any() {
+            self.ruins.stand_in(cx, cy, &mut ch.obs);
+        }
         if ch.open.len() > 0 {
             self.interiors_built = self.interiors_built.wrapping_add(1);
             for k in 0..ch.open.len() {
@@ -1268,7 +1329,7 @@ impl World {
         }
         match best {
             Some(h) => h,
-            None => self.footing(x, y),
+            None => self.bare_ground(x, y, z),
         }
     }
 
@@ -1303,7 +1364,7 @@ impl World {
     // The roof of the open house `h` of slot `i` at (x, y), if it is not more than a step above z: for who comes from above (off what the
     // player built).
     fn roof_under(&self, i: usize, h: &HouseWalk, x: f64, y: f64, z: f64) -> Option<f64> {
-        if z + STEP_UP < h.top() {
+        if z + STEP_UP < h.top() || h.buried {
             return None;
         }
         let (a, f) = housewalk::to_local(&h.spec, x, y);
@@ -1334,7 +1395,7 @@ impl World {
     // Does one who was at (x, y, z), and now stands much lower, fall? Off what the player built, out of a hole in a wall upstairs and off a
     // roof, yes. Else it is the ground that is steep there, as it always was.
     pub fn may_fall(&self, x: f64, y: f64, z: f64) -> bool {
-        if self.blocks.any() || self.doors.holes.iter().any(|h| h.left <= 0.0) {
+        if self.blocks.any() || self.doors.holes.iter().any(|h| h.left <= 0.0) || self.deep.map_or(false, |d| d.in_well(x, y, z)) {
             return true;
         }
         let cx = (x / 1000.0).floor() as i32;
@@ -1362,6 +1423,12 @@ impl World {
         let mut best = self.blocks.surface(x, y, z).map(|h| h.max(self.footing(x, y)));
         if let Some(r) = self.raft_surface(x, y, z) {
             best = Some(best.map_or(r, |h| h.max(r)));
+        }
+        if self.logs.any() && !self.under(x, y, z) {
+            // (and a felled tree that lies: logwalk.rs)
+            if let Some(l) = self.logs.surface(self, x, y, z) {
+                best = Some(best.map_or(l, |h| h.max(l)));
+            }
         }
         if !self.houses {
             return best;
@@ -1417,7 +1484,7 @@ impl World {
     pub fn floor_under(&self, x: f64, y: f64, z: f64) -> f64 {
         match self.surface_of(x, y, z, false) {
             Some(h) => h,
-            None => self.footing(x, y),
+            None => self.bare_ground(x, y, z),
         }
     }
 
@@ -1425,7 +1492,7 @@ impl World {
     pub fn stand(&self, x: f64, y: f64, z: f64) -> f64 {
         match self.house_surface(x, y, z) {
             Some(h) => h,
-            None => self.footing(x, y),
+            None => self.bare_ground(x, y, z),
         }
     }
 
@@ -1592,6 +1659,9 @@ impl World {
                     let c = &self.slots[i];
                     for k in 0..c.lots.len() {
                         let s = &c.lots[k];
+                        if s.civic == worldgen::civic::BUNKER && !self.under(x, y, z) {
+                            continue; // on the hill over it
+                        }
                         let (a, f) = housewalk::to_local(s, x, y);
                         let m = if z > s.base + STOREY { crate::sites::over(s) } else { 0.0 };
                         if !c.inner && (a - s.shift).abs() < s.w * 0.5 + m && f > s.front_b - s.d - m && f < s.front_b + m {
@@ -1732,8 +1802,21 @@ impl World {
         base + lift
     }
 
-    // The same in two parts: the terrain mesh (at a road on a bridge the mesh it is laid on), and how far a road surface stands above it.
+    // The same in two parts: the terrain mesh (at a road on a bridge the mesh it is laid on), and how far a road surface stands above it. The rubble of a
+    // house is ground too.
     pub fn base(&self, gx: f64, gy: f64) -> (f64, f64) {
+        let (base, lift) = self.bare_base(gx, gy);
+        if self.ruins.any() {
+            if let Some(z) = self.ruins.top(gx, gy) {
+                if z > base + lift {
+                    return (z, 0.0);
+                }
+            }
+        }
+        (base, lift)
+    }
+
+    fn bare_base(&self, gx: f64, gy: f64) -> (f64, f64) {
         let cx = (gx / 1000.0).floor() as i32;
         let cy = (gy / 1000.0).floor() as i32;
         match self.get(cx, cy) {

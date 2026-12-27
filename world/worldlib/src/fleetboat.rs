@@ -9,10 +9,10 @@
 use crate::boatmodel::{self, hull, FERRY, MOTOR, ROW};
 use crate::boats::{self, Berth, Boat, BoatState, Pose};
 use crate::character::{SWIM_DEPTH, SWIM_IN};
+use crate::feet::{self, Feet, Press};
 use crate::fleet::{figure, standing, Home};
 use crate::obstacle::Obstacle;
 use crate::ride::{self, BoatRide};
-use crate::walker::{self, Feet, Press};
 use crate::world::World;
 
 pub const BOAT: u8 = 2; // a Stand's style says which: boatmodel::ROW, MOTOR or FERRY
@@ -264,10 +264,10 @@ pub(crate) fn stands_or_swims(world: &World, x: f64, y: f64, angle: f64) -> Feet
     let mut f = standing(world, x, y, angle);
     let depth = f64::from_bits(f.depth);
     if world.sea && depth > SWIM_IN {
-        f.state |= walker::SWIMS;
+        f.state |= feet::SWIMS;
         f.z = f64::from_bits(f.z).max(world.water(x, y) - SWIM_DEPTH).to_bits();
     } else if world.sea && depth > 2.0 {
-        f.state |= walker::WADES;
+        f.state |= feet::WADES;
     }
     f
 }

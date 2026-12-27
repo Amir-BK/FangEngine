@@ -15,9 +15,9 @@ use crate::character::Character;
 use crate::chute::{self, Canopy, Fallen};
 use crate::flight::GU;
 use crate::game::Game;
+use crate::reach::{self, Reach};
 use crate::rigdata;
 use crate::skydive::{self, Diving, Landed};
-use crate::survive_held::{self, Reach};
 use crate::survive_rounds;
 
 const SPINE0: usize = 1;
@@ -72,12 +72,12 @@ impl Character {
         let x = Vec3::new(1.0, 0.0, 0.0);
         // arched in the air, the chin up; under the canopy a little leant back
         for b in [SPINE0, SPINE1, SPINE2] {
-            survive_held::turn(&self.skel, &mut p, b, Quat::from_axis_angle(x, -0.13 * free * (1.0 - 0.6 * f.tip.max(0.0)) - 0.02 * h));
+            reach::turn(&self.skel, &mut p, b, Quat::from_axis_angle(x, -0.13 * free * (1.0 - 0.6 * f.tip.max(0.0)) - 0.02 * h));
         }
-        survive_held::turn(&self.skel, &mut p, NECK, Quat::from_axis_angle(x, -0.28 * free + 0.05 * h));
-        survive_held::turn(&self.skel, &mut p, HEAD, Quat::from_axis_angle(x, -0.3 * free - 0.05 * h));
+        reach::turn(&self.skel, &mut p, NECK, Quat::from_axis_angle(x, -0.28 * free + 0.05 * h));
+        reach::turn(&self.skel, &mut p, HEAD, Quat::from_axis_angle(x, -0.3 * free - 0.05 * h));
         let hips = p.root;
-        let middle = survive_held::shoulders(&self.skel, &p);
+        let middle = reach::shoulders(&self.skel, &p);
         for i in 0..2 {
             let s = if i == 0 { 1.0 } else { -1.0 };
             let shake = |k: f32| -> Vec3 {

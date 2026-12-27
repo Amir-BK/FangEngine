@@ -265,6 +265,15 @@ from `loot_step`, which runs after `foes_step`: that must hear the list before c
 
 ### Wildlife and local supplies
 
+**The animals are off since 27 December 2026** (owner: too much like a cartoon, and good for nothing yet). `Survival` starts with `Wildlife::without_animals()`; berries and mushrooms
+grow where they always did. `animals on` in the F1 console brings them back for the rest of the life. What follows describes them as they are when they are on.
+
+**Being drawn anew**, to stand beside the planar people. The deer (`worldlib/src/deer.rs`): a hind, or one time in three a stag, about 105 cm at the withers and a tenth more. One skin
+of flat planes runs from the rump to the muzzle, in worn colours. The legs are solved from the hooves, and a hoof that carries stands still on the ground: one after another at a walk, in bounds at full
+speed. At two rests out of three it grazes. The fox (`fox.rs`) trots, runs stretched out with its brush behind it and noses along
+the ground; the rabbit (`rabbit.rs`) sits on its long hind feet and goes by leaps. All three share the skin, the legs and the steps of `beast.rs`; `survivalcheck wildlife` measures that no planted foot
+slides or sinks. `FANG_SKY=animals` pictures them beside a man, or in eight moments of a stride (`worldvk/src/skyscene.rs`; `FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD`).
+
 In Survival, use `C` to sneak up on wildlife. Deer graze in clearings, rabbits hop away from foxes, and foxes sniff the ground and
 give chase. Moving fast or firing a shot scares animals at greater distances. These are ambient animals with no damage or drops.
 On a fresh default world, try `tp 21160 -1470` in the F1 console to see a deer or `tp 22263 530` for a fox.
@@ -461,7 +470,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **V** shoves: the nearest falls, the others reel. It costs stamina.
 - **Fire bottles** (`survive_fire.rs`): a fire of 14 s, and whoever is touched by it burns on for 5 s.
 - **Police cars:** Q is the siren, which calls everybody; left on, it draws them for 25 s more. Cars go through fences, benches and posts, and above 250 units a second through street lamps, trees and sheds
-  (`Cars::smash`, `World::break_things`: removals like the editor's, so they stay down).
+  (`Cars::smash`, `World::break_things`: removals like the editor's, so they stay down). A tree falls to the side it stood on, 70 degrees off the car's way, so that the car does not run into it.
 - **Mercy:** in the first minute of a first life bites do 0.6; below 32 health 0.7, and the first that takes the player below it is not followed by another for 2.2 s, once in 40 s; in a car 0.45.
 
 **Breaking things** (rules: `survival/src/breaking.rs`; walls: `breakwall.rs`; blows, bullets and what is left behind: `survive_break.rs`; furniture and doors: `wreck.rs`; checks: `survivalcheck breaking` and `wreck`)
@@ -476,10 +485,17 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **Public buildings** break in the same way, and what hangs on the outside (bands, signs, gates) is cut with the wall behind it (`breakwall::cut_out`). Buildings of the airfields (`sites.rs`) do not.
 - **Furniture** goes as a whole, with what stands on it (`Doors::wrecks`, by the house's lot and the piece's place); what lay on or in it falls to the floor. A level blow that would meet nothing goes down to low furniture. **Doors** take the
   player's blows as they take the zombies', and the bars hold as they do then; the gates of hangars and barns do not break. Bullets do neither any harm. **Cars** are taken apart for scrap and cloth; **rocks** leave nothing.
-- **What is left:** wood, nails or scrap on the ground. Trees and lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
-- **How long:** a new life has whole walls, doors and furniture, but not round what the player has built ("Voxel Build Mode", below); cars all stand where they were parked again, there too. Trees, rocks, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
+- **What is left:** wood, nails or scrap on the ground. Lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
+- **Trees fall and stay** (rules: `survival/src/timber.rs`; where a log lies: `logs.rs`; whom and what it hits, chopping: `survive_timber.rs`; walking over it: `logwalk.rs`; checks: `survivalcheck timber logs treesounds`; the reasons: [destruction.md](destruction.md)).
+  In the last quarter of its strength it creaks with every blow. Then it goes over, away from the last blow, in 1.3 s (3 m) to 4.7 s (30 m), until something holds it: the ground, a roof, a rock, a cube. Under the trunk a zombie is dead, a brute loses half, a person 60 of
+  100 (20 in a car); under the crown a person 15, and a zombie reels. A roof or a cube over one's head keeps it off. Up to six fences, posts, lamps or sheds under it go, up to three pieces of the top row of a wall it leans on (brick loses half, concrete nothing), and a cube that
+  holds it loses half; when what it leant on is gone it falls on, and hits again. The log is chopped in 2 to 8 lengths, a hatchet 2 blows each, and leaves about three blows' worth a piece of wood; what hangs in the air goes with the length one cuts. The stump stays.
+  On foot one clambers over the trunk at 0.4 of one's speed and goes through the crown at 0.6, zombies too; vehicles are stopped, and shots that go low.
+- **Houses come down** (rules: `survival/src/collapse.rs`; the reasons and what was built: [destruction.md](destruction.md)) when too little of the ground floor's outer walls is left: under 60 % of the columns it groans, under 40 %, or with two whole sides open, it cracks for 4 s and falls. Who is in it loses 80 of 100, a zombie dies, who is within 60 units outside loses 20. The rubble stays: stubs of
+  the corners, a heap one clambers over at 0.6 of one's speed, a third of what lay in the furniture and half of what was built there. The end screen says what killed one: a tree, a house, fire, a fall, somebody, or the zombies.
+- **How long:** a new life has whole walls, doors and furniture, but not round what the player has built ("Voxel Build Mode", below); cars all stand where they were parked again, there too. Trees, rocks, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break), and so do the logs: at most 120, then the farthest goes. Near what the player has built a log is kept with the base (a line `log`).
 - With nothing broken every picture, fingerprint and tape is as before.
-- **Not there:** the buildings of the airfields, the walls of the wrecked ship and the lighthouse, boats and aircraft, the barn's bales and posts; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
+- **Not there:** the buildings of the airfields, the walls of the wrecked ship and the lighthouse, boats and aircraft, the barn's bales and posts; zombies that break walls; upper storeys and roofs that come down by themselves; upper-floor holes as a way for
   zombies; anything online (slice 6 of `multiplayer.md`).
 
 **Voxel Build Mode** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)

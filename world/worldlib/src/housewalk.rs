@@ -12,13 +12,13 @@ use worldgen::terrain::Ctx;
 
 use worldgen::houseplanner::house_plan;
 use crate::barn;
+use crate::pieces::furniture_stamp;
 use crate::survive_fortify::Board;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::flats;
 use crate::furniture::piece_box;
 use crate::ladders::Mount;
 use crate::premises;
-use crate::shelves::furniture_stamp;
 use crate::sites;
 use crate::stairlooks;
 use crate::stairs;
@@ -30,6 +30,7 @@ pub const INNER_T: f64 = 6.0;
 pub const DOOR_MIN: f64 = 40.0; // the figure is 24 across and most zombies 26 to 38
 pub const DOOR_H: f64 = 70.0;
 pub const GROUND_UP: f64 = 18.0; // the ground floor above the house's base, as the closed house's door has it
+pub const HATCH: i32 = -2; // Cut::side of a trap door: a hole in the floor (its z1), `lo` to `hi` along `a` and `t0` to `t1` along `f`; its storey is none of the house's
 pub const STEP_UP: f64 = 24.0; // the most a walker steps up
 pub const HEAD: f64 = 40.0; // what starts lower than this above a walker's feet is in its way
 pub const SLAB: f64 = 6.0; // between a ceiling and the floor above
@@ -179,6 +180,9 @@ pub struct HouseWalk {
     pub ladders: Vec<Mount>, // and what they lead to (ladders.rs): what is stood on up there, z1 its top,
     pub decks: Vec<Block>,
     pub edges: Vec<Block>,   // and what holds a walker there
+    pub well: Option<Block>, // the shaft between the hut and the bunker under it (bunker.rs), in either of them: z1 the hut's floor
+    pub buried: bool,        // and is this the bunker? The ground over it is nobody's roof
+    pub lids: usize,         // so many of the first in `cover` are the top ceiling
     pub hollow: bool,        // furniture that opens is meshed without its fronts (where doors work; survive_loot.rs draws them)
 }
 
@@ -498,6 +502,33 @@ fn minus(pieces: &mut Vec<(f64, f64)>, c0: f64, c1: f64) {
     *pieces = out;
 }
 
+// The floors `rects` with the hole `h` cut out of them: what is left of each on the four sides of it.
+pub(crate) fn less_rect(rects: &Vec<Block>, h: &Block) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    for q in 0..rects.len() {
+        let r = rects[q];
+        if h.a1 <= r.a0 || h.a0 >= r.a1 || h.f1 <= r.f0 || h.f0 >= r.f1 {
+            out.push(r);
+            continue;
+        }
+        if h.a0 - r.a0 > 0.01 {
+            out.push(Block::new(r.a0, h.a0, r.f0, r.f1, r.z0, r.z1));
+        }
+        if r.a1 - h.a1 > 0.01 {
+            out.push(Block::new(h.a1, r.a1, r.f0, r.f1, r.z0, r.z1));
+        }
+        let lo = h.a0.max(r.a0);
+        let hi = h.a1.min(r.a1);
+        if h.f0 - r.f0 > 0.01 {
+            out.push(Block::new(lo, hi, r.f0, h.f0, r.z0, r.z1));
+        }
+        if r.f1 - h.f1 > 0.01 {
+            out.push(Block::new(lo, hi, h.f1, r.f1, r.z0, r.z1));
+        }
+    }
+    out
+}
+
 // Pushes a disc of radius r at (a, f) out of a box's plan. True if it moved.
 pub(crate) fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
     let ea = *a - (*a).max(b.a0).min(b.a1);
@@ -693,6 +724,11 @@ impl HouseWalk {
     // Is (x, y, z) indoors?
     pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
         let (a, f) = to_local(&self.spec, x, y);
+        if let Some(w) = self.well {
+            if w.has(a, f) && z > w.z0 && z <= w.z1 {
+                return true;
+            }
+        }
         let m = if self.over > 0.0 && z > self.floor_z(self.storeys - 1) - SLAB { self.over } else { 0.0 };
         a >= self.a0 - m && a <= self.a1 + m && f >= self.f0 - m && f <= self.f1 + m && z > self.spec.base && z < self.top()
     }
@@ -707,6 +743,7 @@ impl HouseWalk {
     // they work, and how they were left.
     pub fn new(ctx: &Ctx, spec: &HouseSpec, plan: &HousePlan, floor_y: f64, rich: bool, doors: &Doors) -> HouseWalk {
         let mut h = HouseWalk::empty(spec, floor_y, rich);
+        crate::bunker::dig(&mut h);
         h.add_walls(plan);
         h.add_cuts(plan, doors.worked);
         sites::reshape(&mut h);
@@ -718,6 +755,7 @@ impl HouseWalk {
         h.add_ways(ctx);
         h.add_solid();
         h.add_leaves(doors);
+        crate::bunker::hang_hatch(&mut h, doors);
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
@@ -767,6 +805,9 @@ impl HouseWalk {
             decks: Vec::new(),
             edges: Vec::new(),
             tris: 0,
+            well: None,
+            buried: false,
+            lids: 1,
             hollow: false,
         }
     }
@@ -805,7 +846,7 @@ impl HouseWalk {
         }
         // (these have fronts of their own, without them)
         let civic = self.spec.civic;
-        if civic == 0 || crate::premises::is(civic) || crate::flats::is(civic) || crate::barn::is(civic) || crate::lodge::is(civic) || crate::sites::of_sites(civic) {
+        if civic == 0 || crate::bunker::is(civic) || crate::premises::is(civic) || crate::flats::is(civic) || crate::barn::is(civic) || crate::lodge::is(civic) || crate::sites::of_sites(civic) {
             return;
         }
         let (z, roof) = (self.spec.base, self.top());
@@ -1336,8 +1377,11 @@ impl HouseWalk {
 
     // The floors: the ground floor whole, the one above less the stair holes.
     fn add_floors(&mut self) {
-        let whole = Block::new(self.a0, self.a1, self.f0, self.f1, self.floor_y, self.floor_z(0));
-        self.floors.push(whole);
+        let mut whole = vec![Block::new(self.a0, self.a1, self.f0, self.f1, self.floor_y, self.floor_z(0))];
+        if let Some(w) = if self.buried { None } else { self.well } {
+            whole = less_rect(&whole, &w);
+        }
+        self.floors.extend(whole);
         for k in 1..self.storeys {
             let mut rects: Vec<Block> = Vec::new();
             let (a0, a1, f0, f1) = self.foot(k);
@@ -1346,30 +1390,7 @@ impl HouseWalk {
                 if self.stairs[n].floor + 1 != k {
                     continue;
                 }
-                let h = self.stairs[n].b;
-                let mut out: Vec<Block> = Vec::new();
-                for q in 0..rects.len() {
-                    let r = rects[q];
-                    if h.a1 <= r.a0 || h.a0 >= r.a1 || h.f1 <= r.f0 || h.f0 >= r.f1 {
-                        out.push(r);
-                        continue;
-                    }
-                    if h.a0 - r.a0 > 0.01 {
-                        out.push(Block::new(r.a0, h.a0, r.f0, r.f1, r.z0, r.z1));
-                    }
-                    if r.a1 - h.a1 > 0.01 {
-                        out.push(Block::new(h.a1, r.a1, r.f0, r.f1, r.z0, r.z1));
-                    }
-                    let lo = h.a0.max(r.a0);
-                    let hi = h.a1.min(r.a1);
-                    if h.f0 - r.f0 > 0.01 {
-                        out.push(Block::new(lo, hi, r.f0, h.f0, r.z0, r.z1));
-                    }
-                    if r.f1 - h.f1 > 0.01 {
-                        out.push(Block::new(lo, hi, h.f1, r.f1, r.z0, r.z1));
-                    }
-                }
-                rects = out;
+                rects = less_rect(&rects, &self.stairs[n].b);
             }
             for q in 0..rects.len() {
                 self.floors.push(rects[q]);
@@ -1377,7 +1398,12 @@ impl HouseWalk {
         }
         let top = self.ceil_z(self.storeys - 1);
         let (a0, a1, f0, f1) = self.foot(self.storeys - 1);
-        self.cover.push(Block::new(a0, a1, f0, f1, top, self.top() + 2.0));
+        let mut lid = vec![Block::new(a0, a1, f0, f1, top, self.top() + 2.0)];
+        if let Some(w) = if self.buried { self.well } else { None } {
+            lid = less_rect(&lid, &w);
+        }
+        self.lids = lid.len();
+        self.cover.extend(lid);
         for n in 0..self.stairs.len() {
             let list = self.stairs[n].boxes();
             self.cover.extend(list);
@@ -1496,6 +1522,12 @@ impl HouseWalk {
                 moved = true;
             }
         }
+        if let Some(b) = self.pit() {
+            // (who stands round an open trap door does not walk into it: he takes hold of the ladder)
+            if z + HEAD > b.z1 && z < b.z1 + HEAD && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
         for i in 0..self.edges.len() {
             let b = self.edges[i];
             if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
@@ -1517,6 +1549,16 @@ impl HouseWalk {
         moved
     }
 
+    // The hole in the hut's floor, while its trap door is open.
+    pub fn pit(&self) -> Option<Block> {
+        if self.buried || self.lidded() { None } else { self.well }
+    }
+
+    // Is there a trap door in this house, and is it shut?
+    pub fn lidded(&self) -> bool {
+        self.well.is_some() && self.doors.iter().any(|d| self.cuts[d.cut].side == HATCH && !d.open && d.hp > 0.0)
+    }
+
     // The highest floor, deck, stair or doorstep of this house at (x, y) that is not more than a step above z, and whether (x, y) is inside
     // the footprint.
     pub fn surface(&self, x: f64, y: f64, z: f64) -> Option<(f64, bool)> {
@@ -1528,6 +1570,15 @@ impl HouseWalk {
         let (a, f) = to_local(&self.spec, x, y);
         let mut best: Option<f64> = None;
         let lim = z + STEP_UP;
+        if let Some(w) = self.well {
+            let over = w.has(a, f);
+            if self.buried && z > self.top() && !over {
+                return None; // on the hill
+            }
+            if !self.buried && over && w.z1 <= lim && self.pit().is_none() {
+                best = Some(w.z1); // the trap door is shut
+            }
+        }
         for i in 0..self.floors.len() {
             let b = self.floors[i];
             if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) {
@@ -1790,9 +1841,9 @@ impl HouseWalk {
             }
         }
         let floors = self.floors.len();
-        let top = if self.cover.is_empty() { 0 } else { 1 };
+        let top = self.lids.min(self.cover.len()); // (the ceiling; the rest of `cover` does not count)
         for i in 0..floors + top {
-            let b = if i < floors { self.floors[i] } else { self.cover[0] };
+            let b = if i < floors { self.floors[i] } else { self.cover[i - floors] };
             best = best.min(enter_box(from, to, &b, 0.0));
         }
         for i in 0..self.decks.len() {

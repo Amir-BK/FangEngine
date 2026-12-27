@@ -14,8 +14,8 @@ use survival::fit::{self, SLOTS};
 use survival::item::{self, ItemId};
 use survival::weapon;
 
+use crate::cam::Cam;
 use crate::character::{Boom, Character};
-use crate::game::Cam;
 use crate::survive::{Aim, Survival, AIM_RANGE};
 use crate::survive_fight::InHand;
 use crate::survive_held::{self, Holding};
@@ -135,7 +135,7 @@ impl Sights {
 // under the ground: on the cross-hair from the boom, and beside it from anywhere else.
 fn marked(world: &World, aim: Aim) -> [f64; 3] {
     let t = aim.target;
-    let under = |p: [f64; 3]| world.has((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32) && p[2] < world.footing(p[0], p[1]);
+    let under = |p: [f64; 3]| world.has((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32) && world.in_earth(p[0], p[1], p[2]);
     let back = |d: f64| [t[0] - aim.look[0] * d, t[1] - aim.look[1] * d, t[2] - aim.look[2] * d];
     let (mut near, mut far) = (AIM_RANGE / 64.0, 0.0);
     if !under(t) || under(back(near)) {
