@@ -155,6 +155,7 @@ The processor's 3 ms run beside it, and its main thread does the same work as be
 
 **The picture** of the first three is the same: of 25 views (by day, at dusk and at night, in rain, snow and storm, on foot with a trunk or a bush in front of the player, in a car, from 2 to 600 m up) 22 have the same bits and
 three differ in one pixel, where two surfaces are equally far away and the first one drawn wins. So do walking, driving, flying and diving, in every 40th frame, but for at most five pixels of a frame.
+That is the Linux build on the built-in Radeon. The Windows build on the RTX 5080 draws 13 such views, one of them through the rifle scope, with the same bits, but for one pixel of one of them.
 The outlines are another picture, close to the one before: single edges of far trees. At eye height next to nothing differs, from 270 m up 2.2% of the pixels by more than 16 of 255, from 1,800 m, looking
 60 degrees down, 3.4%; the mean colour stays within 0.7. They do not pop: in three minutes of flight (`check-pop.sh --motion FANG_VK_LOOK=1`) 751 of 753 events are the same ones and none is new, and from
 frame to frame the far trees are as restless as the solids were (within 4%).
