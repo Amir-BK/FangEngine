@@ -1180,6 +1180,32 @@ fn nights(c: &mut Check) {
     c.line(a.is_some() && a == b, "siege course: the same script gives the same, to the fingerprint");
 }
 
+// The console's end, and what the director does meanwhile.
+fn meanwhile(c: &mut Check) {
+    let end = besieged(10).map(|(mut g, _at)| {
+        go(&mut g, 300);
+        let n = up(&g);
+        let said = survival_mut(&mut g).command("siege", "end").unwrap_or_default();
+        go(&mut g, 2);
+        let after = survival(&g).foes.list.iter().filter(|z| z.alive() && z.mind == Mind::Investigate).count();
+        (n, after, phase(&g), said)
+    });
+    c.line(end.as_ref().map_or(false, |e| e.0 == 10 && e.1 >= 8 && e.2.is_none()), &format!("siege end, by the console: {:?} (up before, going away after, phase)", end.map(|e| (e.0, e.1, e.2))));
+    let bands = besieged(10).map(|(mut g, _at)| {
+        survival_mut(&mut g).director.on = true;
+        let mut came = 0;
+        for _f in 0..150 * 60 {
+            if phase(&g).is_none() {
+                break;
+            }
+            go(&mut g, 1);
+            came += seen(&g, EventKind::Band) + seen(&g, EventKind::Horde);
+        }
+        (came, phase(&g).is_some())
+    });
+    c.line(bands == Some((0, true)), &format!("siege course: the director sends nobody while one is on ({:?} in 150 s)", bands));
+}
+
 fn course_cost(c: &mut Check) {
     let (mut g, _at) = match besieged(40) {
         Some(v) => v,
@@ -1210,6 +1236,7 @@ pub fn run(c: &mut Check) {
     lull_out(c);
     ends(c);
     nights(c);
+    meanwhile(c);
     course_cost(c);
     spread(c, false);
     spread(c, true);
