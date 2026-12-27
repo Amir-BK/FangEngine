@@ -38,9 +38,10 @@ pub fn strength(stuff: u8) -> Option<f64> {
         breaking::DOOR => Some(12.0),
         breaking::PLANKS => Some(16.0), // boards and wooden cubes
         breaking::PLATE => Some(45.0),
-        breaking::JOINERY => Some(12.0),
-        breaking::APPLIANCE => Some(16.0),
-        breaking::CLOTH | breaking::POTTERY | breaking::TRINKET => Some(8.0),
+        // (furniture stands loose: it is shoved aside as much as broken)
+        breaking::JOINERY => Some(6.0),
+        breaking::APPLIANCE => Some(9.0),
+        breaking::CLOTH | breaking::POTTERY | breaking::TRINKET => Some(4.0),
         _ => {
             let rounds = breaking::bullets(stuff);
             if rounds > 0.0 { Some(rounds) } else { None }
