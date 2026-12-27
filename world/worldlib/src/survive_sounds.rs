@@ -243,6 +243,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::HouseGroans => "house groans",
         EventKind::HouseCracks => "house cracks",
         EventKind::HouseFalls => "house falls",
+        EventKind::TreeSnaps => "tree snaps",
         EventKind::Placed => "placed",
         EventKind::TakenBack => "taken back",
         EventKind::CraftPlaced => "craft placed",
@@ -791,6 +792,7 @@ impl Once {
             EventKind::HouseGroans => self.house(game, "groan", e, 14.0),
             EventKind::HouseCracks => self.house(game, "cracks", e, 18.0),
             EventKind::HouseFalls => self.house(game, "falls", e, 60.0),
+            EventKind::TreeSnaps => self.tree(game, "creak", chest, 13.0, e.amount),
         }
     }
 

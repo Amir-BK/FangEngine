@@ -5,6 +5,8 @@
 use crate::breaking;
 
 pub const MOST: usize = 120; // felled trees in a world; the farthest from the player goes for one more
+pub const PARTS: usize = 4; // a tree breaks into no more
+pub const GRAVITY: f64 = 327.0; // game units a second, a second
 pub const STUMP: (f64, f64) = (14.0, 26.0); // a tree is cut through no lower and no higher than this
 pub const CREAKS: f64 = 0.25; // with less than this left of its strength it creaks at every blow
 
@@ -33,12 +35,79 @@ pub const IN_CROWN: f64 = 0.6; // and among its boughs
 pub const CLIMBED: f64 = 46.0; // the top of a log this high above the ground is clambered over; one that is higher stops a body
 pub const DUCKED: f64 = 52.0; // and one whose lower side is this high up is walked under
 
+// Where a trunk breaks as it comes down (docs/design/destruction.md, "Trees that break"). A break is between two of its lengths.
+pub const SHORTEST: f64 = 90.0; // no part is shorter
+pub const RESTS: f64 = 8.0; // a trunk whose lower side is this near what is under it rests there
+pub const BEYOND: f64 = 100.0; // an edge holds it if so much of it, and this share of its length, is in the air beyond that,
+pub const BEYOND_SHARE: f64 = 0.2;
+pub const TIP_UP: f64 = 30.0; // with its top so high above what is under it;
+const AT_EDGE: f64 = 0.9; // then it breaks there this often,
+const AT_EDGE_SHORT: f64 = 0.5; // and one shorter than this
+const SHORT: f64 = 200.0; // so often
+pub const PAST: f64 = 30.0; // about so far beyond where it rests on the edge,
+pub const PAST_LEAST: f64 = 12.0; // and no nearer
+pub const OFF_PLACE: f64 = 75.0; // of where it would break: a boundary farther off will not do,
+pub const ANOTHER: f64 = 6.0; // and as it is cut, each length more or fewer than usual is as bad as so far off
+pub const DROP: f64 = 40.0; // with what is under it this far down it is in the air there
+pub const TURNED: f64 = 0.3; // radians: what falls on, or a part, breaks only if it turned so far on its way,
+pub const FELL: f64 = 60.0; // or its middle came down so far
+pub const HOLDS: f64 = 24.0; // a part's lower end lies on what is no farther below it
+pub const TURNS_OVER: f64 = 1.9; // beyond an edge a part turns over to what stops it at this lean, radians from upright,
+pub const HANGS_ON: f64 = 2.5; // or stays leaning, no steeper than this,
+pub const STAYS: f64 = 0.5; // this often, if its top is on the ground; else it comes off,
+pub const FALLS_ON_BY: (f64, f64) = (20.0, 40.0); // to what is so far beyond,
+pub const ASKEW: f64 = 20.0; // turned by up to so many degrees
+pub const SLIDES: (f64, f64) = (6.0, 22.0); // one that cracks on the ground: the farther part slides on so far,
+pub const YAWS: (f64, f64) = (4.0, 16.0); // turns so many degrees to a side,
+pub const HOPS: (f64, f64) = (14.0, 20.0); // and hops so high on the way
+pub const UNEVEN: f64 = 10.0; // but where the ground there is this much higher or lower, it only hops
+
+// The chance that a part `long`, of which `beyond` is past the last place it rests on, its top `tip` above what is under that, breaks at that edge.
+// None: it is no edge.
+pub fn at_edge(long: f64, beyond: f64, tip: f64) -> Option<f64> {
+    if beyond < BEYOND || beyond < long * BEYOND_SHARE || tip < TIP_UP {
+        return None;
+    }
+    Some(if long < SHORT { AT_EDGE_SHORT } else { AT_EDGE })
+}
+
+// The chance that a part so long, on the ground with no edge under it, cracks,
+pub fn cracks(long: f64) -> f64 {
+    ((long - 240.0) / 600.0).max(0.0).min(0.65)
+}
+
+// and how far along it, as a share of its length, by a draw from 0 to 1.
+pub fn cracks_at(draw: f64) -> f64 {
+    0.42 + (0.75 - 0.42) * draw
+}
+
+// The length before which a part of the lengths `first` to before `end`, of a log `high` long in `n`, breaks nearest to `place` and not before `least`:
+// both lengths there (`gone` has the bits of those that are not), no part under SHORTEST. With how far off that is.
+pub fn boundary(high: f64, n: u8, first: u8, end: u8, gone: u16, place: f64, least: f64) -> Option<(u8, f64)> {
+    let one = high / n as f64;
+    let mut best: Option<(u8, f64)> = None;
+    for k in (first + 1)..end {
+        let h = one * k as f64;
+        let there = gone & (3 << (k - 1)) == 0;
+        let long_enough = h - one * first as f64 >= SHORTEST && one * end as f64 - h >= SHORTEST;
+        if there && long_enough && h >= least && best.map_or(true, |b| (h - place).abs() < b.1) {
+            best = Some((k, (h - place).abs()));
+        }
+    }
+    best
+}
+
 const LENGTH: f64 = 110.0; // about so long is one of a log's lengths
 const CHOPS: f64 = 0.25; // of the blows that a common tree bears, for one of them
 
 // Seconds from the last blow until a tree of this height lies on level ground.
 pub fn falls_in(high: f64) -> f64 {
     0.9 + high / 260.0
+}
+
+// And for a part of one that broke off, this long, until it has turned so far (radians) on from where it broke: it was on its way already.
+pub fn turns_in(more: f64, long: f64) -> f64 {
+    0.7 * (more.abs() * long / 245.0).sqrt()
 }
 
 // How many lengths a log this long is chopped into.

@@ -1690,7 +1690,7 @@ impl Game {
         let dt = input.dt;
         let dtd = dt as f64;
         self.seconds += dtd;
-        self.world.logs.step(dtd);
+        self.world.logs_step(dtd);
         self.world.ruins_step(dtd);
         while let Some(s) = self.world.crack_over() {
             let (x, y, _heading) = self.at();

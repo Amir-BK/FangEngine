@@ -19,10 +19,13 @@
 //   lies COUNT X Y Z NAME
 //   in COUNT X Y TURNED NAME                                a thing in the garment of the `lies` line before it, or the crate of the
 //                                                           `prop` line, and its cell there
-//   log X Y Z UX UY R CUT HIGH CROWN CROWNR REST GONE AT LEFT
+//   log X Y Z UX UY R CUT HIGH CROWN CROWNR REST GONE AT LEFT N PART FIRST END SNAPS AX AY AZ
 //       [TX TY H HEIGHT SPREAD SPECIES VARIANT TURN LEAFR LEAFG LEAFB BARKR BARKG BARKB THIN]
-//                                                           a felled tree (logs.rs) on one line, the second part for a branching one;
-//                                                           it is there only with its `felled` line, and it has come down
+//                                                           a felled tree (logs.rs), or a part of one, on one line, the second part for a
+//                                                           branching one: the tree has N lengths, of which part PART has those from FIRST to
+//                                                           before END; SNAPS is the length before which it is still to break (0: none), AX AY AZ
+//                                                           the lower rim of a part's lower end. It is there only with its `felled` line, and
+//                                                           it has come down
 
 use std::str::SplitWhitespace;
 
@@ -43,7 +46,7 @@ use crate::eztree;
 use crate::game::Game;
 use crate::grove::GroveTree;
 use crate::housewalk::Cut;
-use crate::logs::{Log, FALLS};
+use crate::logs::{Log, Off, FALLS};
 use crate::survive_camp::{self, Store};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
@@ -199,23 +202,31 @@ fn log_of(w: &mut SplitWhitespace) -> Option<Log> {
     let (r, cut, high) = (number(w)?, number(w)?, number(w)?);
     let (crown, crown_r, rest) = (number(w)?, number(w)?, number(w)?);
     let sound = (ux * ux + uy * uy - 1.0).abs() < 1.0e-3 && r > 0.0 && r < 200.0 && cut >= timber::STUMP.0 && cut <= timber::STUMP.1 && high >= 40.0 && high < 3000.0;
-    if !sound || crown < 0.0 || crown > high || crown_r < 0.0 || crown_r > 1000.0 || rest < 0.05 || rest > 2.3 {
+    if !sound || crown < 0.0 || crown > high || crown_r < 0.0 || crown_r > 1000.0 || rest < 0.05 || rest > 2.8 {
         return None;
     }
-    let n = timber::lengths(high);
-    let gone = whole(w, ((1u32 << (n as u16)) - 1) as f64)? as u16;
-    let at = whole(w, (n - 1) as f64)? as u8;
+    let gone = whole(w, 65535.0)? as u16;
+    let at = whole(w, 255.0)? as u8;
     let left = number(w)?;
-    if left < 0.0 || left > 1.0 {
+    let n = whole(w, 8.0)? as u8;
+    let part = whole(w, (timber::PARTS - 1) as f64)? as u8;
+    let (first, end, snaps) = (whole(w, 8.0)? as u8, whole(w, 8.0)? as u8, whole(w, 8.0)? as u8);
+    let mut off = Off::none();
+    off.at = [number(w)?, number(w)?, number(w)?];
+    // (the lengths of a tree of this height, or one fewer or two more where it was to break; a part on the stump begins at it)
+    let usual = timber::lengths(high);
+    let lengths = n >= 2 && n + 1 >= usual && n <= usual + 2 && first < end && end <= n && (part == 0) == (first == 0) && (snaps == 0 || snaps > first && snaps < end);
+    if !lengths || (part == 0 && rest > 2.3) || gone as u32 >= 1u32 << (n as u32) || at >= n || left < 0.0 || left > 1.0 {
         return None;
     }
     let mut rest_of = w.clone();
     let tree = if rest_of.next().is_some() { Some(tree_of(w)?) } else { None };
-    Some(Log { x: x, y: y, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, gone: gone, at: at, left: left, tree: tree }.landed())
+    Some(Log { x: x, y: y, part: part, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, first: first, end: end, gone: gone, snaps: snaps, at: at, left: left, off: off, tree: tree }.landed())
 }
 
 fn log_text(l: &Log) -> String {
     let mut s = format!("log {} {} {} {} {} {} {} {} {} {} {} {} {} {}", l.x, l.y, l.z, l.ux, l.uy, l.r, l.cut, l.high, l.crown, l.crown_r, l.rest, l.gone, l.at, l.left);
+    s.push_str(&format!(" {} {} {} {} {} {} {} {}", l.n, l.part, l.first, l.end, l.snaps, l.off.at[0], l.off.at[1], l.off.at[2]));
     if let Some(t) = &l.tree {
         s.push_str(&format!(" {} {} {} {} {} {} {} {}", t.x as f64, t.y as f64, t.h as f64, t.height as f64, t.spread as f64, t.species, t.variant, t.turn));
         s.push_str(&format!(" {} {} {} {} {} {} {}", t.leaf.r, t.leaf.g, t.leaf.b, t.bark.r, t.bark.g, t.bark.b, t.thin as f64));
@@ -509,9 +520,12 @@ impl Game {
         if felled.len() > 0 {
             self.world.fell_again(felled);
         }
+        // (a tree that lies here already is left as it is)
+        let there: Vec<(f64, f64)> = self.world.logs.list.iter().map(|q| (q.x, q.y)).collect();
         for l in logs {
             let down = self.world.cache.edits.removals.iter().any(|r| r.kind == edits::TREE && r.x == l.x && r.y == l.y);
-            if down && !self.world.logs.list.iter().any(|q| q.x == l.x && q.y == l.y) {
+            let again = there.iter().any(|f| f.0 == l.x && f.1 == l.y) || self.world.logs.list.iter().any(|q| q.x == l.x && q.y == l.y && q.part == l.part);
+            if down && !again {
                 self.world.logs.add(l, self.ch.x, self.ch.y);
             }
         }

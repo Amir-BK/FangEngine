@@ -25,13 +25,14 @@ const TREE_GONE: f64 = 1.5;       // and after a tree has landed
 struct Since {
     x: f64,
     y: f64,
+    part: u8,    // of a felled tree
     at: Option<f64>,
     there: bool, // still in the world's list
 }
 
-fn find(list: &mut Vec<Since>, x: f64, y: f64) -> Option<usize> {
+fn find(list: &mut Vec<Since>, x: f64, y: f64, part: u8) -> Option<usize> {
     for i in 0..list.len() {
-        if list[i].x == x && list[i].y == y {
+        if list[i].x == x && list[i].y == y && list[i].part == part {
             list[i].there = true;
             return Some(i);
         }
@@ -276,15 +277,21 @@ impl<'a> Out<'a> {
         }
     }
 
-    // `t` seconds after a felled tree landed: dust and earth along its trunk and where its crown came down.
+    // `t` seconds after a felled tree, or a part of one, landed: dust and earth along its trunk and where its crown came down.
     fn landing(&mut self, l: &Log, t: f64, larger: f64) {
         let seed = hash_int(l.x.floor() as i32, l.y.floor() as i32) as i32;
-        let draw = |n: usize, k: i32| hash2(seed, n as i32, 977 + k);
+        let draw = |n: usize, k: i32| hash2(seed, n as i32 + 100 * l.part as i32, 977 + k);
+        let (low, top) = (l.low(), l.top());
+        let share = ((top - low) / l.high).max(0.35); // of the balls of a whole tree
         let fade = rise(t, 0.0, 0.08) * (1.0 - rise(t, 0.35, TREE_GONE));
         let from = l.z + 100.0;
         for k in 0..26usize {
             let crown = k >= 12;
-            let h = if crown { l.crown + (l.high - l.crown) * draw(k, 0) } else { l.high * (k as f64 + draw(k, 0)) / 12.0 };
+            if crown && top <= l.crown || draw(k, 6) > share {
+                continue;
+            }
+            let bough = l.crown.max(low);
+            let h = if crown { bough + (top - bough) * draw(k, 0) } else { low + (top - low) * (k as f64 + draw(k, 0)) / 12.0 };
             let p = l.point(h);
             let side = if k % 2 == 0 { 1.0 } else { -1.0 };
             let across = side * (0.5 + 0.5 * draw(k, 1)) * if crown { l.crown_r * 0.8 + 40.0 * eased(t, 0.5) } else { l.thick(h) + 45.0 * eased(t, 0.4) };
@@ -348,7 +355,7 @@ impl DustDraw {
         for i in 0..game.world.ruins.list.len() {
             let r = &game.world.ruins.list[i];
             let falling = r.age > 0.0 && !r.lies();
-            let at = match find(&mut self.houses, r.spec.lcx, r.spec.lcy) {
+            let at = match find(&mut self.houses, r.spec.lcx, r.spec.lcy, 0) {
                 Some(k) => {
                     // one that has given way again (it was built again in between) begins anew
                     if falling && self.houses[k].at.map_or(true, |a| now - a > collapse::TAKES + 0.5) {
@@ -359,7 +366,7 @@ impl DustDraw {
                 None => {
                     let at = if falling { Some(now - r.age) } else { None };
                     if r.age > 0.0 {
-                        self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, at: at, there: true });
+                        self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true });
                     }
                     at
                 }
@@ -409,12 +416,12 @@ impl DustDraw {
         }
         for i in 0..game.world.logs.list.len() {
             let l = &game.world.logs.list[i];
-            let found = find(&mut self.trees, l.x, l.y);
+            let found = find(&mut self.trees, l.x, l.y, l.part);
             if !l.lies() {
                 // on its way down (again, if what it leant on has gone)
                 match found {
                     Some(k) => self.trees[k].at = None,
-                    None => self.trees.push(Since { x: l.x, y: l.y, at: None, there: true }),
+                    None => self.trees.push(Since { x: l.x, y: l.y, part: l.part, at: None, there: true }),
                 }
                 continue;
             }
