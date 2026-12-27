@@ -56,4 +56,12 @@ pub fn mark(b: &mut Batch, first: usize, pal: &Pal) {
             b.colors[t] = Color::rgb((c.r & 0xfc) | pal.upkeep, c.g, c.b);
         }
     }
+    for (t, corners) in b.corner_colors.iter_mut() {
+        // (soot has given these corners colours of their own)
+        if *t as usize >= first {
+            for c in corners.iter_mut() {
+                *c = Color::rgb((c.r & 0xfc) | pal.upkeep, c.g, c.b);
+            }
+        }
+    }
 }
