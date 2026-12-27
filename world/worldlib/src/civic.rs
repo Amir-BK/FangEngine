@@ -14,6 +14,7 @@ use crate::gfx::Pal;
 use crate::housewalk::INNER_T;
 use crate::lodge;
 use crate::oldbase;
+use crate::oldcivic;
 use crate::roompaint::aged;
 use crate::wharf;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
@@ -59,7 +60,7 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
 // Its walls, near and far: timber for a lookout, bare or painted concrete for the state's own compounds.
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
     match s.civic {
-        WATCH => pal.hex(0x9a7850),
+        WATCH => pal.hex(if pal.rich { 0x968a76 } else { 0x9a7850 }),
         PRISON => pal.hex(0xb9b5a6),
         BASE | crate::sites::GATEHOUSE => pal.hex(if pal.rich { 0xc2b188 } else { 0xc3c1a2 }), // (once the army's ochre)
         crate::sites::STORE => pal.hex(0x80877c),
@@ -232,7 +233,7 @@ fn glyph_width(i: usize) -> usize {
 }
 
 // The columns a word takes: its letters' and one between two.
-fn word_width(word: &[usize]) -> i32 {
+pub(crate) fn word_width(word: &[usize]) -> i32 {
     let mut count: i32 = -1;
     for j in 0..word.len() {
         count += glyph_width(word[j]) as i32 + 1;
@@ -273,8 +274,9 @@ pub(crate) fn ivory(pal: &Pal) -> Color {
     aged(pal, 0xffefca)
 }
 
-pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
-    let word = match s.civic {
+// The word on a building's sign.
+pub(crate) fn word_of(civic: u8) -> Vec<usize> {
+    match civic {
         POLICE => vec![7,8,9,8,10,8,6],
         FIRE => vec![0,1,2,3,4,5,3,6],
         SCHOOL => vec![11,12,1,9,3],
@@ -286,7 +288,11 @@ pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u
         DINER => vec![12,3,22,23],
         FUEL => FUEL_WORD.to_vec(),
         _ => vec![16,1,5,3],
-    };
+    }
+}
+
+pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
+    let word = word_of(s.civic);
     let a = s.shift;
     let (f, z) = if premises::is(s.civic) { (s.front_b + 9.0, s.base + premises::fascia(s.civic) + 0.5) } else { (s.front_b + 14.0, s.base + 106.0) };
     let step = 4.2;
@@ -337,6 +343,10 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     }
     if s.civic == BASE && pal.rich {
         oldbase::barracks(b, fr, pal, s, near);
+        return;
+    }
+    if pal.rich && civicrooms::is(s.civic) {
+        oldcivic::exterior(b, fr, pal, s, near);
         return;
     }
     let paint = match s.civic {
