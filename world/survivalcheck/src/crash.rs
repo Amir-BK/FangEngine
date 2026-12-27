@@ -690,6 +690,16 @@ fn kept(c: &mut Check, g: &mut Game, spot: &Spot) {
     let back = cars_of(g).harmed(theirs.x, theirs.y, 5.0).is_empty();
     let there = stands(g, theirs.x, theirs.y).is_some();
     c.line(back && there, "half an hour later, with nobody near, it stands whole where it was parked");
+    // and so does one that has burnt out there
+    if let Some(cars) = g.cars.as_mut() {
+        cars.set_whole(&mut g.world, theirs.x, theirs.y, 0.0, crash::BURNS + 1.0);
+    }
+    let shell = cars_of(g).harmed(theirs.x, theirs.y, 5.0).first().map_or(false, |h| h.whole <= 0.0 && h.dead >= crash::BURNS);
+    if let Some(cars) = g.cars.as_mut() {
+        cars.go_home(&mut g.world, 1801.0, far.0, far.1);
+    }
+    let gone = cars_of(g).harmed(theirs.x, theirs.y, 5.0).is_empty();
+    c.line(shell && gone && stands(g, theirs.x, theirs.y).is_some(), "half an hour after it burnt out the shell is gone and the car stands there again");
     whole(g);
 }
 
