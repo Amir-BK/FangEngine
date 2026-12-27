@@ -794,6 +794,9 @@ impl Survival {
         let free = |o: &Offer| o.spot.what == HOUSE || !ours.contains(&(o.spot.what, o.spot.id));
         may.retain(|o| free(o));
         open.retain(|o| free(o));
+        // (nobody goes into a house that burns)
+        may.retain(|o| !self.blaze.burns_at(o.spot.at[0], o.spot.at[1]));
+        open.retain(|o| !self.blaze.burns_at(o.spot.at[0], o.spot.at[1]));
         // ---- the best of them, what it is at first of all
         let mut taken: Vec<Offer> = Vec::new();
         match n.day.task {
@@ -825,6 +828,7 @@ impl Survival {
                 });
             }
         }
+        taken.retain(|o| !self.blaze.burns_at(o.spot.at[0], o.spot.at[1]));
         for o in taken.iter() {
             out.push(o.spot);
         }

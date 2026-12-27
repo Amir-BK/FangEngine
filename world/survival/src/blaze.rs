@@ -28,6 +28,45 @@ pub const SHELL: f64 = 0.12; // of the warmth outside this gets in through the w
 pub const SOOT: f64 = 40.0; // seconds after which a part of a house is black, and does not burn a second time
 const BURNT: f64 = 0.5; // of its part's time, after which the first pieces of a wooden wall have burnt through
 
+pub const CAMP_REACH: f64 = 33.0; // a campfire warms what is within a metre of it,
+pub const CAMP_GIVES: f64 = 1.0 / 27.0; // each second with so much of what sets that alight: after about a minute, as it has to beat the cooling
+pub const ZOMBIE_GIVES: f64 = 1.0 / 4.0; // what a zombie that burns stands at or beats on catches in about four seconds,
+pub const CAR_REACH: f64 = 80.0; // and what is so near the middle of a car that burns (about a metre from its sides)
+pub const CAR_GIVES: f64 = 1.0 / POOL; // as what stands in petrol does
+pub const BLAST_GIVES: f64 = 1.2; // what an explosion of petrol or gas reaches gets so much at once
+pub const CAR_LOSES: f64 = 1.0 / 25.0; // of a common car's condition a second, by a part that burns beside it
+
+pub const SEARS_BY: f64 = 10.0; // who stands this near a fence, a hedge or a length of a tree that burns is in it,
+pub const SEARS_BY_TREE: f64 = 40.0; // and this near the trunk of a tree
+
+pub const FURNITURE: (f64, f64) = (20.0, 50.0); // seconds after its part caught at which a piece of furniture goes, each at its own,
+pub const DOOR: f64 = 35.0; // a door,
+pub const ROOF: f64 = 60.0; // and the roof over a part of the top storey opens
+pub const ROOFS: u8 = 4; // at most so often in one house
+pub const LEFT_OF_IT: f64 = 1.0 / 3.0; // of what lay in what burns falls to the floor
+
+// What is left. A house that comes down while it burns goes on burning, in so many heaps: one for each square of this side of its footprint.
+pub const HEAP: f64 = 220.0;
+pub const HEAPS: (usize, usize) = (4, 8);
+pub const SMOULDERS: (f64, f64) = (60.0, 90.0); // seconds a heap lasts
+pub const HEAP_OVER: f64 = 40.0; // it burns this high over the rubble
+pub const BLACK_LIE: usize = 24; // of the trees that have burnt out this many nearest the player lie; of the others a stump stays
+pub const TOGETHER: f64 = 1.0; // seconds in which the trees that end go in one change of the world
+pub const TREES_AT_ONCE: usize = 60; // so many burn at once at most,
+pub const TREES_AN_HOUR: usize = 300; // and so many in an hour of the game: then no tree catches
+
+// Rain from this strength puts out what burns under the open sky, after so many seconds of it, and nothing there catches while it lasts.
+pub const DOUSES: f64 = 0.5;
+pub const DOUSED: (f64, f64) = (8.0, 28.0);
+
+// Water on a part that burns: from so near, and for so many seconds it does not catch again.
+pub const WATER_REACH: f64 = 70.0;
+pub const WET: f64 = 60.0;
+
+// A burning house is seen and heard: every so many seconds, from so far at most, when a third of it or more burns.
+pub const ROARS: f64 = 4.0;
+pub const ROAR: f64 = 900.0;
+
 pub const MOST: usize = 160; // parts that burn at once,
 pub const HOUSES: usize = 3; // and houses; what is over that waits
 pub const SPARE: usize = 1000; // with no more changes than these left in a world nothing more catches outdoors

@@ -913,6 +913,15 @@ impl Survival {
         self.blast_living(world, &b, at, from, by);
         self.blast_breaks(world, at, hit);
         self.blast_lights(sets_off, by);
+        // (what is hot of it: petrol and gas set alight what they reach, a gas bottle half as far)
+        let hot = match kind {
+            blast::FUEL | blast::CRASH => b.kills,
+            blast::GAS => b.kills * 0.5,
+            _ => 0.0,
+        };
+        if hot > 0.0 {
+            self.warm(world, at, hot, survival::blaze::BLAST_GIVES);
+        }
         if b.burns > 0.0 {
             let ground = world.stand(at[0], at[1], at[2]);
             self.burn_at(at[0], at[1], ground, b.burns, if pump { 2.0 } else { 1.0 });
@@ -1399,6 +1408,35 @@ impl Survival {
             }
         }
         self.blasts.heats = heats;
+    }
+
+    // What burns sets off a gas bottle or a pump that its flames reach, as burning petrol does.
+    pub(crate) fn blaze_sets_off(&mut self, world: &World) {
+        let mut near = Vec::new();
+        self.bottles(&mut near);
+        let mut scratch = std::mem::replace(&mut self.scratch, Vec::new());
+        for p in self.blaze.parts.iter() {
+            if !p.alight() {
+                continue;
+            }
+            world.obstacles_near(p.at[0], p.at[1], p.half.0.max(p.half.1) + 40.0, &mut scratch);
+            for o in scratch.iter() {
+                if is_pump(o) && !self.gone_up(o) {
+                    let mid = pump_middle(o);
+                    if !near.iter().any(|n| n.0 == SetOff::Pump(mid)) {
+                        near.push((SetOff::Pump(mid), [o.x, o.y, pump_hull(o).z]));
+                    }
+                }
+            }
+        }
+        self.scratch = scratch;
+        for (one, foot) in near {
+            let girth = if let SetOff::Pump(_) = one { 26.0 } else { 10.0 };
+            if self.blaze.parts.iter().any(|p| p.flames(foot[0], foot[1], girth) && foot[2] > p.at[2] - 30.0 && foot[2] < p.at[2] + p.high) {
+                let n = mix(mix(foot[0] as i64 as u32, foot[1] as i64 as u32), foot[2] as i64 as u32) % 1000;
+                self.set_off(one, SLOW[0] + (SLOW[1] - SLOW[0]) * (n as f64) / 1000.0, 0);
+            }
+        }
     }
 
     // A car that has burned long enough goes up (for the cars' side to call): where it is, and whose doing it was.

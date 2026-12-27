@@ -420,6 +420,7 @@ impl Survival {
             }
         }
         self.camp.near = if able && !self.dead && self.door.is_none() { self.camp_near(world, false) } else { None };
+        self.blaze_douse(s, world, able);
         self.camp_work(s, able, held);
         self.camp_solids(world);
     }
@@ -500,7 +501,9 @@ impl Survival {
         }
         let s = self.camp.stores.remove(k);
         let mut n = 0;
-        for e in s.g.cargo.iter() {
+        // (of what burns with its crate only every third thing is left)
+        let burnt = self.breaking.by == Some(By::Fire);
+        for e in s.g.cargo.iter().step_by(if burnt { 3 } else { 1 }) {
             let one: [Entry; 1] = [*e];
             let turn = (n as f32) * 2.4;
             let far = 6.0 + (n as f64) * 0.8;
@@ -558,7 +561,9 @@ impl Survival {
         let p = self.craft.props[i];
         let (stuff, size) = camp::stuff(p.kind);
         let left = if p.hp - damage < 1.0e-6 { 0.0 } else { p.hp - damage };
-        self.event(EventKind::Chop, p.x, p.y, p.z + 14.0, stuff as f64);
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::Chop, p.x, p.y, p.z + 14.0, stuff as f64);
+        }
         if apart(p.x, p.y, self.player.x, self.player.y) < TOLD_FROM {
             self.tell(stuff, left / camp::bears(p.kind), false);
             self.breaking.named = camp::word(p.kind);

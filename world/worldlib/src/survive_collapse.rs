@@ -165,6 +165,12 @@ impl Survival {
                 house = Some(r.spec);
             }
         }
+        // (and one that burns as one that cracks)
+        for h in self.blaze.houses.iter() {
+            if near(&h.spec) && self.blaze.alight_in((h.spec.lcx, h.spec.lcy)) > 0 {
+                house = Some(h.spec);
+            }
+        }
         match house {
             Some(s) => {
                 // from inside, by a door to the nearest side; once out, straight away from where one is by then

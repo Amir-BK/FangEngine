@@ -60,12 +60,13 @@ pub struct Doors {
     pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs),
     pub roofs: Vec<RoofHole>, // the holes in their roofs (roofs.rs),
     pub forts: Vec<Fort>,     // what the houses are made fast with (survive_fortify.rs)
-    pub burnt: Vec<Burnt>,    // and what of them has burnt
+    pub burnt: Vec<Burnt>,    // and what of them has burnt,
+    pub doused: Vec<Burnt>,   // of which these were put out, and can catch again
 }
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new() }
+        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() }
     }
 
     // Every house as it was made.
@@ -76,6 +77,7 @@ impl Doors {
         self.roofs.clear();
         self.forts.clear();
         self.burnt.clear();
+        self.doused.clear();
     }
 
     // What is kept of the house of this lot goes.
@@ -86,6 +88,7 @@ impl Doors {
         self.roofs.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.forts.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.burnt.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+        self.doused.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
     }
 
     pub fn is_burnt(&self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
@@ -93,7 +96,31 @@ impl Doors {
     }
 
     // This part of a house is black from now on. False: it was already.
+    // Is it black, and still to burn: it was put out before it had?
+    pub fn is_doused(&self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
+        self.doused.iter().any(|b| b.lot_x == lot_x && b.lot_y == lot_y && b.floor == floor && b.i == i && b.j == j)
+    }
+
+    // Water on a part of a house: what is black of it already can catch again from now on.
+    pub(crate) fn wets(&mut self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) {
+        if self.is_burnt(lot_x, lot_y, floor, i, j) && !self.is_doused(lot_x, lot_y, floor, i, j) {
+            self.doused.push(Burnt { lot_x: lot_x, lot_y: lot_y, floor: floor, i: i, j: j });
+        }
+    }
+
+    // This part of a house was put out: black, but it can catch again. False: it was black already.
+    pub(crate) fn douses(&mut self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
+        if self.is_burnt(lot_x, lot_y, floor, i, j) {
+            return false;
+        }
+        self.burnt.push(Burnt { lot_x: lot_x, lot_y: lot_y, floor: floor, i: i, j: j });
+        self.doused.push(Burnt { lot_x: lot_x, lot_y: lot_y, floor: floor, i: i, j: j });
+        true
+    }
+
     pub(crate) fn burns(&mut self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
+        // (one that was put out and has burnt on is burnt out for good)
+        self.doused.retain(|b| !(b.lot_x == lot_x && b.lot_y == lot_y && b.floor == floor && b.i == i && b.j == j));
         if self.is_burnt(lot_x, lot_y, floor, i, j) {
             return false;
         }
