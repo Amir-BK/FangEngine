@@ -80,7 +80,8 @@ pub struct Course {
     floor: f64,
     pub mid: (f64, f64), // its middle
     pub members: Vec<Member>,
-    pub down: u32,       // who of them has fallen
+    pub down: u32,       // who of them has fallen,
+    gone: u32,           // and who is simply no longer there
     began: u32,
     fallen: u32,
     from: f32,           // the angle from the house that they came from
@@ -106,7 +107,7 @@ impl Course {
     fn new(h: &HouseWalk) -> Course {
         let mid = to_world(&h.spec, (h.a0 + h.a1) * 0.5, (h.f0 + h.f1) * 0.5);
         let from = (mixed(h.spec.lcx, h.spec.lcy, 6100) * TWO_PI as f64) as f32;
-        Course { rules: siege::Course::new(), spec: h.spec, foot: [h.a0, h.a1, h.f0, h.f1], floor: h.floor_z(0), mid: mid, members: Vec::new(), down: 0, began: 0, fallen: 0, from: from, posts: 0, next_try: 0.0, tried: Vec::new(), storm: Vec::new(), beats: Vec::new(), groan: 0.0, groans: 0, got_in: false, home: true, brute: false, called: 0, calling: 0.0 }
+        Course { rules: siege::Course::new(), spec: h.spec, foot: [h.a0, h.a1, h.f0, h.f1], floor: h.floor_z(0), mid: mid, members: Vec::new(), down: 0, gone: 0, began: 0, fallen: 0, from: from, posts: 0, next_try: 0.0, tried: Vec::new(), storm: Vec::new(), beats: Vec::new(), groan: 0.0, groans: 0, got_in: false, home: true, brute: false, called: 0, calling: 0.0 }
     }
 
     pub fn lot(&self) -> (f64, f64) {
@@ -162,6 +163,7 @@ impl Course {
             Course::mix_member(e, m);
         }
         m.int(self.down as i64);
+        m.int(self.gone as i64);
         m.int(self.began as i64);
         m.int(self.fallen as i64);
         m.long(self.next_try);
@@ -265,7 +267,8 @@ impl Survival {
         }
         let pending = self.course_pending(&c);
         if c.members.is_empty() && pending == 0 {
-            self.course_over(&c, if c.down > 0 { End::Broken } else { End::Lost }, world);
+            // (broken only if they fell: nobody is thanked for those who are just not there any more)
+            self.course_over(&c, if c.down > 0 && c.gone == 0 { End::Broken } else { End::Lost }, world);
             return;
         }
         self.course_tries(&mut c, s.dt, world);
@@ -422,8 +425,11 @@ impl Survival {
                     if c.members[k].wave {
                         c.fallen += 1;
                     }
-                } else if c.members[k].wave {
-                    c.began = c.began.saturating_sub(1);
+                } else {
+                    c.gone += 1;
+                    if c.members[k].wave {
+                        c.began = c.began.saturating_sub(1);
+                    }
                 }
                 c.members.remove(k);
                 continue;

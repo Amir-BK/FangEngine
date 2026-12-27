@@ -838,7 +838,7 @@ fn course(c: &mut Check) {
     }
     let there = posts.iter().filter(|p| survival(&g).foes.list.iter().any(|z| z.id == p.2 && flat(z.x, z.y, p.0, p.1) < 60.0)).count();
     let line = survival(&g).siege_line().unwrap_or_default();
-    println!("      14 gathered after {}: {} of {} at their places, {:.0} to {:.0} units off the walls, {} groans; then: {}", when(gathered), there, posts.len(), near, far, groans, line);
+    println!("      14 gathered {}: {} of {} at their places, {:.0} to {:.0} units off the walls, {} groans; then: {}", when(gathered), there, posts.len(), near, far, groans, line);
     c.line(gathered.map_or(false, |t| t > 3.0 && t < 60.0) && there >= 12 && groans >= 3, &format!("siege course: {} of 14 stand at their places when the gathering ends {}, and groan meanwhile", there, when(gathered)));
     c.line(posts.len() == 14 && near >= siege::GATHER_FROM - 1.0 && far <= siege::GATHER_TO + 1.0 && lit == 0, &format!("siege course: their places are {:.0} to {:.0} units off the house, none in the light of a lamp or a fire", near, far));
     // testing: one after another, each to another place
@@ -865,8 +865,8 @@ fn course(c: &mut Check) {
             break;
         }
     }
-    println!("      testing for {}: {} went up, at most {} at once, beating on {:?}", when(tested), testers.len(), most, beaten);
-    c.line(tested.map_or(false, |t| (t - siege::TEST_FOR).abs() < 0.2) && testers.len() >= 4 && testers.len() <= 5 && most <= 3 && beaten.len() >= 3, &format!("siege course: in {} of testing {} go up one after another and beat on {} places", when(tested), testers.len(), beaten.len()));
+    println!("      testing over {}: {} went up, at most {} at once, beating on {:?}", when(tested), testers.len(), most, beaten);
+    c.line(tested.map_or(false, |t| (t - siege::TEST_FOR).abs() < 0.2) && testers.len() >= 4 && testers.len() <= 5 && most <= 3 && beaten.len() >= 3, &format!("siege course: testing is over {}: {} have gone up one after another and beaten on {} places", when(tested), testers.len(), beaten.len()));
     // the assault
     go(&mut g, 900);
     let ways: Vec<(u8, u8, i64)> = {
@@ -983,6 +983,7 @@ fn ends(c: &mut Check) {
     c.line(ok && (health - 90.0).abs() < 0.5, &format!("siege end, broken: with 7 of 10 down it is over, the thanks come once, and twice as good for a house none got into: health 40 to {:.0}", health));
     // the third assault beaten off: more come while they are at it
     let spent = besieged(14).and_then(|(mut g, _at)| {
+        let mut how = None;
         for wave in 1..4 {
             to_phase(&mut g, Some(siege::ASSAULT), 200)?;
             if wave > 1 {
@@ -995,16 +996,17 @@ fn ends(c: &mut Check) {
             while phase(&g) == Some(siege::ASSAULT) && fallen < began {
                 slay(&mut g, 1);
                 fallen += 1;
-                go(&mut g, 2);
+                for _f in 0..2 {
+                    go(&mut g, 1);
+                    for e in survival(&g).events.iter().filter(|e| e.kind == EventKind::SiegeOver) {
+                        how = Some((e.amount % 10.0, wave));
+                    }
+                }
             }
         }
-        let mut how = None;
-        for e in survival(&g).events.iter().filter(|e| e.kind == EventKind::SiegeOver) {
-            how = Some(e.amount % 10.0);
-        }
-        how.or_else(|| phase(&g).is_none().then_some(-1.0))
+        how
     });
-    c.line(spent.is_some() && spent != Some(1.0), &format!("siege end, spent: after the third assault it is over (told as {:?})", spent));
+    c.line(spent == Some((0.0, 3)), &format!("siege end, spent: after the third assault it is over (told as, in which: {:?})", spent));
     // dawn
     let dawn = besieged(10).map(|(mut g, _at)| {
         survival_mut(&mut g).set_clock(Some("05:28".to_string()), None);
@@ -1079,7 +1081,7 @@ fn ends(c: &mut Check) {
         go(&mut g, 1);
         (phase(&g) == Some(siege::TESTING), survival(&g).course.as_ref().map_or(0.0, |s| s.rules.t) - t)
     });
-    c.line(back.map_or(false, |b| b.0 && b.1 < 2.0), &format!("siege course: back in after 40 s it is the same siege, where it was ({:?})", back));
+    c.line(back.map_or(false, |b| b.0 && b.1 < 2.0), &format!("siege course: back in after 40 s it is the same siege, where it was ({:?})", back.map(|b| (b.0, (b.1 * 10.0).round() / 10.0))));
     // a shot cuts the gathering short
     let shot = besieged(10).map(|(mut g, _at)| {
         let s = survival_mut(&mut g);
