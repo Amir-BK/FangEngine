@@ -322,7 +322,7 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
             let col = grove::crown_colour(pal, &ts, kind, gx, gy);
             out.push(tall_stand_in(p.x, p.y, ox, oy, g.h, th, grove::spread_of(&ts), kind, roll(gx, gy, 63), col, roll(gx, gy, 29)));
             if band <= WOODS_BAND {
-                woods.push(FarTree { tree: grove::tree(pal, &ts, kind, th, p.x - ox, p.y - oy, g.h, gx, gy), rank: roll(gx, gy, 63) as f32 });
+                woods.push(FarTree { tree: grove::tree_with(pal, &ts, kind, th, p.x - ox, p.y - oy, g.h, gx, gy, col), rank: roll(gx, gy, 63) as f32 });
             }
         } else {
             out.push(stand_in(p.x, p.y, ox, oy, g.h, th * scale, ratio, col, roll(gx, gy, 29)));
@@ -516,7 +516,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 let col = grove::crown_colour(pal, &ts, kind, gx, gy);
                 out.push(tall_stand_in(x, y, ox, oy, g.h, height / scale, grove::spread_of(&ts), kind, rt / p, col, roll(gx, gy, 29)));
                 if band <= WOODS_BAND {
-                    woods.push(FarTree { tree: grove::tree(pal, &ts, kind, height / scale, x - ox, y - oy, g.h, gx, gy), rank: (rt / p) as f32 });
+                    woods.push(FarTree { tree: grove::tree_with(pal, &ts, kind, height / scale, x - ox, y - oy, g.h, gx, gy, col), rank: (rt / p) as f32 });
                 }
                 continue;
             }
