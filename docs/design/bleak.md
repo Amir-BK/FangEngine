@@ -106,7 +106,7 @@ Asked for by the owner on 2026-12-27, also for scenarios that are less of an apo
 A world has one number, `World::set_decay`, from 0 (all `KEPT`) over 50 (all `WORN`) to 100 (all `LEFT`, as without it). Between those each building draws its level by its place, so a street has some of each, and a higher
 number never makes one of them better. `FANG_DECAY=0` to `100` sets it for a session. No menu, mode or scenario does yet, and no single building can be given a level by name.
 
-- `upkeep::own` gives the palette of one building with its level, `upkeep::mark` tells the shader: the highest bit of a triangle's material and the lowest two of its red. A building that is `LEFT` has no mark, so it is drawn as ever.
+- `upkeep::own` gives the palette of one building with its level, `upkeep::mark` tells the shader: the highest bit of a triangle's material and the lowest two of its red. A building that is `LEFT` has no mark, so it is drawn as ever (at most 5 of 255 apart, on 84 of 576,000 pixels, in dark panes: rounding).
 - In `rooms.glsl` the wear goes by `rm_kept`: it moves the thresholds that were there, no pattern more. What is drawn asks `upkeep::left(pal)`: anything new that is damage does so too.
 - It is the state of a building and not its style: a kept one still has the dull colours of its time. Furniture is the same old furniture; items, cars, fences and streets do not know of it.
 - Only the picture: one climbs and shoots through a whole pane as through an empty frame.
@@ -158,8 +158,8 @@ Against the game before (`1f592323`), 2026-12-27:
 | First visit in a browser: compiling | 11 s | 11 s (it was 16 before trees, plants and people got a shader without walls) |
 | Rooms of one chunk over walkcheck's 65,000 triangles | 14 checks fail | 11 of the same (older than this work) |
 
-The public buildings, the items and the weathering setting (later the same day) add nothing one can measure to the room, the street and the barracks: 0.02 ms a frame at most between the two builds.
-The public buildings themselves were not timed one by one.
+The public buildings, the items and the weathering setting (later the same day) add nothing one can measure on the same card, between `af4445bd` and
+`a1a5b646`: the room, the street, the barracks, the shop's front and the harbour office are at most 0.02 ms a frame slower. The other public buildings and the insides of public rooms were not timed.
 
 What costs is the pattern of the walls, per pixel and close by. A card a quarter as fast pays about four times as much; if that is too much, the first things to leave
 out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose render) and the cracks.
@@ -171,6 +171,8 @@ out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose
   (`roomview` prints them). That is the biggest step still missing towards ARMA's rooms.
 - The transmitter's hall, the lab's benches and the plaster ceilings over board walls in sheds are the weakest of the public rooms; the fish hall still has tiles under its shelves.
 - A heap of clothes reads worst of the clutter. A dead fridge far away shows a dim slot under its shoulders.
+- The checks of rooms and clutter ran with the default weathering only; the one of planes at 0, 50 and 100.
+- The transmitter's front keeps its bright sign and white trim.
 - Not tried together with the houses that collapse and the furniture that cars shove (on `master` since). A merge has conflicts in seven files, two of them generated.
 
 ## For the owner to decide
@@ -179,6 +181,7 @@ out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose
 2. **The barracks as a building**: a corridor with rooms on both sides and a real pitched roof one can stand on, instead of five rooms under a flat one. Rules again.
 3. **Smaller rooms** in the house plans, more of them to a house. Every house changes, with its doors, loot and saves.
 4. **Light and seeing.** By day a room is darker from the street and in its corners, so who is inside is harder to see, and duller things are harder to spot. Loot and rules are as before.
+5. **Who sets the weathering**: a choice in the launcher, a mode, or a scenario; and whether hardcore and royale keep 100.
 
 Then, without the owner: more kinds of clutter, and what is under "Not done".
 
