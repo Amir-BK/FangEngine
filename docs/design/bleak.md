@@ -103,14 +103,15 @@ and aerials (`town.rs`), lintels and floor courses of concrete on brick houses (
 
 ### Things that lie about
 
-`olditems.rs`: a first sample. 23 of the 84 kinds have a new shape, inside the room that the loot's rules give them. Everything else but weapons, clothes, hats and packs has the
-colours of something years old. All 84 together have 7,629 triangles, 6,213 before. `bash tools/item-sheet.sh` pictures them.
+`olditems.rs` (and `oldarms.rs` for the arms and what is fitted to them). Every thing but clothes (dirty ones too), hats and packs now lies there as something worn, inside the room that the loot's rules give it. A gun, blade or tool on the
+ground is the shape in the hand, only duller, so it is known again. All 84 together have 8,425 triangles: 7,629 after the first sample, 6,213 before this look began. `bash tools/item-sheet.sh` pictures them.
 
 | State | Which |
 |---|---|
-| New shape | tins, soda, jar, bottles, bandage, first-aid box, ration packs, crisps, bars, crackers, cereal, all six kinds of cartridges, rifle, nails, scrap |
-| Aged colours only | the rest of the food, medicine, tools and materials |
-| As before | the other weapons; clothes, hats and packs, whose colours are the figure's and belong to its redesign (branch `faces`) |
+| New shape | food and drink, medicine, all cartridges, tools and materials, the canteens (a blue band shows how full), the fire bottle, the hunting rifle, the nail bat, what is fitted to a gun |
+| Shape in the hand, colours dulled | the other guns, the bat, knife, hatchet, spear, machete, fire axe, crowbar, sledgehammer |
+| Aged colours only | dirty clothes |
+| As before | clothes, hats and packs, whose colours are the figure's and belong to its redesign (branch `faces`) |
 
 ### Clutter
 
