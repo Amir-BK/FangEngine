@@ -333,7 +333,8 @@ impl RuinMeshes {
                     }
                     None => self.kept[at].broken = Some(ruindraw::begin(&game.world.ruins.list[n])),
                 }
-            } else if self.kept[at].full.is_none() {
+            } else if self.kept[at].full.is_none() && self.kept[at].far.is_some() {
+                // (kept until the coarse one is there to take over)
                 self.kept[at].broken = None;
             }
             // coarse: from far off, and near by until the whole one is there

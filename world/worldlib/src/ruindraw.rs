@@ -892,7 +892,8 @@ fn thicken_roof(s: &HouseSpec, c: &mut Cell) {
     for q in ring.iter() {
         mid = (mid.0 + q.0 / (ring.len() as f32), mid.1 + q.1 / (ring.len() as f32));
     }
-    let edge = look(150, 122, 90, MAT_WOOD);
+    // (broken edges are grey and dull: with the colour of boards the panels read as a stack of timber)
+    let edge = look(112, 110, 106, MAT_CONCRETE);
     for k in 0..ring.len() {
         let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
         let pa = Vec3::new(a.0, height(a), a.1);
@@ -1149,9 +1150,9 @@ fn lay(r: &Ruin, ctx: &Ctx, floor: &Floor, p: &mut Piece, stumps: &Vec<Gone>, we
         yaw = (draw(3) - 0.5) * 1.6;
         embed = 2.0 + 4.0 * draw(4);
         // much of the roof is gone under what came down on it, and much of the rest sticks out of the heap aslant
-        if draw(15) < 0.55 {
+        if draw(15) < 0.64 {
             out_of = Some(0.0);
-        } else if draw(15) < 0.86 {
+        } else if draw(15) < 0.9 {
             tilt = 0.3 + 0.55 * draw(1);
             out_of = Some(0.35 + 0.3 * draw(16));
         }
@@ -1655,7 +1656,7 @@ impl Broken {
         }
         for p in self.pieces.iter() {
             let (at, turn, q) = self.pose(r, p, heaped);
-            if p.lost && q > 0.9 {
+            if p.lost && q >= 1.0 {
                 continue;
             }
             let many = if q < 0.02 { p.shell } else { p.soup.look.len() };

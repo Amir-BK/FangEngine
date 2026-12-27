@@ -58,7 +58,7 @@ pub fn run(c: &mut Check) {
     let list = houses(&mut g);
     c.line(list.len() == 10, "ten houses to bring down");
     let (mut hover, mut outside, mut over) = (f32::MIN, 0.0f32, f32::MIN);
-    let (mut same, mut whole, mut cracked) = (true, true, true);
+    let (mut same, mut whole, mut cracked, mut sliced) = (true, true, true, true);
     for n in 0..list.len() {
         let s = list[n];
         let mut lines = [0usize; 2];
@@ -79,6 +79,13 @@ pub fn run(c: &mut Check) {
         let again = ruindraw::break_up(&mut g.world, &r);
         let (h, o, v) = b.lies_how(&mut g.world, &r);
         let pic = drawn(&b, &r);
+        // as the game cuts it while it cracks: a slice at a time
+        let mut slow = ruindraw::begin(&r);
+        let mut slices = 0;
+        while !slow.step(&mut g.world, &r) {
+            slices += 1;
+        }
+        sliced = sliced && slices > 8 && sum(&pic) == sum(&drawn(&slow, &r));
         same = same && sum(&pic) == sum(&drawn(&again, &r));
         whole = whole && b.pieces() > 40;
         hover = hover.max(h);
@@ -96,6 +103,7 @@ pub fn run(c: &mut Check) {
     c.line(outside <= 130.0, "none lies farther than 130 from where the house stood");
     c.line(over <= 90.0, "none sticks up more than 90 over the heap");
     c.line(same, "the same house lies the same way every time");
+    c.line(sliced, "cut a slice at a time it is the same heap");
     c.line(cracked, "cracks grow with what a house has lost");
     // the software renderer's list: a mesh for each that lies within 300 m, none from farther
     for r in g.world.ruins.list.iter_mut() {
