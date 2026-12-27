@@ -405,6 +405,13 @@ impl TreeField {
         self.tiles[slot] = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: [0, 0], lo: 0, hi: 0 };
     }
 
+    // Is a stand-in of chunk (cx, cy) still drawn as it was before the last edit there, its tile not built again (ruinmesh.rs)?
+    pub fn still_as_before(&self, cx: i32, cy: i32) -> bool {
+        let (tx, ty) = (cx.div_euclid(TILE_CHUNKS), cy.div_euclid(TILE_CHUNKS));
+        let t = self.tiles[(wrap(ty, self.w) * self.w + wrap(tx, self.w)) as usize];
+        t.live && t.tx == tx && t.ty == ty && t.band < 0 && !self.meshed.has(cx, cy)
+    }
+
     // Forgets the site of tile (tx, ty).
     fn leave(&mut self, tx: i32, ty: i32) {
         let mut k = 0;

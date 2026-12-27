@@ -9,17 +9,21 @@
 // Through a scope a distance counts only as much as it looks (trees.rs, `sight`), and all the trees of the picture are put aside first: then it is known
 // how finely they can be drawn for SCOPE_TRIANGLES (`affordable`). That goes by what is in view alone, not by the time a frame takes.
 //
+// The felled trees (worldlib's logs.rs) are drawn here too, with the same shapes turned about their foot (timberdraw.rs): into every list of
+// every frame, as they move, and none of them is kept with the wide shadow maps' lists.
+//
 // With FANG_VK_TIMING=1 it prints every 200 frames
 // what the lists cost and hold.
 
 use fang::math::{cos, sin, Vec3};
 use fangvk::gpu::{Gpu, GroveDraw, MeshId};
 use fangvk::mesh::{corners_once, GroveInstance, Vertex};
-use worldlib::eztree::{self, Vert, BARKS, LEAF_REACH, SPECIES, VARIANTS};
+use worldlib::eztree::{self, TreeMesh, Vert, BARKS, LEAF_REACH, SPECIES, VARIANTS};
 use worldlib::farforest::TILE_GU;
 use worldlib::game::Game;
 use worldlib::grove::GroveTree;
 
+use crate::timberdraw::{Shown, Timber};
 use crate::trees::{sight, Edge, TreeField};
 
 const SHAPES: usize = SPECIES * VARIANTS;
@@ -84,6 +88,7 @@ struct Shape {
     leaves: MeshId,
     blades: u32,
     fine: MeshId,
+    roots: (f32, f32), // the lowest and the highest that a blade or one of its leaflets is rooted, in 250ths of the tree's height (grove.vert)
 }
 
 // Trees that share a draw, and the largest share of the blades among them.
@@ -104,9 +109,11 @@ pub struct Groves {
     timing: bool,
     us: [u64; 2], // of the frames since the last line: all of them, and the worst
     pub drawn: usize, // trees in the last frame's view
+    felled: (bool, u64), // whether there was any felled tree in the last frame, and the stamp of them then
+    pub wood: Vec<(u8, u8, TreeMesh)>, // each species' and variant's shape without its leaves, for timberdraw.rs, which takes the list
 }
 
-fn vertices(from: &Vec<Vert>, out: &mut Vec<Vertex>) {
+pub fn vertices(from: &Vec<Vert>, out: &mut Vec<Vertex>) {
     out.clear();
     for v in from.iter() {
         let mut q = Vertex::new(v.pos, v.normal, fang::color::Color::rgb(v.color[0], v.color[1], v.color[2]));
@@ -266,11 +273,12 @@ fn empty_lists() -> Vec<List> {
 impl Groves {
     pub fn new(gpu: &mut Gpu) -> Result<Groves, String> {
         let mut shapes = Vec::new();
+        let mut wood = Vec::new();
         let mut verts: Vec<Vertex> = Vec::new();
         for s in 0..SPECIES {
             for v in 0..VARIANTS {
                 let t = eztree::tree(s, v);
-                let mut shape = Shape { bark: [0 as MeshId; BARKS], bark_verts: [0u32; BARKS], leaves: 0, fine: 0, blades: (t.leaves.len() / 6) as u32 };
+                let mut shape = Shape { bark: [0 as MeshId; BARKS], bark_verts: [0u32; BARKS], leaves: 0, fine: 0, blades: (t.leaves.len() / 6) as u32, roots: (1000.0, -1000.0) };
                 for k in 0..BARKS {
                     vertices(&t.bark[k], &mut verts);
                     let (once, index) = corners_once(&verts);
@@ -284,9 +292,16 @@ impl Groves {
                 let (four, index) = four_a_blade(&verts);
                 shape.leaves = gpu.upload_shape(&four, &index)?;
                 leaflets(&t.leaves, LEAFLET_WIDE[s], &mut verts);
+                for q in t.leaves.iter() {
+                    shape.roots = (shape.roots.0.min(q.pos.y * 250.0), shape.roots.1.max(q.pos.y * 250.0));
+                }
+                for q in verts.iter() {
+                    shape.roots = (shape.roots.0.min(q.pos[1] * 250.0), shape.roots.1.max(q.pos[1] * 250.0));
+                }
                 let (four, index) = four_a_blade(&verts);
                 shape.fine = gpu.upload_shape(&four, &index)?;
                 shapes.push(shape);
+                wood.push((s as u8, v as u8, TreeMesh { bark: t.bark, leaves: Vec::new(), trunk: t.trunk }));
             }
         }
         gpu.grove_reserve(ROOM)?;
@@ -302,7 +317,7 @@ impl Groves {
         for _k in 0..(2 * SHAPES) {
             beyond.push(List { trees: Vec::new(), keep: 0.0 });
         }
-        Ok(Groves { beyond: beyond, shapes: shapes, lists: empty_lists(), waiting: Vec::new(), more: 1.0, kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0 })
+        Ok(Groves { beyond: beyond, shapes: shapes, lists: empty_lists(), waiting: Vec::new(), more: 1.0, kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0, felled: (false, 0), wood: wood })
     }
 
     // `whole`: 1, or less where it gives way to its stand-in; `twigs`: the girth of the branches that the next bark is without.
@@ -386,6 +401,107 @@ impl Groves {
         waiting.clear();
         self.waiting = waiting;
         self.more = more;
+    }
+
+    // As put() does for a tree that stands, for the felled one `s`: the leaves of each run of lengths that are there, and the bark unless it
+    // has one of its own.
+    fn put_log(&mut self, s: &Shown, keep: f32, bark: usize, twigs: f32, fine: f32) {
+        let t = &s.tree;
+        let p = &s.pose;
+        let shape = (t.species as usize) * VARIANTS + (t.variant as usize);
+        let mut r = GroveInstance {
+            foot: [p.foot.x, p.foot.y, p.foot.z, -p.height],
+            form: [p.form[0], p.form[1], t.spread, p.plain],
+            leaf: [p.cut, p.widest, p.ground, 255],
+            bark: [t.bark.r, t.bark.g, t.bark.b, (twigs * 255.0) as u8],
+        };
+        if bark < BARKS && !s.own {
+            self.lists[shape * PARTS + STEPS + bark].trees.push(r);
+        }
+        if t.thin <= 0.0 {
+            return;
+        }
+        let keep = keep * t.thin;
+        r.form[3] = keep;
+        r.leaf = [t.leaf.r, t.leaf.g, t.leaf.b, 255];
+        let roots = self.shapes[shape].roots;
+        for run in s.runs.iter() {
+            // (a part that has none of the crown: its blades would all be worked through for nothing)
+            if (run.1 as f32) <= roots.0 || (run.0 as f32) > roots.1 {
+                continue;
+            }
+            r.bark = [run.0, run.1, p.ground, 0];
+            if fine > 0.0 {
+                r.leaf[3] = (fine * 255.0) as u8;
+                self.lists[shape * PARTS + LEAFLETS].trees.push(r);
+            }
+            if fine < 1.0 {
+                r.leaf[3] = ((1.0 - fine) * 255.0) as u8;
+                let l = &mut self.lists[shape * PARTS + step_of(keep)];
+                l.keep = l.keep.max(keep);
+                l.trees.push(r);
+            }
+        }
+    }
+
+    // Draws (or casts) one mesh that a felled tree has for itself, with its record.
+    fn own(&mut self, gpu: &mut Gpu, mesh: (MeshId, u32), record: GroveInstance, time: f32, map: Option<usize>) {
+        if let Some(first) = gpu.grove_load(&[record]) {
+            let d = GroveDraw { shape: mesh.0, verts: mesh.1, blades: 0, first: first, count: 1, time: time };
+            match map {
+                None => {
+                    gpu.grove_draw(&d);
+                    self.picture += (d.verts / 3) as u64;
+                }
+                Some(m) => gpu.grove_cast(&d, m),
+            }
+        }
+    }
+
+    // The felled trees, into pass `pass` of the frame (0 the picture, then the shadow maps).
+    fn logs(&mut self, gpu: &mut Gpu, timber: &Timber, eye: Vec3, sight: f32, time: f32, pass: usize) {
+        self.clear();
+        let map = if pass == 0 { None } else { Some(pass - 1) };
+        let seen = |gpu: &Gpu, c: Vec3, r: f32| if pass == 0 { gpu.in_view(c, r) } else { gpu.in_shadow_map(pass - 1, c, r) };
+        for s in timber.shown.iter() {
+            let t = s.tree;
+            let height = s.pose.height;
+            // the stump stands as the tree did
+            if let Some(m) = s.stump {
+                if seen(gpu, s.stand.foot, 0.2 * height) {
+                    let a = (t.turn as f32) * (6.2831853 / 256.0);
+                    let f = s.stand.foot;
+                    let record = GroveInstance { foot: [f.x, f.y, f.z, height], form: [cos(a), sin(a), t.spread, 0.0], leaf: [t.leaf.r, t.leaf.g, t.leaf.b, 255], bark: [t.bark.r, t.bark.g, t.bark.b, 255] };
+                    self.own(gpu, m, record, time, map);
+                }
+            }
+            if s.runs.is_empty() {
+                continue;
+            }
+            let c = s.mid;
+            if !seen(gpu, c, s.reach) {
+                continue;
+            }
+            let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
+            let (keep, bark, twigs, fine) = if pass > 0 {
+                ((MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0)
+            } else {
+                let away = ((c - eye).length() * sight / height).max(0.01);
+                let near = FULL / away;
+                let (bark, twigs) = bark_at(away);
+                self.drawn += 1;
+                ((near * near).max(FEWEST / blades).min(WHOLE), bark, twigs, fine_at(away))
+            };
+            self.put_log(s, keep, bark, twigs, fine);
+            if let Some(m) = s.bark {
+                if bark < BARKS {
+                    let p = &s.pose;
+                    let record = GroveInstance { foot: [p.foot.x, p.foot.y, p.foot.z, -height], form: [p.form[0], p.form[1], t.spread, p.plain], leaf: [p.cut, p.widest, p.ground, 255], bark: [t.bark.r, t.bark.g, t.bark.b, 255] };
+                    self.own(gpu, m, record, time, map);
+                }
+            }
+        }
+        self.send(gpu, time, map);
     }
 
     // Adds the trees beyond the chunks (as gather_beyond has them) to the lists of shadow map `map`, so that they shade each other and the far
@@ -565,7 +681,7 @@ impl Groves {
 
     // The trees of the `chunks` (counted from the camera's, near to far: so the trees of a list are about in that order too), up to `edge` if there are
     // stand-ins beyond it.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, chunks: &Vec<(i32, i32)>, edge: Option<Edge>, field: Option<&TreeField>) {
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, chunks: &Vec<(i32, i32)>, edge: Option<Edge>, field: Option<&TreeField>, timber: &Timber) {
         let mut eye = game.cam_pos;
         if let Some(e) = edge {
             eye.z -= e.shift;
@@ -584,9 +700,31 @@ impl Groves {
             l.keep = 0.0;
         }
         let home = (game.ccx as i64, game.ccy as i64);
-        let gone = (UNDER[1] / sight).min(UNDER_MOST);
-        let seen_under = [UNDER[0] * (gone / UNDER[1]), gone];
+        let until = (UNDER[1] / sight).min(UNDER_MOST);
+        let seen_under = [UNDER[0] * (until / UNDER[1]), until];
+        // a tree has been felled, or what is felled has changed: the lists that are kept still have it standing
+        let logs = &game.world.logs;
+        if (logs.any() || self.felled.0) && logs.stamp != self.felled.1 {
+            for k in self.kept.iter_mut() {
+                k.frame = 0;
+            }
+        }
+        self.felled = (logs.any(), logs.stamp);
+        // a chunk lists a tree that has just been felled until it is made again: its chunk, and where it stood in that
+        let mut gone: Vec<(i32, i32, f32, f32)> = Vec::new();
+        for l in logs.list.iter() {
+            let (cx, cy) = ((l.x / 1000.0).floor() as i32, (l.y / 1000.0).floor() as i32);
+            let (x, y) = ((l.x - (cx as f64) * 1000.0) as f32, (l.y - (cy as f64) * 1000.0) as f32);
+            if let Some(i) = game.world.get(cx, cy) {
+                if game.world.slots[i].grove.trees.iter().any(|t| (t.x - x).abs() < 0.5 && (t.y - y).abs() < 0.5) {
+                    gone.push((cx, cy, x, y));
+                }
+            }
+        }
         for pass in 0..(MAPS + 1) {
+            if !timber.shown.is_empty() {
+                self.logs(gpu, timber, eye, sight, time, pass);
+            }
             let map = if pass == 0 { None } else { Some(pass - 1) };
             let lasting = pass > LASTING;
             let mut slack = 0.0f32;
@@ -646,6 +784,9 @@ impl Groves {
                 for n in 0..(wood.trees.len() + low) {
                     let under = n >= wood.trees.len();
                     let t = if under { wood.under[n - wood.trees.len()] } else { wood.trees[n] };
+                    if !under && gone.iter().any(|g| g.0 == game.ccx + dx && g.1 == game.ccy + dy && (t.x - g.2).abs() < 0.5 && (t.y - g.3).abs() < 0.5) {
+                        continue;
+                    }
                     let foot = Vec3::new((dx * 10) as f32 + t.x * 0.01, t.h * 0.01, (dy * 10) as f32 + t.y * 0.01);
                     let height = t.height * 0.01;
                     let c = Vec3::new(foot.x, foot.y + 0.5 * height, foot.z);

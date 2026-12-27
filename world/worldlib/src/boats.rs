@@ -24,7 +24,7 @@ use crate::boatshown::Sea;
 use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, FERRY, KINDS, MOTOR, PAINTS, ROW};
 use crate::character::BODY_RADIUS;
 use crate::chunk::{surf, WATER_Y};
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::homing::{self, Clock};
 use crate::rigdata;
 use crate::obstacle::{Obstacle, KIND_BOAT};

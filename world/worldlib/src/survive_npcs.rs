@@ -20,16 +20,18 @@ use survival::weapon;
 
 use crate::airdrop::Air;
 use crate::character::{wrap_angle, Character};
-use crate::fingerprint::Mix as Print;
+use crate::digest::Mix as Print;
+use crate::feet::{self, Feet, Press};
 use crate::obstacle::Obstacle;
 use crate::skydive::Landed;
 use crate::survive::{EventKind, Step, Survival, CHEST};
+use crate::survive_collapse;
 use crate::survive_npccome::Comings;
 use crate::survive_npcday::Day;
 use crate::survive_npceyes::{Eyes, Heard};
 use crate::survive_npchands::Hands;
 use crate::survive_npcways::{Going, Ways};
-use crate::walker::{self, Feet, Press};
+use crate::walker;
 use crate::world::World;
 
 pub const STEP: f64 = 1.0 / 30.0;
@@ -105,6 +107,11 @@ pub struct Npc {
 }
 
 impl Npc {
+    // Not on its feet yet: in the aeroplane, or on its way down.
+    pub fn aloft(&self) -> bool {
+        self.air != Air::No
+    }
+
     // What stands in the list while one takes its step.
     pub fn nobody() -> Npc {
         Npc {
@@ -188,7 +195,7 @@ impl Npc {
     }
 
     pub fn swims(&self) -> bool {
-        self.feet.state & walker::SWIMS != 0
+        self.feet.state & feet::SWIMS != 0
     }
 
     // What it is about, in a word.
@@ -200,7 +207,7 @@ impl Npc {
     }
 
     pub fn climbs(&self) -> bool {
-        self.feet.state & walker::CLIMBS != 0
+        self.feet.state & feet::CLIMBS != 0
     }
 
     fn mix(&self, m: &mut Print) {
@@ -583,6 +590,7 @@ impl Survival {
                 n.goes(n.controls.sound().goal);
             }
             self.npc_senses(world, &mut n);
+            let flees = self.npc_flees(world, &mut n);
             self.npc_way(world, &mut n);
             self.npc_view(world, &mut n);
             let (answer, outside) = match &mut n.driver {
@@ -590,9 +598,12 @@ impl Survival {
                 Driver::Own(f, state) => (f(&n.view, state), false),
                 Driver::Outside => (n.controls, true),
             };
-            let c = answer.sound();
+            let mut c = answer.sound();
+            if flees {
+                survive_collapse::run_on(&n, &mut c);
+            }
             n.controls = c;
-            if !outside {
+            if !outside && !flees {
                 n.goes(c.goal);
             }
             if c.say != NOTHING && n.said_t <= 0.0 {
@@ -628,16 +639,19 @@ impl Survival {
         n.aims = c.aim && !n.sprints && !n.swims() && !n.climbs();
         let mut held = 0;
         if n.sprints {
-            held |= walker::SPRINT;
+            held |= feet::SPRINT;
         }
         if c.sneak {
-            held |= walker::SNEAK;
+            held |= feet::SNEAK;
         }
         if n.aims || c.fire || n.hands.shot < 1.0 || n.day.before.is_some() {
-            held |= walker::FACE;
+            held |= feet::FACE;
         }
-        let press = Press { ahead: if moves { byte(ahead) } else { 128 }, aside: if moves { byte(aside) } else { 128 }, held: held, yaw: walker::turn_of(n.look), pitch: 16384 };
+        let press = Press { ahead: if moves { byte(ahead) } else { 128 }, aside: if moves { byte(aside) } else { 128 }, held: held, yaw: feet::turn_of(n.look), pitch: 16384 };
         if let Some(body) = self.npcs.body.as_mut() {
+            // (one body for everybody: its pace on a felled tree is this one's)
+            let p = n.feet.place();
+            body.log_pace = world.logs.pace(world, p[0], p[1], p[2]) as f32;
             walker::walk(world, body, &mut n.feet, &press, &mut self.npcs.near);
         }
         n.crouch += ((if c.sneak { 1.0 } else { 0.0 }) - n.crouch).max(-CROUCH * STEP).min(CROUCH * STEP);
