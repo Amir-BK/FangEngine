@@ -132,6 +132,7 @@ pub mod street;
 pub mod provisions;
 pub mod wildlife;
 mod animal;
+mod deer;
 pub mod strikes; // the poses of blows
 pub mod survive;
 pub mod testmap; // a small island with one of everything

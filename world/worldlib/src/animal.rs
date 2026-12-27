@@ -1,24 +1,31 @@
-// Articulated quadrupeds. +X points down the muzzle, +Y up, +Z across the flanks.
+// Articulated quadrupeds: the fox and the rabbit as they first were; the deer is deer.rs's. +X points down the muzzle, +Y up, +Z across the flanks.
 // Feet follow distance travelled. Breathing, ears and tails have a separate idle phase.
 use fang::batch::Batch;
 use fang::color::Color;
-use fang::math::{cos, sin, PI};
+use fang::math::{cos, sin, PI, TWO_PI};
+use crate::deer;
 use crate::shapes::{link, Local};
 use crate::wildlife::{Animal, DEER, FOX};
 
 const INK: Color = Color { r: 39, g: 33, b: 33 };
 const CREAM: Color = Color { r: 248, g: 229, b: 192 };
-const CHESTNUT: Color = Color { r: 156, g: 89, b: 48 };
-const FAWN: Color = Color { r: 184, g: 115, b: 63 };
 const RUSSET: Color = Color { r: 207, g: 82, b: 30 };
 const GREY: Color = Color { r: 153, g: 132, b: 111 };
+
+// Radians of `stride` for every game unit gone at this speed (game units a second).
+pub fn pace(kind: u8, speed: f32) -> f32 {
+    if kind != DEER {
+        return 0.164;
+    }
+    TWO_PI * 3.0 / (deer::WALK + (deer::RUN - deer::WALK) * deer::gallop(speed))
+}
 
 pub fn draw(b: &mut Batch, a: &Animal, ox: f64, oy: f64) {
     let f = Local::new(a.x - ox, a.y - oy, a.z, a.yaw);
     let moving = (a.speed / 25.0).min(1.0);
     let bob = moving * sin(a.stride * 2.0) + (1.0 - moving) * sin(a.idle) * 0.25;
     if a.kind == DEER {
-        deer(b, a, f, bob, moving);
+        deer::draw(b, a, f);
     } else if a.kind == FOX {
         fox(b, a, f, bob, moving);
     } else {
@@ -28,51 +35,21 @@ pub fn draw(b: &mut Batch, a: &Animal, ox: f64, oy: f64) {
 
 // Diagonal pairs take opposite phases. The hocks bend back and the forelegs fold forward.
 fn legs(b: &mut Batch, a: &Animal, f: Local, h: f32, span: f32, width: f32, moving: f32, coat: Color) {
-    let long = a.kind == DEER;
-    let radius = if long { 2.72 } else { 1.72 };
+    let radius = 1.72;
     for side in [-1.0f32, 1.0] {
         for end in [-1.0f32, 1.0] {
             let phase = if side == end { a.stride } else { a.stride + PI };
-            let swing = sin(phase) * moving * (if long { 8.3 } else { 5.1 });
-            let lift = cos(phase).max(0.0) * moving * (if long { 5.4 } else { 3.0 });
+            let swing = sin(phase) * moving * 5.1;
+            let lift = cos(phase).max(0.0) * moving * 3.0;
             let x = span * end;
             let z = width * side;
             let hip = f.at(x, h, z);
             let knee = f.at(x + 0.42 * swing + end * (1.9 + 0.34 * lift), h * 0.52 + lift * 0.4, z);
             let foot = f.at(x + swing, 1.2 + lift, z);
             link(b, hip, knee, radius, radius * 0.51, coat);
-            link(b, knee, foot, radius * 0.52, radius * 0.31, if long { CHESTNUT } else { INK });
+            link(b, knee, foot, radius * 0.52, radius * 0.31, INK);
             f.oval(b, f.at(x + swing + 0.53, 1.08 + lift, z), 1.83, 1.11, 1.18, INK);
         }
-    }
-}
-
-fn deer(b: &mut Batch, a: &Animal, f: Local, bob: f32, moving: f32) {
-    let h = 27.0 + bob;
-    legs(b, a, f, h, 12.4, 3.85, moving, CHESTNUT);
-    f.oval(b, f.at(0.0, h, 0.0), 21.2, 8.6, 7.8, FAWN);
-    f.oval(b, f.at(-11.2, h, 0.0), 9.5, 8.9, 7.9, CHESTNUT);
-    f.oval(b, f.at(12.0, h, 0.0), 7.3, 8.35, 7.44, FAWN);
-    f.oval(b, f.at(1.0, h - 5.1, 0.0), 14.7, 4.3, 5.9, CREAM);
-    let flag = if a.alarm > 0.0 { 7.0 } else { -3.7 };
-    link(b, f.at(-18.0,h + 2.7,0.0), f.at(-22.1,h + 2.7 + flag,0.0), 2.7, 1.25, CREAM);
-    let graze = (1.0 - moving) * (0.56 + 0.69 * cos(a.idle)).max(0.0).min(1.0);
-    let neck = f.tilt(f.at(12.7,h + 1.8,0.0), 1.03 - 2.13 * graze);
-    let head = f.tilt(neck.at(19.5,0.0,0.0), -0.24 - 0.95 * graze);
-    link(b, neck.origin, head.origin, 6.25, 3.62, CHESTNUT);
-    head.oval(b, head.origin, 6.15, 5.15, 4.8, FAWN);
-    link(b, head.at(1.6,-0.7,0.0), head.at(8.7,-1.7,0.0), 3.98, 2.24, FAWN);
-    head.oval(b, head.at(8.8,-1.2,0.0), 1.46, 1.48, 2.62, INK);
-    for s in [-1.0f32, 1.0] {
-        head.oval(b, head.at(2.2,0.66,s * 4.02), 1.0, 1.15, 0.69, INK);
-        link(b, head.at(-2.3,2.0,s * 2.6), head.at(-6.2,6.6,s * 8.3), 2.02, 0.44, FAWN);
-        let root = head.at(-0.7,3.2,s * 2.1);
-        let fork = head.at(-3.2,9.7,s * 5.25);
-        let horn = Color::rgb(204, 172, 124);
-        link(b, root, fork, 1.0, 0.78, horn);
-        link(b, fork, head.at(-2.6,15.0,s * 7.3), 0.78, 0.14, horn);
-        link(b, fork, head.at(1.4,13.2,s * 5.6), 0.68, 0.13, horn);
-        link(b, head.at(-1.9,6.5,s * 3.64), head.at(2.4,8.8,s * 4.2), 0.58, 0.12, horn);
     }
 }
 

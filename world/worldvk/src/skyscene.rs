@@ -16,6 +16,7 @@
 //   fall     one's own fall under the canopy
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
+//   animals  what lives in the wild, with a man beside it (FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD: how far off, how far they turn, animals())
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
 use fang::batch::Batch;
@@ -27,9 +28,11 @@ use worldlib::fleetair::{HELICOPTER, PLANE};
 use worldlib::flight::{self, GU};
 use worldlib::flightshown::Fall;
 use worldlib::game::Game;
+use worldlib::people::{self, Outfit};
 use worldlib::ride::{self, Aircraft, DiveRide, Flown};
 use worldlib::skydive::Dive;
 use worldlib::walker;
+use worldlib::wildlife::{Animal, DEER, FOX, RABBIT};
 
 use crate::online::{Online, Wishes};
 
@@ -51,7 +54,41 @@ pub struct Scene {
     falls: Option<DiveRide>,
 }
 
+// FANG_ANIMALS, or six metres, side on, standing, on the grass.
+fn animals_asked() -> [f64; 4] {
+    let mut a = [6.0, 0.0, 0.0, 30.0];
+    if let Ok(v) = std::env::var("FANG_ANIMALS") {
+        for (i, w) in v.split(',').take(4).enumerate() {
+            a[i] = w.trim().parse::<f64>().unwrap_or(a[i]);
+        }
+    }
+    a
+}
+
 impl Scene {
+    // The scene "animals": WHAT 0 a hind and a stag stand, 1 they graze, 2 they walk, 3 they run, 4 a fox and a rabbit; a fraction is how far through a stride.
+    pub fn animals(&self, game: &Game, out: &mut Vec<Animal>) {
+        out.clear();
+        if self.name != "animals" || !self.ready {
+            return;
+        }
+        let [_, turned, what, ahead] = animals_asked();
+        let (what, part) = (what.floor() as i32, what - what.floor());
+        for k in 0..2 {
+            let at = self.point(ahead, [-1.9, 0.35][k], 0.0);
+            let kind = if what != 4 { DEER } else if k == 0 { FOX } else { RABBIT };
+            let mut a = Animal::new(kind, at[0], at[1], game.world.footing(at[0], at[1]), 7);
+            a.yaw = (self.angle(-QUARTER) + turned * QUARTER / 90.0) as f32;
+            a.stag = k == 1;
+            a.idle = 0.4;
+            a.graze = if what == 1 { 1.0 } else { 0.0 };
+            a.speed = if what == 2 { 33.0 } else if what == 3 { 219.0 } else { 0.0 };
+            a.alarm = if what == 3 { 1.0 } else { 0.0 };
+            a.stride = (part + 0.35 * k as f64) as f32 * 6.2831855;
+            out.push(a);
+        }
+    }
+
     // What FANG_SKY names, or nothing.
     pub fn from_env() -> Option<Scene> {
         let name = match std::env::var("FANG_SKY") {
@@ -106,6 +143,10 @@ impl Scene {
             "wreck" => (self.point(14.0, 14.0, 4.0), self.point(30.0, 0.0, 2.0)),
             "crew" => (self.point(31.0, -7.0, 2.0), self.point(30.0, 0.0, 1.6)),
             "full" => (self.point(30.0, -11.0, 3.5), self.point(30.0, 0.0, 2.0)),
+            "animals" => {
+                let [far, _, _, ahead] = animals_asked();
+                (self.point(ahead - far, 0.0, 1.6), self.point(ahead, 0.0, 0.85))
+            }
             "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
             _ => (self.point(24.0, 14.0, 6.0), self.point(-4.0, 0.0, 1.0)),
         };
@@ -239,7 +280,18 @@ impl Scene {
     }
 
     // After it: the camera where the picture is taken from, and the counts.
-    pub fn after(&mut self, game: &mut Game, online: &Online, input: &Input) {
+    pub fn after(&mut self, game: &mut Game, online: &mut Online, input: &Input) {
+        if self.name == "animals" {
+            let [_, turned, _, ahead] = animals_asked();
+            let angle = self.angle(-QUARTER) + turned * QUARTER / 90.0;
+            let at = self.point(ahead, 1.9, 0.0);
+            let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
+            let z = game.world.footing(at[0], at[1]);
+            let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: 0, aside: 0, state: 0 };
+            let mut o = Outfit::default();
+            o.pack = people::PACK_NONE;
+            online.pretend_stand(self.frame / 2, input.dt, &[(2, "A man", o.to_bytes(), seen)]);
+        }
         if self.free {
             let d = [self.look[0] - self.eye[0], self.look[1] - self.eye[1], self.look[2] - self.eye[2]];
             game.cam.x = self.eye[0];
