@@ -660,9 +660,9 @@ pub(crate) fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec
 }
 
 // What a house's outer walls are made of; None: they cannot be broken. (The airfields' buildings are made by rules of their own, sites.rs; a ship is steel,
-// and a lighthouse thick masonry.)
+// and a lighthouse thick masonry; the bunker has the hill behind its walls.)
 pub fn outer_stuff(s: &town::HouseSpec) -> Option<u8> {
-    if sites::of_sites(s.civic) || crate::ship::is(s.civic) || crate::lighthouse::is(s.civic) {
+    if sites::of_sites(s.civic) || crate::ship::is(s.civic) || crate::lighthouse::is(s.civic) || s.civic == worldgen::civic::BUNKER {
         return None;
     }
     let mat = town::wall_material(s);
@@ -732,6 +732,9 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     if crate::carbox::is_lamp(o) {
         return Some((breaking::LAMP, 1.0));
     }
+    if crate::carbox::is_mesh(o) {
+        return Some((breaking::MESH, 1.0));
+    }
     if crate::carbox::is_heavy(o) {
         return Some((breaking::SHED, 1.0));
     }
@@ -752,6 +755,8 @@ pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
         &[edits::ROCK]
     } else if crate::carbox::is_lamp(o) {
         &[edits::LAMP]
+    } else if crate::carbox::is_mesh(o) {
+        &[edits::FENCE]
     } else if crate::carbox::is_heavy(o) {
         &[edits::SHED]
     } else if o.kind == KIND_POLE {

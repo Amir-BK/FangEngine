@@ -157,8 +157,13 @@ fn things(c: &mut Check, g: &mut Game) {
             let removals = g.world.edits.removals.len();
             let n = blows(g, want + 6);
             let more = lying(g, left, o.x, o.y, 90.0) - before;
-            // (a tree's wood is in its log: timber.rs)
-            let gets: u32 = if stuff == breaking::TREE { 0 } else { breaking::remains(stuff, size).iter().filter(|r| r.0 == left).map(|r| r.1 as u32).sum() };
+            // (a tree's wood is in its log, and so is a lamp's scrap: timber.rs)
+            if stuff == breaking::LAMP {
+                for _n in 0..240 {
+                    frame(g, &input(0, 0)); // until it lies
+                }
+            }
+            let gets: u32 = if stuff == breaking::TREE || stuff == breaking::LAMP { 0 } else { breaking::remains(stuff, size).iter().filter(|r| r.0 == left).map(|r| r.1 as u32).sum() };
             let lines = g.world.edits.removals.len() - removals;
             c.line(n == want && !there(g, &o) && more == gets && lines <= 6, &format!("a {} breaks at blow {} of the {} ({} by the rules), and leaves {} {} ({} edits)", name, n, weapon::def(w).name, want, more, item::def(left).name, lines));
         }

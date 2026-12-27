@@ -3,7 +3,7 @@
 // a few splinters stand out of each end. The branching
 // trees of the richer look are worldvk's (timberdraw.rs). Also the notch of an axe in a plain trunk.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_ENAMEL};
 use fang::color::Color;
 use fang::math::Vec3;
 
@@ -14,6 +14,8 @@ use crate::world::World;
 const FAR: f64 = 10000.0; // game units: farther off none is drawn
 const BARK: Color = Color { r: 98, g: 76, b: 56 };
 const WOOD: Color = Color { r: 196, g: 164, b: 118 };
+const METAL: Color = Color { r: 61, g: 68, b: 72 };
+const GLASS: Color = Color { r: 168, g: 164, b: 146 };
 const UNDER: Color = Color { r: 150, g: 112, b: 70 };
 const CHAR: Color = Color { r: 34, g: 28, b: 24 };      // of one that has burnt: its bark
 const CHARRED: Color = Color { r: 52, g: 42, b: 34 };   // and its wood
@@ -32,7 +34,47 @@ fn torn(out: &mut Batch, at: &dyn Fn(f64, f64, f64) -> Vec3, l: &Log, k: u8, h: 
     }
 }
 
+// A street lamp that has come down, made as townprops.rs makes one that stands (its light is out): the post, its thick foot, the arm and the head.
+fn post(out: &mut Batch, l: &Log, ox: f64, oy: f64) {
+    let was = out.mat;
+    out.mat = MAT_ENAMEL;
+    if l.part == 0 {
+        let stand = |h: f64, p: f64, q: f64| -> Vec3 { pt(l.x - ox + p, l.z + h, l.y - oy + q) };
+        beam(out, &stand, -3.0, l.cut * 0.7, 4.8, 0.0, 0.0, METAL);
+        beam(out, &stand, l.cut * 0.7, l.cut, 1.4, 2.2, 1.0, METAL);
+        beam(out, &stand, l.cut * 0.7, l.cut * 0.85, 1.4, -2.0, -1.6, METAL);
+    }
+    let lie = l.now();
+    let side = l.post as f64;
+    // a point `h` up the post, `q` along its arm and `p` across
+    let at = |h: f64, p: f64, q: f64| -> Vec3 {
+        let m = lie.point(h);
+        pt(m[0] - ox + lie.ux * lie.up * p - lie.uy * q * side, m[2] - lie.out * p, m[1] - oy + lie.uy * lie.up * p + lie.ux * q * side)
+    };
+    for k in 0..l.n {
+        if l.has(k) {
+            let (h0, h1) = l.ends(k);
+            beam(out, &at, h0, h1, l.r, 0.0, 0.0, METAL);
+        }
+    }
+    if l.has(l.n - 1) {
+        let top = l.high;
+        for k in 0..4 {
+            beam(out, &at, top - 5.0, top - 1.0, 4.2, 4.0 + 7.5 * k as f64, 0.0, METAL);
+        }
+        for k in 0..2 {
+            beam(out, &at, top - 9.0, top - 2.0, 5.5, 27.0 + 8.0 * k as f64, 0.0, METAL);
+            beam(out, &at, top - 11.0, top - 9.0, 4.4, 27.0 + 8.0 * k as f64, 0.0, GLASS);
+        }
+    }
+    out.mat = was;
+}
+
 fn log(out: &mut Batch, l: &Log, ox: f64, oy: f64) {
+    if l.post != 0 {
+        post(out, l, ox, oy);
+        return;
+    }
     let (bark, wood, under) = if l.burnt { (CHAR, CHARRED, CHARRED) } else { (BARK, WOOD, UNDER) };
     // the stump
     if l.part == 0 {

@@ -24,6 +24,7 @@ pub mod bridge;
 pub mod carbody;
 pub mod carbox; // a car as a box on the ground
 pub mod blocks;
+pub mod logfly; // and one that a car has struck, in flight
 pub mod logs; // the trees that have been felled
 pub mod logwalk; // and a log as something in the way
 pub mod ruins; // the houses that have come down
@@ -32,6 +33,7 @@ pub mod wordsbreak; // the console's words for both
 pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
+pub mod bunker;
 pub mod roofs; // and holes in roofs
 pub mod roofcut; // and how they look
 pub mod wreck; // broken furniture and doors
@@ -152,6 +154,10 @@ pub mod street;
 pub mod provisions;
 pub mod wildlife;
 mod animal;
+mod beast;
+mod deer;
+mod fox;
+mod rabbit;
 pub mod strikes; // the poses of blows
 pub mod survive;
 pub mod testmap; // a small island with one of everything

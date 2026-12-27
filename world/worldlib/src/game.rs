@@ -1167,6 +1167,25 @@ impl Game {
         true
     }
 
+    // Into the bunker, under its lamp `n` (bunker::lamps), looking at the lamp of the ladder; at that one, along the room.
+    pub fn teleport_bunker(&mut self, n: usize) -> bool {
+        let (d, lamps) = (self.world.deep, crate::bunker::lamps());
+        let d = match d {
+            Some(d) if n < lamps.len() => d,
+            _ => return false,
+        };
+        let start = d.before();
+        if !self.teleport(start.0, start.1, start.2) {
+            return false;
+        }
+        let (p, entry) = (d.lamp(&lamps[n]), d.lamp(&lamps[0]));
+        let yaw = if n == 0 { start.2 } else { atan2((p[0] - entry[0]) as f32, (p[1] - entry[1]) as f32) };
+        self.ch.place(p[0], p[1], yaw);
+        self.ch.z = p[2] - crate::bunker::LAMP_UP + 6.0;
+        self.boom = Boom::new(yaw);
+        true
+    }
+
     // Beside the nearest parked car, here or in the nearest town, so that F gets in. False: there is none (or no cars at all).
     pub fn teleport_car(&mut self) -> bool {
         if self.cars.is_none() {
@@ -2311,7 +2330,7 @@ impl Game {
             }
             ground = g;
             let floor_alt = ground + EYE;
-            if self.cam.alt < floor_alt {
+            if self.cam.alt < floor_alt && !self.world.under(self.cam.x, self.cam.y, self.cam.alt) {
                 self.cam.alt = floor_alt;
             }
             if self.cam.alt > self.alt_cap {
@@ -2415,10 +2434,22 @@ impl Game {
                 c.harm_driven(s.foes.car_cost);
                 s.foes.car_cost = 0.0;
                 for k in 0..s.breaking.shot.len() {
-                    let (x, y, damage) = s.breaking.shot[k];
-                    c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT);
+                    let (x, y, damage, mine) = s.breaking.shot[k];
+                    if c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT) && mine {
+                        s.tell(survival::breaking::CAR, c.whole_at(x, y).unwrap_or(0.0), false);
+                    }
                 }
                 s.breaking.shot.clear();
+                for k in 0..s.breaking.beaten.len() {
+                    let (o, part, way) = s.breaking.beaten[k];
+                    if let Some(left) = c.beat(&mut self.world, o.x, o.y, part) {
+                        s.tell(survival::breaking::CAR, left, false);
+                        if left <= 0.0 {
+                            let _ = s.things_give(&mut self.world, &[(o, survival::breaking::CAR, 1.0)].to_vec(), way);
+                        }
+                    }
+                }
+                s.breaking.beaten.clear();
                 // and what has gone up near one; then those that have burned long enough go up themselves
                 for k in 0..s.blasts.cars.len() {
                     let (x, y, part, by) = s.blasts.cars[k];
@@ -2731,7 +2762,9 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
                 out.push(HudText { x: x2, y: y2, scale: s, color: Color::rgb(255, 70, 60), text: "VRS".to_string() });
                 x2 += font::text_width("VRS", s) + 6 * s;
             }
-            if rd.rpm < flightlib::helicopter::MIN_FLY_RPM {
+            if !f.plane.running {
+                x2 = push_label(out, x2, y2, s, "SHIFT TO START");
+            } else if rd.rpm < flightlib::helicopter::MIN_FLY_RPM {
                 x2 = push_label(out, x2, y2, s, "STARTING");
             } else if rd.on_ground {
                 x2 = push_label(out, x2, y2, s, "SHIFT TO LIFT");

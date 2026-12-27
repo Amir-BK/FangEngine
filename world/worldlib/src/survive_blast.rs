@@ -657,7 +657,6 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
         }
     }
     // what lies of felled trees
-    let full = blast::strength(breaking::TREE);
     for i in 0..world.logs.list.len() {
         let l = &world.logs.list[i];
         if !l.lies() {
@@ -678,7 +677,7 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
                     to = p;
                 }
             }
-            let part = blast::rounds(b, d) / full;
+            let part = blast::rounds(b, d) / blast::strength(l.stuff());
             if part > 0.0 && open_to(world, from, to, l.thick(h0) + 8.0, scratch) {
                 out.logs.push((i, k, part, d));
             }
@@ -1198,7 +1197,7 @@ impl Survival {
             }
             let (h0, h1) = l.ends(go[0]);
             let p = l.point((h0 + h1) * 0.5);
-            self.event(EventKind::Breaks, p[0], p[1], p[2], breaking::TREE as f64);
+            self.event(EventKind::Breaks, p[0], p[1], p[2], l.stuff() as f64);
             self.lengths_go(world, i, &go, (2.0 * p[0] - at[0], 2.0 * p[1] - at[1]), 10.0);
         }
     }

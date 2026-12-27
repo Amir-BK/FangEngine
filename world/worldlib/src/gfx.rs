@@ -25,6 +25,7 @@ fn encode(c: f64) -> f64 {
     1.055 * ((lo + hi) * 0.5) - 0.055
 }
 
+#[derive(Clone)]
 pub struct Pal {
     lut: Vec<u8>,
     pub rich: bool, // for the Vulkan backend's richer look: smooth ground, houses with eaves, window frames and chimneys (off: as ever)

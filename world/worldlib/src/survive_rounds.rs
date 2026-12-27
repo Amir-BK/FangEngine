@@ -100,7 +100,7 @@ impl Survival {
         let steps = ((long * t / GROUND_STEP).ceil() as i32).max(1);
         for i in 1..(steps + 1) {
             let s = t * (i as f64) / (steps as f64);
-            if a[2] + d[2] * s < world.footing(a[0] + d[0] * s, a[1] + d[1] * s) {
+            if world.in_earth(a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s) {
                 t = s;
                 stopped = true;
                 ground = true;

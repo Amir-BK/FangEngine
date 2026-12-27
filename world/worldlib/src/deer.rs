@@ -1,0 +1,219 @@
+// deer - a red deer cut in flat planes, to stand beside the planar people: a hind, or a stag with antlers and a mane. One skin runs from
+// the rump over the neck to the muzzle, and a leg is one from inside the trunk to the pastern, so that no joint shows a seam. Measures
+// are centimetres of a middling hind: x towards the muzzle, y up from the ground, z to the side.
+//
+// The legs are solved from the hooves: a hoof that carries stands still on the ground while the body goes over it (animal::pace).
+// In a hind leg the thigh and the cannon stay parallel, as the sinews of a real one hold them.
+
+use fang::batch::Batch;
+use fang::color::Color;
+use fang::math::{cos, sin, Vec3, TWO_PI};
+
+use crate::beast::{self, between, blend, ease, joint, mix, Body, Ear, Gait, Leg, Turned, AROUND, CM};
+use crate::shapes::{link, Local};
+use crate::wildlife::Animal;
+
+const COAT: Color = Color { r: 146, g: 115, b: 87 };
+const BACK: Color = Color { r: 116, g: 91, b: 70 };
+const FLANK: Color = Color { r: 157, g: 128, b: 99 };
+const BELLY: Color = Color { r: 178, g: 152, b: 122 };
+const PATCH: Color = Color { r: 192, g: 166, b: 130 }; // the rump
+const MANE: Color = Color { r: 108, g: 87, b: 70 };
+const SHANK: Color = Color { r: 126, g: 104, b: 85 };
+const FACE: Color = Color { r: 136, g: 112, b: 90 };
+const CHIN: Color = Color { r: 182, g: 164, b: 142 };
+const DARK: Color = Color { r: 34, g: 28, b: 26 };
+const HOOF: Color = Color { r: 46, g: 40, b: 36 };
+const EAR: Color = Color { r: 176, g: 150, b: 128 };
+const HORN: Color = Color { r: 132, g: 111, b: 87 };
+const TIP: Color = Color { r: 196, g: 180, b: 152 };
+
+pub const GAIT: Gait = Gait { long: [112.0, 290.0], stands: [0.6, 0.26], lift: [11.0, 27.0], speeds: [45.0, 155.0] };
+
+// How large this one is beside the middling hind.
+pub fn scale(a: &Animal) -> f32 {
+    a.size * (if a.stag { 1.1 } else { 1.0 })
+}
+
+// The trunk from the tail to the withers: x, top, bottom, half the width.
+const TRUNK: [[f32; 4]; 8] = [
+    [-73.0, 93.0, 80.0, 4.5],
+    [-68.0, 101.0, 70.0, 12.0],
+    [-57.0, 107.0, 65.0, 17.5],
+    [-42.0, 108.5, 65.0, 19.0],
+    [-22.0, 105.5, 65.0, 18.0],
+    [0.0, 104.0, 58.5, 20.0],
+    [20.0, 105.0, 54.0, 19.5],
+    [31.0, 107.5, 54.5, 17.5],
+];
+// The neck from the breast to the poll: how far from the last, half its height above and below the middle, half the width.
+const NECK: [[f32; 4]; 5] = [[0.0, 24.5, 24.5, 14.5], [12.0, 18.5, 18.0, 10.5], [17.0, 12.0, 12.5, 7.8], [17.0, 9.5, 9.5, 6.4], [15.0, 8.0, 8.5, 5.8]];
+// The head from the skull to the nose: along it, top, bottom, half the width.
+const HEAD: [[f32; 4]; 6] = [[3.0, 7.0, -8.0, 5.9], [9.0, 7.4, -8.6, 6.6], [14.5, 5.2, -7.9, 5.1], [21.0, 2.8, -6.4, 3.6], [28.0, 1.9, -5.4, 3.3], [32.0, 0.6, -4.5, 2.5]];
+
+pub fn draw(batch: &mut Batch, a: &Animal, f: Local) {
+    let seed = (a.size * 40000.0) as u32;
+    let mut m = Body { b: batch, f: f, k: CM * scale(a), seed: seed };
+    let graze = ease(a.graze);
+    let moving = (a.speed / 20.0).min(1.0);
+    let run = GAIT.run(a.speed);
+    let breath = (1.0 - moving) * sin(a.idle) * 0.4;
+    let bob = moving * mix(1.0 * cos(a.stride * 2.0), 5.0 * sin(a.stride + 1.2), run);
+    let tip = moving * run * 0.09 * sin(a.stride - 0.4) - 0.03 * graze;
+    let trunk = Turned::new([0.0, 90.0 + bob], tip);
+
+    legs(&mut m, a, &trunk, graze, moving, run);
+
+    // the trunk
+    let mut old = [Vec3::ZERO; AROUND];
+    for (i, r) in TRUNK.iter().enumerate() {
+        let deep = if i > 3 { breath } else { 0.0 };
+        let ring = m.ring(&trunk, r[0], r[1] - 90.0, r[2] - 90.0 - deep, r[3] + deep);
+        let mut cols = [BACK, COAT, FLANK, FLANK, BELLY];
+        for (n, c) in cols.iter_mut().enumerate() {
+            *c = blend(*c, PATCH, [1.0, [0.8, 1.0, 1.0, 1.0, 1.0][n], [0.0, 0.25, 0.5, 0.6, 0.6][n], 0.0][i.min(3)]);
+        }
+        if i == 0 {
+            let inside = m.at(trunk.at(-60.0, 0.0), 0.0);
+            m.cap(&ring, inside, &[PATCH; 5]);
+        } else {
+            m.strip(&old, &ring, i as u32, &cols);
+        }
+        old = ring;
+    }
+
+    // the neck goes on from it, bent more and more
+    let alert = if a.alarm > 0.0 { 1.0 } else { 0.0 };
+    let nod = moving * (1.0 - run) * 0.05 * sin(a.stride * 2.0);
+    let up = mix(mix(0.86 + 0.16 * alert, 0.62, run) + nod, -1.2, graze);
+    let base = mix(0.30, 0.10, graze);
+    let (thick, wide) = if a.stag { (1.18, 1.32) } else { (1.0, 1.0) };
+    let mut p = trunk.at(45.0, -7.0);
+    let mut before = base;
+    for (i, r) in NECK.iter().enumerate() {
+        let after = mix(base, up, [0.45, 0.85, 1.0, 1.0, 1.0][i]) + tip;
+        if i > 0 {
+            p = [p[0] + r[0] * cos(before), p[1] + r[0] * sin(before)];
+        }
+        let t = Turned::new(p, if i == 0 { mix(base, after, 0.3) } else { (before + after) * 0.5 });
+        // a stag's mane hangs from the throat in tufts
+        let hangs = if a.stag && i > 0 { 3.0 + 2.5 * (i & 1) as f32 } else { 0.0 };
+        let (thick, wide) = if i == 0 { (1.0, 1.0) } else if i == 1 { (1.0, 1.0 + 0.6 * (wide - 1.0)) } else { (thick, wide) };
+        let ring = m.ring(&t, 0.0, r[1] * thick, -r[2] * thick - hangs, r[3] * wide);
+        let dark = if a.stag { [0.25, 0.65, 1.0, 1.0, 1.0][i] } else { 0.0 };
+        let mut cols = [BACK, COAT, COAT, FLANK, if i == 0 { FLANK } else { BELLY }];
+        for c in cols.iter_mut() {
+            *c = blend(*c, MANE, dark);
+        }
+        m.strip(&old, &ring, 10 + i as u32, &cols);
+        old = ring;
+        before = after;
+    }
+
+    // the head
+    let look = mix(-0.40 - 0.12 * run, -1.42, graze) + 0.03 * sin(a.idle) + tip;
+    let head = Turned::new(p, look);
+    let half = Turned::new(p, mix(before, look, 0.55));
+    let ring = m.ring(&half, 1.0, 8.2, -9.0, 6.0);
+    m.strip(&old, &ring, 20, &[FACE, FACE, FACE, FLANK, if a.stag { MANE } else { CHIN }]);
+    old = ring;
+    for (i, r) in HEAD.iter().enumerate() {
+        let ring = m.ring(&head, r[0], r[1], r[2], r[3]);
+        let cols = match i {
+            5 => [DARK, DARK, FACE, CHIN, CHIN],
+            4 => [BACK, FACE, FACE, CHIN, CHIN],
+            _ => [BACK, FACE, FACE, FLANK, CHIN],
+        };
+        m.strip(&old, &ring, 21 + i as u32, &cols);
+        old = ring;
+    }
+    let inside = m.at(head.at(20.0, 0.0), 0.0);
+    m.cap(&old, inside, &[DARK, DARK, DARK, CHIN, CHIN]);
+    for s in [-1.0f32, 1.0] {
+        features(&mut m, a, &head, s, alert);
+        if a.stag {
+            antler(&mut m, &head, s);
+        }
+    }
+
+    // the tail
+    let lift = if a.alarm > 0.0 { 0.9 } else { 0.0 };
+    let root = trunk.at(-71.0, 1.0);
+    let end = [root[0] - 7.0 - 8.0 * lift, root[1] - 15.0 + 17.0 * lift];
+    let (r, e) = (m.at(root, 0.0), m.at(end, sin(a.idle * 2.0) * 1.0));
+    link(m.b, r, e, 3.0 * m.k, 1.1 * m.k, BACK);
+}
+
+fn legs(m: &mut Body, a: &Animal, trunk: &Turned, graze: f32, moving: f32, run: f32) {
+    let turn = a.stride / TWO_PI;
+    let coat = Leg { high: COAT, low: SHANK, from: 2.0, over: 3.0 };
+    for k in 0..4 {
+        let (side, hind) = (if k & 1 == 0 { -1.0f32 } else { 1.0 }, k < 2);
+        // a walk sets down one hoof after another, hind before fore on each side; a gallop the hind ones together, then the fore ones
+        let phase = turn + mix([0.0, 0.5, 0.75, 0.25][k], [0.0, 0.12, 0.5, 0.62][k], run);
+        let step = GAIT.foot(phase, a.speed);
+        let (hang, roll) = (step.tips + step.hangs, beast::rolled([11.4, -10.9], step.tips * moving));
+        // (standing, no two hooves are in line)
+        let stood = [-3.0, 4.0, 2.5, -3.5][k] * (1.0 - moving) + if !hind { 6.0 * graze * side } else { 0.0 };
+        let ahead = step.ahead * moving + stood;
+        let mut foot = [(if hind { -53.0 } else { 33.0 }) + ahead + roll[0], 11.0 + step.high * moving + roll[1]];
+        let wanted = foot[1];
+        let out = 8.0;
+        let low;
+        if hind {
+            let hip = trunk.at(-49.0, -2.0);
+            let (knee, hock) = beast::hind(hip, &mut foot, 25.5, 33.5, 31.0);
+            low = Turned::new(foot, hang * moving + (foot[1] - wanted) * -0.03);
+            let up = [hip[0] - 1.0, hip[1] + 9.0];
+            let thigh = between(hip, knee, 0.5);
+            let shin = between(knee, hock, 0.42);
+            m.limb(&[(up, 13.0, 4.0, 9.0), (thigh, 16.0, 7.2, 11.5), (knee, 9.5, 6.0, 11.5), (shin, 6.8, 4.4, 10.0), (between(knee, hock, 0.85), 4.0, 2.7, 8.8),
+                (hock, 4.6, 2.8, 8.4), (between(hock, foot, 0.25), 3.0, 2.3, 8.2), (between(hock, foot, 0.8), 2.4, 2.0, out), (foot, 3.0, 2.6, out), (low.at(4.2, -6.4), 2.9, 2.9, out)],
+                side, 40 + k as u32, &coat);
+        } else {
+            let shoulder = trunk.at(38.0, -14.0);
+            // the elbow goes with the leg, a third of the way
+            let swing = Turned::new(shoulder, (foot[0] - 33.0) * 0.016);
+            let elbow = swing.at(-8.5, -12.5);
+            let knee = joint(elbow, &mut foot, 28.6, 25.0);
+            low = Turned::new(foot, hang * moving + (foot[1] - wanted) * -0.03);
+            let up = trunk.at(33.0, 3.0);
+            m.limb(&[(up, 11.0, 4.0, 8.0), (shoulder, 12.5, 6.2, 11.0), (elbow, 8.6, 5.2, 10.5), (between(elbow, knee, 0.35), 5.6, 4.0, 9.6), (between(elbow, knee, 0.82), 3.4, 2.9, 8.8),
+                (knee, 3.7, 3.2, 8.5), (between(knee, foot, 0.25), 2.6, 2.4, 8.2), (between(knee, foot, 0.8), 2.3, 2.0, out), (foot, 3.0, 2.6, out), (low.at(4.2, -6.4), 2.9, 2.9, out)],
+                side, 40 + k as u32, &coat);
+        }
+        m.toes(&low, side * out, HOOF);
+    }
+}
+
+// An eye and an ear.
+fn features(m: &mut Body, a: &Animal, head: &Turned, s: f32, alert: f32) {
+    m.eye(head, s, &[[12.4, 1.5, 5.7], [10.4, 3.7, 6.3], [7.6, 2.9, 6.75], [9.4, 0.9, 6.75]], [10.0, 2.3, 7.25], DARK);
+    // the ear turns back in flight and forwards to a sound; now and then one flicks
+    let flick = (sin(a.idle * 3.0 + s) - 0.86).max(0.0) * 2.5 * (1.0 - alert);
+    let back = mix(0.45, 0.05, alert) + flick + 0.9 * GAIT.run(a.speed);
+    m.ear(head, s, &Ear { root: [1.5, 5.8, 4.4], long: 21.0, wide: 5.0, base: 1.6, broad: 0.45, up: 0.72, out: 0.62, inner: EAR, outer: BACK }, back);
+}
+
+// One antler: a beam that bends out and in again, and its tines.
+fn antler(m: &mut Body, head: &Turned, s: f32) {
+    const BEAM: [[f32; 4]; 6] = [[0.5, 6.5, 3.0, 2.3], [-5.0, 15.0, 8.0, 2.0], [-13.0, 28.0, 18.0, 1.8], [-16.0, 44.0, 26.0, 1.6], [-12.0, 58.0, 27.0, 1.2], [-5.0, 70.0, 23.0, 0.25]];
+    const TINES: [[[f32; 4]; 3]; 4] = [
+        [[-2.0, 10.5, 5.2, 1.5], [8.0, 13.5, 9.0, 1.2], [17.0, 21.0, 10.0, 0.25]],
+        [[-11.0, 25.0, 15.8, 1.4], [-1.0, 30.0, 23.0, 1.1], [6.0, 39.0, 25.0, 0.25]],
+        [[-15.5, 46.0, 26.3, 1.3], [-22.0, 56.0, 31.0, 1.0], [-22.0, 67.0, 32.0, 0.25]],
+        [[-12.5, 57.0, 27.0, 1.1], [-16.0, 66.0, 22.0, 0.8], [-15.0, 74.0, 18.0, 0.2]],
+    ];
+    let mut bones = |line: &[[f32; 4]]| {
+        for i in 1..line.len() {
+            let (p, q) = (line[i - 1], line[i]);
+            let (u, v) = (m.at(head.at(p[0], p[1]), s * p[2]), m.at(head.at(q[0], q[1]), s * q[2]));
+            let col = if i + 1 == line.len() { TIP } else { HORN };
+            link(m.b, u, v, p[3] * m.k, q[3] * m.k, col);
+        }
+    };
+    bones(&BEAM);
+    for t in TINES.iter() {
+        bones(t);
+    }
+}

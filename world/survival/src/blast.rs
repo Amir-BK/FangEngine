@@ -92,7 +92,7 @@ pub fn strength(stuff: u8) -> f64 {
         breaking::LEAVES | breaking::CLOTH => 8.0,
         breaking::PLANKS | breaking::JOINERY => 16.0,
         breaking::DOOR => 24.0,
-        breaking::APPLIANCE => 30.0,
+        breaking::APPLIANCE | breaking::MESH => 30.0,
         breaking::POST | breaking::LAMP => 45.0,
         breaking::PLATE | breaking::SHED => 60.0,
         _ => 0.0,

@@ -1,0 +1,337 @@
+// What a car does to the trees and the street lamps it runs into, and to a log that lies about: torn off, thrown, and at rest again soon. And the
+// one condition that a car has, whatever harms it.
+
+use fang::host::{BUTTON_LEFT, KEY_UP};
+use survival::needs::Needs;
+use survival::{breaking, crash, item, timber};
+use worldlib::cardrive::{self, world_point, CarState};
+use worldlib::carmodel;
+use worldlib::character::Boom;
+use worldlib::game::Game;
+use worldlib::logs::Log;
+use worldlib::obstacle::{Obstacle, KIND_TRUNK};
+use worldlib::survive::EventKind;
+
+use crate::breaking::arm;
+use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
+
+const KMH: f64 = cardrive::KMH_PER_SPEED;
+
+fn quiet(g: &mut Game, keys: u64) {
+    let s = survival_mut(g);
+    s.needs = Needs::new();
+    s.dead = false;
+    s.foes.list.clear();
+    frame(g, &input(keys, 0));
+}
+
+fn wait(g: &mut Game, frames: u32) {
+    for _n in 0..frames {
+        quiet(g, 0);
+    }
+}
+
+// Things of this kind that a car can knock down, with a heading from which the way to them, and on behind them, is free.
+fn targets(g: &Game, lamp: bool, most: usize) -> Vec<(Obstacle, f64)> {
+    let mut out: Vec<(Obstacle, f64)> = Vec::new();
+    let mut near = Vec::new();
+    for slot in g.world.slots.iter() {
+        for o in slot.obs.iter() {
+            let o: &Obstacle = o;
+            let right = if lamp { cardrive::is_lamp(o) } else { o.kind == KIND_TRUNK && cardrive::is_heavy(o) };
+            if !slot.live || !right || out.len() >= most || !g.world.all_there(o.x, o.y) {
+                continue;
+            }
+            for k in 0..8 {
+                let a = k as f64 * 0.785398;
+                let free = (0..12).all(|n| {
+                    let d = -520.0 + 100.0 * n as f64;
+                    let p = world_point(&CarState::at(o.x, o.y, a), d, 0.0);
+                    g.world.obstacles_near(p.0, p.1, 70.0, &mut near);
+                    near.iter().all(|q| q.rooftop || (q.x == o.x && q.y == o.y)) && g.world.footing(p.0, p.1) > g.world.water(p.0, p.1) && (g.world.footing(p.0, p.1) - o.z0).abs() < 60.0
+                });
+                if free {
+                    out.push((*o, a));
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn drive_at(g: &mut Game, o: &Obstacle, angle: f64, aside: f64, speed: f64) {
+    let p = world_point(&CarState::at(o.x, o.y, angle), -300.0, aside);
+    let d = &mut g.cars;
+    if let Some(cars) = d.as_mut() {
+        cars.put_driven(&g.world, p.0, p.1, angle, carmodel::SEDAN, 0);
+        if let Some(d) = cars.driven.as_mut() {
+            d.state.speed = speed;
+        }
+    }
+}
+
+fn car(g: &Game) -> (CarState, f64) {
+    let d = g.cars.as_ref().and_then(|c| c.driven).expect("a car");
+    (d.state, d.cond.whole)
+}
+
+fn parts<'a>(g: &'a Game, o: &Obstacle) -> Vec<&'a Log> {
+    g.world.logs.list.iter().filter(|l| l.x == o.x && l.y == o.y).collect()
+}
+
+struct Went {
+    down: bool,
+    far: f64,   // game units from its foot to where the farthest part rests, along the car's way
+    rose: f64,  // the highest that the middle of a part got above where it stood
+    until: f64, // seconds until all rest
+    parts: usize,
+    crashes: u32,
+    sound: bool, // every part ends on what is under it, neither in it nor above it
+    before: f64,
+    after: f64,
+    lost: f64,
+}
+
+fn hit(g: &mut Game, o: &Obstacle, angle: f64, aside: f64, speed: f64) -> Went {
+    drive_at(g, o, angle, aside, speed);
+    let mut w = Went { down: false, far: 0.0, rose: 0.0, until: 0.0, parts: 0, crashes: 0, sound: true, before: 0.0, after: 0.0, lost: 0.0 };
+    let whole = car(g).1;
+    for n in 0..700 {
+        let was = car(g).0.speed;
+        quiet(g, if w.down { 0 } else { KEY_UP });
+        w.crashes += seen(g, EventKind::TreeDown) + seen(g, EventKind::Breaks);
+        if !w.down && !parts(g, o).is_empty() {
+            w.down = true;
+            w.before = was;
+            w.after = car(g).0.speed;
+            w.lost = whole - car(g).1;
+        }
+        if w.down {
+            let list = parts(g, o);
+            for l in list.iter().filter(|l| !l.is_stump()) {
+                w.rose = w.rose.max(l.point(l.middle())[2] - o.z0 - (l.cut + l.middle()));
+            }
+            if list.iter().all(|l| l.still()) {
+                w.until = n as f64 / 60.0;
+                break;
+            }
+        }
+    }
+    let list: Vec<Log> = parts(g, o).iter().map(|l| **l).collect();
+    let (hx, hy) = (world_point(&CarState::at(0.0, 0.0, angle), 1.0, 0.0).0, world_point(&CarState::at(0.0, 0.0, angle), 1.0, 0.0).1);
+    let mut near = Vec::new();
+    for l in list.iter().filter(|l| !l.is_stump()) {
+        let m = l.point(l.middle());
+        w.far = w.far.max((m[0] - o.x) * hx + (m[1] - o.y) * hy);
+        w.parts += 1;
+        let mut least = 1.0e9f64;
+        for k in 0..9 {
+            let p = l.point(l.low() + (l.top() - l.low()) * k as f64 / 8.0);
+            least = least.min(p[2] - l.thick(l.middle()) - g.world.bears(p[0], p[1], 1.0e9, &mut near));
+        }
+        if least > 22.0 || least < -30.0 {
+            w.sound = false;
+            println!("    a part from {} to {} of the one at {:.0} {:.0} ends {:.0} above what is under it", l.first, l.end, l.x, l.y, least);
+        }
+    }
+    if let Some(cars) = g.cars.as_mut() {
+        cars.start_over();
+    }
+    wait(g, 2);
+    w
+}
+
+fn thrown(c: &mut Check, g: &mut Game, lamp: bool) {
+    let name = if lamp { "lamp" } else { "tree" };
+    let list = targets(g, lamp, 12);
+    c.line(list.len() >= 4, &format!("there are {}s to run into ({})", name, list.len()));
+    for (k, (o, a)) in list.iter().enumerate() {
+        let speed = [280.0, 420.0, 560.0, 600.0][k % 4];
+        let aside = [0.0, 25.0, -25.0][k % 3];
+        let w = hit(g, o, *a, aside, speed);
+        let keeps = w.after / w.before.max(1.0);
+        let text = format!("{} of {:.0} m, {:.0} thick, at {:.0} km/h: {:.1} m on, {} parts at rest after {:.1} s, {} crashes; the car keeps {:.0} % and loses {:.3}", name, (o.crown_top.max(o.top) - o.z0) * 0.03, o.hu, w.before * KMH, w.far * 0.03, w.parts, w.until, w.crashes, keeps * 100.0, w.lost);
+        let fast = w.before >= timber::THROWS_FROM;
+        c.line(w.down && w.sound && w.parts >= 1 && w.until > 0.0 && w.until < 11.0 && w.crashes >= 1 && w.lost > 0.0 && w.lost < 0.3 && keeps > 0.55 && keeps < 0.97 && (!fast || !lamp || w.far > 15.0), &text);
+    }
+}
+
+// A log in the way does not stop a car for good: it is sent off.
+fn shoved(c: &mut Check, g: &mut Game) {
+    let list = targets(g, false, 14);
+    let (o, a) = match list.iter().find(|(o, _)| parts(g, o).is_empty()) {
+        Some(t) => *t,
+        None => return c.line(false, "there is a tree to lay down"),
+    };
+    let (hx, hy) = world_point(&CarState::at(0.0, 0.0, a), 1.0, 0.0);
+    g.world.fell_tree(&o, (-hy, hx), 20.0, (g.ch.x, g.ch.y));
+    let last = g.world.logs.list.len() - 1;
+    g.world.logs.list[last].snaps = 0;
+    for _n in 0..400 {
+        quiet(g, 0);
+    }
+    let was = g.world.logs.list[last].point(g.world.logs.list[last].middle());
+    let target = Obstacle { x: was[0], y: was[1], ..o };
+    drive_at(g, &target, a, 0.0, 400.0);
+    let mut most = -1.0e9f64;
+    for _n in 0..240 {
+        quiet(g, KEY_UP);
+        let p = car(g).0;
+        most = most.max((p.x - was[0]) * hx + (p.y - was[1]) * hy);
+    }
+    let went = parts(g, &o).iter().filter(|l| !l.is_stump()).map(|l| (l.point(l.middle())[0] - was[0]) * hx + (l.point(l.middle())[1] - was[1]) * hy).fold(-1.0e9, f64::max);
+    c.line(most > 60.0 && went > 20.0, &format!("a log across the way is sent {:.1} m on, and the car gets {:.1} m past where it lay", went * 0.03, most * 0.03));
+    if let Some(cars) = g.cars.as_mut() {
+        cars.start_over();
+    }
+    wait(g, 2);
+}
+
+// A blow by hand goes on where a crash has left off, and the screen says what the car has.
+fn one_health(c: &mut Check, g: &mut Game) {
+    let (x, y) = (g.ch.x + 300.0, g.ch.y);
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, x, y, 0.0, carmodel::SEDAN, 0);
+        cars.abandon(&mut g.world);
+    }
+    wait(g, 2);
+    if let Some(cars) = g.cars.as_mut() {
+        cars.harm_at(&mut g.world, x, y, 0.5);
+    }
+    wait(g, 2);
+    arm(g, item::BAT);
+    let mut left = 1.0;
+    let mut blows = 0;
+    let mut told = true;
+    for _n in 0..400 {
+        let yaw = 0.0;
+        g.ch.place(x + 0.0, y + cardrive::HALF_WIDTH + 22.0, yaw);
+        g.boom = Boom::new(yaw);
+        let s = survival_mut(g);
+        s.needs = Needs::new();
+        s.foes.list.clear();
+        frame(g, &input(0, BUTTON_LEFT));
+        match g.cars.as_ref().and_then(|c| c.whole_at(x, y)) {
+            Some(now) => {
+                if now < left - 1.0e-9 {
+                    if left < 1.0 {
+                        blows += 1;
+                        let s = survival(g);
+                        told = told && s.breaking.what == breaking::CAR && (s.breaking.left - now).abs() < 1.0e-6;
+                    }
+                    left = now;
+                }
+            }
+            None => break,
+        }
+        if left < crash::SMOKES {
+            break;
+        }
+    }
+    c.line(blows >= 1 && left < crash::SMOKES && left > 0.0 && told, &format!("a bat goes on where a crash left off: from 0.50 to {:.2} in {} blows, it smokes, and the screen says so", left, blows));
+}
+
+// An airfield's fence: a car opens it, and so does a hatchet; a slow car does not. It lies there then, and one walks over it.
+fn wire(c: &mut Check, g: &mut Game) {
+    if !g.teleport_airfield() {
+        return c.line(false, "there is an airfield");
+    }
+    wait(g, 200);
+    let mut near = Vec::new();
+    let mut found: Vec<(Obstacle, f64)> = Vec::new();
+    for slot in g.world.slots.iter() {
+        for o in slot.obs.iter() {
+            let o: &Obstacle = o;
+            if !slot.live || !cardrive::is_mesh(o) || found.iter().any(|f| (f.0.x - o.x).abs() + (f.0.y - o.y).abs() < 600.0) {
+                continue;
+            }
+            let a = fang::math::atan2(-o.ux as f32, o.uy as f32) as f64;
+            for a in [a, a + 3.14159265] {
+                let free = (0..9).all(|n| {
+                    let p = world_point(&CarState::at(o.x, o.y, a), -420.0 + 85.0 * n as f64, 0.0);
+                    g.world.obstacles_near(p.0, p.1, 60.0, &mut near);
+                    near.iter().all(|q| q.rooftop || cardrive::is_mesh(q)) && (g.world.footing(p.0, p.1) - g.world.footing(o.x, o.y)).abs() < 30.0 && g.world.footing(p.0, p.1) > g.world.water(p.0, p.1)
+                });
+                if free && found.iter().all(|f| f.0.x != o.x) {
+                    found.push((*o, a));
+                }
+            }
+        }
+    }
+    if found.len() < 3 {
+        return c.line(false, &format!("an airfield has a fence to run into ({} lengths)", found.len()));
+    }
+    let there = |g: &Game, o: &Obstacle| g.world.slots.iter().any(|s| s.live && s.obs.iter().any(|q| q.x == o.x && q.y == o.y && cardrive::is_mesh(q)));
+    let mut past = [0.0; 2];
+    let mut stands = [true; 2];
+    for (k, speed) in [200.0, 450.0].iter().enumerate() {
+        let (o, a) = found[k];
+        drive_at(g, &o, a, 0.0, *speed);
+        for _n in 0..90 {
+            if k == 0 {
+                if let Some(d) = g.cars.as_mut().and_then(|c| c.driven.as_mut()) {
+                    d.state.speed = d.state.speed.min(200.0);
+                }
+            }
+            quiet(g, if k == 0 { 0 } else { KEY_UP });
+        }
+        let p = car(g).0;
+        let (hx, hy) = world_point(&CarState::at(0.0, 0.0, a), 1.0, 0.0);
+        past[k] = (p.x - o.x) * hx + (p.y - o.y) * hy;
+        stands[k] = there(g, &o);
+        if let Some(cars) = g.cars.as_mut() {
+            cars.start_over();
+        }
+        wait(g, 2);
+    }
+    c.line(stands[0] && past[0] < 0.0 && !stands[1] && past[1] > 100.0, &format!("an airfield's fence stops a car at {:.0} km/h, and one at {:.0} is {:.0} m past it", 200.0 * KMH, 450.0 * KMH, past[1] * 0.03));
+    let (o, a) = found[2];
+    arm(g, item::HATCHET);
+    let (hx, hy) = world_point(&CarState::at(0.0, 0.0, a), 1.0, 0.0);
+    let yaw = fang::math::atan2(-(hx as f32), -(hy as f32));
+    g.teleport(o.x - hx * 26.0, o.y - hy * 26.0, yaw);
+    wait(g, 120);
+    let was = there(g, &o);
+    let mut blows = 0;
+    for _n in 0..900 {
+        g.ch.place(o.x - hx * 26.0, o.y - hy * 26.0, yaw);
+        g.boom = Boom::new(yaw);
+        let s = survival_mut(g);
+        s.needs = Needs::new();
+        s.foes.list.clear();
+        frame(g, &input(0, BUTTON_LEFT));
+        blows += seen(g, EventKind::Chop) + seen(g, EventKind::Breaks);
+        if !there(g, &o) {
+            break;
+        }
+    }
+    let (mut x, mut y) = (o.x, o.y);
+    let z = g.world.footing(o.x, o.y);
+    let open = !g.world.collide_circle(&mut x, &mut y, 12.0, z, &mut near);
+    c.line(was && !there(g, &o) && open && blows >= 5, &format!("a hatchet opens it with {} blows, and one walks through", blows));
+}
+
+pub fn run(c: &mut Check) {
+    println!("knocks:");
+    let mut g = new_game();
+    survival_mut(&mut g).foes.nobody = true;
+    survival_mut(&mut g).newcomer = false;
+    g.world.set_rich(true);
+    wait(&mut g, 200);
+    one_health(c, &mut g);
+    thrown(c, &mut g, true);
+    thrown(c, &mut g, false);
+    shoved(c, &mut g);
+    // (only the airfields of an island with its own roads have fences)
+    let mut g = Game::with_options(6, true, true, true);
+    g.set_island(worldgen::island::DEFAULT_RADIUS);
+    g.set_sea(true);
+    g.set_roads(true);
+    g.enable_cars();
+    g.enable_survival();
+    survival_mut(&mut g).foes.nobody = true;
+    survival_mut(&mut g).newcomer = false;
+    survival_mut(&mut g).director.on = false;
+    wire(c, &mut g);
+}

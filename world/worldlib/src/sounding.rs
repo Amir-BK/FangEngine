@@ -89,6 +89,11 @@ fn unit(v: f32) -> f32 {
     v.max(0.0).min(1.0)
 }
 
+// How loud an aircraft's engine is by its revolutions, of what it is when it runs: it comes and goes as it winds up and down.
+fn catches(rpm: f32, rotor: bool) -> f32 {
+    unit(rpm / if rotor { 250.0 } else { 500.0 })
+}
+
 fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, speed: f32, skid: f32, g: (f32, f32, f32)) -> Emitter {
     Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
 }
@@ -231,19 +236,22 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
                 passes = CABIN;
             }
         }
-        // what was jumped out of is heard until it is down, also when the other one has been boarded since
+        // what was jumped out of is heard until it is down, and what was left standing until it has run down, also when the other one has been
+        // boarded since
         let other = &f.other;
-        if f.placed && f.is_adrift(other.rotor) && !other.plane.crashed() {
+        if f.placed && other.plane.rpm > 0.0 && !other.plane.crashed() {
             let q = &other.plane;
             let at = from_camera((other.origin.0 + q.pos.x as f64) * GU, (other.origin.1 + q.pos.z as f64) * GU, (q.pos.y as f64) * GU);
-            out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: q.vel - ear, near: PLANE_NEAR, gain: 0.9, passes: passes, side: None, once: None, inputs: vec![("rpm", q.rpm), ("load", q.power), ("pop", 0.0)] });
+            out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: q.vel - ear, near: PLANE_NEAR, gain: 0.9 * catches(q.rpm, other.rotor), passes: passes, side: None, once: None, inputs: vec![("rpm", q.rpm), ("load", q.power), ("pop", 0.0)] });
         }
-        if f.placed && !f.settled && !p.crashed() {
+        if f.placed && !p.crashed() && (p.rpm > 0.0 || !f.settled) {
             let q = f.pos_game();
             let at = from_camera(q.0, q.1, q.2);
             let motion = p.vel - ear;
-            let gain = if passes < OPEN { 0.7 } else { 0.9 };
-            out.push(Emitter { key: PLANE, patch: "motor", preset: "aeroplane", at: at, motion: motion, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", p.rpm), ("load", p.power), ("pop", 0.0)] });
+            let gain = if passes < OPEN { 0.7 } else { 0.9 } * catches(p.rpm, f.rotor);
+            if p.rpm > 0.0 {
+                out.push(Emitter { key: PLANE, patch: "motor", preset: "aeroplane", at: at, motion: motion, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", p.rpm), ("load", p.power), ("pop", 0.0)] });
+            }
             if p.wheel_load[0] + p.wheel_load[1] + p.wheel_load[2] > 500.0 {
                 let along = (p.vel.x * p.vel.x + p.vel.z * p.vel.z).sqrt();
                 let mut e = tyres(PLANE_TYRES, "aeroplane", at, motion, PLANE_NEAR, along, 0.0, ground(&game.world, q.0, q.1));
@@ -457,8 +465,9 @@ fn flying<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3,
         let speed = (v.speed / GU) as f32;
         let a = v.angle as f32;
         let motion = Vec3::new(fang::math::cos(a) * speed, 0.0, fang::math::sin(a) * speed) - ear;
-        let gain = 0.9 * keeps * unit((1.0 - far / FLYING_FAR) * 4.0); // no edge at the end of the range
-        let turns = v.steer as f32 * flightshown::full_rpm(v.kind == fleetair::HELICOPTER);
+        let rotor = v.kind == fleetair::HELICOPTER;
+        let turns = v.steer as f32 * flightshown::full_rpm(rotor);
+        let gain = 0.9 * keeps * unit((1.0 - far / FLYING_FAR) * 4.0) * catches(turns, rotor); // no edge at the end of the range
         out.push(Emitter { key: FLYING | (v.id & 0x0fff_ffff), patch: "motor", preset: "aeroplane", at: from_camera(v.x, v.y, v.z), motion: motion, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", turns), ("load", v.steer as f32), ("pop", 0.0)] });
     }
 }

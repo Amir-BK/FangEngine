@@ -465,7 +465,7 @@ impl Survival {
         // felled trees
         for l in world.logs.list.iter() {
             let (dx, dy) = (l.x - x, l.y - y);
-            if dx * dx + dy * dy > (l.high + r) * (l.high + r) || !l.lies() || l.burnt {
+            if dx * dx + dy * dy > (l.high + r) * (l.high + r) || !l.lies() || l.burnt || l.post != 0 {
                 continue;
             }
             for k in 0..l.n {

@@ -134,7 +134,7 @@ fn lay(g: &mut Game, mut l: Log, at: (f64, f64), way: (f64, f64)) {
 fn made(g: &mut Game, at: (f64, f64), way: (f64, f64), r: f64, cut: f64, high: f64, crown: f64, rest: f64) {
     let z = g.world.footing(at.0, at.1);
     let n = timber::lengths(high);
-    let l = Log { x: at.0, y: at.1, part: 0, z: z, ux: way.0, uy: way.1, r: r, cut: cut, high: high, crown: crown, crown_r: 60.0, rest: rest, takes: 1.0, age: 100.0, told: LANDED, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: None, burnt: false };
+    let l = Log { x: at.0, y: at.1, part: 0, z: z, ux: way.0, uy: way.1, r: r, cut: cut, high: high, crown: crown, crown_r: 60.0, rest: rest, takes: 1.0, age: 100.0, told: LANDED, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: None, post: 0, flight: None, burnt: false };
     g.world.logs.clear();
     g.world.logs.add(l, at.0, at.1);
 }

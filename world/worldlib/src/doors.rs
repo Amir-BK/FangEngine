@@ -12,7 +12,7 @@ use fang::math::{cos, sin, Vec3, PI};
 use crate::breakwall::WallHole;
 use crate::barn;
 use crate::gfx::Pal;
-use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
+use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HATCH, HEAD};
 use crate::roofs::RoofHole;
 use crate::shapes::quad_pts;
 use crate::sites;
@@ -264,6 +264,10 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
         return;
     }
     let c = &h.cuts[d.cut];
+    if c.side == HATCH {
+        crate::bunker::draw_leaf(b, fr, pal, &h.spec, d.swing + if d.open { 0.0 } else { 0.03 * d.jolt / JOLT_TIME }, d.hp <= 0.0);
+        return;
+    }
     let len = c.hi - c.lo - 2.0;
     let broken = d.hp <= 0.0;
     let t = if broken { 0.12 } else { d.swing };

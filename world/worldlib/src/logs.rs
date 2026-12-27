@@ -8,14 +8,17 @@
 // A place along a log is `h`, its distance from the cut in game units: 0 at the stump, `high` at the top. A part that broke off counts from the cut too.
 
 use fang::math::{atan2, cos, exp2, log2, sin};
+use survival::breaking;
 use survival::timber;
 use worldgen::edits;
 use worldgen::hash::mixed;
 
+use crate::carbox::is_lamp;
 use crate::collide;
 use crate::floors;
 use crate::grove::GroveTree;
 use crate::housewalk::{to_local, STEP_UP};
+use crate::logfly::Flight;
 use crate::logwalk::Squares;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
 use crate::world::World;
@@ -34,6 +37,7 @@ pub const LANDED: u8 = 2; // it has come down, and what lay under it has been hi
 pub const SNAPS: u8 = 3; // it has just broken off, and nobody has heard the crack yet
 pub const THROUGH: u8 = 4; // it falls on through what it has broken of a house: what it did there is done
 
+pub const POST_R: f64 = 2.8; // the radius of a street lamp's post
 const APART: f64 = 12.0; // game units between the places where what stops it is looked for
 const HELD_UP: f64 = 0.12; // of the crown's radius its boughs hold the trunk off the ground, at most
 const BLACK_STUMPS: usize = 300; // of burnt-out trees so many stumps are kept at most
@@ -82,6 +86,8 @@ pub struct Log {
     pub off: Off,     // how a part that broke off comes to lie
     pub tree: Option<GroveTree>, // the branching tree it was; None: a plain one
     pub burnt: bool, // it has burnt: black, without a crown, and it does not burn again
+    pub post: i8,     // 0: a tree. Else a street lamp's post, its arm to the left (-1) or right (1) of the way it fell
+    pub flight: Option<Flight>, // something fast has struck it, and it flies (logfly.rs)
 }
 
 // Of a part that broke off, the lower rim of its lower end, about which it turns: where that lies in the end, and how it gets there. (That of part 0 is the
@@ -142,12 +148,12 @@ impl Log {
     }
 
     pub fn lies(&self) -> bool {
-        self.age >= self.takes
+        self.flight.is_none() && self.age >= self.takes
     }
 
     // Whether it has stopped stirring as well: from now on it is drawn the same in every frame.
     pub fn still(&self) -> bool {
-        self.age >= self.takes + SETTLES
+        self.flight.is_none() && self.age >= self.takes + SETTLES
     }
 
     // The lower rim of its lower end, once it lies: what it turns about.
@@ -173,8 +179,16 @@ impl Log {
         atan2(d as f32, (top - self.rim()[2]) as f32) as f64 + self.r * TAPER / self.high
     }
 
+    // What it is made of (survival::breaking).
+    pub fn stuff(&self) -> u8 {
+        if self.post != 0 { breaking::LAMP } else { breaking::TREE }
+    }
+
     // How it is now: where that rim is, which way it points seen from above, and how far it leans,
     pub fn stance(&self) -> ([f64; 3], (f64, f64), f64) {
+        if let Some(f) = &self.flight {
+            return self.stance_of(f);
+        }
         let rim = self.rim();
         let from = self.off.from;
         // (one that is in its place at once, cracked where it lay, is seen to get there while it settles: it hops, slides and turns)
@@ -195,6 +209,9 @@ impl Log {
 
     // the line that makes,
     pub fn now(&self) -> Lie {
+        if let Some(f) = &self.flight {
+            return self.line_of(f);
+        }
         let (rim, way, lean) = self.stance();
         self.line(rim, way, lean)
     }
@@ -209,8 +226,21 @@ impl Log {
         self.now().point(h)
     }
 
+    // What it weighs, against a common car.
+    pub fn mass(&self) -> f64 {
+        timber::mass(self.r, self.high)
+    }
+
+    // The edits' word for what stood there.
+    pub fn removal(&self) -> u8 {
+        if self.post != 0 { edits::LAMP } else { edits::TREE }
+    }
+
     // The trunk's radius at `h`.
     pub fn thick(&self, h: f64) -> f64 {
+        if self.post != 0 {
+            return self.r;
+        }
         self.r * (1.0 - TAPER * (h / self.high).max(0.0).min(1.0))
     }
 
@@ -339,7 +369,7 @@ fn between(range: (f64, f64), share: f64) -> f64 {
 
 // How far the boughs hold the trunk of `l` off what is under it at `h`: in the crown. The lower end of a part that broke off lies where it lies,
 // boughs or not, so there they hold it less the nearer to that end.
-fn held_at(l: &Log, h: f64) -> f64 {
+pub(crate) fn held_at(l: &Log, h: f64) -> f64 {
     if h <= l.crown {
         return 0.0;
     }
@@ -420,7 +450,7 @@ impl Logs {
         let mut still = false;
         for l in self.list.iter_mut() {
             let end = l.takes + SETTLES;
-            if l.age < end {
+            if l.flight.is_none() && l.age < end {
                 l.age = (l.age + dt).min(end);
                 still = still || l.age >= end;
             }
@@ -497,10 +527,18 @@ impl World {
     // The tree whose obstacle `o` is, is cut through `up` above the ground and falls the way (ux, uy). `near`: where the player is. False: it is no
     // tree, or the world takes no more changes (break_things), and it stands.
     pub fn fell_tree(&mut self, o: &Obstacle, way: (f64, f64), up: f64, near: (f64, f64)) -> bool {
-        if o.kind != KIND_TRUNK {
+        let post = is_lamp(o);
+        if o.kind != KIND_TRUNK && !post {
             return false;
         }
         let mut l = self.cut_through(o, way, up);
+        if post {
+            // (its arm hangs over the road, where who fells it mostly is)
+            l.r = POST_R;
+            l.crown = l.high;
+            l.crown_r = 0.0;
+            l.post = if (near.0 - o.x) * -way.1 + (near.1 - o.y) * way.0 >= 0.0 { 1 } else { -1 };
+        }
         let one: Vec<(f64, f64, u8)> = [(o.x, o.y, o.kind)].to_vec();
         if !self.break_things(&one) {
             return false;
@@ -518,7 +556,7 @@ impl World {
         let high = (o.crown_top.max(o.top) - z - cut).max(40.0);
         let n = timber::lengths(high);
         let crown = (o.crown_z0 - z - cut).max(0.0).min(high);
-        Log { x: o.x, y: o.y, part: 0, z: z, ux: way.0, uy: way.1, r: o.hu, cut: cut, high: high, crown: crown, crown_r: o.crown_r, rest: LEVEL, takes: 0.0, age: 0.0, told: FALLS, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: tree, burnt: false }
+        Log { x: o.x, y: o.y, part: 0, z: z, ux: way.0, uy: way.1, r: o.hu, cut: cut, high: high, crown: crown, crown_r: o.crown_r, rest: LEVEL, takes: 0.0, age: 0.0, told: FALLS, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: tree, burnt: false, post: 0, flight: None }
     }
 
     // Where it will come to lie, and where it will break then.
@@ -526,7 +564,7 @@ impl World {
         l.rest = self.stops_at(l);
         l.takes = l.gets_to(l.rest);
         // (and into how many lengths, so that one of them ends where it will break)
-        let (snaps, lengths) = self.breaks_where(l, 1, true);
+        let (snaps, lengths) = if l.post != 0 { (0, l.n) } else { self.breaks_where(l, 1, true) };
         l.snaps = snaps;
         l.n = lengths;
         l.end = lengths;
@@ -687,6 +725,10 @@ impl World {
     }
 
     // Are the chunks round (x, y) there, and so all that would hold or stop a trunk there?
+    pub fn all_there(&self, x: f64, y: f64) -> bool {
+        self.all_about(x, y)
+    }
+
     pub(crate) fn all_about(&self, x: f64, y: f64) -> bool {
         let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
         for dy in -1..2 {
@@ -774,6 +816,7 @@ impl World {
             return;
         }
         self.logs.step(dt);
+        self.logs_fly(dt);
         for i in 0..self.logs.list.len() {
             if self.logs.list[i].snaps == 0 || !self.logs.list[i].lies() {
                 continue;

@@ -20,7 +20,7 @@ use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
 use flightlib::an2::{An2, Part, Pose, DISC_ALPHA};
 use flightlib::geom::CRASH_POINTS;
-use flightlib::helicopter::{self, HeliControls, HeliState};
+use flightlib::helicopter::{self, HeliControls};
 use fang::skin::SkinMesh;
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Ground, Plane, Surface, VirtualStick};
 use flightlib::pilot::{heading_rudder, wrap_pi, Pilot};
@@ -240,6 +240,7 @@ pub(crate) fn stood_on(p: (f64, f64), heading: f32, rotor: bool, ground: f32) ->
     }
     plane.vel = Vec3::ZERO;
     plane.omega = Vec3::ZERO;
+    plane.cold();
     plane.snap_cameras();
     (plane, origin)
 }
@@ -798,7 +799,8 @@ impl Flight {
         self.boardable(self.rotor, &self.plane, self.origin, x, y).min(self.boardable(self.other.rotor, &self.other.plane, self.other.origin, x, y))
     }
 
-    // The player boards: the engine runs, the parking brake is on, the assist is on, the camera is the chase.
+    // The player boards: the parking brake is on, the assist is on, the camera is the chase. The engine is as it was, standing or still running
+    // down, until power is asked for (flightlib's `Plane::running`).
     pub fn board(&mut self) {
         self.aboard = true;
         self.fresh[self.rotor as usize] = false;
@@ -821,18 +823,11 @@ impl Flight {
         self.aboard && !self.plane.crashed() && rd.on_ground && rd.ground_speed_kmh < LEAVE_KMH
     }
 
-    // The player leaves: the plane stands where it is, parked. Returns where the figure stands (beside the door) and its yaw.
+    // The player leaves: the plane stands where it is, parked, and its engine runs down (`step_alone`). Returns where the figure stands (beside the door) and its yaw.
     pub fn leave(&mut self) -> (f64, f64, f32) {
         self.aboard = false;
         self.settled = true;
-        self.plane.vel = Vec3::ZERO;
-        self.plane.omega = Vec3::ZERO;
-        if self.rotor {
-            self.plane.rpm = 0.0;
-            self.plane.power = 0.0;
-            self.plane.throttle = 0.0;
-            self.plane.heli = Some(HeliState::new());
-        }
+        self.plane.shut_down();
         let (x, y) = self.model_to_game(DOOR_X, DOOR_Z);
         let (px, py, _pz) = self.pos_game();
         let yaw = atan2(-((px - x) as f32), -((py - y) as f32));
@@ -1129,6 +1124,10 @@ impl Flight {
                 self.wrecked[k] += dt;
             } else {
                 self.left_for[k] += dt;
+                let plane = if rotor == self.rotor { &mut self.plane } else { &mut self.other.plane };
+                if plane.rpm > 0.0 {
+                    plane.run_down(dt);
+                }
             }
             if looks && if crashed { self.wrecked[k] >= NEW_AFTER } else { self.belongs_elsewhere(rotor, &islet, px, py) } {
                 let field = islet.map(|i| i.1).or(self.home);
@@ -1237,11 +1236,8 @@ impl Flight {
             self.adrift[k] = false;
             plane.vel = Vec3::ZERO;
             plane.omega = Vec3::ZERO;
-            if stands && rotor {
-                plane.rpm = 0.0;
-                plane.power = 0.0;
-                plane.throttle = 0.0;
-                plane.heli = Some(HeliState::new());
+            if stands {
+                plane.shut_down();
             }
             if in_use {
                 self.settled = true;
@@ -1306,7 +1302,7 @@ impl Flight {
     // aboard), or farther than it is seen. `cam` is the camera in game units, (ox, oy) the renderer's origin, `reach` the view
     // distance in renderer units.
     pub fn view(&self, world: &World, ox: f64, oy: f64, cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
-        let rpm = if self.settled { 0.0 } else { self.plane.rpm };
+        let rpm = if self.settled && self.plane.crashed() { 0.0 } else { self.plane.rpm };
         let prop = !(self.aboard && self.cam_kind == CameraKind::Cockpit);
         let seen = self.aboard || self.adrift[self.rotor as usize];
         self.view_of(world, self.rotor, &self.plane, self.origin, seen, rpm, prop, (ox, oy), cam, reach)
@@ -1318,7 +1314,7 @@ impl Flight {
             return None; // (there is no other one: `others`, flightshown.rs, has all of a shared world's)
         }
         let adrift = self.adrift[self.other.rotor as usize];
-        let rpm = if adrift { self.other.plane.rpm } else { 0.0 };
+        let rpm = if !adrift && self.other.plane.crashed() { 0.0 } else { self.other.plane.rpm };
         self.view_of(world, self.other.rotor, &self.other.plane, self.other.origin, adrift, rpm, true, (ox, oy), cam, reach)
     }
 

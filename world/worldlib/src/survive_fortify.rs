@@ -489,6 +489,9 @@ impl Survival {
                     let look = (-h.spec.fy * aim.look[0] + h.spec.fx * aim.look[1], h.spec.fx * aim.look[0] + h.spec.fy * aim.look[1]);
                     for n in 0..(h.cuts.len() + h.holes.len()) {
                         let c = if n < h.cuts.len() { h.cuts[n] } else { h.holes[n - h.cuts.len()] };
+                        if c.side == crate::housewalk::HATCH {
+                            continue;
+                        }
                         let kind = if n >= h.cuts.len() {
                             PATCH
                         } else if !c.door {

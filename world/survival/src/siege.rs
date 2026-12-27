@@ -51,6 +51,8 @@ pub fn press(behind: u32) -> f64 {
 pub fn wall_bears(stuff: u8, brute: bool) -> Option<f64> {
     if stuff == breaking::PLANKS || stuff == breaking::LEAVES {
         Some(4.0)
+    } else if stuff == breaking::MESH {
+        Some(8.0)
     } else if stuff == breaking::PARTITION {
         Some(12.0)
     } else if stuff == breaking::SIDING {

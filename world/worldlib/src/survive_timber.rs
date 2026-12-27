@@ -357,7 +357,16 @@ impl Survival {
         let mut down: Vec<usize> = Vec::new();
         for i in 0..world.logs.list.len() {
             let l = world.logs.list[i];
-            if l.told == logs::FALLS {
+            if l.flight.map_or(false, |f| f.hit) {
+                // one that flies has struck something
+                if let Some(f) = world.logs.list[i].flight.as_mut() {
+                    f.hit = false;
+                }
+                down.push(i);
+            }
+            if l.told == logs::FALLS && l.post != 0 {
+                world.logs.list[i].told = logs::HEARD;
+            } else if l.told == logs::FALLS {
                 if l.part == 0 {
                     self.event(EventKind::TreeFalls, l.x, l.y, l.z, l.high);
                 } else {
@@ -454,7 +463,11 @@ impl Survival {
         let mut spared: Vec<(f64, f64)> = Vec::new(); // the trees that have hit the player: not again as one comes through a roof
         for (k, l) in landed.iter().enumerate() {
             // (a part that cracked where it lay makes no crash of its own)
-            if l.part == 0 || l.takes > 0.0 {
+            if l.post != 0 {
+                let mid = l.point(l.middle());
+                self.event(EventKind::Breaks, mid[0], mid[1], mid[2], breaking::LAMP as f64);
+                self.crash(breaking::CRASH, mid);
+            } else if l.part == 0 || l.takes > 0.0 || l.flight.is_some() {
                 let mid = l.point(l.middle());
                 let long = if l.part == 0 { l.high } else { l.top() - l.low() };
                 self.event(EventKind::TreeDown, mid[0], mid[1], mid[2], long);
@@ -471,6 +484,10 @@ impl Survival {
             self.log_hits_zombies(world, &tree);
         }
         for l in landed.iter() {
+            if l.post != 0 {
+                self.debris.burst(l.point(l.top()), (l.ux, l.uy), 6, 6.0, breaking::LAMP);
+                continue;
+            }
             self.log_hits_cube(world, l);
             self.log_hits_house(world, l, spared.iter().any(|t| t.0 == l.x && t.1 == l.y));
             self.log_hits_things(world, l);
@@ -491,7 +508,7 @@ impl Survival {
             let (what, from) = under(world, l, p.x, p.y, p.z, tall, &mut self.scratch);
             let harm = match what {
                 // (hurt_player takes less of a blow from who sits in something: this is what is lost)
-                UNDER_TRUNK => if shut { timber::SHUT_IN / CAR_SHELTER } else { timber::UNDER_TRUNK },
+                UNDER_TRUNK => if l.post != 0 { timber::UNDER_POST } else if shut { timber::SHUT_IN / CAR_SHELTER } else { timber::UNDER_TRUNK },
                 UNDER_CROWN => if shut { 0.0 } else { timber::UNDER_CROWN },
                 _ => 0.0,
             };
@@ -521,7 +538,9 @@ impl Survival {
                     worst = (what, from);
                 }
             }
-            if worst.0 != CLEAR {
+            if tree[0].post != 0 && worst.0 != CLEAR {
+                hit.push((n.id, timber::UNDER_POST, worst.1));
+            } else if worst.0 != CLEAR {
                 hit.push((n.id, if worst.0 == UNDER_TRUNK { timber::UNDER_TRUNK } else { timber::UNDER_CROWN }, worst.1));
             }
         }
@@ -878,14 +897,15 @@ impl Survival {
     // A blow of weapon `w` on a length of a log. One that gives way leaves its wood; a part that hangs is cut through as a whole.
     pub(crate) fn chop_log(&mut self, world: &mut World, m: &LogHit, w: u8, at: [f64; 3], way: (f64, f64)) {
         self.fight.mark(at, false);
-        self.event(EventKind::Chop, at[0], at[1], at[2], breaking::TREE as f64);
+        let l = world.logs.list[m.log].as_it_lies();
+        let stuff = if l.post != 0 { breaking::LAMP } else { breaking::TREE };
+        self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
         self.loud(breaking::KNOCK);
-        let part = timber::chop(w);
+        let part = if l.post != 0 { breaking::blow(w, stuff, 1.0) * 2.0 } else { timber::chop(w) };
         if part <= 0.0 {
-            self.tell(breaking::TREE, 1.0, true);
+            self.tell(stuff, 1.0, true);
             return;
         }
-        let l = world.logs.list[m.log].as_it_lies();
         let k = m.length;
         // with more of it up in the air beyond, all that is beyond goes with the struck length, and is as strong as that together
         let end = if hangs_beyond(world, &l, k) { l.end } else { k + 1 };
@@ -894,18 +914,18 @@ impl Survival {
         world.logs.list[m.log].at = k;
         world.logs.list[m.log].left = if left > 1.0e-6 { left } else { 0.0 };
         if left > 1.0e-6 {
-            self.debris.burst(at, way, 2, 4.0, breaking::TREE);
-            self.tell(breaking::TREE, left, false);
+            self.debris.burst(at, way, 2, 4.0, stuff);
+            self.tell(stuff, left, false);
             return;
         }
         for &j in go.iter() {
             let (h0, h1) = l.ends(j);
-            self.debris.burst(l.point((h0 + h1) * 0.5), way, 6, (h1 - h0) * 0.3, breaking::TREE);
+            self.debris.burst(l.point((h0 + h1) * 0.5), way, 6, (h1 - h0) * 0.3, stuff);
         }
         let (h0, h1) = l.ends(k);
         let p = l.point((h0 + h1) * 0.5);
-        self.event(EventKind::Breaks, p[0], p[1], p[2], breaking::TREE as f64);
-        self.tell(breaking::TREE, 0.0, false);
+        self.event(EventKind::Breaks, p[0], p[1], p[2], stuff as f64);
+        self.tell(stuff, 0.0, false);
         let to = (self.player.x, self.player.y);
         self.lengths_go(world, m.log, &go, to, OFF);
     }
@@ -929,7 +949,9 @@ impl Survival {
             let (x, y) = (p[0] + sx * off, p[1] + sy * off);
             let lies = world.stand(x, y, world.footing(x, y));
             // (a black log is charcoal through: nothing of it is wood)
-            if !l.burnt {
+            if l.post != 0 {
+                self.drop_stack(Stack { item: item::SCRAP, count: 1 }, x, y, lies);
+            } else if !l.burnt {
                 self.drop_stack(Stack { item: item::WOOD, count: timber::wood(j, l.n, l.r, l.crown / l.high) }, x, y, lies);
             }
             self.breaking.broken += 1;
