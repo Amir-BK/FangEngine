@@ -39,6 +39,7 @@ use crate::survive_camp::Camp;
 use crate::survive_fortify::Fortify;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
+use crate::survive_course::Course;
 use crate::survive_haunt::Haunt;
 use crate::survive_blast::Blasts;
 use crate::survive_blaze::Blaze;
@@ -180,6 +181,11 @@ pub enum EventKind {
     NpcDied,      // or dies: its number
     NpcSays,      // or says something: survival::npcio::WARN ...
     NpcRaid,      // a band sets out to look for the player: how many
+    SiegeBegins,  // a crowd gathers round the house the player is in (survive_course.rs): how many; x y z is the house's middle, as below
+    SiegeGroan,   // one of those who gather groans, from (x, y)
+    SiegeAssault, // they assault, from (x, y): the which-th time
+    SiegeLull,    // and fall back
+    SiegeOver,    // it is over: 0 beaten off, 1 broken, 2 dawn, 3 they lost the player, 4 he left them; 10 more if none got into the house
     CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
     CarBurns,     // and the player sits in it while it burns
 }
@@ -382,6 +388,8 @@ pub struct Survival {
     pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
     pub director: Director,
+    pub course: Option<Course>, // the siege that is on (survive_course.rs),
+    pub siege_asked: usize,     // and how many the console has called to one
     pub stalk: Stalk,
     gasped: f64,          // when the player last got a moment to get away
     pub blow: Blow,       // what the last blow to the player came from (for the screen: it says what killed one)
@@ -511,6 +519,8 @@ impl Survival {
             door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),
+            course: None,
+            siege_asked: 0,
             stalk: Stalk::new(seed ^ 0x57a1c),
             gasped: -1.0e9,
             blow: Blow::Zombies,
@@ -871,6 +881,7 @@ impl Survival {
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
+            self.course_step(&s, world);
             self.crate_step(&s, world);
             self.signal_step(world, cars, pressed, dt);
             self.haunt_step(&s, world);
@@ -892,6 +903,7 @@ impl Survival {
                 let (x, y, z) = (self.player.x, self.player.y, self.player.z);
                 let kills = self.kills as f64;
                 self.event(EventKind::PlayerDied, x, y, z, kills);
+                self.course = None;
             }
         }
         self.rounds_step(dt, world);
@@ -1333,6 +1345,9 @@ impl Survival {
         if word == "heal" {
             self.needs = Needs::new();
             return Some("healed".to_string());
+        }
+        if word == "siege" {
+            return Some(if self.mode.sieges { self.siege_command(arg) } else { self.not_here().to_string() });
         }
         if word == "night" {
             // just before dark, so that night falls in the next step as it would

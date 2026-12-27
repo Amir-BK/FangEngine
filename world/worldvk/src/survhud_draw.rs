@@ -1053,6 +1053,9 @@ fn clock(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
     let y = (22.0 * l.u) as i32;
     word(gpu, l, l.w / 2, y, &text, WHITE, 0.9);
     word(gpu, l, l.w / 2, y + 12 * l.text, &s.objective(), GREY, 0.9);
+    if let Some(line) = s.siege_line() {
+        word(gpu, l, l.w / 2, y + 24 * l.text, &line, WHITE, 0.95);
+    }
     if s.kills > 0 {
         let n = format!("kills {}", s.kills);
         gpu.hud_label(l.w - (24.0 * l.u) as i32 - gpu.hud_label_width(l.text, &n), y, l.text, WHITE, 0.9, &n);

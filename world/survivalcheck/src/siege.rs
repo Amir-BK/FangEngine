@@ -7,17 +7,21 @@ use survival::foe;
 use survival::needs::Needs;
 use survival::senses::Mind;
 use survival::siege::{self, DOOR, HOLE, WALL, WINDOW};
-use survival::mode::HARDCORE;
+use fang::host::BUTTON_LEFT;
+use survival::item;
+use survival::mode::{ARCADE, HARDCORE, ROYALE, ZOMBIE_ROYALE};
 use survival::structure::{self, BAR, MAX_PARTS, PLATE};
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, Cut};
 use worldlib::obstacle::{Obstacle, KIND_FENCE};
+use worldlib::survive::EventKind;
+use worldlib::survive_course;
 use worldlib::survive_fortify::Fort;
 use worldlib::town::HouseSpec;
 use worldlib::world::World;
 
 use crate::foes::{flat, spawn};
-use crate::harness::{input, new_game, new_grid_game, survival, survival_mut, Check};
+use crate::harness::{input, new_game, new_grid_game, seen, survival, survival_mut, take_in_hand, Check};
 
 fn start() -> Game {
     let mut g = new_game();
@@ -731,9 +735,482 @@ fn course_rules(c: &mut Check) {
     c.line(set == (2, 3, 4, 6), "siege course: an assault goes for 2 to 4 ways by how many are up, and fewer than 6 bring no siege");
 }
 
+// ---- a whole siege ---------------------------------------------------------------------------------------------------------
+
+// The grid town's house with somebody in it, and `n` called to a siege of it. The director brings nobody of its own.
+fn besieged(n: u32) -> Option<(Game, Home)> {
+    let (mut g, at) = grid()?;
+    go(&mut g, 1);
+    let s = survival_mut(&mut g);
+    s.director.on = false;
+    s.drops.wait = 1.0e9;
+    s.stalk.wait = 1.0e9;
+    s.command("siege", &n.to_string());
+    for _f in 0..5 {
+        go(&mut g, 1);
+    }
+    survival(&g).course.is_some().then_some((g, at))
+}
+
+// So many frames, the player kept alive and fed, and nothing said to the house.
+fn go(g: &mut Game, frames: u32) {
+    for _f in 0..frames {
+        g.update(&input(0, 0));
+        g.update_horde(&input(0, 0));
+        let s = survival_mut(g);
+        if s.needs.health < 30.0 {
+            s.needs.health = 80.0;
+        }
+        s.needs.food = 80.0;
+        s.needs.water = 80.0;
+        s.needs.bleeding = 0;
+    }
+}
+
+fn phase(g: &Game) -> Option<u8> {
+    survival(g).course.as_ref().map(|c| c.rules.phase)
+}
+
+// Frames until the siege is in `want` (None: over): the seconds that took, at most `most`.
+fn to_phase(g: &mut Game, want: Option<u8>, most: u32) -> Option<f64> {
+    for f in 0..most * 60 {
+        if phase(g) == want {
+            return Some(f as f64 / 60.0);
+        }
+        go(g, 1);
+    }
+    None
+}
+
+// `n` of the siege's members fall.
+fn slay(g: &mut Game, n: usize) {
+    let ids: Vec<u32> = survival(g).course.as_ref().map_or(Vec::new(), |c| c.members.iter().take(n).map(|m| m.id).collect());
+    for z in survival_mut(g).foes.list.iter_mut() {
+        if ids.contains(&z.id) {
+            z.hp = 0.0;
+            z.down = 0.0;
+        }
+    }
+}
+
+fn up(g: &Game) -> usize {
+    survival(g).course.as_ref().map_or(0, |c| c.members.len())
+}
+
+// How far (x, y) is off the walls of the house.
+fn off_walls(g: &Game, at: Home, x: f64, y: f64) -> f64 {
+    let h = &g.world.slots[at.slot].open[at.k];
+    let (u, v) = to_local(&h.spec, x, y);
+    let a = (h.a0 - u).max(u - h.a1).max(0.0);
+    let f = (h.f0 - v).max(v - h.f1).max(0.0);
+    (a * a + f * f).sqrt()
+}
+
+// Members that stand indoors.
+fn indoors(g: &Game, at: Home) -> usize {
+    let h = &g.world.slots[at.slot].open[at.k];
+    survival(g).course.as_ref().map_or(0, |c| survival(g).foes.list.iter().filter(|z| z.alive() && c.member(z.id).is_some() && h.indoors(z.x, z.y, z.z + 30.0)).count())
+}
+
+// The gathering, the testing, the first assault and the lull after it.
+fn course(c: &mut Check) {
+    let (mut g, at) = match besieged(14) {
+        Some(v) => v,
+        None => return c.line(false, "siege course: 14 are called to the grid town's house"),
+    };
+    let mut groans = 0;
+    let mut gathered = None;
+    for f in 0..90 * 60 {
+        go(&mut g, 1);
+        groans += seen(&g, EventKind::SiegeGroan);
+        if phase(&g) != Some(siege::GATHERING) {
+            gathered = Some(f as f64 / 60.0);
+            break;
+        }
+    }
+    let posts: Vec<(f64, f64, u32)> = survival(&g).course.as_ref().map_or(Vec::new(), |s| s.members.iter().map(|m| (m.post.0, m.post.1, m.id)).collect());
+    let off: Vec<f64> = posts.iter().map(|p| off_walls(&g, at, p.0, p.1)).collect();
+    let (near, far) = off.iter().fold((1.0e9f64, 0.0f64), |a, &d| (a.0.min(d), a.1.max(d)));
+    let mut lit = 0;
+    for p in posts.iter() {
+        let s = g.survival.as_mut().unwrap();
+        lit += s.course_lit(&g.world, p.0, p.1) as usize;
+    }
+    let there = posts.iter().filter(|p| survival(&g).foes.list.iter().any(|z| z.id == p.2 && flat(z.x, z.y, p.0, p.1) < 60.0)).count();
+    let line = survival(&g).siege_line().unwrap_or_default();
+    println!("      14 gathered after {}: {} of {} at their places, {:.0} to {:.0} units off the walls, {} groans; then: {}", when(gathered), there, posts.len(), near, far, groans, line);
+    c.line(gathered.map_or(false, |t| t > 3.0 && t < 60.0) && there >= 12 && groans >= 3, &format!("siege course: {} of 14 stand at their places when the gathering ends {}, and groan meanwhile", there, when(gathered)));
+    c.line(posts.len() == 14 && near >= siege::GATHER_FROM - 1.0 && far <= siege::GATHER_TO + 1.0 && lit == 0, &format!("siege course: their places are {:.0} to {:.0} units off the house, none in the light of a lamp or a fire", near, far));
+    // testing: one after another, each to another place
+    let mut testers: Vec<u32> = Vec::new();
+    let mut beaten: Vec<(u8, u8, i64)> = Vec::new();
+    let mut most = 0;
+    let mut tested = None;
+    for f in 0..40 * 60 {
+        go(&mut g, 1);
+        let s = survival(&g).course.as_ref();
+        let out: Vec<u32> = s.map_or(Vec::new(), |s| s.members.iter().filter(|m| m.order == survive_course::TRY).map(|m| m.id).collect());
+        most = most.max(out.len());
+        for z in survival(&g).foes.list.iter().filter(|z| out.contains(&z.id)) {
+            if !testers.contains(&z.id) {
+                testers.push(z.id);
+            }
+            let p = (z.siege.way, z.siege.side, z.siege.at.round() as i64);
+            if z.bash.beating() && !beaten.contains(&p) {
+                beaten.push(p);
+            }
+        }
+        if phase(&g) != Some(siege::TESTING) {
+            tested = Some(f as f64 / 60.0);
+            break;
+        }
+    }
+    println!("      testing for {}: {} went up, at most {} at once, beating on {:?}", when(tested), testers.len(), most, beaten);
+    c.line(tested.map_or(false, |t| (t - siege::TEST_FOR).abs() < 0.2) && testers.len() >= 4 && testers.len() <= 5 && most <= 3 && beaten.len() >= 3, &format!("siege course: in {} of testing {} go up one after another and beat on {} places", when(tested), testers.len(), beaten.len()));
+    // the assault
+    go(&mut g, 900);
+    let ways: Vec<(u8, u8, i64)> = {
+        let mut out: Vec<(u8, u8, i64)> = Vec::new();
+        let s = survival(&g).course.as_ref();
+        for z in survival(&g).foes.list.iter().filter(|z| z.alive() && z.siege.way != siege::NONE && s.map_or(false, |s| s.member(z.id).is_some())) {
+            let p = (z.siege.way, z.siege.side, z.siege.at.round() as i64);
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    };
+    let storming = survival(&g).course.as_ref().map_or(0, |s| s.members.iter().filter(|m| m.order == survive_course::STORM).count());
+    let picked = survival(&g).course.as_ref().map_or(0, |s| s.storm.len());
+    let close = survival(&g).foes.list.iter().filter(|z| z.alive() && off_walls(&g, at, z.x, z.y) < 120.0).count();
+    println!("      15 s into the assault: {} storm, {} are within 120 of the walls, {} indoors, {} ways picked, at {:?}", storming, close, indoors(&g, at), picked, ways);
+    c.line(storming == up(&g) && picked == 3 && ways.len() <= 4 && close >= 8, &format!("siege course: all {} assault, at the {} ways picked ({} are gone for)", storming, picked, ways.len()));
+    // 4 of 10 of those who began it fall: the lull
+    let began = up(&g);
+    slay(&mut g, (began * 4 + 9) / 10 - 1);
+    go(&mut g, 2);
+    let still_on = phase(&g) == Some(siege::ASSAULT);
+    slay(&mut g, 1);
+    go(&mut g, 2);
+    let lull = phase(&g) == Some(siege::LULL);
+    let inside = indoors(&g, at);
+    go(&mut g, 8 * 60 - 2);
+    let after = indoors(&g, at);
+    let line = survival(&g).siege_line().unwrap_or_default();
+    c.line(still_on && lull, &format!("siege course: the assault of {} goes on with {} down, and is over with {}", began, (began * 4 + 9) / 10 - 1, (began * 4 + 9) / 10));
+    c.line(after == 0, &format!("siege course: in the lull they fall back: {} were in the house, 8 s later {} are ({})", inside, after, line));
+    let next = to_phase(&mut g, Some(siege::ASSAULT), 60);
+    c.line(next.map_or(false, |t| (t - (siege::LULL_FOR - 8.0)).abs() < 0.3) && survival(&g).course.as_ref().map_or(0, |s| s.rules.waves) == 2, "siege course: after 45 s of lull they assault again");
+}
+
+// The house shut for good, and broken into: in a lull those who got in go out again, through the windows too.
+fn lull_out(c: &mut Check) {
+    let (mut g, at) = match besieged(12) {
+        Some(v) => v,
+        None => return c.line(false, "siege course: 12 are called"),
+    };
+    to_phase(&mut g, Some(siege::ASSAULT), 130);
+    let mut most = 0;
+    for _f in 0..60 * 60 {
+        go(&mut g, 1);
+        most = indoors(&g, at);
+        if most >= 4 {
+            break;
+        }
+    }
+    let n = up(&g);
+    slay_outside(&mut g, at, (n * 4 + 9) / 10);
+    go(&mut g, 2);
+    let lull = phase(&g) == Some(siege::LULL);
+    let inside = indoors(&g, at);
+    // (all but one go the way they came, or by a door near them; that one may have to beat a shut door down first)
+    go(&mut g, 8 * 60);
+    let after = indoors(&g, at);
+    let mut out = None;
+    for f in 0..12 * 60 {
+        if indoors(&g, at) == 0 {
+            out = Some(8.0 + f as f64 / 60.0);
+            break;
+        }
+        go(&mut g, 1);
+    }
+    c.line(most >= 3 && lull && after <= 1 && out.is_some(), &format!("siege course: {} of them are in the house, its doors shut, when the lull begins; 8 s later {}, and the last is out {}", inside, after, when(out)));
+}
+
+// Kills `n` members, those outside first.
+fn slay_outside(g: &mut Game, at: Home, n: usize) {
+    let h = &g.world.slots[at.slot].open[at.k];
+    let mut out: Vec<(bool, u32)> = Vec::new();
+    if let Some(c) = &survival(g).course {
+        for z in survival(g).foes.list.iter().filter(|z| z.alive() && c.member(z.id).is_some()) {
+            out.push((h.indoors(z.x, z.y, z.z + 30.0), z.id));
+        }
+    }
+    out.sort();
+    let ids: Vec<u32> = out.iter().take(n).map(|o| o.1).collect();
+    for z in survival_mut(g).foes.list.iter_mut() {
+        if ids.contains(&z.id) {
+            z.hp = 0.0;
+            z.down = 0.0;
+        }
+    }
+}
+
+// The five ends of one, and the thanks.
+fn ends(c: &mut Check) {
+    // broken: 7 of 10 down, without any of them in the house
+    let broken = besieged(10).map(|(mut g, _at)| {
+        go(&mut g, 600);
+        survival_mut(&mut g).needs.health = 40.0;
+        slay(&mut g, 6);
+        go(&mut g, 2);
+        let on = phase(&g).is_some();
+        slay(&mut g, 1);
+        let (mut over, mut horde, mut how, mut health) = (0, 0, 0.0, 0.0);
+        for _f in 0..600 {
+            g.update(&input(0, 0));
+            g.update_horde(&input(0, 0));
+            over += seen(&g, EventKind::SiegeOver);
+            horde += seen(&g, EventKind::HordeBroken);
+            for e in survival(&g).events.iter().filter(|e| e.kind == EventKind::SiegeOver) {
+                how = e.amount;
+                health = survival(&g).needs.health;
+            }
+        }
+        (on && over == 1 && horde == 0 && how == 11.0 && phase(&g).is_none(), health)
+    });
+    let (ok, health) = broken.unwrap_or((false, 0.0));
+    c.line(ok && (health - 90.0).abs() < 0.5, &format!("siege end, broken: with 7 of 10 down it is over, the thanks come once, and twice as good for a house none got into: health 40 to {:.0}", health));
+    // the third assault beaten off: more come while they are at it
+    let spent = besieged(14).and_then(|(mut g, _at)| {
+        for wave in 1..4 {
+            to_phase(&mut g, Some(siege::ASSAULT), 200)?;
+            if wave > 1 {
+                survival_mut(&mut g).command("siege", "10");
+                go(&mut g, 120);
+            }
+            let began = survival(&g).course.as_ref().map(|s| s.members.len())?;
+            let mut fallen = 0;
+            // (those who were there when it began: the others do not count)
+            while phase(&g) == Some(siege::ASSAULT) && fallen < began {
+                slay(&mut g, 1);
+                fallen += 1;
+                go(&mut g, 2);
+            }
+        }
+        let mut how = None;
+        for e in survival(&g).events.iter().filter(|e| e.kind == EventKind::SiegeOver) {
+            how = Some(e.amount % 10.0);
+        }
+        how.or_else(|| phase(&g).is_none().then_some(-1.0))
+    });
+    c.line(spent.is_some() && spent != Some(1.0), &format!("siege end, spent: after the third assault it is over (told as {:?})", spent));
+    // dawn
+    let dawn = besieged(10).map(|(mut g, _at)| {
+        survival_mut(&mut g).set_clock(Some("05:28".to_string()), None);
+        let mut how = None;
+        for _f in 0..120 * 60 {
+            go(&mut g, 1);
+            for e in survival(&g).events.iter().filter(|e| e.kind == EventKind::SiegeOver) {
+                how = Some(e.amount % 10.0);
+            }
+            if how.is_some() {
+                break;
+            }
+        }
+        (how, survival(&g).clock.label())
+    });
+    c.line(dawn.as_ref().map_or(false, |d| d.0 == Some(2.0)), &format!("siege end, dawn: over at {:?}", dawn.map(|d| d.1)));
+    // slipped away, and run and seen
+    let lost = besieged(10).map(|(mut g, at)| {
+        go(&mut g, 1200);
+        // (far behind them all, standing still)
+        let h = &g.world.slots[at.slot].open[at.k];
+        let (mx, my) = (h.cx, h.cy);
+        let mut spot = (mx + 2400.0, my);
+        for k in 0..16 {
+            let a = 6.283185 * (k as f32) / 16.0;
+            let (x, y) = (mx + (fang::math::cos(a) as f64) * 2400.0, my + (fang::math::sin(a) as f64) * 2400.0);
+            let z = g.world.footing(x, y);
+            if z >= g.world.water(x, y) && survival(&g).foes.list.iter().all(|f| flat(f.x, f.y, x, y) > 1500.0) {
+                spot = (x, y);
+                break;
+            }
+        }
+        g.ch.place(spot.0, spot.1, 0.0);
+        g.ch.z = g.world.footing(spot.0, spot.1);
+        end_after(&mut g, 120)
+    });
+    c.line(lost.map_or(false, |l| l.0 == Some(3.0) && (l.1 - siege::LOST_AFTER).abs() < 1.0), &format!("siege end, lost: a player who slipped away unseen is given up: {:?}", lost));
+    let left = besieged(10).map(|(mut g, at)| {
+        go(&mut g, 1200);
+        let h = &g.world.slots[at.slot].open[at.k];
+        let (x, y) = to_world(&h.spec, (h.a0 + h.a1) * 0.5, h.f0 - 120.0);
+        g.ch.place(x, y, 0.0);
+        g.ch.z = g.world.footing(x, y);
+        // (one stands before him and sees him)
+        if let Some(z) = survival_mut(&mut g).foes.list.iter_mut().find(|z| z.alive()) {
+            z.x = x;
+            z.y = y - 200.0;
+        }
+        go(&mut g, 120);
+        let line = survival(&g).siege_line().unwrap_or_default();
+        let hunting = survival(&g).course.as_ref().map_or(false, |s| s.rules.followed);
+        (end_after(&mut g, 120), hunting, line)
+    });
+    c.line(left.as_ref().map_or(false, |l| l.0 .0 == Some(4.0) && (l.0 .1 + 2.0 - siege::AWAY_MOST).abs() < 1.0 && l.1), &format!("siege end, left: who goes out and is seen is hunted as ever ({:?}), and after 60 s it is over", left.map(|l| (l.0, l.2))));
+    // back in within the minute: the same siege
+    let back = besieged(10).map(|(mut g, at)| {
+        to_phase(&mut g, Some(siege::TESTING), 100);
+        go(&mut g, 300);
+        let t = survival(&g).course.as_ref().map_or(0.0, |s| s.rules.t);
+        let inside = (g.ch.x, g.ch.y, g.ch.z);
+        let h = &g.world.slots[at.slot].open[at.k];
+        let (x, y) = to_world(&h.spec, (h.a0 + h.a1) * 0.5, h.f0 - 40.0);
+        g.ch.place(x, y, 0.0);
+        g.ch.z = g.world.footing(x, y);
+        if let Some(z) = survival_mut(&mut g).foes.list.iter_mut().find(|z| z.alive()) {
+            z.x = x;
+            z.y = y - 100.0;
+        }
+        go(&mut g, 40 * 60);
+        g.ch.place(inside.0, inside.1, 0.0);
+        g.ch.z = inside.2;
+        go(&mut g, 1);
+        (phase(&g) == Some(siege::TESTING), survival(&g).course.as_ref().map_or(0.0, |s| s.rules.t) - t)
+    });
+    c.line(back.map_or(false, |b| b.0 && b.1 < 2.0), &format!("siege course: back in after 40 s it is the same siege, where it was ({:?})", back));
+    // a shot cuts the gathering short
+    let shot = besieged(10).map(|(mut g, _at)| {
+        let s = survival_mut(&mut g);
+        s.command("give", "pistol");
+        s.command("give", "ammo9 30");
+        let _ = take_in_hand(s, item::PISTOL);
+        go(&mut g, 60);
+        let before = phase(&g);
+        for _f in 0..240 {
+            g.update(&input(0, BUTTON_LEFT));
+            g.update_horde(&input(0, BUTTON_LEFT));
+            if seen(&g, EventKind::Shot) > 0 {
+                break;
+            }
+        }
+        go(&mut g, 2);
+        (before, phase(&g))
+    });
+    c.line(shot == Some((Some(siege::GATHERING), Some(siege::TESTING))), &format!("siege course: a shot cuts the gathering short ({:?})", shot));
+}
+
+// Frames until the siege is over: how it was told, and the seconds.
+fn end_after(g: &mut Game, most: u32) -> (Option<f64>, f64) {
+    for f in 0..most * 60 {
+        go(g, 1);
+        for e in survival(g).events.iter().filter(|e| e.kind == EventKind::SiegeOver) {
+            return (Some(e.amount % 10.0), (f + 1) as f64 / 60.0);
+        }
+    }
+    (None, most as f64)
+}
+
+// The night's pulses make one siege; the modes without sieges have none; a script twice gives the same.
+fn nights(c: &mut Check) {
+    let one = grid().map(|(mut g, _at)| {
+        let s = survival_mut(&mut g);
+        s.director.on = false;
+        s.drops.wait = 1.0e9;
+        s.set_clock(Some("23:00".to_string()), None);
+        s.night.nights = 1;
+        go(&mut g, 2);
+        let (mut begun, mut most, mut pulses) = (0, 0, 0);
+        for f in 0..3000 {
+            if f == 0 || f == 900 || f == 1800 {
+                // a pulse of seven falls due
+                survival_mut(&mut g).night.waiting = 7;
+                survival_mut(&mut g).night.pulses = 3;
+                pulses += 1;
+            }
+            g.update(&input(0, 0));
+            g.update_horde(&input(0, 0));
+            begun += seen(&g, EventKind::SiegeBegins);
+            most = most.max(up(&g));
+            survival_mut(&mut g).needs.health = 80.0;
+        }
+        (pulses, begun, most)
+    });
+    c.line(one.map_or(false, |o| o.1 == 1 && o.2 >= 19), &format!("siege course: the pulses of a night make one siege ({:?}: pulses, sieges begun, most in it)", one));
+    let small = grid().map(|(mut g, _at)| {
+        let s = survival_mut(&mut g);
+        s.director.on = false;
+        s.set_clock(Some("23:00".to_string()), None);
+        go(&mut g, 2);
+        // (the night's first pulse, of two, has come: three more make five of it)
+        survival_mut(&mut g).night.waiting = 3;
+        survival_mut(&mut g).night.pulses = 3;
+        let mut came = 0.0;
+        for _f in 0..600 {
+            go(&mut g, 1);
+            for e in survival(&g).events.iter().filter(|e| e.kind == EventKind::Pack) {
+                came = e.amount;
+            }
+        }
+        (came, phase(&g).is_none())
+    });
+    c.line(small == Some((5.0, true)), &format!("siege course: a pulse of five brings none ({:?})", small));
+    let modes = [HARDCORE, ROYALE, ZOMBIE_ROYALE];
+    let mut said = Vec::new();
+    for m in modes {
+        said.push(grid().map(|(mut g, _at)| {
+            survival_mut(&mut g).set_mode(m);
+            let said = survival_mut(&mut g).command("siege", "10").unwrap_or_default();
+            go(&mut g, 30);
+            (phase(&g).is_none() && !m.sieges, said)
+        }));
+    }
+    c.line(ARCADE.sieges && said.iter().all(|s| s.as_ref().map_or(false, |s| s.0 && s.1.starts_with("not"))), "siege course: none in hardcore, battle royale or zombie royale");
+    let play = || {
+        besieged(12).map(|(mut g, _at)| {
+            go(&mut g, 60 * 60);
+            let n = up(&g);
+            slay(&mut g, n / 2);
+            go(&mut g, 30 * 60);
+            (g.fingerprint(), phase(&g))
+        })
+    };
+    let (a, b) = (play(), play());
+    c.line(a.is_some() && a == b, "siege course: the same script gives the same, to the fingerprint");
+}
+
+fn course_cost(c: &mut Check) {
+    let (mut g, _at) = match besieged(40) {
+        Some(v) => v,
+        None => return c.line(false, "siege course: 40 are called"),
+    };
+    let (mut total, mut worst, mut over) = (0.0f64, 0.0f64, 0);
+    let frames = 7200;
+    for _f in 0..frames {
+        let i = input(0, 0);
+        g.update(&i);
+        let t = Instant::now();
+        g.update_horde(&i);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        total += ms;
+        worst = worst.max(ms);
+        over += (ms > 3.0) as u32;
+        survival_mut(&mut g).needs = Needs::new();
+        survival_mut(&mut g).dead = false;
+    }
+    println!("      40 besiege one house, {} steps, {} still up: mean {:.3} ms, worst {:.3} ms, {} over 3 ms", frames, up(&g), total / frames as f64, worst, over);
+    c.line(total / (frames as f64) < 1.0, "siege course: with 40 besieging a house the whole survival step is under 1 ms on average");
+}
+
 pub fn run(c: &mut Check) {
     rules(c);
     course_rules(c);
+    course(c);
+    lull_out(c);
+    ends(c);
+    nights(c);
+    course_cost(c);
     spread(c, false);
     spread(c, true);
     press(c);

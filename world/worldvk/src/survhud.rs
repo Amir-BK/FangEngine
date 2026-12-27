@@ -441,6 +441,20 @@ impl SurvHud {
                 self.say(if s.bag.count(item::BAT) > 0 { SEEN } else { TAKE_BAT });
             } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::BAT && self.message == TAKE_BAT {
                 self.message_left = 0.0;
+            } else if e.kind == EventKind::SiegeOver {
+                let how = e.amount as u32 % 10;
+                self.say(if how == 3 {
+                    "They have lost you"
+                } else if how == 4 {
+                    "You have left the siege behind"
+                } else if e.amount >= 10.0 {
+                    "Not one got in. The siege is over"
+                } else if how == 1 {
+                    "The siege is broken"
+                } else {
+                    "They give up. The siege is over"
+                });
+                self.message_left *= 1.6;
             } else if e.kind == EventKind::HordeBroken {
                 self.say("The horde is broken");
                 self.message_left *= 1.6;

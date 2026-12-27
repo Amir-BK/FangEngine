@@ -207,6 +207,9 @@ impl Game {
             s.collapse.mix(&mut m);
             s.blasts.mix(&mut m);
             s.blaze.mix(&mut m);
+            if let Some(c) = &s.course {
+                c.mix(&mut m); // (only while there is one, so that older tapes agree)
+            }
             out[3] = m.get();
 
             let mut m = Mix::new();
