@@ -1,4 +1,4 @@
-// wordsbreak - the console's words that make things come down: a tree (`fell`), a house (`raze`).
+// wordsbreak - the console's words that make things come down or break: a tree (`fell`), a house (`raze`), a car (`wreck`).
 
 use fang::math::{cos, sin};
 use survival::{breaking, collapse, timber};
@@ -146,5 +146,32 @@ impl Game {
         }
         let what = if stuff_of(&s) == Some(breaking::SIDING) { "wooden " } else { "" };
         format!("a {}house of {} x {} m comes down", what, (s.w * 0.03).round() as i64, (s.d * 0.03).round() as i64)
+    }
+
+    // The console's word `wreck`: the standing car nearest to X Y, or without them the driven one, is PERCENT whole; at 0, SECONDS after
+    // its engine died.
+    pub fn wreck_word(&mut self, arg: &str) -> String {
+        const SAYS: &str = "wreck PERCENT, or wreck X Y PERCENT (and at 0: the seconds it has burnt)";
+        let mut v: Vec<f64> = Vec::new();
+        for w in arg.split_whitespace() {
+            match w.parse::<f64>() {
+                Ok(n) => v.push(n),
+                Err(_) => return SAYS.to_string(),
+            }
+        }
+        let cars = match self.cars.as_mut() {
+            Some(c) => c,
+            None => return "no cars here".to_string(),
+        };
+        let driven = cars.driven.map(|d| (d.state.x, d.state.y));
+        let (at, part, dead) = match (v.len(), driven) {
+            (1, Some(at)) => (Some(at), v[0], 0.0),
+            (3, _) | (4, _) => (cars.nearest(v[0], v[1]), v[2], if v.len() == 4 { v[3] } else { 0.0 }),
+            _ => return SAYS.to_string(),
+        };
+        match at {
+            Some(at) if cars.set_whole(&mut self.world, at.0, at.1, part / 100.0, dead) => format!("the car at {} {} is {} of 100 whole", at.0 as i64, at.1 as i64, part as i64),
+            _ => "no car there that can be harmed".to_string(),
+        }
     }
 }

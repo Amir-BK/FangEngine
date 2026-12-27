@@ -34,6 +34,7 @@ pub mod breakwall;
 pub mod wreck; // broken furniture and doors
 pub mod cardrive;
 pub mod carmodel;
+pub mod cardents; // the look of a car that ran into things
 pub mod cars;
 pub mod character;
 pub mod chunk;
@@ -165,6 +166,8 @@ pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_break;
 pub mod survive_collapse; // what a house that gives way does
+pub mod crashing; // what a car runs into in a house
+pub mod survive_crash; // and what comes of it
 pub mod survive_harm; // what breaks without a blow of the player's
 pub mod survive_timber; // what a felled tree does
 pub mod survive_build;

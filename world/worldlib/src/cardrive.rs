@@ -272,6 +272,50 @@ impl Lets {
     }
 }
 
+// The floor of a house a car may be in.
+#[derive(Clone, Copy)]
+pub struct Floor {
+    pub x: f64, // its lot's middle and front, which give the house's frame (housewalk::to_local),
+    pub y: f64,
+    pub fx: f64,
+    pub fy: f64,
+    pub a0: f64, // the footprint in that frame,
+    pub a1: f64,
+    pub f0: f64,
+    pub f1: f64,
+    pub z: f64, // and the height of the floor
+}
+
+// What a car that can burst into houses runs into there, instead of the one box of each house: the walls of the open houses that have
+// holes, as they are (survive_crash.rs fills it for the car at hand). Empty in a world with every wall whole.
+pub struct Rooms {
+    pub lots: Vec<(f64, f64)>, // whose boxes these stand for
+    pub solids: Vec<Obstacle>,
+    pub floors: Vec<Floor>,
+}
+
+impl Rooms {
+    pub fn new() -> Rooms {
+        Rooms { lots: Vec::new(), solids: Vec::new(), floors: Vec::new() }
+    }
+
+    fn holds(&self, o: &Obstacle) -> bool {
+        o.house && self.lots.iter().any(|l| l.0 == o.lot_x && l.1 == o.lot_y)
+    }
+
+    // The floor under (x, y), if it is in one of these houses.
+    pub fn floor(&self, x: f64, y: f64) -> Option<f64> {
+        for h in self.floors.iter() {
+            let (dx, dy) = (x - h.x, y - h.y);
+            let (a, f) = (-h.fy * dx + h.fx * dy, h.fx * dx + h.fy * dy);
+            if a >= h.a0 && a <= h.a1 && f >= h.f0 && f <= h.f1 {
+                return Some(h.z);
+            }
+        }
+        None
+    }
+}
+
 // May the car stand here? The chunks round the car must exist. `plane` is the aeroplane (None: none to run into).
 pub fn blocked(car: &CarState, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> bool {
     blocked_but(car, world, plane, None, scratch)
@@ -279,7 +323,12 @@ pub fn blocked(car: &CarState, world: &World, plane: Option<&Flight>, scratch: &
 
 // The same, but for what `lets` lets it through.
 pub fn blocked_but(car: &CarState, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> bool {
-    blocked_from(car, None, world, plane, lets, scratch)
+    blocked_from(car, None, world, plane, lets, None, scratch)
+}
+
+// And for a car that can be inside a house.
+pub fn blocked_in(car: &CarState, world: &World, plane: Option<&Flight>, rooms: &Rooms, scratch: &mut Vec<Obstacle>) -> bool {
+    blocked_from(car, None, world, plane, None, Some(rooms), scratch)
 }
 
 // Is the car at `from` in one of the boxes of the log that `o` is a box of?
@@ -288,7 +337,7 @@ fn caught(from: &CarState, o: &Obstacle, near: &[Obstacle]) -> bool {
 }
 
 // The same for a car that comes from `from`. A felled tree that it is in already, for it has come down on it, does not hold it: it drives out.
-fn blocked_from(car: &CarState, from: Option<&CarState>, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> bool {
+fn blocked_from(car: &CarState, from: Option<&CarState>, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, rooms: Option<&Rooms>, scratch: &mut Vec<Obstacle>) -> bool {
     for k in 0..9 {
         let p = sample(car, k);
         if world.footing(p.0, p.1) < world.water(p.0, p.1) {
@@ -300,12 +349,15 @@ fn blocked_from(car: &CarState, from: Option<&CarState>, world: &World, plane: O
     }
     world.obstacles_near(car.x, car.y, REACH, scratch);
     for i in 0..scratch.len() {
-        if hits_obstacle(car, &scratch[i]) && !lets.map_or(false, |l| l.through(&scratch[i])) {
+        if hits_obstacle(car, &scratch[i]) && !lets.map_or(false, |l| l.through(&scratch[i])) && !rooms.map_or(false, |r| r.holds(&scratch[i])) {
             if scratch[i].kind == KIND_LOG && from.map_or(false, |f| caught(f, &scratch[i], scratch)) {
                 continue;
             }
             return true;
         }
+    }
+    if rooms.map_or(false, |r| r.solids.iter().any(|o| hits_obstacle(car, o))) {
+        return true;
     }
     if let Some(f) = plane {
         for k in 0..9 {
@@ -323,7 +375,7 @@ fn blocked_from(car: &CarState, from: Option<&CarState>, world: &World, plane: O
 // stepCar: the free step, and where that runs into something the car stops dead where it was (the wheel keeps turning).
 pub fn step_car(car: &CarState, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
     let next = step_free(car, throttle, steer, dt);
-    if blocked_from(&next, Some(car), world, plane, None, scratch) {
+    if blocked_from(&next, Some(car), world, plane, None, None, scratch) {
         return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
     }
     next
@@ -352,7 +404,19 @@ pub fn drive(car: &CarState, throttle: f64, steer: f64, handbrake: bool, dt: f32
 // One frame of the driver's controls using per-style handling parameters.
 pub fn step_car_spec(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> CarState {
     let next = step_free_spec(car, spec, throttle, steer, dt);
-    if blocked_from(&next, Some(car), world, plane, lets, scratch) {
+    if blocked_from(&next, Some(car), world, plane, lets, None, scratch) {
+        return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
+    }
+    next
+}
+
+// The same step for a car that can be inside a house.
+fn step_in(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, rooms: Option<&Rooms>, scratch: &mut Vec<Obstacle>) -> CarState {
+    if rooms.is_none() {
+        return step_car_spec(car, spec, throttle, steer, dt, world, plane, lets, scratch);
+    }
+    let next = step_free_spec(car, spec, throttle, steer, dt);
+    if blocked_from(&next, Some(car), world, plane, lets, rooms, scratch) {
         return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
     }
     next
@@ -367,7 +431,7 @@ const GLANCE_ASIDE: f64 = 3.0; // this much farther aside
 const GLANCE_LOSS: f64 = 0.06; // and this much slower
 const THROWN: f64 = 0.35; // of the speed, back
 
-fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> CarState {
+fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, rooms: Option<&Rooms>, scratch: &mut Vec<Obstacle>) -> CarState {
     for k in 1..(GLANCES + 1) {
         for i in 0..2 {
             let side = if i == 0 { 1.0 } else { -1.0 };
@@ -378,7 +442,7 @@ fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, lets: O
             let s = js_sin(angle);
             let aside = side * GLANCE_ASIDE * n;
             let next = CarState { x: car.x + c * speed * h - s * aside, y: car.y + s * speed * h + c * aside, angle: angle, speed: speed, steer: car.steer };
-            if !blocked_from(&next, Some(car), world, plane, lets, scratch) {
+            if !blocked_from(&next, Some(car), world, plane, lets, rooms, scratch) {
                 return next;
             }
         }
@@ -404,8 +468,20 @@ impl Way {
 }
 
 // The same with a `way` through fences and posts: each that the car is in now and was not before is knocked down, and costs some of its speed.
-pub fn drive_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, mut way: Option<&mut Way>, scratch: &mut Vec<Obstacle>) -> CarState {
-    let spec = vehicle_spec(style);
+pub fn drive_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, way: Option<&mut Way>, scratch: &mut Vec<Obstacle>) -> CarState {
+    driven_on(car, style, throttle, steer, handbrake, dt, world, plane, way, None, 1.0, scratch)
+}
+
+// The frame of a car that can be inside a house (survival for one).
+// `power`: what a harmed one has left of its top speed and pull.
+pub fn drive_in(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, rooms: &Rooms, power: f64, scratch: &mut Vec<Obstacle>) -> CarState {
+    driven_on(car, style, throttle, steer, handbrake, dt, world, plane, None, Some(rooms), power, scratch)
+}
+
+fn driven_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, mut way: Option<&mut Way>, rooms: Option<&Rooms>, power: f64, scratch: &mut Vec<Obstacle>) -> CarState {
+    let mut spec = vehicle_spec(style);
+    spec.max_speed *= power;
+    spec.accel *= power;
     let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
     let h = (dt as f64) / (n as f64);
     let mut c = *car;
@@ -420,9 +496,9 @@ pub fn drive_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake:
             }
         }
         let lets = way.as_ref().map(|w| Lets::new(&c, w.own));
-        let next = step_car_spec(&c, &spec, t, steer, h, world, plane, lets.as_ref(), scratch);
+        let next = step_in(&c, &spec, t, steer, h, world, plane, lets.as_ref(), rooms, scratch);
         // brakes do not take that much in one step: something stood in the way
-        let next = if next.speed == 0.0 && c.speed.abs() > GLANCE_FROM { glance(&c, h, world, plane, lets.as_ref(), scratch) } else { next };
+        let next = if next.speed == 0.0 && c.speed.abs() > GLANCE_FROM { glance(&c, h, world, plane, lets.as_ref(), rooms, scratch) } else { next };
         if let Some(w) = way.as_mut() {
             if world.collide && c.speed.abs() >= SMASH_FROM && (next.x != c.x || next.y != c.y) {
                 world.obstacles_near(next.x, next.y, REACH, scratch);
@@ -445,12 +521,20 @@ pub fn drive_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake:
 // How the car sits on the ground under its four wheels: the height of its middle, the pitch (nose up positive) and the roll (the +y
 // side down positive), radians. The chunks under the wheels must exist.
 pub fn ground_pose(world: &World, car: &CarState, wheel_x: f64, wheel_y: f64) -> (f64, f64, f64) {
+    ground_pose_in(world, car, wheel_x, wheel_y, None)
+}
+
+// The same where a wheel may stand on the floor of a house.
+pub fn ground_pose_in(world: &World, car: &CarState, wheel_x: f64, wheel_y: f64, rooms: Option<&Rooms>) -> (f64, f64, f64) {
     let mut h = [0.0f64; 4]; // front -y, front +y, rear -y, rear +y
     for k in 0..4 {
         let lx = if k < 2 { wheel_x } else { -wheel_x };
         let ly = if k % 2 == 0 { -wheel_y } else { wheel_y };
         let p = world_point(car, lx, ly);
-        h[k] = world.footing(p.0, p.1).max(world.water(p.0, p.1));
+        h[k] = match rooms.and_then(|r| r.floor(p.0, p.1)) {
+            Some(z) => z,
+            None => world.footing(p.0, p.1).max(world.water(p.0, p.1)),
+        };
     }
     let z = (h[0] + h[1] + h[2] + h[3]) * 0.25;
     let pitch = atan2(((h[0] + h[1] - h[2] - h[3]) * 0.5) as f32, (2.0 * wheel_x) as f32);

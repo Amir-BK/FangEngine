@@ -1228,6 +1228,7 @@ fn blow_words(blow: Blow) -> &'static str {
         Blow::House => "A falling house killed you",
         Blow::Fire => "You burned to death",
         Blow::Fall => "A fall killed you",
+        Blow::Crash => "A car crash killed you",
     }
 }
 
