@@ -107,6 +107,13 @@ fn flames(c: &mut Check) {
     c.line(out > 0 && roof > 0 && within > 0 && astray == 0, &format!("a house's flames lie in its holes ({}), over its roof ({}) and in its rooms ({}), and nowhere else ({} astray)", out, roof, within, astray));
     c.line(!show.smoke.is_empty() && !show.lamps.is_empty(), "it smokes and it gives light");
 
+    let t = std::time::Instant::now();
+    for _n in 0..100 {
+        show.frame(&g, [x, y - 600.0, spec.base + 200.0]);
+    }
+    let ms = t.elapsed().as_secs_f64() * 10.0;
+    c.line(ms < 2.0, &format!("finding what is seen of a burning house takes {:.2} ms a frame", ms));
+
     // much more at once: as much as may burn (blaze::MOST), in the houses about, too
     let near: Vec<HouseSpec> = g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.open.iter()).map(|h| h.spec).collect();
     for _round in 0..4 {
@@ -124,6 +131,12 @@ fn flames(c: &mut Check) {
         show.frame(&g, [x, y - far, spec.base + 200.0]);
         most = [most[0].max(show.flames.len()), most[1].max(show.flames.len() + show.smoke.len()), most[2].max(show.sparks.len())];
     }
+    let t = std::time::Instant::now();
+    for _n in 0..100 {
+        show.frame(&g, [x, y - 600.0, spec.base + 200.0]);
+    }
+    let ms = t.elapsed().as_secs_f64() * 10.0;
+    c.line(ms < 4.0, &format!("and of as much as may burn {:.2} ms", ms));
     c.line(lit >= blaze::MOST && most[0] <= MOST_FLAMES && most[1] <= MOST_BALLS && most[2] <= MOST_SPARKS, &format!("with {} parts alight no more is drawn than the bounds say: {} flames, {} with the smoke, {} sparks", lit, most[0], most[1], most[2]));
 }
 

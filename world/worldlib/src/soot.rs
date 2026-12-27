@@ -281,12 +281,19 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, doors:
             b.add_tri(i0, i1, i2, if soot > 0.02 { darkened(colors[t], soot) } else { colors[t] });
             continue;
         }
-        // (each triangle by itself: the squares show less)
+        // (one colour a piece: by the triangle, the thin boards of a wall showed it as teeth)
         for p in pieces.iter() {
+            let mut mid = [0.0f32; 3];
+            for q in p.iter() {
+                let v = of(*q);
+                for k in 0..3 {
+                    mid[k] += v[k] / p.len() as f32;
+                }
+            }
+            let soot = sooty.at(mid[0] as f64, mid[1] as f64, mid[2] as f64);
+            let col = if soot > 0.02 { darkened(colors[t], soot) } else { colors[t] };
             for n in 2..p.len() {
-                let (u, v, w) = (of(p[0]), of(p[n - 1]), of(p[n]));
-                let soot = sooty.at(((u[0] + v[0] + w[0]) / 3.0) as f64, ((u[1] + v[1] + w[1]) / 3.0) as f64, ((u[2] + v[2] + w[2]) / 3.0) as f64);
-                b.add_tri_pts(p[0], p[n - 1], p[n], if soot > 0.02 { darkened(colors[t], soot) } else { colors[t] });
+                b.add_tri_pts(p[0], p[n - 1], p[n], col);
             }
         }
     }

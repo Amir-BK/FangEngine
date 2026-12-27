@@ -267,7 +267,7 @@ impl<'a> Build<'a> {
             if !p.flames(x, y, 70.0) {
                 continue;
             }
-            let z = roof.under(a, f) + roof.thick() - 12.0;
+            let z = roof.under(a, f) + roof.thick() - 2.0;
             let high = (26.0 + 210.0 * r(2) * r(2) * r(2) + 60.0 * r(3)) * (0.3 + 0.7 * grow) * (0.5 + 0.5 * v);
             let half = (18.0 + 40.0 * r(4) * r(4) + 0.08 * high) * (0.45 + 0.55 * grow) * larger;
             self.flame([x, y, z], half, high * larger.sqrt(), v * (0.46 + 0.3 * grow * r(6)), r(5), ROOF);

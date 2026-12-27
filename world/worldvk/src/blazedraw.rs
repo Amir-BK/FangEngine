@@ -69,7 +69,7 @@ impl Blaze {
         for &(d, k) in near.iter().take(LAMPS) {
             let l = self.show.lamps[k];
             let fade = ((cut - d as f32 / 64.0) / (0.3 * cut).max(0.1)).max(0.0).min(1.0);
-            let w = l.much * (0.12 + 0.43 * night) * fade * (0.9 + flicker * (0.11 * sin(t as f32 * 6.3 + l.phase) + 0.07 * sin(t as f32 * 15.1 + l.phase * 2.0)));
+            let w = l.much * (0.015 + 0.535 * night) * fade * (0.9 + flicker * (0.11 * sin(t as f32 * 6.3 + l.phase) + 0.07 * sin(t as f32 * 15.1 + l.phase * 2.0)));
             if w <= 0.0 || n >= DAY_LAMPS {
                 continue;
             }
