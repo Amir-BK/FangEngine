@@ -24,10 +24,11 @@ use crate::lying;
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
 use crate::character::{Character, SWIM_IN};
+use crate::breakwall::{self, Length, WallHit};
 use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
-use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD};
+use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD, STEP_UP};
 use crate::ladders::Hold;
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure, Onslaught};
@@ -36,6 +37,7 @@ use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_npceyes::Heard;
 use crate::survive_collapse;
+use crate::survive_harm::{By, Harmed};
 use crate::survive_npcs::PLAYER;
 use crate::survive_rooms::{on_stairs, Rooms};
 use crate::survive_sill::Sill;
@@ -1656,6 +1658,7 @@ struct Entry {
     second: (f64, f64),  // and beyond it,
     inside: (f64, f64),  // where one who has come through it stands
     door: Option<usize>, // the shut door in it
+    stuff: u8,           // what a length of wall is of
 }
 
 // The ways into one house in this step.
@@ -1687,11 +1690,12 @@ pub(crate) struct Siege {
     ways: Vec<Ways>,
     crowds: Vec<Crowd>,
     rank: Vec<u32>, // of each zombie of the list, at its way in
+    blows: Vec<(WallHit, f64, (f64, f64))>, // of this step on walls: the piece, how much of it, and the way it is pushed in
 }
 
 impl Siege {
     fn new() -> Siege {
-        Siege { ways: Vec::new(), crowds: Vec::new(), rank: Vec::new() }
+        Siege { ways: Vec::new(), crowds: Vec::new(), rank: Vec::new(), blows: Vec::new() }
     }
 
     fn crowd(&mut self, p: &Place) -> usize {
@@ -1728,7 +1732,7 @@ fn off_way(h: &HouseWalk, e: &Entry, p: (f64, f64)) -> (f64, f64) {
 
 fn entry_of(way: u8, c: &Cut, blows: f64, door: Option<usize>) -> Entry {
     let (first, second) = door_points(c, wall_radius(foe::WALKER) + 8.0);
-    Entry { way: way, cut: *c, blows: blows, mid: (c.lo + c.hi) * 0.5, half: (c.hi - c.lo) * 0.5, first: first, second: second, inside: second, door: door }
+    Entry { way: way, cut: *c, blows: blows, mid: (c.lo + c.hi) * 0.5, half: (c.hi - c.lo) * 0.5, first: first, second: second, inside: second, door: door, stuff: 0 }
 }
 
 // The doors, the windows that can be climbed and the holes of house `k` in `slot`.
@@ -1749,6 +1753,47 @@ fn openings(world: &World, slot: usize, k: usize, scratch: &mut Vec<Obstacle>, o
         if let Some((_toll, at)) = world.sill_toll(h, &c, false, wall_radius(foe::WALKER), scratch) {
             let mut e = entry_of(siege::WINDOW, &c, world.boards_bear(h, &c), None);
             e.inside = to_local(&h.spec, at[0], at[1]);
+            out.push(e);
+        }
+    }
+}
+
+// The lengths of wall of house `k` in `slot` that a crowd may break through: of each the column that is beaten, the one of which least is left. Only
+// where the hole will be a way: the ground outside no more than a step below, and room to stand behind it.
+fn walls(world: &World, slot: usize, k: usize, scratch: &mut Vec<Obstacle>, out: &mut Vec<Entry>) {
+    let h = &world.slots[slot].open[k];
+    let stuff = match breakwall::outer_stuff(&h.spec) {
+        Some(s) => s,
+        None => return,
+    };
+    let bears = match siege::wall_bears(stuff, true) {
+        Some(b) => b,
+        None => return,
+    };
+    let mut lengths: Vec<Length> = Vec::new();
+    h.lengths(siege::LENGTH, &mut lengths);
+    let (r, floor) = (wall_radius(foe::WALKER), h.floor_z(0));
+    for l in lengths.iter() {
+        let mut pick: Option<Entry> = None;
+        for n in 0..l.n {
+            let col = l.cols[n];
+            let left = (world.piece_left(h, &h.column_piece(&col, 0)) + world.piece_left(h, &h.column_piece(&col, 1))) * bears;
+            if col.hi - col.lo < breakwall::WAY_WIDE || pick.map_or(false, |e| e.blows <= left) {
+                continue;
+            }
+            let mut e = entry_of(siege::WALL, &col, left, None);
+            let out_there = to_world(&h.spec, e.first.0, e.first.1);
+            let (mut x, mut y) = to_world(&h.spec, e.second.0, e.second.1);
+            if floor - world.footing(out_there.0, out_there.1) > STEP_UP - 1.0 || world.collide_circle(&mut x, &mut y, r, floor, scratch) {
+                continue;
+            }
+            e.stuff = stuff;
+            e.mid = (l.cols[0].lo + l.cols[l.n - 1].hi) * 0.5;
+            e.half = (l.cols[l.n - 1].hi - l.cols[0].lo) * 0.5;
+            pick = Some(e);
+        }
+        // (one that is through already is a hole)
+        if let Some(e) = pick.filter(|e| e.blows > 0.0) {
             out.push(e);
         }
     }
@@ -1799,6 +1844,7 @@ impl Survival {
         }
         let mut list: Vec<Entry> = Vec::new();
         openings(world, slot, house, &mut self.scratch, &mut list);
+        walls(world, slot, house, &mut self.scratch, &mut list);
         self.foes.siege.ways.push(Ways { slot: slot, house: house, list: list });
         self.foes.siege.ways.len() - 1
     }
@@ -1810,12 +1856,23 @@ impl Survival {
         let p = to_local(&h.spec, z.x, z.y);
         let q = to_local(&h.spec, prey.x, prey.y);
         let goal = on_the_storey(h, 0, q, prey.z);
+        let brute = z.kind == foe::BRUTE;
+        // the doors, windows and holes as they come, then the lengths of wall from the nearest on
+        let mut order: Vec<(f64, usize)> = Vec::new();
+        for (n, e) in self.foes.siege.ways[w].list.iter().enumerate() {
+            if e.way == siege::WALL && siege::wall_bears(e.stuff, brute).is_none() || e.way == siege::WINDOW && brute {
+                continue;
+            }
+            order.push((if e.way == siege::WALL { flat(p.0, p.1, e.first.0, e.first.1) } else { -1.0 }, n));
+        }
+        order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
         let mut best = FOREVER;
         let mut pick = None;
-        for n in 0..self.foes.siege.ways[w].list.len() {
+        let mut lengths = 0;
+        for &(_far, n) in order.iter() {
             let e = self.foes.siege.ways[w].list[n];
-            if e.way == siege::WINDOW && z.kind == foe::BRUTE {
-                continue;
+            if e.way == siege::WALL && lengths >= siege::LENGTHS {
+                break;
             }
             let place = Place { way: e.way, lot_x: h.spec.lcx, lot_y: h.spec.lcy, side: e.cut.side as u8, at: e.mid, ..Place::none() };
             // (itself it does not count)
@@ -1823,12 +1880,20 @@ impl Survival {
             let there = there.saturating_sub(z.siege.same(&place) as u32);
             let walk = flat(p.0, p.1, e.first.0, e.first.1) + flat(e.second.0, e.second.1, q.0, q.1);
             let cost = siege::price(walk, e.blows, e.way, there);
-            // (no way on from it: nobody takes it. Doors are taken as they come, as ever)
-            if cost >= best || e.way != siege::DOOR && !self.foes.rooms.joined(h, 0, e.inside, goal) {
+            // (no way on from behind it: nobody takes it, nor breaks into a cupboard. Doors are taken as they come, as ever)
+            let dear = cost >= best;
+            if e.way == siege::WALL {
+                if !self.foes.rooms.joined(h, 0, e.inside, goal) {
+                    continue;
+                }
+                lengths += 1;
+            } else if !dear && e.way != siege::DOOR && !self.foes.rooms.joined(h, 0, e.inside, goal) {
                 continue;
             }
-            best = cost;
-            pick = Some(e);
+            if !dear {
+                best = cost;
+                pick = Some(e);
+            }
         }
         pick
     }
@@ -1931,8 +1996,10 @@ impl Survival {
         let r = wall_radius(z.kind);
         // whoever touches what is in the way is in front, whatever the count says
         let held = wants > 0.0 && gone < wants * 0.5;
+        let (along, out) = off_way(h, e, to_local(&h.spec, z.x, z.y));
         let touching = held && match e.door {
             Some(n) => world.door_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants, door::BASH_TOUCH, door::BASH_AHEAD).map_or(false, |at| at.slot == a.slot && at.house == a.house && at.n == n),
+            None if e.way == siege::WALL => along.abs() <= e.half && out <= r + door::BASH_TOUCH,
             None => world.fort_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants).is_some(),
         };
         if !touching {
@@ -1945,7 +2012,6 @@ impl Survival {
                 return true;
             }
             // (the first of them has to touch it; those beside that one reach past its shoulder)
-            let (along, out) = off_way(h, e, to_local(&h.spec, z.x, z.y));
             if !(held && a.rank > 0 && along.abs() <= e.half + 30.0 && out <= r + 45.0) {
                 return false;
             }
@@ -1957,6 +2023,17 @@ impl Survival {
         if damage > 0.0 {
             match e.door {
                 Some(n) => self.foes.knocks.push((DoorAt { slot: a.slot, house: a.house, n: n }, damage)),
+                None if e.way == siege::WALL => {
+                    // the piece at the height of the chest first, then the one under it
+                    let upper = h.column_piece(&e.cut, 1);
+                    let piece = if world.piece_left(h, &upper) > 0.0 { upper } else { h.column_piece(&e.cut, 0) };
+                    let (from, to) = (to_world(&h.spec, e.first.0, e.first.1), to_world(&h.spec, e.second.0, e.second.1));
+                    let through = flat(from.0, from.1, to.0, to.1).max(1.0);
+                    let way = ((to.0 - from.0) / through, (to.1 - from.1) / through);
+                    if let Some(bears) = siege::wall_bears(e.stuff, z.kind == foe::BRUTE) {
+                        self.foes.siege.blows.push((WallHit { t: 0.0, slot: a.slot, house: a.house, cut: piece, stuff: e.stuff }, damage / bears, way));
+                    }
+                }
                 None => {
                     if let Some(id) = world.boards_at(h, &e.cut, z.x, z.y) {
                         self.fort.bashes.push((id, damage));
@@ -1968,9 +2045,36 @@ impl Survival {
     }
 }
 
+impl Survival {
+    // The blows of this step's zombies land on walls.
+    pub(crate) fn siege_lands(&mut self, world: &mut World) {
+        for n in 0..self.foes.siege.blows.len() {
+            let (m, part, way) = self.foes.siege.blows[n];
+            // (one blow may have broken it before the next lands)
+            if world.wall_gone(&m) {
+                continue;
+            }
+            let h = &world.slots[m.slot].open[m.house];
+            let mid = (m.cut.lo + m.cut.hi) * 0.5;
+            let across = (m.cut.t0 + m.cut.t1) * 0.5;
+            let (x, y) = if m.cut.along_i { to_world(&h.spec, mid, across) } else { to_world(&h.spec, across, mid) };
+            let at = (m.cut.z0 + m.cut.z1) * 0.5;
+            self.foes.noise(x, y, h.floor_z(0), door::THUD);
+            self.event(EventKind::Chop, x, y, at, m.stuff as f64);
+            let _ = self.harm(world, Harmed::Wall(m, way), part, By::Zombie);
+        }
+        self.foes.siege.blows.clear();
+    }
+}
+
 // The next point on the way to a way in and through it, in the world.
 fn siege_way(h: &HouseWalk, e: &Entry, p: (f64, f64), r: f64) -> (f64, f64) {
-    let go = if in_doorway(&e.cut, p.0, p.1) || flat(p.0, p.1, e.first.0, e.first.1) < 14.0 { e.second } else { round_the_house(h, p, e.first, r) };
+    let (along, out) = off_way(h, e, p);
+    // (by a length of wall: straight at it, wherever along it one is)
+    let go = if e.way == siege::WALL && along.abs() <= e.half + 20.0 && out >= 0.0 && out <= r + 40.0 {
+        let u = e.mid + along.max(8.0 - e.half).min(e.half - 8.0);
+        if e.cut.along_i { (u, e.second.1) } else { (e.second.0, u) }
+    } else if in_doorway(&e.cut, p.0, p.1) || flat(p.0, p.1, e.first.0, e.first.1) < 14.0 { e.second } else { round_the_house(h, p, e.first, r) };
     to_world(&h.spec, go.0, go.1)
 }
 
