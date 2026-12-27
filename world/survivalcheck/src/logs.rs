@@ -1154,7 +1154,8 @@ fn stepped(at: (f64, f64), way: (f64, f64), breaks: bool) -> Cost {
 
 const PLACES: [(f64, f64); 4] = [(12000.0, 12000.0), (9000.0, -9000.0), (-5000.0, 3000.0), (6000.0, 6000.0)]; // woods, woods, streets, a few houses in woods
 const EACH: usize = 120; // trees at each place
-const HEIGHTS: [f64; 5] = [7.0, 12.0, 16.0, 22.0, 100.0]; // metres: the bounds of the rows of the table
+const ROWS: usize = 5; // (a number: the prover does not work out HEIGHTS.len() in a constant)
+const HEIGHTS: [f64; ROWS] = [7.0, 12.0, 16.0, 22.0, 100.0]; // metres: the bounds of the rows of the table
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -1220,7 +1221,7 @@ fn all_still(g: &Game) -> bool {
 }
 
 fn survey(c: &mut Check, g: &mut Game) {
-    let mut rows = [Row { felled: 0, broke: 0, parts: [0; 3], edges: 0 }; HEIGHTS.len()];
+    let mut rows = [Row { felled: 0, broke: 0, parts: [0; 3], edges: 0 }; ROWS];
     let (mut low_ground, mut shortest, mut most, mut outside, mut most_more, mut most_less, mut wood, mut whole_wood) = (0, 1.0e9f64, 0, 0, 0i32, 0i32, 0u32, 0u32);
     let (mut unheld, mut unmet, mut falls, mut moving) = (0, 0, 0, 0);
     let mut gap = Worst { value: -1.0e9, x: 0.0, y: 0.0, part: 0 };
@@ -1256,7 +1257,7 @@ fn survey(c: &mut Check, g: &mut Game) {
             }
             moving += if all_still(g) { 0 } else { 1 };
             let tall = (o.crown_top.max(o.top) - g.world.footing(o.x, o.y)) * 0.03;
-            let row = HEIGHTS.iter().position(|&h| tall < h).unwrap_or(HEIGHTS.len() - 1);
+            let row = HEIGHTS.iter().position(|&h| tall < h).unwrap_or(ROWS - 1);
             let parts = g.world.logs.list.len();
             rows[row].felled += 1;
             most = most.max(parts);

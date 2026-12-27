@@ -711,6 +711,23 @@ fn kept(c: &mut Check, g: &mut Game, spot: &Spot) {
     whole(g);
 }
 
+// Rounds harm a car that stands also before the player has driven one.
+fn undriven(c: &mut Check, g: &mut Game) {
+    let (x, y) = (g.ch.x + 400.0, g.ch.y);
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, x, y, 0.0, carmodel::SEDAN, 0);
+        cars.abandon(&mut g.world);
+    }
+    frame(g, &input(0, 0));
+    if let Some(cars) = g.cars.as_mut() {
+        cars.harm_at(&mut g.world, x, y, 0.3);
+    }
+    let left = cars_of(g).harmed(x, y, 5.0).first().map_or(1.0, |h| h.whole);
+    c.line((left - 0.7).abs() < 0.01, "a car that stands takes harm from rounds, also before the player has driven one");
+    cars_of(g).start_over();
+    whole(g);
+}
+
 // Rounds harm a car that stands: a pistol's by its damage.
 fn shot(c: &mut Check, g: &mut Game, spot: &Spot) {
     away(g, spot, carmodel::SEDAN, 0.0);
@@ -899,6 +916,7 @@ fn cost(c: &mut Check, g: &mut Game, spot: &Spot) {
 
 pub fn run(c: &mut Check) {
     let mut g = game();
+    undriven(c, &mut g);
     table(c, &mut g);
     through(c, &mut g);
     slower(c, &mut g);
