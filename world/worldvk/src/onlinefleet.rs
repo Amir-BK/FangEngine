@@ -132,6 +132,7 @@ impl FleetView {
             }
         }
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let closer = crate::offline::vehicles(game);
         for &(far, i) in order.iter() {
             let v = &convoy.rolling[i];
             let room = gpu.dynamic_free();
@@ -139,7 +140,7 @@ impl FleetView {
             self.verts.clear();
             if v.kind == CAR {
                 if let Some(cars) = &game.cars {
-                    if let Some(view) = cars.other_view(v, far > FAR_CAR, game.ox, game.oy) {
+                    if let Some(view) = cars.other_view(v, far > FAR_CAR * closer, game.ox, game.oy) {
                         if fits(cars.mesh(view.mesh).indices.len()) {
                             push_skinned(cars.mesh(view.mesh), &view.bones, &view.model, &mut self.mats, posed, &mut self.verts);
                             cardraw::lamps(&mut self.verts, view.braking, lamps_on > LAMPS_ON);
@@ -147,7 +148,7 @@ impl FleetView {
                     }
                 }
             } else if let Some(bikes) = &game.bikes {
-                if let Some(view) = bikes.other_view(v, far > FAR_BIKE, game.ox, game.oy) {
+                if let Some(view) = bikes.other_view(v, far > FAR_BIKE * closer, game.ox, game.oy) {
                     if fits(bikes.mesh(view.mesh).indices.len()) {
                         push_skinned(bikes.mesh(view.mesh), &view.bones, &view.model, &mut self.mats, posed, &mut self.verts);
                     }

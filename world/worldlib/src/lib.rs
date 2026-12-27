@@ -38,6 +38,7 @@ pub mod convoy; // and the vehicles they sit in
 pub mod stage; // a scene: units, orders and a cinematic camera (docs/design/scenes.md)
 pub mod stagefile;
 pub mod stagepath;
+pub mod settle; // letters that stand or fall on uneven ground
 pub mod cyrillic;
 pub mod deck;
 pub mod felled; // what cars have knocked down in a shared world

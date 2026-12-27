@@ -156,6 +156,22 @@ pub struct Smashed {
     pub metal: bool, // a street lamp
 }
 
+// Which of `near` a car standing at `next` knocks down, as World::break_things wants them; `fast`: lamps, young trees and sheds too.
+pub(crate) fn in_the_way(next: &CarState, fast: bool, near: &Vec<Obstacle>, smashed: &mut Vec<Smashed>) -> Vec<(f64, f64, u8)> {
+    let mut at: Vec<(f64, f64, u8)> = Vec::new();
+    for i in 0..near.len() {
+        let o = near[i];
+        let heavy = cardrive::is_heavy(&o) && fast;
+        let lamp = cardrive::is_lamp(&o) && fast;
+        if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(next, &o) {
+            at.push((o.x, o.y, o.kind));
+            let round = !o.is_box();
+            smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
+        }
+    }
+    at
+}
+
 // One of the others' cars that rolls, as it is kept from frame to frame.
 #[derive(Clone, Copy)]
 struct Other {
@@ -1029,18 +1045,7 @@ impl Cars {
         let ahead = world_point(car, far, 0.0);
         let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
         world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
-        let mut at: Vec<(f64, f64, u8)> = Vec::new();
-        for i in 0..self.scratch.len() {
-            let o = self.scratch[i];
-            let fast = push || car.speed.abs() > cardrive::LAMP_FROM;
-            let heavy = cardrive::is_heavy(&o) && fast;
-            let lamp = cardrive::is_lamp(&o) && fast;
-            if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(&next, &o) {
-                at.push((o.x, o.y, o.kind));
-                let round = !o.is_box();
-                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
-            }
-        }
+        let at = in_the_way(&next, push || car.speed.abs() > cardrive::LAMP_FROM, &self.scratch, &mut self.smashed);
         if at.is_empty() {
             return;
         }

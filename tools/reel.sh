@@ -16,7 +16,18 @@ for f in "$dir"/*.scene; do
   films+=("$n")
 done
 [ ${#films[@]} -gt 0 ] || { echo "reel: no scene of that name in $dir" >&2; exit 2; }
-printf '%s\n' "${films[@]}" | xargs -P "${AT_ONCE:-2}" -I{} sh -c 'bash tools/film.sh "$1/$2.scene" "$2" > "build/films/$2.reel" 2>&1 || echo "FAIL $2: $(grep -E "line [0-9]|the scene|failed" "build/films/$2.reel" | head -3)"' _ "$dir" {}
+# (an old film of a scene that fails now must not pass for a new one)
+for n in "${films[@]}"; do rm -f "$D/$n$end.mp4" "$D/$n$end.png"; done
+one() { # DIR NAME WAIT: the first ones start 1.5 s apart, for AMD's driver may crash when several start at once
+  sleep "$3"
+  bash tools/film.sh "$1/$2.scene" "$2" > "build/films/$2.reel" 2>&1 || echo "FAIL $2: $(grep -E "line [0-9]|the scene|failed" "build/films/$2.reel" | head -3)"
+}
+export -f one
+k=0
+for n in "${films[@]}"; do
+  w=0; [ $k -lt "${AT_ONCE:-2}" ] && w=$((k * 3 / 2)); k=$((k + 1))
+  printf '%s\0%s\0%s\0' "$dir" "$n" "$w"
+done | xargs -0 -n 3 -P "${AT_ONCE:-2}" bash -c 'one "$@"' _
 bad=0
 for n in "${films[@]}"; do [ -s "$D/$n$end.mp4" ] && echo "$D/$n$end.mp4" || bad=1; done
 [ $bad = 0 ] || exit 1

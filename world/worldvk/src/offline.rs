@@ -16,6 +16,14 @@ pub fn on() -> bool {
     std::env::var("FANG_OFFLINE").map_or(false, |v| v == "1")
 }
 
+// The same for vehicles, which are few: a scene films them with a long lens, so in a quick look at it too.
+pub fn vehicles(game: &Game) -> f32 {
+    match game.stage.as_ref().and_then(|s| s.lens) {
+        Some(l) => farther(game).max(3.0 * ((l.mm / PLAIN_LENS) as f32).max(1.0)),
+        None => farther(game),
+    }
+}
+
 // A factor on the distances at which detail ends: 1 in the game.
 pub fn farther(game: &Game) -> f32 {
     if !on() {

@@ -4,7 +4,7 @@
 use fang::batch::Batch;
 use fang::camera::Camera;
 use fang::color::Color;
-use fang::math::{cos, sin, Vec3};
+use fang::math::Vec3;
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::boatshown::{self, Aboard};
@@ -14,6 +14,7 @@ use worldlib::flightshown;
 use worldlib::game::Game;
 use worldlib::letters;
 use worldlib::npcshow;
+use worldlib::settle;
 use worldlib::stage::M;
 use worldlib::survive_npcs::Npc;
 
@@ -23,7 +24,7 @@ use crate::onlinefleet::{figure_in, FleetView};
 pub struct StageDraw {
     fleet: FleetView,
     figures: Vec<(u32, Character)>, // by Npc::id
-    texts: Vec<Batch>, // the letters of the scene's texts, turned and as large as they are, round their places
+    texts: Vec<Vec<Batch>>, // the letters of the scene's texts, one by one
     verts: Vec<Vertex>,
 }
 
@@ -91,33 +92,37 @@ impl StageDraw {
             None => return,
         };
         for (i, t) in stage.scene.texts.iter().enumerate() {
-            let (at, angle) = stage.texts[i];
-            let unit = M as f32 * 0.01;
+            let unit = (t.high * M * 0.01) as f32;
             if i >= self.texts.len() {
                 let colour = |c: [u8; 3]| Color { r: c[0], g: c[1], b: c[2] };
-                let mut b = letters::text_batch(&t.text, (t.deep / t.high) as f32, colour(t.paint), colour(t.side));
-                let (c, s) = (cos(angle as f32), sin(angle as f32));
-                let turned = |p: Vec3| Vec3::new(p.x * s + p.z * c, p.y, p.z * s - p.x * c);
-                for p in b.positions.iter_mut() {
-                    *p = turned(*p) * (t.high as f32 * unit);
-                }
-                for n in b.normals.iter_mut() {
-                    *n = turned(*n);
-                }
-                self.texts.push(b);
+                let mut made = letters::letters(&t.text, (t.deep / t.high) as f32, colour(t.paint), colour(t.side));
+                self.texts.push(made.drain(..).map(|l| l.solid).collect());
             }
             if stage.time < t.from || stage.time >= t.to {
                 continue;
             }
-            let out = if t.rise > 0.0 { ((stage.time - t.from) / t.rise).min(1.0) } else { 1.0 };
+            let out = if t.rise > 0.0 && t.drop == 0.0 { ((stage.time - t.from) / t.rise).min(1.0) } else { 1.0 };
             let under = (1.0 - out) * (1.0 - out) * t.high * 1.1 * M;
-            let move_by = [((at[0] - game.ox) * 0.01) as f32, ((at[2] - under) * 0.01) as f32, ((at[1] - game.oy) * 0.01) as f32];
             self.verts.clear();
-            push_batch(&self.texts[i], &mut self.verts);
-            for v in self.verts.iter_mut() {
-                for k in 0..3 {
-                    v.pos[k] += move_by[k];
+            for (solid, track) in self.texts[i].iter_mut().zip(stage.texts[i].iter()) {
+                let pose = match track.at(stage.time - t.from) {
+                    Some(p) => p,
+                    None => continue,
+                };
+                let a = settle::axes(pose.turn);
+                let way = |k: usize| Vec3::new(a[k][0] as f32, a[k][1] as f32, a[k][2] as f32);
+                let (r, u, f) = (way(0), way(1), way(2));
+                let at = Vec3::new(((pose.at[0] - game.ox) * 0.01) as f32, ((pose.at[1] - under) * 0.01) as f32, ((pose.at[2] - game.oy) * 0.01) as f32);
+                let kept = (solid.positions.clone(), solid.normals.clone());
+                for p in solid.positions.iter_mut() {
+                    *p = at + (r * p.x + u * p.y + f * p.z) * unit;
                 }
+                for n in solid.normals.iter_mut() {
+                    *n = r * n.x + u * n.y + f * n.z;
+                }
+                push_batch(solid, &mut self.verts);
+                solid.positions = kept.0;
+                solid.normals = kept.1;
             }
             gpu.draw_dynamic(&self.verts);
         }

@@ -8,6 +8,7 @@ pub struct Path {
     pub closed: bool,
     dots: Vec<[f64; 3]>, // the curve as short straight pieces,
     far: Vec<f64>,       // and how far along each of them is
+    knots: Vec<usize>,   // which of them are the points it was made through
 }
 
 pub fn between(a: [f64; 3], b: [f64; 3], k: f64) -> [f64; 3] {
@@ -47,7 +48,9 @@ impl Path {
         let n = p.len();
         let closed = closed && n > 2;
         let mut dots: Vec<[f64; 3]> = Vec::new();
+        let mut knots: Vec<usize> = Vec::new();
         if n > 0 {
+            knots.push(0);
             dots.push(p[0]);
         }
         let legs = if closed { n } else if n > 0 { n - 1 } else { 0 };
@@ -59,7 +62,12 @@ impl Path {
             for k in 1..(FINE + 1) {
                 dots.push(if k == FINE { c } else { curve(a, b, c, d, (k as f64) / (FINE as f64)) });
             }
+            knots.push(dots.len() - 1);
         }
+        Path::along(dots, knots, closed)
+    }
+
+    fn along(dots: Vec<[f64; 3]>, knots: Vec<usize>, closed: bool) -> Path {
         let mut far: Vec<f64> = Vec::new();
         let mut sum = 0.0;
         for i in 0..dots.len() {
@@ -68,7 +76,33 @@ impl Path {
             }
             far.push(sum);
         }
-        Path { closed: closed, dots: dots, far: far }
+        Path { closed: closed, dots: dots, far: far, knots: knots }
+    }
+
+    // How far along each of its points is.
+    pub fn knots(&self) -> Vec<f64> {
+        self.knots.iter().map(|k| self.far[*k]).collect()
+    }
+
+    // The same way over the ground, higher by `lift`, whose values stand for places at even distances from its beginning to its end.
+    pub fn raised(&self, lift: &[f64]) -> Path {
+        let n = lift.len().max(2) - 1;
+        let mut dots = Vec::new();
+        for i in 0..(n + 1) {
+            let mut p = self.at(self.length() * (i as f64) / (n as f64) - if self.closed && i == n { 1.0e-6 } else { 0.0 });
+            p[2] += lift.get(i).map_or(0.0, |l| *l);
+            dots.push(p);
+        }
+        Path::along(dots, Vec::new(), self.closed)
+    }
+
+    // Which way it goes at a dot, of length one.
+    fn heads(&self, i: usize) -> [f64; 3] {
+        let last = self.dots.len() - 1;
+        let (a, b) = if self.closed && (i == 0 || i == last) { (last - 1, 1) } else { (i.max(1) - 1, (i + 1).min(last)) };
+        let (p, q) = (self.dots[a], self.dots[b]);
+        let l = apart(p, q).max(1.0e-9);
+        [(q[0] - p[0]) / l, (q[1] - p[1]) / l, (q[2] - p[2]) / l]
     }
 
     pub fn length(&self) -> f64 {
@@ -102,7 +136,15 @@ impl Path {
             }
         }
         let leg = self.far[hi] - self.far[lo];
-        between(self.dots[lo], self.dots[hi], if leg > 0.0 { (s - self.far[lo]) / leg } else { 0.0 })
+        if !(leg > 0.0) {
+            return self.dots[lo];
+        }
+        // (rounded between the dots too: a straight piece after another gives a camera a small knock at each)
+        let k = (s - self.far[lo]) / leg;
+        let (a, b, u, v) = (self.dots[lo], self.dots[hi], self.heads(lo), self.heads(hi));
+        let (k2, k3) = (k * k, k * k * k);
+        let (ha, hu, hb, hv) = (2.0 * k3 - 3.0 * k2 + 1.0, (k3 - 2.0 * k2 + k) * leg, 3.0 * k2 - 2.0 * k3, (k3 - k2) * leg);
+        [a[0] * ha + u[0] * hu + b[0] * hb + v[0] * hv, a[1] * ha + u[1] * hu + b[1] * hb + v[1] * hv, a[2] * ha + u[2] * hu + b[2] * hb + v[2] * hv]
     }
 
     // Which way it goes there, not of length one: looked at over `reach` to each side, so that the short straight pieces do not show.

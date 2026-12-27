@@ -4,6 +4,7 @@
 // are a Convoy, which the keepers of cars and aircraft draw as they draw a shared world's. No clock and no dice but fixed ones: the same frames
 // give the same film.
 
+use fang::color::Color;
 use fang::host::Input;
 use fang::math::{atan2, Quat, Vec3};
 use fang::rng::Rng;
@@ -18,13 +19,17 @@ use worldgen::organic_rng::{js_atan2, js_cos, js_sin};
 use crate::bikes;
 use crate::boatmodel;
 use crate::boats::{self, Boats};
-use crate::cardrive::{ground_pose, CarState};
+use crate::cardrive::{self, ground_pose, CarState};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
+use crate::cars::{self, Smashed};
 use crate::convoy::{Convoy, Falling, Rolling};
 use crate::fleet::{BIKE, BOAT, CAR};
 use crate::fleetair::{self, PLANE};
 use crate::game::{Game, SEEDS};
 use crate::landmarks;
+use crate::letters::letters;
+use crate::obstacle::Obstacle;
+use crate::settle::{self, Block, Field, Pose, Track};
 use crate::skydive::{self, Dive, Diving, Pull};
 use crate::skies::Skies;
 use crate::stagefile::{self, Bit, Focus, Order, Origin, Pace, Scene, Spot, Stand, Start, Who, MARKS};
@@ -44,6 +49,8 @@ const NEAR_POINT: f64 = 1.6 * M; // so near one it is the next one's turn,
 const AT_DOOR: f64 = 2.4 * M; // and so near a vehicle's door they get in
 const CHEST: f64 = 1.35 * M; // what a camera looks at of a person,
 const BONNET: f64 = 0.9 * M; // and of a car
+const LOWEST: f64 = 0.25 * M; // a camera over the ground
+const SOFT: f64 = 0.4 * M;
 const G: f64 = 9.81 * M;
 const TAU: f64 = 360.0 * RAD;
 const WAKE_EVERY: f64 = 0.2; // seconds between two points of a boat's wake,
@@ -104,7 +111,31 @@ struct Roller {
     gear: f64,  // the centre of gravity over the ground when it stands,
     rests: f64, // and how the nose is then
     high: bool, // it begins in the air
+    crashes: bool, // what it touches stops it for good
     wake: Vec<[f64; 4]>, // a boat's, the oldest first: x, y, the age and the speed there
+}
+
+// Somebody whom the camera goes with. It takes every bump and every turn of a head as a jolt, so it is led by this: a weight on a
+// spring that knows how fast they go, and so does not fall behind.
+#[derive(Clone, Copy)]
+struct Follow {
+    at: [f64; 3],
+    v: [f64; 3],
+    angle: f64,
+    w: f64,
+    young: bool, // only its first frame is known, and so not yet how fast it turns
+    goes: [f64; 3], // how fast they go, taken over a moment: people stop and start from one step to the next
+}
+
+// The spring over `dt` seconds: `to` and `to_v` are where it is drawn at the end of them, and how fast that goes.
+fn spring(x: &mut f64, v: &mut f64, to: f64, to_v: f64, stiff: f64, dt: f64) {
+    let n = (dt * 240.0).ceil().max(1.0) as usize;
+    let h = dt / n as f64;
+    for k in 1..(n + 1) {
+        let there = to - to_v * (dt - h * k as f64);
+        *v += h * (stiff * stiff * (there - *x) + 2.0 * stiff * (to_v - *v));
+        *x += h * *v;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -135,7 +166,12 @@ pub struct Stage {
     haste: [f64; 2], // of the clouds: now, and what it goes to
     wake: Option<(Option<usize>, Who)>, // whose wake is drawn in which shot: the water has one
     pub wants: Vec<String>, // for the console, whose host takes them
-    pub texts: Vec<([f64; 3], f64)>, // where the letters stand and which way they look
+    pub texts: Vec<Vec<Track>>, // the letters of each text: where each is, from when the text begins
+    follows: Vec<(Who, Follow)>, // whom the shot rides with or looks at, their way made steady
+    followed: Option<usize>,     // in which shot
+    was: Vec<([f64; 3], f64)>,   // people and vehicles as they were a frame ago
+    pub struck: Vec<([f64; 3], usize)>, // where a vehicle has crashed, and which
+    fixed: Vec<[Option<[f64; 3]>; 3]>, // of each shot what does not move: the camera, what it looks at, and what it pans to
     says: bool, // FANG_SCENE_LOG=1: a line on stderr each second, with where everybody is
     said: i64,
 }
@@ -582,6 +618,7 @@ impl Stage {
                             r.speed = r.want; // it has been flying
                         }
                     }
+                    Order::Crash => r.crashes = true,
                     _ => r.want = 0.0,
                 }
                 return;
@@ -913,13 +950,265 @@ impl Stage {
         }
     }
 
+    // The steady ways of those whom the shot has to do with; at its beginning they are where they are.
+    fn follow(&mut self, npcs: Option<&Npcs>, dt: f64) {
+        let people = self.actors.len();
+        let mut now: Vec<([f64; 3], f64)> = Vec::new();
+        for i in 0..people {
+            now.push(self.person(npcs, i));
+        }
+        for r in self.rollers.iter() {
+            now.push((r.at, r.angle));
+        }
+        let nth = self.scene.shot_at(self.time);
+        if nth != self.followed || dt <= 0.0 {
+            self.follows.clear();
+        }
+        if let Some(shot) = nth.map(|k| self.scene.shots[k]) {
+            let mut whos: Vec<Who> = Vec::new();
+            if let Stand::Ride(who, _) = shot.stand {
+                whos.push(who);
+            }
+            let stand = if let Stand::Still(s) = shot.stand { Some(s) } else { None };
+            for s in [stand, shot.look, shot.pans].iter() {
+                match s {
+                    Some(Spot::Person(i)) => whos.push(Who::Person(*i)),
+                    Some(Spot::Vehicle(i)) => whos.push(Who::Vehicle(*i)),
+                    _ => {}
+                }
+            }
+            for who in whos.iter() {
+                // (who sits in something goes as that does)
+                let k = match who {
+                    Who::Person(i) => self.actors[*i].sits.map_or(*i, |s| people + s.0),
+                    Who::Vehicle(i) => people + *i,
+                    Who::World => continue,
+                };
+                let (to, angle) = now[k];
+                let v = match self.was.get(k) {
+                    Some(b) if dt > 0.0 => [(to[0] - b.0[0]) / dt, (to[1] - b.0[1]) / dt, (to[2] - b.0[2]) / dt],
+                    _ => [0.0; 3],
+                };
+                let wheels = k >= people;
+                let flies = if wheels { fleetair::is_aircraft(self.scene.vehicles[k - people].kind) } else { self.actors[k].falls.is_some() };
+                match self.follows.iter_mut().position(|f| f.0 == *who) {
+                    None => self.follows.push((*who, Follow { at: to, v: v, angle: angle, w: 0.0, young: true, goes: v })),
+                    Some(j) if dt > 0.0 && nth == self.followed => {
+                        let f = &mut self.follows[j].1;
+                        for c in 0..3 {
+                            f.goes[c] += (v[c] - f.goes[c]) * if wheels { 1.0 } else { (4.0 * dt).min(1.0) };
+                            let stiff = if c < 2 { if wheels { 9.0 } else { 5.0 } } else if flies { 8.0 } else { 2.5 };
+                            spring(&mut f.at[c], &mut f.v[c], to[c], f.goes[c], stiff, dt);
+                        }
+                        // (the shorter way round; a vehicle turns as its way does, a person when it likes)
+                        let turn = |d: f64| d - (d / TAU + 0.5).floor() * TAU;
+                        let goal = f.angle + turn(angle - f.angle);
+                        let pace = if wheels { self.was.get(k).map_or(0.0, |b| turn(angle - b.1) / dt) } else { 0.0 };
+                        if f.young && wheels {
+                            f.angle = goal;
+                            f.w = pace;
+                        }
+                        f.young = false;
+                        spring(&mut f.angle, &mut f.w, goal, pace, if wheels { 6.0 } else { 3.0 }, dt);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.followed = nth;
+        self.was = now;
+    }
+
+    // What stands round a place that is loaded: houses, and what a car goes through. For whoever writes a scene.
+    pub fn things(&self, world: &World, x: f64, y: f64, reach: f64) -> Vec<String> {
+        let at = self.xy(x, y);
+        let mut near: Vec<Obstacle> = Vec::new();
+        world.obstacles_near(at.0, at.1, reach * M, &mut near);
+        let mut out = Vec::new();
+        for o in near.iter() {
+            let what = if o.house { "house" } else if cardrive::breaks(o) { if o.is_box() { "fence or bench" } else { "post" } } else if cardrive::is_lamp(o) { "lamp" } else if cardrive::is_heavy(o) { "young tree or shed" } else if o.is_box() { "other box" } else { "trunk or pole" };
+            let p = self.local([o.x, o.y, 0.0]);
+            let turn = js_atan2(self.axis[0] * o.uy - self.axis[1] * o.ux, self.axis[0] * o.ux + self.axis[1] * o.uy) / RAD;
+            out.push(format!("{} at {:.1} {:.1} face {:.0}, {:.1} by {:.1} m, {:.1} high", what, p.0, p.1, turn, o.hu * 2.0 / M, o.hv * 2.0 / M, (o.top - o.z0) / M));
+        }
+        out
+    }
+
+    // Where the camera is, and which way it looks.
+    pub fn picture(&self) -> Option<([f64; 3], [f64; 3])> {
+        self.eye.map(|e| (e.at, e.way))
+    }
+
+    // A camera's path is told by a few points, and between them the ground may be higher: it is lifted there, softly, so that it keeps
+    // over half of the height over the ground that its points have.
+    fn clear_ground(&mut self, world: &mut World, p: usize) {
+        let path = &self.paths[p];
+        let long = path.length();
+        if long < 1.0 {
+            return;
+        }
+        let n = (long / (long / 1500.0).max(0.25 * M).min(10.0 * M)).ceil().max(2.0) as usize;
+        let mut ups: Vec<(f64, f64)> = Vec::new();
+        for s in path.knots() {
+            let q = path.at(s);
+            ups.push((s, q[2] - ground_there(world, q[0], q[1])));
+        }
+        let mut need: Vec<f64> = Vec::new();
+        let mut k = 0;
+        for i in 0..(n + 1) {
+            let s = long * i as f64 / n as f64;
+            while k + 2 < ups.len() && s > ups[k + 1].0 {
+                k += 1;
+            }
+            let (a, b) = (ups[k], ups[(k + 1).min(ups.len() - 1)]);
+            let part = if b.0 > a.0 { ((s - a.0) / (b.0 - a.0)).max(0.0).min(1.0) } else { 0.0 };
+            let q = path.at(s);
+            need.push((ground_there(world, q[0], q[1]) + ((a.1 + (b.1 - a.1) * part) * 0.6).max(LOWEST) - q[2]).max(0.0));
+        }
+        if !need.iter().any(|l| *l > 0.0) {
+            return;
+        }
+        // the highest within reach, and that evened out twice over half as far: nowhere less than what is needed
+        let half = (n / 80).max(2);
+        let reach = |i: usize, w: usize| (i.saturating_sub(w), (i + w).min(n));
+        let mut lift: Vec<f64> = Vec::new();
+        for i in 0..(n + 1) {
+            let (a, b) = reach(i, 2 * half);
+            lift.push(need[a..(b + 1)].iter().fold(0.0, |m: f64, l| m.max(*l)));
+        }
+        for _ in 0..2 {
+            let from = lift.clone();
+            for i in 0..(n + 1) {
+                let mut sum = 0.0;
+                for j in 0..(2 * half + 1) {
+                    sum += from[(i + j).saturating_sub(half).min(n)];
+                }
+                lift[i] = sum / (2 * half + 1) as f64;
+            }
+        }
+        let most = lift.iter().fold(0.0, |m: f64, l| m.max(*l));
+        eprintln!("scene: the camera's path {} is lifted by up to {:.1} m to stay over the ground", self.scene.paths[p].name, most / M);
+        self.paths[p] = self.paths[p].raised(&lift);
+    }
+
+    // The letters of a text: on one line, each on the ground, or let go above it.
+    fn set_letters(&self, world: &mut World, i: usize, at: [f64; 3], angle: f64, up: f64) -> Vec<Track> {
+        let t = &self.scene.texts[i];
+        let high = t.high * M;
+        let front = [js_cos(angle), 0.0, js_sin(angle)];
+        let right = [front[2], 0.0, -front[0]];
+        let mut blocks: Vec<Block> = Vec::new();
+        for l in letters(&t.text, (t.deep / t.high) as f32, Color::WHITE, Color::WHITE).iter() {
+            let across = l.mid[0] as f64 * high;
+            let half = [l.half[0] as f64 * high, l.half[1] as f64 * high, l.half[2] as f64 * high];
+            // (its foot is where its box begins; what hangs above the line, as an apostrophe does, stays up there)
+            let foot = [at[0] + right[0] * across, at[2] + (l.mid[1] as f64) * high - half[1], at[1] + right[2] * across];
+            blocks.push(Block { foot: foot, half: half, right: right, front: front });
+        }
+        if blocks.is_empty() {
+            return Vec::new();
+        }
+        let level = |b: &Block| Pose { at: [b.foot[0], b.foot[1] + b.half[1], b.foot[2]], turn: settle::turn_of([b.right, [0.0, 1.0, 0.0], b.front]) };
+        if t.drop == 0.0 && (t.level || up != 0.0) {
+            return blocks.iter().map(|b| Track { starts: 0.0, poses: vec![level(b)] }).collect();
+        }
+        let wide = blocks.iter().map(|b| ((b.foot[0] - at[0]) * right[0] + (b.foot[2] - at[1]) * right[2]).abs() + b.half[0]).fold(0.0, f64::max);
+        let reach = wide + if t.drop > 0.0 { 3.0 * high + t.drop * M * 0.5 } else { high };
+        let field = Field::new([at[0], at[1]], reach, high * 0.12, &mut |x, y| ground_there(world, x, y));
+        if t.drop > 0.0 {
+            let drop = settle::drop(&blocks, &field, t.drop * M, t.loose * RAD * 0.5, 0.14, G, 0x7e47 + i as u32);
+            return drop;
+        }
+        blocks
+            .iter()
+            .map(|b| {
+                let mut p = settle::stand(b, &field);
+                p.at[1] += (b.foot[1] - at[2]).max(0.0);
+                Track { starts: 0.0, poses: vec![p] }
+            })
+            .collect()
+    }
+
+    // A car goes through fences, benches, lamps and young trees as a driven one does; an aircraft that is told to crash does so at the first
+    // thing it touches.
+    fn runs_into(&mut self, s: &mut Survival, world: &mut World, v: usize, dt: f64) {
+        let kind = self.scene.vehicles[v].kind;
+        let r = &mut self.rollers[v];
+        if dt <= 0.0 || r.speed <= 0.0 || !has_round(world, r.at[0], r.at[1]) {
+            return;
+        }
+        let mut near: Vec<Obstacle> = Vec::new();
+        if kind == CAR && r.speed >= cardrive::SMASH_FROM {
+            let far = r.speed * dt * 1.5 + 4.0;
+            let next = CarState { speed: r.speed, ..CarState::at(r.at[0] + js_cos(r.angle) * far, r.at[1] + js_sin(r.angle) * far, r.angle) };
+            world.obstacles_near(next.x, next.y, 160.0, &mut near);
+            let mut smashed: Vec<Smashed> = Vec::new();
+            let at = cars::in_the_way(&next, r.speed > cardrive::LAMP_FROM, &near, &mut smashed);
+            if at.len() > 0 && world.break_things(&at) {
+                for t in smashed.iter() {
+                    s.planks(t, r.angle, r.speed, r.at[2]);
+                    r.speed *= cardrive::SMASH_KEEPS;
+                }
+            }
+        }
+        if fleetair::is_aircraft(kind) && r.crashes {
+            // its nose, its middle and the ends of its wings
+            let (c, n) = (js_cos(r.angle), js_sin(r.angle));
+            let points = if kind == PLANE { [(5.0, 0.0), (0.0, 0.0), (1.0, 6.0), (1.0, -6.0)] } else { [(3.0, 0.0), (0.0, 0.0), (0.5, 1.5), (0.5, -1.5)] };
+            world.obstacles_near(r.at[0], r.at[1], 500.0, &mut near);
+            for (ahead, side) in points.iter() {
+                let (x, y) = (r.at[0] + (c * ahead - n * side) * M, r.at[1] + (n * ahead + c * side) * M);
+                let z = r.at[2] + js_sin(r.pitch) * ahead * M;
+                let struck = z < ground(world, x, y) || near.iter().any(|o| {
+                    let (dx, dy) = (x - o.x, y - o.y);
+                    let (a, b) = (dx * o.ux + dy * o.uy, dy * o.ux - dx * o.uy);
+                    let within = if o.is_box() { a.abs() < o.hu && b.abs() < o.hv } else { a * a + b * b < o.hu * o.hu };
+                    within && z > o.z0 && z < o.top + o.rise * 0.5
+                });
+                if struck {
+                    let t = Smashed { x: x, y: y, ux: -n, uy: c, long: 8.0 * M, green: false, metal: true };
+                    for _ in 0..4 {
+                        s.planks(&t, r.angle, r.speed * 0.4, z);
+                    }
+                    // (docs/design/scenes.md, "Destruction": when explosives are in, `s.blast(world, CHARGE, [x, y, z], 0)` goes here)
+                    self.struck.push(([x, y, z], v));
+                    r.path = None;
+                    r.speed = 0.0;
+                    r.high = false;
+                    r.crashes = false;
+                    break;
+                }
+            }
+        }
+    }
+
     fn camera(&self, npcs: Option<&Npcs>, world: &World) -> Option<(Eye, Lens)> {
-        let shot = &self.scene.shots[self.scene.shot_at(self.time)?];
+        let nth = self.scene.shot_at(self.time)?;
+        let shot = &self.scene.shots[nth];
+        // where a place is: once for all if it stays where it is, and of who is followed the steady way
+        let place = |s: Spot, fixed: Option<[f64; 3]>, body: bool| {
+            if let Some(p) = fixed {
+                return p;
+            }
+            let who = match s {
+                Spot::Person(i) => Who::Person(i),
+                Spot::Vehicle(i) => Who::Vehicle(i),
+                _ => return self.now(npcs, world, s, body),
+            };
+            match self.follows.iter().find(|f| f.0 == who) {
+                Some((_, f)) => {
+                    let raw = self.frame_of(npcs, who).0;
+                    let p = self.now(npcs, world, s, body);
+                    [f.at[0], f.at[1], f.at[2] + p[2] - raw[2]]
+                }
+                None => self.now(npcs, world, s, body),
+            }
+        };
         let u = ((self.time - shot.from) / (shot.to - shot.from)).max(0.0).min(1.0);
         let u = if shot.ease { u * u * (3.0 - 2.0 * u) } else { u };
         let mut roll = shot.roll * RAD;
         let (at, ahead) = match shot.stand {
-            Stand::Still(s) => (self.now(npcs, world, s, false), [self.axis[0], self.axis[1], 0.0]),
+            Stand::Still(s) => (place(s, self.fixed[nth][0], false), [self.axis[0], self.axis[1], 0.0]),
             Stand::On(p) => {
                 let s = u * self.paths[p].length();
                 if shot.bank > 0.0 {
@@ -929,17 +1218,25 @@ impl Stage {
                     let turn = js_atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
                     roll += js_atan2(v * turn, G).max(-0.7).min(0.7) * shot.bank;
                 }
-                (self.paths[p].at(s), self.paths[p].way(s, 2.0 * M))
+                let pace = self.paths[p].length() / (shot.to - shot.from);
+                (self.paths[p].at(s), self.paths[p].way(s, (0.25 * pace).max(2.0 * M)))
             }
             Stand::Ride(who, off) => {
-                let (at, angle) = self.frame_of(npcs, who);
+                let (at, angle) = self.follows.iter().find(|f| f.0 == who).map_or(self.frame_of(npcs, who), |f| (f.1.at, f.1.angle));
                 let (c, s) = (js_cos(angle), js_sin(angle));
-                ([at[0] + (c * off[0] - s * off[1]) * M, at[1] + (s * off[0] + c * off[1]) * M, at[2] + off[2] * M], [c, s, 0.0])
+                let mut p = [at[0] + (c * off[0] - s * off[1]) * M, at[1] + (s * off[0] + c * off[1]) * M, at[2] + off[2] * M];
+                // (it comes to the ground ever more slowly, and never into it)
+                let floor = ground(world, p[0], p[1]) + LOWEST;
+                let over = p[2] - floor;
+                if over < SOFT {
+                    p[2] = floor + SOFT * (((over - SOFT) / SOFT) as f32).exp() as f64;
+                }
+                (p, [c, s, 0.0])
             }
         };
-        let mut seen = shot.look.map(|s| self.now(npcs, world, s, true));
+        let mut seen = shot.look.map(|s| place(s, self.fixed[nth][1], true));
         if let (Some(a), Some(to)) = (seen, shot.pans) {
-            seen = Some(between(a, self.now(npcs, world, to, true), u));
+            seen = Some(between(a, place(to, self.fixed[nth][2], true), u));
         }
         let mut way = match seen {
             Some(p) => [p[0] - at[0], p[1] - at[1], p[2] - at[2]],
@@ -953,7 +1250,7 @@ impl Stage {
             Focus::Metres(m) => m * M,
             Focus::Seen => if seen.is_some() { far } else { 10.0 * M },
             Focus::On(s) => {
-                let p = self.now(npcs, world, s, true);
+                let p = place(s, None, true);
                 let k = far.max(1.0e-6);
                 ((p[0] - at[0]) * way[0] + (p[1] - at[1]) * way[1] + (p[2] - at[2]) * way[2]) / k
             }
@@ -1095,6 +1392,11 @@ impl Game {
             wake: None,
             wants: Vec::new(),
             texts: Vec::new(),
+            follows: Vec::new(),
+            followed: None,
+            was: Vec::new(),
+            struck: Vec::new(),
+            fixed: Vec::new(),
             says: std::env::var("FANG_SCENE_LOG").map_or(false, |v| v == "1"),
             said: -1,
         };
@@ -1113,7 +1415,33 @@ impl Game {
             let (at, face) = (st.scene.texts[i].at, st.scene.texts[i].face);
             let p = st.put(&mut self.world, at);
             let a = st.angle(face);
-            st.texts.push((p, a));
+            let up = match at {
+                Spot::At(_, _, up) => up,
+                Spot::Mark(_, _, _, up) => up,
+                _ => 0.0,
+            };
+            let set = st.set_letters(&mut self.world, i, p, a, up);
+            st.texts.push(set);
+        }
+        for i in 0..st.scene.shots.len() {
+            let shot = st.scene.shots[i];
+            if let Stand::On(p) = shot.stand {
+                if !st.scene.shots[..i].iter().any(|s| s.stand == shot.stand) {
+                    st.clear_ground(&mut self.world, p);
+                }
+            }
+            let stand = if let Stand::Still(s) = shot.stand { Some(s) } else { None };
+            let mut fixed = [None; 3];
+            for (k, s) in [stand, shot.look, shot.pans].iter().enumerate() {
+                if let Some(s) = s.filter(|s| matches!(s, Spot::At(..) | Spot::Mark(..))) {
+                    let mut at = st.put(&mut self.world, s);
+                    if k == 0 {
+                        at[2] = at[2].max(ground_there(&mut self.world, at[0], at[1]) + LOWEST);
+                    }
+                    fixed[k] = Some(at);
+                }
+            }
+            st.fixed.push(fixed);
         }
         if st.scene.vehicles.iter().any(|v| v.kind == BOAT) {
             // (the keeper that draws others' boats, with those of the island lying at their places)
@@ -1144,7 +1472,7 @@ impl Game {
                 rests = stood.pitch;
                 at[2] += gear;
             }
-            st.rollers.push(Roller { at: at, angle: angle, pitch: if high { 0.0 } else { rests }, roll: 0.0, steer: 0.0, engine: if high { 1.0 } else { 0.0 }, speed: 0.0, slows: false, path: None, s: 0.0, want: 0.0, through: false, gear: gear, rests: rests, high: high, wake: Vec::new() });
+            st.rollers.push(Roller { at: at, angle: angle, pitch: if high { 0.0 } else { rests }, roll: 0.0, steer: 0.0, engine: if high { 1.0 } else { 0.0 }, speed: 0.0, slows: false, path: None, s: 0.0, want: 0.0, through: false, gear: gear, rests: rests, high: high, crashes: false, wake: Vec::new() });
         }
         if let Some(p) = st.scene.player {
             let at = st.put(&mut self.world, p.at);
@@ -1279,7 +1607,14 @@ impl Game {
             }
             self.survival = Some(s);
         }
+        if let Some(mut s) = self.survival.take() {
+            for v in 0..st.rollers.len() {
+                st.runs_into(&mut s, &mut self.world, v, dt);
+            }
+            self.survival = Some(s);
+        }
         st.told();
+        st.follow(self.survival.as_ref().map(|s| &s.npcs), dt);
         let was = st.filming();
         let got = st.camera(self.survival.as_ref().map(|s| &s.npcs), &self.world);
         st.eye = got.map(|g| g.0);

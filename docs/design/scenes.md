@@ -58,7 +58,7 @@ shot 9 to 14 at 40 14 up 1.5 look ann lens 50 aperture 2 focus ann
 | `path NAME P, P, ... [closed]` | a smooth curve through the places |
 | `person NAME at P [face D] [role R] [mood N] [level L] [gun ITEM] [side N]` | also `in VEHICLE [seat K]` instead of `at`. Those of one `side` are friends. Until it has an order it stands still |
 | `vehicle NAME KIND at P [face D] [paint N]` | sedan, hatch, estate, pickup, van, police, sports, suv, truck, ambulance, plane, helicopter, rowboat, motorboat, ferry (these on water that is deep enough), bicycle, bicycle2, bicycle3 |
-| `text "WORDS" at P [face D] [high M] [deep M] [paint R G B] [side R G B] [from A] [to B] [rise S]` | solid letters that stand in the world, with light, shadow and focus: M metres high, looking towards D (180 without it); from second A to B, coming out of the ground in S seconds |
+| `text "WORDS" at P [face D] [high M] [deep M] [paint R G B] [side R G B] [from A] [to B] [rise S] [level] [drop M [loose D]]` | solid letters that stand in the world, with light, shadow and focus: M metres high, looking towards D (180 without it); from second A to B, coming out of the ground in S seconds. Each stands on the ground under it and leans with the slope, unless they are up in the air or `level`. `drop M`: they are let go M metres up, one after another, fall, bounce, knock against each other and come to rest on the terrain; most stay on their feet and one or two topple, `loose D` turns each up to about D degrees first, so that they tumble and lie as they fell |
 | `zombies N at P [within M]` | they stand about there and notice people by themselves |
 | `player at P [face D] [gun ITEM]` | somebody plays: outside of the shots the view and the keys are his. Without the line nobody is there, and nobody sees or hurts the camera |
 | `at T NAME ORDER` | from second T on; the next order ends the one before |
@@ -91,6 +91,11 @@ Where no shot is, the last one holds, or the player has his eyes back. Shots may
 
 **A mistake says so**, as in an edit file: every bad line, with its number, what was expected and what was found; the game does not start (exit status 2). A path that leaves the island or an order for somebody who is dead is no mistake.
 
+**A camera does not go through the ground and does not tremble.** Its path is told by a few points; where the ground between them is higher it is lifted, softly, so that it keeps over half of the height its points have (the log says by how much).
+With whom it rides or looks at it goes by a spring, not by every bump of the road and every turn of a head. `shake` turns it, it never moves it. `build/stagecheck-rustc --things FILE.scene X Y R` lists the houses, and what a car can go through, within R metres of a place. `bash tools/wsl.sh tools/check-camera.sh` measures each shot: the lowest place over the ground, and the trembling in mm.
+
+**A car goes through** garden and farm fences (not the airfield's wire), benches, bins, lamps, young trees and sheds, with planks flying, as in the game; through anything else as if it were not there. `at T NAME crash` (an aircraft): the first thing it touches from then on ends its flight.
+
 Who is sent into deep water swims. A wake is drawn for one boat or swimmer, the nearest as the shot begins. `LOG=1` lists the marks of the island in metres of the scene.
 
 **What it cannot do:** people move only where the chunks round them are loaded, about 720 m round the camera; farther off they wait. The blur needs the richer look with its
@@ -104,6 +109,8 @@ ambient occlusion (`FANG_VK_AO`), which films have. A scene cannot be entered in
 | `world/worldlib/src/stagepath.rs` | the curve and its length. Pure |
 | `world/worldlib/src/stage.rs` | `Stage` in `Game`: who there is, the orders, the vehicles, the camera |
 | `world/worldvk/src/stagedraw.rs` | vehicles and who sits in them on the screen |
+| `world/worldlib/src/settle.rs` | letters that stand or fall on uneven ground: a small rigid body solver. Pure |
+| `tools/check-camera.sh` | every shot of every scene: over the ground, and steady |
 | `world/worldlib/src/letters.rs` | the letters: a heavy sans, drawn in code |
 | `fangvk` `Gpu::set_lens`, `post_compose.frag` | the blur |
 | `world/stagecheck`, `tools/check-stage.sh` | the checks |
@@ -129,6 +136,7 @@ comes near. A film can wait. `FINAL=1 bash tools/film.sh FILE.scene` takes it as
 
 - **Nothing is on its way** (`FANG_OFFLINE=1`, `worldvk`'s `offline.rs`): before a frame is drawn there are all chunks of the view in full detail (1.8 km, not 480 m), all rooms
   within 420 m (not 90), all plants, stand-ins and maps. So a picture depends on where the camera is, not on how it came there; `tools/check-offline.sh` tests that.
+- **Vehicles** keep their whole mesh (number plates, spokes) as far as they can be made out; in a quick look three times as far as in the game.
 - **Detail goes farther:** five times as far as in the game, and more with a longer lens (up to ten): grass to 200 m, whole crowns to the horizon of a street.
 - **Four samples a pixel** (`SUPER=2`) on top of the four at edges, so that nothing shimmers.
 - **Blur by movement** (`BLUR=5`): a picture is the mean light of five moments in the first half of its time, a film camera's shutter of 180 degrees.
@@ -137,7 +145,7 @@ Try with `SHEET=1`, look at a part with `OFFLINE=1 FROM=.. TO=..`, and take the 
 
 ## The showcase
 
-`world/scenes/showcase/` is the film of what the engine can do, as twelve scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films
+`world/scenes/showcase/` is the film of what the engine can do, as fourteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films
 them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes/showcase 05 ferry`) only those. **Game** is what the game does by itself, only looked at; **staged** is told by the scene.
 
 | Scene | Shows | How | Waits for |
@@ -154,9 +162,20 @@ them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes
 | `10-placing` | houses, trees and a car placed live | the editor's commands | |
 | `11-bicycles` | three bicycles | staged | characters |
 | `12-port` | port, crane, lighthouse at evening | staged camera, the game's island | |
-| not written | trees felled, walls broken, fire, a siege | game | the destruction branches |
+| `13-fences` | three cars through the airfield's fence | staged drive, the game's breaking | |
+| `14-crash` | an aeroplane into a house, which comes down | staged flight; the blast and the collapse are the game's | explosives, houses that come down |
+| not written | trees felled, a car into a living room, fire, a siege | game | the destruction branches |
 
 Waits for "characters": it can be filmed today, but the new figures (branch `faces`) will replace those in it.
+
+### Destruction
+
+What the branches have (`docs/design/destruction.md` there), and how a scene gets it when they are merged:
+
+- **The crash.** `Stage::runs_into` finds the moment and the place; there `Survival::blast(world, CHARGE, at, 0)` is to be called (the plan: an aircraft that crashes is as strong as a charge, and its wreck burns). Walls near it break by the game's rules.
+- **The collapse.** A house comes down by its own rule when enough of it is gone. If one blast is not enough for the shot, `at T do raze ...` a second later brings it down (the console's word there); `boom` is an explosion without an aircraft.
+- **The camera** stands outside the dust: about 45 m off, and the shot holds 10 s after the blow. Rooms and walls that break exist only within about 100 m of the camera (420 m with `OFFLINE=1`).
+- **Cars into walls** need `survive_crash::burst` in the same function, beside the fences.
 
 ## Later
 

@@ -8,6 +8,7 @@ use fang::host::Input;
 use worldlib::game::Game;
 use worldlib::letters::{text_batch, width};
 use worldlib::stage::{Lens, M};
+use worldlib::settle::{self, Block, Field};
 use worldlib::stagefile;
 use worldlib::stagepath::Path;
 
@@ -144,6 +145,9 @@ fn start_in(text: &str, whole: bool) -> Game {
     if whole {
         g.set_sea(true);
         g.set_roads(true);
+        g.set_rivers(true);
+        g.world.set_rich(true); // as it is filmed: gardens, street furniture, the tall woods
+        g.world.set_forest(true);
     }
     g.npcs_on = true;
     g.enable_survival();
@@ -492,7 +496,123 @@ fn more(t: &mut Tally) {
     }
 }
 
+// `--camera FILE ...`: plays scenes without a picture, 50 frames a second, and says of each shot how low over the ground the camera comes and how
+// much it trembles: how far a frame's place is from the smooth curve through the two before and the two after it, as it is drawn, in the
+// worst half second.
+fn cameras(t: &mut Tally) {
+    for name in std::env::args().skip(2) {
+        let text = match std::fs::read_to_string(&name) {
+            Ok(s) => s,
+            Err(_) => {
+                t.line(false, &format!("{} is read", name));
+                continue;
+            }
+        };
+        let short = name.rsplit('/').next().unwrap_or("").to_string();
+        let mut g = start_in(&text, true);
+        watch(t, &mut g, &short);
+    }
+}
+
+fn watch(t: &mut Tally, g: &mut Game, name: &str) {
+    let step = Input::idle(0.02);
+    let (shots, length) = g.stage.as_ref().map_or((Vec::new(), 0.0), |s| (s.scene.shots.clone(), s.scene.length));
+    let mut seen: Vec<Vec<([f64; 3], [f64; 3], f64)>> = vec![Vec::new(); shots.len()];
+    for _ in 0..(60 + (length * 50.0) as usize) {
+        g.update(&step);
+        g.update_horde(&step);
+        let (time, way) = match g.stage.as_ref().and_then(|s| s.picture().map(|p| (s.time, p.1))) {
+            Some(p) => p,
+            None => continue,
+        };
+        if time <= 0.0 {
+            continue;
+        }
+        if let Some(k) = shots.iter().position(|s| time >= s.from && time < s.to) {
+            let at = [g.cam_pos.x as f64 * 100.0 + g.ox, g.cam_pos.z as f64 * 100.0 + g.oy, g.cam_pos.y as f64 * 100.0];
+            let l = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt();
+            let over = at[2] - g.world.footing(at[0], at[1]).max(g.world.water(at[0], at[1]));
+            seen[k].push((at, [way[0] / l, way[1] / l, way[2] / l], over));
+        }
+    }
+    for (k, s) in seen.iter().enumerate() {
+        let low = s.iter().map(|p| p.2).fold(1.0e9, f64::min) * 0.03;
+        let (mut place, mut turn) = (0.0f64, 0.0f64);
+        let mut each: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+        for i in 4..s.len() {
+            for which in 0..2 {
+                let mut d = 0.0;
+                for c in 0..3 {
+                    let v = |j: usize| if which == 0 { s[i - j].0[c] } else { s[i - j].1[c] };
+                    let e = (v(4) - 4.0 * v(3) + 6.0 * v(2) - 4.0 * v(1) + v(0)) / 6.0;
+                    d += e * e;
+                }
+                each[which].push(d);
+            }
+        }
+        for (which, most) in [(0, &mut place), (1, &mut turn)] {
+            for half in each[which].windows(25) {
+                *most = most.max((half.iter().fold(0.0, |a: f64, x| a + x) / 25.0).sqrt());
+            }
+        }
+        let (mm, bend) = (place * 30.0, turn * 57295.78);
+        t.line(low > 0.1 && mm < 1.5 && bend < 15.0, &format!("{} shot {}: at the lowest {:.1} m over the ground, trembles {:.2} mm and {:.1} thousandths of a degree", name, k + 1, low, mm, bend));
+    }
+}
+
+// `--things FILE X Y R`: what stands within R metres of a place of the scene: houses, and what a car can go through; in the scene's metres and degrees.
+fn things() {
+    let a: Vec<String> = std::env::args().skip(2).collect();
+    let n = |i: usize| a.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let text = std::fs::read_to_string(&a[0]).unwrap_or_default();
+    let mut g = start_in(&text, true);
+    for l in g.stage.as_ref().map_or(Vec::new(), |s| s.things(&g.world, n(1), n(2), n(3))) {
+        println!("{}", l);
+    }
+    g.update(&Input::idle(0.02));
+}
+
+// Letters on uneven ground, a car through a fence, and an aircraft into a house.
+fn harm(t: &mut Tally) {
+    let mut hills = |x: f64, z: f64| 0.18 * x - 0.1 * z + 20.0 * fang::math::sin((x * 0.02) as f32) as f64;
+    let field = Field::new([0.0, 0.0], 900.0, 12.0, &mut hills);
+    let mut blocks: Vec<Block> = Vec::new();
+    for i in 0..7 {
+        blocks.push(Block { foot: [(i as f64 - 3.0) * 82.0, 0.0, 0.0], half: [36.0, 50.0, 12.0], right: [1.0, 0.0, 0.0], front: [0.0, 0.0, 1.0] });
+    }
+    let deep = blocks.iter().map(|b| settle::sunk(&settle::stand(b, &field), b.half, &field)).fold(-1.0e9, f64::max);
+    t.line(deep < 1.5, &format!("a standing letter is not in the ground: {:.2} at most, of 100 high", deep));
+    for loose in [0.0, 0.5] {
+        let tracks = settle::drop(&blocks, &field, 250.0, loose, 0.14, 327.0, 7);
+        if loose == 0.0 {
+            let up = tracks.iter().filter(|k| settle::axes(k.poses[k.poses.len() - 1].turn)[1][1] > 0.8).count();
+            t.line(up * 2 > blocks.len(), &format!("let go straight most stay on their feet: {} of {}", up, blocks.len()));
+        }
+        let same = settle::drop(&blocks, &field, 250.0, loose, 0.14, 327.0, 7);
+        let (mut deep, mut high) = (-1.0e9f64, -1.0e9f64);
+        for (k, b) in tracks.iter().zip(blocks.iter()) {
+            let p = k.poses[k.poses.len() - 1];
+            let in_it = settle::sunk(&p, b.half, &field);
+            deep = deep.max(in_it);
+            high = high.max(-in_it);
+        }
+        let seconds = tracks.iter().map(|k| k.poses.len()).max().unwrap_or(0) as f64 / 60.0;
+        t.line(deep < 3.0 && high < 60.0 && seconds > 1.0 && seconds < 12.5, &format!("let go they come to rest on it, loose {}: {:.2} in it, {:.2} over it, after {:.1} s", loose, deep, high, seconds));
+        let end = |v: &Vec<settle::Track>| v.iter().map(|k| k.poses[k.poses.len() - 1].at[0]).fold(0.0, |a: f64, x| a + x);
+        t.line(end(&tracks) == end(&same), "and fall the same way each time");
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).map_or(false, |a| a == "--things") {
+        things();
+        return;
+    }
+    if std::env::args().nth(1).map_or(false, |a| a == "--camera") {
+        let mut t = Tally { failures: 0 };
+        cameras(&mut t);
+        std::process::exit(if t.failures > 0 { 1 } else { 0 });
+    }
     let mut t = Tally { failures: 0 };
     file(&mut t);
     path(&mut t);
@@ -502,6 +622,7 @@ fn main() {
     zombies(&mut t);
     more(&mut t);
     letters(&mut t);
+    harm(&mut t);
     if t.failures > 0 {
         println!("{} FAILED", t.failures);
         std::process::exit(1);

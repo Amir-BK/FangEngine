@@ -895,6 +895,40 @@ pub fn width(text: &str) -> f32 {
     layout(text).2
 }
 
+// One letter of a line, for whoever moves them one by one: its solid round the middle of its box, half the box, and where that middle is in the line.
+pub struct Letter {
+    pub solid: Batch,
+    pub half: [f32; 3],
+    pub mid: [f32; 3],
+}
+
+pub fn letters(text: &str, depth: f32, face: Color, side: Color) -> Vec<Letter> {
+    let (glyphs, start, wide) = layout(text);
+    let mut out = Vec::new();
+    for (g, at) in glyphs.iter() {
+        let mut m = Batch::new();
+        m.mat = MAT_ENAMEL;
+        for s in g.shapes.iter() {
+            extrude(&mut m, s, at - start - wide * 0.5, depth, face, side);
+        }
+        m.finish();
+        if m.positions.is_empty() {
+            continue;
+        }
+        let (mut lo, mut hi) = (m.positions[0], m.positions[0]);
+        for p in m.positions.iter() {
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        let mid = (lo + hi) * 0.5;
+        for p in m.positions.iter_mut() {
+            *p = *p - mid;
+        }
+        out.push(Letter { solid: m, half: [(hi.x - lo.x) * 0.5, (hi.y - lo.y) * 0.5, (hi.z - lo.z) * 0.5], mid: [mid.x, mid.y, mid.z] });
+    }
+    out
+}
+
 // The line as solid letters: centred on x = 0, the baseline at y = 0, the front at z = depth / 2 looking along +z.
 pub fn text_batch(text: &str, depth: f32, face: Color, side: Color) -> Batch {
     let (glyphs, start, wide) = layout(text);

@@ -133,6 +133,7 @@ pub enum Order {
     Die,
     Drive(usize, f64, bool), // a path, km/h, through its end
     Stop,
+    Crash, // an aircraft: what it touches from now on ends its flight
     Jump(f64, Option<Spot>), // out of an aircraft: the canopy opens so many metres over the ground, and flies there
     Time(f64, f64),   // World's: an hour, and in how many seconds
     Weather(usize),   // a word of Scene::words
@@ -168,6 +169,9 @@ pub struct TextLine {
     pub from: f64,
     pub to: f64,
     pub rise: f64, // seconds in which they come out of the ground
+    pub level: bool, // on one line, whatever the ground does; else each stands on the ground under it
+    pub drop: f64, // metres above it from which they are let go; 0: they stand
+    pub loose: f64, // and how far out of true, degrees
 }
 
 #[derive(Clone, Copy)]
@@ -497,6 +501,7 @@ fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
                 Ok(Order::Drive(path, kmh, w.takes("through")))
             }
             "stop" => Ok(Order::Stop),
+            "crash" => Ok(Order::Crash),
             _ => wanted("an order for a vehicle (drive, stop)", Some(word)),
         };
     }
@@ -588,7 +593,7 @@ fn text_of(w: &mut Words, n: &Names) -> Read<TextLine> {
         return wanted("the words in quotes", Some(word));
     }
     w.need("at")?;
-    let mut t = TextLine { text: word[1..].to_string(), at: n.fixed(w)?, face: 180.0, high: 3.0, deep: 0.0, paint: [236, 232, 220], side: [0; 3], from: 0.0, to: LONGEST, rise: 0.0 };
+    let mut t = TextLine { text: word[1..].to_string(), at: n.fixed(w)?, face: 180.0, high: 3.0, deep: 0.0, paint: [236, 232, 220], side: [0; 3], from: 0.0, to: LONGEST, rise: 0.0, level: false, drop: 0.0, loose: 0.0 };
     let mut side = None;
     let mut deep = None;
     while let Some(word) = w.next() {
@@ -610,7 +615,10 @@ fn text_of(w: &mut Words, n: &Names) -> Read<TextLine> {
             "from" => t.from = w.num("a second", 0.0, LONGEST)?,
             "to" => t.to = w.num("a second", 0.0, LONGEST)?,
             "rise" => t.rise = w.num("seconds", 0.0, 60.0)?,
-            _ => return wanted("face, high, deep, paint, side, from, to or rise", Some(word)),
+            "level" => t.level = true,
+            "drop" => t.drop = w.num("metres above the ground", 0.1, 500.0)?,
+            "loose" => t.loose = w.num("degrees", 0.0, 90.0)?,
+            _ => return wanted("face, high, deep, paint, side, from, to, rise, level, drop or loose", Some(word)),
         }
     }
     let darker = |c: u8| ((c as u32) * 55 / 100) as u8;

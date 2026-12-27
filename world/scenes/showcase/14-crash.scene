@@ -1,0 +1,14 @@
+# An aeroplane comes down into a house of the town. The flight, the blow and the pieces are here; the explosion, the hole and the house that
+# comes down wait for the branches of the destruction (docs/design/scenes.md, "Destruction"). 12 s.
+island dead-signal km 10
+origin town
+time 17:20
+weather windy
+length 12
+path down -420 -80 up 150, -240 -45 up 85, -90 -10 up 35, 75 28 up 6, 200 60 up 2
+vehicle an plane at -420 -80 up 150
+person pilot in an seat 0
+at 0 an drive down speed 200 through
+at 0 an crash
+shot 0 to 4 ride an -20 9 5 look an lens 28
+shot 4 to 12 at 30 -34 up 6 look an lens 28
