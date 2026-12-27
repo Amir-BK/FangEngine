@@ -224,7 +224,7 @@ fn hoof(turn: f32, run: f32, long: f32) -> (f32, f32, f32) {
 const TRUNK: [[f32; 4]; 8] = [
     [-73.0, 93.0, 80.0, 4.5],
     [-68.0, 101.0, 70.0, 12.0],
-    [-57.0, 107.0, 65.0, 21.0],
+    [-57.0, 107.0, 65.0, 17.5],
     [-42.0, 108.5, 65.0, 19.0],
     [-22.0, 105.5, 65.0, 18.0],
     [0.0, 104.0, 58.5, 20.0],
@@ -232,7 +232,7 @@ const TRUNK: [[f32; 4]; 8] = [
     [31.0, 107.5, 54.5, 17.5],
 ];
 // The neck from the breast to the poll: how far from the last, half its height above and below the middle, half the width.
-const NECK: [[f32; 4]; 5] = [[0.0, 24.5, 24.5, 14.5], [12.0, 21.0, 18.0, 10.5], [17.0, 12.0, 12.5, 7.8], [17.0, 9.5, 9.5, 6.4], [15.0, 8.0, 8.5, 5.8]];
+const NECK: [[f32; 4]; 5] = [[0.0, 24.5, 24.5, 14.5], [12.0, 18.5, 18.0, 10.5], [17.0, 12.0, 12.5, 7.8], [17.0, 9.5, 9.5, 6.4], [15.0, 8.0, 8.5, 5.8]];
 // The head from the skull to the nose: along it, top, bottom, half the width.
 const HEAD: [[f32; 4]; 6] = [[3.0, 7.0, -8.0, 5.9], [9.0, 7.4, -8.6, 6.6], [14.5, 5.2, -7.9, 5.1], [21.0, 2.8, -6.4, 3.6], [28.0, 1.9, -5.4, 3.3], [32.0, 0.6, -4.5, 2.5]];
 
@@ -284,7 +284,7 @@ pub fn draw(batch: &mut Batch, a: &Animal, f: Local) {
         let t = Turned::new(p, if i == 0 { mix(base, after, 0.3) } else { (before + after) * 0.5 });
         // a stag's mane hangs from the throat in tufts
         let hangs = if a.stag && i > 0 { 3.0 + 2.5 * (i & 1) as f32 } else { 0.0 };
-        let (thick, wide) = if i == 0 { (1.0, 1.0) } else { (thick, wide) };
+        let (thick, wide) = if i == 0 { (1.0, 1.0) } else if i == 1 { (1.0, 1.0 + 0.6 * (wide - 1.0)) } else { (thick, wide) };
         let ring = m.ring(&t, 0.0, r[1] * thick, -r[2] * thick - hangs, r[3] * wide);
         let dark = if a.stag { [0.25, 0.65, 1.0, 1.0, 1.0][i] } else { 0.0 };
         let mut cols = [BACK, COAT, COAT, FLANK, if i == 0 { FLANK } else { BELLY }];
@@ -356,7 +356,7 @@ fn legs(m: &mut Body, trunk: &Turned, graze: f32, moving: f32, run: f32, turn: f
             let up = [hip[0] - 1.0, hip[1] + 9.0];
             let thigh = between(hip, knee, 0.5);
             let shin = between(knee, hock, 0.42);
-            m.limb(&[(up, 13.0, 4.0, 9.0), (thigh, 18.0, 7.2, 11.5), (knee, 12.0, 6.2, 11.5), (shin, 6.8, 4.4, 10.0), (between(knee, hock, 0.85), 4.0, 2.7, 8.8),
+            m.limb(&[(up, 13.0, 4.0, 9.0), (thigh, 16.0, 7.2, 11.5), (knee, 9.5, 6.0, 11.5), (shin, 6.8, 4.4, 10.0), (between(knee, hock, 0.85), 4.0, 2.7, 8.8),
                 (hock, 4.6, 2.8, 8.4), (between(hock, foot, 0.25), 3.0, 2.3, 8.2), (between(hock, foot, 0.8), 2.4, 2.0, out), (foot, 3.0, 2.6, out), (low.at(4.2, -6.4), 2.9, 2.9, out)],
                 side, 40 + k as u32, COAT, SHANK);
         } else {
