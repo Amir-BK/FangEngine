@@ -59,7 +59,6 @@ pub const COMMANDS: [Command; 43] = [
     Command { group: "FIGHT", word: "night", usage: "", when: When::Survival, help: "night falls now" },
     Command { group: "FIGHT", word: "npc", usage: "WHO", when: When::Survival, help: "people: bandit, scavenger, builder, a level, how many; list, clear" },
     Command { group: "FIGHT", word: "zombies", usage: "COUNT", when: When::Survival, help: "zombies come at you (6, at most 40)" },
-    Command { group: "FIGHT", word: "animals", usage: "on or off", when: When::Survival, help: "deer, foxes and rabbits; off until they are redrawn" },
     Command { group: "FIGHT", word: "band", usage: "", when: When::Hunts, help: "a band comes now" },
     Command { group: "FIGHT", word: "brute", usage: "", when: When::Hunts, help: "a brute comes now" },
     Command { group: "FIGHT", word: "horde", usage: "", when: When::Hunts, help: "a horde comes now" },
@@ -82,6 +81,7 @@ pub const COMMANDS: [Command; 43] = [
     Command { group: "LOOK", word: "hat", usage: "KIND", when: When::Always, help: "the hat on your head" },
     Command { group: "OTHER", word: "help", usage: "COMMAND", when: When::Always, help: "what a command does and takes; help edit: changing the world" },
     Command { group: "OTHER", word: "clear", usage: "", when: When::Always, help: "empty the console" },
+    Command { group: "OTHER", word: "animals", usage: "on or off", when: When::Survival, help: "deer, foxes and rabbits; off until they are redrawn" },
     Command { group: "OTHER", word: "settings", usage: "", when: When::Always, help: "the settings menu (Esc)" },
     Command { group: "OTHER", word: "crash", usage: "later", when: When::Always, help: "end the game, for tests" },
 ];
