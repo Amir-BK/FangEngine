@@ -127,7 +127,11 @@ float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, ino
         float steep = leafy ? 0.10 : car || other ? 0.35 : 0.50;
         float a = clamp((cover - start) / (1.0 - start), 0.0, 1.0);
         float up = leafy ? 0.65 * gn.y + 0.35 * n.y : gn.y;
+#ifdef PLANTS
+        float lies = v_shade.y * most * smoothstep(steep - 0.05, steep + 0.30, up); // (plant.vert has worked out the noises)
+#else
         float lies = wx_lying(w.xz, pixel, a) * most * smoothstep(steep - 0.05, steep + 0.30, up);
+#endif
         if (mat == STREET || mat == PAINT) {
             // wheels keep two tracks a little clearer than the rest: broken up along the road by noise, not drawn as lines
             lies *= 0.75 + 0.25 * lk_noise(w.xz + 9.0, 0.5);
@@ -136,8 +140,13 @@ float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, ino
             if (mat == PAINT) {
                 col = mix(col, vec3(0.055, 0.058, 0.065), smoothstep(0.1, 0.7, lies)); // the lines go under with the road
             }
+#ifdef PLANTS
+            float bump = v_shade.z;
+            const float grain = 0.0;
+#else
             float bump = lk_noise(w.xz, 2.0) - 0.5;
             float grain = seen(0.03, pixel) * (lk_noise(w.xz + 3.0, 64.0) - 0.5);
+#endif
             col = mix(col, WX_SNOW * (1.0 + 0.10 * bump + 0.10 * grain), lies);
             n = normalize(mix(n, normalize(gn + vec3(0.10 * bump, 0.0, 0.08 * bump)), 0.85 * lies));
             mirror *= 1.0 - lies;

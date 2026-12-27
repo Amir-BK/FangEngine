@@ -5,6 +5,8 @@
 // (mesh.rs TreeInstance): x and z as unorm16 across 16 renderer units from 3 before the chunk's corner, y as unorm16 in game units,
 // turn * 256 + rank, the colour and the size in game units. A plant shrinks into its foot with distance, those of low rank first, so
 // that the cover thins out without an edge; the wind bends it more the higher up. Shaded by look.frag.
+// With FAR: the plants as a scope shows them (docs/design/forest.md, "Through a rifle scope"). They stand out to 440 m, fewer and fewer the
+// farther off they look, and blades of grass are as much wider that the ground stays as green.
 #include "wind.glsl"
 
 layout(location = 0) in vec3 in_pos;
@@ -19,7 +21,31 @@ layout(push_constant) uniform Frame {
     vec4 cam_fog_end;      // xyz: camera position, w: fog end
     vec4 light_ambient;    // xyz: unit vector towards the light, w: the wind of the weather (wind.glsl), 0 without
     vec4 wind;             // x: time (seconds), yz: where the renderer's origin is in the world (with weather: less the wind's way), w: where the last plants have shrunk away
+                           // (FAR: how much a distance counts through the scope, below 0 for what is not made of blades; and the offset's y is how far the plants have grown, 0 to 1)
 } pc;
+
+#ifdef FAR
+// worldvk's scopeplants.rs has the same numbers. A plant of rank r (0 to 1) stands until it looks FULL * (1 - r)^(-1 / POWER) renderer units away
+const float RIM = 146.0;                 // where the last ones stand, by the real distance
+const vec2 BLADES = vec2(7.0, 1.5);      // FULL and POWER of the grass ...
+const vec2 LEAVES = vec2(12.0, 1.0);     // ... and of all else
+#endif
+
+#if defined(FAR) && defined(LK_TIME)
+#define LIGHT_HERE 1
+// With the time of day, which the game always has, what hardly changes over a blade is worked out here, once a corner, and not once a pixel, where
+// blade lies over blade: the tones of the meadow, the clouds' shade, the haze and where snow lies. (look.frag with PLANTS; it was more than half of what the
+// grass cost.)
+#define LK_SET 0 // the look's own set
+#include "look.glsl"
+float seen(float size, float pixel) {
+    return clamp(1.6 - 3.2 * pixel / size, 0.0, 1.0);
+}
+#include "meadow.glsl"
+layout(location = 4) out vec3 v_shade;  // how much of the sun the clouds let through; how much snow lies here and its bumps (weather_scene.glsl)
+layout(location = 5) out vec3 v_keep;   // so much of a colour comes through the air ...
+layout(location = 6) out vec3 v_air;    // ... and this is added on the way
+#endif
 
 layout(location = 0) out vec3 v_normal;
 layout(location = 1) out vec3 v_color;
@@ -30,21 +56,39 @@ void main() {
     uint packed_turn = uint(in_at.w * 65535.0 + 0.5);
     float turn = float(packed_turn >> 8) * (6.2831853 / 256.0);
     float rank = float(packed_turn & 255u) / 255.0;
+#ifdef FAR
+    vec3 foot = vec3(pc.offset_fog_start.x + in_at.x * 16.0 - 3.0, in_at.y * 655.35, pc.offset_fog_start.z + in_at.z * 16.0 - 3.0);
+    float sight = abs(pc.wind.w);
+    vec2 thin = pc.wind.w > 0.0 ? BLADES : LEAVES;
+    float looks = length(foot - pc.cam_fog_end.xyz) * sight;
+    float go = min(thin.x * pow(max(1.0 - rank, 0.001), -1.0 / thin.y), RIM * sight * (0.82 + 0.18 * rank));
+    float f = min(clamp((go - looks) / (0.2 * go), 0.0, 1.0), clamp(2.0 * pc.offset_fog_start.y - 1.0 + rank, 0.0, 1.0));
+    float wider = pc.wind.w > 0.0 ? clamp(pow(looks / thin.x, 0.5 * thin.y), 1.0, 4.0) : 1.0;
+#else
     vec3 foot = vec3(pc.offset_fog_start.x + in_at.x * 16.0 - 3.0, pc.offset_fog_start.y + in_at.y * 655.35, pc.offset_fog_start.z + in_at.z * 16.0 - 3.0);
     float end = pc.wind.w;
     float f = clamp((end * (0.55 + 0.45 * rank) - length(foot - pc.cam_fog_end.xyz)) / (0.14 * end), 0.0, 1.0);
+#endif
     if (f <= 0.0) {
         gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
         v_normal = vec3(0.0, 1.0, 0.0);
         v_color = vec3(0.0);
         v_rel = vec3(0.0);
         v_mat = 0.0;
+#ifdef LIGHT_HERE
+        v_shade = vec3(1.0, 0.0, 0.0);
+        v_keep = vec3(0.0);
+        v_air = vec3(0.0);
+#endif
         return;
     }
     float size = floor(in_tint.a * 255.0 + 0.5) * 0.01;
     float cs = cos(turn);
     float sn = sin(turn);
     vec3 p = in_pos * (size * f);
+#ifdef FAR
+    p.xz *= wider;
+#endif
     vec3 world = foot + vec3(p.x * cs + p.z * sn, p.y, -p.x * sn + p.z * cs);
     // the wind: a slow swell that runs over the field, and a quicker shiver
     vec2 at = world.xz + pc.wind.yz;
@@ -74,4 +118,20 @@ void main() {
     int mat = int(v_mat + 0.5);
     v_color = mat == 18 || mat == 19 ? in_color.rgb * in_tint.rgb * 1.275 : in_color.rgb;
     v_rel = world - pc.cam_fog_end.xyz;
+#ifdef LIGHT_HERE
+    vec3 l = pc.light_ambient.xyz;
+    vec3 w = world + vec3(lk.origin.x, 0.0, lk.origin.y);
+    v_color = lk_linear(v_color);
+    if (mat == 18) {
+        v_color = meadow(v_color, w.xz, length(v_rel) * 0.0015 * sight, lk_noise(w.xz + 11.0, 4.0));
+    }
+    v_shade = vec3(lk_cloud_shade(w, l), 0.0, 0.0);
+    if (day.air.y > 0.0) {
+        float start = mat == 18 ? 0.0 : 0.15; // grass and leaves, as in wx_surface
+        v_shade.y = wx_lying(w.xz, length(v_rel) * 0.0015 * sight, clamp((day.air.y - start) / (1.0 - start), 0.0, 1.0));
+        v_shade.z = lk_noise(w.xz, 2.0) - 0.5;
+    }
+    v_air = lk_haze(vec3(0.0), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w);
+    v_keep = lk_haze(vec3(1.0), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w) - v_air;
+#endif
 }

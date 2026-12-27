@@ -2,14 +2,15 @@
 # Films a scene (docs/design/scenes.md): plays it offscreen, no window, with its sound, and writes a film and a contact sheet. The same file gives the same film.
 # Usage (Git Bash, after tools/build-vk-rustc.sh; needs ffmpeg): bash tools/film.sh FILE.scene [NAME]     writes build/films/NAME.mp4 and NAME.png (NAME: the file's)
 #   SHEET=1        only a quick look: 10 pictures a second, small, no sound; NAME-look.mp4 and NAME-look.png. Begin with this
-#   FINAL=1        the film itself, slowly (about a second a picture): nothing pops up, detail far off, 4 samples a pixel, blur by movement
-#                  (offline.rs; SUPER=2 and BLUR=5 are its parts, OFFLINE=1 only what does not pop)
+#   FINAL=1        the film itself, slowly (about a second a picture): nothing pops up, detail far off, 4 samples a pixel
+#                  (offline.rs; SUPER=2 is its part, OFFLINE=1 only what does not pop)
+#   BLUR=5         blur by movement, as behind a film camera's shutter: on by itself but for SHEET=1 (and FPS=40, which it does not go into); BLUR=1: none
 #   FROM=4 TO=9    only these seconds (what is before them is played, not kept)     FPS=50  pictures a second: 50, 40, 25, 20, 10
 #   SIZE=1920x1080 the picture; 1920x804 is the wide format (2.39 to 1)             TILES=20  pictures in the sheet
 #   LOG=1          a line each second with where everybody is, in metres of the scene     NAME=value after NAME goes to the program
 #   A mistake in the file: every bad line with its number, and exit status 1.
-[ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
-[ $# -ge 1 ] || { sed -n '3,10p' "$0" >&2; exit 2; }
+[ "$1" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
+[ $# -ge 1 ] || { sed -n '3,11p' "$0" >&2; exit 2; }
 set -e
 linux() { case "$1" in [A-Za-z]:*) echo "/mnt/$(echo "${1:0:1}" | tr 'A-Z' 'a-z')${1:2}" ;; *) echo "$1" ;; esac; }
 [ -f "$1" ] || { echo "film: no file $1" >&2; exit 2; }
@@ -22,7 +23,8 @@ hold=60
 sound=1
 if [ "$SHEET" = 1 ]; then name=$name-look; FPS=${FPS:-10}; SIZE=${SIZE:-960x540}; hold=30; sound=0; fi
 fps=${FPS:-50}
-if [ "$FINAL" = 1 ]; then SUPER=${SUPER:-2}; BLUR=${BLUR:-5}; OFFLINE=1; fi
+if [ "$FINAL" = 1 ]; then SUPER=${SUPER:-2}; OFFLINE=1; fi
+[ "$SHEET" = 1 ] || [ "$fps" = 40 ] || BLUR=${BLUR:-5}
 export SUPER=${SUPER:-1} BLUR=${BLUR:-1}
 SIZE=${SIZE:-1920x1080}
 drawn=$((${SIZE%x*} * SUPER))x$((${SIZE#*x} * SUPER))
