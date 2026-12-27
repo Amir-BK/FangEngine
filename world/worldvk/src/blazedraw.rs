@@ -107,9 +107,11 @@ impl Blaze {
         for (k, f) in self.show.flames.iter().enumerate().filter(|f| f.0 % every == 0) {
             let at = place(game, f.at);
             let (high, half) = ((f.high * 0.01) as f32, (f.half * 0.01) as f32);
-            for i in 0..3 {
-                let part = (t * (1.5 + 0.13 * ((k % 5) as f32)) + k as f32 * 0.37 + i as f32 / 3.0) % 1.0;
-                dot(at + Vec3::new(0.3 * half * sin(t * 7.0 + k as f32), part * high, 0.3 * half * sin(t * 6.0 + k as f32 * 2.3)), half * (1.0 - part * 0.8), Color::rgb(255, (112.0 - 70.0 * part) as u8, (34.0 - 14.0 * part) as u8));
+            // (small ones, as burning petrol's: a few in the width of a tongue)
+            for i in 0..6 {
+                let part = (t * (1.5 + 0.13 * ((k % 5) as f32)) + k as f32 * 0.37 + i as f32 / 6.0) % 1.0;
+                let side = 0.7 * half * sin(i as f32 * 2.39996 + k as f32);
+                dot(at + Vec3::new(side + 0.2 * half * sin(t * 7.0 + k as f32), part * high, 0.7 * half * sin(i as f32 * 4.1 + k as f32 * 2.3)), (half * 0.45).min(0.16) * (1.0 - part * 0.8), Color::rgb(255, (112.0 - 70.0 * part) as u8, (34.0 - 14.0 * part) as u8));
             }
         }
     }
