@@ -78,6 +78,12 @@ pub fn run(c: &mut Check) {
         ok = ok && v.z > WATER_Y && (v.stack.item == item::BERRIES || v.stack.item == item::MUSHROOMS);
     }
     c.line(ok, "wildlife and forage placed on dry ground in the countryside");
+    // as a life begins: no animals, and the same patches
+    let mut none = Wildlife::without_animals();
+    let mut left = Loot::new(s.seed);
+    none.step(&g.world, &p, s.seed, 0.016, false, &mut left);
+    let same = left.ground.len() == loot.ground.len() && left.ground.iter().zip(loot.ground.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.stack.item == b.stack.item);
+    c.line(same && none.animals.is_empty() && s.wildlife.animals.is_empty(), "a life has no animals for now, and its forage lies where it does with them");
     loot.ground.clear();
     p.x += 12000.0;
     w.step(&g.world, &p, s.seed, 0.016, false, &mut loot);
