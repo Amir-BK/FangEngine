@@ -2,7 +2,7 @@
 
 Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules. Added on 27 December: buildings and vehicles are to be destroyed by collisions, and there are to be grenades and other explosives.
 
-**Status:** D1 (trees) is built and waits for the owner; D2 (houses) is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
+**Status:** D1 (trees), D2 (houses) and D3 (collisions) are in `master` since 27 December 2026; D4 (explosives) is built and waits for the owner; what a falling tree does to a house is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
 ## The idea
 
@@ -117,7 +117,7 @@ Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y
   room with 49 km/h left and can back out through its hole. Runs at siding until the engine is dead: 4, pickup and SUV 5, police 3, sports car 2, truck 12.
 - **Its ends keep what they ran into.** From 0.08 lost at one end that is dented and one of its lamps broken, from 0.3 it is crumpled and both are; the light on the road goes with them. A car that was only shot looks scratched and dusty. The plain look shows none of it.
 - **A fence costs 0.012**, not 0.02: 30 m of it were 0.3 of a car.
-- **A car that burns is not boarded any more.** Who sits in one is told, has three seconds and then loses 4 of 100 a second for the rest of the 20. In the arcade game nothing goes up yet: that comes with the explosives.
+- **A car that burns is not boarded any more.** Who sits in one is told, has three seconds and then loses 4 of 100 a second for the rest of the 20. Where the mode has `tanks` (all but hardcore) it goes up five seconds after its engine died ("Explosives", below).
 - **Standing cars** that are run into or shot are harmed like the others, and become cars that were left there: half an hour later, with nobody near, a whole one is parked there again.
 - **Cost:** 0.003 ms a step away from houses, 0.04 ms at a wall.
 - Open: only standing cars are harmed by shots, a driven one is not; what is thinner than the gap between two feelers of the car's front (a junction's post) can slip through it; the engine that dies and the fire have no sound of their own.
@@ -145,6 +145,27 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 - **People who are not players** run from one that lies near them. Zombies do not know what it is.
 - **The one who stands near** is dazed: the picture shakes, and everything sounds dull for 3 s.
 - A petrol bomb comes with the fire, in the next part: it needs what burns.
+
+**As built** (27 December 2026). The rules and all numbers: `survival/src/blast.rs`; what is thrown, laid and lit, and what a blast meets: `worldlib/src/survive_blast.rs`; flash, fire, dust, smoke and scorched ground: `worldvk/src/blastdraw.rs`, all worked out from the blast's age; the sounds:
+`sounds/blast.patch`. Checks: `survivalcheck blast blastsounds`. In the console `boom grenade X Y` (or `pipe`, `charge`, `gas`, `fuel`, `crash`; `up 60`, `in 3`) lets one go up, `give grenade 5` fills the bag.
+
+| | Kills a person or a walker / a soldier / a brute, to | Hole in siding / render / brick / concrete, pieces wide x high | A common car beside it |
+|---|---|---|---|
+| Grenade | 3 m / 1.1 m / not | 4x2 / 3x2 / none / none | loses 0.7 |
+| Pipe bomb | 4.5 m / 2.7 m / not | 5x3 / 4x3 / 3x2 / none | dead |
+| Charge | 6.9 m / 6.3 m / 3.5 m | 8x3 / 7x3 / 8x3 / 6x3 | dead |
+| Gas bottle | 5 m / 3.3 m / not | 6x3 / 5x3 / 5x3 / 4x2 | dead |
+| Petrol pump, car | 3.6 m / 1.2 m / not | 4x3 / 3x3 / 3x2 / none | loses 0.9 |
+
+- **Four charges bring a home down**, of wood, render or brick, by the house's own rule.
+- **One a step.** What a blast sets off waits its turn, so ten gas bottles in a row go up one after another in a second, and none costs a frame. The step in which a charge goes up between two houses with 40 zombies near takes 1 to 2 ms; the picture of a blast 0.1 to 0.3 ms.
+- **A charge is laid with G** like everything else, not with E. It beeps, faster and faster; a pipe bomb's fuse spits, and zombies within 24 m leave what they are at and run to it.
+- **Where they are:** 47 grenades in a hundred barracks, 10 in a hundred police stations, in every second hut of an airfield's store and one time in five a charge, on every eighth dead soldier; gas bottles 1.3 to a hundred rooms, in kitchens and the back rooms of shops. In a round of the royale about ten grenades, two charges and a gas
+  bottle to a hundred rooms.
+- **In hardcore** half as many of all of it, no pipe bombs, no arc in the picture while G is held, and a burning car only burns out. (My proposal; the owner has not said yet what hardcore is to have.)
+- **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into goes up, once, burns for half a minute and stays there as a black hull.
+- **None in a shared world**: not on the ground, not in a crate, not on the dead.
+- Open: no button for G on a gamepad; no switch for the shaking picture; the light of a blast goes through walls.
 
 ## Fire
 
