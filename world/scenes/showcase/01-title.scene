@@ -1,0 +1,14 @@
+# Night becomes morning over the airfield in ten seconds, and the title comes out of the runway. 14 s.
+island dead-signal km 10
+origin airfield
+time 04:40
+weather windy
+length 14
+path in -70 9 up 1, -40 7 up 2.6, -10 4 up 6
+
+text "FANG ENGINE" at 95 0 face 180 high 13 deep 3.5 from 2 rise 6
+
+at 0 clouds 40
+at 0 time 07:10 over 11
+
+shot 0 to 14 on in look 95 0 up 7 lens 26 ease

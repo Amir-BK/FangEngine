@@ -917,10 +917,18 @@ impl Stage {
         let shot = &self.scene.shots[self.scene.shot_at(self.time)?];
         let u = ((self.time - shot.from) / (shot.to - shot.from)).max(0.0).min(1.0);
         let u = if shot.ease { u * u * (3.0 - 2.0 * u) } else { u };
+        let mut roll = shot.roll * RAD;
         let (at, ahead) = match shot.stand {
             Stand::Still(s) => (self.now(npcs, world, s, false), [self.axis[0], self.axis[1], 0.0]),
             Stand::On(p) => {
                 let s = u * self.paths[p].length();
+                if shot.bank > 0.0 {
+                    // (looked at over a second of the way, so that it comes and goes softly)
+                    let v = self.paths[p].length() / (shot.to - shot.from);
+                    let (a, b) = (self.paths[p].way(s - 0.5 * v, 0.5 * v), self.paths[p].way(s + 0.5 * v, 0.5 * v));
+                    let turn = js_atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+                    roll += js_atan2(v * turn, G).max(-0.7).min(0.7) * shot.bank;
+                }
                 (self.paths[p].at(s), self.paths[p].way(s, 2.0 * M))
             }
             Stand::Ride(who, off) => {
@@ -957,6 +965,13 @@ impl Stage {
         // the thin lens's circle for a point infinitely far off, of a frame 36 mm wide (the shader does the rest of it, by distance)
         let sharp_mm = (sharp / M * 1000.0).max(mm * 1.5);
         let blur = if shot.aperture > 0.0 { mm * mm / (shot.aperture * (sharp_mm - mm)) / (2.0 * HALF_FRAME) } else { 0.0 };
+        if shot.tilt != 0.0 {
+            let flat = (way[0] * way[0] + way[1] * way[1]).sqrt().max(1.0e-6);
+            let up = js_atan2(way[2], flat) + shot.tilt * RAD;
+            let whole = (flat * flat + way[2] * way[2]).sqrt();
+            let k = whole * js_cos(up) / flat;
+            way = [way[0] * k, way[1] * k, whole * js_sin(up)];
+        }
         if shot.shake > 0.0 {
             // a hand's: slow and a little quicker, never the same twice in a minute
             let k = shot.shake * 0.0022 * (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt();
@@ -965,7 +980,7 @@ impl Stage {
             let side = wave(1.31, 2.93, 0.4) * k;
             way = [way[0] - way[1] / flat * side, way[1] + way[0] / flat * side, way[2] + wave(1.07, 3.41, 2.1) * k];
         }
-        Some((Eye { at: at, way: way, roll: shot.roll * RAD }, Lens { mm: mm, blur: blur, focus: sharp_mm / 1000.0 * M }))
+        Some((Eye { at: at, way: way, roll: roll }, Lens { mm: mm, blur: blur, focus: sharp_mm / 1000.0 * M }))
     }
 
     // A place of the world in metres of the scene.
@@ -1116,6 +1131,9 @@ impl Game {
             let angle = st.angle(face);
             let on = ground_there(&mut self.world, at[0], at[1]);
             let high = at[2] - on > 0.5 * M;
+            if let Some(w) = st.lacks {
+                return Err(format!("this island has no {}, which a line names", w));
+            }
             if kind == BOAT && self.world.water(at[0], at[1]) - self.world.footing(at[0], at[1]) < boatmodel::hull(st.scene.vehicles[i].looks[0]).draught as f64 {
                 return Err(format!("the water is not deep enough for {} where it is to be", st.scene.vehicles[i].name));
             }
@@ -1257,6 +1275,7 @@ impl Game {
             if !st.played() {
                 s.needs = Needs::new(); // whoever is not there does not starve
                 s.dead = false;
+                s.torch = false; // (nor has a torch in the picture)
             }
             self.survival = Some(s);
         }

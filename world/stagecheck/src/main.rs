@@ -127,6 +127,11 @@ fn lens(t: &mut Tally) {
 }
 
 fn start(text: &str) -> Game {
+    start_in(text, false)
+}
+
+// `whole`: with the sea, the roads and the places of the island.
+fn start_in(text: &str, whole: bool) -> Game {
     let scene = match stagefile::read(text) {
         Ok(s) => s,
         Err(e) => {
@@ -134,8 +139,12 @@ fn start(text: &str) -> Game {
             std::process::exit(1);
         }
     };
-    let mut g = Game::with_options(6, true, true, false);
+    let mut g = Game::with_options(6, true, true, whole);
     g.stage_island(&scene);
+    if whole {
+        g.set_sea(true);
+        g.set_roads(true);
+    }
     g.npcs_on = true;
     g.enable_survival();
     if let Err(e) = g.begin_stage(scene) {
@@ -433,6 +442,56 @@ fn sample(m: &Batch, lines: &[[f32; 4]]) -> (f32, u32) {
     (inside as f32 * dx * dy, doubled)
 }
 
+// The hour and the sky, a boat, a bicycle, somebody who jumps, letters, and what the console is asked for.
+fn more(t: &mut Tally) {
+    let mut g = start_in("island film-one km 3\norigin airfield\ntime 23:00\nweather clear\nlength 40\npath sail village 180 -40, village 190 20, village 170 60\npath over -500 0 up 420, 500 0 up 420\npath street -30 0, 0 0, 20 5, 30 25\nvehicle tub motorboat at village 180 -40\nvehicle an plane at -500 0 up 420\nvehicle bike bicycle at -30 0\nperson pat in tub seat 0\nperson joe in an seat 1\nperson rob in bike\ntext \"HELLO, WORLD\" at 0 0 up 2 high 4 from 1 to 9 rise 2\nat 0 an drive over speed 160 through\nat 0 bike drive street speed 45 through\nat 0 tub drive sail speed 30\nat 0 time 02:00 over 10\nat 2 weather storm\nat 2 joe jump open 250 to 0 0\nat 3 do place bench {10 0} turn {face 90}\nat 3 clouds 9\nshot 0 to 40 at 0 -20 up 3 look 0 0\n", true);
+    let step = Input::idle(0.05);
+    let (mut told, mut hours, mut asked): (Vec<String>, Vec<(f64, u32)>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
+    let mut lean = 0.0f64;
+    let mut haste = 0.0f64;
+    let day = g.survival.as_ref().map_or(0, |s| s.clock.day);
+    for f in 0..(60 + 40 * 20) {
+        g.update(&step);
+        g.update_horde(&step);
+        if f < 60 {
+            continue;
+        }
+        let line = match g.stage.as_mut() {
+            Some(s) => {
+                asked.append(&mut s.wants);
+                haste = haste.max(s.haste());
+                for v in s.convoy.rolling.iter().filter(|v| v.kind == worldlib::fleet::BIKE) {
+                    lean = lean.max(v.roll);
+                }
+                String::new()
+            }
+            None => String::new(),
+        };
+        told.push(g.stage.as_ref().map_or(line, |s| s.told_line(&g)));
+        hours.push(g.survival.as_ref().map_or((0.0, 0), |s| (s.clock.hour, s.clock.day)));
+    }
+    let even = (1..200).all(|k| {
+        let d = hours[k].0 - hours[k - 1].0;
+        let d = if d < 0.0 { d + 24.0 } else { d };
+        d >= 0.0 && d < 0.05
+    });
+    t.line(even && (hours[205].0 - 2.0).abs() < 0.02 && hours[205].1 == day + 1, &format!("the hour glides over midnight: {:.2} on the next day", hours[205].0));
+    t.line(g.skies.as_ref().map_or(false, |s| s.word() == "storm" && s.rain > 0.9), "the weather becomes another");
+    t.line(haste > 8.9, "the clouds go faster");
+    let at = |seconds: usize, name: &str| unit(&told[seconds * 20], name);
+    t.line(at(1, "joe").2 == "in an seat 1" && at(4, "joe").2 == "falls" && at(12, "joe").2 == "under its canopy", "somebody jumps, falls and opens a parachute");
+    let end = told.iter().skip(80).position(|l| { let u = unit(l, "joe"); u.2.is_empty() && u.0 < 1.0e8 });
+    t.line(end.map_or(true, |k| k > 120), "and is not down at once");
+    t.line(at(12, "pat").2 == "in tub seat 0" && at(12, "tub").0.hypot(at(12, "tub").1) > 1.0 && at(7, "tub").2 == "30 km/h", "a boat sails its way with somebody in it");
+    t.line(lean > 0.0 && lean < 0.2 && near(&at(6, "bike"), 30.0, 25.0, 45.0), &format!("a bicycle leans a little to the right in a turn to the right ({:.2})", lean));
+    let w: Vec<&str> = asked.iter().flat_map(|l| l.split_whitespace()).collect();
+    t.line(asked.len() == 1 && w.len() == 6 && w[0] == "place" && w[2].parse::<f64>().is_ok() && w[3].parse::<f64>().is_ok() && w[5].parse::<f64>().map_or(false, |d| d >= 0.0 && d < 360.0), &format!("the console is asked in its own units: {}", asked.join("; ")));
+    t.line(g.stage.as_ref().map_or(false, |s| s.scene.texts.len() == 1 && s.scene.texts[0].text == "HELLO, WORLD"), "words in quotes are one, with their comma");
+    for bad in ["text HELLO at 0 0", "at 1 do", "at 1 do place bench {1", "at 1 time 25:00", "origin nowhere", "person port at 0 0", "vehicle b bicycle at 0 0 paint 7"] {
+        t.line(stagefile::read(bad).is_err(), &format!("refused: {}", bad));
+    }
+}
+
 fn main() {
     let mut t = Tally { failures: 0 };
     file(&mut t);
@@ -441,6 +500,7 @@ fn main() {
     play(&mut t);
     player(&mut t);
     zombies(&mut t);
+    more(&mut t);
     letters(&mut t);
     if t.failures > 0 {
         println!("{} FAILED", t.failures);

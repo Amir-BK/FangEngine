@@ -1,0 +1,13 @@
+# In the game's own way: somebody takes a house and boards up its window, by his own head and with the game's own boards. 16 s.
+# (What he does by himself changes when the camera or anybody else is put elsewhere: look at it again; LOG=1 says where he goes.)
+island dead-signal km 10
+origin town
+time 16:00
+weather windy
+lights on
+length 16.4
+person bob at 6 4 role builder level elite
+person cat at 0 0 role builder
+at 0 bob live
+shot 0 to 6 at 30 -30 up 14 look bob lens 35
+shot 6 to 16.4 ride bob -6 -4 3 look bob lens 28

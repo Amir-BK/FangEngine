@@ -201,7 +201,9 @@ pub struct Shot {
     pub aperture: f64,      // 0: everything is sharp
     pub focus: [Focus; 2],  // the same
     pub pans: Option<Spot>, // what it looks at in the end, when that is something else
+    pub tilt: f64, // degrees up from what it looks at
     pub roll: f64,
+    pub bank: f64, // on a path: how far it lies into the bends, 1 as an aircraft would
     pub shake: f64,
     pub ease: bool,
 }
@@ -215,6 +217,7 @@ pub struct Scene {
     pub edits: Option<String>,
     pub time: Option<String>,
     pub weather: Option<String>,
+    pub lights: bool, // street lamps and windows, which are dark in the game (the power is out)
     pub length: f64,
     pub points: Vec<(String, Spot)>,
     pub paths: Vec<Line>,
@@ -636,7 +639,7 @@ fn shot_of(w: &mut Words, n: &Names) -> Read<Shot> {
         }
         _ => return wanted("where the camera is (at, on, ride)", Some(word)),
     };
-    let mut s = Shot { from: from, to: to, stand: stand, look: None, lens: [35.0, 35.0], aperture: 0.0, focus: [Focus::Seen; 2], pans: None, roll: 0.0, shake: 0.0, ease: false };
+    let mut s = Shot { from: from, to: to, stand: stand, look: None, lens: [35.0, 35.0], aperture: 0.0, focus: [Focus::Seen; 2], pans: None, tilt: 0.0, roll: 0.0, bank: 0.0, shake: 0.0, ease: false };
     while let Some(word) = w.next() {
         match word {
             "look" => {
@@ -652,10 +655,12 @@ fn shot_of(w: &mut Words, n: &Names) -> Read<Shot> {
                 let a = n.sharp(w)?;
                 s.focus = [a, if w.takes("to") { n.sharp(w)? } else { a }];
             }
+            "tilt" => s.tilt = w.num("degrees up", -89.0, 89.0)?,
             "roll" => s.roll = w.num("degrees", -180.0, 180.0)?,
+            "bank" => s.bank = w.num("a share of an aircraft's bank", 0.0, 2.0)?,
             "shake" => s.shake = w.num("a shake", 0.0, 20.0)?,
             "ease" => s.ease = true,
-            _ => return wanted("look, lens, aperture, focus, roll, shake or ease", Some(word)),
+            _ => return wanted("look, lens, aperture, focus, tilt, roll, bank, shake or ease", Some(word)),
         }
     }
     Ok(s)
@@ -672,6 +677,7 @@ impl Scene {
             edits: None,
             time: None,
             weather: None,
+            lights: false,
             length: 0.0,
             points: Vec::new(),
             paths: Vec::new(),
@@ -749,6 +755,13 @@ impl Scene {
             }
             "weather" => {
                 self.weather = Some(weather_of(w)?);
+            }
+            "lights" => {
+                let on = w.word("on or off")?;
+                if on != "on" && on != "off" {
+                    return wanted("on or off", Some(on));
+                }
+                self.lights = on == "on";
             }
             "length" => self.length = w.num("seconds", 0.1, LONGEST)?,
             "point" => {
@@ -890,7 +903,7 @@ impl Scene {
                 }
                 self.shots.push(s);
             }
-            _ => return wanted("island, origin, edits, time, weather, length, point, path, person, vehicle, zombies, player, at, text or shot", Some(what)),
+            _ => return wanted("island, origin, edits, time, weather, lights, length, point, path, person, vehicle, zombies, player, at, text or shot", Some(what)),
         }
         w.end()
     }
