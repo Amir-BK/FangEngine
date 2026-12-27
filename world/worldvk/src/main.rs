@@ -1342,6 +1342,14 @@ fn follow_clock(day: &mut daylight::Daylight, game: &Game, look: bool) {
     }
 }
 
+// How far the buildings of the richer look have gone down (worldlib's upkeep.rs): what FANG_DECAY=0 to 100 says, or else the mode.
+fn age_buildings(game: &mut Game) {
+    let decay = env_number("FANG_DECAY").map_or(game.mode.decay, |n| n.max(0).min(100) as u8);
+    if game.world.is_rich() && decay != game.world.decay() {
+        game.world.set_decay(decay);
+    }
+}
+
 // A non-negative number from an environment variable, if it is set and is one.
 fn env_number(name: &str) -> Option<i64> {
     match std::env::var(name) {
@@ -1495,10 +1503,6 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     game.onslaught.set_planar(planar_asked());
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
-        // FANG_DECAY=0 to 100: how far the buildings have gone down, from well kept to left for years (worldlib's upkeep.rs)
-        if let Some(n) = env_number("FANG_DECAY") {
-            game.world.set_decay(n.max(0).min(100) as u8);
-        }
         game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
@@ -1617,6 +1621,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
         game.mode = if undead { survival::mode::ZOMBIE_ROYALE } else if royale { survival::mode::ROYALE } else if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        age_buildings(&mut game);
         // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
         game.ballistics = match settings {
             Some(st) => st.ballistics_now(),
@@ -1652,6 +1657,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             let t = if env_time.is_some() { env_time } else { preset_time };
             s.set_clock(t, std::env::var("FANG_DAY").ok());
         }
+    } else {
+        age_buildings(&mut game);
     }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
     if game.cars.is_some() && settings::full("FANG_BIKES", false) {
@@ -2841,14 +2848,15 @@ fn open_session(
     }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
-            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={}",
+            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={} decay={}",
             settings.summary(),
             if game.cars.is_some() { 1 } else { 0 },
             if game.world.houses { 1 } else { 0 },
             if game.world.relief { 1 } else { 0 },
             if game.survival.is_some() { game.mode.key } else { "none" },
             if game.survival.as_ref().map(|s| s.ballistics).unwrap_or(false) { 1 } else { 0 },
-            if game.survival.as_ref().map(|s| s.mode.blueprint_build).unwrap_or(false) { 1 } else { 0 }
+            if game.survival.as_ref().map(|s| s.mode.blueprint_build).unwrap_or(false) { 1 } else { 0 },
+            game.world.decay()
         );
     }
     let mut outcome = SessionOutcome::Quit;
