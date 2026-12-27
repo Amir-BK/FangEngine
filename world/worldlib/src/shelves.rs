@@ -10,6 +10,7 @@ use survival::loot;
 use worldgen::furnish::{front_of, Piece, REMOVED};
 use worldgen::houseplan::HousePlan;
 
+use crate::clutter::Keep;
 use crate::doors;
 pub use crate::doorways::score_of;
 use crate::doorways::{DoorName, Seeker, FACING};
@@ -279,6 +280,28 @@ impl Shelves {
         self.opened.iter().any(|o| o.0 == hx && o.1 == hy && o.2 == key)
     }
 
+    // The seed the things of a house are laid out from; none while a shared world's server has not said.
+    pub fn seed_of(&self, world: &World, spec: &HouseSpec) -> Option<u32> {
+        let lot = (spec.lcx.to_bits(), spec.lcy.to_bits());
+        if self.shared { self.told.iter().find(|t| t.lot_x == lot.0 && t.lot_y == lot.1).map(|t| t.seed) } else { Some(house_seed(self.seed, world, spec)) }
+    }
+
+    // Every thing of a house as it is laid out, whether it has been taken or not.
+    pub fn laid(&self, seed: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, out: &mut Vec<Thing>) {
+        let table = if self.round { round_table(seed, plan) } else if self.shared || self.arms { Table::Arms } else { Table::Plain };
+        lay_house_by(seed, h, plan, pieces, &self.bounds, table, out);
+    }
+
+    // What a house's clutter keeps clear of: the places its things are laid, by their size.
+    pub fn keep_off(&self, things: &Vec<Thing>, out: &mut Vec<Keep>) {
+        for n in 0..things.len() {
+            let t = things[n];
+            let b = self.bounds[t.stack.item as usize];
+            let half = (b.x1 - b.x0).max(b.y1 - b.y0) * 0.5 * t.scale;
+            out.push(Keep { x: t.x, y: t.y, z0: t.z, z1: t.z + t.tall, r: 10.0 + half });
+        }
+    }
+
     // Lays out the things of the open houses round (x, y), those that are new or whose furniture has changed, and forgets those of houses
     // that are gone.
     pub fn keep(&mut self, world: &World, x: f64, y: f64) {
@@ -314,11 +337,8 @@ impl Shelves {
                     }
                     let mut things: Vec<Thing> = Vec::new();
                     let lot = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
-                    let seed = if self.shared { self.told.iter().find(|t| t.lot_x == lot.0 && t.lot_y == lot.1).map(|t| t.seed) } else { Some(house_seed(self.seed, world, &h.spec)) };
-                    if let Some(seed) = seed {
-                        let plan = &world.plans[at].plan;
-                        let table = if self.round { round_table(seed, plan) } else if self.shared || self.arms { Table::Arms } else { Table::Plain };
-                        lay_house_by(seed, h, plan, &world.plans[at].pieces, &self.bounds, table, &mut things);
+                    if let Some(seed) = self.seed_of(world, &h.spec) {
+                        self.laid(seed, h, &world.plans[at].plan, &world.plans[at].pieces, &mut things);
                     } else if !self.asked.iter().any(|a| a.0 == lot.0 && a.1 == lot.1) {
                         self.asked.push((lot.0, lot.1, ASK_AGAIN));
                         self.ask.push(lot);

@@ -93,6 +93,7 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod clutterdraw; // what lies about in the open houses near the camera
 mod invdraw; // survival: the inventory window on the screen (worldlib's invwin),
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
@@ -657,6 +658,7 @@ struct Scene {
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
+    clutter: clutterdraw::ClutterDraw,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
     ribbon: Vec<Vertex>,
@@ -723,6 +725,7 @@ impl Scene {
             horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
+            clutter: clutterdraw::ClutterDraw::new(),
             bones: Vec::new(),
             batch: Vec::new(),
             ribbon: Vec::new(),
@@ -1168,6 +1171,7 @@ impl Scene {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
+        self.clutter.draw(gpu, game);
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
