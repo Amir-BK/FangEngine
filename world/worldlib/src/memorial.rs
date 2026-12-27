@@ -8,7 +8,7 @@ use worldgen::outposts::Site;
 use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_POLE};
-use crate::shapes::{link, prism, pt, quad_pts, tri_pts, Local};
+use crate::shapes::{link, prism, pt, quad_pts, tri_pts};
 
 struct Figure {
     x: f64,
@@ -63,30 +63,23 @@ impl Figure {
     fn sculpt(&self, b: &mut Batch, pal: &Pal) {
         let stone = pal.hex(0xd2ccbb);
         let fold = pal.hex(0xb7b2a4);
-        let shade = pal.hex(0x979383);
         let p = |x,y,h| self.at(x,y,h);
-        let (fx, fy) = (self.face.0 as f32, self.face.1 as f32);
-        let frame = Local { origin: p(0.0,0.0,0.0), front: Vec3::new(fx,0.0,fy),
-            side: Vec3::new(fy,0.0,-fx), up: Vec3::new(0.0,1.0,0.0) };
-        // A stride, the front knee just breaking through the folds.
-        for (x,y) in [(-21.0,-11.0),(22.0,12.0)] {
-            frame.oval(b, p(x,y+4.0,3.0), 146.0, 48.0, 61.0, stone);
-            link(b, p(x,y,3.0), p(x*0.82,y+3.0,39.0), 46.0, 77.0, stone);
-            frame.oval(b, p(x*0.82,y+3.0,39.0), 82.0, 84.0, 77.0, stone);
-            link(b, p(x*0.82,y+3.0,39.0), p(x*0.36,1.0,81.0), 78.0, 117.0, stone);
-        }
+        let figure = crate::statues::Cast {
+            pose: crate::statues::SWORD, origin: p(0.0,0.0,0.0),
+            front: Vec3::new(self.face.0 as f32,0.0,self.face.1 as f32), scale: 0.1,
+            base: pal.hex(0xdcd6c6), shadow: pal.hex(0x696456),
+        };
+        figure.draw(b);
+        // Pleats sweep round the leading boot and gather under the belt.
         self.cast(b, &[
-            [-7.0,-7.0,-0.2,36.0,21.0,0.27,-0.32],
-            [-8.0,-8.0,20.0,38.0,23.0,0.28,-0.17],
-            [-6.0,-5.0,42.0,35.0,24.0,0.23,0.0],
-            [-4.0,-3.0,61.0,28.0,20.0,0.18,0.14],
-            [-1.0,-1.0,81.0,22.0,16.0,0.12,0.25],
-            [-2.0,0.0,98.0,15.0,11.0,0.09,0.42],
-            [-3.0,1.0,111.0,18.0,13.0,0.06,0.49],
-            [-4.0,3.0,124.0,22.0,15.0,0.05,0.58],
-            [-5.0,1.0,134.0,25.0,11.0,0.06,0.66],
-            [-6.0,0.0,140.0,17.0,9.0,0.08,0.70],
-            [-5.0,1.0,142.0,8.0,6.0,0.0,0.72],
+            [-6.0,-7.0,-0.2,36.0,22.0,0.19,-0.32],
+            [-5.0,-4.0,12.0,36.0,24.0,0.22,-0.23],
+            [-4.0,-1.0,31.0,34.0,26.0,0.23,-0.12],
+            [-2.0,2.0,48.0,32.0,25.0,0.23,0.0],
+            [-2.0,0.0,66.0,29.0,20.0,0.17,0.14],
+            [-1.0,-1.0,81.0,24.0,18.0,0.15,0.22],
+            [-1.0,0.0,95.0,18.5,15.5,0.09,0.36],
+            [-1.0,0.0,100.0,17.5,14.8,0.07,0.42],
         ],stone);
         // A windblown train. The lower edge lifts away from the back heel.
         self.cast(b, &[
@@ -100,60 +93,48 @@ impl Figure {
             [-6.0,-6.0,99.0,7.0,4.0,0.10,0.64],
         ],fold);
         // Diagonal sash and the mantle sweeping back from the sword arm.
-        for i in 0..4 {
-            let k = i as f64 * 3.7;
-            link(b,p(-22.0+k,6.0,139.0),p(-7.0+k,16.5,123.0),26.0,22.0,fold);
-            link(b,p(-7.0+k,16.5,123.0),p(11.0,5.0,96.0+k),22.0,14.0,fold);
-        }
         self.cast(b,&[
-            [-61.0,-31.0,82.0,4.0,4.0,0.2,0.0],
-            [-49.0,-24.0,98.0,27.0,11.0,0.31,0.18],
-            [-42.0,-20.0,112.0,31.0,13.0,0.27,0.32],
-            [-30.0,-12.0,124.0,24.0,13.0,0.2,0.49],
-            [-23.0,-4.0,144.0,10.0,9.0,0.18,0.58],
+            [-1.0,0.0,96.0,19.4,16.2,0.02,0.0],
+            [-1.0,0.0,100.0,18.4,15.5,0.02,0.0],
+            [-1.0,0.0,102.0,17.5,15.0,0.02,0.0],
         ],fold);
-        // Raised right arm, elbow, wrist and hand closed around the hilt.
-        frame.oval(b,p(-37.0,3.0,161.0),65.0,65.0,65.0,stone);
-        link(b,p(-20.0,0.0,133.0),p(-37.0,3.0,161.0),103.0,65.0,stone);
-        link(b,p(-36.0,3.0,158.0),p(-46.0,9.0,189.0),67.0,39.0,stone);
-        frame.oval(b,p(-47.0,10.0,192.0),52.0,70.0,52.0,stone);
-        for i in 0..4 {
-            let h = 188.0+i as f64*2.6;
-            link(b,p(-51.0,11.0,h),p(-46.0,15.0,h+0.5),15.0,15.0,stone);
+        // A single continuous sheet doubled back at the shoulder. Each
+        // section is the centre, half width and projection of a fold.
+        let sash = [
+            [-18.0,-11.0,133.0,9.0,3.0], [-17.0,-3.0,144.0,9.0,2.0],
+            [-16.0,6.0,140.0,9.0,2.0], [-12.0,12.0,131.0,9.0,3.8],
+            [-6.0,14.0,123.0,10.0,3.0], [1.5,14.0,115.0,9.0,3.0],
+            [8.0,11.0,106.0,7.0,2.3], [12.0,7.0,98.0,4.5,1.0],
+        ];
+        let pleat = |r: [f64;5], i: i32| {
+            let u = (i as f64-4.0)/4.0;
+            let h = if i % 2 == 0 { -1.0 } else { r[4] };
+            p(r[0]+u*r[3],r[1]+h-u*u*3.6,r[2]+u*3.0)
+        };
+        for j in 1..sash.len() {
+            let (a,d) = (sash[j-1],sash[j]);
+            for i in 0..8 {
+                quad_pts(b,pleat(a,i),pleat(a,i+1),pleat(d,i+1),pleat(d,i),
+                    p(a[0],-3.0,118.0),if i % 2 == 0 { stone } else { fold });
+            }
         }
-        // Open left hand with splayed fingers.
-        frame.oval(b,p(16.0,1.0,132.0),92.0,90.0,98.0,stone);
-        frame.oval(b,p(43.0,5.0,126.0),60.0,61.0,60.0,stone);
-        link(b,p(13.0,1.0,133.0),p(43.0,5.0,126.0),91.0,59.0,stone);
-        link(b,p(41.0,5.0,126.0),p(72.0,12.0,135.0),60.0,32.0,stone);
-        link(b,p(71.0,12.0,135.0),p(80.0,13.0,139.0),34.0,43.0,stone);
-        for i in 0..4 {
-            let k = i as f64;
-            link(b,p(79.0,13.0,136.0+k*1.9),p(89.0-k,14.0,137.0+k*3.1),14.0,8.5,stone);
-        }
-        link(b,p(75.0,14.0,137.0),p(77.0,17.0,146.0),19.0,11.0,stone);
-        // Head turned towards the open hand, chin lifted.
-        link(b,p(-5.0,0.0,137.0),p(-3.0,4.0,152.0),74.0,60.0,stone);
         self.cast(b,&[
-            [1.0,9.0,146.0,4.0,4.0,0.0,0.0],
-            [-1.0,6.0,151.0,8.1,8.4,0.0,0.0],
-            [-3.0,4.0,158.0,9.7,10.7,0.0,0.0],
-            [-4.0,3.0,165.0,9.6,10.0,0.0,0.0],
-            [-5.0,2.0,169.0,6.0,7.0,0.0,0.0],
-        ],stone);
-        let face = |x:f64,y:f64,h| p(-3.0+0.8*x+0.6*y,4.0-0.6*x+0.8*y,h);
-        for side in [-1.0,1.0] {
-            link(b,face(side,10.0,159.0),face(side*7.3,7.3,161.0),15.0,9.0,fold);
-            link(b,face(side*1.7,10.1,157.6),face(side*6.2,8.3,158.5),6.5,4.0,shade);
-        }
-        link(b,face(0.0,9.4,160.0),face(0.0,13.5,155.0),10.0,17.0,stone);
-        link(b,face(-3.0,10.3,151.8),face(3.0,10.3,151.8),10.0,10.0,shade);
-        frame.oval(b,p(-6.0,0.0,163.0),111.0,91.0,107.0,fold);
-        for k in 0..6 {
-            let d = k as f64;
-            link(b,p(-9.0,-1.0,166.0-d*1.5),p(-22.0,-8.0,165.0-d*3.0),45.0,32.0,fold);
-            link(b,p(-22.0,-8.0,165.0-d*3.0),p(-37.0+d,-10.0,159.0-d*2.0),32.0,4.0,fold);
-        }
+            [-72.0,-29.0,83.0,2.0,1.0,0.2,0.0],
+            [-61.0,-29.0,89.0,14.0,6.0,0.30,0.12],
+            [-48.0,-24.0,99.0,31.0,10.0,0.32,0.21],
+            [-40.0,-22.0,109.0,35.0,12.0,0.28,0.30],
+            [-36.0,-17.0,118.0,29.0,11.0,0.24,0.41],
+            [-28.0,-12.0,128.0,20.0,10.0,0.2,0.49],
+            [-22.0,-5.0,141.0,9.0,8.0,0.14,0.58],
+        ],fold);
+        // A long ribbon flows out from the knot in the hair.
+        self.cast(b,&[
+            [-33.0,-12.0,140.0,2.0,2.0,0.05,0.0],
+            [-26.0,-11.0,148.0,7.0,4.0,0.25,0.1],
+            [-21.0,-10.0,154.0,8.0,5.0,0.18,0.2],
+            [-15.0,-10.0,161.0,6.0,4.0,0.12,0.3],
+            [-11.0,-9.0,164.0,3.0,2.0,0.08,0.4],
+        ],fold);
         // A tapered steel blade with a central ridge on each face.
         b.mat = MAT_PLAIN;
         let steel = pal.hex(0xc3c6bf);
@@ -161,7 +142,10 @@ impl Figure {
         let grip = pal.hex(0x736c5c);
         let blade = |x:f64,y:f64,h:f64| p(-47.0+x-(h-192.0)*0.085,10.0+y,h);
         link(b,blade(0.0,0.0,179.0),blade(0.0,0.0,203.0),22.0,22.0,grip);
+        link(b,blade(0.0,0.0,178.0),blade(0.0,0.0,181.0),28.0,33.0,steel);
+        link(b,blade(0.0,0.0,181.0),blade(0.0,0.0,183.0),33.0,22.0,grip);
         link(b,blade(-13.0,0.0,202.0),blade(13.0,0.0,204.0),23.0,23.0,grip);
+        link(b,blade(0.0,0.0,200.0),blade(0.0,0.0,206.0),34.0,42.0,steel);
         for s in [-1.0,1.0] {
             for r in [-1.0,1.0] {
                 let a = blade(0.0,s*1.9,202.0);
