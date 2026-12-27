@@ -606,11 +606,13 @@ fn on_houses(c: &mut Check) {
     let with = until(&mut g, &mut list);
     g.world.logs.clear();
     wait(&mut g, 150);
+    // (the next piece is not heard, and then the house groans again when it is as far gone as without a tree: it has stopped, not fallen silent)
     let after = knocked(&mut g, &mut list);
+    let again = with + 1 + if after == 0 { until(&mut g, &mut list) } else { 0 };
     mend(&mut g);
     wait(&mut g, 150);
     let without = until(&mut g, &mut round.clone());
-    c.line(!cracked && load > 0.0 && with < without && after == 0, &format!("a large tree on a house of two storeys (load {:.2}): it groans at the {}. piece of its wall, without the tree at the {}.; the piece after the tree is gone is not heard ({})", load, with, without, after));
+    c.line(!cracked && load > 0.0 && with < without && after == 0 && again == without, &format!("a large tree on a house of two storeys (load {:.2}): it groans at the {}. piece of its wall, without the tree at the {}.; with the tree gone after it groaned, again at the {}.", load, with, without, again));
 
     // a big tree brings a wooden bungalow down
     mend(&mut g);
