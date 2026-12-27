@@ -712,6 +712,36 @@ fn kept_and_cost(c: &mut Check) {
 }
 
 // The table for a report (`survivalcheck rooftable`): what trees of three sizes do to homes, one after another until one comes down.
+// What the trees round sixty places of the island strike with: the smallest, the median and the largest.
+fn blows(g: &mut Game) {
+    let start = (g.ch.x, g.ch.y);
+    let mut all: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for place in 0..60 {
+        let k = place as f64;
+        let t = (k * 2.39996) as f32;
+        let r = 2500.0 * k.sqrt();
+        g.teleport(start.0 + r * fang::math::cos(t) as f64, start.1 + r * fang::math::sin(t) as f64, 0.0);
+        wait(g, 50);
+        for o in trees(g) {
+            if !all.iter().any(|q| q.2 == o.x && q.3 == o.y) {
+                all.push((high_of(g, &o), o.hu, o.x, o.y));
+            }
+        }
+    }
+    for (what, turned) in [("onto a house (turned 60 degrees)", 1.047), ("flat on the ground (turned 90 degrees)", 1.5708)] {
+        let mut of: Vec<(f64, f64, f64)> = all.iter().map(|q| (timber::blow(q.1, q.0, turned), q.0, q.1)).collect();
+        of.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let n = of.len();
+        if n > 0 {
+            for (name, q) in [("smallest", of[0]), ("median", of[n / 2]), ("largest", of[n - 1])] {
+                println!("      blow {} of {} trees, {}: {:.1} rounds ({:.0} m, radius {:.0})", what, n, name, q.0, q.1 * 0.03, q.2);
+            }
+        }
+    }
+    g.teleport(start.0, start.1, 0.0);
+    wait(g, 90);
+}
+
 pub fn table(c: &mut Check) {
     let mut g = game();
     g.world.set_rich(true);
@@ -721,6 +751,9 @@ pub fn table(c: &mut Check) {
         Some(q) => q,
         None => return c.line(false, "there are trees of three sizes"),
     };
+    for (tree, o) in ["small", "middle", "large"].iter().zip(grown.iter()) {
+        println!("      the {} tree: {:.0} m, radius {:.0}", tree, high_of(&g, o) * 0.03, o.hu);
+    }
     for (what, name) in [(breaking::SIDING, "wooden"), (breaking::RENDER, "rendered"), (breaking::BRICK, "brick")] {
         for storeys in 1..4 {
             let s = match typical(&mut g, what, storeys) {
@@ -733,7 +766,7 @@ pub fn table(c: &mut Check) {
             for (size, tree) in ["small", "middle", "large"].iter().enumerate() {
                 mend(&mut g);
                 let mut line = format!("      {} {} storeys, {} tree:", name, storeys, tree);
-                let mut trees = 0;
+                let (mut trees, mut down) = (0, false);
                 while trees < 4 {
                     // (the one before lies where it lies)
                     if onto(&mut g, &s, &grown[size]).is_none() {
@@ -745,20 +778,22 @@ pub fn table(c: &mut Check) {
                     let load = walk(&g, (s.lcx, s.lcy)).map_or(0.0, |h| worldlib::survive_timber::load_on(&g.world, h));
                     let hold = walk(&g, (s.lcx, s.lcy)).map_or((0, 0), |h| h.held(&g.world.doors).iter().fold((0, 0), |a, q| (a.0 + q.0, a.1 + q.1)));
                     if trees == 1 {
-                        let long: f64 = holes_of(&g, &s).iter().map(|h| 2.0 * h.long).sum();
+                        let long: f64 = holes_of(&g, &s).iter().fold(0.0, |a, h| a + 2.0 * h.long);
                         line.push_str(&format!(" {} pieces out, hole {:.1} m, columns {}/{}, load {:.2}{}", pieces_of(&g, &s), long * 0.03, hold.0, hold.1, load, if groaned { ", groans" } else { "" }));
                     }
                     if cracked {
                         line.push_str(&format!("; comes down at tree {}", trees));
+                        down = true;
                         break;
                     }
                 }
-                if trees == 4 {
+                if trees == 4 && !down {
                     line.push_str(&format!("; stands after 4 (load {:.2})", walk(&g, (s.lcx, s.lcy)).map_or(0.0, |h| worldlib::survive_timber::load_on(&g.world, h))));
                 }
                 println!("{}", line);
             }
         }
     }
+    blows(&mut g);
     c.line(true, "the table");
 }
