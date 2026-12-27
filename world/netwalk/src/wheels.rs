@@ -545,6 +545,16 @@ fn find(world: &mut World, at: (f64, f64), kind: u8, fit: &dyn Fn(&mut World, &S
     None
 }
 
+// The houses within 60 m of a vehicle.
+fn houses_round(world: &World, stand: &Stand) -> usize {
+    let (x, y) = (f64::from_bits(stand.x), f64::from_bits(stand.y));
+    let mut n = 0;
+    for c in world.slots.iter().filter(|c| c.live) {
+        n += c.obs.iter().filter(|o| o.house && o.own_cx == c.cx && o.own_cy == c.cy && (o.x - x).hypot(o.y - y) < 2000.0).count();
+    }
+    n
+}
+
 // The homes of the vehicles that the players are to get into, one a line.
 pub fn homes(kept: &str) -> Vec<Home> {
     let text = std::fs::read_to_string(format!("{}.homes", kept)).unwrap();
@@ -556,7 +566,7 @@ pub fn line_of(h: &Home) -> String {
 }
 
 // The k-th player who has come is put as the k-th of `plan` says: `car:T` or `bike:T` beside such a one in town T (0 is the nearest to the
-// landing), `foot:T` a few steps from where the player before is, `in:T` where a parked car stands. `hits:T`: a car that runs into something,
+// landing), `busy:T` beside a car among many houses in that one or the next three, `foot:T` a few steps from where the player before is, `in:T` where a parked car stands. `hits:T`: a car that runs into something,
 // driven straight ahead; `falls:T`: a bicycle from which one comes off who pedals hard straight ahead (in town T or one of the next).
 fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
     let mut check = Check::new();
@@ -569,6 +579,8 @@ fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
         let town = mids[first];
         let found = match word {
             "car" => find(&mut world, town, CAR, &|w, s| runway(w, s, &mut Vec::new()) >= 250.0),
+            // (among many houses, where many of the dead live: the most that a car in one of these towns has about it)
+            "busy" => [24, 18, 12, 6].iter().find_map(|&n| (first..first + 4).find_map(|t| find(&mut world, mids[t], CAR, &|w, s| houses_round(w, s) >= n && runway(w, s, &mut Vec::new()) >= 250.0))),
             "bike" => find(&mut world, town, BIKE, &|_, _| true),
             "in" => find(&mut world, town, CAR, &|_, _| true),
             // (a car with some room ahead of it, in this town or one of the next, and not one that somebody has already)

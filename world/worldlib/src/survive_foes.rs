@@ -88,6 +88,7 @@ const FLANK_ANGLES: [f32; 5] = [0.0, 0.24, -0.24, 0.42, -0.42];
 const TURN: f32 = 7.0; // radians a second
 const FOREVER: f64 = 1.0e18;
 const UPSTAIRS: f32 = 0.45; // of those in a house of several storeys (ours: the original has them all on the ground floor)
+const SHARED: usize = 6; // the numbers of a chunk's residents, of eight: the last two are for the two in a police station
 const ATTEMPTS: usize = 50; // at finding a resident a place
 const CELL: f64 = 64.0; // the neighbour grid: cells wider than two zombies,
 const GRID: usize = 80; // this many each way, centred on the player
@@ -1691,7 +1692,9 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
         let (houses, posts) = lone_round(world, cx, cy);
         foe::whole(foe::in_country(houses, posts, biome), roll)
     };
-    let count = count.min(8) as usize;
+    let count = count.min(if everywhere { 8 } else { SHARED as u32 }) as usize;
+    // Where few live, their numbers begin anywhere: a server brings the killed back by them, a third after another (world/areas, graves.rt).
+    let shift = if everywhere { 0 } else { ((r.next() * SHARED as f64) as usize).min(SHARED - 1) };
     // (a police station has its two whatever the count says)
     if count == 0 && !houses.iter().any(|s| s.civic == worldgen::civic::POLICE) {
         return;
@@ -1760,7 +1763,7 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
         let def = foe::def(kind);
         let (speed, wide) = foe::pace(kind, fast);
         let spread = if kind == foe::WALKER { (r.next() - 0.5) * wide } else { 0.0 };
-        let mut z = blank(resident_id(cx, cy, n), kind, 0.0, 0.0, 0.0, 0.0, speed + spread, Mind::Idle, false);
+        let mut z = blank(resident_id(cx, cy, if everywhere { n } else { (n + shift) % SHARED }), kind, 0.0, 0.0, 0.0, 0.0, speed + spread, Mind::Idle, false);
         z.resident = true;
         let mut placed = false;
         if built && lived.len() > 0 && r.next() < foe::INDOOR_SHARE {
@@ -2231,23 +2234,26 @@ impl Survival {
         if !come_home(world, z) {
             return false;
         }
+        // (where it will stand, out of what is in its way there: that is the place to be out of sight)
+        let mut at = *z;
+        step_clear(world, &mut at, &mut self.scratch);
         if !fresh {
-            let d = flat(z.x, z.y, self.player.x, self.player.y);
+            let d = flat(at.x, at.y, self.player.x, self.player.y);
             if d < NEVER_NEAR {
                 return false;
             }
             if d < SEEN_FAR {
                 let eye = s.aim.eye;
-                let vx = z.x - eye[0];
-                let vy = z.y - eye[1];
+                let vx = at.x - eye[0];
+                let vy = at.y - eye[1];
                 let len = ((vx * vx + vy * vy) * (s.aim.look[0] * s.aim.look[0] + s.aim.look[1] * s.aim.look[1])).sqrt();
                 let ahead = len < 1.0e-6 || vx * s.aim.look[0] + vy * s.aim.look[1] > VIEW_COS * len;
-                if ahead && world.sight_blocked(eye, [z.x, z.y, z.z + 40.0], &mut self.scratch).is_none() {
+                if ahead && world.sight_blocked(eye, [at.x, at.y, at.z + 40.0], &mut self.scratch).is_none() {
                     return false;
                 }
             }
         }
-        step_clear(world, z, &mut self.scratch);
+        *z = at;
         true
     }
 

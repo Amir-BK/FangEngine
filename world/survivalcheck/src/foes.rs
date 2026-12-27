@@ -1072,16 +1072,17 @@ fn check_ragdoll(c: &mut Check) {
     let mut flies = true;
     let mut last = 0.0;
     for k in 0..speeds.len() {
+        let mut far = 0.0; // (of the three: how one body tumbles is a matter of chance)
         for side in 0..3 {
             let r = ride(speeds[k], [0.0, 30.0, -50.0][side], 12.0);
             smooth = smooth && r.leap < 12.0 && r.jerk < 17.0; // 1000 units a second
             whole = whole && r.joint < 0.2 && r.deep < 1.0;
             lies = lies && !r.z.alive() && r.rest > 0.2 && r.rest < 9.5;
-            if side == 0 {
-                flies = flies && r.far > 40.0 && r.far > last;
-                last = r.far;
-            }
+            flies = flies && r.far > 40.0;
+            far += r.far / 3.0;
         }
+        flies = flies && far > last;
+        last = far;
     }
     c.line(smooth, "a body that a car hits moves from where it stood, without a leap");
     c.line(whole, "its bones hold together and stay out of the ground");

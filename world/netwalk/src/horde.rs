@@ -67,17 +67,18 @@ pub fn flat(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-// The middles of the towns, the nearest to the landing first, no two so near that they share zombies.
+// The middles of the settlements, towns before villages and hamlets, the nearest to the landing first of each, no two so near that they share zombies.
 pub(crate) fn middles(world: &World) -> Vec<(f64, f64)> {
     let home = walker::landing(world);
     let r = 250000.0;
     let mut towns = Vec::new();
     towns_near(&world.seed, home.0 - r, home.1 - r, home.0 + r, home.1 + r, &mut towns);
     let far = |p: &(f64, f64)| (p.0 - home.0).hypot(p.1 - home.1);
-    let mut all: Vec<(f64, f64)> = towns.iter().map(|t| ((t.cx as f64) * 960.0, (t.cy as f64) * 960.0)).collect();
-    all.sort_by(|a, b| far(a).partial_cmp(&far(b)).unwrap());
+    // (hamlets have hardly any zombies: foe.rs, "who lives where")
+    let mut all: Vec<(i32, (f64, f64))> = towns.iter().map(|t| (-t.class, ((t.cx as f64) * 960.0, (t.cy as f64) * 960.0))).collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0).then(far(&a.1).partial_cmp(&far(&b.1)).unwrap()));
     let mut out: Vec<(f64, f64)> = Vec::new();
-    for t in all {
+    for (_, t) in all {
         if out.iter().all(|o| (o.0 - t.0).hypot(o.1 - t.1) > 9000.0) {
             out.push(t);
         }
