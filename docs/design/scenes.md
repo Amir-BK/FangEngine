@@ -142,7 +142,7 @@ comes near. A film can wait. `FINAL=1 bash tools/film.sh FILE.scene` takes it as
 - **Vehicles** keep their whole mesh (number plates, spokes) as far as they can be made out; in a quick look three times as far as in the game.
 - **Detail goes farther:** five times as far as in the game, and more with a longer lens (up to ten): grass to 200 m, whole crowns to the horizon of a street.
 - **Four samples a pixel** (`SUPER=2`) on top of the four at edges, so that nothing shimmers.
-- **Blur by movement** (`BLUR=5`): a picture is the mean light of five moments in the first half of its time, a film camera's shutter of 180 degrees.
+- **Blur by movement** (`BLUR=5`, in every film but the quick look): a picture is the mean light of five moments in the first half of its time, a film camera's shutter of 180 degrees.
 
 Try with `SHEET=1`, look at a part with `OFFLINE=1 FROM=.. TO=..`, and take the film with `FINAL=1` last. The parts of a long one can be filmed at the same time (`FROM`, `TO`, each with a NAME of its own).
 
