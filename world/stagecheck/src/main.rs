@@ -2,6 +2,7 @@
 // and the solid letters of titles.
 // Run by tools/check-stage.sh, which gives it world/scenes/*.scene: each of them has to be readable.
 
+use fang::math::{cos, sin};
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::host::Input;
@@ -282,6 +283,52 @@ fn zombies(t: &mut Tally) {
     }
     t.line(before == 4, "zombies stay in the scene while the camera is 900 m away");
     t.line(least == 0, &format!("and are shot when somebody fires at them: {} are left", least));
+}
+
+// What people do on their way: they back off and shoot, stay low, strike, and nothing hurts who is `tough`; the horde comes when it is told, and a
+// car goes through it.
+fn action(t: &mut Tally) {
+    let step = Input::idle(0.05);
+    let mut g = start("island film-one km 3\norigin airfield\nlength 30\nzombies 6 at 24 0 within 3\nperson ann at 0 0 gun rifle level elite tough\nperson bo at 0 30 with machete tough\nat 0 zombies hunt ann\nat 0.5 ann walk -20 0 fire zombies\nat 0 bo hold low\nat 2 bo draw machete\nat 12 zombies hunt bo\nat 12 bo strike zombies\nshot 0 to 30 at 0 -20 up 3 look 0 0\n");
+    let (mut backs, mut low, mut shots) = (true, 0.0f64, rifle(&g));
+    let mut fired = 0;
+    let mut least = 99;
+    for f in 0..(60 + 30 * 20) {
+        g.update(&step);
+        g.update_horde(&step);
+        if let Some(s) = &g.survival {
+            let n = &s.npcs.list[0];
+            if f > 60 + 40 && f < 60 + 80 {
+                // (its steps against the way it looks)
+                let (p, was) = (n.place(), n.before.place());
+                let ahead = -(p[0] - was[0]) * (sin(n.look) as f64) - (p[1] - was[1]) * (cos(n.look) as f64);
+                backs = backs && ahead < -0.5;
+            }
+            if f == 60 + 30 {
+                low = s.npcs.list[1].crouch;
+            }
+            least = least.min(s.foes.list.iter().filter(|z| z.alive()).count());
+        }
+        let now = rifle(&g);
+        fired += (now < shots) as u32;
+        shots = now;
+    }
+    t.line(backs, "who is told to walk and fire backs off with the eyes on the mark");
+    t.line(fired > 2, &format!("and shoots on the way: {} shots", fired));
+    t.line(low > 0.9, "low is crouched");
+    t.line(least == 0, &format!("the horde comes when it is told, and falls to a gun and a machete: {} left", least));
+    let whole = g.survival.as_ref().map_or(false, |s| s.npcs.list.iter().all(|n| !n.dead && n.needs.health > 99.0));
+    t.line(whole, "nothing hurts who is tough");
+    let mut g = start("island film-one km 3\norigin airfield\nlength 12\nzombies 8 at 40 0 within 2\nvehicle v pickup at 0 0\npath ahd 0 0, 90 0\nat 0 v drive ahd speed 60 through\nshot 0 to 12 at 30 -20 up 3 look 30 0\n");
+    let mut left = 99;
+    for _ in 0..(60 + 10 * 20) {
+        g.update(&step);
+        g.update_horde(&step);
+        left = g.survival.as_ref().map_or(99, |s| s.foes.list.iter().filter(|z| z.alive()).count());
+    }
+    t.line(left < 6, &format!("a car goes through a horde: {} of 8 are up", left));
+    let bad = worldlib::stagefile::read("person ann at 0 0\nlength 5\nat 0 ann sprint 9 0 fire zombies\n");
+    t.line(bad.is_err(), "who sprints cannot be told to fire");
 }
 
 // The solid letters of titles (worldlib letters.rs): every glyph is closed, its front flat and nowhere doubled.
@@ -620,6 +667,7 @@ fn main() {
     play(&mut t);
     player(&mut t);
     zombies(&mut t);
+    action(&mut t);
     more(&mut t);
     letters(&mut t);
     harm(&mut t);

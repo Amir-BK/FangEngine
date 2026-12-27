@@ -1,24 +1,69 @@
-# Four survivors hold the runway's end against sixty at dusk. 16 s.
+# A fighting retreat down the runway at dusk: two run while two shoot, one draws the machete, and two cars come to get them. 26 s.
 island dead-signal km 10
 origin airfield
 time 18:20
 weather mist
-length 16
-person ann at 0 -3 gun rifle level elite side 1
-person bo at 1 0 gun shotgun level elite side 1
-person cy at 0 3 gun rifle level elite side 1
-person di at -1 6 gun pistol level elite side 1
-zombies 30 at 34 0 within 12
-zombies 30 at 52 0 within 14
-at 0 ann aim zombies
-at 0 bo aim zombies
-at 0 cy aim zombies
-at 0 di aim zombies
-at 2 ann fire zombies
-at 3 bo fire zombies
-at 2.4 cy fire zombies
-at 2.8 di fire zombies
-path push -7 -7 up 1.6, -5 -5 up 1.7, -4 -4 up 2
-shot 0 to 6 on push look 20 0 up 1 lens 28 aperture 2.8 focus ann shake 0.7
-shot 6 to 11 at 14 -5 up 0.6 look cy lens 40 aperture 2 shake 0.8
-shot 11 to 16 at -6 2 up 4 look 25 0 lens 30 shake 0.6
+length 26
+person ann at 15 -2 face 180 gun rifle level elite side 1 tough
+person bo at 16.5 0.5 face 180 gun shotgun level elite side 1 tough
+person cy at 15.5 3 face 180 gun ak level elite side 1 tough
+person di at 18 -0.8 face 180 gun pistol with machete level elite side 1 tough
+vehicle car suv at -150 7 paint 2
+person eve in car
+vehicle cop police at -170 -5
+person fay in cop
+zombies 16 at 27 0 within 6
+zombies 18 at 42 1 within 9
+zombies 24 at 62 0 within 11
+path come -150 7, -90 7, -44 6, -25 4.5
+path come2 -170 -5, -100 -5, -44 -4.8, -25 -4.4
+path go2 -25 -4.4, -10 -4.4, 10 -4.8, 50 -5, 140 -5
+path go -25 4.5, -12 3, 10 1, 50 0, 140 0
+
+# they run, the horde behind them
+at 0 zombies hunt di
+at 0 ann run 3 -3
+at 0 bo run -7 -1.5
+at 0 cy run 3.5 3.5
+at 0 di run -6.5 2.5
+# the first two turn and shoot, low
+at 2.7 ann fire zombies low
+at 2.9 cy fire zombies low
+at 4.4 bo aim zombies
+at 4.4 di aim zombies
+at 5 zombies hunt ann
+# and fall back past the others, who shoot now
+at 6 ann run -15 -4
+at 6.5 cy run -15 6
+at 6 bo fire zombies
+at 6.2 di fire zombies
+at 8 zombies hunt di
+# the pistol is empty: the machete
+at 8.8 di draw machete
+at 9.2 di strike zombies
+at 9.4 bo run -13 -1 fire zombies
+at 10 ann fire zombies
+at 10.4 cy fire zombies low
+at 5 car drive come speed 62
+at 4.4 cop drive come2 speed 72
+# to the car, the last two backing off
+at 12.8 di sprint -21 1.8
+at 15 bo board car
+at 16.4 di board car
+at 14.8 ann run -21 0 fire zombies
+at 15.2 cy run -22 7.5 fire zombies
+at 16.8 ann board cop
+at 17.6 cy board car
+# and out through the middle of them
+at 19.2 car drive go speed 75 through
+at 19.7 cop drive go2 speed 80 through
+
+shot 0 to 3 ride ann 4.5 -1 1.3 look ann lens 26 shake 2
+shot 3 to 6 at -0.5 0 up 1 look 12 0.3 up 0.9 lens 24 shake 1.4
+shot 6 to 9 at -10.5 0.5 up 1.6 look 2 0 up 1 lens 26 shake 1.4
+shot 9 to 12.7 ride di 1.4 3 1.4 look di lens 28 shake 2
+shot 12.7 to 14.5 at -12.2 -5.3 up 1.35 look ann lens 30 shake 1.4
+shot 14.5 to 17.2 at -29 0 up 1.5 look -14 2 up 1 lens 28 shake 1.2
+shot 17.2 to 19.2 at -31.5 0 up 1.8 look -20 0 up 1 lens 24 shake 1.4
+shot 19.2 to 22.4 ride car -8 -4 2.8 look ahead lens 24 shake 1.4
+shot 22.4 to 26 at 14 -1.8 up 0.5 look car lens 26 shake 1.4

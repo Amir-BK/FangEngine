@@ -84,6 +84,8 @@ pub struct PersonLine {
     pub nature: Nature,
     pub level: Level,
     pub gun: Option<ItemId>,
+    pub with: Vec<ItemId>, // other weapons it carries
+    pub tough: bool, // nothing hurts it
     pub side: u32, // 0: none
 }
 
@@ -126,6 +128,10 @@ pub enum Order {
     Face(Spot),
     Aim(Spot),
     Fire(Spot, f64), // for so many seconds
+    Strike(Spot), // goes there and strikes with what it has in its hands
+    Reload,
+    Draw(ItemId),
+    Hunt(Spot), // the zombies: they go for somebody, or to a place
     Fight,
     Board(usize, u8),
     Leave,
@@ -179,6 +185,8 @@ pub struct Cue {
     pub at: f64,
     pub who: Who,
     pub order: Order,
+    pub eyes: Order, // what it does on its way: Face, Aim, Fire or (nothing) Hold,
+    pub low: bool,   // and crouched
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -456,6 +464,14 @@ fn gun(w: &mut Words) -> Read<ItemId> {
     }
 }
 
+fn weapon_word(w: &mut Words) -> Read<ItemId> {
+    let word = w.word("a weapon")?;
+    match item::find(word) {
+        Some(i) if weapon::of_item(Some(i)) != weapon::FISTS => Ok(i),
+        _ => wanted("a weapon (machete, bat, pistol, rifle ... as the console's give has them)", Some(word)),
+    }
+}
+
 fn is_name(word: &str) -> bool {
     let b = word.as_bytes();
     b.len() > 0 && b.len() <= 32 && !b[0].is_ascii_digit() && b[0] != b'-' && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
@@ -527,6 +543,9 @@ fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
             let at = n.mark(w)?;
             Ok(Order::Fire(at, if w.takes("for") { w.num("seconds", 0.0, LONGEST)? } else { LONGEST }))
         }
+        "strike" => Ok(Order::Strike(n.mark(w)?)),
+        "reload" => Ok(Order::Reload),
+        "draw" => Ok(Order::Draw(weapon_word(w)?)),
         "fight" | "live" => Ok(Order::Fight),
         "jump" => {
             let open = if w.takes("open") { w.num("metres over the ground", 60.0, 5000.0)? } else { 250.0 };
@@ -547,8 +566,33 @@ fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
             }
         }
         "die" => Ok(Order::Die),
-        _ => wanted("an order for a person (walk, run, sprint, sneak, hold, face, aim, fire, fight, live, board, leave, jump, say, die)", Some(word)),
+        _ => wanted("an order for a person (walk, run, sprint, sneak, hold, face, aim, fire, strike, reload, draw, fight, live, board, leave, jump, say, die)", Some(word)),
     }
+}
+
+// What somebody does with the eyes and the hands on the way, and whether it is crouched.
+fn beside_of(order: Order, w: &mut Words, n: &Names) -> Read<(Order, bool)> {
+    let mut eyes = Order::Hold;
+    let going = match order {
+        Order::To(p, _) | Order::Along(p, _) => Some(p),
+        _ => None,
+    };
+    if let (Some(p), Some(word)) = (going, w.peek()) {
+        if word == "face" || word == "aim" || word == "fire" {
+            if p == Pace::Sprint {
+                return wanted("nothing more (who sprints cannot aim: run or walk)", Some(word));
+            }
+            w.next();
+            let at = n.mark(w)?;
+            eyes = match word {
+                "face" => Order::Face(at),
+                "aim" => Order::Aim(at),
+                _ => Order::Fire(at, if w.takes("for") { w.num("seconds", 0.0, LONGEST)? } else { LONGEST }),
+            };
+        }
+    }
+    let stands = matches!(order, Order::Hold | Order::Face(_) | Order::Aim(_) | Order::Fire(..));
+    Ok((eyes, stands && w.takes("low")))
 }
 
 fn hour_of(w: &mut Words) -> Read<f64> {
@@ -807,7 +851,7 @@ impl Scene {
                 } else {
                     return wanted("'at' and a place, or 'in' and a vehicle", w.peek());
                 };
-                let mut p = PersonLine { name: name, start: start, face: 0.0, role: Role::Scavenger, nature: Nature::Wary, level: Level::Regular, gun: None, side: 0 };
+                let mut p = PersonLine { name: name, start: start, face: 0.0, role: Role::Scavenger, nature: Nature::Wary, level: Level::Regular, gun: None, with: Vec::new(), tough: false, side: 0 };
                 let mut nature = None;
                 while let Some(word) = w.next() {
                     match word {
@@ -834,8 +878,10 @@ impl Scene {
                             };
                         }
                         "gun" => p.gun = Some(gun(w)?),
+                        "with" => p.with.push(weapon_word(w)?),
+                        "tough" => p.tough = true,
                         "side" => p.side = w.num("the number of a side", 1.0, 99.0)?.floor() as u32,
-                        _ => return wanted("face, role, mood, level, gun or side", Some(word)),
+                        _ => return wanted("face, role, mood, level, gun, with, tough or side", Some(word)),
                     }
                 }
                 p.nature = nature.unwrap_or(p.role.usual());
@@ -884,6 +930,7 @@ impl Scene {
             "at" => {
                 let at = w.num("a second", 0.0, LONGEST)?;
                 let mut who = Who::World;
+                let (mut eyes, mut low) = (Order::Hold, false);
                 let order = if w.takes("time") {
                     let h = hour_of(w)?;
                     Order::Time(h, if w.takes("over") { w.num("seconds", 0.0, LONGEST)? } else { 0.0 })
@@ -892,6 +939,9 @@ impl Scene {
                     Order::Weather(self.words.len() - 1)
                 } else if w.takes("clouds") {
                     Order::Clouds(w.num("how many times as fast", 0.0, 500.0)?)
+                } else if w.takes("zombies") {
+                    w.need("hunt")?;
+                    Order::Hunt(n.spot(w)?)
                 } else if w.takes("do") {
                     let from = w.line.find(" do").map_or(0, |i| i + 3);
                     self.commands.push(command_of(&w.line[from..], n)?);
@@ -899,9 +949,13 @@ impl Scene {
                     Order::Do(self.commands.len() - 1)
                 } else {
                     who = n.unit(w)?;
-                    order_of(who, w, n)?
+                    let order = order_of(who, w, n)?;
+                    let b = beside_of(order, w, n)?;
+                    eyes = b.0;
+                    low = b.1;
+                    order
                 };
-                self.cues.push(Cue { at: at, who: who, order: order });
+                self.cues.push(Cue { at: at, who: who, order: order, eyes: eyes, low: low });
             }
             "text" => self.texts.push(text_of(w, n)?),
             "shot" => {
