@@ -37,10 +37,11 @@ const KINDS: [(&str, u8, u8, u8); 12] = [
 // A place: metres from the origin, and above the ground; or what a name stands for (an index into points, people or vehicles).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Spot {
-    At(f64, f64, f64),
+    At(f64, f64, f64), // metres along, to the right and up
     Point(usize),
     Person(usize),
     Vehicle(usize),
+    Zombies, // the nearest one that is up: only to face, to aim and to fire at
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -158,7 +159,8 @@ pub struct Shot {
     pub look: Option<Spot>, // None: ahead
     pub lens: [f64; 2],     // millimetres, at the beginning and the end
     pub aperture: f64,      // 0: everything is sharp
-    pub focus: Focus,
+    pub focus: [Focus; 2],  // the same
+    pub pans: Option<Spot>, // what it looks at in the end, when that is something else
     pub roll: f64,
     pub shake: f64,
     pub ease: bool,
@@ -290,6 +292,22 @@ fn place_in(list: &Vec<String>, name: &str) -> Option<usize> {
 }
 
 impl Names {
+    // What somebody aims at: a place, or `zombies`.
+    fn mark(&self, w: &mut Words) -> Read<Spot> {
+        if w.takes("zombies") {
+            return Ok(Spot::Zombies);
+        }
+        self.spot(w)
+    }
+
+    // What is in focus: one number is metres, two are a place.
+    fn sharp(&self, w: &mut Words) -> Read<Focus> {
+        if w.peek().and_then(number).is_some() && w.w.get(w.k + 1).copied().and_then(number).is_none() {
+            return Ok(Focus::Metres(w.num("metres", 0.1, FARTHEST)?));
+        }
+        Ok(Focus::On(self.spot(w)?))
+    }
+
     fn spot(&self, w: &mut Words) -> Read<Spot> {
         let what = "a place (X Y, or the name of a point, a person or a vehicle)";
         let first = w.word(what)?;
@@ -426,10 +444,10 @@ fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
     }
     match word {
         "hold" => Ok(Order::Hold),
-        "face" => Ok(Order::Face(n.spot(w)?)),
-        "aim" => Ok(Order::Aim(n.spot(w)?)),
+        "face" => Ok(Order::Face(n.mark(w)?)),
+        "aim" => Ok(Order::Aim(n.mark(w)?)),
         "fire" => {
-            let at = n.spot(w)?;
+            let at = n.mark(w)?;
             Ok(Order::Fire(at, if w.takes("for") { w.num("seconds", 0.0, LONGEST)? } else { LONGEST }))
         }
         "fight" => Ok(Order::Fight),
@@ -472,19 +490,21 @@ fn shot_of(w: &mut Words, n: &Names) -> Read<Shot> {
         }
         _ => return wanted("where the camera is (at, on, ride)", Some(word)),
     };
-    let mut s = Shot { from: from, to: to, stand: stand, look: None, lens: [35.0, 35.0], aperture: 0.0, focus: Focus::Seen, roll: 0.0, shake: 0.0, ease: false };
+    let mut s = Shot { from: from, to: to, stand: stand, look: None, lens: [35.0, 35.0], aperture: 0.0, focus: [Focus::Seen; 2], pans: None, roll: 0.0, shake: 0.0, ease: false };
     while let Some(word) = w.next() {
         match word {
-            "look" => s.look = if w.takes("ahead") { None } else { Some(n.spot(w)?) },
+            "look" => {
+                s.look = if w.takes("ahead") { None } else { Some(n.spot(w)?) };
+                s.pans = if s.look.is_some() && w.takes("to") { Some(n.spot(w)?) } else { None };
+            }
             "lens" => {
                 let a = w.num("millimetres", 8.0, 1200.0)?;
                 s.lens = [a, if w.takes("to") { w.num("millimetres", 8.0, 1200.0)? } else { a }];
             }
             "aperture" => s.aperture = w.num("an f-number", 0.7, 64.0)?,
             "focus" => {
-                // one number is metres, two are a place
-                let one = w.peek().and_then(number).is_some() && w.w.get(w.k + 1).copied().and_then(number).is_none();
-                s.focus = if one { Focus::Metres(w.num("metres", 0.1, FARTHEST)?) } else { Focus::On(n.spot(w)?) };
+                let a = n.sharp(w)?;
+                s.focus = [a, if w.takes("to") { n.sharp(w)? } else { a }];
             }
             "roll" => s.roll = w.num("degrees", -180.0, 180.0)?,
             "shake" => s.shake = w.num("a shake", 0.0, 20.0)?,

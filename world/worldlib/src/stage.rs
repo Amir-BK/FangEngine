@@ -212,6 +212,7 @@ impl Stage {
                 let (gx, gy) = self.xy(x, y);
                 [gx, gy, ground(world, gx, gy) + up * M]
             }
+            Spot::Zombies => [self.origin[0], self.origin[1], 0.0], // (mark())
             Spot::Point(i) => self.points[i],
             Spot::Person(i) => {
                 let p = self.person(npcs, i).0;
@@ -222,6 +223,22 @@ impl Stage {
                 [p[0], p[1], p[2] + if body && self.scene.vehicles[i].kind == CAR { BONNET } else { 0.0 }]
             }
         }
+    }
+
+    // What somebody at `from` aims at; None: there is no zombie left.
+    fn mark(&self, s: &Survival, world: &World, from: [f64; 3], at: Spot) -> Option<[f64; 3]> {
+        if at != Spot::Zombies {
+            return Some(self.now(Some(&s.npcs), world, at, true));
+        }
+        let mut best: Option<(f64, [f64; 3])> = None;
+        for z in s.foes.list.iter() {
+            let p = [z.x, z.y, z.z + 1.15 * M];
+            let far = flat(from, p);
+            if z.alive() && best.map_or(true, |b| far < b.0) {
+                best = Some((far, p));
+            }
+        }
+        best.map(|b| b.1)
     }
 
     // Beside the door of a seat.
@@ -413,9 +430,9 @@ impl Stage {
                 pace = Some(Pace::Run);
                 goal = Some([door[0], door[1], ground(world, door[0], door[1])]);
             }
-            Order::Face(at) => look = Some(self.now(Some(&s.npcs), world, at, true)),
+            Order::Face(at) => look = self.mark(s, world, here, at),
             Order::Aim(at) | Order::Fire(at, _) => {
-                look = Some(self.now(Some(&s.npcs), world, at, true));
+                look = self.mark(s, world, here, at);
                 c.aim = true;
             }
             _ => {}
@@ -602,7 +619,10 @@ impl Stage {
                 ([at[0] + (c * off[0] - s * off[1]) * M, at[1] + (s * off[0] + c * off[1]) * M, at[2] + off[2] * M], [c, s, 0.0])
             }
         };
-        let seen = shot.look.map(|s| self.now(npcs, world, s, true));
+        let mut seen = shot.look.map(|s| self.now(npcs, world, s, true));
+        if let (Some(a), Some(to)) = (seen, shot.pans) {
+            seen = Some(between(a, self.now(npcs, world, to, true), u));
+        }
         let mut way = match seen {
             Some(p) => [p[0] - at[0], p[1] - at[1], p[2] - at[2]],
             None => ahead,
@@ -611,7 +631,7 @@ impl Stage {
         if far < 1.0e-6 {
             way = [self.axis[0], self.axis[1], 0.0];
         }
-        let sharp = match shot.focus {
+        let distance = |f: Focus| match f {
             Focus::Metres(m) => m * M,
             Focus::Seen => if seen.is_some() { far } else { 10.0 * M },
             Focus::On(s) => {
@@ -620,6 +640,9 @@ impl Stage {
                 ((p[0] - at[0]) * way[0] + (p[1] - at[1]) * way[1] + (p[2] - at[2]) * way[2]) / k
             }
         };
+        // (a hand on the ring goes evenly in one over the distance)
+        let (near, late) = (distance(shot.focus[0]).max(0.1 * M), distance(shot.focus[1]).max(0.1 * M));
+        let sharp = 1.0 / (1.0 / near + (1.0 / late - 1.0 / near) * u);
         let mm = shot.lens[0] + (shot.lens[1] - shot.lens[0]) * u;
         // the thin lens's circle for a point infinitely far off, of a frame 36 mm wide (the shader does the rest of it, by distance)
         let sharp_mm = (sharp / M * 1000.0).max(mm * 1.5);
@@ -658,6 +681,10 @@ impl Stage {
             let r = &self.rollers[v];
             let p = local(r.at);
             out.push_str(&format!("; {} {:.1} {:.1} {:.0} km/h", self.scene.vehicles[v].name, p.0, p.1, r.speed / M * 3.6));
+        }
+        if self.scene.zombies.len() > 0 {
+            let up = game.survival.as_ref().map_or(0, |s| s.foes.list.iter().filter(|z| z.alive()).count());
+            out.push_str(&format!("; {} zombies up", up));
         }
         if let Some(e) = &self.eye {
             let p = local(e.at);
@@ -759,6 +786,8 @@ impl Game {
         s.npcs.reach = 1.0e9; // everybody is awake wherever the camera is (while the world is there round them)
         s.director.on = false;
         s.foes.nobody = true;
+        s.foes.kept = true;
+        s.foes.notice = 1.0e9;
         s.loot.started = true; // nothing lies ready before the player
         if let Some(t) = &st.scene.time {
             s.set_clock(Some(t.clone()), None);

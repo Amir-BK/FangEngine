@@ -946,7 +946,8 @@ impl Scene {
             let far = (wx * wx + wy * wy).sqrt().max(1.0);
             let lens = LENS.min(far * 0.42).max(24.0);
             // (down the sights the camera is at the eye, and there is no way from it to the player to keep clear)
-            let at_eye = game.boom.sights >= worldlib::survive_sights::SWAP;
+            // (nor is there in a shot of a scene)
+            let at_eye = game.boom.sights >= worldlib::survive_sights::SWAP || game.stage.as_ref().map_or(false, |s| s.filming());
             self.figs.retain(|f| {
                 let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
                 let along = (dx * wx + dy * wy) / far;

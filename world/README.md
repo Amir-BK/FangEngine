@@ -37,6 +37,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `flightcheck` `aircheck` | the flight model; the aeroplane in the world |
 | `survivalcheck` | the survival game, played from a script |
 | `editcheck` | the world's edit files |
+| `stagecheck` | scenes ([docs/design/scenes.md](../docs/design/scenes.md)); the scenes themselves are in `scenes/` |
 | `carcheck` `walkcheck` | driving, and a shared world's vehicles and aircraft as a client shows them; walking through houses |
 | `bikecheck` | the bicycles |
 | `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |

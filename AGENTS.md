@@ -59,6 +59,7 @@ things up in its docs instead of guessing.
 | NPCs and bots: their checks; what a level is worth, by duels, bands, last one standing (`docs/design/npcs.md`) | `bash tools/wsl.sh tools/check-npcs.sh --rustc`; `bash tools/npc-arena.sh duels` (`--help`); after a change to what they do all day `MINUTES=60 bash tools/npc-arena.sh soak foot 3` | 1 min; 2 s; 30 s |
 | Faces that would flicker: two that look different in one plane, in furniture, rooms, roads, the towns from outside, the cable car and the island's other places | `bash tools/wsl.sh tools/check-planes.sh` (`list`: every pair, with its place) | 40 s |
 | Places to land away from the airfields, and wood left between them | `bash tools/wsl.sh tools/check-open.sh` | 80 s |
+| A film of a scene: units with orders, a camera with a focal length (`docs/design/scenes.md`); its check | `SHEET=1 bash tools/film.sh FILE.scene` (a quick look; `--help`), without `SHEET=1` the film with sound; `bash tools/wsl.sh tools/check-stage.sh` | 25 s, 2 to 3 min; 1 min |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |
 | A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |

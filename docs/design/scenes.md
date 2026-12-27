@@ -62,21 +62,22 @@ shot 9 to 14 at 40 14 up 1.5 look ann lens 50 aperture 2 focus ann
 | `at T NAME ORDER` | from second T on; the next order ends the one before |
 | `shot A to B ...` | the camera from second A to B |
 
-**Orders of a person:** `walk|run|sprint|sneak PATH-or-P`, `hold`, `face P`, `aim P`, `fire P [for S]`, `fight` (its own head takes over), `board VEHICLE [seat K]`, `leave`, `say warn|greet|contact`, `die`.
+**Orders of a person:** `walk|run|sprint|sneak PATH-or-P`, `hold`, `face P`, `aim P`, `fire P [for S]`, `fight` (its own head takes over: it may well run from ten zombies), `board VEHICLE [seat K]`, `leave`, `say warn|greet|contact`, `die`.
 Somebody who sits and gets something to do on foot (`leave` too) gets out as soon as the vehicle stands.
+For `face`, `aim` and `fire` the word `zombies` is a place too: the nearest one that is up.
 **Orders of a vehicle:** `drive PATH speed K [through]` (km/h; it stops at the end of the path unless `through`, and goes round a `closed` one for ever), `stop`.
 
 **A shot** has one place for the camera: `at P`, `on PATH`, or `ride UNIT AHEAD RIGHT UP` (metres in the unit's own frame); and after it, in any order:
 
 | Word | What | Without it |
 |---|---|---|
-| `look P` or `look ahead` | what it looks at; ahead: along the path, or where the unit faces | ahead |
+| `look P [to P]` or `look ahead` | what it looks at, or pans to over the shot; ahead: along the path, or where the unit faces | ahead |
 | `lens F [to F]` | focal length in millimetres, on a frame 36 mm wide (full frame), over the shot | 35 |
 | `aperture N` | the f-number: with it, what is out of focus blurs | everything is sharp |
-| `focus P` or `focus M` | what is sharp: a place, a unit, or metres | what it looks at |
+| `focus P` or `focus M`, `[to ...]` | what is sharp: a place, a unit, or metres; with `to` the focus is pulled over the shot | what it looks at |
 | `roll D` | the camera lies over, to the right | 0 |
 | `shake A` | a hand holds it: 1 is a calm one | 0 |
-| `ease` | starts and stops softly along its path and its zoom | even pace |
+| `ease` | starts and stops softly: along its path, its zoom, its pan and its focus | even pace |
 
 Where no shot is, the last one holds, or the player has his eyes back. Shots may not overlap. The wide format is the picture's own size: `SIZE=1280x536` is 2.39 to 1, and a lens keeps its width.
 

@@ -249,6 +249,24 @@ fn player(t: &mut Tally) {
     t.line(there && M > 33.0, "and is there to be seen");
 }
 
+// Zombies are where the file says though the camera is far off, and those who fight them win.
+fn zombies(t: &mut Tally) {
+    let mut g = start("island film-one km 3\norigin airfield\nlength 30\nzombies 4 at 30 0 within 3\nperson ann at 0 0 gun rifle level elite\nat 10 ann fire zombies\nshot 0 to 9 at -900 0 up 40 look 0 0\nshot 9 to 30 at 0 -20 up 3 look 0 0\n");
+    let step = Input::idle(0.05);
+    let (mut before, mut least) = (0, 99);
+    for f in 0..(60 + 30 * 20) {
+        g.update(&step);
+        g.update_horde(&step);
+        let up = g.survival.as_ref().map_or(0, |s| s.foes.list.iter().filter(|z| z.alive()).count());
+        if f == 60 + 9 * 20 {
+            before = up;
+        }
+        least = least.min(up);
+    }
+    t.line(before == 4, "zombies stay in the scene while the camera is 900 m away");
+    t.line(least == 0, &format!("and are shot when somebody fires at them: {} are left", least));
+}
+
 fn main() {
     let mut t = Tally { failures: 0 };
     file(&mut t);
@@ -256,6 +274,7 @@ fn main() {
     lens(&mut t);
     play(&mut t);
     player(&mut t);
+    zombies(&mut t);
     if t.failures > 0 {
         println!("{} FAILED", t.failures);
         std::process::exit(1);
