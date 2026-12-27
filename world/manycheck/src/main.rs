@@ -4,13 +4,15 @@
 //   manycheck          PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   manycheck times    milliseconds a chunk for one eye and for two, and of a tick with nothing to build for 32 (stderr)
 //   manycheck horde N  what the zombies round N eyes in N towns cost the server, call by call (stderr)
+//   manycheck census towns|country   who lives in settlements of every size; out in the country, at places all over the default island
 //   manycheck mem N    the process's memory with a settled world of N eyes and no pictures (stderr; Linux)
 
 use worldgen::edits::{self, Edits};
 use worldgen::island::DEFAULT_RADIUS;
 use worldgen::isleroads::towns_of;
-use worldgen::roads::OMT_F;
+use worldgen::roads::{HAMLET, OMT_F, TOWN, VILLAGE};
 use worldlib::doors::DoorAt;
+use worldlib::farforest::{in_town, towns_near};
 use worldlib::game::SEEDS;
 use worldlib::horde::{residents, Herd, Wish};
 use worldlib::housewalk::Block;
@@ -1037,10 +1039,123 @@ fn mem(n: usize) {
     }
 }
 
+// ---------------------------------------------------------------- who lives where
+
+struct Place {
+    houses: usize,
+    lived: usize,
+    chunks: usize,
+}
+
+// The chunks round (x, y) as far as `reach`, with what is outside a settlement left out if `town`: their houses and those who live there.
+fn count_round(w: &mut World, x: f64, y: f64, reach: f64, town: bool) -> [Place; 3] {
+    let r = (reach / 1000.0).ceil() as i32;
+    let (ox, oy) = (chunk_of(x), chunk_of(y));
+    let mut eyes = Vec::new();
+    let mut dy = -r;
+    while dy <= r + 3 {
+        let mut dx = -r;
+        while dx <= r + 3 {
+            eyes.push([ox + dx, oy + dy]);
+            dx += 3;
+        }
+        dy += 3;
+    }
+    w.set_eyes(&eyes);
+    while w.stream_many(NEAR, 1000) > 0 {}
+    let home = Feet::nowhere();
+    let mut out = [Place { houses: 0, lived: 0, chunks: 0 }, Place { houses: 0, lived: 0, chunks: 0 }, Place { houses: 0, lived: 0, chunks: 0 }];
+    let mut near = Vec::new();
+    for cy in oy - r..oy + r + 1 {
+        for cx in ox - r..ox + r + 1 {
+            let (mx, my) = (cx as f64 * 1000.0 + 500.0, cy as f64 * 1000.0 + 500.0);
+            if !worldgen::island::on_land(&w.seed, mx, my, 0.0) {
+                continue;
+            }
+            towns_near(&w.seed, mx - 500.0, my - 500.0, mx + 500.0, my + 500.0, &mut near);
+            let inside = in_town(&near, w.organic, mx, my, 0.0);
+            if town && (!inside || (mx - x) * (mx - x) + (my - y) * (my - y) > reach * reach) {
+                continue;
+            }
+            let list = match residents(w, cx, cy, &home, 77, true) {
+                Some(l) => l,
+                None => continue,
+            };
+            let (own, round) = (houses_of(w, cx, cy, 0), houses_of(w, cx, cy, 1));
+            let k = if inside { 0 } else if round > 0 { 1 } else { 2 };
+            out[k].chunks += 1;
+            out[k].houses += own;
+            out[k].lived += list.len();
+        }
+    }
+    out
+}
+
+fn houses_of(w: &World, cx: i32, cy: i32, r: i32) -> usize {
+    let mut n = 0;
+    for y in cy - r..cy + r + 1 {
+        for x in cx - r..cx + r + 1 {
+            if let Some(i) = w.get(x, y) {
+                n += w.slots[i].obs.iter().filter(|o| o.house && o.own_cx == x && o.own_cy == y && !worldlib::sites::of_sites(o.civic) && !worldlib::barn::is(o.civic)).count();
+            }
+        }
+    }
+    n
+}
+
+// manycheck census towns: those who live in settlements of every size.
+fn census_towns() {
+    let mut w = many();
+    w.pictures = false;
+    let list = towns_of(&w.seed);
+    println!("class size   settlements  houses  residents  a chunk");
+    for (class, name) in [(HAMLET, "hamlet"), (VILLAGE, "village"), (TOWN, "town")] {
+        for size in 2..10 {
+            let (mut n, mut houses, mut lived, mut chunks) = (0, 0, 0, 0);
+            for t in list.iter().filter(|t| t.class == class && t.size == size).take(5) {
+                let p = count_round(&mut w, t.cx as f64 * OMT_F, t.cy as f64 * OMT_F, t.r + 500.0, true);
+                n += 1;
+                houses += p[0].houses;
+                lived += p[0].lived;
+                chunks += p[0].chunks;
+            }
+            if n > 0 {
+                println!("{:8} {}  {:4}  {:6.1}  {:6.1}  {:6.2}", name, size, n, houses as f64 / n as f64, lived as f64 / n as f64, lived as f64 / chunks.max(1) as f64);
+            }
+        }
+    }
+}
+
+// manycheck census country: 150 places spread evenly over the island.
+fn census_country() {
+    let mut w = many();
+    w.pictures = false;
+    let mut all = [(0, 0, 0); 3];
+    let far = w.seed.island as f64;
+    for k in 0..150u32 {
+        // spread evenly over the island's disc
+        let (a, r) = (k as f64 * 2.399963, far * ((k as f64 + 0.5) / 150.0).sqrt());
+        let p = count_round(&mut w, r * a.cos(), r * a.sin(), 3000.0, false);
+        for i in 0..3 {
+            all[i].0 += p[i].chunks;
+            all[i].1 += p[i].houses;
+            all[i].2 += p[i].lived;
+        }
+    }
+    for (i, name) in ["in settlements", "by a lone house", "in the wild"].iter().enumerate() {
+        let (c, h, l) = all[i];
+        println!("{:16} {:5} chunks of 30 m, {:4} houses, {:4} residents: {:.3} a chunk, {:.0} a square kilometre", name, c, h, l, l as f64 / c.max(1) as f64, l as f64 / c.max(1) as f64 / 0.0009);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 && args[1] == "times" {
         times();
+        return;
+    }
+    if args.len() > 2 && args[1] == "census" {
+        if args[2] == "towns" { census_towns() } else { census_country() }
         return;
     }
     if args.len() > 2 && args[1] == "horde" {

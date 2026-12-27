@@ -743,7 +743,8 @@ fn lay_net(s: &mut Sheet, net: &IsleRoads, seed: &Seed) {
     if s.zoom <= HOUSES_TO {
         for i in 0..net.lots.len() {
             let l = &net.lots[i];
-            if l.px > x0 && l.px < x1 && l.py > y0 && l.py < y1 {
+            // (nobody has put the hut over the bunker on a map)
+            if l.px > x0 && l.px < x1 && l.py > y0 && l.py < y1 && l.civic != worldgen::civic::BUNKER_SHED {
                 s.houses.push(house(&organic_spec_of(seed, l), false));
             }
         }

@@ -634,7 +634,7 @@ impl Survival {
             let x = from[0] + d[0] * reach * f;
             let y = from[1] + d[1] * reach * f;
             let z = from[2] + d[2] * reach * f;
-            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && world.in_earth(x, y, z) {
                 t = f;
                 ground = true;
                 break;
@@ -734,6 +734,7 @@ impl Survival {
             }
         };
         self.npc_passed(from, end, by, met);
+        self.round_past(world, from, end, def.damage, by.by);
         // a bolt draws no streak
         if w != weapon::CROSSBOW {
             self.fight.tracers.push(Tracer { ax: muzzle[0], ay: muzzle[1], az: muzzle[2] as f32, bx: end[0], by: end[1], bz: end[2] as f32, ttl: TRACER_LIFE });
@@ -856,6 +857,17 @@ impl Survival {
             self.topple(i, px, py);
         }
         self.event(EventKind::Shove, px, py, pz, count as f64);
+    }
+
+    // Is the black round a scope drawn (Sights::scope_props), so that one sees only what is in its circle?
+    pub fn scope_shown(&self) -> bool {
+        self.fight.held.is_some() && !self.fight.unseen && self.sights.scoped()
+    }
+
+    // Could the player look through a scope the next moment: on foot, with a gun in hand that has one? What a scope shows is made ready then.
+    pub fn scope_at_hand(&self) -> bool {
+        let w = self.weapon();
+        self.sights.allowed && !self.dead && self.player.on_foot && survive_sights::gun_fitted(w, self.fitted.on(w)[fit::SIGHT]).scope
     }
 
     // The weapon in hand, the muzzle flash and the marks, for Survival::props.

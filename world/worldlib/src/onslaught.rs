@@ -260,6 +260,7 @@ pub struct Onslaught {
     skel: Skeleton,
     clips: Vec<Clip>,
     meshes: Vec<SkinMesh>,
+    planar: bool, // the near ones are the planar test zombie
     dressed: Vec<SoftMesh>, // the richer look: the dressed crowd at both levels of detail (people.rs); empty: the clay ones
     posed: Vec<PosedMesh>, // software drawing: one per bucket, skinned when the bucket is used
     scratch: Pose,
@@ -529,6 +530,7 @@ impl Onslaught {
             skel: skel,
             clips: clips,
             meshes: meshes,
+            planar: false,
             dressed: Vec::new(),
             posed: posed,
             scratch: scratch,
@@ -564,11 +566,16 @@ impl Onslaught {
         clampf(speed / (natural * scale), 0.3, 2.6) / self.clips[clip].duration()
     }
 
+    // The planar test zombie for the near ones; to be called before set_rich.
+    pub fn set_planar(&mut self, on: bool) {
+        self.planar = on;
+    }
+
     // The dressed crowd on or off (the richer look). It changes what is drawn, never what happens.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed.clear();
         if on {
-            self.dressed.push(people::crowd(&self.skel, false, self.height));
+            self.dressed.push(if self.planar { people::planar_zombie(&self.skel) } else { people::crowd(&self.skel, false, self.height) });
             self.dressed.push(people::crowd(&self.skel, true, self.height));
         }
     }
@@ -1592,6 +1599,11 @@ impl Onslaught {
             // the richer look: who this was, and a build of their own (drawing only: nothing collides with it)
             let (bytes, wide, tall) = people::zombie_look(f.id, kind == BRUTE, kind == RUNNER);
             look = bytes;
+            if self.planar {
+                // its tears and sleeves are cut into the mesh: nothing bared by colour, no parts
+                look[2] &= 0x87;
+                look[3] = 0;
+            }
             build = (wide, tall);
         }
         let mut model = body_matrix(pos, f.yaw, f.lean, scale, build);

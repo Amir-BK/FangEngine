@@ -58,10 +58,13 @@ fn main() {
     let mut hedge_most = 0usize; // clusters in one chunk
     let mut knocked = 0usize; // hedges knocked down, one a place that has any
     for k in 0..KINDS {
-        let t = groundcover::template(k);
-        if t.triangle_count() == 0 || t.smooth_colors.len() != t.positions.len() || t.smooth_normals.len() != t.positions.len() {
-            println!("shape {} is not whole", k);
-            bad += 1;
+        let near = groundcover::template(k);
+        let most = near.triangle_count();
+        for t in [Some(near), groundcover::far_template(k)].iter().flatten() {
+            if t.triangle_count() == 0 || t.triangle_count() > most || t.smooth_colors.len() != t.positions.len() || t.smooth_normals.len() != t.positions.len() {
+                println!("shape {} is not whole", k);
+                bad += 1;
+            }
         }
     }
     for organic in [false, true] {

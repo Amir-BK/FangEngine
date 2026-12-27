@@ -91,7 +91,7 @@ impl Survival {
     // E on a door.
     pub fn use_door(&mut self, world: &mut World, u: DoorUse) {
         if u.occupied {
-            if u.own {
+            if u.own && !world.is_hatch(u.at) {
                 self.begin_slip(world, u.at, false);
             }
             return;

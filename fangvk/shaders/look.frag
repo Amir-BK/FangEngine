@@ -17,6 +17,11 @@ layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_color;
 layout(location = 2) in vec3 v_rel;
 layout(location = 3) flat in float v_mat;
+#ifdef PLANTS
+layout(location = 4) in vec3 v_shade; // what hardly changes over a blade of grass: plant.vert has worked it out
+layout(location = 5) in vec3 v_keep;
+layout(location = 6) in vec3 v_air;
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -57,6 +62,7 @@ const int LIT = 32; // added to a material that can give light of its own
 #ifdef LK_TIME
 const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::batch MAT_LAMP)
 #include "night_scene.glsl"
+#include "roomlight.glsl"
 #define WEATHER 1
 #endif
 
@@ -71,17 +77,7 @@ float seen(float size, float pixel) {
 #include "weather_scene.glsl"
 #endif
 
-// What the ground and the blades of grass on it have alike, so that a tuft grows out of the colour under it: wide patches, and
-// darker and dried ones. `c` is the noise of the patches a step across.
-vec3 meadow(vec3 col, vec2 p, float pixel, float c) {
-    float green = clamp((col.g - max(col.r, col.b)) * 14.0, 0.0, 1.0);
-    col = lk_ground(col, p, pixel);
-    float s3 = seen(0.25, pixel);
-    col *= 1.0 + 0.45 * s3 * (c - 0.5);
-    col = mix(col, col * vec3(0.72, 0.88, 0.70), green * 0.5 * smoothstep(0.55, 0.9, c) * s3);
-    float straw = smoothstep(0.62, 0.86, lk_noise(p + 29.0, 1.0)) * seen(1.0, pixel);
-    return mix(col, col * vec3(1.24, 1.08, 0.72), green * 0.5 * straw);
-}
+#include "meadow.glsl"
 
 // A thin line (a joint, a lip) `width` units wide: how much of it to draw, fading to its average before it is a pixel wide.
 float line_seen(float width, float pixel) {
@@ -89,6 +85,10 @@ float line_seen(float width, float pixel) {
 }
 
 #include "street.glsl"
+#include "rooms.glsl"
+#if !defined(ROAD) && !defined(THINGS) && !defined(LEAVES)
+#define WALLS 1 // trees, plants, zombies, people and the far roads have none, and each of their pipelines is compiled by itself: without them it takes a browser a quarter less
+#endif
 
 // A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the
 // shallow to deep share. The water thins to the wet sand of the bed at its edge, along a line that noise makes of the mesh's straight
@@ -133,6 +133,12 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     return mix(dry, col, there);
 }
 
+#ifdef PLANTS
+#define CLOUD_SHADE(w, l) v_shade.x
+#else
+#define CLOUD_SHADE(w, l) lk_cloud_shade(w, l)
+#endif
+
 // The road and the gardens as a car's side mirrors them, where the ray goes down.
 const vec3 BELOW = vec3(0.10, 0.10, 0.09);
 
@@ -148,21 +154,52 @@ void main() {
     vec3 dx = dFdx(v_rel);
     vec3 dy = dFdy(v_rel);
     float pixel = max(length(dx), length(dy)); // the size of a pixel on the surface, units
+#ifdef PLANTS
+    vec3 col = v_color; // (linear already)
+#else
     vec3 col = lk_linear(v_color);
+#endif
+#ifdef LEAVES
+    // The branching trees' leaves have a shader of their own: the compiler leaves out what is for other materials, and as none of it can `discard`
+    // (the sieve below is not for leaves), the graphics card drops what is hidden before it is shaded.
+    int mat = CROWN;
+    const int grain = 0;
+    const bool indoor = false;
+    const bool shines = false;
+#elif defined(PLANTS)
+    // So do the plants through a scope (plant.vert with FAR), for the same reason: they are of three materials, GRASS, LEAF and none, and while one looks
+    // through a scope nothing stands between the camera and the player.
+    int mat = int(v_mat + 0.5);
+    const int grain = 0;
+    const bool indoor = false;
+    const bool shines = false;
+#else
     int packed_mat = int(v_mat + 0.5);
     int mat = packed_mat & 127;
-    int grain = packed_mat >> 7; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
+    int grain = (packed_mat >> 7) & 255; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
+#ifdef WALLS
+    rm_kept = 0.5 * float(packed_mat >> 15);
+#endif
     bool indoor = mat >= INDOOR;
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#endif
+    // the walls, floors and ceilings of rooms have numbers that mean ground, bark and earth outdoors: nothing below is to take them for that
+    int finish = 0;
+#ifdef WALLS
+    if (indoor && (mat == ROOM_WALL || mat == ROOM_FLOOR || mat == ROOM_CEILING)) {
+        finish = mat;
+        mat = mat == ROOM_FLOOR ? WOOD : PLASTER;
+    }
+#endif
 #ifdef WEATHER
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
         out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
         return;
     }
 #endif
-#if defined(LK_TIME) && !defined(ROAD)
+#if defined(LK_TIME) && !defined(ROAD) && !defined(LEAVES) && !defined(PLANTS)
     // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
     if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
@@ -199,8 +236,12 @@ void main() {
         }
     }
 #endif
+#ifdef PLANTS
+    const bool road = false;
+#else
     // the streets' own normal is that of the triangle, as theirs carries data
     bool road = mat >= STREET && mat <= VERGE;
+#endif
     Foot foot = sk_foot(dx, dy);
     vec3 face = vec3(0.0, 1.0, 0.0);
     if (road) {
@@ -220,6 +261,7 @@ void main() {
     vec3 tinge = vec3(1.0); // ... and its colour
     float shaded = 1.0; // of the sunlight that the shadow maps let through
     float outside = 1.0; // the share of the sun beyond their reach
+    bool glazed = false; // the inner side of glass bricks
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     if (grain > 0 && abs(n.y) > 0.98) {
@@ -229,6 +271,15 @@ void main() {
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
     float up = abs(n.y) > 0.98 ? dot(w.xz, flat_n) : w.y / sqrt(max(1.0 - n.y * n.y, 0.02));
 
+#ifdef PLANTS
+    if (mat == 0) {
+        // its own colour
+#else
+#ifdef WALLS
+    if (finish != 0) {
+        col = rm_finish(finish, col, v_color, along, up, w.y, grain, pixel, spec, gloss);
+    } else
+#endif
     if (mat == SIDING) {
         // boards 18 cm high, each a little different, with a shadow under the lip of the one above
         float b = up / 0.06;
@@ -277,7 +328,7 @@ void main() {
         float wave = sin(c * 6.2831853);
         vec3 t = vec3(-flat_n.y, 0.0, flat_n.x);
         n = normalize(n + t * (0.55 * s * wave));
-        float f = fract(up / 0.13);
+        float f = abs(v_normal.y) < 0.3 ? fract(up / 0.80) * 6.0 : fract(up / 0.13); // (a wall's sheets are 2.4 m long)
         col *= 1.0 - s * 0.35 * smoothstep(0.12, 0.0, f);
         col *= 0.88 + 0.24 * lk_noise(vec2(along, up), 1.0);
     } else if (mat == VERGE && v_normal.y > 0.03) {
@@ -401,6 +452,21 @@ void main() {
         col *= 0.70 + 0.16 * a + 0.12 * b + 0.30 * seen(0.016, pixel) * (grain - 0.5);
         spec = 0.10;
         gloss = 12.0;
+#ifdef WALLS
+    } else if (mat == GLASS && grain == 253) {
+        // splinters left in a frame, too dirty to be seen through but in half of the samples
+        col = vec3(0.150, 0.160, 0.145) * (0.55 + 0.8 * mix(lk_noise(vec2(along, up), 16.0), 0.35, rm_kept));
+        mirror = 0.06 + 0.60 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
+        spec = 1.2;
+        gloss = 160.0;
+#ifdef SAMPLE_MASK
+        gl_SampleMask[0] = 0x55;
+#endif
+    } else if (mat == GLASS && grain >= 254 && !indoor && abs(v_normal.y) < 0.3) {
+        // glass bricks: with the grain 254 their side in the room, which shows the daylight that falls on the other
+        glazed = grain == 254;
+        col = rm_bricks(col, vec2(along, up), glazed, pixel, spec, gloss, mirror);
+#endif
     } else if (mat == GLASS) {
         col *= 0.10;
         mirror = 0.12 + 0.75 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
@@ -439,8 +505,11 @@ void main() {
         n = normalize(n + 0.7 * seen(0.2, pixel) * vec3(a - 0.5, 0.0, b - 0.5) + 0.8 * seen(0.125, pixel) * vec3(c - 0.5, b - 0.5, a - c));
         wrap = 0.35;
         through = 0.08;
+#endif
     } else if (mat == GRASS) {
+#ifndef PLANTS
         col = meadow(col, w.xz, min(pixel, length(v_rel) * 0.0015), lk_noise(w.xz + 11.0, 4.0));
+#endif
         wrap = 0.35;
         through = 0.08;
     } else if (mat == LEAF) {
@@ -448,6 +517,7 @@ void main() {
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);
         wrap = 0.45;
         through = 0.18;
+#ifndef PLANTS
     } else if (mat == CROWN || mat == FARCROWN) {
         // light falls through leaves and from one to the next: the shaded side of a crown is a deep green, not black
         // (no lk_green: that is for the palette's vivid greens, and grove.rs's are muted ones, which it would make vivid. The film curve deepens
@@ -512,8 +582,18 @@ void main() {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
     } else if (mat >= SKIN && mat <= SHEEN) {
         lk_person(mat, n, view, col, wrap, spec, gloss);
+#endif
     }
+#ifdef WALLS
+    if (grain > 0 && !indoor && abs(v_normal.y) < 0.3 && (mat == SIDING || mat == BRICK || mat == PLASTER || mat == CONCRETE || mat == TILE)) {
+        float h = (fract(w.y / OUT_RUN - float(255 - grain) / 255.0 + 0.01) - 0.01) * OUT_RUN;
+        col = rm_outside(mat, lk_linear(v_color), col, vec2(along, w.y), h, pixel);
+    } else if (!indoor && (mat == SHINGLE && v_normal.y < 0.98 || mat == TILE && v_normal.y < 0.9995)) {
+        col = rm_roof(col, vec2(along, up), pixel);
+    }
+#endif
 
+#ifndef PLANTS
     if (mat == WATER) {
         vec3 c = water(pos, w, view, l, pixel);
         // the sun's glitter glows (post_bright.frag): nothing else on a lake is this bright
@@ -524,11 +604,21 @@ void main() {
         // only a lake's bed lies below zero: the ground at the water's edge is the wet sand the water thins to (the water is at -0.015)
         col = mix(col, lk_water_bed(w.xz, pixel), smoothstep(0.001, 0.012, -pos.y));
     }
+#endif
 
+    if (indoor && !(mat >= SKIN && mat <= SHEEN)) {
+        col = rm_faded(col);
+    }
     vec3 gn = road ? face : normalize(v_normal);
+    vec3 lit_at = pos;
+    if (glazed) {
+        n = -n;
+        gn = -gn;
+        lit_at += gn * 0.16;
+    }
 #ifdef WEATHER
     float wet = 0.0;
-    if (!indoor && day.air.x + day.air.y > 0.0) {
+    if (!indoor && !glazed && day.air.x + day.air.y > 0.0) {
         float before = through;
         wet = wx_surface(mat, w, pos, gn, view, pixel, col, n, spec, gloss, mirror, through);
         float keep_t = before > 0.0 ? through / before : (day.air.y > 0.0 ? 1.0 - day.air.y : 1.0);
@@ -541,14 +631,28 @@ void main() {
     float cshade = -1.0;
     float sun = 0.0;
     if (diff > 0.0) {
-        cshade = lk_cloud_shade(w, l);
-        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * cshade;
+        cshade = CLOUD_SHADE(w, l);
+        sun = shaded * sun_shadow(lit_at, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * cshade;
 #ifdef LK_TIME
         sun = nt_sun(sun, cshade, indoor);
 #endif
     }
     vec3 light = lk_sun(l);
-    vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n) * ground_ao));
+    vec3 around = indoor ? lk_room(n) : lk_ambient(n) * ground_ao;
+#ifdef LK_TIME
+    if (indoor) {
+        around *= 1.0 - 0.65 * smoothstep(5.0, 16.0, length(v_rel)) * (1.0 - day.sun.w); // (as rl_light has it for the houses it knows)
+    }
+#endif
+#if defined(LK_TIME) && !defined(ROAD) && !defined(PLANTS)
+    // in a house that is near, the light of the room, whatever it falls on (the plants of the ground stand in none)
+    vec3 room;
+    float in_room = glazed ? 0.0 : rl_light(pos, n, 0.10 + wrap, room);
+    if (in_room > 0.0) {
+        around = mix(around, room, min(in_room, 1.0));
+    }
+#endif
+    vec3 lit = col * (light * (diff * sun) + around);
     if (sheen > 0.0) {
         float grazing = pow(1.0 - max(dot(n, -view), 0.0), 3.0);
         lit += light * vec3(0.30, 0.34, 0.14) * (sheen * grazing * (0.30 + 0.70 * sun) * max(l.y, 0.0));
@@ -565,12 +669,15 @@ void main() {
             // a car is rounded: the ground shows low on its sides and the change to the sky is soft
             seen_in_it = mix(BELOW, seen_in_it, smoothstep(-0.28, 0.06, down));
         }
+        if (mat == GLASS) { // nobody has cleaned it
+            seen_in_it = mix(seen_in_it, vec3(dot(seen_in_it, vec3(0.30, 0.59, 0.11))), 0.5) * 0.8;
+        }
         lit = mix(lit, seen_in_it, mirror);
     }
     if (through > 0.0) {
         float back = max(dot(view, l), 0.0);
         if (cshade < 0.0) {
-            cshade = lk_cloud_shade(w, l);
+            cshade = CLOUD_SHADE(w, l);
         }
         lit += light * col * (inner > 0.0 ? vec3(1.12, 1.08, 0.72) : vec3(1.1, 1.15, 0.45)) * (through * back * back * back * cshade);
     }
@@ -586,6 +693,9 @@ void main() {
     lit = nt_surface(lit, col, v_color, n, pos, w, view, wet, mix(36.0, 120.0, wet), mat, indoor, shines, glow);
     shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
+#ifdef PLANTS
+    out_color = vec4(lk_finish(lit * v_keep + v_air), 1.0 - shine);
+#else
     // with a sea the water is drawn over this and lets it through (water.frag): what lies under the sea's level has the light of
     // the way through the water already
     vec3 hazed = v_rel; // under the sea the air ends at the surface
@@ -615,6 +725,7 @@ void main() {
     }
 #endif
     out_color = vec4(lk_finish(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
+#endif
 #ifdef ROAD
     out_color.a = min(length(v_normal), 1.0); // the distant road strips blend over the ground (tree.vert, road.frag)
 #endif

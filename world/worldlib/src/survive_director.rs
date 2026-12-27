@@ -63,7 +63,7 @@ const PROWL_ON: f64 = 0.8; // each time so much farther round it (radians),
 const PROWL_FAR: f64 = 700.0;
 const HUNT_SPARE: f64 = 2.0; // whom the director sends knows where the player is for as long as the way takes, and so many seconds more,
 const HUNT_MOST: f64 = 26.0; // but no longer than that
-const BROKEN_HEALTH: f64 = 25.0; // for breaking one
+pub(crate) const BROKEN_HEALTH: f64 = 25.0; // for breaking one
 const PACK_AFTER: f64 = 2200.0;
 const BRUTE_EVERY: u32 = 3; // bands
 const BRUTE_HUNT: f64 = 6.0; // seconds more than the others
@@ -143,6 +143,11 @@ impl Survival {
         }
         if self.director.coming > 0 {
             self.band_arrives(s, world, driving);
+            return;
+        }
+        // a siege has no bands on top of it
+        if self.course.is_some() && !self.director.called {
+            self.director.calm = 0.0;
             return;
         }
         let near = if driving { CAR_AFTER } else { AFTER };
@@ -304,18 +309,23 @@ impl Survival {
         }
         if self.director.felled * 3 >= self.director.size * 2 {
             self.director.members.clear();
-            self.needs.stamina = survival::needs::MAX;
-            self.needs.health = (self.needs.health + BROKEN_HEALTH).min(survival::needs::MAX);
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             let felled = self.director.felled as f64;
             self.event(EventKind::HordeBroken, x, y, z, felled);
-            let free = match self.drops.lying {
-                Some(c) => c.open,
-                None => true,
-            };
-            if free {
-                self.send_crate(world);
-            }
+            self.thanks(world, BROKEN_HEALTH);
+        }
+    }
+
+    // What breaking a horde, or coming through a siege, gives: breath, so much health, and a supply crate if none lies unopened.
+    pub(crate) fn thanks(&mut self, world: &World, health: f64) {
+        self.needs.stamina = survival::needs::MAX;
+        self.needs.health = (self.needs.health + health).min(survival::needs::MAX);
+        let free = match self.drops.lying {
+            Some(c) => c.open,
+            None => true,
+        };
+        if free {
+            self.send_crate(world);
         }
     }
 

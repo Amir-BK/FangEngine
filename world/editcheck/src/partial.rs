@@ -478,7 +478,7 @@ fn cars_after_changes(t: &mut Tally) {
     w.change_edits(parsed(&[a.clone()]));
     settle(&mut w, &mut cars);
     let mut boarded = false;
-    if let Some((_d, i, k)) = cars.in_reach(ax, ay) {
+    if let Some((_d, i, k)) = cars.in_reach(&w, [ax, ay, w.footing(ax, ay)]) {
         cars.board(&mut w, i, k, 0.0, (ax, ay, 500.0));
         boarded = cars.driving();
     }

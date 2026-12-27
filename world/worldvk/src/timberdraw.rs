@@ -17,8 +17,9 @@ use worldlib::logs::{Log, Notch};
 use worldlib::skydive;
 
 use crate::groves::vertices;
+use crate::trees::sight;
 
-const FAR: f32 = 100.0; // renderer units (about 300 m): beyond this from the camera no log is drawn
+const FAR: f32 = 100.0; // renderer units (about 300 m): beyond this from the camera no log is drawn (through a scope: beyond what looks as far)
 const NEAR: f32 = 16.0; // up to here a cut face has its rings, and a stump its splinters
 const TWIGS: f32 = 8.0; // heights from the camera up to which the bark of a chopped log has every twig,
 const BOUGHS: f32 = 22.0; // and then its larger branches
@@ -39,6 +40,7 @@ const EDGE: Color = Color { r: 108, g: 80, b: 52 };
 const UNDER: Color = Color { r: 204, g: 168, b: 118 }; // the upper face of a notch
 const CREASE: Color = Color { r: 84, g: 56, b: 34 };
 const MARK: Color = Color { r: 68, g: 62, b: 54 };
+const CHAR: Color = Color { r: 36, g: 30, b: 26 }; // the bark of one that has burnt
 
 // How one tree stands or lies this frame. `place` does what grove.vert does to a point of its shape.
 #[derive(Clone, Copy)]
@@ -973,7 +975,13 @@ impl Timber {
             return None;
         }
         vertices(verts, &mut self.verts);
-        match gpu.upload_mesh(&self.verts) {
+        // the trees' pipelines take corners by their numbers (Gpu::upload_shape). Each has its own here: a log is drawn once a frame, so to look
+        // for those that are the same would cost more than it saves
+        let mut index: Vec<u32> = Vec::new();
+        for k in 0..self.verts.len() {
+            index.push(k as u32);
+        }
+        match gpu.upload_shape(&self.verts, &index) {
             Ok(m) => Some((m, self.verts.len() as u32)),
             Err(_) => None,
         }
@@ -1076,21 +1084,34 @@ impl Timber {
             return;
         }
         let eye = game.cam_pos;
+        let sight = sight(game);
+        let mut far_ones = 8; // so many that only the scope shows are made ready in a frame: raised towards a felled wood it would ask for all at once
         let mut may_make = true;
         for index in 0..game.world.logs.list.len() {
             let l = game.world.logs.list[index];
-            let tree = match l.tree {
+            let mut tree = match l.tree {
                 Some(t) => t,
                 None => continue,
             };
+            if l.burnt {
+                // black, and without its crown
+                tree.thin = 0.0;
+                tree.bark = CHAR;
+            }
             let mid = l.point(if l.whole() { l.high * 0.5 } else { l.middle() });
             let off = Vec3::new(((mid[0] - game.ox) * 0.01) as f32, (mid[2] * 0.01) as f32, ((mid[1] - game.oy) * 0.01) as f32) - eye;
-            if off.length() > FAR {
+            if off.length() * sight > FAR {
                 continue;
             }
             let k = match self.made.iter().position(|m| m.x == l.x && m.y == l.y && m.part == l.part) {
                 Some(k) => k,
                 None => {
+                    if off.length() > FAR {
+                        if far_ones == 0 {
+                            continue;
+                        }
+                        far_ones -= 1;
+                    }
                     let slope = slope_under(game, &l);
                     if self.timing {
                         eprintln!("worldvk: timber: kind {} at {:.0} {:.0}, ground {:.0}, slope {:.2}, lean {:.2}, {:.0} long, cut at {:.0}, part {} lengths {} to {} of {}", tree.species, l.x, l.y, l.z, slope, l.rest, l.high, l.cut, l.part, l.first, l.end, l.n);
@@ -1238,7 +1259,7 @@ impl Timber {
         let mut sum: u64 = 0xcbf2_9ce4_8422_2325;
         let way = if l.part > 0 { [l.ux.to_bits(), l.uy.to_bits(), l.off.at[0].to_bits(), l.off.at[1].to_bits(), l.off.at[2].to_bits()] } else { [0; 5] };
         let seen = s.level as u64 * 2 + if Timber::marked(game, s) { 1 } else { 0 };
-        for v in [l.rest.to_bits(), of(l), seen, s.skin as u64, Timber::close(game, s), way[0], way[1], way[2], way[3], way[4]].iter() {
+        for v in [l.rest.to_bits(), of(l), l.burnt as u64, seen, s.skin as u64, Timber::close(game, s), way[0], way[1], way[2], way[3], way[4]].iter() {
             sum = (sum ^ *v).wrapping_mul(0x0100_0000_01b3);
         }
         sum
@@ -1247,6 +1268,7 @@ impl Timber {
     // The cut faces, splinters and birch marks of the felled tree `s`, as plain triangles, seen from `origin`.
     fn ends(&self, out: &mut Vec<Vertex>, game: &Game, s: &Shown, origin: Vec3) {
         let l = game.world.logs.list[s.index];
+        let first = out.len();
         let (mut pose, mut stand) = (s.pose, s.stand);
         pose.foot = pose.foot - origin;
         stand.foot = stand.foot - origin;
@@ -1290,6 +1312,14 @@ impl Timber {
         }
         if !l.whole() {
             lay(out, &pose, &self.made[s.made].wood.1);
+        }
+        if l.burnt {
+            // the wood that shows is charred too
+            for v in out[first..].iter_mut() {
+                for k in 0..3 {
+                    v.color[k] = v.color[k] / 4 + 4;
+                }
+            }
         }
     }
 

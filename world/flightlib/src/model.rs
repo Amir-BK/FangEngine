@@ -69,6 +69,8 @@ const DISC_AREA: f32 = 10.18;
 const FS_WING: f32 = 0.08; // share of the slipstream's dynamic pressure that reaches the wing
 const FS_TAIL: f32 = 0.10;
 const ENGINE_TORQUE_MAX: f32 = 3200.0; // N m at full power
+pub const IDLE_RPM: f32 = 700.0; // the engine with no power asked for,
+const CATCHES_RPM: f32 = 120.0; // and what the starter turns it over with until it runs by itself
 // Landing gear
 const GEAR_K: f32 = 170000.0; // N per metre, per main wheel
 const GEAR_C: f32 = 14000.0; // N s per metre
@@ -224,7 +226,8 @@ pub struct Plane {
     pub wind: Vec3,  // m/s, the air's own motion (default calm)
     pub power: f32,  // engine power fraction 0..1 (lags the throttle)
     pub throttle: f32,
-    pub rpm: f32,
+    pub running: bool, // the engine has been started: the first power asked for does that, `shut_down` ends it
+    pub rpm: f32,      // of the propeller's engine or the main rotor: it takes its time up and down, whoever sits inside
     pub flaps: f32,
     pub elev: f32,
     pub ail: f32,
@@ -264,6 +267,16 @@ pub fn rest_pose() -> (f32, f32) {
     (th, h)
 }
 
+// How fast an engine's revolutions change, rpm per second. The An-2's starter turns the propeller over until it catches, then it runs up to
+// its idle: 3.5 s. Cut, it stands after 7 s.
+fn winds_up(rpm: f32) -> f32 {
+    if rpm < CATCHES_RPM { 60.0 } else { 400.0 }
+}
+
+fn winds_down(rpm: f32) -> f32 {
+    20.0 + 0.35 * rpm
+}
+
 fn sqrt4(x: f32) -> f32 {
     x.sqrt().sqrt()
 }
@@ -292,7 +305,8 @@ fn lift_curve(x: f32, xs: f32) -> f32 {
 }
 
 impl Plane {
-    // A plane parked on level ground at (x, z) with `heading` (radians, 0 north, clockwise), ground at height `ground`, engine idle.
+    // A plane parked on level ground at (x, z) with `heading` (radians, 0 north, clockwise), ground at height `ground`, engine idle
+    // (`cold` stops it).
     pub fn parked(x: f32, z: f32, heading: f32, ground: f32) -> Plane {
         let (th, h) = rest_pose();
         let mut p = Plane::blank(Vec3::new(x, ground + h, z), heading);
@@ -335,7 +349,8 @@ impl Plane {
             wind: Vec3::ZERO,
             power: 0.05,
             throttle: 0.0,
-            rpm: 700.0,
+            running: true,
+            rpm: IDLE_RPM,
             flaps: 0.0,
             elev: 0.0,
             ail: 0.0,
@@ -361,6 +376,69 @@ impl Plane {
             cam_dir: Vec3::new(0.0, 0.0, -1.0),
             fly_pos: pos,
         }
+    }
+
+    // The engine as one finds it that has stood for long.
+    pub fn cold(&mut self) {
+        self.running = false;
+        self.rpm = 0.0;
+        self.power = 0.0;
+        self.throttle = 0.0;
+    }
+
+    // Whoever flew it leaves it standing: it does not move any more, and the engine is cut. The propeller or the rotor turns on for a while
+    // (`run_down`).
+    pub fn shut_down(&mut self) {
+        self.vel = Vec3::ZERO;
+        self.omega = Vec3::ZERO;
+        self.throttle = 0.0;
+        self.running = false;
+        if self.heli.is_some() {
+            self.heli = Some(crate::helicopter::HeliState::new());
+        }
+    }
+
+    // `dt` seconds of an aircraft that stands with its engine cut: only the propeller or the rotor moves, slower and slower.
+    pub fn run_down(&mut self, dt: f32) {
+        self.acc += dt.max(0.0).min(5.0);
+        while self.acc >= STEP {
+            self.acc -= STEP;
+            self.hold_drawn();
+            self.power = approach(self.power, 0.0, STEP / 0.7);
+            let slows = if self.heli.is_some() { crate::helicopter::winds_down(self.rpm) } else { winds_down(self.rpm) };
+            self.rpm = approach(self.rpm, 0.0, slows * STEP);
+            self.turn(STEP);
+        }
+    }
+
+    // The same, exactly `n` substeps (as `substeps`).
+    pub fn substeps_run_down(&mut self, n: u32) {
+        self.acc = 0.0;
+        self.run_down(((n as f32) + 0.5) * STEP);
+        self.acc = 0.0;
+    }
+
+    // The propeller or the rotor turns on for `h` seconds.
+    fn turn(&mut self, h: f32) {
+        if self.heli.is_some() {
+            self.prop_angle += self.rpm * (2.0 * PI / 60.0) * h;
+            if self.prop_angle > 2.0 * PI {
+                self.prop_angle -= 2.0 * PI;
+                self.prev_prop_angle -= 2.0 * PI;
+            }
+            return;
+        }
+        self.prop_angle = self.prop_angle + self.rpm * (2.0 * PI / 60.0) * h * 0.5;
+        if self.prop_angle > 2.0 * PI * 64.0 {
+            self.prop_angle = self.prop_angle - 2.0 * PI * 64.0;
+            self.prev_prop_angle = self.prev_prop_angle - 2.0 * PI * 64.0;
+        }
+    }
+
+    // The propeller or the rotor is drawn just so.
+    pub fn turned_to(&mut self, angle: f32) {
+        self.prop_angle = angle;
+        self.prev_prop_angle = angle;
     }
 
     // Sets the attitude from heading (radians), pitch (nose up) and bank (right wing down), all in radians.
@@ -429,6 +507,15 @@ impl Plane {
             self.omega = Vec3::ZERO;
             self.hold_drawn();
         }
+    }
+
+    // Puts a wreck there, turned so: whoever moves it does it by rules of their own.
+    pub fn lay(&mut self, pos: Vec3, att: Quat) {
+        self.pos = pos;
+        self.att = att;
+        self.vel = Vec3::ZERO;
+        self.omega = Vec3::ZERO;
+        self.hold_drawn();
     }
 
     // How far below 'pos' the wreck's lowest point is, as it is turned.
@@ -550,9 +637,7 @@ impl Plane {
         p.heli = Some(crate::helicopter::HeliState::new());
         p.ground_below = ground;
         p.wheel_load[0] = crate::helicopter::MASS * GRAVITY;
-        p.rpm = 0.0;
-        p.power = 0.0;
-        p.throttle = 0.0;
+        p.cold();
         p.snap_cameras();
         p
     }
@@ -573,6 +658,10 @@ impl Plane {
                 }
                 h.auto_hover = c.auto_hover;
                 self.heli = Some(h);
+                // the rotor starts when the lever is first raised
+                if c.collective > 0.0 || c.trim_notches > 0 {
+                    self.running = true;
+                }
             }
         } else {
             return;
@@ -624,7 +713,7 @@ impl Plane {
             h.vrs = approach(h.vrs, vrs_target, vrs_rate * STEP);
 
             // ---- collective control (the lever, or auto-hover)
-            let ready = self.rpm >= crate::helicopter::MIN_FLY_RPM;
+            let ready = self.running && self.rpm >= crate::helicopter::MIN_FLY_RPM;
             let col_in = clamp(c.collective, -1.0, 1.0);
             let hover_col = crate::helicopter::HOVER_COLLECTIVE;
             if !ready {
@@ -690,8 +779,10 @@ impl Plane {
             // ---- rotor RPM, governor, torque load & droop
             let nom_rpm = crate::helicopter::NOMINAL_RPM;
             h.torque = clamp(0.14 + 0.98 * h.collective * h.collective * (1.0 - 0.14 * h.etl) * (0.4 + 0.6 * sigma), 0.0, 1.25);
-            if self.rpm < 290.0 {
-                self.rpm = approach(self.rpm, nom_rpm, 160.0 * STEP);
+            if !self.running {
+                self.rpm = approach(self.rpm, 0.0, crate::helicopter::winds_down(self.rpm) * STEP);
+            } else if self.rpm < 290.0 {
+                self.rpm = approach(self.rpm, nom_rpm, crate::helicopter::winds_up(self.rpm) * STEP);
             } else {
                 let droop = if h.torque > 0.96 { 45.0 * (h.torque - 0.96) } else { 0.0 };
                 let autorot = if h.collective < 0.25 && self.vel.y < -3.0 { clamp((-self.vel.y - 3.0) * 1.5, 0.0, 8.0) } else { 0.0 };
@@ -699,13 +790,8 @@ impl Plane {
                 let rpm_rate = if rpm_target < self.rpm { 22.0 } else { 42.0 };
                 self.rpm = approach(self.rpm, rpm_target, rpm_rate * STEP);
             }
-            let d_angle = self.rpm * (2.0 * PI / 60.0) * STEP;
-            self.prop_angle += d_angle;
-            if self.prop_angle > 2.0 * PI {
-                self.prop_angle -= 2.0 * PI;
-                self.prev_prop_angle -= 2.0 * PI;
-            }
-            h.rotor_phase += d_angle;
+            self.turn(STEP);
+            h.rotor_phase += self.rpm * (2.0 * PI / 60.0) * STEP;
             if h.rotor_phase > 2.0 * PI * 64.0 {
                 h.rotor_phase -= 2.0 * PI * 64.0;
             }
@@ -966,9 +1052,22 @@ impl Plane {
         self.steer_brk = approach(self.steer_brk, clamp(c.steer_brake, -1.0, 1.0), 6.0 * h);
         self.throttle = approach(self.throttle, clamp(c.throttle, 0.0, 1.0), 0.9 * h);
         self.flaps = approach(self.flaps, clamp(c.flaps, 0.0, 1.0), 0.25 * h);
-        let target_power = if c.engine { 0.05 + 0.95 * self.throttle } else { 0.0 };
+        // the engine starts when power is first asked for, and gives none before it idles; then its revolutions go with the power
+        if c.engine && c.throttle > 0.0 {
+            self.running = true;
+        }
+        let on = c.engine && self.running;
+        let idles = on && self.rpm >= IDLE_RPM;
+        let target_power = if idles { 0.05 + 0.95 * self.throttle } else { 0.0 };
         self.power = approach(self.power, target_power, h / 0.7);
-        self.rpm = if c.engine { 700.0 + 1500.0 * self.power } else { self.rpm * (1.0 - 0.8 * h) };
+        self.rpm = if idles {
+            // (faster than the power can change them: only an engine that was caught still running down is slowed by this)
+            approach(self.rpm, IDLE_RPM + 1500.0 * self.power, 2200.0 * h)
+        } else if on {
+            approach(self.rpm, IDLE_RPM, winds_up(self.rpm) * h)
+        } else {
+            approach(self.rpm, 0.0, winds_down(self.rpm) * h)
+        };
         let delta_e = clamp(self.elev + if c.assist { 0.0 } else { 0.4 * c.trim }, -1.0, 1.0) * MAX_ELEV;
         let delta_r = self.rud * MAX_RUD;
 
@@ -986,7 +1085,7 @@ impl Plane {
             thrust = 1000.0 * a_k * b_k / sqrt4(a4 + b4);
         }
         // windmilling / idling propeller drag
-        let windmill = 0.5 * rho * u_pos * u_pos * DISC_AREA * if c.engine { 0.06 * (1.0 - self.power) } else { 0.10 };
+        let windmill = 0.5 * rho * u_pos * u_pos * DISC_AREA * if on { 0.06 * (1.0 - self.power) } else { 0.10 };
         thrust = thrust - windmill;
         let slip = thrust.max(0.0) / DISC_AREA;
         let q_wing = q_dyn + FS_WING * slip;
@@ -995,7 +1094,7 @@ impl Plane {
         // The climb is helped (not the real An-2, which needs 8 m forward for one up, too little for the mountains it stands among): at high
         // power a part of the weight along the climbing path is carried. Level flight, take-off runs and landings are untouched.
         let climb = clamp(self.vel.y / va.max(20.0), 0.0, 0.35);
-        let help = if c.engine && !on_wheels { CLIMB_HELP * clamp((self.power - 0.6) / 0.3, 0.0, 1.0) * climb * MASS * GRAVITY } else { 0.0 };
+        let help = if on && !on_wheels { CLIMB_HELP * clamp((self.power - 0.6) / 0.3, 0.0, 1.0) * climb * MASS * GRAVITY } else { 0.0 };
 
         // ---- lift, drag, side force (body axes)
         let cl = lift_curve(xa, xs) + 0.0;
@@ -1151,11 +1250,7 @@ impl Plane {
         )
         .normalized();
         // propeller angle follows the engine rpm
-        self.prop_angle = self.prop_angle + self.rpm * (2.0 * PI / 60.0) * h * 0.5;
-        if self.prop_angle > 2.0 * PI * 64.0 {
-            self.prop_angle = self.prop_angle - 2.0 * PI * 64.0;
-            self.prev_prop_angle = self.prev_prop_angle - 2.0 * PI * 64.0;
-        }
+        self.turn(h);
         self.time += h;
         self.step_chase_cam();
         if crash != Crash::None {

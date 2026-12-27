@@ -194,7 +194,7 @@ try {
     await sleep(1500);
     const aboard = pages.map((p) => wheels(p.log)?.sits);
     check('F at its doors: the first at the stick, the second behind or beside him', aboard[0]?.place === 0 && aboard[1]?.place > 0 && aboard[0].id === aboard[1].id, aboard);
-    await hold(pages[0], 'ShiftLeft', 2500);
+    await hold(pages[0], 'ShiftLeft', 6000); // (the engine starts first)
     await sleep(1500);
     const both = pages.map((p) => wheels(p.log)?.drawn.get(aboard[0]?.id));
     check('both have the aircraft, with the same two in it', both.every((c) => c && (c.kind === 'plane' || c.kind === 'heli') && c.who.length === 2) && Math.hypot(both[1].at[0] - both[0].at[0], both[1].at[1] - both[0].at[1]) < 3 * METRE, both);

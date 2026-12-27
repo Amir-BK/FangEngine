@@ -8,7 +8,7 @@
 // the counts (without a stand-in, stand-ins with no real house), the largest differences and the stand-ins whose chunk (the one build_tile
 // names, which worldvk hides them with) does not draw their house: none may. A hangar's stand-in door is also compared with the one of the
 // chunk's (detailed) mesh: its four corners must be there. An airfield's control tower is one box to walk into and one stand-in for each
-// box it is drawn as (airfield::TOWER); each is compared as a house is.
+// box it is drawn as (airfield::tower_boxes); each is compared as a house is.
 //
 // The towns are looked at a second time with the public buildings on (Seed::civic). One whose walls are of no record's height (a shop, a
 // diner: worldgen::civic::LOT_KINDS and on) is two stand-ins there, a flat one from its floor and on it one that ends at the real top.
@@ -24,7 +24,7 @@
 // that they lack. And the other way round, since a piece that is held hides every stand-in of its chunk: each stand-in that names a chunk
 // of the square must have its eaves in that chunk's piece. All of it in both looks, with walk-in houses on and off.
 //
-// `farhousecheck meshes` does this part alone (under a minute).
+// `farhousecheck places`, `farhousecheck meshes` and `farhousecheck survey` do one part each; they can run side by side.
 //
 // The last line is a survey of a few hundred airfields: how near the tower's walls come to the dirt tracks (their edge), the parked
 // aircraft (wings of 9 m), the windsock's pole and the hangar.
@@ -34,7 +34,7 @@ use worldgen::civic::{BARN, FLATS, FUEL};
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
 use worldgen::terrain::{Ctx, HOME_STOREY};
-use worldlib::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
+use worldlib::airfield::{tower_boxes, TOWER_RISE, TOWER_ROOF};
 use worldlib::chunk;
 use worldlib::doors::Doors;
 use worldlib::farbuildings;
@@ -208,7 +208,7 @@ fn survey(world: &mut World) {
                     boxes += 1;
                 }
             }
-            undrawn += (boxes != TOWER.len()) as u32;
+            undrawn += (boxes != tower_boxes(&world.pal).len()) as u32;
         }
         for other in air.iter() {
             if other.tx == af.tx && other.ty == af.ty {
@@ -447,10 +447,23 @@ fn far_meshes(world: &mut World, name: &str, places: &[(&str, (f64, f64))]) {
 
 fn main() {
     let name = worldlib::game::SEEDS[0];
-    if std::env::args().any(|a| a == "meshes") {
-        meshes(name);
-        return;
+    let part = std::env::args().nth(1).unwrap_or(String::new());
+    if part.is_empty() || part == "places" {
+        places(name);
     }
+    if part.is_empty() || part == "meshes" {
+        meshes(name);
+    }
+    if part.is_empty() || part == "survey" {
+        let mut world = World::new(name);
+        world.set_relief(true);
+        world.set_organic(true);
+        survey(&mut world);
+    }
+}
+
+// The stand-ins round a few places against the houses there.
+fn places(name: &str) {
     let mut world = World::new(name);
     world.set_relief(true);
     world.set_organic(false); // first
@@ -459,7 +472,6 @@ fn main() {
     let mut baker = FarBaker::new();
     baker.bake_now(&world.pal, &seed, 1627000.0, -250000.0);
     let rgb = |c: fang::color::Color| [c.r, c.g, c.b];
-    let roofs = [rgb(world.pal.roofs[0]), rgb(world.pal.roofs[1]), rgb(world.pal.roofs[2]), rgb(world.pal.roofs[3])];
 
     // the towns in front of check-pop's town-low and lakes-low views, and the hamlet nearest the country place
     let start = (1627130.0f64, -262805.0f64);
@@ -531,8 +543,16 @@ fn main() {
         let mut stations_seen = 0;
         let mut blocks_seen = 0;
         let mut barns_seen = 0;
+        if !civic && !organic {
+            list.push(("airfield in the richer look", hangar)); // (its tower has other boxes)
+        }
         for place in list.iter() {
             let at = place.1;
+            let rich = place.0.ends_with("look");
+            if world.pal.rich != rich {
+                world.set_rich(rich);
+            }
+            let roofs = [rgb(world.pal.roofs[0]), rgb(world.pal.roofs[1]), rgb(world.pal.roofs[2]), rgb(world.pal.roofs[3])];
             baker.bake_now(&world.pal, &seed, at.0, at.1);
             let c0 = ((at.0 / 1000.0).floor() as i32 - SIDE / 2, (at.1 / 1000.0).floor() as i32 - SIDE / 2);
             let (x0, y0) = (c0.0 as f64 * 1000.0, c0.1 as f64 * 1000.0);
@@ -562,9 +582,10 @@ fn main() {
                         }
                         let hangar = o.hu == HANGAR_HALF;
                         if !hangar && !o.house {
-                            for k in 0..TOWER.len() {
-                                let q = TOWER[k];
-                                real.push(Block { x: o.x, y: o.y, dx: o.ux, dy: o.uy, along: 2.0 * q[2], across: 2.0 * q[2], floor: o.z0 + q[0], top: o.z0 + q[0] + q[1], rise: TOWER_RISE, wall: rgb(tower_paint(&world.pal, k)), roof: roofs[TOWER_ROOF], gap: 0.0, hangar: false, level: k as i32, kind: 0 });
+                            let boxes = tower_boxes(&world.pal);
+                            for k in 0..boxes.len() {
+                                let (q, c) = boxes[k];
+                                real.push(Block { x: o.x, y: o.y, dx: o.ux, dy: o.uy, along: 2.0 * q[2], across: 2.0 * q[2], floor: o.z0 + q[0], top: o.z0 + q[0] + q[1], rise: TOWER_RISE, wall: rgb(c), roof: roofs[TOWER_ROOF], gap: 0.0, hangar: false, level: k as i32, kind: 0 });
                                 w.towers += 1;
                             }
                             continue;
@@ -759,11 +780,6 @@ fn main() {
             println!("FAIL no petrol station was compared");
         }
     }
-    meshes(name);
-    world = World::new(name);
-    world.set_relief(true);
-    world.set_organic(true);
-    survey(&mut world);
 }
 
 // The meshes beyond the chunk view: round places of the island with its roads, then of the default continent.

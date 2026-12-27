@@ -40,6 +40,10 @@ pub const MAT_CARPAINT: u8 = 23; // a car of the richer look: paint under a clea
 pub const MAT_CARGLASS: u8 = 24; // its windows: the look lets what is behind them show through
 pub const MAT_TAILLAMP: u8 = 25; // its tail lamps (with MAT_LIT): the drawing knows them by this and brightens them while it brakes
 // 94 and 95 (30 and 31 with MAT_INDOOR) are the rain and the snow in the air (weather_scene.glsl); 30 and 31 are taken too: look.frag's CROWN and FARCROWN, which grove.vert and tree.vert give the branching trees
+// the walls, floors and ceilings of rooms (fangvk's rooms.glsl): the numbers of ground, bark and earth, which no room has, with MAT_INDOOR
+pub const MAT_ROOM_WALL: u8 = 64 + 6; // its grain is not one: it says how high the room's floor is
+pub const MAT_ROOM_FLOOR: u8 = 64 + 12;
+pub const MAT_ROOM_CEILING: u8 = 64 + 15;
 pub const MAT_LEAF: u8 = 19; // small leaves: ferns, reeds and the sprays on the near trees' crowns
 
 // Which way a pattern runs on a level triangle (the boards of a floor or a table), as a heading of 255 steps in half a turn. A wall and a roof
@@ -68,13 +72,16 @@ pub struct Batch {
     // that can blend across a triangle uses them in place of the triangle's, so that rolling ground shows no facets.
     pub smooth_colors: Vec<Color>,
     pub smooth_normals: Vec<Vec3>,
+    // Triangles, by their number and in rising order, whose corners have each a colour of their own (soot that fades across a wall); the same
+    // renderer blends those.
+    pub corner_colors: Vec<(u32, [Color; 3])>,
     pub center: Vec3,       // bounding sphere
     pub radius: f32,
 }
 
 impl Batch {
     pub fn new() -> Batch {
-        Batch { positions: Vec::new(), indices: Vec::new(), colors: Vec::new(), normals: Vec::new(), mats: Vec::new(), mat: MAT_PLAIN, grains: Vec::new(), grain: GRAIN_NONE, smooth_colors: Vec::new(), smooth_normals: Vec::new(), center: Vec3::ZERO, radius: 0.0 }
+        Batch { positions: Vec::new(), indices: Vec::new(), colors: Vec::new(), normals: Vec::new(), mats: Vec::new(), mat: MAT_PLAIN, grains: Vec::new(), grain: GRAIN_NONE, smooth_colors: Vec::new(), smooth_normals: Vec::new(), corner_colors: Vec::new(), center: Vec3::ZERO, radius: 0.0 }
     }
     pub fn add_vertex(&mut self, p: Vec3) -> u32 {
         self.positions.push(p);

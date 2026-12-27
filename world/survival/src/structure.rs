@@ -8,7 +8,7 @@ use crate::item::{self, ItemId};
 
 pub const PLANKS: u8 = 0; // boards across a window: one to four
 pub const PLATE: u8 = 1; // or a sheet of scrap metal over it
-pub const PATCH: u8 = 2; // over a hole in a wall: nailers, planks, a sheet of metal
+pub const PATCH: u8 = 2; // over a hole in a wall, or where a door was: nailers, planks, a sheet of metal
 pub const BAR: u8 = 3; // behind a shut door: a beam in brackets, then plated
 pub const KINDS: u8 = 4;
 

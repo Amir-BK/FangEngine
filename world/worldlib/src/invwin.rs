@@ -15,8 +15,8 @@
 // slot, it makes a section of; a section's head it only marks); a double click uses, wears or takes in hand; a drag moves a thing to a
 // cell, a place, a key of the hotbar, or (from one's own things) to the ground, which is the vicinity or anywhere outside the window.
 // R turns what is dragged; Ctrl takes half a stack.
-// Keys: the arrows (WASD) move the mark, Enter uses or takes it, M picks it up and puts it down (also on a key of the hotbar and
-// on the ground), R turns it, X drops it, E takes all of the section that the mark is in (elsewhere as Enter; beside a container E is
+// Keys: the arrows (WASD) move the mark, Enter uses or takes it, M picks it up and puts it down, as a click then does (also on a
+// key of the hotbar and on the ground), R turns it, X drops it, E takes all of the section that the mark is in (elsewhere as Enter; beside a container E is
 // survive.rs's). The pad presses these keys (padkeys.rs). I closes (survive.rs), Escape too (main.rs).
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_CTRL, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_R, KEY_RESTART, KEY_RIGHT, KEY_UP};
@@ -1111,7 +1111,27 @@ impl Window {
                 }
             }
         }
-        if clicked {
+        let carried = self.carry.filter(|_h| clicked);
+        if let Some(held) = carried {
+            // what M took up is put down where the click is; where it cannot go, and beside the window, it stays in the hand
+            self.by_mouse = true;
+            self.press = (self.px, self.py);
+            self.moved = false;
+            self.clicked_at = None;
+            let target = l.spot_at(self.px, self.py, true);
+            let half = input.keys & KEY_CTRL != 0;
+            let n = if half { held.count / 2 + held.count % 2 } else { held.count };
+            let would = match self.goes(view, &held, target, false) {
+                Some(Goes::Cell(to)) => verdict(view, &held, to, n),
+                Some(Goes::Key(_)) => key_verdict(view, &held),
+                Some(Goes::Ground) => drop_verdict(view, &held, n),
+                None => Verdict::No,
+            };
+            if would != Verdict::No {
+                self.put(view, &held, target, false, half, out);
+                self.carry = None;
+            }
+        } else if clicked {
             // The second click on a thing of the ground is known by where the pointer is, for the first has moved the ground's things
             // under it: a garment that is shown is taken (also one that the first click made a section of), and after a thing that it
             // took the second takes nothing else.
@@ -1127,7 +1147,6 @@ impl Window {
                 _ => false,
             };
             self.by_mouse = true;
-            self.carry = None;
             self.press = (self.px, self.py);
             self.moved = false;
             let spot = if second { None } else { l.spot_at(self.px, self.py, false) };

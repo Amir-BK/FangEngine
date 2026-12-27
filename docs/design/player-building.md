@@ -207,6 +207,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 
 - Zombies do not wait `TRIES` (2 s) before a patch. The hole stays a way in for their routing, as a shut door does; one that first looked for a way round lost interest before it struck.
 - B, not E, does all the work on a door's beam, since E opens the door. The quick bars that B always put up are still there where no beam is planned.
+- A doorway whose door was beaten down takes a patch too, with B (what it bears: `destruction.md`, "Sieges").
 - A hole that one can walk through is two broken pieces, one over the other, and each takes a patch of its own. One patch already keeps bodies out.
 - The plans are drawn see-through on the opening; there are no drop-zone brackets in the bag window.
 
@@ -312,6 +313,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. Nobody takes down by hand what something else rests on: it says so.
 - **Indoors** is what lies under a roof or floor with walls all round: planks, doorways and window walls close a room, bare studs do not. Rooms joined by a stairwell are one. It is what `world.indoors` answers, so the torch, the camera and the rest take it as they do a town house. Rain stops at any roof, and a barrel under one does not fill.
 - **Zombies** come up the stairs and go down them. Where no way leads up to somebody, they beat down the walls and doorways that hold up the floor under them. In the check a walker is with somebody upstairs in 3 to 9 s through an open door, and in 25 s through a shut one; one brute needs 138 s to bring down a house without stairs.
+- **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns.
 - **Kept** as `block` lines, like the rest. Houses saved with F3 load as they were.
 
 **From play-testers who held a house at night** (these are faults of F3)
@@ -333,6 +335,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 
 - Should a pitched roof be able to end in a gable? So far it slopes to all sides.
 - Should an upper floor hold on for a while after its last wall is gone?
+- Should a horde lay siege to a house of one's own (`destruction.md`, "Sieges")? So far it does so only to town houses; to a built one it comes as it did before.
 
 **Not there**
 

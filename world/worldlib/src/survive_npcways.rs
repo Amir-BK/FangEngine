@@ -119,6 +119,7 @@ pub struct Ways {
     pub legs: u32,  // next points asked for in houses,
     pub looked: u32, // and squares looked at
     walls: Vec<Obstacle>,
+    pub(crate) hot: Vec<Obstacle>, // what burns (survive_blaze.rs): nobody walks into it
     houses: Vec<(usize, usize)>,
     spare: Vec<Obstacle>,
     cells: Vec<u8>,
@@ -133,7 +134,7 @@ pub struct Ways {
 
 impl Ways {
     pub fn new() -> Ways {
-        Ways { plans: 0, legs: 0, looked: 0, walls: Vec::new(), houses: Vec::new(), spare: Vec::new(), cells: Vec::new(), cost: Vec::new(), back: Vec::new(), open: Vec::new(), graphs: Vec::new(), graph_tick: 0, forgot: 0, rooms: Rooms::new() }
+        Ways { plans: 0, legs: 0, looked: 0, walls: Vec::new(), hot: Vec::new(), houses: Vec::new(), spare: Vec::new(), cells: Vec::new(), cost: Vec::new(), back: Vec::new(), open: Vec::new(), graphs: Vec::new(), graph_tick: 0, forgot: 0, rooms: Rooms::new() }
     }
 }
 
@@ -446,6 +447,7 @@ impl Ways {
             b.clear();
         }
         gather(world, [x0, y0], [x0 + (w as f64) * CELL, y0 + (h as f64) * CELL], p[2], false, &mut self.houses, &mut self.walls);
+        self.walls.extend_from_slice(&self.hot);
         // (what one is at already is slid off, not stood in)
         self.walls.retain(|o| !holds(o, from, CLEAR));
         for o in self.walls.iter() {
@@ -942,6 +944,7 @@ impl Survival {
         let reach = ROOM as f64;
         let w = &mut self.npcs.ways;
         gather(world, [p[0] - reach - ROOMY, p[1] - reach - ROOMY], [p[0] + reach + ROOMY, p[1] + reach + ROOMY], p[2], true, &mut w.houses, &mut w.walls);
+        w.walls.extend_from_slice(&w.hot);
         // water: looked for along the ways only if there is some about
         let mut dirs = [[0.0f64; 2]; WAYS];
         let mut wet = false;

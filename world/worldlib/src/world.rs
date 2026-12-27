@@ -200,7 +200,9 @@ pub struct World {
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
+    pub deep: Option<crate::bunker::Deep>, // the island's bunker (bunker.rs), whether its rooms are there now or not
     pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
+    pub rooms_from: i32, // and opens this near it (INNER_R; wider for a film, whose windows must not fill before the camera)
     pub rooms_keep: i32, // a house that has opened stays open this far from the eye, chunks (INNER_KEEP; a round's is wider, royale.rs)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
     pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
@@ -237,7 +239,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_from: INNER_R, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -267,6 +269,7 @@ impl World {
         }
         c.towns.organic = self.organic;
         c.air.on = self.airfield;
+        c.share(&crate::reuse::share());
         c
     }
 
@@ -280,6 +283,7 @@ impl World {
         self.cache.roads = laid;
         self.cache.signs = signs;
         self.cache.ready_isle(&self.seed);
+        self.deep = crate::bunker::deep(&self.cache, &self.seed);
     }
 
     fn set_open_slot(&mut self, i: usize, has_open: bool) {
@@ -378,7 +382,7 @@ impl World {
             // (a felled tree stands again: `undo`)
             let down = &self.cache.edits.removals;
             let count = self.logs.list.len();
-            self.logs.list.retain(|l| down.iter().any(|r| r.kind == edits::TREE && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
+            self.logs.list.retain(|l| down.iter().any(|r| r.kind == l.removal() && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
             if self.logs.list.len() < count {
                 self.logs.touch();
             }
@@ -482,6 +486,15 @@ impl World {
             }
         }
         let mut k = 0;
+        while k < self.doors.roofs.len() {
+            let (x, y) = (self.doors.roofs[k].lot_x, self.doors.roofs[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.roofs.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut k = 0;
         while k < self.doors.forts.len() {
             let (x, y) = (self.doors.forts[k].lot_x, self.doors.forts[k].lot_y);
             if change.renamed(self, x, y) {
@@ -572,8 +585,11 @@ impl World {
                 e.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: if kinds[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
             }
         }
+        // (what stands is in the list of its own chunk or of one beside it: to search them all takes milliseconds)
+        let chunk = |v: f64| (v / 1000.0).floor() as i32;
         for i in 0..self.slots.len() {
-            if self.slots[i].live {
+            let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+            if live && at.iter().any(|p| (chunk(p.0) - cx).abs() <= 2 && (chunk(p.1) - cy).abs() <= 2) {
                 self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && o.kind == p.2));
             }
         }
@@ -660,8 +676,18 @@ impl World {
 
     // The richer geometry on or off (Pal::rich); every chunk is dropped, those built with the first view included.
     pub fn set_rich(&mut self, on: bool) {
-        self.pal.rich = on;
+        self.pal.dress(on);
         self.drop_all();
+    }
+
+    // How far the buildings of the richer look have gone down, 0 (kept) to 100 (upkeep.rs); every chunk is dropped.
+    pub fn set_decay(&mut self, decay: u8) {
+        self.pal.decay = decay.min(100);
+        self.drop_all();
+    }
+
+    pub fn decay(&self) -> u8 {
+        self.pal.decay
     }
 
     // Tall branching trees in place of the plain ones, with the richer look (Pal::forest); every chunk is dropped.
@@ -681,6 +707,7 @@ impl World {
         self.airfield = on;
         self.cache.air.on = on;
         self.cache.ready_isle(&self.seed);
+        self.deep = crate::bunker::deep(&self.cache, &self.seed);
         self.drop_all();
     }
 
@@ -879,7 +906,7 @@ impl World {
     }
 
     pub(crate) fn build_at(&mut self, cx: i32, cy: i32, detail: bool) {
-        let mut inner = self.houses && self.eye_d2(cx, cy) <= INNER_R * INNER_R;
+        let mut inner = self.houses && self.eye_d2(cx, cy) <= self.rooms_from * self.rooms_from;
         if let Some(i) = self.get(cx, cy) {
             // built again for an edit: a house does not close, or open, because of one beside it
             if self.slots[i].stale || self.slots[i].repaint {
@@ -1091,7 +1118,7 @@ impl World {
     // without? Its priority for next_job, or a number nothing beats.
     fn rooms_due(&self, i: usize, d: i32) -> i32 {
         let c = &self.slots[i];
-        if !c.inner && d <= INNER_R * INNER_R && (c.lots.len() > 0 || c.sheds > 0) && self.planned(i) {
+        if !c.inner && d <= self.rooms_from * self.rooms_from && (c.lots.len() > 0 || c.sheds > 0) && self.planned(i) {
             return d;
         }
         if c.inner && c.open.len() > 0 && d > self.rooms_keep * self.rooms_keep {
@@ -1104,19 +1131,20 @@ impl World {
         town::all_planned(&self.slots[i].lots, &self.plans)
     }
 
-    // Once a frame: makes the plan of one house that wants one, or furnishes one room of it, in the nearest chunk that is to have rooms
+    // (False if there was none.) Once a frame: makes the plan of one house that wants one, or furnishes one room of it, in the nearest chunk that is to have rooms
     // (one such step a frame, each a millisecond or two at most), and forgets the plans of chunks far behind.
-    pub fn prefetch_house(&mut self, ccx: i32, ccy: i32) {
+    pub fn prefetch_house(&mut self, ccx: i32, ccy: i32) -> bool {
         if !self.houses {
-            return;
+            return false;
         }
         self.set_eye(ccx, ccy);
         self.forget_plans();
-        let mut best = INNER_R * INNER_R + 1;
+        let near = self.rooms_from;
+        let mut best = near * near + 1;
         let mut slot = 0;
         let mut lot = 0;
-        for dy in -INNER_R..(INNER_R + 1) {
-            for dx in -INNER_R..(INNER_R + 1) {
+        for dy in -near..(near + 1) {
+            for dx in -near..(near + 1) {
                 let d = dx * dx + dy * dy;
                 if d >= best {
                     continue;
@@ -1130,9 +1158,19 @@ impl World {
                 }
             }
         }
-        if best <= INNER_R * INNER_R {
-            self.house_step(slot, lot);
+        if best > near * near {
+            return false;
         }
+        self.house_step(slot, lot);
+        true
+    }
+
+    // Builds everything the view of chunk (ccx, ccy) is to have, whatever it costs: every chunk, in the variant it is to be, with its rooms. Then
+    // what there is depends on the place and not on the way there (a film's frame, worldvk's offline.rs).
+    pub fn complete(&mut self, ccx: i32, ccy: i32) {
+        self.stream(ccx, ccy, self.radius, 0);
+        while self.prefetch_house(ccx, ccy) {}
+        while self.build_next(ccx, ccy) {}
     }
 
     pub(crate) fn forget_plans(&mut self) {
@@ -1326,7 +1364,7 @@ impl World {
         }
         match best {
             Some(h) => h,
-            None => self.footing(x, y),
+            None => self.bare_ground(x, y, z),
         }
     }
 
@@ -1354,6 +1392,10 @@ impl World {
 
     // The roof of the house that has this box, at (x, y), as one stands on it: its shape for aircraft (obstacle.rs), and the tiles.
     pub(crate) fn roof_top(&self, o: &Obstacle, x: f64, y: f64) -> f64 {
+        // (through a hole in it one comes down to the floor of the top storey: roofs.rs)
+        if let Some(h) = self.holed(o, x, y) {
+            return h.floor_z(h.storeys - 1);
+        }
         let tiles = self.pal.rich && o.ridge != RIDGE_NONE && (o.civic == 0 || crate::barn::is(o.civic) || crate::lodge::is(o.civic));
         o.roof_at(x, y) + if tiles { town::ROOF_THICK } else { 0.0 }
     }
@@ -1361,12 +1403,12 @@ impl World {
     // The roof of the open house `h` of slot `i` at (x, y), if it is not more than a step above z: for who comes from above (off what the
     // player built).
     fn roof_under(&self, i: usize, h: &HouseWalk, x: f64, y: f64, z: f64) -> Option<f64> {
-        if z + STEP_UP < h.top() {
+        if z + STEP_UP < h.top() || h.buried {
             return None;
         }
         let (a, f) = housewalk::to_local(&h.spec, x, y);
         let (a0, a1, f0, f1) = h.foot(h.storeys - 1);
-        if a < a0 || a > a1 || f < f0 || f > f1 {
+        if a < a0 || a > a1 || f < f0 || f > f1 || self.doors.roof_hole(&h.spec, x, y).is_some() {
             return None;
         }
         // (one that a ladder leads to is stood on where it is drawn: ladders.rs)
@@ -1392,7 +1434,7 @@ impl World {
     // Does one who was at (x, y, z), and now stands much lower, fall? Off what the player built, out of a hole in a wall upstairs and off a
     // roof, yes. Else it is the ground that is steep there, as it always was.
     pub fn may_fall(&self, x: f64, y: f64, z: f64) -> bool {
-        if self.blocks.any() || self.doors.holes.iter().any(|h| h.left <= 0.0) {
+        if self.blocks.any() || self.doors.holes.iter().any(|h| h.left <= 0.0) || self.deep.map_or(false, |d| d.in_well(x, y, z)) {
             return true;
         }
         let cx = (x / 1000.0).floor() as i32;
@@ -1400,7 +1442,8 @@ impl World {
         for dy in -1..2 {
             for dx in -1..2 {
                 if let Some(i) = self.get(cx + dx, cy + dy) {
-                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some()) {
+                    // (and into a hole in one)
+                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some() || z + STEP_UP >= h.top() && self.doors.roof_hole(&h.spec, x, y).is_some()) {
                         return true;
                     }
                 }
@@ -1421,7 +1464,7 @@ impl World {
         if let Some(r) = self.raft_surface(x, y, z) {
             best = Some(best.map_or(r, |h| h.max(r)));
         }
-        if self.logs.any() {
+        if self.logs.any() && !self.under(x, y, z) {
             // (and a felled tree that lies: logwalk.rs)
             if let Some(l) = self.logs.surface(self, x, y, z) {
                 best = Some(best.map_or(l, |h| h.max(l)));
@@ -1481,7 +1524,7 @@ impl World {
     pub fn floor_under(&self, x: f64, y: f64, z: f64) -> f64 {
         match self.surface_of(x, y, z, false) {
             Some(h) => h,
-            None => self.footing(x, y),
+            None => self.bare_ground(x, y, z),
         }
     }
 
@@ -1489,7 +1532,7 @@ impl World {
     pub fn stand(&self, x: f64, y: f64, z: f64) -> f64 {
         match self.house_surface(x, y, z) {
             Some(h) => h,
-            None => self.footing(x, y),
+            None => self.bare_ground(x, y, z),
         }
     }
 
@@ -1659,6 +1702,9 @@ impl World {
                     let c = &self.slots[i];
                     for k in 0..c.lots.len() {
                         let s = &c.lots[k];
+                        if s.civic == worldgen::civic::BUNKER && !self.under(x, y, z) {
+                            continue; // on the hill over it
+                        }
                         let (a, f) = housewalk::to_local(s, x, y);
                         let m = if z > s.base + STOREY { crate::sites::over(s) } else { 0.0 };
                         if !c.inner && (a - s.shift).abs() < s.w * 0.5 + m && f > s.front_b - s.d - m && f < s.front_b + m {

@@ -26,7 +26,7 @@ const SPREAD: f64 = 94.0; // at a slant, how much farther the other corner is fr
 const RIDES: f64 = 16.0; // a car rides over what is lower than this above a floor (the sills under the holes among it)
 const SCRAPES: f64 = 3.0; // and what hangs so little below its roof does not hold it
 const BESIDE: f64 = 200.0; // houses this far beyond their reach are looked at
-const ALL: f64 = 1000.0; // of its strength taken off what gives way: all of it
+pub(crate) const ALL: f64 = 1000.0; // of its strength taken off what gives way: all of it
 
 // What a car's front can meet.
 #[derive(Clone, Copy)]

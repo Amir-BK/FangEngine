@@ -405,6 +405,18 @@ fn hunted(c: &mut Check, g: &mut Game, x: f64, y: f64) {
         }
     }
     c.line(good, &format!("in at the door and up the stairs they come, and break nothing (s:{})", told));
+    // from all round, each a little beside the last: none cuts the corner at the head of the stairs and steps back on to them for good
+    let (mut there, mut longest) = (0, 0.0f64);
+    for n in 0..24 {
+        let a = (n as f32) * 0.2618;
+        let (z, _, _) = house(g, x, y, 2);
+        set_door(g, HUNG, OPEN);
+        let far = 150.0 + 7.0 * (n as f64);
+        let (t, _) = after(g, foe::WALKER, [x + 60.0, y + 20.0, z + STOREY], (far * cos(a) as f64, far * sin(a) as f64), 40.0, false);
+        there += t.is_some() as i32;
+        longest = longest.max(t.unwrap_or(99.0));
+    }
+    c.line(there == 24, &format!("of 24 from all round {} get up there, the last after {:.0} s", there, longest));
     // and down again after one who has gone
     let (z, _, _) = house(g, x, y, 2);
     set_door(g, HUNG, OPEN);
@@ -469,6 +481,28 @@ fn seen_from(c: &mut Check, x: f64, y: f64) {
 }
 
 // Whatever is pressed, on both floors, with every kind of piece: nothing is lost or made, nothing is in another, and nothing hangs in the air.
+// Fire at the foot of one wall takes all of it, both floors, the stairs and the roof, and nothing hangs in the air while it does.
+fn ablaze(c: &mut Check, x: f64, y: f64) {
+    let mut g = start();
+    let (z, n, _) = house(&mut g, x, y, 2);
+    let away = [x + 460.0, y, g.world.footing(x + 460.0, y)];
+    let s = g.survival.as_mut().unwrap();
+    s.warm(&g.world, [x - 40.0, y - 60.0, z + 2.0], 20.0, 10.0);
+    let (mut hangs, mut upstairs, mut gone) = (0, false, 0);
+    for t in 0..240 {
+        stand_at(&mut g, away[0], away[1], away[2], -1.0, 0.0);
+        survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0)); // no wind, no rain
+        calm(&mut g, 0, 0, 0.0, 60);
+        hangs = hangs.max(g.world.unborne().len());
+        upstairs = upstairs || survival(&g).blaze.parts.iter().any(|p| p.alight() && p.at[2] > z + STOREY - 1.0);
+        if g.world.blocks.list.is_empty() {
+            gone = t + 1;
+            break;
+        }
+    }
+    c.line(gone > 20 && upstairs && hangs == 0, &format!("fire at one wall takes the whole house of {} pieces in {} s, upstairs too, and never leaves one in the air ({} left, {} hung)", n, gone, g.world.blocks.list.len(), hangs));
+}
+
 fn muddle(c: &mut Check, x: f64, y: f64) {
     let mut g = start();
     let (z, _, _) = house(&mut g, x, y, 2);
@@ -575,6 +609,7 @@ pub fn run(c: &mut Check) {
     within(c, &mut g, x, y);
     hunted(c, &mut g, x, y);
     seen_from(c, x, y);
+    ablaze(c, x, y);
     muddle(c, x, y);
     keeping(c, x, y);
 }

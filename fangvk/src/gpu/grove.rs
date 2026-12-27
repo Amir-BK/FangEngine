@@ -7,7 +7,7 @@ use std::ptr::null;
 use fang::math::Vec3;
 
 use super::look::{CASCADES, RADII, REACH_UP};
-use super::{Gpu, MeshId, BOUND_GROVE, FRAMES, FRAME_PUSH_BYTES};
+use super::{Gpu, MeshId, BOUND_GROVE, BOUND_LEAVES, FRAMES, FRAME_PUSH_BYTES};
 use crate::mesh::{GroveInstance, GROVE_INSTANCE_BYTES};
 use crate::sys::*;
 
@@ -25,8 +25,8 @@ impl GroveBuffer {
     }
 }
 
-// A range of a frame's records drawn as one shape: its first `verts` vertices for `count` trees from record `first` on; `blades` is how
-// many blades the whole shape has if it is leaves (grove.vert), `time` the wind's clock.
+// A range of a frame's records drawn as one shape (Gpu::upload_shape): the first `verts` corners of its triangles for `count` trees from record
+// `first` on; `blades` is how many blades the whole shape has if it is leaves (grove.vert: four vertices each), or 0, `time` the wind's clock.
 #[derive(Clone, Copy)]
 pub struct GroveDraw {
     pub shape: MeshId,
@@ -91,7 +91,7 @@ impl Gpu {
     }
 
     fn grove_ok(&self, d: &GroveDraw) -> bool {
-        self.look.on && self.in_frame && d.count > 0 && d.verts > 0 && d.shape < self.meshes.len() && self.meshes[d.shape].live && d.verts <= self.meshes[d.shape].vertices && (d.first + d.count) as usize <= self.grove.used
+        self.look.on && self.in_frame && d.count > 0 && d.verts > 0 && d.shape < self.meshes.len() && self.meshes[d.shape].live && d.verts <= self.meshes[d.shape].indices && (d.first + d.count) as usize <= self.grove.used
     }
 
     // Draws one list of trees. False if nothing was drawn.
@@ -99,7 +99,7 @@ impl Gpu {
         if !self.grove_ok(d) {
             return false;
         }
-        self.use_pipeline(BOUND_GROVE);
+        self.use_pipeline(if d.blades > 0 { BOUND_LEAVES } else { BOUND_GROVE });
         // the scenery's push constants, with the fog colour (which look.frag does not read) carrying what grove.vert needs
         let mut pc = self.frame_pc;
         let at = self.look.wind_at();
@@ -111,12 +111,13 @@ impl Gpu {
         let slot = self.frame_slot;
         let bufs: [u64; 2] = [self.meshes[d.shape].buffer, self.grove.buf[slot]];
         let offs: [u64; 2] = [self.meshes[d.shape].offset, (d.first as usize * GROVE_INSTANCE_BYTES) as u64];
-        // SAFETY: recording with the grove pipeline bound; pc is FRAME_PUSH_BYTES long; binding 0 holds at least `verts` vertices,
-        // binding 1 `count` records from `first` on (grove_ok)
+        // SAFETY: recording with the grove pipeline bound; pc is FRAME_PUSH_BYTES long; the shape has at least `verts` indices, which all name
+        // one of its vertices in binding 0 (upload_shape), binding 1 holds `count` records from `first` on (grove_ok)
         unsafe {
             vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
-            vkCmdDraw(self.cmd, d.verts, d.count, 0, 0);
+            vkCmdBindIndexBuffer(self.cmd, bufs[0], self.meshes[d.shape].index_at, INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(self.cmd, d.verts, d.count, 0, 0, 0);
         }
         self.bound_vb_block = usize::MAX;
         self.stats.draws += 1;
@@ -129,10 +130,10 @@ impl Gpu {
         if self.grove_ok(d) {
             let slot = self.frame_slot;
             let at = (d.first as usize * GROVE_INSTANCE_BYTES) as u64;
-            let (buffer, offset) = (self.meshes[d.shape].buffer, self.meshes[d.shape].offset);
+            let (buffer, offset, index_at) = (self.meshes[d.shape].buffer, self.meshes[d.shape].offset, self.meshes[d.shape].index_at);
             let from = self.look.wind_at();
             let wind = [d.time, from[0], from[1], d.blades as f32];
-            self.look_cast_grove(buffer, offset, d.verts, self.grove.buf[slot], at, d.count, wind, map);
+            self.look_cast_grove(buffer, offset, index_at, d.verts, self.grove.buf[slot], at, d.count, wind, map);
         }
     }
 

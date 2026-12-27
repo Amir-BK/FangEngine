@@ -25,6 +25,8 @@ use crate::survhud_draw::pointer;
 const GHOST_ALPHA: u8 = 148;
 const HUD_ROOM: usize = 1 << 20;
 const FOV_Y: f32 = 60.0;
+const CHIP_HIGH: f32 = 26.0; // the buttons under a blueprint,
+const CHIP_GAP: f32 = 8.0; // and the room over and under them
 const DOUBLE_CLICK: f32 = 0.35;
 const BLACK: Color = Color { r: 0, g: 0, b: 0 };
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
@@ -152,7 +154,7 @@ pub fn sketch_row(panel: Rect, inv: &invwin::Layout, idx: usize) -> Rect {
 }
 
 pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Window, inv: &invwin::Layout) {
-    let panel = match sketches_rect(inv, craft::count(s.arms)) {
+    let panel = match sketches_rect(inv, s.recipes()) {
         Some(p) => p,
         None => return,
     };
@@ -165,8 +167,8 @@ pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Win
     let hs = fitting(gpu, inv.text, &head, panel.w - 2 * pad - 4);
     gpu.hud_label(panel.x + pad + 2, panel.y + pad + (inv.title - 7 * hs) / 2, hs, WHITE, 1.0, &head);
     gpu.hud_panel(panel.x + pad, panel.y + pad + inv.title - 3, panel.w - 2 * pad, 2, WHITE, 0.45);
-    for i in 0..craft::count(s.arms) {
-        let r = craft::def(craft::nth(i, s.arms));
+    for i in 0..s.recipes() {
+        let r = craft::def(s.recipe(i));
         let row = sketch_row(panel, inv, i);
         let ok_surf = craft::surface_ok(s.craft.surface, r.surface);
         let ok_out = !r.outdoor_only || !s.player.indoors;
@@ -239,6 +241,16 @@ pub fn docked_slot(w: i32, h: i32, count: usize, i: usize) -> Rect {
     Rect { x: r.x + pad + col * (cell + gap), y: r.y + pad + title + row * (cell + gap), w: cell, h: cell }
 }
 
+// The drop zone with room for its chips between it and the strip of what is carried, which is two rows high with much of it.
+fn over_dock(drop: Rect, dock: Rect, u: f32) -> Rect {
+    let low = dock.y - ((CHIP_GAP + CHIP_HIGH + CHIP_GAP) * u) as i32;
+    if drop.y + drop.h <= low {
+        return drop;
+    }
+    let h = (low - drop.y).max((80.0 * u) as i32).min(drop.h);
+    Rect { x: drop.x, y: (low - h).max(0), w: drop.w, h: h }
+}
+
 pub struct Chips {
     pub assemble: Rect,
     pub pull: Rect,
@@ -247,7 +259,7 @@ pub struct Chips {
 }
 
 pub fn chips(drop: Rect, u: f32) -> Chips {
-    let h = (26.0 * u) as i32;
+    let h = (CHIP_HIGH * u) as i32;
     let gap = (6.0 * u) as i32;
     let w_ass = (88.0 * u) as i32;
     let w_pull = (90.0 * u) as i32;
@@ -258,7 +270,7 @@ pub fn chips(drop: Rect, u: f32) -> Chips {
     if x < 10 {
         x = 10;
     }
-    let y = drop.y + drop.h + (8.0 * u) as i32;
+    let y = drop.y + drop.h + (CHIP_GAP * u) as i32;
     let assemble = Rect { x: x, y: y, w: w_ass, h: h };
     x += w_ass + gap;
     let pull = Rect { x: x, y: y, w: w_pull, h: h };
@@ -324,7 +336,9 @@ impl CraftHud {
                 None => return,
             };
             let r = craft::def(bp.recipe);
-            (blueprint_rect(game, w, h, &bp), dock_entries(s), craft::all_filled(&bp.filled, &r))
+            let entries = dock_entries(s);
+            let dock = docked_bag_rect(w, h, entries.len());
+            (blueprint_rect(game, w, h, &bp).map(|d| over_dock(d, dock, u)), entries, craft::all_filled(&bp.filled, &r))
         };
         let shown = entries.len().min(20);
         if !self.open {
@@ -429,7 +443,7 @@ impl CraftHud {
         };
         let r = craft::def(bp.recipe);
         let drop = match blueprint_rect(game, l.w, l.h, &bp) {
-            Some(d) => d,
+            Some(d) => over_dock(d, docked_bag_rect(l.w, l.h, dock_entries(s).len()), l.u),
             None => return,
         };
         let ready = craft::all_filled(&bp.filled, &r);

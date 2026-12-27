@@ -8,6 +8,7 @@ use survival::item;
 
 use crate::shapes::prism;
 use crate::survive::{Blow, EventKind, Step, Survival};
+use crate::survive_blaze::wades;
 use crate::world::World;
 
 const SPEED: f64 = 620.0; // units a second as it leaves the hand,
@@ -43,12 +44,14 @@ pub struct Fire {
     pub y: f64,
     pub z: f64,
     pub age: f64,
+    pub wide: f64,  // how far it spreads from there,
+    pub lasts: f64, // and seconds it burns
 }
 
 impl Fire {
     // How far it has spread, and how much is left of it: 0 to 1.
     pub fn strength(&self) -> f64 {
-        (self.age / FULL).min(1.0).min((LASTS - self.age) / 2.5).max(0.0)
+        (self.age / FULL).min(1.0).min((self.lasts - self.age) / 2.5).max(0.0)
     }
 }
 
@@ -57,11 +60,12 @@ pub struct Fires {
     pub burning: Vec<Fire>,
     wait: f64,
     scorch: f64,
+    others: f64, // the same for everybody who is not the player
 }
 
 impl Fires {
     pub fn new() -> Fires {
-        Fires { flying: Vec::new(), burning: Vec::new(), wait: 0.0, scorch: 0.0 }
+        Fires { flying: Vec::new(), burning: Vec::new(), wait: 0.0, scorch: 0.0, others: 0.0 }
     }
 }
 
@@ -116,30 +120,64 @@ impl Survival {
         for f in self.fires.burning.iter_mut() {
             f.age += s.dt;
         }
-        self.fires.burning.retain(|f| f.age < LASTS);
+        self.fires.burning.retain(|f| f.age < f.lasts);
         self.burn_foes(world, s.dt);
         self.fires.scorch -= s.dt;
         if self.player.on_foot && !self.dead && self.fires.scorch <= 0.0 {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
-            if let Some(f) = self.in_fire(x, y, z) {
+            // (burning petrol, or a part that burns: water puts out only the latter)
+            let at = match self.in_fire(x, y, z) {
+                Some(f) => Some([f.x, f.y, f.z]),
+                None => self.blaze.sears(x, y, z).filter(|_a| !wades(world, x, y, z)),
+            };
+            if let Some(at) = at {
                 self.fires.scorch = SCORCH_EVERY;
-                self.hurt_player_by(Blow::Fire, SCORCH, [f.x, f.y, f.z], false);
+                self.hurt_player_by(Blow::Fire, SCORCH, at, false);
             }
+        }
+        self.burn_people(world, s.dt);
+    }
+
+    // People who are not players are burnt by what burns as the player is.
+    fn burn_people(&mut self, world: &World, dt: f64) {
+        self.fires.others -= dt;
+        if !self.blaze.any() || self.fires.others > 0.0 {
+            return;
+        }
+        let mut burnt: Vec<(u32, [f64; 3])> = Vec::new();
+        for n in self.npcs.list.iter() {
+            let p = n.place();
+            if !n.dead && !n.aloft() && !wades(world, p[0], p[1], p[2]) {
+                if let Some(at) = self.blaze.sears(p[0], p[1], p[2]) {
+                    burnt.push((n.id, at));
+                }
+            }
+        }
+        if burnt.len() > 0 {
+            self.fires.others = SCORCH_EVERY;
+        }
+        for (id, at) in burnt {
+            self.npc_wounded(id, SCORCH, false, 0, at);
         }
     }
 
     pub fn set_fire(&mut self, x: f64, y: f64, z: f64) {
-        if self.fires.burning.len() >= MOST {
-            self.fires.burning.remove(0);
-        }
-        self.fires.burning.push(Fire { x: x, y: y, z: z, age: 0.0 });
+        self.burn_at(x, y, z, WIDE, 1.0);
         self.foes.noise(x, y, z, HEARD);
         self.event(EventKind::Bursts, x, y, z, 0.0);
     }
 
+    // Petrol burns there, `wide` units round and so many times as long as a bottle's: without the breaking of one (a blast is heard by itself).
+    pub(crate) fn burn_at(&mut self, x: f64, y: f64, z: f64, wide: f64, times: f64) {
+        if self.fires.burning.len() >= MOST {
+            self.fires.burning.remove(0);
+        }
+        self.fires.burning.push(Fire { x: x, y: y, z: z, age: 0.0, wide: wide, lasts: LASTS * times });
+    }
+
     fn in_fire(&self, x: f64, y: f64, z: f64) -> Option<Fire> {
         for f in self.fires.burning.iter() {
-            let r = WIDE * f.strength();
+            let r = f.wide * f.strength();
             if (x - f.x) * (x - f.x) + (y - f.y) * (y - f.y) < r * r && (z - f.z).abs() < FLOOR {
                 return Some(*f);
             }
@@ -156,10 +194,14 @@ impl Survival {
                 }
                 continue;
             }
-            if self.in_fire(z.x, z.y, z.z).is_some() {
+            if self.in_fire(z.x, z.y, z.z).is_some() || self.blaze.sears(z.x, z.y, z.z).is_some() {
                 z.burn = ALIGHT;
             }
             if z.burn <= 0.0 {
+                continue;
+            }
+            if wades(world, z.x, z.y, z.z) {
+                self.foes.list[i].burn = 0.0;
                 continue;
             }
             z.burn -= dt;

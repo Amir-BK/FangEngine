@@ -5,6 +5,9 @@
 
 pub mod bag;
 pub mod ballistics;
+pub mod plough;
+pub mod blast;
+pub mod blaze;
 pub mod breaking;
 pub mod building;
 pub mod collapse;
@@ -25,6 +28,7 @@ pub mod npcio;
 pub mod npcmind;
 pub mod royale;
 pub mod senses;
+pub mod siege;
 pub mod signal;
 pub mod camp;
 pub mod structure;

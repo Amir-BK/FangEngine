@@ -1,0 +1,21 @@
+# Three bicycles into the low sun, leaning into the bend. 14 s.
+island dead-signal km 10
+origin airfield
+time 17:50
+weather clear
+length 14
+path a 0 -2, 60 -2, 110 6, 170 8, 260 0
+path b 0 2, 60 2, 110 10, 170 11, 260 3
+path c -4 0, 56 0, 106 8, 166 10, 256 1
+vehicle b1 bicycle at 0 -2 paint 1
+vehicle b2 bicycle2 at 0 2 paint 3
+vehicle b3 bicycle3 at -4 0 paint 4
+person ann in b1
+person bo in b2
+person cy in b3
+at 0 b1 drive a speed 32 through
+at 0 b2 drive b speed 31 through
+at 0 b3 drive c speed 31 through
+shot 0 to 5 ride b1 4 -4 0.8 look b1 lens 28 shake 0.4
+shot 5 to 9 at 78 -6 up 0.7 look b2 lens 50 aperture 2.8
+shot 9 to 14 ride b3 -9 0 2.2 look b1 lens 35 shake 0.4

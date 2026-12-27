@@ -101,6 +101,7 @@ pub struct Skipped {
     pub why: u8,
 }
 
+#[derive(Clone)]
 pub struct Signs {
     pub sh: u32,
     pub island: u32,

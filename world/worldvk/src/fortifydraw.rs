@@ -66,7 +66,7 @@ fn unit(inv: &invwin::Layout) -> f32 {
 
 // The list: under that of crafting, or over it where there is no room below. None: there is none for it at all.
 fn list_rect(s: &Survival, inv: &invwin::Layout) -> Option<Rect> {
-    let over = craftdraw::sketches_rect(inv, survival::craft::count(s.arms))?;
+    let over = craftdraw::sketches_rect(inv, s.recipes())?;
     let u = unit(inv);
     let high = (6.0 * u) as i32 * 2 + inv.title + (ROWS as i32) * (24.0 * u) as i32;
     let y = if over.y + over.h + 6 + high <= inv.h - 4 { over.y + over.h + 6 } else { over.y - 6 - high };

@@ -2,12 +2,12 @@
 //
 // A vertex is a position, a unit normal and a colour (20 bytes). The look is flat-shaded low-poly, so every triangle has its
 // own three vertices that all carry the face normal and the face colour (no sharing, no index buffer); the lighting itself
-// is done per fragment in the shader.
+// is done per fragment in the shader. Shapes that are drawn a great many times, the trees', are the exception: corners_once.
 
 use fang::batch::{Batch, GRAIN_NONE};
 use fang::color::Color;
 use fang::math::{Mat4, Vec3};
-use fang::skin::{SkinMesh, SoftMesh};
+use fang::skin::{SkinMesh, SoftMesh, SoftVert};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -18,6 +18,42 @@ pub struct Vertex {
 }
 
 pub const VERTEX_BYTES: usize = 20;
+
+// A vertex as the words the graphics card reads.
+pub fn vertex_words(v: &Vertex) -> [u32; VERTEX_BYTES / 4] {
+    let n = v.normal;
+    [v.pos[0].to_bits(), v.pos[1].to_bits(), v.pos[2].to_bits(), u32::from_le_bytes([n[0] as u8, n[1] as u8, n[2] as u8, n[3] as u8]), u32::from_le_bytes(v.color)]
+}
+
+// The corners of a list of triangles with every different one kept once, in the order in which they first come, and for each corner of `verts` the
+// number of the one it is: what Gpu::upload_shape takes. The card then works out a corner once for all the triangles round it.
+pub fn corners_once(verts: &[Vertex]) -> (Vec<Vertex>, Vec<u32>) {
+    let mut size = 16usize;
+    while size < verts.len() * 2 {
+        size *= 2;
+    }
+    let mut table: Vec<u32> = vec![u32::MAX; size]; // numbers of kept corners: each is at the first place that was free from its own on
+    let mut kept: Vec<Vertex> = Vec::new();
+    let mut index: Vec<u32> = Vec::new();
+    for v in verts.iter() {
+        let words = vertex_words(v);
+        let mut h = 0u32;
+        for k in 0..words.len() {
+            h = (h ^ words[k]).wrapping_mul(0x9E3779B1);
+            h ^= h >> 15;
+        }
+        let mut at = (h as usize) & (size - 1);
+        while table[at] != u32::MAX && vertex_words(&kept[table[at] as usize]) != words {
+            at = (at + 1) & (size - 1);
+        }
+        if table[at] == u32::MAX {
+            table[at] = kept.len() as u32;
+            kept.push(*v);
+        }
+        index.push(table[at]);
+    }
+    (kept, index)
+}
 
 // A unit-range float as a signed normalized byte.
 fn snorm(v: f32) -> i8 {
@@ -50,6 +86,7 @@ pub fn push_batch(b: &Batch, out: &mut Vec<Vertex>) {
         return;
     }
     out.reserve(nt * 3);
+    let mut own = 0; // the next triangle whose corners have colours of their own
     for t in 0..nt {
         let ia = b.indices[t * 3] as usize;
         let ib = b.indices[t * 3 + 1] as usize;
@@ -61,9 +98,16 @@ pub fn push_batch(b: &Batch, out: &mut Vec<Vertex>) {
         let c = b.colors[t];
         let m = if t < b.mats.len() { b.mats[t] } else { 0 };
         let g = if t < b.grains.len() { b.grains[t] } else { GRAIN_NONE };
-        out.push(batch_vertex(b, ia, n, c, m, g));
-        out.push(batch_vertex(b, ib, n, c, m, g));
-        out.push(batch_vertex(b, ic, n, c, m, g));
+        while own < b.corner_colors.len() && (b.corner_colors[own].0 as usize) < t {
+            own += 1;
+        }
+        let mut cs = [c, c, c];
+        if own < b.corner_colors.len() && b.corner_colors[own].0 as usize == t {
+            cs = b.corner_colors[own].1;
+        }
+        out.push(batch_vertex(b, ia, n, cs[0], m, g));
+        out.push(batch_vertex(b, ib, n, cs[1], m, g));
+        out.push(batch_vertex(b, ic, n, cs[2], m, g));
     }
 }
 
@@ -115,6 +159,12 @@ pub fn push_skinned(mesh: &SkinMesh, bones: &[Mat4], model: &Mat4, scratch: &mut
     }
 }
 
+// Do two vertices of a soft figure have the same normal in every pose?
+fn same_normal(v: &SoftVert, w: &SoftVert) -> bool {
+    let same = |a: Vec3, b: Vec3| a.x == b.x && a.y == b.y && a.z == b.z;
+    v.bone[0] == w.bone[0] && v.weight == w.weight && same(v.normal[0], w.normal[0]) && (v.weight <= 0.0 || (v.bone[1] == w.bone[1] && same(v.normal[1], w.normal[1])))
+}
+
 // As push_skinned for a figure with smooth normals and soft joints (fang::skin::SoftMesh): each vertex is posed once, `posed` is
 // working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them.
 pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
@@ -124,22 +174,32 @@ pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Ve
         scratch.push(model.mul(&bones[b]));
     }
     posed.clear();
+    // The corners of a flat face have one normal, one after the other: it is turned once.
+    let mut turned = [0i8; 3];
     for i in 0..mesh.verts.len() {
         let v = &mesh.verts[i];
         let a = v.bone[0] as usize;
         let b = v.bone[1] as usize;
+        let known = a < nb && b < nb;
         let mut p = Vec3::ZERO;
-        let mut n = Vec3::ZERO;
-        if a < nb && b < nb {
+        if known {
             p = scratch[a].transform_point(v.at[0]);
-            n = scratch[a].transform_dir(v.normal[0]);
             if v.weight > 0.0 {
                 p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
-                n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
             }
         }
-        let n = n.normalized();
-        posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [snorm(n.x), snorm(n.y), snorm(n.z), v.mat as i8], color: v.color });
+        if i == 0 || !same_normal(v, &mesh.verts[i - 1]) {
+            let mut n = Vec3::ZERO;
+            if known {
+                n = scratch[a].transform_dir(v.normal[0]);
+                if v.weight > 0.0 {
+                    n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
+                }
+            }
+            let n = n.normalized();
+            turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+        }
+        posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [turned[0], turned[1], turned[2], v.mat as i8], color: v.color });
     }
     out.reserve(mesh.indices.len());
     for k in 0..mesh.indices.len() {

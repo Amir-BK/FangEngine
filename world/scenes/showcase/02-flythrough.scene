@@ -1,0 +1,9 @@
+# In from the sea, over the fishermen's jetty, the towns, the airfield and the snow of the mountains, at 1100 km/h. 40 s.
+island dead-signal km 10
+origin middle
+time 08:30
+weather windy
+length 40
+path fly 1700 -8400 up 14, 1570 -7200 up 14, 1440 -6000 up 38, 1150 -4600 up 60, 780 -3200 up 60, 420 -1800 up 60, 150 -400 up 55, 500 900 up 60, 1150 2100 up 80, 1850 3300 up 110, 2500 4500 up 90, 3200 5600 up 90
+
+shot 0 to 40 on fly look ahead lens 20 bank 0.35 tilt -6

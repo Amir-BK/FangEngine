@@ -1,0 +1,12 @@
+# A pickup takes the pavement and a lamp with it. 13 s.
+island dead-signal km 10
+origin town
+time 17:00
+weather clear
+length 13
+path a -150 0, -120 0, -92 -1, -78 -5, -62 -5.9, -19 -5.9, 0 -5.9, 19 -5.9, 34 -4, 80 -2
+vehicle v1 pickup at -150 0 paint 1
+person p1 in v1
+at 0 v1 drive a speed 110 through
+shot 0 to 9.6 ride v1 -8 3 2.6 look v1 lens 24
+shot 9.6 to 13 at -27 1.5 up 1 look v1 lens 20

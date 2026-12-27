@@ -86,6 +86,7 @@ const DT: f64 = 1.0 / 30.0;
 const AROUND: f64 = 120.0; // obstacles are looked for this far round
 
 pub(crate) const ENTER_RANGE: f64 = 40.0; // F takes a bicycle from this near its outline
+const ARM: f64 = 14.0; // and this high over the ground no wall may be in between: under the sill of a window (22 over the floor)
 pub(crate) const LYING: f64 = 1.42; // radians over, of one that was fallen off
 pub(crate) const ON_ITS_STAND: f32 = -0.14; // ... and of one that was left standing
 pub const DOWN: f32 = 0.8; // seconds before the rider who came off is on their feet
@@ -484,6 +485,12 @@ fn way_is_free(world: &World, plane: Option<&Flight>, near: &[Obstacle], was: &B
     }
     let deep = world.water_over(fx, fy);
     deep <= HAND || deep <= world.water_over(ox, oy)
+}
+
+// The handlebar and the lean of one that is told its way (stage.rs): at `speed` round a bend of so many radians a unit, right positive.
+pub fn round_a_bend(speed: f64, bend: f64) -> (f64, f64) {
+    let steer = (bend * WHEELBASE / tan_wheel(1.0, speed).max(1.0e-6)).max(-1.0).min(1.0);
+    (steer, rise(speed.abs(), LEANS_FROM, LEANS_TO) * LEANS * atan2((speed * speed * bend) as f32, G as f32) as f64)
 }
 
 // One step of walker::STEP on, from what is pressed (ahead pedals, back brakes and then walks it back, aside steers, SPRINT pedals hard)
@@ -1139,8 +1146,9 @@ impl Bikes {
         self.ridden.is_some()
     }
 
-    // The nearest bicycle that F would take from (x, y): the distance to its outline, its group and its number there.
-    pub fn in_reach(&self, x: f64, y: f64) -> Option<(f64, usize, usize)> {
+    // The nearest bicycle that F would take from `feet` (x, y, height), not one behind a wall: the distance to its outline, its group and its number there.
+    pub fn in_reach(&self, world: &World, feet: [f64; 3]) -> Option<(f64, usize, usize)> {
+        let (x, y) = (feet[0], feet[1]);
         let mut best: Option<(f64, usize, usize)> = None;
         let mut bd = 1.0e12;
         for dy in -1..2 {
@@ -1152,7 +1160,14 @@ impl Bikes {
                 for k in 0..self.groups[i].bikes.len() {
                     let c = &self.groups[i].bikes[k];
                     let d = outline(c.x, c.y, c.angle, x, y);
-                    if d <= ENTER_RANGE && d < bd {
+                    if d > ENTER_RANGE || d >= bd {
+                        continue;
+                    }
+                    // (the wall is looked for on the way to the nearest place of its middle line)
+                    let (ux, uy) = (js_cos(c.angle), js_sin(c.angle));
+                    let to = ((x - c.x) * ux + (y - c.y) * uy).max(-HALF_LENGTH).min(HALF_LENGTH);
+                    let arm = feet[2].max(c.z) + ARM;
+                    if !world.walled([x, y, arm], [c.x + ux * to, c.y + uy * to, arm]) {
                         bd = d;
                         best = Some((d, i, k));
                     }

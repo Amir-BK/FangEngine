@@ -330,9 +330,14 @@ impl World {
         }
         let far = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
         let steps = (far / EACH).ceil() as i32;
+        let on_stairs = |x: f64, y: f64, z: f64| self.blocks.flight_at(x, y, z).is_some();
+        let leaves = on_stairs(p.0, p.1, self.stand(p.0, p.1, z)); // who is on them already gets off
         for n in 1..(steps + 1) {
             let t = (n as f64) / (steps as f64);
-            if z - self.stand(p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t, z) > STEP_UP * 0.5 {
+            let (x, y) = (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+            let on = self.stand(x, y, z);
+            // (nor over a corner of their head, from which one would be sent back up)
+            if z - on > STEP_UP * 0.5 || (!leaves && on_stairs(x, y, on)) {
                 return false;
             }
         }

@@ -77,7 +77,7 @@ pub struct HouseMeshes {
 }
 
 fn radius_km() -> f64 {
-    let mut km = DEFAULT_KM;
+    let mut km = if crate::offline::on() { MAX_KM } else { DEFAULT_KM };
     if let Ok(v) = std::env::var("FANG_VK_HOUSE_KM") {
         match v.trim().parse::<f64>() {
             Ok(n) => km = n.max(0.0).min(MAX_KM),
@@ -87,7 +87,7 @@ fn radius_km() -> f64 {
     km
 }
 
-// A number for the front doors that stand open or broken among those of `lots` (all of them if `lots` is none): it changes when one does.
+// A number for the front doors that stand open or broken and the holes in the roofs among those of `lots` (all of them if `lots` is none): it changes when one does.
 fn open_doors(doors: &Doors, lots: Option<&Vec<(f64, f64)>>) -> u64 {
     let mut sum = 0u64;
     for r in doors.list.iter() {
@@ -96,6 +96,11 @@ fn open_doors(doors: &Doors, lots: Option<&Vec<(f64, f64)>>) -> u64 {
         }
         if lots.map_or(true, |l| l.iter().any(|p| p.0 == r.lot_x && p.1 == r.lot_y)) {
             sum = sum.wrapping_add((r.lot_x.to_bits() ^ r.lot_y.to_bits().rotate_left(17)) | 1);
+        }
+    }
+    for r in doors.roofs.iter() {
+        if lots.map_or(true, |l| l.iter().any(|p| p.0 == r.lot_x && p.1 == r.lot_y)) {
+            sum = sum.wrapping_add((r.lot_x.to_bits() ^ r.a.to_bits().rotate_left(29) ^ r.f.to_bits().rotate_left(43) ^ r.lot_y.to_bits().rotate_left(9)) | 1);
         }
     }
     sum

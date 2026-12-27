@@ -182,7 +182,7 @@ impl Survival {
             let mut far = 0.0;
             while far < long {
                 let q = at(along + far);
-                if far > stop * long - 3.0 || away(q) > REACH || q[2] < world.footing(q[0], q[1]) {
+                if far > stop * long - 3.0 || away(q) > REACH || world.in_earth(q[0], q[1], q[2]) {
                     break;
                 }
                 p = q;

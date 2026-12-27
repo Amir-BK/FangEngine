@@ -100,7 +100,7 @@ impl Survival {
         let steps = ((long * t / GROUND_STEP).ceil() as i32).max(1);
         for i in 1..(steps + 1) {
             let s = t * (i as f64) / (steps as f64);
-            if a[2] + d[2] * s < world.footing(a[0] + d[0] * s, a[1] + d[1] * s) {
+            if world.in_earth(a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s) {
                 t = s;
                 stopped = true;
                 ground = true;
@@ -123,6 +123,7 @@ impl Survival {
         }
         let met = hit.map(|h| h.0);
         self.npc_passed(a, to, &f.by, met);
+        self.round_past(world, a, to, ballistics::damage(&f.round), f.by.by);
         self.round_told(f, a, to, met, met.is_some() || stopped);
         if let Some((Struck::Person(who), zone, _)) = hit {
             let w = f.round.weapon;

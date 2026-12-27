@@ -300,6 +300,11 @@ pub fn crown_colour(pal: &Pal, ts: &TreeStyle, kind: usize, gx: i32, gy: i32) ->
 // The tree with its foot at (lx, ly) in its chunk on ground of height h; (gx, gy) are the numbers its looks are hashed from, `th` its
 // height as drawn.
 pub fn tree(pal: &Pal, ts: &TreeStyle, kind: usize, th: f64, lx: f64, ly: f64, h: f64, gx: i32, gy: i32) -> GroveTree {
+    tree_with(pal, ts, kind, th, lx, ly, h, gx, gy, crown_colour(pal, ts, kind, gx, gy))
+}
+
+// The same with the colour of its leaves (crown_colour), for a caller that has it.
+pub fn tree_with(pal: &Pal, ts: &TreeStyle, kind: usize, th: f64, lx: f64, ly: f64, h: f64, gx: i32, gy: i32, leaf: Color) -> GroveTree {
     let dry = dried(pal, kind, gx, gy);
     let wood = if dry > 1.0 { foliage::mixed(pal.hex(BARKS[kind]), pal.hex(BONE), 0.6) } else { pal.hex(BARKS[kind]) };
     GroveTree {
@@ -311,7 +316,7 @@ pub fn tree(pal: &Pal, ts: &TreeStyle, kind: usize, th: f64, lx: f64, ly: f64, h
         species: kind as u8,
         variant: ((roll(gx, gy, 113) * (eztree::VARIANTS as f64)) as usize).min(eztree::VARIANTS - 1) as u8,
         turn: (roll(gx, gy, 114) * 255.0) as u8,
-        leaf: crown_colour(pal, ts, kind, gx, gy),
+        leaf: leaf,
         bark: wood.scaled((0.86 + 0.28 * roll(gx, gy, 112)) as f32),
         thin: if dry > 1.0 { 0.0 } else { (1.0 - 0.60 * dry) as f32 },
     }

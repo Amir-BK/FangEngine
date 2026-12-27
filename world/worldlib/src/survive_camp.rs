@@ -23,6 +23,7 @@ use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_foes::wall_radius;
+use crate::survive_harm::By;
 use crate::survive_loot::{slab, Ground};
 use crate::world::World;
 
@@ -128,7 +129,7 @@ fn solid_of(kind: u8, x: f64, y: f64, z: f64, yaw: f32) -> Option<Obstacle> {
 }
 
 // How far a point is from the footprint, and the way there.
-fn gap_to(o: &Obstacle, x: f64, y: f64) -> (f64, f64, f64) {
+pub(crate) fn gap_to(o: &Obstacle, x: f64, y: f64) -> (f64, f64, f64) {
     let (dx, dy) = (x - o.x, y - o.y);
     let (lu, lv) = (dx * o.ux + dy * o.uy, -dx * o.uy + dy * o.ux);
     let (eu, ev) = (lu.max(-o.hu).min(o.hu) - lu, lv.max(-o.hv).min(o.hv) - lv);
@@ -419,6 +420,7 @@ impl Survival {
             }
         }
         self.camp.near = if able && !self.dead && self.door.is_none() { self.camp_near(world, false) } else { None };
+        self.blaze_douse(s, world, able);
         self.camp_work(s, able, held);
         self.camp_solids(world);
     }
@@ -499,7 +501,9 @@ impl Survival {
         }
         let s = self.camp.stores.remove(k);
         let mut n = 0;
-        for e in s.g.cargo.iter() {
+        // (of what burns with its crate only every third thing is left)
+        let burnt = self.breaking.by == Some(By::Fire);
+        for e in s.g.cargo.iter().step_by(if burnt { 3 } else { 1 }) {
             let one: [Entry; 1] = [*e];
             let turn = (n as f32) * 2.4;
             let far = 6.0 + (n as f64) * 0.8;
@@ -539,6 +543,14 @@ impl Survival {
         self.camp_wear(world, id, part * camp::bears(kind));
     }
 
+    // Thing `id` has burnt.
+    pub(crate) fn camp_burns(&mut self, world: &mut World, id: u32) {
+        let left = self.craft.prop(id).map_or(0.0, |p| p.hp);
+        self.breaking.by = Some(By::Fire);
+        self.camp_wear(world, id, left + 1.0);
+        self.breaking.by = None;
+    }
+
     // Takes so much of what thing `id` bears; at nothing it is gone, and what was in it lies there.
     pub(crate) fn camp_wear(&mut self, world: &mut World, id: u32, damage: f64) {
         // (one blow may have broken it before the next lands)
@@ -549,7 +561,9 @@ impl Survival {
         let p = self.craft.props[i];
         let (stuff, size) = camp::stuff(p.kind);
         let left = if p.hp - damage < 1.0e-6 { 0.0 } else { p.hp - damage };
-        self.event(EventKind::Chop, p.x, p.y, p.z + 14.0, stuff as f64);
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::Chop, p.x, p.y, p.z + 14.0, stuff as f64);
+        }
         if apart(p.x, p.y, self.player.x, self.player.y) < TOLD_FROM {
             self.tell(stuff, left / camp::bears(p.kind), false);
             self.breaking.named = camp::word(p.kind);

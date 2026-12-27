@@ -50,8 +50,9 @@
 
 use std::time::Instant;
 
+use fang::camera::Camera;
 use fang::color::Color;
-use fang::math::{cos, sin, Vec3, PI};
+use fang::math::{cos, sin, tan, Vec3, PI};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{GroveInstance, TreeInstance, Vertex};
 use worldgen::outposts::{site, Site};
@@ -81,6 +82,7 @@ const GROUP_GU: f64 = (GROUP as f64) * TILE_GU;
 const FAR_MESH_KM: f64 = 3.0; // a block whose nearest point is beyond this is drawn with the light shape
 const SWAP: [f32; 2] = [880.0, 1120.0]; // and the branching trees' change to it one by one from here to here (tree_forest.glsl), renderer units
 const LEAF_KM: f64 = 1.5; // so far the trees beyond the chunks have their leaves
+const LEAF_MOST_KM: f64 = 9.0; // and magnified: so far the tiles list their trees (WOODS_BAND)
 const LEAF_WIDE: f32 = 0.30; // the share of that over which they give way to the smooth shape
 
 #[derive(Clone, Copy)]
@@ -138,8 +140,7 @@ pub struct TreeField {
     gw: i32,                      // the width of the array of blocks
     groups: Vec<Group>,
     dirty: Vec<usize>,            // the blocks to write again
-    near_verts: u32,              // the forest's shapes in one buffer: the near one, then the far one
-    far_verts: u32,
+    parts: [[u32; 2]; 3],         // the forest's shapes in one buffer: where the near one, the light one and that for measuring start, and their corners
     scanned: bool,                // the wanted tiles have been looked for since the last reset
     scan_x: f64,                  // where, and the tile, chunk and ring it was for
     scan_y: f64,
@@ -183,6 +184,14 @@ pub struct TreeField {
     made: u64,          // airfield steps and town plans made so that this kind's tiles could be built (not in the building times)
     worst_made_us: u64, // the longest of them
     sum_draws: u64,     // draw calls
+}
+
+// What a distance counts for how finely a tree is drawn: 1, and less through a scope, which shows things as large as nearer ones are.
+pub fn sight(game: &Game) -> f32 {
+    if !game.survival.as_ref().map_or(false, |s| s.scope_shown()) {
+        return 1.0;
+    }
+    (tan(game.fov() * 0.5) / tan(Camera::new().fov_y * 0.5)).min(1.0)
 }
 
 fn wrap(a: i32, w: i32) -> i32 {
@@ -243,20 +252,13 @@ impl TreeField {
             Ok(v) => v == "1",
             Err(_) => false,
         };
-        let mut near_verts = 0u32;
-        let mut far_verts = 0u32;
+        let mut parts = [[0u32; 2]; 3];
         let shape = if kind == 0 {
-            let forest = game.world.pal.forest;
-            let mut v = if forest { forest_shape(SIDES, &[0, 1, 2, 3], true) } else { tree_shape() };
-            near_verts = v.len() as u32;
-            let far = if forest { forest_shape(3, &[0, 1, 3], false) } else { far_tree_shape() };
-            far_verts = far.len() as u32;
-            for k in 0..far.len() {
-                let mut q = far[k];
-                if forest {
-                    q.color[3] = 51; // tells the light shape from the near one (tree_forest.glsl)
-                }
-                v.push(q);
+            let mut v: Vec<Vertex> = Vec::new();
+            let shapes = if game.world.pal.forest { [forest_outline(&[0, 1, 2, 3], true, 0), forest_outline(&[0, 1, 3], false, 51), forest_solid()] } else { [tree_shape(), far_tree_shape(), Vec::new()] };
+            for k in 0..shapes.len() {
+                parts[k] = [v.len() as u32, shapes[k].len() as u32];
+                v.extend_from_slice(&shapes[k]);
             }
             v
         } else if kind == 1 {
@@ -291,10 +293,10 @@ impl TreeField {
         } else {
             "roads"
         };
-        let tris = if kind == 0 { near_verts as usize / 3 } else { shape.len() / 3 };
+        let tris = if kind == 0 { parts[0][1] as usize / 3 } else { shape.len() / 3 };
         eprintln!("worldvk: distant {}: stand-ins out to {} km in tiles of {} chunks ({} triangles each, {} bytes an instance), {} built a frame", name, km, TILE_CHUNKS, tris, fangvk::mesh::TREE_INSTANCE_BYTES, rate);
         if kind == 0 {
-            eprintln!("worldvk: distant trees: a draw a block of {} x {} tiles, {} triangles a tree beyond {} km", GROUP, GROUP, far_verts / 3, FAR_MESH_KM);
+            eprintln!("worldvk: distant trees: a draw a block of {} x {} tiles, {} triangles a tree beyond {} km", GROUP, GROUP, parts[1][1] / 3, FAR_MESH_KM);
         }
         if kind == 2 {
             eprintln!("worldvk: distant roads: streets and country roads out to {} km, runways, aprons and tracks to {} km", rkm, km);
@@ -321,8 +323,7 @@ impl TreeField {
             gw: gw,
             groups: groups,
             dirty: Vec::new(),
-            near_verts: near_verts,
-            far_verts: far_verts,
+            parts: parts,
             scanned: false,
             scan_x: 0.0,
             scan_y: 0.0,
@@ -555,7 +556,7 @@ impl TreeField {
             self.scan_y = py;
             self.scan_at = at;
         }
-        let n = if fill { FILL_RATE.max(self.rate) } else { self.rate };
+        let n = if crate::offline::on() { usize::MAX } else if fill { FILL_RATE.max(self.rate) } else { self.rate };
         let mut built = 0usize;
         let mut waited = 0usize;
         let mut made_us: u64 = 0;
@@ -867,7 +868,8 @@ impl TreeField {
     }
 
     // How far the leaves reach in the next frame, `dt` seconds of the game after the last (as Edge::follow): a tile that was built for a farther
-    // band and waits to be built again has only the smooth shapes, so they are drawn from there on, at once; back out it goes slowly.
+    // band and waits to be built again has only the smooth shapes, so they are drawn from there on, at once; back out it goes slowly,
+    // but for a scope, with which it is another view from one moment to the next.
     pub fn follow_woods(&mut self, game: &Game, dt: f32, fill: bool) {
         if self.leaf_end <= 0.0 {
             return;
@@ -877,8 +879,9 @@ impl TreeField {
         let (tx, ty) = ((px / TILE_GU).floor() as i32, (py / TILE_GU).floor() as i32);
         let (x, y) = (((px - (tx as f64) * TILE_GU) * 0.01) as f32, ((py - (ty as f64) * TILE_GU) * 0.01) as f32);
         let gap = |k: i32, v: f32| ((k as f32) * side - v).max(v - (k as f32) * side - side).max(0.0);
-        let reach = (self.leaf_end / side).ceil() as i32;
-        let mut free = self.leaf_end;
+        let sight = sight(game);
+        let mut free = (self.leaf_end / sight).min((LEAF_MOST_KM * 1000.0 / 3.0) as f32);
+        let reach = (free / side).ceil() as i32;
         for j in -reach..(reach + 1) {
             for i in -reach..(reach + 1) {
                 let t = self.tiles[(wrap(ty + j, self.w) * self.w + wrap(tx + i, self.w)) as usize];
@@ -888,7 +891,7 @@ impl TreeField {
                 }
             }
         }
-        if fill || free <= self.leaf_now {
+        if fill || free <= self.leaf_now || sight < 1.0 {
             self.leaf_now = free;
         } else {
             self.leaf_now = free.min(self.leaf_now + dt.min(0.1) * EDGE_RISE.max(2.4 * (free - self.leaf_now)));
@@ -935,9 +938,8 @@ impl TreeField {
                     if !shapes[light] {
                         continue;
                     }
-                    let first = if light == 1 { self.near_verts } else { 0 };
-                    let verts = if light == 1 { self.far_verts } else { self.near_verts };
-                    if gpu.draw_trees_part(self.kind, m, off, ring, first, verts) {
+                    let part = self.parts[if tall && !gpu.look_on() { 2 } else { light }];
+                    if gpu.draw_trees_part(self.kind, m, off, ring, part[0], part[1]) {
                         drawn += gr.count as u64;
                         self.sum_draws += 1;
                     }
@@ -1239,43 +1241,54 @@ fn far_tree_shape() -> Vec<Vertex> {
     v
 }
 
-// The branching trees' stand-in (Pal::forest): rings of `sides` corners, the numbers of the outline's rings in `rings`, closed by a top, and
-// a trunk of three sides. What the corners are is worked out in tree_forest.glsl from the numbers here: the ring in the red, how far the
-// outline goes out there in the green (so that no crown is turned on a lathe), a trunk in the blue; alpha 0 tells the shape from the plain
-// one. The positions are a round crown's, for the plain shader (a frame that measures distances).
-fn forest_shape(sides: usize, rings: &[usize], trunk: bool) -> Vec<Vertex> {
+// The branching trees' stand-in (Pal::forest): an outline that tree_forest.glsl turns to the camera and gives its size. A left and a right corner on each
+// of the `rings` (their numbers in the outlines there), closed by a top, and with `trunk` a strip from the ground into the crown. A corner has its ring
+// in the red, its side in the normal's x and a trunk in the blue; `tag` is the alpha, by which the shader tells the light shape from the near one.
+fn forest_outline(rings: &[usize], trunk: bool, tag: u8) -> Vec<Vertex> {
+    let mut v: Vec<Vertex> = Vec::new();
+    let at = |ring: usize, side: i8, wood: u8| Vertex { pos: [0.0, 0.0, 0.0], normal: [side * 127, 0, 0, 0], color: [ring as u8, 0, wood, tag] };
+    for k in 0..rings.len() {
+        let r = rings[k];
+        if k + 1 == rings.len() {
+            v.extend_from_slice(&[at(r, -1, 0), at(r, 1, 0), at(4, 0, 0)]);
+        } else {
+            let q = rings[k + 1];
+            v.extend_from_slice(&[at(r, -1, 0), at(r, 1, 0), at(q, 1, 0), at(r, -1, 0), at(q, 1, 0), at(q, -1, 0)]);
+        }
+    }
+    if trunk {
+        v.extend_from_slice(&[at(0, -1, 255), at(0, 1, 255), at(1, 1, 255), at(0, -1, 255), at(1, 1, 255), at(1, -1, 255)]);
+    }
+    v
+}
+
+// The same tree as a solid, a round crown on a trunk, for a frame that measures distances (FANG_VK_RANGE): the plain shader draws that one, and turns
+// nothing to the camera.
+fn forest_solid() -> Vec<Vertex> {
     let mut v: Vec<Vertex> = Vec::new();
     let high = [0.30f32, 0.50, 0.75, 0.92, 1.0];
     let wide = [0.6f32, 1.0, 0.9, 0.5, 0.0];
     let at = |ring: usize, i: usize| {
-        let i = i % sides;
-        let a = 2.0 * PI * ((i as f32) + 0.5 * ((ring % 2) as f32)) / (sides as f32);
-        let lump = ((i * 97 + ring * 61 + i * ring * 37) % 256) as u8;
-        Vertex { pos: [wide[ring] * cos(a), high[ring], wide[ring] * sin(a)], normal: [snorm(cos(a)), 0, snorm(sin(a)), 0], color: [ring as u8, lump, 0, 0] }
+        let a = 2.0 * PI * (((i % SIDES) as f32) + 0.5 * ((ring % 2) as f32)) / (SIDES as f32);
+        Vertex { pos: [wide[ring] * cos(a), high[ring], wide[ring] * sin(a)], normal: [snorm(cos(a)), 0, snorm(sin(a)), 0], color: [0; 4] }
     };
-    for k in 0..rings.len() {
-        for i in 0..sides {
-            let r = rings[k];
-            if k + 1 == rings.len() {
-                outward(&mut v, at(r, i), at(r, i + 1), at(4, i));
-                continue;
-            }
+    for r in 0..4 {
+        for i in 0..SIDES {
             // odd rings are turned by half a step: which corner of the one lies between two of the other
-            let q = rings[k + 1];
-            let (up, down) = if r % 2 == q % 2 { (i, i + 1) } else if r % 2 == 0 { (i, i + 1) } else { (i + 1, i) };
-            outward(&mut v, at(r, i), at(r, i + 1), at(q, up));
-            outward(&mut v, at(q, i), at(q, i + 1), at(r, down));
+            let (up, down) = if r % 2 == 0 { (i, i + 1) } else { (i + 1, i) };
+            outward(&mut v, at(r, i), at(r, i + 1), at(r + 1, up));
+            if r < 3 {
+                outward(&mut v, at(r + 1, i), at(r + 1, i + 1), at(r, down));
+            }
         }
     }
-    if trunk {
-        let foot = |ring: usize, i: usize| {
-            let a = 2.0 * PI * ((i % 3) as f32) / 3.0;
-            Vertex { pos: [0.05 * cos(a), 0.3 * (ring as f32), 0.05 * sin(a)], normal: [snorm(cos(a)), 0, snorm(sin(a)), 0], color: [ring as u8, 0, 255, 0] }
-        };
-        for i in 0..3 {
-            outward(&mut v, foot(0, i), foot(0, i + 1), foot(1, i));
-            outward(&mut v, foot(1, i), foot(1, i + 1), foot(0, i + 1));
-        }
+    let foot = |ring: usize, i: usize| {
+        let a = 2.0 * PI * ((i % 3) as f32) / 3.0;
+        Vertex { pos: [0.05 * cos(a), 0.3 * (ring as f32), 0.05 * sin(a)], normal: [snorm(cos(a)), 0, snorm(sin(a)), 0], color: [0; 4] }
+    };
+    for i in 0..3 {
+        outward(&mut v, foot(0, i), foot(0, i + 1), foot(1, i));
+        outward(&mut v, foot(1, i), foot(1, i + 1), foot(0, i + 1));
     }
     v
 }

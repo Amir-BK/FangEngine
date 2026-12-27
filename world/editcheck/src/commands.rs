@@ -58,7 +58,7 @@ fn offers(t: &mut Tally, open: &Game, g: &mut Game) {
     t.check(has(&inside, "give") && !has(&inside, "onslaught") && !has(&outside, "give") && has(&outside, "onslaught") && !has(&outside, "weather"), "commands: only those of the game that runs");
     let mut rows = commands::overview(g, true);
     rows.extend(commands::overview(open, false));
-    t.check(rows.len() == 14 && rows.iter().all(|r| r.len() <= 100), "commands: the list is seven rows of at most 100 letters");
+    t.check(rows.len() == 16 && rows.iter().all(|r| r.len() <= 100), "commands: the list is eight rows of at most 100 letters");
     let mut told = true;
     for c in commands::COMMANDS.iter() {
         told = told && commands::explain(g, true, c.word)[0].starts_with(c.word) && commands::GROUPS.iter().any(|x| *x == c.group);

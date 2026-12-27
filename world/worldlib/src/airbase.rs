@@ -8,12 +8,15 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airbase::{self as plan, Panel, Solid};
 use worldgen::airfield::Airfield;
+use worldgen::edits;
+use worldgen::hash::mixed;
 use worldgen::terrain::Ctx;
 
 use crate::gfx::Pal;
 use crate::housewalk::HouseWalk;
 use crate::nightlights::{Lamp, LAMP_STREET};
-use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, RIDGE_V};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, RIDGE_V, WIRE};
+use crate::roompaint::aged;
 use crate::shapes::{disc, link, prism, pt, quad_pts};
 use crate::sites::{self, Ask};
 use crate::town::{road_poly, Frame, HouseSpec};
@@ -95,9 +98,9 @@ fn upright(b: &mut Batch, x: f64, y: f64, lo: f64, hi: f64, half: f64, col: Colo
 // One panel of the fence: its post, the mesh between rails (diamonds only near the camera) and three strands of barbed wire on arms
 // that lean out. `g` and `h`: the ground and the fence's height at its two ends.
 fn draw_panel(b: &mut Batch, pal: &Pal, p: &Panel, g: [f64; 2], h: [f64; 2], end_post: bool, ox: f64, oy: f64, detail: bool) {
-    let steel = pal.hex(0x8d948c);
-    let post = pal.hex(0x596059);
-    let barb = pal.hex(0x3f4441);
+    let steel = aged(pal, 0x8d948c);
+    let post = aged(pal, 0x596059);
+    let barb = aged(pal, 0x3f4441);
     // t along it, z at the full fence's height above the ground, `out` outwards
     let at = |t: f64, z: f64, out: f64| {
         let k = (h[0] + (h[1] - h[0]) * t) / plan::FENCE_H;
@@ -146,7 +149,56 @@ fn panel_obstacle(p: &Panel, g: [f64; 2], h: [f64; 2]) -> Obstacle {
     o.hv = 4.0;
     o.z0 = g[0].min(g[1]) - 10.0;
     o.top = (g[0] + h[0]).max(g[1] + h[1]);
+    o.prop = true;
+    o.size = WIRE;
     o
+}
+
+// One that was run or beaten down: it lies on the ground beside where it stood, its posts bent over at the foot and its wire in waves.
+fn draw_flat(b: &mut Batch, ctx: &Ctx, pal: &Pal, p: &Panel, ox: f64, oy: f64, detail: bool) {
+    let steel = pal.hex(0x8d948c);
+    let post = pal.hex(0x596059);
+    let (mx, my) = ((p.x0 + p.x1) * 0.5, (p.y0 + p.y1) * 0.5);
+    let to: f64 = if mixed(mx, my, 611) < 0.5 { 1.0 } else { -1.0 };
+    let skew = (mixed(mx, my, 612) - 0.5) * 36.0;
+    let long = ((p.x1 - p.x0) * (p.x1 - p.x0) + (p.y1 - p.y0) * (p.y1 - p.y0)).sqrt().max(1.0);
+    let (ex, ey) = ((p.x1 - p.x0) / long, (p.y1 - p.y0) / long);
+    // t along where it stood, `out` as far as its height has fallen
+    let at = |t: f64, out: f64| {
+        let k = out / plan::FENCE_H;
+        let x = p.x0 + (p.x1 - p.x0) * t + p.ox * to * out + ex * skew * k;
+        let y = p.y0 + (p.y1 - p.y0) * t + p.oy * to * out + ey * skew * k;
+        let wave = 2.0 + 5.0 * mixed(mx + 7.0 * t, my + out, 613) * (1.0 - (2.0 * k - 1.0).abs());
+        pt(x - ox, ground(ctx, x, y) + wave, y - oy)
+    };
+    let up = pt(0.0, 1.0, 0.0);
+    b.mat = MAT_PLAIN;
+    for t in [0.02, 0.98] {
+        link(b, at(t, 0.0) - pt(0.0, 6.0, 0.0), at(t, 9.0) + pt(0.0, 5.0, 0.0), 3.2, 3.2, post);
+        link(b, at(t, 9.0) + pt(0.0, 5.0, 0.0), at(t, 70.0), 3.0, 3.0, post);
+    }
+    // (each wire is a flat band that is seen from above)
+    let mut band = |p: Vec3, q: Vec3, wide: f64, col: Color| {
+        let along = q - p;
+        let side = Vec3::new(-along.z, 0.0, along.x).normalized() * ((wide * 0.005) as f32);
+        quad_pts(b, p - side, q - side, q + side, p + side, (p + q) * 0.5 - up, col);
+    };
+    for out in [10.0, 38.0, 66.0] {
+        for c in 0..4 {
+            band(at(c as f64 * 0.25, out), at((c + 1) as f64 * 0.25, out), 2.6, steel);
+        }
+    }
+    if !detail {
+        return;
+    }
+    for c in 0..6 {
+        let (t0, t1) = (c as f64 / 6.0, (c + 1) as f64 / 6.0);
+        for r in 0..2 {
+            let (o0, o1) = (10.0 + 28.0 * r as f64, 38.0 + 28.0 * r as f64);
+            band(at(t0, o0), at(t1, o1), 1.6, steel);
+            band(at(t1, o0), at(t0, o1), 1.6, steel);
+        }
+    }
 }
 
 fn fence(b: &mut Batch, ctx: &Ctx, pal: &Pal, af: &Airfield, obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
@@ -156,6 +208,12 @@ fn fence(b: &mut Batch, ctx: &Ctx, pal: &Pal, af: &Airfield, obs: &mut Vec<Obsta
         let p = list[i];
         let (mx, my) = ((p.x0 + p.x1) * 0.5, (p.y0 + p.y1) * 0.5);
         if !near(mx, my, ox, oy, NEAR) || !plan::panel_stands(ctx, af, &p) {
+            continue;
+        }
+        if ctx.edits.gone(edits::FENCE, mx, my) {
+            if owns(mx, my, ox, oy) {
+                draw_flat(b, ctx, pal, &p, ox, oy, detail);
+            }
             continue;
         }
         let g = [ground(ctx, p.x0, p.y0), ground(ctx, p.x1, p.y1)];
@@ -220,11 +278,11 @@ fn disc_part(b: &mut Batch, c: Vec3, p: Vec3, q: Vec3, behind: Vec3, col: Color)
 fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f64, oy: f64, detail: bool) {
     let fr = frame_of(s, ox, oy);
     let (u, v) = (s.hu, s.hv);
-    let steel = pal.hex(0x596059);
-    let concrete = pal.hex(0xb4b1a6);
-    let white = pal.hex(0xe5ddc6);
-    let red = pal.hex(0xb44336);
-    let dark = pal.hex(0x33373a);
+    let steel = aged(pal, 0x596059);
+    let concrete = aged(pal, 0xb4b1a6);
+    let white = aged(pal, 0xe5ddc6);
+    let red = aged(pal, 0xb44336);
+    let dark = aged(pal, 0x33373a);
     b.mat = MAT_PLAIN;
     if s.kind == plan::GATE_POST {
         fr.cuboid(b, -u, u, -v, v, g - 10.0, g + s.h, white);
@@ -246,7 +304,7 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
         link(b, fr.at(-u, 0.0, g + 12.0), fr.at(u, 0.0, g + s.h - 4.0), 2.5, 2.5, steel);
     } else if s.kind == plan::BARRIER {
         b.mat = MAT_ENAMEL;
-        fr.cuboid(b, -u, u, -v, v, g - 6.0, g + s.h, pal.hex(0xd9a23a));
+        fr.cuboid(b, -u, u, -v, v, g - 6.0, g + s.h, aged(pal, 0xd9a23a));
         // the arm, raised: it leans over towards the road
         let way = plan::dir_a(af);
         let foot = (s.x - ox, s.y - oy);
@@ -272,7 +330,7 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
     } else if s.kind == plan::WARN_SIGN {
         b.mat = MAT_ENAMEL;
         fr.cuboid(b, -u, u, -v, v, g + 40.0, g + s.h, red);
-        fr.cuboid(b, -u + 4.0, u - 4.0, -v - 0.5, v + 0.5, g + 44.0, g + s.h - 4.0, pal.hex(0xe7c84a));
+        fr.cuboid(b, -u + 4.0, u - 4.0, -v - 0.5, v + 0.5, g + 44.0, g + s.h - 4.0, aged(pal, 0xe7c84a));
         // an exclamation mark between two lines of writing, on both faces
         fr.cuboid(b, -3.0, 3.0, -v - 1.0, v + 1.0, g + 58.0, g + 76.0, dark);
         fr.cuboid(b, -3.0, 3.0, -v - 1.0, v + 1.0, g + 49.0, g + 54.0, dark);
@@ -297,15 +355,15 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
             fr.cuboid(b, a - 14.0, a + 14.0, -v * 0.8, v * 0.8, g - 6.0, g + 56.0, concrete);
         }
         b.mat = MAT_ENAMEL;
-        drum(b, &fr, u, v - 3.0, g + s.h - v, pal.hex(0xc9cbc2), pal.hex(0xa9aca3));
+        drum(b, &fr, u, v - 3.0, g + s.h - v, aged(pal, 0xc9cbc2), aged(pal, 0xa9aca3));
         fr.cuboid(b, -12.0, 12.0, -12.0, 12.0, g + s.h - 8.0, g + s.h + 5.0, steel);
         for a in [-u * 0.35, u * 0.35] {
-            fr.cuboid(b, a - 6.0, a + 6.0, -v + 1.0, v - 1.0, g + s.h - v - 5.0, g + s.h - v + 5.0, pal.hex(0x8d4732));
+            fr.cuboid(b, a - 6.0, a + 6.0, -v + 1.0, v - 1.0, g + s.h - v - 5.0, g + s.h - v + 5.0, aged(pal, 0x8d4732));
         }
         link(b, fr.at(-u - 2.0, 0.0, g + s.h - v), fr.at(-u - 2.0, 0.0, g + 8.0), 5.0, 5.0, dark);
     } else if s.kind == plan::PUMP {
         b.mat = MAT_ENAMEL;
-        fr.cuboid(b, -u, u, -v, v, g - 4.0, g + s.h, pal.hex(0x8d3a30));
+        fr.cuboid(b, -u, u, -v, v, g - 4.0, g + s.h, aged(pal, 0x8d3a30));
         fr.cuboid(b, -u * 0.7, u * 0.7, -v - 1.0, v + 1.0, g + 34.0, g + s.h - 8.0, white);
         link(b, fr.at(u, 0.0, g + 40.0), fr.at(u + 14.0, 8.0, g + 6.0), 3.0, 3.0, dark);
         link(b, fr.at(u + 14.0, 8.0, g + 6.0), fr.at(u - 8.0, v + 6.0, g + 30.0), 3.0, 3.0, dark);
@@ -321,12 +379,12 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
         for a in [-21.0, 21.0] {
             head.cuboid(b, a - 12.0, a + 12.0, 0.0, 16.0, g + s.h - 22.0, g + s.h - 6.0, dark);
             b.mat = MAT_GLASS + MAT_LIT;
-            head.cuboid(b, a - 10.0, a + 10.0, 16.0, 17.5, g + s.h - 20.0, g + s.h - 8.0, pal.hex(0xd9d6b8));
+            head.cuboid(b, a - 10.0, a + 10.0, 16.0, 17.5, g + s.h - 20.0, g + s.h - 8.0, aged(pal, 0xd9d6b8));
             b.mat = MAT_PLAIN;
         }
     } else if s.kind == plan::CRATE {
-        let wood = pal.hex(0x8a7048);
-        let batten = pal.hex(0x5f4c32);
+        let wood = aged(pal, 0x8a7048);
+        let batten = aged(pal, 0x5f4c32);
         let high = if s.h > 60.0 { 2 } else { 1 };
         for k in 0..high {
             let lo = g + (k as f64) * 46.0 - 4.0;
@@ -340,7 +398,7 @@ fn draw_solid(b: &mut Batch, pal: &Pal, af: &Airfield, s: &Solid, g: f64, ox: f6
             }
         }
     } else if s.kind == plan::BAGS {
-        let sand = pal.hex(0x9a8c66);
+        let sand = aged(pal, 0x9a8c66);
         b.mat = MAT_CLOTH;
         let n = (u * 2.0 / 34.0).ceil().max(1.0) as i32;
         let len = u * 2.0 / (n as f64);
@@ -392,7 +450,11 @@ pub(crate) fn add_huts(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, ox: f
     huts(&ctx.air, af, &mut specs);
     for i in 0..specs.len() {
         if owns(specs[i].lcx, specs[i].lcy, ox, oy) {
+            let first = b.colors.len();
+            let own = crate::upkeep::own(pal, specs[i].lcx, specs[i].lcy);
+            let pal = own.as_ref().unwrap_or(pal);
             sites::add_hut(b, ctx, pal, ox, oy, &specs[i], ask, open);
+            crate::upkeep::mark(b, first, pal);
         }
     }
 }
