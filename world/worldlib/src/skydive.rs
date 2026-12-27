@@ -8,10 +8,10 @@
 use fang::math::{clamp, cos, sin, PI};
 
 use crate::character::{wrap_angle, BODY_RADIUS, SWIM_IN};
+use crate::feet::STEP;
 use crate::flight::GU;
 use crate::housewalk::STEP_UP;
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX};
-use crate::walker::STEP;
 use crate::world::World;
 
 // Dive::state

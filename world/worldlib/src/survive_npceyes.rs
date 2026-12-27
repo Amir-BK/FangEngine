@@ -663,7 +663,7 @@ impl Survival {
             sneaking: n.crouch > 0.5,
             pitch: n.pitch,
             indoors: n.going.indoors,
-            swimming: n.feet.state & crate::walker::SWIMS != 0,
+            swimming: n.feet.state & crate::feet::SWIMS != 0,
             bandages: bandages.min(200) as u8,
             meals: meals.min(200) as u8,
         };

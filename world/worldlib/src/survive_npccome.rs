@@ -12,7 +12,7 @@ use survival::npc::{self, Mix, Nature, Role, GIVEN};
 use survival::npcio::{LAST_SEEN, POST};
 use worldgen::hash::hash2;
 
-use crate::fingerprint::Mix as Print;
+use crate::digest::Mix as Print;
 use crate::npcshow::DRAWN;
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_npcs::{Newcomer, Npc, Spot, PLAYER};
