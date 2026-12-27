@@ -29,7 +29,7 @@ use worldlib::airdrop::Air;
 use worldlib::survive_blast::Hull;
 use worldlib::survive_craft::Blueprint;
 use worldlib::survive_loot::{explosives_in, item_meshes, lay_house_by, lay_house_with, round_table, things_in_with, Table};
-use worldlib::{premises, sheds, ship, sites};
+use worldlib::{premises, roofs, sheds, ship, sites, town};
 use worldlib::breakwall::outer_stuff;
 use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{SEDAN, TRUCK};
@@ -789,6 +789,57 @@ fn things(c: &mut Check) {
     }
     let lay = survival(&g).loot.ground.iter().filter(|t: &&Ground| t.stack.item == item::GAS_BOTTLE).count();
     c.line(ups == 11 && most == 1 && lay == 0, &format!("ten gas bottles in a row go up like a string of beads, over {:.1} s, never two in a step", (last - first) as f64 / 60.0));
+}
+
+// The roof under it or over it: who lays something on tiles, or sets it off in the storey under them, opens them.
+fn over_head(c: &mut Check) {
+    let mut g = quiet();
+    let mut homes: Vec<(HouseSpec, usize, f64)> = Vec::new();
+    for _n in 0..600 {
+        whole(&mut g);
+        survival_mut(&mut g).foes.list.clear();
+        frame(&mut g, &input(0, 0));
+    }
+    for h in g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.open.iter()) {
+        homes.push((h.spec, h.storeys, h.floor_z(h.storeys - 1)));
+    }
+    let mut ok = true;
+    for (pitched, name) in [(true, "tiles"), (false, "a flat roof")] {
+        let (s, _k, floor) = match homes.iter().find(|h| h.0.civic == 0 && h.0.pitched == pitched && h.1 > 1 && roofs::may_open(&h.0)) {
+            Some(h) => *h,
+            None => return c.line(false, &format!("a home of two storeys with {}", name)),
+        };
+        // halfway from the ridge to the eaves
+        let (mx, my) = town::house_centre(&s);
+        let aside = if s.ridge_lat { (0.0, s.d * 0.25) } else { (s.w * 0.25, 0.0) };
+        let (x, y) = (mx - s.fy * aside.0 + s.fx * aside.1, my + s.fx * aside.0 + s.fy * aside.1);
+        let z = town::house_obstacle(&s).roof_at(x, y);
+        let mut wide = [[0.0f64; blast::KINDS]; 3];
+        for (n, up) in [z + 2.0, floor + 2.0, floor - 90.0].iter().enumerate() {
+            for k in 0..blast::KINDS {
+                g.world.doors.roofs.clear();
+                boom(&mut g, k as u8, [x, y, *up], 0);
+                wide[n][k] = g.world.doors.roofs.first().map_or(0.0, |r| r.wide * 0.03);
+                whole(&mut g);
+            }
+        }
+        let line = |w: &[f64; blast::KINDS]| (0..blast::KINDS).map(|k| format!("{} {:.1}", NAMES[k], w[k])).collect::<Vec<_>>().join(", ");
+        println!("      holes in {}, metres from the middle to the edge: laid on it {}; on the floor under it {}", name, line(&wide[0]), line(&wide[1]));
+        ok = ok && wide[0].iter().all(|w| *w > 0.8 && *w < 5.0) && wide[2].iter().all(|w| *w == 0.0) && wide[1][0] == 0.0 && (pitched || wide[1][2] > 2.0);
+        // and twice in one place makes no second one
+        boom(&mut g, blast::CHARGE, [x, y, z + 2.0], 0);
+        boom(&mut g, blast::CHARGE, [x, y, z + 2.0], 0);
+        ok = ok && g.world.doors.roofs.len() == 1;
+        g.world.renew();
+    }
+    c.line(ok, "what lies on a roof opens it, a charge on the floor under a flat one too, and nothing does from the storey below that");
+    let hard = homes.iter().find(|h| breaking::CONCRETE == worldlib::ruins::stuff_of(&h.0).unwrap_or(breaking::CONCRETE));
+    if let Some((s, _k, _f)) = hard {
+        let (x, y) = town::house_centre(s);
+        let z = town::house_obstacle(s).roof_at(x, y);
+        boom(&mut g, blast::CHARGE, [x, y, z + 2.0], 0);
+        c.line(g.world.doors.roofs.is_empty(), "a roof of concrete holds");
+    }
 }
 
 // Charges against the outer walls, one after another, until the home cracks: how many it takes.
@@ -1873,6 +1924,7 @@ pub fn run(c: &mut Check) {
     indoors(c);
     things(c);
     charges(c);
+    over_head(c);
     costs(c);
     cars(c);
     set_alight(c);

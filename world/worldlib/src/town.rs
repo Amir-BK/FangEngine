@@ -478,7 +478,7 @@ pub fn house_gone(edits: &Edits, s: &HouseSpec) -> bool {
 }
 
 // The collision volume of a house: the footprint rectangle, from the floor to the walls' top, with the roof's profile above.
-pub(crate) fn house_obstacle(s: &HouseSpec) -> Obstacle {
+pub fn house_obstacle(s: &HouseSpec) -> Obstacle {
     let lx = -s.fy;
     let ly = s.fx;
     let am = s.shift;

@@ -15,14 +15,17 @@ use worldgen::furnish::REMOVED;
 use crate::breakwall::{self, WallHit};
 use crate::doors::{self, DoorAt};
 use crate::digest::Mix;
+use crate::housechange;
 use crate::housewalk::{self, enter_box, piece_block, to_local, to_world, Block, Cut, HouseWalk, STEP_UP};
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
+use crate::roofs::{self, RoofHole};
 use crate::survive::{Aim, Blow, EventKind, Step, Survival, CAR_SHELTER};
 use crate::survive_debris::Debris;
 use crate::survive_harm::By;
 use crate::survive_loot::mix;
 use crate::survive_npcs::PLAYER;
 use crate::survive_timber::hangs_beyond;
+use crate::town::{self, HouseSpec};
 use crate::world::World;
 use crate::wreck::{made_of, PieceHit};
 
@@ -416,6 +419,7 @@ struct Struck {
     things: Vec<(Obstacle, u8, f64, f64, (f64, f64))>,    // stuff, size, part
     logs: Vec<(usize, u8, f64, f64)>,                     // the log, the length, the part, how far
     cars: Vec<(f64, f64, f64)>,                           // where it stands, the part of a common one's condition
+    roof: Option<(HouseSpec, f64, f64)>,                  // of which house, how wide the hole is each way, the roof's height there
 }
 
 // The piece of a wall whose cut is `c`: how far it is from the blast, and whether the blast sees it (then its middle too).
@@ -508,9 +512,21 @@ fn near_in(o: &Obstacle, p: [f64; 3]) -> [f64; 3] {
     [x, y, p[2].max(o.z0).min(o.top)]
 }
 
+// The roof that it opens: of the house in whose top storey it goes up, in whose loft or on whose roof. How wide a hole it tears each way, and the
+// roof's height there. (It has to get through the ceiling and the tiles: under a high ridge only what goes up near them does.)
+fn roof_met(h: &HouseWalk, b: &Blast, at: [f64; 3]) -> Option<(HouseSpec, f64, f64)> {
+    if !roofs::may_open(&h.spec) || !housechange::over(&h.spec, at[0], at[1], 0.0) || at[2] < h.floor_z(h.storeys - 1) - 1.0 {
+        return None;
+    }
+    let roof = town::house_obstacle(&h.spec).roof_at(at[0], at[1]);
+    let bears = if h.spec.pitched { timber::ROOF_TILED } else { timber::ROOF_FLAT };
+    let wide = blast::opens(b, (roof - at[2]).abs(), bears);
+    if wide * 2.0 < timber::HOLE_LEAST { None } else { Some((h.spec, wide, roof)) }
+}
+
 // Everything that stands there and takes something from it.
 fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scratch: &mut Vec<Obstacle>) -> Struck {
-    let mut out = Struck { walls: Vec::new(), doors: Vec::new(), furniture: Vec::new(), forts: Vec::new(), cubes: Vec::new(), props: Vec::new(), things: Vec::new(), logs: Vec::new(), cars: Vec::new() };
+    let mut out = Struck { walls: Vec::new(), doors: Vec::new(), furniture: Vec::new(), forts: Vec::new(), cubes: Vec::new(), props: Vec::new(), things: Vec::new(), logs: Vec::new(), cars: Vec::new(), roof: None };
     let door = blast::strength(breaking::DOOR);
     for i in 0..world.slots.len() {
         if !world.houses || !world.slots[i].live {
@@ -522,6 +538,7 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
                 continue;
             }
             walls_met(world, i, k, b, at, from, &mut out.walls, scratch);
+            out.roof = out.roof.or_else(|| roof_met(h, b, at));
             let (a, f) = to_local(&h.spec, at[0], at[1]);
             let p = [a, f, at[2]];
             for n in 0..h.doors.len() {
@@ -986,7 +1003,7 @@ impl Survival {
 
     // What stands there gives way, or is worn. It is one crash: one sound of it, a few flying pieces, and nothing tells the player of it.
     fn blast_breaks(&mut self, world: &mut World, at: [f64; 3], hit: Struck) {
-        if hit.walls.is_empty() && hit.doors.is_empty() && hit.furniture.is_empty() && hit.forts.is_empty() && hit.cubes.is_empty() && hit.props.is_empty() && hit.things.is_empty() && hit.logs.is_empty() {
+        if hit.walls.is_empty() && hit.doors.is_empty() && hit.furniture.is_empty() && hit.forts.is_empty() && hit.cubes.is_empty() && hit.props.is_empty() && hit.things.is_empty() && hit.logs.is_empty() && hit.roof.is_none() {
             return;
         }
         let events = self.events.len();
@@ -1081,6 +1098,15 @@ impl Survival {
             let _ = self.things_give(world, &used, (gives.0 / long, gives.1 / long));
         }
         self.blast_logs(world, at, &hit.logs);
+        if let Some((spec, wide, z)) = hit.roof {
+            let has = world.doors.roof_hole(&spec, at[0], at[1]).map_or(0.0, |r| r.wide);
+            if has < wide * 0.8 && world.open_roof(&spec, RoofHole::new(&spec, at[0], at[1], 1.0, 0.0, wide, wide)) {
+                self.event(EventKind::Breaks, at[0], at[1], z, breaking::JOINERY as f64);
+                self.breaking.broken += 1;
+                broke.push(([at[0], at[1], z], (0.0, 0.0), breaking::JOINERY));
+                self.logs_come_down(world, &spec);
+            }
+        }
         self.breaking.by = None;
         // some of the pieces fly: about BITS in all, of all the places that broke
         let every = (broke.len() * 3 + BITS - 1) / BITS;

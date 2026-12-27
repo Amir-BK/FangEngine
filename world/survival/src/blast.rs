@@ -74,6 +74,12 @@ pub fn rounds(b: &Blast, d: f64) -> f64 {
     }
 }
 
+// How far round it a sheet of so many rounds' strength breaks that is `d` off at the nearest: a roof over it or under it. 0: it holds.
+pub fn opens(b: &Blast, d: f64, bears: f64) -> f64 {
+    let far = b.reach * b.reach * (1.0 - bears / b.rounds).max(0.0);
+    (far - d * d).max(0.0).sqrt()
+}
+
 // How many rounds' damage breaks a thing of this stuff: what rounds take (breaking::bullets), and for what they do no harm a number of its own.
 // 0: a blast leaves it as it is (rocks; a car has CAR).
 pub fn strength(stuff: u8) -> f64 {

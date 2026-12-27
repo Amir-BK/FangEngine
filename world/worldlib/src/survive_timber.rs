@@ -390,10 +390,10 @@ impl Survival {
         self.log_leans(world, self.breaking.turn);
     }
 
-    // The house at `s` lies in its rubble: the logs that leaned on it fall on.
+    // The house at `s` lies in its rubble, or there is a hole more in its roof: the logs that leaned on it fall on.
     pub(crate) fn logs_come_down(&mut self, world: &mut World, s: &HouseSpec) {
         for i in 0..world.logs.list.len() {
-            if crosses(&world.logs.list[i], s) {
+            if crosses(&world.logs.list[i].as_it_lies(), s) {
                 self.log_leans(world, i);
             }
         }
