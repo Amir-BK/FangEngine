@@ -44,9 +44,9 @@ pub fn press(behind: u32) -> f64 {
     (1.0 + PRESS * (behind as f64)).min(PRESS_MOST)
 }
 
-// What a piece of wall (or fence) bears, in the blows of a walker; None: none of them gets through it.
+// What a piece of wall, or a length of fence or hedge, bears, in the blows of a walker; None: none of them gets through it.
 pub fn wall_bears(stuff: u8, brute: bool) -> Option<f64> {
-    if stuff == breaking::PLANKS {
+    if stuff == breaking::PLANKS || stuff == breaking::LEAVES {
         Some(4.0)
     } else if stuff == breaking::PARTITION {
         Some(12.0)

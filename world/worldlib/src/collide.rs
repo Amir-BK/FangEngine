@@ -118,7 +118,7 @@ impl World {
     }
 
     // The same without the felled trees, which walkers ask themselves (logwalk.rs).
-    fn standing_near(&self, x: f64, y: f64, r: f64, out: &mut Vec<Obstacle>) {
+    pub(crate) fn standing_near(&self, x: f64, y: f64, r: f64, out: &mut Vec<Obstacle>) {
         out.clear();
         let m = r + 130.0;
         let cx0 = ((x - m) / 1000.0).floor() as i32;

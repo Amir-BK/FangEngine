@@ -129,7 +129,7 @@ fn solid_of(kind: u8, x: f64, y: f64, z: f64, yaw: f32) -> Option<Obstacle> {
 }
 
 // How far a point is from the footprint, and the way there.
-fn gap_to(o: &Obstacle, x: f64, y: f64) -> (f64, f64, f64) {
+pub(crate) fn gap_to(o: &Obstacle, x: f64, y: f64) -> (f64, f64, f64) {
     let (dx, dy) = (x - o.x, y - o.y);
     let (lu, lv) = (dx * o.ux + dy * o.uy, -dx * o.uy + dy * o.ux);
     let (eu, ev) = (lu.max(-o.hu).min(o.hu) - lu, lv.max(-o.hv).min(o.hv) - lv);

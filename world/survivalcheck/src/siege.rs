@@ -11,6 +11,7 @@ use survival::mode::HARDCORE;
 use survival::structure::{self, BAR, MAX_PARTS, PLATE};
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, Cut};
+use worldlib::obstacle::{Obstacle, KIND_FENCE};
 use worldlib::survive_fortify::Fort;
 use worldlib::town::HouseSpec;
 use worldlib::world::World;
@@ -546,6 +547,68 @@ fn twice(c: &mut Check) {
     c.line(a.is_some() && a.map(|v| v.1 > 0).unwrap_or(false) && a.map(|v| v.0) == b.map(|v| v.0), "siege: twelve walkers through a wooden wall, played twice, leave the same fingerprint");
 }
 
+// The middle of a run of fence (or hedge) at least 240 long to either side, with nothing else about the spots before and behind it: where it is
+// and which way it runs.
+fn long_run(g: &Game, hedge: bool) -> Option<(f64, f64, f64, f64)> {
+    let mut all = Vec::new();
+    for s in g.world.slots.iter().filter(|s| s.live) {
+        all.extend(s.obs.iter().copied());
+    }
+    let fence = |o: &Obstacle| o.kind == KIND_FENCE && worldlib::carbox::breaks(o) && worldlib::hedge::is_hedge(o) == hedge && o.hu > 30.0;
+    for o in all.iter().filter(|o| fence(o)) {
+        let mut covered = 0;
+        let mut free = true;
+        for t in all.iter() {
+            let (dx, dy) = (t.x - o.x, t.y - o.y);
+            let (along, across) = (dx * o.ux + dy * o.uy, -dx * o.uy + dy * o.ux);
+            if fence(t) && across.abs() < 3.0 && (t.ux * o.ux + t.uy * o.uy).abs() > 0.999 && along.abs() < 260.0 {
+                covered += (2.0 * t.hu) as i32;
+            } else if along.abs() < 90.0 + t.hu.max(t.hv) && across.abs() < 130.0 + t.hu.max(t.hv) {
+                free = false;
+                break;
+            }
+        }
+        if free && covered >= 470 && (g.world.footing(o.x - o.uy * 150.0, o.y + o.ux * 150.0) - g.world.footing(o.x + o.uy * 150.0, o.y - o.ux * 150.0)).abs() < 30.0 {
+            return Some((o.x, o.y, o.ux, o.uy));
+        }
+    }
+    None
+}
+
+// Three walkers before a garden fence, or a hedge, and the player behind it: they try to get round it, then they are through.
+fn fences(c: &mut Check, hedge: bool) {
+    let what = if hedge { "hedge" } else { "fence" };
+    let mut g = new_game();
+    g.world.set_rich(true); // the towns have no fences without it
+    survival_mut(&mut g).foes.nobody = true;
+    walk(&mut g, 240);
+    let (x, y, ux, uy) = match long_run(&g, hedge) {
+        Some(v) => v,
+        None => return c.line(false, &format!("siege: there is a long run of {}", what)),
+    };
+    g.ch.place(x - uy * 110.0, y + ux * 110.0, 0.0);
+    survival_mut(&mut g).foes.list.clear();
+    for n in 0..3 {
+        let along = 40.0 * (n as f64 - 1.0);
+        spawn(&mut g, x + uy * 100.0 + ux * along, y - ux * 100.0 + uy * along, 0.0, Mind::Hunt, false);
+    }
+    let before = g.world.changes_left();
+    let (mut down, mut there) = (None, None);
+    for f in 0..40 * 60 {
+        walk(&mut g, 1);
+        let t = f as f64 / 60.0;
+        if down.is_none() && g.world.changes_left() < before {
+            down = Some(t);
+        }
+        if there.is_none() && survival(&g).foes.list.iter().any(|z| z.alive() && flat(z.x, z.y, g.ch.x, g.ch.y) < 60.0) {
+            there = Some(t);
+        }
+    }
+    let used = before - g.world.changes_left();
+    let ok = down.map_or(false, |t| t > 3.0 && t < 20.0) && there.map_or(false, |t| t < 30.0) && used <= 4;
+    c.line(ok, &format!("siege: three walkers before a {}, the player behind it: the first length is down {}, one is at the player {}; {} changes of the world in 40 s", what, when(down), when(there), used));
+}
+
 fn cost(c: &mut Check) {
     let mut g = start();
     let (px, py) = (g.ch.x, g.ch.y);
@@ -602,6 +665,8 @@ pub fn run(c: &mut Check) {
     out_the_back(c);
     called(c);
     goes_away(c);
+    fences(c, false);
+    fences(c, true);
     twice(c);
     cost(c);
 }

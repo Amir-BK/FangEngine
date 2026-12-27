@@ -11,6 +11,7 @@ use fang::anim::Pose;
 use fang::math::{atan2, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
 use survival::blast;
+use survival::blaze;
 use survival::building;
 use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
@@ -30,12 +31,13 @@ use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
 use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD, STEP_UP};
 use crate::ladders::Hold;
-use crate::obstacle::{Obstacle, KIND_BOX};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE};
 use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_npceyes::Heard;
+use crate::survive_camp;
 use crate::survive_collapse;
 use crate::survive_harm::{By, Harmed};
 use crate::survive_npcs::PLAYER;
@@ -1707,11 +1709,12 @@ pub(crate) struct Siege {
     crowds: Vec<Crowd>,
     rank: Vec<u32>, // of each zombie of the list, at its way in
     blows: Vec<(WallHit, f64, (f64, f64), (f64, f64))>, // of this step on walls: the piece, how much of it, the way it is pushed in, the house's lot
+    fences: Vec<(Obstacle, u8, f64, (f64, f64))>, // and on fences and hedges: which, of what, how much of it, and the way
 }
 
 impl Siege {
     fn new() -> Siege {
-        Siege { watch: Vec::new(), ways: Vec::new(), crowds: Vec::new(), rank: Vec::new(), blows: Vec::new() }
+        Siege { watch: Vec::new(), ways: Vec::new(), crowds: Vec::new(), rank: Vec::new(), blows: Vec::new(), fences: Vec::new() }
     }
 
     fn crowd(&mut self, p: &Place) -> usize {
@@ -2153,7 +2156,7 @@ impl Survival {
 }
 
 impl Survival {
-    // The blows of this step's zombies land on walls.
+    // The blows of this step's zombies land on walls, fences and hedges.
     pub(crate) fn siege_lands(&mut self, world: &mut World) {
         for n in 0..self.foes.siege.blows.len() {
             let (m, part, way, lot) = self.foes.siege.blows[n];
@@ -2171,6 +2174,55 @@ impl Survival {
             let _ = self.harm(world, Harmed::Wall(m, way), part, By::Zombie);
         }
         self.foes.siege.blows.clear();
+        for n in 0..self.foes.siege.fences.len() {
+            let (o, stuff, part, way) = self.foes.siege.fences[n];
+            // (the same: another may have had it down in this very step)
+            if !world.has_thing(&o) {
+                continue;
+            }
+            self.foes.noise(o.x, o.y, o.z0, door::THUD);
+            self.event(EventKind::Chop, o.x, o.y, (o.z0 + o.top) * 0.5, stuff as f64);
+            let _ = self.harm(world, Harmed::Things(vec![(o, stuff, 1.0)], way), part, By::Zombie);
+        }
+        self.foes.siege.fences.clear();
+    }
+}
+
+impl World {
+    // The fence, hedge or bench that a zombie at `at` is up against on its way (dx, dy), and what it is made of: what blows can take away.
+    fn fence_ahead(&self, at: [f64; 3], r: f64, dx: f64, dy: f64, scratch: &mut Vec<Obstacle>) -> Option<(Obstacle, u8)> {
+        let mut near = r + door::BASH_TOUCH;
+        let mut found = None;
+        self.standing_near(at[0], at[1], near, scratch);
+        for o in scratch.iter() {
+            if o.kind != KIND_FENCE || !crate::carbox::breaks(o) || !o.blocks_at(at[2]) || at[2] + HEAD < o.z0 {
+                continue;
+            }
+            let (gap, gx, gy) = survive_camp::gap_to(o, at[0], at[1]);
+            if gap > near || (gap > 1.0e-6 && (gx * dx + gy * dy) / gap < door::BASH_AHEAD) {
+                continue;
+            }
+            if let Some((stuff, _size)) = breakwall::stuff_of(o) {
+                near = gap;
+                found = Some((*o, stuff));
+            }
+        }
+        found
+    }
+
+    // Does this thing of the world still stand?
+    fn has_thing(&self, o: &Obstacle) -> bool {
+        let (cx, cy) = ((o.x / 1000.0).floor() as i32, (o.y / 1000.0).floor() as i32);
+        for j in -1..2 {
+            for i in -1..2 {
+                if let Some(n) = self.get(cx + i, cy + j) {
+                    if self.slots[n].obs.iter().any(|t| t.x == o.x && t.y == o.y && t.kind == o.kind) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }
 
@@ -3619,6 +3671,23 @@ impl Survival {
                     let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
                     if damage > 0.0 {
                         self.camp.thumps.push((id, damage));
+                    }
+                }
+            }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                // and with a garden's fence or hedge (as long as the world takes changes: fire needs them too)
+                let met = world.fence_ahead([z.x, z.y, z.z], r, wx / wants, wy / wants, &mut self.scratch);
+                if met.is_some() {
+                    z.kept += dt;
+                }
+                if let Some((o, stuff)) = met.filter(|_o| z.kept > building::TRIES && world.changes_left() > blaze::SPARE) {
+                    at_door = true;
+                    if d <= door::KEEP_RANGE {
+                        z.hunt = z.hunt.max(1.0);
+                    }
+                    let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                    if let Some(bears) = siege::wall_bears(stuff, z.kind == foe::BRUTE).filter(|_b| damage > 0.0) {
+                        self.foes.siege.fences.push((o, stuff, damage / bears, (wx / wants, wy / wants)));
                     }
                 }
             }

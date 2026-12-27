@@ -239,6 +239,17 @@ A siege is a crowd that knows where somebody is and cannot get at them. The rule
    The prices keep walls last by themselves: a plain door costs 600, a barred one with a plated beam 4,200, a window with planks and plate 4,700, a way through siding 4,800, through render 7,200.
 4. **A breach calls.** Where something gives way, everybody within 20 m goes there for 20 s and leaves the other places.
 
+**As built.** The rules: `survival/src/siege.rs`; what the zombies do with them: `siege_*` in `worldlib/src/survive_foes.rs`; the check: `survivalcheck siege`. What came to it while building:
+
+- **Who chooses what.** Twelve round a wooden house with two doors and six windows, all shut, are at three places after 15 s, at four with the front door barred. One is at a place within 110 units of it; who does not get 6 units nearer in 6 s chooses again.
+- **A length of wall** is up to two columns without a door or window on the ground floor, each column as strong as what is left of it; the weaker is beaten first. It counts only if there is a room behind it that leads on to the player.
+- **How long it takes.** Four walkers from one side are through siding after 25 s, through render after 54; four from all round need 97 s, as each takes a wall of its own, and twelve 34. A brute is through brick after 99 s. Nobody gets through concrete.
+- **Who calls.** Only who beats at its way into a house calls others, every 10 s, 600 units far. Those come to look, and join in only if they find the player.
+- **A breach** is a door or window that gives way, and also one that the player opens. Everybody at the house chooses anew then.
+- **Fences and hedges** used to stop a crowd for good. Who has been held by one for two seconds beats it down now: a walker in 10 s, three in 7. They leave them alone when a world has fewer than 1,000 changes left, as fire does.
+- **Not so.** Walls between rooms are not beaten; behind a shut inner door it is the door they go for.
+- **Nights** (`survival-balance.sh`, 8 each on nights 1, 2, 3 and 5): outdoors as before. Indoors with a bat, no door barred, 19 of 32 live to the morning instead of 22.
+
 **The course** (arcade: the night's pack and the hordes that are there now, with the numbers they have now)
 
 | Phase | How long | What one notices |
