@@ -1,4 +1,4 @@
-// treesounds - the three events of a felled tree (survive.rs: TreeCreaks, TreeFalls, TreeDown) each ring their preset of sounds/timber.patch,
+// treesounds - the four events of a felled tree (survive.rs: TreeCreaks, TreeFalls, TreeDown, TreeSnaps) each ring their preset of sounds/timber.patch,
 // at the tree's place, heard the farther the taller it is, and the fall of the tallest is kept until it lands.
 
 use survival::timber;
@@ -14,7 +14,7 @@ pub fn run(c: &mut Check) {
     quiet(&mut g, 0, 1);
     let (x, y, z) = (g.ch.x + 200.0, g.ch.y, g.ch.z);
     let presets = std::fs::read_to_string("sounds/timber.presets").unwrap_or(String::new());
-    for (kind, preset, near) in [(EventKind::TreeCreaks, "creak", 8.0f32), (EventKind::TreeFalls, "falls", 14.0), (EventKind::TreeDown, "down", 13.0)] {
+    for (kind, preset, near) in [(EventKind::TreeCreaks, "creak", 8.0f32), (EventKind::TreeFalls, "falls", 14.0), (EventKind::TreeDown, "down", 13.0), (EventKind::TreeSnaps, "snap", 13.0)] {
         let mut ok = presets.lines().any(|l| l.trim_end() == format!("preset {}", preset));
         let mut said = String::new();
         // 3 m, 25 m, and taller than the patch's scale goes

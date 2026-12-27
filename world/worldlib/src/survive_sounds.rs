@@ -792,7 +792,7 @@ impl Once {
             EventKind::HouseGroans => self.house(game, "groan", e, 14.0),
             EventKind::HouseCracks => self.house(game, "cracks", e, 18.0),
             EventKind::HouseFalls => self.house(game, "falls", e, 60.0),
-            EventKind::TreeSnaps => self.tree(game, "creak", chest, 13.0, e.amount),
+            EventKind::TreeSnaps => self.tree(game, "snap", chest, 13.0, e.amount),
         }
     }
 
