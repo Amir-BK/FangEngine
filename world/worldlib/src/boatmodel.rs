@@ -10,7 +10,8 @@
 // swell can stand off a plane over the length of the hull (about 2 units for the rowing boat, 4 for the motor boat), and whoever
 // draws a boat that leans or trims lifts it by as much as an edge of the floor would dip (boats.rs, `Pose`).
 
-use fang::batch::{Batch, MAT_CARGLASS, MAT_CARPAINT, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CARGLASS, MAT_CARPAINT, MAT_ENAMEL};
 use fang::color::Color;
 use fang::math::{cos, sin, Mat4, Vec3, TWO_PI};
 use fang::skin::SkinMesh;

@@ -10,7 +10,8 @@
 // prop is worked out from its owner (a house, a piece of street) and what stands within a few hundred units of it, never from what
 // else is loaded or in what order, so neighbouring chunks agree. Draws are hashes of the place.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_DIRT, MAT_ENAMEL, MAT_FOLIAGE, MAT_GLASS, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_DIRT, MAT_ENAMEL, MAT_FOLIAGE, MAT_GLASS, MAT_LAMP, MAT_LIT, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{DESERT, SWAMP};

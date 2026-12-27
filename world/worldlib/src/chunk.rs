@@ -1,7 +1,8 @@
 // chunk - one 1000-unit chunk of the world turned into a fang Batch: terrain on the 100-unit relief nodes (one fang unit per
 // node), water, roads, buildings, trees and rocks. Also the height of the mesh itself, which the camera collides with.
 
-use fang::batch::{Batch, MAT_GROUND, MAT_PLAIN, MAT_WATER};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_GROUND, MAT_WATER};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::airfield::Airfield;

@@ -5,7 +5,8 @@
 // are lots of their chunk with a plan each; a shed needs none. An airfield's compound (airbase.rs) has two more, each one room with a
 // plan: the guards' hut at its gate and an arched store.
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::airbase::Place;

@@ -2,7 +2,7 @@
 // notches (Input of host.rs), so a game that knows the keyboard and the mouse knows a pad too, and a replay stays the same records.
 // The sticks are therefore on or off as keys (a direction is down from half way); only the look stick is analog, as mouse motion.
 // Who reads the device is the window (fangvk); which button is which key is a table of `Bind`, one per situation (`GAME` below for
-// a plain game, worldlib::padkeys for the world).
+// a plain game here; another program brings its own).
 //
 // `dead_zone` is adapted from gilrs, modified: https://github.com/Arvamer/gilrs at 78581b7 (apply_deadzone in gilrs/src/ev/filter.rs),
 // copyright (c) 2016-2018 Mateusz Sieczko and other GilRs Developers, taken under its MIT licence (THIRD-PARTY-NOTICES.md).

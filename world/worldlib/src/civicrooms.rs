@@ -8,7 +8,8 @@
 // `put` leaves out what would stand in a doorway, before a window or in another thing, so a layout counts on the room's real size.
 // Everything but the colours goes by the building's place, not by the seed: the built-in things are made again from the building alone.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};

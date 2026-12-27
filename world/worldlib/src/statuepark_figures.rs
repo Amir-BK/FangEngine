@@ -1,7 +1,7 @@
 // statuepark_figures - the figures of the park (statuepark.rs): six pairs of rough concrete beside the long pool, each pair in a pose of its own,
 // broken here and there, and in the square's basin a man who grows out of the rock. Forms of our own: nobody's sculpture is copied.
 
-use fang::batch::{MAT_CONCRETE, MAT_ROCK};
+use crate::mats::{MAT_CONCRETE, MAT_ROCK};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::places::Park;

@@ -3,7 +3,8 @@
 // the right, and made in renderer units (100 game units of 3 m: a third). Bones move what moves: the wheels, the fork with the
 // handlebar, the cranks and the pedals. The far mesh is the same bicycle in flat strips, under 150 triangles.
 
-use fang::batch::{MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::MAT_PLAIN;
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{cos, sin, Mat4, Vec3, TWO_PI};
 use fang::skin::SkinMesh;

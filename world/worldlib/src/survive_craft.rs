@@ -5,7 +5,8 @@
 // Interrupting pauses safely with deposited parts intact; refunding returns 100% of deposited parts (overflow spills to ground).
 // Pure rules live in survival::craft. Drawing ghosts and the drop-zone overlay live in worldvk/src/craftdraw.rs.
 
-use fang::batch::{Batch, MAT_LIT, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_LIT, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, PLACES};
@@ -1159,5 +1160,5 @@ pub fn draw_craft_prop(out: &mut Batch, kind: u8, x: f64, y: f64, z: f64, yaw: f
 }
 
 fn mat_lamp_lit() -> u8 {
-    fang::batch::MAT_LAMP + MAT_LIT
+    crate::mats::MAT_LAMP + MAT_LIT
 }

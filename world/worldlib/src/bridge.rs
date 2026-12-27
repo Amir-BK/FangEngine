@@ -3,7 +3,8 @@
 // underside, railings and piers. The railings stop a walker and a car; so do the sides below them, because the ground has one height
 // at a point and that is the deck's: nobody wades through under a bridge.
 
-use fang::batch::{Batch, MAT_CONCRETE};
+use fang::batch::Batch;
+use crate::mats::MAT_CONCRETE;
 use worldgen::roads::OMT;
 use worldgen::organic::{band_of, PAVED};
 use worldgen::terrain::{seg_dist, Ctx};

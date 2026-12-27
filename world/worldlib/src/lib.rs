@@ -123,6 +123,7 @@ pub mod invwin; // survival's inventory window, without its drawing
 pub mod invshared; // and what it asks of a shared world's server
 pub mod shared; // the game in a world shared with others
 pub mod led; // the own figure when a server decides where it is
+pub mod mats; // what triangles are made of
 pub mod markers; // the places marked on the map
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;

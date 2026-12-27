@@ -1,7 +1,8 @@
 // stairlooks - how the stairs of the open houses look (docs/design/stairs.md): a finish for each kind of building, and four for homes. The shapes, and
 // what stops a walker, are stairs.rs's: every step, banister and guard rail here is drawn from the same numbers.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3};
 use worldgen::civic::{BARN, FIRE, FLATS, FREIGHTER, HARBOUR_OFFICE, LIGHTHOUSE, LODGE, POLICE, POWER, SCHOOL, TRANSMITTER, WAREHOUSE};

@@ -7,7 +7,8 @@
 // Places are the plan's, in units: x along the front, y from the back wall to the front; heights over a storey's floor. The ground
 // storey, 0, is the deeper one.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use survival::item::{self, ItemId};

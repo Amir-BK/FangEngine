@@ -6,7 +6,8 @@
 // one that only the detailed chunks had would appear at the detail radius (480 m); it costs a few hundred triangles on the few
 // chunks of an airfield.
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_DIRT, MAT_GLASS, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_ASPHALT, MAT_DIRT, MAT_GLASS, MAT_LIT, MAT_PAINT, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};

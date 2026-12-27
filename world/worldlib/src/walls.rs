@@ -1,7 +1,8 @@
 // walls - what stands out of the walls of a building in the richer look: flat pieces, ribs and boxes given along one of its four sides, and with them
 // the concrete in a brick house, over its windows and between its storeys. Only the picture has them; the walls that are met are housewalk.rs's.
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE};
+use fang::batch::{Batch, GRAIN_NONE};
+use crate::mats::{MAT_BRICK, MAT_CONCRETE};
 use fang::color::Color;
 use fang::math::Vec3;
 

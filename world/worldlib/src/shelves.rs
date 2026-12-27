@@ -1,7 +1,8 @@
 // shelves - what lies in the houses and the fronts one opens for it: laid out from a seed, with what became of it since; the search for what E would do;
 // and the drawing. The game for one (survive_loot.rs, which rolls and lays the things) and the world shared with others both use it.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_LIT};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use survival::bag::Stack;

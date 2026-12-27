@@ -9,7 +9,8 @@
 // beside `floors` and `solid`: the world's stamp reads those, and a save is only good for its stamp. `mix` is for the handshake's other half.
 
 use fang::anim::Pose;
-use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, Vec3};
 use worldgen::civic::{BUNKER_SHED, DINER, FIRE, FLATS, POLICE, SCHOOL, SHOP};

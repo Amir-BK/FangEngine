@@ -6,7 +6,8 @@
 // table, KEYS, read between its rows. At 05:36 and 19:30 the light that casts shadows passes from moon to sun and back; its colour is
 // zero there, so that nothing jumps. It goes to the shaders as one uniform block (fangvk's night.glsl), with the lamps near the camera.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use worldlib::mats::{MAT_ENAMEL, MAT_LAMP, MAT_LIT};
 use fang::color::Color;
 use fang::host::Input;
 use fang::math::{cos, sin, Vec3, PI};

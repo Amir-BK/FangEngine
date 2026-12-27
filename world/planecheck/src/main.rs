@@ -14,7 +14,8 @@
 // Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
 // names (furniture, lattice, ...) check only those parts. `worked`: the houses as survival has them, with doors that are shut and furniture
 // that is hollow; without it the doors stand open for good.
-use fang::batch::{Batch, MAT_FOLIAGE, MAT_GRASS, MAT_GROUND, MAT_INDOOR, MAT_KERB, MAT_LEAF, MAT_PAINT, MAT_STREET, MAT_VERGE, MAT_WATER};
+use fang::batch::Batch;
+use worldlib::mats::{MAT_FOLIAGE, MAT_GRASS, MAT_GROUND, MAT_INDOOR, MAT_KERB, MAT_LEAF, MAT_PAINT, MAT_STREET, MAT_VERGE, MAT_WATER};
 use worldgen::civic::{BUNKER_SHED, LODGE};
 use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
 use worldgen::places::{Spot, FERRY, FISHERS, PARK_FROM, PARK_HALF, PORT, TOWER_YARD};

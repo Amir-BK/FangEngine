@@ -2,7 +2,8 @@
 // fire station, the power stations, the laboratory, the prison and the lookout. Rendered boxes on a concrete frame, with one faded colour each, over the
 // door, by which one tells them apart from the road. Only the picture: walls, openings, roofs and what stands on them for the rules are civic.rs's.
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_PLASTER, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};

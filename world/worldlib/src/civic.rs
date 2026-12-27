@@ -1,5 +1,6 @@
 // The same plan supplies real openings up close and window positions farther away.
-use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};

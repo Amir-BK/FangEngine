@@ -5,7 +5,8 @@
 // Places are the plan's, in units: x along the front from the end at `a` = shift - w/2, y from the back wall to the front; heights over a
 // storey's floor.
 
-use fang::batch::{Batch, MAT_BRICK, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_BRICK, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use survival::item::{self, ItemId};

@@ -1,5 +1,5 @@
 // reports - the folder in which sessions and reports are kept (docs/design/feedback.md): one for all programs and checkouts, FANG_REPORTS, else
-// FangReports in the user's home. worldvk and rattlib write into it, tools/report.sh reads it.
+// FangReports in the user's home. A program that keeps sessions writes into it; tools/report.sh of the FangEngine repository reads it.
 //   sessions/S12/tape    what a session was given, frame by frame; the folder goes at the end of a session without a report
 //   R3/report.txt        a report, with a picture and more beside it. It is written last and whole: a folder without it is none
 // Making a folder is what takes its number, so two programs never share one.

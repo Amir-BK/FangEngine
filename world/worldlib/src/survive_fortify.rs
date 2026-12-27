@@ -4,7 +4,8 @@
 // has: a window, a broken piece of a wall (breakwall.rs), a shut door, a doorway whose door was beaten down. The pieces are kept with what else became of the houses, in
 // Doors::forts, and an open house has what they stop in HouseWalk::boards. Rules: survival::structure. Ours, not ZombieGame's.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_WOOD};
 use fang::color::Color;
 use fang::host::KEY_T;
 use fang::math::{cos, sin, Vec3};

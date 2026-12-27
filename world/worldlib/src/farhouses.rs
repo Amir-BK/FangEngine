@@ -38,7 +38,7 @@
 //
 // A house's size is DIM_MIN + DIM_STEP * code; a hangar's BIG_MIN + BIG_STEP * code, and its walls are HANGAR_WALL + 10 high.
 
-use fang::batch::MAT_BRICK;
+use crate::mats::MAT_BRICK;
 use fang::color::Color;
 use worldgen::airbase;
 use worldgen::airfield::Airfield;
