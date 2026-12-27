@@ -779,7 +779,7 @@ impl Character {
         let water = world.water(self.x, self.y);
         self.wading = g < water - 2.0;
         // a floor, stair or doorstep of an open house, from where the feet were (None with walk-in houses off)
-        let house = world.house_surface(self.x, self.y, self.z);
+        let house = world.house_surface(self.x, self.y, self.z).or(if world.under(self.x, self.y, self.z) { Some(self.z) } else { None });
         self.sea = world.sea;
         self.z = (g + self.road).max(water - if world.sea { SWIM_DEPTH } else { 25.0 });
         if let Some(h) = house {
@@ -1673,6 +1673,7 @@ impl Boom {
         let cx = px - fx * (back as f64) + rx * (right as f64);
         let cy = py - fy * (back as f64) + ry * (right as f64);
         // pull the boom in where the ground is in the way: the longest stretch whose sample points stay clear
+        let deep = world.under(px, py, pa); // in the bunker: the ground is overhead
         let mut limit = 1.0f32;
         let steps = 12;
         for i in 1..(steps + 1) {
@@ -1680,7 +1681,7 @@ impl Boom {
             let sx = px + (cx - px) * f;
             let sy = py + (cy - py) * f;
             let sa = pa + (ca - pa) * f;
-            if sa < lowest(world, sx, sy) {
+            if !deep && sa < lowest(world, sx, sy) {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
             }
@@ -1688,7 +1689,7 @@ impl Boom {
         let mut target = limit.max(BOOM_MIN_T);
         // the walls, floors and ceilings of open houses: as near the figure as it takes
         let way = if world.houses { world.house_way([px, py, pa], [cx, cy, ca], WALL_GAP) } else { Way::open() };
-        if world.collide {
+        if world.collide && !deep {
             // a building, and a sign or an awning: before it
             target = target.min(world.clear_way([px, py, pa], [cx - px, cy - py, ca - pa], WALL_GAP, false, scratch) as f32);
             target = target.min((world.screened([px, py, pa], [cx, cy, ca]) as f32).max(SCREEN_MIN_T));
@@ -1710,7 +1711,7 @@ impl Boom {
             reach = reach.min(self.door);
         }
         let mut lifted = 0.0; // of the camera at the boom's full length
-        if world.collide {
+        if world.collide && !deep {
             let mut clear = clear_of_things(world, [px, py, pa], [cx, cy, ca], reach, scratch);
             // a car right behind the player: from over its roof, if there is room
             let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && world.screened([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)]) >= reach as f64 && clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
@@ -1737,7 +1738,7 @@ impl Boom {
         let x = px + (cx - px) * t;
         let y = py + (cy - py) * t;
         let mut alt = pa + (ca + lifted - pa) * t;
-        let g = lowest(world, x, y);
+        let g = if deep { alt } else { lowest(world, x, y) };
         if alt < g {
             alt = g;
         }

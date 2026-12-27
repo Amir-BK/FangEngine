@@ -105,8 +105,8 @@ impl HouseWalk {
         if sites::of_sites(self.spec.civic) {
             return None;
         }
-        // (steel, and a tower's masonry)
-        if crate::ship::is(self.spec.civic) || crate::lighthouse::is(self.spec.civic) {
+        // (steel, a tower's masonry, and a metre of concrete with the hill behind it)
+        if self.buried || crate::ship::is(self.spec.civic) || crate::lighthouse::is(self.spec.civic) {
             return None;
         }
         if self.side_of(i) < 0 {

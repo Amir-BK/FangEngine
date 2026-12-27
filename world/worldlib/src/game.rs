@@ -2288,7 +2288,7 @@ impl Game {
             }
             ground = g;
             let floor_alt = ground + EYE;
-            if self.cam.alt < floor_alt {
+            if self.cam.alt < floor_alt && !self.world.under(self.cam.x, self.cam.y, self.cam.alt) {
                 self.cam.alt = floor_alt;
             }
             if self.cam.alt > self.alt_cap {

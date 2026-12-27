@@ -22,6 +22,7 @@ pub mod carbody;
 pub mod blocks;
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
+pub mod bunker;
 pub mod wreck; // broken furniture and doors
 pub mod cardrive;
 pub mod carmodel;

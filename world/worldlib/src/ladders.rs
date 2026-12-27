@@ -12,7 +12,7 @@ use fang::anim::Pose;
 use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, Vec3};
-use worldgen::civic::{DINER, FIRE, FLATS, POLICE, SCHOOL, SHOP};
+use worldgen::civic::{BUNKER_SHED, DINER, FIRE, FLATS, POLICE, SCHOOL, SHOP};
 use worldgen::hash::mix as mix_word;
 use worldgen::houseplan::OPEN_WINDOW;
 use worldgen::terrain::Ctx;
@@ -70,9 +70,24 @@ pub struct Hold {
     pub deck: f64,
     pub crest: f64,
     pub over: f64,
+    pub well: f64,  // half the width of the hole in the floor that it comes up through (a trap door's), 0 without one: hold is taken from all round it
+    pub shut: bool, // and is its leaf shut?
 }
 
+const WELL_MID: f64 = 7.0; // the middle of that hole is so far out from the line (bunker.rs)
+const HEADROOM: f64 = 64.0; // under a leaf that is shut
+
 impl Hold {
+    // Is a place over the hole, clear of its rim?
+    fn over_well(&self, side: f64, out: f64) -> bool {
+        self.well <= 0.0 || side.abs().max((out - WELL_MID).abs()) < self.well - 11.0
+    }
+
+    // Could one who stands at `z` round the hole take hold?
+    fn round_well(&self, side: f64, out: f64, z: f64) -> bool {
+        self.well > 0.0 && (z - self.deck).abs() < 8.0 && side.abs().max((out - WELL_MID).abs()) < self.well + BODY_RADIUS + 5.0
+    }
+
     // How far beside the line a place is, and how far out from it (inwards negative).
     pub fn from(&self, x: f64, y: f64) -> (f64, f64) {
         let (dx, dy) = (x - self.x, y - self.y);
@@ -111,8 +126,9 @@ impl Hold {
         } else if way != 0.0 || !crossing {
             out -= out.max(-pull).min(pull);
             if way > 0.0 {
-                z = (z + go).min(self.crest);
-            } else if way < 0.0 {
+                let most = if self.shut { (self.crest - HEADROOM).max(z) } else { self.crest };
+                z = (z + go).min(most);
+            } else if way < 0.0 && self.over_well(side, out) {
                 z -= go;
             }
         }
@@ -148,13 +164,16 @@ fn rim(kind: u8) -> Option<(f64, f64, f64, f64)> {
 }
 
 pub fn has(kind: u8) -> bool {
-    rim(kind).is_some() || barn::is(kind)
+    rim(kind).is_some() || barn::is(kind) || kind == BUNKER_SHED
 }
 
 // Where the ladder of a building is; None: it has none.
 pub fn mount(s: &HouseSpec) -> Option<Mount> {
     if barn::is(s.civic) {
         return Some(loft_mount(s));
+    }
+    if s.civic == BUNKER_SHED {
+        return Some(crate::bunker::mount(s));
     }
     let (out, deep, crest, deck) = rim(s.civic)?;
     let mut things: Vec<Obstacle> = Vec::new();
@@ -253,7 +272,7 @@ pub fn fit(h: &mut HouseWalk, ctx: &Ctx) {
         for b in barn::loft_bales(&s) {
             h.pieces.push(b);
         }
-    } else {
+    } else if s.civic != BUNKER_SHED {
         let (a0, a1, f0, f1, t) = (h.a0, h.a1, h.f0, h.f1, m.deep);
         h.decks.push(Block::new(a0, a1, f0, f1, s.top(), m.deck));
         h.edges.push(edge(a0 - 20.0, a1 + 20.0, f0 - 20.0, f0 + t));
@@ -305,7 +324,8 @@ impl World {
                             (z - hold.deck).abs() < HEAD && a > h.a0 && a < h.a1 && f > h.f0 && f < h.f1
                         } else {
                             let (side, out) = hold.from(x, y);
-                            side.abs() < REACH_SIDE && out < REACH_OUT && out > -hold.over - AWAY && z > hold.foot - 30.0 && z < hold.crest + 10.0
+                            let top = if hold.shut { hold.crest - HEADROOM + 1.0 } else { hold.crest + 10.0 };
+                            side.abs() < REACH_SIDE && out < REACH_OUT && out > -hold.over - AWAY && z > hold.foot - 30.0 && z < top || !hold.shut && hold.round_well(side, out, z)
                         };
                         if there {
                             return Some((hold, slot, k));
@@ -377,7 +397,7 @@ impl HouseWalk {
         let m = &self.ladders[n];
         let s = &self.spec;
         let (x, y) = to_world(s, m.a, m.f);
-        Hold { x: x, y: y, ox: -s.fy * m.oa + s.fx * m.of, oy: s.fx * m.oa + s.fy * m.of, foot: m.foot, deck: m.deck, crest: m.crest, over: m.over }
+        Hold { x: x, y: y, ox: -s.fy * m.oa + s.fx * m.of, oy: s.fx * m.oa + s.fy * m.of, foot: m.foot, deck: m.deck, crest: m.crest, over: m.over, well: if self.well.is_some() { worldgen::bunker::WELL } else { 0.0 }, shut: self.lidded() }
     }
 }
 
@@ -484,6 +504,17 @@ impl Character {
         if self.z < hold.crest - HEAD {
             // (whoever has just come down with the key still held walks on, and not up again)
             self.climbing = into > FACING && ahead > 0.0 && !self.heads_down && out > -AWAY;
+        } else if hold.well > 0.0 {
+            // through a hole in the floor: from any side, towards its middle
+            let (side, out) = hold.from(self.x, self.y);
+            let (mx, my) = hold.at(0.0, WELL_MID);
+            let (tx, ty) = (mx - self.x, my - self.y);
+            let far = (tx * tx + ty * ty).sqrt().max(0.01);
+            if hold.round_well(side, out, self.z) && (dx as f64 * tx + dy as f64 * ty) / far > FACING as f64 {
+                self.climbing = true;
+                self.heads_down = ahead > 0.0;
+                self.z = hold.deck;
+            }
         } else if into < -FACING && out < 4.0 - hold.over && (self.z - hold.deck).abs() < 6.0 {
             self.climbing = true;
             self.heads_down = ahead > 0.0;

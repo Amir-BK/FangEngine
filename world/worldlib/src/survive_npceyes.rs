@@ -207,7 +207,7 @@ impl Survival {
         for k in 1..parts {
             let t = k as f64 / parts as f64;
             let (x, y) = (eye[0] + (to[0] - eye[0]) * t, eye[1] + (to[1] - eye[1]) * t);
-            if world.footing(x, y) > eye[2] + (to[2] - eye[2]) * t {
+            if world.in_earth(x, y, eye[2] + (to[2] - eye[2]) * t) {
                 return false;
             }
         }

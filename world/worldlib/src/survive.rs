@@ -755,7 +755,7 @@ impl Survival {
             reload: pressed & KEY_R != 0 && !busy && free && !self.lie_between, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             // (at a window it waits for whether it is held: survive_window.rs)
-            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.crate_open().is_none()),
+            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && (!climbing || self.door.map_or(false, |d| d.hatch)) && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.crate_open().is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };
@@ -1172,7 +1172,7 @@ impl Survival {
             let x = from[0] + (far[0] - from[0]) * s;
             let y = from[1] + (far[1] - from[1]) * s;
             let z = from[2] + (far[2] - from[2]) * s;
-            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && world.in_earth(x, y, z) {
                 t = s;
                 break;
             }

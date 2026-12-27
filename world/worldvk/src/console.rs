@@ -30,6 +30,9 @@ const OFFERED: usize = 6; // rows of choices under the line
 
 // Where one arrives at an island's own place (worldlib's landmarks.rs), if it has it.
 fn landmark(game: &Game, word: &str) -> Option<(f64, f64, f32)> {
+    if word.eq_ignore_ascii_case("bunker") {
+        return game.world.deep.map(|d| d.before()); // (no map tells of it, and neither does the list of names)
+    }
     let net = game.world.cache.laid(&game.world.seed)?;
     named(net).iter().find(|n| n.word.eq_ignore_ascii_case(word)).map(|n| n.before)
 }

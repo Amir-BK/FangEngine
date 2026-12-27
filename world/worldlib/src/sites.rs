@@ -714,6 +714,8 @@ fn shed_walk(s: &HouseSpec, foot: f64, before: f64, rich: bool, doors: &Doors) -
 pub fn wood(pal: &Pal, s: &HouseSpec) -> Color {
     if s.civic == SHED {
         crate::townprops::shed_wall(pal, s.wi as u8).scaled(0.65)
+    } else if s.civic == worldgen::civic::BUNKER_SHED {
+        pal.hex(0x5c4c3a)
     } else {
         pal.door
     }

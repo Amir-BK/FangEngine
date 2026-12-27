@@ -26,6 +26,7 @@ mod hardcore;
 mod harness;
 mod inventory;
 mod island;
+mod bunker;
 mod ladders;
 mod lens;
 mod life;
@@ -83,6 +84,7 @@ fn main() {
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
     if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); ladders::built(&mut c); }
+    if part("bunker") { bunker::run(&mut c); }
     if part("loft") { ladders::run(&mut c, worldgen::civic::BARN); }
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
