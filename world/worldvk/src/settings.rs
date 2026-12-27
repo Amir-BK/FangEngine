@@ -243,6 +243,17 @@ pub fn ballistics_told() -> Option<bool> {
     None
 }
 
+// FANG_WEATHER, or `auto` where the full game has its weather: not with FANG_PLAIN=1, and not on a tape that does not say so (one from before).
+pub fn weather() -> Option<String> {
+    if let Ok(v) = std::env::var("FANG_WEATHER") {
+        return Some(v.trim().to_string());
+    }
+    if env_is_one("FANG_PLAIN") || std::env::var("FANG_TAPE_PLAY").is_ok() {
+        return None;
+    }
+    Some(crate::weather::AUTO.to_string())
+}
+
 // Whether blueprints build, where the setting has no say: FANG_BLUEPRINT_BUILD=0|1.
 pub fn blueprints_told() -> Option<bool> {
     std::env::var("FANG_BLUEPRINT_BUILD").ok().and_then(|v| parse_bool(&v))
