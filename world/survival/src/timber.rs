@@ -5,6 +5,7 @@
 use crate::breaking;
 
 pub const MOST: usize = 120; // felled trees in a world; the farthest from the player goes for one more
+pub const PARTS: usize = 4; // a tree breaks into no more
 pub const STUMP: (f64, f64) = (14.0, 26.0); // a tree is cut through no lower and no higher than this
 pub const CREAKS: f64 = 0.25; // with less than this left of its strength it creaks at every blow
 
@@ -39,6 +40,11 @@ const CHOPS: f64 = 0.25; // of the blows that a common tree bears, for one of th
 // Seconds from the last blow until a tree of this height lies on level ground.
 pub fn falls_in(high: f64) -> f64 {
     0.9 + high / 260.0
+}
+
+// And for a part of one that broke off, this long, until it has turned so far (radians) on from where it broke: it was on its way already.
+pub fn turns_in(more: f64, long: f64) -> f64 {
+    0.7 * (more.abs() * long / 245.0).sqrt()
 }
 
 // How many lengths a log this long is chopped into.

@@ -1688,7 +1688,7 @@ impl Game {
         let dt = input.dt;
         let dtd = dt as f64;
         self.seconds += dtd;
-        self.world.logs.step(dtd);
+        self.world.logs_step(dtd);
         let survival = self.survival.is_some() || self.led.is_some(); // no other worlds, aeroplanes and flying cameras there
         let mut again = false; // Enter after death, in survival
         if let Some(s) = &self.survival {

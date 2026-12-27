@@ -13,7 +13,7 @@ use worldlib::bikes::{self, BikeState};
 use worldlib::cardrive::{self, CarState};
 use worldlib::character::{Boom, Character, BODY_RADIUS};
 use worldlib::game::Game;
-use worldlib::logs::{Log, LANDED};
+use worldlib::logs::{Log, Off, LANDED};
 use worldlib::obstacle::{Obstacle, KIND_LOG, KIND_TRUNK};
 use worldlib::walker::{self, Press};
 use worldlib::world::World;
@@ -124,7 +124,8 @@ fn lay(g: &mut Game, mut l: Log, at: (f64, f64), way: (f64, f64)) {
 // A log of a made-up shape, lying where a felled one lay: along (ux, uy) from its stump, leaning `rest`.
 fn made(g: &mut Game, at: (f64, f64), way: (f64, f64), r: f64, cut: f64, high: f64, crown: f64, rest: f64) {
     let z = g.world.footing(at.0, at.1);
-    let l = Log { x: at.0, y: at.1, z: z, ux: way.0, uy: way.1, r: r, cut: cut, high: high, crown: crown, crown_r: 60.0, rest: rest, takes: 1.0, age: 100.0, told: LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+    let n = timber::lengths(high);
+    let l = Log { x: at.0, y: at.1, part: 0, z: z, ux: way.0, uy: way.1, r: r, cut: cut, high: high, crown: crown, crown_r: 60.0, rest: rest, takes: 1.0, age: 100.0, told: LANDED, n: n, first: 0, end: n, gone: 0, snaps: 0, at: 0, left: 1.0, off: Off::none(), tree: None };
     g.world.logs.clear();
     g.world.logs.add(l, at.0, at.1);
 }
@@ -700,6 +701,52 @@ fn landing(c: &mut Check, g: &mut Game, at: (f64, f64), way: (f64, f64)) {
     c.line(ok, &format!("one who comes down on it lands on it: {:.0} up on the butt, {:.0} farther on, and stays there", heights[0], heights[1]));
 }
 
+// A trunk that breaks: what is beyond begins where the trunk lay, whatever way that leant, and comes to rest on what is under it.
+fn breaks(c: &mut Check, g: &mut Game, at: (f64, f64), way: (f64, f64)) {
+    let (mut tried, mut apart, mut reach, mut held, mut deep, mut longest) = (0, 0.0f64, 0, 0, 0.0f64, 0.0f64);
+    let mut lengths = true;
+    for rest in [0.8, 1.2, 1.5, 1.6] {
+        made(g, at, way, 10.0, 20.0, 700.0, 420.0, rest);
+        let whole = g.world.logs.list[0];
+        for k in 1..whole.n {
+            made(g, at, way, 10.0, 20.0, 700.0, 420.0, rest);
+            if !g.world.break_log(0, k) {
+                continue;
+            }
+            tried += 1;
+            let (a, b) = (g.world.logs.list[0], g.world.logs.list[1]);
+            lengths = lengths && (0..whole.n).all(|j| a.has(j) == (j < k) && b.has(j) == (j >= k)) && a.part == 0 && b.part == 1;
+            for j in 0..21 {
+                let h = b.low() + (b.top() - b.low()) * j as f64 / 20.0;
+                let (p, q) = (whole.in_the_end().point(h), b.point(h));
+                apart = apart.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt());
+            }
+            let mut time = 0.0;
+            while !g.world.logs.list[1].still() && time < 20.0 {
+                g.world.logs_step(0.02);
+                time += 0.02;
+            }
+            longest = longest.max(time);
+            let b = g.world.logs.list[1];
+            // (one that is long enough to reach the ground from where it broke touches it somewhere, or its crown does; none is far under it)
+            let mut least = 1.0e9f64;
+            for j in 0..41 {
+                let h = b.low() + (b.top() - b.low()) * j as f64 / 40.0;
+                let p = b.point(h);
+                least = least.min(p[2] - b.thick(h) - g.world.footing(p[0], p[1]));
+            }
+            let rim = b.rim();
+            if rim[2] - g.world.footing(rim[0], rim[1]) < b.top() - b.low() - 20.0 {
+                reach += 1;
+                held += if least < 16.0 { 1 } else { 0 };
+            }
+            deep = deep.min(least);
+        }
+    }
+    c.line(tried >= 20 && lengths && apart < 0.01, &format!("{} broken trunks: the farther part begins where the trunk lay ({:.4} units off at most), and each length is in one part only", tried, apart));
+    c.line(reach > 8 && held == reach && deep > -4.0 && longest < 4.0, &format!("those that reach the ground come to rest on it ({} of {}; no lower side more than {:.1} units under it) within {:.1} s", held, reach, (-deep).max(0.0), longest));
+}
+
 pub fn run(c: &mut Check) {
     let mut g = new_game();
     g.world.set_rich(true);
@@ -738,5 +785,6 @@ pub fn run(c: &mut Check) {
     bicycle(c, &mut g, at, way);
     cube(c, &mut g, at, way);
     landing(c, &mut g, at, way);
+    breaks(c, &mut g, at, way);
     g.world.logs.clear();
 }

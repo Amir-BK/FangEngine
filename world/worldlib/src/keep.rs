@@ -42,7 +42,7 @@ use crate::eztree;
 use crate::game::Game;
 use crate::grove::GroveTree;
 use crate::housewalk::Cut;
-use crate::logs::{Log, FALLS};
+use crate::logs::{Log, Off, FALLS};
 use crate::survive_camp::{self, Store};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
@@ -209,7 +209,7 @@ fn log_of(w: &mut SplitWhitespace) -> Option<Log> {
     }
     let mut rest_of = w.clone();
     let tree = if rest_of.next().is_some() { Some(tree_of(w)?) } else { None };
-    Some(Log { x: x, y: y, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, gone: gone, at: at, left: left, tree: tree }.landed())
+    Some(Log { x: x, y: y, part: 0, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, first: 0, end: n, gone: gone, snaps: 0, at: at, left: left, off: Off::none(), tree: tree }.landed())
 }
 
 fn log_text(l: &Log) -> String {
