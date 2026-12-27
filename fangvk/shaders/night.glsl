@@ -87,10 +87,19 @@ vec3 lk_sky(vec3 ray, vec3 l) {
             col *= 1.0 - dusk * vec3(0.42, 0.34, 0.20) * (1.0 - smoothstep(0.3 * edge, edge + 0.03, y));
         }
     }
+    if (day.moon.w > 0.0 && y > 0.01) {
+        float ag_band = exp(-pow((y - 0.13) / 0.085, 2.0));
+        float ag_wave = 0.70 + 0.50 * lk_noise(ray.xz * 4.0 + vec2(0.015625 * lk.origin.z, 1.7), 1.0);
+        float ag_dim = 1.0 - 0.60 * day.heaven.y * day.amb_side.w;
+        col += vec3(0.008, 0.028, 0.025) * (day.moon.w * ag_band * ag_wave * ag_dim);
+    }
     float shine = day.amb_side.w * day.heaven.y * day.sun.w;
     if (shine > 0.0) {
         float m = max(dot(ray, day.moon.xyz), 0.0);
         col += vec3(0.10, 0.14, 0.24) * (shine * (0.14 * pow(m, 24.0) + 0.45 * pow(m, 600.0)));
+        float m_ang = acos(clamp(dot(ray, day.moon.xyz), -1.0, 1.0));
+        float halo = exp(-pow((m_ang - 0.384) / 0.025, 2.0));
+        col += vec3(0.075, 0.105, 0.165) * (shine * halo * (0.28 + 0.35 * day.air.w));
     }
     return col;
 }

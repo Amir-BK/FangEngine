@@ -40,10 +40,14 @@ vec3 lk_faint_stars(vec3 s, float grid, float more, float height) {
         return vec3(0.0);
     }
     vec3 at = vec3(c) + 0.2 + 0.6 * vec3(lk_hash(key + 1), lk_hash(key + 7), lk_hash(key + 13));
-    float r = length(s - normalize(at)) * 170.0;
+    float r = length(s - normalize(at)) * grid;
     float b = (h - from) / (1.0 - from);
     float hue = lk_hash(key + 29);
     vec3 tint = mix(vec3(1.0, 0.80, 0.62), vec3(0.72, 0.84, 1.10), smoothstep(0.1, 0.7, hue));
+    float low_red = 1.0 - smoothstep(0.02, 0.30, height);
+    tint = mix(tint, tint * vec3(1.18, 0.84, 0.58), low_red * 0.70);
+    float cbeat = sin(lk.origin.z * 7.3 + 41.0 * hue) * low_red * 0.24;
+    tint *= vec3(1.0 + cbeat, 1.0, 1.0 - cbeat);
     return tint * (smoothstep(0.30, 0.05, r) * (0.05 + 0.62 * b * b * b * b) * lk_twinkle(hue, height));
 }
 
@@ -60,9 +64,14 @@ vec3 lk_night(vec3 ray) {
         // dark dust along the middle
         float lane = (off + 0.05 * (cloud - 0.5)) / (0.35 * wide);
         float dust = exp(-lane * lane) * smoothstep(0.30, 0.60, lk_noise3(s * 9.0 + 120.0)) * smoothstep(-0.2, 0.7, heart);
-        col += mix(vec3(0.075, 0.095, 0.155), vec3(0.170, 0.150, 0.155), smoothstep(0.2, 1.0, heart)) * ((way - 0.02) * (0.10 + 1.7 * cloud * cloud) * (1.0 - 0.75 * dust));
+        vec3 mw_col = mix(vec3(0.075, 0.095, 0.155), vec3(0.170, 0.150, 0.155), smoothstep(0.2, 1.0, heart));
+        mw_col = mix(mw_col, vec3(0.22, 0.17, 0.155), smoothstep(0.35, 1.0, heart) * 0.55);
+        col += mw_col * ((way - 0.02) * (0.10 + 1.7 * cloud * cloud) * (1.0 - 0.75 * dust));
     }
     col += lk_faint_stars(s, 170.0, 0.6 * way, ray.y);
+    if (way > 0.08) {
+        col += lk_faint_stars(normalize(s + vec3(0.17, 0.43, 0.09)), 340.0, way, ray.y) * (0.45 + 0.65 * way);
+    }
     // the ones that make the constellations
     for (int i = 0; i < LK_STARS; i++) {
         vec3 to = ray - day.star[i].xyz;
@@ -70,6 +79,10 @@ vec3 lk_night(vec3 ray) {
         if (d2 < 1.6e-5) {
             float w = day.star[i].w;
             vec3 tint = w >= 4.0 ? vec3(0.70, 0.84, 1.15) : w >= 2.0 ? vec3(1.15, 0.72, 0.48) : vec3(1.0, 0.96, 0.90);
+            float low_red = 1.0 - smoothstep(0.02, 0.30, ray.y);
+            tint = mix(tint, tint * vec3(1.18, 0.84, 0.58), low_red * 0.65);
+            float cbeat = sin(lk.origin.z * 6.8 + float(i) * 19.3) * low_red * 0.22;
+            tint *= vec3(1.0 + cbeat, 1.0, 1.0 - cbeat);
             float b = w >= 4.0 ? w - 4.0 : w >= 2.0 ? w - 2.0 : w;
             float r = sqrt(d2) / (0.00105 + 0.00110 * b);
             col += tint * ((smoothstep(1.0, 0.35, r) * (0.35 + 2.0 * b) + 0.05 * b * b / (0.3 + r * r)) * lk_twinkle(fract(float(i) * 0.618), ray.y));
@@ -116,6 +129,10 @@ vec4 lk_moon(vec3 ray) {
     vec3 e = normalize(cross(vec3(0.0, 1.0, 0.0), to));
     vec2 f = vec2(dot(r, e), dot(r, cross(to, e)));
     float sea = 0.65 * lk_noise(f * 1.35 + 17.4, 1.0) + 0.35 * lk_noise(f * 3.1 + 5.2, 1.0);
+    vec2 a2 = vec2(dot(a, e), dot(a, cross(to, e)));
+    float sea_sun = 0.65 * lk_noise((f + a2 * 0.055) * 1.35 + 17.4, 1.0) + 0.35 * lk_noise((f + a2 * 0.055) * 3.1 + 5.2, 1.0);
+    float term = 1.0 - abs(full);
+    lit = clamp(lit + (sea - sea_sun) * 3.8 * (0.25 + 0.55 * term) * smoothstep(0.02, 0.25, lit), 0.0, 1.25);
     vec2 crater = f - vec2(0.18, -0.62);
     float face = (0.52 + 0.48 * smoothstep(0.36, 0.62, sea)) * (0.90 + 0.16 * lk_noise(f * 7.0 + 31.0, 1.0)) + 0.22 * exp(-26.0 * dot(crater, crater));
     vec3 col = mix(vec3(0.50, 0.52, 0.55), vec3(1.25, 1.22, 1.15), day.sun.w) * (face * lit);

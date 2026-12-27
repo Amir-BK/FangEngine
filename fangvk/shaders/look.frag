@@ -221,9 +221,11 @@ void main() {
     float gloss = 20.0;
     float mirror = 0.0; // share of the sky's reflection
     float glint = 0.0;  // how bright the sun's reflection is: a bright one glows
-    float wrap = 0.0;   // light that goes round (leaves)
+    float wrap = 0.0;   // light that goes round (leaves, grass)
     float through = 0.0; // light that comes through from behind (leaves and blades against the sun)
     float inner = 0.0; // light scattered inside a crown
+    float sheen = 0.0; // grazing velvet sheen on grass
+    float ground_ao = 1.0; // micro-cavity occlusion on turf and soil
     vec3 tinge = vec3(1.0); // ... and its colour
     float shaded = 1.0; // of the sunlight that the shadow maps let through
     float outside = 1.0; // the share of the sun beyond their reach
@@ -293,7 +295,11 @@ void main() {
         n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
         col = sk_shoulder(w.xz, kind, foot);
         float t = v_normal.x;
-        float ragged = t + 0.70 * (lk_noise(w.xz + 2.0, 8.0) - 0.5) * sk_seen(10.0, foot) + 0.60 * (lk_noise(w.xz + 6.0, 2.0) - 0.5);
+        const mat2 V1 = mat2(2.0, 1.0, -1.0, 2.0);
+        const mat2 V2 = mat2(1.0, 1.0, -1.0, 1.0);
+        float ragged = t + 0.60 * (lk_noise(V1 * w.xz + 6.0, 1.0) - 0.5)
+                         + 0.45 * (lk_noise(V2 * w.xz + 2.0, 4.0) - 0.5) * sk_seen(10.0, foot)
+                         + 0.25 * (lk_noise(V1 * w.xz + 13.0, 8.0) - 0.5) * sk_seen(4.0, foot);
         col = mix(col, col * vec3(0.80, 0.72, 0.55), smoothstep(0.35, 0.85, ragged)); // earth towards the grass
         float cover = 1.0 - smoothstep(0.60, 0.92, ragged);
         float tone;
@@ -309,15 +315,21 @@ void main() {
         // patches, tufts and blades; steep or stony ground keeps its own colour and only gets grain
         float green = clamp((col.g - max(col.r, col.b)) * 14.0, 0.0, 1.0);
         float sand = (1.0 - green) * smoothstep(0.30, 0.45, col.r) * clamp((col.r - col.b) * 5.0 - 0.3, 0.0, 1.0);
-        float c = lk_noise(w.xz + 11.0, 4.0);
-        float d = lk_noise(w.xz * mat2(0.8, 0.6, -0.6, 0.8) , 16.0);
-        float e = lk_noise(w.xz, 64.0);
+        const mat2 R1 = mat2(2.0, 1.0, -1.0, 2.0);
+        const mat2 R2 = mat2(1.0, 1.0, -1.0, 1.0);
+        const mat2 R3 = mat2(3.0, 1.0, -1.0, 3.0);
+        vec2 wp = w.xz + (vec2(lk_noise(w.xz + 17.0, 0.5), lk_noise(w.xz + 43.0, 0.5)) - 0.5) * 0.45;
+        vec3 n1 = lk_noised(R1 * wp, 1.0);
+        vec2 wp2 = wp + (vec2(n1.x, lk_noise(R2 * wp + 7.0, 2.0)) - 0.5) * 0.14;
+        float c = lk_noise(R1 * wp + 11.0, 2.0);
+        float d = lk_noise(R2 * wp2, 8.0);
+        float e = lk_noise(R3 * wp2 + 3.0, 16.0);
         float s4 = seen(0.06, pixel);
         float s5 = seen(0.016, pixel);
-        col = meadow(col, w.xz, pixel, c);
+        col = meadow(col, wp, pixel, c);
         // close by, the soft noise gives way to blades, soil and stones with edges (street.glsl)
         float near = clamp(1.9 - foot.major / 2.6, 0.0, 1.0);
-        col *= 1.0 + 0.60 * s4 * (d - 0.5) * (1.0 - 0.6 * near) + 0.60 * s5 * (e - 0.5) * (1.0 - near);
+        col *= 1.0 + 0.34 * s4 * (d - 0.5) * (1.0 - 0.5 * near) + 0.30 * s5 * (e - 0.5) * (1.0 - 0.7 * near);
         // small stones and fallen bits near the eye
         col *= 1.0 - seen(0.03, pixel) * (0.30 * smoothstep(0.82, 0.96, lk_noise(w.xz + 7.0, 32.0)) - 0.01) * (1.0 - near);
         col = sk_turf(col, w.xz, green, sand, foot);
@@ -334,9 +346,21 @@ void main() {
         }
         // the wind's ripples on sand
         col *= 1.0 + 0.065 * sand * seen(0.5, pixel) * sin(dot(w.xz, vec2(9.0, 6.0)) + 7.0 * lk_noise(w.xz, 1.0));
-        // tufts stand up: roughen the normal near the eye
-        float g = 0.70 * s4 * (1.0 - 0.7 * near);
-        n = normalize(n + vec3((d - 0.5) * g, 0.0, (c - 0.5) * g));
+        // band-limited analytical gradients from rotated turf clumps replace the value-offset normal hack
+        vec3 n2 = lk_noised(R2 * wp2 + 11.0, 4.0);
+        vec3 n3 = lk_noised(R3 * wp2 + 23.0, 8.0);
+        vec2 g1 = (n1.yz * R1) * (0.12 * seen(0.5, pixel) / 2.236);
+        vec2 g2 = (n2.yz * R2) * (0.10 * seen(0.125, pixel) / 1.414);
+        vec2 g3 = (n3.yz * R3) * (0.06 * seen(0.03, pixel) / 3.162);
+        vec2 grad = g1 + g2 + g3;
+        n = normalize(n - vec3(grad.x, 0.0, grad.y));
+        float cav = max(n1.x - (0.6 * n2.x + 0.4 * n3.x), 0.0);
+        ground_ao = exp(-0.60 * cav * (0.45 + 0.55 * green) * (0.8 + 0.4 * max(-view.y, 0.0)));
+        if (green > 0.0) {
+            wrap = 0.22 * green;
+            through = 0.08 * green;
+            sheen = 0.30 * green;
+        }
         if (mat == VERGE) {
             col = sk_verge(col, w.xz, v_normal.x, foot);
         }
@@ -516,7 +540,9 @@ void main() {
     if (!indoor && day.air.x + day.air.y > 0.0) {
         float before = through;
         wet = wx_surface(mat, w, pos, gn, view, pixel, col, n, spec, gloss, mirror, through);
+        float keep_t = before > 0.0 ? through / before : (day.air.y > 0.0 ? 1.0 - day.air.y : 1.0);
         inner *= before > 0.0 ? through / before : 1.0; // no light comes through snow
+        sheen *= keep_t;
     }
 #endif
     float nl = dot(n, l);
@@ -531,7 +557,11 @@ void main() {
 #endif
     }
     vec3 light = lk_sun(l);
-    vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n)));
+    vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n) * ground_ao));
+    if (sheen > 0.0) {
+        float grazing = pow(1.0 - max(dot(n, -view), 0.0), 3.0);
+        lit += light * vec3(0.30, 0.34, 0.14) * (sheen * grazing * (0.30 + 0.70 * sun) * max(l.y, 0.0));
+    }
     if (inner > 0.0) {
         lit += col * tinge * lk_ambient(vec3(0.0, 1.0, 0.0)) * inner;
     }
@@ -576,7 +606,10 @@ void main() {
             cshade = lk_cloud_shade(w, l);
         }
         vec3 falls = lk_sun(l) * (max(l.y, 0.0) * cshade) + lk_ambient(vec3(0.0, 1.0, 0.0));
-        lit = lk_water_under(lit, (LK_SEA_Y - pos.y) * 100.0, -view.y, falls);
+        float sea_depth = (LK_SEA_Y - pos.y) * 100.0;
+        float caust = lk_caustics(w.xz - l.xz * (sea_depth * 0.01 / max(l.y, 0.25)), lk.origin.z, sea_depth, pixel);
+        lit += lk_sun(l) * col * vec3(0.75, 1.05, 0.95) * (caust * cshade * max(l.y, 0.0) * 0.95);
+        lit = lk_water_under(lit, sea_depth, -view.y, falls);
     }
 #if defined(SAMPLE_MASK) && !defined(ROAD)
     // the ground of the farthest chunks gives way to the far pass's, sample by sample (which has written its depth a little under its

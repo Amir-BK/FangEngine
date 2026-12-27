@@ -631,17 +631,18 @@ impl Gpu {
         Ok(())
     }
 
-    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade) and the pipeline layout.
+    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade, 4: FFT wind waves) and the pipeline layout.
     fn create_look_set(&mut self) -> Result<(), String> {
         let frames = self.active_frames();
         let fc = frames as u32;
-        let bindings: [VkDescriptorSetLayoutBinding; 4] = [
+        let bindings: [VkDescriptorSetLayoutBinding; 5] = [
+            VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
-        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 4, p_bindings: bindings.as_ptr() };
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 5, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
         // SAFETY: valid device; `bindings` outlives the call
         let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
@@ -664,7 +665,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.layout = layout;
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 2 * fc },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 3 * fc },
             VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 2 * fc },
         ];
         let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: fc, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
@@ -712,6 +713,16 @@ impl Gpu {
         // no volumetric clouds, no shade: a texel of nothing, unless create_clouds puts its map there
         let none = self.texture_create(1, 1, FORMAT_R8G8B8A8_UNORM)?;
         self.look_shade(self.textures[none].view);
+        // startup-baked 128x128 directional FFT wind-wave spectrum (130x130 with a 1-texel periodic border)
+        let waves = self.texture_create(130, 130, FORMAT_R8G8B8A8_UNORM)?;
+        let wdata = waves_fft_map();
+        self.texture_upload(waves, &wdata)?;
+        let winfo = VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[waves].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        for s in 0..frames {
+            let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 4, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &winfo, p_buffer_info: null(), p_texel_buffer_view: null() };
+            // SAFETY: valid device; set not in use yet; write and winfo outlive the call
+            unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        }
         Ok(())
     }
 
@@ -1519,4 +1530,206 @@ impl Gpu {
         self.free_memory(m);
         self.look = Look::off();
     }
+}
+
+// ---- Startup-baked 128x128 directional FFT wind-wave map (adapted from EnglandRPG tools/bluff/maps.py::ruffle) ----
+
+fn fft_next_u32(s: &mut u32) -> f64 {
+    let mut a = (*s).wrapping_add(0x6d2b79f5u32);
+    *s = a;
+    a = (a ^ (a >> 15)).wrapping_mul(a | 1u32);
+    a ^= a.wrapping_add((a ^ (a >> 7)).wrapping_mul(a | 61u32));
+    ((a ^ (a >> 14)) >> 8) as f64 / 16777216.0
+}
+
+fn fft_gaussian(s: &mut u32) -> f64 {
+    let mut u1 = fft_next_u32(s);
+    if u1 < 1.0e-7 {
+        u1 = 1.0e-7;
+    }
+    let u2 = fft_next_u32(s);
+    (-2.0 * u1.ln()).sqrt() * (6.283185307179586 * u2).cos()
+}
+
+fn fft1d_inv(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    let mut j: usize = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while (j & bit) != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            let tr = re[i];
+            re[i] = re[j];
+            re[j] = tr;
+            let ti = im[i];
+            im[i] = im[j];
+            im[j] = ti;
+        }
+    }
+    let mut len: usize = 2;
+    while len <= n {
+        let ang = 6.283185307179586 / (len as f64);
+        let wlr = ang.cos();
+        let wli = ang.sin();
+        let half = len >> 1;
+        let mut i: usize = 0;
+        while i < n {
+            let mut wr = 1.0f64;
+            let mut wi = 0.0f64;
+            for k in 0..half {
+                let a = i + k;
+                let b = a + half;
+                let ur = re[a];
+                let ui = im[a];
+                let vr = re[b] * wr - im[b] * wi;
+                let vi = re[b] * wi + im[b] * wr;
+                re[a] = ur + vr;
+                im[a] = ui + vi;
+                re[b] = ur - vr;
+                im[b] = ui - vi;
+                let nwr = wr * wlr - wi * wli;
+                wi = wr * wli + wi * wlr;
+                wr = nwr;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+    let inv_n = 1.0 / (n as f64);
+    for i in 0..n {
+        re[i] *= inv_n;
+        im[i] *= inv_n;
+    }
+}
+
+fn ifft2d(re: &mut [f64], im: &mut [f64], n: usize) {
+    let mut rr: Vec<f64> = vec![0.0; n];
+    let mut ri: Vec<f64> = vec![0.0; n];
+    for y in 0..n {
+        let off = y * n;
+        for x in 0..n {
+            rr[x] = re[off + x];
+            ri[x] = im[off + x];
+        }
+        fft1d_inv(&mut rr, &mut ri);
+        for x in 0..n {
+            re[off + x] = rr[x];
+            im[off + x] = ri[x];
+        }
+    }
+    for x in 0..n {
+        for y in 0..n {
+            rr[y] = re[y * n + x];
+            ri[y] = im[y * n + x];
+        }
+        fft1d_inv(&mut rr, &mut ri);
+        for y in 0..n {
+            re[y * n + x] = rr[y];
+            im[y * n + x] = ri[y];
+        }
+    }
+}
+
+fn fft_byte(v: f64) -> u8 {
+    let c = if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v };
+    (c * 255.0 + 0.5) as u8
+}
+
+// 130x130 RGBA8 (128x128 with a 1-texel periodic border): R = dx, G = dy, B = crest, A = 255.
+fn waves_fft_map() -> Vec<u8> {
+    let n: usize = 128;
+    let total = n * n;
+    let metres = 32.0f64;
+    let pi = 3.141592653589793f64;
+    let peak = 2.0 * pi / 2.6;
+    let wx = 0.50f64;
+    let wy = -0.866f64;
+    let k_scale = 2.0 * pi / metres;
+    let max_k = pi * (n as f64) / metres * 0.8;
+    let mut seed: u32 = 2209u32;
+
+    let mut f_re: Vec<f64> = vec![0.0; total];
+    let mut f_im: Vec<f64> = vec![0.0; total];
+    let mut dx_re: Vec<f64> = vec![0.0; total];
+    let mut dx_im: Vec<f64> = vec![0.0; total];
+    let mut dy_re: Vec<f64> = vec![0.0; total];
+    let mut dy_im: Vec<f64> = vec![0.0; total];
+
+    for iy in 0..n {
+        let ky_i = if iy <= n / 2 { iy as f64 } else { (iy as f64) - (n as f64) };
+        let ky = ky_i * k_scale;
+        for ix in 0..n {
+            let kx_i = if ix <= n / 2 { ix as f64 } else { (ix as f64) - (n as f64) };
+            let kx = kx_i * k_scale;
+            let r = (kx * kx + ky * ky).sqrt();
+            if r < 1.0e-6 || r >= max_k {
+                continue;
+            }
+            let dot_w = (kx * wx + ky * wy) / r;
+            let toward = if dot_w > 0.0 { dot_w } else { 0.0 };
+            let pr = peak / r;
+            let r2 = r * r;
+            let r4 = r2 * r2;
+            let dir_term = (toward * toward * toward.sqrt()) + 0.03;
+            let amp = ((-1.25 * pr * pr).exp() * dir_term / r4).sqrt();
+            let nr = fft_gaussian(&mut seed) * amp;
+            let ni = fft_gaussian(&mut seed) * amp;
+            let idx = iy * n + ix;
+            f_re[idx] = nr;
+            f_im[idx] = ni;
+            dx_re[idx] = -kx * ni;
+            dx_im[idx] = kx * nr;
+            dy_re[idx] = -ky * ni;
+            dy_im[idx] = ky * nr;
+        }
+    }
+
+    ifft2d(&mut f_re, &mut f_im, n);
+    ifft2d(&mut dx_re, &mut dx_im, n);
+    ifft2d(&mut dy_re, &mut dy_im, n);
+
+    let mut mean_h = 0.0f64;
+    let mut ms_slope = 0.0f64;
+    for i in 0..total {
+        mean_h += f_re[i];
+        ms_slope += dx_re[i] * dx_re[i] + dy_re[i] * dy_re[i];
+    }
+    mean_h /= total as f64;
+    let mut var_h = 0.0f64;
+    for i in 0..total {
+        let d = f_re[i] - mean_h;
+        var_h += d * d;
+    }
+    let mut std_h = (var_h / (total as f64)).sqrt();
+    if std_h < 1.0e-6 {
+        std_h = 1.0;
+    }
+    let mut rms_slope = (ms_slope / (total as f64)).sqrt();
+    if rms_slope < 1.0e-6 {
+        rms_slope = 1.0;
+    }
+    let slope_scale = 0.21 / rms_slope;
+
+    let side = n + 2;
+    let mut out: Vec<u8> = vec![0u8; side * side * 4];
+    for y in 0..side {
+        let sy = (y + n - 1) % n;
+        for x in 0..side {
+            let sx = (x + n - 1) % n;
+            let i = sy * n + sx;
+            let o = (y * side + x) * 4;
+            let dx = (dx_re[i] * slope_scale).max(-1.0).min(1.0);
+            let dy = (dy_re[i] * slope_scale).max(-1.0).min(1.0);
+            let crest = ((f_re[i] - mean_h) / std_h).max(-2.5).min(2.5);
+            out[o] = fft_byte(dx * 0.5 + 0.5);
+            out[o + 1] = fft_byte(dy * 0.5 + 0.5);
+            out[o + 2] = fft_byte(crest * 0.18 + 0.5);
+            out[o + 3] = 255;
+        }
+    }
+    out
 }
