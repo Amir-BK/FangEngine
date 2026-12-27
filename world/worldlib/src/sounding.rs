@@ -8,6 +8,8 @@
 use fang::math::Vec3;
 use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
+use worldgen::clearings;
+use worldgen::edits::chunk_of;
 
 use crate::bikemodel;
 use crate::boatmodel::{FERRY, MOTOR, ROW};
@@ -72,6 +74,36 @@ pub struct Emitter {
     pub side: Option<f32>, // Some: it has no place, only a side (-1 left, 1 right)
     pub once: Option<f32>, // Some: it is played once, and began so many seconds ago
     pub inputs: Vec<(&'static str, f32)>,
+}
+
+// What gives a sound back round a place, each 0 to 1: open country, woods, house walls, slopes, the walls of a room (fangsynth's land.rs has them in
+// this order). Within a room only the room counts.
+pub fn lie(world: &World, x: f64, y: f64, z: f64) -> [f32; 5] {
+    if world.indoors(x, y, z) {
+        return [0.0, 0.0, 0.0, 0.0, 1.0];
+    }
+    // trees: here and 40 m round
+    let mut wood = 0.0f32;
+    // slopes: how much higher the land is 600 m and 1200 m off, by eight ways
+    let mut rise = 0.0f32;
+    for i in 0..8 {
+        let a = (i as f32) * 0.785398;
+        let (c, s) = (fang::math::cos(a) as f64, fang::math::sin(a) as f64);
+        let (tx, ty) = (x + c * 40.0 * GU, y + s * 40.0 * GU);
+        let (cx, cy) = (chunk_of(tx), chunk_of(ty));
+        let forest = world.slots.get(world.slot_of(cx, cy)).map_or(false, |c| c.live && c.cx == cx && c.cy == cy && c.forest);
+        if biome_at(&world.seed, tx, ty) != DESERT && world.surface(tx, ty) > world.water(tx, ty) {
+            wood += 0.125 * clearings::trees(&world.seed, forest, tx, ty) as f32;
+        }
+        for far in [600.0, 1200.0] {
+            let up = world.surface(x + c * far * GU, y + s * far * GU).max(world.water(x, y)) - z;
+            rise += 0.0625 * unit((up / GU / (far * 0.12)) as f32);
+        }
+    }
+    let town = unit((world.houses_within(x, y, 90.0 * GU) as f32) / 6.0);
+    let hills = unit(rise * 2.2);
+    let wood = unit(wood * 1.2) * (1.0 - 0.6 * town);
+    [unit(1.0 - wood - town - 0.7 * hills), wood, town, hills, 0.0]
 }
 
 // What wheels stand on: (asphalt, sand, mud), each 0 or 1; all 0 is grass.

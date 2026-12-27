@@ -4,6 +4,8 @@ about fired in one. Guns that are worked by hand are heard being worked after it
 once  1.9
 
 in    indoors    0         0..1     In a room: a short bright ring in place of the roll over the land
+in    answered   0         0..1     The mixer's land gives it back (land.rs): then it has little of a roll or a ring of its own
+in    far        0         0..1     How far off: 0 in one's own hands, 1 at 180 m, where nobody hears its metal
 
 knob  crack      1         0..3     The first millisecond: how sharp it is
 knob  blast      1         0..3     The burst of gas
@@ -42,12 +44,12 @@ dull    = lowpass  in=other hz=bright*(300+1500*pow(0.05,t/tail_len)) q=0.5
 back1   = envelope at=0.02 attack=0.03 decay=tail_len
 back2   = envelope at=0.13*far_off attack=0.015 decay=0.7*tail_len
 back3   = envelope at=0.31*far_off attack=0.03 decay=0.6*tail_len
-rolls   = tail * (1-indoors) * dull * (back1 + 0.7*back2 + 0.45*back3)
+rolls   = (1-0.7*answered) * tail * (1-indoors) * dull * (back1 + 0.7*back2 + 0.45*back3)
 
 # in a room: bright, at once, and soon over
 ring    = envelope at=0.006 attack=0.003 decay=0.42
 walls   = bandpass in=other hz=850*vary q=0.35
-rings   = room * indoors * ring * walls
+rings   = (1-0.6*answered) * room * indoors * ring * walls
 
 # metal
 knock1  = envelope at=0.045 decay=0.03
@@ -60,7 +62,8 @@ steel1  = bandpass in=hits hz=work_hz*vary q=9
 steel2  = bandpass in=hits hz=2.37*work_hz*vary q=12
 steel3  = bandpass in=hits hz=0.43*work_hz q=4
 slip    = bandpass in=other*rub hz=1.6*work_hz q=1.5
-metal   = 0.55*(steel1 + 0.6*steel2 + 0.7*steel3) + 0.06*work*slip
+quiet   = (1-0.55*answered)*(1-far)*(1-far)
+metal   = quiet*0.55*(steel1 + 0.6*steel2 + 0.7*steel3) + quiet*0.06*work*slip
 
 ends    = envelope hold=1.55 decay=0.6
 whole   = level*ends*(0.54*near + rolls + rings + metal)

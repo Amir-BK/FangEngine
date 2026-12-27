@@ -4,6 +4,7 @@ about far away one hears more of the roll than of the shot. How late and how lou
 once  3.2
 
 in    far        0.5       0..1     How far off: 0 a few hundred metres, 1 a kilometre and a half and more
+in    answered   0         0..1     The mixer's land gives it back (land.rs): then it has little of a roll of its own
 
 knob  crack      1         0..3     What is left of the crack
 knob  front      1         0..3     The blast itself
@@ -42,7 +43,7 @@ r1      = envelope at=a1 attack=0.03+0.05*far decay=0.8*roll_len
 r2      = envelope at=a2 attack=0.08+0.08*far decay=1.0*roll_len
 r3      = envelope at=a3 attack=0.15+0.10*far decay=1.1*roll_len
 hall    = lowpass  in=third*(0.55*r0+b1*r1+b2*r2+b3*r3) hz=(1300-650*far)*pow(0.35,t/roll_len) q=0.6
-rolls   = roll*(0.45+0.4*far)*(1+0.45*uneven)*hall
+rolls   = (1-0.6*answered)*roll*(0.45+0.4*far)*(1+0.45*uneven)*hall
 
 ends    = envelope hold=2.1 decay=0.9
 whole   = level*ends*(0.6*struck+1.5*rolls)

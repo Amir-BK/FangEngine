@@ -186,6 +186,41 @@ pub fn report_of(w: u8) -> (&'static str, f32) {
     }
 }
 
+// How a shot of gun `w` is heard from `d` game units away: which sound it is, within how many metres it is as loud as that, how far it carries
+// and how much of its crack the way has taken (`far`). None: it is too far off.
+pub struct Shot {
+    pub patch: &'static str,
+    pub preset: &'static str,
+    pub near: f32,
+    pub gain: f32,
+    pub reach: f32,
+    pub far: f32,
+}
+
+pub fn shot_at(w: u8, d: f64, hushed: bool) -> Option<Shot> {
+    let (report, carries) = report_of(w);
+    let reach = if hushed || carries <= 0.0 { HUSHED_REACH } else { carries };
+    if d > reach as f64 * PAST_REACH * GU {
+        return None;
+    }
+    if d > REPORT_FROM && reach > HUSHED_REACH {
+        return Some(Shot { patch: "report", preset: report, near: 8.0, gain: 1.0, reach: reach, far: ((d - REPORT_FROM) / REPORT_FAR).min(1.0) as f32 });
+    }
+    if hushed {
+        return Some(Shot { patch: "gun", preset: "hushed", near: 4.0, gain: 0.6, reach: reach, far: 0.0 });
+    }
+    Some(Shot { patch: "gun", preset: shot_of(w), near: 8.0, gain: 1.0, reach: reach, far: (d / REPORT_FROM).min(1.0) as f32 })
+}
+
+// The same for what goes up, by survival::blast's kinds.
+pub fn blast_at(kind: usize, d: f64) -> Option<Shot> {
+    if d > BLAST_REACH as f64 * PAST_REACH * GU {
+        return None;
+    }
+    let (preset, near) = BLASTS[kind.min(5)];
+    Some(Shot { patch: "blast", preset: preset, near: near, gain: 1.0, reach: BLAST_REACH, far: ((d - AT_ONCE) / CRACK_GONE).max(0.0).min(1.0) as f32 })
+}
+
 // And the swing of what one strikes with: a preset of sounds/blow.presets.
 pub fn swing_name(w: u8) -> Option<&'static str> {
     Some(match w {
@@ -457,22 +492,21 @@ impl Once {
     // A shot of gun `w`, from near by or from far off.
     fn shot(&mut self, game: &Game, kind: EventKind, w: u8, at: (f64, f64, f64), hushed: bool) {
         let d = from_ear(game, at);
-        let (report, carries) = report_of(w);
-        let reach = if hushed || carries <= 0.0 { HUSHED_REACH } else { carries };
-        if d > reach as f64 * PAST_REACH * GU {
-            self.quiet.push((kind, "too far off"));
+        let s = match shot_at(w, d, hushed) {
+            Some(s) => s,
+            None => {
+                self.quiet.push((kind, "too far off"));
+                return;
+            }
+        };
+        let i = self.ring(game, s.patch, s.preset, at, s.near, s.gain);
+        self.from_afar(i, d, s.reach);
+        self.rings[i].inputs.push(("answered", 1.0));
+        self.rings[i].inputs.push(("far", s.far));
+        if s.patch == "report" {
+            self.rings[i].keep = REPORT_KEEP;
             return;
         }
-        if d > REPORT_FROM && reach > HUSHED_REACH {
-            let i = self.ring(game, "report", report, at, 8.0, 1.0);
-            self.from_afar(i, d, reach);
-            let r = &mut self.rings[i];
-            r.keep = REPORT_KEEP;
-            r.inputs.push(("far", ((d - REPORT_FROM) / REPORT_FAR).min(1.0) as f32));
-            return;
-        }
-        let i = if hushed { self.ring(game, "gun", "hushed", at, 4.0, 0.6) } else { self.ring(game, "gun", shot_of(w), at, 8.0, 1.0) };
-        self.from_afar(i, d, reach);
         let inside = if self.rings[i].inside == Some(true) { 1.0 } else { 0.0 };
         self.rings[i].inputs.push(("indoors", inside));
     }
@@ -981,17 +1015,19 @@ impl Once {
     // walls it is shorter and more comes rattling down.
     fn blast(&mut self, game: &Game, e: Event) {
         let d = from_ear(game, (e.x, e.y, e.z));
-        if d > BLAST_REACH as f64 * PAST_REACH * GU {
-            self.quiet.push((e.kind, "too far off"));
-            return;
-        }
-        let (preset, near) = BLASTS[(e.amount as usize).min(5)];
+        let s = match blast_at(e.amount as usize, d) {
+            Some(s) => s,
+            None => {
+                self.quiet.push((e.kind, "too far off"));
+                return;
+            }
+        };
         let walls = self.walls_round(game, (e.x, e.y, e.z));
-        let i = self.ring(game, "blast", preset, (e.x, e.y, e.z + 30.0), near, 1.0);
-        self.from_afar(i, d, BLAST_REACH);
+        let i = self.ring(game, "blast", s.preset, (e.x, e.y, e.z + 30.0), s.near, 1.0);
+        self.from_afar(i, d, s.reach);
         let r = &mut self.rings[i];
         r.keep = BLAST_KEEP;
-        r.inputs.push(("far", ((d - AT_ONCE) / CRACK_GONE).max(0.0).min(1.0) as f32));
+        r.inputs.push(("far", s.far));
         r.inputs.push(("walls", walls));
     }
 

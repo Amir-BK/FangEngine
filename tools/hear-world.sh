@@ -12,7 +12,7 @@
 #   thunder  a held storm where three strikes fall, near and far: it fails if one has no thunder, a late or early one, or none in the recording
 #   river    12 s below a waterfall, then a dry place far from any: it fails if the fall is not heard, or stays
 #   far      survival on the Test Map, standing in the wind: a rifle 30, 300, 800 and 1500 m off, a burst and a pistol at 800 m, a charge at 1500 m: it fails if one
-#            is not heard, comes earlier or later than sound takes, or is not weaker than the nearer one
+#            is not heard, comes earlier or later than sound takes, is not weaker than the nearer one, or not 10 dB(A) over the wind
 #   (walk, siege and hands fail if an event is neither heard nor said to be silent; a click is no fault in them where a sound has just begun)
 #   writes build/hear/world-NAME.wav, .png (a spectrogram), .txt (the measures) and .log (what was heard, second by second)
 [ "$1" = "--help" ] && { sed -n '2,18p' "$0"; exit 0; }
@@ -135,10 +135,12 @@ for r in $ran; do
     hands) heard build/hear/world-$r.log "search started,used,dropped,picked up,dry,swing,shot,reload,reloaded" || status=1 ;;
     rain|wind|thunder) weathered $r || status=1 ;;
     far) awk '
+        /^begins=/ { split($2, e, "="); split($3, b, "="); over[++k] = e[2] - b[2]; next }
         /event at/ && /npc shot|explodes/ { match($0, /at [0-9.]+/); at[++n] = substr($0, RSTART + 3, RLENGTH - 3) + 0 }
         /once at/ && /(gun|report|blast)\// { match($0, /at [0-9.]+/); came[++m] = substr($0, RSTART + 3, RLENGTH - 3) + 0; match($0, /gain [0-9.]+/); gain[m] = substr($0, RSTART + 5, RLENGTH - 5) + 0; match($0, /(gun|report|blast)\/[a-z_]+/); name[m] = substr($0, RSTART, RLENGTH) }
-        END { split("30 300 800 1500 800 800 800 800 1500", far, " "); for (i = 1; i <= 9; i++) { late = far[i] > 60 ? far[i] / 342 : 0; took = came[i] - at[i]; ok = i <= m && took - late < 0.08 && late - took < 0.08 && gain[i] > 0 && (i == 1 || i > 4 || gain[i] < gain[i - 1])
-          printf "   %s%s, %d m: heard after %.2f s (sound takes %.2f), gain %.3f\n", ok ? "" : "FAIL ", name[i], far[i], took, late, gain[i]; if (!ok) bad = 1 } exit bad || n != 9 }' build/hear/world-far.log || status=1 ;;
+        END { split("30 300 800 1500 800 800 800 800 1500", far, " "); for (i = 1; i <= 9; i++) { late = far[i] > 60 ? far[i] / 342 : 0; took = came[i] - at[i]; ok = i <= m && took - late < 0.08 && late - took < 0.08 && gain[i] > 0 && (i == 1 || i > 4 || gain[i] < gain[i - 1]) && (over[i] >= 10 || i == 6 || i == 7) # (the burst goes on in those two)
+         
+          printf "   %s%s, %d m: heard after %.2f s (sound takes %.2f), gain %.3f, %.0f dB(A) over the wind\n", ok ? "" : "FAIL ", name[i], far[i], took, late, gain[i], over[i]; if (!ok) bad = 1 } exit bad || n != 9 }' build/hear/world-far.txt build/hear/world-far.log || status=1 ;;
     river) awk '/^at=/ { t = substr($1, 4) + 0; match($0, /left=-?[0-9.]+/); l = substr($0, RSTART + 5, RLENGTH - 5) + 0; if (t >= 3 && t < 11) { a += l; n++ } else if (t >= 14) { b += l; m++ } }
       END { if (!n || !m) { print "FAIL nothing recorded"; exit 1 } ok = a / n > -45 && a / n > b / m + 10; printf "%s the fall is heard, and only there: %.0f dB below it, %.0f far away\n", ok ? "PASS" : "FAIL", a / n, b / m; exit !ok }' build/hear/world-river.txt || status=1 ;;
   esac

@@ -18,14 +18,17 @@ use std::time::Duration;
 
 use fang::math::Vec3;
 use fang::math::exp2;
-use fangsynth::mix::{carry, doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
+use fangsynth::land::Land;
+use fangsynth::mix::{doppler, place, place_loud, Heard, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::{name_of, Once, Told};
 
 const PATCHES: [&str; 26] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report"];
-const LOUD_FROM: f32 = 60.0; // metres: up to here a shot is as loud as it always was; farther off it carries (mix::carry)
+const BACKGROUND: [&str; 5] = ["wind", "gale", "rain", "river", "flutter"]; // what steps back while a shot rings
+const IN_A_ROOM: f32 = 0.18; // how much of a step, a door or a blow the walls of a room give back; out of doors only what is loud comes back
+const LIE_EVERY: f32 = 0.4; // seconds between two looks at the land round the ear
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
 
@@ -38,7 +41,7 @@ struct Names {
 
 #[cfg(not(target_arch = "wasm32"))]
 enum AudioCmd {
-    Heard(Vec<Heard>),
+    Heard(Vec<Heard>, Land),
     Volume(f32),
 }
 
@@ -59,6 +62,8 @@ pub struct Sound {
     since: f32,
     seconds: f64,
     struck: f64, // Skies::time a frame ago
+    land: Land,  // what is about the ear
+    looked: f32, // seconds since it was looked at
 }
 
 fn on(name: &str) -> bool {
@@ -108,7 +113,10 @@ fn play(mut mixer: Mixer, lists: Receiver<AudioCmd>, hidden: bool, initial_vol: 
     loop {
         loop {
             match lists.try_recv() {
-                Ok(AudioCmd::Heard(l)) => mixer.hear(&l),
+                Ok(AudioCmd::Heard(l, land)) => {
+                    mixer.land = land;
+                    mixer.hear(&l);
+                }
                 Ok(AudioCmd::Volume(v)) => device.set_volume(v),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
@@ -154,11 +162,12 @@ fn named(all: &Vec<String>, name: &str) -> Option<usize> {
 impl Sound {
     // `window`: whether there is one, and whether it is hidden.
     pub fn new(window: Option<bool>) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: Land { of: [0.0; 5] }, looked: LIE_EVERY };
         if !on("FANG_VK_SOUND") {
             return s;
         }
         let mut mixer = Mixer::new();
+        mixer.hush = HUSH;
         if let Err(e) = load(&mut mixer, &mut s.names) {
             eprintln!("worldvk: no sound: {}", e);
             return s;
@@ -172,12 +181,13 @@ impl Sound {
 
     // Window mode initializer with explicit enable & initial volume (0..1) so sound can be toggled/adjusted live.
     pub fn new_with(window: Option<bool>, enabled: bool, volume: f32) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: Land { of: [0.0; 5] }, looked: LIE_EVERY };
         let initial = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
         if window.is_none() && !enabled {
             return s;
         }
         let mut mixer = Mixer::new();
+        mixer.hush = HUSH;
         if let Err(e) = load(&mut mixer, &mut s.names) {
             if enabled {
                 eprintln!("worldvk: no sound: {}", e);
@@ -230,16 +240,17 @@ impl Sound {
                 }
             }
             let mut spot = match e.side {
-                Some(side) => Spot { gain: 1.0, side: side, hz: 18000.0 },
+                Some(side) => Spot { side: side, ..HERE },
+                None if e.reach > 0.0 => place_loud(e.at, right, e.near, e.reach, &LOUD),
                 None => place(e.at, right, e.near),
             };
             spot.gain *= e.gain;
-            if e.reach > 0.0 {
-                let more = carry(e.at.length(), e.near, LOUD_FROM, e.reach);
-                if more <= 0.0 {
-                    continue; // too far off: it takes no voice
-                }
-                spot.gain *= more;
+            if e.reach > 0.0 && spot.gain <= 0.0 {
+                continue; // too far off: it takes no voice
+            }
+            spot.yields = BACKGROUND.contains(&e.patch);
+            if e.reach <= 0.0 && e.once.is_some() && e.side.is_none() && e.patch != "thunder" {
+                spot.wet = IN_A_ROOM * self.land.of[fangsynth::land::ROOM];
             }
             spot.hz = spot.hz.min(e.passes);
             // (not the tone in the ears, and not the first crack of what dazed them)
@@ -288,6 +299,11 @@ impl Sound {
             Some(s) if !s.dead => s.blasts.dazed as f32,
             _ => 0.0,
         };
+        self.looked += dt;
+        if self.looked >= LIE_EVERY {
+            self.looked = 0.0;
+            self.land = Land { of: sounding::lie(&game.world, game.cam.x, game.cam.y, game.cam.alt) };
+        }
         let list = self.heard(game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0)), dazed);
         self.seconds += dt as f64;
         self.since += dt;
@@ -305,9 +321,10 @@ impl Sound {
         let mut gone = false;
         match self.player.as_mut() {
             #[cfg(not(target_arch = "wasm32"))]
-            Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Heard(list)).is_err(), // no device, or it was unplugged
+            Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Heard(list, self.land)).is_err(), // no device, or it was unplugged
             #[cfg(target_arch = "wasm32")]
             Some(Player::Page { mixer, device, buf }) => {
+                mixer.land = self.land;
                 mixer.hear(&list);
                 match device.wanted() {
                     Some(n) => {
@@ -320,6 +337,7 @@ impl Sound {
                 }
             }
             Some(Player::Here { mixer, owed, kept, file, volume }) => {
+                mixer.land = self.land;
                 mixer.hear(&list);
                 *owed += (dt as f64) * (RATE as f64);
                 let n = *owed as usize;

@@ -1,7 +1,7 @@
 // The mixer heard: a scene of its own, and what a stereo recording is like: how loud, where, and whether it breaks off or clicks.
 
 use fang::math::Vec3;
-use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
+use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, HERE, MAX_INPUTS};
 use fangsynth::{wav, RATE};
 
 use crate::measure::{db, picture, slice, Fourier};
@@ -41,7 +41,7 @@ pub fn pass(dir: &str) {
             let mut inputs = [0.0f32; MAX_INPUTS];
             inputs[0] = 0.25;
             inputs[1] = 0.6;
-            list.push(Heard { key: 5 + i, patch: wind, preset: 0, spot: Spot { gain: 0.7, side: if i == 0 { -0.75 } else { 0.75 }, hz: 18000.0 }, inputs: inputs });
+            list.push(Heard { key: 5 + i, patch: wind, preset: 0, spot: Spot { gain: 0.7, side: if i == 0 { -0.75 } else { 0.75 }, hz: 18000.0, ..HERE }, inputs: inputs });
         }
         m.hear(&list);
         let mut s = vec![0i16; 2 * FRAME];
@@ -146,6 +146,29 @@ pub fn look(file: &str, log: Option<&str>) -> bool {
         let b = slice(&f, &both, at, at + RATE);
         println!("at={} left={} right={}  dB{}", at / RATE, tenth(db(l.ear)), tenth(db(r.ear)), bands(&b));
         at += RATE;
+    }
+    // what begins, as the ear weighs it: the loudest fifth of a second of the first one, and the quieter half of the second before
+    let fifth = RATE / 5;
+    for s in &starts {
+        let from = (s.0.max(0.0) * (RATE as f32)) as usize;
+        let ear = |at: usize| -> f32 { slice(&f, &both, at, at + fifth).ear };
+        let mut loud = 0.0f32;
+        for k in 0..16 {
+            let at = from + k * fifth / 4;
+            if at + fifth <= n {
+                loud = loud.max(ear(at));
+            }
+        }
+        let mut before: Vec<f32> = Vec::new();
+        for k in 1..6 {
+            if from >= k * fifth {
+                before.push(ear(from - k * fifth));
+            }
+        }
+        before.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        if !before.is_empty() {
+            println!("begins={} ear={} before={}", tenth(s.0), tenth(db(loud)), tenth(db(before[before.len() / 2])));
+        }
     }
     let mut c = clicks(&left);
     c.extend(clicks(&right));
