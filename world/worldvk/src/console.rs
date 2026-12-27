@@ -119,6 +119,14 @@ impl Console {
                 self.script(&commands, game, day, look);
             }
         }
+        // what a scene has the console do (stage.rs, `at T do`)
+        let wants = match game.stage.as_mut() {
+            Some(s) => std::mem::replace(&mut s.wants, Vec::new()),
+            None => return,
+        };
+        for w in wants.iter() {
+            self.script(w, game, day, look);
+        }
     }
 
     fn script(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
@@ -442,7 +450,7 @@ impl Console {
     fn outfit_cmd(&mut self, arg: &str, arg2: &str, game: &mut Game) {
         if arg.is_empty() {
             self.say(&game.ch.outfit.summary());
-            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|skin VALUE  |  outfit random  |  outfit reset");
+            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|skin|body|beard VALUE  |  outfit random  |  outfit reset");
             return;
         }
         let k = arg.to_ascii_lowercase();

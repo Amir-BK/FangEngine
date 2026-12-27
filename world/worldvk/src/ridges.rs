@@ -55,7 +55,7 @@ impl Ridges {
         let moved = (x - self.last.0).abs().max((y - self.last.1).abs());
         self.last = (x, y);
         let width = fardetail::extent();
-        if !self.baker.covers(seed, x, y, width * SYNC) {
+        if !self.baker.covers(seed, x, y, width * if crate::offline::on() { TRIGGER } else { SYNC }) {
             self.baker.bake_now(seed, x, y);
             fardetail::pack_rows(&self.baker.front, self.kind, 0, fardetail::N, &mut self.bytes);
             if let Err(e) = gpu.texture_upload(self.texture, &self.bytes) {

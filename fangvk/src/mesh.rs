@@ -7,7 +7,7 @@
 use fang::batch::{Batch, GRAIN_NONE};
 use fang::color::Color;
 use fang::math::{Mat4, Vec3};
-use fang::skin::{SkinMesh, SoftMesh};
+use fang::skin::{SkinMesh, SoftMesh, SoftVert};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -151,6 +151,12 @@ pub fn push_skinned(mesh: &SkinMesh, bones: &[Mat4], model: &Mat4, scratch: &mut
     }
 }
 
+// Do two vertices of a soft figure have the same normal in every pose?
+fn same_normal(v: &SoftVert, w: &SoftVert) -> bool {
+    let same = |a: Vec3, b: Vec3| a.x == b.x && a.y == b.y && a.z == b.z;
+    v.bone[0] == w.bone[0] && v.weight == w.weight && same(v.normal[0], w.normal[0]) && (v.weight <= 0.0 || (v.bone[1] == w.bone[1] && same(v.normal[1], w.normal[1])))
+}
+
 // As push_skinned for a figure with smooth normals and soft joints (fang::skin::SoftMesh): each vertex is posed once, `posed` is
 // working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them.
 pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
@@ -160,22 +166,32 @@ pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Ve
         scratch.push(model.mul(&bones[b]));
     }
     posed.clear();
+    // The corners of a flat face have one normal, one after the other: it is turned once.
+    let mut turned = [0i8; 3];
     for i in 0..mesh.verts.len() {
         let v = &mesh.verts[i];
         let a = v.bone[0] as usize;
         let b = v.bone[1] as usize;
+        let known = a < nb && b < nb;
         let mut p = Vec3::ZERO;
-        let mut n = Vec3::ZERO;
-        if a < nb && b < nb {
+        if known {
             p = scratch[a].transform_point(v.at[0]);
-            n = scratch[a].transform_dir(v.normal[0]);
             if v.weight > 0.0 {
                 p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
-                n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
             }
         }
-        let n = n.normalized();
-        posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [snorm(n.x), snorm(n.y), snorm(n.z), v.mat as i8], color: v.color });
+        if i == 0 || !same_normal(v, &mesh.verts[i - 1]) {
+            let mut n = Vec3::ZERO;
+            if known {
+                n = scratch[a].transform_dir(v.normal[0]);
+                if v.weight > 0.0 {
+                    n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
+                }
+            }
+            let n = n.normalized();
+            turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+        }
+        posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [turned[0], turned[1], turned[2], v.mat as i8], color: v.color });
     }
     out.reserve(mesh.indices.len());
     for k in 0..mesh.indices.len() {

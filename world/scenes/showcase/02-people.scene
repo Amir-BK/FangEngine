@@ -1,0 +1,18 @@
+# The new figures from near: some walk towards the camera, one stands and looks. 14 s.
+island dead-signal km 10
+origin town
+time 17:10
+weather clear
+length 14
+person p1 at 43 92 face -90
+person p2 at 41.6 93.5 face -90
+person p3 at 44.6 94 face -90
+person p4 at 42.6 96 face -90
+path near 43 82 up 1.6, 43 70 up 1.6
+at 0 p1 walk 43 40
+at 0 p2 walk 41.6 40
+at 0 p3 walk 44.6 40
+at 0 p4 walk 42.6 40
+shot 0 to 5 ride p1 4 0 1.6 look p1 lens 50
+shot 5 to 9.5 ride p2 2.6 0.7 1.65 look p2 lens 60
+shot 9.5 to 14 ride p3 3 -0.8 1.6 look p3 lens 60

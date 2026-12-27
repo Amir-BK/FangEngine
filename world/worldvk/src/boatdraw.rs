@@ -113,6 +113,7 @@ impl BoatDraw {
             Some(b) => b,
             None => return,
         };
+        let near = NEAR * crate::offline::vehicles(game);
         for i in 0..self.resident.len().min(boats.group_count()) {
             if let Some(m) = self.resident[i].mesh {
                 if let Some(w) = boats.group(i, game.ccx, game.ccy, game.world.radius) {
@@ -123,7 +124,7 @@ impl BoatDraw {
                     let dz = (z - eye.z).max(eye.z - z - 10.0).max(0.0);
                     let mut shown = m;
                     if let Some(f) = self.resident[i].far {
-                        if dx * dx + dz * dz + eye.y * eye.y > NEAR * NEAR {
+                        if dx * dx + dz * dz + eye.y * eye.y > near * near {
                             shown = f;
                         }
                     }

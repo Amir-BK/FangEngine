@@ -23,6 +23,7 @@ use worldlib::farforest::TILE_GU;
 use worldlib::game::Game;
 use worldlib::grove::GroveTree;
 
+use crate::offline;
 use crate::timberdraw::{Shown, Timber};
 use crate::trees::{sight, Edge, TreeField};
 
@@ -304,7 +305,7 @@ impl Groves {
                 wood.push((s as u8, v as u8, TreeMesh { bark: t.bark, leaves: Vec::new(), trunk: t.trunk }));
             }
         }
-        gpu.grove_reserve(ROOM)?;
+        gpu.grove_reserve(if offline::on() { offline::TREES } else { ROOM })?;
         let mut kept = Vec::new();
         for _m in LASTING..MAPS {
             kept.push(Kept { lists: empty_lists(), home: (0, 0), frame: 0, defer: false });
@@ -474,7 +475,7 @@ impl Groves {
     }
 
     // The felled trees, into pass `pass` of the frame (0 the picture, then the shadow maps).
-    fn logs(&mut self, gpu: &mut Gpu, timber: &Timber, eye: Vec3, sight: f32, time: f32, pass: usize) {
+    fn logs(&mut self, gpu: &mut Gpu, timber: &Timber, eye: Vec3, sight: f32, farther: f32, time: f32, pass: usize) {
         self.clear();
         let map = if pass == 0 { None } else { Some(pass - 1) };
         let seen = |gpu: &Gpu, c: Vec3, r: f32| if pass == 0 { gpu.in_view(c, r) } else { gpu.in_shadow_map(pass - 1, c, r) };
@@ -501,7 +502,7 @@ impl Groves {
             let (keep, bark, twigs, fine) = if pass > 0 {
                 ((MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0)
             } else {
-                let away = ((c - eye).length() * sight / height).max(0.01);
+                let away = ((c - eye).length() * sight / (height * farther)).max(0.01);
                 let near = FULL / away;
                 self.drawn += 1;
                 // (through a scope as fine as those that stand: sort_waiting)
@@ -551,7 +552,7 @@ impl Groves {
                         continue;
                     }
                     let shape = t.shape as usize;
-                    let keep = (MAP_BLADES[map] / self.shapes[shape].blades as f32).min(1.0) * t.rec.form[3]; // (a dead tree has no leaves: 0)
+                    let keep = (offline::farther(game).min(3.0) * MAP_BLADES[map] / self.shapes[shape].blades as f32).min(1.0) * t.rec.form[3]; // (a dead tree has no leaves: 0)
                     let mut rec = t.rec;
                     rec.foot = [foot.x, foot.y, foot.z, height];
                     rec.form[3] = keep;
@@ -655,7 +656,7 @@ impl Groves {
                     }
                     let shape = t.shape as usize;
                     let blades = self.shapes[shape].blades as f32;
-                    let near = FULL * height / ((c - eye).length().max(0.01) * sight);
+                    let near = offline::farther(game) * FULL * height / ((c - eye).length().max(0.01) * sight);
                     let whole = come * come * (3.0 - 2.0 * come) * (1.0 - go * go * (3.0 - 2.0 * go));
                     let mut rec = t.rec;
                     rec.foot = [foot.x, foot.y, foot.z, tall * stay];
@@ -706,6 +707,8 @@ impl Groves {
         }
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32;
         let sight = sight(game);
+        let farther = offline::farther(game);
+        let casts = farther.min(3.0);
         if !gpu.look_on() {
             return; // a frame that measures distances (FANG_VK_RANGE): nothing here would be drawn, and the lists it kept would be empty
         }
@@ -718,7 +721,7 @@ impl Groves {
             l.keep = 0.0;
         }
         let home = (game.ccx as i64, game.ccy as i64);
-        let until = (UNDER[1] / sight).min(UNDER_MOST);
+        let until = farther * (UNDER[1] / sight).min(UNDER_MOST);
         let seen_under = [UNDER[0] * (until / UNDER[1]), until];
         // a tree has been felled, or what is felled has changed: the lists that are kept still have it standing
         let logs = &game.world.logs;
@@ -742,7 +745,7 @@ impl Groves {
         for pass in 0..(MAPS + 1) {
             let magnified = pass == 0 && sight < 1.0;
             if !timber.shown.is_empty() && !magnified {
-                self.logs(gpu, timber, eye, sight, time, pass);
+                self.logs(gpu, timber, eye, sight, farther, time, pass);
             }
             let map = if pass == 0 { None } else { Some(pass - 1) };
             let lasting = pass > LASTING;
@@ -754,7 +757,7 @@ impl Groves {
                 let same_home = k.home == home;
                 let near_step = (home.0 - k.home.0).abs() <= 1 && (home.1 - k.home.1).abs() <= 1;
                 // the maps take turns
-                if k.frame != 0 && same_home && !k.defer && (self.frame + 2 * m as u64) % REUSE != 0 {
+                if k.frame != 0 && same_home && !k.defer && (self.frame + 2 * m as u64) % REUSE != 0 && !offline::on() {
                     self.send(gpu, time, map);
                     std::mem::swap(&mut self.lists, &mut self.kept[m].lists);
                     continue;
@@ -781,7 +784,7 @@ impl Groves {
                 slack = DRIFT;
             }
             self.clear();
-            let thick = if pass == 0 { seen_under } else { UNDER };
+            let thick = if pass == 0 { seen_under } else { [UNDER[0] * farther, UNDER[1] * farther] };
             let near = (thick[1] * 0.1).ceil() as i32 + 1;
             for &(dx, dy) in chunks.iter() {
                 let i = match game.world.get(game.ccx + dx, game.ccy + dy) {
@@ -831,14 +834,14 @@ impl Groves {
                     let blades = self.shapes[shape_of(&t)].blades as f32;
                     if pass > 0 {
                         if gpu.in_shadow_map(pass - 1, c, 0.68 * height + slack) {
-                            self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
+                            self.put(&t, foot, (casts * MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
                         }
                         continue;
                     }
                     if !gpu.in_view(c, 0.68 * height) {
                         continue;
                     }
-                    let away = ((c - eye).length() / height).max(0.01) * sight;
+                    let away = ((c - eye).length() / height).max(0.01) * sight / farther;
                     let near = FULL / away;
                     self.drawn += 1;
                     if sight < 1.0 {
@@ -869,7 +872,7 @@ impl Groves {
                 self.send_beyond(gpu, time);
             }
             if magnified && !timber.shown.is_empty() {
-                self.logs(gpu, timber, eye, sight, time, pass);
+                self.logs(gpu, timber, eye, sight, farther, time, pass);
             }
             if lasting {
                 std::mem::swap(&mut self.lists, &mut self.kept[pass - 1 - LASTING].lists);

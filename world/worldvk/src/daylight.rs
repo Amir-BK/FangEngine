@@ -436,7 +436,9 @@ impl Daylight {
             return gpu.look_day(None);
         }
         let h = self.hours;
-        let mut k = self.light(h, if game.survival.is_some() { DARK_LEAST } else { 0.0 });
+        // (a scene's `lights on`: as before it all happened)
+        let dark = game.survival.is_some() && !game.stage.as_ref().map_or(false, |s| s.scene.lights);
+        let mut k = self.light(h, if dark { DARK_LEAST } else { 0.0 });
         let clear = match &self.air {
             Some(a) => a.disc(),
             None => 1.0,
@@ -457,7 +459,7 @@ impl Daylight {
             }
             k[27] *= 1.0 - self.deep;
         }
-        if game.survival.is_some() {
+        if dark {
             // the power is out and nobody is at home: the moon is all there is
             let night = k[24];
             for i in 1..4 {
@@ -484,7 +486,7 @@ impl Daylight {
             k[23] *= 1.0 + USED_MOST * self.used;
         }
         let (exposure, night, stars, lamps, windows) = (k[23], k[24], k[25], k[26], k[27]);
-        let street = if game.survival.is_some() { 0.0 } else { lamps };
+        let street = if dark { 0.0 } else { lamps };
         for i in 0..self.block.len() {
             self.block[i] = 0.0;
         }

@@ -277,6 +277,37 @@ fn smashed(o: &Obstacle, metal: bool) -> Smashed {
     Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: metal }
 }
 
+// A tree a car that stands at `car` and goes the way (hx, hy) has hit falls to the side it is on.
+pub(crate) fn fell(world: &mut World, o: &Obstacle, car: (f64, f64), (hx, hy): (f64, f64), broken: &mut Vec<Smashed>) -> bool {
+    let side = if (o.x - car.0) * -hy + (o.y - car.1) * hx >= 0.0 { 1.0 } else { -1.0 };
+    let way = (hx * TURNED.0 - hy * side * TURNED.1, hy * TURNED.0 + hx * side * TURNED.1);
+    let falls = world.fell_tree(o, way, timber::STUMP.0, car);
+    if falls {
+        broken.push(smashed(o, false));
+    }
+    falls
+}
+
+// Which of `near` a car standing at `next` knocks down, as World::break_things wants them, and the trees, which fall (`fell`); `fast`: lamps,
+// young trees and sheds too.
+pub(crate) fn in_the_way(next: &CarState, fast: bool, near: &Vec<Obstacle>, broken: &mut Vec<Smashed>, trees: &mut Vec<Obstacle>) -> Vec<(f64, f64, u8)> {
+    let mut at: Vec<(f64, f64, u8)> = Vec::new();
+    for i in 0..near.len() {
+        let o = near[i];
+        let heavy = cardrive::is_heavy(&o) && fast;
+        let lamp = cardrive::is_lamp(&o) && fast;
+        if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(next, &o) {
+            if o.kind == crate::obstacle::KIND_TRUNK {
+                trees.push(o);
+                continue;
+            }
+            at.push((o.x, o.y, o.kind));
+            broken.push(smashed(&o, lamp));
+        }
+    }
+    at
+}
+
 // One of the others' cars that rolls, as it is kept from frame to frame.
 #[derive(Clone, Copy)]
 struct Other {
@@ -1258,22 +1289,8 @@ impl Cars {
         let ahead = world_point(car, far, 0.0);
         let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
         world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
-        let mut at: Vec<(f64, f64, u8)> = Vec::new();
         let mut trees: Vec<Obstacle> = Vec::new();
-        for i in 0..self.scratch.len() {
-            let o = self.scratch[i];
-            let fast = push || car.speed.abs() > cardrive::LAMP_FROM;
-            let heavy = cardrive::is_heavy(&o) && fast;
-            let lamp = cardrive::is_lamp(&o) && fast;
-            if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(&next, &o) {
-                if o.kind == crate::obstacle::KIND_TRUNK {
-                    trees.push(o);
-                    continue;
-                }
-                at.push((o.x, o.y, o.kind));
-                self.smashed.push(smashed(&o, lamp));
-            }
-        }
+        let at = in_the_way(&next, push || car.speed.abs() > cardrive::LAMP_FROM, &self.scratch, &mut self.smashed, &mut trees);
         if !at.is_empty() {
             if world.break_things(&at) {
                 for _k in 0..at.len() {
@@ -1288,10 +1305,7 @@ impl Cars {
         let (c, s) = (cos(car.angle as f32) as f64, sin(car.angle as f32) as f64);
         let (hx, hy) = if back { (-c, -s) } else { (c, s) };
         for o in trees {
-            let side = if (o.x - car.x) * -hy + (o.y - car.y) * hx >= 0.0 { 1.0 } else { -1.0 };
-            let way = (hx * TURNED.0 - hy * side * TURNED.1, hy * TURNED.0 + hx * side * TURNED.1);
-            if world.fell_tree(&o, way, timber::STUMP.0, (car.x, car.y)) {
-                self.smashed.push(smashed(&o, false));
+            if fell(world, &o, (car.x, car.y), (hx, hy), &mut self.smashed) {
                 car.speed *= cardrive::SMASH_KEEPS;
             }
         }

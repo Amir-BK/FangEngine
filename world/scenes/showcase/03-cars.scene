@@ -1,0 +1,46 @@
+# Everything on four wheels side by side down the runway, at sunrise. 20 s.
+island dead-signal km 10
+origin airfield
+time 06:40
+weather clear
+length 20
+path a -300 -12, 0 -12, 420 -12
+path b -300 -6, 0 -6, 420 -6
+path c -300 0, 0 0, 420 0
+path d -300 6, 0 6, 420 6
+path e -300 12, 0 12, 420 12
+path beside -230 -26 up 1.4, 60 -22 up 1.2, 200 -20 up 6
+vehicle v1 sports at -286 0 paint 2
+vehicle v2 police at -293 -6
+vehicle v3 suv at -293 6 paint 4
+vehicle v4 pickup at -300 -12 paint 1
+vehicle v5 van at -300 12 paint 3
+vehicle v6 sedan at -310 0 paint 5
+vehicle v7 hatch at -314 -6 paint 6
+vehicle v8 estate at -314 6 paint 7
+vehicle v9 ambulance at -322 -12
+vehicle v10 truck at -324 12 paint 2
+person p1 in v1
+person p2 in v2
+person p3 in v3
+person p4 in v4
+person p5 in v5
+person p6 in v6
+person p7 in v7
+person p8 in v8
+person p9 in v9
+person p10 in v10
+at 0 v1 drive c speed 90 through
+at 0 v2 drive b speed 90 through
+at 0 v3 drive d speed 90 through
+at 0 v4 drive a speed 90 through
+at 0 v5 drive e speed 90 through
+at 0 v6 drive c speed 90 through
+at 0 v7 drive b speed 90 through
+at 0 v8 drive d speed 90 through
+at 0 v9 drive a speed 90 through
+at 0 v10 drive e speed 90 through
+shot 0 to 5 at -200 2 up 0.5 look v1 lens 260 to 190 aperture 2.8
+shot 5 to 11 ride v1 9 -7 1.0 look v1 lens 28 shake 0.6
+shot 11 to 15 ride v6 0 -22 5 look v6 lens 35 shake 0.5
+shot 15 to 20 ride v6 -40 0 24 look v1 lens 30
