@@ -61,6 +61,7 @@ pub struct Chunk {
     pub gcol: Vec<Color>,   // the ground's colour at every node
     pub forest: bool,       // a forest chunk
     pub air: Vec<Airfield>, // the airfields near enough to keep clear of
+    pub sock: Option<[f64; 3]>, // the foot of the windsock's mast that stands in it (the richer look: the sock is drawn on it, windsock.rs)
     pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
     pub grove: Grove,        // its branching trees, far variant included (Pal::forest only; without it the trees are in `land`)
     pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
@@ -76,7 +77,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
     }
 }
 
@@ -331,6 +332,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     if pal.rich {
         smooth_ground(&mut b, &ctx, look, pal, &ch.hn, ox, oy);
+        ch.sock = airfield::sock_foot(&ctx, cx, cy);
         if detail {
             for i in 0..b.smooth_colors.len() {
                 ch.gcol.push(b.smooth_colors[i]);

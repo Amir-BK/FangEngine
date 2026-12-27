@@ -26,7 +26,7 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // Beyond the chunks: a ray-marched height map out to about 16 km with sun shadows and haze (fangvk/README.md), and on it stand-in trees, houses, and
 // flat strips of road, runway and apron (trees.rs).
-// FANG_WEATHER=auto|clear|mist|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
+// FANG_WEATHER=auto|off|clear|mist|windy|rain|storm|snow|blizzard (auto by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
@@ -90,6 +90,7 @@ mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
+mod sockdraw; // the windsocks, which move
 mod sound; // what is heard (FANG_VK_SOUND=1)
 mod ridges; // the far ground's fine heights on the mountains
 mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
@@ -699,6 +700,7 @@ struct Scene {
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
+    socks: sockdraw::SockDraw, // the airfields' windsocks
     afar: afardraw::AfarDraw,
     house_meshes: housemesh::HouseMeshes,
     ruins: ruinmesh::RuinMeshes,
@@ -772,6 +774,7 @@ impl Scene {
             plants: None,
             groves: None,
             landmarks: landmarks::Landmarks::new(),
+            socks: sockdraw::SockDraw::new(),
             afar: afardraw::AfarDraw::new(),
             house_meshes: housemesh::HouseMeshes::new(),
             ruins: ruinmesh::RuinMeshes::new(),
@@ -805,6 +808,7 @@ impl Scene {
         }
         gpu.close_sky(Some(self.weather.fair), self.weather.closed);
         self.cloud_time += dt as f64 * self.weather.cloud_pace * self.cloud_haste;
+        self.socks.step(game);
     }
 
     // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
@@ -885,6 +889,7 @@ impl Scene {
                             Ok(m) => {
                                 self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch };
                                 self.resident_live.push(i);
+                                self.socks.note(game, i);
                             }
                             Err(e) => fail("cannot upload a chunk", e),
                         }
@@ -1166,6 +1171,7 @@ impl Scene {
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.bikes.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.sky.draw(gpu, game);
+        self.socks.draw(gpu, game);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();
@@ -1420,6 +1426,7 @@ fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     game.onslaught.horde_cap = HORDE_CAP;
     game.onslaught.lod_dist = 5.0;
     game.enable_shared();
+    weather::from_env(&mut game, s.look);
     game
 }
 
@@ -1672,7 +1679,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if game.royale.is_some() && !game.lay_royale() {
         eprintln!("worldvk: battle royale: the round could not be laid out");
     }
-    weather::from_env(&mut game, look_on);
+    // (a scene says itself what weather it has)
+    if scene.is_none() || std::env::var("FANG_WEATHER").is_ok() {
+        weather::from_env(&mut game, look_on);
+    }
     if let Some(s) = scene {
         if let Err(e) = game.begin_stage(s) {
             fail("the scene", e);

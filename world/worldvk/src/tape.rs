@@ -208,6 +208,8 @@ impl Recorder {
                 Ok(String::from(TOWNS))
             } else if let (true, Some(n)) = (SWITCHES[i] == "FANG_ROYALE_SEED", seed) {
                 Ok(n.to_string())
+            } else if let (true, Some(w)) = (SWITCHES[i] == "FANG_WEATHER", settings::weather()) {
+                Ok(w)
             } else if full {
                 Ok(String::from(if settings::full(SWITCHES[i], false) { "1" } else { "0" }))
             } else {
