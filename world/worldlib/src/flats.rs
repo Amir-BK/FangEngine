@@ -12,7 +12,7 @@ use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
 use fang::color::Color;
 use worldgen::civic::{BLOCK, FLATS, TOWER};
 use survival::loot::searchable;
-use worldgen::furnish::{floor_geo, front_of, furnish_round, rect, FloorGeo, Piece, Rect, CHAIR, DESK, FLOOR_LAMP, MIRROR, PICTURE, PLANT, RUG, TABLE, TABLE_LAMP};
+use worldgen::furnish::{floor_geo, front_of, furnish_round, rect, FloorGeo, Piece, Rect, BASIN, BATH, CHAIR, DESK, FLOOR_LAMP, MIRROR, PICTURE, PLANT, RUG, TABLE, TABLE_LAMP, TOILET};
 use worldgen::hash::{hash2, mix};
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, FORM_HALF, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 
@@ -257,6 +257,11 @@ fn passage(plan: &HousePlan, s: &HouseSpec, floor: usize, flat: usize) -> Rect {
     rect(0.0, 0.0, 0.0, 0.0)
 }
 
+// What makes a bathroom one.
+fn fixture(kind: u8) -> bool {
+    kind == TOILET || kind == BATH || kind == BASIN
+}
+
 // Can a body stand before this piece? (A nightstand between a bed and a wall cannot be got at. The chair at a desk is no hindrance.)
 fn faced(g: &FloorGeo, p: &Piece, others: &[Piece], floor: usize) -> bool {
     let r = p.rect();
@@ -311,8 +316,8 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         if part != 1 && p.kind == CHAIR && !out.iter().any(|q| q.floor == floor && q.kind == DESK && q.rect().grown(12.0).hits(&p.rect())) {
             continue;
         }
-        // (a table is got at from any side)
-        if p.kind == TABLE || !searchable(p.kind) || (faced(&g, &p, &kept, floor) && faced(&g, &p, out, floor)) {
+        // (a table is got at from any side; and a bathroom is one with its toilet, bath and basin, however narrow: the furnishing has left a way to each)
+        if p.kind == TABLE || fixture(p.kind) || !searchable(p.kind) || (faced(&g, &p, &kept, floor) && faced(&g, &p, out, floor)) {
             out.push(p);
         }
     }
