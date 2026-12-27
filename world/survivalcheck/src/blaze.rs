@@ -1,15 +1,26 @@
-// blaze - checks of fire that goes from thing to thing (worldlib survive_blaze.rs, survival blaze.rs): what catches, how long it takes, what is left. (What it does
-// to who stands in it, the weather's sparks and what becomes of a house that is left behind come with the rules' slice.)
+// blaze - checks of fire that goes from thing to thing (worldlib survive_blaze.rs, survival blaze.rs): what catches, how long it takes, who is harmed by it, what
+// is left.
 
+use survival::bag::Stack;
 use survival::blaze;
+use survival::blast;
 use survival::breaking;
+use survival::craft;
+use survival::foe;
+use survival::item;
 use survival::needs::Needs;
+use survival::npc::{Level, Nature, Role};
+use survival::senses::Mind;
+use worldgen::island;
 use worldlib::breakwall;
 use worldlib::game::Game;
 use worldlib::housewalk::to_world;
-use worldlib::obstacle::Obstacle;
+use worldlib::obstacle::{Obstacle, KIND_CAR};
+use worldlib::roofs::RoofHole;
 use worldlib::survive::EventKind;
 use worldlib::survive_blaze::What;
+use worldlib::survive_craft::CraftProp;
+use worldlib::survive_npcs::Newcomer;
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
@@ -280,6 +291,304 @@ fn a_wood(c: &mut Check) {
     c.line(after[2] > after[0] + 10, "with a strong wind the wood burns");
 }
 
+// The part of this house's ground floor at (i, 0), as it is listed: its place in the list.
+fn room(g: &Game, s: &HouseSpec, i: u8, j: u8, floor: u8) -> usize {
+    survival(g).blaze.parts.iter().position(|p| p.what == What::Room { lot_x: s.lcx, lot_y: s.lcy, floor: floor, i: i, j: j }).unwrap_or(0)
+}
+
+// All of a house's parts listed, cold.
+fn list_house(g: &mut Game, s: &HouseSpec) {
+    let (x, y) = to_world(s, s.shift, s.front_b - s.d * 0.5);
+    light(g, [x, y, s.base + 40.0], 1.0);
+    for p in survival_mut(g).blaze.parts.iter_mut() {
+        p.heat = 0.0;
+        p.age = -1.0;
+    }
+}
+
+// So many frames with the player at (x, y, z) and these parts held at that age: what of the player's health they took.
+fn held_for(g: &mut Game, frames: u32, at: (f64, f64, f64), held: &[(usize, f64)]) -> f64 {
+    let mut lost = 0.0;
+    for _n in 0..frames {
+        for &(k, age) in held {
+            let p = &mut survival_mut(g).blaze.parts[k];
+            p.age = age;
+            p.heat = 1.0;
+        }
+        g.ch.x = at.0;
+        g.ch.y = at.1;
+        g.ch.z = at.2;
+        quiet(g);
+        lost += 100.0 - survival(g).needs.health;
+    }
+    lost
+}
+
+// A room burns from the corner that caught first: who is in the other one is not burnt yet while it burns low.
+fn who_is_in_it(c: &mut Check, g: &mut Game, s: &HouseSpec) {
+    list_house(g, s);
+    let k = room(g, s, 0, 0, 0);
+    let p = survival(g).blaze.parts[k];
+    let (hx, hy) = p.half;
+    let corner = |a: f64, b: f64| (p.at[0] + a * hx * p.u.0 - b * hy * p.u.1, p.at[1] + a * hx * p.u.1 + b * hy * p.u.0);
+    survival_mut(g).blaze.parts[k].from = corner(1.0, 1.0);
+    let far = corner(-0.6, -0.6);
+    let at = (far.0, far.1, p.at[2]);
+    let low = held_for(g, 60, at, &[(k, 2.4)]);
+    let high = held_for(g, 60, at, &[(k, 6.4)]);
+    let above = held_for(g, 60, (at.0, at.1, p.at[2] + p.high + 12.0), &[(k, 6.4)]);
+    let stands = (g.ch.x - at.0).abs() < 8.0 && (g.ch.y - at.1).abs() < 8.0;
+    c.line(stands && low == 0.0 && high >= 15.0, &format!("in the other corner of a room that burns: nothing while it burns at 0.3 of its height, {:.0} health in a second at 0.8", high));
+    c.line(above == 0.0, "and nothing to who is on the floor above it");
+    // a zombie and a person who stand in it
+    let z = survival_mut(g).foes.spawn(foe::WALKER, far.0, far.1, p.at[2], 0.0, Mind::Idle, false);
+    let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Veteran, band: 0, number: 0, at: [p.at[0], p.at[1], p.at[2]], indoors: true, yaw: 0.0, kit: false };
+    let npc = match g.survival.as_mut() {
+        Some(sv) => sv.npc_spawn(&g.world, who),
+        None => 0,
+    };
+    let (mx, my) = corner(-0.6, 0.6);
+    held_for(g, 6, (mx + 2000.0, my + 2000.0, p.at[2]), &[(k, 6.4)]);
+    let sv = survival(g);
+    let burns = sv.foes.list.iter().find(|q| q.id == z).map_or(0.0, |q| q.burn);
+    let hurt = sv.npcs.at(npc).map_or(0.0, |i| 100.0 - sv.npcs.list[i].needs.health);
+    c.line(burns > 4.0 && hurt >= 4.9, &format!("a zombie that stands there burns on for {:.0} seconds, and a person who is not the player loses {:.0} health", burns, hurt));
+    survival_mut(g).foes.list.clear();
+    survival_mut(g).npcs.list.clear();
+}
+
+// Smoke, once three parts of a house burn: it takes health from who stands up in it, and none from who is low.
+fn smoke(c: &mut Check, g: &mut Game, s: &HouseSpec) {
+    list_house(g, s);
+    let along = survival(g).blaze.house((s.lcx, s.lcy)).map_or(2, |h| h.along);
+    let held: Vec<(usize, f64)> = (0..3).map(|n| (room(g, s, along - 1, n, 0), 10.0)).collect();
+    let p = survival(g).blaze.parts[room(g, s, 0, 0, 0)];
+    let at = (p.at[0], p.at[1], p.at[2]);
+    held_for(g, 400, at, &held);
+    let thick = survival(g).blaze.house((s.lcx, s.lcy)).map_or(0.0, |h| h.smoke);
+    let up = held_for(g, 600, at, &held);
+    let told = survival(g).fort.notice == "smoke: get down";
+    survival_mut(g).sneaking = true;
+    let sneaks = held_for(g, 300, at, &held);
+    survival_mut(g).sneaking = false;
+    survival_mut(g).lying = true;
+    let lies = held_for(g, 300, at, &held);
+    survival_mut(g).lying = false;
+    c.line(thick == 1.0 && told && (up - 20.0).abs() <= 2.0, &format!("a house with three parts alight fills with smoke: who stands up in it loses {:.0} health in ten seconds, and is told to get down", up));
+    c.line(sneaks == 0.0 && lies == 0.0, "who sneaks or lies loses none");
+    for n in 0..2 {
+        let (x, y) = to_world(s, s.shift + (n as f64 - 0.5) * s.w * 0.4, s.front_b - s.d * 0.5);
+        g.world.open_roof(s, RoofHole::new(s, x, y, 1.0, 0.0, 30.0, 20.0));
+    }
+    held_for(g, 1000, at, &held);
+    let after = survival(g).blaze.house((s.lcx, s.lcy)).map_or(1.0, |h| h.smoke);
+    let lost = held_for(g, 300, at, &held);
+    c.line(after == 0.0 && lost == 0.0, "with two holes in the roof it gets out, and takes nothing");
+    survival_mut(g).blaze.parts.clear();
+    survival_mut(g).blaze.houses.clear();
+}
+
+// What is near enough to a tree or a fence that burns.
+fn sears(c: &mut Check) {
+    let mut g = game();
+    let o = match crate::breaking::find(&g, breaking::PLANKS, 0) {
+        Some(f) => f.0,
+        None => return c.line(false, "there is a fence"),
+    };
+    g.teleport(o.x + 300.0, o.y + 300.0, 0.0);
+    wait(&mut g, 60);
+    light(&mut g, [o.x, o.y, o.z0 + 5.0], 4.0);
+    let mut fence = None;
+    for p in survival_mut(&mut g).blaze.parts.iter_mut() {
+        if p.at[0] == o.x && p.at[1] == o.y {
+            p.age = 10.0;
+            fence = Some(*p);
+        }
+    }
+    let by = |d: f64| (o.x - o.uy * (o.hv + d), o.y + o.ux * (o.hv + d));
+    let ok = fence.map_or(false, |p| p.sears(by(8.0).0, by(8.0).1, p.at[2] + 1.0) && !p.sears(by(14.0).0, by(14.0).1, p.at[2] + 1.0));
+    c.line(ok, "a fence that burns burns who is within ten units of it");
+    let (x, y, _m) = wood(&mut g);
+    let mut near: Vec<Obstacle> = Vec::new();
+    g.world.obstacles_near(x, y, 400.0, &mut near);
+    let t = match near.iter().find(|o| breakwall::stuff_of(o).map_or(false, |s| s.0 == breaking::TREE)) {
+        Some(t) => *t,
+        None => return c.line(false, "there is a tree"),
+    };
+    let z = g.world.footing(t.x, t.y);
+    light(&mut g, [t.x, t.y, z + 5.0], 1.0);
+    let tree = survival(&g).blaze.parts.iter().find(|p| p.at[0] == t.x && p.at[1] == t.y).map(|p| {
+        let mut q = *p;
+        q.age = 10.0;
+        q
+    });
+    c.line(tree.map_or(false, |p| p.sears(t.x + 36.0, t.y, z) && !p.sears(t.x + 46.0, t.y, z)), "and a tree who is within forty units of its trunk");
+}
+
+// A lit campfire beside a fence, and one two metres off it.
+fn a_campfire(c: &mut Check) {
+    let mut when: Vec<f64> = Vec::new();
+    for far in [20.0, 66.0] {
+        let mut g = game();
+        let o = match crate::breaking::find(&g, breaking::PLANKS, 0) {
+            Some(f) => f.0,
+            None => return c.line(false, "there is a fence"),
+        };
+        g.teleport(o.x + 300.0, o.y + 300.0, 0.0);
+        wait(&mut g, 60);
+        let (x, y) = (o.x - o.uy * (o.hv + far), o.y + o.ux * (o.hv + far));
+        let z = g.world.footing(x, y);
+        survival_mut(&mut g).craft.put_prop(CraftProp { id: 0, kind: craft::PROP_CAMPFIRE, x: x, y: y, z: z, yaw: 0.0, age: 0.0, hp: 1.0, on: true });
+        let mut at = 0.0;
+        for n in 0..(100 * 60) {
+            quiet(&mut g);
+            if at == 0.0 && alight(&g) > 0 {
+                at = n as f64 / 60.0;
+            }
+        }
+        when.push(at);
+    }
+    c.line(when[0] > 45.0 && when[0] < 75.0 && when[1] == 0.0, &format!("a campfire within a metre of a fence lights it after about a minute ({:.0} s), one two metres off never", when[0]));
+}
+
+// A zombie that burns at a wooden wall, what an explosion sets alight, and water that puts a burning zombie out.
+fn hot_things(c: &mut Check, g: &mut Game, s: &HouseSpec) {
+    survival_mut(g).blaze.parts.clear();
+    survival_mut(g).blaze.houses.clear();
+    let (x, y) = to_world(s, s.shift + s.w * 0.3, s.front_b + 14.0);
+    let z = g.world.footing(x, y);
+    let id = survival_mut(g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false);
+    let mut at = 0.0;
+    for n in 0..(10 * 60) {
+        for q in survival_mut(g).foes.list.iter_mut() {
+            if q.id == id {
+                (q.x, q.y, q.hp, q.burn, q.mind) = (x, y, foe::def(foe::WALKER).hp, 5.0, Mind::Idle);
+                (q.face_x, q.face_y) = (-s.fx, -s.fy);
+            }
+        }
+        quiet(g);
+        if at == 0.0 && alight(g) > 0 {
+            at = n as f64 / 60.0;
+        }
+    }
+    c.line(at > 2.5 && at < 6.0, &format!("a zombie that burns sets a wooden wall alight that it stands at ({:.1} s)", at));
+    survival_mut(g).foes.list.clear();
+    let mut hot = [0, 0];
+    for (k, kind) in [blast::GRENADE, blast::FUEL].into_iter().enumerate() {
+        survival_mut(g).blaze.parts.clear();
+        survival_mut(g).blaze.houses.clear();
+        if let Some(sv) = g.survival.as_mut() {
+            sv.blast(&mut g.world, kind, [x, y, z + 20.0], 0);
+        }
+        hot[k] = survival(g).blaze.parts.iter().filter(|p| p.heat >= 1.0).count();
+        survival_mut(g).fires.burning.clear();
+    }
+    c.line(hot[0] == 0 && hot[1] > 0, &format!("petrol that goes up sets alight what it reaches at once ({} parts), a grenade does not", hot[1]));
+    survival_mut(g).blaze.parts.clear();
+    survival_mut(g).blaze.houses.clear();
+}
+
+// Water over one's feet puts out who burns.
+fn water(c: &mut Check) {
+    let mut g = game();
+    // off the east shore, where the sea is shallow
+    let mut x = island::shore_on_ray(&g.world.seed, 1.0, 0.0) - 200.0;
+    g.world.stream((x / 1000.0).floor() as i32, 0, 2, 0);
+    while g.world.water_over(x, 0.0) < 15.0 {
+        x += 10.0;
+        g.world.stream((x / 1000.0).floor() as i32, 0, 2, 0);
+    }
+    let y = 0.0;
+    g.teleport(x, y, 0.0);
+    wait(&mut g, 30);
+    let z = g.world.footing(x, y);
+    let id = survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false);
+    for q in survival_mut(&mut g).foes.list.iter_mut() {
+        if q.id == id {
+            q.burn = 5.0;
+        }
+    }
+    quiet(&mut g);
+    let out = survival(&g).foes.list.iter().find(|q| q.id == id).map_or(false, |q| q.burn == 0.0 && q.alive());
+    c.line(out, "who burns and stands in water is put out");
+}
+
+// What burns harms a car beside it and sets off a gas bottle; a car that burns lights what is beside it.
+fn cars_and_bottles(c: &mut Check) {
+    let mut g = game();
+    if !g.teleport_car() {
+        return c.line(false, "there is a car");
+    }
+    wait(&mut g, 90);
+    let mut near: Vec<Obstacle> = Vec::new();
+    g.world.obstacles_near(g.ch.x, g.ch.y, 600.0, &mut near);
+    let o = match near.iter().find(|o| o.kind == KIND_CAR) {
+        Some(o) => *o,
+        None => return c.line(false, "there is a car"),
+    };
+    g.teleport(o.x + 400.0, o.y + 400.0, 0.0);
+    wait(&mut g, 60);
+    // a crate beside it, lit
+    let (x, y) = (o.x - o.uy * (o.hv + 25.0), o.y + o.ux * (o.hv + 25.0));
+    let z = g.world.footing(x, y);
+    let crate_at = |g: &mut Game| {
+        survival_mut(g).craft.put_prop(CraftProp { id: 0, kind: craft::PROP_CRATE, x: x, y: y, z: z, yaw: 0.0, age: 0.0, hp: 1.0, on: false });
+    };
+    crate_at(&mut g);
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    let dead = |g: &Game| g.cars.as_ref().map_or(false, |cs| cs.harmed(o.x, o.y, 50.0).iter().any(|h| h.dead >= 0.0));
+    let mut at = 0.0;
+    for n in 0..(34 * 60) {
+        quiet(&mut g);
+        if at == 0.0 && dead(&g) {
+            at = n as f64 / 60.0;
+        }
+    }
+    c.line(at > 20.0 && at < 33.0, &format!("a car beside a crate that burns: its engine is dead after {:.0} s", at));
+    // the car burns on: another crate there catches from it
+    survival_mut(&mut g).craft.props.clear();
+    survival_mut(&mut g).blaze.parts.clear();
+    survival_mut(&mut g).blaze.houses.clear();
+    if let Some(cs) = g.cars.as_mut() {
+        cs.set_whole(&mut g.world, o.x, o.y, 0.0, 0.1);
+    }
+    crate_at(&mut g);
+    let mut lit = false;
+    for _n in 0..(12 * 60) {
+        quiet(&mut g);
+        lit = lit || survival(&g).blaze.parts.iter().any(|p| p.alight() && matches!(p.what, What::Prop { .. }));
+    }
+    c.line(lit, "a car that burns sets alight what stands beside it");
+    // a gas bottle by a crate that burns
+    survival_mut(&mut g).craft.props.clear();
+    survival_mut(&mut g).blaze.parts.clear();
+    survival_mut(&mut g).blaze.houses.clear();
+    let (bx, by) = (x + 30.0 * o.ux, y + 30.0 * o.uy);
+    let bz = g.world.footing(bx, by);
+    survival_mut(&mut g).loot.ground.clear();
+    let _ = survival_mut(&mut g).loot.lay(bx, by, bz, Stack { item: item::GAS_BOTTLE, count: 1 }, Vec::new());
+    survival_mut(&mut g).craft.put_prop(CraftProp { id: 0, kind: craft::PROP_CRATE, x: bx + 16.0 * o.ux, y: by + 16.0 * o.uy, z: bz, yaw: 0.0, age: 0.0, hp: 1.0, on: false });
+    light(&mut g, [bx + 16.0 * o.ux, by + 16.0 * o.uy, bz + 10.0], 4.0);
+    let mut booms = 0;
+    for _n in 0..(14 * 60) {
+        quiet(&mut g);
+        booms += seen(&g, EventKind::Explodes);
+    }
+    c.line(booms > 0, "a gas bottle that the flames reach goes up");
+}
+
+// What needs a wooden house of two storeys with the player in it, or at it.
+fn in_a_house(c: &mut Check) {
+    let mut g = game();
+    let s = match home(&mut g, breaking::SIDING, 2) {
+        Some(s) => s,
+        None => return c.line(false, "there is a wooden house"),
+    };
+    who_is_in_it(c, &mut g, &s);
+    smoke(c, &mut g, &s);
+    hot_things(c, &mut g, &s);
+}
+
 // The same twice, to the bit.
 fn twice(c: &mut Check) {
     let mut all: Vec<[u64; 14]> = Vec::new();
@@ -301,6 +610,11 @@ pub fn run(c: &mut Check) {
     a_house(c, breaking::SIDING, "wooden");
     a_house(c, breaking::BRICK, "brick");
     a_bottle(c);
+    in_a_house(c);
+    sears(c);
+    a_campfire(c);
+    water(c);
+    cars_and_bottles(c);
     a_wood(c);
     twice(c);
 }

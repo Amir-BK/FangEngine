@@ -5,6 +5,7 @@
 
 use survival::blaze;
 use survival::breaking;
+use survival::crash;
 use survival::building;
 use survival::camp;
 use survival::craft;
@@ -16,7 +17,7 @@ use crate::digest::Mix;
 use crate::housechange;
 use crate::housewalk::{to_local, to_world, HouseWalk};
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAMP, KIND_CAR, KIND_LOG};
-use crate::survive::{EventKind, Step, Survival};
+use crate::survive::{Blow, EventKind, Step, Survival};
 use crate::survive_harm::{By, Harmed};
 use crate::survive_rounds::WIND_FULL;
 use crate::town::HouseSpec;
@@ -34,6 +35,13 @@ const FEET: f64 = 30.0; // so far over or under a thing's height a place is stil
 const LITTER: f64 = 20.0; // so far out of a tree's crown its needles and twigs lie
 const CROWN: f64 = 140.0; // no crown is wider than this with them
 const LEFT: f64 = 4000.0; // what burns farther from the player than this goes out
+const UNDER: f64 = 20.0; // who has the feet this far under a part's foot can still be in it
+const WADES: f64 = 4.0; // water this deep over one's feet puts out who burns
+const BEAT: u32 = 30; // steps between two times that what is hot of itself warms what is by it,
+const SECOND: u32 = 60; // and between two times that what burns harms cars and sets bottles off
+const AFRESH: f64 = 0.5; // seconds between two looks at whether a house's smoke gets out
+const HOLDS: f64 = 2.0 / 3.0; // with no more than this share of the columns of its outer walls whole it does not stay,
+const HOLES: usize = 2; // nor with so many holes in its roof
 
 // Which thing a part is, with its place.
 #[derive(Clone, Copy, PartialEq)]
@@ -111,6 +119,18 @@ impl Part {
         (dx * dx + dy * dy).sqrt() <= beside + most * self.spread()
     }
 
+    // Is who stands with the feet at (x, y, z) in its flames? A house is not in flames all over at once: there is a way past them.
+    pub fn sears(&self, x: f64, y: f64, z: f64) -> bool {
+        if !self.alight() || z < self.at[2] - UNDER || z >= self.at[2] + self.high {
+            return false;
+        }
+        match self.what {
+            What::Room { .. } | What::Heap { .. } => self.flames(x, y, 0.0),
+            What::Thing { stuff: breaking::TREE, .. } => (x - self.at[0]) * (x - self.at[0]) + (y - self.at[1]) * (y - self.at[1]) <= blaze::SEARS_BY_TREE * blaze::SEARS_BY_TREE,
+            _ => self.flames(x, y, blaze::SEARS_BY),
+        }
+    }
+
     // How far they have got, as a share of the way across it: 0 to 1.
     pub fn spread(&self) -> f64 {
         (self.vigour() * 2.0).min(1.0)
@@ -146,7 +166,10 @@ pub struct House {
     pub storeys: u8,
     pub wooden: bool, // its walls burn through, and it comes down; of another only what is inside burns
     pub smoke: f64,   // how thick the smoke is in it, 0 to 1: on the lowest storey that burns and on those above
-    pub low: u8,      // which that is
+    pub low: u8,      // which that is,
+    pub low_z: f64,   // and the height of its floor
+    pub airy: bool,   // so much of its walls or roof is open that no smoke stays
+    told: bool,       // the player has been told to get down
     walls: f64,       // seconds until it loses what has burnt through
 }
 
@@ -154,7 +177,7 @@ impl House {
     pub fn new(h: &HouseWalk) -> House {
         let along = ((h.a1 - h.a0) / blaze::ROOM).round().max(1.0).min(200.0) as u8;
         let deep = ((h.f1 - h.f0) / blaze::ROOM).round().max(1.0).min(200.0) as u8;
-        House { spec: h.spec, along: along, deep: deep, storeys: h.storeys.min(200) as u8, wooden: breakwall::outer_stuff(&h.spec) == Some(breaking::SIDING), smoke: 0.0, low: 0, walls: WALLS }
+        House { spec: h.spec, along: along, deep: deep, storeys: h.storeys.min(200) as u8, wooden: breakwall::outer_stuff(&h.spec) == Some(breaking::SIDING), smoke: 0.0, low: 0, low_z: 0.0, airy: false, told: false, walls: WALLS }
     }
 
     fn is(&self, lot: (f64, f64)) -> bool {
@@ -197,12 +220,16 @@ pub struct Blaze {
     pub held: Option<([f64; 2], f64)>, // the wind's strength, as a vector, and the rain that a check holds; None: the weather's
     turn: usize,
     pools: f64,
+    tick: u32,
+    airs: f64,         // seconds until the next look at whether smoke gets out
+    choke: f64,        // seconds the player has stood in smoke since it last took health,
+    others: f64,       // and the same clock for everybody who is not the player
     near: Vec<Part>, // (kept between steps for its room)
 }
 
 impl Blaze {
     pub fn new() -> Blaze {
-        Blaze { parts: Vec::new(), houses: Vec::new(), held: None, turn: 0, pools: 0.0, near: Vec::new() }
+        Blaze { parts: Vec::new(), houses: Vec::new(), held: None, turn: 0, pools: 0.0, tick: 0, airs: 0.0, choke: 0.0, others: 0.0, near: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
@@ -212,6 +239,16 @@ impl Blaze {
     // How many parts burn.
     pub fn alight(&self) -> usize {
         self.parts.iter().filter(|p| p.alight()).count()
+    }
+
+    // The middle of a part in whose flames one stands with the feet at (x, y, z).
+    pub fn sears(&self, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
+        self.parts.iter().find(|p| p.sears(x, y, z)).map(|p| p.at)
+    }
+
+    // The thick smoke of a house about who stands with the feet at (x, y, z).
+    pub fn smoke_at(&self, x: f64, y: f64, z: f64) -> Option<usize> {
+        self.houses.iter().position(|h| h.smoke >= blaze::THICK && z > h.low_z - UNDER && z < h.spec.top() - 10.0 && housechange::over(&h.spec, x, y, 0.0))
     }
 
     pub fn house(&self, lot: (f64, f64)) -> Option<&House> {
@@ -227,6 +264,11 @@ impl Blaze {
                 m.long(p.at[2]);
                 m.long(p.heat);
                 m.long(p.age);
+            }
+        }
+        for h in self.houses.iter() {
+            if h.smoke > 0.0 {
+                m.long(h.smoke);
             }
         }
     }
@@ -438,6 +480,11 @@ impl Survival {
     // What burns within `wide` of a place gets `share` of the warmth that sets it alight, at once; what is behind a wall of brick or plaster hardly any
     // of it. For everything that is hot and no part itself: burning petrol, a campfire, an explosion.
     pub fn warm(&mut self, world: &World, at: [f64; 3], wide: f64, share: f64) {
+        self.warm_by(world, at, wide, share, false);
+    }
+
+    // The same. `small`: by a campfire or a zombie, which a tree gets nothing from through its crown: only at its trunk.
+    fn warm_by(&mut self, world: &World, at: [f64; 3], wide: f64, share: f64, small: bool) {
         if !self.mode.spreads {
             return;
         }
@@ -447,7 +494,11 @@ impl Survival {
             self.knows(world, p);
         }
         for p in near.iter() {
-            let within = p.off(at[0], at[1]) <= wide && p.at_height(at[2]);
+            let off = match p.what {
+                What::Thing { stuff: breaking::TREE, .. } if small => ((at[0] - p.at[0]) * (at[0] - p.at[0]) + (at[1] - p.at[1]) * (at[1] - p.at[1])).sqrt() - 10.0,
+                _ => p.off(at[0], at[1]),
+            };
+            let within = off <= wide && p.at_height(at[2]);
             let house = p.lot().and_then(|l| self.blaze.house(l)).copied();
             let shell = match house {
                 Some(h) if !h.wooden && !housechange::over(&h.spec, at[0], at[1], 0.0) => blaze::SHELL,
@@ -480,6 +531,7 @@ impl Survival {
                 }
             }
         }
+        self.blaze_hot(s, world);
         if !self.blaze.any() {
             return;
         }
@@ -496,29 +548,141 @@ impl Survival {
         self.blaze_catches(world);
         self.blaze_ends(world);
         self.blaze_walls(world, s.dt);
-        self.blaze_smoke(s.dt);
+        self.blaze_smoke(world, s.dt);
         self.blaze_forgets();
     }
 
-    // The houses fill with smoke, and it goes again.
-    fn blaze_smoke(&mut self, dt: f64) {
+    // What is hot of itself and no part: campfires, zombies that burn, cars that burn. And what burns beside a car or a gas bottle harms it.
+    fn blaze_hot(&mut self, s: &Step, world: &World) {
+        self.blaze.tick = self.blaze.tick.wrapping_add(1);
+        let tick = self.blaze.tick;
+        let beat = BEAT as f64 * s.dt;
+        if tick % BEAT == 0 {
+            for k in 0..self.craft.props.len() {
+                let p = self.craft.props[k];
+                if p.kind == craft::PROP_CAMPFIRE && p.on {
+                    self.warm_by(world, [p.x, p.y, p.z + 5.0], blaze::CAMP_REACH, beat * blaze::CAMP_GIVES, true);
+                }
+            }
+            if let Some(c) = s.cars {
+                for car in c.harmed(self.player.x, self.player.y, LEFT).iter() {
+                    if car.dead >= 0.0 && car.dead < crash::BURNS {
+                        self.warm(world, [car.x, car.y, car.z + 20.0], blaze::CAR_REACH, beat * blaze::CAR_GIVES);
+                    }
+                }
+            }
+        }
+        // (each zombie in its own step)
+        for i in 0..self.foes.list.len() {
+            let z = self.foes.list[i];
+            if (tick.wrapping_add(i as u32)) % BEAT == 0 && z.alive() && z.burn > 0.0 {
+                self.warm_by(world, [z.x + z.face_x * 20.0, z.y + z.face_y * 20.0, z.z + 30.0], 20.0, beat * blaze::ZOMBIE_GIVES, true);
+            }
+        }
+        if tick % SECOND == 0 && self.blaze.parts.iter().any(|p| p.alight()) {
+            self.blaze_cars(world);
+            self.blaze_sets_off(world);
+        }
+    }
+
+    // A car beside what burns high loses its condition (game.rs hands this to Cars with what blasts have done to them).
+    fn blaze_cars(&mut self, world: &World) {
+        let mut found: Vec<(f64, f64)> = Vec::new();
+        let mut near: Vec<Obstacle> = std::mem::replace(&mut self.scratch, Vec::new());
+        for p in self.blaze.parts.iter() {
+            if !p.alight() || p.vigour() < 0.5 {
+                continue;
+            }
+            world.obstacles_near(p.at[0], p.at[1], p.half.0.max(p.half.1) + 140.0, &mut near);
+            for o in near.iter() {
+                if o.kind != KIND_CAR || !p.at_height(o.z0 + 20.0) || found.contains(&(o.x, o.y)) {
+                    continue;
+                }
+                // (the point of the car nearest to the part)
+                let q = p.nearest(o.x, o.y);
+                let (dx, dy) = (q.0 - o.x, q.1 - o.y);
+                let u = (dx * o.ux + dy * o.uy).max(-o.hu).min(o.hu);
+                let v = (dy * o.ux - dx * o.uy).max(-o.hv).min(o.hv);
+                if p.off(o.x + u * o.ux - v * o.uy, o.y + u * o.uy + v * o.ux) <= 40.0 {
+                    found.push((o.x, o.y));
+                }
+            }
+        }
+        self.scratch = near;
+        for (x, y) in found {
+            self.blasts.cars.push((x, y, blaze::CAR_LOSES, 0));
+        }
+    }
+
+    // The houses fill with smoke, and it goes again; who stands up in it loses health.
+    fn blaze_smoke(&mut self, world: &World, dt: f64) {
+        self.blaze.airs -= dt;
+        let looks = self.blaze.airs <= 0.0;
+        if looks {
+            self.blaze.airs = AFRESH;
+        }
         for k in 0..self.blaze.houses.len() {
             let lot = (self.blaze.houses[k].spec.lcx, self.blaze.houses[k].spec.lcy);
             let mut n = 0;
             let mut low = u8::MAX;
+            let mut low_z = 0.0;
             for p in self.blaze.parts.iter() {
                 if let (What::Room { lot_x, lot_y, floor, .. }, true) = (p.what, p.alight()) {
                     if (lot_x, lot_y) == lot {
                         n += 1;
-                        low = low.min(floor);
+                        if floor < low {
+                            low = floor;
+                            low_z = p.at[2];
+                        }
                     }
                 }
             }
+            if looks {
+                self.blaze.houses[k].airy = airy(world, &self.blaze.houses[k].spec);
+            }
             let h = &mut self.blaze.houses[k];
-            h.smoke = blaze::smokes(h.smoke, n, dt);
+            h.smoke = blaze::smokes(h.smoke, if h.airy { 0 } else { n }, dt);
             if n > 0 {
                 h.low = low;
+                h.low_z = low_z;
             }
+        }
+        self.blaze_chokes(dt);
+    }
+
+    // Smoke takes so much each second from who stands upright in it; who sneaks or lies is under it. Zombies do not mind it.
+    fn blaze_chokes(&mut self, dt: f64) {
+        let p = self.player;
+        let low = p.sneaking || self.lying || p.low > 0.5;
+        let mine = if self.dead || low || !p.on_foot { None } else { self.blaze.smoke_at(p.x, p.y, p.z) };
+        match mine {
+            Some(k) => {
+                if !self.blaze.houses[k].told {
+                    self.blaze.houses[k].told = true;
+                    self.fort_say("smoke: get down");
+                }
+                self.blaze.choke += dt;
+                if self.blaze.choke >= 1.0 {
+                    self.blaze.choke -= 1.0;
+                    self.hurt_player_by(Blow::Fire, blaze::SMOKE, [p.x, p.y, p.z], false);
+                }
+            }
+            None => self.blaze.choke = 0.0,
+        }
+        self.blaze.others += dt;
+        if self.blaze.others < 1.0 {
+            return;
+        }
+        self.blaze.others -= 1.0;
+        let mut choking: Vec<(u32, [f64; 3])> = Vec::new();
+        for n in self.npcs.list.iter() {
+            let q = n.place();
+            if !n.dead && !n.aloft() && n.crouch <= 0.5 && self.blaze.smoke_at(q[0], q[1], q[2]).is_some() {
+                choking.push((n.id, q));
+            }
+        }
+        for (id, q) in choking {
+            self.npc_wounded(id, blaze::SMOKE, false, 0, q);
         }
     }
 
@@ -815,6 +979,30 @@ impl Survival {
         let n = self.blaze.parts.iter().filter(|q| q.age < 0.0 && q.heat >= 1.0).count();
         if n == 0 { "nothing there burns".to_string() } else { format!("{} catch fire", n) }
     }
+}
+
+// Does smoke get out of this house: is so much of its outer walls or of its roof open?
+fn airy(world: &World, spec: &HouseSpec) -> bool {
+    if world.doors.roofs.iter().filter(|h| h.is_of(spec)).count() >= HOLES {
+        return true;
+    }
+    let (i, k) = match home_of(world, (spec.lcx, spec.lcy)) {
+        Some(h) => h,
+        None => return false,
+    };
+    let held = world.slots[i].open[k].held(&world.doors);
+    let (mut whole, mut all) = (0, 0);
+    for side in held.iter() {
+        whole += side.0 as u32;
+        all += side.1 as u32;
+    }
+    all > 0 && (whole as f64) <= HOLDS * all as f64
+}
+
+// Is who stands with the feet at (x, y, z) in water, deep enough to put out what burns on them?
+pub(crate) fn wades(world: &World, x: f64, y: f64, z: f64) -> bool {
+    let deep = world.water_over(x, y);
+    deep > WADES && z < world.footing(x, y) + deep - WADES
 }
 
 // Is this place of the plan in the part of a house at (i, j)? (For who draws or asks.)

@@ -28,6 +28,17 @@ pub const SHELL: f64 = 0.12; // of the warmth outside this gets in through the w
 pub const SOOT: f64 = 40.0; // seconds after which a part of a house is black, and does not burn a second time
 const BURNT: f64 = 0.5; // of its part's time, after which the first pieces of a wooden wall have burnt through
 
+pub const CAMP_REACH: f64 = 33.0; // a campfire warms what is within a metre of it,
+pub const CAMP_GIVES: f64 = 1.0 / 27.0; // each second with so much of what sets that alight: after about a minute, as it has to beat the cooling
+pub const ZOMBIE_GIVES: f64 = 1.0 / 4.0; // what a zombie that burns stands at or beats on catches in about four seconds,
+pub const CAR_REACH: f64 = 80.0; // and what is so near the middle of a car that burns (about a metre from its sides)
+pub const CAR_GIVES: f64 = 1.0 / POOL; // as what stands in petrol does
+pub const BLAST_GIVES: f64 = 1.2; // what an explosion of petrol or gas reaches gets so much at once
+pub const CAR_LOSES: f64 = 1.0 / 25.0; // of a common car's condition a second, by a part that burns beside it
+
+pub const SEARS_BY: f64 = 10.0; // who stands this near a fence, a hedge or a length of a tree that burns is in it,
+pub const SEARS_BY_TREE: f64 = 40.0; // and this near the trunk of a tree
+
 pub const MOST: usize = 160; // parts that burn at once,
 pub const HOUSES: usize = 3; // and houses; what is over that waits
 pub const SPARE: usize = 1000; // with no more changes than these left in a world nothing more catches outdoors

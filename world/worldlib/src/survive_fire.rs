@@ -8,6 +8,7 @@ use survival::item;
 
 use crate::shapes::prism;
 use crate::survive::{Blow, EventKind, Step, Survival};
+use crate::survive_blaze::wades;
 use crate::world::World;
 
 const SPEED: f64 = 620.0; // units a second as it leaves the hand,
@@ -59,11 +60,12 @@ pub struct Fires {
     pub burning: Vec<Fire>,
     wait: f64,
     scorch: f64,
+    others: f64, // the same for everybody who is not the player
 }
 
 impl Fires {
     pub fn new() -> Fires {
-        Fires { flying: Vec::new(), burning: Vec::new(), wait: 0.0, scorch: 0.0 }
+        Fires { flying: Vec::new(), burning: Vec::new(), wait: 0.0, scorch: 0.0, others: 0.0 }
     }
 }
 
@@ -123,10 +125,39 @@ impl Survival {
         self.fires.scorch -= s.dt;
         if self.player.on_foot && !self.dead && self.fires.scorch <= 0.0 {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
-            if let Some(f) = self.in_fire(x, y, z) {
+            // (burning petrol, or a part that burns: water puts out only the latter)
+            let at = match self.in_fire(x, y, z) {
+                Some(f) => Some([f.x, f.y, f.z]),
+                None => self.blaze.sears(x, y, z).filter(|_a| !wades(world, x, y, z)),
+            };
+            if let Some(at) = at {
                 self.fires.scorch = SCORCH_EVERY;
-                self.hurt_player_by(Blow::Fire, SCORCH, [f.x, f.y, f.z], false);
+                self.hurt_player_by(Blow::Fire, SCORCH, at, false);
             }
+        }
+        self.burn_people(world, s.dt);
+    }
+
+    // People who are not players are burnt by what burns as the player is.
+    fn burn_people(&mut self, world: &World, dt: f64) {
+        self.fires.others -= dt;
+        if !self.blaze.any() || self.fires.others > 0.0 {
+            return;
+        }
+        let mut burnt: Vec<(u32, [f64; 3])> = Vec::new();
+        for n in self.npcs.list.iter() {
+            let p = n.place();
+            if !n.dead && !n.aloft() && !wades(world, p[0], p[1], p[2]) {
+                if let Some(at) = self.blaze.sears(p[0], p[1], p[2]) {
+                    burnt.push((n.id, at));
+                }
+            }
+        }
+        if burnt.len() > 0 {
+            self.fires.others = SCORCH_EVERY;
+        }
+        for (id, at) in burnt {
+            self.npc_wounded(id, SCORCH, false, 0, at);
         }
     }
 
@@ -163,10 +194,14 @@ impl Survival {
                 }
                 continue;
             }
-            if self.in_fire(z.x, z.y, z.z).is_some() {
+            if self.in_fire(z.x, z.y, z.z).is_some() || self.blaze.sears(z.x, z.y, z.z).is_some() {
                 z.burn = ALIGHT;
             }
             if z.burn <= 0.0 {
+                continue;
+            }
+            if wades(world, z.x, z.y, z.z) {
+                self.foes.list[i].burn = 0.0;
                 continue;
             }
             z.burn -= dt;
