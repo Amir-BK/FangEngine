@@ -1172,8 +1172,17 @@ impl Stage {
             }
             let car = CarState { speed: r.speed, ..CarState::at(r.at[0], r.at[1], r.angle) };
             let mut knocks: Vec<Knock> = Vec::new();
-            if let Burst::Through(speed) = crashing::burst(world, &car, self.scene.vehicles[v].looks[0], r.at[2], dt, &[], &mut knocks) {
-                r.speed = speed.max(r.speed * 0.6);
+            match crashing::burst(world, &car, self.scene.vehicles[v].looks[0], r.at[2], dt, &[], &mut knocks) {
+                Burst::Through(speed) => r.speed = speed.max(r.speed * 0.85),
+                Burst::Holds(mut wears) => {
+                    // (it cannot stop where its path goes on: what would hold gives way too)
+                    for k in wears.iter_mut() {
+                        k.part = crashing::ALL;
+                    }
+                    crashing::wear(world, &wears, &mut knocks);
+                    r.speed *= 0.85;
+                }
+                Burst::Clear => {}
             }
             s.knocked(world, &knocks);
         }

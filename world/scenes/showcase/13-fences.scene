@@ -1,17 +1,17 @@
-# A police car after a pickup, straight through the gardens of the town: the game's own breaking, planks and all. 10 s.
+# A police car after a pickup, straight through the gardens of the town: the game's own breaking, planks and all. 9 s.
 island dead-signal km 10
 origin town
 time 17:00
 weather clear
-length 10
+length 9.2
 path a 75 -125, 110 -125, 170 -125
-path b 60 -125, 110 -125, 158 -125
+path b 48 -125, 110 -125, 158 -125
 vehicle v1 pickup at 75 -125 paint 1
-vehicle v2 police at 60 -125
+vehicle v2 police at 48 -125
 person p1 in v1
 person p2 in v2
 at 0 v1 drive a speed 80 through
-at 0 v2 drive b speed 80 through
+at 0 v2 drive b speed 62 through
 shot 0 to 3.5 ride v1 -10 3 3 look v1 lens 24
-shot 3.5 to 6 at 127 -121.5 up 1.5 look 110 -125 up 1 lens 22
-shot 6 to 10 ride v1 -9 -3 3 look v1 lens 24
+shot 3.5 to 7.4 at 122.5 -128.6 up 1.5 look 110 -125 up 1 lens 22
+shot 7.4 to 9.2 ride v1 -10 2 3.2 look v1 lens 24

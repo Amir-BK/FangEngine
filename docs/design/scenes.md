@@ -94,7 +94,7 @@ Where no shot is, the last one holds, or the player has his eyes back. Shots may
 **A camera does not go through the ground and does not tremble.** Its path is told by a few points; where the ground between them is higher it is lifted, softly, so that it keeps over half of the height its points have (the log says by how much).
 With whom it rides or looks at it goes by a spring, not by every bump of the road and every turn of a head. `shake` turns it, it never moves it. `build/stagecheck-rustc --things FILE.scene X Y R` lists the houses, and what a car can go through, within R metres of a place. `bash tools/wsl.sh tools/check-camera.sh` measures each shot: the lowest place over the ground, and the trembling in mm.
 
-**A car goes through** garden and farm fences (not the airfield's wire), benches, bins, lamps, young trees and sheds, with planks flying, as in the game; through anything else as if it were not there. `at T NAME crash` (an aircraft): the first thing it touches from then on ends its flight.
+**A car goes through** garden and farm fences (not the airfield's wire), benches, bins, lamps, young trees and sheds, with planks flying, as in the game; trees it can fell fall to the side, and the walls of a house within reach (below) break before it, brick too, for it cannot stop. `at T NAME crash` (an aircraft): the first thing it touches from then on ends its flight.
 
 Who is sent into deep water swims. A wake is drawn for one boat or swimmer, the nearest as the shot begins. `LOG=1` lists the marks of the island in metres of the scene.
 
@@ -145,7 +145,7 @@ Try with `SHEET=1`, look at a part with `OFFLINE=1 FROM=.. TO=..`, and take the 
 
 ## The showcase
 
-`world/scenes/showcase/` is the film of what the engine can do, as fourteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films
+`world/scenes/showcase/` is the film of what the engine can do, as sixteen scenes that are filmed and cut separately. `SHEET=1 bash tools/reel.sh world/scenes/showcase` films
 them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes/showcase 05 ferry`) only those. **Game** is what the game does by itself, only looked at; **staged** is told by the scene.
 
 | Scene | Shows | How | Waits for |
@@ -162,20 +162,20 @@ them all quickly and joins them (about 6 min); with words (`reel.sh world/scenes
 | `10-placing` | houses, trees and a car placed live | the editor's commands | |
 | `11-bicycles` | three bicycles | staged | characters |
 | `12-port` | port, crane, lighthouse at evening | staged camera, the game's island | |
-| `13-fences` | three cars through the airfield's fence | staged drive, the game's breaking | |
-| `14-crash` | an aeroplane into a house, which comes down | staged flight; the blast and the collapse are the game's | explosives, houses that come down |
-| not written | trees felled, a car into a living room, fire, a siege | game | the destruction branches |
+| `02-people` | four people from near | staged walk | characters |
+| `13-fences` | a police car after a pickup, through gardens | staged drive, the game's breaking | |
+| `14-crash` | an aeroplane into a house, which comes down | staged flight; the blast and the collapse are the game's | explosives |
+| `15-walls` | a pickup in by one wall of a house, out by another | staged drive, the game's breaking | |
+| `16-charges`, `17-fire` (branch `film-test`) | a street brought down; a house that burns by night | game | explosives, fire |
+| not written | trees felled, a siege, animals | game | sieges |
 
 Waits for "characters": it can be filmed today, but the new figures (branch `faces`) will replace those in it.
 
 ### Destruction
 
-What the branches have (`docs/design/destruction.md` there), and how a scene gets it when they are merged:
-
-- **The crash.** `Stage::runs_into` finds the moment and the place; there `Survival::blast(world, CHARGE, at, 0)` is to be called (the plan: an aircraft that crashes is as strong as a charge, and its wreck burns). Walls near it break by the game's rules.
-- **The collapse.** A house comes down by its own rule when enough of it is gone. If one blast is not enough for the shot, `at T do raze ...` a second later brings it down (the console's word there); `boom` is an explosion without an aircraft.
+- **The crash.** `Stage::runs_into` finds the moment and the place. When explosives are merged, `s.blast(world, survival::blast::CRASH, [x, y, z], 0)` goes there, and the aircraft is no longer drawn (`film-test` has both).
+- **The collapse.** One crash does not bring a block of flats down: `at T do raze {X Y} cracks` a second later does (master has that word). `do boom charge {X Y}` and `do burn {X Y} wide W` come with explosives and fire.
 - **The camera** stands outside the dust: about 45 m off, and the shot holds 10 s after the blow. Rooms and walls that break exist only within about 100 m of the camera (420 m with `OFFLINE=1`).
-- **Cars into walls** need `survive_crash::burst` in the same function, beside the fences.
 
 ## Later
 

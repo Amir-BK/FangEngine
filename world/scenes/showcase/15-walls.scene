@@ -1,0 +1,13 @@
+# A pickup goes through a house: in by one wall, out by another. 12 s.
+island dead-signal km 10
+origin town
+time 16:30
+weather clear
+length 12
+path a -172 -111.3, -118 -111.3, -80 -111.3
+vehicle v1 pickup at -172 -111.3 paint 1
+person p1 in v1
+at 0 v1 drive a speed 85 through
+shot 0 to 4.4 ride v1 -9 3 2.6 look v1 lens 24
+shot 4.4 to 7.2 at -126 -101 up 1.8 look -118 -110.5 up 1.2 lens 20
+shot 7.2 to 12 at -83 -102 up 2.2 look -97 -111 up 1.4 lens 22
