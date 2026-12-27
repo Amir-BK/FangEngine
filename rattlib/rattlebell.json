@@ -1,0 +1,13 @@
+{
+  "name": "rattlib",
+  "version": "0.1.0",
+  "description": "A small 2D and 3D game library for programs that cannot see the screen: draw by name, run a script of key presses, read what is visible as text. Same script, same text and pixels. Proved memory-safe. No window in this package.",
+  "license": "MIT",
+  "repository": "https://github.com/Amir-BK/FangEngine",
+  "keywords": ["game", "agents", "testing", "2d", "3d", "headless", "deterministic"],
+  "root": "src/lib.rs",
+  "rattle": "rattle-foundation@0.1.0-preview.3",
+  "dependencies": {
+    "fang": { "path": "../fang", "version": "^0.1.0" }
+  }
+}
