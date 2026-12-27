@@ -566,11 +566,11 @@ pub fn line_of(h: &Home) -> String {
 }
 
 // The k-th player who has come is put as the k-th of `plan` says: `car:T` or `bike:T` beside such a one in town T (0 is the nearest to the
-// landing), `busy:T` beside a car among many houses in that one or the next three, `foot:T` a few steps from where the player before is, `in:T` where a parked car stands. `hits:T`: a car that runs into something,
+// landing), `busy:T` beside a car among many houses in the T-th of the larger towns or the next three, `foot:T` a few steps from where the player before is, `in:T` where a parked car stands. `hits:T`: a car that runs into something,
 // driven straight ahead; `falls:T`: a bicycle from which one comes off who pedals hard straight ahead (in town T or one of the next).
 fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
     let mut check = Check::new();
-    let mids = horde::middles(&world);
+    let (mids, crowds) = (horde::middles(&world), horde::crowded(&world));
     let mut spots: Vec<(f64, f64, f64)> = Vec::new();
     let mut list = String::new();
     for what in plan {
@@ -580,7 +580,7 @@ fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
         let found = match word {
             "car" => find(&mut world, town, CAR, &|w, s| runway(w, s, &mut Vec::new()) >= 250.0),
             // (among many houses, where many of the dead live: the most that a car in one of these towns has about it)
-            "busy" => [24, 18, 12, 6].iter().find_map(|&n| (first..first + 4).find_map(|t| find(&mut world, mids[t], CAR, &|w, s| houses_round(w, s) >= n && runway(w, s, &mut Vec::new()) >= 250.0))),
+            "busy" => [24, 18, 12, 6].iter().find_map(|&n| (first..first + 4).find_map(|t| find(&mut world, crowds[t], CAR, &|w, s| houses_round(w, s) >= n && runway(w, s, &mut Vec::new()) >= 250.0))),
             "bike" => find(&mut world, town, BIKE, &|_, _| true),
             "in" => find(&mut world, town, CAR, &|_, _| true),
             // (a car with some room ahead of it, in this town or one of the next, and not one that somebody has already)
@@ -956,7 +956,7 @@ fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     // (for 10 s after one has come no zombie takes notice)
     g.run(11.0);
     let thuds = |w: &Wheel| w.heard.iter().filter(|h| h.0 == 5).count();
-    let (end_by, mut choose_at) = (g.now() + 75.0, 0.0);
+    let (mut end_by, mut choose_at) = (g.now() + 75.0, 0.0);
     while g.now() < end_by && (thuds(&g.all[0]) == 0 || thuds(&g.all[1]) == 0) {
         if g.now() >= choose_at && thuds(&g.all[0]) == 0 {
             choose_at = g.now() + 0.4;
@@ -965,7 +965,10 @@ fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
                 for (&id, t) in g.all[0].stands.iter() {
                     world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2], z: t.tilt.0, pitch: t.tilt.1, roll: t.tilt.2 });
                 }
+                let from = g.now();
                 let (ahead, aside) = toward(&mut world, &ride, &seen);
+                // (the first time it loads the town, which takes half a minute on a busy machine)
+                end_by += g.now() - from;
                 g.all[0].keys = (ahead, aside, 0, 0);
             } else if g.all[0].ride.is_none() {
                 // (the first Ride comes with the first key)
