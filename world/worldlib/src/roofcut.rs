@@ -156,7 +156,7 @@ fn split(poly: &Vec<P>, p: (f64, f64), q: (f64, f64)) -> (Vec<P>, Vec<P>) {
 }
 
 // Twice the area of a flat piece.
-fn size(poly: &Vec<P>) -> f64 {
+fn size(poly: &[P]) -> f64 {
     let mut sum = [0.0f64; 3];
     for k in 1..poly.len().max(1) - 1 {
         let (a, b, c) = (poly[0], poly[k], poly[k + 1]);
@@ -501,7 +501,7 @@ fn fallen(b: &Batch, fr: &Frame, r: &Roof, torn: &Vec<Torn>, first: usize) -> Ve
 fn put(b: &mut Batch, fr: &Frame, poly: &Vec<P>, colour: Color) {
     for n in 2..poly.len() {
         let (p, q, c) = (poly[0], poly[n - 1], poly[n]);
-        if size(&vec![p, q, c]) > 0.05 {
+        if size(&[p, q, c]) > 0.05 {
             b.add_tri_pts(fr.at(p[0], p[1], p[2]), fr.at(q[0], q[1], q[2]), fr.at(c[0], c[1], c[2]), colour);
         }
     }
@@ -731,7 +731,8 @@ fn edge(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn,
 }
 
 // Broken tiles and the ends of boards along the edge: some stick out over the hole, some stand up.
-fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn, away: &[Shape]) {
+// `raised`: by so much higher than the first hole's, for where two holes meet.
+fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn, away: &[Shape], raised: f64) {
     let roof = pal.roofs[s.ri];
     let (ul, vl) = r.reach();
     let mut n = 0;
@@ -760,8 +761,8 @@ fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn
             let up = !board && pick < 0.13;
             let reach = if up { 2.0 + 3.0 * t.draw(k + 3) } else if board { 4.0 + 12.0 * t.draw(k + 3) } else { 3.0 + 8.0 * t.draw(k + 3) };
             let lift = if up { 6.0 + 6.0 * t.draw(k + 4) } else { -6.0 * t.draw(k + 4) * t.draw(k + 9) };
-            // (its top a hair over the tiles' and not as high as the next one's: no two faces in one plane)
-            let z = if board { 0.4 } else { r.thick() - 1.85 + 0.3 * t.draw(k + 11) };
+            // (its top a hair over the tiles' and not as high as the teeth that can reach it: no two faces in one plane)
+            let z = if board { 0.4 } else { r.thick() - 1.85 + 0.05 * (n % 7) as f64 + raised };
             let skew = (t.draw(k + 6) - 0.5) * 6.0;
             let thick = if board { 1.6 } else { 2.0 };
             let base = |v: (f64, f64)| -> P { [v.0 - inward.0 * 0.6, v.1 - inward.1 * 0.6, r.under(v.0, v.1) + z] };
@@ -1275,7 +1276,7 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, ctx: &Ctx, pal: &Pal,
             ceiling_edge(b, fr, pal, &r, t, &under, near);
         }
         if near {
-            teeth(b, fr, pal, s, &r, t, &away);
+            teeth(b, fr, pal, s, &r, t, &away, 0.35 * (i % 2) as f64);
             patches(b, fr, pal, &r, t, &away);
             if let Some(w) = walk {
                 floor_rubble(b, fr, pal, w, t);
