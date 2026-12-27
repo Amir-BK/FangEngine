@@ -1,5 +1,6 @@
 // logdraw - felled trees of the plain look (docs/design/destruction.md, "Trees"), in both renderers: a stump with a light top, and the log made
-// of boxes as a falling tree is (survive_debris.rs), leaning as far as it has come, without the lengths that have been taken. The branching
+// of boxes as a falling tree is (survive_debris.rs), leaning as far as it has come, without the lengths that have been taken; where it broke in two,
+// a few splinters stand out of each end. The branching
 // trees of the richer look are worldvk's (timberdraw.rs). Also the notch of an axe in a plain trunk.
 
 use fang::batch::Batch;
@@ -15,6 +16,19 @@ const FAR: f64 = 10000.0; // game units: farther off none is drawn
 const BARK: Color = Color { r: 98, g: 76, b: 56 };
 const WOOD: Color = Color { r: 196, g: 164, b: 118 };
 const UNDER: Color = Color { r: 150, g: 112, b: 70 };
+
+// The splinters where the trunk broke before its length `k`, out of the end at `h` of one `w` thick: the part below it reaches up (`up` 1), the
+// part above down (-1), and where one's is long the other's is short.
+fn torn(out: &mut Batch, at: &dyn Fn(f64, f64, f64) -> Vec3, l: &Log, k: u8, h: f64, w: f64, up: f64) {
+    let long = (l.thick(h) * 3.6).min(40.0);
+    let bits = l.x.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ l.y.to_bits().wrapping_add(k as u64);
+    let drawn = bits.wrapping_mul(0xff51_afd7_ed55_8ccd) >> 40;
+    for (i, (q, p)) in [(-0.55, 0.25), (0.5, -0.35), (0.1, 0.55)].iter().enumerate() {
+        let f = 0.25 + 0.75 * (((drawn >> (i * 8)) & 255) as f64) / 255.0;
+        let f = if up > 0.0 { f } else { 1.25 - f };
+        beam(out, at, h, h + up * long * f, w * 0.22, q * w, p * w, WOOD);
+    }
+}
 
 fn log(out: &mut Batch, l: &Log, ox: f64, oy: f64) {
     // the stump
@@ -39,11 +53,17 @@ fn log(out: &mut Batch, l: &Log, ox: f64, oy: f64) {
         let (h0, h1) = l.ends(k);
         let w = l.thick((h0 + h1) * 0.5) * 0.9;
         beam(out, &at, h0, h1, w, 0.0, 0.0, BARK);
-        // where it has been cut, the wood shows
-        if k == 0 || !l.has(k - 1) {
+        // where it has been cut, the wood shows; where it broke, it is torn
+        if k == l.first && k > 0 {
+            torn(out, &at, l, k, h0, w, -1.0);
+            beam(out, &at, h0 - 0.6, h0, w * 0.6, 0.0, 0.0, UNDER);
+        } else if k == 0 || !l.has(k - 1) {
             beam(out, &at, h0 - 0.6, h0, w * 0.85, 0.0, 0.0, WOOD);
         }
-        if k + 1 < l.n && !l.has(k + 1) {
+        if k + 1 == l.end && l.end < l.n {
+            torn(out, &at, l, k + 1, h1, w, 1.0);
+            beam(out, &at, h1, h1 + 0.6, w * 0.6, 0.0, 0.0, UNDER);
+        } else if k + 1 < l.n && !l.has(k + 1) {
             beam(out, &at, h1, h1 + 0.6, w * 0.85, 0.0, 0.0, WOOD);
         }
     }

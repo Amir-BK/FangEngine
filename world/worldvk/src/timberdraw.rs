@@ -1,7 +1,8 @@
 // timberdraw - how felled trees are drawn on the GPU (docs/design/destruction.md, "Trees"). A falling or lying tree is the shape it stood as,
 // turned about its foot by grove.vert, so it is the same tree with the same leaves: groves.rs draws it with the standing ones. Here is what goes
-// with that: where each one is this frame, the meshes made for one log alone (its stump, and the bark of a log with lengths missing), and as
-// plain triangles the cut faces with their rings, the splinters, the notch of an axe and the boxes of a plain tree (worldlib's logdraw.rs).
+// with that: where each one is this frame, the meshes made for one log alone (its stump, and the bark of a log with lengths missing or of a part
+// of a tree that broke), and as plain triangles the cut faces with their rings, the splinters, the torn ends where a trunk broke, the notch of an
+// axe and the boxes of a plain tree (worldlib's logdraw.rs).
 
 use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
@@ -13,6 +14,7 @@ use worldlib::game::Game;
 use worldlib::grove::GroveTree;
 use worldlib::logdraw;
 use worldlib::logs::{Log, Notch};
+use worldlib::skydive;
 
 use crate::groves::vertices;
 
@@ -24,10 +26,15 @@ const BIRCH_LEAN: f32 = 0.15; // a birch leaning further than this has its marks
 const MARKED: f32 = 13.3; // and they are drawn this near (40 m)
 const LIFT: f32 = 0.065; // game units they lie off the bark (2 mm)
 const NEAR_BARK: f32 = 4.0; // heights from the camera up to which a whole log's bark has every twig (groves.rs has the same)
+const COARSE_BARK: usize = 2; // the level of bark that is quick to make
+const HANGS_DRAWN: f64 = 2.45; // a part that hangs more steeply is drawn so: the record's ground cannot be laid below one that points further down
+const RESTS: f64 = 24.0; // game units from the lower side of a trunk down to what it lies on, boughs between them
+const LONGEST: f32 = 40.0; // game units: the longest splinter where a trunk broke
 
 const WOOD: Color = Color { r: 206, g: 174, b: 126 };
 const RING: Color = Color { r: 166, g: 128, b: 84 };
 const HEART: Color = Color { r: 180, g: 138, b: 90 };
+const PALE: Color = Color { r: 224, g: 196, b: 148 }; // wood that has just been torn open
 const EDGE: Color = Color { r: 108, g: 80, b: 52 };
 const UNDER: Color = Color { r: 204, g: 168, b: 118 }; // the upper face of a notch
 const CREASE: Color = Color { r: 84, g: 56, b: 34 };
@@ -59,24 +66,33 @@ impl Pose {
         Pose { foot: foot, height: t.height * 0.01, spread: t.spread, turned: (cos(a), sin(a)), way: (1.0, 0.0), lean: 0.0, drop: 0.0, slope: 0.0, form: [0.0, 0.0], cut: 0, widest: 0, ground: 128, plain: 0.0 }
     }
 
-    // The tree `t` as the log `l` leans now. `slope`: of the ground along the way it falls; `widest`: of the trunk at the cut, tree heights.
-    fn felled(l: &Log, t: &GroveTree, slope: f32, widest: f32, ox: f64, oy: f64) -> Pose {
+    // The tree `t` as the log `l` leans now. `slope`: of the ground along the way it falls (of the part on the stump); `widest`: of the trunk at the
+    // cut, tree heights; `under`: what a part that broke off is pressed onto.
+    fn felled(l: &Log, t: &GroveTree, slope: f32, widest: f32, under: Option<Plane>, ox: f64, oy: f64) -> Pose {
         let mut p = Pose::stood(t, l.x, l.y, t.h as f64, ox, oy);
+        let (rim, way, mut lean) = l.stance();
+        if l.part > 0 {
+            lean = lean.min(HANGS_DRAWN);
+        }
         // (the way and the lean as the record can tell them, so that what is made here lies where the shader's leaves do)
-        let turn = atan2(l.uy as f32, l.ux as f32) * (4096.0 / (2.0 * PI));
+        let turn = atan2(way.1 as f32, way.0 as f32) * (4096.0 / (2.0 * PI));
         let code = ((turn + 4096.5) as u32 % 4096) as f32;
-        p.form[1] = code + ((l.lean() as f32) / PI).max(0.0).min(0.999);
+        p.form[1] = code + ((lean as f32) / PI).max(0.0).min(0.999);
         p.lean = (p.form[1] - code) * PI;
         let dir = code * (6.2831853 / 4096.0);
         p.way = (cos(dir), sin(dir));
-        p.ground = (slope * 100.0 + 128.5).max(0.0).min(255.0) as u8;
-        p.slope = ((p.ground as f32) - 128.0) * 0.01;
         p.cut = (l.cut + 0.5) as u8;
         p.plain = if t.species as usize == BIRCH { 1.0 } else { 0.0 };
         p.widest = (widest / BARK_REACH * 255.0 + 0.5).min(255.0) as u8;
-        // where the foot has gone: the tree turns over the rim of its stump
         let (s, c) = (sin(p.lean) as f64, cos(p.lean) as f64);
         let cut = p.cut as f64;
+        if l.part > 0 {
+            p.place_part(l, t, under, (rim, way, lean), ox, oy);
+            return p;
+        }
+        p.ground = (slope * 100.0 + 128.5).max(0.0).min(255.0) as u8;
+        p.slope = ((p.ground as f32) - 128.0) * 0.01;
+        // where the foot has gone: the tree turns over the rim of its stump
         let along = l.r - l.r * c - cut * s;
         let up = cut - cut * c + l.r * s;
         let (x, y) = (l.x + (p.way.0 as f64) * along, l.y + (p.way.1 as f64) * along);
@@ -88,6 +104,38 @@ impl Pose {
         p.form[0] = (t.turn as f32) + part;
         p.drop = (p.form[0] - (t.turn as f32) - 0.5) * 2.0;
         p
+    }
+
+    // The foot and the pressing of a part that broke off: the foot is where the shape's lies on the part's line, which may be far from the part.
+    fn place_part(&mut self, l: &Log, t: &GroveTree, under: Option<Plane>, stance: ([f64; 3], (f64, f64), f64), ox: f64, oy: f64) {
+        let (rim, way, lean) = stance;
+        // What rounding the way and the lean moves the part on the stump by is put into this one too, so that nothing jumps where they part.
+        let moved = |w: (f64, f64), s: f64, c: f64, cut: f64| -> [f64; 3] {
+            let along = l.r - l.r * c - cut * s;
+            [w.0 * along, w.1 * along, cut - cut * c + l.r * s]
+        };
+        let exact = l.line(rim, way, lean).point(-l.cut);
+        let drawn = moved((self.way.0 as f64, self.way.1 as f64), sin(self.lean) as f64, cos(self.lean) as f64, self.cut as f64);
+        let meant = moved(way, sin(lean as f32) as f64, cos(lean as f32) as f64, l.cut);
+        let x = exact[0] + drawn[0] - meant[0];
+        let y = exact[1] + drawn[1] - meant[1];
+        let z = exact[2] + drawn[2] - meant[2] + (t.h as f64 - l.z);
+        self.foot = Vec3::new(((x - ox) * 0.01) as f32, (z * 0.01) as f32, ((y - oy) * 0.01) as f32);
+        // How far the foot is above what the part is pressed onto. The record holds 1 either way: a part that is higher than that is in the air,
+        // and it, like one that hangs or only leans on an edge, has the plane laid as far below it as the record can.
+        let (mut ground, mut part) = (0u8, 0.998f32);
+        if let Some(q) = under {
+            let along = (x - q.x) * q.ux + (y - q.y) * q.uy;
+            let above = ((z - q.z - q.slope * along) * 0.01) as f32;
+            if above <= 0.996 {
+                ground = ((q.slope as f32) * 100.0 + 128.5).max(0.0).min(255.0) as u8;
+                part = (above * 0.5 + 0.5).max(0.0).min(0.998);
+            }
+        }
+        self.ground = ground;
+        self.slope = ((ground as f32) - 128.0) * 0.01;
+        self.form[0] = (t.turn as f32) + part;
+        self.drop = (self.form[0] - (t.turn as f32) - 0.5) * 2.0;
     }
 
     // A direction of the upright shape, turned and tilted.
@@ -127,27 +175,61 @@ impl Pose {
     }
 }
 
-// One felled tree of the branching kind, in view or near enough to throw a shadow.
+// What the lower side of a part that broke off lies on, as far as its boughs are laid flat on it: a plane that rises `slope` a unit of the way
+// (ux, uy), at the height `z` above (x, y).
+#[derive(Clone, Copy)]
+struct Plane {
+    x: f64,
+    y: f64,
+    ux: f64,
+    uy: f64,
+    z: f64,
+    slope: f64,
+}
+
+// One felled tree of the branching kind, or one part of it, in view or near enough to throw a shadow.
 pub struct Shown {
     pub pose: Pose,  // its log
-    pub stand: Pose, // and its stump: as the tree stood
+    pub stand: Pose, // and its stump: as the tree stood (only of part 0)
     pub tree: GroveTree,
     pub runs: Vec<(u8, u8)>, // from and to of each run of lengths that are there, in 250ths of the tree's height
     pub stump: Option<(MeshId, u32)>,
-    pub bark: Option<(MeshId, u32)>, // a log with lengths missing has a bark of its own
+    pub bark: Option<(MeshId, u32)>, // a log with lengths missing and a part of one that broke have a bark of their own,
+    pub own: bool,                   // and never the whole tree's
+    pub mid: Vec3,                   // the middle of what there is of it, renderer units,
+    pub reach: f32,                  // and about that a ball that holds it
     index: usize,                    // of it in world.logs,
     made: usize,                     // and of what is made for it
     level: usize,                    // of the bark its meshes are made of
+    skin: usize,                     // and the level its own bark has now, which its torn ends go by
+}
+
+// A log's bark with what is not there left out: its level, the lengths it has (of()), and the mesh with its vertices.
+#[derive(Clone, Copy)]
+struct Bark {
+    level: usize,
+    of: u64,
+    mesh: MeshId,
+    verts: u32,
+}
+
+// Which lengths of `l` there are, as a number: those that are gone, and where it begins and ends.
+fn of(l: &Log) -> u64 {
+    (l.gone as u64) | ((l.first as u64) << 16) | ((l.end as u64) << 24)
 }
 
 // What is made for one log, kept from frame to frame.
 struct Made {
     x: f64,
     y: f64,
-    slope: f32,
-    stump: Option<(usize, MeshId, u32)>,     // its level of bark, the mesh and its vertices
-    bark: Option<(usize, u16, MeshId, u32)>, // the same, and the lengths that are gone
-    faces: Option<(u64, Option<MeshId>)>,    // its cut faces, splinters and marks, as seen from the tree's foot, and what they were made for (asks)
+    part: u8,
+    slope: f32,                          // of the ground along the way it falls (part 0)
+    under: (u64, Option<Plane>),         // of a part that broke off: what it lies on, and where it was when that was looked for
+    stump: Option<(usize, MeshId, u32)>, // its level of bark, the mesh and its vertices
+    bark: Option<Bark>,
+    ahead: Vec<Bark>,                    // of one that is going to break: its two halves, made while it comes down
+    wood: (u64, Vec<Wood>),              // its torn ends, in the shape, and what they were made for
+    faces: Option<(u64, Option<MeshId>)>, // its cut faces, splinters and marks, as seen from the tree's foot, and what they were made for (asks)
 }
 
 pub struct Timber {
@@ -306,6 +388,366 @@ fn chance(state: &mut u32) -> f32 {
     h = (h ^ (h >> 16)).wrapping_mul(0x85eb_ca6b);
     h = (h ^ (h >> 13)).wrapping_mul(0xc2b2_ae35);
     ((h ^ (h >> 16)) >> 8) as f32 / 16777216.0
+}
+
+// The point of the trunk at the height `y` of the shape, the way `angle` from its middle, `share` of the way out to the bark.
+fn within(trunk: &Trunk, angle: f32, y: f32, share: f32) -> Vec3 {
+    let ring = ring_at(trunk, y);
+    let mid = middle(&ring);
+    let dir = (cos(angle), sin(angle));
+    let mut far = 0.0f32;
+    for k in 0..ring.len() {
+        let (p, q) = (ring[k] - mid, ring[(k + 1) % ring.len()] - mid);
+        let (ex, ez) = (q.x - p.x, q.z - p.z);
+        let den = dir.0 * ez - dir.1 * ex;
+        if den.abs() < 1.0e-9 {
+            continue;
+        }
+        let along = (p.x * ez - p.z * ex) / den;
+        let t = (p.x * dir.1 - p.z * dir.0) / den;
+        if along > 0.0 && t > -0.001 && t < 1.001 {
+            far = far.max(along);
+        }
+    }
+    Vec3::new(mid.x + dir.0 * far * share, y, mid.z + dir.1 * far * share)
+}
+
+// An angle from 0 to a full turn.
+fn turned_once(mut a: f32) -> f32 {
+    while a >= 2.0 * PI {
+        a -= 2.0 * PI;
+    }
+    while a < 0.0 {
+        a += 2.0 * PI;
+    }
+    a
+}
+
+// Where a trunk broke ("Trees that break"), in place of the flat face of a cut: wood torn along the grain. Over the trunk's cross section it is one
+// surface, drawn from the tree's foot and the boundary's number, and both parts end in it: where one has a long splinter the other has the hole for it.
+struct Tear {
+    at: f32,                     // the boundary's height in the shape
+    round: Vec<(f32, f32, f32)>, // round the bark by angle: the angle, how far above `at` the wood goes there, and its share of the radius
+    inner: Vec<(f32, f32)>,      // for each of those, how far above `at` on a ring inside, and on one further in
+    middle: f32,                 // and in the middle
+    low: f32,                    // the least of the heights round the bark,
+    high: f32,                   // and the most
+    long: f32,                   // the longest a splinter is, tree heights, as all the heights are
+    seed: u32,
+}
+
+// The torn end at the height `at` of the shape, where the part is `run` long from there. `unit`: one game unit, in tree heights.
+fn tear(trunk: &Trunk, at: f32, unit: f32, seed: u32, run: f32) -> Tear {
+    let ring = ring_at(trunk, at);
+    let mid = middle(&ring);
+    let mut radius = 0.0;
+    for p in ring.iter() {
+        radius += (*p - mid).length();
+    }
+    radius /= ring.len().max(1) as f32;
+    let long = (radius * 3.6).min(LONGEST * unit).min(run * 0.35).max(unit);
+    let mut state = seed;
+    // the side that tore last has the long splinters of the lower part, the other side those of the upper
+    let last = chance(&mut state) * 2.0 * PI;
+    let start = chance(&mut state) * 2.0 * PI;
+    let mut drawn: Vec<(f32, f32, f32)> = Vec::new();
+    const TEETH: usize = 10;
+    let slot = 2.0 * PI / (TEETH as f32);
+    for i in 0..TEETH {
+        let up = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let centre = start + slot * ((i as f32) + 0.2 * (chance(&mut state) - 0.5));
+        let wide = slot * (0.20 + 0.20 * chance(&mut state));
+        let side = cos(centre - last) * up;
+        let much = chance(&mut state);
+        let tall = long * if side > 0.3 { 0.65 + 0.35 * much } else if side > -0.4 { 0.25 + 0.35 * much } else { 0.10 + 0.20 * much };
+        let base = |state: &mut u32| -> f32 { long * 0.14 * (chance(state) * 2.0 - 1.0) };
+        let first = base(&mut state);
+        drawn.push((centre - wide, first, 1.0));
+        drawn.push((centre + wide * (chance(&mut state) - 0.5), up * tall, 0.90 + 0.16 * chance(&mut state)));
+        // some are split: a second point beside the first
+        if chance(&mut state) < 0.6 {
+            drawn.push((centre + wide * 0.55, up * tall * 0.30, 0.97));
+            drawn.push((centre + wide * 0.75, up * tall * (0.55 + 0.25 * chance(&mut state)), 1.0));
+        }
+        drawn.push((centre + wide, base(&mut state), 1.0));
+    }
+    let mut round: Vec<(f32, f32, f32)> = Vec::new();
+    for q in drawn.iter() {
+        let a = turned_once(q.0);
+        let mut i = 0;
+        while i < round.len() && round[i].0 < a {
+            i += 1;
+        }
+        round.insert(i, (a, q.1, q.2));
+    }
+    // and a point wherever the trunk has an edge, so that the bark under the rim meets the bark below it
+    let mut edges: Vec<(f32, f32, f32)> = Vec::new();
+    for p in ring.iter() {
+        let a = turned_once(atan2(p.z - mid.z, p.x - mid.x));
+        let n = round.len();
+        let mut i = 0;
+        while i < n && round[i].0 < a {
+            i += 1;
+        }
+        let (before, after) = (round[(i + n - 1) % n], round[i % n]);
+        let gap = turned_once(after.0 - before.0);
+        let t = if gap < 1.0e-5 { 0.0 } else { (turned_once(a - before.0) / gap).max(0.0).min(1.0) };
+        edges.push((a, before.1 + (after.1 - before.1) * t, before.2 + (after.2 - before.2) * t));
+    }
+    for q in edges.iter() {
+        let mut i = 0;
+        while i < round.len() && round[i].0 < q.0 {
+            i += 1;
+        }
+        round.insert(i, *q);
+    }
+    // inside it is broken off in steps
+    let mut inner: Vec<(f32, f32)> = Vec::new();
+    let (mut one, mut two) = (0.0, 0.0);
+    let mut left = 0;
+    for q in round.iter() {
+        if left == 0 {
+            left = 2 + (chance(&mut state) * 4.0) as usize;
+            one = long * 0.55 * (chance(&mut state) - 0.5);
+            two = long * 0.50 * (chance(&mut state) - 0.5);
+        }
+        left -= 1;
+        inner.push((q.1 * 0.35 + one, two));
+    }
+    let (mut low, mut high) = (0.0f32, 0.0f32);
+    for q in round.iter() {
+        low = low.min(q.1);
+        high = high.max(q.1);
+    }
+    let middle_ = long * 0.30 * (chance(&mut state) - 0.5);
+    Tear { at: at, round: round, inner: inner, middle: middle_, low: low, high: high, long: long, seed: state }
+}
+
+// One triangle of torn wood, its corners in the shape: a face of the broken surface, seen from above (`up` 1) or from below (-1), or (`up` 0) of a
+// thin splinter, seen from both sides.
+#[derive(Clone, Copy)]
+struct Wood {
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    up: f32,
+    col: Color,
+}
+
+// The torn wood `wood` as the tree is now.
+fn lay(out: &mut Vec<Vertex>, pose: &Pose, wood: &[Wood]) {
+    for w in wood.iter() {
+        let (b, c) = if w.up != 0.0 && (w.b - w.a).cross(w.c - w.a).y * w.up < 0.0 { (w.c, w.b) } else { (w.b, w.c) };
+        let (p, q, r) = (pose.place(w.a), pose.place(b), pose.place(c));
+        let n = (q - p).cross(r - p);
+        let length = n.length();
+        if length < 1.0e-9 {
+            continue;
+        }
+        let n = n * (1.0 / length);
+        if w.up != 0.0 {
+            out.push(corner(p, n, w.col));
+            out.push(corner(q, n, w.col));
+            out.push(corner(r, n, w.col));
+        } else {
+            triangle(out, p, q, r, n, w.col);
+            triangle(out, p, q, r, n * -1.0, w.col);
+        }
+    }
+}
+
+// The torn wood of `t`: the end of the part below it (`up` 1) or of the one above (-1). Far off only its rim and a middle.
+fn torn(out: &mut Vec<Wood>, trunk: &Trunk, t: &Tear, unit: f32, spread: f32, up: f32, near: bool) {
+    let n = t.round.len();
+    let at = |i: usize, share: f32, high: f32| -> Vec3 { within(trunk, t.round[i % n].0, t.at + high, share) };
+    let rim = |i: usize| -> Vec3 { at(i, t.round[i % n].2, t.round[i % n].1) };
+    let centre = middle(&ring_at(trunk, t.at + t.middle));
+    // the dark inner bark under the rim
+    let bark = |i: usize| -> Vec3 { at(i, t.round[i % n].2 * 0.86, t.round[i % n].1) };
+    // (the shade goes by the angle, in strips: the grain of one splinter)
+    let shade = |i: usize, ring: u32| -> Color {
+        let mut state = t.seed ^ (((i / 2) as u32).wrapping_mul(0x2545_f491)).wrapping_add(ring);
+        let c = chance(&mut state);
+        if ring == 2 {
+            if c < 0.4 { RING } else if c < 0.75 { HEART } else { WOOD }
+        } else if c < 0.45 {
+            PALE
+        } else if c < 0.85 {
+            WOOD
+        } else {
+            HEART
+        }
+    };
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (r0, r1) = (rim(i), rim(j));
+        let (e0, e1) = (bark(i), bark(j));
+        out.push(Wood { a: r0, b: r1, c: e1, up: up, col: EDGE });
+        out.push(Wood { a: r0, b: e1, c: e0, up: up, col: EDGE });
+        if !near {
+            out.push(Wood { a: e0, b: e1, c: centre, up: up, col: shade(i, 0) });
+            continue;
+        }
+        let (a0, a1) = (at(i, 0.58, t.inner[i].0), at(j, 0.58, t.inner[j].0));
+        let (b0, b1) = (at(i, 0.28, t.inner[i].1), at(j, 0.28, t.inner[j].1));
+        out.push(Wood { a: e0, b: e1, c: a1, up: up, col: shade(i, 0) });
+        out.push(Wood { a: e0, b: a1, c: a0, up: up, col: shade(i, 0) });
+        out.push(Wood { a: a0, b: a1, c: b1, up: up, col: shade(i, 1) });
+        out.push(Wood { a: a0, b: b1, c: b0, up: up, col: shade(i, 1) });
+        out.push(Wood { a: b0, b: b1, c: centre, up: up, col: shade(i, 2) });
+    }
+    if !near {
+        return;
+    }
+    let mut state = t.seed ^ if up > 0.0 { 0x5bd1_e995 } else { 0x2774_6c33 };
+    // fibres that stand out of the middle,
+    for _ in 0..7 {
+        let i = (chance(&mut state) * (n as f32)) as usize % n;
+        let share = 0.25 + 0.55 * chance(&mut state);
+        let base = if share < 0.45 { t.inner[i].1 } else { t.inner[i].0 } - up * 1.5 * unit;
+        let angle = t.round[i].0;
+        let a = within(trunk, angle, t.at + base, share);
+        let across = Vec3::new(-sin(angle), 0.0, cos(angle)) * (1.3 * unit / spread);
+        let tall = t.long * (0.30 + 0.45 * chance(&mut state));
+        let out_ = Vec3::new(cos(angle), 0.0, sin(angle)) * (tall * 0.18 * (chance(&mut state) - 0.3));
+        let col = if chance(&mut state) < 0.5 { PALE } else { WOOD };
+        out.push(Wood { a: a - across, b: a + across, c: a + out_ + Vec3::new(0.0, up * tall, 0.0), up: 0.0, col: col });
+    }
+    // and a few that stick out sideways
+    for _ in 0..3 {
+        let i = (chance(&mut state) * (n as f32)) as usize % n;
+        let angle = t.round[i].0;
+        let high = t.at + t.round[i].1.min(t.round[(i + 1) % n].1) - up * 3.0 * unit;
+        let a = within(trunk, angle - 0.16, high, 0.96);
+        let b = within(trunk, angle + 0.16, high, 0.96);
+        let skin_ = within(trunk, angle, high, 1.0);
+        let out_ = (skin_ - middle(&ring_at(trunk, high))) * (0.35 + 0.45 * chance(&mut state));
+        let tip = skin_ + out_ + Vec3::new(0.0, up * t.long * (0.35 + 0.35 * chance(&mut state)), 0.0);
+        out.push(Wood { a: a, b: b, c: tip, up: 0.0, col: WOOD });
+    }
+}
+
+// The bark between the flat level `flat`, where the shared mesh's was cut, and the ragged rim of a torn end, with the colour and the material that
+// the trunk's bark has there.
+fn collar(out: &mut Vec<Vert>, mesh: &TreeMesh, level: usize, t: &Tear, flat: f32) {
+    let trunk = &mesh.trunk[level];
+    let mut like: Option<Vert> = None;
+    let mut best = 1.0e9f32;
+    for v in mesh.bark[level][trunk.first..trunk.first + trunk.count].iter() {
+        let d = (v.pos.y - t.at).abs();
+        if d < best {
+            best = d;
+            like = Some(*v);
+        }
+    }
+    let like = match like {
+        Some(v) => v,
+        None => return,
+    };
+    let n = t.round.len();
+    let vert = |p: Vec3, angle: f32| -> Vert {
+        // (no radius told: the shader leaves the corner where it is)
+        Vert { pos: p, normal: Vec3::new(cos(angle), 0.0, sin(angle)), color: [like.color[0], like.color[1], like.color[2], 0], mat: like.mat }
+    };
+    for i in 0..n {
+        let (q, r) = (t.round[i], t.round[(i + 1) % n]);
+        let a = vert(within(trunk, q.0, flat, 1.0), q.0);
+        let b = vert(within(trunk, r.0, flat, 1.0), r.0);
+        let c = vert(within(trunk, r.0, t.at + r.1, r.2), r.0);
+        let d = vert(within(trunk, q.0, t.at + q.1, q.2), q.0);
+        for three in [[a, b, c], [a, c, d]] {
+            let face = (three[1].pos - three[0].pos).cross(three[2].pos - three[0].pos);
+            let flip = face.dot(three[0].normal + three[1].normal + three[2].normal) < 0.0;
+            out.push(three[0]);
+            out.push(three[if flip { 2 } else { 1 }]);
+            out.push(three[if flip { 1 } else { 2 }]);
+        }
+    }
+}
+
+// The number that draws the break of the tree at (x, y) before its length `k`.
+fn break_seed(x: f64, y: f64, k: u8) -> u32 {
+    let bits = x.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ y.to_bits();
+    (((bits >> 32) ^ bits) as u32) ^ (k as u32).wrapping_mul(0x6c07_8965).wrapping_add(0x1b87_3593)
+}
+
+// The torn ends of the run `r` of the lengths of `l`, of the shape whose finest trunk is `fine`: its lower one and its upper one, where it broke there.
+fn torn_ends(l: &Log, t: &GroveTree, fine: &Trunk, cut: f32, r: (f64, f64)) -> (Option<Tear>, Option<Tear>) {
+    let unit = 1.0 / t.height;
+    let (low, high) = (cut + (r.0 as f32) * unit, cut + (r.1 as f32) * unit);
+    let lower = if l.first > 0 && r.0 == l.low() { Some(tear(fine, low, unit, break_seed(l.x, l.y, l.first), high - low)) } else { None };
+    let upper = if l.end < l.n && r.1 == l.top() { Some(tear(fine, high, unit, break_seed(l.x, l.y, l.end), high - low)) } else { None };
+    (lower, upper)
+}
+
+// The bark of the lengths of `l` there are, in level `level`: cut flat where it was chopped, ragged where it broke.
+fn bark_of(l: &Log, t: &GroveTree, mesh: &TreeMesh, level: usize, cut: f32) -> Vec<Vert> {
+    let mut verts: Vec<Vert> = Vec::new();
+    for r in runs(l).iter() {
+        let (lower, upper) = torn_ends(l, t, &mesh.trunk[0], cut, *r);
+        let low = match &lower {
+            Some(q) => q.at + q.high,
+            None => cut + (r.0 as f32) / t.height,
+        };
+        let high = match &upper {
+            Some(q) => q.at + q.low,
+            None => if r.1 >= l.high - 0.5 { 2.0 } else { cut + (r.1 as f32) / t.height },
+        };
+        slice(&mesh.bark[level], low, high, &mut verts);
+        if let Some(q) = &lower {
+            collar(&mut verts, mesh, level, q, low);
+        }
+        if let Some(q) = &upper {
+            collar(&mut verts, mesh, level, q, high);
+        }
+    }
+    verts
+}
+
+// What the part `l` that broke off lies on in the end: the ground, what else its own lower side lies along (a roof, what was built), or nothing:
+// it hangs, or leans on an edge.
+fn lies_on(game: &Game, l: &Log) -> Option<Plane> {
+    let lie = l.in_the_end();
+    if lie.out < 0.3 {
+        return None;
+    }
+    let mut near = Vec::new();
+    let (mut grounded, mut held, mut ends) = (0, 0, 0);
+    let (mut s, mut g) = ([0.0f64; 5], [0.0f64; 5]);
+    for k in 0..5 {
+        let h = l.low() + (l.top() - l.low()) * (0.08 + 0.21 * (k as f64));
+        let at = lie.point(h);
+        let under = at[2] - l.thick(h) / lie.out;
+        s[k] = h * lie.out;
+        g[k] = game.world.footing(at[0], at[1]);
+        if under - g[k] < RESTS {
+            grounded += 1;
+        }
+        if under - skydive::floor(&game.world, at[0], at[1], at[2], &mut near).0 < RESTS {
+            held += 1;
+            ends |= if k < 2 { 1 } else if k > 2 { 2 } else { 0 };
+        }
+    }
+    if grounded >= 3 {
+        // the ground under it, as a straight line along it
+        let (mut ms, mut mg) = (0.0, 0.0);
+        for k in 0..5 {
+            ms += s[k] * 0.2;
+            mg += g[k] * 0.2;
+        }
+        let (mut over, mut under) = (0.0, 0.0);
+        for k in 0..5 {
+            over += (s[k] - ms) * (g[k] - mg);
+            under += (s[k] - ms) * (s[k] - ms);
+        }
+        let slope = if under > 1.0 { (over / under).max(-1.2).min(1.2) } else { 0.0 };
+        return Some(Plane { x: lie.x, y: lie.y, ux: lie.ux, uy: lie.uy, z: mg - slope * ms, slope: slope });
+    }
+    if held >= 3 && ends == 3 {
+        let slope = (lie.up / lie.out).max(-1.27).min(1.27);
+        return Some(Plane { x: lie.x, y: lie.y, ux: lie.ux, uy: lie.uy, z: lie.z - l.thick(l.low()) / lie.out, slope: slope });
+    }
+    None
 }
 
 // One of a birch's marks, at the height `y` of the shape and about the angle `turn`: a thin lens `wide` radians round, `thick` game units
@@ -545,26 +987,98 @@ impl Timber {
         }
     }
 
-    // Where the felled trees are this frame, and the meshes that are needed for them: every stump at once, at most one chopped log's bark.
+    fn release(gpu: &mut Gpu, m: Made) {
+        if let Some((_, id, _)) = m.stump {
+            gpu.release_mesh(id);
+        }
+        if let Some(b) = m.bark {
+            gpu.release_mesh(b.mesh);
+        }
+        for b in m.ahead.iter() {
+            gpu.release_mesh(b.mesh);
+        }
+        if let Some((_, Some(id))) = m.faces {
+            gpu.release_mesh(id);
+        }
+    }
+
+    // The bark of `l` in level `level`, made and on the card.
+    fn bark_mesh(&mut self, gpu: &mut Gpu, l: &Log, t: &GroveTree, s: usize, level: usize, cut: f32) -> Option<Bark> {
+        let verts = bark_of(l, t, &self.shapes[s].2, level, cut);
+        match self.upload(gpu, &verts) {
+            Some((mesh, n)) => Some(Bark { level: level, of: of(l), mesh: mesh, verts: n }),
+            None => None,
+        }
+    }
+
+    // One that was made ahead of the break for just these lengths of the tree at (x, y), if there is one.
+    fn made_ahead(&mut self, x: f64, y: f64, of: u64) -> Option<Bark> {
+        for m in self.made.iter_mut() {
+            if m.x != x || m.y != y {
+                continue;
+            }
+            for i in 0..m.ahead.len() {
+                if m.ahead[i].of == of {
+                    return Some(m.ahead.remove(i));
+                }
+            }
+        }
+        None
+    }
+
+    // The torn wood of the part shown as number `i`, with its splinters where it is near: made anew only when what that depends on changes. (Asked
+    // only when its faces are made: asks() sees all of it.)
+    fn tear_wood(&mut self, game: &Game, i: usize) {
+        let shown = &self.shown[i];
+        let l = game.world.logs.list[shown.index];
+        if l.whole() {
+            return;
+        }
+        let (k, t, level, pose) = (shown.made, shown.tree, shown.skin, shown.pose);
+        let shape = match self.shapes.iter().find(|x| x.0 == t.species && x.1 == t.variant) {
+            Some(x) => &x.2,
+            None => return,
+        };
+        let unit = 1.0 / t.height;
+        let cut = (pose.cut as f32) / t.height;
+        let near = |y: f32| -> bool { (pose.place(Vec3::new(0.0, y, 0.0)) - game.cam_pos).length() < NEAR };
+        let parts = runs(&l);
+        let mut sum: u64 = 0xcbf2_9ce4_8422_2325;
+        sum = (sum ^ of(&l)).wrapping_mul(0x0100_0000_01b3);
+        sum = (sum ^ (level as u64)).wrapping_mul(0x0100_0000_01b3);
+        for r in parts.iter() {
+            let bits = if near(cut + (r.0 as f32) * unit) { 2 } else { 0 } + if near(cut + (r.1 as f32) * unit) { 1 } else { 0 };
+            sum = (sum ^ bits).wrapping_mul(0x0100_0000_01b3);
+        }
+        if self.made[k].wood.0 == sum {
+            return;
+        }
+        let mut wood = Vec::new();
+        for r in parts.iter() {
+            let (lower, upper) = torn_ends(&l, &t, &shape.trunk[0], cut, *r);
+            if let Some(q) = &lower {
+                torn(&mut wood, &shape.trunk[level], q, unit, t.spread, -1.0, near(cut + (r.0 as f32) * unit));
+            }
+            if let Some(q) = &upper {
+                torn(&mut wood, &shape.trunk[level], q, unit, t.spread, 1.0, near(cut + (r.1 as f32) * unit));
+            }
+        }
+        self.made[k].wood = (sum, wood);
+    }
+
+    // Where the felled trees are this frame, and the meshes that are needed for them: every stump at once, and at most one log's bark a frame,
+    // but for a part of a broken tree that has none, which gets the coarse one at once.
     pub fn prepare(&mut self, gpu: &mut Gpu, game: &Game) {
         self.shown.clear();
         let logs = &game.world.logs.list;
         let mut i = 0;
         while i < self.made.len() {
-            if logs.iter().any(|l| l.x == self.made[i].x && l.y == self.made[i].y) {
+            if logs.iter().any(|l| l.x == self.made[i].x && l.y == self.made[i].y && l.part == self.made[i].part) {
                 i += 1;
                 continue;
             }
             let m = self.made.remove(i);
-            if let Some((_, id, _)) = m.stump {
-                gpu.release_mesh(id);
-            }
-            if let Some((_, _, id, _)) = m.bark {
-                gpu.release_mesh(id);
-            }
-            if let Some((_, Some(id))) = m.faces {
-                gpu.release_mesh(id);
-            }
+            Timber::release(gpu, m);
         }
         if !game.world.logs.any() || !gpu.look_on() {
             return;
@@ -577,41 +1091,50 @@ impl Timber {
                 Some(t) => t,
                 None => continue,
             };
-            let mid = l.point(l.high * 0.5);
+            let mid = l.point(if l.whole() { l.high * 0.5 } else { l.middle() });
             let off = Vec3::new(((mid[0] - game.ox) * 0.01) as f32, (mid[2] * 0.01) as f32, ((mid[1] - game.oy) * 0.01) as f32) - eye;
             if off.length() > FAR {
                 continue;
             }
-            let k = match self.made.iter().position(|m| m.x == l.x && m.y == l.y) {
+            let k = match self.made.iter().position(|m| m.x == l.x && m.y == l.y && m.part == l.part) {
                 Some(k) => k,
                 None => {
                     let slope = slope_under(game, &l);
                     if self.timing {
-                        eprintln!("worldvk: timber: kind {} at {:.0} {:.0}, ground {:.0}, slope {:.2}, lean {:.2}, {:.0} long, cut at {:.0}", tree.species, l.x, l.y, l.z, slope, l.rest, l.high, l.cut);
+                        eprintln!("worldvk: timber: kind {} at {:.0} {:.0}, ground {:.0}, slope {:.2}, lean {:.2}, {:.0} long, cut at {:.0}, part {} lengths {} to {} of {}", tree.species, l.x, l.y, l.z, slope, l.rest, l.high, l.cut, l.part, l.first, l.end, l.n);
                     }
-                    self.made.push(Made { x: l.x, y: l.y, slope: slope, stump: None, bark: None, faces: None });
+                    self.made.push(Made { x: l.x, y: l.y, part: l.part, slope: slope, under: (0, None), stump: None, bark: None, ahead: Vec::new(), wood: (0, Vec::new()), faces: None });
                     self.made.len() - 1
                 }
             };
+            if l.part > 0 {
+                let mut sum: u64 = 0xcbf2_9ce4_8422_2325;
+                for v in [l.rest.to_bits(), l.ux.to_bits(), l.uy.to_bits(), l.off.at[0].to_bits(), l.off.at[1].to_bits(), l.off.at[2].to_bits(), of(&l)].iter() {
+                    sum = (sum ^ *v).wrapping_mul(0x0100_0000_01b3);
+                }
+                if self.made[k].under.0 != sum {
+                    self.made[k].under = (sum, lies_on(game, &l));
+                }
+            }
             let away = off.length() / (tree.height * 0.01);
             // (a whole log's bark is the shared shape's, which changes where a standing tree's does)
-            let finest = if l.gone != 0 { TWIGS } else { NEAR_BARK };
+            let finest = if l.gone != 0 && l.whole() { TWIGS } else { NEAR_BARK };
             let level = if away < finest { 0 } else if away < BOUGHS { 1 } else { 2 };
             let s = self.shape(tree.species, tree.variant);
-            // the trunk at the cut, and how far from the shape's middle it may be there
-            let at_cut = ring_at(&self.shapes[s].2.trunk[0], (l.cut as f32) / tree.height);
+            // the trunk at the cut, and how far from the shape's middle it may be there (nothing of a part that broke off reaches down to it)
+            let at_cut = if l.part == 0 { ring_at(&self.shapes[s].2.trunk[0], (l.cut as f32) / tree.height) } else { Vec::new() };
             let mut widest = 0.0f32;
             for p in at_cut.iter() {
                 widest = widest.max((p.x * p.x + p.z * p.z).sqrt());
             }
-            let pose = Pose::felled(&l, &tree, self.made[k].slope, widest, game.ox, game.oy);
+            let pose = Pose::felled(&l, &tree, self.made[k].slope, widest, self.made[k].under.1, game.ox, game.oy);
             let stand = Pose::stood(&tree, l.x, l.y, tree.h as f64, game.ox, game.oy);
             let cut = (pose.cut as f32) / tree.height;
             let have = match self.made[k].stump {
                 Some((was, _, _)) => was == level,
                 None => false,
             };
-            if !have {
+            if !have && l.part == 0 {
                 if let Some((_, id, _)) = self.made[k].stump.take() {
                     gpu.release_mesh(id);
                 }
@@ -624,23 +1147,41 @@ impl Timber {
                 }
             }
             let parts = runs(&l);
-            let there = match self.made[k].bark {
-                Some((was, gone, _, _)) => was == level && gone == l.gone,
-                None => false,
-            };
-            if l.gone != 0 && !parts.is_empty() && !there && may_make {
-                may_make = false;
-                if let Some((_, _, id, _)) = self.made[k].bark.take() {
-                    gpu.release_mesh(id);
+            let own = (l.gone != 0 || !l.whole()) && !parts.is_empty();
+            if own {
+                let want = of(&l);
+                if !self.made[k].bark.map_or(false, |m| m.of == want) {
+                    if let Some(m) = self.made_ahead(l.x, l.y, want) {
+                        if let Some(was) = self.made[k].bark.replace(m) {
+                            gpu.release_mesh(was.mesh);
+                        }
+                    }
                 }
-                let mut verts: Vec<Vert> = Vec::new();
-                for r in parts.iter() {
-                    let low = cut + (r.0 as f32) / tree.height;
-                    let high = if r.1 >= l.high - 0.5 { 2.0 } else { cut + (r.1 as f32) / tree.height };
-                    slice(&self.shapes[s].2.bark[level], low, high, &mut verts);
+                let have = self.made[k].bark;
+                let there = have.map_or(false, |m| m.level == level && m.of == want);
+                // (with the same ends it may stand for a few frames although a length has gone since; with others it shows what is not there)
+                let serves = have.map_or(false, |m| m.of >> 16 == want >> 16);
+                let at = if there { None } else if may_make { Some(level) } else if !l.whole() && !serves { Some(COARSE_BARK) } else { None };
+                if let Some(at) = at {
+                    may_make = may_make && at != level;
+                    if let Some(m) = self.made[k].bark.take() {
+                        gpu.release_mesh(m.mesh);
+                    }
+                    self.made[k].bark = self.bark_mesh(gpu, &l, &tree, s, at, cut);
                 }
-                if let Some((id, n)) = self.upload(gpu, &verts) {
-                    self.made[k].bark = Some((level, l.gone, id, n));
+            }
+            // of one that is going to break, the two halves while it comes down, one a frame
+            if l.snaps > l.first && l.snaps < l.end {
+                let (mut lower, mut upper) = (l, l);
+                lower.end = l.snaps;
+                upper.first = l.snaps;
+                for half in [lower, upper].iter() {
+                    if may_make && !runs(half).is_empty() && !self.made[k].ahead.iter().any(|m| m.of == of(half)) {
+                        may_make = false;
+                        if let Some(m) = self.bark_mesh(gpu, half, &tree, s, level, cut) {
+                            self.made[k].ahead.push(m);
+                        }
+                    }
                 }
             }
             let code = |h: f64| -> u8 { (((l.cut + h) / (tree.height as f64)) * 250.0 + 0.5).max(0.0).min(255.0) as u8 };
@@ -649,17 +1190,42 @@ impl Timber {
                 codes.push((if r.0 < 0.5 { 0 } else { code(r.0) }, if r.1 >= l.high - 0.5 { 255 } else { code(r.1) }));
             }
             let stump = self.made[k].stump.map(|m| (m.1, m.2));
-            let bark = match self.made[k].bark {
-                Some((_, _, id, n)) if l.gone != 0 => Some((id, n)),
-                _ => None,
+            let (bark, skin_) = match self.made[k].bark {
+                Some(b) if own => (Some((b.mesh, b.verts)), b.level),
+                _ => (None, level),
             };
-            self.shown.push(Shown { pose: pose, stand: stand, tree: tree, runs: codes, stump: stump, bark: bark, index: index, made: k, level: level });
+            // (a whole log, chopped or not, is looked at as the tree that stood there; a part by its own lengths)
+            let (mid, reach) = if l.whole() {
+                (pose.place(Vec3::new(0.0, 0.5, 0.0)), 0.68 * pose.height)
+            } else {
+                let half = ((l.top() - l.low()) * 0.5 + l.crown_r) as f32 * 0.01;
+                (pose.place(Vec3::new(0.0, cut + (l.middle() as f32) / tree.height, 0.0)), half.min(0.68 * pose.height))
+            };
+            let skin = if l.whole() { level } else { skin_ };
+            self.shown.push(Shown { pose: pose, stand: stand, tree: tree, runs: codes, stump: stump, bark: bark, own: bark.is_some() || !l.whole(), mid: mid, reach: reach, index: index, made: k, level: level, skin: skin });
+        }
+        // (the halves of one that has broken have been taken by now)
+        for m in self.made.iter_mut() {
+            if m.ahead.is_empty() || game.world.logs.list.iter().any(|l| l.x == m.x && l.y == m.y && l.part == m.part && l.snaps > 0) {
+                continue;
+            }
+            for b in m.ahead.iter() {
+                gpu.release_mesh(b.mesh);
+            }
+            m.ahead.clear();
         }
     }
 
     // Whether the felled tree `s` is a birch that leans and is near enough for its marks.
     fn marked(game: &Game, s: &Shown) -> bool {
-        s.tree.species as usize == BIRCH && s.pose.lean > BIRCH_LEAN && [0.05f32, 0.25, 0.5].iter().any(|y| (s.pose.place(Vec3::new(0.0, *y, 0.0)) - game.cam_pos).length() < MARKED)
+        let l = &game.world.logs.list[s.index];
+        let heights: [f32; 3] = if l.whole() {
+            [0.05, 0.25, 0.5]
+        } else {
+            let y = |h: f64| -> f32 { ((s.pose.cut as f64 + h) / (s.tree.height as f64)) as f32 };
+            [y(l.low()), y(l.middle()), y(l.top())]
+        };
+        s.tree.species as usize == BIRCH && s.pose.lean > BIRCH_LEAN && heights.iter().any(|y| (s.pose.place(Vec3::new(0.0, *y, 0.0)) - game.cam_pos).length() < MARKED)
     }
 
     // Which of the stump and the cut ends of `s` are near enough to have rings and splinters (a bit each, as `ends` asks).
@@ -667,7 +1233,7 @@ impl Timber {
         let l = game.world.logs.list[s.index];
         let cut = (s.pose.cut as f32) / s.tree.height;
         let near = |p: Vec3| -> u64 { if (p - game.cam_pos).length() < NEAR { 1 } else { 0 } };
-        let mut bits = near(s.stand.foot);
+        let mut bits = if l.part == 0 { near(s.stand.foot) } else { 0 };
         for r in runs(&l).iter() {
             bits = bits * 4 + near(s.pose.place(Vec3::new(0.0, cut + (r.0 as f32) / s.tree.height, 0.0))) * 2 + near(s.pose.place(Vec3::new(0.0, cut + (r.1 as f32) / s.tree.height, 0.0)));
         }
@@ -678,7 +1244,9 @@ impl Timber {
     fn asks(game: &Game, s: &Shown) -> u64 {
         let l = &game.world.logs.list[s.index];
         let mut sum: u64 = 0xcbf2_9ce4_8422_2325;
-        for v in [l.rest.to_bits(), l.gone as u64, s.level as u64 * 2 + if Timber::marked(game, s) { 1 } else { 0 }, Timber::close(game, s)].iter() {
+        let way = if l.part > 0 { [l.ux.to_bits(), l.uy.to_bits(), l.off.at[0].to_bits(), l.off.at[1].to_bits(), l.off.at[2].to_bits()] } else { [0; 5] };
+        let seen = s.level as u64 * 2 + if Timber::marked(game, s) { 1 } else { 0 };
+        for v in [l.rest.to_bits(), of(l), seen, s.skin as u64, Timber::close(game, s), way[0], way[1], way[2], way[3], way[4]].iter() {
             sum = (sum ^ *v).wrapping_mul(0x0100_0000_01b3);
         }
         sum
@@ -690,33 +1258,46 @@ impl Timber {
         let (mut pose, mut stand) = (s.pose, s.stand);
         pose.foot = pose.foot - origin;
         stand.foot = stand.foot - origin;
-        let trunk = match self.shapes.iter().find(|x| x.0 == s.tree.species && x.1 == s.tree.variant) {
-            Some(x) => &x.2.trunk[s.level],
+        let shape = match self.shapes.iter().find(|x| x.0 == s.tree.species && x.1 == s.tree.variant) {
+            Some(x) => &x.2,
             None => return,
         };
+        let trunk = &shape.trunk[s.skin];
         let eye = game.cam_pos;
         let cut = (s.pose.cut as f32) / s.tree.height;
-        let near = (s.stand.foot - eye).length() < NEAR;
-        face(out, &stand, trunk, cut, 1.0, near);
-        if near {
-            splinters(out, &stand, trunk, cut, (l.ux as f32, l.uy as f32));
+        if l.part == 0 {
+            let near = (s.stand.foot - eye).length() < NEAR;
+            face(out, &stand, trunk, cut, 1.0, near);
+            if near {
+                splinters(out, &stand, trunk, cut, (l.ux as f32, l.uy as f32));
+            }
         }
         let marked = Timber::marked(game, s);
         let bits = l.x.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ l.y.to_bits();
         let seed = ((bits >> 32) ^ bits) as u32;
+        let close_to = |y: f32| -> bool { (s.pose.place(Vec3::new(0.0, y, 0.0)) - eye).length() < NEAR };
         for r in runs(&l).iter() {
             let low = cut + (r.0 as f32) / s.tree.height;
+            let (lower, upper) = torn_ends(&l, &s.tree, &shape.trunk[0], cut, *r);
             if marked {
                 let high = if r.1 < l.high - 0.5 { cut + (r.1 as f32) / s.tree.height } else { 1.0 };
-                marks(out, &pose, trunk, seed, low, high);
+                // (none on the torn wood)
+                let from = lower.as_ref().map_or(low, |t| t.at + t.high);
+                let to = upper.as_ref().map_or(high, |t| t.at + t.low);
+                marks(out, &pose, trunk, seed, from, to);
             }
-            let near = (s.pose.place(Vec3::new(0.0, low, 0.0)) - eye).length() < NEAR;
-            face(out, &pose, trunk, low, -1.0, near);
+            if lower.is_none() {
+                face(out, &pose, trunk, low, -1.0, close_to(low));
+            }
             if r.1 < l.high - 0.5 {
                 let high = cut + (r.1 as f32) / s.tree.height;
-                let near = (s.pose.place(Vec3::new(0.0, high, 0.0)) - eye).length() < NEAR;
-                face(out, &pose, trunk, high, 1.0, near);
+                if upper.is_none() {
+                    face(out, &pose, trunk, high, 1.0, close_to(high));
+                }
             }
+        }
+        if !l.whole() {
+            lay(out, &pose, &self.made[s.made].wood.1);
         }
     }
 
@@ -772,6 +1353,7 @@ impl Timber {
         for i in 0..self.shown.len() {
             let l = game.world.logs.list[self.shown[i].index];
             if !l.still() {
+                self.tear_wood(game, i);
                 self.ends(&mut moving, game, &self.shown[i], Vec3::ZERO);
                 continue;
             }
@@ -787,6 +1369,7 @@ impl Timber {
                     gpu.release_mesh(id);
                 }
                 let mut out: Vec<Vertex> = Vec::new();
+                self.tear_wood(game, i);
                 self.ends(&mut out, game, &self.shown[i], origin);
                 let mesh = if out.is_empty() { None } else { gpu.upload_mesh(&out).ok() };
                 self.made[k].faces = Some((asks, mesh));

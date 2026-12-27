@@ -760,7 +760,7 @@ impl Once {
             EventKind::TreeCreaks => self.tree(game, "creak", chest, 8.0, e.amount),
             EventKind::TreeFalls => self.tree(game, "falls", chest, 14.0, e.amount),
             EventKind::TreeDown => self.tree(game, "down", chest, 13.0, e.amount),
-            EventKind::TreeSnaps => self.tree(game, "creak", chest, 13.0, e.amount),
+            EventKind::TreeSnaps => self.tree(game, "snap", chest, 13.0, e.amount),
         }
     }
 
