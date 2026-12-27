@@ -1070,6 +1070,7 @@ impl Survival {
             Task::Use(what) => {
                 if let Some(cell) = n.bag.find(what) {
                     let _ = n.bag.use_at(cell, &mut n.needs);
+                    let _ = n.bag.spend(item::EMPTY_BOTTLE, 1); // (it knows no use for one)
                 }
             }
             Task::Take(o) => match o.of {
