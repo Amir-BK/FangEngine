@@ -464,6 +464,12 @@ impl SurvHud {
                 edge(gpu, l, side, deep, BLACK, 0.6);
             }
         }
+        if s.blasts.dazed > 0.0 && !s.dead {
+            // still dazed by a blast: a little darker all round
+            for side in 0..4 {
+                edge(gpu, l, side, deep, BLACK, 0.45 * s.blasts.dazed as f32);
+            }
+        }
         // one that is after the player and close, out of the picture: a faint edge on its side
         if self.flash <= 0.0 && s.player.on_foot && !s.dead {
             let mut near = CLOSE_BEHIND;
