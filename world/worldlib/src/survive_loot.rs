@@ -677,13 +677,14 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, true, Color::rgb(186, 204, 210));
         prism(out, x + 4.6, y, z, 1.7, 1.2, 6, true, Color::rgb(70, 120, 176));
     } else if id == item::CANTEEN || id == item::HALF_CANTEEN || id == item::EMPTY_CANTEEN {
-        // a field flask in its cover; how far the blue goes up is how full it is
+        // a field flask in its cover; how far the blue goes up is how full it is (bands on top of each other: one round the other shows through in the pictures)
         let olive = Color::rgb(92, 102, 62);
-        prism(out, x, y, z, 4.6, 8.0, 10, true, olive);
         let wet = if id == item::CANTEEN { 6.4 } else if id == item::HALF_CANTEEN { 3.2 } else { 0.0 };
+        prism(out, x, y, z, 4.6, 0.8, 10, false, olive);
         if wet > 0.0 {
-            prism(out, x, y, z + 0.8, 5.1, wet, 10, false, Color::rgb(96, 168, 222));
+            prism(out, x, y, z + 0.8, 4.6, wet, 10, false, Color::rgb(96, 168, 222));
         }
+        prism(out, x, y, z + 0.8 + wet, 4.6, 7.2 - wet, 10, true, olive);
         prism(out, x, y, z + 8.0, 1.8, 1.8, 8, false, steel);
         prism(out, x, y, z + 9.8, 2.1, 1.6, 8, true, dark);
     } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 || id == item::AMMO_762 || id == item::AMMO_556 || id == item::AMMO_44 {
