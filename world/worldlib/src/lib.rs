@@ -243,6 +243,7 @@ pub mod letters; // solid 3D capitals for titles in the landscape
 pub mod sites;
 pub mod outposts;
 mod memorial;
+mod statues;
 pub mod motion;
 pub mod lying; // the figure flat on the ground
 pub mod town;
