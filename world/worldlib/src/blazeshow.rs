@@ -359,7 +359,11 @@ impl<'a> Build<'a> {
             What::Room { .. } => {}
             _ => {
                 let shed = is_a(p, breaking::SHED);
+                // a wall of a house of one's own: up both of its faces and over its top; its floor: on top of that
+                let built = matches!(p.what, What::Block { .. });
+                let (wall, deck) = (built && p.half.1 < 6.0, built && p.high < 10.0);
                 let (per, least, most, tall) = match p.what {
+                    What::Block { .. } if wall => (4.0, 6.0, 10.0, 38.0),
                     What::Block { .. } | What::Prop { .. } | What::Board { .. } => (14.0, 3.0, 4.0, 22.0),
                     What::Heap { .. } => (20.0, 4.0, 7.0, 30.0),
                     What::Length { .. } => (18.0, 2.0, 9.0, 30.0),
@@ -369,14 +373,16 @@ impl<'a> Build<'a> {
                 for k in 0..n as i32 {
                     let q = |m: i32| r(10 + k * 8 + m);
                     let along = p.half.0 * ((k as f64 + q(0)) / n.max(1) as f64 * 2.0 - 1.0);
-                    let aside = p.half.1.max(3.0) * (q(1) * 2.0 - 1.0);
+                    let aside = if wall { (p.half.1 + 3.0 + 2.0 * q(1)) * if k % 2 == 0 { 1.0 } else { -1.0 } } else { p.half.1.max(3.0) * (q(1) * 2.0 - 1.0) };
                     let (x, y) = (p.at[0] + along * p.u.0 - aside * p.u.1, p.at[1] + along * p.u.1 + aside * p.u.0);
-                    if !p.flames(x, y, 4.0) {
+                    if !p.flames(x, y, if wall { 6.0 } else { 4.0 }) {
                         continue;
                     }
                     // a shed burns from its walls and, taller, from its top
                     let (z, high) = if shed {
                         if k % 3 == 0 { (p.at[2] + p.high - 14.0, tall * (0.8 + 0.9 * q(2))) } else { (p.at[2] + p.high * 0.5 * q(3), tall * (0.6 + 0.6 * q(2))) }
+                    } else if deck {
+                        (p.at[2] + p.high, tall * (0.5 + 0.8 * q(2)))
                     } else if let What::Heap { .. } = p.what {
                         (p.at[2] + p.high * 0.5 * q(3), tall * (0.4 + q(2)))
                     } else {
