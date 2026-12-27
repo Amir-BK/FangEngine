@@ -152,7 +152,8 @@ The processor's 3 ms run beside it, and its main thread does the same work as be
 
 **The picture** is the same: of 25 views (by day, at dusk and at night, in rain, snow and storm, on foot with a trunk or a bush in front of the player, in a car, from 2 to 600 m up) 22 have the same bits and
 three differ in one pixel, where two surfaces are equally far away and the first one drawn wins. So do walking, driving, flying and diving, in every 40th frame, but for at most five pixels of a frame.
-That is the Linux build on the built-in Radeon. The Windows build on the RTX 5080 draws 13 such views, one of them through the rifle scope, with the same bits, but for one pixel of one of them.
+Felled trees too (falling, lying, chopped,
+broken, notched, by day and at dusk): at most 27 pixels of a frame, by 2 of 255. That is the Linux build on the built-in Radeon. The Windows build on the RTX 5080 draws 13 such views, one of them through the rifle scope, with the same bits, but for one pixel of one of them.
 
 **Measuring again.** A run needs about 14 s of lead: the ring of the leafy trees moves out slowly, and before that the forest is not complete and too cheap. `g.prepare` (`FANG_PERF`) is the same work in every
 build, so a second in which it takes longer was disturbed. For variants inside one run there is the branch `tree-cost`, never to be merged (`fangvk/src/x.rs`, `world/worldvk/src/cycle.rs`:
