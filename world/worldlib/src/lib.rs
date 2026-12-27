@@ -17,12 +17,14 @@ pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
 pub mod cam;
+pub mod blazeshow; // what is seen of a fire: flames, smoke, light, sparks
 pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
 pub mod carbody;
 pub mod carbox; // a car as a box on the ground
 pub mod blocks;
+pub mod logfly; // and one that a car has struck, in flight
 pub mod logs; // the trees that have been felled
 pub mod logwalk; // and a log as something in the way
 pub mod ruins; // the houses that have come down
@@ -32,6 +34,8 @@ pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
 pub mod bunker;
+pub mod roofs; // and holes in roofs
+pub mod roofcut; // and how they look
 pub mod wreck; // broken furniture and doors
 pub mod walls; // what stands out of a building's walls in the richer look
 pub mod cardrive;
@@ -112,6 +116,7 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod ragged;
 pub mod stairs;
 pub mod stairlooks; // and how they look
 pub mod invwin; // survival's inventory window, without its drawing
@@ -162,6 +167,7 @@ pub mod slung;
 mod stance;
 pub mod skypose;
 pub mod sounding;
+pub mod soot; // what a fire leaves on a house that still stands
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;
 pub mod provisions;
@@ -187,8 +193,12 @@ pub mod survive_sights;
 pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
+pub mod survive_plough; // an aircraft goes on through what it strikes
+pub mod survive_blast;
+pub mod survive_blaze;
 pub mod survive_break;
 pub mod survive_collapse; // what a house that gives way does
+pub mod survive_course; // the course of a siege
 pub mod crashing; // what a car runs into in a house
 pub mod survive_crash; // and what comes of it
 pub mod survive_harm; // what breaks without a blow of the player's

@@ -250,6 +250,7 @@ pub struct Shelves {
     pub seed: u32, // the game's: a house's own is made of it (survive_loot.rs, house_seed)
     pub arms: bool, // the newer weapons lie about (Survival::arms; a shared world always has them)
     pub round: bool, // a round of battle royale, with a table of its own
+    pub explosives: f64, // how much of what goes up lies about (Mode::explosives); none in a shared world
     pub shared: bool, // a world shared with others: a house's seed and what became of it is for the server to say. Until then nothing lies in it, and it is shut
     told: Vec<Told>,
     asked: Vec<(u64, u64, f32)>, // houses that the server has been asked about, and seconds until it is asked again
@@ -265,7 +266,7 @@ pub struct Shelves {
 impl Shelves {
     pub fn new(seed: u32) -> Shelves {
         let (meshes, bounds) = item_meshes();
-        Shelves { seed: seed, arms: false, round: false, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), lying: Vec::new(), meshes: meshes, bounds: bounds }
+        Shelves { seed: seed, arms: false, round: false, explosives: 0.0, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), lying: Vec::new(), meshes: meshes, bounds: bounds }
     }
 
     fn gone_of(&self, hx: i64, hy: i64, id: u64) -> u16 {
@@ -290,7 +291,8 @@ impl Shelves {
     // Every thing of a house as it is laid out, whether it has been taken or not.
     pub fn laid(&self, seed: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, out: &mut Vec<Thing>) {
         let table = if self.round { round_table(seed, plan) } else if self.shared || self.arms { Table::Arms } else { Table::Plain };
-        lay_house_by(seed, h, plan, pieces, &self.bounds, table, out);
+        let much = if self.shared { 0.0 } else { self.explosives };
+        lay_house_by(seed, h, plan, pieces, &self.bounds, table, much, out);
     }
 
     // What a house's clutter keeps clear of: the places its things are laid, by their size.

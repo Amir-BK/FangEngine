@@ -23,7 +23,7 @@ pub const COLUMN: f64 = 40.0; // about as wide as a doorway
 const ROW: f64 = 33.0;
 const SLIVER: f64 = 6.0; // a stretch of wall narrower than this is a post
 const POST: f64 = 14.0; // a blow on a post this near a piece is one on the piece
-const WAY_WIDE: f64 = 28.0; // a body gets through a hole this wide
+pub(crate) const WAY_WIDE: f64 = 28.0; // a body gets through a hole this wide
 const WAY_HIGH: f64 = 56.0; // and this high
 const SPAN: f64 = 1000.0; // as world.rs: nothing of a house is farther than this from the chunk that draws it
 const HANGS: f64 = 17.0; // what hangs on a wall stands out less than this
@@ -50,6 +50,14 @@ pub struct WallHit {
 
 pub(crate) fn same(a: &Cut, b: &Cut) -> bool {
     a.floor == b.floor && a.along_i == b.along_i && (a.lo - b.lo).abs() < 0.01 && (a.hi - b.hi).abs() < 0.01 && (a.t0 - b.t0).abs() < 0.01 && (a.z0 - b.z0).abs() < 0.01 && (a.z1 - b.z1).abs() < 0.01
+}
+
+// A length of an outer wall of the ground floor with neither a door nor a window in it, which a crowd may break through (survive_foes.rs): the
+// columns it breaks in, one or two, each about as wide as a doorway.
+#[derive(Clone, Copy)]
+pub(crate) struct Length {
+    pub cols: [Cut; 2],
+    pub n: usize,
 }
 
 // Takes c0..c1 out of the stretches.
@@ -135,6 +143,90 @@ impl HouseWalk {
         out
     }
 
+    // The columns of wall i, each with its pieces as they break, from the top down (true: a window).
+    pub(crate) fn wall_columns(&self, i: usize) -> Vec<Vec<(Cut, bool)>> {
+        let (k, side) = (self.walls[i].floor, self.side_of(i));
+        let mut out: Vec<Vec<(Cut, bool)>> = Vec::new();
+        let (_u0, _u1, q0, q1) = self.run_of(i);
+        let (floor, top) = (self.floor_z(k), self.ceil_z(k));
+        for (lo, hi, window) in self.columns(i) {
+            let whole = Cut { floor: k, door: false, front: false, along_i: self.walls[i].along_i, lo: lo, hi: hi, t0: q0, t1: q1, z0: floor, z1: top, side: side };
+            let mut pieces: Vec<(Cut, bool)> = Vec::new();
+            match window {
+                Some(n) => {
+                    let win = self.cuts[n];
+                    if top - win.z1 > 0.5 {
+                        pieces.push((Cut { z0: win.z1, ..whole }, false));
+                    }
+                    pieces.push((win, true));
+                    if win.z0 - floor > 0.5 {
+                        pieces.push((Cut { z1: win.z0, ..whole }, false));
+                    }
+                }
+                None => {
+                    let rows = ((top - floor) / ROW).round().max(1.0);
+                    for r in 0..(rows as usize) {
+                        let at = rows - 1.0 - r as f64;
+                        pieces.push((Cut { z0: floor + (top - floor) * at / rows, z1: floor + (top - floor) * (at + 1.0) / rows, ..whole }, false));
+                    }
+                }
+            }
+            out.push(pieces);
+        }
+        out
+    }
+
+    // The columns of the outer wall of this side (Cut::side) on storey k, along it, each with its pieces as they break, from the top down (true: a
+    // window). For what is broken from above: a tree's blow (survive_timber.rs).
+    pub(crate) fn outer_columns(&self, side: i32, k: usize) -> Vec<Vec<(Cut, bool)>> {
+        let mut out: Vec<Vec<(Cut, bool)>> = Vec::new();
+        for i in 0..self.walls.len() {
+            if self.walls[i].floor != k || self.side_of(i) != side || self.wall_stuff(i).is_none() {
+                continue;
+            }
+            out.extend(self.wall_columns(i));
+        }
+        // (one wall to a side, as a rule, and its columns in order but for those beside a window)
+        out.sort_by(|a, b| a[0].0.lo.partial_cmp(&b[0].0.lo).unwrap_or(std::cmp::Ordering::Equal));
+        out
+    }
+
+    // The lengths of the house's outer walls, each `long` wide at most.
+    pub(crate) fn lengths(&self, long: f64, out: &mut Vec<Length>) {
+        for i in 0..self.walls.len() {
+            let side = self.side_of(i);
+            if side < 0 || self.walls[i].floor > 0 || self.wall_stuff(i).is_none() {
+                continue;
+            }
+            let (_u0, _u1, q0, q1) = self.run_of(i);
+            let (floor, top) = (self.floor_z(0), self.ceil_z(0));
+            let mut list: Vec<(f64, f64)> = self.columns(i).iter().filter(|c| c.2.is_none()).map(|c| (c.0, c.1)).collect();
+            list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let along_i = self.walls[i].along_i;
+            let column = |(lo, hi): (f64, f64)| Cut { floor: 0, door: false, front: false, along_i: along_i, lo: lo, hi: hi, t0: q0, t1: q1, z0: floor, z1: top, side: side };
+            let mut k = 0;
+            while k < list.len() {
+                let a = list[k];
+                // (two that stand side by side, if they are not too wide together)
+                if k + 1 < list.len() && list[k + 1].0 - a.1 < 0.5 && list[k + 1].1 - a.0 <= long + COLUMN * 0.25 {
+                    out.push(Length { cols: [column(a), column(list[k + 1])], n: 2 });
+                    k += 2;
+                } else {
+                    out.push(Length { cols: [column(a), column(a)], n: 1 });
+                    k += 1;
+                }
+            }
+        }
+    }
+
+    // Piece number `row` from the floor of a column of a length, as piece_at has it.
+    pub(crate) fn column_piece(&self, col: &Cut, row: usize) -> Cut {
+        let (floor, top) = (col.z0, col.z1);
+        let rows = ((top - floor) / ROW).round().max(1.0);
+        let at = (row as f64).min(rows - 1.0);
+        Cut { z0: floor + (top - floor) * at / rows, z1: floor + (top - floor) * (at + 1.0) / rows, ..*col }
+    }
+
     // The columns wall i breaks in: from, to, and the window (in `cuts`) each is under and over.
     fn columns(&self, i: usize) -> Vec<(f64, f64, Option<usize>)> {
         let w = self.walls[i];
@@ -169,6 +261,41 @@ impl HouseWalk {
             split(parts[k].0, parts[k].1, None, &mut out);
         }
         out
+    }
+
+    // Every piece the walls break in (as piece_at has them), with what it is made of, windows among them.
+    pub(crate) fn each_piece(&self, out: &mut Vec<(Cut, u8)>) {
+        for i in 0..self.walls.len() {
+            let stuff = match self.wall_stuff(i) {
+                Some(k) => k,
+                None => continue,
+            };
+            let w = self.walls[i];
+            let (_u0, _u1, q0, q1) = self.run_of(i);
+            let (z0, z1) = (self.floor_z(w.floor), self.ceil_z(w.floor));
+            let rows = ((z1 - z0) / ROW).round().max(1.0);
+            let side = self.side_of(i);
+            let mut last = self.cuts.len(); // the window of the column before
+            for (lo, hi, window) in self.columns(i).iter() {
+                let c = Cut { floor: w.floor, door: false, front: false, along_i: w.along_i, lo: *lo, hi: *hi, t0: q0, t1: q1, z0: z0, z1: z1, side: side };
+                match window {
+                    Some(n) => {
+                        let win = self.cuts[*n];
+                        if *n != last {
+                            last = *n;
+                            out.push((win, breaking::WINDOW));
+                        }
+                        out.push((Cut { z1: win.z0, ..c }, stuff));
+                        out.push((Cut { z0: win.z1, ..c }, stuff));
+                    }
+                    None => {
+                        for k in 0..(rows as i32) {
+                            out.push((Cut { z0: z0 + (z1 - z0) * k as f64 / rows, z1: z0 + (z1 - z0) * (k as f64 + 1.0) / rows, ..c }, stuff));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // The piece of wall i at `u` along it and the height z, and whether it is the window itself.
@@ -613,6 +740,9 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     if crate::carbox::is_lamp(o) {
         return Some((breaking::LAMP, 1.0));
     }
+    if crate::carbox::is_mesh(o) {
+        return Some((breaking::MESH, 1.0));
+    }
     if crate::carbox::is_heavy(o) {
         return Some((breaking::SHED, 1.0));
     }
@@ -633,6 +763,8 @@ pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
         &[edits::ROCK]
     } else if crate::carbox::is_lamp(o) {
         &[edits::LAMP]
+    } else if crate::carbox::is_mesh(o) {
+        &[edits::FENCE]
     } else if crate::carbox::is_heavy(o) {
         &[edits::SHED]
     } else if o.kind == KIND_POLE {
@@ -695,6 +827,16 @@ impl World {
         top >= floor + HEAD
     }
 
+    // What is left of a piece of a wall of house `h`: 1 whole, 0 a hole.
+    pub(crate) fn piece_left(&self, h: &HouseWalk, c: &Cut) -> f64 {
+        for w in self.doors.holes.iter() {
+            if w.lot_x == h.spec.lcx && w.lot_y == h.spec.lcy && same(&w.cut, c) {
+                return w.left.max(0.0);
+            }
+        }
+        1.0
+    }
+
     // Is the piece of wall that was met a hole by now? (The house is made again with it only in the next frame: until then a second pellet of
     // the same shot still meets it.)
     pub fn wall_gone(&self, m: &WallHit) -> bool {
@@ -749,7 +891,7 @@ impl World {
         0.0
     }
 
-    // Every wall whole again (a new life).
+    // Every wall and roof whole again (a new life).
     pub fn mend_walls(&mut self) {
         for i in 0..self.slots.len() {
             if !self.slots[i].live {
@@ -762,11 +904,15 @@ impl World {
                 let near = (((h.lot_x / 1000.0).floor() as i32) - self.slots[i].cx).abs() <= 1 && (((h.lot_y / 1000.0).floor() as i32) - self.slots[i].cy).abs() <= 1;
                 any = any || (h.left <= 0.0 && near);
             }
+            for h in self.doors.roofs.iter() {
+                any = any || ((h.lot_x / 1000.0).floor() as i32 - self.slots[i].cx).abs() <= 1 && ((h.lot_y / 1000.0).floor() as i32 - self.slots[i].cy).abs() <= 1;
+            }
             if any {
                 self.slots[i].stale = true;
             }
         }
         self.doors.holes.clear();
+        self.doors.roofs.clear();
     }
 
     // The branching tree whose foot is at (x, y).

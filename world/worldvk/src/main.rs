@@ -74,6 +74,8 @@ mod offline;   // every frame finished before it is drawn (FANG_OFFLINE)
 mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
+mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
+mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -710,6 +712,7 @@ struct Scene {
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
     dust: dustdraw::DustDraw,           // ... and the dust of what comes down
+    blasts: blastdraw::BlastDraw,       // ... and what goes up
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
     split: frames::Split, // where this frame's `record` went (frames.rs)
@@ -785,6 +788,7 @@ impl Scene {
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
             dust: dustdraw::DustDraw::new(),
+            blasts: blastdraw::BlastDraw::new(),
             cloud_time: 0.0,
             again: false,
             split: frames::NO_SPLIT,
@@ -940,6 +944,10 @@ impl Scene {
         let lens = game.stage.as_ref().and_then(|s| s.lens);
         gpu.set_lens(lens.map_or(0.0, |l| l.blur as f32), lens.map_or(0.0, |l| (l.focus * 0.01) as f32));
         self.camera.fov_y = game.fov();
+        // the picture shakes for who stands near a blast (only the picture: what is aimed by stays as it is)
+        if let Some(q) = blastdraw::shake(game).filter(|_q| !self.blasts.calm) {
+            self.camera.orientation = self.camera.orientation.mul(q);
+        }
         self.t_prepare = 0;
         self.t_pose = 0;
         self.t_fill = 0;
@@ -1272,6 +1280,7 @@ impl Scene {
             }
         }
         if self.range == 0 {
+            self.blasts.draw(gpu, game, self.camera.position, &mut self.day.puffs); // (its balls are sorted with all others)
             self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
@@ -1886,6 +1895,11 @@ fn run_offscreen(width: i32, height: i32) {
         None => 0,
     };
     let pose = env_on("FANG_VK_POSE");
+    // (FANG_FAST="N" or "N FROM TO", for pictures of what takes minutes, as a fire: N steps of the game for each of them, or for those from FROM to before TO)
+    let fast: Vec<i64> = std::env::var("FANG_FAST").map_or(Vec::new(), |v| v.split_whitespace().filter_map(|w| w.parse().ok()).collect());
+    // (FANG_VK_EYE="x,y,alt,heading,pitch[,FROM[,TO]]; ...": pictures from there, from frame FROM to before TO, while the figure goes on where it is: a siege from
+    // outside, with somebody in the house. The later of two that overlap counts)
+    let eyes: Vec<Vec<f64>> = std::env::var("FANG_VK_EYE").map_or(Vec::new(), |v| v.split(';').map(|e| e.split(',').filter_map(|w| w.trim().parse().ok()).collect()).collect());
     let (hold, stops) = tour();
     let mut frame: i64 = 0;
     let mut timing_lines: Vec<String> = Vec::new();
@@ -1935,9 +1949,16 @@ fn run_offscreen(width: i32, height: i32) {
         let t = Instant::now();
         game.update_horde(&seen);
         base.step(&mut game, input.dt);
+        frame += 1;
+        if fast.len() > 0 && frame >= fast.get(1).copied().unwrap_or(0) && frame < fast.get(2).copied().unwrap_or(i64::MAX) {
+            for _ in 1..fast[0] {
+                let idle = Input::idle(input.dt);
+                game.update(&idle);
+                game.update_horde(&idle);
+            }
+        }
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
-        frame += 1;
         console.frame(frame as u64, &mut game, &mut scene.day, gpu.look_on());
         if console.map_toggle {
             console.map_toggle = false;
@@ -1950,6 +1971,9 @@ fn run_offscreen(width: i32, height: i32) {
             game.world.complete(game.ccx, game.ccy);
         } else if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
+        }
+        for e in eyes.iter().filter(|e| e.len() >= 5 && frame as f64 >= e.get(5).copied().unwrap_or(0.0) && (frame as f64) < e.get(6).copied().unwrap_or(1.0e9)) {
+            game.see_from([e[0], e[1], e[2]], e[3], e[4]);
         }
         scene.tree_fill = filling;
         if range_at > 0 && frame >= range_at {
@@ -1976,6 +2000,7 @@ fn run_offscreen(width: i32, height: i32) {
         }
 
         // the richer look draws the words on the GPU, over its finished picture (screen.rs)
+        scene.day.blaze.veil(&mut gpu); // (a house's smoke about the eye: under all the words)
         if gpu.look_on() && !hud_hidden() {
             scene.draw_markers(&mut gpu, &game, &mut screen);
             screen.draw(&mut gpu, &game, scale);
@@ -2264,6 +2289,7 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
     let hidden = hud_hidden();
     let look = gpu.look_on();
+    scene.day.blaze.veil(gpu); // (a house's smoke about the eye: under all the rest)
     if !hidden {
         scene.draw_markers(gpu, game, screen);
     }

@@ -81,6 +81,7 @@ pub const SMOULDERS: f64 = 0.2; // black smoke, and less again; at nothing the e
 pub const BURNS: f64 = 20.0; // seconds a car burns once its engine is dead; a black shell after that
 pub const CATCHES: f64 = 3.0; // seconds of burning before it harms who stays in it,
 pub const SCORCHES: f64 = 4.0; // and then so much of their health (of 100) a second
+pub const GOES_UP: f64 = 5.0; // and after so many its tank goes up, where the mode has that (Mode::tanks)
 
 pub const STREET: f64 = 0.012; // of its condition a car loses for each fence, post or tree it goes through,
 pub const WALKER: f64 = 0.01; // each walker it runs into

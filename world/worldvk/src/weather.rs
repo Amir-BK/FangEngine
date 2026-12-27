@@ -19,6 +19,9 @@ use worldgen::hash::hash2;
 use worldgen::weather as rules;
 use worldlib::game::Game;
 use worldlib::obstacle::{Obstacle, KIND_BOX};
+use worldlib::roofcut;
+use worldlib::roofs::Shape;
+use worldlib::sites;
 use worldlib::skies::Skies;
 
 use crate::daylight::Row;
@@ -222,6 +225,7 @@ pub struct Weather {
     verts: Vec<Vertex>,
     roofs: Vec<Obstacle>,
     near: Vec<Obstacle>,
+    leaks: Vec<Leak>,
     pub cloud_pace: f64, // how much faster than on a fair day the clouds go
     pub brought: bool,   // the time of day is on for the weather's sake alone
     pub closed: f32,     // how far they close the sky
@@ -254,8 +258,15 @@ fn part(x: f64) -> f32 {
     (x - x.floor()) as f32
 }
 
+// A hole in the roof of one of the buildings near by (roofs.rs): rain and snow come through it into the storey under the roof, and no farther.
+struct Leak {
+    lot: (f64, f64),
+    shapes: Vec<Shape>,
+    floor: f64,
+}
+
 // Is a point (game units) under the roof of one of these buildings?
-fn sheltered(roofs: &Vec<Obstacle>, x: f64, y: f64, z: f64) -> bool {
+fn sheltered(roofs: &Vec<Obstacle>, leaks: &Vec<Leak>, x: f64, y: f64, z: f64) -> bool {
     for i in 0..roofs.len() {
         let o = &roofs[i];
         let dx = x - o.x;
@@ -263,6 +274,14 @@ fn sheltered(roofs: &Vec<Obstacle>, x: f64, y: f64, z: f64) -> bool {
         let u = dx * o.ux + dy * o.uy;
         let v = -dx * o.uy + dy * o.ux;
         if u.abs() < o.hu + EAVES && v.abs() < o.hv + EAVES && z < o.top + 0.5 * o.rise {
+            if o.house && !leaks.is_empty() {
+                // in the house's own frame (housewalk::to_local)
+                let (dx, dy) = (x - o.lot_x, y - o.lot_y);
+                let (a, f) = (dx * o.ux + dy * o.uy, dx * o.uy - dy * o.ux);
+                if leaks.iter().any(|l| l.lot == (o.lot_x, o.lot_y) && z > l.floor && l.shapes.iter().any(|s| s.covers(a, f))) {
+                    continue;
+                }
+            }
             return true;
         }
     }
@@ -366,6 +385,7 @@ impl Weather {
             verts: Vec::new(),
             roofs: Vec::new(),
             near: Vec::new(),
+            leaks: Vec::new(),
             cloud_pace: 1.0,
             brought: false,
             closed: 0.0,
@@ -487,6 +507,14 @@ impl Weather {
                 self.roofs.push(self.near[i]);
             }
         }
+        self.leaks.clear();
+        if !game.world.doors.roofs.is_empty() {
+            for o in self.roofs.iter().filter(|o| o.house) {
+                for h in game.world.doors.roofs.iter().filter(|h| h.lot_x == o.lot_x && h.lot_y == o.lot_y) {
+                    self.leaks.push(Leak { lot: (o.lot_x, o.lot_y), shapes: h.shapes(roofcut::CEIL), floor: o.top - sites::storey(o.civic) });
+                }
+            }
+        }
         let (rain, snow) = falls(s, &air);
         for b in 0..2 {
             let more = 1.0 + STORM_MORE * air.storm;
@@ -554,7 +582,7 @@ impl Weather {
             }
             let x = (game.ox * 0.01 + (cam.x + rel.x) as f64) * 100.0;
             let y = (game.oy * 0.01 + (cam.z + rel.z) as f64) * 100.0;
-            if !self.roofs.is_empty() && sheltered(&self.roofs, x, y, ((cam.y + rel.y) as f64) * 100.0) {
+            if !self.roofs.is_empty() && sheltered(&self.roofs, &self.leaks, x, y, ((cam.y + rel.y) as f64) * 100.0) {
                 continue;
             }
             let here = cam + rel;

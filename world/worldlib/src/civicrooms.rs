@@ -159,6 +159,12 @@ fn role(s: &HouseSpec, floor: usize, room: usize) -> u8 {
     roles[n]
 }
 
+// Where arms are stored: the barracks' company office with its arms store, the police's evidence room. Grenades are found there (survive_loot.rs).
+pub fn arms_room(s: &HouseSpec, floor: usize, room: usize) -> bool {
+    let what = if s.civic == BASE { ARMOURY } else if s.civic == POLICE { EVIDENCE } else { return false };
+    room >= 1 && room <= 4 && role(s, floor, room) == what
+}
+
 // What a room is used for, as its furniture looks (roomuse.rs).
 pub(crate) fn used_for(s: &HouseSpec, floor: usize, room: usize) -> u8 {
     if s.civic == WATCH || room < 1 || room > 4 {

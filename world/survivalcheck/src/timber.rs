@@ -507,7 +507,7 @@ fn house(c: &mut Check) {
         if landed && rest < 1.4 && who.is_some() {
             leaning += 1;
             let count = mine.len();
-            holed += if count >= 1 && count <= timber::PIECES { 1 } else { 0 };
+            holed += if count >= 1 && count <= 24 { 1 } else { 0 };
             most = most.max(count);
             bricks += mine.iter().filter(|w| w.left > 0.0).count();
             whole += mine.iter().filter(|w| w.left <= 0.0).count();
@@ -519,7 +519,7 @@ fn house(c: &mut Check) {
         }
         survival_mut(&mut g).foes.list.clear();
     }
-    c.line(leaning > 0 && holed == leaning && said == 0, &format!("on a house it leans, with 1 to {} pieces of the top of a wall struck ({} at most; {} out, {} of brick half broken): {} of {}", timber::PIECES, most, whole, bricks, holed, leaning));
+    c.line(leaning > 0 && holed == leaning && said == 0, &format!("on a house it comes down on the wall, and 1 to {} pieces under it are struck ({} at most; {} out, {} half broken): {} of {}", 24, most, whole, bricks, holed, leaning));
     c.line(sheltered > 0 && safe == sheltered, &format!("and nobody is hurt under its roof: {} of {}", safe, sheltered));
 }
 
@@ -883,20 +883,25 @@ fn many(c: &mut Check) {
     c.line(felled == timber::MOST + 1 && kept == timber::MOST && gone, &format!("{} trees felled leave {} logs, and the farthest goes", felled, kept));
 }
 
-// A car at speed goes into a tree, `aside` of its middle line.
+// A slow car goes into a tree, `aside` of its middle line. (What a fast one does: knocks.rs.)
 fn drive(g: &mut Game, o: &Obstacle, way: (f64, f64), aside: f64) -> (bool, f64, f64, u32) {
     let angle = fang::math::atan2(way.1 as f32, way.0 as f32) as f64;
     let from = (o.x - way.0 * 160.0 + way.1 * aside, o.y - way.1 * 160.0 - way.0 * aside);
     if let Some(cars) = g.cars.as_mut() {
         cars.put_driven(&g.world, from.0, from.1, angle, 0, 0);
         if let Some(d) = cars.driven.as_mut() {
-            d.state.speed = 450.0;
+            d.state.speed = 50.0;
         }
     }
     let logs = g.world.logs.list.len();
     let mut breaks = 0;
     let mut smashed = 0;
-    for _n in 0..45 {
+    for _n in 0..110 {
+        if g.world.logs.list.len() == logs {
+            if let Some(d) = g.cars.as_mut().and_then(|c| c.driven.as_mut()) {
+                d.state.speed = 280.0; // (whatever the ground does)
+            }
+        }
         quiet(g, KEY_UP, 0);
         breaks += seen(g, EventKind::Breaks);
         smashed += seen(g, EventKind::Smash);
@@ -941,10 +946,10 @@ fn car(c: &mut Check) {
         // the trunk is on the other side of the car's middle line than the car was moved to
         let on = (o.x - (o.x + way.1 * aside)) * -way.1 + (o.y - (o.y - way.0 * aside)) * way.0;
         sides += if side * on > 0.0 { 1 } else { 0 };
-        all = all && felled && (along - 0.342).abs() < 0.08 && far > 200.0 && speed > 200.0;
+        all = all && felled && (along - 0.342).abs() < 0.08 && far > 60.0 && speed > 150.0;
         told.push_str(&format!(" [{:.2} along, {:.2} aside, {:.0} on at {:.0}]", along, side, far, speed));
     }
-    c.line(all && sides == 2, &format!("a car fells a tree to the side it is on, 70 degrees from its way, and drives on:{}", told));
+    c.line(all && sides == 2, &format!("a slow car fells a tree to the side it is on, 70 degrees from its way, and drives on:{}", told));
 }
 
 // Nothing felled: nothing is other than it was.

@@ -29,6 +29,7 @@ struct Since {
     part: u8,    // of a felled tree
     at: Option<f64>,
     there: bool, // still in the world's list
+    lay: Option<Log>, // how one that flew off was when it struck the ground: its dust stays there
 }
 
 fn find(list: &mut Vec<Since>, x: f64, y: f64, part: u8) -> Option<usize> {
@@ -376,7 +377,7 @@ impl DustDraw {
                 }
                 None => {
                     let at = if falling { Some(now - r.age) } else { None };
-                    self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true });
+                    self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true, lay: None });
                     at
                 }
             };
@@ -429,12 +430,28 @@ impl DustDraw {
         }
         for i in 0..game.world.logs.list.len() {
             let l = &game.world.logs.list[i];
+            if l.post != 0 {
+                continue; // (a lamp's post raises none)
+            }
             let found = find(&mut self.trees, l.x, l.y, l.part);
+            let (mut l, mut struck) = (l, None);
+            if let (Some(k), Some(f)) = (found, &l.flight) {
+                if !f.first && self.trees[k].lay.is_none() {
+                    self.trees[k].lay = Some(l.rested());
+                    self.trees[k].at = Some(now - f.since);
+                }
+            }
+            if let Some(k) = found {
+                struck = self.trees[k].lay;
+            }
+            if let Some(q) = &struck {
+                l = q;
+            }
             if !l.lies() {
                 // on its way down (again, if what it leant on has gone)
                 match found {
                     Some(k) => self.trees[k].at = None,
-                    None => self.trees.push(Since { x: l.x, y: l.y, part: l.part, at: None, there: true }),
+                    None => self.trees.push(Since { x: l.x, y: l.y, part: l.part, at: None, there: true, lay: None }),
                 }
                 continue;
             }

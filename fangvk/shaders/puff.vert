@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 // Soft balls of dust and smoke, and tongues of flame (gpu/puff.rs, the richer look): one instance each, six corners of a quad. A ball's
-// quad faces the camera; a flame's stands upright and turns about the vertical only. What is the same all over a puff is worked out here,
+// quad faces the camera; a flame's stands upright, but for one seen from above, and turns about the vertical only. What is the same all over a puff is worked out here,
 // once a corner: a ball's colour lit and in shade (the sun, the sky, the lamps and the haze on it), the haze in front of a flame. puff.frag gives
 // it its shape; what it does for every point of a ball is little, for dust is many balls over one another.
 layout(location = 0) in vec4 in_at;    // xyz: renderer units; w: a ball's radius, or for a flame minus half its width
@@ -27,7 +27,7 @@ const int LAMPGLASS = 29;
 layout(location = 0) out vec3 v_rel;          // of the corner, from the camera
 layout(location = 1) out vec2 v_uv;           // a ball: -1 to 1 both ways; a flame: across -1 to 1, up 0 to 1
 layout(location = 2) flat out vec4 v_color;   // as in_color, with what is lost near the camera taken off the fourth
-layout(location = 3) flat out vec4 v_own;     // 1 for a flame, seed, turn, radius
+layout(location = 3) flat out vec4 v_own;     // 0, seed, turn, radius; or 1 for a flame, seed, height, half its width
 layout(location = 4) flat out vec3 v_right;
 layout(location = 5) flat out vec3 v_up;
 layout(location = 6) out vec3 v_lit;          // a ball's colour on the screen where it faces the sun
@@ -53,11 +53,12 @@ void main() {
     if (flame) {
         vec2 flat_to = length(to.xz) > 1.0e-4 ? normalize(to.xz) : vec2(0.0, 1.0);
         right = vec3(flat_to.y, 0.0, -flat_to.x);
-        up = vec3(0.0, 1.0, 0.0);
+        // (seen from above it leans back, or one would see little but its foot)
+        up = normalize(mix(vec3(0.0, 1.0, 0.0), cross(toward, right), 0.6 * smoothstep(0.2, 0.85, toward.y)));
         v_uv = vec2(c.x, c.y * 0.5 + 0.5);
         world = in_at.xyz + right * (c.x * wide * 1.5) + up * (v_uv.y * in_own.x * 1.2);
         near = smoothstep(0.1, 0.5, far);
-        v_own = vec4(1.0, in_own.y, 0.0, wide);
+        v_own = vec4(1.0, in_own.y, in_own.x, wide);
     } else {
         right = cross(vec3(0.0, 1.0, 0.0), toward);
         right = length(right) > 1.0e-3 ? normalize(right) : vec3(1.0, 0.0, 0.0);

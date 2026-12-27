@@ -381,7 +381,7 @@ impl World {
             // (a felled tree stands again: `undo`)
             let down = &self.cache.edits.removals;
             let count = self.logs.list.len();
-            self.logs.list.retain(|l| down.iter().any(|r| r.kind == edits::TREE && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
+            self.logs.list.retain(|l| down.iter().any(|r| r.kind == l.removal() && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
             if self.logs.list.len() < count {
                 self.logs.touch();
             }
@@ -485,6 +485,15 @@ impl World {
             }
         }
         let mut k = 0;
+        while k < self.doors.roofs.len() {
+            let (x, y) = (self.doors.roofs[k].lot_x, self.doors.roofs[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.roofs.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut k = 0;
         while k < self.doors.forts.len() {
             let (x, y) = (self.doors.forts[k].lot_x, self.doors.forts[k].lot_y);
             if change.renamed(self, x, y) {
@@ -575,8 +584,11 @@ impl World {
                 e.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: if kinds[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
             }
         }
+        // (what stands is in the list of its own chunk or of one beside it: to search them all takes milliseconds)
+        let chunk = |v: f64| (v / 1000.0).floor() as i32;
         for i in 0..self.slots.len() {
-            if self.slots[i].live {
+            let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+            if live && at.iter().any(|p| (chunk(p.0) - cx).abs() <= 2 && (chunk(p.1) - cy).abs() <= 2) {
                 self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && o.kind == p.2));
             }
         }
@@ -1379,6 +1391,10 @@ impl World {
 
     // The roof of the house that has this box, at (x, y), as one stands on it: its shape for aircraft (obstacle.rs), and the tiles.
     pub(crate) fn roof_top(&self, o: &Obstacle, x: f64, y: f64) -> f64 {
+        // (through a hole in it one comes down to the floor of the top storey: roofs.rs)
+        if let Some(h) = self.holed(o, x, y) {
+            return h.floor_z(h.storeys - 1);
+        }
         let tiles = self.pal.rich && o.ridge != RIDGE_NONE && (o.civic == 0 || crate::barn::is(o.civic) || crate::lodge::is(o.civic));
         o.roof_at(x, y) + if tiles { town::ROOF_THICK } else { 0.0 }
     }
@@ -1391,7 +1407,7 @@ impl World {
         }
         let (a, f) = housewalk::to_local(&h.spec, x, y);
         let (a0, a1, f0, f1) = h.foot(h.storeys - 1);
-        if a < a0 || a > a1 || f < f0 || f > f1 {
+        if a < a0 || a > a1 || f < f0 || f > f1 || self.doors.roof_hole(&h.spec, x, y).is_some() {
             return None;
         }
         // (one that a ladder leads to is stood on where it is drawn: ladders.rs)
@@ -1425,7 +1441,8 @@ impl World {
         for dy in -1..2 {
             for dx in -1..2 {
                 if let Some(i) = self.get(cx + dx, cy + dy) {
-                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some()) {
+                    // (and into a hole in one)
+                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some() || z + STEP_UP >= h.top() && self.doors.roof_hole(&h.spec, x, y).is_some()) {
                         return true;
                     }
                 }

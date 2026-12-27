@@ -17,13 +17,14 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use fang::math::Vec3;
+use fang::math::exp2;
 use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::{name_of, Once, Told};
 
-const PATCHES: [&str; 23] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house"];
+const PATCHES: [&str; 25] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze"];
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
 
@@ -211,7 +212,10 @@ impl Sound {
         }
     }
 
-    fn heard(&self, right: Vec3) -> Vec<Heard> {
+    // `dazed`: Blasts::dazed, by which everything is dull and faint.
+    fn heard(&self, right: Vec3, dazed: f32) -> Vec<Heard> {
+        // full for the first half, then it clears
+        let dull = (dazed * 2.0).max(0.0).min(1.0);
         let mut out: Vec<Heard> = Vec::new();
         for e in &self.emitters {
             let patch = match PATCHES.iter().position(|p| *p == e.patch) {
@@ -230,6 +234,11 @@ impl Sound {
             };
             spot.gain *= e.gain;
             spot.hz = spot.hz.min(e.passes);
+            // (not the tone in the ears, and not the first crack of what dazed them)
+            if dull > 0.0 && !(e.patch == "blast" && (e.preset == "ears" || e.once.unwrap_or(1.0) < 0.25)) {
+                spot.gain *= 1.0 - 0.67 * dull;
+                spot.hz = spot.hz.min(700.0 * exp2((1.0 - dull) * 4.7));
+            }
             let shift = doppler(e.at, e.motion);
             let mut inputs = [0.0f32; MAX_INPUTS];
             for (name, value) in &e.inputs {
@@ -267,7 +276,11 @@ impl Sound {
             return;
         }
         sounding::sounds(game, &mut self.once, dt, &mut self.emitters);
-        let list = self.heard(game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0)));
+        let dazed = match &game.survival {
+            Some(s) if !s.dead => s.blasts.dazed as f32,
+            _ => 0.0,
+        };
+        let list = self.heard(game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0)), dazed);
         self.seconds += dt as f64;
         self.since += dt;
         if self.log {
