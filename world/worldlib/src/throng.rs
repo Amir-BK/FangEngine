@@ -3,7 +3,7 @@
 // One that a report does not name is gone when that moment comes.
 
 use crate::character::wrap_angle;
-use crate::walker::{angle_of, lies_at, STEPS};
+use crate::feet::{angle_of, lies_at, STEPS};
 
 const HELD: usize = 24; // reports of one that are kept
 const FAR: f64 = 200.0; // from one report to the next: put elsewhere, not walked

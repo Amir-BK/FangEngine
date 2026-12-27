@@ -17,9 +17,9 @@ use survival::senses::Mind;
 use survival::structure::{self, Stage, BAR, MAX_PARTS, PATCH, PLANKS, PLATE};
 
 use crate::breakwall::same;
+use crate::digest::Mix;
 use crate::doors::{hole, DoorAt, Doors};
 use crate::doorways::{stands_in, AHEAD, BODY};
-use crate::fingerprint::Mix;
 use crate::housewalk::{enter_box, to_local, to_world, Block, Cut, HouseWalk, HEAD, STEP_UP};
 use crate::shapes::quad_pts;
 use crate::survive::{Aim, EventKind, Step, Survival};
