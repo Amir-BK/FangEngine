@@ -59,6 +59,7 @@ const SHOCK_LASTS: f64 = 0.05; // seconds in which speed lost again belongs to t
 const SHAKES: f32 = 0.3; // seconds the picture shakes after the driver has been thrown about
 const CAM_IN: f64 = 66.0; // in a house: the point above the car, and how near its walls the camera may come
 const CAM_GAP: f64 = 6.0;
+const CAM_UNDER: f64 = 86.0; // and how high over the floor it goes at most
 const CAM_PITCH: f32 = -0.22;
 const LOOK_HOLD: f32 = 2.5; // seconds after the mouse was last moved before the view comes back behind the car
 const STRIDE: f64 = 300.0;  // farther than this in one frame and one of the others' was put elsewhere: its wheels do not spin for it
@@ -370,6 +371,7 @@ pub struct Cars {
     shake_size: f32,           // and how much
     pub crafted: Vec<(u32, u8, f64)>, // the crafted things it can run into: number, kind, what is left (survival says, before a step)
     rooms: Rooms,              // what stands in its way in houses with holes
+    indoors: bool,             // the view is in the house with it
     meshes: Vec<SkinMesh>, // every style in every paint
     rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
     shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
@@ -635,6 +637,7 @@ impl Cars {
             shake_size: 0.0,
             crafted: Vec::new(),
             rooms: Rooms::new(),
+            indoors: false,
             stamps: 0,
             next_left: 0,
             off: [0.0, 0.0, 0.0],
@@ -1883,22 +1886,46 @@ impl Cars {
         };
         let px = d.state.x;
         let py = d.state.y;
-        // (in a house it looks from under the ceiling, and past its walls as they are)
-        let indoors = self.rooms.floor(px, py).is_some();
-        let pz = d.z + if indoors { CAM_IN } else { CAM_UP };
+        // In a house it looks from under the ceiling, and past its walls as they are; but as long as the end of the car towards it sticks
+        // out of the hole, the view stays outside, and with a tall one, over whose roof there is little to see, as long as that end shows.
+        let off = self.off;
+        let round = (off[0] * off[0] + off[1] * off[1]).sqrt().max(1.0);
+        let over = |r: f64| self.rooms.floor(px + off[0] * r / round, py + off[1] * r / round).is_some();
+        let within = over(0.0);
+        let tall = roof_top(d.style);
+        let was = self.indoors;
+        let mut indoors = within && over(HALF_LENGTH + if was { -10.0 } else { 10.0 });
+        let mut shows = false;
+        if indoors && tall + 8.0 > CAM_IN {
+            let k = (HALF_LENGTH / round).min(1.0);
+            let end = [px + off[0] * k, py + off[1] * k, d.z + tall * if was { 0.95 } else { 0.7 }];
+            let to = [px + off[0], py + off[1], d.z + CAM_UP + off[2]];
+            shows = world.house_enter(end, to, 1.0) >= 1.0 && world.clear_way(end, [to[0] - end[0], to[1] - end[1], to[2] - end[2]], CHASE_ROOM, false, &mut self.scratch) >= 1.0;
+            indoors = !shows;
+        }
+        self.indoors = indoors;
+        let pz = d.z + if indoors { CAM_IN.max(tall + 8.0) } else { CAM_UP };
+        // (under the ceiling it goes back level)
+        let bend = if indoors && off[2] > 0.0 { ((d.z + CAM_UNDER - pz) / off[2]).max(0.01).min(1.0) } else { 1.0 };
+        let at = |k: f64| [px + off[0] * k, py + off[1] * k, pz + off[2] * k.min(bend)];
         let mut t = 1.0f64;
         if world.collide {
-            t = world.clear_way([px, py, pz], self.off, CHASE_ROOM, !indoors, &mut self.scratch).max(CHASE_MIN);
-            if indoors {
-                t = t.min(world.house_enter([px, py, pz], [px + self.off[0], py + self.off[1], pz + self.off[2]], CAM_GAP)).max(CHASE_MIN);
+            if !shows {
+                t = world.clear_way(at(0.0), [off[0], off[1], off[2] * bend], CHASE_ROOM, !within, &mut self.scratch).max(CHASE_MIN);
             }
-            // (a sign one drives past does not make the camera leap: it goes there, in `step`)
-            self.unseen = world.screened([px, py, pz], [px + self.off[0], py + self.off[1], pz + self.off[2]]).max(CHASE_MIN);
+            if within && !shows {
+                let leg = |a: f64, b: f64| a + (b - a) * world.house_enter(at(a), at(b), CAM_GAP);
+                let first = leg(if indoors { 0.0 } else { ((HALF_LENGTH + 10.0) / round).min(1.0) }, bend);
+                let free = if first >= bend && bend < 1.0 { leg(bend, 1.0) } else { first };
+                t = t.min(free.max(if indoors { 0.04 } else { CHASE_MIN }));
+            }
+            // (a sign one drives past does not make the camera leap: it goes there, in `step`; from in a house the edge of its roof is none)
+            self.unseen = if within { 1.0 } else { world.screened(at(0.0), at(1.0)).max(CHASE_MIN) };
             t = t.min(self.seen);
         }
-        let x = px + self.off[0] * t;
-        let y = py + self.off[1] * t;
-        let mut alt = pz + self.off[2] * t;
+        let p = at(t);
+        let (x, y) = (p[0], p[1]);
+        let mut alt = p[2];
         let g = world.footing(x, y).max(world.water(x, y)) + 30.0;
         if alt < g {
             alt = g;
