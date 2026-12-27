@@ -34,14 +34,15 @@ Every module is a crate in a folder of its own, with no dependencies but the one
 what was needed, the part was adapted into the source ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
 
 ```
- programs     worldvk   world   worldserver        small games
-                 |        |                            |
- the world    worldlib  flightlib  survival  worldgen  |
-                 |                                     |
- the engine   fangvk  fangsound  fangsynth  fangnet  rattlib  rattlib-vk
-                 |
-              fang
+ programs      worldvk   world   worldserver   |   small games in examples/
+ the world     worldlib, on worldgen   survival   flightlib
+ --------------------------------------------------------------------------
+ the engine    rattlib-vk
+               rattlib   fangvk   fangsynth   fangsound   fangnet
+               fang
 ```
+
+A module uses only what stands below it; the line in the middle is the one between the engine and the game.
 
 ### The engine
 
@@ -103,7 +104,7 @@ and those below it, never one above:
 
 ## The game
 
-`worldvk` opens a launcher with its modes:
+`tools\play.cmd` (on Linux `bash tools/play.sh`) opens `worldvk` with a launcher for its modes:
 
 - **Survival**, as fast **Arcade** with hordes, or slow **Hardcore**: search houses by day and hold out by night, with a grid inventory, guns and their parts,
   ballistics, building, a map, and other people who are scavengers, builders or bandits.
@@ -148,7 +149,7 @@ What you run depends on the compiler that built it:
 - **Why Windows and the browser are `rustc`.** The official Rattle compiler only targets x86-64 Linux. A proof is about the program that Rattle
   builds, so it does not carry over to these programs, though most of the source is the same.
 - **Not accepted by Rattle as they are:** the few files that speak to Windows (`window_win.rs`, `win32.rs` and `pad_win.rs` in `fangvk`, `winmm.rs`
-  in `fangsound`, `winhttp.rs` in `fangnet`) and to a browser's page. On Linux they are left out, so Rattle never sees them.
+  in `fangsound`, `winhttp.rs` in `fangnet`). On Linux they are left out, and so are those that speak to a browser's page, so Rattle never sees either.
 
 ## What is proved
 
@@ -194,9 +195,12 @@ shows them in a browser, or takes pictures of them ([bridge/README.md](bridge/RE
 
 ```sh
 cd bridge && npm install
-node server.mjs -- ../build/asteroids       # or ../build/world; then open http://localhost:8787
-node snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- ../build/asteroids
+node server.mjs -- GAME                     # then open http://localhost:8787
+node snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- GAME
 ```
+
+`GAME` is the command that starts the program: `../build/asteroids` on Linux, and from Windows `wsl -d rattle -u root -- /mnt/d/Rattlesnake/build/asteroids`, with your
+own path.
 
 **A game of your own** starts with [rattlib/README.md](rattlib/README.md), which is meant to be read alone.
 
