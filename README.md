@@ -484,7 +484,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `towns`, `where`, `time 21:30`, `help`. Opening it lists every command there is in this mode.
   Under the line stands what the command takes and how the word could go on, with a note to each choice; **Tab** completes it, and pressed again takes the next choice. A word is
   also found by its middle or by the name on the thing (`give dot`, `give canned`). `help WORD` explains one command, `clear` empties the console, Escape closes it. The words are one table,
-  `world/worldlib/src/commands.rs`: a new command gets its row there. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
+  `world/worldlib/src/commands.rs`: a new command gets its row there. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen, and there `FANG_FAST="30 300 900"` makes 30 steps of the game for each picture from the 300th to the 900th.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`world/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`world/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (the menu

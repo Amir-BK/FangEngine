@@ -38,7 +38,10 @@ pub const SPARKS_EVERY: f64 = 12.0; // about one in so many seconds from a part 
 pub const SPARKS_ASIDE: f64 = 0.35; // up to this many radians off the wind's way
 
 pub const SMOKE_FROM: usize = 3; // parts alight in a house after which there is smoke in it,
-pub const SMOKE: f64 = 2.0; // which takes this much health a second from who stands upright
+pub const SMOKE: f64 = 2.0; // which takes this much health a second from who stands upright,
+pub const THICK: f64 = 0.5; // once it is so thick
+const FILLS: f64 = 6.0; // seconds until a house is full of it,
+const CLEARS: f64 = 15.0; // and until it is gone again
 
 // Seconds a thing burns, 0 of what does not. `size`: a tree's (breaking::tree_size).
 pub fn lasts(stuff: u8, size: f64) -> f64 {
@@ -97,6 +100,11 @@ pub fn within(up: i32, beside: bool, along: f64) -> f64 {
 // Does a part give off a spark in this second? `wind`: its strength; `draw`: 0 to 1.
 pub fn sparks(vigour: f64, wind: f64, rain: f64, draw: f64) -> bool {
     wind >= SPARKS_FROM && draw * SPARKS_EVERY < vigour * wind * dry(rain)
+}
+
+// How thick the smoke in a house is (0 to 1) after dt more seconds with so many of its parts alight.
+pub fn smokes(thick: f64, alight: usize, dt: f64) -> f64 {
+    if alight >= SMOKE_FROM { (thick + dt / FILLS).min(1.0) } else { (thick - dt / CLEARS).max(0.0) }
 }
 
 // What rain leaves of it in the open: nothing from half strength on.

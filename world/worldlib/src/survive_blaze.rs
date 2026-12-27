@@ -57,12 +57,13 @@ pub struct Part {
     pub heat: f64,  // while it only gets warm: 0, and at 1 it burns
     pub age: f64,   // seconds since it caught, below 0 before that
     pub lasts: f64, // so many it burns
+    pub from: (f64, f64), // where it caught, or will: the place of its plan that got the most warmth
     asked: f64,     // its age when it last looked for what is about it
 }
 
 impl Part {
     fn new(what: What, at: [f64; 3], u: (f64, f64), half: (f64, f64), high: f64, lasts: f64) -> Part {
-        Part { what: what, at: at, u: u, half: half, high: high, heat: 0.0, age: -1.0, lasts: lasts, asked: -2.0 * AGAIN }
+        Part { what: what, at: at, u: u, half: half, high: high, heat: 0.0, age: -1.0, lasts: lasts, from: (at[0], at[1]), asked: -2.0 * AGAIN }
     }
 
     pub fn alight(&self) -> bool {
@@ -89,6 +90,30 @@ impl Part {
         let a = ((dx * self.u.0 + dy * self.u.1).abs() - self.half.0).max(0.0);
         let b = ((dy * self.u.0 - dx * self.u.1).abs() - self.half.1).max(0.0);
         (a * a + b * b).sqrt()
+    }
+
+    // The place of its plan that is nearest to another.
+    pub fn nearest(&self, x: f64, y: f64) -> (f64, f64) {
+        let (dx, dy) = (x - self.at[0], y - self.at[1]);
+        let a = (dx * self.u.0 + dy * self.u.1).max(-self.half.0).min(self.half.0);
+        let b = (dy * self.u.0 - dx * self.u.1).max(-self.half.1).min(self.half.1);
+        (self.at[0] + a * self.u.0 - b * self.u.1, self.at[1] + a * self.u.1 + b * self.u.0)
+    }
+
+    // Is it in flames at this place of the plan, or within `beside` of it? They go out from where it caught, and are all over it while it burns at half its
+    // height or more: so much of its length and width as this is, from there.
+    pub fn flames(&self, x: f64, y: f64, beside: f64) -> bool {
+        if !self.alight() || self.off(x, y) > beside {
+            return false;
+        }
+        let most = 2.0 * (self.half.0 * self.half.0 + self.half.1 * self.half.1).sqrt();
+        let (dx, dy) = (x - self.from.0, y - self.from.1);
+        (dx * dx + dy * dy).sqrt() <= beside + most * self.spread()
+    }
+
+    // How far they have got, as a share of the way across it: 0 to 1.
+    pub fn spread(&self) -> f64 {
+        (self.vigour() * 2.0).min(1.0)
     }
 
     // Does the height z go with it?
@@ -120,6 +145,8 @@ pub struct House {
     pub deep: u8,
     pub storeys: u8,
     pub wooden: bool, // its walls burn through, and it comes down; of another only what is inside burns
+    pub smoke: f64,   // how thick the smoke is in it, 0 to 1: on the lowest storey that burns and on those above
+    pub low: u8,      // which that is
     walls: f64,       // seconds until it loses what has burnt through
 }
 
@@ -127,7 +154,7 @@ impl House {
     pub fn new(h: &HouseWalk) -> House {
         let along = ((h.a1 - h.a0) / blaze::ROOM).round().max(1.0).min(200.0) as u8;
         let deep = ((h.f1 - h.f0) / blaze::ROOM).round().max(1.0).min(200.0) as u8;
-        House { spec: h.spec, along: along, deep: deep, storeys: h.storeys.min(200) as u8, wooden: breakwall::outer_stuff(&h.spec) == Some(breaking::SIDING), walls: WALLS }
+        House { spec: h.spec, along: along, deep: deep, storeys: h.storeys.min(200) as u8, wooden: breakwall::outer_stuff(&h.spec) == Some(breaking::SIDING), smoke: 0.0, low: 0, walls: WALLS }
     }
 
     fn is(&self, lot: (f64, f64)) -> bool {
@@ -432,6 +459,7 @@ impl Survival {
             let n = self.blaze.place_of(p);
             if within && self.blaze.parts[n].age < 0.0 {
                 self.blaze.parts[n].heat += share * shell * blaze::takes(p.stuff());
+                self.blaze.parts[n].from = p.nearest(at[0], at[1]);
             }
         }
         self.blaze.near = near;
@@ -468,7 +496,30 @@ impl Survival {
         self.blaze_catches(world);
         self.blaze_ends(world);
         self.blaze_walls(world, s.dt);
+        self.blaze_smoke(s.dt);
         self.blaze_forgets();
+    }
+
+    // The houses fill with smoke, and it goes again.
+    fn blaze_smoke(&mut self, dt: f64) {
+        for k in 0..self.blaze.houses.len() {
+            let lot = (self.blaze.houses[k].spec.lcx, self.blaze.houses[k].spec.lcy);
+            let mut n = 0;
+            let mut low = u8::MAX;
+            for p in self.blaze.parts.iter() {
+                if let (What::Room { lot_x, lot_y, floor, .. }, true) = (p.what, p.alight()) {
+                    if (lot_x, lot_y) == lot {
+                        n += 1;
+                        low = low.min(floor);
+                    }
+                }
+            }
+            let h = &mut self.blaze.houses[k];
+            h.smoke = blaze::smokes(h.smoke, n, dt);
+            if n > 0 {
+                h.low = low;
+            }
+        }
     }
 
     // A house that is no longer there with its rooms: it has come down, or the player has left it. (What becomes of one that is left: the rules' slice.)
@@ -531,14 +582,20 @@ impl Survival {
             let p = self.blaze.parts[n];
             if p.age < 0.0 {
                 let mut gets = 0.0;
+                let mut most = (0.0, p.from); // of one of them, and the place it reaches first
                 for (q, high) in hot.iter() {
                     let (dx, dy) = (p.at[0] - q.at[0], p.at[1] - q.at[1]);
-                    let most = r + p.half.0 + p.half.1 + q.half.0 + q.half.1;
-                    if dx * dx + dy * dy < most * most {
-                        gets += self.blaze.gives(q, &p, wind, rain) * high;
+                    let far = r + p.half.0 + p.half.1 + q.half.0 + q.half.1;
+                    if dx * dx + dy * dy < far * far {
+                        let one = self.blaze.gives(q, &p, wind, rain) * high;
+                        gets += one;
+                        if one > most.0 {
+                            most = (one, p.nearest(q.at[0], q.at[1]));
+                        }
                     }
                 }
                 self.blaze.parts[n].heat = blaze::warms(p.heat, gets, dt * TURNS as f64);
+                self.blaze.parts[n].from = most.1;
             }
             n += TURNS;
         }
@@ -579,6 +636,7 @@ impl Survival {
                 };
                 if lands && self.blaze.parts[at].age < 0.0 {
                     self.blaze.parts[at].heat += 1.0;
+                    self.blaze.parts[at].from = p.nearest(x, y);
                 }
             }
             self.blaze.near = near;

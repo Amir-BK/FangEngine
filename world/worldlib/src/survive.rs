@@ -120,6 +120,7 @@ pub enum EventKind {
     Beeps,        // a charge or a pipe bomb burns down: seconds left
     Explodes,     // something goes up: what (survival::blast's kinds)
     Catches,      // something catches fire: what it is made of (survival::breaking's kinds), x y z is its middle
+    Hisses,       // something that burnt is put out with water; x y z is its middle
     TooFast,      // F in a car that rolls
     Spoils,       // so many rounds from the bonnet, for a row of road kills
     Stalker,      // the player sees the one that follows, for the `amount`-th time

@@ -1770,6 +1770,8 @@ fn run_offscreen(width: i32, height: i32) {
         None => 0,
     };
     let pose = env_on("FANG_VK_POSE");
+    // (FANG_FAST="N" or "N FROM TO", for pictures of what takes minutes, as a fire: N steps of the game for each of them, or for those from FROM to before TO)
+    let fast: Vec<i64> = std::env::var("FANG_FAST").map_or(Vec::new(), |v| v.split_whitespace().filter_map(|w| w.parse().ok()).collect());
     let mut frame: i64 = 0;
     let mut timing_lines: Vec<String> = Vec::new();
     let mut sound = sound::Sound::new(None);
@@ -1811,9 +1813,16 @@ fn run_offscreen(width: i32, height: i32) {
         let t = Instant::now();
         game.update_horde(&seen);
         base.step(&mut game, input.dt);
+        frame += 1;
+        if fast.len() > 0 && frame >= fast.get(1).copied().unwrap_or(0) && frame < fast.get(2).copied().unwrap_or(i64::MAX) {
+            for _ in 1..fast[0] {
+                let idle = Input::idle(input.dt);
+                game.update(&idle);
+                game.update_horde(&idle);
+            }
+        }
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
-        frame += 1;
         console.frame(frame as u64, &mut game, &mut scene.day, gpu.look_on());
         if console.map_toggle {
             console.map_toggle = false;
