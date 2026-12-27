@@ -21,6 +21,7 @@ use crate::boatmodel::ROW;
 use crate::boats::Driven;
 use crate::fleet::WRECK;
 use crate::fleetair;
+use crate::flight::GU;
 use crate::game::Game;
 use crate::housechange;
 use crate::ladders::RUNG;
@@ -52,9 +53,15 @@ const LOW_HOUSE: f32 = 100.0; // game units: the heights of house.patch's size 0
 const HIGH_HOUSE: f32 = 300.0; // and 1, three
 const CRASH_NEAR: f32 = 40.0; // metres within which an aircraft's crash is as loud as its patch
 const FLEW: f32 = 3.0; // seconds after it was last in the air that a wreck of it is heard to come down
-const BLAST_HEARD: f64 = 30000.0; // game units (900 m): farther off nothing that goes up is heard
-const AT_ONCE: f64 = 2000.0; // within which it is heard as it happens (60 m); beyond, as late as sound takes
+const AT_ONCE: f64 = 2000.0; // game units within which what is loud is heard as it happens (60 m); beyond, as late as sound takes (Once::from_afar)
 const SOUND: f64 = 11400.0; // game units a second
+const BLAST_REACH: f32 = 5000.0; // metres to which one hears what goes up,
+const PAST_REACH: f64 = 1.4; // times its reach: from there on nothing is heard (fangsynth's mix::carry)
+const HUSHED_REACH: f32 = 400.0; // and a shot through a suppressor
+const REPORT_FROM: f64 = 6000.0; // game units (180 m): from here on a shot is no longer the gun's own sound but its report (report.patch)
+const REPORT_FAR: f64 = 44000.0; // and so much farther on nothing of its crack is left
+const REPORT_KEEP: f32 = 3.2; // report.patch's `once`
+const REPORTS_MOST: usize = 10; // so many ring at once: in a long burst the oldest makes way, whose roll is lost among the others'
 const CRACK_GONE: f64 = 12000.0; // game units beyond AT_ONCE over which the crack goes out of a blast and the low part is left
 const BLAST_KEEP: f32 = 7.0; // blast.patch's `once`
 const FIRE_KEY: u32 = 0x6000_0000; // and a number from the place: the loops of what burns
@@ -82,6 +89,7 @@ pub struct Ring {
     pub z: f64,
     pub near: f32, // metres
     pub gain: f32,
+    pub reach: f32, // metres: something so loud that it carries as far as this (fangsynth's mix::carry); 0: it is like the rest
     pub inside: Option<bool>, // made in a house, or not; None: in a doorway, where no wall is in the way
     pub age: f32,     // seconds; below 0: it has yet to begin
     keep: f32,        // the age at which it leaves the list
@@ -159,6 +167,23 @@ pub fn shot_name(w: u8) -> Option<&'static str> {
         weapon::CROSSBOW => "crossbow",
         _ => return None,
     })
+}
+
+// How far something is from the ear, which is where the camera is, game units.
+fn from_ear(game: &Game, at: (f64, f64, f64)) -> f64 {
+    let (dx, dy, dz) = (at.0 - game.cam.x, at.1 - game.cam.y, at.2 - game.cam.alt);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+// What is left of a gun's shot far off: a preset of sounds/report.presets, and the metres to which it carries. A bow has none.
+pub fn report_of(w: u8) -> (&'static str, f32) {
+    match w {
+        weapon::RIFLE | weapon::MOSIN | weapon::GARAND | weapon::WINCHESTER => ("rifle", 2500.0),
+        weapon::AK | weapon::CARBINE => ("carbine", 2200.0),
+        weapon::SHOTGUN | weapon::SAWN_OFF => ("shotgun", 1600.0),
+        weapon::PISTOL | weapon::SMG | weapon::REVOLVER => ("pistol", 1100.0),
+        _ => ("pistol", 0.0),
+    }
 }
 
 // And the swing of what one strikes with: a preset of sounds/blow.presets.
@@ -332,6 +357,26 @@ pub fn name_of(kind: EventKind) -> &'static str {
     }
 }
 
+impl Survival {
+    // The console's `shot GUN METRES`: the sound of one so far off where one looks. Nobody shoots, and nobody but the player hears it.
+    pub fn shot_word(&mut self, arg: &str, eye: [f64; 3], dir: [f64; 3]) -> String {
+        let usage = "shot GUN METRES: rifle, mosin, garand, winchester, ak, carbine, shotgun, sawn_off, pistol, revolver, smg";
+        let words: Vec<&str> = arg.split_whitespace().collect();
+        let far = match words.get(1).and_then(|w| w.parse::<f64>().ok()) {
+            Some(m) if words.len() == 2 && m >= 0.0 && m <= 10000.0 => m * GU,
+            _ => return usage.to_string(),
+        };
+        let flat = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt().max(1.0e-6);
+        for w in 0..=weapon::SLEDGE {
+            if shot_name(w) == Some(words[0]) {
+                self.event(EventKind::NpcShot, eye[0] + dir[0] / flat * far, eye[1] + dir[1] / flat * far, eye[2] - CHEST, w as f64);
+                return format!("{} at {} m", words[0], words[1]);
+            }
+        }
+        usage.to_string()
+    }
+}
+
 impl Once {
     pub fn new() -> Once {
         Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), gripped: false, stunned: 0.0, fuses: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
@@ -352,6 +397,16 @@ impl Once {
                 self.rings.remove(k);
             } else {
                 k += 1;
+            }
+        }
+        let mut reports = 0;
+        for k in (0..self.rings.len()).rev() {
+            // (the later ones began later, but for those that had farther to come)
+            if self.rings[k].patch == "report" && self.rings[k].age >= 0.0 {
+                reports += 1;
+                if reports > REPORTS_MOST {
+                    self.rings.remove(k);
+                }
             }
         }
         self.oars(game);
@@ -386,8 +441,40 @@ impl Once {
     fn ring(&mut self, game: &Game, patch: &'static str, preset: &'static str, at: (f64, f64, f64), near: f32, gain: f32) -> usize {
         let inside = game.world.indoors(at.0, at.1, at.2 + 5.0);
         self.next = if self.next == u32::MAX { FIRST_KEY } else { self.next + 1 };
-        self.rings.push(Ring { key: self.next, patch: patch, preset: preset, x: at.0, y: at.1, z: at.2, near: near, gain: gain, inside: Some(inside), age: 0.0, keep: KEEP, inputs: Vec::new(), who: 0, until: Until::Over });
+        self.rings.push(Ring { key: self.next, patch: patch, preset: preset, x: at.0, y: at.1, z: at.2, near: near, gain: gain, reach: 0.0, inside: Some(inside), age: 0.0, keep: KEEP, inputs: Vec::new(), who: 0, until: Until::Over });
         self.rings.len() - 1
+    }
+
+    // Ring `i` is loud: it carries `reach` metres, and is heard as late as sound takes from `d` game units away.
+    fn from_afar(&mut self, i: usize, d: f64, reach: f32) {
+        let r = &mut self.rings[i];
+        r.reach = reach;
+        if d > AT_ONCE {
+            r.age = -(d / SOUND) as f32;
+        }
+    }
+
+    // A shot of gun `w`, from near by or from far off.
+    fn shot(&mut self, game: &Game, kind: EventKind, w: u8, at: (f64, f64, f64), hushed: bool) {
+        let d = from_ear(game, at);
+        let (report, carries) = report_of(w);
+        let reach = if hushed || carries <= 0.0 { HUSHED_REACH } else { carries };
+        if d > reach as f64 * PAST_REACH * GU {
+            self.quiet.push((kind, "too far off"));
+            return;
+        }
+        if d > REPORT_FROM && reach > HUSHED_REACH {
+            let i = self.ring(game, "report", report, at, 8.0, 1.0);
+            self.from_afar(i, d, reach);
+            let r = &mut self.rings[i];
+            r.keep = REPORT_KEEP;
+            r.inputs.push(("far", ((d - REPORT_FROM) / REPORT_FAR).min(1.0) as f32));
+            return;
+        }
+        let i = if hushed { self.ring(game, "gun", "hushed", at, 4.0, 0.6) } else { self.ring(game, "gun", shot_of(w), at, 8.0, 1.0) };
+        self.from_afar(i, d, reach);
+        let inside = if self.rings[i].inside == Some(true) { 1.0 } else { 0.0 };
+        self.rings[i].inputs.push(("indoors", inside));
     }
 
     // What ends early: a reload or a search that was broken off, the voice of one that is dead or gone.
@@ -534,9 +621,7 @@ impl Once {
                 // through a suppressor: duller, quieter, and heard less far
                 let w = e.amount as u8;
                 let hushed = s.fitted.on(w)[fit::MUZZLE].is_some();
-                let i = if hushed { self.ring(game, "gun", "hushed", chest, 4.0, 0.6) } else { self.ring(game, "gun", shot_of(w), chest, 8.0, 1.0) };
-                let inside = if self.rings[i].inside == Some(true) { 1.0 } else { 0.0 };
-                self.rings[i].inputs.push(("indoors", inside));
+                self.shot(game, e.kind, w, chest, hushed);
             }
             EventKind::Swing => {
                 let w = e.amount as u8;
@@ -590,7 +675,7 @@ impl Once {
                 }
             }
             EventKind::NpcShot => {
-                self.ring(game, "gun", shot_of(e.amount as u8), chest, 8.0, 1.0);
+                self.shot(game, e.kind, e.amount as u8, chest, false);
             }
             EventKind::NpcSwing => {
                 self.ring(game, "blow", swing_name(e.amount as u8).unwrap_or("swing_fists"), chest, 5.0, 0.8);
@@ -701,7 +786,7 @@ impl Once {
             EventKind::Hisses => {
                 self.ring(game, "fire", "hiss", at, 5.0, 1.0);
             }
-            EventKind::Explodes => self.blast(game, s, e),
+            EventKind::Explodes => self.blast(game, e),
             EventKind::Lays => {
                 self.ring(game, "blast", "lay", chest, 4.0, 1.0);
             }
@@ -894,21 +979,18 @@ impl Once {
 
     // What goes up (`e.amount`: survival::blast's kind). Far off it comes as late as sound takes and without its crack; in a house or between
     // walls it is shorter and more comes rattling down.
-    fn blast(&mut self, game: &Game, s: &Survival, e: Event) {
-        let (dx, dy, dz) = (e.x - s.player.x, e.y - s.player.y, e.z - s.player.z);
-        let d = (dx * dx + dy * dy + dz * dz).sqrt();
-        if d > BLAST_HEARD {
+    fn blast(&mut self, game: &Game, e: Event) {
+        let d = from_ear(game, (e.x, e.y, e.z));
+        if d > BLAST_REACH as f64 * PAST_REACH * GU {
             self.quiet.push((e.kind, "too far off"));
             return;
         }
         let (preset, near) = BLASTS[(e.amount as usize).min(5)];
         let walls = self.walls_round(game, (e.x, e.y, e.z));
         let i = self.ring(game, "blast", preset, (e.x, e.y, e.z + 30.0), near, 1.0);
+        self.from_afar(i, d, BLAST_REACH);
         let r = &mut self.rings[i];
         r.keep = BLAST_KEEP;
-        if d > AT_ONCE {
-            r.age = -(d / SOUND) as f32;
-        }
         r.inputs.push(("far", ((d - AT_ONCE) / CRACK_GONE).max(0.0).min(1.0) as f32));
         r.inputs.push(("walls", walls));
     }
@@ -1405,7 +1487,7 @@ pub fn fires<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, indoors
         let same = house && indoors && (at[0] - game.ch.x).abs() < GROUP && (at[1] - game.ch.y).abs() < GROUP;
         let through = !same && (indoors || closed) && game.world.sight_blocked(head, [at[0], at[1], at[2].max(game.ch.z + 5.0)], &mut scratch).is_some();
         let metres = if house { 6.0 + 8.0 * size } else { 2.0 + 6.0 * size };
-        out.push(Emitter { key: key, patch: "blaze", preset: if house { "house" } else { "open" }, at: from_camera(at[0], at[1], at[2]), motion: Vec3::ZERO, near: metres, gain: if through { keeps } else { 1.0 }, passes: if through { walls } else { passes }, side: None, once: None, inputs: vec![("size", size)] });
+        out.push(Emitter { key: key, patch: "blaze", preset: if house { "house" } else { "open" }, at: from_camera(at[0], at[1], at[2]), motion: Vec3::ZERO, near: metres, gain: if through { keeps } else { 1.0 }, reach: 0.0, passes: if through { walls } else { passes }, side: None, once: None, inputs: vec![("size", size)] });
     }
 }
 

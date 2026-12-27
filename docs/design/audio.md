@@ -220,3 +220,23 @@ Running water is a patch too (`river`, inputs `rapid`, `fall`, `wide`; `worldlib
 ## A suppressed shot
 
 The preset `hushed` of the `gun` patch (`sounds/gun.presets`): what a shot sounds like through a suppressor, whatever the gun (arms.md, "What is fitted"). About 16 dB under the pistol, with the high band furthest down.
+
+## What carries: shots and blasts from far off
+
+The owner, 28 December 2026: the engine needs better sound propagation, as in ARMA. A shot was heard the moment it was fired, and fell off with one over the distance, so that at 1.5 km a rifle was 45 dB down and lost in the wind. Now one
+rule holds for all that is loud (`Once::from_afar` in `worldlib/src/survive_sounds.rs`, `carry` in `fangsynth/src/mix.rs`):
+
+- **Late.** Beyond 60 m it is heard as late as sound takes: a rifle 1.5 km off after 4.4 s.
+- **Loudness.** Up to 60 m nothing has changed. A loudspeaker cannot be as loud as a shot is, so close by it is only as loud as the rest; farther off it therefore falls off more slowly than distance has it, just so that a twentieth (-26 dB) is left at the end of its
+  reach, and nothing at 1.4 times that. Reach: rifles 2500 m, assault rifles 2200, shotguns 1600, pistols 1100, what goes up 5000 (it was cut off at 900), through a suppressor 400.
+- **Sound.** From 180 m on a shot is not the gun's patch but `report`: a soft knock and what the land gives back of it, the duller and longer the farther (input `far`). At most ten ring at once; in a long burst the oldest makes way.
+  A blast had such an input already.
+- **Through walls:** from far off only the walls within 30 m of the ear are looked for, and whoever shoots in a house is dull.
+
+The console's `shot GUN METRES` is the sound of one, ahead of where one looks. `bash tools/hear-world.sh far` records a rifle at 30, 300, 800 and 1500 m, a burst, a pistol and a charge in the wind, and fails if one comes at another time than
+sound takes. In that recording the rifle is about 14 dB over the wind at 800 m and 11 at 1500 m, between 500 Hz and 1 kHz. Whether it sounds right only listening says.
+
+**Only what is heard.** How far zombies and people in the game hear a shot is a rule of the game and has not changed.
+
+**Not yet:** hills between the shot and the ear, echoes by the kind of land (woods, a town, a valley), wind that carries a sound or takes it away, the crack of a round that goes past, engines from far off, and shots of others on a server, which it does not tell of.
+The crack waits for a decision: with Advanced Ballistics a round flies at a third of its real speed ([aiming.md](aiming.md)), a rifle's at 280 m/s, slower than sound. So the shot is heard before its round arrives, where in truth the crack comes first and the shot after it.

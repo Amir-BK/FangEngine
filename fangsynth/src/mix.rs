@@ -3,7 +3,7 @@
 // same lists at the same samples give the same sound. A patch that is played once (`once` in the patch) begins at full loudness and is over
 // by itself, counted in samples; its key stays in the list as long as it rings, and one that leaves early fades. `place` turns where something is into how it is heard.
 
-use fang::math::{exp2, Vec3, TWO_PI};
+use fang::math::{exp2, log2, Vec3, TWO_PI};
 
 use crate::patch::{Patch, Preset};
 use crate::voice::Voice;
@@ -23,6 +23,8 @@ const RECOVER: f32 = 0.3; // seconds until it is turned up again
 const SOUND_SPEED: f32 = 343.0; // m/s
 const OPEN_HZ: f32 = 18000.0; // what is close by loses nothing that can be heard
 const HALF_AT: f32 = 160.0; // metres of air that halve the highest pitch that comes through
+const FAINT: f32 = 0.05; // of its loudness: what is left of a loud thing at the end of its reach
+const GONE: f32 = 1.4; // times its reach: there nothing is left of it
 
 // How something is heard: its loudness, its side (-1 left, 1 right) and the pitch above which it is muffled.
 #[derive(Clone, Copy)]
@@ -44,6 +46,24 @@ pub fn place(at: Vec3, right: Vec3, near: f32) -> Spot {
     }
     let side = at.dot(right) / (d + near);
     Spot { gain: near / d.max(near), side: side.max(-1.0).min(1.0), hz: OPEN_HZ / (1.0 + d / HALF_AT) }
+}
+
+// What `place`'s loudness is to be multiplied by for something far louder than a loudspeaker can be, a shot or a blast. Close by it is only as loud
+// as the rest, so falling off as distance does it would be lost at a few hundred metres, where in truth it is still the loudest thing about.
+// Up to `from` metres nothing changes; from there it falls off just so much more slowly that FAINT of it is left at `reach`, and it is
+// gone at GONE times that. Never less than `place` has it before `reach`.
+pub fn carry(d: f32, near: f32, from: f32, reach: f32) -> f32 {
+    let near = near.max(0.1);
+    let from = from.max(near);
+    if !d.is_finite() || d <= from {
+        return 1.0;
+    }
+    if !(reach > from) || d >= reach * GONE {
+        return 0.0;
+    }
+    let power = (log2(near / from / FAINT) / log2(reach / from)).max(0.0).min(1.0);
+    let ends = ((reach * GONE - d) / (reach * (GONE - 1.0))).min(1.0);
+    exp2((1.0 - power) * log2(d / from)) * ends
 }
 
 // The factor on every pitch of something at `at` that moves by `motion` m/s seen from the ear: above 1 while it comes nearer.

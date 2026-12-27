@@ -32,6 +32,7 @@ const PLANE_NEAR: f32 = 22.0;
 const OPEN: f32 = 18000.0; // Hz: nothing in between,
 const CABIN: f32 = 2200.0; // the walls of a cabin,
 const HOUSE: f32 = 850.0; // or those of a house,
+const NEAR_WALLS: f32 = 30.0; // metres round the ear within which a wall is looked for
 const HOUSE_KEEPS: f32 = 0.55; // which also take this share of the loudness
 
 // The keys: which sound it is from frame to frame.
@@ -66,6 +67,7 @@ pub struct Emitter {
     pub motion: Vec3,
     pub near: f32, // metres
     pub gain: f32,
+    pub reach: f32,        // metres: so loud that it carries as far as this (fangsynth's mix::carry); 0: like the rest
     pub passes: f32,       // Hz: the highest pitch that gets through what is between it and the ear
     pub side: Option<f32>, // Some: it has no place, only a side (-1 left, 1 right)
     pub once: Option<f32>, // Some: it is played once, and began so many seconds ago
@@ -95,7 +97,7 @@ fn catches(rpm: f32, rotor: bool) -> f32 {
 }
 
 fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, speed: f32, skid: f32, g: (f32, f32, f32)) -> Emitter {
-    Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
+    Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
 }
 
 const CRANK_METRES: f32 = 7.48; // the road one turn of a bicycle's cranks takes it (bikes.rs: wheels of 0.68 m, 3.5 turns)
@@ -149,7 +151,7 @@ fn rivers(game: &Game, cam: (f64, f64, f64), passes: f32, gain: f32, out: &mut V
             continue;
         }
         let wide = unit((g.ha / 300.0) as f32);
-        let e = Emitter { key: WATER | k, patch: "river", preset: "open", at: at, motion: Vec3::ZERO, near: near, gain: 0.8 * gain * edge, passes: passes, side: None, once: None, inputs: vec![("rapid", rapid), ("fall", fall), ("wide", wide)] };
+        let e = Emitter { key: WATER | k, patch: "river", preset: "open", at: at, motion: Vec3::ZERO, near: near, gain: 0.8 * gain * edge, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rapid", rapid), ("fall", fall), ("wide", wide)] };
         let mut i = 0;
         while i < best.len() && best[i].0 >= loud {
             i += 1;
@@ -181,7 +183,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let at = from_camera(s.x, s.y, d.z + 15.0);
             let preset = if heavy(d.style) { "pickup" } else { "car" };
             let t = &d.train;
-            out.push(Emitter { key: CAR, patch: "motor", preset: preset, at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
+            out.push(Emitter { key: CAR, patch: "motor", preset: preset, at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
             out.push(tyres(CAR_TYRES, preset, at, Vec3::ZERO, CAR_NEAR, speed.abs(), t.skid, ground(&game.world, s.x, s.y)));
         }
     }
@@ -198,11 +200,11 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
                 // a big engine turning slowly, under the deck
                 let at = from_camera(s.x, s.y, d.pose.z + 10.0);
                 let load = s.engine.abs() as f32;
-                out.push(Emitter { key: BOAT, patch: "motor", preset: "ferry", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.9, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 500.0 + 1100.0 * load), ("load", load), ("pop", 0.0)] });
+                out.push(Emitter { key: BOAT, patch: "motor", preset: "ferry", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.9, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 500.0 + 1100.0 * load), ("load", load), ("pop", 0.0)] });
             } else if d.kind == MOTOR {
                 let at = from_camera(s.x, s.y, d.pose.z + 15.0);
                 let load = s.engine.abs() as f32;
-                out.push(Emitter { key: BOAT, patch: "motor", preset: "outboard", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 900.0 + 4300.0 * load), ("load", load), ("pop", 0.0)] });
+                out.push(Emitter { key: BOAT, patch: "motor", preset: "outboard", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 900.0 + 4300.0 * load), ("load", load), ("pop", 0.0)] });
             }
         }
     }
@@ -219,7 +221,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let at = from_camera(s.x, s.y, s.z + 15.0);
             let pedal = if s.pedals { speed.abs() / CRANK_METRES } else { 0.0 };
             let kind = if r.kind == bikemodel::RUSTY { "rusty" } else { "ride" };
-            out.push(Emitter { key: BIKE, patch: "bicycle", preset: kind, at: at, motion: Vec3::ZERO, near: BIKE_NEAR, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
+            out.push(Emitter { key: BIKE, patch: "bicycle", preset: kind, at: at, motion: Vec3::ZERO, near: BIKE_NEAR, gain: 1.0, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
             out.push(tyres(BIKE_TYRES, "bicycle", at, Vec3::ZERO, BIKE_NEAR, speed.abs(), 0.0, ground(&game.world, s.x, s.y)));
         }
     }
@@ -242,7 +244,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         if f.placed && other.plane.rpm > 0.0 && !other.plane.crashed() {
             let q = &other.plane;
             let at = from_camera((other.origin.0 + q.pos.x as f64) * GU, (other.origin.1 + q.pos.z as f64) * GU, (q.pos.y as f64) * GU);
-            out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: q.vel - ear, near: PLANE_NEAR, gain: 0.9 * catches(q.rpm, other.rotor), passes: passes, side: None, once: None, inputs: vec![("rpm", q.rpm), ("load", q.power), ("pop", 0.0)] });
+            out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: q.vel - ear, near: PLANE_NEAR, gain: 0.9 * catches(q.rpm, other.rotor), reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", q.rpm), ("load", q.power), ("pop", 0.0)] });
         }
         if f.placed && !p.crashed() && (p.rpm > 0.0 || !f.settled) {
             let q = f.pos_game();
@@ -250,7 +252,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let motion = p.vel - ear;
             let gain = if passes < OPEN { 0.7 } else { 0.9 } * catches(p.rpm, f.rotor);
             if p.rpm > 0.0 {
-                out.push(Emitter { key: PLANE, patch: "motor", preset: "aeroplane", at: at, motion: motion, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", p.rpm), ("load", p.power), ("pop", 0.0)] });
+                out.push(Emitter { key: PLANE, patch: "motor", preset: "aeroplane", at: at, motion: motion, near: PLANE_NEAR, gain: gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", p.rpm), ("load", p.power), ("pop", 0.0)] });
             }
             if p.wheel_load[0] + p.wheel_load[1] + p.wheel_load[2] > 500.0 {
                 let along = (p.vel.x * p.vel.x + p.vel.z * p.vel.z).sqrt();
@@ -268,14 +270,14 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             rush = v.length();
         }
         let at = from_camera(q[0], q[1], q[2]);
-        out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: v - ear, near: PLANE_NEAR, gain: 0.9, passes: passes, side: None, once: None, inputs: vec![("rpm", 2000.0), ("load", 0.6), ("pop", 0.0)] });
+        out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: v - ear, near: PLANE_NEAR, gain: 0.9, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", 2000.0), ("load", 0.6), ("pop", 0.0)] });
     }
 
     // out in the air: the wind in the ears by the speed through it, much less under a canopy, and the canopy's cloth
     if let Some((rushing, flap, speed, moving)) = game.air_sound() {
         ear = moving;
         rush = rushing;
-        out.push(Emitter { key: CLOTH, patch: "flutter", preset: "canopy", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.8, passes: OPEN, side: Some(0.0), once: None, inputs: vec![("flap", flap), ("speed", speed)] });
+        out.push(Emitter { key: CLOTH, patch: "flutter", preset: "canopy", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.8, reach: 0.0, passes: OPEN, side: Some(0.0), once: None, inputs: vec![("flap", flap), ("speed", speed)] });
     }
 
     if let Some(t) = &game.traffic {
@@ -302,7 +304,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let s = t.sounding(n.1);
             let gain = 0.9 * unit((1.0 - n.0 / FAR) as f32 * 4.0); // no edge at the end of the range
             let at = from_camera(s.x * GU, s.y * GU, s.z * GU);
-            out.push(Emitter { key: OTHERS + n.1 as u32, patch: "motor", preset: "aeroplane", at: at, motion: s.vel - ear, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", s.rpm), ("load", unit((s.rpm - 700.0) / 1500.0)), ("pop", 0.0)] });
+            out.push(Emitter { key: OTHERS + n.1 as u32, patch: "motor", preset: "aeroplane", at: at, motion: s.vel - ear, near: PLANE_NEAR, gain: gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", s.rpm), ("load", unit((s.rpm - 700.0) / 1500.0)), ("pop", 0.0)] });
         }
     }
 
@@ -320,7 +322,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     let shelter = if indoors { 1.0 } else if passes < OPEN { 0.75 } else { 0.0 };
     for i in 0..2 {
         let side = if i == 0 { -0.75 } else { 0.75 };
-        out.push(Emitter { key: AIR + i, patch: "wind", preset: "open", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.7, passes: OPEN, side: Some(side), once: None, inputs: vec![("breeze", breeze), ("leaves", leaves), ("rush", rush), ("shelter", shelter)] });
+        out.push(Emitter { key: AIR + i, patch: "wind", preset: "open", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.7, reach: 0.0, passes: OPEN, side: Some(side), once: None, inputs: vec![("breeze", breeze), ("leaves", leaves), ("rush", rush), ("shelter", shelter)] });
     }
 
     if let Some(s) = &game.skies {
@@ -345,12 +347,17 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         if r.age < 0.0 {
             continue;
         }
+        let at = from_camera(r.x, r.y, r.z);
+        let far = at.length();
+        // (from far off only what is round the ear is asked for; whoever shoots in a house far away is heard through its walls)
+        let share = if far > NEAR_WALLS { (NEAR_WALLS / far) as f64 } else { 1.0 };
+        let to = [head[0] + (r.x - head[0]) * share, head[1] + (r.y - head[1]) * share, (head[2] + (r.z - head[2]) * share).max(game.ch.z + 5.0)];
         let through = match r.inside {
-            Some(inside) => inside != indoors && game.world.sight_blocked(head, [r.x, r.y, r.z.max(game.ch.z + 5.0)], &mut scratch).is_some(),
+            Some(inside) => inside != indoors && ((inside && share < 1.0) || game.world.sight_blocked(head, to, &mut scratch).is_some()),
             None => false,
         };
         let gain = if through { r.gain * HOUSE_KEEPS } else { r.gain };
-        out.push(Emitter { key: r.key, patch: r.patch, preset: r.preset, at: from_camera(r.x, r.y, r.z), motion: Vec3::ZERO, near: r.near, gain: gain, passes: if through { HOUSE } else { passes }, side: None, once: Some(r.age), inputs: r.inputs.clone() });
+        out.push(Emitter { key: r.key, patch: r.patch, preset: r.preset, at: at, motion: Vec3::ZERO, near: r.near, gain: gain, reach: r.reach, passes: if through { HOUSE } else { passes }, side: None, once: Some(r.age), inputs: r.inputs.clone() });
     }
     once.scratch = scratch;
 }
@@ -389,7 +396,7 @@ fn rolling<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3
         if v.kind == KIND_CAR {
             let preset = if heavy(v.looks[0]) { "pickup" } else { "car" };
             if let Some(t) = game.cars.as_ref().and_then(|c| c.other_train(v.id)) {
-                out.push(Emitter { key: key, patch: "motor", preset: preset, at: at, motion: motion, near: CAR_NEAR, gain: 0.8 * gain, passes: passes, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
+                out.push(Emitter { key: key, patch: "motor", preset: preset, at: at, motion: motion, near: CAR_NEAR, gain: 0.8 * gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
                 let mut e = tyres(key + 1, preset, at, motion, CAR_NEAR, speed.abs(), t.skid, g);
                 e.gain = gain;
                 e.passes = passes;
@@ -399,7 +406,7 @@ fn rolling<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3
             let pedals = game.bikes.as_ref().map_or(false, |b| b.other_pedalling(v));
             let pedal = if pedals { speed.abs() / CRANK_METRES } else { 0.0 };
             let kind = if v.looks[0] == bikemodel::RUSTY { "rusty" } else { "ride" };
-            out.push(Emitter { key: key, patch: "bicycle", preset: kind, at: at, motion: motion, near: BIKE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
+            out.push(Emitter { key: key, patch: "bicycle", preset: kind, at: at, motion: motion, near: BIKE_NEAR, gain: gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
             let mut e = tyres(key + 1, "bicycle", at, motion, BIKE_NEAR, speed.abs(), 0.0, g);
             e.gain = gain;
             e.passes = passes;
@@ -434,7 +441,7 @@ fn sailing<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3
         let gain = unit((1.0 - far / ROLLING_FAR) * 4.0);
         let load = s.engine.abs() as f32;
         let (preset, rpm, up, loud) = if d.kind == FERRY { ("ferry", 500.0 + 1100.0 * load, 10.0, 0.9) } else { ("outboard", 900.0 + 4300.0 * load, 15.0, 0.8) };
-        out.push(Emitter { key: SAILING | (id & 0x00ff_ffff), patch: "motor", preset: preset, at: from_camera(s.x, s.y, d.pose.z + up), motion: motion, near: CAR_NEAR, gain: loud * gain, passes: passes, side: None, once: None, inputs: vec![("rpm", rpm), ("load", load), ("pop", 0.0)] });
+        out.push(Emitter { key: SAILING | (id & 0x00ff_ffff), patch: "motor", preset: preset, at: from_camera(s.x, s.y, d.pose.z + up), motion: motion, near: CAR_NEAR, gain: loud * gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", rpm), ("load", load), ("pop", 0.0)] });
     }
 }
 
@@ -468,7 +475,7 @@ fn flying<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3,
         let rotor = v.kind == fleetair::HELICOPTER;
         let turns = v.steer as f32 * flightshown::full_rpm(rotor);
         let gain = 0.9 * keeps * unit((1.0 - far / FLYING_FAR) * 4.0) * catches(turns, rotor); // no edge at the end of the range
-        out.push(Emitter { key: FLYING | (v.id & 0x0fff_ffff), patch: "motor", preset: "aeroplane", at: from_camera(v.x, v.y, v.z), motion: motion, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", turns), ("load", v.steer as f32), ("pop", 0.0)] });
+        out.push(Emitter { key: FLYING | (v.id & 0x0fff_ffff), patch: "motor", preset: "aeroplane", at: from_camera(v.x, v.y, v.z), motion: motion, near: PLANE_NEAR, gain: gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", turns), ("load", v.steer as f32), ("pop", 0.0)] });
     }
 }
 
@@ -502,5 +509,5 @@ fn radio<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, out: &mut V
             }
         }
     }
-    out.push(Emitter { key: RADIO, patch: "radio", preset: if car { "car" } else { "place" }, at: at, motion: Vec3::ZERO, near: near, gain: gain, passes: OPEN, side: side, once: None, inputs: inputs });
+    out.push(Emitter { key: RADIO, patch: "radio", preset: if car { "car" } else { "place" }, at: at, motion: Vec3::ZERO, near: near, gain: gain, reach: 0.0, passes: OPEN, side: side, once: None, inputs: inputs });
 }

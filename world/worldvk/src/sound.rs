@@ -18,13 +18,14 @@ use std::time::Duration;
 
 use fang::math::Vec3;
 use fang::math::exp2;
-use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
+use fangsynth::mix::{carry, doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::{name_of, Once, Told};
 
-const PATCHES: [&str; 25] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze"];
+const PATCHES: [&str; 26] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report"];
+const LOUD_FROM: f32 = 60.0; // metres: up to here a shot is as loud as it always was; farther off it carries (mix::carry)
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
 
@@ -233,6 +234,13 @@ impl Sound {
                 None => place(e.at, right, e.near),
             };
             spot.gain *= e.gain;
+            if e.reach > 0.0 {
+                let more = carry(e.at.length(), e.near, LOUD_FROM, e.reach);
+                if more <= 0.0 {
+                    continue; // too far off: it takes no voice
+                }
+                spot.gain *= more;
+            }
             spot.hz = spot.hz.min(e.passes);
             // (not the tone in the ears, and not the first crack of what dazed them)
             if dull > 0.0 && !(e.patch == "blast" && (e.preset == "ears" || e.once.unwrap_or(1.0) < 0.25)) {
