@@ -173,6 +173,17 @@ pub enum EventKind {
     NpcRaid,      // a band sets out to look for the player: how many
 }
 
+// What a blow to the player came from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Blow {
+    Zombies,
+    Person,
+    Tree,
+    House,
+    Fire,
+    Fall,
+}
+
 #[derive(Clone, Copy)]
 pub struct Event {
     pub kind: EventKind,
@@ -360,6 +371,7 @@ pub struct Survival {
     pub director: Director,
     pub stalk: Stalk,
     gasped: f64,          // when the player last got a moment to get away
+    pub blow: Blow,       // what the last blow to the player came from (for the screen: it says what killed one)
     pub leap: Option<Leap>,    // out of a window,
     pub leap_at: Option<Leap>, // the one E, held, would take
     pub leap_hold: Option<f64>, // the seconds it has been held for that
@@ -485,6 +497,7 @@ impl Survival {
             director: Director::new(seed ^ 0xd12ec),
             stalk: Stalk::new(seed ^ 0x57a1c),
             gasped: -1.0e9,
+            blow: Blow::Zombies,
             leap: None,
             leap_at: None,
             leap_hold: None,
@@ -744,6 +757,7 @@ impl Survival {
                 self.needs.hurt(harm);
                 if self.needs.dead() {
                     self.needs.end = End::Killed;
+                    self.blow = Blow::Fall;
                 }
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, harm);
             }
@@ -1109,10 +1123,18 @@ impl Survival {
         self.events.push(Event { kind: kind, x: x, y: y, z: z, amount: amount });
     }
 
-    // A blow from (from_x, from_y, from_z); `bleed`: it leaves a bleeding stack.
+    // A blow of a zombie's from (from_x, from_y, from_z); `bleed`: it leaves a bleeding stack.
     pub fn hurt_player(&mut self, damage: f64, from_x: f64, from_y: f64, from_z: f64, bleed: bool) {
+        self.hurt_player_by(Blow::Zombies, damage, [from_x, from_y, from_z], bleed);
+    }
+
+    // The same, of `what`.
+    pub fn hurt_player_by(&mut self, what: Blow, damage: f64, from: [f64; 3], bleed: bool) {
         if self.dead {
             return;
+        }
+        if !self.needs.dead() {
+            self.blow = what;
         }
         // a blow gets one up (hunger, thirst and the like do not come this way)
         self.lying = false;
@@ -1134,7 +1156,7 @@ impl Survival {
         if bleed {
             self.needs.bleed();
         }
-        self.event(EventKind::Hurt, from_x, from_y, from_z, damage);
+        self.event(EventKind::Hurt, from[0], from[1], from[2], damage);
     }
 
     // The weapon in hand (weapon::*).

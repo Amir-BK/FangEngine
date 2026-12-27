@@ -22,7 +22,7 @@ use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
 use worldlib::logs::{self, Log};
 use worldlib::ruins;
-use worldlib::survive::EventKind;
+use worldlib::survive::{Blow, EventKind};
 use worldlib::survive_harm::{By, Harmed};
 use worldlib::survive_loot::Ground;
 use worldlib::survive_npcs::Newcomer;
@@ -458,7 +458,7 @@ fn the_player(c: &mut Check, g: &mut Game) {
         let down = bring_down(g, &s);
         wait_on(g, 60);
         let lost = had - survival(g).needs.health;
-        ok = ok && down && (lost - cost).abs() < 1.0 && on_top(g) && survival(g).needs.bleeding == 0;
+        ok = ok && down && (lost - cost).abs() < 1.0 && on_top(g) && survival(g).needs.bleeding == 0 && (cost == 0.0 || survival(g).blow == Blow::House);
         told = format!("{}{}{} {:.0} (from {:.0} to {:.0} over the floor)", told, if told.is_empty() { "" } else { ", " }, name, lost, from.2 - ground, g.ch.z - ground);
         survival_mut(g).needs = Needs::new();
         raise(g);

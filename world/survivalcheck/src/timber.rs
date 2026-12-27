@@ -17,7 +17,7 @@ use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world};
 use worldlib::logs::{self, Log};
 use worldlib::obstacle::{Obstacle, KIND_FENCE, KIND_TRUNK};
-use worldlib::survive::EventKind;
+use worldlib::survive::{Blow, EventKind};
 use worldlib::survive_npcs::Newcomer;
 
 use crate::breaking::{arm, put};
@@ -307,6 +307,7 @@ fn hitting(c: &mut Check) {
     // the player
     stand(&mut g, under);
     let trunk = loses(&mut g, i);
+    let named = survival(&g).blow == Blow::Tree;
     stand(&mut g, leafy);
     let crown = loses(&mut g, i);
     stand(&mut g, apart);
@@ -323,7 +324,7 @@ fn hitting(c: &mut Check) {
         quiet(&mut g, 0, 0);
         shut.1 = loses(&mut g, i);
     }
-    c.line((trunk - timber::UNDER_TRUNK).abs() < 0.01 && (crown - timber::UNDER_CROWN).abs() < 0.01 && none == 0.0, &format!("the player loses {:.1} under the trunk, {:.1} under the crown, {:.1} beside it", trunk, crown, none));
+    c.line(named && (trunk - timber::UNDER_TRUNK).abs() < 0.01 && (crown - timber::UNDER_CROWN).abs() < 0.01 && none == 0.0, &format!("the player loses {:.1} under the trunk, {:.1} under the crown, {:.1} beside it", trunk, crown, none));
     c.line(survival(&g).player.on_foot == false && (shut.0 - timber::SHUT_IN).abs() < 0.01 && shut.1 == 0.0, &format!("and in a car {:.1} under the trunk, {:.1} under the crown", shut.0, shut.1));
     c.line(!survival(&g).dead && survival(&g).events.iter().all(|e| e.kind != EventKind::Breaks), "nobody is left dead of it, and nothing else broke");
     // somebody else who plays

@@ -14,7 +14,7 @@ use crate::housewalk::{to_local, to_world};
 use crate::logs::{self, Log};
 use crate::obstacle::Obstacle;
 use crate::skydive;
-use crate::survive::{EventKind, Survival, CAR_SHELTER};
+use crate::survive::{Blow, EventKind, Survival, CAR_SHELTER};
 use crate::survive_harm::{By, Harmed};
 use crate::town::HouseSpec;
 use crate::world::World;
@@ -234,7 +234,7 @@ impl Survival {
             _ => 0.0,
         };
         if harm > 0.0 {
-            self.hurt_player(harm, from[0], from[1], from[2], false);
+            self.hurt_player_by(Blow::Tree, harm, from, false);
         }
     }
 
