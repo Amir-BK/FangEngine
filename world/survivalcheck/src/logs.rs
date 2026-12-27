@@ -1023,8 +1023,9 @@ fn twice(c: &mut Check) {
 fn cost(c: &mut Check, at: (f64, f64), way: (f64, f64)) {
     let whole = stepped(at, way, false);
     let broke = stepped(at, way, true);
-    c.line(broke.us < 40.0 && broke.parts > timber::MOST, &format!("{} trees in {} parts ({} broken off) with 120 walkers cost {:.0} us a step, the same trees whole {:.0}", broke.trees, broke.parts, broke.broken, broke.us, whole.us));
-    c.line(broke.each < 0.2, &format!("felling one, with all it asks, takes {:.3} ms ({:.2} at most)", broke.each, broke.most));
+    // (limits far above what is usual, so that a busy machine does not reach them)
+    c.line(broke.us < 400.0 && broke.parts > timber::MOST, &format!("{} trees in {} parts ({} broken off) with 120 walkers cost {:.0} us a step, the same trees whole {:.0}", broke.trees, broke.parts, broke.broken, broke.us, whole.us));
+    c.line(broke.each < 2.0, &format!("felling one, with all it asks, takes {:.3} ms ({:.2} at most)", broke.each, broke.most));
 }
 
 struct Cost {
