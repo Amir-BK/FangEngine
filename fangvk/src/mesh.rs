@@ -50,6 +50,7 @@ pub fn push_batch(b: &Batch, out: &mut Vec<Vertex>) {
         return;
     }
     out.reserve(nt * 3);
+    let mut own = 0; // the next triangle whose corners have colours of their own
     for t in 0..nt {
         let ia = b.indices[t * 3] as usize;
         let ib = b.indices[t * 3 + 1] as usize;
@@ -61,9 +62,16 @@ pub fn push_batch(b: &Batch, out: &mut Vec<Vertex>) {
         let c = b.colors[t];
         let m = if t < b.mats.len() { b.mats[t] } else { 0 };
         let g = if t < b.grains.len() { b.grains[t] } else { GRAIN_NONE };
-        out.push(batch_vertex(b, ia, n, c, m, g));
-        out.push(batch_vertex(b, ib, n, c, m, g));
-        out.push(batch_vertex(b, ic, n, c, m, g));
+        while own < b.corner_colors.len() && (b.corner_colors[own].0 as usize) < t {
+            own += 1;
+        }
+        let mut cs = [c, c, c];
+        if own < b.corner_colors.len() && b.corner_colors[own].0 as usize == t {
+            cs = b.corner_colors[own].1;
+        }
+        out.push(batch_vertex(b, ia, n, cs[0], m, g));
+        out.push(batch_vertex(b, ib, n, cs[1], m, g));
+        out.push(batch_vertex(b, ic, n, cs[2], m, g));
     }
 }
 

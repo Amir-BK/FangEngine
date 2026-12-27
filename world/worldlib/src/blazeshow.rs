@@ -214,8 +214,8 @@ impl<'a> Build<'a> {
                 // two of three lick out and up over it
                 let lick = r(8) < 0.65;
                 let u = c.lo + wide * (0.15 + 0.7 * r(0));
-                let z = if lick { c.z1 - 14.0 + 40.0 * r(1) * grow } else { c.z0 + (c.z1 - c.z0) * (0.05 + 0.25 * r(1)) };
-                let out = if lick { 10.0 + 18.0 * r(2) } else { 1.0 + 6.0 * r(2) };
+                let z = if lick { c.z1 - 26.0 + 16.0 * r(1) } else { c.z0 + (c.z1 - c.z0) * (0.05 + 0.25 * r(1)) };
+                let out = if lick { 4.0 + 9.0 * r(2) } else { 1.0 + 6.0 * r(2) };
                 let (a, f) = if c.along_i { (u + oa * out, face + of * out) } else { (face + oa * out, u + of * out) };
                 let (x, y) = to_world(s, a, f);
                 let over = if lick { (65.0 + 110.0 * r(3) * r(3) + 45.0 * r(7)) * v * grow } else { c.z1 - z + (35.0 + 40.0 * r(3)) * v * grow };
