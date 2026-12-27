@@ -23,7 +23,7 @@ text is byte for byte as before.
 | Light | sun and shadows fade, sky and ambient go grey (storm: slate), stars and moon go, exposure as it was; lamps and windows come on in a dark storm |
 | Clouds | the share of the sky covered rises (`Gpu::close_sky`), the wind drives them faster (their clock runs faster) |
 | Haze | rain and snow thicken the air near the ground: a haze with a density and a height, in `lk_haze`, so that from an aeroplane it lies below |
-| Ground | wet: darker, glossy, puddles where it is flat, rings in them; snow: by the way a surface faces, soft ground first, roads later and never all |
+| Ground | wet: darker, glossy, puddles where it is level, on soil too, with a rim and rings in them ("As built: puddles"); snow: by the way a surface faces, soft ground first, roads later and never all |
 | In the air | streaks and flakes in two boxes round the camera, repeating through the world; none under a building's roof. The air goes along with a camera that moves (below) |
 | Plants and trees | grass, flowers, bushes, trees and the trees' shadows bow with the wind's direction and strength, in gusts that run over the land |
 | Lightning | the strikes of the rules: a flash of the sky and the light, and a bolt; never more than three flashes a second |
@@ -91,6 +91,17 @@ porch or a tree gives no shelter; there is no fog spell in the rules, as the ori
 - **The wind in what grows** (`shaders/wind.glsl`, `Gpu::look_wind`). One float carries direction and strength, as the 128 bytes of push constants were full but for that one. The way the wind has come is summed on the
   CPU and taken off the plants' places, so gusts travel with it and nothing jumps when it turns or grows. Without weather the float is 0 and a branch keeps the old small sway: pictures without `FANG_WEATHER` were the same to the byte.
 - **Drops keep their fall whatever the camera does**, so where one is now depends on the camera's way too. A tape replays that way, so it still plays the same (`tools/check-tape.sh`).
+
+## As built: puddles
+
+- **What was wrong.** Puddles were there from the first slice and nobody saw them. On a road they were dark stains without an edge; on grass and forest floor at most 2.5 % of the level
+  ground had one, where ZombieGame has about a fifth; the rings were 6 cm wide.
+- **Now** (`weather_scene.glsl`, `wx_puddle`): ZombieGame's shares and its way of growing (`puddle-mask.js`: small ones first, which then run together), with our own noise. Up to 4.4 degrees of slope
+  they are whole, up to 8 they get smaller. Round them the ground is soaked dark, and a thin bright line marks where the water ends.
+- **They give back more of the sky than still water does** (a fifth from straight above, not 4 %): with the true share a puddle at one's feet is a stain again. Only the sky and the lamps are in
+  them, no trees and no houses.
+- **Distance.** They fade before a pixel covers 1.3 units; wet soil is as dark near as far (0.30), so no line runs where the chunks end.
+- **Pictures only.** Nothing in the game knows where a puddle is: no splash, no sound, no slip. ZombieGame's splashes need the same noise on the CPU, bit for bit.
 
 ## As built: the sound
 
