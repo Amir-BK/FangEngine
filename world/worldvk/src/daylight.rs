@@ -433,6 +433,10 @@ impl Daylight {
     pub fn apply(&mut self, gpu: &mut Gpu, game: &Game, camera_at: Vec3, forward: Vec3, env: &mut Environment) -> Result<(), String> {
         self.puffs.clear();
         if !self.on {
+            // the plain look has no light of the hour, but what burns is to be seen in it too: small flames and the sparks
+            self.extra = Batch::new();
+            self.blaze.frame(game, camera_at);
+            self.blaze.points(game, camera_at, false, &mut self.extra);
             return gpu.look_day(None);
         }
         let h = self.hours;
@@ -1006,7 +1010,8 @@ impl Daylight {
             push_batch(&self.halo, &mut self.verts);
             gpu.draw_beacon(&self.verts, (46.0 * self.lit) as u8);
         }
-        if !self.on || self.extra.triangle_count() == 0 {
+        // (with no hour's light there is nothing in `extra` but a fire's)
+        if self.extra.triangle_count() == 0 {
             return;
         }
         self.verts.clear();
