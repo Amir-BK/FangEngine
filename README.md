@@ -88,6 +88,7 @@ and those below it, never one above:
 [`world/worldlib/layers.txt`](world/worldlib/layers.txt) says which file is where, and `node tools/check-layers.mjs` fails on a new link that goes up.
 
 **Not there yet.** The aim is that a part like the vehicles can be used without the survival game, and later an editor on top of such parts.
+**[What stands alone, what needs Vulkan, and what can become a plugin](docs/design/plugins.md)** says how far each part is.
 
 - About twenty links in `worldlib` still go up. They are listed in `layers.txt`, each with its reason, and there should only ever be fewer.
 - The layers are kept apart by that check, not by crates: no program drives, sails and flies without the rest yet.

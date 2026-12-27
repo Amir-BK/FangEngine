@@ -1,7 +1,44 @@
-# Parts of the game as plugins of the engine
+# What stands alone, what needs Vulkan, and what can become a plugin
 
-Status: proposed on 27 December 2026, nothing moved yet. The owner wants parts of the game to be usable in other games. This goes on from the layers of
-`worldlib` (`world/worldlib/layers.txt`), whose next step was always the vehicles.
+Status on 27 December 2026. The owner wants parts of the game to be usable in other games. This page says how far each part is; whoever takes a part out
+or ties one down changes its row here. It goes on from the layers of `worldlib` (`world/worldlib/layers.txt`).
+
+**In short**
+
+- The engine never uses the game (`tools/check-engine.sh`). Inside the game only programs use Vulkan, never the libraries.
+- Ready to be used elsewhere: `fang`, `rattlib`, `fangsynth`, `flightlib`, and `worldgen` but for a clear interface.
+- Next to be taken out of the game: cars, then boats and bicycles.
+- The look of the island (its streets, trees, water, weather and night) is written into the Vulkan renderer and is the hardest to separate.
+
+## Who needs the Vulkan renderer
+
+`fangvk` is the renderer for the graphics card: Vulkan on Windows and Linux, WebGPU in the browser, from the same source. `fang` has a software renderer that needs nothing.
+
+| | Crates |
+|---|---|
+| **No renderer at all** | `worldgen` `gamerules_rs` `fangnet` `fangsound`, and the multiplayer server's `wire` `gate` `areas` `minds` `gamerules` |
+| **`fang` only:** numbers, triangles, text. Whoever uses them chooses the renderer | `rattlib` `fangsynth` `flightlib` `survival` `worldlib`, and `netplay` (with `fangnet`) |
+| **`fangvk`** | `rattlib-vk`, `worldvk` (the game one plays), and the examples `picturesvk` `rollervk` `starlanevk` |
+
+So all that the game *is* exists without Vulkan: `worldlib` makes the triangles of houses, cars and people, and the program `world` draws them in software. What
+exists on the graphics card only is the richer look: shadows, patterns on materials, clouds, water, weather, night, the far view.
+
+Two things tie the two together without an import, so the layer check does not see them. Change both sides at once:
+
+- the numbers of the materials: `worldlib/src/mats.rs` and `fangvk/shaders/look.frag`
+- the swell of the sea: `worldlib/src/waves.rs` and `fangvk/shaders/waves.glsl`
+
+### Inside `fangvk`
+
+| For any game | Written for this island |
+|---|---|
+| windows, keyboard, mouse and gamepad; device, swapchain, WebGPU | the far terrain (`far.frag`) and its distant roads (`road.frag`) |
+| meshes, moving triangles, crowds of one mesh, textures, sprites, text | streets (`street.glsl`), rooms and their daylight (`rooms.glsl`, `roomlight.glsl`) |
+| compute shaders and drawing from their buffers | trees and ground cover (`grove`, `tree`, `plant`, `meadow`) |
+| shadows, shade in corners, glow, lens blur | dressed people (`people`), birds |
+| clouds, dust, smoke and flames | sea and water (`water`, `surf`, `waves`); weather and night, which know the materials above |
+
+The right column has to become passes that a game adds from outside. `fangvk` has no way to do that yet, but for compute shaders.
 
 ## What a plugin is
 
@@ -10,27 +47,38 @@ A crate that another game can add without taking ours:
 1. It uses the engine and other plugins only, never `worldlib` or `survival`.
 2. What it needs of a world it asks through a small trait, as `flightlib` does: `Ground` gives a height and a surface, and `FlatGround` is one to start with.
 3. It has a README that can be read alone, and a small program in `examples/` that uses it without `world/`.
-4. It proves memory-safe. To be a package on rattlebell it must also call no function of another language, so nothing that uses `fangvk` can be one.
+4. It proves memory-safe.
 
 The game uses the same crate. A plugin is not a copy.
 
-## How far the parts are
+**A package on [rattlebell](https://rattlebell.com) is stricter:** it may call no function of another language. That leaves out `fangvk`, `fangsound`, `fangnet` and whatever uses
+them. They can be used from this repository.
 
-| Part | Now | What is missing |
-|---|---|---|
-| Aircraft (`flightlib`) | uses `fang` only; the registry's proof accepts it | a name of its own, an example |
-| Sounds (`fangsynth`) | uses `fang` only; accepted | a README |
-| World from a seed (`worldgen`) | uses nothing; accepted | 45 public modules and no front: say which few are the interface. Its notice (FastNoiseLite), a README |
-| Cars | about 5 files of `worldlib`; they ask `World` for ground and obstacles, `survival` for harm | a crate like `flightlib`: driving, drivetrain, meshes, dents |
-| Boats, bicycles | the same, and the figure that sits on them | after the cars |
-| Getting in and out, seats, a shared fleet | tied to the figure, the world and the network | stays in the game until the three above are out |
-| People and their motion | the figure knows every way to sit, ride and fall (6 links up) | it must be handed a pose |
-| Sky, weather, trees, streets | passes and shaders inside `fangvk` that are written for this island | a way to add a pass from outside; in the repository only, not as a package |
-| Buildings and rooms | 100 modules that use each other in circles | not soon |
+## How far each part is
+
+"Accepted" means that `bell check` (rattle-foundation 0.1.0-preview.3) proved it as a package on 27 December 2026.
+
+| Part | Where | Needs Vulkan | State | What is missing |
+|---|---|---|---|---|
+| Core, software renderer | `fang` | no | accepted, packed, not published | |
+| Small-game library | `rattlib` | no; a window needs `rattlib-vk` | accepted, packed, not published | |
+| Synthesiser | `fangsynth` | no | accepted | a README and a manifest |
+| Aircraft | `flightlib` | no | accepted | a name of its own, an example outside `world/`, a manifest |
+| World from a seed | `worldgen` | no | accepted | 45 public modules: say which few are the interface. README, the notice of FastNoiseLite, a manifest |
+| Cars | `worldlib`: `cars` `cardrive` `crashing` `drivetrain` `carmodel` `carbody` `cardents` | no | tied | they ask `World` for ground and obstacles, and `survival` for harm |
+| Boats, bicycles | `worldlib`: `boats` `bikes` and their models | no | tied | the same, and the figure that sits on them |
+| Seats, a shared fleet | `worldlib`: `ride` `fleet` | no | tied | figure, world and network at once; after the vehicles themselves |
+| People and their motion | `worldlib`: the layer `figure` | no | tied | the figure knows every way to sit, ride and fall (6 links up); it must be handed a pose |
+| Survival's rules | `survival` | no | a crate of its own, not tried | it is this game's rules: no plugin is planned |
+| Buildings and rooms | `worldlib`: most of the layer `world` | no | tied | 100 modules that use each other in circles; not soon |
+| Sky, weather, night, trees, streets, water | `fangvk`'s shaders, `worldvk`, `worldlib`, `worldgen` | **yes** | tied | a way to add a pass from outside |
+| Window, sound device, network | `fangvk` `fangsound` `fangnet` | is it, or beside it | engine modules, usable from the repository | cannot be packages |
+
+About twenty links in `worldlib` still go up from one layer to a higher one; `layers.txt` lists them with what would undo each.
 
 ## Order
 
-1. **The three that stand alone:** README, notices, an example each.
+1. **The three that stand alone** (`flightlib`, `fangsynth`, `worldgen`): README, notices, an example each.
 2. **Cars:** the pilot for taking something out of `worldlib`. Done when a small program drives a car over ground of its own, and the game's
    driving steps and pictures are the same bits as before.
 3. **Boats and bicycles** the same way.
