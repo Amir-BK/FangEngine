@@ -23,6 +23,7 @@ const BATTEN: f64 = 34.0;
 const JOIST: f64 = 50.0;
 
 const OLD_WOOD: u32 = 0x6b4f36;
+const BOARDS: u32 = 0x9a7b58;
 const SPLINTER: u32 = 0xcaa977;
 const LATH: u32 = 0xae9064;
 const FELT: u32 = 0x35302c;
@@ -168,6 +169,11 @@ fn size(poly: &Vec<P>) -> f64 {
     (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt()
 }
 
+// Could the shape and a flat piece with these least and most of a and f have any of each other?
+fn reaches(shape: &Shape, lo: (f64, f64), hi: (f64, f64)) -> bool {
+    shape.p.iter().any(|p| p.0 > lo.0) && shape.p.iter().any(|p| p.0 < hi.0) && shape.p.iter().any(|p| p.1 > lo.1) && shape.p.iter().any(|p| p.1 < hi.1)
+}
+
 // Takes a convex shape out of the pieces. True if there was any of them in it.
 fn less(parts: &mut Vec<Vec<P>>, shape: &Shape) -> bool {
     let mut out: Vec<Vec<P>> = Vec::new();
@@ -256,12 +262,12 @@ fn mix(p: (f64, f64), q: (f64, f64), t: f64) -> (f64, f64) {
 }
 
 // The edge of the union of the shapes: stretches from p to q with the hole on their left.
-fn outline(shapes: &[Shape]) -> Vec<((f64, f64), (f64, f64))> {
+fn outline(shapes: &[Shape], away: &[Shape]) -> Vec<((f64, f64), (f64, f64))> {
     let mut out: Vec<((f64, f64), (f64, f64))> = Vec::new();
     for i in 0..shapes.len() {
         for k in 0..CORNERS {
             let (p, q) = (shapes[i].p[k], shapes[i].p[(k + 1) % CORNERS]);
-            let mut others: Vec<Shape> = Vec::new();
+            let mut others: Vec<Shape> = away.to_vec();
             for j in 0..shapes.len() {
                 if j != i {
                     others.push(shapes[j]);
@@ -280,6 +286,22 @@ fn outline(shapes: &[Shape]) -> Vec<((f64, f64), (f64, f64))> {
         }
     }
     out
+}
+
+// The shapes of the other holes than number i (`small`: the ceiling's). Where holes run into each other nothing of one stands in another.
+fn besides(torn: &Vec<Torn>, i: usize, small: bool) -> Vec<Shape> {
+    let mut out = Vec::new();
+    for j in 0..torn.len() {
+        if j != i {
+            out.extend_from_slice(if small { &torn[j].small } else { &torn[j].big });
+        }
+    }
+    out
+}
+
+// Is the point at `t` of the way from p to q in one of the shapes?
+fn held(shapes: &[Shape], p: (f64, f64), q: (f64, f64), t: f64) -> bool {
+    covered(shapes, p, q).iter().any(|i| t > i.0 && t < i.1)
 }
 
 // The part of the line from p to q where c0 + ca * a + cf * f is not under nothing.
@@ -343,7 +365,7 @@ fn notches(r: &Roof, t: &Torn) -> Vec<Shape> {
     }
     let (ul, vl) = r.reach();
     let mut n = 0;
-    for (p, q) in outline(&t.big) {
+    for (p, q) in outline(&t.big, &[]) {
         let len = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
         let (dx, dy) = ((q.0 - p.0) / len.max(1.0e-6), (q.1 - p.1) / len.max(1.0e-6));
         let mut along = 4.0;
@@ -475,8 +497,19 @@ fn fallen(b: &Batch, fr: &Frame, r: &Roof, torn: &Vec<Torn>, first: usize) -> Ve
     gone
 }
 
-// Cuts the holes out of the triangles from `first` on: those that are in the way are taken out, and what is left of them is put at the end.
-fn cut_with(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, torn: &Vec<Torn>) {
+// A flat piece in the colour and the material the batch has set.
+fn put(b: &mut Batch, fr: &Frame, poly: &Vec<P>, colour: Color) {
+    for n in 2..poly.len() {
+        let (p, q, c) = (poly[0], poly[n - 1], poly[n]);
+        if size(&vec![p, q, c]) > 0.05 {
+            b.add_tri_pts(fr.at(p[0], p[1], p[2]), fr.at(q[0], q[1], q[2]), fr.at(c[0], c[1], c[2]), colour);
+        }
+    }
+}
+
+// Cuts the holes out of the triangles from `first` on: those that are in the way are taken out, and what is left of them is put at the end. `lined`: the
+// boards under a pitched roof, which can now be seen from below, are within the walls bare wood of this colour and a room's (no rain or snow lies on them).
+fn cut_with(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, torn: &Vec<Torn>, lined: Option<Color>) {
     let r = Roof::new(s);
     let wall_mat = town::wall_material(s);
     let mut taken = fallen(b, fr, &r, torn, first);
@@ -486,7 +519,9 @@ fn cut_with(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, torn: &Vec<T
     let near = about(fr, torn, 1.0);
     let (mat, grain) = (b.mat, b.grain);
     for t in first..count {
-        if taken[t - first] || beside(b, t, &near, lowest) {
+        // (the boards under the roof are lined all over, on the slope with no hole too: one sees it through the other's)
+        let wood = lined.is_some() && r.pitched && b.mats[t] & 31 == MAT_WOOD && b.positions[b.indices[t * 3] as usize].y >= lowest;
+        if taken[t - first] || !wood && beside(b, t, &near, lowest) {
             continue;
         }
         let local = corners(b, fr, t);
@@ -494,66 +529,95 @@ fn cut_with(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, torn: &Vec<T
         if k == NOT_ROOF {
             continue;
         }
-        let mut parts: Vec<Vec<P>> = vec![local.to_vec()];
+        let lo = (local[0][0].min(local[1][0]).min(local[2][0]), local[0][1].min(local[1][1]).min(local[2][1]));
+        let hi = (local[0][0].max(local[1][0]).max(local[2][0]), local[0][1].max(local[1][1]).max(local[2][1]));
+        let mut parts: Vec<Vec<P>> = Vec::new();
         let mut cut = false;
         for h in torn.iter() {
             let list = if k == CEILING { &h.small } else { &h.big };
-            for sh in list.iter() {
+            let more: &[Shape] = if k == COVERING { &h.notches } else { &[] };
+            for sh in list.iter().chain(more.iter()) {
+                if !reaches(sh, lo, hi) {
+                    continue;
+                }
+                if parts.is_empty() {
+                    parts.push(local.to_vec()); // (none has been taken from it yet: a piece that is all gone is not met again)
+                }
                 cut = less(&mut parts, sh) || cut;
-            }
-            if k == COVERING {
-                for sh in h.notches.iter() {
-                    cut = less(&mut parts, sh) || cut;
+                if parts.is_empty() {
+                    break;
                 }
             }
+            if cut && parts.is_empty() {
+                break;
+            }
         }
-        if !cut {
+        let boards = lined.is_some() && r.pitched && k == ROOFING && b.mats[t] & 31 == MAT_WOOD && local.iter().all(|p| (p[2] - r.under(p[0], p[1])).abs() < 0.2);
+        if !cut && !boards {
             continue;
         }
+        if !cut && parts.is_empty() {
+            parts.push(local.to_vec());
+        }
         taken[t - first] = true;
-        b.mat = b.mats[t];
+        let (made, colour) = (b.mats[t], b.colors[t]);
         b.grain = b.grains[t];
-        let colour = b.colors[t];
         for p in parts.iter() {
-            for n in 2..p.len() {
-                let at = |q: P| fr.at(q[0], q[1], q[2]);
-                if size(&vec![p[0], p[n - 1], p[n]]) > 0.05 {
-                    b.add_tri_pts(at(p[0]), at(p[n - 1]), at(p[n]), colour);
+            b.mat = made;
+            if !boards {
+                put(b, fr, p, colour);
+                continue;
+            }
+            // over the walls they stay as they were; within them they are the room's
+            let foot = [(r.am - r.hw, r.fm - r.hd), (r.am + r.hw, r.fm - r.hd), (r.am + r.hw, r.fm + r.hd), (r.am - r.hw, r.fm + r.hd)];
+            let mut rest = p.clone();
+            for i in 0..4 {
+                let (inside, beyond) = split(&rest, foot[i], foot[(i + 1) % 4]);
+                if beyond.len() >= 3 {
+                    put(b, fr, &beyond, colour);
                 }
+                rest = inside;
+                if rest.len() < 3 {
+                    break;
+                }
+            }
+            if rest.len() >= 3 {
+                b.mat = made | MAT_INDOOR;
+                put(b, fr, &rest, lined.unwrap_or(colour));
             }
         }
     }
     b.mat = mat;
     b.grain = grain;
-    // close up over what was taken
-    let mut to = first;
-    for t in first..b.colors.len() {
-        if t < count && taken[t - first] {
+    // what was taken is filled from the end, the last first, so that only those move (their order in the batch means nothing)
+    let mut end = b.colors.len();
+    for t in (first..count).rev() {
+        if !taken[t - first] {
             continue;
         }
-        if to != t {
+        end -= 1;
+        if t != end {
             for k in 0..3 {
-                b.indices[to * 3 + k] = b.indices[t * 3 + k];
+                b.indices[t * 3 + k] = b.indices[end * 3 + k];
             }
-            b.colors[to] = b.colors[t];
-            b.normals[to] = b.normals[t];
-            b.mats[to] = b.mats[t];
-            b.grains[to] = b.grains[t];
+            b.colors[t] = b.colors[end];
+            b.normals[t] = b.normals[end];
+            b.mats[t] = b.mats[end];
+            b.grains[t] = b.grains[end];
         }
-        to += 1;
     }
-    b.indices.truncate(to * 3);
-    b.colors.truncate(to);
-    b.normals.truncate(to);
-    b.mats.truncate(to);
-    b.grains.truncate(to);
+    b.indices.truncate(end * 3);
+    b.colors.truncate(end);
+    b.normals.truncate(end);
+    b.mats.truncate(end);
+    b.grains.truncate(end);
 }
 
 // The holes cut out of what of the house is in the batch from triangle `first` on, and nothing added (ruindraw.rs).
 pub(crate) fn cut(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, holes: &Vec<RoofHole>) {
     let torn: Vec<Torn> = holes.iter().filter(|h| h.is_of(s)).map(|h| Torn::new(h)).collect();
     if !torn.is_empty() {
-        cut_with(b, first, fr, s, &torn);
+        cut_with(b, first, fr, s, &torn, None); // (a falling house's pieces keep what they are made of: ruindraw.rs takes a room's for what is within)
     }
 }
 
@@ -611,9 +675,9 @@ fn splinters(b: &mut Batch, fr: &Frame, t: &Torn, n: i32, p: P, q: P, wide: f64,
     for k in 0..3 {
         let x0 = wide * (k as f64 / 3.0 - 0.5);
         let x1 = x0 + wide / 3.0;
-        let z = high * t.draw(n + k * 7);
+        let z = high * 0.85 * t.draw(n + k * 7);
         let tip = at((x0 + x1) * 0.5 + 1.5 * (t.draw(n + k * 7 + 1) - 0.5), z, 3.0 + 8.0 * t.draw(n + k * 7 + 2));
-        let base = [at(x0, 0.0, 0.0), at(x1, 0.0, 0.0), at(x1, high, 0.0), at(x0, high, 0.0)];
+        let base = [at(x0, 0.0, 0.0), at(x1, 0.0, 0.0), at(x1, high * 0.85, 0.0), at(x0, high * 0.85, 0.0)]; // (lower than the beam: no face in one plane)
         let mid = at((x0 + x1) * 0.5, high * 0.5, -3.0);
         for i in 0..4 {
             tri_pts(b, base[i], base[(i + 1) % 4], tip, mid, col);
@@ -627,10 +691,10 @@ fn tiles(s: &HouseSpec) -> u8 {
 }
 
 // The edge of the covering round the hole: the thickness of what is torn, from the boards up to the tiles.
-fn edge(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn) {
+fn edge(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn, away: &[Shape]) {
     let roof = pal.roofs[s.ri];
     let (ul, vl) = r.reach();
-    for (p, q) in outline(&t.big) {
+    for (p, q) in outline(&t.big, away) {
         let len = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
         if len < 0.5 {
             continue;
@@ -667,11 +731,11 @@ fn edge(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn)
 }
 
 // Broken tiles and the ends of boards along the edge: some stick out over the hole, some stand up.
-fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn) {
+fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn, away: &[Shape]) {
     let roof = pal.roofs[s.ri];
     let (ul, vl) = r.reach();
     let mut n = 0;
-    for (p, q) in outline(&t.big) {
+    for (p, q) in outline(&t.big, away) {
         let len = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
         let (dx, dy) = ((q.0 - p.0) / len.max(1.0e-6), (q.1 - p.1) / len.max(1.0e-6));
         let inward = (-dy, dx);
@@ -696,7 +760,8 @@ fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn
             let up = !board && pick < 0.13;
             let reach = if up { 2.0 + 3.0 * t.draw(k + 3) } else if board { 4.0 + 12.0 * t.draw(k + 3) } else { 3.0 + 8.0 * t.draw(k + 3) };
             let lift = if up { 6.0 + 6.0 * t.draw(k + 4) } else { -6.0 * t.draw(k + 4) * t.draw(k + 9) };
-            let z = if board { 0.4 } else { r.thick() - 1.85 }; // (its top a hair over the tiles': no two faces in one plane)
+            // (its top a hair over the tiles' and not as high as the next one's: no two faces in one plane)
+            let z = if board { 0.4 } else { r.thick() - 1.85 + 0.3 * t.draw(k + 11) };
             let skew = (t.draw(k + 6) - 0.5) * 6.0;
             let thick = if board { 1.6 } else { 2.0 };
             let base = |v: (f64, f64)| -> P { [v.0 - inward.0 * 0.6, v.1 - inward.1 * 0.6, r.under(v.0, v.1) + z] };
@@ -739,7 +804,7 @@ fn stub(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, n: i32, from: 
 }
 
 // The rafters that the hole has broken, down the slopes (a flat roof: its joists under the sheet).
-fn rafters(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, near: bool) {
+fn rafters(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, away: &[Shape], near: bool) {
     let (ul, vl) = r.reach();
     let (lo, hi) = t.extent(r, false);
     let (lo, hi) = (lo.max(8.0 - ul), hi.min(ul - 8.0));
@@ -755,13 +820,13 @@ fn rafters(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, near: bool)
                 for e in 0..2 {
                     let k = 2000 + n * 40 + e * 20;
                     let (from, to) = if e == 0 { (x, y) } else { (y, x) };
-                    // (an end at the eaves is nothing that holds a beam)
-                    if from.abs() > vl - 3.0 {
+                    // (an end at the eaves is nothing that holds a beam; of a short gap one end is enough, or the two would lie in each other)
+                    if from.abs() > vl - 3.0 || e == 1 && y - x < 14.0 || held(away, p, q, (from + vl) / (2.0 * vl)) {
                         continue;
                     }
-                    let mut long = ((y - x) * (0.18 + 0.34 * t.draw(k))).min(48.0).max(5.0);
+                    let mut long = ((y - x) * (0.18 + 0.27 * t.draw(k))).min(48.0).max(5.0);
                     if r.pitched && from * to < 0.0 {
-                        long = long.min(from.abs() + 6.0); // not past the ridge
+                        long = long.min(from.abs()); // not past the ridge
                     }
                     let hang = if t.draw(k + 1) < 0.28 && long > 14.0 { 0.45 + 0.7 * t.draw(k + 2) } else { 0.0 };
                     let col = pal.hex(OLD_WOOD).scaled(0.9 + 0.2 * t.draw(k + 3) as f32);
@@ -793,10 +858,10 @@ fn rafters(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, near: bool)
                 for e in 0..2 {
                     let k = 3000 + n * 40 + e * 20;
                     let (from, to) = if e == 0 { (x, y) } else { (y, x) };
-                    if from.abs() > ul - 3.0 || t.draw(k) < 0.15 {
+                    if from.abs() > ul - 3.0 || t.draw(k) < 0.15 || e == 1 && y - x < 8.0 || held(away, p, q, (from + ul) / (2.0 * ul)) {
                         continue;
                     }
-                    let long = ((y - x) * (0.08 + 0.45 * t.draw(k + 1))).min(60.0).max(3.0);
+                    let long = ((y - x) * (0.08 + 0.37 * t.draw(k + 1))).min(60.0).max(3.0);
                     let hang = if t.draw(k + 2) < 0.25 { 0.2 + 0.9 * t.draw(k + 3) } else { 0.0 };
                     if r.pitched {
                         stub(b, fr, pal, r, t, k + 4, (from, v), (to, v), long, hang, 3.2, 2.2, 3.4, pal.hex(LATH));
@@ -823,7 +888,7 @@ fn rafters(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, near: bool)
             for e in 0..2 {
                 let k = 3900 + e * 20;
                 let (from, to) = if e == 0 { (x, y) } else { (y, x) };
-                if from.abs() > ul - 3.0 {
+                if from.abs() > ul - 3.0 || held(away, p, q, (from + ul) / (2.0 * ul)) {
                     continue;
                 }
                 let long = ((y - x) * (0.2 + 0.25 * t.draw(k))).min(55.0);
@@ -835,13 +900,13 @@ fn rafters(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, near: bool)
 }
 
 // Where the tiles are gone beside the edge: the boards under them, as far as they are not torn open too.
-fn patches(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn) {
+fn patches(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, away: &[Shape]) {
     for sh in t.notches.iter() {
         let at = [sh.p[0], sh.p[2], sh.p[3], sh.p[5]];
         let z = |q: (f64, f64)| r.under(q.0, q.1) + r.thick() - 3.0;
         let mut parts: Vec<Vec<P>> = Vec::new();
         parts.push(at.iter().map(|q| [q.0, q.1, z(*q)]).collect());
-        for hole in t.big.iter() {
+        for hole in t.big.iter().chain(away.iter()) {
             less(&mut parts, hole);
         }
         let mid = mix(at[0], at[2], 0.5);
@@ -864,7 +929,7 @@ fn gables(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof) {
     let col = crate::civic::wall_colour(pal, s).scaled(0.62);
     b.mat = town::wall_material(s) | MAT_INDOOR;
     let half = r.len - 18.0 - OUTER_T;
-    let z = r.top - 0.4;
+    let z = r.top; // (from the walls' top on: lower, it would lie in the plane of their inner faces)
     let wide = r.span - 2.0;
     for sg in [-1.0, 1.0] {
         let at = |v: f64, h: f64| {
@@ -966,12 +1031,12 @@ fn joists(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, torn: &Vec<Torn>, near
 }
 
 // The ceiling's torn edge: the plaster's thickness, laths sticking out of it and pieces of it hanging.
-fn ceiling_edge(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, near: bool) {
+fn ceiling_edge(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, away: &[Shape], near: bool) {
     let z = r.top - 1.0;
     let white = pal.hex(PLASTER_WHITE);
     let inner = |p: (f64, f64)| (p.0 - r.am).abs() < r.hw - OUTER_T && (p.1 - r.fm).abs() < r.hd - OUTER_T;
     let mut n = 0;
-    for (p, q) in outline(&t.small) {
+    for (p, q) in outline(&t.small, away) {
         let len = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
         if len < 0.5 {
             continue;
@@ -1083,7 +1148,7 @@ fn dark_room(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof) {
 // The tops of the walls of the top storey, under the roof.
 fn wall_tops(b: &mut Batch, fr: &Frame, pal: &Pal, walk: &HouseWalk) {
     let k = walk.storeys - 1;
-    let z = walk.top();
+    let z = walk.top() + 0.1;
     b.mat = MAT_PLASTER;
     for w in walk.walls.iter() {
         if w.floor == k {
@@ -1172,7 +1237,7 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, ctx: &Ctx, pal: &Pal,
             torn[i].notches = list;
         }
     }
-    cut_with(b, first, fr, s, &torn);
+    cut_with(b, first, fr, s, &torn, Some(pal.hex(BOARDS)));
     let (mat, grain) = (b.mat, b.grain);
     let hall = barn::is(s.civic); // a barn has no ceiling: it is open to its roof
     if walk.is_none() {
@@ -1198,18 +1263,20 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, ctx: &Ctx, pal: &Pal,
             }
         }
     }
-    for t in torn.iter() {
+    for i in 0..torn.len() {
         if !pal.rich {
             continue;
         }
-        edge(b, fr, pal, s, &r, t);
-        rafters(b, fr, pal, &r, t, near);
+        let t = &torn[i];
+        let (away, under) = (besides(&torn, i, false), besides(&torn, i, true));
+        edge(b, fr, pal, s, &r, t, &away);
+        rafters(b, fr, pal, &r, t, &away, near);
         if !hall {
-            ceiling_edge(b, fr, pal, &r, t, near);
+            ceiling_edge(b, fr, pal, &r, t, &under, near);
         }
         if near {
-            teeth(b, fr, pal, s, &r, t);
-            patches(b, fr, pal, &r, t);
+            teeth(b, fr, pal, s, &r, t, &away);
+            patches(b, fr, pal, &r, t, &away);
             if let Some(w) = walk {
                 floor_rubble(b, fr, pal, w, t);
             }
