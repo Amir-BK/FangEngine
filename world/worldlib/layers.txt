@@ -16,7 +16,7 @@ layer world
 chunk collide manyeyes world
 bridge deck eztree falls fardetail farbuildings farforest farhouses farmap farroads felled floors foliage groundcover grove hedge logdraw logs logwalk scatter
 breakwall civic civicrooms doors doorways flats furniture housechange housewalk indoors interior ladders pieces premises ruindraw ruins spots stairlooks stairs wreck
-airbase airfield barn carbox fishers landing landmarks lighthouse lodge memorial nightlights outposts parkedcars parks paving port port_cargo port_crane portside
+airbase airfield barn bunker carbox fishers landing landmarks lighthouse lodge memorial nightlights outposts parkedcars parks paving port port_cargo port_crane portside
 portside_looks roadsigns samples screens sheds ship sites skilift statuepark statuepark_figures statuepark_hall street terminal things tower town townprops townsign
 transmitter waterpoints wharf worldmap
 

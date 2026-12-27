@@ -269,9 +269,10 @@ impl Ruins {
     }
 }
 
-// What a house's outer walls are made of; None: no blow breaks them, and it never comes down.
+// What a house's outer walls are made of; None: it never comes down.
 pub fn stuff_of(s: &HouseSpec) -> Option<u8> {
-    if worldgen::civic::fixed(s.civic) || worldgen::civic::park(s.civic) {
+    // (the hut over the bunker would bury whoever is down there: its walls break, but it stands)
+    if worldgen::civic::fixed(s.civic) || worldgen::civic::park(s.civic) || s.civic == worldgen::civic::BUNKER_SHED {
         return None;
     }
     crate::breakwall::outer_stuff(s)

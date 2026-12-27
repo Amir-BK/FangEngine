@@ -938,6 +938,9 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
 // The chunk that draws a lot's house, which has its rooms. For an organic lot that is the chunk of the house's middle, often not the
 // lot's own; the house's box, which every chunk near it has, says which. Without such a box (the house is gone) it is the lot's own.
 fn drawn_in(world: &World, lot_x: f64, lot_y: f64) -> Option<usize> {
+    if let Some(d) = world.deep.filter(|d| d.house.lcx == lot_x && d.house.lcy == lot_y) {
+        return world.get(chunk_of(d.at.0), chunk_of(d.at.1)); // the bunker: its hut's
+    }
     let own = world.get(chunk_of(lot_x), chunk_of(lot_y));
     if let Some(i) = own {
         let obs = &world.slots[i].obs;
@@ -1657,7 +1660,7 @@ impl Survival {
 // rest outdoors and clear of them, half of those in a built chunk before a front door. Nobody near (sx, sy), where the life began.
 // Only what is the same however the chunk was streamed is asked of the world: its houses and its ground. `salt`: 0, or a number that a server
 // mixes in and keeps to itself (horde.rs), so that nobody can tell from the seed who lives where.
-pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, out: &mut Vec<Zombie>) {
+pub fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, out: &mut Vec<Zombie>) {
     let ox = (cx as f64) * CHUNK;
     let oy = (cy as f64) * CHUNK;
     let mx = ox + CHUNK * 0.5;
@@ -1681,7 +1684,9 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
     }
     let mut r = MixRng::from_key(&key);
     let count = foe::resident_count(habitat, biome_at(&world.seed, mx, my), r.next()).min(8) as usize;
-    if count == 0 {
+    // (some have always been in the bunker, whatever lives on its hill)
+    let deep = world.deep.filter(|d| world.houses && chunk_of(d.at.0) == cx && chunk_of(d.at.1) == cy);
+    if count == 0 && deep.is_none() {
         return;
     }
     let slot = match world.get(cx, cy) {
@@ -1720,10 +1725,15 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
             duty.push(s);
         }
     }
-    let guards = if duty.is_empty() { 0 } else { foe::ON_DUTY.len() };
+    let mut posts: &[foe::FoeKind] = if duty.is_empty() { &[] } else { &foe::ON_DUTY };
+    if let Some(d) = deep.filter(|_| own.iter().any(|s| s.civic == worldgen::civic::BUNKER_SHED)) {
+        duty = vec![d.house];
+        posts = &foe::IN_BUNKER;
+    }
+    let guards = posts.len();
     for n in 0..guards {
         let s = duty[0];
-        let kind = foe::ON_DUTY[n];
+        let kind = posts[n];
         // the numbers from the top: the others count from below
         let mut z = blank(resident_id(cx, cy, 7 - n), kind, 0.0, 0.0, 0.0, 0.0, foe::pace(kind, fast).0, Mind::Idle, false);
         let (x, y) = to_world(&s, s.door(), s.front_b + 50.0);
@@ -1849,7 +1859,7 @@ fn spot_in_house(h: &HouseWalk, id: u32) -> Option<(f64, f64, f64)> {
 }
 
 // Gives a waiting one its place on the ground, in its house if that is where it lives. False: not yet, its chunk or its rooms are not there.
-pub(crate) fn come_home(world: &World, z: &mut Zombie) -> bool {
+pub fn come_home(world: &World, z: &mut Zombie) -> bool {
     if z.inside == INDOORS_WAITING {
         match open_house(world, z.lot_x, z.lot_y) {
             Some((i, k)) => {
@@ -3094,6 +3104,10 @@ impl Survival {
             return None;
         }
         let off = (prey.z - z.z).abs() > RISE_LIMIT;
+        if after && prey.alive && world.under(prey.x, prey.y, prey.z) && !world.under(z.x, z.y, z.z) {
+            // down the shaft of the bunker, from the hut over it, unless the trap door is shut
+            return world.a_ladder(z.x, z.y, z.z, true).filter(|l| l.0.well > 0.0 && !l.0.shut).map(|l| (l.0, l.1, l.2, false));
+        }
         if z.rung == ALOFT {
             let (h, slot, k) = world.a_ladder(z.x, z.y, z.z, true)?;
             let leaves = if after {
@@ -3106,7 +3120,7 @@ impl Survival {
         if !after || !prey.alive || prey.z - z.z <= RISE_LIMIT {
             return None;
         }
-        prey.perch.map(|p| (p.0, p.1, p.2, true))
+        prey.perch.filter(|p| p.0.well <= 0.0 || !p.0.shut && world.under(z.x, z.y, z.z)).map(|p| (p.0, p.1, p.2, true))
     }
 
     // Is zombie `z` at that end of the ladder, and the ladder free there?
@@ -3207,7 +3221,7 @@ impl Survival {
         z.y = q[1];
         z.z = q[2];
         if done {
-            z.rung = ALOFT;
+            z.rung = if h.well > 0.0 { GROUNDED } else { ALOFT }; // (out of a trap door one is on the ground)
             z.z = h.deck;
         } else if !up && !h.crossing(q) && z.z <= world.stand(z.x, z.y, z.z) {
             z.rung = GROUNDED;

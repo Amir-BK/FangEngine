@@ -57,6 +57,7 @@ const DARK_AIR: f32 = 0.78;
 const DARK_LEAST: f32 = 0.6; // of a full moon's light on a night without one: with less there is nothing to see beyond the torch
 const USED_EASE: f32 = 0.012; // of the way in a frame, as the eyes get used to the dark
 const USED_MOST: f32 = 2.2;
+const DEEP_EASE: f32 = 0.08; // the same into the bunker
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
 const TORCH_BY_DAY: f32 = 0.75;
 const THROUGH_UP: f32 = 0.42; // the player's chest, renderer units
@@ -220,6 +221,7 @@ pub struct Daylight {
     rate: f32, // hours a second of game time (FANG_DAY)
     prev_key: bool,
     label: f32, // seconds the time is still shown
+    deep: f32, // is the eye in the bunker (worldlib's bunker.rs)? 0 to 1: no day gets there
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
     block: Vec<f32>,
@@ -275,6 +277,7 @@ impl Daylight {
             rate: 0.0,
             prev_key: false,
             label: 0.0,
+            deep: 0.0,
             inside: 0.0,
             used: 0.0,
             block: vec![0.0; DAY_FLOATS],
@@ -438,6 +441,22 @@ impl Daylight {
             Some(a) => a.disc(),
             None => 1.0,
         };
+        let below = game.world.under(camera_at.x as f64 * 100.0 + game.ox, camera_at.z as f64 * 100.0 + game.oy, camera_at.y as f64 * 100.0);
+        self.deep += ((if below { 1.0 } else { 0.0 }) - self.deep) * DEEP_EASE;
+        if self.deep < 0.004 {
+            self.deep = 0.0;
+        }
+        if self.deep > 0.0 {
+            // the hour is one of the night there, and nothing comes from the sky
+            let dark = self.light(1.0, DARK_LEAST);
+            for i in 1..k.len() {
+                k[i] += (dark[i] - k[i]) * self.deep;
+            }
+            for i in 1..5 {
+                k[i] *= 1.0 - self.deep;
+            }
+            k[27] *= 1.0 - self.deep;
+        }
         if game.survival.is_some() {
             // the power is out and nobody is at home: the moon is all there is
             let night = k[24];
@@ -565,6 +584,7 @@ impl Daylight {
         let count = self.fires(game, camera_at, count, gpu.look_on());
         let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
         let count = self.park_flame(game, camera_at, count);
+        let count = self.bunker(game, camera_at, count);
         self.eyes(game, camera_at, night);
         self.tower(game, camera_at);
         self.block[35] = count as f32;
@@ -775,6 +795,32 @@ impl Daylight {
             if n < FIRE_LAMPS {
                 n = self.glow(n, foot + Vec3::new(0.0, 0.5 * tall, 0.0), 0.45);
             }
+        }
+        n
+    }
+
+    // The bunker's lamps, which still burn: those of the storey the eye is on, and from the hut the one at the foot of the ladder.
+    fn bunker(&mut self, game: &Game, eye: Vec3, n: usize) -> usize {
+        let d = match &game.world.deep {
+            Some(d) if game.world.houses => *d,
+            _ => return n,
+        };
+        let open = self.deep > 0.0 || game.world.hatch_open();
+        let mut n = n;
+        for l in worldlib::bunker::lamps() {
+            let p = d.lamp(&l);
+            let at = Vec3::new(((p[0] - game.ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - game.oy) * 0.01) as f32);
+            let to = at - eye;
+            // (walls and floors do not stop them: none is let through a floor)
+            if n >= DAY_LAMPS || to.length_sq() > 81.0 || to.y > 0.95 || to.y < if l.entry && open { -4.0 } else { -0.3 } {
+                continue;
+            }
+            let o = (DAY_HEAD + n) * 4;
+            self.block[o] = at.x;
+            self.block[o + 1] = at.y;
+            self.block[o + 2] = at.z;
+            self.block[o + 3] = if l.red { -4.0 - 0.55 } else { -2.0 - 0.85 }; // (night_scene.glsl)
+            n += 1;
         }
         n
     }

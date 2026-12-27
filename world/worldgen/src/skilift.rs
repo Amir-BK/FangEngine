@@ -75,7 +75,7 @@ fn hang(a: &Stand, b: &Stand, t: f64) -> f64 {
 }
 
 // How much the ground within `r` of (x, y) differs from it, at the most.
-fn tilt(seed: &Seed, x: f64, y: f64, z: f64, r: f64) -> f64 {
+pub(crate) fn tilt(seed: &Seed, x: f64, y: f64, z: f64, r: f64) -> f64 {
     let mut most: f64 = 0.0;
     for c in 0..8 {
         let (a, b) = ([1.0, 0.7, 0.0, -0.7, -1.0, -0.7, 0.0, 0.7][c], [0.0, 0.7, 1.0, 0.7, 0.0, -0.7, -1.0, -0.7][c]);
@@ -85,17 +85,17 @@ fn tilt(seed: &Seed, x: f64, y: f64, z: f64, r: f64) -> f64 {
 }
 
 // What must not be near the lodge, a station or a tower.
-struct Taken<'a> {
-    seed: &'a Seed,
-    water: &'a IsleRivers,
-    towns: &'a Vec<Town>,
-    fields: &'a Vec<Airfield>,
-    sites: &'a Vec<Site>,
-    net: &'a IsleRoads,
+pub(crate) struct Taken<'a> {
+    pub seed: &'a Seed,
+    pub water: &'a IsleRivers,
+    pub towns: &'a Vec<Town>,
+    pub fields: &'a Vec<Airfield>,
+    pub sites: &'a Vec<Site>,
+    pub net: &'a IsleRoads,
 }
 
 impl Taken<'_> {
-    fn free(&self, x: f64, y: f64, r: f64) -> bool {
+    pub fn free(&self, x: f64, y: f64, r: f64) -> bool {
         if !on_land(self.seed, x, y, BEACH + 600.0) || main_dist(self.seed.sh, self.seed.island, x, y) <= 0.0 || self.water.edge(x, y) < LOT_OFF_RIVER {
             return false;
         }
