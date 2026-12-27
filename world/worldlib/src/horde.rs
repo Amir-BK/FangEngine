@@ -133,7 +133,7 @@ pub fn residents(world: &World, cx: i32, cy: i32, home: &Feet, salt: u32, fast: 
     }
     let p = home.place();
     let mut born: Vec<Zombie> = Vec::new();
-    plan(world, cx, cy, p[0], p[1], fast, salt, &mut born);
+    plan(world, cx, cy, p[0], p[1], fast, salt, false, &mut born);
     let mut out = Vec::new();
     for k in 0..born.len() {
         let z = born[k];
