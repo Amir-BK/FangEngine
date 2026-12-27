@@ -6,6 +6,7 @@ use survival::bag::Stack;
 use survival::blaze;
 use survival::blast;
 use survival::breaking;
+use survival::building;
 use survival::craft;
 use survival::foe;
 use survival::item;
@@ -15,6 +16,7 @@ use survival::senses::Mind;
 use worldgen::edits;
 use worldgen::furnish;
 use worldgen::island;
+use worldlib::blocks::{self, Built};
 use worldlib::breakwall;
 use worldlib::housewalk;
 use worldlib::game::Game;
@@ -677,6 +679,110 @@ fn black_trees(c: &mut Check) {
     c.line(wood_lies == 0 && crowned == 0 && again == 0, &format!("a black log has no crown ({} have), gives no wood ({} lies) and does not catch again ({})", crowned, wood_lies, again));
 }
 
+// A house that the player leaves so far behind that it shuts: of wood and more than half alight it is rubble at once, else its fire goes out. And what
+// has burnt is kept with a base.
+fn left_behind(c: &mut Check) {
+    let mut g = game();
+    let s = match home(&mut g, breaking::SIDING, 2) {
+        Some(s) => s,
+        None => return c.line(false, "there is a wooden house"),
+    };
+    let back = (g.ch.x, g.ch.y);
+    let away = |g: &mut Game| {
+        g.teleport(back.0 + 9000.0, back.1 + 4000.0, 0.0);
+    };
+    // a part or two: it goes out
+    list_house(&mut g, &s);
+    for k in [room(&g, &s, 0, 0, 0), room(&g, &s, 1, 0, 0)] {
+        let p = &mut survival_mut(&mut g).blaze.parts[k];
+        (p.heat, p.age) = (1.0, 8.0);
+    }
+    quiet(&mut g);
+    away(&mut g);
+    wait(&mut g, 120);
+    let black = g.world.doors.burnt.iter().filter(|b| b.lot_x == s.lcx && b.lot_y == s.lcy).count();
+    let out = survival(&g).blaze.parts.iter().all(|p| !matches!(p.what, What::Room { lot_x, lot_y, .. } if lot_x == s.lcx && lot_y == s.lcy));
+    c.line(out && black == 2 && !g.world.ruins.list.iter().any(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy), "a house left far behind with two rooms alight stands, its fire out and those two black");
+    // and alight for more than half of it
+    g.teleport(back.0, back.1, 0.0);
+    wait(&mut g, 90);
+    list_house(&mut g, &s);
+    let all: Vec<usize> = storey(&g, &s, 0, 0.0).into_iter().chain(storey(&g, &s, 1, 0.0)).map(|p| p.0).collect();
+    for &k in all.iter().take(all.len() * 2 / 3) {
+        let p = &mut survival_mut(&mut g).blaze.parts[k];
+        if p.age < p.lasts {
+            (p.heat, p.age) = (1.0, 8.0);
+        }
+    }
+    quiet(&mut g);
+    away(&mut g);
+    let mut heard = 0;
+    for _n in 0..120 {
+        quiet(&mut g);
+        heard += seen(&g, EventKind::HouseFalls) + seen(&g, EventKind::HouseCracks) + seen(&g, EventKind::HouseGroans);
+    }
+    let ruin = g.world.ruins.list.iter().find(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy).map(|r| (r.lies(), r.burnt));
+    c.line(ruin.map_or(false, |r| r.0 && r.1 > 0.5) && heard == 0, &format!("with most of it alight it is rubble at once, without a sound ({:.0}% burnt)", ruin.map_or(0.0, |r| r.1 * 100.0)));
+}
+
+// What has burnt is kept with a base: black parts of houses, how much of a ruin had burnt, black logs.
+fn kept_black(c: &mut Check) {
+    let mut g = game();
+    let (x, y, _m) = wood(&mut g);
+    g.teleport(x, y, 0.0);
+    wait(&mut g, 60);
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0));
+    let z = g.world.footing(x, y);
+    let b = Built { kind: building::WOOD, x: x + 100.0, y: y, ux: 1.0, uy: 0.0, z: z + 0.1, foot: z - 3.3, turn: blocks::WEST, over: false, left: 1.0, hid: 0 };
+    let _ = g.world.blocks.add(b);
+    let mut near: Vec<Obstacle> = Vec::new();
+    g.world.obstacles_near(x, y, 400.0, &mut near);
+    let trees: Vec<Obstacle> = near.iter().filter(|o| breakwall::stuff_of(o).map_or(false, |s| s.0 == breaking::TREE)).take(2).copied().collect();
+    for o in trees.iter() {
+        let z = g.world.footing(o.x, o.y);
+        light(&mut g, [o.x, o.y, z + 5.0], 2.0);
+    }
+    wait(&mut g, 75 * 60);
+    let text = g.kept();
+    let black = |g: &Game| g.world.logs.list.iter().filter(|l| l.burnt).count();
+    let n = black(&g);
+    let mut h = game();
+    h.teleport(x, y, 0.0);
+    let took = h.take_kept(&text);
+    c.line(n >= 1 && took == 1 && black(&h) == n && h.kept() == text, &format!("a base keeps its {} black logs as they were", n));
+    // a house by it: its black parts and its ruin
+    let mut g = game();
+    let s = match home(&mut g, breaking::SIDING, 2) {
+        Some(s) => s,
+        None => return c.line(false, "there is a wooden house"),
+    };
+    let (bx, by) = to_world(&s, s.shift, s.front_b + 150.0);
+    let z = g.world.footing(bx, by);
+    let _ = g.world.blocks.add(Built { kind: building::WOOD, x: bx, y: by, ux: 1.0, uy: 0.0, z: z + 0.1, foot: z - 3.3, turn: blocks::WEST, over: false, left: 1.0, hid: 0 });
+    list_house(&mut g, &s);
+    let k = room(&g, &s, 0, 0, 0);
+    let p = &mut survival_mut(&mut g).blaze.parts[k];
+    (p.heat, p.age) = (1.0, 45.0);
+    wait(&mut g, 150);
+    let (before, plain) = (g.fingerprint(), g.kept());
+    g.world.doors.burnt.clear();
+    let without = g.fingerprint();
+    let mut h = game();
+    h.teleport(bx, by, 0.0);
+    let _ = h.take_kept(&plain);
+    c.line(plain.contains("\nburnt ") && h.world.doors.is_burnt(s.lcx, s.lcy, 0, 0, 0) && before != without, "and the black parts of a house, which the fingerprint knows of");
+    let mut g = h;
+    wait(&mut g, 60);
+    let _ = g.world.crack(&s, 0.05);
+    wait(&mut g, 600);
+    let text = g.kept();
+    let burnt = |g: &Game| g.world.ruins.list.iter().find(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy).map_or(0.0, |r| r.burnt);
+    let mut h = game();
+    h.teleport(bx, by, 0.0);
+    let _ = h.take_kept(&text);
+    c.line(burnt(&g) > 0.0 && (burnt(&h) - burnt(&g)).abs() < 1.0e-9, &format!("and how much of a ruin had burnt ({:.1}%)", burnt(&g) * 100.0));
+}
+
 // Water on what burns: with E, from near, when E would do nothing else.
 fn water_on_it(c: &mut Check) {
     let mut g = game();
@@ -895,5 +1001,7 @@ pub fn run(c: &mut Check) {
     black_trees(c);
     water_on_it(c);
     rain(c);
+    left_behind(c);
+    kept_black(c);
     twice(c);
 }

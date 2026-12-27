@@ -95,6 +95,14 @@ fn doors(g: &Game) -> u64 {
         m.long(w.y);
         m.long(w.left);
     }
+    // (nothing where nothing has burnt)
+    for (n, list) in [&g.world.doors.burnt, &g.world.doors.doused].into_iter().enumerate() {
+        for b in list.iter() {
+            m.long(b.lot_x);
+            m.long(b.lot_y);
+            m.int((n * 1000000 + b.floor as usize * 10000 + b.i as usize * 100 + b.j as usize) as i64);
+        }
+    }
     crate::survive_fortify::mix(&g.world.doors.forts, &mut m);
     for b in g.world.blocks.list.iter() {
         m.int(b.kind as i64);
@@ -123,6 +131,9 @@ fn doors(g: &Game) -> u64 {
         for v in l.off.at {
             m.long(v);
         }
+        if l.burnt {
+            m.flag(true);
+        }
     }
     // (nothing where no house has come down)
     for r in g.world.ruins.list.iter() {
@@ -130,6 +141,9 @@ fn doors(g: &Game) -> u64 {
         m.long(r.spec.lcy);
         m.long(r.age);
         m.int(r.told as i64);
+        if r.burnt > 0.0 {
+            m.long(r.burnt);
+        }
     }
     for c in g.world.ruins.cracks.iter() {
         m.long(c.spec.lcx);

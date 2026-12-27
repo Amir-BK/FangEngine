@@ -42,7 +42,7 @@ use worldgen::edits;
 
 use crate::blocks::Built;
 use crate::breakwall::WallHole;
-use crate::doors::DoorRecord;
+use crate::doors::{Burnt, DoorRecord};
 use crate::eztree;
 use crate::game::Game;
 use crate::grove::GroveTree;
@@ -237,8 +237,14 @@ fn log_of(w: &mut SplitWhitespace) -> Option<Log> {
     Some(Log { x: x, y: y, part: part, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, first: first, end: end, gone: gone, snaps: snaps, at: at, left: left, off: off, tree: tree, burnt: false }.landed())
 }
 
+fn burnt_of(w: &mut SplitWhitespace) -> Option<Burnt> {
+    let (lot_x, lot_y) = (number(w)?, number(w)?);
+    Some(Burnt { lot_x: lot_x, lot_y: lot_y, floor: whole(w, 255.0)? as u8, i: whole(w, 255.0)? as u8, j: whole(w, 255.0)? as u8 })
+}
+
 fn log_text(l: &Log) -> String {
-    let mut s = format!("log {} {} {} {} {} {} {} {} {} {} {} {} {} {}", l.x, l.y, l.z, l.ux, l.uy, l.r, l.cut, l.high, l.crown, l.crown_r, l.rest, l.gone, l.at, l.left);
+    // (a black log has a word of its own)
+    let mut s = format!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", if l.burnt { "blacklog" } else { "log" }, l.x, l.y, l.z, l.ux, l.uy, l.r, l.cut, l.high, l.crown, l.crown_r, l.rest, l.gone, l.at, l.left);
     s.push_str(&format!(" {} {} {} {} {} {} {} {}", l.n, l.part, l.first, l.end, l.snaps, l.off.at[0], l.off.at[1], l.off.at[2]));
     if let Some(t) = &l.tree {
         s.push_str(&format!(" {} {} {} {} {} {} {} {}", t.x as f64, t.y as f64, t.h as f64, t.height as f64, t.spread as f64, t.species, t.variant, t.turn));
@@ -305,6 +311,8 @@ impl World {
         let mut open = self.doors.roofs.clone();
         let mut pieces = self.doors.wrecks.clone();
         let mut forts = self.doors.forts.clone();
+        let mut burnt = self.doors.burnt.clone();
+        let mut doused = self.doors.doused.clone();
         forts.retain(|f| self.is_kept(f.x, f.y));
         // (the house of a piece stays as a whole, however long it is)
         let lots: Vec<(f64, f64)> = forts.iter().map(|f| (f.lot_x, f.lot_y)).collect();
@@ -312,8 +320,23 @@ impl World {
         walls.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         open.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         pieces.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
+        burnt.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
+        doused.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         self.reset_doors();
+        self.put_burnt(burnt, doused);
         self.put_kept(blocks, doors, walls, open, pieces, forts);
+    }
+
+    // What of its houses is black, in a world that has nothing of the kind.
+    fn put_burnt(&mut self, burnt: Vec<Burnt>, doused: Vec<Burnt>) {
+        for i in 0..self.slots.len() {
+            let (cx, cy) = (self.slots[i].cx, self.slots[i].cy);
+            if self.slots[i].live && burnt.iter().any(|l| (((l.lot_x / 1000.0).floor() as i32) - cx).abs() <= 1 && (((l.lot_y / 1000.0).floor() as i32) - cy).abs() <= 1) {
+                self.slots[i].stale = true;
+            }
+        }
+        self.doors.burnt = burnt;
+        self.doors.doused = doused;
     }
 
     // Puts what was kept into a world that has nothing of the kind.
@@ -394,6 +417,13 @@ impl Game {
                 s.push_str(&format!("roof {} {} {} {} {} {} {} {}\n", h.lot_x, h.lot_y, h.a, h.f, h.ua, h.uf, h.long, h.wide));
             }
         }
+        for (word, list) in [("burnt", &w.doors.burnt), ("doused", &w.doors.doused)] {
+            for r in list.iter() {
+                if lot(r.lot_x, r.lot_y) {
+                    s.push_str(&format!("{} {} {} {} {} {}\n", word, r.lot_x, r.lot_y, r.floor, r.i, r.j));
+                }
+            }
+        }
         for f in w.doors.forts.iter() {
             if w.is_kept(f.x, f.y) {
                 s.push_str(&format!("fort {} {} {} {} {} {} {} {}", f.lot_x, f.lot_y, f.kind, cut_text(&f.cut), bit(f.low), f.stage, f.hp, f.whole));
@@ -408,7 +438,9 @@ impl Game {
         // (a house that came down, or is about to, by something built: its removal comes with it)
         for r in w.ruins.list.iter() {
             if w.is_kept(r.x, r.y) {
-                s.push_str(&format!("ruin {} {}\n", r.spec.lcx, r.spec.lcy));
+                // (with how much of it had burnt, if any had)
+                let burnt = if r.burnt > 0.0 { format!(" {}", r.burnt) } else { String::new() };
+                s.push_str(&format!("ruin {} {}{}\n", r.spec.lcx, r.spec.lcy, burnt));
             }
         }
         for c in w.ruins.cracks.iter() {
@@ -475,6 +507,8 @@ impl Game {
         let mut pieces: Vec<Wreck> = Vec::new();
         let mut felled: Vec<edits::Removal> = Vec::new();
         let mut ruined: Vec<(f64, f64)> = Vec::new();
+        let mut charred: Vec<(f64, f64, f64)> = Vec::new(); // of those, how much had burnt
+        let (mut burnt, mut doused): (Vec<Burnt>, Vec<Burnt>) = (Vec::new(), Vec::new());
         let mut logs: Vec<Log> = Vec::new();
         let mut lying: Vec<Ground> = Vec::new();
         let mut forts: Vec<Fort> = Vec::new();
@@ -522,7 +556,18 @@ impl Game {
                 "hull" => hulls.extend(hull_of(&mut w)),
                 "felled" => felled.extend(felled_of(&mut w)),
                 "log" => logs.extend(log_of(&mut w)),
-                "ruin" => ruined.extend(number(&mut w).zip(number(&mut w))),
+                "blacklog" => logs.extend(log_of(&mut w).map(|mut l| {
+                    l.burnt = true;
+                    l
+                })),
+                "burnt" => burnt.extend(burnt_of(&mut w)),
+                "doused" => doused.extend(burnt_of(&mut w)),
+                "ruin" => {
+                    if let Some(at) = number(&mut w).zip(number(&mut w)) {
+                        ruined.push(at);
+                        charred.extend(number(&mut w).filter(|b| *b > 0.0 && *b <= 1.0).map(|b| (at.0, at.1, b)));
+                    }
+                }
                 "lies" => {
                     let g = lying_of(&mut w);
                     open = g.is_some();
@@ -546,9 +591,15 @@ impl Game {
         if built == 0 {
             return 0;
         }
+        self.world.put_burnt(burnt, doused);
         self.world.put_kept(blocks, doors, walls, roofs, pieces, forts);
         // (before what lies about, some of which lies on their rubble)
         self.world.raze_again(&ruined, (self.ch.x, self.ch.y));
+        for r in self.world.ruins.list.iter_mut() {
+            if let Some(c) = charred.iter().find(|c| c.0 == r.spec.lcx && c.1 == r.spec.lcy) {
+                r.burnt = r.burnt.max(c.2);
+            }
+        }
         // a log without its `felled` line is dropped, and one whose tree the world does not take away
         logs.retain(|l| felled.iter().any(|r| r.kind == edits::TREE && r.x == l.x && r.y == l.y));
         if felled.len() > 0 {

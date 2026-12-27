@@ -730,9 +730,11 @@ impl Survival {
 
     // A house that is no longer there with its rooms: it has come down, or the player has left it. (What becomes of one that is left: the rules' slice.)
     // A house that is not open any more is not in the list any more. One that has come down is black by so much as it had burnt, and goes on burning in
-    // heaps if it did then.
+    // heaps if it did then. One that the player has left so far behind that it shuts: of wood with more than half of it alight or burnt it is rubble at
+    // once, else its fire goes out and what had burnt stays black. (One house comes down like that in a step: its chunk is made again for it.)
     fn blaze_houses(&mut self, world: &mut World) {
         let mut k = 0;
+        let mut razed = false;
         while k < self.blaze.houses.len() {
             let house = self.blaze.houses[k];
             let lot = (house.spec.lcx, house.spec.lcy);
@@ -740,21 +742,47 @@ impl Survival {
                 k += 1;
                 continue;
             }
-            if let Some(r) = world.ruins.list.iter().position(|r| r.spec.lcx == lot.0 && r.spec.lcy == lot.1) {
-                let (mut burnt, mut alight) = (0, false);
-                for p in self.blaze.parts.iter().filter(|p| p.lot() == Some(lot)) {
-                    burnt += if p.age >= 0.0 { 1 } else { 0 };
-                    alight = alight || p.alight();
-                }
-                let all = house.along as f64 * house.deep as f64 * house.storeys as f64;
+            let (mut burnt, mut alight) = (0, false);
+            for p in self.blaze.parts.iter().filter(|p| p.lot() == Some(lot)) {
+                burnt += if p.age >= 0.0 { 1 } else { 0 };
+                alight = alight || p.alight();
+            }
+            let all = house.along as f64 * house.deep as f64 * house.storeys as f64;
+            let share = (burnt as f64 / all).min(1.0);
+            let of_lot = |r: &Ruin| r.spec.lcx == lot.0 && r.spec.lcy == lot.1;
+            if let Some(r) = world.ruins.list.iter().position(of_lot) {
                 let ruin = &mut world.ruins.list[r];
-                ruin.burnt = ruin.burnt.max((burnt as f64 / all).min(1.0));
+                ruin.burnt = ruin.burnt.max(share);
                 if alight {
                     self.blaze_heaps(ruin);
                 }
+            } else if house.wooden && share > 0.5 {
+                if razed {
+                    k += 1;
+                    continue;
+                }
+                razed = true;
+                world.raze_again(&[lot].to_vec(), (self.player.x, self.player.y));
+                match world.ruins.list.iter_mut().find(|r| of_lot(r)) {
+                    Some(ruin) => ruin.burnt = ruin.burnt.max(share),
+                    None => self.stays_black(world, lot),
+                }
+            } else {
+                self.stays_black(world, lot);
             }
             self.blaze.parts.retain(|p| p.lot() != Some(lot));
             let _ = self.blaze.houses.remove(k);
+        }
+    }
+
+    // What has burnt of a house that goes from the list is black for good.
+    fn stays_black(&mut self, world: &mut World, lot: (f64, f64)) {
+        for p in self.blaze.parts.iter() {
+            if let What::Room { floor, i, j, .. } = p.what {
+                if p.lot() == Some(lot) && p.age >= 0.0 && !p.spent {
+                    let _ = world.doors.burns(lot.0, lot.1, floor, i, j);
+                }
+            }
         }
     }
 
