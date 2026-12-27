@@ -1410,7 +1410,7 @@ fn marks(b: &mut Batch, fr: &Frame, pal: &Pal, k: &Block, n: u32) {
     let w = k.f0 + long * 0.15 + ((seed >> 4) % 9) as f64;
     for i in 0..(5 + (seed >> 8) % 4) {
         let c = w + i as f64 * 2.2 + (i / 5) as f64 * 2.0;
-        face.rect(c, c + 0.6, k.z0 + 44.0, k.z0 + 48.0, 0.24, ink);
+        face.rect(c, c + 0.6, k.z0 + 44.0, k.z0 + 48.0, 0.36, ink);
     }
 }
 
@@ -1440,6 +1440,6 @@ fn cabinet(b: &mut Batch, fr: &Frame, pal: &Pal, k: &Block, n: u32) {
         let (p, q, r) = (face.p(mid + 4.0, lid - 16.0, 0.3), face.p(mid + 13.0, lid - 16.0, 0.3), face.p(mid + 8.5, lid - 8.0, 0.3));
         tri_pts(face.b, p, q, r, inside, pal.hex(0x9a8233));
         face.rect(mid + 8.0, mid + 9.0, lid - 14.0, lid - 11.0, 0.45, dark);
-        face.scrap(k.f0 + 3.0, k.z0 + 12.0, 9.0, 8.0, 0.3, pal.hex(0x6e4a30));
+        face.scrap(k.f0 + 3.0, k.z0 + 12.0, 9.0, 8.0, 0.45, pal.hex(0x6e4a30));
     }
 }

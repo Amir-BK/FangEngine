@@ -716,7 +716,7 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         }
         // a door: `along` it from the hinge, `out` from its back face
         let slack = if ajar && n == 1 { 1.0 - e } else { 0.0 };
-        let turn = (e * 1.75 + slack * 0.04) as f32;
+        let turn = (e * 1.75) as f32;
         let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
         let (hinge, side) = if f.right { (f.u1, -1.0) } else { (f.u0, 1.0) };
         let hinge_v = face_v - 0.5;
