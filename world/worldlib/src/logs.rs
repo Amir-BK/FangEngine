@@ -14,7 +14,7 @@ use worldgen::hash::mixed;
 use crate::collide;
 use crate::game::Game;
 use crate::grove::GroveTree;
-use crate::housewalk::STEP_UP;
+use crate::housewalk::{to_local, STEP_UP};
 use crate::logwalk::Squares;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
 use crate::skydive;
@@ -32,6 +32,7 @@ pub const FALLS: u8 = 0; // it has been cut through (or falls on), and nobody ha
 pub const HEARD: u8 = 1; // it is on its way down
 pub const LANDED: u8 = 2; // it has come down, and what lay under it has been hit
 pub const SNAPS: u8 = 3; // it has just broken off, and nobody has heard the crack yet
+pub const THROUGH: u8 = 4; // it falls on through what it has broken of a house: what it did there is done
 
 const APART: f64 = 12.0; // game units between the places where what stops it is looked for
 const HELD_UP: f64 = 0.12; // of the crown's radius its boughs hold the trunk off the ground, at most
@@ -91,11 +92,12 @@ pub struct Off {
     pub turn: f64,      // and how far it still had to turn, seen from above, until it lies along (ux, uy): radians from east to south
     pub hop: f64,       // how high it hops on the way there, when it cracked where it lay; 0: it does not
     pub eases: f64,     // while it settles (of any part, the one on the stump too): the lean it leaves for `rest`; 0: it is there
+    pub long: f64,      // the length it came down with, if it broke as it landed; 0: what it has
 }
 
 impl Off {
     pub fn none() -> Off {
-        Off { at: [0.0; 3], from: [0.0; 3], lean: 0.0, turn: 0.0, hop: 0.0, eases: 0.0 }
+        Off { at: [0.0; 3], from: [0.0; 3], lean: 0.0, turn: 0.0, hop: 0.0, eases: 0.0, long: 0.0 }
     }
 }
 
@@ -162,6 +164,11 @@ impl Log {
         let r = self.thick(low);
         let back = low * s + r * c;
         Lie { x: rim[0] - way.0 * back, y: rim[1] - way.1 * back, z: rim[2] - low * c + r * s, ux: way.0, uy: way.1, out: s, up: c }
+    }
+
+    // The lean at which its lower side comes to lie on `top`, so far (`d`, in plan) from that rim.
+    pub(crate) fn lean_onto(&self, d: f64, top: f64) -> f64 {
+        atan2(d as f32, (top - self.rim()[2]) as f32) as f64 + self.r * TAPER / self.high
     }
 
     // How it is now: where that rim is, which way it points seen from above, and how far it leans,
@@ -271,8 +278,16 @@ impl Log {
         l
     }
 
+    // The same once it stirs no more.
+    pub(crate) fn at_rest(&self) -> Log {
+        let mut l = *self;
+        l.age = l.takes + SETTLES;
+        l
+    }
+
     // What it leant on has gone: it falls on from where it is, until it leans `rest`.
     pub fn falls_on(&mut self, rest: f64) {
+        self.off.long = 0.0;
         if self.part > 0 {
             let lean = self.lean();
             self.takes = timber::turns_in(rest - lean, self.top() - self.low());
@@ -282,6 +297,7 @@ impl Log {
             self.off.hop = 0.0;
             self.age = 0.0;
         } else {
+            self.off.lean = self.lean(); // (how far it turns from here is what it strikes with)
             self.age = self.takes.min(self.age);
             self.takes = self.gets_to(rest);
         }
@@ -488,6 +504,17 @@ impl World {
         let mut rest = if l.part == 0 { STEEPEST } else { HANGS };
         let mut at = end;
         let mut d = APART;
+        // a house holds it by the wall it comes to, if it is too short to get over, else by the edge of the roof there (one that its foot is in
+        // does not)
+        if let Some((d_w, roof)) = self.wall_ahead(rim, (l.ux, l.uy), reach, &mut near) {
+            let up = (reach * reach - d_w * d_w).sqrt();
+            let over = up >= roof - rim[2];
+            let lean = atan2(d_w as f32, (if over { roof - rim[2] } else { up }) as f32) as f64 + if over { l.r * TAPER / l.high } else { 0.0 };
+            if lean < rest {
+                rest = lean;
+                at = low + if over { (d_w * d_w + (roof - rim[2]) * (roof - rim[2])).sqrt() } else { reach };
+            }
+        }
         while d < reach {
             let top = self.bears(rim[0] + l.ux * d, rim[1] + l.uy * d, 1.0e9, &mut near);
             let up = top - rim[2] + held_at(l, low + d);
@@ -504,12 +531,62 @@ impl World {
         (rest.max(0.05), at)
     }
 
+    // The first house's wall on the way (ux, uy) from `rim`, so far as `reach`: how far it is, just inside it, and how high the roof is there.
+    fn wall_ahead(&self, rim: [f64; 3], way: (f64, f64), reach: f64, near: &mut Vec<Obstacle>) -> Option<(f64, f64)> {
+        if !self.houses {
+            return None;
+        }
+        let inside = |d: f64, near: &mut Vec<Obstacle>| {
+            let (x, y) = (rim[0] + way.0 * d, rim[1] + way.1 * d);
+            self.house_box(x, y, near).map(|o| match self.holed(&o, x, y) {
+                Some(h) => {
+                    let (a, f) = to_local(&h.spec, x, y);
+                    self.rests_in(h, a, f)
+                }
+                None => o.roof_at(x, y),
+            })
+        };
+        if inside(0.0, near).is_some() {
+            return None;
+        }
+        let mut d = APART;
+        while d < reach {
+            if inside(d, near).is_some() {
+                let (mut out, mut into) = (d - APART, d);
+                for _n in 0..5 {
+                    let mid = (out + into) * 0.5;
+                    if inside(mid, near).is_some() { into = mid } else { out = mid }
+                }
+                return inside(into, near).map(|roof| (into, roof));
+            }
+            d += APART;
+        }
+        None
+    }
+
+    // The house whose box (x, y) is in.
+    fn house_box(&self, x: f64, y: f64, near: &mut Vec<Obstacle>) -> Option<Obstacle> {
+        self.obstacles_near(x, y, 1.0, near);
+        near.iter().find(|o| {
+            let (mut px, mut py) = (x, y);
+            o.house && !o.rooftop && o.push_out(&mut px, &mut py, 0.0)
+        }).copied()
+    }
+
     // How high what a trunk would lie on is at (x, y), of what is no higher than about `z`: the ground or the water, a floor or a roof, a rock, a car,
     // what was built.
     pub fn bears(&self, x: f64, y: f64, z: f64, near: &mut Vec<Obstacle>) -> f64 {
         let mut top = skydive::floor(self, x, y, z, near).0;
         for o in near.iter() {
             let (mut px, mut py) = (x, y);
+            // (in a hole of a roof it is the walls that hold a trunk: roofs.rs)
+            if let Some(h) = self.holed(o, x, y) {
+                let (a, f) = to_local(&h.spec, x, y);
+                let wall = self.rests_in(h, a, f);
+                if wall <= z + STEP_UP {
+                    top = top.max(wall);
+                }
+            }
             if (o.kind == KIND_ROCK || o.kind == KIND_CAR) && o.top <= z + STEP_UP && o.push_out(&mut px, &mut py, 0.5) {
                 top = top.max(o.top);
             }
@@ -657,6 +734,8 @@ impl World {
     pub fn break_log(&mut self, i: usize, k: u8) -> bool {
         self.logs.list[i].snaps = 0;
         let l = self.logs.list[i];
+        // (one that breaks as it lands has struck with all its length: survive_timber.rs)
+        let came = if l.told == LANDED { 0.0 } else if l.off.long > 0.0 { l.off.long } else { l.top() - l.low() };
         let mut parts = 0;
         let mut taken = 0u16;
         for q in self.logs.list.iter() {
@@ -671,6 +750,7 @@ impl World {
         // the part that stays: with less of it, it may come down farther
         let mut a = l;
         a.end = k;
+        a.off.long = came;
         let rest = self.stops_at(&a);
         goes_on(&mut a, rest);
         // the other turns about the lower side of the trunk where the part that stays will have it
@@ -781,8 +861,22 @@ impl World {
         let way = (b.ux, b.uy);
         let mut near: Vec<Obstacle> = Vec::new();
         let on = between(timber::FALLS_ON_BY, draw(b, b.part, lean, BEYOND));
-        let (x, y) = (rim[0] + way.0 * on, rim[1] + way.1 * on);
-        let z = self.bears(x, y, rim[2], &mut near).min(rim[2]);
+        let (mut x, mut y) = (rim[0] + way.0 * on, rim[1] + way.1 * on);
+        let mut z = self.bears(x, y, rim[2], &mut near).min(rim[2]);
+        // (what comes off over a house stays up on its roof: it does not drop in through a hole)
+        if !self.doors.roofs.is_empty() {
+            let mut d = on;
+            while d < on + b.high && self.house_box(x, y, &mut near).map_or(false, |o| self.holed(&o, x, y).is_some()) {
+                d += APART;
+                x = rim[0] + way.0 * d;
+                y = rim[1] + way.1 * d;
+            }
+            if self.house_box(x, y, &mut near).is_some() {
+                z = self.bears(x, y, 1.0e9, &mut near);
+            } else if d > on {
+                z = self.bears(x, y, rim[2], &mut near).min(rim[2]);
+            }
+        }
         b.off = Off::none();
         b.off.at = [x, y, z];
         b.off.from = [rim[0] - x, rim[1] - y, rim[2] - z];
@@ -799,7 +893,7 @@ impl World {
             b.rest = lies;
             b.off.turn = turn;
         }
-        b.takes = (2.0 * (rim[2] - z) / timber::GRAVITY).sqrt();
+        b.takes = (2.0 * (rim[2] - z).max(0.0) / timber::GRAVITY).sqrt();
         if b.takes <= 0.0 {
             b.off.eases = lean;
         }

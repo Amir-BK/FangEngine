@@ -25,6 +25,7 @@ use crate::ruins::{self, Ruin};
 use crate::shelves::house_key;
 use crate::survive::{Blow, EventKind, Survival};
 use crate::survive_foes::Zombie;
+use crate::survive_timber;
 use crate::survive_npcs::{Npc, Spot};
 use crate::things;
 use crate::town::{self, HouseSpec};
@@ -67,13 +68,14 @@ struct Falling {
 pub struct Collapses {
     asked: Vec<(f64, f64)>,        // the lots of the houses that lost a piece of the ground floor's outer wall in this step,
     groaned: Vec<(f64, f64, f64)>, // of those that have groaned the lot, and when it was last heard (Survival::seconds),
-    pub first: Option<(f64, f64)>, // and the middle of one that groans for the first time in this step
+    pub first: Option<(f64, f64)>, // and the middle of one that groans for the first time in this step,
+    pub tree_on_it: bool,          // with a tree lying on it,
     falling: Vec<Falling>,         // and those that are on their way down
 }
 
 impl Collapses {
     pub fn new() -> Collapses {
-        Collapses { asked: Vec::new(), groaned: Vec::new(), first: None, falling: Vec::new() }
+        Collapses { asked: Vec::new(), groaned: Vec::new(), first: None, tree_on_it: false, falling: Vec::new() }
     }
 
     // For Game::fingerprint. (Nothing while no house has groaned or is on its way down.)
@@ -96,7 +98,7 @@ impl Collapses {
         }
     }
 
-    // A piece that helps to hold up the house of this lot has gone.
+    // A piece that helps to hold up the house of this lot has gone, or what lies on it is another.
     pub(crate) fn lost(&mut self, lot_x: f64, lot_y: f64) {
         if !self.asked.iter().any(|a| a.0 == lot_x && a.1 == lot_y) {
             self.asked.push((lot_x, lot_y));
@@ -560,7 +562,8 @@ impl Survival {
         self.event(EventKind::ZombieDied, z.x, z.y, z.z, z.kind as f64);
     }
 
-    // Once a step, when all blows have landed: each house that lost a piece is asked once how it stands. (One that cracks cannot be saved.)
+    // Once a step, when all blows have landed: each house that lost a piece, or has another load, is asked once how it stands. (One that cracks
+    // cannot be saved.)
     pub fn collapse_ask(&mut self, world: &mut World) {
         self.collapse.first = None;
         if self.collapse.asked.is_empty() {
@@ -571,16 +574,18 @@ impl Survival {
             if world.ruins.cracks.iter().any(|c| c.spec.lcx == lx && c.spec.lcy == ly) {
                 continue;
             }
-            let (spec, held) = match open_house(world, lx, ly) {
-                Some(h) => (h.spec, h.held(&world.doors)),
+            let (spec, held, load) = match open_house(world, lx, ly) {
+                Some(h) => (h.spec, h.held(&world.doors), survive_timber::load_on(world, h)),
                 None => continue,
             };
             let stuff = match ruins::stuff_of(&spec) {
                 Some(k) => k,
                 None => continue,
             };
-            let how = collapse::state(&held);
+            let how = collapse::state(&held, load);
             if how == collapse::FIRM {
+                // (whose tree is chopped away stops, and is heard anew if it groans again)
+                self.collapse.groaned.retain(|g| g.0 != lx || g.1 != ly);
                 continue;
             }
             let (x, y) = town::house_centre(&spec);
@@ -603,6 +608,7 @@ impl Survival {
                 None => {
                     self.collapse.groaned.push((lx, ly, self.seconds));
                     self.collapse.first = Some((x, y));
+                    self.collapse.tree_on_it = load > 0.0;
                 }
             }
             self.event(EventKind::HouseGroans, x, y, z, amount);

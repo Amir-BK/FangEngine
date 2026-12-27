@@ -1363,6 +1363,10 @@ impl World {
 
     // The roof of the house that has this box, at (x, y), as one stands on it: its shape for aircraft (obstacle.rs), and the tiles.
     pub(crate) fn roof_top(&self, o: &Obstacle, x: f64, y: f64) -> f64 {
+        // (through a hole in it one comes down to the floor of the top storey: roofs.rs)
+        if let Some(h) = self.holed(o, x, y) {
+            return h.floor_z(h.storeys - 1);
+        }
         let tiles = self.pal.rich && o.ridge != RIDGE_NONE && (o.civic == 0 || crate::barn::is(o.civic) || crate::lodge::is(o.civic));
         o.roof_at(x, y) + if tiles { town::ROOF_THICK } else { 0.0 }
     }
@@ -1375,7 +1379,7 @@ impl World {
         }
         let (a, f) = housewalk::to_local(&h.spec, x, y);
         let (a0, a1, f0, f1) = h.foot(h.storeys - 1);
-        if a < a0 || a > a1 || f < f0 || f > f1 {
+        if a < a0 || a > a1 || f < f0 || f > f1 || self.doors.roof_hole(&h.spec, x, y).is_some() {
             return None;
         }
         // (one that a ladder leads to is stood on where it is drawn: ladders.rs)
@@ -1409,7 +1413,8 @@ impl World {
         for dy in -1..2 {
             for dx in -1..2 {
                 if let Some(i) = self.get(cx + dx, cy + dy) {
-                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some()) {
+                    // (and into a hole in one)
+                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some() || z + STEP_UP >= h.top() && self.doors.roof_hole(&h.spec, x, y).is_some()) {
                         return true;
                     }
                 }

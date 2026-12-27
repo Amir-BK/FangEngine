@@ -103,6 +103,8 @@ fn main() {
     if part("breaking") { breaking::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
     if part("roofs") { roofs::run(&mut c); }
+    if std::env::args().any(|a| a == "roofsurvey") { roofs::survey(&mut c); }
+    if std::env::args().any(|a| a == "rooftable") { roofs::table(&mut c); }
     if part("logs") { logs::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
