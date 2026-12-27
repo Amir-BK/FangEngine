@@ -2,12 +2,14 @@
 # Films a scene (docs/design/scenes.md): plays it offscreen, no window, with its sound, and writes a film and a contact sheet. The same file gives the same film.
 # Usage (Git Bash, after tools/build-vk-rustc.sh; needs ffmpeg): bash tools/film.sh FILE.scene [NAME]     writes build/films/NAME.mp4 and NAME.png (NAME: the file's)
 #   SHEET=1        only a quick look: 10 pictures a second, small, no sound; NAME-look.mp4 and NAME-look.png. Begin with this
+#   FINAL=1        the film itself, slowly (about a second a picture): nothing pops up, detail far off, 4 samples a pixel, blur by movement
+#                  (offline.rs; SUPER=2 and BLUR=5 are its parts, OFFLINE=1 only what does not pop)
 #   FROM=4 TO=9    only these seconds (what is before them is played, not kept)     FPS=50  pictures a second: 50, 40, 25, 20, 10
 #   SIZE=1920x1080 the picture; 1920x804 is the wide format (2.39 to 1)             TILES=20  pictures in the sheet
 #   LOG=1          a line each second with where everybody is, in metres of the scene     NAME=value after NAME goes to the program
 #   A mistake in the file: every bad line with its number, and exit status 1.
-[ "$1" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
-[ $# -ge 1 ] || { sed -n '3,8p' "$0" >&2; exit 2; }
+[ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
+[ $# -ge 1 ] || { sed -n '3,10p' "$0" >&2; exit 2; }
 set -e
 linux() { case "$1" in [A-Za-z]:*) echo "/mnt/$(echo "${1:0:1}" | tr 'A-Z' 'a-z')${1:2}" ;; *) echo "$1" ;; esac; }
 [ -f "$1" ] || { echo "film: no file $1" >&2; exit 2; }
@@ -20,6 +22,10 @@ hold=60
 sound=1
 if [ "$SHEET" = 1 ]; then name=$name-look; FPS=${FPS:-10}; SIZE=${SIZE:-960x540}; hold=30; sound=0; fi
 fps=${FPS:-50}
+if [ "$FINAL" = 1 ]; then SUPER=${SUPER:-2}; BLUR=${BLUR:-5}; OFFLINE=1; fi
+export SUPER=${SUPER:-1} BLUR=${BLUR:-1}
+SIZE=${SIZE:-1920x1080}
+drawn=$((${SIZE%x*} * SUPER))x$((${SIZE#*x} * SUPER))
 D=build/films
 mkdir -p "$D"
 rm -f "$D/$name.mp4" "$D/$name.png" "$D/$name.wav" "$D/$name.silent.mp4"
@@ -27,7 +33,7 @@ snd=(); [ $sound = 1 ] && snd=(FANG_VK_SOUND=1 "FANG_VK_SOUND_WAV=$W/$D/$name.wa
 export MSYS_NO_PATHCONV=1
 node tools/film.mjs "$D/$name.silent.mp4" "$fps" $hold "${FROM:-0}" "${TO:-0}" wsl -d rattle -u root -- env \
   VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-  "FANG_SCENE=$file" FANG_SCENE_HOLD=$hold FANG_SCENE_LOG=${LOG:-0} FANG_VK_FILL=1 FANG_VK_HUD=0 "FANG_VK_SIZE=${SIZE:-1920x1080}" "${snd[@]}" "$@" "$W/build/worldvk-rustc" 2>&1 \
+  "FANG_SCENE=$file" FANG_SCENE_HOLD=$hold FANG_SCENE_LOG=${LOG:-0} FANG_VK_FILL=1 FANG_VK_HUD=0 "FANG_VK_SIZE=$drawn" FANG_OFFLINE=${OFFLINE:-0} "${snd[@]}" "$@" "$W/build/worldvk-rustc" 2>&1 \
   | tee "$D/$name.log" | grep -E "^(film|scene|worldvk):|panicked|error" | grep -v "scene: length" || true
 [ -s "$D/$name.silent.mp4" ] && grep -q "^film: .* frames of" "$D/$name.log" || { echo "film: failed, see $D/$name.log" >&2; exit 1; }
 if [ $sound = 1 ] && [ -s "$D/$name.wav" ]; then
@@ -48,7 +54,7 @@ at = [int((i + 0.5) * long / tiles) for i in range(tiles)]
 with tempfile.TemporaryDirectory() as d:
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', film, '-vf', 'select=' + '+'.join(f'eq(n\\,{n})' for n in at) + ',scale=480:-2', '-fps_mode', 'passthrough', os.path.join(d, '%03d.png')], check=True)
     ims = [Image.open(os.path.join(d, f)).convert('RGB') for f in sorted(os.listdir(d))][:tiles]
-cols = 4
+cols = min(4, len(ims))
 w, h = ims[0].size
 sheet = Image.new('RGB', (cols * w, (len(ims) + cols - 1) // cols * h))
 for i, im in enumerate(ims):

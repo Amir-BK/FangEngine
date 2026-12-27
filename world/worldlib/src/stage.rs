@@ -57,6 +57,7 @@ struct Actor {
     round: bool,        // and from the last to the first
     sits: Option<(usize, u8)>,
     kept: Option<Npc>, // while it sits
+    last: ([f64; 3], f64), // where it was seen last: the dead are taken away in the end
 }
 
 struct Roller {
@@ -202,7 +203,7 @@ impl Stage {
             let look = n.look as f64;
             return (between(n.before.place(), n.feet.place(), part), js_atan2(-js_cos(look), -js_sin(look)));
         }
-        ([self.origin[0], self.origin[1], 0.0], 0.0)
+        a.last
     }
 
     // Where something is now; `body`: the middle of it, not its feet or its wheels.
@@ -707,12 +708,17 @@ impl Game {
     // Puts everybody of the scene in place. Last, when survival is on.
     pub fn begin_stage(&mut self, scene: Scene) -> Result<(), String> {
         let hold = std::env::var("FANG_SCENE_HOLD").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(HELD);
+        // (the middle of the island; in the world without end, where a game begins)
+        let start = self.at();
+        let middle = if scene.island.is_some() { (0.0, 0.0) } else { (start.0, start.1) };
+        let off = |t: &(f64, f64, f64)| (t.1 - middle.0) * (t.1 - middle.0) + (t.2 - middle.1) * (t.2 - middle.1);
+        let towns = self.towns_near();
         let (origin, mut axis) = match scene.origin {
-            Origin::Airfield => match self.world.airfield_near(0.0, 0.0) {
+            Origin::Airfield => match self.world.airfield_near(middle.0, middle.1) {
                 Some(af) => ([af.cx, af.cy], [af.dx, af.dy]),
                 None => return Err("this island has no airfield for `origin airfield`".to_string()),
             },
-            Origin::Town => match self.towns_near().first() {
+            Origin::Town => match towns.iter().min_by(|a, b| off(a).partial_cmp(&off(b)).unwrap_or(std::cmp::Ordering::Equal)) {
                 Some(t) => ([t.1, t.2], [1.0, 0.0]),
                 None => return Err("this island has no town for `origin town`".to_string()),
             },
@@ -819,7 +825,7 @@ impl Game {
                     n.bag.add(weapon::def(w).ammo, weapon::def(w).magazine);
                 }
             }
-            st.actors.push(Actor { id: id, order: Order::Hold, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None });
+            st.actors.push(Actor { id: id, order: Order::Hold, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None, last: (at, st.angle(p.face)) });
             if let Start::Sits(v, seat) = p.start {
                 st.sit(&mut s, i, v, seat);
                 if st.actors[i].sits.is_none() {
@@ -874,8 +880,12 @@ impl Game {
             for i in 0..st.actors.len() {
                 st.drive_person(&mut s, &self.world, i);
             }
+            for i in 0..st.actors.len() {
+                st.actors[i].last = st.person(Some(&s.npcs), i);
+            }
             if !st.played() {
                 s.needs = Needs::new(); // whoever is not there does not starve
+                s.dead = false;
             }
             self.survival = Some(s);
         }

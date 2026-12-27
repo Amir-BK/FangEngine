@@ -39,8 +39,8 @@ float circle(float d) {
     return min(0.5 * pc.v.w * pc.size.x * abs(d - pc.size.w) / max(d, 0.001), pc.size.x * 0.02);
 }
 
-// The scene through the lens: what lies round a pixel comes in as far as its own circle reaches it. Something nearer than the pixel spreads
-// over it, something farther never over what is sharp in front of it.
+// The scene through the lens, in two layers. What is as far off as the pixel or farther comes in as far as the pixel's own circle reaches; over it
+// lies what is nearer, as much of it as its circles cover of the pixel: so something in front loses its outline over what is sharp behind it.
 vec3 lens(ivec2 p, vec3 sharp) {
     ivec2 last = ivec2(pc.size.xy) - 1;
     float here = texelFetch(u_dist, p, 0).r;
@@ -48,26 +48,48 @@ vec3 lens(ivec2 p, vec3 sharp) {
     float most = pc.size.x * 0.02;
     // (a spiral of the golden angle, turned from pixel to pixel so that its arms do not show)
     float turn = 6.2832 * fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
-    vec3 sum = sharp;
-    float weights = 1.0;
     const int TAPS = 72;
+    // how far round it is worth to look: a small circle needs taps close together, or the few that hit it make a grain
+    float reach = own;
+    for (int i = 0; i < 24; i++) {
+        float r = sqrt((float(i) + 0.5) / 24.0) * most;
+        float a = float(i) * 2.39996323 + turn;
+        ivec2 q = clamp(p + ivec2(round(r * vec2(cos(a), sin(a)))), ivec2(0), last);
+        float d = texelFetch(u_dist, q, 0).r;
+        float c = circle(d);
+        if (d < here && c + 1.0 > r) {
+            reach = max(reach, c);
+        }
+    }
+    if (reach < 0.6) {
+        return sharp;
+    }
+    most = min(most, reach + 1.0);
+    // (the pixel itself: a sharp one is all there is of its layer)
+    float self_w = float(TAPS) / max(own * own, 1.0);
+    vec3 back = sharp * self_w;
+    float back_w = self_w;
+    vec3 front = vec3(0.0);
+    float front_w = 0.0;
     for (int i = 0; i < TAPS; i++) {
         float r = sqrt((float(i) + 0.5) / float(TAPS)) * most;
         float a = float(i) * 2.39996323 + turn;
         ivec2 q = clamp(p + ivec2(round(r * vec2(cos(a), sin(a)))), ivec2(0), last);
         float d = texelFetch(u_dist, q, 0).r;
+        float nearer = smoothstep(0.05, 0.2, (here - d) / max(here, 0.001));
         float c = circle(d);
-        if (d > here) {
-            c = min(c, own);
-        }
         // the light of a point is spread over its circle: a wide one gives each pixel less
-        float w = smoothstep(r - 1.0, r + 1.0, c) * most * most / max(c * c, 1.0);
-        sum += w * texelFetch(u_scene, q, 0).rgb;
-        weights += w;
+        vec3 light = texelFetch(u_scene, q, 0).rgb;
+        float over = nearer * smoothstep(r - 1.0, r + 1.0, c) * most * most / max(c * c, 1.0);
+        front += over * light;
+        front_w += over;
+        c = min(c, own);
+        float under = (1.0 - nearer) * smoothstep(r - 1.0, r + 1.0, c) * most * most / max(c * c, 1.0);
+        back += under * light;
+        back_w += under;
     }
-    // (the pixel itself counts as one that is as sharp as it is)
-    float self_w = most * most / max(own * own, 1.0) / float(TAPS);
-    return (sum - sharp + sharp * max(self_w, 0.001) * float(TAPS)) / (weights - 1.0 + max(self_w, 0.001) * float(TAPS));
+    vec3 behind = back / back_w;
+    return front_w > 0.0 ? mix(behind, front / front_w, min(front_w / float(TAPS), 1.0)) : behind;
 }
 
 void main() {

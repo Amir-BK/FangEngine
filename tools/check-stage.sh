@@ -11,6 +11,7 @@ export EXAMPLES=stagecheck
 bin() { case $1 in rustc) echo build/stagecheck-rustc ;; rattle) echo build/stagecheck ;; esac; }
 build() { case $1 in rustc) bash tools/build-rustc.sh ;; rattle) bash tools/build.sh ;; esac; }
 one() {
+  rm -f build/stage-$1.txt build/stage-$1.err   # (nor on its last text)
   if [ $BUILD = 1 ]; then rm -f "$(bin $1)"; build $1 > build/stage-build-$1.txt 2>&1; fi   # (one that fails must not pass on the last binary)
   [ -x "$(bin $1)" ] || { grep -m5 -A9 '^error' build/stage-build-$1.txt || tail -20 build/stage-build-$1.txt; echo "FAIL build $1"; return 1; }
   "$(bin $1)" world/scenes/*.scene > build/stage-$1.txt 2> build/stage-$1.err

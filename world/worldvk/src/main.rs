@@ -70,6 +70,7 @@ use worldlib::world;
 mod boatdraw; // the boats (FANG_SEA=1)
 mod bikedraw;  // the bicycles (FANG_BIKES)
 mod skydraw;
+mod offline;   // every frame finished before it is drawn (FANG_OFFLINE)
 mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
@@ -507,7 +508,8 @@ impl FarView {
         let moved = (px - self.last_x).abs().max((py - self.last_y).abs());
         self.last_x = px;
         self.last_y = py;
-        if !self.baker.covers(&seed, px, py, ext * FAR_SYNC) {
+        let whole = if offline::on() { self.trigger } else { ext * FAR_SYNC }; // (a film waits for its maps)
+        if !self.baker.covers(&seed, px, py, whole) {
             let t = Instant::now();
             self.bake_whole(gpu, game);
             self.sync_bakes += 1;
@@ -1400,6 +1402,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
+    if offline::on() {
+        max_view = max_view.max(offline::VIEW);
+    }
     // FANG_SCENE=FILE: units, orders and a cinematic camera (worldlib's stage.rs, docs/design/scenes.md)
     let scene = worldlib::stage::from_env("worldvk");
     let relief = settings::full("FANG_RELIEF", from_launcher) && scene.as_ref().map_or(true, |s| s.relief);
@@ -1471,6 +1476,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
                 game.world.radius = n.max(world::R_MIN).min(game.world.rmax);
             }
         }
+    }
+    if offline::on() {
+        game.world.radius = offline::VIEW.min(game.world.rmax);
+        game.world.set_detail(world::DETAIL_ALL);
+        game.world.rooms_from = offline::ROOMS;
+        game.world.rooms_keep = offline::ROOMS;
     }
     // FANG_VK_START=x,y,alt,heading[,pitch]: the free-fly camera starts at game point (x, y), alt game units up, facing a compass heading in degrees
     // (0 north, 90 east) and pitch degrees (default -5); the free-fly height limit rises to alt if need be. For looking at a place without flying there.
@@ -1753,7 +1764,8 @@ fn run_offscreen(width: i32, height: i32) {
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
         timing.on = v == "1";
     }
-    let fill = env_on("FANG_VK_FILL");
+    let offline = offline::on();
+    let fill = env_on("FANG_VK_FILL") || offline;
     let range_alpha = match std::env::var("FANG_VK_RANGE") {
         Ok(v) => v.trim() == "alpha",
         Err(_) => false,
@@ -1824,7 +1836,9 @@ fn run_offscreen(width: i32, height: i32) {
         pointerdraw::aim(&mut game, &console);
         sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
-        if filling {
+        if offline {
+            game.world.complete(game.ccx, game.ccy);
+        } else if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
         }
         scene.tree_fill = filling;

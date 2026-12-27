@@ -17,6 +17,7 @@ use worldlib::farforest::TILE_GU;
 use worldlib::game::Game;
 use worldlib::grove::GroveTree;
 
+use crate::offline;
 use crate::trees::{Edge, TreeField};
 
 const SHAPES: usize = SPECIES * VARIANTS;
@@ -224,7 +225,7 @@ impl Groves {
                 shapes.push(shape);
             }
         }
-        gpu.grove_reserve(ROOM)?;
+        gpu.grove_reserve(if offline::on() { offline::TREES } else { ROOM })?;
         let mut kept = Vec::new();
         for _m in LASTING..MAPS {
             kept.push(Kept { lists: empty_lists(), home: (0, 0), frame: 0, defer: false });
@@ -298,7 +299,7 @@ impl Groves {
                         continue;
                     }
                     let shape = t.shape as usize;
-                    let keep = (MAP_BLADES[map] / self.shapes[shape].blades as f32).min(1.0) * t.rec.form[3]; // (a dead tree has no leaves: 0)
+                    let keep = (offline::farther(game).min(3.0) * MAP_BLADES[map] / self.shapes[shape].blades as f32).min(1.0) * t.rec.form[3]; // (a dead tree has no leaves: 0)
                     let mut rec = t.rec;
                     rec.foot = [foot.x, foot.y, foot.z, height];
                     rec.form[3] = keep;
@@ -403,7 +404,7 @@ impl Groves {
                     }
                     let shape = t.shape as usize;
                     let blades = self.shapes[shape].blades as f32;
-                    let near = FULL * height / (c - eye).length().max(0.01);
+                    let near = offline::farther(game) * FULL * height / (c - eye).length().max(0.01);
                     let keep = (near * near).max(FEWEST / blades).min(WHOLE);
                     let whole = come * come * (3.0 - 2.0 * come) * (1.0 - go * go * (3.0 - 2.0 * go));
                     let mut rec = t.rec;
@@ -439,6 +440,9 @@ impl Groves {
 
     // The trees of the chunks within `rad` of the camera's, up to `edge` if there are stand-ins beyond it.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, rad: i32, edge: Option<Edge>, field: Option<&TreeField>) {
+        let farther = offline::farther(game);
+        let casts = farther.min(3.0);
+        let under_chunks = (((UNDER_CHUNKS as f32) * farther) as i32).min(rad);
         let mut eye = game.cam_pos;
         if let Some(e) = edge {
             eye.z -= e.shift;
@@ -463,7 +467,7 @@ impl Groves {
                 let same_home = k.home == home;
                 let near_step = (home.0 - k.home.0).abs() <= 1 && (home.1 - k.home.1).abs() <= 1;
                 // the maps take turns
-                if k.frame != 0 && same_home && !k.defer && (self.frame + 2 * m as u64) % REUSE != 0 {
+                if k.frame != 0 && same_home && !k.defer && (self.frame + 2 * m as u64) % REUSE != 0 && !offline::on() {
                     self.send(gpu, time, map);
                     std::mem::swap(&mut self.lists, &mut self.kept[m].lists);
                     continue;
@@ -497,7 +501,7 @@ impl Groves {
                         None => continue,
                     };
                     let wood = &game.world.slots[i].grove;
-                    let low = if dx.abs() <= UNDER_CHUNKS && dy.abs() <= UNDER_CHUNKS && pass < 3 { wood.under.len() } else { 0 };
+                    let low = if dx.abs() <= under_chunks && dy.abs() <= under_chunks && pass < 3 { wood.under.len() } else { 0 };
                     if wood.trees.is_empty() && low == 0 {
                         continue;
                     }
@@ -518,7 +522,7 @@ impl Groves {
                         let mut whole = 1.0f32;
                         if under {
                             let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
-                            let t = ((ax * ax + az * az).sqrt() - UNDER[0]) / (UNDER[1] - UNDER[0]);
+                            let t = ((ax * ax + az * az).sqrt() - farther * UNDER[0]) / (farther * (UNDER[1] - UNDER[0]));
                             if t >= 1.0 {
                                 continue;
                             }
@@ -536,14 +540,14 @@ impl Groves {
                         let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
                         if pass > 0 {
                             if gpu.in_shadow_map(pass - 1, c, 0.68 * height + slack) {
-                                self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
+                                self.put(&t, foot, (casts * MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
                             }
                             continue;
                         }
                         if !gpu.in_view(c, 0.68 * height) {
                             continue;
                         }
-                        let away = ((c - eye).length() / height).max(0.01);
+                        let away = ((c - eye).length() / (height * farther)).max(0.01);
                         let near = FULL / away;
                         let keep = (near * near).max(FEWEST / blades).min(WHOLE);
                         let fine = ((COARSE - away) / (COARSE - FINE)).max(0.0).min(1.0);

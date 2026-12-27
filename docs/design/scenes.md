@@ -49,7 +49,7 @@ shot 9 to 14 at 40 14 up 1.5 look ann lens 50 aperture 2 focus ann
 | Line | What |
 |---|---|
 | `island NAME [km K] [relief off]` | the island: any word is a seed; K is 1.5 to 24, 3 without it |
-| `origin airfield\|town\|X Y [turn D]` | what places are counted from; `airfield` without the line. The nearest one to the middle of the island |
+| `origin airfield\|town\|X Y [turn D]` | what places are counted from; `airfield` without the line. The nearest one to the middle of the island, or without an `island` line to where a game begins |
 | `edits FILE` | an edit file (`edits.md`) beside this one. Its `world` line names the seed, so for now it only fits an `island` that is one of the game's seeds |
 | `time HH:MM`, `weather WORD` | the clock at the start (it goes on, as in the game); a weather that is held |
 | `length S` | seconds; without it the end of the last shot |
@@ -83,6 +83,9 @@ Where no shot is, the last one holds, or the player has his eyes back. Shots may
 
 **A mistake says so**, as in an edit file: every bad line, with its number, what was expected and what was found; the game does not start (exit status 2). A path that leaves the island or an order for somebody who is dead is no mistake.
 
+**What it cannot do:** people move only where the chunks round them are loaded, about 720 m round the camera; farther off they wait. The blur needs the richer look with its
+ambient occlusion (`FANG_VK_AO`), which films have. A scene cannot be entered in the middle: `FROM=20` plays the first 20 seconds without keeping them.
+
 ## Where things are
 
 | File | What |
@@ -93,6 +96,7 @@ Where no shot is, the last one holds, or the player has his eyes back. Shots may
 | `world/worldvk/src/stagedraw.rs` | vehicles and who sits in them on the screen |
 | `fangvk` `Gpu::set_lens`, `post_compose.frag` | the blur |
 | `world/stagecheck`, `tools/check-stage.sh` | the checks |
+| `world/worldvk/src/offline.rs`, `tools/check-offline.sh` | the frame that nobody waits for |
 | `tools/film.sh` | a scene to a film with its sound, and a contact sheet to look at |
 
 A person sits in a vehicle by being taken out of `Npcs::list` and kept in the `Stage`, so nothing of the simulation knows of it: nobody can shoot who sits.
@@ -106,10 +110,23 @@ The width of the frame is 36 mm: `fov_x = 2 atan(18 / F)`. 24 is wide, 35 plain,
 The blur of a point is the thin lens's circle, `F * F / (N * (d - F)) * |z - d| / z`, on that frame; it is cut at a fiftieth of the picture's width.
 The farther a lens reaches, the more it shows of what is only meant for afar: stand-ins of houses and trees begin 720 m off (`FANG_VK_VIEW`).
 
+## Offline
+
+A game has 16 ms for a frame, so it draws less of what is far and builds what comes into view a little at a time: things pop up before a camera that flies fast or
+comes near. A film can wait. `FINAL=1 bash tools/film.sh FILE.scene` takes it as it is to be, about 2 s a picture at 1920x1080:
+
+- **Nothing is on its way** (`FANG_OFFLINE=1`, `worldvk`'s `offline.rs`): before a frame is drawn there are all chunks of the view in full detail (1.8 km, not 480 m), all rooms
+  within 420 m (not 90), all plants, stand-ins and maps. So a picture depends on where the camera is, not on how it came there; `tools/check-offline.sh` tests that.
+- **Detail goes farther:** five times as far as in the game, and more with a longer lens (up to ten): grass to 200 m, whole crowns to the horizon of a street.
+- **Four samples a pixel** (`SUPER=2`) on top of the four at edges, so that nothing shimmers.
+- **Blur by movement** (`BLUR=5`): a picture is the mean light of five moments in the first half of its time, a film camera's shutter of 180 degrees.
+
+Try with `SHEET=1`, look at a part with `OFFLINE=1 FROM=.. TO=..`, and take the film with `FINAL=1` last. The parts of a long one can be filmed at the same time (`FROM`, `TO`, each with a NAME of its own).
+
 ## Later
 
 1. **By hand:** F2's pointer sets units, points and shots, a strip along the bottom goes through the time; the same lines are written.
 2. **Missions:** `when` beside `at` (somebody is near, dead, has something), what wins and what loses. ARMA's triggers.
 3. **Vehicles:** boats and bicycles, and a driver who steers by himself round what is in the way.
 4. **More of an island by parameters:** how many towns, how much forest, what weather. The generator has constants where these would be.
-5. Blur by movement, a fade, titles.
+5. A fade.
