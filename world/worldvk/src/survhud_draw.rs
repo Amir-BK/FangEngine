@@ -220,7 +220,7 @@ impl SurvHud {
         if !s.player.on_foot {
             // in the car and the plane only health (once hurt) and the clock are added, clear of the speed and the dashboards; food and water
             // too once they run low
-            aboard(gpu, s, &l);
+            aboard(gpu, game, s, &l);
             if !map {
                 clock(gpu, game, s, &l);
                 crate_line(gpu, game, s, &l);
@@ -1064,7 +1064,7 @@ fn meter(gpu: &mut Gpu, l: &Layout, x: i32, y: i32, name: &str, value: f64, low:
 }
 
 // Top left in a car, a boat or an aircraft: health, and what is running out, with the key that helps.
-fn aboard(gpu: &mut Gpu, s: &Survival, l: &Layout) {
+fn aboard(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
     let x = (24.0 * l.u) as i32;
     let mut y = (24.0 * l.u) as i32;
     if s.needs.health < 99.0 {
@@ -1081,6 +1081,13 @@ fn aboard(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         if let Some(n) = s.key_of(kind) {
             let text = format!("key {}", n);
             gpu.hud_label(x + bars_width(l) + 6 * l.text, y, l.text, WHITE, 0.9, &text);
+        }
+    }
+    // what is left of the car, once it has taken harm
+    if let Some(whole) = game.cars.as_ref().and_then(|c| c.driven).map(|d| d.cond.whole) {
+        if whole < 0.995 {
+            y += row_high(l);
+            meter(gpu, l, x, y, "car", whole * 100.0, survival::crash::SMOKES * 100.0);
         }
     }
     if s.needs.bleeding > 0 {

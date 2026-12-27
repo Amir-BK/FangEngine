@@ -9,7 +9,7 @@
 use fang::math::atan2;
 use worldgen::organic_rng::{js_cos, js_sin};
 
-pub use crate::carbox::{breaks, can_give, car_obstacle, hits_box, hits_circle, hits_obstacle, is_heavy, is_lamp, world_point, CarState, HALF_LENGTH, HALF_WIDTH, LAMP_FROM, SMASH_FROM, SMASH_KEEPS};
+pub use crate::carbox::{breaks, can_give, car_obstacle, hits_box, hits_circle, hits_obstacle, is_heavy, is_lamp, is_mesh, world_point, CarState, HALF_LENGTH, HALF_WIDTH, LAMP_FROM, SMASH_FROM, SMASH_KEEPS};
 use crate::carmodel::{AMBULANCE, POLICE, SPORTS, SUV, TRUCK};
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_LOG};
@@ -246,7 +246,7 @@ fn sample(car: &CarState, k: usize) -> (f64, f64) {
 
 pub fn gives_way(o: &Obstacle, speed: f64) -> bool {
     let v = speed.abs();
-    (v >= SMASH_FROM && breaks(o)) || (v > LAMP_FROM && (is_lamp(o) || is_heavy(o)))
+    (v >= SMASH_FROM && breaks(o)) || (v > LAMP_FROM && (is_lamp(o) || is_mesh(o) || is_heavy(o)))
 }
 
 // What stops a car of a shared world no more than air (docs/design/vehicles.md, "Through fences"), from where it is at the start of a step:

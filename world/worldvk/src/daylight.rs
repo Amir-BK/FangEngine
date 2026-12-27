@@ -14,6 +14,7 @@ use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS,
 use fangvk::mesh::{push_batch, Puff, Vertex};
 use survival::crash;
 use worldlib::cardrive::HALF_LENGTH;
+use worldlib::cars::HarmedCar;
 use worldlib::statuepark_hall;
 use worldlib::survive_fire;
 use worldlib::game::Game;
@@ -229,6 +230,7 @@ pub struct Daylight {
     porch: Nearest,
     extra: Batch, // the points of light of far lamps and the porch lanterns, made anew each frame
     pub puffs: Vec<Puff>, // the flames and the smoke of the fires, in the richer look; dustdraw.rs draws them with the dust
+    trails: Vec<Trail>, // of the cars that smoke
     beacon: Batch, // the radio tower's lamp and the glow round it
     halo: Batch,
     lit: f32,  // how bright that lamp is now
@@ -266,7 +268,119 @@ fn two(n: u32) -> String {
     t
 }
 
+// Where a smoking car has been in the last seconds: its smoke stays where it was let out, whatever the car does next.
+struct Trail {
+    id: u32,
+    seed: f32,
+    seen: bool,
+    at: Vec<Was>,
+}
+
+#[derive(Clone, Copy)]
+struct Was {
+    t: f64,           // the game's seconds
+    middle: [f64; 3], // the world's units
+    bonnet: [f64; 3],
+    v: [f64; 2],      // units a second
+}
+
+const SMOKE_LASTS: f64 = 1.0 / 0.42; // seconds, one ball of it
+const SMOKE_BALLS: f64 = 30.0; // let out a second by a fast car; a slow one lets out every second of them, one that stands every fourth
+const WAKE: f64 = 0.35; // seconds for which the car's wake still draws a ball along
+
+impl Trail {
+    // How it was at `t`; None: before it began to smoke.
+    fn was(&self, t: f64) -> Option<Was> {
+        let n = self.at.len();
+        if n == 0 || t < self.at[0].t {
+            return None;
+        }
+        let mut i = n - 1;
+        while i > 0 && self.at[i].t > t {
+            i -= 1;
+        }
+        let a = self.at[i];
+        if i + 1 >= n {
+            return Some(a);
+        }
+        let b = self.at[i + 1];
+        let s = ((t - a.t) / (b.t - a.t).max(1.0e-6)).min(1.0);
+        let mix = |p: [f64; 3], q: [f64; 3]| [p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, p[2] + (q[2] - p[2]) * s];
+        Some(Was { t: t, middle: mix(a.middle, b.middle), bonnet: mix(a.bonnet, b.bonnet), v: b.v })
+    }
+}
+
 impl Daylight {
+    // The trail of the car `w`, with where it is now.
+    fn trail_of(&mut self, w: &HarmedCar, now: f64) -> usize {
+        let (ax, ay) = (cos(w.angle as f32) as f64, sin(w.angle as f32) as f64);
+        let ahead = HALF_LENGTH - 24.0;
+        let is = Was { t: now, middle: [w.x, w.y, w.z], bonnet: [w.x + ax * ahead, w.y + ay * ahead, w.z + 36.0], v: [ax * w.speed, ay * w.speed] };
+        let close = |t: &Trail| t.at.last().map_or(false, |q| (q.middle[0] - w.x).abs() + (q.middle[1] - w.y).abs() < 60.0);
+        // (one that has been got out of has another number, and the same smoke)
+        let k = match self.trails.iter().position(|t| t.id == w.id && close(t)).or_else(|| self.trails.iter().position(|t| !t.seen && close(t))) {
+            Some(k) => k,
+            None => {
+                self.trails.push(Trail { id: w.id, seed: (w.x.abs() % 503.0) as f32 + (w.y.abs() % 251.0) as f32, seen: true, at: Vec::new() });
+                self.trails.len() - 1
+            }
+        };
+        let t = &mut self.trails[k];
+        t.id = w.id;
+        t.seen = true;
+        if t.at.last().map_or(false, |q| q.t > now) {
+            t.at.clear();
+        }
+        if t.at.last().map_or(true, |q| q.t < now) {
+            t.at.push(is);
+        }
+        while t.at.len() > 2 && t.at[1].t < now - SMOKE_LASTS - 0.1 {
+            t.at.remove(0);
+        }
+        k
+    }
+
+    // The smoke of the car with trail `n`: balls that climb `high` from where the car was when it let them out, and grow and fade there. From a fast
+    // car they come closer together, are thinner, stream over its roof and climb less. `fire`: it burns, all of it.
+    fn plume(&mut self, n: usize, game: &Game, camera_at: Vec3, now: f64, fire: bool, high: f32, wide: f32, thick: f32, col: Color) {
+        let trail = &self.trails[n];
+        let last = (now * SMOKE_BALLS).floor();
+        let count = (SMOKE_LASTS * SMOKE_BALLS) as usize;
+        for back in 0..count {
+            let j = last - back as f64;
+            let born = j / SMOKE_BALLS;
+            let was = match trail.was(born) {
+                Some(w) => w,
+                None => break,
+            };
+            let pace = ((was.v[0] * was.v[0] + was.v[1] * was.v[1]).sqrt() * 0.01) as f32; // renderer units a second
+            let every = if pace > 2.4 { 1 } else if pace > 0.8 { 2 } else { 4 };
+            if (j as i64).rem_euclid(every) != 0 {
+                continue;
+            }
+            let age = now - born;
+            let part = (age / SMOKE_LASTS) as f32;
+            if part >= 1.0 {
+                break;
+            }
+            let own = trail.seed + (j as i64).rem_euclid(997) as f32 * 17.0;
+            let from = if fire { was.middle } else { was.bonnet };
+            let fast = (pace / 4.0).min(1.0);
+            let drawn = 0.4 * WAKE * age / (age + WAKE); // seconds of its way that it still goes along
+            let base = Vec3::new(((from[0] + was.v[0] * drawn - game.ox) * 0.01) as f32, (from[2] * 0.01) as f32 + if fire { 0.7 } else { 0.0 }, ((from[1] + was.v[1] * drawn - game.oy) * 0.01) as f32);
+            let climbs = high * (1.0 - 0.55 * fast);
+            let lean = part * part * climbs * 0.3;
+            let over = if fire { 0.0 } else { 0.34 * fast * (age as f32 * 7.0).min(1.0) };
+            let p = base + Vec3::new(lean + 0.35 * wide * sin(own), part * climbs + over, lean * 0.5 + 0.35 * wide * cos(own * 1.7));
+            // (who drives looks along the whole trail, and it must not hide the car: it is thin there, and thinner the nearer it comes)
+            let d = p - camera_at;
+            let far = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+            let clear = 1.0 - fast * (1.0 - ((far - 1.0) / 4.5).max(0.0).min(1.0));
+            let much = thick * (1.0 - 0.55 * fast) * clear * (part * 5.0).min(1.0) * (1.0 - part);
+            self.puffs.push(Puff::cloud(p, wide * (0.55 + (1.0 + 0.5 * fast) * part), col, much, own, part, base.y - 10.0));
+        }
+    }
+
     pub fn new(look: bool) -> Daylight {
         let mut d = Daylight {
             on: false,
@@ -285,6 +399,7 @@ impl Daylight {
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
             extra: Batch::new(),
             puffs: Vec::new(),
+            trails: Vec::new(),
             beacon: Batch::new(),
             halo: Batch::new(),
             lit: 0.0,
@@ -835,20 +950,22 @@ impl Daylight {
         let list = cars.harmed((eye.x as f64) * 100.0 + game.ox, (eye.z as f64) * 100.0 + game.oy, SMOKE_SEEN);
         let mut n = n;
         let t = game.seconds as f32;
+        for q in self.trails.iter_mut() {
+            q.seen = false;
+        }
         for w in list.iter().filter(|w| w.whole < crash::SMOKES && w.dead < crash::BURNS + SHELL_SMOKES).take(SMOKERS) {
             let (dx, dy) = (cos(w.angle as f32), sin(w.angle as f32));
             let ahead = Vec3::new(dx, 0.0, dy);
             let side = Vec3::new(-dy, 0.0, dx);
             let middle = Vec3::new(((w.x - game.ox) * 0.01) as f32, (w.z * 0.01) as f32, ((w.y - game.oy) * 0.01) as f32);
             let bonnet = middle + ahead * (((HALF_LENGTH - 24.0) * 0.01) as f32) + Vec3::new(0.0, 0.36, 0.0);
-            // (what a moving one lets out stays behind it)
-            let trail = ahead * ((w.speed * 0.01) as f32);
+            let trail = self.trail_of(w, game.seconds);
             let seed = (w.x.abs() % 503.0) as f32 + (w.y.abs() % 251.0) as f32;
             if w.dead < 0.0 {
                 if soft && w.whole >= crash::SMOULDERS {
-                    self.trailed(bonnet, t, seed, 14, 1.4, 0.24, 0.42, Color::rgb(132, 130, 128), trail);
+                    self.plume(trail, game, eye, game.seconds, false, 1.4, 0.24, 0.42, Color::rgb(132, 130, 128));
                 } else if soft {
-                    self.trailed(bonnet, t, seed, 18, 2.4, 0.40, 0.62, Color::rgb(34, 31, 29), trail);
+                    self.plume(trail, game, eye, game.seconds, false, 2.4, 0.40, 0.62, Color::rgb(34, 31, 29));
                 }
             } else if w.dead < crash::BURNS {
                 let much = ((w.dead as f32) * 0.7 + 0.3).min(1.0).min((crash::BURNS - w.dead) as f32 * 0.25 + 0.35);
@@ -868,14 +985,15 @@ impl Daylight {
                     }
                 }
                 if soft {
-                    self.trailed(middle + Vec3::new(0.0, 0.7, 0.0), t, seed, 22, 4.4, 0.62, 0.62 * much, Color::rgb(28, 25, 23), trail);
+                    self.plume(trail, game, eye, game.seconds, true, 4.4, 0.62, 0.62 * much, Color::rgb(28, 25, 23));
                 }
                 n = if n < FIRE_LAMPS { self.glow(n, middle + Vec3::new(0.0, 0.9, 0.0), much * (0.6 + 0.07 * sin(t * 17.0)) * (0.25 + 0.75 * night)) } else { n };
             } else if soft {
                 let left = 1.0 - ((w.dead - crash::BURNS) / SHELL_SMOKES) as f32;
-                self.trailed(middle + Vec3::new(0.0, 0.45, 0.0), t * 0.7, seed, 6, 1.4, 0.22, 0.4 * left, Color::rgb(96, 92, 90), trail);
+                self.smoke(middle + Vec3::new(0.0, 0.45, 0.0), t * 0.7, seed, 6, 1.4, 0.22, 0.4 * left, Color::rgb(96, 92, 90));
             }
         }
+        self.trails.retain(|q| q.seen);
         n
     }
 
@@ -906,11 +1024,6 @@ impl Daylight {
 
     // Smoke over a fire: `many` balls that climb `high` from `at` one after the other, grow and fade, each new one of a shape of its own.
     fn smoke(&mut self, at: Vec3, t: f32, seed: f32, many: usize, high: f32, wide: f32, thick: f32, col: Color) {
-        self.trailed(at, t, seed, many, high, wide, thick, col, Vec3::ZERO);
-    }
-
-    // The same from a source that moves at `speed`: every ball stays where it was let out.
-    fn trailed(&mut self, at: Vec3, t: f32, seed: f32, many: usize, high: f32, wide: f32, thick: f32, col: Color, speed: Vec3) {
         for k in 0..many {
             let part = t * 0.42 + k as f32 / many as f32;
             let round = part.floor();
@@ -918,7 +1031,7 @@ impl Daylight {
             let own = seed + k as f32 * 17.0 + (round % 64.0) * 5.3;
             // it leans off as it climbs
             let lean = part * part * high * 0.3;
-            let p = at + Vec3::new(lean + 0.35 * wide * sin(own), part * high, lean * 0.5 + 0.35 * wide * cos(own * 1.7)) - speed * (part / 0.42);
+            let p = at + Vec3::new(lean + 0.35 * wide * sin(own), part * high, lean * 0.5 + 0.35 * wide * cos(own * 1.7));
             let much = thick * (part * 5.0).min(1.0) * (1.0 - part);
             self.puffs.push(Puff::cloud(p, wide * (0.55 + 1.0 * part), col, much, own, part, at.y - 10.0));
         }

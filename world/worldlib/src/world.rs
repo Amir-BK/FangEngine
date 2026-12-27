@@ -380,7 +380,7 @@ impl World {
             // (a felled tree stands again: `undo`)
             let down = &self.cache.edits.removals;
             let count = self.logs.list.len();
-            self.logs.list.retain(|l| down.iter().any(|r| r.kind == edits::TREE && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
+            self.logs.list.retain(|l| down.iter().any(|r| r.kind == l.removal() && (r.x - l.x).abs() < 0.01 && (r.y - l.y).abs() < 0.01));
             if self.logs.list.len() < count {
                 self.logs.touch();
             }

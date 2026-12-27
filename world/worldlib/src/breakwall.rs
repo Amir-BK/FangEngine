@@ -613,6 +613,9 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     if crate::carbox::is_lamp(o) {
         return Some((breaking::LAMP, 1.0));
     }
+    if crate::carbox::is_mesh(o) {
+        return Some((breaking::MESH, 1.0));
+    }
     if crate::carbox::is_heavy(o) {
         return Some((breaking::SHED, 1.0));
     }
@@ -633,6 +636,8 @@ pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
         &[edits::ROCK]
     } else if crate::carbox::is_lamp(o) {
         &[edits::LAMP]
+    } else if crate::carbox::is_mesh(o) {
+        &[edits::FENCE]
     } else if crate::carbox::is_heavy(o) {
         &[edits::SHED]
     } else if o.kind == KIND_POLE {

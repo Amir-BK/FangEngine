@@ -118,6 +118,16 @@ fn doors(g: &Game) -> u64 {
         for v in l.off.at {
             m.long(v);
         }
+        if l.post != 0 {
+            m.int(l.post as i64);
+        }
+        if let Some(f) = &l.flight {
+            for v in [f.c, f.d, f.v, f.w] {
+                for q in v {
+                    m.long(q);
+                }
+            }
+        }
     }
     // (nothing where no house has come down)
     for r in g.world.ruins.list.iter() {

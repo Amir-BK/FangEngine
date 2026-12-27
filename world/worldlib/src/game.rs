@@ -2414,10 +2414,22 @@ impl Game {
                 c.harm_driven(s.foes.car_cost);
                 s.foes.car_cost = 0.0;
                 for k in 0..s.breaking.shot.len() {
-                    let (x, y, damage) = s.breaking.shot[k];
-                    c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT);
+                    let (x, y, damage, mine) = s.breaking.shot[k];
+                    if c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT) && mine {
+                        s.tell(survival::breaking::CAR, c.whole_at(x, y).unwrap_or(0.0), false);
+                    }
                 }
                 s.breaking.shot.clear();
+                for k in 0..s.breaking.beaten.len() {
+                    let (o, part, way) = s.breaking.beaten[k];
+                    if let Some(left) = c.beat(&mut self.world, o.x, o.y, part) {
+                        s.tell(survival::breaking::CAR, left, false);
+                        if left <= 0.0 {
+                            let _ = s.things_give(&mut self.world, &[(o, survival::breaking::CAR, 1.0)].to_vec(), way);
+                        }
+                    }
+                }
+                s.breaking.beaten.clear();
                 s.car_crafted(&mut c.crafted);
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;

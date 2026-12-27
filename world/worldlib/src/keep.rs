@@ -215,21 +215,30 @@ fn log_of(w: &mut SplitWhitespace) -> Option<Log> {
     off.at = [number(w)?, number(w)?, number(w)?];
     // (the lengths of a tree of this height, or one fewer or two more where it was to break; a part on the stump begins at it)
     let usual = timber::lengths(high);
-    let lengths = n >= 2 && n + 1 >= usual && n <= usual + 2 && first < end && end <= n && (part == 0) == (first == 0) && (snaps == 0 || snaps > first && snaps < end);
+    let lengths = n >= 2 && n + 1 >= usual && n <= usual + 2 && first < end && end <= n && (part > 0 || first == 0) && (snaps == 0 || snaps > first && snaps < end);
     if !lengths || (part == 0 && rest > 2.3) || gone as u32 >= 1u32 << (n as u32) || at >= n || left < 0.0 || left > 1.0 {
         return None;
     }
     let mut rest_of = w.clone();
-    let tree = if rest_of.next().is_some() { Some(tree_of(w)?) } else { None };
-    Some(Log { x: x, y: y, part: part, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, first: first, end: end, gone: gone, snaps: snaps, at: at, left: left, off: off, tree: tree }.landed())
+    let post = match rest_of.next() {
+        Some("post") => if whole(&mut rest_of, 1.0)? > 0 { 1 } else { -1 },
+        _ => 0,
+    };
+    let tree = if post == 0 && w.clone().next().is_some() { Some(tree_of(w)?) } else { None };
+    Some(Log { x: x, y: y, part: part, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, first: first, end: end, gone: gone, snaps: snaps, at: at, left: left, off: off, post: post, flight: None, tree: tree }.landed())
 }
 
 fn log_text(l: &Log) -> String {
+    // (one in flight is kept as if it stopped there: what holds it is asked again when it is read)
+    let l = &l.rested();
     let mut s = format!("log {} {} {} {} {} {} {} {} {} {} {} {} {} {}", l.x, l.y, l.z, l.ux, l.uy, l.r, l.cut, l.high, l.crown, l.crown_r, l.rest, l.gone, l.at, l.left);
     s.push_str(&format!(" {} {} {} {} {} {} {} {}", l.n, l.part, l.first, l.end, l.snaps, l.off.at[0], l.off.at[1], l.off.at[2]));
     if let Some(t) = &l.tree {
         s.push_str(&format!(" {} {} {} {} {} {} {} {}", t.x as f64, t.y as f64, t.h as f64, t.height as f64, t.spread as f64, t.species, t.variant, t.turn));
         s.push_str(&format!(" {} {} {} {} {} {} {}", t.leaf.r, t.leaf.g, t.leaf.b, t.bark.r, t.bark.g, t.bark.b, t.thin as f64));
+    }
+    if l.post != 0 {
+        s.push_str(if l.post > 0 { " post 1" } else { " post 0" });
     }
     s.push('\n');
     s
@@ -516,14 +525,14 @@ impl Game {
         // (before what lies about, some of which lies on their rubble)
         self.world.raze_again(&ruined, (self.ch.x, self.ch.y));
         // a log without its `felled` line is dropped, and one whose tree the world does not take away
-        logs.retain(|l| felled.iter().any(|r| r.kind == edits::TREE && r.x == l.x && r.y == l.y));
+        logs.retain(|l| felled.iter().any(|r| r.kind == l.removal() && r.x == l.x && r.y == l.y));
         if felled.len() > 0 {
             self.world.fell_again(felled);
         }
         // (a tree that lies here already is left as it is)
         let there: Vec<(f64, f64)> = self.world.logs.list.iter().map(|q| (q.x, q.y)).collect();
         for l in logs {
-            let down = self.world.cache.edits.removals.iter().any(|r| r.kind == edits::TREE && r.x == l.x && r.y == l.y);
+            let down = self.world.cache.edits.removals.iter().any(|r| r.kind == l.removal() && r.x == l.x && r.y == l.y);
             let again = there.iter().any(|f| f.0 == l.x && f.1 == l.y) || self.world.logs.list.iter().any(|q| q.x == l.x && q.y == l.y && q.part == l.part);
             if down && !again {
                 self.world.logs.add(l, self.ch.x, self.ch.y);

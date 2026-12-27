@@ -2,7 +2,7 @@
 
 use worldgen::organic_rng::{js_cos, js_sin};
 
-use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_TRUNK, WIRE};
 
 pub const HALF_LENGTH: f64 = 90.0;
 pub const HALF_WIDTH: f64 = 45.0;
@@ -87,20 +87,25 @@ pub fn is_lamp(o: &Obstacle) -> bool {
     o.prop && o.kind == KIND_POLE && o.hu < 5.5 && high > 160.0 && high < 180.0
 }
 
+// A length of an airfield's fence, of wire between steel posts. It takes a car as fast as a lamp does.
+pub fn is_mesh(o: &Obstacle) -> bool {
+    o.prop && o.kind == KIND_FENCE && o.size == WIRE
+}
+
 // Trees and sheds take one as fast.
 pub fn is_heavy(o: &Obstacle) -> bool {
-    (o.kind == KIND_TRUNK && o.hu < 14.0) || (o.prop && o.kind == KIND_FENCE && o.top - o.z0 >= 75.0 && o.hu < 60.0)
+    (o.kind == KIND_TRUNK && o.hu < 14.0) || (o.prop && !is_mesh(o) && o.kind == KIND_FENCE && o.top - o.z0 >= 75.0 && o.hu < 60.0)
 }
 
 // (A village's hand pump is iron set in stone, and stands: no removal takes it out of the picture.)
 pub fn breaks(o: &Obstacle) -> bool {
     let high = o.top - o.z0;
-    o.prop && if o.kind == KIND_FENCE { high < 75.0 } else { o.kind == KIND_POLE && o.hu < 11.5 && o.hu != crate::townprops::PUMP_R && high < 100.0 }
+    o.prop && !is_mesh(o) && if o.kind == KIND_FENCE { high < 75.0 } else { o.kind == KIND_POLE && o.hu < 11.5 && o.hu != crate::townprops::PUMP_R && high < 100.0 }
 }
 
 // Can a car knock it down at all, and does it at this speed?
 pub fn can_give(o: &Obstacle) -> bool {
-    breaks(o) || is_lamp(o) || is_heavy(o)
+    breaks(o) || is_lamp(o) || is_mesh(o) || is_heavy(o)
 }
 
 // The obstacle of a car standing at height z.

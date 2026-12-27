@@ -8,12 +8,14 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airbase::{self as plan, Panel, Solid};
 use worldgen::airfield::Airfield;
+use worldgen::edits;
+use worldgen::hash::mixed;
 use worldgen::terrain::Ctx;
 
 use crate::gfx::Pal;
 use crate::housewalk::HouseWalk;
 use crate::nightlights::{Lamp, LAMP_STREET};
-use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, RIDGE_V};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, RIDGE_V, WIRE};
 use crate::shapes::{disc, link, prism, pt, quad_pts};
 use crate::sites::{self, Ask};
 use crate::town::{road_poly, Frame, HouseSpec};
@@ -146,7 +148,56 @@ fn panel_obstacle(p: &Panel, g: [f64; 2], h: [f64; 2]) -> Obstacle {
     o.hv = 4.0;
     o.z0 = g[0].min(g[1]) - 10.0;
     o.top = (g[0] + h[0]).max(g[1] + h[1]);
+    o.prop = true;
+    o.size = WIRE;
     o
+}
+
+// One that was run or beaten down: it lies on the ground beside where it stood, its posts bent over at the foot and its wire in waves.
+fn draw_flat(b: &mut Batch, ctx: &Ctx, pal: &Pal, p: &Panel, ox: f64, oy: f64, detail: bool) {
+    let steel = pal.hex(0x8d948c);
+    let post = pal.hex(0x596059);
+    let (mx, my) = ((p.x0 + p.x1) * 0.5, (p.y0 + p.y1) * 0.5);
+    let to: f64 = if mixed(mx, my, 611) < 0.5 { 1.0 } else { -1.0 };
+    let skew = (mixed(mx, my, 612) - 0.5) * 36.0;
+    let long = ((p.x1 - p.x0) * (p.x1 - p.x0) + (p.y1 - p.y0) * (p.y1 - p.y0)).sqrt().max(1.0);
+    let (ex, ey) = ((p.x1 - p.x0) / long, (p.y1 - p.y0) / long);
+    // t along where it stood, `out` as far as its height has fallen
+    let at = |t: f64, out: f64| {
+        let k = out / plan::FENCE_H;
+        let x = p.x0 + (p.x1 - p.x0) * t + p.ox * to * out + ex * skew * k;
+        let y = p.y0 + (p.y1 - p.y0) * t + p.oy * to * out + ey * skew * k;
+        let wave = 2.0 + 5.0 * mixed(mx + 7.0 * t, my + out, 613) * (1.0 - (2.0 * k - 1.0).abs());
+        pt(x - ox, ground(ctx, x, y) + wave, y - oy)
+    };
+    let up = pt(0.0, 1.0, 0.0);
+    b.mat = MAT_PLAIN;
+    for t in [0.02, 0.98] {
+        link(b, at(t, 0.0) - pt(0.0, 6.0, 0.0), at(t, 9.0) + pt(0.0, 5.0, 0.0), 3.2, 3.2, post);
+        link(b, at(t, 9.0) + pt(0.0, 5.0, 0.0), at(t, 70.0), 3.0, 3.0, post);
+    }
+    // (each wire is a flat band that is seen from above)
+    let mut band = |p: Vec3, q: Vec3, wide: f64, col: Color| {
+        let along = q - p;
+        let side = Vec3::new(-along.z, 0.0, along.x).normalized() * ((wide * 0.005) as f32);
+        quad_pts(b, p - side, q - side, q + side, p + side, (p + q) * 0.5 - up, col);
+    };
+    for out in [10.0, 38.0, 66.0] {
+        for c in 0..4 {
+            band(at(c as f64 * 0.25, out), at((c + 1) as f64 * 0.25, out), 2.6, steel);
+        }
+    }
+    if !detail {
+        return;
+    }
+    for c in 0..6 {
+        let (t0, t1) = (c as f64 / 6.0, (c + 1) as f64 / 6.0);
+        for r in 0..2 {
+            let (o0, o1) = (10.0 + 28.0 * r as f64, 38.0 + 28.0 * r as f64);
+            band(at(t0, o0), at(t1, o1), 1.6, steel);
+            band(at(t1, o0), at(t0, o1), 1.6, steel);
+        }
+    }
 }
 
 fn fence(b: &mut Batch, ctx: &Ctx, pal: &Pal, af: &Airfield, obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
@@ -156,6 +207,12 @@ fn fence(b: &mut Batch, ctx: &Ctx, pal: &Pal, af: &Airfield, obs: &mut Vec<Obsta
         let p = list[i];
         let (mx, my) = ((p.x0 + p.x1) * 0.5, (p.y0 + p.y1) * 0.5);
         if !near(mx, my, ox, oy, NEAR) || !plan::panel_stands(ctx, af, &p) {
+            continue;
+        }
+        if ctx.edits.gone(edits::FENCE, mx, my) {
+            if owns(mx, my, ox, oy) {
+                draw_flat(b, ctx, pal, &p, ox, oy, detail);
+            }
             continue;
         }
         let g = [ground(ctx, p.x0, p.y0), ground(ctx, p.x1, p.y1)];

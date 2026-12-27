@@ -34,6 +34,7 @@ use crate::convoy::{Convoy, Rolling};
 use crate::digest::Mix;
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::fleet::{Standing, CAR};
+use crate::obstacle::KIND_LOG;
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
 use crate::housechange::{self, Raised};
@@ -255,6 +256,7 @@ pub struct CarView {
 
 pub(crate) const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
 const TURNED: (f64, f64) = (0.3420201433256687, 0.9396926207859084); // cos and sin of 70 degrees: how a tree it fells turns off its way
+const PUSHED: f64 = 90.0; // game units a second: how fast a log goes off that the car only leans on
 const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over what it leans on
 const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
 const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
@@ -327,6 +329,7 @@ pub struct Cars {
     others: Vec<Other>,
     pub smash: bool,           // fences give way (survival)
     pub smashed: Vec<Smashed>, // in this frame
+    jolted: f64,               // of its condition the trees, lamps and logs that it met in this frame have cost it
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
     pub struck: Vec<Knock>,    // what the car ran into in this frame, for survival to carry on with (survive_crash.rs)
     pub hurt: f64,             // the health the driver lost in this frame by stopping so fast
@@ -592,6 +595,7 @@ impl Cars {
             edits_seen: 0,
             smash: false,
             smashed: Vec::new(),
+            jolted: 0.0,
             stuck: 0.0,
             struck: Vec::new(),
             hurt: 0.0,
@@ -1243,8 +1247,9 @@ impl Cars {
     }
 
     // What the car would run into in this frame and can go through is knocked down, and takes some of its speed.
-    fn go_through(&mut self, world: &mut World, car: &mut CarState, throttle: f64, dt: f32) {
+    fn go_through(&mut self, world: &mut World, car: &mut CarState, style: u8, throttle: f64, dt: f32) {
         self.smashed.clear();
+        self.jolted = 0.0;
         let push = self.stuck > PUSHES;
         if !self.smash || (car.speed.abs() < cardrive::SMASH_FROM && !push) {
             return;
@@ -1260,18 +1265,23 @@ impl Cars {
         world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
         let mut at: Vec<(f64, f64, u8)> = Vec::new();
         let mut trees: Vec<Obstacle> = Vec::new();
+        let mut loose: Vec<usize> = Vec::new();
         for i in 0..self.scratch.len() {
             let o = self.scratch[i];
+            if o.kind == KIND_LOG && cardrive::hits_obstacle(&next, &o) && !loose.contains(&(o.own_cx as usize)) {
+                loose.push(o.own_cx as usize);
+            }
             let fast = push || car.speed.abs() > cardrive::LAMP_FROM;
             let heavy = cardrive::is_heavy(&o) && fast;
             let lamp = cardrive::is_lamp(&o) && fast;
-            if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(&next, &o) {
-                if o.kind == crate::obstacle::KIND_TRUNK {
+            let mesh = cardrive::is_mesh(&o) && fast;
+            if (cardrive::breaks(&o) || lamp || mesh || heavy) && cardrive::hits_obstacle(&next, &o) {
+                if o.kind == crate::obstacle::KIND_TRUNK || lamp {
                     trees.push(o);
                     continue;
                 }
                 at.push((o.x, o.y, o.kind));
-                self.smashed.push(smashed(&o, lamp));
+                self.smashed.push(smashed(&o, mesh));
             }
         }
         if !at.is_empty() {
@@ -1287,19 +1297,48 @@ impl Cars {
         let back = if car.speed.abs() > 1.0 { car.speed < 0.0 } else { throttle < 0.0 };
         let (c, s) = (cos(car.angle as f32) as f64, sin(car.angle as f32) as f64);
         let (hx, hy) = if back { (-c, -s) } else { (c, s) };
+        let weight = crash::weight(style);
+        let fast = car.speed.abs();
+        // (each log once in a frame, the last in the list first: the numbers of the others stay)
+        loose.sort();
+        for i in loose.iter().rev() {
+            let speed = car.speed.abs().max(PUSHED);
+            if let Some(mass) = world.shove_log(*i, (next.x + hx * HALF_LENGTH, next.y + hy * HALF_LENGTH), (hx, hy), speed) {
+                car.speed *= timber::keeps(weight, mass);
+            }
+        }
         for o in trees {
-            let side = if (o.x - car.x) * -hy + (o.y - car.y) * hx >= 0.0 { 1.0 } else { -1.0 };
+            let lamp = cardrive::is_lamp(&o);
+            let off = (o.x - car.x) * -hy + (o.y - car.y) * hx;
+            if car.speed.abs() >= timber::THROWS_FROM {
+                // what a fast car meets is torn off its foot and flies (logfly.rs)
+                let high = o.crown_top.max(o.top) - o.z0;
+                let mass = timber::mass(o.hu, high);
+                if world.knock_down(&o, (hx, hy), (off / HALF_WIDTH).max(-1.0).min(1.0), car.speed.abs(), (car.x, car.y)) {
+                    self.smashed.push(smashed(&o, lamp));
+                    car.speed *= timber::keeps(weight, mass);
+                }
+                continue;
+            }
+            let side = if off >= 0.0 { 1.0 } else { -1.0 };
             let way = (hx * TURNED.0 - hy * side * TURNED.1, hy * TURNED.0 + hx * side * TURNED.1);
             if world.fell_tree(&o, way, timber::STUMP.0, (car.x, car.y)) {
-                self.smashed.push(smashed(&o, false));
+                self.smashed.push(smashed(&o, lamp));
                 car.speed *= cardrive::SMASH_KEEPS;
             }
+        }
+        let lost = fast - car.speed.abs();
+        if at.is_empty() && lost > 0.0 {
+            // (fences and the like have their own price: crash::STREET)
+            self.jolted = crash::loss(style, fast, car.speed.abs());
+            self.shake = SHAKES;
+            self.shake_size = ((lost * cardrive::KMH_PER_SPEED) as f32 / 14.0).max(0.25).min(1.3);
         }
     }
 
     // What the car loses, and its driver, by what it went through in this step and by stopping or slowing so fast (`collided`).
     fn collide(&mut self, world: &mut World, d: &mut Driven, before: &CarState, collided: bool, dt: f64) {
-        let mut part = crash::STREET * (self.smashed.len() as f64);
+        let mut part = crash::STREET * (self.smashed.len() as f64) + self.jolted;
         let v = before.speed.abs();
         let after = if before.speed * d.state.speed <= 0.0 { 0.0 } else { d.state.speed.abs() };
         let end = if before.speed < 0.0 { -1.0 } else { 1.0 };
@@ -1361,6 +1400,27 @@ impl Cars {
     // its time comes, if it was a parked one.
     pub fn harm_at(&mut self, world: &mut World, x: f64, y: f64, part: f64) -> bool {
         self.harm_end(world, x, y, part, 0.0)
+    }
+
+    // The standing car at (x, y) is beaten by hand and loses `part`. What is left of it, 1 to 0; None: there is none that this harms (one that burns,
+    // or a shell). At 0 it is not set alight: whoever beats it takes it apart (survive_break.rs).
+    pub fn beat(&mut self, world: &mut World, x: f64, y: f64, part: f64) -> Option<f64> {
+        let left = self.whole_at(x, y)?;
+        if !self.smash || self.shared || left <= 0.0 {
+            return None;
+        }
+        if left - part <= 1.0e-6 {
+            return Some(0.0);
+        }
+        self.harm_end(world, x, y, part, 0.0);
+        Some(left - part)
+    }
+
+    // What is left of the standing car at (x, y).
+    pub fn whole_at(&self, x: f64, y: f64) -> Option<f64> {
+        let i = self.group_at((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32)?;
+        let c = self.groups[i].cars.iter().find(|c| (c.state.x - x).abs() <= 0.01 && (c.state.y - y).abs() <= 0.01)?;
+        Some(self.condition(c).whole)
     }
 
     // The same by something that ran into its front (`end` 1), its tail (-1) or its side (0).
@@ -1564,7 +1624,7 @@ impl Cars {
         if breaks {
             crashing::rooms(world, d.state.x, d.state.y, d.style, &mut self.rooms);
         }
-        self.go_through(world, &mut d.state, throttle, dt);
+        self.go_through(world, &mut d.state, d.style, throttle, dt);
         let before = d.state;
         let burst = if breaks { crashing::burst(world, &before, d.style, d.z, dt as f64, &self.crafted, &mut self.struck) } else { Burst::Clear };
         if let Burst::Through(speed) = burst {

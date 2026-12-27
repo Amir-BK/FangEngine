@@ -661,6 +661,7 @@ go through walls and trees in time. What is broken leaves wood, nails or scrap, 
 down. You and the zombies clamber over it slowly, cars do not get past, and it stops low shots. Its wood is in the log: chop it up length by length. A tall one often breaks where it strikes the ground or a roof.
 **A house comes down** when enough of the outer walls of its ground floor are gone: about four pieces in ten. It groans and cracks first, for a few seconds: get out. Whoever is inside or close beside it is badly hurt or killed. The rubble can be walked on, holds what was in the
 house and gives wood and scrap. Concrete buildings stand. In a new life the houses stand again, except near something you built.
+**Trees and street lamps fly** when a car hits them at 32 km/h or more, and lie where they come to rest; a slower car pushes them over. The wire fence round an airfield can be run down or cut open as well. Blows, shots and crashes all take from the one condition of a car, which a bar shows while you drive a harmed one.
 **Cars go through walls** if they are fast and heavy enough: a common car through wood from about 45 km/h, a truck from 30, brick only at full speed, concrete never. It costs the car: it crumples, then smokes and loses power, at last the engine dies and it burns, so get out (**F**);
 what is left is a black shell. Stopping dead from more than some 50 km/h hurts you too.
 

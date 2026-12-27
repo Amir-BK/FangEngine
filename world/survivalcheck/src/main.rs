@@ -32,6 +32,7 @@ mod bunker;
 mod ladders;
 mod lens;
 mod life;
+mod knocks;
 mod logs;
 mod loot;
 mod lying;
@@ -105,6 +106,7 @@ fn main() {
     if part("breaking") { breaking::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
     if part("logs") { logs::run(&mut c); }
+    if part("knocks") { knocks::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }

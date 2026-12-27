@@ -122,6 +122,21 @@ Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y
 - **Cost:** 0.003 ms a step away from houses, 0.04 ms at a wall.
 - Open: only standing cars are harmed by shots, a driven one is not; what is thinner than the gap between two feelers of the car's front (a junction's post) can slip through it; the engine that dies and the fire have no sound of their own.
 
+### What a car knocks down
+
+**As built** (27 December 2026, after the owner had driven into things: lamps fell to bits, trees only tipped over). Rules and numbers: "Struck by a car" in `survival/src/timber.rs`; the flight: `worldlib/src/logfly.rs`. Checks: `survivalcheck knocks`.
+
+- **From 32 km/h on** a tree or a street lamp is torn off its foot. It takes a blow near its lower end, so it flies ahead and turns over as a stiff rod does; a tall one is hardly lifted, its foot is knocked away and its crown comes down over the car. It bounces off ground, roofs and walls, may break in two at the first hard
+  blow, hurts whom it meets, and comes to rest within a few seconds: from 5 to 16 m on at 53 to 65 km/h. A slower car pushes it over, as before.
+- **The car** loses speed by the weight of what it hits (at least 6 % of it) and condition by the energy, about 0.05 at full speed, and the picture shakes.
+- **A street lamp is a log of steel**, whoever brings it down, with a car, a bat or another tree: it falls or flies, lies there with its arm, is in the way, is saved, and is taken apart for its scrap where it lies.
+- **A log in the way**, thinner than what a car can fell, is sent off too. A thicker one stops the car as before.
+- **One condition for a car.** A bat, a hatchet, a round, a wall and a tree all take from the same one, and so all of them make it smoke and slow. Before, blows by hand had a count of their own. Whoever strikes or shoots a car sees what is left of it, and who drives a harmed one has it as a bar.
+- **Smoke stays where it was let out.** The picture keeps the last seconds of a smoking car's way (`Trail` in `worldvk/src/daylight.rs`). Before, the whole plume was placed by the car's speed of the moment, and swung about when it braked or steered. At speed it is thinner, and thinner still near the eye, or it would hide the car from its driver.
+- **An airfield's fence** gives way too, a length at a time (`MESH` in `survival/src/breaking.rs`, `carbox::is_mesh`): to a car from the speed that fells a lamp, to a hatchet in 7 to 8 blows, not to fists or knives. The length lies bent on the ground, and whoever likes walks, drives or taxis over it, zombies too. The gate's blocks,
+  the bridges' rails and the port's fences stay as they are.
+- Not so: signs, bins, hydrants, letter boxes and benches still burst into pieces.
+
 ## Explosives
 
 One rule, `blast(place, kind)`, for whatever goes up. It asks everything round the place once and hands it to `harm` or to the code that hurts the living:

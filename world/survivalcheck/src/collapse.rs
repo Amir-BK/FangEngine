@@ -664,7 +664,7 @@ fn a_log_on_it(c: &mut Check, g: &mut Game) {
     let at = point(&s, 0.5, 1.0, 170.0);
     let z = g.world.footing(at.0, at.1);
     let high = 420.0;
-    let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+    let mut l = Log { post: 0, flight: None, part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 12.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.1, age: 100.0, told: logs::LANDED, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
     l.rest = g.world.stops_at(&l);
     let before = l.rest;
     g.world.logs.add(l, at.0, at.1);
@@ -981,7 +981,7 @@ fn a_tree_on_it(c: &mut Check, g: &mut Game) {
         let at = point(&s, u, 1.0, out);
         let z = g.world.footing(at.0, at.1);
         let high = 520.0;
-        let mut l = Log { part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
+        let mut l = Log { post: 0, flight: None, part: 0, first: 0, end: timber::lengths(high), snaps: 0, off: Off::none(), x: at.0, y: at.1, z: z, ux: -s.fx, uy: -s.fy, r: 16.0, cut: 8.0, high: high, crown: high * 0.55, crown_r: 60.0, rest: 0.0, takes: 0.5, age: 0.0, told: logs::FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: None };
         l.rest = g.world.stops_at(&l);
         g.world.logs.add(l, at.0, at.1);
         trees += 1;

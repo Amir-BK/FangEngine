@@ -23,6 +23,7 @@ pub mod bridge;
 pub mod carbody;
 pub mod carbox; // a car as a box on the ground
 pub mod blocks;
+pub mod logfly; // and one that a car has struck, in flight
 pub mod logs; // the trees that have been felled
 pub mod logwalk; // and a log as something in the way
 pub mod ruins; // the houses that have come down

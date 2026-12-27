@@ -62,6 +62,40 @@ pub const YAWS: (f64, f64) = (4.0, 16.0); // turns so many degrees to a side,
 pub const HOPS: (f64, f64) = (14.0, 20.0); // and hops so high on the way
 pub const UNEVEN: f64 = 10.0; // but where the ground there is this much higher or lower, it only hops
 
+// Struck by a car (worldlib's logfly.rs). Speeds are game units a second.
+pub const THROWS_FROM: f64 = 300.0; // a car slower than this (32 km/h) only pushes a tree or a lamp over
+pub const BUMPER: f64 = 10.0; // so far above the break it is struck
+pub const THROWS: f64 = 1.15; // what is struck goes off at the car's speed times this,
+pub const LIFTS: f64 = 0.32; // and so much upwards for each part ahead
+pub const LONG: f64 = 330.0; // but for one longer than this: less, and it turns over faster
+pub const GLANCES: f64 = 0.7; // radians off the car's way, if a corner of the car met it
+pub const SHOVED: f64 = 14.0; // a loose trunk thinner than this a car sends off (as thick as the trees it fells),
+pub const SCOOPS: f64 = 0.22; // so much upwards
+pub const BOUNCES: f64 = 0.28; // of its speed, off what it strikes
+pub const BOUNCES_FROM: f64 = 70.0; // at this speed or more
+pub const DRAGS: f64 = 0.55; // along the ground
+pub const CRASHES: f64 = 110.0; // from this speed on it is a crash that hurts whom it meets
+pub const CALM: f64 = 16.0; // slower than this it comes to rest,
+pub const RESTS_FOR: f64 = 0.2; // after so many seconds;
+pub const FLIES_MOST: f64 = 9.0; // and after so many in any case
+pub const KICKS: f64 = 0.9; // radians a second its halves turn when it breaks in two
+pub const UNDER_POST: f64 = 25.0; // health lost under a lamp's post
+
+// The chance that one so long breaks in two when it strikes something so hard.
+pub fn snaps(long: f64, hard: f64) -> f64 {
+    if long < 2.0 * SHORTEST { 0.0 } else { ((hard - 90.0) / 260.0).max(0.0).min(0.85) }
+}
+
+// What a trunk of this radius and height weighs, against a common car.
+pub fn mass(radius: f64, high: f64) -> f64 {
+    (radius * radius * high * 5.0e-6).max(0.05).min(0.8)
+}
+
+// The share of its speed that a car of this weight keeps which tears off its foot what weighs `mass`.
+pub fn keeps(weight: f64, mass: f64) -> f64 {
+    (weight / (weight + mass * 0.6)).min(0.94)
+}
+
 // The chance that a part `long`, of which `beyond` is past the last place it rests on, its top `tip` above what is under that, breaks at that edge.
 // None: it is no edge.
 pub fn at_edge(long: f64, beyond: f64, tip: f64) -> Option<f64> {
