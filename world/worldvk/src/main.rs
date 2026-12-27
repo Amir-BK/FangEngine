@@ -69,7 +69,8 @@ use worldlib::world;
 
 mod boatdraw; // the boats (FANG_SEA=1)
 mod bikedraw;  // the bicycles (FANG_BIKES)
-mod skydraw; // the parachute
+mod skydraw;
+mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod cardraw;
@@ -697,6 +698,7 @@ struct Scene {
     dt: f32,              // the frame's time step, seconds (the birds' step)
     online: Option<online::Online>, // the server and the other players, in a shared world
     npcs: npcdraw::NpcDraw,         // the figures of those who are not players
+    stage: stagedraw::StageDraw,    // the vehicles of a scene (FANG_SCENE)
 }
 
 impl Scene {
@@ -762,6 +764,7 @@ impl Scene {
             birds: None,
             online: None,
             npcs: npcdraw::NpcDraw::new(),
+            stage: stagedraw::StageDraw::new(),
             dt: 0.0,
         }
     }
@@ -899,6 +902,11 @@ impl Scene {
         gpu.cloud_anchor(game.ox * 0.01, game.oy * 0.01, self.cloud_time);
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
+        if let Some(s) = game.stage.as_mut() {
+            s.aspect = (gpu.width() as f32) / (gpu.height() as f32);
+        }
+        let lens = game.stage.as_ref().and_then(|s| s.lens);
+        gpu.set_lens(lens.map_or(0.0, |l| l.blur as f32), lens.map_or(0.0, |l| (l.focus * 0.01) as f32));
         self.camera.fov_y = game.fov();
         self.t_prepare = 0;
         self.t_pose = 0;
@@ -1128,6 +1136,7 @@ impl Scene {
             o.draw(gpu, game, &self.camera, self.day.lamps_on(), &mut self.figures, &mut self.skin_posed);
             self.afar.draw_rolling(gpu, game, self.far.as_ref().map(|fv| &fv.baker.front), &self.camera);
         }
+        self.stage.draw(gpu, game, &self.camera, self.day.lamps_on(), self.dt, &mut self.figures, &mut self.skin_posed);
         self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed); // those who are not players (FANG_NPCS)
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
@@ -1390,9 +1399,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
-    let relief = settings::full("FANG_RELIEF", from_launcher);
+    // FANG_SCENE=FILE: units, orders and a cinematic camera (worldlib's stage.rs, docs/design/scenes.md)
+    let scene = worldlib::stage::from_env("worldvk");
+    let relief = settings::full("FANG_RELIEF", from_launcher) && scene.as_ref().map_or(true, |s| s.relief);
     // FANG_RELIEF=0: no mountains
-    let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
+    let survival = scene.is_some() || if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
     // FANG_ROYALE=1 beside FANG_SURVIVAL=1, or the launcher's Battle Royale: rounds of last one standing against bots (worldlib's royale.rs)
     // FANG_ROYALE_ZOMBIES=1 beside that, or the launcher's Zombie Royale: with zombies
     let royale = survival && if from_launcher { mode.royale() } else { env_on("FANG_ROYALE") };
@@ -1416,6 +1427,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.set_island(worldgen::island::radius_from_km(worldlib::testmap::KM));
     } else if env_on("FANG_ISLAND") || survival {
         game.set_island(worldgen::island::DEFAULT_RADIUS);
+    }
+    if let Some(s) = &scene {
+        game.stage_island(s);
     }
     game.host_streams = host_streams;
     // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (simple trees and rocks, asphalt only)
@@ -1511,6 +1525,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
+    if let Some(path) = scene.as_ref().and_then(|s| s.edits.as_ref()) {
+        match worldlib::editfile::load(path) {
+            Ok(e) => game.set_edits(e),
+            Err(errors) => fail("the edits of the scene", format!("{}: {}", path, errors.join("; "))),
+        }
+    }
     // a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
     if settings::full("FANG_SEA", false) && game.world.island != 0 {
         game.set_sea(true);
@@ -1528,7 +1548,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
-    let want_survival = if from_launcher {
+    let want_survival = if scene.is_some() {
+        true
+    } else if from_launcher {
         mode.survival()
     } else {
         env_on("FANG_SURVIVAL")
@@ -1549,7 +1571,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             Some(st) => Some(st.blueprints_now()),
             None => settings::blueprints_told(),
         });
-        game.newcomers = true;
+        game.newcomers = scene.is_none();
         game.sights_on = settings::full("FANG_SIGHTS", false);
         game.arms_on = settings::full("FANG_ARMS", false);
         game.npcs_on = settings::full("FANG_NPCS", false);
@@ -1585,6 +1607,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         eprintln!("worldvk: battle royale: the round could not be laid out");
     }
     weather::from_env(&mut game, look_on);
+    if let Some(s) = scene {
+        if let Err(e) = game.begin_stage(s) {
+            fail("the scene", e);
+        }
+    }
     game
 }
 

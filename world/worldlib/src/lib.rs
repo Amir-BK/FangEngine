@@ -35,6 +35,9 @@ pub mod collide;
 pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
+pub mod stage; // a scene: units, orders and a cinematic camera (docs/design/scenes.md)
+pub mod stagefile;
+pub mod stagepath;
 pub mod cyrillic;
 pub mod deck;
 pub mod felled; // what cars have knocked down in a shared world

@@ -299,7 +299,7 @@ impl Flight {
             next.push((far(x, y), Other { id: id, rotor: s.home.kind == HELICOPTER, flies: false, plane: plane, origin: origin }));
         }
         // the seed's on their spots: looked up again after the eye has moved some way
-        let moved = self.sky.seed_at.map_or(true, |a| far(a.0, a.1) > SEED_AGAIN * SEED_AGAIN || a.2 != reach);
+        let moved = self.shared && self.sky.seed_at.map_or(true, |a| far(a.0, a.1) > SEED_AGAIN * SEED_AGAIN || a.2 != reach);
         if moved {
             let r = reach + SEED_AGAIN;
             if fleetair::parked_over(world, cam.0 - r, cam.1 - r, cam.0 + r, cam.1 + r, &mut self.sky.seed) {
@@ -354,11 +354,11 @@ pub fn hue_for(who: u16) -> u8 {
 // The figure of one who sits at `place` of the aircraft with record `id`, where that aircraft is drawn (one's own, or another's), and the
 // aircraft's place. None: no such aircraft is drawn, or too far off to be looked into.
 pub fn figure_aboard(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3])> {
-    let (led, f) = match (&game.led, &game.flight) {
-        (Some(l), Some(f)) => (l, f),
+    let (convoy, f) = match (game.convoy(), &game.flight) {
+        (Some(c), Some(f)) => (c, f),
         _ => return None,
     };
-    let own = if f.aboard && led.convoy.mine.map_or(false, |m| m.id == id) { Some((&f.plane, f.origin, f.rotor)) } else { None };
+    let own = if f.aboard && convoy.mine.map_or(false, |m| m.id == id) { Some((&f.plane, f.origin, f.rotor)) } else { None };
     let (plane, origin, rotor) = match own.or_else(|| f.sky.list.iter().find(|o| o.id == id).map(|o| (&o.plane, o.origin, o.rotor))) {
         Some(a) => a,
         None => return None,

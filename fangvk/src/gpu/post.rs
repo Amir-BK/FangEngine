@@ -96,6 +96,7 @@ pub struct Post {
     verts: Vec<TextVertex>,
     room: usize, // how many vertices the overlay may have by now
     cam: [f32; 4], // of the frame being recorded: near, far, the tangents of half the field of view
+    lens: [f32; 2], // set_lens
 }
 
 impl Post {
@@ -133,6 +134,7 @@ impl Post {
             verts: Vec::new(),
             room: TEXT_MAX_VERTICES,
             cam: [0.0; 4],
+            lens: [0.0, 0.0],
         }
     }
 
@@ -718,7 +720,7 @@ impl Gpu {
         let viewport = VkViewport { x: 0.0, y: 0.0, width: w as f32, height: h as f32, min_depth: 0.0, max_depth: 1.0 };
         let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: w as u32, height: h as u32 } };
         let c = self.post.cam;
-        let pc: [f32; 12] = [c[0], c[1], c[2], c[3], self.width as f32, self.height as f32, self.samples as f32, 0.0, v[0], v[1], v[2], v[3]];
+        let pc: [f32; 12] = [c[0], c[1], c[2], c[3], self.width as f32, self.height as f32, self.samples as f32, self.post.lens[1], v[0], v[1], v[2], v[3]];
         let sets: [u64; 1] = [self.post.sets[set]];
         // SAFETY: recording inside the pass the pipeline was made for; the set holds every image its shader reads, in the layouts it
         // names; pc is POST_PUSH_BYTES long
@@ -779,13 +781,19 @@ impl Gpu {
             }
             self.post.bloom_ready = true;
         }
-        let flags = [if ao { 1.0 } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, 0.0];
+        let flags = [if ao { 1.0 } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, if ao { self.post.lens[0] } else { 0.0 }];
         let (pass, fb, w, h) = (self.post.pass_final, self.post.final_fb, self.width, self.height);
         self.post_open(pass, fb, w, h, P_COMPOSE, S_COMPOSE, flags);
         self.post_overlay();
         // SAFETY: recording, inside the final pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
         self.marks.mark(self.cmd, marks::POST);
+    }
+
+    // Depth of field: how wide a point infinitely far behind what is sharp gets, of the picture's width (0: all is sharp), and how far in front of
+    // the eye it is sharp (renderer units). The richer look only, and with its ambient occlusion on: that is what reads the distances.
+    pub fn set_lens(&mut self, blur: f32, focus: f32) {
+        self.post.lens = [blur.max(0.0), focus.max(0.0)];
     }
 
     pub fn post_options(&self) -> (bool, bool, bool) {

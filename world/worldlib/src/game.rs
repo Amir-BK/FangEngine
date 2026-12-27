@@ -67,6 +67,7 @@ use crate::onslaught::{self, Onslaught};
 use crate::skies::Skies;
 use crate::survive::{Gait, Survival};
 use crate::royale::Royale;
+use crate::stage::Stage;
 use crate::testmap::Yard;
 use crate::survive_rounds;
 use crate::survive_sights;
@@ -172,6 +173,7 @@ pub struct Game {
     pub sights_on: bool, // a tap of the right button looks down the gun's sights (survive_sights.rs; FANG_SIGHTS)
     pub npcs_on: bool, // people who are not players (docs/design/npcs.md; FANG_NPCS): set before enable_survival
     pub arms_on: bool, // lying down, guns that wander, the newer weapons and what is fitted to them (docs/design/arms.md; FANG_ARMS): set it before enable_survival
+    pub stage: Option<Stage>, // a scene that is played (stage.rs)
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub mob: Option<Mob>, // ... and the server's zombies there, to be drawn and heard (mob.rs)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
@@ -265,6 +267,7 @@ impl Game {
             chute_hue: 0,
             dive_at_start: None,
             prev_fire: false,
+            stage: None,
             newcomers: false,
             boats: None,
             bikes: None,
@@ -1317,6 +1320,9 @@ impl Game {
 
     // The camera's field of view, radians: Camera::new()'s own but down a gun's sights, and wider on a bicycle that goes fast.
     pub fn fov(&self) -> f32 {
+        if let Some((s, l)) = self.stage.as_ref().and_then(|s| s.lens.map(|l| (s, l))) {
+            return l.fov_y(s.aspect);
+        }
         let still = match &self.survival {
             Some(s) => s.sights.fov(self.boom.sights),
             None => Camera::new().fov_y,
@@ -1334,6 +1340,9 @@ impl Game {
 
     // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors, or flying freely where it was left).
     pub fn character_visible(&self) -> bool {
+        if self.stage.as_ref().map_or(false, |s| !s.played()) {
+            return false;
+        }
         if self.aboard() || self.driving() || !self.placed() || self.carried().is_some() {
             return false;
         }
@@ -1685,6 +1694,13 @@ impl Game {
 
     // One frame of input: moves the figure and the camera, streams chunks, and sets the camera pose and the view distance.
     pub fn update(&mut self, input: &Input) {
+        let left = self.stage_before(input);
+        self.update_own(&left);
+        self.stage_after();
+        self.stage_says();
+    }
+
+    fn update_own(&mut self, input: &Input) {
         let dt = input.dt;
         let dtd = dt as f64;
         self.seconds += dtd;
@@ -2271,6 +2287,14 @@ impl Game {
             }
             if let Some(b) = self.boats.as_mut() {
                 b.others(&self.world, &led.convoy, input.dt, self.seconds);
+            }
+        } else if let Some(stage) = &self.stage {
+            let reach = self.standing_reach();
+            if let Some(f) = self.flight.as_mut() {
+                f.others(&mut self.world, &stage.convoy, (self.cam.x, self.cam.y), reach, input.dt);
+            }
+            if let Some(c) = self.cars.as_mut() {
+                c.others(&self.world, &stage.convoy, input.dt);
             }
         }
         if !self.char_mode {

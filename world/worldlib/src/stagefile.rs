@@ -1,0 +1,787 @@
+// stagefile - the text of a scene (docs/design/scenes.md, "The file"): who is there, what they are told and when, and the camera's shots. Plain data
+// and its reader; stage.rs plays it. Places stay as they are written, metres from the origin: the world they are in is not known here.
+// Every bad line is told, with its number, what was expected and what was found.
+
+use survival::item::{self, ItemId};
+use survival::npc::{Level, Nature, Role, ALL_LEVELS};
+use survival::npcio;
+use survival::weapon;
+
+use crate::carbody;
+use crate::carmodel::{self, PAINTS};
+use crate::fleet::CAR;
+use crate::fleetair::{self, HELICOPTER, PLANE};
+
+pub const MOST_PEOPLE: usize = 24;
+pub const MOST_VEHICLES: usize = 32;
+const MOST_ZOMBIES: f64 = 200.0;
+const FARTHEST: f64 = 100000.0; // metres from the origin
+const LONGEST: f64 = 3600.0; // seconds
+
+// What a vehicle can be: the word, the kind, a car's style and its shape.
+const KINDS: [(&str, u8, u8, u8); 12] = [
+    ("sedan", CAR, carmodel::SEDAN, carbody::BODY_SEDAN),
+    ("hatch", CAR, carmodel::SEDAN, carbody::BODY_HATCH),
+    ("estate", CAR, carmodel::SEDAN, carbody::BODY_ESTATE),
+    ("pickup", CAR, carmodel::PICKUP, carbody::BODY_PICKUP),
+    ("van", CAR, carmodel::PICKUP, carbody::BODY_VAN),
+    ("police", CAR, carmodel::POLICE, carbody::BODY_POLICE),
+    ("sports", CAR, carmodel::SPORTS, carbody::BODY_SPORTS),
+    ("suv", CAR, carmodel::SUV, carbody::BODY_SUV),
+    ("truck", CAR, carmodel::TRUCK, carbody::BODY_TRUCK),
+    ("ambulance", CAR, carmodel::AMBULANCE, carbody::BODY_AMBULANCE),
+    ("plane", PLANE, 0, 0),
+    ("helicopter", HELICOPTER, 0, 0),
+];
+
+// A place: metres from the origin, and above the ground; or what a name stands for (an index into points, people or vehicles).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Spot {
+    At(f64, f64, f64),
+    Point(usize),
+    Person(usize),
+    Vehicle(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Origin {
+    Airfield,
+    Town,
+    At(f64, f64), // game units
+}
+
+#[derive(Clone)]
+pub struct Line {
+    pub name: String,
+    pub through: Vec<Spot>,
+    pub closed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Start {
+    Stands(Spot),
+    Sits(usize, u8), // in which vehicle, on which seat
+}
+
+#[derive(Clone)]
+pub struct PersonLine {
+    pub name: String,
+    pub start: Start,
+    pub face: f64, // degrees
+    pub role: Role,
+    pub nature: Nature,
+    pub level: Level,
+    pub gun: Option<ItemId>,
+    pub side: u32, // 0: none
+}
+
+#[derive(Clone)]
+pub struct VehicleLine {
+    pub name: String,
+    pub kind: u8,
+    pub looks: [u8; 3], // style, shape and paint
+    pub at: Spot,
+    pub face: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct ZombieLine {
+    pub count: usize,
+    pub at: Spot,
+    pub within: f64, // metres
+}
+
+#[derive(Clone, Copy)]
+pub struct PlayerLine {
+    pub at: Spot,
+    pub face: f64,
+    pub gun: Option<ItemId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pace {
+    Walk,
+    Run,
+    Sprint,
+    Sneak,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Order {
+    Hold,
+    To(Pace, Spot),
+    Along(Pace, usize), // a path
+    Face(Spot),
+    Aim(Spot),
+    Fire(Spot, f64), // for so many seconds
+    Fight,
+    Board(usize, u8),
+    Leave,
+    Say(u8), // npcio::WARN ...
+    Die,
+    Drive(usize, f64, bool), // a path, km/h, through its end
+    Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Who {
+    Person(usize),
+    Vehicle(usize),
+}
+
+#[derive(Clone, Copy)]
+pub struct Cue {
+    pub at: f64,
+    pub who: Who,
+    pub order: Order,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stand {
+    Still(Spot),
+    On(usize), // a path
+    Ride(Who, [f64; 3]), // metres ahead, to the right and up
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Focus {
+    Seen, // what it looks at
+    On(Spot),
+    Metres(f64),
+}
+
+#[derive(Clone, Copy)]
+pub struct Shot {
+    pub from: f64,
+    pub to: f64,
+    pub stand: Stand,
+    pub look: Option<Spot>, // None: ahead
+    pub lens: [f64; 2],     // millimetres, at the beginning and the end
+    pub aperture: f64,      // 0: everything is sharp
+    pub focus: Focus,
+    pub roll: f64,
+    pub shake: f64,
+    pub ease: bool,
+}
+
+pub struct Scene {
+    pub island: Option<String>,
+    pub km: f64,
+    pub relief: bool,
+    pub origin: Origin,
+    pub turn: f64,
+    pub edits: Option<String>,
+    pub time: Option<String>,
+    pub weather: Option<String>,
+    pub length: f64,
+    pub points: Vec<(String, Spot)>,
+    pub paths: Vec<Line>,
+    pub people: Vec<PersonLine>,
+    pub vehicles: Vec<VehicleLine>,
+    pub zombies: Vec<ZombieLine>,
+    pub player: Option<PlayerLine>,
+    pub cues: Vec<Cue>, // in the order of time; those of one moment as they are written
+    pub shots: Vec<Shot>, // in the order of time
+}
+
+// The words of a line that are not read yet.
+struct Words<'a> {
+    w: Vec<&'a str>,
+    k: usize,
+}
+
+type Read<T> = Result<T, String>;
+
+fn wanted<T>(what: &str, found: Option<&str>) -> Read<T> {
+    match found {
+        Some(f) => Err(format!("expected {}, found '{}'", what, f)),
+        None => Err(format!("expected {}, found the end of the line", what)),
+    }
+}
+
+fn number(word: &str) -> Option<f64> {
+    match word.parse::<f64>() {
+        Ok(v) if v.is_finite() => Some(v),
+        _ => None,
+    }
+}
+
+impl<'a> Words<'a> {
+    // (a comma is a word of its own, wherever it stands)
+    fn of(line: &'a str) -> Words<'a> {
+        let mut w: Vec<&'a str> = Vec::new();
+        for part in line.split_whitespace() {
+            let mut rest = part;
+            while let Some(i) = rest.find(',') {
+                if i > 0 {
+                    w.push(&rest[..i]);
+                }
+                w.push(&rest[i..i + 1]);
+                rest = &rest[i + 1..];
+            }
+            if rest.len() > 0 {
+                w.push(rest);
+            }
+        }
+        Words { w: w, k: 0 }
+    }
+
+    fn peek(&self) -> Option<&'a str> {
+        self.w.get(self.k).copied()
+    }
+
+    fn next(&mut self) -> Option<&'a str> {
+        let w = self.peek();
+        if w.is_some() {
+            self.k += 1;
+        }
+        w
+    }
+
+    // Is this the next word? Then it is read.
+    fn takes(&mut self, word: &str) -> bool {
+        let yes = self.peek() == Some(word);
+        if yes {
+            self.k += 1;
+        }
+        yes
+    }
+
+    fn need(&mut self, word: &str) -> Read<()> {
+        if self.takes(word) { Ok(()) } else { wanted(&format!("'{}'", word), self.peek()) }
+    }
+
+    fn word(&mut self, what: &str) -> Read<&'a str> {
+        match self.next() {
+            Some(w) if w != "," => Ok(w),
+            other => wanted(what, other),
+        }
+    }
+
+    fn num(&mut self, what: &str, lo: f64, hi: f64) -> Read<f64> {
+        let range = format!("{} from {} to {}", what, lo, hi);
+        match self.next() {
+            Some(w) => match number(w) {
+                Some(v) if v >= lo && v <= hi => Ok(v),
+                _ => wanted(&range, Some(w)),
+            },
+            None => wanted(&range, None),
+        }
+    }
+
+    fn end(&self) -> Read<()> {
+        match self.peek() {
+            None => Ok(()),
+            Some(w) => Err(format!("expected the end of the line, found '{}'", w)),
+        }
+    }
+}
+
+// The names of a file, before what they stand for is read: a line may use one that comes later.
+struct Names {
+    points: Vec<String>,
+    paths: Vec<String>,
+    people: Vec<String>,
+    vehicles: Vec<String>,
+}
+
+fn place_in(list: &Vec<String>, name: &str) -> Option<usize> {
+    list.iter().position(|n| n == name)
+}
+
+impl Names {
+    fn spot(&self, w: &mut Words) -> Read<Spot> {
+        let what = "a place (X Y, or the name of a point, a person or a vehicle)";
+        let first = w.word(what)?;
+        if let Some(x) = number(first) {
+            if x.abs() > FARTHEST {
+                return wanted(&format!("metres up to {}", FARTHEST), Some(first));
+            }
+            let y = w.num("the second number of the place, metres", -FARTHEST, FARTHEST)?;
+            let up = if w.takes("up") { w.num("metres over the ground", -100.0, 20000.0)? } else { 0.0 };
+            return Ok(Spot::At(x, y, up));
+        }
+        if let Some(i) = place_in(&self.points, first) {
+            return Ok(Spot::Point(i));
+        }
+        if let Some(i) = place_in(&self.people, first) {
+            return Ok(Spot::Person(i));
+        }
+        if let Some(i) = place_in(&self.vehicles, first) {
+            return Ok(Spot::Vehicle(i));
+        }
+        wanted(what, Some(first))
+    }
+
+    // A place that does not move.
+    fn fixed(&self, w: &mut Words) -> Read<Spot> {
+        let first = w.peek();
+        match self.spot(w)? {
+            Spot::Person(_) | Spot::Vehicle(_) => wanted("a place that does not move (X Y, or the name of a point)", first),
+            s => Ok(s),
+        }
+    }
+
+    fn path(&self, w: &mut Words) -> Read<usize> {
+        let name = w.word("the name of a path")?;
+        match place_in(&self.paths, name) {
+            Some(i) => Ok(i),
+            None => wanted("the name of a path", Some(name)),
+        }
+    }
+
+    fn vehicle(&self, w: &mut Words) -> Read<usize> {
+        let name = w.word("the name of a vehicle")?;
+        match place_in(&self.vehicles, name) {
+            Some(i) => Ok(i),
+            None => wanted("the name of a vehicle", Some(name)),
+        }
+    }
+
+    fn unit(&self, w: &mut Words) -> Read<Who> {
+        let name = w.word("the name of a person or a vehicle")?;
+        if let Some(i) = place_in(&self.people, name) {
+            return Ok(Who::Person(i));
+        }
+        match place_in(&self.vehicles, name) {
+            Some(i) => Ok(Who::Vehicle(i)),
+            None => wanted("the name of a person or a vehicle", Some(name)),
+        }
+    }
+}
+
+fn seat(w: &mut Words) -> Read<u8> {
+    if w.takes("seat") { Ok(w.num("a seat", 0.0, 7.0)?.floor() as u8) } else { Ok(255) }
+}
+
+fn gun(w: &mut Words) -> Read<ItemId> {
+    let word = w.word("a gun")?;
+    match item::find(word) {
+        Some(i) if weapon::def(weapon::of_item(Some(i))).gun => Ok(i),
+        _ => wanted("a gun (pistol, rifle, shotgun ... as the console's give has them)", Some(word)),
+    }
+}
+
+fn is_name(word: &str) -> bool {
+    let b = word.as_bytes();
+    b.len() > 0 && b.len() <= 32 && !b[0].is_ascii_digit() && b[0] != b'-' && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+}
+
+// Words that mean something where a name may stand.
+const TAKEN: [&str; 6] = ["ahead", "at", "on", "ride", "up", "closed"];
+
+fn names_of(lines: &[(u32, &str)], errors: &mut Vec<(u32, String)>) -> Names {
+    let mut n = Names { points: Vec::new(), paths: Vec::new(), people: Vec::new(), vehicles: Vec::new() };
+    for (at, line) in lines.iter() {
+        let mut w = Words::of(line);
+        let what = w.next().unwrap_or("");
+        if what != "point" && what != "path" && what != "person" && what != "vehicle" {
+            continue;
+        }
+        let name = w.next().unwrap_or("");
+        let twice = place_in(&n.points, name).is_some() || place_in(&n.paths, name).is_some() || place_in(&n.people, name).is_some() || place_in(&n.vehicles, name).is_some();
+        if !is_name(name) || TAKEN.contains(&name) {
+            errors.push((*at, format!("expected a name (letters, digits, _ and -, no digit first), found '{}'", name)));
+        } else if twice {
+            errors.push((*at, format!("expected a new name, '{}' is there already", name)));
+        }
+        // (a bad one is kept too: the indices have to be those of the lines)
+        match what {
+            "point" => n.points.push(name.to_string()),
+            "path" => n.paths.push(name.to_string()),
+            "person" => n.people.push(name.to_string()),
+            _ => n.vehicles.push(name.to_string()),
+        }
+    }
+    n
+}
+
+fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
+    let word = w.word("an order")?;
+    if let Who::Vehicle(_) = who {
+        return match word {
+            "drive" => {
+                let path = n.path(w)?;
+                w.need("speed")?;
+                let kmh = w.num("km/h", 1.0, 900.0)?;
+                Ok(Order::Drive(path, kmh, w.takes("through")))
+            }
+            "stop" => Ok(Order::Stop),
+            _ => wanted("an order for a vehicle (drive, stop)", Some(word)),
+        };
+    }
+    let pace = match word {
+        "walk" => Some(Pace::Walk),
+        "run" => Some(Pace::Run),
+        "sprint" => Some(Pace::Sprint),
+        "sneak" => Some(Pace::Sneak),
+        _ => None,
+    };
+    if let Some(p) = pace {
+        if let Some(i) = w.peek().and_then(|name| place_in(&n.paths, name)) {
+            w.next();
+            return Ok(Order::Along(p, i));
+        }
+        return Ok(Order::To(p, n.spot(w)?));
+    }
+    match word {
+        "hold" => Ok(Order::Hold),
+        "face" => Ok(Order::Face(n.spot(w)?)),
+        "aim" => Ok(Order::Aim(n.spot(w)?)),
+        "fire" => {
+            let at = n.spot(w)?;
+            Ok(Order::Fire(at, if w.takes("for") { w.num("seconds", 0.0, LONGEST)? } else { LONGEST }))
+        }
+        "fight" => Ok(Order::Fight),
+        "board" => {
+            let v = n.vehicle(w)?;
+            Ok(Order::Board(v, seat(w)?))
+        }
+        "leave" => Ok(Order::Leave),
+        "say" => {
+            let what = w.word("warn, greet or contact")?;
+            match what {
+                "warn" => Ok(Order::Say(npcio::WARN)),
+                "greet" => Ok(Order::Say(npcio::GREET)),
+                "contact" => Ok(Order::Say(npcio::CONTACT)),
+                _ => wanted("warn, greet or contact", Some(what)),
+            }
+        }
+        "die" => Ok(Order::Die),
+        _ => wanted("an order for a person (walk, run, sprint, sneak, hold, face, aim, fire, fight, board, leave, say, die)", Some(word)),
+    }
+}
+
+fn shot_of(w: &mut Words, n: &Names) -> Read<Shot> {
+    let from = w.num("the second it begins", 0.0, LONGEST)?;
+    w.need("to")?;
+    let to = w.num("the second it ends", 0.0, LONGEST)?;
+    if to <= from {
+        return Err(format!("expected an end after {}, found '{}'", from, to));
+    }
+    let word = w.word("where the camera is (at, on, ride)")?;
+    let stand = match word {
+        "at" => Stand::Still(n.fixed(w)?),
+        "on" => Stand::On(n.path(w)?),
+        "ride" => {
+            let who = n.unit(w)?;
+            let a = w.num("metres ahead of it", -500.0, 500.0)?;
+            let r = w.num("metres to the right of it", -500.0, 500.0)?;
+            let u = w.num("metres above it", -500.0, 500.0)?;
+            Stand::Ride(who, [a, r, u])
+        }
+        _ => return wanted("where the camera is (at, on, ride)", Some(word)),
+    };
+    let mut s = Shot { from: from, to: to, stand: stand, look: None, lens: [35.0, 35.0], aperture: 0.0, focus: Focus::Seen, roll: 0.0, shake: 0.0, ease: false };
+    while let Some(word) = w.next() {
+        match word {
+            "look" => s.look = if w.takes("ahead") { None } else { Some(n.spot(w)?) },
+            "lens" => {
+                let a = w.num("millimetres", 8.0, 1200.0)?;
+                s.lens = [a, if w.takes("to") { w.num("millimetres", 8.0, 1200.0)? } else { a }];
+            }
+            "aperture" => s.aperture = w.num("an f-number", 0.7, 64.0)?,
+            "focus" => {
+                // one number is metres, two are a place
+                let one = w.peek().and_then(number).is_some() && w.w.get(w.k + 1).copied().and_then(number).is_none();
+                s.focus = if one { Focus::Metres(w.num("metres", 0.1, FARTHEST)?) } else { Focus::On(n.spot(w)?) };
+            }
+            "roll" => s.roll = w.num("degrees", -180.0, 180.0)?,
+            "shake" => s.shake = w.num("a shake", 0.0, 20.0)?,
+            "ease" => s.ease = true,
+            _ => return wanted("look, lens, aperture, focus, roll, shake or ease", Some(word)),
+        }
+    }
+    Ok(s)
+}
+
+impl Scene {
+    fn empty() -> Scene {
+        Scene {
+            island: None,
+            km: 3.0,
+            relief: true,
+            origin: Origin::Airfield,
+            turn: 0.0,
+            edits: None,
+            time: None,
+            weather: None,
+            length: 0.0,
+            points: Vec::new(),
+            paths: Vec::new(),
+            people: Vec::new(),
+            vehicles: Vec::new(),
+            zombies: Vec::new(),
+            player: None,
+            cues: Vec::new(),
+            shots: Vec::new(),
+        }
+    }
+
+    // The shot of a second. Between two the one before holds, unless somebody plays; `None`: his own eyes.
+    pub fn shot_at(&self, t: f64) -> Option<usize> {
+        let mut best = None;
+        for i in 0..self.shots.len() {
+            if self.shots[i].from <= t {
+                best = Some(i);
+            }
+        }
+        match best {
+            Some(i) if self.player.is_some() && t >= self.shots[i].to => None,
+            None if self.player.is_none() && self.shots.len() > 0 => Some(0),
+            b => b,
+        }
+    }
+
+    fn line(&mut self, w: &mut Words, n: &Names) -> Read<()> {
+        let what = w.next().unwrap_or("");
+        match what {
+            "island" => {
+                let name = w.word("a name for the island")?;
+                if !is_name(name) {
+                    return wanted("a name for the island (letters, digits, _ and -, no digit first)", Some(name));
+                }
+                self.island = Some(name.to_string());
+                while let Some(word) = w.next() {
+                    match word {
+                        "km" => self.km = w.num("km", 1.5, 24.0)?,
+                        "relief" => {
+                            let on = w.word("on or off")?;
+                            if on != "on" && on != "off" {
+                                return wanted("on or off", Some(on));
+                            }
+                            self.relief = on == "on";
+                        }
+                        _ => return wanted("km or relief", Some(word)),
+                    }
+                }
+            }
+            "origin" => {
+                if w.takes("airfield") {
+                    self.origin = Origin::Airfield;
+                } else if w.takes("town") {
+                    self.origin = Origin::Town;
+                } else if w.peek().and_then(number).is_none() {
+                    return wanted("airfield, town, or X Y in game units", w.peek());
+                } else {
+                    let x = w.num("X, game units", -1.0e7, 1.0e7)?;
+                    self.origin = Origin::At(x, w.num("Y, game units", -1.0e7, 1.0e7)?);
+                }
+                if w.takes("turn") {
+                    self.turn = w.num("degrees", -360.0, 360.0)?;
+                }
+            }
+            "edits" => self.edits = Some(w.word("a file")?.to_string()),
+            "time" => {
+                let t = w.word("HH:MM")?;
+                if !crate::clock::Clock::new().set(t) {
+                    return wanted("HH:MM", Some(t));
+                }
+                self.time = Some(t.to_string());
+            }
+            "weather" => {
+                let k = w.word("a weather")?;
+                if k != "auto" && k != "mist" && worldgen::weather::spell_named(k).is_none() {
+                    return wanted("auto, clear, mist, windy, rain, storm, snow or blizzard", Some(k));
+                }
+                self.weather = Some(k.to_string());
+            }
+            "length" => self.length = w.num("seconds", 0.1, LONGEST)?,
+            "point" => {
+                let name = w.next().unwrap_or("").to_string();
+                let first = w.peek();
+                // (a point may stand on one before it, so that none goes round in a circle)
+                match n.fixed(w)? {
+                    Spot::Point(k) if k >= self.points.len() => return wanted("a point of a line before this one", first),
+                    s => self.points.push((name, s)),
+                }
+            }
+            "path" => {
+                let name = w.next().unwrap_or("").to_string();
+                let mut p = Line { name: name, through: Vec::new(), closed: false };
+                loop {
+                    p.through.push(n.fixed(w)?);
+                    if !w.takes(",") {
+                        break;
+                    }
+                }
+                p.closed = w.takes("closed");
+                if p.through.len() < 2 {
+                    return wanted("a comma and another place", w.peek());
+                }
+                w.end()?;
+                self.paths.push(p);
+            }
+            "person" => {
+                let name = w.next().unwrap_or("").to_string();
+                let start = if w.takes("in") {
+                    let v = n.vehicle(w)?;
+                    Start::Sits(v, seat(w)?)
+                } else if w.takes("at") {
+                    Start::Stands(n.fixed(w)?)
+                } else {
+                    return wanted("'at' and a place, or 'in' and a vehicle", w.peek());
+                };
+                let mut p = PersonLine { name: name, start: start, face: 0.0, role: Role::Scavenger, nature: Nature::Wary, level: Level::Regular, gun: None, side: 0 };
+                let mut nature = None;
+                while let Some(word) = w.next() {
+                    match word {
+                        "face" => p.face = w.num("degrees", -360.0, 360.0)?,
+                        "role" => {
+                            let r = w.word("a role")?;
+                            p.role = match Role::find(r) {
+                                Some(r) => r,
+                                None => return wanted("scavenger, builder, bandit or fighter", Some(r)),
+                            };
+                        }
+                        "mood" => {
+                            let m = w.word("a mood")?;
+                            nature = Nature::find(m);
+                            if nature.is_none() {
+                                return wanted("friendly, wary or hostile", Some(m));
+                            }
+                        }
+                        "level" => {
+                            let l = w.word("a level")?;
+                            p.level = match ALL_LEVELS.iter().find(|k| k.name() == l) {
+                                Some(k) => *k,
+                                None => return wanted("rookie, regular, veteran or elite", Some(l)),
+                            };
+                        }
+                        "gun" => p.gun = Some(gun(w)?),
+                        "side" => p.side = w.num("the number of a side", 1.0, 99.0)?.floor() as u32,
+                        _ => return wanted("face, role, mood, level, gun or side", Some(word)),
+                    }
+                }
+                p.nature = nature.unwrap_or(p.role.usual());
+                self.people.push(p);
+            }
+            "vehicle" => {
+                let name = w.next().unwrap_or("").to_string();
+                let word = w.word("a kind of vehicle")?;
+                let k = match KINDS.iter().find(|k| k.0 == word) {
+                    Some(k) => k,
+                    None => return wanted("sedan, hatch, estate, pickup, van, police, sports, suv, truck, ambulance, plane or helicopter", Some(word)),
+                };
+                w.need("at")?;
+                let mut v = VehicleLine { name: name, kind: k.1, looks: [k.2, k.3, 0], at: n.fixed(w)?, face: 0.0 };
+                while let Some(word) = w.next() {
+                    match word {
+                        "face" => v.face = w.num("degrees", -360.0, 360.0)?,
+                        "paint" => v.looks[2] = w.num("a paint", 0.0, (PAINTS - 1) as f64)?.floor() as u8,
+                        _ => return wanted("face or paint", Some(word)),
+                    }
+                }
+                self.vehicles.push(v);
+            }
+            "zombies" => {
+                let count = w.num("how many", 1.0, MOST_ZOMBIES)?.floor() as usize;
+                w.need("at")?;
+                let at = n.fixed(w)?;
+                let within = if w.takes("within") { w.num("metres", 0.0, 2000.0)? } else { 10.0 };
+                self.zombies.push(ZombieLine { count: count, at: at, within: within });
+            }
+            "player" => {
+                w.need("at")?;
+                let mut p = PlayerLine { at: n.fixed(w)?, face: 0.0, gun: None };
+                while let Some(word) = w.next() {
+                    match word {
+                        "face" => p.face = w.num("degrees", -360.0, 360.0)?,
+                        "gun" => p.gun = Some(gun(w)?),
+                        _ => return wanted("face or gun", Some(word)),
+                    }
+                }
+                self.player = Some(p);
+            }
+            "at" => {
+                let at = w.num("a second", 0.0, LONGEST)?;
+                let who = n.unit(w)?;
+                let order = order_of(who, w, n)?;
+                self.cues.push(Cue { at: at, who: who, order: order });
+            }
+            "shot" => {
+                let s = shot_of(w, n)?;
+                if let Some(o) = self.shots.iter().find(|o| s.from < o.to && o.from < s.to) {
+                    return Err(format!("expected a shot beside the others, found one over that from {} to {}", o.from, o.to));
+                }
+                self.shots.push(s);
+            }
+            _ => return wanted("island, origin, edits, time, weather, length, point, path, person, vehicle, zombies, player, at or shot", Some(what)),
+        }
+        w.end()
+    }
+
+    // How many can sit in a vehicle.
+    pub fn seats(&self, v: usize) -> u8 {
+        let l = &self.vehicles[v];
+        if fleetair::is_aircraft(l.kind) {
+            return fleetair::places(l.kind);
+        }
+        let mut n = 0;
+        while carbody::seat_at(l.looks[1], n).is_some() {
+            n += 1;
+        }
+        n
+    }
+}
+
+// The scene of a text, or every bad line of it in the order of the lines.
+pub fn read(text: &str) -> Result<Scene, Vec<String>> {
+    let mut lines: Vec<(u32, &str)> = Vec::new();
+    let mut at = 0u32;
+    for line in text.lines() {
+        at += 1;
+        let line = match line.find('#') {
+            Some(i) => &line[..i],
+            None => line,
+        };
+        if line.trim().len() > 0 {
+            lines.push((at, line));
+        }
+    }
+    let mut errors: Vec<(u32, String)> = Vec::new();
+    let names = names_of(&lines, &mut errors);
+    let mut s = Scene::empty();
+    for (at, line) in lines.iter() {
+        let mut w = Words::of(line);
+        if let Err(e) = s.line(&mut w, &names) {
+            errors.push((*at, e));
+        }
+    }
+    if errors.len() == 0 {
+        // what only the whole can say (the lists are as long as the names now)
+        if s.people.len() > MOST_PEOPLE {
+            errors.push((0, format!("expected at most {} people, found {}", MOST_PEOPLE, s.people.len())));
+        }
+        if s.vehicles.len() > MOST_VEHICLES {
+            errors.push((0, format!("expected at most {} vehicles, found {}", MOST_VEHICLES, s.vehicles.len())));
+        }
+        let mut sits: Vec<(usize, u8)> = Vec::new();
+        for p in s.people.iter() {
+            if let Start::Sits(v, k) = p.start {
+                sits.push((v, k));
+            }
+        }
+        for c in s.cues.iter() {
+            if let Order::Board(v, k) = c.order {
+                sits.push((v, k));
+            }
+        }
+        for (v, k) in sits.iter() {
+            let most = s.seats(*v);
+            if *k != 255 && *k >= most {
+                errors.push((0, format!("expected a seat from 0 to {} of {}, found {}", most.max(1) - 1, s.vehicles[*v].name, k)));
+            }
+        }
+    }
+    if errors.len() > 0 {
+        errors.sort_by(|a, b| a.0.cmp(&b.0));
+        return Err(errors.iter().map(|e| if e.0 == 0 { e.1.clone() } else { format!("line {}: {}", e.0, e.1) }).collect());
+    }
+    s.cues.sort_by(|a, b| a.at.total_cmp(&b.at));
+    s.shots.sort_by(|a, b| a.from.total_cmp(&b.from));
+    if s.length <= 0.0 {
+        s.length = s.shots.last().map_or(0.0, |k| k.to);
+    }
+    Ok(s)
+}
