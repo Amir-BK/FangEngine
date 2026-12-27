@@ -222,22 +222,25 @@ which is as far as the chunks are built with everything.
 - `groundcover::cover` asks once a chunk whether it is near a beach, not for each of 1,480 spots. It places the same plants (2,764 chunks compared, ten stretches of coast among them) in 34 to 60% of the time away from the coast. The
   plants without a scope gain as much.
 
-**Cost** (RTX 5080, 3840x2160, 4x MSAA, old and new drawing by turns in one run, medians of 100 to 860 undisturbed frames each):
+**Cost** (RTX 5080, 3840x2160, 4x MSAA, old and new drawing by turns in one run, medians of 190 to 810 undisturbed frames each; game as of `master` `6686872e`):
 
 | View | Times | GPU before, scene / frame, ms | Now | Triangles of plants |
 |---|---|---|---|---|
-| Open meadow, uphill, nothing but grass (the dearest found among 45 random places) | 4 | 3.85 / 5.39 | 4.53 / 6.10 | 0.9 M |
-| | 6 | 3.76 / 5.06 | 4.67 / 5.98 | 1.2 M |
-| | 8 | 3.90 / 4.93 | 4.76 / 5.82 | 1.2 M |
-| A slope with trees | 4 | 3.79 / 5.35 | 4.13 / 5.71 | 0.9 M |
-| | 8 | 3.72 / 4.71 | 4.06 / 5.07 | 0.9 M |
-| In a wood with ferns | 4 | 4.59 / 6.23 | 4.82 / 6.47 | 1.0 M |
-| | 8 | 4.22 / 5.36 | 4.72 / 5.87 | 1.3 M |
+| Open meadow, uphill, nothing but grass (the dearest found among 45 random places) | 4 | 3.98 / 5.54 | 4.71 / 6.31 | 0.9 M |
+| | 6 | 3.89 / 5.18 | 4.82 / 6.14 | 1.2 M |
+| | 8 | 3.99 / 5.04 | 4.88 / 5.96 | 1.2 M |
+| A slope with trees | 4 | 3.93 / 5.48 | 4.24 / 5.81 | 0.9 M |
+| | 8 | 3.83 / 4.82 | 4.17 / 5.19 | 0.9 M |
+| In a wood with ferns | 4 | 4.76 / 6.39 | 5.00 / 6.65 | 1.0 M |
+| | 8 | 4.34 / 5.49 | 4.84 / 6.00 | 1.3 M |
 
 For the 400 frames in which the plants are made the main thread needs 0.8 to 1.2 ms more a frame. After that no frame is long because of them: in four rounds of raising the scope, zooming, turning and lowering it no moment was dear in each.
 
 **What it does not do.** Beyond 440 m the ground is bare, as it was. Blades glitter more than bare ground: with the view turning a pixel a frame, 58, 68 and 87 of 1000 pixels of the open meadow change by more than 30 of 255 from one frame to
 the next at 4, 6 and 8 times (27, 19 and 19 before; the grass on foot 42); on the slope with trees it is as before. Like the plants on foot, they throw no shadows.
+
+**In play** whoever lies in a meadow is harder to find through the scope than on bare ground: of bodies 90 to 215 m away the grass hides a third to four fifths, of those who stand less than a tenth. That holds for the player alone.
+Computer players and zombies see as far as before, whatever grows there.
 
 Without a scope, over iron sights too, the pictures have the same bits as before: 884 frames of 13 walks on the RTX 5080, in a storm, in snow and at night among them, and 105 frames
 in worlds without an island.
