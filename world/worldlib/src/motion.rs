@@ -16,11 +16,11 @@ use survival::item;
 use survival::weapon;
 
 use crate::character::{wrap_angle, Character};
+use crate::reach::{self, Reach};
 use crate::rig::{self, Held};
 use crate::rigdata;
 use crate::strikes;
 use crate::survive::{Event, EventKind, BY_ANOTHER, SHUT_BY_ANOTHER};
-use crate::survive_held::{self, Reach};
 use crate::world::World;
 
 const SPINE0: usize = 1;
@@ -286,14 +286,14 @@ impl Motion {
 
 // The two ankles of a pose (model space) and the way each foot is turned.
 fn feet_of(skel: &Skeleton, pose: &Pose) -> [(Vec3, Quat); 2] {
-    [survive_held::bone_frame(skel, pose, LEGS[0][2]), survive_held::bone_frame(skel, pose, LEGS[1][2])]
+    [reach::bone_frame(skel, pose, LEGS[0][2]), reach::bone_frame(skel, pose, LEGS[1][2])]
 }
 
 // A leg bent so that the ankle is at `to`, the knee staying on the side it is on, the foot turned `turn`.
 fn leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], to: Vec3, turn: Quat) {
-    let (hip, _) = survive_held::bone_frame(skel, pose, bones[0]);
-    let (knee, _) = survive_held::bone_frame(skel, pose, bones[1]);
-    let (ankle, foot) = survive_held::bone_frame(skel, pose, bones[2]);
+    let (hip, _) = reach::bone_frame(skel, pose, bones[0]);
+    let (knee, _) = reach::bone_frame(skel, pose, bones[1]);
+    let (ankle, foot) = reach::bone_frame(skel, pose, bones[2]);
     let a = skel.rest_pos[bones[1]].length();
     let b = skel.rest_pos[bones[2]].length();
     let way = to - hip;
@@ -305,10 +305,10 @@ fn leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], to: Vec3, turn: Quat
     let pole = knee - (hip + ankle) * 0.5 + turn.rotate(Vec3::new(0.0, 0.0, 0.05));
     let side = (pole - u * pole.dot(u)).normalized();
     let new_knee = hip + u * x + side * h;
-    survive_held::point(skel, pose, bones[0], new_knee - hip, 1.0);
-    let (from, _) = survive_held::bone_frame(skel, pose, bones[1]);
-    survive_held::point(skel, pose, bones[1], hip + u * d - from, 1.0);
-    let parent = survive_held::bone_frame(skel, pose, bones[1]).1;
+    reach::point(skel, pose, bones[0], new_knee - hip, 1.0);
+    let (from, _) = reach::bone_frame(skel, pose, bones[1]);
+    reach::point(skel, pose, bones[1], hip + u * d - from, 1.0);
+    let parent = reach::bone_frame(skel, pose, bones[1]).1;
     pose.rot[bones[2]] = parent.conjugate().mul(turn.mul(foot)).normalized();
 }
 
@@ -622,14 +622,14 @@ impl Character {
             let as_made = feet_of(&self.skel, &p);
             p.root.y += CROUCH_LIFT * w;
             for i in 0..2 {
-                let (hip, _) = survive_held::bone_frame(&self.skel, &p, LEGS[i][0]);
+                let (hip, _) = reach::bone_frame(&self.skel, &p, LEGS[i][0]);
                 let (foot, _) = as_made[i];
                 let under = Vec3::new(foot.x, foot.y, hip.z + (foot.z - hip.z) * (1.0 - CROUCH_GATHER * w));
                 leg(&self.skel, &mut p, LEGS[i], under, about_y(0.0));
             }
             // the clips look at the ground; a sneaking person looks ahead
-            survive_held::turn(&self.skel, &mut p, NECK, about_x(-0.2 * w));
-            survive_held::turn(&self.skel, &mut p, HEAD, about_x(-0.2 * w));
+            reach::turn(&self.skel, &mut p, NECK, about_x(-0.2 * w));
+            reach::turn(&self.skel, &mut p, HEAD, about_x(-0.2 * w));
         } else {
             p.copy_from(&self.anim.pose);
         }
@@ -677,7 +677,7 @@ impl Character {
         self.gesture_body(&mut p);
         let mut held = None;
         if self.arms.on {
-            held = survive_held::pose_arms(&self.skel, &mut p, &self.arms, self.motion.rolls);
+            held = reach::pose_arms(&self.skel, &mut p, &self.arms, self.motion.rolls);
         }
         self.gesture_hands(&mut p);
         if self.arms.on {
@@ -702,7 +702,7 @@ impl Character {
                 }
             }
             let to = home + off + Vec3::new(0.0, f.ground + lift, forward[i]);
-            let (now, _) = survive_held::bone_frame(&self.skel, &p, LEGS[i][2]);
+            let (now, _) = reach::bone_frame(&self.skel, &p, LEGS[i][2]);
             if (to - now).length() > 0.002 || turned.abs() > 0.01 {
                 leg(&self.skel, &mut p, LEGS[i], to, about_y(turned));
             }
@@ -722,9 +722,9 @@ impl Character {
         let skel = &self.skel;
         let lean = m.lean * (1.0 - self.crouch * 0.6);
         if lean != 0.0 {
-            survive_held::turn(skel, p, SPINE0, about_x(lean * 0.55));
-            survive_held::turn(skel, p, SPINE2, about_x(lean * 0.45));
-            survive_held::turn(skel, p, NECK, about_x(-lean * 0.6));
+            reach::turn(skel, p, SPINE0, about_x(lean * 0.55));
+            reach::turn(skel, p, SPINE2, about_x(lean * 0.45));
+            reach::turn(skel, p, NECK, about_x(-lean * 0.6));
             p.root.z += lean * 0.12;
             p.root.y -= lean.abs() * 0.08;
         }
@@ -733,10 +733,10 @@ impl Character {
         let breath = sin(m.time * TWO_PI * 0.27) * (1.0 - fast) + sin(m.time * TWO_PI * 0.75) * fast;
         let deep = 0.016 + 0.05 * fast;
         let quiet = if self.speed < 3.0 { 1.0 } else { 0.35 };
-        survive_held::turn(skel, p, SPINE2, about_x(-breath * deep * quiet));
-        survive_held::turn(skel, p, NECK, about_x(breath * deep * 0.7 * quiet));
+        reach::turn(skel, p, SPINE2, about_x(-breath * deep * quiet));
+        reach::turn(skel, p, NECK, about_x(breath * deep * 0.7 * quiet));
         if fast > 0.01 {
-            survive_held::turn(skel, p, SPINE0, about_x(0.1 * fast * quiet)); // and stooped a little
+            reach::turn(skel, p, SPINE0, about_x(0.1 * fast * quiet)); // and stooped a little
         }
         let calm = m.calm;
         if calm > 0.001 {
@@ -745,14 +745,14 @@ impl Character {
             let side = shift.max(-1.0).min(1.0) * calm;
             p.root.x += 0.05 * side;
             p.root.y -= (0.012 + 0.012 * side.abs()) * calm;
-            survive_held::turn(skel, p, SPINE0, about_z(0.045 * side)); // the chest stays over the middle
+            reach::turn(skel, p, SPINE0, about_z(0.045 * side)); // the chest stays over the middle
             // a look to one side, then after a while to the other
             let t = m.time - (m.time / 11.0).floor() * 11.0;
             let look = pulse(t - 2.0, 0.6, 1.1, 0.7) - 0.8 * pulse(t - 7.0, 0.5, 0.9, 0.6);
             let look = if self.arms.on { look * 0.6 * (1.0 - self.arms.head.abs()).max(0.0) } else { look } * calm;
-            survive_held::turn(skel, p, SPINE1, about_y(look * 0.14));
-            survive_held::turn(skel, p, NECK, about_y(look * 0.3));
-            survive_held::turn(skel, p, HEAD, about_y(look * 0.36).mul(about_x(0.07 * look.abs())));
+            reach::turn(skel, p, SPINE1, about_y(look * 0.14));
+            reach::turn(skel, p, NECK, about_y(look * 0.3));
+            reach::turn(skel, p, HEAD, about_y(look * 0.36).mul(about_x(0.07 * look.abs())));
         }
     }
 
@@ -798,13 +798,13 @@ impl Character {
         // the trunk turns through it (the right shoulder comes forward with a turn to the left), leans and drives from the hips
         let (yaw, lean, drop, go) = (if jab { -0.16 } else { 0.32 }, 0.14, 0.05, 0.1);
         let twist = yaw * e;
-        survive_held::turn(skel, p, 0, about_y(twist * 0.5));
-        survive_held::turn(skel, p, SPINE1, about_y(twist * 0.4));
-        survive_held::turn(skel, p, NECK, about_y(-twist * 0.7));
-        survive_held::turn(skel, p, SPINE0, about_x(lean * e * 0.6));
-        survive_held::turn(skel, p, SPINE2, about_x(lean * e * 0.4));
-        survive_held::turn(skel, p, NECK, about_x(-lean * e * 0.6));
-        survive_held::turn(skel, p, HEAD, about_x(-lean * e * 0.4));
+        reach::turn(skel, p, 0, about_y(twist * 0.5));
+        reach::turn(skel, p, SPINE1, about_y(twist * 0.4));
+        reach::turn(skel, p, NECK, about_y(-twist * 0.7));
+        reach::turn(skel, p, SPINE0, about_x(lean * e * 0.6));
+        reach::turn(skel, p, SPINE2, about_x(lean * e * 0.4));
+        reach::turn(skel, p, NECK, about_x(-lean * e * 0.6));
+        reach::turn(skel, p, HEAD, about_x(-lean * e * 0.4));
         p.root.y -= drop * e;
         p.root.z += go * e;
         // a step into it, with the foot across from the striking hand, if the legs are not busy
@@ -826,10 +826,10 @@ impl Character {
             return;
         }
         let skel = &self.skel;
-        survive_held::turn(skel, p, SPINE1, about_x(-0.09 * e));
-        survive_held::turn(skel, p, SPINE2, about_y(-0.16 * e).mul(about_x(-0.11 * e)));
-        survive_held::turn(skel, p, NECK, about_y(0.1 * e).mul(about_x(0.1 * e)));
-        survive_held::turn(skel, p, HEAD, about_x(-0.07 * e));
+        reach::turn(skel, p, SPINE1, about_x(-0.09 * e));
+        reach::turn(skel, p, SPINE2, about_y(-0.16 * e).mul(about_x(-0.11 * e)));
+        reach::turn(skel, p, NECK, about_y(0.1 * e).mul(about_x(0.1 * e)));
+        reach::turn(skel, p, HEAD, about_x(-0.07 * e));
         p.root.z -= 0.04 * e;
     }
 
@@ -853,11 +853,11 @@ impl Character {
             p.layer(&c, &UPPER, e);
             // bent away from it, the shoulder on that side going back
             let (front, side) = (h.from.z, h.from.x);
-            survive_held::turn(skel, p, SPINE0, about_x(-0.2 * front * e).mul(about_z(0.2 * side * e)));
-            survive_held::turn(skel, p, SPINE2, about_y(-0.42 * side * e).mul(about_x(-0.2 * front * e)).mul(about_z(0.12 * side * e)));
-            survive_held::turn(skel, p, HEAD, about_x(-0.26 * front * e).mul(about_z(0.22 * side * e)));
-            survive_held::turn(skel, p, ARM_L[0], about_z(0.35 * e));
-            survive_held::turn(skel, p, ARM_R[0], about_z(-0.35 * e));
+            reach::turn(skel, p, SPINE0, about_x(-0.2 * front * e).mul(about_z(0.2 * side * e)));
+            reach::turn(skel, p, SPINE2, about_y(-0.42 * side * e).mul(about_x(-0.2 * front * e)).mul(about_z(0.12 * side * e)));
+            reach::turn(skel, p, HEAD, about_x(-0.26 * front * e).mul(about_z(0.22 * side * e)));
+            reach::turn(skel, p, ARM_L[0], about_z(0.35 * e));
+            reach::turn(skel, p, ARM_R[0], about_z(-0.35 * e));
             // and knocked off the spot, the knees giving
             p.root.x -= side * 0.11 * e;
             p.root.z -= front * 0.11 * e;
@@ -865,8 +865,8 @@ impl Character {
         }
         let w = pulse(m.wince, 0.15, 0.1, 0.4);
         if w > 0.0 {
-            survive_held::turn(skel, p, SPINE2, about_x(0.1 * w));
-            survive_held::turn(skel, p, HEAD, about_x(0.16 * w));
+            reach::turn(skel, p, SPINE2, about_x(0.1 * w));
+            reach::turn(skel, p, HEAD, about_x(0.16 * w));
         }
     }
 
@@ -887,9 +887,9 @@ impl Character {
             Gesture::Take | Gesture::Work => {
                 let to = self.to_model(m.at[0], m.at[1], m.at[2]);
                 let turn = atan2(to.x, to.z.max(0.1)).max(-0.8).min(0.8);
-                survive_held::turn(skel, p, SPINE1, about_y(turn * 0.4 * e));
-                survive_held::turn(skel, p, SPINE2, about_y(turn * 0.4 * e));
-                survive_held::turn(skel, p, NECK, about_y(turn * 0.2 * e));
+                reach::turn(skel, p, SPINE1, about_y(turn * 0.4 * e));
+                reach::turn(skel, p, SPINE2, about_y(turn * 0.4 * e));
+                reach::turn(skel, p, NECK, about_y(turn * 0.2 * e));
                 let h = self.gesture_height();
                 if m.gesture == Gesture::Take {
                     // 1: on the floor, a crouch; 0: from table height on, a lean
@@ -899,9 +899,9 @@ impl Character {
                     p.root.y -= 0.48 * deep * e * stand;
                     p.root.z -= 0.04 * deep * e * stand;
                     let bend = 0.22 + 0.8 * deep;
-                    survive_held::turn(skel, p, SPINE0, about_x(bend * 0.6 * e * walking));
-                    survive_held::turn(skel, p, SPINE2, about_x(bend * 0.4 * e * walking));
-                    survive_held::turn(skel, p, NECK, about_x(-0.2 * e));
+                    reach::turn(skel, p, SPINE0, about_x(bend * 0.6 * e * walking));
+                    reach::turn(skel, p, SPINE2, about_x(bend * 0.4 * e * walking));
+                    reach::turn(skel, p, NECK, about_x(-0.2 * e));
                     if deep < 0.5 && h < 1.3 {
                         let mut c = Pose::new(rigdata::BONES);
                         self.clips[rigdata::CLIP_PICK_UP].sample_once(m.gesture_t * 1.9, &mut c);
@@ -910,16 +910,16 @@ impl Character {
                 }
             }
             Gesture::Stow => {
-                survive_held::turn(skel, p, HEAD, about_x(0.2 * e));
+                reach::turn(skel, p, HEAD, about_x(0.2 * e));
             }
             Gesture::Eat => {
                 let swallow = e * (0.8 + 0.2 * sin(m.gesture_t * 9.0));
-                survive_held::turn(skel, p, NECK, about_x(-0.1 * swallow));
-                survive_held::turn(skel, p, HEAD, about_x(-0.22 * swallow));
+                reach::turn(skel, p, NECK, about_x(-0.1 * swallow));
+                reach::turn(skel, p, HEAD, about_x(-0.22 * swallow));
             }
             Gesture::Bandage => {
-                survive_held::turn(skel, p, SPINE2, about_x(0.12 * e));
-                survive_held::turn(skel, p, HEAD, about_x(0.3 * e));
+                reach::turn(skel, p, SPINE2, about_x(0.12 * e));
+                reach::turn(skel, p, HEAD, about_x(0.3 * e));
             }
             Gesture::None => {}
         }
@@ -933,8 +933,8 @@ impl Character {
         }
         let e = m.gesture_weight();
         let skel = &self.skel;
-        let shoulder_l = survive_held::bone_frame(skel, p, ARM_L[0]).0;
-        let shoulder_r = survive_held::bone_frame(skel, p, ARM_R[0]).0;
+        let shoulder_l = reach::bone_frame(skel, p, ARM_L[0]).0;
+        let shoulder_r = reach::bone_frame(skel, p, ARM_R[0]).0;
         let middle = (shoulder_l + shoulder_r) * 0.5;
         let out = Vec3::new(0.7, -1.0, -0.25);
         let (to, hand) = match m.gesture {
@@ -949,7 +949,7 @@ impl Character {
                 (Vec3::new(0.24, middle.y - 0.5, -0.02), Vec3::new(0.1, -1.0, 0.1).normalized())
             }
             Gesture::Eat => {
-                let head = survive_held::bone_frame(skel, p, HEAD).0;
+                let head = reach::bone_frame(skel, p, HEAD).0;
                 (head + Vec3::new(0.03, -0.01, 0.13), Vec3::new(-0.5, 0.75, -0.2).normalized())
             }
             Gesture::Bandage => {
@@ -958,7 +958,7 @@ impl Character {
                 let arm = middle + Vec3::new(0.02, -0.24, 0.3);
                 let wound = arm + Vec3::new(-0.06 + 0.03 * sin(a * 0.5), 0.09 * sin(a), 0.09 * cos(a));
                 let r = Reach { grip: wound - middle, hand: Vec3::new(0.9, -0.1, 0.3).normalized(), pole: Vec3::new(-0.7, -1.0, -0.25), palm: Vec3::ZERO };
-                survive_held::arm(skel, p, ARM_R, middle, r, e);
+                reach::arm(skel, p, ARM_R, middle, r, e);
                 (arm, Vec3::new(-0.9, 0.05, 0.4).normalized())
             }
             Gesture::None => {
@@ -967,6 +967,6 @@ impl Character {
         };
         // `to` is where the middle of the fist goes
         let r = Reach { grip: to - middle, hand: if hand.length_sq() > 0.0001 { hand } else { Vec3::new(0.0, 0.0, 1.0) }, pole: out, palm: Vec3::ZERO };
-        survive_held::arm(skel, p, ARM_L, middle, r, e);
+        reach::arm(skel, p, ARM_L, middle, r, e);
     }
 }

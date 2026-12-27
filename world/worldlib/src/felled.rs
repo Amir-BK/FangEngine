@@ -7,7 +7,7 @@
 use worldgen::edits;
 
 use crate::breakwall::removals_of;
-use crate::cardrive::can_give;
+use crate::carbox::can_give;
 use crate::obstacle::Obstacle;
 use crate::world::{World, WASHING_R};
 
