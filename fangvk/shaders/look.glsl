@@ -182,8 +182,9 @@ vec3 lk_green(vec3 c) {
 vec3 lk_ground(vec3 c, vec2 p, float pixel) {
     float green = clamp((c.g - max(c.r, c.b)) * 14.0, 0.0, 1.0);
     c = lk_green(c);
-    float a = mix(0.5, lk_noise(p, 0.125), clamp(1.6 - 0.4 * pixel, 0.0, 1.0));
-    float b = mix(0.5, lk_noise(p + 5.0, 0.5), clamp(1.6 - 1.6 * pixel, 0.0, 1.0));
+    vec2 w = p + (vec2(lk_noise(p + 13.0, 0.125), lk_noise(p + 29.0, 0.125)) - 0.5) * 1.6;
+    float a = mix(0.5, lk_noise(mat2(2.0, 1.0, -1.0, 2.0) * w, 0.0625), clamp(1.6 - 0.4 * pixel, 0.0, 1.0));
+    float b = mix(0.5, lk_noise(mat2(1.0, -2.0, 2.0, 1.0) * w + 5.0, 0.25), clamp(1.6 - 1.6 * pixel, 0.0, 1.0));
     c *= 0.80 + 0.22 * a + 0.18 * b;
     return mix(c, c * vec3(1.14, 1.02, 0.66), green * 0.45 * (0.6 * b + 0.4 * a));
 }
@@ -265,6 +266,33 @@ vec3 lk_water_normal(vec2 p, float t, float pixel, out float lost) {
 // The sky as the water mirrors it: the sky of lk_sky with the clouds, which are what shows the water to be a mirror.
 vec3 lk_water_sky(vec3 r, vec3 l, vec3 at) {
     vec3 col = lk_sky(r, l);
+#ifdef LK_TIME
+    if (day.moon.w > 0.0 && r.y > 0.02) {
+        vec3 s = lk_among_stars(r);
+        float off = dot(s, vec3(-0.8677, -0.1981, 0.4560));
+        float heart = dot(s, vec3(-0.0550, -0.8734, -0.4839));
+        float wide = mix(0.08, 0.17, smoothstep(0.0, 1.0, heart));
+        float way = exp(-off * off / (wide * wide)) * (0.30 + 0.70 * smoothstep(-0.4, 1.0, heart));
+        vec3 night_ref = vec3(0.0);
+        if (way > 0.02) {
+            float cl = 0.65 * lk_noise3(s * 6.0 + 40.0) + 0.35 * lk_noise3(s * 15.0 + 80.0);
+            night_ref += mix(vec3(0.075, 0.095, 0.155), vec3(0.170, 0.150, 0.155), smoothstep(0.2, 1.0, heart)) * ((way - 0.02) * (0.14 + 1.4 * cl * cl));
+        }
+        for (int i = 0; i < LK_STARS; i++) {
+            vec3 to = r - day.star[i].xyz;
+            float d2 = dot(to, to);
+            if (d2 < 3.6e-5) {
+                float w = day.star[i].w;
+                vec3 tint = w >= 4.0 ? vec3(0.70, 0.84, 1.15) : w >= 2.0 ? vec3(1.15, 0.72, 0.48) : vec3(1.0, 0.96, 0.90);
+                float b = w >= 4.0 ? w - 4.0 : w >= 2.0 ? w - 2.0 : w;
+                float sr = sqrt(d2) / (0.0022 + 0.0018 * b);
+                night_ref += tint * (smoothstep(1.0, 0.25, sr) * (0.40 + 1.8 * b));
+            }
+        }
+        night_ref += lk_faint_stars(s, 170.0, 0.6 * way, r.y) * 0.75;
+        col += night_ref * (day.moon.w * smoothstep(0.02, 0.22, r.y) * (1.0 - 0.35 * day.heaven.y * day.amb_side.w));
+    }
+#endif
     float a;
     if (lk.vol.w > 0.0) {
         vec2 q = at.xz + lk.vol.xy + r.xz * ((lk.vol.z - at.y) / max(r.y, 0.02));
@@ -289,6 +317,19 @@ vec3 lk_water_through(float path) {
     return exp(vec3(-0.017, -0.0058, -0.0044) * path);
 }
 
+// Animated shallow-water caustics: two scrolling ridge-noise nets, band-limited by pixel size and depth (game units).
+float lk_caustics(vec2 p, float t, float depth, float pixel) {
+    float fade = smoothstep(2.0, 22.0, depth) * (1.0 - smoothstep(100.0, 280.0, depth)) * clamp(1.6 - 3.2 * pixel * 2.0, 0.0, 1.0);
+    if (fade <= 0.0) {
+        return 0.0;
+    }
+    float a = 1.0 - abs(2.0 * lk_noise(mat2(2.0, 1.0, -1.0, 2.0) * p + vec2(0.1875, -0.125) * t, 0.5) - 1.0);
+    float b = 1.0 - abs(2.0 * lk_noise(mat2(1.0, -2.0, 2.0, 1.0) * p + vec2(-0.125, 0.1875) * t + 7.0, 0.5) - 1.0);
+    float a3 = a * a * a;
+    float b3 = b * b * b;
+    return fade * clamp(a3 * b3 * 2.2 + 0.18 * (a3 + b3), 0.0, 1.2);
+}
+
 // What is seen of something `depth` units under the still level: its own light `seen` (linear) after the way down to it and up to
 // the eye (`down` is how steeply one looks), and what the water itself sends on that way, `light` being what falls on the surface.
 vec3 lk_water_under(vec3 seen, float depth, float down, vec3 light) {
@@ -308,7 +349,9 @@ vec3 lk_water_glint(vec3 n, vec3 view, vec3 l, float sun, float lost) {
     vec3 h = normalize(l - view);
     float gloss = mix(1500.0, 110.0, lost);
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(-view, h), 0.0), 5.0);
-    return lk_sun(l) * (sun * f * (gloss + 8.0) * mix(0.016, 0.045, lost) * pow(max(dot(n, h), 0.0), gloss));
+    float nh = max(dot(n, h), 0.0);
+    float spark = (1.0 - lost) * pow(nh, 2600.0) * 1.8;
+    return lk_sun(l) * (sun * f * ((gloss + 8.0) * mix(0.016, 0.045, lost) * pow(nh, gloss) + spark));
 }
 
 // The light of a water surface at `at` seen along `view`: the colour from below, the sky's reflection by the angle, and the sun's

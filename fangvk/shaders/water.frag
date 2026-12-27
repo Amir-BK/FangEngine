@@ -71,6 +71,8 @@ float foam_cover(vec2 p, float t, float thick, float pixel) {
         float big = lace(p + 0.30 * warp + vec2(0.0625, 0.0) * t, 4.0);
         float fine = lace(p - 0.20 * warp + vec2(0.0, 0.0625) * t, 16.0);
         float wall = mix(big, fine, 0.35);
+        float bubbles = (lk_noise(p - vec2(0.0625, 0.0625) * t, 16.0) - 0.5) * clamp(1.6 - 3.2 * pixel * 16.0, 0.0, 1.0);
+        wall += 0.08 * bubbles;
         float near = smoothstep(-0.06, 0.06, thick * thick * 0.95 + thick * 0.12 - wall - 0.03);
         white = mix(near * min(0.55 + thick, 1.0), white, far);
     }
@@ -293,6 +295,16 @@ void main() {
     } else {
         foam = (thick > 0.02 && there > 0.0) ? foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there : 0.0;
     }
+    // distant coastal surf ribbons stay readable from the air without Voronoi lace()
+    if (sea && s > -20.0 && s < 420.0 && dist > 150.0) {
+        float far_w = smoothstep(150.0, 320.0, dist) * (1.0 - smoothstep(850.0, 1150.0, dist));
+        float phase_f = sf_phase(p, s, t);
+        float ff = fract(phase_f);
+        float fsize = sf_size(p, int(floor(phase_f)));
+        float ribbon = smoothstep(0.90, 0.99, ff) * smoothstep(420.0, 90.0, s) * smoothstep(-10.0, 20.0, s) * fsize;
+        float shore_line = exp(-abs(s - 8.0) / 28.0) * 0.55;
+        foam = max(foam, max(ribbon * 0.72, shore_line) * far_w * there);
+    }
 
     // ---- the surface ----
     float lost;
@@ -328,6 +340,9 @@ void main() {
     through *= mix(vec3(1.0), vec3(0.72, 0.83, 0.88), face);
     // wet sand is darker, under the sheet too
     vec3 wetted = mix(vec3(1.0), vec3(0.60, 0.60, 0.59), wet * (1.0 - smoothstep(2.0, 22.0, below)));
+    if (fresh) {
+        wetted *= 1.0 - 0.16 * exp(-max(shore, 0.0) / 14.0) * (1.0 - farness);
+    }
     // far off over deep water nothing is seen through it, and the bed behind it may not be loaded yet: it is its own colour, not what is there
     float alone = fresh ? 0.0 : smoothstep(45.0, 75.0, dist) * smoothstep(500.0, 1200.0, below / max(down, 0.02));
     vec3 keep = through * (1.0 - foam) * (1.0 - alone);
@@ -345,14 +360,27 @@ void main() {
     vec3 sky = lk_water_sky(r, l, w);
     vec3 glint = sun > 0.0 ? lk_water_glint(n, view, l, sun, lost) : vec3(0.0);
     vec3 bed = lk_water_bed(p, pixel) * falls;
+    if (fresh && below < 280.0) {
+        bed += lk_sun(l) * (max(l.y, 0.0) * sun) * vec3(0.50, 0.72, 0.65) * (0.45 * lk_caustics(p - l.xz * (below * 0.01 / max(l.y, 0.25)), t, below, pixel));
+    }
     vec3 seen = fresh ? bed : lk_water_under(bed, below, down, falls); // what is behind, about
     vec3 own = vec3(0.0);
     if (fresh) {
         vec3 tint = mix(lk_water_albedo(0.0), lk_water_albedo(1.0), smoothstep(10.0, 220.0, below));
         own = tint * falls * (1.0 - lk_water_through(below * (1.0 + 0.8 / max(down, 0.32)))) * (1.0 - farness);
     }
-    vec3 deep = lk_water_albedo(0.3 + 0.7 * smoothstep(80.0, 600.0, shore)) * falls * farness; // as far.frag has it
+    vec3 deep_col = lk_water_albedo(0.3 + 0.7 * smoothstep(80.0, 600.0, shore));
+    if (!fresh && shore < 450.0) {
+        deep_col = mix(deep_col, vec3(0.18, 0.62, 0.60) * 0.82, smoothstep(450.0, 20.0, shore) * smoothstep(0.02, 0.25, l.y));
+    }
+    vec3 deep = deep_col * falls * farness; // as far.frag has it
     vec3 lit = through * seen * wetted + (1.0 - mirrored) * (own + deep) + mirrored * sky + glint;
+    if (runs) {
+        lit = mix(lit, vec3(0.28, 0.68, 0.70) * falls, 0.38 * clamp(v_flow.z, 0.0, 1.0) * (1.0 - foam));
+        if (falling > 0.0) {
+            lit += lk_sun(l) * (sun * 0.32 * falling * pow(max(dot(view, l), 0.0), 3.0));
+        }
+    }
     vec3 white = vec3(0.80, 0.84, 0.83) * falls;
     lit = mix(lit, white, foam);
     float fs = pc.offset_fog_start.w;
