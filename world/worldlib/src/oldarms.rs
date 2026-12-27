@@ -83,8 +83,6 @@ fn nail_bat(b: &mut Batch, f: &Local) {
     for (p, q) in [([8.4f32, 1.3f32, -3.8f32], [8.8f32, 1.5f32, 3.8f32]), ([11.2, 1.0, -2.6], [10.6, 3.4, 1.5]), ([12.8, 3.2, -2.1], [13.4, 0.7, 3.0])] {
         let (p, q) = (f.at(p[0], p[1], p[2]), f.at(q[0], q[1], q[2]));
         link(b, p, q, 0.24, 0.24, iron);
-        let along = (q - p).normalized();
-        link(b, p - along * 0.003, p, 0.55, 0.55, iron.scaled(0.8));
     }
 }
 
@@ -100,7 +98,7 @@ fn suppressor(b: &mut Batch, f: &Local) {
         tube(b, f, a, a + 0.25, h, 0.0, 0.82, 0.82, GUNMETAL);
     }
     // the hole at its mouth
-    tube(b, f, -4.45, -4.3, h, 0.0, 0.5, 0.5, BLACK.scaled(0.55));
+    tube(b, f, -4.45, -4.3, h, 0.0, 0.5, 0.5, BLACK);
 }
 
 // One made at home: a tin, and a narrower one not quite in line with it, held by brown tape.
@@ -110,7 +108,7 @@ fn muffler(b: &mut Batch, f: &Local) {
     b.mat = MAT_ENAMEL;
     tube(b, f, -3.7, 0.3, 1.6, 0.0, 1.55, 1.45, tin);
     tube(b, f, 0.3, 3.7, 1.5, 0.15, 1.15, 1.25, tin.scaled(0.9));
-    tube(b, f, 3.7, 3.95, 1.5, 0.15, 0.55, 0.55, BLACK.scaled(0.6));
+    tube(b, f, 3.7, 3.95, 1.5, 0.15, 0.55, 0.55, BLACK);
     tube(b, f, -3.95, -3.7, 1.6, 0.0, 1.0, 1.0, Color::rgb(126, 92, 70));
     b.mat = MAT_PLAIN;
     tube(b, f, -2.7, -1.6, 1.62, 0.0, 1.7, 1.7, tape);
@@ -152,7 +150,6 @@ fn scope(b: &mut Batch, f: &Local) {
     tube(b, f, -3.4, 3.2, h, 0.0, 0.85, 0.85, GUNMETAL);
     tube(b, f, 3.2, 5.0, h, 0.0, 0.75, 1.38, BLACK);
     tube(b, f, 5.0, 6.8, h, 0.0, 1.4, 1.4, BLACK.scaled(1.06));
-    tube(b, f, 1.9, 2.6, h, 0.0, 0.98, 0.98, STEEL);
     block(b, f, [-2.5, -1.8], [-0.95, 0.95], [0.5, 2.2], STEEL);
     block(b, f, [-0.7, 0.6], [-0.65, 0.65], [1.9, 2.6], GUNMETAL);
     link(b, f.at(-0.05, 2.5, 0.0), f.at(-0.05, 3.3, 0.0), 0.55, 0.55, BLACK);

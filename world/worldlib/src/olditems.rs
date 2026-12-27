@@ -626,10 +626,10 @@ fn twine(b: &mut Batch, f: &Local) {
     let cord = Color::rgb(166, 146, 106);
     turned(b, f, &[
         ([3.6, 0.0], [3.6, 0.8], card, MAT_PLAIN),
+        ([3.6, 0.8], [2.6, 0.8], card.scaled(1.15), MAT_PLAIN),
         ([2.6, 0.8], [3.3, 2.3], cord.scaled(0.86), MAT_PLAIN),
         ([3.3, 2.3], [3.0, 3.6], cord, MAT_PLAIN),
-        ([3.0, 3.6], [2.4, 6.0], cord.scaled(1.06), MAT_PLAIN),
-        ([2.4, 6.0], [2.4, 6.6], card.scaled(0.8), MAT_PLAIN),
+        ([3.0, 3.6], [2.4, 6.6], cord.scaled(1.06), MAT_PLAIN),
         ([3.6, 6.6], [3.6, 7.4], card, MAT_PLAIN),
     ], 9, 0, 0, card);
     lid(b, f, 3.6, 7.4, card.scaled(1.18), MAT_PLAIN);
@@ -736,8 +736,7 @@ fn fire_bottle(b: &mut Batch, f: &Local) {
     }
 }
 
-// A field flask in its worn cover. A strip of the cover is cut away, and how high the water stands behind it is how full it is; an empty one
-// has its cap off.
+// A field flask in its worn cover. How high the blue band round it goes is how full it is; an empty one has its cap off.
 fn canteen(b: &mut Batch, f: &Local, water: f32) {
     let cover = Color::rgb(104, 104, 76);
     let wet = Color::rgb(96, 128, 146);
@@ -752,7 +751,7 @@ fn canteen(b: &mut Batch, f: &Local, water: f32) {
         ([4.6, 6.8], [1.5, 9.0], cover.scaled(1.1), MAT_PLAIN),
     ], 9, 0, 0, cover);
     turned(b, f, &[([1.4, 8.9], [1.4, 10.0], TIN, MAT_ENAMEL)], 9, 0, 0, TIN);
-    lid(b, f, 1.4, 10.0, if water > 0.0 { TIN } else { DARK.scaled(0.6) }, MAT_ENAMEL);
+    lid(b, f, 1.4, 10.0, if water > 0.0 { TIN } else { DARK }, MAT_ENAMEL);
     // the cover's flap with its snap, on both faces
     for s in [-1.0f32, 1.0] {
         quad_pts(b, f.at(-1.0, 6.2, s * 3.5), f.at(1.0, 6.2, s * 3.5), f.at(1.0, 8.0, s * 2.45), f.at(-1.0, 8.0, s * 2.45), f.at(0.0, 7.0, 0.0), cover.scaled(0.66));
