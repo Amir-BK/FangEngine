@@ -3,6 +3,10 @@
 //   furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH [FLOOR]]   the house of that plan seed: all storeys side by side, or one
 //   furnishview kind NAME N [PITCH [FLOOR]]                       the Nth sample of a kind of building (worldlib's samples.rs; roomcheck prints both)
 //   furnishview row HOUSE [PITCH]                               every kind of piece in rows, in the colours of house HOUSE
+//   furnishview close KIND HOUSE [SIZE [TINT [PITCH]]]          one piece from the front, from both sides at an angle and nearly from the side, large;
+//                                                               KIND is its number (worldgen's furnish.rs), SIZE the Nth of its sizes (from 0)
+//   furnishview count                                           no picture: triangles of every kind in both looks, and any vertex outside its box
+// The word `rich` anywhere draws the richer look (Pal::dress, as the game in the renderer has it).
 // From Git Bash (build first: bash tools/wsl.sh EXAMPLES=furnishview tools/build-rustc.sh):
 //   MSYS_NO_PATHCONV=1 node bridge/snapshot.mjs --frames 1 --out build/p.png -- wsl -d rattle -u root -- /mnt/.../build/furnishview-rustc plan 7 3 2 800 560
 // Walls are cut low (the back one of the house is left higher) so that one sees in.
@@ -13,13 +17,13 @@ use fang::host::Host;
 use fang::math::{Quat, Vec3, PI};
 use fang::render::Renderer;
 use worldgen::furnish::{
-    floor_geo, furnish, kind_name, Piece, Rect, KINDS, OF_SEED,
+    floor_geo, furnish, kind_name, Piece, Rect, KINDS, OF_SEED, SIZES,
 };
 use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::houseplanner::house_plan;
 use worldgen::terrain::HOME_STOREY;
-use worldlib::furniture::{add_piece, Place};
+use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, piece_box, Place};
 use worldlib::gfx::Pal;
 use worldlib::housewalk::{PlanSlot, GROUND_UP};
 use worldlib::samples::{inside, samples};
@@ -159,6 +163,97 @@ fn sizes(kind: u8) -> (f64, f64, f64, f64) {
     S[kind as usize]
 }
 
+fn piece_of(kind: u8, size: (f64, f64, f64), base: f64, x: f64, y: f64, house: u32, tint: u32) -> Piece {
+    Piece { kind: kind, floor: 0, room: 0, x: x, y: y, hx: size.0 * 0.5, hy: size.1 * 0.5, base: base, height: size.2, turn: 0, blocks: true, house: house, tint: tint, state: OF_SEED }
+}
+
+fn sizes_of(kind: u8) -> Vec<(f64, f64, f64)> {
+    SIZES.iter().filter(|s| s.0 == kind).map(|s| (s.1, s.2, s.3)).collect()
+}
+
+// How far the furthest vertex of a mesh is outside the piece's box, in game units.
+fn outside(b: &Batch, p: &Piece) -> f64 {
+    let q = piece_box(p, HOME_STOREY);
+    let mut most = 0.0f64;
+    for v in b.positions.iter() {
+        let (x, h, y) = (v.x as f64 * 100.0, v.y as f64 * 100.0, v.z as f64 * 100.0);
+        most = most.max(q.x0 - x).max(x - q.x1).max(q.y0 - y).max(y - q.y1).max(q.z0 - h).max(h - q.z1);
+    }
+    most
+}
+
+// The most triangles of a kind over its sizes, houses and tints (shut; and hollow with its fronts shut), and how far anything is outside.
+// Flat things may stick out by less than 0.4.
+fn count_kind(pal: &Pal, kind: u8) -> (usize, usize, f64) {
+    let (mut shut, mut open, mut out) = (0, 0, 0.0f64);
+    for size in sizes_of(kind) {
+        for house in 0..24u32 {
+            for tint in 0..16u32 {
+                let p = piece_of(kind, size, 0.0, 0.0, 0.0, house, tint);
+                let mut b = Batch::new();
+                add_piece(&mut b, &p, &Place::flat(), pal);
+                shut = shut.max(b.triangle_count());
+                out = out.max(outside(&b, &p));
+                if opens(kind) {
+                    let mut b = Batch::new();
+                    add_hollow(&mut b, &p, &Place::flat(), pal);
+                    add_fronts(&mut b, &p, &Place::flat(), pal, 0.0, 0);
+                    open = open.max(b.triangle_count());
+                    out = out.max(outside(&b, &p));
+                }
+            }
+        }
+    }
+    (shut, open, out)
+}
+
+fn count() {
+    let plain = Pal::new();
+    let mut rich = Pal::new();
+    rich.dress(true);
+    let (mut sum0, mut sum1) = (0, 0);
+    println!("{:<14} {:>5} {:>5} | {:>5} {:>5} | {:>5} {:>5} | out", "kind", "row", "rich", "max", "rich", "open", "rich");
+    for kind in 0..KINDS as u8 {
+        let (w, d, h, base) = sizes(kind);
+        let p = piece_of(kind, (w, d, h), base, 0.0, 0.0, 3, 3 * 31 + kind as u32);
+        let mut b = Batch::new();
+        add_piece(&mut b, &p, &Place::flat(), &plain);
+        let r0 = b.triangle_count();
+        let mut b = Batch::new();
+        add_piece(&mut b, &p, &Place::flat(), &rich);
+        let r1 = b.triangle_count();
+        sum0 += r0;
+        sum1 += r1;
+        let a = count_kind(&plain, kind);
+        let c = count_kind(&rich, kind);
+        println!("{:<14} {:>5} {:>5} | {:>5} {:>5} | {:>5} {:>5} | {:.2}", kind_name(kind), r0, r1, a.0, c.0, a.1, c.1, c.2);
+    }
+    println!("{:<14} {:>5} {:>5}", "row sum", sum0, sum1);
+}
+
+// One piece four times on a floor, two behind two: from the front, at an angle from either side and nearly from the side. Returns how wide
+// and deep that floor is and how high the piece.
+fn draw_close(b: &mut Batch, pal: &Pal, kind: u8, house: u32, size: usize, tint: u32) -> (f64, f64, f64) {
+    let all = sizes_of(kind);
+    let (w, d, h) = all[size % all.len()];
+    let reach = (w * w + d * d).sqrt();
+    let (cell_x, cell_y) = (reach * 0.98 + 2.0, reach.max(h) * 1.02 + 2.0);
+    const TURNS: [f64; 4] = [0.0, 35.0, -40.0, 80.0];
+    for i in 0..4 {
+        let (cx, cy) = ((i % 2) as f64 * cell_x + cell_x * 0.5, (i / 2) as f64 * cell_y + cell_y * 0.5);
+        let a = (TURNS[i] as f32) * PI / 180.0;
+        let (ca, sa) = (fang::math::cos(a) as f64, fang::math::sin(a) as f64);
+        let at = Place { x: cx, y: cy, ux: ca, uy: sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
+        let p = piece_of(kind, (w, d, h), 0.0, 0.0, 0.0, house, tint);
+        add_piece(b, &p, &at, pal);
+    }
+    let (sx, sy) = (cell_x * 2.0, cell_y * 2.0);
+    let q = [pt(0.0, -0.15, 0.0), pt(sx, -0.15, 0.0), pt(sx, -0.15, sy), pt(0.0, -0.15, sy)];
+    b.mat = MAT_PLAIN;
+    quad_pts(b, q[0], q[1], q[2], q[3], pt(sx * 0.5, -10.0, sy * 0.5), pal.hex(0x8d897e));
+    (sx, sy, h)
+}
+
 fn draw_row(b: &mut Batch, pal: &Pal, house: u32) -> (f64, f64) {
     let per_row = 7;
     for kind in 0..KINDS {
@@ -196,20 +291,39 @@ fn draw_fittings(b: &mut Batch, all: &Batch, s: &HouseSpec, k: usize, ox: f64) {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    let rich = args.iter().any(|a| a == "rich");
+    args.retain(|a| a != "rich");
+    if args.len() > 1 && args[1] == "count" {
+        count();
+        return;
+    }
+    let close = args.len() > 1 && args[1] == "close";
     let mut num: Vec<f64> = Vec::new();
     let kind = args.len() > 3 && args[1] == "kind";
     for a in args.iter().skip(if kind { 3 } else { 2 }) {
         num.push(a.parse().expect("a number"));
     }
     let row = args.len() > 1 && args[1] == "row";
-    if !kind && !(row && num.len() >= 1) && !(args.len() > 1 && args[1] == "plan" && num.len() >= 5) {
-        eprintln!("usage: furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH] | furnishview kind NAME N [PITCH [FLOOR]] | furnishview row HOUSE [PITCH]");
+    if !kind && !(row && num.len() >= 1) && !(close && num.len() >= 2) && !(args.len() > 1 && args[1] == "plan" && num.len() >= 5) {
+        eprintln!("usage: furnishview plan SEED MODULES STOREYS WIDTH DEPTH [PITCH] | furnishview kind NAME N [PITCH [FLOOR]] | furnishview row HOUSE [PITCH] | furnishview close KIND HOUSE [SIZE [TINT [PITCH]]] | furnishview count, and the word rich");
         std::process::exit(2);
     }
-    let pal = Pal::new();
+    let mut pal = Pal::new();
+    if rich {
+        pal.dress(true);
+    }
     let mut b = Batch::new();
     b.mat = MAT_PLAIN;
+    if close {
+        let get = |i: usize, or: f64| if num.len() > i { num[i] } else { or };
+        let house = num[1] as u32;
+        let kind = num[0] as u8;
+        let (span_x, span_y, high) = draw_close(&mut b, &pal, kind, house, get(2, 0.0) as usize, get(3, (house * 31 + kind as u32) as f64) as u32);
+        b.finish();
+        show(&b, span_x, span_y, high, get(4, 28.0) as f32);
+        return;
+    }
     let (span_x, span_y, pitch) = if row {
         let (w, d) = draw_row(&mut b, &pal, num[0] as u32);
         (w, d, if num.len() > 1 { num[1] } else { 32.0 })
@@ -240,6 +354,37 @@ fn main() {
     };
     b.finish();
     eprintln!("triangles {}", b.triangle_count());
+    look(&b, span_x, span_y, pitch as f32);
+}
+
+// The close views, seen from the front and above, filling the picture.
+fn show(b: &Batch, span_x: f64, span_y: f64, high: f64, pitch: f32) {
+    let mut r = Renderer::new(W, H);
+    r.light_dir = Vec3::new(-0.35, 0.8, 0.5);
+    r.ambient = 0.45;
+    r.fog_start = 900.0;
+    r.fog_end = 1000.0;
+    let fov = 20.0f32 * PI / 180.0;
+    let pitch = pitch * PI / 180.0;
+    let tan_y = fang::math::tan(fov * 0.5);
+    let tan_x = tan_y * (W as f32) / (H as f32);
+    let up = (span_y as f32) * 0.01 * fang::math::sin(pitch) + (high as f32) * 0.01 * fang::math::cos(pitch) * 0.7;
+    let dist = ((span_x as f32) * 0.0056 / tan_x).max(up * 0.5 / tan_y) + 0.2;
+    let target = Vec3::new((span_x * 0.005) as f32, (high * 0.003) as f32, (span_y * 0.005) as f32);
+    r.camera.fov_y = fov;
+    r.camera.near = 0.2;
+    r.camera.far = 900.0;
+    r.camera.orientation = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -pitch);
+    r.camera.position = target + Vec3::new(0.0, fang::math::sin(pitch), fang::math::cos(pitch)) * dist;
+    let mut host = Host::new(W, H);
+    while host.poll().is_some() {
+        r.begin_frame(Color::rgb(40, 44, 52));
+        r.draw_batch(b, Vec3::ZERO);
+        host.present(&r.fb);
+    }
+}
+
+fn look(b: &Batch, span_x: f64, span_y: f64, pitch: f32) {
     let mut r = Renderer::new(W, H);
     r.light_dir = Vec3::new(-0.35, 0.8, 0.5);
     r.ambient = 0.45;
@@ -247,7 +392,7 @@ fn main() {
     r.fog_start = 900.0;
     r.fog_end = 1000.0;
     let fov = 24.0f32 * PI / 180.0;
-    let pitch = pitch as f32 * PI / 180.0;
+    let pitch = pitch * PI / 180.0;
     let tan_y = fang::math::tan(fov * 0.5);
     let tan_x = tan_y * (W as f32) / (H as f32);
     let half_x = (span_x as f32) * 0.005 * 1.06;
@@ -262,7 +407,7 @@ fn main() {
     let mut host = Host::new(W, H);
     while host.poll().is_some() {
         r.begin_frame(Color::rgb(40, 44, 52));
-        r.draw_batch(&b, Vec3::ZERO);
+        r.draw_batch(b, Vec3::ZERO);
         host.present(&r.fb);
     }
 }

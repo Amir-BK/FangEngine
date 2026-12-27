@@ -1,6 +1,7 @@
 // planecheck - no two faces that look different may lie in one plane: the depth test then picks one of them by rounding, and which one changes
 // with where the eye is (they flicker, or one spot of a road shows another surface from every side).
-//   furniture  every size of every kind furnish.rs has, shut, hollow and with its fronts drawn: no such pair within GAP_PIECE
+//   furniture  every size of every kind furnish.rs has, shut, hollow and with its fronts drawn, in the plain and in the richer look: no such
+//              pair within GAP_PIECE
 //   chunks     lattice and organic towns, an island town with its roads, and junctions outside the towns: the surfaces of the roads (asphalt, kerbs, gravel, paint) and the
 //              houses with their rooms, and all that stands there from outside (as below). No such pair within GAP_ROAD, however the roads
 //              meet, but for sides that cross (BAND)
@@ -17,7 +18,7 @@ use fang::batch::{Batch, MAT_FOLIAGE, MAT_GRASS, MAT_GROUND, MAT_INDOOR, MAT_KER
 use worldgen::civic::LODGE;
 use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
 use worldgen::places::{Spot, FERRY, FISHERS, PARK_FROM, PARK_HALF, PORT, TOWER_YARD};
-use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
+use worldlib::furniture::{add_fronts, add_hollow, add_piece, has_looks, opens, Place};
 use worldlib::game::SEEDS;
 use worldlib::gfx::Pal;
 use worldlib::world::World;
@@ -318,21 +319,24 @@ fn clashes(b: &Batch, first: usize, gap: f64, least: f64, take: &dyn Fn(u8) -> b
     out
 }
 
-fn piece(kind: u8, w: f64, d: f64, h: f64, house: u32) -> Piece {
-    Piece { kind: kind, floor: 0, room: 0, x: 0.0, y: 0.0, hx: w * 0.5, hy: d * 0.5, base: 40.0, height: h, turn: 0, blocks: true, house: house, tint: house * 7 + 1, state: OF_SEED }
+fn piece(kind: u8, w: f64, d: f64, h: f64, house: u32, tint: u32) -> Piece {
+    Piece { kind: kind, floor: 0, room: 0, x: 0.0, y: 0.0, hx: w * 0.5, hy: d * 0.5, base: 40.0, height: h, turn: 0, blocks: true, house: house, tint: tint, state: OF_SEED }
 }
 
-fn furniture(pal: &Pal) -> usize {
+// Every mesh with `houses` sets of house colours, and `tints` looks of each for the kinds whose look shows.
+fn furniture(pal: &Pal, look: &str, houses: u32, tints: u32) -> usize {
     let mut bad = 0;
     let mut kinds = [(0usize, 0usize); KINDS];
     for n in 0..SIZES.len() {
         let (kind, w, d, h) = SIZES[n];
-        for house in 0..6u32 {
+        let looks = if has_looks(kind) { tints } else { 1 };
+        for n in 0..houses * looks {
+            let (house, tint) = (n / looks, n % looks);
             for form in 0..4 {
                 if form > 0 && !opens(kind) {
                     continue;
                 }
-                let p = piece(kind, w, d, h, house);
+                let p = piece(kind, w, d, h, house, if looks > 1 { tint } else { house * 7 + 1 });
                 let mut b = Batch::new();
                 if form == 0 {
                     add_piece(&mut b, &p, &Place::flat(), pal);
@@ -345,7 +349,7 @@ fn furniture(pal: &Pal) -> usize {
                 if !list.is_empty() {
                     kinds[kind as usize].1 += 1;
                 }
-                if house == 0 {
+                if n == 0 || (!list.is_empty() && kinds[kind as usize].1 == 1) {
                     for c in list.iter() {
                         let (p, q) = (b.colors[c.a], b.colors[c.b]);
                         println!("  {} {}x{}x{} form {}: {:.2} square units at u {:.1} h {:.1} v {:.1}, {:.3} apart, #{:02x}{:02x}{:02x} and #{:02x}{:02x}{:02x}", worldgen::furnish::kind_name(kind), w, d, h, form, c.area, c.at[0], c.at[1] - 40.0, c.at[2], c.gap, p.r, p.g, p.b, q.r, q.g, q.b);
@@ -357,7 +361,7 @@ fn furniture(pal: &Pal) -> usize {
     for k in 0..KINDS {
         let ok = kinds[k].1 == 0;
         bad += if ok { 0 } else { 1 };
-        println!("{} furniture.{} no two different faces in one plane: {} of {} meshes have some", if ok { "PASS" } else { "FAIL" }, worldgen::furnish::kind_name(k as u8), kinds[k].1, kinds[k].0);
+        println!("{} furniture{}.{} no two different faces in one plane: {} of {} meshes have some", if ok { "PASS" } else { "FAIL" }, look, worldgen::furnish::kind_name(k as u8), kinds[k].1, kinds[k].0);
     }
     bad
 }
@@ -617,7 +621,10 @@ fn main() {
     let mut bad = 0;
     let mut done = 0;
     if wanted("furniture") {
-        bad += furniture(&Pal::new());
+        bad += furniture(&Pal::new(), "", 6, 8);
+        let mut rich = Pal::new();
+        rich.dress(true);
+        bad += furniture(&rich, ".rich", 12, 8);
         done += 1;
     }
     if wanted("lift") {
