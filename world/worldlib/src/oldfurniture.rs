@@ -206,11 +206,11 @@ fn divan(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, chair: bool)
         let s = if i == 0 { -1.0 } else { 1.0 };
         let (u0, u1) = if i == 0 { (-hw, -hw + wide) } else { (hw - wide, hw) };
         let (back, front) = (-hd + 1.4, hd - 0.6);
-        patch(k, b, c.wood_light, u0, u1, front, 18.0, 19.2 + rise);
-        patch_back(k, b, c.wood_light, u0, u1, back, 18.0, 19.2);
-        quad(k, b, c.wood_light, [(u0, back, 19.2), (u1, back, 19.2), (u1, front, 19.2 + rise), (u0, front, 19.2 + rise)], (0.0, 0.0, 1.0));
-        quad(k, b, c.wood, [(u0, back, 18.0), (u0, front, 18.0), (u0, front, 19.2 + rise), (u0, back, 19.2)], (-1.0, 0.0, 0.0));
-        quad(k, b, c.wood, [(u1, back, 18.0), (u1, front, 18.0), (u1, front, 19.2 + rise), (u1, back, 19.2)], (1.0, 0.0, 0.0));
+        patch(k, b, c.wood, u0, u1, front, 18.0, 19.2 + rise);
+        patch_back(k, b, c.wood, u0, u1, back, 18.0, 19.2);
+        quad(k, b, c.wood, [(u0, back, 19.2), (u1, back, 19.2), (u1, front, 19.2 + rise), (u0, front, 19.2 + rise)], (0.0, 0.0, 1.0));
+        quad(k, b, c.wood_dark, [(u0, back, 18.0), (u0, front, 18.0), (u0, front, 19.2 + rise), (u0, back, 19.2)], (-1.0, 0.0, 0.0));
+        quad(k, b, c.wood_dark, [(u1, back, 18.0), (u1, front, 18.0), (u1, front, 19.2 + rise), (u1, back, 19.2)], (1.0, 0.0, 0.0));
         let u = s * (hw - 2.3);
         leg(k, b, c.wood_dark, (s * (hw - 1.2), hd - 1.4), (u, hd - 1.4 - splay * 1.4), 0.7, 1.1, 0.0, 18.0, SIDES);
         leg(k, b, c.wood_dark, (s * (hw - 1.2), -hd + 1.4), (u, -hd + 1.4 + splay), 0.7, 1.1, 0.0, 18.0, SIDES);
@@ -358,7 +358,7 @@ fn chair(k: &Kit, b: &mut Batch, c: &Paints, house: u32) {
     let h = k.h;
     let cushion = mix(house, 41) % 3 == 0;
     b.mat = MAT_WOOD;
-    let (wood, dark) = (c.wood_light, c.wood);
+    let (wood, dark) = (c.wood, c.wood_dark);
     for i in 0..2 {
         let s = if i == 0 { -1.0 } else { 1.0 };
         leg(k, b, dark, (s * (hw - 0.7), hd - 0.8), (s * (hw - 1.5), hd - 1.7), 0.5, 0.8, 0.0, 13.6, SIDES);
@@ -415,7 +415,7 @@ fn bed(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
     let foot_h = h.min(if iron { 22.5 } else { 20.0 });
     let side = if mix(tint, 71) % 2 == 0 { -1.0 } else { 1.0 };
     let blanket = hex(pal, &[0x77736a, 0x6e5545, 0x60624f, 0x75503f, 0x827258], mix(tint, 72));
-    let tick = pal.hex(0x7f7a69);
+    let tick = pal.hex(0x6c675a);
     let (mw, vm0, vm1) = if iron { (hw - 0.9, -hd + 1.3, hd - 1.2) } else { (hw - 1.3, -hd + 1.9, hd - 1.05) };
     if iron {
         b.mat = MAT_ENAMEL;
@@ -464,11 +464,12 @@ fn bed(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
     b.mat = MAT_PLAIN;
     let top = 17.45f64.min(h - 0.6);
     let ends = if iron { FRONT } else { 0 };
-    slab(k, b, c.linen, -mw, mw, vm0, vm1, 11.2, top, TOP | LEFT | RIGHT | ends);
+    let used = c.linen.mix(pal.hex(0x857a5e), 0.45).scaled(0.88);
+    slab(k, b, used, -mw, mw, vm0, vm1, 11.2, top, TOP | LEFT | RIGHT | ends);
     let stripes: usize = if iron { 2 } else { 3 };
     for i in 0..stripes {
         let u = -mw + (i as f64 + 0.5) * 2.0 * mw / stripes as f64 - 0.6;
-        lies(k, b, tick, u - 1.5, u + 1.5, vm0, vm1, top + 0.11);
+        lies(k, b, tick, u - 1.9, u + 1.9, vm0, vm1, top + 0.11);
     }
     // the blanket: across the foot half, off the other side of the mattress and over one edge of it
     let t = top + 0.23;
@@ -614,7 +615,8 @@ fn television(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal) {
     let case = c.wood_light.scaled(0.92);
     block(k, b, case, [u0, u1, -hd, 0.0], foot, [u0 + 0.8, u1 - 0.8, -hd + 2.0, 0.0], top, TOP | BACK | LEFT | RIGHT);
     // the front: a frame round the screen
-    let (s0, s1, t0, t1) = (u0 + 1.8, u1 - 8.4, foot + 1.8, top - 1.8);
+    // (the panel is at -u: on the viewer's right in a house)
+    let (s0, s1, t0, t1) = (u0 + 8.4, u1 - 1.8, foot + 1.8, top - 1.8);
     quad(k, b, case.scaled(0.9), [(u0, 0.0, foot), (u1, 0.0, foot), (s1, 0.0, t0), (s0, 0.0, t0)], (0.0, 1.0, 0.0));
     quad(k, b, case.scaled(1.1), [(s0, 0.0, t1), (s1, 0.0, t1), (u1 - 0.8, 0.0, top), (u0 + 0.8, 0.0, top)], (0.0, 1.0, 0.0));
     quad(k, b, case, [(u0, 0.0, foot), (s0, 0.0, t0), (s0, 0.0, t1), (u0 + 0.8, 0.0, top)], (0.0, 1.0, 0.0));
@@ -630,7 +632,7 @@ fn television(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal) {
     quad(k, b, glass, [(i1, 0.55, j0), (s1, 0.0, t0), (s1, 0.0, t1), (i1, 0.55, j1)], ahead);
     // the panel with its knobs and the loudspeaker's slots
     b.mat = MAT_PLAIN;
-    let (p0, p1) = (s1 + 1.2, u1 - 1.6);
+    let (p0, p1) = (u0 + 1.6, s0 - 1.2);
     let pm = (p0 + p1) * 0.5;
     patch(k, b, c.stone, p0, p1, 0.14, t0, t1);
     for i in 0..2 {
@@ -1077,11 +1079,11 @@ fn picture(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
             let (v, w) = (-hd + 0.3, -hd + 0.45);
             flat(b, paper, rect(-cw, cw, 0.0, h - 0.4), v);
             flat(b, pal.hex(0x844436), rect(-cw, cw, h - 3.6, h), w);
-            // the day of the month, large: a one and a seven
+            // the day of the month, large: a one and a seven (in a house +u is on the viewer's left)
             let (top, foot) = (h - 4.8, h * 0.36);
-            flat(b, ink, rect(-cw * 0.45, -cw * 0.2, foot, top), w);
-            flat(b, ink, rect(cw * 0.02, cw * 0.55, top - 1.5, top), w);
-            flat(b, ink, [(cw * 0.06, foot), (cw * 0.3, foot), (cw * 0.55, top - 1.5), (cw * 0.31, top - 1.5)], w);
+            flat(b, ink, rect(cw * 0.2, cw * 0.45, foot, top), w);
+            flat(b, ink, rect(-cw * 0.55, -cw * 0.02, top - 1.5, top), w);
+            flat(b, ink, [(-cw * 0.06, foot), (-cw * 0.3, foot), (-cw * 0.55, top - 1.5), (-cw * 0.31, top - 1.5)], w);
             for i in 0..3 {
                 let at = 1.2 + 1.7 * i as f64;
                 flat(b, ink.mix(paper, 0.35), rect(-cw * 0.8, cw * 0.8, at, at + 0.6), w);
@@ -1108,18 +1110,16 @@ fn picture(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
             quad(k, b, c.wood, [t(-hw, h, -hd), t(hw, h, -hd), t(hw, h, z0), t(-hw, h, z0)], (0.0, 0.0, 1.0));
             b.mat = MAT_PLAIN;
             flat(b, pal.hex(0xa39a85), rect(-hw + 1.0, hw - 1.0, 1.0, h - 1.0), z1);
+            flat(b, pal.hex(0x4a4438), rect(-hw + 2.2, hw - 2.2, 2.2, h - 2.2), z2);
             let step = (2.0 * hw - 4.0) / 3.0;
-            // two rows, three behind and two in front: a head over each pair of shoulders
+            // two rows of faces, three behind and two in front
             for row in 0..2 {
-                let base = if row == 0 { h * 0.12 } else { h * 0.45 };
-                let dark = pal.hex(if row == 0 { 0x38342d } else { 0x56503f });
+                let base = if row == 0 { h * 0.24 } else { h * 0.53 };
                 let heads = 2 + row;
-                let half = if row == 0 { hw * 0.6 } else { hw - 2.0 };
-                flat(b, dark, [(-half, base), (half, base), (half - 1.2, base + h * 0.2), (-half + 1.2, base + h * 0.2)], z2);
                 for i in 0..heads {
                     let u = (i as f64 - (heads - 1) as f64 * 0.5) * step * 0.95;
-                    let (chin, crown) = (base + h * 0.19, base + h * 0.36);
-                    flat(b, pal.hex(0x71604c), [(u - 0.8, chin), (u + 0.8, chin), (u + 1.15, crown), (u - 1.15, crown)], z3);
+                    let (chin, crown) = (base, base + h * 0.19);
+                    flat(b, pal.hex(if row == 0 { 0xa08c72 } else { 0x8c7a63 }), [(u - 0.8, chin), (u + 0.8, chin), (u + 1.15, crown), (u - 1.15, crown)], z3);
                 }
             }
         }
@@ -1216,10 +1216,10 @@ fn rug(k: &Kit, b: &mut Batch, pal: &Pal, tint: u32) {
         flat(b, ground, [(-fu, -fv), (fu, -fv), (fu, fv), (-fu, fv)], y);
     }
     let gold = hex(pal, &[0x8c7a52, 0x8a8268, 0x7d6a48], mix(tint, 14));
-    flat(b, gold, [(-hw * 0.5, 0.0), (0.0, -hd * 0.52), (hw * 0.5, 0.0), (0.0, hd * 0.52)], h * 0.78);
+    flat(b, gold.mix(ground, 0.45), [(-hw * 0.5, 0.0), (0.0, -hd * 0.52), (hw * 0.5, 0.0), (0.0, hd * 0.52)], h * 0.78);
     // worn through
     let (wu, wv) = ((mix(tint, 15) % 7) as f64 * 0.04 - 0.12, (mix(tint, 16) % 7) as f64 * 0.04 - 0.12);
-    let worn = ground.mix(pal.hex(0x8d826b), 0.6);
+    let worn = ground.mix(pal.hex(0x8d826b), 0.45);
     flat(b, worn, [(hw * (wu - 0.28), hd * wv), (hw * (wu - 0.02), hd * (wv - 0.24)), (hw * (wu + 0.3), hd * (wv - 0.05)), (hw * (wu + 0.04), hd * (wv + 0.26))], h * 0.9);
     // the corner turned back over: its pale back
     tri(k, b, border.mix(pal.hex(0x9a9078), 0.55), [at(hw, hd - cut, h), at(hw - cut, hd, h), at(hw - cut, hd - cut, h)], up);

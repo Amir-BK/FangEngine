@@ -8,7 +8,8 @@
 //   furnishview looks KIND HOUSE [PITCH]                        one kind with the looks (tints) 0 to 11, to see how they differ
 //   furnishview count                                           no picture: triangles of every kind in both looks, and any vertex outside its box
 // The word `rich` anywhere draws the richer look (Pal::dress, as the game in the renderer has it), the word `open` draws
-// what can be opened in `close` with its doors and drawers out.
+// what can be opened in `close` with its doors and drawers out. `close` and `looks` put +u on the viewer's left, as the
+// frame of a house does (town::draw_pieces), so that what has a right way round shows as in the game.
 // From Git Bash (build first: bash tools/wsl.sh EXAMPLES=furnishview tools/build-rustc.sh):
 //   MSYS_NO_PATHCONV=1 node bridge/snapshot.mjs --frames 1 --out build/p.png -- wsl -d rattle -u root -- /mnt/.../build/furnishview-rustc plan 7 3 2 800 560
 // Walls are cut low (the back one of the house is left higher) so that one sees in.
@@ -245,7 +246,7 @@ fn draw_close(b: &mut Batch, pal: &Pal, kind: u8, house: u32, size: usize, tint:
         let (cx, cy) = ((i % 2) as f64 * cell_x + cell_x * 0.5, (i / 2) as f64 * cell_y + cell_y * 0.5);
         let a = (TURNS[i] as f32) * PI / 180.0;
         let (ca, sa) = (fang::math::cos(a) as f64, fang::math::sin(a) as f64);
-        let at = Place { x: cx, y: cy, ux: ca, uy: sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
+        let at = Place { x: cx, y: cy, ux: -ca, uy: -sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
         let p = piece_of(kind, (w, d, h), 0.0, 0.0, 0.0, house, tint);
         if open && opens(kind) {
             add_hollow(b, &p, &at, pal);
@@ -267,7 +268,7 @@ fn draw_looks(b: &mut Batch, pal: &Pal, kind: u8, house: u32) -> (f64, f64, f64)
     let (cell_x, cell_y) = (w.max(d) * 1.2 + 3.0, d.max(h) * 1.25 + 3.0);
     let (ca, sa) = (fang::math::cos(0.2) as f64, fang::math::sin(0.2) as f64);
     for i in 0..12 {
-        let at = Place { x: (i % 4) as f64 * cell_x + cell_x * 0.5, y: (i / 4) as f64 * cell_y + cell_y * 0.5, ux: ca, uy: sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
+        let at = Place { x: (i % 4) as f64 * cell_x + cell_x * 0.5, y: (i / 4) as f64 * cell_y + cell_y * 0.5, ux: -ca, uy: -sa, vx: -sa, vy: ca, z: 0.0, storey: HOME_STOREY };
         add_piece(b, &piece_of(kind, (w, d, h), 0.0, 0.0, 0.0, house, i as u32), &at, pal);
     }
     let (sx, sy) = (cell_x * 4.0, cell_y * 3.0);
