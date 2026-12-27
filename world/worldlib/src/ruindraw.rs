@@ -1869,13 +1869,17 @@ impl Mound {
         }
         out.grain = GRAIN_NONE;
         let under = self.low - 6.0;
+        // (within the walls it is a dusty floor in a dark room at first, and the pieces it is made of show as it comes up: who is in there sees it)
+        let shown = (h * 5.0).min(1.0);
+        let floor = Color::rgb(58, 50, 42);
         for t in self.tris.iter() {
             let (a, b, c) = (at[t.0 as usize], at[t.1 as usize], at[t.2 as usize]);
             if a.y < under && b.y < under && c.y < under {
                 continue;
             }
-            out.mat = t.3.mat;
-            out.add_tri_pts(map.at(a), map.at(b), map.at(c), t.3.col);
+            let early = shown < 1.0 && !self.pts[t.0 as usize].skirt && !self.pts[t.1 as usize].skirt && !self.pts[t.2 as usize].skirt;
+            out.mat = if early && shown < 0.5 { MAT_DIRT | MAT_INDOOR } else { t.3.mat };
+            out.add_tri_pts(map.at(a), map.at(b), map.at(c), if early { floor.mix(t.3.col, shown) } else { t.3.col });
         }
     }
 }
