@@ -13,7 +13,7 @@
 // fragment shaders read it (the LK_TIME variants). Until it is asked for, none of that exists and the look draws as it always did.
 
 use super::*;
-use crate::mesh::GROVE_INSTANCE_BYTES;
+use crate::mesh::{GROVE_INSTANCE_BYTES, PUFF_BYTES};
 
 pub const CASCADES: usize = 4;
 pub(super) const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the side of each map's square, renderer units (3 m)
@@ -23,8 +23,8 @@ pub const WAKE_POINTS: usize = 26;
 const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
 const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chunks' ground thins out
 const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
-const LOOK_MODULES: usize = 18;
-const LOOK_PIPES: usize = 17;
+const LOOK_MODULES: usize = 20;
+const LOOK_PIPES: usize = 18;
 // the block of the time of day (shaders/night.glsl): 14 vectors, the lamps, and the night sky
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 14;
@@ -50,6 +50,7 @@ const P_SHADOW_GROVE: usize = 13; // ... and their shadows
 const P_WATER_THROUGH: usize = 14; // the see-through water: what it lets through (water.frag with THROUGH) ...
 const P_WATER: usize = 15; // ... and what it gives itself
 const P_WATER_LID: usize = 16; // what keeps it out of a boat: depth and no colour (Gpu::draw_water_lid)
+const P_PUFF: usize = 17; // dust, smoke and flames (puff.rs)
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -120,7 +121,7 @@ pub struct Look {
     day_buf: [u64; FRAMES],
     day_mem: [u64; FRAMES],
     day_ptr: [*mut u8; FRAMES],
-    day_modules: [u64; 7],
+    day_modules: [u64; 9],
     day_pipes: [u64; LOOK_PIPES],
     far_layout: u64, // the far set as set 0 and the look's as set 1
     // of the frame being recorded: the directions across the shadow maps, and the middle of each square
@@ -188,7 +189,7 @@ impl Look {
             day_buf: [0; FRAMES],
             day_mem: [0; FRAMES],
             day_ptr: [std::ptr::null_mut(); FRAMES],
-            day_modules: [0u64; 7],
+            day_modules: [0u64; 9],
             day_pipes: [0u64; LOOK_PIPES],
             far_layout: 0,
             right: Vec3::ZERO,
@@ -447,9 +448,11 @@ impl Gpu {
         self.look.day_modules[4] = self.shader_module(&spv::TIME_WATER_THROUGH_FRAG)?;
         self.look.day_modules[5] = self.shader_module(&spv::TIME_WATER_FRAG)?;
         self.look.day_modules[6] = self.shader_module(&spv::TIME_MASK_FRAG)?;
+        self.look.day_modules[7] = self.shader_module(&spv::TIME_PUFF_VERT)?;
+        self.look.day_modules[8] = self.shader_module(&spv::TIME_PUFF_FRAG)?;
         let m = self.look.day_modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(m[6], m[0], m[3], m[1], m[2], [m[4], m[5]], self.look.far_layout, false, &mut pipes);
+        let made = self.make_look_pipelines(m[6], m[0], m[3], m[1], m[2], [m[4], m[5]], [m[7], m[8]], self.look.far_layout, false, &mut pipes);
         self.look.day_pipes = pipes;
         made?;
         if self.cloud.on {
@@ -633,10 +636,10 @@ impl Gpu {
         let fc = frames as u32;
         let bindings: [VkDescriptorSetLayoutBinding; 5] = [
             VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
-            VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
-            VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
         let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 5, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
@@ -757,6 +760,8 @@ impl Gpu {
         self.look.modules[15] = self.shader_module(&spv::WATER_THROUGH_FRAG)?;
         self.look.modules[16] = self.shader_module(&spv::WATER_FRAG)?;
         self.look.modules[17] = self.shader_module(&spv::LOOK_MASK_FRAG)?;
+        self.look.modules[18] = self.shader_module(&spv::PUFF_VERT)?;
+        self.look.modules[19] = self.shader_module(&spv::PUFF_FRAG)?;
         let m = self.look.modules;
         let mut pipes = [0u64; LOOK_PIPES];
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
@@ -776,14 +781,14 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.far_layout = layout;
         let far_layout = layout;
-        let made = self.make_look_pipelines(m[17], m[0], m[9], m[4], m[5], [m[15], m[16]], far_layout, true, &mut pipes);
+        let made = self.make_look_pipelines(m[17], m[0], m[9], m[4], m[5], [m[15], m[16]], [m[18], m[19]], far_layout, true, &mut pipes);
         // a failed call may still have made some of them, so keep whatever handles there are
         self.look.pipes = pipes;
         made
     }
 
-    // The pipelines of the look with these fragment shaders (masked world, opaque scenery, distant roads, sky, far pass) into `pipes`.
-    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, road: u64, sky: u64, far: u64, water: [u64; 2], far_layout: u64, with_shadows: bool, pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
+    // The pipelines of the look with these shaders (masked world, opaque scenery, distant roads, sky, far pass, water, both of the puffs') into `pipes`.
+    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, road: u64, sky: u64, far: u64, water: [u64; 2], puff: [u64; 2], far_layout: u64, with_shadows: bool, pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, sky)];
@@ -807,6 +812,8 @@ impl Gpu {
         let s_through: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[14]), stage(f, water[0])];
         let s_water: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[14]), stage(f, water[1])];
 
+        let s_puff: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, puff[0]), stage(f, puff[1])];
+
         // the vertex layouts of the scenery, the crowd and the stand-ins (as gpu.rs has them)
         let per_vertex = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
         let b_world: [VkVertexInputBindingDescription; 1] = [per_vertex];
@@ -828,6 +835,10 @@ impl Gpu {
         let b_grove: [VkVertexInputBindingDescription; 2] = [per_vertex, VkVertexInputBindingDescription { binding: 1, stride: GROVE_INSTANCE_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE }];
         let a_grove: [VkVertexInputAttributeDescription; 7] = [a_pos, a_normal, a_color, rows[0], rows[1], attr(5, 1, FORMAT_R8G8B8A8_UNORM, 32), attr(6, 1, FORMAT_R8G8B8A8_UNORM, 36)];
         let in_grove = vertex_input(&b_grove, &a_grove);
+        // dust, smoke and flames: nothing per vertex, a record an instance (mesh.rs Puff)
+        let b_puff: [VkVertexInputBindingDescription; 1] = [VkVertexInputBindingDescription { binding: 0, stride: PUFF_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE }];
+        let a_puff: [VkVertexInputAttributeDescription; 3] = [attr(0, 0, FORMAT_R32G32B32A32_SFLOAT, 0), attr(1, 0, FORMAT_R32G32B32_SFLOAT, 16), attr(2, 0, FORMAT_R8G8B8A8_UNORM, 28)];
+        let in_puff = vertex_input(&b_puff, &a_puff);
         let in_none = vertex_input(&[], &[]);
         let in_world = vertex_input(&b_world, &a_world);
         let in_horde = vertex_input(&b_horde, &a_horde);
@@ -942,6 +953,14 @@ impl Gpu {
         att_water.dst_color_blend_factor = BLEND_FACTOR_ONE;
         let mut blend_water = blend;
         blend_water.p_attachments = &att_water;
+        let mut att_puff = att; // the colour comes with its alpha multiplied in; what that does to the glow is a constant of each draw (puff.rs)
+        att_puff.blend_enable = TRUE;
+        att_puff.src_color_blend_factor = BLEND_FACTOR_ONE;
+        att_puff.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        att_puff.src_alpha_blend_factor = BLEND_FACTOR_CONSTANT_ALPHA;
+        att_puff.dst_alpha_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        let mut blend_puff = blend;
+        blend_puff.p_attachments = &att_puff;
         let mut att_lid = att;
         att_lid.color_write_mask = 0;
         let mut blend_lid = blend;
@@ -1011,6 +1030,13 @@ impl Gpu {
         infos[P_WATER_LID].p_stages = s_lid.as_ptr();
         infos[P_WATER_LID].p_color_blend_state = &blend_lid;
         infos[P_WATER_LID].p_rasterization_state = &raster_screen;
+        infos[P_PUFF].p_stages = s_puff.as_ptr();
+        infos[P_PUFF].p_vertex_input_state = &in_puff;
+        infos[P_PUFF].p_rasterization_state = &raster_screen;
+        infos[P_PUFF].p_depth_stencil_state = &depth_seen;
+        infos[P_PUFF].subpass = self.cloud.overlay_subpass();
+        infos[P_PUFF].p_color_blend_state = &blend_puff;
+        infos[P_PUFF].p_dynamic_state = &dyn3 as *const VkPipelineDynamicStateCreateInfo as *const u8;
         for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;
@@ -1032,15 +1058,15 @@ impl Gpu {
             let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, LOOK_PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
             vk("vkCreateGraphicsPipelines", r)
         } else {
-            let map: [usize; 13] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID];
-            let mut active: [VkGraphicsPipelineCreateInfo; 13] = [world; 13];
-            for i in 0..13 {
+            let map: [usize; 14] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID, P_PUFF];
+            let mut active: [VkGraphicsPipelineCreateInfo; 14] = [world; 14];
+            for i in 0..14 {
                 active[i] = infos[map[i]];
             }
-            let mut out = [0u64; 13];
-            // SAFETY: `active` and all it points to live until the call returns; `out` has room for 13 handles
-            let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 13, active.as_ptr(), null(), out.as_mut_ptr()) };
-            for i in 0..13 {
+            let mut out = [0u64; 14];
+            // SAFETY: `active` and all it points to live until the call returns; `out` has room for 14 handles
+            let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 14, active.as_ptr(), null(), out.as_mut_ptr()) };
+            for i in 0..14 {
                 pipes[map[i]] = out[i];
             }
             vk("vkCreateGraphicsPipelines", r)
@@ -1063,6 +1089,8 @@ impl Gpu {
             P_GROVE
         } else if which == BOUND_PEOPLE {
             P_PEOPLE
+        } else if which == BOUND_PUFF {
+            P_PUFF
         } else {
             P_WORLD
         };
@@ -1493,7 +1521,7 @@ impl Gpu {
                 vkDestroyPipeline(d, self.look.pipes[i], null());
                 vkDestroyPipeline(d, self.look.day_pipes[i], null());
             }
-            for i in 0..7 {
+            for i in 0..9 {
                 vkDestroyShaderModule(d, self.look.day_modules[i], null());
             }
             vkDestroyPipelineLayout(d, self.look.far_layout, null());
