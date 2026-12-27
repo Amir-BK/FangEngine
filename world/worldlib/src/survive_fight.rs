@@ -634,7 +634,7 @@ impl Survival {
             let x = from[0] + d[0] * reach * f;
             let y = from[1] + d[1] * reach * f;
             let z = from[2] + d[2] * reach * f;
-            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && world.in_earth(x, y, z) {
                 t = f;
                 ground = true;
                 break;
@@ -850,6 +850,11 @@ impl Survival {
             self.topple(i, px, py);
         }
         self.event(EventKind::Shove, px, py, pz, count as f64);
+    }
+
+    // Is the black round a scope drawn (Sights::scope_props), so that one sees only what is in its circle?
+    pub fn scope_shown(&self) -> bool {
+        self.fight.held.is_some() && !self.fight.unseen && self.sights.scoped()
     }
 
     // The weapon in hand, the muzzle flash and the marks, for Survival::props.

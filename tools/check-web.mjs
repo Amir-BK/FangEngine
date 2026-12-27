@@ -32,15 +32,17 @@ const VIEWS = {
   birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders
   forest: `${FAR} FANG_VK_START=1862500,28500,1500,40,-12`, // the branching trees, from above and from among them
   wood: `${FAR} FANG_VK_START=1862500,28500,60,40,4`,
+  leaves: `${FAR} FANG_TIME=17:00 FANG_VK_START=1862500,28500,60,40,4`, // the same with a time of day, for which their leaves have a shader of their own
   scope: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~rifle;~time~12:00`, // (~ is a space) through the hunting rifle's scope
   irons: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~mosin;~time~12:00`, // and down the Mosin's sights: the gun, the hands
   // a room of a home by day with the power out, its light from the windows alone (roomlight.glsl), and the barracks from their yard
   rooms: `${FAR} FANG_ISLAND=1 FANG_CIVIC=1 FANG_ROADS=1 FANG_TIME=11:30 FANG_DARK=1 FANG_VK_START=-4912,-2201,799,187,-8`,
   barracks: `${FAR} FANG_ISLAND=1 FANG_CIVIC=1 FANG_ROADS=1 FANG_TIME=11:30 FANG_DARK=1 FANG_VK_START=-221117,83539,668,132,-1`,
+  dust: `${FAR} FANG_VK_HUD=0 FANG_VK_START=1614350,-274900,1100,340,-22 FANG_CMD=time~11:00;~raze~1614050~-275950`, // the cloud of a house that comes down (puff.frag)
 };
 // what is pressed in them: [frames, buttons], here a tap of the right button. The others are 3 frames with nothing pressed
 const TAP = [[20, 0], [4, 2], [30, 0]];
-const PRESSED = { scope: TAP, irons: TAP, rooms: [[60, 0]], barracks: [[60, 0]] }; // (in 60 frames the eyes are used to the room)
+const PRESSED = { scope: TAP, irons: TAP, rooms: [[60, 0]], barracks: [[60, 0]], dust: [[110, 0]] }; // (in 60 frames the eyes are used to the room)
 const pressed = (view) => PRESSED[view] ?? [[FRAMES, 0]];
 const [WIDTH, HEIGHT, FRAMES] = [1280, 720, 3];
 const COMMON = `FANG_PLAIN=1 FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame

@@ -13,7 +13,7 @@
 // fragment shaders read it (the LK_TIME variants). Until it is asked for, none of that exists and the look draws as it always did.
 
 use super::*;
-use crate::mesh::GROVE_INSTANCE_BYTES;
+use crate::mesh::{GROVE_INSTANCE_BYTES, PUFF_BYTES};
 
 pub const CASCADES: usize = 4;
 pub(super) const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the side of each map's square, renderer units (3 m)
@@ -23,9 +23,9 @@ pub const WAKE_POINTS: usize = 26;
 const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
 const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chunks' ground thins out
 const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
-const LOOK_MODULES: usize = 19;
-const DAY_MODULES: usize = 8;
-const LOOK_PIPES: usize = 17;
+const LOOK_MODULES: usize = 21;
+const LOOK_PIPES: usize = 19;
+const DAY_MODULES: usize = 11;
 // the block of the time of day (shaders/night.glsl): 14 vectors, the lamps, and the night sky
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 14;
@@ -36,8 +36,8 @@ pub const DAY_ROOMS: usize = DAY_MIST + 1; // the rooms of the nearest houses (n
 pub const DAY_ROOM_VECS: usize = 906;
 pub const DAY_FLOATS: usize = (DAY_ROOMS + DAY_ROOM_VECS) * 4;
 
-// the pipelines of what the camera sees, and of what the shadow maps do
-const SCENERY: [usize; 13] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID];
+// the pipelines of what the camera sees (P_LEAVES last: without a time of day there is none), and of what the shadow maps do
+const SCENERY: [usize; 15] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID, P_PUFF, P_LEAVES];
 const SHADOWS: [usize; 4] = [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE];
 const P_SKY: usize = 0;
 const P_WORLD: usize = 1;
@@ -56,6 +56,8 @@ const P_SHADOW_GROVE: usize = 13; // ... and their shadows
 const P_WATER_THROUGH: usize = 14; // the see-through water: what it lets through (water.frag with THROUGH) ...
 const P_WATER: usize = 15; // ... and what it gives itself
 const P_WATER_LID: usize = 16; // what keeps it out of a boat: depth and no colour (Gpu::draw_water_lid)
+const P_PUFF: usize = 17; // dust, smoke and flames (puff.rs)
+const P_LEAVES: usize = 18; // P_GROVE with the leaves' own fragment shader; the last one, as only the look with a time of day has it (look_pipe)
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -65,6 +67,7 @@ struct Caster {
     block: usize, // mesh pool block index (usize::MAX for dynamic/crowd/grove buffers)
     offset: u64,
     verts: u32,
+    index_at: u64, // 0, or where in `buffer` the indices of a grove's shape start (Gpu::upload_shape)
     inst: u64,
     count: u32,
     inst_buffer: u64, // where those records are: `buffer`, but for a grove
@@ -453,10 +456,13 @@ impl Gpu {
         self.look.day_modules[4] = self.shader_module(&spv::TIME_WATER_THROUGH_FRAG)?;
         self.look.day_modules[5] = self.shader_module(&spv::TIME_WATER_FRAG)?;
         self.look.day_modules[6] = self.shader_module(&spv::TIME_MASK_FRAG)?;
-        self.look.day_modules[7] = self.shader_module(&spv::TIME_THING_FRAG)?;
+        self.look.day_modules[7] = self.shader_module(&spv::TIME_PUFF_VERT)?;
+        self.look.day_modules[8] = self.shader_module(&spv::TIME_PUFF_FRAG)?;
+        self.look.day_modules[9] = self.shader_module(&spv::TIME_LEAVES_FRAG)?;
+        self.look.day_modules[10] = self.shader_module(&spv::TIME_THING_FRAG)?;
         let m = self.look.day_modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(m[6], m[0], m[7], m[3], m[1], m[2], [m[4], m[5]], self.look.far_layout, &SCENERY, &mut pipes);
+        let made = self.make_look_pipelines(m[6], m[0], m[10], m[9], m[3], m[1], m[2], [m[4], m[5]], [m[7], m[8]], self.look.far_layout, &SCENERY, &mut pipes);
         self.look.day_pipes = pipes;
         made?;
         if self.cloud.on {
@@ -640,10 +646,10 @@ impl Gpu {
         let fc = frames as u32;
         let bindings: [VkDescriptorSetLayoutBinding; 5] = [
             VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
-            VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
-            VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
         let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 5, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
@@ -774,7 +780,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.far_layout = layout;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(0, 0, 0, 0, 0, 0, [0, 0], layout, &SHADOWS, &mut pipes);
+        let made = self.make_look_pipelines(0, 0, 0, 0, 0, 0, 0, [0, 0], [0, 0], layout, &SHADOWS, &mut pipes);
         // a failed call may still have made some of them, so keep whatever handles there are
         self.look.pipes = pipes;
         made
@@ -793,10 +799,12 @@ impl Gpu {
         self.look.modules[15] = self.shader_module(&spv::WATER_THROUGH_FRAG)?;
         self.look.modules[16] = self.shader_module(&spv::WATER_FRAG)?;
         self.look.modules[17] = self.shader_module(&spv::LOOK_MASK_FRAG)?;
-        self.look.modules[18] = self.shader_module(&spv::LOOK_THING_FRAG)?;
+        self.look.modules[18] = self.shader_module(&spv::PUFF_VERT)?;
+        self.look.modules[19] = self.shader_module(&spv::PUFF_FRAG)?;
+        self.look.modules[20] = self.shader_module(&spv::LOOK_THING_FRAG)?;
         let m = self.look.modules;
         let mut pipes = self.look.pipes;
-        let made = self.make_look_pipelines(m[17], m[0], m[18], m[9], m[4], m[5], [m[15], m[16]], self.look.far_layout, &SCENERY, &mut pipes);
+        let made = self.make_look_pipelines(m[17], m[0], m[20], 0, m[9], m[4], m[5], [m[15], m[16]], [m[18], m[19]], self.look.far_layout, &SCENERY[..SCENERY.len() - 1], &mut pipes);
         self.look.pipes = pipes;
         made?;
         if self.cloud.on {
@@ -806,8 +814,8 @@ impl Gpu {
     }
 
     // The pipelines `which` of the look into `pipes`, with these fragment shaders: the world where some of it is let through, the world that is
-    // solid, what is drawn as instances and has no walls, distant roads, the sky, the far pass, water.
-    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, frag_thing: u64, road: u64, sky: u64, far: u64, water: [u64; 2], far_layout: u64, which: &[usize], pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
+    // solid, what is drawn as instances and has no walls, leaves, distant roads, the sky, the far pass, water, and both shaders of the puffs.
+    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, frag_thing: u64, leaves: u64, road: u64, sky: u64, far: u64, water: [u64; 2], puff: [u64; 2], far_layout: u64, which: &[usize], pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, sky)];
@@ -826,10 +834,13 @@ impl Gpu {
         let s_shadow_people: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[11])];
 
         let s_grove: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[12]), stage(f, frag_thing)];
+        let s_leaves: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[12]), stage(f, leaves)];
         let s_shadow_grove: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[13])];
 
         let s_through: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[14]), stage(f, water[0])];
         let s_water: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[14]), stage(f, water[1])];
+
+        let s_puff: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, puff[0]), stage(f, puff[1])];
 
         // the vertex layouts of the scenery, the crowd and the stand-ins (as gpu.rs has them)
         let per_vertex = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
@@ -852,6 +863,10 @@ impl Gpu {
         let b_grove: [VkVertexInputBindingDescription; 2] = [per_vertex, VkVertexInputBindingDescription { binding: 1, stride: GROVE_INSTANCE_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE }];
         let a_grove: [VkVertexInputAttributeDescription; 7] = [a_pos, a_normal, a_color, rows[0], rows[1], attr(5, 1, FORMAT_R8G8B8A8_UNORM, 32), attr(6, 1, FORMAT_R8G8B8A8_UNORM, 36)];
         let in_grove = vertex_input(&b_grove, &a_grove);
+        // dust, smoke and flames: nothing per vertex, a record an instance (mesh.rs Puff)
+        let b_puff: [VkVertexInputBindingDescription; 1] = [VkVertexInputBindingDescription { binding: 0, stride: PUFF_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE }];
+        let a_puff: [VkVertexInputAttributeDescription; 3] = [attr(0, 0, FORMAT_R32G32B32A32_SFLOAT, 0), attr(1, 0, FORMAT_R32G32B32_SFLOAT, 16), attr(2, 0, FORMAT_R8G8B8A8_UNORM, 28)];
+        let in_puff = vertex_input(&b_puff, &a_puff);
         let in_none = vertex_input(&[], &[]);
         let in_world = vertex_input(&b_world, &a_world);
         let in_horde = vertex_input(&b_horde, &a_horde);
@@ -966,6 +981,14 @@ impl Gpu {
         att_water.dst_color_blend_factor = BLEND_FACTOR_ONE;
         let mut blend_water = blend;
         blend_water.p_attachments = &att_water;
+        let mut att_puff = att; // the colour comes with its alpha multiplied in; what that does to the glow is a constant of each draw (puff.rs)
+        att_puff.blend_enable = TRUE;
+        att_puff.src_color_blend_factor = BLEND_FACTOR_ONE;
+        att_puff.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        att_puff.src_alpha_blend_factor = BLEND_FACTOR_CONSTANT_ALPHA;
+        att_puff.dst_alpha_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        let mut blend_puff = blend;
+        blend_puff.p_attachments = &att_puff;
         let mut att_lid = att;
         att_lid.color_write_mask = 0;
         let mut blend_lid = blend;
@@ -1026,6 +1049,8 @@ impl Gpu {
         infos[P_GROVE].p_stages = s_grove.as_ptr();
         infos[P_GROVE].p_vertex_input_state = &in_grove;
         infos[P_GROVE].p_rasterization_state = &raster_screen;
+        infos[P_LEAVES] = infos[P_GROVE];
+        infos[P_LEAVES].p_stages = s_leaves.as_ptr();
         infos[P_WATER_THROUGH].p_stages = s_through.as_ptr();
         infos[P_WATER_THROUGH].p_color_blend_state = &blend_through;
         infos[P_WATER].p_stages = s_water.as_ptr();
@@ -1035,6 +1060,13 @@ impl Gpu {
         infos[P_WATER_LID].p_stages = s_lid.as_ptr();
         infos[P_WATER_LID].p_color_blend_state = &blend_lid;
         infos[P_WATER_LID].p_rasterization_state = &raster_screen;
+        infos[P_PUFF].p_stages = s_puff.as_ptr();
+        infos[P_PUFF].p_vertex_input_state = &in_puff;
+        infos[P_PUFF].p_rasterization_state = &raster_screen;
+        infos[P_PUFF].p_depth_stencil_state = &depth_seen;
+        infos[P_PUFF].subpass = self.cloud.overlay_subpass();
+        infos[P_PUFF].p_color_blend_state = &blend_puff;
+        infos[P_PUFF].p_dynamic_state = &dyn3 as *const VkPipelineDynamicStateCreateInfo as *const u8;
         for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;
@@ -1076,10 +1108,14 @@ impl Gpu {
             P_ROADS
         } else if which == BOUND_PLANTS {
             P_PLANTS
-        } else if which == BOUND_GROVE {
+        } else if which == BOUND_LEAVES && self.look.day_on {
+            P_LEAVES
+        } else if which == BOUND_GROVE || which == BOUND_LEAVES {
             P_GROVE
         } else if which == BOUND_PEOPLE {
             P_PEOPLE
+        } else if which == BOUND_PUFF {
+            P_PUFF
         } else {
             P_WORLD
         };
@@ -1340,7 +1376,7 @@ impl Gpu {
     // Notes of what the frame draws (see Caster).
     pub(super) fn look_cast(&mut self, buffer: u64, block: usize, offset: u64, verts: u32, at: Vec3, center: Vec3, radius: f32) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, block: block, offset: offset, verts: verts, inst: 0, count: 0, inst_buffer: buffer, grove: None, at: at, center: center, radius: radius, people: false });
+            self.look.casters.push(Caster { buffer: buffer, block: block, offset: offset, verts: verts, index_at: 0, inst: 0, count: 0, inst_buffer: buffer, grove: None, at: at, center: center, radius: radius, people: false });
         }
     }
 
@@ -1350,14 +1386,14 @@ impl Gpu {
                 Some(b) => b,
                 None => (Vec3::ZERO, -1.0),
             };
-            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
+            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, index_at: 0, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
         }
     }
 
     // As look_cast_crowd for a list of branching trees whose records are in a buffer of their own, for shadow map `map` alone.
-    pub(super) fn look_cast_grove(&mut self, buffer: u64, offset: u64, verts: u32, inst_buffer: u64, inst: u64, count: u32, wind: [f32; 4], map: usize) {
+    pub(super) fn look_cast_grove(&mut self, buffer: u64, offset: u64, index_at: u64, verts: u32, inst_buffer: u64, inst: u64, count: u32, wind: [f32; 4], map: usize) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: inst_buffer, grove: Some((wind, map)), at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: false });
+            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, index_at: index_at, inst: inst, count: count, inst_buffer: inst_buffer, grove: Some((wind, map)), at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: false });
         }
     }
 
@@ -1480,7 +1516,12 @@ impl Gpu {
                         let bufs: [u64; 2] = [c.buffer, c.inst_buffer];
                         let offs: [u64; 2] = [c.offset, c.inst];
                         vkCmdBindVertexBuffers(cmd, 0, if c.count > 0 { 2 } else { 1 }, bufs.as_ptr(), offs.as_ptr());
-                        vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                        if c.index_at > 0 {
+                            vkCmdBindIndexBuffer(cmd, c.buffer, c.index_at, INDEX_TYPE_UINT32);
+                            vkCmdDrawIndexed(cmd, c.verts, c.count, 0, 0, 0);
+                        } else {
+                            vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                        }
                         bound_buf = 0;
                     }
                 }

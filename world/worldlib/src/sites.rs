@@ -813,6 +813,8 @@ pub fn wood(pal: &Pal, s: &HouseSpec) -> Color {
         pal.hex(0x8a9084) // (its leaves: what is left of green paint on iron)
     } else if s.civic == SHED {
         crate::townprops::shed_wall(pal, s.wi as u8).scaled(0.65)
+    } else if s.civic == worldgen::civic::BUNKER_SHED {
+        pal.hex(0x5c4c3a)
     } else {
         pal.door
     }

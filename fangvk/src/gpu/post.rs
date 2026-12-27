@@ -96,6 +96,7 @@ pub struct Post {
     verts: Vec<TextVertex>,
     room: usize, // how many vertices the overlay may have by now
     cam: [f32; 4], // of the frame being recorded: near, far, the tangents of half the field of view
+    lens: [f32; 2], // set_lens
 }
 
 impl Post {
@@ -133,6 +134,7 @@ impl Post {
             verts: Vec::new(),
             room: TEXT_MAX_VERTICES,
             cam: [0.0; 4],
+            lens: [0.0, 0.0],
         }
     }
 
@@ -718,7 +720,7 @@ impl Gpu {
         let viewport = VkViewport { x: 0.0, y: 0.0, width: w as f32, height: h as f32, min_depth: 0.0, max_depth: 1.0 };
         let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: w as u32, height: h as u32 } };
         let c = self.post.cam;
-        let pc: [f32; 12] = [c[0], c[1], c[2], c[3], self.width as f32, self.height as f32, self.samples as f32, 0.0, v[0], v[1], v[2], v[3]];
+        let pc: [f32; 12] = [c[0], c[1], c[2], c[3], self.width as f32, self.height as f32, self.samples as f32, self.post.lens[1], v[0], v[1], v[2], v[3]];
         let sets: [u64; 1] = [self.post.sets[set]];
         // SAFETY: recording inside the pass the pipeline was made for; the set holds every image its shader reads, in the layouts it
         // names; pc is POST_PUSH_BYTES long
@@ -766,12 +768,13 @@ impl Gpu {
             self.post_step(AO_A, ao, P_BLUR, S_BLUR_Y, [0.0, 1.0, 0.0, 0.0]);
             self.post.ao_ready = true;
         }
+        let veil = if self.puffs.used > 0 { puff::VEIL } else { 0.0 };
         let bloom = self.post.bloom;
         if bloom || !self.post.bloom_ready {
             let (qw, qh) = self.post.size[GLOW_A];
             let (tx, ty) = (1.0 / (qw as f32), 1.0 / (qh as f32));
             let spread = ((self.height as f32) / 720.0).max(1.0);
-            self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [0.0, 0.0, tx, ty]);
+            self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [veil, 0.0, tx, ty]);
             for k in 0..2 {
                 let step = if k == 0 { spread } else { spread * 2.2 };
                 self.post_step(GLOW_B, bloom, P_BLOOM, S_BLOOM_X, [tx * step, 0.0, tx, ty]);
@@ -779,13 +782,19 @@ impl Gpu {
             }
             self.post.bloom_ready = true;
         }
-        let flags = [if ao { 1.0 } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, 0.0];
+        let flags = [if ao { 1.0 + self.post.lens[0] } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, veil];
         let (pass, fb, w, h) = (self.post.pass_final, self.post.final_fb, self.width, self.height);
         self.post_open(pass, fb, w, h, P_COMPOSE, S_COMPOSE, flags);
         self.post_overlay();
         // SAFETY: recording, inside the final pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
         self.marks.mark(self.cmd, marks::POST);
+    }
+
+    // Depth of field: how wide a point infinitely far behind what is sharp gets, of the picture's width (0: all is sharp), and how far in front of
+    // the eye it is sharp (renderer units). The richer look only, and with its ambient occlusion on: that is what reads the distances.
+    pub fn set_lens(&mut self, blur: f32, focus: f32) {
+        self.post.lens = [blur.max(0.0), focus.max(0.0)];
     }
 
     pub fn post_options(&self) -> (bool, bool, bool) {
@@ -879,6 +888,13 @@ impl Gpu {
     // A triangle of the overlay with a colour and a cover (the fourth byte) at each corner, at places given in pixels of the frame but not
     // bound to whole ones: a shape whose cover falls to nothing over its last pixel has a smooth edge. Only with the look on.
     pub fn hud_triangle(&mut self, at: [[f32; 2]; 3], color: [[u8; 4]; 3]) {
+        if !self.post.on && self.plain_triangles {
+            // (the plain overlay does not mix colours: a triangle that fades out is an outline's, and is left out)
+            if color.iter().all(|c| c[3] == 255) {
+                self.plain_triangle(at, color);
+            }
+            return;
+        }
         if !self.post.on || self.post.verts.len() + 3 > self.post.room {
             return;
         }

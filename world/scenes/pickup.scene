@@ -1,0 +1,48 @@
+# The Pickup: two scavengers drive onto an airfield at dawn to meet a helicopter, and are not alone there. 49 s.
+#   bash tools/film.sh world/scenes/pickup.scene              SIZE=1920x804 for the wide format
+island film-one km 3
+origin airfield
+time 06:40
+weather clear
+length 49
+
+# ---- where they go
+path arrive -230 1, -120 0, -40 0, 0 0, 26 5
+path inbound -520 260 up 85, -330 150 up 75, -150 70 up 60, -40 24 up 34, 40 -2 up 9, 60 -8 up 0
+path away 60 -8 up 0, 62 -8 up 9, 96 -10 up 20, 200 -30 up 42, 420 -90 up 75
+
+# ---- where the camera goes
+path creep 34 16 up 0.5, 31 13 up 0.8, 30 10.5 up 1.2
+path rise 44 6 up 1.4, 40 9 up 3, 34 14 up 8, 26 20 up 15
+
+vehicle jeep suv at -230 1 paint 2
+vehicle bird helicopter at -520 260 up 85 face -30
+person ann in jeep seat 0 role scavenger level veteran gun rifle side 1
+person bo in jeep seat 1 role scavenger level veteran gun shotgun side 1
+person pilot in bird seat 0 side 1
+zombies 5 at 50 9 within 4
+zombies 5 at 58 4 within 6
+
+at 0 bird drive inbound speed 95
+at 0 jeep drive arrive speed 72
+at 16.5 ann walk 34 8
+at 16.5 bo walk 33 3
+at 20 ann aim zombies
+at 20 bo aim zombies
+at 23 ann fire zombies
+at 24 bo fire zombies
+at 33.8 ann board bird seat 2
+at 34.2 bo board bird seat 1
+at 41 bird drive away speed 70 through
+
+shot 0 to 5.5 ride bird -13 7 2.5 look bird lens 28 to 35
+shot 5.5 to 10 at -58 -3.5 up 0.7 look jeep lens 135 to 100 aperture 2 ease
+shot 10 to 14 ride jeep 0.4 -2.1 0.75 look ahead lens 20 shake 2
+shot 14 to 19 on creep look jeep lens 28 ease
+shot 19 to 23 at 26.5 7 up 1.75 look 50 9 up 1.2 lens 70 aperture 1.4 focus 3 to 50 9 ease
+shot 23 to 27 at 32.5 9.5 up 1.2 look ann lens 35 shake 2
+shot 27 to 30.5 at 25.5 7.6 up 1.9 look 40 6 up 1 lens 32 shake 2
+shot 30.5 to 34 at 44 -2 up 0.8 look ann to bo lens 50 aperture 2 shake 1 ease
+shot 34 to 37 ride ann 4.5 2.2 1 look ann lens 28 shake 2
+shot 37 to 41 at 67 1 up 1.1 look ann lens 30 to 40 shake 1
+shot 41 to 49 on rise look bird lens 35 to 60 ease

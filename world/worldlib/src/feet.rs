@@ -7,6 +7,7 @@ use crate::angles::wrap_angle;
 
 pub const STEPS: u32 = 30; // a second
 pub const STEP: f32 = 1.0 / 30.0; // seconds
+pub const SWIM_IN: f64 = 45.5; // one swims where it is deeper: 45, and clear of the rivers' beds, which are exactly that deep and are waded
 pub const SOON: f64 = 300.0; // game units, 9 m: so far ahead of a figure a server has the world ready (Feet::chunks_soon)
 
 // Press::held

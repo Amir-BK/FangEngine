@@ -193,7 +193,7 @@ impl CloudPass {
             VkSubpassDependency {
                 src_subpass: SUBPASS_EXTERNAL,
                 dst_subpass: 0,
-                src_stage_mask: PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                src_stage_mask: PIPELINE_STAGE_VERTEX_SHADER_BIT | PIPELINE_STAGE_FRAGMENT_SHADER_BIT, // (the puffs' corners read the shade)
                 dst_stage_mask: PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 src_access_mask: 0,
                 dst_access_mask: ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -203,7 +203,7 @@ impl CloudPass {
                 src_subpass: 0,
                 dst_subpass: SUBPASS_EXTERNAL,
                 src_stage_mask: PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                dst_stage_mask: PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                dst_stage_mask: PIPELINE_STAGE_VERTEX_SHADER_BIT | PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                 src_access_mask: ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                 dst_access_mask: ACCESS_SHADER_READ_BIT,
                 dependency_flags: 0,

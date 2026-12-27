@@ -15,7 +15,7 @@
 // names (furniture, lattice, ...) check only those parts. `worked`: the houses as survival has them, with doors that are shut and furniture
 // that is hollow; without it the doors stand open for good.
 use fang::batch::{Batch, MAT_FOLIAGE, MAT_GRASS, MAT_GROUND, MAT_INDOOR, MAT_KERB, MAT_LEAF, MAT_PAINT, MAT_STREET, MAT_VERGE, MAT_WATER};
-use worldgen::civic::LODGE;
+use worldgen::civic::{BUNKER_SHED, LODGE};
 use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
 use worldgen::places::{Spot, FERRY, FISHERS, PARK_FROM, PARK_HALF, PORT, TOWER_YARD};
 use worldlib::furniture::{add_fronts, add_hollow, add_piece, has_looks, opens, Place};
@@ -559,6 +559,9 @@ fn outsides(lift: bool, list_all: bool, worked: bool) -> usize {
         }
         if let Some(l) = net.lots.iter().find(|l| l.civic == LODGE) {
             spots.push(("lodge", round(l.px, l.py, 800.0)));
+        }
+        if let Some(l) = net.lots.iter().find(|l| l.civic == BUNKER_SHED) {
+            spots.push(("bunker", round(l.px, l.py, 800.0)));
         }
     }
     let part = if lift { "lift" } else { "outsides" };

@@ -253,7 +253,8 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
 // The stand-in of the house on an oriented lot, unless an edit has taken it away.
 fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OLot, ox: f64, oy: f64, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
     let spec = organic_spec_of(seed, lot);
-    if house_gone(edits, &spec) {
+    // (the hut over the bunker is among trees, and not to be made out from farther away than the chunks)
+    if house_gone(edits, &spec) || lot.civic == worldgen::civic::BUNKER_SHED {
         return;
     }
     let (cx, cy) = house_centre(&spec);

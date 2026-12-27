@@ -23,12 +23,20 @@ pub mod bridge;
 pub mod carbody;
 pub mod carbox; // a car as a box on the ground
 pub mod blocks;
+pub mod logs; // the trees that have been felled
+pub mod logwalk; // and a log as something in the way
+pub mod ruins; // the houses that have come down
+pub mod logdraw; // and how the plain ones are drawn, with their notches
+pub mod wordsbreak; // the console's words for both
+pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
+pub mod bunker;
 pub mod wreck; // broken furniture and doors
 pub mod walls; // what stands out of a building's walls in the richer look
 pub mod cardrive;
 pub mod carmodel;
+pub mod cardents; // the look of a car that ran into things
 pub mod cars;
 pub mod character;
 pub mod chunk;
@@ -40,6 +48,10 @@ pub mod collide;
 pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
+pub mod stage; // a scene: units, orders and a cinematic camera (docs/design/scenes.md)
+pub mod stagefile;
+pub mod stagepath;
+pub mod settle; // letters that stand or fall on uneven ground
 pub mod cyrillic;
 pub mod deck;
 pub mod digest;
@@ -82,6 +94,7 @@ pub mod fingerprint;
 pub mod flats;
 pub mod flight;
 pub mod flightkeys;
+pub mod floors; // what is under a place
 pub mod flightshown;
 pub mod foliage;
 pub mod furniture;
@@ -116,6 +129,8 @@ pub mod parkedcars;
 pub mod parks;
 mod waterpoints;
 pub mod paving;
+pub mod planar; // the planar test pair
+mod planardata;
 pub mod people; // the dressed figures of the richer look
 pub mod pieces;
 pub mod premises;
@@ -144,6 +159,7 @@ pub mod skies;
 pub mod skilift;
 pub mod skydive;
 pub mod slung;
+mod stance;
 pub mod skypose;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor
@@ -151,6 +167,10 @@ pub mod street;
 pub mod provisions;
 pub mod wildlife;
 mod animal;
+mod beast;
+mod deer;
+mod fox;
+mod rabbit;
 pub mod strikes; // the poses of blows
 pub mod survive;
 pub mod testmap; // a small island with one of everything
@@ -168,6 +188,11 @@ pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_break;
+pub mod survive_collapse; // what a house that gives way does
+pub mod crashing; // what a car runs into in a house
+pub mod survive_crash; // and what comes of it
+pub mod survive_harm; // what breaks without a blow of the player's
+pub mod survive_timber; // what a felled tree does
 pub mod survive_build;
 pub mod survive_craft;
 pub mod survive_camp; // what stands in the world of one's own making, and is used there
@@ -199,6 +224,7 @@ mod civic;
 mod civicrooms; // what stands in the rooms of the public buildings
 mod roomuse; // what a room is used for, as its furniture looks
 pub mod ladders; // climbed on foot, and the roofs they lead to
+pub mod letters; // solid 3D capitals for titles in the landscape
 pub mod sites;
 pub mod outposts;
 mod memorial;

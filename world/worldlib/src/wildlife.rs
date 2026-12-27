@@ -31,6 +31,9 @@ pub struct Animal {
     pub idle: f32,
     pub speed: f32,
     pub alarm: f64,
+    pub graze: f32, // 1 with its muzzle in the grass, 0 with its head up
+    pub stag: bool,
+    pub size: f32, // beside a middling one
     home: (f64, f64),
     goal: f32,
     moving: bool,
@@ -272,10 +275,27 @@ impl Wildlife {
     }
 }
 
+// It goes on by a part of a stride at the speed it has, and this is how far that takes it: for checks.
+pub fn goes(a: &mut Animal, strides: f32) -> f32 {
+    let far = strides * TWO_PI / animal::pace(a);
+    a.x += (cos(a.yaw) * far) as f64;
+    a.y += (sin(a.yaw) * far) as f64;
+    a.stride = wrap_angle(a.stride + strides * TWO_PI);
+    far
+}
+
+// These, wherever they are: for pictures.
+pub fn draw_all(list: &[Animal], ox: f64, oy: f64, out: &mut Batch) {
+    out.mat = MAT_PLAIN;
+    for a in list.iter() {
+        animal::draw(out, a, ox, oy);
+    }
+}
+
 impl Animal {
     pub fn new(kind: u8, x: f64, y: f64, z: f64, seed: u32) -> Animal {
         let yaw = unit(seed) * TWO_PI;
-        Animal { kind: kind, x: x, y: y, z: z, yaw: yaw, stride: 0.0, idle: yaw, speed: 0.0, alarm: 0.0, home: (x,y), goal: yaw, moving: false, timer: 1.0 + 3.0 * unit(mix(seed, 4)) as f64, seed: seed }
+        Animal { kind: kind, x: x, y: y, z: z, yaw: yaw, stride: 0.0, idle: yaw, speed: 0.0, alarm: 0.0, graze: 0.0, stag: mix(seed, 5) % 3 == 0, size: 0.95 + 0.1 * unit(mix(seed, 6)), home: (x,y), goal: yaw, moving: false, timer: 1.0 + 3.0 * unit(mix(seed, 4)) as f64, seed: seed }
     }
 
     fn advance(&mut self, world: &World, dt: f64, goal: f32, flee: bool, chase: bool, scratch: &mut Vec<Obstacle>) {
@@ -303,6 +323,10 @@ impl Animal {
         self.yaw = wrap_angle(self.yaw + wrap_angle(self.goal - self.yaw).max(-turn).min(turn));
         self.speed += (target - self.speed) * (t * 7.0).min(1.0);
         self.idle = wrap_angle(self.idle + t * 1.52);
+        // two rests out of three it grazes; its head is up at once when something is there
+        let grazes = !run && !self.moving && unit(mix(self.seed, 2)) < 0.67;
+        let change = (if grazes { 0.9 } else if run { 5.0 } else { 1.4 }) * t;
+        self.graze = (self.graze + if grazes { change } else { -change }).max(0.0).min(1.0);
         if self.speed < 0.5 {
             return;
         }
@@ -318,7 +342,7 @@ impl Animal {
                     self.y = y;
                     self.z = z;
                     self.yaw = yaw + bend;
-                    self.stride = wrap_angle(self.stride + step * (if self.kind == DEER { 0.093 } else { 0.164 }));
+                    self.stride = wrap_angle(self.stride + step * animal::pace(self));
                     return;
                 }
             }

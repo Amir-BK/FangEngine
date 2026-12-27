@@ -77,7 +77,7 @@ pub struct HouseMeshes {
 }
 
 fn radius_km() -> f64 {
-    let mut km = DEFAULT_KM;
+    let mut km = if crate::offline::on() { MAX_KM } else { DEFAULT_KM };
     if let Ok(v) = std::env::var("FANG_VK_HOUSE_KM") {
         match v.trim().parse::<f64>() {
             Ok(n) => km = n.max(0.0).min(MAX_KM),
@@ -305,6 +305,17 @@ impl HouseMeshes {
         if self.started.elapsed().as_millis() > 1000 && !fill {
             self.worst_us = self.worst_us.max(us);
             self.over2 += (us > 2000) as u64;
+        }
+    }
+
+    // Does the piece of chunk (cx, cy) that is drawn while the chunk is not have the building of `lot` in it (ruinmesh.rs)?
+    pub fn holds(&self, cx: i32, cy: i32, lot: (f64, f64)) -> bool {
+        if self.radius <= 0.0 {
+            return false;
+        }
+        match &self.at[self.slot(cx, cy)] {
+            Some(p) => p.cx == cx && p.cy == cy && p.mesh.is_some() && p.lots.iter().any(|l| *l == lot),
+            None => false,
         }
     }
 

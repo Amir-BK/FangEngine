@@ -34,7 +34,7 @@ use crate::feet::{self, Press};
 use crate::fleet::{Standing, BIKE};
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
-use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
+use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_LOG};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked};
 use crate::town::{self, HouseSpec};
 use crate::world::World;
@@ -425,7 +425,8 @@ pub fn ground_factor(world: &World, x: f64, y: f64) -> f64 {
 }
 
 // The obstacles round a bicycle whose footprint at (x, y, angle) they overlap. `old`: where it was; what it overlapped there does not
-// hold it as long as it goes away from it (a bicycle that stood close against something can be taken out).
+// hold it as long as it goes away from it (a bicycle that stood close against something can be taken out). A felled tree that it was in already, for
+// it has come down on it, does not hold it at all.
 fn blocked(near: &[Obstacle], x: f64, y: f64, angle: f64, z: f64, old: (f64, f64, f64)) -> bool {
     for o in near.iter() {
         if o.rooftop || !o.blocks_at(z) || !overlaps(o, x, y, angle) {
@@ -433,6 +434,9 @@ fn blocked(near: &[Obstacle], x: f64, y: f64, angle: f64, z: f64, old: (f64, f64
         }
         let far = |a: f64, b: f64| (a - o.x) * (a - o.x) + (b - o.y) * (b - o.y);
         if overlaps(o, old.0, old.1, old.2) && far(x, y) > far(old.0, old.1) {
+            continue;
+        }
+        if o.kind == KIND_LOG && near.iter().any(|b| b.kind == KIND_LOG && b.own_cx == o.own_cx && overlaps(b, old.0, old.1, old.2)) {
             continue;
         }
         return true;
@@ -480,6 +484,12 @@ fn way_is_free(world: &World, plane: Option<&Flight>, near: &[Obstacle], was: &B
     }
     let deep = world.water_over(fx, fy);
     deep <= HAND || deep <= world.water_over(ox, oy)
+}
+
+// The handlebar and the lean of one that is told its way (stage.rs): at `speed` round a bend of so many radians a unit, right positive.
+pub fn round_a_bend(speed: f64, bend: f64) -> (f64, f64) {
+    let steer = (bend * WHEELBASE / tan_wheel(1.0, speed).max(1.0e-6)).max(-1.0).min(1.0);
+    (steer, rise(speed.abs(), LEANS_FROM, LEANS_TO) * LEANS * atan2((speed * speed * bend) as f32, G as f32) as f64)
 }
 
 // One step of walker::STEP on, from what is pressed (ahead pedals, back brakes and then walks it back, aside steers, SPRINT pedals hard)
@@ -847,7 +857,7 @@ fn in_something(world: &World, p: &Placed, z: f64, near: &mut Vec<Obstacle>) -> 
     }
     world.obstacles_near(p.x, p.y, AROUND, near);
     world.felled_near(p.x, p.y, AROUND, near);
-    near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
+    near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && o.kind != KIND_LOG && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
 }
 
 // The bicycles that stand in chunk (cx, cy): the one answer for the game and for a server. They are those of standing_bikes that nothing else

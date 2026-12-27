@@ -244,6 +244,11 @@ fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
                     }
                 }
             }
+            if h.well.map_or(false, |w| w.has(a, f)) {
+                // (the shaft to the bunker: bunker.rs draws its lining)
+                c.hole = c.hole || !h.buried && k == 0;
+                c.up_hole = c.up_hole || h.buried && k + 1 == h.storeys;
+            }
             cells.push(c);
         }
     }
@@ -273,6 +278,9 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
                 crate::sites::shaft_face(b, fr, h, pal, axis, p, u0, u1, lo, hi, dir);
                 continue;
             }
+            if to < 0 && h.buried {
+                continue; // the earth is there
+            }
             if to < 0 {
                 // outside: the plinth and the wall, as the closed house has them
                 let plinth_top = h.floor_z(0);
@@ -297,7 +305,7 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
             } else if other.wall {
                 b.mat = paint.reveal_mat;
                 face(b, fr, axis, p, u0, u1, lo, hi, dir, paint.reveal);
-            } else if pal.rich && !barn::is(h.spec.civic) {
+            } else if pal.rich && !barn::is(h.spec.civic) && !h.buried && other.room != crate::bunker::HUT {
                 // (the byte that tells how high it is goes no farther than 3.6 m: a higher room has a plain wall over that)
                 let q = roompaint::wall(pal, &h.spec, k, other.id, other.room);
                 let split = h.floor_z(k) + roompaint::TELLS;
@@ -314,7 +322,8 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
                     b.mat = MAT_SIDING | MAT_INDOOR;
                     face(b, fr, axis, p, u0, u1, lo, hi, dir, barn::room_colour(pal, &h.spec));
                 } else {
-                    b.mat = MAT_PLASTER | MAT_INDOOR;
+                    // (the hut over the bunker is boards within, too)
+                    b.mat = if other.room == crate::bunker::HUT { MAT_SIDING } else { MAT_PLASTER } | MAT_INDOOR;
                     face(b, fr, axis, p, u0, u1, lo, hi, dir, room_colour(pal, other.room));
                 }
             }
@@ -347,7 +356,7 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
             let (u0, u1, v0, v1) = (g.xs[i], g.xs[i + 1], g.ys[j], g.ys[j + 1]);
             let threshold = c.wall && (c.door && c.c0 <= fz + 0.01 || c.gones > 0 && c.gone[0].0 <= fz + 0.01);
             let wet = c.room == ROOM_KITCHEN || c.room == ROOM_BATHROOM || c.room == flats::STAIRWELL || premises::tiled(c.room);
-            let bare = h.spec.civic == sites::CONTROL; // (the control tower is bare concrete)
+            let bare = h.spec.civic == sites::CONTROL || h.buried; // (the control tower and the bunker are bare concrete)
             if pal.rich && !bare && !barn::is(h.spec.civic) {
                 if (!c.wall || threshold) && !c.hole {
                     let q = roompaint::floor(pal, &h.spec, k, c.id, c.room, wet);
@@ -360,12 +369,12 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.tile);
                 } else {
                     b.mat = if bare { MAT_PLASTER | MAT_INDOOR } else { MAT_WOOD | MAT_INDOOR };
-                    face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, if bare { pal.hex(0x8f8f8a) } else { paint.wood });
+                    face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, if h.buried { paint.wood } else if bare { pal.hex(0x8f8f8a) } else { paint.wood });
                 }
             }
             if !c.wall && !c.up_hole && !barn::is(h.spec.civic) {
                 // (a barn's hall is open to its roof: barn.rs draws that)
-                if pal.rich {
+                if pal.rich && !h.buried {
                     let q = roompaint::ceiling(pal, &h.spec, k, c.id);
                     b.mat = q.mat;
                     face(b, fr, FACE_H, cz, u0, u1, v0, v1, -1.0, q.col);
@@ -398,7 +407,7 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
                 }
             }
             // the edge of the floor round a stair hole, where no wall of the storey below covers it
-            if c.hole {
+            if c.hole && k > 0 {
                 let z0 = h.ceil_z(k - 1);
                 b.mat = MAT_PLAIN | MAT_INDOOR;
                 for e in 0..4 {
@@ -677,7 +686,14 @@ fn uneven(a: f64, b: f64) -> f64 {
 // is left to sites.rs.
 pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &HousePlan, wall_mat: u8) {
     let sides = if pal.rich { roompaint::reveal(pal) } else { roompaint::Finish { mat: MAT_PLAIN | MAT_INDOOR, col: pal.trim } };
-    let paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: if pal.rich { sides.col } else { pal.trim }, reveal: sides.col, reveal_mat: sides.mat, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c), core: pal.hex(if wall_mat == MAT_SIDING { 0x9b8058 } else if wall_mat == MAT_BRICK { 0x8a5140 } else { 0xa8a092 }) };
+    let mut paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: if pal.rich { sides.col } else { pal.trim }, reveal: sides.col, reveal_mat: sides.mat, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c), core: pal.hex(if wall_mat == MAT_SIDING { 0x9b8058 } else if wall_mat == MAT_BRICK { 0x8a5140 } else { 0xa8a092 }) };
+    if h.buried {
+        let (ceiling, floor) = crate::bunker::concrete(pal);
+        paint.ceiling = ceiling;
+        paint.wood = floor;
+        paint.tile = floor.scaled(1.15);
+        paint.trim = pal.hex(0x5c6358); // its door frames are steel
+    }
     // every edge of every wall, hole, room and stair cuts the grid, the same one for every storey, so that the storeys' faces meet
     let mut g = Grid { xs: Vec::new(), ys: Vec::new(), nx: 0, ny: 0 };
     add_line(&mut g.xs, h.a0, h.a0, h.a1);
@@ -717,6 +733,12 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
                 add_line(&mut g.ys, h.f0 + (x[3] + 0.5) * h.spec.d / (plan.ch as f64), h.f0, h.f1);
             }
         }
+    }
+    if let Some(s) = h.well {
+        add_line(&mut g.xs, s.a0, h.a0, h.a1);
+        add_line(&mut g.xs, s.a1, h.a0, h.a1);
+        add_line(&mut g.ys, s.f0, h.f0, h.f1);
+        add_line(&mut g.ys, s.f1, h.f0, h.f1);
     }
     for n in 0..h.stairs.len() {
         let s = h.stairs[n].b;

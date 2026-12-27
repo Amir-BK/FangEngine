@@ -7,9 +7,10 @@ use fang::math::{atan2, cos, sin, Vec3, TWO_PI};
 use fang::rng::Rng;
 use survival::breaking;
 
+use crate::cars::Smashed;
 use crate::grove::{self, GroveTree, Shapes};
 use crate::obstacle::Obstacle;
-use crate::shapes::{pt, quad_pts, SCALE};
+use crate::shapes::{beam, pt, SCALE};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_loot::slab;
 use crate::world::World;
@@ -172,20 +173,6 @@ fn felled(out: &mut Batch, f: &Felled, ox: f64, oy: f64) {
     }
 }
 
-// A box along the trunk from `h0` to `h1`, `w` to either side of its middle (`q` to the side, `p` before).
-fn beam(out: &mut Batch, at: &dyn Fn(f64, f64, f64) -> Vec3, h0: f64, h1: f64, w: f64, q: f64, p: f64, col: Color) {
-    let inside = at((h0 + h1) * 0.5, p, q);
-    let c = |k: usize, h: f64| -> Vec3 {
-        let (a, b) = [(-w, -w), (w, -w), (w, w), (-w, w)][k % 4];
-        at(h, p + a, q + b)
-    };
-    for k in 0..4 {
-        quad_pts(out, c(k, h0), c(k + 1, h0), c(k + 1, h1), c(k, h1), inside, col);
-    }
-    quad_pts(out, c(0, h1), c(1, h1), c(2, h1), c(3, h1), inside, col);
-    quad_pts(out, c(0, h0), c(1, h0), c(2, h0), c(3, h0), inside, col);
-}
-
 impl Debris {
     // What broke has fallen: pieces, and of a tree or a lamp the trunk or the post, falling the way (ux, uy) of the blow. `grown`: the branching tree
     // that it is. `speed`: of the car that did it, 0 for a blow. Answers how high the ground is there.
@@ -262,11 +249,17 @@ impl Survival {
             None => return,
         };
         for i in 0..cars.smashed.len() {
-            let t = cars.smashed[i];
-            self.event(EventKind::Smash, t.x, t.y, d.z, d.state.speed.abs());
-            let fast = d.state.speed * 0.8;
-            let ux = cos(d.state.angle as f32) as f64;
-            let uy = sin(d.state.angle as f32) as f64;
+            self.planks(&cars.smashed[i], d.state.angle, d.state.speed, d.z);
+        }
+    }
+
+    // What is left of a thing that a car at height `z` went through: it is heard, and its pieces fly.
+    pub(crate) fn planks(&mut self, t: &Smashed, angle: f64, speed: f64, z: f64) {
+        {
+            self.event(EventKind::Smash, t.x, t.y, z, speed.abs());
+            let fast = speed * 0.8;
+            let ux = cos(angle as f32) as f64;
+            let uy = sin(angle as f32) as f64;
             for _k in 0..EACH {
                 if self.debris.bits.len() >= MOST {
                     self.debris.bits.remove(0);
@@ -277,7 +270,7 @@ impl Survival {
                 let b = Bit {
                     x: t.x + t.ux * along,
                     y: t.y + t.uy * along,
-                    z: d.z + 8.0 + 24.0 * (r.next_f32() as f64),
+                    z: z + 8.0 + 24.0 * (r.next_f32() as f64),
                     vx: ux * fast * push + (r.next_f32() as f64 - 0.5) * 160.0,
                     vy: uy * fast * push + (r.next_f32() as f64 - 0.5) * 160.0,
                     vz: 60.0 + 130.0 * (r.next_f32() as f64),

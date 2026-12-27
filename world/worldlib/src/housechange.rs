@@ -156,14 +156,25 @@ impl HouseChange {
         self.looked.len() - 1
     }
 
-    // Is the house named (x, y) another one than it was, or gone, or new? (To the unit, as searches keep a name.)
+    // Is the house named (x, y) another one than it was, or gone, or new? (To the unit, as searches keep a name.) A house of a crooked town is listed
+    // where its middle is, which may be in a chunk beside that of its name.
     pub fn renamed(&mut self, world: &mut World, x: f64, y: f64) -> bool {
         if !self.touches([x, y, x, y]) {
             return false;
         }
-        let i = self.look(world, chunk_of(x), chunk_of(y));
         let at = |s: &HouseSpec| s.lcx.floor() == x.floor() && s.lcy.floor() == y.floor();
-        self.looked[i].gone.iter().any(|s| at(s)) || self.looked[i].come.iter().any(|s| at(s))
+        for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            let (cx, cy) = (chunk_of(x) + dx, chunk_of(y) + dy);
+            let (x0, y0) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
+            if !self.touches([x0, y0, x0 + 1000.0, y0 + 1000.0]) {
+                continue;
+            }
+            let i = self.look(world, cx, cy);
+            if self.looked[i].gone.iter().any(|s| at(s)) || self.looked[i].come.iter().any(|s| at(s)) {
+                return true;
+            }
+        }
+        false
     }
 
     // A changed house whose footprint, grown by `margin`, holds (x, y): one that was there (`new` false) or one that is (true). A house

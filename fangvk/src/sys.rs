@@ -184,7 +184,9 @@ pub const BUFFER_USAGE_TRANSFER_SRC_BIT: u32 = 1;
 pub const BUFFER_USAGE_TRANSFER_DST_BIT: u32 = 2;
 pub const BUFFER_USAGE_UNIFORM_BUFFER_BIT: u32 = 16;
 pub const BUFFER_USAGE_STORAGE_BUFFER_BIT: u32 = 32;
+pub const BUFFER_USAGE_INDEX_BUFFER_BIT: u32 = 64;
 pub const BUFFER_USAGE_VERTEX_BUFFER_BIT: u32 = 128;
+pub const INDEX_TYPE_UINT32: u32 = 1;
 
 // ---- render pass ---------------------------------------------------------------------------------------------------
 pub const ATTACHMENT_LOAD_OP_LOAD: u32 = 0;
@@ -200,6 +202,7 @@ pub const SUBPASS_CONTENTS_INLINE: u32 = 0;
 
 pub const PIPELINE_STAGE_TOP_OF_PIPE_BIT: u32 = 1;
 pub const PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT: u32 = 1024;
+pub const PIPELINE_STAGE_VERTEX_SHADER_BIT: u32 = 8;
 pub const PIPELINE_STAGE_FRAGMENT_SHADER_BIT: u32 = 128;
 pub const PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT: u32 = 256;
 pub const PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT: u32 = 512;
@@ -218,6 +221,7 @@ pub const ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: u32 = 1024;
 pub const ACCESS_TRANSFER_READ_BIT: u32 = 2048;
 pub const ACCESS_TRANSFER_WRITE_BIT: u32 = 4096;
 pub const ACCESS_HOST_READ_BIT: u32 = 8192;
+pub const ACCESS_INDEX_READ_BIT: u32 = 2;
 pub const ACCESS_VERTEX_ATTRIBUTE_READ_BIT: u32 = 4;
 pub const ACCESS_SHADER_WRITE_BIT: u32 = 64;
 
@@ -1353,7 +1357,9 @@ unsafe extern "C" {
     pub fn vkCmdSetBlendConstants(cmd: VkCommandBuffer, constants: *const f32);
     pub fn vkCmdBindVertexBuffers(cmd: VkCommandBuffer, first: u32, count: u32, buffers: *const u64, offsets: *const u64);
     pub fn vkCmdPushConstants(cmd: VkCommandBuffer, layout: u64, stages: u32, offset: u32, size: u32, data: *const u8);
+    pub fn vkCmdBindIndexBuffer(cmd: VkCommandBuffer, buffer: u64, offset: u64, index_type: u32);
     pub fn vkCmdDraw(cmd: VkCommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32);
+    pub fn vkCmdDrawIndexed(cmd: VkCommandBuffer, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32);
     pub fn vkCmdCopyBuffer(cmd: VkCommandBuffer, src: u64, dst: u64, count: u32, regions: *const VkBufferCopy);
     pub fn vkCmdCopyImageToBuffer(cmd: VkCommandBuffer, image: u64, layout: u32, buffer: u64, count: u32, regions: *const VkBufferImageCopy);
     pub fn vkCmdPipelineBarrier(

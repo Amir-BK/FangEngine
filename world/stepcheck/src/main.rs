@@ -17,8 +17,9 @@ mod rides;
 use std::time::Instant;
 
 use worldlib::character::Character;
-use worldgen::civic::BARN;
+use worldgen::civic::{BARN, BUNKER_SHED};
 use worldgen::terrain::Ctx;
+use worldlib::doorways::DoorName;
 use worldlib::fingerprint::Mix;
 use worldlib::game::SEEDS;
 use worldlib::housewalk::{self, to_world};
@@ -368,6 +369,10 @@ fn main() {
             chunks.push(((l.x / 1000.0).floor() as i32, (l.y / 1000.0).floor() as i32));
         }
     }
+    // (and the hut over the bunker, its trap door open: down there the hill is over their heads)
+    if let Some(d) = t.many.deep {
+        chunks.push(((d.at.0 / 1000.0).floor() as i32, (d.at.1 / 1000.0).floor() as i32));
+    }
     for c in chunks.iter() {
         openable_lots(&Ctx::new(&seed, &mut t.many.cache, c.0, c.1), c.0, c.1, &mut lots);
     }
@@ -387,6 +392,15 @@ fn main() {
             Some(h) => h.hold(0),
             None => continue,
         };
+        if s.civic == BUNKER_SHED {
+            for w in [&mut t.many, &mut t.ring] {
+                for n in 0..8 {
+                    if let Some(at) = w.door_named(&DoorName { lot_x: s.lcx.to_bits(), lot_y: s.lcy.to_bits(), n: n }) {
+                        w.set_door(at, true);
+                    }
+                }
+            }
+        }
         for k in 0..6i32 {
             let down = k % 2 == 1;
             let p = if down { hold.at(0.0, -hold.over - 8.0) } else { hold.at((k - 2) as f64 * 2.0, 24.0) };

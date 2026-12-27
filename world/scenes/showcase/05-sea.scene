@@ -1,0 +1,22 @@
+# The fishing village: a motor boat, a rowing boat, and somebody who goes for a swim. 26 s.
+island dead-signal km 10
+origin village
+time 16:40
+weather clear
+length 26
+path loop 190 -90, 130 -40, 110 20, 140 70, 210 60, 260 -10 closed
+path rowing 62 34, 80 48, 100 66
+path along 26 -50 up 2.4, 40 -26 up 2.6, 52 2 up 4
+vehicle fast motorboat at 190 -90 paint 1
+vehicle slow rowboat at 62 34 face 40 paint 2
+person a in fast seat 0
+person b in fast seat 1
+person c in slow seat 0
+person d at 8 22
+at 0 fast drive loop speed 42
+at 0 slow drive rowing speed 6
+at 2 d run 74 30
+shot 0 to 6 on along look 130 -10 up 1 lens 28
+shot 6 to 12 ride fast -8 -4 2.6 look fast lens 24 shake 0.6
+shot 12 to 18 ride d -4 -3 1.8 look d lens 28
+shot 18 to 26 ride slow 6 -5 1.4 look slow lens 35

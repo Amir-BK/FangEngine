@@ -14,7 +14,7 @@ use worldgen::terrain::Ctx;
 use crate::doors::Doors;
 use crate::grove::GroveTree;
 use crate::housewalk::{enter_box, to_local, to_world, Block, Cut, HouseWalk, OUTER_T, STEP_UP};
-use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_LOG, KIND_POLE, KIND_ROCK, KIND_TRUNK};
 use crate::sites;
 use crate::town::{self, Frame};
 use crate::world::World;
@@ -102,21 +102,37 @@ impl HouseWalk {
     // What wall i is made of; None: it cannot be broken. (The airfields' buildings are made by rules
     // of their own, sites.rs.)
     pub fn wall_stuff(&self, i: usize) -> Option<u8> {
-        if sites::of_sites(self.spec.civic) {
-            return None;
-        }
-        // (steel, and a tower's masonry)
-        if crate::ship::is(self.spec.civic) || crate::lighthouse::is(self.spec.civic) {
-            return None;
-        }
-        if self.side_of(i) < 0 {
+        let outer = outer_stuff(&self.spec);
+        if outer.is_some() && self.side_of(i) < 0 {
             return Some(breaking::PARTITION);
         }
-        let mat = town::wall_material(&self.spec);
-        if self.spec.civic != 0 && !crate::premises::is(self.spec.civic) && mat == fang::batch::MAT_PLASTER {
-            return Some(breaking::CONCRETE);
+        outer
+    }
+
+    // What holds the house up (survival::collapse): for each side of its ground floor how many columns of the outer wall are whole, and how many there are.
+    // (A window that is broken takes nothing from the wall round it.)
+    pub fn held(&self, doors: &Doors) -> [(u16, u16); 4] {
+        let mut out = [(0u16, 0u16); 4];
+        let mut gone: Vec<Cut> = Vec::new();
+        for h in doors.holes.iter() {
+            if h.left <= 0.0 && h.lot_x == self.spec.lcx && h.lot_y == self.spec.lcy && h.cut.floor == 0 && !self.cuts.iter().any(|c| !c.door && same(c, &h.cut)) {
+                gone.push(h.cut);
+            }
         }
-        Some(if mat == fang::batch::MAT_SIDING { breaking::SIDING } else if mat == fang::batch::MAT_BRICK { breaking::BRICK } else { breaking::RENDER })
+        for i in 0..self.walls.len() {
+            let side = self.side_of(i);
+            if side < 0 || self.walls[i].floor > 0 || self.wall_stuff(i).is_none() {
+                continue;
+            }
+            for (lo, hi, _window) in self.columns(i).iter() {
+                let mid = (*lo + *hi) * 0.5;
+                let whole = !gone.iter().any(|c| mid > c.lo && mid < c.hi && self.in_wall(i, c));
+                let k = side as usize;
+                out[k].0 += if whole { 1 } else { 0 };
+                out[k].1 += 1;
+            }
+        }
+        out
     }
 
     // The columns wall i breaks in: from, to, and the window (in `cuts`) each is under and over.
@@ -503,7 +519,7 @@ fn apart(p: &Vec<Vec3>, lo: f32, hi: f32, of: &dyn Fn(Vec3) -> f32) -> bool {
 }
 
 // A flat piece with straight edges cut in two: where `of` is above nothing, and where it is below.
-fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<Vec3>) {
+pub(crate) fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<Vec3>) {
     let mut yes: Vec<Vec3> = Vec::new();
     let mut no: Vec<Vec3> = Vec::new();
     for k in 0..p.len() {
@@ -522,6 +538,19 @@ fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<Vec3>) {
         }
     }
     (yes, no)
+}
+
+// What a house's outer walls are made of; None: they cannot be broken. (The airfields' buildings are made by rules of their own, sites.rs; a ship is steel,
+// and a lighthouse thick masonry; the bunker has the hill behind its walls.)
+pub fn outer_stuff(s: &town::HouseSpec) -> Option<u8> {
+    if sites::of_sites(s.civic) || crate::ship::is(s.civic) || crate::lighthouse::is(s.civic) || s.civic == worldgen::civic::BUNKER {
+        return None;
+    }
+    let mat = town::wall_material(s);
+    if s.civic != 0 && !crate::premises::is(s.civic) && mat == fang::batch::MAT_PLASTER {
+        return Some(breaking::CONCRETE);
+    }
+    Some(if mat == fang::batch::MAT_SIDING { breaking::SIDING } else if mat == fang::batch::MAT_BRICK { breaking::BRICK } else { breaking::RENDER })
 }
 
 // The stretch from lo to hi in columns.
@@ -566,6 +595,9 @@ pub(crate) fn join(open: &mut Vec<(f64, f64)>, z0: f64, z1: f64) {
 // village's pump and well, a power pole, whatever no edit takes away).
 pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     let high = o.top - o.z0;
+    if o.kind == KIND_LOG {
+        return None; // (a felled tree is chopped up by its lengths: survive_break.rs)
+    }
     if o.kind == KIND_ROCK {
         return Some((breaking::STONE, breaking::rock_size(o.hu)));
     }
