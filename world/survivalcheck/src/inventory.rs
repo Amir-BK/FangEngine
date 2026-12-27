@@ -1169,6 +1169,10 @@ fn many(c: &mut Check) {
                     used += 1;
                     let at = e.amount as usize;
                     want[at] = want[at].max(1) - 1;
+                    // (a bottle stays, empty)
+                    if let Some(rest) = item::leaves(e.amount as u8) {
+                        want[rest as usize] += 1;
+                    }
                 }
             }
         }

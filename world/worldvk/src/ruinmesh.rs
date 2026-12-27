@@ -28,6 +28,7 @@ const FAR: f64 = 30000.0; // the heap and the stubs out to here
 const SMALL: f64 = 1333.0; // the small stuff within 40 m
 const CRACKS_SEEN: f64 = 6000.0;
 const GROANS_SEEN: f64 = 3000.0;
+const CRACKS_FALL: f64 = 0.3; // so long the cracks go down with the walls, until these are apart and in the dust, seconds
 const SOUND: f64 = 0.75; // a house with this share of its ground floor's columns whole has no crack,
 const BAD: f64 = 0.4; // and with this share every one (where it comes down: survival::collapse)
 
@@ -60,6 +61,7 @@ pub struct RuinMeshes {
     kept: Vec<Kept>,
     ahead: Vec<Ahead>,
     groaning: Vec<Cracked>,
+    giving: Vec<Cracked>, // those that crack, as they are drawn, for the first moment of their fall
     groan_key: (u64, i32, i32),
     epoch: u32,
     batch: Batch,
@@ -160,12 +162,12 @@ fn shows(game: &Game, r: &Ruin, houses: &HouseMeshes, stand: Option<&TreeField>)
 
 impl RuinMeshes {
     pub fn new() -> RuinMeshes {
-        RuinMeshes { kept: Vec::new(), ahead: Vec::new(), groaning: Vec::new(), groan_key: (0, 0, 0), epoch: 0, batch: Batch::new(), fall: Batch::new(), verts: Vec::new() }
+        RuinMeshes { kept: Vec::new(), ahead: Vec::new(), groaning: Vec::new(), giving: Vec::new(), groan_key: (0, 0, 0), epoch: 0, batch: Batch::new(), fall: Batch::new(), verts: Vec::new() }
     }
 
     fn idle(&self, game: &Game) -> bool {
         let w = &game.world;
-        !w.ruins.any() && w.ruins.cracks.is_empty() && w.doors.holes.is_empty() && self.kept.is_empty() && self.ahead.is_empty() && self.groaning.is_empty()
+        !w.ruins.any() && w.ruins.cracks.is_empty() && w.doors.holes.is_empty() && self.kept.is_empty() && self.ahead.is_empty() && self.groaning.is_empty() && self.giving.is_empty()
     }
 
     // What an open house had within, as a mesh of its own, about the footprint's middle.
@@ -230,6 +232,7 @@ impl RuinMeshes {
             self.kept.clear();
             self.ahead.clear();
             self.groaning.clear();
+            self.giving.clear();
             self.groan_key = (0, 0, 0);
             self.epoch = game.world.epoch;
         }
@@ -397,14 +400,15 @@ impl RuinMeshes {
         }
     }
 
-    fn lines(&mut self, gpu: &mut Gpu, game: &Game, s: &HouseSpec, broken: &Vec<Cut>, openings: &Vec<Cut>, how_much: f32) {
+    // `down`: how far the walls have come down with them.
+    fn lines(&mut self, gpu: &mut Gpu, game: &Game, s: &HouseSpec, broken: &Vec<Cut>, openings: &Vec<Cut>, how_much: f32, down: f64) {
         let (x, y) = house_centre(s);
         if !chunk_drawn(game, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) || far_from(game, x, y) > CRACKS_SEEN {
             return;
         }
         self.batch = Batch::new();
         ruindraw::cracks(s, broken, openings, how_much, &mut self.batch);
-        let off = Vec3::new(((x - game.ox) * 0.01) as f32, 0.0, ((y - game.oy) * 0.01) as f32);
+        let off = Vec3::new(((x - game.ox) * 0.01) as f32, (-down * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
         for p in self.batch.positions.iter_mut() {
             *p = *p + off;
         }
@@ -421,7 +425,26 @@ impl RuinMeshes {
         for n in 0..game.world.ruins.cracks.len() {
             let c = &game.world.ruins.cracks[n];
             let (out, open) = (broken(game, &c.spec), openings(game, &c.spec));
-            self.lines(gpu, game, &c.spec, &out, &open, (1.0 - c.left / collapse::CRACKS).max(0.05).min(1.0) as f32);
+            self.lines(gpu, game, &c.spec, &out, &open, (1.0 - c.left / collapse::CRACKS).max(0.05).min(1.0) as f32, 0.0);
+            self.giving.retain(|g| g.spec.lcx != c.spec.lcx || g.spec.lcy != c.spec.lcy);
+            self.giving.push(Cracked { spec: c.spec, broken: out, openings: open, how_much: 1.0 });
+        }
+        let giving = std::mem::replace(&mut self.giving, Vec::new());
+        for g in giving {
+            let fallen = game.world.ruins.list.iter().find(|r| r.spec.lcx == g.spec.lcx && r.spec.lcy == g.spec.lcy).map(|r| (r.age, r.sunk(0.0)));
+            match fallen {
+                Some((age, down)) => {
+                    if age < CRACKS_FALL {
+                        self.lines(gpu, game, &g.spec, &g.broken, &g.openings, g.how_much, down);
+                        self.giving.push(g);
+                    }
+                }
+                None => {
+                    if game.world.ruins.cracks.iter().any(|c| c.spec.lcx == g.spec.lcx && c.spec.lcy == g.spec.lcy) {
+                        self.giving.push(g);
+                    }
+                }
+            }
         }
         for n in 0..self.groaning.len() {
             let spec = self.groaning[n].spec;
@@ -431,7 +454,7 @@ impl RuinMeshes {
             let how_much = self.groaning[n].how_much;
             let out = std::mem::replace(&mut self.groaning[n].broken, Vec::new());
             let open = std::mem::replace(&mut self.groaning[n].openings, Vec::new());
-            self.lines(gpu, game, &spec, &out, &open, how_much);
+            self.lines(gpu, game, &spec, &out, &open, how_much, 0.0);
             self.groaning[n].broken = out;
             self.groaning[n].openings = open;
         }
