@@ -296,11 +296,14 @@ impl RuinMeshes {
                         _ => (self.kept[at].broken.take().unwrap_or_else(|| ruindraw::begin(&game.world.ruins.list[n])), None),
                     };
                     finish(game, n, &mut b);
-                    self.kept[at].within = match within {
-                        Some(m) => Some(m),
-                        None => self.within(gpu, &game.world.ruins.list[n], &b),
-                    };
+                    // (cut just now, in one go: what it had within follows in the next frame, so that this one is not longer still)
+                    self.kept[at].within = within;
                     self.kept[at].broken = Some(b);
+                } else if self.kept[at].within.is_none() && age < ruindraw::INSIDE_SEEN {
+                    if let Some(b) = self.kept[at].broken.take() {
+                        self.kept[at].within = self.within(gpu, &game.world.ruins.list[n], &b);
+                        self.kept[at].broken = Some(b);
+                    }
                 }
                 continue;
             }
