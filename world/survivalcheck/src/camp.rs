@@ -4,7 +4,8 @@
 // nothing is lost or made; and all of it kept in the text of a base and from one life to the next.
 
 use fang::batch::Batch;
-use fang::host::{KEY_B, KEY_E, KEY_UP, KEY_RESTART};
+use fang::host::{KEY_1, KEY_2, KEY_B, KEY_E, KEY_UP, KEY_RESTART};
+use survival::bag::Stack;
 use survival::camp;
 use survival::craft::{self, Output, PROP_BARREL, PROP_CAMPFIRE, PROP_CRATE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT};
 use survival::foe;
@@ -612,6 +613,102 @@ fn muddle(c: &mut Check) {
     c.line(wrong == 0 && stood >= 2 && held >= 2, "whatever is pressed, nothing is lost and nothing comes from nowhere");
 }
 
+// A key pressed and let go, by one who may be thirsty.
+fn tap(g: &mut Game, key: u64) {
+    frame(g, &input(key, 0));
+    frame(g, &input(0, 0));
+}
+
+// Bottles and canteens: drunk empty, filled at a barrel, and given back by a recipe that needs water.
+fn vessels(c: &mut Check) {
+    let mut g = start();
+    let _ = set(&mut g, PROP_BARREL, 60.0);
+    survival_mut(&mut g).bag.add(item::WATER, 1);
+    survival_mut(&mut g).bag.add(item::CANTEEN, 1);
+    survival_mut(&mut g).bag.bind(0, item::CANTEEN);
+    survival_mut(&mut g).bag.bind(1, item::WATER);
+    let has = |g: &Game, id: ItemId| survival(g).bag.count(id);
+    let drink = |g: &mut Game, key: u64| {
+        survival_mut(g).needs.water = 20.0;
+        tap(g, key);
+        survival(g).needs.water > 55.0
+    };
+    let one = drink(&mut g, KEY_1) && has(&g, item::HALF_CANTEEN) == 1 && has(&g, item::CANTEEN) == 0;
+    let two = drink(&mut g, KEY_1) && has(&g, item::EMPTY_CANTEEN) == 1 && has(&g, item::HALF_CANTEEN) == 0;
+    c.line(one && two && survival(&g).bag.hot[0] == Some(item::EMPTY_CANTEEN), "a canteen gives two drinks, stays, and keeps its key");
+    let bottle = drink(&mut g, KEY_2) && has(&g, item::WATER) == 0 && has(&g, item::EMPTY_BOTTLE) == 1;
+    c.line(bottle && survival(&g).bag.hot[1] == Some(item::WATER), "a bottle is empty when it is drunk, and its key waits for the next");
+    // seven drinks: three of two go into what there is, and the one left over is drunk
+    if let Some(s) = survival_mut(&mut g).camp.stores.first_mut() {
+        s.water = 7.0;
+    }
+    survival_mut(&mut g).needs.water = 30.0;
+    tap(&mut g, 0);
+    let words = survival(&g).use_prompt().unwrap_or_default();
+    tap(&mut g, KEY_E);
+    tap(&mut g, KEY_E);
+    let full = has(&g, item::CANTEEN) == 1 && has(&g, item::EMPTY_BOTTLE) == 1 && water(&g) == 3.0;
+    let then = survival(&g).use_prompt().unwrap_or_default();
+    tap(&mut g, KEY_E);
+    let all = has(&g, item::WATER) == 1 && has(&g, item::EMPTY_BOTTLE) == 0 && water(&g) == 1.0;
+    let last = survival(&g).use_prompt().unwrap_or_default();
+    let dry = survival(&g).needs.water < 31.0;
+    tap(&mut g, KEY_E);
+    c.line(words == "Fill the canteen (7 of 10)" && then == "Fill the bottle (3 of 10)" && last == "Drink rain water (1 of 10)", "E says what it will fill, or that one drinks");
+    c.line(full && all && dry && water(&g) == 0.0 && survival(&g).needs.water > 45.0 && survival(&g).bag.hot[0] == Some(item::CANTEEN), "the canteen is filled first, then the bottle, and what is left is drunk");
+    // one who has found nothing but empties
+    let mut g = start();
+    let _ = set(&mut g, PROP_BARREL, 60.0);
+    survival_mut(&mut g).bag.add(item::EMPTY_BOTTLE, 1);
+    if let Some(s) = survival_mut(&mut g).camp.stores.first_mut() {
+        s.water = 2.0;
+    }
+    let before = survival(&g).key_of(item::Kind::Drink);
+    calm(&mut g, 0, 2);
+    tap(&mut g, KEY_E);
+    c.line(before.is_none() && survival(&g).key_of(item::Kind::Drink).is_some(), "a bottle that is filled gets a key, as one that is found");
+    // out of a pack that lies there
+    let mut g = start();
+    let (x, y, z) = (survival(&g).player.x, survival(&g).player.y, survival(&g).player.z);
+    let mut e = survival::bag::loose(item::WATER, 1);
+    e.place = survival::bag::INSIDE;
+    let mut cargo: Vec<survival::bag::Entry> = Vec::new();
+    cargo.push(e);
+    let _ = survival_mut(&mut g).loot.lay(x, y, z, Stack { item: item::DAYPACK, count: 1 }, cargo);
+    survival_mut(&mut g).bag_open = true;
+    calm(&mut g, 0, 2);
+    survival_mut(&mut g).needs.water = 20.0;
+    survival_mut(&mut g).act(Action::Use(survival::bag::Cell { place: survival::bag::LYING, x: 0, y: 0 }));
+    tap(&mut g, 0);
+    let left = survival(&g).lying(0).map_or(false, |t| t.cargo.len() == 1 && t.cargo[0].item == item::EMPTY_BOTTLE);
+    c.line(left && survival(&g).needs.water > 55.0, "one that is drunk out of a pack on the ground stays in it, empty");
+    // every state of one is as large as every other, so that it always fits where it is
+    let same = (0..item::COUNT as u8).all(|id| {
+        let like = |b: Option<ItemId>| b.map_or(true, |b| survival::bag::shape(id, false) == survival::bag::shape(b, false) && survival::bag::slot(id) == survival::bag::slot(b) && item::def(b).stack == 1 && item::def(id).stack == 1);
+        like(item::leaves(id)) && like(item::filled(id))
+    });
+    c.line(same, "full and empty ones are of one size and do not stack");
+    let told = |words: &str, most: usize| words.starts_with(&format!("{} ", most));
+    c.line(told(craft::PROPS_FULL, craft::MAX_PROPS) && told(craft::PLANS_FULL, craft::MAX_BLUEPRINTS), "what is said of the most that may stand names the right numbers");
+}
+
+// The recipe that needs a bottle of water gives the bottle back.
+fn given_back(c: &mut Check) {
+    let mut g = start();
+    let _ = set(&mut g, PROP_WORKBENCH, 50.0);
+    for id in [item::DIRTY_CLOTHES, item::SOAP, item::WATER] {
+        survival_mut(&mut g).bag.add(id, 1);
+    }
+    let _ = survival_mut(&mut g).command("craft", "clean_bandage");
+    calm(&mut g, 0, 2);
+    let _ = survival_mut(&mut g).command("craft", "feed");
+    let said = survival_mut(&mut g).command("craft", "finish");
+    let s = survival(&g);
+    let bottles = s.bag.count(item::EMPTY_BOTTLE) + s.loot.ground.iter().filter(|t| t.stack.item == item::EMPTY_BOTTLE).count() as u32;
+    println!("      {:?}", said);
+    c.line(s.bag.count(item::BANDAGE) == 2 && s.bag.count(item::WATER) == 0 && bottles == 1, "clean bandages use up the water and give the bottle back");
+}
+
 fn drawn(c: &mut Check) {
     let mut g = start();
     let _ = set(&mut g, PROP_BARREL, 50.0);
@@ -637,6 +734,8 @@ pub fn run(c: &mut Check) {
     breaking(c);
     solid(c);
     barrel(c);
+    vessels(c);
+    given_back(c);
     lights(c);
     muddle(c);
     drawn(c);

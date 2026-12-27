@@ -12,6 +12,7 @@ pub const CRATE_AS: ItemId = item::TACTICAL_PACK;
 
 pub const BARREL_HOLDS: f64 = 10.0; // drinks
 pub const DRINK: f64 = 20.0; // water one of them gives, of needs::MAX: half a bottle
+pub const BOTTLE: f64 = 2.0; // drinks that go into a bottle, or into half a canteen: what one gives (40) is two of these
 pub const FILL_SECONDS: f64 = 50.0; // of full rain for one
 pub const TAKE_APART: f64 = 1.8; // seconds
 pub const TAKE_HEARD: f64 = 160.0;

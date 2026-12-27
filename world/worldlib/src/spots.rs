@@ -114,7 +114,7 @@ fn wears(id: ItemId) -> bool {
 
 fn eats(id: ItemId) -> bool {
     let k = item::def(id).kind;
-    k == item::Kind::Food || k == item::Kind::Drink
+    k == item::Kind::Food || k == item::Kind::Drink || item::filled(id).is_some()
 }
 
 // The kinds of furniture a thing is found on, the likeliest first.
