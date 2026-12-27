@@ -184,7 +184,8 @@ the smooth shapes. But the picture in a scope is narrow, 8 times magnified a six
   have for that: at most 8 times (`FINEST`), in dense forest less than once. It goes by what is in view alone, not by the last frame or by a time, so the same view is always the same picture, and it changes evenly as the view does.
 - **Only the circle counts.** `Gpu::seen_square` tells the engine that the rest is black: what lies wholly outside is not drawn, and the ring itself comes first, so that nothing behind it is shaded.
 - The view cuts from over the shoulder into the scope, so the change of detail is never seen. Zooming and turning change it evenly.
-- **Felled trees** show out to where they look 300 m away (`timberdraw.rs`: `FAR`). Raised towards a felled wood the scope would ask for all its logs at once: those that only it shows are made ready eight a frame.
+- **Felled trees** share the budget (`count_logs`) and show out to where they look 300 m away (`timberdraw.rs`: `FAR`). Only the bark that a chopped or broken one has for itself, its stump and its cut ends go by the real distance, or their
+  meshes would be made anew each time the scope is raised. Raised towards a felled wood it would ask for all its logs at once: those that only it shows are made ready eight a frame.
 
 **Cost** (RTX 5080, 3840x2160, 4x MSAA, finished builds by turns, both with the three changes above; game as of commit `01b449fe`). It is no dearer than before, because the black is not shaded any more:
 
@@ -195,7 +196,7 @@ the smooth shapes. But the picture in a scope is narrow, 8 times magnified a six
 | 8 times, woods at 3 km | 5.21 / 6.44 | 3.89 / 5.11 | smooth shapes | 3.2 M |
 | 4 times, in dense forest | 7.07 / 9.32 | 4.17 / 6.44 | 2.3 M | 6.0 M |
 
-The main thread executes 6 to 12% more instructions a frame while one looks through the scope. The longer lists of the far tiles cost 0.55 thousand million instructions once, over the 10,000 tiles made at a start.
+The main thread executes 6 to 12% more instructions a frame while one looks through the scope. The longer lists of the far tiles cost 0.55 thousand million instructions once, over the 10,000 tiles made at a start, and 13 to 25 MB of memory (of 1.3 GB), on foot too.
 
 **What it does not do.** Fine leaves glitter more than large pieces did. With the view turning a pixel a frame, so many pixels in a thousand of the trees' change by more than 30 of 255 from one frame to the next: 358 on foot; through the scope
 at 900 m 432 (279 before) at 4 times and 265 (119) at 8 times; at 3 to 5 km 242 (132). Grass still ends 39 to 60 m from the eye, so the ground beyond is bare in the scope, as it was.
