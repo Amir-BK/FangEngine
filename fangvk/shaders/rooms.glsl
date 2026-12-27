@@ -238,8 +238,8 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
             vec2 f = vec2(fract(b), row - k);
             float mortar = max(smoothstep(0.88, 0.95, f.x), smoothstep(0.76, 0.88, f.y)) * line_seen(0.0055, pixel);
             float tone = lk_hash(ivec2(int(floor(b)), int(k)));
-            vec3 brick = vec3(0.195, 0.128, 0.098) * (0.72 + 0.55 * mix(0.5, tone, seen(0.045, pixel)));
-            brick = mix(brick, vec3(0.235, 0.215, 0.185), 0.75 * mortar);
+            vec3 brick = vec3(0.240, 0.157, 0.120) * (0.72 + 0.55 * mix(0.5, tone, seen(0.045, pixel)));
+            brick = mix(brick, vec3(0.275, 0.252, 0.217), 0.75 * mortar);
             c = mix(c, brick * (0.80 + 0.35 * fine), off);
         }
         // the edge of what is left stands over it and throws a little shadow
@@ -258,7 +258,7 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
         float lost = board > 0.980 ? seen(0.06, pixel) : 0.0;
         c = mix(c, vec3(0.085, 0.078, 0.066) * (0.55 + 0.45 * smoothstep(1.0, 0.55, p.y / 0.06 - k)), lost);
     } else if (mat == BRICK) {
-        c = mix(col, dot(col, vec3(0.30, 0.59, 0.11)) * vec3(1.07, 1.0, 0.92), 0.54) * 0.58; // (farhouses.rs knows it)
+        c = mix(col, dot(col, vec3(0.30, 0.59, 0.11)) * vec3(1.07, 1.0, 0.92), 0.54) * 0.70; // (farhouses.rs knows it)
         c = mix(c, vec3(0.31, 0.29, 0.26), 0.34 * smoothstep(0.55, 0.85, 0.6 * mid + 0.4 * fine) * (1.0 - 0.6 * big)); // salt in it
         c = mix(c, c * vec3(0.58, 0.56, 0.54), 0.55 * smoothstep(0.46, 0.80, run));
         c *= (0.72 + 0.36 * big) * vec3(0.94, 0.99, 0.92);
@@ -271,7 +271,7 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
         c = mix(col, dot(col, vec3(0.30, 0.59, 0.11)) * vec3(1.03, 1.00, 0.94), 0.35) * (0.74 + 0.24 * big + 0.10 * (sheet - 0.5));
         c = mix(c, c * vec3(0.62, 0.58, 0.53), 0.7 * smoothstep(0.44, 0.78, run));
         float lum = dot(col, vec3(0.30, 0.59, 0.11)) / max(dot(base, vec3(0.30, 0.59, 0.11)), 0.02);
-        vec3 rust = mix(vec3(0.125, 0.066, 0.040), vec3(0.215, 0.122, 0.070), fine) * lum;
+        vec3 rust = mix(vec3(0.150, 0.080, 0.049), vec3(0.270, 0.153, 0.088), fine) * lum;
         c = mix(c, mix(c, rust, 0.45), smoothstep(0.50, 0.61, eaten));
         c = mix(c, rust, smoothstep(0.63, 0.73, eaten));
     } else {

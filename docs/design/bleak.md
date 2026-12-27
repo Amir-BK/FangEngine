@@ -3,8 +3,11 @@
 Asked for by the owner on 2026-12-27: redesign houses and buildings in general, nearer ARMA 2 / DayZ and less like a cartoon; rooms more
 convincing and bleak; in time every item redrawn, inside the performance budget; a little more clutter. References and an aesthetic first, no merge.
 
-State: this text, the camera tool (`tools/room-sheet.sh`) and the light switch for it (`FANG_DARK`). **Nothing in the game looks different yet.**
-The colours below are a first proposal by eye and have not been tried in the renderer.
+The owner then chose to try it on one house, and named the control tower and the barracks as the worst buildings of all.
+
+State: built on the branch `bleak-houses` ("As built" below), with pictures for the owner; not merged, not play-tested. All of it belongs to the richer look (`pal.rich`): without
+that every frame is byte for byte what it was. **It is only the picture.** Walls, openings, heights, plans, loot, doors and the server's rules are the same, so
+an old client and a new one can play together.
 
 ## References
 
@@ -19,9 +22,11 @@ Linked, never copied into the repository: the pictures are other people's.
 | [House 206 in Dvorce, Commons](https://commons.wikimedia.org/wiki/File:Dvorce,_d%C5%AFm_%C4%8D.p._206.jpg) | ochre plaster off in patches down to the brick, a string course, small deep windows, a red-brown sheet roof with thin eaves, brick chimneys | The town house |
 | [Farmhouse in Budišovice, Commons](https://commons.wikimedia.org/wiki/File:Budi%C5%A1ovice,_Na_Pov%C4%9Bt%C5%99%C3%A1ku,_opu%C5%A1t%C4%9Bn%C3%BD_d%C5%AFm_01.jpg) | grey-cream render, a red foot, a slate-hung gable, a plain steep roof, thin window frames | The village house |
 | [Abandoned houses in the Czech Republic](https://commons.wikimedia.org/wiki/Category:Abandoned_houses_in_the_Czech_Republic) and [Povrly](https://commons.wikimedia.org/wiki/Category:Povrly), Commons | more of both; the country round Povrly is reported to be the model of Chernarus | Proportions |
+| [Control tower of DayZ](https://dayz.gamepedia.com/File:Land_Mil_ATC_Big_1b.png), DayZ wiki, and [the airstrip at Krasnostav](https://armedassault.fandom.com/wiki/Krasnostav_airstrip) | a low concrete block with a glazed cab, red and white bands worn off, rails and masts on the roof | The bands as what is left of them, the deck with its rail, grey render |
+| Milovice, a Soviet garrison in Bohemia left in 1991: [pictures](https://www.derelictplaces.co.uk/threads/ghost-town-milovice-cz.21563/), [Vice](https://www.vice.com/en/article/the-soviet-ghost-town-in-the-czech-republic), [its airfield](https://www.rferl.org/a/czechia-air-base-milovice-soviet-withdrawal-aeroclub/33363699.html) | brick and render barracks, low sheet roofs, oil paint and iron beds, words on the walls | The barracks |
 | [A common Soviet flat](https://www.gw2ru.com/articles/1737-soviet-apartment-photos) and [ten things in every one](https://www.gw2ru.com/history/1588-items-soviet-apartment) | wall unit, round-shouldered ZIL fridge, book table, three-part mirror, carpet on the wall, faceted glass, iron pan, tear-off calendar, padded door | The furniture and the items |
 
-## What makes ours a cartoon
+## What made ours a cartoon
 
 Seen in the pictures of the unchanged game (`tools/room-sheet.sh`):
 
@@ -42,52 +47,114 @@ Seen in the pictures of the unchanged game (`tools/room-sheet.sh`):
 7. Planar and slightly angular like the new figures; patterns come from the shader, coarse enough to belong to flat faces.
 8. A room must still make sense: no window blocked, everything in reach (`tools/check-rooms.sh`).
 
-## Colours (proposal)
+## As built
+
+### Light in a room
+
+`world/worldlib/src/roomlight.rs` tells the shader the rooms of the two nearest houses, storey by storey, and every opening of each room: windows, doors as far as they stand open, holes,
+stairs, less what is nailed over them. For each pixel `fangvk/shaders/roomlight.glsl` works out what comes straight in at the openings of its own room, so nothing leaks through a
+wall. What the walls throw back is one number for a room, from the windows' share of its surface and the rooms one can see into.
+
+- The window's own wall and the corners are dark and the wall opposite is lit. A shut door or a boarded window darkens the room behind it.
+- With the power out a room without a window is nearly black by day; with it, lamps light it as before.
+- From the street a room by day is 30 % as light as from inside, as for an eye used to the daylight; it changes over the last 5 m to the house.
+- Beyond 54 m, and for the third house and those after it, a room keeps the even light it had (`lk_room`, `night.glsl`), with a soft change between.
+
+### Walls, floors, ceilings
+
+`roompaint.rs` says which room gets what, by the house's place alone; `rooms.glsl` draws it. No triangle more than before.
 
 | | |
 |---|---|
-| Outer walls | dirty cream `c9bfa6`, ochre `b8975e`, cement `9b988f`, faded green `9aa58c` |
-| Roofs | red-brown sheet `7a4a40`, rust `6d4f3f`, asbestos grey `8a8a84`, slate `55585a` |
-| Frames and trim | grey-white `b9b7ab`, grey-blue `7f8f95`, brown `5d4636`. Needs a colour of its own: `Pal.marker` is also the paint on runways |
-| Inner walls | whitewash `c9c4b0`; paint olive `7c8358`, blue-green `6f8a83`, brown `7a4b33`; paper grey-green `8d917a`, old rose `a5857a`, mustard `a08a58` |
-| Ceilings, floors | stained `b9ae8a`; grey plank `7f7a70`, ox-blood boards `6e4536`, parquet `8a6844`, lino `7b7a63` |
+| Walls | patterned paper (stripes, sprigs, damask, rings) in strips that come off from the seams; oil paint to breast height, flaked down to an older coat; tiles, some cracked or gone; whitewash. Each with a skirting board, damp from the floor, stains and cracks |
+| Floors | painted boards walked bare, parquet with blocks missing, printed linoleum, small fired tiles; dirt, and sheets of paper left lying |
+| Ceilings | whitewash; under the roof in some rooms rain has come through, down to the laths |
+| Which | living rooms and bedrooms mostly paper, kitchens oil paint or tiles, bathrooms tiles, halls and all public buildings oil paint in one colour a house |
 
-## How, without paying in triangles
+### Outside
 
-The fullest chunk has 63,668 of the 65,000 triangles walkcheck allows for rooms, so what can be done in the shader is done there.
+Render comes off in pieces down to the brick, more of it near the ground; siding loses its paint board by board; brick is dull with soot and salt; sheet iron rusts from its edges; rain draws streaks, damp climbs from
+the ground, roofs have moss and slipped tiles (`rm_outside`, `rm_roof`). Windows sit back in the wall with thin old frames and a sill, some panes are splintered or gone. Gutters, downpipes
+and aerials (`town.rs`), lintels and floor courses of concrete on brick houses (`walls.rs`). `farhouses.rs` has the same colours for the distance.
 
-- **Window light** (a design, not built): the light block (`LkDay`) is about 2 KB, and a browser has to allow 16. Add the windows and doorways of the one or
-  two nearest houses as soft area lights, each with the room it lights, so that nothing leaks through walls, and work the light out per pixel.
-  Farther houses keep today's even light, with a soft change between. It needs no vertex data. A boarded window could then darken its room.
-- **Height on a wall**: the grain byte is read on level faces only, so on walls it is free. It is one number per triangle, not a gradient: enough to
-  tell the shader where the floor is, and so to draw the painted part, a paper's border and damp at the foot.
-- **Flat litter** (paper, leaves, stains) in the floor's material. Standing litter (bottles, boxes, plaster) only near the player, drawn only: never in
-  `slot.pieces` or `furnish.rs`, which decide loot and layouts for client and server.
-- Everything hangs on `pal.rich`; the constants in `world/worldgen/src/colour.rs` stay as they are (worldcheck compares them).
-- New shapes are paid for by simpler old ones. Furniture stays inside its box, and its doors and drawers in step with where loot lies.
+### Tower and barracks
 
-## Clutter, as built
+`oldbase.rs`, picture only.
+
+- **Control tower**: grey render with what is left of a red and white band under the cab, so that the field can still be found from the air; strips of glass bricks up the stairs, which now light them; piers and a
+  row of windows round the cab, a deck with a rail over it, a plant room of sheet iron, masts, the airfield's letters. In the cab a ceiling at 3.2 m (it was 5.8), dials, radiators, dead tubes.
+- **Barracks**: cement render on brick, a plinth and pilasters, a low roof of corrugated sheets with vents, a slab over the door, a plate with the word БАЗА, a fire point, pipes.
+- What the picture has and the rules do not: the tower's roof is still a flat 208 wide at the old height (who lands there stands in the air over the deck), its cab windows are as tall as before for a bullet, and on the
+  barracks the ridge covers the feet of somebody on the roof by up to half a metre.
+
+### Furniture
+
+`oldfurniture.rs`: 25 of the 27 kinds have new shapes, in the same boxes, with the same drawers and shelves, so loot lies where it lay. One of each kind costs 1,926 triangles,
+2,086 before (`furnishview count`).
+
+| Kinds | Now |
+|---|---|
+| sofa, armchair, chair, coffee table, table | a divan in worn cloth, open wooden arms, a kitchen table under oilcloth |
+| bed, nightstand | an iron bedstead, ticking with stains, a grey blanket |
+| wardrobe, dresser, bookshelf, desk, shoe cabinet | dark veneer, some doors ajar, half-empty shelves |
+| fridge, stove, bath, basin, toilet | round shoulders, chipped and yellowed enamel, rust under the taps |
+| TV, pictures, mirror, rug, plant, lamps, coat stand | a tube set, a tear-off calendar and a few quiet pictures, a dead plant |
+| counter, sink | old shapes, duller colours |
+
+### Things that lie about
+
+`olditems.rs`: a first sample. 23 of the 84 kinds have a new shape, inside the room that the loot's rules give them. Everything else but weapons, clothes, hats and packs has the
+colours of something years old. All 84 together have 7,629 triangles, 6,213 before. `bash tools/item-sheet.sh` pictures them.
+
+| State | Which |
+|---|---|
+| New shape | tins, soda, jar, bottles, bandage, first-aid box, ration packs, crisps, bars, crackers, cereal, all six kinds of cartridges, rifle, nails, scrap |
+| Aged colours only | the rest of the food, medicine, tools and materials |
+| As before | the other weapons; clothes, hats and packs, whose colours are the figure's and belong to its redesign (branch `faces`) |
+
+### Clutter
 
 `world/worldlib/src/clutter.rs` puts what was left behind into the rooms of the homes, the barracks, the police station and the school: at most 1,500 triangles a storey and
 3,000 a house, in a mesh of their own (`world/worldvk/src/clutterdraw.rs`) for the four open houses nearest the camera. Nothing collides with it, and loot, layouts and
 the server know nothing of it. A thing that would come within 10 units of where loot lies, stand on a piece of furniture or close a way between two doors is left out.
 `FANG_CLUTTER=0` draws none; `bash tools/wsl.sh tools/check-clutter.sh` checks it (`world/cluttercheck`).
 
+### What it costs
+
+Against the game before (`1f592323`), 2026-12-27:
+
+| | before | now |
+|---|---|---|
+| Work of a frame in the picture, counted in instructions of the software driver: living room, barracks, street | 5.52, 2.59, 5.66 G | 5.92 (+7 %), 2.76 (+7 %), 5.60 (-1 %) |
+| Work of the main thread a frame; of the rules (`count.sh`) | | the same (0.3 M of 26 M more; 0.04 %) |
+| Graphics card by its own timers, RTX 5080, 4x MSAA, near land only: room, kitchen, street, barracks | 2.6, 1.7, 1.9, 1.5 ms a frame at 2560x1440 | 0.3, 0.4, 0.5, 0.1 ms more; at 3840x2160 up to 0.9 ms more, in the street and the barracks no clear difference. Other programs had the card too, so roughly |
+| The same with the whole view, 1920x1080 through WSL: room, street, barracks | 13.5, 13.9, 11.4 ms | +5, +2, 0 %; the same program twice differs by 3 to 5 % |
+| Start of the native game, main thread | 101 G | 90 G: the pipelines without a time of day are no longer made |
+| First visit in a browser: compiling | 11 s | 11 s (it was 16 before trees, plants and people got a shader without walls) |
+| Rooms of one chunk over walkcheck's 65,000 triangles | 14 checks fail | 11 of the same (older than this work) |
+
+What costs is the pattern of the walls, per pixel and close by. A card a quarter as fast pays about four times as much; if that is too much, the first things to leave
+out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose render) and the cracks.
+
+## Not done, or seen and left
+
+- Fences, grass, hedges, sky, parked cars and the figure are now the most cartoonish things beside the houses.
+- Rooms are four to six times as large as real ones, so they look empty however they are furnished: in nine homes a living room has 71 m2 in the middle, a bedroom and a hall 82, a kitchen 55, a bathroom 27
+  (`roomview` prints them). That is the biggest step still missing towards ARMA's rooms.
+- Shops, the diner, schools, the police and fire stations and the prison have the finishes, light and furniture, but nobody has gone through them one by one.
+- A heap of clothes reads worst of the clutter. A dead fridge far away shows a dim slot under its shoulders.
+- Not tried together with the houses that collapse and the furniture that cars shove (on `master` since). A merge has conflicts in seven files, two of them generated.
+
+## For the owner to decide
+
+1. **The tower's height.** It is 31 m; a real one of the kind has two or three storeys. Lower means other stairs, floors and loot, for client and server together, and the field is harder to find from the air.
+2. **The barracks as a building**: a corridor with rooms on both sides and a real pitched roof one can stand on, instead of five rooms under a flat one. Rules again.
+3. **Smaller rooms** in the house plans, more of them to a house. Every house changes, with its doors, loot and saves.
+4. **Light and seeing.** By day a room is darker from the street and in its corners, so who is inside is harder to see, and duller things are harder to spot. Loot and rules are as before.
+
+Then, without the owner: the other 61 things, one public building after another, more kinds of clutter.
+
 ## Pictures
 
-Six views while working, all of them for a final sheet, from the same places before and after (`VIEWS=FILE`), and in three lights: power on
-(`GAME=FANG_TIME=11:30`), power out (the default) and by torch at night (`GAME="FANG_TIME=23:00 FANG_DARK=2"`).
-
-Faults of the camera tool to mend first: the view of a back may stand inside another building (it did for the first house), and the eye may stand too close to a
-window. The first pictures also have the line of keys in them; the script now turns it off. So the "before" pictures have to be taken again.
-
-## Order
-
-1. Mend the cameras, take "before" again.
-2. Palette, wall finishes and window light together, on one house. Judge it with the owner.
-3. Weathering outside; windows, eaves, doors.
-4. Furniture: two or three pieces as samples, then the rest of the 27 kinds.
-5. Clutter.
-6. Items last: 84 of them, and in every reference they carry least of the mood. Changed sizes mean that client and server are deployed together.
-
-For the owner to decide: light from the windows makes rooms by day brighter near them and darker in the corners, so it changes what a survival player can see.
+`VIEWS=tools/bleak-views.txt LIGHTS="day dark night" bash tools/room-sheet.sh NAME [PATTERN]` takes them from the same places before and after: by day with the power on,
+with the power out as in survival, and by torch at night. `BIN=` names another build of the game for "before".

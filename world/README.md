@@ -26,6 +26,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `flightview` | the An-2 alone over a flat field |
 | `furnishview` | pictures of furnished floors of any kind of building, and of single pieces |
 | `roomview` | where to stand to see houses and each of their rooms; `tools/room-sheet.sh` takes the pictures |
+| `itemview` | pictures of the things that lie about, and as they were; `tools/item-sheet.sh` runs it |
 | `boatview` | pictures of the two boats from several sides |
 | `posecheck` | the poses of the hands: checks every weapon at every pace and way of looking, and draws sheets of them (`tools/pose-sheet.sh`) |
 | `worldserver` | the multiplayer server, plain Rattle, proved ([README](worldserver/README.md)) |
@@ -44,6 +45,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |
 | `housecheck` `furnishcheck` | house plans; furniture |
 | `roomcheck` | the rooms of every kind of building as a visitor finds them: windows clear, no floor shut off, all in reach |
+| `cluttercheck` | what was left behind in the rooms: out of doorways, stairs, windows, furniture and loot, and inside its budget |
 | `planecheck` | no two faces that look different share a plane: furniture, rooms, roads |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
 | `namecheck` | the names of towns and their signs, the same from both compilers |

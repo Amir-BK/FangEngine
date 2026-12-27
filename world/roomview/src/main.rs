@@ -1,7 +1,7 @@
 // roomview - from where to look at houses and at the rooms in them (docs/design/bleak.md). No pictures: it prints lines for tools/shot.sh, in the
 // world worldvk draws by itself.
 //   roomview [N [KIND]]      the first N (default 4) homes that differ in storeys or in what their walls are made of, or buildings of a kind (its
-//                            number, worldgen's civic.rs): NAME X Y ALT HEADING PITCH, for the front, the back and every room
+//                            number, worldgen's civic.rs): NAME X Y ALT HEADING PITCH, for the front, the back and every room, and # NAME SIZE m2
 // tools/room-sheet.sh takes the pictures.
 
 use fang::math::{atan2, cos, sin};
@@ -231,7 +231,14 @@ fn main() {
                     continue; // (of a tower: its foot and its top)
                 }
                 for r in 0..slot.plan.floors[k].rooms.len() {
-                    room(&walk, &slot, k, r, &format!("h{}-{}{}{}", n, k, room_name(slot.plan.floors[k].rooms[r].kind), r));
+                    let plan = &slot.plan;
+                    let name = format!("h{}-{}{}{}", n, k, room_name(plan.floors[k].rooms[r].kind), r);
+                    let mut cells = 0.0;
+                    for b in plan.floors[k].rooms[r].rects.iter() {
+                        cells += (b[2] - b[0]) * (b[3] - b[1]);
+                    }
+                    println!("# {} {:.0} m2", name, cells * s.w / plan.cw as f64 * s.d / plan.ch as f64 * 0.0009);
+                    room(&walk, &slot, k, r, &name);
                 }
             }
         }

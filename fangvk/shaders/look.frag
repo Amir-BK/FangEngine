@@ -92,7 +92,7 @@ float line_seen(float width, float pixel) {
 #include "street.glsl"
 #include "rooms.glsl"
 #if !defined(ROAD) && !defined(THINGS)
-#define WALLS 1 // trees, plants, zombies, people and the far roads have none, and each of their pipelines is compiled by itself: without them it takes a browser a third less
+#define WALLS 1 // trees, plants, zombies, people and the far roads have none, and each of their pipelines is compiled by itself: without them it takes a browser a quarter less
 #endif
 
 // A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the

@@ -167,7 +167,7 @@ pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hol
         BATH => bath(k, b, c, pal),
         BASIN => basin(k, b, c, pal),
         TOILET => toilet(k, b, c, pal, p.house),
-        PICTURE => picture(k, b, c, pal, p.tint),
+        PICTURE => picture(k, b, c, pal, own_tint(p)),
         MIRROR => mirror(k, b, c, pal, p.house),
         RUG => rug(k, b, pal, p.tint),
         PLANT => plant(k, b, c, pal, p.tint),
@@ -1035,6 +1035,15 @@ fn toilet(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
             lies(k, b, pal.hex(0x86603f), u - 0.6, u + 0.6, back - 0.1, back + 1.2, 12.74);
         }
     }
+}
+
+// The pictures of a room share one tint, so where they hang tells them apart: two on one wall are at least 90 from each other (furnish.rs). A look
+// that was chosen by hand, 0 to 7, stays.
+fn own_tint(p: &Piece) -> u32 {
+    if p.tint < 8 {
+        return p.tint;
+    }
+    mix(p.tint, ((p.x + p.y + 40000.0) / 90.0) as u32 * 4 + p.turn as u32)
 }
 
 // Something on the wall that was theirs: eight sorts by the piece's look, each of a few flat facets.

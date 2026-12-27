@@ -168,7 +168,7 @@ pub fn inner_door(pal: &Pal, s: &HouseSpec) -> Color {
 
 // The walls of a home: its material has its own colours.
 pub fn house_wall(pal: &Pal, s: &HouseSpec) -> Color {
-    const BRICKS: [u32; 4] = [0xb3aa9d, 0x9f978c, 0xbdb3a0, 0xa9a59b]; // (the shader's bricks are redder than this, its mortar is this)
+    const BRICKS: [u32; 4] = [0xb3aa9d, 0xaca49a, 0xbdb3a0, 0xb0aca3]; // (the shader's bricks are redder than this, its mortar is this)
     const TIMBERS: [u32; 4] = [0xa8a294, 0x99856d, 0xa0a593, 0xa1a7a7]; // bare and grey, brown, and what is left of green and of blue paint
     if !pal.rich || s.civic != 0 {
         return pal.walls[s.wi];
@@ -206,7 +206,7 @@ pub fn tin(pal: &Pal) -> Color {
 }
 
 pub fn chimney(pal: &Pal) -> Color {
-    if pal.rich { pal.hex(0x978b7f) } else { pal.walls[2] }
+    if pal.rich { pal.hex(0xb0a395) } else { pal.walls[2] }
 }
 
 // The plaster of the reveals round a window or a door, and what else is neither wall nor woodwork.
