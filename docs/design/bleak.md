@@ -158,6 +158,9 @@ Against the game before (`1f592323`), 2026-12-27:
 | First visit in a browser: compiling | 11 s | 11 s (it was 16 before trees, plants and people got a shader without walls) |
 | Rooms of one chunk over walkcheck's 65,000 triangles | 14 checks fail | 11 of the same (older than this work) |
 
+The public buildings, the items and the weathering setting (later the same day) add nothing one can measure to the room, the street and the barracks: 0.02 ms a frame at most between the two builds.
+The public buildings themselves were not timed one by one.
+
 What costs is the pattern of the walls, per pixel and close by. A card a quarter as fast pays about four times as much; if that is too much, the first things to leave
 out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose render) and the cracks.
 

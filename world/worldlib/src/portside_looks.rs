@@ -247,7 +247,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         if pal.rich && near {
             let walls = crate::walls::Walls::of(fr, s);
             crate::oldtrade::meter(b, &walls, pal, 0, mid + half - 30.0, floor + 40.0);
-            crate::oldtrade::posters(b, &walls, pal, s, 0, mid - half + 312.0, floor + 26.0); // (between the door and the next window)
+            crate::oldtrade::posters(b, &walls, pal, s, 0, mid - half + 291.0, floor + 26.0); // (between the door and the next window)
             crate::oldtrade::patch(b, &walls, pal, 1, mid - 150.0, floor + 30.0);
         }
     } else if s.civic == LIGHT_KEEPER {
