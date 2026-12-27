@@ -79,7 +79,7 @@ struct Waiting {
     rec: GroveInstance,
     shape: usize,
     size: f32,
-    whole: f32,
+    whole: f32, // as put() has it; less than 0: a felled tree, which is only counted here
 }
 
 struct Shape {
@@ -391,6 +391,9 @@ impl Groves {
         let more = self.affordable();
         let mut waiting = std::mem::take(&mut self.waiting);
         for w in waiting.iter() {
+            if w.whole < 0.0 {
+                continue;
+            }
             let away = FULL / (w.size * more.min(1.0)).sqrt();
             let (bark, twigs) = bark_at(away);
             let mut rec = w.rec;
@@ -458,6 +461,18 @@ impl Groves {
         }
     }
 
+    // Through a scope the felled trees wait with the others, but only to be counted: logs() draws them, after sort_waiting.
+    fn count_logs(&mut self, gpu: &Gpu, timber: &Timber, eye: Vec3, sight: f32) {
+        for s in timber.shown.iter() {
+            if s.runs.is_empty() || !gpu.in_view(s.mid, s.reach) {
+                continue;
+            }
+            let near = FULL / ((s.mid - eye).length() * sight / s.pose.height).max(0.01);
+            let rec = GroveInstance { foot: [0.0; 4], form: [0.0, 0.0, 0.0, s.tree.thin], leaf: [0; 4], bark: [0; 4] };
+            self.waiting.push(Waiting { rec: rec, shape: shape_of(&s.tree), size: near * near, whole: -1.0 });
+        }
+    }
+
     // The felled trees, into pass `pass` of the frame (0 the picture, then the shadow maps).
     fn logs(&mut self, gpu: &mut Gpu, timber: &Timber, eye: Vec3, sight: f32, time: f32, pass: usize) {
         self.clear();
@@ -488,9 +503,12 @@ impl Groves {
             } else {
                 let away = ((c - eye).length() * sight / height).max(0.01);
                 let near = FULL / away;
-                let (bark, twigs) = bark_at(away);
                 self.drawn += 1;
-                ((near * near).max(FEWEST / blades).min(WHOLE), bark, twigs, fine_at(away))
+                // (through a scope as fine as those that stand: sort_waiting)
+                let more = if sight < 1.0 { self.more } else { 1.0 };
+                let away = if more < 1.0 { away / more.sqrt() } else { away };
+                let (bark, twigs) = bark_at(away);
+                ((near * near * more).max(FEWEST * more.max(1.0) / blades).min(WHOLE), bark, twigs, fine_at(away))
             };
             self.put_log(s, keep, bark, twigs, fine);
             if let Some(m) = s.bark {
@@ -722,7 +740,8 @@ impl Groves {
             }
         }
         for pass in 0..(MAPS + 1) {
-            if !timber.shown.is_empty() {
+            let magnified = pass == 0 && sight < 1.0;
+            if !timber.shown.is_empty() && !magnified {
                 self.logs(gpu, timber, eye, sight, time, pass);
             }
             let map = if pass == 0 { None } else { Some(pass - 1) };
@@ -840,13 +859,17 @@ impl Groves {
                 if let (Some(e), Some(f)) = (edge.as_ref(), field) {
                     self.gather_beyond(gpu, game, f, e, eye, sight);
                 }
-                if sight < 1.0 {
+                if magnified {
+                    self.count_logs(gpu, timber, eye, sight);
                     self.sort_waiting();
                 }
             }
             self.send(gpu, time, map);
             if pass == 0 {
                 self.send_beyond(gpu, time);
+            }
+            if magnified && !timber.shown.is_empty() {
+                self.logs(gpu, timber, eye, sight, time, pass);
             }
             if lasting {
                 std::mem::swap(&mut self.lists, &mut self.kept[pass - 1 - LASTING].lists);
