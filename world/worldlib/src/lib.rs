@@ -114,6 +114,7 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod ragged;
 pub mod stairs;
 pub mod stairlooks; // and how they look
 pub mod invwin; // survival's inventory window, without its drawing
