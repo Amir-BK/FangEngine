@@ -284,12 +284,60 @@ impl Survival {
             self.debris.burst(at, way, 2, 4.0, breaking::DOOR);
             return;
         }
+        self.door_gave(world, d, way);
+    }
+
+    // The door is broken: the same of it.
+    fn door_gave(&mut self, world: &mut World, d: DoorAt, way: (f64, f64)) {
+        let (x, y, z) = world.door_place(d);
         self.debris.burst([x, y, z + 32.0], way, 9, 16.0, breaking::DOOR);
         self.breaking.broken += 1;
         self.event(EventKind::DoorBroken, x, y, z, 0.0);
         self.forts_fall(world);
         self.loud(breaking::CRASH);
         self.leave(world, breaking::DOOR, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, z);
+    }
+
+    // Something else runs into a door (survive_harm.rs): `part` of its strength is taken off it, its bar first.
+    pub(crate) fn wear_door(&mut self, world: &mut World, d: DoorAt, part: f64, way: (f64, f64)) -> bool {
+        let (x, y, z) = world.door_place(d);
+        self.event(EventKind::DoorHit, x, y, z, 1.0);
+        if !world.door_breaks(d) {
+            return false;
+        }
+        if let Some(n) = world.beam_at(d) {
+            world.shake_door(d);
+            let _ = self.wear_fort(world, n, world.doors.full * part, false);
+            if part < 1.0 {
+                return false;
+            }
+        }
+        if !world.hack_door(d, part) {
+            self.debris.burst([x, y, z + 32.0], way, 2, 4.0, breaking::DOOR);
+            return false;
+        }
+        self.door_gave(world, d, way);
+        true
+    }
+
+    // And into a piece of furniture.
+    pub(crate) fn wear_piece(&mut self, world: &mut World, m: &PieceHit, part: f64, way: (f64, f64)) -> bool {
+        let (_named, stuff, size) = match made_of(m.piece.kind) {
+            Some(q) => q,
+            None => return false,
+        };
+        let at = {
+            let h = &world.slots[m.slot].open[m.house];
+            let (x, y) = to_world(&h.spec, h.a0 + m.piece.x, h.f0 + m.piece.y);
+            [x, y, h.floor_z(m.piece.floor) + m.piece.base + (m.piece.height * 0.6).min(40.0)]
+        };
+        self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+        if world.hurt_piece(m, part.min(1.0)) > 0.0 {
+            self.debris.burst(at, way, 2, 4.0, stuff);
+            return false;
+        }
+        self.piece_falls(world, m, stuff, size, way, true);
+        true
     }
 
     // The player's blow on a piece of furniture. False if it is one that nothing happens to.
@@ -368,6 +416,11 @@ impl Survival {
             self.debris.burst(at, way, 2, 4.0, m.stuff);
             return;
         }
+        self.wall_gave(world, m, way);
+    }
+
+    // The piece of wall that was met is a hole by now: its pieces fly, what was in it lies about, and whatever hung on it falls.
+    pub(crate) fn wall_gave(&mut self, world: &mut World, m: &WallHit, way: (f64, f64)) {
         let h = &world.slots[m.slot].open[m.house];
         let mid = (m.cut.lo + m.cut.hi) * 0.5;
         let across = (m.cut.t0 + m.cut.t1) * 0.5;

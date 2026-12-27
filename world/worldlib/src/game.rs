@@ -2388,6 +2388,9 @@ impl Game {
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
             // a car that has run into zombies is that much slower (the step only reads the cars)
             if let Some(c) = self.cars.as_mut() {
+                // what it ran into has been seen to; and the car learns what is crafted, for its next step
+                c.struck.clear();
+                s.car_crafted(&mut c.crafted);
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;
                 }

@@ -624,6 +624,7 @@ impl Survival {
                     self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
                 }
             }
+            self.crash_step(world, c);
         }
         self.player.loud = 0.0;
         if let Some(b) = boats {

@@ -22,7 +22,7 @@ use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
 use crate::carbody;
-use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, Lets, HALF_LENGTH, HALF_WIDTH};
+use crate::cardrive::{self, car_obstacle, ground_pose_in, hits_circle, hits_obstacle, world_point, CarState, Lets, Rooms, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::{eased_back, BODY_RADIUS};
 use crate::collide::{CHASE_MIN, CHASE_ROOM};
@@ -36,6 +36,7 @@ use crate::homing::{self, Clock};
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
 use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK, STATION_N};
+use crate::survive_crash::{self, Burst, Knock};
 use crate::world::World;
 
 pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
@@ -50,6 +51,8 @@ pub const EXIT_SPEED: f64 = 80.0; // F gets out below this speed (about 9 km/h)
 const STEER_LOCK: f32 = 0.5; // how far the front wheels are drawn turned, radians at full lock
 const CAM_BACK: f64 = 460.0; // the chase camera: its distance from a point above the car
 const CAM_UP: f64 = 75.0;
+const CAM_IN: f64 = 66.0; // in a house: the point above the car, and how near its walls the camera may come
+const CAM_GAP: f64 = 6.0;
 const CAM_PITCH: f32 = -0.22;
 const LOOK_HOLD: f32 = 2.5; // seconds after the mouse was last moved before the view comes back behind the car
 const STRIDE: f64 = 300.0;  // farther than this in one frame and one of the others' was put elsewhere: its wheels do not spin for it
@@ -215,6 +218,9 @@ pub struct Cars {
     pub smash: bool,           // fences give way (survival)
     pub smashed: Vec<Smashed>, // in this frame
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
+    pub struck: Vec<Knock>,    // what the car ran into in this frame, for survival to carry on with (survive_crash.rs)
+    pub crafted: Vec<(u32, u8, f64)>, // the crafted things it can run into: number, kind, what is left (survival says, before a step)
+    rooms: Rooms,              // what stands in its way in houses with holes
     meshes: Vec<SkinMesh>, // every style in every paint
     rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
     shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
@@ -294,8 +300,8 @@ pub(crate) fn free_ground(world: &World, plane: Option<&Flight>, car: &CarState,
 const FAR_OFF: f64 = 1.0e9;
 
 // May a walker stand at (x, y) beside a car?
-fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
-    let z = world.footing(x, y);
+fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, rooms: Option<&Rooms>, near: &mut Vec<Obstacle>) -> bool {
+    let z = rooms.and_then(|r| r.floor(x, y)).unwrap_or_else(|| world.footing(x, y));
     if z < world.water(x, y) {
         return false;
     }
@@ -314,12 +320,17 @@ fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut V
 
 // Where one steps out of a car: beside the doors, the side `first` (+1 the driver's) before the other, else past an end.
 pub(crate) fn exit_spot(world: &World, s: &CarState, first: f64, plane: Option<&Flight>, near: &mut Vec<Obstacle>) -> Option<(f64, f64)> {
+    exit_spot_in(world, s, first, plane, &Rooms::new(), near)
+}
+
+// The same out of a car that may stand in a house.
+fn exit_spot_in(world: &World, s: &CarState, first: f64, plane: Option<&Flight>, rooms: &Rooms, near: &mut Vec<Obstacle>) -> Option<(f64, f64)> {
     let along = [20.0, -35.0, 60.0, -60.0, 0.0];
     let out = HALF_WIDTH + BODY_RADIUS + 8.0;
     for side in 0..2 {
         for k in 0..along.len() {
             let p = world_point(s, along[k], (if side == 0 { out } else { -out }) * first);
-            if free_spot(world, plane, p.0, p.1, near) {
+            if free_spot(world, plane, p.0, p.1, Some(rooms), near) {
                 return Some(p);
             }
         }
@@ -327,7 +338,7 @@ pub(crate) fn exit_spot(world: &World, s: &CarState, first: f64, plane: Option<&
     for end in 0..2 {
         let reach = HALF_LENGTH + BODY_RADIUS + 8.0;
         let p = world_point(s, if end == 0 { -reach } else { reach }, 0.0);
-        if free_spot(world, plane, p.0, p.1, near) {
+        if free_spot(world, plane, p.0, p.1, Some(rooms), near) {
             return Some(p);
         }
     }
@@ -338,7 +349,7 @@ pub(crate) fn exit_spot(world: &World, s: &CarState, first: f64, plane: Option<&
             let far = HALF_LENGTH + 20.0 + 30.0 * ring as f64;
             let p = (s.x + (cos(a) as f64) * far, s.y + (sin(a) as f64) * far);
             let z = world.footing(p.0, p.1);
-            if free_spot(world, plane, p.0, p.1, near) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, near) {
+            if free_spot(world, plane, p.0, p.1, Some(rooms), near) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, near) {
                 return Some(p);
             }
         }
@@ -361,7 +372,9 @@ fn bake(b: &mut Batch, m: &SkinMesh, c: &Car, ox: f64, oy: f64) {
 }
 
 fn car_at(world: &World, state: CarState, style: u8, paint: u8, look: u8, parked: i32, left: u32) -> Car {
-    let p = ground_pose(world, &state, WHEEL_X, WHEEL_Y);
+    let mut rooms = Rooms::new(); // one that was left in a house stands on its floor
+    survive_crash::rooms(world, state.x, state.y, style, &mut rooms);
+    let p = ground_pose_in(world, &state, WHEEL_X, WHEEL_Y, Some(&rooms));
     Car { state: state, style: style, paint: paint, look: look, z: p.0, pitch: p.1, roll: p.2, parked: parked, left: left }
 }
 
@@ -435,6 +448,9 @@ impl Cars {
             smash: false,
             smashed: Vec::new(),
             stuck: 0.0,
+            struck: Vec::new(),
+            crafted: Vec::new(),
+            rooms: Rooms::new(),
             stamps: 0,
             next_left: 0,
             off: [0.0, 0.0, 0.0],
@@ -894,7 +910,7 @@ impl Cars {
             Some(d) => d.state,
             None => return None,
         };
-        exit_spot(world, &s, 1.0, plane, &mut self.scratch)
+        exit_spot_in(world, &s, 1.0, plane, &self.rooms, &mut self.scratch)
     }
 
     // The car that stands at (x, y) has been taken apart (survive_break.rs): it is gone from there. False if there is none.
@@ -1083,6 +1099,17 @@ impl Cars {
             self.stuck = 0.0;
             return;
         }
+        // in or beside a house with holes it is wedged only if it can go neither ahead nor back: a wall before it can be backed out of
+        if !self.rooms.lots.is_empty() {
+            let free = |way: f64, near: &mut Vec<Obstacle>| {
+                let at = world_point(car, way * 4.0, 0.0);
+                !cardrive::blocked_in(&CarState { x: at.0, y: at.1, ..*car }, world, plane, &self.rooms, near)
+            };
+            if free(1.0, &mut self.scratch) || free(-1.0, &mut self.scratch) {
+                self.stuck = 0.0;
+                return;
+            }
+        }
         self.stuck += dt;
         if self.stuck < WORKS_FREE {
             return;
@@ -1130,13 +1157,40 @@ impl Cars {
             steer -= 1.0;
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
+        self.struck.clear();
+        let breaks = self.smash && !self.shared;
+        if breaks {
+            survive_crash::rooms(world, d.state.x, d.state.y, d.style, &mut self.rooms);
+        }
         self.go_through(world, &mut d.state, throttle, dt);
         let before = d.state;
-        d.state = cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
-        d.state.angle = wrap64(d.state.angle);
-        // (held by its own handbrake it is not stuck)
-        self.work_free(world, plane, &mut d.state, &before, if input.fire() { 0.0 } else { throttle }, dt);
+        let burst = if breaks { survive_crash::burst(world, &before, d.style, d.z, dt as f64, &self.crafted, &mut self.struck) } else { Burst::Clear };
+        if let Burst::Through(speed) = burst {
+            // the walls that gave way are in what is solid until the house is made again: it waits where it is for this step
+            d.state.speed = speed;
+        } else {
+            d.state = if self.rooms.lots.is_empty() {
+                cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch)
+            } else {
+                cardrive::drive_in(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &self.rooms, &mut self.scratch)
+            };
+            d.state.angle = wrap64(d.state.angle);
+            // (held by its own handbrake it is not stuck)
+            self.work_free(world, plane, &mut d.state, &before, if input.fire() { 0.0 } else { throttle }, dt);
+        }
+        // the speed lost at once, which brakes do not take
+        let lost = if before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { before.speed.abs() - d.state.speed.abs() };
+        let ran = lost > cardrive::vehicle_spec(d.style).brake * (dt as f64) + 6.0;
         d.bump = if before.speed.abs() > BUMP_FROM && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
+        match burst {
+            Burst::Through(_) => d.bump = lost,
+            Burst::Holds(wears) => {
+                if ran {
+                    survive_crash::wear(world, &wears, &mut self.struck);
+                }
+            }
+            Burst::Clear => {}
+        }
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
@@ -1146,7 +1200,7 @@ impl Cars {
         let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);
         d.spin = wrap64(d.spin + along / WHEEL_R);
         // the body follows the ground under the wheels, smoothly
-        let p = ground_pose(world, &d.state, WHEEL_X, WHEEL_Y);
+        let p = ground_pose_in(world, &d.state, WHEEL_X, WHEEL_Y, Some(&self.rooms));
         let kz = (15.0 * dt).min(1.0) as f64;
         let ka = (10.0 * dt).min(1.0) as f64;
         d.z += (p.0 - d.z) * kz;
@@ -1329,10 +1383,15 @@ impl Cars {
         };
         let px = d.state.x;
         let py = d.state.y;
-        let pz = d.z + CAM_UP;
+        // (in a house it looks from under the ceiling, and past its walls as they are)
+        let indoors = self.rooms.floor(px, py).is_some();
+        let pz = d.z + if indoors { CAM_IN } else { CAM_UP };
         let mut t = 1.0f64;
         if world.collide {
-            t = world.clear_way([px, py, pz], self.off, CHASE_ROOM, true, &mut self.scratch).max(CHASE_MIN);
+            t = world.clear_way([px, py, pz], self.off, CHASE_ROOM, !indoors, &mut self.scratch).max(CHASE_MIN);
+            if indoors {
+                t = t.min(world.house_enter([px, py, pz], [px + self.off[0], py + self.off[1], pz + self.off[2]], CAM_GAP)).max(CHASE_MIN);
+            }
             // (a sign one drives past does not make the camera leap: it goes there, in `step`)
             self.unseen = world.screened([px, py, pz], [px + self.off[0], py + self.off[1], pz + self.off[2]]).max(CHASE_MIN);
             t = t.min(self.seen);
