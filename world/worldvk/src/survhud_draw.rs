@@ -360,6 +360,14 @@ impl SurvHud {
             // what the player is breaking
             let y = base - (108.0 * l.u) as i32;
             let mut told = s.breaking.named.to_string();
+            if let Some(at) = s.breaking.at {
+                told.push_str(match side_of(game.cam.yaw, at[0] - s.player.x, at[1] - s.player.y) {
+                    0 => " ahead",
+                    1 => " behind you",
+                    2 => " to the left",
+                    _ => " to the right",
+                });
+            }
             told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 && s.breaking.low { ": broken, but too small to get through" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
             if !s.breaking.hard {

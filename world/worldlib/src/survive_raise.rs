@@ -42,6 +42,7 @@ const HOUSE_LINE: f64 = 60.0; // or else with a house whose walls are this near,
 const HOUSE_GAP: f64 = 3.0; // and so far from the wall
 const LEVEL: f64 = 60.0; // those are looked at that are no more than this higher or lower
 const STRIDE: f64 = 4.0;
+const INNER: f64 = 12.0; // an edge at the rim of a floor is taken before one within it that is no more than this nearer
 const STEP: f64 = 22.0; // a tile this much higher than the one beside it is still walked onto
 const STEEP: f64 = 26.0; // a wall on the ground takes no more of a slope than this
 const DEEP: f64 = 60.0; // and stilts stand in no deeper water
@@ -378,6 +379,24 @@ impl Survival {
             far += STRIDE;
         }
         let near = world.frames_near(p[0], p[1], LINE + SIDE);
+        let floored = |x: f64, y: f64| near.iter().any(|b| kind_of(b) == FLOOR && gap(b, x, y) < 0.5);
+        if kind != FLOOR && floored(self.player.x, self.player.y) && !floored(p[0], p[1]) {
+            // (who looks out of an opening means that, not what is beyond it)
+            let (dx, dy) = (p[0] - self.player.x, p[1] - self.player.y);
+            let steps = ((dx * dx + dy * dy).sqrt() / STRIDE).ceil().max(1.0) as i32;
+            let mut s = 1.0;
+            for n in 1..steps {
+                let t = (n as f64) / (steps as f64);
+                if !floored(self.player.x + dx * t, self.player.y + dy * t) {
+                    break;
+                }
+                s = t;
+            }
+            if s < 1.0 {
+                p[0] = self.player.x + dx * s;
+                p[1] = self.player.y + dy * s;
+            }
+        }
         let level = world.stand(p[0], p[1], pz);
         let mut line: Option<(f64, Built)> = None;
         for b in near.iter() {
@@ -1247,7 +1266,9 @@ fn edge(world: &World, near: &Vec<Built>, g: &Grid, p: [f64; 3], kind: u8) -> Bu
                 let on = sides.iter().filter_map(|q| same_place(near, q.0, q.1, true)).map(|f| f.top()).fold(-1.0e9, f64::max);
                 let taken = same_place(near, x, y, false).is_some();
                 let floors = near.iter().any(|n| kind_of(n) == FLOOR);
-                let d = (gu * gu + gv * gv).sqrt() + if floors && on < -1.0e8 { SIDE * 1.5 } else { 0.0 } + if taken { SIDE * 3.0 } else { 0.0 };
+                // (rather where the house is open than between two of its tiles)
+                let between = sides.iter().all(|q| same_place(near, q.0, q.1, true).is_some());
+                let d = (gu * gu + gv * gv).sqrt() + if between { INNER } else { 0.0 } + if floors && on < -1.0e8 { SIDE * 1.5 } else { 0.0 } + if taken { SIDE * 3.0 } else { 0.0 };
                 if d >= best {
                     continue;
                 }

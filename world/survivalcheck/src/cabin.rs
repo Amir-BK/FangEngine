@@ -594,6 +594,104 @@ fn siege(c: &mut Check, g: &mut Game, x: f64, y: f64) {
     c.line(inside == 0 && g.world.blocks.list.len() == n, &format!("eight that throw themselves at walls that hold do not get through them ({})", inside));
 }
 
+// Zombies about the house: what a blow or a bullet meant for them does, and what is said of a wall that they beat.
+fn fray(c: &mut Check, x: f64, y: f64) {
+    let at = |g: &mut Game, fx: f64, fy: f64| {
+        let z = g.world.stand(fx, fy, g.ch.z);
+        let s = survival_mut(g);
+        s.foes.list.clear();
+        s.foes.spawn(foe::WALKER, fx, fy, z, 0.0, Mind::Hunt, true);
+    };
+    // (all twelve walls with their planks, but for the window and the door)
+    let whole = |g: &Game| g.world.blocks.list.iter().all(|b| b.left == 1.0 && (framing::kind_of(b.kind) != WALL || framing::stage_of(b.kind) == 2));
+    // blows at nobody, with the floor under one: that takes no harm by itself
+    let mut g = start();
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    survival_mut(&mut g).bag.add(item::HATCHET, 1);
+    let _ = crate::harness::take_in_hand(survival_mut(&mut g), item::HATCHET);
+    put(&mut g, x - 40.0, y, 1.0, 0.0);
+    calm(&mut g, 0, BUTTON_LEFT, 0.0, 240);
+    c.line(whole(&g), "blows into the air do the floor under one no harm");
+    // one that misses who is behind the wall, and the same with nobody there
+    let mut worn = Vec::new();
+    let mut chops = Vec::new();
+    for near in [true, false] {
+        let mut g = start();
+        let _ = hut(&mut g, x, y, 2, HUNG, 0);
+        survival_mut(&mut g).bag.add(item::HATCHET, 1);
+        let _ = crate::harness::take_in_hand(survival_mut(&mut g), item::HATCHET);
+        put(&mut g, x, y + 40.0, 0.0, 1.0);
+        let mut n = 0;
+        for _n in 0..120 {
+            if near {
+                at(&mut g, x, y + 76.0);
+            } else {
+                survival_mut(&mut g).foes.list.clear();
+            }
+            g.boom.tilt = 0.0;
+            survival_mut(&mut g).needs = Needs::new();
+            frame(&mut g, &input(0, BUTTON_LEFT));
+            n += seen(&g, EventKind::Chop);
+        }
+        chops.push(n);
+        worn.push(!whole(&g));
+    }
+    c.line(worn == vec![false, true] && chops[0] > 1, &format!("a blow that misses a zombie does one's own wall no harm, else it does ({:?}, {:?} blows)", worn, chops));
+    // bullets at who presses against the other side: of a shut door, of studs
+    let mut hurt = Vec::new();
+    for (walls, ballistic) in [(2, true), (2, false), (1, true), (1, false)] {
+        let mut g = start();
+        g.set_ballistics(Some(ballistic));
+        let _ = hut(&mut g, x, y, walls, HUNG, 0);
+        survival_mut(&mut g).bag.add(item::PISTOL, 1);
+        let _ = crate::harness::take_in_hand(survival_mut(&mut g), item::PISTOL);
+        put(&mut g, x, y - 20.0, 0.0, 1.0);
+        let mut hits = 0;
+        for n in 0..300 {
+            at(&mut g, x, y + 72.0);
+            let s = survival_mut(&mut g);
+            s.fight.loaded[weapon::PISTOL as usize] = 9;
+            s.needs = Needs::new();
+            g.boom.tilt = 0.0;
+            frame(&mut g, &input(0, if n % 30 < 2 { BUTTON_LEFT } else { 0 }));
+            hits += seen(&g, EventKind::Hit);
+        }
+        hurt.push(hits);
+    }
+    c.line(hurt[0] == 0 && hurt[1] == 0 && hurt[2] > 0 && hurt[3] > 0, &format!("bullets do not reach who is behind planks, however near, and do between the studs ({:?} hits)", hurt));
+    // a wall that is beaten is told with where it is
+    let mut g = start();
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    put(&mut g, x, y, 1.0, 0.0);
+    let i = g.world.blocks.list.iter().position(|b| framing::kind_of(b.kind) == WALL && b.x == x && b.y == y + 60.0);
+    let b = i.map(|i| g.world.blocks.list[i]);
+    if let Some(b) = b {
+        survival_mut(&mut g).building.thumps.push(([b.x, b.y, b.z], 2.0));
+        g.survival.as_mut().unwrap().thump_blocks(&mut g.world);
+    }
+    let told = survival(&g).breaking.at;
+    c.line(b.is_some() && told == b.map(|b| [b.x, b.y, b.z]) && survival(&g).breaking.told > 0.0, "a wall that zombies beat is told, and where it is");
+    // a gap in the wall is what the next wall goes into
+    let mut g = start();
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    if let Some(i) = g.world.blocks.list.iter().position(|b| framing::kind_of(b.kind) == WALL && b.x == x && b.y == y + 60.0) {
+        let _ = g.world.blocks.remove(i);
+    }
+    put(&mut g, x, y - 20.0, 0.0, 1.0);
+    survival_mut(&mut g).raise_begin(WALL);
+    let mut gaps = 0;
+    let mut all = 0;
+    for n in 0..5 {
+        calm(&mut g, 0, 0, -0.55 + 0.1 * (n as f32), 20);
+        if let Some(s) = survival(&g).building.spot {
+            all += 1;
+            gaps += if (s.block.x - x).abs() < 1.0 && (s.block.y - y - 60.0).abs() < 1.0 { 1 } else { 0 };
+        }
+    }
+    println!("      looked at: {} of {} the gap", gaps, all);
+    c.line(gaps >= 3, "a new wall goes into the gap there is, before the edges between the tiles");
+}
+
 fn broken(c: &mut Check, x: f64, y: f64) {
     let mut g = start();
     let _ = hut(&mut g, x, y, 3, HUNG, 0);
@@ -799,6 +897,7 @@ pub fn run(c: &mut Check) {
     stops(c, &mut g, x, y);
     doors(c, &mut g, x, y);
     siege(c, &mut g, x, y);
+    fray(c, x, y);
     broken(c, x, y);
     muddle(c, x, y);
     ground(c);

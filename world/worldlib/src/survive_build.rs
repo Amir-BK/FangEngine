@@ -376,6 +376,9 @@ impl Survival {
                 let part = damage / building::def(b.kind).hp;
                 let near = (b.x - self.player.x).abs().max((b.y - self.player.y).abs()) < TOLD_FROM;
                 self.wear_block(world, i, part, near);
+                if near && b.framed() {
+                    self.breaking.at = Some([b.x, b.y, b.z]);
+                }
                 self.foes.noise(b.x, b.y, b.z, door::THUD);
             }
         }

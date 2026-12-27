@@ -597,6 +597,34 @@ impl Blocks {
         self.first(p, q, 0.0, true)
     }
 
+    // Is a piece of a house between a gun at `a`, fired towards `b`, and the middle of who stands at (x, y)? Whoever presses against a thin
+    // wall reaches through it a little, and is behind it all the same.
+    pub fn shields(&self, a: [f64; 3], b: [f64; 3], x: f64, y: f64) -> bool {
+        if !self.framed {
+            return false;
+        }
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let flat = d[0] * d[0] + d[1] * d[1];
+        if flat < 1.0e-9 {
+            return false;
+        }
+        let t = ((x - a[0]) * d[0] + (y - a[1]) * d[1]) / flat;
+        if t <= 0.0 {
+            return false;
+        }
+        let (far, i) = self.enter(a, [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t], 0.0);
+        far <= 1.0 && self.list[i].framed()
+    }
+
+    // Is somebody at (x, y, z) close to a wall of a house of one's own?
+    pub fn hems(&self, x: f64, y: f64, z: f64) -> bool {
+        const CLOSE: f64 = 60.0;
+        self.framed && self.pick(x - CLOSE, x + CLOSE, y - CLOSE, y + CLOSE).into_iter().any(|i| {
+            let b = &self.list[i];
+            b.framed() && b.half() < HALF && b.z < z + TALL && b.top() > z && (b.x - x).abs() < CLOSE && (b.y - y).abs() < CLOSE
+        })
+    }
+
     fn first(&self, p: [f64; 3], q: [f64; 3], grow: f64, bodies: bool) -> (f64, usize) {
         let grow = grow.max(SEAM);
         let mut best = 2.0;

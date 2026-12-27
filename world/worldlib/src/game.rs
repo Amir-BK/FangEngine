@@ -2085,7 +2085,7 @@ impl Game {
                     dz = self.cam.alt - self.ch.lowered(self.ch.z + CHEST, crate::lying::CHEST_UP);
                 }
                 let (dx, dy) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y);
-                s.fight.unseen = self.boom.sights < survive_sights::SWAP && s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
+                s.fight.unseen = self.boom.sights < survive_sights::SWAP && (s.player.indoors || self.world.blocks.hems(self.ch.x, self.ch.y, self.ch.z)) && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
             }
             ground = self.ch.z;
         } else {
