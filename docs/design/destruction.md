@@ -212,6 +212,20 @@ wooden house that was half alight is rubble, any other fire goes out.
 
 **Cost.** Each step warms a tenth of the parts. Pieces that have burnt through go together, once a second and house, because the house's chunk is made again for them. The soot on walls is painted in when that happens.
 
+**As built.** The rules: `survival/src/blaze.rs`, `worldlib/src/survive_blaze.rs`. Everything that is hot goes through one entry, `Survival::warm(world, at, wide, share)`. The check: `survivalcheck blaze`. The console: `burn X Y wide W`. `FANG_FAST="30 450 900"` makes 30 steps of the game
+for each picture from 450 to 900, for films and pictures of what takes minutes. What came to it while building:
+
+- **How long a house takes.** A real one has more parts than the simulation's: a wooden house of two storeys (734 x 528, 48 parts) is all alight after 114 s, groans at 168, cracks at 194 and falls at 198. A brick one (60 parts) is all alight after 98 s and stands, black inside.
+- **What a room loses.** Its furniture after 20 to 50 s, its doors after 35, the roof over it after 60 (four holes a house at most). A third of what lay about or in a cupboard falls to the floor, the rest is gone. All that a house loses goes together every two seconds.
+- **Smoke** gets out, and stays out, once a third of the outer walls or two holes in the roof are open.
+- **What is hot.** A campfire lights what is a metre away after 58 s, a burning zombie what it beats on after 4, a burning car what is within a metre of it, petrol and gas that go up all they reach. What burns wears a car down, and sets off a gas bottle and a pump.
+- **What is left.** A house that comes down burning burns on in four to eight heaps for 60 to 90 s. A wooden house left behind with more than half of it burnt is rubble. Burnt trees fall as black logs, the 24 nearest; of the others a stump stays. Black logs give no wood.
+- **Trees have bounds of their own**, or a wood would use up the changes a world can hold: 60 burn at once, 300 an hour. Trees that burn out within a second go in one change.
+- **Rain** from half strength puts out what is under the open sky after 8 to 28 s. **Water**: a bottle or canteen for one part, which does not catch again for a minute. What is put out is black and can burn again later.
+- **The others.** Zombies hear a burning house, the farther the more of it burns (27 m at most). People leave a house that burns, choose no such house for the night, and take what burns for a wall.
+- **Cost.** Three houses and sixty trees alight with sixty zombies: 0.09 ms a frame, and none over 3 ms but where a chunk was made again.
+- **Not so.** Animals neither burn nor flee. Fences and trees that rain has put out do not look burnt. A tree more than 120 m away when its fire ends stands unburnt.
+
 ## Sieges
 
 A siege is a crowd that knows where somebody is and cannot get at them. The rules of the crowd hold wherever there are zombies; the course of a siege is arcade's.
