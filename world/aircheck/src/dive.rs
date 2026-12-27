@@ -444,11 +444,11 @@ fn check_jump(r: &mut Report, rotor: bool) {
         g.select_aircraft(true);
         g.update(&input(0));
         g.update(&input(KEY_F));
-        hold(&mut g, KEY_THRUST, 6.0);
+        hold(&mut g, KEY_THRUST, 12.0);
         lift(&mut g, 300.0, 5.0);
     } else {
         g = aboard_on_runway(0, 0.0);
-        hold(&mut g, KEY_THRUST, 1.0);
+        hold(&mut g, KEY_THRUST, 5.0);
         lift(&mut g, 400.0, 45.0);
     }
     hold(&mut g, 0, 0.2);
@@ -511,7 +511,7 @@ fn check_jump(r: &mut Report, rotor: bool) {
 }
 
 // The aeroplane engines that are heard: how far each is, metres, the nearest first.
-fn engines(g: &Game) -> Vec<f32> {
+pub fn engines(g: &Game) -> Vec<f32> {
     let mut out: Vec<sounding::Emitter> = Vec::new();
     sounding::sounds(g, &mut Once::new(), DT, &mut out);
     let mut far: Vec<f32> = out.iter().filter(|e| e.patch == "motor" && e.preset == "aeroplane").map(|e| e.at.length()).collect();
@@ -543,7 +543,7 @@ fn check_other_one(r: &mut Report) {
     hold(&mut g, KEY_THRUST, 2.0);
     let heard = engines(&g);
     r.check("dive9", heard.len() == 2 && heard[1] > heard[0] + 100.0, "and both engines are heard, each from where it is", &format!("{} engines, the farther one {} m off", heard.len(), if heard.len() == 2 { d1(heard[1] as f64) } else { String::new() }));
-    hold(&mut g, KEY_THRUST, 4.0);
+    hold(&mut g, KEY_THRUST, 10.0);
     lift(&mut g, 300.0, 5.0);
     hold(&mut g, 0, 0.2);
     hold(&mut g, KEY_F, 0.6);
