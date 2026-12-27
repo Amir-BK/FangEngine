@@ -701,6 +701,9 @@ pub fn does(what: ItemId) -> String {
     if what == item::CLOTH || what == item::DIRTY_CLOTHES {
         return "Stops bleeding, for want of a bandage".to_string();
     }
+    if item::filled(what).is_some() && d.kind == Kind::Material {
+        return "Fill it at a rain barrel".to_string();
+    }
     if d.kind == Kind::Material {
         return "Crafting material".to_string();
     }
