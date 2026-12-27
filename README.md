@@ -664,7 +664,7 @@ house and gives wood and scrap. Concrete buildings stand. In a new life the hous
 **Cars go through walls** if they are fast and heavy enough: a common car through wood from about 45 km/h, a truck from 30, brick only at full speed, concrete never. It costs the car: it crumples, then smokes and loses power, at last the engine dies and it burns, so get out (**F**);
 what is left is a black shell. Stopping dead from more than some 50 km/h hurts you too.
 **Some things go up.** Hold **G** to see where a grenade, a pipe bomb or a fire bottle will land, and let go to throw it (a tap throws at once); the wheel takes the next kind in the bag, the right button puts it back. A demolition charge is laid the same way, on a wall too, and a gas bottle set down: shoot it
-when somebody stands beside it. A grenade opens a wooden wall but none of brick, a charge tears a wide hole into either, and four of them bring a house down. Grenades lie in barracks and police stations and on dead soldiers, charges in an airfield's store, gas bottles in kitchens and behind shops; a pipe bomb is
+when somebody stands beside it. A grenade opens a wooden wall but none of brick, a charge tears a wide hole into either, and four of them, two at each end, bring a house down. Grenades lie in barracks and police stations and on dead soldiers, charges in an airfield's store, gas bottles in kitchens and behind shops; a pipe bomb is
 made at a table from scrap, tape and shells, and zombies run to it (not in Hardcore, where all of these are rarer). Petrol pumps go up when they are shot, and in Arcade a car does, five seconds after it catches fire. Whatever goes up is heard very far.
 `FANG_REDUCE_FLASHES=1` takes the flash away and keeps the picture still.
 

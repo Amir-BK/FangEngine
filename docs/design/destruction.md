@@ -157,7 +157,8 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 | Gas bottle | 5 m / 3.3 m / not | 6x3 / 5x3 / 5x3 / 4x2 | dead |
 | Petrol pump, car | 3.6 m / 1.2 m / not | 4x3 / 3x3 / 3x2 / none | loses 0.9 |
 
-- **Four charges bring a home down**, of wood, render or brick, by the house's own rule.
+- **Four charges bring a home down**, of wood, render or brick, by the house's own rule: two at each end. From the corners it takes five or six. (Counted on
+  forty homes of the played island, one to three storeys; one of them, a brick bungalow of 21 m, took six either way, another one five.)
 - **One a step.** What a blast sets off waits its turn, so ten gas bottles in a row go up one after another in a second, and none costs a frame. The step in which a charge goes up between two houses with 40 zombies near takes 1 to 2 ms; the picture of a blast 0.1 to 0.3 ms.
 - **A charge is laid with G** like everything else, not with E. It beeps, faster and faster; a pipe bomb's fuse spits, and zombies within 24 m leave what they are at and run to it.
 - **Where they are:** 47 grenades in a hundred barracks, 10 in a hundred police stations, in every second hut of an airfield's store and one time in five a charge, on every eighth dead soldier; gas bottles 1.3 to a hundred rooms, in kitchens and the back rooms of shops. In a round of the royale about ten grenades, two charges and a gas
