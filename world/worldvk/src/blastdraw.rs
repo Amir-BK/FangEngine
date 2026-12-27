@@ -538,7 +538,7 @@ pub fn lamps(game: &Game, block: &mut [f32], n: usize) -> usize {
             let p = survive_loot::lit_point(l, 0.6, 9.0);
             put(p[0], p[1], p[2], 2.09);
         } else if l.what == item::PIPE_BOMB {
-            let p = survive_loot::lit_point(l, 7.0, 6.0);
+            let p = survive_loot::lit_point(l, 7.0, 7.0);
             put(p[0], p[1], p[2], 6.1 + 0.04 * sin(l.age as f32 * 40.0) as f64);
         }
     }
@@ -701,7 +701,7 @@ impl BlastDraw {
                 self.batch.mat = MAT_LAMP | MAT_LIT;
                 dot(&mut self.batch, at, eye, 0.008f32.max(far * 0.0035), Color::rgb(255, 50, 32));
             } else if l.what == item::PIPE_BOMB {
-                let foot = survive_loot::lit_point(l, 6.9, 2.6);
+                let foot = survive_loot::lit_point(l, 6.7, 4.1);
                 let at = near(foot);
                 let far = (at - eye).length_sq().sqrt();
                 let lick = 1.0 + 0.3 * sin(l.age as f32 * 47.0) + 0.2 * sin(l.age as f32 * 31.0);
@@ -783,13 +783,13 @@ impl BlastDraw {
                     let far = (at - eye).length_sq().sqrt();
                     let half = far * 0.0036;
                     self.batch.mat = MAT_PLAIN;
-                    dot(&mut self.batch, at + (at - eye) * 0.004, eye, half * 1.75, Color::rgb(36, 30, 24));
+                    dot(&mut self.batch, at + (at - eye) * 0.004, eye, half * 1.7, Color::rgb(30, 24, 20));
                     self.batch.mat = MAT_LAMP | MAT_LIT;
-                    dot(&mut self.batch, at, eye, half, Color::rgb(255, 232, 170));
+                    dot(&mut self.batch, at, eye, half, Color::rgb(250, 240, 251)); // (bluer than red: it shines by day too)
                 }
                 self.put(gpu, alpha);
             }
-            for (inner, outer, col, mat) in [(0.66, 1.3, Color::rgb(36, 30, 24), MAT_PLAIN), (0.84, 1.12, Color::rgb(255, 224, 150), MAT_LAMP | MAT_LIT)] {
+            for (inner, outer, col, mat) in [(0.62, 1.32, Color::rgb(30, 24, 20), MAT_PLAIN), (0.82, 1.14, Color::rgb(250, 240, 251), MAT_LAMP | MAT_LIT)] {
                 self.batch.mat = mat;
                 let lift = if mat == MAT_PLAIN { Vec3::ZERO } else { Vec3::new(0.0, 0.004, 0.0) };
                 let inside = place(game, end[0] + dx / long * 40.0, end[1] + dy / long * 40.0, if level { low - 40.0 } else { end[2] });
@@ -804,12 +804,12 @@ impl BlastDraw {
             let ghost = Lit { id: 0, kind: 0, what: what, at: p.at, v: [0.0; 3], off: p.off, yaw: p.yaw, roll: 0.0, age: 0.0, left: 0.0, by: 0 };
             survive_loot::lit_shape(&mut self.batch, game.ox, game.oy, &ghost);
             for c in self.batch.colors.iter_mut() {
-                *c = Color::rgb((150 + c.r as u32 / 4) as u8, (200 + c.g as u32 / 5) as u8, 255);
+                *c = Color::rgb((28 + c.r as u32 / 10) as u8, (62 + c.g as u32 / 10) as u8, 132); // (pale blue: it shines, so the tints are dark)
             }
             for m in self.batch.mats.iter_mut() {
                 *m = MAT_LAMP | MAT_LIT;
             }
-            let pulse = 105.0 + 55.0 * sin(game.seconds as f32 * 5.0);
+            let pulse = 110.0 + 40.0 * sin(game.seconds as f32 * 5.0);
             self.put(gpu, pulse as u8);
         }
     }

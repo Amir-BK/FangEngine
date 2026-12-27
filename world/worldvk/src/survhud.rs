@@ -420,6 +420,8 @@ impl SurvHud {
                 self.say("What followed you is dead. It had a medkit");
             } else if e.kind == EventKind::Decoy {
                 self.say("The siren keeps them busy. Get away from it");
+            } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::GRENADE && s.bag.count(item::GRENADE) == 1 {
+                self.say("G throws the grenade");
             } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::FIRE_BOTTLE && s.bag.count(item::FIRE_BOTTLE) == 1 {
                 self.say("G throws the fire bottle");
             } else if e.kind == EventKind::Smelt {
