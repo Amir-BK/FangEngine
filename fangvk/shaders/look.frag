@@ -286,7 +286,11 @@ void main() {
         n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
         col = sk_shoulder(w.xz, kind, foot);
         float t = v_normal.x;
-        float ragged = t + 0.70 * (lk_noise(w.xz + 2.0, 8.0) - 0.5) * sk_seen(10.0, foot) + 0.60 * (lk_noise(w.xz + 6.0, 2.0) - 0.5);
+        const mat2 V1 = mat2(2.0, 1.0, -1.0, 2.0);
+        const mat2 V2 = mat2(1.0, 1.0, -1.0, 1.0);
+        float ragged = t + 0.60 * (lk_noise(V1 * w.xz + 6.0, 1.0) - 0.5)
+                         + 0.45 * (lk_noise(V2 * w.xz + 2.0, 4.0) - 0.5) * sk_seen(10.0, foot)
+                         + 0.25 * (lk_noise(V1 * w.xz + 13.0, 8.0) - 0.5) * sk_seen(4.0, foot);
         col = mix(col, col * vec3(0.80, 0.72, 0.55), smoothstep(0.35, 0.85, ragged)); // earth towards the grass
         float cover = 1.0 - smoothstep(0.60, 0.92, ragged);
         float tone;

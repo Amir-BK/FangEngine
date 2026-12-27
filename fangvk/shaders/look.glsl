@@ -14,6 +14,7 @@
 // What those clouds do to the light, seen on the plane of their base; one period of their field (clouds.rs, cloud.frag with SHADOW):
 // r how much of the sun they take, g how much of the sky they hide from straight below.
 layout(set = LK_SET, binding = 3) uniform sampler2D u_vol;
+layout(set = LK_SET, binding = 4) uniform sampler2D u_waves;
 const float LK_VOL_PERIOD = 7680.0;
 
 float lk_hash(ivec2 i) {
@@ -250,17 +251,38 @@ vec2 lk_ripple(vec2 p, mat2 turn, float freq, vec2 drift, float t, float amp, fl
     return (n.yz * turn) / size * (amp * shown);
 }
 
-// The normal of a calm lake at p: four layers of ripples drifting across each other, stronger where the wind touches the water.
+// Startup-baked 128x128 directional FFT wind-wave spectrum (130x130 with 1-texel periodic border): rg = slope, b = crest height.
+vec3 lk_wave_fft(vec2 uv) {
+    return textureLod(u_waves, (fract(uv) * 128.0 + 1.0) / 130.0, 0.0).rgb;
+}
+
+// The normal of wind-ruffled water at p: two scrolling directional FFT wave lookups (4096-unit and 65536-second periodic).
 // `lost` (0 to 1) is how much of them is too small to see here: the sun's reflection is widened by it.
 vec3 lk_water_normal(vec2 p, float t, float pixel, out float lost) {
-    lost = 0.0;
-    float wind = 0.35 + 1.3 * smoothstep(0.25, 0.75, lk_noise(p + vec2(0.125, 0.0625) * t, 0.0625));
-    vec2 g = lk_ripple(p, mat2(2.0, 1.0, -1.0, 2.0), 0.25, vec2(0.125, 0.0625), t, 0.022, pixel, lost);
-    g += lk_ripple(p, mat2(1.0, -3.0, 3.0, 1.0), 0.5, vec2(-0.1875, 0.125), t, 0.022, pixel, lost);
-    g += lk_ripple(p, mat2(3.0, 2.0, -2.0, 3.0), 1.0, vec2(0.125, -0.25), t, 0.022, pixel, lost);
-    g += lk_ripple(p, mat2(1.0, 3.0, -3.0, 1.0), 2.0, vec2(0.3125, 0.1875), t, 0.020, pixel, lost);
+    float wind = 0.45 + 1.15 * smoothstep(0.25, 0.75, lk_noise(p + vec2(0.125, 0.0625) * t, 0.0625));
+    float s1 = clamp(0.45 / max(pixel, 1.0e-4) - 0.35, 0.0, 1.0);
+    float s2 = clamp(0.20 / max(pixel, 1.0e-4) - 0.35, 0.0, 1.0);
+    lost = 1.0 - (0.65 * s1 + 0.35 * s2);
+    vec2 g = vec2(0.0);
+    if (s1 > 0.0) {
+        vec3 w1 = lk_wave_fft(p * 0.0625 + vec2(0.0625, -0.09375) * t);
+        g += (w1.rg * 2.0 - 1.0) * (0.34 * s1);
+    }
+    if (s2 > 0.0) {
+        const mat2 WROT = mat2(2.0, 1.0, -1.0, 2.0);
+        vec3 w2 = lk_wave_fft(WROT * p * 0.0625 + vec2(-0.046875, 0.078125) * t);
+        g += ((w2.rg * 2.0 - 1.0) * WROT) * (0.16 * s2 / 2.236);
+    }
     g *= wind;
     return normalize(vec3(-g.x, 1.0, -g.y));
+}
+
+// Normalized wave crest height from the FFT wave map (about -2..2), blending primary and cross-fetch.
+float lk_wave_crest(vec2 p, float t) {
+    float c1 = (lk_wave_fft(p * 0.0625 + vec2(0.0625, -0.09375) * t).b - 0.5) * 5.2;
+    const mat2 WROT = mat2(2.0, 1.0, -1.0, 2.0);
+    float c2 = (lk_wave_fft(WROT * p * 0.0625 + vec2(-0.046875, 0.078125) * t).b - 0.5) * 2.2;
+    return c1 * 0.72 + c2;
 }
 
 // The sky as the water mirrors it: the sky of lk_sky with the clouds, which are what shows the water to be a mirror.

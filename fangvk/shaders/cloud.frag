@@ -144,10 +144,12 @@ float cloud_density(vec3 world_pos, float time) {
     if (h <= -0.05 || h >= 1.0) {
         return 0.0;
     }
-    vec3 q = vec3(w.x, world_pos.y, w.y);
+    // altitude wind-shear aligned with WIND (bounded inside CLEAR_REACH so empty-air skips stay exact)
+    vec2 w_s = w + vec2(52.0, -13.0) * clamp(h, 0.0, 1.0);
+    vec3 q = vec3(w_s.x, world_pos.y, w_s.y);
     vec3 broad = noise3(q / SHAPE_PERIOD);
-    // the underside sags and hollows
-    h += (broad.z - 0.5) * (20.0 / 290.0) * (1.0 - smoothstep(0.05, 0.25, h));
+    // the underside sags, warps and hollows
+    h += ((broad.z - 0.5) * (32.0 / 290.0) + (broad.y - 0.5) * (16.0 / 290.0)) * (1.0 - smoothstep(0.05, 0.30, h));
     g_level = clamp(h, 0.0, 1.0);
     if (h <= 0.0) {
         g_near = here.r > threshold - 0.25;
@@ -156,7 +158,7 @@ float cloud_density(vec3 world_pos, float time) {
     }
     // the map is read a little to one side, by the billows: the outlines wrinkle and the sides are not upright walls
     // (twice, a part of a texel apart: one read alone shows the map's texels as flat faces on the clouds)
-    vec2 at = w + (broad.yx - 0.5) * WARP;
+    vec2 at = w_s + (broad.yx - 0.5) * WARP;
     vec3 m = g_soft ? weather(at) : 0.5 * (weather(at + vec2(5.2, 2.1)) + weather(at - vec2(5.2, 2.1)));
     // (with little cover the clouds are thin as well as few: measured by the little there is, their edges would be cliffs)
     float s = (m.r - threshold) / max(1.0 - threshold, 0.20);
@@ -206,13 +208,13 @@ float cloud_density(vec3 world_pos, float time) {
         float fine = noise3(q / DETAIL_PERIOD).y;
         d -= detail * (1.0 - fine) * 0.32 * (1.0 - smoothstep(0.1, 0.55, d));
     }
-    // the rim frays into threads, more so high up and where the cloud is thin
-    if (lump > 0.0 && d < 0.6 && !g_soft) {
+    // the rim frays into wind-streaked threads, more so high up and where the cloud is thin
+    if (lump > 0.0 && d < 0.65 && !g_soft) {
         // (drawn out along the wind, three times as long; every length across the ground divides PERIOD)
-        float thread = 0.6 * noise3(vec3(q.x / 480.0, q.yz / 160.0)).z;
+        float thread = 0.6 * noise3(vec3((q.x + h * 96.0) / 480.0, q.yz / 160.0)).z;
         float small = 1.0 - smoothstep(1200.0, 1800.0, g_dist);
-        thread += 0.4 * (small > 0.0 ? mix(0.5, noise3(vec3(q.z / 64.0, q.x / 192.0, q.y / 64.0)).z, small) : 0.5);
-        d -= lump * smoothstep(0.30, 0.70, thread) * 0.42 * (1.0 - d / 0.6) * (0.55 + 0.45 * hp);
+        thread += 0.4 * (small > 0.0 ? mix(0.5, noise3(vec3(q.z / 64.0, (q.x + h * 64.0) / 192.0, q.y / 64.0)).z, small) : 0.5);
+        d -= lump * smoothstep(0.30, 0.70, thread) * 0.50 * (1.0 - d / 0.65) * (0.55 + 0.45 * hp);
     }
     g_field = d;
     if (g_soft) {

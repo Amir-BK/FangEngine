@@ -373,8 +373,12 @@ void main() {
     if (!fresh && shore < 450.0) {
         deep_col = mix(deep_col, vec3(0.18, 0.62, 0.60) * 0.82, smoothstep(450.0, 20.0, shore) * smoothstep(0.02, 0.25, l.y));
     }
-    vec3 deep = deep_col * falls * farness; // as far.frag has it
-    vec3 lit = through * seen * wetted + (1.0 - mirrored) * (own + deep) + mirrored * sky + glint;
+    float crest_mod = 1.0;
+    if (falling < 0.5 && lost < 0.99) {
+        crest_mod = exp(0.14 * lk_wave_crest(p, runs ? 0.25 * t : t) * (1.0 - lost));
+    }
+    vec3 deep = deep_col * crest_mod * falls * farness; // as far.frag has it
+    vec3 lit = through * seen * wetted + (1.0 - mirrored) * (own * crest_mod + deep) + mirrored * sky + glint;
     if (runs) {
         lit = mix(lit, vec3(0.28, 0.68, 0.70) * falls, 0.38 * clamp(v_flow.z, 0.0, 1.0) * (1.0 - foam));
         if (falling > 0.0) {
