@@ -92,7 +92,7 @@ time, and nothing that opens the game for a player sets them (`FULL` in `world/w
 | `FANG_NPCS` | in survival, people who are not players: scavengers, builders, bands of bandits ([docs/design/npcs.md](../docs/design/npcs.md)); `FANG_NPC_TUNE=veteran:reaction:0.3` changes their levels |
 | `FANG_ARMS` | in survival, lying down (Z), guns that wander when aimed, Page Up and Page Down for the sights, the newer weapons and what is fitted to them |
 | `FANG_CLUTTER` | with the richer look, what was left lying in the rooms of the open houses near the camera (radiators, curtains, boxes, plaster; only drawn). `FANG_CLUTTER=0` draws none, for comparing |
-| `FANG_DECAY` | with the richer look, how far the buildings have gone down: 0 well kept, 50 worn, 100 (the default) left for years; between them some of each (`docs/design/bleak.md`, "How weathered"; only drawn) |
+| `FANG_DECAY` | with the richer look, how far the buildings have gone down: 0 well kept, 50 worn, 100 left for years; between them some of each. Without it the scene's `weathering` or the mode says (`docs/design/bleak.md`, "How weathered"; only drawn) |
 
 `FANG_PLAIN=1` turns off all of them that are not set to `1`: the plain world whose pictures `tools/check-frames.sh` compares. A check that is about one
 thing starts from it, for instance `FANG_PLAIN=1 FANG_CARS=1`. A tape has all of them, and one from before they were on by default plays as it was recorded.

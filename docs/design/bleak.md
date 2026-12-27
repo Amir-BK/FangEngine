@@ -104,7 +104,9 @@ Asked for by the owner on 2026-12-27, also for scenarios that are less of an apo
 | `LEFT` | nobody there for years: the look described above, and what the game has |
 
 A world has one number, `World::set_decay`, from 0 (all `KEPT`) over 50 (all `WORN`) to 100 (all `LEFT`, as without it). Between those each building draws its level by its place, so a street has some of each, and a higher
-number never makes one of them better. `FANG_DECAY=0` to `100` sets it for a session. No menu, mode or scenario does yet, and no single building can be given a level by name.
+number never makes one of them better. The owner's choice, 27 December 2026: the mode
+or the scenario says it. A mode has `decay` (`mode.rs`; Battle Royale 60, as its people left not long ago, the others 100), a scene file a line `weathering N` ([scenes.md](scenes.md)), which goes before the mode's; `FANG_DECAY=0` to `100` goes before both.
+No single building can be given a level by name, and an online server's mode does not reach the picture (both modes that a server has say 100).
 
 - `upkeep::own` gives the palette of one building with its level, `upkeep::mark` tells the shader: the highest bit of a triangle's material and the lowest two of its red. A building that is `LEFT` has no mark, so it is drawn as ever (at most 5 of 255 apart, on 84 of 576,000 pixels, in dark panes: rounding).
 - In `rooms.glsl` the wear goes by `rm_kept`: it moves the thresholds that were there, no pattern more. What is drawn asks `upkeep::left(pal)`: anything new that is damage does so too.
@@ -173,7 +175,7 @@ out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose
 - A heap of clothes reads worst of the clutter. A dead fridge far away shows a dim slot under its shoulders.
 - The checks of rooms and clutter ran with the default weathering only; the one of planes at 0, 50 and 100.
 - The transmitter's front keeps its bright sign and white trim.
-- Not tried together with the houses that collapse and the furniture that cars shove (on `master` since). A merge has conflicts in seven files, two of them generated.
+- With the houses that collapse and the bunker (`master` of 27 December 2026) it was tried in pictures and by their checks, not played. A bunker keeps its own concrete; no weathering reaches it.
 
 ## For the owner to decide
 
@@ -181,7 +183,6 @@ out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose
 2. **The barracks as a building**: a corridor with rooms on both sides and a real pitched roof one can stand on, instead of five rooms under a flat one. Rules again.
 3. **Smaller rooms** in the house plans, more of them to a house. Every house changes, with its doors, loot and saves.
 4. **Light and seeing.** By day a room is darker from the street and in its corners, so who is inside is harder to see, and duller things are harder to spot. Loot and rules are as before.
-5. **Who sets the weathering**: a choice in the launcher, a mode, or a scenario; and whether hardcore and royale keep 100.
 
 Then, without the owner: more kinds of clutter, and what is under "Not done".
 

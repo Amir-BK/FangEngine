@@ -1342,9 +1342,10 @@ fn follow_clock(day: &mut daylight::Daylight, game: &Game, look: bool) {
     }
 }
 
-// How far the buildings of the richer look have gone down (worldlib's upkeep.rs): what FANG_DECAY=0 to 100 says, or else the mode.
-fn age_buildings(game: &mut Game) {
-    let decay = env_number("FANG_DECAY").map_or(game.mode.decay, |n| n.max(0).min(100) as u8);
+// How far the buildings of the richer look have gone down (worldlib's upkeep.rs): what FANG_DECAY=0 to 100 says, or else the scene,
+// or else the mode.
+fn age_buildings(game: &mut Game, scene: Option<u8>) {
+    let decay = env_number("FANG_DECAY").map_or(scene.unwrap_or(game.mode.decay), |n| n.max(0).min(100) as u8);
     if game.world.is_rich() && decay != game.world.decay() {
         game.world.set_decay(decay);
     }
@@ -1621,7 +1622,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
         game.mode = if undead { survival::mode::ZOMBIE_ROYALE } else if royale { survival::mode::ROYALE } else if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
-        age_buildings(&mut game);
+        age_buildings(&mut game, scene.as_ref().and_then(|s| s.decay));
         // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
         game.ballistics = match settings {
             Some(st) => st.ballistics_now(),
@@ -1658,7 +1659,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             s.set_clock(t, std::env::var("FANG_DAY").ok());
         }
     } else {
-        age_buildings(&mut game);
+        age_buildings(&mut game, scene.as_ref().and_then(|s| s.decay));
     }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
     if game.cars.is_some() && settings::full("FANG_BIKES", false) {
