@@ -364,13 +364,10 @@ impl SurvHud {
             prompt(gpu, base - (shove * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
         }
         if s.breaking.told > 0.0 && s.door_told <= 0.0 && !s.dead {
-            // what the player is breaking
-            let y = base - (108.0 * l.u) as i32;
-            let mut told = s.breaking.named.to_string();
-            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 && s.breaking.low { ": broken, but too small to get through" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
-            word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
-            if !s.breaking.hard {
-                strip(gpu, &l, y, s.breaking.left, WHITE);
+            // of what the player is breaking only what the eye cannot see (no name, no bar: the owner, 2026-12-27)
+            let told = if s.breaking.hard { "too hard for this" } else if s.breaking.left <= 0.0 && s.breaking.low { "too small to get through" } else { "" };
+            if !told.is_empty() {
+                word(gpu, &l, l.w / 2, base - (108.0 * l.u) as i32 - 10 * l.text, told, GREY, 1.0);
             }
         }
         if s.door_told > 0.0 {
