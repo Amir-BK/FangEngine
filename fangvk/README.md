@@ -358,7 +358,6 @@ The X server here is XWayland through WSLg (a scratch program, `build/vkscratch/
 - The scenery pipelines use push constants only (no descriptor sets, no textures) and flat-shaded vertices; the far pass is the only user of textures, a descriptor set and a uniform buffer. Shadows exist only on the far terrain (mountains shading each other); nothing casts a shadow on the chunk meshes.
 - Lighting and fog use the software renderer's formulas, evaluated per fragment in 8-bit sRGB space, so frames match in look but not bit for bit.
 - Vulkan 1.0 core plus VK_KHR_surface, VK_KHR_xcb_surface (VK_KHR_win32_surface on Windows) and VK_KHR_swapchain. Tested on Mesa llvmpipe (CPU) and, in WSL, on an RTX 5080
-  through Mesa's experimental dzn driver (not conformant; its only host-visible memory type is uncached, so mapped readbacks are slow:
-  see the timings in the repository README). A GPU where host memory is not coherent has not been tried (the `FANG_VK_STAGING=1`
+  through Mesa's experimental dzn driver (not conformant; its only host-visible memory type is uncached, so mapped readbacks are slow). A GPU where host memory is not coherent has not been tried (the `FANG_VK_STAGING=1`
   path is tested on llvmpipe).
 - The proved build (`tools/prove.sh`) does not cover this crate: Bazel builds it fine without a verdict (`proved = False`, `cc_deps` on libvulkan and libxcb, `const_eval = True` on the crate), but a verdict would need a `.rt` declaration with a `requires` for each of the 90 foreign functions (73 Vulkan, 17 xcb).

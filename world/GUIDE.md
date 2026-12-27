@@ -1,17 +1,60 @@
-## The world (`world/`)
+# The guide to the game
 
-The game made with Fang has its own folder; [world/README.md](README.md) says what each crate in it is.
+Keys, switches, and how each part works. The [main README](../README.md) has the overview, [README.md](README.md) here says what each crate is, and the designs are in
+[docs/design](../docs/design).
 
-An endless, seeded world streamed in chunks around the camera: terrain, biomes (temperate, desert,
-swamp), lakes, a road network with towns, houses, three kinds of tree, and rocks. Fly or walk through
-it; Enter switches seed. A third-person character runs through it, with a skeleton, four animation
-clips and a boom camera, all drawn by the same software rasterizer.
+| | |
+|---|---|
+| ![The forest floor](../docs/look-forest.jpg) | ![The sword memorial](../docs/look-memorial.jpg) |
 
-![Character running through a town](../docs/character-run.gif)
+- [Starting it](#starting-it), [the map](#the-map), [changing the world](#changing-the-world)
+- [The generator](#the-generator), [towns](#organic-towns), [walk-in houses](#walk-in-houses)
+- [Flying, the far view, the look, weather, the console](#flying-an-an-2-airfields-and-a-far-view)
+- [Cars](#driving-cars-at-the-kerb), [bicycles](#bicycles), [gamepad](#gamepad)
+- [Survival](#survival), [Onslaught](#onslaught-a-skeletal-mesh-instancing-test)
 
-![Town from the air](../docs/world-town.png)
-![Street level](../docs/world-street.png)
-![Lake](../docs/world-lake.png)
+## Starting it
+
+| | |
+|---|---|
+| `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, volume, sensitivity, graphics |
+| `tools\survive.cmd` | straight into survival |
+| `tools\royale.cmd`, `tools\zombie-royale.cmd` | the battle royales |
+| `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; beside a helicopter, in survival |
+| `tools\world.cmd`, `tools\drive.cmd`, `tools\onslaught.cmd` | the world without survival; towns to drive in; the zombie horde |
+| `tools\testmap.cmd` | every vehicle and item on a small island |
+| `tools\web.cmd` | the browser build, served to this machine |
+| `tools\server.cmd` | a multiplayer server of your own ([worldserver/README.md](worldserver/README.md)) |
+| `tools\rattlib.cmd` | a list of every mode and every rattlib game; it runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu) |
+
+In the window a click captures the mouse, **Esc** opens the settings, **Alt+Enter** or **F11** switches full screen, and **Alt** held looks around without turning: the run,
+the aim and the flight stick stay, and the view comes back when you let go. **F8** reports what is wrong, with a recording of the session.
+
+The Vulkan game (`worldvk`) has everything without a switch. Some switches turn one part of it off with `=0`, for the checks, and `FANG_PLAIN=1` turns off all that are not set
+to 1 ([fangvk/README.md](../fangvk/README.md), "The full game"). In the software renderer (`world`) they are off by default.
+
+## The map
+
+**M**, or `map` in the console, opens a map with the real roads, houses, lakes and runways on it. Drag with the left button, set a marker with the right one (again on it: gone), and
+click a marker to name it. Markers stand in the world too, with name and distance (setting "Markers in World"), and are kept in `fang-markers.txt`, each for its own world.
+In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
+island's own places.
+
+Each town has a Cyrillic name, from a composer of Russian and Czech word parts that knows what lies near (mountains, lakes, forests, an airfield, a power station, a paired town), blended with a
+tiny trained fixed-point neural network (`worldgen/src/townname.rs`, `tools/train-townname-nn.py`). Signs at a town's entrance and exit carry it; the map is in English.
+
+## Changing the world
+
+Trees, things and houses are taken away or placed on top of the seed ([docs/design/edits.md](../docs/design/edits.md)), furniture in the houses too, the seed's own pieces included.
+
+- `FANG_EDITS=FILE` applies a file of changes, in both renderers; `bash tools/edits.sh check FILE` says what a file does.
+- While playing, the console changes them (`help edit`; `remove house`, `place house small|medium|large`), and so does aiming and clicking after **F2**: a thing is taken in the hand,
+  placed, moved and removed. The map follows.
+
+## The generator
+
+A seeded world streamed in chunks around the camera: terrain, biomes (temperate, desert, swamp), mountains, lakes, roads with towns, forests and rocks. Survival plays on an island of it;
+elsewhere it has no end, and **Enter** switches the seed.
 
 The generator is a port of part of the world generator from ZombieGame, a private JavaScript and
 three.js game by the same author, used here with permission.
@@ -25,11 +68,10 @@ three.js game by the same author, used here with permission.
   cover: one that would lie on any slides to dry ground in its own region, or is left out: `tools/check-lakes.sh`;
   `tools/check-golden.sh` compares the lakes as the original rolls them. Roads are wider than the original's too:
   a lane is 3.9 m where it was 2.9 m, for a car of 2.7 m, and the houses of the grid towns stand 1 m farther back.)
-- **Simplified or original to this example:** tree and rock scatter rules, house shapes, lake beds,
-  water shading, and roads draped on the terrain instead of cut into it.
+- **Our own:** forests and rocks, houses, lake beds, water, mountains, airfields, islands and their roads.
 - **Not ported:** swamp pools, the game's newer simplex-based terrain, caves and highways. (Organic towns and house interiors came
-  later, see below; the river network is ported and checked, but the world does not use it yet:
-  [docs/design/rivers.md](../docs/design/rivers.md).) Because of the missing pools and a town rule, the full height
+  later, see below. The original's river network is ported and checked, but not used ([docs/design/rivers.md](../docs/design/rivers.md)): the island has
+  rivers of its own, [docs/design/rolling-land.md](../docs/design/rolling-land.md).) Because of the missing pools and a town rule, the full height
   function agrees with the original at 77 of 90 test points, and all 17 that are away from lakes.
 
 Generation speed, same height-field workload (4 million samples, identical checksums), timed from
@@ -45,35 +87,23 @@ outside the process, best of three:
 The golden check and the benchmark's JavaScript side import the original game's sources, so they
 only run with access to that repository (`--root`). The Rattle side needs nothing from it.
 
-The character is a code-generated low-poly body (the generator is ported from ZombieGame) rigidly
-skinned to a 22-bone skeleton. The clip is chosen from ground speed and its playback rate follows
-the speed, so planted feet do not slide at steady speeds. The engine side is generic: `fang::anim`
-(skeleton, clips, cross-fading) and `fang::skin` with `Renderer::draw_skinned`.
+The figure is a man or a woman built in code and dressed (`outfit`, `pack` and `hat` in the console, or the settings menu), on a 22-bone skeleton. The clip is chosen
+from ground speed and its playback rate follows the speed, so planted feet do not slide at steady speeds.
 
 Skeleton and animations: Universal Animation Library (Standard) by Quaternius
-(https://quaternius.com), CC0 1.0. Only the 22 bones and eight clips are in the repository, as a
-generated table (`world/worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`); see
-`world/world/RIG-LICENSE.txt`.
+(https://quaternius.com), CC0 1.0. The bones and the clips used are in the repository as a
+generated table (`worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`); see
+`world/RIG-LICENSE.txt`.
 
-View distance is adjustable while running, from 2 to 14 chunks each way (the fog and far plane
-follow). Headless at `-O3`: about 300 frames/s at the default 6 chunks with the character, and roughly
-135 to 155 frames/s at 14 chunks (841 chunks loaded, 55,000 to 67,000 triangles in view). In the browser the
-page shows the displayed rate, which the bridge caps at 60, and the time the game itself takes per
-frame.
-
-Controls, character mode: up or W runs, down or S steps back, A/D or Q/E step
+Controls outside survival, on foot: up or W runs, down or S steps back, A/D or Q/E step
 aside (the figure keeps facing ahead), left/right turn the camera, Shift walks, Space
 sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
 Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space goes fast.
 
-Houses, trees and rocks stop the character.
-
-### Organic towns
+## Organic towns
 
 Every town has streets grown as curves. In the endless world the straight country roads lead into them; Survival's island has its own curved
 ones. The grid towns of the original are still in the code, for the checks that compare with it and for sessions recorded while there was a choice.
-
-![An organic town on the Vulkan backend](../docs/organic-town.png)
 
 - **Street layout.** `worldgen/organic_streets.rs` is an exact port of the street-growing algorithm
   of the game the world came from: roads from outside flow in as main streets and side streets
@@ -92,9 +122,7 @@ ones. The grid towns of the original are still in the code, for the checks that 
   about 256 frames/s against 300 in a grid town.
 - A scripted run with a horde on the curved streets gives the same final frame in the dev, -O3, proved and `rustc` builds.
 
-![A bend](../docs/organic-bend.png)
-
-### Onslaught: a skeletal mesh instancing test
+## Onslaught: a skeletal mesh instancing test
 
 Press `O` in the world (either renderer) and zombies converge on the character, who fires
 automatically at the nearest one. Press `O` again to end it. It is off by default and changes
@@ -103,9 +131,6 @@ curve that climbs from 9 zombies at ten seconds to 3,000 at fifteen minutes, wal
 brutes, experience and levels that upgrade the weapon from pistol to machine gun. Bosses, co-op and
 level-up choices are left out. Zombies chase in a straight line, push each other apart and slide
 along buildings, trees and rocks.
-
-![700 zombies close in, in the richer look](../docs/look-horde.jpg)
-![3,000 zombies on the Vulkan backend, in the plain look](../docs/horde-vulkan.png)
 
 The point is the drawing. Zombies use the character's rig with a recoloured body (1,240 triangles,
 324 in the distant variant). Each frame a small set of shared poses is skinned once (up to 31:
@@ -122,14 +147,12 @@ plus a lean in the instance transform.
 - A scripted run gives the same final frame in the dev, -O3, proved and `rustc` builds, and the
   mode passes the memory-safety proof with no annotations.
 
-### Flying: an An-2, airfields and a far view
+## Flying: an An-2, airfields and a far view
 
 Every village or larger town has a 600 by 40 m grass airstrip outside it, with an apron, a hangar, a
 31 m control tower (white and orange, in the richer look grey with a worn red and white band, to find the field by from the air), a windsock and a dirt track to
 the nearest road. Press `G` to go to the nearest one. An Antonov An-2
 biplane stands on the apron: walk up, press `F` to board, and fly.
-
-![The An-2 over the procedural world on the Vulkan backend](../docs/an2-flight.jpg)
 
 - **The plane** (`world/flightlib/`) is built in code: 1,704 triangles, with moving rudder,
   elevators, ailerons, flaps and propeller. The flight model is a rigid body with wings, tail,
@@ -163,7 +186,6 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   small objects, chunk building is spread over frames, and mesh memory comes from pooled blocks.
   At 48 chunks that is 9,409 chunks and 2.2 million triangles loaded, about 600,000 drawn after
   culling; flying across it on an RTX 5080 through dzn took 3.7 to 4.1 ms a frame on average.
-  From high up you can see where the trees stop.
 - **Collision:** buildings, tree trunks and rocks stop the character and the zombies, which slide
   along them. The obstacles are made from the same specifications as the meshes.
 - **Relief** (`FANG_RELIEF`; `worldgen/src/relief.rs`): a mountain layer for the
@@ -216,8 +238,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   ([docs/design/bleak.md](../docs/design/bleak.md)). Near the camera
   dense grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
-  frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](../docs/top-street.jpg),
-  [night](../docs/look-night.jpg), [the crowd](../docs/look-people.png), [from the air](../docs/look-air.jpg), [clouds at sunset](../docs/look-clouds.png).
+  frame is exactly what it was, and the software renderer does not have it.
 - **Forests** (part of the richer look): the trees have real branches, thousands of leaves and their natural
   size, 12 to 20 m and up to 30 m in the high woods of bare trunks, and stand close: Scots pine, birch, oak, spruce, alder and aspen, each where it would grow in Eastern Europe.
   Some have dried out or died; young trees, bushes, ferns, bilberries and fallen trunks stand and lie on a floor of needles ([picture](../docs/look-forest.jpg)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md),
@@ -311,15 +332,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 
 - **Birds** (`FANG_VK_BIRDS=n` in `worldvk`, off by default, at most 16,384; `world/worldvk/src/birds.rs`, `fangvk/shaders/birds.*`, `fangvk/src/compute.rs`): flocks of boids simulated in a compute shader and drawn from its buffer as flapping V shapes, one flock over a town or lake in each 600 m cell, the eight nearest to the camera. They keep off the ground and away from the aircraft. The simulation steps by the frame's dt and reads no clock.
 
-![A range seen from 300 m up with the distant terrain on, in the low sun: crest, spurs, snow, and the shadow of one ridge on the next](../docs/far-terrain.png)
+## Driving: cars at the kerb
 
-![A 48-chunk view from the air](../docs/far-view.png)
-
-### Driving: cars at the kerb
-
-![An ambulance, one of the ten kinds of vehicle](../docs/look-drive.jpg)
-
-With `FANG_CARS` (both renderers; on in the Vulkan one) sedans and pickups
+With `FANG_CARS` (both renderers; on in the Vulkan one) ten kinds of car, from a hatchback to a truck and an ambulance,
 stand along the streets of the towns, grid and organic. Walk up to one, press `F`, drive it, and get out.
 
 - **Ported from ZombieGame:** the undamaged sedan, pickup and police car (`worldlib/src/carmodel.rs`)
@@ -327,11 +342,9 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   models and a scripted 20 s drive (6,000 numbers) with the original JavaScript: all identical to the
   last bit.
 - **In the world** (`parkedcars.rs`, `cars.rs`): where cars are parked depends on the seed and the
-  chunk only (about 25 in the 390 m square round the start of the default seed). In addition to the
-  sedan, pickup and police car, Fang adds a sports coupe, 4x4 SUV, box truck and ambulance (all seven
-  spawn at the kerbs with distinct meshes and handling, and police cars now spawn at kerbs too; the
-  console command `car <type> [0-7]` spawns any vehicle directly). A car follows the
-  ground, and stops dead at a house, a tree, a rock, the hangar, the aeroplane, another car or water.
+  chunk only (about 25 in the 390 m square round the start of the default seed). The
+  console's `car <type> [0-7]` puts any kind beside you. A car follows the
+  ground, and outside survival stops dead at a house, a tree, a rock, the hangar, the aeroplane, another car or water.
   Standing cars stop walkers and zombies, and a car you leave stays there as long as the program runs.
   `tools/check-cars.sh` checks the parked cars of six seeds, and in the real game the walk to a car,
   getting in and out, the street, the stop at a house, a parked car and a lake, and that a car left
@@ -341,10 +354,9 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h. In survival `T` turns the radio on and off (`docs/design/landmarks.md`, "The signal").
 - **Police cars** also stand at the kerb before the police stations, one or two to each, wherever there are public
   buildings (survival, or `FANG_CIVIC=1`).
-- **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
-  does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
+- **Damage** is part of [survival](#survival): there cars crumple, burn and go through walls. There is no fuel to find.
 
-### Bicycles
+## Bicycles
 
 Where the full game has cars (`FANG_BIKES=0` takes the bicycles away again; `FANG_PLAIN=1 FANG_CARS=1` and the software `world` have none), a bicycle leans here and there against the front of a house: about one house in seven in
 towns and one in four in villages and at farms, and a few at a school, a police station and the ferry's landing. **F** beside one gets on,
@@ -355,7 +367,7 @@ turn only when it is fast. Riding into something faster than 8 m/s throws the ri
 In survival hard pedalling costs breath, coming off costs health, and a bicycle is heard much less far than steps. The console word `bike`
 puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [docs/design/vehicles.md](../docs/design/vehicles.md), V2.
 
-### Survival
+## Survival
 
 Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](../docs/design/modes.md)).
 Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to jump out of an aeroplane over a small island with 19 bots, a new island each round, find a weapon and stay in the closing circle: the last one alive wins. `tools\zombie-royale.cmd`, or Zombie Royale, is the same with zombies: every shot calls them.
@@ -465,7 +477,7 @@ gives the island rolling land, lakes at their own height, rivers and bridges ([d
 are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](../docs/design/mountains.md)), and somewhere a bunker under a hut ([docs/design/bunker.md](../docs/design/bunker.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
 memorial, a port, a fishing village and a ferry, one of each ([docs/design/landmarks.md](../docs/design/landmarks.md)). Design, keys and what is missing: [docs/design/survival.md](../docs/design/survival.md).
 
-### Gamepad
+## Gamepad
 
 Windows only, for Xbox pads and others that work through XInput; it needs no setting and can be plugged in while the game runs.
 A pad presses the keyboard's keys and moves the mouse, so every rule and replay stays as it is. Looking and flying are analog;
@@ -487,7 +499,7 @@ walking and steering a car are on or off, as with keys.
 Start opens the settings menu. After death A begins again. Outside survival A (or the left stick pressed) runs and Back switches to
 the free camera, where RT and LT go up and down. `FANG_PAD=0` turns pads off. The prompts on the screen still name the keyboard's keys.
 
-### Walk-in houses
+## Walk-in houses
 
 With `FANG_HOUSES` (both renderers; on in the Vulkan one) the houses
 within about 90 m of the camera have rooms, all of them, up to three storeys. One can walk in at the

@@ -1,4 +1,4 @@
-## Example: 2D lights (`examples/radiance/`, about 700 lines)
+# radiance: 2D lights
 
 A top-down room with walls, coloured lights and a patch of fog. You move a box around and switch
 its lamp on and off. Light, soft shadows and colour mixing are solved for the whole 256 x 128 grid
