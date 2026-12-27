@@ -63,7 +63,18 @@ pub struct RuinMeshes {
     groan_key: (u64, i32, i32),
     epoch: u32,
     batch: Batch,
+    fall: Batch, // what is drawn anew every frame of a fall, kept so that it is not allocated anew
     verts: Vec<Vertex>,
+}
+
+// Empties a batch, keeping its room.
+fn clear(b: &mut Batch) {
+    b.positions.clear();
+    b.indices.clear();
+    b.colors.clear();
+    b.normals.clear();
+    b.mats.clear();
+    b.grains.clear();
 }
 
 // A mesh of what is in `batch`, if there is anything.
@@ -149,7 +160,7 @@ fn shows(game: &Game, r: &Ruin, houses: &HouseMeshes, stand: Option<&TreeField>)
 
 impl RuinMeshes {
     pub fn new() -> RuinMeshes {
-        RuinMeshes { kept: Vec::new(), ahead: Vec::new(), groaning: Vec::new(), groan_key: (0, 0, 0), epoch: 0, batch: Batch::new(), verts: Vec::new() }
+        RuinMeshes { kept: Vec::new(), ahead: Vec::new(), groaning: Vec::new(), groan_key: (0, 0, 0), epoch: 0, batch: Batch::new(), fall: Batch::new(), verts: Vec::new() }
     }
 
     fn idle(&self, game: &Game) -> bool {
@@ -443,13 +454,13 @@ impl RuinMeshes {
                     }
                 }
             } else if let Some(b) = k.broken.as_ref().filter(|b| b.laid()) {
-                self.batch = Batch::new();
-                b.draw(r, game.ox, game.oy, &mut self.batch);
+                clear(&mut self.fall);
+                b.draw(r, game.ox, game.oy, &mut self.fall);
                 if r.age > 0.7 * collapse::TAKES && far < SMALL {
-                    b.small(r, game.ox, game.oy, &mut self.batch);
+                    b.small(r, game.ox, game.oy, &mut self.fall);
                 }
                 self.verts.clear();
-                push_batch(&self.batch, &mut self.verts);
+                push_batch(&self.fall, &mut self.verts);
                 gpu.draw_dynamic(&self.verts);
             } else if let Some(m) = k.far {
                 gpu.draw_mesh(m, off);

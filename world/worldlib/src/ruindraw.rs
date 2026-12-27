@@ -127,12 +127,22 @@ impl Map {
     }
 
     fn at(&self, p: Vec3) -> Vec3 {
-        self.o + self.a * p.x + self.h * p.y + self.f * p.z
+        self.o + self.way(p)
+    }
+
+    fn way(&self, p: Vec3) -> Vec3 {
+        self.a * p.x + self.h * p.y + self.f * p.z
     }
 
     // The first `many` triangles of `s`, turned about their middle and put at `at`; `whole`: they still stand, with their panes, their lit
     // windows and the light of a room.
     fn emit(&self, out: &mut Batch, s: &Soup, many: usize, turn: Quat, at: Vec3, whole: bool) {
+        // (the turn and the frame as one, so that a corner costs little: thousands of them go through here every frame of a fall)
+        let o = self.at(at);
+        let x = self.way(turn.rotate(Vec3::new(1.0, 0.0, 0.0)));
+        let y = self.way(turn.rotate(Vec3::new(0.0, 1.0, 0.0)));
+        let z = self.way(turn.rotate(Vec3::new(0.0, 0.0, 1.0)));
+        let put = |p: Vec3| o + x * p.x + y * p.y + z * p.z;
         for t in 0..many {
             let l = s.look[t];
             if !whole && (l.mat & 31) == MAT_GLASS {
@@ -140,10 +150,7 @@ impl Map {
             }
             out.mat = if whole { l.mat } else { l.mat & !(MAT_LIT | MAT_INDOOR) };
             out.grain = GRAIN_NONE;
-            let a = self.at(turn.rotate(s.pts[t * 3]) + at);
-            let b = self.at(turn.rotate(s.pts[t * 3 + 1]) + at);
-            let c = self.at(turn.rotate(s.pts[t * 3 + 2]) + at);
-            out.add_tri_pts(a, b, c, l.col);
+            out.add_tri_pts(put(s.pts[t * 3]), put(s.pts[t * 3 + 1]), put(s.pts[t * 3 + 2]), l.col);
         }
     }
 }
@@ -163,6 +170,7 @@ struct Piece {
     kind: u8,
     side: i32, // of a wall: 0 back, 1 front, 2 and 3 the ends
     id: i32,   // of its cell, for what is drawn by chance: the same however the house was cut
+    lost: bool, // it comes to lie under the rubble, and is not drawn once it is there
 }
 
 // A house taken to pieces.
@@ -1248,6 +1256,7 @@ fn lay(r: &Ruin, ctx: &Ctx, floor: &Floor, p: &mut Piece, stumps: &Vec<Gone>, we
     if top_rel > 38.0 {
         h -= top_rel - 38.0;
     }
+    p.lost = out_of.map_or(false, |share| share <= 0.0);
     p.rest = Vec3::new(to.x, h, to.z);
     p.turn = turn;
     (p.full, p.off) = sample(r, p.rest.x as f64, p.rest.z as f64);
@@ -1447,7 +1456,7 @@ fn pieces_of(r: &Ruin, mut cells: Vec<Cell>, weak: usize) -> Vec<Piece> {
         } else if k.0 == ROOF {
             after += 0.13 * r.draw(id, 41) as f32 + if (if s.ridge_lat { mid.z.abs() } else { mid.x.abs() }) < 60.0 { 0.05 } else { 0.0 };
         }
-        pieces.push(Piece { soup: soup, full: 0.0, off: 0.0, shell: shell, c0: mid, rest: mid, turn: Quat::IDENTITY, low: lo.y - mid.y, after: after, faster: 1.0, ground: ground, kind: k.0, side: k.1, id: id });
+        pieces.push(Piece { soup: soup, full: 0.0, off: 0.0, shell: shell, c0: mid, rest: mid, turn: Quat::IDENTITY, low: lo.y - mid.y, after: after, faster: 1.0, ground: ground, kind: k.0, side: k.1, id: id, lost: false });
     }
     pieces
 }
@@ -1646,6 +1655,9 @@ impl Broken {
         }
         for p in self.pieces.iter() {
             let (at, turn, q) = self.pose(r, p, heaped);
+            if p.lost && q > 0.9 {
+                continue;
+            }
             let many = if q < 0.02 { p.shell } else { p.soup.look.len() };
             map.emit(out, &p.soup, many, turn, at, q < 0.12);
         }
