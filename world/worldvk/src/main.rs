@@ -76,6 +76,7 @@ mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
+mod dustdraw; // dust where houses and trees come down, and the flames and smoke of fires
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
 mod craftdraw; // diegetic C1 crafting: translucent blueprint ghosts and drop-zone overlay
@@ -691,6 +692,7 @@ struct Scene {
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
+    dust: dustdraw::DustDraw,           // ... and the dust of what comes down
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
     split: frames::Split, // where this frame's `record` went (frames.rs)
@@ -758,6 +760,7 @@ impl Scene {
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
+            dust: dustdraw::DustDraw::new(),
             cloud_time: 0.0,
             again: false,
             split: frames::NO_SPLIT,
@@ -1205,6 +1208,7 @@ impl Scene {
             }
         }
         if self.range == 0 {
+            self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
