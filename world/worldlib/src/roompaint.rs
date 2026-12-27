@@ -125,11 +125,15 @@ pub fn floor(pal: &Pal, s: &HouseSpec, k: usize, r: i32, room: u8, wet: bool) ->
     }
 }
 
-// The ceiling of room `r` of storey `k`. Rain comes in at the top: the finish says how much of it, 0 to 3.
-pub fn ceiling(pal: &Pal, s: &HouseSpec, k: usize, r: i32) -> Finish {
+// How much rain has come through the ceiling of room `r` of storey `k`, 0 to 3: it comes in at the top.
+pub fn rain(s: &HouseSpec, k: usize, r: i32) -> u8 {
     let t = roll(s, k, r, 7431);
-    let rain = if k + 1 >= s.storeys as usize { if t < 0.20 { 0 } else if t < 0.55 { 1 } else if t < 0.85 { 2 } else { 3 } } else if t < 0.60 { 0 } else if t < 0.90 { 1 } else { 2 };
-    of(pal, MAT_ROOM_CEILING, 0xc6c2b4, rain, 0)
+    if k + 1 >= s.storeys as usize { if t < 0.20 { 0 } else if t < 0.55 { 1 } else if t < 0.85 { 2 } else { 3 } } else if t < 0.60 { 0 } else if t < 0.90 { 1 } else { 2 }
+}
+
+// The ceiling of room `r` of storey `k`: the finish says how much rain has come through it.
+pub fn ceiling(pal: &Pal, s: &HouseSpec, k: usize, r: i32) -> Finish {
+    of(pal, MAT_ROOM_CEILING, 0xc6c2b4, rain(s, k, r), 0)
 }
 
 // The byte of a wall that says how high the floor of its room is (rooms.glsl): what is left of it over whole RUNs.

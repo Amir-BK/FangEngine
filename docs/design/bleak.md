@@ -66,6 +66,13 @@ The fullest chunk has 63,668 of the 65,000 triangles walkcheck allows for rooms,
 - Everything hangs on `pal.rich`; the constants in `world/worldgen/src/colour.rs` stay as they are (worldcheck compares them).
 - New shapes are paid for by simpler old ones. Furniture stays inside its box, and its doors and drawers in step with where loot lies.
 
+## Clutter, as built
+
+`world/worldlib/src/clutter.rs` puts what was left behind into the rooms of the homes, the barracks, the police station and the school: at most 1,500 triangles a storey and
+3,000 a house, in a mesh of their own (`world/worldvk/src/clutterdraw.rs`) for the four open houses nearest the camera. Nothing collides with it, and loot, layouts and
+the server know nothing of it. A thing that would come within 10 units of where loot lies, stand on a piece of furniture or close a way between two doors is left out.
+`FANG_CLUTTER=0` draws none; `bash tools/wsl.sh tools/check-clutter.sh` checks it (`world/cluttercheck`).
+
 ## Pictures
 
 Six views while working, all of them for a final sheet, from the same places before and after (`VIEWS=FILE`), and in three lights: power on
