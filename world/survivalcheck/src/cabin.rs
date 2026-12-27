@@ -7,6 +7,7 @@
 use fang::batch::Batch;
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_B, KEY_E, KEY_RESTART, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin};
+use survival::blast;
 use survival::building::{self, SIDE};
 use survival::foe;
 use survival::framing::{self, BARRED, DECK, DOORWAY, FAR_SIDE, FLOOR, HUNG, OPEN, PLATED, WALL, WINDOW};
@@ -880,6 +881,133 @@ fn keeping(c: &mut Check, x: f64, y: f64) {
     c.line(h.world.blocks.list.is_empty() && h.world.blocks.plans.is_empty(), "a line that makes no sense puts nothing there");
 }
 
+// One piece alone on the field: a wall of planks, or what `kind` and `stage` say, its long way at the angle `turn`.
+fn alone(g: &mut Game, kind: u8, stage: u8, x: f64, y: f64, turn: f32) -> Built {
+    g.world.blocks.clear();
+    let mut b = piece(g, kind, stage, x, y, false, g.world.footing(x, y));
+    b.ux = cos(turn) as f64;
+    b.uy = sin(turn) as f64;
+    g.world.blocks.add(b);
+    b
+}
+
+fn boom(g: &mut Game, kind: u8, at: [f64; 3]) {
+    if let Some(mut s) = g.survival.take() {
+        s.blast(&mut g.world, kind, at, 0);
+        g.survival = Some(s);
+    }
+}
+
+// A blast takes of a wall what its distance says, whichever way that stands, and at its top as at its foot.
+fn blasts(c: &mut Check, g: &mut Game, x: f64, y: f64) {
+    let grenade = blast::def(blast::GRENADE);
+    let d = building::def(framing::code(WALL, 2));
+    let mut off = 0.0f64;
+    let mut said = Vec::new();
+    for (turn, high) in [(0.0, 20.0), (0.0, 80.0), (0.7854, 20.0), (0.7854, 80.0), (1.5708, 20.0)] {
+        let b = alone(g, WALL, 2, x, y, turn);
+        // so far from its face that a part of it is left
+        let mut far = 5.0;
+        while far < grenade.reach && blast::rounds(&grenade, far) / (blast::strength(d.stuff) * d.size) > 0.35 {
+            far += 1.0;
+        }
+        let p = b.world(0.0, far + framing::THIN);
+        boom(g, blast::GRENADE, [p.0, p.1, b.z + high]);
+        let meant = 1.0 - blast::rounds(&grenade, far) / (blast::strength(d.stuff) * d.size);
+        let left = g.world.blocks.list.first().map_or(0.0, |w| w.left * building::def(w.kind).hp / d.hp);
+        off = off.max((left - meant).abs());
+        said.push(format!("{:.2}", left));
+    }
+    c.line(off < 0.01, &format!("a grenade takes the same of a wall however that is turned and however high it goes off ({} left)", said.join(", ")));
+    // in the middle of a hut, and against one wall of it from outside
+    let n = hut(g, x, y, 2, HUNG, 0);
+    let z = door(g).z;
+    boom(g, blast::CHARGE, [x, y, z + 5.0]);
+    let inside = n - g.world.blocks.list.len();
+    let n = hut(g, x, y, 2, HUNG, 0);
+    boom(g, blast::GRENADE, [x, y - 70.0, z + 5.0]);
+    let struck = |b: &Built| b.left < 1.0 || framing::kind_of(b.kind) == WALL && framing::stage_of(b.kind) < 2;
+    let near = g.world.blocks.list.iter().filter(|b| b.y < y - 50.0 && struck(b)).count() + n - g.world.blocks.list.len();
+    let far = g.world.blocks.list.iter().filter(|b| b.y > y + 50.0 && struck(b)).count();
+    c.line(inside >= 8 && near >= 1 && far == 0, &format!("a charge in a hut takes {} of its {} pieces; a grenade outside harms {} at that wall and none of the one behind it ({})", inside, n, near, far));
+}
+
+fn light(g: &mut Game, at: [f64; 3]) {
+    let s = g.survival.as_mut().unwrap();
+    s.warm(&g.world, at, 4.0, 10.0);
+}
+
+// A wall burns where it stands, and as high as it is; a hut of planks burns down from one corner of it, and metal does not catch.
+fn burns(c: &mut Check, x: f64, y: f64) {
+    let mut g = start();
+    put(&mut g, x + 400.0, y, -1.0, 0.0);
+    survival_mut(&mut g).foes.nobody = true;
+    let b = alone(&mut g, WALL, 2, x, y, 0.7854);
+    let foot = b.world(0.0, 0.0);
+    light(&mut g, [foot.0, foot.1, b.z + 5.0]);
+    calm(&mut g, 0, 0, 0.0, 60 * 14);
+    let hot = |g: &Game, v: f64, up: f64| {
+        let p = b.world(0.0, v);
+        survival(g).blaze.sears(p.0, p.1, b.z + up).is_some()
+    };
+    let (at, beside, top, over) = (hot(&g, 5.0, 0.0), hot(&g, 17.0, 0.0), hot(&g, 5.0, 70.0), hot(&g, 5.0, 100.0));
+    c.line(survival(&g).blaze.alight() == 1 && at && !beside && top && !over, &format!("a wall that burns sears who is at it ({}), not half a metre off ({}), and up to its top ({}, over it {})", at, beside, top, over));
+    // its planks are beaten off while it burns: it is one fire still
+    if let Some(mut s) = g.survival.take() {
+        let _ = s.wear_block(&mut g.world, 0, 0.5, false);
+        g.survival = Some(s);
+    }
+    calm(&mut g, 0, 0, 0.0, 60 * 5);
+    let parts = survival(&g).blaze.parts.iter().filter(|p| (p.at[0] - x).abs() < 1.0 && (p.at[1] - y).abs() < 1.0).count();
+    let studs = g.world.blocks.list.first().map(|b| framing::stage_of(b.kind));
+    calm(&mut g, 0, 0, 0.0, 60 * 30);
+    c.line(studs == Some(1) && parts == 1 && g.world.blocks.list.is_empty() && survival(&g).blaze.alight() == 0, &format!("without its planks it is still one fire ({}), and the studs go with it", parts));
+    let mut left = [0; 2];
+    let mut n = 0;
+    for (k, walls) in [2, 3].into_iter().enumerate() {
+        n = hut(&mut g, x, y, walls, HUNG, 2);
+        let z = door(&g).z;
+        light(&mut g, [x - 40.0, y - 65.0, z + 5.0]); // (from outside: the floor is out of its reach)
+        calm(&mut g, 0, 0, 0.0, 60 * 5);
+        let caught = survival(&g).blaze.alight();
+        for _n in 0..240 {
+            if survival(&g).blaze.alight() == 0 {
+                break;
+            }
+            calm(&mut g, 0, 0, 0.0, 60);
+        }
+        left[k] = g.world.blocks.list.len();
+        println!("      walls of stage {}: {} parts alight after 5 s, {} of {} pieces left", walls, caught, left[k], n);
+        survival_mut(&mut g).blaze.parts.clear();
+    }
+    c.line(left[0] == 0 && left[1] == n, "a hut of planks burns down from one corner, and one with metal on that wall does not catch there");
+}
+
+// An aeroplane goes through walls of planks as through a town house's, and slows; the hut is torn open.
+fn flown_into(c: &mut Check, x: f64, y: f64) {
+    let mut out = Vec::new();
+    for walls in [2, 3] {
+        let mut g = start();
+        put(&mut g, x + 500.0, y, -1.0, 0.0);
+        let n = hut(&mut g, x, y, walls, HUNG, 0);
+        // (from the south: at three walls side by side)
+        let _ = g.dive_word(&format!("{} {} 0 2.2 42 13", x, y + 60.0));
+        let (mut before, mut ups) = (0, 0);
+        for _n in 0..400 {
+            survival_mut(&mut g).dead = false;
+            calm(&mut g, 0, 0, 0.0, 1);
+            let up = seen(&g, EventKind::Explodes);
+            if ups == 0 {
+                before = n - g.world.blocks.list.len();
+            }
+            ups += up;
+        }
+        let went = g.flight.as_ref().and_then(|f| f.ploughs[0]).map_or(0.0, |p| p.went);
+        out.push((before, ups, went));
+    }
+    c.line(out.iter().all(|o| o.0 >= 3 && o.1 == 1 && o.2 > 4.0), &format!("an aeroplane goes in through a wall: {}", out.iter().map(|o| format!("{} pieces before it goes up, {:.1} m on", o.0, o.2)).collect::<Vec<_>>().join("; with metal ")));
+}
+
 pub fn run(c: &mut Check) {
     println!("a house of one's own:");
     rules(c);
@@ -902,4 +1030,7 @@ pub fn run(c: &mut Check) {
     muddle(c, x, y);
     ground(c);
     keeping(c, x, y);
+    blasts(c, &mut g, x, y);
+    burns(c, x, y);
+    flown_into(c, x, y);
 }

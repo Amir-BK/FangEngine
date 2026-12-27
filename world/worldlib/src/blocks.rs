@@ -93,6 +93,17 @@ impl Built {
         Block::new(s.u.0, s.u.1, s.v.0, s.v.1, self.z + s.z.0, self.z + s.z.1)
     }
 
+    // All of it as one box in its own frame, from its underside.
+    pub fn box_of(&self) -> Block {
+        Block::new(-HALF, HALF, -self.half(), self.half(), self.z, self.top())
+    }
+
+    // Is it under a trunk at (x, y), which is asked after only every `apart` along that? A wall is thinner than this.
+    pub fn bears_at(&self, x: f64, y: f64, apart: f64) -> bool {
+        let (u, v) = self.local(x, y);
+        u.abs() <= HALF && v.abs() <= self.half().max(apart * 0.5)
+    }
+
     // How far up the flight (u, v) is: -HALF at its foot.
     fn along(&self, u: f64, v: f64) -> f64 {
         match self.turn {
@@ -442,6 +453,21 @@ impl Blocks {
             let h = b.height(u, v);
             if h <= z + STEP_UP && (best.is_none() || h > best.unwrap_or(0.0)) {
                 best = Some(h);
+            }
+        }
+        best
+    }
+
+    // How high the walls of houses are that hold up a trunk at (x, y) (Built::bears_at), none higher than about z.
+    pub fn ledge(&self, x: f64, y: f64, z: f64, apart: f64) -> Option<f64> {
+        if !self.framed {
+            return None;
+        }
+        let mut best: Option<f64> = None;
+        for i in self.pick(x - apart, x + apart, y - apart, y + apart) {
+            let b = &self.list[i];
+            if b.framed() && b.top() <= z + STEP_UP && b.bears_at(x, y, apart) && best.map_or(true, |h| b.top() > h) {
+                best = Some(b.top());
             }
         }
         best
