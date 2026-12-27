@@ -189,13 +189,17 @@ fn openings(g: &Game) -> Option<(usize, usize, Vec<Cut>)> {
     None
 }
 
-// Puts up again the first of them that has been struck or is gone (a broken door stays broken). True: there was one.
+// Puts up again the first of them that has been struck or is gone; where a door was, boards. True: there was one.
 fn mend(g: &mut Game, (slot, k, cuts): &(usize, usize, Vec<Cut>)) -> bool {
     let spec = g.world.slots[*slot].open[*k].spec;
     let full = g.world.doors.full;
     for q in cuts.iter() {
-        let kind = if q.door { structure::BAR } else { structure::PLANKS };
-        if q.door {
+        let gone = q.door && {
+            let h = &g.world.slots[*slot].open[*k];
+            h.doors.iter().any(|d| d.hp <= 0.0 && h.cuts[d.cut].lo == q.lo && h.cuts[d.cut].side == q.side && h.cuts[d.cut].floor == q.floor)
+        };
+        let kind = if gone { structure::PATCH } else if q.door { structure::BAR } else { structure::PLANKS };
+        if q.door && !gone {
             let h = &mut g.world.slots[*slot].open[*k];
             let cuts = &h.cuts;
             match h.doors.iter_mut().find(|d| cuts[d.cut].lo == q.lo && cuts[d.cut].side == q.side && cuts[d.cut].floor == q.floor) {

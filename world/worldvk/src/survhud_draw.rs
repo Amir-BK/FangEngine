@@ -331,6 +331,8 @@ impl SurvHud {
             }
         } else if s.blaze.douse.is_some() && !s.building.on {
             prompt(gpu, base, l.u, "E", "put it out (water)");
+        } else if let Some(words) = s.fort_doorway_prompt().filter(|_w| !s.building.on) {
+            prompt(gpu, base, l.u, "Hold B", words.strip_prefix("Hold B: ").unwrap_or(&words));
         } else if s.player.swimming && s.needs.stamina <= 0.0 {
             word(gpu, &l, l.w / 2, base - 7 * l.text, "too tired to swim fast: get ashore", GREY, 1.0);
         }
@@ -340,7 +342,7 @@ impl SurvHud {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
         } else if s.leap_at.is_some() {
             // (below)
-        } else if s.build_hint() && s.use_prompt().is_none() && s.blaze.douse.is_none() && s.bar_progress().is_none() && s.search_progress().is_none() && !s.beset {
+        } else if s.build_hint() && s.use_prompt().is_none() && s.fort_doorway_prompt().is_none() && s.blaze.douse.is_none() && s.bar_progress().is_none() && s.search_progress().is_none() && !s.beset {
             prompt(gpu, base, l.u, "T", "build with your wood");
         }
         crate::fortifydraw::hint(gpu, s, &l, base);

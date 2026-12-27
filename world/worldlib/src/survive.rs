@@ -875,7 +875,7 @@ impl Survival {
             self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             self.camp_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
-            let bar = bar && !self.fort_bar_key(world) && !self.camp_key();
+            let bar = bar && !self.fort_bar_key(world, &s.aim) && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);

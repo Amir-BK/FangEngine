@@ -194,6 +194,12 @@ impl World {
         (self.boards_bear(h, c), None)
     }
 
+    // What stands in the way of a door bears: the door itself, or the boards where it was.
+    pub fn door_bears_all(&self, at: DoorAt) -> f64 {
+        let h = &self.slots[at.slot].open[at.house];
+        self.door_bears(at.slot, at.house, &h.cuts[h.doors[at.n].cut]).0
+    }
+
     // The climb before one of radius r at (x, y), feet at z, that wants to go along the unit vector (dx, dy) and is held by the wall under
     // a window: out of the house it is in, or into `goal`, the one where its quarry is, and into no other that is only in its way. Not where
     // there are boards: those it beats on.
