@@ -322,7 +322,7 @@ pub fn survey(c: &mut Check) {
     // of each size: houses, stuck, in the air, with a hole, with pieces out, cracked, groaning, in parts, pieces, holes' length
     let mut sum = [[0.0f64; 10]; 3];
     let mut n = 0u32;
-    'places: for place in 0..200 {
+    'places: for place in 0..320 {
         if place > 0 {
             // out from the start, ring by ring
             let k = place as f64;
