@@ -23,12 +23,19 @@ pub mod bridge;
 pub mod carbody;
 pub mod carbox; // a car as a box on the ground
 pub mod blocks;
+pub mod logs; // the trees that have been felled
+pub mod logwalk; // and a log as something in the way
+pub mod ruins; // the houses that have come down
+pub mod logdraw; // and how the plain ones are drawn, with their notches
+pub mod wordsbreak; // the console's words for both
+pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
 pub mod bunker;
 pub mod wreck; // broken furniture and doors
 pub mod cardrive;
 pub mod carmodel;
+pub mod cardents; // the look of a car that ran into things
 pub mod cars;
 pub mod character;
 pub mod chunk;
@@ -81,6 +88,7 @@ pub mod fingerprint;
 pub mod flats;
 pub mod flight;
 pub mod flightkeys;
+pub mod floors; // what is under a place
 pub mod flightshown;
 pub mod foliage;
 pub mod furniture;
@@ -158,6 +166,11 @@ pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_break;
+pub mod survive_collapse; // what a house that gives way does
+pub mod crashing; // what a car runs into in a house
+pub mod survive_crash; // and what comes of it
+pub mod survive_harm; // what breaks without a blow of the player's
+pub mod survive_timber; // what a felled tree does
 pub mod survive_build;
 pub mod survive_craft;
 pub mod survive_camp; // what stands in the world of one's own making, and is used there

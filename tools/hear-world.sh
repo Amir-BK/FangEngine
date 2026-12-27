@@ -61,7 +61,7 @@ heard() {
       want["shot"] = "gun/"; want["swing"] = "blow/swing"; want["dry"] = "handling/dry"; want["reload"] = "handling/(magazine|rounds)"
       want["reloaded"] = "handling/ready"; want["hit"] = "blow/hit"; want["hurt"] = "blow/bitten"; want["noticed"] = "_alert"; want["attack"] = "_attack"
       want["zombie died"] = "(walker|feral)_death"; want["player died"] = "player_death"; want["door"] = "door/(open|close)"; want["door hit"] = "door/struck"
-      want["door broken"] = "door/broken"; want["search started"] = "handling/search"; want["picked up"] = "pick_up"; want["used"] = "handling/eat"; want["dropped"] = "put_down" }
+      want["door broken"] = "door/broken"; want["tree creaks"] = "timber/creak"; want["tree falls"] = "timber/falls"; want["tree down"] = "timber/down"; want["house groans"] = "house/groan"; want["house cracks"] = "house/cracks"; want["house falls"] = "house/falls"; want["search started"] = "handling/search"; want["picked up"] = "pick_up"; want["used"] = "handling/eat"; want["dropped"] = "put_down" }
     /event at/ { sub(/.*event at [0-9.]+ s: /, ""); events[$0]++ }
     /silent at/ { sub(/.*silent at [0-9.]+ s: /, ""); sub(/ \(.*/, ""); silent[$0]++ }
     /once at/ { at = $0; sub(/.*once at /, "", at); at += 0; for (k in want) if ($0 ~ want[k]) sounds[k]++; if ($0 ~ /step\//) ground($0) }

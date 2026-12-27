@@ -12,6 +12,7 @@ use fang::render::Renderer;
 
 use worldlib::chute;
 use worldlib::game::{Game, FOG, SKY_TOP};
+use worldlib::logdraw;
 use worldlib::onslaught::Figure;
 use worldlib::world;
 
@@ -141,6 +142,7 @@ fn main() {
     }
     let mut announced = false;
     let mut figures: Vec<Figure> = Vec::new(); // survival: its zombies, listed for the crowd's drawing
+    let mut ruins = worldlib::ruindraw::Plain::new(); // the houses that have come down
 
     loop {
         let input = match host.poll() {
@@ -217,6 +219,20 @@ fn main() {
             }
         }
         game.onslaught.draw(&mut r, game.ox, game.oy);
+        // the felled trees and their notches (logdraw.rs)
+        let notches = match &game.survival {
+            Some(s) => s.notches(),
+            None => Vec::new(),
+        };
+        if game.world.logs.any() || !notches.is_empty() {
+            let mut timber = Batch::new();
+            game.world.draw_logs(game.cam.x, game.cam.y, game.ox, game.oy, &mut timber);
+            for n in notches.iter() {
+                logdraw::notch(n, game.world.footing(n.x, n.y), game.ox, game.oy, &mut timber);
+            }
+            timber.finish();
+            r.draw_batch(&timber, Vec3::ZERO);
+        }
         if let Some(s) = &game.survival {
             let mut props = Batch::new();
             s.props(game.ox, game.oy, &mut props);
@@ -224,6 +240,9 @@ fn main() {
             game.world.blocks.draw(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
             props.finish();
             r.draw_batch(&props, Vec3::ZERO);
+        }
+        for (mesh, at) in ruins.list(&mut game.world, game.cam.x, game.cam.y, game.ox, game.oy) {
+            r.draw_batch(mesh, at); // the houses that have come down
         }
         // the see-through propeller disc goes over everything opaque, under the HUD
         for v in game.plane_views().iter() {

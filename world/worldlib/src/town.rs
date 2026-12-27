@@ -803,7 +803,7 @@ fn plain_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, cxs: &[
 }
 
 // A house with rooms: its walls with their openings and everything inside (interior.rs), under the closed house's roof.
-fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot, doors: &Doors) -> HouseWalk {
+pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot, doors: &Doors) -> HouseWalk {
     let mut cxs = [0.0f64; 4];
     let mut cys = [0.0f64; 4];
     house_corners(s, &mut cxs, &mut cys);

@@ -564,9 +564,9 @@ impl Meshes {
             let rich = game.world.is_rich();
             if self.rich != rich || self.cars.len() == 0 {
                 self.rich = rich;
-                self.cars = (0..(carbody::LOOKS * PAINTS)).map(|_| None).collect();
+                self.cars = (0..(carbody::LOOKS * (PAINTS + 1))).map(|_| None).collect(); // (and the burnt paint)
             }
-            let i = f.looks[1] as usize * PAINTS + f.looks[2] as usize;
+            let i = f.looks[1] as usize * (PAINTS + 1) + f.looks[2] as usize;
             if i < self.cars.len() {
                 let m = self.cars[i].get_or_insert_with(|| carbody::speck(f.looks[1], f.looks[2], rich));
                 put(m, &[Mat4::translation(Vec3::ZERO)], &turned(f));

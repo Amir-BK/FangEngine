@@ -105,6 +105,14 @@ impl World {
     // The obstacles of the loaded chunks that can touch a disc of radius r at (x, y) (plus a margin for crowns and big rocks that
     // reach over a chunk border), copied into `out` (which is emptied first).
     pub fn obstacles_near(&self, x: f64, y: f64, r: f64, out: &mut Vec<Obstacle>) {
+        self.standing_near(x, y, r, out);
+        if self.logs.any() {
+            self.logs.obstacles(self, x, y, r, out);
+        }
+    }
+
+    // The same without the felled trees, which walkers ask themselves (logwalk.rs).
+    fn standing_near(&self, x: f64, y: f64, r: f64, out: &mut Vec<Obstacle>) {
         out.clear();
         let m = r + 130.0;
         let cx0 = ((x - m) / 1000.0).floor() as i32;
@@ -156,7 +164,7 @@ impl World {
     }
 
     pub fn collide_solid(&self, x: &mut f64, y: &mut f64, r: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
-        self.obstacles_near(*x, *y, r + 6.0, scratch);
+        self.standing_near(*x, *y, r + 6.0, scratch);
         if self.under(*x, *y, z) {
             scratch.clear(); // what stands on the hill over the bunker
         }
@@ -193,6 +201,9 @@ impl World {
             if self.blocks.push(x, y, r, z) {
                 moved = true;
             }
+            if self.logs.any() && !self.under(*x, *y, z) && self.logs.push(self, x, y, r, z) {
+                moved = true;
+            }
             if !moved {
                 break;
             }
@@ -203,8 +214,8 @@ impl World {
 
     // Is the line from a to b (game units: x, y, height) stopped on the way? The answer is how far it gets, as a fraction of the way
     // (0 at a, 1 at b), or None if it is free. Stopped by: closed houses and hangars (walls and roof), the walls, floors and roofs of
-    // open houses (their doorways and window holes let it through), tree trunks (not the crowns), rocks, standing cars and a petrol
-    // station's canopy, posts and pumps. Not by
+    // open houses (their doorways and window holes let it through), tree trunks (not the crowns), the trunks of felled ones, rocks,
+    // standing cars and a petrol station's canopy, posts and pumps. Not by
     // the ground, fences and hedges, the windsock pole, furniture, or anything that moves. Only loaded chunks count. `scratch` is
     // working space.
     pub fn sight_blocked(&self, a: [f64; 3], b: [f64; 3], scratch: &mut Vec<Obstacle>) -> Option<f64> {
@@ -267,6 +278,9 @@ impl World {
         }
         if self.blocks.any() {
             best = best.min(self.blocks.enter(a, b, 0.0).0);
+        }
+        if self.logs.any() {
+            best = best.min(self.logs.enter(a, b));
         }
         if best <= 1.0 {
             Some(best)

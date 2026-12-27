@@ -191,6 +191,7 @@ pub struct Game {
     fly_pitch: f32,      // the mouse's pitch of the free-fly camera on top of the automatic one (0 until the mouse moves)
     fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
     pub(crate) snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
+    rubbled: bool, // it comes down with a house that fell from under it
     prev_restart: bool,
     prev_gear: bool,
     prev_board: bool,
@@ -274,6 +275,7 @@ impl Game {
             fly_pitch: 0.0,
             fly_mul: 1.0,
             snap: true,
+            rubbled: false,
             prev_restart: false,
             prev_gear: false,
             prev_board: false,
@@ -787,6 +789,13 @@ impl Game {
             }
         }
         Some(car)
+    }
+
+    // What the screen says beside a standing car.
+    pub fn car_prompt(&self) -> Option<&'static str> {
+        let (_d, group, k) = self.car_in_reach()?;
+        let c = self.cars.as_ref()?.condition_of(group, k);
+        Some(if c.shell() { "BURNT OUT" } else if c.dead >= 0.0 { "ON FIRE" } else { "F DRIVE" })
     }
 
     // Is the player in a boat?
@@ -1695,6 +1704,15 @@ impl Game {
         let dt = input.dt;
         let dtd = dt as f64;
         self.seconds += dtd;
+        self.world.logs_step(dtd);
+        self.world.ruins_step(dtd);
+        while let Some(s) = self.world.crack_over() {
+            let (x, y, _heading) = self.at();
+            self.world.raze(&s, (x, y));
+        }
+        // on a house that is on its way down the floor goes from under one: one falls onto what is left of it
+        let falling = self.world.ruins.any() && self.world.ruins.list.iter().any(|r| !r.lies() && r.over(self.ch.x, self.ch.y, 10.0));
+        self.rubbled = falling || (self.rubbled && self.ch.drop > 0.0);
         let survival = self.survival.is_some() || self.led.is_some(); // no other worlds, aeroplanes and flying cameras there
         let mut again = false; // Enter after death, in survival
         if let Some(s) = &self.survival {
@@ -2021,6 +2039,7 @@ impl Game {
                 let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
                 self.ch.crawl(dt, dir, look, fwd < 0.0);
             } else if !climbed {
+                self.ch.log_pace = self.world.logs.pace(&self.world, self.ch.x, self.ch.y, self.ch.z) as f32;
                 self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             }
             if gait.face_camera && dir.is_none() && !climbed && self.ch.prone <= 0.0 {
@@ -2047,9 +2066,10 @@ impl Game {
                 // (out of a window one jumps by survive_window.rs)
                 if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
                     self.ch.drop = 0.0;
-                } else if self.ch.drop > 0.0 || perched || self.world.may_fall(ox, oy, was) {
+                } else if self.ch.drop > 0.0 || perched || self.rubbled || self.world.may_fall(ox, oy, was) {
                     let high = self.ch.come_down(was, dt);
-                    if let Some(s) = self.survival.as_mut() {
+                    // (with a house that comes down under one it is the house that hurts: survive_collapse.rs)
+                    if let Some(s) = self.survival.as_mut().filter(|_s| !self.rubbled) {
                         s.fell(high);
                     }
                 }
@@ -2323,7 +2343,12 @@ impl Game {
             }
         }
         if let Some(s) = &self.survival {
-            let (up, round) = s.fight.jolt();
+            let (mut up, mut round) = s.fight.jolt();
+            if let Some(c) = &self.cars {
+                let shaken = c.jolt();
+                up += shaken.0;
+                round += shaken.1;
+            }
             if up != 0.0 || round != 0.0 {
                 let knock = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), up).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), round));
                 self.cam_orient = self.cam_orient.mul(knock).normalized();
@@ -2382,6 +2407,18 @@ impl Game {
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
             // a car that has run into zombies is that much slower (the step only reads the cars)
             if let Some(c) = self.cars.as_mut() {
+                // what it ran into has been seen to; and the car learns what is crafted, for its next step
+                c.struck.clear();
+                c.dies.clear();
+                c.hurt = 0.0;
+                c.harm_driven(s.foes.car_cost);
+                s.foes.car_cost = 0.0;
+                for k in 0..s.breaking.shot.len() {
+                    let (x, y, damage) = s.breaking.shot[k];
+                    c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT);
+                }
+                s.breaking.shot.clear();
+                s.car_crafted(&mut c.crafted);
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;
                 }
@@ -2496,8 +2533,8 @@ impl Game {
                     push_label(out, 8 * s, height - 24 * s, s, "TOO TIRED TO SWIM FAST - GET ASHORE");
                 } else if self.bike_in_reach().is_some() {
                     push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
-                } else if self.car_in_reach().is_some() {
-                    push_label(out, 8 * s, height - 24 * s, s, "F DRIVE");
+                } else if let Some(word) = self.car_prompt() {
+                    push_label(out, 8 * s, height - 24 * s, s, word);
                 } else if self.plane_in_reach() {
                     push_label(out, 8 * s, height - 24 * s, s, "F BOARD");
                 }
@@ -2556,8 +2593,12 @@ impl Game {
             push_label(out, 8 * s, height - 24 * s, s, &format!("{} {}", key, words.to_uppercase()));
         } else if self.bike_in_reach().is_some() {
             push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
-        } else if self.car_in_reach().is_some() {
-            push_label(out, 8 * s, height - 24 * s, s, if world.airfield { "G AIRFIELD  F DRIVE" } else { "F DRIVE" });
+        } else if let Some(word) = self.car_prompt() {
+            if world.airfield {
+                push_label(out, 8 * s, height - 24 * s, s, &format!("G AIRFIELD  {}", word));
+            } else {
+                push_label(out, 8 * s, height - 24 * s, s, word);
+            }
         } else if world.airfield {
             push_label(out, 8 * s, height - 24 * s, s, if self.plane_in_reach() { "G AIRFIELD  F BOARD" } else { "G AIRFIELD" });
         }

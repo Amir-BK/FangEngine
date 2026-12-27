@@ -9,7 +9,7 @@ layout(set = 0, binding = 3) uniform sampler2D u_glow;
 layout(push_constant) uniform Post {
     vec4 cam;
     vec4 size; // of the full picture: width, height; samples, unused
-    vec4 v;    // x: ambient occlusion on, y: glow on, z: grade on
+    vec4 v;    // x: ambient occlusion on, y: glow on, z: grade on, w: how far below 1 the alpha goes for dust in front (0: there is none)
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -43,6 +43,9 @@ void main() {
         // to be in shadow (nearly all sky light), a bright one to be in the sun (mostly not). What glows is left alone.
         float lum = dot(c, vec3(0.30, 0.59, 0.11));
         float share = mix(0.90, 0.55, smoothstep(0.30, 0.75, lum)) * scene.a;
+        if (pc.v.w > 0.0) {
+            share *= clamp(1.0 - (1.0 - scene.a) / pc.v.w, 0.0, 1.0); // (the corners behind the dust are not in it)
+        }
         c *= 1.0 - (1.0 - shade(p)) * share;
     }
     if (pc.v.z > 0.5) {

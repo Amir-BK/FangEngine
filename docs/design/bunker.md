@@ -30,6 +30,7 @@ Things lie about by what a room is for. Five zombies, three of them soldiers, li
 - Open, one walks onto the ladder from any side; nobody falls in by standing beside it.
 - A zombie in the hut comes down after somebody if it is open, and one below comes up. Those out on the hill do not find their way through the hut.
 - Where doors do not work (the plain game) it stands open.
+- The hut's walls can be broken like any, but it never comes down (`ruins::stuff_of`): it is the only way out for whoever is below.
 
 ## A house under the ground
 

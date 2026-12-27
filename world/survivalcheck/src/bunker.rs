@@ -172,6 +172,9 @@ pub fn run(c: &mut Check) {
     let (kind, there) = (g.ch.x - start.0, g.world.footing(start.0, start.1));
     c.line(kind.abs() < 1.0 && (g.ch.z - there).abs() < 1.0, "one arrives before the hut, on the ground; it and the bunker have their rooms");
 
+    let broken = |s: &worldlib::town::HouseSpec| (worldlib::breakwall::outer_stuff(s).is_some(), worldlib::ruins::stuff_of(s).is_some());
+    c.line(broken(&hut) == (true, false) && broken(&h) == (false, false), "the hut's walls break, but it never comes down on who is below; the bunker's do not even break");
+
     // ---- the hill over it
     let (mut off, mut least, mut deep) = (0.0f64, 1.0e9f64, 0);
     for i in 0..41 {

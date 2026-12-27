@@ -17,6 +17,7 @@ use worldlib::airdrop::Air;
 use worldlib::flight::GU;
 use worldlib::game::Game;
 use worldlib::housewalk;
+use worldlib::obstacle::KIND_TRUNK;
 use worldlib::royale::{By, Round};
 use worldlib::survive::EventKind;
 use worldlib::survive_npcs::{AWAKE, PLAYER};
@@ -216,11 +217,18 @@ fn rounds(c: &mut Check) {
     let mut wrong: Vec<String> = Vec::new();
     let mut islands: Vec<u32> = Vec::new();
     let mut full = room;
+    let (mut broke, mut bare, mut before) = (0, 0, 0);
     for k in 0..7 {
         for w in seats(&g) {
             wrong.push(format!("round {}: {}", k, w));
         }
         islands.push(round(&g).island);
+        // (a tree is felled in every round, and the one before has left none lying)
+        before += g.world.edits.removals.len() + g.world.logs.list.len();
+        match g.world.slots.iter().flat_map(|s| s.obs.iter()).find(|o| o.kind == KIND_TRUNK).map(|o| (o.x, o.y, o.kind)) {
+            Some(t) => broke += if g.world.break_things(&vec![t]) { 1 } else { 0 },
+            None => bare += 1,
+        }
         // (something that the next round must not have: it lies in the air, where the aeroplane was)
         let (x, y, z) = (survival(&g).player.x, survival(&g).player.y, survival(&g).player.z);
         let _ = survival_mut(&mut g).loot.lay(x, y, z, survival::bag::Stack { item: survival::item::SAWN_OFF, count: 1 }, Vec::new());
@@ -231,6 +239,8 @@ fn rounds(c: &mut Check) {
     let other = (0..islands.len()).filter(|i| !islands[..*i].contains(&islands[*i])).count();
     c.line(wrong.is_empty(), &format!("twenty begin unarmed in the aeroplane over an island that is all there, weapons lying about, no zombies ({} rounds{})", islands.len(), wrong.iter().take(6).map(|s| format!("; {}", s)).collect::<String>()));
     c.line(other == 7 && full, &format!("after Enter the next round is another island, without the last one's things ({} islands in {} rounds)", other, islands.len()));
+    let text = format!("a tree can be felled in every round ({} of {}; {} islands without one), and the next finds them all standing ({} gone)", broke, 7 - bare, bare, before);
+    c.line(broke + bare == 7 && broke >= 5 && before == 0, &text);
 }
 
 // The way down: the player jumps when he likes, or is put out; the bots come down where they mean to; nobody is hurt.

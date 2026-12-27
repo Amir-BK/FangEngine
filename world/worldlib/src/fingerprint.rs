@@ -98,6 +98,39 @@ fn doors(g: &Game) -> u64 {
         m.long(b.z);
         m.long(b.left);
     }
+    // (nothing where no tree has been felled)
+    for l in g.world.logs.list.iter() {
+        m.long(l.x);
+        m.long(l.y);
+        m.long(l.ux);
+        m.long(l.uy);
+        m.long(l.rest);
+        m.long(l.age);
+        m.int(l.told as i64);
+        m.int(l.gone as i64);
+        m.int(l.at as i64);
+        m.long(l.left);
+        m.int(l.part as i64);
+        m.int(l.first as i64);
+        m.int(l.end as i64);
+        m.int(l.n as i64);
+        m.int(l.snaps as i64);
+        for v in l.off.at {
+            m.long(v);
+        }
+    }
+    // (nothing where no house has come down)
+    for r in g.world.ruins.list.iter() {
+        m.long(r.spec.lcx);
+        m.long(r.spec.lcy);
+        m.long(r.age);
+        m.int(r.told as i64);
+    }
+    for c in g.world.ruins.cracks.iter() {
+        m.long(c.spec.lcx);
+        m.long(c.spec.lcy);
+        m.long(c.left);
+    }
     m.get()
 }
 
@@ -152,6 +185,7 @@ impl Game {
             if s.npcs.on {
                 s.npcs.mix(&mut m); // (only then, so that older tapes agree)
             }
+            s.collapse.mix(&mut m);
             out[3] = m.get();
 
             let mut m = Mix::new();
