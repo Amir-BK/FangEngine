@@ -139,6 +139,8 @@ fn spring(x: &mut f64, v: &mut f64, (to, went): (f64, f64), to_v: f64, stiff: f6
     }
 }
 
+const WALLS: f64 = 450.0; // 49 km/h: what a scene's car keeps, however many walls it goes through
+
 #[derive(Clone, Copy)]
 struct Eye {
     at: [f64; 3],
@@ -1173,14 +1175,15 @@ impl Stage {
             let car = CarState { speed: r.speed, ..CarState::at(r.at[0], r.at[1], r.angle) };
             let mut knocks: Vec<Knock> = Vec::new();
             match crashing::burst(world, &car, self.scene.vehicles[v].looks[0], r.at[2], dt, &[], &mut knocks) {
-                Burst::Through(speed) => r.speed = speed.max(r.speed * 0.85),
+                // (never so slow that the next wall would not break)
+                Burst::Through(speed) => r.speed = speed.max(r.speed * 0.85).max(r.speed.min(WALLS)),
                 Burst::Holds(mut wears) => {
                     // (it cannot stop where its path goes on: what would hold gives way too)
                     for k in wears.iter_mut() {
                         k.part = crashing::ALL;
                     }
                     crashing::wear(world, &wears, &mut knocks);
-                    r.speed *= 0.85;
+                    r.speed = (r.speed * 0.85).max(r.speed.min(WALLS));
                 }
                 Burst::Clear => {}
             }
