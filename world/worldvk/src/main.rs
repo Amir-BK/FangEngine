@@ -700,6 +700,7 @@ struct Scene {
     dt: f32,              // the frame's time step, seconds (the birds' step)
     online: Option<online::Online>, // the server and the other players, in a shared world
     npcs: npcdraw::NpcDraw,         // the figures of those who are not players
+    cloud_haste: f64,               // a scene's `clouds`; else 1
     stage: stagedraw::StageDraw,    // the vehicles of a scene (FANG_SCENE)
 }
 
@@ -766,6 +767,7 @@ impl Scene {
             birds: None,
             online: None,
             npcs: npcdraw::NpcDraw::new(),
+            cloud_haste: 1.0,
             stage: stagedraw::StageDraw::new(),
             dt: 0.0,
         }
@@ -783,7 +785,7 @@ impl Scene {
             self.day.on = false;
         }
         gpu.close_sky(Some(self.weather.fair), self.weather.closed);
-        self.cloud_time += dt as f64 * self.weather.cloud_pace;
+        self.cloud_time += dt as f64 * self.weather.cloud_pace * self.cloud_haste;
     }
 
     // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
@@ -904,6 +906,7 @@ impl Scene {
         gpu.cloud_anchor(game.ox * 0.01, game.oy * 0.01, self.cloud_time);
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
+        self.cloud_haste = game.stage.as_ref().map_or(1.0, |s| s.haste());
         if let Some(s) = game.stage.as_mut() {
             s.aspect = (gpu.width() as f32) / (gpu.height() as f32);
         }

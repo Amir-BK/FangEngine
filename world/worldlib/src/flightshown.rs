@@ -410,11 +410,11 @@ pub fn diver_down(ch: &mut Character, x: f64, y: f64, yaw: f32) {
 impl Game {
     // The canopies of a shared world that are not one's own, into `b`: over the others who fall, and lying where they came down.
     pub(crate) fn other_canopies(&self, b: &mut Batch) {
-        let (led, f) = match (&self.led, &self.flight) {
-            (Some(l), Some(f)) => (l, f),
+        let (convoy, f) = match (self.convoy(), &self.flight) {
+            (Some(c), Some(f)) => (c, f),
             _ => return,
         };
-        for d in led.convoy.falling.iter() {
+        for d in convoy.falling.iter() {
             if d.open <= 0.0 {
                 continue;
             }

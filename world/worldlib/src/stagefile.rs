@@ -7,10 +7,12 @@ use survival::npc::{Level, Nature, Role, ALL_LEVELS};
 use survival::npcio;
 use survival::weapon;
 
+use crate::bikemodel;
+use crate::boatmodel;
 use crate::carbody;
 use crate::carmodel::{self, PAINTS};
-use crate::fleet::CAR;
-use crate::fleetair::{self, HELICOPTER, PLANE};
+use crate::fleet::{self, BIKE, BOAT, CAR};
+use crate::fleetair::{HELICOPTER, PLANE};
 
 pub const MOST_PEOPLE: usize = 24;
 pub const MOST_VEHICLES: usize = 32;
@@ -18,8 +20,8 @@ const MOST_ZOMBIES: f64 = 200.0;
 const FARTHEST: f64 = 100000.0; // metres from the origin
 const LONGEST: f64 = 3600.0; // seconds
 
-// What a vehicle can be: the word, the kind, a car's style and its shape.
-const KINDS: [(&str, u8, u8, u8); 12] = [
+// What a vehicle can be: the word, the kind, its style (of a boat and a bicycle which one) and a car's shape.
+const KINDS: [(&str, u8, u8, u8); 18] = [
     ("sedan", CAR, carmodel::SEDAN, carbody::BODY_SEDAN),
     ("hatch", CAR, carmodel::SEDAN, carbody::BODY_HATCH),
     ("estate", CAR, carmodel::SEDAN, carbody::BODY_ESTATE),
@@ -32,7 +34,16 @@ const KINDS: [(&str, u8, u8, u8); 12] = [
     ("ambulance", CAR, carmodel::AMBULANCE, carbody::BODY_AMBULANCE),
     ("plane", PLANE, 0, 0),
     ("helicopter", HELICOPTER, 0, 0),
+    ("rowboat", BOAT, boatmodel::ROW, 0),
+    ("motorboat", BOAT, boatmodel::MOTOR, 0),
+    ("ferry", BOAT, boatmodel::FERRY, 0),
+    ("bicycle", BIKE, 0, 0),
+    ("bicycle2", BIKE, 1, 0),
+    ("bicycle3", BIKE, 2, 0),
 ];
+
+// The places of an island that have a word: the middle of it, and what landmarks.rs and the towns know. (0 and 1 are found in another way.)
+pub const MARKS: [&str; 9] = ["airfield", "town", "middle", "tower", "memorial", "port", "village", "ferry", "lodge"];
 
 // A place: metres from the origin, and above the ground; or what a name stands for (an index into points, people or vehicles).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -42,12 +53,12 @@ pub enum Spot {
     Person(usize),
     Vehicle(usize),
     Zombies, // the nearest one that is up: only to face, to aim and to fire at
+    Mark(u8, f64, f64, f64), // one of MARKS, and metres from it: ahead (the way one arrives there), to the right and up
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Origin {
-    Airfield,
-    Town,
+    Mark(u8),
     At(f64, f64), // game units
 }
 
@@ -122,12 +133,41 @@ pub enum Order {
     Die,
     Drive(usize, f64, bool), // a path, km/h, through its end
     Stop,
+    Jump(f64, Option<Spot>), // out of an aircraft: the canopy opens so many metres over the ground, and flies there
+    Time(f64, f64),   // World's: an hour, and in how many seconds
+    Weather(usize),   // a word of Scene::words
+    Clouds(f64),      // how many times as fast as they go
+    Do(usize),        // one of Scene::commands
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Who {
     Person(usize),
     Vehicle(usize),
+    World,
+}
+
+// A command of the console, with the places of the scene in it.
+#[derive(Clone)]
+pub enum Bit {
+    Text(String),
+    Place(Spot),
+    Face(f64),
+}
+
+// Letters that stand in the world.
+#[derive(Clone)]
+pub struct TextLine {
+    pub text: String,
+    pub at: Spot,
+    pub face: f64, // the way they look
+    pub high: f64, // metres, a capital letter
+    pub deep: f64,
+    pub paint: [u8; 3],
+    pub side: [u8; 3],
+    pub from: f64,
+    pub to: f64,
+    pub rise: f64, // seconds in which they come out of the ground
 }
 
 #[derive(Clone, Copy)]
@@ -184,12 +224,16 @@ pub struct Scene {
     pub player: Option<PlayerLine>,
     pub cues: Vec<Cue>, // in the order of time; those of one moment as they are written
     pub shots: Vec<Shot>, // in the order of time
+    pub texts: Vec<TextLine>,
+    pub words: Vec<String>, // weathers
+    pub commands: Vec<Vec<Bit>>,
 }
 
 // The words of a line that are not read yet.
 struct Words<'a> {
     w: Vec<&'a str>,
     k: usize,
+    line: &'a str,
 }
 
 type Read<T> = Result<T, String>;
@@ -201,6 +245,10 @@ fn wanted<T>(what: &str, found: Option<&str>) -> Read<T> {
     }
 }
 
+fn mark_of(word: &str) -> Option<u8> {
+    MARKS.iter().position(|m| *m == word).map(|k| k as u8)
+}
+
 fn number(word: &str) -> Option<f64> {
     match word.parse::<f64>() {
         Ok(v) if v.is_finite() => Some(v),
@@ -209,9 +257,21 @@ fn number(word: &str) -> Option<f64> {
 }
 
 impl<'a> Words<'a> {
-    // (a comma is a word of its own, wherever it stands)
+    // (a comma is a word of its own, wherever it stands; what is in quotes is one, with the first of them)
     fn of(line: &'a str) -> Words<'a> {
         let mut w: Vec<&'a str> = Vec::new();
+        let mut after = line;
+        while let Some(i) = after.find('"') {
+            Words::split(&after[..i], &mut w);
+            let end = after[i + 1..].find('"').map_or(after.len(), |k| i + 1 + k);
+            w.push(&after[i..end]);
+            after = if end < after.len() { &after[end + 1..] } else { "" };
+        }
+        Words::split(after, &mut w);
+        Words { w: w, k: 0, line: line }
+    }
+
+    fn split(line: &'a str, w: &mut Vec<&'a str>) {
         for part in line.split_whitespace() {
             let mut rest = part;
             while let Some(i) = rest.find(',') {
@@ -225,7 +285,6 @@ impl<'a> Words<'a> {
                 w.push(rest);
             }
         }
-        Words { w: w, k: 0 }
     }
 
     fn peek(&self) -> Option<&'a str> {
@@ -319,6 +378,16 @@ impl Names {
             let up = if w.takes("up") { w.num("metres over the ground", -100.0, 20000.0)? } else { 0.0 };
             return Ok(Spot::At(x, y, up));
         }
+        if let Some(k) = mark_of(first) {
+            // (the place itself, or so many metres from it)
+            let (mut x, mut y) = (0.0, 0.0);
+            if w.peek().and_then(number).is_some() {
+                x = w.num("metres ahead", -FARTHEST, FARTHEST)?;
+                y = w.num("metres to the right", -FARTHEST, FARTHEST)?;
+            }
+            let up = if w.takes("up") { w.num("metres over the ground", -100.0, 20000.0)? } else { 0.0 };
+            return Ok(Spot::Mark(k, x, y, up));
+        }
         if let Some(i) = place_in(&self.points, first) {
             return Ok(Spot::Point(i));
         }
@@ -386,7 +455,7 @@ fn is_name(word: &str) -> bool {
 }
 
 // Words that mean something where a name may stand.
-const TAKEN: [&str; 6] = ["ahead", "at", "on", "ride", "up", "closed"];
+const TAKEN: [&str; 11] = ["ahead", "at", "on", "ride", "up", "closed", "zombies", "time", "weather", "clouds", "do"];
 
 fn names_of(lines: &[(u32, &str)], errors: &mut Vec<(u32, String)>) -> Names {
     let mut n = Names { points: Vec::new(), paths: Vec::new(), people: Vec::new(), vehicles: Vec::new() };
@@ -398,7 +467,7 @@ fn names_of(lines: &[(u32, &str)], errors: &mut Vec<(u32, String)>) -> Names {
         }
         let name = w.next().unwrap_or("");
         let twice = place_in(&n.points, name).is_some() || place_in(&n.paths, name).is_some() || place_in(&n.people, name).is_some() || place_in(&n.vehicles, name).is_some();
-        if !is_name(name) || TAKEN.contains(&name) {
+        if !is_name(name) || TAKEN.contains(&name) || mark_of(name).is_some() {
             errors.push((*at, format!("expected a name (letters, digits, _ and -, no digit first), found '{}'", name)));
         } else if twice {
             errors.push((*at, format!("expected a new name, '{}' is there already", name)));
@@ -450,7 +519,11 @@ fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
             let at = n.mark(w)?;
             Ok(Order::Fire(at, if w.takes("for") { w.num("seconds", 0.0, LONGEST)? } else { LONGEST }))
         }
-        "fight" => Ok(Order::Fight),
+        "fight" | "live" => Ok(Order::Fight),
+        "jump" => {
+            let open = if w.takes("open") { w.num("metres over the ground", 60.0, 5000.0)? } else { 250.0 };
+            Ok(Order::Jump(open, if w.takes("to") { Some(n.fixed(w)?) } else { None }))
+        }
         "board" => {
             let v = n.vehicle(w)?;
             Ok(Order::Board(v, seat(w)?))
@@ -466,8 +539,81 @@ fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
             }
         }
         "die" => Ok(Order::Die),
-        _ => wanted("an order for a person (walk, run, sprint, sneak, hold, face, aim, fire, fight, board, leave, say, die)", Some(word)),
+        _ => wanted("an order for a person (walk, run, sprint, sneak, hold, face, aim, fire, fight, live, board, leave, jump, say, die)", Some(word)),
     }
+}
+
+fn hour_of(w: &mut Words) -> Read<f64> {
+    let t = w.word("HH:MM")?;
+    let mut c = crate::clock::Clock::new();
+    if c.set(t) { Ok(c.hour) } else { wanted("HH:MM", Some(t)) }
+}
+
+fn weather_of(w: &mut Words) -> Read<String> {
+    let k = w.word("a weather")?;
+    if k != "auto" && k != "mist" && worldgen::weather::spell_named(k).is_none() {
+        return wanted("auto, clear, mist, windy, rain, storm, snow or blizzard", Some(k));
+    }
+    Ok(k.to_string())
+}
+
+// The rest of a line after `do`: {X Y} (or any other place) becomes the two numbers the console takes, {face D} the degrees.
+fn command_of(text: &str, n: &Names) -> Read<Vec<Bit>> {
+    let mut bits = Vec::new();
+    let mut rest = text.trim();
+    if rest.len() == 0 {
+        return wanted("a command of the console", None);
+    }
+    while let Some(i) = rest.find('{') {
+        let end = match rest.find('}') {
+            Some(e) if e > i => e,
+            _ => return wanted("a '}' after the '{'", Some(rest)),
+        };
+        bits.push(Bit::Text(rest[..i].to_string()));
+        let mut w = Words::of(&rest[i + 1..end]);
+        bits.push(if w.takes("face") { Bit::Face(w.num("degrees", -360.0, 360.0)?) } else { Bit::Place(n.fixed(&mut w)?) });
+        w.end()?;
+        rest = &rest[end + 1..];
+    }
+    bits.push(Bit::Text(rest.to_string()));
+    Ok(bits)
+}
+
+fn text_of(w: &mut Words, n: &Names) -> Read<TextLine> {
+    let word = w.word("the words in quotes")?;
+    if !word.starts_with('"') || word.len() < 2 {
+        return wanted("the words in quotes", Some(word));
+    }
+    w.need("at")?;
+    let mut t = TextLine { text: word[1..].to_string(), at: n.fixed(w)?, face: 180.0, high: 3.0, deep: 0.0, paint: [236, 232, 220], side: [0; 3], from: 0.0, to: LONGEST, rise: 0.0 };
+    let mut side = None;
+    let mut deep = None;
+    while let Some(word) = w.next() {
+        match word {
+            "face" => t.face = w.num("degrees", -360.0, 360.0)?,
+            "high" => t.high = w.num("metres", 0.1, 500.0)?,
+            "deep" => deep = Some(w.num("metres", 0.01, 500.0)?),
+            "paint" | "side" => {
+                let mut c = [0u8; 3];
+                for k in 0..3 {
+                    c[k] = w.num("red, green or blue", 0.0, 255.0)? as u8;
+                }
+                if word == "paint" {
+                    t.paint = c;
+                } else {
+                    side = Some(c);
+                }
+            }
+            "from" => t.from = w.num("a second", 0.0, LONGEST)?,
+            "to" => t.to = w.num("a second", 0.0, LONGEST)?,
+            "rise" => t.rise = w.num("seconds", 0.0, 60.0)?,
+            _ => return wanted("face, high, deep, paint, side, from, to or rise", Some(word)),
+        }
+    }
+    let darker = |c: u8| ((c as u32) * 55 / 100) as u8;
+    t.side = side.unwrap_or([darker(t.paint[0]), darker(t.paint[1]), darker(t.paint[2])]);
+    t.deep = deep.unwrap_or(t.high * 0.22);
+    Ok(t)
 }
 
 fn shot_of(w: &mut Words, n: &Names) -> Read<Shot> {
@@ -521,7 +667,7 @@ impl Scene {
             island: None,
             km: 3.0,
             relief: true,
-            origin: Origin::Airfield,
+            origin: Origin::Mark(0),
             turn: 0.0,
             edits: None,
             time: None,
@@ -535,6 +681,9 @@ impl Scene {
             player: None,
             cues: Vec::new(),
             shots: Vec::new(),
+            texts: Vec::new(),
+            words: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -577,12 +726,11 @@ impl Scene {
                 }
             }
             "origin" => {
-                if w.takes("airfield") {
-                    self.origin = Origin::Airfield;
-                } else if w.takes("town") {
-                    self.origin = Origin::Town;
+                if let Some(k) = w.peek().and_then(mark_of) {
+                    w.next();
+                    self.origin = Origin::Mark(k);
                 } else if w.peek().and_then(number).is_none() {
-                    return wanted("airfield, town, or X Y in game units", w.peek());
+                    return wanted(&format!("{}, or X Y in game units", MARKS.join(", ")), w.peek());
                 } else {
                     let x = w.num("X, game units", -1.0e7, 1.0e7)?;
                     self.origin = Origin::At(x, w.num("Y, game units", -1.0e7, 1.0e7)?);
@@ -600,11 +748,7 @@ impl Scene {
                 self.time = Some(t.to_string());
             }
             "weather" => {
-                let k = w.word("a weather")?;
-                if k != "auto" && k != "mist" && worldgen::weather::spell_named(k).is_none() {
-                    return wanted("auto, clear, mist, windy, rain, storm, snow or blizzard", Some(k));
-                }
-                self.weather = Some(k.to_string());
+                self.weather = Some(weather_of(w)?);
             }
             "length" => self.length = w.num("seconds", 0.1, LONGEST)?,
             "point" => {
@@ -681,14 +825,17 @@ impl Scene {
                 let word = w.word("a kind of vehicle")?;
                 let k = match KINDS.iter().find(|k| k.0 == word) {
                     Some(k) => k,
-                    None => return wanted("sedan, hatch, estate, pickup, van, police, sports, suv, truck, ambulance, plane or helicopter", Some(word)),
+                    None => return wanted("sedan, hatch, estate, pickup, van, police, sports, suv, truck, ambulance, plane, helicopter, rowboat, motorboat, ferry, bicycle, bicycle2 or bicycle3", Some(word)),
                 };
                 w.need("at")?;
                 let mut v = VehicleLine { name: name, kind: k.1, looks: [k.2, k.3, 0], at: n.fixed(w)?, face: 0.0 };
                 while let Some(word) = w.next() {
                     match word {
                         "face" => v.face = w.num("degrees", -360.0, 360.0)?,
-                        "paint" => v.looks[2] = w.num("a paint", 0.0, (PAINTS - 1) as f64)?.floor() as u8,
+                        "paint" => {
+                            let most = if v.kind == BOAT { boatmodel::PAINTS } else if v.kind == BIKE { bikemodel::PAINTS } else { PAINTS };
+                            v.looks[2] = w.num("a paint", 0.0, (most - 1) as f64)?.floor() as u8;
+                        }
                         _ => return wanted("face or paint", Some(word)),
                     }
                 }
@@ -715,10 +862,27 @@ impl Scene {
             }
             "at" => {
                 let at = w.num("a second", 0.0, LONGEST)?;
-                let who = n.unit(w)?;
-                let order = order_of(who, w, n)?;
+                let mut who = Who::World;
+                let order = if w.takes("time") {
+                    let h = hour_of(w)?;
+                    Order::Time(h, if w.takes("over") { w.num("seconds", 0.0, LONGEST)? } else { 0.0 })
+                } else if w.takes("weather") {
+                    self.words.push(weather_of(w)?);
+                    Order::Weather(self.words.len() - 1)
+                } else if w.takes("clouds") {
+                    Order::Clouds(w.num("how many times as fast", 0.0, 500.0)?)
+                } else if w.takes("do") {
+                    let from = w.line.find(" do").map_or(0, |i| i + 3);
+                    self.commands.push(command_of(&w.line[from..], n)?);
+                    w.k = w.w.len();
+                    Order::Do(self.commands.len() - 1)
+                } else {
+                    who = n.unit(w)?;
+                    order_of(who, w, n)?
+                };
                 self.cues.push(Cue { at: at, who: who, order: order });
             }
+            "text" => self.texts.push(text_of(w, n)?),
             "shot" => {
                 let s = shot_of(w, n)?;
                 if let Some(o) = self.shots.iter().find(|o| s.from < o.to && o.from < s.to) {
@@ -726,7 +890,7 @@ impl Scene {
                 }
                 self.shots.push(s);
             }
-            _ => return wanted("island, origin, edits, time, weather, length, point, path, person, vehicle, zombies, player, at or shot", Some(what)),
+            _ => return wanted("island, origin, edits, time, weather, length, point, path, person, vehicle, zombies, player, at, text or shot", Some(what)),
         }
         w.end()
     }
@@ -734,8 +898,8 @@ impl Scene {
     // How many can sit in a vehicle.
     pub fn seats(&self, v: usize) -> u8 {
         let l = &self.vehicles[v];
-        if fleetair::is_aircraft(l.kind) {
-            return fleetair::places(l.kind);
+        if l.kind != CAR {
+            return fleet::places(l.kind, l.looks[0]);
         }
         let mut n = 0;
         while carbody::seat_at(l.looks[1], n).is_some() {

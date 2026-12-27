@@ -859,6 +859,9 @@ impl Game {
     // the oldest point first (x, z, the age and how strong, 0 to 1), behind the boat the player is in or the player who swims. Returns
     // half the beam of what leaves it.
     pub fn wake_line(&self, out: &mut Vec<[f32; 4]>) -> f32 {
+        if let Some(s) = self.stage.as_ref().filter(|s| s.filming()) {
+            return s.wake_line(self, out);
+        }
         if self.boating() {
             return match &self.boats {
                 Some(b) => b.wake_line(self.ox, self.oy, out),
@@ -2295,6 +2298,12 @@ impl Game {
             }
             if let Some(c) = self.cars.as_mut() {
                 c.others(&self.world, &stage.convoy, input.dt);
+            }
+            if let Some(b) = self.bikes.as_mut() {
+                b.others(&self.world, &stage.convoy, input.dt);
+            }
+            if let Some(b) = self.boats.as_mut() {
+                b.others(&self.world, &stage.convoy, input.dt, self.seconds);
             }
         }
         if !self.char_mode {

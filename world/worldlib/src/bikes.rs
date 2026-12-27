@@ -482,6 +482,12 @@ fn way_is_free(world: &World, plane: Option<&Flight>, near: &[Obstacle], was: &B
     deep <= HAND || deep <= world.water_over(ox, oy)
 }
 
+// The handlebar and the lean of one that is told its way (stage.rs): at `speed` round a bend of so many radians a unit, right positive.
+pub fn round_a_bend(speed: f64, bend: f64) -> (f64, f64) {
+    let steer = (bend * WHEELBASE / tan_wheel(1.0, speed).max(1.0e-6)).max(-1.0).min(1.0);
+    (steer, rise(speed.abs(), LEANS_FROM, LEANS_TO) * LEANS * atan2((speed * speed * bend) as f32, G as f32) as f64)
+}
+
 // One step of walker::STEP on, from what is pressed (ahead pedals, back brakes and then walks it back, aside steers, SPRINT pedals hard)
 // and from the world, whose chunks round the bicycle have to be there. The second of the answer: it came off, at this speed.
 pub fn ride_step(was: &BikeState, press: &Press, world: &World, plane: Option<&Flight>, near: &mut Vec<Obstacle>) -> (BikeState, Option<f64>) {

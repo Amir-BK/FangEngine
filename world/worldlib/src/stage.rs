@@ -15,17 +15,23 @@ use survival::senses::Mind;
 use survival::weapon;
 use worldgen::organic_rng::{js_atan2, js_cos, js_sin};
 
+use crate::bikes;
+use crate::boatmodel;
+use crate::boats::{self, Boats};
 use crate::cardrive::{ground_pose, CarState};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
-use crate::convoy::{Convoy, Rolling};
-use crate::fleet::CAR;
+use crate::convoy::{Convoy, Falling, Rolling};
+use crate::fleet::{BIKE, BOAT, CAR};
 use crate::fleetair::{self, PLANE};
 use crate::game::{Game, SEEDS};
+use crate::landmarks;
+use crate::skydive::{self, Dive, Diving, Pull};
 use crate::skies::Skies;
-use crate::stagefile::{self, Focus, Order, Origin, Pace, Scene, Spot, Stand, Start, Who};
+use crate::stagefile::{self, Bit, Focus, Order, Origin, Pace, Scene, Spot, Stand, Start, Who, MARKS};
 use crate::stagepath::{between, Path};
 use crate::survive::Survival;
 use crate::survive_npcs::{self, Driver, Newcomer, Npc, Npcs};
+use crate::walker;
 use crate::world::World;
 
 pub const M: f64 = 1.0 / 0.03; // game units in a metre
@@ -39,6 +45,10 @@ const AT_DOOR: f64 = 2.4 * M; // and so near a vehicle's door they get in
 const CHEST: f64 = 1.35 * M; // what a camera looks at of a person,
 const BONNET: f64 = 0.9 * M; // and of a car
 const G: f64 = 9.81 * M;
+const TAU: f64 = 360.0 * RAD;
+const WAKE_EVERY: f64 = 0.2; // seconds between two points of a boat's wake,
+const WAKE_LASTS: f64 = 6.0; // and how old one gets (as boats.rs has it)
+const WAKE_SEEN: f64 = 500.0 * M;
 
 // What the picture is taken with.
 #[derive(Clone, Copy)]
@@ -58,6 +68,24 @@ struct Actor {
     sits: Option<(usize, u8)>,
     kept: Option<Npc>, // while it sits
     last: ([f64; 3], f64), // where it was seen last: the dead are taken away in the end
+    falls: Option<Fall>,   // it has jumped (`kept` has it until it is down)
+}
+
+#[derive(Clone, Copy)]
+struct Fall {
+    dive: Diving,
+    open: f64, // metres over the ground
+    to: Option<[f64; 3]>,
+}
+
+// The hour goes from one to another.
+#[derive(Clone, Copy)]
+struct Glide {
+    from: f64, // the second it begins
+    over: f64,
+    hour: f64, // then,
+    more: f64, // and how many go by
+    day: u32,
 }
 
 struct Roller {
@@ -76,6 +104,7 @@ struct Roller {
     gear: f64,  // the centre of gravity over the ground when it stands,
     rests: f64, // and how the nose is then
     high: bool, // it begins in the air
+    wake: Vec<[f64; 4]>, // a boat's, the oldest first: x, y, the age and the speed there
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +129,13 @@ pub struct Stage {
     rollers: Vec<Roller>,
     cue: usize,
     eye: Option<Eye>,
+    marks: Vec<Option<([f64; 2], [f64; 2])>>, // MARKS on this island: where, and the way one arrives
+    lacks: Option<&'static str>, // one that a line names and the island has not
+    glide: Option<Glide>,
+    haste: [f64; 2], // of the clouds: now, and what it goes to
+    wake: Option<(Option<usize>, Who)>, // whose wake is drawn in which shot: the water has one
+    pub wants: Vec<String>, // for the console, whose host takes them
+    pub texts: Vec<([f64; 3], f64)>, // where the letters stand and which way they look
     says: bool, // FANG_SCENE_LOG=1: a line on stderr each second, with where everybody is
     said: i64,
 }
@@ -181,9 +217,24 @@ impl Stage {
         js_atan2(self.axis[1], self.axis[0]) + degrees * RAD
     }
 
+    // So many metres from one of the island's places.
+    fn beside(&self, k: u8, x: f64, y: f64) -> Option<(f64, f64)> {
+        self.marks[k as usize].map(|(at, way)| (at[0] + (way[0] * x - way[1] * y) * M, at[1] + (way[1] * x + way[0] * y) * M))
+    }
+
     // A place of the file that does not move.
-    fn put(&self, world: &mut World, s: Spot) -> [f64; 3] {
+    fn put(&mut self, world: &mut World, s: Spot) -> [f64; 3] {
         match s {
+            Spot::Mark(k, x, y, up) => {
+                let (gx, gy) = match self.beside(k, x, y) {
+                    Some(p) => p,
+                    None => {
+                        self.lacks = self.lacks.or(Some(MARKS[k as usize]));
+                        (self.origin[0], self.origin[1])
+                    }
+                };
+                [gx, gy, ground_there(world, gx, gy) + up * M]
+            }
             Spot::At(x, y, up) => {
                 let (gx, gy) = self.xy(x, y);
                 [gx, gy, ground_there(world, gx, gy) + up * M]
@@ -196,6 +247,10 @@ impl Stage {
     // A person's feet as the picture has them, and where it faces.
     fn person(&self, npcs: Option<&Npcs>, i: usize) -> ([f64; 3], f64) {
         let a = &self.actors[i];
+        if let Some(f) = &a.falls {
+            let (at, yaw) = f.dive.shown();
+            return (at, js_atan2(-js_cos(yaw as f64), -js_sin(yaw as f64)));
+        }
         if let Some((v, _)) = a.sits {
             return (self.rollers[v].at, self.rollers[v].angle);
         }
@@ -211,6 +266,10 @@ impl Stage {
         match s {
             Spot::At(x, y, up) => {
                 let (gx, gy) = self.xy(x, y);
+                [gx, gy, ground(world, gx, gy) + up * M]
+            }
+            Spot::Mark(k, x, y, up) => {
+                let (gx, gy) = self.beside(k, x, y).unwrap_or((self.origin[0], self.origin[1]));
                 [gx, gy, ground(world, gx, gy) + up * M]
             }
             Spot::Zombies => [self.origin[0], self.origin[1], 0.0], // (mark())
@@ -273,6 +332,94 @@ impl Stage {
         out
     }
 
+    // Who falls: the person, and its number in the convoy's list.
+    pub fn jumpers(&self) -> Vec<(&Npc, u16)> {
+        let mut out = Vec::new();
+        for (i, a) in self.actors.iter().enumerate() {
+            if let (Some(_), Some(n)) = (&a.falls, &a.kept) {
+                out.push((n, i as u16 + 1));
+            }
+        }
+        out
+    }
+
+    // How fast the clouds go now, of their own pace.
+    pub fn haste(&self) -> f64 {
+        self.haste[0]
+    }
+
+    // The wake that is drawn (Game::wake_line): that of the nearest boat under way or swimmer as the shot began.
+    pub fn wake_line(&self, game: &Game, out: &mut Vec<[f32; 4]>) -> f32 {
+        let place = |x: f64, y: f64| (((x - game.ox) * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
+        match self.wake {
+            Some((_, Who::Vehicle(v))) => {
+                let r = &self.rollers[v];
+                let hull = boatmodel::hull(self.scene.vehicles[v].looks[0]);
+                let strong = |speed: f64| ((speed / 260.0).min(1.0) as f32).sqrt();
+                for p in r.wake.iter() {
+                    let (x, z) = place(p[0], p[1]);
+                    out.push([x, z, (p[2] / WAKE_LASTS) as f32, strong(p[3])]);
+                }
+                for along in [hull.stern as f64, 0.35 * hull.bow as f64] {
+                    let p = boats::hull_point(r.at[0], r.at[1], r.angle, along, 0.0);
+                    let (x, z) = place(p.0, p.1);
+                    out.push([x, z, 0.0, strong(r.speed)]);
+                }
+                hull.half * 0.01
+            }
+            Some((_, Who::Person(i))) => {
+                let n = match game.survival.as_ref().and_then(|s| s.npcs.at(self.actors[i].id).map(|k| &s.npcs.list[k])) {
+                    Some(n) if n.swims() => n,
+                    _ => return 0.0,
+                };
+                let (at, angle) = self.person(game.survival.as_ref().map(|s| &s.npcs), i);
+                let (x, z) = place(at[0], at[1]);
+                let (fx, fz) = (js_cos(angle) as f32, js_sin(angle) as f32);
+                let pace = ((flat(n.before.place(), n.feet.place()) / walker::STEP as f64 / 85.0) as f32).max(0.0).min(1.0);
+                // (as the player's own)
+                for (along, age) in [(-0.25 - 0.9 * pace, 0.55), (-0.12, 0.05), (0.18, 0.0)] {
+                    out.push([x + fx * along, z + fz * along, age, 0.35 + 0.45 * pace]);
+                }
+                0.11
+            }
+            _ => 0.0,
+        }
+    }
+
+    fn choose_wake(&mut self, npcs: &Npcs) {
+        let shot = self.scene.shot_at(self.time);
+        let eye = match &self.eye {
+            Some(e) => e.at,
+            None => return,
+        };
+        // (one that makes none any more leaves it to another)
+        let still = match self.wake {
+            Some((k, _)) if k != shot => false,
+            Some((_, Who::Vehicle(v))) => self.rollers[v].wake.len() > 0 || self.rollers[v].speed > 0.0,
+            Some((_, Who::Person(i))) => npcs.at(self.actors[i].id).map_or(false, |k| npcs.list[k].swims()),
+            _ => false,
+        };
+        if still {
+            return;
+        }
+        let mut best: Option<(f64, Who)> = None;
+        for v in 0..self.rollers.len() {
+            let far = flat(self.rollers[v].at, eye);
+            if self.scene.vehicles[v].kind == BOAT && self.rollers[v].speed > 25.0 && far < WAKE_SEEN && best.map_or(true, |b| far < b.0) {
+                best = Some((far, Who::Vehicle(v)));
+            }
+        }
+        for i in 0..self.actors.len() {
+            if let Some(k) = npcs.at(self.actors[i].id) {
+                let far = flat(npcs.list[k].place(), eye);
+                if npcs.list[k].swims() && far < WAKE_SEEN && best.map_or(true, |b| far < b.0) {
+                    best = Some((far, Who::Person(i)));
+                }
+            }
+        }
+        self.wake = best.map(|b| (shot, b.1));
+    }
+
     // Is a shot on?
     pub fn filming(&self) -> bool {
         self.eye.is_some()
@@ -311,8 +458,118 @@ impl Stage {
 
     // ---- orders
 
+    // Orders to nobody: the hour, the sky and the console.
+    fn give_world(&mut self, s: &Survival, skies: &mut Option<Skies>, world: &World, order: Order) {
+        match order {
+            Order::Time(hour, over) => {
+                let now = s.clock.hour;
+                let more = hour - now + if hour < now { 24.0 } else { 0.0 };
+                self.glide = Some(Glide { from: self.time, over: over, hour: now, more: more, day: s.clock.day });
+            }
+            Order::Weather(k) => {
+                if skies.is_none() {
+                    *skies = Some(Skies::new(&world.seed));
+                }
+                if let Some(sky) = skies.as_mut() {
+                    sky.set(&self.scene.words[k]);
+                }
+            }
+            Order::Clouds(pace) => self.haste[1] = pace,
+            Order::Do(k) => {
+                let mut line = String::new();
+                for b in self.scene.commands[k].iter() {
+                    match b {
+                        Bit::Text(t) => line.push_str(t),
+                        Bit::Place(at) => {
+                            let p = self.now(Some(&s.npcs), world, *at, false);
+                            line.push_str(&format!("{:.0} {:.0}", p[0], p[1]));
+                        }
+                        Bit::Face(d) => {
+                            let turn = (self.angle(*d) / RAD).round();
+                            line.push_str(&format!("{:.0}", turn - (turn / 360.0).floor() * 360.0));
+                        }
+                    }
+                }
+                self.wants.push(line);
+            }
+            _ => {}
+        }
+    }
+
+    // The hour that is on its way to another, and the clouds' haste.
+    fn sky_on(&mut self, s: &mut Survival, dt: f64) {
+        self.haste[0] += (self.haste[1] - self.haste[0]) * (2.0 * dt).min(1.0);
+        if let Some(g) = self.glide {
+            let u = if g.over > 0.0 { ((self.time - g.from) / g.over).max(0.0).min(1.0) } else { 1.0 };
+            let hour = g.hour + g.more * u * u * (3.0 - 2.0 * u);
+            s.clock.day = g.day + (hour / 24.0).floor() as u32;
+            s.clock.hour = hour - (hour / 24.0).floor() * 24.0;
+            if u >= 1.0 {
+                self.glide = None;
+            }
+        }
+    }
+
+    // Out of the aircraft.
+    fn jump(&mut self, world: &World, i: usize, open: f64, to: Option<Spot>) {
+        let v = match self.actors[i].sits {
+            Some((v, _)) if fleetair::is_aircraft(self.scene.vehicles[v].kind) => v,
+            _ => return,
+        };
+        let r = &self.rollers[v];
+        let side = 1.6 * M;
+        let (c, s) = (js_cos(r.angle), js_sin(r.angle));
+        let speed = r.speed / M;
+        // (by the door on the left, and with the aircraft's speed)
+        let dive = Dive::new(r.at[0] + s * side - c * 1.5 * M, r.at[1] - c * side - s * 1.5 * M, r.at[2] - 1.6 * M, [c * speed, s * speed, -1.0], yaw_of(r.angle));
+        let to = to.map(|t| self.now(None, world, t, false));
+        let a = &mut self.actors[i];
+        a.falls = Some(Fall { dive: Diving::new(dive), open: open, to: to });
+        a.sits = None;
+        a.order = Order::Hold;
+    }
+
+    fn fall_on(&mut self, s: &mut Survival, world: &World, i: usize, dt: f64) {
+        let mut f = match self.actors[i].falls {
+            Some(f) => f,
+            None => return,
+        };
+        let d = f.dive.now;
+        let high = (d.z - ground(world, d.x, d.y)) / M;
+        let mut p = Pull::nothing(d.yaw);
+        p.open = d.state == skydive::FALLS && high < f.open;
+        if let Some(to) = f.to {
+            p.yaw = yaw_to([d.x, d.y, 0.0], to);
+            let turn = wrap(p.yaw - d.yaw);
+            p.aside = if turn > 0.08 { -1 } else if turn < -0.08 { 1 } else { 0 };
+        }
+        if d.state == skydive::GLIDES && high < 5.0 {
+            p.ahead = -1; // the flare
+        }
+        let down = f.dive.advance(world, &p, dt as f32);
+        self.actors[i].falls = Some(f);
+        if let Some(l) = down {
+            self.actors[i].falls = None;
+            if let Some(mut n) = self.actors[i].kept.take() {
+                n.put([l.x, l.y, l.z], l.yaw);
+                n.before = n.feet;
+                n.going.stop();
+                s.npcs.list.push(n);
+            }
+            let order = self.actors[i].order;
+            if order != Order::Hold {
+                self.give(s, world, Who::Person(i), order); // what it was told in the air
+            }
+        }
+    }
+
     fn give(&mut self, s: &mut Survival, world: &World, who: Who, order: Order) {
+        if let (Who::Person(i), Order::Jump(open, to)) = (who, order) {
+            self.jump(world, i, open, to);
+            return;
+        }
         let i = match who {
+            Who::World => return,
             Who::Vehicle(v) => {
                 let r = &mut self.rollers[v];
                 match order {
@@ -382,6 +639,9 @@ impl Stage {
     // What a person presses in the steps of this frame.
     fn drive_person(&mut self, s: &mut Survival, world: &World, i: usize) {
         let order = self.actors[i].order;
+        if self.actors[i].falls.is_some() {
+            return;
+        }
         if let Some((v, _)) = self.actors[i].sits {
             // whoever has something to do on foot gets out, as soon as the vehicle stands
             let r = &self.rollers[v];
@@ -518,7 +778,7 @@ impl Stage {
         if let Some(p) = r.path {
             let path = &self.paths[p];
             let whole = path.length();
-            let (gains, loses) = if air { (6.0 * M, 5.0 * M) } else { (3.2 * M, 4.5 * M) };
+            let (gains, loses) = if air { (6.0 * M, 5.0 * M) } else if kind == CAR { (3.2 * M, 4.5 * M) } else { (1.6 * M, 1.8 * M) };
             let mut want = r.want;
             if !path.closed && !r.through {
                 want = want.min((2.0 * loses * (whole - r.s).max(0.0)).sqrt());
@@ -564,12 +824,24 @@ impl Stage {
                 let bank = if low { 0.0 } else { js_atan2(r.speed * r.speed * bend, G).max(-1.0).min(1.0) };
                 r.pitch += (nose - r.pitch) * ease;
                 r.roll += (bank - r.roll) * ease * 0.6;
+            } else if kind == BIKE {
+                let (steer, lean) = bikes::round_a_bend(r.speed, bend);
+                r.steer += (steer - r.steer) * (8.0 * dt).min(1.0);
+                r.roll += (lean - r.roll) * (4.0 * dt).min(1.0);
             } else {
                 let steer = (-bend * 2.6 * M / 0.5).max(-1.0).min(1.0);
                 r.steer += (steer - r.steer) * (8.0 * dt).min(1.0);
             }
         }
-        if !air && has_round(world, r.at[0], r.at[1]) {
+        if kind == BOAT {
+            self.sail_on(world, v, dt);
+            return;
+        }
+        if kind == BIKE && has_round(world, r.at[0], r.at[1]) {
+            r.at[2] = world.footing(r.at[0], r.at[1]);
+            return;
+        }
+        if kind == CAR && has_round(world, r.at[0], r.at[1]) {
             let (z, pitch, roll) = ground_pose(world, &CarState::at(r.at[0], r.at[1], r.angle), WHEEL_X, WHEEL_Y);
             r.at[2] = z;
             r.pitch = pitch;
@@ -577,7 +849,43 @@ impl Stage {
         }
     }
 
+    // What of a boat is not its way: the water under it, the oars (its pitch), how hard it works (its roll; both as fleetboat::told) and the wake.
+    fn sail_on(&mut self, world: &World, v: usize, dt: f64) {
+        let rows = self.scene.vehicles[v].looks[0] == boatmodel::ROW;
+        let stern = boatmodel::hull(self.scene.vehicles[v].looks[0]).stern as f64;
+        let r = &mut self.rollers[v];
+        if has_round(world, r.at[0], r.at[1]) {
+            r.at[2] = world.water(r.at[0], r.at[1]);
+        }
+        let works = if r.speed > 1.0 && !r.slows { 1.0 } else { 0.0 };
+        r.engine += (works - r.engine).max(-1.5 * dt).min(1.5 * dt);
+        r.roll = r.engine * 0.25 * TAU;
+        if rows && (works > 0.0 || r.pitch.abs() > 0.1) {
+            r.pitch += dt * TAU / boats::STROKE_SECONDS;
+            if r.pitch > 0.5 * TAU {
+                r.pitch -= TAU;
+            }
+        }
+        for p in r.wake.iter_mut() {
+            p[2] += dt;
+        }
+        r.wake.retain(|p| p[2] < WAKE_LASTS);
+        if dt > 0.0 && r.speed > 25.0 && r.wake.last().map_or(true, |p| p[2] >= WAKE_EVERY) {
+            let p = boats::hull_point(r.at[0], r.at[1], r.angle, stern, 0.0);
+            r.wake.push([p.0, p.1, 0.0, r.speed]);
+        }
+    }
+
     fn told(&mut self) {
+        self.convoy.falling.clear();
+        for (i, a) in self.actors.iter().enumerate() {
+            if let Some(f) = &a.falls {
+                let (at, yaw) = f.dive.shown();
+                let (b, n, t) = (&f.dive.before, &f.dive.now, f.dive.between());
+                let mix = |a: f32, b: f32| a + (b - a) * t;
+                self.convoy.falling.push(Falling { who: i as u16 + 1, x: at[0], y: at[1], z: at[2], yaw: yaw as f64, tip: mix(b.tip, n.tip), turn: mix(b.turn, n.turn), open: mix(b.open, n.open), brakes: mix(b.brakes, n.brakes) });
+            }
+        }
         self.convoy.rolling.clear();
         for v in 0..self.rollers.len() {
             let l = &self.scene.vehicles[v];
@@ -599,6 +907,7 @@ impl Stage {
 
     fn frame_of(&self, npcs: Option<&Npcs>, who: Who) -> ([f64; 3], f64) {
         match who {
+            Who::World => ([self.origin[0], self.origin[1], 0.0], 0.0),
             Who::Person(i) => self.person(npcs, i),
             Who::Vehicle(i) => (self.rollers[i].at, self.rollers[i].angle),
         }
@@ -659,23 +968,26 @@ impl Stage {
         Some((Eye { at: at, way: way, roll: shot.roll * RAD }, Lens { mm: mm, blur: blur, focus: sharp_mm / 1000.0 * M }))
     }
 
+    // A place of the world in metres of the scene.
+    fn local(&self, p: [f64; 3]) -> (f64, f64) {
+        let (x, y) = ((p[0] - self.origin[0]) / M, (p[1] - self.origin[1]) / M);
+        (self.axis[0] * x + self.axis[1] * y, self.axis[0] * y - self.axis[1] * x)
+    }
+
     // One line of where everybody is, for a check and for FANG_SCENE_LOG=1.
     pub fn told_line(&self, game: &Game) -> String {
         let npcs = game.survival.as_ref().map(|s| &s.npcs);
         let mut out = format!("scene: {:.2}", self.time);
-        let local = |p: [f64; 3]| -> (f64, f64) {
-            let (x, y) = ((p[0] - self.origin[0]) / M, (p[1] - self.origin[1]) / M);
-            (self.axis[0] * x + self.axis[1] * y, self.axis[0] * y - self.axis[1] * x)
-        };
+        let local = |p: [f64; 3]| self.local(p);
         for i in 0..self.actors.len() {
             let p = local(self.person(npcs, i).0);
             let a = &self.actors[i];
-            let state = match (a.sits, npcs.and_then(|l| l.at(a.id).map(|k| l.list[k].dead))) {
+            let state = if let Some(f) = &a.falls { if f.dive.now.open > 0.0 { " under its canopy".to_string() } else { " falls".to_string() } } else { match (a.sits, npcs.and_then(|l| l.at(a.id).map(|k| l.list[k].dead))) {
                 (Some((v, k)), _) => format!(" in {} seat {}", self.scene.vehicles[v].name, k),
                 (None, Some(false)) => String::new(),
                 (None, Some(true)) => " dead".to_string(),
                 (None, None) => " gone".to_string(),
-            };
+            } };
             out.push_str(&format!("; {} {:.1} {:.1}{}", self.scene.people[i].name, p.0, p.1, state));
         }
         for v in 0..self.rollers.len() {
@@ -705,22 +1017,37 @@ impl Game {
         }
     }
 
+    // One of MARKS: its place and the way one looks who arrives there.
+    fn mark_at(&mut self, k: usize, middle: (f64, f64)) -> Option<([f64; 2], [f64; 2])> {
+        let off = |t: &(f64, f64, f64)| (t.1 - middle.0) * (t.1 - middle.0) + (t.2 - middle.1) * (t.2 - middle.1);
+        match MARKS[k] {
+            "airfield" => self.world.airfield_near(middle.0, middle.1).map(|af| ([af.cx, af.cy], [af.dx, af.dy])),
+            "town" => self.towns_near().iter().min_by(|a, b| off(a).partial_cmp(&off(b)).unwrap_or(std::cmp::Ordering::Equal)).map(|t| ([t.1, t.2], [1.0, 0.0])),
+            "middle" => Some(([middle.0, middle.1], [1.0, 0.0])),
+            word => {
+                let net = self.world.cache.laid(&self.world.seed)?;
+                landmarks::named(net).iter().find(|n| n.word == word).map(|n| {
+                    let yaw = n.before.2 as f64;
+                    ([n.before.0, n.before.1], [-js_sin(yaw), -js_cos(yaw)])
+                })
+            }
+        }
+    }
+
     // Puts everybody of the scene in place. Last, when survival is on.
     pub fn begin_stage(&mut self, scene: Scene) -> Result<(), String> {
         let hold = std::env::var("FANG_SCENE_HOLD").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(HELD);
         // (the middle of the island; in the world without end, where a game begins)
         let start = self.at();
         let middle = if scene.island.is_some() { (0.0, 0.0) } else { (start.0, start.1) };
-        let off = |t: &(f64, f64, f64)| (t.1 - middle.0) * (t.1 - middle.0) + (t.2 - middle.1) * (t.2 - middle.1);
-        let towns = self.towns_near();
+        let mut marks = Vec::new();
+        for k in 0..MARKS.len() {
+            marks.push(self.mark_at(k, middle));
+        }
         let (origin, mut axis) = match scene.origin {
-            Origin::Airfield => match self.world.airfield_near(middle.0, middle.1) {
-                Some(af) => ([af.cx, af.cy], [af.dx, af.dy]),
-                None => return Err("this island has no airfield for `origin airfield`".to_string()),
-            },
-            Origin::Town => match towns.iter().min_by(|a, b| off(a).partial_cmp(&off(b)).unwrap_or(std::cmp::Ordering::Equal)) {
-                Some(t) => ([t.1, t.2], [1.0, 0.0]),
-                None => return Err("this island has no town for `origin town`".to_string()),
+            Origin::Mark(k) => match marks[k as usize] {
+                Some(m) => m,
+                None => return Err(format!("this island has no {} for `origin {}`", MARKS[k as usize], MARKS[k as usize])),
             },
             Origin::At(x, y) => ([x, y], [1.0, 0.0]),
         };
@@ -746,6 +1073,13 @@ impl Game {
             rollers: Vec::new(),
             cue: 0,
             eye: None,
+            marks: marks,
+            lacks: None,
+            glide: None,
+            haste: [1.0; 2],
+            wake: None,
+            wants: Vec::new(),
+            texts: Vec::new(),
             says: std::env::var("FANG_SCENE_LOG").map_or(false, |v| v == "1"),
             said: -1,
         };
@@ -760,12 +1094,31 @@ impl Game {
             }
             st.paths.push(Path::through(&through, st.scene.paths[i].closed));
         }
+        for i in 0..st.scene.texts.len() {
+            let (at, face) = (st.scene.texts[i].at, st.scene.texts[i].face);
+            let p = st.put(&mut self.world, at);
+            let a = st.angle(face);
+            st.texts.push((p, a));
+        }
+        if st.scene.vehicles.iter().any(|v| v.kind == BOAT) {
+            // (the keeper that draws others' boats, with those of the island lying at their places)
+            if self.boats.is_none() {
+                return Err("a boat needs the sea, which is off (FANG_SEA)".to_string());
+            }
+            self.boats = Some(Boats::shared());
+        }
+        if self.bikes.is_none() && st.scene.vehicles.iter().any(|v| v.kind == BIKE) {
+            self.enable_bikes();
+        }
         for i in 0..st.scene.vehicles.len() {
             let (kind, at, face) = (st.scene.vehicles[i].kind, st.scene.vehicles[i].at, st.scene.vehicles[i].face);
             let mut at = st.put(&mut self.world, at);
             let angle = st.angle(face);
             let on = ground_there(&mut self.world, at[0], at[1]);
             let high = at[2] - on > 0.5 * M;
+            if kind == BOAT && self.world.water(at[0], at[1]) - self.world.footing(at[0], at[1]) < boatmodel::hull(st.scene.vehicles[i].looks[0]).draught as f64 {
+                return Err(format!("the water is not deep enough for {} where it is to be", st.scene.vehicles[i].name));
+            }
             let (mut gear, mut rests) = (0.0, 0.0);
             if fleetair::is_aircraft(kind) {
                 let stood = fleetair::air_of(&fleetair::stood(&self.world, kind, at[0], at[1], angle));
@@ -773,7 +1126,7 @@ impl Game {
                 rests = stood.pitch;
                 at[2] += gear;
             }
-            st.rollers.push(Roller { at: at, angle: angle, pitch: if high { 0.0 } else { rests }, roll: 0.0, steer: 0.0, engine: if high { 1.0 } else { 0.0 }, speed: 0.0, slows: false, path: None, s: 0.0, want: 0.0, through: false, gear: gear, rests: rests, high: high });
+            st.rollers.push(Roller { at: at, angle: angle, pitch: if high { 0.0 } else { rests }, roll: 0.0, steer: 0.0, engine: if high { 1.0 } else { 0.0 }, speed: 0.0, slows: false, path: None, s: 0.0, want: 0.0, through: false, gear: gear, rests: rests, high: high, wake: Vec::new() });
         }
         if let Some(p) = st.scene.player {
             let at = st.put(&mut self.world, p.at);
@@ -825,7 +1178,7 @@ impl Game {
                     n.bag.add(weapon::def(w).ammo, weapon::def(w).magazine);
                 }
             }
-            st.actors.push(Actor { id: id, order: Order::Hold, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None, last: (at, st.angle(p.face)) });
+            st.actors.push(Actor { id: id, order: Order::Hold, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None, last: (at, st.angle(p.face)), falls: None });
             if let Start::Sits(v, seat) = p.start {
                 st.sit(&mut s, i, v, seat);
                 if st.actors[i].sits.is_none() {
@@ -848,6 +1201,18 @@ impl Game {
             }
         }
         self.survival = Some(s);
+        if let Some(w) = st.lacks {
+            return Err(format!("this island has no {}, which a line names", w));
+        }
+        if st.says {
+            for k in 0..MARKS.len() {
+                if let Some((at, way)) = st.marks[k] {
+                    let p = st.local([at[0], at[1], 0.0]);
+                    let turn = js_atan2(st.axis[0] * way[1] - st.axis[1] * way[0], st.axis[0] * way[0] + st.axis[1] * way[1]) / RAD;
+                    eprintln!("scene: {} is at {:.0} {:.0} face {:.0}", MARKS[k], p.0, p.1, turn);
+                }
+            }
+        }
         st.told();
         eprintln!("scene: length {:.3}", st.scene.length); // (tools/film.sh reads it)
         self.stage = Some(st);
@@ -872,13 +1237,19 @@ impl Game {
             while st.cue < st.scene.cues.len() && st.scene.cues[st.cue].at <= st.time && st.hold == 0 {
                 let c = st.scene.cues[st.cue];
                 st.cue += 1;
-                st.give(&mut s, &self.world, c.who, c.order);
+                if c.who == Who::World {
+                    st.give_world(&s, &mut self.skies, &self.world, c.order);
+                } else {
+                    st.give(&mut s, &self.world, c.who, c.order);
+                }
             }
+            st.sky_on(&mut s, dt);
             for v in 0..st.rollers.len() {
                 st.roll_on(&self.world, v, dt);
             }
             for i in 0..st.actors.len() {
                 st.drive_person(&mut s, &self.world, i);
+                st.fall_on(&mut s, &self.world, i, dt);
             }
             for i in 0..st.actors.len() {
                 st.actors[i].last = st.person(Some(&s.npcs), i);
@@ -894,6 +1265,9 @@ impl Game {
         let got = st.camera(self.survival.as_ref().map(|s| &s.npcs), &self.world);
         st.eye = got.map(|g| g.0);
         st.lens = got.map(|g| g.1);
+        if let Some(s) = &self.survival {
+            st.choose_wake(&s.npcs);
+        }
         let mut left = *input;
         if let Some(e) = &st.eye {
             self.char_mode = false;
