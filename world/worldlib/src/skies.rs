@@ -13,7 +13,7 @@ const SEARCH: f64 = 6000.0; // and from so far round the camera, game units
 const JUMP: f64 = 1.5; // a longer step than this strikes nothing
 const SETTLED: f64 = 3600.0; // so much of the past decides how wet the ground is and how much snow lies when one comes into the middle of it
 const ASTRAY: f64 = 20.0; // seconds off the server's clock from which it is not caught up with but set
-const CATCH_UP: f64 = 0.1; // of what it is off, in a second
+const CATCH_UP: f64 = 1.0; // of what it is off, in a second
 const HELD_COVER: f64 = 0.8; // the snow that lies when a run starts in a snow spell (a blizzard: all of it)
 
 // The last strike that was let through (at most three spikes a second are: weather.rs SAFE_GAP_MS).
