@@ -488,7 +488,7 @@ impl Survival {
     // A brute with the assault, if none is of the siege yet: it comes from farther off than the others wait.
     fn course_brute(&mut self, c: &mut Course, world: &World) {
         let has = c.members.iter().any(|e| self.foes.list.iter().any(|z| z.id == e.id && z.kind == foe::BRUTE));
-        if has || c.brute || foe::live_kind(foe::BRUTE) != foe::BRUTE {
+        if has || c.brute {
             return;
         }
         for k in 0..16 {

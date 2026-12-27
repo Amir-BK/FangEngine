@@ -1,5 +1,7 @@
 // balance - how hard the nights are: `survivalcheck balance PLACE` plays nights 1, 2, 3 and 5 from 19:50 until dawn with a simple
 // player at one of PLACES, in each of the ways of WAYS, and prints a line for each. Not a check: it passes nothing and fails nothing.
+// Who has "made fast" barred every outer door and put two planks over every window of the ground floor before the night, and mends in
+// the lulls of a siege.
 // The player is no expert on purpose: it looks for the nearest zombie it can see four times a second, turns at 5 radians a second,
 // does not lead its shots and does not know what comes from behind. tools/survival-balance.sh runs all places and adds them up.
 
@@ -12,12 +14,18 @@ use worldlib::character::{wrap_angle, LEVEL_TILT};
 use worldlib::game::Game;
 use worldlib::housewalk;
 use worldlib::survive::{Action, EventKind};
+use worldlib::survive_fortify::Fort;
+use worldlib::housewalk::Cut;
+use worldlib::town::HouseSpec;
+use survival::siege;
+use survival::structure::{self, MAX_PARTS};
 
 use survival::bag::Cell;
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, DT, take_in_hand};
 
 const PLACES: [(f64, f64); 8] = [(0.0, 0.0), (1500.0, 600.0), (-1700.0, 1300.0), (900.0, -2300.0), (2600.0, 2100.0), (-2500.0, -900.0), (3400.0, -700.0), (-600.0, 3300.0)];
-const WAYS: [&str; 6] = ["idle outside", "idle indoors", "bat outside", "bat indoors", "pistol outside", "in a parked car"];
+const WAYS: [&str; 7] = ["idle outside", "idle indoors", "bat outside", "bat indoors", "pistol outside", "in a parked car", "bat, made fast"];
+const MEND: f32 = 8.0; // seconds of a lull for one piece
 const TURN: f32 = 5.0;
 
 pub struct Player {
@@ -159,6 +167,62 @@ pub fn play(g: &mut Game, p: &mut Player, inside: bool) -> (u64, u8) {
     (keys, buttons)
 }
 
+// A piece on the outer face of an opening of the house whose lot is `lot`.
+fn put_up(g: &mut Game, spec: &HouseSpec, q: &Cut, kind: u8) {
+    let low = q.side == 0 || q.side == 2;
+    let (u, v) = ((q.lo + q.hi) * 0.5, if low { q.t0 } else { q.t1 });
+    let at = if q.along_i { housewalk::to_world(spec, u, v) } else { housewalk::to_world(spec, v, u) };
+    let hp = structure::strength(kind, 2);
+    g.world.add_fort(Fort { id: 0, lot_x: spec.lcx, lot_y: spec.lcy, kind: kind, cut: *q, low: low, stage: 2, hp: hp, whole: hp, planned: false, filled: [0; MAX_PARTS], progress: 0.0, on: kind == structure::BAR, x: at.0, y: at.1, z: (q.z0 + q.z1) * 0.5 });
+}
+
+// The house the player stands in, and what of it is to be made fast: the outer doors (a beam behind each) and the windows of the ground floor.
+fn openings(g: &Game) -> Option<(usize, usize, Vec<Cut>)> {
+    for (i, slot) in g.world.slots.iter().enumerate() {
+        for (k, h) in slot.open.iter().enumerate() {
+            if h.indoors(g.ch.x, g.ch.y, g.ch.z + 30.0) {
+                let cuts = h.cuts.iter().filter(|q| q.side >= 0 && (q.door || q.floor == 0)).copied().collect();
+                return Some((i, k, cuts));
+            }
+        }
+    }
+    None
+}
+
+// Puts up again the first of them that has been struck or is gone (a broken door stays broken). True: there was one.
+fn mend(g: &mut Game, (slot, k, cuts): &(usize, usize, Vec<Cut>)) -> bool {
+    let spec = g.world.slots[*slot].open[*k].spec;
+    let full = g.world.doors.full;
+    for q in cuts.iter() {
+        let kind = if q.door { structure::BAR } else { structure::PLANKS };
+        if q.door {
+            let h = &mut g.world.slots[*slot].open[*k];
+            let cuts = &h.cuts;
+            match h.doors.iter_mut().find(|d| cuts[d.cut].lo == q.lo && cuts[d.cut].side == q.side && cuts[d.cut].floor == q.floor) {
+                Some(d) if d.hp > 0.0 => {
+                    d.open = false;
+                    d.hp = d.hp.max(full);
+                }
+                _ => continue,
+            }
+        }
+        let same = |f: &Fort| f.kind == kind && f.lot_x == spec.lcx && f.lot_y == spec.lcy && f.cut.side == q.side && f.cut.lo == q.lo && f.cut.floor == q.floor;
+        match g.world.doors.forts.iter_mut().find(|f| same(f)) {
+            Some(f) if f.hp >= f.whole => {}
+            Some(f) => {
+                f.hp = f.whole;
+                f.stage = 2;
+                return true;
+            }
+            None => {
+                put_up(g, &spec, q, kind);
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn night(place: usize, way: usize, n: u32) {
     let mut g = new_game();
     survival_mut(&mut g).director.on = true;
@@ -167,7 +231,7 @@ fn night(place: usize, way: usize, n: u32) {
     for _f in 0..200 {
         g.update(&input(0, 0));
     }
-    let inside = way == 1 || way == 3;
+    let inside = way == 1 || way == 3 || way == 6;
     if inside && !go_inside(&mut g) {
         println!("BALANCE {} {} {} nohouse", place, way, n);
         return;
@@ -193,6 +257,20 @@ fn night(place: usize, way: usize, n: u32) {
             cars.put_driven(&g.world, x, y, 0.0, 0, 0);
         }
     }
+    let fast = if way == 6 { openings(&g) } else { None };
+    if let Some(o) = &fast {
+        let spec = g.world.slots[o.0].open[o.1].spec;
+        for q in o.2.iter() {
+            if q.door {
+                for d in g.world.slots[o.0].open[o.1].doors.iter_mut() {
+                    d.open = false;
+                }
+            }
+            put_up(&mut g, &spec, q, if q.door { structure::BAR } else { structure::PLANKS });
+        }
+    }
+    let mut mending = 0.0;
+    let (mut sieges, mut ends) = (0, String::new());
     let mut p = Player::new();
     let mut low = 100.0f64;
     let mut blows = 0;
@@ -202,6 +280,21 @@ fn night(place: usize, way: usize, n: u32) {
     while !survival(&g).dead && survival(&g).night.lived == 0 && frames < 60000 {
         let (keys, buttons) = if way < 2 || way == 5 { (0, 0) } else { play(&mut g, &mut p, inside) };
         frame(&mut g, &input(keys, buttons));
+        sieges += seen(&g, EventKind::SiegeBegins);
+        for e in survival(&g).events.iter().filter(|e| e.kind == EventKind::SiegeOver) {
+            ends.push_str(&format!(" {}", e.amount));
+        }
+        if let Some(o) = &fast {
+            if survival(&g).course.as_ref().map_or(false, |c| c.rules.phase == siege::LULL) {
+                mending += DT;
+                if mending >= MEND {
+                    mending = 0.0;
+                    mend(&mut g, o);
+                }
+            } else {
+                mending = 0.0;
+            }
+        }
         // food and water are another matter
         survival_mut(&mut g).needs.food = 80.0;
         survival_mut(&mut g).needs.water = 80.0;
@@ -213,8 +306,8 @@ fn night(place: usize, way: usize, n: u32) {
     }
     let s = survival(&g);
     println!(
-        "BALANCE {} {} {} {} low {} end {} kills {} hurt {} swings {} hits {} at {}",
-        place, way, n, if s.dead { "died" } else { "lived" }, low.ceil() as i64, s.needs.health.ceil() as i64, s.kills, blows, shots, hits, s.clock.label()
+        "BALANCE {} {} {} {} low {} end {} kills {} hurt {} swings {} hits {} at {} sieges {} ends{}",
+        place, way, n, if s.dead { "died" } else { "lived" }, low.ceil() as i64, s.needs.health.ceil() as i64, s.kills, blows, shots, hits, s.clock.label(), sieges, ends
     );
 }
 

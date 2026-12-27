@@ -980,6 +980,8 @@ impl Once {
             n.kept = false;
         }
         let (px, py) = ear;
+        // (in the lull of a siege those who have fallen back are quiet)
+        let hush = game.survival.as_ref().and_then(|s| s.course.as_ref()).filter(|c| c.rules.phase == survival::siege::LULL);
         let mut walkers: Vec<(f64, usize)> = Vec::new(); // those whose steps are heard, the nearest first
         for i in 0..foes.list.len() {
             let z = foes.list[i];
@@ -1006,7 +1008,7 @@ impl Once {
             if self.near[at].wait <= 0.0 {
                 let r = self.rng.next_f32();
                 self.near[at].wait = if after { 3.0 + 4.0 * r } else { 18.0 + 24.0 * r }; // a moan ought to mean something
-                if z.knock <= 0.0 && self.voices(true) < MOANS_MOST {
+                if z.knock <= 0.0 && !hush.map_or(false, |c| c.member(z.id).is_some()) && self.voices(true) < MOANS_MOST {
                     self.say(game, &z, 0, 0.0);
                 }
             }
