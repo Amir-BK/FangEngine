@@ -599,7 +599,7 @@ pub struct Lamp {
     pub entry: bool, // at the foot of the ladder
 }
 
-const LAMP_UP: f64 = 90.0;
+pub const LAMP_UP: f64 = 90.0;
 const ENTRY_LAMP: f64 = 370.0;
 
 pub fn lamps() -> [Lamp; 9] {
@@ -697,7 +697,8 @@ impl Draw<'_> {
             if l.floor != storey {
                 continue;
             }
-            let c = if l.red { Color::rgb(255, 44, 26) } else { Color::rgb(255, 226, 170) };
+            // (red glass and bluish white glass shine without the mains: night_scene.glsl)
+            let c = if l.red { Color::rgb(255, 44, 26) } else { Color::rgb(236, 228, 238) };
             self.bx(P, [l.x - 5.0, l.x + 5.0], [l.y - 5.0, l.y + 5.0], [LAMP_UP + 2.0, 97.5], 0x2f3230);
             self.glass([l.x - 3.4, l.x + 3.4], [l.y - 3.4, l.y + 3.4], [LAMP_UP - 5.0, LAMP_UP + 2.0], c);
             for (u, v) in [(-4.4, -4.4), (3.6, -4.4), (-4.4, 3.6), (3.6, 3.6)] {
@@ -774,7 +775,7 @@ impl Draw<'_> {
             }
             for (i, u) in [6.0, 12.0, 18.0].iter().enumerate() {
                 if k == 1 && i != 1 {
-                    self.glass([x + u, x + u + 2.5], [42.8, 43.8], [76.0, 78.5], if i == 0 { Color::rgb(80, 220, 120) } else { Color::rgb(255, 150, 40) });
+                    self.glass([x + u, x + u + 2.5], [42.8, 43.8], [76.0, 78.5], if i == 0 { Color::rgb(80, 220, 120) } else { Color::rgb(255, 100, 30) });
                 } else {
                     self.bx(P, [x + u, x + u + 2.5], [42.8, 43.8], [76.0, 78.5], 0x34231d);
                 }

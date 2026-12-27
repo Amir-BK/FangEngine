@@ -10,7 +10,7 @@ ground over it is ground like any.
 the whole bunker (87 units, 2.6 m, at the least on the seeds looked at). The hut is the last lot of the island, so nothing else moves for it, but it is a new lot: **the world's stamp changes**,
 so saves start afresh and client and server go out together. The bunker is no lot. `worldlib/src/bunker.rs` makes it from the hut's (`below`), and it opens with the hut.
 
-`civiccheck bunker SEED` prints the place; in the game's console `tp bunker` goes there.
+`civiccheck bunker SEED` prints the place; in the game's console `tp bunker` goes there, and `tp bunker N` into it, under lamp N (1 to 9; 1 is by the ladder).
 
 ## What is in it
 

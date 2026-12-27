@@ -627,6 +627,8 @@ impl Console {
             if let Some(p) = self.back {
                 done = game.teleport(p.0, p.1, p.2);
             }
+        } else if arg.eq_ignore_ascii_case("bunker") && !arg2.is_empty() {
+            done = game.teleport_bunker(arg2.parse::<usize>().unwrap_or(0).wrapping_sub(1)); // `tp bunker N`: under its lamp N
         } else if let Some(at) = landmark(game, arg) {
             done = game.teleport(at.0, at.1, at.2);
         } else if let (Ok(x), Ok(y)) = (arg.parse::<f64>(), arg2.parse::<f64>()) {

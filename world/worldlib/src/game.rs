@@ -1143,6 +1143,25 @@ impl Game {
         true
     }
 
+    // Into the bunker, under its lamp `n` (bunker::lamps), looking at the lamp of the ladder; at that one, along the room.
+    pub fn teleport_bunker(&mut self, n: usize) -> bool {
+        let (d, lamps) = (self.world.deep, crate::bunker::lamps());
+        let d = match d {
+            Some(d) if n < lamps.len() => d,
+            _ => return false,
+        };
+        let start = d.before();
+        if !self.teleport(start.0, start.1, start.2) {
+            return false;
+        }
+        let (p, entry) = (d.lamp(&lamps[n]), d.lamp(&lamps[0]));
+        let yaw = if n == 0 { start.2 } else { atan2((p[0] - entry[0]) as f32, (p[1] - entry[1]) as f32) };
+        self.ch.place(p[0], p[1], yaw);
+        self.ch.z = p[2] - crate::bunker::LAMP_UP + 6.0;
+        self.boom = Boom::new(yaw);
+        true
+    }
+
     // Beside the nearest parked car, here or in the nearest town, so that F gets in. False: there is none (or no cars at all).
     pub fn teleport_car(&mut self) -> bool {
         if self.cars.is_none() {
