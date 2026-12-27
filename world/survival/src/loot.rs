@@ -331,7 +331,7 @@ pub const ROUND_SHUT: Chances = &[(item::AMMO_9, 22), (item::SHELLS, 12), (item:
 pub const ROUND_SHUT_PERCENT: f64 = 60.0;
 
 // A piece with fronts that open (worldlib's furniture::opens).
-fn has_fronts(piece: u8) -> bool {
+pub fn has_fronts(piece: u8) -> bool {
     piece == WARDROBE || piece == FRIDGE || piece == COUNTER || piece == SINK || piece == SHOE_CABINET || piece == DRESSER || piece == NIGHTSTAND || piece == TV
 }
 

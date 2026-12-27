@@ -22,6 +22,7 @@ use worldlib::clothes;
 use worldlib::people::Outfit;
 use worldlib::standin::Blows;
 use worldlib::survive_signal;
+use worldlib::walker::Seen;
 use survival::weapon::FISTS;
 
 use crate::figures::Figures;
@@ -310,6 +311,17 @@ impl Online {
         }
     }
 
+    // ... or they stand there on foot, dressed like this.
+    pub fn pretend_stand(&mut self, step: u32, dt: f32, list: &[(u16, &str, Vec<u8>, Seen)]) {
+        let c = &mut self.session.company;
+        c.report(step);
+        for (who, name, looks, seen) in list {
+            c.came(*who, name.to_string(), looks.clone());
+            c.seen(step, *who, *seen);
+        }
+        c.advance(dt);
+    }
+
     // FANG_ONLINE_LOG's line of the vehicles, for the checks of a client with no server.
     pub fn wheels_line(&self, game: &Game) -> Option<String> {
         self.fleet.log(game)
@@ -556,6 +568,9 @@ impl Online {
         // (how many zombies are drawn, and the nearest three)
         let zombies = game.mob.as_ref().map_or(String::new(), |m| m.words(p[0], p[1]));
         eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{}{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, zombies, led.shelves.lying.len(), self.line.trouble);
+        if let (Some(k), Some(at)) = (&game.skies, led.server_time) {
+            eprintln!("worldvk: shared weather: {} rain {:.2} wet {:.2} at {:.2} server {:.2}", k.word(), k.rain, k.wet, k.time, at);
+        }
         if let Some(wheels) = self.fleet.log(game) {
             eprintln!("worldvk: online: wheels {}", wheels);
         }

@@ -28,7 +28,7 @@ use fang::math::Vec3;
 use crate::clouds::{self, CloudPass};
 use crate::compute::{self, Compute, Device};
 use crate::marks::{self, Marks, Passes};
-use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
+use crate::mesh::{corners_once, vertex_words, HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
 
@@ -37,7 +37,7 @@ mod puff; // soft dust, smoke and flames
 pub use puff::MOST_PUFFS;
 pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
-pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS}; // the block of the time of day (Gpu::look_day)
+pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_STARS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
 mod sprite; // pictures, texel by texel (rattlib's sprites and textured shapes)
 pub use sprite::PictureVertex;
@@ -77,6 +77,8 @@ const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants);
 const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin without the look
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
 const BOUND_PUFF: u32 = 9; // the look's dust, smoke and flames (puff.rs); no twin without the look
+const BOUND_LEAVES: u32 = 10; // the leaves of those trees (grove.rs)
+const BOUND_PLANTS_FAR: u32 = 11; // the plants through a scope (look.rs draw_plants_far)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -207,7 +209,9 @@ struct MeshSlot {
     block: usize,
     offset: u64, // where the mesh starts in it
     bytes: u64, // the range it holds (aligned)
-    vertices: u32,
+    vertices: u32, // 0 for a shape with indices: what draws plain meshes leaves it alone
+    indices: u32, // upload_shape: the corners of its triangles ...
+    index_at: u64, // ... and where in the buffer their numbers start (behind its vertices, in the same range)
     center: Vec3, // bounding sphere of the vertices as given (before the draw call's offset)
     radius: f32,
 }
@@ -337,6 +341,7 @@ pub struct Gpu {
     bound_pipe: u32,         // which of the scenery pipelines is bound (BOUND_WORLD, BOUND_HORDE, BOUND_BLEND)
     bound_vb_block: usize,   // pool block currently bound at binding 0 offset 0 (usize::MAX if none)
     hud_verts: Vec<HudVertex>,
+    pub plain_triangles: bool, // hud_triangle draws without the look too (the launcher's portrait)
     // windowed mode (all zero offscreen)
     windowed: bool,
     vsync: bool,
@@ -375,6 +380,7 @@ pub struct Gpu {
     in_frame: bool,
     frame_pc: [f32; 32],
     planes: [[f32; 4]; 6],
+    square: f32, // of the picture's height: the side of the square in its middle that is all one sees of it, 0: one sees the whole (seen_square)
     dynamic_overflow: bool,
     look: look::Look,
     post: post::Post,
@@ -596,6 +602,7 @@ impl Gpu {
             bound_pipe: BOUND_WORLD,
             bound_vb_block: usize::MAX,
             hud_verts: Vec::new(),
+            plain_triangles: false,
             windowed: false,
             vsync: true,
             follow_window: false,
@@ -634,6 +641,7 @@ impl Gpu {
             frame_pc: [0.0f32; 32],
             cloud: CloudPass::off(),
             planes: [[0.0f32; 4]; 6],
+            square: 0.0,
             dynamic_overflow: false,
             look: look::Look::off(),
             post: post::Post::off(),
@@ -723,6 +731,20 @@ impl Gpu {
     // Skips the full-screen sky.frag pass in begin_frame() when the caller knows far.frag (COMPARE_OP_ALWAYS) will overwrite 100% of pixels.
     pub fn skip_sky(&mut self, skip: bool) {
         self.skip_sky = skip;
+    }
+
+    // From the next frame on one sees only a square in the middle of the picture, `side` times as high as that, for the caller covers the rest (the black
+    // round a scope): nothing is drawn that lies wholly outside, and none of the far ground there. 0: one sees all of it.
+    pub fn seen_square(&mut self, side: f32) {
+        self.square = side;
+    }
+
+    // What one sees of the picture (seen_square), in pixels.
+    fn seen_area(&self) -> VkRect2D {
+        let (w, h) = (self.width as i32, self.height as i32);
+        let half = if self.square > 0.0 { ((h as f32) * self.square * 0.5) as i32 + 1 } else { w.max(h) };
+        let (x, y) = ((w / 2 - half).max(0), (h / 2 - half).max(0));
+        VkRect2D { offset: VkOffset2D { x: x, y: y }, extent: VkExtent2D { width: (w - 2 * x) as u32, height: (h - 2 * y) as u32 } }
     }
 
     pub fn device_name(&self) -> &str {
@@ -2304,7 +2326,7 @@ impl Gpu {
             self.cloud.shade_mem = m;
             self.cloud.shade_view = v;
             let (layout, sets) = self.look_set();
-            self.cloud.create_look(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], layout, sets)?;
+            self.cloud.create_look(self.device, self.pipeline_cache, self.modules[2], layout, sets)?;
             self.look_shade(v);
         }
         Ok(())
@@ -3096,9 +3118,17 @@ impl Gpu {
         if self.look.on {
             self.look_bind_far();
         }
-        // SAFETY: as above
+        let seen = self.seen_area();
+        let all = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        // SAFETY: as above; the scissor is dynamic state of every pipeline, and is the whole picture again afterwards
         unsafe {
+            if self.square > 0.0 {
+                vkCmdSetScissor(self.cmd, 0, 1, &seen);
+            }
             vkCmdDraw(self.cmd, 3, 1, 0, 0);
+            if self.square > 0.0 {
+                vkCmdSetScissor(self.cmd, 0, 1, &all);
+            }
         }
         self.far_drawn = true;
         // the next scenery draw binds its own pipeline again
@@ -3120,7 +3150,20 @@ impl Gpu {
     // Copies a vertex array into GPU memory for good (until release_mesh). The vertices are in the mesh's own space; draw_mesh
     // places it with an offset. Call between frames (before begin_frame): a mesh uploaded in the middle of a frame is copied at once.
     pub fn upload_mesh(&mut self, verts: &[Vertex]) -> Result<MeshId, String> {
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: verts.len() as u32, center: Vec3::ZERO, radius: 0.0 };
+        self.upload_shape(verts, &[])
+    }
+
+    // As upload_mesh for a shape that is drawn a great many times (grove_draw, draw_trees): `verts` has each corner once and `index` the number of
+    // the corner for each of the triangles' (mesh.rs corners_once), so that the card works out a corner once and not for every triangle
+    // round it. Only those two draw such a shape.
+    pub fn upload_shape(&mut self, verts: &[Vertex], index: &[u32]) -> Result<MeshId, String> {
+        for k in index.iter() {
+            if *k as usize >= verts.len() {
+                return Err(format!("upload_shape: corner {} of {}", k, verts.len()));
+            }
+        }
+        let plain = if index.is_empty() { verts.len() as u32 } else { 0 };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: plain, indices: index.len() as u32, index_at: 0, center: Vec3::ZERO, radius: 0.0 };
         if !verts.is_empty() {
             // bounding sphere: centre of the box, farthest vertex
             let mut lo = Vec3::new(verts[0].pos[0], verts[0].pos[1], verts[0].pos[2]);
@@ -3139,9 +3182,19 @@ impl Gpu {
             }
             slot.center = c;
             slot.radius = m.sqrt();
-            let bytes = verts.len() * VERTEX_BYTES;
-            let src = verts.as_ptr() as *const u8;
+            let mut bytes = verts.len() * VERTEX_BYTES;
+            let mut src = verts.as_ptr() as *const u8;
+            let mut both: Vec<u32> = Vec::new(); // the vertices and then the indices
+            if !index.is_empty() {
+                for v in verts.iter() {
+                    both.extend_from_slice(&vertex_words(v));
+                }
+                both.extend_from_slice(index);
+                bytes = both.len() * 4;
+                src = both.as_ptr() as *const u8;
+            }
             let (block, offset, taken) = self.upload_bytes(src, bytes)?;
+            slot.index_at = offset + (verts.len() * VERTEX_BYTES) as u64;
             slot.buffer = self.blocks[block].buffer;
             slot.block = block;
             slot.offset = offset;
@@ -3211,7 +3264,7 @@ impl Gpu {
     // Makes a block of `size` bytes, all of it free; returns its index.
     fn new_block(&mut self, size: u64) -> Result<usize, String> {
         let t = Instant::now();
-        let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
+        let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_INDEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
         let mut made = None;
         if !self.staging {
             match self.direct_block(size, usage) {
@@ -3370,8 +3423,8 @@ impl Gpu {
             // SAFETY: every region is inside the staging buffer and inside the destination block, both with the transfer usages
             unsafe { vkCmdCopyBuffer(cmd, src_buf, dst, regions.len() as u32, regions.as_ptr()) };
         }
-        // make the writes visible to the vertex fetches of subsequent commands (shadow pass and main pass)
-        compute::barrier(cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+        // make the writes visible to the vertex and index fetches of subsequent commands (shadow pass and main pass)
+        compute::barrier(cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT | ACCESS_INDEX_READ_BIT);
     }
 
     // Records queued staging copies into xfer_cmd[frame_slot] without waiting, to be submitted ahead of shadows and the frame command buffer
@@ -3468,6 +3521,7 @@ impl Gpu {
         self.meshes[id].buffer = 0;
         self.meshes[id].bytes = 0;
         self.meshes[id].vertices = 0;
+        self.meshes[id].indices = 0;
         self.free_slots.push(id);
         if bytes == 0 {
             return;
@@ -3496,6 +3550,7 @@ impl Gpu {
         if self.in_frame {
             return Err("begin_frame called twice without end_frame".to_string());
         }
+        self.look_ready()?;
         self.sync_window()?;
         let slot = self.frame_slot;
         self.sync_slot_mirrors();
@@ -3544,12 +3599,13 @@ impl Gpu {
         self.frame_pc[30] = (env.fog_color.b as f32) / 255.0;
         self.frame_pc[31] = 0.0;
         // frustum planes (Gribb and Hartmann) from the rows of vp; m is column major
+        let part = if self.square > 0.0 { [(self.square / aspect).min(1.0), self.square.min(1.0), 1.0] } else { [1.0; 3] };
         for k in 0..6 {
             let row = k / 2;
             let sign: f32 = if k % 2 == 0 { 1.0 } else { -1.0 };
             let mut p = [0.0f32; 4];
             for c in 0..4 {
-                p[c] = vp.m[c * 4 + 3] + sign * vp.m[c * 4 + row];
+                p[c] = vp.m[c * 4 + 3] + sign * vp.m[c * 4 + row] / part[row];
             }
             let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
             if len > 1.0e-12 {
@@ -3689,6 +3745,17 @@ impl Gpu {
 
     // ---- overlay (HUD) ---------------------------------------------------------------------------------------------
 
+    // hud_triangle's, without the look.
+    fn plain_triangle(&mut self, at: [[f32; 2]; 3], color: [[u8; 4]; 3]) {
+        if self.hud_verts.len() + 3 > HUD_MAX_VERTICES {
+            return;
+        }
+        let (sx, sy) = (2.0 / (self.width as f32), 2.0 / (self.height as f32));
+        for i in 0..3 {
+            self.hud_verts.push(HudVertex { x: at[i][0] * sx - 1.0, y: at[i][1] * sy - 1.0, color: color[i] });
+        }
+    }
+
     // Adds a solid rectangle to the overlay, drawn over the finished picture at the end of the frame. Pixel coordinates are those
     // of the frame (the top left is 0, 0), whatever the size of the window. Drawn in the order they are added.
     pub fn hud_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
@@ -3794,6 +3861,17 @@ impl Gpu {
         for k in 0..6 {
             let p = self.planes[k];
             if p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < -r {
+                return false;
+            }
+        }
+        true
+    }
+
+    // The same for a box along the axes: its middle, and half of its sides.
+    pub fn box_in_view(&self, c: Vec3, half: Vec3) -> bool {
+        for k in 0..6 {
+            let p = self.planes[k];
+            if p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < -(p[0].abs() * half.x + p[1].abs() * half.y + p[2].abs() * half.z) {
                 return false;
             }
         }
@@ -4134,7 +4212,8 @@ impl Gpu {
             self.release_mesh(old);
             self.tree_mesh[slot] = usize::MAX;
         }
-        let id = self.upload_mesh(verts)?;
+        let (once, index) = corners_once(verts);
+        let id = self.upload_shape(&once, &index)?;
         self.tree_mesh[slot] = id;
         Ok(())
     }
@@ -4142,7 +4221,7 @@ impl Gpu {
     // Copies a batch of tree instances into GPU memory (until release_mesh). `center` and `radius` are a bounding sphere of the trees
     // in the batch's own space (what draw_trees adds its offset to), for culling. Call between frames.
     pub fn upload_trees(&mut self, inst: &[TreeInstance], center: Vec3, radius: f32) -> Result<MeshId, String> {
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, center: center, radius: radius };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, indices: 0, index_at: 0, center: center, radius: radius };
         if !inst.is_empty() {
             let bytes = inst.len() * TREE_INSTANCE_BYTES;
             let src = inst.as_ptr() as *const u8;
@@ -4174,13 +4253,13 @@ impl Gpu {
         self.draw_trees_part(slot, id, offset, ring, 0, u32::MAX)
     }
 
-    // draw_trees with `count` vertices of the shape from `first` on: a slot's buffer can hold several shapes (cut to what it holds).
+    // draw_trees with `count` corners of the shape's triangles from `first` on: a slot's buffer can hold several shapes (cut to what it holds).
     pub fn draw_trees_part(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) -> bool {
         if slot > 2 || !self.in_frame || self.tree_mesh[slot] == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
             return false;
         }
         let shape = self.tree_mesh[slot];
-        if !self.meshes[shape].live || self.meshes[shape].vertices == 0 {
+        if !self.meshes[shape].live || self.meshes[shape].indices == 0 {
             return false;
         }
         let center = self.meshes[id].center + offset;
@@ -4210,11 +4289,12 @@ impl Gpu {
         true
     }
 
-    // The draw of both: every record of the batch `id` as the vertices of `shape` from `first` on.
+    // The draw of both: every record of the batch `id` as the triangles of `shape` (which has indices, or none) from corner `first` on.
     fn draw_placed(&mut self, slot: usize, shape: MeshId, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) {
         let instances = self.meshes[id].vertices;
-        let first = first.min(self.meshes[shape].vertices);
-        let verts = count.min(self.meshes[shape].vertices - first);
+        let corners = self.meshes[shape].vertices.max(self.meshes[shape].indices);
+        let first = first.min(corners);
+        let verts = count.min(corners - first);
         let pipe = if slot == 2 { BOUND_ROADS } else { BOUND_TREES };
         self.use_pipeline(pipe);
         // the scenery's push constants with the tree pass's matrix, the tile's offset and the ring number
@@ -4239,11 +4319,16 @@ impl Gpu {
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];
         let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[id].buffer];
-        // SAFETY: recording with the tree pipeline bound; binding 0 holds at least `first + verts` vertices (the shape) and binding 1
-        // `instances` instance records
+        // SAFETY: recording with the tree pipeline bound; the shape has at least `first + verts` vertices in binding 0, or so many indices that all
+        // name one of its vertices there (upload_shape), and binding 1 holds `instances` instance records
         unsafe {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
-            vkCmdDraw(self.cmd, verts, instances, first, 0);
+            if self.meshes[shape].indices > 0 {
+                vkCmdBindIndexBuffer(self.cmd, bufs[0], self.meshes[shape].index_at, INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(self.cmd, verts, instances, first, 0, 0);
+            } else {
+                vkCmdDraw(self.cmd, verts, instances, first, 0);
+            }
         }
         self.bound_vb_block = usize::MAX;
         self.stats.draws += 1;

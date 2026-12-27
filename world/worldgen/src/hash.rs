@@ -120,7 +120,7 @@ impl Key {
 }
 
 // A world seed: the name (ASCII, at most 32 bytes) and its hash.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Seed {
     pub sh: u32,
     pub name: [u8; 32],

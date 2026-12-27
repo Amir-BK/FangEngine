@@ -61,6 +61,11 @@ impl Royale {
         Royale { first: first, number: 0 }
     }
 
+    // Where in its island's weather the round that goes on begins: a second of the first day.
+    pub fn weather_from(&self) -> f64 {
+        (mixed(self.seed(), 3, 11) % 86400) as f64
+    }
+
     // The seed of the round that goes on.
     pub fn seed(&self) -> u32 {
         self.first.wrapping_add(self.number.wrapping_mul(0x9e37_79b9))

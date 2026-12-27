@@ -420,7 +420,10 @@ pub fn run_all(c: &mut Check) {
     noise(c);
     sounded(c);
     endings(c);
-    let (a, b) = (scripted(), scripted());
+    let a = scripted();
+    worldlib::reuse::off(); // the second game works its island out by itself: the same comes of it
+    let b = scripted();
+    worldlib::reuse::on();
     let mut same = true;
     for i in 0..a.len() {
         same = same && a[i] == b[i];

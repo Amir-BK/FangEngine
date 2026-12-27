@@ -1,0 +1,16 @@
+# A street comes down, house after house. 22 s.
+island dead-signal km 10
+origin town
+time 15:30
+weather clear
+length 22
+path back 43 78 up 3, 43 52 up 4, 42 34 up 7
+at 2 do boom charge {34 80}
+at 2.4 do boom charge {52 84}
+at 2.6 do raze {29.4 80.1} cracks
+at 3.2 do raze {59 84.3} cracks
+at 6 do boom charge {50 61}
+at 6.6 do boom charge {35 55}
+at 7 do raze {58.1 61.1} cracks
+at 7.8 do raze {28 55.2} cracks
+shot 0 to 22 on back look 43 92 up 4 lens 22 ease

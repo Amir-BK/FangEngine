@@ -40,7 +40,10 @@ use crate::survive_fortify::Fortify;
 use crate::survive_raise::Raise;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
+use crate::survive_course::Course;
 use crate::survive_haunt::Haunt;
+use crate::survive_blast::Blasts;
+use crate::survive_blaze::Blaze;
 use crate::survive_fire::Fires;
 use crate::survive_stalk::Stalk;
 use crate::survive_window::Leap;
@@ -112,8 +115,14 @@ pub enum EventKind {
     Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
     Smelt,        // somebody smells the player in it
     Dragged,      // and drags them out
-    Throws,       // the player throws a fire bottle
-    Bursts,       // and it breaks and burns there
+    Throws,       // the player throws the item `amount` (survive_blast.rs, survive_fire.rs)
+    Bursts,       // a fire bottle breaks and burns there
+    Lays,         // the player lays down the item `amount`: a charge, a gas bottle
+    Bounces,      // something thrown strikes a wall or the ground: how fast it came
+    Beeps,        // a charge or a pipe bomb burns down: seconds left
+    Explodes,     // something goes up: what (survival::blast's kinds)
+    Catches,      // something catches fire: what it is made of (survival::breaking's kinds), x y z is its middle
+    Hisses,       // something that burnt is put out with water; x y z is its middle
     TooFast,      // F in a car that rolls
     Spoils,       // so many rounds from the bonnet, for a row of road kills
     Stalker,      // the player sees the one that follows, for the `amount`-th time
@@ -173,6 +182,11 @@ pub enum EventKind {
     NpcDied,      // or dies: its number
     NpcSays,      // or says something: survival::npcio::WARN ...
     NpcRaid,      // a band sets out to look for the player: how many
+    SiegeBegins,  // a crowd gathers round the house the player is in (survive_course.rs): how many; x y z is the house's middle, as below
+    SiegeGroan,   // one of those who gather groans, from (x, y)
+    SiegeAssault, // they assault, from (x, y): the which-th time
+    SiegeLull,    // and fall back
+    SiegeOver,    // it is over: 0 beaten off, 1 broken, 2 dawn, 3 they lost the player, 4 he left them; 10 more if none got into the house
     CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
     CarBurns,     // and the player sits in it while it burns
 }
@@ -186,6 +200,7 @@ pub enum Blow {
     House,
     Fire,
     Fall,
+    Blast,
     Crash, // the car they sat in stopped too fast
 }
 
@@ -374,6 +389,8 @@ pub struct Survival {
     pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
     pub director: Director,
+    pub course: Option<Course>, // the siege that is on (survive_course.rs),
+    pub siege_asked: usize,     // and how many the console has called to one
     pub stalk: Stalk,
     gasped: f64,          // when the player last got a moment to get away
     pub blow: Blow,       // what the last blow to the player came from (for the screen: it says what killed one)
@@ -412,6 +429,9 @@ pub struct Survival {
     pub siren_yaw: f64,  // and how the car stands
     siren_left: f64,
     pub fires: Fires,
+    pub blasts: Blasts,
+    pub blaze: Blaze,
+    pub toss: crate::survive_held::Toss,
     pub signal: Signal, // the radio tower's (survive_signal.rs)
     siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
@@ -501,6 +521,8 @@ impl Survival {
             door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),
+            course: None,
+            siege_asked: 0,
             stalk: Stalk::new(seed ^ 0x57a1c),
             gasped: -1.0e9,
             blow: Blow::Zombies,
@@ -542,6 +564,9 @@ impl Survival {
             siren_yaw: 0.0,
             siren_left: 0.0,
             fires: Fires::new(),
+            blasts: Blasts::new(),
+            blaze: Blaze::new(),
+            toss: crate::survive_held::Toss::none(),
             signal: Signal::new(),
             siren_t: 0.0,
             streak: 0,
@@ -721,7 +746,7 @@ impl Survival {
         let held = self.gait(input);
         self.player.sneaking = self.sneaking && !busy;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !busy && !self.ui_open() && !self.building.on && (input.buttons & BUTTON_RIGHT != 0 || self.sights.up);
+        self.player.aiming = on_foot && !busy && !self.ui_open() && !self.building.on && !self.blasts.busy() && (input.buttons & BUTTON_RIGHT != 0 || self.sights.up);
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
         }
@@ -770,7 +795,7 @@ impl Survival {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, harm);
             }
         }
-        let free = !self.ui_open() && !self.building.on; // (the buttons and the wheel are the builder's)
+        let free = !self.ui_open() && !self.building.on && !self.blasts.busy(); // (the buttons and the wheel are the builder's, or the arm's that will throw)
         if self.dead || aboard || boating || riding || busy {
             self.fight_rest(ch);
         } else if driving {
@@ -787,7 +812,7 @@ impl Survival {
             reload: pressed & KEY_R != 0 && !busy && free && !self.lie_between, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             // (at a window it waits for whether it is held: survive_window.rs)
-            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.crate_open().is_none()),
+            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && (!climbing || self.door.map_or(false, |d| d.hatch)) && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.crate_open().is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };
@@ -803,14 +828,19 @@ impl Survival {
         self.thump_blocks(world);
         self.bash_forts(world);
         self.thump_camp(world);
+        self.siege_lands(world);
         self.npcs_step(&s, world);
         self.royale_step(s.dt, world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
         self.timber_step(world);
-        let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && !self.player.lying && !self.lie_between && pressed & KEY_G != 0;
-        self.fire_step(&s, world, thrown);
+        let arm = on_foot && !climbing && !self.hid && !self.ui_open() && !self.player.lying && !self.lie_between;
+        let out = self.arm_step(&s, world, arm, input.keys & KEY_G != 0, clicked & BUTTON_RIGHT != 0, input.wheel);
+        self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
+        self.blast_step(&s, world, out);
+        self.blaze_step(&s, world);
+        self.toss.unseen();
         self.door = None;
         self.loot_keep(world, dt);
         if !self.dead {
@@ -826,6 +856,7 @@ impl Survival {
                     }
                     self.fight_step(&s, world, ch, boom);
                     self.build_step(world, &s.aim, s.flight, ch, input, clicked, dt);
+                    self.toss_step(&s, ch, boom); // (the arm that throws: its pose goes over the weapon's)
                 }
                 self.loot_step(&s, world, ch, boom);
                 if !busy && self.hide.is_none() {
@@ -848,12 +879,13 @@ impl Survival {
             self.raise_step(&s, world, ch, on_foot && !busy && self.hide.is_none(), input.buttons & BUTTON_RIGHT != 0);
             self.camp_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
-            let bar = bar && !self.fort_bar_key(world) && !self.raise_bar() && !self.camp_key();
+            let bar = bar && !self.fort_bar_key(world, &s.aim) && !self.raise_bar() && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
+            self.course_step(&s, world);
             self.crate_step(&s, world);
             self.signal_step(world, cars, pressed, dt);
             self.haunt_step(&s, world);
@@ -875,6 +907,7 @@ impl Survival {
                 let (x, y, z) = (self.player.x, self.player.y, self.player.z);
                 let kills = self.kills as f64;
                 self.event(EventKind::PlayerDied, x, y, z, kills);
+                self.course = None;
             }
         }
         self.rounds_step(dt, world);
@@ -1183,8 +1216,8 @@ impl Survival {
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         // down the sights one aims without a button, and walks
         let up = self.sights.up;
-        let aim = free && !self.building.on && (input.buttons & BUTTON_RIGHT != 0 || up);
-        let attack = free && input.buttons & BUTTON_LEFT != 0;
+        let aim = free && !self.building.on && !self.blasts.busy() && (input.buttons & BUTTON_RIGHT != 0 || up);
+        let attack = free && !self.blasts.busy() && input.buttons & BUTTON_LEFT != 0;
         if self.player.swimming || self.player.climbing {
             // the sprint key swims, or climbs, fast; no sneaking, aiming or facing where one looks
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
@@ -1217,7 +1250,7 @@ impl Survival {
             let x = from[0] + (far[0] - from[0]) * s;
             let y = from[1] + (far[1] - from[1]) * s;
             let z = from[2] + (far[2] - from[2]) * s;
-            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && world.in_earth(x, y, z) {
                 t = s;
                 break;
             }
@@ -1254,6 +1287,8 @@ impl Survival {
         self.crate_props(ox, oy, out);
         self.debris_props(ox, oy, out);
         self.fire_props(ox, oy, out);
+        self.blast_props(ox, oy, out);
+        self.toss_props(ox, oy, out);
         self.build_props(ox, oy, out);
         self.craft_solid_props(ox, oy, out);
         self.camp_props(ox, oy, out);
@@ -1314,6 +1349,9 @@ impl Survival {
         if word == "heal" {
             self.needs = Needs::new();
             return Some("healed".to_string());
+        }
+        if word == "siege" {
+            return Some(if self.mode.sieges { self.siege_command(arg) } else { self.not_here().to_string() });
         }
         if word == "night" {
             // just before dark, so that night falls in the next step as it would

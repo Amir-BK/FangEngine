@@ -79,8 +79,13 @@ impl Character {
 // One step. `body` is only worked in (one serves for everybody): what counts goes in and comes out in `feet`. A step that does not end in a
 // sound place has not been taken, and the answer is false.
 pub fn walk(world: &World, body: &mut Character, feet: &mut Feet, press: &Press, near: &mut Vec<Obstacle>) -> bool {
+    walk_so(world, body, feet, press, false, near)
+}
+
+// The same; `strolls`: upright and slow, which no key of a player's says.
+pub fn walk_so(world: &World, body: &mut Character, feet: &mut Feet, press: &Press, strolls: bool, near: &mut Vec<Obstacle>) -> bool {
     body.stand_as(feet, world);
-    go(world, body, press, near);
+    go_so(world, body, press, strolls, near);
     let next = body.feet();
     if !next.sound() {
         return false;
@@ -91,6 +96,10 @@ pub fn walk(world: &World, body: &mut Character, feet: &mut Feet, press: &Press,
 
 // The step itself, from where the figure is.
 pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obstacle>) {
+    go_so(world, body, press, false, near);
+}
+
+fn go_so(world: &World, body: &mut Character, press: &Press, strolls: bool, near: &mut Vec<Obstacle>) {
     let view = angle_of(press.yaw);
     let ahead = (press.ahead as f32) - 128.0;
     let aside = (press.aside as f32) - 128.0;
@@ -107,7 +116,7 @@ pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obs
         return;
     }
     body.sneaking = sneaks;
-    body.step(STEP, dir, face, sneaks, press.held & SPRINT != 0 && !sneaks);
+    body.step(STEP, dir, face, sneaks || strolls, press.held & SPRINT != 0 && !sneaks);
     if faces && dir.is_none() {
         body.turn_to(view, STEP);
     }

@@ -6,7 +6,7 @@ use fang::math::{atan2, cos, sin, PI};
 use worldlib::character::{Boom, LEVEL_TILT};
 use worldlib::doors::DoorAt;
 use worldlib::game::Game;
-use worldlib::obstacle::Obstacle;
+use worldlib::obstacle::{Obstacle, KIND_CAR};
 use worldlib::housewalk::{to_local, to_world, Block, HouseWalk};
 
 use crate::harness::{frame, input, new_game, set_all_doors, survival, survival_mut, Check};
@@ -46,6 +46,63 @@ pub fn nearest(h: &HouseWalk, a: f64, f: f64, z: f64) -> (f64, usize) {
 }
 
 const WHAT: [&str; 6] = ["wall", "floor", "ceiling, porch or stair", "door", "furniture", "frame or sill"];
+
+// Right beside a parked car, turning once round, level and looking up and down: whatever the car does to the camera on the way, it does not stay at
+// the player's neck where a camera that comes fresh stands clear of it.
+fn beside_cars(c: &mut Check) {
+    let mut g = Game::with_options(6, true, true, false);
+    g.enable_cars();
+    g.enable_survival();
+    survival_mut(&mut g).director.on = false;
+    for _n in 0..120 {
+        survival_mut(&mut g).foes.list.clear();
+        frame(&mut g, &input(0, 0));
+    }
+    let mut cars: Vec<Obstacle> = Vec::new();
+    for slot in g.world.slots.iter() {
+        for o in slot.obs.iter() {
+            if o.kind == KIND_CAR && cars.len() < 10 {
+                cars.push(*o);
+            }
+        }
+    }
+    let mut scratch: Vec<Obstacle> = Vec::new();
+    let (mut places, mut looks, mut squeezed, mut longest) = (0, 0u32, 0u32, 0);
+    for o in cars.iter() {
+        for k in 0..4 {
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let (along, across) = if k < 2 { (0.0, side * (o.hv + BODY + 2.0)) } else { (side * (o.hu + BODY + 2.0), 0.0) };
+            let (x, y) = (o.x + o.ux * along - o.uy * across, o.y + o.uy * along + o.ux * across);
+            // (can_stand asks for a step of room all round)
+            let (mut fx, mut fy) = (x, y);
+            let z = g.world.footing(x, y);
+            if z < g.world.water(x, y) || g.world.collide_circle(&mut fx, &mut fy, BODY, z, &mut scratch) {
+                continue;
+            }
+            places += 1;
+            g.ch.place(x, y, 0.0);
+            g.ch.z = g.world.footing(x, y);
+            for tilt in [LEVEL_TILT, LEVEL_TILT - 0.26, 0.2] {
+                let mut boom = Boom::new(0.0);
+                boom.tilt = tilt;
+                let mut streak = 0;
+                for n in 0..480 {
+                    boom.yaw = PI * 2.0 * (n as f32) / 480.0;
+                    boom.update(&g.world, &g.ch, 0.0, false, 1.0 / 60.0, n == 0, &mut scratch);
+                    let mut fresh = Boom::new(boom.yaw);
+                    fresh.tilt = tilt;
+                    fresh.update(&g.world, &g.ch, 0.0, false, 1.0 / 60.0, true, &mut scratch);
+                    looks += 1;
+                    streak = if boom.close && fresh.t > 0.5 { streak + 1 } else { 0 };
+                    squeezed += (streak > 0) as u32;
+                    longest = longest.max(streak);
+                }
+            }
+        }
+    }
+    println!("lens: {} cars, {} places beside them, {} looks: {} with the camera at the neck for nothing, the longest {} frames", cars.len(), places, looks, squeezed, longest);
+    c.line(cars.len() >= 5 && places >= 10 && longest <= 6, "beside a car the camera comes back from the player's neck");
+}
 
 // Between two doors, looking half at each: the one that is being beaten down is the one E and B are about.
 fn struck_door(c: &mut Check) {
@@ -218,6 +275,7 @@ fn looked_at(c: &mut Check) {
 pub fn run(c: &mut Check) {
     struck_door(c);
     looked_at(c);
+    beside_cars(c);
     let mut g = new_game();
     g.world.set_rich(true);
     for _n in 0..240 {

@@ -12,7 +12,8 @@ use survival::item;
 // The barns (worldlib::barn) are laid out on lots of their sizes, and on every seed's island each one beside a farmhouse is held against
 // the world: level, on dry land, clear of roads, water and other lots, its door to be walked to from a road; and no farmhouse and no road
 // sign moves for them.
-// The ski lodge and the cable car of every island: skilift.rs.
+// The ski lodge and the cable car of every island: skilift.rs. The bunker under its mountains: bunker.rs.
+mod bunker;
 mod places;
 mod skilift;
 
@@ -230,7 +231,7 @@ fn layouts(seed: &Seed) -> bool {
                     // the bales and posts, in the plan's places
                     walls.extend(barn::standing(&s).iter().map(|q| rect(q.a0 + w * 0.5, q.f0 + d * 0.5, q.a1 + w * 0.5, q.f1 + d * 0.5)));
                 }
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() });
                 let mut wrong = holes(&walk, &slot.plan);
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
@@ -307,7 +308,7 @@ fn flat_layouts(seed: &Seed) -> bool {
                 lots += 1;
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() });
                 let mut wrong = holes(&walk, &slot.plan);
                 if !fits(&s, &slot.plan) || walk.stairs.len() != 3 || walk.stairs.iter().filter(|f| f.hung).count() != 2 {
                     wrong = format!("{} flights, or the plan does not fit", walk.stairs.len());
@@ -793,8 +794,9 @@ fn farms(name: &str) -> bool {
                 wrong.push(format!("the road signs are not what they were: {} and {}", was.len(), now.len()));
             }
         }
-        // (after the barns come the ski lodge's, skilift.rs, and the places', places.rs)
+        // (after the barns come the ski lodge's, skilift.rs, the places', places.rs, and the hut over the bunker, bunker.rs)
         let ends = lots.iter().position(|l| l.civic == LODGE).unwrap_or(lots.len());
+        let standing = standing + 1;
         if ends + 1 + standing != lots.len() {
             wrong.push(format!("{} lots after the lodge, and {} on the places", lots.len() - ends - 1, standing));
         }
@@ -994,6 +996,17 @@ fn main() {
         println!("{}", if skilift::run(&args[2]) { "PASS" } else { "FAIL" });
         return;
     }
+    // civiccheck bunker [SEED]: only the bunker, on one seed or all of them
+    if args.len() > 1 && args[1] == "bunker" {
+        let mut ok = true;
+        for name in SEEDS.iter() {
+            if args.len() < 3 || args[2] == *name {
+                ok = bunker::run(name) && ok;
+            }
+        }
+        println!("{}", if ok { "PASS" } else { "FAIL" });
+        return;
+    }
     // civiccheck places [SEED]: only the houses of the places, on one seed (3 s) or all of them
     if args.len() > 1 && args[1] == "places" {
         let mut ok = true;
@@ -1036,6 +1049,7 @@ fn main() {
         if asked(PLANS + k) {
             ok = skilift::run(SEEDS[k]) && ok;
             ok = places::run(SEEDS[k]) && ok;
+            ok = bunker::run(SEEDS[k]) && ok;
         }
     }
     for organic in [false, true] {

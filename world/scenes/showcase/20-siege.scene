@@ -1,0 +1,20 @@
+# A trap: the horde is drawn into a house, and the house goes up with all of them. 18 s.
+island dead-signal km 10
+origin airfield
+time 18:10
+weather clear
+length 18
+person ann at 184 79 face 130 gun rifle level elite side 1 tough
+zombies 22 at 204 80 within 5
+zombies 16 at 212 78 within 5
+at 0 do remove all {200 90} within 1400
+at 0 do place house small {200 100} turn {face -90}
+at 0.3 zombies hunt 200 99
+at 8.5 ann aim 200 96
+at 9.6 do boom gas {197 96}
+at 10 do boom gas {203 100}
+at 10.6 do boom fuel {200 97}
+at 11 do raze {200 100} cracks
+at 11.5 ann walk 178 72
+shot 0 to 8 at 188 88 up 1.8 look 200 94 up 1.6 lens 24
+shot 8 to 18 at 180.5 75.5 up 2 look 198 97 up 3 lens 28

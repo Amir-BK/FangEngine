@@ -1,0 +1,23 @@
+# Two run for it, the horde behind them, and the street goes up at their backs. 12 s.
+island dead-signal km 10
+origin town
+time 17:20
+weather clear
+length 12
+person ann at -34 -1 face 90 gun rifle level elite side 1 tough
+person bo at -36 1.5 face 90 gun shotgun level elite side 1 tough
+zombies 22 at -52 0 within 5
+zombies 16 at -62 1 within 5
+at 0 zombies hunt ann
+at 0 ann fire zombies
+at 0 bo fire zombies
+at 2 ann sprint -2 -1.5
+at 2.4 bo sprint 0 1.5
+at 4.2 do boom grenade {-34 0}
+at 5 do boom gas {-38 2}
+at 5.7 do boom grenade {-44 -1}
+at 6.4 do boom fuel {-32 0}
+at 7.4 ann fire zombies
+at 7.6 bo fire zombies
+shot 0 to 2.8 at -28 -4 up 1.2 look -46 0 up 1.4 lens 28 shake 1
+shot 2.8 to 12 at 8 -1 up 1.2 look -34 0 up 2.4 lens 35 shake 1

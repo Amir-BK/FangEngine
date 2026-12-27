@@ -1,0 +1,45 @@
+# The showcase in a hundred seconds: bash tools/cut.sh world/scenes/showcase/short.cut   (tools/cut.sh --help)
+01-title 3.4 7.8
+02-flythrough 3 12 x3
+02-flythrough 18 24 x3
+12-port 11 13
+06-ferry 8.2 9.8
+05-sea 7.4 9.6
+05-sea 20 21.6
+04-sky 1 3
+04-sky 14 16.4
+04-sky 22 24
+07-weather 3 29 x6
+02-people 1.2 3.4
+02-people 5.2 6.6
+10-placing 0.6 10.8 x3
+03-cars 5.8 7.6
+11-bicycles 0.8 2.6
+# trouble
+09-night 0.2 2.4
+09-night 3 4.6
+09-night 7 8.6
+09-night 10.4 12.6
+09-night 13.4 14.4
+09-night 21.6 24.4
+# things break
+13-fences 4 7.3
+21-lamps 7.9 9.5
+21-lamps 10.3 11.9
+15-walls 4.8 7.9
+18-felled 3.4 7
+18-felled 10 12.2
+19-street 0.4 2.6
+19-street 4.2 8.2
+14-crash 0.2 1.5
+14-crash 1.7 4.6
+14-crash 8.6 10
+14-crash 11.2 13.6
+17-fire 7 10.4
+17-fire 12.6 14.2
+17-fire 16.4 18.8
+16-charges 1.8 5
+16-charges 6.6 10.4
+20-siege 3 5
+20-siege 8.8 12.2
+20-siege 14.6 17.6

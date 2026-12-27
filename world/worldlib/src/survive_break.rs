@@ -55,14 +55,15 @@ pub struct Breaking {
     pub at: Option<[f64; 3]>, // where it is, if it is zombies that beat it: the screen says which way that is
     pub broken: u32, // things and pieces of wall broken in this life
     pub scrapped: Vec<(f64, f64)>, // cars taken apart in this step: Game tells Cars, which has them
-    pub shot: Vec<(f64, f64, f64)>, // and those that shots have met: where, and the damage
+    pub shot: Vec<(f64, f64, f64, bool)>, // and those that shots have met: where, the damage, and whether they were the player's
+    pub beaten: Vec<(Obstacle, f64, (f64, f64))>, // and that were struck by hand: the part of a whole one's strength, and the way of the blow
     pub(crate) by: Option<By>, // while something other than the player's own blow breaks (survive_harm.rs): the screen says nothing of it
     pub(crate) turn: usize,    // the log that is asked next whether what it leans on is still there (survive_timber.rs)
 }
 
 impl Breaking {
     pub fn new() -> Breaking {
-        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, at: None, broken: 0, scrapped: Vec::new(), shot: Vec::new(), by: None, turn: 0 }
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, at: None, broken: 0, scrapped: Vec::new(), shot: Vec::new(), beaten: Vec::new(), by: None, turn: 0 }
     }
 }
 
@@ -269,7 +270,8 @@ impl Survival {
         let a = [at[0] - d[0] * 12.0, at[1] - d[1] * 12.0, at[2] - d[2] * 12.0];
         if let Some((_t, o, stuff, size)) = world.thing_met(a, b, at[2] - 20.0, &mut self.scratch) {
             if stuff == breaking::CAR {
-                self.breaking.shot.push((o.x, o.y, damage));
+                let mine = self.breaking.by.is_none();
+                self.breaking.shot.push((o.x, o.y, damage, mine));
             }
             if stuff == breaking::TREE {
                 let part = breaking::worn(damage, stuff, size);
@@ -311,16 +313,21 @@ impl Survival {
         let (x, y, z) = world.door_place(d);
         self.debris.burst([x, y, z + 32.0], way, 9, 16.0, breaking::DOOR);
         self.breaking.broken += 1;
-        self.event(EventKind::DoorBroken, x, y, z, 0.0);
+        // (what burns through a door is not heard: it is the fire that is)
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::DoorBroken, x, y, z, 0.0);
+            self.loud(breaking::CRASH);
+        }
         self.forts_fall(world);
-        self.loud(breaking::CRASH);
         self.leave(world, breaking::DOOR, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, z);
     }
 
     // Something else runs into a door (survive_harm.rs): `part` of its strength is taken off it, its bar first.
     pub(crate) fn wear_door(&mut self, world: &mut World, d: DoorAt, part: f64, way: (f64, f64)) -> bool {
         let (x, y, z) = world.door_place(d);
-        self.event(EventKind::DoorHit, x, y, z, 1.0);
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::DoorHit, x, y, z, 1.0);
+        }
         if !world.door_breaks(d) {
             return false;
         }
@@ -350,7 +357,9 @@ impl Survival {
             let (x, y) = to_world(&h.spec, h.a0 + m.piece.x, h.f0 + m.piece.y);
             [x, y, h.floor_z(m.piece.floor) + m.piece.base + (m.piece.height * 0.6).min(40.0)]
         };
-        self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+        if self.breaking.by != Some(By::Fire) {
+            self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+        }
         if world.hurt_piece(m, part.min(1.0)) > 0.0 {
             self.debris.burst(at, way, 2, 4.0, stuff);
             return false;
@@ -393,8 +402,15 @@ impl Survival {
             (h.spec, h.floor_z(m.piece.floor), x, y)
         };
         self.debris.burst([x, y, floor + m.piece.base + (m.piece.height * 0.6).min(40.0)], way, 8, m.piece.hx.max(m.piece.hy), stuff);
-        self.spill(&spec, &world.plans[m.plan].pieces, m.n, floor);
-        if mine {
+        let burns = self.breaking.by == Some(By::Fire);
+        if burns {
+            self.spill_burnt(&spec, &world.plans[m.plan].pieces, m.n, floor);
+        } else {
+            self.spill(&spec, &world.plans[m.plan].pieces, m.n, floor);
+        }
+        if burns {
+            self.breaking.broken += 1;
+        } else if mine {
             self.gone(stuff, 1.0, [x, y, floor]);
         } else {
             self.event(EventKind::Breaks, x, y, floor, stuff as f64);
@@ -470,6 +486,12 @@ impl Survival {
             self.tell(stuff, 1.0, true);
             return;
         }
+        // (a car has one condition, whatever harms it: Cars has it. A burnt shell has none left, and is taken apart like any other thing)
+        if stuff == breaking::CAR && o.size >= 1.0 {
+            self.debris.burst(at, way, 2, 4.0, stuff);
+            self.breaking.beaten.push((*o, part, way));
+            return;
+        }
         let (left, up) = self.wear_thing(world, o, stuff, part, at, way);
         if left > 0.0 {
             // the last warning
@@ -535,10 +557,10 @@ impl Survival {
     // Things of the street that are used up give way, all in one change of the world.
     pub(crate) fn things_give(&mut self, world: &mut World, list: &Vec<(Obstacle, u8, f64)>, way: (f64, f64)) -> bool {
         let mut at: Vec<(f64, f64, u8)> = Vec::new();
-        for (o, _stuff, _size) in list.iter() {
+        for (o, stuff, _size) in list.iter() {
             if o.kind == KIND_CAR {
                 self.breaking.scrapped.push((o.x, o.y));
-            } else {
+            } else if *stuff != breaking::LAMP {
                 at.push((o.x, o.y, o.kind));
             }
         }
@@ -546,6 +568,13 @@ impl Survival {
             return false; // (as many edits as a world takes: they stay)
         }
         for (o, stuff, size) in list.iter() {
+            // a street lamp falls as a tree does, and lies there (logs.rs)
+            if *stuff == breaking::LAMP {
+                if self.fells(world, o, way, timber::STUMP.0) {
+                    self.event(EventKind::Breaks, o.x, o.y, world.footing(o.x, o.y), *stuff as f64);
+                }
+                continue;
+            }
             let ground = self.debris.topples(world, o, *stuff, way, 0.0, None);
             self.gone(*stuff, *size, [o.x, o.y, ground]);
             // (a car's box says whether it is a burnt shell, which gives less: cars.rs)
@@ -557,6 +586,9 @@ impl Survival {
 
     pub(crate) fn gone(&mut self, stuff: u8, size: f64, at: [f64; 3]) {
         self.breaking.broken += 1;
+        if self.breaking.by == Some(By::Fire) && stuff != breaking::WINDOW {
+            return; // (it is the fire that is heard)
+        }
         self.event(EventKind::Breaks, at[0], at[1], at[2], stuff as f64);
         let far = breaking::CRASH * size.max(1.0);
         match self.breaking.by {
@@ -578,6 +610,9 @@ impl Survival {
 
     // What can be picked up of it. `z`: about the height it lies at.
     pub(crate) fn leave(&mut self, world: &World, stuff: u8, size: f64, x: f64, y: f64, z: f64) {
+        if self.breaking.by == Some(By::Fire) {
+            return;
+        }
         let list = breaking::remains(stuff, size);
         for k in 0..list.len() {
             let (id, count) = list[k];

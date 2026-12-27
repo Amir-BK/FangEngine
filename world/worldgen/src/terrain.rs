@@ -9,6 +9,7 @@
 use crate::airfield::{AirCache, Airfield};
 use crate::edits::{self, Edits};
 use crate::hash::Seed;
+use crate::known::Share;
 use crate::noise::{exp, smooth, soft_min, vnoise_t};
 use crate::relief::height;
 use crate::organic::{lot_near, lot_pad, rpad_distance, OGate, ONode, OLot, OPiece, OrganicCache};
@@ -179,6 +180,11 @@ impl Cache {
         Cache { sites: Vec::new(), sites_kept: 256, given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
     }
 
+    // Lets it find what other worlds of the program have worked out, and them what it does (known.rs).
+    pub fn share(&mut self, known: &Option<Share>) {
+        self.air.known = known.clone();
+    }
+
     // The island's network if it is there and of this world.
     pub fn network(&self, seed: &Seed) -> Option<&crate::islerivers::IsleRivers> {
         if let Some(r) = &self.isle {
@@ -217,7 +223,21 @@ impl Cache {
             have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown && r.flow == seed.flow;
         }
         if !have {
-            self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
+            let (organic, air) = (self.towns.organic, self.air.on);
+            let known = self.air.known.clone();
+            self.isle = None;
+            if let Some(k) = &known {
+                self.isle = k.lock().ok().and_then(|k| k.rivers(seed, organic, air));
+            }
+            if self.isle.is_none() {
+                let r = crate::islerivers::IsleRivers::build(seed, organic, air);
+                if let Some(k) = &known {
+                    if let Ok(mut k) = k.lock() {
+                        k.keep_rivers(seed, organic, air, &r);
+                    }
+                }
+                self.isle = Some(r);
+            }
             self.roads = None; // laid round other rivers
         }
         if let Some(r) = &self.isle {
@@ -232,9 +252,18 @@ impl Cache {
         }
         if let Some(r) = &self.isle {
             if !have {
-                self.roads = Some(crate::isleroads::IsleRoads::lay(seed, r));
                 self.org = OrganicCache::new();
                 self.signs = None;
+                self.roads = None;
+                if let Some(k) = &self.air.known {
+                    if let Some((roads, signs)) = k.lock().ok().and_then(|k| k.roads(seed, self.towns.organic, self.air.on)) {
+                        self.roads = Some(roads);
+                        self.signs = Some(signs);
+                    }
+                }
+                if self.roads.is_none() {
+                    self.roads = Some(crate::isleroads::IsleRoads::lay(seed, r));
+                }
             }
         }
         if let Some(r) = &self.roads {
@@ -249,7 +278,13 @@ impl Cache {
             }
             if let Some(w) = &self.isle {
                 if !listed {
-                    self.signs = Some(crate::signs::Signs::lay(seed, r, w));
+                    let signs = crate::signs::Signs::lay(seed, r, w);
+                    if let Some(k) = &self.air.known {
+                        if let Ok(mut k) = k.lock() {
+                            k.keep_roads(seed, self.towns.organic, self.air.on, r, &signs);
+                        }
+                    }
+                    self.signs = Some(signs);
                 }
             }
         }

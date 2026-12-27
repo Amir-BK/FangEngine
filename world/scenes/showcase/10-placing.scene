@@ -1,0 +1,28 @@
+# The editor's own pieces: a small street comes up on empty ground, piece by piece. 14 s.
+island dead-signal km 10
+origin airfield
+time 09:30
+weather windy
+length 14
+path round 176 56 up 7, 192 54 up 10, 210 56 up 14
+# (what grows wild there goes first, or a car would land on a bush)
+at 0 do remove all {200 96} within 1400
+at 0 do remove all {228 92} within 700
+at 0 do remove all {190 70} within 800
+at 0 do remove all {210 70} within 800
+at 1 do place house small {200 100} turn {face -90}
+at 2 do place house medium {222 92} turn {face -90}
+at 3 do place house small {178 100} turn {face -90}
+at 4 do place tree leafy {189 92}
+at 4.5 do place tree leafy {210 93}
+at 5 do place tree pine {233 96}
+at 5.5 do place lamp {184 86}
+at 6 do place lamp {211 80}
+at 6.5 do place bench {195 88} turn {face -90}
+at 7 do place shed {168 98} turn {face -90}
+at 7.5 do place car sedan {203 81} turn {face 0}
+at 8 do place shrub {193 92}
+at 8.3 do place shrub {197 92}
+at 8.6 do place shrub {212.5 84}
+at 8.9 do place mailbox {200 88} turn {face -90}
+shot 0 to 14 on round look 200 96 up 2 lens 28 ease

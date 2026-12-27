@@ -21,7 +21,7 @@ use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 14;
+pub const PROTOCOL: u16 = 15;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -249,6 +249,7 @@ impl Session {
             self.throng.advance(at);
         }
         led.convoy.advance(self.company.now());
+        led.server_time = self.company.now().map(|step| step * worldlib::walker::STEP as f64);
         for why in led.said.drain(..) {
             self.notices.push(why.to_string());
         }

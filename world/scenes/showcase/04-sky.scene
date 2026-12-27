@@ -1,0 +1,25 @@
+# The aeroplane and the helicopter over the island at sunset, two who jump, and night under the canopies. 30 s.
+island dead-signal km 10
+origin airfield
+time 17:10
+weather windy
+length 30
+path high -1300 -200 up 620, -500 0 up 600, 300 80 up 600, 1200 300 up 620
+path low -1240 -170 up 612, -480 38 up 592, 320 125 up 590, 1200 420 up 600
+vehicle an plane at -1300 -200 up 620
+vehicle heli helicopter at -1240 -170 up 612
+person pilot in an seat 0
+person ann in an seat 1
+person bo in an seat 2
+person pete in heli seat 0
+at 0 an drive high speed 165 through
+at 0 heli drive low speed 165 through
+at 0 clouds 6
+at 9 time 19:10 over 20
+at 9 ann jump open 330 to 0 0
+at 9.8 bo jump open 300 to 20 10
+shot 0 to 5 ride an 26 -16 3 look an lens 32
+shot 5 to 8.6 ride heli -16 -9 3 look an lens 30
+shot 8.6 to 12 ride an -11 -7 1.5 look an lens 20
+shot 12 to 18 ride ann 3.4 2.2 0.8 look ann lens 22
+shot 18 to 30 ride ann -13 8 4 look ann lens 26

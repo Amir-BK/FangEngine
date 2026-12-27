@@ -83,7 +83,7 @@ pub struct NpcShow {
 }
 
 // The looks of one that are not in its bag: from its number, so that they are the same every time.
-fn looks(id: u32) -> Outfit {
+pub fn looks(id: u32) -> Outfit {
     Outfit::random(id.wrapping_mul(0x2545f491).wrapping_add(0x51ed))
 }
 

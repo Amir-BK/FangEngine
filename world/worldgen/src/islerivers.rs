@@ -1090,6 +1090,7 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool, flow: bool) ->
 
 // ---------------------------------------------------------------- the network
 
+#[derive(Clone)]
 pub struct IsleRivers {
     // what it was made from
     pub sh: u32,

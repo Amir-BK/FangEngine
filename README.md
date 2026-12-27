@@ -382,7 +382,7 @@ plus a lean in the instance transform.
 ### Flying: an An-2, airfields and a far view
 
 Every village or larger town has a 600 by 40 m grass airstrip outside it, with an apron, a hangar, a
-31 m control tower (white and orange, to find the field by from the air), a windsock and a dirt track to
+31 m control tower (white and orange, in the richer look grey with a worn red and white band, to find the field by from the air), a windsock and a dirt track to
 the nearest road. Press `G` to go to the nearest one. An Antonov An-2
 biplane stands on the apron: walk up, press `F` to board, and fly.
 
@@ -468,7 +468,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground (`FANG_VK_CLOUDS`: volumetric ones to fly through), and
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
-  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
+  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. They have stood empty for years:
+  walls weathered outside, rooms with old paper, paint and furniture and a few things left behind, lit by day through their windows
+  ([docs/design/bleak.md](docs/design/bleak.md)). Near the camera
   dense grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
@@ -484,23 +486,25 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `towns`, `where`, `time 21:30`, `help`. Opening it lists every command there is in this mode.
   Under the line stands what the command takes and how the word could go on, with a note to each choice; **Tab** completes it, and pressed again takes the next choice. A word is
   also found by its middle or by the name on the thing (`give dot`, `give canned`). `help WORD` explains one command, `clear` empties the console, Escape closes it. The words are one table,
-  `world/worldlib/src/commands.rs`: a new command gets its row there. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
+  `world/worldlib/src/commands.rs`: a new command gets its row there. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen, and there `FANG_FAST="30 300 900"` makes 30 steps of the game for each picture from the 300th to the 900th.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`world/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`world/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (the menu
   switches each off). The screen shows a short key hint and, in the car and the plane,
   instrument dials (speed, revs and gear; airspeed, horizon, height, climb, heading, throttle, flaps; without them, in the menu, the
   plain numbers); **Tab** adds the numbers of the debug text at the top left, under whatever window is open.
+- **Scenes and films** ([docs/design/scenes.md](docs/design/scenes.md)): a text file says which island, who and what is on it (people, vehicles, zombies), what they are to do and when,
+  and how a camera with a focal length, an aperture and a focus films them, on splines or riding along. `FANG_SCENE=world/scenes/pickup.scene` plays one, `bash tools/film.sh world/scenes/pickup.scene` makes a film of it.
 - **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `world/worldvk/src/daylight.rs`,
   `fangvk/shaders/night.glsl`): `FANG_TIME` sets the hour, `.` steps it on by one (with Shift back; tap it, Shift also climbs while
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
   one still sees where one walks. At night street lamps light the road below them, windows and porch lamps are warm, the rooms with
   somebody at home are lit in an open house too, and the car one drives has headlamps. With none of the three every picture is as before.
-- **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `mist`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
+- **Weather** (in the richer look; on in every way to play; `FANG_WEATHER=clear`, `mist`, `windy`, `rain`, `storm`, `snow`, `blizzard` or `off`; the console's `weather WORD`;
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
   close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
-  player in survival. Without the switch every picture is as before.
+  player in survival. On a server everybody has the same weather.
 - **Distant trees** (with the distant terrain; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
@@ -621,7 +625,7 @@ things within reach: on the ground, on furniture, and in cupboards that stand op
 **Mouse:** a click takes what lies near (on a garment on the ground with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
 thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
 fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
-the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open
+the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down (as a click then does), **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
 
 **Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a
@@ -657,12 +661,24 @@ distance.)
 
 **Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees, rocks, parked cars, furniture, doors and, piece by piece, the walls and windows of buildings; bullets
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
+**Zombies want in.** A crowd round the house you are in spreads over its doors, windows and holes, those behind push, and what gives way calls the others there. If every way in is well barred they beat through wood in half a minute and plaster in a minute; brick stops all but brutes, concrete everybody.
+They beat down garden fences too, and their beating brings others from nearby.
+In arcade a horde or a night's pack that finds you indoors **lays siege**: they gather, try the doors, then storm the house up to three times, with a lull between to mend things in. Hold out and a supply crate comes down.
 **A felled tree falls**, away from your blow, so get out of its way: it kills the zombies under it, costs you more than half your health, and goes through fences and the top of a wooden wall. The log stays where it comes
 down. You and the zombies clamber over it slowly, cars do not get past, and it stops low shots. Its wood is in the log: chop it up length by length. A tall one often breaks where it strikes the ground or a roof.
+On a house a tall tree breaks the wall under it and tears the roof open, down into the rooms, and then it rains in; a small house may come down under it, and a brick one hardly ever. What goes up on a roof opens it too.
 **A house comes down** when enough of the outer walls of its ground floor are gone: about four pieces in ten. It groans and cracks first, for a few seconds: get out. Whoever is inside or close beside it is badly hurt or killed. The rubble can be walked on, holds what was in the
 house and gives wood and scrap. Concrete buildings stand. In a new life the houses stand again, except near something you built.
+**Trees and street lamps fly** when a car hits them at 32 km/h or more, and lie where they come to rest; a slower car pushes them over. The wire fence round an airfield can be run down or cut open as well. An aircraft flown into a house ploughs on through its walls, blows up inside, sets it alight and stays there as a black wreck. Blows, shots and crashes all take from the one condition of a car, which a bar shows while you drive a harmed one.
 **Cars go through walls** if they are fast and heavy enough: a common car through wood from about 45 km/h, a truck from 30, brick only at full speed, concrete never. It costs the car: it crumples, then smokes and loses power, at last the engine dies and it burns, so get out (**F**);
 what is left is a black shell. Stopping dead from more than some 50 km/h hurts you too.
+**Some things go up.** Hold **G** to see where a grenade, a pipe bomb or a fire bottle will land, and let go to throw it (a tap throws at once); the wheel takes the next kind in the bag, the right button puts it back. A demolition charge is laid the same way, on a wall too, and a gas bottle set down: shoot it
+when somebody stands beside it. A grenade opens a wooden wall but none of brick, a charge tears a wide hole into either, and four of them, two at each end, bring a house down. Grenades lie in barracks and police stations and on dead soldiers, charges in an airfield's store, gas bottles in kitchens and behind shops; a pipe bomb is
+made at a table from scrap, tape and shells, and zombies run to it (not in Hardcore, where all of these are rarer). Petrol pumps go up when they are shot, and in Arcade a car does, five seconds after it catches fire. Whatever goes up is heard very far.
+`FANG_REDUCE_FLASHES=1` takes the flash away and keeps the picture still.
+**Fire spreads** (not in the battle royales). What a fire bottle, burning petrol, an explosion of gas or petrol, a burning car or a campfire a metre away sets alight burns on, and lights what is beside it: fences, hedges, trees, logs, sheds, your own cubes, crates and boards, and
+houses, room by room and from one to the next, faster and farther with the wind. A wooden house is all in flames after two minutes, comes down after a little over three and goes on burning in its rubble; of a brick one only the inside burns. Smoke fills the rooms and chokes who stands upright
+in it: sneak, or get out. **E** with a bottle or canteen of water puts out what burns before you, and rain puts out what is under the open sky. Zombies that burn carry the fire on, and others come to see what burns.
 
 **Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
 wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
@@ -670,10 +686,10 @@ What you build stays: after you die, and when you start the game again (`fang-ba
 
 **Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row of BUILD beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
 a beam behind the door, and costs nothing; T again takes the plan back. **E** brings the wood, nails, scrap and tape you have, and holding it hammers, which is heard. Holding E at a finished piece takes it down again. For a door's beam use **B** instead: held it builds, pressed it puts the
-beam in place, and E lifts it. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
+beam in place, and E lifts it. Where a door was beaten down, hold **B** in the doorway to board it up. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
 **A house of your own** (single player): press **T** in the open, or click Floor, Wall, Doorway or Window wall beside the open bag. A see-through piece shows where it goes; the left button plans it, the wheel changes the piece, the right button drops a plan, and **T** ends planning. Then **E** brings the
 materials and, held, builds: studs first, then planks, and a door in a doorway. **T** at a wall plans metal on it, at a window wall boards. **E** opens and shuts your door, **B** bars it from inside. Zombies walk in where it is open, and beat on the weakest place where it is not. To take a piece down, press **T**
-away from it, as if to plan another, and then hold the right button on it. There are no roofs yet.
+away from it, as if to plan another, and then hold the right button on it. It burns as any wooden house does, but for walls with metal on them, and a blast opens it. There are no roofs yet.
 **A camp:** the list beside the open bag (**I**) also has a storage crate, a rain barrel, a campfire, spikes, a workbench and a work light. Click one, then **E** brings what it takes and, held, builds it. **E** opens the crate, which keeps what you put in it even after you die, and drinks from the
 barrel, which fills when it rains, or fills an empty bottle or canteen there. Hold **B** to take one down again. A fire is seen from afar at night, by zombies too.
 "Blueprint Building" in the menu (Audio & HUD) or `FANG_BLUEPRINT_BUILD=0` turns building off.
@@ -687,7 +703,7 @@ against each other, and how to let a model drive one).
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.
-Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
+The engine stands until you ask for power: hold **Shift**. A rotor needs 8 seconds before it lifts, the An-2 3.5 before it idles; left behind, they wind down, and whoever gets in again starts from there. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
 The lift lever stays where it is let go: a tap moves it a little, holding moves it faster. Its notch in the middle (the lamp LEVEL) holds the height, and
 the lever stops there on the way. To land, slow down and tap **Ctrl**: below 25 m the helicopter lets itself down gently and stops its drift, unless it
 drops fast. Holding **F** in the air jumps out ([Flying](#flying-an-an-2-airfields-and-a-far-view)). **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
@@ -706,7 +722,7 @@ with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up 
 gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)); `FANG_FLOW` lets them run, with rapids and small waterfalls ([docs/design/flow.md](docs/design/flow.md)). `FANG_ROADS`
 (`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). `FANG_SEA`
 (`FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](docs/design/water.md)). An island's summits
-are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](docs/design/mountains.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
+are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](docs/design/mountains.md)), and somewhere a bunker under a hut ([docs/design/bunker.md](docs/design/bunker.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
 memorial, a port, a fishing village and a ferry, one of each ([docs/design/landmarks.md](docs/design/landmarks.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad

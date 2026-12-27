@@ -10,12 +10,17 @@
 use fang::anim::Pose;
 use fang::math::{atan2, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
+use survival::blast;
+use survival::blaze;
 use survival::building;
 use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
 use survival::senses::{self, Brain, Mind};
+use survival::siege::{self, Place};
 use worldgen::biome::biome_at;
+use worldgen::outposts;
 use worldgen::rng::MixRng;
+use worldgen::roads::Town;
 
 use crate::digest::Mix;
 use crate::lying;
@@ -23,18 +28,23 @@ use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::cellways::Cells;
 use crate::character::Boom;
 use crate::character::{Character, SWIM_IN};
+use crate::breakwall::{self, Length, WallHit};
 use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
-use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD};
+use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD, STEP_UP};
 use crate::ladders::Hold;
-use crate::obstacle::{Obstacle, KIND_BOX};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE};
 use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
+use crate::sites;
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_npceyes::Heard;
+use crate::survive_camp;
+use crate::survive_course::{self, Order};
 use crate::survive_collapse;
+use crate::survive_harm::{By, Harmed};
 use crate::survive_npcs::PLAYER;
 use crate::survive_rooms::{on_stairs, Rooms};
 use crate::survive_sill::Sill;
@@ -87,6 +97,7 @@ const FLANK_ANGLES: [f32; 5] = [0.0, 0.24, -0.24, 0.42, -0.42];
 const TURN: f32 = 7.0; // radians a second
 const FOREVER: f64 = 1.0e18;
 const UPSTAIRS: f32 = 0.45; // of those in a house of several storeys (ours: the original has them all on the ground floor)
+const SHARED: usize = 6; // the numbers of a chunk's residents, of eight: the last two are for the two in a police station (a bunker's five take more)
 const ATTEMPTS: usize = 50; // at finding a resident a place
 const CELL: f64 = 64.0; // the neighbour grid: cells wider than two zombies,
 const GRID: usize = 80; // this many each way, centred on the player
@@ -96,6 +107,8 @@ const VEHICLE_GIRTH: f64 = 18.0; // half a car's width less the player's own rad
 const BODY: f64 = 11.0; // how wide a walker is taken to be on a way through a house
 const GRAPHS: usize = 48; // house graphs kept
 const NODES: usize = 40; // points in one, at most
+const POST_NEAR: f64 = 30.0; // one that waits at a siege stands when it is so near its post,
+const WAIT_BITE: f64 = 6.0;  // and after a bite it is so long before it bites again
 const DOLL_MAP_CAP: usize = 256; // power of 2, > 3 * onslaught::DOLLS (72)
 
 // Where a resident belongs.
@@ -109,6 +122,11 @@ pub const GOES_UP: u8 = 1;
 pub const GOES_DOWN: u8 = 2;
 pub const ALOFT: u8 = 3; // up where one leads
 pub const THROUGH: u8 = 4; // in a window (survive_sill.rs)
+const LURES: f64 = 800.0; // a lit pipe bomb is heard so far off (half as far through walls),
+const LURES_AFTER: f64 = 1.0; // from so many seconds after the throw on,
+const LURE_KEEPS: f64 = 110.0; // by all but those who have their prey so near,
+const LURE_HASTE: f64 = 1.25; // and they run to it, so much faster than they walk at somebody,
+const LURE_STANDS: f64 = 40.0; // and stand round it from so near
 const CLIMB: f64 = 30.0; // units a second, of one that walks at CLIMB_WALK; the quicker climb quicker
 const CLIMB_WALK: f64 = 98.0;
 const CLIMB_ACROSS: f64 = 60.0; // over the edge
@@ -181,6 +199,7 @@ pub struct Zombie {
     pub pathed: bool,   // it finds its way round the furniture of the house it is in (survive_rooms.rs)
     pub anim: Anim,     // how it holds itself (the richer look; drawing only, in no fingerprint)
     pub after: u32,     // whom it is after: 0 the player, else the number of one who is no player (survive_npcs.rs)
+    pub siege: Place,   // the way into a house it has chosen (survival::siege)
 }
 
 impl Zombie {
@@ -250,7 +269,7 @@ pub(crate) fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, sp
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, rung: GROUNDED, sill: Sill::none(), pathed: false, anim: Anim::none(), after: 0 }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, rung: GROUNDED, sill: Sill::none(), pathed: false, anim: Anim::none(), after: 0, siege: Place::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -312,11 +331,23 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
     if z.after != 0 {
         m.int(z.after as i64);
     }
+    if z.siege.way != siege::NONE {
+        m.int(z.siege.way as i64);
+        m.int(z.siege.side as i64);
+        m.long(z.siege.at);
+        m.long(z.siege.idle);
+        m.long(z.siege.waited);
+        m.flag(z.siege.again);
+    }
+    if z.siege.holler > 0.0 {
+        m.long(z.siege.holler);
+    }
 }
 
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub fast: bool, // the kinds and speeds of the mode (Survival::set_mode)
+    pub kept: bool, // none is put away or lost for being far from the player (stage.rs)
     pub nobody: bool, // no residents: only who is called comes (testmap.rs)
     pub all_up: bool, // those of the whole island are in the world from the start, wherever the player is (foes_everywhere)
     shots: Vec<(f64, f64)>, // where the latest shots fell, while they are all up
@@ -348,6 +379,7 @@ pub struct Foes {
     cells: Cells, // and the ways through what players have built
     rooms: Rooms,
     graph_tick: u32,
+    siege: Siege, // who is at which way into a house
     // O(1) id -> index lookup tables (sentinel id == 0; zombie ids start at 1).
     doll_map_id: Vec<u32>,
     doll_map_idx: Vec<u32>,
@@ -402,6 +434,7 @@ impl Foes {
         for i in 0..self.list.len() {
             mix_zombie(&self.list[i], m);
         }
+        self.siege.mix(m);
         for r in self.records.iter() {
             m.int(r.cx as i64);
             m.int(r.cy as i64);
@@ -437,7 +470,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), cells: Cells::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, kept: false, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), cells: Cells::new(), rooms: Rooms::new(), graph_tick: 0, siege: Siege::new(), doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -793,6 +826,7 @@ impl Foes {
         z.hunt = 0.0;
         z.stagger = 0.0;
         z.knock = 0.0;
+        z.siege = Place::none();
         z.let_go();
         let at = self.record_at(chunk_of(z.x), chunk_of(z.y));
         self.records[at].waiting.push(z);
@@ -944,6 +978,9 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
 // The chunk that draws a lot's house, which has its rooms. For an organic lot that is the chunk of the house's middle, often not the
 // lot's own; the house's box, which every chunk near it has, says which. Without such a box (the house is gone) it is the lot's own.
 fn drawn_in(world: &World, lot_x: f64, lot_y: f64) -> Option<usize> {
+    if let Some(d) = world.deep.filter(|d| d.house.lcx == lot_x && d.house.lcy == lot_y) {
+        return world.get(chunk_of(d.at.0), chunk_of(d.at.1)); // the bunker: its hut's
+    }
     let own = world.get(chunk_of(lot_x), chunk_of(lot_y));
     if let Some(i) = own {
         let obs = &world.slots[i].obs;
@@ -958,7 +995,7 @@ fn drawn_in(world: &World, lot_x: f64, lot_y: f64) -> Option<usize> {
 }
 
 // The open house of a lot: its chunk's slot and its number there.
-fn open_house(world: &World, lot_x: f64, lot_y: f64) -> Option<(usize, usize)> {
+pub(crate) fn open_house(world: &World, lot_x: f64, lot_y: f64) -> Option<(usize, usize)> {
     if let Some(i) = drawn_in(world, lot_x, lot_y) {
         let open = &world.slots[i].open;
         for k in 0..open.len() {
@@ -1140,9 +1177,14 @@ fn crosses(h: &HouseWalk, p: (f64, f64), q: (f64, f64), m: f64) -> bool {
 
 // The next point on the way from p to q round the outside of a house: q itself, or a corner of it.
 fn round_the_house(h: &HouseWalk, p: (f64, f64), q: (f64, f64), r: f64) -> (f64, f64) {
+    way_round(h, p, q, r).0
+}
+
+// The same, and how long the way round is.
+fn way_round(h: &HouseWalk, p: (f64, f64), q: (f64, f64), r: f64) -> ((f64, f64), f64) {
     let solid = r * 0.7;
     if !crosses(h, p, q, solid) {
-        return q;
+        return (q, flat(p.0, p.1, q.0, q.1));
     }
     let m = r + 16.0;
     let corners = [(h.a0 - m, h.f0 - m), (h.a1 + m, h.f0 - m), (h.a1 + m, h.f1 + m), (h.a0 - m, h.f1 + m)];
@@ -1173,7 +1215,7 @@ fn round_the_house(h: &HouseWalk, p: (f64, f64), q: (f64, f64), r: f64) -> (f64,
             go = c;
         }
     }
-    go
+    (go, if best < FOREVER { best } else { flat(p.0, p.1, q.0, q.1) })
 }
 
 // The storey of a house that feet at z stand on.
@@ -1625,6 +1667,735 @@ pub(crate) fn route(graphs: &mut Vec<Graph>, graph_tick: &mut u32, world: &World
     (w.0, w.1, true)
 }
 
+// ---- a crowd before a house (survival::siege) ------------------------------------------------------------------------------
+
+// A way into a house as it stands now.
+#[derive(Clone, Copy)]
+struct Entry {
+    way: u8,
+    cut: Cut,            // the doorway, the window or the hole
+    blows: f64,          // what it still bears
+    mid: f64,            // its middle along its face (Place::at),
+    half: f64,           // and half of how wide it is there
+    first: (f64, f64),   // before it, in the house's frame,
+    second: (f64, f64),  // and beyond it,
+    inside: (f64, f64),  // where one who has come through it stands
+    door: Option<usize>, // the shut door in it
+    stuff: u8,           // what a length of wall is of
+}
+
+// The ways into one house in this step.
+struct Ways {
+    slot: usize,
+    house: usize,
+    list: Vec<Entry>,
+}
+
+// Whether there is room on both sides of a window or of a column of a house's wall, and where one stands behind it. To find that out costs more than
+// all else about the ways in, and it hardly changes, so it is kept for ROOM_KEPT seconds.
+struct Behind {
+    way: u8,
+    lot: (f64, f64),
+    side: i32,
+    lo: f64,
+    at: Option<(f64, f64)>,
+}
+
+struct RoomsKept {
+    list: Vec<Behind>,
+    left: f64, // how much longer they are kept
+}
+
+impl RoomsKept {
+    fn step(&mut self, dt: f64) {
+        if !self.list.is_empty() {
+            self.left -= dt;
+            if self.left <= 0.0 {
+                self.list.clear();
+            }
+        }
+    }
+
+    fn find(&self, way: u8, h: &HouseWalk, c: &Cut) -> Option<Option<(f64, f64)>> {
+        let lot = (h.spec.lcx, h.spec.lcy);
+        self.list.iter().find(|q| q.way == way && q.lot == lot && q.side == c.side as i32 && q.lo == c.lo).map(|q| q.at)
+    }
+
+    fn keep(&mut self, way: u8, h: &HouseWalk, c: &Cut, at: Option<(f64, f64)>) {
+        if self.list.is_empty() {
+            self.left = ROOM_KEPT;
+        }
+        self.list.push(Behind { way: way, lot: (h.spec.lcx, h.spec.lcy), side: c.side as i32, lo: c.lo, at: at });
+    }
+
+    fn mix(&self, m: &mut Mix) {
+        if self.list.is_empty() {
+            return;
+        }
+        m.long(self.left);
+        for q in self.list.iter() {
+            m.int(q.way as i64);
+            m.long(q.lot.0);
+            m.long(q.lot.1);
+            m.int(q.side as i64);
+            m.long(q.lo);
+            let at = q.at.unwrap_or((0.0, 0.0));
+            m.int(q.at.is_some() as i64);
+            m.long(at.0);
+            m.long(at.1);
+        }
+    }
+}
+
+const ROOM_KEPT: f64 = 1.0;
+
+// How many have chosen one way, and how many of them are at it.
+struct Crowd {
+    place: Place,
+    there: u32,
+    near: u32,
+}
+
+// How one stands at the way in that it keeps to.
+#[derive(Clone, Copy)]
+struct At {
+    slot: usize,
+    house: usize,
+    entry: Entry,
+    near: bool,
+    rank: u32,   // of those at it, how many are nearer
+    behind: u32, // how many of them wait behind the front row
+}
+
+// A house that is at a siege, from step to step: what held at it, and whither the crowd is called since something gave way.
+struct Watch {
+    lot_x: f64,
+    lot_y: f64,
+    shut: Vec<(u8, u8, f64)>, // the doors and windows that still bore blows
+    holes: Vec<(u8, f64)>,
+    call: Place,      // what gave way last,
+    spot: (f64, f64), // where that is in the world,
+    left: f64,        // and for how long yet whoever is at the house goes there
+}
+
+pub(crate) struct Siege {
+    watch: Vec<Watch>,
+    ways: Vec<Ways>,
+    room: RoomsKept,
+    crowds: Vec<Crowd>,
+    rank: Vec<u32>, // of each zombie of the list, at its way in
+    orders: Vec<Order>, // and what the course of a siege tells it (survive_course.rs)
+    blows: Vec<(WallHit, f64, (f64, f64), (f64, f64))>, // of this step on walls: the piece, how much of it, the way it is pushed in, the house's lot
+    fences: Vec<(Obstacle, u8, f64, (f64, f64))>, // and on fences and hedges: which, of what, how much of it, and the way
+}
+
+impl Siege {
+    fn new() -> Siege {
+        Siege { watch: Vec::new(), ways: Vec::new(), room: RoomsKept { list: Vec::new(), left: 0.0 }, crowds: Vec::new(), rank: Vec::new(), orders: Vec::new(), blows: Vec::new(), fences: Vec::new() }
+    }
+
+    fn crowd(&mut self, p: &Place) -> usize {
+        for c in 0..self.crowds.len() {
+            if self.crowds[c].place.same(p) {
+                return c;
+            }
+        }
+        self.crowds.push(Crowd { place: *p, there: 0, near: 0 });
+        self.crowds.len() - 1
+    }
+
+    fn mix(&self, m: &mut Mix) {
+        self.room.mix(m);
+        for w in self.watch.iter() {
+            m.long(w.lot_x);
+            m.long(w.lot_y);
+            for s in w.shut.iter() {
+                m.int(s.0 as i64);
+                m.int(s.1 as i64);
+                m.long(s.2);
+            }
+            for h in w.holes.iter() {
+                m.int(h.0 as i64);
+                m.long(h.1);
+            }
+            m.long(w.left);
+        }
+    }
+}
+
+// The point `out` from the face `side` of the house (as Cut::side), `at` along it.
+fn face_point(h: &HouseWalk, side: u8, at: f64, out: f64) -> (f64, f64) {
+    if side == 0 {
+        (at, h.f0 - out)
+    } else if side == 1 {
+        (at, h.f1 + out)
+    } else if side == 2 {
+        (h.a0 - out, at)
+    } else {
+        (h.a1 + out, at)
+    }
+}
+
+// Where (a, f) is from a way in: along its face from the middle, and out from the face.
+fn off_way(h: &HouseWalk, e: &Entry, p: (f64, f64)) -> (f64, f64) {
+    let side = e.cut.side;
+    let along = if side < 2 { p.0 } else { p.1 };
+    let out = if side == 0 { h.f0 - p.1 } else if side == 1 { p.1 - h.f1 } else if side == 2 { h.a0 - p.0 } else { p.0 - h.a1 };
+    (along - e.mid, out)
+}
+
+fn entry_of(way: u8, c: &Cut, blows: f64, door: Option<usize>) -> Entry {
+    let (first, second) = door_points(c, wall_radius(foe::WALKER) + 8.0);
+    Entry { way: way, cut: *c, blows: blows, mid: (c.lo + c.hi) * 0.5, half: (c.hi - c.lo) * 0.5, first: first, second: second, inside: second, door: door, stuff: 0 }
+}
+
+// The doors, the windows that can be climbed and the holes of house `k` in `slot`.
+fn openings(world: &World, slot: usize, k: usize, room: &mut RoomsKept, scratch: &mut Vec<Obstacle>, out: &mut Vec<Entry>) {
+    let h = &world.slots[slot].open[k];
+    for n in 0..h.passages() {
+        let c = h.passage(n);
+        if c.door && c.side >= 0 && c.floor == 0 {
+            let (blows, door) = world.door_bears(slot, k, &c);
+            out.push(entry_of(if n < h.cuts.len() { siege::DOOR } else { siege::HOLE }, &c, blows, door));
+        }
+    }
+    for n in 0..h.cuts.len() {
+        let c = h.cuts[n];
+        if c.door || c.side < 0 || c.floor != 0 {
+            continue;
+        }
+        let inside = match room.find(siege::WINDOW, h, &c) {
+            Some(at) => at,
+            None => {
+                let at = world.sill_toll(h, &c, false, wall_radius(foe::WALKER), scratch).map(|(_toll, at)| to_local(&h.spec, at[0], at[1]));
+                room.keep(siege::WINDOW, h, &c, at);
+                at
+            }
+        };
+        if let Some(inside) = inside {
+            let mut e = entry_of(siege::WINDOW, &c, world.boards_bear(h, &c), None);
+            e.inside = inside;
+            out.push(e);
+        }
+    }
+}
+
+// The lengths of wall of house `k` in `slot` that a crowd may break through: of each the column that is beaten, the one of which least is left. Only
+// where the hole will be a way: the ground outside no more than a step below, and room to stand behind it.
+fn walls(world: &World, slot: usize, k: usize, room: &mut RoomsKept, scratch: &mut Vec<Obstacle>, out: &mut Vec<Entry>) {
+    let h = &world.slots[slot].open[k];
+    let stuff = match breakwall::outer_stuff(&h.spec) {
+        Some(s) => s,
+        None => return,
+    };
+    let bears = match siege::wall_bears(stuff, true) {
+        Some(b) => b,
+        None => return,
+    };
+    let mut lengths: Vec<Length> = Vec::new();
+    h.lengths(siege::LENGTH, &mut lengths);
+    let (r, floor) = (wall_radius(foe::WALKER), h.floor_z(0));
+    for l in lengths.iter() {
+        let mut pick: Option<Entry> = None;
+        for n in 0..l.n {
+            let col = l.cols[n];
+            let left = (world.piece_left(h, &h.column_piece(&col, 0)) + world.piece_left(h, &h.column_piece(&col, 1))) * bears;
+            if col.hi - col.lo < breakwall::WAY_WIDE || pick.map_or(false, |e| e.blows <= left) {
+                continue;
+            }
+            let mut e = entry_of(siege::WALL, &col, left, None);
+            let at = match room.find(siege::WALL, h, &col) {
+                Some(at) => at,
+                None => {
+                    let out_there = to_world(&h.spec, e.first.0, e.first.1);
+                    let (mut x, mut y) = to_world(&h.spec, e.second.0, e.second.1);
+                    let fits = floor - world.footing(out_there.0, out_there.1) <= STEP_UP - 1.0 && !world.collide_circle(&mut x, &mut y, r, floor, scratch);
+                    let at = if fits { Some(e.second) } else { None };
+                    room.keep(siege::WALL, h, &col, at);
+                    at
+                }
+            };
+            if at.is_none() {
+                continue;
+            }
+            e.stuff = stuff;
+            e.mid = (l.cols[0].lo + l.cols[l.n - 1].hi) * 0.5;
+            e.half = (l.cols[l.n - 1].hi - l.cols[0].lo) * 0.5;
+            pick = Some(e);
+        }
+        // (one that is through already is a hole)
+        if let Some(e) = pick.filter(|e| e.blows > 0.0) {
+            out.push(e);
+        }
+    }
+}
+
+impl Survival {
+    // Before the zombies take their steps: who is bound for which way into a house, and who of them is in front.
+    fn siege_tally(&mut self, world: &World, dt: f64) {
+        self.siege_watch(world, dt);
+        let s = &mut self.foes.siege;
+        s.orders.clear();
+        if let Some(c) = self.course.as_ref().filter(|c| !c.rules.followed) {
+            for z in self.foes.list.iter() {
+                s.orders.push(match c.member(z.id) {
+                    // (none goes after one who slipped out unnoticed: he is still in there for all they know)
+                    Some(i) if z.alive() => Order { kind: if c.home { c.members[i].order } else { survive_course::WAIT }, x: c.members[i].post.0, y: c.members[i].post.1 },
+                    _ => Order::none(),
+                });
+            }
+        }
+        s.crowds.clear();
+        s.rank.clear();
+        let mut at: Vec<(usize, f64, usize)> = Vec::new();
+        for (i, z) in self.foes.list.iter().enumerate() {
+            s.rank.push(u32::MAX);
+            if !z.alive() || z.siege.way == siege::NONE {
+                continue;
+            }
+            let c = s.crowd(&z.siege);
+            s.crowds[c].there += 1;
+            if let Some((slot, k)) = open_house(world, z.siege.lot_x, z.siege.lot_y) {
+                let h = &world.slots[slot].open[k];
+                let p = face_point(h, z.siege.side, z.siege.at, 0.0);
+                let q = to_local(&h.spec, z.x, z.y);
+                let d = flat(p.0, p.1, q.0, q.1);
+                if d <= siege::NEAR {
+                    s.crowds[c].near += 1;
+                    at.push((c, d, i));
+                }
+            }
+        }
+        // the nearest of each way first
+        at.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)).then(a.2.cmp(&b.2)));
+        let mut rank = 0;
+        for n in 0..at.len() {
+            rank = if n > 0 && at[n - 1].0 == at[n].0 { rank + 1 } else { 0 };
+            s.rank[at[n].2] = rank;
+        }
+    }
+
+    // What gave way at the houses that are at a siege since the step before: everybody at such a house chooses anew, and those near the breach
+    // go there for a while.
+    fn siege_watch(&mut self, world: &World, dt: f64) {
+        self.foes.siege.ways.clear();
+        self.foes.siege.room.step(dt);
+        for w in self.foes.siege.watch.iter_mut() {
+            w.left = (w.left - dt).max(0.0);
+        }
+        let mut lots: Vec<(f64, f64)> = Vec::new();
+        let called = self.foes.siege.watch.iter().filter(|w| w.left > 0.0).map(|w| (w.lot_x, w.lot_y));
+        for lot in self.foes.list.iter().filter(|z| z.alive() && z.siege.way != siege::NONE).map(|z| (z.siege.lot_x, z.siege.lot_y)).chain(called) {
+            if !lots.contains(&lot) {
+                lots.push(lot);
+            }
+        }
+        self.foes.siege.watch.retain(|w| lots.contains(&(w.lot_x, w.lot_y)));
+        for &(lot_x, lot_y) in lots.iter() {
+            let (slot, house) = match open_house(world, lot_x, lot_y) {
+                Some(v) => v,
+                None => continue,
+            };
+            let n = self.siege_ways(world, slot, house);
+            let h = &world.slots[slot].open[house];
+            let list = &self.foes.siege.ways[n].list;
+            let shut: Vec<(u8, u8, f64)> = list.iter().filter(|e| e.way != siege::WALL && e.blows > 0.0).map(|e| (e.way, e.cut.side as u8, e.mid)).collect();
+            let holes: Vec<(u8, f64)> = list.iter().filter(|e| e.way == siege::HOLE).map(|e| (e.cut.side as u8, e.mid)).collect();
+            let w = match self.foes.siege.watch.iter().position(|w| w.lot_x == lot_x && w.lot_y == lot_y) {
+                Some(w) => w,
+                None => {
+                    self.foes.siege.watch.push(Watch { lot_x: lot_x, lot_y: lot_y, shut: shut, holes: holes, call: Place::none(), spot: (0.0, 0.0), left: 0.0 });
+                    continue;
+                }
+            };
+            let old = &mut self.foes.siege.watch[w];
+            let gave = list.iter().find(|e| {
+                let (side, mid) = (e.cut.side as u8, e.mid);
+                e.way != siege::WALL && e.blows <= 0.0 && old.shut.iter().any(|s| s.0 == e.way && s.1 == side && (s.2 - mid).abs() < 8.0)
+                    || e.way == siege::HOLE && !old.holes.iter().any(|o| o.0 == side && (o.1 - mid).abs() < 8.0)
+            });
+            old.shut = shut;
+            old.holes = holes;
+            if let Some(e) = gave {
+                let p = face_point(h, e.cut.side as u8, e.mid, 0.0);
+                old.call = Place { way: e.way, lot_x: lot_x, lot_y: lot_y, side: e.cut.side as u8, at: e.mid, ..Place::none() };
+                old.spot = to_world(&h.spec, p.0, p.1);
+                old.left = siege::CALL_FOR;
+                for z in self.foes.list.iter_mut() {
+                    if z.siege.way != siege::NONE && z.siege.same_house(lot_x, lot_y) {
+                        z.siege.way = siege::NONE;
+                    }
+                }
+            }
+        }
+    }
+
+    // The breach that zombie `z` is called to, of ways `w` of the house: the one that gave way there lately, if it is near enough, can get through
+    // there and gets on from behind it.
+    fn siege_called(&mut self, world: &World, z: &Zombie, w: usize, prey: &Prey) -> Option<Entry> {
+        let (slot, house) = (self.foes.siege.ways[w].slot, self.foes.siege.ways[w].house);
+        let h = &world.slots[slot].open[house];
+        let call = self.foes.siege.watch.iter().find(|c| c.left > 0.0 && c.lot_x == h.spec.lcx && c.lot_y == h.spec.lcy)?;
+        if flat(z.x, z.y, call.spot.0, call.spot.1) > siege::CALL_FAR {
+            return None;
+        }
+        let place = call.call;
+        let e = self.foes.siege.ways[w].list.iter().find(|e| place.same(&Place { way: e.way, side: e.cut.side as u8, at: e.mid, ..place })).copied()?;
+        let goal = on_the_storey(h, 0, to_local(&h.spec, prey.x, prey.y), prey.z);
+        if e.way == siege::WINDOW && z.kind == foe::BRUTE || e.way != siege::DOOR && !self.foes.rooms.joined(h, 0, e.inside, goal) {
+            return None;
+        }
+        Some(e)
+    }
+
+    // The ways into a house, looked up once a step.
+    fn siege_ways(&mut self, world: &World, slot: usize, house: usize) -> usize {
+        for n in 0..self.foes.siege.ways.len() {
+            let w = &self.foes.siege.ways[n];
+            if w.slot == slot && w.house == house {
+                return n;
+            }
+        }
+        let mut list: Vec<Entry> = Vec::new();
+        openings(world, slot, house, &mut self.foes.siege.room, &mut self.scratch, &mut list);
+        walls(world, slot, house, &mut self.foes.siege.room, &mut self.scratch, &mut list);
+        self.foes.siege.ways.push(Ways { slot: slot, house: house, list: list });
+        self.foes.siege.ways.len() - 1
+    }
+
+    // May one that is told this by a siege's course take way `e` of a house: one that tries goes where none has been, and an assault goes for the
+    // few ways it has picked, and for whatever is open.
+    fn siege_picks(&self, told: u8, z: &Zombie, place: &Place, e: &Entry) -> bool {
+        match &self.course {
+            // (one that tries goes to what there is something to beat on, and keeps to what it went up to)
+            Some(c) if told == survive_course::TRY => e.blows > 0.0 && (z.siege.same(place) || !c.tried.iter().any(|t| t.same(place))),
+            Some(c) if told == survive_course::STORM => c.storm.is_empty() || e.way == siege::HOLE || e.blows <= 0.0 || c.storm.iter().any(|t| t.same(place)),
+            _ => true,
+        }
+    }
+
+    // The `n` cheapest ways into the house of a lot for those who come from `from` to one at `to`, as if nobody stood at any.
+    pub(crate) fn siege_cheapest(&mut self, world: &World, lot: (f64, f64), from: (f64, f64), to: (f64, f64, f64), n: usize) -> Vec<Place> {
+        let (slot, house) = match open_house(world, lot.0, lot.1) {
+            Some(v) => v,
+            None => return Vec::new(),
+        };
+        let w = self.siege_ways(world, slot, house);
+        let h = &world.slots[slot].open[house];
+        let p = to_local(&h.spec, from.0, from.1);
+        let q = to_local(&h.spec, to.0, to.1);
+        let goal = on_the_storey(h, 0, q, to.2);
+        let mut all: Vec<(f64, usize)> = Vec::new();
+        for (k, e) in self.foes.siege.ways[w].list.iter().enumerate() {
+            if e.way == siege::WALL && siege::wall_bears(e.stuff, false).is_none() {
+                continue;
+            }
+            let walk = flat(p.0, p.1, e.first.0, e.first.1) + flat(e.second.0, e.second.1, q.0, q.1);
+            all.push((siege::price(walk, e.blows, e.way, 0), k));
+        }
+        all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        let mut out: Vec<Place> = Vec::new();
+        for &(_cost, k) in all.iter() {
+            if out.len() >= n {
+                break;
+            }
+            let e = self.foes.siege.ways[w].list[k];
+            if e.way == siege::DOOR || self.foes.rooms.joined(h, 0, e.inside, goal) {
+                out.push(Place { way: e.way, lot_x: lot.0, lot_y: lot.1, side: e.cut.side as u8, at: e.mid, ..Place::none() });
+            }
+        }
+        out
+    }
+
+    // Which way into the house zombie `z` takes now, of ways `w`: the cheapest (survival::siege::price), None if it has none. `told`: what a
+    // siege's course tells it; with no way it may take under that, it chooses as ever.
+    fn siege_choose(&mut self, world: &World, z: &Zombie, w: usize, prey: &Prey, told: u8) -> Option<Entry> {
+        let (slot, house) = (self.foes.siege.ways[w].slot, self.foes.siege.ways[w].house);
+        let h = &world.slots[slot].open[house];
+        let p = to_local(&h.spec, z.x, z.y);
+        let q = to_local(&h.spec, prey.x, prey.y);
+        let goal = on_the_storey(h, 0, q, prey.z);
+        let brute = z.kind == foe::BRUTE;
+        // the doors, windows and holes as they come, then the lengths of wall from the nearest on
+        let mut order: Vec<(f64, usize)> = Vec::new();
+        for (n, e) in self.foes.siege.ways[w].list.iter().enumerate() {
+            if e.way == siege::WALL && siege::wall_bears(e.stuff, brute).is_none() || e.way == siege::WINDOW && brute {
+                continue;
+            }
+            order.push((if e.way == siege::WALL { flat(p.0, p.1, e.first.0, e.first.1) } else { -1.0 }, n));
+        }
+        order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        let mut best = FOREVER;
+        let mut pick = None;
+        let mut lengths = 0;
+        for &(_far, n) in order.iter() {
+            let e = self.foes.siege.ways[w].list[n];
+            if e.way == siege::WALL && lengths >= siege::LENGTHS {
+                break;
+            }
+            let place = Place { way: e.way, lot_x: h.spec.lcx, lot_y: h.spec.lcy, side: e.cut.side as u8, at: e.mid, ..Place::none() };
+            if !self.siege_picks(told, z, &place, &e) {
+                continue;
+            }
+            // (itself it does not count)
+            let there = self.foes.siege.crowds.iter().find(|c| c.place.same(&place)).map_or(0, |c| c.there);
+            let there = there.saturating_sub(z.siege.same(&place) as u32);
+            let walk = flat(p.0, p.1, e.first.0, e.first.1) + flat(e.second.0, e.second.1, q.0, q.1);
+            let cost = siege::price(walk, e.blows, e.way, there);
+            // (no way on from behind it: nobody takes it, nor breaks into a cupboard. Doors are taken as they come, as ever)
+            let dear = cost >= best;
+            if e.way == siege::WALL {
+                if !self.foes.rooms.joined(h, 0, e.inside, goal) {
+                    continue;
+                }
+                lengths += 1;
+            } else if !dear && e.way != siege::DOOR && !self.foes.rooms.joined(h, 0, e.inside, goal) {
+                continue;
+            }
+            if !dear {
+                best = cost;
+                pick = Some(e);
+            }
+        }
+        if pick.is_none() && told != survive_course::NONE {
+            return self.siege_choose(world, z, w, prey, survive_course::NONE);
+        }
+        pick
+    }
+
+    // The way into the house `(slot, house)` of its quarry that zombie `i` (the copy `z`) keeps to, or chooses now, and how it stands there. None:
+    // it goes as ever (route), being in a house, or there being no way to take.
+    fn siege_step(&mut self, world: &World, i: usize, z: &mut Zombie, prey: &Prey, (slot, house): (usize, usize), dt: f64) -> Option<At> {
+        let order = self.foes.siege.orders.get(i).map_or(survive_course::NONE, |o| o.kind);
+        let h = &world.slots[slot].open[house];
+        let (lot_x, lot_y) = (h.spec.lcx, h.spec.lcy);
+        if h.indoors(z.x, z.y, z.z + 30.0) {
+            z.siege.way = siege::NONE;
+            return None;
+        }
+        if z.siege.way != siege::NONE && !z.siege.same_house(lot_x, lot_y) {
+            z.siege.way = siege::NONE;
+        }
+        // (who is in another house gets out of that one first)
+        if z.siege.way == siege::NONE && house_at(world, z.x, z.y, z.z).is_some() {
+            return None;
+        }
+        let w = self.siege_ways(world, slot, house);
+        let p = to_local(&h.spec, z.x, z.y);
+        let mut mine = None;
+        if z.siege.way != siege::NONE {
+            let place = z.siege;
+            mine = self.foes.siege.ways[w].list.iter().find(|e| place.same(&Place { way: e.way, side: e.cut.side as u8, at: e.mid, ..place })).copied();
+        }
+        let mut rank = self.foes.siege.rank.get(i).copied().unwrap_or(u32::MAX);
+        let mut behind = 0;
+        let mut anew = false; // it chooses again
+        // (one that is up to try goes its own way, whoever calls)
+        let called = if order == survive_course::TRY { None } else { self.siege_called(world, z, w, prey) };
+        if let Some(e) = mine {
+            let row = siege::room(e.way);
+            behind = self.foes.siege.crowds.iter().find(|c| c.place.same(&z.siege)).map_or(0, |c| c.near.saturating_sub(row));
+            let o = face_point(h, e.cut.side as u8, e.mid, 0.0);
+            if flat(p.0, p.1, o.0, o.1) > siege::NEAR {
+                if z.act == Move::Free && z.siege.held_up(way_round(h, p, e.first, wall_radius(z.kind)).1, dt) {
+                    anew = true;
+                    z.siege.again = false;
+                }
+                z.siege.waited = 0.0;
+            } else if rank != u32::MAX && rank >= row {
+                // behind a full front row, and not needed to push: once more it looks for another
+                if behind > siege::NEEDED && !z.siege.again {
+                    z.siege.waited += dt;
+                    if z.siege.waited >= siege::PATIENCE {
+                        anew = true;
+                        z.siege.again = true;
+                    }
+                }
+            } else {
+                z.siege.waited = 0.0;
+            }
+        }
+        // (a call takes it from what it was at, and holds it there)
+        let turns = called.map_or(false, |c| !z.siege.same(&Place { way: c.way, side: c.cut.side as u8, at: c.mid, ..z.siege }));
+        if mine.is_none() || anew || turns {
+            let chosen = match called.or_else(|| self.siege_choose(world, z, w, prey, order)) {
+                Some(e) => e,
+                None => {
+                    z.siege.way = siege::NONE;
+                    return None;
+                }
+            };
+            let place = Place { way: chosen.way, lot_x: lot_x, lot_y: lot_y, side: chosen.cut.side as u8, at: chosen.mid, best: FOREVER, again: z.siege.again && anew, holler: z.siege.holler, ..Place::none() };
+            let moved = !z.siege.same(&place);
+            if moved && z.siege.way != siege::NONE {
+                let c = self.foes.siege.crowd(&z.siege);
+                self.foes.siege.crowds[c].there = self.foes.siege.crowds[c].there.saturating_sub(1);
+            }
+            let c = self.foes.siege.crowd(&place);
+            if moved {
+                // those who choose after it see it there
+                let o = face_point(h, place.side, place.at, 0.0);
+                self.foes.siege.crowds[c].there += 1;
+                rank = self.foes.siege.crowds[c].near;
+                if flat(p.0, p.1, o.0, o.1) <= siege::NEAR {
+                    self.foes.siege.crowds[c].near += 1;
+                }
+                behind = self.foes.siege.crowds[c].near.saturating_sub(siege::room(place.way));
+                z.way_t = 0.0;
+            }
+            z.siege = place;
+            mine = Some(chosen);
+        }
+        let e = mine?;
+        let o = face_point(h, e.cut.side as u8, e.mid, 0.0);
+        let near = flat(p.0, p.1, o.0, o.1) <= siege::NEAR;
+        Some(At { slot: slot, house: house, entry: e, near: near, rank: rank, behind: behind })
+    }
+}
+
+impl Survival {
+    // Zombie `z` at its way in, wanting to go (wx, wy) by `wants` and having got `gone` of it, `d` from its quarry. True if that way is what it is
+    // at: it beats on what is in it, or waits behind those who do.
+    fn siege_strikes(&mut self, world: &World, z: &mut Zombie, a: &At, (wx, wy, wants, gone): (f64, f64, f64, f64), d: f64, dt: f64) -> bool {
+        let h = &world.slots[a.slot].open[a.house];
+        let e = &a.entry;
+        // (nothing in it: it is walked through, or climbed, as ever)
+        if e.blows <= 0.0 {
+            return false;
+        }
+        let r = wall_radius(z.kind);
+        // whoever touches what is in the way is in front, whatever the count says
+        let held = wants > 0.0 && gone < wants * 0.5;
+        let (along, out) = off_way(h, e, to_local(&h.spec, z.x, z.y));
+        // (behind a full front row: it pushes, and is no less after somebody for it)
+        if a.rank >= siege::room(e.way) {
+            door::bash(&mut z.bash, false, z.kind, self.foes.age, dt);
+            if d <= door::KEEP_RANGE {
+                z.hunt = z.hunt.max(1.0);
+            }
+            return true;
+        }
+        let touching = held && match e.door {
+            Some(n) => world.door_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants, door::BASH_TOUCH, door::BASH_AHEAD).map_or(false, |at| at.slot == a.slot && at.house == a.house && at.n == n),
+            None if e.way == siege::WALL => along.abs() <= e.half && out <= r + door::BASH_TOUCH,
+            None => world.fort_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants).is_some(),
+        };
+        // (the first of them has to touch it; those beside that one reach past its shoulder)
+        if !touching && !(held && a.rank > 0 && along.abs() <= e.half + 30.0 && out <= r + 45.0) {
+            return false;
+        }
+        if d <= door::KEEP_RANGE {
+            z.hunt = z.hunt.max(1.0);
+        }
+        // (and harder for those who push from behind)
+        let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt) * siege::press(a.behind);
+        if damage > 0.0 {
+            match e.door {
+                Some(n) => self.foes.knocks.push((DoorAt { slot: a.slot, house: a.house, n: n }, damage)),
+                None if e.way == siege::WALL => {
+                    // the piece at the height of the chest first, then the one under it
+                    let upper = h.column_piece(&e.cut, 1);
+                    let piece = if world.piece_left(h, &upper) > 0.0 { upper } else { h.column_piece(&e.cut, 0) };
+                    let (from, to) = (to_world(&h.spec, e.first.0, e.first.1), to_world(&h.spec, e.second.0, e.second.1));
+                    let through = flat(from.0, from.1, to.0, to.1).max(1.0);
+                    let way = ((to.0 - from.0) / through, (to.1 - from.1) / through);
+                    if let Some(bears) = siege::wall_bears(e.stuff, z.kind == foe::BRUTE) {
+                        self.foes.siege.blows.push((WallHit { t: 0.0, slot: a.slot, house: a.house, cut: piece, stuff: e.stuff }, damage / bears, way, (h.spec.lcx, h.spec.lcy)));
+                    }
+                }
+                None => {
+                    if let Some(id) = world.boards_at(h, &e.cut, z.x, z.y) {
+                        self.fort.bashes.push((id, damage));
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+impl Survival {
+    // The blows of this step's zombies land on walls, fences and hedges.
+    pub(crate) fn siege_lands(&mut self, world: &mut World) {
+        for n in 0..self.foes.siege.blows.len() {
+            let (m, part, way, lot) = self.foes.siege.blows[n];
+            // (one blow may have broken it, or brought the house down, before the next lands)
+            if world.slots[m.slot].open.get(m.house).map_or(true, |h| (h.spec.lcx, h.spec.lcy) != lot) || world.wall_gone(&m) {
+                continue;
+            }
+            let h = &world.slots[m.slot].open[m.house];
+            let mid = (m.cut.lo + m.cut.hi) * 0.5;
+            let across = (m.cut.t0 + m.cut.t1) * 0.5;
+            let (x, y) = if m.cut.along_i { to_world(&h.spec, mid, across) } else { to_world(&h.spec, across, mid) };
+            let at = (m.cut.z0 + m.cut.z1) * 0.5;
+            self.foes.noise(x, y, h.floor_z(0), door::THUD);
+            self.event(EventKind::Chop, x, y, at, m.stuff as f64);
+            let _ = self.harm(world, Harmed::Wall(m, way), part, By::Zombie);
+        }
+        self.foes.siege.blows.clear();
+        for n in 0..self.foes.siege.fences.len() {
+            let (o, stuff, part, way) = self.foes.siege.fences[n];
+            // (the same: another may have had it down in this very step)
+            if !world.has_thing(&o) {
+                continue;
+            }
+            self.foes.noise(o.x, o.y, o.z0, door::THUD);
+            self.event(EventKind::Chop, o.x, o.y, (o.z0 + o.top) * 0.5, stuff as f64);
+            let _ = self.harm(world, Harmed::Things(vec![(o, stuff, 1.0)], way), part, By::Zombie);
+        }
+        self.foes.siege.fences.clear();
+    }
+}
+
+impl World {
+    // The fence, hedge or bench that a zombie at `at` is up against on its way (dx, dy), and what it is made of: what blows can take away.
+    fn fence_ahead(&self, at: [f64; 3], r: f64, dx: f64, dy: f64, scratch: &mut Vec<Obstacle>) -> Option<(Obstacle, u8)> {
+        let mut near = r + door::BASH_TOUCH;
+        let mut found = None;
+        self.standing_near(at[0], at[1], near, scratch);
+        for o in scratch.iter() {
+            if o.kind != KIND_FENCE || !(crate::carbox::breaks(o) || crate::carbox::is_mesh(o)) || !o.blocks_at(at[2]) || at[2] + HEAD < o.z0 {
+                continue;
+            }
+            let (gap, gx, gy) = survive_camp::gap_to(o, at[0], at[1]);
+            if gap > near || (gap > 1.0e-6 && (gx * dx + gy * dy) / gap < door::BASH_AHEAD) {
+                continue;
+            }
+            if let Some((stuff, _size)) = breakwall::stuff_of(o) {
+                near = gap;
+                found = Some((*o, stuff));
+            }
+        }
+        found
+    }
+
+    // Does this thing of the world still stand?
+    fn has_thing(&self, o: &Obstacle) -> bool {
+        let (cx, cy) = ((o.x / 1000.0).floor() as i32, (o.y / 1000.0).floor() as i32);
+        for j in -1..2 {
+            for i in -1..2 {
+                if let Some(n) = self.get(cx + i, cy + j) {
+                    if self.slots[n].obs.iter().any(|t| t.x == o.x && t.y == o.y && t.kind == o.kind) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+// The next point on the way to a way in and through it, in the world.
+fn siege_way(h: &HouseWalk, e: &Entry, p: (f64, f64), r: f64) -> (f64, f64) {
+    let (along, out) = off_way(h, e, p);
+    // (by a length of wall: straight at it, wherever along it one is)
+    let go = if e.way == siege::WALL && along.abs() <= e.half + 20.0 && out >= 0.0 && out <= r + 40.0 {
+        let u = e.mid + along.max(8.0 - e.half).min(e.half - 8.0);
+        if e.cut.along_i { (u, e.second.1) } else { (e.second.0, u) }
+    } else if in_doorway(&e.cut, p.0, p.1) || flat(p.0, p.1, e.first.0, e.first.1) < 14.0 { e.second } else { round_the_house(h, p, e.first, r) };
+    to_world(&h.spec, go.0, go.1)
+}
+
 // ---- population -----------------------------------------------------------------------------------------------------------
 
 // Is (x, y) within `m` of the footprint of a box?
@@ -1659,11 +2430,48 @@ impl Survival {
     }
 }
 
-// The residents of a chunk, by the numbers of population.js: how many by habitat and biome, which kinds, some in the houses, the
-// rest outdoors and clear of them, half of those in a built chunk before a front door. Nobody near (sx, sy), where the life began.
+// What stands in the nine chunks round one and is lived by, outside the settlements: houses with an airfield's buildings, and the posts (foe::LONE_POST).
+fn lone_round(world: &World, cx: i32, cy: i32) -> (u32, u32) {
+    let (mut houses, mut posts) = (0, 0);
+    for dy in -1..2 {
+        for dx in -1..2 {
+            let (x, y) = (cx + dx, cy + dy);
+            let slot = match world.get(x, y) {
+                Some(i) => i,
+                None => continue,
+            };
+            for o in world.slots[slot].obs.iter() {
+                if o.kind != KIND_BOX || !o.house || o.own_cx != x || o.own_cy != y || crate::barn::is(o.civic) {
+                    continue;
+                }
+                if o.civic >= outposts::NUCLEAR && o.civic <= outposts::WATCH {
+                    posts += 1;
+                } else if !sites::of_sites(o.civic) || o.civic == sites::CONTROL || o.civic == sites::HANGAR || o.civic == sites::GATEHOUSE || o.civic == sites::STORE {
+                    houses += 1;
+                }
+            }
+        }
+    }
+    (houses, posts)
+}
+
+// The size of the largest settlement that the point lies in, 0 outside them.
+fn settlement(towns: &[Town], organic: bool, x: f64, y: f64) -> i32 {
+    let mut size = 0;
+    for k in 0..towns.len() {
+        if in_town(&towns[k..k + 1], organic, x, y, 0.0) {
+            size = size.max(towns[k].size);
+        }
+    }
+    size
+}
+
+// The residents of a chunk: how many by the settlement it lies in (foe.rs, "who lives where"), or with `everywhere` by the numbers of
+// population.js, by habitat and biome alone; which kinds, some in the houses, the rest outdoors and clear of them, half of those in a
+// built chunk before a front door. Nobody near (sx, sy), where the life began.
 // Only what is the same however the chunk was streamed is asked of the world: its houses and its ground. `salt`: 0, or a number that a server
 // mixes in and keeps to itself (horde.rs), so that nobody can tell from the seed who lives where.
-pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, out: &mut Vec<Zombie>) {
+pub fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, everywhere: bool, out: &mut Vec<Zombie>) {
     let ox = (cx as f64) * CHUNK;
     let oy = (cy as f64) * CHUNK;
     let mx = ox + CHUNK * 0.5;
@@ -1677,7 +2485,9 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
     let doors = houses.len() as u32;
     let mut towns = Vec::new();
     towns_near(&world.seed, ox, oy, ox + CHUNK, oy + CHUNK, &mut towns);
-    let habitat = foe::habitat(in_town(&towns, world.organic, mx, my, 0.0), doors);
+    let size = settlement(&towns, world.organic, mx, my);
+    let habitat = foe::habitat(size > 0, doors);
+    let biome = biome_at(&world.seed, mx, my);
     let mut key = world.seed.key();
     key.word("residents");
     key.int(cx as i64);
@@ -1686,8 +2496,21 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
         key.int(salt as i64);
     }
     let mut r = MixRng::from_key(&key);
-    let count = foe::resident_count(habitat, biome_at(&world.seed, mx, my), r.next()).min(8) as usize;
-    if count == 0 {
+    let roll = r.next();
+    let count = if everywhere {
+        foe::resident_count(habitat, biome, roll)
+    } else if size > 0 {
+        foe::whole(foe::in_settlement(habitat, size, biome), roll)
+    } else {
+        let (houses, posts) = lone_round(world, cx, cy);
+        foe::whole(foe::in_country(houses, posts, biome), roll)
+    };
+    let count = count.min(if everywhere { 8 } else { SHARED as u32 }) as usize;
+    // Where few live, their numbers begin anywhere: a server brings the killed back by them, a third after another (world/areas, graves.rt).
+    let shift = if everywhere { 0 } else { (r.next() * SHARED as f64) as usize };
+    // (a police station has its two whatever the count says, and some have always been in the bunker, whatever lives on its hill)
+    let deep = world.deep.filter(|d| world.houses && chunk_of(d.at.0) == cx && chunk_of(d.at.1) == cy);
+    if count == 0 && deep.is_none() && !houses.iter().any(|s| s.civic == worldgen::civic::POLICE) {
         return;
     }
     let slot = match world.get(cx, cy) {
@@ -1726,10 +2549,15 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
             duty.push(s);
         }
     }
-    let guards = if duty.is_empty() { 0 } else { foe::ON_DUTY.len() };
+    let mut posts: &[foe::FoeKind] = if duty.is_empty() { &[] } else { &foe::ON_DUTY };
+    if let Some(d) = deep.filter(|_| own.iter().any(|s| s.civic == worldgen::civic::BUNKER_SHED)) {
+        duty = vec![d.house];
+        posts = &foe::IN_BUNKER;
+    }
+    let guards = posts.len();
     for n in 0..guards {
         let s = duty[0];
-        let kind = foe::ON_DUTY[n];
+        let kind = posts[n];
         // the numbers from the top: the others count from below
         let mut z = blank(resident_id(cx, cy, 7 - n), kind, 0.0, 0.0, 0.0, 0.0, foe::pace(kind, fast).0, Mind::Idle, false);
         let (x, y) = to_world(&s, s.door(), s.front_b + 50.0);
@@ -1748,13 +2576,14 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
         out.push(z);
     }
     let count = count.min(8 - guards);
+    let below = SHARED.min(8 - guards); // the numbers that are left to them
     for n in 0..count {
         let roll = r.next();
         let kind = foe::live_kind(if fast { foe::roll_kind(roll) } else { foe::roll_kind_slow(roll) });
         let def = foe::def(kind);
         let (speed, wide) = foe::pace(kind, fast);
         let spread = if kind == foe::WALKER { (r.next() - 0.5) * wide } else { 0.0 };
-        let mut z = blank(resident_id(cx, cy, n), kind, 0.0, 0.0, 0.0, 0.0, speed + spread, Mind::Idle, false);
+        let mut z = blank(resident_id(cx, cy, if everywhere { n } else { (n + shift) % below }), kind, 0.0, 0.0, 0.0, 0.0, speed + spread, Mind::Idle, false);
         z.resident = true;
         let mut placed = false;
         if built && lived.len() > 0 && r.next() < foe::INDOOR_SHARE {
@@ -1855,7 +2684,7 @@ fn spot_in_house(h: &HouseWalk, id: u32) -> Option<(f64, f64, f64)> {
 }
 
 // Gives a waiting one its place on the ground, in its house if that is where it lives. False: not yet, its chunk or its rooms are not there.
-pub(crate) fn come_home(world: &World, z: &mut Zombie) -> bool {
+pub fn come_home(world: &World, z: &mut Zombie) -> bool {
     if z.inside == INDOORS_WAITING {
         match open_house(world, z.lot_x, z.lot_y) {
             Some((i, k)) => {
@@ -1935,7 +2764,7 @@ impl Survival {
                 continue;
             }
             let mut born: Vec<Zombie> = Vec::new();
-            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, &mut born);
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, true, &mut born);
             let at = self.foes.record_at(cx, cy);
             self.foes.records[at].planned = true;
             for mut z in born {
@@ -2031,6 +2860,7 @@ impl Survival {
         let prey = Prey { who: 0, x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot || self.ride.is_some() { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, lying: p.lying, mid: p.lowered(p.z + CHEST, lying::CHEST_UP), light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
         let others = self.foes_others(world, dt);
         self.foes_grid();
+        self.siege_tally(world, dt);
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {
                 self.foe_step(s, world, i, &prey, &others);
@@ -2117,7 +2947,7 @@ impl Survival {
         let mut write = 0;
         for read in 0..self.foes.list.len() {
             let mut z = self.foes.list[read];
-            if z.alive() {
+            if z.alive() && !self.foes.kept {
                 if z.pack {
                     if flat(z.x, z.y, p.x, p.y) > PACK_LOST {
                         continue;
@@ -2181,7 +3011,7 @@ impl Survival {
             }
             let at = self.foes.record_at(cx, cy);
             let mut born: Vec<Zombie> = Vec::new();
-            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, &mut born);
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, false, &mut born);
             self.foes.records[at].planned = true;
             for n in 0..born.len() {
                 self.foes.records[at].waiting.push(born[n]);
@@ -2225,23 +3055,26 @@ impl Survival {
         if !come_home(world, z) {
             return false;
         }
+        // (where it will stand, out of what is in its way there: that is the place to be out of sight)
+        let mut at = *z;
+        step_clear(world, &mut at, &mut self.scratch);
         if !fresh {
-            let d = flat(z.x, z.y, self.player.x, self.player.y);
+            let d = flat(at.x, at.y, self.player.x, self.player.y);
             if d < NEVER_NEAR {
                 return false;
             }
             if d < SEEN_FAR {
                 let eye = s.aim.eye;
-                let vx = z.x - eye[0];
-                let vy = z.y - eye[1];
+                let vx = at.x - eye[0];
+                let vy = at.y - eye[1];
                 let len = ((vx * vx + vy * vy) * (s.aim.look[0] * s.aim.look[0] + s.aim.look[1] * s.aim.look[1])).sqrt();
                 let ahead = len < 1.0e-6 || vx * s.aim.look[0] + vy * s.aim.look[1] > VIEW_COS * len;
-                if ahead && world.sight_blocked(eye, [z.x, z.y, z.z + 40.0], &mut self.scratch).is_none() {
+                if ahead && world.sight_blocked(eye, [at.x, at.y, at.z + 40.0], &mut self.scratch).is_none() {
                     return false;
                 }
             }
         }
-        step_clear(world, z, &mut self.scratch);
+        *z = at;
         true
     }
 
@@ -2265,15 +3098,23 @@ impl Survival {
         let ahead = world_point(&d.state, 1.0, 0.0);
         let fx = ahead.0 - d.state.x;
         let fy = ahead.1 - d.state.y;
+        self.foes_struck((d.state.x, d.state.y, d.z), (fx, fy), speed);
+        if self.npcs.on {
+            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+        }
+    }
+
+    // A car at `at` that points the way (fx, fy) against the zombies in its way (a scene's too: stage.rs).
+    pub(crate) fn foes_struck(&mut self, at: (f64, f64, f64), (fx, fy): (f64, f64), speed: f64) {
         let way = if speed > 0.0 { 1.0 } else { -1.0 };
         for i in 0..self.foes.list.len() {
             let mut z = self.foes.list[i];
-            if !z.alive() || z.car_wait > 0.0 || (z.z - d.z).abs() > 60.0 {
+            if !z.alive() || z.car_wait > 0.0 || (z.z - at.2).abs() > 60.0 {
                 continue;
             }
             let r = foe::def(z.kind).radius;
-            let dx = z.x - d.state.x;
-            let dy = z.y - d.state.y;
+            let dx = z.x - at.0;
+            let dy = z.y - at.1;
             let along = dx * fx + dy * fy;
             let side = -dx * fy + dy * fx;
             if along.abs() > HALF_LENGTH + r || side.abs() > HALF_WIDTH + r {
@@ -2312,8 +3153,24 @@ impl Survival {
             }
             self.foes.list[i] = z;
         }
-        if self.npcs.on {
-            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+    }
+
+    // Every zombie that is up goes for number `who` of the people, or (0) to a place (a scene's order: stage.rs).
+    pub(crate) fn foes_hunt(&mut self, who: u32, at: [f64; 3]) {
+        for z in self.foes.list.iter_mut() {
+            if !z.alive() {
+                continue;
+            }
+            z.goal_x = at[0];
+            z.goal_y = at[1];
+            z.after = who;
+            if who != 0 {
+                z.mind = Mind::Hunt;
+                z.hunt = 30.0;
+            } else {
+                z.mind = Mind::Investigate;
+                z.timer = flat(z.x, z.y, at[0], at[1]) / z.speed.max(1.0) * 2.0;
+            }
         }
     }
 
@@ -2522,6 +3379,34 @@ impl Survival {
         z.legs(dt as f32, if gone > 5.0 { foe_cycles(s.crowd, z.kind, gone.min(z.speed)) } else { 0.0 });
     }
 
+    // The lit pipe bomb that has this one's ear: where it lies. It leaves what it is at for it, unless whom it is after is at its hand (`d` away). One
+    // near enough hears it at one of its looks, and keeps at it until it goes up.
+    fn foe_lured(&mut self, world: &World, z: &Zombie, prey: &Prey, d: f64) -> Option<(f64, f64)> {
+        // (at its hand: near, on its floor, and nothing between)
+        if self.blasts.lit.iter().all(|l| l.kind != blast::PIPE_BOMB) || (prey.alive && d < LURE_KEEPS && (prey.z - z.z).abs() < RISE_LIMIT && self.foes_clear(world, z, prey)) {
+            return None;
+        }
+        let ear = [z.x, z.y, z.z + EYE * foe::def(z.kind).scale];
+        let mut best: Option<(f64, f64, f64)> = None;
+        for k in 0..self.blasts.lit.len() {
+            let l = self.blasts.lit[k];
+            if l.kind != blast::PIPE_BOMB || l.age < LURES_AFTER {
+                continue;
+            }
+            let to = flat(z.x, z.y, l.at[0], l.at[1]);
+            if to >= LURES || best.map_or(false, |b| to >= b.2) {
+                continue;
+            }
+            // (one that makes for it already need not hear it again; it may still be rolling)
+            let at_it = z.mind == Mind::Investigate && flat(z.goal_x, z.goal_y, l.at[0], l.at[1]) < 30.0;
+            if !at_it && (z.look_t > 0.0 || (to > LURES * 0.5 && world.sight_blocked(ear, [l.at[0], l.at[1], l.at[2] + 8.0], &mut self.scratch).is_some())) {
+                continue;
+            }
+            best = Some((l.at[0], l.at[1], to));
+        }
+        best.map(|b| (b.0, b.1))
+    }
+
     // Propagate an alert when a zombie spots the player or begins an attack, waking nearby idle/wandering zombies.
     fn foes_alert(&mut self, world: &World, src: usize, x: f64, y: f64, z_h: f64, tx: f64, ty: f64, radius: f64) {
         let ear_src = [x, y, z_h + EYE];
@@ -2609,6 +3494,14 @@ impl Survival {
                 }
             }
         }
+        // one of a siege knows where the player is, and does what its course says (survive_course.rs)
+        let order = self.foes.siege.orders.get(i).copied().unwrap_or(Order::none());
+        let waits = order.kind == survive_course::WAIT;
+        if order.kind != survive_course::NONE {
+            prey = *player;
+            z.after = 0;
+            z.rest = 0.0;
+        }
         let mut dx = prey.x - z.x;
         let mut dy = prey.y - z.y;
         let mut d = (dx * dx + dy * dy).sqrt();
@@ -2622,6 +3515,7 @@ impl Survival {
             z.act = Move::Free;
             z.sees = false;
             z.after = 0;
+            z.siege.way = siege::NONE;
             self.foe_far(s, world, &mut z);
             self.foes.list[i] = z;
             return;
@@ -2662,12 +3556,19 @@ impl Survival {
         // ---- senses: eyes in turns, ears whenever there is something to hear
         z.look_t -= dt;
         let mut heard: Option<(f64, f64)> = None;
-        if z.rest > 0.0 {
+        // (a pipe bomb that beeps takes both)
+        let lure = self.foe_lured(world, &z, &prey, d);
+        if lure.is_some() {
+            z.sees = false;
+            if z.look_t <= 0.0 {
+                z.look_t += LOOK_EVERY;
+            }
+        } else if z.rest > 0.0 {
             z.sees = false;
         } else {
             if z.look_t <= 0.0 {
                 z.look_t += LOOK_EVERY;
-                if others.len() > 0 && z.act == Move::Free {
+                if others.len() > 0 && z.act == Move::Free && order.kind == survive_course::NONE {
                     prey = self.foes_turns(world, &mut z, prey, player, others);
                     dx = prey.x - z.x;
                     dy = prey.y - z.y;
@@ -2693,10 +3594,10 @@ impl Survival {
         }
         // ---- mind
         // (dawn ends the pack: what it knew for ever it now forgets like anyone)
-        if !z.pack && z.hunt > LONGEST_HUNT {
+        if !z.pack && order.kind == survive_course::NONE && z.hunt > LONGEST_HUNT {
             z.hunt = senses::HUNT_MEMORY;
         }
-        if z.pack && prey.alive && z.mind != Mind::Chase {
+        if (z.pack || order.kind != survive_course::NONE) && prey.alive && z.mind != Mind::Chase && lure.is_none() {
             z.mind = Mind::Hunt;
             z.hunt = FOREVER;
         }
@@ -2706,7 +3607,23 @@ impl Survival {
         let mut brain = Brain { mind: z.mind, goal_x: z.goal_x, goal_y: z.goal_y, timer: z.timer, hunt: z.hunt, face_x: z.face_x, face_y: z.face_y };
         let roll1 = self.foes.rng.next_f32() as f64;
         let roll2 = self.foes.rng.next_f32() as f64;
-        let (mut mx, mut my) = senses::think(&mut brain, z.x, z.y, seen, heard, quarry, z.speed, dt, roll1, roll2);
+        let (mut mx, mut my) = match lure {
+            None => senses::think(&mut brain, z.x, z.y, seen, heard, quarry, z.speed, dt, roll1, roll2),
+            Some(at) => {
+                brain = Brain { mind: Mind::Investigate, goal_x: at.0, goal_y: at.1, timer: senses::INVESTIGATE_NOISE, hunt: 0.0, face_x: z.face_x, face_y: z.face_y };
+                let to = flat(z.x, z.y, at.0, at.1);
+                if to > 1.0e-6 {
+                    brain.face_x = (at.0 - z.x) / to;
+                    brain.face_y = (at.1 - z.y) / to;
+                }
+                // (not all at one distance: they make a ring)
+                if to > LURE_STANDS + 12.0 * (z.id % 3) as f64 {
+                    (brain.face_x * z.speed * dt, brain.face_y * z.speed * dt)
+                } else {
+                    (0.0, 0.0)
+                }
+            }
+        };
         z.mind = brain.mind;
         z.goal_x = brain.goal_x;
         z.goal_y = brain.goal_y;
@@ -2736,8 +3653,31 @@ impl Survival {
             self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: carries, carries: 1.0 });
             self.foes_alert(world, i, z.x, z.y, z.z, prey.x, prey.y, ALERT_NOTICE);
         }
+        // ---- it waits its turn: to its post, and there it faces the house
+        if waits && lure.is_none() {
+            z.goal_x = order.x;
+            z.goal_y = order.y;
+            let to = flat(z.x, z.y, order.x, order.y);
+            let (ux, uy) = if to > POST_NEAR { ((order.x - z.x) / to, (order.y - z.y) / to) } else { (0.0, 0.0) };
+            mx = ux * to.min(z.speed * dt);
+            my = uy * to.min(z.speed * dt);
+            if to <= POST_NEAR {
+                if let Some(c) = &self.course {
+                    let far = flat(z.x, z.y, c.mid.0, c.mid.1).max(1.0);
+                    z.face_x = (c.mid.0 - z.x) / far;
+                    z.face_y = (c.mid.1 - z.y) / far;
+                }
+            } else {
+                z.face_x = ux;
+                z.face_y = uy;
+            }
+        }
+        // (who falls back does not stay to fight)
+        if waits && z.act != Move::Free {
+            z.ready = z.ready.max(WAIT_BITE);
+        }
         // ---- the ladder it makes for, if any
-        let by = self.foe_ladder(world, &z, &prey);
+        let by = if waits { None } else { self.foe_ladder(world, &z, &prey) };
         if let Some((h, _, _, up)) = by {
             if z.act == Move::Free && self.foe_takes_hold(world, i, &z, &h, up) {
                 z.rung = if up { GOES_UP } else { GOES_DOWN };
@@ -2750,7 +3690,8 @@ impl Survival {
         let reach = foe::PLAYER_RADIUS + def.radius + prey.girth;
         let mut lunge = 0.0;
         if z.act == Move::Free {
-            if z.ready <= 0.0 && bites && level && (d < reach || (d <= def.attack.start_range && z.sees)) && self.foes_clear(world, &z, &prey) {
+            // (who falls back does not go out of its way: it bites what it brushes against)
+            if z.ready <= 0.0 && bites && level && (d < reach || (!waits && d <= def.attack.start_range && z.sees)) && self.foes_clear(world, &z, &prey) {
                 z.act = Move::Windup;
                 z.act_t = 0.0;
                 z.moved = 0.0;
@@ -2775,12 +3716,21 @@ impl Survival {
                 z.act = Move::Free;
             }
         }
+        // ---- the way into the house of its quarry that it has chosen, if it hunts somebody indoors (a pipe bomb goes before that, and a ladder)
+        let sieging = (z.mind == Mind::Chase || z.mind == Mind::Hunt) && quarry.is_some() && lure.is_none() && by.is_none() && z.rung == GROUNDED && !waits;
+        let at = match prey.house.filter(|_| sieging) {
+            Some(house) => self.siege_step(world, i, &mut z, &prey, house, dt),
+            None => {
+                z.siege.way = siege::NONE;
+                None
+            }
+        };
         // ---- the way it wants to go
         let mut wading = false;
         let mut held = (0.0, 0.0); // the step it does not take because the player is that near (or behind the door it is at)
         if z.act == Move::Free {
             // one that hunts somebody on another floor has not arrived by standing beneath them
-            let storey_off = by.is_some() || (z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some());
+            let storey_off = by.is_some() || (!waits && z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some());
             if mx * mx + my * my > 0.0 || storey_off {
                 wading = world.footing(z.x, z.y) < world.water(z.x, z.y) - 2.0 && world.house_surface(z.x, z.y, z.z).is_none();
                 let pace = if wading { WADE } else { 1.0 };
@@ -2790,19 +3740,41 @@ impl Survival {
                     my *= pace;
                 } else {
                     let looking = z.mind == Mind::Investigate;
-                    let urgency = if looking {
+                    let urgency = if lure.is_some() {
+                        LURE_HASTE
+                    } else if looking {
                         0.85
                     } else if z.mind == Mind::Chase && z.sees && z.kind == foe::FERAL {
                         1.05
                     } else {
                         1.0
                     };
-                    let tz = if looking { z.z } else { prey.z };
-                    let goal = if looking { house_at(world, z.goal_x, z.goal_y, z.z) } else { prey.house };
+                    let tz = if looking { z.z } else if waits { world.footing(z.goal_x, z.goal_y) } else { prey.z };
+                    let goal = if looking { house_at(world, z.goal_x, z.goal_y, z.z) } else if waits { None } else { prey.house };
+                    // (round the besieged house, not through it)
+                    let round = match &self.course {
+                        Some(c) if waits && house_at(world, z.x, z.y, z.z).is_none() => open_house(world, c.lot().0, c.lot().1),
+                        _ => None,
+                    };
                     // by a house a way point is kept for a moment: finding it takes a few lines of sight
                     let (mut wx, mut wy) = (z.way_x, z.way_y);
                     let routed;
-                    if z.way_t <= 0.0 || flat(z.x, z.y, wx, wy) < 8.0 {
+                    if let Some(a) = &at {
+                        let h = &world.slots[a.slot].open[a.house];
+                        let go = siege_way(h, &a.entry, to_local(&h.spec, z.x, z.y), wall_radius(z.kind));
+                        wx = go.0;
+                        wy = go.1;
+                        routed = true;
+                        z.way_t = 0.0;
+                    } else if let Some((slot, house)) = round {
+                        let h = &world.slots[slot].open[house];
+                        let next = round_the_house(h, to_local(&h.spec, z.x, z.y), to_local(&h.spec, z.goal_x, z.goal_y), wall_radius(z.kind));
+                        let go = to_world(&h.spec, next.0, next.1);
+                        wx = go.0;
+                        wy = go.1;
+                        routed = true;
+                        z.way_t = 0.0;
+                    } else if z.way_t <= 0.0 || flat(z.x, z.y, wx, wy) < 8.0 {
                         let way = match by {
                             Some(l) => ladder_way(&mut self.foes.graphs, &mut self.foes.graph_tick, world, &z, &l),
                             // (on a roof there is nothing to go round)
@@ -2829,7 +3801,7 @@ impl Survival {
                     mx = if to > 0.001 { (wx - z.x) / to * step } else { 0.0 };
                     my = if to > 0.001 { (wy - z.y) / to * step } else { 0.0 };
                     // crowd flanking: fan groups out laterally when approaching outdoors together
-                    if !routed && !looking && (z.mind == Mind::Chase || z.mind == Mind::Hunt) && d > reach * 1.8 && d < 340.0 && self.foes_crowd_nearby(i, &z) {
+                    if !routed && !looking && !waits && (z.mind == Mind::Chase || z.mind == Mind::Hunt) && d > reach * 1.8 && d < 340.0 && self.foes_crowd_nearby(i, &z) {
                         let mut ang = FLANK_ANGLES[(z.id as usize) % FLANK_ANGLES.len()];
                         if z.kind == foe::FERAL {
                             ang *= 1.25;
@@ -2846,7 +3818,7 @@ impl Survival {
                 }
             }
             // near enough to the player: no further
-            if bites && level && d <= reach - foe::PLAYER_OVERLAP && mx * dx + my * dy > 0.0 {
+            if bites && level && !waits && d <= reach - foe::PLAYER_OVERLAP && mx * dx + my * dy > 0.0 {
                 held = (mx, my);
                 mx = 0.0;
                 my = 0.0;
@@ -2937,7 +3909,18 @@ impl Survival {
             let (wx, wy) = if intended > 0.0 { (mx, my) } else { held };
             let wants = (wx * wx + wy * wy).sqrt();
             let mut at_door = false;
-            if wants > 0.0 && gone < wants * 0.5 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            // (who waits out of doors beats on nothing, not on a fence either; inside it breaks out)
+            let after = (z.mind == Mind::Hunt || z.mind == Mind::Chase) && !(waits && house_at(world, z.x, z.y, z.z).is_none());
+            // at the way in it has chosen: the front row beats on what is in it, those behind push and wait
+            if let Some(a) = at.filter(|a| a.near) {
+                at_door = self.siege_strikes(world, &mut z, &a, (wx, wy, wants, gone), d, dt);
+                if at_door && order.kind == survive_course::TRY && z.bash.beating() {
+                    if let Some(c) = self.course.as_mut() {
+                        c.beats.push((z.id, z.siege, a.entry.blows));
+                    }
+                }
+            }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && after {
                 if let Some(at) = world.door_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants, door::BASH_TOUCH, door::BASH_AHEAD) {
                     at_door = true;
                     if d <= door::KEEP_RANGE {
@@ -2949,7 +3932,7 @@ impl Survival {
                     }
                 }
             }
-            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.blocks.any() && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.blocks.any() && after {
                 // the same with what the player has built, once there was no way round it
                 let met = world.blocks.ahead(z.x, z.y, z.z, r, wx / wants, wy / wants);
                 if met.is_some() {
@@ -2967,7 +3950,7 @@ impl Survival {
                     }
                 }
             }
-            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.doors.forts.len() > 0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.doors.forts.len() > 0 && after {
                 // and with a patch in a wall or the boards over a window, at once: that is where the way led, as to a door
                 if let Some(id) = world.fort_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants) {
                     at_door = true;
@@ -2980,7 +3963,7 @@ impl Survival {
                     }
                 }
             }
-            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.blocks.camp.len() > 0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.blocks.camp.len() > 0 && after {
                 // and with a crate, a barrel or a bench, once there was no way round it
                 let met = world.camp_ahead([z.x, z.y, z.z], r, wx / wants, wy / wants);
                 if met.is_some() {
@@ -2997,12 +3980,37 @@ impl Survival {
                     }
                 }
             }
-            if !at_door && wants > 0.0 && gone < wants * 0.5 && z.kind != foe::BRUTE && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && after {
+                // and with a garden's fence or hedge (as long as the world takes changes: fire needs them too)
+                let met = world.fence_ahead([z.x, z.y, z.z], r, wx / wants, wy / wants, &mut self.scratch);
+                if met.is_some() {
+                    z.kept += dt;
+                }
+                if let Some((o, stuff)) = met.filter(|_o| z.kept > building::TRIES && world.changes_left() > blaze::SPARE) {
+                    at_door = true;
+                    if d <= door::KEEP_RANGE {
+                        z.hunt = z.hunt.max(1.0);
+                    }
+                    let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                    if let Some(bears) = siege::wall_bears(stuff, z.kind == foe::BRUTE).filter(|_b| damage > 0.0) {
+                        self.foes.siege.fences.push((o, stuff, damage / bears, (wx / wants, wy / wants)));
+                    }
+                }
+            }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && z.kind != foe::BRUTE && after {
                 // and under a window it climbs, or waits its turn
                 if let Some(l) = world.sill_ahead([z.x, z.y, z.z], r, wx / wants, wy / wants, prey.house, &mut self.scratch) {
                     at_door = true;
                     self.foe_takes_sill(i, &mut z, l);
                 }
+            }
+            // who beats on something at its way into a house calls those about who have nothing better to do
+            if z.siege.holler > 0.0 {
+                z.siege.holler -= dt;
+            }
+            if at_door && at.map_or(false, |a| a.near) && z.bash.beating() && z.siege.holler <= 0.0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: siege::HOLLER, carries: 1.0 });
+                z.siege.holler = siege::HOLLER_EVERY;
             }
             if !at_door && z.kept > 0.0 {
                 z.kept = (z.kept - dt * 0.4).max(0.0);
@@ -3014,7 +4022,7 @@ impl Survival {
                 // what it wants is out in the water: it stands at the shore for a while, then loses interest (seen or not)
                 z.stuck = 0.0;
                 z.idle += dt;
-                if z.idle > GIVE_UP && !z.pack {
+                if z.idle > GIVE_UP && !z.pack && order.kind == survive_course::NONE {
                     if z.mind != Mind::Wander {
                         z.rest = REST;
                         z.timer = REST;
@@ -3052,7 +4060,7 @@ impl Survival {
                         z.pathed = true;
                     }
                     // (never while it sees the player: those in a crowd stand a long while)
-                    if z.idle > GIVE_UP && !z.pack && !z.sees {
+                    if z.idle > GIVE_UP && !z.pack && !z.sees && order.kind == survive_course::NONE {
                         if z.mind != Mind::Wander {
                             z.rest = REST;
                             z.timer = REST;
@@ -3110,6 +4118,10 @@ impl Survival {
             return None;
         }
         let off = (prey.z - z.z).abs() > RISE_LIMIT;
+        if after && prey.alive && world.under(prey.x, prey.y, prey.z) && !world.under(z.x, z.y, z.z) {
+            // down the shaft of the bunker, from the hut over it, unless the trap door is shut
+            return world.a_ladder(z.x, z.y, z.z, true).filter(|l| l.0.well > 0.0 && !l.0.shut).map(|l| (l.0, l.1, l.2, false));
+        }
         if z.rung == ALOFT {
             let (h, slot, k) = world.a_ladder(z.x, z.y, z.z, true)?;
             let leaves = if after {
@@ -3122,7 +4134,7 @@ impl Survival {
         if !after || !prey.alive || prey.z - z.z <= RISE_LIMIT {
             return None;
         }
-        prey.perch.map(|p| (p.0, p.1, p.2, true))
+        prey.perch.filter(|p| p.0.well <= 0.0 || !p.0.shut && world.under(z.x, z.y, z.z)).map(|p| (p.0, p.1, p.2, true))
     }
 
     // Is zombie `z` at that end of the ladder, and the ladder free there?
@@ -3223,7 +4235,7 @@ impl Survival {
         z.y = q[1];
         z.z = q[2];
         if done {
-            z.rung = ALOFT;
+            z.rung = if h.well > 0.0 { GROUNDED } else { ALOFT }; // (out of a trap door one is on the ground)
             z.z = h.deck;
         } else if !up && !h.crossing(q) && z.z <= world.stand(z.x, z.y, z.z) {
             z.rung = GROUNDED;
@@ -3353,6 +4365,15 @@ impl Survival {
         }
         self.foes.list[i] = z;
         killed
+    }
+
+    // The body of the one who was killed last is not only knocked over: it flies, `speed` units a second the way it goes down and `up` upwards.
+    pub(crate) fn fling_far(&mut self, speed: f32, up: f32) {
+        if let Some(f) = self.foes.flings.last_mut() {
+            f.kick.low = speed * 0.8;
+            f.kick.high = speed;
+            f.kick.up = up;
+        }
     }
 
     // The bodies of those who fell: made for who was hit in this step, moved, and followed by the zombie they belong to, dead (it is

@@ -8,6 +8,7 @@ knob  glass      1         0..3     The bottle breaks
 knob  rush       1         0..3     It goes up
 knob  burn       1         0..3     and burns
 knob  long       8    s    0.5..8.5   for so long
+knob  hiss       0         0..3     Water on what burnt
 knob  level      1         0..4     Loudness
 
 t       = clock
@@ -21,6 +22,9 @@ breath  = bandpass in=other hz=240+520*pow(0.02,t/1.2) q=0.7
 deep    = bandpass in=other hz=90 q=0.8
 holds   = envelope at=0.1 attack=0.4 hold=max(0,long-1.6) decay=1.1
 crackle = grains   rate=26*clamp((long-t)/1.5,0,1) hz=1500 spread=0.8 length=0.008 thump=0.3 seed=9
+steam   = noise    seed=11
+sizzle  = envelope attack=0.04 decay=1.7
+wet     = highpass in=steam*sizzle hz=2800
 roar    = bandpass in=other hz=330 q=0.6
-sum     = glass*(1.6*break1+0.7*tinkle) + rush*swell*(2.2*breath+2.6*deep) + burn*holds*(0.55*roar+0.7*crackle)
+sum     = glass*(1.6*break1+0.7*tinkle) + rush*swell*(2.2*breath+2.6*deep) + burn*holds*(0.55*roar+0.7*crackle) + hiss*1.3*wet
 out     = highpass in=0.8*level*sum hz=40

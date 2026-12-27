@@ -31,8 +31,12 @@ pub const OVER_RUBBLE: f64 = 0.6; // of one's speed
 pub const LOOT_LEFT: f64 = 0.34; // of what was in its furniture lies in the rubble
 pub const BUILT_LEFT: f64 = 0.5; // and of the materials of what the player had built in it and on it
 
-// How a house stands: for each of its four sides how many columns hold, and how many of them can break at all.
-pub fn state(sides: &[(u16, u16); 4]) -> u8 {
+// The trees that lie on it weigh on it: their blows (timber::blow), by this share of what all its outer walls bear when whole.
+pub const LOAD_SHARE: f64 = 0.2;
+
+// How a house stands: for each of its four sides how many columns hold, and how many of them can break at all. `load`: what lies on it, as that
+// share; it is asked of its columns as so many of them more. (With all of them whole it does not groan.)
+pub fn state(sides: &[(u16, u16); 4], load: f64) -> u8 {
     let mut hold = 0.0;
     let mut all = 0.0;
     let mut open = 0;
@@ -46,9 +50,9 @@ pub fn state(sides: &[(u16, u16); 4]) -> u8 {
     }
     if all <= 0.0 {
         FIRM
-    } else if open >= OPEN_SIDES || hold < FALLS_UNDER * all {
+    } else if open >= OPEN_SIDES || hold < (FALLS_UNDER + load) * all {
         GIVES_WAY
-    } else if hold < GROANS_UNDER * all {
+    } else if hold < (GROANS_UNDER + load).min(1.0) * all {
         GROANS
     } else {
         FIRM

@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_F, KEY_UP};
+use survival::mode::HARDCORE;
 use survival::breaking;
 use survival::crash;
 use survival::needs::Needs;
@@ -547,8 +548,15 @@ fn drawn(c: &mut Check, g: &mut Game, spot: &Spot) {
     whole(g);
 }
 
-// Burning with the driver in it, the shell after, and what an axe gets of it.
+// Burning with the driver in it, the shell after, and what an axe gets of it: in the hardcore game, where nothing goes up (the arcade one: blast.rs).
 fn burns(c: &mut Check, g: &mut Game, spot: &Spot) {
+    let was = survival(g).mode;
+    survival_mut(g).mode = HARDCORE;
+    burns_out(c, g, spot);
+    survival_mut(g).mode = was;
+}
+
+fn burns_out(c: &mut Check, g: &mut Game, spot: &Spot) {
     away(g, spot, carmodel::SEDAN, 0.0);
     set_driven(g, 0.0);
     revive(g);
@@ -574,7 +582,7 @@ fn burns(c: &mut Check, g: &mut Game, spot: &Spot) {
     wait(g, 700);
     let shell = { let (px, py) = (g.ch.x, g.ch.y); cars_of(g).harmed(px, py, 1000.0).first().copied() };
     let (x, y) = shell.map_or((0.0, 0.0), |h| (h.x, h.y));
-    let found = g.cars.as_ref().and_then(|c| c.in_reach(x, y));
+    let found = g.cars.as_ref().and_then(|c| c.in_reach(&g.world, [x, y, g.world.footing(x, y)]));
     let burnt = found.map_or(false, |(_d, i, k)| g.cars.as_ref().map_or(false, |c| c.condition_of(i, k).shell()));
     if let Some((_d, i, k)) = found {
         let yaw = g.boom.yaw;
@@ -700,6 +708,23 @@ fn kept(c: &mut Check, g: &mut Game, spot: &Spot) {
     }
     let gone = cars_of(g).harmed(theirs.x, theirs.y, 5.0).is_empty();
     c.line(shell && gone && stands(g, theirs.x, theirs.y).is_some(), "half an hour after it burnt out the shell is gone and the car stands there again");
+    whole(g);
+}
+
+// Rounds harm a car that stands also before the player has driven one.
+fn undriven(c: &mut Check, g: &mut Game) {
+    let (x, y) = (g.ch.x + 400.0, g.ch.y);
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, x, y, 0.0, carmodel::SEDAN, 0);
+        cars.abandon(&mut g.world);
+    }
+    frame(g, &input(0, 0));
+    if let Some(cars) = g.cars.as_mut() {
+        cars.harm_at(&mut g.world, x, y, 0.3);
+    }
+    let left = cars_of(g).harmed(x, y, 5.0).first().map_or(1.0, |h| h.whole);
+    c.line((left - 0.7).abs() < 0.01, "a car that stands takes harm from rounds, also before the player has driven one");
+    cars_of(g).start_over();
     whole(g);
 }
 
@@ -891,6 +916,7 @@ fn cost(c: &mut Check, g: &mut Game, spot: &Spot) {
 
 pub fn run(c: &mut Check) {
     let mut g = game();
+    undriven(c, &mut g);
     table(c, &mut g);
     through(c, &mut g);
     slower(c, &mut g);

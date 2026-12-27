@@ -7,8 +7,10 @@ use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::game::Game;
+use worldlib::wildlife::{self, Animal};
 
 pub struct Held {
+    pub animals: Vec<Animal>, // those of a picture's scene (skyscene.rs)
     verts: Vec<Vertex>,
     block_mesh: Option<MeshId>,
     block_key: (u64, u64, i32, i32, i32, i32), // (stamp, wear_hash, ccx, ccy, near_x, near_y)
@@ -18,7 +20,18 @@ pub struct Held {
 
 impl Held {
     pub fn new() -> Held {
-        Held { verts: Vec::new(), block_mesh: None, block_key: (0, 0, 0, 0, 0, 0), block_key_valid: false, block_batch: Batch::new() }
+        Held { animals: Vec::new(), verts: Vec::new(), block_mesh: None, block_key: (0, 0, 0, 0, 0, 0), block_key_valid: false, block_batch: Batch::new() }
+    }
+
+    // The black round a scope, before all that it hides, which is not shaded then (`draw` has it again, behind itself).
+    pub fn ring(&mut self, gpu: &mut Gpu, game: &Game) {
+        if let Some(s) = game.survival.as_ref().filter(|s| s.scope_shown()) {
+            let mut batch = Batch::new();
+            s.scope_props(game.ox, game.oy, &mut batch);
+            self.verts.clear();
+            push_batch(&batch, &mut self.verts);
+            gpu.draw_dynamic(&self.verts);
+        }
     }
 
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
@@ -40,6 +53,7 @@ impl Held {
                 }
             },
         }
+        wildlife::draw_all(&self.animals, game.ox, game.oy, &mut batch);
         game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
         if game.world.blocks.any() {
             let mut wear: u64 = 0xcbf2_9ce4_8422_2325;

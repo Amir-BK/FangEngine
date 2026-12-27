@@ -395,7 +395,7 @@ impl SurvHud {
             } else if e.kind == EventKind::CarDies && e.amount > 0.0 {
                 self.say("The engine is dead");
             } else if e.kind == EventKind::CarBurns {
-                self.say("The car is burning: get out (F)");
+                self.say(if s.mode.tanks { "The car is burning and will blow up: get out (F)" } else { "The car is burning: get out (F)" });
             } else if e.kind == EventKind::Spoils {
                 self.say(if s.streak / 10 % 2 == 1 { "From the bonnet: 15 rounds and a bandage" } else { "From the bonnet: 15 rounds" });
             } else if e.kind == EventKind::Stalker {
@@ -424,6 +424,8 @@ impl SurvHud {
                 self.say("What followed you is dead. It had a medkit");
             } else if e.kind == EventKind::Decoy {
                 self.say("The siren keeps them busy. Get away from it");
+            } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::GRENADE && s.bag.count(item::GRENADE) == 1 {
+                self.say("G throws the grenade");
             } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::FIRE_BOTTLE && s.bag.count(item::FIRE_BOTTLE) == 1 {
                 self.say("G throws the fire bottle");
             } else if e.kind == EventKind::Smelt {
@@ -439,6 +441,20 @@ impl SurvHud {
                 self.say(if s.bag.count(item::BAT) > 0 { SEEN } else { TAKE_BAT });
             } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::BAT && self.message == TAKE_BAT {
                 self.message_left = 0.0;
+            } else if e.kind == EventKind::SiegeOver {
+                let how = e.amount as u32 % 10;
+                self.say(if how == 3 {
+                    "They have lost you"
+                } else if how == 4 {
+                    "You have left the siege behind"
+                } else if e.amount >= 10.0 {
+                    "Not one got in. The siege is over"
+                } else if how == 1 {
+                    "The siege is broken"
+                } else {
+                    "They give up. The siege is over"
+                });
+                self.message_left *= 1.6;
             } else if e.kind == EventKind::HordeBroken {
                 self.say("The horde is broken");
                 self.message_left *= 1.6;
@@ -449,7 +465,7 @@ impl SurvHud {
             } else if e.kind == EventKind::Rises {
                 self.say("It was not dead");
             } else if e.kind == EventKind::HouseGroans && s.collapse.first == Some((e.x, e.y)) && heard(s, e.x, e.y) {
-                self.say("The house groans. Its walls will not hold much longer");
+                self.say(if s.collapse.tree_on_it { "A tree lies on the house, and it groans. It will not hold much longer" } else { "The house groans. Its walls will not hold much longer" });
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::HouseCracks && heard(s, e.x, e.y) {
                 self.say("It is coming down. Get out!");
@@ -496,10 +512,10 @@ impl SurvHud {
             self.win.update(input, &view, self.width, self.height, keys, &mut asks);
             if s.loot.container.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
                 let inv_l = self.win.layout(&view, self.width, self.height, keys);
-                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, survival::craft::count(s.arms)) {
-                    for ri in 0..survival::craft::count(s.arms) {
+                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, s.recipes()) {
+                    for ri in 0..s.recipes() {
                         if crate::craftdraw::sketch_row(panel, &inv_l, ri).has(self.win.px, self.win.py) {
-                            asks.push(worldlib::survive::Action::CraftPlace(survival::craft::nth(ri, s.arms)));
+                            asks.push(worldlib::survive::Action::CraftPlace(s.recipe(ri)));
                             break;
                         }
                     }

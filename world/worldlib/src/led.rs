@@ -127,6 +127,7 @@ pub struct Led {
     pub checked: u32,   // rides of the server's held against what was driven here,
     pub off_wheel: u32, // and those of them that were others (they are in `corrected` too)
     pub turn: u8,       // the server's last word (Tell::Seated)
+    pub server_time: Option<f64>, // seconds since the server began, as its word has them: the clock of the weather (skies.rs)
     pub askew: u8,      // added to the turn of the inputs taken from now on: 0, but for a check that sends some of another turn
     pub ride: Option<Ride>,    // at the wheel: the vehicle after the last input taken (None: the server has not said how it is)
     ride_before: Option<Ride>, // one step earlier
@@ -213,7 +214,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, up: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: Vec::new(), cargo: Vec::new(), refused: Vec::new(), clicked: 0, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), splinters: Splinters::new(), broke: Vec::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, server_time: None, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, up: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: Vec::new(), cargo: Vec::new(), refused: Vec::new(), clicked: 0, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), splinters: Splinters::new(), broke: Vec::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
