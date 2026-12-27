@@ -17,7 +17,7 @@ use survival::needs;
 
 use crate::character::BODY_RADIUS;
 use crate::collide::sight_enter;
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::obstacle::{Obstacle, KIND_CAMP};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};

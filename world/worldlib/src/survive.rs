@@ -20,11 +20,11 @@ use worldgen::edits::Edits;
 
 use crate::bikes::{self, Riding};
 use crate::boats::Boats;
+use crate::cam::Cam;
 use crate::cars::Cars;
 use crate::character::{Boom, Character, SWIM_IN};
 use crate::clock::Clock;
 use crate::flight::Flight;
-use crate::game::Cam;
 use crate::housechange::HouseChange;
 use crate::lying;
 use crate::obstacle::Obstacle;

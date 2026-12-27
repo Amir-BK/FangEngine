@@ -7,8 +7,8 @@ use survival::item;
 use worldgen::hash::mix;
 
 use survival::senses;
+use crate::angles::wrap_angle;
 use crate::animal;
-use crate::character::wrap_angle;
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_TRUNK};
 use crate::survive::Player;

@@ -17,6 +17,7 @@ use survival::senses::{self, Brain, Mind};
 use worldgen::biome::biome_at;
 use worldgen::rng::MixRng;
 
+use crate::digest::Mix;
 use crate::lying;
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
@@ -24,7 +25,6 @@ use crate::character::{Character, SWIM_IN};
 use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
-use crate::fingerprint::Mix;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun, HEAD};
 use crate::ladders::Hold;
 use crate::obstacle::{Obstacle, KIND_BOX};

@@ -38,6 +38,7 @@ things up in its docs instead of guessing.
 | Step | Command (Git Bash, in your worktree) | Time |
 |---|---|---|
 | Build | `bash tools/wsl.sh tools/build-vk-rustc.sh` (warnings are errors) | about 30 s |
+| Which module of `worldlib` may use which (`world/worldlib/layers.txt`; a new module goes in there) | `node tools/check-layers.mjs` | 1 s |
 | Default pictures unchanged | `bash tools/wsl.sh EXAMPLES=world tools/build-rustc.sh` once, then `bash tools/check-frames.sh` | 20 s |
 | A still picture | `bash tools/shot.sh NAME X Y ALT HEADING PITCH` | 20 s |
 | Popping: stand-ins, the 480 m detail ring, in flight | `bash tools/check-pop.sh` (`--detail`; `--motion`: the circuit; `--quick`: three views), after the build | 80 s, 80 s, 4 min |
