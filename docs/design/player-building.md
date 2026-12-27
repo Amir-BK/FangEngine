@@ -207,6 +207,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 
 - Zombies do not wait `TRIES` (2 s) before a patch. The hole stays a way in for their routing, as a shut door does; one that first looked for a way round lost interest before it struck.
 - B, not E, does all the work on a door's beam, since E opens the door. The quick bars that B always put up are still there where no beam is planned.
+- A doorway whose door was beaten down takes a patch too, with B (what it bears: `destruction.md`, "Sieges").
 - A hole that one can walk through is two broken pieces, one over the other, and each takes a patch of its own. One patch already keeps bodies out.
 - The plans are drawn see-through on the opening; there are no drop-zone brackets in the bag window.
 

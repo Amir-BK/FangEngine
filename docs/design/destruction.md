@@ -226,6 +226,10 @@ for each picture from 450 to 900, for films and pictures of what takes minutes. 
 - **Cost.** Three houses and sixty trees alight with sixty zombies: 0.09 ms a frame, and none over 3 ms but where a chunk was made again.
 - **Not so.** Animals neither burn nor flee. Fences and trees that rain has put out do not look burnt. A tree more than 120 m away when its fire ends stands unburnt.
 
+**As built, the look.** Every part shows how far it is: first smoke, then flames that climb its wall and come out of windows and roof, then a black wall with embers; the soot is a colour at the corners of the walls, so that it grows over them without a texture. Over a house stands a column of smoke of 27 to 72 m that
+leans with the wind, and three of its fires light what is round them. Logs and rubble that have burnt are black. A fire is heard to 150 m. One burning house 27 m away costs the graphics card about 0.1 ms and the processor 0.3 ms a frame. Open: a storm that drives fire through a wood has single frames of 16 to 23 ms; the
+software renderer draws soot, but no flames.
+
 ## Sieges
 
 A siege is a crowd that knows where somebody is and cannot get at them. The rules of the crowd hold wherever there are zombies; the course of a siege is arcade's.
@@ -261,6 +265,17 @@ A siege is a crowd that knows where somebody is and cannot get at them. The rule
 | Over | after the third wave, at 70 % dead, or at dawn | the thanks that a broken horde gives now |
 
 It also ends when nobody has seen or heard the player for 90 s: leaving through the back window is an answer.
+
+**As built, the course.** Arcade only (`Mode::sieges`); the phases: `survival/src/siege.rs`, what is done with them: `worldlib/src/survive_course.rs`. The console: `siege [N]` (12, at most 40), `siege end`.
+
+- **It begins** when a horde, or six or more of the night's pack at once, come for a player who is indoors. They wait on three sides, 10 to 20 m from the walls, not under a street lamp (6 m) nor near a fire (12 m), and come at once when one of them is seen from nearer than 12 m, or at a shot.
+- **Testing:** one every 6 to 8 s. **The assault** goes for the 2 to 4 cheapest ways, and for whatever stands open. At most three assaults; from the third night one brute is with them.
+- **The screen** says the phase and how many there are: "They are gathering: 14", "Assault 1 of 3: 14 left", "Lull 37 s: 9 left".
+- **It ends** with all of them dead, at 70 % dead, at dawn, 90 s after they lost the player, or 60 s after the player has left. Whoever outlasts one gets the full breath, 25 health (50 if none got in) and a supply crate.
+- **A doorway whose door was beaten down** can be closed again: hold B inside it, for wood and nails like the patch of a wall. One walker then needs 74 s and 32 blows, not 0.8 s.
+- **Nights** (32 each on nights 1, 2, 3 and 5): with a bat in a house as it was found 91 of 128 live to the morning, 68 without sieges, as the waits give time to breathe; in one made fast 109, and 113 without. A night's siege has 8 or 9 zombies.
+- **Cost:** 0.1 ms a step on average with 40 zombies, 0.3 at worst.
+- **Not so.** They do not fall back "out of the light" but to where they had gathered. No check plays a siege with its brute.
 
 **In hardcore** nobody is sent, as before. A siege is what one brings on oneself: every zombie that beats on something calls those within 600 units every 10 s, so a crowd outside grows for as long as one is inside and heard, and goes away when it is quiet. Lights and fires by night draw them too (PR 12 has that rule for campfires).
 
