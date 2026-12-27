@@ -1061,6 +1061,7 @@ impl HouseWalk {
                 let hung = k > 0 && self.flight_at(k - 1, &b);
                 let mut q = Flight::new(k, b, s.up, s.form, hung);
                 q.open = stairlooks::finish(&self.spec).open() || q.half();
+                q.walled = q.half() && !hung && stairlooks::finish(&self.spec) == stairlooks::Finish::Concrete;
                 self.dress(&mut q);
                 self.stairs.push(q);
             }
