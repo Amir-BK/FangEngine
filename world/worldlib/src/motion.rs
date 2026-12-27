@@ -744,7 +744,7 @@ impl Character {
             let shift = sin(m.time * TWO_PI / 7.3) + 0.35 * sin(m.time * TWO_PI / 3.1);
             let side = shift.max(-1.0).min(1.0) * calm;
             p.root.x += 0.05 * side;
-            p.root.y -= (0.012 + 0.012 * side.abs()) * calm * (1.0 - 0.8 * self.easy); // (at rest the knees stay straight)
+            p.root.y -= 0.0024 * (1.0 + side.abs()) * calm; // (little: the knees stay straight)
             survive_held::turn(skel, p, SPINE0, about_z(0.045 * side)); // the chest stays over the middle
             // a look to one side, then after a while to the other
             let t = m.time - (m.time / 11.0).floor() * 11.0;

@@ -1,6 +1,6 @@
-// stance - how a figure stands that has nothing to do. The library's idle clip is a fighter's: knees bent, back round, arms off the body. A
-// survivor who waits stands up straight with the arms hanging; the clip's own breath and sway go on, smaller. The zombies keep the clip,
-// and so does whoever holds a weapon (Character::ease): the holds are made for that stand.
+// stance - how a figure stands. The library's idle clip is a fighter's: knees bent, back round, arms off the body. A survivor stands up
+// straight with the arms hanging, or holding what he holds (survive_held.rs, strikes.rs: from the shoulders, so it comes along); the clip's
+// own breath and sway go on, smaller. The zombies have clips of their own and keep it.
 
 use fang::anim::{Clip, Pose, Skeleton};
 use fang::math::{atan2, sin, Quat, Vec3, PI};

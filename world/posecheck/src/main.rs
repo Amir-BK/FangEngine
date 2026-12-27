@@ -1281,8 +1281,7 @@ fn read_keys() -> Vec<[f32; rig::NUMBERS]> {
     out
 }
 
-// A figure at rest takes up a weapon and puts it away again: from the one stand to the other (stance.rs, Character::ease) nothing of the
-// trunk and the legs may jump, and what is left at the end must be the stand it had.
+// A figure at rest takes up a weapon and puts it away again: nothing of the trunk and the legs may jump.
 fn ease_check(only: &str) -> u32 {
     if only != "" && only != "ease" {
         return 0;
@@ -1299,7 +1298,7 @@ fn ease_check(only: &str) -> u32 {
             joints(&mut f, weapon::FISTS);
         }
         let mut last = joints(&mut f, weapon::FISTS);
-        let (mut most, mut when, mut moved) = (0.0f32, 0, 0.0f32);
+        let (mut most, mut when) = (0.0f32, 0);
         for i in 0..180 {
             let now = joints(&mut f, if i < 90 { w } else { weapon::FISTS });
             for b in 0..now.len() {
@@ -1310,11 +1309,8 @@ fn ease_check(only: &str) -> u32 {
                 }
             }
             last = now;
-            if i == 89 {
-                moved = 1.0 - f.ch.at_ease();
-            }
         }
-        let good = most < MOST && moved > 0.95 && f.ch.at_ease() > 0.95;
+        let good = most < MOST;
         println!("{}  taken up and put away: {:<8} at most {:.1} cm in a step (step {})", if good { "PASS" } else { "FAIL" }, NAMES[w as usize], most, when);
         if !good {
             bad += 1;

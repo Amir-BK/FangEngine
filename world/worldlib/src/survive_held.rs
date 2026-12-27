@@ -596,7 +596,8 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let forward = flat.at(-0.46, 0.34, 0.82).normalized();
         let up = across(y, forward);
         let side = forward.cross(up).normalized();
-        let grip = flat.at(0.14, -0.21 + 0.03 * h.crouch, 0.22);
+        // (so far out that the left forearm clears the belly, farther where it comes across to a short gun)
+        let grip = flat.at(0.14, -0.21 + 0.03 * h.crouch, if long { 0.25 } else { 0.27 });
         let left = if weapon::one_pull(h.weapon) {
             let load = loading(h.weapon, t, h.on[fit::SIGHT].is_some());
             grip + (forward * load.x + up * load.y + side * load.z) * (1.0 / h.upm)
@@ -701,7 +702,8 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         // Two-handed low-ready patrol carry: right hand on grip/wrist, left hand cradling fore-end.
         let forward = flat.at(-0.62 + syaw, -0.16 + spitch, 0.76).normalized();
         let up = across(y, forward);
-        let grip = flat.at(0.16 + sx, -0.21 + 0.04 * h.crouch + sy, 0.14 + 0.04 * h.crouch);
+        let out = if h.weapon == weapon::SAWN_OFF { 0.16 } else { 0.14 }; // (its two hands are close together, and the left forearm by the belly)
+        let grip = flat.at(0.16 + sx, -0.21 + 0.04 * h.crouch + sy, out + 0.04 * h.crouch);
         return two_hands(flat, grip, forward, up, fx, fy, round, -0.22, 0.0);
     }
     // Pistol un-aimed carry: purposeful right-hand low-ready, left arm relaxed with clip.
