@@ -126,6 +126,7 @@ pub mod ragdoll;
 pub mod reach; // arms and legs put where they have to be
 pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod oldbase; // an airfield's control tower and barracks in the richer look
+pub mod oldarms; // the arms that lie about, and what is fitted to them
 pub mod olditems; // how the things that lie about look after years; the loot goes by their older shapes
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
 pub mod roompaint; // what rooms are papered, painted and laid with

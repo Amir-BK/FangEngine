@@ -29,6 +29,7 @@ use crate::character::Character;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
+use crate::oldarms;
 use crate::olditems;
 use crate::shapes::{prism, pt, quad_pts};
 use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
@@ -639,16 +640,20 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     if olditems::draw(out, x, y, z, turn, id) {
         return;
     }
+    let first = out.colors.len();
     if let Some((size, along, across, high, flip)) = laid(id) {
         let axis = Vec3::new(cos(turn), 0.0, sin(turn));
         let side = Vec3::new(-sin(turn), 0.0, cos(turn));
         let o = pt(x, z, y) + (axis * along + side * across + Vec3::new(0.0, high, 0.0)) * 0.01;
         crate::survive_held::build_scaled(out, item::def(id).weapon, o, axis, if flip { side } else { side * -1.0 }, size);
-        return;
+    } else {
+        let _ = shaped(out, x, y, z, turn, id);
     }
-    let first = out.colors.len();
-    let _ = shaped(out, x, y, z, turn, id);
-    if olditems::ages(id) {
+    if oldarms::arm(id) {
+        for c in out.colors[first..].iter_mut() {
+            *c = oldarms::dulled(*c);
+        }
+    } else if olditems::ages(id) {
         for c in out.colors[first..].iter_mut() {
             *c = olditems::aged(*c);
         }

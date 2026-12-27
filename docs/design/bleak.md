@@ -103,14 +103,14 @@ and aerials (`town.rs`), lintels and floor courses of concrete on brick houses (
 
 ### Things that lie about
 
-`olditems.rs`: a first sample. 23 of the 84 kinds have a new shape, inside the room that the loot's rules give them. Everything else but weapons, clothes, hats and packs has the
-colours of something years old. All 84 together have 7,629 triangles, 6,213 before. `bash tools/item-sheet.sh` pictures them.
+`olditems.rs` (and `oldarms.rs` for the arms and what is fitted to them). Every thing but clothes, hats and packs now lies there as something worn, inside the room that the loot's rules give it. A gun, blade or tool on the
+ground is the shape in the hand, only duller, so it is known again. All 84 together have 8,489 triangles, 6,213 before this look began. `bash tools/item-sheet.sh` pictures them.
 
 | State | Which |
 |---|---|
-| New shape | tins, soda, jar, bottles, bandage, first-aid box, ration packs, crisps, bars, crackers, cereal, all six kinds of cartridges, rifle, nails, scrap |
-| Aged colours only | the rest of the food, medicine, tools and materials |
-| As before | the other weapons; clothes, hats and packs, whose colours are the figure's and belong to its redesign (branch `faces`) |
+| New shape | food and drink, medicine, all cartridges, tools and materials, the canteens (a strip of water shows how full), the fire bottle, the hunting rifle, the nail bat, what is fitted to a gun |
+| Shape in the hand, colours dulled | the other guns, the bat, knife, hatchet, spear, machete, fire axe, crowbar, sledgehammer |
+| As before | clothes, hats and packs, whose colours are the figure's and belong to its redesign (branch `faces`) |
 
 ### Clutter
 
@@ -152,7 +152,7 @@ out are the second look-up of `rm_piece` in `rm_outside` (the shadow under loose
 3. **Smaller rooms** in the house plans, more of them to a house. Every house changes, with its doors, loot and saves.
 4. **Light and seeing.** By day a room is darker from the street and in its corners, so who is inside is harder to see, and duller things are harder to spot. Loot and rules are as before.
 
-Then, without the owner: the other 61 things, one public building after another, more kinds of clutter.
+Then, without the owner: one public building after another, more kinds of clutter.
 
 ## Pictures
 
