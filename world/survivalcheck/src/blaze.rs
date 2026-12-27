@@ -1,6 +1,7 @@
 // blaze - checks of fire that goes from thing to thing (worldlib survive_blaze.rs, survival blaze.rs): what catches, how long it takes, who is harmed by it, what
 // is left.
 
+use fang::host::KEY_E;
 use survival::bag::Stack;
 use survival::blaze;
 use survival::blast;
@@ -676,6 +677,46 @@ fn black_trees(c: &mut Check) {
     c.line(wood_lies == 0 && crowned == 0 && again == 0, &format!("a black log has no crown ({} have), gives no wood ({} lies) and does not catch again ({})", crowned, wood_lies, again));
 }
 
+// Water on what burns: with E, from near, when E would do nothing else.
+fn water_on_it(c: &mut Check) {
+    let mut g = game();
+    let (x, y) = (g.ch.x + 300.0, g.ch.y);
+    let z = g.world.footing(x, y);
+    survival_mut(&mut g).craft.put_prop(CraftProp { id: 0, kind: craft::PROP_CRATE, x: x, y: y, z: z, yaw: 0.0, age: 0.0, hp: 1.0, on: false });
+    let at = (x - 55.0, y);
+    g.teleport(at.0, at.1, 0.0);
+    wait(&mut g, 30);
+    survival_mut(&mut g).bag.add(item::WATER, 1);
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0));
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    wait(&mut g, 120);
+    let offered = survival(&g).blaze.douse.is_some() && survival(&g).use_prompt().is_none();
+    // something to pick up comes first
+    let z0 = g.world.footing(g.ch.x, g.ch.y);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let _ = survival_mut(&mut g).loot.lay(px, py + 20.0, z0, Stack { item: item::BEANS, count: 1 }, Vec::new());
+    wait(&mut g, 2);
+    let held_back = survival(&g).blaze.douse.is_none();
+    frame(&mut g, &input(KEY_E, 0));
+    let burns = alight(&g);
+    wait(&mut g, 2);
+    c.line(offered && held_back && burns == 1 && survival(&g).bag.count(item::WATER) == 1, "beside a crate that burns E throws water on it, but picks a thing up first");
+    survival_mut(&mut g).loot.ground.clear();
+    wait(&mut g, 2);
+    frame(&mut g, &input(KEY_E, 0));
+    let out = alight(&g) == 0 && seen(&g, EventKind::Hisses) > 0;
+    wait(&mut g, 2);
+    let sv = survival(&g);
+    c.line(out && sv.bag.count(item::WATER) == 0 && sv.bag.count(item::EMPTY_BOTTLE) == 1 && sv.craft.props.len() == 1, "which takes the water in the bottle, and the fire is out");
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    quiet(&mut g);
+    let early = alight(&g);
+    wait(&mut g, 60 * 60);
+    light(&mut g, [x, y, z + 10.0], 4.0);
+    quiet(&mut g);
+    c.line(early == 0 && alight(&g) == 1, "what was wetted does not catch for a minute, and then does");
+}
+
 // Rain on what burns in the open and under a roof.
 fn rain(c: &mut Check) {
     let mut g = game();
@@ -852,6 +893,7 @@ pub fn run(c: &mut Check) {
     a_crate(c);
     a_wood(c);
     black_trees(c);
+    water_on_it(c);
     rain(c);
     twice(c);
 }

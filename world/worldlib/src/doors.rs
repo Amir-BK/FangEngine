@@ -101,6 +101,13 @@ impl Doors {
         self.doused.iter().any(|b| b.lot_x == lot_x && b.lot_y == lot_y && b.floor == floor && b.i == i && b.j == j)
     }
 
+    // Water on a part of a house: what is black of it already can catch again from now on.
+    pub(crate) fn wets(&mut self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) {
+        if self.is_burnt(lot_x, lot_y, floor, i, j) && !self.is_doused(lot_x, lot_y, floor, i, j) {
+            self.doused.push(Burnt { lot_x: lot_x, lot_y: lot_y, floor: floor, i: i, j: j });
+        }
+    }
+
     // This part of a house was put out: black, but it can catch again. False: it was black already.
     pub(crate) fn douses(&mut self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
         if self.is_burnt(lot_x, lot_y, floor, i, j) {

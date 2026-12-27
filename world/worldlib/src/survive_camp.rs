@@ -420,6 +420,7 @@ impl Survival {
             }
         }
         self.camp.near = if able && !self.dead && self.door.is_none() { self.camp_near(world, false) } else { None };
+        self.blaze_douse(s, world, able);
         self.camp_work(s, able, held);
         self.camp_solids(world);
     }

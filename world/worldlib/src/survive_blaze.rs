@@ -3,12 +3,14 @@
 // what it was goes the way of everything that breaks (survive_harm.rs). Only parts that burn, and what they can reach, are in the list. The numbers are
 // survival::blaze's. Fire lives round the player and nowhere else; with nothing alight a world is as it was. Ours, not ZombieGame's.
 
+use survival::bag::{Cell, HANDS};
 use survival::blaze;
 use survival::breaking;
 use survival::crash;
 use survival::building;
 use survival::camp;
 use survival::craft;
+use survival::item::{self, ItemId};
 use survival::structure;
 use worldgen::furnish::{self, Piece};
 use worldgen::hash::mixed;
@@ -241,12 +243,13 @@ pub struct Blaze {
     clock: f64,        // seconds of the game,
     trees: Vec<f64>,   // when the trees that caught in the last hour of them did,
     felling: f64,      // and seconds until those that have burnt out go
+    pub douse: Option<Part>, // the burning part that E would throw water on, if it would do nothing else
     near: Vec<Part>, // (kept between steps for its room)
 }
 
 impl Blaze {
     pub fn new() -> Blaze {
-        Blaze { parts: Vec::new(), houses: Vec::new(), held: None, turn: 0, pools: 0.0, tick: 0, airs: 0.0, choke: 0.0, others: 0.0, clock: 0.0, trees: Vec::new(), felling: 0.0, near: Vec::new() }
+        Blaze { parts: Vec::new(), houses: Vec::new(), held: None, turn: 0, pools: 0.0, tick: 0, airs: 0.0, choke: 0.0, others: 0.0, clock: 0.0, trees: Vec::new(), felling: 0.0, douse: None, near: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
@@ -1008,7 +1011,7 @@ impl Survival {
                 n += 1;
                 continue;
             }
-            self.put_out(world, n);
+            self.put_out(world, n, true);
             // (rubble that is out is rubble, and nothing more)
             if let What::Heap { .. } = p.what {
                 let _ = self.blaze.parts.remove(n);
@@ -1027,11 +1030,84 @@ impl Survival {
         }
     }
 
-    // Part n of the list is out, as if it had never burnt: but what it has lost is lost, and a part of a house stays black.
-    fn put_out(&mut self, world: &mut World, n: usize) {
+    // Water on what burns: after what else E does in the step. It is offered for the next one only while E would do nothing else. `able`: on foot with the
+    // hands free.
+    pub(crate) fn blaze_douse(&mut self, s: &Step, world: &mut World, able: bool) {
+        if let Some(p) = self.blaze.douse.take() {
+            if able && s.keys.interact && self.use_prompt().is_none() {
+                if let (Some(n), Some((cell, left))) = (self.blaze.parts.iter().position(|q| q.is(&p) && q.alight()), self.water_held()) {
+                    self.bag.turn_into(cell, left);
+                    if let What::Room { lot_x, lot_y, floor, i, j } = p.what {
+                        world.doors.wets(lot_x, lot_y, floor, i, j);
+                    }
+                    self.put_out(world, n, false);
+                    self.blaze.parts[n].wet = blaze::WET;
+                    // (rubble that is out is rubble, and nothing more)
+                    if let What::Heap { .. } = p.what {
+                        let _ = self.blaze.parts.remove(n);
+                    }
+                }
+            }
+        }
+        let free = able && !self.ui_open() && !self.building.on && self.leap_at.is_none() && self.blaze.any();
+        self.blaze.douse = if free && self.water_held().is_some() && self.use_prompt().is_none() { self.to_douse(world) } else { None };
+    }
+
+    // Water that is carried: where it is, and what is left of it once a filling is gone. What is in the hand first.
+    fn water_held(&self) -> Option<(Cell, ItemId)> {
+        let mut found = None;
+        for what in [item::HALF_CANTEEN, item::WATER, item::CANTEEN] {
+            if let (Some(cell), Some(left)) = (self.bag.find(what), item::leaves(what)) {
+                if cell.place == HANDS {
+                    return Some((cell, left));
+                }
+                if found.is_none() {
+                    found = Some((cell, left));
+                }
+            }
+        }
+        found
+    }
+
+    // The nearest part that burns within reach and in sight of who stands there.
+    fn to_douse(&mut self, world: &World) -> Option<Part> {
+        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        let mut best: Option<(f64, Part)> = None;
+        let mut near = std::mem::replace(&mut self.scratch, Vec::new());
+        for p in self.blaze.parts.iter() {
+            if !p.alight() || !p.at_height(z) {
+                continue;
+            }
+            // (a tree burns in its crown: what is thrown goes on its trunk)
+            let (far, to) = if p.is_tree() {
+                let (dx, dy) = (x - p.at[0], y - p.at[1]);
+                (((dx * dx + dy * dy).sqrt() - 10.0).max(0.0), (p.at[0], p.at[1]))
+            } else if p.flames(x, y, blaze::WATER_REACH) {
+                (p.off(x, y), p.nearest(x, y))
+            } else {
+                continue;
+            };
+            if far > blaze::WATER_REACH || best.map_or(false, |b| b.0 <= far) {
+                continue;
+            }
+            // (to a little short of it, so that it is not in the way itself)
+            let (dx, dy) = (x - to.0, y - to.1);
+            let d = (dx * dx + dy * dy).sqrt();
+            let short = if d > 8.0 { 8.0 / d } else { 1.0 };
+            let at = [to.0 + dx * short, to.1 + dy * short, (z + 40.0).max(p.at[2] + 5.0).min(p.at[2] + p.high - 5.0)];
+            if world.sight_blocked([x, y, z + 45.0], at, &mut near).is_none() {
+                best = Some((far, *p));
+            }
+        }
+        self.scratch = near;
+        best.map(|b| b.1)
+    }
+
+    // Part n of the list is out, as if it had never burnt: but what it has lost is lost. `black`: and a part of a house stays black (rain).
+    fn put_out(&mut self, world: &mut World, n: usize, black: bool) {
         let p = self.blaze.parts[n];
         if let What::Room { lot_x, lot_y, floor, i, j } = p.what {
-            if world.doors.douses(lot_x, lot_y, floor, i, j) {
+            if black && world.doors.douses(lot_x, lot_y, floor, i, j) {
                 if let Some((slot, _)) = home_of(world, (lot_x, lot_y)) {
                     world.slots[slot].stale = true;
                 }

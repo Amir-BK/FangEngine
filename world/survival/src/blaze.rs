@@ -59,6 +59,10 @@ pub const TREES_AN_HOUR: usize = 300; // and so many in an hour of the game: the
 pub const DOUSES: f64 = 0.5;
 pub const DOUSED: (f64, f64) = (8.0, 28.0);
 
+// Water on a part that burns: from so near, and for so many seconds it does not catch again.
+pub const WATER_REACH: f64 = 70.0;
+pub const WET: f64 = 60.0;
+
 pub const MOST: usize = 160; // parts that burn at once,
 pub const HOUSES: usize = 3; // and houses; what is over that waits
 pub const SPARE: usize = 1000; // with no more changes than these left in a world nothing more catches outdoors
