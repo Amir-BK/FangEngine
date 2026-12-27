@@ -56,6 +56,24 @@ const SPREAD: usize = 400; // so many blades at the front of the list are chosen
 pub struct TreeMesh {
     pub bark: [Vec<Vert>; BARKS], // triangle lists
     pub leaves: Vec<Vert>,        // six vertices (two triangles) a blade
+    pub trunk: [Trunk; BARKS],    // the trunk in each bark, for what is made of it when the tree is felled
+}
+
+// One cross section of a trunk: its middle, the way it goes there, a direction square to that, and the radius (tree heights).
+#[derive(Clone, Copy)]
+pub struct Ring {
+    pub p: Vec3,
+    pub d: Vec3,
+    pub u: Vec3,
+    pub r: f32,
+}
+
+// The trunk of one bark: its cross sections from the foot up, the faces round them, and where its vertices are in that bark.
+pub struct Trunk {
+    pub rings: Vec<Ring>,
+    pub sides: usize,
+    pub first: usize,
+    pub count: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -1311,9 +1329,10 @@ fn holds(species: usize, k: usize, br: &Branch) -> bool {
 }
 
 // The bark at one level of detail. The trunk gets its foot: it goes into the ground and flares.
-fn bark_mesh(sk: &Skeleton, species: usize, k: usize) -> Vec<Vert> {
+fn bark_mesh(sk: &Skeleton, species: usize, k: usize) -> (Vec<Vert>, Trunk) {
     let (sides, parts) = plan(species, k);
     let mut out = Vec::new();
+    let mut trunk = Trunk { rings: Vec::new(), sides: sides[0], first: 0, count: 0 };
     for i in 0..sk.branches.len() {
         let br = &sk.branches[i];
         let level = br.level.min(3);
@@ -1344,9 +1363,17 @@ fn bark_mesh(sk: &Skeleton, species: usize, k: usize) -> Vec<Vert> {
             split(&mut rings, 0.070);
         }
         let grey = 208 - (level as u8) * 14 - ((i % 5) as u8) * 3;
+        let first = out.len();
         tube(&mut out, &rings, sides[level], species, level, grey, goes);
+        if level == 0 {
+            for s in rings.iter() {
+                trunk.rings.push(Ring { p: s.p, d: s.d, u: s.u, r: s.r });
+            }
+            trunk.first = first;
+            trunk.count = out.len() - first;
+        }
     }
-    out
+    (out, trunk)
 }
 
 pub fn tree(species: usize, variant: usize) -> TreeMesh {
@@ -1384,6 +1411,8 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh {
     normalise(&mut sk, &mut blades, CROWN_R[species] as f32);
     let blades = ordered(&mut rng, &blades, base);
     let leaves = leaf_mesh(&blades, &sk, species, wide);
-    let bark = [bark_mesh(&sk, species, 0), bark_mesh(&sk, species, 1), bark_mesh(&sk, species, 2)];
-    TreeMesh { bark: bark, leaves: leaves }
+    let (a, ta) = bark_mesh(&sk, species, 0);
+    let (b, tb) = bark_mesh(&sk, species, 1);
+    let (c, tc) = bark_mesh(&sk, species, 2);
+    TreeMesh { bark: [a, b, c], leaves: leaves, trunk: [ta, tb, tc] }
 }

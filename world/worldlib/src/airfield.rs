@@ -25,6 +25,16 @@ const LIFT_APRON: f64 = 4.0;
 const LIFT_TRACK: f64 = 3.0;
 const LIFT_MARK: f64 = 6.0;
 const TRACK_HW: f64 = 60.0; // a 4 m wide dirt track
+
+// The paint on the runway, sized as on a real one of 40 m (UK RA 3514, ICAO Annex 14): a centre line 0.45 m wide of dashes and gaps of 30 m,
+// and at each end, 6 m in, ten bars of 1.7 x 30 m that reach to 3 m from the edges, with gaps as wide as a bar and a double one in the middle.
+const DASH_HW: f64 = 7.5;
+const DASH_LEN: f64 = 1000.0;
+const DASHES: i32 = 8;
+const BAR_W: f64 = 56.0;
+const BAR_LEN: f64 = 1000.0;
+const BAR_IN: f64 = 200.0; // from the runway's end
+const BARS_A_SIDE: i32 = 5; // on each side of the centre line, at each end
 const MARKER_STEP: f64 = HALF_LEN * 2.0 / 12.0; // 50 m
 pub const HANGAR_WALL: f64 = 200.0;
 pub const HANGAR_RISE: f64 = 120.0;
@@ -49,6 +59,25 @@ pub fn tower_paint(pal: &Pal, k: usize) -> Color {
     } else {
         pal.marker
     }
+}
+
+// The painted strips of every runway in its own frame, each (from u, to u, the middle's v, half width): the centre line's dashes, spread
+// evenly about the middle, and the threshold bars. Near and far (farroads.rs) draw these.
+pub fn markings() -> Vec<[f64; 4]> {
+    let mut out: Vec<[f64; 4]> = Vec::new();
+    for k in 0..DASHES {
+        let u = ((2 * k - DASHES) as f64 + 0.5) * DASH_LEN;
+        out.push([u, u + DASH_LEN, 0.0, DASH_HW]);
+    }
+    let near = HALF_LEN - BAR_IN;
+    for q in 0..BARS_A_SIDE {
+        let v = ((2 * q) as f64 + 1.5) * BAR_W;
+        for s in [-1.0, 1.0] {
+            out.push([-near, -near + BAR_LEN, s * v, BAR_W * 0.5]);
+            out.push([near - BAR_LEN, near, s * v, BAR_W * 0.5]);
+        }
+    }
+    out
 }
 
 // A rectangle of the runway frame as a chunk-local polygon (u0..u1 along the runway, v0..v1 across it).
@@ -392,19 +421,8 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
             b.mat = MAT_DIRT;
             road_poly(b, hn, lifts, &aw, LIFT_APRON, pal.apron, true);
             b.mat = MAT_PAINT;
-            // centre dashes: 24 m long, every 60 m
-            let mut u = -HALF_LEN + 1000.0;
-            while u + 800.0 < HALF_LEN - 1000.0 {
-                road_poly(b, hn, lifts, &rect_poly(&af, u, u + 800.0, -30.0, 30.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
-                u += 2000.0;
-            }
-            // threshold bars: six across each end
-            for end in 0..2 {
-                for q in 0..6 {
-                    let v = ((q as f64) - 2.5) * 200.0;
-                    let (u0, u1) = if end == 0 { (-HALF_LEN + 200.0, -HALF_LEN + 700.0) } else { (HALF_LEN - 700.0, HALF_LEN - 200.0) };
-                    road_poly(b, hn, lifts, &rect_poly(&af, u0, u1, v - 40.0, v + 40.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
-                }
+            for m in markings().iter() {
+                road_poly(b, hn, lifts, &rect_poly(&af, m[0], m[1], m[2] - m[3], m[2] + m[3], x_lo, y_lo), LIFT_MARK, pal.marker, false);
             }
             // white edge markers every 50 m
             b.mat = MAT_PLAIN;

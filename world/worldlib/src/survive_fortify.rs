@@ -9,6 +9,7 @@ use fang::color::Color;
 use fang::host::KEY_T;
 use fang::math::{cos, sin, Vec3};
 use survival::bag::Stack;
+use survival::breaking;
 use survival::building;
 use survival::craft;
 use survival::door;
@@ -17,9 +18,9 @@ use survival::senses::Mind;
 use survival::structure::{self, Stage, BAR, MAX_PARTS, PATCH, PLANKS, PLATE};
 
 use crate::breakwall::same;
+use crate::digest::Mix;
 use crate::doors::{hole, DoorAt, Doors};
 use crate::doorways::{stands_in, AHEAD, BODY};
-use crate::fingerprint::Mix;
 use crate::housewalk::{enter_box, to_local, to_world, Block, Cut, HouseWalk, HEAD, STEP_UP};
 use crate::shapes::quad_pts;
 use crate::survive::{Aim, EventKind, Step, Survival};
@@ -84,6 +85,29 @@ impl Fort {
 
     fn of(&self, s: &HouseSpec) -> bool {
         self.lot_x == s.lcx && self.lot_y == s.lcy
+    }
+
+    // What of it comes back when its house comes down: the parts of the stages that were whole, splinters of a broken one, and what was only brought for
+    // the next.
+    pub fn comes_back(&self, made: &mut Vec<(ItemId, u16)>) {
+        for n in 0..self.stage {
+            let stage = structure::stage(self.kind, n);
+            if n + 1 < self.stage || structure::whole_enough(self.kind, self.stage, self.hp) {
+                for p in stage.parts.iter() {
+                    made.push((p.item, p.count));
+                }
+            } else {
+                for p in breaking::remains(stage.stuff, 1.0) {
+                    made.push((p.0, p.1));
+                }
+            }
+        }
+        if self.planned {
+            let next = self.next();
+            for n in 0..next.parts.len() {
+                made.push((next.parts[n].item, self.filled[n]));
+            }
+        }
     }
 
     // Does it bar a door just now?
@@ -612,7 +636,7 @@ impl Survival {
     }
 
     // So many of a thing into the bag; what does not go in lies at the player's feet.
-    fn fort_give(&mut self, id: ItemId, count: u16) {
+    pub(crate) fn fort_give(&mut self, id: ItemId, count: u16) {
         if count == 0 {
             return;
         }
@@ -1098,7 +1122,10 @@ impl Survival {
 
     // How far the work at a piece is, 0 to 1, and what it is.
     pub fn fort_progress(&self) -> Option<(f64, &'static str)> {
-        let w = self.fort.work?;
+        let w = match self.fort.work {
+            Some(w) => w,
+            None => return self.camp_progress(),
+        };
         let f = match (self.fort.target, self.fort.bar) {
             (Some(f), _) if f.id == w.id => f,
             (_, Some(f)) if f.id == w.id => f,
@@ -1162,7 +1189,10 @@ impl Survival {
 
     // And B.
     pub fn fort_bar_prompt(&self) -> Option<String> {
-        let f = self.fort.bar.filter(|_f| self.fort.bar_side && self.barring.is_none() && !self.dead)?;
+        let f = match self.fort.bar.filter(|_f| self.fort.bar_side && self.barring.is_none() && !self.dead) {
+            Some(f) => f,
+            None => return self.camp_prompt(),
+        };
         if f.stage > 0 && !f.on {
             return Some("put the beam up".to_string());
         }

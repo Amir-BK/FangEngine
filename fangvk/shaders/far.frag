@@ -723,7 +723,17 @@ void main() {
     if (wet > 0.0) {
         // the chunks' water (look.glsl), with every ripple too small to see
         vec3 up = vec3(0.0, 1.0, 0.0);
-        lcol = mix(lcol, lk_water_light(lk_water_albedo(0.3 + 0.7 * lake.y), up, ray, light, sh * clouds, w, 1.0), wet);
+        vec3 w_albedo = lk_water_albedo(0.3 + 0.7 * lake.y);
+        if (far.v[16].x > 0.0 && -lake.z < 5.5) {
+            w_albedo = mix(w_albedo, vec3(0.18, 0.62, 0.60) * 0.82, smoothstep(5.5, 0.2, -lake.z) * smoothstep(0.02, 0.25, light.y));
+        }
+        vec3 w_lit = lk_water_light(w_albedo, up, ray, light, sh * clouds, w, 1.0);
+        if (far.v[16].x > 0.0 && -lake.z > 0.05 && -lake.z < 1.8) {
+            float rib = smoothstep(0.28, 0.72, lk_noise(w.xz, 0.25)) * exp(-max(-lake.z - 0.1, 0.0) / 0.75) * (1.0 - smoothstep(800.0, 2200.0, t));
+            vec3 falls_w = lk_sun(light) * (max(light.y, 0.0) * sh * clouds) + lk_ambient(up);
+            w_lit = mix(w_lit, vec3(0.80, 0.84, 0.83) * falls_w, 0.55 * rib);
+        }
+        lcol = mix(lcol, w_lit, wet);
     }
     col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
     float edge_l = length((p - o).xz);

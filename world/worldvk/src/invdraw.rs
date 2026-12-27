@@ -392,7 +392,7 @@ fn hint(view: &View, win: &Window) -> &'static str {
 
 // Would E take all of something here: of the container, or of the section that the mark is in?
 fn takes_all(view: &View, win: &Window) -> bool {
-    view.found.is_some() || matches!(win.mark, Spot::Cell(c) if view.shown_in(c.place).is_some())
+    view.takes_by_e() || matches!(win.mark, Spot::Cell(c) if view.shown_in(c.place).is_some())
 }
 
 // The same in a shared world, where nothing can be eaten, drunk or bound up yet: what is used is taken in hand, clothes are worn.
