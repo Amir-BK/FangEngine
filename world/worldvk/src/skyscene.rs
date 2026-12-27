@@ -58,14 +58,24 @@ pub struct Scene {
     falls: Option<DiveRide>,
 }
 
-// "faces": who stands there by FANG_FACES' last number: body, hair, beard, hair colour, skin, colour of the top.
-fn choices(set: i32) -> Vec<[u8; 6]> {
+// "faces": who stands there by FANG_FACES' last number: body, hair, beard, hair colour, skin, colour of the top; then top, trousers, pack,
+// hat, vest.
+fn choices(set: i32) -> Vec<[u8; 11]> {
+    let plain = |c: [u8; 6]| [c[0], c[1], c[2], c[3], c[4], c[5], people::TOP_TEE, 0, 0, 0, 0];
     match set {
-        1 => (0..5).map(|k| [people::BODY_MAN, k, 0, 0, 0, 1]).collect(),
-        2 => (0..5).map(|k| [people::BODY_WOMAN, k, 0, 0, 0, 2]).collect(),
-        3 => (0..5).map(|k| [people::BODY_MAN, 0, k, 0, 0, 4]).collect(),
-        4 => vec![[1, 0, 3, 1, 4, 5], [2, 2, 0, 1, 3, 3], [1, 1, 4, 2, 1, 7], [2, 1, 0, 3, 1, 0], [1, 4, 2, 4, 2, 6]],
-        _ => vec![[1, 0, 1, 0, 0, 1], [2, 2, 0, 0, 0, 2]],
+        1 => (0..5).map(|k| plain([people::BODY_MAN, k, 0, 0, 0, 1])).collect(),
+        2 => (0..5).map(|k| plain([people::BODY_WOMAN, k, 0, 0, 0, 2])).collect(),
+        3 => (0..5).map(|k| plain([people::BODY_MAN, 0, k, 0, 0, 4])).collect(),
+        4 => vec![plain([1, 0, 3, 1, 4, 5]), plain([2, 2, 0, 1, 3, 3]), plain([1, 1, 4, 2, 1, 7]), plain([2, 1, 0, 3, 1, 0]), plain([1, 4, 2, 4, 2, 6])],
+        // the tops: jacket, hoodie, vest, T-shirt, none (with every kind of trousers' shape)
+        5 | 6 => (0..5).map(|k| [set as u8 - 4, [0, 2][set as usize - 5], [1, 0][set as usize - 5], k, 0, [1, 3, 0, 2, 4][k as usize], k, [0, 1, 2, 3, 6][k as usize], 0, 0, 0]).collect(),
+        // the packs over different tops, and the hats
+        7 | 8 => (0..5).map(|k| [set as u8 - 6, [0, 1][set as usize - 7], [3, 0][set as usize - 7], k, 0, [5, 1, 4, 3, 2][k as usize], [3, 0, 1, 3, 0][k as usize], [1, 0, 1, 2, 3][k as usize], k, [1, 3, 2, 1, 2][k as usize], [0, 0, 0, 1, 1][k as usize]]).collect(),
+        // hats over every cut
+        9 => (0..5).map(|k| [1 + k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
+        // the classic figure in its widest
+        10 => vec![[0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1], [1, 0, 1, 0, 0, 1, 0, 1, 3, 3, 1]],
+        _ => vec![plain([1, 0, 1, 0, 0, 1]), plain([2, 2, 0, 0, 0, 2])],
     }
 }
 
@@ -315,6 +325,11 @@ impl Scene {
                     o.hair_color = c[3];
                     o.skin = c[4];
                     o.top_color = c[5];
+                    o.top = c[6];
+                    o.pants = c[7];
+                    o.pack = c[8];
+                    o.hat = c[9];
+                    o.vest = c[10];
                 }
                 list.push((2 + k as u16, if pair { ["Today", "Test"][k & 1] } else { people::BODY_NAMES[o.body as usize] }, o.to_bytes(), seen));
             }

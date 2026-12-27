@@ -771,9 +771,6 @@ impl Menu {
             },
             RowId::Blueprints => on_off(s.blueprints),
             RowId::Markers => on_off(s.markers_shown()),
-            // (all that is drawn on the planar bodies yet)
-            RowId::CharTop if o.body != people::BODY_CLASSIC => people::TOP_NAMES[people::TOP_TEE as usize].to_string(),
-            RowId::CharPack | RowId::CharHat if o.body != people::BODY_CLASSIC => "-".to_string(),
             RowId::CharTop => people::TOP_NAMES[o.top as usize].to_string(),
             RowId::CharTopColor => people::TOP_COLOR_NAMES[o.top_color as usize].to_string(),
             RowId::CharPants => people::PANTS_NAMES[o.pants as usize].to_string(),

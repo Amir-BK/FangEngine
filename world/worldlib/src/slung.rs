@@ -24,8 +24,12 @@ const FLAT: f32 = 0.03; // half a gun's thickness and a little air
 pub type Guns = [Option<(u8, [Option<ItemId>; SLOTS])>; 2];
 
 // How far behind the middle of the legs the back ends, with a pack or without (people.rs), model metres.
-fn behind(pack: u8) -> f32 {
-    match pack {
+fn behind(o: &people::Outfit) -> f32 {
+    match o.pack {
+        // the planar people (planar.rs) are slimmer, and their largest pack has its depth in the middle, where no gun hangs
+        people::PACK_HIKING if o.body != people::BODY_CLASSIC => 0.3,
+        people::PACK_NONE if o.body == people::BODY_MAN => 0.115,
+        people::PACK_NONE if o.body == people::BODY_WOMAN => 0.1,
         people::PACK_DAYPACK => 0.298,
         people::PACK_FIELD => 0.3,
         people::PACK_HIKING => 0.363,
@@ -49,7 +53,7 @@ pub fn place(ch: &Character, w: u8, second: bool) -> Option<(Vec3, Vec3, Vec3)> 
     let top = if bow { Vec3::new(0.0, 0.0, -1.0) } else { Vec3::new(side, 0.0, 0.0) };
     let half = (end + BUTT) * 0.5 * k;
     let high = MIDDLE.max(LOWEST + half);
-    let deep = behind(ch.outfit.pack) + if bow { 0.075 } else { FLAT };
+    let deep = behind(&ch.outfit) + if bow { 0.075 } else { FLAT };
     let hips = ch.skel.bind_world[0].transform_point(Vec3::ZERO).z;
     let at = Vec3::new(side * ASIDE, high, hips - deep) + along * ((BUTT - end) * 0.5 * k);
     // from where the figure was made to where its spine is

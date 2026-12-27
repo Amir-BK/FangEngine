@@ -1014,6 +1014,11 @@ impl Character {
         }
     }
 
+    // How much of a stand is a rest: 1 with empty hands (stance.rs), 0 with a weapon.
+    pub fn at_ease(&self) -> f32 {
+        self.easy
+    }
+
     // Of the stand there is in the pose, the share that is a rest and not a fighter's stand.
     fn ease(&mut self, dt: f32) {
         let want = if self.arms.on { 1.0 - self.arms.weight.max(0.0).min(1.0) } else { 1.0 };
