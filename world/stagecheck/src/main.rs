@@ -1,8 +1,12 @@
-// stagecheck - the checks of scenes (docs/design/scenes.md): the reader of the file, the curve, the lens, and a scene played without a picture.
+// stagecheck - the checks of scenes (docs/design/scenes.md): the reader of the file, the curve, the lens, a scene played without a picture,
+// and the solid letters of titles.
 // Run by tools/check-stage.sh, which gives it world/scenes/*.scene: each of them has to be readable.
 
+use fang::batch::Batch;
+use fang::color::Color;
 use fang::host::Input;
 use worldlib::game::Game;
+use worldlib::letters::{text_batch, width};
 use worldlib::stage::{Lens, M};
 use worldlib::stagefile;
 use worldlib::stagepath::Path;
@@ -267,6 +271,168 @@ fn zombies(t: &mut Tally) {
     t.line(least == 0, &format!("and are shot when somebody fires at them: {} are left", least));
 }
 
+// The solid letters of titles (worldlib letters.rs): every glyph is closed, its front flat and nowhere doubled.
+fn letters(t: &mut Tally) {
+    const ALL: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:;!?-+/&'\"()%";
+    const DEEP: f32 = 0.3;
+    let names = ["no glyph is empty, and its width is more than 0", "every triangle has an area and a normal of length 1", "it is closed: each edge is shared by two triangles, one each way", "its volume is more than 0", "seen along z the front is as large as the back", "the front is as large as the outline, within 2 %", "no two faces of the front lie on one another, and none looks back"];
+    let mut bad: Vec<String> = Vec::new();
+    for _ in names.iter() {
+        bad.push(String::new());
+    }
+    for c in ALL.chars() {
+        let text = c.to_string();
+        let m = text_batch(&text, DEEP, Color::WHITE, Color::GRAY);
+        let mut ok = [m.triangle_count() > 0 && width(&text) > 0.0, true, true, true, true, true, true];
+        // corners at one place are one corner
+        let mut same: Vec<u32> = Vec::new();
+        for i in 0..m.positions.len() {
+            let p = m.positions[i];
+            let mut first = i;
+            for j in 0..i {
+                let q = m.positions[j];
+                if q.x == p.x && q.y == p.y && q.z == p.z {
+                    first = j;
+                    break;
+                }
+            }
+            same.push(first as u32);
+        }
+        let mut edges: Vec<(u32, u32)> = Vec::new();
+        let (mut volume, mut front, mut back) = (0.0f32, 0.0f32, 0.0f32);
+        let mut rear: Vec<(u32, u32)> = Vec::new(); // the edges of the back
+        for k in 0..m.triangle_count() {
+            let i = [m.indices[k * 3] as usize, m.indices[k * 3 + 1] as usize, m.indices[k * 3 + 2] as usize];
+            let (a, b, d) = (m.positions[i[0]], m.positions[i[1]], m.positions[i[2]]);
+            let n = (b - a).cross(d - a);
+            let unit = m.normals[k].length();
+            ok[1] = ok[1] && n.length() > 1.0e-7 && unit > 0.999 && unit < 1.001;
+            volume += a.dot(b.cross(d)) / 6.0;
+            if n.z > 0.0 {
+                front += n.z * 0.5;
+            } else {
+                back -= n.z * 0.5;
+            }
+            let flat = a.z == -DEEP * 0.5 && b.z == a.z && d.z == a.z;
+            ok[6] = ok[6] && (flat || n.z >= 0.0);
+            for e in 0..3 {
+                let edge = (same[i[e]], same[i[(e + 1) % 3]]);
+                edges.push(edge);
+                if flat {
+                    rear.push(edge);
+                }
+            }
+        }
+        edges.sort_by(|a, b| a.cmp(b));
+        for k in 0..edges.len() {
+            let (a, b) = edges[k];
+            let twice = k > 0 && edges[k - 1] == edges[k];
+            ok[2] = ok[2] && a != b && !twice && edges.binary_search_by(|e| e.cmp(&(b, a))).is_ok();
+        }
+        ok[3] = volume > 0.0;
+        ok[4] = front > 0.0 && (front - back).abs() < 0.001 * back;
+        // the outline: the edges of the back that only one of its triangles has
+        rear.sort_by(|a, b| a.cmp(b));
+        let mut lines: Vec<[f32; 4]> = Vec::new();
+        for (a, b) in rear.iter() {
+            if rear.binary_search_by(|e| e.cmp(&(*b, *a))).is_err() {
+                let (p, q) = (m.positions[*a as usize], m.positions[*b as usize]);
+                lines.push([p.x, p.y, q.x, q.y]);
+            }
+        }
+        let (area, doubled) = sample(&m, &lines);
+        ok[5] = area > 0.0 && (front - area).abs() < 0.02 * area;
+        ok[6] = ok[6] && doubled == 0;
+        for i in 0..names.len() {
+            if !ok[i] {
+                bad[i].push(c);
+            }
+        }
+    }
+    for i in 0..names.len() {
+        let wrong = if bad[i].is_empty() { String::new() } else { format!(": not {}", bad[i]) };
+        t.line(bad[i].is_empty(), &format!("letters: {}{}", names[i], wrong));
+    }
+    // two letters that are moved together must not run into one another
+    let mut into = String::new();
+    for pair in "AT AV AW AY TA VA WA YA LT LV LW LY L' FA PA F. F, P. P, T. T, V. V, Y. Y, TO OT TC YO OY VO OV AC AG AO OA KO RT".split(' ') {
+        let m = text_batch(pair, DEEP, Color::WHITE, Color::GRAY);
+        if sample(&m, &[]).1 > 0 {
+            into.push_str(pair);
+            into.push(' ');
+        }
+    }
+    t.line(into.is_empty(), &format!("letters: no kerned pair overlaps {}", into));
+    let space = text_batch("  ", DEEP, Color::WHITE, Color::GRAY);
+    t.line(space.triangle_count() == 0 && width("") == 0.0 && width("A A") > width("AA") && width("a~b") == width("A B"), "letters: a space, and what is not known, is room");
+    let title = text_batch("Fang Engine", DEEP, Color::WHITE, Color::GRAY);
+    let (mut lo, mut hi) = (0.0f32, 0.0f32);
+    for p in title.positions.iter() {
+        lo = lo.min(p.x);
+        hi = hi.max(p.x);
+    }
+    let wide = width("FANG ENGINE");
+    t.line((hi + lo).abs() < 0.001 && (hi - lo - wide).abs() < 0.001, &format!("letters: a line is centred and as wide as it says, {} triangles", title.triangle_count()));
+}
+
+// Looks at 200 by 200 places across the batch: the area inside `lines` (even and odd crossings), and at how many places
+// more than one front face is seen.
+fn sample(m: &Batch, lines: &[[f32; 4]]) -> (f32, u32) {
+    const N: usize = 200;
+    let (mut x0, mut x1, mut y0, mut y1) = (1.0e9f32, -1.0e9f32, 1.0e9f32, -1.0e9f32);
+    for p in m.positions.iter() {
+        x0 = x0.min(p.x);
+        x1 = x1.max(p.x);
+        y0 = y0.min(p.y);
+        y1 = y1.max(p.y);
+    }
+    let (dx, dy) = ((x1 - x0) / N as f32, (y1 - y0) / N as f32);
+    let mut seen: Vec<u8> = Vec::new();
+    for _ in 0..N * N {
+        seen.push(0);
+    }
+    let mut doubled = 0;
+    for k in 0..m.triangle_count() {
+        if m.normals[k].z <= 0.0 {
+            continue;
+        }
+        let a = m.positions[m.indices[k * 3] as usize];
+        let b = m.positions[m.indices[k * 3 + 1] as usize];
+        let c = m.positions[m.indices[k * 3 + 2] as usize];
+        let column = |x: f32| (((x - x0) / dx) as usize).min(N - 1);
+        let row = |y: f32| (((y - y0) / dy) as usize).min(N - 1);
+        for j in row(a.y.min(b.y).min(c.y))..row(a.y.max(b.y).max(c.y)) + 1 {
+            for i in column(a.x.min(b.x).min(c.x))..column(a.x.max(b.x).max(c.x)) + 1 {
+                let (x, y) = (x0 + (i as f32 + 0.5) * dx, y0 + (j as f32 + 0.5) * dy);
+                let side = |p: fang::math::Vec3, q: fang::math::Vec3| (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
+                if side(a, b) > 1.0e-6 && side(b, c) > 1.0e-6 && side(c, a) > 1.0e-6 {
+                    if seen[j * N + i] == 1 {
+                        doubled += 1;
+                    }
+                    seen[j * N + i] = seen[j * N + i].saturating_add(1);
+                }
+            }
+        }
+    }
+    let mut inside = 0u32;
+    for j in 0..N {
+        let y = y0 + (j as f32 + 0.5) * dy;
+        for i in 0..N {
+            let x = x0 + (i as f32 + 0.5) * dx;
+            let mut odd = false;
+            for l in lines.iter() {
+                if (l[1] > y) != (l[3] > y) && x < l[0] + (l[2] - l[0]) * (y - l[1]) / (l[3] - l[1]) {
+                    odd = !odd;
+                }
+            }
+            if odd {
+                inside += 1;
+            }
+        }
+    }
+    (inside as f32 * dx * dy, doubled)
+}
+
 fn main() {
     let mut t = Tally { failures: 0 };
     file(&mut t);
@@ -275,6 +441,7 @@ fn main() {
     play(&mut t);
     player(&mut t);
     zombies(&mut t);
+    letters(&mut t);
     if t.failures > 0 {
         println!("{} FAILED", t.failures);
         std::process::exit(1);

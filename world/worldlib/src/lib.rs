@@ -182,6 +182,7 @@ pub mod things;
 mod civic;
 mod civicrooms; // what stands in the rooms of the public buildings
 pub mod ladders; // climbed on foot, and the roofs they lead to
+pub mod letters; // solid 3D capitals for titles in the landscape
 pub mod sites;
 pub mod outposts;
 mod memorial;
