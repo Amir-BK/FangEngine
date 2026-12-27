@@ -1,7 +1,8 @@
 // fangvk::gpu::puff - soft dust, smoke and flames (mesh.rs Puff, shaders puff.vert and puff.frag): one instanced draw of camera-facing
 // quads, the farthest first, depth tested and not written, blended with the alpha already multiplied in. The picture's own alpha says
-// what glows: a ball of smoke covers it and a flame makes more (about half of its own cover), which the blend constant sets for each run. Only with the
-// richer look, and nothing is made before the first puff.
+// what glows (1 less it): a ball of smoke covers that, and leaves VEIL of it to say that it is there, so that the passes after the scene lay no shade of
+// the corners behind it over it; a flame makes more (about half of its own cover). The blend constant sets both for each run. Only with the richer look,
+// and nothing is made before the first puff.
 
 use fang::math::Vec3;
 
@@ -10,6 +11,8 @@ use crate::mesh::{Puff, PUFF_BYTES};
 use crate::sys::*;
 
 pub const MOST_PUFFS: usize = 2000; // a frame
+pub(super) const VEIL: f32 = 0.12; // in a frame with puffs, what the alpha is short of 1 tells of their cover up to here, and of a glow beyond
+const BURNS: f32 = 0.45; // how strongly a flame glows
 
 pub struct PuffBuffer {
     pub buf: [u64; FRAMES],
@@ -103,7 +106,7 @@ impl Gpu {
             while b < count && (seen[skip + b].wide < 0.0) == flame {
                 b += 1;
             }
-            let covers: f32 = if flame { 0.55 } else { 1.0 };
+            let covers: f32 = 1.0 - VEIL - if flame { BURNS * (1.0 - VEIL) } else { 0.0 };
             let constants: [f32; 4] = [covers, covers, covers, covers];
             let bufs: [u64; 1] = [self.puffs.buf[slot]];
             let offs: [u64; 1] = [((first + a) * PUFF_BYTES) as u64];

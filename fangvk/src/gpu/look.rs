@@ -942,7 +942,7 @@ impl Gpu {
         att_water.dst_color_blend_factor = BLEND_FACTOR_ONE;
         let mut blend_water = blend;
         blend_water.p_attachments = &att_water;
-        let mut att_puff = att; // the colour comes with its alpha multiplied in; a ball covers the glow behind it (constant 1), a flame makes more (less than 1)
+        let mut att_puff = att; // the colour comes with its alpha multiplied in; what that does to the glow is a constant of each draw (puff.rs)
         att_puff.blend_enable = TRUE;
         att_puff.src_color_blend_factor = BLEND_FACTOR_ONE;
         att_puff.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
