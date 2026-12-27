@@ -682,7 +682,7 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         prism(out, x, y, z, 4.6, 8.0, 10, true, olive);
         let wet = if id == item::CANTEEN { 6.4 } else if id == item::HALF_CANTEEN { 3.2 } else { 0.0 };
         if wet > 0.0 {
-            prism(out, x, y, z + 0.8, 4.75, wet, 10, false, Color::rgb(96, 168, 222));
+            prism(out, x, y, z + 0.8, 5.1, wet, 10, false, Color::rgb(96, 168, 222));
         }
         prism(out, x, y, z + 8.0, 1.8, 1.8, 8, false, steel);
         prism(out, x, y, z + 9.8, 2.1, 1.6, 8, true, dark);

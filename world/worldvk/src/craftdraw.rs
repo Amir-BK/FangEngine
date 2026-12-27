@@ -188,7 +188,7 @@ pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Win
     }
     let foot_y = panel.y + panel.h - inv.title;
     // (how many stand, so that the most there can be comes as no surprise)
-    let built = format!("Built: {} of {} on the island", s.craft.props.len(), craft::MAX_PROPS);
+    let built = format!("Built on island: {} of {}", s.craft.props.len(), craft::MAX_PROPS);
     let tip = if s.craft.notice_left > 0.0 { s.craft.notice } else if s.craft.props.is_empty() { "Click to place" } else { &built[..] };
     let tip_col = if s.craft.notice_left > 0.0 { AMBER } else { GREY };
     let fs = fitting(gpu, sm, tip, panel.w - 2 * pad - 4);

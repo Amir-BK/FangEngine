@@ -24,9 +24,9 @@ pub const REACH: f64 = 120.0;          // game units from player to work a bluep
 pub const LOOSE_PULL: f64 = 85.0;      // radius around a blueprint from which loose world items can be fed directly
 // On the whole island, whoever's life it was made in: every one of them is looked at in every step, and drawn. (Boards, bars and blocks are not counted.)
 pub const MAX_BLUEPRINTS: usize = 24;
-pub const PLANS_FULL: &str = "24 plans open: finish one first";
+pub const PLANS_FULL: &str = "24 plans: finish one first";
 pub const MAX_PROPS: usize = 96;
-pub const PROPS_FULL: &str = "96 built: take one down first";
+pub const PROPS_FULL: &str = "96 stand: take one down";
 pub const CAMPFIRE_SECONDS: f64 = 300.0;
 pub const LIGHT_SECONDS: f64 = 600.0;
 pub const SPIKE_HP: f64 = 12.0;
