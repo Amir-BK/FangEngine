@@ -80,6 +80,7 @@ pub struct Near<'a> {
 pub struct Shown<'a> {
     pub slot: u8, // its cells are those of place LYING + slot
     pub id: u32,
+    pub title: Option<&'static str>, // another name than the garment's: a crate has the grid of a pack
     pub item: ItemId,
     pub cargo: &'a [Entry],
 }
@@ -126,6 +127,11 @@ impl<'a> View<'a> {
             }
         }
         None
+    }
+
+    // Is E the game's here, and not the window's: with a container or a crate open, where it takes all, or shuts an empty one?
+    pub fn takes_by_e(&self) -> bool {
+        self.found.is_some() || self.shown.iter().any(|o| o.title.is_some())
     }
 
     // The shown garment whose grid a place is,
@@ -484,7 +490,12 @@ impl Layout {
             let wide_all = 50 * text + 4;
             let takes = !o.cargo.is_empty() && left.w >= wide_all + 5 * title;
             let head_wide = if takes { left.w - wide_all } else { left.w };
-            tiles.push(Tile { spot: Spot::Near(o.id), item: o.item, count: 1, turned: false, holds: true, known: true, full: !o.cargo.is_empty(), head: true, used: used as u16, cells: cols as u16 * rows as u16, at: Rect::new(left.x, y, head_wide, title) });
+            if let Some(name) = o.title {
+                // (a crate stays where it is: its head is words, and no thing to take)
+                heads.push(Head { at: Rect::new(left.x, y, head_wide, title), words: name.to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: LEFT, place: false });
+            } else {
+                tiles.push(Tile { spot: Spot::Near(o.id), item: o.item, count: 1, turned: false, holds: true, known: true, full: !o.cargo.is_empty(), head: true, used: used as u16, cells: cols as u16 * rows as u16, at: Rect::new(left.x, y, head_wide, title) });
+            }
             if takes {
                 all.push((LYING + o.slot, Rect::new(left.x + head_wide, y, wide_all, title)));
             }
@@ -1011,9 +1022,9 @@ impl Window {
                 if l.all_of(place).is_some() {
                     return;
                 }
-                // (a section that has been emptied has none: to its head)
+                // (a section that has been emptied has none: to its head; a crate's head is no thing, so there to its grid)
                 if let Some(o) = view.shown_in(place) {
-                    self.mark = Spot::Near(o.id);
+                    self.mark = if o.title.is_some() { Spot::Cell(Cell::new(place, 0, 0)) } else { Spot::Near(o.id) };
                     return;
                 }
             }
@@ -1306,9 +1317,9 @@ impl Window {
                 }
             }
         }
-        // E is the window's only without a container (with one it is loot's: take all, or close); with the mark in a section it takes all
+        // E is the window's only without a container or a crate (with one it is loot's: take all, or close); with the mark in a section it takes all
         // of that one
-        let loot = view.found.is_some();
+        let loot = view.takes_by_e();
         let e = pressed & KEY_E != 0 && !loot;
         if pressed & KEY_RESTART != 0 || e {
             let section = if e && pressed & KEY_RESTART == 0 { self.section(view) } else { None };
