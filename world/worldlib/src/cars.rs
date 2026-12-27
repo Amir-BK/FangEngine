@@ -80,6 +80,17 @@ impl Condition {
         self.dead >= crash::BURNS
     }
 
+    // The one place a dead car's time goes by, driven or left: what is to happen so long after its engine died (an explosion in the arcade
+    // game) hangs here. True if it has just burnt out.
+    fn age(&mut self, dt: f64) -> bool {
+        if self.dead < 0.0 {
+            return false;
+        }
+        let burnt = self.shell();
+        self.dead += dt;
+        !burnt && self.shell()
+    }
+
     // It loses `part` of its condition. True if that kills the engine.
     fn take(&mut self, part: f64) -> bool {
         if part <= 0.0 || self.whole <= 0.0 {
@@ -1072,12 +1083,8 @@ impl Cars {
         // a car that was left burning burns out
         let mut shells: Vec<(i32, i32)> = Vec::new();
         for l in self.left.iter_mut() {
-            if l.cond.dead >= 0.0 {
-                let burnt = l.cond.shell();
-                l.cond.dead += dt as f64;
-                if !burnt && l.cond.shell() {
-                    shells.push(((l.state.x / 1000.0).floor() as i32, (l.state.y / 1000.0).floor() as i32));
-                }
+            if l.cond.age(dt as f64) {
+                shells.push(((l.state.x / 1000.0).floor() as i32, (l.state.y / 1000.0).floor() as i32));
             }
         }
         for (cx, cy) in shells {
@@ -1478,8 +1485,8 @@ impl Cars {
         self.hurt = 0.0;
         self.shake = (self.shake - dt).max(0.0);
         // with its engine dead the pedals only brake; a harmed one has less of its engine
+        d.cond.age(dt as f64);
         if d.cond.dead >= 0.0 {
-            d.cond.dead += dt as f64;
             if throttle * d.state.speed >= 0.0 {
                 throttle = 0.0;
             }

@@ -202,8 +202,13 @@ impl Screen {
                 prompt(gpu, foot, u, "F", if word == "ROW" { "row" } else { "drive boat" });
             } else if game.bike_in_reach().is_some() {
                 prompt(gpu, foot, u, "F", "ride");
-            } else if game.car_in_reach().is_some() {
-                prompt(gpu, foot, u, "F", "drive");
+            } else if let Some(word) = game.car_prompt() {
+                // (a burnt shell is not taken: the line says what it is)
+                if word == "BURNT OUT" {
+                    prompt(gpu, foot, u, "", "burnt out");
+                } else {
+                    prompt(gpu, foot, u, "F", "drive");
+                }
             } else if game.plane_in_reach() {
                 prompt(gpu, foot, u, "F", "board");
             }

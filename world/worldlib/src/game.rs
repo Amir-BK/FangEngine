@@ -804,7 +804,7 @@ impl Game {
     }
 
     // What the screen says beside a standing car.
-    fn car_prompt(&self) -> Option<&'static str> {
+    pub fn car_prompt(&self) -> Option<&'static str> {
         let (_d, group, k) = self.car_in_reach()?;
         let burnt = self.cars.as_ref().map_or(false, |c| c.burnt(group, k));
         Some(if burnt { "BURNT OUT" } else { "F DRIVE" })
