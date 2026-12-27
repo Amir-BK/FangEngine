@@ -26,8 +26,8 @@ function take(x, y, id, want) { const b = Buffer.alloc(9); b.writeBigUInt64LE(Bi
 const keep = (line, secret = SECRET) => Buffer.concat([Buffer.from([5]), text(secret), text(line)]);
 const client = first => clientOn(PORT, first);
 // What the others are told: hair, skin and colours as chosen, the rest as dressed (worldlib's people.rs): a T-shirt, jeans or the chosen
-// trousers, no pack, no hat, no vest.
-const dressed = ([, topColor, pants, , , hair, hairColor, skin]) => [3, topColor, pants === 1 || pants === 6 ? 0 : pants, 0, 0, hair, hairColor, skin, 0].join();
+// trousers, no pack, no hat, no vest, and as the body and the beard are not chosen here, a man without one.
+const dressed = ([, topColor, pants, , , hair, hairColor, skin]) => [3, topColor, pants === 1 || pants === 6 ? 0 : pants, 0, 0, hair, hairColor, skin, 0, 0, 0].join();
 // ---- and one by hand, for what a browser would never send
 const GREETING = 'GET /x HTTP/1.1\r\nHost: a\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ';
 function raw(greeting = GREETING + randomBytes(16).toString('base64') + '\r\n\r\n') {
