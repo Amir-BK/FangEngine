@@ -81,6 +81,19 @@ First version: a house stands or is down.
 
 Public buildings of concrete come down by the same rule; the buildings of the airfield, the ship and the lighthouse cannot be broken, as today.
 
+**As built** (27 December 2026). The rule and its numbers: `survival/src/collapse.rs`; the house that cracks, falls and lies, and the ground its rubble makes: `worldlib/src/ruins.rs`; whom it hits, what is left, who runs: `survive_collapse.rs`; its look: `ruindraw.rs` cuts the drawn house into its pieces, `worldvk/src/ruinmesh.rs` shows them; dust: `worldvk/src/dustdraw.rs`; sounds:
+`sounds/house.patch`. Checks: `survivalcheck collapse ruinlook housesounds`. The console: `raze X Y` (`cracks`: with its warning; `lies`: rubble at once). What came to it while building:
+
+- **How much one bears.** A wooden home of 19.7 x 12 m has 47 columns, groans when 19 are gone and comes down at 29 (145 blows of the hatchet, 116 of the sledge); one of three storeys with render 52, 21 and 32; one of brick 57, 23 and 35. With two whole sides open: 27 of 65.
+- **Who hears it groan runs.** People who are not players leave a house that cracks and come no nearer than 150 units to one that groans; they do not stop at its doors. Zombies know nothing of it.
+- **What was in it:** a third of what lay in the furniture (only houses near the player have any), half of what the player built there, and all that was in a storage crate lies on the rubble. A log that leaned on it falls on when it lies.
+- **It stays down** for the session, and beyond it near something the player built (a line `ruin`). There are at most 60 heaps; then the farthest goes and leaves bare ground. In a new life the houses stand again, except near something the player built; in a new round of battle royale all of them.
+- **The picture.** It is cut along the storeys, the walls' columns and the roof, one slice in each frame while it cracks, so that the fall costs nothing at its start. The pieces fall by a fixed way, tumble and lie on the heap, much of the roof buried. Seen whole to 300 m, coarse to 900 m, small pieces to 40 m.
+  One slice takes 1 to 3 ms, a frame of the fall 0.6 ms for one storey and 1.4 for three; one that is razed without a warning costs 5 to 18 ms once.
+- **Dust** in the colour of the walls (`Gpu::draw_puffs`: soft balls that are lit, thrown shadow on and fade into what they touch), thin trickles from the eaves while it cracks, then a cloud that swallows the street for ten seconds. Standing in it costs about 0.5 ms of the graphics card.
+- 3,476 different houses of eight worlds were taken apart without a fault.
+- In a shared world houses do not come down yet.
+
 ## Collisions
 
 A car, and what it drives into, measure each other in one unit: the damage of rounds that a piece of wall takes (`breaking::bullets`: a wall between rooms 12, siding 16, render 18, brick 45, concrete 60).
