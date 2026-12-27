@@ -202,8 +202,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
 }
 
 // A branching tree beyond the chunks as the chunk would list it (x and y from the tile's corner, on the far map's ground), and its rank
-// (0 to 1: how early it goes with the distance). Only the tiles of the bands up to WOODS_BAND list them.
-pub const WOODS_BAND: i32 = 1;
+// (0 to 1: how early it goes with the distance). Only the tiles of the bands up to WOODS_BAND list them: to 9 km, which one sees through a scope as
+// though it were little more than 1.
+pub const WOODS_BAND: i32 = 4;
 
 #[derive(Clone, Copy)]
 pub struct FarTree {
