@@ -19,7 +19,16 @@ vec3 nt_fire(float much, float d2, float reach, float facing) {
     return vec3(1.0, 0.40, 0.11) * (much * facing * fade * fade * 5.5 / (1.0 + 0.45 * d2));
 }
 
-// The fires alone, for the rooms of a house.
+// A lamp in a room below ground (the bunker's): its strength is what is under -2, or under -4 if it is a red one. Walls do not stop it.
+vec3 nt_room_lamp(float w, vec3 to, vec3 n) {
+    float d2 = dot(to, to);
+    bool red = w < -3.5;
+    float fade = max(1.0 - d2 / (red ? 12.0 : 25.0), 0.0);
+    float facing = clamp((dot(n, to * inversesqrt(max(d2, 1.0e-6))) + 0.45) / 1.45, 0.0, 1.0);
+    return (red ? vec3(1.0, 0.13, 0.06) : vec3(1.0, 0.80, 0.52)) * ((-w - (red ? 4.0 : 2.0)) * facing * fade * fade * 2.0 / (1.0 + 0.45 * d2));
+}
+
+// The fires and the lamps below ground alone, for the rooms of a house.
 vec3 nt_fires(vec3 pos, vec3 n) {
     vec3 sum = vec3(0.0);
     int count = int(day.amb_below.w + 0.5);
@@ -28,6 +37,8 @@ vec3 nt_fires(vec3 pos, vec3 n) {
             vec3 to = day.lamp[i].xyz - pos;
             float d2 = dot(to, to);
             sum += nt_fire(day.lamp[i].w - 6.0, d2, 5.0, clamp((dot(n, to * inversesqrt(max(d2, 1.0e-6))) + 0.35) / 1.35, 0.0, 1.0));
+        } else if (day.lamp[i].w < -1.5) {
+            sum += nt_room_lamp(day.lamp[i].w, day.lamp[i].xyz - pos, n);
         }
     }
     return sum * (0.95 / day.zenith.w);
@@ -39,6 +50,10 @@ vec3 nt_lamps(vec3 pos, vec3 n) {
     int count = int(day.amb_below.w + 0.5);
     for (int i = 0; i < count; i++) {
         vec3 to = day.lamp[i].xyz - pos;
+        if (day.lamp[i].w < -1.5) {
+            sum += nt_room_lamp(day.lamp[i].w, to, n);
+            continue;
+        }
         bool porch = day.lamp[i].w < 0.0;
         float reach = porch ? 2.8 : 8.5;
         float d2 = dot(to, to);
@@ -125,6 +140,10 @@ void nt_lamps_wet(vec3 pos, vec3 n, vec3 view, float wet, float gloss, out vec3 
     vec3 r = reflect(view, n);
     for (int i = 0; i < count; i++) {
         vec3 to = day.lamp[i].xyz - pos;
+        if (day.lamp[i].w < -1.5) {
+            diff_sum += nt_room_lamp(day.lamp[i].w, to, n);
+            continue;
+        }
         float d2 = dot(to, to);
         bool porch = day.lamp[i].w < 0.0;
         float reach = porch ? 2.8 : 8.5;

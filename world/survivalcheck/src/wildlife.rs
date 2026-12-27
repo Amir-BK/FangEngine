@@ -1,5 +1,6 @@
 // Exercise the same placement, hunger, animation and alarm paths as a running life.
 use fang::batch::Batch;
+use fang::math::Vec3;
 use survival::item;
 use survival::loot;
 use survival::needs::{Consumed, Needs};
@@ -8,9 +9,48 @@ use worldgen::houseplan::ROOM_KITCHEN;
 use worldlib::chunk::WATER_Y;
 use worldlib::obstacle::{Obstacle, KIND_ROCK};
 use worldlib::survive_loot::{room_things, shape, Loot};
-use worldlib::wildlife::{Animal, Wildlife, DEER, FOX, RABBIT};
+use worldlib::wildlife::{draw_all, goes, Animal, Wildlife, DEER, FOX, RABBIT};
 
-use crate::harness::{frame, input, new_game, survival, Check};
+use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
+
+// Every animal drawn at 240 moments of a stride, walking and at full speed: what stands on the ground stays where it is while the body
+// goes on, no foot goes into the ground, and at any moment of a walk something stands.
+fn strides(c: &mut Check) {
+    for (kind, name, walk, run) in [(DEER, "a deer", 33.0f32, 219.0f32), (FOX, "a fox", 22.0, 149.0), (RABBIT, "a rabbit", 26.0, 172.0)] {
+        for speed in [walk, run] {
+            let mut a = Animal::new(kind, 0.0, 0.0, 0.0, 3);
+            a.yaw = 0.0;
+            a.speed = speed;
+            a.stride = 0.0;
+            let mut far = 0.0;
+            let mut old: Vec<Vec3> = Vec::new();
+            // (drawn points: y is up, a hundred game units to one)
+            let (mut slid, mut stood, mut lowest, mut aloft, mut sound) = (0.0f32, 0u32, 0.0f32, 0u32, true);
+            for _ in 0..240 {
+                let mut b = Batch::new();
+                draw_all(&[a], 0.0, 0.0, &mut b);
+                let mut down = 0;
+                for (i, v) in b.positions.iter().enumerate() {
+                    sound = sound && v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+                    lowest = lowest.min(v.y * 100.0);
+                    if v.y < 0.0005 {
+                        down += 1;
+                        if i < old.len() && old[i].y < 0.0005 {
+                            slid += (v.x - old[i].x).abs() * 100.0;
+                            stood += 1;
+                        }
+                    }
+                }
+                aloft += if down == 0 { 1 } else { 0 };
+                old = b.positions;
+                far = goes(&mut a, 1.0 / 240.0);
+            }
+            let part = slid / stood.max(1) as f32 / far;
+            c.line(sound && stood > 200 && part < 0.05 && lowest > -0.05 && (speed > walk || kind == RABBIT || aloft == 0) && (speed == walk || aloft > 20),
+                &format!("{} at {:.0}: what stands goes along by {:.3} of the body's way, no foot deeper than {:.2}, {} of 240 moments in the air", name, speed, part, -lowest, aloft));
+        }
+    }
+}
 
 fn provisions(c: &mut Check) {
     let mut pieces = Vec::new();
@@ -61,10 +101,17 @@ fn provisions(c: &mut Check) {
 }
 
 pub fn run(c: &mut Check) {
+    strides(c);
     provisions(c);
     let mut g = new_game();
     g.teleport(22500.0, 0.0, 0.0);
     frame(&mut g, &input(0, 0));
+    let _ = survival_mut(&mut g).command("animals", "on");
+    frame(&mut g, &input(0, 0));
+    let back = !survival(&g).wildlife.animals.is_empty();
+    let _ = survival_mut(&mut g).command("animals", "off");
+    frame(&mut g, &input(0, 0));
+    c.line(back && survival(&g).wildlife.animals.is_empty(), "the console's animals on brings them into a life, off takes them away");
     let s = survival(&g);
     let mut p = s.player;
     let mut w = Wildlife::new();
@@ -78,6 +125,12 @@ pub fn run(c: &mut Check) {
         ok = ok && v.z > WATER_Y && (v.stack.item == item::BERRIES || v.stack.item == item::MUSHROOMS);
     }
     c.line(ok, "wildlife and forage placed on dry ground in the countryside");
+    // as a life begins: no animals, and the same patches
+    let mut none = Wildlife::without_animals();
+    let mut left = Loot::new(s.seed);
+    none.step(&g.world, &p, s.seed, 0.016, false, &mut left);
+    let same = left.ground.len() == loot.ground.len() && left.ground.iter().zip(loot.ground.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.stack.item == b.stack.item);
+    c.line(same && none.animals.is_empty() && s.wildlife.animals.is_empty(), "a life has no animals for now, and its forage lies where it does with them");
     loot.ground.clear();
     p.x += 12000.0;
     w.step(&g.world, &p, s.seed, 0.016, false, &mut loot);

@@ -16,7 +16,9 @@ use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
+pub use crate::angles::wrap_angle;
 use crate::lying::{self, Lie};
+use crate::reach::{self, Overlay, Reach};
 use crate::survive_sights;
 use crate::bikemodel;
 use crate::bikepose;
@@ -33,7 +35,6 @@ use crate::skydive;
 use crate::skypose::{self, Falling};
 use crate::rigdata;
 use crate::stance;
-use crate::survive_held::{self, Overlay, Reach};
 use crate::waves;
 use crate::world::World;
 use worldgen::island;
@@ -63,7 +64,7 @@ pub const GAIT_NAMES: [&str; rigdata::CLIPS] = [
 ];
 
 // Swimming (World::sea only). One swims where the still water is deeper than SWIM_IN over what one stands on, and stands again below SWIM_OUT.
-pub const SWIM_IN: f64 = 45.5; // 45, and clear of the rivers' beds, which are exactly that deep: they are waded
+pub use crate::feet::SWIM_IN;
 pub const SWIM_OUT: f64 = 40.0;
 pub const SWIM_DEPTH: f64 = 45.0; // a swimmer's feet, as the rules have them, are no deeper than this under the still surface
 pub const SWIM_SPEED: f32 = 45.0;
@@ -103,12 +104,6 @@ const FEET: [usize; 2] = [16, 20];
 
 fn clampf(v: f32, lo: f32, hi: f32) -> f32 {
     v.max(lo).min(hi)
-}
-
-// An angle wrapped into [-pi, pi).
-pub fn wrap_angle(a: f32) -> f32 {
-    let k = ((a + PI) / TWO_PI).floor();
-    a - k * TWO_PI
 }
 
 // On a bicycle, for drawing the rider (Character::ride): where it is, how it leans, how far the cranks and the handlebar are turned.
@@ -216,6 +211,7 @@ pub struct Character {
     pub(crate) legs: f32, // the same as the legs have it, eased; within a quarter turn, as a step back is the clip played backwards
     pub(crate) back: bool,
     pub wading: bool,
+    pub log_pace: f32, // of its pace: less on a felled tree (logwalk.rs); who steps it says so before the step
     pub sneaking: bool,
     pub prone: f32, // 0 up .. 1 flat on the ground (lying.rs)
     pub lie: Lie,
@@ -278,7 +274,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
     }
 
     pub fn invalidate_pose(&mut self) {
@@ -476,9 +472,9 @@ impl Character {
             let side = if i == 0 { 1.0 } else { -1.0 };
             let ahead = if s.aft { 0.6 } else { 0.5 };
             let ankle = Vec3::new(anchor.x + 0.13 * side, floor + ANKLE_OVER, anchor.z + ahead);
-            survive_held::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.35, 1.0), Vec3::new(0.25 * side, 1.0, 0.3));
+            reach::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.35, 1.0), Vec3::new(0.25 * side, 1.0, 0.3));
         }
-        let middle = survive_held::shoulders(&self.skel, &p);
+        let middle = reach::shoulders(&self.skel, &p);
         // from the boat's space into the model's
         let back = q.conjugate();
         let left = back.rotate(s.left - at) * (1.0 / k);
@@ -490,7 +486,7 @@ impl Character {
         o.lw = 1.0;
         o.left = Some(grip_at(left - middle, 1.0));
         o.right = Some(grip_at(ride - middle, -1.0));
-        survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
+        reach::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         s.frame(ox, oy).mul(&Mat4::trs(at, q, k))
     }
@@ -561,7 +557,7 @@ impl Character {
                 Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(right, lean / (SPINE.len() as f32)));
                 Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -0.8 * r.turned / (SPINE.len() as f32)));
             }
-            let middle = survive_held::shoulders(&self.skel, &p);
+            let middle = reach::shoulders(&self.skel, &p);
             let short = bikepose::short(&self.skel, &p, [bikepose::reach_bar(grip(-1.0) - middle, 1.0), bikepose::reach_bar(grip(1.0) - middle, -1.0)]);
             if short <= 0.0 || k == 14 {
                 break;
@@ -581,9 +577,9 @@ impl Character {
             } else {
                 on(pedals[i].0 - 0.03, pedals[i].1 + 0.09, -side * (bikemodel::PEDAL_Z + 0.01))
             };
-            survive_held::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.2, 1.0), Vec3::new(0.15 * side, 0.4, 1.0));
+            reach::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.2, 1.0), Vec3::new(0.15 * side, 0.4, 1.0));
         }
-        let middle = survive_held::shoulders(&self.skel, &p);
+        let middle = reach::shoulders(&self.skel, &p);
         // the hands round the grips, which turn with the handlebar
         let mut o = Overlay::none();
         o.on = true;
@@ -592,7 +588,7 @@ impl Character {
         o.lw = 1.0;
         o.left = Some(bikepose::reach_bar(grip(-1.0) - middle, 1.0));
         o.right = Some(bikepose::reach_bar(grip(1.0) - middle, -1.0));
-        survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
+        reach::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         let t = Vec3::new(((r.x - ox) * 0.01) as f32, (r.z * 0.01) as f32, ((r.y - oy) * 0.01) as f32);
         Mat4::translation(t).mul(&Mat4::rotation_y(-(r.angle as f32))).mul(&Mat4::rotation_x(r.lean)).mul(&Mat4::trs(at, q, k))
@@ -667,6 +663,9 @@ impl Character {
             target *= 1.0 - WADE_MOST * (((self.depth - ANKLE) / (SWIM_IN - ANKLE)).max(0.0).min(1.0) as f32);
         } else if self.wading {
             target *= WADE_FACTOR;
+        }
+        if self.log_pace != 1.0 {
+            target *= self.log_pace;
         }
         let rate = if target > self.speed { ACCEL } else { DECEL };
         if target > self.speed {
@@ -795,7 +794,7 @@ impl Character {
         let water = world.water(self.x, self.y);
         self.wading = g < water - 2.0;
         // a floor, stair or doorstep of an open house, from where the feet were (None with walk-in houses off)
-        let house = world.house_surface(self.x, self.y, self.z);
+        let house = world.house_surface(self.x, self.y, self.z).or(if world.under(self.x, self.y, self.z) { Some(self.z) } else { None });
         self.sea = world.sea;
         self.z = (g + self.road).max(water - if world.sea { SWIM_DEPTH } else { 25.0 });
         if let Some(h) = house {
@@ -1203,7 +1202,7 @@ impl Character {
                 self.apply_stealth(&mut p);
             }
             if self.arms.on {
-                survive_held::pose_arms(&self.skel, &mut p, &self.arms, [0.0; 2]);
+                reach::pose_arms(&self.skel, &mut p, &self.arms, [0.0; 2]);
             }
             if self.hang > 0.0 {
                 self.hang_pose(&mut p);
@@ -1264,12 +1263,12 @@ impl Character {
 
     // One leg (0 the left) with its ankle at a point of the model's space, the foot along `toes` and the knee out towards `knee`.
     pub(crate) fn put_leg(&self, p: &mut Pose, k: usize, ankle: Vec3, toes: Vec3, knee: Vec3) {
-        survive_held::pose_leg(&self.skel, p, [THIGHS[k], SHINS[k], FEET[k]], ankle, toes, knee);
+        reach::pose_leg(&self.skel, p, [THIGHS[k], SHINS[k], FEET[k]], ankle, toes, knee);
     }
 
     // Both hands where they reach to, in the model's space.
     pub(crate) fn put_arms(&self, p: &mut Pose, left: Option<Reach>, right: Option<Reach>) {
-        let middle = survive_held::shoulders(&self.skel, p);
+        let middle = reach::shoulders(&self.skel, p);
         let from = |r: Option<Reach>| match r {
             Some(q) => Some(Reach { grip: q.grip - middle, hand: q.hand, pole: q.pole, palm: q.palm }),
             None => None,
@@ -1281,7 +1280,7 @@ impl Character {
         o.lw = 1.0;
         o.left = from(left);
         o.right = from(right);
-        survive_held::pose_arms(&self.skel, p, &o, [0.0; 2]);
+        reach::pose_arms(&self.skel, p, &o, [0.0; 2]);
     }
 
     // Game units to a model metre.
@@ -1317,8 +1316,8 @@ impl Character {
 }
 
 // A hand of one who sits in a boat: at `grip`, the fingers forward and a little in, the elbow out and down. side: 1 left, -1 right.
-fn grip_at(grip: Vec3, side: f32) -> survive_held::Reach {
-    survive_held::Reach { grip: grip, hand: Vec3::new(-0.3 * side, -0.1, 1.0), pole: Vec3::new(side, -0.7, -0.3), palm: Vec3::new(0.0, -1.0, 0.0) }
+fn grip_at(grip: Vec3, side: f32) -> reach::Reach {
+    reach::Reach { grip: grip, hand: Vec3::new(-0.3 * side, -0.1, 1.0), pole: Vec3::new(side, -0.7, -0.3), palm: Vec3::new(0.0, -1.0, 0.0) }
 }
 
 // The third-person boom camera. Game units; the camera is placed behind and above the figure, a little to its right.
@@ -1689,6 +1688,7 @@ impl Boom {
         let cx = px - fx * (back as f64) + rx * (right as f64);
         let cy = py - fy * (back as f64) + ry * (right as f64);
         // pull the boom in where the ground is in the way: the longest stretch whose sample points stay clear
+        let deep = world.under(px, py, pa); // in the bunker: the ground is overhead
         let mut limit = 1.0f32;
         let steps = 12;
         for i in 1..(steps + 1) {
@@ -1696,7 +1696,7 @@ impl Boom {
             let sx = px + (cx - px) * f;
             let sy = py + (cy - py) * f;
             let sa = pa + (ca - pa) * f;
-            if sa < lowest(world, sx, sy) {
+            if !deep && sa < lowest(world, sx, sy) {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
             }
@@ -1704,7 +1704,7 @@ impl Boom {
         let mut target = limit.max(BOOM_MIN_T);
         // the walls, floors and ceilings of open houses: as near the figure as it takes
         let way = if world.houses { world.house_way([px, py, pa], [cx, cy, ca], WALL_GAP) } else { Way::open() };
-        if world.collide {
+        if world.collide && !deep {
             // a building, and a sign or an awning: before it
             target = target.min(world.clear_way([px, py, pa], [cx - px, cy - py, ca - pa], WALL_GAP, false, scratch) as f32);
             target = target.min((world.screened([px, py, pa], [cx, cy, ca]) as f32).max(SCREEN_MIN_T));
@@ -1726,7 +1726,7 @@ impl Boom {
             reach = reach.min(self.door);
         }
         let mut lifted = 0.0; // of the camera at the boom's full length
-        if world.collide {
+        if world.collide && !deep {
             let mut clear = clear_of_things(world, [px, py, pa], [cx, cy, ca], reach, scratch);
             // a car right behind the player: from over its roof, if there is room
             let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && world.screened([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)]) >= reach as f64 && clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
@@ -1753,7 +1753,7 @@ impl Boom {
         let x = px + (cx - px) * t;
         let y = py + (cy - py) * t;
         let mut alt = pa + (ca + lifted - pa) * t;
-        let g = lowest(world, x, y);
+        let g = if deep { alt } else { lowest(world, x, y) };
         if alt < g {
             alt = g;
         }

@@ -2,9 +2,9 @@
 // where, and those that roll, a moment ago and between two of the server's reports, at the same moment as the other players (company.rs).
 // Data only: led.rs drives one's own, the keepers (cars.rs, bikes.rs) draw, and what is solid is fleet.rs's.
 
+use crate::feet::{Seen, STEPS};
 use crate::fleet::{Rolled, Stand, CAR, GONE};
 use crate::fleetair::{self, DIVERS};
-use crate::walker::{Seen, STEPS};
 
 const HELD: usize = 24; // reports of one vehicle that are kept
 const GONE_AFTER: f64 = 30.0; // steps without a word: too far off

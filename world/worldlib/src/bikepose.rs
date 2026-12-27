@@ -9,8 +9,8 @@ use fang::math::{cos, sin, Mat4, Quat, Vec3};
 use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::character::Character;
+use crate::reach::{self, Reach, PALM};
 use crate::rigdata;
-use crate::survive_held::{self, Reach, PALM};
 
 const HAND_L: usize = 9;
 const HAND_R: usize = 13;
@@ -32,10 +32,10 @@ pub(crate) fn reach_bar(bar: Vec3, side: f32) -> Reach {
 
 // How far the farther of the two reaches (the left first) is beyond its arm, metres; 0 or less: both are within.
 pub(crate) fn short(skel: &Skeleton, pose: &Pose, reach: [Reach; 2]) -> f32 {
-    let middle = survive_held::shoulders(skel, pose);
+    let middle = reach::shoulders(skel, pose);
     let mut most = -1.0f32;
     for (i, arm) in [[7usize, 8, 9], [11, 12, 13]].iter().enumerate() {
-        let shoulder = survive_held::bone_frame(skel, pose, arm[0]).0;
+        let shoulder = reach::bone_frame(skel, pose, arm[0]).0;
         let wrist = middle + reach[i].grip - reach[i].hand * PALM;
         let long = skel.rest_pos[arm[1]].length() + skel.rest_pos[arm[2]].length();
         most = most.max((wrist - shoulder).length() - (long - 0.012));
@@ -167,7 +167,7 @@ impl Character {
         let mut p = Pose::new(rigdata::BONES);
         p.copy_from(stands);
         p.root.y *= 0.75;
-        survive_held::turn(&self.skel, &mut p, 0, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.7));
+        reach::turn(&self.skel, &mut p, 0, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.7));
         p
     }
 
@@ -176,15 +176,15 @@ impl Character {
         let mut p = Pose::new(rigdata::BONES);
         p.copy_from(stands);
         p.root.y = 0.2;
-        survive_held::turn(&self.skel, &mut p, 0, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 1.45));
+        reach::turn(&self.skel, &mut p, 0, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 1.45));
         let x = Vec3::new(1.0, 0.0, 0.0);
         for (i, bone) in [14usize, 18].iter().enumerate() {
-            survive_held::turn(&self.skel, &mut p, *bone, Quat::from_axis_angle(x, -0.6 - 0.4 * (i as f32)));
-            survive_held::turn(&self.skel, &mut p, *bone + 1, Quat::from_axis_angle(x, 1.1));
+            reach::turn(&self.skel, &mut p, *bone, Quat::from_axis_angle(x, -0.6 - 0.4 * (i as f32)));
+            reach::turn(&self.skel, &mut p, *bone + 1, Quat::from_axis_angle(x, 1.1));
         }
-        survive_held::turn(&self.skel, &mut p, 14, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -0.35)); // the upper leg rests on the lower
+        reach::turn(&self.skel, &mut p, 14, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -0.35)); // the upper leg rests on the lower
         for bone in [7usize, 11] {
-            survive_held::turn(&self.skel, &mut p, bone, Quat::from_axis_angle(x, -0.9));
+            reach::turn(&self.skel, &mut p, bone, Quat::from_axis_angle(x, -0.9));
         }
         p
     }
@@ -195,18 +195,18 @@ impl Character {
         p.copy_from(stands);
         p.root.y = high;
         let x = Vec3::new(1.0, 0.0, 0.0);
-        survive_held::turn(&self.skel, &mut p, 0, Quat::from_axis_angle(x, lean));
-        survive_held::turn(&self.skel, &mut p, 4, Quat::from_axis_angle(x, -0.35 * lean));
-        survive_held::turn(&self.skel, &mut p, 5, Quat::from_axis_angle(x, -0.3 * lean));
+        reach::turn(&self.skel, &mut p, 0, Quat::from_axis_angle(x, lean));
+        reach::turn(&self.skel, &mut p, 4, Quat::from_axis_angle(x, -0.35 * lean));
+        reach::turn(&self.skel, &mut p, 5, Quat::from_axis_angle(x, -0.3 * lean));
         for i in 0..2 {
             let side = if i == 0 { 1.0 } else { -1.0 };
             let first = if i == 0 { 14 } else { 18 };
             // the knee forward and down, the foot behind it along the ground
             let toes = if ankles[i].z < 0.0 { Vec3::new(0.0, -0.5, -1.0) } else { Vec3::new(0.0, -0.2, 1.0) };
-            survive_held::pose_leg(&self.skel, &mut p, [first, first + 1, first + 2], ankles[i], toes, Vec3::new(0.15 * side, -0.3, 1.0));
+            reach::pose_leg(&self.skel, &mut p, [first, first + 1, first + 2], ankles[i], toes, Vec3::new(0.15 * side, -0.3, 1.0));
         }
-        let middle = survive_held::shoulders(&self.skel, &p);
-        let mut o = survive_held::Overlay::none();
+        let middle = reach::shoulders(&self.skel, &p);
+        let mut o = reach::Overlay::none();
         o.on = true;
         o.weight = 1.0;
         o.rw = 1.0;
@@ -214,7 +214,7 @@ impl Character {
         let reach = |to: Vec3, side: f32| -> Reach { Reach { grip: to - middle, hand: Vec3::new(0.0, -0.3, 1.0), pole: Vec3::new(side, 0.2, -0.6), palm: Vec3::ZERO } };
         o.left = Some(reach(hands[0], 1.0));
         o.right = Some(reach(hands[1], -1.0));
-        survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
+        reach::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         p
     }
 

@@ -40,6 +40,9 @@ fn rooms() -> u64 {
     for kind in 0..128u8 {
         for n in 0..600u32 {
             roll_for(room_seed(n), kind, &kinds, &mut out);
+            if kind >= worldlib::bunker::HUT && kind <= worldlib::bunker::PUMPS {
+                out.clear(); // (rooms that there were none of then)
+            }
             h = fold(h, out.len() as u64);
             for r in out.iter() {
                 h = fold(h, ((r.stack.item as u64) << 40) | ((r.stack.count as u64) << 16) | (r.at as u64 & 0xffff));

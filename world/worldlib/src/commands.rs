@@ -40,7 +40,7 @@ pub struct Command {
 pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
-pub const COMMANDS: [Command; 42] = [
+pub const COMMANDS: [Command; 46] = [
     Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
     Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
     Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
@@ -69,6 +69,9 @@ pub const COMMANDS: [Command; 42] = [
     Command { group: "FIGHT", word: "onslaught", usage: "", when: When::Open, help: "the zombie horde begins (O)" },
     Command { group: "BUILD", word: "place", usage: "THING X Y turn D size S", when: When::Always, help: "put a thing where you look, or at X Y" },
     Command { group: "BUILD", word: "remove", usage: "KIND X Y within R", when: When::Always, help: "take away what you look at, or what is there" },
+    Command { group: "BUILD", word: "fell", usage: "X Y turn D", when: When::Always, help: "the tree you look at falls, or the one at X Y" },
+    Command { group: "BUILD", word: "raze", usage: "X Y", when: When::Always, help: "the house you look at comes down, or the one at X Y" },
+    Command { group: "BUILD", word: "wreck", usage: "X Y PERCENT SECONDS", when: When::Survival, help: "the car at X Y, or the one you drive, is so much whole; SECONDS dead" },
     Command { group: "BUILD", word: "what", usage: "", when: When::Always, help: "what you look at" },
     Command { group: "BUILD", word: "undo", usage: "", when: When::Always, help: "take back the last change to the world" },
     Command { group: "BUILD", word: "save", usage: "FILE", when: When::Always, help: "write the changes; no FILE: where they came from" },
@@ -81,6 +84,7 @@ pub const COMMANDS: [Command; 42] = [
     Command { group: "LOOK", word: "hat", usage: "KIND", when: When::Always, help: "the hat on your head" },
     Command { group: "OTHER", word: "help", usage: "COMMAND", when: When::Always, help: "what a command does and takes; help edit: changing the world" },
     Command { group: "OTHER", word: "clear", usage: "", when: When::Always, help: "empty the console" },
+    Command { group: "OTHER", word: "animals", usage: "on or off", when: When::Survival, help: "deer, foxes and rabbits; off until they are redrawn" },
     Command { group: "OTHER", word: "settings", usage: "", when: When::Always, help: "the settings menu (Esc)" },
     Command { group: "OTHER", word: "crash", usage: "later", when: When::Always, help: "end the game, for tests" },
 ];
@@ -298,7 +302,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
             }
         }
         add(&mut out, "none", "take all off");
-    } else if first == "tower" && n == 1 {
+    } else if (first == "tower" || first == "animals") && n == 1 {
         add_all(&mut out, &["on", "off"], "");
     } else if first == "craft" && n == 1 {
         add(&mut out, "list", "every recipe");

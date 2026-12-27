@@ -25,6 +25,9 @@ vec3 wx_lamps(vec3 pos, vec3 n, vec3 view, float gloss) {
     int count = int(day.amb_below.w + 0.5);
     vec3 r = reflect(view, n);
     for (int i = 0; i < count; i++) {
+        if (day.lamp[i].w < -1.5) {
+            continue; // below ground
+        }
         vec3 to = day.lamp[i].xyz - pos;
         float d2 = dot(to, to);
         if (d2 > 900.0) {

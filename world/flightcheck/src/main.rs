@@ -950,12 +950,13 @@ fn hstep(r: &mut Report, p: &mut Plane, dt: f32, c: &HeliControls, g: &FlatGroun
     }
 }
 
-// Helper: spool up a helicopter on flat ground until ready, optionally climbing to ~alt m AGL.
+// Helper: a helicopter on flat ground with its rotor started and up to speed, optionally climbing to ~alt m AGL.
 fn heli_ready(r: &mut Report, g: &FlatGround, hover_alt: f32) -> Plane {
     let mut p = Plane::helicopter(0.0, 0.0, 0.0, 0.0);
     let dt = 1.0 / 60.0;
     let mut c = HeliControls::new();
-    for _ in 0..180 {
+    p.running = true;
+    for _ in 0..720 {
         hstep(r, &mut p, dt, &c, g);
     }
     if hover_alt > 0.0 {
@@ -977,12 +978,37 @@ fn heli_ready(r: &mut Report, g: &FlatGround, hover_alt: f32) -> Plane {
     p
 }
 
-// h1: ground idle & spool-up
+// How long an engine that was cut turns on, seconds, and whether it slowed all the way (0.1 s at a time; 60 s at most).
+fn runs_down(p: &mut Plane) -> (f32, bool) {
+    let mut t = 0.0f32;
+    let mut slows = true;
+    while p.rpm > 0.0 && t < 60.0 {
+        let was = p.rpm;
+        p.run_down(0.1);
+        slows = slows && p.rpm < was;
+        t += 0.1;
+    }
+    (t, slows)
+}
+
+// h1: the rotor stands until the lever is raised, winds up, idles on the ground, and winds down when it is left
 fn check_h1(r: &mut Report) {
     let g = gnd();
     let mut p = Plane::helicopter(0.0, 0.0, 0.0, 0.0);
-    let c = HeliControls::new();
+    let mut c = HeliControls::new();
     let dt = 1.0 / 60.0;
+    for _ in 0..600 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let still = p.rpm == 0.0 && p.prop_angle == 0.0;
+    c.collective = 1.0;
+    hstep(r, &mut p, dt, &c, &g);
+    c.collective = 0.0;
+    let mut up = dt;
+    while p.rpm < MIN_FLY_RPM && up < 60.0 {
+        hstep(r, &mut p, dt, &c, &g);
+        up += dt;
+    }
     for _ in 0..600 {
         hstep(r, &mut p, dt, &c, &g);
     }
@@ -990,9 +1016,69 @@ fn check_h1(r: &mut Report) {
     let drift = hdist(&p, 0.0, 0.0);
     r.check(
         "h1",
-        rd.on_ground && drift < 0.05 && rd.rpm > MIN_FLY_RPM && !p.crashed(),
-        "helicopter ground idle and spool-up, 10 s",
-        &format!("drift {} m, rpm {}, on_ground {}, crashed {}", fx(drift, 3), fx(rd.rpm, 1), rd.on_ground, p.crashed()),
+        still && up > 7.0 && up < 10.0 && rd.on_ground && drift < 0.05 && rd.rpm > MIN_FLY_RPM && !p.crashed(),
+        "the rotor stands for 10 s, a touch of the lever starts it, and it idles on the ground",
+        &format!("stood {}, fast enough to fly after {} s, drift {} m, rpm {}, on_ground {}, crashed {}", still, fx(up, 1), fx(drift, 3), fx(rd.rpm, 1), rd.on_ground, p.crashed()),
+    );
+    p.shut_down();
+    p.run_down(2.0);
+    let two = p.rpm;
+    // somebody gets in again and touches nothing: it goes on slowing; then the lever
+    for _ in 0..60 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let three = p.rpm;
+    c.collective = 1.0;
+    hstep(r, &mut p, dt, &c, &g);
+    let caught = p.rpm;
+    p.shut_down();
+    let (rest, slows) = runs_down(&mut p);
+    r.check(
+        "h1",
+        two > 200.0 && two < NOMINAL_RPM - 20.0 && three > 100.0 && three < two && (caught - three).abs() < 2.0 && caught > three && slows && rest > 8.0 && rest < 20.0,
+        "left, it winds down; who gets in finds it as it is, and starts it from there",
+        &format!("rpm {} after 2 s, {} after 3 s, {} with the lever; then {} s to rest", fx(two, 0), fx(three, 0), fx(caught, 0), fx(rest, 1)),
+    );
+}
+
+// h1: the same for the An-2's engine, which gives no power before it idles
+fn check_starts(r: &mut Report) {
+    let g = gnd();
+    let mut p = Plane::parked(0.0, 0.0, 0.0, 0.0);
+    p.cold();
+    let mut c = Controls::new();
+    let dt = 1.0 / 60.0;
+    for _ in 0..600 {
+        p.step(dt, &c, &g);
+    }
+    let still = p.rpm == 0.0 && p.prop_angle == 0.0;
+    c.throttle = 1.0;
+    let mut up = 0.0f32;
+    let mut early = 0.0f32;
+    while p.rpm < 700.0 && up < 60.0 {
+        p.step(dt, &c, &g);
+        up += dt;
+        if p.rpm < 700.0 {
+            early = early.max(p.power);
+        }
+    }
+    for _ in 0..180 {
+        p.step(dt, &c, &g);
+    }
+    let full = p.rpm;
+    c.throttle = 0.0;
+    c.brakes = 1.0;
+    for _ in 0..180 {
+        p.step(dt, &c, &g);
+    }
+    let idle = p.rpm;
+    p.shut_down();
+    let (rest, slows) = runs_down(&mut p);
+    r.check(
+        "h1",
+        still && up > 2.5 && up < 5.0 && early == 0.0 && full > 2190.0 && (idle - 775.0).abs() < 1.0 && slows && rest > 5.0 && rest < 10.0,
+        "the An-2's engine stands until the throttle is opened, winds up, and winds down when it is left",
+        &format!("stood {}, idles after {} s, rpm {} at full power, {} without, {} s to rest", still, fx(up, 1), fx(full, 0), fx(idle, 0), fx(rest, 1)),
     );
 }
 
@@ -1425,6 +1511,7 @@ fn main() {
     check_p5(&mut r);
     check_p6(&mut r);
     check_h1(&mut r);
+    check_starts(&mut r);
     check_h2(&mut r);
     check_h3(&mut r);
     check_h4(&mut r);

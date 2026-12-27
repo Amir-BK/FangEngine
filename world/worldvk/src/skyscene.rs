@@ -18,6 +18,7 @@
 //   full     an An-2 on the ground with all eight aboard, seen from near
 //   faces    a row of planar people (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which row: choices())
 //   pair     a man and a woman, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces, but SET 1: running, 2: crouched
+//   animals  what lives in the wild, with a man beside it (FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD: how far off, how far they turn, animals())
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
 use fang::batch::Batch;
@@ -29,10 +30,11 @@ use worldlib::fleetair::{HELICOPTER, PLANE};
 use worldlib::flight::{self, GU};
 use worldlib::flightshown::Fall;
 use worldlib::game::Game;
-use worldlib::ride::{self, Aircraft, DiveRide, Flown};
 use worldlib::people::{self, Outfit};
+use worldlib::ride::{self, Aircraft, DiveRide, Flown};
 use worldlib::skydive::Dive;
 use worldlib::walker;
+use worldlib::wildlife::{Animal, DEER, FOX, RABBIT};
 
 use worldlib::onslaught::Figure;
 use worldlib::zombie_pose;
@@ -90,7 +92,48 @@ fn faces_asked() -> [f32; 3] {
     a
 }
 
+// FANG_ANIMALS, or from six metres off, side on, standing, 30 m ahead of the aircraft's spots.
+fn animals_asked() -> [f64; 4] {
+    let mut a = [6.0, 0.0, 0.0, 30.0];
+    if let Ok(v) = std::env::var("FANG_ANIMALS") {
+        for (i, w) in v.split(',').take(4).enumerate() {
+            a[i] = w.trim().parse::<f64>().unwrap_or(a[i]);
+        }
+    }
+    a
+}
+
 impl Scene {
+    // The scene "animals": WHAT 0 a hind and a stag stand, 1 they graze, 2 they walk, 3 they run, 4 to 7 the same of a fox and a rabbit; a fraction
+    // is how far through a stride. 8 and 9 a deer, 10 and 11 a fox, 12 and 13 a rabbit in eight moments of a stride, slow and at full speed.
+    pub fn animals(&self, game: &Game, out: &mut Vec<Animal>) {
+        out.clear();
+        if self.name != "animals" || !self.ready {
+            return;
+        }
+        let [_, turned, what, ahead] = animals_asked();
+        let (what, part) = (what.floor() as i32, what - what.floor());
+        let moments = what >= 8;
+        for k in 0..(if moments { 8 } else { 2 }) {
+            let small = what >= 4 && what != 8 && what != 9;
+            let kind = if moments { [DEER, FOX, RABBIT][((what - 8) / 2 % 3) as usize] } else if what < 4 { DEER } else if k == 0 { FOX } else { RABBIT };
+            let does = if moments { 2 + (what & 1) } else { what & 3 };
+            // (the moments in two rows, the first four behind)
+            let wide = if kind == DEER { 2.4 } else if kind == FOX { 1.15 } else { 0.6 };
+            let (on, right) = if moments { (if k < 4 { wide } else { 0.0 }, ((k & 3) as f64 - 1.5) * wide) } else if small { (0.0, [-0.75, 0.25][k]) } else { (0.0, [-1.9, 0.35][k]) };
+            let at = self.point(ahead + on, right, 0.0);
+            let mut a = Animal::new(kind, at[0], at[1], game.world.footing(at[0], at[1]), 7);
+            a.yaw = (self.angle(-QUARTER) + turned * QUARTER / 90.0) as f32;
+            a.stag = k == 1 && !moments;
+            a.idle = 0.4;
+            a.graze = if does == 1 { 1.0 } else { 0.0 };
+            a.speed = if does == 2 { [33.0, 22.0, 26.0][kind as usize] } else if does == 3 { [219.0, 149.0, 172.0][kind as usize] } else { 0.0 };
+            a.alarm = if does == 3 { 1.0 } else { 0.0 };
+            a.stride = (if moments { k as f64 / 8.0 } else { part + 0.35 * k as f64 }) as f32 * 6.2831855;
+            out.push(a);
+        }
+    }
+
     // What FANG_SKY names, or nothing.
     pub fn from_env() -> Option<Scene> {
         let name = match std::env::var("FANG_SKY") {
@@ -150,6 +193,10 @@ impl Scene {
             game.world.stream((self.at.0 / 1000.0).floor() as i32, (self.at.1 / 1000.0).floor() as i32, 2, 0);
             self.ground = game.world.footing(self.at.0, self.at.1);
         }
+        if self.name == "animals" {
+            let p = self.point(animals_asked()[3], 0.0, 0.0);
+            self.ground = game.world.footing(p[0], p[1]);
+        }
         let (eye, look) = match self.name.as_str() {
             "pilot" | "cabin" | "ride" | "helicabin" | "free" | "fall" => ([0.0; 3], [0.0; 3]),
             "by300" => (self.point(0.0, 0.0, 2.0), self.point(300.0, 40.0, 50.0)),
@@ -159,6 +206,12 @@ impl Scene {
             "wreck" => (self.point(14.0, 14.0, 4.0), self.point(30.0, 0.0, 2.0)),
             "crew" => (self.point(31.0, -7.0, 2.0), self.point(30.0, 0.0, 1.6)),
             "full" => (self.point(30.0, -11.0, 3.5), self.point(30.0, 0.0, 2.0)),
+            "animals" => {
+                let [far, _, _, ahead] = animals_asked();
+                // (small ones from lower down)
+                let small = animals_asked()[2] >= 4.0 && (animals_asked()[2] < 8.0 || animals_asked()[2] >= 10.0);
+                (self.point(ahead - far, 0.0, if small { 0.75 } else { 1.6 }), self.point(ahead, 0.0, if small { 0.25 } else { 0.85 }))
+            }
             "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
             "faces" | "pair" => {
                 let far = faces_asked()[0] as f64;
@@ -333,6 +386,17 @@ impl Scene {
                 list.push((2 + k as u16, people::BODY_NAMES[o.body as usize], o.to_bytes(), seen));
             }
             online.pretend_stand(self.frame / 2, input.dt, &list);
+        }
+        if self.name == "animals" {
+            let [_, turned, _, ahead] = animals_asked();
+            let angle = self.angle(-QUARTER) + turned * QUARTER / 90.0;
+            let at = self.point(ahead, if animals_asked()[2] < 4.0 { 1.9 } else if animals_asked()[2] < 8.0 { 0.95 } else { 9.0 }, 0.0);
+            let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
+            let z = game.world.footing(at[0], at[1]);
+            let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: 0, aside: 0, state: 0 };
+            let mut o = Outfit::default();
+            o.pack = people::PACK_NONE;
+            online.pretend_stand(self.frame / 2, input.dt, &[(2, "A man", o.to_bytes(), seen)]);
         }
         if self.free {
             let d = [self.look[0] - self.eye[0], self.look[1] - self.eye[1], self.look[2] - self.eye[2]];

@@ -10,7 +10,9 @@ mod boats;
 mod breaking;
 mod building;
 mod craft;
+mod crash;
 mod clothes_report;
+mod collapse;
 mod keep;
 mod wreck;
 mod doors;
@@ -20,14 +22,17 @@ mod flow;
 mod fight;
 mod fit;
 mod foes;
+mod camp;
 mod fortify;
 mod hardcore;
 mod harness;
 mod inventory;
 mod island;
+mod bunker;
 mod ladders;
 mod lens;
 mod life;
+mod logs;
 mod loot;
 mod lying;
 mod motion;
@@ -43,12 +48,16 @@ mod played;
 mod rivers;
 mod roads;
 mod rounds;
+mod ruinlook;
 mod royale;
 mod sea;
 mod sight;
 mod sights;
 mod signal;
 mod thrill;
+mod timber;
+mod treesounds;
+mod housesounds;
 mod sites;
 mod steady;
 mod swim;
@@ -79,9 +88,11 @@ fn main() {
     if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
+    if part("ruinlook") { ruinlook::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
     if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); ladders::built(&mut c); }
+    if part("bunker") { bunker::run(&mut c); }
     if part("loft") { ladders::run(&mut c, worldgen::civic::BARN); }
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
@@ -92,11 +103,16 @@ fn main() {
     if part("lying") { lying::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
+    if part("timber") { timber::run(&mut c); }
+    if part("logs") { logs::run(&mut c); }
+    if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }
+    if part("crash") { crash::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
+    if part("camp") { camp::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
@@ -106,6 +122,8 @@ fn main() {
     if part("night") { night::run(&mut c); }
     if part("director") { director::run(&mut c); }
     if part("thrill") { thrill::run(&mut c); }
+    if part("treesounds") { treesounds::run(&mut c); }
+    if part("housesounds") { housesounds::run(&mut c); }
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }

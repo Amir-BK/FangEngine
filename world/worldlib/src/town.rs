@@ -803,11 +803,11 @@ fn plain_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, cxs: &[
 }
 
 // A house with rooms: its walls with their openings and everything inside (interior.rs), under the closed house's roof.
-fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot, doors: &Doors) -> HouseWalk {
+pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot, doors: &Doors) -> HouseWalk {
     let mut cxs = [0.0f64; 4];
     let mut cys = [0.0f64; 4];
     house_corners(s, &mut cxs, &mut cys);
-    let floor_y = wall_foot(ctx, &cxs, &cys);
+    let floor_y = if s.civic == worldgen::civic::BUNKER { s.base - 10.0 } else { wall_foot(ctx, &cxs, &cys) };
     let top = s.top();
     let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich, doors);
     walk.add_pieces(&slot.pieces);
@@ -831,6 +831,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
         crate::lodge::inside(b, &fr, pal, s);
     }
     crate::wharf::inside(b, &fr, pal, s);
+    if s.civic == worldgen::civic::BUNKER_SHED && !doors.worked {
+        crate::bunker::draw_leaf(b, &fr, pal, s, 1.0, false); // for good
+    }
     crate::civicrooms::inside(b, &fr, pal, s);
     if pal.rich {
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
@@ -884,7 +887,9 @@ fn light_doors(h: &mut HouseWalk, plan: &HousePlan) {
         for k in 0..2 {
             let v = if k == 0 { c.t0 - 10.0 } else { c.t1 + 10.0 };
             let (a, f) = if c.along_i { (u, v) } else { (v, u) };
-            h.doors[n].lit[k] = nightlights::lit_at(&lit, h, plan, c.floor, a, f);
+            // (a trap door counts as over the hut's only storey, and lies in the room there)
+            let floor = if c.side == housewalk::HATCH { 0 } else { c.floor };
+            h.doors[n].lit[k] = nightlights::lit_at(&lit, h, plan, floor, a, f);
         }
     }
 }
@@ -942,6 +947,9 @@ pub fn openable_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
     for k in 0..list.len() {
         if housewalk::may_open(&list[k].0) {
             out.push(list[k].0);
+            if list[k].0.civic == worldgen::civic::BUNKER_SHED {
+                out.push(crate::bunker::below(&list[k].0));
+            }
         }
     }
 }
@@ -974,6 +982,12 @@ pub fn count_ajar(lots: &Vec<HouseSpec>, open: &Vec<HouseWalk>, doors: &Doors) -
 
 // A house a chunk draws: with rooms when the chunk is built that way (`inner`) and its plan fits it, closed otherwise.
 fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &HouseSpec, detail: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors, open: &mut Vec<HouseWalk>) {
+    let worn;
+    let mut pal = pal;
+    if spec.civic == worldgen::civic::BUNKER_SHED {
+        worn = crate::bunker::weathered(pal, spec);
+        pal = &worn;
+    }
     if inner && housewalk::may_open(spec) {
         if let Some(i) = housewalk::find_plan(plans, spec) {
             if housewalk::fits(spec, &plans[i].plan) {
@@ -1142,6 +1156,13 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         if px >= x_lo && px < x_hi && py >= y_lo && py < y_hi {
             let first = b.colors.len();
             draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
+            if spec.civic == worldgen::civic::BUNKER_SHED && open.last().map_or(false, |h| h.well.is_some() && !h.buried) {
+                // the bunker under it is there when its way in is, and nothing of it is seen otherwise
+                let deep = crate::bunker::below(&spec);
+                if let Some(i) = housewalk::find_plan(plans, &deep) {
+                    open.push(add_open_house(b, ctx, &crate::bunker::weathered(pal, &deep), x_lo, y_lo, &deep, &plans[i], doors));
+                }
+            }
             if detail {
                 crate::screens::collect(b, first, x_lo, y_lo, Some(&spec), screens);
             }
@@ -1171,7 +1192,7 @@ const DISC_COS: [f64; 16] = [1.0, 0.9238795325112867, 0.7071067811865476, 0.3826
 const DISC_SIN: [f64; 16] = [0.0, 0.3826834323650898, 0.7071067811865476, 0.9238795325112867, 1.0, 0.9238795325112867, 0.7071067811865476, 0.3826834323650898, 0.0, -0.3826834323650898, -0.7071067811865476, -0.9238795325112867, -1.0, -0.9238795325112867, -0.7071067811865476, -0.3826834323650898];
 
 // The part of the convex polygon `p` with a * x + b * y + c >= 0.
-fn clip_plane(p: &[(f64, f64)], a: f64, bb: f64, c: f64) -> Vec<(f64, f64)> {
+pub(crate) fn clip_plane(p: &[(f64, f64)], a: f64, bb: f64, c: f64) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     let n = p.len();
     for k in 0..n {

@@ -2,64 +2,11 @@
 // a tape and its replay). From the exact bits of the values that decide what happens next, the dice among them; what is only drawn is
 // left out. A part that is not in the game is 0.
 
-use fang::math::Vec3;
-use survival::bag::{Cell, Entry, Stack};
-
+pub use crate::digest::Mix;
 use crate::game::Game;
 
 pub const PARTS: usize = 14;
 pub const NAMES: [&str; PARTS] = ["player", "needs", "bag", "foes", "fight", "loot", "night", "animals", "cars", "flight", "traffic", "horde", "chunks", "doors"];
-
-// 64-bit FNV-1a taken a word at a time, with a shift so that the high bits come down.
-pub struct Mix {
-    h: u64,
-}
-
-impl Mix {
-    pub fn new() -> Mix {
-        Mix { h: 0xcbf29ce484222325 }
-    }
-    pub fn word(&mut self, v: u64) {
-        let x = (self.h ^ v).wrapping_mul(0x100000001b3);
-        self.h = x ^ (x >> 29);
-    }
-    pub fn int(&mut self, v: i64) {
-        self.word(v as u64);
-    }
-    pub fn flag(&mut self, v: bool) {
-        self.word(if v { 1 } else { 0 });
-    }
-    pub fn long(&mut self, v: f64) {
-        self.word(v.to_bits());
-    }
-    pub fn real(&mut self, v: f32) {
-        self.word(v.to_bits() as u64);
-    }
-    pub fn vec(&mut self, v: Vec3) {
-        self.real(v.x);
-        self.real(v.y);
-        self.real(v.z);
-    }
-    pub fn cell(&mut self, c: Cell) {
-        self.int(c.place as i64);
-        self.int(c.x as i64);
-        self.int(c.y as i64);
-    }
-
-    pub fn entry(&mut self, e: &Entry) {
-        self.int(e.item as i64);
-        self.int(e.count as i64);
-        self.cell(Cell::of(e));
-        self.flag(e.turned);
-    }
-
-    pub fn stack(&mut self, s: &Stack) {
-        self.word(((s.item as u64) << 16) | (s.count as u64));
-    }
-    pub fn get(&self) -> u64 {
-        self.h
-    }
-}
 
 fn player(g: &Game) -> u64 {
     let mut m = Mix::new();
@@ -151,6 +98,39 @@ fn doors(g: &Game) -> u64 {
         m.long(b.z);
         m.long(b.left);
     }
+    // (nothing where no tree has been felled)
+    for l in g.world.logs.list.iter() {
+        m.long(l.x);
+        m.long(l.y);
+        m.long(l.ux);
+        m.long(l.uy);
+        m.long(l.rest);
+        m.long(l.age);
+        m.int(l.told as i64);
+        m.int(l.gone as i64);
+        m.int(l.at as i64);
+        m.long(l.left);
+        m.int(l.part as i64);
+        m.int(l.first as i64);
+        m.int(l.end as i64);
+        m.int(l.n as i64);
+        m.int(l.snaps as i64);
+        for v in l.off.at {
+            m.long(v);
+        }
+    }
+    // (nothing where no house has come down)
+    for r in g.world.ruins.list.iter() {
+        m.long(r.spec.lcx);
+        m.long(r.spec.lcy);
+        m.long(r.age);
+        m.int(r.told as i64);
+    }
+    for c in g.world.ruins.cracks.iter() {
+        m.long(c.spec.lcx);
+        m.long(c.spec.lcy);
+        m.long(c.left);
+    }
     m.get()
 }
 
@@ -205,6 +185,7 @@ impl Game {
             if s.npcs.on {
                 s.npcs.mix(&mut m); // (only then, so that older tapes agree)
             }
+            s.collapse.mix(&mut m);
             out[3] = m.get();
 
             let mut m = Mix::new();
@@ -267,6 +248,7 @@ impl Game {
             s.loot.mix(&mut m);
             if !s.craft.is_empty() {
                 s.craft.mix(&mut m);
+                s.camp.mix(&mut m);
             }
             out[5] = m.get();
 

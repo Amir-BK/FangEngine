@@ -11,9 +11,9 @@ use survival::weapon;
 
 use crate::character::Character;
 use crate::obstacle::Obstacle;
+use crate::reach::{self, shoulders, Reach, PALM};
 use crate::rig::{self, Held};
 use crate::rigdata;
-use crate::survive_held::{self, shoulders, Reach, PALM};
 use crate::world::World;
 
 pub const DOWN: f32 = 0.7; // seconds to lie down
@@ -304,16 +304,16 @@ impl Character {
         let skel = &self.skel;
         for leg in [[14, 15, 16], [18, 19, 20]] {
             let foot = |q: &Pose| {
-                let at = survive_held::bone_frame(skel, q, leg[2]);
+                let at = reach::bone_frame(skel, q, leg[2]);
                 (at.0, at.1.rotate(Vec3::new(0.0, 1.0, 0.0)))
             };
             let ((a, along), (b, then)) = (foot(from), foot(&p));
-            let knee = survive_held::bone_frame(skel, &out, leg[1]).0;
-            let hip = survive_held::bone_frame(skel, &out, leg[0]).0;
+            let knee = reach::bone_frame(skel, &out, leg[1]).0;
+            let hip = reach::bone_frame(skel, &out, leg[0]).0;
             let ankle = a.lerp(b, w);
             let pole = knee - (hip + ankle) * 0.5 + Vec3::new(0.0, 0.0, 0.02);
             let toes = (along.lerp(then, w) + Vec3::new(0.0, 0.0, 0.02)).normalized();
-            survive_held::pose_leg(skel, &mut out, leg, ankle, toes, pole);
+            reach::pose_leg(skel, &mut out, leg, ankle, toes, pole);
         }
         (out, if w > 0.5 { haft } else { held })
     }
@@ -351,16 +351,16 @@ impl Character {
         let y = Vec3::new(0.0, 1.0, 0.0);
         let z = Vec3::new(0.0, 0.0, 1.0);
         let about = |axis: Vec3, a: f32| Quat::from_axis_angle(axis, a);
-        survive_held::turn(skel, &mut p, 0, about(x, pitch).mul(about(y, 0.05 * step)));
+        reach::turn(skel, &mut p, 0, about(x, pitch).mul(about(y, 0.05 * step)));
         // the chest comes up off the belly, more when the gun points up, and turns after it
         let arch = 0.09 * flat + 0.12 * rise;
-        survive_held::turn(skel, &mut p, 2, about(x, -arch).mul(about(y, aside * 0.25)));
-        survive_held::turn(skel, &mut p, 3, about(x, -arch).mul(about(y, aside * 0.25 - 0.07 * step)));
+        reach::turn(skel, &mut p, 2, about(x, -arch).mul(about(y, aside * 0.25)));
+        reach::turn(skel, &mut p, 3, about(x, -arch).mul(about(y, aside * 0.25 - 0.07 * step)));
         // and the head stays up, looking ahead
         let down = pitch - 2.0 * arch;
         let nod = -0.5 * rise * (1.0 - limp) + 0.55 * limp;
-        survive_held::turn(skel, &mut p, 4, about(x, -0.55 * down + 0.4 * nod).mul(about(y, aside * 0.2)));
-        survive_held::turn(skel, &mut p, 5, about(x, -0.4 * down + 0.6 * nod).mul(about(y, aside * 0.2)));
+        reach::turn(skel, &mut p, 4, about(x, -0.55 * down + 0.4 * nod).mul(about(y, aside * 0.2)));
+        reach::turn(skel, &mut p, 5, about(x, -0.4 * down + 0.6 * nod).mul(about(y, aside * 0.2)));
 
         // the legs
         for k in 0..2 {
@@ -373,7 +373,7 @@ impl Character {
             let toes = Vec3::new(side * sin(out), at([-0.52, -0.3, -0.2, -0.05]), cos(out)).normalized();
             let knee = Vec3::new(side * at([0.05, 0.1, 0.2, 0.5]), at([0.0, -0.2, -0.6, -1.0]), at([1.0, 1.0, 0.8, 0.1])).normalized();
             let pole = above(skel, &p, bones, ankle, knee, Vec3::new(side, 0.3, 0.0), 0.06);
-            survive_held::pose_leg(skel, &mut p, bones, ankle, toes, pole);
+            reach::pose_leg(skel, &mut p, bones, ankle, toes, pole);
         }
 
         // the wrists, where they are when flat, and where the hands are on the way there from hanging
@@ -418,7 +418,7 @@ impl Character {
             let mut wrist = from.lerp(flat_at, hands);
             wrist.y = wrist.y.max(0.04);
             // never quite to the arm's whole length: near it the elbow would fly in with the first centimetre of give
-            let shoulder = survive_held::bone_frame(skel, &p, bones[0]).0;
+            let shoulder = reach::bone_frame(skel, &p, bones[0]).0;
             let most = (skel.rest_pos[bones[1]].length() + skel.rest_pos[bones[2]].length()) * rig::STRETCH;
             let far = (wrist - shoulder).length();
             if far > most {
@@ -434,7 +434,7 @@ impl Character {
             let palm = Vec3::new(-side, 0.0, 0.0).lerp(palm, hands).normalized();
             let wish = Vec3::new(side * 0.6, -1.0, -0.25).normalized();
             let pole = above(skel, &p, bones, wrist, wish, Vec3::new(side, 0.0, 0.0), 0.048);
-            survive_held::arm(skel, &mut p, bones, Vec3::ZERO, Reach { grip: wrist + hand * PALM, hand: hand, pole: pole, palm: palm }, 1.0);
+            reach::arm(skel, &mut p, bones, Vec3::ZERO, Reach { grip: wrist + hand * PALM, hand: hand, pole: pole, palm: palm }, 1.0);
         }
         rig::neck_limit(skel, &mut p);
         let held = if kind == HAFT && !grip.dead {
@@ -455,7 +455,7 @@ fn open(side: f32) -> (Vec3, Vec3) {
 // Which way a knee or an elbow is to go (a Reach's pole) for a limb from where `bones` begins to `end`: towards `wish`, and if the joint
 // would then be under `floor`, turned from there towards `out` as far as it takes.
 fn above(skel: &fang::anim::Skeleton, pose: &Pose, bones: [usize; 3], end: Vec3, wish: Vec3, out: Vec3, floor: f32) -> Vec3 {
-    let root = survive_held::bone_frame(skel, pose, bones[0]).0;
+    let root = reach::bone_frame(skel, pose, bones[0]).0;
     let a = skel.rest_pos[bones[1]].length();
     let b = skel.rest_pos[bones[2]].length();
     let way = end - root;

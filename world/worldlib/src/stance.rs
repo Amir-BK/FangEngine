@@ -7,7 +7,7 @@ use fang::math::{atan2, sin, Quat, Vec3, PI};
 
 use crate::rig;
 use crate::rigdata;
-use crate::survive_held::{self, bone_frame, turn};
+use crate::reach::{self, bone_frame, turn};
 
 const CM: f32 = 0.01085; // a centimetre of the 180 cm figure in the skeleton's units
 const UPRIGHT: f32 = 0.75; // how much of the clip's bend and turn is taken out of the back, the neck and the hips
@@ -64,7 +64,7 @@ pub fn relaxed(skel: &Skeleton, idle: &Clip) -> Clip {
             let ankle = Vec3::new(s * 10.5, 9.6, if k == 0 { -0.5 } else { -4.5 }) * CM;
             let toes = Vec3::new(s * 3.2, -8.2, 13.3);
             let knee = Vec3::new(s * 0.2, 0.0, 1.0);
-            survive_held::pose_leg(skel, &mut p, LEGS[k], ankle, toes, knee);
+            reach::pose_leg(skel, &mut p, LEGS[k], ankle, toes, knee);
             straighten(skel, &mut p, LEGS[k], ankle, toes, knee);
         }
         for b in 0..idle.bones {
