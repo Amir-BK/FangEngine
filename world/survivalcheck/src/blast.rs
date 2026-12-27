@@ -1216,6 +1216,34 @@ fn pumps(c: &mut Check) {
     c.line(again.is_none() && burnt.is_none() && survival(&g).blasts.hulls.len() == 2, "a burnt-out pump goes up no more");
 }
 
+// One that was found standing in a house goes up like one put down, and is gone from there.
+fn house_bottle(c: &mut Check) {
+    let mut g = quiet();
+    let way = match lane(&mut g, 300.0) {
+        Some(w) => w,
+        None => return c.line(false, "there is open ground"),
+    };
+    let (x, y) = (g.ch.x + way.0 * 150.0, g.ch.y + way.1 * 150.0);
+    let z = g.world.footing(x, y);
+    // (one of a house's things is made a bottle and stood out in the open, where it can be shot)
+    let put = survival_mut(&mut g).loot.shelves.houses.iter_mut().find(|h| !h.things.is_empty()).map(|h| {
+        let mut t = h.things[0];
+        t.stack = Stack { item: item::GAS_BOTTLE, count: 1 };
+        t.id = 1 << 62;
+        t.x = x;
+        t.y = y;
+        t.z = z;
+        h.things.push(t);
+        (h.hx, h.hy, t.id)
+    });
+    let (hx, hy, id) = match put {
+        Some(p) => p,
+        None => return c.line(false, "a house has things"),
+    };
+    let took = shoot_at(&mut g, [x, y, z + 9.0], 2);
+    c.line(took == Some(1) && survival(&g).loot.shelves.thing(hx, hy, id).is_none(), "a bottle found standing in a house is shot like one put down, and is gone from there");
+}
+
 // A pipe bomb calls the dead off whom they hunt; people who are not players get away from what is lit.
 fn hunters(g: &mut Game, way: (f64, f64), from: f64, n: u32, pack: bool) -> Vec<u32> {
     let mut ids = Vec::new();
@@ -1696,6 +1724,7 @@ pub fn run(c: &mut Check) {
     charges(c);
     costs(c);
     set_alight(c);
+    house_bottle(c);
     pumps(c);
     lured(c);
     people(c);
