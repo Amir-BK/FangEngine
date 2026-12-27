@@ -334,15 +334,19 @@ impl Draw<'_> {
     fn generator(&mut self) {
         const P: u8 = MAT_PLAIN | MAT_INDOOR;
         const M: u8 = MAT_ENAMEL | MAT_INDOOR;
+        // (in the richer look the paint is old and nothing shines back the sky)
+        let old = self.pal.rich;
+        let m: u8 = if old { P } else { M };
+        let paint = |was: u32, now: u32| if old { now } else { was };
         // the bed plate, the engine with its heads, the radiator, the dynamo and the exhaust out through the wall
-        self.bx(MAT_CONCRETE | MAT_INDOOR, 514.0, 602.0, 92.0, 240.0, 0.0, 6.0, 0x8c877b);
-        self.bx(M, 532.0, 584.0, 120.0, 190.0, 6.0, 42.0, 0x56704a);
+        self.bx(if old { P } else { MAT_CONCRETE | MAT_INDOOR }, 514.0, 602.0, 92.0, 240.0, 0.0, 6.0, paint(0x8c877b, 0x716d64));
+        self.bx(m, 532.0, 584.0, 120.0, 190.0, 6.0, 42.0, paint(0x56704a, 0x4c5845));
         for k in 0..4 {
             let y = 124.0 + (k as f64) * 17.0;
             self.bx(P, 540.0, 576.0, y, y + 12.0, 42.0, 58.0, 0x3a3c36);
             self.rod(P, (558.0, y + 6.0, 58.0), (558.0, y + 6.0, 63.0), 2.0, 0xd8d4c6);
         }
-        self.bx(M, 536.0, 580.0, 192.0, 204.0, 6.0, 46.0, 0x6a3b2c);
+        self.bx(m, 536.0, 580.0, 192.0, 204.0, 6.0, 46.0, paint(0x6a3b2c, 0x55392c));
         for k in 0..5 {
             let x = 540.0 + (k as f64) * 8.0;
             self.bx(P, x, x + 2.0, 204.0, 205.0, 10.0, 42.0, 0x2a2a27);
@@ -360,7 +364,16 @@ impl Draw<'_> {
         }
         self.rod(P, (526.0, 150.0, 30.0), (533.0, 150.0, 30.0), 5.0, 0x33352f);
         self.rod(P, (530.0, 118.0, 46.0), (530.0, 188.0, 46.0), 2.0, 0xb8793f);
-        self.bx(M, 536.0, 580.0, 98.0, 120.0, 8.0, 40.0, 0x6b4a33);
+        self.bx(m, 536.0, 580.0, 98.0, 120.0, 8.0, 40.0, paint(0x6b4a33, 0x505449));
+        if old {
+            // the dynamo's cooling slots, its plate and the rust under it
+            for k in 0..4 {
+                let z = 14.0 + (k as f64) * 5.0;
+                self.bx(P, 535.4, 536.0, 101.0, 117.0, z, z + 2.0, 0x22231f);
+            }
+            self.bx(P, 548.0, 570.0, 97.4, 98.0, 26.0, 34.0, 0x8c8670);
+            self.bx(P, 540.0, 556.0, 97.4, 98.0, 8.0, 13.0, 0x6a4630);
+        }
         self.rod(P, (570.0, 140.0, 46.0), (570.0, 140.0, 108.0), 6.0, 0x3b3a36);
         self.rod(P, (570.0, 140.0, 108.0), (628.0, 140.0, 108.0), 6.0, 0x3b3a36);
         // accumulators in two tiers, their terminals and the lead to the wall

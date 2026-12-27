@@ -382,7 +382,7 @@ plus a lean in the instance transform.
 ### Flying: an An-2, airfields and a far view
 
 Every village or larger town has a 600 by 40 m grass airstrip outside it, with an apron, a hangar, a
-31 m control tower (white and orange, to find the field by from the air), a windsock and a dirt track to
+31 m control tower (white and orange, in the richer look grey with a worn red and white band, to find the field by from the air), a windsock and a dirt track to
 the nearest road. Press `G` to go to the nearest one. An Antonov An-2
 biplane stands on the apron: walk up, press `F` to board, and fly.
 
@@ -468,7 +468,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground (`FANG_VK_CLOUDS`: volumetric ones to fly through), and
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
-  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
+  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. They have stood empty for years:
+  walls weathered outside, rooms with old paper, paint and furniture and a few things left behind, lit by day through their windows
+  ([docs/design/bleak.md](docs/design/bleak.md)). Near the camera
   dense grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),

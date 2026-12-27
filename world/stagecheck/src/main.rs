@@ -76,6 +76,9 @@ fn file(t: &mut Tally) {
     let over = stagefile::read("shot 0 to 4 at 0 0\nshot 3 to 6 at 0 0\n");
     t.line(over.is_err(), "shots do not overlap");
     t.line(stagefile::read("").is_ok(), "an empty file is no mistake");
+    let kept = stagefile::read("weathering 20\n").map_or(None, |s| s.decay);
+    let without = stagefile::read("").map_or(Some(1), |s| s.decay);
+    t.line(kept == Some(20) && without.is_none() && stagefile::read("weathering 101\n").is_err(), "weathering: 0 to 100, and none without the line");
     for name in std::env::args().skip(1) {
         let read = std::fs::read_to_string(&name).map(|text| stagefile::read(&text));
         let ok = match &read {

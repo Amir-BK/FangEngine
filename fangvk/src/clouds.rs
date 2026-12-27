@@ -477,7 +477,7 @@ impl CloudPass {
 
     // With the richer look: the layout with the look's set as set 1, the framebuffer and the pipeline of the shade's map (its image has
     // been made: shade_view), and the pipelines for the light without a time of day.
-    pub fn create_look(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, look_layout: u64, look_sets: [u64; 2]) -> Result<(), String> {
+    pub fn create_look(&mut self, device: VkDevice, cache: u64, vert: u64, look_layout: u64, look_sets: [u64; 2]) -> Result<(), String> {
         self.look_set = look_sets;
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: 128 };
         let sets: [u64; 2] = [self.set_layout, look_layout];
@@ -516,10 +516,10 @@ impl CloudPass {
         self.shade_tape_play = std::env::var("FANG_TAPE_PLAY").is_ok();
         self.shade_module = shader_module(device, &spv::CLOUD_SHADOW_FRAG)?;
         self.shade_pipe = self.create_pipeline(device, cache, self.layout, self.low_pass, 0, 1, vert, self.shade_module, FALSE)?;
-        self.create_look_pipes(device, cache, render_pass, samples, vert, LOOK)
+        Ok(())
     }
 
-    // The clouds and their half-size march in the look's light: `mode` LOOK, or TIMED for the light of a time of day (made at the first one).
+    // The clouds and their half-size march in the look's light: `mode` LOOK, or TIMED for the light of a time of day. Either is made for its first frame.
     pub fn create_look_pipes(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, mode: usize) -> Result<(), String> {
         let k = (mode - LOOK) * 2;
         self.look_modules[k] = if mode == TIMED {
