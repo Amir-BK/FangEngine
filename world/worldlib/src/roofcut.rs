@@ -350,12 +350,12 @@ fn notches(r: &Roof, t: &Torn) -> Vec<Shape> {
         while along + 3.0 < len {
             n += 1;
             let m = (p.0 + dx * along, p.1 + dy * along);
-            along += 11.0 + 18.0 * t.draw(800 + n);
-            if t.draw(700 + n) > 0.6 {
+            along += 14.0 + 26.0 * t.draw(800 + n);
+            if t.draw(700 + n) > 0.4 {
                 continue;
             }
-            // half a tile over the edge (away from the hole is to the right of p to q)
-            let far = 2.0 + 9.0 * t.draw(850 + n);
+            // over the edge (away from the hole is to the right of p to q): mostly little, here and there a larger piece
+            let far = 2.0 + 17.0 * t.draw(850 + n) * t.draw(860 + n);
             let c = (m.0 + dy * far * 0.5, m.1 - dx * far * 0.5);
             let (cu, cv) = r.uv(c.0, c.1);
             let (hu, hv) = (3.5 + 3.5 * t.draw(900 + n), 3.0 + far * 0.5);
@@ -388,15 +388,27 @@ fn corners(b: &Batch, fr: &Frame, t: usize) -> [P; 3] {
 
 // Is the run of twelve triangles from t a box of the house's frame (town.rs, Frame::cuboid)? Its least and most.
 fn boxed(b: &Batch, fr: &Frame, t: usize) -> Option<(P, P)> {
+    // (first what is soon told: a box has two heights, and no other)
+    let (mut low, mut high) = (f32::MAX, f32::MIN);
+    for &i in b.indices[t * 3..(t + 12) * 3].iter() {
+        let y = b.positions[i as usize].y;
+        low = low.min(y);
+        high = high.max(y);
+    }
+    let near = (0.05 * SCALE) as f32;
+    if high - low < SCALE as f32 || b.indices[t * 3..(t + 12) * 3].iter().any(|&i| { let y = b.positions[i as usize].y; y - low > near && high - y > near }) {
+        return None;
+    }
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    let mut all: Vec<P> = Vec::new();
-    for n in t..t + 12 {
-        for p in corners(b, fr, n) {
+    let mut all = [[0.0f64; 3]; 36];
+    for n in 0..12 {
+        let c = corners(b, fr, t + n);
+        for i in 0..3 {
             for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+                lo[k] = lo[k].min(c[i][k]);
+                hi[k] = hi[k].max(c[i][k]);
             }
-            all.push(p);
+            all[n * 3 + i] = c[i];
         }
     }
     if (0..3).any(|k| hi[k] - lo[k] < 1.0) {
@@ -408,15 +420,37 @@ fn boxed(b: &Batch, fr: &Frame, t: usize) -> Option<(P, P)> {
     Some((lo, hi))
 }
 
+// The rectangle of the batch's x and z that everything of the holes is in, `more` game units round it: what is wholly beside it has nothing to do with them.
+fn about(fr: &Frame, torn: &Vec<Torn>, more: f64) -> [f32; 4] {
+    let mut out = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
+    for t in torn.iter() {
+        for sh in t.big.iter().chain(t.small.iter()).chain(t.notches.iter()) {
+            for p in sh.p.iter() {
+                let q = fr.at(p.0, p.1, 0.0);
+                out = [out[0].min(q.x), out[1].max(q.x), out[2].min(q.z), out[3].max(q.z)];
+            }
+        }
+    }
+    let more = (more * SCALE) as f32;
+    [out[0] - more, out[1] + more, out[2] - more, out[3] + more]
+}
+
+// Is the batch's triangle t wholly beside the rectangle, or all of it lower than `lowest`?
+fn beside(b: &Batch, t: usize, at: &[f32; 4], lowest: f32) -> bool {
+    let p = [b.positions[b.indices[t * 3] as usize], b.positions[b.indices[t * 3 + 1] as usize], b.positions[b.indices[t * 3 + 2] as usize]];
+    (p[0].y < lowest && p[1].y < lowest && p[2].y < lowest) || (p[0].x < at[0] && p[1].x < at[0] && p[2].x < at[0]) || (p[0].x > at[1] && p[1].x > at[1] && p[2].x > at[1])
+        || (p[0].z < at[2] && p[1].z < at[2] && p[2].z < at[2]) || (p[0].z > at[3] && p[1].z > at[3] && p[2].z > at[3])
+}
+
 // Which triangles from `first` on are things that stand on the roof with their foot in a hole: the chimney and its cap, a ventilator. They go whole.
 fn fallen(b: &Batch, fr: &Frame, r: &Roof, torn: &Vec<Torn>, first: usize) -> Vec<bool> {
     let count = b.colors.len();
     let mut gone = vec![false; count - first];
+    // (quickly past what cannot be one: it is above the walls, and near a hole)
+    let (near, lowest) = (about(fr, torn, 120.0), ((r.top - 1.5) * SCALE) as f32);
     let mut t = first;
     while t + 12 <= count {
-        // (quickly past what cannot be one: it is above the walls)
-        let low = b.positions[b.indices[t * 3] as usize].y as f64 / SCALE < r.top - 1.5;
-        let found = if low { None } else { boxed(b, fr, t) };
+        let found = if beside(b, t, &near, lowest) { None } else { boxed(b, fr, t) };
         match found {
             Some((lo, hi)) => {
                 let (a, f) = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
@@ -434,63 +468,78 @@ fn fallen(b: &Batch, fr: &Frame, r: &Roof, torn: &Vec<Torn>, first: usize) -> Ve
     gone
 }
 
+// Cuts the holes out of the triangles from `first` on: those that are in the way are taken out, and what is left of them is put at the end.
 fn cut_with(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, torn: &Vec<Torn>) {
     let r = Roof::new(s);
     let wall_mat = town::wall_material(s);
-    let gone = fallen(b, fr, &r, torn, first);
+    let mut taken = fallen(b, fr, &r, torn, first);
     let count = b.colors.len();
-    let indices: Vec<u32> = b.indices[first * 3..].to_vec();
-    let colors = b.colors[first..].to_vec();
-    let mats = b.mats[first..].to_vec();
-    let grains = b.grains[first..].to_vec();
-    let mut local: Vec<[P; 3]> = Vec::with_capacity(count - first);
-    for t in first..count {
-        local.push(corners(b, fr, t));
-    }
-    b.indices.truncate(first * 3);
-    b.colors.truncate(first);
-    b.mats.truncate(first);
-    b.grains.truncate(first);
-    b.normals.truncate(first);
+    // (no roof and no ceiling is so low: most of a house with its rooms is soon passed by)
+    let lowest = ((r.top - 40.0) * SCALE) as f32;
+    let near = about(fr, torn, 1.0);
     let (mat, grain) = (b.mat, b.grain);
-    for t in 0..(count - first) {
-        if gone[t] {
+    for t in first..count {
+        if taken[t - first] || beside(b, t, &near, lowest) {
             continue;
         }
-        b.mat = mats[t];
-        b.grain = grains[t];
-        let k = kind(&r, &local[t], mats[t], wall_mat);
-        let mut parts: Vec<Vec<P>> = Vec::new();
+        let local = corners(b, fr, t);
+        let k = kind(&r, &local, b.mats[t], wall_mat);
+        if k == NOT_ROOF {
+            continue;
+        }
+        let mut parts: Vec<Vec<P>> = vec![local.to_vec()];
         let mut cut = false;
-        if k != NOT_ROOF {
-            parts.push(local[t].to_vec());
-            for h in torn.iter() {
-                let list = if k == CEILING { &h.small } else { &h.big };
-                for sh in list.iter() {
+        for h in torn.iter() {
+            let list = if k == CEILING { &h.small } else { &h.big };
+            for sh in list.iter() {
+                cut = less(&mut parts, sh) || cut;
+            }
+            if k == COVERING {
+                for sh in h.notches.iter() {
                     cut = less(&mut parts, sh) || cut;
-                }
-                if k == COVERING {
-                    for sh in h.notches.iter() {
-                        cut = less(&mut parts, sh) || cut;
-                    }
                 }
             }
         }
         if !cut {
-            b.add_tri(indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2], colors[t]);
             continue;
         }
+        taken[t - first] = true;
+        b.mat = b.mats[t];
+        b.grain = b.grains[t];
+        let colour = b.colors[t];
         for p in parts.iter() {
             for n in 2..p.len() {
                 let at = |q: P| fr.at(q[0], q[1], q[2]);
                 if size(&vec![p[0], p[n - 1], p[n]]) > 0.05 {
-                    b.add_tri_pts(at(p[0]), at(p[n - 1]), at(p[n]), colors[t]);
+                    b.add_tri_pts(at(p[0]), at(p[n - 1]), at(p[n]), colour);
                 }
             }
         }
     }
     b.mat = mat;
     b.grain = grain;
+    // close up over what was taken
+    let mut to = first;
+    for t in first..b.colors.len() {
+        if t < count && taken[t - first] {
+            continue;
+        }
+        if to != t {
+            for k in 0..3 {
+                b.indices[to * 3 + k] = b.indices[t * 3 + k];
+            }
+            b.colors[to] = b.colors[t];
+            b.normals[to] = b.normals[t];
+            b.mats[to] = b.mats[t];
+            b.grains[to] = b.grains[t];
+        }
+        to += 1;
+    }
+    b.indices.truncate(to * 3);
+    b.colors.truncate(to);
+    b.normals.truncate(to);
+    b.mats.truncate(to);
+    b.grains.truncate(to);
 }
 
 // The holes cut out of what of the house is in the batch from triangle `first` on, and nothing added (ruindraw.rs).
@@ -623,10 +672,10 @@ fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn
         while at + 6.0 < len {
             n += 1;
             let k = 1000 + n * 5;
-            let wide = (6.0 + 6.0 * t.draw(k)).min(len - at);
+            let wide = (5.0 + 12.0 * t.draw(k)).min(len - at);
             let a0 = (p.0 + dx * at, p.1 + dy * at);
             let a1 = (p.0 + dx * (at + wide), p.1 + dy * (at + wide));
-            at += wide + 1.0 + 4.0 * t.draw(k + 1);
+            at += wide + 7.0 * t.draw(k + 1);
             let (mu, mv) = r.uv((a0.0 + a1.0) * 0.5, (a0.1 + a1.1) * 0.5);
             if mu.abs() > ul - 4.0 || mv.abs() > vl - 4.0 || r.pitched && mv.abs() < 9.0 {
                 continue;
@@ -636,10 +685,10 @@ fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn
                 continue;
             }
             // a tile that sticks out, one that stands up, or a splintered board below them
-            let board = r.pitched && pick > 0.5;
+            let board = r.pitched && pick > 0.62;
             let up = !board && pick < 0.13;
             let reach = if up { 2.0 + 3.0 * t.draw(k + 3) } else if board { 4.0 + 12.0 * t.draw(k + 3) } else { 3.0 + 8.0 * t.draw(k + 3) };
-            let lift = if up { 6.0 + 6.0 * t.draw(k + 4) } else { -5.0 * t.draw(k + 4) };
+            let lift = if up { 6.0 + 6.0 * t.draw(k + 4) } else { -6.0 * t.draw(k + 4) * t.draw(k + 9) };
             let z = if board { 0.4 } else { r.thick() - 2.0 };
             let skew = (t.draw(k + 6) - 0.5) * 6.0;
             let thick = if board { 1.6 } else { 2.0 };
@@ -648,10 +697,10 @@ fn teeth(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, r: &Roof, t: &Torn
                 let w = (v.0 + inward.0 * reach + dx * slide, v.1 + inward.1 * reach + dy * slide);
                 [w.0, w.1, r.under(v.0, v.1) + z + lift]
             };
-            let narrow = if board { wide * 0.3 } else { 1.0 };
+            let narrow = wide * if board { 0.3 } else if up { 0.08 } else { 0.18 + 0.3 * t.draw(k + 8) };
             let lo = [base(a0), base(a1), tip(a1, skew - narrow), tip(a0, skew + narrow)];
             b.mat = if board { MAT_WOOD } else { tiles(s) };
-            let col = if board { pal.hex(SPLINTER).scaled(0.85) } else { roof.scaled(0.8 + 0.25 * t.draw(k + 7) as f32) };
+            let col = if board { pal.hex(SPLINTER).scaled(0.85) } else { roof.scaled(0.9 + 0.14 * t.draw(k + 7) as f32) };
             solid(b, fr, lo, [moved(lo[0], 0.0, 0.0, thick), moved(lo[1], 0.0, 0.0, thick), moved(lo[2], 0.0, 0.0, thick), moved(lo[3], 0.0, 0.0, thick)], col);
         }
     }
@@ -794,7 +843,7 @@ fn patches(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn) {
         for p in parts.iter() {
             for n in 2..p.len() {
                 let v = |q: P| fr.at(q[0], q[1], q[2]);
-                tri_pts(b, v(p[0]), v(p[n - 1]), v(p[n]), below, pal.hex(0x80684c));
+                tri_pts(b, v(p[0]), v(p[n - 1]), v(p[n]), below, pal.hex(0x655548));
             }
         }
     }
@@ -848,7 +897,7 @@ fn joists(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, torn: &Vec<Torn>, near
     let (run, ties) = if r.pitched { (r.span - 15.0, r.len - 18.0 - 20.0) } else { (r.hd - 15.0, r.hw - 20.0) };
     let z = r.top - 0.4;
     let high = if r.pitched { 4.6 } else { 2.8 };
-    let col = pal.hex(OLD_WOOD).scaled(1.08);
+    let col = pal.hex(0x93714d);
     let mut u = -ties + (2.0 * ties - (2.0 * ties / JOIST).floor() * JOIST) * 0.5;
     let mut n = 0;
     while u <= ties + 0.5 {
@@ -997,7 +1046,7 @@ fn ceiling_edge(b: &mut Batch, fr: &Frame, pal: &Pal, r: &Roof, t: &Torn, near: 
                         [a, f, z - drop]
                     };
                     b.mat = MAT_WOOD | MAT_INDOOR;
-                    beam(b, fr, pt(-3.0, 0.3), pt(long, sag), 2.6, 1.0, pal.hex(LATH));
+                    beam(b, fr, pt(-3.0, -1.2), pt(long, sag), 2.6, 1.0, pal.hex(LATH));
                 }
             }
         }

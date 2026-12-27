@@ -325,27 +325,6 @@ pub fn run(c: &mut Check) {
     survival_mut(&mut g).newcomer = false;
     g.world.pal.rich = true; // as the game is seen
     wait(&mut g, 600);
-    if std::env::var("ROOFLOOK_LIST").is_ok() {
-        for (x, y, civic) in [(1614600.0, -276000.0, false), (1614600.0, -276000.0, true), (1615332.0, -277000.0, false)] {
-            let mut q = Game::with_options(6, true, true, false);
-            q.world.seed.civic = civic;
-            q.enable_houses();
-            q.put_camera(x, y, 800.0, 270.0, -20.0);
-            for _n in 0..90 {
-                frame(&mut q, &input(0, 0));
-            }
-            for slot in q.world.slots.iter() {
-                if slot.live {
-                    for h in slot.open.iter() {
-                        let s = h.spec;
-                        let (cx, cy) = house_centre(&s);
-                        println!("      {:.0} {:.0} civic {} {} may {} base {:.0} top {:.0} front ({:.2} {:.2}) wall {}", cx, cy, s.civic, what(&s), roofs::may_open(&s), s.base, s.top(), s.fx, s.fy, town::wall_material(&s));
-                    }
-                }
-            }
-            println!("      --");
-        }
-    }
     let mut homes: Vec<HouseSpec> = Vec::new();
     for slot in g.world.slots.iter() {
         if slot.live {
@@ -354,12 +333,6 @@ pub fn run(c: &mut Check) {
                     homes.push(h.spec);
                 }
             }
-        }
-    }
-    if std::env::var("ROOFLOOK_LIST").is_ok() {
-        for s in homes.iter() {
-            let (x, y) = house_centre(s);
-            println!("      {:.0} {:.0} civic {} {} base {:.0} top {:.0} front ({:.2} {:.2})", x, y, s.civic, what(s), s.base, s.top(), s.fx, s.fy);
         }
     }
     let mut kinds_of: Vec<(bool, bool)> = Vec::new();
