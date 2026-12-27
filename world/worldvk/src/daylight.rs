@@ -17,13 +17,14 @@ use worldlib::statuepark_hall;
 use worldlib::survive_fire;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
-use worldlib::roomlight::RoomLight;
+use worldlib::roomlight::{RoomLight, VECS};
 use worldlib::shapes::quad_pts;
 use worldlib::tower;
 
 use crate::heavens;
 use crate::weather::Air;
 
+const _ROOMS_FIT: [u8; VECS] = [0; DAY_ROOM_VECS]; // (does not compile unless the shader's block has the room that roomlight.rs fills)
 const RISE: f32 = 5.75; // the sun comes up and goes down, hours
 const SET: f32 = 19.25;
 const SUN_HIGH: f32 = 42.0; // its height at noon, degrees

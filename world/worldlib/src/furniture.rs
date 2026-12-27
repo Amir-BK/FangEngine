@@ -115,7 +115,7 @@ fn old_paints(pal: &Pal, house: u32) -> Paints {
     const WOODS: [[u32; 3]; 4] = [[0x7a5b42, 0x543d2d, 0x927053], [0x5f4636, 0x43322a, 0x765b49], [0x8f7552, 0x665239, 0xa58a66], [0x6e6152, 0x4d4339, 0x857663]];
     const FABRICS: [[u32; 2]; 6] = [[0x7b6a50, 0x5c4f3c], [0x6f5748, 0x534136], [0x72745a, 0x555743], [0x84503f, 0x613b30], [0x86774f, 0x65593b], [0x6b6a66, 0x50504d]];
     const ACCENTS: [u32; 6] = [0x7d4a3a, 0x6f7a58, 0x9a7c44, 0x6e5448, 0x5c6b66, 0x84654a];
-    const CABINETS: [u32; 4] = [0xbdb7a4, 0x93a08f, 0xa39878, 0x9aa4a3];
+    const CABINETS: [u32; 4] = [0xa39c88, 0x7f8c7c, 0x91866a, 0x848d8c];
     let w = WOODS[(mix(house, 1) % 4) as usize];
     let f = FABRICS[(mix(house, 2) % 6) as usize];
     Paints {
@@ -126,7 +126,7 @@ fn old_paints(pal: &Pal, house: u32) -> Paints {
         fabric_dark: pal.hex(f[1]),
         accent: pal.hex(ACCENTS[(mix(house, 3) % 6) as usize]),
         linen: pal.hex(0xb7ad98),
-        white: pal.hex(0xbdbbaf),
+        white: pal.hex(0xb1ad9e),
         steel: pal.hex(0x868783),
         black: pal.hex(0x2f2e2c),
         stone: pal.hex(0x5c5a55),
