@@ -9,7 +9,7 @@
 // be, as wide, as deep, as many storeys, with the same wall and roof colours and at the same height. A house an edit file removed has
 // none (town.rs: house_gone). A tile also holds the hangar (the
 // big building airfield.rs draws, with its big door) of each airfield whose hangar's middle is in it, and likewise the control tower, as one
-// record for each of its boxes (airfield::TOWER: houses without a pitched roof, on top of each other). What differs: a house has no plinth, door
+// record for each of its boxes (airfield::tower_boxes: houses without a pitched roof, on top of each other). What differs: a house has no plinth, door
 // or window, a flat roof is a gable 6 units high, and the width and the depth are rounded to steps of 32 units.
 //
 // The floor is the real one: the lot's altitude, not the far map's ground, which keeps all the hills that the chunks flatten round lots,
@@ -50,7 +50,7 @@ use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, W
 use worldgen::terrain::{altitude_at, house_level, Cache, HOME_STOREY};
 use worldgen::zones::{lake_with, Lake, REGION};
 
-use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
+use crate::airfield::{tower_boxes, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
@@ -156,7 +156,7 @@ fn house(s: &HouseSpec, ground: f64, pal: &Pal) -> Block {
     let (dx, dy, along, across) = if along_lateral { (-s.fy, s.fx, s.w, s.d) } else { (s.fx, s.fy, s.d, s.w) };
     let mut c = crate::civic::wall_colour(pal, s);
     if pal.rich && wall_material(s) == MAT_BRICK {
-        c = Color::rgb(c.scaled(0.963).r, c.scaled(0.828).g, c.scaled(0.768).b); // look.frag's bricks seen from afar (far_brick)
+        c = Color::rgb(c.scaled(0.68).r, c.scaled(0.655).g, c.scaled(0.635).b); // look.frag's bricks seen from afar (far_brick), as rooms.glsl has aged them
     }
     Block { x: cx, y: cy, dx: dx, dy: dy, along: code(along, DIM_MIN, DIM_STEP), across: code(across, DIM_MIN, DIM_STEP), storeys: (s.storeys - 1).max(0).min(2) as u32, section: s.civic == worldgen::outposts::WATCH, rise: far_rise(s), floor: s.base - 10.0, ground: ground, wall: [c.r, c.g, c.b], roof: s.ri }
 }
@@ -189,9 +189,9 @@ fn tower(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut
         Some(g) => g.h - floor,
         None => 0.0,
     };
-    for k in 0..TOWER.len() {
-        let q = TOWER[k];
-        let c = tower_paint(pal, k);
+    let boxes = tower_boxes(pal);
+    for k in 0..boxes.len() {
+        let (q, c) = boxes[k];
         let size = code(2.0 * q[2], DIM_MIN, DIM_STEP);
         let storeys = ((q[1] - 10.0) / SECTION + 0.5) as u32 - 1;
         out.push(Block { x: x, y: y, dx: af.dx, dy: af.dy, along: size, across: size, storeys: storeys, section: true, rise: TOWER_RISE, floor: floor + q[0], ground: floor + q[0] + gap, wall: [c.r, c.g, c.b], roof: TOWER_ROOF });

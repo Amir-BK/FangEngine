@@ -499,7 +499,7 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     }
     if near {
         for dir in [-1.0, 1.0] {
-            crate::civic::letters(b, fr, pal, &crate::civic::FUEL_WORD, u, v + 4.0 * dir, z + 116.0, 3.4, dir);
+            crate::civic::letters(b, fr, &crate::civic::FUEL_WORD, u, v + 4.0 * dir, z + 116.0, 3.4, dir, crate::civic::ivory(pal));
         }
     }
 }

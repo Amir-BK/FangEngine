@@ -252,7 +252,7 @@ impl Site<'_> {
             back.cuboid(b, -84.0, 84.0, l + 6.0, l + 10.0, roof - 52.0, roof - 16.0, timber);
             if !self.far {
                 b.mat = MAT_PLAIN;
-                crate::civic::letters(b, &back, pal, &word, 0.0, l + 10.0, roof - 50.0, 5.4, 1.0);
+                crate::civic::letters(b, &back, &word, 0.0, l + 10.0, roof - 50.0, 5.4, 1.0, crate::civic::ivory(pal));
             }
         }
         b.mat = MAT_PLAIN;

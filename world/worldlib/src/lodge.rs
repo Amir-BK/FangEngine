@@ -355,7 +355,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     b.mat = MAT_WOOD;
     fr.cuboid(b, a - 66.0, a + 66.0, edge, edge + 3.0, floor - 6.0, floor + 24.0, timber);
     b.mat = MAT_PLAIN;
-    crate::civic::letters(b, fr, pal, &word, a, edge + 3.0, floor - 6.0, 4.2, 1.0);
+    crate::civic::letters(b, fr, &word, a, edge + 3.0, floor - 6.0, 4.2, 1.0, crate::civic::ivory(pal));
 }
 
 // The balcony, over everybody's heads, its posts and the chimney.

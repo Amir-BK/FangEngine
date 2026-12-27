@@ -144,6 +144,9 @@ pub const TELLS: f64 = 120.0;
 
 // A house's woodwork, outside and in: the frames of its windows and doors, its barge boards and porch posts.
 pub fn woodwork(pal: &Pal, s: &HouseSpec) -> Color {
+    if pal.rich && s.civic == CONTROL {
+        return pal.hex(0x5b605c); // (steel, painted grey)
+    }
     if !pal.rich || s.civic != 0 {
         return pal.trim;
     }
@@ -180,6 +183,11 @@ pub fn aged(pal: &Pal, hex: u32) -> Color {
     }
     pal.hex(hex).mix(pal.hex(0x7a7264), 0.36).scaled(0.90)
 }
+
+// The bytes that make something else of glass (look.frag): glass bricks, from outside and from the room, and splinters in a frame.
+pub const BRICKS: u8 = 0;
+pub const BRICKS_INSIDE: u8 = 1;
+pub const SPLINTERS: u8 = 2;
 
 // The byte of an outer wall that has stood in the weather: where its foot is, for the dirt and the damp there (rooms.glsl's OUT_RUN).
 pub const OUT_RUN: f64 = 510.0;

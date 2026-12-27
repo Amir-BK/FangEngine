@@ -106,7 +106,10 @@ fn skin(pal: &Pal, s: &HouseSpec) -> Skin {
             if pal.rich {
                 // the paint is that of the frames
                 let paint = roompaint::woodwork(pal, s);
-                (k.riser, k.string, k.panel, k.bar) = (paint.scaled(0.92), paint, paint.scaled(0.96), paint);
+                k.riser = paint.scaled(0.92);
+                k.string = paint;
+                k.panel = paint.scaled(0.96);
+                k.bar = paint;
             }
             k
         }
@@ -134,6 +137,7 @@ fn skin(pal: &Pal, s: &HouseSpec) -> Skin {
             of(0xa9a59b, 0x9a968c, 0xc9c6bb, 0xdedbd0, paint, 0x5b2f20, edge)
         }
         Finish::Steel => match s.civic {
+            CONTROL if pal.rich => of(0x5d646a, 0x4c5358, 0x70797f, 0x70797f, 0x77827c, 0xb59540, 0xb59540), // (only what a hand holds is yellow still)
             CONTROL => of(0x5d646a, 0x4c5358, 0x70797f, 0x70797f, 0xd1a42e, 0xd9ad33, 0xd9ad33),
             FREIGHTER => of(0x5a544c, 0x4c4640, 0x86897f, 0x86897f, 0xb9b7a8, 0xb9b7a8, 0x8f8b7c),
             _ => of(0x565c58, 0x464b48, 0x4f6a5b, 0x4f6a5b, 0x4f6a5b, 0x3f574a, 0xb9973a),
@@ -615,7 +619,7 @@ pub(crate) fn draw(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize
     let mut k = skin(pal, &h.spec);
     if s.hung && k.kind == Finish::Dark {
         // (a dark one over another is plastered below, or it would be a black box in the room)
-        k.panel = pal.hex(0xdcd6c7);
+        k.panel = roompaint::aged(pal, 0xdcd6c7);
         k.plastered = true;
     }
     flight(&mut Pen { b: b, fr: fr, s: s }, &k);

@@ -26,6 +26,7 @@ use crate::roompaint;
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::sites;
 use crate::street;
+use crate::walls;
 
 pub(crate) const HALF: f64 = ROAD_HALF; // half of the road with its pavements
 pub(crate) const CURB_IN: f64 = ROAD_HW;
@@ -607,6 +608,8 @@ pub(crate) fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, s
     };
     b.mat = MAT_PLAIN;
     flat(b, u - hw, u + hw, h0, h0 + hh, 1.0, wood);
+    walls::lintel(b, fr, pal, s, side, [u - hw, u + hw], h0 + hh, near);
+    b.mat = MAT_PLAIN;
     let w = 2.6;
     if !near {
         pane(b, 0, u - hw + w, u + hw - w, h0 + w, h0 + hh - w);
@@ -719,7 +722,10 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
             let cv = span * 0.22;
             let (ca, cf) = if s.ridge_lat { (am + cu, fm + cv) } else { (am + cv, fm + cu) };
             b.mat = MAT_BRICK;
+            let was = b.grain;
+            b.grain = if pal.rich { roompaint::foot_byte(top - 180.0) } else { GRAIN_NONE };
             fr.cuboid(b, ca - 17.0, ca + 17.0, cf - 17.0, cf + 17.0, top + rh * 0.4, top + rh + 34.0, roompaint::chimney(pal));
+            b.grain = was;
             b.mat = MAT_CONCRETE;
             fr.cuboid(b, ca - 21.0, ca + 21.0, cf - 21.0, cf + 21.0, top + rh + 34.0, top + rh + 41.0, pal.kerb);
         }
@@ -815,6 +821,7 @@ pub(crate) fn weathered(pal: &Pal, s: &HouseSpec, to: f64) -> u8 {
 fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8, near: bool, front: Front) {
     rich_roof(b, pal, ox, oy, s, wall_mat);
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
+    walls::courses(b, &fr, pal, s);
     let roof = pal.roofs[s.ri];
     let trim = roompaint::woodwork(pal, s);
     let roof_mat = if (s.ri + s.wi) % 3 == 0 { MAT_TILE } else { MAT_SHINGLE };
@@ -951,6 +958,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
         crate::ladders::exterior(b, ctx, &fr, pal, s);
     } else if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
+        let first = b.colors.len();
+        walls::courses(b, &fr, pal, s);
+        crate::breakwall::cut_out(b, first, &fr, &walk.holes);
     } else {
         let mid = house_centre(s);
         b.mat = wall_mat;

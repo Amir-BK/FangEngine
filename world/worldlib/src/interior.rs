@@ -6,7 +6,7 @@
 // is solid over some heights. A face is drawn only where a solid meets something that is not, so no two faces share a plane and nothing
 // is left open however the walls of a plan meet.
 
-use fang::batch::{grain_along, Batch, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{grain_along, Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
@@ -22,6 +22,7 @@ use crate::shapes::{quad_pts, tri_pts};
 use crate::sites;
 use crate::stairlooks;
 use crate::town::{weathered, Frame, HouseSpec};
+use crate::walls;
 
 pub(crate) const FACE_A: usize = 0; // a face across `a`, one across `f`, a level one
 pub(crate) const FACE_F: usize = 1;
@@ -443,7 +444,7 @@ pub(crate) fn lights(s: &HouseSpec, k: usize, u: f64, v: f64) -> bool {
 
 // A window of the richer look, in the hole `c`: a painted wooden frame set back in the wall, a post between the casements, a rail under the
 // small lights at the top, what is left of the panes, a tin sill outside and a board inside.
-fn window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, c: &Cut) {
+pub(crate) fn window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, c: &Cut) {
     let wood = roompaint::woodwork(pal, s);
     let out: f64 = if c.side == 1 || c.side == 3 { 1.0 } else { -1.0 };
     let v_out = if out > 0.0 { c.t1 } else { c.t0 };
@@ -493,9 +494,11 @@ fn window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, c: &Cut) {
         let (cu, way) = if k < 0.5 { (u0, 1.0) } else { (u1, -1.0) };
         let (long, high) = ((u1 - u0) * (0.10 + 0.9 * k * (1.0 - k)), (z1 - z0) * (0.08 + 0.55 * k * (1.0 - k)));
         b.mat = MAT_GLASS;
+        b.grain = roompaint::SPLINTERS;
         for side in [-1.0, 1.0] {
             tri_pts(b, at(cu, v, floor), at(cu + way * long, v, floor), at(cu, v, floor + high), at(cu, v + side * 4.0, floor), pal.glass);
         }
+        b.grain = GRAIN_NONE;
     }
     b.mat = MAT_PLAIN;
     let tin = roompaint::tin(pal);
@@ -509,8 +512,10 @@ fn window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, c: &Cut) {
         }
     };
     sill(b, c.lo - 2.5, c.hi + 2.5, v_out + out * 3.5, v_out - out * 3.2, c.z0 - 1.4, c.z0 + 0.4, tin);
+    walls::lintel(b, fr, pal, s, [1, 0, 3, 2][c.side as usize], [c.lo, c.hi], c.z1, true);
     b.mat = MAT_PLAIN | MAT_INDOOR;
-    sill(b, c.lo - 4.0, c.hi + 4.0, v_in - out * 3.0, v_out - out * 6.0, c.z0 - 2.0, c.z0 + 0.5, wood);
+    // (furniture and frames stand 3 off the walls: this ends in no plane of theirs)
+    sill(b, c.lo - 4.2, c.hi + 4.2, v_in - out * 2.8, v_out - out * 6.0, c.z0 - 2.1, c.z0 + 0.55, wood);
 }
 
 // The frame of a doorway or a window. It stands a little out of the wall and a little into the hole, so that it shares no plane with the
@@ -580,6 +585,9 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
             slab(b, u0 - 1.5, u0 + TREAD_RUN, top);
         }
         stairlooks::outside(b, fr, pal, &s, sill);
+    }
+    if h.spec.civic != 0 && h.spec.civic != worldgen::outposts::WATCH {
+        return; // civic.rs puts a canopy over their doors
     }
     if !h.rich || crate::sites::of_sites(h.spec.civic) || premises::is(h.spec.civic) || flats::is(h.spec.civic) || barn::is(h.spec.civic) || crate::lodge::is(h.spec.civic) || crate::wharf::is(h.spec.civic) {
         return;

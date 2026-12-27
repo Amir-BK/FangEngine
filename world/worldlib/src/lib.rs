@@ -26,6 +26,7 @@ pub mod blocks;
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
 pub mod wreck; // broken furniture and doors
+pub mod walls; // what stands out of a building's walls in the richer look
 pub mod cardrive;
 pub mod carmodel;
 pub mod cars;
@@ -122,6 +123,7 @@ mod pointer_rooms;
 pub mod ragdoll;
 pub mod reach; // arms and legs put where they have to be
 pub mod ride; // one step of a vehicle, the same for a server and its clients
+pub mod oldbase; // an airfield's control tower and barracks in the richer look
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
 pub mod roompaint; // what rooms are papered, painted and laid with
 pub mod royale; // a round of last one standing, alone against bots

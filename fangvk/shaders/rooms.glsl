@@ -199,19 +199,22 @@ vec3 rm_wall(vec3 col, int kind, int variety, vec2 p, float h, float pixel, inou
 // The outer walls of buildings nobody looks after. Such a wall says with its byte where its foot is, as those of rooms do (roompaint.rs:
 // foot_byte): `h` is how high above it a point is. `base`: its colour before the pattern of its material, `col`: with it.
 const float OUT_RUN = 5.10; // roompaint.rs has it too
+const float RM_COAT = 0.665; // of rm_bare: from here on the paint is gone,
+const float RM_BRICKS = 0.720; // and from here on the plaster
 
 // The field that says where plaster has come off: at the foot, and in patches farther up.
 float rm_bare(vec2 p, float h) {
     float f = 0.62 * lk_noise(p + 71.0, 1.0) + 0.38 * lk_noise(p + 83.0, 4.0);
-    return f + 0.20 * exp(-3.2 * max(h, 0.0));
+    return f + 0.26 * exp(-4.0 * max(h, 0.0));
 }
 
 vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
     float big = lk_noise(p + 7.0, 0.5);
     float mid = lk_noise(p + 19.0, 2.0);
     float fine = lk_noise(p + 41.0, 8.0);
-    // what the rain has drawn down it, here and there, in threads and in broad veils
-    float run = (0.55 * lk_noise(vec2(p.x * 15.0, p.y * 0.45) + 11.0, 1.0) + 0.45 * lk_noise(vec2(p.x * 3.5, p.y * 0.30) + 31.0, 1.0)) * (0.55 + 0.75 * lk_noise(p + 57.0, 1.0));
+    // what the rain has drawn down it: threads and broad veils, in a few places close together and elsewhere hardly any
+    float wetter = smoothstep(0.34, 0.74, lk_noise(vec2(p.x * 0.9, p.y * 0.30) + 57.0, 1.0));
+    float run = (0.30 * lk_noise(vec2(p.x * 17.0, p.y * 1.10) + 11.0, 1.0) + 0.34 * lk_noise(vec2(p.x * 7.3, p.y * 0.80) + 23.0, 1.0) + 0.36 * lk_noise(vec2(p.x * 2.6, p.y * 0.55) + 31.0, 1.0)) * (0.62 + 0.66 * wetter);
     vec3 c = col;
     if (mat == PLASTER) {
         c = base * (0.80 + 0.20 * big + 0.16 * (mid - 0.5) + 0.08 * (fine - 0.5));
@@ -224,8 +227,8 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
         vec2 q = rm_piece(p, FREQ).xy;
         float cell = rm_bare(q, h + q.y - p.y);
         float field = mix(at, cell, s);
-        float coat = smoothstep(0.625, 0.625 + 0.015 + pixel, field);
-        float off = smoothstep(0.685, 0.685 + 0.015 + pixel, field);
+        float coat = smoothstep(RM_COAT, RM_COAT + 0.015 + pixel, field);
+        float off = smoothstep(RM_BRICKS, RM_BRICKS + 0.015 + pixel, field);
         c = mix(c, vec3(0.30, 0.285, 0.25) * (0.82 + 0.3 * fine), coat);
         if (off > 0.0) {
             float row = p.y / 0.030;
@@ -234,13 +237,13 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
             vec2 f = vec2(fract(b), row - k);
             float mortar = max(smoothstep(0.88, 0.95, f.x), smoothstep(0.76, 0.88, f.y)) * line_seen(0.0055, pixel);
             float tone = lk_hash(ivec2(int(floor(b)), int(k)));
-            vec3 brick = vec3(0.225, 0.125, 0.090) * (0.72 + 0.55 * mix(0.5, tone, seen(0.045, pixel)));
+            vec3 brick = vec3(0.195, 0.128, 0.098) * (0.72 + 0.55 * mix(0.5, tone, seen(0.045, pixel)));
             brick = mix(brick, vec3(0.235, 0.215, 0.185), 0.75 * mortar);
             c = mix(c, brick * (0.80 + 0.35 * fine), off);
         }
         // the edge of what is left stands over it and throws a little shadow
         float above = rm_bare(rm_piece(p + vec2(0.0, 0.012), FREQ).xy, h + 0.012);
-        c *= 1.0 - 0.38 * s * step(0.625, cell) * (1.0 - step(0.625, above));
+        c *= 1.0 - 0.38 * s * step(RM_COAT, cell) * (1.0 - step(RM_COAT, above));
     } else if (mat == SIDING) {
         // the paint has gone board by board, along the grain; what shows is grey wood
         float k = floor(p.y / 0.06);
@@ -250,13 +253,26 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
         float lum = dot(col, vec3(0.30, 0.59, 0.11)) / max(dot(base, vec3(0.30, 0.59, 0.11)), 0.02);
         c = mix(col, vec3(0.200, 0.186, 0.162) * lum * (0.75 + 0.5 * vein), 0.85 * gone);
         c = mix(c, c * vec3(0.66, 0.64, 0.61), 0.7 * smoothstep(0.46, 0.80, run));
-        float lost = board > 0.965 ? 1.0 : 0.0; // a board has come off
-        c = mix(c, vec3(0.040, 0.037, 0.033), lost * seen(0.06, pixel));
+        // here and there a board has come off: tarred felt, and the shadow of the board above
+        float lost = board > 0.980 ? seen(0.06, pixel) : 0.0;
+        c = mix(c, vec3(0.085, 0.078, 0.066) * (0.55 + 0.45 * smoothstep(1.0, 0.55, p.y / 0.06 - k)), lost);
     } else if (mat == BRICK) {
-        c = mix(col, dot(col, vec3(0.30, 0.59, 0.11)) * vec3(1.06, 1.0, 0.93), 0.38);
-        c = mix(c, vec3(0.40, 0.38, 0.34), 0.38 * smoothstep(0.55, 0.85, 0.6 * mid + 0.4 * fine) * (1.0 - 0.6 * big)); // salt in it
-        c = mix(c, c * vec3(0.58, 0.56, 0.54), 0.75 * smoothstep(0.46, 0.80, run));
-        c *= 0.78 + 0.28 * big;
+        c = mix(col, dot(col, vec3(0.30, 0.59, 0.11)) * vec3(1.07, 1.0, 0.92), 0.54) * 0.58; // (farhouses.rs knows it)
+        c = mix(c, vec3(0.31, 0.29, 0.26), 0.34 * smoothstep(0.55, 0.85, 0.6 * mid + 0.4 * fine) * (1.0 - 0.6 * big)); // salt in it
+        c = mix(c, c * vec3(0.58, 0.56, 0.54), 0.55 * smoothstep(0.46, 0.80, run));
+        c *= (0.72 + 0.36 * big) * vec3(0.94, 0.99, 0.92);
+    } else if (mat == TILE) {
+        // sheet iron: the paint chalky, rust from the foot, from the ends of the sheets and wherever water runs
+        float sheet = lk_hash(ivec2(int(floor(p.x / 0.90)), int(floor(p.y / 0.80)) + 40));
+        float end = fract(p.y / 0.80);
+        float eaten = 0.42 * mid + 0.24 * fine + 0.34 * lk_noise(vec2(p.x * 9.0, p.y * 0.9) + 29.0, 1.0) + 0.26 * (sheet - 0.5);
+        eaten += 0.16 * exp(-3.0 * max(h, 0.0)) + 0.10 * smoothstep(0.86, 1.0, end) + 0.06 * smoothstep(0.20, 0.0, end);
+        c = mix(col, dot(col, vec3(0.30, 0.59, 0.11)) * vec3(1.03, 1.00, 0.94), 0.35) * (0.74 + 0.24 * big + 0.10 * (sheet - 0.5));
+        c = mix(c, c * vec3(0.62, 0.58, 0.53), 0.7 * smoothstep(0.44, 0.78, run));
+        float lum = dot(col, vec3(0.30, 0.59, 0.11)) / max(dot(base, vec3(0.30, 0.59, 0.11)), 0.02);
+        vec3 rust = mix(vec3(0.125, 0.066, 0.040), vec3(0.215, 0.122, 0.070), fine) * lum;
+        c = mix(c, mix(c, rust, 0.45), smoothstep(0.50, 0.61, eaten));
+        c = mix(c, rust, smoothstep(0.63, 0.73, eaten));
     } else {
         c = mix(col, col * vec3(0.55, 0.53, 0.49), 0.8 * smoothstep(0.44, 0.78, run));
         c = mix(c, vec3(0.200, 0.125, 0.080), 0.40 * smoothstep(0.66, 0.90, lk_noise(vec2(p.x * 14.0, p.y * 0.8) + 29.0, 1.0)) * mid); // rust
@@ -266,6 +282,28 @@ vec3 rm_outside(int mat, vec3 base, vec3 col, vec2 p, float h, float pixel) {
     c = mix(c * vec3(0.52, 0.53, 0.45), c, smoothstep(-0.10, 0.22, tide));
     c = mix(vec3(0.115, 0.098, 0.074), c, smoothstep(-0.02, 0.10, h - 0.09 * fine));
     return mix(c, dot(c, vec3(0.30, 0.59, 0.11)) * vec3(1.04, 1.00, 0.92), 0.22);
+}
+
+// Glass bricks of 19 cm in joints of cement: a pressed pane each, dirty, some cracked and some knocked out. `inside`: from the room, against the light.
+vec3 rm_bricks(vec3 col, vec2 p, bool inside, float pixel, inout float spec, inout float gloss, inout float mirror) {
+    vec2 q = p / 0.0625;
+    ivec2 i = ivec2(floor(q));
+    vec2 f = abs(fract(q) - 0.5);
+    float edge = max(f.x, f.y);
+    float s = seen(0.0625, pixel);
+    float joint = smoothstep(0.405, 0.435, edge) * line_seen(0.010, pixel);
+    float ring = smoothstep(0.22, 0.27, edge) * (1.0 - smoothstep(0.33, 0.38, edge));
+    float gone = lk_hash(i + 211) < 0.035 ? s : 0.0;
+    float split = lk_hash(i + 217) < 0.14 ? 1.0 - smoothstep(0.02, 0.06, abs(fract(q.x) - 0.3 - 0.4 * fract(q.y))) : 0.0;
+    vec3 c = col * (0.70 + 0.34 * lk_noise(p + 3.0, 2.0) + s * 0.30 * (lk_hash(i + 213) - 0.5));
+    c *= 1.0 - s * (0.26 * ring + 0.35 * split);
+    c *= inside ? 2.6 : 0.52;
+    c = mix(c, inside ? vec3(2.6) : vec3(0.010), gone);
+    c = mix(c, vec3(0.215, 0.205, 0.180) * (inside ? 0.5 : 0.9), joint);
+    spec = inside ? 0.0 : 0.7 * (1.0 - joint) * (1.0 - gone);
+    gloss = 60.0;
+    mirror = inside ? 0.0 : 0.06 * (1.0 - joint) * (1.0 - gone);
+    return c;
 }
 
 // A roof of tiles or shingles: moss where it stays wet, soot and rain in streaks, and here and there a course that has slipped. `p`: across it and

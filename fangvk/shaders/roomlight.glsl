@@ -31,6 +31,7 @@ float rl_light(vec3 pos, vec3 n, float wrap, out vec3 light) {
         vec4 turn = day.room[i * 5 + 1];
         vec4 up = day.room[i * 5 + 2];
         float over = day.room[i * 5 + 4].x;
+        float used = mix(day.room[i * 5 + 4].y, 1.0, day.sun.w); // the eye to the room: by day a window is dark from the street
         // a little off the surface, so that a wall is in the room it looks into
         vec3 d = pos + n * 0.025 - at.xyz;
         vec3 x = vec3(dot(d.xz, turn.xy), dot(d.xz, vec2(turn.y, -turn.x)), d.y);
@@ -44,6 +45,11 @@ float rl_light(vec3 pos, vec3 n, float wrap, out vec3 light) {
         }
         vec4 first = day.room[i * 5 + 3];
         vec3 m = vec3(dot(n.xz, turn.xy), dot(n.xz, vec2(turn.y, -turn.x)), n.y);
+        // the street's side of a frame or a door in the outer wall is lit by the street
+        float rim = k == int(up.z) - 1 ? over - 0.05 : -0.05;
+        if (m.x < -0.5 && x.x < -rim || m.x > 0.5 && x.x > turn.z + rim || m.y < -0.5 && x.y < -rim || m.y > 0.5 && x.y > turn.w + rim) {
+            return 0.0;
+        }
         int last = int(first[k + 1]);
         for (int r = int(first[k]); r < last; r++) {
             vec4 b = day.room[RL_RECTS + r * 2];
@@ -87,6 +93,7 @@ float rl_light(vec3 pos, vec3 n, float wrap, out vec3 light) {
             // what comes back from the floor and the walls, a little of their colour
             float round_it = 0.80 + 0.12 * abs(m.x) + 0.06 * m.y - 0.10 * m.z;
             light += (day.amb_side.rgb * has.z + day.key.rgb * has.w) * vec3(1.06, 1.00, 0.90) * round_it;
+            light = (light + rl_base(n)) * used;
             return at.w;
         }
     }

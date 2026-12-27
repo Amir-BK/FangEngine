@@ -5,7 +5,7 @@
 
 use crate::housewalk::{find_plan, footprint_away, Block, Cut, HouseWalk};
 use crate::world::World;
-use crate::{barn, sites};
+use crate::{barn, oldbase, sites};
 use worldgen::houseplan::HousePlan;
 
 pub const HOUSES: usize = 2;
@@ -17,10 +17,13 @@ pub const VECS: usize = HOUSES * HEAD + RECTS * 2 + LIGHTS * 2; // of the shader
 const SEEN: f64 = 1800.0; // a house farther than this has the plain light of a room (night.glsl),
 const FADES: f64 = 500.0; // from so much nearer it goes over to that,
 const CHANGES: f64 = 250.0; // and as it becomes the third nearest
+const STREET: f64 = 0.30; // of a room's light by day is left for an eye used to the street,
+const USED: f64 = 170.0; // so far from the house
 const STOREYS: usize = 3; // the eye's and those next to it
 const BOUNCE: f64 = 14.0; // more than walls throw back: an eye gets used to a room, a picture does not
 const SUN_BOUNCE: f64 = 5.0;
 const MOST: f64 = 0.9;
+const GLAZED: f64 = 0.55; // of the daylight goes through glass bricks
 const ROUNDS: usize = 4; // light goes through so many doors
 
 // One side of an opening: where it is in the house's frame (game units; the height as the world has it), and the room it lights.
@@ -92,13 +95,15 @@ impl RoomLight {
             if let Some(p) = find_plan(&world.plans, &h.spec) {
                 let plan = &world.plans[p].plan;
                 if much > 0.0 && plan.floors.len() >= h.storeys {
-                    self.house(h, plan, n, much, eye, ox, oy, sun, out);
+                    let t = (d / USED).max(0.0).min(1.0);
+                    let used = 1.0 - (1.0 - STREET) * t * t * (3.0 - 2.0 * t);
+                    self.house(h, plan, n, [much, used], eye, ox, oy, sun, out);
                 }
             }
         }
     }
 
-    fn house(&mut self, h: &HouseWalk, plan: &HousePlan, n: usize, much: f64, eye: [f64; 3], ox: f64, oy: f64, sun: [f64; 3], out: &mut [f32]) {
+    fn house(&mut self, h: &HouseWalk, plan: &HousePlan, n: usize, seen: [f64; 2], eye: [f64; 3], ox: f64, oy: f64, sun: [f64; 3], out: &mut [f32]) {
         let s = &h.spec;
         let run = h.floor_z(1) - h.floor_z(0);
         let here = ((eye[2] - h.floor_z(0)) / run).floor().max(0.0).min((h.storeys - 1) as f64) as usize;
@@ -109,7 +114,7 @@ impl RoomLight {
         self.face.clear();
         for k in low..high {
             first[k - low] = self.face.len();
-            let tall = (h.ceil_z(k) - h.floor_z(k)) * 0.01;
+            let tall = (oldbase::ceiling(h, k) - h.floor_z(k)) * 0.01;
             for r in 0..plan.floors[k].rooms.len() {
                 let mut sum = 0.0;
                 for q in 0..plan.floors[k].rooms[r].rects.len() {
@@ -126,9 +131,17 @@ impl RoomLight {
         let rooms = self.face.len();
         self.openings.clear();
         for c in 0..h.cuts.len() {
-            let cut = &h.cuts[c];
+            let cut = &oldbase::as_seen(h, &h.cuts[c]);
             if cut.floor >= low && cut.floor < high {
                 self.opening(h, plan, cut, if cut.door { ajar(h, c) } else { 1.0 }, first[cut.floor - low], sun);
+            }
+        }
+        // glass bricks in a solid wall let in no beam of the sun
+        for k in low..high {
+            if let Some(list) = oldbase::bricks(h, k) {
+                for n in 0..list.len() {
+                    self.opening(h, plan, &list[n], GLAZED, first[k - low], [0.0; 3]);
+                }
             }
         }
         for c in 0..h.holes.len() {
@@ -182,11 +195,11 @@ impl RoomLight {
         let (cx, cy) = (s.lcx - s.fy * h.a0 + s.fx * h.f0 - ox, s.lcy + s.fx * h.a0 + s.fy * h.f0 - oy);
         let over = if high == h.storeys { h.over } else { 0.0 };
         let head = [
-            cx * 0.01, h.floor_z(0) * 0.01, cy * 0.01, much,
+            cx * 0.01, h.floor_z(0) * 0.01, cy * 0.01, seen[0],
             -s.fy, s.fx, (h.a1 - h.a0) * 0.01, (h.f1 - h.f0) * 0.01,
             run * 0.01, low as f64, (high - low) as f64, (if high == h.storeys { h.top() } else { h.floor_z(high) } - h.floor_z(0)) * 0.01,
             0.0, 0.0, 0.0, 0.0,
-            over * 0.01, 0.0, 0.0, 0.0,
+            over * 0.01, seen[1], 0.0, 0.0,
         ];
         let o = n * HEAD * 4;
         for i in 0..head.len() {

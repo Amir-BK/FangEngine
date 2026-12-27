@@ -5,7 +5,7 @@
 // are lots of their chunk with a plan each; a shed needs none. An airfield's compound (airbase.rs) has two more, each one room with a
 // plan: the guards' hut at its gate and an arched store.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::airbase::Place;
@@ -22,6 +22,7 @@ use crate::gfx::Pal;
 use crate::housewalk::{find_plan, fits, Block, Cut, DoorStep, HouseWalk, PlanSlot, WallRun, GROUND_UP, OUTER_T};
 use crate::interior::{self, face, FACE_A, FACE_F, FACE_H};
 use crate::nightlights;
+use crate::oldbase;
 use crate::obstacle::Obstacle;
 use crate::shapes::{quad_pts, tri_pts};
 use crate::stairlooks;
@@ -39,9 +40,9 @@ pub fn of_sites(civic: u8) -> bool {
 }
 
 const ROOF_UP: f64 = GROUND_UP; // the floors stand this much above the base, so the walls go up by as much: the top storey is as high as the others
-const SOLE: f64 = 10.0; // the tower and the hangar are drawn from this far below their pad
-const CAB_OVER: f64 = 48.0; // the cab stands out this far round the shaft
-const CAB_SILL: f64 = 38.0; // its windows begin this high above its floor
+pub(crate) const SOLE: f64 = 10.0; // the tower and the hangar are drawn from this far below their pad
+pub(crate) const CAB_OVER: f64 = 48.0; // the cab stands out this far round the shaft
+pub(crate) const CAB_SILL: f64 = 38.0; // its windows begin this high above its floor
 pub const HANGAR_UP: f64 = 6.0; // the hangar's floor above the pad: over the apron, which is 4 above it
 pub const GATE_HALF: f64 = 165.0; // half the hangar's way in, with the leaves slid as far as the wall goes
 const LEAF_W: f64 = 385.0; // each of its two leaves
@@ -275,6 +276,13 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
     }
 }
 
+// Where window `m` of the three in a wall of the cab is, which goes from lo to hi.
+pub(crate) fn cab_window(lo: f64, hi: f64, m: usize) -> (f64, f64) {
+    let u0 = lo + (hi - lo) * (m as f64) / 3.0 + if m == 0 { OUTER_T + 4.0 } else { 6.0 };
+    let u1 = lo + (hi - lo) * ((m + 1) as f64) / 3.0 - if m == 2 { OUTER_T + 4.0 } else { 6.0 };
+    (u0, u1)
+}
+
 // What the planner's walls and holes do not say: the cab's wider walls and its windows, and the size of the hangar's way in.
 pub fn reshape(h: &mut HouseWalk) {
     if h.spec.civic == CONTROL {
@@ -295,8 +303,7 @@ pub fn reshape(h: &mut HouseWalk) {
             let (lo, hi) = if along_i { (a0, a1) } else { (f0, f1) };
             let t = if side == 0 { f0 } else if side == 1 { f1 - OUTER_T } else if side == 2 { a0 } else { a1 - OUTER_T };
             for m in 0..3 {
-                let u0 = lo + (hi - lo) * (m as f64) / 3.0 + if m == 0 { OUTER_T + 4.0 } else { 6.0 };
-                let u1 = lo + (hi - lo) * ((m + 1) as f64) / 3.0 - if m == 2 { OUTER_T + 4.0 } else { 6.0 };
+                let (u0, u1) = cab_window(lo, hi, m);
                 h.cuts.push(Cut { floor: top, door: false, front: false, along_i: along_i, lo: u0, hi: u1, t0: t, t1: t + OUTER_T, z0: z0, z1: z1, side: side });
             }
         }
@@ -334,14 +341,16 @@ fn frame_of(s: &HouseSpec, ox: f64, oy: f64) -> Frame {
     Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy }
 }
 
-struct Skin {
-    mat: u8,
-    col: Color,
+pub(crate) struct Skin {
+    pub mat: u8,
+    pub col: Color,
+    pub grain: u8, // of a wall: how high it stands (roompaint.rs), or GRAIN_NONE
 }
 
 // The four walls of storey k, `t` thick, with their holes: outside from z0 to z1, inside from the floor to `in_long` (the walls along
-// `a`) or `in_end` (the two others), and the jambs, sills and lintels of the holes.
-fn shell(b: &mut Batch, fr: &Frame, h: &HouseWalk, k: usize, t: f64, z: [f64; 2], in_long: f64, in_end: f64, outside: &Skin, inside: &Skin) {
+// `a`) or `in_end` (the two others), and the jambs, sills and lintels of the holes (`sides`). No hole goes higher than `head`.
+pub(crate) fn shell(b: &mut Batch, fr: &Frame, h: &HouseWalk, k: usize, t: f64, z: [f64; 2], in_long: f64, in_end: f64, head: f64, outside: &Skin, inside: &Skin, sides: &Skin) {
+    let was = b.grain;
     let (a0, a1, f0, f1) = h.foot(k);
     let floor = h.floor_z(k);
     for side in 0..4 {
@@ -354,6 +363,7 @@ fn shell(b: &mut Batch, fr: &Frame, h: &HouseWalk, k: usize, t: f64, z: [f64; 2]
             // outside, then inside
             let (skin, p, way, u0, u1, z0, z1) = if turn == 0 { (outside, line, dir, lo, hi, z[0], z[1]) } else { (inside, line - dir * t, -dir, lo + t, hi - t, floor, top) };
             b.mat = skin.mat;
+            b.grain = skin.grain;
             let mut u = u0;
             loop {
                 // the next hole along the wall
@@ -370,25 +380,28 @@ fn shell(b: &mut Batch, fr: &Frame, h: &HouseWalk, k: usize, t: f64, z: [f64; 2]
                 };
                 face(b, fr, axis, p, u, c.lo, z0, z1, way, skin.col);
                 face(b, fr, axis, p, c.lo, c.hi, z0, c.z0, way, skin.col);
-                face(b, fr, axis, p, c.lo, c.hi, c.z1, z1, way, skin.col);
+                face(b, fr, axis, p, c.lo, c.hi, c.z1.min(head), z1, way, skin.col);
                 u = c.hi;
             }
             face(b, fr, axis, p, u, u1, z0, z1, way, skin.col);
         }
     }
-    b.mat = inside.mat;
+    b.mat = sides.mat;
+    b.grain = sides.grain;
     for n in 0..h.cuts.len() {
         let c = h.cuts[n];
         if c.floor != k {
             continue;
         }
         let across = if c.along_i { FACE_A } else { FACE_F };
-        face(b, fr, across, c.lo, c.t0, c.t1, c.z0, c.z1, 1.0, inside.col);
-        face(b, fr, across, c.hi, c.t0, c.t1, c.z0, c.z1, -1.0, inside.col);
+        let z1 = c.z1.min(head);
+        face(b, fr, across, c.lo, c.t0, c.t1, c.z0, z1, 1.0, sides.col);
+        face(b, fr, across, c.hi, c.t0, c.t1, c.z0, z1, -1.0, sides.col);
         let q = if c.along_i { [c.lo, c.hi, c.t0, c.t1] } else { [c.t0, c.t1, c.lo, c.hi] };
-        face(b, fr, FACE_H, c.z0, q[0], q[1], q[2], q[3], 1.0, inside.col);
-        face(b, fr, FACE_H, c.z1, q[0], q[1], q[2], q[3], -1.0, inside.col);
+        face(b, fr, FACE_H, c.z0, q[0], q[1], q[2], q[3], 1.0, sides.col);
+        face(b, fr, FACE_H, z1, q[0], q[1], q[2], q[3], -1.0, sides.col);
     }
+    b.grain = was;
 }
 
 // The underside of a gabled roof whose ridge runs along `a`, and the insides of its gables: from (`half_a`, `eave_f`) at height `eave` up to
@@ -409,13 +422,17 @@ fn loft(b: &mut Batch, fr: &Frame, half_a: f64, eave_f: f64, eave: f64, ridge: f
 
 // The dim room behind an open door, from afar.
 fn dim(pal: &Pal, s: &HouseSpec) -> Skin {
-    Skin { mat: MAT_PLASTER | MAT_INDOOR | if s.civic == CONTROL { MAT_LIT } else { 0 }, col: pal.hex(0x6e5a48) }
+    Skin { mat: MAT_PLASTER | MAT_INDOOR | if s.civic == CONTROL { MAT_LIT } else { 0 }, col: pal.hex(0x6e5a48), grain: GRAIN_NONE }
 }
 
 // ---- the control tower ----------------------------------------------------------------------------------------------------
 
 // The outside of the shaft, painted in the tower's bands.
 pub(crate) fn shaft_face(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, axis: usize, p: f64, u0: f64, u1: f64, lo: f64, hi: f64, dir: f64) {
+    if pal.rich {
+        oldbase::shaft_face(b, fr, pal, &h.spec, axis, p, u0, u1, lo, hi, dir);
+        return;
+    }
     b.mat = MAT_PLASTER;
     for q in 0..TOWER_CAB {
         let foot = h.spec.base - SOLE + TOWER[q][0];
@@ -433,9 +450,12 @@ pub fn add_control(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Ho
     let before = b.colors.len();
     interior::draw(b, pal, &fr, &h, &slot.plan, MAT_PLASTER); // all but the cab
     crate::town::draw_pieces(b, pal, &h, &slot.pieces, ox, oy);
-    add_cab(b, &fr, &h, pal);
     if pal.rich {
+        oldbase::cab(b, &fr, &h, pal);
+        oldbase::strips_inside(b, &fr, pal, s);
         nightlights::mark_rooms(b, before, &h, &slot.plan, ox, oy);
+    } else {
+        add_cab(b, &fr, &h, pal);
     }
     h.tris = (b.colors.len() - before) as u32;
     open.push(h);
@@ -447,9 +467,9 @@ fn add_cab(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
     let (a0, a1, f0, f1) = h.foot(k);
     let floor = h.floor_z(k);
     let under = h.ceil_z(k - 1);
-    let white = Skin { mat: MAT_PLASTER, col: pal.trim };
-    let room = Skin { mat: MAT_PLASTER | MAT_INDOOR, col: pal.hex(0xcfc8ba) };
-    shell(b, fr, h, k, OUTER_T, [under, h.top()], h.ceil_z(k), h.ceil_z(k), &white, &room);
+    let white = Skin { mat: MAT_PLASTER, col: pal.trim, grain: GRAIN_NONE };
+    let room = Skin { mat: MAT_PLASTER | MAT_INDOOR, col: pal.hex(0xcfc8ba), grain: GRAIN_NONE };
+    shell(b, fr, h, k, OUTER_T, [under, h.top()], h.ceil_z(k), h.ceil_z(k), h.top(), &white, &room, &room);
     b.mat = MAT_PLASTER | MAT_INDOOR;
     face(b, fr, FACE_H, h.ceil_z(k), a0, a1, f0, f1, -1.0, pal.hex(0xf4f0e6));
     b.mat = MAT_WOOD | MAT_INDOOR;
@@ -504,6 +524,11 @@ pub fn control_front(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, 
 
 // ---- the hangar -----------------------------------------------------------------------------------------------------------
 
+// What the hangar is clad in: sheet iron in the richer look.
+pub(crate) fn hangar_skin(pal: &Pal) -> u8 {
+    if pal.rich { MAT_TILE } else { MAT_SIDING }
+}
+
 // The hangar's walls inside and out, its floor and the inside of its roof. False if it is to be drawn closed.
 pub fn add_hangar(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, ask: &Ask, open: &mut Vec<HouseWalk>) -> bool {
     let (mut h, slot) = match open_up(ctx, pal, s, ask) {
@@ -514,12 +539,17 @@ pub fn add_hangar(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     let before = b.colors.len();
     let top = h.top();
     let wall = pal.walls[1];
-    let outside = Skin { mat: MAT_SIDING, col: wall };
-    let inside = Skin { mat: MAT_SIDING | MAT_INDOOR, col: wall.scaled(0.85) };
-    let under = Skin { mat: MAT_WOOD | MAT_INDOOR, col: pal.hex(0x8a7a66) };
-    shell(b, &fr, &h, 0, OUTER_T, [h.floor_y, top], top + 3.0, top, &outside, &inside);
+    let outside = Skin { mat: hangar_skin(pal), col: wall, grain: crate::town::weathered(pal, s, top + HANGAR_RISE) };
+    // (from inside one sees the bare sheets on their steel)
+    let (inside, under) = if pal.rich { (pal.hex(0x8a8b83), pal.hex(0x75766f)) } else { (wall.scaled(0.85), pal.hex(0x8a7a66)) };
+    let inside = Skin { mat: hangar_skin(pal) | MAT_INDOOR, col: inside, grain: GRAIN_NONE };
+    let under = Skin { mat: if pal.rich { MAT_TILE } else { MAT_WOOD } | MAT_INDOOR, col: under, grain: GRAIN_NONE };
+    shell(b, &fr, &h, 0, OUTER_T, [h.floor_y, top], top + 3.0, top, top, &outside, &inside, &inside);
     loft(b, &fr, s.w * 0.5, s.d * 0.5, top - 0.5, top + HANGAR_RISE - 1.0, s.w * 0.5 - OUTER_T, s.d * 0.5, top, &under, &inside);
     // the trusses: a tie beam and a king post each
+    if pal.rich {
+        b.mat = MAT_PLAIN | MAT_INDOOR;
+    }
     for k in 0..5 {
         let a = ((k as f64) - 2.0) * 200.0;
         fr.cuboid(b, a - 5.0, a + 5.0, h.f0 + OUTER_T, h.f1 - OUTER_T, top - 10.0, top, under.col);
@@ -742,9 +772,9 @@ pub fn add_shed(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, g: f6
     let mut h = shed_walk(s, g - SOLE, before, pal.rich, ask.doors);
     let first = b.colors.len();
     let top = g + SHED_WALL;
-    let outside = Skin { mat: MAT_SIDING, col: col };
-    let inside = Skin { mat: MAT_WOOD | MAT_INDOOR, col: col.scaled(0.9) };
-    shell(b, &fr, &h, 0, SHED_T, [g - SOLE, top], top + 3.0, top, &outside, &inside);
+    let outside = Skin { mat: MAT_SIDING, col: col, grain: GRAIN_NONE };
+    let inside = Skin { mat: MAT_WOOD | MAT_INDOOR, col: col.scaled(0.9), grain: GRAIN_NONE };
+    shell(b, &fr, &h, 0, SHED_T, [g - SOLE, top], top + 3.0, top, top, &outside, &inside, &inside);
     loft(b, &fr, h.a1 + 6.0, h.f1 + 7.0, top - 5.0, g + SHED_RIDGE + 3.0, h.a1 - SHED_T, h.f1, top, &inside, &inside);
     b.mat = MAT_WOOD | MAT_INDOOR;
     face(b, &fr, FACE_H, floor, h.a0 + SHED_T, h.a1 - SHED_T, h.f0 + SHED_T, h.f1 - SHED_T, 1.0, pal.hex(0x7d6850));
