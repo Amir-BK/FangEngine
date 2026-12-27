@@ -559,11 +559,21 @@ fn lay(out: &mut Vec<Vertex>, pose: &Pose, wood: &[Wood]) {
 // The torn wood of `t`: the end of the part below it (`up` 1) or of the one above (-1). Far off only its rim and a middle.
 fn torn(out: &mut Vec<Wood>, trunk: &Trunk, t: &Tear, unit: f32, spread: f32, up: f32, near: bool) {
     let n = t.round.len();
-    let at = |i: usize, share: f32, high: f32| -> Vec3 { within(trunk, t.round[i % n].0, t.at + high, share) };
-    let rim = |i: usize| -> Vec3 { at(i, t.round[i % n].2, t.round[i % n].1) };
+    let at = |i: usize, share: f32, high: f32| -> Vec3 { within(trunk, t.round[i].0, t.at + high, share) };
     let centre = middle(&ring_at(trunk, t.at + t.middle));
-    // the dark inner bark under the rim
-    let bark = |i: usize| -> Vec3 { at(i, t.round[i % n].2 * 0.86, t.round[i % n].1) };
+    // the rim, the dark inner bark under it, and two rings inside; each corner is asked for by the two faces that share it, so it is worked out once
+    let mut rim: Vec<Vec3> = Vec::new();
+    let mut bark: Vec<Vec3> = Vec::new();
+    let mut deep: Vec<(Vec3, Vec3)> = Vec::new();
+    for i in 0..n {
+        let (_, high, share) = t.round[i];
+        let (outer, mid) = (at(i, share, high), middle(&ring_at(trunk, t.at + high)));
+        rim.push(outer);
+        bark.push(Vec3::new(mid.x + (outer.x - mid.x) * 0.86, outer.y, mid.z + (outer.z - mid.z) * 0.86));
+        if near {
+            deep.push((at(i, 0.58, t.inner[i].0), at(i, 0.28, t.inner[i].1)));
+        }
+    }
     // (the shade goes by the angle, in strips: the grain of one splinter)
     let shade = |i: usize, ring: u32| -> Color {
         let mut state = t.seed ^ (((i / 2) as u32).wrapping_mul(0x2545_f491)).wrapping_add(ring);
@@ -580,16 +590,15 @@ fn torn(out: &mut Vec<Wood>, trunk: &Trunk, t: &Tear, unit: f32, spread: f32, up
     };
     for i in 0..n {
         let j = (i + 1) % n;
-        let (r0, r1) = (rim(i), rim(j));
-        let (e0, e1) = (bark(i), bark(j));
+        let (r0, r1) = (rim[i], rim[j]);
+        let (e0, e1) = (bark[i], bark[j]);
         out.push(Wood { a: r0, b: r1, c: e1, up: up, col: EDGE });
         out.push(Wood { a: r0, b: e1, c: e0, up: up, col: EDGE });
         if !near {
             out.push(Wood { a: e0, b: e1, c: centre, up: up, col: shade(i, 0) });
             continue;
         }
-        let (a0, a1) = (at(i, 0.58, t.inner[i].0), at(j, 0.58, t.inner[j].0));
-        let (b0, b1) = (at(i, 0.28, t.inner[i].1), at(j, 0.28, t.inner[j].1));
+        let ((a0, b0), (a1, b1)) = (deep[i], deep[j]);
         out.push(Wood { a: e0, b: e1, c: a1, up: up, col: shade(i, 0) });
         out.push(Wood { a: e0, b: a1, c: a0, up: up, col: shade(i, 0) });
         out.push(Wood { a: a0, b: a1, c: b1, up: up, col: shade(i, 1) });
