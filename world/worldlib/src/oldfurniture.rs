@@ -976,7 +976,7 @@ fn basin(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal) {
     slab(k, b, c.steel, -0.9, 0.9, -hd + 3.3, -hd + 7.0, k.h - 1.4, k.h, TOP | FRONT | LEFT | RIGHT);
 }
 
-// A plain closet: the seat stands up against the cistern, or it is gone.
+// A plain closet: its lid stands up against the cistern, or seat and lid are gone.
 fn toilet(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
@@ -988,33 +988,45 @@ fn toilet(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     patch_back(k, b, white.scaled(0.9), -hw + 1.0, hw - 1.0, -hd, 10.0, h);
     let r = (k.w * 0.42).min((k.d - 7.0) * 0.5);
     let v = hd - r * 1.2;
-    // the outlet to the wall, the foot with its waist and the bowl that widens from it
-    slab(k, b, white.scaled(0.86), -2.2, 2.2, -hd, v, 6.5, 10.0, TOP | LEFT | RIGHT);
-    block(k, b, white.scaled(0.9), [-r * 0.62, r * 0.62, v - r * 0.82, v + r * 0.82], 0.0, [-r * 0.48, r * 0.48, v - r * 0.62, v + r * 0.62], 6.0, SIDES);
-    wall(k, b, white.scaled(0.92), 0.0, v, r * 0.62, r, 5.4, 12.6, 1.2, 8);
+    // the outlet to the wall; the foot, long and narrow under the back of the bowl; the bowl, that leans out over it to the front
+    slab(k, b, white.scaled(0.86), -2.2, 2.2, -hd, v - r * 0.5, 6.0, 9.5, TOP | LEFT | RIGHT);
+    let rings = [(v - r * 0.34, r * 0.56, r * 0.98, 0.0), (v - r * 0.3, r * 0.44, r * 0.76, 5.0), (v, r, r * 1.2, 12.6)];
+    for n in 0..2 {
+        let (lo, hi) = (rings[n], rings[n + 1]);
+        for i in 0..8 {
+            let (a, e) = (ring(0.0, lo.0, lo.1, lo.2 / lo.1, 8, i), ring(0.0, lo.0, lo.1, lo.2 / lo.1, 8, i + 1));
+            let (d, f) = (ring(0.0, hi.0, hi.1, hi.2 / hi.1, 8, i), ring(0.0, hi.0, hi.1, hi.2 / hi.1, 8, i + 1));
+            let m = ring(0.0, 0.0, 1.0, 1.0, 16, i * 2 + 1);
+            quad(k, b, white.scaled(if n == 0 { 0.88 } else { 0.94 }), [(a.0, a.1, lo.3), (e.0, e.1, lo.3), (f.0, f.1, hi.3), (d.0, d.1, hi.3)], (m.0, m.1, 0.0));
+        }
+    }
+    // in two houses of three the seat is down on the rim and its lid stands against the cistern
+    let seat = mix(house, 51) % 3 != 0;
+    let seat_col = if mix(house, 52) % 2 == 0 { pal.hex(0x5d4a3a) } else { c.linen.scaled(0.86) };
+    let rim = if seat { seat_col } else { white };
     for i in 0..8 {
         let (a, e) = (ring(0.0, v, r, 1.2, 8, i), ring(0.0, v, r, 1.2, 8, i + 1));
         let (d, f) = (ring(0.0, v, r * 0.74, 1.2, 8, i), ring(0.0, v, r * 0.74, 1.2, 8, i + 1));
         let (g, j) = (ring(0.0, v, r * 0.4, 1.2, 8, i), ring(0.0, v, r * 0.4, 1.2, 8, i + 1));
-        quad(k, b, white, [(a.0, a.1, 12.6), (e.0, e.1, 12.6), (f.0, f.1, 12.6), (d.0, d.1, 12.6)], (0.0, 0.0, 1.0));
+        quad(k, b, rim, [(a.0, a.1, 12.6), (e.0, e.1, 12.6), (f.0, f.1, 12.6), (d.0, d.1, 12.6)], (0.0, 0.0, 1.0));
         let m = (-(d.0 + f.0), v * 2.0 - d.1 - f.1, 4.0);
         quad(k, b, white.scaled(0.82), [(d.0, d.1, 12.6), (f.0, f.1, 12.6), (j.0, j.1, 8.0), (g.0, g.1, 8.0)], m);
     }
     b.mat = MAT_PLAIN;
     disc(k, b, pal.hex(0x6e6248), 0.0, v, r * 0.4, 8.0, 1.2, 8);
-    // the handle of the flush
-    patch(k, b, c.steel, hw - 5.0, hw - 2.6, -hd + 6.62, h - 5.0, h - 3.8);
+    // the handle of the flush, at the side
+    let side = hw - 0.88;
+    quad(k, b, c.steel, [(side, -hd + 2.4, h - 5.0), (side, -hd + 5.4, h - 5.0), (side, -hd + 5.4, h - 3.8), (side, -hd + 2.4, h - 3.8)], (1.0, 0.0, 0.0));
     let back = -hd + 7.15;
-    if mix(house, 51) % 3 != 0 {
-        // the seat, up
+    if seat {
         b.mat = MAT_ENAMEL;
-        let col = c.linen.scaled(0.9);
-        let (mid, half) = (12.8 + (h - 13.0) * 0.5, (h - 13.0) * 0.5);
-        for i in 0..8 {
-            let (a, e) = (ring(0.0, mid, r, 1.0, 8, i), ring(0.0, mid, r, 1.0, 8, i + 1));
-            let (d, f) = (ring(0.0, mid, r * 0.62, 1.0, 8, i), ring(0.0, mid, r * 0.62, 1.0, 8, i + 1));
-            let sh = |y: f64| mid + (y - mid) * half / r;
-            quad(k, b, col, [(a.0, back, sh(a.1)), (e.0, back, sh(e.1)), (f.0, back, sh(f.1)), (d.0, back, sh(d.1))], (0.0, 1.0, 0.0));
+        let (mid, half) = (12.9 + (h - 13.2) * 0.5, (h - 13.2) * 0.5);
+        let at = |i: usize| {
+            let p = ring(0.0, 0.0, 1.0, 1.0, 8, i);
+            (p.0 * r * 0.94, back + 0.35 - 0.35 * p.1, mid + p.1 * half)
+        };
+        for i in 1..7 {
+            tri(k, b, seat_col.scaled(0.9), [at(0), at(i), at(i + 1)], (0.0, 1.0, 0.0));
         }
     } else {
         // two rusty hinge stubs where it was

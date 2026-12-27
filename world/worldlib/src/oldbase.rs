@@ -582,8 +582,8 @@ pub(crate) fn barracks(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
 fn beside_the_door(b: &mut Batch, pal: &Pal, w: &Walls, am: f64, z: f64) {
     let f = w.f[1];
     b.mat = MAT_ENAMEL;
-    w.block(b, 0, [am + 33.0, am + 65.0], [0.0, 1.2], [z + 66.0, z + 82.0], pal.hex(0x4b5348));
-    letters(b, w.fr, &[15, 3, 16, 3], am + 49.0, f + 1.2, z + 65.2, 1.7, 1.0, pal.hex(0xb9b29c));
+    w.block(b, 0, [am + 30.0, am + 53.0], [0.0, 1.2], [z + 67.5, z + 80.5], pal.hex(0x4b5348));
+    letters(b, w.fr, &[15, 3, 16, 3], am + 41.5, f + 1.2, z + 66.25, 1.3, 1.0, pal.hex(0xb9b29c));
     b.mat = MAT_WOOD;
     w.block(b, 0, [am + 32.0, am + 66.0], [0.0, 1.5], [z + 42.0, z + 63.0], pal.hex(0x6b5c49));
     b.mat = MAT_PLAIN;
