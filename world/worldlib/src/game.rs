@@ -2428,6 +2428,12 @@ impl Game {
                     c.scrap(&mut self.world, x, y);
                 }
                 s.breaking.scrapped.clear();
+            } else {
+                // (where there are no cars nobody takes what is meant for them)
+                s.breaking.shot.clear();
+                s.breaking.scrapped.clear();
+                s.blasts.cars.clear();
+                s.blasts.seat = (0.0, 0);
             }
             return;
         }
