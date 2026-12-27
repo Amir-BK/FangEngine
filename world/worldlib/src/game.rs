@@ -328,6 +328,15 @@ impl Game {
         (eye, [f.x as f64, f.z as f64, f.y as f64])
     }
 
+    // The picture of this frame is taken from `at` (game units, height), facing a compass heading in degrees and tilted by `pitch`, whoever's camera it
+    // was: for pictures. The next update() puts it back.
+    pub fn see_from(&mut self, at: [f64; 3], heading: f64, pitch: f64) {
+        self.cam_pos = Vec3::new(((at[0] - self.ox) * 0.01) as f32, (at[2] * 0.01) as f32, ((at[1] - self.oy) * 0.01) as f32);
+        let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), (-heading * 0.017453292519943295) as f32);
+        let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), (pitch * 0.017453292519943295) as f32);
+        self.cam_orient = qy.mul(qx).normalized();
+    }
+
     // Puts cars in the world (FANG_CARS=1 in the binaries).
     pub fn enable_cars(&mut self) {
         self.cars = Some(Cars::new());

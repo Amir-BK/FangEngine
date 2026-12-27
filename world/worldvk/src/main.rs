@@ -1772,6 +1772,9 @@ fn run_offscreen(width: i32, height: i32) {
     let pose = env_on("FANG_VK_POSE");
     // (FANG_FAST="N" or "N FROM TO", for pictures of what takes minutes, as a fire: N steps of the game for each of them, or for those from FROM to before TO)
     let fast: Vec<i64> = std::env::var("FANG_FAST").map_or(Vec::new(), |v| v.split_whitespace().filter_map(|w| w.parse().ok()).collect());
+    // (FANG_VK_EYE="x,y,alt,heading,pitch[,FROM[,TO]]; ...": pictures from there, from frame FROM to before TO, while the figure goes on where it is: a siege from
+    // outside, with somebody in the house. The later of two that overlap counts)
+    let eyes: Vec<Vec<f64>> = std::env::var("FANG_VK_EYE").map_or(Vec::new(), |v| v.split(';').map(|e| e.split(',').filter_map(|w| w.trim().parse().ok()).collect()).collect());
     let mut frame: i64 = 0;
     let mut timing_lines: Vec<String> = Vec::new();
     let mut sound = sound::Sound::new(None);
@@ -1833,6 +1836,9 @@ fn run_offscreen(width: i32, height: i32) {
         let filling = fill || frame <= prefill;
         if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
+        }
+        for e in eyes.iter().filter(|e| e.len() >= 5 && frame as f64 >= e.get(5).copied().unwrap_or(0.0) && (frame as f64) < e.get(6).copied().unwrap_or(1.0e9)) {
+            game.see_from([e[0], e[1], e[2]], e[3], e[4]);
         }
         scene.tree_fill = filling;
         if range_at > 0 && frame >= range_at {
