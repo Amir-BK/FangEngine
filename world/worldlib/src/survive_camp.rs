@@ -400,7 +400,7 @@ impl Survival {
         if self.rain > 0.0 {
             for k in 0..self.camp.stores.len() {
                 let (id, x, y, z) = (self.camp.stores[k].id, self.camp.stores[k].g.x, self.camp.stores[k].g.y, self.camp.stores[k].g.z);
-                if self.craft.prop(id).map_or(false, |p| p.kind == PROP_BARREL) && !world.indoors(x, y, z + 40.0) {
+                if self.craft.prop(id).map_or(false, |p| p.kind == PROP_BARREL) && !world.sheltered(x, y, z + 40.0) {
                     self.camp.stores[k].water = camp::rained(self.camp.stores[k].water, self.rain, s.dt);
                 }
             }

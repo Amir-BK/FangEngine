@@ -3,8 +3,8 @@
 // nothing; then materials are brought to it, and it is hammered together while E is held, which is heard. T takes the hands to
 // planning: the left button then puts a plan where the see-through piece is, the right one takes a plan back or, held, a piece down,
 // and the wheel or R goes on to the next kind. A floor goes against the floor there is, a wall onto the edge of a tile, and the first
-// of them in line with a house near by. Rules: survival::framing; the pieces themselves are among the blocks (blocks.rs). Ours, not
-// ZombieGame's.
+// of them in line with a house near by; what goes on top of the walls, and the stairs up there, is in storeys.rs. Rules:
+// survival::framing; the pieces themselves are among the blocks (blocks.rs). Ours, not ZombieGame's.
 
 use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
@@ -24,6 +24,7 @@ use crate::digest::Mix;
 use crate::flight::Flight;
 use crate::frames;
 use crate::housewalk::{enter_box, to_local, to_world, Block};
+use crate::storeys;
 use crate::obstacle::{KIND_BIKE, KIND_BLOCK, KIND_BOAT, KIND_CAR, KIND_FENCE, KIND_LOG, KIND_POLE};
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_build::Spot;
@@ -37,6 +38,7 @@ pub const PIECE: u8 = ASK + 20; // and this what comes next on the one that is l
 const EVENT: u8 = survive_fortify::EVENT + ASK; // and in the events
 const MOST_PLANS: usize = 200;
 const HALF: f64 = SIDE * 0.5;
+const OVER: f64 = HIGH + 8.0; // what begins no higher than this over the feet is in reach: the floor on the walls round one
 const LINE: f64 = 140.0; // a piece is in line with others this near,
 const HOUSE_LINE: f64 = 60.0; // or else with a house whose walls are this near,
 const HOUSE_GAP: f64 = 3.0; // and so far from the wall
@@ -55,6 +57,8 @@ const TOLD_FROM: f64 = 400.0;
 const BURST: f64 = 260.0; // as in survive_fortify.rs
 const BURST_HUNT: f64 = 30.0;
 const SEEN_FROM: f64 = 3000.0;
+const RESTS: &str = "Something rests on it: take that down first";
+const UNHELD: &str = "What holds it up has to stand first";
 const DOOR_TAKES: &str = "A door for it takes 2 wood, 4 nails, 1 scrap metal"; // as framing::stage has it
 const PLANKS_TAKE: &str = "Planks on it take 2 wood, 4 nails";
 const CYAN: Color = Color { r: 120, g: 215, b: 255 };
@@ -91,11 +95,12 @@ pub struct Raise {
     flows: bool,     // E is still held after a piece was done
     away: bool,      // a plan is looked at from too far off
     pressed: bool,   // the button that chose the piece in the list is still down, and plans nothing yet
+    falling: bool,   // what nothing holds up any more is coming down
 }
 
 impl Raise {
     pub fn new() -> Raise {
-        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, pressed: false }
+        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, pressed: false, falling: false }
     }
 
     fn rest(&mut self) {
@@ -132,12 +137,12 @@ fn stage_of(b: &Built) -> u8 {
     framing::stage_of(b.kind)
 }
 
-fn blank(kind: u8) -> Built {
+pub(crate) fn blank(kind: u8) -> Built {
     Built { kind: framing::code(kind, 1), x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, z: 0.0, foot: 0.0, turn: 0, over: false, left: 1.0, hid: 0 }
 }
 
 // How far (x, y) is from what a piece takes up on the ground.
-fn gap(b: &Built, x: f64, y: f64) -> f64 {
+pub(crate) fn gap(b: &Built, x: f64, y: f64) -> f64 {
     let (u, v) = b.local(x, y);
     let (u, v) = ((u.abs() - HALF).max(0.0), (v.abs() - b.half()).max(0.0));
     (u * u + v * v).sqrt()
@@ -164,6 +169,11 @@ impl Grid {
         }
         let (x, y) = b.world(0.0, HALF);
         Grid { x: x, y: y, ux: b.ux, uy: b.uy }
+    }
+
+    // The way of its first axis.
+    pub(crate) fn way(&self) -> (f64, f64) {
+        (self.ux, self.uy)
     }
 
     pub(crate) fn local(&self, x: f64, y: f64) -> (f64, f64) {
@@ -227,7 +237,7 @@ impl Survival {
 
     // Begins to plan pieces of this kind.
     pub fn raise_begin(&mut self, kind: u8) {
-        self.raise.kind = kind.min(framing::PLACED - 1);
+        self.raise.kind = kind.min(framing::KINDS - 1);
         self.building.on = true;
         self.building.kind = framing::code(self.raise.kind, 1);
         self.raise.pressed = true;
@@ -310,7 +320,22 @@ impl Survival {
             return;
         }
         world.blocks.plans.push(Plan { b: b, filled: [0; MAX_PARTS], progress: 0.0 });
+        if b.flight() {
+            // (the other half with it)
+            let mut o = storeys::other_half(&b);
+            o.over = crate::blocks::Blocks::is_over(o.z, world.footing(o.x, o.y));
+            world.blocks.plans.push(Plan { b: o, filled: [0; MAX_PARTS], progress: 0.0 });
+        }
         self.event(EventKind::CraftPlaced, b.x, b.y, b.z, (EVENT + kind_of(&b)) as f64);
+    }
+
+    // With stairs goes the tile that one comes up on, if there is none and it would hold: one sees where they lead, and does not walk off
+    // their end. It is a plan like any other.
+    fn raise_landing(&mut self, world: &mut World, b: &Built, flight: Option<&Flight>) {
+        let o = world.landing(b);
+        if world.blocks.plans.len() < MOST_PLANS && self.raise_against(world, &o, flight).is_empty() {
+            world.blocks.plans.push(Plan { b: o, filled: [0; MAX_PARTS], progress: 0.0 });
+        }
     }
 
     // Takes the plan at this place back, with all that was brought for it.
@@ -323,6 +348,10 @@ impl Survival {
         let s = p.stage();
         for k in 0..MAX_PARTS {
             self.fort_give(s.parts[k].item, p.filled[k]);
+        }
+        if p.b.flight() {
+            // (stairs are planned whole, and dropped whole)
+            let _ = self.raise_cancel(world, &storeys::other_half(&p.b));
         }
         self.event(EventKind::CraftRefund, p.b.x, p.b.y, p.b.z, (EVENT + kind_of(&p.b)) as f64);
         true
@@ -340,7 +369,14 @@ impl Survival {
                 return self.raise_cancel(world, &p.b);
             }
             if let Some(b) = self.raise.piece {
-                self.raise.work = Some(Work { b: b, down: true, done: 0.0 });
+                // (of stairs the upper half goes first, wherever one looks at them)
+                let above = if b.flight() && !storeys::upper(&b) { world.frame_at(&storeys::other_half(&b)).map(|i| world.blocks.list[i]) } else { None };
+                let b = above.filter(|a| a.flight()).unwrap_or(b);
+                if stage_of(&b) == 1 && world.frame_at(&b).map(|i| world.carries(i)).unwrap_or(false) {
+                    self.fort_say(RESTS);
+                } else {
+                    self.raise.work = Some(Work { b: b, down: true, done: 0.0 });
+                }
             }
             return false;
         }
@@ -348,6 +384,9 @@ impl Survival {
             if let Some(s) = self.building.spot {
                 if s.why.len() == 0 {
                     self.raise_plan(world, s.block);
+                    if s.block.flight() {
+                        self.raise_landing(world, &s.block, flight);
+                    }
                     self.building.placed += 1;
                     self.raise_spot(world, aim, flight);
                     return true;
@@ -378,24 +417,22 @@ impl Survival {
             p = q;
             far += STRIDE;
         }
-        let near = world.frames_near(p[0], p[1], LINE + SIDE);
-        let floored = |x: f64, y: f64| near.iter().any(|b| kind_of(b) == FLOOR && gap(b, x, y) < 0.5);
-        if kind != FLOOR && floored(self.player.x, self.player.y) && !floored(p[0], p[1]) {
-            // (who looks out of an opening means that, not what is beyond it)
-            let (dx, dy) = (p[0] - self.player.x, p[1] - self.player.y);
-            let steps = ((dx * dx + dy * dy).sqrt() / STRIDE).ceil().max(1.0) as i32;
-            let mut s = 1.0;
-            for n in 1..steps {
-                let t = (n as f64) / (steps as f64);
-                if !floored(self.player.x + dx * t, self.player.y + dy * t) {
-                    break;
-                }
-                s = t;
+        let all = world.frames_near(aim.chest[0], aim.chest[1], building::REACH + LINE + SIDE);
+        let gaze = (-(sin(self.gaze) as f64), -(cos(self.gaze) as f64));
+        if let Some(mut b) = world.storey_spot(&all, kind, from, aim.look, stop.min(1.0) * long, p, [self.player.x, self.player.y, pz], gaze) {
+            b.over = crate::blocks::Blocks::is_over(b.z, world.footing(b.x, b.y));
+            let mut why = self.raise_against(world, &b, flight);
+            if why.is_empty() && b.flight() {
+                why = self.raise_against(world, &storeys::other_half(&b), flight);
             }
-            if s < 1.0 {
-                p[0] = self.player.x + dx * s;
-                p[1] = self.player.y + dy * s;
-            }
+            self.building.spot = Some(Spot { block: b, why: why, lift: false });
+            return;
+        }
+        let near: Vec<Built> = world.grounded(&all).into_iter().filter(|b| (b.x - p[0]).abs() < LINE + SIDE && (b.y - p[1]).abs() < LINE + SIDE).collect();
+        if kind != FLOOR {
+            let q = kept_in(&near, (self.player.x, self.player.y), (p[0], p[1]));
+            p[0] = q.0;
+            p[1] = q.1;
         }
         let level = world.stand(p[0], p[1], pz);
         let mut line: Option<(f64, Built)> = None;
@@ -424,7 +461,7 @@ impl Survival {
 
     // What is against a piece there; "" if nothing is.
     fn raise_against(&mut self, world: &World, b: &Built, flight: Option<&Flight>) -> &'static str {
-        let floor = kind_of(b) == FLOOR;
+        let floor = !framing::upright(kind_of(b));
         if !world.has((b.x / 1000.0).floor() as i32, (b.y / 1000.0).floor() as i32) {
             return "no room there";
         }
@@ -437,7 +474,13 @@ impl Survival {
         if world.raft_near(b.x, b.y, SIDE * 0.71) {
             return "the ferry would sail away from it";
         }
-        // the ground under it
+        let why = world.storeys_against(b);
+        if !why.is_empty() {
+            return why;
+        }
+        // the ground under it, if that is what it stands on
+        let free = world.over_ground(b);
+        let foot = if b.flight() { b.foot } else { b.z };
         let (mut low, mut high, mut deep) = (1.0e9f64, -1.0e9f64, 0.0f64);
         for (u, v) in under(floor) {
             let (x, y) = b.world(u, v);
@@ -446,16 +489,16 @@ impl Survival {
             high = high.max(g);
             deep = deep.max(world.water(x, y) - g);
         }
-        if deep > DEEP {
+        if !free && deep > DEEP {
             return "the water is too deep";
         }
-        if floor && high > b.top() - 0.5 {
+        if floor && !free && high > b.top() - 0.5 {
             return "the ground is too high there";
         }
-        if b.z - low > LONGEST {
+        if !free && b.z - low > LONGEST {
             return "too high over the ground";
         }
-        if !floor && b.foot < b.z - 0.5 && high > b.z + STEEP || !floor && high > b.z + STEEP {
+        if !floor && !free && high > b.z + STEEP {
             return "the ground is too steep there";
         }
         if world.blocks.list.len() >= building::MOST {
@@ -465,7 +508,7 @@ impl Survival {
         for k in 0..self.scratch.len() {
             let o = self.scratch[k];
             // (a fence or a post may stand in a wall)
-            if o.kind == KIND_BLOCK || (!floor && (o.kind == KIND_FENCE || o.kind == KIND_POLE)) || o.top + o.rise < b.z + 2.0 {
+            if o.kind == KIND_BLOCK || (!floor && (o.kind == KIND_FENCE || o.kind == KIND_POLE)) || o.top + o.rise < foot + 2.0 {
                 continue;
             }
             let from = if o.rooftop || o.kind == KIND_CAR || o.kind == KIND_BOAT || o.kind == KIND_BIKE || o.kind == KIND_LOG { o.z0 } else { -1.0e9 };
@@ -534,6 +577,10 @@ impl Survival {
         match world.blocks.plan_at(b) {
             Some(i) if world.blocks.plans[i].ready() => {
                 let p = world.blocks.plans[i];
+                if !world.borne(&p.b, false, None) {
+                    self.fort_say(UNHELD);
+                    return true;
+                }
                 self.raise.work = Some(Work { b: p.b, down: false, done: p.progress });
                 true
             }
@@ -577,6 +624,7 @@ impl Survival {
             w.done += s.dt / framing::SECONDS_SWING;
         }
         world.blocks.swings.retain(|w| w.done < 1.0);
+        world.blocks.settle();
         if !able || self.dead || self.leap.is_some() {
             self.raise.rest();
             return;
@@ -604,12 +652,12 @@ impl Survival {
         let mut best = framing::REACH;
         let mut out = None;
         for p in world.blocks.plans.iter() {
-            let off = gap(&p.b, px, py);
-            if off > framing::REACH || p.b.z > pz + HIGH || p.b.top() < pz - 40.0 {
+            let off = off_from(world, &p.b, px, py);
+            if off > framing::REACH || p.b.z > pz + OVER || p.b.top() < pz - 40.0 {
                 continue;
             }
-            let rank = if kind_of(&p.b) == FLOOR { off - framing::REACH } else { off };
-            if rank < best && (p.ready() || self.raise_affords(p.b.kind)) {
+            let rank = if kind_of(&p.b) == FLOOR && p.b.z < pz + 40.0 { off - framing::REACH } else { off };
+            if rank < best && (p.ready() || self.raise_affords(p.b.kind)) && world.borne(&p.b, false, None) {
                 best = rank;
                 out = Some(p.b);
             }
@@ -637,10 +685,10 @@ impl Survival {
             let t = enter_box([pu, pv, from[2]], [qu, qv, to[2]], &Block::new(-HALF, HALF, -b.half(), b.half(), b.z, b.top()), grow);
             if t <= 1.0 { Some(t) } else { None }
         };
-        let met = |b: &Built, grow: f64| if gap(b, px, py) > framing::REACH || b.z > pz + HIGH || b.top() < pz - 40.0 { None } else { hit(b, grow) };
+        let met = |b: &Built, grow: f64| if off_to(b, px, py) > framing::REACH || b.z > pz + OVER || b.top() < pz - 40.0 { None } else { hit(b, grow) };
         let mut best = 9.0;
         for p in world.blocks.plans.iter() {
-            self.raise.away = self.raise.away || (gap(&p.b, px, py) > framing::REACH && hit(&p.b, BESIDE).is_some());
+            self.raise.away = self.raise.away || (off_to(&p.b, px, py) > framing::REACH && hit(&p.b, BESIDE).is_some());
             // (one that is looked past a little only if no other is looked at)
             let t = met(&p.b, 0.5).or_else(|| met(&p.b, BESIDE).map(|t| t + 2.0));
             if let Some(t) = t.filter(|t| *t < best) {
@@ -694,7 +742,7 @@ impl Survival {
         let (px, py) = (self.player.x, self.player.y);
         let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != px || e.y != py));
         let holds = if w.down { right && self.building.on } else { s.keys.interact_held };
-        if struck || !holds || self.ui_open() || gap(&w.b, px, py) > framing::REACH + structure::LEAVES {
+        if struck || !holds || self.ui_open() || off_from(world, &w.b, px, py) > framing::REACH + structure::LEAVES {
             return;
         }
         let plan = world.blocks.plan_at(&w.b);
@@ -772,6 +820,10 @@ impl Survival {
             }
         }
         if new {
+            if !world.borne(&b, false, None) {
+                self.fort_say(UNHELD);
+                return false;
+            }
             b.left = 1.0;
             if !world.blocks.add(b) {
                 self.fort_say("Something stands there");
@@ -795,6 +847,7 @@ impl Survival {
             world.blocks.become_kind(j, b.kind, turn, 1.0);
         }
         world.blocks.plans.remove(i);
+        world.blocks.settle();
         // whoever builds is moved out of its way
         let (x, y) = (ch.x, ch.y);
         if world.blocks.push(&mut ch.x, &mut ch.y, BODY_RADIUS, ch.z) && (ch.x != x || ch.y != y) {
@@ -831,6 +884,10 @@ impl Survival {
     fn raise_down(&mut self, world: &mut World, i: usize) -> bool {
         let b = world.blocks.list[i];
         let (kind, count) = (kind_of(&b), stage_of(&b));
+        if count == 1 && world.carries(i) {
+            self.fort_say(RESTS);
+            return false;
+        }
         let _ = self.raise_cancel(world, &b);
         let s = framing::stage(kind, count - 1);
         let good = framing::whole_enough(kind, count, b.left);
@@ -995,7 +1052,7 @@ impl Survival {
             self.debris.burst(mid, (0.0, 0.0), 6, HALF, s.stuff);
             self.gone(s.stuff, 1.0, mid);
             if s.parts[0].count > 0 {
-                let side = b.world(0.0, if kind == FLOOR { 0.0 } else { 14.0 });
+                let side = b.world(0.0, if !framing::upright(kind) { 0.0 } else { 14.0 });
                 self.leave(world, s.stuff, 1.0, side.0, side.1, b.z);
             }
         }
@@ -1009,7 +1066,29 @@ impl Survival {
             }
         }
         self.foes.forget_ways();
+        if stays == 0 {
+            self.raise_fall(world);
+        }
         stays == 0
+    }
+
+    // What nothing holds up any more comes down, and what lay on that.
+    pub(crate) fn raise_fall(&mut self, world: &mut World) {
+        if self.raise.falling || !world.blocks.framed {
+            return;
+        }
+        self.raise.falling = true;
+        let mut down = world.unborne();
+        while down.len() > 0 {
+            for b in down.iter() {
+                if let Some(i) = world.frame_at(b) {
+                    let _ = self.wear_frame(world, i, 2.0, false);
+                }
+            }
+            down = world.unborne();
+        }
+        self.raise.falling = false;
+        world.blocks.settle();
     }
 
     // What was brought for the plan at this place lies there.
@@ -1022,7 +1101,7 @@ impl Survival {
         let s = p.stage();
         for k in 0..MAX_PARTS {
             if p.filled[k] > 0 {
-                let (x, y) = b.world((k as f64) * 6.0 - 6.0, if kind_of(b) == FLOOR { 0.0 } else { 14.0 });
+                let (x, y) = b.world((k as f64) * 6.0 - 6.0, if !framing::upright(kind_of(b)) { 0.0 } else { 14.0 });
                 let z = world.stand(x, y, b.z + 4.0);
                 self.drop_stack(Stack { item: s.parts[k].item, count: p.filled[k] }, x, y, z);
             }
@@ -1159,7 +1238,9 @@ impl Survival {
         let mut first = true;
         for p in s.parts.iter().filter(|p| p.count > 0) {
             out.push_str(if first { ": " } else { ", " });
-            out.push_str(&format!("{} {}", p.count, survival::item::def(p.item).name.to_lowercase()));
+            // (stairs are two pieces)
+            let n = if kind == framing::FLIGHT { p.count * 2 } else { p.count };
+            out.push_str(&format!("{} {}", n, survival::item::def(p.item).name.to_lowercase()));
             first = false;
         }
         match &self.building.spot {
@@ -1248,8 +1329,53 @@ fn tile(world: &World, near: &Vec<Built>, g: &Grid, p: [f64; 3]) -> Built {
     b
 }
 
+// How far (x, y) is from what is worked at there: of stairs from the nearer half, as they are one piece to who builds them.
+fn off_to(b: &Built, x: f64, y: f64) -> f64 {
+    let d = gap(b, x, y);
+    if b.flight() { d.min(gap(&storeys::other_half(b), x, y)) } else { d }
+}
+
+// The same for one to be put up: the tile that one comes up on is part of the work at its stairs, and follows on them. (At a walk one is off
+// their end before one has built it from there.)
+fn off_from(world: &World, b: &Built, x: f64, y: f64) -> f64 {
+    let mut off = off_to(b, x, y);
+    if kind_of(b) == FLOOR && b.over {
+        let far = SIDE * 3.0;
+        for i in world.blocks.pick(b.x - far, b.x + far, b.y - far, b.y + far) {
+            let f = world.blocks.list[i];
+            if !f.flight() || !f.framed() || storeys::upper(&f) {
+                continue;
+            }
+            let o = world.landing(&f);
+            if (o.x - b.x).abs() < 1.0 && (o.y - b.y).abs() < 1.0 && (o.z - b.z).abs() < 1.0 {
+                off = off.min(off_to(&f, x, y));
+            }
+        }
+    }
+    off
+}
+
+// Who stands on a floor and looks out of an opening means that, not what is beyond it: how far towards p the floor goes.
+pub(crate) fn kept_in(near: &Vec<Built>, from: (f64, f64), p: (f64, f64)) -> (f64, f64) {
+    let floored = |x: f64, y: f64| near.iter().any(|b| kind_of(b) == FLOOR && gap(b, x, y) < 0.5);
+    if !floored(from.0, from.1) || floored(p.0, p.1) {
+        return p;
+    }
+    let (dx, dy) = (p.0 - from.0, p.1 - from.1);
+    let steps = ((dx * dx + dy * dy).sqrt() / STRIDE).ceil().max(1.0) as i32;
+    let mut s = 1.0;
+    for n in 1..steps {
+        let t = (n as f64) / (steps as f64);
+        if !floored(from.0 + dx * t, from.1 + dy * t) {
+            break;
+        }
+        s = t;
+    }
+    (from.0 + dx * s, from.1 + dy * s)
+}
+
 // The edge for a wall: of the tile that is looked at the one that is nearest, before others one with a floor beside it.
-fn edge(world: &World, near: &Vec<Built>, g: &Grid, p: [f64; 3], kind: u8) -> Built {
+pub(crate) fn edge(world: &World, near: &Vec<Built>, g: &Grid, p: [f64; 3], kind: u8) -> Built {
     let mut b = blank(kind);
     let (u, v) = g.local(p[0], p[1]);
     let (cu, cv) = ((u / SIDE).round() * SIDE, (v / SIDE).round() * SIDE);
@@ -1307,7 +1433,7 @@ impl World {
             let s = p.stage();
             for n in 0..MAX_PARTS {
                 if p.filled[n] > 0 {
-                    let (qx, qy) = p.b.world((n as f64) * 12.0 - 12.0, if kind_of(&p.b) == FLOOR { 0.0 } else { 10.0 });
+                    let (qx, qy) = p.b.world((n as f64) * 12.0 - 12.0, if !framing::upright(kind_of(&p.b)) { 0.0 } else { 10.0 });
                     let z = self.stand(qx, qy, p.b.z + 10.0);
                     survive_loot::shape(out, qx - ox, qy - oy, z + 0.25, (n as f32) * 0.7, s.parts[n].item);
                 }
@@ -1339,6 +1465,9 @@ impl Survival {
         if let Some(s) = self.building.spot.as_ref().filter(|s| self.building.on && s.block.framed()) {
             let from = out.colors.len();
             frames::draw_ghost(&s.block, ox, oy, out);
+            if s.block.flight() {
+                frames::draw_ghost(&storeys::other_half(&s.block), ox, oy, out);
+            }
             tint(out, from, if s.why.len() == 0 { CYAN } else { RED });
         }
     }

@@ -2777,10 +2777,11 @@ impl Survival {
         }
         // ---- the way it wants to go
         let mut wading = false;
+        let mut strikes = None; // an open doorway that it beats down, as that holds up the floor of whom it is after
         let mut held = (0.0, 0.0); // the step it does not take because the player is that near (or behind the door it is at)
         if z.act == Move::Free {
             // one that hunts somebody on another floor has not arrived by standing beneath them
-            let storey_off = by.is_some() || (z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some());
+            let storey_off = by.is_some() || (z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some()) || ((z.mind == Mind::Hunt || z.mind == Mind::Chase) && (prey.z - z.z).abs() > RISE_LIMIT && world.blocks.roofed);
             if mx * mx + my * my > 0.0 || storey_off {
                 wading = world.footing(z.x, z.y) < world.water(z.x, z.y) - 2.0 && world.house_surface(z.x, z.y, z.z).is_none();
                 let pace = if wading { WADE } else { 1.0 };
@@ -2811,6 +2812,7 @@ impl Survival {
                         };
                         // (what the player has built outdoors: through its open doors, or round it, or to what gives soonest, and that is beaten at once)
                         let round = if way.2 { None } else { self.foes.cells.way(world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), &mut self.scratch) };
+                        strikes = round.filter(|p| flat(z.x, z.y, p.0, p.1) < 12.0).and_then(|p| p.3);
                         if round.map(|p| p.2).unwrap_or(false) {
                             z.kept = z.kept.max(building::TRIES + 1.0);
                         }
@@ -2937,7 +2939,15 @@ impl Survival {
             let (wx, wy) = if intended > 0.0 { (mx, my) } else { held };
             let wants = (wx * wx + wy * wy).sqrt();
             let mut at_door = false;
-            if wants > 0.0 && gone < wants * 0.5 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            if let Some(i) = strikes {
+                at_door = true;
+                let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                if damage > 0.0 {
+                    let b = &world.blocks.list[i];
+                    self.building.thumps.push(([b.x, b.y, b.z], damage));
+                }
+            }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
                 if let Some(at) = world.door_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants, door::BASH_TOUCH, door::BASH_AHEAD) {
                     at_door = true;
                     if d <= door::KEEP_RANGE {
@@ -3071,7 +3081,8 @@ impl Survival {
         }
         // ---- feet and face
         let mut cycles = 0.0;
-        if z.x != ox || z.y != oy {
+        if z.x != ox || z.y != oy || world.blocks.roofed {
+            // (a floor of one's own may go from under it while it stands)
             let target = world.stand(z.x, z.y, z.z).max(world.water(z.x, z.y) - under(world, z.kind));
             z.z += (target - z.z) * (30.0 * dt).min(1.0);
             let pace = flat(ox, oy, z.x, z.y) / dt.max(1.0e-6);

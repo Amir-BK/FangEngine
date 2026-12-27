@@ -1,5 +1,6 @@
 // framing - the pure rules of what a house of one's own is built from (docs/design/player-building.md, tier 1A): floor tiles on stilts, walls
-// of studs, planks and metal, doorways with a door in them, and window walls that boards or a sheet of metal go on. Stage by stage as
+// of studs, planks and metal, doorways with a door in them, window walls that boards or a sheet of metal go on, stairs, and roofs. A floor
+// that lies on walls is the next storey, and a flat roof until there is one. Stage by stage as
 // in structure.rs: what each costs, how long it takes, how far it is heard and what it bears; and the shape of each. No world, no
 // drawing, no clock. Where the pieces are is worldlib's blocks.rs, among the cubes, and who builds them survive_raise.rs.
 //
@@ -17,8 +18,12 @@ pub const WALL: u8 = 1; // studs, planks on them, metal on those
 pub const DOORWAY: u8 = 2; // the frame, the door, and the bars behind it
 pub const WINDOW: u8 = 3; // the wall with a hole in it, and boards over that: one to four
 pub const PLATED: u8 = 4; // the same with a sheet of metal over the hole
-pub const KINDS: u8 = 5;
-pub const PLACED: u8 = 4; // the first so many are put somewhere; a plated window is made of a window
+pub const FLIGHT: u8 = 5; // half the stairs of a storey: one tile of them
+pub const ROOF: u8 = 6; // a panel of a pitched roof, and metal on it
+pub const KINDS: u8 = 7;
+// Those that are put somewhere, as they are listed; a plated window is made of a window.
+const LIST: [u8; 6] = [FLOOR, WALL, DOORWAY, WINDOW, FLIGHT, ROOF];
+pub const PLACED: u8 = 6;
 
 const FIRST: u8 = 16; // the numbers under this are the cubes' (building.rs)
 const STAGES: u8 = 8;
@@ -32,6 +37,14 @@ pub const DOOR_HALF: f64 = 17.0;
 pub const SILL: f64 = 38.0; // the hole of a window
 pub const HEAD: f64 = 76.0;
 pub const WINDOW_HALF: f64 = 14.0;
+
+pub const STOREY: f64 = HIGH + DECK; // from one floor to the next
+pub const RISE: f64 = STOREY * 0.5; // of a flight: two of them go up a storey
+pub const TREADS: usize = 8; // the steps of one
+pub const PITCH: f64 = 24.0; // a roof is so much higher for each tile in from its edge,
+pub const RIDGE: u8 = 3; // but for no more than so many
+pub const SPREAD: u8 = 2; // a floor or a roof reaches no more than so many tiles from one that lies on a wall
+pub const STOREYS: u8 = 3; // over the first floor
 
 pub const RAISED: f64 = 5.0; // the first tile of a floor is so much higher than the ground under it
 pub const REACH: f64 = 62.0; // from whom to the piece he works at
@@ -80,9 +93,9 @@ pub fn stage_of(code: u8) -> u8 {
 // How many stages are built of a kind,
 pub fn stages(kind: u8) -> u8 {
     match kind {
-        FLOOR => 1,
+        FLOOR | FLIGHT => 1,
         WALL => 3,
-        DOORWAY => 2,
+        DOORWAY | ROOF => 2,
         WINDOW => 5,
         _ => 2,
     }
@@ -101,6 +114,9 @@ pub fn stage(kind: u8, n: u8) -> Stage {
     let made = |name: &'static str, wood: u16, nails: u16, scrap: u16, tape: u16, hp: f64, seconds: f64, noise: f64| structure::stage_of(name, wood, nails, scrap, tape, hp, seconds, noise);
     match (kind, n) {
         (FLOOR, _) => made("floor", 3, 6, 0, 0, 20.0, 2.4, 230.0),
+        (FLIGHT, _) => made("stairs", 2, 4, 0, 0, 12.0, 1.6, 240.0), // (half of 4 and 8, as it is half of them)
+        (ROOF, 0) => made("roof", 3, 6, 0, 0, 16.0, 2.6, 240.0),
+        (ROOF, _) => made("metal on the roof", 0, 2, 2, 0, 16.0, 2.6, 310.0),
         (WALL, 0) => made("wall frame", 2, 4, 0, 0, 10.0, 1.8, 220.0),
         (WALL, 1) => made("planks on the wall", 2, 4, 0, 0, 8.0, 1.8, 250.0),
         (WALL, _) => made("metal on the wall", 0, 2, 2, 1, 18.0, 2.6, 310.0),
@@ -148,7 +164,7 @@ pub fn def(code: u8) -> KindDef {
 // What a bullet meets there: planks nailed to studs are as a town house's siding; None: it does no harm.
 pub fn shot(code: u8) -> Option<u8> {
     let (kind, count) = (kind_of(code), stage_of(code));
-    if stage(kind, count - 1).stuff == breaking::PLATE || kind == FLOOR { None } else { Some(breaking::SIDING) }
+    if stage(kind, count - 1).stuff == breaking::PLATE || kind == FLOOR || kind == ROOF { None } else { Some(breaking::SIDING) }
 }
 
 pub fn name(kind: u8) -> &'static str {
@@ -157,6 +173,8 @@ pub fn name(kind: u8) -> &'static str {
         WALL => "Wall",
         DOORWAY => "Doorway",
         WINDOW => "Window wall",
+        FLIGHT => "Stairs",
+        ROOF => "Pitched roof",
         _ => "Plated window",
     }
 }
@@ -167,12 +185,14 @@ pub fn key(kind: u8) -> &'static str {
         WALL => "wall",
         DOORWAY => "doorway",
         WINDOW => "window",
+        FLIGHT => "stairs",
+        ROOF => "roof",
         _ => "plated",
     }
 }
 
 pub fn find(what: &str) -> Option<u8> {
-    (0..PLACED).find(|k| key(*k) == what)
+    LIST.iter().copied().find(|k| key(*k) == what)
 }
 
 // What the screen calls it when it is struck.
@@ -187,6 +207,8 @@ pub fn told_name(code: u8) -> &'static str {
         (DOORWAY, _) => "the barred door",
         (WINDOW, 1) => "the window wall",
         (WINDOW, _) => "the boards",
+        (FLIGHT, _) => "the stairs",
+        (ROOF, _) => "the roof",
         _ => "the window plate",
     }
 }
@@ -194,7 +216,29 @@ pub fn told_name(code: u8) -> &'static str {
 // The kind after this one among those that are placed, or `by` before it.
 pub fn next(kind: u8, by: i32) -> u8 {
     let n = PLACED as i32;
-    (((kind as i32 + by) % n + n) % n) as u8
+    let at = LIST.iter().position(|k| *k == kind).unwrap_or(0) as i32;
+    LIST[(((at + by) % n + n) % n) as usize]
+}
+
+// The kind in a row of the list.
+pub fn placed(row: u8) -> u8 {
+    LIST[(row % PLACED) as usize]
+}
+
+// Does it stand upright on the edge of a tile?
+pub fn upright(kind: u8) -> bool {
+    kind == WALL || kind == DOORWAY || kind == WINDOW || kind == PLATED
+}
+
+// Does it lie over what is under it, and keep the rain off?
+pub fn covers(kind: u8) -> bool {
+    kind == FLOOR || kind == ROOF
+}
+
+// Is it shut in by this, for who is in a room? Studs let the wind through; a hole for a door or a window does not count.
+pub fn closes(code: u8) -> bool {
+    let kind = kind_of(code);
+    upright(kind) && (kind != WALL || stage_of(code) >= 2)
 }
 
 // Is the next stage begun of itself while the key is held on? Planks on the studs, and a board after a board, and the door in its frame; metal is asked for.
@@ -242,23 +286,35 @@ impl Solids {
     }
 }
 
-const HALF: f64 = crate::building::SIDE * 0.5;
+const SIDE: f64 = crate::building::SIDE;
+const HALF: f64 = SIDE * 0.5;
 const ACROSS: (f64, f64) = (-THIN, THIN);
 
 pub fn tall(kind: u8) -> f64 {
-    if kind == FLOOR { DECK } else { HIGH }
+    match kind {
+        FLOOR | ROOF => DECK,
+        FLIGHT => RISE,
+        _ => HIGH,
+    }
 }
 
 // Half of what it takes up across.
 pub fn half_across(kind: u8) -> f64 {
-    if kind == FLOOR { HALF } else { THIN }
+    if upright(kind) { THIN } else { HALF }
 }
 
 // What stops bodies. `open`: the door is.
 pub fn bodies(code: u8, open: bool) -> Solids {
     let mut s = Solids::none();
     match kind_of(code) {
-        FLOOR => s.push((-HALF, HALF), (-HALF, HALF), (0.0, DECK)),
+        FLOOR | ROOF => s.push((-HALF, HALF), (-HALF, HALF), (0.0, DECK)),
+        // (the steps of one that goes up the way the axis u points: which way it does is for blocks.rs)
+        FLIGHT => {
+            for k in 0..TREADS {
+                let part = (k as f64) / (TREADS as f64);
+                s.push((-HALF + SIDE * part, HALF), (-HALF, HALF), (0.0, RISE * (part + 1.0 / (TREADS as f64))));
+            }
+        }
         DOORWAY => {
             s.push((-HALF, -DOOR_HALF), ACROSS, (0.0, HIGH));
             s.push((DOOR_HALF, HALF), ACROSS, (0.0, HIGH));
@@ -272,10 +328,20 @@ pub fn bodies(code: u8, open: bool) -> Solids {
     s
 }
 
+// The hole of a window wall, which stops nothing but the camera: it does not stay out there looking in.
+pub fn hole(code: u8) -> Option<Solid> {
+    let kind = kind_of(code);
+    if kind == WINDOW || kind == PLATED {
+        Some(Solid { u: (-WINDOW_HALF, WINDOW_HALF), v: ACROSS, z: (SILL, HEAD) })
+    } else {
+        None
+    }
+}
+
 // What stops sight and bullets: not the studs, nor what is open.
 pub fn blinds(code: u8, open: bool) -> Solids {
     let (kind, count) = (kind_of(code), stage_of(code));
-    if kind == FLOOR || kind == DOORWAY || (kind == WALL && count >= 2) {
+    if !upright(kind) || kind == DOORWAY || (kind == WALL && count >= 2) {
         return bodies(code, open);
     }
     let mut s = Solids::none();

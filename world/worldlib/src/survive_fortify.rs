@@ -1272,7 +1272,7 @@ impl Survival {
                 out.push_str(&format!(" {}", structure::key(k)));
             }
             for k in 0..framing::PLACED {
-                out.push_str(&format!(" {}", framing::key(k)));
+                out.push_str(&format!(" {}", framing::key(framing::placed(k))));
             }
             return out;
         }

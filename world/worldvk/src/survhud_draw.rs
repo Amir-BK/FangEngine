@@ -49,6 +49,8 @@ fn side_of(yaw: f32, dx: f64, dy: f64) -> i32 {
     }
 }
 
+const OTHER_FLOOR: f64 = 60.0; // a wall whose foot is so much over or under one's feet is on another floor
+
 // Where the door in front of the player is, in words, and whether it is straight ahead.
 fn door_side(game: &Game, s: &Survival) -> (&'static str, bool) {
     if let Some(u) = s.door {
@@ -361,7 +363,11 @@ impl SurvHud {
             let y = base - (108.0 * l.u) as i32;
             let mut told = s.breaking.named.to_string();
             if let Some(at) = s.breaking.at {
+                // (of one on another floor that is said, not the way: one does not see it from here)
+                let up = at[2] - s.player.z;
                 told.push_str(match side_of(game.cam.yaw, at[0] - s.player.x, at[1] - s.player.y) {
+                    _ if up < -OTHER_FLOOR => " downstairs",
+                    _ if up > OTHER_FLOOR => " upstairs",
                     0 => " ahead",
                     1 => " behind you",
                     2 => " to the left",

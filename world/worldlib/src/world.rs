@@ -1535,7 +1535,7 @@ impl World {
             }
         }
         if self.blocks.any() {
-            let t = self.blocks.enter(p, q, grow).0;
+            let t = self.blocks.view(p, q, grow);
             way.free = way.free.min(t);
             way.tight = way.tight.min(t);
         }
@@ -1622,6 +1622,9 @@ impl World {
 
     // Is (x, y, z) indoors in an open house?
     pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
+        if self.blocks.indoors(x, y, z) {
+            return true; // (a room the player built: storeys.rs)
+        }
         if !self.houses {
             return false;
         }

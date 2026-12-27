@@ -25,7 +25,7 @@ use crate::harness::{frame, input, seen, survival, survival_mut, Check};
 
 const USED: [ItemId; 4] = [item::WOOD, item::NAILS, item::SCRAP, item::TAPE];
 
-fn start() -> Game {
+pub(crate) fn start() -> Game {
     let mut g = Game::with_options(6, true, true, false);
     g.mode = HARDCORE;
     g.enable_survival();
@@ -39,7 +39,7 @@ fn start() -> Game {
 }
 
 // Frames in which nobody is about and the player neither tires nor starves; the camera keeps this tilt.
-fn calm(g: &mut Game, keys: u64, buttons: u8, tilt: f32, frames: u32) {
+pub(crate) fn calm(g: &mut Game, keys: u64, buttons: u8, tilt: f32, frames: u32) {
     for _n in 0..frames {
         let s = survival_mut(g);
         s.foes.list.clear();
@@ -49,7 +49,7 @@ fn calm(g: &mut Game, keys: u64, buttons: u8, tilt: f32, frames: u32) {
     }
 }
 
-fn put(g: &mut Game, x: f64, y: f64, fx: f64, fy: f64) {
+pub(crate) fn put(g: &mut Game, x: f64, y: f64, fx: f64, fy: f64) {
     let yaw = atan2(-fx as f32, -fy as f32);
     g.ch.place(x, y, yaw);
     g.ch.z = g.world.stand(x, y, 1.0e6);
@@ -58,7 +58,7 @@ fn put(g: &mut Game, x: f64, y: f64, fx: f64, fy: f64) {
 }
 
 // Turns the view until the crosshair is on a piece that stands (it is over the shoulder, so not where the figure looks).
-fn look(g: &mut Game, tilt: f32) -> bool {
+pub(crate) fn look(g: &mut Game, tilt: f32) -> bool {
     let yaw = g.boom.yaw;
     for n in 0..24 {
         g.boom.yaw = yaw + 0.05 * ((n / 2) as f32) * if n % 2 == 0 { 1.0 } else { -1.0 };
@@ -70,14 +70,14 @@ fn look(g: &mut Game, tilt: f32) -> bool {
     false
 }
 
-fn give(g: &mut Game, wood: u16, nails: u16, scrap: u16, tape: u16) -> bool {
+pub(crate) fn give(g: &mut Game, wood: u16, nails: u16, scrap: u16, tape: u16) -> bool {
     let b = &mut survival_mut(g).bag;
     let n = b.add(item::WOOD, wood) + b.add(item::NAILS, nails) + b.add(item::SCRAP, scrap) + b.add(item::TAPE, tape);
     n == wood + nails + scrap + tape
 }
 
 // So many of a thing there are: in the bag, on the ground, brought to plans, and in what stands.
-fn counts(g: &Game) -> [u32; 4] {
+pub(crate) fn counts(g: &Game) -> [u32; 4] {
     let mut out = [0; 4];
     let s = survival(g);
     for (n, id) in USED.iter().enumerate() {
@@ -95,7 +95,7 @@ fn counts(g: &Game) -> [u32; 4] {
 }
 
 // Level open ground near the figure.
-fn field(g: &Game) -> Option<(f64, f64)> {
+pub(crate) fn field(g: &Game) -> Option<(f64, f64)> {
     let mut scratch = Vec::new();
     for ring in 0..40 {
         for k in 0..16 {
@@ -116,13 +116,13 @@ fn field(g: &Game) -> Option<(f64, f64)> {
     None
 }
 
-fn piece(g: &Game, kind: u8, stage: u8, x: f64, y: f64, across: bool, z: f64) -> Built {
+pub(crate) fn piece(g: &Game, kind: u8, stage: u8, x: f64, y: f64, across: bool, z: f64) -> Built {
     let ground = g.world.footing(x, y);
     Built { kind: framing::code(kind, stage), x: x, y: y, ux: if across { 0.0 } else { 1.0 }, uy: if across { 1.0 } else { 0.0 }, z: z, foot: ground.min(z) - 2.0, turn: 0, over: Blocks::is_over(z, ground), left: 1.0, hid: 0 }
 }
 
 // A hut of three tiles by three about (x, y): the doorway is in the east wall (x + 60), the window in the west one. How many pieces stand?
-fn hut(g: &mut Game, x: f64, y: f64, walls: u8, door: u8, boards: u8) -> usize {
+pub(crate) fn hut(g: &mut Game, x: f64, y: f64, walls: u8, door: u8, boards: u8) -> usize {
     g.world.blocks.clear();
     let mut high = -1.0e9f64;
     for n in 0..49 {
@@ -150,11 +150,11 @@ fn hut(g: &mut Game, x: f64, y: f64, walls: u8, door: u8, boards: u8) -> usize {
     g.world.blocks.list.len()
 }
 
-fn door(g: &Game) -> Built {
+pub(crate) fn door(g: &Game) -> Built {
     g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == DOORWAY).copied().unwrap_or(g.world.blocks.list[0])
 }
 
-fn set_door(g: &mut Game, stage: u8, turn: u8) {
+pub(crate) fn set_door(g: &mut Game, stage: u8, turn: u8) {
     if let Some(i) = g.world.blocks.list.iter().position(|b| framing::kind_of(b.kind) == DOORWAY) {
         g.world.blocks.become_kind(i, framing::code(DOORWAY, stage), turn, 1.0);
     }
