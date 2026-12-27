@@ -95,7 +95,6 @@ impl Doors {
         self.burnt.iter().any(|b| b.lot_x == lot_x && b.lot_y == lot_y && b.floor == floor && b.i == i && b.j == j)
     }
 
-    // This part of a house is black from now on. False: it was already.
     // Is it black, and still to burn: it was put out before it had?
     pub fn is_doused(&self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
         self.doused.iter().any(|b| b.lot_x == lot_x && b.lot_y == lot_y && b.floor == floor && b.i == i && b.j == j)
@@ -118,6 +117,7 @@ impl Doors {
         true
     }
 
+    // This part of a house is black from now on. False: it was already.
     pub(crate) fn burns(&mut self, lot_x: f64, lot_y: f64, floor: u8, i: u8, j: u8) -> bool {
         // (one that was put out and has burnt on is burnt out for good)
         self.doused.retain(|b| !(b.lot_x == lot_x && b.lot_y == lot_y && b.floor == floor && b.i == i && b.j == j));

@@ -581,8 +581,11 @@ impl World {
                 e.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: if kinds[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
             }
         }
+        // (what stands is in the list of its own chunk or of one beside it: to search them all takes milliseconds)
+        let chunk = |v: f64| (v / 1000.0).floor() as i32;
         for i in 0..self.slots.len() {
-            if self.slots[i].live {
+            let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+            if live && at.iter().any(|p| (chunk(p.0) - cx).abs() <= 2 && (chunk(p.1) - cy).abs() <= 2) {
                 self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && o.kind == p.2));
             }
         }

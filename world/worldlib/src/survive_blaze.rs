@@ -765,8 +765,7 @@ impl Survival {
         }
     }
 
-    // A house that is no longer there with its rooms: it has come down, or the player has left it. (What becomes of one that is left: the rules' slice.)
-    // A house that is not open any more is not in the list any more. One that has come down is black by so much as it had burnt, and goes on burning in
+    // A house that is not open any more, because it has come down or the player has left it, is not in the list any more. One that has come down is black by so much as it had burnt, and goes on burning in
     // heaps if it did then. One that the player has left so far behind that it shuts: of wood with more than half of it alight or burnt it is rubble at
     // once, else its fire goes out and what had burnt stays black. (One house comes down like that in a step: its chunk is made again for it.)
     fn blaze_houses(&mut self, world: &mut World) {
