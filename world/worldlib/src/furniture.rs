@@ -31,7 +31,7 @@ pub struct Place {
     pub vy: f64,
     pub z: f64, // the height of the ground floor
     pub storey: f64, // from one floor to the next
-    pub(crate) used: u8, // what its room is used for (roomuse.rs), which the richer look goes by
+    pub used: u8, // what its room is used for (roomuse.rs), which the richer look goes by
 }
 
 impl Place {
