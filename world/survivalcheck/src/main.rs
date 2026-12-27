@@ -62,6 +62,7 @@ mod thrill;
 mod timber;
 mod treesounds;
 mod housesounds;
+mod firelook;
 mod firesounds;
 mod sites;
 mod steady;
@@ -135,6 +136,7 @@ fn main() {
     if part("thrill") { thrill::run(&mut c); }
     if part("treesounds") { treesounds::run(&mut c); }
     if part("housesounds") { housesounds::run(&mut c); }
+    if part("firelook") { firelook::run(&mut c); }
     if part("firesounds") { firesounds::run(&mut c); }
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
