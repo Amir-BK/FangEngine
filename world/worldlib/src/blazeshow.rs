@@ -505,13 +505,13 @@ impl<'a> Build<'a> {
         }
         let (at, spread, strength) = (c.at, c.spread, c.strength);
         let strong = (self.wind[0] * self.wind[0] + self.wind[1] * self.wind[1]).sqrt();
-        let n = count(46.0 * strength * share.max(0.3), 0.5);
+        let n = count(80.0 * strength * share.max(0.3), 0.5);
         for m in 0..n as i32 {
             if self.show.sparks.len() >= MOST_SPARKS {
                 break;
             }
             let h = |j: i32| draw(at[0] + m as f64 * 3.0, at[1], 900 + j);
-            let far = strong >= blaze::SPARKS_FROM && m % 4 == 0;
+            let far = strong >= blaze::SPARKS_FROM && m % 3 == 0;
             let lasts = (1.6 + 2.4 * h(0)) * if far { 2.2 } else { 1.0 };
             let run = self.t / lasts + h(1);
             let round = run.floor();
@@ -523,11 +523,11 @@ impl<'a> Build<'a> {
             let turn = g(0) * 6.283;
             let off = spread * g(1).sqrt() * 0.7;
             let up = (120.0 + 560.0 * g(2)) * power(q, 0.85) * if far { 1.3 } else { 1.0 };
-            let along = q * if far { 1100.0 } else { 220.0 };
+            let along = q * if far { 1500.0 } else { 260.0 };
             let swirl = 26.0 * q * sinf(self.t * (3.0 + 3.0 * g(3)) + turn);
             let x = at[0] + off * cosf(turn) + swirl + self.wind[0] * along;
             let y = at[1] + off * sinf(turn) + 26.0 * q * cosf(self.t * 3.3 + turn) + self.wind[1] * along;
-            self.show.sparks.push(Spark { at: [x, y, at[2] - 20.0 + up], half: 1.1 + 1.5 * g(4), heat: (1.0 - q) as f32 });
+            self.show.sparks.push(Spark { at: [x, y, at[2] - 20.0 + up], half: 1.4 + 2.2 * g(4) * g(4), heat: (1.0 - q * q) as f32 });
         }
     }
 
