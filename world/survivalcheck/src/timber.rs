@@ -116,10 +116,15 @@ fn clear_tree(g: &Game, skip: usize, least: f64, most: f64) -> Option<(Obstacle,
     None
 }
 
-// Fells it and answers which log it is.
+// Fells it and answers which log it is. It is to stay whole (trees that break have checks of their own: logs.rs).
 fn fell(g: &mut Game, o: &Obstacle, way: (f64, f64)) -> Option<usize> {
     let near = (g.ch.x, g.ch.y);
-    if g.world.fell_tree(o, way, 20.0, near) { Some(g.world.logs.list.len() - 1) } else { None }
+    if !g.world.fell_tree(o, way, 20.0, near) {
+        return None;
+    }
+    let i = g.world.logs.list.len() - 1;
+    g.world.logs.list[i].snaps = 0;
+    Some(i)
 }
 
 // Frames until the log has come down and hit. True if it did, and nobody heard of it before it lay.
@@ -233,6 +238,9 @@ fn felling(c: &mut Check, g: &mut Game) {
     quiet(g, 0, 0);
     breaks += seen(g, EventKind::Breaks);
     fells += seen(g, EventKind::TreeFalls);
+    if let Some(l) = g.world.logs.list.first_mut() {
+        l.snaps = 0; // (whole: trees that break have checks of their own, logs.rs)
+    }
     let down = g.world.logs.list.len() == 1 && !there(g, &o) && g.world.edits.removals.len() == removals + 1 && survival(g).breaking.broken == broken + 1;
     c.line(swings == want && down && fells == 1 && breaks == 0 && notched > 0.5 && survival(g).notches().is_empty(), &format!("a tree is felled at blow {} of the hatchet ({} by the rules), notched {:.0} of 100 before that, and falls", swings, want, notched * 100.0));
     c.line(creaks > 0 && heard == creaks, &format!("it creaks {} times in its last quarter", heard));

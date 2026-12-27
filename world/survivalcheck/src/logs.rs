@@ -97,7 +97,11 @@ fn felled(g: &mut Game, from: (f64, f64), thick: (f64, f64), high: f64) -> Optio
                 for _n in 0..400 {
                     g.world.logs.step(0.05);
                 }
-                out = g.world.logs.list.last().copied().filter(|l| l.lies());
+                // (whole here: trees that break have checks of their own)
+                out = g.world.logs.list.last().copied().filter(|l| l.lies()).map(|mut l| {
+                    l.snaps = 0;
+                    l
+                });
             }
             g.world.logs.clear();
             break;
