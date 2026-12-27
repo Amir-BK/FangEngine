@@ -214,7 +214,7 @@ fn check_apron(r: &mut Report, k: usize) {
     // F beside the helicopter takes it, and the An-2 stays; up, down, out, and F beside the An-2 takes that
     board_at(&mut g, heli);
     let took = g.in_helicopter() && dist2(other_pos(fl(&g)), an2) < 0.01;
-    for _i in 0..360 {
+    for _i in 0..720 {
         g.update(&input(KEY_THRUST));
     }
     let alt = fl(&g).plane.readouts().altitude_agl;
@@ -283,7 +283,16 @@ fn check_helicopter(r: &mut Report) {
     g.update(&input(0));
     g.update(&input(KEY_F));
     r.check("heli", found && g.in_helicopter(), "F boards the helicopter", "");
-    for _i in 0..360 {
+    for _i in 0..120 {
+        g.update(&input(0));
+    }
+    let stood = fl(&g).plane.rpm;
+    for _i in 0..120 {
+        g.update(&input(KEY_THRUST));
+    }
+    let slow = fl(&g).plane.rpm;
+    r.check("heli", stood == 0.0 && slow > 10.0 && slow < 200.0, "its rotor stands until Shift, and takes its time then", &format!("rpm {}, 2 s of Shift later {}", fx(stood, 0), fx(slow, 0)));
+    for _i in 0..600 {
         g.update(&input(KEY_THRUST));
     }
     let alt = fl(&g).plane.readouts().altitude_agl;
@@ -322,6 +331,38 @@ fn check_helicopter(r: &mut Report) {
     r.check("heli", fl(&g).can_leave(), "lands on skids without a runway roll", &format!("agl {} m, gs {} km/h, on_ground {}, crashed {} ({})", fx(lrd.altitude_agl, 1), fx(lrd.ground_speed_kmh, 1), lrd.on_ground, fl(&g).plane.crashed(), fl(&g).plane.crash_reason().name()));
     g.update(&input(KEY_F));
     r.check("heli", !g.aboard() && g.plane_in_reach(), "leaves beside the cabin", "");
+    // the rotor turns on, is drawn and heard, and one who gets in again meanwhile finds it so; it goes on when the other one is boarded
+    let drawn = |g: &Game| -> f32 { g.plane_views().iter().filter(|v| v.rotor.is_some()).map(|v| v.rpm).fold(0.0, f32::max) };
+    let turn = |g: &Game| -> f32 { g.plane_views().iter().filter_map(|v| v.rotor).fold(0.0, f32::max) };
+    let left = drawn(&g);
+    let at = turn(&g);
+    for _i in 0..60 {
+        g.update(&input(0));
+    }
+    let (later, on) = (drawn(&g), turn(&g));
+    let heard = dive::engines(&g);
+    g.update(&input(KEY_F));
+    let again = fl(&g).plane.rpm;
+    let aboard = g.in_helicopter();
+    g.update(&input(0));
+    g.update(&input(KEY_F));
+    let ok = left > 280.0 && later > 200.0 && later < left - 20.0 && on != at && heard.len() == 1 && aboard && (again - later).abs() < 3.0 && !g.aboard();
+    r.check("heli", ok, "its rotor winds down behind one, whoever gets in and out", &format!("rpm {}, {} a second later, {} with F; {} engine heard", fx(left, 0), fx(later, 0), fx(again, 0), heard.len()));
+    let an2 = other_pos(fl(&g));
+    board_at(&mut g, an2);
+    let taken = g.aboard() && !g.in_helicopter();
+    let other = fl(&g).other.plane.rpm;
+    for _i in 0..60 {
+        g.update(&input(0));
+    }
+    let slower = fl(&g).other.plane.rpm;
+    for _i in 0..1200 {
+        g.update(&input(0));
+    }
+    let ok = taken && other > 100.0 && slower > 0.0 && slower < other && fl(&g).other.plane.rpm == 0.0 && dive::engines(&g).len() == 0;
+    r.check("heli", ok, "also when the An-2 is the one in use, until it stands", &format!("rpm {}, then {}, then {}", fx(other, 0), fx(slower, 0), fx(fl(&g).other.plane.rpm, 0)));
+    g.update(&input(KEY_F));
+    g.update(&input(0));
     let switched = g.select_aircraft(false);
     r.check("heli", switched && !fl(&g).rotor && g.plane_in_reach(), "switches back to the An-2", "");
 }
@@ -675,6 +716,7 @@ fn check_wreck(r: &mut Report) {
             let (px, pz) = f.rebase_at(hc.0 - (tx as f64) * away * GU, hc.1 - (tz as f64) * away * GU);
             f.plane.pos = Vec3::new(px, if over == 1 { roof as f32 + 12.0 } else { ground + 5.0 }, pz);
             f.plane.set_attitude(fang::math::atan2(tx, -tz), 0.0, 0.0);
+            f.plane.running = true;
             f.plane.rpm = flightlib::helicopter::NOMINAL_RPM;
             f.plane.vel = Vec3::new(tx, 0.0, tz) * if over == 1 { 0.0 } else { 20.0 };
             f.board();
@@ -1110,9 +1152,9 @@ fn check_keys_taxi(r: &mut Report, k: usize) {
     let p0 = world_pos(fl(&g));
     hold_keys(&mut g, &mut tr, 0, 3.0);
     let idle = dist2(world_pos(fl(&g)), p0);
-    // Shift for 0.7 s (a quarter of the lever), then nothing
+    // Shift for 0.7 s (a quarter of the lever), then nothing (the engine takes 3.5 s to start)
     hold_keys(&mut g, &mut tr, KEY_THRUST, 0.7);
-    hold_keys(&mut g, &mut tr, 0, 6.0);
+    hold_keys(&mut g, &mut tr, 0, 9.5);
     let rolled = dist2(world_pos(fl(&g)), p0);
     let mut lo = 1.0e9f32;
     let mut hi = 0.0f32;

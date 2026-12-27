@@ -506,7 +506,9 @@ Everything of V4a and V4b holds; this says what is different in the air. The phy
 | A press that does not count (another turn's) | **"Nothing pressed" goes by what one is in.** `fleet::still` keeps where one looks, which is right on foot, in a car and on a bicycle; at the stick the same numbers are the stick and in free fall the way one turns to. So it takes the ride: an aircraft's stick is in the middle, and a diver goes on facing as he does. Else a passenger who looks aside and presses R would kick the stick |
 | The pilot jumps, or is gone | it flies on alone as in V1. A passenger's R takes the stick |
 | It hits something, or the ground too hard | `Went::fell`: a wreck. Whoever is aboard is carried off as somebody a zombie has caught is (`Moved`, a new `why`: 2). The wreck falls, lies, and is a record with `how` `WRECK` (5): seen, solid, not to be got into, gone after 10 minutes |
-| It stands with nobody aboard | a record that stands, there. Two hours, as a car |
+| It stands with nobody aboard | the engine is cut and runs down (below), then a record that stands, there. Two hours, as a car |
+
+**The engine** (protocol 15) is the aircraft's, not the pilot's: `Plane::running`, a bit of `AirRide::flags`. The first power asked for starts it (the lever up, the wheel), and getting in does not. A rotor takes 8.4 s from standing to flying, the An-2 3.5 s to its idle, with no power before; the rates are `winds_up` and `winds_down` in `helicopter.rs` and `model.rs`. Whoever leaves it standing cuts it (`shut_down`), and it runs down by itself (`run_down`: 17 s, and 7), whoever gets in or out meanwhile. For that long an empty aircraft rests not yet: it stays in use, told of as what rolls is, and is solid to nobody, as one with somebody in it. In the game for one it is solid all the time.
 
 **How a wreck lies** nobody can work out from its place (it may be on a roof, on its nose): `Stand` and `Tell::Stands` get `z`, `pitch` and `roll` (8 bytes), 0 for everything else, whose height is the ground's. `fleet_put` and `is_drawn` take the new kinds and `WRECK`, and refuse the rest as now.
 
