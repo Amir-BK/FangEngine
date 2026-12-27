@@ -632,7 +632,7 @@ impl World {
     // Is the lower end of the part `l`, lying, held: by what is under it, or by the part before it, which still ends there?
     pub fn held_up(&self, l: &Log, near: &mut Vec<Obstacle>) -> bool {
         let rim = l.off.at;
-        let before = self.logs.list.iter().any(|q| {
+        let before = l.first > 0 && self.logs.list.iter().any(|q| {
             if q.x != l.x || q.y != l.y || q.end != l.first || !q.has(l.first - 1) {
                 return false;
             }
@@ -674,7 +674,9 @@ impl World {
         let rest = self.stops_at(&a);
         goes_on(&mut a, rest);
         // the other turns about the lower side of the trunk where the part that stays will have it
+        // (the first number that no part of this tree has: one that was chopped up leaves its own free)
         let mut b = l;
+        b.part = 1;
         while taken & (1 << (b.part as u16)) != 0 {
             b.part += 1;
         }
@@ -699,7 +701,9 @@ impl World {
             a.at = a.first;
             a.left = 1.0;
         }
-        self.moves(&mut b, a.rest);
+        // (it cracked on the ground if no edge held the trunk)
+        let flat = self.rests_on(&l).1.is_none();
+        self.moves(&mut b, a.rest, flat);
         // (it is seen to start from where the trunk lay)
         let at = b.off.at;
         b.off.from = [old[0] - at[0], old[1] - at[1], old[2] - at[2]];
@@ -717,13 +721,13 @@ impl World {
     }
 
     // Where the part `b` that has just broken off goes, from where its lower end is: b.off.at, leaning `lean`.
-    fn moves(&self, b: &mut Log, lean: f64) {
+    fn moves(&self, b: &mut Log, lean: f64, flat: bool) {
         let rim = b.off.at;
         let mut near: Vec<Obstacle> = Vec::new();
         let near_on = self.bears(rim[0] + b.ux * 20.0, rim[1] + b.uy * 20.0, 1.0e9, &mut near);
         let far_on = self.bears(rim[0] + b.ux * 40.0, rim[1] + b.uy * 40.0, 1.0e9, &mut near);
         let drops = rim[2] - near_on.max(far_on) >= timber::DROP;
-        if !drops {
+        if !drops && flat {
             let ground = self.footing(rim[0], rim[1]);
             if rim[2] - ground < timber::DROP && self.bears(rim[0], rim[1], rim[2], &mut near) <= ground + 4.0 {
                 return self.cracked(b, lean);

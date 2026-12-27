@@ -163,6 +163,14 @@ fn doors(g: &Game) -> u64 {
         m.int(l.gone as i64);
         m.int(l.at as i64);
         m.long(l.left);
+        m.int(l.part as i64);
+        m.int(l.first as i64);
+        m.int(l.end as i64);
+        m.int(l.n as i64);
+        m.int(l.snaps as i64);
+        for v in l.off.at {
+            m.long(v);
+        }
     }
     m.get()
 }
