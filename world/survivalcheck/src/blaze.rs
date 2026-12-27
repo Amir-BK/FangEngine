@@ -10,6 +10,7 @@ use survival::building;
 use survival::craft;
 use survival::foe;
 use survival::item;
+use survival::mode::ROYALE;
 use survival::needs::Needs;
 use survival::npc::{Level, Nature, Role};
 use survival::senses::Mind;
@@ -1021,6 +1022,91 @@ fn in_a_house(c: &mut Check) {
     hot_things(c, &mut g, &s);
 }
 
+// In a round of battle royale nothing spreads.
+fn a_round(c: &mut Check) {
+    let mut g = Game::with_options(worldlib::royale::VIEW, true, true, true);
+    g.world.set_detail(16);
+    g.world.radius = 4;
+    g.world.set_rich(true);
+    g.enable_houses();
+    g.mode = ROYALE;
+    g.arms_on = true;
+    g.newcomers = true;
+    g.begin_royale(5);
+    g.enable_survival();
+    g.lay_royale();
+    wait(&mut g, 60);
+    let (x, y) = (g.ch.x, g.ch.y);
+    let z = g.world.footing(x, y);
+    light(&mut g, [x, y, z + 40.0], 1500.0);
+    survival_mut(&mut g).set_fire(x + 60.0, y, z);
+    wait(&mut g, 120);
+    c.line(!survival(&g).blaze.any() && g.world.doors.burnt.is_empty(), "in a round of battle royale nothing spreads");
+}
+
+// What three houses and sixty trees alight cost, with sixty zombies about.
+fn costs(c: &mut Check) {
+    let mut g = game();
+    let trees_about = |g: &mut Game| {
+        let mut near: Vec<Obstacle> = Vec::new();
+        g.world.obstacles_near(g.ch.x, g.ch.y, 3000.0, &mut near);
+        near.iter().filter(|o| breakwall::stuff_of(o).map_or(false, |s| s.0 == breaking::TREE)).take(60).copied().collect::<Vec<Obstacle>>()
+    };
+    // where there are three wooden houses and trees about them
+    let (hx, hy) = (g.ch.x, g.ch.y);
+    let (mut best, mut at) = (0, (hx, hy));
+    for n in 0..49 {
+        let (x, y) = (hx + ((n % 7) as f64 - 3.0) * 3000.0, hy + ((n / 7) as f64 - 3.0) * 3000.0);
+        g.teleport(x, y, 0.0);
+        wait(&mut g, 30);
+        let score = homes(&g, breaking::SIDING).len().min(3) * 1000 + trees_about(&mut g).len();
+        if score > best {
+            (best, at) = (score, (g.ch.x, g.ch.y));
+        }
+        if best >= 3060 {
+            break;
+        }
+    }
+    g.teleport(at.0, at.1, 0.0);
+    wait(&mut g, 90);
+    survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0));
+    let houses: Vec<HouseSpec> = homes(&g, breaking::SIDING).into_iter().take(3).collect();
+    for h in houses.iter() {
+        let (x, y) = to_world(h, h.shift, h.front_b - h.d * 0.5);
+        light(&mut g, [x, y, h.base + 40.0], 10.0);
+    }
+    let trees = trees_about(&mut g);
+    for o in trees.iter() {
+        let z = g.world.footing(o.x, o.y);
+        light(&mut g, [o.x, o.y, z + 5.0], 2.0);
+    }
+    let (px, py) = (g.ch.x, g.ch.y);
+    for k in 0..60 {
+        let turn = k as f32 * 0.7;
+        let far = 350.0 + 12.0 * k as f64;
+        let (x, y) = (px + far * turn.cos() as f64, py + far * turn.sin() as f64);
+        let z = g.world.footing(x, y);
+        survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Idle, false);
+    }
+    let (mut sum, mut longest, mut over, mut remade, mut most) = (0.0f64, 0.0f64, 0, 0, 0);
+    let frames = 45 * 60;
+    for _n in 0..frames {
+        let was = g.world.interiors_built;
+        let t = std::time::Instant::now();
+        frame(&mut g, &input(0, 0));
+        let took = t.elapsed().as_secs_f64() * 1000.0;
+        survival_mut(&mut g).needs = Needs::new();
+        let houses_made = g.world.interiors_built.wrapping_sub(was);
+        remade += houses_made;
+        most = most.max(houses_made);
+        sum += took;
+        longest = longest.max(took);
+        over += if took > 3.0 && houses_made == 0 { 1 } else { 0 };
+    }
+    println!("  {} houses and {} trees lit, 60 zombies: a frame of {:.2} ms, the longest {:.1} ms; {} frames over 3 ms with no house made again, {} times one was", houses.len(), trees.len(), sum / frames as f64, longest, over, remade);
+    c.line(houses.len() == 3 && trees.len() == 60 && most <= 1, "with three houses and sixty trees alight never two houses are made again in one frame");
+}
+
 // The same twice, to the bit.
 fn twice(c: &mut Check) {
     let mut all: Vec<[u64; 14]> = Vec::new();
@@ -1056,5 +1142,7 @@ pub fn run(c: &mut Check) {
     others(c);
     left_behind(c);
     kept_black(c);
+    a_round(c);
+    costs(c);
     twice(c);
 }
