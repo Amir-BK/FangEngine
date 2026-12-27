@@ -46,6 +46,7 @@ mod played;
 mod rivers;
 mod roads;
 mod rounds;
+mod ruinlook;
 mod royale;
 mod sea;
 mod sight;
@@ -85,6 +86,7 @@ fn main() {
     if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
+    if part("ruinlook") { ruinlook::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
     if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); ladders::built(&mut c); }

@@ -73,7 +73,7 @@ Asked for by the owner on 27 December 2026: "trees falling down should have a ch
 First version: a house stands or is down.
 
 1. **What holds it.** The outer walls of the ground floor in columns of 40 units. A column holds while none of its pieces is out. Counted are the columns that can break at all.
-2. **Under 60 %** it groans and drops dust with every piece it loses, and the screen says so once. **Under 40 %**, or with two whole sides open, it comes down: 3 seconds of cracking first, time enough to get out of any room on the ground floor.
+2. **Under 60 %** it groans and drops dust with every piece it loses, and the screen says so once. **Under 40 %**, or with two whole sides open, it comes down: 4 seconds of cracking first, time enough to get out of any room on the ground floor.
 3. **The fall** takes 1.6 s, with dust, heard at 2,400 units. Who is inside: zombies die, a person loses 80 of 100 and stands on the rubble afterwards. Who is within 60 units outside loses 20.
 4. **Rubble** stays: the floor slab, stubs of the corners as high as a man's chest (they stop shots and bodies), beams, and heaps one clambers over at 0.6. Of what was in the furniture a third lies in it, of what was built on it by the player half of the materials.
 5. **For the world it is a house that is gone**: the removal `house` of an edit file, which the map, the distant houses, the gardens and the bicycles know already.
