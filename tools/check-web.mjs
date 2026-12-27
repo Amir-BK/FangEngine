@@ -36,11 +36,14 @@ const VIEWS = {
   scope: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~rifle;~time~12:00`, // (~ is a space) through the hunting rifle's scope
   meadow: `${FAR} FANG_SURVIVAL=1 FANG_SIGHTS=1 FANG_VK_START=45200,188300,60,90,-1 FANG_CMD=give~rifle;~time~12:00`, // grass and small plants through it, which have shaders of their own
   irons: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~mosin;~time~12:00`, // and down the Mosin's sights: the gun, the hands
+  // a room of a home by day with the power out, its light from the windows alone (roomlight.glsl), and the barracks from their yard
+  rooms: `${FAR} FANG_ISLAND=1 FANG_CIVIC=1 FANG_ROADS=1 FANG_TIME=11:30 FANG_DARK=1 FANG_VK_START=-4912,-2201,799,187,-8`,
+  barracks: `${FAR} FANG_ISLAND=1 FANG_CIVIC=1 FANG_ROADS=1 FANG_TIME=11:30 FANG_DARK=1 FANG_VK_START=-221117,83539,668,132,-1`,
   dust: `${FAR} FANG_VK_HUD=0 FANG_VK_START=1614350,-274900,1100,340,-22 FANG_CMD=time~11:00;~raze~1614050~-275950`, // the cloud of a house that comes down (puff.frag)
 };
 // what is pressed in them: [frames, buttons], here a tap of the right button. The others are 3 frames with nothing pressed
 const TAP = [[20, 0], [4, 2], [30, 0]];
-const PRESSED = { scope: TAP, meadow: TAP, irons: TAP, dust: [[110, 0]] };
+const PRESSED = { scope: TAP, meadow: TAP, irons: TAP, rooms: [[60, 0]], barracks: [[60, 0]], dust: [[110, 0]] }; // (in 60 frames the eyes are used to the room)
 const pressed = (view) => PRESSED[view] ?? [[FRAMES, 0]];
 const [WIDTH, HEIGHT, FRAMES] = [1280, 720, 3];
 const COMMON = `FANG_PLAIN=1 FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame

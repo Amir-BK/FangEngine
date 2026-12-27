@@ -1,7 +1,7 @@
 // town - the road lattice of a chunk (asphalt, kerbs, centre dashes, junction squares draped on the ground) and the simple box
 // buildings on the lots beside the roads (walls, plinth, gable or flat roof, door and windows, colours by hash from the palette).
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_INDOOR, MAT_KERB, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_STREET, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_INDOOR, MAT_KERB, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_STREET, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::edits::{self, Edits};
@@ -16,15 +16,18 @@ use worldgen::terrain::Ctx;
 use crate::chunk::LIFT_N;
 use crate::doors::{Doors, BRASS, FRONT_HALF};
 use crate::furniture::{self, add_piece, Place};
+use crate::roomuse;
 use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk, PlanSlot, DOOR_H, GROUND_UP};
 use crate::interior;
 use crate::nightlights;
 use crate::paving::Paving;
 use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
+use crate::roompaint;
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::sites;
 use crate::street;
+use crate::walls;
 
 pub(crate) const HALF: f64 = ROAD_HALF; // half of the road with its pavements
 pub(crate) const CURB_IN: f64 = ROAD_HW;
@@ -552,12 +555,10 @@ impl Frame {
 }
 
 // A window on one wall: `side` 0 front, 1 back, 2 and 3 the ends; `u` its middle along the wall, from `h0` up, half width `hw`, height
-// `hh`. A pane a little behind a frame that stands out of the wall, with a bar across the middle and a sill. Not `near` (a far chunk, where
-// the frame is thinner than a pixel): two flat panes, the frame's and the glass's.
+// `hh`. The open house's (interior.rs), flat on the wall: its frame, in front of it what one sees through it, and a tin sill. Not `near` (a far
+// chunk, where the bars are thinner than a pixel): the frame and one pane.
 pub(crate) fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize, u: f64, h0: f64, hw: f64, hh: f64, near: bool) {
-    let trim = pal.marker;
-    let out = 5.0; // the frame's depth out of the wall
-    let t = 5.0; // its width
+    let wood = roompaint::woodwork(pal, s);
     // somebody at home behind this pane? (it means nothing by day)
     let (wa, wf) = if side == 0 {
         (u, s.front_b)
@@ -569,7 +570,7 @@ pub(crate) fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, s
         (s.shift - s.w * 0.5, u)
     };
     let storey = s.storey_at(h0);
-    let glass = if nightlights::at_home(s, storey, wa, wf) { MAT_GLASS | MAT_LIT } else { MAT_GLASS };
+    let home = nightlights::at_home(s, storey, wa, wf);
     // from the wall's own frame (along, outwards) to the house's
     let place = |b: &mut Batch, u0: f64, u1: f64, o0: f64, o1: f64, y0: f64, y1: f64, col: Color| {
         if side == 0 {
@@ -582,35 +583,55 @@ pub(crate) fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, s
             fr.cuboid(b, s.shift - s.w * 0.5 - o1, s.shift - s.w * 0.5 - o0, u0, u1, y0, y1, col);
         }
     };
-    if !near {
-        let flat = |b: &mut Batch, w: f64, y0: f64, y1: f64, o: f64, col: Color| {
-            let p = |a: f64, y: f64| {
-                if side == 0 {
-                    fr.at(a, s.front_b + o, y)
-                } else if side == 1 {
-                    fr.at(a, s.front_b - s.d - o, y)
-                } else if side == 2 {
-                    fr.at(s.shift + s.w * 0.5 + o, a, y)
-                } else {
-                    fr.at(s.shift - s.w * 0.5 - o, a, y)
-                }
-            };
-            quad_pts(b, p(u - w, y0), p(u + w, y0), p(u + w, y1), p(u - w, y1), fr.at(s.shift, s.front_b - s.d * 0.5, y0), col);
+    let flat = |b: &mut Batch, u0: f64, u1: f64, y0: f64, y1: f64, o: f64, col: Color| {
+        let p = |a: f64, y: f64| {
+            if side == 0 {
+                fr.at(a, s.front_b + o, y)
+            } else if side == 1 {
+                fr.at(a, s.front_b - s.d - o, y)
+            } else if side == 2 {
+                fr.at(s.shift + s.w * 0.5 + o, a, y)
+            } else {
+                fr.at(s.shift - s.w * 0.5 - o, a, y)
+            }
         };
-        b.mat = MAT_PLAIN;
-        flat(b, hw + t, h0 - t, h0 + hh + t, 1.0, trim);
-        b.mat = glass;
-        flat(b, hw, h0, h0 + hh, 3.0, pal.glass);
+        quad_pts(b, p(u0, y0), p(u1, y0), p(u1, y1), p(u0, y1), fr.at(s.shift, s.front_b - s.d * 0.5, y0), col);
+    };
+    // through most of them one sees the dark of the room: few have their glass
+    let pane = |b: &mut Batch, n: i32, u0: f64, u1: f64, y0: f64, y1: f64| {
+        if home || roompaint::chance(s, storey as usize, u + 5.0 * h0 + 97.0 * (side as f64), 7443 + n) < 0.22 {
+            b.mat = if home { MAT_GLASS | MAT_LIT } else { MAT_GLASS };
+            flat(b, u0, u1, y0, y1, 2.6, pal.glass);
+        } else {
+            b.mat = MAT_PLAIN;
+            flat(b, u0, u1, y0, y1, 2.6, pal.hex(0x2a2a28));
+        }
+    };
+    b.mat = MAT_PLAIN;
+    flat(b, u - hw, u + hw, h0, h0 + hh, 1.0, wood);
+    walls::lintel(b, fr, pal, s, side, [u - hw, u + hw], h0 + hh, near);
+    b.mat = MAT_PLAIN;
+    let w = 2.6;
+    if !near {
+        pane(b, 0, u - hw + w, u + hw - w, h0 + w, h0 + hh - w);
         return;
     }
-    b.mat = glass;
-    place(b, u - hw, u + hw, -1.0, 1.5, h0, h0 + hh, pal.glass);
+    let panes = ((hw * 2.0 / 42.0 + 0.5) as i32).max(2);
+    let rail = h0 + hh * 0.70;
+    let v = if side == 0 { s.front_b } else if side == 1 { s.front_b - s.d } else if side == 2 { s.shift + s.w * 0.5 } else { s.shift - s.w * 0.5 };
+    let split = interior::lights(s, storey as usize, u, v);
+    for p in 0..panes {
+        let u0 = u - hw + 2.0 * hw * (p as f64) / (panes as f64) + if p == 0 { w } else { 1.6 };
+        let u1 = u - hw + 2.0 * hw * ((p + 1) as f64) / (panes as f64) - if p + 1 == panes { w } else { 1.6 };
+        if split || p == 0 {
+            pane(b, 2 * p, u0, u1, h0 + w, rail);
+            pane(b, 2 * p + 1, u0, u1, rail + 2.0, h0 + hh - w);
+        } else {
+            pane(b, 2 * p, u0, u1, h0 + w, h0 + hh - w);
+        }
+    }
     b.mat = MAT_PLAIN;
-    place(b, u - hw - t, u - hw, -1.0, out, h0 - t, h0 + hh + t, trim);
-    place(b, u + hw, u + hw + t, -1.0, out, h0 - t, h0 + hh + t, trim);
-    place(b, u - hw, u + hw, -1.0, out, h0 + hh, h0 + hh + t, trim);
-    place(b, u - hw - t - 3.0, u + hw + t + 3.0, -1.0, out + 4.0, h0 - t - 3.0, h0, trim);
-    place(b, u - 1.5, u + 1.5, 0.0, out - 2.0, h0, h0 + hh, trim); // (its back is inside the pane, not in one plane with the pane's)
+    place(b, u - hw - 2.5, u + hw + 2.5, -1.0, 3.5, h0 - 1.4, h0 + 0.4, roompaint::tin(pal));
 }
 
 // The roof, the chimney and the corner boards of a house in the richer look: a roof with thickness that overhangs the walls. The walls,
@@ -625,7 +646,8 @@ pub(crate) const ROOF_THICK: f64 = 7.0; // a pitched one's tiles, over the shape
 pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8) {
     let wall = crate::civic::wall_colour(pal, s);
     let roof = pal.roofs[s.ri];
-    let trim = pal.marker;
+    let old = pal.rich && (crate::barn::is(s.civic) || crate::lodge::is(s.civic) || crate::portside::is(s.civic));
+    let trim = if old { crate::oldtrade::eaves(pal) } else { roompaint::woodwork(pal, s) };
     let roof_mat = if (s.ri + s.wi) % 3 == 0 { MAT_TILE } else { MAT_SHINGLE };
     let a0 = s.shift - s.w * 0.5;
     let a1 = s.shift + s.w * 0.5;
@@ -645,11 +667,14 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
         let at = |v: f64, u: f64, h: f64| if s.ridge_lat { fr.at(am + u, fm + v, h) } else { fr.at(am + v, fm + u, h) };
         // gables: the wall up to the ridge
         b.mat = wall_mat;
+        let was = b.grain;
+        b.grain = weathered(pal, s, top + rh);
         let inner = at(0.0, 0.0, top);
         for e in 0..2 {
             let u = if e == 0 { len - 18.0 } else { 18.0 - len };
             tri_pts(b, at(-span, u, top), at(span, u, top), at(0.0, u, top + rh), inner, wall);
         }
+        b.grain = was;
         let low = top - slope * over;
         for k in 0..2 {
             let sg = if k == 0 { 1.0 } else { -1.0 };
@@ -666,13 +691,43 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
                 quad_pts(b, at(0.0, u, top + rh - 4.0), at(v, u, low - 4.0), at(v, u, low + thick), at(0.0, u, top + rh + thick), mid, trim);
             }
         }
+        if pal.rich && s.civic == 0 {
+            // tin gutters under the eaves, and pipes down two corners
+            let tin = roompaint::tin(pal);
+            b.mat = MAT_PLAIN;
+            for k in 0..2 {
+                let sg = if k == 0 { 1.0 } else { -1.0 };
+                let v = sg * (span + over + 1.2);
+                let q = |v: f64, u: f64, h: f64| at(v, u * (len - 1.0), h);
+                let (near, far, high, deep) = (v, v + sg * 5.0, low + 2.0, low - 2.6);
+                let mid = at(v + sg * 2.5, 0.0, low);
+                quad_pts(b, q(far, -1.0, high), q(far, 1.0, high), q(far, 1.0, deep), q(far, -1.0, deep), mid, tin);
+                quad_pts(b, q(near, -1.0, deep), q(near, 1.0, deep), q(far, 1.0, deep), q(far, -1.0, deep), mid, tin);
+                quad_pts(b, q(near, -1.0, high - 0.4), q(near, 1.0, high - 0.4), q(far, 1.0, high - 0.4), q(far, -1.0, high - 0.4), mid, pal.hex(0x3a3a37));
+                // (the pipe stands a hand off the wall, clear of the corner board)
+                let u = sg * (len - 18.0 - 9.0);
+                let corner = |dv: f64, du: f64, h: f64| at(sg * (span + 2.0 + dv), u + du, h);
+                let foot = s.base + 10.0;
+                for n in 0..3 {
+                    let (p0, p1) = if n == 0 { ((0.0, -1.7), (3.4, -1.7)) } else if n == 1 { ((3.4, -1.7), (3.4, 1.7)) } else { ((3.4, 1.7), (0.0, 1.7)) };
+                    quad_pts(b, corner(p0.0, p0.1, foot), corner(p1.0, p1.1, foot), corner(p1.0, p1.1, top - 9.0), corner(p0.0, p0.1, top - 9.0), corner(1.7, 0.0, top), tin);
+                    // the bend out to the gutter
+                    let out = over - 2.0;
+                    quad_pts(b, corner(p0.0, p0.1, top - 9.0), corner(p1.0, p1.1, top - 9.0), corner(p1.0 + out, p1.1, low - 1.0), corner(p0.0 + out, p0.1, low - 1.0), corner(1.7 + out * 0.5, 0.0, (top - 10.0 + low) * 0.5), tin);
+                }
+            }
+            aerial(b, fr, pal, s, top + rh, if s.ridge_lat { (am - (len - 18.0) * 0.4, fm) } else { (am, fm - (len - 18.0) * 0.4) });
+        }
         if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) && !crate::lodge::is(s.civic) && !crate::wharf::is(s.civic) {
             // a chimney near one end of the ridge, a little down the slope
             let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
             let cv = span * 0.22;
             let (ca, cf) = if s.ridge_lat { (am + cu, fm + cv) } else { (am + cv, fm + cu) };
             b.mat = MAT_BRICK;
-            fr.cuboid(b, ca - 17.0, ca + 17.0, cf - 17.0, cf + 17.0, top + rh * 0.4, top + rh + 34.0, pal.walls[2]);
+            let was = b.grain;
+            b.grain = if pal.rich { roompaint::foot_byte(top - 180.0) } else { GRAIN_NONE };
+            fr.cuboid(b, ca - 17.0, ca + 17.0, cf - 17.0, cf + 17.0, top + rh * 0.4, top + rh + 34.0, roompaint::chimney(pal));
+            b.grain = was;
             b.mat = MAT_CONCRETE;
             fr.cuboid(b, ca - 21.0, ca + 21.0, cf - 21.0, cf + 21.0, top + rh + 34.0, top + rh + 41.0, pal.kerb);
         }
@@ -681,6 +736,10 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
         b.mat = MAT_SHINGLE;
         let q = [fr.at(a0, f0, top + 4.0), fr.at(a1, f0, top + 4.0), fr.at(a1, f1, top + 4.0), fr.at(a0, f1, top + 4.0)];
         quad_pts(b, q[0], q[1], q[2], q[3], fr.at(am, fm, top - 50.0), roof);
+        if s.civic == 0 {
+            parapet(b, fr, pal, s, wall_mat, wall);
+            return;
+        }
         b.mat = MAT_CONCRETE;
         let (o, t, h) = (5.0, 9.0, 20.0);
         fr.cuboid(b, a0 - o, a1 + o, f1 - t, f1 + o, top - 8.0, top + h, trim);
@@ -702,13 +761,71 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
     }
 }
 
+// A television aerial on some of the roofs, at `at`, its foot at height `z`.
+fn aerial(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, z: f64, at: (f64, f64)) {
+    if roompaint::chance(s, 0, z - s.base, 7451) > 0.55 {
+        return;
+    }
+    let steel = pal.hex(0x6a6c6b);
+    let (a, f) = at;
+    b.mat = MAT_PLAIN;
+    fr.cuboid(b, a - 0.8, a + 0.8, f - 0.8, f + 0.8, z - 6.0, z + 78.0, steel);
+    fr.cuboid(b, a - 0.6, a + 0.6, f - 26.0, f + 22.0, z + 70.0, z + 71.2, steel);
+    for n in 0..5 {
+        let (v, half) = (f - 24.0 + 11.0 * (n as f64), 15.0 - 1.8 * (n as f64));
+        fr.cuboid(b, a - half, a + half, v - 0.5, v + 0.5, z + 71.2, z + 72.2, steel);
+    }
+}
+
+// The walls of a home with a flat roof go on over it, under a narrow coping of zinc.
+fn parapet(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8, wall: Color) {
+    let (a0, a1, f0, f1) = (s.shift - s.w * 0.5, s.shift + s.w * 0.5, s.front_b - s.d, s.front_b);
+    let (am, fm, top) = (s.shift, (f0 + f1) * 0.5, s.top());
+    let (o, t, h) = (3.0, 8.0, 17.0); // the coping's edge out of the wall, the wall's thickness, and how high it goes
+    let was = b.grain;
+    b.mat = wall_mat;
+    b.grain = weathered(pal, s, top + h);
+    for n in 0..4 {
+        // the outer face, seen from outside, and the inner one, from the roof
+        for inner in [false, true] {
+            let (d, z, way) = if inner { (t, top + 4.0, 20.0) } else { (0.0, top, -20.0) };
+            let q = |u: f64, z: f64, back: f64| match n {
+                0 => fr.at(am + u * (s.w * 0.5 - d), f1 - d + back, z),
+                1 => fr.at(am + u * (s.w * 0.5 - d), f0 + d - back, z),
+                2 => fr.at(a1 - d + back, fm + u * (s.d * 0.5 - d), z),
+                _ => fr.at(a0 + d - back, fm + u * (s.d * 0.5 - d), z),
+            };
+            quad_pts(b, q(-1.0, z, 0.0), q(1.0, z, 0.0), q(1.0, top + h, 0.0), q(-1.0, top + h, 0.0), q(0.0, z, way), wall);
+        }
+    }
+    b.grain = was;
+    b.mat = MAT_PLAIN;
+    let tin = roompaint::tin(pal);
+    let (z0, z1, i) = (top + h - 1.0, top + h + 1.5, t + 1.0);
+    fr.cuboid(b, a0 - o, a1 + o, f1 - i, f1 + o, z0, z1, tin);
+    fr.cuboid(b, a0 - o, a1 + o, f0 - o, f0 + i, z0, z1, tin);
+    fr.cuboid(b, a0 - o, a0 + i, f0 + i, f1 - i, z0, z1, tin);
+    fr.cuboid(b, a1 - i, a1 + o, f0 + i, f1 - i, z0, z1, tin);
+    aerial(b, fr, pal, s, top + 4.0, (am + 30.0, fm - 10.0));
+    // the head of the stairwell's shaft, tarred
+    b.mat = MAT_CONCRETE;
+    fr.cuboid(b, am - 90.0, am - 40.0, fm - 30.0, fm + 20.0, top + 4.0, top + 34.0, pal.plinth);
+}
+
+// The byte of an outer wall that has stood in the weather up to height `to` (roompaint.rs); one too high for it says nothing.
+pub(crate) fn weathered(pal: &Pal, s: &HouseSpec, to: f64) -> u8 {
+    let foot = s.base + 18.0;
+    if pal.rich && s.civic != worldgen::civic::FREIGHTER && to - foot < roompaint::OUT_RUN - 8.0 { roompaint::foot_byte(foot) } else { GRAIN_NONE }
+}
+
 // Everything of a closed house above its walls and on them, for the richer look: the roof, framed windows on all four sides, and a door
 // with a frame, steps and a little roof.
 fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8, near: bool, front: Front) {
     rich_roof(b, pal, ox, oy, s, wall_mat);
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
+    walls::courses(b, &fr, pal, s);
     let roof = pal.roofs[s.ri];
-    let trim = pal.marker;
+    let trim = roompaint::woodwork(pal, s);
     let roof_mat = if (s.ri + s.wi) % 3 == 0 { MAT_TILE } else { MAT_SHINGLE };
     let f0 = s.front_b - s.d;
     let f1 = s.front_b;
@@ -727,11 +844,11 @@ fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_ma
         fr.cuboid(b, dm - dw, dm + dw, f1 - 1.0, f1 + 2.5, sill, sill + dh, pal.door);
     }
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, dm - dw - 6.0, dm - dw, f1 - 1.0, f1 + 6.0, sill, sill + dh + 6.0, trim);
-    fr.cuboid(b, dm + dw, dm + dw + 6.0, f1 - 1.0, f1 + 6.0, sill, sill + dh + 6.0, trim);
-    fr.cuboid(b, dm - dw, dm + dw, f1 - 1.0, f1 + 6.0, sill + dh, sill + dh + 6.0, trim);
+    fr.cuboid(b, dm - dw - 6.0, dm - dw, f1 - 1.0, f1 + 1.5, sill, sill + dh + 6.0, trim);
+    fr.cuboid(b, dm + dw, dm + dw + 6.0, f1 - 1.0, f1 + 1.5, sill, sill + dh + 6.0, trim);
+    fr.cuboid(b, dm - dw, dm + dw, f1 - 1.0, f1 + 1.5, sill + dh, sill + dh + 6.0, trim);
     if !front.open {
-        let knob = if front.working { pal.hex(BRASS) } else { pal.sock };
+        let knob = if front.working { roompaint::aged(pal, BRASS) } else { pal.sock };
         fr.cuboid(b, dm + dw - 7.0, dm + dw - 4.0, f1 + 2.0, f1 + 5.0, sill + 32.0, sill + 36.0, knob);
     }
     b.mat = MAT_CONCRETE;
@@ -807,7 +924,7 @@ pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f
     let mut cxs = [0.0f64; 4];
     let mut cys = [0.0f64; 4];
     house_corners(s, &mut cxs, &mut cys);
-    let floor_y = wall_foot(ctx, &cxs, &cys);
+    let floor_y = if s.civic == worldgen::civic::BUNKER { s.base - 10.0 } else { wall_foot(ctx, &cxs, &cys) };
     let top = s.top();
     let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich, doors);
     walk.add_pieces(&slot.pieces);
@@ -831,6 +948,9 @@ pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f
         crate::lodge::inside(b, &fr, pal, s);
     }
     crate::wharf::inside(b, &fr, pal, s);
+    if s.civic == worldgen::civic::BUNKER_SHED && !doors.worked {
+        crate::bunker::draw_leaf(b, &fr, pal, s, 1.0, false); // for good
+    }
     crate::civicrooms::inside(b, &fr, pal, s);
     if pal.rich {
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
@@ -843,6 +963,9 @@ pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f
         crate::ladders::exterior(b, ctx, &fr, pal, s);
     } else if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
+        let first = b.colors.len();
+        walls::courses(b, &fr, pal, s);
+        crate::breakwall::cut_out(b, first, &fr, &walk.holes);
     } else {
         let mid = house_centre(s);
         b.mat = wall_mat;
@@ -856,10 +979,11 @@ pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f
 pub fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
     let s = &h.spec;
     let (px, py) = housewalk::to_world(s, h.a0, h.f0);
-    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: sites::storey(s.civic) };
+    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: sites::storey(s.civic), used: roomuse::HOME };
     let first = b.mats.len();
     for n in 0..pieces.len() {
         if pieces[n].state != REMOVED {
+            let at = Place { used: roomuse::of(s, &pieces[n]), ..at };
             if h.hollow && furniture::opens(pieces[n].kind) {
                 furniture::add_hollow(b, &pieces[n], &at, pal);
             } else {
@@ -884,7 +1008,9 @@ fn light_doors(h: &mut HouseWalk, plan: &HousePlan) {
         for k in 0..2 {
             let v = if k == 0 { c.t0 - 10.0 } else { c.t1 + 10.0 };
             let (a, f) = if c.along_i { (u, v) } else { (v, u) };
-            h.doors[n].lit[k] = nightlights::lit_at(&lit, h, plan, c.floor, a, f);
+            // (a trap door counts as over the hut's only storey, and lies in the room there)
+            let floor = if c.side == housewalk::HATCH { 0 } else { c.floor };
+            h.doors[n].lit[k] = nightlights::lit_at(&lit, h, plan, floor, a, f);
         }
     }
 }
@@ -942,6 +1068,9 @@ pub fn openable_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
     for k in 0..list.len() {
         if housewalk::may_open(&list[k].0) {
             out.push(list[k].0);
+            if list[k].0.civic == worldgen::civic::BUNKER_SHED {
+                out.push(crate::bunker::below(&list[k].0));
+            }
         }
     }
 }
@@ -974,6 +1103,12 @@ pub fn count_ajar(lots: &Vec<HouseSpec>, open: &Vec<HouseWalk>, doors: &Doors) -
 
 // A house a chunk draws: with rooms when the chunk is built that way (`inner`) and its plan fits it, closed otherwise.
 fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &HouseSpec, detail: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors, open: &mut Vec<HouseWalk>) {
+    let worn;
+    let mut pal = pal;
+    if spec.civic == worldgen::civic::BUNKER_SHED {
+        worn = crate::bunker::weathered(pal, spec);
+        pal = &worn;
+    }
     if inner && housewalk::may_open(spec) {
         if let Some(i) = housewalk::find_plan(plans, spec) {
             if housewalk::fits(spec, &plans[i].plan) {
@@ -1060,9 +1195,12 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
             b.mat = MAT_CONCRETE;
             quad_pts(b, p0, p1, q1, q0, inside, pal.plinth);
             b.mat = wall_mat;
+            let was = b.grain;
+            b.grain = weathered(pal, s, top);
             let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
             let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
             quad_pts(b, q0, q1, t1, t0, inside, wall);
+            b.grain = was;
         } else {
             let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
             let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
@@ -1141,10 +1279,20 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         let (spec, px, py) = list[k];
         if px >= x_lo && px < x_hi && py >= y_lo && py < y_hi {
             let first = b.colors.len();
+            let own = crate::upkeep::own(pal, spec.lcx, spec.lcy);
+            let pal = own.as_ref().unwrap_or(pal);
             draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
+            if spec.civic == worldgen::civic::BUNKER_SHED && open.last().map_or(false, |h| h.well.is_some() && !h.buried) {
+                // the bunker under it is there when its way in is, and nothing of it is seen otherwise
+                let deep = crate::bunker::below(&spec);
+                if let Some(i) = housewalk::find_plan(plans, &deep) {
+                    open.push(add_open_house(b, ctx, &crate::bunker::weathered(pal, &deep), x_lo, y_lo, &deep, &plans[i], doors));
+                }
+            }
             if detail {
                 crate::screens::collect(b, first, x_lo, y_lo, Some(&spec), screens);
             }
+            crate::upkeep::mark(b, first, pal);
         }
         crate::civic::rooftop_collision(&spec, obs);
         crate::premises::forecourt_collision(&spec, obs);
@@ -1171,7 +1319,7 @@ const DISC_COS: [f64; 16] = [1.0, 0.9238795325112867, 0.7071067811865476, 0.3826
 const DISC_SIN: [f64; 16] = [0.0, 0.3826834323650898, 0.7071067811865476, 0.9238795325112867, 1.0, 0.9238795325112867, 0.7071067811865476, 0.3826834323650898, 0.0, -0.3826834323650898, -0.7071067811865476, -0.9238795325112867, -1.0, -0.9238795325112867, -0.7071067811865476, -0.3826834323650898];
 
 // The part of the convex polygon `p` with a * x + b * y + c >= 0.
-fn clip_plane(p: &[(f64, f64)], a: f64, bb: f64, c: f64) -> Vec<(f64, f64)> {
+pub(crate) fn clip_plane(p: &[(f64, f64)], a: f64, bb: f64, c: f64) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     let n = p.len();
     for k in 0..n {

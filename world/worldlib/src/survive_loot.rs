@@ -29,6 +29,8 @@ use crate::character::Character;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
+use crate::oldarms;
+use crate::olditems;
 use crate::shapes::{prism, pt, quad_pts};
 use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
@@ -323,7 +325,7 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
 // What the room of a public building may hold to wear (loot::garment): packs and vests where police and soldiers were, work
 // clothes in sheds, port and industry, what a hiker takes along up on the mountain.
 fn place_clothes(kind: u8) -> loot::Chances {
-    use crate::{barn, lighthouse, lodge, portside, premises, sheds, ship, sites, transmitter};
+    use crate::{barn, bunker, lighthouse, lodge, portside, premises, sheds, ship, sites, transmitter};
     use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
     use worldgen::outposts::{BASE, NUCLEAR, PRISON, WATCH};
     const SERVICE: u8 = crate::civic::SERVICE;
@@ -345,6 +347,8 @@ fn place_clothes(kind: u8) -> loot::Chances {
         GATE_ROOM => &[(item::VEST, 80), (item::JACKET, 60), (item::CAP, 60)],
         WATCH_ROOM => &[(item::BOONIE, 120), (item::JACKET, 60), (item::VEST, 60), (item::HIKING_PACK, 80)],
         CONTROL_ROOM => &[(item::JACKET, 100), (item::CAP, 50)],
+        bunker::BUNKS => &[(item::VEST, 120), (item::CARGO_PANTS, 120), (item::BOONIE, 80), (item::JACKET, 80)],
+        bunker::STORES | bunker::ARMOURY => &[(item::VEST, 160), (item::TACTICAL_PACK, 160)],
         PRISON_ROOM => &[(item::TEE, 100), (item::JEANS, 100), (item::BEANIE, 50)],
         SCHOOL_ROOM => &[(item::DAYPACK, 180), (item::HOODIE, 40), (item::CAP, 30)],
         FIRE_ROOM => &[(item::JACKET, 150), (item::CARGO_PANTS, 100)],
@@ -371,7 +375,7 @@ fn place_clothes(kind: u8) -> loot::Chances {
 // What a room of a kind may hold of them, or of what water is carried in: (item, in how many of 1000 such rooms). One draw over the list, so that each comes as often as it says and
 // no room has two.
 pub fn place_arms(kind: u8) -> loot::Chances {
-    use crate::{barn, lodge, portside, premises, sheds, ship, sites};
+    use crate::{barn, bunker, lodge, portside, premises, sheds, ship, sites};
     use worldgen::civic::{FIRE, POLICE, SCHOOL};
     use worldgen::outposts::{BASE, WATCH};
     const SERVICE: u8 = crate::civic::SERVICE;
@@ -396,6 +400,13 @@ pub fn place_arms(kind: u8) -> loot::Chances {
         FIRE_ROOM => &[(item::FIRE_AXE, 150), (item::EMPTY_CANTEEN, 60)],
         ship::HOLD => &[(item::FIRE_AXE, 40)],
         SCHOOL_ROOM => &[(item::FIRE_AXE, 15)],
+        // (the island's one bunker: worth the climb)
+        bunker::ARMOURY => &[(item::CARBINE, 260), (item::AK, 220), (item::BIG_MAGAZINE, 120), (item::SUPPRESSOR, 100), (item::SCOPE, 100), (item::RED_DOT, 100), (item::FOREGRIP, 100)],
+        bunker::GUARD => &[(item::CARBINE, 120), (item::REVOLVER, 80), (item::RED_DOT, 60)],
+        bunker::OFFICER => &[(item::REVOLVER, 250)],
+        bunker::STORES => &[(item::CROWBAR, 80), (item::EMPTY_CANTEEN, 120)],
+        bunker::MESS => &[(item::HALF_CANTEEN, 120)],
+        bunker::HUT => &[(item::CROWBAR, 60), (item::MACHETE, 40), (item::EMPTY_CANTEEN, 80)],
         premises::BACKROOM => &[(item::CROWBAR, 40), (item::EMPTY_BOTTLE, 80)],
         HANGAR_ROOM => &[(item::SLEDGE, 30)],
         worldgen::houseplan::ROOM_KITCHEN => &[(item::EMPTY_BOTTLE, 80), (item::EMPTY_CANTEEN, 8)],
@@ -618,9 +629,44 @@ pub fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len:
     quad_pts(out, corner(l, -w, 0.0), corner(l, w, 0.0), corner(l, w, high), corner(l, -w, high), inside, col);
 }
 
+// The plain arms as one holds them, laid down in the room that their first shapes took (shaped, below): how large, how far along and across, how high
+// their middle lies, and whether their upper side points to the other side.
+fn laid(id: item::ItemId) -> Option<(f32, f32, f32, f32, bool)> {
+    Some(match id {
+        item::BAT => (0.99, -8.6, 0.0, 1.25, false),
+        item::KNIFE => (1.25, -3.3, 0.0, 0.5, false),
+        item::HATCHET => (1.07, -4.8, -0.9, 0.75, false),
+        item::PISTOL => (2.0, -2.2, -2.9, 1.2, true),
+        item::SHOTGUN => (1.0, -7.0, 0.2, 0.9, false),
+        item::SPEAR => (0.9, -7.7, 0.0, 0.6, false),
+        _ => return None,
+    })
+}
+
 // Our own small shapes for a thing on the ground, a little larger than life so that they are seen.
+// (olditems.rs has the newer ones, and ages the colours of the others)
 pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
-    let _ = shaped(out, x, y, z, turn, id);
+    if olditems::draw(out, x, y, z, turn, id) {
+        return;
+    }
+    let first = out.colors.len();
+    if let Some((size, along, across, high, flip)) = laid(id) {
+        let axis = Vec3::new(cos(turn), 0.0, sin(turn));
+        let side = Vec3::new(-sin(turn), 0.0, cos(turn));
+        let o = pt(x, z, y) + (axis * along + side * across + Vec3::new(0.0, high, 0.0)) * 0.01;
+        crate::survive_held::build_scaled(out, item::def(id).weapon, o, axis, if flip { side } else { side * -1.0 }, size);
+    } else {
+        let _ = shaped(out, x, y, z, turn, id);
+    }
+    if oldarms::arm(id) {
+        for c in out.colors[first..].iter_mut() {
+            *c = oldarms::dulled(*c);
+        }
+    } else if olditems::ages(id) {
+        for c in out.colors[first..].iter_mut() {
+            *c = olditems::aged(*c);
+        }
+    }
 }
 
 // The same; false: the thing has no shape of its own and got the grey slab (survivalcheck walks all of them).
@@ -846,20 +892,23 @@ pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
     sum
 }
 
-// The meshes of all items at the origin, along x, and what each takes up.
+// The meshes of all items at the origin, along x, and what each takes up. (That of its first shape, whatever it looks like now: where things lie
+// goes by it, for the client and the server alike.)
 pub fn item_meshes() -> (Vec<Batch>, Vec<Bounds>) {
     let mut meshes: Vec<Batch> = Vec::new();
     let mut bounds: Vec<Bounds> = Vec::new();
     let unit = pt(1.0, 0.0, 0.0).x as f64;
     for id in 0..item::COUNT {
         let mut b = Batch::new();
-        shape(&mut b, 0.0, 0.0, 0.0, 0.0, id as u8);
+        let _ = shaped(&mut b, 0.0, 0.0, 0.0, 0.0, id as u8);
         let mut q = Bounds { x0: 1.0e9, x1: -1.0e9, y0: 1.0e9, y1: -1.0e9, z0: 1.0e9, z1: -1.0e9 };
         for v in b.positions.iter() {
             let (x, y, z) = (v.x as f64 / unit, v.z as f64 / unit, v.y as f64 / unit);
             q = Bounds { x0: q.x0.min(x), x1: q.x1.max(x), y0: q.y0.min(y), y1: q.y1.max(y), z0: q.z0.min(z), z1: q.z1.max(z) };
         }
-        meshes.push(b);
+        let mut seen = Batch::new();
+        shape(&mut seen, 0.0, 0.0, 0.0, 0.0, id as u8);
+        meshes.push(seen);
         bounds.push(q);
     }
     (meshes, bounds)
@@ -1494,6 +1543,9 @@ impl Survival {
             if let Some(words) = self.fort_door_prompt() {
                 return Some(words);
             }
+            if u.hatch {
+                return Some(if u.occupied { "The trap door is in use" } else if u.open { "Close trap door" } else { "Open trap door" }.to_string());
+            }
             return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });
         }
         if let Some(cp) = self.craft_prompt() {
@@ -1660,7 +1712,7 @@ impl Survival {
                 z = world.floor_under(x, y, z);
             } else {
                 // (a new house's ground may have come up over it)
-                z = z.max(world.footing(x, y));
+                z = z.max(world.bare_ground(x, y, z));
             }
             self.loot.ground[k].x = x;
             self.loot.ground[k].y = y;

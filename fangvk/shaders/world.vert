@@ -32,7 +32,12 @@ void main() {
     vec4 c = pc.vp * vec4(world, 1.0);
     gl_Position = vec4(c.x, -c.y, (c.w - c.z) * 0.5, c.w);
 #ifdef LOOK
-    v_mat = in_normal4.w * 127.0 + 128.0 * (255.0 - floor(in_color.a * 255.0 + 0.5)); // the material, and the grain above it (look.frag)
+    // the material, the grain above it, and above that how well the building was looked after (look.frag): the material's sign says that the
+    // red's lowest two bits tell it (worldlib's upkeep.rs)
+    v_mat = in_normal4.w * 127.0 + 128.0 * (255.0 - floor(in_color.a * 255.0 + 0.5));
+    if (in_normal4.w < 0.0) {
+        v_mat += 128.0 + 32768.0 * mod(floor(in_color.r * 255.0 + 0.5), 4.0);
+    }
 #endif
     v_normal = in_normal;
     v_color = in_color.rgb;

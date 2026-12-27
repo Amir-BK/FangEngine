@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks that no two faces that look different lie in one plane, where they would flicker: all furniture, roads, rooms, the towns from outside, the cable car and the island's other places (world/planecheck).
-# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-planes.sh [--no-build] [list] [PART ...]   list: every pair in the chunks; a part: town-7, or outsides+worked for the houses as survival has them (doors that work)
+# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-planes.sh [--no-build] [list] [PART ...]   list: every pair in the chunks; a part: town-7, or outsides+worked for the houses as survival has them (doors that work); FANG_DECAY=0 to 100 in the environment: buildings as well kept as that (default 100)
 [ "$1" = "--help" ] && { sed -n '2,3p' "$0"; exit 0; }
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p build

@@ -78,6 +78,18 @@ pub fn storey(civic: u8) -> Option<f64> {
 }
 
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
+    if pal.rich {
+        // (long unpainted; the warehouse's red sheets light enough to tell apart in the shade)
+        return pal.hex(if s.civic == HARBOUR_OFFICE {
+            0x9ca6a2
+        } else if s.civic == WAREHOUSE {
+            0xa47a6a
+        } else if s.civic == FISH_HALL {
+            0xb4b1a4
+        } else {
+            0xc2bcad
+        });
+    }
     pal.hex(if s.civic == HARBOUR_OFFICE {
         0x9fb0b0
     } else if s.civic == WAREHOUSE {

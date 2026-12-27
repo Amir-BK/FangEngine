@@ -1,0 +1,23 @@
+# The example of docs/design/scenes.md: a car comes down the runway, somebody waits for it.
+#   bash tools/film.sh world/scenes/example.scene
+island film-one km 3
+origin airfield
+time 18:20
+weather clear
+length 14
+
+path runway -110 0, -40 0, 20 1, 48 6
+path crane 30 -14 up 1.2, 46 -9 up 2, 56 -4 up 4
+
+vehicle jeep suv at -110 0 paint 2
+person ann at 62 14 face 200 role scavenger gun rifle
+person bo in jeep seat 0
+
+at 0 jeep drive runway speed 60
+at 7 ann walk 52 11
+at 11 bo leave
+at 12 bo walk ann
+
+shot 0 to 5 on crane look jeep lens 28 to 50 ease
+shot 5 to 9 ride jeep -7 2 1.8 look jeep lens 35
+shot 9 to 14 at 40 14 up 1.5 look ann lens 50 aperture 2 focus ann

@@ -20,6 +20,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `company`: seconds without anybody near until somebody comes by | 240 | never |
 | `raids`: bands of bandits are sent after the player | yes | no |
 | `flesh`: the health that one point of a weapon's damage takes from a person, the player too | 18: six hits of a pistol, four of an AK, two of a Mosin | 26: four, three, one |
+| `decay`: how weathered the buildings look, 0 kept to 100 left for years ([bleak.md](bleak.md), "How weathered"); the picture only | 100 | 100 |
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
@@ -52,7 +53,7 @@ after the player, on an island of 1.5 km radius (`worldlib/src/testmap.rs`). `FA
 ## Battle Royale, alone against bots
 
 The launcher's last Game Mode but one, `tools\royale.cmd`, or `FANG_ROYALE=1` beside `FANG_SURVIVAL=1`. In `mode.rs` it is `ROYALE` (2, `royale`), not in `ALL`: a server cannot play it yet. It has arcade's numbers for sway, speed, flesh and
-bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no building, whatever a switch or a setting says; food and water do not run down; nothing of a base (`keep.rs`) is read or written.
+bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; buildings that look left not long ago (`decay` 60); no building, whatever a switch or a setting says; food and water do not run down; nothing of a base (`keep.rs`) is read or written.
 
 - **The island** (`worldlib`'s `royale.rs`). Every round has a small one of its own, made from its seed: a town of 90 to 180 houses in the middle, country and lakes round it, 1.9 to 3.7 square kilometres of land, nowhere more than 1130 m from the
   middle. (The owner's idea, 26 December: smaller, and since islands are made by rule, a new one each time.) All of it is loaded before the round begins (`World::load_island`, some 3000 chunks, `World::rmax` 64 so that they keep their slots), so every bot walks,
@@ -89,9 +90,9 @@ bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no buil
 ## Zombie Royale
 
 The owner's idea, 26 December 2026: Battle Royale, but the zombies are still there, are drawn to gunfire and besiege buildings. The launcher's last Game Mode, `tools\zombie-royale.cmd`, or `FANG_ROYALE_ZOMBIES=1` beside
-`FANG_ROYALE=1`. In `mode.rs` it is `ZOMBIE_ROYALE` (3, `zombie-royale`): `ROYALE` with two numbers changed, so everything above holds for it too.
+`FANG_ROYALE=1`. In `mode.rs` it is `ZOMBIE_ROYALE` (3, `zombie-royale`): `ROYALE` with three numbers changed (the third: its buildings look left for years, `decay` 100), so everything above holds for it too.
 
-- **`residents` 0.5:** half of those who would live there in survival, over the whole island from the start (`foes_everywhere`), not only round the player: some 350 to 550, most of them in the town. Those in houses wait until their rooms open. Nobody is
+- **`residents` 0.5:** half of those who would live there by ZombieGame's numbers (the country has as good as nobody in survival since 27 December 2026, but here the dead are meant to be everywhere), over the whole island from the start (`foes_everywhere`), not only round the player: some 350 to 550, most of them in the town. Those in houses wait until their rooms open. Nobody is
   added or put away afterwards. With all of them (700 and more) half the bots fell to them within two minutes; with a third they hardly mattered.
 - **`gunfire` 3:** a shot is heard by zombies three times as far as elsewhere, about 85 m of a rifle, less of a pistol, a third of it with a suppressor; bots hear as they always did. They go all the way to where it fell.
 - **Sieges.** One that comes for a shot out of a house, while who fired is still in there, knows it (`SIEGE`): it is after him for 25 s, seen or not, beats down doors and climbs through windows. Whoever leaves the house in time is not found. Each new shot brings more. (Of bots only those near the player are besieged: elsewhere rooms are not open.)

@@ -15,7 +15,9 @@ use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
 use survival::senses::{self, Brain, Mind};
 use worldgen::biome::biome_at;
+use worldgen::outposts;
 use worldgen::rng::MixRng;
+use worldgen::roads::Town;
 
 use crate::digest::Mix;
 use crate::lying;
@@ -31,6 +33,7 @@ use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
+use crate::sites;
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_npceyes::Heard;
 use crate::survive_collapse;
@@ -86,6 +89,7 @@ const FLANK_ANGLES: [f32; 5] = [0.0, 0.24, -0.24, 0.42, -0.42];
 const TURN: f32 = 7.0; // radians a second
 const FOREVER: f64 = 1.0e18;
 const UPSTAIRS: f32 = 0.45; // of those in a house of several storeys (ours: the original has them all on the ground floor)
+const SHARED: usize = 6; // the numbers of a chunk's residents, of eight: the last two are for the two in a police station (a bunker's five take more)
 const ATTEMPTS: usize = 50; // at finding a resident a place
 const CELL: f64 = 64.0; // the neighbour grid: cells wider than two zombies,
 const GRID: usize = 80; // this many each way, centred on the player
@@ -316,6 +320,7 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub fast: bool, // the kinds and speeds of the mode (Survival::set_mode)
+    pub kept: bool, // none is put away or lost for being far from the player (stage.rs)
     pub nobody: bool, // no residents: only who is called comes (testmap.rs)
     pub all_up: bool, // those of the whole island are in the world from the start, wherever the player is (foes_everywhere)
     shots: Vec<(f64, f64)>, // where the latest shots fell, while they are all up
@@ -435,7 +440,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, kept: false, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, car_cost: 0.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -938,6 +943,9 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
 // The chunk that draws a lot's house, which has its rooms. For an organic lot that is the chunk of the house's middle, often not the
 // lot's own; the house's box, which every chunk near it has, says which. Without such a box (the house is gone) it is the lot's own.
 fn drawn_in(world: &World, lot_x: f64, lot_y: f64) -> Option<usize> {
+    if let Some(d) = world.deep.filter(|d| d.house.lcx == lot_x && d.house.lcy == lot_y) {
+        return world.get(chunk_of(d.at.0), chunk_of(d.at.1)); // the bunker: its hut's
+    }
     let own = world.get(chunk_of(lot_x), chunk_of(lot_y));
     if let Some(i) = own {
         let obs = &world.slots[i].obs;
@@ -1653,11 +1661,48 @@ impl Survival {
     }
 }
 
-// The residents of a chunk, by the numbers of population.js: how many by habitat and biome, which kinds, some in the houses, the
-// rest outdoors and clear of them, half of those in a built chunk before a front door. Nobody near (sx, sy), where the life began.
+// What stands in the nine chunks round one and is lived by, outside the settlements: houses with an airfield's buildings, and the posts (foe::LONE_POST).
+fn lone_round(world: &World, cx: i32, cy: i32) -> (u32, u32) {
+    let (mut houses, mut posts) = (0, 0);
+    for dy in -1..2 {
+        for dx in -1..2 {
+            let (x, y) = (cx + dx, cy + dy);
+            let slot = match world.get(x, y) {
+                Some(i) => i,
+                None => continue,
+            };
+            for o in world.slots[slot].obs.iter() {
+                if o.kind != KIND_BOX || !o.house || o.own_cx != x || o.own_cy != y || crate::barn::is(o.civic) {
+                    continue;
+                }
+                if o.civic >= outposts::NUCLEAR && o.civic <= outposts::WATCH {
+                    posts += 1;
+                } else if !sites::of_sites(o.civic) || o.civic == sites::CONTROL || o.civic == sites::HANGAR || o.civic == sites::GATEHOUSE || o.civic == sites::STORE {
+                    houses += 1;
+                }
+            }
+        }
+    }
+    (houses, posts)
+}
+
+// The size of the largest settlement that the point lies in, 0 outside them.
+fn settlement(towns: &[Town], organic: bool, x: f64, y: f64) -> i32 {
+    let mut size = 0;
+    for k in 0..towns.len() {
+        if in_town(&towns[k..k + 1], organic, x, y, 0.0) {
+            size = size.max(towns[k].size);
+        }
+    }
+    size
+}
+
+// The residents of a chunk: how many by the settlement it lies in (foe.rs, "who lives where"), or with `everywhere` by the numbers of
+// population.js, by habitat and biome alone; which kinds, some in the houses, the rest outdoors and clear of them, half of those in a
+// built chunk before a front door. Nobody near (sx, sy), where the life began.
 // Only what is the same however the chunk was streamed is asked of the world: its houses and its ground. `salt`: 0, or a number that a server
 // mixes in and keeps to itself (horde.rs), so that nobody can tell from the seed who lives where.
-pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, out: &mut Vec<Zombie>) {
+pub fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, salt: u32, everywhere: bool, out: &mut Vec<Zombie>) {
     let ox = (cx as f64) * CHUNK;
     let oy = (cy as f64) * CHUNK;
     let mx = ox + CHUNK * 0.5;
@@ -1671,7 +1716,9 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
     let doors = houses.len() as u32;
     let mut towns = Vec::new();
     towns_near(&world.seed, ox, oy, ox + CHUNK, oy + CHUNK, &mut towns);
-    let habitat = foe::habitat(in_town(&towns, world.organic, mx, my, 0.0), doors);
+    let size = settlement(&towns, world.organic, mx, my);
+    let habitat = foe::habitat(size > 0, doors);
+    let biome = biome_at(&world.seed, mx, my);
     let mut key = world.seed.key();
     key.word("residents");
     key.int(cx as i64);
@@ -1680,8 +1727,21 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
         key.int(salt as i64);
     }
     let mut r = MixRng::from_key(&key);
-    let count = foe::resident_count(habitat, biome_at(&world.seed, mx, my), r.next()).min(8) as usize;
-    if count == 0 {
+    let roll = r.next();
+    let count = if everywhere {
+        foe::resident_count(habitat, biome, roll)
+    } else if size > 0 {
+        foe::whole(foe::in_settlement(habitat, size, biome), roll)
+    } else {
+        let (houses, posts) = lone_round(world, cx, cy);
+        foe::whole(foe::in_country(houses, posts, biome), roll)
+    };
+    let count = count.min(if everywhere { 8 } else { SHARED as u32 }) as usize;
+    // Where few live, their numbers begin anywhere: a server brings the killed back by them, a third after another (world/areas, graves.rt).
+    let shift = if everywhere { 0 } else { (r.next() * SHARED as f64) as usize };
+    // (a police station has its two whatever the count says, and some have always been in the bunker, whatever lives on its hill)
+    let deep = world.deep.filter(|d| world.houses && chunk_of(d.at.0) == cx && chunk_of(d.at.1) == cy);
+    if count == 0 && deep.is_none() && !houses.iter().any(|s| s.civic == worldgen::civic::POLICE) {
         return;
     }
     let slot = match world.get(cx, cy) {
@@ -1720,10 +1780,15 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
             duty.push(s);
         }
     }
-    let guards = if duty.is_empty() { 0 } else { foe::ON_DUTY.len() };
+    let mut posts: &[foe::FoeKind] = if duty.is_empty() { &[] } else { &foe::ON_DUTY };
+    if let Some(d) = deep.filter(|_| own.iter().any(|s| s.civic == worldgen::civic::BUNKER_SHED)) {
+        duty = vec![d.house];
+        posts = &foe::IN_BUNKER;
+    }
+    let guards = posts.len();
     for n in 0..guards {
         let s = duty[0];
-        let kind = foe::ON_DUTY[n];
+        let kind = posts[n];
         // the numbers from the top: the others count from below
         let mut z = blank(resident_id(cx, cy, 7 - n), kind, 0.0, 0.0, 0.0, 0.0, foe::pace(kind, fast).0, Mind::Idle, false);
         let (x, y) = to_world(&s, s.door(), s.front_b + 50.0);
@@ -1742,13 +1807,14 @@ pub(crate) fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool
         out.push(z);
     }
     let count = count.min(8 - guards);
+    let below = SHARED.min(8 - guards); // the numbers that are left to them
     for n in 0..count {
         let roll = r.next();
         let kind = foe::live_kind(if fast { foe::roll_kind(roll) } else { foe::roll_kind_slow(roll) });
         let def = foe::def(kind);
         let (speed, wide) = foe::pace(kind, fast);
         let spread = if kind == foe::WALKER { (r.next() - 0.5) * wide } else { 0.0 };
-        let mut z = blank(resident_id(cx, cy, n), kind, 0.0, 0.0, 0.0, 0.0, speed + spread, Mind::Idle, false);
+        let mut z = blank(resident_id(cx, cy, if everywhere { n } else { (n + shift) % below }), kind, 0.0, 0.0, 0.0, 0.0, speed + spread, Mind::Idle, false);
         z.resident = true;
         let mut placed = false;
         if built && lived.len() > 0 && r.next() < foe::INDOOR_SHARE {
@@ -1849,7 +1915,7 @@ fn spot_in_house(h: &HouseWalk, id: u32) -> Option<(f64, f64, f64)> {
 }
 
 // Gives a waiting one its place on the ground, in its house if that is where it lives. False: not yet, its chunk or its rooms are not there.
-pub(crate) fn come_home(world: &World, z: &mut Zombie) -> bool {
+pub fn come_home(world: &World, z: &mut Zombie) -> bool {
     if z.inside == INDOORS_WAITING {
         match open_house(world, z.lot_x, z.lot_y) {
             Some((i, k)) => {
@@ -1929,7 +1995,7 @@ impl Survival {
                 continue;
             }
             let mut born: Vec<Zombie> = Vec::new();
-            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, &mut born);
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, true, &mut born);
             let at = self.foes.record_at(cx, cy);
             self.foes.records[at].planned = true;
             for mut z in born {
@@ -2111,7 +2177,7 @@ impl Survival {
         let mut write = 0;
         for read in 0..self.foes.list.len() {
             let mut z = self.foes.list[read];
-            if z.alive() {
+            if z.alive() && !self.foes.kept {
                 if z.pack {
                     if flat(z.x, z.y, p.x, p.y) > PACK_LOST {
                         continue;
@@ -2175,7 +2241,7 @@ impl Survival {
             }
             let at = self.foes.record_at(cx, cy);
             let mut born: Vec<Zombie> = Vec::new();
-            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, &mut born);
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, false, &mut born);
             self.foes.records[at].planned = true;
             for n in 0..born.len() {
                 self.foes.records[at].waiting.push(born[n]);
@@ -2219,23 +2285,26 @@ impl Survival {
         if !come_home(world, z) {
             return false;
         }
+        // (where it will stand, out of what is in its way there: that is the place to be out of sight)
+        let mut at = *z;
+        step_clear(world, &mut at, &mut self.scratch);
         if !fresh {
-            let d = flat(z.x, z.y, self.player.x, self.player.y);
+            let d = flat(at.x, at.y, self.player.x, self.player.y);
             if d < NEVER_NEAR {
                 return false;
             }
             if d < SEEN_FAR {
                 let eye = s.aim.eye;
-                let vx = z.x - eye[0];
-                let vy = z.y - eye[1];
+                let vx = at.x - eye[0];
+                let vy = at.y - eye[1];
                 let len = ((vx * vx + vy * vy) * (s.aim.look[0] * s.aim.look[0] + s.aim.look[1] * s.aim.look[1])).sqrt();
                 let ahead = len < 1.0e-6 || vx * s.aim.look[0] + vy * s.aim.look[1] > VIEW_COS * len;
-                if ahead && world.sight_blocked(eye, [z.x, z.y, z.z + 40.0], &mut self.scratch).is_none() {
+                if ahead && world.sight_blocked(eye, [at.x, at.y, at.z + 40.0], &mut self.scratch).is_none() {
                     return false;
                 }
             }
         }
-        step_clear(world, z, &mut self.scratch);
+        *z = at;
         true
     }
 
@@ -2259,15 +2328,23 @@ impl Survival {
         let ahead = world_point(&d.state, 1.0, 0.0);
         let fx = ahead.0 - d.state.x;
         let fy = ahead.1 - d.state.y;
+        self.foes_struck((d.state.x, d.state.y, d.z), (fx, fy), speed);
+        if self.npcs.on {
+            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+        }
+    }
+
+    // A car at `at` that points the way (fx, fy) against the zombies in its way (a scene's too: stage.rs).
+    pub(crate) fn foes_struck(&mut self, at: (f64, f64, f64), (fx, fy): (f64, f64), speed: f64) {
         let way = if speed > 0.0 { 1.0 } else { -1.0 };
         for i in 0..self.foes.list.len() {
             let mut z = self.foes.list[i];
-            if !z.alive() || z.car_wait > 0.0 || (z.z - d.z).abs() > 60.0 {
+            if !z.alive() || z.car_wait > 0.0 || (z.z - at.2).abs() > 60.0 {
                 continue;
             }
             let r = foe::def(z.kind).radius;
-            let dx = z.x - d.state.x;
-            let dy = z.y - d.state.y;
+            let dx = z.x - at.0;
+            let dy = z.y - at.1;
             let along = dx * fx + dy * fy;
             let side = -dx * fy + dy * fx;
             if along.abs() > HALF_LENGTH + r || side.abs() > HALF_WIDTH + r {
@@ -2306,8 +2383,24 @@ impl Survival {
             }
             self.foes.list[i] = z;
         }
-        if self.npcs.on {
-            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
+    }
+
+    // Every zombie that is up goes for number `who` of the people, or (0) to a place (a scene's order: stage.rs).
+    pub(crate) fn foes_hunt(&mut self, who: u32, at: [f64; 3]) {
+        for z in self.foes.list.iter_mut() {
+            if !z.alive() {
+                continue;
+            }
+            z.goal_x = at[0];
+            z.goal_y = at[1];
+            z.after = who;
+            if who != 0 {
+                z.mind = Mind::Hunt;
+                z.hunt = 30.0;
+            } else {
+                z.mind = Mind::Investigate;
+                z.timer = flat(z.x, z.y, at[0], at[1]) / z.speed.max(1.0) * 2.0;
+            }
         }
     }
 
@@ -3094,6 +3187,10 @@ impl Survival {
             return None;
         }
         let off = (prey.z - z.z).abs() > RISE_LIMIT;
+        if after && prey.alive && world.under(prey.x, prey.y, prey.z) && !world.under(z.x, z.y, z.z) {
+            // down the shaft of the bunker, from the hut over it, unless the trap door is shut
+            return world.a_ladder(z.x, z.y, z.z, true).filter(|l| l.0.well > 0.0 && !l.0.shut).map(|l| (l.0, l.1, l.2, false));
+        }
         if z.rung == ALOFT {
             let (h, slot, k) = world.a_ladder(z.x, z.y, z.z, true)?;
             let leaves = if after {
@@ -3106,7 +3203,7 @@ impl Survival {
         if !after || !prey.alive || prey.z - z.z <= RISE_LIMIT {
             return None;
         }
-        prey.perch.map(|p| (p.0, p.1, p.2, true))
+        prey.perch.filter(|p| p.0.well <= 0.0 || !p.0.shut && world.under(z.x, z.y, z.z)).map(|p| (p.0, p.1, p.2, true))
     }
 
     // Is zombie `z` at that end of the ladder, and the ladder free there?
@@ -3207,7 +3304,7 @@ impl Survival {
         z.y = q[1];
         z.z = q[2];
         if done {
-            z.rung = ALOFT;
+            z.rung = if h.well > 0.0 { GROUNDED } else { ALOFT }; // (out of a trap door one is on the ground)
             z.z = h.deck;
         } else if !up && !h.crossing(q) && z.z <= world.stand(z.x, z.y, z.z) {
             z.rung = GROUNDED;

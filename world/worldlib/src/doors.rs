@@ -5,14 +5,15 @@
 // change when a door does. With `Doors::worked` off (the world without survival) none of this is there: every door stands open, in the
 // chunk's mesh.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 
 use crate::breakwall::WallHole;
 use crate::barn;
 use crate::gfx::Pal;
-use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
+use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HATCH, HEAD};
+use crate::roompaint;
 use crate::shapes::quad_pts;
 use crate::sites;
 use crate::survive_fortify::Fort;
@@ -190,6 +191,15 @@ impl Turned<'_> {
         quad_pts(b, p[1], p[2], p[6], p[5], inside, col);
         quad_pts(b, p[3], p[0], p[4], p[7], inside, col);
     }
+
+    // A panel on each side of the leaf, whose faces are at -half and half.
+    fn panel(&self, b: &mut Batch, s: (f64, f64), half: f64, h: (f64, f64), mats: [u8; 2], col: Color) {
+        for n in 0..2 {
+            let w = if n == 0 { -half - 0.35 } else { half + 0.35 };
+            b.mat = mats[n];
+            quad_pts(b, self.point(s.0, w, h.0), self.point(s.1, w, h.0), self.point(s.1, w, h.1), self.point(s.0, w, h.1), self.point(s.0, 0.0, h.0), col);
+        }
+    }
 }
 
 // Door `n` of a house as it stands now. `fr` is the house's frame relative to the origin of the batch.
@@ -202,11 +212,15 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
         if barn::is(h.spec.civic) {
             barn::gate(b, fr, pal, &h.spec, t, wood);
         } else {
-            sites::gate(b, fr, &h.spec, t, wood);
+            sites::gate(b, fr, pal, &h.spec, t, wood);
         }
         return;
     }
     let c = &h.cuts[d.cut];
+    if c.side == HATCH {
+        crate::bunker::draw_leaf(b, fr, pal, &h.spec, d.swing + if d.open { 0.0 } else { 0.03 * d.jolt / JOLT_TIME }, d.hp <= 0.0);
+        return;
+    }
     let len = c.hi - c.lo - 2.0;
     let broken = d.hp <= 0.0;
     let t = if broken { 0.12 } else { d.swing };
@@ -246,7 +260,10 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
     }
     let half = 0.5 * (v1 - v0) * (1.0 - e) + 1.5 * e;
     let z = (c.z0 + 0.5, c.z1 - 1.0);
-    let mats = [MAT_WOOD | faces[0], MAT_WOOD | faces[1], MAT_WOOD | into];
+    let painted = pal.rich && c.side < 0 && h.spec.civic != sites::SHED;
+    let coat = if painted { MAT_PLASTER } else { MAT_WOOD };
+    let wood = if painted { roompaint::inner_door(pal, &h.spec) } else { wood };
+    let mats = [coat | faces[0], coat | faces[1], coat | into];
     if broken {
         // what is left hangs in the hinges
         leaf.cuboid(b, (0.0, len * 0.16), (-half, half), z, mats, wood);
@@ -255,6 +272,13 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
         return;
     }
     leaf.cuboid(b, (0.0, len), (-half, half), z, mats, wood);
+    if painted {
+        // two panels; in some houses the upper one is frosted glass
+        let (lo, hi) = ((5.0, len - 9.0), (z.0 + 38.0, z.1 - 6.0));
+        let glazed = roompaint::chance(&h.spec, 0, 0.0, 7423) < 0.4 && h.spec.civic == 0;
+        leaf.panel(b, lo, half, (z.0 + 7.0, z.0 + 31.0), [mats[0], mats[1]], wood.scaled(0.84));
+        leaf.panel(b, lo, half, hi, [mats[0], mats[1]], if glazed { pal.hex(0x8e9a95) } else { wood.scaled(0.84) });
+    }
     // a knob on each side, near the free end
     let knob = [MAT_PLAIN | faces[0], MAT_PLAIN | faces[1], MAT_PLAIN | into];
     leaf.cuboid(b, (len - 7.5, len - 4.5), (-half - 2.3, half + 2.3), (z.0 + 32.0, z.0 + 35.0), knob, brass);
@@ -272,7 +296,7 @@ impl World {
         if !self.doors.worked {
             return;
         }
-        let brass = self.pal.hex(BRASS);
+        let brass = roompaint::aged(&self.pal, BRASS);
         let plank = self.pal.hex(PLANK);
         for idx in 0..self.open_slots.len() {
             let i = self.open_slots[idx];

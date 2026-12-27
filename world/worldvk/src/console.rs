@@ -30,6 +30,9 @@ const OFFERED: usize = 6; // rows of choices under the line
 
 // Where one arrives at an island's own place (worldlib's landmarks.rs), if it has it.
 fn landmark(game: &Game, word: &str) -> Option<(f64, f64, f32)> {
+    if word.eq_ignore_ascii_case("bunker") {
+        return game.world.deep.map(|d| d.before()); // (no map tells of it, and neither does the list of names)
+    }
     let net = game.world.cache.laid(&game.world.seed)?;
     named(net).iter().find(|n| n.word.eq_ignore_ascii_case(word)).map(|n| n.before)
 }
@@ -115,6 +118,14 @@ impl Console {
             if let Some((_, commands)) = self.later.take() {
                 self.script(&commands, game, day, look);
             }
+        }
+        // what a scene has the console do (stage.rs, `at T do`)
+        let wants = match game.stage.as_mut() {
+            Some(s) => std::mem::replace(&mut s.wants, Vec::new()),
+            None => return,
+        };
+        for w in wants.iter() {
+            self.script(w, game, day, look);
         }
     }
 
@@ -439,7 +450,7 @@ impl Console {
     fn outfit_cmd(&mut self, arg: &str, arg2: &str, game: &mut Game) {
         if arg.is_empty() {
             self.say(&game.ch.outfit.summary());
-            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|skin VALUE  |  outfit random  |  outfit reset");
+            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|skin|body|beard VALUE  |  outfit random  |  outfit reset");
             return;
         }
         let k = arg.to_ascii_lowercase();
@@ -648,6 +659,8 @@ impl Console {
             if let Some(p) = self.back {
                 done = game.teleport(p.0, p.1, p.2);
             }
+        } else if arg.eq_ignore_ascii_case("bunker") && !arg2.is_empty() {
+            done = game.teleport_bunker(arg2.parse::<usize>().unwrap_or(0).wrapping_sub(1)); // `tp bunker N`: under its lamp N
         } else if let Some(at) = landmark(game, arg) {
             done = game.teleport(at.0, at.1, at.2);
         } else if let (Ok(x), Ok(y)) = (arg.parse::<f64>(), arg2.parse::<f64>()) {

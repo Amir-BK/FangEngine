@@ -541,9 +541,9 @@ pub(crate) fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec
 }
 
 // What a house's outer walls are made of; None: they cannot be broken. (The airfields' buildings are made by rules of their own, sites.rs; a ship is steel,
-// and a lighthouse thick masonry.)
+// and a lighthouse thick masonry; the bunker has the hill behind its walls.)
 pub fn outer_stuff(s: &town::HouseSpec) -> Option<u8> {
-    if sites::of_sites(s.civic) || crate::ship::is(s.civic) || crate::lighthouse::is(s.civic) {
+    if sites::of_sites(s.civic) || crate::ship::is(s.civic) || crate::lighthouse::is(s.civic) || s.civic == worldgen::civic::BUNKER {
         return None;
     }
     let mat = town::wall_material(s);

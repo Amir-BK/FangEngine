@@ -15,6 +15,16 @@ pub const MIN_FLY_RPM: f32 = 315.0;
 pub const VNE_KMH: f32 = 235.0;
 pub const HOVER_COLLECTIVE: f32 = 0.50;
 
+// How fast the rotor's revolutions change, rpm per second. The turbine takes its time to get the blades moving: 8 s from standing to
+// MIN_FLY_RPM. Cut, it turns on for 17 s.
+pub fn winds_up(rpm: f32) -> f32 {
+    (14.0 + 0.25 * rpm).min(55.0)
+}
+
+pub fn winds_down(rpm: f32) -> f32 {
+    6.0 + 0.12 * rpm
+}
+
 // The lever that lifts the helicopter clear of the ground without shooting up, as raising it there stops first.
 pub const LIFT_OFF: f32 = 0.08;
 // Close to the ground a helicopter that comes down slowly along its way is let down gently: the sink it is allowed, in m/s, at a height in

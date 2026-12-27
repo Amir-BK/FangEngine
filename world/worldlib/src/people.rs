@@ -1,23 +1,23 @@
-// people - the figures of the richer look: a person who is dressed, with a face, hands and a hair cut, on the same skeleton as the old clay
-// figure (body.rs, which the plain look still draws). Every part is a grid of rows of points: the rows of a trunk, a limb or a skull, the
-// sides of a box. Faces that share a point of a grid share its normal, so a round part shades round, and a row marked as a crease (a belt,
-// a cuff, a hem) keeps one normal above and one below, so clothes have clear edges. A row follows one bone or lies between two, which is
-// what bends an elbow without folding it (fang::skin::SoftMesh).
+// people - what people wear and look like (Outfit), and the dressed zombies of the crowd, on the same skeleton as the clay figure (body.rs, which the
+// plain look draws). The player and the strangers in an outfit are planar.rs's. Of a zombie every part is a grid of rows of points: the rows of
+// a trunk, a limb or a skull, the sides of a box. Faces that share a point of a grid share its normal, so a round part shades round, and a row
+// marked as a crease (a belt, a cuff, a hem) keeps one normal above and one below, so clothes have clear edges. A row follows one bone or lies
+// between two, which is what bends an elbow without folding it (fang::skin::SoftMesh).
 //
 // The shapes and sizes are ported from ZombieGame (a private game by the same author: public/body-shapes.js, the hair and garment rows,
 // and public/zombie-look.js, the dirt and blood), laid on the Quaternius skeleton. Sizes are centimetres on a 180 cm figure, scaled by
 // `k`. Bind space: Y up, the figure faces +Z, its left side is +X, feet at y = 0.
 //
-// Two kinds of mesh come out. The player's has its colours in its vertices. The crowd's is one mesh for every zombie: its vertex bytes
-// are (region, blood, dirt, part), people.vert picks the colour of the region from the instance's four look bytes (`zombie_look`) and
-// drops the parts (hair cuts, a cap, a skirt) that this zombie does not have. So a crowd shares the posed meshes and is still many
-// different people.
+// The crowd's mesh is one for every zombie: its vertex bytes are (region, blood, dirt, part), people.vert picks the colour of the region from the
+// instance's four look bytes (`zombie_look`) and drops the parts (hair cuts, a cap, a skirt) that this zombie does not have. So a crowd shares the
+// posed meshes and is still many different people.
 
 use fang::anim::Skeleton;
 use fang::batch::{MAT_CLOTH, MAT_PLAIN, MAT_SHEEN, MAT_SKIN};
 use fang::math::{cos, sin, Vec3, PI};
 use fang::skin::SoftMesh;
 
+use crate::planar;
 use crate::rigdata::BONE_NAMES;
 
 const HIPS_TO_HEAD: f32 = 60.3;
@@ -133,6 +133,20 @@ pub const HAIR_BALD: u8 = 4;
 pub const HAIR_COUNT: u8 = 5;
 pub const HAIR_NAMES: [&str; 5] = ["Short", "Long", "Bun", "Crest", "Bald"];
 
+// Whose body it is (planar.rs).
+pub const BODY_MAN: u8 = 0;
+pub const BODY_WOMAN: u8 = 1;
+pub const BODY_COUNT: u8 = 2;
+pub const BODY_NAMES: [&str; 2] = ["Man", "Woman"];
+
+pub const BEARD_NONE: u8 = 0;
+pub const BEARD_STUBBLE: u8 = 1;
+pub const BEARD_MOUSTACHE: u8 = 2;
+pub const BEARD_SHORT: u8 = 3;
+pub const BEARD_FULL: u8 = 4;
+pub const BEARD_COUNT: u8 = 5;
+pub const BEARD_NAMES: [&str; 5] = ["None", "Stubble", "Moustache", "Short Beard", "Full Beard"];
+
 pub const HAIR_COLOR_COUNT: u8 = 6;
 pub const HAIR_COLOR_NAMES: [&str; 6] = ["Brown", "Black", "Blonde", "Auburn", "Grey", "Dark Brown"];
 const HAIR_COLORS: [[u8; 3]; 6] = [
@@ -165,6 +179,8 @@ pub struct Outfit {
     pub hair_color: u8,
     pub skin: u8,
     pub vest: u8,
+    pub body: u8,
+    pub beard: u8,
 }
 
 fn step_u8(v: u8, n: u8, dir: i32) -> u8 {
@@ -228,6 +244,8 @@ impl Outfit {
             hair_color: 0,
             skin: 0,
             vest: VEST_NONE,
+            body: BODY_MAN,
+            beard: BEARD_NONE,
         }
     }
 
@@ -242,12 +260,14 @@ impl Outfit {
             hair_color: self.hair_color % HAIR_COLOR_COUNT,
             skin: self.skin % SKIN_COUNT,
             vest: self.vest % VEST_COUNT,
+            body: self.body % BODY_COUNT,
+            beard: self.beard % BEARD_COUNT,
         }
     }
 
     // As the multiplayer server passes it on. A field more goes behind these.
     pub fn to_bytes(&self) -> Vec<u8> {
-        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin, self.vest]
+        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin, self.vest, self.body, self.beard]
     }
 
     // Whatever comes is something one can wear; None: too little of it.
@@ -256,7 +276,9 @@ impl Outfit {
             return None;
         }
         let vest = if b.len() > 8 { b[8] } else { VEST_NONE };
-        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest };
+        let body = if b.len() > 9 { b[9] } else { BODY_MAN };
+        let beard = if b.len() > 10 { b[10] } else { BEARD_NONE };
+        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest, body: body, beard: beard };
         Some(o.clamped())
     }
 
@@ -267,16 +289,25 @@ impl Outfit {
         let mut g = h.wrapping_add(0x7f4a7c15).wrapping_mul(0x85ebca6b);
         g = (g ^ (g >> 13)).wrapping_mul(0xc2b2ae35);
         g ^= g >> 16;
+        let mut k = g.wrapping_add(0x3c6ef372).wrapping_mul(0x85ebca6b);
+        k = (k ^ (k >> 13)).wrapping_mul(0xc2b2ae35);
+        k ^= k >> 16;
+        // a man or a woman, as often the one as the other; every second man is shaven
+        let woman = k & 1 == 1;
+        let hair = ((g >> 8) & 255) as u8 % HAIR_COUNT;
+        let beard = if woman || k & 2 == 0 { BEARD_NONE } else { ((k >> 8) & 255) as u8 % BEARD_COUNT };
         Outfit {
             top: (h & 255) as u8 % TOP_CHOICES,
             top_color: ((h >> 8) & 255) as u8 % TOP_COLOR_COUNT,
             pants: ((h >> 16) & 255) as u8 % PANTS_CHOICES,
             pack: ((h >> 24) & 255) as u8 % PACK_COUNT,
             hat: (g & 255) as u8 % HAT_COUNT,
-            hair: ((g >> 8) & 255) as u8 % HAIR_COUNT,
+            hair: if woman && hair == HAIR_BALD { HAIR_LONG } else { hair },
             hair_color: ((g >> 16) & 255) as u8 % HAIR_COLOR_COUNT,
             skin: ((g >> 24) & 255) as u8 % SKIN_COUNT,
             vest: VEST_NONE,
+            body: if woman { BODY_WOMAN } else { BODY_MAN },
+            beard: beard,
         }
     }
 
@@ -290,6 +321,8 @@ impl Outfit {
             "hair" => self.hair = step_u8(self.hair, HAIR_COUNT, dir),
             "hair_color" | "haircolor" => self.hair_color = step_u8(self.hair_color, HAIR_COLOR_COUNT, dir),
             "skin" => self.skin = step_u8(self.skin, SKIN_COUNT, dir),
+            "body" => self.body = step_u8(self.body, BODY_COUNT, dir),
+            "beard" => self.beard = step_u8(self.beard, BEARD_COUNT, dir),
             _ => {}
         }
     }
@@ -370,7 +403,21 @@ impl Outfit {
             }
             return Err("skin: light, fair, medium, tan, deep".to_string());
         }
-        Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, skin, random, reset".to_string())
+        if k == "body" {
+            if let Some(i) = match_name(v, &BODY_NAMES) {
+                self.body = i;
+                return Ok(format!("body: {}", BODY_NAMES[i as usize]));
+            }
+            return Err("body: man, woman".to_string());
+        }
+        if k == "beard" {
+            if let Some(i) = match_name(v, &BEARD_NAMES) {
+                self.beard = i;
+                return Ok(format!("beard: {}", BEARD_NAMES[i as usize]));
+            }
+            return Err("beard: none, stubble, moustache, short, full".to_string());
+        }
+        Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, skin, body, beard, random, reset".to_string())
     }
 
     pub fn summary(&self) -> String {
@@ -481,7 +528,7 @@ pub const PART_COLLAR: u8 = 6;
 pub const PART_SKIRT: u8 = 7;
 pub const PART_HOOD: u8 = 8;
 
-fn material(region: u8) -> u8 {
+pub fn material(region: u8) -> u8 {
     if region == R_SKIN || region == R_HAND || region == R_LIP || region == R_BELLY {
         MAT_SKIN
     } else if region == R_HAIR || region == R_LOCK || region == R_BOOT || region == R_SOLE || region == R_BELT || region == R_METAL || region == R_PACK_ACCENT {
@@ -515,11 +562,8 @@ struct Maker<'a> {
     skel: &'a Skeleton,
     mesh: SoftMesh,
     k: f32,
-    crowd: bool,
-    detail: usize, // 0 far in a crowd, 1 near in a crowd, 2 the player
+    detail: usize, // 0 far, 1 near
     height: f32,   // of the figure, for the stains
-    outfit: Outfit,
-    palette: [[u8; 3]; PLAYER_REGIONS],
 }
 
 fn spow(v: f32) -> f32 {
@@ -647,34 +691,6 @@ fn hairline(cut: u8, from_front: f32) -> f32 {
     t[6]
 }
 
-// Half sizes of the rows of a bare arm (Maker::arm's, all twelve) and of the leg in shorts (Maker::leg's from the fourth on).
-const BARE_ARM: [(f32, f32); 12] = [(0.3, 0.3), (4.4, 6.0), (4.9, 5.5), (4.4, 4.8), (3.9, 4.3), (4.0, 4.4), (4.4, 4.7), (3.8, 4.1), (3.0, 3.5), (2.9, 3.4), (2.6, 3.3), (2.3, 3.3)];
-const BARE_LEG: [(f32, f32); 10] = [(7.4, 8.0), (6.9, 7.5), (6.7, 7.3), (5.3, 5.8), (5.5, 6.2), (4.3, 4.6), (4.2, 4.5), (4.1, 4.4), (5.0, 5.6), (5.2, 6.0)];
-
-// The faces of the trunk (`strip`: the row below it; `off`: columns from the middle of the front, 0, to that of the back, 8) that are
-// bare skin round an undershirt: the arm holes, the neck and the shoulders beside the two straps.
-fn tank_top(strip: usize, off: usize, under: u8) -> u8 {
-    if (strip == 10 && off >= 3 && off <= 5) || ((strip == 11 || strip == 12) && off != 1 && off != 7) || (strip == 13 && (off == 0 || off == 8)) {
-        R_SKIN
-    } else {
-        under
-    }
-}
-
-// A vest is painted on the trunk's own faces, so it cannot flicker or poke through what is under it, and a pack's straps lie over it.
-// `under` shows at the neck and the arm holes.
-fn vest_over(strip: usize, off: usize, under: u8) -> u8 {
-    let neck = (strip >= 10 && off == 0) || (strip == 12 && off == 8);
-    let arm_hole = (strip == 10 || strip == 11) && off >= 3 && off <= 5;
-    if strip < 6 || strip > 12 || neck || arm_hole {
-        under
-    } else if strip == 9 || ((strip == 6 || strip == 7) && (off == 1 || off == 2)) {
-        R_VEST_TRIM
-    } else {
-        R_VEST
-    }
-}
-
 impl<'a> Maker<'a> {
     fn joint(&self, name: &str) -> Vec3 {
         let i = self.bone(name);
@@ -697,11 +713,6 @@ impl<'a> Maker<'a> {
 
     // The bytes and the material of a vertex.
     fn paint(&self, region: u8, part: u8, at: Vec3) -> ([u8; 4], u8) {
-        if !self.crowd {
-            let ri = if (region as usize) < PLAYER_REGIONS { region as usize } else { 0 };
-            let c = self.palette[ri];
-            return ([c[0], c[1], c[2], 255], material(region));
-        }
         // dirt climbs from the boots and lies in soft patches; blood is round the mouth, down the chest and on the hands
         let p = at * (1.0 / self.height);
         let patch = noise3(p * 9.0, 101);
@@ -921,7 +932,7 @@ impl<'a> Maker<'a> {
             (neck, 3.2, 6.8, 3.6, -9.6, b_spine2, b_spine2, 0.0, false, R_YOKE),
         ];
         let far: [usize; 8] = [0, 1, 3, 4, 7, 11, 12, 14];
-        let n = if self.detail == 2 { 16 } else if self.detail == 1 { 10 } else { 6 };
+        let n = if self.detail == 1 { 10 } else { 6 };
         let mut pick: Vec<usize> = Vec::new();
         if self.detail == 0 {
             for i in 0..8 {
@@ -938,20 +949,7 @@ impl<'a> Maker<'a> {
         let mut list: Vec<Row> = Vec::new();
         let mut regions: Vec<u8> = Vec::new();
         for i in 0..pick.len() {
-            let (j, dy, mut hw, mut zf, mut zb, bone, second, share, crease, region) = rows[pick[i]];
-            let undershirt = !self.crowd && self.outfit.top == TOP_NONE;
-            if undershirt && pick[i] >= 5 {
-                // no jacket's bulk, and no waistband that stands out
-                if pick[i] == 5 {
-                    hw = 15.0;
-                    zf = 9.5;
-                    zb = -10.9;
-                } else {
-                    hw *= 0.95;
-                    zf -= 0.4;
-                    zb *= 0.95;
-                }
-            }
+            let (j, dy, hw, zf, zb, bone, second, share, crease, region) = rows[pick[i]];
             let c = Vec3::new(j.x, j.y + dy * k, leg_z + (zf + zb) * 0.5 * k);
             let mut row = self.ring(c, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), n, hw, (zf - zb) * 0.5, bone);
             row.left = second;
@@ -967,23 +965,14 @@ impl<'a> Maker<'a> {
             list.push(row);
             if i + 1 < pick.len() {
                 for c in 0..n {
-                    // the front faces show the shirt where the jacket or vest is open, wider towards the neck
+                    // the front faces show the shirt where the jacket is open, wider towards the neck
                     let off = if c <= n / 2 { c } else { n - c };
                     let mut r = region;
-                    let open_front = self.crowd || self.outfit.top == TOP_JACKET || self.outfit.top == TOP_VEST;
-                    if open_front && (region == R_TOP || region == R_BELLY || region == R_YOKE || region == R_TRIM) && off == 0 && pick[i] >= 6 {
+                    if (region == R_TOP || region == R_BELLY || region == R_YOKE || region == R_TRIM) && off == 0 && pick[i] >= 6 {
                         r = R_SHIRT;
                     }
-                    if !self.crowd {
-                        if undershirt {
-                            r = tank_top(pick[i], off, r);
-                        }
-                        if self.outfit.vest == VEST_ON {
-                            r = vest_over(pick[i], off, r);
-                        }
-                    }
                     // a torn top of the dead bares a patch on one side, not a clean band all round
-                    if self.crowd && r == R_BELLY && (c * 10 < n || c * 10 >= n * 4) {
+                    if r == R_BELLY && (c * 10 < n || c * 10 >= n * 4) {
                         r = R_TOP;
                     }
                     regions.push(r);
@@ -993,94 +982,12 @@ impl<'a> Maker<'a> {
         self.grid(&list, true, &regions, 0, [true, true]);
     }
 
-    // What the player sees most of: the yoke and centre seams of the jacket, the belt's loops and buckle, the pockets of the jeans.
-    fn trimmings(&mut self) {
-        let k = self.k;
-        let hips = self.joint("Hips");
-        let spine = self.joint("Spine");
-        let spine1 = self.joint("Spine1");
-        let b_hips = self.bone("Hips");
-        let b_spine = self.bone("Spine");
-        let b_spine1 = self.bone("Spine1");
-        let b_lt = self.bone("LeftUpLeg");
-        let b_rt = self.bone("RightUpLeg");
-        let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        // plain shorts have no pockets and no buckle; under a vest the front of the top is not seen
-        let trousers = self.outfit.pants != PANTS_NONE;
-        let open = self.outfit.vest == VEST_NONE;
-        // the back pockets, lying on the seat (half sizes there: 15.6 wide, the back 11.2 to 12.4 behind the legs)
-        for si in 0..if trousers { 2 } else { 0 } {
-            let s = if si == 0 { 1.0f32 } else { -1.0 };
-            let corners: [(f32, f32, f32); 4] = [(2.4, -0.4, 10.8), (10.0, -0.2, 10.8), (9.2, -6.6, 11.0), (3.2, -7.4, 11.0)];
-            let mut list: Vec<Row> = Vec::new();
-            for r in 0..2 {
-                let mut p: Vec<Vec3> = Vec::new();
-                for i in 0..2 {
-                    let (x, dy, deep) = corners[if r == 0 { i } else { 3 - i }];
-                    p.push(on_trunk(x * s, hips, dy, back_z(x / 15.9, deep) - 0.75, k, leg_z));
-                }
-                let axis = on_trunk(6.0 * s, hips, -4.0, 0.0, k, leg_z);
-                list.push(Row { p: p, axis: axis, bone: b_hips, left: b_lt, right: b_rt, weight: 0.2 * (r as f32), crease: false });
-            }
-            self.grid(&list, false, &[R_STITCH], 0, [false, false]);
-        }
-        // the buckle at the front, a loop of the belt at the back and the buttons or hoodie details
-        if trousers {
-            self.panel(on_trunk(0.0, hips, 4.5, 10.0, k, leg_z), 5.6, 4.2, 1.0, b_hips, R_METAL, 0);
-            self.panel(on_trunk(0.0, hips, 4.5, -11.3, k, leg_z), 2.2, 4.6, -1.0, b_hips, R_STITCH, 0);
-        }
-        if open && (self.outfit.top == TOP_JACKET || self.outfit.top == TOP_VEST) {
-            self.panel(on_trunk(0.0, spine, 8.0, 9.3, k, leg_z), 1.2, 1.2, 1.0, b_spine, R_IRIS, 0);
-            self.panel(on_trunk(0.0, spine1, 7.0, 9.7, k, leg_z), 1.2, 1.2, 1.0, b_spine1, R_IRIS, 0);
-        }
-        if self.outfit.top == TOP_HOODIE {
-            let b_spine2 = self.bone("Spine2");
-            let spine2 = self.joint("Spine2");
-            // Front kangaroo pocket
-            if open {
-                self.panel(on_trunk(0.0, spine, 5.2, 9.5, k, leg_z), 17.5, 11.2, 1.0, b_spine, R_SEAM, 0);
-                self.panel(on_trunk(0.0, spine, 9.8, 9.7, k, leg_z), 15.0, 1.4, 1.0, b_spine, R_YOKE, 0);
-            }
-            // Drawstrings hanging from the collar; over a vest only their ends at the neck show
-            let (middle, long) = if open { (6.0, 10.5) } else { (8.6, 5.3) };
-            self.panel(on_trunk(-2.6, spine2, middle, 10.2, k, leg_z), 0.9, long, 1.0, b_spine2, R_SHIRT, 0);
-            self.panel(on_trunk(2.6, spine2, middle, 10.2, k, leg_z), 0.9, long, 1.0, b_spine2, R_SHIRT, 0);
-        }
-        if open && self.outfit.top == TOP_VEST {
-            let b_spine2 = self.bone("Spine2");
-            let spine2 = self.joint("Spine2");
-            // Twin chest pockets on the vest
-            self.panel(on_trunk(-8.2, spine2, 1.8, 10.3, k, leg_z), 6.2, 6.0, 1.0, b_spine2, R_SEAM, 0);
-            self.panel(on_trunk(8.2, spine2, 1.8, 10.3, k, leg_z), 6.2, 6.0, 1.0, b_spine2, R_SEAM, 0);
-            self.panel(on_trunk(-8.2, spine2, 4.0, 10.5, k, leg_z), 6.4, 1.6, 1.0, b_spine2, R_YOKE, 0);
-            self.panel(on_trunk(8.2, spine2, 4.0, 10.5, k, leg_z), 6.4, 1.6, 1.0, b_spine2, R_YOKE, 0);
-        }
-    }
-
-    // 3D outer-thigh cargo pockets for PANTS_CARGO.
-    fn cargo_pockets(&mut self) {
-        let k = self.k;
-        for si in 0..2 {
-            let s = if si == 0 { 1.0f32 } else { -1.0 };
-            let (l1, l2) = if si == 0 { ("LeftUpLeg", "LeftLeg") } else { ("RightUpLeg", "RightLeg") };
-            let b1 = self.bone(l1);
-            let hip = self.joint(l1);
-            let knee = self.joint(l2);
-            let top = hip + (knee - hip) * 0.36 + Vec3::new(s * 7.8 * k, 0.0, 0.0);
-            let bot = hip + (knee - hip) * 0.68 + Vec3::new(s * 7.6 * k, 0.0, 0.0);
-            self.tube(top, bot, 4, 3.2, 9.6, 3.4, 10.0, b1, R_STITCH, 0, [true, true]);
-            let flap_top = top + Vec3::new(s * 0.5 * k, 0.6 * k, 0.0);
-            let flap_bot = top + (bot - top) * 0.25 + Vec3::new(s * 0.6 * k, 0.0, 0.0);
-            self.tube(flap_top, flap_bot, 4, 3.0, 10.2, 3.0, 10.2, b1, R_THIGH, 0, [true, true]);
-        }
-    }
-
     // A collar that stands round the back and sides of the neck and folds out, open at the throat.
     fn collar(&mut self) {
         let neck = self.joint("Neck");
         let b = self.bone("Spine2");
         let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        let n = if self.detail == 2 { 16 } else { 10 };
+        let n = 10;
         // (dy above the neck joint, half width, front, back): the jacket's collar up and folded out, the shirt's standing inside it
         let rows: [(f32, f32, f32, f32); 3] = [(0.6, 9.6, 6.0, -11.6), (5.4, 7.2, 4.4, -10.4), (2.4, 10.2, 7.0, -13.0)];
         let inner: [(f32, f32, f32, f32); 2] = [(3.0, 7.4, 4.0, -10.3), (8.0, 6.3, 3.0, -9.0)];
@@ -1115,7 +1022,7 @@ impl<'a> Maker<'a> {
         let b_spine2 = self.bone("Spine2");
         let b_neck = self.bone("Neck");
         let b_head = self.bone("Head");
-        let n = if self.detail == 2 { 12 } else if self.detail == 1 { 8 } else { 5 };
+        let n = if self.detail == 1 { 8 } else { 5 };
         let x = Vec3::new(1.0, 0.0, 0.0);
         let z = Vec3::new(0.0, 0.0, 1.0);
         let rows = [
@@ -1148,7 +1055,7 @@ impl<'a> Maker<'a> {
 
     fn head(&mut self) {
         let b = self.bone("Head");
-        let n = if self.detail == 2 { 18 } else if self.detail == 1 { 10 } else { 7 };
+        let n = if self.detail == 1 { 10 } else { 7 };
         let heights: [f32; 8] = [-1.5, 2.5, 7.0, 12.0, 17.5, 21.5, 24.0, 25.4];
         let far: [f32; 5] = [-1.5, 4.0, 14.0, 21.5, 25.0];
         let mut list: Vec<Row> = Vec::new();
@@ -1168,39 +1075,33 @@ impl<'a> Maker<'a> {
     // Eyes, brows, nose, mouth and ears. A zombie's eyes sit in dark hollows with a pale speck, and its mouth hangs open.
     fn face(&mut self, n: usize) {
         let b = self.bone("Head");
-        let dead = self.crowd;
         for si in 0..2 {
             let s = if si == 0 { 1.0f32 } else { -1.0 };
             let x = 4.3 * s;
             let z = self.face_z(x, 11.0, n);
             let c = self.skull(11.0) + self.cm(x, 0.0, z + 0.25);
-            if dead {
-                self.panel(c, 4.8, 3.4, 1.0, b, R_DARK, 0);
-                if self.detail > 0 {
-                    self.panel(c + self.cm(-0.3 * s, -0.2, 0.25), 1.8, 1.4, 1.0, b, R_EYE, 0);
-                }
-            } else {
-                self.panel(c, 3.8, 2.4, 1.0, b, R_EYE, 0);
-                self.panel(c + self.cm(-0.25 * s, 0.0, 0.2), 1.9, 2.4, 1.0, b, R_IRIS, 0);
+            self.panel(c, 4.8, 3.4, 1.0, b, R_DARK, 0);
+            if self.detail > 0 {
+                self.panel(c + self.cm(-0.3 * s, -0.2, 0.25), 1.8, 1.4, 1.0, b, R_EYE, 0);
             }
             if self.detail == 0 {
                 continue;
             }
-            // the brows: a bar each, lower in the middle for the dead
+            // the brows: a bar each, lower in the middle
             let bz = self.face_z(x, 14.0, n) + 0.55;
-            let tilt = if dead { 0.9 } else { -0.35 };
+            let tilt = 0.9;
             let inner = self.skull(14.1) + self.cm(1.9 * s, -tilt * 0.5, self.face_z(1.9, 14.0, n) + 0.55);
             let outer = self.skull(14.1) + self.cm(6.9 * s, tilt * 0.5, bz);
             let up = self.cm(0.0, 1.05, 0.0);
-            self.plate([inner, outer, outer + up, inner + up], Vec3::new(0.0, 0.1, 1.0), b, if dead { R_DARK } else { R_HAIR }, 0);
+            self.plate([inner, outer, outer + up, inner + up], Vec3::new(0.0, 0.1, 1.0), b, R_DARK, 0);
             // the ears
             let (hw, _hd, _back) = skull_at(10.0);
             let e = self.skull(10.0) + self.cm(s * (hw + 0.5), -2.8, -1.0);
-            self.tube(e, e + self.cm(0.6 * s, 5.4, -0.6), if self.detail == 2 { 6 } else { 4 }, 2.0, 3.2, 2.6, 4.8, b, R_SKIN, 0, [true, true]);
+            self.tube(e, e + self.cm(0.6 * s, 5.4, -0.6), 4, 2.0, 3.2, 2.6, 4.8, b, R_SKIN, 0, [true, true]);
         }
         if self.detail == 0 {
             let c = self.skull(3.4) + self.cm(0.0, 0.0, self.face_z(0.0, 3.4, n) + 0.3);
-            self.panel(c, 5.0, if dead { 2.4 } else { 1.2 }, 1.0, b, R_DARK, 0);
+            self.panel(c, 5.0, 2.4, 1.0, b, R_DARK, 0);
             return;
         }
         // the nose: a ridge from between the eyes to a tip, and its two sides
@@ -1215,23 +1116,17 @@ impl<'a> Maker<'a> {
         }
         // the mouth
         let mz = self.face_z(0.0, 3.0, n) + 0.3;
-        if dead {
-            let c = self.skull(2.8) + self.cm(0.0, 0.0, mz);
-            self.panel(c, 5.6, 2.8, 1.0, b, R_DARK, 0);
-            self.panel(c + self.cm(0.6, 0.8, 0.2), 3.0, 0.8, 1.0, b, R_EYE, 0); // bared teeth
-        } else {
-            let c = self.skull(3.2) + self.cm(0.0, 0.0, mz);
-            self.panel(c, 5.0, 0.8, 1.0, b, R_DARK, 0);
-            self.panel(c + self.cm(0.0, -0.95, 0.05), 3.8, 1.1, 1.0, b, R_LIP, 0);
-        }
+        let c = self.skull(2.8) + self.cm(0.0, 0.0, mz);
+        self.panel(c, 5.6, 2.8, 1.0, b, R_DARK, 0);
+        self.panel(c + self.cm(0.6, 0.8, 0.2), 3.0, 0.8, 1.0, b, R_EYE, 0); // bared teeth
     }
 
     // A hair cut: a shell over the skull from the crown down to the cut's hairline, in flat locks of uneven thickness.
     fn hair(&mut self, cut: u8, part: u8, grow: f32) {
         let b = self.bone("Head");
-        // as many sides as the skull has at this detail (the player's aside): flats that do not line up with it show scalp
-        let n = if self.detail == 2 { 16 } else if self.detail == 1 { 10 } else { 7 };
-        let steps = if self.detail == 2 { 6 } else if self.detail == 1 { 4 } else { 3 };
+        // as many sides as the skull has at this detail : flats that do not line up with it show scalp
+        let n = if self.detail == 1 { 10 } else { 7 };
+        let steps = if self.detail == 1 { 4 } else { 3 };
         let step = 2.0 * PI / (n as f32);
         let crown = 26.4 + grow * 0.6; // clear of the skull's top, 25.4
         let mut list: Vec<Row> = Vec::new();
@@ -1252,35 +1147,25 @@ impl<'a> Maker<'a> {
                 }
                 // every other lock hangs lower, more so on the dead
                 let lock = if j % 2 == 0 { 1.0f32 } else { -1.0 };
-                let wild = if self.crowd { 1.8 } else { 0.9 };
+                let wild = 1.8;
                 let low = hairline(cut, from_front) - lock * if cut == PART_CREST { 0.0 } else { wild };
-                // Two rings close to the crown, so that no flat face cuts into the round of the skull. The crowd's coarse shells
-                // also need one where the skull is widest: a straight face from the crown to the nape would run inside it.
-                let second = if low > 20.0 { (25.0 + low) * 0.5 } else { 21.0 };
-                let h = if self.detail == 2 {
-                    if i == 1 {
-                        25.0
-                    } else {
-                        second + (low - second) * ((i - 2) as f32) / ((steps - 2) as f32)
-                    }
+                // the coarse shells need a ring where the skull is widest: a straight face from the crown to the nape would run inside it
+                let upper = if self.detail == 0 { 23.0 } else { 21.0 };
+                let h = if i == steps {
+                    low
+                } else if i == steps - 1 {
+                    if low < 11.0 { 13.0 } else { (upper + low) * 0.5 }
+                } else if i == 1 && self.detail == 1 {
+                    25.0
                 } else {
-                    let upper = if self.detail == 0 { 23.0 } else { 21.0 };
-                    if i == steps {
-                        low
-                    } else if i == steps - 1 {
-                        if low < 11.0 { 13.0 } else { (upper + low) * 0.5 }
-                    } else if i == 1 && self.detail == 1 {
-                        25.0
-                    } else {
-                        upper
-                    }
+                    upper
                 };
                 let (hw, hd, back) = skull_at(h.min(24.6));
                 let tuft = if cut == PART_CREST || self.detail == 0 { 0.0 } else { (hash3(i as i32, j as i32, 7, 9) - 0.35) * 1.5 };
                 let thick = grow * (1.0 - 0.3 * t * t) + 0.25 + tuft;
                 // a fringe swept to one side: the front is not the same on the left and the right
                 let sweep = if from_front < 50.0 && i == steps && cut != PART_CREST { 1.0 + 0.8 * cos(a) } else { 0.0 };
-                let least = if self.crowd { 1.2 } else { 0.5 };
+                let least = 1.2;
                 let (x, mut z) = ring_point(j, n, hw + thick.max(least), hd + thick.max(least));
                 if z < 0.0 {
                     z += back;
@@ -1313,15 +1198,14 @@ impl<'a> Maker<'a> {
                     Row { p: vec![list[i].p[j], list[i].p[d]], axis: list[i].axis, bone: list[i].bone, left: list[i].left, right: list[i].right, weight: list[i].weight, crease: false },
                     Row { p: vec![list[i + 1].p[j], list[i + 1].p[d]], axis: list[i + 1].axis, bone: list[i + 1].bone, left: list[i + 1].left, right: list[i + 1].right, weight: list[i + 1].weight, crease: false },
                 ];
-                let light = self.detail == 2 && i > 0 && (j * 5) % 7 < 2;
-                self.grid(&one, false, &[if light { R_LOCK } else { R_HAIR }], part, [false, false]);
+                self.grid(&one, false, &[R_HAIR], part, [false, false]);
             }
         }
     }
 
     fn bun(&mut self) {
         let b = self.bone("Head");
-        let n = if self.detail == 2 { 10 } else if self.detail == 1 { 8 } else { 5 };
+        let n = if self.detail == 1 { 8 } else { 5 };
         let c = self.skull(18.0) + self.cm(0.0, 0.0, -14.0);
         let x = Vec3::new(1.0, 0.0, 0.0);
         let y = Vec3::new(0.0, 1.0, 0.0);
@@ -1353,7 +1237,7 @@ impl<'a> Maker<'a> {
 
     fn cap(&mut self) {
         let b = self.bone("Head");
-        let n = if self.detail == 2 { 16 } else if self.detail == 1 { 10 } else { 7 };
+        let n = if self.detail == 1 { 10 } else { 7 };
         let mut list: Vec<Row> = Vec::new();
         let heights: [f32; 4] = [28.4, 26.0, 21.0, 16.8];
         for i in 0..4 {
@@ -1362,97 +1246,23 @@ impl<'a> Maker<'a> {
             }
             let h = heights[i];
             let (hw, hd, _back) = skull_at(h.min(24.6));
-            let grow = if self.detail == 2 {
-                if i == 0 { -2.2 } else if i == 1 { 1.4 } else { 2.2 }
-            } else {
-                if i == 0 { -1.8 } else if i == 1 { 2.4 } else { 3.5 }
-            };
+            let grow = if i == 0 { -1.8 } else if i == 1 { 2.4 } else { 3.5 };
             list.push(self.ring(self.skull(h), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), n, hw + grow, hd + grow, b));
         }
         self.grid(&list, true, &[R_CAP], PART_CAP, [true, false]);
         // the peak, seen from above and below
         let (_hw, hd, _back) = skull_at(17.0);
         let brim = self.skull(17.4);
-        if self.detail == 2 {
-            // Crisp curved visor brim for the player
-            let p_l = [brim + self.cm(-9.4, 0.0, hd * 0.68), brim + self.cm(-7.6, -1.2, hd + 9.2), brim + self.cm(0.0, -0.3, hd + 11.2), brim + self.cm(0.0, 0.2, hd * 0.82)];
-            let p_r = [brim + self.cm(0.0, 0.2, hd * 0.82), brim + self.cm(0.0, -0.3, hd + 11.2), brim + self.cm(7.6, -1.2, hd + 9.2), brim + self.cm(9.4, 0.0, hd * 0.68)];
-            self.plate(p_l, Vec3::new(-0.15, 1.0, 0.1), b, R_HAT_TRIM, PART_CAP);
-            self.plate(p_l, Vec3::new(0.0, -1.0, 0.0), b, R_HAT_TRIM, PART_CAP);
-            self.plate(p_r, Vec3::new(0.15, 1.0, 0.1), b, R_HAT_TRIM, PART_CAP);
-            self.plate(p_r, Vec3::new(0.0, -1.0, 0.0), b, R_HAT_TRIM, PART_CAP);
-            // Crown button
-            let top = self.skull(28.4);
-            self.tube(top, top + self.cm(0.0, 0.9, 0.0), 6, 2.0, 2.0, 1.6, 1.6, b, R_HAT_TRIM, PART_CAP, [false, true]);
-        } else {
-            let p = [brim + self.cm(-8.6, 0.0, hd * 0.75), brim + self.cm(-6.4, -0.7, hd + 8.0), brim + self.cm(6.4, -0.7, hd + 8.0), brim + self.cm(8.6, 0.0, hd * 0.75)];
-            self.plate(p, Vec3::new(0.0, 1.0, 0.1), b, R_CAP, PART_CAP);
-            self.plate(p, Vec3::new(0.0, -1.0, 0.0), b, R_CAP, PART_CAP);
-        }
-    }
-
-    // Snug knitted beanie with folded ribbed cuff.
-    fn beanie(&mut self) {
-        let b = self.bone("Head");
-        let n = 16;
-        let x = Vec3::new(1.0, 0.0, 0.0);
-        let z = Vec3::new(0.0, 0.0, 1.0);
-        let rows_spec: [(f32, f32, bool, u8); 6] = [
-            (28.4, -0.6, false, R_CAP),
-            (26.2, 1.8, false, R_CAP),
-            (21.8, 2.6, false, R_CAP),
-            (18.6, 3.0, true, R_HAT_TRIM),
-            (18.3, 3.9, true, R_HAT_TRIM),
-            (14.8, 3.6, true, R_HAT_TRIM),
-        ];
-        let mut list: Vec<Row> = Vec::new();
-        let mut regions: Vec<u8> = Vec::new();
-        for i in 0..rows_spec.len() {
-            let (h, grow, crease, reg) = rows_spec[i];
-            let (hw, hd, _back) = skull_at(h.min(24.6));
-            let mut r = self.ring(self.skull(h), x, z, n, hw + grow, hd + grow, b);
-            r.crease = crease;
-            list.push(r);
-            if i + 1 < rows_spec.len() {
-                regions.push(reg);
-            }
-        }
-        self.grid(&list, true, &regions, 0, [true, false]);
-    }
-
-    // Wide-brimmed boonie hat with hatband.
-    fn boonie(&mut self) {
-        let b = self.bone("Head");
-        let n = 16;
-        let x = Vec3::new(1.0, 0.0, 0.0);
-        let z = Vec3::new(0.0, 0.0, 1.0);
-        let (hw, hd, _back) = skull_at(18.5);
-        let mut r0 = self.ring(self.skull(29.0), x, z, n, hw + 0.8, hd + 0.8, b);
-        r0.crease = true;
-        let mut r1 = self.ring(self.skull(27.8), x, z, n, hw + 1.8, hd + 1.8, b);
-        r1.crease = true;
-        let mut r2 = self.ring(self.skull(21.2), x, z, n, hw + 2.2, hd + 2.2, b);
-        r2.crease = true;
-        let mut r3 = self.ring(self.skull(18.6), x, z, n, hw + 2.6, hd + 2.6, b);
-        r3.crease = true;
-        let mut r4 = self.ring(self.skull(18.0), x, z, n, hw + 10.6, hd + 10.8, b);
-        r4.crease = true;
-        let mut r5 = self.ring(self.skull(16.6), x, z, n, hw + 11.4, hd + 11.6, b);
-        r5.crease = true;
-        self.grid(&[r0, r1, r2, r3, r4, r5], true, &[R_CAP, R_CAP, R_HAT_TRIM, R_CAP, R_CAP], 0, [true, false]);
-        // Underside of the brim so looking up shows no gap
-        let mut u0 = self.ring(self.skull(18.5), x, z, n, hw + 2.5, hd + 2.5, b);
-        u0.axis = self.skull(25.0);
-        let mut u1 = self.ring(self.skull(16.4), x, z, n, hw + 11.2, hd + 11.4, b);
-        u1.axis = self.skull(25.0);
-        self.grid(&[u0, u1], true, &[R_HAT_TRIM], 0, [false, false]);
+        let p = [brim + self.cm(-8.6, 0.0, hd * 0.75), brim + self.cm(-6.4, -0.7, hd + 8.0), brim + self.cm(6.4, -0.7, hd + 8.0), brim + self.cm(8.6, 0.0, hd * 0.75)];
+        self.plate(p, Vec3::new(0.0, 1.0, 0.1), b, R_CAP, PART_CAP);
+        self.plate(p, Vec3::new(0.0, -1.0, 0.0), b, R_CAP, PART_CAP);
     }
 
     // A hood lying on the upper back.
     fn hood(&mut self, part: u8) {
         let neck = self.joint("Neck");
         let b = self.bone("Spine2");
-        let n = if self.detail == 2 { 12 } else if self.detail == 1 { 10 } else { 6 };
+        let n = if self.detail == 1 { 10 } else { 6 };
         let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
         let x = Vec3::new(1.0, 0.0, 0.0);
         let z = Vec3::new(0.0, 0.0, 1.0);
@@ -1462,263 +1272,6 @@ impl<'a> Maker<'a> {
         let tip = Vec3::new(neck.x, neck.y - 10.0 * k, leg_z - 14.8 * k);
         let rows = [self.ring(top, x, z, n, 7.6, 3.4, b), self.ring(back, x, z, n, 12.6, 5.8, b), self.ring(tip, x, z, n, 8.6, 3.6, b)];
         self.grid(&rows, true, &[R_TOP, R_SEAM], part, [true, true]);
-    }
-
-    // ---- 3D backpacks -------------------------------------------------------------------------------------------------------
-
-    // Contoured left and right shoulder straps curving over the shoulders, with optional sternum strap and hip belt.
-    fn pack_straps(&mut self, sternum: bool, hip_belt: bool) {
-        let k = self.k;
-        let hips = self.joint("Hips");
-        let spine = self.joint("Spine");
-        let spine1 = self.joint("Spine1");
-        let spine2 = self.joint("Spine2");
-        let neck = self.joint("Neck");
-        let b_hips = self.bone("Hips");
-        let b_spine = self.bone("Spine");
-        let b_spine1 = self.bone("Spine1");
-        let b_spine2 = self.bone("Spine2");
-        let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        let x_ax = Vec3::new(1.0, 0.0, 0.0);
-        let y_ax = Vec3::new(0.0, 1.0, 0.0);
-        let z_ax = Vec3::new(0.0, 0.0, 1.0);
-        for si in 0..2 {
-            let s = if si == 0 { 1.0f32 } else { -1.0 };
-            let pts: [(Vec3, usize, usize, f32, Vec3, f32, f32); 6] = [
-                (on_trunk(10.8 * s, spine2, 2.0, -16.8, k, leg_z), b_spine2, b_spine2, 0.0, z_ax, 2.3, 1.0),
-                (on_trunk(11.4 * s, neck, -1.8, -12.6, k, leg_z), b_spine2, b_spine2, 0.0, z_ax, 2.4, 1.1),
-                (on_trunk(11.2 * s, neck, -1.0, -1.0, k, leg_z), b_spine2, b_spine2, 0.0, y_ax, 2.6, 1.1),
-                (on_trunk(10.8 * s, spine2, 6.0, 10.6, k, leg_z), b_spine2, b_spine2, 0.0, z_ax, 2.6, 1.1),
-                (on_trunk(10.6 * s, spine1, 3.0, 10.3, k, leg_z), b_spine1, b_spine2, 0.3, z_ax, 2.3, 1.0),
-                (on_trunk(11.4 * s, spine, 5.2, 9.8, k, leg_z), b_spine, b_spine1, 0.25, z_ax, 2.1, 0.9),
-            ];
-            let mut rows: Vec<Row> = Vec::new();
-            for i in 0..pts.len() {
-                let (c, bone, second, share, depth, hw, hd) = pts[i];
-                let mut r = self.ring(c, x_ax, depth, 6, hw, hd, bone);
-                r.left = second;
-                r.right = second;
-                r.weight = share;
-                rows.push(r);
-            }
-            self.grid(&rows, true, &[R_PACK_STRAP], 0, [true, true]);
-            // Under-arm return strap back to lower pack
-            let ua0 = on_trunk(11.6 * s, spine, 5.2, 8.8, k, leg_z);
-            let ua1 = on_trunk(15.2 * s, spine, 4.6, -2.0, k, leg_z);
-            let ua2 = on_trunk(12.2 * s, spine, 4.2, -13.6, k, leg_z);
-            let mut urows: Vec<Row> = Vec::new();
-            let ua_pts = [(ua0, b_spine), (ua1, b_spine), (ua2, b_spine)];
-            for i in 0..ua_pts.len() {
-                let r = self.ring(ua_pts[i].0, y_ax, x_ax, 6, 1.4, 0.9, ua_pts[i].1);
-                urows.push(r);
-            }
-            self.grid(&urows, true, &[R_PACK_STRAP], 0, [true, true]);
-        }
-        if sternum {
-            let a = on_trunk(-10.8, spine2, 2.8, 10.7, k, leg_z);
-            let b = on_trunk(10.8, spine2, 2.8, 10.7, k, leg_z);
-            self.tube(a, b, 6, 1.6, 2.2, 1.6, 2.2, b_spine2, R_PACK_STRAP, 0, [true, true]);
-            self.panel(on_trunk(0.0, spine2, 2.8, 12.0, k, leg_z), 3.4, 2.8, 1.0, b_spine2, R_METAL, 0);
-        }
-        if hip_belt {
-            let c0 = Vec3::new(hips.x, hips.y + 4.4 * k, leg_z - 1.2 * k);
-            let c1 = Vec3::new(hips.x, hips.y + 9.2 * k, leg_z - 1.2 * k);
-            let r0 = self.ring(c0, x_ax, z_ax, 12, 17.6, 13.0, b_hips);
-            let mut r1 = self.ring(c1, x_ax, z_ax, 12, 17.2, 12.6, b_hips);
-            r1.left = b_spine;
-            r1.right = b_spine;
-            r1.weight = 0.35;
-            self.grid(&[r0, r1], true, &[R_PACK_STRAP], 0, [false, false]);
-            // Thick outer rim cap for belt thickness
-            self.panel(on_trunk(0.0, hips, 6.8, 11.9, k, leg_z), 5.6, 4.4, 1.0, b_hips, R_METAL, 0);
-        }
-    }
-
-    // Rounded teardrop canvas daypack with suede bottom boot, front pouch, zip welt and grab loop.
-    fn daypack(&mut self) {
-        let k = self.k;
-        let spine1 = self.joint("Spine1");
-        let spine2 = self.joint("Spine2");
-        let b_s1 = self.bone("Spine1");
-        let b_s2 = self.bone("Spine2");
-        let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        let x_ax = Vec3::new(1.0, 0.0, 0.0);
-        let z_ax = Vec3::new(0.0, 0.0, 1.0);
-        let rows_spec: [(Vec3, f32, f32, f32, usize, usize, f32, bool, u8); 5] = [
-            (spine1, -7.2, -19.2, 11.8, b_s1, b_s1, 0.0, true, R_PACK_ACCENT),
-            (spine1, -1.0, -21.4, 14.0, b_s1, b_s2, 0.25, true, R_PACK_MAIN),
-            (spine2, 0.8, -22.2, 13.6, b_s2, b_s2, 0.0, false, R_PACK_MAIN),
-            (spine2, 7.6, -21.2, 11.4, b_s2, b_s2, 0.0, true, R_PACK_MAIN),
-            (spine2, 10.6, -19.6, 8.2, b_s2, b_s2, 0.0, true, R_PACK_MAIN),
-        ];
-        let mut list: Vec<Row> = Vec::new();
-        let mut regs: Vec<u8> = Vec::new();
-        for i in 0..rows_spec.len() {
-            let (j, dy, zc, hw, bone, sec, sh, crease, reg) = rows_spec[i];
-            let hd = (-zc - 14.2).max(4.4);
-            let c = Vec3::new(j.x, j.y + dy * k, leg_z + (zc + hd * 0.3) * k);
-            let mut r = self.ring(c, x_ax, z_ax, 10, hw, hd, bone);
-            r.left = sec;
-            r.right = sec;
-            r.weight = sh;
-            r.crease = crease;
-            list.push(r);
-            if i + 1 < rows_spec.len() {
-                regs.push(reg);
-            }
-        }
-        self.grid(&list, true, &regs, 0, [true, true]);
-        // Raised front zippered pouch
-        let p0 = on_trunk(0.0, spine1, -5.0, -27.2, k, leg_z);
-        let p1 = on_trunk(0.0, spine2, -1.0, -28.0, k, leg_z);
-        let p2 = on_trunk(0.0, spine2, 2.0, -26.8, k, leg_z);
-        let pr = [self.ring(p0, x_ax, z_ax, 8, 9.6, 3.0, b_s1), self.ring(p1, x_ax, z_ax, 8, 10.0, 3.4, b_s2), self.ring(p2, x_ax, z_ax, 8, 8.8, 2.6, b_s2)];
-        self.grid(&pr, true, &[R_PACK_MAIN, R_PACK_ACCENT], 0, [true, true]);
-        // Zipper welt & pull tab
-        self.panel(on_trunk(0.0, spine2, 1.0, -29.8, k, leg_z), 16.0, 1.2, -1.0, b_s2, R_PACK_STRAP, 0);
-        self.panel(on_trunk(3.0, spine2, 0.2, -30.2, k, leg_z), 1.6, 2.4, -1.0, b_s2, R_METAL, 0);
-        // Top grab loop
-        self.tube(on_trunk(-3.2, spine2, 10.8, -17.6, k, leg_z), on_trunk(3.2, spine2, 10.8, -17.6, k, leg_z), 6, 1.6, 1.8, 1.6, 1.8, b_s2, R_PACK_STRAP, 0, [true, true]);
-        self.pack_straps(false, false);
-    }
-
-    // Waxed canvas bushcraft field pack with top flap, twin leather straps, side pockets and bedroll underneath.
-    fn field_pack(&mut self) {
-        let k = self.k;
-        let spine = self.joint("Spine");
-        let spine1 = self.joint("Spine1");
-        let spine2 = self.joint("Spine2");
-        let b_s = self.bone("Spine");
-        let b_s1 = self.bone("Spine1");
-        let b_s2 = self.bone("Spine2");
-        let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        let x_ax = Vec3::new(1.0, 0.0, 0.0);
-        let z_ax = Vec3::new(0.0, 0.0, 1.0);
-        // Main waxed canvas body
-        let r0 = self.ring(on_trunk(0.0, spine, 2.0, -20.8, k, leg_z), x_ax, z_ax, 10, 15.2, 8.6, b_s);
-        let mut r1 = self.ring(on_trunk(0.0, spine1, 1.5, -22.8, k, leg_z), x_ax, z_ax, 10, 16.0, 9.6, b_s1);
-        r1.left = b_s2;
-        r1.right = b_s2;
-        r1.weight = 0.25;
-        let mut r2 = self.ring(on_trunk(0.0, spine2, 5.2, -23.0, k, leg_z), x_ax, z_ax, 10, 15.6, 9.2, b_s2);
-        r2.crease = true;
-        let mut r3 = self.ring(on_trunk(0.0, spine2, 9.6, -22.4, k, leg_z), x_ax, z_ax, 10, 15.8, 9.4, b_s2);
-        r3.crease = true;
-        let r4 = self.ring(on_trunk(0.0, spine2, 11.4, -21.2, k, leg_z), x_ax, z_ax, 10, 14.2, 8.0, b_s2);
-        self.grid(&[r0, r1, r2, r3, r4], true, &[R_PACK_MAIN, R_PACK_MAIN, R_PACK_ACCENT, R_PACK_ACCENT], 0, [true, true]);
-        // Twin vertical leather straps & brass buckles
-        for si in 0..2 {
-            let s = if si == 0 { 1.0f32 } else { -1.0 };
-            let sa = on_trunk(7.4 * s, spine, 3.0, -30.2, k, leg_z);
-            let sb = on_trunk(7.4 * s, spine2, 9.2, -31.8, k, leg_z);
-            self.tube(sa, sb, 6, 2.2, 1.2, 2.2, 1.2, b_s2, R_PACK_ACCENT, 0, [true, true]);
-            self.panel(on_trunk(7.4 * s, spine1, 1.8, -32.2, k, leg_z), 2.8, 2.4, -1.0, b_s1, R_METAL, 0);
-            // Side bellow pockets
-            let pa = on_trunk(17.8 * s, spine, 4.0, -21.4, k, leg_z);
-            let pb = on_trunk(17.8 * s, spine2, 3.6, -22.4, k, leg_z);
-            self.tube(pa, pb, 8, 5.2, 10.6, 5.0, 10.2, b_s1, R_PACK_MAIN, 0, [true, true]);
-        }
-        // Horizontal rolled bedroll strapped underneath
-        self.tube(on_trunk(-16.0, spine, -1.2, -21.4, k, leg_z), on_trunk(16.0, spine, -1.2, -21.4, k, leg_z), 10, 9.6, 9.6, 9.6, 9.6, b_s, R_PACK_ROLL, 0, [true, true]);
-        for si in 0..2 {
-            let s = if si == 0 { 1.0f32 } else { -1.0 };
-            self.tube(on_trunk(7.4 * s - 1.1, spine, -1.2, -21.4, k, leg_z), on_trunk(7.4 * s + 1.1, spine, -1.2, -21.4, k, leg_z), 10, 10.4, 10.4, 10.4, 10.4, b_s, R_PACK_STRAP, 0, [false, false]);
-        }
-        self.pack_straps(true, false);
-    }
-
-    // Tall alpine hiking expedition pack with top brain, sleeping mat, twin side pouches, canteen top and hip belt.
-    fn hiking_pack(&mut self) {
-        let k = self.k;
-        let spine = self.joint("Spine");
-        let spine1 = self.joint("Spine1");
-        let spine2 = self.joint("Spine2");
-        let neck = self.joint("Neck");
-        let b_s = self.bone("Spine");
-        let b_s1 = self.bone("Spine1");
-        let b_s2 = self.bone("Spine2");
-        let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        let x_ax = Vec3::new(1.0, 0.0, 0.0);
-        let z_ax = Vec3::new(0.0, 0.0, 1.0);
-        // Tall tapered pack rising to neck height
-        let r0 = self.ring(on_trunk(0.0, spine, 1.0, -22.2, k, leg_z), x_ax, z_ax, 10, 14.8, 10.0, b_s);
-        let mut r1 = self.ring(on_trunk(0.0, spine1, 2.0, -24.8, k, leg_z), x_ax, z_ax, 10, 16.4, 11.4, b_s1);
-        r1.left = b_s2;
-        r1.right = b_s2;
-        r1.weight = 0.25;
-        let mut r2 = self.ring(on_trunk(0.0, spine2, 6.0, -25.4, k, leg_z), x_ax, z_ax, 10, 16.8, 11.8, b_s2);
-        r2.crease = true;
-        let mut r3 = self.ring(on_trunk(0.0, neck, 1.8, -24.8, k, leg_z), x_ax, z_ax, 10, 16.2, 11.0, b_s2);
-        r3.crease = true;
-        let r4 = self.ring(on_trunk(0.0, neck, 6.2, -23.4, k, leg_z), x_ax, z_ax, 10, 15.0, 9.6, b_s2);
-        self.grid(&[r0, r1, r2, r3, r4], true, &[R_PACK_ACCENT, R_PACK_MAIN, R_PACK_MAIN, R_PACK_ACCENT], 0, [true, true]);
-        // Horizontal sleeping mat across the top with cinch straps
-        self.tube(on_trunk(-17.8, neck, 8.2, -22.8, k, leg_z), on_trunk(17.8, neck, 8.2, -22.8, k, leg_z), 10, 10.8, 10.8, 10.8, 10.8, b_s2, R_PACK_ROLL, 0, [true, true]);
-        for si in 0..2 {
-            let s = if si == 0 { 1.0f32 } else { -1.0 };
-            self.tube(on_trunk(8.5 * s - 1.2, neck, 8.2, -22.8, k, leg_z), on_trunk(8.5 * s + 1.2, neck, 8.2, -22.8, k, leg_z), 10, 11.5, 11.5, 11.5, 11.5, b_s2, R_PACK_STRAP, 0, [false, false]);
-            // Tall side pouches
-            let pa = on_trunk(18.2 * s, spine, 2.5, -22.4, k, leg_z);
-            let pb = on_trunk(18.2 * s, spine2, 6.0, -23.8, k, leg_z);
-            self.tube(pa, pb, 8, 5.4, 11.4, 5.2, 11.0, b_s1, R_PACK_ACCENT, 0, [true, true]);
-        }
-        // Canteen peeking from right side pouch
-        self.tube(on_trunk(-18.2, spine2, 6.0, -23.8, k, leg_z), on_trunk(-18.2, spine2, 10.2, -23.8, k, leg_z), 8, 4.4, 4.4, 3.0, 3.0, b_s2, R_METAL, 0, [false, true]);
-        // Compression straps & front accent strip
-        self.panel(on_trunk(0.0, spine2, 3.0, -37.2, k, leg_z), 30.0, 1.8, -1.0, b_s2, R_PACK_STRAP, 0);
-        self.panel(on_trunk(0.0, spine1, 1.0, -36.2, k, leg_z), 28.0, 1.8, -1.0, b_s1, R_PACK_STRAP, 0);
-        self.pack_straps(true, true);
-    }
-
-    // Boxy double-compartment MOLLE tactical assault pack with webbing, morale patch and compression straps.
-    fn tactical_pack(&mut self) {
-        let k = self.k;
-        let spine = self.joint("Spine");
-        let spine1 = self.joint("Spine1");
-        let spine2 = self.joint("Spine2");
-        let b_s = self.bone("Spine");
-        let b_s1 = self.bone("Spine1");
-        let b_s2 = self.bone("Spine2");
-        let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        let x_ax = Vec3::new(1.0, 0.0, 0.0);
-        let z_ax = Vec3::new(0.0, 0.0, 1.0);
-        // Boxy main compartment
-        let r0 = self.ring(on_trunk(0.0, spine, 2.0, -20.8, k, leg_z), x_ax, z_ax, 8, 15.2, 8.2, b_s);
-        let mut r1 = self.ring(on_trunk(0.0, spine1, 2.0, -22.2, k, leg_z), x_ax, z_ax, 8, 15.6, 8.8, b_s1);
-        r1.left = b_s2;
-        r1.right = b_s2;
-        r1.weight = 0.3;
-        let mut r2 = self.ring(on_trunk(0.0, spine2, 8.8, -22.4, k, leg_z), x_ax, z_ax, 8, 15.0, 8.4, b_s2);
-        r2.crease = true;
-        self.grid(&[r0, r1, r2], true, &[R_PACK_MAIN, R_PACK_MAIN], 0, [true, true]);
-        // Upper admin pouch
-        let ua0 = on_trunk(0.0, spine2, 0.4, -31.0, k, leg_z);
-        let ua1 = on_trunk(0.0, spine2, 7.6, -30.8, k, leg_z);
-        self.tube(ua0, ua1, 8, 22.0, 6.2, 21.4, 5.8, b_s2, R_PACK_ACCENT, 0, [true, true]);
-        // Morale patch plate on upper admin pouch
-        self.panel(on_trunk(0.0, spine2, 4.4, -34.0, k, leg_z), 7.6, 4.4, -1.0, b_s2, R_PACK_ROLL, 0);
-        // Lower utility pouch
-        let la0 = on_trunk(0.0, spine, 3.0, -30.0, k, leg_z);
-        let la1 = on_trunk(0.0, spine1, 3.2, -31.2, k, leg_z);
-        self.tube(la0, la1, 8, 24.4, 7.0, 24.0, 6.8, b_s1, R_PACK_MAIN, 0, [true, true]);
-        // 3 horizontal MOLLE webbing strips across lower utility pouch
-        for i in 0..3 {
-            let dy = 0.0 + (i as f32) * 3.2;
-            self.panel(on_trunk(0.0, spine1, dy - 3.6, -34.8, k, leg_z), 21.6, 1.3, -1.0, b_s1, R_PACK_STRAP, 0);
-        }
-        // Side compression straps & buckles
-        for si in 0..2 {
-            let s = if si == 0 { 1.0f32 } else { -1.0 };
-            for row in 0..2 {
-                let yj = if row == 0 { spine1 } else { spine2 };
-                let dy = if row == 0 { -1.0 } else { 3.5 };
-                let b_j = if row == 0 { b_s1 } else { b_s2 };
-                self.tube(on_trunk(15.6 * s, yj, dy, -16.8, k, leg_z), on_trunk(15.6 * s, yj, dy, -28.0, k, leg_z), 6, 1.4, 1.6, 1.4, 1.6, b_j, R_PACK_STRAP, 0, [true, true]);
-            }
-        }
-        // Top heavy drag handle
-        self.tube(on_trunk(-5.2, spine2, 9.6, -19.2, k, leg_z), on_trunk(5.2, spine2, 9.6, -19.2, k, leg_z), 6, 2.2, 2.4, 2.2, 2.4, b_s2, R_PACK_STRAP, 0, [true, true]);
-        self.pack_straps(true, false);
     }
 
     // ---- arms and hands ------------------------------------------------------------------------------------------------------
@@ -1751,22 +1304,16 @@ impl<'a> Maker<'a> {
             (el + (wr - el) * 0.98, 4.7, 5.2, b_f, b_h, 0.4, true, R_HAND),
             (wr + lower * (1.0 * k), 2.6, 3.8, b_h, b_f, 0.35, false, R_HAND),
         ];
-        let n = if self.detail == 2 { 10 } else if self.detail == 1 { 8 } else { 5 };
+        let n = if self.detail == 1 { 8 } else { 5 };
         let far: [usize; 6] = [0, 1, 5, 8, 10, 11];
         let mut list: Vec<Row> = Vec::new();
         let mut regions: Vec<u8> = Vec::new();
         let fwd = Vec3::new(0.0, 0.0, 1.0);
         let near: [usize; 10] = [0, 1, 2, 3, 4, 5, 7, 8, 10, 11];
-        let count = if self.detail == 0 { 6 } else if self.detail == 1 { 10 } else { 12 };
+        let count = if self.detail == 0 { 6 } else { 10 };
         for i in 0..count {
-            let at = if self.detail == 0 { far[i] } else if self.detail == 1 { near[i] } else { i };
-            let (c, mut hw, mut hd, bone, second, share, mut crease, mut region) = rows[at];
-            if !self.crowd && self.outfit.top == TOP_NONE {
-                // an arm without a sleeve: thinner, no cuff
-                (hw, hd) = BARE_ARM[at];
-                crease = false;
-                region = if region == R_HAND { R_HAND } else { R_SKIN };
-            }
+            let at = if self.detail == 0 { far[i] } else { near[i] };
+            let (c, hw, hd, bone, second, share, crease, region) = rows[at];
             let u = if at <= 4 { upper } else { lower };
             let depth = (fwd - u * fwd.dot(u)).normalized();
             let across = u.cross(depth);
@@ -1791,7 +1338,7 @@ impl<'a> Maker<'a> {
         let across = (fwd - along * fwd.dot(along)).normalized();
         let thick = along.cross(across);
         let down = if thick.y > 0.0 { -thick } else { thick };
-        let n = if self.detail == 2 { 8 } else { 5 };
+        let n = 5;
         if self.detail == 0 {
             self.tube(wr + along * (0.0 * k), wr + along * (15.0 * k), 4, 3.6, 8.0, 2.6, 5.6, bone, R_HAND, 0, [false, true]);
             return;
@@ -1803,31 +1350,18 @@ impl<'a> Maker<'a> {
             self.ring(wr + along * (8.6 * k), thick, across, n, 1.5, 4.5, bone),
         ];
         self.grid(&rows, true, &[R_HAND], 0, [false, true]);
-        if self.detail == 2 {
-            // four fingers, curled a little, the middle ones longer
-            let lengths: [f32; 4] = [7.0, 8.2, 7.8, 6.0];
-            for i in 0..4 {
-                let z = 3.3 - 2.2 * (i as f32);
-                let a = wr + along * (8.4 * k) + across * (z * k);
-                let m = a + along * (lengths[i] * 0.55 * k) + down * (0.7 * k);
-                let e = m + along * (lengths[i] * 0.4 * k) + down * (1.7 * k);
-                let rows = [self.ring(a, thick, across, 5, 1.05, 1.1, bone), self.ring(m, thick, across, 5, 0.98, 1.02, bone), self.ring(e, thick, across, 5, 0.7, 0.75, bone)];
-                self.grid(&rows, true, &[R_HAND], 0, [false, true]);
-            }
-        } else {
-            // the fingers as one claw
-            let a = wr + along * (8.4 * k);
-            let m = a + along * (4.4 * k) + down * (1.2 * k);
-            let e = m + along * (2.6 * k) + down * (2.6 * k);
-            self.tube(a, m, 4, 2.6, 8.4, 2.3, 7.8, bone, R_HAND, 0, [false, false]);
-            self.tube(m, e, 4, 2.3, 7.8, 1.5, 6.4, bone, R_HAND, 0, [false, true]);
-        }
+        // the fingers as one claw
+        let a = wr + along * (8.4 * k);
+        let m = a + along * (4.4 * k) + down * (1.2 * k);
+        let e = m + along * (2.6 * k) + down * (2.6 * k);
+        self.tube(a, m, 4, 2.6, 8.4, 2.3, 7.8, bone, R_HAND, 0, [false, false]);
+        self.tube(m, e, 4, 2.3, 7.8, 1.5, 6.4, bone, R_HAND, 0, [false, true]);
         // the thumb, forward of the palm
         let a = wr + along * (2.6 * k) + across * (3.6 * k);
         let m = wr + along * (6.0 * k) + across * (6.0 * k) + down * (1.0 * k);
         let e = wr + along * (9.4 * k) + across * (6.4 * k) + down * (1.9 * k);
-        self.tube(a, m, if self.detail == 2 { 6 } else { 4 }, 2.9, 3.0, 2.4, 2.5, bone, R_HAND, 0, [false, false]);
-        self.tube(m, e, if self.detail == 2 { 6 } else { 4 }, 2.4, 2.5, 1.6, 1.7, bone, R_HAND, 0, [false, true]);
+        self.tube(a, m, 4, 2.9, 3.0, 2.4, 2.5, bone, R_HAND, 0, [false, false]);
+        self.tube(m, e, 4, 2.4, 2.5, 1.6, 1.7, bone, R_HAND, 0, [false, true]);
     }
 
     // ---- legs and boots -----------------------------------------------------------------------------------------------------
@@ -1860,21 +1394,15 @@ impl<'a> Maker<'a> {
             (knee + (ankle - knee) * 0.78, 5.0, 5.6, b2, b2, 0.0, true, R_BOOT),
             (ankle + Vec3::new(0.0, -2.0 * k, 0.0), 5.2, 6.0, b2, b3, 0.6, false, R_BOOT),
         ];
-        let n = if self.detail == 2 { 12 } else if self.detail == 1 { 8 } else { 5 };
+        let n = if self.detail == 1 { 8 } else { 5 };
         let far: [usize; 6] = [0, 1, 5, 8, 10, 12];
         let near: [usize; 10] = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12];
-        let count = if self.detail == 0 { 6 } else if self.detail == 1 { 10 } else { 13 };
+        let count = if self.detail == 0 { 6 } else { 10 };
         let mut list: Vec<Row> = Vec::new();
         let mut regions: Vec<u8> = Vec::new();
         for i in 0..count {
-            let at = if self.detail == 0 { far[i] } else if self.detail == 1 { near[i] } else { i };
-            let (c, mut hw, mut hd, bone, second, share, mut crease, mut region) = rows[at];
-            if !self.crowd && self.outfit.pants == PANTS_NONE && at >= 3 {
-                // shorts down to the knee, then a bare leg into the boot
-                (hw, hd) = BARE_LEG[at - 3];
-                crease = at == 5 || at >= 10;
-                region = if at <= 4 { R_THIGH } else if at <= 9 { R_SKIN } else { R_BOOT };
-            }
+            let at = if self.detail == 0 { far[i] } else { near[i] };
+            let (c, hw, hd, bone, second, share, crease, region) = rows[at];
             let next = if at <= 4 { knee - hip } else { ankle - knee };
             let u = next.normalized();
             let fwd = Vec3::new(0.0, 0.0, 1.0);
@@ -1899,7 +1427,7 @@ impl<'a> Maker<'a> {
             (toe.x, 4.7, toe.z + 4.6 * k, 5.5, 3.1, b4),
             (toe.x, 3.6, toe.z + 8.4 * k, 4.2, 2.0, b4),
         ];
-        let nf = if self.detail == 2 { 12 } else if self.detail == 1 { 6 } else { 4 };
+        let nf = if self.detail == 1 { 6 } else { 4 };
         let layers = if self.detail == 0 { 1 } else { 2 };
         for layer in 0..layers {
             let sole = layer == 1;
@@ -1949,13 +1477,27 @@ impl<'a> Maker<'a> {
     }
 }
 
-// The figure on `skel`'s rest pose. `height` is the old figure's (feet to crown, model units): the two are drawn at one scale.
-fn make(skel: &Skeleton, crowd: bool, detail: usize, height: f32, outfit: &Outfit) -> SoftMesh {
-    let o = outfit.clamped();
-    let pal = o.palette();
-    let mut m = Maker { skel: skel, mesh: SoftMesh::new(), k: 1.0, crowd: crowd, detail: detail, height: height, outfit: o, palette: pal };
-    let head = m.joint("Head");
-    m.k = (head - m.joint("Hips")).length() / HIPS_TO_HEAD;
+// Who the player and the strangers are: the planar man or woman, in an outfit.
+pub fn survivor_with(skel: &Skeleton, outfit: &Outfit) -> SoftMesh {
+    planar::survivor(skel, centimetre(skel), &outfit.clamped())
+}
+
+// The planar zombie, at the crowd's size.
+pub fn planar_zombie(skel: &Skeleton) -> SoftMesh {
+    planar::zombie(skel, centimetre(skel))
+}
+
+// A centimetre of a figure 180 cm tall in the skeleton's units.
+fn centimetre(skel: &Skeleton) -> f32 {
+    let at = |name: &str| skel.bind_world[BONE_NAMES.iter().position(|n| *n == name).unwrap_or(0)].transform_point(Vec3::ZERO);
+    (at("Head") - at("Hips")).length() / HIPS_TO_HEAD
+}
+
+// The mesh the whole crowd shares, at one of two levels of detail, on `skel`'s rest pose: everything somebody in it may have; people.vert drops
+// what this one does not. `height` is the clay figure's (feet to crown, model units): the two are drawn at one scale.
+pub fn crowd(skel: &Skeleton, low: bool, height: f32) -> SoftMesh {
+    let detail = if low { 0 } else { 1 };
+    let mut m = Maker { skel: skel, mesh: SoftMesh::new(), k: centimetre(skel), detail: detail, height: height };
     m.trunk();
     m.neck();
     m.head();
@@ -1963,54 +1505,6 @@ fn make(skel: &Skeleton, crowd: bool, detail: usize, height: f32, outfit: &Outfi
         m.arm(side);
         m.leg(side);
     }
-    if !crowd {
-        m.trimmings();
-        if o.pants == PANTS_CARGO {
-            m.cargo_pockets();
-        }
-        if o.top == TOP_JACKET || o.top == TOP_VEST {
-            m.collar();
-        } else if o.top == TOP_HOODIE {
-            m.hood(0);
-        }
-        match o.pack {
-            PACK_DAYPACK => m.daypack(),
-            PACK_FIELD => m.field_pack(),
-            PACK_HIKING => m.hiking_pack(),
-            PACK_TACTICAL => m.tactical_pack(),
-            _ => {}
-        }
-        if o.hat == HAT_NONE {
-            match o.hair {
-                HAIR_LONG => m.hair(PART_LONG, 0, 1.8),
-                HAIR_BUN => {
-                    m.hair(PART_SHORT, 0, 1.4);
-                    m.bun();
-                }
-                HAIR_CREST => {
-                    m.hair(PART_CREST, 0, 0.3);
-                    m.crest();
-                }
-                HAIR_BALD => {}
-                _ => m.hair(PART_SHORT, 0, 1.5),
-            }
-        } else {
-            // Tuck hair cleanly under hats so nothing pokes through the crown.
-            if o.hair == HAIR_LONG {
-                m.hair(PART_LONG, 0, 0.6);
-            } else if o.hair != HAIR_BALD {
-                m.hair(PART_SHORT, 0, 0.5);
-            }
-            match o.hat {
-                HAT_CAP => m.cap(),
-                HAT_BEANIE => m.beanie(),
-                HAT_BOONIE => m.boonie(),
-                _ => {}
-            }
-        }
-        return m.mesh;
-    }
-    // everything somebody in the crowd may have; people.vert drops what this one does not
     m.hair(PART_SHORT, PART_SHORT, 1.7);
     m.hair(PART_LONG, PART_LONG, 2.1);
     m.hair(PART_CREST, PART_CREST, 0.3);
@@ -2023,22 +1517,6 @@ fn make(skel: &Skeleton, crowd: bool, detail: usize, height: f32, outfit: &Outfi
         m.hood(PART_HOOD);
     }
     m.mesh
-}
-
-// The survivor the player is, with a specific outfit.
-pub fn survivor_with(skel: &Skeleton, height: f32, outfit: &Outfit) -> SoftMesh {
-    make(skel, false, 2, height, outfit)
-}
-
-// The survivor the player is, with the default outfit.
-pub fn survivor(skel: &Skeleton, height: f32) -> SoftMesh {
-    survivor_with(skel, height, &Outfit::default())
-}
-
-// The mesh the whole crowd shares, at one of two levels of detail.
-pub fn crowd(skel: &Skeleton, low: bool, height: f32) -> SoftMesh {
-    let o = Outfit::default();
-    make(skel, true, if low { 0 } else { 1 }, height, &o)
 }
 
 // Who a zombie was: its four look bytes (people.vert reads them) and how much wider and taller than usual it is, from its number alone,

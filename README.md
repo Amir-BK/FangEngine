@@ -382,7 +382,7 @@ plus a lean in the instance transform.
 ### Flying: an An-2, airfields and a far view
 
 Every village or larger town has a 600 by 40 m grass airstrip outside it, with an apron, a hangar, a
-31 m control tower (white and orange, to find the field by from the air), a windsock and a dirt track to
+31 m control tower (white and orange, in the richer look grey with a worn red and white band, to find the field by from the air), a windsock and a dirt track to
 the nearest road. Press `G` to go to the nearest one. An Antonov An-2
 biplane stands on the apron: walk up, press `F` to board, and fly.
 
@@ -468,7 +468,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground (`FANG_VK_CLOUDS`: volumetric ones to fly through), and
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
-  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
+  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. They have stood empty for years:
+  walls weathered outside, rooms with old paper, paint and furniture and a few things left behind, lit by day through their windows
+  ([docs/design/bleak.md](docs/design/bleak.md)). Near the camera
   dense grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
@@ -491,6 +493,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   switches each off). The screen shows a short key hint and, in the car and the plane,
   instrument dials (speed, revs and gear; airspeed, horizon, height, climb, heading, throttle, flaps; without them, in the menu, the
   plain numbers); **Tab** adds the numbers of the debug text at the top left, under whatever window is open.
+- **Scenes and films** ([docs/design/scenes.md](docs/design/scenes.md)): a text file says which island, who and what is on it (people, vehicles, zombies), what they are to do and when,
+  and how a camera with a focal length, an aperture and a focus films them, on splines or riding along. `FANG_SCENE=world/scenes/pickup.scene` plays one, `bash tools/film.sh world/scenes/pickup.scene` makes a film of it.
 - **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `world/worldvk/src/daylight.rs`,
   `fangvk/shaders/night.glsl`): `FANG_TIME` sets the hour, `.` steps it on by one (with Shift back; tap it, Shift also climbs while
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
@@ -684,7 +688,7 @@ against each other, and how to let a model drive one).
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.
-Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
+The engine stands until you ask for power: hold **Shift**. A rotor needs 8 seconds before it lifts, the An-2 3.5 before it idles; left behind, they wind down, and whoever gets in again starts from there. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
 The lift lever stays where it is let go: a tap moves it a little, holding moves it faster. Its notch in the middle (the lamp LEVEL) holds the height, and
 the lever stops there on the way. To land, slow down and tap **Ctrl**: below 25 m the helicopter lets itself down gently and stops its drift, unless it
 drops fast. Holding **F** in the air jumps out ([Flying](#flying-an-an-2-airfields-and-a-far-view)). **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
@@ -703,7 +707,7 @@ with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up 
 gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)); `FANG_FLOW` lets them run, with rapids and small waterfalls ([docs/design/flow.md](docs/design/flow.md)). `FANG_ROADS`
 (`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). `FANG_SEA`
 (`FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](docs/design/water.md)). An island's summits
-are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](docs/design/mountains.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
+are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](docs/design/mountains.md)), and somewhere a bunker under a hut ([docs/design/bunker.md](docs/design/bunker.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
 memorial, a port, a fishing village and a ferry, one of each ([docs/design/landmarks.md](docs/design/landmarks.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad

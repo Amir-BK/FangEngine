@@ -634,7 +634,7 @@ impl Survival {
             let x = from[0] + d[0] * reach * f;
             let y = from[1] + d[1] * reach * f;
             let z = from[2] + d[2] * reach * f;
-            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && world.in_earth(x, y, z) {
                 t = f;
                 ground = true;
                 break;

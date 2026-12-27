@@ -3,6 +3,7 @@
 // camera is close enough to see them; drawn with fangvk's plant pipeline, which shrinks them away with distance and sways them. What a rifle
 // scope shows is scopeplants.rs's.
 
+use crate::offline;
 use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, TreeInstance, Vertex};
@@ -48,8 +49,8 @@ fn standing(d: f32, end: f32) -> usize {
 }
 
 // How far from the eye the last plants of a kind go.
-fn end_of(kind: usize) -> f32 {
-    if kind == TURF {
+fn end_of(kind: usize, farther: f32) -> f32 {
+    farther * if kind == TURF {
         END_TURF
     } else if kind == SHRUB || kind >= FIRST_CROWN {
         END_CROWN
@@ -118,7 +119,9 @@ impl PlantField {
         let x = game.ox + (game.cam_pos.x as f64) * 100.0;
         let y = game.oy + (game.cam_pos.z as f64) * 100.0;
         let above = (game.cam_pos.y as f64) * 100.0 - game.world.surface(x, y);
-        let far = (END_CROWN as f64) * 100.0 + AHEAD;
+        let farther = offline::farther(game);
+        let far = (END_CROWN as f64) * 100.0 * (farther as f64) + AHEAD;
+        let high = HIGH * (farther as f64);
         let mut idx = 0;
         while idx < self.live.len() {
             let i = self.live[idx];
@@ -130,11 +133,11 @@ impl PlantField {
                 idx += 1;
             }
         }
-        if above > HIGH {
+        if above > high {
             return Ok(());
         }
         let span = (far / 1000.0).ceil() as i32;
-        for _n in 0..PER_FRAME {
+        for _n in 0..(if offline::on() { usize::MAX } else { PER_FRAME }) {
             let mut best = far;
             let mut found: Option<usize> = None;
             for dy in -span..(span + 1) {
@@ -219,7 +222,8 @@ impl PlantField {
     pub fn draw(&self, gpu: &mut Gpu, game: &Game) {
         let x = game.ox + (game.cam_pos.x as f64) * 100.0;
         let y = game.oy + (game.cam_pos.z as f64) * 100.0;
-        if (game.cam_pos.y as f64) * 100.0 - game.world.surface(x, y) > HIGH {
+        let farther = offline::farther(game);
+        if (game.cam_pos.y as f64) * 100.0 - game.world.surface(x, y) > HIGH * (farther as f64) {
             return;
         }
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32; // the wind's clock
@@ -228,7 +232,7 @@ impl PlantField {
             let d = reach(x, y, r.cx, r.cy);
             let offset = Vec3::new(((r.cx - game.ccx) * 10) as f32, 0.0, ((r.cy - game.ccy) * 10) as f32);
             for k in 0..KINDS {
-                let end = end_of(k);
+                let end = end_of(k, farther);
                 if d > (end as f64) * 100.0 {
                     continue;
                 }

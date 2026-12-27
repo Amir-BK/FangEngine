@@ -128,7 +128,7 @@ only the point that distances are taken from moves (`FANG_VK_FOREST_SHIFT`).
 
 The owner asked whether impostors (pictures of a tree on a flat card, as other engines draw far trees) would make the game faster now that it is third person.
 Hardly: perfect ones that cost nothing and cast no shadow would save 0.2 to 0.5 ms on foot and 1.0 ms above a forest. Three changes that leave the picture as it is save 0.5 ms where a
-survival game starts, 2.6 ms in dense forest and 2.1 ms above it.
+survival game starts, 2.6 ms in dense forest and 2.1 ms above it; a fourth, far trees as flat outlines, another 0.4 to 0.7 ms.
 
 Scene pass / whole frame of the GPU in ms, one change on top of the other, in the game as of commit `1e7e3bb4`. RTX 5080, 3840x2160, 4x MSAA, 24 chunks, finished builds by turns (A B C C B A) with the forest complete, the median of the
 seconds in which no other program slowed the card (17 to 25 of them, 5 to 8 in the last column):
@@ -137,7 +137,7 @@ seconds in which no other program slowed the card (17 to 25 of them, 5 to 8 in t
 |---|---|---|---|
 | before | 4.88 / 7.96 | 8.86 / 12.60 | 8.36 / 11.91 |
 | index buffers, nearest trees first, a shader for the leaves | 4.35 / 7.42 | 6.46 / 9.96 | 6.49 / 9.79 |
-| what the far stand-ins as flat outlines would save on top (branch `tree-outlines`) | 0.29 / 0.37 | 0.70 / 0.64 | 0.70 / 0.67 |
+| the far stand-ins as flat outlines too | 4.06 / 7.05 | 5.76 / 9.32 | 5.79 / 9.12 |
 | what perfect impostors from 100 m on would save on top of all that, with their shadows (test build) | 0.2 | 0.5 | 1.0 |
 | no trees at all, their shadows stay (test build) | 3.74 / 6.74 | 3.16 / 6.78 | 3.00 / 6.22 |
 
@@ -149,11 +149,18 @@ The processor's 3 ms run beside it, and its main thread does the same work as be
 2. **The nearest trees first**, by whole chunks and by the level of detail. Sorting every tree, or the tiles and blocks of what stands beyond the chunks, gains nothing on top.
 3. **A shader for the leaves** in place of the one that knows every material. One for the bark as well would save another 0.09 ms in dense forest, but bark is what the sieve thins out between the
    camera and the player, so near trees would need the large shader still: left out.
+4. **Flat outlines** for what stands beyond the trees with leaves (`tree_forest.glsl`, `trees.rs`: `forest_outline`): 9 triangles in place of a turned solid's 41, and 5 in place of 15 from 3 km on. An
+   outline turns to where the camera stands, not to where it looks, so nothing moves when one looks round. An upright one would be a line from above. So it leans: the crown's lowest ring to the camera
+   and its highest away from it, by 0.8 of the radius there (the other way when one looks up at it), which covers what the solid did within 5% up to 75 degrees. It has a round crown's normals.
 
-**The picture** is the same: of 25 views (by day, at dusk and at night, in rain, snow and storm, on foot with a trunk or a bush in front of the player, in a car, from 2 to 600 m up) 22 have the same bits and
+**The picture** of the first three is the same: of 25 views (by day, at dusk and at night, in rain, snow and storm, on foot with a trunk or a bush in front of the player, in a car, from 2 to 600 m up) 22 have the same bits and
 three differ in one pixel, where two surfaces are equally far away and the first one drawn wins. So do walking, driving, flying and diving, in every 40th frame, but for at most five pixels of a frame.
-Felled trees too (falling, lying, chopped,
-broken, notched, by day and at dusk): at most 27 pixels of a frame, by 2 of 255. That is the Linux build on the built-in Radeon. The Windows build on the RTX 5080 draws 13 such views, one of them through the rifle scope, with the same bits, but for one pixel of one of them.
+Felled trees too (falling, lying, chopped, broken, notched, by day and at dusk): at most 27 pixels of a frame, by 2 of 255.
+That is the Linux build on the built-in Radeon. The Windows build on the RTX 5080 draws 13 such views, one of them through the rifle scope, with the same bits, but for one pixel of one of them.
+The outlines are another picture, close to the one before: single edges of far trees. At eye height next to nothing differs, from 270 m up 2.2% of the pixels by more than 16 of 255, from 1,800 m,
+looking 60 degrees down, 3.4%; the mean colour stays within 0.7. Looking into the sun the far trees are 3 of 255 darker than the solids were, by night and with the sun behind within 2. They do not
+pop: in three minutes of flight (`check-pop.sh --motion FANG_VK_LOOK=1`) 751 of 753 events are the same ones and none is new, and from frame to frame the far trees are as restless as the solids were
+(within 4%).
 
 **Measuring again.** A run needs about 14 s of lead: the ring of the leafy trees moves out slowly, and before that the forest is not complete and too cheap. `g.prepare` (`FANG_PERF`) is the same work in every
 build, so a second in which it takes longer was disturbed. For variants inside one run there is the branch `tree-cost`, never to be merged (`fangvk/src/x.rs`, `world/worldvk/src/cycle.rs`:
@@ -163,7 +170,7 @@ build, so a second in which it takes longer was disturbed. For variants inside o
 in the whole scene; less MSAA. Impostors with textures were not built, only bounded as above; they would also need what the engine lacks (mipmaps, textures for each species) and their own answer to
 wind, tint, night lamps and four shadow maps.
 
-**What is left** where a game starts, with the outlines, is 7.05 ms, about 0.3 of it trees in the picture and 0.5 all shadows: 3.7 the rest of the scene, 2.0 clouds, 0.5 the last pass. The next gain is there. On the
+**What is left** where a game starts is 7.05 ms, about 0.3 of it trees in the picture and 0.5 all shadows: 3.7 the rest of the scene, 2.0 clouds, 0.5 the last pass. The next gain is there. On the
 built-in Radeon of a Ryzen (1280x720) the same place took 124 ms before, 114 with all four changes and 111 without trees.
 
 ## Through a rifle scope (27 December 2026)
@@ -255,7 +262,7 @@ in worlds without an island.
 - **Undergrowth** (`scatter::add_undergrowth`, `Grove::under`): hazels, young birches and, in the conifer stands, young spruces, in thickets with open
   floor between them. They are drawn as the trees are, but without stand-ins: they shrink away between 150 and 210 m from the camera. The bushes of the open country are
   hazels too. Fallen trunks with stubs of branches are part of the chunk's mesh. A walker goes through all of these.
-- **Beyond the chunks** one shape, four rings and a top, takes the outline of its species in `tree_forest.glsl`. A record's fourth number holds the
+- **Beyond the chunks** one shape, a flat one of four rings and a top that turns to the camera, takes the outline of its species in `tree_forest.glsl`. A record's fourth number holds the
   turn (3 bits), the species (3; 7 is a saguaro), the width (4) and the rank (6).
 - **Airfields**: no tree within 39 m of a runway, an apron or a track, and beyond the runway's ends trees stay under a slope
   (`Airfield::treetop`), and none is above 17 m within 390 m of a runway, so an An-2 clears them on its climb-out: `aircheck relief forest` flies the circuits.

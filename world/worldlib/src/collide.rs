@@ -165,6 +165,9 @@ impl World {
 
     pub fn collide_solid(&self, x: &mut f64, y: &mut f64, r: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
         self.standing_near(*x, *y, r + 6.0, scratch);
+        if self.under(*x, *y, z) {
+            scratch.clear(); // what stands on the hill over the bunker
+        }
         if self.houses {
             // an open house is its walls, not its box; but for who is over them it is its roof, up to a step under him
             let mut keep = 0;
@@ -198,7 +201,7 @@ impl World {
             if self.blocks.push(x, y, r, z) {
                 moved = true;
             }
-            if self.logs.any() && self.logs.push(self, x, y, r, z) {
+            if self.logs.any() && !self.under(*x, *y, z) && self.logs.push(self, x, y, r, z) {
                 moved = true;
             }
             if !moved {
@@ -245,6 +248,9 @@ impl World {
                     }
                 }
             }
+        }
+        if self.under(a[0], a[1], a[2]) && self.under(b[0], b[1], b[2]) {
+            scratch.clear();
         }
         let mut best = 2.0f64;
         for k in 0..scratch.len() {
@@ -302,7 +308,7 @@ impl World {
         let long = (off[0] * off[0] + off[1] * off[1]).sqrt();
         self.obstacles_near(p[0] + off[0] * 0.5, p[1] + off[1] * 0.5, long * 0.5 + room, scratch);
         scratch.retain(|o| o.kind == KIND_BOX);
-        if scratch.is_empty() {
+        if scratch.is_empty() || self.under(p[0], p[1], p[2]) {
             return 1.0;
         }
         let hits = |t: f64| {

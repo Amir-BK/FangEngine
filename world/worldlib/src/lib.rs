@@ -31,7 +31,9 @@ pub mod wordsbreak; // the console's words for both
 pub mod ruindraw; // and what they look like
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
+pub mod bunker;
 pub mod wreck; // broken furniture and doors
+pub mod walls; // what stands out of a building's walls in the richer look
 pub mod cardrive;
 pub mod carmodel;
 pub mod cardents; // the look of a car that ran into things
@@ -41,10 +43,15 @@ pub mod chunk;
 pub mod chute; // the parachute as it is seen
 pub mod clock;
 pub mod clothes; // what the figure of single player wears
+pub mod clutter; // what was left lying in the rooms; only drawn
 pub mod collide;
 pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
+pub mod stage; // a scene: units, orders and a cinematic camera (docs/design/scenes.md)
+pub mod stagefile;
+pub mod stagepath;
+pub mod settle; // letters that stand or fall on uneven ground
 pub mod cyrillic;
 pub mod deck;
 pub mod digest;
@@ -115,12 +122,15 @@ pub mod markers; // the places marked on the map
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
 pub mod obstacle;
+mod oldfurniture; // the furniture of the richer look
 pub mod onslaught;
 pub mod padkeys;
 pub mod parkedcars;
 pub mod parks;
 mod waterpoints;
 pub mod paving;
+pub mod planar; // the planar test pair
+mod planardata;
 pub mod people; // the dressed figures of the richer look
 pub mod pieces;
 pub mod premises;
@@ -130,6 +140,14 @@ mod pointer_rooms;
 pub mod ragdoll;
 pub mod reach; // arms and legs put where they have to be
 pub mod ride; // one step of a vehicle, the same for a server and its clients
+pub mod oldbase; // an airfield's control tower and barracks in the richer look
+pub mod oldcivic; // the outside of the state's buildings in the richer look
+pub mod oldarms; // the arms that lie about, and what is fitted to them
+mod oldtrade; // the outsides of shop, cafe and station in the richer look, and what other old buildings share with them
+pub mod olditems; // how the things that lie about look after years; the loot goes by their older shapes
+pub mod upkeep; // how well a building of the richer look has been looked after
+pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
+pub mod roompaint; // what rooms are papered, painted and laid with
 pub mod royale; // a round of last one standing, alone against bots
 pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
@@ -141,6 +159,7 @@ pub mod skies;
 pub mod skilift;
 pub mod skydive;
 pub mod slung;
+mod stance;
 pub mod skypose;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor
@@ -148,6 +167,10 @@ pub mod street;
 pub mod provisions;
 pub mod wildlife;
 mod animal;
+mod beast;
+mod deer;
+mod fox;
+mod rabbit;
 pub mod strikes; // the poses of blows
 pub mod survive;
 pub mod testmap; // a small island with one of everything
@@ -199,7 +222,9 @@ pub mod survive_sounds;
 pub mod things;
 mod civic;
 mod civicrooms; // what stands in the rooms of the public buildings
+mod roomuse; // what a room is used for, as its furniture looks
 pub mod ladders; // climbed on foot, and the roofs they lead to
+pub mod letters; // solid 3D capitals for titles in the landscape
 pub mod sites;
 pub mod outposts;
 mod memorial;

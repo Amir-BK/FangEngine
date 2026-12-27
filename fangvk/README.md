@@ -91,6 +91,8 @@ time, and nothing that opens the game for a player sets them (`FULL` in `world/w
 | `FANG_SIGHTS` | in survival, a tap of the right button looks down the gun's sights |
 | `FANG_NPCS` | in survival, people who are not players: scavengers, builders, bands of bandits ([docs/design/npcs.md](../docs/design/npcs.md)); `FANG_NPC_TUNE=veteran:reaction:0.3` changes their levels |
 | `FANG_ARMS` | in survival, lying down (Z), guns that wander when aimed, Page Up and Page Down for the sights, the newer weapons and what is fitted to them |
+| `FANG_CLUTTER` | with the richer look, what was left lying in the rooms of the open houses near the camera (radiators, curtains, boxes, plaster; only drawn). `FANG_CLUTTER=0` draws none, for comparing |
+| `FANG_DECAY` | with the richer look, how far the buildings have gone down: 0 well kept, 50 worn, 100 left for years; between them some of each. Without it the scene's `weathering` or the mode says (`docs/design/bleak.md`, "How weathered"; only drawn) |
 
 `FANG_PLAIN=1` turns off all of them that are not set to `1`: the plain world whose pictures `tools/check-frames.sh` compares. A check that is about one
 thing starts from it, for instance `FANG_PLAIN=1 FANG_CARS=1`. A tape has all of them, and one from before they were on by default plays as it was recorded.
@@ -251,14 +253,22 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 - **Alpha of the scene image.** A scenery shader writes alpha 1. Less than 1 means "this glows" (1 - alpha is the strength; the sun and glints), and it also weakens the occlusion there. A new shader that writes something else will glow by accident. In a frame with dust, smoke or flames (`gpu/puff.rs`) the first 0.12 of 1 - alpha say how much they cover instead: no shade of the corners behind is laid over them.
 - **Switches.** `GpuOptions` has one for the ambient occlusion, the bloom and the grade each (rows of worldvk's menu). `FANG_VK_HUD=0` still hides all text.
 - **Text.** fang's 5x7 pixel font, as without the look, at whole-number sizes; `text.vert`/`text.frag` draw its pixels as flat rectangles over the finished picture, after the colour grade. `hud_label` adds a dark rim and can fade, and `hud_triangle` draws a triangle with its own colour and cover at each corner (the dials of worldvk's dash.rs). worldvk's words are white and light grey on purpose, and red only for a stall, a crash or being overrun.
-- **Time of day.** `Gpu::look_day(Some(&block))` before `begin_frame` switches the look to the light of that block (`DAY_FLOATS` floats: sun, moon, the hour's colours, the driven car and up to `DAY_LAMPS` = 48 lamps; `night.glsl` names them), `look_day(None)` back. These are other shader variants (`TIME_*` in `spv.rs`, `-DLK_TIME`) and pipelines, made at the first use, so a program that never calls it draws what it drew before. `env.light_dir` is then the direction of the shadows (the sun or the moon). A thing with `MAT_LIT` shines at night (`night_scene.glsl`): window glass of the palette's blue, `MAT_LAMP` (lamp glass), and any other colour on the driven car (its lamps). After the lamps the block has the night sky (`DAY_HEAVEN`): the moon's phase and light, the turn of the stars and the `DAY_STARS` brightest ones (worldvk's `heavens.rs`). The haze thins with the height and takes blue before red (`lk_haze`).
+- **Time of day.** `Gpu::look_day(Some(&block))` before `begin_frame` switches the look to the light of that block (`DAY_FLOATS` floats: sun, moon, the hour's colours, the driven car and up to `DAY_LAMPS` = 48 lamps; `night.glsl` names them), `look_day(None)` back. These are other shader variants (`TIME_*` in `spv.rs`, `-DLK_TIME`) and pipelines, made at the first use, so a program that never calls it draws what it drew before. The pipelines for a frame without a time are made at the first one as well: the game never draws one, and a browser would compile them for nothing. `env.light_dir` is then the direction of the shadows (the sun or the moon). A thing with `MAT_LIT` shines at night (`night_scene.glsl`): window glass of the palette's blue, `MAT_LAMP` (lamp glass), and any other colour on the driven car (its lamps). After the lamps the block has the night sky (`DAY_HEAVEN`): the moon's phase and light, the turn of the stars and the `DAY_STARS` brightest ones (worldvk's `heavens.rs`). The haze thins with the height and takes blue before red (`lk_haze`).
+- **Light in rooms.** The same block ends with the rooms of up to two houses and the openings of each room (`DAY_ROOM_VECS` vectors; worldlib's `roomlight.rs` fills them). `roomlight.glsl` works out for a pixel on an indoor material what comes in at the windows and doors of its own room; a program that leaves them zero gets the even light of `night.glsl` ([docs/design/bleak.md](../docs/design/bleak.md)).
+- **Finishes of rooms and old walls.** `rooms.glsl`: paper, oil paint, tiles, boards and linoleum indoors, render, siding and sheet iron outside. Which finish a face has is in the lowest bits of its colour, and how high it stands over its floor or the ground in the byte that is the grain of a level face. Trees, plants, zombies, people and the far roads have a variant of `look.frag` without all that (`THINGS`, `ROAD`), which compiles a quarter faster.
+
+## A lens
+
+`Gpu::set_lens(blur, focus)` gives the picture a depth of field (`post_compose.frag`): how wide a point infinitely far off gets, as a share of the width, and the distance that is sharp; 0 is off.
+It reads the distances of the ambient occlusion, so it needs that on. Scenes set it (`FANG_SCENE=FILE`, [docs/design/scenes.md](../docs/design/scenes.md)); `FANG_SCENE_HOLD=n` frames pass before the
+first second (60), `FANG_SCENE_LOG=1` says each second where everybody is.
 
 ## Sound
 
 `FANG_VK_SOUND=1` (off by default): engines, tyres, wind and footsteps, and in survival whatever makes a noise, in stereo, placed where they are ([docs/design/audio.md](../docs/design/audio.md)). It is
 in `world/worldvk/src/sound.rs`, and needs the folder `sounds/` where the program starts. In a window it is heard on
 Windows only; `FANG_SOUND_VOLUME=0..1` sets the loudness and `FANG_SOUND_LOG=1` says at the end whether the device ever ran dry. Offscreen,
-`FANG_VK_SOUND_WAV=file` records the run (`tools/hear-world.sh`). `FANG_VK_SOUND_LOG=1` prints what is heard, once a second, and every event and sound that is played once.
+`FANG_VK_SOUND_WAV=file` records the run (`tools/hear-world.sh`, `tools/film.sh`). `FANG_VK_SOUND_LOG=1` prints what is heard, once a second, and every event and sound that is played once.
 
 ## Distant trees
 

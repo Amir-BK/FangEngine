@@ -1,7 +1,8 @@
-// tree_forest.glsl - the branching trees' stand-ins (tree.vert, docs/design/forest.md). The shape is a body of revolution of four rings and a
-// top; a vertex says which ring it is on (the colour's red), which way it looks from the axis (the normal's x and z) and how far the
-// outline goes in or out there (the green), and here are the outlines of the species. A record's fourth number is, from the top: the turn
-// (3 bits), the species (3), the rank's low 2 bits, how wide it is for its species (4), the rank's high 4 (worldlib's farforest.rs).
+// tree_forest.glsl - the branching trees' stand-ins (tree.vert, docs/design/forest.md). The shape is a flat outline that turns to the camera: a
+// left and a right corner on each of four rings, and a top; a vertex says which ring it is on (the colour's red) and on which side (the
+// normal's x), and here are the outlines of the species. Its normals are a round crown's, so it is lit as one. A record's fourth number is, from
+// the top: the turn (3 bits), the species (3), the rank's low 2 bits, how wide it is for its species (4), the rank's high 4 (worldlib's
+// farforest.rs).
 //
 // Nothing switches here. Where the chunks' trees end, a stand-in grows inside the crown it stands for before that loses its leaves. And with
 // the distance the trees go one by one, each at its rank, and the others get wider, so that the wood stays as full.
@@ -30,6 +31,10 @@ const vec4 SHADES[8] = vec4[8](
 const vec4 TRUNKS[8] = vec4[8](
     vec4(0.60, 0.40, 0.27, 0.012), vec4(0.40, 0.35, 0.29, 0.020), vec4(0.38, 0.30, 0.24, 0.013), vec4(0.80, 0.78, 0.74, 0.010),
     vec4(0.32, 0.29, 0.25, 0.012), vec4(0.58, 0.59, 0.51, 0.011), vec4(0.41, 0.34, 0.28, 0.011), vec4(0.0));
+// How far the outline leans, in its radii there: the lowest ring to the camera, the highest away from it, the others and the top not. From the side
+// that is not seen, and from above the outline is as large as the crown would be (within 5% up to 75 degrees), where an upright one is a line.
+// Seen from below (woods on a mountainside) it leans the other way.
+const float LEAN = 0.8;
 const float KM = 1000.0 / 3.0; // renderer units
 const vec2 SWAP = vec2(880.0, 1120.0); // (trees.rs has the same) beyond a place of its own in here a tree has the lighter of the two shapes
 
@@ -82,27 +87,33 @@ void forest_tree() {
     float tall = min(height * sqrt(wider), max(height, 10.2)) * grown;
     float broad = height * wider * grown * (0.80 + 0.03 * float((w >> 4) & 15u));
     int ring = int(in_color.r * 255.0 + 0.5);
-    float turn = float(w >> 13) * 0.785398;
-    float cs = cos(turn);
-    float sn = sin(turn);
-    vec2 out_to = vec2(in_normal.x * cs + in_normal.z * sn, -in_normal.x * sn + in_normal.z * cs);
+    vec2 to = foot - pc.cam_fog_end.xz; // away from the camera
+    to /= max(length(to), 0.001);
+    vec2 out_to = vec2(-to.y, to.x) * in_normal.x; // from the axis to the corner
+    vec2 looks = 0.8 * out_to - 0.6 * to; // the normals: between the two sides the crown looks at the camera
+    vec2 lean = to * (pc.cam_fog_end.y < in_at.z * 655.35 ? -LEAN : LEAN);
     vec3 p;
     vec3 n;
     vec3 col;
     if (in_color.b > 0.5) { // the trunk
         vec4 t = TRUNKS[kind];
-        p = vec3(out_to * t.w * height * wider * grown, ring == 0 ? -0.02 * tall : (OUTLINE[kind * 4 + 1].x) * tall).xzy;
-        n = vec3(out_to.x, 0.0, out_to.y);
+        vec2 crown = OUTLINE[kind * 4]; // it ends at the crown's lower edge, which leans: so it is never in front of the crown
+        vec3 end = ring == 0 ? vec3(0.0, 0.0, -0.02 * tall) : vec3(-lean * crown.y * broad, crown.x * tall);
+        p = (end + vec3(out_to * 0.83 * t.w * height * wider * grown, 0.0)).xzy;
+        n = vec3(looks.x, 0.0, looks.y);
         col = t.rgb;
         v_mat = 12.0; // look.frag's BARK
     } else {
         vec2 here = ring < 4 ? OUTLINE[kind * 4 + ring] : vec2(1.0, 0.0);
         vec2 below = ring > 0 ? OUTLINE[kind * 4 + ring - 1] : vec2(here.x - 0.05, 0.0);
         vec2 above = ring < 3 ? OUTLINE[kind * 4 + ring + 1] : vec2(1.0, 0.0);
-        float r = here.y * (0.80 + 0.40 * in_color.g);
-        p = vec3(out_to * r * broad, here.x * tall).xzy;
+        // no crown is turned on a lathe: each tree has its own bumps, left and right
+        float bump = fract(float(w) * 0.618034 + float(ring) * 0.382 + in_normal.x * 0.21);
+        float r = here.y * ((light ? 0.67 : 0.78) + 0.28 * bump);
+        float side = ring == 0 ? -here.y : ring == 3 ? here.y : 0.0;
+        p = vec3((out_to * r + lean * side) * broad, here.x * tall).xzy;
         float slope = clamp((below.y - above.y) * broad / max((above.x - below.x) * tall, 1.0e-4), -1.2, 1.2);
-        n = normalize(vec3(out_to.x, slope + 0.35, out_to.y)); // the leaves lean up a little (eztree.rs)
+        n = normalize(vec3(looks.x, slope + 0.35, looks.y)); // the leaves lean up a little (eztree.rs)
         if (ring == 4) {
             n = vec3(0.0, 1.0, 0.0);
         }

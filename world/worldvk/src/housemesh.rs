@@ -77,7 +77,7 @@ pub struct HouseMeshes {
 }
 
 fn radius_km() -> f64 {
-    let mut km = DEFAULT_KM;
+    let mut km = if crate::offline::on() { MAX_KM } else { DEFAULT_KM };
     if let Ok(v) = std::env::var("FANG_VK_HOUSE_KM") {
         match v.trim().parse::<f64>() {
             Ok(n) => km = n.max(0.0).min(MAX_KM),
