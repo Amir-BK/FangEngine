@@ -456,6 +456,30 @@ fn solid(c: &mut Check) {
     }
 }
 
+// One who has been in a shared world from its start, with a clock that runs a little fast, and one who comes in later have the same weather.
+fn everybodys_weather(c: &mut Check) {
+    let g = start();
+    let seed = g.world.seed;
+    let mut old = Skies::new(&seed);
+    let (mut wettest, mut apart, mut behind, mut late) = (0.0f64, 0.0f64, 0.0f64, None);
+    let mut t = 0.0;
+    while t < 7200.0 {
+        t += 0.05;
+        old.keep_to(t);
+        old.step(0.0505, 0.0, 0.0);
+        behind = behind.max((old.time - t).abs());
+        if t > 1000.0 {
+            let new = late.get_or_insert_with(|| Skies::at(&seed, 0.0));
+            new.keep_to(t);
+            new.step(0.05, 0.0, 0.0);
+            wettest = wettest.max(old.wet);
+            apart = apart.max((new.rain - old.rain).abs()).max((new.wet - old.wet).abs()).max((new.cover - old.cover).abs());
+        }
+    }
+    println!("      two hours: the ground gets {:.2} wet, the two are {:.3} apart at most, the clock {:.2} s off", wettest, apart, behind);
+    c.line(wettest > 0.9 && apart < 0.05 && behind < 0.5, "everybody in a shared world has the same weather, whenever they came");
+}
+
 fn barrel(c: &mut Check) {
     let mut g = start();
     let _ = set(&mut g, PROP_BARREL, 60.0);
@@ -733,6 +757,7 @@ pub fn run(c: &mut Check) {
     crates(c);
     breaking(c);
     solid(c);
+    everybodys_weather(c);
     barrel(c);
     vessels(c);
     given_back(c);
