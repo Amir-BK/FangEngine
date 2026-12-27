@@ -4,7 +4,8 @@
 // number, kind, place and age) and numbers of its own, so there is no list of particles to step; all that is kept is the colour of the ground
 // under each and the scorched places. It reads the game and changes nothing in it. Lengths here are game units (3 cm).
 
-use fang::batch::{Batch, MAT_LAMP, MAT_LIT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use worldlib::mats::{MAT_LAMP, MAT_LIT};
 use fang::color::Color;
 use fang::math::{cos, sin, Quat, Vec3};
 use fangvk::gpu::{Gpu, DAY_HEAD, DAY_LAMPS};

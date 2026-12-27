@@ -5,7 +5,8 @@
 // It goes in steps of its own length, whatever the frame rate, and is drawn between two of them. Lengths are game units (3 cm), the place is from
 // the mast's foot, y up, z south. The plain look has the old sock (airfield.rs).
 
-use fang::batch::{Batch, MAT_CLOTH, MAT_CONCRETE, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CLOTH, MAT_CONCRETE};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 

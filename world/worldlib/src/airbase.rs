@@ -3,7 +3,8 @@
 // floodlights, crates, sandbags and the car park's bays. The barracks is a lot (worldgen::airbase::barracks_lot), so town.rs draws it.
 // The chunk that holds a thing's middle draws it; every chunk it reaches into gets its obstacle.
 
-use fang::batch::{Batch, MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_GLASS, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_GLASS, MAT_LIT, MAT_PAINT, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airbase::{self as plan, Panel, Solid};

@@ -1,7 +1,8 @@
 // roadsigns - the meshes of an island's road signs (worldgen::signs says where they stand and what they say): the signposts of junctions, the
 // warnings before the compounds and the kilometre posts. The town signs are townsign.rs's. Near chunks only, for the letters.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::outposts::NUCLEAR;

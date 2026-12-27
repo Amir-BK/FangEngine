@@ -139,6 +139,7 @@ device, an algorithm), look for a good open source Rust library and adapt the pa
 
 A program or library that uses a crate of the world goes in `world/`, anything else that shows the engine in `examples/`. Scripts find both by name
 (`tools/crates.sh`). `tools/check-engine.sh` (Linux) fails when one is in the wrong place or a file still names an old path.
+What can be used outside the game, and what needs Vulkan: `docs/design/plugins.md`. Change its row when you take a part out or tie one down.
 
 ## Files several slices touch
 

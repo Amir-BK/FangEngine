@@ -4,7 +4,8 @@
 // house and the open one get the same, so that nothing jumps when one takes the other's place. Which triangles are roof is told from where they lie
 // (on the slopes of town.rs' roof, or on the flat one), so every kind of building that has such a roof can be opened.
 
-use fang::batch::{Batch, MAT_BRICK, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_BRICK, MAT_INDOOR, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::terrain::Ctx;

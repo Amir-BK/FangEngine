@@ -2,7 +2,8 @@
 // mode: aim and click"), every bullet under it, and that the ghost's triangles are those the chunk, or the cars' group, gets when the
 // thing is put down. Mostly without the game's update, so that the view is exactly the camera as it is put.
 
-use fang::batch::{Batch, MAT_GROUND, MAT_LIT};
+use fang::batch::Batch;
+use worldlib::mats::{MAT_GROUND, MAT_LIT};
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_BRAKE, KEY_CTRL, KEY_E, KEY_F2, KEY_I, KEY_Q, KEY_R, KEY_UP, KEY_Z};
 use worldgen::edits;
 use worldgen::terrain::Ctx;

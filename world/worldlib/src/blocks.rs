@@ -6,7 +6,8 @@
 //
 // A block has its own frame: its middle (x, y) and the unit axis u = (ux, uy), v = (-uy, ux). Those that touch share one.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_WOOD};
+use fang::batch::Batch;
+use crate::mats::{MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
 use survival::building::{self, SIDE, STAIRS};
 use survival::door;

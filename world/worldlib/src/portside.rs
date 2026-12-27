@@ -4,7 +4,8 @@
 //
 // Places are the plan's, in units: x along the front from its end at the smaller `o`, y from the back wall to the front, which looks to the sea.
 
-use fang::batch::{Batch, MAT_PLASTER, MAT_SIDING};
+use fang::batch::Batch;
+use crate::mats::{MAT_PLASTER, MAT_SIDING};
 use fang::color::Color;
 use survival::item::{self, ItemId};
 use worldgen::civic::{FISH_HALL, HARBOUR_OFFICE, LIGHT_KEEPER, WAREHOUSE};

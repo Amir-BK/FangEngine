@@ -2,7 +2,8 @@
 // pieces aimed at with an empty hand, removed and moved, the list of Q and E in a house and out of it, the hand's keys, the ghost
 // against what the chunk gets, the slide beside a wall, and what a frame may cost.
 
-use fang::batch::{Batch, MAT_LIT};
+use fang::batch::Batch;
+use worldlib::mats::MAT_LIT;
 use fang::host::{KEY_COMMA, KEY_CTRL, KEY_E, KEY_F2, KEY_G, KEY_Q, KEY_R, KEY_Z};
 use worldgen::edits::FURNITURE;
 use worldgen::furnish::{self, stands_on, Piece, PLACED, REMOVED, SIZES, TABLE_LAMP};

@@ -6,7 +6,8 @@
 // is solid over some heights. A face is drawn only where a solid meets something that is not, so no two faces share a plane and nothing
 // is left open however the walls of a plan meet.
 
-use fang::batch::{grain_along, Batch, GRAIN_NONE, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{grain_along, Batch, GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};

@@ -1,7 +1,7 @@
 // Houses from the console, in edit mode and on the map (docs/design/edits.md, "Houses"): placed, moved, removed and undone by command
 // and by click, the refusals, what is aimed at, what moves out of a new house's way, and the map that follows.
 
-use fang::batch::MAT_LIT;
+use worldlib::mats::MAT_LIT;
 use fang::host::{KEY_COMMA, KEY_F2, KEY_G, KEY_R, KEY_Z};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::terrain::Ctx;

@@ -1,6 +1,9 @@
 upstream/
 build/
 node_modules/
+.rattlebell/
+rattlebell.lock
+/*/*.tgz
 bridge/test.png
 work/
 .claude/worktrees/

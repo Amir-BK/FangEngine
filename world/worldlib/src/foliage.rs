@@ -3,7 +3,8 @@
 // a tapered trunk with roots, a broadleaf crown of several irregular clumps, a pine of five drooping tiers. The clumps and tiers are
 // functions of the tree alone, so that the sprays of leaves near the camera (groundcover.rs) sit on the crown that was drawn.
 
-use fang::batch::{Batch, MAT_BARK, MAT_FOLIAGE};
+use fang::batch::Batch;
+use crate::mats::{MAT_BARK, MAT_FOLIAGE};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::hash::roll;

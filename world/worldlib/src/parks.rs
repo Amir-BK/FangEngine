@@ -1,6 +1,7 @@
 // Public lots face their street. Positions below are relative to the middle of
 // the old building footprint, with +f towards the road, height above the pad.
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_WOOD};
 use fang::math::{cos, sin, Vec3};
 use worldgen::civic::{park, SQUARE};
 use worldgen::hash::hash2;

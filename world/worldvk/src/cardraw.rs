@@ -2,7 +2,7 @@
 // drawn like the chunk, and the driven car is skinned into the dynamic vertex buffer like the figure. Nothing happens without cars.
 // In the richer look a chunk's cars have a second mesh with less to it (carbody.rs), drawn when the chunk is far from the camera.
 
-use fang::batch::{MAT_CARPAINT, MAT_LAMP, MAT_LIT, MAT_TAILLAMP};
+use worldlib::mats::{MAT_CARPAINT, MAT_LAMP, MAT_LIT, MAT_TAILLAMP};
 use fang::math::{Mat4, Vec3};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, push_skinned, Vertex};

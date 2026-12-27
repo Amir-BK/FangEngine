@@ -2,7 +2,7 @@
 // boards on joists and stilts, walls of studs with siding and then sheet metal on them, a post where two walls meet, doorways and window
 // walls with their boards. The door itself is drawn apart from them, since it moves.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 use survival::building::SIDE;
@@ -10,6 +10,7 @@ use survival::framing::{self, DECK, DOORWAY, DOOR_HALF, DOOR_HIGH, FAR_SIDE, FLO
 use survival::structure;
 
 use crate::blocks::{Blocks, Built};
+use crate::mats::{MAT_ENAMEL, MAT_WOOD};
 use crate::shapes::{pt, quad_pts};
 
 const HALF: f64 = SIDE * 0.5;

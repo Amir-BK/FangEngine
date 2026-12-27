@@ -6,7 +6,8 @@
 // quads are cut along the lip (`split`), the upper level on one side and the lower on the other, and the sheet hangs between them.
 // Everything is cut into columns, each made by the chunk its middle lies in, so that neighbours fit.
 
-use fang::batch::{Batch, MAT_ROCK};
+use fang::batch::Batch;
+use crate::mats::MAT_ROCK;
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::mix;

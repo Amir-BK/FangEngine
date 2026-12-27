@@ -5,7 +5,8 @@
 // the middle, and h up from its bottom. Everything stays inside the box of piece_box, so what is seen is what stops a walker. In the
 // richer look most kinds have the shapes of oldfurniture.rs.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_GLASS, MAT_PLAIN, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_ENAMEL, MAT_GLASS, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use worldgen::furnish::{

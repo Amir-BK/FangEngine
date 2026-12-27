@@ -1,7 +1,8 @@
 // How the holes in roofs look (roofcut.rs): no roof or ceiling is left in one and none is lost beside it, the closed house and the open one have it
 // in the same place, every kind of building that takes a hole shows it, and no other house has one triangle more or less.
 
-use fang::batch::{Batch, MAT_PLASTER, MAT_SHINGLE, MAT_TILE};
+use fang::batch::Batch;
+use worldlib::mats::{MAT_PLASTER, MAT_SHINGLE, MAT_TILE};
 use survival::needs::Needs;
 use worldgen::terrain::Ctx;
 use worldlib::game::Game;

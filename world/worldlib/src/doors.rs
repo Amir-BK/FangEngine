@@ -5,7 +5,8 @@
 // change when a door does. With `Doors::worked` off (the world without survival) none of this is there: every door stands open, in the
 // chunk's mesh.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 

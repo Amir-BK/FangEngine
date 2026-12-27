@@ -1,0 +1,11 @@
+{
+  "name": "fang",
+  "version": "0.1.0",
+  "description": "A small software 3D engine: flat-shaded meshes, a z-buffer, fog, skeletal animation, a bitmap font and a lockstep frame protocol over stdin and stdout. Proved memory-safe. No window and no GPU.",
+  "license": "MIT",
+  "repository": "https://github.com/Amir-BK/FangEngine",
+  "keywords": ["3d", "engine", "renderer", "software-rendering", "graphics", "game"],
+  "root": "src/lib.rs",
+  "rattle": "rattle-foundation@0.1.0-preview.3",
+  "dependencies": {}
+}

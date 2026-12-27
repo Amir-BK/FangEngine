@@ -1,6 +1,7 @@
 // The sword memorial. Sculpt in 30 cm units, facing +y (south), or down its park where it has one (statuepark.rs). The figure is
 // drawn once by the plinth's chunk. Neighbours also need its flight obstacles.
-use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_CONCRETE;
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::outposts::Site;

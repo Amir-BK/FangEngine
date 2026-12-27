@@ -5,7 +5,8 @@
 // Places are the landing's: a out to sea, o to its left. Kept free: the ramp's right half (o 110 to 250) for a car to the ferry, the middle for
 // who walks, and the sea beside her berth (boats.rs).
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::places::{Quay, FERRY_ISLE};

@@ -1,7 +1,8 @@
 // statuepark_hall - the round hall of the park (statuepark.rs) with the names on its wall, the hand of white stone that holds the torch whose
 // flame still burns, what was left in its shelter, and the mound behind it: the paved round about the statue and the walls on its flank.
 
-use fang::batch::{MAT_CLOTH, MAT_CONCRETE, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_ROCK};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_LAMP, MAT_LIT, MAT_ROCK};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::places::Park;

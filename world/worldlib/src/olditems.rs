@@ -5,7 +5,8 @@
 // The arms and what is fitted to a gun are in oldarms.rs.
 // Clothes, hats and packs are not here: they have the colours that the figure wears them in (worldvk's invpics.rs), and go with the figures' look.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use survival::item::{self, ItemId, Kind};

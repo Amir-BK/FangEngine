@@ -4,7 +4,8 @@
 // Places are the plan's, in units: x along the front from the end toward land to the one toward the water (the front looks at the lane), y from
 // the back wall, by the walkway, to the front.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_PLASTER, MAT_SHINGLE};
 use fang::color::Color;
 use fang::math::Vec3;
 use survival::item::{self, ItemId};
