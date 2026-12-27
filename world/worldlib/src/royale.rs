@@ -17,6 +17,7 @@ use survival::needs::{End, BLEED_CLOT};
 use survival::npc::{self, Mix, Nature, Role};
 use survival::royale::{self, Now, Ring, SEATS, STAGES, START_R};
 use survival::weapon;
+use worldgen::edits::Edits;
 use worldgen::hash::Seed;
 use worldgen::island;
 
@@ -265,6 +266,11 @@ impl Game {
         self.dive = None;
         self.landed = None;
         self.world.island = RADIUS;
+        // (a round finds everything standing. What was broken in the last one is filed under that one's island, and as long as it is, nothing breaks on another)
+        self.world.raise_ruins(true);
+        if !self.world.edits.is_empty() {
+            self.world.set_edits(Edits::none());
+        }
         self.world.set_seed(&island_name(island_of(seed)), NAMED + number as usize % 1_000_000);
         self.world.rooms_keep = ROOMS_KEEP;
         self.world.stream(0, 0, NEAR, 0);

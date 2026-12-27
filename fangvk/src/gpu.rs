@@ -33,6 +33,8 @@ use crate::spv;
 use crate::sys::*;
 
 mod grove; // branching trees in great number
+mod puff; // soft dust, smoke and flames
+pub use puff::MOST_PUFFS;
 pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS}; // the block of the time of day (Gpu::look_day)
@@ -73,8 +75,9 @@ const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
 const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
 const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin without the look
-const BOUND_LEAVES: u32 = 9; // ... and their leaves
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
+const BOUND_PUFF: u32 = 9; // the look's dust, smoke and flames (puff.rs); no twin without the look
+const BOUND_LEAVES: u32 = 10; // the leaves of those trees (grove.rs)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -318,6 +321,7 @@ pub struct Gpu {
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
     grove: grove::GroveBuffer, // the frame's records of the branching trees
+    puffs: puff::PuffBuffer,   // and of the dust, smoke and flames
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -374,6 +378,7 @@ pub struct Gpu {
     in_frame: bool,
     frame_pc: [f32; 32],
     planes: [[f32; 4]; 6],
+    square: f32, // of the picture's height: the side of the square in its middle that is all one sees of it, 0: one sees the whole (seen_square)
     dynamic_overflow: bool,
     look: look::Look,
     post: post::Post,
@@ -577,6 +582,7 @@ impl Gpu {
             textures: Vec::new(),
             tex_free: Vec::new(),
             grove: grove::GroveBuffer::off(),
+            puffs: puff::PuffBuffer::off(),
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -632,6 +638,7 @@ impl Gpu {
             frame_pc: [0.0f32; 32],
             cloud: CloudPass::off(),
             planes: [[0.0f32; 4]; 6],
+            square: 0.0,
             dynamic_overflow: false,
             look: look::Look::off(),
             post: post::Post::off(),
@@ -721,6 +728,20 @@ impl Gpu {
     // Skips the full-screen sky.frag pass in begin_frame() when the caller knows far.frag (COMPARE_OP_ALWAYS) will overwrite 100% of pixels.
     pub fn skip_sky(&mut self, skip: bool) {
         self.skip_sky = skip;
+    }
+
+    // From the next frame on one sees only a square in the middle of the picture, `side` times as high as that, for the caller covers the rest (the black
+    // round a scope): nothing is drawn that lies wholly outside, and none of the far ground there. 0: one sees all of it.
+    pub fn seen_square(&mut self, side: f32) {
+        self.square = side;
+    }
+
+    // What one sees of the picture (seen_square), in pixels.
+    fn seen_area(&self) -> VkRect2D {
+        let (w, h) = (self.width as i32, self.height as i32);
+        let half = if self.square > 0.0 { ((h as f32) * self.square * 0.5) as i32 + 1 } else { w.max(h) };
+        let (x, y) = ((w / 2 - half).max(0), (h / 2 - half).max(0));
+        VkRect2D { offset: VkOffset2D { x: x, y: y }, extent: VkExtent2D { width: (w - 2 * x) as u32, height: (h - 2 * y) as u32 } }
     }
 
     pub fn device_name(&self) -> &str {
@@ -3094,9 +3115,17 @@ impl Gpu {
         if self.look.on {
             self.look_bind_far();
         }
-        // SAFETY: as above
+        let seen = self.seen_area();
+        let all = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        // SAFETY: as above; the scissor is dynamic state of every pipeline, and is the whole picture again afterwards
         unsafe {
+            if self.square > 0.0 {
+                vkCmdSetScissor(self.cmd, 0, 1, &seen);
+            }
             vkCmdDraw(self.cmd, 3, 1, 0, 0);
+            if self.square > 0.0 {
+                vkCmdSetScissor(self.cmd, 0, 1, &all);
+            }
         }
         self.far_drawn = true;
         // the next scenery draw binds its own pipeline again
@@ -3566,12 +3595,13 @@ impl Gpu {
         self.frame_pc[30] = (env.fog_color.b as f32) / 255.0;
         self.frame_pc[31] = 0.0;
         // frustum planes (Gribb and Hartmann) from the rows of vp; m is column major
+        let part = if self.square > 0.0 { [(self.square / aspect).min(1.0), self.square.min(1.0), 1.0] } else { [1.0; 3] };
         for k in 0..6 {
             let row = k / 2;
             let sign: f32 = if k % 2 == 0 { 1.0 } else { -1.0 };
             let mut p = [0.0f32; 4];
             for c in 0..4 {
-                p[c] = vp.m[c * 4 + 3] + sign * vp.m[c * 4 + row];
+                p[c] = vp.m[c * 4 + 3] + sign * vp.m[c * 4 + row] / part[row];
             }
             let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
             if len > 1.0e-12 {
@@ -3684,6 +3714,7 @@ impl Gpu {
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
         self.grove.used = 0;
+        self.puffs.used = 0;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.bound_vb_block = usize::MAX;
@@ -4892,6 +4923,7 @@ impl Drop for Gpu {
             self.destroy_post();
             self.destroy_look();
             self.destroy_grove();
+            self.destroy_puffs();
             self.destroy_sprites();
             self.compute.destroy();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);

@@ -6,18 +6,25 @@
 // The two wide shadow maps cover hundreds of metres and thousands of trees, and little of that changes from one frame to the next: their
 // lists are made anew every REUSE frames (and when the chunk under the camera changes, which moves the origin) and drawn again in between.
 //
+// Through a scope a distance counts only as much as it looks (trees.rs, `sight`), and all the trees of the picture are put aside first: then it is known
+// how finely they can be drawn for SCOPE_TRIANGLES (`affordable`). That goes by what is in view alone, not by the time a frame takes.
+//
+// The felled trees (worldlib's logs.rs) are drawn here too, with the same shapes turned about their foot (timberdraw.rs): into every list of
+// every frame, as they move, and none of them is kept with the wide shadow maps' lists.
+//
 // With FANG_VK_TIMING=1 it prints every 200 frames
 // what the lists cost and hold.
 
 use fang::math::{cos, sin, Vec3};
 use fangvk::gpu::{Gpu, GroveDraw, MeshId};
 use fangvk::mesh::{corners_once, GroveInstance, Vertex};
-use worldlib::eztree::{self, Vert, BARKS, LEAF_REACH, SPECIES, VARIANTS};
+use worldlib::eztree::{self, TreeMesh, Vert, BARKS, LEAF_REACH, SPECIES, VARIANTS};
 use worldlib::farforest::TILE_GU;
 use worldlib::game::Game;
 use worldlib::grove::GroveTree;
 
-use crate::trees::{Edge, TreeField};
+use crate::timberdraw::{Shown, Timber};
+use crate::trees::{sight, Edge, TreeField};
 
 const SHAPES: usize = SPECIES * VARIANTS;
 const STEPS: usize = 9; // lists by the share of the blades kept: more than 1/2, more than 1/4 ...
@@ -42,11 +49,18 @@ const SPRAY: usize = 5; // leaflets of a blade
 const LEAFLET_WIDE: [f32; SPECIES] = [0.14, 0.44, 0.16, 0.60, 0.72, 0.80, 0.16, 0.80]; // to their length: needles, oak, needles, birch, alder, aspen, needles, hazel
 const TALLEST: f32 = 10.2; // no tree is widened to be taller than this (tree_forest.glsl)
 const UNDER: [f32; 2] = [50.0, 70.0]; // the undergrowth is whole up to 150 m from the eye and gone at 210 m (renderer units)
-const UNDER_CHUNKS: i32 = 8;
+const UNDER_MOST: f32 = 140.0; // magnified it reaches farther, at most this far: chunks beyond 440 m have none (World::detail)
 const FEWEST: f32 = 30.0; // blades of the farthest tree
 const BARK_NEAR: f32 = 4.0; // heights from the eye up to which the bark has every twig, and then its larger branches
 const BARK_MIDDLE: f32 = 22.0;
 const BARK_THIN: f32 = 0.35; // over the last share of the way to a coarser bark the branches that it is without get thinner, down to nothing
+// Through a scope the trees are as fine as about so many triangles allow, a wood seen from inside without one; and none has more than so many times
+// the leaves that it has when one stands so near that it looks as large.
+const SCOPE_TRIANGLES: f32 = 5.0e6;
+const FINEST: f32 = 8.0;
+const SIZES: usize = 96; // classes of the trees by their size in the picture, four to a doubling
+const SIZE_FROM: u32 = 111 << 2; // of a number's bits from the 21st on: 2^-16
+const BARK_TRIANGLES: [f32; BARKS] = [3000.0, 550.0, 60.0]; // of the shapes, about
 // Of a tree in each shadow map: how many blades, and which bark (BARKS: none).
 const MAP_BLADES: [f32; MAPS] = [1600.0, 420.0, 60.0, 24.0];
 const MAP_BARK: [usize; MAPS] = [1, 1, 2, BARKS];
@@ -59,12 +73,22 @@ struct Kept {
     defer: bool, // shifted by <= 1 chunk on the previous frame: rebuild on the next
 }
 
+// A tree in the picture through a scope, until it is known how finely it can be drawn: its record without the share of its leaves (form[3]: how thin
+// it is), and the share of them that a tree that looks as large has without a scope (more than 1: all, and leaflets).
+struct Waiting {
+    rec: GroveInstance,
+    shape: usize,
+    size: f32,
+    whole: f32,
+}
+
 struct Shape {
     bark: [MeshId; BARKS],
     bark_verts: [u32; BARKS],
     leaves: MeshId,
     blades: u32,
     fine: MeshId,
+    roots: (f32, f32), // the lowest and the highest that a blade or one of its leaflets is rooted, in 250ths of the tree's height (grove.vert)
 }
 
 // Trees that share a draw, and the largest share of the blades among them.
@@ -77,15 +101,19 @@ pub struct Groves {
     shapes: Vec<Shape>,
     lists: Vec<List>,
     beyond: Vec<List>, // the trees past the chunks: two for each shape, those with the fewest blades and those with more
+    waiting: Vec<Waiting>,
+    more: f32, // how many times the leaves of `size` the last picture through a scope had
     kept: Vec<Kept>,
     frame: u64,
     picture: u64, // triangles in the last frame's picture
     timing: bool,
     us: [u64; 2], // of the frames since the last line: all of them, and the worst
     pub drawn: usize, // trees in the last frame's view
+    felled: (bool, u64), // whether there was any felled tree in the last frame, and the stamp of them then
+    pub wood: Vec<(u8, u8, TreeMesh)>, // each species' and variant's shape without its leaves, for timberdraw.rs, which takes the list
 }
 
-fn vertices(from: &Vec<Vert>, out: &mut Vec<Vertex>) {
+pub fn vertices(from: &Vec<Vert>, out: &mut Vec<Vertex>) {
     out.clear();
     for v in from.iter() {
         let mut q = Vertex::new(v.pos, v.normal, fang::color::Color::rgb(v.color[0], v.color[1], v.color[2]));
@@ -93,6 +121,16 @@ fn vertices(from: &Vec<Vert>, out: &mut Vec<Vertex>) {
         q.normal[3] = v.mat as i8;
         out.push(q);
     }
+}
+
+fn shape_of(t: &GroveTree) -> usize {
+    (t.species as usize) * VARIANTS + (t.variant as usize)
+}
+
+// A tree with its foot there, all of it (form[3]: how thin it is).
+fn record(t: &GroveTree, foot: Vec3) -> GroveInstance {
+    let a = (t.turn as f32) * (6.2831853 / 256.0);
+    GroveInstance { foot: [foot.x, foot.y, foot.z, t.height * 0.01], form: [cos(a), sin(a), t.spread, t.thin], leaf: [t.leaf.r, t.leaf.g, t.leaf.b, 255], bark: [t.bark.r, t.bark.g, t.bark.b, 255] }
 }
 
 // How far a corner of a blade is from its root (tree heights), and the bytes that say so.
@@ -202,6 +240,18 @@ fn forest_kept(far: f32) -> f32 {
     k
 }
 
+// The bark of a tree `away` of its heights from the eye, and the girth of the branches that the next one is without.
+fn bark_at(away: f32) -> (usize, f32) {
+    let bark = if away < BARK_NEAR { 0 } else if away < BARK_MIDDLE { 1 } else { 2 };
+    let next = if bark == 0 { BARK_NEAR } else { BARK_MIDDLE };
+    (bark, if bark < 2 { ((next - away) / (BARK_THIN * next)).max(0.0).min(1.0) } else { 1.0 })
+}
+
+// The share of a tree `away` of its heights from the eye that is leaflets.
+fn fine_at(away: f32) -> f32 {
+    ((COARSE - away) / (COARSE - FINE)).max(0.0).min(1.0)
+}
+
 fn step_of(keep: f32) -> usize {
     let mut k = 0;
     let mut top = 0.5f32;
@@ -223,11 +273,12 @@ fn empty_lists() -> Vec<List> {
 impl Groves {
     pub fn new(gpu: &mut Gpu) -> Result<Groves, String> {
         let mut shapes = Vec::new();
+        let mut wood = Vec::new();
         let mut verts: Vec<Vertex> = Vec::new();
         for s in 0..SPECIES {
             for v in 0..VARIANTS {
                 let t = eztree::tree(s, v);
-                let mut shape = Shape { bark: [0 as MeshId; BARKS], bark_verts: [0u32; BARKS], leaves: 0, fine: 0, blades: (t.leaves.len() / 6) as u32 };
+                let mut shape = Shape { bark: [0 as MeshId; BARKS], bark_verts: [0u32; BARKS], leaves: 0, fine: 0, blades: (t.leaves.len() / 6) as u32, roots: (1000.0, -1000.0) };
                 for k in 0..BARKS {
                     vertices(&t.bark[k], &mut verts);
                     let (once, index) = corners_once(&verts);
@@ -241,9 +292,16 @@ impl Groves {
                 let (four, index) = four_a_blade(&verts);
                 shape.leaves = gpu.upload_shape(&four, &index)?;
                 leaflets(&t.leaves, LEAFLET_WIDE[s], &mut verts);
+                for q in t.leaves.iter() {
+                    shape.roots = (shape.roots.0.min(q.pos.y * 250.0), shape.roots.1.max(q.pos.y * 250.0));
+                }
+                for q in verts.iter() {
+                    shape.roots = (shape.roots.0.min(q.pos[1] * 250.0), shape.roots.1.max(q.pos[1] * 250.0));
+                }
                 let (four, index) = four_a_blade(&verts);
                 shape.fine = gpu.upload_shape(&four, &index)?;
                 shapes.push(shape);
+                wood.push((s as u8, v as u8, TreeMesh { bark: t.bark, leaves: Vec::new(), trunk: t.trunk }));
             }
         }
         gpu.grove_reserve(ROOM)?;
@@ -259,26 +317,27 @@ impl Groves {
         for _k in 0..(2 * SHAPES) {
             beyond.push(List { trees: Vec::new(), keep: 0.0 });
         }
-        Ok(Groves { beyond: beyond, shapes: shapes, lists: empty_lists(), kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0 })
+        Ok(Groves { beyond: beyond, shapes: shapes, lists: empty_lists(), waiting: Vec::new(), more: 1.0, kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0, felled: (false, 0), wood: wood })
     }
 
     // `whole`: 1, or less where it gives way to its stand-in; `twigs`: the girth of the branches that the next bark is without.
     fn put(&mut self, t: &GroveTree, foot: Vec3, keep: f32, bark: usize, twigs: f32, fine: f32, whole: f32) {
-        let a = (t.turn as f32) * (6.2831853 / 256.0);
-        let shape = (t.species as usize) * VARIANTS + (t.variant as usize);
-        let mut r = GroveInstance {
-            foot: [foot.x, foot.y, foot.z, t.height * 0.01],
-            form: [cos(a), sin(a), t.spread, keep * t.thin],
-            leaf: [t.leaf.r, t.leaf.g, t.leaf.b, (whole * 255.0) as u8],
-            bark: [t.bark.r, t.bark.g, t.bark.b, (twigs * 255.0) as u8],
-        };
+        let mut r = record(t, foot);
+        r.form[3] *= keep;
+        r.bark[3] = (twigs * 255.0) as u8;
+        self.sort(r, shape_of(t), bark, fine, whole);
+    }
+
+    // Puts a tree into the lists of its shape: its bark, and its leaves by the share it keeps (form[3]; a dead tree has none).
+    fn sort(&mut self, mut r: GroveInstance, shape: usize, bark: usize, fine: f32, whole: f32) {
+        r.leaf[3] = (whole * 255.0) as u8;
         if bark < BARKS {
             self.lists[shape * PARTS + STEPS + bark].trees.push(r);
         }
-        if t.thin <= 0.0 {
-            return; // a dead tree
+        let keep = r.form[3];
+        if keep <= 0.0 {
+            return;
         }
-        let keep = keep * t.thin;
         if fine > 0.0 {
             r.leaf[3] = (fine * whole * 255.0) as u8;
             self.lists[shape * PARTS + LEAFLETS].trees.push(r);
@@ -291,7 +350,161 @@ impl Groves {
         }
     }
 
-    // Adds the trees beyond the chunks (as draw_beyond has them) to the lists of shadow map `map`, so that they shade each other and the far
+    // How many times the leaves that go with their size the waiting trees can have for SCOPE_TRIANGLES: FINEST, or fewer (less than 1 too, and then the
+    // bark and the leaflets are those of a smaller tree). It changes evenly with what is in view, so that nothing pops.
+    fn affordable(&self) -> f32 {
+        let mut trees = [0.0f32; SIZES];
+        let mut blades = [0.0f32; SIZES];
+        for w in self.waiting.iter() {
+            let k = ((w.size.to_bits() >> 21).max(SIZE_FROM) - SIZE_FROM).min(SIZES as u32 - 1) as usize;
+            trees[k] += 1.0;
+            blades[k] += self.shapes[w.shape].blades as f32 * w.rec.form[3];
+        }
+        let cost = |more: f32| -> f32 {
+            let mut sum = 0.0;
+            for k in 0..SIZES {
+                if trees[k] > 0.0 {
+                    let size = f32::from_bits(((SIZE_FROM + k as u32) << 21) | (1 << 20));
+                    let away = FULL / (size * more.min(1.0)).sqrt();
+                    let fine = fine_at(away);
+                    let leaves = (size * more * blades[k]).max(FEWEST * more.max(1.0) * trees[k]).min(blades[k]);
+                    sum += 2.0 * (fine * (SPRAY as f32) * blades[k] + (1.0 - fine) * leaves) + BARK_TRIANGLES[bark_at(away).0] * trees[k];
+                }
+            }
+            sum
+        };
+        let mut more = FINEST;
+        let mut dear = cost(more);
+        while dear > SCOPE_TRIANGLES && more > 0.01 {
+            let half = cost(0.5 * more);
+            if half <= SCOPE_TRIANGLES {
+                return 0.5 * more * (1.0 + (SCOPE_TRIANGLES - half) / (dear - half));
+            }
+            more *= 0.5;
+            dear = half;
+        }
+        more
+    }
+
+    // Puts the waiting trees into the lists, as fine as they can be.
+    fn sort_waiting(&mut self) {
+        let more = self.affordable();
+        let mut waiting = std::mem::take(&mut self.waiting);
+        for w in waiting.iter() {
+            let away = FULL / (w.size * more.min(1.0)).sqrt();
+            let (bark, twigs) = bark_at(away);
+            let mut rec = w.rec;
+            rec.form[3] *= (w.size * more).max(FEWEST * more.max(1.0) / self.shapes[w.shape].blades as f32).min(WHOLE);
+            rec.bark[3] = (twigs * 255.0) as u8;
+            self.sort(rec, w.shape, bark, fine_at(away), w.whole);
+        }
+        waiting.clear();
+        self.waiting = waiting;
+        self.more = more;
+    }
+
+    // As put() does for a tree that stands, for the felled one `s`: the leaves of each run of lengths that are there, and the bark unless it
+    // has one of its own.
+    fn put_log(&mut self, s: &Shown, keep: f32, bark: usize, twigs: f32, fine: f32) {
+        let t = &s.tree;
+        let p = &s.pose;
+        let shape = (t.species as usize) * VARIANTS + (t.variant as usize);
+        let mut r = GroveInstance {
+            foot: [p.foot.x, p.foot.y, p.foot.z, -p.height],
+            form: [p.form[0], p.form[1], t.spread, p.plain],
+            leaf: [p.cut, p.widest, p.ground, 255],
+            bark: [t.bark.r, t.bark.g, t.bark.b, (twigs * 255.0) as u8],
+        };
+        if bark < BARKS && !s.own {
+            self.lists[shape * PARTS + STEPS + bark].trees.push(r);
+        }
+        if t.thin <= 0.0 {
+            return;
+        }
+        let keep = keep * t.thin;
+        r.form[3] = keep;
+        r.leaf = [t.leaf.r, t.leaf.g, t.leaf.b, 255];
+        let roots = self.shapes[shape].roots;
+        for run in s.runs.iter() {
+            // (a part that has none of the crown: its blades would all be worked through for nothing)
+            if (run.1 as f32) <= roots.0 || (run.0 as f32) > roots.1 {
+                continue;
+            }
+            r.bark = [run.0, run.1, p.ground, 0];
+            if fine > 0.0 {
+                r.leaf[3] = (fine * 255.0) as u8;
+                self.lists[shape * PARTS + LEAFLETS].trees.push(r);
+            }
+            if fine < 1.0 {
+                r.leaf[3] = ((1.0 - fine) * 255.0) as u8;
+                let l = &mut self.lists[shape * PARTS + step_of(keep)];
+                l.keep = l.keep.max(keep);
+                l.trees.push(r);
+            }
+        }
+    }
+
+    // Draws (or casts) one mesh that a felled tree has for itself, with its record.
+    fn own(&mut self, gpu: &mut Gpu, mesh: (MeshId, u32), record: GroveInstance, time: f32, map: Option<usize>) {
+        if let Some(first) = gpu.grove_load(&[record]) {
+            let d = GroveDraw { shape: mesh.0, verts: mesh.1, blades: 0, first: first, count: 1, time: time };
+            match map {
+                None => {
+                    gpu.grove_draw(&d);
+                    self.picture += (d.verts / 3) as u64;
+                }
+                Some(m) => gpu.grove_cast(&d, m),
+            }
+        }
+    }
+
+    // The felled trees, into pass `pass` of the frame (0 the picture, then the shadow maps).
+    fn logs(&mut self, gpu: &mut Gpu, timber: &Timber, eye: Vec3, sight: f32, time: f32, pass: usize) {
+        self.clear();
+        let map = if pass == 0 { None } else { Some(pass - 1) };
+        let seen = |gpu: &Gpu, c: Vec3, r: f32| if pass == 0 { gpu.in_view(c, r) } else { gpu.in_shadow_map(pass - 1, c, r) };
+        for s in timber.shown.iter() {
+            let t = s.tree;
+            let height = s.pose.height;
+            // the stump stands as the tree did
+            if let Some(m) = s.stump {
+                if seen(gpu, s.stand.foot, 0.2 * height) {
+                    let a = (t.turn as f32) * (6.2831853 / 256.0);
+                    let f = s.stand.foot;
+                    let record = GroveInstance { foot: [f.x, f.y, f.z, height], form: [cos(a), sin(a), t.spread, 0.0], leaf: [t.leaf.r, t.leaf.g, t.leaf.b, 255], bark: [t.bark.r, t.bark.g, t.bark.b, 255] };
+                    self.own(gpu, m, record, time, map);
+                }
+            }
+            if s.runs.is_empty() {
+                continue;
+            }
+            let c = s.mid;
+            if !seen(gpu, c, s.reach) {
+                continue;
+            }
+            let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
+            let (keep, bark, twigs, fine) = if pass > 0 {
+                ((MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0)
+            } else {
+                let away = ((c - eye).length() * sight / height).max(0.01);
+                let near = FULL / away;
+                let (bark, twigs) = bark_at(away);
+                self.drawn += 1;
+                ((near * near).max(FEWEST / blades).min(WHOLE), bark, twigs, fine_at(away))
+            };
+            self.put_log(s, keep, bark, twigs, fine);
+            if let Some(m) = s.bark {
+                if bark < BARKS {
+                    let p = &s.pose;
+                    let record = GroveInstance { foot: [p.foot.x, p.foot.y, p.foot.z, -height], form: [p.form[0], p.form[1], t.spread, p.plain], leaf: [p.cut, p.widest, p.ground, 255], bark: [t.bark.r, t.bark.g, t.bark.b, 255] };
+                    self.own(gpu, m, record, time, map);
+                }
+            }
+        }
+        self.send(gpu, time, map);
+    }
+
+    // Adds the trees beyond the chunks (as gather_beyond has them) to the lists of shadow map `map`, so that they shade each other and the far
     // ground there, and the chunks' edge moves without a trace.
     fn cast_beyond(&mut self, gpu: &Gpu, game: &Game, field: &TreeField, edge: &Edge, eye: Vec3, map: usize, slack: f32) {
         if field.leaf_edge(edge).end <= edge.end {
@@ -379,15 +592,12 @@ impl Groves {
 
     // The trees beyond the chunks (trees.rs keeps them by tile), with the bark and leaves that the chunks' own have where they end at `edge`, up to
     // where the smooth shapes take over: the same tree in the same place, so the edge of the chunks' trees is not seen. The farther, the fewer
-    // and the wider they are, as the smooth ones (tree_forest.glsl: `forest_kept` and below it).
-    fn draw_beyond(&mut self, gpu: &mut Gpu, game: &Game, field: &TreeField, edge: &Edge, eye: Vec3, time: f32) {
+    // and the wider they are, as the smooth ones (tree_forest.glsl: `forest_kept` and below it). They go into lists of their own, which send_beyond
+    // draws; through a scope (`sight` less than 1) they wait with the chunks' trees.
+    fn gather_beyond(&mut self, gpu: &Gpu, game: &Game, field: &TreeField, edge: &Edge, eye: Vec3, sight: f32) {
         let far = field.leaf_edge(edge);
         if far.end <= edge.end {
             return;
-        }
-        for l in self.beyond.iter_mut() {
-            l.trees.clear();
-            l.keep = 0.0;
         }
         let side = (TILE_GU * 0.01) as f32;
         let at = |e: f32, o: f64| (((e as f64) * 100.0 + o) / TILE_GU).floor() as i32;
@@ -427,21 +637,28 @@ impl Groves {
                     }
                     let shape = t.shape as usize;
                     let blades = self.shapes[shape].blades as f32;
-                    let near = FULL * height / (c - eye).length().max(0.01);
-                    let keep = (near * near).max(FEWEST / blades).min(WHOLE);
+                    let near = FULL * height / ((c - eye).length().max(0.01) * sight);
                     let whole = come * come * (3.0 - 2.0 * come) * (1.0 - go * go * (3.0 - 2.0 * go));
                     let mut rec = t.rec;
                     rec.foot = [foot.x, foot.y, foot.z, tall * stay];
                     rec.form[2] *= height * wider / tall;
+                    self.drawn += 1;
+                    if sight < 1.0 {
+                        self.waiting.push(Waiting { rec: rec, shape: shape, size: near * near, whole: whole });
+                        continue;
+                    }
+                    let keep = (near * near).max(FEWEST / blades).min(WHOLE);
                     rec.form[3] = keep * t.rec.form[3]; // (dried trees have fewer leaves, dead ones none)
                     rec.leaf[3] = (whole * 255.0) as u8;
                     let l = &mut self.beyond[shape * 2 + if keep * blades > 1.2 * FEWEST { 1 } else { 0 }];
                     l.keep = l.keep.max(keep);
                     l.trees.push(rec);
-                    self.drawn += 1;
                 }
             }
         }
+    }
+
+    fn send_beyond(&mut self, gpu: &mut Gpu, time: f32) {
         for k in 0..self.beyond.len() {
             let l = &self.beyond[k];
             if l.trees.is_empty() {
@@ -464,12 +681,13 @@ impl Groves {
 
     // The trees of the `chunks` (counted from the camera's, near to far: so the trees of a list are about in that order too), up to `edge` if there are
     // stand-ins beyond it.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, chunks: &Vec<(i32, i32)>, edge: Option<Edge>, field: Option<&TreeField>) {
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, chunks: &Vec<(i32, i32)>, edge: Option<Edge>, field: Option<&TreeField>, timber: &Timber) {
         let mut eye = game.cam_pos;
         if let Some(e) = edge {
             eye.z -= e.shift;
         }
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32;
+        let sight = sight(game);
         if !gpu.look_on() {
             return; // a frame that measures distances (FANG_VK_RANGE): nothing here would be drawn, and the lists it kept would be empty
         }
@@ -477,8 +695,36 @@ impl Groves {
         self.drawn = 0;
         self.picture = 0;
         self.frame += 1;
+        for l in self.beyond.iter_mut() {
+            l.trees.clear();
+            l.keep = 0.0;
+        }
         let home = (game.ccx as i64, game.ccy as i64);
+        let until = (UNDER[1] / sight).min(UNDER_MOST);
+        let seen_under = [UNDER[0] * (until / UNDER[1]), until];
+        // a tree has been felled, or what is felled has changed: the lists that are kept still have it standing
+        let logs = &game.world.logs;
+        if (logs.any() || self.felled.0) && logs.stamp != self.felled.1 {
+            for k in self.kept.iter_mut() {
+                k.frame = 0;
+            }
+        }
+        self.felled = (logs.any(), logs.stamp);
+        // a chunk lists a tree that has just been felled until it is made again: its chunk, and where it stood in that
+        let mut gone: Vec<(i32, i32, f32, f32)> = Vec::new();
+        for l in logs.list.iter() {
+            let (cx, cy) = ((l.x / 1000.0).floor() as i32, (l.y / 1000.0).floor() as i32);
+            let (x, y) = ((l.x - (cx as f64) * 1000.0) as f32, (l.y - (cy as f64) * 1000.0) as f32);
+            if let Some(i) = game.world.get(cx, cy) {
+                if game.world.slots[i].grove.trees.iter().any(|t| (t.x - x).abs() < 0.5 && (t.y - y).abs() < 0.5) {
+                    gone.push((cx, cy, x, y));
+                }
+            }
+        }
         for pass in 0..(MAPS + 1) {
+            if !timber.shown.is_empty() {
+                self.logs(gpu, timber, eye, sight, time, pass);
+            }
             let map = if pass == 0 { None } else { Some(pass - 1) };
             let lasting = pass > LASTING;
             let mut slack = 0.0f32;
@@ -516,13 +762,15 @@ impl Groves {
                 slack = DRIFT;
             }
             self.clear();
+            let thick = if pass == 0 { seen_under } else { UNDER };
+            let near = (thick[1] * 0.1).ceil() as i32 + 1;
             for &(dx, dy) in chunks.iter() {
                 let i = match game.world.get(game.ccx + dx, game.ccy + dy) {
                     Some(i) => i,
                     None => continue,
                 };
                 let wood = &game.world.slots[i].grove;
-                let low = if dx.abs() <= UNDER_CHUNKS && dy.abs() <= UNDER_CHUNKS && pass < 3 { wood.under.len() } else { 0 };
+                let low = if dx.abs() <= near && dy.abs() <= near && pass < 3 { wood.under.len() } else { 0 };
                 if wood.trees.is_empty() && low == 0 {
                     continue;
                 }
@@ -536,6 +784,9 @@ impl Groves {
                 for n in 0..(wood.trees.len() + low) {
                     let under = n >= wood.trees.len();
                     let t = if under { wood.under[n - wood.trees.len()] } else { wood.trees[n] };
+                    if !under && gone.iter().any(|g| g.0 == game.ccx + dx && g.1 == game.ccy + dy && (t.x - g.2).abs() < 0.5 && (t.y - g.3).abs() < 0.5) {
+                        continue;
+                    }
                     let foot = Vec3::new((dx * 10) as f32 + t.x * 0.01, t.h * 0.01, (dy * 10) as f32 + t.y * 0.01);
                     let height = t.height * 0.01;
                     let c = Vec3::new(foot.x, foot.y + 0.5 * height, foot.z);
@@ -543,7 +794,7 @@ impl Groves {
                     let mut whole = 1.0f32;
                     if under {
                         let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
-                        let t = ((ax * ax + az * az).sqrt() - UNDER[0]) / (UNDER[1] - UNDER[0]);
+                        let t = ((ax * ax + az * az).sqrt() - thick[0]) / (thick[1] - thick[0]);
                         if t >= 1.0 {
                             continue;
                         }
@@ -558,7 +809,7 @@ impl Groves {
                         let t = t.max(0.0);
                         whole = 1.0 - t * t * (3.0 - 2.0 * t);
                     }
-                    let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
+                    let blades = self.shapes[shape_of(&t)].blades as f32;
                     if pass > 0 {
                         if gpu.in_shadow_map(pass - 1, c, 0.68 * height + slack) {
                             self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
@@ -568,15 +819,16 @@ impl Groves {
                     if !gpu.in_view(c, 0.68 * height) {
                         continue;
                     }
-                    let away = ((c - eye).length() / height).max(0.01);
+                    let away = ((c - eye).length() / height).max(0.01) * sight;
                     let near = FULL / away;
-                    let keep = (near * near).max(FEWEST / blades).min(WHOLE);
-                    let fine = ((COARSE - away) / (COARSE - FINE)).max(0.0).min(1.0);
-                    let bark = if away < BARK_NEAR { 0 } else if away < BARK_MIDDLE { 1 } else { 2 };
-                    let next = if bark == 0 { BARK_NEAR } else { BARK_MIDDLE };
-                    let twigs = if bark < 2 { ((next - away) / (BARK_THIN * next)).max(0.0).min(1.0) } else { 1.0 };
-                    self.put(&t, foot, keep, bark, twigs, fine, whole);
                     self.drawn += 1;
+                    if sight < 1.0 {
+                        self.waiting.push(Waiting { rec: record(&t, foot), shape: shape_of(&t), size: near * near, whole: whole });
+                        continue;
+                    }
+                    let keep = (near * near).max(FEWEST / blades).min(WHOLE);
+                    let (bark, twigs) = bark_at(away);
+                    self.put(&t, foot, keep, bark, twigs, fine_at(away), whole);
                 }
             }
             if lasting {
@@ -584,11 +836,17 @@ impl Groves {
                     self.cast_beyond(gpu, game, f, e, eye, pass - 1, slack);
                 }
             }
-            self.send(gpu, time, map);
             if pass == 0 {
                 if let (Some(e), Some(f)) = (edge.as_ref(), field) {
-                    self.draw_beyond(gpu, game, f, e, eye, time);
+                    self.gather_beyond(gpu, game, f, e, eye, sight);
                 }
+                if sight < 1.0 {
+                    self.sort_waiting();
+                }
+            }
+            self.send(gpu, time, map);
+            if pass == 0 {
+                self.send_beyond(gpu, time);
             }
             if lasting {
                 std::mem::swap(&mut self.lists, &mut self.kept[pass - 1 - LASTING].lists);
@@ -598,7 +856,7 @@ impl Groves {
             let us = start.elapsed().as_micros() as u64;
             self.us = [self.us[0] + us, self.us[1].max(us)];
             if self.frame % 200 == 0 {
-                eprintln!("worldvk: groves: {} us a frame (the worst {}), {} trees in view, {} records, {} thousand triangles in the picture", self.us[0] / 200, self.us[1], self.drawn, gpu.grove_used(), self.picture / 1000);
+                eprintln!("worldvk: groves: {} us a frame (the worst {}), {} trees in view, {} records, {} thousand triangles in the picture{}", self.us[0] / 200, self.us[1], self.drawn, gpu.grove_used(), self.picture / 1000, if sight < 1.0 { format!(", {:.2} times the leaves", self.more) } else { String::new() });
                 self.us = [0, 0];
             }
         }

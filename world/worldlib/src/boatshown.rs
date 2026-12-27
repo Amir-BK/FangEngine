@@ -7,10 +7,11 @@ use fang::host::Input;
 use fang::math::Vec3;
 use worldgen::organic_rng::{js_cos, js_sin};
 
+use crate::angles::wrap64;
 use crate::bikes;
 use crate::boatmodel::{self, hull, at_rest, Moving, FERRY, ROW};
 use crate::boats::{self, Boat, BoatState, BoatView, Boats, Driven, Pose, Seated};
-use crate::cars::{wrap64, Cars};
+use crate::cars::Cars;
 use crate::convoy::{Convoy, Rolling};
 use crate::fleet::{Standing, BOAT, STANDS};
 use crate::fleetboat;

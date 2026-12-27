@@ -50,8 +50,9 @@
 
 use std::time::Instant;
 
+use fang::camera::Camera;
 use fang::color::Color;
-use fang::math::{cos, sin, Vec3, PI};
+use fang::math::{cos, sin, tan, Vec3, PI};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{GroveInstance, TreeInstance, Vertex};
 use worldgen::outposts::{site, Site};
@@ -81,6 +82,7 @@ const GROUP_GU: f64 = (GROUP as f64) * TILE_GU;
 const FAR_MESH_KM: f64 = 3.0; // a block whose nearest point is beyond this is drawn with the light shape
 const SWAP: [f32; 2] = [880.0, 1120.0]; // and the branching trees' change to it one by one from here to here (tree_forest.glsl), renderer units
 const LEAF_KM: f64 = 1.5; // so far the trees beyond the chunks have their leaves
+const LEAF_MOST_KM: f64 = 9.0; // and magnified: so far the tiles list their trees (WOODS_BAND)
 const LEAF_WIDE: f32 = 0.30; // the share of that over which they give way to the smooth shape
 
 #[derive(Clone, Copy)]
@@ -182,6 +184,14 @@ pub struct TreeField {
     made: u64,          // airfield steps and town plans made so that this kind's tiles could be built (not in the building times)
     worst_made_us: u64, // the longest of them
     sum_draws: u64,     // draw calls
+}
+
+// What a distance counts for how finely a tree is drawn: 1, and less through a scope, which shows things as large as nearer ones are.
+pub fn sight(game: &Game) -> f32 {
+    if !game.survival.as_ref().map_or(false, |s| s.scope_shown()) {
+        return 1.0;
+    }
+    (tan(game.fov() * 0.5) / tan(Camera::new().fov_y * 0.5)).min(1.0)
 }
 
 fn wrap(a: i32, w: i32) -> i32 {
@@ -384,6 +394,13 @@ impl TreeField {
             }
         }
         self.tiles[slot] = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: [0, 0], lo: 0, hi: 0 };
+    }
+
+    // Is a stand-in of chunk (cx, cy) still drawn as it was before the last edit there, its tile not built again (ruinmesh.rs)?
+    pub fn still_as_before(&self, cx: i32, cy: i32) -> bool {
+        let (tx, ty) = (cx.div_euclid(TILE_CHUNKS), cy.div_euclid(TILE_CHUNKS));
+        let t = self.tiles[(wrap(ty, self.w) * self.w + wrap(tx, self.w)) as usize];
+        t.live && t.tx == tx && t.ty == ty && t.band < 0 && !self.meshed.has(cx, cy)
     }
 
     // Forgets the site of tile (tx, ty).
@@ -851,7 +868,8 @@ impl TreeField {
     }
 
     // How far the leaves reach in the next frame, `dt` seconds of the game after the last (as Edge::follow): a tile that was built for a farther
-    // band and waits to be built again has only the smooth shapes, so they are drawn from there on, at once; back out it goes slowly.
+    // band and waits to be built again has only the smooth shapes, so they are drawn from there on, at once; back out it goes slowly,
+    // but for a scope, with which it is another view from one moment to the next.
     pub fn follow_woods(&mut self, game: &Game, dt: f32, fill: bool) {
         if self.leaf_end <= 0.0 {
             return;
@@ -861,8 +879,9 @@ impl TreeField {
         let (tx, ty) = ((px / TILE_GU).floor() as i32, (py / TILE_GU).floor() as i32);
         let (x, y) = (((px - (tx as f64) * TILE_GU) * 0.01) as f32, ((py - (ty as f64) * TILE_GU) * 0.01) as f32);
         let gap = |k: i32, v: f32| ((k as f32) * side - v).max(v - (k as f32) * side - side).max(0.0);
-        let reach = (self.leaf_end / side).ceil() as i32;
-        let mut free = self.leaf_end;
+        let sight = sight(game);
+        let mut free = (self.leaf_end / sight).min((LEAF_MOST_KM * 1000.0 / 3.0) as f32);
+        let reach = (free / side).ceil() as i32;
         for j in -reach..(reach + 1) {
             for i in -reach..(reach + 1) {
                 let t = self.tiles[(wrap(ty + j, self.w) * self.w + wrap(tx + i, self.w)) as usize];
@@ -872,7 +891,7 @@ impl TreeField {
                 }
             }
         }
-        if fill || free <= self.leaf_now {
+        if fill || free <= self.leaf_now || sight < 1.0 {
             self.leaf_now = free;
         } else {
             self.leaf_now = free.min(self.leaf_now + dt.min(0.1) * EDGE_RISE.max(2.4 * (free - self.leaf_now)));
