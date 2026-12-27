@@ -653,8 +653,87 @@ fn cost(c: &mut Check) {
     c.line(total / (frames as f64) < 1.0, "with 120 round one house the whole survival step is under 1 ms on average");
 }
 
+// ---- the course of a siege: the rules alone --------------------------------------------------------------------------------
+
+// Nothing is going on: they are on their way, and the player is at home.
+fn still() -> siege::Seen {
+    siege::Seen { home: true, noticed: false, loud: false, there: false, came: 14, down: 0, began: 0, fallen: 0, dawn: false }
+}
+
+// Steps of a tenth of a second until the course turns, at most for `most` seconds: what it turned to, and after how long.
+fn turns(k: &mut siege::Course, seen: &siege::Seen, most: f64) -> (Option<siege::Turn>, f64) {
+    let mut t = 0.0;
+    while t < most - 1.0e-6 {
+        t += 0.1;
+        if let Some(turn) = k.step(0.1, seen) {
+            return (Some(turn), t);
+        }
+    }
+    (None, t)
+}
+
+// The course as far as the assault that is the `wave`-th.
+fn storming(wave: u32) -> siege::Course {
+    let mut k = siege::Course::new();
+    let quiet = still();
+    turns(&mut k, &quiet, 100.0);
+    turns(&mut k, &quiet, 100.0);
+    for _n in 1..wave {
+        let beaten = siege::Seen { began: 10, fallen: 4, ..still() };
+        turns(&mut k, &beaten, 1.0);
+        turns(&mut k, &quiet, 100.0);
+    }
+    k
+}
+
+fn near(t: f64, to: f64) -> bool {
+    (t - to).abs() < 0.15
+}
+
+fn course_rules(c: &mut Check) {
+    use survival::siege::{End, Turn};
+    let quiet = still();
+    let mut k = siege::Course::new();
+    let gather = turns(&mut k, &quiet, 200.0);
+    let test = turns(&mut k, &quiet, 200.0);
+    let on = turns(&mut k, &siege::Seen { began: 14, fallen: 5, ..quiet }, 100.0);
+    let first = k.waves;
+    let beaten = turns(&mut k, &siege::Seen { began: 14, fallen: 6, ..quiet }, 1.0);
+    let lull = k.left();
+    let second = turns(&mut k, &quiet, 200.0);
+    let ok = gather.0 == Some(Turn::Testing) && near(gather.1, 90.0) && test.0 == Some(Turn::Assault) && near(test.1, 30.0) && on.0.is_none() && first == 1 && beaten.0 == Some(Turn::Lull) && near(lull, 45.0) && second.0 == Some(Turn::Assault) && near(second.1, 45.0) && k.waves == 2;
+    c.line(ok, &format!("siege course: gathering for {:.0} s at the most, testing {:.0} s, an assault until 4 of its 10 are down, a lull of {:.0} s, the next assault", gather.1, test.1, second.1));
+    let mut k = siege::Course::new();
+    let all = turns(&mut k, &siege::Seen { there: true, ..quiet }, 10.0);
+    let mut j = siege::Course::new();
+    let shot = turns(&mut j, &siege::Seen { loud: true, ..quiet }, 10.0);
+    c.line(all.0 == Some(Turn::Testing) && all.1 < 0.2 && shot.0 == Some(Turn::Testing) && shot.1 < 0.2, "siege course: the gathering is over when all are there, and at once at a shot or when the player is seen");
+    let third = turns(&mut storming(3), &siege::Seen { began: 10, fallen: 4, ..quiet }, 1.0).0;
+    let broken = turns(&mut storming(1), &siege::Seen { came: 10, down: 7, began: 10, fallen: 2, ..quiet }, 1.0).0;
+    let not_yet = turns(&mut storming(1), &siege::Seen { came: 10, down: 6, began: 10, fallen: 2, ..quiet }, 1.0).0;
+    let dawn = turns(&mut siege::Course::new(), &siege::Seen { dawn: true, ..quiet }, 1.0).0;
+    let gone = siege::Seen { home: false, ..quiet };
+    let lost = turns(&mut siege::Course::new(), &gone, 200.0);
+    let mut k = siege::Course::new();
+    let seen = turns(&mut k, &siege::Seen { noticed: true, ..gone }, 200.0);
+    let ends = third == Some(Turn::Over(End::Spent)) && broken == Some(Turn::Over(End::Broken)) && not_yet.is_none() && dawn == Some(Turn::Over(End::Dawn)) && lost.0 == Some(Turn::Over(End::Lost)) && near(lost.1, 90.0) && seen.0 == Some(Turn::Over(End::Left)) && near(seen.1, 60.0);
+    c.line(ends, &format!("siege course: it ends after the third assault, with 7 of 10 down, at dawn, {:.0} s after the player slipped away unseen, and {:.0} s after he ran and was seen", lost.1, seen.1));
+    // out of the house and seen: the course stands still, and goes on where it was when he is back
+    let mut k = storming(1);
+    turns(&mut k, &siege::Seen { began: 10, fallen: 4, ..quiet }, 1.0);
+    turns(&mut k, &quiet, 10.0);
+    let before = k.left();
+    let away = turns(&mut k, &siege::Seen { noticed: true, ..gone }, 50.0);
+    let after = turns(&mut k, &quiet, 0.1);
+    let held = k.left();
+    c.line(away.0.is_none() && after.0.is_none() && (before - held - 0.1).abs() < 0.05 && !k.followed, &format!("siege course: out and seen for 50 s and back, the lull has {:.0} s to go as before", held));
+    let set = (siege::places(6), siege::places(12), siege::places(40), siege::LEAST);
+    c.line(set == (2, 3, 4, 6), "siege course: an assault goes for 2 to 4 ways by how many are up, and fewer than 6 bring no siege");
+}
+
 pub fn run(c: &mut Check) {
     rules(c);
+    course_rules(c);
     spread(c, false);
     spread(c, true);
     press(c);
