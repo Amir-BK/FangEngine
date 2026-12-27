@@ -319,9 +319,14 @@ fn between(range: (f64, f64), share: f64) -> f64 {
     range.0 + (range.1 - range.0) * share
 }
 
-// How far the boughs hold the trunk off what is under its crown.
-fn held_by_boughs(l: &Log) -> f64 {
-    (l.crown_r * HELD_UP).min(HELD_MOST)
+// How far the boughs hold the trunk of `l` off what is under it at `h`: in the crown. The lower end of a part that broke off lies where it lies,
+// boughs or not, so there they hold it less the nearer to that end.
+fn held_at(l: &Log, h: f64) -> f64 {
+    if h <= l.crown {
+        return 0.0;
+    }
+    let held = (l.crown_r * HELD_UP).min(HELD_MOST);
+    if l.part == 0 { held } else { held * ((h - l.low()) / (l.top() - l.low())).max(0.0).min(1.0) }
 }
 
 // How far along it there is still a trunk.
@@ -477,7 +482,6 @@ impl World {
     pub fn strikes(&self, l: &Log) -> (f64, f64) {
         let rim = l.rim();
         let low = l.low();
-        let held = held_by_boughs(l);
         let end = trunk_end(l);
         let reach = if l.part == 0 { end.min(l.high * 0.96) } else { end } - low; // (the thin top of a whole tree gives way)
         let mut near: Vec<Obstacle> = Vec::new();
@@ -486,7 +490,7 @@ impl World {
         let mut d = APART;
         while d < reach {
             let top = self.bears(rim[0] + l.ux * d, rim[1] + l.uy * d, 1.0e9, &mut near);
-            let up = top - rim[2] + if low + d > l.crown { held } else { 0.0 };
+            let up = top - rim[2] + held_at(l, low + d);
             if d * d + up * up < reach * reach {
                 // (its lower side rises towards the top, as it gets thinner)
                 let lean = atan2(d as f32, up as f32) as f64 + l.r * TAPER / l.high;
@@ -516,8 +520,7 @@ impl World {
     // How far the lower side of the trunk, lying on the line `lie`, is above what is under it at `h`. (Its boughs hold it off in the crown.)
     fn gap(&self, l: &Log, lie: &Lie, h: f64, near: &mut Vec<Obstacle>) -> f64 {
         let p = lie.point(h);
-        let held = if h > l.crown { held_by_boughs(l) } else { 0.0 };
-        p[2] - l.thick(h) - held - self.bears(p[0], p[1], 1.0e9, near)
+        p[2] - l.thick(h) - held_at(l, h) - self.bears(p[0], p[1], 1.0e9, near)
     }
 
     // Are the chunks round (x, y) there, and so all that would hold or stop a trunk there?
@@ -533,6 +536,23 @@ impl World {
         true
     }
 
+    // Lying where it will, the last place along `l` that it rests on, from the top down, and, if that is an edge with much of it in the air beyond,
+    // the chance that it breaks there.
+    pub fn rests_on(&self, l: &Log) -> (f64, Option<f64>) {
+        let lie = l.in_the_end();
+        let end = trunk_end(l);
+        let mut near: Vec<Obstacle> = Vec::new();
+        let mut h = if l.part == 0 { end.min(l.high * 0.96) } else { end };
+        while h > l.low() + APART && self.gap(l, &lie, h, &mut near) > timber::RESTS {
+            h -= LOOK;
+        }
+        if h <= l.low() + APART {
+            return (h, None);
+        }
+        let top = self.gap(l, &lie, l.top(), &mut near);
+        (h, timber::at_edge(l.top() - l.low(), l.top() - h, top))
+    }
+
     // Settled once it is known where `l` will lie: the length before which it breaks when it has come down (0: it does not), and into how many
     // lengths the whole tree is chopped. `parts`: what there is of the tree. `free`: it is being cut, and that number may still be chosen.
     pub fn breaks_where(&self, l: &Log, parts: usize, free: bool) -> (u8, u8) {
@@ -542,19 +562,8 @@ impl World {
             return not;
         }
         let lie = l.in_the_end();
-        let end = trunk_end(l);
         let mut near: Vec<Obstacle> = Vec::new();
-        // the last place it rests on, from the top down
-        let mut h = if l.part == 0 { end.min(l.high * 0.96) } else { end };
-        while h > l.low() + APART && self.gap(l, &lie, h, &mut near) > timber::RESTS {
-            h -= LOOK;
-        }
-        let edge = if h > l.low() + APART {
-            let top = self.gap(l, &lie, l.top(), &mut near);
-            timber::at_edge(long, l.top() - h, top)
-        } else {
-            None
-        };
+        let (h, edge) = self.rests_on(l);
         let whether = draw(l, l.part, l.rest, WHETHER);
         let (place, least) = match edge {
             Some(chance) => {
@@ -603,10 +612,10 @@ impl World {
         }
         self.logs.step(dt);
         for i in 0..self.logs.list.len() {
-            let l = self.logs.list[i];
-            if l.snaps == 0 || !l.lies() {
+            if self.logs.list[i].snaps == 0 || !self.logs.list[i].lies() {
                 continue;
             }
+            let l = self.logs.list[i];
             // (one that was read back breaks without a sound, once what is about it is there)
             let quiet = l.told == LANDED;
             let mid = l.in_the_end().point(l.middle());
@@ -623,18 +632,17 @@ impl World {
     // Is the lower end of the part `l`, lying, held: by what is under it, or by the part before it, which still ends there?
     pub fn held_up(&self, l: &Log, near: &mut Vec<Obstacle>) -> bool {
         let rim = l.off.at;
-        if self.bears(rim[0], rim[1], rim[2], near) >= rim[2] - timber::HOLDS {
-            return true;
-        }
-        self.logs.list.iter().any(|q| {
-            if q.x != l.x || q.y != l.y || q.end != l.first || !q.has(l.first - 1) || !q.lies() {
+        let before = self.logs.list.iter().any(|q| {
+            if q.x != l.x || q.y != l.y || q.end != l.first || !q.has(l.first - 1) {
                 return false;
             }
             let lie = q.in_the_end();
             let (p, r) = (lie.point(q.top()), q.thick(q.top()));
             let d = [p[0] + q.ux * lie.up * r - rim[0], p[1] + q.uy * lie.up * r - rim[1], p[2] - lie.out * r - rim[2]];
             d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= timber::HOLDS * timber::HOLDS
-        })
+        });
+        // (the world is asked only if that does not hold it)
+        before || self.bears(rim[0], rim[1], rim[2], near) >= rim[2] - timber::HOLDS
     }
 
     // Log number `i` is down, stirs no more and has been heard of.
@@ -665,15 +673,13 @@ impl World {
         a.end = k;
         let rest = self.stops_at(&a);
         goes_on(&mut a, rest);
-        // the other begins where the trunk lies, and turns about the lower side of it there: where the part that stays has it, if that only
-        // settles, and where it lay, if that falls on
+        // the other turns about the lower side of the trunk where the part that stays will have it
         let mut b = l;
         while taken & (1 << (b.part as u16)) != 0 {
             b.part += 1;
         }
         b.first = k;
-        let lay = l.in_the_end();
-        let (lie, lean) = if a.rest - l.rest <= EASES { (a.in_the_end(), a.rest) } else { (lay, l.rest) };
+        let (lay, lie) = (l.in_the_end(), a.in_the_end());
         let rim = |lie: &Lie| {
             let (p, r) = (lie.point(b.low()), l.thick(b.low()));
             [p[0] + l.ux * lie.up * r, p[1] + l.uy * lie.up * r, p[2] - lie.out * r]
@@ -693,7 +699,7 @@ impl World {
             a.at = a.first;
             a.left = 1.0;
         }
-        self.moves(&mut b, lean);
+        self.moves(&mut b, a.rest);
         // (it is seen to start from where the trunk lay)
         let at = b.off.at;
         b.off.from = [old[0] - at[0], old[1] - at[1], old[2] - at[2]];

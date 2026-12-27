@@ -176,7 +176,7 @@ impl Survival {
         }
         let l = world.logs.list[i].as_it_lies();
         let mid = l.point(l.middle());
-        let parts = world.logs.list.iter().filter(|q| q.x == l.x && q.y == l.y).count();
+        let parts = |w: &World| w.logs.list.iter().filter(|q| q.x == l.x && q.y == l.y).count();
         // a part whose lower end nothing holds any more comes off (one whose lowest length is gone has no such end)
         if l.part > 0 && l.has(l.first) && !world.held_up(&l, &mut self.scratch) {
             // (what is not there now would not be seen to hold it)
@@ -185,7 +185,7 @@ impl Survival {
                 world.comes_off(&mut off, l.off.at, l.rest);
                 off.told = logs::FALLS;
                 if logs::went_far(l.rest, mid, &off) {
-                    off.snaps = world.breaks_where(&off, parts, false).0;
+                    off.snaps = world.breaks_where(&off, parts(world), false).0;
                 }
                 world.logs.list[i] = off;
                 world.logs.touch();
@@ -205,7 +205,7 @@ impl Survival {
             world.logs.list[i].falls_on(rest);
             let on = world.logs.list[i];
             if logs::went_far(l.rest, mid, &on) {
-                world.logs.list[i].snaps = world.breaks_where(&on, parts, false).0;
+                world.logs.list[i].snaps = world.breaks_where(&on, parts(world), false).0;
             }
             world.logs.touch();
         }
@@ -261,7 +261,6 @@ impl Survival {
                 by = from;
             }
         }
-        for l in tree.iter() { let h = l.beside(p.x, p.y); eprintln!("DBG player {:?} feet {} tall {} worst {} beside {:?} ptz {:?} part {} age {} takes {} rest {}", (p.x,p.y), p.z, tall, worst, h, h.map(|h| (l.point(h.0)[2], l.thick(h.0))), l.part, l.age, l.takes, l.rest); }
         if worst > 0.0 {
             self.hurt_player(worst, by[0], by[1], by[2], false);
         }
