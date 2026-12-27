@@ -24,7 +24,7 @@ use crate::fingerprint::Mix;
 use crate::housewalk::{to_world, HouseWalk};
 use crate::ruins::{self, Ruin};
 use crate::shelves::house_key;
-use crate::survive::{EventKind, Survival};
+use crate::survive::{Blow, EventKind, Survival};
 use crate::survive_foes::Zombie;
 use crate::survive_npcs::{Npc, Spot};
 use crate::things;
@@ -340,7 +340,7 @@ impl Survival {
         let z = if near { before.2.max(ch.z) } else { ch.z };
         let how = under(s, ch.x, ch.y, z, 0.0);
         if how != CLEAR && !self.dead {
-            self.hurt_player(if how == INSIDE { collapse::INSIDE } else { collapse::INSIDE * 0.5 }, x, y, s.base, false);
+            self.hurt_player_by(Blow::House, if how == INSIDE { collapse::INSIDE } else { collapse::INSIDE * 0.5 }, [x, y, s.base], false);
             hit.player = true;
         }
         // what one hid in, climbed through or looked into is gone with it
@@ -553,7 +553,7 @@ impl Survival {
         // (in a vehicle nothing comes to one)
         let inside = !self.player.on_foot && self.ride.is_none();
         if !hit.player && !inside && !self.dead && by(ch.x, ch.y, ch.z) {
-            self.hurt_player(collapse::BESIDE, x, y, s.base, false);
+            self.hurt_player_by(Blow::House, collapse::BESIDE, [x, y, s.base], false);
         }
         let mut ids: Vec<u32> = Vec::new();
         for n in self.npcs.list.iter() {

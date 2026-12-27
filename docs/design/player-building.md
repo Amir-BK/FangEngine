@@ -147,7 +147,7 @@ Targets geometry that already exists in every open building (`breakwall.rs` and 
 
 ## Permanence & Decay
 
-- **Single-Player:** Player-built structures and crafted props are **permanent forever** — they never decay over time and only change through zombie damage or explicit player dismantling.
+- **Single-Player:** Player-built structures and crafted props are **permanent forever** — they never decay over time and only change through zombie damage or explicit player dismantling. (The owner, 27 December 2026: bases may outlast a death, and things are stored in them between lives. Some decay is wanted later; how is open.)
 - **Multiplayer:** Uses **Presence + Diegetic Base Anchor decay** (zero daily resource tax), with full timers, soft piece cap, diegetic visual stages, optional rain weathering, and server flags specified in [`docs/design/coop-building.md`](coop-building.md#permanence--multiplayer-decay-decided). Unanchored lone clutter decays after 48–72 h untouched; anchored bases stay fresh for 7 real-world days via passive squad activity before visibly weathering (drooping flag, weathered grey planks) and crumbling outer-first.
 
 ---
@@ -233,6 +233,9 @@ The campfire, the spikes, the workbench and the work light were there already as
 - **Where they go.** What is made on the ground stands on the ground before the player, nearer if something is in the way, else "No room for it here". Not over another thing, not before a ladder. It used to snap onto the workbench or table beside one, and into walls.
 - **The crate.** E opens it as a window like that of a cupboard, 7 by 9 cells (the largest pack's grid; no new item). E takes all, I closes. It closes when one walks away or is struck. Packs and clothes that lie within reach are shown below it, and things go from the one into the other.
 - **The barrel** fills in rain and storm, not in snow and not under a roof: a drink in 50 s of full rain, 10 at most. E drinks one: 20 water, half a bottle. The water in it is seen.
+- **Bottles and canteens** (27 December 2026). A bottle that is drunk leaves an empty one, and a canteen holds two bottles' worth and is kept: full, half, empty. While something can be filled and the barrel has two drinks, E fills (a canteen first, one bottle's worth a press); otherwise it drinks. The prompt says which.
+  "Clean bandages" gives its bottle back. Which thing becomes which is in `item::leaves` and `item::filled`. Empty bottles lie in kitchens and back rooms, canteens in barracks, watch towers, fire stations, lodges, barns and sheds. Bots throw their empty bottles away.
+  Nobody eats or drinks in a shared world yet (there is no message for it). When that comes, the server needs the same two tables, or a canteen is gone after one drink.
 - **Taking down.** B held for 1.8 s, where no door is in reach, heard at 160: all of the materials if more than half of its strength is left, else what breaking it leaves. A fire gives 2 pieces of wood, or 1 when it has burnt down by half, and no cloth; a lamp that has given light for a minute keeps its battery.
   A crate has to be empty first.
 - **Zombies** go round what is solid. One that is kept from the player by it for 2 s beats on it, and one that throws itself at the player over it hits it instead. In the check a walker is through a crate in 24 s. The player's own axe and bat break them too. What was in a broken crate lies on the ground.
@@ -243,13 +246,14 @@ The campfire, the spikes, the workbench and the work light were there already as
 
 - A lamp whose batteries are flat takes one battery, as its recipe does (the table says 2).
 - The noises and times of the four older things are as they were, not as in the table.
-- Up to 96 things may stand (48 before). At that number nothing more is planned; it used to take the oldest one away without a word.
+- Up to 96 crafted things may stand (48 before), on the whole island and over all lives, not in one base; boards, bars and blocks do not count. The game goes over all of them in every step and draws them, so there has to be some end. The list beside the bag says how many stand, and at 96 the game says so and plans nothing more; it used to take the oldest one away without a word. Raising it is a matter of measuring.
 - Nobody works or opens things through a wall any more.
 - Recipes keep their numbers, which are in kept bases, so the two new ones are 13 and 14, after the suppressor.
 
 **Not there**
 
-- Bottles cannot be filled at the barrel: an empty bottle would be a new item.
+- Bottles and canteens are filled at a barrel only, not at a tap, a river or the sea.
+- No climbing over things (vaulting), so a crate closes a doorway. The owner lets that stand for now, and the recipes, times and noises are provisional.
 - Bullets and sight go through crates and barrels. Cars and other vehicles stop at them and do not break them.
 - The way-finding of zombies in houses does not know them; they are found by walking into them.
 - Shared worlds (F5).

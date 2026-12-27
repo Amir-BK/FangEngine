@@ -390,7 +390,7 @@ fn place_clothes(kind: u8) -> loot::Chances {
 
 // ---- the newer weapons, their rounds and what is fitted to a gun (docs/design/arms.md, "Where they are found"); only with the switch for them
 
-// What a room of a kind may hold of them: (item, in how many of 1000 such rooms). One draw over the list, so that each comes as often as it says and
+// What a room of a kind may hold of them, or of what water is carried in: (item, in how many of 1000 such rooms). One draw over the list, so that each comes as often as it says and
 // no room has two.
 pub fn place_arms(kind: u8) -> loot::Chances {
     use crate::{barn, lodge, portside, premises, sheds, ship, sites};
@@ -405,21 +405,23 @@ pub fn place_arms(kind: u8) -> loot::Chances {
     const HANGAR_ROOM: u8 = SERVICE + sites::HANGAR;
     const GATE_ROOM: u8 = SERVICE + sites::GATEHOUSE;
     match kind {
-        BASE_ROOM => &[(item::AK, 40), (item::CARBINE, 60), (item::SUPPRESSOR, 40), (item::RED_DOT, 40), (item::SCOPE, 30), (item::FOREGRIP, 30), (item::BIPOD, 30), (item::BIG_MAGAZINE, 40), (item::AMMO_762, 60), (item::AMMO_556, 60)],
+        BASE_ROOM => &[(item::AK, 40), (item::CARBINE, 60), (item::SUPPRESSOR, 40), (item::RED_DOT, 40), (item::SCOPE, 30), (item::FOREGRIP, 30), (item::BIPOD, 30), (item::BIG_MAGAZINE, 40), (item::AMMO_762, 60), (item::AMMO_556, 60), (item::CANTEEN, 40), (item::EMPTY_CANTEEN, 60)],
         worldgen::houseplan::ROOM_BEDROOM => &[(item::AK, 2), (item::REVOLVER, 8), (item::AMMO_44, 6)],
-        GATE_ROOM => &[(item::CARBINE, 30)],
+        GATE_ROOM => &[(item::CARBINE, 30), (item::HALF_CANTEEN, 40)],
         POLICE_ROOM => &[(item::REVOLVER, 40), (item::SUPPRESSOR, 20), (item::RED_DOT, 40), (item::BIG_MAGAZINE, 30)],
-        barn::HALL => &[(item::REVOLVER, 10), (item::SAWN_OFF, 12), (item::CROSSBOW, 12), (item::MACHETE, 20), (item::SLEDGE, 20), (item::BOLTS, 10)],
-        lodge::HALL => &[(item::REVOLVER, 10), (item::CROSSBOW, 20), (item::SCOPE, 20)],
-        sheds::SHED => &[(item::SAWN_OFF, 8), (item::CROSSBOW, 10), (item::MACHETE, 25), (item::CROWBAR, 30), (item::BOLTS, 10)],
+        barn::HALL => &[(item::REVOLVER, 10), (item::SAWN_OFF, 12), (item::CROSSBOW, 12), (item::MACHETE, 20), (item::SLEDGE, 20), (item::BOLTS, 10), (item::EMPTY_CANTEEN, 40)],
+        lodge::HALL => &[(item::REVOLVER, 10), (item::CROSSBOW, 20), (item::SCOPE, 20), (item::CANTEEN, 60)],
+        sheds::SHED => &[(item::SAWN_OFF, 8), (item::CROSSBOW, 10), (item::MACHETE, 25), (item::CROWBAR, 30), (item::BOLTS, 10), (item::EMPTY_CANTEEN, 40)],
         sheds::BENCH => &[(item::SAWN_OFF, 10), (item::CROWBAR, 40)],
-        WATCH_ROOM => &[(item::CROSSBOW, 25), (item::SCOPE, 40)],
+        WATCH_ROOM => &[(item::CROSSBOW, 25), (item::SCOPE, 40), (item::HALF_CANTEEN, 100)],
         portside::WAREHOUSE_ROOM => &[(item::MACHETE, 20), (item::CROWBAR, 40), (item::SLEDGE, 20)],
-        FIRE_ROOM => &[(item::FIRE_AXE, 150)],
+        FIRE_ROOM => &[(item::FIRE_AXE, 150), (item::EMPTY_CANTEEN, 60)],
         ship::HOLD => &[(item::FIRE_AXE, 40)],
         SCHOOL_ROOM => &[(item::FIRE_AXE, 15)],
-        premises::BACKROOM => &[(item::CROWBAR, 40)],
+        premises::BACKROOM => &[(item::CROWBAR, 40), (item::EMPTY_BOTTLE, 80)],
         HANGAR_ROOM => &[(item::SLEDGE, 30)],
+        worldgen::houseplan::ROOM_KITCHEN => &[(item::EMPTY_BOTTLE, 80), (item::EMPTY_CANTEEN, 8)],
+        premises::KITCHEN | premises::DINING => &[(item::EMPTY_BOTTLE, 120)],
         _ => &[],
     }
 }
@@ -691,7 +693,7 @@ fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "grenade", "pipe bomb", "charge", "gas bottle"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -778,6 +780,22 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(96, 168, 222));
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, false, Color::rgb(150, 204, 236));
         prism(out, x, y, z + 11.5, 1.7, 1.5, 6, true, pale);
+    } else if id == item::EMPTY_BOTTLE {
+        // clear, and its cap beside it
+        prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(206, 220, 224));
+        prism(out, x, y, z + 9.0, 1.4, 2.5, 6, true, Color::rgb(186, 204, 210));
+        prism(out, x + 4.6, y, z, 1.7, 1.2, 6, true, Color::rgb(70, 120, 176));
+    } else if id == item::CANTEEN || id == item::HALF_CANTEEN || id == item::EMPTY_CANTEEN {
+        // a field flask in its cover; how far the blue goes up is how full it is (bands on top of each other: one round the other shows through in the pictures)
+        let olive = Color::rgb(92, 102, 62);
+        let wet = if id == item::CANTEEN { 6.4 } else if id == item::HALF_CANTEEN { 3.2 } else { 0.0 };
+        prism(out, x, y, z, 4.6, 0.8, 10, false, olive);
+        if wet > 0.0 {
+            prism(out, x, y, z + 0.8, 4.6, wet, 10, false, Color::rgb(96, 168, 222));
+        }
+        prism(out, x, y, z + 0.8 + wet, 4.6, 7.2 - wet, 10, true, olive);
+        prism(out, x, y, z + 8.0, 1.8, 1.8, 8, false, steel);
+        prism(out, x, y, z + 9.8, 2.1, 1.6, 8, true, dark);
     } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 || id == item::AMMO_762 || id == item::AMMO_556 || id == item::AMMO_44 {
         let box_col = if id == item::SHELLS { Color::rgb(176, 48, 40) } else if id == item::AMMO_308 { Color::rgb(70, 92, 60) } else if id == item::AMMO_762 { Color::rgb(150, 82, 44) } else if id == item::AMMO_556 { Color::rgb(64, 84, 112) } else if id == item::AMMO_44 { Color::rgb(222, 214, 190) } else { Color::rgb(196, 160, 64) };
         slab(out, x, y, z, turn, 0.0, 10.0, 7.0, 5.0, box_col);

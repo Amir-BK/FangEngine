@@ -492,10 +492,10 @@ impl SurvHud {
             self.win.update(input, &view, self.width, self.height, keys, &mut asks);
             if s.loot.container.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
                 let inv_l = self.win.layout(&view, self.width, self.height, keys);
-                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, survival::craft::count(s.arms)) {
-                    for ri in 0..survival::craft::count(s.arms) {
+                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, s.recipes()) {
+                    for ri in 0..s.recipes() {
                         if crate::craftdraw::sketch_row(panel, &inv_l, ri).has(self.win.px, self.win.py) {
-                            asks.push(worldlib::survive::Action::CraftPlace(survival::craft::nth(ri, s.arms)));
+                            asks.push(worldlib::survive::Action::CraftPlace(s.recipe(ri)));
                             break;
                         }
                     }

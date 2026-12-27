@@ -17,11 +17,12 @@ use crate::doors::{self, DoorAt};
 use crate::fingerprint::Mix;
 use crate::housewalk::{self, enter_box, piece_block, to_local, to_world, Block, Cut, HouseWalk, STEP_UP};
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
-use crate::survive::{Aim, EventKind, Step, Survival, CAR_SHELTER};
+use crate::survive::{Aim, Blow, EventKind, Step, Survival, CAR_SHELTER};
 use crate::survive_debris::Debris;
 use crate::survive_harm::By;
 use crate::survive_loot::mix;
 use crate::survive_npcs::PLAYER;
+use crate::survive_timber::hangs_beyond;
 use crate::world::World;
 use crate::wreck::{made_of, PieceHit};
 
@@ -916,10 +917,10 @@ impl Survival {
         }
         self.scratch = scratch;
         if mine.0 > 0.0 {
-            // (through hurt_player, which lets less through to who sits in something: here half gets to them)
+            // (through hurt_player_by, which lets less through to who sits in something: here half gets to them)
             let shut = !p.on_foot && self.ride.is_none();
             let harm = if shut { mine.0 * 0.5 / CAR_SHELTER } else { mine.0 };
-            self.hurt_player(harm, at[0], at[1], at[2], false);
+            self.hurt_player_by(Blow::Blast, harm, at, false);
         }
         if !self.dead && !self.needs.dead() {
             self.blasts.dazed = self.blasts.dazed.max(mine.1);
@@ -1083,52 +1084,52 @@ impl Survival {
         self.foes.noises.truncate(noises);
     }
 
-    // Lengths of felled trees: those that it wears through are gone and leave their wood; the nearest of the rest is left worn.
+    // Lengths of felled trees: those that it wears through go, with what hung beyond them, and leave their wood on its far side; where it wears none of a
+    // log through, the nearest is left worn.
     fn blast_logs(&mut self, world: &mut World, at: [f64; 3], hit: &Vec<(usize, u8, f64, f64)>) {
-        if hit.is_empty() {
-            return;
+        // by the names of the logs: when one goes the others change their places in the list
+        let mut names: Vec<(f64, f64, u8)> = Vec::new();
+        for h in hit.iter() {
+            let l = &world.logs.list[h.0];
+            names.push((l.x, l.y, l.part));
         }
-        let mut worn: Vec<(usize, u8, f64, f64)> = Vec::new();
-        let mut any = false;
-        for (i, k, part, d) in hit.iter() {
-            let l = world.logs.list[*i];
-            let had = if l.at == *k { l.left } else { 1.0 };
-            if *part < had - 1.0e-6 {
-                match worn.iter().position(|w| w.0 == *i) {
-                    Some(n) => {
-                        if *d < worn[n].3 {
-                            worn[n] = (*i, *k, had - part, *d);
-                        }
-                    }
-                    None => worn.push((*i, *k, had - part, *d)),
+        for n in 0..hit.len() {
+            if names[..n].contains(&names[n]) {
+                continue;
+            }
+            let i = match world.logs.list.iter().position(|l| (l.x, l.y, l.part) == names[n]) {
+                Some(i) => i,
+                None => continue,
+            };
+            let l = world.logs.list[i].as_it_lies();
+            let mut go: Vec<u8> = Vec::new();
+            let mut worn: Option<(u8, f64, f64)> = None;
+            for m in (n..hit.len()).filter(|&m| names[m] == names[n]) {
+                let (_, k, part, d) = hit[m];
+                let left = (if l.at == k { l.left } else { 1.0 }) - part;
+                if left <= 1.0e-6 {
+                    go.push(k);
+                } else if worn.map_or(true, |w| d < w.2) {
+                    worn = Some((k, left, d));
+                }
+            }
+            if let Some(&k) = go.iter().find(|&&k| hangs_beyond(world, &l, k)) {
+                go.extend((k + 1)..l.end);
+            }
+            go.sort();
+            go.dedup();
+            go.retain(|&k| l.has(k));
+            if go.is_empty() {
+                if let Some((k, left, _d)) = worn {
+                    world.logs.list[i].at = k;
+                    world.logs.list[i].left = left;
                 }
                 continue;
             }
-            world.logs.list[*i].gone |= 1 << (*k as u16);
-            any = true;
-            let (h0, h1) = l.ends(*k);
-            let mid = (h0 + h1) * 0.5;
-            let p = l.point(mid);
-            // beside its middle, on the far side
-            let (mut sx, mut sy) = (-l.uy, l.ux);
-            if (p[0] - at[0]) * sx + (p[1] - at[1]) * sy < 0.0 {
-                sx = -sx;
-                sy = -sy;
-            }
-            let (x, y) = (p[0] + sx * (l.thick(mid) + 10.0), p[1] + sy * (l.thick(mid) + 10.0));
-            let lies = world.stand(x, y, world.footing(x, y));
-            self.drop_stack(Stack { item: item::WOOD, count: timber::wood(*k, l.n, l.r, l.crown / l.high) }, x, y, lies);
-            self.breaking.broken += 1;
+            let (h0, h1) = l.ends(go[0]);
+            let p = l.point((h0 + h1) * 0.5);
             self.event(EventKind::Breaks, p[0], p[1], p[2], breaking::TREE as f64);
-        }
-        for (i, k, left, _d) in worn.iter() {
-            if world.logs.list[*i].has(*k) {
-                world.logs.list[*i].at = *k;
-                world.logs.list[*i].left = *left;
-            }
-        }
-        if any {
-            world.logs.touch();
+            self.lengths_go(world, i, &go, (2.0 * p[0] - at[0], 2.0 * p[1] - at[1]), 10.0);
         }
     }
 

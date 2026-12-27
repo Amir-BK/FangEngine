@@ -308,9 +308,11 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
         add(&mut out, "feed", "put what you have into the plan");
         add(&mut out, "finish", "make it");
         add(&mut out, "clear", "give the parts back");
-        for i in 0..craft::count(game.survival.as_ref().map_or(false, |s| s.arms)) {
-            let r = craft::def(i as u8);
-            add(&mut out, r.key, r.name);
+        if let Some(s) = game.survival.as_ref() {
+            for i in 0..s.recipes() {
+                let r = craft::def(s.recipe(i));
+                add(&mut out, r.key, r.name);
+            }
         }
     } else if first == "fort" && n == 1 {
         add(&mut out, "list", "every piece");

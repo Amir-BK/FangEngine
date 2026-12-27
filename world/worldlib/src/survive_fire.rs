@@ -7,7 +7,7 @@ use fang::color::Color;
 use survival::item;
 
 use crate::shapes::prism;
-use crate::survive::{EventKind, Step, Survival};
+use crate::survive::{Blow, EventKind, Step, Survival};
 use crate::world::World;
 
 const SPEED: f64 = 620.0; // units a second as it leaves the hand,
@@ -125,7 +125,7 @@ impl Survival {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             if let Some(f) = self.in_fire(x, y, z) {
                 self.fires.scorch = SCORCH_EVERY;
-                self.hurt_player(SCORCH, f.x, f.y, f.z, false);
+                self.hurt_player_by(Blow::Fire, SCORCH, [f.x, f.y, f.z], false);
             }
         }
     }

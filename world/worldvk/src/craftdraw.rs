@@ -152,7 +152,7 @@ pub fn sketch_row(panel: Rect, inv: &invwin::Layout, idx: usize) -> Rect {
 }
 
 pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Window, inv: &invwin::Layout) {
-    let panel = match sketches_rect(inv, craft::count(s.arms)) {
+    let panel = match sketches_rect(inv, s.recipes()) {
         Some(p) => p,
         None => return,
     };
@@ -165,8 +165,8 @@ pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Win
     let hs = fitting(gpu, inv.text, &head, panel.w - 2 * pad - 4);
     gpu.hud_label(panel.x + pad + 2, panel.y + pad + (inv.title - 7 * hs) / 2, hs, WHITE, 1.0, &head);
     gpu.hud_panel(panel.x + pad, panel.y + pad + inv.title - 3, panel.w - 2 * pad, 2, WHITE, 0.45);
-    for i in 0..craft::count(s.arms) {
-        let r = craft::def(craft::nth(i, s.arms));
+    for i in 0..s.recipes() {
+        let r = craft::def(s.recipe(i));
         let row = sketch_row(panel, inv, i);
         let ok_surf = craft::surface_ok(s.craft.surface, r.surface);
         let ok_out = !r.outdoor_only || !s.player.indoors;
@@ -187,7 +187,9 @@ pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Win
         gpu.hud_label(row.x + row.w - tw - 4, row.y + (row.h - 7 * ts) / 2, ts, tag_col, 0.9, tag);
     }
     let foot_y = panel.y + panel.h - inv.title;
-    let tip = if s.craft.notice_left > 0.0 { s.craft.notice } else { "Click to place" };
+    // (how many stand, so that the most there can be comes as no surprise)
+    let built = format!("Built on island: {} of {}", s.craft.props.len(), craft::MAX_PROPS);
+    let tip = if s.craft.notice_left > 0.0 { s.craft.notice } else if s.craft.props.is_empty() { "Click to place" } else { &built[..] };
     let tip_col = if s.craft.notice_left > 0.0 { AMBER } else { GREY };
     let fs = fitting(gpu, sm, tip, panel.w - 2 * pad - 4);
     gpu.hud_label(panel.x + pad + 2, foot_y + (inv.title - 7 * fs) / 2, fs, tip_col, 0.95, tip);

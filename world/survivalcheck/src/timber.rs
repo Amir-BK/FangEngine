@@ -17,7 +17,7 @@ use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world};
 use worldlib::logs::{self, Log};
 use worldlib::obstacle::{Obstacle, KIND_FENCE, KIND_TRUNK};
-use worldlib::survive::EventKind;
+use worldlib::survive::{Blow, EventKind};
 use worldlib::survive_npcs::Newcomer;
 
 use crate::breaking::{arm, put};
@@ -116,10 +116,15 @@ fn clear_tree(g: &Game, skip: usize, least: f64, most: f64) -> Option<(Obstacle,
     None
 }
 
-// Fells it and answers which log it is.
+// Fells it and answers which log it is. It is to stay whole (trees that break have checks of their own: logs.rs).
 fn fell(g: &mut Game, o: &Obstacle, way: (f64, f64)) -> Option<usize> {
     let near = (g.ch.x, g.ch.y);
-    if g.world.fell_tree(o, way, 20.0, near) { Some(g.world.logs.list.len() - 1) } else { None }
+    if !g.world.fell_tree(o, way, 20.0, near) {
+        return None;
+    }
+    let i = g.world.logs.list.len() - 1;
+    g.world.logs.list[i].snaps = 0;
+    Some(i)
 }
 
 // Frames until the log has come down and hit. True if it did, and nobody heard of it before it lay.
@@ -233,6 +238,9 @@ fn felling(c: &mut Check, g: &mut Game) {
     quiet(g, 0, 0);
     breaks += seen(g, EventKind::Breaks);
     fells += seen(g, EventKind::TreeFalls);
+    if let Some(l) = g.world.logs.list.first_mut() {
+        l.snaps = 0; // (whole: trees that break have checks of their own, logs.rs)
+    }
     let down = g.world.logs.list.len() == 1 && !there(g, &o) && g.world.edits.removals.len() == removals + 1 && survival(g).breaking.broken == broken + 1;
     c.line(swings == want && down && fells == 1 && breaks == 0 && notched > 0.5 && survival(g).notches().is_empty(), &format!("a tree is felled at blow {} of the hatchet ({} by the rules), notched {:.0} of 100 before that, and falls", swings, want, notched * 100.0));
     c.line(creaks > 0 && heard == creaks, &format!("it creaks {} times in its last quarter", heard));
@@ -307,6 +315,7 @@ fn hitting(c: &mut Check) {
     // the player
     stand(&mut g, under);
     let trunk = loses(&mut g, i);
+    let named = survival(&g).blow == Blow::Tree;
     stand(&mut g, leafy);
     let crown = loses(&mut g, i);
     stand(&mut g, apart);
@@ -323,7 +332,7 @@ fn hitting(c: &mut Check) {
         quiet(&mut g, 0, 0);
         shut.1 = loses(&mut g, i);
     }
-    c.line((trunk - timber::UNDER_TRUNK).abs() < 0.01 && (crown - timber::UNDER_CROWN).abs() < 0.01 && none == 0.0, &format!("the player loses {:.1} under the trunk, {:.1} under the crown, {:.1} beside it", trunk, crown, none));
+    c.line(named && (trunk - timber::UNDER_TRUNK).abs() < 0.01 && (crown - timber::UNDER_CROWN).abs() < 0.01 && none == 0.0, &format!("the player loses {:.1} under the trunk, {:.1} under the crown, {:.1} beside it", trunk, crown, none));
     c.line(survival(&g).player.on_foot == false && (shut.0 - timber::SHUT_IN).abs() < 0.01 && shut.1 == 0.0, &format!("and in a car {:.1} under the trunk, {:.1} under the crown", shut.0, shut.1));
     c.line(!survival(&g).dead && survival(&g).events.iter().all(|e| e.kind != EventKind::Breaks), "nobody is left dead of it, and nothing else broke");
     // somebody else who plays
@@ -783,6 +792,73 @@ fn keeping(c: &mut Check, forest: bool) {
     c.line(stays && one == 1 && !g.world.logs.any(), "in a new life the felled trees stay felled, far ones too, with their logs; a tree that stands again takes its log with it; another world has none");
 }
 
+fn same_part(a: &Log, b: &Log) -> bool {
+    let line = a.x == b.x && a.y == b.y && a.z == b.z && a.ux == b.ux && a.uy == b.uy && a.r == b.r && a.cut == b.cut && a.high == b.high && a.crown == b.crown && a.crown_r == b.crown_r && a.rest == b.rest;
+    let lengths = a.part == b.part && a.first == b.first && a.end == b.end && a.n == b.n && a.gone == b.gone && a.at == b.at && a.left == b.left && a.snaps == b.snaps;
+    let (p, q) = (a.in_the_end().point(a.top()), b.in_the_end().point(b.top()));
+    line && lengths && a.off.at == b.off.at && p == q
+}
+
+// A tree in parts beside a base, kept and read again; and `undo`, which takes all of it.
+fn keeping_parts(c: &mut Check) {
+    let mut g = tall();
+    let base = match clear_tree(&g, 0, 500.0, 900.0) {
+        Some(t) => t,
+        None => {
+            c.line(false, "there is a tall tree to keep in parts");
+            return;
+        }
+    };
+    let (bx, by) = (base.0.x - base.1 .0 * 80.0, base.0.y - base.1 .1 * 80.0);
+    let z = g.world.footing(bx, by);
+    let built = g.world.blocks.add(Built { kind: building::WOOD, x: bx, y: by, ux: 1.0, uy: 0.0, z: z, foot: z, turn: blocks::WEST, over: false, left: 1.0, hid: 0 });
+    let turn = base.1 .0.atan2(-base.1 .1) * 57.29577951308232;
+    let word = format!("{} {} turn {} breaks 2 4", base.0.x, base.0.y, turn);
+    let said = g.fell_word(&word, [g.ch.x, g.ch.y, g.ch.z + 55.0], [1.0, 0.0, 0.0]);
+    let parts = g.world.logs.list.len();
+    // one length of the part on the stump chopped off, and another struck
+    if let Some(l) = g.world.logs.list.first_mut() {
+        l.gone = 1 << 0;
+        l.at = 1;
+        l.left = 0.5;
+    }
+    g.world.logs.touch();
+    for _n in 0..60 {
+        quiet(&mut g, 0, 0);
+    }
+    let text = g.kept();
+    let mut h = tall();
+    let _ = h.take_kept(&text);
+    let again = h.kept();
+    let equal = h.world.logs.list.len() == parts && g.world.logs.list.iter().all(|a| h.world.logs.list.iter().any(|b| same_part(a, b) && b.lies() && b.told == logs::LANDED));
+    let count = text.lines().filter(|l| l.starts_with("log ")).count();
+    c.line(built && parts == 3 && count == 3 && equal && log_lines(&again) == log_lines(&text), &format!("a tree in {} parts, a length chopped ({}), is kept and read again as the same ({} lines; {})", parts, said, count, equal));
+    // taken twice, it is there once
+    let _ = h.take_kept(&text);
+    c.line(h.world.logs.list.len() == parts, "read once more, nothing is there twice");
+    // `undo`
+    let mut undone = g.world.edits.clone();
+    undone.removals.retain(|r| r.x != base.0.x || r.y != base.0.y);
+    g.world.change_edits(undone);
+    c.line(g.world.logs.list.is_empty(), "undone, no part of it is left");
+    // one that is kept while it still has to break breaks when it is read back, without a sound
+    let mut g = tall();
+    let _ = g.world.blocks.add(Built { kind: building::WOOD, x: bx, y: by, ux: 1.0, uy: 0.0, z: z, foot: z, turn: blocks::WEST, over: false, left: 1.0, hid: 0 });
+    let word = format!("{} {} turn {} snaps 2", base.0.x, base.0.y, turn);
+    let _ = g.fell_word(&word, [g.ch.x, g.ch.y, g.ch.z + 55.0], [1.0, 0.0, 0.0]);
+    quiet(&mut g, 0, 0);
+    let text = g.kept();
+    let mut h = tall();
+    let _ = h.take_kept(&text);
+    let (mut snaps, mut downs) = (0, 0);
+    for _n in 0..60 {
+        quiet(&mut h, 0, 0);
+        snaps += seen(&h, EventKind::TreeSnaps);
+        downs += seen(&h, EventKind::TreeDown);
+    }
+    c.line(g.world.logs.list.len() == 1 && h.world.logs.list.len() == 2 && h.world.logs.list.iter().all(|l| l.snaps == 0 && l.told == logs::LANDED) && snaps == 0 && downs == 0, &format!("one written while it has still to break lies broken when read back ({} parts), and nobody hears of it ({} {})", h.world.logs.list.len(), snaps, downs));
+}
+
 // More than a world keeps: trees that are felled where none are drawn serve as well.
 fn many(c: &mut Check) {
     let mut g = game();
@@ -897,6 +973,7 @@ pub fn run(c: &mut Check) {
     hanging(c);
     keeping(c, false);
     keeping(c, true);
+    keeping_parts(c);
     many(c);
     car(c);
 }

@@ -6,11 +6,10 @@
 //
 // As in logs.rs, `h` is a distance along a log from the cut. Heights and lengths are game units.
 
-use fang::math::{cos, sin};
 use survival::timber;
 
 use crate::housewalk::STEP_UP;
-use crate::logs::{Log, Logs};
+use crate::logs::{Lie, Log, Logs};
 use crate::obstacle::{Obstacle, KIND_LOG};
 use crate::world::World;
 
@@ -48,30 +47,7 @@ fn bin_of(cx: i32, cy: i32) -> usize {
     ((cx.wrapping_mul(73856093) ^ cy.wrapping_mul(19349663)) as u32 as usize) % BINS
 }
 
-// A log that lies, as numbers that are quick to ask.
-#[derive(Clone, Copy)]
-struct Lie {
-    x: f64,  // where the trunk's middle line is at the cut, seen from above,
-    y: f64,
-    z: f64,  // and how high
-    ux: f64,
-    uy: f64,
-    out: f64, // game units in plan for each along it
-    up: f64,  // and upwards
-}
-
 impl Lie {
-    fn of(l: &Log) -> Lie {
-        let a = l.rest as f32;
-        let (s, c) = (sin(a) as f64, cos(a) as f64);
-        let off = l.r - l.r * c;
-        Lie { x: l.x + l.ux * off, y: l.y + l.uy * off, z: l.z + l.cut + l.r * s, ux: l.ux, uy: l.uy, out: s, up: c }
-    }
-
-    fn point(&self, h: f64) -> [f64; 3] {
-        [self.x + self.ux * h * self.out, self.y + self.uy * h * self.out, self.z + h * self.up]
-    }
-
     // Seen from above: how far along the log (x, y) is, in h, and how far to the side of its middle line.
     fn along(&self, x: f64, y: f64) -> (f64, f64) {
         let (dx, dy) = (x - self.x, y - self.y);
@@ -87,11 +63,12 @@ impl Lie {
     }
 }
 
-// Is all of the log farther than `aside` from (x, y), seen from above? However it leans, its middle line lies between its foot and its whole length
-// beyond. (Asked of every log: no trigonometry.)
+// Is all of the log farther than `aside` from (x, y), seen from above? (Asked of every log: no trigonometry.)
 fn far(l: &Log, x: f64, y: f64, aside: f64) -> bool {
-    let (dx, dy) = (x - l.x, y - l.y);
-    let t = (dx * l.ux + dy * l.uy).max(0.0).min(l.high + 2.0 * l.r);
+    let [x0, y0, x1, y1] = l.span();
+    let long = (x1 - x0) * l.ux + (y1 - y0) * l.uy;
+    let (dx, dy) = (x - x0, y - y0);
+    let t = (dx * l.ux + dy * l.uy).max(0.0).min(long);
     let (ex, ey) = (dx - l.ux * t, dy - l.uy * t);
     ex * ex + ey * ey > aside * aside
 }
@@ -110,11 +87,10 @@ impl Logs {
         }
         for i in 0..self.list.len() {
             let l = &self.list[i];
-            let long = l.high + 2.0 * l.r;
-            let (ex, ey) = (l.x + l.ux * long, l.y + l.uy * long);
+            let [x0, y0, x1, y1] = l.span();
             let margin = MARGIN.max(BOUGHS * l.crown_r);
-            let (cx0, cx1) = (square(l.x.min(ex) - margin), square(l.x.max(ex) + margin));
-            let (cy0, cy1) = (square(l.y.min(ey) - margin), square(l.y.max(ey) + margin));
+            let (cx0, cx1) = (square(x0.min(x1) - margin), square(x0.max(x1) + margin));
+            let (cy0, cy1) = (square(y0.min(y1) - margin), square(y0.max(y1) + margin));
             for cy in cy0..(cy1 + 1) {
                 for cx in cx0..(cx1 + 1) {
                     let bin = &mut self.squares.bins[bin_of(cx, cy)];
@@ -234,10 +210,10 @@ impl Logs {
             }
             let (dx, dy) = (x - l.x, y - l.y);
             let d = (dx * dx + dy * dy).sqrt();
-            if d < l.r + STUMP_BESIDE {
+            if l.part == 0 && d < l.r + STUMP_BESIDE {
                 best = best.max(hump(ground, l.z + l.cut, d, l.r + STUMP_BESIDE));
             }
-            let lie = Lie::of(l);
+            let lie = l.in_the_end();
             let (list, n) = runs(l);
             for run in list[..n].iter() {
                 let (h, apart) = lie.nearest(x, y, run.0, run.1);
@@ -279,7 +255,7 @@ impl Logs {
                 ground = world.footing(x, y);
                 known = true;
             }
-            let lie = Lie::of(l);
+            let lie = l.in_the_end();
             let (list, n) = runs(l);
             for run in list[..n].iter() {
                 let (h, apart) = lie.nearest(x, y, run.0, run.1);
@@ -311,7 +287,7 @@ impl Logs {
             if !l.lies() || far(l, *x, *y, l.r + r) {
                 continue;
             }
-            let lie = Lie::of(l);
+            let lie = l.in_the_end();
             let (list, n) = runs(l);
             for run in list[..n].iter() {
                 let (h, apart) = lie.nearest(*x, *y, run.0, run.1);
@@ -352,7 +328,7 @@ impl Logs {
             if !l.lies() || far(l, x, y, room + 2.0 * (l.r + BOX)) {
                 continue;
             }
-            let lie = Lie::of(l);
+            let lie = l.in_the_end();
             let (list, n) = runs(l);
             for run in list[..n].iter() {
                 walls(world, l, &lie, *run, run.0, run.1, z, &mut list_of);
@@ -374,7 +350,7 @@ impl Logs {
             if !l.lies() || far(l, x, y, r + 2.0 * (l.r + BOX)) {
                 continue;
             }
-            let lie = Lie::of(l);
+            let lie = l.in_the_end();
             let abreast = lie.along(x, y).0;
             let (list, n) = runs(l);
             for run in list[..n].iter() {
@@ -414,7 +390,7 @@ impl Logs {
             return best;
         }
         // (those of the squares round the line, each once)
-        let mut seen = [0u64; 2];
+        let mut seen = [0u64; 8];
         for cy in cy0..(cy1 + 1) {
             for cx in cx0..(cx1 + 1) {
                 for &i in self.squares.bins[bin_of(cx, cy)].iter() {
@@ -439,7 +415,7 @@ fn met(l: &Log, a: [f64; 3], b: [f64; 3]) -> f64 {
     if !l.lies() || passes(l, a, b) {
         return best;
     }
-    let lie = Lie::of(l);
+    let lie = l.in_the_end();
     let (list, n) = runs(l);
     for run in list[..n].iter() {
         let pieces = ((run.1 - run.0) / SIGHT_PIECE).ceil().max(1.0);
@@ -454,15 +430,14 @@ fn met(l: &Log, a: [f64; 3], b: [f64; 3]) -> f64 {
 
 // Does the line from a to b pass the log by, seen from above? (The box round it, then the two ends on one side of the line.)
 fn passes(l: &Log, a: [f64; 3], b: [f64; 3]) -> bool {
-    let long = l.high + 2.0 * l.r;
-    let (ex, ey) = (l.x + l.ux * long, l.y + l.uy * long);
+    let [x0, y0, x1, y1] = l.span();
     let r = l.r;
-    if a[0].max(b[0]) < l.x.min(ex) - r || a[0].min(b[0]) > l.x.max(ex) + r || a[1].max(b[1]) < l.y.min(ey) - r || a[1].min(b[1]) > l.y.max(ey) + r {
+    if a[0].max(b[0]) < x0.min(x1) - r || a[0].min(b[0]) > x0.max(x1) + r || a[1].max(b[1]) < y0.min(y1) - r || a[1].min(b[1]) > y0.max(y1) + r {
         return true;
     }
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let one = dx * (l.y - a[1]) - dy * (l.x - a[0]);
-    let two = dx * (ey - a[1]) - dy * (ex - a[0]);
+    let one = dx * (y0 - a[1]) - dy * (x0 - a[0]);
+    let two = dx * (y1 - a[1]) - dy * (x1 - a[0]);
     // (each is the distance from the line times its length)
     one * two > 0.0 && one.abs().min(two.abs()) * one.abs().min(two.abs()) > r * r * (dx * dx + dy * dy)
 }

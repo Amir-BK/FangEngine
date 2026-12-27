@@ -33,6 +33,29 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
 5. **It slows, and stops nobody on foot.** One clambers over a log at 0.4 of one's speed and through its crown at 0.6; so do zombies, and nobody needs a way round. Only where a thick trunk lies too high to climb (46 units) and too low to walk under (52) does it stop a body: of 205 trees 4 % of their length, never more than 27 % of one. It stops cars, and shots that go low: cover for who lies or crouches. So a belt of felled trees is worth something and is never a wall that cannot be broken.
 6. **How long.** A log stays as long as its tree is gone: for the session, and beyond it near a base (a line `log` in `fang-base.txt`). At most 120; then the one farthest from the player goes.
 
+### Trees that break, and what they do to a house
+
+Asked for by the owner on 27 December 2026: "trees falling down should have a chance to crack in the middle and break to multiple pieces, would be EXTRA cool if it'd happen where they actually impact the ground or buildings (and if they could BREAK buildings wow that would be sweet, dependong the building I guess, but at least some damage)".
+
+**The trunk breaks where it strikes.** Measured on 550 trees: they are 2 to 29 m tall, half of them over 16 m. On open ground a tree meets it with the last quarter of its length, with the trunk at most 60 cm above it before that; one that falls on a house strikes eaves or ridge at 40 to 90 % of its length.
+
+| What it strikes | Where it breaks | How likely |
+|---|---|---|
+| An edge (eaves, ridge, rock, car, cube, a bank) with more than a fifth of it, and more than 3 m, in the air beyond | just beyond that edge | 0.9; 0.5 for one under 6 m |
+| The ground, with its whole length | between 0.42 and 0.75 of its length | 0 up to 7 m, 0.5 at 16 m, 0.65 at most |
+
+- **A part that breaks off is a log of its own** (`logs.rs`: `part`, `first`, `end`, `off`), with the whole tree's measures, its own lengths and its own place. So it falls, strikes, is clambered over, stops cars and is chopped up by the code that is there. It may break again when it comes down; at most four parts of a tree, none under 2.7 m.
+- **Whether and where is settled when it is cut** (`snaps`), and again when a log falls on or a part breaks off: a break is always between two of its lengths, and how many lengths it has is chosen so that one ends just beyond the edge. So it does not depend on what is loaded when it lands, and a log that is read back is never asked again. All chance is drawn from the tree's place: the same for everybody and in every replay.
+- **How it moves.** Beyond an edge it turns on over it until it meets the roof, the far slope or the ground. If it would hang there steeply it comes off and falls to the ground beyond, or in some cases stays leaning. On level ground both parts jump a little, and the farther one slides on 6 to 22 units and comes to lie askew by 4 to 16 degrees.
+- **What one sees and hears:** a crack, chips, and two torn ends with long splinters of light wood instead of the flat face of a cut.
+- A tree is worth as much wood as before (a piece more or less where it has another number of lengths). 120 trees are kept with all their parts.
+
+**A house takes the blow** (after the houses that come down are merged), in the walls' own measure, rounds (room wall 12, wood 16, render 18, brick 45, concrete 60): `100 * (r / 10)^2 * (length / 700)^2 * 1.5 * (1 - cos lean)`. That is about 25 for a common tree of the forest, 120 for one that stands by a house, 260 for the largest.
+
+1. **The wall under it.** The blow is spent piece by piece from where the trunk strikes, downwards and to the sides: a breach like a V, 1 piece of a wooden wall for a small tree and up to 14 for a large one, 1 to 5 of brick. Concrete only loses its windows.
+2. **The house comes down by its one rule** (`survival::collapse`), which gets a load: the blows of the trees that lie on it, divided by about a quarter of what all its outer walls bear. It groans when it has less than 0.6 of its columns plus the load, and falls under 0.4 plus the load. So a wooden house of one storey falls to one large tree, one of two storeys to two, a brick house hardly ever; and who chops the tree away takes the load off.
+3. **The roof** breaks open along the trunk, as wide as the trunk and 10 to 25 units on each side, with torn edges and broken rafters, and the ceiling of the top storey with it: from the room one sees the sky and the trunk. Roofs of concrete stay whole. Whoever stands under it in the top storey is hit. A slice of its own: fire and explosives need holes in roofs too.
+
 **As built** (26 December 2026). Rules: `survival/src/timber.rs`; where a log is and how it falls: `worldlib/src/logs.rs`; what it hits, chopping it up: `survive_timber.rs`; as something in the way: `logwalk.rs`; one entry for whatever a tree, a fire, a zombie or a car breaks:
 `survive_harm.rs`. Checks: `survivalcheck timber logs treesounds`. What came to it while building:
 
@@ -50,13 +73,26 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
 First version: a house stands or is down.
 
 1. **What holds it.** The outer walls of the ground floor in columns of 40 units. A column holds while none of its pieces is out. Counted are the columns that can break at all.
-2. **Under 60 %** it groans and drops dust with every piece it loses, and the screen says so once. **Under 40 %**, or with two whole sides open, it comes down: 3 seconds of cracking first, time enough to get out of any room on the ground floor.
+2. **Under 60 %** it groans and drops dust with every piece it loses, and the screen says so once. **Under 40 %**, or with two whole sides open, it comes down: 4 seconds of cracking first, time enough to get out of any room on the ground floor.
 3. **The fall** takes 1.6 s, with dust, heard at 2,400 units. Who is inside: zombies die, a person loses 80 of 100 and stands on the rubble afterwards. Who is within 60 units outside loses 20.
 4. **Rubble** stays: the floor slab, stubs of the corners as high as a man's chest (they stop shots and bodies), beams, and heaps one clambers over at 0.6. Of what was in the furniture a third lies in it, of what was built on it by the player half of the materials.
 5. **For the world it is a house that is gone**: the removal `house` of an edit file, which the map, the distant houses, the gardens and the bicycles know already.
 6. **Causes.** The player's tools, falling trees, fire, brutes. A car against a wall faster than 40 km/h breaks the piece it hits and the one beside it.
 
 Public buildings of concrete come down by the same rule; the buildings of the airfield, the ship and the lighthouse cannot be broken, as today.
+
+**As built** (27 December 2026). The rule and its numbers: `survival/src/collapse.rs`; the house that cracks, falls and lies, and the ground its rubble makes: `worldlib/src/ruins.rs`; whom it hits, what is left, who runs: `survive_collapse.rs`; its look: `ruindraw.rs` cuts the drawn house into its pieces, `worldvk/src/ruinmesh.rs` shows them; dust: `worldvk/src/dustdraw.rs`; sounds:
+`sounds/house.patch`. Checks: `survivalcheck collapse ruinlook housesounds`. The console: `raze X Y` (`cracks`: with its warning; `lies`: rubble at once). What came to it while building:
+
+- **How much one bears.** A wooden home of 19.7 x 12 m has 47 columns, groans when 19 are gone and comes down at 29 (145 blows of the hatchet, 116 of the sledge); one of three storeys with render 52, 21 and 32; one of brick 57, 23 and 35. With two whole sides open: 27 of 65.
+- **Who hears it groan runs.** People who are not players leave a house that cracks and come no nearer than 150 units to one that groans; they do not stop at its doors. Zombies know nothing of it.
+- **What was in it:** a third of what lay in the furniture (only houses near the player have any), half of what the player built there, and all that was in a storage crate lies on the rubble. A log that leaned on it falls on when it lies.
+- **It stays down** for the session, and beyond it near something the player built (a line `ruin`). There are at most 60 heaps; then the farthest goes and leaves bare ground. In a new life the houses stand again, except near something the player built; in a new round of battle royale all of them.
+- **The picture.** It is cut along the storeys, the walls' columns and the roof, one slice in each frame while it cracks, so that the fall costs nothing at its start. The pieces fall by a fixed way, tumble and lie on the heap, much of the roof buried. Seen whole to 300 m, coarse to 900 m, small pieces to 40 m.
+  One slice takes 1 to 3 ms, a frame of the fall 0.6 ms for one storey and 1.4 for three; one that is razed without a warning costs 5 to 18 ms once.
+- **Dust** in the colour of the walls (`Gpu::draw_puffs`: soft balls that are lit, thrown shadow on and fade into what they touch), thin trickles from the eaves while it cracks, then a cloud that swallows the street for ten seconds. Standing in it costs about 0.5 ms of the graphics card.
+- 3,476 different houses of eight worlds were taken apart without a fault.
+- In a shared world houses do not come down yet.
 
 ## Collisions
 

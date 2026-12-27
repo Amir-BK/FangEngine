@@ -92,11 +92,36 @@ pub const SCOPE: ItemId = 76;
 pub const FOREGRIP: ItemId = 77;
 pub const BIPOD: ItemId = 78;
 pub const BIG_MAGAZINE: ItemId = 79;
-pub const GRENADE: ItemId = 80; // the ids from here to 83 go up: survival::blast
-pub const PIPE_BOMB: ItemId = 81;
-pub const CHARGE: ItemId = 82;
-pub const GAS_BOTTLE: ItemId = 83;
-pub const COUNT: usize = 84;
+// what water is carried in, when it is not a full bottle (WATER)
+pub const EMPTY_BOTTLE: ItemId = 80;
+pub const CANTEEN: ItemId = 81; // two drinks,
+pub const HALF_CANTEEN: ItemId = 82; // one,
+pub const EMPTY_CANTEEN: ItemId = 83; // none
+pub const GRENADE: ItemId = 84; // the ids from here to 87 go up: survival::blast
+pub const PIPE_BOMB: ItemId = 85;
+pub const CHARGE: ItemId = 86;
+pub const GAS_BOTTLE: ItemId = 87;
+pub const COUNT: usize = 88;
+
+// What is left in the hand when one of these is drunk or used up; None: nothing.
+pub fn leaves(id: ItemId) -> Option<ItemId> {
+    match id {
+        WATER => Some(EMPTY_BOTTLE),
+        CANTEEN => Some(HALF_CANTEEN),
+        HALF_CANTEEN => Some(EMPTY_CANTEEN),
+        _ => None,
+    }
+}
+
+// What it is with one drink more in it; None: it takes none.
+pub fn filled(id: ItemId) -> Option<ItemId> {
+    match id {
+        EMPTY_BOTTLE => Some(WATER),
+        EMPTY_CANTEEN => Some(HALF_CANTEEN),
+        HALF_CANTEEN => Some(CANTEEN),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -215,6 +240,10 @@ fn table(id: ItemId) -> ItemDef {
         FOREGRIP => row("Foregrip", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         BIPOD => row("Bipod", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         BIG_MAGAZINE => row("Extended magazine", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        EMPTY_BOTTLE => row("Empty bottle", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        CANTEEN => row("Canteen", Kind::Drink, 1, 0.0, 40.0, 0.0, false, weapon::FISTS),
+        HALF_CANTEEN => row("Half canteen", Kind::Drink, 1, 0.0, 40.0, 0.0, false, weapon::FISTS),
+        EMPTY_CANTEEN => row("Empty canteen", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         GRENADE => row("Grenade", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         PIPE_BOMB => row("Pipe bomb", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         CHARGE => row("Demolition charge", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
@@ -233,7 +262,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer", "ammo762", "ammo556", "ammo44", "bolts", "suppressor", "muffler", "red_dot", "scope", "foregrip", "bipod", "big_magazine", "grenade", "pipe_bomb", "charge", "gas_bottle"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer", "ammo762", "ammo556", "ammo44", "bolts", "suppressor", "muffler", "red_dot", "scope", "foregrip", "bipod", "big_magazine", "empty_bottle", "canteen", "half_canteen", "empty_canteen", "grenade", "pipe_bomb", "charge", "gas_bottle"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

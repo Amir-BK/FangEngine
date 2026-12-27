@@ -527,22 +527,40 @@ impl World {
         &BREAKS
     }
 
+    // How many more changes this world takes: none if the edits there are are another world's.
+    pub fn changes_left(&self) -> usize {
+        let e = &self.edits;
+        let ours = e.world.len() == self.seed.len && e.world.as_bytes() == &self.seed.name[..self.seed.len] && e.organic == self.organic;
+        if e.is_empty() {
+            edits::MAX_EDITS
+        } else if ours {
+            edits::MAX_EDITS - (e.removals.len() + e.places.len()).min(edits::MAX_EDITS)
+        } else {
+            0
+        }
+    }
+
+    // A copy of its edits to add to, which has this world's name if there were none yet.
+    pub(crate) fn own_edits(&self) -> edits::Edits {
+        let mut e = self.edits.clone();
+        if e.is_empty() {
+            e.world.clear();
+            for i in 0..self.seed.len {
+                e.world.push(self.seed.name[i] as char);
+            }
+            e.organic = self.organic;
+        }
+        e
+    }
+
     // The fences, hedges, benches and small posts whose own places are `at` are knocked down (a car in survival): out of what stops
     // one at once, and out of the picture when their chunk is made again, by a removal like the editor's. False if the edits are
     // another world's, or too many.
     pub fn break_things(&mut self, at: &Vec<(f64, f64, u8)>) -> bool {
-        let mut e = self.edits.clone();
-        let mut name = String::new();
-        for i in 0..self.seed.len {
-            name.push(self.seed.name[i] as char);
-        }
-        if e.is_empty() {
-            e.world = name.clone();
-            e.organic = self.organic;
-        }
-        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + at.len() * BREAKS.len() > edits::MAX_EDITS {
+        if at.len() * BREAKS.len() > self.changes_left() {
             return false;
         }
+        let mut e = self.own_edits();
         for i in 0..at.len() {
             if at[i].2 == KIND_TRUNK {
                 e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
@@ -565,18 +583,10 @@ impl World {
 
     // What was felled near a base in an earlier session goes again (keep.rs), as break_things() did it.
     pub(crate) fn fell_again(&mut self, felled: Vec<edits::Removal>) {
-        let mut e = self.edits.clone();
-        let mut name = String::new();
-        for i in 0..self.seed.len {
-            name.push(self.seed.name[i] as char);
-        }
-        if e.is_empty() {
-            e.world = name.clone();
-            e.organic = self.organic;
-        }
-        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + felled.len() > edits::MAX_EDITS {
+        if felled.len() > self.changes_left() {
             return;
         }
+        let mut e = self.own_edits();
         e.removals.extend(felled);
         self.change_edits(e);
     }

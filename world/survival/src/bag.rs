@@ -486,9 +486,43 @@ impl Bag {
         };
         let done = needs.consume(item::def(e.item));
         if done != Consumed::Nothing {
-            let _ = self.take(cell, 1);
+            match item::leaves(e.item) {
+                Some(rest) => self.turn_into(cell, rest),
+                None => {
+                    let _ = self.take(cell, 1);
+                }
+            }
         }
         done
+    }
+
+    // One thing becomes another of the same size where it is: a bottle is drunk empty, or filled. (What holds water does not stack.) The key of a
+    // canteen goes on naming it, however full it is; that of a water bottle goes on naming the next one.
+    pub fn turn_into(&mut self, cell: Cell, what: ItemId) {
+        let i = match index_in(&self.list, cell) {
+            Some(i) => i,
+            None => return,
+        };
+        let was = self.list[i].item;
+        self.list[i].item = what;
+        if was != item::WATER && was != item::EMPTY_BOTTLE && self.count(was) == 0 {
+            for k in 0..KEYS {
+                if self.hot[k] == Some(was) {
+                    self.bind(k, what);
+                }
+            }
+        }
+        self.bind_first(what); // (one that is filled is a drink, and gets a free key like one that is found)
+    }
+
+    // Something that water goes into, and what it is then: a canteen before a bottle, one that is begun before an empty one.
+    pub fn to_fill(&self) -> Option<(Cell, ItemId)> {
+        for what in [item::HALF_CANTEEN, item::EMPTY_CANTEEN, item::EMPTY_BOTTLE] {
+            if let (Some(cell), Some(full)) = (self.find(what), item::filled(what)) {
+                return Some((cell, full));
+            }
+        }
+        None
     }
 
     // The thing in a cell is taken in hand. What was there goes back to `home`, where it came from, else into any room; without room
