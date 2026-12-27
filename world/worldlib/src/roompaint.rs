@@ -4,16 +4,18 @@
 
 use fang::batch::{MAT_BRICK, MAT_INDOOR, MAT_PLASTER, MAT_ROOM_CEILING, MAT_ROOM_FLOOR, MAT_ROOM_WALL, MAT_SIDING};
 use fang::color::Color;
-use worldgen::civic::{FIRE, FLATS, LODGE, POLICE, POWER, SCHOOL};
+use worldgen::civic::{BOATSHED, FIRE, FLATS, LODGE, POLICE, POWER, SCHOOL, SMOKEHOUSE, TRANSMITTER, WAREHOUSE};
 use worldgen::hash::hash2;
 use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
-use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON};
+use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 
+use crate::civicrooms;
 use crate::flats::STAIRWELL;
 use crate::gfx::Pal;
 use crate::premises;
 use crate::sites::{CONTROL, GATEHOUSE};
 use crate::town::{wall_material, HouseSpec};
+use crate::transmitter;
 
 // The finishes of a wall, by the shader's numbers ...
 const LIME: u8 = 0; // whitewash with a little colour in it
@@ -24,7 +26,7 @@ const TILES: u8 = 3; // the same with tiles
 const BOARDS: u8 = 0;
 const PARQUET: u8 = 1;
 const LINO: u8 = 2;
-const FIRED: u8 = 3; // small fired tiles: a check (0) or a grid (1)
+const FIRED: u8 = 3; // small fired tiles: a check (0) or a grid (1), or a concrete screed (2)
 
 const PAPERS: [(u32, u8); 8] = [(0x9b9678, 2), (0xab9686, 1), (0xada07a, 0), (0x8b9484, 1), (0xa08e78, 2), (0x959b9c, 0), (0xa6986e, 3), (0x998678, 0)];
 const OILS: [u32; 6] = [0x81866a, 0x718a85, 0x82655a, 0xa08f66, 0x76868f, 0x72836c];
@@ -32,6 +34,8 @@ const LIMES: [u32; 5] = [0xc4beaa, 0xaab3a4, 0xa8b2b5, 0xc0b190, 0xb9a89c];
 const GLAZES: [u32; 3] = [0xb8bcb2, 0x98aea9, 0xb6aa8c];
 const BOARD_PAINTS: [u32; 4] = [0x7a5547, 0x85694c, 0x7c7467, 0x685145]; // ox blood, ochre brown, grey, dark brown
 const LINOS: [u32; 4] = [0x8f836c, 0x7b8577, 0x89705f, 0x7d7f83];
+const BARE_BOARDS: [u32; 4] = [0x8a7a62, 0x776753, 0x827867, 0x8c7254]; // the walls of sheds: grey and brown
+const CONCRETE: u32 = 0x8a867a;
 const WOODWORK: [u32; 5] = [0xaaa593, 0x6d5849, 0x8d9999, 0x939a86, 0xa0967e]; // dirty white, brown, what is left of blue and of green, cream
 
 #[derive(Clone, Copy)]
@@ -74,6 +78,11 @@ pub fn wall(pal: &Pal, s: &HouseSpec, k: usize, r: i32, room: u8) -> Finish {
     // a whole house has one oil paint: it came in one tin
     let oil = OILS[pick(OILS.len(), roll(s, 0, 0, 7403))];
     let lime = LIMES[pick(LIMES.len(), t)];
+    // sheds and stores of timber and of iron were never plastered
+    if s.civic == SMOKEHOUSE || s.civic == BOATSHED || s.civic == WAREHOUSE || s.civic == WATCH {
+        let c = pal.hex(BARE_BOARDS[pick(BARE_BOARDS.len(), roll(s, 0, 0, 7405))]);
+        return Finish { mat: MAT_SIDING | MAT_INDOOR, col: if s.civic == SMOKEHOUSE { c.scaled(0.88) } else { c } };
+    }
     match room {
         ROOM_LIVING => if which < 0.80 { paper(pal, t) } else { wall_of(pal, lime, LIME) },
         ROOM_BEDROOM => if which < 0.60 { paper(pal, t) } else { wall_of(pal, lime, LIME) },
@@ -107,6 +116,13 @@ pub fn floor(pal: &Pal, s: &HouseSpec, k: usize, r: i32, room: u8, wet: bool) ->
     let fired = of(pal, MAT_ROOM_FLOOR, if t < 0.5 { 0x8c7762 } else { 0x86867e }, FIRED, if which < 0.5 { 0 } else { 1 });
     if s.civic == LODGE {
         return boards;
+    }
+    if s.civic == BOATSHED || s.civic == WAREHOUSE || civicrooms::is(s.civic) && r >= 0 && civicrooms::concrete_floor(s, k, r as usize)
+        || s.civic == TRANSMITTER && (room == transmitter::GENERATOR || room == transmitter::STORE) {
+        return of(pal, MAT_ROOM_FLOOR, CONCRETE, FIRED, 2);
+    }
+    if s.civic == SMOKEHOUSE || s.civic == WATCH {
+        return of(pal, MAT_ROOM_FLOOR, BOARD_PAINTS[2], BOARDS, 0);
     }
     if room == ROOM_KITCHEN {
         return if which < 0.45 { lino } else if which < 0.75 { boards } else { fired };

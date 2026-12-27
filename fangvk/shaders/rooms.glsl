@@ -402,6 +402,15 @@ vec3 rm_floor(vec3 col, int kind, int variety, vec2 p, Wear w, float pixel, inou
         c = mix(c, vec3(0.095, 0.078, 0.060) * (0.7 + 0.6 * vein), w.off);
         spec = 0.28 * (1.0 - worn) * (1.0 - w.off);
         gloss = 26.0;
+    } else if (variety == 2) {
+        // a concrete screed: mottled, cracked at the joints of its bays, oil on it
+        c = col * (0.80 + 0.26 * big + 0.12 * (mid - 0.5) + 0.10 * (w.fine - 0.5) + 0.10 * near * (grit - 0.5));
+        vec2 f = abs(fract(p / 1.9) - 0.5) * 1.9;
+        c *= 1.0 - 0.45 * (1.0 - smoothstep(0.0012, 0.0040, 0.95 - max(f.x, f.y))) * line_seen(0.003, pixel);
+        float oil = smoothstep(0.66, 0.74, 0.7 * lk_noise(p + 43.0, 2.0) + 0.3 * mid);
+        c *= mix(vec3(1.0), vec3(0.55, 0.52, 0.47), oil);
+        spec = 0.06 + 0.22 * oil;
+        gloss = 30.0;
     } else {
         // small fired tiles, brown and ochre or two greys, some cracked and some gone
         vec2 q = p / 0.040;

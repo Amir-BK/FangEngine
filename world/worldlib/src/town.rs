@@ -16,6 +16,7 @@ use worldgen::terrain::Ctx;
 use crate::chunk::LIFT_N;
 use crate::doors::{Doors, BRASS, FRONT_HALF};
 use crate::furniture::{self, add_piece, Place};
+use crate::roomuse;
 use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk, PlanSlot, DOOR_H, GROUND_UP};
 use crate::interior;
@@ -974,10 +975,11 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
 pub fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
     let s = &h.spec;
     let (px, py) = housewalk::to_world(s, h.a0, h.f0);
-    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: sites::storey(s.civic) };
+    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: sites::storey(s.civic), used: roomuse::HOME };
     let first = b.mats.len();
     for n in 0..pieces.len() {
         if pieces[n].state != REMOVED {
+            let at = Place { used: roomuse::of(s, &pieces[n]), ..at };
             if h.hollow && furniture::opens(pieces[n].kind) {
                 furniture::add_hollow(b, &pieces[n], &at, pal);
             } else {

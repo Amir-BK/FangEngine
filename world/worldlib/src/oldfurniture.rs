@@ -17,6 +17,7 @@ use worldgen::hash::mix;
 
 use crate::furniture::{boards, books, cab, fronts, shelves, Book, Cab, Front, Kit, Paints};
 use crate::gfx::Pal;
+use crate::roomuse;
 use crate::shapes::{quad_pts, tri_pts};
 
 // The faces of a block: which of them are drawn.
@@ -144,9 +145,16 @@ pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hol
     match p.kind {
         SOFA => divan(k, b, c, pal, p.house, false),
         ARMCHAIR => divan(k, b, c, pal, p.house, true),
-        TABLE => table(k, b, c, pal, p.house),
+        TABLE => {
+            if k.at.used == roomuse::CLASS {
+                school_desk(k, b, pal, p.house);
+            } else {
+                table(k, b, c, pal, p.house);
+            }
+        }
         CHAIR => chair(k, b, c, p.house),
         BED => bed(k, b, c, pal, p.tint),
+        WARDROBE if roomuse::lockers(k.at.used) => locker(k, b, c, pal, p, hollow),
         NIGHTSTAND | WARDROBE => veneer(k, b, c, p.kind, hollow),
         DRESSER => {
             veneer(k, b, c, p.kind, hollow);
@@ -174,7 +182,13 @@ pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hol
         TABLE_LAMP => lamp(k, b, c, pal, p.house, k.h * 0.55 + 0.6),
         FLOOR_LAMP => lamp(k, b, c, pal, p.house, k.h - 10.0),
         COAT_STAND => coat_stand(k, b, c, pal, p.tint),
-        BOOKSHELF => bookshelf(k, b, c, pal, p.tint),
+        BOOKSHELF => {
+            if roomuse::books(k.at.used) {
+                bookshelf(k, b, c, pal, p.tint);
+            } else {
+                shelf_unit(k, b, c, pal, p.tint);
+            }
+        }
         _ => return false,
     }
     true
@@ -287,7 +301,9 @@ fn table(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
     let top = k.h - 2.0;
-    let cloth = mix(house, 31) % 5 < 3;
+    // oilcloth is for a home and a diner; elsewhere the boards are bare, and only where people ate is a plate left
+    let homely = k.at.used == roomuse::HOME || k.at.used == roomuse::DINER_ROOM;
+    let cloth = homely && mix(house, 31) % 5 < 3;
     b.mat = MAT_WOOD;
     for i in 0..4 {
         let su = if i % 2 == 0 { -1.0 } else { 1.0 };
@@ -338,6 +354,9 @@ fn table(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
         slab(k, b, c.wood_dark, -hw, hw, -hd, hd, top - 1.3, top, SIDES);
         slab(k, b, c.wood_dark, -hw + 2.6, hw - 2.6, -hd + 2.6, hd - 2.6, top - 4.2, top - 1.3, SIDES);
     }
+    if !homely && k.at.used != roomuse::MESS {
+        return;
+    }
     // the plate: a flat bottom and a rim that rises, and a chip in the enamel
     b.mat = MAT_ENAMEL;
     let white = c.white.scaled(1.06);
@@ -349,6 +368,31 @@ fn table(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     }
     let chip = ring(0.0, 0.0, 4.9, 1.0, 6, 1 + (house % 4) as usize);
     tri(k, b, c.black, [(chip.0, chip.1, top + 1.12), (chip.0 * 0.78 + 0.9, chip.1 * 0.78, top + 0.82), (chip.0 * 0.78 - 0.9, chip.1 * 0.78, top + 0.82)], (0.0, 0.0, 1.0));
+}
+
+// A school desk or table: a bare top scratched and inked, a rim in dull paint, a shelf for satchels under it, on legs of steel tube.
+fn school_desk(k: &Kit, b: &mut Batch, pal: &Pal, house: u32) {
+    let hw = k.w * 0.5;
+    let hd = k.d * 0.5;
+    let top = k.h - 2.0;
+    let paint = hex(pal, &[0x66745f, 0x5f7072, 0x746553], mix(house, 33));
+    let iron = pal.hex(0x4a4c4a);
+    b.mat = MAT_PLAIN;
+    for i in 0..4 {
+        let su = if i % 2 == 0 { -1.0 } else { 1.0 };
+        let sv = if i < 2 { -1.0 } else { 1.0 };
+        leg(k, b, iron, (su * (hw - 1.6), sv * (hd - 1.6)), (su * (hw - 1.6), sv * (hd - 1.6)), 0.6, 0.6, 0.0, top - 2.2, SIDES);
+    }
+    slab(k, b, paint, -hw, hw, -hd, hd, top - 2.2, top, SIDES);
+    slab(k, b, paint.scaled(0.75), -hw + 2.6, hw - 2.6, -hd + 1.2, hd - 4.0, top - 7.0, top - 6.0, TOP | FRONT | UNDER);
+    b.mat = MAT_WOOD;
+    let board = pal.hex(0x8f7a5a);
+    lies(k, b, board, -hw, hw, -hd, hd, top);
+    // scratches and a blot of ink, each a little over the last
+    b.mat = MAT_PLAIN;
+    let at = -hw + 3.0 + (mix(house, 34) % 7) as f64;
+    quad(k, b, board.scaled(1.3), [(at, -hd + 3.0, top + 0.12), (at + 7.0, -1.0, top + 0.12), (at + 7.0, -0.4, top + 0.12), (at, -hd + 3.6, top + 0.12)], (0.0, 0.0, 1.0));
+    lies(k, b, board.scaled(0.68), hw * 0.3, hw * 0.3 + 3.2, hd * 0.15, hd * 0.15 + 2.6, top + 0.12);
 }
 
 // A slim kitchen chair: legs a little splayed, a back of two slats that bend to it, a thin seat, with a cushion in some houses.
@@ -565,6 +609,95 @@ fn veneer(k: &Kit, b: &mut Batch, c: &Paints, kind: u8, hollow: bool) {
             let at = f.h0 + tall * 0.55;
             slab(k, b, c.black, u, u + 1.0, hd - 0.6, hd - 0.1, at, at + 4.0, FRONT | to);
         }
+    }
+}
+
+// The paint of a public building's lockers: dull green or grey, the same all through it.
+pub(crate) fn locker_paint(pal: &Pal, house: u32) -> Color {
+    hex(pal, &[0x68755f, 0x767972, 0x5d6b64, 0x80826f], mix(house, 111))
+}
+
+// Does this locker have a door that does not shut?
+pub(crate) fn ajar(p: &Piece) -> bool {
+    mix(p.tint, 112) % 3 == 0
+}
+
+// A steel locker of two doors, in the box of the wardrobe it is: vents at the head of each door, and rust at the foot.
+fn locker(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hollow: bool) {
+    let hw = k.w * 0.5;
+    let hd = k.d * 0.5;
+    let Cab { height, lid, cols: _, rows: _ } = cab(WARDROBE, k.w, k.h);
+    let under = height - 1.0;
+    let paint = locker_paint(pal, p.house);
+    let dim = paint.scaled(0.72);
+    b.mat = MAT_PLAIN;
+    for i in 0..2 {
+        let (u0, u1) = if i == 0 { (-hw + 0.6, -hw + 2.2) } else { (hw - 2.2, hw - 0.6) };
+        slab(k, b, dim, u0, u1, -hd + 1.0, hd - 2.0, 0.0, 3.0, SIDES);
+    }
+    if !hollow {
+        slab(k, b, paint, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, 3.0, under, FRONT | LEFT | RIGHT);
+    } else {
+        let roof = height - lid;
+        patch(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, 3.0, roof);
+        for i in 0..2 {
+            let (u0, u1) = if i == 0 { (-hw + 0.4, -hw + 1.4) } else { (hw - 1.4, hw - 0.4) };
+            slab(k, b, paint, u0, u1, -hd, hd - 1.4, 3.0, under, FRONT | LEFT | RIGHT);
+        }
+        slab(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, 3.0, 4.2, TOP | FRONT);
+        patch(k, b, paint, -hw + 1.4, hw - 1.4, hd - 1.4, roof, under);
+        lies_under(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, roof - 0.05);
+        let mut tops: Vec<f64> = Vec::new();
+        boards(WARDROBE, k.w, k.h, &mut tops);
+        for &s in tops.iter() {
+            slab(k, b, paint, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.8, s - 1.0, s, TOP | FRONT | UNDER);
+        }
+    }
+    patch_back(k, b, dim, -hw + 0.4, hw - 0.4, -hd, 3.0, height);
+    slab(k, b, dim, -hw, hw, -hd, hd, under, height, TOP | FRONT | LEFT | RIGHT | UNDER);
+    if hollow {
+        return;
+    }
+    let mut list: Vec<Front> = Vec::new();
+    fronts(WARDROBE, k.w, k.h, &mut list);
+    let door = paint.scaled(1.1);
+    let slot = pal.hex(0x31332b);
+    for n in 0..list.len() {
+        let f = list[n];
+        let open = n == 1 && ajar(p);
+        // (the one that does not shut hangs out at its free edge, and shows the dark beside it)
+        let (near, far) = if f.right { (f.u1, f.u0) } else { (f.u0, f.u1) };
+        let way = if near > far { -1.0 } else { 1.0 };
+        let (free, v0, v1) = if open { (far - way * 2.0, hd - 1.25, hd - 0.05) } else { (far, hd - 0.6, hd - 0.6) };
+        if open {
+            patch(k, b, slot, f.u0, f.u1, hd - 1.3, f.h0, f.h1);
+        }
+        quad(k, b, door, [(near, v0, f.h0), (free, v1, f.h0), (free, v1, f.h1), (near, v0, f.h1)], (0.0, 1.0, 0.0));
+        let on = |u: f64| v0 + (v1 - v0) * (u - near) / (free - near) + 0.13;
+        let (a, e) = (near + way * 2.6, free - way * 2.6);
+        for i in 0..2 {
+            let h = f.h1 - 4.0 - i as f64 * 2.6;
+            quad(k, b, slot, [(a, on(a), h), (e, on(e), h), (e, on(e), h + 0.9), (a, on(a), h + 0.9)], (0.0, 1.0, 0.0));
+        }
+        let u = free - way * 2.2;
+        let at = f.h0 + (f.h1 - f.h0) * 0.55;
+        quad(k, b, c.black, [(u - 0.5, on(u - 0.5) + 0.12, at), (u + 0.5, on(u + 0.5) + 0.12, at), (u + 0.5, on(u + 0.5) + 0.12, at + 4.0), (u - 0.5, on(u - 0.5) + 0.12, at + 4.0)], (0.0, 1.0, 0.0));
+        if n == 0 {
+            tri(k, b, pal.hex(0x6e4c32), [(a, on(a), f.h0 + 0.2), (a + way * 5.0, on(a + way * 5.0), f.h0 + 0.2), (a + way * 1.5, on(a + way * 1.5), f.h0 + 4.5)], (0.0, 1.0, 0.0));
+        }
+    }
+}
+
+// The vents of a locker's door as it swings (the measures are door_rust's).
+pub(crate) fn vents_open(k: &Kit, b: &mut Batch, pal: &Pal, hinge: f64, side: f64, hinge_v: f64, turn: f32, len: f64, thick: f64, h1: f64) {
+    let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
+    let out = thick + 0.12;
+    let at = |along: f64, h: f64| (hinge + side * (along * ca - out * sa), hinge_v + along * sa + out * ca, h);
+    let look = (-side * sa, ca, 0.0);
+    let slot = pal.hex(0x31332b);
+    for i in 0..2 {
+        let h = h1 - 4.0 - i as f64 * 2.6;
+        quad(k, b, slot, [at(2.6, h), at(len - 2.6, h), at(len - 2.6, h + 0.9), at(2.6, h + 0.9)], look);
     }
 }
 
@@ -1467,4 +1600,173 @@ fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
     }
     b.mat = MAT_WOOD;
     slab(k, b, c.wood_dark, -hw, hw, -hd, hd, under, k.h, TOP | FRONT | LEFT | RIGHT | UNDER);
+}
+
+// Shelves of anything but books, in the same boards and within the room of the same rows (`books` gives it, and loot lies where it did): a
+// shop's last cartons, tins and jars behind their price strips; crates, sacks and rope in a store; boxes and spares; a laboratory's bottles;
+// in an office binders and bundles of paper.
+fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
+    let used = k.at.used;
+    let hw = k.w * 0.5;
+    let hd = k.d * 0.5;
+    let under = k.h - 1.8;
+    let wooden = used == roomuse::OFFICE || used == roomuse::STAFF || used == roomuse::CLASS || used == roomuse::MESS;
+    let (frame, back) = if wooden { (c.wood, c.wood_dark) } else if used == roomuse::SALES || used == roomuse::LAB { (pal.hex(0x9a988a), pal.hex(0x77766c)) } else { (pal.hex(0x585d55), pal.hex(0x42463f)) };
+    // a tall rack is open: one sees through it
+    let open = !wooden && k.h >= 66.0;
+    b.mat = if wooden { MAT_WOOD } else { MAT_PLAIN };
+    for i in 0..2 {
+        let (u0, u1) = if i == 0 { (-hw, -hw + 1.8) } else { (hw - 1.8, hw) };
+        slab(k, b, frame, u0, u1, -hd, hd, 0.0, under, FRONT | LEFT | RIGHT | if open { BACK } else { 0 });
+    }
+    if open {
+        // two braces across the back
+        let v = -hd + 0.6;
+        for i in 0..2 {
+            let (a, e) = if i == 0 { (-hw + 1.8, hw - 1.8) } else { (hw - 1.8, -hw + 1.8) };
+            blade(k, b, back, [(a, v + 0.15 * i as f64, 1.0), (a, v + 0.15 * i as f64, 3.0), (e, v + 0.15 * i as f64, under - 1.0)], (0.0, 1.0, 0.0));
+        }
+    } else {
+        patch(k, b, back, -hw + 1.8, hw - 1.8, -hd + 1.2, 0.0, under);
+        patch_back(k, b, back, -hw, hw, -hd, 0.0, k.h);
+    }
+    let count = shelves(k.h);
+    let step = (k.h - 2.0) / count as f64;
+    let mut rows: Vec<Book> = Vec::new();
+    books(k.w, k.h, tint, &mut rows);
+    for s in 0..count {
+        let h0 = s as f64 * step;
+        b.mat = if wooden { MAT_WOOD } else { MAT_PLAIN };
+        slab(k, b, frame, -hw + 1.8, hw - 1.8, -hd + 1.2, hd - 0.3, h0, h0 + 1.6, TOP | FRONT | if open { UNDER } else { 0 });
+        // a price strip on the edge of the board, here and there gone
+        if used == roomuse::SALES && mix(tint, 300 + s as u32) % 4 != 0 {
+            b.mat = MAT_PLAIN;
+            let a = -hw + 3.0 + (mix(tint, 320 + s as u32) % 9) as f64;
+            patch(k, b, pal.hex(0xb4a880), a, a + (k.w * 0.3).min(16.0), hd - 0.16, h0 + 0.3, h0 + 1.3);
+        }
+    }
+    for i in 0..rows.len() {
+        let r = rows[i];
+        let n = mix(tint, 200u32.wrapping_add(i as u32));
+        let y = r.shelf as f64 * step + 1.6;
+        let (v0, v1) = (-hd + 1.5, hd - r.deep);
+        let wide = r.u1 - r.u0;
+        if wide < 2.0 {
+            continue;
+        }
+        let kind = (n >> 4) % 4;
+        let part = |a: f64| r.u0 + wide * a;
+        let um = part(0.5);
+        let vm = (v0 + v1) * 0.5;
+        let round = (wide * 0.5).min((v1 - v0) * 0.5);
+        b.mat = MAT_PLAIN;
+        if used == roomuse::SALES {
+            // near empty
+            if n % 100 >= 45 {
+                continue;
+            }
+            if kind < 2 {
+                let tall = r.tall * 0.8;
+                let col = hex(pal, &[0x8a7a5a, 0x7a5146, 0x5f6e66, 0x9a9580], n >> 8);
+                slab(k, b, col, r.u0, r.u1, v0, v1 - 1.0, y, y + tall, TOP | FRONT | LEFT | RIGHT);
+                patch(k, b, pal.hex(0xb3ab92), part(0.15), part(0.85), v1 - 0.86, y + tall * 0.3, y + tall * 0.6);
+            } else if kind == 2 {
+                // two tins
+                let tin = pal.hex(0x8b8d86);
+                for j in 0..2 {
+                    let u = part(0.27 + 0.46 * j as f64);
+                    let rr = round.min(wide * 0.22);
+                    wall(k, b, if j == 0 { tin } else { hex(pal, &[0x7a5146, 0x66735c], n >> 8) }, u, v1 - rr, rr, rr, y, y + r.tall * 0.45, 1.0, 4);
+                    disc(k, b, tin.scaled(1.1), u, v1 - rr, rr, y + r.tall * 0.45, 1.0, 4);
+                }
+            } else {
+                jar(k, b, pal, um, v1 - round, round * 0.8, y, r.tall * 0.8, n >> 8);
+            }
+        } else if used == roomuse::STORE || used == roomuse::BARN_STORE {
+            if n % 100 >= 65 {
+                continue;
+            }
+            let back_too = if open { BACK } else { 0 };
+            if kind < 2 {
+                // a crate of slats
+                let tall = r.tall * 0.85;
+                let wood = hex(pal, &[0x86704e, 0x756247, 0x8c7c5e], n >> 8);
+                b.mat = MAT_WOOD;
+                slab(k, b, wood, r.u0, r.u1, v0, v1, y, y + tall, TOP | FRONT | LEFT | RIGHT | back_too);
+                patch(k, b, wood.scaled(0.5), r.u0 + 0.6, r.u1 - 0.6, v1 + 0.12, y + tall * 0.42, y + tall * 0.56);
+            } else if kind == 2 {
+                // a sack, slumped
+                let col = hex(pal, &[0x8a7c5c, 0x6f6a58], n >> 8);
+                block(k, b, col, [r.u0, r.u1, v0, v1], y, [part(0.22), part(0.68), v0 + 1.0, v1 - 1.2], y + r.tall * 0.8, TOP | FRONT | LEFT | RIGHT | back_too);
+            } else {
+                // a coil of rope
+                let rope = pal.hex(0x8f7d58);
+                wall(k, b, rope, um, vm, round, round, y, y + r.tall * 0.35, 1.0, 6);
+                disc(k, b, rope.scaled(0.85), um, vm, round, y + r.tall * 0.35, 1.0, 6);
+                disc(k, b, back.scaled(0.6), um, vm, round * 0.45, y + r.tall * 0.35 + 0.12, 1.0, 4);
+            }
+        } else if used == roomuse::PARTS {
+            if n % 100 >= 70 {
+                continue;
+            }
+            if kind < 2 {
+                let tall = r.tall * (0.45 + 0.15 * kind as f64);
+                let col = hex(pal, &[0x8a7a5a, 0x5f6b58, 0x6a5a4a, 0x7c3f32], n >> 8);
+                slab(k, b, col, r.u0, r.u1, v0, v1, y, y + tall, TOP | FRONT | LEFT | RIGHT);
+                patch(k, b, pal.hex(0xaaa288), part(0.2), part(0.6), v1 + 0.12, y + tall * 0.35, y + tall * 0.75);
+            } else if kind == 2 {
+                // a motor or a reel
+                let iron = pal.hex(0x4a4a44);
+                wall(k, b, iron, um, vm, round, round, y, y + r.tall * 0.6, 1.0, 5);
+                disc(k, b, pal.hex(0x8a5a36), um, vm, round, y + r.tall * 0.6, 1.0, 5);
+            } else {
+                // lengths of pipe and rod
+                for j in 0..2 {
+                    let u = part(0.1 + 0.5 * j as f64);
+                    slab(k, b, if j == 0 { c.steel } else { pal.hex(0x86603f) }, u, u + wide * 0.25, v0, v1, y, y + 1.6, TOP | FRONT | LEFT);
+                }
+            }
+        } else if used == roomuse::LAB {
+            if n % 100 >= 50 {
+                continue;
+            }
+            for j in 0..2 {
+                let rr = round.min(wide * 0.23);
+                if j == 0 || kind < 3 {
+                    jar(k, b, pal, part(0.26 + 0.48 * j as f64), v1 - rr, rr, y, r.tall * (0.55 + 0.1 * ((n >> (8 + j)) % 4) as f64), n >> (10 + j));
+                }
+            }
+        } else {
+            // binders, or a bundle of papers
+            if n % 100 >= 80 {
+                continue;
+            }
+            if kind == 3 {
+                let paper = pal.hex(0x9e957a);
+                slab(k, b, paper, r.u0, r.u1, v0, v1, y, y + r.tall * 0.22, FRONT | LEFT | RIGHT);
+                slab(k, b, paper.scaled(0.85), part(0.1), part(0.85), v0, v1 - 0.6, y + r.tall * 0.22, y + r.tall * 0.4, TOP | FRONT | LEFT | RIGHT);
+                continue;
+            }
+            let tall = r.tall * 0.95;
+            let col = hex(pal, &[0x3c3d3a, 0x5a4a38, 0x4a5248, 0x6a3c32, 0x77705c], n >> 8);
+            slab(k, b, col, r.u0, r.u1, v0, v1, y, y + tall, TOP | FRONT | LEFT | RIGHT);
+            // the joins between them, and their labels
+            patch(k, b, col.scaled(0.5), part(0.48), part(0.52), v1 + 0.12, y, y + tall);
+            for j in 0..2 {
+                let a = 0.1 + 0.5 * j as f64;
+                patch(k, b, pal.hex(0xaea68c), part(a), part(a + 0.3), v1 + 0.12, y + tall * 0.55, y + tall * 0.78);
+            }
+        }
+    }
+    b.mat = if wooden { MAT_WOOD } else { MAT_PLAIN };
+    slab(k, b, if wooden { c.wood_dark } else { frame }, -hw, hw, -hd, hd, under, k.h, TOP | FRONT | LEFT | RIGHT | UNDER);
+}
+
+// A jar or a bottle of dull glass with its lid.
+fn jar(k: &Kit, b: &mut Batch, pal: &Pal, u: f64, v: f64, r: f64, h0: f64, tall: f64, roll: u32) {
+    b.mat = MAT_GLASS;
+    let glass = hex(pal, &[0x6f8078, 0x7a5c36, 0x66705a, 0x8a8c7c], roll);
+    wall(k, b, glass, u, v, r, r, h0, h0 + tall * 0.75, 1.0, 4);
+    b.mat = MAT_PLAIN;
+    disc(k, b, pal.hex(0x6c6a5e), u, v, r, h0 + tall * 0.75, 1.0, 4);
 }
