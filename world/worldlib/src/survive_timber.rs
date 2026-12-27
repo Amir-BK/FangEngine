@@ -8,12 +8,11 @@ use survival::foe;
 use survival::item;
 use survival::timber;
 
-use crate::airdrop::Air;
 use crate::breakwall::{self, stuff_of, WallHit};
+use crate::floors;
 use crate::housewalk::{to_local, to_world};
 use crate::logs::{self, Log};
 use crate::obstacle::Obstacle;
-use crate::skydive;
 use crate::survive::{Blow, EventKind, Survival, CAR_SHELTER};
 use crate::survive_harm::{By, Harmed};
 use crate::town::HouseSpec;
@@ -74,7 +73,7 @@ fn under(world: &World, l: &Log, x: f64, y: f64, feet: f64, tall: f64, near: &mu
     } else {
         return none;
     };
-    let over = skydive::floor(world, x, y, 1.0e9, near).0;
+    let over = floors::floor(world, x, y, 1.0e9, near).0;
     if over >= feet + tall - 1.0 && p[2] > over {
         return none;
     }
@@ -299,11 +298,7 @@ impl Survival {
     fn log_hits_npcs(&mut self, world: &World, tree: &[Log]) {
         let mut hit: Vec<(u32, f64, [f64; 3])> = Vec::new();
         for n in self.npcs.list.iter() {
-            let aloft = match n.air {
-                Air::No => false,
-                _ => true,
-            };
-            if n.dead || aloft {
+            if n.dead || n.aloft() {
                 continue;
             }
             let p = n.place();
@@ -407,7 +402,7 @@ impl Survival {
                     let p = l.point(h);
                     let (a, f) = to_local(&house.spec, p[0], p[1]);
                     if a >= a0 && a <= a1 && f >= f0 && f <= f1 && l.has(l.length_at(h.min(l.top() - 0.001))) {
-                        leans = leans || p[2] - l.thick(h) < skydive::floor(world, p[0], p[1], 1.0e9, &mut self.scratch).0 + TOUCHES;
+                        leans = leans || p[2] - l.thick(h) < floors::floor(world, p[0], p[1], 1.0e9, &mut self.scratch).0 + TOUCHES;
                         if let (None, Some((pa, pf))) = (cross, before) {
                             cross = if pa < a0 {
                                 Some((true, a0, 1.0, pf + (f - pf) * (a0 - pa) / (a - pa)))

@@ -17,7 +17,7 @@ use survival::needs;
 
 use crate::character::BODY_RADIUS;
 use crate::collide::sight_enter;
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::obstacle::{Obstacle, KIND_CAMP};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
@@ -540,7 +540,7 @@ impl Survival {
     }
 
     // Takes so much of what thing `id` bears; at nothing it is gone, and what was in it lies there.
-    fn camp_wear(&mut self, world: &mut World, id: u32, damage: f64) {
+    pub(crate) fn camp_wear(&mut self, world: &mut World, id: u32, damage: f64) {
         // (one blow may have broken it before the next lands)
         let i = match self.craft.props.iter().position(|p| p.id == id) {
             Some(i) => i,

@@ -14,7 +14,7 @@ use worldgen::furnish::REMOVED;
 
 use crate::breakwall::{self, WallHit};
 use crate::doors::{self, DoorAt};
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::housewalk::{self, enter_box, piece_block, to_local, to_world, Block, Cut, HouseWalk, STEP_UP};
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
 use crate::survive::{Aim, Blow, EventKind, Step, Survival, CAR_SHELTER};

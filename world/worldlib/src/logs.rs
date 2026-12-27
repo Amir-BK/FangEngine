@@ -12,12 +12,11 @@ use survival::timber;
 use worldgen::hash::mixed;
 
 use crate::collide;
-use crate::game::Game;
+use crate::floors;
 use crate::grove::GroveTree;
 use crate::housewalk::STEP_UP;
 use crate::logwalk::Squares;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
-use crate::skydive;
 use crate::world::World;
 
 const LEVEL: f64 = 1.6; // about how far a tree leans that lies on level ground, radians from upright
@@ -507,7 +506,7 @@ impl World {
     // How high what a trunk would lie on is at (x, y), of what is no higher than about `z`: the ground or the water, a floor or a roof, a rock, a car,
     // what was built.
     pub fn bears(&self, x: f64, y: f64, z: f64, near: &mut Vec<Obstacle>) -> f64 {
-        let mut top = skydive::floor(self, x, y, z, near).0;
+        let mut top = floors::floor(self, x, y, z, near).0;
         for o in near.iter() {
             let (mut px, mut py) = (x, y);
             if (o.kind == KIND_ROCK || o.kind == KIND_CAR) && o.top <= z + STEP_UP && o.push_out(&mut px, &mut py, 0.5) {
@@ -842,110 +841,5 @@ impl World {
             }
         }
         met
-    }
-}
-
-impl Game {
-    // The console's word `fell`: the tree one looks at (from `eye` the way `dir`), or the nearest to X Y; it falls away from the eye, or to the compass
-    // bearing after `turn`. For pictures: `notch P` only takes P hundredths of its strength (in survival); with `less K ...` it lies at once, without its
-    // lengths K (from 0), and with `breaks K ...` it lies at once and is broken before them; with `snaps K` it breaks before K when it comes down (0: not
-    // at all).
-    pub fn fell_word(&mut self, arg: &str, eye: [f64; 3], dir: [f64; 3]) -> String {
-        let usage = "fell, fell X Y, fell X Y turn DEGREES (notch PERCENT, less LENGTH ..., breaks LENGTH ..., snaps LENGTH)".to_string();
-        let mut at: Vec<f64> = Vec::new();
-        let mut turn: Vec<f64> = Vec::new();
-        let mut notch: Vec<f64> = Vec::new();
-        let mut less: Vec<f64> = Vec::new();
-        let mut breaks: Vec<f64> = Vec::new();
-        let mut snaps: Vec<f64> = Vec::new();
-        let mut lies = false;
-        let mut group = 0;
-        for w in arg.split_whitespace() {
-            match w {
-                "turn" => group = 1,
-                "notch" => group = 2,
-                "less" => {
-                    group = 3;
-                    lies = true;
-                }
-                "breaks" => {
-                    group = 4;
-                    lies = true;
-                }
-                "snaps" => group = 5,
-                _ => {
-                    let v = match w.parse::<f64>() {
-                        Ok(v) => v,
-                        Err(_) => return usage,
-                    };
-                    match group {
-                        0 => at.push(v),
-                        1 => turn.push(v),
-                        2 => notch.push(v),
-                        3 => less.push(v),
-                        4 => breaks.push(v),
-                        _ => snaps.push(v),
-                    }
-                }
-            }
-        }
-        if at.len() == 1 || at.len() > 2 || turn.len() > 1 || notch.len() > 1 || snaps.len() > 1 {
-            return usage;
-        }
-        let tree = if at.len() == 2 { self.world.tree_near(at[0], at[1], 400.0) } else { self.world.tree_met(eye, dir, 3000.0) };
-        let o = match tree {
-            Some(o) => o,
-            None => return "no tree there".to_string(),
-        };
-        let way = if turn.len() == 1 {
-            let a = (turn[0] * 0.017453292519943295) as f32;
-            (sin(a) as f64, -(cos(a) as f64))
-        } else {
-            let (dx, dy) = (o.x - eye[0], o.y - eye[1]);
-            let far = (dx * dx + dy * dy).sqrt().max(1.0e-6);
-            (dx / far, dy / far)
-        };
-        if notch.len() == 1 {
-            return match self.survival.as_mut() {
-                Some(s) => {
-                    s.notch(&o, way, 20.0, 1.0 - (notch[0] * 0.01).max(0.0).min(0.99));
-                    "it has a notch".to_string()
-                }
-                None => "only in survival".to_string(),
-            };
-        }
-        if !self.world.fell_tree(&o, way, 20.0, (eye[0], eye[1])) {
-            return "this world takes no more changes".to_string();
-        }
-        let last = self.world.logs.list.len() - 1;
-        let l = &mut self.world.logs.list[last];
-        // (the lengths a word names are those a tree of this height has)
-        if snaps.len() == 1 || lies {
-            l.snaps = 0;
-            l.n = timber::lengths(l.high);
-            l.end = l.n;
-        }
-        let is_length = |k: f64| k >= 0.0 && k < l.n as f64;
-        if snaps.len() == 1 && is_length(snaps[0]) {
-            l.snaps = snaps[0] as u8;
-        }
-        if lies {
-            for k in less.iter().filter(|k| is_length(**k)) {
-                l.gone |= 1 << (*k as u16);
-            }
-            breaks.retain(|k| is_length(*k));
-            l.snaps = 0;
-            self.world.lay_down(last);
-            for k in breaks {
-                let i = self.world.logs.list.len() - 1;
-                if self.world.break_log(i, k as u8) {
-                    self.world.logs.list[i + 1].snaps = 0;
-                    self.world.lay_down(i);
-                    self.world.lay_down(i + 1);
-                }
-            }
-            self.world.logs.touch();
-        }
-        format!("a tree of {} m falls", ((o.crown_top.max(o.top) - o.z0) * 0.03).round() as i64)
     }
 }

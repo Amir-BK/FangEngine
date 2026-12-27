@@ -46,6 +46,8 @@ use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
 use worldgen::edits::Edits;
 use worldgen::roads::{hub, town_at};
 
+pub use crate::cam::{Cam, MOUSE_SENS};
+pub use crate::seeds::{seed_name, SEEDS};
 use crate::boatmodel::{hull, FERRY, MOTOR};
 use crate::bikes::{self, Bikes};
 use crate::boats::{self, hull_point, Boat, Boats};
@@ -73,14 +75,9 @@ use crate::survive_sights;
 use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
-pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-fork", "salt-flats", "greenwater"];
 const CHEST: f64 = 42.0; // above the feet, game units; with the camera nearer to it than this, indoors, the figure is not drawn (look.frag)
 const SQUEEZED: f64 = 52.0;
 const EYE: f64 = 60.0; // game units
-// The name of a world by World::seed_idx: a round of battle royale has an island of its own (royale.rs).
-pub fn seed_name(idx: usize) -> &'static str {
-    if idx < SEEDS.len() { SEEDS[idx] } else { "round" }
-}
 
 pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
 pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
@@ -89,19 +86,10 @@ pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
 const AGAIN_LOADED: u16 = 12; // of its 24 rounds are in the pistol
 const AGAIN_NIGHT: f64 = 19.7; // the same, for who died by night
 const AGAIN_HOUR: f64 = 19.0; // of the clock when a life after a death begins, if it would begin earlier in the day
-pub const MOUSE_SENS: f32 = 0.0035;
 const FLY_PITCH_LIMIT: f32 = 1.4;
 const FLY_NOTCH: f64 = 1.25;
 const FLY_MUL_MIN: f64 = 0.1;
 const FLY_MUL_MAX: f64 = 30.0;
-
-pub struct Cam {
-    pub x: f64,
-    pub y: f64,
-    pub alt: f64,
-    pub yaw: f32,
-    pub pitch: f32,
-}
 
 // Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
 fn start_point(idx: usize, name: &str, relief: bool, island: u32) -> (f64, f64) {
@@ -807,6 +795,13 @@ impl Game {
             }
         }
         Some(car)
+    }
+
+    // What the screen says beside a standing car.
+    pub fn car_prompt(&self) -> Option<&'static str> {
+        let (_d, group, k) = self.car_in_reach()?;
+        let c = self.cars.as_ref()?.condition_of(group, k);
+        Some(if c.shell() { "BURNT OUT" } else if c.dead >= 0.0 { "ON FIRE" } else { "F DRIVE" })
     }
 
     // Is the player in a boat?
@@ -2335,7 +2330,12 @@ impl Game {
             }
         }
         if let Some(s) = &self.survival {
-            let (up, round) = s.fight.jolt();
+            let (mut up, mut round) = s.fight.jolt();
+            if let Some(c) = &self.cars {
+                let shaken = c.jolt();
+                up += shaken.0;
+                round += shaken.1;
+            }
             if up != 0.0 || round != 0.0 {
                 let knock = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), up).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), round));
                 self.cam_orient = self.cam_orient.mul(knock).normalized();
@@ -2399,6 +2399,18 @@ impl Game {
             }
             // a car that has run into zombies is that much slower (the step only reads the cars)
             if let Some(c) = self.cars.as_mut() {
+                // what it ran into has been seen to; and the car learns what is crafted, for its next step
+                c.struck.clear();
+                c.dies.clear();
+                c.hurt = 0.0;
+                c.harm_driven(s.foes.car_cost);
+                s.foes.car_cost = 0.0;
+                for k in 0..s.breaking.shot.len() {
+                    let (x, y, damage) = s.breaking.shot[k];
+                    c.harm_at(&mut self.world, x, y, damage / survival::crash::SHOT);
+                }
+                s.breaking.shot.clear();
+                s.car_crafted(&mut c.crafted);
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;
                 }
@@ -2513,8 +2525,8 @@ impl Game {
                     push_label(out, 8 * s, height - 24 * s, s, "TOO TIRED TO SWIM FAST - GET ASHORE");
                 } else if self.bike_in_reach().is_some() {
                     push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
-                } else if self.car_in_reach().is_some() {
-                    push_label(out, 8 * s, height - 24 * s, s, "F DRIVE");
+                } else if let Some(word) = self.car_prompt() {
+                    push_label(out, 8 * s, height - 24 * s, s, word);
                 } else if self.plane_in_reach() {
                     push_label(out, 8 * s, height - 24 * s, s, "F BOARD");
                 }
@@ -2573,8 +2585,12 @@ impl Game {
             push_label(out, 8 * s, height - 24 * s, s, &format!("{} {}", key, words.to_uppercase()));
         } else if self.bike_in_reach().is_some() {
             push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
-        } else if self.car_in_reach().is_some() {
-            push_label(out, 8 * s, height - 24 * s, s, if world.airfield { "G AIRFIELD  F DRIVE" } else { "F DRIVE" });
+        } else if let Some(word) = self.car_prompt() {
+            if world.airfield {
+                push_label(out, 8 * s, height - 24 * s, s, &format!("G AIRFIELD  {}", word));
+            } else {
+                push_label(out, 8 * s, height - 24 * s, s, word);
+            }
         } else if world.airfield {
             push_label(out, 8 * s, height - 24 * s, s, if self.plane_in_reach() { "G AIRFIELD  F BOARD" } else { "G AIRFIELD" });
         }

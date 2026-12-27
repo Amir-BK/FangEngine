@@ -10,7 +10,7 @@ use worldgen::terrain::Ctx;
 use crate::airfield;
 use crate::housechange::{self, same_line};
 use crate::housewalk::{self, enter_box, footprint_away, holds, looks, piece_at, piece_block, quarter, to_local, to_world, Block, HouseWalk, PlanSlot, GROUND_UP, NOT_APPLIED};
-use crate::survive_loot::piece_key;
+use crate::pieces::piece_key;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
 

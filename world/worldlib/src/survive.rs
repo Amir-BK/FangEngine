@@ -20,11 +20,11 @@ use worldgen::edits::Edits;
 
 use crate::bikes::{self, Riding};
 use crate::boats::Boats;
+use crate::cam::Cam;
 use crate::cars::Cars;
 use crate::character::{Boom, Character, SWIM_IN};
 use crate::clock::Clock;
 use crate::flight::Flight;
-use crate::game::Cam;
 use crate::housechange::HouseChange;
 use crate::lying;
 use crate::obstacle::Obstacle;
@@ -153,7 +153,7 @@ pub enum EventKind {
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
-    Crash,        // the player's car ran into something, at `amount` units a second
+    Crash,        // the player's car ran into something, at `amount` units a second (or lost so much of its speed in it)
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
@@ -177,6 +177,8 @@ pub enum EventKind {
     NpcDied,      // or dies: its number
     NpcSays,      // or says something: survival::npcio::WARN ...
     NpcRaid,      // a band sets out to look for the player: how many
+    CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
+    CarBurns,     // and the player sits in it while it burns
 }
 
 // What a blow to the player came from.
@@ -189,6 +191,7 @@ pub enum Blow {
     Fire,
     Fall,
     Blast,
+    Crash, // the car they sat in stopped too fast
 }
 
 #[derive(Clone, Copy)]
@@ -487,7 +490,7 @@ impl Survival {
             sights: Sights::new(),
             steady: Steady::new(),
             loot: Loot::new(seed),
-            wildlife: crate::wildlife::Wildlife::new(),
+            wildlife: crate::wildlife::Wildlife::without_animals(),
             door: None,
             barring: None,
             slip: None,
@@ -646,6 +649,7 @@ impl Survival {
                     self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
                 }
             }
+            self.car_step(world, c, dt);
         }
         self.player.loud = 0.0;
         if let Some(b) = boats {
@@ -1304,6 +1308,15 @@ impl Survival {
         }
         if word == "npc" {
             return Some(self.npc_command(arg));
+        }
+        if word == "animals" {
+            let on = match arg {
+                "on" => true,
+                "off" => false,
+                _ => return Some("animals on|off".to_string()),
+            };
+            self.wildlife.set_on(on);
+            return Some(if on { "animals live here" } else { "no animals" }.to_string());
         }
         if word == "heal" {
             self.needs = Needs::new();

@@ -29,14 +29,14 @@ use crate::cardrive::{self, hits_box, CarState};
 use crate::cars::{Cars, CAR_RADIUS};
 use crate::character::{eased_back, Pedals, BODY_RADIUS};
 use crate::convoy::{Convoy, Rolling};
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
+use crate::feet::{self, Press};
 use crate::fleet::{Standing, BIKE};
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_LOG};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked};
 use crate::town::{self, HouseSpec};
-use crate::walker::{self, Press};
 use crate::world::World;
 
 // ---------------------------------------------------------------- the numbers (the table of docs/design/vehicles.md)
@@ -494,7 +494,7 @@ pub fn ride_step(was: &BikeState, press: &Press, world: &World, plane: Option<&F
     let aside = (press.aside as i32) - 128;
     let pedal = ahead > 0;
     let brake = ahead < 0;
-    s.hard = pedal && press.held & walker::SPRINT != 0;
+    s.hard = pedal && press.held & feet::SPRINT != 0;
     s.pedals = pedal && s.speed >= 0.0;
     let (c, n) = (js_cos(s.angle), js_sin(s.angle));
     // the ground under the wheels
@@ -1627,6 +1627,6 @@ pub fn press_of(input: &Input, breath: bool) -> Press {
     if input.left() {
         aside -= 128;
     }
-    let held = if breath && input.keys & KEY_THRUST != 0 { walker::SPRINT } else { 0 };
+    let held = if breath && input.keys & KEY_THRUST != 0 { feet::SPRINT } else { 0 };
     Press { ahead: ahead as u8, aside: aside as u8, held: held, yaw: 0, pitch: 0 }
 }

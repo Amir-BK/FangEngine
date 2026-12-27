@@ -24,13 +24,13 @@ use crate::carmodel::{self, roof_top, ALL_STYLES, SPORTS, WHEEL_X, WHEEL_Y};
 use crate::cars;
 use crate::character::{Character, BODY_RADIUS};
 use crate::chunk::WATER_Y;
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
+use crate::feet::{self, Feet, Press};
 use crate::fleetair::{self, air_of};
 use crate::fleetboat;
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_BOAT, KIND_CAR, KIND_PLANE};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked, MAX_PER_CHUNK, STATION_N};
 use crate::ride::{self, BikeRide, BoatRide, Car, CarRide, DiveRide, Flown};
-use crate::walker::{self, Feet, Press};
 use crate::world::World;
 
 pub const CAR: u8 = 0;
@@ -1078,7 +1078,7 @@ pub fn stands(ride: &Ride, home: &Home, looks: [u8; 3]) -> Stand {
         Ride::Air(r) => {
             let a = air_of(r);
             if a.crashed {
-                lies = (walker::grid(z), walker::turn_of(a.pitch as f32), walker::turn_of(a.roll as f32));
+                lies = (feet::grid(z), feet::turn_of(a.pitch as f32), feet::turn_of(a.roll as f32));
                 WRECK
             } else {
                 STANDS
@@ -1133,7 +1133,7 @@ pub fn rolls(ride: &Ride) -> Rolled {
         None => (128.0 + steer.max(-1.0).min(1.0) * 127.0 + 0.5).floor() as u8,
     };
     let pace = (32768.0 + speed * 8.0 + 0.5).floor().max(0.0).min(65535.0) as u16;
-    Rolled { x: walker::grid(x), y: walker::grid(y), z: walker::grid(z), yaw: walker::turn_of(angle as f32), pitch: walker::turn_of(pitch as f32), roll: walker::turn_of(roll as f32), wheel: wheel, speed: pace }
+    Rolled { x: feet::grid(x), y: feet::grid(y), z: feet::grid(z), yaw: feet::turn_of(angle as f32), pitch: feet::turn_of(pitch as f32), roll: feet::turn_of(roll as f32), wheel: wheel, speed: pace }
 }
 
 // A vehicle that rolls is solid to nobody, so one can come to rest on a figure. Walking pushes a figure out of what it walks into, but
@@ -1269,7 +1269,7 @@ impl Bumper {
 // A figure on foot in the way of a car, after the step in which the car has come: where it is then. None: it is not in its way, or cannot be
 // pushed (it climbs or swims). Walls stop it, and then the car goes through it.
 pub fn pushed(world: &World, body: &mut Character, feet: &Feet, by: &Bumper, near: &mut Vec<Obstacle>) -> Option<Feet> {
-    if feet.state & (walker::CLIMBS | walker::SWIMS) != 0 {
+    if feet.state & (feet::CLIMBS | feet::SWIMS) != 0 {
         return None;
     }
     let [x, y, z] = feet.place();

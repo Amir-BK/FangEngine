@@ -15,7 +15,7 @@ use survival::item::{self, ItemId};
 use worldgen::civic;
 use worldgen::furnish::{COFFEE_TABLE, COUNTER, DESK, REMOVED, TABLE};
 
-use crate::fingerprint::Mix;
+use crate::digest::Mix;
 use crate::housewalk::{self, to_world};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::sites;

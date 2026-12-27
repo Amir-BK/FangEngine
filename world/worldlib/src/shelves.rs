@@ -11,23 +11,23 @@ use worldgen::furnish::{front_of, Piece, REMOVED};
 use worldgen::houseplan::HousePlan;
 
 use crate::doors;
-use crate::doorways::{DoorName, Seeker};
+pub use crate::doorways::score_of;
+use crate::doorways::{DoorName, Seeker, FACING};
+use crate::feet;
 use crate::furniture::{self, Place};
 use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
 use crate::obstacle::Obstacle;
+use crate::pieces::{furniture_stamp, mix, piece_key};
 use crate::shapes::pt;
 use crate::spots::{Bounds, LEAN};
 use crate::survive::Aim;
-use crate::survive_loot::{house_seed, item_meshes, lay_house_by, lay_house_with, mix, piece_key, place_hash, round_table, word, Table};
+use crate::survive_loot::{house_seed, item_meshes, lay_house_by, lay_house_with, round_table, word, Table};
 use crate::town::HouseSpec;
-use crate::walker;
 use crate::world::World;
 
 const EYE: f64 = 40.0; // what one sees from, above the feet
-const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
-const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
 const BESIDE: f64 = 56.0; // and this near one need only not have it behind one
 const AT_FEET: f64 = 30.0; // a thing on the ground this near comes before the cupboard beside it
 const HAND_LOW: f64 = -14.0; // how far below and above the feet a hand reaches
@@ -416,7 +416,7 @@ impl Shelves {
         if item as usize >= item::COUNT {
             return; // (this game has no such thing)
         }
-        let (x, y, z) = walker::lies_at(at);
+        let (x, y, z) = feet::lies_at(at);
         let l = Lying { id: id, x: x, y: y, z: z, at: at, stack: Stack { item: item, count: count } };
         match had {
             Some(i) => self.lying[i] = l,
@@ -824,15 +824,6 @@ pub fn distance_to(x: f64, y: f64, px: f64, py: f64) -> f64 {
     ((x - px) * (x - px) + (y - py) * (y - py)).sqrt()
 }
 
-// The score of something `d` away, `facing` the cosine of how far to the side it is (less is better); None if it is not in front.
-pub fn score_of(d: f64, facing: f64) -> Option<f64> {
-    if facing < FACING {
-        None
-    } else {
-        Some(d + (1.0 - facing) * TURN_COST)
-    }
-}
-
 // Can somebody who is not the player (survive_npcday.rs), feet at (x, y, z), get at thing `t`, with what it is behind open: within an arm and `slack`
 // more, and nothing between?
 pub(crate) fn arm_reaches(world: &World, t: &Thing, x: f64, y: f64, z: f64, slack: f64, near_by: &mut Vec<Obstacle>) -> bool {
@@ -1076,15 +1067,6 @@ impl Stocks {
         self.list.push(s);
         self.list.last()
     }
-}
-
-// Changes when the furniture of a house does.
-pub(crate) fn furniture_stamp(pieces: &Vec<Piece>) -> u32 {
-    let mut h = pieces.len() as u32;
-    for p in pieces.iter() {
-        h = mix(h, mix(place_hash(p), p.state as u32));
-    }
-    h
 }
 
 // The triangles of `from`, moved by `by`.

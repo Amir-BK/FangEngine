@@ -30,10 +30,10 @@ use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::island::{islet, Islet, ISLETS, ISLET_AIR};
 use worldgen::terrain::Ctx;
 
+use crate::cam::MOUSE_SENS;
 use crate::character::{eased_back, wrap_angle};
 use crate::fleetair::TOLD_FROM;
 use crate::flightshown::Sky;
-use crate::game::MOUSE_SENS;
 use crate::homing;
 use crate::obstacle::Obstacle;
 use crate::world::World;

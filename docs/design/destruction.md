@@ -100,7 +100,7 @@ A car, and what it drives into, measure each other in one unit: the damage of ro
 
 1. **What is hit** takes a blow of `weight * (v / 97)^2`, v the speed across the wall in units a second: every piece that the car's front meets, as wide as the car and two rows high (three for a truck or an ambulance), with the doors, windows and boards in it. If all of them give way the car goes on into the room, with the speed that is left:
    `v * sqrt(1 - strength / blow)`. If one holds, the pieces are worn by the part they took and the car stops or scrapes along, as before. So a common car goes through siding from 42 km/h and through brick from 70, a truck (weight 2) from 30 and 50; at full speed a car ends in the living room or behind it, a truck comes out at the back. Concrete holds, and wears. Cubes, crafted things and
-   furniture by the same measure. The house then stands or falls by its own rule: some eight runs at a wooden one.
+   furniture by the same measure, but furniture, which stands loose, at half its strength. The house then stands or falls by its own rule: some eight runs at a wooden one.
 2. **The car** has a condition, from 1 to 0. It loses by the energy it spends: 0.13 when it stops dead from 40 km/h, 0.4 from 70, 0.6 from 84, and as much less as it keeps speed: a wooden wall costs a common car 0.14 and a truck 0.04 (a truck takes 1 / 1.8 of it, an SUV or a pickup 1 / 1.3, a sports car 1.25). A fence, a lamp, a young tree 0.02, a zombie 0.01, a brute 0.04. Rounds count too. A standing car that is hit
    loses as much as the one that hits it.
 3. **It shows.** Under 0.6 it has a dent and a broken lamp; under 0.4 it smokes and has 85 % of its top speed; under 0.2 the smoke is black and it has 60 %; at 0 the engine is dead for good and it burns. In arcade a burning car goes up after 5 s, time enough to get out; in hardcore it burns out. What is left is a black shell: cover, and metal for who takes it apart. It stays until the car
@@ -109,6 +109,18 @@ A car, and what it drives into, measure each other in one unit: the damage of ro
 5. **An aircraft** that crashes is an explosive (below) as strong as a charge, where it hits, and its wreck burns.
 
 In a shared world everything stays as it is: walls do not break there yet. Not yet either: standing cars that are pushed aside, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
+
+**As built** (27 December 2026). The rules and all numbers: `survival/src/crash.rs`; what the front of a car meets in a house, and what gives way: `worldlib/src/crashing.rs`, in the car's own step (`cars.rs`); what comes of it for the things and the driver: `survive_crash.rs`; the look of a bent car: `cardents.rs`.
+Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y PERCENT SECONDS`) makes a car so much whole.
+
+- **Speeds** (km/h) from which a car goes through a wall between rooms, siding, render and brick: a common car 36, 42, 44.5 and 70, so brick only at the second run, for its top speed is 65; pickup and SUV 32, 37, 39, 62; police 35, 40, 42, 67; sports car 38, 44, 47, 74; truck 26, 30, 31.5, 50; ambulance 29, 33, 35, 56. A common car at 65 stands in the
+  room with 49 km/h left and can back out through its hole. Runs at siding until the engine is dead: 4, pickup and SUV 5, police 3, sports car 2, truck 12.
+- **Its ends keep what they ran into.** From 0.08 lost at one end that is dented and one of its lamps broken, from 0.3 it is crumpled and both are; the light on the road goes with them. A car that was only shot looks scratched and dusty. The plain look shows none of it.
+- **A fence costs 0.012**, not 0.02: 30 m of it were 0.3 of a car.
+- **A car that burns is not boarded any more.** Who sits in one is told, has three seconds and then loses 4 of 100 a second for the rest of the 20. In the arcade game nothing goes up yet: that comes with the explosives.
+- **Standing cars** that are run into or shot are harmed like the others, and become cars that were left there: half an hour later, with nobody near, a whole one is parked there again.
+- **Cost:** 0.003 ms a step away from houses, 0.04 ms at a wall.
+- Open: only standing cars are harmed by shots, a driven one is not; what is thinner than the gap between two feelers of the car's front (a junction's post) can slip through it; the engine that dies and the fire have no sound of their own.
 
 ## Explosives
 
