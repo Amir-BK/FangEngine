@@ -3,6 +3,7 @@
 use fang::host::{KEY_E, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
 use survival::breaking;
+use survival::bag::{Entry, INSIDE};
 use survival::building;
 use survival::collapse;
 use survival::craft;
@@ -23,6 +24,7 @@ use worldlib::logs::{self, Log};
 use worldlib::ruins;
 use worldlib::survive::EventKind;
 use worldlib::survive_harm::{By, Harmed};
+use worldlib::survive_loot::Ground;
 use worldlib::survive_npcs::Newcomer;
 use worldlib::town::HouseSpec;
 
@@ -617,6 +619,41 @@ fn what_is_left(c: &mut Check, g: &mut Game) {
     raise(g);
 }
 
+// A crate that stands in it: what is in it lies on the rubble, all of it, as when a crate is broken.
+fn a_crate_in_it(c: &mut Check, g: &mut Game) {
+    let s = match a_home(g, 0) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let lay = point(&s, 0.5, 1.0, 300.0);
+    let z = g.world.footing(lay.0, lay.1);
+    stand_at(g, lay, z, false);
+    wait(g, 120);
+    let floor = walk(g, (s.lcx, s.lcy)).map(|h| h.floor_z(0)).unwrap_or(s.base);
+    let mid = point(&s, 0.5, 0.5, 0.0);
+    let p = CraftProp { id: 9002, kind: craft::PROP_CRATE, x: mid.0, y: mid.1, z: floor, yaw: 0.0, age: 0.0, hp: 1.0, on: false };
+    let mut store = worldlib::survive_camp::store_for(&p);
+    for n in 0..4 {
+        store.g.cargo.push(Entry { item: item::NAILS, count: 11 + n, place: INSIDE, x: n as u8, y: 0, turned: false });
+    }
+    let sv = survival_mut(g);
+    sv.craft.props.push(p);
+    sv.camp.put(9002, store);
+    let nails = |g: &Game| -> (usize, u32, usize) {
+        let there: Vec<&Ground> = survival(g).loot.ground.iter().filter(|t| t.stack.item == item::NAILS && worldlib::housechange::over(&s, t.x, t.y, 0.0)).collect();
+        let on_top = there.iter().filter(|t| g.world.ruins.list.iter().any(|r| r.top(t.x, t.y, 1.0).map_or(false, |top| (t.z - top).abs() < 0.5))).count();
+        (there.len(), there.iter().map(|t| t.stack.count as u32).sum(), on_top)
+    };
+    let before = nails(g);
+    let down = bring_down(g, &s);
+    let after = nails(g);
+    let gone = survival(g).camp.stores.is_empty() && survival(g).craft.props.is_empty();
+    let ok = down && gone && after.1 >= before.1 + 11 + 12 + 13 + 14 && after.2 == after.0;
+    c.line(ok, &format!("a crate with 50 nails in it is gone, and {} nails lie on the rubble in {} heaps (what is over was the house's own)", after.1 - before.1, after.0 - before.0));
+    raise(g);
+    survival_mut(g).loot.ground.retain(|t| !worldlib::housechange::over(&s, t.x, t.y, 0.0));
+}
+
 // A trunk that leaned on the house comes down onto its rubble, and only when the house lies.
 fn a_log_on_it(c: &mut Check, g: &mut Game) {
     let s = match a_home(g, 0) {
@@ -1011,6 +1048,7 @@ pub fn run(c: &mut Check) {
     others(c, &mut g);
     let mut g = game();
     what_is_left(c, &mut g);
+    a_crate_in_it(c, &mut g);
     let mut g = game();
     a_log_on_it(c, &mut g);
     let mut g = game();

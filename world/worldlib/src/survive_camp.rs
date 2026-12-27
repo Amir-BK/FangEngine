@@ -479,7 +479,7 @@ impl Survival {
     }
 
     // What was in one that is gone lies where it stood.
-    fn camp_spill(&mut self, p: &CraftProp) {
+    pub(crate) fn camp_spill(&mut self, p: &CraftProp) {
         let k = match self.camp.store_of(p.id) {
             Some(k) => k,
             None => return,

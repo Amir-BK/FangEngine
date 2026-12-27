@@ -376,7 +376,7 @@ impl Survival {
         chosen.iter().take(most).map(|c| (all[c.1].0, all[c.1].1.clone())).collect()
     }
 
-    // What the player built in and on it is gone; half of what it was made of lies in the rubble.
+    // What the player built in and on it is gone; half of what it was made of lies in the rubble, and all that was in a crate.
     fn built_left(&mut self, world: &mut World, k: usize, stacks: &mut Vec<(Stack, Vec<Entry>)>) {
         let s = world.ruins.list[k].spec;
         let mut made: Vec<(ItemId, u32)> = Vec::new();
@@ -444,7 +444,8 @@ impl Survival {
                     }
                 }
             }
-            self.craft.props.remove(i);
+            let p = self.craft.props.remove(i);
+            self.camp_spill(&p); // (on the floor, and with the rest of what lies there on the rubble when it is down)
         }
         let mut i = 0;
         while i < self.craft.blueprints.len() {
