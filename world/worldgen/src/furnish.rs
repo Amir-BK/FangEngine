@@ -1873,6 +1873,8 @@ fn kitchen(st: &Storey, plan: &HousePlan, room: &mut Room) {
     picture(st, plan, room, None);
 }
 
+const LONG_BATH: f64 = 11000.0; // square units
+
 fn bathroom(st: &Storey, plan: &HousePlan, room: &mut Room) {
     if against_wall(st, plan, room, TOILET, 17.0, 24.0, 25.0, LIKE_FAR, 16.0).is_none() {
         against_wall(st, plan, room, TOILET, 15.0, 21.0, 24.0, LIKE_FAR, 8.0);
@@ -2117,11 +2119,12 @@ pub fn furnish(plan: &HousePlan, width: f64, depth: f64, seed: u32) -> Vec<Piece
 
 // The same for room r of storey k alone, added to `out`: a room a frame is what a game can spare (a house takes several milliseconds).
 pub fn furnish_room(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
-    furnish_round(plan, width, depth, seed, k, r, &Vec::new(), out);
+    furnish_round(plan, width, depth, seed, k, r, &Vec::new(), false, out);
 }
 
-// The same with places that nothing may stand in: ways through the room that its doors do not tell of.
-pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, ways: &Vec<Rect>, out: &mut Vec<Piece>) {
+// The same with places that nothing may stand in: ways through the room that its doors do not tell of. `linen`: a long bathroom also has a cupboard and
+// a shelf (those of the deep blocks of a large town would stand bare).
+pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, ways: &Vec<Rect>, linen: bool, out: &mut Vec<Piece>) {
     let house = house_colour(seed);
     let st = Storey { geo: floor_geo(plan, width, depth, k), cells: cell_rooms(plan, k), w: width, d: depth };
     let mut room = new_room(&st, plan, k, r, seed, house);
@@ -2136,6 +2139,10 @@ pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usi
         kitchen(&st, plan, &mut room);
     } else if room.kind == ROOM_BATHROOM {
         bathroom(&st, plan, &mut room);
+        if linen && room.area > LONG_BATH {
+            against_wall(&st, plan, &mut room, DRESSER, 34.0, 15.0, 25.0, LIKE_CORNER, 20.0);
+            against_wall(&st, plan, &mut room, BOOKSHELF, 30.0, 12.0, 44.0, LIKE_CORNER, 20.0);
+        }
     } else if room.kind == ROOM_HALL {
         hall(&st, plan, &mut room);
     }

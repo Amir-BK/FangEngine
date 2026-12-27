@@ -282,7 +282,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     let mut all: Vec<Piece> = Vec::new();
     let part = (room - 1) % FLAT_ROOMS; // 0 the living room, 1 the kitchen
     let way = passage(plan, s, floor, (room - 1) / FLAT_ROOMS);
-    furnish_round(plan, s.w, s.d, seed, floor, room, &(if part < 2 { vec![way] } else { Vec::new() }), &mut all);
+    furnish_round(plan, s.w, s.d, seed, floor, room, &(if part < 2 { vec![way] } else { Vec::new() }), s.civic != FLATS, &mut all);
     let g = floor_geo(plan, s.w, s.d, floor);
     let mut kept: Vec<Piece> = Vec::new();
     for n in 0..all.len() {
