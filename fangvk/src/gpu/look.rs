@@ -23,9 +23,9 @@ pub const WAKE_POINTS: usize = 26;
 const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
 const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chunks' ground thins out
 const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
-const LOOK_MODULES: usize = 22;
-const LOOK_PIPES: usize = 20;
-const DAY_MODULES: usize = 14;
+const LOOK_MODULES: usize = 23;
+const LOOK_PIPES: usize = 21;
+const DAY_MODULES: usize = 15;
 const TRAMPLE_SIDE: usize = 128;
 const TRAMPLE_BYTES: usize = TRAMPLE_SIDE * TRAMPLE_SIDE * 4;
 // the block of the time of day (shaders/night.glsl): 14 vectors, the lamps, and the night sky
@@ -39,7 +39,7 @@ pub const DAY_ROOM_VECS: usize = 906;
 pub const DAY_FLOATS: usize = (DAY_ROOMS + DAY_ROOM_VECS) * 4;
 
 // the pipelines of what the camera sees (P_LEAVES last: without a time of day there is none), and of what the shadow maps do
-const SCENERY: [usize; 16] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID, P_PUFF, P_PLANTS_FAR, P_LEAVES];
+const SCENERY: [usize; 17] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID, P_PUFF, P_PLANTS_FAR, P_GLASS, P_LEAVES];
 const SHADOWS: [usize; 4] = [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE];
 const P_SKY: usize = 0;
 const P_WORLD: usize = 1;
@@ -61,6 +61,16 @@ const P_WATER_LID: usize = 16; // what keeps it out of a boat: depth and no colo
 const P_PUFF: usize = 17; // dust, smoke and flames (puff.rs)
 const P_PLANTS_FAR: usize = 18; // the plants through a scope (draw_plants_far)
 const P_LEAVES: usize = 19; // P_GROVE with the leaves' own fragment shader; the last one, as only the look with a time of day has it (look_pipe)
+const P_GLASS: usize = 20; // see-through glass panes and vehicle/boat windows (glass.frag), premultiplied blend in the overlay subpass
+
+#[derive(Clone, Copy)]
+pub(super) struct GlassDraw {
+    pub(super) dist_sq: f32,
+    pub(super) buffer: u64,
+    pub(super) offset: u64,
+    pub(super) verts: u32,
+    pub(super) translate: Vec3,
+}
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -126,6 +136,9 @@ pub struct Look {
     join: [f32; 2],              // from where to where the chunks' ground thins out (Gpu::look_join)
     waters: Vec<(f32, MeshId, Vec3)>, // the see-through water of the frame being recorded (how far off, squared), drawn after everything opaque
     lids: Vec<(u64, u32)>, // where in the dynamic buffer the triangles are that keep it out of the boats, and how many corners
+    pub(super) glasses: Vec<GlassDraw>, // see-through glass draws queued for glass_flush (sorted back-to-front)
+    pub(super) glass_opaque: Vec<Vertex>, // scratch buffers for draw_dynamic glass partitioning
+    pub(super) glass_tmp: Vec<Vertex>,
     // the time of day: the block's content, its buffers, and the twins that read it (made at the first look_day)
     day_on: bool,
     day: Vec<f32>,
@@ -203,6 +216,9 @@ impl Look {
             wake: [0.0; 4 + WAKE_POINTS * 4],
             waters: Vec::new(),
             lids: Vec::new(),
+            glasses: Vec::new(),
+            glass_opaque: Vec::new(),
+            glass_tmp: Vec::new(),
             day_on: false,
             day: Vec::new(),
             day_buf: [0; FRAMES],
@@ -359,7 +375,7 @@ impl Gpu {
         if !self.look.on {
             return self.draw_mesh(id, offset);
         }
-        if !self.in_frame || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
+        if !self.in_frame || id >= self.meshes.len() || !self.meshes[id].live || (self.meshes[id].vertices == 0 && self.meshes[id].glass_vertices == 0) {
             return false;
         }
         // (the swell and the surf lift the corners a little)
@@ -433,7 +449,7 @@ impl Gpu {
                 pc[18] = offset.z;
                 let offs: [u64; 1] = [self.meshes[id].offset];
                 let bufs: [u64; 1] = [self.meshes[id].buffer];
-                let n = self.meshes[id].vertices;
+                let n = self.meshes[id].vertices + self.meshes[id].glass_vertices;
                 // SAFETY: recording with a water pipeline bound, which takes the scenery's vertices; pc is FRAME_PUSH_BYTES long
                 unsafe {
                     vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
@@ -448,6 +464,41 @@ impl Gpu {
         self.bound_vb_block = usize::MAX;
         list.clear();
         self.look.waters = list;
+    }
+
+    // Records the see-through glass queued during the frame, sorted back-to-front, in the overlay subpass after clouds and water.
+    pub(super) fn glass_flush(&mut self) {
+        if self.look.glasses.is_empty() || !self.in_frame {
+            return;
+        }
+        let mut list = std::mem::take(&mut self.look.glasses);
+        list.sort_by(|a, b| b.dist_sq.total_cmp(&a.dist_sq));
+        let mut pc = self.frame_pc;
+        let pipe = self.look_timed(P_GLASS);
+        // SAFETY: recording inside the overlay subpass; P_GLASS belongs to it
+        unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
+        if !self.look_set_bound {
+            self.look_bind_set();
+        }
+        for g in list.iter() {
+            pc[16] = g.translate.x;
+            pc[17] = g.translate.y;
+            pc[18] = g.translate.z;
+            let offs: [u64; 1] = [g.offset];
+            let bufs: [u64; 1] = [g.buffer];
+            // SAFETY: recording with P_GLASS bound; g.buffer holds g.verts vertices at g.offset (multiple of 4 bytes)
+            unsafe {
+                vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
+                vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+                vkCmdDraw(self.cmd, g.verts, 1, 0, 0);
+            }
+            self.stats.draws += 1;
+            self.stats.triangles += g.verts / 3;
+        }
+        self.bound_pipe = BOUND_FAR;
+        self.bound_vb_block = usize::MAX;
+        list.clear();
+        self.look.glasses = list;
     }
 
     // The time of day for the frames that follow (worldvk's daylight.rs has what the numbers are): DAY_FLOATS floats for the block of
@@ -484,9 +535,10 @@ impl Gpu {
         self.look.day_modules[11] = self.shader_module(&spv::TIME_PLANT_FAR_VERT)?;
         self.look.day_modules[12] = self.shader_module(&spv::TIME_PLANTS_FRAG)?;
         self.look.day_modules[13] = self.shader_module(&spv::TIME_PLANT_VERT)?;
+        self.look.day_modules[14] = self.shader_module(&spv::TIME_GLASS_FRAG)?;
         let m = self.look.day_modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(m[6], m[0], m[10], m[9], [m[13], m[12]], [m[11], m[12]], m[3], m[1], m[2], [m[4], m[5]], [m[7], m[8]], self.look.far_layout, &SCENERY, &mut pipes);
+        let made = self.make_look_pipelines(m[6], m[0], m[10], m[9], [m[13], m[12]], [m[11], m[12]], m[3], m[1], m[2], [m[4], m[5]], [m[7], m[8]], m[14], self.look.far_layout, &SCENERY, &mut pipes);
         self.look.day_pipes = pipes;
         made?;
         if self.cloud.on {
@@ -917,7 +969,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.far_layout = layout;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(0, 0, 0, 0, [0, 0], [0, 0], 0, 0, 0, [0, 0], [0, 0], layout, &SHADOWS, &mut pipes);
+        let made = self.make_look_pipelines(0, 0, 0, 0, [0, 0], [0, 0], 0, 0, 0, [0, 0], [0, 0], 0, layout, &SHADOWS, &mut pipes);
         // a failed call may still have made some of them, so keep whatever handles there are
         self.look.pipes = pipes;
         made
@@ -940,9 +992,10 @@ impl Gpu {
         self.look.modules[19] = self.shader_module(&spv::PUFF_FRAG)?;
         self.look.modules[20] = self.shader_module(&spv::LOOK_THING_FRAG)?;
         self.look.modules[21] = self.shader_module(&spv::PLANT_FAR_VERT)?;
+        self.look.modules[22] = self.shader_module(&spv::GLASS_FRAG)?;
         let m = self.look.modules;
         let mut pipes = self.look.pipes;
-        let made = self.make_look_pipelines(m[17], m[0], m[20], 0, [m[8], m[20]], [m[21], m[20]], m[9], m[4], m[5], [m[15], m[16]], [m[18], m[19]], self.look.far_layout, &SCENERY[..SCENERY.len() - 1], &mut pipes);
+        let made = self.make_look_pipelines(m[17], m[0], m[20], 0, [m[8], m[20]], [m[21], m[20]], m[9], m[4], m[5], [m[15], m[16]], [m[18], m[19]], m[22], self.look.far_layout, &SCENERY[..SCENERY.len() - 1], &mut pipes);
         self.look.pipes = pipes;
         made?;
         if self.cloud.on {
@@ -953,8 +1006,8 @@ impl Gpu {
 
     // The pipelines `which` of the look into `pipes`, with these fragment shaders: the world where some of it is let through, the world that is
     // solid, what is drawn as instances and has no walls, leaves, both shaders of normal plants, both shaders of the plants through a scope, distant roads, the sky, the far pass, water,
-    // and both shaders of the puffs.
-    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, frag_thing: u64, leaves: u64, plants: [u64; 2], plants_far: [u64; 2], road: u64, sky: u64, far: u64, water: [u64; 2], puff: [u64; 2], far_layout: u64, which: &[usize], pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
+    // and both shaders of the puffs, plus the see-through glass pass.
+    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, frag_thing: u64, leaves: u64, plants: [u64; 2], plants_far: [u64; 2], road: u64, sky: u64, far: u64, water: [u64; 2], puff: [u64; 2], glass: u64, far_layout: u64, which: &[usize], pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, sky)];
@@ -981,6 +1034,7 @@ impl Gpu {
         let s_water: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[14]), stage(f, water[1])];
 
         let s_puff: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, puff[0]), stage(f, puff[1])];
+        let s_glass: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[1]), stage(f, glass)];
 
         // the vertex layouts of the scenery, the crowd and the stand-ins (as gpu.rs has them)
         let per_vertex = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
@@ -1129,6 +1183,16 @@ impl Gpu {
         att_puff.dst_alpha_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
         let mut blend_puff = blend;
         blend_puff.p_attachments = &att_puff;
+        let mut att_glass = att; // premultiplied colour over the scene; destination alpha (glow/AO) stays untouched
+        att_glass.blend_enable = TRUE;
+        att_glass.src_color_blend_factor = BLEND_FACTOR_ONE;
+        att_glass.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        att_glass.color_blend_op = BLEND_OP_ADD;
+        att_glass.src_alpha_blend_factor = BLEND_FACTOR_ZERO;
+        att_glass.dst_alpha_blend_factor = BLEND_FACTOR_ONE;
+        att_glass.alpha_blend_op = BLEND_OP_ADD;
+        let mut blend_glass = blend;
+        blend_glass.p_attachments = &att_glass;
         let mut att_lid = att;
         att_lid.color_write_mask = 0;
         let mut blend_lid = blend;
@@ -1209,6 +1273,12 @@ impl Gpu {
         infos[P_PUFF].subpass = self.cloud.overlay_subpass();
         infos[P_PUFF].p_color_blend_state = &blend_puff;
         infos[P_PUFF].p_dynamic_state = &dyn3 as *const VkPipelineDynamicStateCreateInfo as *const u8;
+        infos[P_GLASS].p_stages = s_glass.as_ptr();
+        infos[P_GLASS].p_vertex_input_state = &in_world;
+        infos[P_GLASS].p_rasterization_state = &raster;
+        infos[P_GLASS].p_depth_stencil_state = &depth_seen;
+        infos[P_GLASS].subpass = self.cloud.overlay_subpass();
+        infos[P_GLASS].p_color_blend_state = &blend_glass;
         for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;
@@ -1441,6 +1511,7 @@ impl Gpu {
         self.look.pending_crowd_bounds = None;
         self.look.waters.clear();
         self.look.lids.clear();
+        self.look.glasses.clear();
         let side = Vec3::new(0.0, 1.0, 0.0).cross(sun);
         let right = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
         let up = sun.cross(right);
