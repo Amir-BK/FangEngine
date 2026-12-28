@@ -151,6 +151,7 @@ pub struct Patch {
     pub seeds: Vec<u32>, // one for each block
     pub once: f32,       // seconds after which it is over; 0: it is held as long as it is wanted
     pub out: usize,
+    pub sent: Option<usize>, // what the place round it hears of it (land.rs), when that is another step: a line `sent = ...`
     pub warnings: Vec<String>,
 }
 
@@ -265,7 +266,7 @@ impl Reader {
 
 impl Patch {
     fn new() -> Patch {
-        Patch { name: String::new(), about: String::new(), inputs: Vec::new(), knobs: Vec::new(), steps: Vec::new(), ops: Vec::new(), controls: 0, sounds: 0, seeds: Vec::new(), once: 0.0, out: 0, warnings: Vec::new() }
+        Patch { name: String::new(), about: String::new(), inputs: Vec::new(), knobs: Vec::new(), steps: Vec::new(), ops: Vec::new(), controls: 0, sounds: 0, seeds: Vec::new(), once: 0.0, out: 0, sent: None, warnings: Vec::new() }
     }
 
     fn control(&mut self) -> usize {
@@ -585,7 +586,7 @@ impl Patch {
                 Some(v) => v,
                 None => self.value(&join(&words[2..]))?,
             };
-            self.steps.push(Step { name: words[0].to_string(), value: v, line: line, used: words[0] == "out" });
+            self.steps.push(Step { name: words[0].to_string(), value: v, line: line, used: words[0] == "out" || words[0] == "sent" });
             return Ok(());
         }
         match words[0] {
@@ -697,9 +698,12 @@ pub fn parse_patch(file: &str, text: &str) -> Result<Patch, String> {
         }
     }
     let mut out: Option<Value> = None;
+    let mut sent: Option<Value> = None;
     for s in &p.steps {
         if s.name == "out" {
             out = Some(s.value);
+        } else if s.name == "sent" {
+            sent = Some(s.value);
         } else if !s.used {
             p.warnings.push(format!("{}:{}: \"{}\" is never used", file, s.line, s.name));
         }
@@ -708,6 +712,11 @@ pub fn parse_patch(file: &str, text: &str) -> Result<Patch, String> {
         Some(Value::Sound(s)) => p.out = s,
         Some(_) => return Err(format!("{}: \"out\" is a control, not a sound", file)),
         None => return Err(format!("{}: there is no line \"out = ...\"", file)),
+    }
+    match sent {
+        Some(Value::Sound(s)) => p.sent = Some(s),
+        Some(_) => return Err(format!("{}: \"sent\" is a control, not a sound", file)),
+        None => {}
     }
     if p.name.is_empty() {
         return Err(format!("{}: there is no line \"patch NAME\"", file));

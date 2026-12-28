@@ -77,6 +77,16 @@ impl InHand {
     }
 }
 
+// A shot of somebody who is not the player: the gun, where it stands (its event's place), and the line its round goes along.
+#[derive(Clone, Copy)]
+pub struct Sent {
+    pub weapon: u8,
+    pub by: [f64; 3],
+    pub from: [f64; 3],
+    pub dir: [f64; 3],
+    pub sure: bool, // it comes by whatever is in its way (the console's)
+}
+
 pub struct Fight {
     pub cooldown: f64,
     pub reload_left: f64, // of a reload under way; 0: none
@@ -85,6 +95,7 @@ pub struct Fight {
     pub shot: f64,  // seconds since the last shot (for the muzzle flash)
     pub tracers: Vec<Tracer>,
     pub rounds: Vec<Flying>, // in the air (survive_rounds.rs; with ballistics only),
+    pub sent: Vec<Sent>, // what others shot off in this step (survive_sounds.rs hears it go by),
     pub zero: [u8; weapon::COUNT], // and which of its distances each gun's sights are set to
     pub rng: Rng,
     pub reloading: u8, // the gun the reload under way is for
@@ -131,7 +142,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.

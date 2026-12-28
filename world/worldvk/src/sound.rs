@@ -18,13 +18,21 @@ use std::time::Duration;
 
 use fang::math::Vec3;
 use fang::math::exp2;
-use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
+use fangsynth::land::{Land, NOWHERE};
+use fangsynth::mix::{doppler, place, place_loud, Heard, Loud, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
+use worldlib::flight::GU;
 use worldlib::survive_sounds::{name_of, Once, Told};
 
-const PATCHES: [&str; 25] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze"];
+use crate::echoes::Echoing;
+
+const PATCHES: [&str; 27] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report", "crack"];
+const BACKGROUND: [&str; 5] = ["wind", "gale", "rain", "river", "flutter"]; // what steps back while a shot rings
+const IN_A_ROOM: f32 = 0.18; // how much of a step, a door or a blow the walls of a room give back; out of doors only what is loud comes back
+const AT_HAND: f32 = 1.5; // metres: nothing is between the ear and what is nearer
+const LIE_EVERY: f32 = 0.4; // seconds between two looks at the land round the ear
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
 
@@ -37,7 +45,7 @@ struct Names {
 
 #[cfg(not(target_arch = "wasm32"))]
 enum AudioCmd {
-    Heard(Vec<Heard>),
+    Heard(Vec<Heard>, Land),
     Volume(f32),
 }
 
@@ -58,6 +66,9 @@ pub struct Sound {
     since: f32,
     seconds: f64,
     struck: f64, // Skies::time a frame ago
+    land: Land,  // what is about the ear
+    echoing: Echoing, // and the walls there
+    looked: f32, // seconds since it was looked at
 }
 
 fn on(name: &str) -> bool {
@@ -107,7 +118,10 @@ fn play(mut mixer: Mixer, lists: Receiver<AudioCmd>, hidden: bool, initial_vol: 
     loop {
         loop {
             match lists.try_recv() {
-                Ok(AudioCmd::Heard(l)) => mixer.hear(&l),
+                Ok(AudioCmd::Heard(l, land)) => {
+                    mixer.land = land;
+                    mixer.hear(&l);
+                }
                 Ok(AudioCmd::Volume(v)) => device.set_volume(v),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
@@ -153,11 +167,12 @@ fn named(all: &Vec<String>, name: &str) -> Option<usize> {
 impl Sound {
     // `window`: whether there is one, and whether it is hidden.
     pub fn new(window: Option<bool>) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: NOWHERE, echoing: Echoing::new(), looked: LIE_EVERY };
         if !on("FANG_VK_SOUND") {
             return s;
         }
         let mut mixer = Mixer::new();
+        mixer.hush = HUSH;
         if let Err(e) = load(&mut mixer, &mut s.names) {
             eprintln!("worldvk: no sound: {}", e);
             return s;
@@ -171,12 +186,13 @@ impl Sound {
 
     // Window mode initializer with explicit enable & initial volume (0..1) so sound can be toggled/adjusted live.
     pub fn new_with(window: Option<bool>, enabled: bool, volume: f32) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: NOWHERE, echoing: Echoing::new(), looked: LIE_EVERY };
         let initial = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
         if window.is_none() && !enabled {
             return s;
         }
         let mut mixer = Mixer::new();
+        mixer.hush = HUSH;
         if let Err(e) = load(&mut mixer, &mut s.names) {
             if enabled {
                 eprintln!("worldvk: no sound: {}", e);
@@ -212,10 +228,38 @@ impl Sound {
         }
     }
 
+    // The sounds near by take the way that was found for them: from the doorway they come through, and as dull as the walls make them.
+    fn take_ways(&mut self, ear: [f64; 3]) {
+        let mut asked = 0;
+        for b in &self.once.bare {
+            let d = [(b.to[0] - ear[0]) / GU, (b.to[1] - ear[1]) / GU, (b.to[2] - ear[2]) / GU];
+            let near = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32;
+            if near < AT_HAND {
+                continue;
+            }
+            let way = match self.echoing.way(b.key, b.to, &mut asked) {
+                Some(w) => w,
+                None => break,
+            };
+            if let Some(e) = self.emitters.iter_mut().find(|e| e.key == b.key) {
+                // (a wall at its true strength would leave nothing to hear: the root of it)
+                e.gain = b.gain * way.gain.max(0.0).sqrt();
+                e.passes = b.passes.min(way.hz);
+                if !way.direct {
+                    let far = e.at.length() - near + way.long;
+                    e.at = Vec3::new(way.from[0], way.from[2], way.from[1]) * far.max(near);
+                }
+            }
+        }
+        self.echoing.done();
+    }
+
     // `dazed`: Blasts::dazed, by which everything is dull and faint.
     fn heard(&self, right: Vec3, dazed: f32) -> Vec<Heard> {
         // full for the first half, then it clears
         let dull = (dazed * 2.0).max(0.0).min(1.0);
+        // (in a room the walls are near: they give all of it back)
+        let how = Loud { land: LOUD.land * (1.0 - self.land.of[fangsynth::land::ROOM]), ..LOUD };
         let mut out: Vec<Heard> = Vec::new();
         for e in &self.emitters {
             let patch = match PATCHES.iter().position(|p| *p == e.patch) {
@@ -229,10 +273,20 @@ impl Sound {
                 }
             }
             let mut spot = match e.side {
-                Some(side) => Spot { gain: 1.0, side: side, hz: 18000.0 },
+                Some(side) => Spot { side: side, ..HERE },
+                None if e.reach > 0.0 => place_loud(e.at, right, e.near, e.reach, &how),
                 None => place(e.at, right, e.near),
             };
             spot.gain *= e.gain;
+            if e.reach > 0.0 && spot.gain <= 0.0 {
+                continue; // too far off: it takes no voice
+            }
+            spot.yields = BACKGROUND.contains(&e.patch);
+            if e.reach <= 0.0 && e.once.is_some() && e.side.is_none() && e.patch != "thunder" {
+                // (under the open sky a step or a door rings hardly at all)
+                let shut = 1.0 - self.echoing.open;
+                spot.wet = IN_A_ROOM * if self.land.traced.look > 0 { shut * shut } else { self.land.of[fangsynth::land::ROOM] };
+            }
             spot.hz = spot.hz.min(e.passes);
             // (not the tone in the ears, and not the first crack of what dazed them)
             if dull > 0.0 && !(e.patch == "blast" && (e.preset == "ears" || e.once.unwrap_or(1.0) < 0.25)) {
@@ -280,7 +334,18 @@ impl Sound {
             Some(s) if !s.dead => s.blasts.dazed as f32,
             _ => 0.0,
         };
-        let list = self.heard(game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0)), dazed);
+        self.looked += dt;
+        if self.looked >= LIE_EVERY {
+            self.looked = 0.0;
+            self.land.of = sounding::lie(&game.world, game.cam.x, game.cam.y, game.cam.alt);
+        }
+        let right = game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0));
+        // (on foot the ear is the figure's, whose camera may be behind it)
+        let ear = if game.char_mode { [game.ch.x, game.ch.y, game.ch.z + 50.0] } else { [game.cam.x, game.cam.y, game.cam.alt] };
+        self.echoing.step(&game.world, ear, dt);
+        self.land.traced = self.echoing.now(right);
+        self.take_ways(ear);
+        let list = self.heard(right, dazed);
         self.seconds += dt as f64;
         self.since += dt;
         if self.log {
@@ -297,9 +362,10 @@ impl Sound {
         let mut gone = false;
         match self.player.as_mut() {
             #[cfg(not(target_arch = "wasm32"))]
-            Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Heard(list)).is_err(), // no device, or it was unplugged
+            Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Heard(list, self.land)).is_err(), // no device, or it was unplugged
             #[cfg(target_arch = "wasm32")]
             Some(Player::Page { mixer, device, buf }) => {
+                mixer.land = self.land;
                 mixer.hear(&list);
                 match device.wanted() {
                     Some(n) => {
@@ -312,6 +378,7 @@ impl Sound {
                 }
             }
             Some(Player::Here { mixer, owed, kept, file, volume }) => {
+                mixer.land = self.land;
                 mixer.hear(&list);
                 *owed += (dt as f64) * (RATE as f64);
                 let n = *owed as usize;
@@ -369,7 +436,8 @@ impl Sound {
     }
 
     fn say(&self, list: &Vec<Heard>) {
-        let mut line = format!("worldvk: sound at {:.1} s:", self.seconds);
+        let l = &self.land.of;
+        let mut line = format!("worldvk: sound at {:.1} s: land open {:.2} woods {:.2} town {:.2} hills {:.2} room {:.2}", self.seconds, l[0], l[1], l[2], l[3], l[4]);
         for h in list {
             let n = &self.names[h.patch];
             if n.once > 0.0 {
@@ -381,6 +449,7 @@ impl Sound {
             }
         }
         eprintln!("{}", line);
+        eprintln!("worldvk: walls at {:.1} s: {}", self.seconds, self.echoing.say());
     }
 
     // The end of the run: the thread closes the device, the file is written.

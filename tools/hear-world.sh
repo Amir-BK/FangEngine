@@ -1,7 +1,7 @@
 #!/bin/bash
 # Records what the world sounds like (FANG_VK_SOUND=1, worldvk's sound.rs) in scripted runs, offscreen and without a sound device, and
 # measures the recordings: loudness of each side for every second, holes, clicks. Nothing is played and no window opens.
-# Usage (Git Bash): bash tools/hear-world.sh [drive|flight|flyby|walk|siege|hands|rain|wind|thunder|river]     first: tools/build-vk-rustc.sh, tools/hear.sh (its binary measures)
+# Usage (Git Bash): bash tools/hear-world.sh [drive|flight|flyby|walk|siege|hands|rain|wind|thunder|river|far]     first: tools/build-vk-rustc.sh, tools/hear.sh (its binary measures)
 #   drive    beside a parked car, in, off, a corner, the handbrake, standing, out      flight   the autopilot's circuit in the cockpit
 #   flyby    the autopilot's take-off seen by a camera that stands on the ground, with other aeroplanes about
 #   walk     survival, on foot: running, sprinting, sneaking, over grass and road
@@ -11,23 +11,25 @@
 #   wind     `weather windy` on a clear day, then `weather blizzard`: it fails if the loudness does not follow the strength and its gusts
 #   thunder  a held storm where three strikes fall, near and far: it fails if one has no thunder, a late or early one, or none in the recording
 #   river    12 s below a waterfall, then a dry place far from any: it fails if the fall is not heard, or stays
+#   far      survival on the Test Map, standing in the wind: a rifle 30, 300, 800 and 1500 m off, a burst and a pistol at 800 m, a charge at 1500 m: it fails if one
+#            is not heard, comes earlier or later than sound takes, is not weaker than the nearer one, or not 10 dB(A) over the wind
 #   (walk, siege and hands fail if an event is neither heard nor said to be silent; a click is no fault in them where a sound has just begun)
 #   writes build/hear/world-NAME.wav, .png (a spectrogram), .txt (the measures) and .log (what was heard, second by second)
-[ "$1" = "--help" ] && { sed -n '2,16p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,18p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
 mkdir -p build/hear
 export MSYS_NO_PATHCONV=1
 record() { # NAME SCRIPT NAME=value...
-  local n=$1 log; case $1 in walk|siege|hands|thunder) log=build/hear/world-$1.log ;; esac; echo "$2" > build/hear/world-$n.json; shift 2
+  local n=$1 log; case $1 in walk|siege|hands|thunder|far) log=build/hear/world-$1.log ;; esac; echo "$2" > build/hear/world-$n.json; shift 2
   node bridge/snapshot.mjs --script build/hear/world-$n.json --out build/hear/world-$n-end.png -- wsl -d rattle -u root --cd "$W" -- env \
     VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib FANG_VK_SIZE=640x360 FANG_VK_VIEW=4 \
     FANG_PLAIN=1 FANG_VK_SOUND=1 FANG_VK_SOUND_LOG=1 FANG_VK_SOUND_WAV=build/hear/world-$n.wav "$@" build/worldvk-rustc > build/hear/world-$n.log 2>&1
   wsl -d rattle -u root --cd "$W" -- build/hear-rustc look build/hear/world-$n.wav $log > build/hear/world-$n.txt 2>&1
   echo $? > build/hear/world-$n.exit
 }
-ran=${*:-drive flight flyby walk siege hands rain wind thunder river}
+ran=${*:-drive flight flyby walk siege hands rain wind thunder river far}
 for r in $ran; do
   case $r in
     # keys: 65536 F, 4 forwards, 1 and 2 steer, 32 the handbrake, 8 backwards; a frame is 16 ms
@@ -49,6 +51,7 @@ for r in $ran; do
     # strikes are a function of the seed, the place and the time: 2279 units off at 3.6 s, 605 at 16.1 s, 5283 at 18.6 s
     thunder) record thunder "[[1700,0]]" FANG_VK_LOOK=1 FANG_WEATHER=storm "FANG_CMD=tp 4500 -18000" & ;;
     river) record river "[[1500,0]]" FANG_VK_LOOK=1 FANG_ISLAND=1 FANG_RELIEF=1 FANG_RIVERS=1 FANG_FLOW=1 FANG_WEATHER=clear "FANG_CMD=tp -106100 -43000; at 750; tp 0 0" & ;;
+    far) record far "[[1660,0]]" FANG_SURVIVAL=1 FANG_TEST_MAP=1 FANG_HOUSES=1 "FANG_CMD=tp 0 0; at 100; shot rifle 30; at 250; shot rifle 300; at 420; shot rifle 800; at 680; shot rifle 1500; at 1050; shot ak 800; at 1056; shot ak 800; at 1062; shot ak 800; at 1240; shot pistol 800; at 1280; boom charge 50000 0" & ;;
     *) echo "unknown run $r" >&2; exit 2 ;;
   esac
 done
@@ -131,6 +134,14 @@ for r in $ran; do
     siege) heard build/hear/world-$r.log "door,door hit,door broken,shot,hit,zombie died,hurt,noticed,attack,player died,wood" || status=1 ;;
     hands) heard build/hear/world-$r.log "search started,used,dropped,picked up,dry,swing,shot,reload,reloaded" || status=1 ;;
     rain|wind|thunder) weathered $r || status=1 ;;
+    far) awk '
+        { gsub(/\[game\] */, "") } # (snapshot.mjs puts it where a piece of the output begins, in the middle of a line too)
+        /^begins=/ { split($2, e, "="); split($3, b, "="); over[++k] = e[2] - b[2]; next }
+        /event at/ && /npc shot|explodes/ { match($0, /at [0-9.]+/); at[++n] = substr($0, RSTART + 3, RLENGTH - 3) + 0 }
+        /once at/ && /(gun|report|blast)\// { match($0, /at [0-9.]+/); came[++m] = substr($0, RSTART + 3, RLENGTH - 3) + 0; match($0, /gain [0-9.]+/); gain[m] = substr($0, RSTART + 5, RLENGTH - 5) + 0; match($0, /(gun|report|blast)\/[a-z_]+/); name[m] = substr($0, RSTART, RLENGTH) }
+        END { split("30 300 800 1500 800 800 800 800 1500", far, " "); for (i = 1; i <= 9; i++) { late = far[i] > 60 ? far[i] / 342 : 0; took = came[i] - at[i]; ok = i <= m && took - late < 0.08 && late - took < 0.08 && gain[i] > 0 && (i == 1 || i > 4 || gain[i] < gain[i - 1]) && (over[i] >= 10 || i == 6 || i == 7) # (the burst goes on in those two)
+         
+          printf "   %s%s, %d m: heard after %.2f s (sound takes %.2f), gain %.3f, %.0f dB(A) over the wind\n", ok ? "" : "FAIL ", name[i], far[i], took, late, gain[i], over[i]; if (!ok) bad = 1 } exit bad || n != 9 }' build/hear/world-far.txt build/hear/world-far.log || status=1 ;;
     river) awk '/^at=/ { t = substr($1, 4) + 0; match($0, /left=-?[0-9.]+/); l = substr($0, RSTART + 5, RLENGTH - 5) + 0; if (t >= 3 && t < 11) { a += l; n++ } else if (t >= 14) { b += l; m++ } }
       END { if (!n || !m) { print "FAIL nothing recorded"; exit 1 } ok = a / n > -45 && a / n > b / m + 10; printf "%s the fall is heard, and only there: %.0f dB below it, %.0f far away\n", ok ? "PASS" : "FAIL", a / n, b / m; exit !ok }' build/hear/world-river.txt || status=1 ;;
   esac

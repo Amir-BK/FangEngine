@@ -209,6 +209,45 @@ pub fn step(r: &mut Round, dt: f64, wind: [f64; 2]) -> ([f64; 3], [f64; 3]) {
     (start, r.at)
 }
 
+// A round that goes by an ear, as it is heard.
+pub struct Past {
+    pub at: [f64; 3], // where on its way what is heard of it comes from
+    pub late: f64,    // seconds after the shot
+    pub miss: f64,    // metres from the ear, where it is nearest
+    pub mach: f64,    // its speed there: above 1 it cracks, below it hums
+}
+
+const SOUND: f64 = 342.0; // metres a second
+pub const CRACKS: f64 = 1.02; // mach
+const CRACK_FAR: f64 = 60.0; // metres beside the ear
+const HUM_FAR: f64 = 6.0;
+
+// What an ear at `ear` hears of a round of gun `w` that leaves `from` along `dir` (a unit vector) and meets nothing. It goes by at its true speed, not at the
+// one it is seen to fly with (STRETCH): only so is its crack there before the shot, as it is in truth. None: it goes nowhere near, or the ear is behind the
+// gun or beside it, where the shock that a round drags along never comes.
+pub fn past(w: u8, from: [f64; 3], dir: [f64; 3], ear: [f64; 3]) -> Option<Past> {
+    let l = load(w);
+    let slowed = if w == weapon::CROSSBOW { 1.0 } else { STRETCH }; // (see load_of)
+    let (speed, lost) = (l.speed * slowed / METRE, l.drag * METRE / slowed);
+    let r = [(ear[0] - from[0]) / METRE, (ear[1] - from[1]) / METRE, (ear[2] - from[2]) / METRE];
+    let along = r[0] * dir[0] + r[1] * dir[1] + r[2] * dir[2];
+    let miss = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2] - along * along).max(0.0).sqrt();
+    if !(along > 0.0) || !(miss < CRACK_FAR) {
+        return None;
+    }
+    let grown = |s: f64| exp2((lost * s * 1.442695).min(60.0) as f32) as f64; // e to the lost * s: by so much it is slower after s metres
+    let mach = speed / grown(along) / SOUND;
+    // the shock comes to the ear from a little before the place where the round is nearest
+    let back = if mach > CRACKS { miss / (mach * mach - 1.0).sqrt() } else { 0.0 };
+    if back >= along || (mach <= CRACKS && miss > HUM_FAR) {
+        return None;
+    }
+    let s = along - back;
+    let took = if lost > 0.0 { (grown(s) - 1.0) / (lost * speed) } else { s / speed };
+    let at = [from[0] + dir[0] * s * METRE, from[1] + dir[1] * s * METRE, from[2] + dir[2] * s * METRE];
+    Some(Past { at: at, late: took + (miss * miss + back * back).sqrt() / SOUND, miss: miss, mach: mach })
+}
+
 // Too slow or too old to count.
 pub fn spent(r: &Round) -> bool {
     r.age > MAX_AGE || length(r.v) < r.muzzle * SPENT_SHARE
