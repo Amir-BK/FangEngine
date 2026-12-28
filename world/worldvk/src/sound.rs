@@ -395,7 +395,8 @@ impl Sound {
     }
 
     fn say(&self, list: &Vec<Heard>) {
-        let mut line = format!("worldvk: sound at {:.1} s:", self.seconds);
+        let l = &self.land.of;
+        let mut line = format!("worldvk: sound at {:.1} s: land open {:.2} woods {:.2} town {:.2} hills {:.2} room {:.2}", self.seconds, l[0], l[1], l[2], l[3], l[4]);
         for h in list {
             let n = &self.names[h.patch];
             if n.once > 0.0 {

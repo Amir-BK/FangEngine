@@ -10,6 +10,7 @@ use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
 use worldgen::clearings;
 use worldgen::edits::chunk_of;
+use worldgen::relief;
 
 use crate::bikemodel;
 use crate::boatmodel::{FERRY, MOTOR, ROW};
@@ -96,7 +97,8 @@ pub fn lie(world: &World, x: f64, y: f64, z: f64) -> [f32; 5] {
             wood += 0.125 * clearings::trees(&world.seed, forest, tx, ty) as f32;
         }
         for far in [600.0, 1200.0] {
-            let up = world.surface(x + c * far * GU, y + s * far * GU).max(world.water(x, y)) - z;
+            // (the seed's mountains: the ground itself is only there near by)
+            let up = if world.seed.relief { relief::height(&world.seed, x + c * far * GU, y + s * far * GU) - relief::height(&world.seed, x, y) } else { 0.0 };
             rise += 0.0625 * unit((up / GU / (far * 0.12)) as f32);
         }
     }
