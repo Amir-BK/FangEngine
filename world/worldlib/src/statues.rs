@@ -12,6 +12,18 @@ pub const SWORD: u8 = 0;
 pub const WORKER: u8 = 1;
 pub const GUARD: u8 = 2;
 
+// The name of a point's bone; the planar parts' own bones beyond the skeleton's go with the head.
+pub(crate) fn bone_name(bone: i16) -> &'static str {
+    let bi = bone as usize;
+    if bi < BONE_NAMES.len() {
+        BONE_NAMES[bi]
+    } else if bi == 34 {
+        "Spine2"
+    } else {
+        "Head"
+    }
+}
+
 pub struct Cast {
     pub pose: u8,
     pub origin: Vec3,
@@ -33,7 +45,7 @@ impl Cast {
 
     // Keep the hues of the casting. Recesses, the hair, edges of garments
     // and the relief of the eyes take progressively more of the oxide.
-    fn tint(&self, mat: u16, tone: u16) -> Color {
+    pub(crate) fn tint(&self, mat: u16, tone: u16) -> Color {
         let deep = match mat {
             3 => 0.32,
             4 => 0.16,
@@ -132,6 +144,23 @@ impl Cast {
         // Stone statues never blink: skip the retractable eyelid shutter (bone 31).
         // The basin figure emerges from the rock at the waist.
         let drawn = |f: &[u16;6]| points[f[0] as usize][3] != 31 && (self.pose != GUARD || points[f[0] as usize][1] >= 7000);
+        let place = |p: Vec3, bone: &str, other: &str, share: f32| {
+            let mut placed = self.joint(p, bone);
+            if share > 0.0 {
+                let other = self.joint(p, other);
+                placed = placed + (other-placed)*share;
+            }
+            placed
+        };
+        let paint = |mat: u16, tone: u16, _at: Vec3| self.tint(mat,tone);
+        self.part_by(b,points,faces,&drawn,&place,&paint);
+    }
+
+    // One part of the planar figures: the faces that `drawn` keeps, every point put where `place` says (from where it is at rest, its bone,
+    // its second bone and that one's share; the answer is in the artists' frame), every face in the colour `paint` gives (its material,
+    // its tone and where its first corner came to lie).
+    pub(crate) fn part_by(&self, b: &mut Batch, points: &[[i16;8]], faces: &[[u16;6]], drawn: &dyn Fn(&[u16;6]) -> bool,
+        place: &dyn Fn(Vec3, &str, &str, f32) -> Vec3, paint: &dyn Fn(u16, u16, Vec3) -> Color) {
         // Only the points of the faces that are drawn.
         let mut ids = vec![u32::MAX; points.len()];
         for f in faces.iter().filter(|f| drawn(f)) {
@@ -144,26 +173,12 @@ impl Cast {
                 continue;
             }
             let p = v(q[0] as f32,q[1] as f32,q[2] as f32)*0.01;
-            let bone_name = |idx: i16| -> &'static str {
-                let bi = idx as usize;
-                if bi < BONE_NAMES.len() {
-                    BONE_NAMES[bi]
-                } else if bi == 34 {
-                    "Spine2"
-                } else {
-                    "Head"
-                }
-            };
-            let mut placed = self.joint(p, bone_name(q[3]));
-            if q[5] > 0 {
-                let other = self.joint(p, bone_name(q[4]));
-                placed = placed + (other-placed)*(q[5] as f32/255.0);
-            }
+            let placed = place(p, bone_name(q[3]), bone_name(q[4]), q[5] as f32/255.0);
             ids[i] = b.add_vertex(self.at(placed));
         }
         for f in faces.iter().filter(|f| drawn(f)) {
-            let col = self.tint(f[4],f[5]);
             let id = |i: usize| ids[f[i] as usize];
+            let col = paint(f[4],f[5],b.positions[id(0) as usize]);
             b.add_tri(id(0),id(1),id(2),col);
             if f[3] != f[0] {
                 b.add_tri(id(0),id(2),id(3),col);

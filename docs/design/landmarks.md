@@ -44,7 +44,7 @@ cannot row under them. They lie 34 to 40 units above the water, because a boat l
 |---|---|---|
 | `tower.rs`, `transmitter.rs` | the lattice, its yard; the hall | 57, 70–74 |
 | `survive_signal.rs`, `sounds/radio.patch` | the signal, the switch, the long night | |
-| `statuepark.rs`, `statuepark_figures.rs`, `statuepark_hall.rs`, `memorial.rs` | the park; its figures; the hall and mound; the statue | |
+| `statuepark.rs`, `statuepark_figures.rs`, `statuepark_poses.rs`, `statuepark_hall.rs`, `memorial.rs` | the park; its figures; the hall and mound; the statue | |
 | `port.rs`, `portside.rs` | the harbour street, crane, quay; the four houses | 50–53, 75–79 |
 | `ship.rs`, `lighthouse.rs` | the wreck; the light | 58, 85–89; 59, 80–84 |
 | `fishers.rs`, `sheds.rs` | nets, racks, boats; smokehouse and boat sheds | 54, 55, 90–94 |
@@ -130,7 +130,7 @@ the statue's end), each a slope of `PARK_BANK` = 460 units below the next, over 
 
 - **The sword memorial** (`memorial.rs`) faces down the park, or south where there is no park. Its distant view and its obstacles turn with it.
   The memorial, the sentry in the basin and the bronze worker in town squares use the survivors' planar meshes. When a chunk is built,
-  `statues.rs` poses the parts once and shades the faces in stone or bronze. The six pairs along the pool keep their rougher carved forms.
+  `statues.rs` poses the parts once and shades the faces in stone or bronze. The six pairs along the pool are cast from the same parts in poses of their own (`statuepark_poses.rs`: the trunk, the head, legs and arms of two bones, feet and hands), clothed, with carved helmets, shawls, coats, rifles and a flag (`statuepark_figures.rs`); `survivalcheck places` checks that their feet, knees and rifle butts rest on their plinths.
   The sentry is that mesh only in near chunks (some 1,600 vertices more in the basin's); from afar he is seven tapered limbs in the same pose.
 - The flame is the one thing that has a light of its own besides the tower (`daylight.rs`, `park_flame`): it flickers slowly and shallowly.
 - Wreaths, fallen leaves in the corners, one figure without its head, a tent somebody pitched in the hall's shelter.
