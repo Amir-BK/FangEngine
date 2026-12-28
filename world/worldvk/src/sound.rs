@@ -19,7 +19,7 @@ use std::time::Duration;
 use fang::math::Vec3;
 use fang::math::exp2;
 use fangsynth::land::{Land, NOWHERE};
-use fangsynth::mix::{doppler, place, place_loud, Heard, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
+use fangsynth::mix::{doppler, place, place_loud, Heard, Loud, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
@@ -28,7 +28,7 @@ use worldlib::survive_sounds::{name_of, Once, Told};
 
 use crate::echoes::Echoing;
 
-const PATCHES: [&str; 26] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report"];
+const PATCHES: [&str; 27] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report", "crack"];
 const BACKGROUND: [&str; 5] = ["wind", "gale", "rain", "river", "flutter"]; // what steps back while a shot rings
 const IN_A_ROOM: f32 = 0.18; // how much of a step, a door or a blow the walls of a room give back; out of doors only what is loud comes back
 const AT_HAND: f32 = 1.5; // metres: nothing is between the ear and what is nearer
@@ -258,6 +258,8 @@ impl Sound {
     fn heard(&self, right: Vec3, dazed: f32) -> Vec<Heard> {
         // full for the first half, then it clears
         let dull = (dazed * 2.0).max(0.0).min(1.0);
+        // (in a room the walls are near: they give all of it back)
+        let how = Loud { land: LOUD.land * (1.0 - self.land.of[fangsynth::land::ROOM]), ..LOUD };
         let mut out: Vec<Heard> = Vec::new();
         for e in &self.emitters {
             let patch = match PATCHES.iter().position(|p| *p == e.patch) {
@@ -272,7 +274,7 @@ impl Sound {
             }
             let mut spot = match e.side {
                 Some(side) => Spot { side: side, ..HERE },
-                None if e.reach > 0.0 => place_loud(e.at, right, e.near, e.reach, &LOUD),
+                None if e.reach > 0.0 => place_loud(e.at, right, e.near, e.reach, &how),
                 None => place(e.at, right, e.near),
             };
             spot.gain *= e.gain;

@@ -2,8 +2,8 @@
 // worldlib's survive_sounds.rs), for the page tools/sound-bench.html to play. tools/build-sound-bench.sh builds it twice: for the browser,
 // where the page writes a scene as text and gets samples, and native: sound-bench SCENE.txt OUT.wav, which must give the same samples.
 //
-// A scene is a line each of:  seconds 6 | land OPEN WOODS TOWN HILLS ROOM | loud GAIN FROM FAINT AIR WET | hush 5 | answered 1 | wind 0.22
-// shot GUN AT METRES SIDE        (gun: rifle ak shotgun pistol charge; AT: seconds, when it is fired; SIDE -1 to 1)
+// A scene is a line each of:  seconds 6 | land OPEN WOODS TOWN HILLS ROOM | loud GAIN FROM FAINT AIR WET [REST LAND] | hush 5 | answered 1 | wind 0.22
+// shot GUN AT METRES SIDE [ASIDE]   ASIDE: its round goes past, so many metres from the ear (gun: rifle ak shotgun pistol charge; AT: seconds, when it is fired; SIDE -1 to 1)
 // traced REST AFTER LONG DAMP [LATE GAIN SIDE HZ]...      what rays found round a real place (tools/sound-places.rs)
 // near PATCH PRESET AT X Z NEAR GAIN HZ KEEP WET           any other sound, X metres to the right and Z ahead
 // step AT                        a footstep of one's own on a road, to set the volume by
@@ -12,14 +12,15 @@ use fang::math::Vec3;
 use fangsynth::land::{Land, Tap, KINDS, NOWHERE, TAPS};
 use fangsynth::mix::{place, place_loud, Heard, Loud, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, Patch, Preset, RATE};
-use survival::weapon;
-use worldlib::survive_sounds::{blast_at, shot_at};
+use survival::{ballistics, weapon};
+use worldlib::survive_sounds::{blast_at, crack_of, shot_at, CRACK_KEEP, CRACK_NEAR, CRACK_REACH};
 
 const FRAME: usize = RATE / 60;
 const GU: f64 = 100.0 / 3.0; // game units in a metre
-const TEXTS: [(&str, &str, &str); 7] = [
+const TEXTS: [(&str, &str, &str); 8] = [
     ("gun", include_str!("../sounds/gun.patch"), include_str!("../sounds/gun.presets")),
     ("report", include_str!("../sounds/report.patch"), include_str!("../sounds/report.presets")),
+    ("crack", include_str!("../sounds/crack.patch"), include_str!("../sounds/crack.presets")),
     ("blast", include_str!("../sounds/blast.patch"), include_str!("../sounds/blast.presets")),
     ("wind", include_str!("../sounds/wind.patch"), include_str!("../sounds/wind.presets")),
     ("step", include_str!("../sounds/step.patch"), include_str!("../sounds/step.presets")),
@@ -108,7 +109,7 @@ impl Bench {
                         rings.push(Ring { from: n(3), to: n(3) + n(9), heard: self.heard(key, w[1], w[2], spot, &[("force", 0.6)]) });
                     }
                 }
-                "loud" => how = Loud { gain: n(1), from: n(2), faint: n(3), air: n(4), wet: n(5), rest: if w.len() > 6 { n(6) } else { LOUD.rest } },
+                "loud" => how = Loud { gain: n(1), from: n(2), faint: n(3), air: n(4), wet: n(5), rest: if w.len() > 6 { n(6) } else { LOUD.rest }, land: if w.len() > 7 { n(7) } else { LOUD.land } },
                 "hush" => mixer.hush = n(1),
                 "answered" => answered = n(1),
                 "wind" => wind = n(1),
@@ -131,6 +132,7 @@ impl Bench {
                     };
                     let side = n(4).max(-1.0).min(1.0);
                     let at = Vec3::new(metres * side, 0.0, -metres * (1.0 - side * side).max(0.0).sqrt());
+                    let how = Loud { land: how.land * (1.0 - land.of[KINDS - 1]), ..how }; // (as worldvk's sound.rs)
                     let mut spot = place_loud(at, right, s.near, s.reach, &how);
                     spot.gain *= s.gain;
                     let room = land.of[KINDS - 1];
@@ -139,7 +141,21 @@ impl Bench {
                         spot.gain *= 0.55; // through the walls of a house, as sounding.rs has it
                         spot.hz = spot.hz.min(850.0);
                     }
-                    let late = if metres > 60.0 { metres / 342.0 } else { 0.0 };
+                    let mut late = if metres > 60.0 { metres / 342.0 } else { 0.0 };
+                    if w.len() > 5 && w[1] != "charge" {
+                        // to a point ASIDE metres from the ear, on the right, across the line of sight
+                        let (ax, az) = (-at.z / metres * n(5), at.x / metres * n(5));
+                        let d = Vec3::new(ax - at.x, 0.0, az - at.z);
+                        let long = d.length().max(1.0e-3);
+                        let from = [at.x as f64 * GU, at.z as f64 * GU, 0.0];
+                        if let Some(p) = ballistics::past(gun, from, [(d.x / long) as f64, (d.z / long) as f64, 0.0], [0.0; 3]) {
+                            let by = Vec3::new((p.at[0] / GU) as f32, 0.0, (p.at[1] / GU) as f32);
+                            let spot = place_loud(by, right, CRACK_NEAR, CRACK_REACH, &how);
+                            let from = n(2) + p.late as f32;
+                            rings.push(Ring { from: from, to: from + CRACK_KEEP, heard: self.heard(key + 5000, "crack", crack_of(gun, p.mach), spot, &[("off", (p.miss / 60.0) as f32)]) });
+                            late = metres / 342.0;
+                        }
+                    }
                     let keep = if s.patch == "blast" { 7.0 } else { 3.2 };
                     let inputs = [("far", s.far), ("answered", answered), ("indoors", if outside { 0.0 } else { room }), ("walls", if outside { 0.0 } else { land.of[2].max(room) })];
                     rings.push(Ring { from: n(2) + late, to: n(2) + late + keep, heard: self.heard(key, s.patch, s.preset, spot, &inputs) });

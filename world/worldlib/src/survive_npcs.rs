@@ -464,11 +464,13 @@ impl Survival {
         self.fight.rounds.clear();
         self.loot.bodies.clear();
         self.events.clear();
+        self.fight.sent.clear();
     }
 
     // The arena's step, STEP seconds: NPCs and their rounds, without a player, zombies or anything to look at.
     pub fn npcs_alone(&mut self, world: &mut World) {
         self.events.clear();
+        self.fight.sent.clear();
         for n in self.foes.noises.iter() {
             self.npcs.heard.push(Heard { x: n.x, y: n.y, z: n.z, radius: n.radius });
         }

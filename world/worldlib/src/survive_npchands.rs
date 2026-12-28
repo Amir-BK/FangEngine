@@ -14,7 +14,7 @@ use survival::weapon;
 use crate::digest::Mix;
 use crate::lying;
 use crate::survive::{Blow, EventKind, Survival, CHEST};
-use crate::survive_fight::BOLT_BACK;
+use crate::survive_fight::{Sent, BOLT_BACK};
 use crate::survive_npceyes::side;
 use crate::survive_npcs::{Npc, PLAYER, STEP};
 use crate::world::World;
@@ -294,6 +294,8 @@ impl Survival {
         pitch += off * sin(round) as f64;
         self.foes.shot(p[0], p[1], p[2], NOISE_SHOT * d.noise, self.mode.gunfire);
         self.event(EventKind::NpcShot, p[0], p[1], p[2], w as f64);
+        let level = cos(pitch as f32) as f64;
+        self.fight.sent.push(Sent { weapon: w, by: p, from: from, dir: [cos(yaw as f32) as f64 * level, sin(yaw as f32) as f64 * level, sin(pitch as f32) as f64], sure: false });
         let muzzle = [from[0] + fx * MUZZLE, from[1] + fy * MUZZLE, from[2]];
         let mark = self.npc_mark(n);
         let mut by = Shooter { by: n.id, band: n.band, from: p, chest: from[2], bolt: false };

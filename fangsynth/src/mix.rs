@@ -64,10 +64,11 @@ pub struct Loud {
     pub air: f32,   // metres of air that halve the highest pitch that comes through: more than HALF_AT, as its sound has the distance in it
     pub wet: f32,   // how much of it the place gives back, close by,
     pub rest: f32,  // and how much less sharply that falls off than the sound itself: 1 as the sound does, 0 not at all
+    pub land: f32,  // metres to what gives it back out of doors: nearer than that a shot gets louder, but not what comes back of it
 }
 
 // As the game has it. The page of tools/build-sound-bench.sh plays shots with these and with others beside them.
-pub const LOUD: Loud = Loud { gain: 2.4, from: 10.0, faint: 0.05, air: 250.0, wet: 0.36, rest: 0.75 };
+pub const LOUD: Loud = Loud { gain: 2.4, from: 10.0, faint: 0.05, air: 250.0, wet: 0.36, rest: 0.75, land: 60.0 };
 pub const HUSH: f32 = 5.0;
 
 // Something loud that carries `reach` metres: `place`, `carry` and what the place gives back.
@@ -78,8 +79,9 @@ pub fn place_loud(at: Vec3, right: Vec3, near: f32, reach: f32, how: &Loud) -> S
     if d.is_finite() {
         s.hz = OPEN_HZ / (1.0 + d / how.air.max(1.0));
         // the farther off, the more of the land lies as near to the way as to the ear: what comes back is fainter too, but not by as much
-        let fell = (near.max(0.1) / d.max(near) * carry(d, near, reach, how)).max(1.0e-6);
-        s.wet = how.wet * exp2((how.rest - 1.0) * log2(fell)).min(8.0);
+        let left = |d: f32| -> f32 { (near.max(0.1) / d.max(near) * carry(d, near, reach, how)).max(1.0e-6) };
+        let there = (d * d + how.land * how.land).sqrt();
+        s.wet = (how.wet * exp2(how.rest * log2(left(there)) - log2(left(d)))).min(8.0);
     }
     s
 }

@@ -9,6 +9,7 @@ use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive::{Event, EventKind};
 use worldlib::survive_blast::Lit;
+use worldlib::survive_fight::Sent;
 use worldlib::survive_sounds::{report_of, Once, Ring};
 use worldlib::town;
 
@@ -69,6 +70,42 @@ fn shots(c: &mut Check, g: &mut Game) {
     c.line(wrong.is_empty(), &format!("every gun is heard at once from 30 m, as a report 2.3 s later from 800 m, and not at all past its reach ({})", wrong.join(", ")));
 }
 
+// A round that comes past the ear cracks before its gun is heard, also from near by; not one that flies away, goes into the ground or far to the side,
+// and one slower than sound only hums.
+fn cracks(c: &mut Check, g: &mut Game) {
+    let mut past = |w: u8, metres: f64, to: [f64; 3]| -> (Option<Ring>, Option<Ring>) {
+        // from a hand's height over the camera's, so far east, to a point `to` metres from the ear
+        let by = [g.ch.x + metres * METRE, g.ch.y, g.ch.z];
+        let from = [by[0], by[1], g.cam.alt];
+        let d = [g.cam.x + to[0] * METRE - from[0], g.cam.y + to[1] * METRE - from[1], to[2] * METRE];
+        let long = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        survival_mut(g).fight.sent.push(Sent { weapon: w, by: by, from: from, dir: [d[0] / long, d[1] / long, d[2] / long], sure: false });
+        let once = heard(g, EventKind::NpcShot, metres * METRE, w as f64).0;
+        survival_mut(g).fight.sent.clear();
+        let of = |crack: bool| once.rings.iter().find(|r| (r.patch == "crack") == crack).map(|r| r.clone());
+        (of(true), of(false))
+    };
+    let mut said = String::new();
+    let mut ok = true;
+    for metres in [30.0, 60.0] {
+        match past(weapon::RIFLE, metres, [0.0, 1.5, 0.0]) {
+            (Some(k), Some(gun)) => {
+                ok = ok && k.preset == "rifle" && k.age < 0.0 && gun.age < k.age - 0.02 && k.reach > 0.0;
+                said.push_str(&format!(" from {} m after {:.2} s and {:.2} s;", metres, -k.age, -gun.age));
+            }
+            _ => ok = false,
+        }
+    }
+    c.line(ok, &format!("a rifle's round past the ear cracks, and then the gun is heard:{}", said));
+    let away = past(weapon::RIFLE, 30.0, [500.0, 1.5, 0.0]);
+    let earth = past(weapon::RIFLE, 60.0, [30.0, 0.0, -8.0]);
+    let aside = past(weapon::RIFLE, 60.0, [0.0, 200.0, 0.0]);
+    let none = [&away, &earth, &aside].iter().all(|r| r.0.is_none() && r.1.as_ref().map_or(false, |gun| gun.age > -0.02 || gun.patch == "report"));
+    c.line(none, "one that flies away, goes into the ground or far to the side does not, and the gun is heard at once as ever");
+    let slow = past(weapon::PISTOL, 50.0, [0.0, 1.0, 0.0]).0;
+    c.line(slow.map_or(false, |r| r.preset == "hum"), "a pistol's from 50 m is slower than sound by then: it hums");
+}
+
 pub fn run(c: &mut Check) {
     let mut g = new_game();
     quiet(&mut g, 0, 30);
@@ -117,6 +154,7 @@ pub fn run(c: &mut Check) {
     let (once, out) = heard(&mut g, EventKind::Explodes, 7100.0 * METRE, blast::CHARGE as f64);
     c.line(ours(&once).is_empty() && out.is_empty() && once.quiet.iter().any(|q| q.0 == EventKind::Explodes), "from 7100 m nothing is heard of it");
     shots(c, &mut g);
+    cracks(c, &mut g);
 
     // in the open and in a house
     let open = ours(&heard(&mut g, EventKind::Explodes, 10.0 * METRE, 0.0).0);

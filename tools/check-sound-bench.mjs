@@ -101,4 +101,23 @@ for (const [name, x, m] of tails) {
   if (stays > 0.08) bad++;
   console.log(`${stays > 0.08 ? 'FAIL' : 'PASS'} ${name}: pitches that stay in the tail ${stays.toFixed(2)} (0.08 at most)`);
 }
+// A round that goes past: its crack is heard before the shot, the sooner the farther the gun, as loud as that or louder from 100 m on; and close by a shot has less echo than from far off.
+for (const [gun, speed, m] of [['rifle', 840, 100], ['rifle', 840, 400], ['ak', 715, 100], ['ak', 715, 300]]) {
+  const f = (aside) => play(`seconds 3\nland 1 0 0 0 0\nhush 5\nanswered 1\nwind 0\nshot ${gun} 0.5 ${m} 0${aside}\n`), s = f(' 1');
+  const top = (from, to) => { let v = 0; for (let i = Math.round(from * 44100) * 2; i < Math.round(to * 44100) * 2; i++) v = Math.max(v, Math.abs(s[i])); return v; };
+  let on = 0;
+  while (on < s.length && Math.abs(s[on]) < 1000) on++;
+  const came = on / 2 / 44100 - 0.5, thump = m / 342, least = m / speed, crack = top(0.5, 0.5 + thump - 0.02), shot = top(0.5 + thump, 0.5 + thump + 0.2);
+  const quiet = f(''); // fired elsewhere: nothing before the shot
+  const none = quiet.slice(0, Math.round((0.5 + thump - 0.02) * 44100) * 2).every((v) => Math.abs(v) < 200);
+  const ok = came > least - 0.02 && came < least * 1.35 + 0.02 && came < thump - 0.05 && crack > shot && none;
+  if (!ok) bad++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${gun} from ${m} m, 1 m past the ear: the crack after ${came.toFixed(2)} s, the shot after ${thump.toFixed(2)}; the crack ${(20 * Math.log10(crack / shot)).toFixed(0)} dB higher`);
+}
+{
+  const echo = (m) => { const land = 'land 1 0 0 0 0', s = shot('ak', m, land, LOUD[4]), dry = shot('ak', m, land, 0); return dB(energy(s.map((v, i) => v - dry[i]))) - dB(energy(dry)); };
+  const [near, far] = [echo(15), echo(200)], ok = near < far - 4;
+  if (!ok) bad++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} the echo is ${(-near).toFixed(1)} dB under a shot from 15 m, ${(-far).toFixed(1)} under one from 200 m`);
+}
 process.exit(bad ? 1 : 0);

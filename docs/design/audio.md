@@ -246,6 +246,18 @@ direct sound fell by 6 dB (free field: 16), its tail by 1, for the farther a sho
   and 500 to 1500 m), and tails of their own for forest, houses, meadows, trees and rooms, mixed by what is about. Shot and tail each fall off by a curve named after the inverse square down to nothing at the end of their range (1500 to 3000 m), and each goes through a low-pass that closes with distance.
 - **Not known:** how much of what comes back is left with distance in the open; no measurement was found. That trees make the tail longer the farther the source is, was (Kaneko and Gamper, MMSP 2021).
 
+**Close by** the land does not answer louder the nearer the gun is: what gives it back is as far from the gun as from the ear (`Loud::land`, 60 m). The owner, of the second film: "the nearby sample sounds a little too 'wet'". The echo of a shot from 15 m went down by 4.7 dB, from 120 m on nothing changed. In a
+room, whose walls are near, it is as it was.
+
+**A round that goes past** (the owner, 28 December 2026: "we should also have the 'bullet crackle' if you're the one who's getting shot at"). `ballistics::past` says what an ear hears of one, `Once::goes_past` rings it, `sounds/crack.patch` is the sound.
+
+- **Crack, then gun.** What is faster than sound drags a shock behind it, which is heard only by those it has flown past: so not behind the gun or beside it. It comes from the piece of its way a little before the place where it is nearest. How long after it the gun is heard says how far off that is: a rifle 100 m off 0.13 s and 0.29 s after the shot,
+  400 m off 0.58 and 1.17. For this the gun is heard as late as sound takes also from nearer than 60 m.
+- **At its true speed,** not the one it is seen to fly with: with Advanced Ballistics that is a third ([aiming.md](aiming.md)), slower than sound, and the gun would be heard before its round. So with it the crack is heard before the round is there: from 100 m by a quarter of a second.
+- **Slower than sound,** as a pistol's or a shotgun's round after some 20 m: it hums, within 6 m of the ear.
+- **Not** what a hill, a wall or a tree has stopped, nor what goes by more than 60 m off. At most eight at once. The player's own are not asked for.
+- **To hear it:** the console's `shot GUN METRES ASIDE`, the page ("Past you"), `world/scenes/under-fire.scene`. Checked by `survivalcheck blastsounds` (who hears one, and who not) and `check-sound-bench.mjs` (when, and how loud).
+
 **To compare by ear:** `bash tools/wsl.sh tools/build-sound-bench.sh` makes `build/sound-bench/index.html`, a page with the mixer, the patches and these rules in it: gun, distance, place, two versions A and B that one flips between as they play, a slider for each number of `LOUD`, a blind
 test, a slot for a recording of one's own. What it plays is what the game plays (`node tools/check-sound-bench.mjs`: the same samples as the native build). Numbers the owner settles on go into `mix::LOUD` and `mix::HUSH`, and the page's `NEW`.
 
@@ -254,8 +266,7 @@ sound takes, or is not 10 dB(A) over the wind. (Until 28 December 2026 its windo
 
 **Only what is heard.** How far zombies and people in the game hear a shot is a rule of the game and has not changed.
 
-**Not yet:** hills between the shot and the ear, wind that carries a sound or takes it away, the crack of a round that goes past, engines from far off, and shots of others on a server, which it does not tell of.
-The crack waits for a decision: with Advanced Ballistics a round flies at a third of its real speed ([aiming.md](aiming.md)), a rifle's at 280 m/s, slower than sound. So the shot is heard before its round arrives, where in truth the crack comes first and the shot after it.
+**Not yet:** hills between the shot and the ear, wind that carries a sound or takes it away, engines from far off, and shots of others on a server, which it does not tell of.
 
 ## Traced sound: what the real walls give back
 
