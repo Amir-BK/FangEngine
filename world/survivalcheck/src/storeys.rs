@@ -357,7 +357,7 @@ fn within(c: &mut Check, g: &mut Game, x: f64, y: f64) {
         }
     }
     g.world.blocks.settle();
-    let (mid, rim) = (g.world.stand(x, y, 1.0e6), g.world.stand(x + 58.0, y, 1.0e6));
+    let (mid, rim) = (g.world.stand(x, y, 1.0e6), g.world.stand(x, y + 58.0, 1.0e6));
     c.line(!bare && mid > rim + 8.0 && g.world.sheltered(x, y, z + 20.0) && g.world.indoors(x, y, z + 20.0), &format!("a pitched roof rises to its middle by itself ({:.0} over its edge), and under it one is indoors, with a window as in any house", mid - rim));
     let mut out = Batch::new();
     g.world.blocks.list.iter().for_each(|b| worldlib::frames::draw_ghost(b, g.ox, g.oy, &mut out));

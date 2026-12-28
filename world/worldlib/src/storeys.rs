@@ -148,14 +148,17 @@ impl Blocks {
         if !self.roofed {
             return;
         }
-        let mut changed = false;
+        let mut changed = self.crown();
         for i in 0..self.list.len() {
             let b = self.list[i];
             if b.framed() && kind_of(&b) == ROOF {
-                let mut hid = 0;
-                for (k, (u, v)) in [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)].iter().enumerate() {
-                    hid |= self.inside_by(&b, *u, *v) << (2 * k);
-                }
+                let hid = b.gable_corners().unwrap_or_else(|| {
+                    let mut hid = 0;
+                    for (k, (u, v)) in [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)].iter().enumerate() {
+                        hid |= self.inside_by(&b, *u, *v) << (2 * k);
+                    }
+                    hid
+                });
                 changed = changed || hid != b.hid;
                 self.list[i].hid = hid;
             }

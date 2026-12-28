@@ -216,6 +216,7 @@ pub mod survive_camp; // what stands in the world of one's own making, and is us
 pub mod survive_fortify;
 pub mod survive_raise;
 pub mod storeys;
+pub mod gables; // and the shape of its roof
 pub mod splinters; // and what is seen and heard of it when they do (felled.rs)
 pub mod survive_debris;
 pub mod survive_haunt;
