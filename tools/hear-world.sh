@@ -135,6 +135,7 @@ for r in $ran; do
     hands) heard build/hear/world-$r.log "search started,used,dropped,picked up,dry,swing,shot,reload,reloaded" || status=1 ;;
     rain|wind|thunder) weathered $r || status=1 ;;
     far) awk '
+        { gsub(/\[game\] */, "") } # (snapshot.mjs puts it where a piece of the output begins, in the middle of a line too)
         /^begins=/ { split($2, e, "="); split($3, b, "="); over[++k] = e[2] - b[2]; next }
         /event at/ && /npc shot|explodes/ { match($0, /at [0-9.]+/); at[++n] = substr($0, RSTART + 3, RLENGTH - 3) + 0 }
         /once at/ && /(gun|report|blast)\// { match($0, /at [0-9.]+/); came[++m] = substr($0, RSTART + 3, RLENGTH - 3) + 0; match($0, /gain [0-9.]+/); gain[m] = substr($0, RSTART + 5, RLENGTH - 5) + 0; match($0, /(gun|report|blast)\/[a-z_]+/); name[m] = substr($0, RSTART, RLENGTH) }
