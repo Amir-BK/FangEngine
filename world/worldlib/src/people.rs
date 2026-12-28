@@ -8,7 +8,7 @@
 use fang::anim::Skeleton;
 use fang::batch::MAT_PLAIN;
 use crate::mats::{MAT_CLOTH, MAT_SHEEN, MAT_SKIN};
-use fang::math::{cos, sin, Vec3, PI};
+use fang::math::Vec3;
 use fang::skin::SoftMesh;
 
 use crate::planar;
