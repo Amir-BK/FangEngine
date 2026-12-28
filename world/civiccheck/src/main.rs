@@ -45,6 +45,13 @@ use worldlib::town::{openable_lots, organic_spec_of, HouseSpec};
 const PLANS: usize = 5 + SEEDS.len(); // density to kinds, and the farms of each seed
 const PARTS: usize = PLANS + SEEDS.len() + 3; // the plans; the lodge and the places of each seed; the towns of the grid; the organic ones; the country's sites
 
+// Every door as it was made: shut, and to be worked.
+fn shut_doors() -> Doors {
+    let mut doors = Doors::none();
+    doors.worked = true;
+    doors
+}
+
 // What the far view draws of a site (outposts::pieces) must be in the site's own chunks, vertex for vertex, and be there at all.
 fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
     let pal = Pal::new();
@@ -231,7 +238,7 @@ fn layouts(seed: &Seed) -> bool {
                     // the bales and posts, in the plan's places
                     walls.extend(barn::standing(&s).iter().map(|q| rect(q.a0 + w * 0.5, q.f0 + d * 0.5, q.a1 + w * 0.5, q.f1 + d * 0.5)));
                 }
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &shut_doors());
                 let mut wrong = holes(&walk, &slot.plan);
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
@@ -308,7 +315,7 @@ fn flat_layouts(seed: &Seed) -> bool {
                 lots += 1;
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &shut_doors());
                 let mut wrong = holes(&walk, &slot.plan);
                 if !fits(&s, &slot.plan) || walk.stairs.len() != 3 || walk.stairs.iter().filter(|f| f.hung).count() != 2 {
                     wrong = format!("{} flights, or the plan does not fit", walk.stairs.len());
@@ -645,8 +652,7 @@ fn check(seed: &Seed, cache: &mut Cache, s: &HouseSpec, x: i32, y: i32) -> bool 
     }
     let mut pal = Pal::new();
     pal.rich = true;
-    let mut doors = Doors::none();
-    doors.worked = true;
+    let doors = shut_doors();
     let mut plans = Vec::new();
     plans.push(slot);
     let mut others = Vec::new();
