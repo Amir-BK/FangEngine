@@ -111,7 +111,7 @@ pub struct Fight {
     pub slung: Vec<InHand>, // the long guns on the back, as they are drawn (slung.rs)
     pub unseen: bool, // the camera is squeezed against the player's back, who is not drawn then (look.frag): nor is what the hand holds
     pub soft: bool, // the flash of a shot is drawn as a soft glow (worldvk's shotdraw.rs), not as the star here
-    left: [f64; 3], // from the player to where the last shot left that was fired with no gun drawn: out of a car window, or with the camera at his back (drawing only)
+    left: [f64; 3], // from the player to where the last shot left: its flash is there while no gun is drawn, in a car or with the camera at the player's back (drawing only)
     last: u8, // the weapon of the step before
     blend: StanceBlend,
 }
@@ -610,11 +610,10 @@ impl Survival {
                 // (with the camera at the player's back no gun is drawn: it leaves where the muzzle would be)
                 let c = s.aim.chest;
                 let far = FIST_AHEAD + survive_held::muzzle(w).0 as f64;
-                let m = [c[0] + dir[0] * far, c[1] + dir[1] * far, c[2] + dir[2] * far];
-                self.fight.left = [m[0] - px, m[1] - py, m[2] - self.player.z];
-                m
+                [c[0] + dir[0] * far, c[1] + dir[1] * far, c[2] + dir[2] * far]
             }
         };
+        self.fight.left = [muzzle[0] - px, muzzle[1] - py, muzzle[2] - self.player.z];
         let yaw = atan2(dir[1] as f32, dir[0] as f32) as f64;
         let pitch = atan2(dir[2] as f32, (dir[0] * dir[0] + dir[1] * dir[1]).sqrt() as f32) as f64;
         let off = (self.fight.rng.next_f32() as f64).sqrt() * cone;
@@ -902,7 +901,7 @@ impl Survival {
         let age = self.fight.shot;
         match self.fight.held {
             Some(h) if h.weapon == w && !self.fight.unseen && !self.sights.scoped() => Some(MuzzleFlash { weapon: w, at: h.muzzle(), forward: h.forward.normalized(), age: age, sights: self.sights.view }),
-            None => {
+            None if !self.sights.scoped() => {
                 let o = self.fight.left;
                 let at = [self.player.x + o[0], self.player.y + o[1], self.player.z + o[2]];
                 Some(MuzzleFlash { weapon: w, at: at, forward: Vec3::new(o[0] as f32, 0.0, o[1] as f32).normalized(), age: age, sights: self.player.on_foot })
