@@ -2,7 +2,7 @@
 // plans it as it was and E puts it back; at what is whole, at a hole with a cube in it and at what was taken down by hand T is for the cubes
 // as ever; nothing is lost or made; and in hardcore T at a hole does what it did.
 
-use fang::host::{BUTTON_RIGHT, KEY_E, KEY_T};
+use fang::host::{BUTTON_RIGHT, KEY_E, KEY_RESTART, KEY_T};
 use survival::building::SIDE;
 use survival::framing::{self, DOORWAY, FLIGHT, FLOOR, HUNG, PLATED, ROOF, WALL, WINDOW};
 use survival::item;
@@ -328,6 +328,83 @@ fn overhead(c: &mut Check, x: f64, y: f64) {
     c.line(tried > 0 && back == tried && said == Some("put the roof back"), &format!("a panel of a roof with gables comes back from below, with its metal and in the shape it had ({} of {}, {:?})", back, tried, said));
 }
 
+// What was broken is kept with the base: after the game was closed, and in the next life.
+fn later(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(ARCADE);
+    let _ = hut(&mut g, x, y, 3, HUNG, 2);
+    stand_at(&mut g, x, y, 1.0e6, 1.0, 0.0);
+    let find = |g: &Game, kind: u8, dx: f64, dy: f64| g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == kind && (b.x - x - dx).abs() < 1.0 && (b.y - y - dy).abs() < 1.0).copied();
+    let (wall, door, window) = match (find(&g, WALL, 0.0, 60.0), find(&g, DOORWAY, 60.0, 0.0), find(&g, WINDOW, -60.0, 0.0)) {
+        (Some(a), Some(b), Some(d)) => (a, b, d),
+        _ => return c.line(false, "a hut to mend later"),
+    };
+    let lines = |t: &str| t.lines().filter(|l| l.starts_with("broken ")).count();
+    let before_it = lines(&g.kept());
+    wear(&mut g, &wall, 0);
+    wear(&mut g, &door, 1);
+    wear(&mut g, &window, 0);
+    survival_mut(&mut g).loot.ground.clear();
+    calm(&mut g, 0, 0, 0.0, 2);
+    let text = g.kept();
+    let mut h = begin(ARCADE);
+    let _ = h.take_kept(&text);
+    let same = h.kept() == text && h.fingerprint() != begin(ARCADE).fingerprint();
+    c.line(before_it == 0 && lines(&text) == 3 && same, &format!("three broken pieces are in the text of a base, and come out of it the same ({} lines)", lines(&text)));
+    let all = |g: &mut Game| -> usize {
+        let mut good = 0;
+        for b in [wall, door, window].iter() {
+            give(g, 8, 20, 4, 2);
+            let _ = mend(g, b, x, y);
+            good += at(g, b).map_or(false, |p| framing::kind_of(p.kind) == framing::kind_of(b.kind) && p.kind >= b.kind) as usize;
+        }
+        good
+    };
+    stand_at(&mut h, x, y, 1.0e6, 1.0, 0.0);
+    let good = all(&mut h);
+    c.line(good == 3 && lines(&h.kept()) == 0, &format!("after the game was closed T mends them as they were ({} of 3), and then nothing of it is kept", good));
+    // the next life, and the one after it
+    let mut n = Vec::new();
+    for _k in 0..2 {
+        survival_mut(&mut g).dead = true;
+        calm(&mut g, KEY_RESTART, 0, 0.0, 1);
+        calm(&mut g, 0, 0, 0.0, 60);
+        n.push(survival(&g).raise.lost.len());
+    }
+    let s = survival_mut(&mut g);
+    s.foes.nobody = true;
+    // (a new life has no pack, and wood does not go into pockets)
+    s.bag.clear();
+    s.bag.add(item::TACTICAL_PACK, 1);
+    stand_at(&mut g, x, y, 1.0e6, 1.0, 0.0);
+    let good = all(&mut g);
+    c.line(n == [3, 3] && good == 3, &format!("and so it does in the next lives ({:?} remembered, {} of 3)", n, good));
+    // lines that make no sense, and one of a piece that stands there whole
+    let first = text.lines().next().unwrap_or("").to_string();
+    let block = text.lines().find(|l| l.starts_with("block ")).unwrap_or("").to_string();
+    let stands = block.replacen("block ", "broken ", 1);
+    let mut bad = format!("{}\n{}\n{}\n", first, block, stands);
+    for l in ["broken", "broken 1 0 0 1 0 0 0 0 0 1", "broken 16 0 0 1 0 0 0 0 0 1", "broken 200 0 0 1 0 0 0 0 0 1", "broken 17 nan 0 1 0 0 0 0 0 1", "broken 17 0 0 5 5 0 0 0 0 1", "broken 17 0 0 1 0 0"] {
+        bad.push_str(l);
+        bad.push('\n');
+    }
+    let mut h = begin(ARCADE);
+    let took = h.take_kept(&bad);
+    c.line(took == 1 && survival(&h).raise.lost.is_empty(), &format!("a line that makes no sense, or that is of a piece which stands there whole, is passed over ({} left)", survival(&h).raise.lost.len()));
+    // no more than are remembered
+    let mut many = format!("{}\n{}\n", first, block);
+    for k in 0..400 {
+        many.push_str(&format!("broken {} {} {} 1 0 0 0 0 0 1\n", framing::code(WALL, 2), 40 * k, 0));
+    }
+    let mut h = begin(ARCADE);
+    let _ = h.take_kept(&many);
+    c.line(survival(&h).raise.lost.len() == 240, &format!("and of too many the last 240 are taken ({})", survival(&h).raise.lost.len()));
+    // hardcore writes none
+    let mut g = begin(HARDCORE);
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    wear(&mut g, &wall, 0);
+    c.line(!g.world.blocks.list.is_empty() && lines(&g.kept()) == 0, "a base of hardcore is written as before");
+}
+
 // In hardcore nothing changes: T at a hole begins to plan.
 fn hardcore(c: &mut Check, x: f64, y: f64) {
     let mut g = begin(HARDCORE);
@@ -355,5 +432,6 @@ pub fn run(c: &mut Check) {
     begun(c, x, y);
     upstairs(c, x, y);
     overhead(c, x, y);
+    later(c, x, y);
     hardcore(c, x, y);
 }

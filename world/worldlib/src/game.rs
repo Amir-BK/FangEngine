@@ -625,6 +625,8 @@ impl Game {
                 for b in old.craft.blueprints.iter() {
                     s.craft.put_blueprint(*b);
                 }
+                // and what is broken of a house of one's own can be mended still
+                s.mend_again(&self.world.blocks, &old.raise.lost);
             }
             if old.dead && self.mode.mercy {
                 // who has died once knows the start: something to fight with, and the dark is close

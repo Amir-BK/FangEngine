@@ -9,6 +9,7 @@
 //   block KIND X Y UX UY Z FOOT TURN OVER LEFT              a cube, or a piece of a house of one's own (survival::framing),
 //   frame KIND X Y UX UY Z FOOT TURN OVER LEFT FED FED FED PROGRESS
 //                                                           and what was brought to the plan of one, or of its next stage
+//   broken KIND X Y UX UY Z FOOT TURN OVER LEFT             a piece of such a house as it was before it was broken (survive_mend.rs)
 //   door LOTX LOTY N FRONT OPEN HP BARRED MENDS
 //   wall LOTX LOTY FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LEFT
 //   fort LOTX LOTY KIND FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LOW STAGE HP WHOLE PLANNED FED FED FED PROGRESS ON X Y Z
@@ -515,6 +516,10 @@ impl Game {
             }
         }
         if let Some(v) = &self.survival {
+            // (T mends only where it is for the cubes otherwise)
+            for b in v.raise.lost.iter().filter(|_b| v.mode.voxel_build) {
+                s.push_str(&format!("broken {}\n", block_text(b)));
+            }
             for p in v.craft.props.iter() {
                 // (its age in steps, or the file would be written again and again for a fire that burns)
                 s.push_str(&format!("prop {} {} {} {} {} {} {} {}\n", p.kind, p.x, p.y, p.z, p.yaw, (p.age / AGES).floor() * AGES, p.hp, bit(p.on)));
@@ -556,6 +561,7 @@ impl Game {
     pub fn take_kept(&mut self, text: &str) -> usize {
         let mut blocks: Vec<Built> = Vec::new();
         let mut frames: Vec<Plan> = Vec::new();
+        let mut broken: Vec<Built> = Vec::new();
         let mut doors: Vec<DoorRecord> = Vec::new();
         let mut walls: Vec<WallHole> = Vec::new();
         let mut roofs: Vec<RoofHole> = Vec::new();
@@ -590,6 +596,7 @@ impl Game {
             match word {
                 "block" => blocks.extend(block_of(&mut w)),
                 "frame" => frames.extend(frame_of(&mut w)),
+                "broken" => broken.extend(block_of(&mut w)),
                 "door" => doors.extend(door_of(&mut w)),
                 "wall" => walls.extend(wall_of(&mut w)),
                 "roof" => roofs.extend(hole_of(&mut w)),
@@ -671,6 +678,7 @@ impl Game {
             }
         }
         if let Some(v) = self.survival.as_mut() {
+            v.mend_again(&self.world.blocks, &broken);
             for g in lying {
                 let _ = v.loot.lay(g.x, g.y, g.z, g.stack, g.cargo);
             }

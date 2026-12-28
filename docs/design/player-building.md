@@ -397,6 +397,7 @@ In arcade T is for the cubes, so a house of one's own could be mended only by wa
 - **From as far off as cubes are put** (3.9 m), not only from where one works at it: to plan costs nothing, and to build it one steps closer. A cube that stands before the hole keeps T for the cubes.
 - **As it was:** what has been broken off is remembered, whoever did it, fire and one's own blows included. So a wall that had metal gets its metal back, with one more T.
 - **Everywhere else T is for the cubes,** also at a piece that is whole and at a hole with a cube in it. So T does not put metal on a plank wall that never had any.
-- **Not remembered:** what one took down by hand, and anything once the game is closed (nothing new in `fang-base.txt`): a hole from an earlier game is closed by way of the list beside the bag, as before. After that T still goes on with studs that have no planks, and with a doorway that has no door.
+- **For how long:** until it is mended. It is kept with the base, one line `broken` for each piece in `fang-base.txt` (`keep.rs`), so T mends it after the game was closed and in the next life too. A build that does not know the line passes over it. At most 240 pieces, the last ones; with the last piece of a house gone nothing is remembered. In hardcore nothing is written.
+- **Not remembered:** what one took down by hand, and what was broken before the line was there. At such places T still goes on with studs that have no planks, and with a doorway that has no door.
 - A piece that is only worn, with all its stages still on it, cannot be mended, as in hardcore.
 - Hardcore is as it was, and so are town houses in arcade: their boards and patches are still in the list beside the bag.

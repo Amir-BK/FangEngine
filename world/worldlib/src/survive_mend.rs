@@ -1,8 +1,8 @@
 // survive_mend - mending a house of one's own where T is for the cubes (Voxel Build Mode, so in arcade; docs/design/player-building.md): what
 // has been broken off it is remembered, and T at such a piece, or at the hole it left, plans the next stage of it as it was. T anywhere else
-// takes the hands to the cubes as ever. What is planned, brought and hammered is survive_raise.rs's. It is remembered for as long as the
-// game runs and is not saved; without it T still goes on with what has begun: studs without planks, a doorway without its door. Ours, not
-// ZombieGame's.
+// takes the hands to the cubes as ever. What is planned, brought and hammered is survive_raise.rs's. It is kept with the base, for the next
+// life and for when the game is started again (keep.rs); without it T still goes on with what has begun: studs without planks, a doorway
+// without its door. Ours, not ZombieGame's.
 
 use fang::math::{cos, sin};
 use survival::framing::{self, DOORWAY, HUNG, PLATED, ROOF, WALL, WINDOW};
@@ -78,6 +78,23 @@ impl Survival {
     // It was taken down by hand: that is no harm to mend.
     pub(crate) fn mend_forget(&mut self, b: &Built) {
         self.raise.lost.retain(|o| !same_place(o, b));
+    }
+
+    // What was broken before, in another life or an earlier game, in a world whose pieces stand again. What makes no sense is passed over.
+    pub(crate) fn mend_again(&mut self, blocks: &Blocks, broken: &Vec<Built>) {
+        for b in broken.iter() {
+            let (kind, count) = (kind_of(b), stage_of(b));
+            if !b.framed() || count == 0 || count > if kind == DOORWAY { HUNG } else { framing::stages(kind) } {
+                continue;
+            }
+            self.mend_note(b, 0);
+            if let Some(i) = blocks.at(b.x, b.y, b.z) {
+                let stands = blocks.list[i];
+                if stands.framed() {
+                    self.mend_done(&stands);
+                }
+            }
+        }
     }
 
     // What T would begin at this place, which nothing stands at any more; None: something is in the way, or it is planned.
