@@ -265,17 +265,24 @@ def woman():
 def w_back_hair(p):
     """back curtain & ponytail: smoothly blends Head -> HairBack0 -> HairBack1 -> HairBack2"""
     y=p[1]
-    if y>156: return ('Head','HairBack0',0.)
-    if y>147: return ('Head','HairBack0',ss(156,147,y))
-    if y>137: return ('HairBack0','HairBack1',ss(147,137,y))
-    return ('HairBack1','HairBack2',ss(137,128,y))
+    if y>154: return ('Head','HairBack0',0.)
+    if y>145: return ('Head','HairBack0',ss(154,145,y))
+    if y>136: return ('HairBack0','HairBack1',ss(145,136,y))
+    return ('HairBack1','HairBack2',ss(136,128,y))
+def w_curtain(p):
+    """inner hair curtain: gentler Head -> HairBack0 -> HairBack1 blend so the whole sheet moves cohesively"""
+    y=p[1]
+    if y>154: return ('Head','HairBack0',0.)
+    if y>145: return ('Head','HairBack0',ss(154,145,y))
+    return ('HairBack0','HairBack1',.65*ss(145,134,y))
 def w_side_hair(p):
     s='Left' if p[0]>=0 else 'Right'; y=p[1]
-    if y>147: return ('Head','Hair'+s+'0',ss(158,147,y))
-    return ('Hair'+s+'0','Hair'+s+'1',ss(147,134,y))
+    if y>154: return ('Head','Hair'+s+'0',0.)
+    if y>144: return ('Head','Hair'+s+'0',ss(154,144,y))
+    return ('Hair'+s+'0','Hair'+s+'1',ss(144,134,y))
 def w_front_hair(p):
     s='L' if p[0]>=0 else 'R'
-    return ('Head','HairFront'+s,ss(162,149,p[1]))
+    return ('Head','HairFront'+s,.65*ss(158,148,p[1]))
 def w_long(p):
     """hair that hangs down follows Head -> back/side/front spring-bone chains"""
     if p[2]<-3.5 or abs(p[0])<5.5: return w_back_hair(p)
@@ -296,15 +303,23 @@ def cut(name,V,hs):
     elif name=='long':
         hair(F,V,grow=1.5,locks=False,parted=1)
         # locks from the parting down past the shoulders, before and behind the ears
+        # each lock uses ONE consistent chain weight chosen by its root so locks never tear or cross-clip mid-strand
         for s in (1,-1):
             for a,b,w in (((5.4,20.8,4.6),(9.5,5.0,4.6),2.2),((7.6,16.0,3.6),(9.2,-7.5,4.2),2.1),((8.6,14.6,.4),(10.6,-9.5,2.4),2.5),((8.8,14.4,-3.0),(10.6,-10.5,-2.4),2.8),((7.6,14.4,-6.4),(8.4,-11.5,-7.6),3.0),((4.2,14.6,-9.4),(4.6,-12.6,-10.8),3.2),((6.6,19.0,-6.4),(9.0,3.0,-8.2),2.8),((3.2,20.4,-8.6),(4.0,4.0,-12.0),3.0)):
-                a,b=np.array(a),np.array(b)+rng.uniform(-.5,.5,3); m=np.array((s,1,1)); lock(F,a*m,b*m,w*1.12,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1+rng.uniform(-.05,.05),.8,w_long,.62)
-        lock(F,(0,15.0,-10.4),(.6,-13.2,-11.6),3.2,(0,0,-1),'hair',.97,1.,w_long,.6)
-        # what is under them, so that nothing shows through
-        c=np.array((0,0,-1.6)); R=[[c+np.array((rx*np.sin(np.radians(a)),y,rz*np.cos(np.radians(a)))) for a in range(74,287,30)] for y,rx,rz in ((14,8.9,9.0),(6,8.9,9.2),(-2,8.8,9.0),(-9,8.6,8.8))]
+                a,b=np.array(a,float),np.array(b,float)+rng.uniform(-.5,.5,3)
+                if a[2]<=-5.0:
+                    wf=w_back_hair
+                    if b[1]<0: b[2]-=1.8
+                else:
+                    wf=w_side_hair
+                    if b[1]<0: b[0]+=0.6
+                m=np.array((s,1,1)); lock(F,a*m,b*m,w*1.12,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1+rng.uniform(-.05,.05),.8,wf,.62)
+        lock(F,(0,15.0,-10.4),(.6,-13.2,-13.4),3.2,(0,0,-1),'hair',.97,1.,w_back_hair,.6)
+        # what is under them, so that nothing shows through (one cohesive sheet, pushed back on lower rows to clear neck/collar)
+        R=[[np.array((0,0,-2.4 if y<=0 else -1.6))+np.array((rx*np.sin(np.radians(a)),y,rz*np.cos(np.radians(a)))) for a in range(74,287,30)] for y,rx,rz in ((14,8.9,9.0),(6,8.9,9.2),(-2,8.8,9.0),(-9,8.6,8.8))]
         for i in range(3):
             for k in range(7):
-                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-1.6)),w_long,.86)
+                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-2.0)),w_curtain,.86)
     elif name=='bun':
         hair(F,V,grow=1.3,locks=False,parted=1)
         for s in (1,-1):   # swept back from the parting in broad strands
@@ -371,13 +386,14 @@ def cut(name,V,hs):
                 ((3.4,15.6,-9.6),(3.8,-0.8,-10.6),3.1),
             ):
                 a,b=np.array(a),np.array(b); m=np.array((s,1,1))
-                lock(F,a*m,b*m,w,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1.0+rng.uniform(-.04,.04),.82,w_long,.55)
+                wf=w_back_hair if a[2]<=-5.0 else w_side_hair
+                lock(F,a*m,b*m,w,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1.0+rng.uniform(-.04,.04),.82,wf,.55)
         lock(F,(0,15.2,-10.4),(.3,-0.8,-11.0),3.2,(0,0,-1),'hair',.96,.95,w_back_hair,.58)
         # inner curtain so no neck gaps show through from below
         c=np.array((0,0,-1.4)); R=[[c+np.array((rx*np.sin(np.radians(a)),y,rz*np.cos(np.radians(a)))) for a in range(72,289,27)] for y,rx,rz in ((14,8.9,9.0),(7,9.4,9.4),(0,8.7,8.8))]
         for i in range(2):
             for k in range(8):
-                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-1.4)),w_long,.82)
+                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-1.4)),w_curtain,.82)
         # soft swept bangs across brow (proud of forehead plane to avoid clipping)
         for a,b,w in (((1.8,20.8,8.2),(-4.4,15.2,10.5),1.9),((-1.2,21.0,8.4),(4.6,15.9,10.3),1.7)):
             lock(F,a,b,w,(0,.35,1.),'hair',1.03,.95,w_front_hair,.45)
