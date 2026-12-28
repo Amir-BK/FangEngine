@@ -5,6 +5,7 @@
 pub mod land;
 pub mod mix;
 pub mod patch;
+pub mod tail;
 pub mod voice;
 pub mod wav;
 

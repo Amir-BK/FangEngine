@@ -2,11 +2,11 @@
 // One for the whole mixer, however many sounds ring in it: each voice says how much of it goes in (Spot::wet), and the game says how much
 // of each kind of place is about (Land). It is worked out only while something rings in it, so that without it every sample is as it was.
 // Where the walls round the ear are known (Traced: rays have found what they give back), that takes the place of the house walls and the room made up here.
-// The rest is a feedback delay network, sixteen delay lines that feed one another through a matrix (Jot's design): one for what walls give back and one with
-// longer lines out of doors. Too few or too short lines ring at single tones, and that sounds like metal.
+// The rest is noise that fades (tail.rs). It begins at once and only ever gets fainter: what comes back late and loud is heard as a swelling, not as a place.
 
-use fang::math::{exp2, sin, TWO_PI};
+use fang::math::{exp2, TWO_PI};
 
+use crate::tail::{Fade, Tail, FADES, HOP, SILENT};
 use crate::{BLOCK, RATE};
 
 const LOG2_E: f32 = 1.44269504;
@@ -61,19 +61,8 @@ const LIFT_REST: f32 = 1.8;
 const FADE: f32 = 0.18; // seconds from one look to the next
 
 const LINE: usize = 1 << 17; // samples: the longest echo is within 2.9 s
-const WAY: usize = 1 << 13; // samples: the longest line of the network and of the smearing
-const MANY: usize = 16;
-// Between walls. All of them together are over half a second: that many tones lie so close that none is heard by itself.
-const IN: [usize; MANY] = [701, 787, 883, 991, 1117, 1249, 1409, 1579, 1777, 1987, 2237, 2503, 2819, 3163, 3557, 3989];
-const OUT: [usize; MANY] = [1301, 1439, 1601, 1777, 1973, 2179, 2423, 2687, 2971, 3307, 3659, 4057, 4507, 4999, 5557, 6151]; // out of doors
-// Signs, a bit for each line: such that neither side is a row of the matrix (it would play one line's copy by itself), and the two have nothing in common.
-const LEFT: u32 = 0x7888;
-const RIGHT: u32 = 0xC60A;
-const DRIFT: f32 = 7.0; // samples: each line grows and shrinks by this, slowly, so that no tone stays where it is
-const SPREAD: [[usize; 4]; 2] = [[61, 107, 173, 271], [67, 113, 167, 283]]; // what goes in is spread out first, left and right apart
-const ROUGH: [[usize; 4]; 2] = [[29, 67, 109, 173], [31, 61, 127, 163]]; // and a wall is not smooth: its echo is no copy of the sound
-const SMEAR: [usize; 6] = [149, 263, 431, 677, 1013, 1499]; // a slope is no wall: what comes back from it is spread out
-const SMEARED: f32 = 0.5;
+const PULSES: usize = 14;
+const ROUGH: f32 = 0.0055; // seconds over which a wall spreads an echo: none is smooth
 const EASE: f32 = 0.35; // seconds in which the place changes round one who walks
 const STILL: f32 = 1.0e-6; // what is fainter than this is nothing
 const RINGS_ON: usize = 9 * RATE / BLOCK; // blocks without anything new after which all of it is over
@@ -86,12 +75,9 @@ struct Echo {
 
 struct Kind {
     echoes: Vec<Echo>,
-    hz: f32,     // what is left of their pitch
-    rest: f32,   // how loud the dense rest is,
-    after: usize, // samples after the sound,
-    long: f32,   // seconds until it is 60 dB down,
-    damp: f32,   // Hz: above this it is gone sooner
-    smear: bool,
+    pass: f32,  // what is left of their pitch
+    near: Fade, // and the dense rest: what is round one soon fades,
+    far: Fade,  // and the land farther off rolls on, fainter
 }
 
 fn echo(late: f32, gain: f32, side: f32) -> Echo {
@@ -99,31 +85,15 @@ fn echo(late: f32, gain: f32, side: f32) -> Echo {
 }
 
 fn kinds() -> Vec<Kind> {
-    let mut trunks: Vec<Echo> = Vec::new();
-    let mut n = 0x2545u32;
-    for i in 0..26 {
-        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
-        let a = ((n >> 16) as f32) / 65536.0;
-        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
-        let b = ((n >> 16) as f32) / 65536.0;
-        let late = 0.018 + 0.017 * ((i as f32) + a);
-        trunks.push(echo(late, 0.30 * exp2(-late * 6.0) * (if i % 2 == 0 { 1.0 } else { -1.0 }), 1.7 * b - 0.85));
-    }
-    let samples = |s: f32| -> usize { (s * (RATE as f32)) as usize };
+    let fade = |hz: f32, loud: f32, long: f32, half: f32| -> Fade { Fade { loud, after: 0.0, long, half, hz } };
+    let walls = vec![echo(0.046, 0.52, -0.7), echo(0.071, 0.44, 0.8), echo(0.118, 0.38, 0.3), echo(0.163, 0.30, -0.5), echo(0.247, 0.18, 0.7)];
+    let near = vec![echo(0.004, 0.42, -0.6), echo(0.007, 0.40, 0.7), echo(0.011, 0.34, 0.1), echo(0.017, 0.28, -0.8), echo(0.023, 0.24, 0.5)];
     vec![
-        Kind { echoes: vec![echo(0.09, 0.20, -0.3), echo(0.31, 0.16, 0.5), echo(0.74, 0.10, -0.6)], hz: 900.0, rest: 0.16, after: samples(0.12), long: 1.6, damp: 900.0, smear: true },
-        Kind { echoes: trunks, hz: 3200.0, rest: 0.34, after: samples(0.05), long: 1.7, damp: 2600.0, smear: true },
-        Kind {
-            echoes: vec![echo(0.046, 0.52, -0.7), echo(0.071, 0.44, 0.8), echo(0.118, 0.38, 0.3), echo(0.163, 0.33, -0.5), echo(0.247, 0.27, 0.7), echo(0.352, 0.20, -0.8), echo(0.49, 0.13, 0.2)],
-            hz: 5200.0,
-            rest: 0.30,
-            after: samples(0.06),
-            long: 1.25,
-            damp: 3600.0,
-            smear: false,
-        },
-        Kind { echoes: vec![echo(0.42, 0.50, 0.6), echo(0.83, 0.42, -0.7), echo(1.31, 0.33, 0.2), echo(1.87, 0.24, -0.3), echo(2.55, 0.15, 0.8)], hz: 1500.0, rest: 0.42, after: samples(0.38), long: 3.6, damp: 1300.0, smear: true },
-        Kind { echoes: vec![echo(0.004, 0.42, -0.6), echo(0.007, 0.40, 0.7), echo(0.011, 0.34, 0.1), echo(0.017, 0.28, -0.8), echo(0.023, 0.24, 0.5)], hz: 6500.0, rest: 0.62, after: samples(0.008), long: 0.7, damp: 4200.0, smear: false },
+        Kind { echoes: Vec::new(), pass: 1.0, near: fade(1500.0, 0.80, 1.0, 1200.0), far: fade(900.0, 0.55, 3.5, 1000.0) },
+        Kind { echoes: Vec::new(), pass: 1.0, near: fade(3000.0, 0.55, 1.6, 3000.0), far: fade(1200.0, 0.50, 3.2, 1300.0) },
+        Kind { echoes: walls, pass: through(5200.0), near: fade(5200.0, 0.90, 1.3, 3500.0), far: fade(1500.0, 0.40, 3.0, 1500.0) },
+        Kind { echoes: Vec::new(), pass: 1.0, near: fade(2200.0, 0.40, 1.6, 2000.0), far: fade(1500.0, 1.10, 4.5, 1500.0) },
+        Kind { echoes: near, pass: through(6500.0), near: fade(6500.0, 1.00, 0.6, 3000.0), far: SILENT },
     ]
 }
 
@@ -132,146 +102,36 @@ fn through(hz: f32) -> f32 {
     1.0 - exp2(-LOG2_E * TWO_PI * hz / (RATE as f32))
 }
 
-// The dense rest: between walls or out of doors.
-struct Net {
-    of: [usize; MANY],
-    round: f32, // samples: `damp` is what one round of this length leaves,
-    adds: bool, // the longer it rings, the more it adds up to; else what goes in at 1 comes out about as loud on each side, however long
-    lines: Vec<Vec<f32>>,
-    low: [f32; MANY],
-    keep: [f32; MANY],
-    high: [f32; MANY], // the share of the highs that one round leaves
-    k: [f32; MANY],
-    late: [f32; MANY],  // how long each line is now, in samples,
-    more: [f32; MANY],  // and what it gains with each sample
-    phase: [f32; MANY], // 0 to 1: where its drift is
-    put: f32,
-    spread: [Smear; 2],
+// Spreads an echo off a wall over a few milliseconds: some copies, each fainter, this way up or that.
+struct Rough {
+    late: [usize; PULSES],
+    gain: [f32; PULSES],
+    line: [f32; 256],
 }
 
-impl Net {
-    fn new(of: [usize; MANY], round: f32, adds: bool, long: f32, damp: f32) -> Net {
-        let mut late = [0.0f32; MANY];
-        let mut phase = [0.0f32; MANY];
-        for i in 0..MANY {
-            late[i] = of[i] as f32;
-            phase[i] = ((i * 7) % MANY) as f32 / (MANY as f32);
+impl Rough {
+    fn new(seed: u32) -> Rough {
+        let mut r = Rough { late: [0; PULSES], gain: [0.0; PULSES], line: [0.0; 256] };
+        let mut n = seed;
+        let mut sum = 0.0f32;
+        for i in 0..PULSES {
+            n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+            let t = ((i as f32) + ((n >> 16) as f32) / 65536.0) / (PULSES as f32);
+            r.late[i] = if i == 0 { 0 } else { ((t * ROUGH * (RATE as f32)) as usize).min(255) };
+            r.gain[i] = exp2(-3.5 * t) * (if (n >> 9) & 1 == 0 || i == 0 { 1.0 } else { -1.0 });
+            sum += r.gain[i] * r.gain[i];
         }
-        let zero = [0.0f32; MANY];
-        let spread = [Smear::new(&SPREAD[0], SMEARED), Smear::new(&SPREAD[1], SMEARED)];
-        let mut r = Net { of, round, adds, lines: vec![vec![0.0f32; WAY]; MANY], low: zero, keep: zero, high: zero, k: zero, late, more: zero, phase, put: 0.0, spread };
-        r.set(long, damp);
+        for i in 0..PULSES {
+            r.gain[i] /= sum.sqrt();
+        }
         r
     }
 
-    // `long`: seconds until it is 60 dB down; `damp`: Hz.
-    fn set(&mut self, long: f32, damp: f32) {
-        let long = long.max(0.05);
-        for i in 0..MANY {
-            // A long line is gone through less often: each round takes more, so that all of them fade alike, at every pitch.
-            let share = (self.of[i] as f32) / self.round;
-            self.keep[i] = exp2(-9.965784 * (self.of[i] as f32) / ((RATE as f32) * long));
-            self.high[i] = exp2(-2.0 * share);
-            self.k[i] = through(damp / share.sqrt());
-        }
-        // what goes round adds up: the longer it rings, the less is put in
-        let mut mean = 0.0f32;
-        for i in 0..MANY {
-            mean += (self.of[i] as f32) / (MANY as f32);
-        }
-        let sum = |round: f32| -> f32 {
-            let g = exp2(-2.0 * 9.965784 * round / ((RATE as f32) * long));
-            g / (1.0 - g)
-        };
-        self.put = 0.5 * ((if self.adds { sum(self.round) } else { 1.0 }) / sum(mean)).sqrt();
-    }
-
-    // Once a block: where the lines drift to.
-    fn drift(&mut self) {
-        for i in 0..MANY {
-            let turns = 0.31 + 0.053 * (i as f32); // a second
-            self.phase[i] = (self.phase[i] + turns * (BLOCK as f32) / (RATE as f32)).fract();
-            let to = (self.of[i] as f32) + DRIFT * sin(self.phase[i] * TWO_PI);
-            self.more[i] = (to - self.late[i]) / (BLOCK as f32);
-        }
-    }
-
-    fn step(&mut self, at: usize, v: f32) -> (f32, f32) {
-        let sent = [self.spread[0].step(at, v * self.put, 0), self.spread[1].step(at, v * self.put, 0)];
-        let mut o = [0.0f32; MANY];
-        let (mut l, mut r) = (0.0f32, 0.0f32);
-        for i in 0..MANY {
-            self.late[i] += self.more[i];
-            let whole = self.late[i] as usize;
-            let part = self.late[i] - whole as f32;
-            let line = &self.lines[i];
-            let a = line[(at + 2 * WAY - whole) % WAY];
-            let b = line[(at + 2 * WAY - whole - 1) % WAY];
-            let x = a + (b - a) * part;
-            self.low[i] += (x - self.low[i]) * self.k[i];
-            o[i] = self.keep[i] * (self.high[i] * x + (1.0 - self.high[i]) * self.low[i]);
-            l += if (LEFT >> i) & 1 == 0 { o[i] } else { -o[i] };
-            r += if (RIGHT >> i) & 1 == 0 { o[i] } else { -o[i] };
-        }
-        // Everything goes everywhere (Hadamard's matrix, by sums and differences).
-        let mut half = 1;
-        while half < MANY {
-            for i in 0..MANY {
-                if i & half == 0 {
-                    let (a, b) = (o[i], o[i + half]);
-                    o[i] = a + b;
-                    o[i + half] = a - b;
-                }
-            }
-            half *= 2;
-        }
-        for i in 0..MANY {
-            let j = (i * 5 + 3) % MANY; // moved about: the matrix twice over would give each line itself back
-            self.lines[i][at % WAY] = 0.25 * o[j] + if (LEFT >> i) & 1 == 0 { sent[i & 1] } else { -sent[i & 1] };
-        }
-        (0.5 * l, 0.5 * r)
-    }
-
-    fn clear(&mut self) {
-        for l in self.lines.iter_mut() {
-            for v in l.iter_mut() {
-                *v = 0.0;
-            }
-        }
-        self.low = [0.0; MANY];
-        for s in self.spread.iter_mut() {
-            s.clear();
-        }
-    }
-}
-
-// Spreads a sharp sound out in time without colouring it.
-struct Smear {
-    of: Vec<usize>,
-    by: f32,
-    lines: Vec<Vec<f32>>,
-}
-
-impl Smear {
-    fn new(of: &[usize], by: f32) -> Smear {
-        Smear { of: of.to_vec(), by, lines: vec![vec![0.0f32; WAY]; of.len()] }
-    }
-
-    fn clear(&mut self) {
-        for l in self.lines.iter_mut() {
-            for v in l.iter_mut() {
-                *v = 0.0;
-            }
-        }
-    }
-
-    fn step(&mut self, at: usize, v: f32, more: usize) -> f32 {
-        let mut x = v;
-        for i in 0..self.of.len() {
-            let old = self.lines[i][(at + WAY - self.of[i] - more) % WAY];
-            let new = x + self.by * old;
-            self.lines[i][at % WAY] = new;
-            x = old - self.by * new;
+    fn step(&mut self, at: usize, v: f32) -> f32 {
+        self.line[at % 256] = v;
+        let mut x = 0.0f32;
+        for i in 0..PULSES {
+            x += self.gain[i] * self.line[(at + 256 - self.late[i]) % 256];
         }
         x
     }
@@ -288,11 +148,10 @@ struct Played {
     left: [f32; TAPS],
     right: [f32; TAPS],
     count: usize,
-    rest: f32,
-    after: usize,
+    rest: Fade,
 }
 
-const NO_ECHO: Played = Played { late: [1; TAPS], gain: [0.0; TAPS], side: [0.0; TAPS], pass: [1.0; TAPS], low: [0.0; TAPS], left: [0.0; TAPS], right: [0.0; TAPS], count: 0, rest: 0.0, after: 1 };
+const NO_ECHO: Played = Played { late: [1; TAPS], gain: [0.0; TAPS], side: [0.0; TAPS], pass: [1.0; TAPS], low: [0.0; TAPS], left: [0.0; TAPS], right: [0.0; TAPS], count: 0, rest: SILENT };
 
 fn sane(v: f32, lo: f32, hi: f32) -> f32 {
     if v.is_finite() { v.max(lo).min(hi) } else { lo }
@@ -316,8 +175,10 @@ impl Played {
             p.pass[i] = through(sane(e.hz, 100.0, 16000.0));
         }
         p.turn();
-        p.rest = LIFT_REST * sane(t.rest, 0.0, 9.0).sqrt();
-        p.after = samples_of(t.after);
+        // `damp` says how much sooner the highs are gone (fangecho's `sum_up`), and those are its rays' high band, about 4 kHz
+        let share = (fang::math::log2(sane(t.damp, 520.0, 11000.0) / 500.0) / 4.585).max(0.05).min(0.99);
+        let half = 4000.0 / (1.0 / (share * share) - 1.0);
+        p.rest = Fade { loud: LIFT_REST * sane(t.rest, 0.0, 9.0).sqrt(), after: sane(t.after, 0.0, 1.0) - (HOP as f32) / (RATE as f32), long: sane(t.long, 0.08, 4.0), half: half.max(60.0), hz: 9000.0 };
         p
     }
 
@@ -333,23 +194,33 @@ pub struct Echoes {
     walls: [Played; 2], // the look that fades in, and the one before it
     looks: u32,         // the first one's number
     fade: f32,          // 0 to 1: how far in it is
-    rings: [f32; 2],    // `long` and `damp` of the room, as they are now
     kinds: Vec<Kind>,
     now: [f32; KINDS],
+    guess: f32, // 0 to 1: how much of TOWN and ROOM is heard. With the walls known only the town farther off is left
     line: Vec<f32>,
     at: usize, // the sample that comes next
     low: [[f32; 4]; KINDS],
-    smears: [Smear; 2],
-    rough: [Smear; 2],
-    out: Net,
-    room: Net,
+    rough: [Rough; 2],
+    tail: Tail,
     still: usize, // blocks since something came in
-    set: [f32; 2],
 }
 
 impl Echoes {
     pub fn new() -> Echoes {
-        Echoes { walls: [NO_ECHO; 2], looks: 0, fade: 1.0, rings: [0.7, 4200.0], kinds: kinds(), now: [0.0; KINDS], line: vec![0.0f32; LINE], at: LINE, low: [[0.0; 4]; KINDS], smears: [Smear::new(&SMEAR, SMEARED), Smear::new(&SMEAR, SMEARED)], rough: [Smear::new(&ROUGH[0], SMEARED), Smear::new(&ROUGH[1], SMEARED)], out: Net::new(OUT, 3891.0, true, 1.0, 2000.0), room: Net::new(IN, 943.0, false, 0.7, 4200.0), still: RINGS_ON, set: [0.0; 2] }
+        Echoes {
+            walls: [NO_ECHO; 2],
+            looks: 0,
+            fade: 1.0,
+            kinds: kinds(),
+            now: [0.0; KINDS],
+            guess: 1.0,
+            line: vec![0.0f32; LINE],
+            at: LINE,
+            low: [[0.0; 4]; KINDS],
+            rough: [Rough::new(0x5A17), Rough::new(0xC3D9)],
+            tail: Tail::new(),
+            still: RINGS_ON,
+        }
     }
 
     // Adds to `to` (BLOCK pairs) what comes back of `sent` in the place `land`. False: nothing rings.
@@ -360,9 +231,7 @@ impl Echoes {
         }
         if self.still >= RINGS_ON {
             self.now = land.of; // nobody hears it change
-            for k in [TOWN, ROOM] {
-                self.now[k] = if land.traced.look > 0 { 0.0 } else { land.of[k] };
-            }
+            self.guess = if land.traced.look > 0 { 0.0 } else { 1.0 };
             self.look(&land.traced);
             self.fade = 1.0;
             if !some {
@@ -375,24 +244,11 @@ impl Echoes {
             return false;
         }
         let ease = 1.0 - exp2(-LOG2_E * (BLOCK as f32) / ((RATE as f32) * EASE));
-        // the network out of doors is one for all kinds: it rings as the kinds that are about do on the whole
-        let (mut all, mut long, mut damp) = (0.0001f32, 0.00015f32, 0.12f32);
         for k in 0..KINDS {
-            let known = land.traced.look > 0 && (k == TOWN || k == ROOM);
-            let want = if land.of[k].is_finite() && !known { land.of[k].max(0.0).min(1.0) } else { 0.0 };
+            let want = if land.of[k].is_finite() { land.of[k].max(0.0).min(1.0) } else { 0.0 };
             self.now[k] += (want - self.now[k]) * ease;
-            if k != ROOM {
-                let w = self.now[k] * self.kinds[k].rest;
-                all += w;
-                long += w * self.kinds[k].long;
-                damp += w * self.kinds[k].damp;
-            }
         }
-        let set = [long / all, damp / all];
-        if (set[0] - self.set[0]).abs() > 0.002 || (set[1] - self.set[1]).abs() > 1.0 {
-            self.out.set(set[0], set[1]);
-            self.set = set;
-        }
+        self.guess += ((if land.traced.look > 0 { 0.0 } else { 1.0 }) - self.guess) * ease;
         if self.fade >= 1.0 && land.traced.look != self.looks {
             self.look(&land.traced);
             self.fade = 0.0;
@@ -403,32 +259,27 @@ impl Echoes {
             }
             self.walls[0].turn();
         }
-        let ring = if land.traced.look > 0 { [sane(land.traced.long, 0.08, 4.0), sane(land.traced.damp, 300.0, 14000.0)] } else { [self.kinds[ROOM].long, self.kinds[ROOM].damp] };
-        if ring != self.rings {
-            for i in 0..2 {
-                let step = ring[i] - self.rings[i];
-                self.rings[i] = if step.abs() < 0.001 * ring[i] { ring[i] } else { self.rings[i] + step * ease };
-            }
-            self.room.set(self.rings[0], self.rings[1]);
-        }
-        let faster = 1.0 / ((RATE as f32) * FADE);
-        let mut pass = [0.0f32; KINDS];
+        let mut fades = [SILENT; FADES];
         for k in 0..KINDS {
-            pass[k] = through(self.kinds[k].hz);
+            fades[2 * k] = self.kinds[k].near;
+            fades[2 * k].loud *= self.now[k] * if k == TOWN || k == ROOM { self.guess } else { 1.0 };
+            fades[2 * k + 1] = self.kinds[k].far;
+            fades[2 * k + 1].loud *= self.now[k];
         }
-        self.room.drift();
-        self.out.drift();
+        for n in 0..2 {
+            fades[2 * KINDS + n] = self.walls[n].rest;
+            fades[2 * KINDS + n].loud *= if n == 0 { self.fade } else { 1.0 - self.fade };
+        }
+        let mut rest = [0.0f32; 2 * BLOCK];
+        self.tail.step(sent, &fades, &mut rest);
+        let faster = 1.0 / ((RATE as f32) * FADE);
         for i in 0..BLOCK {
             let at = self.at;
             self.line[at % LINE] = sent[i];
-            let mut hard = [0.0f32; 2]; // echoes as they are
-            let mut wall = [0.0f32; 2]; // those off the walls the rays have found
-            let mut soft = [0.0f32; 2]; // and those that are spread out
-            let mut rest = 0.0f32;
-            let mut room = 0.0f32;
+            let mut wall = [0.0f32; 2];
             for k in 0..KINDS {
-                let w = self.now[k];
-                if w < 0.001 {
+                let w = self.now[k] * self.guess;
+                if w < 0.001 || self.kinds[k].echoes.is_empty() {
                     continue;
                 }
                 let kind = &self.kinds[k];
@@ -439,19 +290,12 @@ impl Echoes {
                     r += v * e.right;
                 }
                 let low = &mut self.low[k];
-                low[0] += (l - low[0]) * pass[k];
-                low[1] += (r - low[1]) * pass[k];
-                low[2] += (low[0] - low[2]) * pass[k];
-                low[3] += (low[1] - low[3]) * pass[k];
-                let to = if kind.smear { &mut soft } else { &mut hard };
-                to[0] += w * low[2];
-                to[1] += w * low[3];
-                let v = w * kind.rest * self.line[(at - kind.after) % LINE];
-                if k == ROOM {
-                    room += v;
-                } else {
-                    rest += v;
-                }
+                low[0] += (l - low[0]) * kind.pass;
+                low[1] += (r - low[1]) * kind.pass;
+                low[2] += (low[0] - low[2]) * kind.pass;
+                low[3] += (low[1] - low[3]) * kind.pass;
+                wall[0] += w * low[2];
+                wall[1] += w * low[3];
             }
             self.fade = (self.fade + faster).min(1.0);
             for n in 0..2 {
@@ -465,18 +309,9 @@ impl Echoes {
                     wall[0] += w * p.left[k] * p.low[k];
                     wall[1] += w * p.right[k] * p.low[k];
                 }
-                if p.rest > 0.0 {
-                    room += w * p.rest * self.line[(at - p.after) % LINE];
-                }
             }
-            let l = self.smears[0].step(at, soft[0] + 0.5 * rest, 0);
-            let r = self.smears[1].step(at, soft[1] + 0.5 * rest, 37);
-            hard[0] += self.rough[0].step(at, wall[0], 0);
-            hard[1] += self.rough[1].step(at, wall[1], 0);
-            let a = self.out.step(at, 0.5 * (l + r) + 0.5 * rest);
-            let b = self.room.step(at, room);
-            to[2 * i] += hard[0] + l + a.0 + b.0;
-            to[2 * i + 1] += hard[1] + r + a.1 + b.1;
+            to[2 * i] += self.rough[0].step(at, wall[0]) + rest[2 * i];
+            to[2 * i + 1] += self.rough[1].step(at, wall[1]) + rest[2 * i + 1];
             self.at = if at + 1 >= 2 * LINE { LINE } else { at + 1 };
         }
         true
@@ -495,14 +330,10 @@ impl Echoes {
         for v in self.line.iter_mut() {
             *v = 0.0;
         }
-        for s in self.smears.iter_mut() {
-            s.clear();
-        }
-        for s in self.rough.iter_mut() {
-            s.clear();
+        for r in self.rough.iter_mut() {
+            r.line = [0.0; 256];
         }
         self.low = [[0.0; 4]; KINDS];
-        self.out.clear();
-        self.room.clear();
+        self.tail.clear();
     }
 }

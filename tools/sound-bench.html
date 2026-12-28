@@ -38,7 +38,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red)}
 </style></head><body>
 <div class="w set" style="margin:auto">
 <h1>Distant shots bench</h1>
-<p>Every sound here comes from the game’s own sound code. The street, the edge of a town, the diner and the room are real places on the island. With traced walls, rays have found which wall answers and what comes through the door. With guessed walls, the game only knows “town” or “room”. Set your volume first: a footstep of your own should be soft but clear. Then leave the volume alone.</p>
+<p>Every sound here comes from the game’s own sound code. The street, the edge of a town, the diner and the room are real places on the island. With traced walls, rays have found which wall answers and what comes through the door. With guessed walls, the game only knows “town” or “room”. The open field, the woods and the hills are not measured anywhere: how long and how loud they answer is set by hand. The new reverb answers at once and only ever fades. The old one is there to compare with. Set your volume first: a footstep of your own should be soft but clear. Then leave the volume alone.</p>
 <div class="row"><button id="step">Play my footstep</button><button id="own">Play my own rifle</button><span class="note" id="says" role="status"></span></div>
 <p id="fail" hidden></p>
 </div>
@@ -89,12 +89,12 @@ const LABEL={street:'Town street',edge:'Edge of a town',hall:'Diner',room:'Room 
 const PLACES=[...REAL.map(p=>[p.id,LABEL[p.id]||p.id]),['open','Open field'],['woods','Woods'],['hills','Hills'],['none','No echoes']];
 const real=()=>REAL.find(p=>p.id===st.place),isNext=()=>st.gun.startsWith('next-');
 const KNOBS=[['gain','Loudness','of all shots, near and far',0.5,5,0.1],['faint','Loudness far off','how much is left at the end of its reach',0.02,0.5,0.01],['wet','Echo','what the place gives back',0,1.5,0.05],['air','Clearness far off','low is dull, high is sharp',100,2500,50],['hush','Wind steps back','while a shot rings',0,15,0.5]];
-const OLD={gain:1,from:60,faint:0.05,air:160,wet:0,hush:0,answered:0},NEW={gain:2.4,from:10,faint:0.13,air:700,wet:0.45,hush:5,answered:1};
-const RAYS={...NEW,rays:1};
-const SETS=[['First version',{...OLD,rays:0}],['Guessed walls',{...NEW,rays:0}],['Traced walls',RAYS],['Traced, more echo',{...RAYS,wet:0.95}],['Traced, louder far off',{...RAYS,faint:0.28}]];
-let st={gun:'rifle',m:800,place:'street',wind:0.22,turn:0.2,wait:false,a:{...NEW,rays:0},b:{...RAYS},picks:[]};
-const KEY='shots-bench-2';try{const s=JSON.parse(localStorage.getItem(KEY));if(s)st={...st,...s}}catch{}
-let testing=false,rounds=[],engine=null,ctx=null,on='a',live=null,blind=null,made={},ref=null,refAt=0;
+const NEW={gain:2.4,from:10,faint:0.13,air:700,wet:0.45,hush:5,answered:1};
+const RAYS={...NEW,rays:1,older:0};
+const SETS=[...(OLDER?[['Old reverb',{...RAYS,older:1}]]:[]),['New reverb',RAYS],['New, less echo',{...RAYS,wet:0.25}],['New, more echo',{...RAYS,wet:0.8}],['New, walls guessed',{...RAYS,rays:0}]];
+let st={gun:'ak',m:800,place:'hills',wind:0.22,turn:0.2,wait:false,a:{...RAYS,...(OLDER?{older:1}:{rays:0})},b:{...RAYS},picks:[]};
+const KEY='shots-bench-3';try{const s=JSON.parse(localStorage.getItem(KEY));if(s)st={...st,...s}}catch{}
+let testing=false,rounds=[],engine=null,older=null,ctx=null,on='a',live=null,blind=null,made={},ref=null,refAt=0;
 const dist=m=>m<100?Math.round(m):m<1000?Math.round(m/10)*10:Math.round(m/50)*50;
 const X=m=>14+80*Math.log(m/10)/Math.log(300),M=x=>dist(10*Math.pow(300,Math.min(1,Math.max(0,(x-14)/80))));
 const land=()=>real()?real().land:['open','woods','town','hills','room'].map(p=>p===st.place?1:0).join(' ');
@@ -106,10 +106,10 @@ const base=k=>`land ${land()}\n${k.rays&&real()?real().traced+'\n':''}wind ${st.
 const nearby=k=>{const q=real()?.[st.gun.slice(5)]?.[k.rays?'traced':'before'];if(!q)return'';const[a,b]=q.split(' NEAR '),room=k.rays?(1-real().sky)**2:1;
   return [['voice walker_moan',.4,16,2.8],['step walker',2.2,5,.7],['step walker',2.9,5,.7],['step walker',3.6,5,.7],['voice walker_alert',4.4,20,2.6]].map(([n,t,m,l])=>`near ${n} ${t} ${a} ${m} ${b} ${l} ${(.18*room).toFixed(3)}`).join('\n')+'\n'};
 const mine=k=>`shot ${'rifle'} ${LEAD} 1.2 0\n`+[3.4,3.95,4.5,5.05].map(t=>`near step player ${t} 0 .4 3 1 18000 .7 ${(.18*(real()?(k.rays?(1-real().sky)**2:+real().land.split(' ')[4]):0)).toFixed(3)}`).join('\n')+'\n';
-const one=k=>isNext()?`seconds 8\n`+base(k)+nearby(k):st.gun==='own'?`seconds 7\n`+base(k)+mine(k):`seconds ${(LEAD+late(st.m)+(st.gun==='charge'?7:5.5)).toFixed(2)}\n`+base(k)+shots(st.m,LEAD);
+const one=k=>(k.older?'older\n':'')+(isNext()?`seconds 8\n`+base(k)+nearby(k):st.gun==='own'?`seconds 7\n`+base(k)+mine(k):`seconds ${(LEAD+late(st.m)+(st.gun==='charge'?7:5.5)).toFixed(2)}\n`+base(k)+shots(st.m,LEAD));
 const WALK=[30,100,300,800,1500,2500];
-const walk=k=>`seconds 34\n`+base(k)+WALK.map((m,i)=>shots(m,Math.max(.1,LEAD+i*5.4-late(m)+8)).trim()).join('\n')+'\n';
-function render(text){if(made[text])return made[text];const s=engine(text),n=s.length/2,b=new AudioBuffer({length:n,numberOfChannels:2,sampleRate:RATE}),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<n;i++){l[i]=s[2*i]/32768;r[i]=s[2*i+1]/32768}const k=Object.keys(made);if(k.length>10)delete made[k[0]];return made[text]=b}
+const walk=k=>(k.older?'older\n':'')+`seconds 34\n`+base(k)+WALK.map((m,i)=>shots(m,Math.max(.1,LEAD+i*5.4-late(m)+8)).trim()).join('\n')+'\n';
+function render(text){if(made[text])return made[text];const s=text.startsWith('older\n')?older(text.slice(6)):engine(text),n=s.length/2,b=new AudioBuffer({length:n,numberOfChannels:2,sampleRate:RATE}),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<n;i++){l[i]=s[2*i]/32768;r[i]=s[2*i+1]/32768}const k=Object.keys(made);if(k.length>10)delete made[k[0]];return made[text]=b}
 const say=t=>$('says').textContent=t;
 function stop(){if(live){live.src.forEach(s=>{s.onended=null;try{s.stop()}catch{}});clearTimeout(live.t);live=null}show()}
 function start(bufs,offset,flashAt,then){
@@ -134,7 +134,7 @@ function show(){
   document.querySelectorAll('[data-gun]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.gun===st.gun));document.querySelectorAll('[data-place]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.place===st.place));
   const by=isNext()||st.gun==='own';$('him').hidden=$('dist').hidden=$('ticks').hidden=by;$('him').style.display=by?'none':'';$('him').style.left=$('dist').style.left=X(st.m)+'%';$('dist').textContent=st.m+' m';$('him').setAttribute('aria-valuenow',st.m);
   $('wind').value=st.wind;$('wind-v').textContent=st.wind?Math.round(st.wind*100)+' %':'none';$('turn').value=st.turn;$('turn-v').textContent=st.turn===0?'ahead':Math.round(Math.abs(st.turn)*100)+' % '+(st.turn<0?'left':'right');
-  $('wait').setAttribute('aria-pressed',st.wait);$('plain').textContent=real()?'':'There are no walls to trace here, so guessed and traced sound the same.';
+  $('wait').setAttribute('aria-pressed',st.wait);$('plain').textContent=real()||st.a.older!==st.b.older?'':'There are no walls to trace here, so guessed and traced sound the same.';
   $('ctl').hidden=$('sides').hidden=testing;$('test').hidden=!testing;$('duel').hidden=$('how').hidden=$('again').hidden=$('same').hidden=!blind;$('duel').style.display=blind?'':'none';$('next').hidden=!!blind;
   for(const[i,s]of[[1,'a'],[2,'b']]){const now=!!live?.g&&on===s,b=$('hear'+i);b.classList.toggle('now',now);b.setAttribute('aria-pressed',now);b.innerHTML=(i===1?'First':'Second')+`<small>${now?'you hear this one now':live?.g?'switch to it':'press to hear it'}</small>`}
 
@@ -185,7 +185,7 @@ $('copy').onclick=async()=>{if(blind)return;try{await navigator.clipboard.writeT
 const resized=new ResizeObserver(()=>changed());resized.observe($('sides'));
 self.claude?.hot?.snapshot?.(()=>blind?{...st,a:blind.a,b:blind.b}:st);
 const boot=d=>{if(d?.a)st={...st,...d};picture();changed(false);
-  openEngine(Uint8Array.from(atob(ENGINE),c=>c.charCodeAt(0))).then(e=>{engine=e;self.benchReady=true;changed()}).catch(e=>{$('fail').hidden=false;$('fail').textContent='The sound code could not start in this browser: '+e.message})};
+  openEngine(Uint8Array.from(atob(ENGINE),c=>c.charCodeAt(0))).then(async e=>{if(OLDER)older=await openEngine(Uint8Array.from(atob(OLDER),c=>c.charCodeAt(0)));engine=e;self.benchReady=true;changed()}).catch(e=>{$('fail').hidden=false;$('fail').textContent='The sound code could not start in this browser: '+e.message})};
 self.claude?.hot?.ready?self.claude.hot.ready(boot):boot(self.claude?.hot?.data);
 }
 </script></body></html>

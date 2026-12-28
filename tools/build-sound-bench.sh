@@ -1,9 +1,11 @@
 #!/bin/bash
 # Builds the page on which shots are compared by ear, into build/sound-bench/: index.html (tools/sound-bench.html with the mixer, the patches and
 # the game's rules in it, as wasm; one file, opened as it is) and the native twin, sound-bench SCENE.txt OUT.wav (tools/sound-bench.rs).
+#   --beside FILE.wasm: an earlier build's engine.wasm goes into the page too, as the versions marked `older` in its SETS
 #   bash tools/wsl.sh tools/build-sound-bench.sh        then  node tools/check-sound-bench.mjs : the page plays the very samples of the native build
-[ "$1" = "--help" ] && { sed -n '2,4p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
 set -e
+BESIDE=; [ "$1" = "--beside" ] && BESIDE=$(realpath "${2:?FILE.wasm}")
 cd "$(dirname "$0")/.."
 . tools/crates.sh
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
@@ -30,7 +32,7 @@ D=$T/native; rustc --edition 2021 -O -A dead_code -D warnings -L dependency=$D -
 $O/sound-places > $O/places.txt
 cp $T/page/out $O/engine.wasm
 if [ -f tools/sound-bench.html ]; then
-  { sed '/ENGINE_HERE/,$d' tools/sound-bench.html; printf 'const ENGINE = "'; base64 -w0 $O/engine.wasm; printf '";\nconst REAL = ['; paste -sd, $O/places.txt; printf '];\n'; sed '1,/PLACES_HERE/d' tools/sound-bench.html; } > $O/index.html
+  { sed '/ENGINE_HERE/,$d' tools/sound-bench.html; printf 'const ENGINE = "'; base64 -w0 $O/engine.wasm; printf '";\nconst OLDER = "'; [ -z "$BESIDE" ] || base64 -w0 "$BESIDE"; printf '";\nconst REAL = ['; paste -sd, $O/places.txt; printf '];\n'; sed '1,/PLACES_HERE/d' tools/sound-bench.html; } > $O/index.html
 fi
 # what tools/check-sound-bench.mjs compares the page with
 printf 'seconds 7\nland 0 0 0 1 0\nshot rifle 0.5 800 0.3\nstep 0.1\n' > $O/check1.txt

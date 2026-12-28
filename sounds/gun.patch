@@ -4,7 +4,7 @@ about fired in one. Guns that are worked by hand are heard being worked after it
 once  1.9
 
 in    indoors    0         0..1     In a room: a short bright ring in place of the roll over the land
-in    answered   0         0..1     The mixer's land gives it back (land.rs): then it has little of a roll or a ring of its own
+in    answered   0         0..1     The mixer's land gives it back (land.rs): then it has no roll and no ring of its own
 in    far        0         0..1     How far off: 0 in one's own hands, 1 at 180 m, where nobody hears its metal
 
 knob  crack      1         0..3     The first millisecond: how sharp it is
@@ -44,12 +44,12 @@ dull    = lowpass  in=other hz=bright*(300+1500*pow(0.05,t/tail_len)) q=0.5
 back1   = envelope at=0.02 attack=0.03 decay=tail_len
 back2   = envelope at=0.13*far_off attack=0.015 decay=0.7*tail_len
 back3   = envelope at=0.31*far_off attack=0.03 decay=0.6*tail_len
-rolls   = (1-0.7*answered) * tail * (1-indoors) * dull * (back1 + 0.7*back2 + 0.45*back3)
+rolls   = (1-answered) * tail * (1-indoors) * dull * (back1 + 0.7*back2 + 0.45*back3)
 
 # in a room: bright, at once, and soon over
 ring    = envelope at=0.006 attack=0.003 decay=0.42
 walls   = bandpass in=other hz=850*vary q=0.35
-rings   = (1-0.6*answered) * room * indoors * ring * walls
+rings   = (1-answered) * room * indoors * ring * walls
 
 # metal
 knock1  = envelope at=0.045 decay=0.03
