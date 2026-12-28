@@ -68,3 +68,9 @@ metal   = quiet*0.55*(steel1 + 0.6*steel2 + 0.7*steel3) + quiet*0.06*work*slip
 ends    = envelope hold=1.55 decay=0.6
 whole   = level*ends*(0.54*near + rolls + rings + metal)
 out     = highpass in=whole hz=28
+
+# What the land and the walls hear is the blast alone: a few milliseconds with every pitch evenly in them. (A hiss has pitches of its own, and what comes
+# back would hold them for seconds: that is heard as metal.)
+sharp1  = envelope hold=0.0004 decay=0.004
+broad1  = envelope hold=0.0015 decay=0.016
+sent    = highpass in=level*(1.6*crack*sharp1+1.2*blast*broad1) hz=90

@@ -153,8 +153,9 @@ pub fn look(file: &str, log: Option<&str>) -> bool {
         let from = (s.0.max(0.0) * (RATE as f32)) as usize;
         let ear = |at: usize| -> f32 { slice(&f, &both, at, at + fifth).ear };
         let mut loud = 0.0f32;
-        for k in 0..16 {
-            let at = from + k * fifth / 4;
+        for k in 0..19 {
+            // (the first ones begin before it: a window begins at nothing, and would miss the attack of a lone shot)
+            let at = (from + k * fifth / 4).saturating_sub(3 * fifth / 4);
             if at + fifth <= n {
                 loud = loud.max(ear(at));
             }

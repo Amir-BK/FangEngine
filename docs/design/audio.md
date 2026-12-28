@@ -193,7 +193,7 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 
 `tools\survive.cmd` has it. Everything is synthesised, with no recordings, so that the groans and guns can be judged before anybody looks for some.
 
-- **A sound that is played once** is a patch with a line `once SECONDS`. Three blocks serve it: `envelope` (attack, hold, decay), `clock` (seconds since the start)
+- **A sound that is played once** is a patch with a line `once SECONDS`. (What the place round it hears of it may be another step: `sent = ...`.) Three blocks serve it: `envelope` (attack, hold, decay), `clock` (seconds since the start)
   and `chance` (a number drawn once for every time it is played, so that no two steps are the same). The game gives it a key and an age; the mixer starts it once, ends it by
   itself and never cuts it short unless the game takes it back. 48 voices at most, and it counts what found none.
 - **The patches:** `gun` (twelve weapons, outside and in a room), `step` (player, walker, feral; road, grass, wood, sand, mud, water), `door`, `blow`, `handling`, `voice` (walker,
@@ -228,18 +228,29 @@ does (A-weighted, the loudest 200 ms) all of them stood 3 to 7 dB over the wind,
 has to be reverb of the surroundings, and it can only be judged by comparing. So:
 
 - **Late.** Beyond 60 m it is heard as late as sound takes: a rifle 1.5 km off after 4.4 s (`Once::from_afar`).
-- **Loud** (`mix::LOUD`, `place_loud`). A shot is 2.4 times its patch; its peaks are bent, not cut (`bend`), and the ceiling no longer lets the crack push down the blast after it (`SEEN_IN`). From 10 m on it falls off much more slowly than distance has it, so that 0.13
-  is left at the end of its reach: rifles 2500 m, assault rifles 2200, shotguns 1600, pistols 1100, what goes up 5000, through a suppressor 400. Distance is heard by lateness, dullness and echo, hardly by loudness.
+- **Loud** (`mix::LOUD`, `place_loud`). A shot is 2.4 times its patch; its peaks are bent, not cut (`bend`), and the ceiling no longer lets the crack push down the blast after it (`SEEN_IN`). From 10 m on it loses the same
+  number of decibels each time the distance doubles, about 3.2 for a rifle: half of what the inverse square law takes, for the way from a loudspeaker's loudest to the wind is only some 35 dB. So 0.05 is left at the end of its reach: rifles 2500 m, assault rifles 2200, shotguns
+  1600, pistols 1100, what goes up 5000, through a suppressor 400. What the place gives back falls off three quarters as sharply (`Loud::rest`), and the air takes the highs (`Loud::air`). See "Falling off" below.
 - **The background steps back** (`Mixer::hush`): while something loud rings, wind, rain and rivers are turned down and come back in 0.7 s. That is how a shot is loud without the loudspeaker being it.
 - **What the place gives back** (`fangsynth/src/land.rs`): one reverb for the whole mixer, mixed from five kinds of surroundings as ARMA 3 mixes its tails (forest, houses, meadows, interior): open country, woods, house walls, slopes, a room. House walls and rooms have echoes of their
   own, all have a dense rest. `sounding::lie` says how much of each is round the ear, 2.5 times a second. In a room steps, doors and blows ring too; out of doors only what is loud. The patches' own tails are off for it (input `answered`). It costs the same however many shots ring, and nothing while none does.
 - **Sound.** From 180 m on a shot is not the gun's patch but `report`: a soft knock and a roll, the duller the farther (input `far`). At most ten ring at once.
 
+**Falling off.** The owner, 28 December 2026, of the first film: "the level of attenuation over long distances sounds completely wrong to me, I think you need to measure the perceived energy somehow, including the reverb tail". Measured so, the owner was right: from 200 to 1200 m a rifle's
+direct sound fell by 6 dB (free field: 16), its tail by 1, for the farther a shot was the more of it had been sent to the place, and at 180 m, where `gun` gives way to `report`, the tail even rose by 2.
+
+- **How it is measured:** the A-weighted energy of the whole event, tail and all (sound exposure level, as shooting noise is measured), of the shot alone and of its tail alone, at 25 to 1600 m. `node tools/check-sound-bench.mjs` fails when twice as far is not 2 to 6 dB fainter, or the tail rises.
+- **Metal** ("the somewhat metallic nature of the reverb") was not the reverb but what went into it. The patches make a shot of 0.1 to 0.4 s of hiss, where a muzzle blast lasts 3 to 5 ms. A hiss that short has pitches of its own, and the tail holds them for seconds. Measured: how far what stands out
+  of the spectrum in one 46 ms does so in the next: 0 for noise, 0.12 to 0.29 for our tails, about 0 since a patch can say with a line `sent = ...` what the place hears of it: for `gun`, `report` and `blast` a clean pulse. The same check fails above 0.08. Echoes off walls are each rough in their own way (`ROUGHS`).
+- **ARMA 3,** as open source mods configure it ([one](https://github.com/FinModA3/development/blob/master/fin_rk_rifles_c/cfgSounds.hpp), [another](https://github.com/HeroesMaker/asdg_r3f_compatibility/blob/master/cfgSoundshaders.hpp)): recordings for near, middle and far that fade into each other (at about 50, 300
+  and 500 to 1500 m), and tails of their own for forest, houses, meadows, trees and rooms, mixed by what is about. Shot and tail each fall off by a curve named after the inverse square down to nothing at the end of their range (1500 to 3000 m), and each goes through a low-pass that closes with distance.
+- **Not known:** how much of what comes back is left with distance in the open; no measurement was found. That trees make the tail longer the farther the source is, was (Kaneko and Gamper, MMSP 2021).
+
 **To compare by ear:** `bash tools/wsl.sh tools/build-sound-bench.sh` makes `build/sound-bench/index.html`, a page with the mixer, the patches and these rules in it: gun, distance, place, two versions A and B that one flips between as they play, a slider for each number of `LOUD`, a blind
 test, a slot for a recording of one's own. What it plays is what the game plays (`node tools/check-sound-bench.mjs`: the same samples as the native build). Numbers the owner settles on go into `mix::LOUD` and `mix::HUSH`, and the page's `NEW`.
 
 The console's `shot GUN METRES` is the sound of one, ahead of where one looks. `bash tools/hear-world.sh far` records a rifle at 30, 300, 800 and 1500 m, a burst, a pistol and a charge in the wind, and fails if one comes at another time than
-sound takes, or is not 10 dB(A) over the wind.
+sound takes, or is not 10 dB(A) over the wind. (Until 28 December 2026 its window began with the shot and missed the attack of a lone one: it said 6 dB where there were 19.)
 
 **Only what is heard.** How far zombies and people in the game hear a shot is a rule of the game and has not changed.
 

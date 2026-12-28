@@ -62,11 +62,12 @@ pub struct Loud {
     pub from: f32,  // metres: up to here it falls off as everything does
     pub faint: f32, // of its loudness: what is left at the end of its reach
     pub air: f32,   // metres of air that halve the highest pitch that comes through: more than HALF_AT, as its sound has the distance in it
-    pub wet: f32,   // how much of it the place gives back, close by; three times that from far off
+    pub wet: f32,   // how much of it the place gives back, close by,
+    pub rest: f32,  // and how much less sharply that falls off than the sound itself: 1 as the sound does, 0 not at all
 }
 
 // As the game has it. The page of tools/build-sound-bench.sh plays shots with these and with others beside them.
-pub const LOUD: Loud = Loud { gain: 2.4, from: 10.0, faint: 0.13, air: 700.0, wet: 0.45 };
+pub const LOUD: Loud = Loud { gain: 2.4, from: 10.0, faint: 0.05, air: 250.0, wet: 0.36, rest: 0.75 };
 pub const HUSH: f32 = 5.0;
 
 // Something loud that carries `reach` metres: `place`, `carry` and what the place gives back.
@@ -76,7 +77,9 @@ pub fn place_loud(at: Vec3, right: Vec3, near: f32, reach: f32, how: &Loud) -> S
     s.gain *= how.gain * carry(d, near, reach, how);
     if d.is_finite() {
         s.hz = OPEN_HZ / (1.0 + d / how.air.max(1.0));
-        s.wet = how.wet * (1.0 + 2.0 * d / (d + 400.0));
+        // the farther off, the more of the land lies as near to the way as to the ear: what comes back is fainter too, but not by as much
+        let fell = (near.max(0.1) / d.max(near) * carry(d, near, reach, how)).max(1.0e-6);
+        s.wet = how.wet * exp2((how.rest - 1.0) * log2(fell)).min(8.0);
     }
     s
 }
@@ -133,7 +136,7 @@ struct Bus {
     leaving: bool,
     played: usize, // samples, of a patch that is played once
     over: bool,    // and it is through: silent until its key is gone
-    low: [f32; 2],
+    low: [f32; 4],
 }
 
 pub struct Mixer {
@@ -234,7 +237,7 @@ impl Mixer {
                 let all = &self.presets[h.patch];
                 let preset = if h.preset < all.len() { Some(&all[h.preset]) } else { None };
                 let spot = sane(h.spot);
-                self.buses.push(Bus { key: h.key, patch: h.patch, preset: h.preset, voice: Voice::varied(p, preset, h.key), want: spot, now: spot, fade: if p.once > 0.0 { 1.0 } else { 0.0 }, leaving: false, played: 0, over: false, low: [0.0; 2] });
+                self.buses.push(Bus { key: h.key, patch: h.patch, preset: h.preset, voice: Voice::varied(p, preset, h.key), want: spot, now: spot, fade: if p.once > 0.0 { 1.0 } else { 0.0 }, leaving: false, played: 0, over: false, low: [0.0; 4] });
             }
             let b = &mut self.buses[at];
             b.leaving = false;
@@ -256,6 +259,7 @@ impl Mixer {
         let ease = part(EASE);
         let step = (BLOCK as f32) / (RATE as f32);
         let mut mono = [0.0f32; BLOCK];
+        let mut away = [0.0f32; BLOCK];
         for b in self.buses.iter_mut() {
             if b.over {
                 continue;
@@ -280,6 +284,7 @@ impl Mixer {
             let (l1, r1) = sides(b.now.side);
             let g1 = b.now.gain * b.fade;
             b.voice.render(&self.patches[b.patch], &mut mono);
+            let other = b.voice.sent(&self.patches[b.patch], &mut away);
             // two gentle low-passes for what the air takes
             let k = 1.0 - exp2(-LOG2_E * TWO_PI * b.now.hz / (RATE as f32));
             let (l0, r0, l1, r1) = (l0 * g0, r0 * g0, l1 * g1, r1 * g1);
@@ -290,7 +295,13 @@ impl Mixer {
                 let to = if b.now.yields { &mut self.under } else { &mut self.piece };
                 to[2 * i] += b.low[1] * (l0 + (l1 - l0) * t);
                 to[2 * i + 1] += b.low[1] * (r0 + (r1 - r0) * t);
-                sent[i] += b.low[1] * b.now.wet * (g0 + (g1 - g0) * t);
+                let mut far = b.low[1];
+                if other {
+                    b.low[2] += (away[i] - b.low[2]) * k;
+                    b.low[3] += (b.low[2] - b.low[3]) * k;
+                    far = b.low[3];
+                }
+                sent[i] += far * b.now.wet * (g0 + (g1 - g0) * t);
             }
             for v in b.low.iter_mut() {
                 if v.abs() < 1.0e-20 || !v.is_finite() {

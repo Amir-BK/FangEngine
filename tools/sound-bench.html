@@ -38,7 +38,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red)}
 </style></head><body>
 <div class="w set" style="margin:auto">
 <h1>Distant shots bench</h1>
-<p>Every sound here comes from the game’s own sound code. The street, the edge of a town, the diner and the room are real places on the island. With traced walls, rays have found which wall answers and what comes through the door. With guessed walls, the game only knows “town” or “room”. The open field, the woods and the hills are not measured anywhere: how long and how loud they answer is set by hand. The new reverb answers at once and only ever fades. The old one is there to compare with. Set your volume first: a footstep of your own should be soft but clear. Then leave the volume alone.</p>
+<p>Every sound here comes from the game’s own sound code. The street, the edge of a town, the diner and the room are real places on the island. With traced walls, rays have found which wall answers and what comes through the door. With guessed walls, the game only knows “town” or “room”. The open field, the woods and the hills are not measured anywhere: how long and how loud they answer is set by hand. “Before” is the sound of the last film. In “New falloff” a shot and its echo lose the same number of decibels each time the distance doubles, about half of what the inverse square law takes, so that a rifle is still heard at 1500 m. “Falls off more” takes two thirds, and the air takes the high notes. “True inverse square” is the law itself, and far shots drown in the wind. Set your volume first: a footstep of your own should be soft but clear. Then leave the volume alone.</p>
 <div class="row"><button id="step">Play my footstep</button><button id="own">Play my own rifle</button><span class="note" id="says" role="status"></span></div>
 <p id="fail" hidden></p>
 </div>
@@ -46,7 +46,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red)}
 <div id="ticks"></div><span id="dist"></span>
 <button id="him" role="slider" aria-label="Distance of the shooter in metres" aria-valuemin="10" aria-valuemax="3000"><svg viewBox="0 0 44 58" style="position:static"><g id="flash"><path d="M12 25 0 20 8 27 0 34 12 30Z" fill="#ffd23b"/><circle cx="11" cy="27" r="5" fill="#fff"/></g><circle cx="29" cy="10" r="6" fill="var(--man)"/><path d="M23 17h12l3 20h-4l1 20h-5l-2-17-3 17h-5l2-21z" fill="var(--man)"/><path d="M12 25h20v4H12z" fill="var(--man)"/></svg></button></div>
 <div class="w">
-<div class="set" id="ctl"><div class="row"><button class="go" id="play">Play</button><button id="flip">Flip A / B</button><button id="walk">Walk away: 30 to 2500 m</button><button id="stop">Stop</button><button id="blind">Blind test</button></div>
+<div class="set" id="ctl"><div class="row"><button class="go" id="play">Play</button><button id="flip">Flip A / B</button><button id="walk">Walk away: 25 to 1600 m</button><button id="stop">Stop</button><button id="blind">Blind test</button></div>
 <p class="note">Keys: space plays, X flips while it plays, and the left and right arrows move the shooter.</p></div>
 <section class="set" id="test" aria-label="Blind test" hidden><h2>Blind test</h2>
 <p id="how">First and Second are A and B in an order you are not told. The red one is the one you hear. Press the other to switch to it at the same moment of the sound.</p>
@@ -88,12 +88,12 @@ const NEXT=[['next-open','Zombie next door, door open'],['next-shut','Zombie nex
 const LABEL={street:'Town street',edge:'Edge of a town',hall:'Diner',room:'Room in a house'};
 const PLACES=[...REAL.map(p=>[p.id,LABEL[p.id]||p.id]),['open','Open field'],['woods','Woods'],['hills','Hills'],['none','No echoes']];
 const real=()=>REAL.find(p=>p.id===st.place),isNext=()=>st.gun.startsWith('next-');
-const KNOBS=[['gain','Loudness','of all shots, near and far',0.5,5,0.1],['faint','Loudness far off','how much is left at the end of its reach',0.02,0.5,0.01],['wet','Echo','what the place gives back',0,1.5,0.05],['air','Clearness far off','low is dull, high is sharp',100,2500,50],['hush','Wind steps back','while a shot rings',0,15,0.5]];
-const NEW={gain:2.4,from:10,faint:0.13,air:700,wet:0.45,hush:5,answered:1};
+const KNOBS=[['gain','Loudness','of all shots, near and far',0.5,5,0.1],['faint','Loudness far off','how much is left at the end of its reach',0.002,0.2,0.001],['wet','Echo','what the place gives back',0,1.5,0.05],['air','Clearness far off','low is dull, high is sharp',100,2500,50],['hush','Wind steps back','while a shot rings',0,15,0.5]];
+const NEW={gain:2.4,from:10,faint:0.05,air:250,wet:0.36,hush:5,answered:1};
 const RAYS={...NEW,rays:1,older:0};
-const SETS=[...(OLDER?[['Old reverb',{...RAYS,older:1}]]:[]),['New reverb',RAYS],['New, less echo',{...RAYS,wet:0.25}],['New, more echo',{...RAYS,wet:0.8}],['New, walls guessed',{...RAYS,rays:0}]];
-let st={gun:'ak',m:800,place:'hills',wind:0.22,turn:0.2,wait:false,even:true,a:{...RAYS,...(OLDER?{older:1}:{rays:0})},b:{...RAYS},picks:[]};
-const KEY='shots-bench-3';try{const s=JSON.parse(localStorage.getItem(KEY));if(s)st={...st,...s}}catch{}
+const SETS=[...(OLDER?[['Before',{...RAYS,faint:0.13,air:700,wet:0.45,older:1}]]:[]),['New falloff',RAYS],['Falls off more',{...RAYS,faint:0.025}],['True inverse square',{...RAYS,faint:0.004}],['New, less echo',{...RAYS,wet:0.2}],['New, more echo',{...RAYS,wet:0.65}]];
+let st={gun:'ak',m:800,place:'hills',wind:0.22,turn:0.2,wait:false,even:true,a:{...(OLDER?SETS[0][1]:{...RAYS,rays:0})},b:{...RAYS},picks:[]};
+const KEY='shots-bench-4';try{const s=JSON.parse(localStorage.getItem(KEY));if(s)st={...st,...s}}catch{}
 let testing=false,rounds=[],engine=null,older=null,ctx=null,on='a',live=null,blind=null,made={},ref=null,refAt=0;
 const dist=m=>m<100?Math.round(m):m<1000?Math.round(m/10)*10:Math.round(m/50)*50;
 const X=m=>14+80*Math.log(m/10)/Math.log(300),M=x=>dist(10*Math.pow(300,Math.min(1,Math.max(0,(x-14)/80))));
@@ -107,8 +107,8 @@ const nearby=k=>{const q=real()?.[st.gun.slice(5)]?.[k.rays?'traced':'before'];i
   return [['voice walker_moan',.4,16,2.8],['step walker',2.2,5,.7],['step walker',2.9,5,.7],['step walker',3.6,5,.7],['voice walker_alert',4.4,20,2.6]].map(([n,t,m,l])=>`near ${n} ${t} ${a} ${m} ${b} ${l} ${(.18*room).toFixed(3)}`).join('\n')+'\n'};
 const mine=k=>`shot ${'rifle'} ${LEAD} 1.2 0\n`+[3.4,3.95,4.5,5.05].map(t=>`near step player ${t} 0 .4 3 1 18000 .7 ${(.18*(real()?(k.rays?(1-real().sky)**2:+real().land.split(' ')[4]):0)).toFixed(3)}`).join('\n')+'\n';
 const one=k=>(k.older?'older\n':'')+(isNext()?`seconds 8\n`+base(k)+nearby(k):st.gun==='own'?`seconds 7\n`+base(k)+mine(k):`seconds ${(LEAD+late(st.m)+(st.gun==='charge'?7:5.5)).toFixed(2)}\n`+base(k)+shots(st.m,LEAD));
-const WALK=[30,100,300,800,1500,2500];
-const walk=k=>(k.older?'older\n':'')+`seconds 34\n`+base(k)+WALK.map((m,i)=>shots(m,Math.max(.1,LEAD+i*5.4-late(m)+8)).trim()).join('\n')+'\n';
+const WALK=[25,50,100,200,400,800,1600];
+const walk=k=>(k.older?'older\n':'')+`seconds 48\n`+base(k)+WALK.map((m,i)=>shots(m,Math.max(.1,LEAD+i*5.4-late(m)+8)).trim()).join('\n')+'\n';
 function render(text){if(made[text])return made[text];const s=text.startsWith('older\n')?older(text.slice(6)):engine(text),n=s.length/2,b=new AudioBuffer({length:n,numberOfChannels:2,sampleRate:RATE}),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<n;i++){l[i]=s[2*i]/32768;r[i]=s[2*i+1]/32768}const k=Object.keys(made);if(k.length>24)delete made[k[0]];return made[text]=b}
 // How loud a version is as broadcasting measures it (ITU-R BS.1770: bass counts, unlike with the A-weighting): its loudest 0.4 s, in dB.
 const louds=new WeakMap();
@@ -174,7 +174,7 @@ document.addEventListener('input',e=>{const i=e.target;if(i.dataset.k){const[s,k
 document.addEventListener('change',e=>{if(e.target.dataset.k)play()});
 $('wind').oninput=e=>{st.wind=+e.target.value;changed()};$('turn').oninput=e=>{st.turn=+e.target.value;changed()};
 $('play').onclick=()=>play();$('flip').onclick=flip;$('stop').onclick=stop;$('wait').onclick=()=>{st.wait=!st.wait;changed()};$('even').onclick=()=>{st.even=!st.even;stop();changed()};
-$('walk').onclick=()=>{if(isNext()||st.gun==='own'){st.gun='rifle';changed()}guarded(()=>{say('30, 100, 300, 800, 1500 and 2500 m, one every 5 seconds');start([render(walk(st.a)),render(walk(st.b))],8)})};
+$('walk').onclick=()=>{if(isNext()||st.gun==='own'){st.gun='rifle';changed()}guarded(()=>{say('25 m, and then twice as far each time up to 1600 m, one every 5 seconds');start([render(walk(st.a)),render(walk(st.b))],8)})};
 $('step').onclick=()=>own(`seconds 3.4\nland 1 0 0 0 0\nwind ${st.wind}\nstep 0.5\nstep 1.05\nstep 1.6\nstep 2.15\n`);
 $('own').onclick=()=>own(`seconds 5\n${base(st[on])}shot rifle 0.8 1 0\n`);
 const same=()=>one(st.a)===one(st.b);

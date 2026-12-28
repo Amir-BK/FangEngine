@@ -25,9 +25,9 @@ t       = clock
 # the shot: sharp from some hundred metres, a soft knock from far off
 k1      = envelope attack=0.0008+0.003*far decay=0.03+0.05*far
 snap    = bandpass in=white*k1 hz=2600-1500*far q=0.6
-k2      = envelope attack=0.002+0.010*far hold=0.004 decay=0.16+0.16*far
+k2      = envelope attack=0.002+0.010*far hold=0.004 decay=(0.16+0.16*far)*(1-0.55*answered)
 push    = bandpass in=other*k2 hz=vary*front_hz*(1-0.35*far) q=0.7
-k3      = envelope attack=0.003+0.009*far decay=0.26+0.2*far
+k3      = envelope attack=0.003+0.009*far decay=(0.26+0.2*far)*(1-0.4*answered)
 low     = sine     hz=vary*thump_hz*(1+1.2*pow(0.001,t/0.09))
 struck  = drive    in=(1-0.75*far)*1.6*crack*snap+3.2*front*push+0.55*thump*low*k3 amount=1
 
@@ -46,5 +46,10 @@ hall    = lowpass  in=third*(0.55*r0+b1*r1+b2*r2+b3*r3) hz=(1300-650*far)*pow(0.
 rolls   = (1-answered)*roll*(0.45+0.4*far)*(1+0.45*uneven)*hall
 
 ends    = envelope hold=2.1 decay=0.9
-whole   = level*ends*(0.6*struck+1.5*rolls)
+whole   = level*ends*((0.6+0.3*answered)*struck+1.5*rolls)
 out     = highpass in=whole hz=40
+
+# What the land hears is the blast alone, as in gun.patch
+sharp1  = envelope hold=0.0004 decay=0.004
+broad1  = envelope hold=0.0015 decay=0.016
+sent    = highpass in=level*(1.1*crack*sharp1+0.8*front*broad1) hz=90

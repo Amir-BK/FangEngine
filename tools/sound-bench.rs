@@ -108,7 +108,7 @@ impl Bench {
                         rings.push(Ring { from: n(3), to: n(3) + n(9), heard: self.heard(key, w[1], w[2], spot, &[("force", 0.6)]) });
                     }
                 }
-                "loud" => how = Loud { gain: n(1), from: n(2), faint: n(3), air: n(4), wet: n(5) },
+                "loud" => how = Loud { gain: n(1), from: n(2), faint: n(3), air: n(4), wet: n(5), rest: if w.len() > 6 { n(6) } else { LOUD.rest } },
                 "hush" => mixer.hush = n(1),
                 "answered" => answered = n(1),
                 "wind" => wind = n(1),

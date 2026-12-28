@@ -61,11 +61,15 @@ const LIFT_REST: f32 = 1.8;
 const FADE: f32 = 0.18; // seconds from one look to the next
 
 const LINE: usize = 1 << 17; // samples: the longest echo is within 2.9 s
-const PULSES: usize = 20;
-const ROUGH: f32 = 0.0055; // seconds over which a wall spreads an echo: none is smooth
+const PULSES: usize = 24;
+const ROUGH: f32 = 0.012; // seconds over which a wall spreads an echo: none is smooth
+const ROUGHS: usize = 4;  // and no two alike: the same echo over and over is heard as a pitch. So many ways, each for the left and the right
+const RUBBLE: usize = 1024; // samples: more than ROUGH
 const EASE: f32 = 0.35; // seconds in which the place changes round one who walks
 const STILL: f32 = 1.0e-6; // what is fainter than this is nothing
 const RINGS_ON: usize = 9 * RATE / BLOCK; // blocks without anything new after which all of it is over
+
+const ECHOES: usize = 5; // of one kind of place
 
 struct Echo {
     late: usize, // samples
@@ -106,19 +110,19 @@ fn through(hz: f32) -> f32 {
 struct Rough {
     late: [usize; PULSES],
     gain: [f32; PULSES],
-    line: [f32; 256],
+    line: [f32; RUBBLE],
 }
 
 impl Rough {
     fn new(seed: u32) -> Rough {
-        let mut r = Rough { late: [0; PULSES], gain: [0.0; PULSES], line: [0.0; 256] };
+        let mut r = Rough { late: [0; PULSES], gain: [0.0; PULSES], line: [0.0; RUBBLE] };
         let mut n = seed;
         let mut sum = 0.0f32;
         for i in 0..PULSES {
             n = n.wrapping_mul(1664525).wrapping_add(1013904223);
             let t = ((i as f32) + ((n >> 16) as f32) / 65536.0) / (PULSES as f32);
-            r.late[i] = if i == 0 { 0 } else { ((t * ROUGH * (RATE as f32)) as usize).min(255) };
-            r.gain[i] = exp2(-2.0 * t) * (if (n >> 9) & 1 == 0 || i == 0 { 1.0 } else { -1.0 });
+            r.late[i] = if i == 0 { 0 } else { ((t * ROUGH * (RATE as f32)) as usize).min(RUBBLE - 1) };
+            r.gain[i] = exp2(-1.5 * t) * (if (n >> 9) & 1 == 0 || i == 0 { 1.0 } else { -1.0 });
             sum += r.gain[i] * r.gain[i];
         }
         for i in 0..PULSES {
@@ -128,10 +132,10 @@ impl Rough {
     }
 
     fn step(&mut self, at: usize, v: f32) -> f32 {
-        self.line[at % 256] = v;
+        self.line[at % RUBBLE] = v;
         let mut x = 0.0f32;
         for i in 0..PULSES {
-            x += self.gain[i] * self.line[(at + 256 - self.late[i]) % 256];
+            x += self.gain[i] * self.line[(at + RUBBLE - self.late[i]) % RUBBLE];
         }
         x
     }
@@ -199,8 +203,8 @@ pub struct Echoes {
     guess: f32, // 0 to 1: how much of TOWN and ROOM is heard. With the walls known only the town farther off is left
     line: Vec<f32>,
     at: usize, // the sample that comes next
-    low: [[f32; 4]; KINDS],
-    rough: [Rough; 2],
+    low: [[[f32; 2]; ECHOES]; KINDS],
+    rough: Vec<Rough>, // ROUGHS for the left, then as many for the right
     tail: Tail,
     still: usize, // blocks since something came in
 }
@@ -216,8 +220,8 @@ impl Echoes {
             guess: 1.0,
             line: vec![0.0f32; LINE],
             at: LINE,
-            low: [[0.0; 4]; KINDS],
-            rough: [Rough::new(0x5A17), Rough::new(0xC3D9)],
+            low: [[[0.0; 2]; ECHOES]; KINDS],
+            rough: (0..2 * ROUGHS).map(|i| Rough::new(0x5A17 + 0x69C2 * (i as u32))).collect(),
             tail: Tail::new(),
             still: RINGS_ON,
         }
@@ -276,26 +280,23 @@ impl Echoes {
         for i in 0..BLOCK {
             let at = self.at;
             self.line[at % LINE] = sent[i];
-            let mut wall = [0.0f32; 2];
+            let mut wall = [0.0f32; 2 * ROUGHS];
             for k in 0..KINDS {
                 let w = self.now[k] * self.guess;
                 if w < 0.001 || self.kinds[k].echoes.is_empty() {
                     continue;
                 }
                 let kind = &self.kinds[k];
-                let (mut l, mut r) = (0.0f32, 0.0f32);
-                for e in &kind.echoes {
-                    let v = self.line[(at - e.late) % LINE];
-                    l += v * e.left;
-                    r += v * e.right;
-                }
                 let low = &mut self.low[k];
-                low[0] += (l - low[0]) * kind.pass;
-                low[1] += (r - low[1]) * kind.pass;
-                low[2] += (low[0] - low[2]) * kind.pass;
-                low[3] += (low[1] - low[3]) * kind.pass;
-                wall[0] += w * low[2];
-                wall[1] += w * low[3];
+                for (n, e) in kind.echoes.iter().enumerate() {
+                    // (what is left of the pitch, one step for each: they are few)
+                    let v = self.line[(at - e.late) % LINE];
+                    let low = &mut low[n % ECHOES];
+                    low[0] += (v - low[0]) * kind.pass;
+                    low[1] += (low[0] - low[1]) * kind.pass;
+                    wall[n % ROUGHS] += w * e.left * low[1];
+                    wall[ROUGHS + n % ROUGHS] += w * e.right * low[1];
+                }
             }
             self.fade = (self.fade + faster).min(1.0);
             for n in 0..2 {
@@ -306,12 +307,16 @@ impl Echoes {
                 let p = &mut self.walls[n];
                 for k in 0..p.count {
                     p.low[k] += (self.line[(at - p.late[k]) % LINE] - p.low[k]) * p.pass[k];
-                    wall[0] += w * p.left[k] * p.low[k];
-                    wall[1] += w * p.right[k] * p.low[k];
+                    wall[k % ROUGHS] += w * p.left[k] * p.low[k];
+                    wall[ROUGHS + k % ROUGHS] += w * p.right[k] * p.low[k];
                 }
             }
-            to[2 * i] += self.rough[0].step(at, wall[0]) + rest[2 * i];
-            to[2 * i + 1] += self.rough[1].step(at, wall[1]) + rest[2 * i + 1];
+            for n in 0..ROUGHS {
+                to[2 * i] += self.rough[n].step(at, wall[n]);
+                to[2 * i + 1] += self.rough[ROUGHS + n].step(at, wall[ROUGHS + n]);
+            }
+            to[2 * i] += rest[2 * i];
+            to[2 * i + 1] += rest[2 * i + 1];
             self.at = if at + 1 >= 2 * LINE { LINE } else { at + 1 };
         }
         true
@@ -331,9 +336,9 @@ impl Echoes {
             *v = 0.0;
         }
         for r in self.rough.iter_mut() {
-            r.line = [0.0; 256];
+            r.line = [0.0; RUBBLE];
         }
-        self.low = [[0.0; 4]; KINDS];
+        self.low = [[[0.0; 2]; ECHOES]; KINDS];
         self.tail.clear();
     }
 }
