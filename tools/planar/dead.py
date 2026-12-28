@@ -295,7 +295,7 @@ def plates(F,rows,pouches,mat='vest'):
         ring=[P[0][k] for k in range(6)]+[P[i][5] for i in range(1,5)]+[P[4][k] for k in range(4,-1,-1)]+[P[i][0] for i in range(3,0,-1)]; c=sum(ring)/len(ring); n=len(ring)
         for k in range(n): a,b=ring[k],ring[(k+1)%n]; F.add(mat,[a,b,b-o*2.4,a-o*2.4],(a+b)/2-c,w_trunk,.72)
     for s in (1,-1):
-        G.strip(F,[f(s*22,126,1.),f(s*34,133,.5),V3(s*12.4,137.6,-3.4),f(s*146,133,.5),f(s*158,126,1.)],4.2,.6,mat,lambda p:V3(p[0]*.2,(p[1]-122)*.7,(p[2]+3)*.7))
+        G.strip(F,[f(s*22,126,1.),f(s*34,133,.5),V3(s*10.9,137.7,-3.2),f(s*146,133,.5),f(s*158,126,1.)],4.2,.6,mat,lambda p:V3(p[0]*.2,(p[1]-122)*.7,(p[2]+3)*.7))
         G.strip(F,[f(s*a,104,.6) for a in (50,72,94,118,130)],6.,.6,mat,lambda p:V3(p[0],0,p[2]+2),tone=.9)
     for a0,a1,y0,y1,l in pouches: plate(F,f,a0,a1,y0,y1,l,mat,off=1.5,tone=1.05); plate(F,f,a0-1,a1+1,y1-3,y1+.6,l+.6,'vesttrim',off=1.5,tone=1.05)
     return f
