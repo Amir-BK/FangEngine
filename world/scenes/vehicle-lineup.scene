@@ -1,0 +1,30 @@
+# A walk down the runway past all ten bodies and both aircraft. Two seconds per group.
+island film-one km 3
+origin airfield
+time 15:30
+weather clear
+length 12
+
+vehicle sedan sedan at 0 -4 face 28 paint 2
+vehicle wagon estate at 0 0 face 28 paint 3
+vehicle jeep suv at 0 4 face 28 paint 2
+
+vehicle hatch hatch at 40 -2 face 30 paint 6
+vehicle coupe sports at 40 2 face 30 paint 0
+
+vehicle van van at 80 -4 face 30 paint 1
+vehicle pickup pickup at 80 0 face 30 paint 0
+vehicle truck truck at 80 4 face 30 paint 7
+
+vehicle patrol police at 120 -2 face 32
+vehicle medic ambulance at 120 2 face 32
+
+vehicle crop plane at -45 0 face 27
+vehicle heli helicopter at -80 0 face 23
+
+shot 0 to 2 at 12 -1 up 3.4 look 0 0 up 1 lens 30
+shot 2 to 4 at 50 -2 up 2.4 look 40 0 up 0.9 lens 35
+shot 4 to 6 at 94 -2 up 4.1 look 80 0 up 1.1 lens 34
+shot 6 to 8 at 131 -2 up 2.6 look 120 0 up 1.1 lens 35
+shot 8 to 10 at -22 -4 up 7 look -45 0 up 2 lens 38
+shot 10 to 12 at -66 -6 up 4.6 look -81 0 up 2 lens 42
