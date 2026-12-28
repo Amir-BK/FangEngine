@@ -54,22 +54,22 @@ const EXTRA_PARENTS: [usize; EXTRA_COUNT] = [
 ];
 
 const EXTRA_CM: [[f32; 3]; EXTRA_COUNT] = [
-    [0.0, 15.0, -10.5], // 22 HairBack0 (relative to Head)
-    [0.0, -12.0, -2.5], // 23 HairBack1 (relative to HairBack0)
-    [0.0, -12.0, -1.0], // 24 HairBack2 (relative to HairBack1)
-    [7.2, 13.5, -5.5],  // 25 HairLeft0 (relative to Head)
-    [1.5, -13.0, -0.5], // 26 HairLeft1 (relative to HairLeft0)
-    [-7.2, 13.5, -5.5], // 27 HairRight0 (relative to Head)
-    [-1.5, -13.0, -0.5],// 28 HairRight1 (relative to HairRight0)
-    [6.2, 16.5, 4.5],   // 29 HairFrontL (relative to Head)
-    [-6.2, 16.5, 4.5],  // 30 HairFrontR (relative to Head)
+    [0.0, 9.5, -10.0],  // 22 HairBack0 (relative to Head)
+    [0.0, -9.5, -1.5],  // 23 HairBack1 (relative to HairBack0)
+    [0.0, -9.5, -1.2],  // 24 HairBack2 (relative to HairBack1)
+    [8.6, 9.5, -2.5],   // 25 HairLeft0 (relative to Head)
+    [1.2, -10.0, -0.8], // 26 HairLeft1 (relative to HairLeft0)
+    [-8.6, 9.5, -2.5],  // 27 HairRight0 (relative to Head)
+    [-1.2, -10.0, -0.8],// 28 HairRight1 (relative to HairRight0)
+    [6.0, 13.5, 6.2],   // 29 HairFrontL (relative to Head)
+    [-6.0, 13.5, 6.2],  // 30 HairFrontR (relative to Head)
     [0.0, 11.45, 8.8],  // 31 Eyelid (relative to Head)
     [0.0, 12.8, 9.6],   // 32 Brow (relative to Head)
     [0.0, 16.2, 0.0],   // 33 BrimSwing (relative to Head)
     [0.0, 8.0, 6.0],    // 34 BackSwing (relative to Spine2)
 ];
 
-// Simulated Verlet chains: 7 chains, 11 segments total.
+// Simulated spring-bone chains: 7 chains, 11 segments total.
 const CHAINS: usize = 7;
 const NODES: usize = 11;
 
@@ -85,11 +85,12 @@ struct ChainDef {
     dir_x: [f32; 3],
     dir_y: [f32; 3],
     dir_z: [f32; 3],
-    stiff: f32,    // pull toward animated rest position
-    drag: f32,     // velocity damping (higher = calmer)
-    wind_mul: f32, // wind sensitivity
-    max_cos: f32,  // cone limit cosine relative to rest direction
-    collide_body: bool,
+    stiff: f32,     // pull toward animated rest position
+    drag: f32,      // velocity damping (higher = calmer)
+    wind_mul: f32,  // wind sensitivity
+    inertia: f32,   // share of anchor motion left as lag (0 = rigidly follows, 1 = full world lag)
+    max_speed: f32, // max node velocity (m/s)
+    max_cos: f32,   // symmetric cone limit cosine (used by BrimSwing)
 }
 
 const CHAIN_DEFS: [ChainDef; CHAINS] = [
@@ -99,16 +100,17 @@ const CHAIN_DEFS: [ChainDef; CHAINS] = [
         start: 0,
         len: 3,
         bones: [BONE_HAIR_BACK_0, BONE_HAIR_BACK_1, BONE_HAIR_BACK_2],
-        anchor_cm: [0.0, 15.0, -10.5],
-        seg_cm: [12.3, 12.0, 11.0],
+        anchor_cm: [0.0, 9.5, -10.0],
+        seg_cm: [9.6, 9.6, 8.2],
         dir_x: [0.0, 0.0, 0.0],
-        dir_y: [-0.979, -0.996, -0.985],
-        dir_z: [-0.204, -0.083, -0.174],
-        stiff: 14.0,
-        drag: 5.2,
-        wind_mul: 1.0,
-        max_cos: 0.25,
-        collide_body: true,
+        dir_y: [-0.988, -0.992, -0.988],
+        dir_z: [-0.156, -0.125, -0.155],
+        stiff: 46.0,
+        drag: 9.8,
+        wind_mul: 0.36,
+        inertia: 0.22,
+        max_speed: 1.25,
+        max_cos: 0.65,
     },
     // 1: Left drape (25 -> 26)
     ChainDef {
@@ -116,16 +118,17 @@ const CHAIN_DEFS: [ChainDef; CHAINS] = [
         start: 3,
         len: 2,
         bones: [BONE_HAIR_LEFT_0, BONE_HAIR_LEFT_1, 0],
-        anchor_cm: [7.2, 13.5, -5.5],
-        seg_cm: [13.1, 11.5, 0.0],
-        dir_x: [0.115, 0.08, 0.0],
-        dir_y: [-0.992, -0.995, 0.0],
-        dir_z: [-0.038, -0.06, 0.0],
-        stiff: 16.0,
-        drag: 5.4,
-        wind_mul: 0.9,
-        max_cos: 0.32,
-        collide_body: true,
+        anchor_cm: [8.6, 9.5, -2.5],
+        seg_cm: [10.1, 9.5, 0.0],
+        dir_x: [0.119, 0.08, 0.0],
+        dir_y: [-0.990, -0.993, 0.0],
+        dir_z: [-0.079, -0.08, 0.0],
+        stiff: 54.0,
+        drag: 10.6,
+        wind_mul: 0.30,
+        inertia: 0.20,
+        max_speed: 1.15,
+        max_cos: 0.72,
     },
     // 2: Right drape (27 -> 28)
     ChainDef {
@@ -133,16 +136,17 @@ const CHAIN_DEFS: [ChainDef; CHAINS] = [
         start: 5,
         len: 2,
         bones: [BONE_HAIR_RIGHT_0, BONE_HAIR_RIGHT_1, 0],
-        anchor_cm: [-7.2, 13.5, -5.5],
-        seg_cm: [13.1, 11.5, 0.0],
-        dir_x: [-0.115, -0.08, 0.0],
-        dir_y: [-0.992, -0.995, 0.0],
-        dir_z: [-0.038, -0.06, 0.0],
-        stiff: 16.0,
-        drag: 5.4,
-        wind_mul: 0.9,
-        max_cos: 0.32,
-        collide_body: true,
+        anchor_cm: [-8.6, 9.5, -2.5],
+        seg_cm: [10.1, 9.5, 0.0],
+        dir_x: [-0.119, -0.08, 0.0],
+        dir_y: [-0.990, -0.993, 0.0],
+        dir_z: [-0.079, -0.08, 0.0],
+        stiff: 54.0,
+        drag: 10.6,
+        wind_mul: 0.30,
+        inertia: 0.20,
+        max_speed: 1.15,
+        max_cos: 0.72,
     },
     // 3: Front-left framing lock (29)
     ChainDef {
@@ -150,16 +154,17 @@ const CHAIN_DEFS: [ChainDef; CHAINS] = [
         start: 7,
         len: 1,
         bones: [BONE_HAIR_FRONT_L, 0, 0],
-        anchor_cm: [6.2, 16.5, 4.5],
-        seg_cm: [12.0, 0.0, 0.0],
+        anchor_cm: [6.0, 13.5, 6.2],
+        seg_cm: [10.0, 0.0, 0.0],
         dir_x: [0.12, 0.0, 0.0],
-        dir_y: [-0.99, 0.0, 0.0],
-        dir_z: [0.06, 0.0, 0.0],
-        stiff: 22.0,
-        drag: 6.0,
-        wind_mul: 0.85,
-        max_cos: 0.48,
-        collide_body: false,
+        dir_y: [-0.990, 0.0, 0.0],
+        dir_z: [0.08, 0.0, 0.0],
+        stiff: 68.0,
+        drag: 11.5,
+        wind_mul: 0.24,
+        inertia: 0.15,
+        max_speed: 0.90,
+        max_cos: 0.80,
     },
     // 4: Front-right framing lock (30)
     ChainDef {
@@ -167,16 +172,17 @@ const CHAIN_DEFS: [ChainDef; CHAINS] = [
         start: 8,
         len: 1,
         bones: [BONE_HAIR_FRONT_R, 0, 0],
-        anchor_cm: [-6.2, 16.5, 4.5],
-        seg_cm: [12.0, 0.0, 0.0],
+        anchor_cm: [-6.0, 13.5, 6.2],
+        seg_cm: [10.0, 0.0, 0.0],
         dir_x: [-0.12, 0.0, 0.0],
-        dir_y: [-0.99, 0.0, 0.0],
-        dir_z: [0.06, 0.0, 0.0],
-        stiff: 22.0,
-        drag: 6.0,
-        wind_mul: 0.85,
-        max_cos: 0.48,
-        collide_body: false,
+        dir_y: [-0.990, 0.0, 0.0],
+        dir_z: [0.08, 0.0, 0.0],
+        stiff: 68.0,
+        drag: 11.5,
+        wind_mul: 0.24,
+        inertia: 0.15,
+        max_speed: 0.90,
+        max_cos: 0.80,
     },
     // 5: BrimSwing (33 - boonie brim / crest tip wind flex)
     ChainDef {
@@ -189,11 +195,12 @@ const CHAIN_DEFS: [ChainDef; CHAINS] = [
         dir_x: [0.0, 0.0, 0.0],
         dir_y: [1.0, 0.0, 0.0],
         dir_z: [0.0, 0.0, 0.0],
-        stiff: 42.0,
-        drag: 7.2,
-        wind_mul: 0.65,
-        max_cos: 0.78,
-        collide_body: false,
+        stiff: 75.0,
+        drag: 11.0,
+        wind_mul: 0.30,
+        inertia: 0.18,
+        max_speed: 1.0,
+        max_cos: 0.88,
     },
     // 6: BackSwing (34 - hoodie drawstrings / hood flap / pack bounce)
     ChainDef {
@@ -206,13 +213,76 @@ const CHAIN_DEFS: [ChainDef; CHAINS] = [
         dir_x: [0.0, 0.0, 0.0],
         dir_y: [-1.0, 0.0, 0.0],
         dir_z: [0.0, 0.0, 0.0],
-        stiff: 28.0,
-        drag: 6.4,
-        wind_mul: 0.75,
-        max_cos: 0.55,
-        collide_body: false,
+        stiff: 52.0,
+        drag: 9.8,
+        wind_mul: 0.30,
+        inertia: 0.25,
+        max_speed: 1.2,
+        max_cos: 0.78,
     },
 ];
+
+// Asymmetric clamp in parent bone local space so hair never clips into head, neck, face, back, or chest.
+fn clamp_local_dir(c: usize, ponytail: bool, buffet: f32, rd_b: Vec3, ld: Vec3, max_cos: f32) -> Vec3 {
+    let mut v = ld;
+    if c == 0 {
+        if ponytail {
+            v.z = v.z.min(rd_b.z + 0.10).max(-0.92);
+            v.x = v.x.max(-0.55).min(0.55);
+            v.y = v.y.min(-0.15 + buffet * 0.95);
+        } else {
+            v.z = v.z.min(rd_b.z + 0.02).max(-0.72);
+            v.x = v.x.max(-0.34).min(0.34);
+            v.y = v.y.min(-0.55 + buffet * 0.85);
+        }
+    } else if c == 1 {
+        v.x = v.x.max(rd_b.x - 0.01).min(rd_b.x + 0.32);
+        v.z = v.z.min(rd_b.z + 0.04).max(rd_b.z - 0.40);
+        v.y = v.y.min(-0.62 + buffet * 0.75);
+    } else if c == 2 {
+        v.x = v.x.min(rd_b.x + 0.01).max(rd_b.x - 0.32);
+        v.z = v.z.min(rd_b.z + 0.04).max(rd_b.z - 0.40);
+        v.y = v.y.min(-0.62 + buffet * 0.75);
+    } else if c == 3 {
+        v.x = v.x.max(rd_b.x - 0.01).min(rd_b.x + 0.20);
+        v.z = v.z.max(rd_b.z - 0.04).min(rd_b.z + 0.20);
+    } else if c == 4 {
+        v.x = v.x.min(rd_b.x + 0.01).max(rd_b.x - 0.20);
+        v.z = v.z.max(rd_b.z - 0.04).min(rd_b.z + 0.20);
+    } else if c == 5 {
+        let dot = v.dot(rd_b);
+        if dot < max_cos {
+            let tangent = v - rd_b * dot;
+            let tl = tangent.length();
+            let sin_max = (1.0 - max_cos * max_cos).max(0.0).sqrt();
+            v = if tl > 1.0e-5 {
+                rd_b * max_cos + tangent * (sin_max / tl)
+            } else {
+                rd_b
+            };
+        }
+    } else {
+        // Chain 6: BackSwing (hoodie drawstrings on front chest)
+        v.z = v.z.max(-0.02).min(0.45);
+        v.x = v.x.max(-0.35).min(0.35);
+    }
+    if v.length_sq() > 1.0e-8 { v.normalized() } else { rd_b }
+}
+
+fn rest_dir_of(c: usize, s: usize, ponytail: bool) -> Vec3 {
+    if c == 0 && ponytail {
+        if s == 0 {
+            Vec3::new(0.0, -0.78, -0.62).normalized()
+        } else if s == 1 {
+            Vec3::new(0.0, -0.92, -0.39).normalized()
+        } else {
+            Vec3::new(0.0, -0.97, -0.24).normalized()
+        }
+    } else {
+        let def = &CHAIN_DEFS[c];
+        Vec3::new(def.dir_x[s], def.dir_y[s], def.dir_z[s]).normalized()
+    }
+}
 
 // Scale factor (model metres per cm) matching body.rs / people.rs / planar.rs.
 pub fn centimetre(skel: &Skeleton) -> f32 {
@@ -363,7 +433,8 @@ pub struct HairSim {
     last_y: f64,
     last_z: f64,
     pos: [Vec3; NODES],  // tip positions relative to (ox, oy, oz), in model-scale metres (1 unit = 1m)
-    prev: [Vec3; NODES],
+    vel: [Vec3; NODES],  // explicit node velocities (m/s)
+    last_anchors: [Vec3; CHAINS],
     blink_timer: f32,
     blink_phase: f32,    // < 0: open; >= 0: seconds into current blink
     blink_count: u32,
@@ -385,7 +456,8 @@ impl HairSim {
             last_y: 0.0,
             last_z: 0.0,
             pos: [Vec3::ZERO; NODES],
-            prev: [Vec3::ZERO; NODES],
+            vel: [Vec3::ZERO; NODES],
+            last_anchors: [Vec3::ZERO; CHAINS],
             blink_timer: init_wait,
             blink_phase: -1.0,
             blink_count: seed,
@@ -502,7 +574,9 @@ impl HairSim {
             let shift = Vec3::new(dx, dy, dz);
             for i in 0..NODES {
                 self.pos[i] = self.pos[i] - shift;
-                self.prev[i] = self.prev[i] - shift;
+            }
+            for c in 0..CHAINS {
+                self.last_anchors[c] = self.last_anchors[c] - shift;
             }
             self.ox = inp.world_x;
             self.oy = inp.world_y;
@@ -522,9 +596,11 @@ impl HairSim {
 
         // Rest anchors and directions in world metres
         let mut anchors: [Vec3; CHAINS] = [Vec3::ZERO; CHAINS];
+        let mut parent_delta_q: [Quat; CHAINS] = [Quat::IDENTITY; CHAINS];
+        let mut parent_world_q: [Quat; CHAINS] = [Quat::IDENTITY; CHAINS];
         let mut rest_nodes: [Vec3; NODES] = [Vec3::ZERO; NODES];
-        let mut rest_dirs: [Vec3; NODES] = [Vec3::new(0.0, -1.0, 0.0); NODES];
         let mut seg_lens: [f32; NODES] = [0.1; NODES];
+        let mut rest_dirs_bind: [Vec3; NODES] = [Vec3::new(0.0, -1.0, 0.0); NODES];
 
         for c in 0..CHAINS {
             let def = &CHAIN_DEFS[c];
@@ -537,24 +613,17 @@ impl HairSim {
 
             // Delta rotation of parent bone from bind pose, transformed into world space
             let delta_model = parent_q[def.parent].mul(parent_bind_q[def.parent].conjugate());
+            let pw_q = inp.model_q.mul(delta_model).normalized();
+            parent_delta_q[c] = delta_model;
+            parent_world_q[c] = pw_q;
             let mut cur_w = world_anchor;
             for s in 0..def.len {
                 let idx = def.start + s;
-                let mut d_model = Vec3::new(def.dir_x[s], def.dir_y[s], def.dir_z[s]);
-                if c == 0 && inp.ponytail {
-                    // Ponytail kicks back higher and swings freely behind the head tie
-                    if s == 0 {
-                        d_model = Vec3::new(0.0, -0.78, -0.62).normalized();
-                    } else if s == 1 {
-                        d_model = Vec3::new(0.0, -0.92, -0.39).normalized();
-                    } else {
-                        d_model = Vec3::new(0.0, -0.97, -0.24).normalized();
-                    }
-                }
-                let w_dir = inp.model_q.rotate(delta_model.rotate(d_model)).normalized();
+                let d_model = rest_dir_of(c, s, inp.ponytail);
+                let w_dir = pw_q.rotate(d_model).normalized();
                 let sl = def.seg_cm[s] * k;
                 seg_lens[idx] = sl;
-                rest_dirs[idx] = w_dir;
+                rest_dirs_bind[idx] = d_model;
                 cur_w = cur_w + w_dir * sl;
                 rest_nodes[idx] = cur_w;
             }
@@ -563,64 +632,111 @@ impl HairSim {
         if jumped {
             for i in 0..NODES {
                 self.pos[i] = rest_nodes[i];
-                self.prev[i] = rest_nodes[i];
+                self.vel[i] = Vec3::ZERO;
+            }
+            for c in 0..CHAINS {
+                self.last_anchors[c] = anchors[c];
             }
             self.ready = true;
+        } else {
+            // Inherit most of each chain anchor's displacement immediately so sudden starts/stops/turns don't whip hair through the body
+            for c in 0..CHAINS {
+                let def = &CHAIN_DEFS[c];
+                let inertia = if c == 0 && inp.ponytail { 0.36 } else { def.inertia };
+                let carry = (anchors[c] - self.last_anchors[c]) * (1.0 - inertia);
+                for s in 0..def.len {
+                    let idx = def.start + s;
+                    self.pos[idx] = self.pos[idx] + carry;
+                }
+                self.last_anchors[c] = anchors[c];
+            }
         }
 
-        // Collision spheres in relative world space
-        let head_center_local = skel.bind_world[HEAD].inverse_rigid().transform_point(mat_pos(&skel.bind_world[HEAD]) + Vec3::new(0.0, 12.0 * k, -0.5 * k));
-        let head_c = self.to_world(mats[HEAD].transform_point(head_center_local), inp, met_scale);
-        let head_r = 10.6 * k;
+        // Non-overlapping torso and backpack collision spheres (for chain 0 back hair only)
+        let back_local = skel.bind_world[SPINE2].inverse_rigid().transform_point(mat_pos(&skel.bind_world[SPINE2]) + Vec3::new(0.0, 6.0 * k, -3.5 * k));
+        let back_c = self.to_world(mats[SPINE2].transform_point(back_local), inp, met_scale);
+        let back_r = 9.8 * k;
 
-        let chest_c = self.to_world(mats[SPINE2].transform_point(Vec3::new(0.0, 0.0, 0.0)), inp, met_scale);
-        let neck_c = self.to_world(mats[NECK].transform_point(Vec3::ZERO), inp, met_scale);
-        let chest_r = 14.0 * k;
-
-        let sh_l = self.to_world(mat_pos(&mats[ARM_L]), inp, met_scale);
-        let sh_r = self.to_world(mat_pos(&mats[ARM_R]), inp, met_scale);
-        let sh_r_rad = 8.6 * k;
-
-        let pack_local = skel.bind_world[SPINE2].inverse_rigid().transform_point(mat_pos(&skel.bind_world[SPINE2]) + Vec3::new(0.0, -4.0 * k, -22.0 * k));
+        let pack_local = skel.bind_world[SPINE2].inverse_rigid().transform_point(mat_pos(&skel.bind_world[SPINE2]) + Vec3::new(0.0, 2.0 * k, -21.0 * k));
         let pack_c = self.to_world(mats[SPINE2].transform_point(pack_local), inp, met_scale);
-        let pack_r = 15.8 * k;
+        let pack_r = 12.5 * k;
 
-        // Fixed Verlet substeps
+        // Capped wind vector for calm, predictable motion even in gales
+        let wind_len = inp.wind.length();
+        let wind_cap = if wind_len > 10.0 { inp.wind * (10.0 / wind_len) } else { inp.wind };
+        let wind_mag = wind_len.min(10.0);
+
+        // Fixed substeps with semi-implicit Euler + unconditionally stable damping
         let total_dt = inp.dt.max(0.0).min(0.05);
         if total_dt > 0.0 && !jumped {
-            let steps = if total_dt > 0.018 { 3usize } else if total_dt > 0.009 { 2usize } else { 1usize };
+            let steps = if total_dt > 0.024 {
+                4usize
+            } else if total_dt > 0.016 {
+                3usize
+            } else if total_dt > 0.008 {
+                2usize
+            } else {
+                1usize
+            };
             let h = total_dt / (steps as f32);
-            let h2 = h * h;
 
             for _step in 0..steps {
                 for c in 0..CHAINS {
                     let def = &CHAIN_DEFS[c];
-                    let grav_y = if inp.swimming { -1.2 } else { -9.8 };
-                    let drag = if inp.swimming { 11.0 } else { def.drag };
-                    let damp = (1.0 - drag * h).max(0.55).min(0.99);
-                    let turb_phase = inp.time * 7.5 + (c as f32) * 1.9;
-                    let buffet_up = inp.buffet * 16.0;
-                    let wind_force = inp.wind * (def.wind_mul * 1.65);
+                    let is_pony = c == 0 && inp.ponytail;
+                    let stiff = if is_pony { 28.0 } else { def.stiff };
+                    let drag = if inp.swimming {
+                        13.0
+                    } else if is_pony {
+                        7.2
+                    } else {
+                        def.drag
+                    };
+                    let wind_mul = if is_pony { 0.52 } else { def.wind_mul };
+                    let max_spd = (if is_pony { 2.1 } else { def.max_speed }) + inp.buffet * 3.0;
+                    let damp = 1.0 / (1.0 + drag * h);
+                    let grav_y = if c == 5 {
+                        0.0
+                    } else if inp.swimming {
+                        -0.8
+                    } else {
+                        -2.4
+                    };
+                    let turb_phase = inp.time * 2.4 + (c as f32) * 1.9;
+                    let buffet_up = inp.buffet * 14.0;
+                    let wind_force = wind_cap * (wind_mul * 0.45);
+                    let sway_amp = (0.04 + wind_mag * 0.08 + inp.buffet * 5.0) * wind_mul;
+
+                    let pw_q = parent_world_q[c];
+                    let pw_inv = pw_q.conjugate();
+                    let mut old_p: [Vec3; 3] = [Vec3::ZERO; 3];
+                    let mut raw_p: [Vec3; 3] = [Vec3::ZERO; 3];
 
                     for s in 0..def.len {
                         let idx = def.start + s;
                         let p = self.pos[idx];
-                        let vel = (p - self.prev[idx]) * damp;
+                        old_p[s] = p;
                         // Slightly stiffer at the root, looser at the tip
-                        let s_scale = if s == 0 { 1.35 } else if s == 1 { 0.85 } else { 0.55 };
-                        let spring = (rest_nodes[idx] - p) * (def.stiff * s_scale);
-                        let sway_amp = (0.35 + inp.buffet * 6.5 + inp.wind.length() * 0.25) * def.wind_mul;
+                        let s_scale = if s == 0 { 1.55 } else if s == 1 { 1.0 } else { 0.7 };
+                        let spring = (rest_nodes[idx] - p) * (stiff * s_scale);
                         let gust = Vec3::new(
-                            sin(turb_phase + (s as f32) * 1.1) * sway_amp,
-                            if c == 5 { sin(turb_phase * 1.3) * sway_amp * 0.4 } else { buffet_up + cos(turb_phase * 1.1) * sway_amp * 0.2 },
-                            cos(turb_phase * 0.85 + (s as f32) * 0.9) * sway_amp,
+                            sin(turb_phase + (s as f32) * 0.9) * sway_amp,
+                            if c == 5 { sin(turb_phase * 1.2) * sway_amp * 0.35 } else { buffet_up + cos(turb_phase * 1.1) * sway_amp * 0.2 },
+                            cos(turb_phase * 0.8 + (s as f32) * 0.8) * sway_amp,
                         );
-                        let acc = Vec3::new(0.0, if c == 5 { 0.0 } else { grav_y }, 0.0) + wind_force + gust + spring;
-                        self.prev[idx] = p;
-                        self.pos[idx] = p + vel + acc * h2;
+                        let acc = Vec3::new(0.0, grav_y, 0.0) + wind_force + gust + spring;
+                        let mut v = (self.vel[idx] + acc * h) * damp;
+                        let vl = v.length();
+                        if vl > max_spd {
+                            v = v * (max_spd / vl);
+                        }
+                        self.vel[idx] = v;
+                        let np = p + v * h;
+                        raw_p[s] = np;
+                        self.pos[idx] = np;
                     }
 
-                    // PBD constraints: segment length, cone limit, and body collision
+                    // PBD constraints: segment length, asymmetric local-space direction clamp, and torso/pack collision
                     for _pass in 0..2 {
                         let mut root = anchors[c];
                         for s in 0..def.len {
@@ -628,52 +744,21 @@ impl HairSim {
                             let sl = seg_lens[idx];
                             let d = self.pos[idx] - root;
                             let dist = d.length();
-                            let mut dir = if dist > 1.0e-5 { d * (1.0 / dist) } else { rest_dirs[idx] };
-                            // Cone limit so hair never inverts or snaps behind the face
-                            let rd = rest_dirs[idx];
-                            let dot = dir.dot(rd);
-                            if dot < def.max_cos {
-                                let tangent = dir - rd * dot;
-                                let tl = tangent.length();
-                                let sin_max = (1.0 - def.max_cos * def.max_cos).max(0.0).sqrt();
-                                dir = if tl > 1.0e-5 {
-                                    (rd * def.max_cos + tangent * (sin_max / tl)).normalized()
-                                } else {
-                                    rd
-                                };
-                            }
+                            let w_dir = if dist > 1.0e-5 { d * (1.0 / dist) } else { pw_q.rotate(rest_dirs_bind[idx]) };
+                            let ld = pw_inv.rotate(w_dir);
+                            let clamped_ld = clamp_local_dir(c, inp.ponytail, inp.buffet, rest_dirs_bind[idx], ld, def.max_cos);
+                            let dir = pw_q.rotate(clamped_ld);
                             let mut np = root + dir * sl;
 
-                            if def.collide_body {
-                                // Push outside head sphere
-                                let dh = np - head_c;
-                                let lh = dh.length();
-                                if lh < head_r && lh > 1.0e-5 {
-                                    np = head_c + dh * (head_r / lh);
-                                }
-                                // Push outside chest-neck capsule
-                                let ab = neck_c - chest_c;
-                                let ab2 = ab.length_sq().max(1.0e-6);
-                                let t = ((np - chest_c).dot(ab) / ab2).max(0.0).min(1.0);
-                                let closest = chest_c + ab * t;
-                                let dc = np - closest;
-                                let lc = dc.length();
-                                if lc < chest_r && lc > 1.0e-5 {
-                                    np = closest + dc * (chest_r / lc);
-                                }
-                                // Push outside shoulders
-                                let dl = np - sh_l;
-                                let ll = dl.length();
-                                if ll < sh_r_rad && ll > 1.0e-5 {
-                                    np = sh_l + dl * (sh_r_rad / ll);
-                                }
-                                let dr = np - sh_r;
-                                let lr = dr.length();
-                                if lr < sh_r_rad && lr > 1.0e-5 {
-                                    np = sh_r + dr * (sh_r_rad / lr);
+                            if c == 0 {
+                                // Push outside upper back sphere
+                                let db = np - back_c;
+                                let lb = db.length();
+                                if lb < back_r && lb > 1.0e-5 {
+                                    np = back_c + db * (back_r / lb);
                                 }
                                 // Push outside backpack when worn
-                                if inp.has_pack && c == 0 {
+                                if inp.has_pack {
                                     let dp = np - pack_c;
                                     let lp = dp.length();
                                     if lp < pack_r && lp > 1.0e-5 {
@@ -692,30 +777,37 @@ impl HairSim {
                             root = np;
                         }
                     }
+
+                    // Sync velocity with actual constrained displacement (damped when clamped so it never bounces)
+                    let inv_h = 1.0 / h;
+                    for s in 0..def.len {
+                        let idx = def.start + s;
+                        let mut dv = (self.pos[idx] - old_p[s]) * inv_h;
+                        if (self.pos[idx] - raw_p[s]).length_sq() > 1.0e-8 {
+                            dv = dv * 0.85;
+                        }
+                        let vl = dv.length();
+                        if vl > max_spd {
+                            dv = dv * (max_spd / vl);
+                        }
+                        self.vel[idx] = dv;
+                    }
                 }
             }
         }
 
-        // Write solved world-space directions back into model-space bone matrices mats[22..31], [33], [34]
+        // Write solved directions back into model-space bone matrices mats[22..31], [33], [34], preserving parent twist/yaw.
         for c in 0..CHAINS {
             let def = &CHAIN_DEFS[c];
+            let base_q = parent_delta_q[c];
             let mut cur_model = self.to_model(anchors[c], inp, met_scale);
             for s in 0..def.len {
                 let idx = def.start + s;
                 let bone = def.bones[s];
                 let solved_model = self.to_model(self.pos[idx], inp, met_scale);
-                let mut rest_dir_bind = Vec3::new(def.dir_x[s], def.dir_y[s], def.dir_z[s]).normalized();
-                if c == 0 && inp.ponytail {
-                    if s == 0 {
-                        rest_dir_bind = Vec3::new(0.0, -0.78, -0.62).normalized();
-                    } else if s == 1 {
-                        rest_dir_bind = Vec3::new(0.0, -0.92, -0.39).normalized();
-                    } else {
-                        rest_dir_bind = Vec3::new(0.0, -0.97, -0.24).normalized();
-                    }
-                }
+                let base_dir = base_q.rotate(rest_dirs_bind[idx]).normalized();
                 let solved_dir_model = (solved_model - cur_model).normalized();
-                let q = swing(rest_dir_bind, solved_dir_model);
+                let q = swing(base_dir, solved_dir_model).mul(base_q).normalized();
                 mats[bone] = Mat4::trs(cur_model, q, 1.0);
                 cur_model = solved_model;
             }
