@@ -608,6 +608,9 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
         // (in its own frame: a wall of a house of one's own is thin and high, and stands any way round)
         let cube = c.box_of();
         let nearest = |p: [f64; 3], inset: f64| {
+            if c.pitched() {
+                return c.near_roof(p, -inset);
+            }
             let (u, v) = c.local(p[0], p[1]);
             let q = near_point([u, v, p[2]], &cube, inset);
             let (x, y) = c.world(q[0], q[1]);

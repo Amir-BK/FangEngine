@@ -341,11 +341,41 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 **Not there**
 
 - The retractable rope ladder.
-- Gables: a pitched roof slopes to all sides. They come next, on their own, and by themselves at the two short ends of a rectangular house (Yoav, 2026-12-28). L-shaped houses keep the roof they have.
 - Railings: one can fall down a stairwell.
 - T at a window or wall plans boards or metal for that one, as in F3. Who wants to begin a new piece looks elsewhere first. A tester was confused by it.
 - Bots do not go upstairs in built houses.
 - Shared worlds (F5).
+
+### As built: gables (after F4)
+
+A pitched roof over a rectangular house ends in a gable, a triangle of wall, at its two short ends, by itself (Yoav, 2026-12-28). There is no key, no new piece, no new cost and no new item. The shape is `worldlib/src/gables.rs`, the check `survivalcheck gables`.
+
+**Which roofs**
+
+- The panels of one height that touch are one roof. If they fill a rectangle, its ridge runs the long way through to both ends. All others slope to all sides as in F4: L-shaped ones, and any with a gap or a piece that sticks out.
+- On a square the gables look the way the door does, at the time the roof is complete. With no door, or doors to both ways, they always look the same way.
+- No wider than 7 tiles (8.4 m) across the ridge: beyond that it would be flat on top.
+- While one builds, the roof changes with each panel, as in F4. It has its gables whenever what is there is a rectangle.
+
+**Its shape**
+
+- It is as steep as before: `PITCH`, 24 for a tile. It is as high as it is far in from the nearer long side.
+- Over an odd number of tiles the ridge runs through the middle of a panel, 12 over its corners. So huts three tiles wide have a real ridge; in F4 they were flat on top.
+- Each end panel has its own slice of the gable, in upright boards. It falls, burns and breaks with that panel, and has no strength of its own. The roof stands out 6 over it, to look at only.
+
+**It keeps its shape**
+
+- Each panel remembers its place in the roof. So one that is shot or burnt away leaves a hole, and the rest does not change round it. One put back into the hole takes the shape that was there. One added outside makes it slope to all sides, until it is a rectangle again.
+- This is in `turn`, which roof panels did not use and which is saved already. No change to `fang-base.txt`: a base from F4 gets its gables when it is loaded.
+
+**What it stops**
+
+- Sight, shots, blows, blasts and the camera meet the slope and the gable that one sees. In F4 they met a flat slab at the foot of the roof, so a shot went through the slope. This is so for all pitched roofs now.
+- Bodies still meet the slab, and stand on the slope. Rain, warmth and being indoors go by the tile, as before.
+
+**What it costs:** a roof of nine panels is 928 triangles near by and 208 from afar. To work out a roof after a change takes as long as in F4.
+
+**Not in it:** choosing the ends, windows in a gable, two ridges that meet.
 
 ### From the play-tests of these houses (2026-12-28)
 
@@ -354,5 +384,5 @@ Six testers built, wrecked and defended them. What changed:
 - **A panel of the roof goes over the house first**, not beside it, while there is a tile free within two of where one looks. One beyond the walls can still be planned, and the screen says so: "it stands out beyond the walls". The check: `survivalcheck storeys`.
 - **What is against a plan** stands on a line of its own over it.
 - **A door of one's own** is worked from as far as any other when one looks at it. Whoever stands in it is told so.
-- **No daylight between the boards** of a wall or a door.
+- **No daylight between the boards** of a wall or a door, and none at the corner of the eaves under a gable.
 - **The flames of a piece that comes down** fall with it and burn out on the ground within 5 s.
