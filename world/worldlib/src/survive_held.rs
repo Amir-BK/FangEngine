@@ -852,6 +852,38 @@ fn flame(b: &mut Batch, from: usize, forward: Vec3) {
     }
 }
 
+pub const FLASH_LIFE: f64 = 0.05; // seconds a flash at a muzzle is seen, ...
+pub const GLOW_LIFE: f64 = 0.16; // ... and its light on what is round it, which fades slowly so that a burst does not flicker
+
+// A shot's flash, for both who play and who do not. What it is beside the star built here, a soft glow and its light, is worldvk's shotdraw.rs.
+#[derive(Clone, Copy)]
+pub struct MuzzleFlash {
+    pub weapon: u8,
+    pub at: [f64; 3],  // the muzzle, in game units
+    pub forward: Vec3, // the barrel's way, a unit vector in the renderer's (x, up, y)
+    pub age: f64,      // seconds since the shot
+    pub sights: bool,  // the player looks down the sights, or from where he stands: it must not hide what is aimed at
+}
+
+impl MuzzleFlash {
+    // How wide it is, in the gun's own units.
+    pub fn size(&self) -> f32 {
+        match self.weapon {
+            weapon::PISTOL => 2.0,
+            weapon::SMG | weapon::REVOLVER => 2.3,
+            weapon::SAWN_OFF => 4.0,
+            _ => 3.2,
+        }
+    }
+
+    pub fn build(&self, ox: f64, oy: f64, out: &mut Batch) {
+        if self.age < FLASH_LIFE {
+            let at = Vec3::new(((self.at[0] - ox) * 0.01) as f32, (self.at[2] * 0.01) as f32, ((self.at[1] - oy) * 0.01) as f32);
+            build_flash(out, at, self.forward, self.size() * if self.sights { 0.6 } else { 1.0 });
+        }
+    }
+}
+
 // A flash at a muzzle (renderer units), pointing along `forward`. It shines of itself at night and lights nothing.
 pub fn build_flash(b: &mut Batch, o: Vec3, forward: Vec3, size: f32) {
     let x = forward.normalized();

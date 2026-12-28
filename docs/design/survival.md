@@ -350,7 +350,7 @@ bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/
 - Later, with `FANG_ARMS` ([arms.md](arms.md)): the original's AK and service rifle, and ours the revolver, sawn-off shotgun, crossbow, machete, fire axe, crowbar and sledgehammer. Their numbers
   are in `weapon.rs`, their loads in `ballistics.rs`, where they are found in `survive_loot.rs` (`place_arms`).
 - Seen: right hand and left are turned to the weapon by two-bone IK on top of the clip (`Character::arms`, a `survive_held::Overlay`; off, the figure is posed as before). Aiming in survival looks over the right shoulder
-  (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (`MAT_LAMP + MAT_LIT`: it glows at night and lights nothing), dust on a wall, a dark fleck on a hit zombie.
+  (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (a soft glow, and at night a light on what is round it that fades slowly, so that a burst does not flicker: `worldvk/src/shotdraw.rs`; in the plain look, and with `FANG_REDUCE_FLASHES=1`, a star of `MAT_LAMP + MAT_LIT` that lights nothing), dust on a wall, a dark fleck on a hit zombie.
 - From the default camera a thrust, a punch and the middle of a swing are partly behind the figure's back.
 
 Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `build/survivalcheck-rustc` in the WSL distro; with `golden-fight` as its argument it also prints what the golden script reads

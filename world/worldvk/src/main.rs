@@ -58,10 +58,11 @@ use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
 use worldlib::farmap::{self, FarBaker};
 use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
-use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
+use fangvk::mesh::{push_batch, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
 use worldlib::onslaught::{Figure, Tracer, LOD_DIST};
+use worldlib::survive_held::MuzzleFlash;
 use worldlib::ragdoll::Doll;
 use worldlib::zombie_pose::Slot;
 use worldlib::waves;
@@ -75,6 +76,7 @@ mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
+mod shotdraw; // and of a shot: its streak, the glow and the light of its flash
 mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
@@ -124,7 +126,6 @@ mod onlinebag; // and what one has there
 mod npcdraw; // the people who are not players (worldlib's npcshow)
 mod menu;
 
-const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
@@ -1113,6 +1114,7 @@ impl Scene {
         let beam = game.wake_line(&mut self.wake);
         gpu.look_wake(beam, &self.wake);
         gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.force)) } else { None });
+        self.day.shots = self.shots(game);
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {
             let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
@@ -1210,7 +1212,12 @@ impl Scene {
             self.afar.draw_rolling(gpu, game, self.far.as_ref().map(|fv| &fv.baker.front), &self.camera);
         }
         self.stage.draw(gpu, game, &self.camera, self.day.lamps_on(), self.dt, &mut self.figures, &mut self.skin_posed);
-        self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed); // those who are not players (FANG_NPCS)
+        // (soft balls are drawn in the richer look only; without them a flash is a star)
+        let soft = gpu.look_on() && self.range == 0 && !self.blasts.calm;
+        if let Some(s) = game.survival.as_mut() {
+            s.fight.soft = soft;
+        }
+        self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed, soft); // those who are not players (FANG_NPCS)
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
@@ -1283,6 +1290,9 @@ impl Scene {
         }
         if self.range == 0 {
             self.blasts.draw(gpu, game, self.camera.position, &mut self.day.puffs); // (its balls are sorted with all others)
+            if soft {
+                shotdraw::glow(game, &self.shots(game), &mut self.day.puffs);
+            }
             self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
@@ -1292,6 +1302,13 @@ impl Scene {
         royaledraw::lights(gpu, game, &mut self.skin_verts);
         royaledraw::wall(gpu, game, &mut self.skin_verts);
         self.split.dynamic = micros(t);
+    }
+
+    // The flashes of the shots just fired: the player's, and those of the people who are not players as they were last drawn.
+    fn shots(&self, game: &Game) -> Vec<MuzzleFlash> {
+        let mut all = self.npcs.flashes();
+        all.extend(game.survival.as_ref().and_then(|s| s.muzzle_flash()));
+        all
     }
 
     // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the
@@ -1351,15 +1368,7 @@ impl Scene {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
                 let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
-                // from the hip in a narrow room the camera is right behind the gun: the beam begins a little way off, or it is a wall across the view
-                let near = (a - self.camera.position).length();
-                let long = (b - a).length();
-                let skip = (BEAM_FROM - near).max(0.0);
-                if long <= skip {
-                    continue;
-                }
-                let a = a + (b - a) * (skip / long.max(0.001));
-                push_ribbon(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
+                shotdraw::streak(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
             }
             gpu.draw_dynamic(&self.ribbon);
         }

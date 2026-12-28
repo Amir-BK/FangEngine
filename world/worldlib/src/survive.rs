@@ -455,7 +455,7 @@ pub struct Survival {
     pieces_seen: u32, // World::pieces_changed whose furniture the zombies have been moved out of
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
     let dz = b[2] - a[2];
