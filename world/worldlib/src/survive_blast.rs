@@ -607,17 +607,19 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
         }
     }
     for c in world.blocks.list.iter() {
-        let h = SIDE * 0.5;
-        // (in its own axes: a piece of a house is thin, and stands any way round)
-        let cube = Block::new(-h, h, -c.half(), c.half(), c.z, c.top());
-        let ((au, av), (fu, fv)) = (c.local(at[0], at[1]), c.local(from.p[0], from.p[1]));
-        let near = near_point([au, av, at[2]], &cube, 0.0);
+        // (in its own frame: a wall of a house of one's own is thin and high, and stands any way round)
+        let cube = c.box_of();
+        let nearest = |p: [f64; 3], inset: f64| {
+            let (u, v) = c.local(p[0], p[1]);
+            let q = near_point([u, v, p[2]], &cube, inset);
+            let (x, y) = c.world(q[0], q[1]);
+            [x, y, q[2]]
+        };
+        let near = nearest(at, 0.0);
         let def = building::def(c.kind);
         let full = blast::strength(def.stuff) * def.size;
-        let part = if full > 0.0 { blast::rounds(b, apart([au, av, at[2]], near)) / full } else { 0.0 };
-        let q = near_point([fu, fv, from.p[2]], &cube, 2.0);
-        let (x, y) = c.world(q[0], q[1]);
-        if part > 0.0 && open_to(world, from, [x, y, q[2]], 8.0, scratch) {
+        let part = if full > 0.0 { blast::rounds(b, apart(at, near)) / full } else { 0.0 };
+        if part > 0.0 && open_to(world, from, nearest(from.p, if c.framed() { -1.0 } else { 2.0 }), 8.0, scratch) {
             out.cubes.push(([c.x, c.y, c.z], part));
         }
     }

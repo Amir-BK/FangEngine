@@ -2,7 +2,8 @@
 // only duller: a second, different gun would not be known again. Drawn here are the hunting rifle and the bat with nails in it, whose shapes in
 // the hand do not fit the room that the loot's rules give them, and what is fitted to a gun, in about the colours it has on the gun.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use survival::item::{self, ItemId, Kind};

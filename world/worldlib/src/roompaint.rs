@@ -2,7 +2,7 @@
 // woodwork (docs/design/bleak.md). The patterns are the shader's (fangvk/shaders/rooms.glsl); here is which room gets which. It goes by the
 // house's place, the storey and the room's number alone, so it is the same on every machine and whenever a chunk is built again.
 
-use fang::batch::{MAT_BRICK, MAT_INDOOR, MAT_PLASTER, MAT_ROOM_CEILING, MAT_ROOM_FLOOR, MAT_ROOM_WALL, MAT_SIDING};
+use crate::mats::{MAT_BRICK, MAT_INDOOR, MAT_PLASTER, MAT_ROOM_CEILING, MAT_ROOM_FLOOR, MAT_ROOM_WALL, MAT_SIDING};
 use fang::color::Color;
 use worldgen::civic::{BOATSHED, FIRE, FLATS, LODGE, POLICE, POWER, SCHOOL, SMOKEHOUSE, TRANSMITTER, WAREHOUSE};
 use worldgen::hash::hash2;

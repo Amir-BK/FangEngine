@@ -4,7 +4,8 @@
 //
 // Places are the quay's (a, o): a out to sea, o to its left, both from the shore.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_DIRT, MAT_PLAIN, MAT_ROCK, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_DIRT, MAT_ROCK, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{Mat4, Vec3};
 use worldgen::hash::mix;

@@ -1,5 +1,6 @@
 // Village water points. The local front faces the road, with the handle to the right.
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_WOOD};
 use fang::math::{cos, sin};
 use crate::gfx::Pal;
 use crate::shapes::{link, prism, quad_pts};

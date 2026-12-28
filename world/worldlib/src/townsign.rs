@@ -4,7 +4,8 @@
 //   Front face (facing oncoming traffic entering the town): Cyrillic town name in dark charcoal.
 //   Back face  (facing traffic leaving the town):          same Cyrillic name + red diagonal slash.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::roads::{dir_x, dir_y, region_of, town_at, KIND_CONN, KIND_STREET, OMT_F, ROAD_HALF};

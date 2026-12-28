@@ -701,6 +701,10 @@ impl World {
     // what was built.
     pub fn bears(&self, x: f64, y: f64, z: f64, near: &mut Vec<Obstacle>) -> f64 {
         let mut top = floors::floor(self, x, y, z, near).0;
+        // (a wall of a house of one's own is thinner than the way from one place asked after to the next)
+        if let Some(h) = self.blocks.ledge(x, y, z, APART) {
+            top = top.max(h);
+        }
         for o in near.iter() {
             let (mut px, mut py) = (x, y);
             // (in a hole of a roof it is the walls that hold a trunk: roofs.rs)

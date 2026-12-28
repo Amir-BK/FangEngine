@@ -3,7 +3,8 @@
 // gone but for their shadow, a torn awning or only its frame, thin roof edges under tin, gutters and pipes, and small things on the walls.
 // Which of them goes wrong goes by the house's place (roompaint::chance), so it is the same on every machine. Only the picture.
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE, MAT_PLAIN};
+use crate::mats::{MAT_BRICK, MAT_CONCRETE, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{DINER, FUEL, SHOP};

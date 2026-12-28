@@ -6,7 +6,8 @@
 use fang::batch::Batch;
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_E, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin};
-use survival::building::SIDE;
+use survival::blast;
+use survival::building::{self, SIDE};
 use survival::foe;
 use survival::framing::{self, DECK, DOORWAY, FLIGHT, FLOOR, HIGH, HUNG, OPEN, ROOF, STOREY, WALL};
 use survival::item::{self, ItemId};
@@ -17,7 +18,7 @@ use worldlib::character::Boom;
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
 
-use crate::cabin::{calm, counts, door, field, give, hut, look, piece, set_door, start};
+use crate::cabin::{boom, calm, counts, door, field, give, hut, look, piece, set_door, start};
 use crate::harness::{frame, input, seen, survival, survival_mut, Check};
 
 fn stand_at(g: &mut Game, x: f64, y: f64, z: f64, fx: f64, fy: f64) {
@@ -480,7 +481,6 @@ fn seen_from(c: &mut Check, x: f64, y: f64) {
     c.line(windows > 0 && out == 0, &format!("with one's back to a window upstairs the camera stays in ({} windows, {} times out)", windows, out));
 }
 
-// Whatever is pressed, on both floors, with every kind of piece: nothing is lost or made, nothing is in another, and nothing hangs in the air.
 // Fire at the foot of one wall takes all of it, both floors, the stairs and the roof, and nothing hangs in the air while it does.
 fn ablaze(c: &mut Check, x: f64, y: f64) {
     let mut g = start();
@@ -503,6 +503,67 @@ fn ablaze(c: &mut Check, x: f64, y: f64) {
     c.line(gone > 20 && upstairs && hangs == 0, &format!("fire at one wall takes the whole house of {} pieces in {} s, upstairs too, and never leaves one in the air ({} left, {} hung)", n, gone, g.world.blocks.list.len(), hangs));
 }
 
+// The stairs and the roof under a trunk, a grenade and an aeroplane: a trunk lies on their slope, both halves of the stairs take the same of a
+// grenade on the floor beside them, and an aeroplane goes on through them.
+fn struck(c: &mut Check, x: f64, y: f64) {
+    let mut g = start();
+    let (z, _, _) = house(&mut g, x, y, 2);
+    let mut b = up(&g, FLIGHT, 1, x, y - SIDE, false, z);
+    b.turn = WEST;
+    let mut off = 0.0f64;
+    let alone = |g: &mut Game, list: &[Built]| {
+        g.world.blocks.clear();
+        list.iter().for_each(|b| {
+            let _ = g.world.blocks.add(*b);
+        });
+    };
+    alone(&mut g, &[b, worldlib::storeys::other_half(&b)]);
+    // (up to the west: from the foot of the lower half to the head of the upper one)
+    for n in 0..15 {
+        let far = 2.0 + 5.0 * (n as f64);
+        let lies = g.world.blocks.ledge(x + SIDE * 0.5 - far, y - SIDE, 1.0e9, 1.0).unwrap_or(-1.0e9);
+        off = off.max((lies - z - far * framing::RISE / SIDE).abs());
+    }
+    c.line(off < 1.0, &format!("a trunk lies on the slope of the stairs, {:.1} off it at most", off));
+    let grenade = blast::def(blast::GRENADE);
+    let d = building::def(b.kind);
+    let full = blast::strength(d.stuff) * d.size;
+    let mut far = 4.0;
+    while far < grenade.reach && blast::rounds(&grenade, far) / full > 0.5 {
+        far += 1.0;
+    }
+    let mut left = [0.0; 2];
+    for k in 0..2 {
+        let list = [b, worldlib::storeys::other_half(&b)];
+        alone(&mut g, &list);
+        let at = list[k].world(0.0, SIDE * 0.5 + far);
+        boom(&mut g, blast::GRENADE, [at.0, at.1, z + 3.0]);
+        left[k] = g.world.blocks.list.iter().find(|o| o.z == list[k].z).map_or(0.0, |o| o.left);
+    }
+    c.line(left[0] > 0.3 && left[0] < 0.9 && (left[0] - left[1]).abs() < 0.01, &format!("a grenade on the floor takes the same of both halves of the stairs beside it ({:.2} and {:.2} left)", left[0], left[1]));
+    let mut g = start();
+    stand_at(&mut g, x + 500.0, y, z, -1.0, 0.0);
+    let (_, n, _) = house(&mut g, x, y, 2);
+    let _ = g.dive_word(&format!("{} {} 0 2.2 42 13", x, y + 60.0));
+    let (mut before, mut ups, mut stairs) = (0, 0, 2);
+    let mut hangs = 0;
+    for _n in 0..400 {
+        survival_mut(&mut g).dead = false;
+        // (what the blast itself takes does not count)
+        let stood = (n - g.world.blocks.list.len(), g.world.blocks.list.iter().filter(|b| b.flight()).count());
+        if ups == 0 {
+            before = stood.0;
+            stairs = stood.1;
+        }
+        calm(&mut g, 0, 0, 0.0, 1);
+        ups += seen(&g, EventKind::Explodes);
+        hangs = hangs.max(g.world.unborne().len());
+    }
+    let went = g.flight.as_ref().and_then(|f| f.ploughs[0]).map_or(0.0, |p| p.went);
+    c.line(before >= 3 && stairs == 0 && ups == 1 && went > 4.0 && hangs == 0, &format!("an aeroplane goes in through a wall and the stairs behind it: {} pieces before it goes up, {:.1} m on ({} of the stairs left, {} hung)", before, went, stairs, hangs));
+}
+
+// Whatever is pressed, on both floors, with every kind of piece: nothing is lost or made, nothing is in another, and nothing hangs in the air.
 fn muddle(c: &mut Check, x: f64, y: f64) {
     let mut g = start();
     let (z, _, _) = house(&mut g, x, y, 2);
@@ -610,6 +671,7 @@ pub fn run(c: &mut Check) {
     hunted(c, &mut g, x, y);
     seen_from(c, x, y);
     ablaze(c, x, y);
+    struck(c, x, y);
     muddle(c, x, y);
     keeping(c, x, y);
 }

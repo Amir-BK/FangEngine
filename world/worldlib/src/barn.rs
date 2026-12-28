@@ -6,7 +6,8 @@
 //
 // Places are the plan's, in units: x along the front from the end at `a` = shift - w/2, y from the back wall to the front.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use worldgen::civic::BARN;
 use worldgen::furnish::{Piece, BOOKSHELF, COUNTER, OF_SEED, WARDROBE};
@@ -328,7 +329,7 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
         fr.cuboid(b, u, u + 6.0, f - 1.0, f + 5.0, floor, floor + GATE_HIGH - 1.0, pal.trim);
     }
     fr.cuboid(b, a - GATE_HALF - 5.0, a + GATE_HALF + 5.0, f - 1.0, f + 5.0, floor + GATE_HIGH - 1.0, floor + GATE_HIGH + 5.0, pal.trim);
-    b.mat = fang::batch::MAT_CONCRETE;
+    b.mat = crate::mats::MAT_CONCRETE;
     stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f, f + 30.0, s.base - 12.0, floor, pal.kerb);
     stairlooks::doorstep(b, fr, a - GATE_HALF - 17.0, a + GATE_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
     b.mat = MAT_PLAIN;

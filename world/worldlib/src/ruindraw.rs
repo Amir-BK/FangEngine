@@ -6,7 +6,8 @@
 // In this file a point is (u across the house, h over its base, v towards its front) from the middle of the footprint, in game units. That frame is the
 // mirror image of the renderer's, so a face that looks out has its corners the other way round in it (`face`).
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE};
+use crate::mats::{MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3};
 use survival::{breaking, collapse};

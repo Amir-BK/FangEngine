@@ -3,7 +3,8 @@
 // A hedge is laid in runs that know nothing of each other, so its height, its bulges and its colour are functions of the place in the
 // world: two runs that meet have the same outline there. What stops people is the plain box of townprops.rs.
 
-use fang::batch::{Batch, MAT_FOLIAGE, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_FOLIAGE;
 use fang::color::Color;
 use fang::math::{atan2, Vec3};
 use worldgen::hash::{hash2, roll};

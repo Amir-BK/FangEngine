@@ -5,7 +5,8 @@
 //
 // The shore line and the bed are as they were (far.frag draws them from the same numbers): walls and piles go down to the bed.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_WOOD};
+use fang::batch::Batch;
+use crate::mats::{MAT_CONCRETE, MAT_WOOD};
 use worldgen::places::{Places, Quay, FERRY, FERRY_ISLE};
 
 use crate::chunk::surf;

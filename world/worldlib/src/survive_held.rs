@@ -5,7 +5,8 @@
 // The arms work in the model's space (+Y up, +Z forward, +X the figure's left), in model metres; a weapon's own space has x along
 // the barrel or haft from the middle of the fist, y up and z right, in game units (3 cm).
 
-use fang::batch::{Batch, MAT_LAMP, MAT_LIT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_LAMP, MAT_LIT};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI, TWO_PI};
 use survival::fit::{self, SLOTS};

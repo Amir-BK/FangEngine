@@ -5,7 +5,7 @@
 // The blades are decoded here from the mesh alone, as the shader will decode them, and the needle blades are drawn at half their width, as
 // the game draws them. It prints the outline and shade of every species as measured, ready to paste into eztree.rs as FAR and FAR_SHADE.
 
-use fang::batch::{MAT_BARK, MAT_LEAF};
+use worldlib::mats::{MAT_BARK, MAT_LEAF};
 use fang::math::{atan2, Vec3, PI};
 use worldlib::eztree::{self, TreeMesh, Vert, BARKS, BARK_REACH, BIRCH, CROWN_BASE, CROWN_R, FAR, FAR_SHADE, LEAF_REACH, PINE, RINGS};
 use worldlib::eztree::{SPECIES, SPRUCE, TIMBER, TRUNK_R, VARIANTS};

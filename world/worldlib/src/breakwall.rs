@@ -674,10 +674,10 @@ pub fn outer_stuff(s: &town::HouseSpec) -> Option<u8> {
         return None;
     }
     let mat = town::wall_material(s);
-    if s.civic != 0 && !crate::premises::is(s.civic) && mat == fang::batch::MAT_PLASTER {
+    if s.civic != 0 && !crate::premises::is(s.civic) && mat == crate::mats::MAT_PLASTER {
         return Some(breaking::CONCRETE);
     }
-    Some(if mat == fang::batch::MAT_SIDING { breaking::SIDING } else if mat == fang::batch::MAT_BRICK { breaking::BRICK } else { breaking::RENDER })
+    Some(if mat == crate::mats::MAT_SIDING { breaking::SIDING } else if mat == crate::mats::MAT_BRICK { breaking::BRICK } else { breaking::RENDER })
 }
 
 // The stretch from lo to hi in columns.

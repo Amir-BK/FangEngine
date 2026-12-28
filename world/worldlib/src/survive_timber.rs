@@ -588,7 +588,7 @@ impl Survival {
                 for i in 0..world.blocks.list.len() {
                     let b = &world.blocks.list[i];
                     let (u, v) = b.local(p[0], p[1]);
-                    if b.has(p[0], p[1]) && (lower - b.height(u, v)).abs() < best {
+                    if b.bears_at(p[0], p[1], EVERY) && (lower - b.height(u, v)).abs() < best {
                         best = (lower - b.height(u, v)).abs();
                         held = Some(i);
                     }

@@ -3,7 +3,8 @@
 // marks and lists that mean nothing by day; how a marked thing shines is the shaders' business (fangvk's night_scene.glsl) and the light
 // of the lamps is worldvk's (daylight.rs).
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_LIT};
+use fang::batch::Batch;
+use crate::mats::{MAT_INDOOR, MAT_LIT};
 use worldgen::hash::hash2;
 use worldgen::houseplan::HousePlan;
 

@@ -280,6 +280,8 @@ Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `
 - **The door.** E opens it away from oneself and shuts it, unless somebody stands in it. B puts bars on, in 2 s, on the side one stands on, and only from there does E take them off. Bars do not mend a door that is worn.
 - **Zombies** come in by an open door, also when that is on the far side. Where all is shut they go to whatever takes least to get through and what lies on the way there, and beat on that. In the check a walker is in through a shut door in 21 s, a barred one in 40 s, and a bare window wall in 27 s.
   They do not climb in at built windows.
+- **Blasts, fire, aircraft, trees.** A blast takes of a piece what its distance to it says, with all of its stages. What is planks or studs outside burns, in 35 s and with all of its stages, and sets alight what is beside it; a metal wall does not catch, but lit from inside such a house loses its floor, its door and its windows. An aeroplane or a helicopter breaks through walls as through a town house's. A falling tree
+  comes to lie on a wall and wears it. A car at speed goes through studs and planks, not through metal.
 - **Kept.** Pieces are `block` lines in `fang-base.txt`, as cubes are, and plans that something was brought to are `frame` lines.
 
 **Otherwise than planned above**
@@ -313,7 +315,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. Nobody takes down by hand what something else rests on: it says so.
 - **Indoors** is what lies under a roof or floor with walls all round: planks, doorways and window walls close a room, bare studs do not. Rooms joined by a stairwell are one. It is what `world.indoors` answers, so the torch, the camera and the rest take it as they do a town house. Rain stops at any roof, and a barrel under one does not fill.
 - **Zombies** come up the stairs and go down them. Where no way leads up to somebody, they beat down the walls and doorways that hold up the floor under them. In the check a walker is with somebody upstairs in 3 to 9 s through an open door, and in 25 s through a shut one; one brute needs 138 s to bring down a house without stairs.
-- **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns.
+- **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns. A falling tree comes to lie on the slope of a roof or of stairs, and an aeroplane goes on through the stairs as through a wall.
 - **Kept** as `block` lines, like the rest. Houses saved with F3 load as they were.
 
 **From play-testers who held a house at night** (these are faults of F3)

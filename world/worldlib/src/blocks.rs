@@ -6,7 +6,8 @@
 //
 // A block has its own frame: its middle (x, y) and the unit axis u = (ux, uy), v = (-uy, ux). Those that touch share one.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_WOOD};
+use fang::batch::Batch;
+use crate::mats::{MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
 use survival::building::{self, SIDE, STAIRS};
 use survival::door;
@@ -146,6 +147,17 @@ impl Built {
             };
         }
         Block::new(u.0, u.1, v.0, v.1, self.z + s.z.0, self.z + s.z.1)
+    }
+
+    // All of it as one box in its own frame, from its underside; stairs are closed down to the floor.
+    pub fn box_of(&self) -> Block {
+        Block::new(-HALF, HALF, -self.half(), self.half(), if self.flight() { self.foot } else { self.z }, self.top())
+    }
+
+    // Is it under a trunk at (x, y), which is asked after only every `apart` along that? A wall is thinner than this.
+    pub fn bears_at(&self, x: f64, y: f64, apart: f64) -> bool {
+        let (u, v) = self.local(x, y);
+        u.abs() <= HALF && v.abs() <= self.half().max(apart * 0.5)
     }
 
     // How far up the flight (u, v) is: -HALF at its foot.
@@ -527,6 +539,26 @@ impl Blocks {
     // The same if it is stairs.
     pub fn flight_at(&self, x: f64, y: f64, z: f64) -> Option<Built> {
         self.under_foot(x, y, z).filter(|b| b.flight())
+    }
+
+    // How high the pieces of houses are that hold up a trunk at (x, y) (Built::bears_at), none higher than about z. Stairs and roofs slope.
+    pub fn ledge(&self, x: f64, y: f64, z: f64, apart: f64) -> Option<f64> {
+        if !self.framed {
+            return None;
+        }
+        let mut best: Option<f64> = None;
+        for i in self.pick(x - apart, x + apart, y - apart, y + apart) {
+            let b = &self.list[i];
+            if !b.framed() || !b.bears_at(x, y, apart) {
+                continue;
+            }
+            let (u, v) = b.local(x, y);
+            let top = b.height(u, v);
+            if top <= z + STEP_UP && best.map_or(true, |h| top > h) {
+                best = Some(top);
+            }
+        }
+        best
     }
 
     // Is a walker with its feet at z stopped by the block, whose nearest point to it is (u, v)?

@@ -5,6 +5,7 @@ use fang::host::{BUTTON_LEFT, KEY_RESTART, KEY_UP};
 use survival::bag::{Cell, HANDS};
 use survival::building::{self, SIDE};
 use survival::foe;
+use survival::framing;
 use survival::item;
 use survival::needs::Needs;
 use survival::npc::{Level, Nature, Role};
@@ -390,6 +391,37 @@ fn cube(c: &mut Check) {
     }
     let now = g.world.logs.list[i];
     c.line(held && falls == 1 && downs == 1 && now.lies() && now.rest > rest + 0.1, &format!("when the cube is gone it falls on, from {:.2} to {:.2} radians, and comes down again", rest, now.rest));
+}
+
+// Walls of a house of one's own under falling trees: thin as they are, each holds its trunk up, and is worn by it.
+fn thin_wall(c: &mut Check) {
+    let mut g = tall();
+    let (mut fell_on, mut held, mut worn) = (0, 0, 0);
+    for k in 0..5 {
+        let (o, way) = match clear_tree(&g, k, 280.0, 700.0) {
+            Some(t) => t,
+            None => break,
+        };
+        g.world.blocks.clear();
+        stand(&mut g, (o.x - way.0 * 200.0, o.y - way.1 * 200.0, 0.0));
+        let d = high_of(&g, &o) * 0.5 + 1.7 * k as f64;
+        let (x, y) = (o.x + way.0 * d, o.y + way.1 * d);
+        let ground = g.world.footing(x, y);
+        let b = Built { kind: framing::code(framing::WALL, 3), x: x, y: y, ux: -way.1, uy: way.0, z: ground, foot: ground, turn: 0, over: false, left: 1.0, hid: 0 };
+        let _ = g.world.blocks.add(b);
+        let i = match fell(&mut g, &o, way) {
+            Some(i) => i,
+            None => continue,
+        };
+        fell_on += 1;
+        let _ = land(&mut g, i, &[]);
+        let l = g.world.logs.list[i];
+        let p = l.point(d);
+        held += (p[2] > b.top() - 2.0) as u32;
+        worn += (g.world.blocks.list.first().map_or(true, |w| w.left < 1.0 || w.kind != b.kind)) as u32;
+        println!("      a wall at {:.0}, its top {:.0} up: the trunk is {:.0} up there", d, b.top() - ground, p[2] - ground);
+    }
+    c.line(fell_on >= 3 && held == fell_on && worn == fell_on, &format!("{} trees come down on built walls: {} lie on them, {} walls are the worse for it", fell_on, held, worn));
 }
 
 // A tree that comes down on a fence.
@@ -972,6 +1004,7 @@ pub fn run(c: &mut Check) {
     untouched(c);
     hitting(c);
     cube(c);
+    thin_wall(c);
     fence(c);
     house(c);
     wood(c);

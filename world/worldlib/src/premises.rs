@@ -9,7 +9,8 @@
 // canopy over its pumps and the price board. Those are placed from the kiosk's front alone (`f` forward from it), near enough to stay
 // on the lot's level pad.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use worldgen::civic::{DINER, FUEL, SHOP};
 use worldgen::furnish::{Piece, BASIN, BOOKSHELF, CHAIR, COUNTER, DESK, FRIDGE, OF_SEED, PLANT, SINK, SOFA, STOVE, TABLE, TOILET, WARDROBE};
@@ -354,8 +355,8 @@ fn furnish_diner(s: &HouseSpec, room: usize, p: &mut Put) {
         p.add(COUNTER, split * 0.5 + 79.0, y, 30.0, 20.0, 30.0, 0);
         p.add(TABLE, split - INNER_T * 0.5 - 11.0, back * 0.5 + 8.0, 44.0, 20.0, 24.0, 3);
         if big_lot(s) {
-            // a worktable in the middle of the kitchen, clear of its back door
-            p.add(TABLE, split * 0.5, back * 0.5, 62.0, 34.0, 25.0, 0);
+            // a worktable in the kitchen, beside the way from its back door to the counter
+            p.add(TABLE, split * 0.5 - 66.0, back * 0.5, 62.0, 34.0, 25.0, 0);
         }
     } else {
         p.add(TOILET, w - OUTER_T - 24.0, OUTER_T + 13.0, 17.0, 24.0, 25.0, 0);

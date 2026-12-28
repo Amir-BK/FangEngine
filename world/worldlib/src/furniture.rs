@@ -5,7 +5,8 @@
 // the middle, and h up from its bottom. Everything stays inside the box of piece_box, so what is seen is what stops a walker. In the
 // richer look most kinds have the shapes of oldfurniture.rs.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_GLASS, MAT_PLAIN, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_ENAMEL, MAT_GLASS, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use worldgen::furnish::{
@@ -152,13 +153,18 @@ pub(crate) struct Cab {
     pub(crate) rows: i32,
 }
 
+// A counter's doors: one, a pair, or as many pairs as keep a door no wider than a person's arm is long (about 60 cm).
+fn counter_doors(w: f64) -> i32 {
+    if w > 26.0 { 2 * ((w - 2.0) / 36.0).ceil() as i32 } else { 1 }
+}
+
 pub(crate) fn cab(kind: u8, w: f64, h: f64) -> Cab {
     match kind {
         NIGHTSTAND => Cab { height: h, lid: 1.5, cols: 1, rows: 2 },
         WARDROBE => Cab { height: h, lid: 2.5, cols: 2, rows: 1 },
         DRESSER => Cab { height: h - 4.0, lid: 1.8, cols: 2, rows: 3 },
         TV => Cab { height: 13.0, lid: 1.5, cols: 2, rows: 1 },
-        COUNTER => Cab { height: h, lid: 3.0, cols: if w > 26.0 { 2 } else { 1 }, rows: 1 },
+        COUNTER => Cab { height: h, lid: 3.0, cols: counter_doors(w), rows: 1 },
         SINK => Cab { height: h - 6.0, lid: 3.0, cols: 2, rows: 1 },
         _ => Cab { height: h - 3.0, lid: 1.8, cols: 2, rows: 1 },
     }
@@ -191,7 +197,7 @@ pub fn fronts(kind: u8, w: f64, h: f64, out: &mut Vec<Front>) {
         for j in 0..c.rows {
             let u0 = -hw + 1.0 + i as f64 * cw + 0.5;
             let h0 = 3.5 + j as f64 * ch + 0.4;
-            out.push(Front { u0: u0, u1: u0 + cw - 1.0, h0: h0, h1: h0 + ch - 0.8, drawer: c.rows > 1, right: !(c.cols == 2 && i == 0) });
+            out.push(Front { u0: u0, u1: u0 + cw - 1.0, h0: h0, h1: h0 + ch - 0.8, drawer: c.rows > 1, right: c.cols == 1 || i % 2 == 1 });
         }
     }
 }
@@ -428,7 +434,7 @@ impl Kit {
                 self.face(b, mat, front, u0, u0 + cw - 1.0, hd - 0.9, h0, h0 + ch - 0.8);
                 if rows == 1 {
                     // doors: a knob by the middle
-                    let k = if cols == 2 && i == 0 { u0 + cw - 3.6 } else { u0 + 1.6 };
+                    let k = if cols > 1 && i % 2 == 0 { u0 + cw - 3.6 } else { u0 + 1.6 };
                     self.cube(b, MAT_PLAIN, knob, k, k + 1.0, hd - 0.9, hd - 0.1, h0 + ch * 0.55, h0 + ch * 0.55 + 4.0);
                 } else {
                     let m = u0 + (cw - 1.0) * 0.5;
@@ -716,7 +722,8 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         }
         // a door: `along` it from the hinge, `out` from its back face
         let slack = if ajar && n == 1 { 1.0 - e } else { 0.0 };
-        let turn = (e * 1.75) as f32;
+        // (where pairs stand side by side a door stops short of square, or it would stand in its neighbour's)
+        let turn = (e * if list.len() > 2 { 1.35 } else { 1.75 }) as f32;
         let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
         let (hinge, side) = if f.right { (f.u1, -1.0) } else { (f.u0, 1.0) };
         let hinge_v = face_v - 0.5;

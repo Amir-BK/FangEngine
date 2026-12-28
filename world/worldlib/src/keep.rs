@@ -361,11 +361,6 @@ impl World {
         self.put_kept(blocks, plans, doors, walls, open, pieces, forts);
     }
 
-    // Does something stand in this world that a player built, or was something brought for it?
-    fn has_built(&self) -> bool {
-        self.blocks.any() || self.blocks.plans.iter().any(|p| p.fed()) || self.doors.forts.iter().any(|f| f.counts())
-    }
-
     // What of its houses is black, in a world that has nothing of the kind.
     fn put_burnt(&mut self, burnt: Vec<Burnt>, doused: Vec<Burnt>) {
         for i in 0..self.slots.len() {
@@ -376,6 +371,11 @@ impl World {
         }
         self.doors.burnt = burnt;
         self.doors.doused = doused;
+    }
+
+    // Does something stand in this world that a player built, or was something brought for it?
+    fn has_built(&self) -> bool {
+        self.blocks.any() || self.blocks.plans.iter().any(|p| p.fed()) || self.doors.forts.iter().any(|f| f.counts())
     }
 
     // Puts what was kept into a world that has nothing of the kind.

@@ -5,7 +5,8 @@
 // ear clipping and pulled out in z: a flat front, a narrow 45 degree bevel round it, straight walls and a flat back.
 // Every corner is shared between the faces that meet there, so a glyph is closed, without cracks or faces in one plane.
 
-use fang::batch::{Batch, MAT_ENAMEL};
+use fang::batch::Batch;
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3, PI};
 

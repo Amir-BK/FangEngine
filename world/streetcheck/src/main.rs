@@ -4,7 +4,7 @@
 //   seam    two chunks give the ground nearly the same colour at the corners they share (beside a road it once changed in a straight line)
 // over lattice and organic towns, hills, a road out of town, and an island town where a gravel road comes in.
 // Build: bash tools/wsl.sh EXAMPLES=streetcheck tools/build-rustc.sh, then build/streetcheck-rustc (in WSL).
-use fang::batch::{MAT_KERB, MAT_STREET, MAT_VERGE};
+use worldlib::mats::{MAT_KERB, MAT_STREET, MAT_VERGE};
 use fang::color::Color;
 use worldlib::game::SEEDS;
 use worldlib::world::World;

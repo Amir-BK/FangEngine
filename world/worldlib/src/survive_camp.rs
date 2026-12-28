@@ -4,7 +4,8 @@
 // CraftProps, found here by their number; the solid ones are in Blocks::camp, where whoever walks or drives meets them. A crate's window
 // is the one of a garment that lies open (survive_bag.rs). Rules: survival::camp. Ours, not ZombieGame's.
 
-use fang::batch::{Batch, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_WOOD;
 use fang::color::Color;
 use fang::math::{cos, sin, TWO_PI};
 use survival::bag::{Entry, Stack, SHOWN};

@@ -94,7 +94,9 @@ impl Part {
     }
 
     pub fn is(&self, p: &Part) -> bool {
-        self.what == p.what && (self.at[0] - p.at[0]).abs() < 0.01 && (self.at[1] - p.at[1]).abs() < 0.01 && (self.at[2] - p.at[2]).abs() < 0.01
+        // (a wall that has lost its planks meanwhile is the same wall)
+        let same = self.what == p.what || matches!((self.what, p.what), (What::Block { .. }, What::Block { .. }));
+        same && (self.at[0] - p.at[0]).abs() < 0.01 && (self.at[1] - p.at[1]).abs() < 0.01 && (self.at[2] - p.at[2]).abs() < 0.01
     }
 
     // From its middle to its edge, the way (ex, ey).
@@ -489,7 +491,6 @@ impl Survival {
         for b in world.blocks.list.iter() {
             let lasts = blaze::lasts(building::def(b.kind).stuff, 1.0);
             let half = building::SIDE * 0.5;
-            // (a cube, or a piece of a house: a wall is thin and higher)
             let p = Part::new(What::Block { kind: b.kind }, [b.x, b.y, b.z], (b.ux, b.uy), (half, b.half()), b.top() - b.z, 35.0);
             if lasts > 0.0 && p.off(x, y) <= r {
                 out.push(p);
