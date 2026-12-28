@@ -250,9 +250,13 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, vec3 vi
         float kind = lk_hash(ivec2(floor(w.xz * 0.5)) + 31);
         vec3 room = kind < 0.12 ? vec3(0.17, 0.28, 0.62) : mix(vec3(0.95, 0.36, 0.08), vec3(0.92, 0.56, 0.24), lk_hash(ivec2(floor(w.xz * 0.5)) + 77));
         vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
-        float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
+        vec2 tu_w = vec2(-flat_n.y, flat_n.x);
+        float along = dot(w.xz, tu_w);
+        // subtle 1-step interior parallax behind lit closed-house windows
+        float ray_in = max(dot(view, -n), 0.25);
+        vec2 back = vec2(along, w.y) + vec2(dot(view.xz, tu_w), view.y) * (0.28 / ray_in);
         // shapes of the things inside and of a curtain, so that a pane is not a flat card
-        room *= 0.40 + 0.75 * lk_noise(vec2(along, w.y), 4.0) + 0.35 * lk_noise(vec2(along, w.y) + 11.0, 16.0);
+        room *= 0.40 + 0.75 * lk_noise(back, 4.0) + 0.35 * lk_noise(back + 11.0, 16.0);
         glow = 0.40 * on;
         return mix(lit, nt_emit(room), on);
     }
