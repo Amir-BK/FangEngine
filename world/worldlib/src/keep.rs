@@ -1,7 +1,8 @@
 // keep - what stays of the world round what the player has built. A new life has whole houses, shut doors and nothing built; but within
 // ROUND of a block, or of what a house is made fast with (survive_fortify.rs), all is left as it was: the blocks and the pieces, the walls,
 // doors and furniture of the houses there, what was felled, and what lies on the ground. What was crafted to stand in the world, and the
-// blueprints, stay too, but nothing round them. The same as text is what a host writes to a file, so that it is there when the game is
+// blueprints, stay too, but nothing round them. Only the bars and beams that held doors from inside are off, since one begins outside
+// (`unbarred`). The same as text is what a host writes to a file, so that it is there when the game is
 // started again (worldvk's basefile.rs). With nothing built there is nothing to keep, and every world is as it was without this.
 //
 // The text, one thing a line, every number written so that it is read as the same one:
@@ -58,6 +59,7 @@ use crate::survive_camp::{self, Store};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
 use crate::survive_loot::Ground;
+use crate::survive_raise::bars_off;
 use crate::town;
 use crate::world::World;
 use crate::wreck::Wreck;
@@ -313,6 +315,18 @@ fn item_of(w: &mut SplitWhitespace) -> Option<item::ItemId> {
     None
 }
 
+// A door of one's own as a new life or a new session finds it. Whoever barred it from inside begins outside, and nobody is in there who
+// could open: the bars are off and it is shut, as worn as it was.
+fn unbarred(b: Built) -> Built {
+    let mut b = b;
+    if b.framed() && framing::kind_of(b.kind) == framing::DOORWAY && framing::stage_of(b.kind) == framing::BARRED {
+        b.left = bars_off(&b);
+        b.kind = framing::code(framing::DOORWAY, framing::HUNG);
+        b.turn = 0;
+    }
+    b
+}
+
 impl World {
     // Is (x, y) near enough to something built that it stays as it is?
     pub fn is_kept(&self, x: f64, y: f64) -> bool {
@@ -382,7 +396,7 @@ impl World {
     // Puts what was kept into a world that has nothing of the kind.
     fn put_kept(&mut self, blocks: Vec<Built>, plans: Vec<Plan>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, open: Vec<RoofHole>, pieces: Vec<Wreck>, forts: Vec<Fort>) {
         for b in blocks {
-            self.blocks.add(b);
+            self.blocks.add(unbarred(b));
         }
         self.blocks.settle();
         for p in plans {
@@ -416,8 +430,10 @@ impl World {
         self.doors.roofs = open;
         self.doors.roofs.truncate(roofs::MOST);
         self.doors.wrecks = pieces;
-        for f in forts {
+        for mut f in forts {
             lots.push((f.lot_x, f.lot_y));
+            // (a beam is lifted, for the same reason as bars are off: it leans beside the door)
+            f.on = f.on && f.kind != structure::BAR;
             let _ = self.add_fort(f);
         }
         for i in 0..self.slots.len() {

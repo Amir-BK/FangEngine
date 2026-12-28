@@ -159,7 +159,7 @@ pub(crate) fn gap(b: &Built, x: f64, y: f64) -> f64 {
 }
 
 // What of its strength a barred door has when its bars are taken off.
-fn bars_off(b: &Built) -> f64 {
+pub(crate) fn bars_off(b: &Built) -> f64 {
     framing::unbarred(b.left * building::def(b.kind).hp, b.turn) / framing::strength(DOORWAY, HUNG)
 }
 
