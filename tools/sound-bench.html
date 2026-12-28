@@ -31,6 +31,8 @@ canvas{width:100%;height:84px;display:block;color:var(--ink)}
 label{display:grid;gap:2px;font-weight:600}label small{font-weight:400;font-size:14px;color:var(--dim)}label b{float:right;font-weight:600;font-variant-numeric:tabular-nums}
 input[type=range]{width:100%;height:28px;accent-color:var(--red)}
 .note{color:var(--dim)}#fail{background:var(--red);color:var(--onred);padding:12px 16px;border-radius:8px}
+.card{display:grid;gap:8px;align-content:start}.big{min-height:104px;font-size:26px;display:grid;place-content:center;gap:2px;width:100%}.big small{font-size:15px;font-weight:400}.big.now{background:var(--red);color:var(--onred);border-color:var(--red)}
+#test{background:var(--pane);border-radius:10px;padding:16px}#test[hidden],#ctl[hidden],#sides[hidden]{display:none}#told{font-weight:600;font-size:19px}
 .set{display:grid;gap:12px;margin-bottom:22px}
 @media(max-width:620px){.two{grid-template-columns:minmax(0,1fr)}}
 </style></head><body>
@@ -44,8 +46,13 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red)}
 <div id="ticks"></div><span id="dist"></span>
 <button id="him" role="slider" aria-label="Distance of the shooter in metres" aria-valuemin="10" aria-valuemax="3000"><svg viewBox="0 0 44 58" style="position:static"><g id="flash"><path d="M12 25 0 20 8 27 0 34 12 30Z" fill="#ffd23b"/><circle cx="11" cy="27" r="5" fill="#fff"/></g><circle cx="29" cy="10" r="6" fill="var(--man)"/><path d="M23 17h12l3 20h-4l1 20h-5l-2-17-3 17h-5l2-21z" fill="var(--man)"/><path d="M12 25h20v4H12z" fill="var(--man)"/></svg></button></div>
 <div class="w">
-<div class="set"><div class="row"><button class="go" id="play">Play</button><button id="flip">Flip A / B</button><button id="walk">Walk away: 30 to 2500 m</button><button id="stop">Stop</button><button id="blind" aria-pressed="false">Blind test</button><button id="pick1" hidden>First is better</button><button id="pick2" hidden>Second is better</button></div>
+<div class="set" id="ctl"><div class="row"><button class="go" id="play">Play</button><button id="flip">Flip A / B</button><button id="walk">Walk away: 30 to 2500 m</button><button id="stop">Stop</button><button id="blind">Blind test</button></div>
 <p class="note">Keys: space plays, X flips while it plays, and the left and right arrows move the shooter.</p></div>
+<section class="set" id="test" aria-label="Blind test" hidden><h2>Blind test</h2>
+<p id="how">First and Second are A and B in an order you are not told. The red one is the one you hear. Press the other to switch to it at the same moment of the sound.</p>
+<div class="two" id="duel" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="card"><button class="big" id="hear1"></button><button id="pick1">First is better</button></div><div class="card"><button class="big" id="hear2"></button><button id="pick2">Second is better</button></div></div>
+<p id="told" role="status"></p><p class="note" id="tally"></p>
+<div class="row"><button id="again">Play both again</button><button id="same">I can’t tell</button><button class="go" id="next">Another round</button><button id="end">End the test</button></div></section>
 <div class="set">
 <div class="row" id="guns" role="group" aria-label="Gun"></div>
 <div class="row" id="places" role="group" aria-label="Where you stand"></div>
@@ -80,7 +87,7 @@ const OLD={gain:1,from:60,faint:0.05,air:160,wet:0,hush:0,answered:0},NEW={gain:
 const SETS=[['Before',OLD],['New',NEW],['Louder far off',{...NEW,faint:0.28}],['More echo',{...NEW,wet:0.95}],['Duller',{...NEW,air:300}]];
 let st={gun:'rifle',m:800,place:'open',wind:0.22,turn:0.2,wait:false,a:{...OLD},b:{...NEW},picks:[]};
 const KEY='shots-bench-1';try{const s=JSON.parse(localStorage.getItem(KEY));if(s)st={...st,...s}}catch{}
-let engine=null,ctx=null,on='a',live=null,blind=null,made={},ref=null,refAt=0;
+let testing=false,rounds=[],engine=null,ctx=null,on='a',live=null,blind=null,made={},ref=null,refAt=0;
 const dist=m=>m<100?Math.round(m):m<1000?Math.round(m/10)*10:Math.round(m/50)*50;
 const X=m=>14+80*Math.log(m/10)/Math.log(300),M=x=>dist(10*Math.pow(300,Math.min(1,Math.max(0,(x-14)/80))));
 const land=()=>PLACES.map(p=>p[0]).slice(0,5).map(p=>p===st.place?1:0).join(' ');
@@ -94,28 +101,32 @@ const walk=k=>`seconds 34\n`+base(k)+WALK.map((m,i)=>shots(m,Math.max(.1,LEAD+i*
 function render(text){if(made[text])return made[text];const s=engine(text),n=s.length/2,b=new AudioBuffer({length:n,numberOfChannels:2,sampleRate:RATE}),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<n;i++){l[i]=s[2*i]/32768;r[i]=s[2*i+1]/32768}const k=Object.keys(made);if(k.length>10)delete made[k[0]];return made[text]=b}
 const say=t=>$('says').textContent=t;
 function stop(){if(live){live.src.forEach(s=>{s.onended=null;try{s.stop()}catch{}});clearTimeout(live.t);live=null}show()}
-function start(bufs,offset,flashAt){
+function start(bufs,offset,flashAt,then){
   ctx??=new AudioContext({sampleRate:RATE});ctx.resume();stop();const t=ctx.currentTime+.04;
   const g=bufs.map((b,i)=>{const n=ctx.createGain();n.gain.value=bufs.length===1||(on==='a')===(i===0)?1:0;n.connect(ctx.destination);return n});
   const src=bufs.map((b,i)=>{const s=ctx.createBufferSource();s.buffer=b;s.connect(g[i]);s.start(t,offset);return s});
-  live={src,g:bufs.length>1?g:null,t:0};const mine=live;src[0].onended=()=>{if(live===mine){live=null;show()}};
+  live={src,g:bufs.length>1?g:null,t:0};const mine=live;src[0].onended=()=>{if(live===mine){live=null;show();then?.()}};
   if(flashAt!=null)live.t=setTimeout(()=>{$('flash').classList.add('on');setTimeout(()=>$('flash').classList.remove('on'),130)},Math.max(0,(flashAt-offset)*1000));show()}
 function guarded(f){if(!engine)return;say('');try{f()}catch(e){say('Could not play: '+e.message)}}
-const play=()=>guarded(()=>start([render(one(st.a)),render(one(st.b))],st.wait?0:late(st.m),st.wait?LEAD:LEAD+late(st.m)));
+const play=then=>guarded(()=>start([render(one(st.a)),render(one(st.b))],st.wait?0:late(st.m),st.wait?LEAD:LEAD+late(st.m),then));
+const hear=s=>{if(live?.g&&on!==s)flip();else{on=s;play()}};
+const both=()=>{on='a';play(()=>{on='b';play()})};
 const flip=()=>{on=on==='a'?'b':'a';if(live?.g)live.g.forEach((n,i)=>n.gain.setTargetAtTime((on==='a')===(i===0)?1:0,ctx.currentTime,.008));show()};
 function wave(id,k){const c=$(id);if(!c||!engine)return;const w=c.width=c.clientWidth*devicePixelRatio,h=c.height=84*devicePixelRatio,x=c.getContext('2d'),d=render(one(k)).getChannelData(0),o=Math.floor((st.wait?0:late(st.m))*RATE),n=d.length-o;x.fillStyle=getComputedStyle(c).color;for(let i=0;i<w;i++){let m=0;for(let j=o+Math.floor(i*n/w),e=o+Math.floor((i+1)*n/w);j<e;j+=3)m=Math.max(m,Math.abs(d[j]));x.fillRect(i,h/2-m*h/2,1,Math.max(1,m*h))}}
 const named=k=>(SETS.find(s=>Object.keys(NEW).every(n=>s[1][n]===k[n]))||['Your own'])[0];
 function sides(){
   $('sides').innerHTML=['a','b'].map(s=>`<section class="side" id="side-${s}"><div class="row"><h2 id="name-${s}"></h2><button id="hear-${s}" data-hear="${s}" style="margin-left:auto">Hear ${s.toUpperCase()}</button></div><canvas id="wave-${s}" role="img" aria-label="How loud version ${s.toUpperCase()} is over time"></canvas><div class="row knobs">${SETS.map((p,i)=>`<button data-set="${s}${i}">${p[0]}</button>`).join('')}</div><div class="knobs" style="display:grid;gap:8px">${KNOBS.map(k=>`<label><span>${k[1]} <b id="v-${s}-${k[0]}"></b></span><small>${k[2]}</small><input type="range" id="k-${s}-${k[0]}" data-k="${s} ${k[0]}" min="${k[3]}" max="${k[4]}" step="${k[5]}"></label>`).join('')}</div></section>`).join('')}
 function show(){
-  for(const s of['a','b']){const k=st[s];$('side-'+s).classList.toggle('on',!blind&&!!live?.g&&on===s);$('name-'+s).textContent=blind?(s==='a'?'First':'Second'):s.toUpperCase()+': '+named(k).toLowerCase();$('hear-'+s).textContent=blind?'Hear '+(s==='a'?'first':'second'):'Hear '+s.toUpperCase();
-    document.querySelectorAll('#side-'+s+' .knobs,#wave-'+s).forEach(e=>e.style.visibility=blind?'hidden':'');
+  for(const s of['a','b']){const k=st[s];$('side-'+s).classList.toggle('on',!!live?.g&&on===s);$('name-'+s).textContent=s.toUpperCase()+': '+named(k).toLowerCase();
     for(const q of KNOBS){$('k-'+s+'-'+q[0]).value=k[q[0]];$('v-'+s+'-'+q[0]).textContent=k[q[0]]}
     SETS.forEach((p,i)=>document.querySelector(`[data-set="${s}${i}"]`).setAttribute('aria-pressed',named(k)===p[0]))}
   document.querySelectorAll('[data-gun]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.gun===st.gun));document.querySelectorAll('[data-place]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.place===st.place));
   $('him').style.left=$('dist').style.left=X(st.m)+'%';$('dist').textContent=st.m+' m';$('him').setAttribute('aria-valuenow',st.m);
   $('wind').value=st.wind;$('wind-v').textContent=st.wind?Math.round(st.wind*100)+' %':'none';$('turn').value=st.turn;$('turn-v').textContent=st.turn===0?'ahead':Math.round(Math.abs(st.turn)*100)+' % '+(st.turn<0?'left':'right');
-  $('wait').setAttribute('aria-pressed',st.wait);$('blind').setAttribute('aria-pressed',!!blind);$('pick1').hidden=$('pick2').hidden=!blind;
+  $('wait').setAttribute('aria-pressed',st.wait);
+  $('ctl').hidden=$('sides').hidden=testing;$('test').hidden=!testing;$('duel').hidden=$('how').hidden=$('again').hidden=$('same').hidden=!blind;$('duel').style.display=blind?'':'none';$('next').hidden=!!blind;
+  for(const[i,s]of[[1,'a'],[2,'b']]){const now=!!live?.g&&on===s,b=$('hear'+i);b.classList.toggle('now',now);b.setAttribute('aria-pressed',now);b.innerHTML=(i===1?'First':'Second')+`<small>${now?'you hear this one now':live?.g?'switch to it':'press to hear it'}</small>`}
+
   $('from-v').textContent=refAt+' s';$('text').textContent=blind?'Finish the blind test first.':words()}
 const words=()=>`scene: ${st.gun}, ${st.m} m, ${st.place}, wind ${st.wind}, side ${st.turn}\n`+['a','b'].map(s=>`${s.toUpperCase()} (${named(st[s])}): `+KNOBS.map(k=>k[0]+' '+st[s][k[0]]).join(', ')).join('\n')+(st.picks.length?'\nblind picks: '+st.picks.join(' | '):'');
 let due=0;function changed(redraw=true){try{localStorage.setItem(KEY,JSON.stringify(blind?{...st,a:blind.a,b:blind.b}:st))}catch{}show();if(redraw&&!blind){clearTimeout(due);due=setTimeout(()=>{wave('wave-a',st.a);wave('wave-b',st.b)},90)}}
@@ -134,20 +145,27 @@ function own(text,off=0){guarded(()=>{ctx??=new AudioContext({sampleRate:RATE});
 sides();$('guns').innerHTML=GUNS.map(g=>`<button data-gun="${g[0]}">${g[1]}</button>`).join('');$('places').innerHTML=PLACES.map(p=>`<button data-place="${p[0]}">${p[1]}</button>`).join('');
 $('ticks').innerHTML=[10,30,100,300,1000,3000].map(m=>`<span class="tick" style="left:${X(m)}%">${m} m</span>`).join('');
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-  if(d.gun){st.gun=d.gun;changed();play()}else if(d.place){st.place=d.place;picture();changed();play()}else if(d.set){st[d.set[0]]={...SETS[+d.set[1]][1]};on=d.set[0];changed();play()}else if(d.hear){if(live?.g){if(on!==d.hear)flip()}else{on=d.hear;play()}}});
+  if(d.gun){st.gun=d.gun;changed();blind?both():play()}else if(d.place){st.place=d.place;picture();changed();blind?both():play()}else if(d.set){st[d.set[0]]={...SETS[+d.set[1]][1]};on=d.set[0];changed();play()}else if(d.hear)hear(d.hear)});
 document.addEventListener('input',e=>{const i=e.target;if(i.dataset.k){const[s,k]=i.dataset.k.split(' ');st[s]={...st[s],[k]:+i.value};on=s;changed()}});
 document.addEventListener('change',e=>{if(e.target.dataset.k)play()});
 $('wind').oninput=e=>{st.wind=+e.target.value;changed()};$('turn').oninput=e=>{st.turn=+e.target.value;changed()};
-$('play').onclick=play;$('flip').onclick=flip;$('stop').onclick=stop;$('wait').onclick=()=>{st.wait=!st.wait;changed()};
+$('play').onclick=()=>play();$('flip').onclick=flip;$('stop').onclick=stop;$('wait').onclick=()=>{st.wait=!st.wait;changed()};
 $('walk').onclick=()=>{guarded(()=>{say('30, 100, 300, 800, 1500 and 2500 m, one every 5 seconds');start([render(walk(st.a)),render(walk(st.b))],8)})};
 $('step').onclick=()=>own(`seconds 3.4\nland 1 0 0 0 0\nwind ${st.wind}\nstep 0.5\nstep 1.05\nstep 1.6\nstep 2.15\n`);
 $('own').onclick=()=>own(`seconds 5\n${base(st[on])}shot rifle 0.8 1 0\n`);
-$('blind').onclick=()=>{if(blind){[st.a,st.b]=[blind.a,blind.b];blind=null}else{stop();blind={a:st.a,b:st.b};if(Math.random()<.5)[st.a,st.b]=[st.b,st.a];on='a';say('Two versions in an order you cannot see. Flip, then pick one.')}changed()};
-const pick=s=>{const won=named(st[s]),lost=named(st[s==='a'?'b':'a']),name=st[s]===blind.a?'A':'B';st.picks=[...st.picks,`${name} (${won}) over ${lost}: ${st.gun} ${st.m} m ${st.place}`].slice(-20);[st.a,st.b]=[blind.a,blind.b];blind=null;stop();say(`You picked ${name}: ${won.toLowerCase()}.`);changed()};
-$('pick1').onclick=()=>pick('a');$('pick2').onclick=()=>pick('b');
+const same=()=>KNOBS.every(k=>st.a[k[0]]===st.b[k[0]]);
+const round=()=>{if(same()){testing=true;$('told').textContent='A and B have the same settings. End the test and change one of them first.';$('tally').textContent='';show();$('next').hidden=true;return}
+  stop();testing=true;blind={a:st.a,b:st.b};if(Math.random()<.5)[st.a,st.b]=[st.b,st.a];$('told').textContent=$('tally').textContent='';changed();both();$('test').scrollIntoView({block:'nearest'})};
+const back=()=>{if(blind){[st.a,st.b]=[blind.a,blind.b];blind=null}};
+const pick=s=>{const a=st.a===blind.a,name=s&&((s==='a')===a?'A':'B');back();stop();const say2=n=>n+' ('+named(st[n.toLowerCase()]).toLowerCase()+')';
+  rounds.push(name||'-');st.picks=[...st.picks,(name?say2(name)+' over '+say2(name==='A'?'B':'A'):'no difference')+`: ${st.gun} ${st.m} m ${st.place}`].slice(-20);
+  $('told').textContent=(name?'You picked '+say2(name)+'. ':'')+`First was ${say2(a?'A':'B')}, Second was ${say2(a?'B':'A')}.`;
+  const n=x=>rounds.filter(r=>r===x).length;$('tally').textContent=`So far: A better ${n('A')}, B better ${n('B')}, no difference ${n('-')}.`;changed()};
+$('blind').onclick=()=>{rounds=[];round()};$('next').onclick=round;$('again').onclick=both;$('same').onclick=()=>pick(null);$('pick1').onclick=()=>pick('a');$('pick2').onclick=()=>pick('b');
+$('hear1').onclick=()=>hear('a');$('hear2').onclick=()=>hear('b');$('end').onclick=()=>{back();stop();testing=false;changed();$('ctl').scrollIntoView({block:'nearest'})};
 const view=$('view');let held=false;const move=e=>{const r=view.getBoundingClientRect(),m=M((e.clientX-r.left)/r.width*100);if(m!==st.m){st.m=m;changed()}};
-view.onpointerdown=e=>{held=true;view.setPointerCapture(e.pointerId);move(e)};view.onpointermove=e=>held&&move(e);view.onpointerup=()=>{if(held){held=false;play()}};view.onpointercancel=()=>held=false;
-addEventListener('keydown',e=>{if(e.target.matches('input,select')||e.ctrlKey||e.metaKey)return;if(e.key===' '&&!e.target.matches('button:not(#him)')){e.preventDefault();play()}else if(e.key==='x'||e.key==='X')flip();else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){st.m=M(X(st.m)+(e.key==='ArrowLeft'?-2:2));changed()}});
+view.onpointerdown=e=>{held=true;view.setPointerCapture(e.pointerId);move(e)};view.onpointermove=e=>held&&move(e);view.onpointerup=()=>{if(held){held=false;blind?both():play()}};view.onpointercancel=()=>held=false;
+addEventListener('keydown',e=>{if(e.target.matches('input,select')||e.ctrlKey||e.metaKey)return;if(e.key===' '&&!e.target.matches('button:not(#him)')){e.preventDefault();blind?both():play()}else if(blind&&(e.key==='1'||e.key==='2'))hear(e.key==='1'?'a':'b');else if(e.key==='x'||e.key==='X')flip();else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){st.m=M(X(st.m)+(e.key==='ArrowLeft'?-2:2));changed()}});
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;ctx??=new AudioContext({sampleRate:RATE});say('Reading '+f.name);try{ref=await ctx.decodeAudioData(await f.arrayBuffer());$('from').max=Math.max(1,Math.floor(ref.duration));$('ref').disabled=false;say(f.name+': '+ref.duration.toFixed(0)+' s')}catch{say('This browser cannot read that file.')}};
 $('from').oninput=e=>{refAt=+e.target.value;show()};
 const peakiest=(b,from)=>{const d=b.getChannelData(0),n=Math.floor(b.sampleRate*.2);let best=1e-6;for(let i=Math.floor(from*b.sampleRate);i+n<d.length&&i<(from+8)*b.sampleRate;i+=n>>1){let s=0;for(let j=i;j<i+n;j+=4)s+=d[j]*d[j];best=Math.max(best,s/(n/4))}return Math.sqrt(best)};
