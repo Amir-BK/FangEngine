@@ -31,6 +31,7 @@ use crate::survive_build::Spot;
 use crate::survive_foes::wall_radius;
 use crate::survive_fortify;
 use crate::survive_loot;
+use crate::survive_warn::Warn;
 use crate::world::World;
 
 pub const ASK: u8 = 10; // Action::FortPlan and Fortify::ask: this and more plan pieces of framing.rs,
@@ -98,6 +99,7 @@ pub struct Raise {
     out: bool,       // what is planned next is a roof beyond the walls
     pressed: bool,   // the button that chose the piece in the list is still down, and plans nothing yet
     falling: bool,   // what nothing holds up any more is coming down
+    pub warn: Warn,  // and what of it is said before (survive_warn.rs)
     pub lost: Vec<Built>,    // pieces that were broken, as they were (survive_mend.rs),
     pub hole: Option<Built>, // what T would begin in the hole that is looked at,
     pub lacks: Option<Built>, // the piece it would go on with,
@@ -106,7 +108,7 @@ pub struct Raise {
 
 impl Raise {
     pub fn new() -> Raise {
-        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, out: false, pressed: false, falling: false, lost: Vec::new(), hole: None, lacks: None, drops: None }
+        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, out: false, pressed: false, falling: false, warn: Warn::new(), lost: Vec::new(), hole: None, lacks: None, drops: None }
     }
 
     fn rest(&mut self) {

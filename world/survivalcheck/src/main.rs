@@ -50,6 +50,7 @@ mod place_port;
 mod ownsiege;
 mod gables;
 mod mend;
+mod warn;
 mod place_tower;
 mod place_wreck;
 mod places;
@@ -143,6 +144,7 @@ fn main() {
     if part("storeys") { storeys::run(&mut c); }
     if part("gables") { gables::run(&mut c); }
     if part("mend") { mend::run(&mut c); }
+    if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }
     if part("ownsiege") { ownsiege::run(&mut c); }

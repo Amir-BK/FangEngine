@@ -226,6 +226,7 @@ pub mod survive_hide;
 pub mod survive_stalk;
 pub mod survive_rooms; // and find round the furniture
 pub mod survive_sill; // zombies climb through windows
+pub mod survive_warn; // what holds up a floor is about to go
 pub mod survive_window;
 pub mod survive_within;
 pub mod survive_night;

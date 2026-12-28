@@ -83,10 +83,10 @@ fn passage(b: &Built) -> [[f64; 3]; 3] {
 
 impl Blocks {
     // The piece of a house with its middle there that is one of these.
-    fn frame_there(&self, x: f64, y: f64, z: f64, without: Option<usize>, what: &dyn Fn(&Built) -> bool) -> Option<Built> {
+    fn frame_there(&self, x: f64, y: f64, z: f64, without: &[usize], what: &dyn Fn(&Built) -> bool) -> Option<Built> {
         for i in self.pick(x, x, y, y) {
             let b = &self.list[i];
-            if Some(i) != without && b.framed() && (b.x - x).abs() < 1.0 && (b.y - y).abs() < 1.0 && (b.z - z).abs() < 1.0 && what(b) {
+            if b.framed() && !without.contains(&i) && (b.x - x).abs() < 1.0 && (b.y - y).abs() < 1.0 && (b.z - z).abs() < 1.0 && what(b) {
                 return Some(*b);
             }
         }
@@ -94,7 +94,7 @@ impl Blocks {
     }
 
     // The same with those that are planned.
-    fn frame_or_plan(&self, x: f64, y: f64, z: f64, planned: bool, without: Option<usize>, what: &dyn Fn(&Built) -> bool) -> Option<Built> {
+    fn frame_or_plan(&self, x: f64, y: f64, z: f64, planned: bool, without: &[usize], what: &dyn Fn(&Built) -> bool) -> Option<Built> {
         let found = self.frame_there(x, y, z, without, what);
         if found.is_some() || !planned {
             return found;
@@ -185,7 +185,7 @@ impl Blocks {
                         continue;
                     }
                     let p = b.world(u + SIDE * ((i as f64) + 0.5), v + SIDE * ((j as f64) + 0.5));
-                    if self.frame_there(p.0, p.1, b.z, None, &|o| kind_of(o) == ROOF).is_none() {
+                    if self.frame_there(p.0, p.1, b.z, &[], &|o| kind_of(o) == ROOF).is_none() {
                         return n as u8;
                     }
                 }
@@ -224,15 +224,15 @@ impl Blocks {
                 None => on((cu, cv, k + 1), &mut seen),
             }
             // down: through the hole over the stairs
-            if self.frame_there(p.0, p.1, z - DECK, None, &|o| kind_of(o) == FLOOR).is_none() && k > -(STOREYS as i32) {
-                let under = self.frame_there(p.0, p.1, z - STOREY - DECK, None, &|o| kind_of(o) == FLOOR).is_some();
-                if under || self.frame_there(p.0, p.1, z - STOREY + RISE, None, &|o| o.flight()).is_some() {
+            if self.frame_there(p.0, p.1, z - DECK, &[], &|o| kind_of(o) == FLOOR).is_none() && k > -(STOREYS as i32) {
+                let under = self.frame_there(p.0, p.1, z - STOREY - DECK, &[], &|o| kind_of(o) == FLOOR).is_some();
+                if under || self.frame_there(p.0, p.1, z - STOREY + RISE, &[], &|o| o.flight()).is_some() {
                     on((cu, cv, k - 1), &mut seen);
                 }
             }
             for (du, dv) in SIDES.iter() {
                 let e = b.world(mu + du * HALF, mv + dv * HALF);
-                if self.frame_there(e.0, e.1, z, None, &|o| framing::closes(o.kind)).is_none() {
+                if self.frame_there(e.0, e.1, z, &[], &|o| framing::closes(o.kind)).is_none() {
                     on((cu + *du as i32, cv + *dv as i32, k), &mut seen);
                 }
             }
@@ -256,6 +256,14 @@ impl World {
 
     // Does something hold this piece up? `planned`: what is only planned counts too; `without`: as if that piece were gone.
     pub fn borne(&self, b: &Built, planned: bool, without: Option<usize>) -> bool {
+        match without {
+            Some(i) => self.borne_but(b, planned, &[i]),
+            None => self.borne_but(b, planned, &[]),
+        }
+    }
+
+    // The same as if all of these were gone.
+    pub fn borne_but(&self, b: &Built, planned: bool, without: &[usize]) -> bool {
         let kind = kind_of(b);
         let floor_at = |x: f64, y: f64, z: f64| self.blocks.frame_or_plan(x, y, z - DECK, planned, without, &|o| kind_of(o) == FLOOR).is_some();
         if kind == FLIGHT {
@@ -371,18 +379,18 @@ impl World {
         if framing::covers(kind) {
             // (over either half)
             for z in [b.z - HIGH, b.z - HIGH + RISE] {
-                if self.blocks.frame_or_plan(b.x, b.y, z, true, None, &flights).is_some() {
+                if self.blocks.frame_or_plan(b.x, b.y, z, true, &[], &flights).is_some() {
                     return "the stairs come up there";
                 }
             }
         }
         if kind == FLIGHT {
             let low = if upper(b) { b.foot } else { b.z };
-            if self.blocks.frame_or_plan(b.x, b.y, low + HIGH, true, None, &|o| framing::covers(kind_of(o))).is_some() {
+            if self.blocks.frame_or_plan(b.x, b.y, low + HIGH, true, &[], &|o| framing::covers(kind_of(o))).is_some() {
                 return "take up the floor above first";
             }
             for p in passage(b).iter() {
-                if self.blocks.frame_or_plan(p[0], p[1], p[2], true, None, &|o| framing::upright(kind_of(o)) && kind_of(o) != DOORWAY).is_some() {
+                if self.blocks.frame_or_plan(p[0], p[1], p[2], true, &[], &|o| framing::upright(kind_of(o)) && kind_of(o) != DOORWAY).is_some() {
                     return "a wall is in the way of the stairs";
                 }
             }
@@ -441,7 +449,7 @@ impl World {
 
     // Is this a panel of a roof with no floor of the house under it?
     pub(crate) fn stands_out(&self, b: &Built) -> bool {
-        kind_of(b) == ROOF && self.blocks.frame_or_plan(b.x, b.y, b.z - HIGH - DECK, true, None, &|o| kind_of(o) == FLOOR).is_none()
+        kind_of(b) == ROOF && self.blocks.frame_or_plan(b.x, b.y, b.z - HIGH - DECK, true, &[], &|o| kind_of(o) == FLOOR).is_none()
     }
 
     // The tile of a floor or a roof at the height z for the point q: the one it is over, or else the nearest beside it, one that can be there
@@ -468,7 +476,7 @@ impl World {
             let p = g.world(tu, tv);
             b.x = p.0;
             b.y = p.1;
-            let taken = self.blocks.frame_or_plan(b.x, b.y, z, true, None, &|o| framing::covers(kind_of(o))).is_some();
+            let taken = self.blocks.frame_or_plan(b.x, b.y, z, true, &[], &|o| framing::covers(kind_of(o))).is_some();
             let can = !taken && self.storeys_against(&b).is_empty();
             let d = ((tu - u) * (tu - u) + (tv - v) * (tv - v)).sqrt() + if can { 0.0 } else { SIDE * 3.0 } + if self.stands_out(&b) { SIDE * 2.5 } else { 0.0 };
             if d < best {

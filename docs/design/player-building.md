@@ -401,3 +401,14 @@ In arcade T is for the cubes, so a house of one's own could be mended only by wa
 - **Not remembered:** what one took down by hand, and what was broken before the line was there. At such places T still goes on with studs that have no planks, and with a doorway that has no door.
 - A piece that is only worn, with all its stages still on it, cannot be mended, as in hardcore.
 - Hardcore is as it was, and so are town houses in arcade: their boards and patches are still in the list beside the bag.
+
+### As built: a floor about to come down (2026-12-28)
+
+An upper floor falls at once when the last wall that holds it is gone. Whoever is in the house is now told before (Yoav, 2026-12-28). `worldlib/src/survive_warn.rs`, the check: `survivalcheck warn`.
+
+- **When:** zombies beat on, or fire burns, walls without which a floor, the stairs or a roof would come down. It is said from the first blow, or once enough of the walls have caught. A burning wall goes all at once at its end, so the fire itself counts, not the harm.
+- **All walls in danger are taken together:** of two walls that hold the same tile either may go, but not both. As long as other walls hold it nothing is said, so in a whole house one wall under attack gives no warning.
+- **What it says:** "They are breaking what holds up your floor", or "the floor above", or "the roof"; and for fire "What holds up your floor is burning" and so on. Which wall it is stands on the line below, as before. Not more often than every 20 s.
+- **To whom:** only to who is in that house, on its floor or under its roof.
+- **Not of the player's own blows and shots:** who breaks his own walls has to know what rests on them. Nor of blasts, cars and falling trees, which leave no time.
+- In arcade and in hardcore alike. It changes nothing but what the screen says.

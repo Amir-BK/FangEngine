@@ -380,6 +380,7 @@ impl Survival {
                 let b = world.blocks.list[i];
                 let part = damage / building::def(b.kind).hp;
                 let near = (b.x - self.player.x).abs().max((b.y - self.player.y).abs()) < TOLD_FROM;
+                self.warn_beaten(&b);
                 self.wear_block(world, i, part, near);
                 if near && b.framed() {
                     self.breaking.at = Some([b.x, b.y, b.z]);
