@@ -78,6 +78,8 @@ pub mod statuepark;
 mod statuepark_figures;
 mod statuepark_props;
 pub mod statuepark_hall;
+pub mod statuepark_stairs;
+pub mod statuepark_trees;
 pub mod terminal;
 pub mod tower;
 pub mod transmitter;

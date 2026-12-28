@@ -667,7 +667,7 @@ fn mound(p: &mut Patch, park: &Park) {
     let pal = p.pal;
     let z = park.at.z;
     let slab = [pal.hex(0x9e8b7f), pal.hex(0xb0a89a)];
-    let stone = pal.hex(0x8e675a);
+    let stone = pal.hex(0x8d7f74);
     let cope = pal.hex(0xbcb6a6);
     let n = 48;
     let c = |i: i32, r: f64| {
@@ -705,7 +705,7 @@ fn mound(p: &mut Patch, park: &Park) {
             let n = 4;
             for i in 0..n {
                 let (u, w) = (345.0 + (out - 345.0) * (i as f64) / (n as f64), 345.0 + (out - 345.0) * ((i + 1) as f64) / (n as f64));
-                wall(p, park, [a, s * u], [a, s * w], 20.0, g - 70.0, [g + 36.0, g + 36.0], stone, true);
+                wall(p, park, [a, s * u], [a, s * w], 20.0, g - 230.0, [g + 36.0, g + 36.0], stone, true); // (down to the grass where the mound curves away)
                 block(p, park, a - 24.0, a + 24.0, (s * u).min(s * w), (s * u).max(s * w), g + 36.5, g + 46.0, cope);
             }
         }
