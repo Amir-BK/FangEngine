@@ -12,7 +12,7 @@ use crate::sys::*;
 
 pub const MOST_PUFFS: usize = 2000; // a frame
 pub(super) const VEIL: f32 = 0.12; // in a frame with puffs, what the alpha is short of 1 tells of their cover up to here, and of a glow beyond
-const BURNS: f32 = 0.45; // how strongly a flame glows
+const BURNS: f32 = 0.54; // how strongly a flame glows
 
 pub struct PuffBuffer {
     pub buf: [u64; FRAMES],
@@ -35,7 +35,7 @@ fn ball(p: &Puff) -> (Vec3, f32) {
             (Vec3::new(p.at[0], p.at[1], p.at[2]), -p.wide)
         } else {
             let high = p.own[0];
-            (Vec3::new(p.at[0], p.at[1] + 0.5 * high, p.at[2]), (-p.wide * 1.5).max(0.7 * high))
+            (Vec3::new(p.at[0], p.at[1] + 0.5 * high, p.at[2]), (-p.wide * 1.65).max(0.90 * high))
         }
     } else {
         (Vec3::new(p.at[0], p.at[1], p.at[2]), p.wide * 1.5)
