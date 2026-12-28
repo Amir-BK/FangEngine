@@ -90,13 +90,17 @@ impl HeliControls {
 
 const MAIN: Vec3 = Vec3 { x: 0.0, y: 1.97, z: 0.0 };
 const TAIL: Vec3 = Vec3 { x: 0.28, y: 0.98, z: 6.46 };
-const RED: Color = Color { r: 171, g: 65, b: 44 };
-const CREAM: Color = Color { r: 217, g: 205, b: 175 };
-const GOLD: Color = Color { r: 203, g: 152, b: 62 };
+const RED: Color = Color { r: 135, g: 60, b: 46 };
+const CREAM: Color = Color { r: 185, g: 176, b: 155 };
+const GOLD: Color = Color { r: 170, g: 131, b: 70 };
 const STEEL: Color = Color { r: 98, g: 108, b: 116 };
 const DARK: Color = Color { r: 39, g: 46, b: 54 };
-const GLASS: Color = Color { r: 48, g: 63, b: 69 };
-const SKY: Color = Color { r: 84, g: 104, b: 114 };
+use crate::an2::{GLASS, WINDSHIELD};
+
+pub fn glazing(c: Color) -> bool {
+    (c.r == GLASS.r && c.g == GLASS.g && c.b == GLASS.b)
+        || (c.r == WINDSHIELD.r && c.g == WINDSHIELD.g && c.b == WINDSHIELD.b)
+}
 
 // A rolled rim, recessed mouth and dark throat, facing forward or aft.
 fn duct(m: &mut M, at: Vec3, radius: f32, dir: f32) {
@@ -112,6 +116,37 @@ fn duct(m: &mut M, at: Vec3, radius: f32, dir: f32) {
     m.loft(&rings, &[STEEL; 8], None, Some(DARK));
 }
 
+// Curve the glazing around the chin and pull the footwell in under it.
+fn nose(i: usize, s: &[f32; 5]) -> Vec<Vec3> {
+    let mut r = fus_ring(s);
+    if i <= 3 {
+        for k in [5, 8] {
+            r[k].x *= 0.88;
+        }
+        for k in [6, 7] {
+            r[k].x *= 0.83;
+        }
+        for k in [2, 11] {
+            r[k].x *= 0.96;
+        }
+    }
+    r
+}
+
+// A tubular runner swept up at the bow, with the worn steel underside.
+fn skid(m: &mut M, x: f32) {
+    let mut rings = Vec::new();
+    for (z, y) in [(-2.48, -1.13), (-2.28, -1.28), (-2.05, -1.35), (1.79, -1.35)] {
+        let mut ring = Vec::new();
+        for k in 0..8 {
+            let a = k as f32 * PI * 0.25;
+            ring.push(Vec3::new(x + 0.069*cos(a), y + 0.069*sin(a), z));
+        }
+        rings.push(ring);
+    }
+    m.loft(&rings, &[STEEL, DARK, DARK, STEEL, DARK, STEEL, STEEL, DARK], Some(DARK), Some(DARK));
+}
+
 pub fn mesh() -> SkinMesh {
     painted(0)
 }
@@ -120,15 +155,16 @@ pub fn mesh() -> SkinMesh {
 pub fn painted(scheme: usize) -> SkinMesh {
     let (upper, lower, band) = match scheme {
         1 => (Color::rgb(83, 91, 62), Color::rgb(124, 124, 96), Color::rgb(55, 62, 50)),
-        2 => (Color::rgb(211, 139, 45), Color::rgb(83, 96, 102), CREAM),
+        2 => (Color::rgb(173, 121, 53), Color::rgb(83, 96, 102), CREAM),
         _ => (RED, CREAM, GOLD),
     };
     let mut m = M::new();
     // Stations along the nose, doors and tapering tail boom. Keep the stripe continuous.
     let stations = [
-        [-2.78, 0.44, -0.48, -0.03, 0.15],
-        [-2.47, 0.87, -0.76, 0.54, 0.29],
-        [-1.57, 1.04, -0.88, 0.98, 0.28],
+        [-2.78, 0.31, -0.45, 0.06, 0.14],
+        [-2.62, 0.66, -0.68, 0.41, 0.25],
+        [-2.27, 0.93, -0.83, 0.78, 0.32],
+        [-1.57, 1.04, -0.88, 0.98, 0.31],
         [0.98, 1.04, -0.88, 0.98, 0.22],
         [1.84, 0.69, -0.54, 0.89, 0.19],
         [2.57, 0.37, -0.03, 0.71, 0.12],
@@ -136,30 +172,32 @@ pub fn painted(scheme: usize) -> SkinMesh {
         [5.65, 0.20, 0.35, 0.75, 0.07],
         [6.64, 0.14, 0.50, 0.78, 0.05],
     ];
-    for k in 0..8 {
+    for k in 0..stations.len()-1 {
         let cap = if k == 0 { Some(lower) } else { None };
-        let end = if k == 7 { Some(DARK) } else { None };
+        let end = if k == 8 { Some(DARK) } else { None };
         let mut cols = [upper, upper, upper, band, lower, lower, STEEL, lower, lower, band, upper, upper];
-        let a = fus_ring(&stations[k]);
-        let b = fus_ring(&stations[k + 1]);
-        if k < 2 {
+        let a = nose(k, &stations[k]);
+        let b = nose(k + 1, &stations[k + 1]);
+        if k < 3 {
             // Wrap the glazing right round the nose, including the pilot's footlights.
             for i in [3, 4, 8, 9] {
                 cols[i] = GLASS;
             }
             for i in [0, 1, 3, 5, 8, 10] {
-                m.rod(a[i], b[i], 0.048, 0.048, lower);
+                m.rod(a[i], b[i], 0.034, 0.034, lower);
             }
-            for i in [0, 1, 2, 3, 4, 8, 9, 10, 11] {
-                m.rod(b[i], b[(i + 1) % 12], 0.056, 0.056, lower);
+            if k != 0 {
+                for i in [0, 1, 2, 3, 4, 8, 9, 10, 11] {
+                    m.rod(b[i], b[(i + 1) % 12], 0.036, 0.036, lower);
+                }
             }
-            cols[0] = SKY;
+            cols[0] = WINDSHIELD;
             cols[1] = GLASS;
             cols[2] = GLASS;
             cols[10] = GLASS;
             cols[11] = GLASS;
             m.rod(Vec3::new(0.0, stations[k][3], stations[k][0]), Vec3::new(0.0, stations[k+1][3], stations[k+1][0]), 0.07, 0.06, DARK);
-        } else if k == 6 {
+        } else if k == 7 {
             cols = [lower; 12];
         }
         m.loft(&vec![a, b], &cols, cap, end);
@@ -175,16 +213,29 @@ pub fn painted(scheme: usize) -> SkinMesh {
             m.cuboid(Vec3::new(x * 1.02, 0.36, z), 0.013, 0.35, 0.519, GLASS);
             let pane = |h, u| Vec3::new(sign * 1.09, h, z + u);
             m.quad(pane(0.68, -0.49), pane(0.68, 0.48), pane(0.52, 0.48), pane(0.42, -0.49),
-                Vec3::new(sign, 0.0, 0.0), GLASS.scaled(1.34));
+                Vec3::new(sign, 0.0, 0.0), WINDSHIELD);
             m.cuboid(Vec3::new(x, -0.37, z + 0.43), 0.044, 0.035, 0.117, DARK);
             m.cuboid(Vec3::new(x, -0.41, z + 0.591), 0.013, 0.36, 0.012, STEEL);
             m.rod(Vec3::new(0.61 * sign, -0.66, z), Vec3::new(1.18 * sign, -1.35, z), 0.107, 0.105, STEEL);
         }
-        m.cuboid(Vec3::new(sign * 1.18, -1.35, -0.12), 0.07, 0.07, 1.91, DARK);
-        m.rod(Vec3::new(sign * 1.18, -1.35, -2.03), Vec3::new(sign * 1.18, -1.15, -2.48), 0.14, 0.14, DARK);
-        m.cuboid(Vec3::new(sign * 1.18, -1.15, -2.48), 0.07, 0.071, 0.064, DARK);
+        skid(&mut m, sign * 1.18);
+        // Hinges, latches, tread plate and the lower door shut lines.
+        for z in [-1.49, -0.29, 0.91] {
+            m.cuboid(Vec3::new(1.054*sign,-0.33,z), 0.014,0.34,0.009, DARK);
+            for y in [-0.47, -0.11] {
+                m.cuboid(Vec3::new(1.07*sign,y,z), 0.024,0.038,0.063, STEEL);
+            }
+        }
+        for z in [-0.94, 0.31] {
+            m.cuboid(Vec3::new(1.05*sign,-0.64,z), 0.021,0.019,0.55, DARK);
+            m.cuboid(Vec3::new(1.18*sign,-1.34,z), 0.079,0.075,0.081, STEEL);
+        }
+        // Anti-slip ridges on the boarding step.
+        for j in 0..8 {
+            m.cuboid(Vec3::new(1.16*sign,-0.982,-0.92 + 0.17*j as f32),0.087,0.008,0.024,DARK);
+        }
         for i in 0..5 {
-            m.cuboid(Vec3::new(sign * 0.624, 1.15, 0.42 + 0.16 * i as f32), 0.014, 0.11, 0.048, DARK);
+            m.cuboid(Vec3::new(sign * 0.663, 1.16, 0.42 + 0.16 * i as f32), 0.036, 0.11, 0.048, DARK);
         }
         duct(&mut m, Vec3::new(sign * 0.34, 1.16, 1.98), 0.203, 1.0);
         duct(&mut m, Vec3::new(sign * 0.26, 1.18, -0.99), 0.174, -1.0);
@@ -203,11 +254,26 @@ pub fn painted(scheme: usize) -> SkinMesh {
         m.rod(Vec3::new(sign * 0.32, 1.39, 0.23), Vec3::new(sign * 0.13, 1.79, 0.0), 0.044, 0.044, STEEL);
         m.cuboid(Vec3::new(sign * 1.1, 0.52, 4.87), 0.2, 0.067, 0.33, band);
     }
-    m.plate(&[(0.92, -0.98), (1.4, -0.37), (1.4, 1.14), (0.87, 1.86)], -0.62, 0.62, lower, upper);
+    // Tapered engine nacelle, broken into access panels.
+    let mut housing = Vec::new();
+    for s in [[-0.86,0.54,0.94,1.38,0.08], [-0.34,0.66,0.93,1.52,0.13],
+              [1.08,0.64,0.91,1.44,0.11], [1.72,0.55,0.84,1.32,0.08]] {
+        housing.push(fus_ring(&s));
+    }
+    m.loft(&housing, &[upper,upper,upper,upper,upper,STEEL,DARK,STEEL,upper,upper,upper,upper], Some(upper), Some(STEEL));
+    for sign in [-1.0f32, 1.0] {
+        for z in [-0.36,0.25,1.05] {
+            m.rod(Vec3::new(sign*0.657,1.0,z), Vec3::new(sign*0.657,1.33,z),0.016,0.022,DARK);
+        }
+        // Tail-plane braces and the hazard band at the rotor.
+        m.rod(Vec3::new(sign*0.21,0.27,4.47), Vec3::new(sign*0.96,0.50,4.87),0.034,0.045,STEEL);
+        let at = |y,z| Vec3::new(sign*0.107,y,z);
+        m.quad(at(1.52,6.37), at(1.68,6.44), at(1.68,6.97), at(1.52,6.93),Vec3::new(sign,0.0,0.0),lower);
+    }
     m.plate(&[(0.53, 5.9), (1.98, 6.56), (1.98, 7.04), (0.44, 6.69), (-0.24, 6.38)], -0.1, 0.1, upper, upper);
     m.cuboid(Vec3::new(0.0, 2.0, 6.8), 0.11, 0.073, 0.245, band);
     m.cuboid(Vec3::new(0.0, 0.52, 4.87), 1.1, 0.06, 0.33, upper);
-    m.cuboid(Vec3::new(0.0, 1.46, 0.0), 0.29, 0.083, 0.32, DARK);
+    m.cuboid(Vec3::new(0.0, 1.46, 0.0), 0.29, 0.12, 0.32, DARK);
     m.cuboid(Vec3::new(0.0, 1.74, 0.0), 0.23, 0.043, 0.23, STEEL);
     m.rod(Vec3::new(0.0, 0.18, 6.1), Vec3::new(0.0, -0.52, 6.72), 0.05, 0.05, DARK);
     m.cuboid(Vec3::new(0.0, 1.65, 0.0), 0.11, 0.32, 0.11, STEEL);

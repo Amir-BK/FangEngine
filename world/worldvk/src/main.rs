@@ -77,6 +77,7 @@ mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
 mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
+mod helidraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
@@ -1234,6 +1235,9 @@ impl Scene {
                     }
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    if gpu.look_on() && v.rotor.is_some() && !v.burnt {
+                        helidraw::surfaces(p.mesh, &mut self.skin_verts);
+                    }
                     gpu.draw_dynamic(&self.skin_verts);
                 }
             }
