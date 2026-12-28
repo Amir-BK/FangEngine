@@ -203,6 +203,7 @@ pub mod survive_blaze;
 pub mod survive_break;
 pub mod survive_collapse; // what a house that gives way does
 pub mod survive_course; // the course of a siege
+pub mod survive_ownsiege; // and of one of a house that the player has built
 pub mod crashing; // what a car runs into in a house
 pub mod survive_crash; // and what comes of it
 pub mod survive_harm; // what breaks without a blow of the player's

@@ -129,6 +129,15 @@ impl Blocks {
         self.over(x, y, z).map(|i| self.inner.get(i).copied().unwrap_or(false)).unwrap_or(false)
     }
 
+    // Does piece `i` lie over a room? And which piece lies over the room that (x, y, z) is in?
+    pub fn over_room(&self, i: usize) -> bool {
+        self.inner.get(i).copied().unwrap_or(false)
+    }
+
+    pub fn room_over(&self, x: f64, y: f64, z: f64) -> Option<usize> {
+        self.over(x, y, z).filter(|i| self.over_room(*i))
+    }
+
     // After a change: how high the corners of the roofs are, and what lies over rooms.
     pub fn settle(&mut self) {
         if !self.stale {

@@ -17,6 +17,7 @@ use crate::obstacle::Obstacle;
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_director::BROKEN_HEALTH;
 use crate::survive_foes::{house_at, open_house};
+use crate::survive_ownsiege::{OwnHouse, Target};
 use crate::town::HouseSpec;
 use crate::world::World;
 
@@ -50,11 +51,12 @@ pub struct Order {
     pub kind: u8,
     pub x: f64,
     pub y: f64,
+    pub target: Option<Target>, // of a house that is built: the piece it is to beat on
 }
 
 impl Order {
     pub fn none() -> Order {
-        Order { kind: NONE, x: 0.0, y: 0.0 }
+        Order { kind: NONE, x: 0.0, y: 0.0, target: None }
     }
 }
 
@@ -71,11 +73,18 @@ pub struct Member {
     since: f64,      // of one that tries: the seconds since it set out,
     beat: f64,       // and those it has beaten
     wave: bool,      // it was up when the assault that is on began
+    pub target: Option<Target>, // as in its order
+}
+
+// The house: one of a town, or one that the player has built (survive_ownsiege.rs).
+pub enum Home {
+    Town(HouseSpec),
+    Own(OwnHouse),
 }
 
 pub struct Course {
     pub rules: siege::Course,
-    spec: HouseSpec,     // the house
+    pub(crate) of: Home, // the house
     foot: [f64; 4],      // its footprint in its own frame: a0, a1, f0, f1
     floor: f64,
     pub mid: (f64, f64), // its middle
@@ -88,7 +97,9 @@ pub struct Course {
     posts: u32,          // how many posts have been given out
     next_try: f64,
     pub tried: Vec<Place>, // the ways that have been tried,
-    pub storm: Vec<Place>, // and those the assault goes for
+    pub storm: Vec<Place>, // and those the assault goes for;
+    pub tried_at: Vec<[f64; 3]>, // the same of a house that is built: the pieces
+    pub goes: Vec<Target>,
     pub beats: Vec<(u32, Place, f64)>, // of this step: who of those that try beats on what, which bears so many blows
     groan: f64,
     groans: u32,
@@ -106,12 +117,49 @@ fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 impl Course {
     fn new(h: &HouseWalk) -> Course {
         let mid = to_world(&h.spec, (h.a0 + h.a1) * 0.5, (h.f0 + h.f1) * 0.5);
-        let from = (mixed(h.spec.lcx, h.spec.lcy, 6100) * TWO_PI as f64) as f32;
-        Course { rules: siege::Course::new(), spec: h.spec, foot: [h.a0, h.a1, h.f0, h.f1], floor: h.floor_z(0), mid: mid, members: Vec::new(), down: 0, gone: 0, began: 0, fallen: 0, from: from, posts: 0, next_try: 0.0, tried: Vec::new(), storm: Vec::new(), beats: Vec::new(), groan: 0.0, groans: 0, got_in: false, home: true, brute: false, called: 0, calling: 0.0 }
+        Course::of(Home::Town(h.spec), [h.a0, h.a1, h.f0, h.f1], h.floor_z(0), mid)
+    }
+
+    // Round the built house that (x, y, z) is in a room of.
+    fn own(world: &World, x: f64, y: f64, z: f64) -> Option<Course> {
+        let (h, foot) = OwnHouse::of(world, x, y, z)?;
+        let mid = h.g.world((foot[0] + foot[1]) * 0.5, (foot[2] + foot[3]) * 0.5);
+        let floor = h.floor;
+        Some(Course::of(Home::Own(h), foot, floor, mid))
+    }
+
+    fn of(of: Home, foot: [f64; 4], floor: f64, mid: (f64, f64)) -> Course {
+        let lot = match &of {
+            Home::Town(s) => (s.lcx, s.lcy),
+            Home::Own(_) => mid,
+        };
+        let from = (mixed(lot.0, lot.1, 6100) * TWO_PI as f64) as f32;
+        Course { rules: siege::Course::new(), of: of, foot: foot, floor: floor, mid: mid, members: Vec::new(), down: 0, gone: 0, began: 0, fallen: 0, from: from, posts: 0, next_try: 0.0, tried: Vec::new(), storm: Vec::new(), tried_at: Vec::new(), goes: Vec::new(), beats: Vec::new(), groan: 0.0, groans: 0, got_in: false, home: true, brute: false, called: 0, calling: 0.0 }
     }
 
     pub fn lot(&self) -> (f64, f64) {
-        (self.spec.lcx, self.spec.lcy)
+        match &self.of {
+            Home::Town(s) => (s.lcx, s.lcy),
+            Home::Own(_) => self.mid,
+        }
+    }
+
+    fn local(&self, x: f64, y: f64) -> (f64, f64) {
+        match &self.of {
+            Home::Town(s) => to_local(s, x, y),
+            Home::Own(h) => h.g.local(x, y),
+        }
+    }
+
+    // Is somebody at (x, y, z) in the house?
+    pub fn inside(&self, world: &World, x: f64, y: f64, z: f64) -> bool {
+        match &self.of {
+            Home::Town(s) => {
+                let house = open_house(world, s.lcx, s.lcy);
+                house.is_some() && house_at(world, x, y, z) == house
+            }
+            Home::Own(h) => h.holds(world, x, y, z),
+        }
     }
 
     pub fn member(&self, id: u32) -> Option<usize> {
@@ -126,8 +174,8 @@ impl Course {
     // Where a ray from the house's middle at `angle` leaves its footprint, and `far` on.
     fn out_from(&self, angle: f64, far: f64) -> (f64, f64) {
         let (dx, dy) = (cos(angle as f32) as f64, sin(angle as f32) as f64);
-        let p = to_local(&self.spec, self.mid.0, self.mid.1);
-        let q = to_local(&self.spec, self.mid.0 + dx, self.mid.1 + dy);
+        let p = self.local(self.mid.0, self.mid.1);
+        let q = self.local(self.mid.0 + dx, self.mid.1 + dy);
         let (du, dv) = (q.0 - p.0, q.1 - p.1);
         let (a0, a1, f0, f1) = (self.foot[0], self.foot[1], self.foot[2], self.foot[3]);
         let along = if du > 1.0e-9 { (a1 - p.0) / du } else if du < -1.0e-9 { (a0 - p.0) / du } else { 1.0e9 };
@@ -147,6 +195,10 @@ impl Course {
         m.long(e.idle);
         m.long(e.since);
         m.long(e.beat);
+        if let Some(t) = e.target {
+            m.long(t.at[0]);
+            m.long(t.at[1]);
+        }
     }
 
     pub(crate) fn mix(&self, m: &mut Mix) {
@@ -157,8 +209,8 @@ impl Course {
         m.long(r.away);
         m.long(r.unseen);
         m.flag(r.followed);
-        m.long(self.spec.lcx);
-        m.long(self.spec.lcy);
+        m.long(self.lot().0);
+        m.long(self.lot().1);
         for e in self.members.iter() {
             Course::mix_member(e, m);
         }
@@ -215,7 +267,10 @@ impl Survival {
         }
         let mut c = match house_at(world, p.x, p.y, p.z) {
             Some((slot, k)) => Course::new(&world.slots[slot].open[k]),
-            None => return,
+            None => match Course::own(world, p.x, p.y, p.z) {
+                Some(c) => c,
+                None => return,
+            },
         };
         c.called = asked;
         // where they came from: the middle of those who are on their way
@@ -272,6 +327,7 @@ impl Survival {
             return;
         }
         self.course_tries(&mut c, s.dt, world);
+        self.own_targets(&mut c, world);
         self.course_posts(&mut c, s.dt, world);
         self.course_groans(&mut c, s.dt);
         c.beats.clear();
@@ -337,7 +393,7 @@ impl Survival {
     fn course_takes(&mut self, c: &mut Course, id: u32, world: &World) {
         let post = self.course_post(c, world);
         let storms = c.rules.phase == siege::ASSAULT;
-        c.members.push(Member { id: id, order: if storms { STORM } else { WAIT }, post: post, there: false, best: 1.0e9, idle: 0.0, moved: 0, tried: false, since: 0.0, beat: 0.0, wave: false });
+        c.members.push(Member { id: id, order: if storms { STORM } else { WAIT }, post: post, there: false, best: 1.0e9, idle: 0.0, moved: 0, tried: false, since: 0.0, beat: 0.0, wave: false, target: None });
     }
 
     // The next post: round the three sides of the house that look to where they came from, out of the light, with the house in sight.
@@ -347,7 +403,7 @@ impl Survival {
         let turns = n as f64 * GOLDEN;
         let spread = turns - turns.floor() - 0.5;
         let angle = c.from as f64 + spread * AROUND;
-        let far = siege::GATHER_FROM + (siege::GATHER_TO - siege::GATHER_FROM) * mixed(c.spec.lcx + n as f64, c.spec.lcy, 6103);
+        let far = siege::GATHER_FROM + (siege::GATHER_TO - siege::GATHER_FROM) * mixed(c.lot().0 + n as f64, c.lot().1, 6103);
         for k in 0..POSTS {
             let aside = 0.17 * ((k + 1) / 2) as f64 * if k % 2 == 1 { 1.0 } else { -1.0 };
             let step = siege::GATHER_TO - siege::GATHER_FROM;
@@ -378,7 +434,7 @@ impl Survival {
         let eye = [x, y, z + 45.0];
         match world.sight_blocked(eye, [c.mid.0, c.mid.1, c.floor + 45.0], &mut self.scratch) {
             Some(t) => {
-                let p = to_local(&c.spec, x + (c.mid.0 - x) * t, y + (c.mid.1 - y) * t);
+                let p = c.local(x + (c.mid.0 - x) * t, y + (c.mid.1 - y) * t);
                 let (a0, a1, f0, f1) = (c.foot[0], c.foot[1], c.foot[2], c.foot[3]);
                 p.0 > a0 - 30.0 && p.0 < a1 + 30.0 && p.1 > f0 - 30.0 && p.1 < f1 + 30.0
             }
@@ -402,8 +458,7 @@ impl Survival {
     // Who has fallen or gone, and what the course is to be told.
     fn course_counts(&mut self, c: &mut Course, world: &World) -> siege::Seen {
         let p = self.player;
-        let house = open_house(world, c.spec.lcx, c.spec.lcy);
-        let home = p.on_foot && !self.dead && house.is_some() && house_at(world, p.x, p.y, p.z) == house;
+        let home = p.on_foot && !self.dead && c.inside(world, p.x, p.y, p.z);
         let shot = self.events.iter().any(|e| e.kind == EventKind::Shot || e.kind == EventKind::Explodes || e.kind == EventKind::NpcShot);
         // (who drives off is heard by all; on foot, by who is near enough to hear the steps or the shot)
         let step = if p.moving { senses::footstep_radius(p.sneaking, p.sprinting) } else { 0.0 };
@@ -439,9 +494,7 @@ impl Survival {
                 noticed = noticed || (z.sees && d <= senses::SIGHT) || d <= heard;
                 loud = loud || (z.sees && d < siege::SEEN_NEAR);
                 there = there && c.members[k].there;
-                if let Some((slot, n)) = house {
-                    c.got_in = c.got_in || world.slots[slot].open[n].indoors(z.x, z.y, z.z + 30.0);
-                }
+                c.got_in = c.got_in || c.inside(world, z.x, z.y, z.z);
             }
             k += 1;
         }
@@ -462,6 +515,7 @@ impl Survival {
                 e.idle = 0.0;
                 e.moved = 0;
                 e.wave = false;
+                e.target = None;
             }
             self.event(EventKind::SiegeLull, c.mid.0, c.mid.1, c.floor, 0.0);
         } else if turn == Turn::Assault {
@@ -485,6 +539,7 @@ impl Survival {
             let from = if n > 0 { (x / n as f64, y / n as f64) } else { c.mid };
             let p = self.player;
             c.storm = self.siege_cheapest(world, c.lot(), from, (p.x, p.y, p.z), siege::places(c.members.len()));
+            self.own_storm(c, world, from, siege::places(c.members.len()));
             let at = c.out_from(c.from as f64, siege::GATHER_FROM);
             let z = world.footing(at.0, at.1);
             self.event(EventKind::SiegeAssault, at.0, at.1, z, c.rules.waves as f64);
@@ -498,7 +553,7 @@ impl Survival {
             return;
         }
         for k in 0..16 {
-            let angle = c.from as f64 + (mixed(c.spec.lcx + k as f64, c.spec.lcy, 6104) - 0.5) * AROUND;
+            let angle = c.from as f64 + (mixed(c.lot().0 + k as f64, c.lot().1, 6104) - 0.5) * AROUND;
             let (x, y) = c.out_from(angle, siege::GATHER_TO + BRUTE_FAR);
             if !self.course_stands_clear(world, x, y, foe::def(foe::BRUTE).radius) {
                 continue;
@@ -537,10 +592,8 @@ impl Survival {
             c.members[i].since += dt;
             let beat = c.beats.iter().find(|b| b.0 == id).copied();
             // (one that has got in stays)
-            let (lx, ly) = c.lot();
-            let home = open_house(world, lx, ly);
             if let Some(z) = self.foes.list.iter().find(|z| z.id == id) {
-                if home.is_some() && house_at(world, z.x, z.y, z.z) == home {
+                if c.inside(world, z.x, z.y, z.z) {
                     c.members[i].order = STORM;
                     continue;
                 }
@@ -594,7 +647,7 @@ impl Survival {
             if let Some(z) = self.foes.list.iter_mut().find(|z| z.id == id) {
                 z.siege.way = siege::NONE;
             }
-            c.next_try = siege::TRY_GAP + siege::TRY_SPREAD * mixed(c.spec.lcx + id as f64, c.spec.lcy, 6105);
+            c.next_try = siege::TRY_GAP + siege::TRY_SPREAD * mixed(c.lot().0 + id as f64, c.lot().1, 6105);
         }
     }
 
@@ -604,6 +657,7 @@ impl Survival {
         c.members[i].there = false;
         c.members[i].best = 1.0e9;
         c.members[i].idle = 0.0;
+        c.members[i].target = None;
     }
 
     // Who has come to its post, and who is held up on the way to it: that one gets another, and in the end stands where it is.

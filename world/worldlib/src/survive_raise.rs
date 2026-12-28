@@ -164,7 +164,7 @@ pub(crate) struct Grid {
 
 impl Grid {
     pub(crate) fn of(b: &Built) -> Grid {
-        if kind_of(b) == FLOOR {
+        if !framing::upright(kind_of(b)) {
             return Grid { x: b.x, y: b.y, ux: b.ux, uy: b.uy };
         }
         let (x, y) = b.world(0.0, HALF);

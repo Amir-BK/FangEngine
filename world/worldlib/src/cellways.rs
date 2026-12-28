@@ -55,11 +55,21 @@ impl Edge {
     }
 }
 
+// A piece between the open and somebody indoors, that can be beaten down to get in.
+#[derive(Clone, Copy)]
+pub struct Breach {
+    pub at: [f64; 3],
+    pub from: (f64, f64), // the middle of the tile it is beaten on from,
+    pub holds: f64,       // what it bears,
+    pub on: f64,          // and how far it is on from there, what is in the way there too
+}
+
 // How far each place is from one goal.
 struct Goal {
     at: (i32, i32),
     on: usize, // the place, if it is one of them
     dist: Vec<u32>,
+    breaches: Option<(bool, Vec<Breach>)>, // the ways in there from the open, once they were asked for
     props: Vec<(usize, usize)>, // no way leads there: from these places, that way, a wall is beaten that holds it up
 }
 
@@ -85,33 +95,39 @@ fn tile_of(v: f64) -> i32 {
     (v / SIDE).round() as i32
 }
 
-impl Map {
-    fn new(world: &World, first: &Built, near: &mut Vec<Obstacle>) -> Map {
-        let g = Grid::of(first);
-        // what stands together with it: the box grows as long as something is next to it
-        let (mut lo, mut hi) = ((0, 0), (0, 0));
-        let mut top = first.top();
-        let mut grew = true;
-        while grew {
-            grew = false;
-            for b in world.blocks.list.iter().filter(|b| b.framed()) {
-                let (u, v) = g.local(b.x, b.y);
-                let (i0, i1) = (((u - 1.0) / SIDE).round() as i32, ((u + 1.0) / SIDE).round() as i32);
-                let (j0, j1) = (((v - 1.0) / SIDE).round() as i32, ((v + 1.0) / SIDE).round() as i32);
-                if i1 < lo.0 - 1 || i0 > hi.0 + 1 || j1 < lo.1 - 1 || j0 > hi.1 + 1 {
-                    continue;
-                }
-                let (l, h) = ((lo.0.min(i0), lo.1.min(j0)), (hi.0.max(i1), hi.1.max(j1)));
-                if h.0 - l.0 + 1 + 2 * MARGIN <= MOST && h.1 - l.1 + 1 + 2 * MARGIN <= MOST {
-                    top = top.max(b.top());
-                    if l != lo || h != hi {
-                        lo = l;
-                        hi = h;
-                        grew = true;
-                    }
+// What stands together with the piece that this grid was laid by, and is as high as `top`: the tiles from the first to the last, and how high it
+// all is. The box grows as long as something is next to it.
+pub(crate) fn reaches(world: &World, g: &Grid, top: f64) -> ((i32, i32), (i32, i32), f64) {
+    let (mut lo, mut hi) = ((0, 0), (0, 0));
+    let mut top = top;
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for b in world.blocks.list.iter().filter(|b| b.framed()) {
+            let (u, v) = g.local(b.x, b.y);
+            let (i0, i1) = (((u - 1.0) / SIDE).round() as i32, ((u + 1.0) / SIDE).round() as i32);
+            let (j0, j1) = (((v - 1.0) / SIDE).round() as i32, ((v + 1.0) / SIDE).round() as i32);
+            if i1 < lo.0 - 1 || i0 > hi.0 + 1 || j1 < lo.1 - 1 || j0 > hi.1 + 1 {
+                continue;
+            }
+            let (l, h) = ((lo.0.min(i0), lo.1.min(j0)), (hi.0.max(i1), hi.1.max(j1)));
+            if h.0 - l.0 + 1 + 2 * MARGIN <= MOST && h.1 - l.1 + 1 + 2 * MARGIN <= MOST {
+                top = top.max(b.top());
+                if l != lo || h != hi {
+                    lo = l;
+                    hi = h;
+                    grew = true;
                 }
             }
         }
+    }
+    (lo, hi, top)
+}
+
+impl Map {
+    fn new(world: &World, first: &Built, near: &mut Vec<Obstacle>) -> Map {
+        let g = Grid::of(first);
+        let (lo, hi, top) = reaches(world, &g, first.top());
         let lo = (lo.0 - MARGIN, lo.1 - MARGIN);
         let (wide, high) = (hi.0 + MARGIN - lo.0 + 1, hi.1 + MARGIN - lo.1 + 1);
         let mut m = Map { stamp: world.blocks.stamp, g: g, lo: lo, wide: wide, high: high, places: Vec::new(), over: Vec::new(), ways: Vec::new(), back: Vec::new(), goals: Vec::new() };
@@ -335,12 +351,77 @@ impl Map {
         if self.goals.len() >= GOALS {
             self.goals.remove(0);
         }
-        self.goals.push(Goal { at: at, on: which, dist: dist, props: props });
+        self.goals.push(Goal { at: at, on: which, dist: dist, breaches: None, props: props });
         self.goals.len() - 1
     }
 }
 
+impl Map {
+    // Can one walk in to goal `k` from the open, and what could be beaten down to get to it?
+    fn breaches(&self, world: &World, k: usize) -> (bool, Vec<Breach>) {
+        let goal = &self.goals[k];
+        let mut open = vec![false; self.places.len()];
+        let mut next: Vec<usize> = (0..self.places.len()).filter(|n| self.rim(*n) && self.places[*n].free).collect();
+        next.iter().for_each(|n| open[*n] = true);
+        let mut out: Vec<Breach> = Vec::new();
+        while let Some(n) = next.pop() {
+            for e in self.ways[n].iter().flatten() {
+                if e.bar.is_none() {
+                    if !open[e.to] {
+                        open[e.to] = true;
+                        next.push(e.to);
+                    }
+                    continue;
+                }
+                let b = match e.bar {
+                    Some(i) if goal.dist[e.to] < FAR => &world.blocks.list[i],
+                    _ => continue,
+                };
+                let on = goal.dist[e.to] as f64 / STEP as f64 * SIDE;
+                let c = Breach { at: [b.x, b.y, b.z], from: self.middle(n), holds: b.holds(), on: on };
+                match out.iter_mut().find(|o| o.at == c.at) {
+                    Some(o) if on < o.on => *o = c,
+                    Some(_) => {}
+                    None => out.push(c),
+                }
+            }
+        }
+        (goal.on >= open.len() || open[goal.on], out)
+    }
+}
+
 impl Cells {
+    // Can one walk in from the open to somebody at `to` in a house that is built, and what could be beaten down to get in?
+    pub fn breaches(&mut self, world: &World, to: [f64; 3], near: &mut Vec<Obstacle>) -> (bool, Vec<Breach>) {
+        let first = match world.blocks.under_foot(to[0], to[1], to[2]).or_else(|| world.blocks.room_over(to[0], to[1], to[2] + 30.0).map(|i| world.blocks.list[i])) {
+            Some(b) => b,
+            None => return (true, Vec::new()),
+        };
+        let m = self.map_about(world, &first, near);
+        let m = &mut self.maps[m];
+        let k = m.goal(world, to);
+        if m.goals[k].breaches.is_none() {
+            m.goals[k].breaches = Some(m.breaches(world, k));
+        }
+        m.goals[k].breaches.clone().unwrap_or((true, Vec::new()))
+    }
+
+    // The map of the tiles about this piece, by its number.
+    fn map_about(&mut self, world: &World, first: &Built, near: &mut Vec<Obstacle>) -> usize {
+        let stamp = world.blocks.stamp;
+        self.maps.retain(|m| m.stamp == stamp);
+        match self.maps.iter().position(|m| m.g.fits(first) && m.index(m.tile_at(first.x, first.y)).is_some()) {
+            Some(k) => k,
+            None => {
+                if self.maps.len() >= MAPS {
+                    self.maps.remove(0);
+                }
+                self.maps.push(Map::new(world, first, near));
+                self.maps.len() - 1
+            }
+        }
+    }
+
     pub fn new() -> Cells {
         Cells { maps: Vec::new() }
     }
@@ -365,19 +446,7 @@ impl Cells {
             None if (to[2] - from[2]).abs() > STEP_UP * 0.5 || !world.unbroken(p, (to[0], to[1]), from[2]) => world.blocks.under_foot(to[0], to[1], to[2]).or_else(|| world.blocks.under_foot(p.0, p.1, from[2]))?,
             None => return None,
         };
-        let stamp = world.blocks.stamp;
-        self.maps.retain(|m| m.stamp == stamp);
-        let own = self.maps.iter().position(|m| m.g.fits(&first) && m.index(m.tile_at(first.x, first.y)).is_some());
-        let m = match own {
-            Some(k) => k,
-            None => {
-                if self.maps.len() >= MAPS {
-                    self.maps.remove(0);
-                }
-                self.maps.push(Map::new(world, &first, near));
-                self.maps.len() - 1
-            }
-        };
+        let m = self.map_about(world, &first, near);
         let m = &mut self.maps[m];
         let k = m.goal(world, to);
         let dist = &m.goals[k].dist;

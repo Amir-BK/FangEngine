@@ -102,7 +102,7 @@ const ATTEMPTS: usize = 50; // at finding a resident a place
 const CELL: f64 = 64.0; // the neighbour grid: cells wider than two zombies,
 const GRID: usize = 80; // this many each way, centred on the player
 const NO_CELL: u32 = 0xFFFFFFFF;
-const WAY_KEEP: f64 = 0.15; // seconds a way point near a house is kept
+pub(crate) const WAY_KEEP: f64 = 0.15; // seconds a way point near a house is kept
 const VEHICLE_GIRTH: f64 = 18.0; // half a car's width less the player's own radius: they beat on the door
 const BODY: f64 = 11.0; // how wide a walker is taken to be on a way through a house
 const GRAPHS: usize = 48; // house graphs kept
@@ -376,7 +376,7 @@ pub struct Foes {
     cell_pos: Vec<u32>,
     cell_items: Vec<u32>,
     graphs: Vec<Graph>,
-    cells: Cells, // and the ways through what players have built
+    pub(crate) cells: Cells, // and the ways through what players have built
     rooms: Rooms,
     graph_tick: u32,
     siege: Siege, // who is at which way into a house
@@ -1940,7 +1940,7 @@ impl Survival {
             for z in self.foes.list.iter() {
                 s.orders.push(match c.member(z.id) {
                     // (none goes after one who slipped out unnoticed: he is still in there for all they know)
-                    Some(i) if z.alive() => Order { kind: if c.home { c.members[i].order } else { survive_course::WAIT }, x: c.members[i].post.0, y: c.members[i].post.1 },
+                    Some(i) if z.alive() => Order { kind: if c.home { c.members[i].order } else { survive_course::WAIT }, x: c.members[i].post.0, y: c.members[i].post.1, target: c.members[i].target.filter(|_t| c.home) },
                     _ => Order::none(),
                 });
             }
@@ -3775,6 +3775,14 @@ impl Survival {
                         wy = go.1;
                         routed = true;
                         z.way_t = 0.0;
+                    } else if let Some(t) = order.target.filter(|_t| !looking && lure.is_none() && by.is_none() && z.rung == GROUNDED) {
+                        // (a house the player has built: to the piece that is its to beat on, survive_ownsiege.rs)
+                        let r = wall_radius(z.kind);
+                        let go = self.own_way(world, &mut z, &t, r);
+                        wx = go.0;
+                        wy = go.1;
+                        strikes = go.2;
+                        routed = true;
                     } else if z.way_t <= 0.0 || flat(z.x, z.y, wx, wy) < 8.0 {
                         let way = match by {
                             Some(l) => ladder_way(&mut self.foes.graphs, &mut self.foes.graph_tick, world, &z, &l),
@@ -3914,13 +3922,18 @@ impl Survival {
             if let Some(i) = strikes {
                 at_door = true;
                 let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                let b = &world.blocks.list[i];
                 if damage > 0.0 {
-                    let b = &world.blocks.list[i];
                     self.building.thumps.push(([b.x, b.y, b.z], damage));
+                }
+                if order.kind == survive_course::TRY && z.bash.beating() {
+                    if let Some(c) = self.course.as_mut() {
+                        c.beats.push((z.id, z.siege, b.holds() / door::blow(foe::WALKER).0));
+                    }
                 }
             }
             // (who waits out of doors beats on nothing, not on a fence either; inside it breaks out)
-            let after = (z.mind == Mind::Hunt || z.mind == Mind::Chase) && !(waits && house_at(world, z.x, z.y, z.z).is_none());
+            let after = (z.mind == Mind::Hunt || z.mind == Mind::Chase) && !(waits && house_at(world, z.x, z.y, z.z).is_none() && !world.blocks.indoors(z.x, z.y, z.z + 30.0));
             // at the way in it has chosen: the front row beats on what is in it, those behind push and wait
             if let Some(a) = at.filter(|a| a.near) {
                 at_door = self.siege_strikes(world, &mut z, &a, (wx, wy, wants, gone), d, dt);

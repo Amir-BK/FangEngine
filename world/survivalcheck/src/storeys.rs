@@ -21,7 +21,7 @@ use worldlib::survive::EventKind;
 use crate::cabin::{boom, calm, counts, door, field, give, hut, look, piece, set_door, start};
 use crate::harness::{frame, input, seen, survival, survival_mut, Check};
 
-fn stand_at(g: &mut Game, x: f64, y: f64, z: f64, fx: f64, fy: f64) {
+pub(crate) fn stand_at(g: &mut Game, x: f64, y: f64, z: f64, fx: f64, fy: f64) {
     let yaw = atan2(-fx as f32, -fy as f32);
     g.ch.place(x, y, yaw);
     g.ch.z = g.world.stand(x, y, z);
@@ -29,7 +29,7 @@ fn stand_at(g: &mut Game, x: f64, y: f64, z: f64, fx: f64, fy: f64) {
     calm(g, 0, 0, 0.0, 3);
 }
 
-fn up(g: &Game, kind: u8, stage: u8, x: f64, y: f64, across: bool, z: f64) -> Built {
+pub(crate) fn up(g: &Game, kind: u8, stage: u8, x: f64, y: f64, across: bool, z: f64) -> Built {
     let mut b = piece(g, kind, stage, x, y, across, z);
     b.foot = z;
     b.over = true;
@@ -38,7 +38,7 @@ fn up(g: &Game, kind: u8, stage: u8, x: f64, y: f64, across: bool, z: f64) -> Bu
 
 // A house of five tiles by three about (x, y) with two storeys, a flat roof, and stairs along its south side, up to the west: its first
 // floor's height. The door is in the east wall. How many pieces stand, and did all fit?
-fn house(g: &mut Game, x: f64, y: f64, stage: u8) -> (f64, usize, bool) {
+pub(crate) fn house(g: &mut Game, x: f64, y: f64, stage: u8) -> (f64, usize, bool) {
     g.world.blocks.clear();
     let mut high = -1.0e9f64;
     for n in 0..99 {
@@ -371,6 +371,8 @@ fn after(g: &mut Game, who: foe::FoeKind, at: [f64; 3], from: (f64, f64), most: 
     let z = g.world.footing(fx, fy);
     survival_mut(g).foes.spawn(who, fx, fy, z, 0.0, Mind::Hunt, true);
     let mut blows = 0;
+    // (on a slope one stands lower than who is a step further up)
+    let level = if g.world.blocks.flight_at(g.ch.x, g.ch.y, g.ch.z).is_some() { 40.0 } else { 12.0 };
     for n in 0..(most * 60.0) as u32 {
         let s = survival_mut(g);
         s.needs = Needs::new();
@@ -386,7 +388,7 @@ fn after(g: &mut Game, who: foe::FoeKind, at: [f64; 3], from: (f64, f64), most: 
                 println!("        {:.0} s: {:.0} {:.0} {:.0}", (n as f64) / 60.0, f.x - at[0], f.y - at[1], f.z - at[2]);
             }
         }
-        if survival(g).foes.list.iter().any(|f| (f.x - g.ch.x) * (f.x - g.ch.x) + (f.y - g.ch.y) * (f.y - g.ch.y) < 2500.0 && (f.z - g.ch.z).abs() < 12.0) {
+        if survival(g).foes.list.iter().any(|f| (f.x - g.ch.x) * (f.x - g.ch.x) + (f.y - g.ch.y) * (f.y - g.ch.y) < 2500.0 && (f.z - g.ch.z).abs() < level) {
             return (Some((n as f64) / 60.0), blows);
         }
     }
@@ -418,6 +420,19 @@ fn hunted(c: &mut Check, g: &mut Game, x: f64, y: f64) {
         longest = longest.max(t.unwrap_or(99.0));
     }
     c.line(there == 24, &format!("of 24 from all round {} get up there, the last after {:.0} s", there, longest));
+    // on the stairs, at two heights
+    let mut told = String::new();
+    let mut good = true;
+    for (k, step) in [(0, 20.0), (1, -20.0)] {
+        for from in [(200.0, 0.0), (-220.0, 30.0)] {
+            let (z, _, _) = house(g, x, y, 2);
+            set_door(g, HUNG, OPEN);
+            let (t, blows) = after(g, foe::WALKER, [x + step, y - SIDE, z + framing::RISE * (k as f64 + 0.5)], from, 40.0, false);
+            good = good && t.is_some() && blows == 0;
+            told.push_str(&format!(" {:.0}{}", t.unwrap_or(-1.0), if blows > 0 { "!" } else { "" }));
+        }
+    }
+    c.line(good, &format!("and to one who stands on the stairs (s:{})", told));
     // and down again after one who has gone
     let (z, _, _) = house(g, x, y, 2);
     set_door(g, HUNG, OPEN);

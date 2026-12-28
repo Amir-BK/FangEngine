@@ -47,6 +47,7 @@ mod night;
 mod pads;
 mod place_park;
 mod place_port;
+mod ownsiege;
 mod place_tower;
 mod place_wreck;
 mod places;
@@ -140,6 +141,7 @@ fn main() {
     if part("storeys") { storeys::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }
+    if part("ownsiege") { ownsiege::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
     if part("reach") { reach::run(&mut c); }
     if part("motion") { motion::run(&mut c); }

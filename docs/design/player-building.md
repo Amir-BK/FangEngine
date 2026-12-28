@@ -316,6 +316,11 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - **Indoors** is what lies under a roof or floor with walls all round: planks, doorways and window walls close a room, bare studs do not. Rooms joined by a stairwell are one. It is what `world.indoors` answers, so the torch, the camera and the rest take it as they do a town house. Rain stops at any roof, and a barrel under one does not fill.
 - **Zombies** come up the stairs and go down them. Where no way leads up to somebody, they beat down the walls and doorways that hold up the floor under them. In the check a walker is with somebody upstairs in 3 to 9 s through an open door, and in 25 s through a shut one; one brute needs 138 s to bring down a house without stairs.
 - **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns. A falling tree comes to lie on the slope of a roof or of stairs, and an aeroplane goes on through the stairs as through a wall.
+- **Sieges** (`destruction.md`, "Sieges"; Yoav, 2026-12-28) come to a house of one's own as to a town house, in arcade: they gather, try it, assault up to three times with lulls between. `worldlib/src/survive_ownsiege.rs`, check: `survivalcheck ownsiege`.
+  - One is at home in what was a room when the siege began: a wall that is broken does not end it, a floor and roof that are gone do.
+  - Who tries it goes to a door, window or wall that none has tried. An assault goes for the 2 to 4 cheapest places, at least a tile and a half apart, and for whatever stands open.
+  - In the check 14 assault a house of planks with its door shut at three places, and are in after 9 s. With somebody upstairs the first is up there after 11 s.
+  - Unlike at a town house those behind do not press, so the blows of a crowd count no more than one by one.
 - **Kept** as `block` lines, like the rest. Houses saved with F3 load as they were.
 
 **From play-testers who held a house at night** (these are faults of F3)
@@ -335,8 +340,11 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 
 **Open questions**
 
-- Should a pitched roof be able to end in a gable? So far it slopes to all sides.
-- Should a horde lay siege to a house of one's own (`destruction.md`, "Sieges")? So far it does so only to town houses; to a built one it comes as it did before.
+- Should a pitched roof be able to end in a gable, a triangle of wall under the end of a ridge? So far it slopes to all sides.
+  - **As it is:** the slope is worked out from the outline, so any shape is closed, L-shaped houses too, and the player has nothing to choose. But all roofs look alike, and small houses squat.
+  - **With gables:** the ridge runs through to the ends, as on every pitched house of the towns. It is a matter of looks: there is no attic, and zombies do not come in at that height.
+  - **What it takes:** a way to say which ends are gables; a rule for where two ridges meet; and the triangle has to stop sight, shots and rain, burn, and break.
+  - **Proposal, if yes:** the triangle comes with the panel of the roof, at no cost of its own and of the same stuff, and falls with it. So there is no new piece and nothing new to save but which ends are gables.
 
 **Not there**
 
