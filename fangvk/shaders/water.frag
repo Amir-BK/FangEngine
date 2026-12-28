@@ -92,16 +92,33 @@ float run_streaks(vec2 q, vec2 way, float pixel) {
     return mix(0.5, 0.5 + (sum * 0.2 - 0.5) * 1.7, clamp(1.6 - 9.0 * pixel, 0.0, 1.0));
 }
 
-// The sheet of a fall: threads that come down faster than the eye follows. `way` is the river's, h the height.
-float fall_threads(vec2 p, vec2 way, float h, float t, float white, float pixel) {
-    float u = abs(way.x) > abs(way.y) ? p.y : p.x; // (along the lip, near enough, and without a swing where the way turns)
-    float down = h + mod(t, 1024.0) * 3.0;
-    u += 0.16 * (lk_noise(vec2(u * 2.0, down * 1.1), 1.0) - 0.5); // (they part and join again on the way)
-    float broad = lk_noise(vec2(u * 2.3 + 0.37, down * 0.35), 1.0);
-    float mid = lk_noise(vec2(u * 7.1, down * 0.9 + 9.0), 1.0);
-    float fine = mix(0.5, lk_noise(vec2(u * 23.0, down * 2.2 + 5.0), 1.0), clamp(1.8 - 30.0 * pixel, 0.0, 1.0));
-    float spray = mix(0.5, lk_noise(vec2(u * 9.0, down * 6.0), 2.0), clamp(1.8 - 30.0 * pixel, 0.0, 1.0));
-    return smoothstep(0.22, 0.85, 0.30 * broad + 0.32 * mid + 0.24 * fine + 0.14 * spray + 0.42 * (white - 0.40));
+// The sheet of a fall: dual-speed vertical ridged whitewater chutes with stretched foam texture and lateral rib gradient.
+// IMPORTANT: scroll speed must NOT be multiplied by spatially-varying `white`, or time skews the noise into chevron moire.
+// Returns vec2(foam_amount, rib_slope).
+vec2 fall_threads(vec2 p, vec2 way, float h, float t, float white, float pixel) {
+    // Use the dominant world axis rather than dot(p, perp(way)) so huge world coordinates never magnify tiny per-triangle flow changes.
+    float u = abs(way.x) > abs(way.y) ? p.y : p.x;
+    float st = mod(t, 1024.0);
+    float d1 = h * 0.90 + st * 2.5;
+    float d2 = h * 1.45 + st * 3.9;
+    float uw = u + 0.14 * (lk_noise(vec2(u * 1.5, d1 * 0.45), 1.0) - 0.5);
+    float jets = lk_noise(vec2(uw * 2.0 + 0.37, d1 * 0.25), 1.0);
+    float n1 = lk_noise(vec2(uw * 5.0, d1 * 0.70 + 7.0), 1.0);
+    float n1l = lk_noise(vec2(uw * 5.0 - 0.10, d1 * 0.70 + 7.0), 1.0);
+    float n1r = lk_noise(vec2(uw * 5.0 + 0.10, d1 * 0.70 + 7.0), 1.0);
+    float n2 = lk_noise(vec2(uw * 11.0 + 3.1, d2 * 1.05 + 19.0), 1.0);
+    float r1 = 1.0 - abs(2.0 * n1 - 1.0);
+    float r2 = 1.0 - abs(2.0 * n2 - 1.0);
+    r1 = r1 * r1;
+    r2 = r2 * r2;
+    float fine_keep = clamp(1.8 - 22.0 * pixel, 0.0, 1.0);
+    float spray = mix(0.5, lk_noise(vec2(uw * 9.0, d2 * 2.1 + 5.0), 2.0), fine_keep);
+    float lip_foam = exp(-pow((white - 0.24) / 0.14, 2.0)) * (0.45 + 0.55 * r1);
+    float plunge = smoothstep(0.68, 0.94, white);
+    float body = 0.36 * jets + 0.32 * r1 + 0.20 * r2 + 0.12 * spray;
+    float foam_out = max(max(smoothstep(0.20, 0.78, body + 0.38 * (white - 0.30)), lip_foam * 0.94), plunge);
+    float rib = (n1r - n1l) * 3.0;
+    return vec2(clamp(foam_out, 0.0, 1.0), rib);
 }
 
 // The wake at `at` (renderer units): x the foam's thickness, yz the slope of the waves that spread from it.
@@ -181,9 +198,17 @@ void main() {
     float run = length(v_flow.xy);
     bool runs = run > 0.004;
     float falling = 0.0; // 1 on the sheet of a fall
+    vec3 face_n = vec3(0.0, 1.0, 0.0);
     if (runs) {
-        vec3 face_n = cross(dFdx(v_rel), dFdy(v_rel));
-        falling = 1.0 - smoothstep(0.62, 0.86, abs(face_n.y) / max(length(face_n), 1.0e-9));
+        vec3 raw_n = cross(dFdx(v_rel), dFdy(v_rel));
+        float rl = length(raw_n);
+        if (rl > 1.0e-9) {
+            face_n = raw_n / rl;
+            if (dot(face_n, view) > 0.0) {
+                face_n = -face_n;
+            }
+        }
+        falling = 1.0 - smoothstep(0.56, 0.84, abs(face_n.y));
     }
     float near = 1.0 - smoothstep(40.0, 200.0, dist);
     float farness = max(smoothstep(50.0, 170.0, dist), 1.0 - smoothstep(0.02, 0.09, -view.y)); // (nothing is seen through it at a glance)
@@ -275,6 +300,7 @@ void main() {
     vec2 at_b = p;
     float share = 0.5; // of the second pattern
     float foam;
+    float fall_rib = 0.0;
     if (runs) {
         way = v_flow.xy / run;
         float beat = t / RUN_T + lk_noise(p + 31.0, 0.25); // (not everywhere at once)
@@ -291,7 +317,9 @@ void main() {
         torn = max(torn, 0.33 * smoothstep(0.02, 0.2, white) * streaks);
         thick = clamp(max(thick, torn), 0.0, 1.0);
         foam = mix(foam_cover(at_a, 0.0, thick, pixel), foam_cover(at_b, 0.0, thick, pixel), share) * there;
-        foam = mix(foam, fall_threads(p, way, pos.y, t, v_flow.z, pixel), falling);
+        vec2 fall_data = fall_threads(p, way, pos.y, t, v_flow.z, pixel);
+        foam = mix(foam, fall_data.x, falling);
+        fall_rib = fall_data.y * falling;
     } else {
         foam = (thick > 0.02 && there > 0.0) ? foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there : 0.0;
     }
@@ -352,9 +380,28 @@ void main() {
 #ifdef THROUGH
     out_color = vec4(mix(wet_shown, keep_shown * wet_shown, there), 1.0);
 #else
-    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0), 1.0) * lk_cloud_shade(w, l);
+    vec3 sh_n = normalize(mix(vec3(0.0, 1.0, 0.0), face_n, falling));
+    vec3 sh_pos = pos + face_n * (0.14 * falling);
+    float sun = sun_shadow(sh_pos, sh_n, clamp(dot(sh_n, l), 0.0, 1.0), 1.0) * lk_cloud_shade(w, l);
+    sun = mix(sun, 0.58 + 0.42 * sun, falling);
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 falls = lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up);
+    vec3 fall_light = falls;
+    if (falling > 0.0) {
+        // Blend away raw per-triangle dFdx/dFdy facets toward a smooth curved downstream normal.
+        vec3 smooth_n = vec3(way.x, 0.28 + 0.45 * (1.0 - smoothstep(0.0, 0.45, v_flow.z)), way.y);
+        float snl = length(smooth_n);
+        smooth_n = snl > 1.0e-5 ? smooth_n / snl : face_n;
+        if (dot(smooth_n, view) > 0.0) {
+            smooth_n = -smooth_n;
+        }
+        vec3 curve_n = normalize(mix(face_n, smooth_n, 0.90));
+        vec3 lat = normalize(vec3(-way.y, 0.0, way.x));
+        vec3 n_fall = normalize(curve_n + lat * (fall_rib * 0.55) + vec3(0.0, 0.24, 0.0));
+        float f_ndl = clamp((dot(n_fall, l) + 0.55) / 1.55, 0.0, 1.0);
+        fall_light = lk_sun(l) * (f_ndl * sun) + lk_ambient(n_fall) * 1.15;
+        falls = mix(falls, fall_light, falling);
+    }
     vec3 r = reflect(view, n);
     r.y = abs(r.y);
     vec3 sky = lk_water_sky(r, l, w);
@@ -380,12 +427,13 @@ void main() {
     vec3 deep = deep_col * crest_mod * falls * farness; // as far.frag has it
     vec3 lit = through * seen * wetted + (1.0 - mirrored) * (own * crest_mod + deep) + mirrored * sky + glint;
     if (runs) {
-        lit = mix(lit, vec3(0.28, 0.68, 0.70) * falls, 0.38 * clamp(v_flow.z, 0.0, 1.0) * (1.0 - foam));
+        vec3 aero = mix(vec3(0.28, 0.68, 0.70), vec3(0.24, 0.62, 0.68), falling);
+        lit = mix(lit, aero * falls, mix(0.38 * clamp(v_flow.z, 0.0, 1.0), 0.74, falling) * (1.0 - foam));
         if (falling > 0.0) {
-            lit += lk_sun(l) * (sun * 0.32 * falling * pow(max(dot(view, l), 0.0), 3.0));
+            lit += lk_sun(l) * ((0.35 + 0.65 * sun) * 0.36 * falling * pow(max(dot(view, l), 0.0), 2.5));
         }
     }
-    vec3 white = vec3(0.80, 0.84, 0.83) * falls;
+    vec3 white = mix(vec3(0.80, 0.84, 0.83), vec3(0.92, 0.96, 0.98), falling) * falls;
     lit = mix(lit, white, foam);
     float fs = pc.offset_fog_start.w;
     float fe = pc.cam_fog_end.w;

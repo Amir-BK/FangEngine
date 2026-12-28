@@ -398,6 +398,12 @@ void main() {
         n = normalize(n - vec3(grad.x, 0.0, grad.y));
         float cav = max(n1.x - (0.6 * n2.x + 0.4 * n3.x), 0.0);
         ground_ao = exp(-0.60 * cav * (0.45 + 0.55 * green) * (0.8 + 0.4 * max(-view.y, 0.0)));
+#if defined(LK_TIME) && !defined(PLANTS)
+        if (pos.y >= 0.0) {
+            float tr_crush = textureLod(u_trample, fract(w.xz * (1.0 / 16.0)), 0.0).b;
+            ground_ao *= 1.0 - 0.28 * tr_crush;
+        }
+#endif
         if (green > 0.0) {
             wrap = 0.22 * green;
             through = 0.08 * green;
@@ -510,8 +516,12 @@ void main() {
 #ifndef PLANTS
         col = meadow(col, w.xz, min(pixel, length(v_rel) * 0.0015), lk_noise(w.xz + 11.0, 4.0));
 #endif
-        wrap = 0.35;
-        through = 0.08;
+        wrap = 0.46;
+        through = 0.34;
+        float tip = smoothstep(0.03, 0.22, col.g);
+        spec = 0.22 * tip;
+        gloss = 22.0;
+        sheen = 0.16 * tip;
     } else if (mat == LEAF) {
         col = lk_green(col);
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);

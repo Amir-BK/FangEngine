@@ -72,7 +72,7 @@ one() {
 n=100
 # name[:DEFINE[,DEFINE][:NAME]]: a shader, optionally compiled with #defines under a name of its own (the variants of the richer look;
 # LK_TIME: with the light of the time of day)
-for e in world.vert world.frag sky.vert sky.frag hud.vert hud.frag horde.vert far.frag tree.vert plant.vert plant.vert:FAR:PLANT_FAR_VERT plant.vert:FAR,LK_TIME:TIME_PLANT_FAR_VERT road.frag birds.comp birds.vert birds.frag \
+for e in world.vert world.frag sky.vert sky.frag hud.vert hud.frag horde.vert far.frag tree.vert plant.vert plant.vert:LK_TIME:TIME_PLANT_VERT plant.vert:FAR:PLANT_FAR_VERT plant.vert:FAR,LK_TIME:TIME_PLANT_FAR_VERT road.frag birds.comp birds.vert birds.frag \
   look.frag shadow.vert shadow.vert:HORDE:SHADOW_HORDE_VERT world.vert:LOOK:LOOK_WORLD_VERT horde.vert:LOOK:LOOK_HORDE_VERT \
   tree.vert:LOOK:LOOK_TREE_VERT sky.frag:LOOK:LOOK_SKY_FRAG far.frag:LOOK:LOOK_FAR_FRAG \
   post_depth.frag post_depth.frag:MS:POST_DEPTH_MS_FRAG post_ao.frag post_blur.frag post_bright.frag post_bloom.frag post_compose.frag \

@@ -3668,6 +3668,7 @@ impl Gpu {
         self.marks.reset(self.cmd, marks::BEGIN, marks::POST + 1);
         self.marks.mark(self.cmd, marks::BEGIN);
         self.record_rows();
+        self.record_trample();
         // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
         self.compute.record(self.cmd);
         if self.cloud.on {

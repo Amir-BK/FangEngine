@@ -31,7 +31,7 @@ const vec2 BLADES = vec2(7.0, 1.5);      // FULL and POWER of the grass ...
 const vec2 LEAVES = vec2(12.0, 1.0);     // ... and of all else
 #endif
 
-#if defined(FAR) && defined(LK_TIME)
+#ifdef LK_TIME
 #define LIGHT_HERE 1
 // With the time of day, which the game always has, what hardly changes over a blade is worked out here, once a corner, and not once a pixel, where
 // blade lies over blade: the tones of the meadow, the clouds' shade, the haze and where snow lies. (look.frag with PLANTS; it was more than half of what the
@@ -56,6 +56,7 @@ void main() {
     uint packed_turn = uint(in_at.w * 65535.0 + 0.5);
     float turn = float(packed_turn >> 8) * (6.2831853 / 256.0);
     float rank = float(packed_turn & 255u) / 255.0;
+    int mat = int(in_normal4.w * 127.0 + 0.5);
 #ifdef FAR
     vec3 foot = vec3(pc.offset_fog_start.x + in_at.x * 16.0 - 3.0, in_at.y * 655.35, pc.offset_fog_start.z + in_at.z * 16.0 - 3.0);
     float sight = abs(pc.wind.w);
@@ -66,8 +67,11 @@ void main() {
     float wider = pc.wind.w > 0.0 ? clamp(pow(looks / thin.x, 0.5 * thin.y), 1.0, 4.0) : 1.0;
 #else
     vec3 foot = vec3(pc.offset_fog_start.x + in_at.x * 16.0 - 3.0, pc.offset_fog_start.y + in_at.y * 655.35, pc.offset_fog_start.z + in_at.z * 16.0 - 3.0);
+    float dist = length(foot - pc.cam_fog_end.xyz);
     float end = pc.wind.w;
-    float f = clamp((end * (0.55 + 0.45 * rank) - length(foot - pc.cam_fog_end.xyz)) / (0.14 * end), 0.0, 1.0);
+    float f = clamp((end * (0.55 + 0.45 * rank) - dist) / (0.14 * end), 0.0, 1.0);
+    float sight = 1.0;
+    float wider = mat == 18 ? clamp(pow(max(dist, 1.0) / 8.0, 0.45), 1.0, 3.0) : 1.0;
 #endif
     if (f <= 0.0) {
         gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
@@ -86,10 +90,22 @@ void main() {
     float cs = cos(turn);
     float sn = sin(turn);
     vec3 p = in_pos * (size * f);
-#ifdef FAR
     p.xz *= wider;
-#endif
     vec3 world = foot + vec3(p.x * cs + p.z * sn, p.y, -p.x * sn + p.z * cs);
+    vec3 n = in_normal4.xyz;
+    vec3 vn = vec3(n.x * cs + n.z * sn, n.y, -n.x * sn + n.z * cs);
+    float up = clamp(in_pos.y, 0.0, 1.3);
+    // Persistent toroidal trample map: crushed blades stay matted down along travel direction.
+    float crush = 0.0;
+    vec2 push = vec2(0.0);
+#ifdef LK_TIME
+    if (mat == 18) {
+        vec4 tr = textureLod(u_trample, fract((foot.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0);
+        crush = tr.b;
+        push = tr.rg * 2.0 - 1.0;
+    }
+#endif
+    float wind_keep = 1.0 - 0.78 * crush;
     // the wind: a slow swell that runs over the field, and a quicker shiver
     vec2 at = world.xz + pc.wind.yz;
     float t = pc.wind.x;
@@ -99,23 +115,33 @@ void main() {
         float s = length(blow);
         float g = wd_gust(foot.xz + pc.wind.yz);
         float own = 6.2831853 * fract(rank * 7.0 + turn);
-        float up = clamp(in_pos.y, 0.0, 1.3);
         float bow = s * (0.10 + s * (0.22 + 0.85 * g));
         float nod = sin(t * 2.3 + own) * (0.05 + 0.10 * s * g) + sin(t * 7.1 + own * 3.0 + 2.0 * in_pos.x) * (0.012 + 0.07 * s * s * g);
-        float lean = min(bow + nod, 1.15) * up;
+        float lean = min(bow + nod, 1.15) * up * wind_keep;
         vec2 to = blow / max(s, 0.001);
-        world.xz += (to * sin(lean) + vec2(-to.y, to.x) * (0.35 * nod * up)) * max(p.y, 0.0);
+        world.xz += (to * sin(lean) + vec2(-to.y, to.x) * (0.35 * nod * up * wind_keep)) * max(p.y, 0.0);
         world.y -= max(p.y, 0.0) * (1.0 - cos(lean));
+        if (mat == 18) {
+            vn = normalize(vn + vec3(to.x * sin(lean) * 0.95, -(1.0 - cos(lean)) * 0.45, to.y * sin(lean) * 0.95));
+        }
     } else {
-        float gust = sin(t * 1.7 + at.x * 0.9 + at.y * 0.6) + 0.45 * sin(t * 4.1 + at.x * 3.7 - at.y * 2.9);
-        world.xz += vec2(0.8, 0.6) * (0.085 * gust * size * f * min(in_pos.y * in_pos.y, 1.2));
+        float gust = (sin(t * 1.7 + at.x * 0.9 + at.y * 0.6) + 0.45 * sin(t * 4.1 + at.x * 3.7 - at.y * 2.9)) * wind_keep;
+        world.xz += vec2(0.8, 0.6) * (0.085 * gust * size * f * min(max(in_pos.y, 0.0) * max(in_pos.y, 0.0), 1.2));
+        if (mat == 18) {
+            vn = normalize(vn + vec3(0.8, -0.15, 0.6) * (0.28 * gust * up));
+        }
     }
+#ifdef LK_TIME
+    if (mat == 18 && crush > 0.005) {
+        world.xz += push * (crush * up * size * f * 1.05);
+        world.y -= max(p.y, 0.0) * (crush * 0.76);
+        vn = normalize(vn + vec3(push.x * crush * 1.15, -0.35 * crush, push.y * crush * 1.15));
+    }
+#endif
     vec4 c = pc.vp * vec4(world, 1.0);
     gl_Position = vec4(c.x, -c.y, (c.w - c.z) * 0.5, c.w);
     v_mat = in_normal4.w * 127.0;
-    vec3 n = in_normal4.xyz;
-    v_normal = vec3(n.x * cs + n.z * sn, n.y, -n.x * sn + n.z * cs);
-    int mat = int(v_mat + 0.5);
+    v_normal = vn;
     v_color = mat == 18 || mat == 19 ? in_color.rgb * in_tint.rgb * 1.275 : in_color.rgb;
     v_rel = world - pc.cam_fog_end.xyz;
 #ifdef LIGHT_HERE
@@ -124,6 +150,9 @@ void main() {
     v_color = lk_linear(v_color);
     if (mat == 18) {
         v_color = meadow(v_color, w.xz, length(v_rel) * 0.0015 * sight, lk_noise(w.xz + 11.0, 4.0));
+        if (crush > 0.005) {
+            v_color *= mix(1.0, 0.76, crush * (1.0 - 0.45 * up));
+        }
     }
     v_shade = vec3(lk_cloud_shade(w, l), 0.0, 0.0);
     if (day.air.y > 0.0) {

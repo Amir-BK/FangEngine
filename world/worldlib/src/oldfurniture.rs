@@ -1185,7 +1185,7 @@ fn own_tint(p: &Piece) -> u32 {
     mix(p.tint, ((p.x + p.y + 40000.0) / 90.0) as u32 * 4 + p.turn as u32)
 }
 
-// Something on the wall that was theirs: eight sorts by the piece's look, each of a few flat facets.
+// Something on the wall that was theirs: the eight hand-picked looks and a run of local prints.
 fn picture(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
@@ -1214,6 +1214,18 @@ fn picture(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
         quad(k, b, col, [t(e, 0.0, -hd), t(e, h, -hd), t(e, h, z0), t(e, 0.0, z0)], (1.0, 0.0, 0.0));
     };
     let (iu, i0, i1) = (hw - 1.4, 1.4, h - 1.4);
+    let pick = tint % 20;
+    if pick >= 8 {
+        b.mat = MAT_WOOD;
+        frame(b, c.wood_dark, hw);
+        b.mat = MAT_PLAIN;
+        let at = |x, y, d| {
+            let (u, v, z) = t(x, y, d);
+            k.p(u, v, z)
+        };
+        crate::wallart::print(b, pal, pick - 8, at(-iu, i0, z1), at(iu, i0, z1), at(-iu, i1, z1), at(-iu, i0, z1 + 1.0));
+        return;
+    }
     match sort {
         // a landscape whose colours have gone
         0 | 7 => {

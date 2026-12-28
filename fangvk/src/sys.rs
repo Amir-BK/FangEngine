@@ -258,6 +258,7 @@ pub const COLOR_COMPONENT_A_BIT: u32 = 8;
 pub const LOGIC_OP_COPY: u32 = 3;
 
 // ---- samplers, descriptors -----------------------------------------------------------------------------------------
+pub const SAMPLER_ADDRESS_MODE_REPEAT: u32 = 0;
 pub const SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE: u32 = 2;
 pub const SAMPLER_MIPMAP_MODE_NEAREST: u32 = 0;
 pub const BORDER_COLOR_FLOAT_TRANSPARENT_BLACK: u32 = 0;
