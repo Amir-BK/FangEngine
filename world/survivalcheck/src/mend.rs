@@ -1,0 +1,359 @@
+// Mending a house of one's own in arcade, where T is for the cubes (worldlib's survive_mend.rs): at what is broken, or at the hole it left, T
+// plans it as it was and E puts it back; at what is whole, at a hole with a cube in it and at what was taken down by hand T is for the cubes
+// as ever; nothing is lost or made; and in hardcore T at a hole does what it did.
+
+use fang::host::{BUTTON_RIGHT, KEY_E, KEY_T};
+use survival::building::SIDE;
+use survival::framing::{self, DOORWAY, FLIGHT, FLOOR, HUNG, PLATED, ROOF, WALL, WINDOW};
+use survival::item;
+use survival::mode::{Mode, ARCADE, HARDCORE};
+use worldlib::blocks::Built;
+use worldlib::game::Game;
+
+use crate::cabin::{calm, counts, field, give, hut, start};
+use crate::gables::hut_of;
+use crate::harness::{survival, survival_mut, Check};
+use crate::storeys::{house, stand_at};
+
+fn begin(mode: Mode) -> Game {
+    let mut g = start();
+    g.mode = mode;
+    survival_mut(&mut g).mode = mode;
+    let s = survival_mut(&mut g);
+    s.foes.nobody = true;
+    s.drops.wait = 1.0e9;
+    s.stalk.wait = 1.0e9;
+    g
+}
+
+fn at(g: &Game, b: &Built) -> Option<Built> {
+    g.world.blocks.at(b.x, b.y, b.z).map(|i| g.world.blocks.list[i])
+}
+
+fn code_at(g: &Game, b: &Built) -> u8 {
+    at(g, b).map_or(0, |b| b.kind)
+}
+
+// Takes it down to so many stages, as blows do.
+fn wear(g: &mut Game, b: &Built, stays: u8) {
+    while let Some(i) = g.world.blocks.at(b.x, b.y, b.z) {
+        let p = g.world.blocks.list[i];
+        if framing::stage_of(p.kind) <= stays {
+            break;
+        }
+        let _ = g.survival.as_mut().unwrap().wear_frame(&mut g.world, i, 0.1, false);
+    }
+    calm(g, 0, 0, 0.0, 2);
+}
+
+// Stands before a piece, on the side of the middle of the house, and looks at it.
+fn before(g: &mut Game, b: &Built, x: f64, y: f64) {
+    let (dx, dy) = (b.x - x, b.y - y);
+    let far = (dx * dx + dy * dy).sqrt().max(1.0);
+    let (fx, fy) = (dx / far, dy / far);
+    stand_at(g, b.x - fx * 38.0, b.y - fy * 38.0, b.z + 20.0, fx, fy);
+    // (the crosshair is over the shoulder)
+    let yaw = g.boom.yaw;
+    for n in 0..24 {
+        g.boom.yaw = yaw + 0.05 * ((n / 2) as f32) * if n % 2 == 0 { 1.0 } else { -1.0 };
+        calm(g, 0, 0, 0.1, 4);
+        let s = survival(g);
+        if [s.raise.piece, s.raise.hole].iter().any(|p| p.map_or(false, |p| (p.x - b.x).abs() < 1.0 && (p.y - b.y).abs() < 1.0)) {
+            return;
+        }
+    }
+}
+
+fn tap(g: &mut Game, keys: u64) {
+    calm(g, keys, 0, 0.1, 1);
+    calm(g, 0, 0, 0.1, 3);
+}
+
+// T here is for the cubes: it takes the hands to them and plans nothing. Then it is ended.
+fn cubes(g: &mut Game) -> bool {
+    let plans = g.world.blocks.plans.len();
+    tap(g, KEY_T);
+    let on = survival(g).building.on && !framing::is(survival(g).building.kind);
+    tap(g, KEY_T);
+    on && !survival(g).building.on && g.world.blocks.plans.len() == plans
+}
+
+// T and E, again and again, until T is for the cubes. How often T was wanted; what the screen said first.
+fn mend(g: &mut Game, b: &Built, x: f64, y: f64) -> (u32, Option<&'static str>) {
+    before(g, b, x, y);
+    let said = survival(g).fort_hint();
+    let mut n = 0;
+    while survival(g).mends() && n < 8 {
+        tap(g, KEY_T);
+        if survival(g).building.on || g.world.blocks.plans.is_empty() {
+            break;
+        }
+        n += 1;
+        calm(g, KEY_E, 0, 0.1, 900);
+        calm(g, 0, 0, 0.1, 3);
+        before(g, b, x, y);
+    }
+    (n, said)
+}
+
+fn pieces(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(ARCADE);
+    // walls with metal, a door, two boards on the window
+    let _ = hut(&mut g, x, y, 3, HUNG, 2);
+    stand_at(&mut g, x, y, 1.0e6, 1.0, 0.0);
+    give(&mut g, 30, 90, 20, 10);
+    let find = |g: &Game, kind: u8, dx: f64, dy: f64| g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == kind && (b.x - x - dx).abs() < 1.0 && (b.y - y - dy).abs() < 1.0).copied();
+    let (wall, door, window) = match (find(&g, WALL, 0.0, 60.0), find(&g, DOORWAY, 60.0, 0.0), find(&g, WINDOW, -60.0, 0.0)) {
+        (Some(a), Some(b), Some(d)) => (a, b, d),
+        _ => return c.line(false, "a hut to mend"),
+    };
+    before(&mut g, &wall, x, y);
+    c.line(survival(&g).raise.piece.is_some() && !survival(&g).mends() && cubes(&mut g), "before a wall that is whole T is for the cubes");
+
+    // from farther off than one works at it, but no farther than cubes are put
+    wear(&mut g, &wall, 0);
+    survival_mut(&mut g).loot.ground.clear();
+    let now = counts(&g);
+    stand_at(&mut g, x, wall.y - 74.0, wall.z + 20.0, 0.0, 1.0);
+    let yaw = g.boom.yaw;
+    let mut far = (false, 0, false, 9);
+    for n in 0..24 {
+        g.boom.yaw = yaw + 0.03 * ((n / 2) as f32) * if n % 2 == 0 { 1.0 } else { -1.0 };
+        calm(&mut g, 0, 0, 0.1, 4);
+        if survival(&g).raise.hole.is_some() {
+            tap(&mut g, KEY_T);
+            far.0 = !survival(&g).building.on;
+            far.1 = g.world.blocks.plans.len();
+            calm(&mut g, KEY_E, 0, 0.1, 200);
+            far.2 = code_at(&g, &wall) == 0 && counts(&g) == now;
+            calm(&mut g, 0, 0, 0.1, 3);
+            tap(&mut g, KEY_T);
+            far.3 = g.world.blocks.plans.len();
+            break;
+        }
+    }
+    c.line(far == (true, 1, true, 0), &format!("from 2.2 m T plans what was there, E builds nothing from so far off, and T drops the plan again ({:?})", far));
+    // a cube before the hole: it is that which is looked at
+    let post = Built { kind: survival::building::WOOD, x: wall.x, y: wall.y - 30.0, z: wall.z, foot: wall.z, ..wall };
+    stand_at(&mut g, x, wall.y - 100.0, wall.z + 20.0, 0.0, 1.0);
+    let mut seen = Vec::new();
+    for n in 0..24 {
+        g.boom.yaw = yaw + 0.02 * ((n / 2) as f32) * if n % 2 == 0 { 1.0 } else { -1.0 };
+        calm(&mut g, 0, 0, 0.1, 4);
+        if survival(&g).raise.hole.is_some() {
+            seen.push(g.boom.yaw);
+        }
+    }
+    let fits = g.world.blocks.add(post) && g.world.blocks.add(Built { z: post.z + SIDE, ..post });
+    let mut hid = 0;
+    for to in seen.iter() {
+        g.boom.yaw = *to;
+        calm(&mut g, 0, 0, 0.1, 4);
+        hid += (survival(&g).raise.hole.is_none() && !survival(&g).mends()) as usize;
+    }
+    while let Some(i) = g.world.blocks.list.iter().position(|b| b.kind == post.kind) {
+        let _ = g.world.blocks.remove(i);
+    }
+    c.line(fits && hid > 0, &format!("a cube that stands before the hole keeps T for the cubes ({} of {} ways to look at it)", hid, seen.len()));
+    let _ = g.world.blocks.add(wall);
+    g.world.blocks.settle();
+    survival_mut(&mut g).raise.lost.clear();
+
+    // a stage off, and T twice
+    wear(&mut g, &wall, 2);
+    let now = counts(&g);
+    before(&mut g, &wall, x, y);
+    let said = survival(&g).fort_hint();
+    tap(&mut g, KEY_T);
+    let one = g.world.blocks.plans.len();
+    tap(&mut g, KEY_T);
+    let none = g.world.blocks.plans.len();
+    c.line(said == Some("metal on the wall") && one == 1 && none == 0 && !survival(&g).building.on && counts(&g) == now, &format!("T at a wall that has lost its metal plans that ({:?}), T again drops it, for nothing", said));
+
+    for (b, name, goes) in [(wall, "wall", 0), (wall, "wall", 1), (wall, "wall", 2), (door, "door", 0), (door, "door", 1), (window, "window", 0), (window, "window", 2)] {
+        wear(&mut g, &b, goes);
+        give(&mut g, 8, 20, 4, 2);
+        let had = counts(&g);
+        let gone = code_at(&g, &b);
+        let (n, said) = mend(&mut g, &b, x, y);
+        // (with E held on, more boards follow at a window)
+        let whole = at(&g, &b).map_or(false, |p| framing::kind_of(p.kind) == framing::kind_of(b.kind) && p.kind >= b.kind && p.left > 0.999);
+        before(&mut g, &b, x, y);
+        let rest = cubes(&mut g);
+        c.line(gone != b.kind && whole && rest && counts(&g) == had && survival(&g).raise.lost.is_empty(), &format!("a {} broken down to {} stages is as it was again ({:?}, T {} times), and then T is for the cubes", name, goes, said, n));
+    }
+
+    // a plate comes back as a plate
+    if let Some(i) = g.world.blocks.at(window.x, window.y, window.z) {
+        g.world.blocks.become_kind(i, framing::code(PLATED, 2), 0, 1.0);
+    }
+    wear(&mut g, &window, 0);
+    let (_, said) = mend(&mut g, &window, x, y);
+    c.line(code_at(&g, &window) == framing::code(PLATED, 2), &format!("a window with a metal plate has its plate again, and no boards ({:?})", said));
+
+    // a cube in the hole; and what was taken down by hand
+    wear(&mut g, &wall, 0);
+    before(&mut g, &wall, x, y);
+    let hole = survival(&g).raise.hole.is_some();
+    let cube = Built { kind: survival::building::WOOD, x: wall.x, y: wall.y, z: wall.z, foot: wall.z, ..wall };
+    let fits = g.world.blocks.add(cube);
+    before(&mut g, &wall, x, y);
+    let kept = survival(&g).raise.hole.is_none() && cubes(&mut g);
+    if let Some(i) = g.world.blocks.list.iter().position(|b| b.kind == cube.kind) {
+        let _ = g.world.blocks.remove(i);
+    }
+    c.line(hole && fits && kept, "a hole with a cube in it is closed: T is for the cubes there");
+    let _ = mend(&mut g, &wall, x, y);
+    before(&mut g, &wall, x, y);
+    survival_mut(&mut g).raise_begin(WALL);
+    calm(&mut g, 0, 0, 0.1, 5);
+    calm(&mut g, 0, BUTTON_RIGHT, 0.1, 600);
+    calm(&mut g, 0, 0, 0.1, 3);
+    tap(&mut g, KEY_T);
+    let down = code_at(&g, &wall) == 0;
+    before(&mut g, &wall, x, y);
+    c.line(down && survival(&g).raise.hole.is_none() && survival(&g).raise.lost.is_empty() && cubes(&mut g), "a wall that was taken down by hand is no harm to mend");
+}
+
+// Studs that were never more, as after the game was closed: they go on to planks.
+fn begun(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(ARCADE);
+    let _ = hut(&mut g, x, y, 1, 1, 0);
+    give(&mut g, 10, 30, 4, 2);
+    stand_at(&mut g, x, y, 1.0e6, 1.0, 0.0);
+    let mut good = 0;
+    for (kind, dx, dy, want) in [(WALL, 0.0, 60.0, 2), (DOORWAY, 60.0, 0.0, HUNG)] {
+        if let Some(b) = g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == kind && (b.x - x - dx).abs() < 1.0 && (b.y - y - dy).abs() < 1.0).copied() {
+            let (n, _) = mend(&mut g, &b, x, y);
+            good += (n == 1 && code_at(&g, &b) == framing::code(kind, want)) as u32;
+        }
+    }
+    c.line(good == 2, &format!("bare studs and a doorway without a door go on, though nothing is remembered of them ({} of 2)", good));
+    // empty hands: nothing is offered in words, and a plan costs nothing
+    let mut g = begin(ARCADE);
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    let wall = g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == WALL && (b.x - x).abs() < 1.0 && b.y > y).copied();
+    if let Some(b) = wall {
+        wear(&mut g, &b, 0);
+        survival_mut(&mut g).loot.ground.clear();
+        before(&mut g, &b, x, y);
+        let said = survival(&g).fort_hint();
+        tap(&mut g, KEY_T);
+        c.line(said.is_none() && g.world.blocks.plans.len() == 1 && g.world.blocks.list.iter().all(|o| o.x != b.x || o.y != b.y || o.z != b.z), "with empty hands it is planned all the same, and nothing is built");
+    }
+}
+
+// Upstairs: the floor falls with the walls under it, and comes back once those stand; and the stairs, both halves.
+fn upstairs(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(ARCADE);
+    let (z, _, good) = house(&mut g, x, y, 2);
+    let flights: Vec<Built> = g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == FLIGHT && b.z < z + 60.0).copied().collect();
+    let low = match flights.iter().find(|b| b.z < z + 10.0) {
+        Some(b) if good => *b,
+        _ => return c.line(false, "a house with stairs to mend"),
+    };
+    wear(&mut g, &low, 0);
+    let left = g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == FLIGHT && b.z < z + 60.0).count();
+    give(&mut g, 12, 40, 0, 0);
+    let had = counts(&g);
+    stand_at(&mut g, x, y + 10.0, z + 10.0, 0.0, -1.0);
+    let mut planned = 0;
+    let mut said = None;
+    'all: for turn in 0..32 {
+        for tilt in [0.25, 0.45, 0.65] {
+            g.boom.yaw = 0.196 * (turn as f32);
+            calm(&mut g, 0, 0, tilt, 3);
+            if survival(&g).raise.hole.map_or(false, |b| framing::kind_of(b.kind) == FLIGHT) {
+                said = survival(&g).fort_hint();
+                calm(&mut g, KEY_T, 0, tilt, 1);
+                calm(&mut g, 0, 0, tilt, 2);
+                planned = g.world.blocks.plans.iter().filter(|p| p.b.flight()).count();
+                calm(&mut g, KEY_E, 0, tilt, 700);
+                calm(&mut g, 0, 0, tilt, 2);
+                break 'all;
+            }
+        }
+    }
+    let back = flights.iter().filter(|b| code_at(&g, b) == b.kind).count();
+    c.line(left == 0 && said == Some("put the stairs back") && planned == 2 && back == 2 && counts(&g) == had, &format!("stairs that were broken are planned whole and come back whole ({} left, {} planned, {} back)", left, planned, back));
+    let count = |g: &Game| g.world.blocks.plans.len() + g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == FLOOR).count();
+    let n = count(&g);
+    let over = g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == FLOOR && b.z > z + 200.0 - 40.0).copied().last();
+    if let Some(b) = over {
+        wear(&mut g, &b, 0);
+        let hole = survival(&g).raise.lost.iter().any(|o| o.x == b.x && o.y == b.y && o.z == b.z);
+        c.line(hole && count(&g) == n - 1, "and a tile of the floor above is remembered as well");
+    }
+}
+
+// A panel of a roof with gables, seen from under it: it comes back in the shape it had.
+fn overhead(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(ARCADE);
+    let _ = hut_of(&mut g, x, y);
+    stand_at(&mut g, x, y, 1.0e6, 0.0, 1.0);
+    let z = g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == FLOOR).map(|b| b.top()).fold(-1.0e9, f64::max);
+    stand_at(&mut g, x, y, z + 10.0, 0.0, 1.0);
+    give(&mut g, 12, 40, 6, 0);
+    let mut back = 0;
+    let mut said = None;
+    let mut tried = 0;
+    let panels: Vec<Built> = g.world.blocks.list.iter().filter(|b| framing::kind_of(b.kind) == ROOF).copied().collect();
+    for b in panels.iter().filter(|b| b.y > y + 10.0) {
+        if let Some(i) = g.world.blocks.at(b.x, b.y, b.z) {
+            // (with metal on it)
+            g.world.blocks.become_kind(i, framing::code(ROOF, 2), b.turn, 1.0);
+        }
+        tried += 1;
+        wear(&mut g, b, 0);
+        'look: for turn in -8..9 {
+            for k in 0..6 {
+                // (no higher than the mouse goes)
+                let tilt = (-0.3 - 0.04 * (k as f32)).max(worldlib::character::TILT_MIN);
+                g.boom.yaw = 3.1416 + 0.12 * (turn as f32);
+                calm(&mut g, 0, 0, tilt, 3);
+                if survival(&g).raise.hole.map_or(false, |o| (o.x - b.x).abs() < 1.0 && (o.y - b.y).abs() < 1.0) {
+                    said = survival(&g).fort_hint();
+                    for _n in 0..2 {
+                        calm(&mut g, KEY_T, 0, tilt, 1);
+                        calm(&mut g, 0, 0, tilt, 2);
+                        calm(&mut g, KEY_E, 0, tilt, 400);
+                        calm(&mut g, 0, 0, tilt, 2);
+                    }
+                    break 'look;
+                }
+            }
+        }
+        back += at(&g, b).map_or(false, |o| o.kind == framing::code(ROOF, 2) && o.turn == b.turn) as u32;
+    }
+    c.line(tried > 0 && back == tried && said == Some("put the roof back"), &format!("a panel of a roof with gables comes back from below, with its metal and in the shape it had ({} of {}, {:?})", back, tried, said));
+}
+
+// In hardcore nothing changes: T at a hole begins to plan.
+fn hardcore(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(HARDCORE);
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    survival_mut(&mut g).bag.add(item::WOOD, 10);
+    let wall = g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == WALL && (b.x - x).abs() < 1.0 && b.y > y).copied();
+    if let Some(b) = wall {
+        wear(&mut g, &b, 0);
+        stand_at(&mut g, b.x, b.y - SIDE, b.z + 20.0, 0.0, 1.0);
+        calm(&mut g, 0, 0, 0.1, 10);
+        let hole = survival(&g).raise.hole.is_none() && !survival(&g).mends();
+        tap(&mut g, KEY_T);
+        c.line(hole && survival(&g).building.on && framing::is(survival(&g).building.kind), "in hardcore T at a hole begins to plan, as before");
+    }
+}
+
+pub fn run(c: &mut Check) {
+    println!("mend:");
+    let at = field(&start());
+    let (x, y) = match at {
+        Some(p) => p,
+        None => return c.line(false, "level ground to build on"),
+    };
+    pieces(c, x, y);
+    begun(c, x, y);
+    upstairs(c, x, y);
+    overhead(c, x, y);
+    hardcore(c, x, y);
+}

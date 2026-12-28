@@ -214,6 +214,7 @@ pub mod survive_build;
 pub mod survive_craft;
 pub mod survive_camp; // what stands in the world of one's own making, and is used there
 pub mod survive_fortify;
+pub mod survive_mend;
 pub mod survive_raise;
 pub mod storeys;
 pub mod gables; // and the shape of its roof

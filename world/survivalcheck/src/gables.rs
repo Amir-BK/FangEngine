@@ -331,7 +331,7 @@ fn lines(c: &mut Check, dice: &mut Dice) {
 }
 
 // A hut in the world, its door in the east wall.
-fn hut_of(g: &mut Game, x: f64, y: f64) -> f64 {
+pub(crate) fn hut_of(g: &mut Game, x: f64, y: f64) -> f64 {
     let _ = hut(g, x, y, 2, HUNG, 0);
     let z = door(g).z;
     for i in -1..2 {

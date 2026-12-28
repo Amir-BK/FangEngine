@@ -18,6 +18,7 @@ use crate::character::{Character, BODY_RADIUS};
 use crate::flight::Flight;
 use crate::obstacle::{KIND_BIKE, KIND_BLOCK, KIND_BOAT, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_LOG, KIND_POLE};
 use crate::survive::{Aim, EventKind, Survival};
+use crate::survive_raise;
 use crate::world::World;
 
 const TALL: f64 = 58.0; // the player,
@@ -71,6 +72,9 @@ impl Survival {
         self.raise.ended = false;
         if !able || self.dead || !(self.mode.voxel_build || (framed && self.mode.blueprint_build)) {
             self.building.on = false;
+        } else if !self.ui_open() && pressed & KEY_T != 0 && self.mends() {
+            // (what is broken of the house one has built is looked at: survive_mend.rs)
+            self.fort.ask(survive_raise::PIECE);
         } else if !self.ui_open() && pressed & KEY_T != 0 {
             self.raise.ended = framed && self.building.on;
             self.building.on = !self.building.on;
@@ -438,6 +442,6 @@ impl Survival {
 
     // Has the player something to build with, and never yet built?
     pub fn build_hint(&self) -> bool {
-        self.mode.voxel_build && !self.building.on && self.building.placed == 0 && self.bag.count(item::WOOD) >= 2
+        self.mode.voxel_build && !self.building.on && !self.mends() && self.building.placed == 0 && self.bag.count(item::WOOD) >= 2
     }
 }

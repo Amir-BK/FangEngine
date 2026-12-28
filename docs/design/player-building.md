@@ -386,3 +386,17 @@ Six testers built, wrecked and defended them. What changed:
 - **A door of one's own** is worked from as far as any other when one looks at it. Whoever stands in it is told so.
 - **No daylight between the boards** of a wall or a door, and none at the corner of the eaves under a gable.
 - **The flames of a piece that comes down** fall with it and burn out on the ground within 5 s.
+
+### As built: mending in arcade (2026-12-28)
+
+In arcade T is for the cubes, so a house of one's own could be mended only by way of the list beside the bag. A tester in a siege did not find that. Now T mends there as well (Yoav, 2026-12-28). `worldlib/src/survive_mend.rs`, the check: `survivalcheck mend`.
+
+- **T at a piece that has lost something** plans its next stage, and T again drops the plan, as in hardcore. The hint says what it would do.
+- **T at the hole that a piece left** plans that piece again: a wall, a doorway, a window wall, a tile, a panel of the roof, or the stairs, whole. E brings and hammers as ever, and with E held the planks follow on the studs.
+- **Overhead** one cannot look straight at a hole in the roof or the floor above. Looking up, T takes the nearest one ahead: the higher the look, the nearer, as in planning a roof.
+- **From as far off as cubes are put** (3.9 m), not only from where one works at it: to plan costs nothing, and to build it one steps closer. A cube that stands before the hole keeps T for the cubes.
+- **As it was:** what has been broken off is remembered, whoever did it, fire and one's own blows included. So a wall that had metal gets its metal back, with one more T.
+- **Everywhere else T is for the cubes,** also at a piece that is whole and at a hole with a cube in it. So T does not put metal on a plank wall that never had any.
+- **Not remembered:** what one took down by hand, and anything once the game is closed (nothing new in `fang-base.txt`): a hole from an earlier game is closed by way of the list beside the bag, as before. After that T still goes on with studs that have no planks, and with a doorway that has no door.
+- A piece that is only worn, with all its stages still on it, cannot be mended, as in hardcore.
+- Hardcore is as it was, and so are town houses in arcade: their boards and patches are still in the list beside the bag.
