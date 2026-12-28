@@ -86,6 +86,9 @@ float line_seen(float width, float pixel) {
 
 #include "street.glsl"
 #include "rooms.glsl"
+#ifndef PLANTS
+#include "glass.glsl"
+#endif
 #if !defined(ROAD) && !defined(THINGS) && !defined(LEAVES)
 #define WALLS 1 // trees, plants, zombies, people and the far roads have none, and each of their pipelines is compiled by itself: without them it takes a browser a quarter less
 #endif
@@ -262,6 +265,11 @@ void main() {
     float shaded = 1.0; // of the sunlight that the shadow maps let through
     float outside = 1.0; // the share of the sun beyond their reach
     bool glazed = false; // the inner side of glass bricks
+#ifndef PLANTS
+    bool glass_out = false; // outdoor opaque glass / fallback car glass (uses gls_env_outdoor + lamp glints)
+    float glass_grime = 0.0;
+    vec3 glass_room = vec3(0.0);
+#endif
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     if (grain > 0 && abs(n.y) > 0.98) {
@@ -460,24 +468,88 @@ void main() {
         gloss = 12.0;
 #ifdef WALLS
     } else if (mat == GLASS && grain == 253) {
-        // splinters left in a frame, too dirty to be seen through but in half of the samples
-        col = vec3(0.150, 0.160, 0.145) * (0.55 + 0.8 * mix(lk_noise(vec2(along, up), 16.0), 0.35, rm_kept));
-        mirror = 0.06 + 0.60 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
-        spec = 1.2;
-        gloss = 160.0;
-#ifdef SAMPLE_MASK
-        gl_SampleMask[0] = 0x55;
+        // fallback for splinters if rendered in the opaque pass (normally routed to P_GLASS)
+        vec3 pane_gn = n;
+        vec3 tu;
+        vec3 tv;
+        gls_tangent(pane_gn, tu, tv);
+        vec2 g_uv = gls_pane_uv(w, pane_gn, tu, tv);
+        glass_grime = gls_grime(g_uv, pixel, rm_kept);
+        float g_wet = 0.0;
+        float g_rain = 0.0;
+#ifdef WEATHER
+        g_wet = day.air.x;
+        g_rain = day.air.z;
 #endif
+        n = gls_perturb_normal(n, pane_gn, tu, tv, g_uv, pixel, 0.024, g_wet, g_rain, lk.origin.z);
+        col = vec3(0.150, 0.160, 0.145) * (0.55 + 0.8 * mix(lk_noise(vec2(along, up), 16.0), 0.35, rm_kept));
+        mirror = clamp((0.08 + 0.65 * pow(1.0 - max(dot(-view, n), 0.0), 4.5)) * (1.0 - 0.30 * glass_grime), 0.05, 0.88);
+        spec = mix(1.4, 0.6, glass_grime);
+        gloss = mix(180.0, 80.0, glass_grime);
+        glass_out = true;
     } else if (mat == GLASS && grain >= 254 && !indoor && abs(v_normal.y) < 0.3) {
         // glass bricks: with the grain 254 their side in the room, which shows the daylight that falls on the other
         glazed = grain == 254;
         col = rm_bricks(col, vec2(along, up), glazed, pixel, spec, gloss, mirror);
+#ifdef WEATHER
+        if (!glazed && day.air.x > 0.0) {
+            spec = max(spec, mix(spec, 1.35, day.air.x));
+            gloss = mix(gloss, 140.0, day.air.x);
+            mirror = max(mirror, mix(mirror, 0.16 + 0.35 * pow(1.0 - max(dot(-view, n), 0.0), 4.0), day.air.x * 0.6));
+        }
+#endif
 #endif
     } else if (mat == GLASS) {
-        col *= 0.10;
-        mirror = 0.12 + 0.75 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
-        spec = 1.6;
-        gloss = 220.0;
+#ifdef WALLS
+        float glass_kept = rm_kept;
+        float glass_wave = 0.022;
+#else
+        float glass_kept = 0.5;
+        float glass_wave = 0.008;
+#endif
+        vec3 pane_gn = n;
+        vec3 tu;
+        vec3 tv;
+        gls_tangent(pane_gn, tu, tv);
+        vec2 g_uv = gls_pane_uv(w, pane_gn, tu, tv);
+        glass_grime = gls_grime(g_uv, pixel, glass_kept);
+        if (indoor) {
+            // indoor mirrors, TVs, stove oven glass, lighthouse Fresnel lens: reflect room light, never outdoor sky
+            float luma_v = dot(v_color, vec3(0.30, 0.59, 0.11));
+            bool is_mirror = luma_v > 0.45;
+            n = gls_perturb_normal(n, pane_gn, tu, tv, g_uv, pixel, is_mirror ? 0.004 : 0.006, 0.0, 0.0, lk.origin.z);
+            float nv = max(dot(-view, n), 0.0);
+            if (is_mirror) {
+                col *= 0.35;
+                mirror = mix(0.55, 0.85, pow(1.0 - nv, 3.0)) * (1.0 - 0.45 * glass_grime);
+                spec = 0.9;
+                gloss = 140.0;
+            } else {
+                col *= 0.20;
+                mirror = 0.10 + 0.42 * pow(1.0 - nv, 4.0);
+                spec = 1.1;
+                gloss = 160.0;
+            }
+        } else {
+            float g_wet = 0.0;
+            float g_rain = 0.0;
+#ifdef WEATHER
+            g_wet = day.air.x;
+            g_rain = day.air.z;
+#endif
+            n = gls_perturb_normal(n, pane_gn, tu, tv, g_uv, pixel, glass_wave, g_wet, g_rain, lk.origin.z);
+            float nv = max(dot(-view, n), 0.0);
+            col *= 0.08 + 0.14 * glass_grime;
+            mirror = clamp((0.11 + 0.79 * pow(1.0 - nv, 4.2)) * (1.0 - 0.28 * glass_grime), 0.07, 0.92);
+            spec = mix(1.8, 0.7, glass_grime);
+            gloss = mix(240.0, 90.0, glass_grime) + 50.0 * g_wet;
+            glass_out = true;
+#ifndef THINGS
+            if (abs(pane_gn.y) < 0.35) {
+                glass_room = gls_room_parallax(view, pane_gn, tu, tv, g_uv, l, pixel);
+            }
+#endif
+        }
     } else if (mat == ENAMEL) {
         float nv = max(dot(-view, n), 0.0);
         float under = smoothstep(0.15, -0.55, n.y);
@@ -502,16 +574,26 @@ void main() {
         spec = 1.15;
         gloss = 180.0;
     } else if (mat == CARGLASS) {
-        // three of the four samples are the pane, dark smoked green-slate and mirroring; through the fourth the inside of the car shows
-        // (at one sample a pixel the pane is all there is)
+        // fallback for vehicle/boat glass if rendered in the opaque pass (normally routed to P_GLASS)
+        vec3 pane_gn = n;
+        vec3 tu;
+        vec3 tv;
+        gls_tangent(pane_gn, tu, tv);
+        vec2 g_uv = gls_pane_uv(w, pane_gn, tu, tv);
+        glass_grime = 0.15 + 0.25 * gls_grime(g_uv, pixel, 0.6);
+        float g_wet = 0.0;
+        float g_rain = 0.0;
+#ifdef WEATHER
+        g_wet = day.air.x;
+        g_rain = day.air.z;
+#endif
+        n = gls_perturb_normal(n, pane_gn, tu, tv, g_uv, pixel, 0.008, g_wet, g_rain, lk.origin.z);
         float nv = max(dot(-view, n), 0.0);
         col *= vec3(0.14, 0.18, 0.17);
         mirror = 0.18 + 0.62 * pow(1.0 - nv, 4.0);
         spec = 1.25;
         gloss = 240.0;
-#ifdef SAMPLE_MASK
-        gl_SampleMask[0] = 0x77; // three in four at 4 and at 8 samples
-#endif
+        glass_out = true;
     } else if (mat == FOLIAGE) {
         vec2 q = vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y);
         float a = lk_noise(q, 4.0);
@@ -678,6 +760,9 @@ void main() {
     }
 #endif
     vec3 lit = col * (light * (diff * sun) + around);
+#ifndef PLANTS
+    lit += glass_room;
+#endif
     if (sheen > 0.0) {
         float grazing = pow(1.0 - max(dot(n, -view), 0.0), 3.0);
         lit += light * vec3(0.30, 0.34, 0.14) * (sheen * grazing * (0.30 + 0.70 * sun) * max(l.y, 0.0));
@@ -686,18 +771,28 @@ void main() {
         lit += col * tinge * lk_ambient(vec3(0.0, 1.0, 0.0)) * inner;
     }
     if (mirror > 0.0) {
-        vec3 r = reflect(view, n);
-        float down = r.y;
-        r.y = abs(r.y);
-        vec3 seen_in_it = lk_sky(r, l);
-        if (mat >= CARPAINT && mat <= TAILLAMP) {
-            // a car is rounded: the ground shows low on its sides and the change to the sky is soft
-            seen_in_it = mix(BELOW, seen_in_it, smoothstep(-0.28, 0.06, down));
+#ifndef PLANTS
+        if (indoor && mat == GLASS) {
+            lit = mix(lit, gls_env_indoor(view, n, around), mirror);
+        } else if (glass_out) {
+            lit = mix(lit, gls_env_outdoor(view, n, l, w, glass_grime), mirror);
+        } else {
+#endif
+            vec3 r = reflect(view, n);
+            float down = r.y;
+            r.y = abs(r.y);
+            vec3 seen_in_it = lk_sky(r, l);
+            if (mat >= CARPAINT && mat <= TAILLAMP) {
+                // a car is rounded: the ground shows low on its sides and the change to the sky is soft
+                seen_in_it = mix(BELOW, seen_in_it, smoothstep(-0.28, 0.06, down));
+            }
+            if (mat == GLASS) { // nobody has cleaned it
+                seen_in_it = mix(seen_in_it, vec3(dot(seen_in_it, vec3(0.30, 0.59, 0.11))), 0.5) * 0.8;
+            }
+            lit = mix(lit, seen_in_it, mirror);
+#ifndef PLANTS
         }
-        if (mat == GLASS) { // nobody has cleaned it
-            seen_in_it = mix(seen_in_it, vec3(dot(seen_in_it, vec3(0.30, 0.59, 0.11))), 0.5) * 0.8;
-        }
-        lit = mix(lit, seen_in_it, mirror);
+#endif
     }
     if (through > 0.0) {
         float back = max(dot(view, l), 0.0);
@@ -713,6 +808,11 @@ void main() {
     }
     // alpha below 1 glows (post_bright.frag); the sun's point on a car's coat does not
     float shine = mat >= CARPAINT && mat <= TAILLAMP ? 0.0 : smoothstep(0.35, 1.2, glint);
+#if defined(LK_TIME) && !defined(PLANTS)
+    if (glass_out) {
+        lit += gls_lamp_glints(pos, n, view, mix(140.0, 55.0, glass_grime), wet);
+    }
+#endif
 #ifdef LK_TIME
     float glow;
     lit = nt_surface(lit, col, v_color, n, pos, w, view, wet, mix(36.0, 120.0, wet), mat, indoor, shines, glow);

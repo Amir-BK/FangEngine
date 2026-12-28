@@ -82,6 +82,7 @@ for e in world.vert world.frag sky.vert sky.frag hud.vert hud.frag horde.vert fa
   cloud.frag cloud.frag:SINGLE_SAMPLE:CLOUD1_FRAG cloud.frag:LOW:CLOUD_LOW_FRAG \
   cloud.frag:LOOK:LOOK_CLOUD_FRAG cloud.frag:LOOK,SINGLE_SAMPLE:LOOK_CLOUD1_FRAG cloud.frag:LOOK,LOW:LOOK_CLOUD_LOW_FRAG cloud.frag:SHADOW:CLOUD_SHADOW_FRAG \
   water.vert water.frag water.frag:THROUGH:WATER_THROUGH_FRAG water.frag:LK_TIME:TIME_WATER_FRAG water.frag:THROUGH,LK_TIME:TIME_WATER_THROUGH_FRAG \
+  glass.frag glass.frag:LK_TIME:TIME_GLASS_FRAG \
   cloud.frag:LOOK,LK_TIME:TIME_CLOUD_FRAG cloud.frag:LOOK,LK_TIME,SINGLE_SAMPLE:TIME_CLOUD1_FRAG cloud.frag:LOOK,LK_TIME,LOW:TIME_CLOUD_LOW_FRAG; do
   n=$((n + 1))
   one "$n" "$e" &

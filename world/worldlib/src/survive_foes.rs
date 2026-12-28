@@ -37,6 +37,7 @@ use crate::housewalk::{self, to_local, to_world, Block, Cut, HouseWalk, WallRun,
 use crate::ladders::Hold;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE};
 use crate::onslaught::{self, Figure, Onslaught};
+use crate::people;
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::sites;
@@ -4652,6 +4653,17 @@ impl Survival {
     }
 }
 
+// What the richer look dresses a zombie of a kind in (people.rs).
+fn dress_of(kind: FoeKind) -> u8 {
+    if kind == foe::POLICE {
+        people::DRESS_POLICE
+    } else if kind == foe::SOLDIER {
+        people::DRESS_SOLDIER
+    } else {
+        people::DRESS_ANY
+    }
+}
+
 const BRUTE_REELS: f64 = 0.3; // of the time another would
 const RUSH: f64 = 205.0; // game units a second a brute makes in its charge,
 const RUSH_LASTS: f64 = 2.6; // for so many seconds,
@@ -4876,7 +4888,7 @@ impl Foes {
                 }
             }
             let back = z.set_back();
-            return Figure { x: z.x + back.0, y: z.y + back.1, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose as u16, id: z.id, doll: 0, own: own };
+            return Figure { x: z.x + back.0, y: z.y + back.1, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose as u16, id: z.id, doll: 0, own: own, dress: dress_of(z.kind) };
         }
         self.plain_figure(z)
     }
@@ -4893,7 +4905,7 @@ impl Foes {
             // hand over hand: the arms up, and down a rung
             let u = (z.z / zombie_pose::CLIMB_CYCLE).fract() as f32;
             let kind = if u < 0.5 { 2.0 * u } else { 2.0 - 2.0 * u };
-            return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: if z.in_window() { z.sill.lean() } else { 0.0 }, kind: def.figure, variant: (z.id % 4) as u8, pose: onslaught::attack_pose(0.2 + 0.4 * kind), id: z.id, doll: 0, own: 0 };
+            return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: if z.in_window() { z.sill.lean() } else { 0.0 }, kind: def.figure, variant: (z.id % 4) as u8, pose: onslaught::attack_pose(0.2 + 0.4 * kind), id: z.id, doll: 0, own: 0, dress: dress_of(z.kind) };
         }
         if !z.alive() {
             pose = onslaught::death_pose(z.id);
@@ -4940,7 +4952,7 @@ impl Foes {
             lean *= 0.5;
         }
         let (bx, by) = z.set_back();
-        Figure { x: z.x + bx, y: z.y + by, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0, own: 0 }
+        Figure { x: z.x + bx, y: z.y + by, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0, own: 0, dress: dress_of(z.kind) }
     }
 
     // A place for one more ragdoll: a free one, else that of the dead who has lain longest (who then lies as the dead did before

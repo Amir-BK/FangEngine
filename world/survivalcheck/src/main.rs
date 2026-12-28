@@ -15,6 +15,7 @@ mod breaking;
 mod building;
 mod craft;
 mod crash;
+mod deaddraw;
 mod clothes_report;
 mod collapse;
 mod keep;
@@ -104,6 +105,7 @@ fn main() {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
     if part("view") { view::run(&mut c); }
+    if part("deaddraw") { deaddraw::run_all(&mut c); }
     if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }

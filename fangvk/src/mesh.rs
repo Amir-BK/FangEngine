@@ -182,7 +182,11 @@ pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Ve
         let b = v.bone[1] as usize;
         let known = a < nb && b < nb;
         let mut p = Vec3::ZERO;
-        if known {
+        let first = if i < mesh.same.len() { mesh.same[i] as usize } else { i };
+        if first < i {
+            let at = posed[first].pos;
+            p = Vec3::new(at[0], at[1], at[2]);
+        } else if known {
             p = scratch[a].transform_point(v.at[0]);
             if v.weight > 0.0 {
                 p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
