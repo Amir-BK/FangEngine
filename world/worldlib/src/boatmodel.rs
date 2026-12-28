@@ -327,16 +327,20 @@ fn shell(b: &mut Build, kind: u8, c: &Paint, far: bool) {
     let xs = stations(&h, far);
     let row_near: [f32; 7] = [0.0, 0.34, 0.52, 0.66, 0.78, 0.89, 1.0];
     let row_far: [f32; 4] = [0.0, 0.52, 0.89, 1.0];
-    let mot_near: [f32; 7] = [0.0, 0.4, 0.55, 0.7, 0.82, 0.91, 1.0];
+    let mot_near: [f32; 8] = [0.0, 0.34, 0.42, 0.56, 0.70, 0.82, 0.91, 1.0];
     let mot_far: [f32; 4] = [0.0, 0.4, 0.82, 1.0];
     let mut cuts: Vec<f32> = Vec::new();
     if far {
         for i in 0..4 {
             cuts.push(if kind == ROW { row_far[i] } else { mot_far[i] });
         }
-    } else {
+    } else if kind == ROW {
         for i in 0..7 {
-            cuts.push(if kind == ROW { row_near[i] } else { mot_near[i] });
+            cuts.push(row_near[i]);
+        }
+    } else {
+        for i in 0..8 {
+            cuts.push(mot_near[i]);
         }
     }
     let lap = if kind == ROW && !far { 1.1 } else { 0.0 };
@@ -516,19 +520,29 @@ fn row_fittings(b: &mut Build, c: &Paint, far: bool) {
     }
 }
 
-// One oar about its pivot, lying out to the side s (-1 port, 1 starboard): the handle inboard, the blade at the far end.
+// One oar about its pivot, lying out to the side s (-1 port, 1 starboard): the handle inboard, sculpted tapered paddle blade outboard.
 fn oar(b: &mut Build, s: f32, c: &Paint, far: bool) {
     b.m.mat = MAT_PLAIN;
-    let shaft = Color::rgb(192, 152, 100);
-    b.bar(p(0.0, s * -18.0, 0.0), p(0.0, s * 46.0, 0.0), 1.1, shaft);
+    let shaft = Color::rgb(154, 122, 80);
+    b.bar(p(0.0, s * -18.0, 0.0), p(0.0, s * 46.0, 0.0), 1.05, shaft);
     if !far {
-        b.bar(p(0.0, s * -23.0, 0.0), p(0.0, s * -15.0, 0.0), 1.4, Color::rgb(92, 64, 42));
-        b.bar(p(0.0, s * -2.5, 0.0), p(0.0, s * 2.5, 0.0), 1.5, Color::rgb(92, 64, 42));
+        b.bar(p(0.0, s * -23.0, 0.0), p(0.0, s * -15.0, 0.0), 1.35, Color::rgb(78, 54, 36));
+        b.bar(p(0.0, s * -2.5, 0.0), p(0.0, s * 2.5, 0.0), 1.45, Color::rgb(78, 54, 36));
     }
-    // the blade stands on edge
+    // tapered paddle-shaped blade (wider rounded tip)
     let tip = if c.mat == MAT_ENAMEL { c.top } else { shaft };
-    b.cube(-0.5, 0.5, if s > 0.0 { 44.0 } else { -56.0 }, if s > 0.0 { 56.0 } else { -44.0 }, -3.6, 3.6, shaft);
-    b.cube(-0.7, 0.7, if s > 0.0 { 56.0 } else { -61.0 }, if s > 0.0 { 61.0 } else { -56.0 }, -3.6, 3.6, tip);
+    let y0 = s * 43.0;
+    let y1 = s * 56.0;
+    let y2 = s * 61.5;
+    for side_x in [-0.55f32, 0.55] {
+        b.quad(p(side_x, y0, -2.1), p(side_x, y1, -4.1), p(side_x, y1, 4.1), p(side_x, y0, 2.1), p(side_x, 0.0, 0.0), shaft);
+        b.quad(p(side_x, y1, -4.1), p(side_x, y2, -3.2), p(side_x, y2, 3.2), p(side_x, y1, 4.1), p(side_x, 0.0, 0.0), tip);
+    }
+    b.quad(p(-0.55, y0, 2.1), p(0.55, y0, 2.1), p(0.55, y1, 4.1), p(-0.55, y1, 4.1), p(0.0, 0.0, 1.0), shaft);
+    b.quad(p(-0.55, y0, -2.1), p(0.55, y0, -2.1), p(0.55, y1, -4.1), p(-0.55, y1, -4.1), p(0.0, 0.0, -1.0), shaft);
+    b.quad(p(-0.55, y1, 4.1), p(0.55, y1, 4.1), p(0.55, y2, 3.2), p(-0.55, y2, 3.2), p(0.0, 0.0, 1.0), tip);
+    b.quad(p(-0.55, y1, -4.1), p(0.55, y1, -4.1), p(0.55, y2, -3.2), p(-0.55, y2, -3.2), p(0.0, 0.0, -1.0), tip);
+    b.quad(p(-0.55, y2, -3.2), p(0.55, y2, -3.2), p(0.55, y2, 3.2), p(-0.55, y2, 3.2), p(0.0, s, 0.0), tip);
 }
 
 // ---------------------------------------------------------------- the motor boat
@@ -558,27 +572,30 @@ fn motor_fittings(b: &mut Build, c: &Paint, far: bool) {
     let zt = sheer_at(kind, back) + 0.6;
     b.quad(p(back, -w, h.floor), p(back, w, h.floor), p(back, wt, zt), p(back, -wt, zt), p(-1.0, 0.0, 0.0), c.inside);
     b.tri(p(back, -wt, zt), p(back, wt, zt), p(back, 0.0, zt + 2.8), p(-1.0, 0.0, 0.0), c.inside);
-    // the windscreen: raked glass in a frame, three panes
-    let ys: [f32; 4] = [-30.0, -13.0, 13.0, 30.0];
-    let xb: [f32; 4] = [34.0, 44.0, 44.0, 34.0];
-    for i in 0..3 {
-        let (za, zd) = (zt + 4.4 - 0.1 * ys[i].abs(), zt + 4.4 - 0.1 * ys[i + 1].abs()); // on the crown of the deck
+    // 5-pane curved wrap-around marine windscreen in slim dark anodized aluminum frame
+    let ys: [f32; 6] = [-30.0, -23.0, -11.0, 11.0, 23.0, 30.0];
+    let xb: [f32; 6] = [26.0, 35.5, 43.0, 43.0, 35.5, 26.0];
+    let yt: [f32; 6] = [-27.5, -21.0, -10.0, 10.0, 21.0, 27.5];
+    let xt: [f32; 6] = [19.5, 28.5, 35.5, 35.5, 28.5, 19.5];
+    for i in 0..5 {
+        let za = zt + 4.4 - 0.1 * ys[i].abs();
+        let zd = zt + 4.4 - 0.1 * ys[i + 1].abs();
         let a = p(xb[i], ys[i], za);
         let d = p(xb[i + 1], ys[i + 1], zd);
-        let at = p(xb[i] - 7.0, ys[i] * 0.9, za + 13.0);
-        let dt = p(xb[i + 1] - 7.0, ys[i + 1] * 0.9, zd + 13.0);
+        let at = p(xt[i], yt[i], za + 12.6);
+        let dt = p(xt[i + 1], yt[i + 1], zd + 12.6);
         b.m.mat = MAT_CARGLASS;
-        let glass = Color::rgb(52, 66, 76);
+        let glass = Color::rgb(48, 62, 72);
         b.quad(a, d, dt, at, p(1.0, 0.0, 0.4), glass);
         b.quad(a, d, dt, at, p(-1.0, 0.0, -0.4), glass);
         b.m.mat = MAT_ENAMEL;
         let frame = Color::rgb(58, 62, 68);
-        b.bar(at, dt, 0.8, frame);
+        b.bar(at, dt, 0.65, frame);
         if !far {
-            b.bar(a, d, 0.8, frame);
-            b.bar(a, at, 0.8, frame);
-            if i == 2 {
-                b.bar(d, dt, 0.8, frame);
+            b.bar(a, d, 0.65, frame);
+            b.bar(a, at, 0.65, frame);
+            if i == 4 {
+                b.bar(d, dt, 0.65, frame);
             }
         }
     }
@@ -626,15 +643,39 @@ fn motor_fittings(b: &mut Build, c: &Paint, far: bool) {
         b.quad(p(x0, yl0, z0), p(x1, yl1, z1), p(x1 - th, yl1, z1), p(x0 - th, yl0, z0), p(0.0, -1.0, 0.0), shell);
         b.quad(p(x0, yr0, z0), p(x1, yr1, z1), p(x1 - th, yr1, z1), p(x0 - th, yr0, z0), p(0.0, 1.0, 0.0), shell);
     }
-    // the stern bench and the motor's mounting board (trimmed narrower to show the sculpted outboard cleanly)
+    // the stern bench with backrest bolster and the motor's mounting board (trimmed narrower to show the sculpted outboard cleanly)
     b.m.mat = MAT_PLAIN;
     let bench = inner_at(kind, -72.0, 14.0);
     b.cube(-82.0, -68.0, -bench, bench, h.floor, 14.0, c.inside);
     b.cube(-81.0, -69.0, -bench + 2.0, bench - 2.0, 14.0, 17.0, vinyl);
+    b.cube(-84.0, -80.5, -bench + 4.0, bench - 4.0, 17.0, 23.0, vinyl);
     b.cube(h.stern - 2.6, h.stern, -7.2, 7.2, 11.0, OUTBOARD_Z, Color::rgb(52, 54, 60));
     if far {
         return;
     }
+    // stainless bow pulpit rail, bow navigation light housing & stern anchor light pole
+    b.m.mat = MAT_ENAMEL;
+    let metal = Color::rgb(156, 160, 166);
+    for side in [-1.0f32, 1.0] {
+        let z0 = sheer_at(kind, 46.0) + 1.8;
+        let z1 = sheer_at(kind, 72.0) + 2.0;
+        let z2 = sheer_at(kind, 89.0) + 2.4;
+        let p0 = p(46.0, side * 26.5, z0 + 7.2);
+        let p1 = p(72.0, side * 14.5, z1 + 7.6);
+        let p2 = p(89.0, side * 3.5, z2 + 8.0);
+        b.bar(p(46.0, side * 26.5, z0), p0, 0.45, metal);
+        b.bar(p(72.0, side * 14.5, z1), p1, 0.45, metal);
+        b.bar(p0, p1, 0.45, metal);
+        b.bar(p1, p2, 0.45, metal);
+    }
+    b.bar(p(89.0, -3.5, sheer_at(kind, 89.0) + 10.4), p(89.0, 3.5, sheer_at(kind, 89.0) + 10.4), 0.45, metal);
+    // stern white anchor/navigation light pole
+    b.bar(p(-82.5, 22.0, sheer_at(kind, -82.5) + 1.0), p(-82.5, 22.0, sheer_at(kind, -82.5) + 15.0), 0.42, metal);
+    b.cube(-83.6, -81.4, 20.9, 23.1, sheer_at(kind, -82.5) + 15.0, sheer_at(kind, -82.5) + 17.0, Color::rgb(220, 220, 206));
+    // bow port/starboard nav lights
+    let zn_nav = sheer_at(kind, 79.0) + 2.2;
+    b.cube(77.5, 80.5, -9.0, -6.5, zn_nav, zn_nav + 2.0, Color::rgb(176, 38, 36));
+    b.cube(77.5, 80.5, 6.5, 9.0, zn_nav, zn_nav + 2.0, Color::rgb(42, 138, 68));
     // a fuel tank, a coil of line on the foredeck and a cleat
     b.cube(-64.0, -54.0, -22.0, -9.0, h.floor, h.floor + 8.0, Color::rgb(136, 44, 38));
     b.cube(-61.0, -58.0, -17.0, -14.0, h.floor + 8.0, h.floor + 10.0, Color::rgb(30, 32, 36));
