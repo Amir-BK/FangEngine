@@ -131,8 +131,10 @@ pub const HAIR_LONG: u8 = 1;
 pub const HAIR_BUN: u8 = 2;
 pub const HAIR_CREST: u8 = 3;
 pub const HAIR_BALD: u8 = 4;
-pub const HAIR_COUNT: u8 = 5;
-pub const HAIR_NAMES: [&str; 5] = ["Short", "Long", "Bun", "Crest", "Bald"];
+pub const HAIR_PONYTAIL: u8 = 5;
+pub const HAIR_BOB: u8 = 6;
+pub const HAIR_COUNT: u8 = 7;
+pub const HAIR_NAMES: [&str; 7] = ["Short", "Long", "Bun", "Crest", "Bald", "Ponytail", "Bob"];
 
 // Whose body it is (planar.rs).
 pub const BODY_MAN: u8 = 0;
@@ -388,7 +390,7 @@ impl Outfit {
                 self.hair = i;
                 return Ok(format!("hair: {}", HAIR_NAMES[i as usize]));
             }
-            return Err("hair: short, long, bun, crest, bald".to_string());
+            return Err("hair: short, long, bun, crest, bald, ponytail, bob".to_string());
         }
         if k == "haircolor" || k == "hair_color" {
             if let Some(i) = match_name(v, &HAIR_COLOR_NAMES) {

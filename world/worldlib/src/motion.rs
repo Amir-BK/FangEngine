@@ -111,9 +111,10 @@ struct Foot {
     w: f32,       // how much of that is left
     spent: bool,  // it let go while still down: not to be held again before it has been lifted
     ground: f32,  // the ground under it above the figure's feet, model metres, eased
+    slope: f32,   // ground pitch along the foot (radians, toe up positive)
 }
 
-const FOOT: Foot = Foot { planted: false, x: 0.0, y: 0.0, yaw: 0.0, step: -1.0, from_x: 0.0, from_y: 0.0, from_yaw: 0.0, left: Vec3::ZERO, left_yaw: 0.0, w: 0.0, spent: false, ground: 0.0 };
+const FOOT: Foot = Foot { planted: false, x: 0.0, y: 0.0, yaw: 0.0, step: -1.0, from_x: 0.0, from_y: 0.0, from_yaw: 0.0, left: Vec3::ZERO, left_yaw: 0.0, w: 0.0, spent: false, ground: 0.0, slope: 0.0 };
 
 #[derive(Clone, Copy)]
 struct Hurt {
@@ -155,9 +156,12 @@ pub struct Motion {
     at: [f64; 3],   // the same, eased
     pub dead: bool,
     dead_t: f32,
-    fall_yaw: f32,   // turned so as to fall where there is room
+    pub fall_yaw: f32,   // turned so as to fall where there is room
     fall_tilt: f32,  // the ground along the body
     fall_looked: bool,
+    pub health: f32,     // 0..1 for subtle injured posture (1.0 healthy)
+    pub air_drop: f32,   // 0..1 smoothed airborne fall pose weight
+    pub look_pitch: f32, // unarmed camera look pitch (radians, up positive)
 }
 
 impl Motion {
@@ -196,6 +200,9 @@ impl Motion {
             fall_yaw: 0.0,
             fall_tilt: 0.0,
             fall_looked: false,
+            health: 1.0,
+            air_drop: 0.0,
+            look_pitch: 0.0,
         }
     }
 
@@ -368,7 +375,9 @@ impl Character {
         let speed = self.speed;
         let yaw = self.yaw;
         let aside = self.aside;
+        let air_want = if self.drop > 45.0 && !self.swimming { ((self.drop - 45.0) / 140.0).min(1.0) as f32 } else { 0.0 };
         let m = &mut self.motion;
+        m.air_drop = towards(m.air_drop, air_want, 10.0 * dt);
         m.time += dt;
         if m.time > 3600.0 {
             m.time -= 3600.0;
@@ -522,13 +531,24 @@ impl Character {
             // the ground under where it is drawn
             let (at_x, at_y) = if f.planted { (f.x, f.y) } else { (hx, hy) };
             let mut ground = 0.0;
+            let mut want_slope = 0.0;
             if !self.wading && !self.swimming && !self.climbing {
                 ground = ((world.stand(at_x, at_y, self.z + 16.0) - self.z) as f32) / upm;
                 if ground.abs() > GROUND_MOST {
                     ground = 0.0; // a ledge or a roof's edge: not something to put a foot to
                 }
+                let fy = if f.planted { f.yaw } else { self.yaw };
+                let fx = -(sin(fy) as f64);
+                let fz = -(cos(fy) as f64);
+                let toe = world.stand(at_x + fx * 9.0, at_y + fz * 9.0, self.z + 16.0);
+                let heel = world.stand(at_x - fx * 6.0, at_y - fz * 6.0, self.z + 16.0);
+                let rise = toe - heel;
+                if rise.abs() < 12.0 {
+                    want_slope = atan2(rise as f32, 15.0).max(-0.40).min(0.40);
+                }
             }
             f.ground = towards(f.ground, ground, 16.0 * dt);
+            f.slope = towards(f.slope, want_slope, 14.0 * dt);
             self.motion.feet[i] = f;
         }
         if self.motion.dead && !self.motion.fall_looked {
@@ -702,9 +722,11 @@ impl Character {
                 }
             }
             let to = home + off + Vec3::new(0.0, f.ground + lift, forward[i]);
+            let near_ground = if f.planted && f.step < 0.0 { 1.0 } else { 1.0 - (home.y / 0.22).max(0.0).min(1.0) };
+            let pitch = -f.slope * near_ground;
             let (now, _) = reach::bone_frame(&self.skel, &p, LEGS[i][2]);
-            if (to - now).length() > 0.002 || turned.abs() > 0.01 {
-                leg(&self.skel, &mut p, LEGS[i], to, about_y(turned));
+            if (to - now).length() > 0.002 || turned.abs() > 0.01 || pitch.abs() > 0.015 {
+                leg(&self.skel, &mut p, LEGS[i], to, about_y(turned).mul(about_x(pitch)));
             }
         }
 
@@ -728,8 +750,9 @@ impl Character {
             p.root.z += lean * 0.12;
             p.root.y -= lean.abs() * 0.08;
         }
-        // breathing: quicker and deeper after a sprint
-        let fast = m.exert;
+        // breathing: quicker and deeper after a sprint or when badly injured
+        let hurt_w = if !m.dead && m.health < 0.45 { ((0.45 - m.health) / 0.45).max(0.0).min(1.0) } else { 0.0 };
+        let fast = m.exert.max(hurt_w * 0.45);
         let breath = sin(m.time * TWO_PI * 0.27) * (1.0 - fast) + sin(m.time * TWO_PI * 0.75) * fast;
         let deep = 0.016 + 0.05 * fast;
         let quiet = if self.speed < 3.0 { 1.0 } else { 0.35 };
@@ -737,6 +760,26 @@ impl Character {
         reach::turn(skel, p, NECK, about_x(breath * deep * 0.7 * quiet));
         if fast > 0.01 {
             reach::turn(skel, p, SPINE0, about_x(0.1 * fast * quiet)); // and stooped a little
+        }
+        if hurt_w > 0.01 {
+            // protective low-health hunch and slight side favor
+            reach::turn(skel, p, SPINE0, about_x(0.10 * hurt_w).mul(about_z(0.04 * hurt_w)));
+            reach::turn(skel, p, SPINE1, about_x(0.06 * hurt_w));
+            reach::turn(skel, p, NECK, about_x(-0.08 * hurt_w));
+        }
+        if !self.arms.on && m.look_pitch.abs() > 0.002 && !m.dead {
+            rig::look_pitch(skel, p, m.look_pitch * 0.7);
+        }
+        if m.air_drop > 0.01 && !m.dead {
+            // airborne drop: slight tuck and arms raised for balance
+            let ad = m.air_drop;
+            reach::turn(skel, p, ARM_L[0], about_z(0.55 * ad));
+            reach::turn(skel, p, ARM_R[0], about_z(-0.55 * ad));
+            reach::turn(skel, p, SPINE0, about_x(-0.12 * ad));
+            for i in 0..2 {
+                reach::turn(skel, p, LEGS[i][0], about_x(-0.28 * ad));
+                reach::turn(skel, p, LEGS[i][1], about_x(0.45 * ad));
+            }
         }
         let calm = m.calm;
         if calm > 0.001 {

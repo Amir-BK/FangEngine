@@ -108,6 +108,7 @@ pub mod game;
 pub mod gfx;
 pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
+pub mod hair; // extended procedural bones: dynamic hair, brim, cords, eyelids, brows
 pub mod hearing;
 pub mod hedge; // how a hedge looks: its body and the leaves on it
 pub mod homing; // when a vehicle that was left somewhere stands at its place again, in the game for one

@@ -1,6 +1,6 @@
 import numpy as np, head as H
 from rig import J,K,NAMES
-j={n:J[n]/K for n in NAMES}
+j={n:J[n]/K for n in J}
 HEAD=np.array((0,144.6,2.0))
 ss=lambda a,b,x: (lambda t:t*t*(3-2*t))(min(max((x-a)/(b-a),0),1))
 rng=np.random.RandomState(7)
@@ -92,7 +92,7 @@ def neck(F,mat='skin',thin=1.):
     for y,hw,zf,zb in rows:
         m,d=(zf+zb)/2,(zf-zb)/2; h=[np.array((x*hw,y,m+z*d)) for x,z in pts]
         rings.append(h+[p*np.array((-1,1,1)) for p in h[1:-1]][::-1])
-    F.loft(rings,mat,w_neck,tone=lambda a,c:.97 if a<2 else .93)
+    F.loft(rings,mat,w_neck,tone=lambda a,c:.88 if a<1 else .94 if a==1 else .84 if a>=3 else .91)
 def tube(F,rows,n,axis,mat,w,s=1,tone=1.,phase=0,skip=None,cap=(0,0)):
     """rows: (along, off1, off2, r1, r2, fold): along x for an arm, y for a leg; fold pushes every other point out and in"""
     rings=[]
@@ -160,11 +160,12 @@ def boot(F,s,mat='boot',sole='sole'):
     for z,y in ((3.6,10.75),(5.6,9.35),(7.4,8.35)):
         F.slab([np.array((s*(x-2.6),y-.15,z-.45)),np.array((s*(x+2.6),y-.15,z-.45)),np.array((s*(x+2.6),y-.75,z+.45)),np.array((s*(x-2.6),y-.75,z+.45))],.35,(0,1,.6),'lace',w_boot,1.,.05)
 # ---- the head and its hair
-TONE=dict(skin='skin',beard='beard',lip='lip',ear='skin',back='skin',white='white',iris='iris',pupil='pupil',lash='lash',brow='brow')
+TONE=dict(skin='skin',eyelid='skin',beard='beard',lip='lip',ear='skin',back='skin',white='white',iris='iris',pupil='pupil',lash='lash',brow='brow')
 def head(F,V=H.V,FF=H.F,strength=.35,line=H.BROW):
     for r,t,p,out in H.polys(V,FF,line):
+        wf=lambda q:('Eyelid','Eyelid',0.) if r in ('lash','eyelid') else ('Brow','Brow',0.) if r=='brow' else ('Head','Head',0.)
         for s in (1,-1):
-            m=np.array((s,1,1)); F.add(TONE[r],[a*m*F.hs+HEAD for a in p],out*m,w_head,1+(t-1)*strength)
+            m=np.array((s,1,1)); F.add(TONE[r],[a*m*F.hs+HEAD for a in p],out*m,wf,1+(t-1)*strength)
 def lock(F,root,tip,wide,up,mat='hair',tone=1.,rise=1.1,w=w_head,blunt=0):
     """a tuft: a ridge from the root to a point, two planes on each side"""
     a,b=np.array(root,float),np.array(tip,float); u=np.array(up,float); u/=np.linalg.norm(u); d=b-a; x=np.cross(d,u); x/=np.linalg.norm(x)
@@ -205,7 +206,8 @@ def hair(F,V=H.V,mat='hair',grow=1.25,locks=True,recede=0,parted=0):
     L+=[((0,18.6,-10.0),(.8,11.6,-11.8),2.1),((0,12.4,-10.4),(-.6,3.6,-10.0),1.9)]
     for i,(a,b,w) in enumerate(L):
         jit=np.array((((i*37)%7-3)*.13,((i*53)%7-3)*.15,((i*29)%7-3)*.1)); m=(np.array(a)+np.array(b))/2-c
-        lock(F,a,np.array(b)+jit,w,m,mat,.95+.03*(i%5))
+        wf=w_front_hair if (a[2]>2.5 and b[2]>4.0 and abs(a[0])<6.0) else w_head
+        lock(F,a,np.array(b)+jit,w,m,mat,.95+.03*(i%5),w=wf)
 # ---- a dead one: the same bones and cuts, gone hollow, in torn clothes
 def noise(p,f,seed):
     """smooth, 0 to 1, about .5"""
@@ -364,9 +366,33 @@ def woman():
     head(F,H.WOMAN,line=H.WBROW)
     return F
 # ---- hair, each cut for either head
+def w_back_hair(p):
+    """back curtain & ponytail: smoothly blends Head -> HairBack0 -> HairBack1 -> HairBack2"""
+    y=p[1]
+    if y>156: return ('Head','HairBack0',0.)
+    if y>147: return ('Head','HairBack0',ss(156,147,y))
+    if y>137: return ('HairBack0','HairBack1',ss(147,137,y))
+    return ('HairBack1','HairBack2',ss(137,128,y))
+def w_side_hair(p):
+    s='Left' if p[0]>=0 else 'Right'; y=p[1]
+    if y>147: return ('Head','Hair'+s+'0',ss(158,147,y))
+    return ('Hair'+s+'0','Hair'+s+'1',ss(147,134,y))
+def w_front_hair(p):
+    s='L' if p[0]>=0 else 'R'
+    return ('Head','HairFront'+s,ss(162,149,p[1]))
 def w_long(p):
-    """hair that hangs down follows the shoulders a little"""
-    return ('Head','Spine2',.55*(1-ss(134,150,p[1])))
+    """hair that hangs down follows Head -> back/side/front spring-bone chains"""
+    if p[2]<-3.5 or abs(p[0])<5.5: return w_back_hair(p)
+    if p[2]>3.0: return w_front_hair(p)
+    return w_side_hair(p)
+def w_bun_knot(p):
+    return ('Head','HairBack0',.35*(1-ss(150,159,p[1])))
+def w_crest_tip(p):
+    return ('Head','BrimSwing',.45*ss(166,174,p[1]))
+def w_back_swing(p):
+    return ('Spine2','BackSwing',ss(133,120,p[1]))
+def w_brim_swing(p):
+    return ('Head','BrimSwing',.35)
 def cut(name,V,hs):
     F=Fig(hs); her=hs<1
     if name=='short': hair(F,V)
@@ -391,17 +417,73 @@ def cut(name,V,hs):
         c=np.array((0,9.0,-13.4)); R=[[c+np.array((r*np.cos(t),r*1.02*np.sin(t),z)) for t in np.radians(np.arange(8)*45+o)] for z,r,o in ((3.6,2.8,0),(1.6,4.5,10),(-1.2,4.9,24),(-3.4,3.6,32))]
         for i in range(3):
             for k in range(8):
-                q=[R[i][k],R[i][(k+1)%8],R[i+1][(k+1)%8],R[i+1][k]]; F.add('hair',[p*hs+HEAD for p in q],sum(q)/4-c,w_head,1+rng.uniform(-.06,.06))
-        F.add('hair',[p*hs+HEAD for p in R[-1]],np.array((0,0,-1.)),w_head,.92)
+                q=[R[i][k],R[i][(k+1)%8],R[i+1][(k+1)%8],R[i+1][k]]; F.add('hair',[p*hs+HEAD for p in q],sum(q)/4-c,w_bun_knot,1+rng.uniform(-.06,.06))
+        F.add('hair',[p*hs+HEAD for p in R[-1]],np.array((0,0,-1.)),w_bun_knot,.92)
         # two strands that got away, before the ears
-        for a,b,w in (((3.6,19.0,8.4),(8.9,4.4,6.2),1.0),((-3.4,19.2,8.4),(-8.7,6.0,6.6),.9)): lock(F,a,b,w,((a[0]+b[0])/2,0,7),'hair',1.,.45)
+        for a,b,w in (((3.6,19.0,8.4),(8.9,4.4,6.2),1.0),((-3.4,19.2,8.4),(-8.7,6.0,6.6),.9)): lock(F,a,b,w,((a[0]+b[0])/2,0,7),'hair',1.,.45,w_front_hair)
     elif name=='crest':
         # shaved sides (skin with a shadow on it), a strip of tufts from the brow to the nape
         hair(F,V,'shaved',.12,False); low=lambda a,b:(b[0],a[1]+(b[1]-a[1])*.62,a[2]+(b[2]-a[2])*.75)
         row=[((0,18.8,8.2),(0,23.8,11.0)),((0,20.8,6.4),(.6,27.4,8.4)),((0,22.4,3.8),(-.5,29.6,4.8)),((0,23.4,.8),(.5,30.4,.4)),((0,23.4,-2.4),(-.5,29.8,-4.4)),((0,22.2,-5.2),(.4,27.6,-8.8)),((0,20.0,-7.6),(-.4,23.6,-12.4)),((0,16.6,-9.4),(.3,18.2,-14.0)),((0,12.6,-10.0),(0,12.2,-13.2))]
         for a,b in row:
             b=low(a,b)
-            for s in (1,-1): lock(F,(s*.9,a[1]-.6,a[2]),(b[0]+s*.7,b[1]-.5*(s>0),b[2]),2.3,(s,.2,.3 if a[2]>3 else -.2),'hair',1+.04*s,.9)
+            for s in (1,-1): lock(F,(s*.9,a[1]-.6,a[2]),(b[0]+s*.7,b[1]-.5*(s>0),b[2]),2.3,(s,.2,.3 if a[2]>3 else -.2),'hair',1+.04*s,.9,w_crest_tip)
+    elif name=='ponytail':
+        # swept-back crown, hair tie at nape/occiput, and dynamic multi-lock ponytail along HairBack0->HairBack1->HairBack2
+        hair(F,V,grow=1.35,locks=False,parted=1)
+        for s in (1,-1):
+            for a,b,w in (((1.4,20.8,7.8),(6.8,17.2,4.0),2.2),((4.8,18.8,6.6),(8.8,14.2,-2.4),2.1),((3.2,23.4,2.2),(7.0,19.4,-5.4),2.5),((6.8,18.8,-5.2),(2.8,14.6,-11.0),2.5),((8.0,13.6,2.2),(5.8,13.4,-9.2),2.0)):
+                a,b=np.array(a),np.array(b); m=np.array((s,1,1)); lock(F,a*m,b*m,w,((a+b)/2-np.array((0,10,-1.)))*m,'hair',1.02,.65)
+        # hair tie band at (0, 14.2, -11.4)
+        tie_c=np.array((0,14.2,-11.4))
+        tie_r=[[tie_c+np.array((rx*np.cos(t),ry*np.sin(t),z)) for t in np.radians(np.arange(8)*45)] for z,rx,ry in ((1.0,2.5,2.4),(-1.0,2.8,2.6))]
+        for k in range(8):
+            q=[tie_r[0][k],tie_r[0][(k+1)%8],tie_r[1][(k+1)%8],tie_r[1][k]]
+            F.add('strap',[p*hs+HEAD for p in q],sum(q)/4-tie_c,w_head,.95)
+        # tapered core tail tube following exact ponytail rest directions (0,-0.78,-0.62) -> (0,-0.92,-0.39) -> (0,-0.97,-0.24)
+        tail_pts=[(0,14.2,-11.8,2.6,2.3),(0,9.5,-15.6,3.3,2.8),(0,4.2,-18.8,3.6,2.9),(0,-2.0,-21.4,3.1,2.4),(0,-8.5,-23.0,2.1,1.6),(0,-14.0,-24.2,0.8,0.6)]
+        R=[]
+        for x,y,z,rx,rz in tail_pts:
+            R.append([np.array((x+rx*np.cos(t),y,z+rz*np.sin(t)))*hs+HEAD for t in np.radians(np.arange(8)*45+15)])
+        F.loft(R,'hair',w_back_hair,tone=lambda a,c:1.05-.04*(a%3)+.03*((c%2)*2-1),axis=lambda a:np.array((0,tail_pts[a][1],tail_pts[a][2]))*hs+HEAD)
+        F.cap(R[-1],np.array((0,-1.,-.2)),'hair',w_back_hair,.82)
+        # layered outer locks flowing down the ponytail for strong planar silhouette
+        for a,b,w in (
+            ((0,14.6,-12.2),(0,-13.0,-24.8),2.4),
+            ((1.8,14.0,-12.0),(2.8,-9.2,-23.2),1.9),
+            ((-1.8,14.0,-12.0),(-2.8,-9.2,-23.2),1.9),
+            ((2.4,13.4,-11.2),(3.4,-2.4,-21.0),1.7),
+            ((-2.4,13.4,-11.2),(-3.4,-2.4,-21.0),1.7),
+            ((1.0,15.0,-12.4),(1.2,1.6,-20.8),2.0),
+            ((-1.0,15.0,-12.4),(-1.2,1.6,-20.8),2.0),
+        ):
+            lock(F,a,b,w,((a[0]+b[0])*0.3,0,-1.),'hair',.98+.04*(hash(a)%3-1),.85,w_back_hair,.35)
+        # two loose face-framing locks near the temples
+        for a,b,w in (((4.0,18.8,8.2),(8.8,3.6,6.0),1.1),((-3.8,19.0,8.2),(-8.6,4.8,6.2),1.0)):
+            lock(F,a,b,w,((a[0]+b[0])/2,0,7),'hair',1.02,.5,w_front_hair)
+    elif name=='bob':
+        # chin-length layered bob wrapping sides & back with subtle side bangs
+        hair(F,V,grow=1.55,locks=False,parted=1)
+        for s in (1,-1):
+            for a,b,w in (
+                ((4.6,20.8,5.2),(9.2,4.4,5.4),2.1),
+                ((7.4,16.4,3.8),(9.9,-0.2,3.4),2.4),
+                ((8.6,15.0,0.2),(10.8,-1.4,0.8),2.6),
+                ((8.6,14.8,-3.6),(10.2,-1.6,-3.8),2.8),
+                ((6.8,15.2,-7.2),(7.4,-1.0,-8.0),3.0),
+                ((3.4,15.6,-9.6),(3.8,-0.8,-10.6),3.1),
+            ):
+                a,b=np.array(a),np.array(b); m=np.array((s,1,1))
+                lock(F,a*m,b*m,w,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1.0+rng.uniform(-.04,.04),.82,w_long,.55)
+        lock(F,(0,15.2,-10.4),(.3,-0.8,-11.0),3.2,(0,0,-1),'hair',.96,.95,w_back_hair,.58)
+        # inner curtain so no neck gaps show through from below
+        c=np.array((0,0,-1.4)); R=[[c+np.array((rx*np.sin(np.radians(a)),y,rz*np.cos(np.radians(a)))) for a in range(72,289,27)] for y,rx,rz in ((14,8.9,9.0),(7,9.4,9.4),(0,8.7,8.8))]
+        for i in range(2):
+            for k in range(8):
+                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-1.4)),w_long,.82)
+        # soft swept bangs across brow (proud of forehead plane to avoid clipping)
+        for a,b,w in (((1.8,20.8,8.2),(-4.4,15.2,10.5),1.9),((-1.2,21.0,8.4),(4.6,15.9,10.3),1.7)):
+            lock(F,a,b,w,(0,.35,1.),'hair',1.03,.95,w_front_hair,.45)
     return F
 # ---- what grows on a face
 def beard(kind,V,hs):
@@ -445,6 +527,7 @@ def pose(F,drop=80,bend=12,fwd=0,look=0,soft=False):
         A=R('x',-fwd)@R('z',-s*drop); o=j[sd+'Arm']; M[sd+'Arm']=(A,o-A@o)
         B=A@R('y',-s*bend); e=j[sd+'ForeArm']; ew=A@e+M[sd+'Arm'][1]; M[sd+'ForeArm']=(B,ew-B@e)
         C=B@R('x',-s*0); h=j[sd+'Hand']; hw=B@h+M[sd+'ForeArm'][1]; M[sd+'Hand']=(C,hw-C@h)
+    for eb,par in __import__('rig').EXTRA_PARENT.items(): M[eb]=M[par]
     T,Cc,G,Hd=[],[],[],[]
     for mat,t,p,w,bl,di in F.f:
         bl=sum(bl)/len(bl); di=sum(di)/len(di); bl=ss(.34,.66,bl)*.8; di=ss(.08,.62,di)
@@ -493,7 +576,7 @@ def table(F,name):
     rows=['[%s]'%', '.join(map(str,q)) for q in fc]
     o+='pub const %s_FACES: [[u16; 6]; %d] = [\n'%(name,len(fc))+''.join('    '+', '.join(rows[i:i+6])+',\n' for i in range(0,len(rows),6))+'];\n'
     return o
-CUTS,BEARDS=('short','long','bun','crest'),('moustache','short','full')
+CUTS,BEARDS=('short','long','bun','crest','ponytail','bob'),('moustache','short','full')
 def shaven(F):
     G=Fig(); G.t=F.t; G.f=[(('skin' if f[0]=='beard' else f[0]),)+f[1:] for f in F.f]; return G
 def join(*fs):

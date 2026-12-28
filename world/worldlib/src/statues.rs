@@ -132,14 +132,28 @@ impl Cast {
         let base = b.positions.len() as u32;
         for q in points.iter() {
             let p = v(q[0] as f32,q[1] as f32,q[2] as f32)*0.01;
-            let mut placed = self.joint(p,BONE_NAMES[q[3] as usize]);
+            let bone_name = |idx: i16| -> &'static str {
+                let bi = idx as usize;
+                if bi < BONE_NAMES.len() {
+                    BONE_NAMES[bi]
+                } else if bi == 34 {
+                    "Spine2"
+                } else {
+                    "Head"
+                }
+            };
+            let mut placed = self.joint(p, bone_name(q[3]));
             if q[5] > 0 {
-                let other = self.joint(p,BONE_NAMES[q[4] as usize]);
+                let other = self.joint(p, bone_name(q[4]));
                 placed = placed + (other-placed)*(q[5] as f32/255.0);
             }
             b.add_vertex(self.at(placed));
         }
         for f in faces.iter() {
+            // Stone statues never blink: skip the retractable eyelid shutter (bone 31).
+            if points[f[0] as usize][3] == 31 {
+                continue;
+            }
             // The basin figure emerges from the rock at the waist.
             if self.pose == GUARD && points[f[0] as usize][1] < 7000 {
                 continue;

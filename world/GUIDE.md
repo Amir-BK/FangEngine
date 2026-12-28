@@ -87,7 +87,7 @@ outside the process, best of three:
 The golden check and the benchmark's JavaScript side import the original game's sources, so they
 only run with access to that repository (`--root`). The Rattle side needs nothing from it.
 
-The figure is a man or a woman built in code and dressed (`outfit`, `pack` and `hat` in the console, or the settings menu), on a 22-bone skeleton. The clip is chosen
+The figure is a man or a woman built in code and dressed (`outfit`, `pack` and `hat` in the console, or the settings menu), on a 22-bone animation skeleton extended with 13 procedural bones for dynamic hair, brim, drawstrings, eyelids and brows. The clip is chosen
 from ground speed and its playback rate follows the speed, so planted feet do not slide at steady speeds.
 
 Skeleton and animations: Universal Animation Library (Standard) by Quaternius
@@ -97,7 +97,7 @@ generated table (`worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`);
 
 Controls outside survival, on foot: up or W runs, down or S steps back, A/D or Q/E step
 aside (the figure keeps facing ahead), left/right turn the camera, Shift walks, Space
-sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
+sprints, X close-up, `.` swaps over-the-shoulder side, C switches to free-fly, - and + change the view distance, Enter next seed.
 Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space goes fast.
 
 ## Organic towns

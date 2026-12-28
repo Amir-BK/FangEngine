@@ -36,7 +36,7 @@ use fang::camera::Camera;
 use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_PERIOD};
 use fang::math::{atan2, cos, sin, tan, Quat, Vec3};
 use flightlib::model::CameraKind;
 use survival::bag::Cell;
@@ -200,6 +200,8 @@ pub struct Game {
     prev_camera: bool,
     prev_more: bool,
     prev_less: bool,
+    prev_period: bool,
+    sprint_fov: f32, // smoothed FOV boost when sprinting or freefalling (lively only)
     // results of the last update
     pub ccx: i32, // the chunk the camera is in
     pub ccy: i32,
@@ -285,6 +287,8 @@ impl Game {
             prev_camera: false,
             prev_more: false,
             prev_less: false,
+            prev_period: false,
+            sprint_fov: 0.0,
             ccx: 0,
             ccy: 0,
             ox: 0.0,
@@ -1364,7 +1368,7 @@ impl Game {
             Some(s) => s.sights.fov(self.boom.sights),
             None => Camera::new().fov_y,
         };
-        still * self.bikes.as_ref().map_or(1.0, |b| b.wider())
+        still * self.bikes.as_ref().map_or(1.0, |b| b.wider()) + if self.boom.sights <= 0.0 { self.sprint_fov } else { 0.0 }
     }
 
     // How much slower the view turns for being narrower (1 but down sights).
@@ -2104,12 +2108,40 @@ impl Game {
                     self.ch.drop = 0.0;
                 } else if self.ch.drop > 0.0 || perched || self.rubbled || self.world.may_fall(ox, oy, was) {
                     let high = self.ch.come_down(was, dt);
+                    if high > 18.0 && self.ch.lively() {
+                        let s = ((high as f32) / 140.0).min(1.0);
+                        self.ch.motion.stumble((high as f32 / 160.0).min(0.32));
+                        self.boom.land_dip(s);
+                    }
                     // (with a house that comes down under one it is the house that hurts: survive_collapse.rs)
                     if let Some(s) = self.survival.as_mut().filter(|_s| !self.rubbled) {
                         s.fell(high);
                     }
                 }
             }
+            if self.ch.lively() {
+                if let Some(s) = &self.survival {
+                    self.ch.motion.health = (s.needs.health / 100.0).max(0.0).min(1.0) as f32;
+                }
+                if let Some(k) = &self.skies {
+                    let blow = (k.blow as f32) * 8.0;
+                    self.ch.set_wind(cos(k.wind.dir as f32) * blow, sin(k.wind.dir as f32) * blow);
+                }
+                self.ch.motion.look_pitch = -self.boom.tilt;
+                let target_fov = if self.dive.is_some() { 0.085 } else if self.ch.speed > 235.0 { 0.055 } else { 0.0 };
+                let fov_rate = if target_fov > self.sprint_fov { 5.5 } else { 12.0 };
+                self.sprint_fov += (target_fov - self.sprint_fov) * (fov_rate * dt).min(1.0);
+                if target_fov == 0.0 && self.sprint_fov < 0.001 {
+                    self.sprint_fov = 0.0;
+                }
+            } else {
+                self.sprint_fov = 0.0;
+            }
+            let period_now = input.keys & KEY_PERIOD != 0;
+            if period_now && !self.prev_period && !self.pointer.console && !self.survival.as_ref().map_or(false, |s| s.ui_open()) {
+                self.boom.swap_shoulder();
+            }
+            self.prev_period = period_now;
             self.ch.limp = dead && self.ch.swimming;
             self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);

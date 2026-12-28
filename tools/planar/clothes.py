@@ -99,9 +99,9 @@ def hoodie(her):
                 F.add(mat,q,{0:-d,1:V3(0,1,0)+d*.02,2:d+V3(0,1.,0)}[k],w_chest,t+.03*((i+k)%2))
             q=[a[3]*m,b[3]*m,b[3]*m*V3(.75,1,.75)+V3(0,1,0),a[3]*m*V3(.75,1,.75)+V3(0,1,0)]; F.add('top',q,V3(0,-1,0),w_chest,.55)
         F.add('top',[p*m for p in P[0]],V3(-s,.2,.6),w_chest,.8)
-        # its cords
+        # its cords (weighted to BackSwing for secondary sway)
         for i,(u,v) in enumerate((((3.2,133.2,12.9),(3.7,126.0,12.2)),((3.7,126.0,12.2),(3.5,118.5,12.6)))):
-            u,v=V3(*u)*m,V3(*v)*m; x=V3(.45,0,0); F.both('strap',[u-x,u+x,v+x,v-x],V3(0,0,1),w_trunk,1.3)
+            u,v=V3(*u)*m,V3(*v)*m; x=V3(.45,0,0); F.both('strap',[u-x,u+x,v+x,v-x],V3(0,0,1),B.w_back_swing,1.3)
     return F
 def bare(her):
     """an undershirt that leaves the shoulders and the arms free"""
