@@ -150,7 +150,11 @@ pub fn hint(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
         return;
     }
     if s.fort.notice_left > 0.0 {
-        word(gpu, l, l.w / 2, base - (128.0 * l.u) as i32, s.fort.notice, AMBER, 1.0);
+        // (over what is said of a door or a wall that is beaten on: survhud_draw.rs)
+        let b = &s.breaking;
+        let below = s.door_told > 0.0 || (b.told > 0.0 && (b.at.is_some() || b.hard || (b.left <= 0.0 && b.low)));
+        let y = if below { base - (108.0 * l.u) as i32 - 21 * l.text } else { base - (128.0 * l.u) as i32 };
+        word(gpu, l, l.w / 2, y, s.fort.notice, AMBER, 1.0);
     }
     if s.building.on || s.beset || s.search_progress().is_some() || s.bar_progress().is_some() {
         return;

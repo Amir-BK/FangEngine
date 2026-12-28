@@ -663,6 +663,7 @@ impl Survival {
         if got < count {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             self.drop_stack(Stack { item: id, count: count - got }, x, y, z);
+            self.fort_say("Your pack is full: the rest lies at your feet");
         }
     }
 

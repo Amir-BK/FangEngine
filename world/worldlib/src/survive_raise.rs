@@ -31,6 +31,7 @@ use crate::survive_build::Spot;
 use crate::survive_foes::wall_radius;
 use crate::survive_fortify;
 use crate::survive_loot;
+use crate::survive_warn::Warn;
 use crate::world::World;
 
 pub const ASK: u8 = 10; // Action::FortPlan and Fortify::ask: this and more plan pieces of framing.rs,
@@ -58,7 +59,6 @@ const TOLD_FROM: f64 = 400.0;
 const BURST: f64 = 260.0; // as in survive_fortify.rs
 const BURST_HUNT: f64 = 30.0;
 const SEEN_FROM: f64 = 3000.0;
-const RESTS: &str = "Something rests on it: take that down first";
 const UNHELD: &str = "What holds it up has to stand first";
 const DOOR_TAKES: &str = "A door for it takes 2 wood, 4 nails, 1 scrap metal"; // as framing::stage has it
 const PLANKS_TAKE: &str = "Planks on it take 2 wood, 4 nails";
@@ -98,11 +98,16 @@ pub struct Raise {
     out: bool,       // what is planned next is a roof beyond the walls
     pressed: bool,   // the button that chose the piece in the list is still down, and plans nothing yet
     falling: bool,   // what nothing holds up any more is coming down
+    pub warn: Warn,  // and what of it is said before (survive_warn.rs)
+    pub lost: Vec<Built>,    // pieces that were broken, as they were (survive_mend.rs),
+    pub hole: Option<Built>, // what T would begin in the hole that is looked at,
+    pub lacks: Option<Built>, // the piece it would go on with,
+    pub drops: Option<Plan>, // and the plan it would drop: these also from farther off than one works at them
 }
 
 impl Raise {
     pub fn new() -> Raise {
-        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, out: false, pressed: false, falling: false }
+        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, out: false, pressed: false, falling: false, warn: Warn::new(), lost: Vec::new(), hole: None, lacks: None, drops: None }
     }
 
     fn rest(&mut self) {
@@ -110,6 +115,9 @@ impl Raise {
         self.plan = None;
         self.piece = None;
         self.door = None;
+        self.hole = None;
+        self.lacks = None;
+        self.drops = None;
         self.first = false;
         self.wants = false;
         self.bolting = None;
@@ -248,7 +256,7 @@ impl Survival {
 
     // T: plans the next stage of the piece that is looked at, or takes that plan back. False: there is none here.
     pub fn raise_key(&mut self, world: &mut World) -> bool {
-        if let Some(p) = self.raise.plan.filter(|_p| self.raise.first) {
+        if let Some(p) = self.raise.plan.filter(|_p| self.raise.first).or(self.raise.drops) {
             let window = kind_of(&p.b) == WINDOW && stage_of(&p.b) == 2 && !p.fed();
             let _ = self.raise_cancel(world, &p.b);
             if window {
@@ -259,8 +267,28 @@ impl Survival {
             }
             return true;
         }
+        if self.mode.voxel_build {
+            // (what T is for the cubes has gone before: survive_build.rs)
+            return self.raise_mend(world);
+        }
         match self.raise.piece {
             Some(b) => self.raise_further(world, &b, kind_of(&b)),
+            None => false,
+        }
+    }
+
+    // The same where the mode has cubes: what was broken goes back as it was.
+    fn raise_mend(&mut self, world: &mut World) -> bool {
+        if let Some(b) = self.raise.hole {
+            if world.storeys_against(&b).is_empty() {
+                self.raise_plan(world, b);
+            } else {
+                self.fort_say(if world.borne(&b, true, None) { "It cannot stand there now" } else { UNHELD });
+            }
+            return true;
+        }
+        match self.mend_piece() {
+            Some((b, kind)) => self.raise_further(world, &b, kind),
             None => false,
         }
     }
@@ -374,11 +402,7 @@ impl Survival {
                 // (of stairs the upper half goes first, wherever one looks at them)
                 let above = if b.flight() && !storeys::upper(&b) { world.frame_at(&storeys::other_half(&b)).map(|i| world.blocks.list[i]) } else { None };
                 let b = above.filter(|a| a.flight()).unwrap_or(b);
-                if stage_of(&b) == 1 && world.frame_at(&b).map(|i| world.carries(i)).unwrap_or(false) {
-                    self.fort_say(RESTS);
-                } else {
-                    self.raise.work = Some(Work { b: b, down: true, done: 0.0 });
-                }
+                self.raise.work = Some(Work { b: b, down: true, done: 0.0 });
             }
             return false;
         }
@@ -634,8 +658,14 @@ impl Survival {
             return;
         }
         if world.blocks.plans.is_empty() && !world.blocks.framed {
-            self.raise.rest();
-            return;
+            // (of a house that is gone altogether it is still known what stood there, where T mends: survive_mend.rs)
+            if !self.mode.voxel_build {
+                self.raise.lost.clear();
+            }
+            if self.raise.lost.is_empty() {
+                self.raise.rest();
+                return;
+            }
         }
         self.raise_work(s, world, ch, right);
         self.raise_bolt(s, world);
@@ -729,6 +759,7 @@ impl Survival {
             let same = (p.b.x - b.x).abs() + (p.b.y - b.y).abs() + (p.b.z - b.z).abs() < 1.0;
             self.raise.first = self.raise.first && (same || best < near + 0.01);
         }
+        self.mend_seek(world, aim, &|b: &Built| if off_to(b, px, py) > building::REACH || b.z > pz + OVER || b.top() < pz - 40.0 { None } else { hit(b, 0.5) });
         if self.raise.plan.is_none() && self.raise.door.is_none() && self.loot.target.is_none() && self.fort.target.is_none() {
             // where E is for nothing else, the nearest one need not be looked at
             if let Some(b) = self.raise_nearest(world) {
@@ -853,6 +884,7 @@ impl Survival {
         }
         world.blocks.plans.remove(i);
         world.blocks.settle();
+        self.mend_done(&b);
         // whoever builds is moved out of its way
         let (x, y) = (ch.x, ch.y);
         if world.blocks.push(&mut ch.x, &mut ch.y, BODY_RADIUS, ch.z) && (ch.x != x || ch.y != y) {
@@ -884,16 +916,13 @@ impl Survival {
         }
     }
 
-    // The last stage of piece `i` comes off by hand. One that is more whole than broken gives back all it cost. True if something of it is
-    // left.
+    // The last stage of piece `i` comes off by hand. One that is more whole than broken gives back all it cost. What rested on the whole of it
+    // comes down, and nobody says so before (Yoav, 2026-12-28). True if something of it is left.
     fn raise_down(&mut self, world: &mut World, i: usize) -> bool {
         let b = world.blocks.list[i];
         let (kind, count) = (kind_of(&b), stage_of(&b));
-        if count == 1 && world.carries(i) {
-            self.fort_say(RESTS);
-            return false;
-        }
         let _ = self.raise_cancel(world, &b);
+        self.mend_forget(&b);
         let s = framing::stage(kind, count - 1);
         let good = framing::whole_enough(kind, count, b.left);
         if count == 1 {
@@ -915,6 +944,9 @@ impl Survival {
         }
         self.foes.forget_ways();
         self.event(EventKind::CraftRefund, b.x, b.y, b.z, (EVENT + kind) as f64);
+        if count == 1 {
+            self.raise_fall(world);
+        }
         count > 1
     }
 
@@ -1048,6 +1080,7 @@ impl Survival {
             world.blocks.list[i].left = hp / whole;
             return false;
         }
+        self.mend_note(&b, stays);
         if stays == 0 {
             let _ = world.blocks.remove(i);
         } else {
@@ -1213,15 +1246,25 @@ impl Survival {
 
     // What T would do here, for who has something to do it with.
     pub fn raise_hint(&self) -> Option<&'static str> {
-        if !self.mode.blueprint_build || self.mode.voxel_build || self.dead || self.building.on || self.raise.work.is_some() {
+        if !self.mode.blueprint_build || (self.mode.voxel_build && !self.mends()) || self.dead || self.building.on || self.raise.work.is_some() {
             return None;
         }
-        if let Some(p) = self.raise.plan.filter(|_p| self.raise.first) {
+        if let Some(p) = self.raise.plan.filter(|_p| self.raise.first).or(self.raise.drops) {
             let window = kind_of(&p.b) == WINDOW && stage_of(&p.b) == 2 && !p.fed();
-            return Some(if window { "a metal plate instead" } else { "drop the plan" });
+            // (it is planned from farther off than it is built from, and E may be for something that lies nearer)
+            let far = !self.raise.first && off_to(&p.b, self.player.x, self.player.y) > framing::REACH;
+            return Some(match (window, far) {
+                (true, _) => "a metal plate instead",
+                (false, true) => "drop the plan, or step closer to build it",
+                _ => "drop the plan",
+            });
         }
-        let b = self.raise.piece?;
-        let (kind, count) = (kind_of(&b), stage_of(&b));
+        if let Some(b) = self.raise.hole {
+            let s = framing::stage(kind_of(&b), 0);
+            return if s.parts.iter().any(|p| p.count > 0 && self.bag.count(p.item) == 0) { None } else { Some(Survival::mend_words(&b)) };
+        }
+        let (b, kind) = if self.mode.voxel_build { self.mend_piece()? } else { self.raise.piece.map(|b| (b, kind_of(&b)))? };
+        let count = stage_of(&b);
         if count >= framing::stages(kind) {
             return None;
         }
@@ -1234,6 +1277,8 @@ impl Survival {
             (WALL, _) => "metal on the wall",
             (DOORWAY, _) => "hang a door",
             (WINDOW, 1) => "board up the window",
+            (PLATED, _) => "a metal plate on the window",
+            (framing::ROOF, _) => "metal on the roof",
             _ => "one more plank",
         })
     }

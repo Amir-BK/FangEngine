@@ -286,7 +286,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `
 
 **Otherwise than planned above**
 
-- Right button, not E, takes pieces down.
+- Right button, not E, takes pieces down. What they give back and the pack has no room for lies at one's feet, and the screen says so.
 - A wall is one tile long and stands on a tile's edge; there are no corner posts to build.
 - Zombies do not wait 2 s before a built wall when it is the way in that they chose.
 
@@ -312,7 +312,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - **Planning them.** One cannot look up far, so whoever looks up at all means the tops of the walls: the higher the look, the nearer the tile, down to over one's head. Upstairs the next tile and the next wall go where one looks, as below.
 - **Stairs** go up the way one looks. They are planned, brought to and dropped as one piece, and need four tiles in a row: one before them, two under them, and one where they come up. No floor may lie over them, and no wall may stand before or behind them, but a doorway may. The tile that one comes up on is planned with them, and hammered from their foot once they stand: two testers walked off the end of stairs that had none. Where nothing lies under that place, they are refused. Taken down, the upper half goes first.
 - **A pitched roof** takes its shape from the panels beside it: each corner is as high as it is far in from the roof's edge, 24 a tile and three tiles at most. So it slopes to all sides.
-- **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. Nobody takes down by hand what something else rests on: it says so.
+- **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. That goes for what is taken down by hand too, without a word before (Yoav, 2026-12-28; until then it was refused): the piece itself comes back whole, what rested on it is broken.
 - **Indoors** is what lies under a roof or floor with walls all round: planks, doorways and window walls close a room, bare studs do not. Rooms joined by a stairwell are one. It is what `world.indoors` answers, so the torch, the camera and the rest take it as they do a town house. Rain stops at any roof, and a barrel under one does not fill.
 - **Zombies** come up the stairs and go down them. Where no way leads up to somebody, they beat down the walls and doorways that hold up the floor under them. In the check a walker is with somebody upstairs in 3 to 9 s through an open door, and in 25 s through a shut one; one brute needs 138 s to bring down a house without stairs.
 - **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns. A falling tree comes to lie on the slope of a roof or of stairs, and an aeroplane goes on through the stairs as through a wall.
@@ -331,7 +331,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - A new wall goes into the gap one looks through, before an edge between two tiles.
 - With the camera close against one's back the guns go with the figure.
 - The camera no longer slips out through a built window behind one: it takes the hole for glass.
-- What cannot be done is now also said while one is planning, for instance "Something rests on it".
+- What cannot be done is now also said while one is planning, for instance "What holds it up has to stand first".
 
 **Otherwise than planned above**
 
@@ -386,3 +386,29 @@ Six testers built, wrecked and defended them. What changed:
 - **A door of one's own** is worked from as far as any other when one looks at it. Whoever stands in it is told so.
 - **No daylight between the boards** of a wall or a door, and none at the corner of the eaves under a gable.
 - **The flames of a piece that comes down** fall with it and burn out on the ground within 5 s.
+
+### As built: mending in arcade (2026-12-28)
+
+In arcade T is for the cubes, so a house of one's own could be mended only by way of the list beside the bag. A tester in a siege did not find that. Now T mends there as well (Yoav, 2026-12-28). `worldlib/src/survive_mend.rs`, the check: `survivalcheck mend`.
+
+- **T at a piece that has lost something** plans its next stage, and T again drops the plan, as in hardcore. The hint says what it would do.
+- **T at the hole that a piece left** plans that piece again: a wall, a doorway, a window wall, a tile, a panel of the roof, or the stairs, whole. E brings and hammers as ever, and with E held the planks follow on the studs.
+- **Overhead** one cannot look straight at a hole in the roof or the floor above. Looking up, T takes the nearest one ahead: the higher the look, the nearer, as in planning a roof.
+- **From as far off as cubes are put** (3.9 m), not only from where one works at it: to plan costs nothing, and to build it one steps closer. The screen says so at a plan that is too far off, since E may be for something that lies nearer (play-test, 2026-12-28). A cube that stands before the hole keeps T for the cubes.
+- **As it was:** what has been broken off is remembered, whoever did it, fire and one's own blows included. So a wall that had metal gets its metal back, with one more T.
+- **Everywhere else T is for the cubes,** also at a piece that is whole and at a hole with a cube in it. So T does not put metal on a plank wall that never had any.
+- **For how long:** until it is mended. It is kept with the base, one line `broken` for each piece in `fang-base.txt` (`keep.rs`), so T mends it after the game was closed and in the next life too. A build that does not know the line passes over it. At most 240 pieces, the last ones. A house of which nothing is left at all, as after a fire, is remembered too, and can be put back on the bare ground, floor first (play-test, 2026-12-28; before, it was forgotten with its last piece). In hardcore nothing is written.
+- **Not remembered:** what one took down by hand, and what was broken before the line was there. At such places T still goes on with studs that have no planks, and with a doorway that has no door.
+- A piece that is only worn, with all its stages still on it, cannot be mended, as in hardcore.
+- Hardcore is as it was, and so are town houses in arcade: their boards and patches are still in the list beside the bag.
+
+### As built: a floor about to come down (2026-12-28)
+
+An upper floor falls at once when the last wall that holds it is gone. Whoever is in the house is now told before (Yoav, 2026-12-28). `worldlib/src/survive_warn.rs`, the check: `survivalcheck warn`.
+
+- **When:** zombies beat on, or fire burns, walls without which a floor, the stairs or a roof would come down. It is said from the first blow, or once enough of the walls have caught. A burning wall goes all at once at its end, so the fire itself counts, not the harm.
+- **All walls in danger are taken together:** of two walls that hold the same tile either may go, but not both. As long as other walls hold it nothing is said, so in a whole house one wall under attack gives no warning.
+- **What it says:** "They are breaking what holds up your floor", or "the floor above", or "the roof"; and for fire "What holds up your floor is burning" and so on. Which wall it is stands on the line below, as before. Not more often than every 20 s.
+- **To whom:** only to who is in that house, on its floor or under its roof.
+- **Not of the player's own blows and shots, nor when he takes a wall down by hand:** who breaks his own walls has to know what rests on them. Nor of blasts, cars and falling trees, which leave no time.
+- In arcade and in hardcore alike. It changes nothing but what the screen says.

@@ -217,8 +217,8 @@ fn by_hand(c: &mut Check, x: f64, y: f64) {
     stand_at(&mut g, at.0, at.1, z + STOREY, 0.0, 1.0);
     let wall = put_up(&mut g, WALL, 0.5);
     c.line(wall.map_or(false, |b| (b.z - z - STOREY).abs() < 1.0) && counts(&g) == before, &format!("a wall goes up on the upper floor ({:?})", wall.map(|b| (b.x - x, b.y - y, b.z - z))));
-    // what holds them up is not taken down from under them
-    let alone = {
+    // what is taken down from under them brings them down, and gives back what it cost itself
+    let falls = {
         let mut h = start();
         let ground = h.world.footing(x, y) + framing::RAISED;
         let f = piece(&h, FLOOR, 1, x, y, false, ground - DECK);
@@ -229,13 +229,17 @@ fn by_hand(c: &mut Check, x: f64, y: f64) {
         }
         stand_at(&mut h, x, y - 40.0, ground, 0.0, 1.0);
         let seen = look(&mut h, 0.1);
+        let had = counts(&h);
+        let wood = survival(&h).bag.count(item::WOOD);
         survival_mut(&mut h).raise_begin(WALL);
         calm(&mut h, 0, 0, 0.1, 3);
         calm(&mut h, 0, BUTTON_RIGHT, 0.1, 200);
-        println!("      seen {}, {} pieces, told {:?}", seen, h.world.blocks.list.len(), survival(&h).fort.notice);
-        seen && h.world.blocks.list.len() == 3 && survival(&h).fort.notice.starts_with("Something rests on it")
+        let (has, s) = (counts(&h), survival(&h));
+        let lost: Vec<u8> = s.raise.lost.iter().map(|b| framing::kind_of(b.kind)).collect();
+        println!("      seen {}, {} pieces, told {:?}, {} wood back, lost {:?}, {:?} of {:?}", seen, h.world.blocks.list.len(), s.fort.notice, s.bag.count(item::WOOD) - wood, lost, has, had);
+        seen && h.world.blocks.list.len() == 1 && s.fort.notice.is_empty() && s.bag.count(item::WOOD) > wood && lost == [FLOOR] && (0..4).all(|k| has[k] <= had[k])
     };
-    c.line(alone, "a wall that something rests on is not taken down");
+    c.line(falls, "a wall taken down by hand comes back whole, and what rested on it falls, without a word; nothing is made of it");
     // a pitched roof
     let _ = hut(&mut g, x, y, 2, HUNG, 0);
     let before = counts(&g);

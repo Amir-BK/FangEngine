@@ -841,6 +841,7 @@ impl Survival {
         self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
         self.blast_step(&s, world, out);
         self.blaze_step(&s, world);
+        self.warn_step(s.dt, world);
         self.toss.unseen();
         self.door = None;
         self.loot_keep(world, dt);

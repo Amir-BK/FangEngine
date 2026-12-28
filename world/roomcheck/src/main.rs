@@ -83,6 +83,13 @@ impl Grid {
     }
 }
 
+// Houses with nothing broken in them.
+fn unharmed(worked: bool) -> Doors {
+    let mut doors = Doors::none();
+    doors.worked = worked;
+    doors
+}
+
 fn away(b: &Block, a: f64, f: f64) -> f64 {
     let (x, y) = (a - a.max(b.a0).min(b.a1), f - f.max(b.f0).min(b.f1));
     (x * x + y * y).sqrt()
@@ -123,7 +130,7 @@ fn look(ctx: &Ctx, seed: &Seed, bounds: &Vec<worldlib::spots::Bounds>, s: &Sampl
     while !slot.ready() {
         slot.furnish_next(seed, &spec);
     }
-    let doors = Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() };
+    let doors = unharmed(true);
     let mut h = HouseWalk::new(ctx, &spec, &slot.plan, spec.base, true, &doors);
     worldlib::samples::fit(&mut h);
     let fitted = h.pieces.clone();
