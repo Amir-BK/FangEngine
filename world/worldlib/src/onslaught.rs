@@ -18,7 +18,9 @@
 // jog; a zombie in reach of the character plays four phases of the idle clip while its instance matrix leans it in and out
 // (a lunge); a dying one is a phase of the sprint clip (limbs flung out) and tips over backwards through its matrix.
 // The richer look has its own poses instead (zombie_pose.rs: limping gaits, reaching, blows, standing about), more of them, and in
-// the survival game the zombies near the player have bones of their own, in buckets like the ragdolls'.
+// the survival game the zombies near the player have bones of their own, in buckets like the ragdolls'. It also has many bodies in place of
+// one: DEAD_FIGURES finished figures (people.rs), so its shared buckets are a pose of a figure at a level of detail, far too many for a
+// renderer to keep them all skinned (posecache.rs).
 
 use fang::anim::{Clip, Pose, Skeleton};
 use fang::color::Color;
@@ -105,8 +107,10 @@ pub const POSES: usize = zombie_pose::SHARED_POSES; // the more of the two (buck
 pub const LODS: usize = 2;
 pub const DOLLS: usize = 72; // bodies with bones of their own at once: all that may lie, and a few that will get up again
 pub const SLOTS: usize = DOLLS + zombie_pose::OWN_MAX;
-// Buckets: lod * poses() + pose, from shared() on a doll's slot, then the near zombies'. This is the most there are.
-pub const BUCKETS: usize = POSES * LODS + SLOTS;
+// Buckets: mesh * poses() + pose, from shared_buckets() on a doll's slot, then the near zombies'. A mesh is a level of detail, with the
+// richer look figure * LODS + level. This is the most there are.
+pub const BUCKETS: usize = POSES * people::DEAD_FIGURES * LODS + SLOTS;
+pub const LOD_DIST: f32 = 5.0; // renderer units (15 m): the games that draw on the GPU use the far mesh beyond it
 
 pub const STATE_RUNNING: u8 = 0;
 pub const STATE_OVERRUN: u8 = 1;
@@ -179,6 +183,7 @@ pub struct Figure {
     pub id: u32,     // whose it is: the dressed look keeps to it
     pub own: u8,     // 0, or 1 + the slot of the near zombie whose own bones it is (set_own); else it is drawn as `pose`
     pub doll: u8,    // 0, or 1 + the slot of the ragdoll it is: then (x, y, z) is that one's place, and yaw, lean and pose say nothing
+    pub dress: u8,   // people::DRESS_*: the richer look's figure may be that of a service
 }
 
 // The pose of a walking (or, `jog`, running) figure `phase` (0..1) through its cycle.
@@ -227,6 +232,7 @@ pub struct Onslaught {
     pub horde_cap: usize, // most zombies alive at once
     pub stress: usize,    // FANG_HORDE: a run starts with this many alive and holds the count (0 = the director's curve)
     pub lod_dist: f32,    // renderer units: figures nearer than this use the detailed mesh
+    pub force_far: bool,  // for a picture (skyscene.rs "dead"): every figure uses the far mesh
     // the run
     pub on: bool,
     pub state: u8,
@@ -260,8 +266,7 @@ pub struct Onslaught {
     skel: Skeleton,
     clips: Vec<Clip>,
     meshes: Vec<SkinMesh>,
-    planar: bool, // the near ones are the planar test zombie
-    dressed: Vec<SoftMesh>, // the richer look: the dressed crowd at both levels of detail (people.rs); empty: the clay ones
+    dressed: Vec<SoftMesh>, // the richer look: the figures at both levels of detail (people.rs), figure * LODS + level; empty: the clay ones
     posed: Vec<PosedMesh>, // software drawing: one per bucket, skinned when the bucket is used
     scratch: Pose,
     tmp: Pose,
@@ -269,7 +274,7 @@ pub struct Onslaught {
     arm_axes: [Vec3; 2],
     bones: Vec<Mat4>,
     doll_bones: Vec<Vec<Mat4>>, // of the ragdolls, by slot,
-    doll_lod: Vec<usize>,       // the level of detail each is drawn at,
+    doll_mesh: Vec<usize>,      // the mesh each is drawn with (as in a shared bucket's number),
     doll_stamp: Vec<u32>,       // and a number that changes whenever either does
     pub upm: f32,    // game units per model metre
     pub height: f32, // the figure's height, model metres
@@ -278,6 +283,7 @@ pub struct Onslaught {
     // this frame's draw list
     pub instances: Vec<Instance>,
     pub bucket_start: Vec<u32>,
+    fill: Vec<u32>, // lay_out's working space: where the next instance of each bucket goes
     stage: Vec<Instance>,
     figures: Vec<Figure>, // what this frame's list is laid out from
     pub drawn: i32,
@@ -499,6 +505,7 @@ impl Onslaught {
             horde_cap: 400,
             stress: 0,
             lod_dist: 3.0,
+            force_far: false,
             on: false,
             state: STATE_RUNNING,
             time: 0.0,
@@ -530,7 +537,6 @@ impl Onslaught {
             skel: skel,
             clips: clips,
             meshes: meshes,
-            planar: false,
             dressed: Vec::new(),
             posed: posed,
             scratch: scratch,
@@ -539,7 +545,7 @@ impl Onslaught {
             arm_axes: arm_axes,
             bones: Vec::new(),
             doll_bones: doll_bones,
-            doll_lod: vec![0; SLOTS],
+            doll_mesh: vec![0; SLOTS],
             doll_stamp: vec![0; SLOTS],
             upm: upm,
             height: height,
@@ -547,6 +553,7 @@ impl Onslaught {
             nat_jog: rigdata::CLIP_SPEED[rigdata::CLIP_JOG] * upm,
             instances: Vec::new(),
             bucket_start: bucket_start,
+            fill: vec![0; BUCKETS],
             stage: Vec::new(),
             figures: Vec::new(),
             drawn: 0,
@@ -566,33 +573,47 @@ impl Onslaught {
         clampf(speed / (natural * scale), 0.3, 2.6) / self.clips[clip].duration()
     }
 
-    // The planar test zombie for the near ones; to be called before set_rich.
-    pub fn set_planar(&mut self, on: bool) {
-        self.planar = on;
-    }
-
-    // The dressed crowd on or off (the richer look). It changes what is drawn, never what happens.
+    // The dressed dead on or off (the richer look). It changes what is drawn, never what happens.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed.clear();
         if on {
-            self.dressed.push(if self.planar { people::planar_zombie(&self.skel) } else { people::crowd(&self.skel, false, self.height) });
-            self.dressed.push(people::crowd(&self.skel, true, self.height));
+            for figure in 0..people::DEAD_FIGURES {
+                for lod in 0..LODS {
+                    self.dressed.push(people::dead(&self.skel, figure, lod));
+                }
+            }
         }
     }
 
-    // The dressed body at a level of detail; None with the richer look off.
-    pub fn dressed(&self, lod: usize) -> Option<&SoftMesh> {
-        if lod < self.dressed.len() {
-            Some(&self.dressed[lod])
+    // The dressed body that bucket `b` is drawn with; None with the richer look off.
+    pub fn bucket_dressed(&self, b: usize) -> Option<&SoftMesh> {
+        let mesh = self.bucket_mesh(b);
+        if mesh < self.dressed.len() {
+            Some(&self.dressed[mesh])
         } else {
             None
         }
     }
 
-    // Triangles of the detailed body and of the low-detail one.
+    // The most indices any figure has near, and any has far: what a renderer's pose regions must hold.
+    pub fn dressed_sizes(&self) -> (usize, usize) {
+        let mut most = (0, 0);
+        for i in 0..self.dressed.len() {
+            let n = self.dressed[i].indices.len();
+            if i % LODS == 0 {
+                most.0 = n.max(most.0);
+            } else {
+                most.1 = n.max(most.1);
+            }
+        }
+        most
+    }
+
+    // Triangles of the detailed body and of the low-detail one (of the richer look's figures the largest).
     pub fn triangle_counts(&self) -> (usize, usize) {
-        if self.dressed.len() == LODS {
-            return (self.dressed[0].triangle_count(), self.dressed[1].triangle_count());
+        if self.rich() {
+            let most = self.dressed_sizes();
+            return (most.0 / 3, most.1 / 3);
         }
         (self.meshes[0].triangle_count(), self.meshes[1].triangle_count())
     }
@@ -664,9 +685,9 @@ impl Onslaught {
         }
     }
 
-    // The shared poses of the look that is on, and the buckets: the shared ones by level of detail, then those with bones of their
-    // own (without the richer look only ragdolls have them). What a renderer reserves room for.
-    fn poses(&self) -> usize {
+    // The shared poses of the look that is on, and the buckets: the shared ones by mesh, then those with bones of their own (without the
+    // richer look only ragdolls have them). What a renderer draws from.
+    pub fn poses(&self) -> usize {
         if self.rich() {
             POSES
         } else {
@@ -674,43 +695,52 @@ impl Onslaught {
         }
     }
 
-    fn shared(&self) -> usize {
-        self.poses() * LODS
+    pub fn shared_buckets(&self) -> usize {
+        self.poses() * if self.rich() { people::DEAD_FIGURES * LODS } else { LODS }
     }
 
     pub fn buckets(&self) -> usize {
-        self.shared() + if self.rich() { SLOTS } else { DOLLS }
+        self.shared_buckets() + if self.rich() { SLOTS } else { DOLLS }
     }
 
     // The bones of what bucket `b` holds: a shared pose, or one ragdoll.
     pub fn bucket_bones(&mut self, b: usize, out: &mut Vec<Mat4>) {
-        if b < self.shared() {
-            self.pose_bones(b % self.poses(), out);
+        if b < self.shared_buckets() {
+            self.pose_bones(self.bucket_pose(b), out);
             return;
         }
         out.clear();
-        let own = &self.doll_bones[b - self.shared()];
+        let own = &self.doll_bones[b - self.shared_buckets()];
         for i in 0..own.len() {
             out.push(own[i]);
         }
     }
 
-    // The level of detail of a bucket.
-    pub fn bucket_lod(&self, b: usize) -> usize {
-        if b < self.shared() {
+    // The mesh a bucket is drawn with (figure * LODS + level of detail; without the richer look the level), its level of detail, and of a
+    // shared bucket the pose.
+    pub fn bucket_mesh(&self, b: usize) -> usize {
+        if b < self.shared_buckets() {
             b / self.poses()
         } else {
-            self.doll_lod[b - self.shared()]
+            self.doll_mesh[b - self.shared_buckets()]
         }
+    }
+
+    pub fn bucket_lod(&self, b: usize) -> usize {
+        self.bucket_mesh(b) % LODS
+    }
+
+    pub fn bucket_pose(&self, b: usize) -> usize {
+        b % self.poses()
     }
 
     // A number that is another one whenever what the bucket holds has changed (never 0): a renderer that keeps the skinned mesh of a
     // bucket keeps it until then.
     pub fn bucket_stamp(&self, b: usize) -> u32 {
-        if b < self.shared() {
+        if b < self.shared_buckets() {
             1
         } else {
-            self.doll_stamp[b - self.shared()]
+            self.doll_stamp[b - self.shared_buckets()]
         }
     }
 
@@ -1478,12 +1508,12 @@ impl Onslaught {
             } else if z.stagger > 0.0 {
                 lean = -0.4 * z.stagger / STAGGER;
             }
-            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0, own: 0 });
+            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0, own: 0, dress: people::DRESS_ANY });
         }
         for g in 0..self.ghosts.len() {
             let h = self.ghosts[g];
             let pose = if self.rich() { h.pose - (POSE_DEATH as u16) + (zombie_pose::SHARED_DEATH as u16) } else { h.pose };
-            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: pose, id: h.id, doll: 0, own: 0 });
+            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: pose, id: h.id, doll: 0, own: 0, dress: people::DRESS_ANY });
         }
         self.lay_out(ox, oy, cull, fog_end);
     }
@@ -1552,6 +1582,7 @@ impl Onslaught {
             self.place(ox, oy, cull, fog_end, &f);
         }
         // sort by bucket (a counting sort, so equal buckets keep their order)
+        let buckets = self.buckets();
         for b in 0..(BUCKETS + 1) {
             self.bucket_start[b] = 0;
         }
@@ -1559,7 +1590,7 @@ impl Onslaught {
         for i in 0..m {
             self.bucket_start[(self.stage[i].bucket as usize) + 1] += 1;
         }
-        for b in 0..BUCKETS {
+        for b in 0..buckets {
             if self.bucket_start[b + 1] > 0 {
                 self.poses_used += 1;
             }
@@ -1569,15 +1600,22 @@ impl Onslaught {
         for _i in 0..m {
             self.instances.push(Instance { model: Mat4::IDENTITY, tint: Color::WHITE, bucket: 0, look: [0, 0, 0, 0] });
         }
-        // fill each bucket from its start, using the cell_pos scratch (BUCKETS is far smaller than the grid)
-        for b in 0..BUCKETS {
-            self.cell_pos[b] = self.bucket_start[b];
+        // fill each bucket from its start
+        for b in 0..buckets {
+            self.fill[b] = self.bucket_start[b];
         }
         for i in 0..m {
             let inst = self.stage[i];
             let b = inst.bucket as usize;
-            self.instances[self.cell_pos[b] as usize] = inst;
-            self.cell_pos[b] += 1;
+            self.instances[self.fill[b] as usize] = inst;
+            self.fill[b] += 1;
+        }
+    }
+
+    fn slot_wears(&mut self, slot: usize, mesh: usize) {
+        if self.doll_mesh[slot] != mesh {
+            self.doll_mesh[slot] = mesh;
+            self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
         }
     }
 
@@ -1592,39 +1630,31 @@ impl Onslaught {
         }
         self.drawn += 1;
         let d = pos - cull.camera_position();
-        let lod = if d.dot(d) < self.lod_dist * self.lod_dist { 0 } else { 1 };
+        let lod = if !self.force_far && d.dot(d) < self.lod_dist * self.lod_dist { 0 } else { 1 };
+        let mut mesh = lod;
         let mut look = [0u8; 4];
         let mut build = (1.0, 1.0);
         if !self.dressed.is_empty() {
-            // the richer look: who this was, and a build of their own (drawing only: nothing collides with it)
+            // the richer look: who this was, which figure and in what colours, and a build of their own (drawing only: nothing collides with it)
             let (bytes, wide, tall) = people::zombie_look(f.id, kind == BRUTE, kind == RUNNER);
-            look = bytes;
-            if self.planar {
-                // its tears and sleeves are cut into the mesh: nothing bared by colour, no parts
-                look[2] &= 0x87;
-                look[3] = 0;
-            }
+            let figure = people::dead_figure(f.id, kind == BRUTE, kind == RUNNER, f.dress);
+            look = people::dead_look(bytes, figure);
+            mesh = figure * LODS + lod;
             build = (wide, tall);
         }
         let mut model = body_matrix(pos, f.yaw, f.lean, scale, build);
-        let mut bucket = lod * self.poses() + f.pose as usize;
+        let mut bucket = mesh * self.poses() + f.pose as usize;
         if f.own > 0 && (f.own as usize) <= zombie_pose::OWN_MAX && !self.doll_bones[DOLLS + f.own as usize - 1].is_empty() {
             let slot = DOLLS + f.own as usize - 1;
-            bucket = self.shared() + slot;
-            if self.doll_lod[slot] != lod {
-                self.doll_lod[slot] = lod;
-                self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
-            }
+            bucket = self.shared_buckets() + slot;
+            self.slot_wears(slot, mesh);
         }
         if f.doll > 0 && (f.doll as usize) <= DOLLS {
             // a ragdoll's bones have its turn, size and build in them, in game units
             let slot = f.doll as usize - 1;
-            bucket = self.shared() + slot;
+            bucket = self.shared_buckets() + slot;
             model = Mat4::trs(pos, Quat::IDENTITY, 0.01);
-            if self.doll_lod[slot] != lod {
-                self.doll_lod[slot] = lod;
-                self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
-            }
+            self.slot_wears(slot, mesh);
         }
         let kt = KIND_TINT[kind];
         let vt = VARIANT_TINT[f.variant as usize & 3];
@@ -1640,13 +1670,13 @@ impl Onslaught {
         if !self.on && self.instances.is_empty() && self.tracers.is_empty() {
             return;
         }
-        for b in 0..BUCKETS {
+        for b in 0..self.buckets() {
             let (a, e) = self.bucket_range(b);
             if a == e {
                 continue;
             }
             let lod = self.bucket_lod(b);
-            let shared = self.shared();
+            let shared = self.shared_buckets();
             let poses = self.poses();
             if b < shared && self.dressed.is_empty() {
                 sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, b % poses, &mut self.bones);

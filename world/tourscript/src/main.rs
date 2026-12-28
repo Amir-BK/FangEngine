@@ -413,7 +413,7 @@ fn main() {
     g.ch.set_rich(true);
     g.onslaught.set_rich(true);
     g.onslaught.horde_cap = 3000;
-    g.onslaught.lod_dist = 5.0;
+    g.onslaught.lod_dist = worldlib::onslaught::LOD_DIST;
     g.world.radius = 24.min(g.world.rmax);
     g.put_camera(START.0, START.1, START.2, START.3, START.4);
     g.enable_houses();
