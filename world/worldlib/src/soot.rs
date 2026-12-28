@@ -95,9 +95,10 @@ impl Sooty {
                 out.storey[k] = true;
             }
         }
-        for h in doors.holes.iter() {
+        for &(_k, idx) in doors.holes_for(s.lcx, s.lcy) {
+            let h = &doors.holes[idx];
             let c = h.cut;
-            if h.left > 0.0 || c.side < 0 || c.side > 3 || h.lot_x != s.lcx || h.lot_y != s.lcy {
+            if h.left > 0.0 || c.side < 0 || c.side > 3 {
                 continue;
             }
             let (u, v) = ((c.lo + c.hi) * 0.5, (c.t0 + c.t1) * 0.5);

@@ -18,31 +18,43 @@ pub const WIND_FULL: f64 = 600.0; // units a second of a wind of strength 1: 18 
 const MOST: usize = 64; // rounds in the air: seven shells
 const MOST_OTHERS: usize = 128; // and of all who are no players: theirs never take the place of the player's
 const GROUND_STEP: f64 = 30.0; // between two looks for the ground along a way
+const JOIN: f64 = 1300.0; // units until a round that left the muzzle is drawn on the line it flies along, or as far as what was aimed at, if that is nearer
 const TRACER: f32 = 0.02; // seconds a step's way is seen: one frame, so that one sees it fly
 
 #[derive(Clone, Copy)]
 pub struct Flying {
     pub round: Round,
     by: Shooter,      // whose it is, and where that one stood when it was fired
-    muzzle: [f64; 3], // where its first way is drawn from
+    aside: [f64; 3],  // from where it started to the gun's muzzle: it is drawn so far beside its line at first,
+    joins: f64,       // and on it after so many units
+    gone: f64,        // units it has come
     fresh: bool,      // it has not moved yet
     mark: Option<Aimed>, // an NPC's: whom it was meant for, until it has seen where it went
 }
 
+impl Flying {
+    // Where it is drawn when it is at `p`.
+    fn seen(&self, p: [f64; 3]) -> [f64; 3] {
+        let left = (1.0 - self.gone / self.joins).max(0.0);
+        [p[0] + self.aside[0] * left, p[1] + self.aside[1] * left, p[2] + self.aside[2] * left]
+    }
+}
+
 impl Survival {
-    // What gun `w` sends off from `at` along yaw and pitch, its sights set to `zero` metres: one round, or the pellets in their pattern.
-    pub(crate) fn send_off(&mut self, w: u8, at: [f64; 3], yaw: f64, pitch: f64, zero: f64, muzzle: [f64; 3]) {
+    // What gun `w` sends off from `at` along yaw and pitch, its sights set to `zero` metres: one round, or the pellets in their pattern. They are seen
+    // to leave the `muzzle`; `far`: how far off is what was aimed at.
+    pub(crate) fn send_off(&mut self, w: u8, at: [f64; 3], yaw: f64, pitch: f64, zero: f64, muzzle: [f64; 3], far: f64) {
         let load = ballistics::load(w);
         for _k in 0..load.pellets {
             let rolls = (self.fight.rng.next_f32() as f64, self.fight.rng.next_f32() as f64);
             let round = ballistics::fire(w, at, yaw, pitch, zero, rolls, load.pattern);
             let by = self.player_shooter();
-            self.fly(round, by, muzzle, None);
+            self.fly(round, by, muzzle, far, None);
         }
     }
 
     // One more in the air: the player's or an NPC's.
-    pub(crate) fn fly(&mut self, round: Round, by: Shooter, muzzle: [f64; 3], mark: Option<Aimed>) {
+    pub(crate) fn fly(&mut self, round: Round, by: Shooter, muzzle: [f64; 3], far: f64, mark: Option<Aimed>) {
         let mine = by.by == PLAYER;
         let mut flying = 0;
         let mut oldest = 0;
@@ -55,7 +67,8 @@ impl Survival {
         if flying >= if mine { MOST } else { MOST_OTHERS } {
             self.fight.rounds.remove(oldest);
         }
-        self.fight.rounds.push(Flying { round: round, by: by, muzzle: muzzle, fresh: true, mark: mark });
+        let aside = [muzzle[0] - round.at[0], muzzle[1] - round.at[1], muzzle[2] - round.at[2]];
+        self.fight.rounds.push(Flying { round: round, by: by, aside: aside, joins: far.min(JOIN).max(1.0), gone: 0.0, fresh: true, mark: mark });
     }
 
     // The distances in metres that the sights on gun `w` can be set to: its own, and through a fitted scope the hunting rifle's. (One on a
@@ -116,10 +129,13 @@ impl Survival {
             None => t,
         };
         let to = [a[0] + d[0] * end, a[1] + d[1] * end, a[2] + d[2] * end];
-        let seen = if f.fresh { f.muzzle } else { a };
+        // seen from the muzzle on, and by and by on its true line; what it meets it is seen to meet
+        let seen = f.seen(a);
+        f.gone += long * end;
+        let till = if hit.is_some() || stopped { to } else { f.seen(to) };
         // a bolt draws no streak
         if f.round.weapon != weapon::CROSSBOW {
-            self.fight.tracers.push(Tracer { ax: seen[0], ay: seen[1], az: seen[2] as f32, bx: to[0], by: to[1], bz: to[2] as f32, ttl: TRACER });
+            self.fight.tracers.push(Tracer { ax: seen[0], ay: seen[1], az: seen[2] as f32, bx: till[0], by: till[1], bz: till[2] as f32, ttl: TRACER });
         }
         let met = hit.map(|h| h.0);
         self.npc_passed(a, to, &f.by, met);
@@ -266,7 +282,7 @@ impl Survival {
         let yaw = atan2(d[1] as f32, d[0] as f32) as f64 + off;
         let pitch = atan2(d[2] as f32, flat as f32) as f64;
         let zero = if picked { (flat / METRE).max(1.0) } else { self.zero_of(w) };
-        self.send_off(w, from, yaw, pitch, zero, muzzle);
+        self.send_off(w, from, yaw, pitch, zero, muzzle, if picked { flat } else { JOIN });
     }
 }
 

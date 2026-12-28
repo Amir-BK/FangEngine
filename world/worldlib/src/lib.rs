@@ -108,6 +108,8 @@ pub mod game;
 pub mod gfx;
 pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
+pub mod hair; // extended procedural bones: dynamic hair, brim, cords, eyelids, brows
+pub mod hearing;
 pub mod hedge; // how a hedge looks: its body and the leaves on it
 pub mod homing; // when a vehicle that was left somewhere stands at its place again, in the game for one
 pub mod horde; // the zombies of a shared world, as the server asks for them
@@ -143,6 +145,7 @@ mod planardata;
 pub mod people; // the dressed figures of the richer look
 pub mod pieces;
 pub mod premises;
+pub mod posecache; // which posed mesh of the dressed dead a renderer keeps where
 pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;
@@ -204,6 +207,7 @@ pub mod survive_blaze;
 pub mod survive_break;
 pub mod survive_collapse; // what a house that gives way does
 pub mod survive_course; // the course of a siege
+pub mod survive_ownsiege; // and of one of a house that the player has built
 pub mod crashing; // what a car runs into in a house
 pub mod survive_crash; // and what comes of it
 pub mod survive_harm; // what breaks without a blow of the player's
@@ -212,7 +216,10 @@ pub mod survive_build;
 pub mod survive_craft;
 pub mod survive_camp; // what stands in the world of one's own making, and is used there
 pub mod survive_fortify;
+pub mod survive_mend;
 pub mod survive_raise;
+pub mod storeys;
+pub mod gables; // and the shape of its roof
 pub mod splinters; // and what is seen and heard of it when they do (felled.rs)
 pub mod survive_debris;
 pub mod survive_haunt;
@@ -221,6 +228,7 @@ pub mod survive_hide;
 pub mod survive_stalk;
 pub mod survive_rooms; // and find round the furniture
 pub mod survive_sill; // zombies climb through windows
+pub mod survive_warn; // what holds up a floor is about to go
 pub mod survive_window;
 pub mod survive_within;
 pub mod survive_night;

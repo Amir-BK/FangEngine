@@ -981,6 +981,26 @@ fn ends(c: &mut Check) {
     });
     let (ok, health) = broken.unwrap_or((false, 0.0));
     c.line(ok && (health - 90.0).abs() < 0.5, &format!("siege end, broken: with 7 of 10 down it is over, the thanks come once, and twice as good for a house none got into: health 40 to {:.0}", health));
+    // the night's own horde waits until whoever held out has got their breath back
+    let next = besieged(10).and_then(|(mut g, _at)| {
+        let s = survival_mut(&mut g);
+        s.set_clock(Some("23:00".to_string()), None);
+        s.night.waiting = 0;
+        s.director.horde_night = 1000;
+        go(&mut g, 2400);
+        survival_mut(&mut g).director.on = true;
+        slay(&mut g, 7);
+        for f in 0..200 * 60 {
+            go(&mut g, 1);
+            if seen(&g, EventKind::Horde) + seen(&g, EventKind::Band) > 0 {
+                return Some(f as f64 / 60.0);
+            }
+            // (nobody else is about, so nothing but the rest keeps it)
+            survival_mut(&mut g).foes.list.clear();
+        }
+        None
+    });
+    c.line(next.map_or(false, |t| t >= 45.0 && t < 75.0), &format!("siege end: nobody new is sent for 45 s after it ({:?} s)", next));
     // the third assault beaten off: more come while they are at it
     let spent = besieged(14).and_then(|(mut g, _at)| {
         let mut how = None;

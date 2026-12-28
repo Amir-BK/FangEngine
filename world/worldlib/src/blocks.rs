@@ -50,10 +50,10 @@ pub struct Built {
     pub uy: f64,
     pub z: f64,    // its bottom; its top is SIDE above
     pub foot: f64, // how far down it is made: to the ground, where that falls away a little under it
-    pub turn: u8,  // the side a flight goes up to: EAST ..= SOUTH
+    pub turn: u8,  // the side a flight goes up to: EAST ..= SOUTH; of a door, framing.rs; of a pitched roof, gables.rs
     pub over: bool, // well above the ground: a car goes under it
     pub left: f64, // of its strength, 1 to 0
-    pub hid: u8,   // the sides that another block covers
+    pub hid: u8,   // the sides that another block covers; of a pitched roof how high its corners are, two bits each (storeys.rs)
 }
 
 impl Built {
@@ -80,9 +80,56 @@ impl Built {
         if self.framed() { framing::half_across(framing::kind_of(self.kind)) } else { HALF }
     }
 
+    // Does it lie over something: a pitched roof, or a floor that is up on walls?
+    pub fn roofs(&self) -> bool {
+        self.framed() && (framing::kind_of(self.kind) == framing::ROOF || (framing::kind_of(self.kind) == framing::FLOOR && self.over && self.foot > self.z - 0.5))
+    }
+
     // An open door?
     pub fn open(&self) -> bool {
         self.framed() && framing::kind_of(self.kind) == framing::DOORWAY && self.turn & framing::OPEN != 0
+    }
+
+    // Half the stairs of a storey?
+    pub fn flight(&self) -> bool {
+        self.framed() && framing::kind_of(self.kind) == framing::FLIGHT
+    }
+
+    // Is it walked up as a slope?
+    fn slopes(&self) -> bool {
+        self.kind == STAIRS || self.flight()
+    }
+
+    // Is it a pitched roof?
+    pub(crate) fn pitched(&self) -> bool {
+        self.framed() && framing::kind_of(self.kind) == framing::ROOF
+    }
+
+    // How high a corner of a pitched roof is over the top of its panel; they go round: (-, -), (+, -), (+, +), (-, +).
+    pub fn corner(&self, k: usize) -> f64 {
+        ((self.hid >> (2 * (k & 3))) & 3) as f64 * framing::PITCH
+    }
+
+    // Does the fold of a pitched panel go from its first corner to its third? (Else from the second to the fourth: by the one that differs.)
+    pub fn folds(&self) -> bool {
+        let c = [self.corner(0), self.corner(1), self.corner(2), self.corner(3)];
+        (c[0] - c[2]).abs() >= (c[1] - c[3]).abs()
+    }
+
+    // The height of the roof over the top of its panel at (u, v).
+    fn pitch(&self, u: f64, v: f64) -> f64 {
+        if let Some(g) = self.gable() {
+            return g.height(if g.along_v { u } else { v });
+        }
+        let (s, t) = (((u + HALF) / SIDE).max(0.0).min(1.0), ((v + HALF) / SIDE).max(0.0).min(1.0));
+        let c = [self.corner(0), self.corner(1), self.corner(2), self.corner(3)];
+        if self.folds() {
+            if s >= t { c[0] + (c[1] - c[0]) * s + (c[2] - c[1]) * t } else { c[0] + (c[3] - c[0]) * t + (c[2] - c[3]) * s }
+        } else if s + t <= 1.0 {
+            c[0] + (c[1] - c[0]) * s + (c[3] - c[0]) * t
+        } else {
+            c[2] + (c[3] - c[2]) * (1.0 - s) + (c[1] - c[2]) * (1.0 - t)
+        }
     }
 
     // What of a piece of a house stops bodies, or sight.
@@ -91,12 +138,23 @@ impl Built {
     }
 
     fn solid(&self, s: &framing::Solid) -> Block {
-        Block::new(s.u.0, s.u.1, s.v.0, s.v.1, self.z + s.z.0, self.z + s.z.1)
+        let (u, v) = (s.u, s.v);
+        if self.flight() {
+            // (turned to where it goes up, and closed down to the floor)
+            let top = self.z + s.z.1;
+            return match self.turn {
+                EAST => Block::new(u.0, u.1, v.0, v.1, self.foot, top),
+                NORTH => Block::new(v.0, v.1, u.0, u.1, self.foot, top),
+                WEST => Block::new(-u.1, -u.0, v.0, v.1, self.foot, top),
+                _ => Block::new(v.0, v.1, -u.1, -u.0, self.foot, top),
+            };
+        }
+        Block::new(u.0, u.1, v.0, v.1, self.z + s.z.0, self.z + s.z.1)
     }
 
-    // All of it as one box in its own frame, from its underside.
+    // All of it as one box in its own frame, from its underside; stairs are closed down to the floor.
     pub fn box_of(&self) -> Block {
-        Block::new(-HALF, HALF, -self.half(), self.half(), self.z, self.top())
+        Block::new(-HALF, HALF, -self.half(), self.half(), if self.flight() { self.foot } else { self.z }, self.top())
     }
 
     // Is it under a trunk at (x, y), which is asked after only every `apart` along that? A wall is thinner than this.
@@ -117,10 +175,10 @@ impl Built {
 
     // The height one stands at on it at (u, v): a flight is walked as a slope.
     pub fn height(&self, u: f64, v: f64) -> f64 {
-        if self.kind != STAIRS {
-            return self.top();
+        if !self.slopes() {
+            return self.top() + if self.pitched() { self.pitch(u, v) } else { 0.0 };
         }
-        self.z + (self.along(u, v) + HALF).max(0.0).min(SIDE)
+        self.z + (self.along(u, v) + HALF).max(0.0).min(SIDE) * if self.kind == STAIRS { 1.0 } else { framing::RISE / SIDE }
     }
 
     // Its solid parts, (u, v) as (a, f): one, or one for each step.
@@ -276,6 +334,9 @@ pub struct Blocks {
     pub plans: Vec<Plan>,
     pub swings: Vec<Swing>,
     pub framed: bool, // is there a piece of a house among them?
+    pub roofed: bool, // and one that lies over something?
+    pub(crate) stale: bool, // they are others than when storeys.rs last looked at them
+    pub(crate) inner: Vec<bool>, // which of them lie over a room (storeys.rs)
     bins: Vec<Vec<u16>>, // which are in the squares that share a number
 }
 
@@ -289,7 +350,7 @@ fn bin_of(cx: i32, cy: i32) -> usize {
 
 impl Blocks {
     pub fn none() -> Blocks {
-        Blocks { list: Vec::new(), stamp: 0, camp: Vec::new(), plans: Vec::new(), swings: Vec::new(), framed: false, bins: Vec::new() }
+        Blocks { list: Vec::new(), stamp: 0, camp: Vec::new(), plans: Vec::new(), swings: Vec::new(), framed: false, roofed: false, stale: false, inner: Vec::new(), bins: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
@@ -302,6 +363,9 @@ impl Blocks {
         self.plans.clear();
         self.swings.clear();
         self.framed = false;
+        self.roofed = false;
+        self.stale = false;
+        self.inner.clear();
         self.bins.clear();
         self.stamp = self.stamp.wrapping_add(1);
     }
@@ -326,6 +390,7 @@ impl Blocks {
 
     // Piece `i` of a house is another now: a stage more or less, its door open or shut.
     pub fn become_kind(&mut self, i: usize, kind: u8, turn: u8, left: f64) {
+        self.stale = self.stale || framing::closes(self.list[i].kind) != framing::closes(kind);
         self.list[i].kind = kind;
         self.list[i].turn = turn;
         self.list[i].left = left;
@@ -348,6 +413,8 @@ impl Blocks {
             self.bins[b].push(i as u16);
         }
         self.framed = self.list.iter().any(|b| b.framed());
+        self.roofed = self.list.iter().any(|b| b.roofs());
+        self.stale = true;
         for i in self.pick(x - SIDE, x + SIDE, y - SIDE, y + SIDE) {
             let b = self.list[i];
             if b.framed() {
@@ -459,7 +526,25 @@ impl Blocks {
         best
     }
 
-    // How high the walls of houses are that hold up a trunk at (x, y) (Built::bears_at), none higher than about z.
+    // The piece of a house somebody at (x, y, z) stands on.
+    pub fn under_foot(&self, x: f64, y: f64, z: f64) -> Option<Built> {
+        const OFF: f64 = 3.0;
+        for i in self.pick(x, x, y, y) {
+            let b = &self.list[i];
+            let (u, v) = b.local(x, y);
+            if b.framed() && u.abs() <= HALF && v.abs() <= b.half() && (b.height(u, v) - z).abs() < OFF {
+                return Some(*b);
+            }
+        }
+        None
+    }
+
+    // The same if it is stairs.
+    pub fn flight_at(&self, x: f64, y: f64, z: f64) -> Option<Built> {
+        self.under_foot(x, y, z).filter(|b| b.flight())
+    }
+
+    // How high the pieces of houses are that hold up a trunk at (x, y) (Built::bears_at), none higher than about z. Stairs and roofs slope.
     pub fn ledge(&self, x: f64, y: f64, z: f64, apart: f64) -> Option<f64> {
         if !self.framed {
             return None;
@@ -467,8 +552,13 @@ impl Blocks {
         let mut best: Option<f64> = None;
         for i in self.pick(x - apart, x + apart, y - apart, y + apart) {
             let b = &self.list[i];
-            if b.framed() && b.top() <= z + STEP_UP && b.bears_at(x, y, apart) && best.map_or(true, |h| b.top() > h) {
-                best = Some(b.top());
+            if !b.framed() || !b.bears_at(x, y, apart) {
+                continue;
+            }
+            let (u, v) = b.local(x, y);
+            let top = b.height(u, v);
+            if top <= z + STEP_UP && best.map_or(true, |h| top > h) {
+                best = Some(top);
             }
         }
         best
@@ -517,6 +607,11 @@ impl Blocks {
         which.map(|i| (best, i))
     }
 
+    // Is there still a piece at that place?
+    pub fn stands_at(&self, at: [f64; 3]) -> bool {
+        self.pick(at[0] - 1.0, at[0] + 1.0, at[1] - 1.0, at[1] + 1.0).into_iter().any(|i| self.list[i].x == at[0] && self.list[i].y == at[1] && self.list[i].z == at[2])
+    }
+
     // Nobody gets through a wall in one step, however fast: where one who would go from p to q is held up, if a wall is between.
     pub fn hold(&self, p: (f64, f64), q: (f64, f64), z: f64) -> Option<(f64, f64)> {
         let (t, _i) = self.barrier(p, q, z, 0.0)?;
@@ -534,7 +629,7 @@ impl Blocks {
         for i in self.pick(*x - r, *x + r, *y - r, *y + r) {
             let b = &self.list[i];
             let (mut u, mut v) = b.local(*x, *y);
-            if b.framed() {
+            if b.framed() && !b.flight() {
                 let s = b.solids(true);
                 for k in 0..s.count {
                     let c = b.solid(&s.list[k]);
@@ -569,7 +664,7 @@ impl Blocks {
         for i in self.pick(x - far, x + far, y - far, y + far) {
             let b = &self.list[i];
             let (u, v) = b.local(x, y);
-            if b.framed() {
+            if b.framed() && !b.flight() {
                 let s = b.solids(true);
                 for k in 0..s.count {
                     let c = b.solid(&s.list[k]);
@@ -619,7 +714,24 @@ impl Blocks {
         self.first(p, q, grow, false)
     }
 
-    // The same for a blow or a car, which the studs stop too.
+    // The same for the camera, which does not go through a window either: how far it may go.
+    pub fn view(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {
+        let mut best = self.enter(p, q, grow).0;
+        if !self.framed {
+            return best;
+        }
+        for i in self.along(p, q) {
+            let b = &self.list[i];
+            if let Some(hole) = if b.framed() { framing::hole(b.kind) } else { None } {
+                let (pu, pv) = b.local(p[0], p[1]);
+                let (qu, qv) = b.local(q[0], q[1]);
+                best = best.min(enter_box([pu, pv, p[2]], [qu, qv, q[2]], &b.solid(&hole), grow));
+            }
+        }
+        best
+    }
+
+    // As enter, for a blow or a car, which the studs stop too.
     pub fn struck(&self, p: [f64; 3], q: [f64; 3]) -> (f64, usize) {
         self.first(p, q, 0.0, true)
     }
@@ -661,6 +773,15 @@ impl Blocks {
             let (pu, pv) = b.local(p[0], p[1]);
             let (qu, qv) = b.local(q[0], q[1]);
             if b.framed() {
+                if b.pitched() {
+                    // (what one sees of it, not the flat of it that holds a body)
+                    let t = b.enter_roof([pu, pv, p[2]], [qu, qv, q[2]], grow);
+                    if t < best {
+                        best = t;
+                        which = i;
+                    }
+                    continue;
+                }
                 let s = b.solids(bodies);
                 for k in 0..s.count {
                     let t = enter_box([pu, pv, p[2]], [qu, qv, q[2]], &b.solid(&s.list[k]), grow);
@@ -718,6 +839,9 @@ impl Blocks {
         for _turn in 0..3 {
             for i in self.pick(p[0] - room, p[0] + room, p[1] - room, p[1] + room) {
                 let b = &self.list[i];
+                if b.pitched() {
+                    continue; // (it is over one, or under one)
+                }
                 let s = if b.framed() { Some(b.solids(false)) } else { None };
                 for k in 0..s.map(|s| s.count).unwrap_or(b.parts()) {
                     let c = match &s {

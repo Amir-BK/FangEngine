@@ -13,6 +13,9 @@ for i,p in enumerate(PAR):
     if p>=0: R,t=W[p][0]@R,W[p][0]@t+W[p][1]
     W.append((R,t))
 J={n:W[i][1] for i,n in enumerate(NAMES)}
+EXTRA_BONES=['HairBack0','HairBack1','HairBack2','HairLeft0','HairLeft1','HairRight0','HairRight1','HairFrontL','HairFrontR','Eyelid','Brow','BrimSwing','BackSwing']
+EXTRA_PARENT={n:('Spine2' if n=='BackSwing' else 'Head') for n in EXTRA_BONES}
+NAMES=NAMES+EXTRA_BONES
 K=np.linalg.norm(J['Head']-J['Hips'])/60.3
 if __name__=='__main__':
     print('k',K)

@@ -15,6 +15,7 @@ mod breaking;
 mod building;
 mod craft;
 mod crash;
+mod deaddraw;
 mod clothes_report;
 mod collapse;
 mod keep;
@@ -47,6 +48,10 @@ mod night;
 mod pads;
 mod place_park;
 mod place_port;
+mod ownsiege;
+mod gables;
+mod mend;
+mod warn;
 mod place_tower;
 mod place_wreck;
 mod places;
@@ -66,6 +71,7 @@ mod sight;
 mod sights;
 mod signal;
 mod thrill;
+mod storeys;
 mod timber;
 mod treesounds;
 mod housesounds;
@@ -99,6 +105,7 @@ fn main() {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
     if part("view") { view::run(&mut c); }
+    if part("deaddraw") { deaddraw::run_all(&mut c); }
     if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
@@ -136,8 +143,13 @@ fn main() {
     if part("craft") { craft::run(&mut c); }
     if part("crash") { crash::run(&mut c); }
     if part("cabin") { cabin::run(&mut c); }
+    if part("storeys") { storeys::run(&mut c); }
+    if part("gables") { gables::run(&mut c); }
+    if part("mend") { mend::run(&mut c); }
+    if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }
+    if part("ownsiege") { ownsiege::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
     if part("reach") { reach::run(&mut c); }
     if part("motion") { motion::run(&mut c); }

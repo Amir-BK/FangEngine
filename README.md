@@ -38,7 +38,7 @@ what was needed, the part was adapted into the source ([THIRD-PARTY-NOTICES.md](
  the world     worldlib, on worldgen   survival   flightlib
  --------------------------------------------------------------------------
  the engine    rattlib-vk
-               rattlib   fangvk   fangsynth   fangsound   fangnet
+               rattlib   fangvk   fangsynth   fangecho   fangsound   fangnet
                fang
 ```
 
@@ -51,6 +51,7 @@ A module uses only what stands below it; the line in the middle is the one betwe
 | [`fang`](fang/src) | The core: vectors and matrices, meshes, skeletons and clips, cameras, a software rasterizer, a bitmap font, the gamepad's mapping, and the frame protocol that makes every run repeatable | nothing |
 | [`fangvk`](fangvk/README.md) | The GPU: a Vulkan 1.0 renderer with hand-written bindings, windows on Windows and Linux, compute shaders, shadows, clouds, water, and the same renderer over WebGPU in a browser | `fang` |
 | [`fangsynth`](docs/design/audio.md) | Sounds that follow the game, made from short text files ([`sounds/`](sounds)) and mixed in stereo. It touches no device | `fang` |
+| [`fangecho`](fangecho/README.md) | What walls do to a sound, found by rays: echoes, how long a room rings, and the way a sound takes through a doorway or round a corner | `fang` |
 | [`fangsound`](fangsound/src/lib.rs) | The sound device, on Windows and in a browser. On Linux it is silent | nothing |
 | [`fangnet`](fangnet/src/lib.rs) | A WebSocket client that a frame loop can use without ever waiting: Windows, browser and Linux | nothing |
 | [`rattlib`](rattlib/README.md) | A small game library in raylib's spirit for programs that cannot see the screen: draw by name, play from a script, read as text what is on the screen and what looks wrong | `fang` |

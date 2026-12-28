@@ -43,7 +43,6 @@ const REELS: f64 = 0.8; // and reels for so many seconds
 const FLUNG: f32 = 175.0; // units a second the dead fly who stood where it kills,
 const UPWARDS: f32 = 75.0; // and as many up
 const BITS: usize = 24; // flying pieces of what one blast breaks, or about
-const FELT: f64 = 8.0; // a wall is felt for its pieces so finely
 const BOTTLE: f64 = 17.0; // a gas bottle on the ground stands so high,
 const PIERCES: f64 = 5.0; // and a round that passes this near to its middle line goes into it
 const SKIN: f64 = 1.5; // a round that comes so near a pump's box has struck it,
@@ -461,40 +460,39 @@ fn walls_met(world: &World, slot: usize, house: usize, b: &Blast, at: [f64; 3], 
             out.push((WallHit { t: 0.0, slot: slot, house: house, cut: *c, stuff: breaking::WINDOW }, 1.0, mid));
         }
     }
-    let mut met: Vec<Cut> = Vec::new();
-    for w in h.walls.iter() {
-        let near = near_point([a, f, at[2]], &w.b, 0.0);
-        if apart([a, f, at[2]], near) >= b.reach {
+    let p = [a, f, at[2]];
+    for i in 0..h.walls.len() {
+        let w = h.walls[i];
+        let stuff = match h.wall_stuff(i) {
+            Some(s) => s,
+            None => continue,
+        };
+        let full = blast::strength(stuff);
+        if full <= 0.0 || apart(p, near_point(p, &w.b, 0.0)) >= b.reach {
             continue;
         }
-        let (lo, hi, q0, q1) = if w.along_i { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
         let u = if w.along_i { a } else { f };
-        let mut s = lo.max(u - b.reach) + 1.0;
-        while s < hi.min(u + b.reach) {
-            let mut z = w.b.z0.max(h.floor_z(w.floor)).max(at[2] - b.reach) + 1.0;
-            while z < w.b.z1.min(at[2] + b.reach) {
-                // a short line through the wall there
-                let (p, q) = if w.along_i { (to_world(&h.spec, s, q0 - 0.5), to_world(&h.spec, s, q1 + 0.5)) } else { (to_world(&h.spec, q0 - 0.5, s), to_world(&h.spec, q1 + 0.5, s)) };
-                let found = h.piece_met([p.0, p.1, z], [q.0, q.1, z], true);
-                z += FELT;
-                let (cut, stuff) = match found {
-                    Some((_t, cut, stuff)) if stuff != breaking::WINDOW => (cut, stuff),
-                    _ => continue,
-                };
-                if met.iter().any(|c| breakwall::same(c, &cut)) {
-                    continue;
+        for column in h.wall_columns(i).iter() {
+            if column.is_empty() {
+                continue;
+            }
+            let (lo, hi) = (column[0].0.lo, column[0].0.hi);
+            let du = (lo - u).max(u - hi).max(0.0);
+            if du >= b.reach {
+                continue;
+            }
+            for &(cut, window) in column.iter() {
+                if window {
+                    continue; // windows were checked above
                 }
-                met.push(cut);
                 let m = WallHit { t: 0.0, slot: slot, house: house, cut: cut, stuff: stuff };
-                let full = blast::strength(stuff);
-                if full <= 0.0 || world.wall_gone(&m) {
+                if world.wall_gone(&m) {
                     continue;
                 }
                 if let Some((d, mid)) = cut_met(world, h, &cut, at, from, b.reach, scratch) {
                     out.push((m, blast::rounds(b, d) / full, mid));
                 }
             }
-            s += FELT;
         }
     }
 }
@@ -610,6 +608,9 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
         // (in its own frame: a wall of a house of one's own is thin and high, and stands any way round)
         let cube = c.box_of();
         let nearest = |p: [f64; 3], inset: f64| {
+            if c.pitched() {
+                return c.near_roof(p, -inset);
+            }
             let (u, v) = c.local(p[0], p[1]);
             let q = near_point([u, v, p[2]], &cube, inset);
             let (x, y) = c.world(q[0], q[1]);
@@ -1026,6 +1027,7 @@ impl Survival {
         let spare = self.blasts.spare.take().unwrap_or_else(|| Debris::new(1));
         let real = std::mem::replace(&mut self.debris, spare);
         self.breaking.by = Some(By::Blast);
+        world.begin_edits();
         let mut broke: Vec<([f64; 3], (f64, f64), u8)> = Vec::new();
         for (m, part, mid) in hit.walls.iter() {
             if world.wall_gone(m) {
@@ -1122,6 +1124,7 @@ impl Survival {
                 self.logs_come_down(world, &spec);
             }
         }
+        world.flush_edits();
         self.breaking.by = None;
         // some of the pieces fly: about BITS in all, of all the places that broke
         let every = (broke.len() * 3 + BITS - 1) / BITS;

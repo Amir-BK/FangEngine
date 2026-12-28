@@ -58,10 +58,11 @@ use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
 use worldlib::farmap::{self, FarBaker};
 use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
-use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
+use fangvk::mesh::{push_batch, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::{Figure, Tracer};
+use worldlib::onslaught::{Figure, Tracer, LOD_DIST};
+use worldlib::survive_held::MuzzleFlash;
 use worldlib::ragdoll::Doll;
 use worldlib::zombie_pose::Slot;
 use worldlib::waves;
@@ -75,6 +76,7 @@ mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
+mod shotdraw; // and of a shot: its streak, the glow and the light of its flash
 mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
 mod helidraw;
@@ -97,6 +99,7 @@ mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod echoes; // and what the walls do to it (FANG_ECHO)
 mod ridges; // the far ground's fine heights on the mountains
 mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
@@ -124,7 +127,6 @@ mod onlinebag; // and what one has there
 mod npcdraw; // the people who are not players (worldlib's npcshow)
 mod menu;
 
-const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
@@ -654,11 +656,6 @@ impl FarView {
 }
 
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
-// FANG_PLANAR=1: the near zombies are the planar test one (worldlib's planar.rs).
-fn planar_asked() -> bool {
-    env_number("FANG_PLANAR").map_or(false, |n| n > 0)
-}
-
 struct Scene {
     resident: Vec<Resident>,
     resident_live: Vec<usize>, // indices into `resident` with a mesh uploaded
@@ -1118,6 +1115,7 @@ impl Scene {
         let beam = game.wake_line(&mut self.wake);
         gpu.look_wake(beam, &self.wake);
         gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.force)) } else { None });
+        self.day.shots = self.shots(game);
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {
             let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
@@ -1215,7 +1213,12 @@ impl Scene {
             self.afar.draw_rolling(gpu, game, self.far.as_ref().map(|fv| &fv.baker.front), &self.camera);
         }
         self.stage.draw(gpu, game, &self.camera, self.day.lamps_on(), self.dt, &mut self.figures, &mut self.skin_posed);
-        self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed); // those who are not players (FANG_NPCS)
+        // (soft balls are drawn in the richer look only; without them a flash is a star)
+        let soft = gpu.look_on() && self.range == 0 && !self.blasts.calm;
+        if let Some(s) = game.survival.as_mut() {
+            s.fight.soft = soft;
+        }
+        self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed, soft); // those who are not players (FANG_NPCS)
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
@@ -1291,6 +1294,9 @@ impl Scene {
         }
         if self.range == 0 {
             self.blasts.draw(gpu, game, self.camera.position, &mut self.day.puffs); // (its balls are sorted with all others)
+            if soft {
+                shotdraw::glow(game, &self.shots(game), &mut self.day.puffs);
+            }
             self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
@@ -1302,13 +1308,20 @@ impl Scene {
         self.split.dynamic = micros(t);
     }
 
+    // The flashes of the shots just fired: the player's, and those of the people who are not players as they were last drawn.
+    fn shots(&self, game: &Game) -> Vec<MuzzleFlash> {
+        let mut all = self.npcs.flashes();
+        all.extend(game.survival.as_ref().and_then(|s| s.muzzle_flash()));
+        all
+    }
+
     // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the
     // persistent buffer, then every instance of it goes down in one instanced draw.
     fn draw_horde(&mut self, gpu: &mut Gpu, game: &mut Game) {
         let ox = game.ox;
         let oy = game.oy;
         let on = &mut game.onslaught;
-        if on.dressed(0).is_some() {
+        if on.rich() {
             match self.figures.crowd(gpu, on) {
                 Ok((pose, fill)) => {
                     self.t_pose = pose;
@@ -1359,15 +1372,7 @@ impl Scene {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
                 let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
-                // from the hip in a narrow room the camera is right behind the gun: the beam begins a little way off, or it is a wall across the view
-                let near = (a - self.camera.position).length();
-                let long = (b - a).length();
-                let skip = (BEAM_FROM - near).max(0.0);
-                if long <= skip {
-                    continue;
-                }
-                let a = a + (b - a) * (skip / long.max(0.001));
-                push_ribbon(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
+                shotdraw::streak(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
             }
             gpu.draw_dynamic(&self.ribbon);
         }
@@ -1455,12 +1460,11 @@ fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
     game.ch.set_rich(true);
-    game.onslaught.set_planar(planar_asked());
     if s.look {
         game.onslaught.set_rich(true); // its zombies dressed, as in survival
     }
     game.onslaught.horde_cap = HORDE_CAP;
-    game.onslaught.lod_dist = 5.0;
+    game.onslaught.lod_dist = LOD_DIST;
     game.enable_shared();
     weather::from_env(&mut game, s.look);
     game
@@ -1544,7 +1548,6 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(s) = settings {
         game.ch.set_outfit(s.outfit);
     }
-    game.onslaught.set_planar(planar_asked());
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
         game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
@@ -1552,7 +1555,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.onslaught.set_rich(true);
     }
     game.onslaught.horde_cap = HORDE_CAP;
-    game.onslaught.lod_dist = 5.0;
+    game.onslaught.lod_dist = LOD_DIST;
     if let Ok(v) = std::env::var("FANG_HORDE") {
         if let Ok(n) = v.trim().parse::<usize>() {
             game.onslaught.stress = n.min(5000);

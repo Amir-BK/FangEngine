@@ -156,7 +156,7 @@ detail (62 buckets); every bucket that has an instance is skinned once per frame
 phase and distance.
 
 - **Draw.** `Gpu::horde_reserve(poses, verts_per_pose, instances)` makes one host-visible, persistently mapped buffer (pose regions, then the
-  instance records), once; no memory is allocated per frame. `horde_set_pose(slot, &[Vertex])` writes a skinned pose in model space;
+  instance records), once; no memory is allocated per frame (`horde_reserve_classes` for regions of more than one size). `horde_set_pose(slot, &[Vertex])` writes a skinned pose in model space;
   `horde_draw(slot, &[HordeInstance])` appends the instances and records one `vkCmdDraw` with `instanceCount` for the slot. Frames that
   draw nothing of this cost nothing.
 - **Pipeline.** `horde.vert` takes binding 0 (per vertex, the 20-byte `Vertex`) and binding 1 (per instance,

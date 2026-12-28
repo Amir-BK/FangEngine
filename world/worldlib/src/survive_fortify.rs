@@ -438,7 +438,10 @@ impl World {
     // Is the opening of this piece gone: the window broken, or the door?
     fn fort_loose(&self, f: &Fort) -> bool {
         if f.kind == PLANKS || f.kind == PLATE {
-            return self.doors.holes.iter().any(|h| h.left <= 0.0 && h.lot_x == f.lot_x && h.lot_y == f.lot_y && same(&h.cut, &f.cut));
+            return self.doors.holes_for(f.lot_x, f.lot_y).iter().any(|&(_k, idx)| {
+                let h = &self.doors.holes[idx];
+                h.left <= 0.0 && same(&h.cut, &f.cut)
+            });
         }
         if f.kind != BAR {
             return false;
@@ -660,6 +663,7 @@ impl Survival {
         if got < count {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             self.drop_stack(Stack { item: id, count: count - got }, x, y, z);
+            self.fort_say("Your pack is full: the rest lies at your feet");
         }
     }
 
@@ -1320,7 +1324,7 @@ impl Survival {
                 out.push_str(&format!(" {}", structure::key(k)));
             }
             for k in 0..framing::PLACED {
-                out.push_str(&format!(" {}", framing::key(k)));
+                out.push_str(&format!(" {}", framing::key(framing::placed(k))));
             }
             return out;
         }

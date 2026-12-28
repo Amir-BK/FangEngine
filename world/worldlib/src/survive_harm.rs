@@ -61,6 +61,7 @@ impl Survival {
                 self.wear_fort(world, i, part * structure::strength(f.kind, f.stage), false)
             }
             Harmed::Things(list, way) => {
+                world.begin_edits();
                 let mut used: Vec<(Obstacle, u8, f64)> = Vec::new();
                 let mut fell = false;
                 for (o, stuff, size) in list.iter() {
@@ -75,7 +76,9 @@ impl Survival {
                         used.push((*o, *stuff, *size));
                     }
                 }
-                (!used.is_empty() && self.things_give(world, &used, way)) || fell
+                let ok = (!used.is_empty() && self.things_give(world, &used, way)) || fell;
+                world.flush_edits();
+                ok
             }
             Harmed::Door(d, way) => self.wear_door(world, d, part, way),
             Harmed::Piece(m, way) => self.wear_piece(world, &m, part, way),

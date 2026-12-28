@@ -154,7 +154,7 @@ fn met(world: &World, car: &CarState, level: f64, rows: usize, reach: f64, craft
                 if !world.wall_gone(&w) {
                     let h = &world.slots[w.slot].open[w.house];
                     let spec = h.spec;
-                    let left = world.doors.holes.iter().find(|o| o.lot_x == spec.lcx && o.lot_y == spec.lcy && same_cut(&o.cut, &w.cut)).map_or(1.0, |o| o.left);
+                    let left = world.doors.holes_for(spec.lcx, spec.lcy).iter().find(|&&(_k, idx)| same_cut(&world.doors.holes[idx].cut, &w.cut)).map_or(1.0, |&(_k, idx)| world.doors.holes[idx].left);
                     // a ray that comes in between a wall's two faces has met its end: then what goes along the wall goes into it (one that starts in the wall is a corner that touches it)
                     let at = here(w.t);
                     let (a, f) = to_local(&spec, at[0], at[1]);

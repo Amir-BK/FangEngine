@@ -149,7 +149,11 @@ def boonie(her):
     wave=[-1.6,-1.2,-.1,.7,-.2,-1.7,-2.4,-1.6,.1,.9,-.3,-1.4]
     inn=[g(a,16.2,-.2) for a in A]; mid=[g(a,16.2,3.4)+V3(0,-.5+w*.35,0) for a,w in zip(A,wave)]; out=[g(a,16.2,6.6)+V3(0,-1.1+w,0) for a,w in zip(A,wave)]
     d=V3(0,-.45,0); up=V3(0,-60,0)
-    hload(F,[inn,mid,out],'hat',lambda i,k:1.05-.05*i+.03*(k%2),c=up); hload(F,[[p+d for p in r] for r in (inn,mid,out)],'hat',.62,c=-up); hload(F,[out,[p+d for p in out]],'hattrim',.9)
+    hload(F,[inn,mid],'hat',lambda i,k:1.05-.05*i+.03*(k%2),c=up)
+    hload(F,[mid,out],'hat',lambda i,k:1.0-.04*i+.03*(k%2),c=up,w=B.w_brim_swing)
+    hload(F,[[p+d for p in inn],[p+d for p in mid]],'hat',.62,c=-up)
+    hload(F,[[p+d for p in mid],[p+d for p in out]],'hat',.62,c=-up,w=B.w_brim_swing)
+    hload(F,[out,[p+d for p in out]],'hattrim',.9,w=B.w_brim_swing)
     return F
 def tucked(name,V,hs):
     """a cut with a hat on: what would come through the crown is pressed flat, what is wholly under it is left out"""
@@ -160,7 +164,7 @@ def tucked(name,V,hs):
         if min(a[1] for a in q)>16.6: continue
         o=[]
         for a in q:
-            if a[1]>12.5:
+            if a[1]>12.5 and not (name=='ponytail' and a[2]<-10.5):
                 y=min(a[1],25.); t=np.degrees(np.arctan2(a[0],a[2]+1.)); r=np.hypot(a[0],a[2]+1.); k=f(t,y,-.9); m=np.hypot(k[0],k[2]+1.)
                 lim=m+(1-min(max((a[1]-12.5)/3.,0),1))*4.
                 if r>lim: a=V3(a[0]*lim/r,y,(a[2]+1.)*lim/r-1.)

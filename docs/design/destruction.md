@@ -285,10 +285,11 @@ It also ends when nobody has seen or heard the player for 90 s: leaving through 
 
 **As built, the course.** Arcade only (`Mode::sieges`); the phases: `survival/src/siege.rs`, what is done with them: `worldlib/src/survive_course.rs`. The console: `siege [N]` (12, at most 40), `siege end`.
 
-- **It begins** when a horde, or six or more of the night's pack at once, come for a player who is indoors. They wait on three sides, 10 to 20 m from the walls, not under a street lamp (6 m) nor near a fire (12 m), and come at once when one of them is seen from nearer than 12 m, or at a shot.
+- **It begins** when a horde, or six or more of the night's pack at once, come for a player who is indoors, in a house of one's own too (`player-building.md`, slice F4). They wait on three sides, 10 to 20 m from the walls, not under a street lamp (6 m) nor near a fire (12 m), and come at once when one of them is seen from nearer than 12 m, or at a shot.
 - **Testing:** one every 6 to 8 s. **The assault** goes for the 2 to 4 cheapest ways, and for whatever stands open. At most three assaults; from the third night one brute is with them.
 - **The screen** says the phase and how many there are: "They are gathering: 14", "Assault 1 of 3: 14 left", "Lull 37 s: 9 left".
-- **It ends** with all of them dead, at 70 % dead, at dawn, 90 s after they lost the player, or 60 s after the player has left. Whoever outlasts one gets the full breath, 25 health (50 if none got in) and a supply crate.
+- **It ends** with all of them dead, at 70 % dead, at dawn, 90 s after they lost the player, or 60 s after the player has left. Whoever outlasts one gets the full breath, 25 health (50 if none got in) and a supply crate. For 45 s after that nobody new is sent.
+- **Who beats on a door or a built wall** is drawn as far back as it takes for head and arms to stay on their side (`foe_back` in `survive_foes.rs`; the check: `survivalcheck ownsiege`).
 - **A doorway whose door was beaten down** can be closed again: hold B inside it, for wood and nails like the patch of a wall. One walker then needs 74 s and 32 blows, not 0.8 s.
 - **Nights** (32 each on nights 1, 2, 3 and 5): with a bat in a house as it was found 91 of 128 live to the morning, 68 without sieges, as the waits give time to breathe; in one made fast 109, and 113 without. A night's siege has 8 or 9 zombies.
 - **Cost:** 0.1 ms a step on average with 40 zombies, 0.3 at worst.

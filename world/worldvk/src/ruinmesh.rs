@@ -52,21 +52,23 @@ struct Ahead {
 // A house that is drawn with cracks.
 struct Cracked {
     spec: HouseSpec,
-    broken: Vec<Cut>,
-    openings: Vec<Cut>,
-    how_much: f32,
+    step: u8,
+    mesh: Option<MeshId>,
 }
 
 pub struct RuinMeshes {
     kept: Vec<Kept>,
     ahead: Vec<Ahead>,
     groaning: Vec<Cracked>,
-    giving: Vec<Cracked>, // those that crack, as they are drawn, for the first moment of their fall
+    giving: Vec<Cracked>, // those that crack, quantized by step, and for the first moment of their fall
+    worn: Vec<(HouseSpec, MeshId)>, // pre-breakage wall crack overlays
     groan_key: (u64, i32, i32),
+    wear_key: (u64, i32, i32),
     epoch: u32,
     batch: Batch,
     fall: Batch, // what is drawn anew every frame of a fall, kept so that it is not allocated anew
     verts: Vec<Vertex>,
+    scratch: Vec<Vec3>,
 }
 
 // Empties a batch, keeping its room.
@@ -127,7 +129,10 @@ fn far_from(game: &Game, x: f64, y: f64) -> f64 {
 
 // What was broken out of the walls of a house.
 fn broken(game: &Game, s: &HouseSpec) -> Vec<Cut> {
-    game.world.doors.holes.iter().filter(|h| h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy).map(|h| h.cut).collect()
+    game.world.doors.holes_for(s.lcx, s.lcy).iter().filter_map(|&(_k, idx)| {
+        let h = &game.world.doors.holes[idx];
+        if h.left <= 0.0 { Some(h.cut) } else { None }
+    }).collect()
 }
 
 // The doorways and windows of a house that is open.
@@ -162,18 +167,26 @@ fn shows(game: &Game, r: &Ruin, houses: &HouseMeshes, stand: Option<&TreeField>)
 
 impl RuinMeshes {
     pub fn new() -> RuinMeshes {
-        RuinMeshes { kept: Vec::new(), ahead: Vec::new(), groaning: Vec::new(), giving: Vec::new(), groan_key: (0, 0, 0), epoch: 0, batch: Batch::new(), fall: Batch::new(), verts: Vec::new() }
+        RuinMeshes { kept: Vec::new(), ahead: Vec::new(), groaning: Vec::new(), giving: Vec::new(), worn: Vec::new(), groan_key: (0, 0, 0), wear_key: (0, 0, 0), epoch: 0, batch: Batch::new(), fall: Batch::new(), verts: Vec::new(), scratch: Vec::new() }
     }
 
     fn idle(&self, game: &Game) -> bool {
         let w = &game.world;
-        !w.ruins.any() && w.ruins.cracks.is_empty() && w.doors.holes.is_empty() && self.kept.is_empty() && self.ahead.is_empty() && self.groaning.is_empty() && self.giving.is_empty()
+        !w.ruins.any() && w.ruins.cracks.is_empty() && w.doors.holes.is_empty() && self.kept.is_empty() && self.ahead.is_empty() && self.groaning.is_empty() && self.giving.is_empty() && self.worn.is_empty()
     }
 
     // What an open house had within, as a mesh of its own, about the footprint's middle.
     fn within(&mut self, gpu: &mut Gpu, r: &Ruin, b: &Broken) -> Option<MeshId> {
-        self.batch = Batch::new();
+        clear(&mut self.batch);
         b.within_of(r, r.x, r.y, 0.0, &mut self.batch);
+        upload(gpu, &self.batch, &mut self.verts)
+    }
+
+    fn build_cracks(&mut self, gpu: &mut Gpu, game: &Game, s: &HouseSpec, how_much: f32) -> Option<MeshId> {
+        let out = broken(game, s);
+        let open = openings(game, s);
+        clear(&mut self.batch);
+        ruindraw::cracks(s, &out, &open, how_much, &mut self.batch);
         upload(gpu, &self.batch, &mut self.verts)
     }
 
@@ -229,17 +242,30 @@ impl RuinMeshes {
             for a in self.ahead.iter_mut() {
                 release(gpu, &mut a.within);
             }
+            for g in self.groaning.iter_mut() {
+                release(gpu, &mut g.mesh);
+            }
+            for g in self.giving.iter_mut() {
+                release(gpu, &mut g.mesh);
+            }
+            for w in self.worn.iter_mut() {
+                gpu.release_mesh(w.1);
+            }
             self.kept.clear();
             self.ahead.clear();
             self.groaning.clear();
             self.giving.clear();
+            self.worn.clear();
             self.groan_key = (0, 0, 0);
+            self.wear_key = (0, 0, 0);
             self.epoch = game.world.epoch;
         }
         if self.idle(game) {
             return;
         }
-        self.groans(game);
+        self.groans(gpu, game);
+        self.wears(gpu, game);
+        self.givings(gpu, game);
         // those that are gone (`undo`)
         let mut i = 0;
         while i < self.kept.len() {
@@ -318,10 +344,10 @@ impl RuinMeshes {
                             self.kept[at].broken = Some(b);
                         } else {
                             let r = &game.world.ruins.list[n];
-                            self.batch = Batch::new();
-                            b.draw(r, r.x, r.y, &mut self.batch);
+                            clear(&mut self.batch);
+                            b.draw_with(r, r.x, r.y, &mut self.batch, &mut self.scratch);
                             self.kept[at].full = upload(gpu, &self.batch, &mut self.verts);
-                            self.batch = Batch::new();
+                            clear(&mut self.batch);
                             b.small(r, r.x, r.y, &mut self.batch);
                             self.kept[at].small = upload(gpu, &self.batch, &mut self.verts);
                             made = true;
@@ -344,7 +370,7 @@ impl RuinMeshes {
             let whole = self.kept[at].full.is_some() || self.kept[at].broken.as_ref().map_or(false, |b| b.laid());
             if (!whole || far > FULL * KEEP) && self.kept[at].far.is_none() && !made {
                 let r = &game.world.ruins.list[n];
-                self.batch = Batch::new();
+                clear(&mut self.batch);
                 ruindraw::coarse(r, &game.world.pal, r.x, r.y, &mut self.batch);
                 self.kept[at].far = upload(gpu, &self.batch, &mut self.verts);
                 made = true;
@@ -354,11 +380,11 @@ impl RuinMeshes {
                 release(gpu, &mut self.kept[at].small);
             }
         }
-        self.batch = Batch::new();
+        clear(&mut self.batch);
     }
 
     // The open houses near by that have had much of their walls broken out, looked at again when a hole is made.
-    fn groans(&mut self, game: &Game) {
+    fn groans(&mut self, gpu: &mut Gpu, game: &Game) {
         let mut key = 0u64;
         for h in game.world.doors.holes.iter() {
             if h.left <= 0.0 {
@@ -370,17 +396,22 @@ impl RuinMeshes {
             return;
         }
         self.groan_key = now;
+        for g in self.groaning.iter_mut() {
+            release(gpu, &mut g.mesh);
+        }
         self.groaning.clear();
         if key == 0 {
             return;
         }
+        let mut todo: Vec<(HouseSpec, f32)> = Vec::new();
         for c in game.world.slots.iter() {
             if !c.live {
                 continue;
             }
             for h in c.open.iter() {
                 let (x, y) = house_centre(&h.spec);
-                if far_from(game, x, y) > GROANS_SEEN || !game.world.doors.holes.iter().any(|o| o.left <= 0.0 && o.lot_x == h.spec.lcx && o.lot_y == h.spec.lcy) {
+                let has_hole = game.world.doors.holes_for(h.spec.lcx, h.spec.lcy).iter().any(|&(_k, idx)| game.world.doors.holes[idx].left <= 0.0);
+                if far_from(game, x, y) > GROANS_SEEN || !has_hole {
                     continue;
                 }
                 let sides = h.held(&game.world.doors);
@@ -394,27 +425,112 @@ impl RuinMeshes {
                 }
                 let how_much = ((SOUND - hold / all) / (SOUND - BAD)).max(0.0).min(1.0);
                 if how_much > 0.0 {
-                    self.groaning.push(Cracked { spec: h.spec, broken: broken(game, &h.spec), openings: openings(game, &h.spec), how_much: how_much as f32 });
+                    todo.push((h.spec, how_much as f32));
+                }
+            }
+        }
+        for (spec, how_much) in todo {
+            let mesh = self.build_cracks(gpu, game, &spec, how_much);
+            self.groaning.push(Cracked { spec: spec, step: (how_much * 12.0).round() as u8, mesh: mesh });
+        }
+    }
+
+    // Actively cracking houses: crack meshes are cached quantized into 12 steps over the collapse warning.
+    fn givings(&mut self, gpu: &mut Gpu, game: &Game) {
+        let mut i = 0;
+        while i < self.giving.len() {
+            let s = self.giving[i].spec;
+            let active = game.world.ruins.cracks.iter().any(|c| c.spec.lcx == s.lcx && c.spec.lcy == s.lcy);
+            let falling = game.world.ruins.list.iter().any(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy && r.age < CRACKS_FALL);
+            if active || falling {
+                i += 1;
+            } else {
+                release(gpu, &mut self.giving[i].mesh);
+                self.giving.remove(i);
+            }
+        }
+        for n in 0..game.world.ruins.cracks.len() {
+            let c = &game.world.ruins.cracks[n];
+            let s = c.spec;
+            let how_much = (1.0 - c.left / collapse::CRACKS).max(0.05).min(1.0) as f32;
+            let step = (how_much * 12.0).round() as u8;
+            match self.giving.iter().position(|g| g.spec.lcx == s.lcx && g.spec.lcy == s.lcy) {
+                Some(idx) if self.giving[idx].step == step && self.giving[idx].mesh.is_some() => {}
+                Some(idx) => {
+                    let mesh = self.build_cracks(gpu, game, &s, (step as f32 / 12.0).max(0.05).min(1.0));
+                    release(gpu, &mut self.giving[idx].mesh);
+                    self.giving[idx].step = step;
+                    self.giving[idx].mesh = mesh;
+                }
+                None => {
+                    let mesh = self.build_cracks(gpu, game, &s, (step as f32 / 12.0).max(0.05).min(1.0));
+                    self.giving.push(Cracked { spec: s, step: step, mesh: mesh });
                 }
             }
         }
     }
 
-    // `down`: how far the walls have come down with them.
-    fn lines(&mut self, gpu: &mut Gpu, game: &Game, s: &HouseSpec, broken: &Vec<Cut>, openings: &Vec<Cut>, how_much: f32, down: f64) {
+    // Pre-breakage radiating fracture overlays on partially damaged outer wall pieces (`0.0 < left < 0.75`).
+    fn wears(&mut self, gpu: &mut Gpu, game: &Game) {
+        let mut key = 0u64;
+        for h in game.world.doors.holes.iter() {
+            if h.left > 0.0 && h.left < 0.75 && h.cut.side >= 0 {
+                let q = (h.left * 16.0).round() as u64;
+                key = key.wrapping_mul(0x0100_0000_01b3).wrapping_add((h.lot_x.to_bits() ^ h.lot_y.to_bits().rotate_left(17) ^ q.rotate_left(33) ^ h.cut.lo.to_bits()) | 1);
+            }
+        }
+        let now = (key, game.ccx, game.ccy);
+        if now == self.wear_key {
+            return;
+        }
+        self.wear_key = now;
+        for w in self.worn.iter_mut() {
+            gpu.release_mesh(w.1);
+        }
+        self.worn.clear();
+        if key == 0 {
+            return;
+        }
+        let mut todo: Vec<(HouseSpec, Vec<(Cut, f32)>)> = Vec::new();
+        for c in game.world.slots.iter() {
+            if !c.live {
+                continue;
+            }
+            for h in c.open.iter() {
+                let (x, y) = house_centre(&h.spec);
+                if far_from(game, x, y) > GROANS_SEEN {
+                    continue;
+                }
+                let list: Vec<(Cut, f32)> = game.world.doors.holes_for(h.spec.lcx, h.spec.lcy).iter().filter_map(|&(_k, idx)| {
+                    let w = &game.world.doors.holes[idx];
+                    if w.left > 0.0 && w.left < 0.75 && w.cut.side >= 0 {
+                        Some((w.cut, w.left as f32))
+                    } else {
+                        None
+                    }
+                }).collect();
+                if !list.is_empty() {
+                    todo.push((h.spec, list));
+                }
+            }
+        }
+        for (spec, list) in todo {
+            clear(&mut self.batch);
+            ruindraw::wall_wear(&spec, &list, &mut self.batch);
+            if let Some(m) = upload(gpu, &self.batch, &mut self.verts) {
+                self.worn.push((spec, m));
+            }
+        }
+    }
+
+    // Draws a cached crack or wear mesh at `s`, sunk by `down`.
+    fn draw_overlay(gpu: &mut Gpu, game: &Game, s: &HouseSpec, m: MeshId, down: f64) {
         let (x, y) = house_centre(s);
         if !chunk_drawn(game, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) || far_from(game, x, y) > CRACKS_SEEN {
             return;
         }
-        self.batch = Batch::new();
-        ruindraw::cracks(s, broken, openings, how_much, &mut self.batch);
         let off = Vec3::new(((x - game.ox) * 0.01) as f32, (-down * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
-        for p in self.batch.positions.iter_mut() {
-            *p = *p + off;
-        }
-        self.verts.clear();
-        push_batch(&self.batch, &mut self.verts);
-        gpu.draw_dynamic(&self.verts);
+        gpu.draw_mesh(m, off);
     }
 
     // In the frame.
@@ -422,41 +538,36 @@ impl RuinMeshes {
         if self.idle(game) {
             return;
         }
-        for n in 0..game.world.ruins.cracks.len() {
-            let c = &game.world.ruins.cracks[n];
-            let (out, open) = (broken(game, &c.spec), openings(game, &c.spec));
-            self.lines(gpu, game, &c.spec, &out, &open, (1.0 - c.left / collapse::CRACKS).max(0.05).min(1.0) as f32, 0.0);
-            self.giving.retain(|g| g.spec.lcx != c.spec.lcx || g.spec.lcy != c.spec.lcy);
-            self.giving.push(Cracked { spec: c.spec, broken: out, openings: open, how_much: 1.0 });
-        }
-        let giving = std::mem::replace(&mut self.giving, Vec::new());
-        for g in giving {
-            let fallen = game.world.ruins.list.iter().find(|r| r.spec.lcx == g.spec.lcx && r.spec.lcy == g.spec.lcy).map(|r| (r.age, r.sunk(0.0)));
-            match fallen {
-                Some((age, down)) => {
-                    if age < CRACKS_FALL {
-                        self.lines(gpu, game, &g.spec, &g.broken, &g.openings, g.how_much, down);
-                        self.giving.push(g);
-                    }
-                }
-                None => {
-                    if game.world.ruins.cracks.iter().any(|c| c.spec.lcx == g.spec.lcx && c.spec.lcy == g.spec.lcy) {
-                        self.giving.push(g);
-                    }
-                }
-            }
+        for n in 0..self.giving.len() {
+            let s = self.giving[n].spec;
+            let m = match self.giving[n].mesh {
+                Some(m) => m,
+                None => continue,
+            };
+            let down = match game.world.ruins.list.iter().find(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy) {
+                Some(r) if r.age < CRACKS_FALL => r.sunk(0.0),
+                Some(_) => continue,
+                None => 0.0,
+            };
+            Self::draw_overlay(gpu, game, &s, m, down);
         }
         for n in 0..self.groaning.len() {
-            let spec = self.groaning[n].spec;
-            if game.world.ruins.cracks.iter().any(|c| c.spec.lcx == spec.lcx && c.spec.lcy == spec.lcy) || game.world.ruins.list.iter().any(|r| r.spec.lcx == spec.lcx && r.spec.lcy == spec.lcy) {
+            let s = self.groaning[n].spec;
+            let m = match self.groaning[n].mesh {
+                Some(m) => m,
+                None => continue,
+            };
+            if game.world.ruins.cracks.iter().any(|c| c.spec.lcx == s.lcx && c.spec.lcy == s.lcy) || game.world.ruins.list.iter().any(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy) {
                 continue;
             }
-            let how_much = self.groaning[n].how_much;
-            let out = std::mem::replace(&mut self.groaning[n].broken, Vec::new());
-            let open = std::mem::replace(&mut self.groaning[n].openings, Vec::new());
-            self.lines(gpu, game, &spec, &out, &open, how_much, 0.0);
-            self.groaning[n].broken = out;
-            self.groaning[n].openings = open;
+            Self::draw_overlay(gpu, game, &s, m, 0.0);
+        }
+        for n in 0..self.worn.len() {
+            let (s, m) = self.worn[n];
+            if game.world.ruins.list.iter().any(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy) {
+                continue;
+            }
+            Self::draw_overlay(gpu, game, &s, m, 0.0);
         }
         for r in game.world.ruins.list.iter() {
             let k = match self.kept.iter().find(|k| k.lot == (r.spec.lcx, r.spec.lcy)) {
@@ -482,7 +593,7 @@ impl RuinMeshes {
                 }
             } else if let Some(b) = k.broken.as_ref().filter(|b| b.laid()) {
                 clear(&mut self.fall);
-                b.draw(r, game.ox, game.oy, &mut self.fall);
+                b.draw_with(r, game.ox, game.oy, &mut self.fall, &mut self.scratch);
                 if r.age > 0.7 * collapse::TAKES && far < SMALL {
                     b.small(r, game.ox, game.oy, &mut self.fall);
                 }
@@ -493,6 +604,6 @@ impl RuinMeshes {
                 gpu.draw_mesh(m, off);
             }
         }
-        self.batch = Batch::new();
+        clear(&mut self.batch);
     }
 }

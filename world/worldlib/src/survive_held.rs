@@ -108,9 +108,10 @@ impl StanceBlend {
         let tw = if target.arms.on { target.arms.weight } else { 0.0 };
         // a look round is slower than the hands
         let kl = (8.0 * dt).max(quick).min(1.0);
-        let (chest, head) = if target.arms.on { (target.arms.chest, target.arms.head) } else { (0.0, 0.0) };
+        let (chest, head, pitch) = if target.arms.on { (target.arms.chest, target.arms.head, target.arms.pitch) } else { (0.0, 0.0, 0.0) };
         self.cur.arms.chest += (chest - self.cur.arms.chest) * kl;
         self.cur.arms.head += (head - self.cur.arms.head) * kl;
+        self.cur.arms.pitch += (pitch - self.cur.arms.pitch) * kl;
         match (self.cur.arms.key, target.arms.key) {
             (Some(a), Some(b)) => {
                 self.cur.arms.key = Some(a.towards(&b, k));
@@ -376,6 +377,7 @@ fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f3
         two: false,
         chest: 0.0,
         head: 0.0,
+        pitch: 0.0,
         right: reach_palm(f, grip, forward, 0.72, r_palm),
         left: reach_palm(f, left, l_hand.normalized(), -0.55, l_palm),
     };
@@ -456,6 +458,7 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             two: false,
             chest: 0.0,
             head: 0.0,
+            pitch: 0.0,
             right: reach_palm(flat, grip, forward, 0.7, -side),
             left: reach_palm(flat, left, (forward * 0.6 + side * 0.75 + up * 0.2).normalized(), -0.6, (up * 0.6 + side * 0.8).normalized()),
         };
@@ -496,6 +499,7 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             two: false,
             chest: 0.0,
             head: 0.0,
+            pitch: 0.0,
             right: reach_palm(flat, grip, forward, 0.62, -r),
             left: reach_palm(flat, cup, (forward + r * 0.55).normalized(), -0.62, r),
         };
@@ -550,6 +554,7 @@ fn short_hold(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, cup: Option<Vec3>,
         two: false,
         chest: 0.0,
         head: 0.0,
+        pitch: 0.0,
         right: reach_palm(f, grip, forward, 0.65, -side),
         left: match cup {
             Some(c) => reach_palm(f, c, (forward + side * 0.55).normalized(), -0.65, side),
@@ -606,6 +611,9 @@ pub fn arms_now(blend: &mut StanceBlend, h: Holding, aside: f32, rise: f32, dt: 
     let mut to = stance(h);
     to.arms.chest = chest;
     to.arms.head = head;
+    let far = aside.abs();
+    let keep = 1.0 - ((far - 2.0) / 0.9).max(0.0).min(1.0);
+    to.arms.pitch = rise.max(-0.55).min(0.65) * keep * keep * (3.0 - 2.0 * keep);
     // a blow is not eased: it is out by the third step
     let quick = if striking(&h) { (0.65 + h.swung * 12.0).min(1.0) } else { 0.0 };
     (h, blend.step(to, dt, snap, quick))
@@ -849,6 +857,38 @@ fn flame(b: &mut Batch, from: usize, forward: Vec3) {
     let n = (Vec3::new(0.0, 0.5, 0.0) - forward).normalized();
     for t in from..b.normals.len() {
         b.normals[t] = n;
+    }
+}
+
+pub const FLASH_LIFE: f64 = 0.05; // seconds a flash at a muzzle is seen, ...
+pub const GLOW_LIFE: f64 = 0.16; // ... and its light on what is round it, which fades slowly so that a burst does not flicker
+
+// A shot's flash, for both who play and who do not. What it is beside the star built here, a soft glow and its light, is worldvk's shotdraw.rs.
+#[derive(Clone, Copy)]
+pub struct MuzzleFlash {
+    pub weapon: u8,
+    pub at: [f64; 3],  // the muzzle, in game units
+    pub forward: Vec3, // the barrel's way, a unit vector in the renderer's (x, up, y)
+    pub age: f64,      // seconds since the shot
+    pub sights: bool,  // the player looks down the sights, or from where he stands: it must not hide what is aimed at
+}
+
+impl MuzzleFlash {
+    // How wide it is, in the gun's own units.
+    pub fn size(&self) -> f32 {
+        match self.weapon {
+            weapon::PISTOL => 2.0,
+            weapon::SMG | weapon::REVOLVER => 2.3,
+            weapon::SAWN_OFF => 4.0,
+            _ => 3.2,
+        }
+    }
+
+    pub fn build(&self, ox: f64, oy: f64, out: &mut Batch) {
+        if self.age < FLASH_LIFE {
+            let at = Vec3::new(((self.at[0] - ox) * 0.01) as f32, (self.at[2] * 0.01) as f32, ((self.at[1] - oy) * 0.01) as f32);
+            build_flash(out, at, self.forward, self.size() * if self.sights { 0.6 } else { 1.0 });
+        }
     }
 }
 

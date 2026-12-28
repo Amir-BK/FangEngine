@@ -765,19 +765,34 @@ impl<'a> Draw<'a> {
                 };
                 let low = foot - 0.2;
                 let up = |a: f64| (z + high + a * tilt).max(level + 0.6).min(level + 8.0);
-                let lump = if mat == MAT_PLASTER { 0.6 } else { 1.0 };
-                let p = [
-                    corner(self, -1.0, -1.0, low),
-                    corner(self, 1.0, -1.0, low),
-                    corner(self, 1.0, 1.0, low),
-                    corner(self, -1.0, 1.0, low),
-                    corner(self, -lump, -lump, up(-1.0)),
-                    corner(self, lump, -lump * 0.7, up(1.0)),
-                    corner(self, lump * 0.5, lump, up(0.6)),
-                    corner(self, -lump * 0.8, lump * 0.6, up(-0.4)),
-                ];
                 self.b.mat = if outdoors { mat } else { mat | MAT_INDOOR };
-                self.hexa(p, col);
+                if mat == MAT_PLASTER {
+                    // irregular 4-face pyramid grounded at foot - 0.2 (fewer tris and less boxy than a hexahedron)
+                    let base = [
+                        corner(self, -1.0, -0.8, low),
+                        corner(self, 1.0, -0.6, low),
+                        corner(self, 0.2, 1.0, low),
+                    ];
+                    let apex = corner(self, (r(self, 6) - 0.5) * 0.4, (r(self, 7) - 0.5) * 0.4, up(0.5));
+                    let inside = (base[0] + base[1] + base[2] + apex) * 0.25;
+                    for i in 0..3 {
+                        tri_pts(self.b, base[i], base[(i + 1) % 3], apex, inside, col);
+                    }
+                    tri_pts(self.b, base[0], base[2], base[1], inside, col);
+                } else {
+                    let lump = 1.0;
+                    let p = [
+                        corner(self, -1.0, -1.0, low),
+                        corner(self, 1.0, -1.0, low),
+                        corner(self, 1.0, 1.0, low),
+                        corner(self, -1.0, 1.0, low),
+                        corner(self, -lump, -lump, up(-1.0)),
+                        corner(self, lump, -lump * 0.7, up(1.0)),
+                        corner(self, lump * 0.5, lump, up(0.6)),
+                        corner(self, -lump * 0.8, lump * 0.6, up(-0.4)),
+                    ];
+                    self.hexa(p, col);
+                }
             }
         }
     }
@@ -994,6 +1009,39 @@ fn cut_back(b: &mut Batch, tris: usize, verts: usize) {
     b.normals.truncate(tris);
 }
 
+// Analytical estimate of triangles `Draw::wall` would emit at `lod`, avoiding repeated trial builds.
+fn estimate_tris(w: &Wall, edges: &[Edge], lod: usize) -> usize {
+    let long: f64 = if lod <= 1 { 1.0 } else if lod == 2 { 2.2 } else { 7.0 };
+    let mut est = 0usize;
+    for e in edges.iter() {
+        let len = (e.to - e.from).max(0.0);
+        let segs = if w.stuff == breaking::SIDING && e.upright {
+            (len / (BOARD * if lod < 2 { 1.0 } else { long.round() })).ceil()
+        } else if w.stuff == breaking::BRICK {
+            (len / ((if e.upright { COURSE } else { HALF_BRICK * 2.0 }) * long)).ceil()
+        } else {
+            (len / (8.5 * long)).ceil()
+        };
+        let per_seg = if w.stuff == breaking::PARTITION { 18.0 } else { 10.0 };
+        est += (segs * per_seg) as usize;
+        if lod < 3 {
+            if w.stuff == breaking::RENDER {
+                est += (len / (8.0 * long) * 2.0) as usize;
+            } else if w.stuff == breaking::SIDING && lod < 2 && !e.upright {
+                est += 20;
+            } else if (w.stuff == breaking::CONCRETE || w.stuff == breaking::PARTITION) && lod < 2 {
+                est += (len / (12.0 * long) * 10.0) as usize;
+            }
+        }
+    }
+    if lod < 3 {
+        let floor_len: f64 = edges.iter().filter(|e| !e.upright).map(|e| e.to - e.from).sum();
+        let every = if lod == 0 { 1.0 } else if lod == 1 { 2.0 } else { 4.0 };
+        est += (floor_len * 0.5 / (9.0 * every) * 10.0) as usize;
+    }
+    est
+}
+
 // What stands into the holes of a house's walls. `fr` is the house's frame relative to the chunk.
 pub(crate) fn add(b: &mut Batch, fr: &Frame, h: &HouseWalk, plan: &HousePlan, pal: &Pal) {
     if h.holes.is_empty() {
@@ -1014,18 +1062,22 @@ pub(crate) fn add(b: &mut Batch, fr: &Frame, h: &HouseWalk, plan: &HousePlan, pa
     b.grain = GRAIN_NONE;
     let mut d = Draw { b: b, fr: fr, h: h, pal: pal, plan: plan, outer: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, core: core_colour(pal, wall_mat), lot: (h.spec.lcx.round() as i32, h.spec.lcy.round() as i32) };
     for (w, edges, long) in walls.iter() {
-        // each wall its share of the house's triangles, by the length of its edges, and drawn as coarsely as that asks
+        // each wall its share of the house's triangles, by the length of its edges, picked analytically before building
         let cap = if w.pieces <= CAR_PIECES { WALL_MOST } else { LARGE_MOST };
         let most = ((HOUSE_MOST as f64 * long / f64::max(around, 1.0)) as usize).min(cap);
-        let need = (long * PER_UNIT) as usize;
-        let from = if need <= most * 2 { 0 } else if need <= most * 4 { 2 } else { 3 };
-        let (tris, verts) = (d.b.colors.len(), d.b.positions.len());
-        for lod in from..4 {
-            cut_back(d.b, tris, verts);
-            d.wall(w, edges, lod, most);
-            if d.b.colors.len() - tris <= most {
+        let mut chosen = 3usize;
+        for lod in 0..4 {
+            if estimate_tris(w, edges, lod) <= most {
+                chosen = lod;
                 break;
             }
+        }
+        let _ = PER_UNIT;
+        let (tris, verts) = (d.b.colors.len(), d.b.positions.len());
+        d.wall(w, edges, chosen, most);
+        if d.b.colors.len() - tris > most && chosen < 3 {
+            cut_back(d.b, tris, verts);
+            d.wall(w, edges, chosen + 1, most);
         }
     }
     // (never more, however a house is made)

@@ -1,0 +1,29 @@
+# Being shot at, to judge by ear (docs/design/audio.md): a burst fired elsewhere from near by, then somebody who fires past the camera from 60, 150 and 300 m, single
+# rounds that go by at known distances, and one among trees. The crack of the round comes first, then the gun. Film it with sound.
+origin 0 0
+time 16:30
+weather clear
+length 52
+person ann at 833 169 face 180 gun ak level elite tough
+shot 0 to 6 at 819 165 up 1.7 look ann lens 40
+at 1.5 ann fire 833 229 for 0.5
+shot 6 to 13 at 773 165 up 1.7 look ann lens 85
+at 7.5 ann fire 773 166.5 for 0.5
+at 10.2 ann fire 773 163.5 for 0.5
+shot 13 to 20 at 683 161 up 1.7 look ann lens 200
+at 14.5 ann fire 683 162.5 for 0.5
+at 17.2 ann fire 683 159.5 for 0.5
+shot 20 to 27 at 533 161 up 1.7 look ann lens 400
+at 21.5 ann fire 533 162.5 for 0.5
+at 24.2 ann fire 533 159.5 for 0.5
+shot 27 to 41 at 833 169 up 1.7 look 633 129 up 6 to 633 209 up 6 lens 28
+at 28.00 do shot rifle 150 2
+at 31.00 do shot rifle 400 2
+at 34.50 do shot rifle 400 -15
+at 38.00 do shot pistol 60 1
+shot 41 to 52 at -1356 1025 up 1.7 look -1156 985 up 6 to -1156 1065 up 6 lens 28
+at 42.00 do shot rifle 150 3
+at 45.50 do shot ak 200 2
+at 45.60 do shot ak 200 -3
+at 45.71 do shot ak 200 5
+at 45.82 do shot ak 200 -1

@@ -115,6 +115,9 @@ fn doors(g: &Game) -> u64 {
         }
     }
     crate::survive_raise::mix(&g.world.blocks.plans, &mut m);
+    if let Some(s) = g.survival.as_ref() {
+        crate::survive_mend::mix(&s.raise.lost, &mut m);
+    }
     // (nothing where no tree has been felled)
     for l in g.world.logs.list.iter() {
         m.long(l.x);

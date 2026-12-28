@@ -455,7 +455,7 @@ pub struct Survival {
     pieces_seen: u32, // World::pieces_changed whose furniture the zombies have been moved out of
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
     let dz = b[2] - a[2];
@@ -626,6 +626,7 @@ impl Survival {
     pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, boats: Option<&Boats>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
         let dt = (input.dt as f64).max(0.0).min(MAX_DT);
         self.events.clear();
+        self.fight.sent.clear();
         let pressed = input.keys & !self.prev_keys;
         let clicked = input.buttons & !self.prev_buttons;
         self.prev_keys = input.keys;
@@ -840,6 +841,7 @@ impl Survival {
         self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
         self.blast_step(&s, world, out);
         self.blaze_step(&s, world);
+        self.warn_step(s.dt, world);
         self.toss.unseen();
         self.door = None;
         self.loot_keep(world, dt);

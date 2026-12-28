@@ -584,6 +584,7 @@ impl World {
             let mut l = self.cut_through(o, *way, up);
             (l.burnt, l.crown, l.crown_r) = (true, l.high, 0.0);
             logs.push(l);
+            crate::world::unplace(&mut e, o.x, o.y);
             e.removals.push(edits::Removal { kind: edits::TREE, x: o.x, y: o.y, r: 1.5, line: 0 });
         }
         let chunk = |v: f64| (v / 1000.0).floor() as i32;

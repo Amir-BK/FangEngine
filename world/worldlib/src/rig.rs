@@ -175,6 +175,17 @@ pub fn look_round(skel: &Skeleton, pose: &mut Pose, chest: f32, head: f32) {
     }
 }
 
+// Distributes vertical look pitch (radians, up positive) smoothly across neck and head without disturbing arm/shoulder framing.
+pub fn look_pitch(skel: &Skeleton, pose: &mut Pose, pitch: f32) {
+    let p = pitch.max(-0.55).min(0.65);
+    if p.abs() < 0.001 {
+        return;
+    }
+    // Model space: rotation about +X leans forward (down), so looking UP uses -p.
+    turn(skel, pose, NECK, about(X, -p * 0.42));
+    turn(skel, pose, HEAD, about(X, -p * 0.58));
+}
+
 // The hips, the trunk and the head of a key, `w` of it; the feet are the caller's (motion.rs).
 pub fn brace(skel: &Skeleton, pose: &mut Pose, k: &Key, w: f32) {
     turn(skel, pose, 0, about(Y, k.hips * w));

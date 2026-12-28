@@ -12,7 +12,7 @@ use crate::sys::*;
 
 pub const MOST_PUFFS: usize = 2000; // a frame
 pub(super) const VEIL: f32 = 0.12; // in a frame with puffs, what the alpha is short of 1 tells of their cover up to here, and of a glow beyond
-const BURNS: f32 = 0.45; // how strongly a flame glows
+const BURNS: f32 = 0.54; // how strongly a flame glows
 
 pub struct PuffBuffer {
     pub buf: [u64; FRAMES],
@@ -31,8 +31,12 @@ impl PuffBuffer {
 // The middle of a puff and how far it reaches from there.
 fn ball(p: &Puff) -> (Vec3, f32) {
     if p.wide < 0.0 {
-        let high = p.own[0];
-        (Vec3::new(p.at[0], p.at[1] + 0.5 * high, p.at[2]), (-p.wide * 1.5).max(0.7 * high))
+        if p.own[2] > 0.5 {
+            (Vec3::new(p.at[0], p.at[1], p.at[2]), -p.wide)
+        } else {
+            let high = p.own[0];
+            (Vec3::new(p.at[0], p.at[1] + 0.5 * high, p.at[2]), (-p.wide * 1.65).max(0.90 * high))
+        }
     } else {
         (Vec3::new(p.at[0], p.at[1], p.at[2]), p.wide * 1.5)
     }
@@ -68,7 +72,19 @@ impl Gpu {
             return false;
         }
         let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
-        puffs.sort_by_key(|p| u32::MAX - (ball(p).0 - eye).length_sq().to_bits());
+        let has_smoke = puffs.iter().any(|p| p.wide >= 0.0);
+        let has_flame = puffs.iter().any(|p| p.wide < 0.0);
+        if has_smoke && has_flame {
+            // Quantized 0.75 m depth bands when both kinds are present to reduce interleaved blend-constant draw splits.
+            puffs.sort_by_key(|p| {
+                let b = ball(p).0 - eye;
+                let band = (b.length_sq().sqrt() * 4.0) as u32;
+                let kind = if p.wide < 0.0 { 1u32 } else { 0u32 };
+                (u32::MAX - band, kind)
+            });
+        } else {
+            puffs.sort_by_key(|p| u32::MAX - (ball(p).0 - eye).length_sq().to_bits());
+        }
         let mut seen = std::mem::take(&mut self.puffs.sorted);
         seen.clear();
         for p in puffs.iter() {

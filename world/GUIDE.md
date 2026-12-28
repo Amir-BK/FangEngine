@@ -87,7 +87,7 @@ outside the process, best of three:
 The golden check and the benchmark's JavaScript side import the original game's sources, so they
 only run with access to that repository (`--root`). The Rattle side needs nothing from it.
 
-The figure is a man or a woman built in code and dressed (`outfit`, `pack` and `hat` in the console, or the settings menu), on a 22-bone skeleton. The clip is chosen
+The figure is a man or a woman built in code and dressed (`outfit`, `pack` and `hat` in the console, or the settings menu), on a 22-bone animation skeleton extended with 13 procedural bones for dynamic hair, brim, drawstrings, eyelids and brows. The clip is chosen
 from ground speed and its playback rate follows the speed, so planted feet do not slide at steady speeds.
 
 Skeleton and animations: Universal Animation Library (Standard) by Quaternius
@@ -97,7 +97,7 @@ generated table (`worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`);
 
 Controls outside survival, on foot: up or W runs, down or S steps back, A/D or Q/E step
 aside (the figure keeps facing ahead), left/right turn the camera, Shift walks, Space
-sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
+sprints, X close-up, `.` swaps over-the-shoulder side, C switches to free-fly, - and + change the view distance, Enter next seed.
 Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space goes fast.
 
 ## Organic towns
@@ -418,7 +418,7 @@ distance.)
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
 **Zombies want in.** A crowd round the house you are in spreads over its doors, windows and holes, those behind push, and what gives way calls the others there. If every way in is well barred they beat through wood in half a minute and plaster in a minute; brick stops all but brutes, concrete everybody.
 They beat down garden fences too, and their beating brings others from nearby.
-In arcade a horde or a night's pack that finds you indoors **lays siege**: they gather, try the doors, then storm the house up to three times, with a lull between to mend things in. Hold out and a supply crate comes down.
+In arcade a horde or a night's pack that finds you indoors, in a house you built too, **lays siege**: they gather, try the doors, then storm the house up to three times, with a lull between to mend things in. Hold out and a supply crate comes down.
 **A felled tree falls**, away from your blow, so get out of its way: it kills the zombies under it, costs you more than half your health, and goes through fences and the top of a wooden wall. The log stays where it comes
 down. You and the zombies clamber over it slowly, cars do not get past, and it stops low shots. Its wood is in the log: chop it up length by length. A tall one often breaks where it strikes the ground or a roof.
 On a house a tall tree breaks the wall under it and tears the roof open, down into the rooms, and then it rains in; a small house may come down under it, and a brick one hardly ever. What goes up on a roof opens it too.
@@ -430,21 +430,22 @@ what is left is a black shell. Stopping dead from more than some 50 km/h hurts y
 **Some things go up.** Hold **G** to see where a grenade, a pipe bomb or a fire bottle will land, and let go to throw it (a tap throws at once); the wheel takes the next kind in the bag, the right button puts it back. A demolition charge is laid the same way, on a wall too, and a gas bottle set down: shoot it
 when somebody stands beside it. A grenade opens a wooden wall but none of brick, a charge tears a wide hole into either, and four of them, two at each end, bring a house down. Grenades lie in barracks and police stations and on dead soldiers, charges in an airfield's store, gas bottles in kitchens and behind shops; a pipe bomb is
 made at a table from scrap, tape and shells, and zombies run to it (not in Hardcore, where all of these are rarer). Petrol pumps go up when they are shot, and in Arcade a car does, five seconds after it catches fire. Whatever goes up is heard very far.
-`FANG_REDUCE_FLASHES=1` takes the flash away and keeps the picture still.
+`FANG_REDUCE_FLASHES=1` takes the flash away and keeps the picture still; a gun's shot then has a small star at its muzzle that lights nothing.
 **Fire spreads** (not in the battle royales). What a fire bottle, burning petrol, an explosion of gas or petrol, a burning car or a campfire a metre away sets alight burns on, and lights what is beside it: fences, hedges, trees, logs, sheds, your own cubes, crates and boards, and
 houses, room by room and from one to the next, faster and farther with the wind. A wooden house is all in flames after two minutes, comes down after a little over three and goes on burning in its rubble; of a brick one only the inside burns. Smoke fills the rooms and chokes who stands upright
 in it: sneak, or get out. **E** with a bottle or canteen of water puts out what burns before you, and rain puts out what is under the open sky. Zombies that burn carry the fire on, and others come to see what burns.
 
 **Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
-wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. At something broken of a house you built yourself, **T** mends that instead (below). Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
 What you build stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
 **Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row of BUILD beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
 a beam behind the door, and costs nothing; T again takes the plan back. **E** brings the wood, nails, scrap and tape you have, and holding it hammers, which is heard. Holding E at a finished piece takes it down again. For a door's beam use **B** instead: held it builds, pressed it puts the
 beam in place, and E lifts it. Where a door was beaten down, hold **B** in the doorway to board it up. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
-**A house of your own** (single player): press **T** in the open, or click Floor, Wall, Doorway or Window wall beside the open bag. A see-through piece shows where it goes; the left button plans it, the wheel changes the piece, the right button drops a plan, and **T** ends planning. Then **E** brings the
-materials and, held, builds: studs first, then planks, and a door in a doorway. **T** at a wall plans metal on it, at a window wall boards. **E** opens and shuts your door, **B** bars it from inside. Zombies walk in where it is open, and beat on the weakest place where it is not. To take a piece down, press **T**
-away from it, as if to plan another, and then hold the right button on it. It burns as any wooden house does, but for walls with metal on them, and a blast opens it. There are no roofs yet.
+**A house of your own** (single player): press **T** in the open, or click Floor, Wall, Doorway, Window wall, Stairs or Roof beside the open bag. A see-through piece shows where it goes; the left button plans it, the wheel changes the piece, the right button drops a plan, and **T** ends planning. Then **E** brings the
+materials and, held, builds: studs first, then planks, and a door in a doorway. **T** at a wall plans metal on it, at a window wall boards. In arcade **T** is for mending only: at a broken piece, or at the hole it left, it plans the piece as it was, and **E** puts it back, also in your next life and when you start the game again, even if nothing is left of the house. **E** opens and shuts your door, **B** bars it from inside. Zombies walk in where it is open, and beat on the weakest place where it is not. To take a piece down, press **T**
+away from it, as if to plan another, and then hold the right button on it. Whatever rested on it falls and breaks, so begin at the top. When zombies or fire are at the last walls that hold up a floor or the roof, the screen warns you while you are inside; when you break them yourself it does not. It burns as any wooden house does, but for walls with metal on them, and a blast opens it.
+Look up while planning and a floor or roof goes on top of the walls, nearer the higher you look. Stairs need four tiles in a row, and bring the floor tile at their top with them: keep **E** held. Under a roof with walls all round you are indoors, and it stays dry. Mind the walls below: when nothing holds a floor up any more it comes down, and zombies who cannot reach you upstairs see to that.
 **A camp:** the list beside the open bag (**I**) also has a storage crate, a rain barrel, a campfire, spikes, a workbench and a work light. Click one, then **E** brings what it takes and, held, builds it. **E** opens the crate, which keeps what you put in it even after you die, and drinks from the
 barrel, which fills when it rains, or fills an empty bottle or canteen there. Hold **B** to take one down again. A fire is seen from afar at night, by zombies too.
 "Blueprint Building" in the menu (Audio & HUD) or `FANG_BLUEPRINT_BUILD=0` turns building off.

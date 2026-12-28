@@ -883,7 +883,7 @@ fn axes(c: &mut Check, p: &Place) {
     survival_mut(&mut g).loot.ground.clear();
     let i = g.world.doors.forts.len() - 1;
     let f = g.world.doors.forts[i];
-    g.world.doors.holes.push(worldlib::breakwall::WallHole { lot_x: f.lot_x, lot_y: f.lot_y, cut: f.cut, left: 0.0 });
+    g.world.doors.push_hole(worldlib::breakwall::WallHole { lot_x: f.lot_x, lot_y: f.lot_y, cut: f.cut, left: 0.0 });
     let s = g.survival.as_mut().unwrap();
     s.forts_fall(&mut g.world);
     c.line(g.world.doors.forts.is_empty() && count(&g, item::WOOD) == 3 && count(&g, item::NAILS) == 6, "with the window gone its boards lie on the floor, all of them");

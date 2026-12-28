@@ -582,7 +582,8 @@ impl Weather {
             }
             let x = (game.ox * 0.01 + (cam.x + rel.x) as f64) * 100.0;
             let y = (game.oy * 0.01 + (cam.z + rel.z) as f64) * 100.0;
-            if !self.roofs.is_empty() && sheltered(&self.roofs, &self.leaks, x, y, ((cam.y + rel.y) as f64) * 100.0) {
+            let z = ((cam.y + rel.y) as f64) * 100.0;
+            if (!self.roofs.is_empty() && sheltered(&self.roofs, &self.leaks, x, y, z)) || game.world.blocks.covered(x, y, z) {
                 continue;
             }
             let here = cam + rel;

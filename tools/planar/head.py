@@ -24,7 +24,7 @@ F=[ # region, tone, corners
  (S,1.0,'glab root nr bri'),(S,1.04,'root bridge nb nr'),(S,1.06,'bridge tip nt nb'),(S,.99,'nr nb ns'),(S,.98,'nb nt nw nc'),(S,.98,'nb nc ns'),
  (S,.86,'tip sept nn nt'),(S,.84,'nt nn nw'),(S,.80,'sept phil nn'),(S,.82,'nn phil q1'),(S,.86,'nw nn q1'),(S,.97,'nc nw q1'),
  # round the eye
- (S,.93,'bri nr u0'),(S,.90,'bri u0 u1 brm'),(S,.90,'brm u1 u2'),(S,.92,'brm u2 u3 bro'),(S,.95,'bro u3 temb'),
+ (S,.93,'bri nr u0'),(S,.86,'bri u0 u1 brm'),(S,.86,'brm u1 u2'),(S,.88,'brm u2 u3 bro'),(S,.93,'bro u3 temb'),
  (S,.97,'u0 nr ei'),(S,.99,'u0 ei eu1 u1'),(S,1.0,'u1 eu1 eu2 u2'),(S,.97,'u2 eu2 eo u3'),
  (S,.95,'nr ns ei'),(S,.93,'ei ns l1 el1'),(S,.94,'el1 l1 l2 el2'),(S,.94,'el2 l2 l3 eo'),(S,.96,'eo l3 u3'),
  (S,.97,'u3 l3 zyg temb'),
@@ -38,7 +38,7 @@ F=[ # region, tone, corners
  (L,.90,'lipt seam lm lp'),(L,.90,'lp lm mc'),(L,1.05,'seam lipb lb lm'),(L,1.05,'lm lb mc'),
  (B,.92,'lipb dent lb'),(B,.95,'lb dent cs'),(B,.97,'lb cs q2 mc'),(B,1.02,'dent chin cs'),
  (B,.98,'q2 cs jm'),(B,.92,'chin chinb cb cs'),(B,.92,'cs cb jmb jm'),(B,.90,'jm jmb jawb jawc'),
- (S,.88,'chinb throat cb'),(S,.88,'cb throat jmb'),(S,.88,'jmb throat thr jawb'),(S,.9,'throat thrb thr'),
+ (S,.82,'chinb throat cb'),(S,.82,'cb throat jmb'),(S,.84,'jmb throat thr jawb'),(S,.86,'throat thrb thr'),
  # behind
  (S,.96,'earf earm bs sid'),(S,.94,'earm ns1 bs'),(S,.94,'earm jawc jawb ns1'),(S,.94,'sid bs ts sidt'),(S,.94,'crown sidt ts tb'),(S,.94,'bs bb ts'),(S,.94,'ts bb bm tb'),
  (S,.94,'bs ns1 nb1 bb'),(S,.94,'bb nb1 nm bm'),(S,.92,'ns1 jawb nk1'),(S,.92,'jawb thr nk1'),(S,.92,'ns1 nk1 nk2 nb1'),(S,.92,'nb1 nk2 nk3 nm'),
@@ -122,6 +122,11 @@ def polys(V=V,F=F,line=BROW):
     for i in range(3):
         d=lambda j,s: up[j]+np.array((0,s*w[j],.10))
         P.append(('lash',1,[d(i,-.35),d(i+1,-.35),d(i+1,.75),d(i,.75)],out))
+    # retractable upper eyelid shutter tucked inside the upper eye ridge when open; moves down with Eyelid bone on blink
+    for i in range(3):
+        lo0=up[i]+np.array((0,-.06,.02)); lo1=up[i+1]+np.array((0,-.06,.02))
+        hi0=up[i]+np.array((0,1.22,-.18)); hi1=up[i+1]+np.array((0,1.22,-.18))
+        P.append(('eyelid',.96,[lo0,lo1,hi1,hi0],out))
     # the brow: a bar with an upper and a front plane
     for i in range(2):
         (p,a),(q,b)=line[i],line[i+1]; p,q=np.array(p),np.array(q)

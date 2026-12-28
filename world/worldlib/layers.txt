@@ -8,12 +8,12 @@
 
 # Shapes, colours, numbers and models that know of no world.
 layer base
-angles bikemodel boatmodel body cam carbody carmodel chute clock cyrillic digest drivetrain feet gfx homing obstacle oldarms olditems people provisions reuse rigdata seeds shapes skies upkeep cardents letters mats planar planardata settle stagepath
+angles bikemodel boatmodel body cam carbody carmodel chute clock cyrillic digest drivetrain feet gfx hair homing obstacle oldarms olditems people provisions reuse rigdata seeds shapes skies upkeep cardents letters mats planar planardata settle stagepath
 waves windsock zombie_pose
 
 # What the seed has, as geometry and as what stops one: ground, plants, roads, towns, buildings and their rooms. One piece for now: its modules use each other in circles.
 layer world
-chunk collide manyeyes world
+chunk collide hearing manyeyes world
 bridge deck eztree falls farbuildings fardetail farforest farhouses farmap farroads felled floors foliage groundcover grove hedge logdraw logfly logs logwalk scatter
 breakwall civic civicrooms clutter doors doorways flats furniture housechange housewalk indoors interior ladders oldbase oldcivic oldfurniture wallart oldtrade pieces premises ragged roofcut roofs roomlight roompaint roomuse ruindraw ruins soot spots stairlooks stairs wreck
 airbase airfield barn bunker carbox fishers landing landmarks lighthouse lodge memorial nightlights outposts parkedcars parks paving port port_cargo port_crane portside
@@ -30,11 +30,11 @@ bikepose bikes boats boatshown cardrive cars convoy crashing fleet fleetair flee
 
 # The survival game's rules: what one carries, zombies, people who are not players, loot. The step on foot is here because it asks what lies in the houses.
 layer survival
-animal beast blocks cellways deer fox frames horde invwin onslaught rabbit shelves splinters stagefile standin throng walker wildlife
+animal beast blocks cellways deer fox frames gables horde invwin onslaught posecache rabbit shelves splinters stagefile standin storeys throng walker wildlife
 survive survive_bag survive_blast survive_blaze survive_break survive_build survive_camp survive_collapse survive_course survive_craft survive_crash survive_crate survive_debris survive_director survive_doors survive_fight survive_fire
 survive_fit survive_foes survive_fortify survive_harm survive_haunt survive_held survive_hide survive_loot survive_lying survive_night survive_notes survive_npccome survive_npcday
-survive_npceyes survive_npchands survive_npcs survive_npcways survive_plough survive_raise survive_rooms survive_rounds survive_sights survive_signal survive_sill survive_stalk survive_steady
-survive_timber survive_window survive_within
+survive_npceyes survive_npchands survive_npcs survive_npcways survive_ownsiege survive_plough survive_mend survive_raise survive_rooms survive_rounds survive_sights survive_signal survive_sill survive_stalk survive_steady
+survive_timber survive_warn survive_window survive_within
 
 # The game that puts it all together, its keys, its sounds, and the editor.
 layer game

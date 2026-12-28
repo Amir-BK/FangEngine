@@ -220,11 +220,18 @@ pub struct World {
     pub interiors_built: u32,
     pub house_tris_built: u32, // triangles of house interiors made by chunk builds
     pub edits: Edits,      // the edit file's (worldgen::edits); `cache.edits` has them only in the world they are for
+    defer_edits: u32,      // nesting depth of deferred/batched edit updates
+    edits_dirty: bool,     // edits were appended while deferred
     pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world asks `touched` since the number it has
     pub pieces_changed: u32, // goes up whenever a change while playing is one of furniture lines (change_edits)
     log: Vec<(u32, [f64; 4])>, // the rectangles each of those changes reaches, with the number it made
     house_log: Vec<(u32, [f64; 4])>, // and those of them that a line of a house reaches
     made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
+}
+
+// A tree that the editor has set there is felled for good: a removal takes only what the seed has grown.
+pub(crate) fn unplace(e: &mut edits::Edits, x: f64, y: f64) {
+    e.places.retain(|p| p.kind != edits::TREE || (p.x - x).abs() > 0.01 || (p.y - y).abs() > 0.01);
 }
 
 impl World {
@@ -239,7 +246,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_from: INNER_R, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_from: INNER_R, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), defer_edits: 0, edits_dirty: false, edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -353,9 +360,32 @@ impl World {
         }
     }
 
+    // Defers `change_edits` calls from `break_things` until the matching `flush_edits`, so a blast/plough/fire diffs once per step.
+    pub fn begin_edits(&mut self) {
+        self.defer_edits = self.defer_edits.saturating_add(1);
+    }
+
+    pub fn flush_edits(&mut self) {
+        if self.defer_edits > 0 {
+            self.defer_edits -= 1;
+        }
+        if self.defer_edits == 0 && self.edits_dirty {
+            self.force_flush_edits();
+        }
+    }
+
+    pub(crate) fn force_flush_edits(&mut self) {
+        if self.edits_dirty {
+            self.edits_dirty = false;
+            let e = self.edits.clone();
+            self.change_edits_in(e, None);
+        }
+    }
+
     // The edits of a file (or Edits::none()); every chunk is dropped.
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
+        self.edits_dirty = false;
         self.logs.clear();
         self.ruins.clear();
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
@@ -476,14 +506,12 @@ impl World {
                 k += 1;
             }
         }
-        let mut k = 0;
-        while k < self.doors.holes.len() {
-            let (x, y) = (self.doors.holes[k].lot_x, self.doors.holes[k].lot_y);
-            if change.renamed(self, x, y) {
-                self.doors.holes.remove(k);
-            } else {
-                k += 1;
-            }
+        let mut holes = std::mem::replace(&mut self.doors.holes, Vec::new());
+        let before = holes.len();
+        holes.retain(|h| !change.renamed(self, h.lot_x, h.lot_y));
+        self.doors.holes = holes;
+        if self.doors.holes.len() != before {
+            self.doors.rebuild_hole_index();
         }
         let mut k = 0;
         while k < self.doors.roofs.len() {
@@ -573,9 +601,39 @@ impl World {
         if at.len() * BREAKS.len() > self.changes_left() {
             return false;
         }
+        if self.defer_edits > 0 {
+            if self.edits.is_empty() {
+                self.edits.world.clear();
+                for i in 0..self.seed.len {
+                    self.edits.world.push(self.seed.name[i] as char);
+                }
+                self.edits.organic = self.organic;
+            }
+            for i in 0..at.len() {
+                if at[i].2 == KIND_TRUNK {
+                    unplace(&mut self.edits, at[i].0, at[i].1);
+                    self.edits.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
+                    continue;
+                }
+                let kinds = self.breaks_by(at[i]);
+                for k in 0..kinds.len() {
+                    self.edits.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: if kinds[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
+                }
+            }
+            let chunk = |v: f64| (v / 1000.0).floor() as i32;
+            for i in 0..self.slots.len() {
+                let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+                if live && at.iter().any(|p| (chunk(p.0) - cx).abs() <= 2 && (chunk(p.1) - cy).abs() <= 2) {
+                    self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && o.kind == p.2));
+                }
+            }
+            self.edits_dirty = true;
+            return true;
+        }
         let mut e = self.own_edits();
         for i in 0..at.len() {
             if at[i].2 == KIND_TRUNK {
+                unplace(&mut e, at[i].0, at[i].1);
                 e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
                 continue;
             }
@@ -1578,7 +1636,7 @@ impl World {
             }
         }
         if self.blocks.any() {
-            let t = self.blocks.enter(p, q, grow).0;
+            let t = self.blocks.view(p, q, grow);
             way.free = way.free.min(t);
             way.tight = way.tight.min(t);
         }
@@ -1645,6 +1703,19 @@ impl World {
         found
     }
 
+    // How many of the open houses have their middle within `far` of (x, y).
+    pub fn houses_within(&self, x: f64, y: f64, far: f64) -> usize {
+        let mut n = 0;
+        for idx in 0..self.open_slots.len() {
+            for h in self.slots[self.open_slots[idx]].open.iter() {
+                if (h.cx - x) * (h.cx - x) + (h.cy - y) * (h.cy - y) < far * far {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     // The same for the outer doorways alone, which shut behind a figure well inside (HouseWalk::enter_doors).
     pub fn house_door(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
         let mut best = 1.0f64;
@@ -1665,6 +1736,9 @@ impl World {
 
     // Is (x, y, z) indoors in an open house?
     pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
+        if self.blocks.indoors(x, y, z) {
+            return true; // (a room the player built: storeys.rs)
+        }
         if !self.houses {
             return false;
         }
