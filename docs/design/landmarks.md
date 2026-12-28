@@ -44,7 +44,7 @@ cannot row under them. They lie 34 to 40 units above the water, because a boat l
 |---|---|---|
 | `tower.rs`, `transmitter.rs` | the lattice, its yard; the hall | 57, 70–74 |
 | `survive_signal.rs`, `sounds/radio.patch` | the signal, the switch, the long night | |
-| `statuepark.rs`, `statuepark_figures.rs`, `statuepark_poses.rs`, `statuepark_hall.rs`, `memorial.rs` | the park; its figures; the hall and mound; the statue | |
+| `statuepark.rs`, `statuepark_stairs.rs`, `statuepark_trees.rs`, `statuepark_figures.rs`, `statuepark_poses.rs`, `statuepark_reliefs.rs`, `statuepark_hall.rs`, `memorial.rs` | the park; its stairs; its trees; its figures; its walls' reliefs; the hall and mound; the statue | |
 | `port.rs`, `portside.rs` | the harbour street, crane, quay; the four houses | 50–53, 75–79 |
 | `ship.rs`, `lighthouse.rs` | the wreck; the light | 58, 85–89; 59, 80–84 |
 | `fishers.rs`, `sheds.rs` | nets, racks, boats; smokehouse and boat sheds | 54, 55, 90–94 |
@@ -134,10 +134,14 @@ the statue's end), each a slope of `PARK_BANK` = 460 units below the next, over 
   The sentry is that mesh only in near chunks (some 1,600 vertices more in the basin's); from afar he is seven tapered limbs in the same pose.
 - The flame is the one thing that has a light of its own besides the tower (`daylight.rs`, `park_flame`): it flickers slowly and shallowly.
 - Wreaths, fallen leaves in the corners, one figure without its head, a tent somebody pitched in the hall's shelter.
-- **Built** in `statuepark.rs` (gate, avenue, square, walls, pool, stairs, paving, poplars), `statuepark_figures.rs` and `statuepark_hall.rs` (hall, mound).
+- **Built** in `statuepark.rs` (gate, avenue, square, walls, pool, paving), `statuepark_stairs.rs`, `statuepark_trees.rs`, `statuepark_figures.rs` and `statuepark_hall.rs` (hall, mound).
   Paving and treads are cut on the triangles of the ground's mesh and mark `Chunk::lift`, so one stands on what one sees and no grass grows through.
-  Nothing wild grows in the whole rectangle of the park (`Places::cleared`); the poplars are its own, a trunk and a spindle of leaves, not the towns' trees.
+  Nothing wild grows in the whole rectangle of the park (`Places::cleared`); the poplars are planted in rows,
+  but they are the forest's own trees (`grove.rs`) with a poplar's outline, one list for the chunks and the distant view (`statuepark_trees.rs`); without the forest's look a plain spindle.
   `survivalcheck places` walks from the gate to the statue and back on two seeds, without jumping.
+- **The stairs** are laid, not draped (`statuepark_stairs.rs`): steps of at most 16 cm, level from side to side, a landing half way, a paved floor above and below,
+  balustrades. The ground's mesh has a node every 3 m and lies askew to the park, so it is left out under them (`less_ground`), and `World::base` asks the flight
+  (`Chunk::ways`) before the mesh. Anything else that must be level on a slope can be made the same way. They are in the world's stamp (`walker.rs`).
 - **Left out or other than planned:** the mound has a straight stair, not a winding path; the hall is not `MAT_INDOOR` (in the dead power that would be
   nearly black), it is dark by its tones and the roof's shadow; the pool reflects the sky and is green mostly by its weed.
 
