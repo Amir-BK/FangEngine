@@ -331,12 +331,11 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 **Otherwise than planned above**
 
 - Stairs bear 24 in all, not 16, as they are two pieces.
-- What has lost its support falls at once. The plan asks for no full simulation of collapse: this is the two-tile rule, asked again whenever a piece goes.
+- What has lost its support falls at once, without a warning or a delay (Yoav, 2026-12-28). The plan asks for no full simulation of collapse: this is the two-tile rule, asked again whenever a piece goes.
 
 **Open questions**
 
 - Should a pitched roof be able to end in a gable? So far it slopes to all sides.
-- When the last wall below that holds up an upper floor is gone, should the floor hold on for a while, as a warning to who stands on it? Now it falls at once.
 - Should a horde lay siege to a house of one's own (`destruction.md`, "Sieges")? So far it does so only to town houses; to a built one it comes as it did before.
 
 **Not there**
