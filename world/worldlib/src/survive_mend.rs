@@ -83,8 +83,12 @@ impl Survival {
     // What was broken before, in another life or an earlier game, in a world whose pieces stand again. What makes no sense is passed over.
     pub(crate) fn mend_again(&mut self, blocks: &Blocks, broken: &Vec<Built>) {
         for b in broken.iter() {
+            // (asked first: the number of a cube has no kind)
+            if !b.framed() {
+                continue;
+            }
             let (kind, count) = (kind_of(b), stage_of(b));
-            if !b.framed() || count == 0 || count > if kind == DOORWAY { HUNG } else { framing::stages(kind) } {
+            if count == 0 || count > if kind == DOORWAY { HUNG } else { framing::stages(kind) } {
                 continue;
             }
             self.mend_note(b, 0);
