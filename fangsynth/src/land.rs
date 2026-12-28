@@ -6,7 +6,7 @@
 
 use fang::math::{exp2, TWO_PI};
 
-use crate::tail::{Fade, Tail, FADES, HOP, SILENT};
+use crate::tail::{Fade, Tail, FADES, LATE, SILENT};
 use crate::{BLOCK, RATE};
 
 const LOG2_E: f32 = 1.44269504;
@@ -61,7 +61,7 @@ const LIFT_REST: f32 = 1.8;
 const FADE: f32 = 0.18; // seconds from one look to the next
 
 const LINE: usize = 1 << 17; // samples: the longest echo is within 2.9 s
-const PULSES: usize = 14;
+const PULSES: usize = 20;
 const ROUGH: f32 = 0.0055; // seconds over which a wall spreads an echo: none is smooth
 const EASE: f32 = 0.35; // seconds in which the place changes round one who walks
 const STILL: f32 = 1.0e-6; // what is fainter than this is nothing
@@ -118,7 +118,7 @@ impl Rough {
             n = n.wrapping_mul(1664525).wrapping_add(1013904223);
             let t = ((i as f32) + ((n >> 16) as f32) / 65536.0) / (PULSES as f32);
             r.late[i] = if i == 0 { 0 } else { ((t * ROUGH * (RATE as f32)) as usize).min(255) };
-            r.gain[i] = exp2(-3.5 * t) * (if (n >> 9) & 1 == 0 || i == 0 { 1.0 } else { -1.0 });
+            r.gain[i] = exp2(-2.0 * t) * (if (n >> 9) & 1 == 0 || i == 0 { 1.0 } else { -1.0 });
             sum += r.gain[i] * r.gain[i];
         }
         for i in 0..PULSES {
@@ -177,8 +177,8 @@ impl Played {
         p.turn();
         // `damp` says how much sooner the highs are gone (fangecho's `sum_up`), and those are its rays' high band, about 4 kHz
         let share = (fang::math::log2(sane(t.damp, 520.0, 11000.0) / 500.0) / 4.585).max(0.05).min(0.99);
-        let half = 4000.0 / (1.0 / (share * share) - 1.0);
-        p.rest = Fade { loud: LIFT_REST * sane(t.rest, 0.0, 9.0).sqrt(), after: sane(t.after, 0.0, 1.0) - (HOP as f32) / (RATE as f32), long: sane(t.long, 0.08, 4.0), half: half.max(60.0), hz: 9000.0 };
+        let half = 4000.0 / (1.0 / (share * share) - 1.0).sqrt();
+        p.rest = Fade { loud: LIFT_REST * sane(t.rest, 0.0, 9.0).sqrt(), after: sane(t.after, 0.0, 1.0) - (LATE as f32) / (RATE as f32), long: sane(t.long, 0.08, 4.0), half: half.max(60.0), hz: 9000.0 };
         p
     }
 

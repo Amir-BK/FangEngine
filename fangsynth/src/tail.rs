@@ -6,10 +6,12 @@ use fang::math::{cos, exp2, sin, TWO_PI};
 
 use crate::{BLOCK, RATE};
 
-const N: usize = 1024; // samples of a transform: one piece and as much again
-pub const HOP: usize = N / 2; // samples of a piece. What comes back is this much late at least
-const HALF: usize = HOP + 1;
-const PIECES: usize = 344; // 4 s
+const N: usize = 1024; // samples of a transform
+const HOP: usize = 448; // samples of a piece
+const EDGE: usize = 64; // samples: fading each pitch by itself smears a piece by about this much either way, which must not spill over its ends
+pub const LATE: usize = HOP + EDGE; // what comes back is this much late at least
+const HALF: usize = N / 2 + 1;
+const PIECES: usize = 394; // 4 s
 const BANDS: usize = 24;
 const GONE: f32 = 2.0e-5; // a share of the loudest: what is fainter is left out
 
@@ -19,7 +21,7 @@ pub struct Fade {
     pub loud: f32,  // beside what is sent in, all of it together, however long it is
     pub after: f32, // seconds
     pub long: f32,  // seconds until the lows are 60 dB down
-    pub half: f32,  // Hz: this fades in half the time, and what is higher sooner still
+    pub half: f32,  // Hz: this fades in half the time, what is higher much sooner (with the square, as air has it)
     pub hz: f32,    // what is left of the pitch at the start
 }
 
@@ -46,7 +48,7 @@ pub struct Tail {
     at: usize,      // how far both are
     work: Wave,
     sum: [Wave; 2],
-    first: [usize; BANDS + 1], // the bins of a band
+    first: [usize; BANDS + 1], // the bins of a band. How loud it is goes in a straight line from its first to the next one's: a step would click
 }
 
 impl Tail {
@@ -136,7 +138,7 @@ impl Tail {
     // Takes a block and gives the next pairs of what comes back.
     pub fn step(&mut self, sent: &[f32; BLOCK], fades: &[Fade; FADES], to: &mut [f32; 2 * BLOCK]) {
         for i in 0..BLOCK {
-            self.sent[HOP + self.at + i] = sent[i];
+            self.sent[N - HOP + self.at + i] = sent[i];
             to[2 * i] = self.out[2 * (self.at + i)];
             to[2 * i + 1] = self.out[2 * (self.at + i) + 1];
         }
@@ -155,7 +157,7 @@ impl Tail {
             self.work.re[i] = v;
             self.work.im[i] = 0.0;
         }
-        for i in 0..HOP {
+        for i in 0..N - HOP {
             self.sent[i] = self.sent[HOP + i];
         }
         self.newest = (self.newest + 1) % PIECES;
@@ -175,8 +177,8 @@ impl Tail {
             }
         }
         // how loud each band of each fade is now, and what of it is left a piece later
-        let mut loud = [[0.0f32; BANDS]; FADES];
-        let mut keep = [[0.0f32; BANDS]; FADES];
+        let mut loud = [[0.0f32; BANDS + 1]; FADES];
+        let mut keep = [[0.0f32; BANDS + 1]; FADES];
         let mut begins = [0usize; FADES];
         let mut most = 0.0f32;
         let piece = (HOP as f32) / (RATE as f32);
@@ -188,15 +190,15 @@ impl Tail {
             let long = w.long.max(0.05);
             begins[f] = ((w.after / piece - 0.5).max(0.0) as usize).min(PIECES);
             let whole = w.loud * (13.815511 / (long * (RATE as f32))).sqrt();
-            for b in 0..BANDS {
-                let hz = 0.5 * ((self.first[b] + self.first[b + 1]) as f32) * (RATE as f32) / (N as f32);
+            for b in 0..=BANDS {
+                let hz = (self.first[b] as f32) * (RATE as f32) / (N as f32);
                 loud[f][b] = whole / (1.0 + (hz / w.hz) * (hz / w.hz)).sqrt();
-                keep[f][b] = exp2(-9.965784 * piece * (1.0 + hz / w.half) / long);
+                keep[f][b] = exp2(-9.965784 * piece * (1.0 + (hz / w.half) * (hz / w.half)) / long);
             }
             most = most.max(loud[f][0]);
         }
         for p in 0..PIECES {
-            let mut now = [0.0f32; BANDS];
+            let mut now = [0.0f32; BANDS + 1];
             let mut bands = 0;
             let mut more = false;
             for f in 0..FADES {
@@ -207,7 +209,7 @@ impl Tail {
                 if p < begins[f] {
                     continue;
                 }
-                for b in 0..BANDS {
+                for b in 0..=BANDS {
                     now[b] += loud[f][b];
                     loud[f][b] *= keep[f][b];
                 }
@@ -225,8 +227,9 @@ impl Tail {
                 continue;
             }
             for b in 0..bands {
-                let g = now[b];
                 let (lo, hi) = (self.first[b], self.first[b + 1]);
+                let g = now[b];
+                let more = (now[b + 1] - g) / ((hi - lo) as f32);
                 let xr = &self.came.re[from * HALF + lo..from * HALF + hi];
                 let xi = &self.came.im[from * HALF + lo..from * HALF + hi];
                 for side in 0..2 {
@@ -234,6 +237,7 @@ impl Tail {
                     let ni = &self.noise[side].im[p * HALF + lo..p * HALF + hi];
                     let s = &mut self.sum[side];
                     for k in 0..hi - lo {
+                        let g = g + more * (k as f32);
                         s.re[lo + k] += g * (xr[k] * nr[k] - xi[k] * ni[k]);
                         s.im[lo + k] += g * (xr[k] * ni[k] + xi[k] * nr[k]);
                     }
@@ -243,7 +247,7 @@ impl Tail {
         // Back: left as the real part, right as the imaginary one. (The transform once more, with the two changed over, is the way back.)
         for k in 0..HALF {
             let (lr, li, rr, ri) = (self.sum[0].re[k], self.sum[0].im[k], self.sum[1].re[k], self.sum[1].im[k]);
-            let ends = k == 0 || k == HOP;
+            let ends = k == 0 || k == N / 2;
             self.work.im[k] = if ends { lr } else { lr - ri };
             self.work.re[k] = if ends { rr } else { li + rr };
             if !ends {
@@ -253,8 +257,8 @@ impl Tail {
         }
         self.transform();
         for i in 0..HOP {
-            self.out[2 * i] = self.work.im[HOP + i] / (N as f32);
-            self.out[2 * i + 1] = self.work.re[HOP + i] / (N as f32);
+            self.out[2 * i] = self.work.im[N - LATE + i] / (N as f32);
+            self.out[2 * i + 1] = self.work.re[N - LATE + i] / (N as f32);
         }
     }
 
