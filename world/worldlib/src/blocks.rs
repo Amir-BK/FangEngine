@@ -604,6 +604,11 @@ impl Blocks {
         which.map(|i| (best, i))
     }
 
+    // Is there still a piece at that place?
+    pub fn stands_at(&self, at: [f64; 3]) -> bool {
+        self.pick(at[0] - 1.0, at[0] + 1.0, at[1] - 1.0, at[1] + 1.0).into_iter().any(|i| self.list[i].x == at[0] && self.list[i].y == at[1] && self.list[i].z == at[2])
+    }
+
     // Nobody gets through a wall in one step, however fast: where one who would go from p to q is held up, if a wall is between.
     pub fn hold(&self, p: (f64, f64), q: (f64, f64), z: f64) -> Option<(f64, f64)> {
         let (t, _i) = self.barrier(p, q, z, 0.0)?;

@@ -13,6 +13,7 @@ use fang::rng::Rng;
 use survival::blast;
 use survival::blaze;
 use survival::building;
+use survival::framing;
 use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
 use survival::senses::{self, Brain, Mind};
@@ -194,6 +195,7 @@ pub struct Zombie {
     pub way_t: f64,     // and how long it still keeps it
     pub bash: Bash,     // the door it is beating on
     pub kept: f64,      // for how long what the player built has kept it from somebody
+    pub back: f64,      // so far behind where it stands it is drawn: its head and arms strike what it is at and do not come through
     pub rung: u8,       // GROUNDED, GOES_UP, GOES_DOWN, ALOFT or THROUGH
     pub sill: Sill,     // the window it climbs through
     pub pathed: bool,   // it finds its way round the furniture of the house it is in (survive_rooms.rs)
@@ -203,6 +205,14 @@ pub struct Zombie {
 }
 
 impl Zombie {
+    // Where it is drawn, from where it stands.
+    fn set_back(&self) -> (f64, f64) {
+        if !self.alive() || self.knock > 0.0 || self.climbs() || self.in_window() {
+            return (0.0, 0.0);
+        }
+        (sin(self.yaw) as f64 * self.back, cos(self.yaw) as f64 * self.back)
+    }
+
     pub fn alive(&self) -> bool {
         self.down < 0.0
     }
@@ -269,7 +279,7 @@ pub(crate) fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, sp
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, rung: GROUNDED, sill: Sill::none(), pathed: false, anim: Anim::none(), after: 0, siege: Place::none() }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, back: 0.0, rung: GROUNDED, sill: Sill::none(), pathed: false, anim: Anim::none(), after: 0, siege: Place::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -933,6 +943,27 @@ pub(crate) fn turned(yaw: f32, want: f32, most: f32) -> f32 {
 
 pub(crate) fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).sqrt()
+}
+
+// How far back it is drawn from where it stands: at a shut door, and at a wall that somebody built, by how near that is.
+fn foe_back(world: &World, z: &Zombie) -> f64 {
+    let scale = foe::def(z.kind).scale;
+    let mut back = if z.bash.pressed > 0.0 { DOOR_BACK * scale } else { 0.0 };
+    let far = if z.act == Move::Free { ARMS } else { ARMS_BITE } * scale;
+    if let Some((t, i)) = world.blocks.barrier((z.x, z.y), (z.x - sin(z.yaw) as f64 * far, z.y - cos(z.yaw) as f64 * far), z.z, HANDS * scale) {
+        // (between the posts of a bare frame they do reach through)
+        if framing::stage_of(world.blocks.list[i].kind) > 1 {
+            back = back.max((1.0 - t) * far);
+        }
+    }
+    if back > 0.0 {
+        // (and not into what is behind it)
+        let (r, long) = (wall_radius(z.kind), back + 1.0);
+        if let Some((t, _i)) = world.blocks.barrier((z.x, z.y), (z.x + sin(z.yaw) as f64 * long, z.y + cos(z.yaw) as f64 * long), z.z, r * 0.9) {
+            back = back.min(t * long);
+        }
+    }
+    back
 }
 
 // The radius a zombie takes to walls and trees: less than its body, as in the crowd of the onslaught, so that it fits a door.
@@ -4132,6 +4163,9 @@ impl Survival {
             }
             z.yaw = turned(z.yaw, want, TURN * dt as f32);
         }
+        let want = foe_back(world, &z);
+        let ease = if z.act == Move::Free { DOOR_EASE } else { DOOR_EASE * 3.0 } * dt;
+        z.back += (want - z.back).max(-ease).min(ease);
         self.foes.list[i] = z;
     }
 
@@ -4627,6 +4661,9 @@ const RUSH_FROM: f64 = 190.0; // it begins one from as far as this
 const RUSH_TO: f64 = 640.0; // to this
 const LONGEST_HUNT: f64 = 120.0; // seconds: whom the director sends knows for so long at most
 const DOOR_BACK: f64 = 17.0; // game units
+const ARMS: f64 = 50.0; // so far before it one reaches as it strikes,
+const ARMS_BITE: f64 = 64.0; // and as it bites,
+const HANDS: f64 = 6.0; // so far to either side
 const DOOR_EASE: f64 = 50.0; // units a second
 
 impl Foes {
@@ -4838,7 +4875,8 @@ impl Foes {
                     own = (k + 1) as u8;
                 }
             }
-            return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose as u16, id: z.id, doll: 0, own: own };
+            let back = z.set_back();
+            return Figure { x: z.x + back.0, y: z.y + back.1, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose as u16, id: z.id, doll: 0, own: own };
         }
         self.plain_figure(z)
     }
@@ -4898,12 +4936,10 @@ impl Foes {
             }
         }
         // at a shut door it is drawn a little back, so that the head and the arms strike it and do not come through
-        let mut back = 0.0;
-        if z.bash.pressed > 0.0 && z.alive() && z.knock <= 0.0 {
-            back = (z.bash.pressed * DOOR_EASE).min(DOOR_BACK) * def.scale;
+        if z.back > 0.0 && z.alive() && z.knock <= 0.0 {
             lean *= 0.5;
         }
-        let (bx, by) = (sin(z.yaw) as f64 * back, cos(z.yaw) as f64 * back);
+        let (bx, by) = z.set_back();
         Figure { x: z.x + bx, y: z.y + by, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0, own: 0 }
     }
 

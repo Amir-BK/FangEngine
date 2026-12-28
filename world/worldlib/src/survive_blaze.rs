@@ -38,6 +38,9 @@ const POOLS: f64 = 0.5; // seconds between two times that burning petrol warms w
 const ENDS: usize = 4; // things that are used up in one step; the others burn a step longer
 const WALLS: f64 = 2.0; // seconds between two times that a house loses what has burnt through: its chunk is made again for it
 const GLASS: f64 = 10.0; // seconds after which the windows of a part burst
+const EMBERS: f64 = 5.0; // seconds what has come down burns on where it lies,
+const EMBERS_HIGH: f64 = 12.0; // so high,
+const FALLS: f64 = 260.0; // and units a second it falls
 const FEET: f64 = 30.0; // so far over or under a thing's height a place is still beside it
 const LITTER: f64 = 20.0; // so far out of a tree's crown its needles and twigs lie
 const CROWN: f64 = 140.0; // no crown is wider than this with them
@@ -600,6 +603,7 @@ impl Survival {
         self.blaze_warms(s.dt, wind, rain);
         self.blaze_sparks(world, s.dt, wind, rain);
         self.blaze_catches(world, rain);
+        self.blaze_falls(world, s.dt);
         self.blaze_ends(world);
         self.blaze_trees(world, s.dt);
         self.blaze_walls(world, s.dt);
@@ -981,6 +985,19 @@ impl Survival {
                 self.blaze.trees.push(self.blaze.clock);
             }
             self.event(EventKind::Catches, p.at[0], p.at[1], p.at[2] + p.high * 0.5, p.stuff() as f64);
+        }
+    }
+
+    // A piece of a house of one's own that comes down takes its fire along: that does not hang where the piece was, but burns out on the ground.
+    fn blaze_falls(&mut self, world: &World, dt: f64) {
+        self.blaze.parts.retain(|p| !matches!(p.what, What::Block { .. }) || p.alight() || world.blocks.stands_at(p.at));
+        for p in self.blaze.parts.iter_mut() {
+            if !matches!(p.what, What::Block { .. }) || p.age >= p.lasts || world.blocks.stands_at(p.at) {
+                continue;
+            }
+            p.lasts = p.lasts.min(p.age + EMBERS);
+            p.high = p.high.min(EMBERS_HIGH);
+            p.at[2] = (p.at[2] - FALLS * dt).max(world.footing(p.at[0], p.at[1])).min(p.at[2]);
         }
     }
 

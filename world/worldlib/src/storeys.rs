@@ -436,8 +436,13 @@ impl World {
         nearest(all, x, y, &|b| kind_of(b) == FLOOR && (b.top() - z).abs() < off && gap(b, x, y) < 2.0)
     }
 
+    // Is this a panel of a roof with no floor of the house under it?
+    pub(crate) fn stands_out(&self, b: &Built) -> bool {
+        kind_of(b) == ROOF && self.blocks.frame_or_plan(b.x, b.y, b.z - HIGH - DECK, true, None, &|o| kind_of(o) == FLOOR).is_none()
+    }
+
     // The tile of a floor or a roof at the height z for the point q: the one it is over, or else the nearest beside it, one that can be there
-    // before others.
+    // before others, and of a roof one over the house before one that stands out from it: from below one cannot tell them apart well.
     fn lid(&self, kind: u8, g: &Grid, q: (f64, f64), z: f64) -> Built {
         let mut b = blank(kind);
         b.ux = g.way().0;
@@ -449,14 +454,20 @@ impl World {
         let (cu, cv) = ((u / SIDE).round() * SIDE, (v / SIDE).round() * SIDE);
         let mut best = 1.0e9;
         let mut out = b;
-        for (du, dv) in [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-            let (tu, tv) = (cu + du * SIDE, cv + dv * SIDE);
+        // (for a roof two tiles each way: one that is planned already is no reason to go outside)
+        let wide = if kind == ROOF { 2i32 } else { 1 };
+        for n in 0..(2 * wide + 1) * (2 * wide + 1) {
+            let (du, dv) = (n % (2 * wide + 1) - wide, n / (2 * wide + 1) - wide);
+            if kind != ROOF && du != 0 && dv != 0 {
+                continue;
+            }
+            let (tu, tv) = (cu + du as f64 * SIDE, cv + dv as f64 * SIDE);
             let p = g.world(tu, tv);
             b.x = p.0;
             b.y = p.1;
             let taken = self.blocks.frame_or_plan(b.x, b.y, z, true, None, &|o| framing::covers(kind_of(o))).is_some();
             let can = !taken && self.storeys_against(&b).is_empty();
-            let d = ((tu - u) * (tu - u) + (tv - v) * (tv - v)).sqrt() + if can { 0.0 } else { SIDE * 3.0 };
+            let d = ((tu - u) * (tu - u) + (tv - v) * (tv - v)).sqrt() + if can { 0.0 } else { SIDE * 3.0 } + if self.stands_out(&b) { SIDE * 2.5 } else { 0.0 };
             if d < best {
                 best = d;
                 out = b;

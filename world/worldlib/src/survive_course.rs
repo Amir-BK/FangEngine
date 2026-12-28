@@ -15,7 +15,7 @@ use crate::digest::Mix;
 use crate::housewalk::{to_local, to_world, HouseWalk};
 use crate::obstacle::Obstacle;
 use crate::survive::{Aim, EventKind, Step, Survival};
-use crate::survive_director::BROKEN_HEALTH;
+use crate::survive_director::{AFTER_SIEGE, BROKEN_HEALTH};
 use crate::survive_foes::{house_at, open_house};
 use crate::survive_ownsiege::{OwnHouse, Target};
 use crate::town::HouseSpec;
@@ -723,6 +723,7 @@ impl Survival {
         if thanks {
             // (better if none of them got into the house)
             self.thanks(world, if c.got_in { BROKEN_HEALTH } else { 2.0 * BROKEN_HEALTH });
+            self.director.rest = AFTER_SIEGE;
         }
         if end != End::Left {
             self.send_away(c);

@@ -504,18 +504,52 @@ fn ablaze(c: &mut Check, x: f64, y: f64) {
     let s = g.survival.as_mut().unwrap();
     s.warm(&g.world, [x - 40.0, y - 60.0, z + 2.0], 20.0, 10.0);
     let (mut hangs, mut upstairs, mut gone) = (0, false, 0);
+    let (mut before, mut alone): (Vec<(f64, f64)>, usize) = (Vec::new(), 0);
     for t in 0..240 {
         stand_at(&mut g, away[0], away[1], away[2], -1.0, 0.0);
         survival_mut(&mut g).blaze.held = Some(([0.0, 0.0], 0.0)); // no wind, no rain
         calm(&mut g, 0, 0, 0.0, 60);
         hangs = hangs.max(g.world.unborne().len());
         upstairs = upstairs || survival(&g).blaze.parts.iter().any(|p| p.alight() && p.at[2] > z + STOREY - 1.0);
+        // flames where a piece was that has come down: for no longer than they take to the ground
+        let high: Vec<(f64, f64)> = survival(&g).blaze.parts.iter().filter(|p| p.alight() && p.at[2] > z + 12.0 && !g.world.blocks.stands_at(p.at)).map(|p| (p.at[0], p.at[1])).collect();
+        alone += high.iter().filter(|q| before.contains(q)).count();
+        before = high;
         if g.world.blocks.list.is_empty() {
             gone = t + 1;
             break;
         }
     }
     c.line(gone > 20 && upstairs && hangs == 0, &format!("fire at one wall takes the whole house of {} pieces in {} s, upstairs too, and never leaves one in the air ({} left, {} hung)", n, gone, g.world.blocks.list.len(), hangs));
+    c.line(alone == 0, &format!("nor its flames ({})", alone));
+}
+
+// Whoever plans a roof from before the house gets it over the house first, from wherever and wherever he looks.
+fn roof_first(c: &mut Check, x: f64, y: f64) {
+    let (mut beside, mut all) = (0, 0);
+    for k in 0..12 {
+        let mut g = start();
+        let _ = hut(&mut g, x, y, 2, HUNG, 0);
+        let z = door(&g).z;
+        let a = (k as f32) * 0.5236;
+        let (ux, uy) = (cos(a) as f64, sin(a) as f64);
+        let level = g.world.footing(x + ux * 118.0, y + uy * 118.0);
+        stand_at(&mut g, x + ux * 118.0, y + uy * 118.0, level, -ux, -uy);
+        survival_mut(&mut g).raise_begin(ROOF);
+        for n in 0..4 {
+            let tilt = 0.12 - 0.08 * (n as f32);
+            calm(&mut g, 0, 0, tilt, 6);
+            let spot = match survival(&g).building.spot {
+                Some(s) if s.why.is_empty() => s.block,
+                _ => continue,
+            };
+            all += 1;
+            beside += ((spot.x - x).abs() > 41.0 || (spot.y - y).abs() > 41.0 || (spot.z - z - HIGH).abs() > 1.0) as i32;
+            calm(&mut g, 0, BUTTON_LEFT, tilt, 1);
+            calm(&mut g, 0, 0, tilt, 2);
+        }
+    }
+    c.line(all > 30 && beside == 0, &format!("a roof is planned over the house first, not beside it ({} of {} beside)", beside, all));
 }
 
 // The stairs and the roof under a trunk, a grenade and an aeroplane: a trunk lies on their slope, both halves of the stairs take the same of a
@@ -680,6 +714,7 @@ pub fn run(c: &mut Check) {
     };
     climbing(c, &mut g, x, y);
     by_hand(c, x, y);
+    roof_first(c, x, y);
     refused(c, &mut g, x, y);
     falling(c, &mut g, x, y);
     within(c, &mut g, x, y);

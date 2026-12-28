@@ -346,3 +346,13 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - T at a window or wall plans boards or metal for that one, as in F3. Who wants to begin a new piece looks elsewhere first. A tester was confused by it.
 - Bots do not go upstairs in built houses.
 - Shared worlds (F5).
+
+### From the play-tests of these houses (2026-12-28)
+
+Six testers built, wrecked and defended them. What changed:
+
+- **A panel of the roof goes over the house first**, not beside it, while there is a tile free within two of where one looks. One beyond the walls can still be planned, and the screen says so: "it stands out beyond the walls". The check: `survivalcheck storeys`.
+- **What is against a plan** stands on a line of its own over it.
+- **A door of one's own** is worked from as far as any other when one looks at it. Whoever stands in it is told so.
+- **No daylight between the boards** of a wall or a door.
+- **The flames of a piece that comes down** fall with it and burn out on the ground within 5 s.
