@@ -55,6 +55,8 @@ fn way(g: &mut Game, p: &Park, to: &[(f64, f64)]) -> f64 {
 
 // From the gate to the statue and back, what holds one out, and what it costs to draw.
 pub fn park(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
+    let t = &p.terraces;
+    println!("      the statue at {:.1} {:.1}, {:.0} up, its park along {:.4} {:.4}; the terraces at {:.0} {:.0} {:.0} {:.0} {:.0}", p.at.x, p.at.y, p.at.z, p.at.ux, p.at.uy, t[0].z, t[1].z, t[2].z, t[3].z, t[4].z);
     // from the gate to the statue's square and back, on the paths, round the water and through the hall
     let up = [(8300.0, 0.0), (7500.0, 0.0), (6700.0, 0.0), (6420.0, 0.0), (6300.0, 260.0), (6000.0, 260.0), (5750.0, 0.0), (5450.0, 0.0), (5300.0, 320.0), (3650.0, 320.0), (3450.0, 0.0), (2900.0, 0.0), (2520.0, 0.0), (2420.0, 100.0), (2200.0, 100.0), (2080.0, 0.0), (1850.0, 0.0), (1400.0, 0.0), (950.0, 0.0)];
     let went = put(g, p.at.at(9100.0, 0.0));
@@ -164,7 +166,6 @@ pub fn elsewhere(c: &mut Check) {
     let found = other.world.cache.laid(&other.world.seed).map(|n| n.places.clone());
     if let Some(places) = found {
         if let Some(p) = &places.park {
-            println!("      {}: the statue at {:.0} {:.0}, its park along {:.3} {:.3}", SEEDS[1], p.at.x, p.at.y, p.at.ux, p.at.uy);
             park(c, &mut other, &places, p);
         }
     }
