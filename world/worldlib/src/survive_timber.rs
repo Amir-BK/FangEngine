@@ -809,9 +809,10 @@ impl Survival {
 
         // and what the player built and set up there
         let there = |x: f64, y: f64, z: f64| z > floor - 30.0 && z < eaves + 60.0 && inside(x, y);
-        for i in (0..world.blocks.list.len()).rev() {
-            let b = world.blocks.list[i];
-            if there(b.x, b.y, b.z) {
+        let built: Vec<[f64; 3]> = world.blocks.list.iter().rev().map(|b| [b.x, b.y, b.z]).filter(|p| there(p[0], p[1], p[2])).collect();
+        for p in built {
+            // (one may have come down with another)
+            if let Some(i) = world.blocks.list.iter().position(|b| b.x == p[0] && b.y == p[1] && b.z == p[2]) {
                 let _ = self.harm(world, Harmed::Block(i), timber::WRECKS, By::Tree);
             }
         }
