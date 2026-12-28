@@ -61,7 +61,7 @@ use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::{Figure, Tracer};
+use worldlib::onslaught::{Figure, Tracer, LOD_DIST};
 use worldlib::ragdoll::Doll;
 use worldlib::zombie_pose::Slot;
 use worldlib::waves;
@@ -654,11 +654,6 @@ impl FarView {
 }
 
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
-// FANG_PLANAR=1: the near zombies are the planar test one (worldlib's planar.rs).
-fn planar_asked() -> bool {
-    env_number("FANG_PLANAR").map_or(false, |n| n > 0)
-}
-
 struct Scene {
     resident: Vec<Resident>,
     resident_live: Vec<usize>, // indices into `resident` with a mesh uploaded
@@ -1305,7 +1300,7 @@ impl Scene {
         let ox = game.ox;
         let oy = game.oy;
         let on = &mut game.onslaught;
-        if on.dressed(0).is_some() {
+        if on.rich() {
             match self.figures.crowd(gpu, on) {
                 Ok((pose, fill)) => {
                     self.t_pose = pose;
@@ -1452,12 +1447,11 @@ fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
     game.ch.set_rich(true);
-    game.onslaught.set_planar(planar_asked());
     if s.look {
         game.onslaught.set_rich(true); // its zombies dressed, as in survival
     }
     game.onslaught.horde_cap = HORDE_CAP;
-    game.onslaught.lod_dist = 5.0;
+    game.onslaught.lod_dist = LOD_DIST;
     game.enable_shared();
     weather::from_env(&mut game, s.look);
     game
@@ -1541,7 +1535,6 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(s) = settings {
         game.ch.set_outfit(s.outfit);
     }
-    game.onslaught.set_planar(planar_asked());
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
         game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
@@ -1549,7 +1542,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.onslaught.set_rich(true);
     }
     game.onslaught.horde_cap = HORDE_CAP;
-    game.onslaught.lod_dist = 5.0;
+    game.onslaught.lod_dist = LOD_DIST;
     if let Ok(v) = std::env::var("FANG_HORDE") {
         if let Ok(n) = v.trim().parse::<usize>() {
             game.onslaught.stress = n.min(5000);

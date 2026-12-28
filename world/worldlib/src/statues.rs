@@ -129,8 +129,20 @@ impl Cast {
     }
 
     fn part(&self, b: &mut Batch, points: &[[i16;8]], faces: &[[u16;6]]) {
-        let base = b.positions.len() as u32;
-        for q in points.iter() {
+        // Stone statues never blink: skip the retractable eyelid shutter (bone 31).
+        // The basin figure emerges from the rock at the waist.
+        let drawn = |f: &[u16;6]| points[f[0] as usize][3] != 31 && (self.pose != GUARD || points[f[0] as usize][1] >= 7000);
+        // Only the points of the faces that are drawn.
+        let mut ids = vec![u32::MAX; points.len()];
+        for f in faces.iter().filter(|f| drawn(f)) {
+            for k in 0..4 {
+                ids[f[k] as usize] = 0;
+            }
+        }
+        for (i, q) in points.iter().enumerate() {
+            if ids[i] != 0 {
+                continue;
+            }
             let p = v(q[0] as f32,q[1] as f32,q[2] as f32)*0.01;
             let bone_name = |idx: i16| -> &'static str {
                 let bi = idx as usize;
@@ -147,19 +159,11 @@ impl Cast {
                 let other = self.joint(p, bone_name(q[4]));
                 placed = placed + (other-placed)*(q[5] as f32/255.0);
             }
-            b.add_vertex(self.at(placed));
+            ids[i] = b.add_vertex(self.at(placed));
         }
-        for f in faces.iter() {
-            // Stone statues never blink: skip the retractable eyelid shutter (bone 31).
-            if points[f[0] as usize][3] == 31 {
-                continue;
-            }
-            // The basin figure emerges from the rock at the waist.
-            if self.pose == GUARD && points[f[0] as usize][1] < 7000 {
-                continue;
-            }
+        for f in faces.iter().filter(|f| drawn(f)) {
             let col = self.tint(f[4],f[5]);
-            let id = |i: usize| base + f[i] as u32;
+            let id = |i: usize| ids[f[i] as usize];
             b.add_tri(id(0),id(1),id(2),col);
             if f[3] != f[0] {
                 b.add_tri(id(0),id(2),id(3),col);

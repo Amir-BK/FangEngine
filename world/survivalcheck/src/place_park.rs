@@ -5,6 +5,7 @@ use worldgen::places::{Park, Places, PARK};
 use worldlib::chunk::LIFT_N;
 use worldlib::game::{Game, SEEDS};
 use worldlib::landmarks;
+use worldlib::statuepark::BASIN;
 
 use crate::harness::{frame, Check};
 use crate::places::{keys, left, put, run_to};
@@ -109,7 +110,7 @@ pub fn park(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
 
 // Vertices of the park by chunk, as near chunks draw it and as it is seen from afar.
 fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
-    let (mut most, mut all, mut others) = (0, 0, 0);
+    let (mut most, mut all, mut others, mut sentry) = (0, 0, 0, 0);
     let mut largest = (0.0, 0.0);
     let (x, y) = p.at.at(4500.0, 0.0);
     let (mx, my) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
@@ -126,7 +127,11 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
             landmarks::add(&mut b, &mut obs, &mut lifts, &hn, places, &g.world.pal, cx, cy, true);
             let (a, o) = p.at.of((cx as f64) * 1000.0 + 500.0, (cy as f64) * 1000.0 + 500.0);
             // (a chunk the pairs can be in may take 6,000 more)
-            if !(a > 3000.0 && a < 6000.0 && o > -200.0 && o < 1300.0) {
+            let q = p.at.at(BASIN[0], 0.0);
+            if (q.0 / 1000.0).floor() as i32 == cx && (q.1 / 1000.0).floor() as i32 == cy {
+                // the sentry is cast from the survivors' own mesh (statues.rs): some 1,600 vertices, in this one chunk and only near
+                sentry = b.positions.len();
+            } else if !(a > 3000.0 && a < 6000.0 && o > -200.0 && o < 1300.0) {
                 others = others.max(b.positions.len());
             }
             if b.positions.len() > most {
@@ -143,8 +148,8 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
             far_all += piece.batch.positions.len();
         }
     }
-    println!("      park: {} vertices, {} at most in a chunk (its middle at a {:.0} o {:.0}), {} away from the pairs; from afar {}, {} at most", all, most, largest.0, largest.1, others, far_all, far);
-    c.line(most <= 10000 && others <= 4400 && far <= 1600, "park: its chunks keep within their budget");
+    println!("      park: {} vertices, {} at most in a chunk (its middle at a {:.0} o {:.0}), {} away from the pairs and the sentry, {} with the sentry; from afar {}, {} at most", all, most, largest.0, largest.1, others, sentry, far_all, far);
+    c.line(most <= 10000 && others <= 4400 && sentry > 0 && sentry <= 6000 && far <= 1600, "park: its chunks keep within their budget");
 }
 
 // The same way on another island's ground.

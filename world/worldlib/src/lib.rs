@@ -145,6 +145,7 @@ mod planardata;
 pub mod people; // the dressed figures of the richer look
 pub mod pieces;
 pub mod premises;
+pub mod posecache; // which posed mesh of the dressed dead a renderer keeps where
 pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;

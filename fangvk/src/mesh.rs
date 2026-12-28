@@ -222,38 +222,53 @@ pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Ve
         let b = v.bone[1] as usize;
         let known = a < nb && b < nb;
         let blended = known && v.weight > 0.0 && a != b;
+        let first = if i < mesh.same.len() { mesh.same[i] as usize } else { i };
+        let need_norm = i == 0 || !same_normal(v, &mesh.verts[i - 1]);
         let mut p = Vec3::ZERO;
         if use_dqs && blended {
-            let w = v.weight;
-            let k = 1.0 - w;
-            let qa = dq_r[a];
-            let da = dq_d[a];
-            let qb = dq_r[b];
-            let db = dq_d[b];
-            let s = if qa.dot(qb) < 0.0 { -w } else { w };
-            let rx = qa.x * k + qb.x * s;
-            let ry = qa.y * k + qb.y * s;
-            let rz = qa.z * k + qb.z * s;
-            let rw = qa.w * k + qb.w * s;
-            let inv_l = 1.0 / (rx * rx + ry * ry + rz * rz + rw * rw).sqrt().max(1.0e-12);
-            let r = Quat::new(rx * inv_l, ry * inv_l, rz * inv_l, rw * inv_l);
-            let d = Quat::new((da.x * k + db.x * s) * inv_l, (da.y * k + db.y * s) * inv_l, (da.z * k + db.z * s) * inv_l, (da.w * k + db.w * s) * inv_l);
-            let tq = d.mul(r.conjugate());
-            let t = Vec3::new(tq.x * 2.0, tq.y * 2.0, tq.z * 2.0);
-            let pm = r.rotate(v.bind_pos) + t;
-            p = model.transform_point(pm);
-            if i == 0 || !same_normal(v, &mesh.verts[i - 1]) {
-                let n = model.transform_dir(r.rotate(v.bind_normal)).normalized();
-                turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+            if first < i && !need_norm {
+                let at = posed[first].pos;
+                p = Vec3::new(at[0], at[1], at[2]);
+            } else {
+                let w = v.weight;
+                let k = 1.0 - w;
+                let qa = dq_r[a];
+                let qb = dq_r[b];
+                let s = if qa.dot(qb) < 0.0 { -w } else { w };
+                let rx = qa.x * k + qb.x * s;
+                let ry = qa.y * k + qb.y * s;
+                let rz = qa.z * k + qb.z * s;
+                let rw = qa.w * k + qb.w * s;
+                let inv_l = 1.0 / (rx * rx + ry * ry + rz * rz + rw * rw).sqrt().max(1.0e-12);
+                let r = Quat::new(rx * inv_l, ry * inv_l, rz * inv_l, rw * inv_l);
+                if first < i {
+                    let at = posed[first].pos;
+                    p = Vec3::new(at[0], at[1], at[2]);
+                } else {
+                    let da = dq_d[a];
+                    let db = dq_d[b];
+                    let d = Quat::new((da.x * k + db.x * s) * inv_l, (da.y * k + db.y * s) * inv_l, (da.z * k + db.z * s) * inv_l, (da.w * k + db.w * s) * inv_l);
+                    let tq = d.mul(r.conjugate());
+                    let t = Vec3::new(tq.x * 2.0, tq.y * 2.0, tq.z * 2.0);
+                    let pm = r.rotate(v.bind_pos) + t;
+                    p = model.transform_point(pm);
+                }
+                if need_norm {
+                    let n = model.transform_dir(r.rotate(v.bind_normal)).normalized();
+                    turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+                }
             }
         } else {
-            if known {
+            if first < i {
+                let at = posed[first].pos;
+                p = Vec3::new(at[0], at[1], at[2]);
+            } else if known {
                 p = scratch[a].transform_point(v.at[0]);
                 if v.weight > 0.0 && a != b {
                     p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
                 }
             }
-            if i == 0 || !same_normal(v, &mesh.verts[i - 1]) {
+            if need_norm {
                 let mut n = Vec3::ZERO;
                 if known {
                     n = scratch[a].transform_dir(v.normal[0]);

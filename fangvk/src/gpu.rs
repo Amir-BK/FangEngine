@@ -203,6 +203,15 @@ struct StagedCopy {
     size: u64,
 }
 
+// See-through glass triangles routed to P_GLASS (glass.frag) when the richer look is active:
+// MAT_CARGLASS (24), or MAT_GLASS (8) with SPLINTERS grain (color.a == 2) and neither MAT_LIT nor MAT_INDOOR.
+fn is_see_through_glass(v: &Vertex) -> bool {
+    let raw = v.normal[3] as u8;
+    let mat = raw & 31;
+    let flags = raw & 96; // MAT_LIT (32) | MAT_INDOOR (64)
+    mat == 24 || (mat == 8 && flags == 0 && v.color[3] == 2)
+}
+
 struct MeshSlot {
     live: bool,
     buffer: u64, // the block's buffer
@@ -210,6 +219,8 @@ struct MeshSlot {
     offset: u64, // where the mesh starts in it
     bytes: u64, // the range it holds (aligned)
     vertices: u32, // 0 for a shape with indices: what draws plain meshes leaves it alone
+    glass_vertices: u32, // see-through glass vertices stored directly after `vertices` (when look.on)
+    glass_center: Vec3, // bounding-box center of those glass vertices (for back-to-front sorting)
     indices: u32, // upload_shape: the corners of its triangles ...
     index_at: u64, // ... and where in the buffer their numbers start (behind its vertices, in the same range)
     center: Vec3, // bounding sphere of the vertices as given (before the draw call's offset)
@@ -326,8 +337,8 @@ pub struct Gpu {
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
-    horde_poses: usize,      // pose regions in the horde buffer (per frame slot when 2 frames in flight)
-    horde_pose_bytes: usize, // size of one region
+    horde_at: Vec<usize>,    // where each pose region starts in the horde buffer's pose section (per frame slot when 2 frames in flight)
+    horde_room: Vec<usize>,  // and its size in bytes
     horde_pose_stride: usize, // distance between slot 0 and slot 1 pose sections (0 when 1 active frame)
     horde_inst_base: usize,  // where the instances start in the buffer
     horde_inst_cap: usize,   // how many instances fit per frame slot
@@ -588,8 +599,8 @@ impl Gpu {
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
-            horde_poses: 0,
-            horde_pose_bytes: 0,
+            horde_at: Vec::new(),
+            horde_room: Vec::new(),
             horde_pose_stride: 0,
             horde_inst_base: 0,
             horde_inst_cap: 0,
@@ -2360,6 +2371,7 @@ impl Gpu {
             self.bound_vb_block = usize::MAX;
             self.look_set_bound = false;
         }
+        self.glass_flush();
     }
 
     // ---- textures and the far pass ---------------------------------------------------------------------------------
@@ -3163,7 +3175,7 @@ impl Gpu {
             }
         }
         let plain = if index.is_empty() { verts.len() as u32 } else { 0 };
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: plain, indices: index.len() as u32, index_at: 0, center: Vec3::ZERO, radius: 0.0 };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: plain, glass_vertices: 0, glass_center: Vec3::ZERO, indices: index.len() as u32, index_at: 0, center: Vec3::ZERO, radius: 0.0 };
         if !verts.is_empty() {
             // bounding sphere: centre of the box, farthest vertex
             let mut lo = Vec3::new(verts[0].pos[0], verts[0].pos[1], verts[0].pos[2]);
@@ -3182,6 +3194,7 @@ impl Gpu {
             }
             slot.center = c;
             slot.radius = m.sqrt();
+            let mut partitioned: Vec<Vertex> = Vec::new();
             let mut bytes = verts.len() * VERTEX_BYTES;
             let mut src = verts.as_ptr() as *const u8;
             let mut both: Vec<u32> = Vec::new(); // the vertices and then the indices
@@ -3192,6 +3205,28 @@ impl Gpu {
                 both.extend_from_slice(index);
                 bytes = both.len() * 4;
                 src = both.as_ptr() as *const u8;
+            } else if self.look.on && verts.len() >= 3 && verts.len() % 3 == 0 && verts.chunks_exact(3).any(|tri| is_see_through_glass(&tri[0])) {
+                let mut glass: Vec<Vertex> = Vec::new();
+                partitioned.reserve(verts.len());
+                for tri in verts.chunks_exact(3) {
+                    if is_see_through_glass(&tri[0]) {
+                        glass.extend_from_slice(tri);
+                    } else {
+                        partitioned.extend_from_slice(tri);
+                    }
+                }
+                let mut glo = Vec3::new(glass[0].pos[0], glass[0].pos[1], glass[0].pos[2]);
+                let mut ghi = glo;
+                for v in glass.iter() {
+                    glo = Vec3::new(glo.x.min(v.pos[0]), glo.y.min(v.pos[1]), glo.z.min(v.pos[2]));
+                    ghi = Vec3::new(ghi.x.max(v.pos[0]), ghi.y.max(v.pos[1]), ghi.z.max(v.pos[2]));
+                }
+                slot.vertices = partitioned.len() as u32;
+                slot.glass_vertices = glass.len() as u32;
+                slot.glass_center = (glo + ghi) * 0.5;
+                partitioned.extend_from_slice(&glass);
+                bytes = partitioned.len() * VERTEX_BYTES;
+                src = partitioned.as_ptr() as *const u8;
             }
             let (block, offset, taken) = self.upload_bytes(src, bytes)?;
             slot.index_at = offset + (verts.len() * VERTEX_BYTES) as u64;
@@ -3521,6 +3556,7 @@ impl Gpu {
         self.meshes[id].buffer = 0;
         self.meshes[id].bytes = 0;
         self.meshes[id].vertices = 0;
+        self.meshes[id].glass_vertices = 0;
         self.meshes[id].indices = 0;
         self.free_slots.push(id);
         if bytes == 0 {
@@ -3889,32 +3925,43 @@ impl Gpu {
 
     // Draws an uploaded mesh translated by `offset`. Meshes outside the view are skipped here. Returns false if it was.
     pub fn draw_mesh(&mut self, id: MeshId, offset: Vec3) -> bool {
-        if !self.in_frame || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
+        if !self.in_frame || id >= self.meshes.len() || !self.meshes[id].live || (self.meshes[id].vertices == 0 && self.meshes[id].glass_vertices == 0) {
             return false;
         }
         let center = self.meshes[id].center + offset;
         let blk = self.meshes[id].block;
-        self.look_cast(self.meshes[id].buffer, blk, self.meshes[id].offset, self.meshes[id].vertices, offset, center, self.meshes[id].radius);
+        let buf = self.meshes[id].buffer;
+        let n = self.meshes[id].vertices;
+        let gn = self.meshes[id].glass_vertices;
+        if n > 0 {
+            self.look_cast(buf, blk, self.meshes[id].offset, n, offset, center, self.meshes[id].radius);
+        }
         if !self.visible(center, self.meshes[id].radius) {
             self.stats.culled += 1;
             return false;
         }
-        let buf = self.meshes[id].buffer;
-        let n = self.meshes[id].vertices;
-        let first_vert = (self.meshes[id].offset / (VERTEX_BYTES as u64)) as u32;
-        self.use_world_pipeline();
-        self.push_frame(offset);
-        if self.bound_vb_block != blk {
-            let offs: [u64; 1] = [0];
-            let bufs: [u64; 1] = [buf];
-            // SAFETY: recording with the scenery pipeline bound; binding the 16 MiB pool block at offset 0
-            unsafe { vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr()) };
-            self.bound_vb_block = blk;
+        if n > 0 {
+            let first_vert = (self.meshes[id].offset / (VERTEX_BYTES as u64)) as u32;
+            self.use_world_pipeline();
+            self.push_frame(offset);
+            if self.bound_vb_block != blk {
+                let offs: [u64; 1] = [0];
+                let bufs: [u64; 1] = [buf];
+                // SAFETY: recording with the scenery pipeline bound; binding the 16 MiB pool block at offset 0
+                unsafe { vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr()) };
+                self.bound_vb_block = blk;
+            }
+            // SAFETY: POOL_ALIGN is a multiple of VERTEX_BYTES (20), so `first_vert` starts the mesh's `n` vertices
+            unsafe { vkCmdDraw(self.cmd, n, 1, first_vert, 0) };
+            self.stats.draws += 1;
+            self.stats.triangles += n / 3;
         }
-        // SAFETY: POOL_ALIGN is a multiple of VERTEX_BYTES (20), so `first_vert` starts the mesh's `n` vertices
-        unsafe { vkCmdDraw(self.cmd, n, 1, first_vert, 0) };
-        self.stats.draws += 1;
-        self.stats.triangles += n / 3;
+        if self.look.on && gn > 0 {
+            let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
+            let dist_sq = (self.meshes[id].glass_center + offset - eye).length_sq();
+            let g_off = self.meshes[id].offset + (n as u64) * (VERTEX_BYTES as u64);
+            self.look.glasses.push(look::GlassDraw { dist_sq: dist_sq, buffer: buf, offset: g_off, verts: gn, translate: offset });
+        }
         true
     }
 
@@ -3929,6 +3976,75 @@ impl Gpu {
     pub fn draw_dynamic(&mut self, verts: &[Vertex]) -> bool {
         if !self.in_frame || verts.is_empty() {
             return false;
+        }
+        if self.look.on && verts.len() >= 3 && verts.len() % 3 == 0 && verts.chunks_exact(3).any(|tri| is_see_through_glass(&tri[0])) {
+            let mut opaque = std::mem::take(&mut self.look.glass_opaque);
+            let mut glass = std::mem::take(&mut self.look.glass_tmp);
+            opaque.clear();
+            glass.clear();
+            for tri in verts.chunks_exact(3) {
+                if is_see_through_glass(&tri[0]) {
+                    glass.extend_from_slice(tri);
+                } else {
+                    opaque.extend_from_slice(tri);
+                }
+            }
+            let op_bytes = opaque.len() * VERTEX_BYTES;
+            let op_aligned = (op_bytes + 15) & !15usize;
+            let gl_bytes = glass.len() * VERTEX_BYTES;
+            let gl_aligned = (gl_bytes + 15) & !15usize;
+            if !self.dyn_ensure_room(op_aligned + gl_aligned) {
+                opaque.clear();
+                glass.clear();
+                self.look.glass_opaque = opaque;
+                self.look.glass_tmp = glass;
+                return false;
+            }
+            if !opaque.is_empty() {
+                // SAFETY: dyn_ensure_room reserved op_aligned + gl_aligned bytes at dyn_cursor
+                unsafe { std::ptr::copy_nonoverlapping(opaque.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), op_bytes) };
+                let mut lo = Vec3::new(opaque[0].pos[0], opaque[0].pos[1], opaque[0].pos[2]);
+                let mut hi = lo;
+                for v in opaque.iter() {
+                    lo = Vec3::new(lo.x.min(v.pos[0]), lo.y.min(v.pos[1]), lo.z.min(v.pos[2]));
+                    hi = Vec3::new(hi.x.max(v.pos[0]), hi.y.max(v.pos[1]), hi.z.max(v.pos[2]));
+                }
+                let c = (lo + hi) * 0.5;
+                self.look_cast(self.dyn_buf, usize::MAX, self.dyn_cursor as u64, opaque.len() as u32, Vec3::ZERO, c, (hi - c).length());
+                self.use_world_pipeline();
+                self.push_frame(Vec3::ZERO);
+                let offs: [u64; 1] = [self.dyn_cursor as u64];
+                let bufs: [u64; 1] = [self.dyn_buf];
+                // SAFETY: recording with the scenery pipeline bound; the opaque vertices were just written at that offset
+                unsafe {
+                    vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+                    vkCmdDraw(self.cmd, opaque.len() as u32, 1, 0, 0);
+                }
+                self.bound_vb_block = usize::MAX;
+                self.dyn_cursor += op_aligned;
+                self.stats.draws += 1;
+                self.stats.triangles += (opaque.len() / 3) as u32;
+            }
+            if !glass.is_empty() {
+                let g_off = self.dyn_cursor;
+                // SAFETY: dyn_ensure_room reserved room for glass right after opaque
+                unsafe { std::ptr::copy_nonoverlapping(glass.as_ptr() as *const u8, self.dyn_ptr.add(g_off), gl_bytes) };
+                let mut glo = Vec3::new(glass[0].pos[0], glass[0].pos[1], glass[0].pos[2]);
+                let mut ghi = glo;
+                for v in glass.iter() {
+                    glo = Vec3::new(glo.x.min(v.pos[0]), glo.y.min(v.pos[1]), glo.z.min(v.pos[2]));
+                    ghi = Vec3::new(ghi.x.max(v.pos[0]), ghi.y.max(v.pos[1]), ghi.z.max(v.pos[2]));
+                }
+                let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
+                let dist_sq = ((glo + ghi) * 0.5 - eye).length_sq();
+                self.look.glasses.push(look::GlassDraw { dist_sq: dist_sq, buffer: self.dyn_buf, offset: g_off as u64, verts: glass.len() as u32, translate: Vec3::ZERO });
+                self.dyn_cursor += gl_aligned;
+            }
+            opaque.clear();
+            glass.clear();
+            self.look.glass_opaque = opaque;
+            self.look.glass_tmp = glass;
+            return true;
         }
         let bytes = verts.len() * VERTEX_BYTES;
         if !self.dyn_ensure_room(bytes) {
@@ -4046,15 +4162,35 @@ impl Gpu {
     // vertices (a posed mesh, see horde_set_pose) and room for `instances` instances per frame, all in one persistently mapped
     // buffer. Nothing is allocated per frame. Asking again for no more than what is reserved does nothing.
     pub fn horde_reserve(&mut self, poses: usize, verts_per_pose: usize, instances: usize) -> Result<(), String> {
+        self.horde_reserve_classes(&[(poses, verts_per_pose)], instances)
+    }
+
+    // The same with regions of more than one size: `(count, verts_per_pose)` for each class. The regions are numbered through the classes in
+    // the order given.
+    pub fn horde_reserve_classes(&mut self, classes: &[(usize, usize)], instances: usize) -> Result<(), String> {
+        let mut at: Vec<usize> = Vec::new();
+        let mut room: Vec<usize> = Vec::new();
+        let mut pose_stride = 0;
+        for c in 0..classes.len() {
+            let pose_bytes = (classes[c].1 * VERTEX_BYTES + 15) & !15usize;
+            for _k in 0..classes[c].0 {
+                at.push(pose_stride);
+                room.push(pose_bytes);
+                pose_stride += pose_bytes;
+            }
+        }
+        let poses = at.len();
         if self.horde_buf != 0 {
-            if poses <= self.horde_poses && verts_per_pose * VERTEX_BYTES <= self.horde_pose_bytes && instances <= self.horde_inst_cap {
+            let mut fits = poses <= self.horde_at.len() && instances <= self.horde_inst_cap;
+            for i in 0..poses {
+                fits = fits && room[i] <= self.horde_room[i];
+            }
+            if fits {
                 return Ok(());
             }
             return Err("the instancing buffer is already reserved, with less room than asked for".to_string());
         }
         let frames = self.active_frames();
-        let pose_bytes = (verts_per_pose * VERTEX_BYTES + 15) & !15usize;
-        let pose_stride = poses * pose_bytes;
         let base = frames * pose_stride;
         let total = base + frames * instances * INSTANCE_BYTES;
         if total == 0 {
@@ -4064,8 +4200,8 @@ impl Gpu {
         self.horde_buf = b;
         self.horde_mem = m;
         self.horde_ptr = self.map(m)?;
-        self.horde_poses = poses;
-        self.horde_pose_bytes = pose_bytes;
+        self.horde_at = at;
+        self.horde_room = room;
         self.horde_pose_stride = if frames == FRAMES { pose_stride } else { 0 };
         self.horde_inst_base = base;
         self.horde_inst_cap = instances;
@@ -4082,7 +4218,7 @@ impl Gpu {
     // may be reading its buffer, has been waited for by then). False if the vertices do not fit the region.
     pub fn horde_set_pose(&mut self, slot: usize, verts: &[Vertex]) -> bool {
         let bytes = verts.len() * VERTEX_BYTES;
-        if self.horde_buf == 0 || slot >= self.horde_poses || bytes > self.horde_pose_bytes {
+        if self.horde_buf == 0 || slot >= self.horde_at.len() || bytes > self.horde_room[slot] {
             return false;
         }
         let fslot = self.frame_slot;
@@ -4094,7 +4230,7 @@ impl Gpu {
                     r2 = d;
                 }
             }
-            let dst = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+            let dst = fslot * self.horde_pose_stride + self.horde_at[slot];
             // SAFETY: the region [dst, dst + bytes) is inside the mapping and `verts` has `bytes` bytes
             unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
         }
@@ -4107,7 +4243,7 @@ impl Gpu {
             let other = 1 - fslot;
             if !self.submitted[other] {
                 if !verts.is_empty() {
-                    let dst = other * self.horde_pose_stride + slot * self.horde_pose_bytes;
+                    let dst = other * self.horde_pose_stride + self.horde_at[slot];
                     // SAFETY: the other slot is idle and inside the mapping
                     unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
                 }
@@ -4134,7 +4270,7 @@ impl Gpu {
 
     // horde_draw with the pipeline that reads the instances: the plain crowd's, or the look's dressed one.
     fn horde_draw_as(&mut self, slot: usize, inst: &[HordeInstance], which: u32) -> bool {
-        if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_poses || inst.is_empty() {
+        if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_at.len() || inst.is_empty() {
             return false;
         }
         let verts = self.horde_verts[slot];
@@ -4146,7 +4282,7 @@ impl Gpu {
             return false;
         }
         let fslot = self.frame_slot;
-        let pose_off = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+        let pose_off = fslot * self.horde_pose_stride + self.horde_at[slot];
         if self.active_frames() == FRAMES && self.horde_pose_slot_gen[fslot][slot] != self.horde_pose_gen[slot] {
             let cache = &self.horde_pose_cache[slot];
             if !cache.is_empty() {
@@ -4222,7 +4358,7 @@ impl Gpu {
     // Copies a batch of tree instances into GPU memory (until release_mesh). `center` and `radius` are a bounding sphere of the trees
     // in the batch's own space (what draw_trees adds its offset to), for culling. Call between frames.
     pub fn upload_trees(&mut self, inst: &[TreeInstance], center: Vec3, radius: f32) -> Result<MeshId, String> {
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, indices: 0, index_at: 0, center: center, radius: radius };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, glass_vertices: 0, glass_center: Vec3::ZERO, indices: 0, index_at: 0, center: center, radius: radius };
         if !inst.is_empty() {
             let bytes = inst.len() * TREE_INSTANCE_BYTES;
             let src = inst.as_ptr() as *const u8;
