@@ -37,24 +37,24 @@ pub const MAX_FLAP_DEFLECTION: f32 = 0.6;
 // Above this engine speed (rpm) the blades are replaced by the disc.
 pub const DISC_RPM: f32 = 1000.0;
 // How much of the disc's own colour is blended over what is behind it (0..255).
-pub const DISC_ALPHA: u8 = 70;
+pub const DISC_ALPHA: u8 = 42;
 
-const WHITE: Color = Color { r: 232, g: 232, b: 224 };
-const BLUE: Color = Color { r: 36, g: 84, b: 150 };
-const BELLY: Color = Color { r: 142, g: 148, b: 156 };
-const SILVER: Color = Color { r: 188, g: 192, b: 198 };
-const WING_TOP: Color = Color { r: 222, g: 224, b: 216 };
-const WING_UNDER: Color = Color { r: 150, g: 156, b: 164 };
-const DARK: Color = Color { r: 44, g: 48, b: 54 };
-const STRUT: Color = Color { r: 70, g: 76, b: 84 };
-const GLASS: Color = Color { r: 38, g: 58, b: 92 };
-const WINDSHIELD: Color = Color { r: 96, g: 132, b: 168 };
-const TYRE: Color = Color { r: 26, g: 26, b: 28 };
-const HUB: Color = Color { r: 176, g: 178, b: 184 };
-const YELLOW: Color = Color { r: 226, g: 190, b: 40 };
-const BLADE: Color = Color { r: 30, g: 30, b: 34 };
-const COWL: Color = Color { r: 70, g: 78, b: 90 };
-const METAL: Color = Color { r: 110, g: 114, b: 120 };
+const WHITE: Color = Color { r: 204, g: 204, b: 196 };
+const BLUE: Color = Color { r: 44, g: 72, b: 108 };
+const BELLY: Color = Color { r: 122, g: 128, b: 134 };
+const SILVER: Color = Color { r: 162, g: 166, b: 170 };
+const WING_TOP: Color = Color { r: 196, g: 198, b: 190 };
+const WING_UNDER: Color = Color { r: 130, g: 136, b: 142 };
+const DARK: Color = Color { r: 40, g: 44, b: 50 };
+const STRUT: Color = Color { r: 64, g: 70, b: 78 };
+const GLASS: Color = Color { r: 34, g: 48, b: 64 };
+const WINDSHIELD: Color = Color { r: 64, g: 84, b: 102 };
+const TYRE: Color = Color { r: 24, g: 24, b: 26 };
+const HUB: Color = Color { r: 146, g: 148, b: 154 };
+const YELLOW: Color = Color { r: 192, g: 158, b: 48 };
+const BLADE: Color = Color { r: 28, g: 28, b: 32 };
+const COWL: Color = Color { r: 62, g: 68, b: 78 };
+const METAL: Color = Color { r: 98, g: 102, b: 108 };
 
 // What the pilot has moved: the deflections of the surfaces as the model shows them (-1..1, flaps 0..1), as Plane::surfaces() gives.
 #[derive(Clone, Copy)]

@@ -219,16 +219,16 @@ impl Make {
 
 fn paint_of(kind: u8, paint: u8) -> Color {
     let c = match paint {
-        0 => (168, 42, 36),
-        1 => (36, 78, 140),
-        2 => (48, 110, 70),
-        3 => (38, 40, 44),
-        4 => (206, 160, 34),
-        _ => (212, 204, 180),
+        0 => (116, 44, 42),
+        1 => (48, 70, 98),
+        2 => (46, 78, 60),
+        3 => (40, 42, 46),
+        4 => (154, 132, 82),
+        _ => (176, 170, 154),
     };
     if kind == RUSTY {
         // what is left of the paint, gone brown
-        return Color::rgb(((c.0 as u32 + 2 * 122) / 3) as u8, ((c.1 as u32 + 2 * 72) / 3) as u8, ((c.2 as u32 + 2 * 46) / 3) as u8);
+        return Color::rgb(((c.0 as u32 + 2 * 104) / 3) as u8, ((c.1 as u32 + 2 * 66) / 3) as u8, ((c.2 as u32 + 2 * 44) / 3) as u8);
     }
     Color::rgb(c.0 as u8, c.1 as u8, c.2 as u8)
 }

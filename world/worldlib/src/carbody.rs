@@ -61,7 +61,7 @@ pub fn body_name(look: u8) -> &'static str {
     }
 }
 
-const WORN_SHARE: f64 = 0.14;
+const WORN_SHARE: f64 = 0.28;
 const SILL: f32 = 11.0; // the underside of the body between the wheels
 const AXLE: f32 = WHEEL_R as f32;
 const ARCH_R: f32 = 17.3;
@@ -74,7 +74,7 @@ const FLOOR: f32 = 17.0; // of the inside
 
 // The colour a braking car's tail lamps take (cardraw).
 pub fn brake_red() -> Color {
-    Color::rgb(255, 36, 52)
+    Color::rgb(220, 32, 38)
 }
 
 // What a parked car looks like, from two draws it has had since before there was a look: the one that made it a sedan or a pickup
@@ -339,17 +339,17 @@ fn part(x: u8, y: u8, t: f32) -> u8 {
     ((x as f32) + ((y as f32) - (x as f32)) * t) as u8
 }
 
-// The paints of the look: carmodel's eight hues, deeper, as real paint is under this light.
+// The paints of the look: muted, grounded automotive finishes that sit naturally under daylight.
 fn rich_paint(paint: u8) -> Color {
     match paint {
-        0 => Color::rgb(188, 52, 46),
-        1 => Color::rgb(44, 98, 176),
-        2 => Color::rgb(44, 128, 90),
-        3 => Color::rgb(226, 188, 58),
-        4 => Color::rgb(206, 210, 216),
-        5 => Color::rgb(52, 55, 62),
-        6 => Color::rgb(124, 82, 158),
-        7 => Color::rgb(222, 122, 42),
+        0 => Color::rgb(118, 42, 42),
+        1 => Color::rgb(54, 78, 108),
+        2 => Color::rgb(48, 76, 62),
+        3 => Color::rgb(174, 162, 134),
+        4 => Color::rgb(168, 173, 178),
+        5 => Color::rgb(44, 47, 52),
+        6 => Color::rgb(96, 84, 78),
+        7 => Color::rgb(142, 82, 48),
         _ => paint_colour(paint),
     }
 }
@@ -357,21 +357,21 @@ fn rich_paint(paint: u8) -> Color {
 fn paints(body: u8, paint: u8, worn: bool) -> Paint {
     let police = body == BODY_POLICE;
     let amb = body == BODY_AMBULANCE;
-    let mut c = if police { Color::rgb(236, 238, 242) } else if amb { Color::rgb(240, 242, 246) } else { rich_paint(paint) };
+    let mut c = if police { Color::rgb(192, 194, 188) } else if amb { Color::rgb(194, 194, 186) } else { rich_paint(paint) };
     let mut mat = MAT_CARPAINT;
     if worn {
-        c = mix(c, Color::rgb(146, 134, 118), 0.46);
+        c = mix(c, Color::rgb(132, 124, 112), 0.42);
         mat = MAT_PLAIN;
     }
     let warm = paint == 0 || paint == 3 || paint == 7 || paint == 2;
     Paint {
         body: c,
         mat: mat,
-        trim: Color::rgb(36, 38, 43),
-        dark: Color::rgb(22, 22, 25),
-        chrome: if worn { Color::rgb(150, 146, 138) } else { Color::rgb(214, 218, 226) },
-        seat: if warm { Color::rgb(206, 166, 122) } else { Color::rgb(168, 174, 188) },
-        inside: Color::rgb(58, 56, 56),
+        trim: Color::rgb(32, 34, 38),
+        dark: Color::rgb(20, 21, 24),
+        chrome: if worn { Color::rgb(122, 118, 112) } else { Color::rgb(164, 168, 174) },
+        seat: if warm { Color::rgb(116, 104, 90) } else { Color::rgb(82, 88, 96) },
+        inside: Color::rgb(44, 46, 52),
     }
 }
 
@@ -431,7 +431,7 @@ pub fn speck(look: u8, paint: u8, rich: bool) -> SkinMesh {
     if !rich && body != BODY_POLICE && body != BODY_AMBULANCE {
         c.body = paint_colour(paint);
     }
-    let glass = Color::rgb(58, 68, 78);
+    let glass = Color::rgb(46, 56, 64);
     let boxed = s.box_rear;
     let mut b = Build { m: SkinMesh::new(), bone: 0 };
     // the flanks and the top of the lower body, along the belt line
@@ -463,10 +463,10 @@ pub fn speck(look: u8, paint: u8, rich: bool) -> SkinMesh {
         }
         let (y0, y1) = ((side * 24.0).min(side * 38.0), (side * 24.0).max(side * 38.0));
         b.m.mat = MAT_CARPAINT + MAT_LIT;
-        b.plate(88.6, y0, y1, 17.5, nose - 1.5, 1.0, Color::rgb(255, 246, 208));
+        b.plate(88.6, y0, y1, 17.5, nose - 1.5, 1.0, Color::rgb(228, 222, 196));
         b.m.mat = MAT_TAILLAMP;
         if !boxed {
-            b.plate(-88.6, y0, y1, tail - 9.0, tail - 1.5, -1.0, Color::rgb(150, 18, 22));
+            b.plate(-88.6, y0, y1, tail - 9.0, tail - 1.5, -1.0, Color::rgb(136, 20, 24));
         }
         b.m.mat = MAT_PLAIN;
     }
@@ -496,15 +496,15 @@ pub fn speck(look: u8, paint: u8, rich: bool) -> SkinMesh {
     b.quad(at(0.0, -1.0, true), at(1.0, -1.0, true), at(1.0, 1.0, true), at(0.0, 1.0, true), p(0.0, 0.0, 1.0), c.body);
     b.m.mat = MAT_ENAMEL;
     if body == BODY_TRUCK {
-        b.cube(-87.0, 12.0, -43.5, 43.5, 24.0, 74.0, Color::rgb(232, 234, 238));
+        b.cube(-87.0, 12.0, -43.5, 43.5, 24.0, 74.0, Color::rgb(178, 180, 176));
     } else if body == BODY_AMBULANCE {
-        b.cube(-87.0, 10.0, -43.5, 43.5, 24.0, 72.0, Color::rgb(240, 242, 246));
+        b.cube(-87.0, 10.0, -43.5, 43.5, 24.0, 72.0, Color::rgb(194, 194, 186));
         for side in [-1.0f32, 1.0] {
-            b.quad(p(-86.0, side * 44.2, 33.0), p(9.0, side * 44.2, 33.0), p(9.0, side * 44.2, 39.0), p(-86.0, side * 44.2, 39.0), p(0.0, side, 0.0), Color::rgb(206, 38, 36));
+            b.quad(p(-86.0, side * 44.2, 32.0), p(9.0, side * 44.2, 32.0), p(9.0, side * 44.2, 37.5), p(-86.0, side * 44.2, 37.5), p(0.0, side, 0.0), Color::rgb(154, 34, 34));
         }
     } else if body == BODY_POLICE {
-        b.cube(-18.0, -7.0, -23.0, 0.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(214, 52, 46));
-        b.cube(-18.0, -7.0, 0.0, 23.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(46, 96, 214));
+        b.cube(-18.0, -7.0, -23.0, 0.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(176, 38, 36));
+        b.cube(-18.0, -7.0, 0.0, 23.0, ROOF_Z, ROOF_Z + 6.0, Color::rgb(36, 72, 152));
     }
     if paint == BURNT {
         burn(&mut b.m);
@@ -592,12 +592,13 @@ fn flank_points(q: &Section, side: f32, dent: f32) -> [P; 4] {
     [p(q.x, side * q.low, q.zb), p(q.x, side * (q.mid - d), q.zm), p(q.x, side * (q.mid - 1.0 - d * 0.5), q.zs), p(q.x, side * q.top, q.zt)]
 }
 
-// The flank between two sections on one side (+1 the driver's): lower, upper and shoulder bands.
+// The flank between two sections on one side (+1 the driver's): lower (subtly darkened), upper and shoulder bands.
 fn flank(b: &mut Build, a: &Section, c: &Section, side: f32, col: Color, dent: f32) {
     let o = p(0.0, side, 0.0);
     let l = flank_points(a, side, dent);
     let r = flank_points(c, side, dent);
-    b.quad(l[0], r[0], r[1], l[1], p(0.0, side, -0.2), col);
+    let low_col = mix(col, Color::rgb(20, 21, 24), 0.16);
+    b.quad(l[0], r[0], r[1], l[1], p(0.0, side, -0.2), low_col);
     b.quad(l[1], r[1], r[2], l[2], o, col);
     b.quad(l[2], r[2], r[3], l[3], p(0.0, side, 1.0), col);
 }
@@ -751,17 +752,16 @@ fn end_window(b: &mut Build, c: &Paint, x0: f32, z: f32, x1: f32, roof_z: f32, d
     b.m.mat = c.mat;
     b.quad(on_side(&q, 0.0, 0.08), on_side(&q, e, 0.08), on_side(&q, e, 0.9), on_side(&q, 0.0, 0.9), o, c.body);
     b.quad(on_side(&q, 1.0 - e, 0.08), on_side(&q, 1.0, 0.08), on_side(&q, 1.0, 0.9), on_side(&q, 1.0 - e, 0.9), o, c.body);
+    // rubber gasket perimeter around clean smoked automotive glass (no painted glare stripes)
+    let g = 0.018;
+    let gv = 0.032;
+    b.m.mat = MAT_PLAIN;
+    b.quad(on_side(&q, e, 0.08), on_side(&q, e + g, 0.08), on_side(&q, e + g, 0.9), on_side(&q, e, 0.9), o, c.trim);
+    b.quad(on_side(&q, 1.0 - e - g, 0.08), on_side(&q, 1.0 - e, 0.08), on_side(&q, 1.0 - e, 0.9), on_side(&q, 1.0 - e - g, 0.9), o, c.trim);
+    b.quad(on_side(&q, e + g, 0.9 - gv), on_side(&q, 1.0 - e - g, 0.9 - gv), on_side(&q, 1.0 - e - g, 0.9), on_side(&q, e + g, 0.9), o, c.trim);
     b.m.mat = MAT_CARGLASS;
-    let pane = Color::rgb(70, 92, 112);
-    let glare = Color::rgb(214, 232, 250);
-    // cuts from the belt (first) to the header (second): pane, a broad stripe, pane, a thin one, pane
-    let cuts: [(f32, f32); 6] = [(e, e), (0.24, 0.44), (0.34, 0.54), (0.39, 0.59), (0.42, 0.62), (1.0 - e, 1.0 - e)];
-    for i in 0..5 {
-        let a = cuts[i];
-        let d = cuts[i + 1];
-        let col = if i == 1 || i == 3 { glare } else { pane };
-        b.quad(on_side(&q, a.0, 0.08), on_side(&q, d.0, 0.08), on_side(&q, d.1, 0.9), on_side(&q, a.1, 0.9), o, col);
-    }
+    let pane = Color::rgb(48, 60, 68);
+    b.quad(on_side(&q, e + g, 0.08), on_side(&q, 1.0 - e - g, 0.08), on_side(&q, 1.0 - e - g, 0.9 - gv), on_side(&q, e + g, 0.9 - gv), o, pane);
     // the header, up to the crown of the roof
     b.m.mat = c.mat;
     b.quad(on_side(&q, 0.0, 0.9), on_side(&q, 1.0, 0.9), on_side(&q, 1.0, 1.0), on_side(&q, 0.0, 1.0), o, c.body);
@@ -805,7 +805,7 @@ fn cabin(b: &mut Build, s: &Shape, body: u8, c: &Paint, far: bool) {
             b.m.mat = c.mat;
             if w.2 == P_GLASS {
                 b.m.mat = MAT_CARGLASS;
-                col = Color::rgb(70, 92, 112);
+                col = Color::rgb(48, 60, 68);
             } else if w.2 == P_BLACK {
                 b.m.mat = MAT_PLAIN;
                 col = c.trim;
@@ -958,11 +958,26 @@ fn on_flank_over(b: &mut Build, s: &Shape, side: f32, x0: f32, x1: f32, z0: f32,
 fn flank_patch(b: &mut Build, s: &Shape, side: f32, x0: f32, x1: f32, z0: f32, z1: f32, skew: f32, by: f32, col: Color) {
     let a = section(s, x0);
     let c = section(s, x1);
-    let mz = (z0 + z1) * 0.5;
-    // in two halves, to follow the crease
     let o = p(0.0, side, 0.0);
-    b.quad(proud(&a, side, z0, by), proud(&c, side, z0 + skew, by), proud(&c, side, mz, by), proud(&a, side, mz, by), o, col);
-    b.quad(proud(&a, side, mz, by), proud(&c, side, mz, by), proud(&c, side, z1 - skew, by), proud(&a, side, z1, by), o, col);
+    // follow the flank creases at zm and zs so tall vertical door cuts never clip across convex panel bends
+    let mut zs: Vec<f32> = vec![z0];
+    let z_lo = z0.min(z1);
+    let z_hi = z0.max(z1);
+    for k in [a.zm.min(c.zm), a.zs.min(c.zs)] {
+        if k > z_lo + 0.4 && k < z_hi - 0.4 {
+            zs.push(k);
+        }
+    }
+    zs.push(z1);
+    for i in 1..zs.len() {
+        let za = zs[i - 1];
+        let zb = zs[i];
+        let ta = if (z1 - z0).abs() > 0.01 { (za - z0) / (z1 - z0) } else { 0.0 };
+        let tb = if (z1 - z0).abs() > 0.01 { (zb - z0) / (z1 - z0) } else { 1.0 };
+        let ska = skew * (1.0 - 2.0 * ta);
+        let skb = skew * (1.0 - 2.0 * tb);
+        b.quad(proud(&a, side, za, by), proud(&c, side, za + ska, by), proud(&c, side, zb + skb, by), proud(&a, side, zb, by), o, col);
+    }
 }
 
 // Door cuts, handles, the mirrors and a police car's colours.
@@ -970,17 +985,19 @@ fn sides(b: &mut Build, s: &Shape, body: u8, c: &Paint, far: bool) {
     for side in [-1.0f32, 1.0] {
         if body == BODY_POLICE {
             b.m.mat = c.mat;
-            let blue = Color::rgb(36, 74, 150);
+            let blue = Color::rgb(32, 54, 92);
             on_flank(b, s, side, -37.0, -8.0, SILL + 2.0, 31.0, 0.0, blue);
             on_flank(b, s, side, -8.0, 31.0, SILL + 2.0, 30.5, 0.0, blue);
         }
-        // the mirror: an arm and a housing with its glass looking back
+        // the mirror: dark arm/base and a sleeker body-coloured cap
         let mx = s.cab[3] - 7.0;
         let z = belt(s, mx) + 1.0;
         let y0 = side * 39.0;
-        let y1 = side * 45.0;
+        let y1 = side * 44.4;
+        b.m.mat = MAT_PLAIN;
+        b.cube(mx - 1.6, mx + 2.6, y1.min(side * 40.2), y1.max(side * 40.2), z, z + 2.2, c.trim);
         b.m.mat = c.mat;
-        b.cube(mx - 2.0, mx + 3.0, y1.min(side * 40.0), y1.max(side * 40.0), z, z + 6.5, c.body);
+        b.cube(mx - 1.6, mx + 2.6, y1.min(side * 40.2), y1.max(side * 40.2), z + 2.2, z + 5.6, c.body);
         // a rubbing strip low on the doors: wide enough to be seen from far off too
         if body != BODY_POLICE {
             b.m.mat = MAT_PLAIN;
@@ -990,9 +1007,9 @@ fn sides(b: &mut Build, s: &Shape, body: u8, c: &Paint, far: bool) {
             continue;
         }
         b.m.mat = MAT_PLAIN;
-        b.cube(mx - 0.5, mx + 1.5, y0.min(side * 41.0), y0.max(side * 41.0), z, z + 1.5, c.trim);
+        b.cube(mx - 0.5, mx + 1.4, y0.min(side * 40.8), y0.max(side * 40.8), z, z + 1.4, c.trim);
         b.m.mat = MAT_ENAMEL;
-        b.plate(mx - 2.2, y1.min(side * 40.6), y1.max(side * 40.6), z + 0.8, z + 5.7, -1.0, c.chrome);
+        b.plate(mx - 1.8, y1.min(side * 40.6), y1.max(side * 40.6), z + 0.7, z + 5.0, -1.0, c.chrome);
         // door cuts, from the sill up to the windows; over an arch they stop above it
         b.m.mat = MAT_PLAIN;
         let cut = mix(c.body, c.dark, 0.72);
@@ -1006,9 +1023,11 @@ fn sides(b: &mut Build, s: &Shape, body: u8, c: &Paint, far: bool) {
             let a = s.doors[k];
             let d = s.doors[k + 1];
             on_flank_over(b, s, side, d, a, SILL + 1.5, SILL + 2.4, 0.0, cut);
+            let z = belt(s, d) - 6.2;
+            b.m.mat = MAT_PLAIN;
+            on_flank_over(b, s, side, d + 4.2, d + 9.0, z - 0.4, z + 1.8, 0.0, c.trim);
             b.m.mat = MAT_ENAMEL;
-            let z = belt(s, d) - 6.5;
-            on_flank_over(b, s, side, d + 4.0, d + 10.0, z, z + 1.8, 0.0, c.chrome);
+            flank_patch(b, s, side, d + 4.8, d + 8.4, z + 0.1, z + 1.2, 0.0, 0.85, Color::rgb(112, 116, 122));
             b.m.mat = MAT_PLAIN;
         }
     }
@@ -1049,7 +1068,7 @@ fn number_plate(b: &mut Build, x: f32, z: f32, seed: u32, far: bool) {
         b.plate(x, -13.0, 13.0, z, z + 7.0, dir, Color::rgb(196, 198, 200));
         return;
     }
-    b.plate(x, -13.0, 13.0, z, z + 7.0, dir, Color::rgb(232, 232, 226));
+    b.plate(x, -13.0, 13.0, z, z + 7.0, dir, Color::rgb(204, 204, 196));
     b.m.mat = MAT_PLAIN;
     let ink = Color::rgb(28, 34, 62);
     let mut h = seed.wrapping_mul(2654435761).wrapping_add(12345);
@@ -1102,32 +1121,36 @@ fn ends(b: &mut Build, s: &Shape, body: u8, c: &Paint, seed: u32, far: bool, cra
             bumper(b, dir, 13.5, 17.0, c.mat, c.body, true);
         }
     }
-    // the nose: grille, lamps and their surrounds
+    // lower bumper air intake slot at the nose
+    b.m.mat = MAT_PLAIN;
+    b.plate(89.6, -18.0, 18.0, 10.2, 12.8, 1.0, c.dark);
+    // the nose: grille, lamps and their dark recessed bezels
     b.m.mat = MAT_PLAIN;
     let gz = nose - 1.5;
-    b.plate(88.3, -18.0, 18.0, 17.0, gz, 1.0, c.trim);
+    b.plate(88.3, -18.0, 18.0, 17.0, gz, 1.0, c.dark);
     if !far {
         b.m.mat = MAT_ENAMEL;
         let bars: usize = if body == BODY_PICKUP { 3 } else { 2 };
         for k in 0..bars {
             let z = 17.0 + (gz - 17.0) * ((k + 1) as f32) / ((bars + 1) as f32);
-            b.plate(88.5, -17.0, 17.0, z - 0.6, z + 0.6, 1.0, c.chrome);
+            b.plate(88.55, -17.0, 17.0, z - 0.5, z + 0.5, 1.0, c.chrome);
         }
     }
     for side in [-1.0f32, 1.0] {
         let y0 = side * 21.0;
         let y1 = side * 34.0;
-        b.m.mat = MAT_ENAMEL;
-        b.plate(88.4, y0.min(y1) - 0.8, y0.max(y1) + 0.8, 17.6, gz + 0.8, 1.0, c.chrome);
+        b.m.mat = MAT_PLAIN;
+        b.plate(88.3, y0.min(y1) - 1.0, y0.max(y1) + 1.0, 17.4, gz + 0.9, 1.0, c.trim);
         b.m.mat = MAT_CARPAINT + MAT_LIT;
-        let glass = if side * cracked > 0.0 { Color::rgb(92, 94, 92) } else { Color::rgb(255, 246, 208) };
-        b.plate(88.7, y0.min(y1), y0.max(y1), 18.4, gz, 1.0, glass);
+        let glass = if side * cracked > 0.0 { Color::rgb(78, 80, 78) } else { Color::rgb(228, 222, 196) };
+        b.plate(88.65, y0.min(y1), y0.max(y1), 18.2, gz, 1.0, glass);
         let a0 = side * 34.6;
-        let a1 = side * 37.4;
-        b.plate(88.5, a0.min(a1), a0.max(a1), 18.4, gz, 1.0, Color::rgb(238, 150, 40));
+        let a1 = side * 37.6;
+        b.plate(88.55, a0.min(a1), a0.max(a1), 18.2, gz, 1.0, Color::rgb(196, 118, 34));
     }
     // the tail lamps, round the corner onto the flank (box-rear vehicles draw their own higher on the rear box)
-    let red = Color::rgb(150, 18, 22);
+    let red = Color::rgb(136, 20, 24);
+    let amber = Color::rgb(184, 104, 28);
     let tz0 = tail - 9.0;
     let tz1 = tail - 1.5;
     if body != BODY_TRUCK && body != BODY_AMBULANCE {
@@ -1141,10 +1164,14 @@ fn ends(b: &mut Build, s: &Shape, body: u8, c: &Paint, seed: u32, far: bool, cra
             b.plate(-88.6, y0.min(y1), y0.max(y1), tz0, tz1, -1.0, red);
             on_flank_over(b, s, side, -88.0, -83.0, tz0, tz1, 0.8, red);
             if !far {
+                // smoked amber upper turn strip and muted frosted reverse lens
+                let t0 = side * 33.0;
+                let t1 = side * 38.6;
+                b.plate(-88.9, t0.min(t1), t0.max(t1), tz1 - 2.6, tz1 - 0.3, -1.0, amber);
                 b.m.mat = MAT_ENAMEL;
                 let r0 = side * 24.5;
-                let r1 = side * 28.0;
-                b.plate(-88.9, r0.min(r1), r0.max(r1), tz0 + 0.8, tz1 - 3.0, -1.0, Color::rgb(226, 228, 230));
+                let r1 = side * 28.5;
+                b.plate(-88.9, r0.min(r1), r0.max(r1), tz0 + 0.7, tz0 + 3.0, -1.0, Color::rgb(196, 198, 196));
             }
         }
     }
@@ -1156,32 +1183,37 @@ fn ends(b: &mut Build, s: &Shape, body: u8, c: &Paint, seed: u32, far: bool, cra
         b.plate(-88.6, -12.0, 12.0, tz1 - 0.6, tz1 + 0.6, -1.0, c.chrome);
     }
     number_plate(b, 89.75, 10.2, seed, far);
-    number_plate(b, -88.7, tz0 - 1.0, seed, far);
+    if body == BODY_TRUCK || body == BODY_AMBULANCE {
+        // clear of the rear step bumper so the plate is never clipped
+        number_plate(b, -89.65, 10.8, seed, far);
+    } else {
+        number_plate(b, -88.7, tz0 - 1.0, seed, far);
+    }
 }
 
 fn lightbar(b: &mut Build) {
     b.m.mat = MAT_PLAIN;
-    b.cube(-19.0, -6.0, -24.0, 24.0, ROOF_Z - 0.5, ROOF_Z + 1.5, Color::rgb(36, 38, 43));
+    b.cube(-19.0, -6.0, -24.0, 24.0, ROOF_Z - 0.5, ROOF_Z + 1.5, Color::rgb(32, 34, 38));
     b.m.mat = MAT_CARPAINT + MAT_LIT;
-    b.cube(-18.0, -7.0, -23.0, -2.0, ROOF_Z + 1.5, ROOF_Z + 6.0, Color::rgb(214, 52, 46));
-    b.cube(-18.0, -7.0, 2.0, 23.0, ROOF_Z + 1.5, ROOF_Z + 6.0, Color::rgb(46, 96, 214));
+    b.cube(-18.0, -7.0, -23.0, -2.0, ROOF_Z + 1.5, ROOF_Z + 5.5, Color::rgb(176, 38, 36));
+    b.cube(-18.0, -7.0, 2.0, 23.0, ROOF_Z + 1.5, ROOF_Z + 5.5, Color::rgb(36, 72, 152));
     b.m.mat = MAT_ENAMEL;
-    b.cube(-17.0, -8.0, -2.0, 2.0, ROOF_Z + 1.5, ROOF_Z + 5.0, Color::rgb(214, 218, 226));
+    b.cube(-17.0, -8.0, -2.0, 2.0, ROOF_Z + 1.5, ROOF_Z + 4.8, Color::rgb(168, 172, 178));
 }
 
 fn ambulance_lightbar(b: &mut Build, roof_z: f32) {
     b.m.mat = MAT_PLAIN;
-    b.cube(31.0, 44.0, -24.0, 24.0, roof_z - 0.5, roof_z + 1.5, Color::rgb(36, 38, 43));
+    b.cube(31.0, 44.0, -24.0, 24.0, roof_z - 0.5, roof_z + 1.5, Color::rgb(32, 34, 38));
     b.m.mat = MAT_CARPAINT + MAT_LIT;
-    b.cube(32.0, 43.0, -23.0, -4.0, roof_z + 1.5, roof_z + 6.0, Color::rgb(224, 48, 42));
-    b.cube(32.0, 43.0, 4.0, 23.0, roof_z + 1.5, roof_z + 6.0, Color::rgb(224, 48, 42));
+    b.cube(32.0, 43.0, -23.0, -4.0, roof_z + 1.5, roof_z + 5.5, Color::rgb(176, 36, 34));
+    b.cube(32.0, 43.0, 4.0, 23.0, roof_z + 1.5, roof_z + 5.5, Color::rgb(176, 36, 34));
     b.m.mat = MAT_ENAMEL;
-    b.cube(32.0, 43.0, -4.0, 4.0, roof_z + 1.5, roof_z + 6.0, Color::rgb(245, 246, 248));
+    b.cube(32.0, 43.0, -4.0, 4.0, roof_z + 1.5, roof_z + 5.5, Color::rgb(206, 208, 204));
 }
 
 // Sports coupe: twin racing stripes, low splitter, rear wing spoiler on twin struts, dual exhausts.
 fn sports_trim(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
-    let stripe = Color::rgb(238, 240, 244);
+    let stripe = Color::rgb(204, 206, 202);
     b.m.mat = MAT_ENAMEL;
     for side in [-1.0f32, 1.0] {
         let y0 = side * 7.5 - 3.0;
@@ -1257,10 +1289,48 @@ fn suv_gear(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
     b.plate(sx - 0.3, -6.5, 6.5, cz - 6.5, cz + 6.5, -1.0, c.chrome);
 }
 
-// Box truck: tall white cargo box with side ribs, roll-up shutter door, top markers and rear lamps.
+// A utility box body with chamfered roof cant-rails so trucks and ambulances do not read as raw cubes.
+fn chamfered_box(b: &mut Build, x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32, bev: f32, col: Color, roof_col: Color) {
+    let zm = z1 - bev;
+    let bx0 = x0 + bev;
+    let bx1 = x1 - bev;
+    let by0 = y0 + bev;
+    let by1 = y1 - bev;
+    // four vertical walls up to the cant-rail
+    b.quad(p(x0, y0, z0), p(x1, y0, z0), p(x1, y0, zm), p(x0, y0, zm), p(0.0, -1.0, 0.0), col);
+    b.quad(p(x0, y1, z0), p(x1, y1, z0), p(x1, y1, zm), p(x0, y1, zm), p(0.0, 1.0, 0.0), col);
+    b.quad(p(x0, y0, z0), p(x0, y1, z0), p(x0, y1, zm), p(x0, y0, zm), p(-1.0, 0.0, 0.0), col);
+    b.quad(p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, zm), p(x1, y0, zm), p(1.0, 0.0, 0.0), col);
+    // flat roof inset by bevel
+    b.quad(p(bx0, by0, z1), p(bx1, by0, z1), p(bx1, by1, z1), p(bx0, by1, z1), p(0.0, 0.0, 1.0), roof_col);
+    // four chamfered roof cant-rails
+    b.quad(p(x0, y0, zm), p(x1, y0, zm), p(bx1, by0, z1), p(bx0, by0, z1), p(0.0, -1.0, 1.0), roof_col);
+    b.quad(p(x0, y1, zm), p(x1, y1, zm), p(bx1, by1, z1), p(bx0, by1, z1), p(0.0, 1.0, 1.0), roof_col);
+    b.quad(p(x0, y0, zm), p(x0, y1, zm), p(bx0, by1, z1), p(bx0, by0, z1), p(-1.0, 0.0, 1.0), roof_col);
+    b.quad(p(x1, y0, zm), p(x1, y1, zm), p(bx1, by1, z1), p(bx1, by0, z1), p(1.0, 0.0, 1.0), roof_col);
+}
+
+// Box-rear multi-lens tail lamp cluster: ruby brake, amber turn and frosted reverse lenses in a dark housing.
+fn box_taillamp(b: &mut Build, x: f32, cy: f32, z0: f32, z1: f32, side: f32) {
+    let y0 = cy - 7.0;
+    let y1 = cy + 7.0;
+    b.m.mat = MAT_PLAIN;
+    b.plate(x - 0.3, y0 - 0.8, y1 + 0.8, z0 - 0.6, z1 + 0.6, -1.0, Color::rgb(28, 30, 34));
+    let (a0, a1) = if side < 0.0 { (y0, y0 + 3.8) } else { (y1 - 3.8, y1) };
+    let (w0, w1) = if side < 0.0 { (y1 - 3.2, y1) } else { (y0, y0 + 3.2) };
+    let (r0, r1) = if side < 0.0 { (a1 + 0.2, w0 - 0.2) } else { (w1 + 0.2, a0 - 0.2) };
+    b.m.mat = MAT_TAILLAMP + MAT_LIT;
+    b.plate(x - 0.65, r0, r1, z0, z1, -1.0, Color::rgb(138, 22, 24));
+    b.plate(x - 0.65, a0, a1, z0, z1, -1.0, Color::rgb(188, 108, 28));
+    b.m.mat = MAT_ENAMEL;
+    b.plate(x - 0.65, w0, w1, z0, z1, -1.0, Color::rgb(196, 198, 194));
+}
+
+// Box truck: weathered aluminum cargo box with chamfered roof, corner extrusions, cab fairing, side underrun bars and multi-lens lamps.
 fn cargo_box(b: &mut Build, c: &Paint, far: bool) {
-    let shell = Color::rgb(232, 234, 238);
-    let trim = Color::rgb(176, 180, 188);
+    let shell = Color::rgb(178, 180, 176);
+    let roof = Color::rgb(166, 168, 164);
+    let trim = Color::rgb(148, 152, 158);
     let x0 = -87.0;
     let x1 = 12.0;
     let y0 = -43.5;
@@ -1268,47 +1338,82 @@ fn cargo_box(b: &mut Build, c: &Paint, far: bool) {
     let z0 = 24.0;
     let z1 = 74.0;
     b.m.mat = MAT_ENAMEL;
-    b.cube(x0, x1, y0, y1, z0, z1, shell);
+    chamfered_box(b, x0, x1, y0, y1, z0, z1, 2.2, shell, roof);
+    // aluminum vertical corner extrusions
+    if !far {
+        for side in [-1.0f32, 1.0] {
+            let sy = side * 43.5;
+            let ya = sy.min(sy + side * 0.5);
+            let yb = sy.max(sy + side * 0.5);
+            b.cube(x0 - 0.4, x0 + 2.0, ya, yb, z0, z1 - 2.0, trim);
+            b.cube(x1 - 2.0, x1 + 0.4, ya, yb, z0, z1 - 2.0, trim);
+        }
+        // sloped cab roof wind deflector fairing bridging cab roof to box front
+        b.m.mat = MAT_PLAIN;
+        let fy0 = -30.0;
+        let fy1 = 30.0;
+        let fairing_col = Color::rgb(166, 168, 166);
+        b.quad(p(12.0, fy0, 72.0), p(34.0, fy0 + 2.0, 58.8), p(34.0, fy1 - 2.0, 58.8), p(12.0, fy1, 72.0), p(0.6, 0.0, 1.0), fairing_col);
+        b.tri(p(12.0, fy0, 58.8), p(34.0, fy0 + 2.0, 58.8), p(12.0, fy0, 72.0), p(0.0, -1.0, 0.0), fairing_col);
+        b.tri(p(12.0, fy1, 58.8), p(34.0, fy1 - 2.0, 58.8), p(12.0, fy1, 72.0), p(0.0, 1.0, 0.0), fairing_col);
+    }
     b.m.mat = MAT_PLAIN;
-    // Heavy rear bumper / step
-    b.cube(-89.0, -85.0, -43.5, 43.5, 20.5, 24.0, c.trim);
-    // Side vertical stiffener ribs
+    // Heavy rear bumper / step & rubber dock bumpers
+    b.cube(-89.4, -85.0, -43.5, 43.5, 20.0, 24.0, c.trim);
+    for side in [-1.0f32, 1.0] {
+        b.cube(-90.4, -89.2, side * 36.0 - 2.5, side * 36.0 + 2.5, 20.6, 23.6, c.dark);
+    }
+    // Lower dark rocker skirt, side underrun bars & rear mudflaps
+    for side in [-1.0f32, 1.0] {
+        let sy = side * 43.5;
+        b.cube(x0, x1, sy.min(sy + side * 0.7), sy.max(sy + side * 0.7), z0, z0 + 2.4, c.trim);
+        if !far {
+            b.cube(-28.0, 8.0, sy.min(sy - side * 2.0), sy.max(sy - side * 2.0), 14.5, 16.5, trim);
+            b.cube(-28.0, 8.0, sy.min(sy - side * 2.0), sy.max(sy - side * 2.0), 18.5, 20.5, trim);
+            b.cube(-86.5, -85.0, (side * 30.0).min(side * 42.0), (side * 30.0).max(side * 42.0), 8.5, 23.8, c.dark);
+        }
+    }
+    // Side vertical stiffener ribs & rear roll-up shutter
     if !far {
         for side in [-1.0f32, 1.0] {
             let sy = side * 43.5;
             for k in 0..5 {
                 let rx = -76.0 + (k as f32) * 19.5;
-                b.cube(rx - 0.9, rx + 0.9, sy.min(sy + side * 0.9), sy.max(sy + side * 0.9), z0 + 1.0, z1 - 1.0, trim);
+                b.cube(rx - 0.8, rx + 0.8, sy.min(sy + side * 0.65), sy.max(sy + side * 0.65), z0 + 2.6, z1 - 2.6, trim);
             }
-            b.cube(x0, x1, sy.min(sy + side * 1.1), sy.max(sy + side * 1.1), z0, z0 + 2.0, c.trim);
         }
-        // Rear shutter slats
+        // roll-up door side channels & slats
+        b.plate(x0 - 0.35, -39.5, -37.2, z0 + 1.0, z1 - 3.6, -1.0, trim);
+        b.plate(x0 - 0.35, 37.2, 39.5, z0 + 1.0, z1 - 3.6, -1.0, trim);
         let mut sz = z0 + 6.0;
-        while sz < z1 - 4.0 {
-            b.plate(x0 - 0.3, -38.0, 38.0, sz, sz + 0.8, -1.0, trim);
+        while sz < z1 - 4.5 {
+            b.plate(x0 - 0.3, -37.0, 37.0, sz, sz + 0.7, -1.0, trim);
             sz += 6.0;
         }
+        // shutter latch handle (above the multi-lens lamps)
+        b.plate(x0 - 0.6, -8.0, 8.0, z0 + 6.4, z0 + 7.6, -1.0, c.dark);
     }
-    // Rear tail lamps
-    b.m.mat = MAT_TAILLAMP + MAT_LIT;
+    // Multi-lens rear tail lamps cleanly above the rear step bumper & upper markers
     for side in [-1.0f32, 1.0] {
+        box_taillamp(b, x0, side * 32.5, z0 + 1.2, z0 + 5.6, side);
+        b.m.mat = MAT_TAILLAMP + MAT_LIT;
         let ly = side * 34.0;
-        b.plate(x0 - 0.5, ly - 5.5, ly + 5.5, z0 - 2.0, z0 + 3.0, -1.0, Color::rgb(160, 20, 24));
-        // Upper red markers
-        b.plate(x0 - 0.5, ly - 3.5, ly + 3.5, z1 - 4.5, z1 - 1.5, -1.0, Color::rgb(200, 30, 30));
+        b.plate(x0 - 0.45, ly - 3.0, ly + 3.0, z1 - 5.2, z1 - 2.8, -1.0, Color::rgb(168, 28, 28));
     }
     // Front upper amber markers
     b.m.mat = MAT_CARPAINT + MAT_LIT;
     for side in [-1.0f32, 1.0] {
         let ly = side * 34.0;
-        b.plate(x1 + 0.4, ly - 3.5, ly + 3.5, z1 - 4.5, z1 - 1.5, 1.0, Color::rgb(240, 175, 45));
+        b.plate(x1 + 0.45, ly - 3.0, ly + 3.0, z1 - 5.2, z1 - 2.8, 1.0, Color::rgb(200, 132, 36));
     }
 }
 
-// Ambulance: white medical box with red rescue stripes, red crosses, rear door windows, beacons and rear tail lamps.
+// Ambulance: warm off-white chamfered medical box with dark crimson stripes, twin rear door windows, HVAC unit, mudflaps and multi-lens lamps.
 fn ambulance_box(b: &mut Build, c: &Paint, far: bool) {
-    let shell = Color::rgb(240, 242, 246);
-    let stripe = Color::rgb(206, 38, 36);
+    let shell = Color::rgb(194, 194, 186);
+    let roof = Color::rgb(180, 180, 172);
+    let stripe = Color::rgb(154, 34, 34);
+    let rail = Color::rgb(148, 152, 158);
     let x0 = -87.0;
     let x1 = 10.0;
     let y0 = -43.5;
@@ -1316,45 +1421,81 @@ fn ambulance_box(b: &mut Build, c: &Paint, far: bool) {
     let z0 = 24.0;
     let z1 = 72.0;
     b.m.mat = MAT_ENAMEL;
-    b.cube(x0, x1, y0, y1, z0, z1, shell);
-    // Side rescue stripes and crosses
+    chamfered_box(b, x0, x1, y0, y1, z0, z1, 2.6, shell, roof);
+    // corner extrusions & roof HVAC unit
+    if !far {
+        for side in [-1.0f32, 1.0] {
+            let sy = side * 43.5;
+            let ya = sy.min(sy + side * 0.45);
+            let yb = sy.max(sy + side * 0.45);
+            b.cube(x0 - 0.35, x0 + 1.8, ya, yb, z0, z1 - 2.6, rail);
+            b.cube(x1 - 1.8, x1 + 0.35, ya, yb, z0, z1 - 2.6, rail);
+        }
+        // roof-mounted medical HVAC pod
+        b.cube(-58.0, -24.0, -17.0, 17.0, z1 - 0.2, z1 + 4.4, Color::rgb(192, 192, 186));
+        b.m.mat = MAT_PLAIN;
+        b.plate(-58.2, -12.0, 12.0, z1 + 0.8, z1 + 3.2, -1.0, c.dark);
+    }
+    // Side rescue stripes, dark lower rocker skirt and clean compact side cross above the stripe (zero overlap)
     for side in [-1.0f32, 1.0] {
         let sy = side * 43.5;
-        let sa = sy.min(sy + side * 0.6);
-        let sb = sy.max(sy + side * 0.6);
-        b.cube(x0 + 0.2, x1 - 0.2, sa, sb, 33.0, 39.0, stripe);
-        // Red cross
-        let cx = -38.0;
+        let sa = sy.min(sy + side * 0.55);
+        let sb = sy.max(sy + side * 0.55);
+        b.m.mat = MAT_ENAMEL;
+        b.cube(x0 + 0.4, x1 - 0.4, sa, sb, 32.0, 37.5, stripe);
+        let cx = -32.0;
         let cz = 54.0;
-        b.cube(cx - 10.0, cx + 10.0, sa, sb, cz - 3.2, cz + 3.2, stripe);
-        b.cube(cx - 3.2, cx + 3.2, sa, sb, cz - 10.0, cz + 10.0, stripe);
-        // Small upper side window near cab
+        b.cube(cx - 8.5, cx + 8.5, sa, sb, cz - 2.6, cz + 2.6, stripe);
+        b.cube(cx - 2.6, cx + 2.6, sa, sb, cz - 8.5, cz + 8.5, stripe);
+        b.m.mat = MAT_PLAIN;
+        b.cube(x0, x1, sa, sb, z0, z0 + 2.2, c.trim);
         if !far {
+            b.cube(-86.5, -85.0, (side * 30.0).min(side * 42.0), (side * 30.0).max(side * 42.0), 8.5, 23.8, c.dark);
+            // small upper smoked side window framed in rubber gasket
+            b.cube(-74.8, -56.2, sa, sb, 47.2, 62.8, c.trim);
             b.m.mat = MAT_CARGLASS;
-            b.cube(-74.0, -58.0, sa, sb, 48.0, 62.0, Color::rgb(68, 88, 108));
+            let wa = sy.min(sy + side * 0.85);
+            let wb = sy.max(sy + side * 0.85);
+            b.cube(-73.5, -57.5, wa, wb, 48.5, 61.5, Color::rgb(46, 58, 66));
             b.m.mat = MAT_ENAMEL;
         }
     }
-    // Rear stripe and cross
-    b.plate(x0 - 0.4, -43.0, 43.0, 33.0, 39.0, -1.0, stripe);
-    b.plate(x0 - 0.4, -10.0, 10.0, 51.0, 57.0, -1.0, stripe);
-    b.plate(x0 - 0.4, -3.2, 3.2, 44.0, 64.0, -1.0, stripe);
-    // Rear double door split & tinted windows
+    // Rear double-door layout: split stripe with compact central medical cross below twin smoked rear windows
+    b.m.mat = MAT_ENAMEL;
+    b.plate(x0 - 0.35, -42.5, -10.5, 32.0, 37.5, -1.0, stripe);
+    b.plate(x0 - 0.35, 10.5, 42.5, 32.0, 37.5, -1.0, stripe);
+    b.plate(x0 - 0.35, -7.2, 7.2, 32.6, 36.9, -1.0, stripe);
+    b.plate(x0 - 0.35, -2.2, 2.2, 27.6, 41.9, -1.0, stripe);
+    // Diamond-plate rear step bumper
     b.m.mat = MAT_PLAIN;
-    b.cube(-89.0, -85.0, -43.5, 43.5, 20.5, 24.0, c.trim);
+    b.cube(-89.4, -85.0, -43.5, 43.5, 20.0, 24.0, c.trim);
+    b.m.mat = MAT_ENAMEL;
+    b.quad(p(-89.2, -39.0, 24.15), p(-85.0, -39.0, 24.15), p(-85.0, 39.0, 24.15), p(-89.2, 39.0, 24.15), p(0.0, 0.0, 1.0), Color::rgb(120, 124, 130));
     if !far {
-        b.plate(x0 - 0.5, -0.5, 0.5, z0 + 1.0, z1 - 1.0, -1.0, c.dark);
+        // vertical door split seam & dark recessed handles clear of the central cross
+        b.m.mat = MAT_PLAIN;
+        b.plate(x0 - 0.45, -0.45, 0.45, z0 + 0.5, z1 - 3.0, -1.0, c.dark);
+        b.plate(x0 - 0.5, -13.5, -10.5, 40.5, 43.2, -1.0, c.trim);
+        b.plate(x0 - 0.5, 10.5, 13.5, 40.5, 43.2, -1.0, c.trim);
+        // twin smoked rear door windows with black rubber gaskets (zero coplanar overlap)
+        for side in [-1.0f32, 1.0] {
+            let y_in = side * 6.0;
+            let y_out = side * 31.0;
+            let (ya, yb) = (y_in.min(y_out), y_in.max(y_out));
+            b.m.mat = MAT_PLAIN;
+            b.plate(x0 - 0.35, ya, yb, 46.5, 61.5, -1.0, c.trim);
+            b.m.mat = MAT_CARGLASS;
+            b.plate(x0 - 0.65, ya + 1.4, yb - 1.4, 47.9, 60.1, -1.0, Color::rgb(46, 58, 66));
+        }
     }
-    // Rear tail lamps & top emergency beacons
-    b.m.mat = MAT_TAILLAMP + MAT_LIT;
+    // Multi-lens rear tail lamps cleanly above the rear step bumper & upper emergency beacons
     for side in [-1.0f32, 1.0] {
-        let ly = side * 34.0;
-        b.plate(x0 - 0.5, ly - 5.5, ly + 5.5, z0 - 2.0, z0 + 3.0, -1.0, Color::rgb(165, 20, 24));
+        box_taillamp(b, x0, side * 32.5, z0 + 1.2, z0 + 5.6, side);
     }
     b.m.mat = MAT_CARPAINT + MAT_LIT;
     for side in [-1.0f32, 1.0] {
-        let ly = side * 32.0;
-        b.plate(x0 - 0.5, ly - 6.0, ly + 6.0, z1 - 6.0, z1 - 1.5, -1.0, Color::rgb(230, 44, 40));
+        let ly = side * 31.0;
+        b.plate(x0 - 0.45, ly - 5.5, ly + 5.5, z1 - 6.6, z1 - 3.2, -1.0, Color::rgb(176, 36, 34));
     }
 }
 
@@ -1402,12 +1543,16 @@ fn spoke(a: f32, rad: f32, y: f32) -> P {
     p(rad * cos(a), y, rad * sin(a))
 }
 
-// A wheel about its bone: a tyre with rounded shoulders, a rim with five spokes on its outer side (+out in y).
+// A wheel about its bone: darker charcoal tyre, brushed gunmetal/steel rim lip, recessed brake drum and tapered 5-spokes.
 fn wheel(b: &mut Build, out: f32, c: &Paint, far: bool, bare: bool) {
     let n: usize = if far { 10 } else { 16 };
     let r = AXLE;
-    let tyre = Color::rgb(30, 31, 35);
-    let wall = Color::rgb(42, 43, 48);
+    let tyre = Color::rgb(24, 25, 28);
+    let wall = Color::rgb(36, 38, 42);
+    let lip_col = if bare { Color::rgb(68, 62, 56) } else { Color::rgb(118, 122, 128) };
+    let spoke_col = if bare { Color::rgb(62, 56, 50) } else { Color::rgb(104, 108, 114) };
+    let barrel = Color::rgb(24, 26, 30);
+    let rotor = Color::rgb(52, 54, 58);
     let face = p(0.0, out, 0.0);
     for k in 0..n {
         let a = ((k as f32) + 0.5) * TWO_PI / (n as f32);
@@ -1417,30 +1562,34 @@ fn wheel(b: &mut Build, out: f32, c: &Paint, far: bool, bare: bool) {
         b.quad(ring(k, n, r, -out * 2.6), ring(k + 1, n, r, -out * 2.6), ring(k + 1, n, r, out * 2.4), ring(k, n, r, out * 2.4), radial, tyre);
         b.quad(ring(k, n, r, out * 2.4), ring(k + 1, n, r, out * 2.4), ring(k + 1, n, r - 1.6, out * TYRE_HALF), ring(k, n, r - 1.6, out * TYRE_HALF), p(cos(a), out, sin(a)), wall);
         b.quad(ring(k, n, r, -out * 2.6), ring(k + 1, n, r, -out * 2.6), ring(k + 1, n, r - 1.6, -out * TYRE_HALF), ring(k, n, r - 1.6, -out * TYRE_HALF), p(cos(a), -out, sin(a)), wall);
-        b.quad(ring(k, n, r - 1.6, out * TYRE_HALF), ring(k + 1, n, r - 1.6, out * TYRE_HALF), ring(k + 1, n, 10.0, out * TYRE_HALF), ring(k, n, 10.0, out * TYRE_HALF), face, wall);
+        b.quad(ring(k, n, r - 1.6, out * TYRE_HALF), ring(k + 1, n, r - 1.6, out * TYRE_HALF), ring(k + 1, n, 10.2, out * TYRE_HALF), ring(k, n, 10.2, out * TYRE_HALF), face, wall);
         // the inner face, plain
         b.tri(p(0.0, -out * TYRE_HALF, 0.0), ring(k, n, r - 1.6, -out * TYRE_HALF), ring(k + 1, n, r - 1.6, -out * TYRE_HALF), p(0.0, -out, 0.0), c.dark);
-        // the rim's lip and the shadowed dish behind the spokes
+        // outer rim lip with slight bevel and inner barrel wall down to recessed dish
         b.m.mat = MAT_ENAMEL;
-        let metal = if bare { Color::rgb(74, 66, 58) } else { c.chrome };
-        b.quad(ring(k, n, 10.0, out * TYRE_HALF + 0.1), ring(k + 1, n, 10.0, out * TYRE_HALF + 0.1), ring(k + 1, n, 8.4, out * TYRE_HALF + 0.4), ring(k, n, 8.4, out * TYRE_HALF + 0.4), face, metal);
+        b.quad(ring(k, n, 10.2, out * TYRE_HALF + 0.05), ring(k + 1, n, 10.2, out * TYRE_HALF + 0.05), ring(k + 1, n, 8.7, out * (TYRE_HALF + 0.35)), ring(k, n, 8.7, out * (TYRE_HALF + 0.35)), face, lip_col);
         b.m.mat = MAT_PLAIN;
-        b.tri(p(0.0, out * (TYRE_HALF - 1.0), 0.0), ring(k, n, 8.6, out * TYRE_HALF - 0.6), ring(k + 1, n, 8.6, out * TYRE_HALF - 0.6), face, c.dark);
+        b.quad(ring(k, n, 8.7, out * (TYRE_HALF + 0.35)), ring(k + 1, n, 8.7, out * (TYRE_HALF + 0.35)), ring(k + 1, n, 8.7, out * (TYRE_HALF - 1.3)), ring(k, n, 8.7, out * (TYRE_HALF - 1.3)), p(-cos(a), 0.0, -sin(a)), barrel);
+        b.tri(p(0.0, out * (TYRE_HALF - 1.3), 0.0), ring(k, n, 8.7, out * (TYRE_HALF - 1.3)), ring(k + 1, n, 8.7, out * (TYRE_HALF - 1.3)), face, barrel);
+        if !far {
+            // dark iron brake rotor behind the spokes
+            b.tri(p(0.0, out * (TYRE_HALF - 1.05), 0.0), ring(k, n, 6.2, out * (TYRE_HALF - 1.05)), ring(k + 1, n, 6.2, out * (TYRE_HALF - 1.05)), face, rotor);
+        }
     }
     b.m.mat = MAT_ENAMEL;
-    let metal = if bare { Color::rgb(74, 66, 58) } else { c.chrome };
     let spokes: usize = 5;
-    let y = out * (TYRE_HALF + 0.15);
+    let y = out * (TYRE_HALF + 0.1);
     for k in 0..spokes {
         let a = (k as f32) * TWO_PI / (spokes as f32);
-        b.quad(spoke(a - 0.6, 2.0, y), spoke(a - 0.2, 8.8, y), spoke(a + 0.2, 8.8, y), spoke(a + 0.6, 2.0, y), face, metal);
+        b.quad(spoke(a - 0.24, 2.0, y), spoke(a - 0.15, 8.85, y), spoke(a + 0.15, 8.85, y), spoke(a + 0.24, 2.0, y), face, spoke_col);
     }
+    b.m.mat = MAT_PLAIN;
     let hub: usize = if far { 5 } else { 8 };
     for k in 0..hub {
         let a0 = (k as f32) * TWO_PI / (hub as f32);
         let a1 = ((k + 1) as f32) * TWO_PI / (hub as f32);
-        let y = out * (TYRE_HALF + 0.2);
-        b.tri(p(0.0, out * (TYRE_HALF + 0.4), 0.0), p(3.0 * cos(a0), y, 3.0 * sin(a0)), p(3.0 * cos(a1), y, 3.0 * sin(a1)), face, metal);
+        let yh = out * (TYRE_HALF + 0.22);
+        b.tri(p(0.0, out * (TYRE_HALF + 0.32), 0.0), p(2.4 * cos(a0), yh, 2.4 * sin(a0)), p(2.4 * cos(a1), yh, 2.4 * sin(a1)), face, c.trim);
     }
 }
 

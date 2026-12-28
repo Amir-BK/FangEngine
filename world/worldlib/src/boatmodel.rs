@@ -280,27 +280,27 @@ struct Paint {
 }
 
 fn paints(kind: u8, paint: u8) -> Paint {
-    let oak = Color::rgb(150, 104, 62);
-    let pine = Color::rgb(176, 134, 86);
+    let oak = Color::rgb(118, 86, 56);
+    let pine = Color::rgb(138, 108, 72);
     if kind == ROW {
-        // varnished wood, white with blue, green with cream, red-oxide with white
+        // weathered oiled wood, off-white with faded navy, pine green with muted cream, oxide red with off-white
         let (side, top, mat) = match paint {
-            0 => (Color::rgb(158, 98, 52), Color::rgb(128, 74, 38), MAT_PLAIN),
-            1 => (Color::rgb(218, 220, 214), Color::rgb(46, 92, 150), MAT_ENAMEL),
-            2 => (Color::rgb(52, 104, 78), Color::rgb(216, 204, 164), MAT_ENAMEL),
-            _ => (Color::rgb(164, 66, 48), Color::rgb(220, 216, 204), MAT_ENAMEL),
+            0 => (Color::rgb(122, 82, 48), Color::rgb(96, 62, 36), MAT_PLAIN),
+            1 => (Color::rgb(196, 198, 190), Color::rgb(46, 68, 98), MAT_ENAMEL),
+            2 => (Color::rgb(48, 76, 62), Color::rgb(186, 176, 146), MAT_ENAMEL),
+            _ => (Color::rgb(128, 56, 44), Color::rgb(196, 194, 184), MAT_ENAMEL),
         };
-        let bottom = if paint == 0 { Color::rgb(92, 58, 36) } else { Color::rgb(70, 46, 40) };
-        return Paint { bottom: bottom, side: side, top: top, inside: Color::rgb(142, 112, 78), wood: oak, floor: pine, mat: mat };
+        let bottom = if paint == 0 { Color::rgb(72, 48, 32) } else { Color::rgb(54, 38, 34) };
+        return Paint { bottom: bottom, side: side, top: top, inside: Color::rgb(114, 92, 66), wood: oak, floor: pine, mat: mat };
     }
-    // white with a blue stripe, red, navy, sand yellow
+    // weathered fiberglass off-white/slate, maritime burgundy, faded navy, weathered olive-ochre
     let (side, top) = match paint {
-        0 => (Color::rgb(226, 230, 232), Color::rgb(36, 90, 164)),
-        1 => (Color::rgb(182, 48, 42), Color::rgb(232, 232, 228)),
-        2 => (Color::rgb(34, 52, 92), Color::rgb(222, 224, 226)),
-        _ => (Color::rgb(222, 180, 62), Color::rgb(52, 56, 64)),
+        0 => (Color::rgb(204, 204, 196), Color::rgb(44, 68, 102)),
+        1 => (Color::rgb(126, 44, 42), Color::rgb(202, 200, 192)),
+        2 => (Color::rgb(40, 52, 74), Color::rgb(190, 192, 188)),
+        _ => (Color::rgb(162, 146, 108), Color::rgb(46, 50, 56)),
     };
-    Paint { bottom: Color::rgb(58, 62, 70), side: side, top: top, inside: Color::rgb(198, 200, 196), wood: oak, floor: Color::rgb(128, 132, 134), mat: MAT_CARPAINT }
+    Paint { bottom: Color::rgb(44, 48, 54), side: side, top: top, inside: Color::rgb(164, 166, 162), wood: oak, floor: Color::rgb(104, 108, 110), mat: MAT_CARPAINT }
 }
 
 fn shade(c: Color, k: f32) -> Color {
@@ -410,8 +410,8 @@ fn transom(b: &mut Build, kind: u8, c: &Paint) {
 fn rails(b: &mut Build, kind: u8, c: &Paint, far: bool) {
     let h = hull(kind);
     let xs = stations(&h, far);
-    let cap = if kind == ROW { c.wood } else { Color::rgb(150, 154, 160) };
-    let rub = if kind == ROW { shade(c.wood, 0.72) } else { Color::rgb(40, 42, 48) };
+    let cap = if kind == ROW { c.wood } else { Color::rgb(126, 130, 136) };
+    let rub = if kind == ROW { shade(c.wood, 0.72) } else { Color::rgb(34, 36, 40) };
     for side in 0..2 {
         let s = if side == 0 { -1.0 } else { 1.0 };
         for i in 0..(xs.len() - 1) {
@@ -568,11 +568,11 @@ fn motor_fittings(b: &mut Build, c: &Paint, far: bool) {
         let at = p(xb[i] - 7.0, ys[i] * 0.9, za + 13.0);
         let dt = p(xb[i + 1] - 7.0, ys[i + 1] * 0.9, zd + 13.0);
         b.m.mat = MAT_CARGLASS;
-        let glass = Color::rgb(150, 190, 214);
+        let glass = Color::rgb(52, 66, 76);
         b.quad(a, d, dt, at, p(1.0, 0.0, 0.4), glass);
         b.quad(a, d, dt, at, p(-1.0, 0.0, -0.4), glass);
         b.m.mat = MAT_ENAMEL;
-        let frame = Color::rgb(196, 200, 208);
+        let frame = Color::rgb(58, 62, 68);
         b.bar(at, dt, 0.8, frame);
         if !far {
             b.bar(a, d, 0.8, frame);
@@ -582,58 +582,158 @@ fn motor_fittings(b: &mut Build, c: &Paint, far: bool) {
             }
         }
     }
-    // the console under the wheel
+    // the console under the wheel, dark dash panel, recessed gauges & side throttle lever
     b.m.mat = MAT_CARPAINT;
     b.cube(29.0, back, WHEEL_Y - 9.0, WHEEL_Y + 9.0, h.floor, 27.0, c.side);
     b.m.mat = MAT_PLAIN;
-    b.cube(28.0, 29.2, WHEEL_Y - 8.0, WHEEL_Y + 8.0, 23.0, 26.0, Color::rgb(34, 36, 42));
-    // the helm seat and the one beside it
+    b.cube(28.0, 29.2, WHEEL_Y - 8.2, WHEEL_Y + 8.2, 22.8, 26.2, Color::rgb(30, 32, 36));
+    if !far {
+        for dy in [-4.5f32, 4.5] {
+            b.cube(27.5, 28.0, WHEEL_Y + dy - 1.8, WHEEL_Y + dy + 1.8, 23.4, 25.6, Color::rgb(82, 86, 92));
+            b.cube(27.2, 27.5, WHEEL_Y + dy - 1.2, WHEEL_Y + dy + 1.2, 23.8, 25.2, Color::rgb(24, 26, 30));
+        }
+        // throttle lever beside the wheel
+        b.m.mat = MAT_ENAMEL;
+        b.bar(p(29.0, WHEEL_Y + 9.6, 23.0), p(25.5, WHEEL_Y + 9.6, 29.0), 0.55, Color::rgb(138, 142, 148));
+        b.m.mat = MAT_PLAIN;
+        b.cube(24.3, 26.7, WHEEL_Y + 8.8, WHEEL_Y + 10.6, 28.4, 30.2, Color::rgb(28, 30, 34));
+    }
+    // the helm seat and passenger seat: slim tubular pedestals, weathered marine vinyl cushions, contoured tapered reclined shells
+    let vinyl = Color::rgb(138, 132, 120);
+    let shell = Color::rgb(64, 68, 74);
+    let post = Color::rgb(68, 72, 78);
     for side in 0..2 {
         let y = if side == 0 { -WHEEL_Y } else { WHEEL_Y };
-        let leather = Color::rgb(206, 190, 160);
-        b.cube(HELM_X - 4.0, HELM_X + 3.0, y - 3.0, y + 3.0, h.floor, 14.0, Color::rgb(96, 100, 108));
-        b.cube(HELM_X - 8.0, HELM_X + 6.0, y - 8.0, y + 8.0, 14.0, 18.0, leather);
-        b.cube(HELM_X - 11.0, HELM_X - 7.0, y - 8.0, y + 8.0, 17.0, 33.0, shade(leather, 0.94));
+        b.m.mat = MAT_PLAIN;
+        b.cube(HELM_X - 4.2, HELM_X + 3.2, y - 4.2, y + 4.2, h.floor, h.floor + 1.0, post);
+        b.m.mat = MAT_ENAMEL;
+        b.bar(p(HELM_X - 0.5, y, h.floor + 1.0), p(HELM_X - 0.5, y, 14.2), 1.6, post);
+        // seat pan base & weathered marine vinyl cushion (top stays at z = 18.0 for seat anchor)
+        b.m.mat = MAT_PLAIN;
+        b.cube(HELM_X - 7.8, HELM_X + 5.8, y - 7.8, y + 7.8, 13.8, 15.2, shell);
+        b.cube(HELM_X - 7.2, HELM_X + 6.0, y - 7.5, y + 7.5, 15.2, 18.0, vinyl);
+        // tapered reclined backrest: vinyl front face + weathered dark slate molded rear shell
+        let (x0, x1) = (HELM_X - 6.6, HELM_X - 10.8);
+        let (z0, z1) = (16.5, 31.8);
+        let (yl0, yr0) = (y - 7.4, y + 7.4);
+        let (yl1, yr1) = (y - 6.2, y + 6.2);
+        let th = 2.4;
+        // cushion front
+        b.quad(p(x0, yl0, z0), p(x0, yr0, z0), p(x1, yr1, z1), p(x1, yl1, z1), p(1.0, 0.0, 0.3), shade(vinyl, 0.94));
+        // molded rear shell
+        b.quad(p(x0 - th, yl0, z0), p(x0 - th, yr0, z0), p(x1 - th, yr1, z1), p(x1 - th, yl1, z1), p(-1.0, 0.0, -0.3), shell);
+        b.quad(p(x1, yl1, z1), p(x1, yr1, z1), p(x1 - th, yr1, z1), p(x1 - th, yl1, z1), p(0.0, 0.0, 1.0), shell);
+        b.quad(p(x0, yl0, z0), p(x1, yl1, z1), p(x1 - th, yl1, z1), p(x0 - th, yl0, z0), p(0.0, -1.0, 0.0), shell);
+        b.quad(p(x0, yr0, z0), p(x1, yr1, z1), p(x1 - th, yr1, z1), p(x0 - th, yr0, z0), p(0.0, 1.0, 0.0), shell);
     }
-    // the stern bench and the motor's board
+    // the stern bench and the motor's mounting board (trimmed narrower to show the sculpted outboard cleanly)
     b.m.mat = MAT_PLAIN;
     let bench = inner_at(kind, -72.0, 14.0);
     b.cube(-82.0, -68.0, -bench, bench, h.floor, 14.0, c.inside);
-    b.cube(-81.0, -69.0, -bench + 2.0, bench - 2.0, 14.0, 17.0, Color::rgb(206, 190, 160));
-    b.cube(h.stern - 3.0, h.stern, -10.0, 10.0, 8.0, OUTBOARD_Z, Color::rgb(70, 72, 80));
+    b.cube(-81.0, -69.0, -bench + 2.0, bench - 2.0, 14.0, 17.0, vinyl);
+    b.cube(h.stern - 2.6, h.stern, -7.2, 7.2, 11.0, OUTBOARD_Z, Color::rgb(52, 54, 60));
     if far {
         return;
     }
     // a fuel tank, a coil of line on the foredeck and a cleat
-    b.cube(-64.0, -54.0, -22.0, -9.0, h.floor, h.floor + 8.0, Color::rgb(186, 52, 40));
-    b.cube(-61.0, -58.0, -17.0, -14.0, h.floor + 8.0, h.floor + 10.0, Color::rgb(34, 36, 42));
+    b.cube(-64.0, -54.0, -22.0, -9.0, h.floor, h.floor + 8.0, Color::rgb(136, 44, 38));
+    b.cube(-61.0, -58.0, -17.0, -14.0, h.floor + 8.0, h.floor + 10.0, Color::rgb(30, 32, 36));
     let zn = sheer_at(kind, 74.0) + 2.6;
     b.m.mat = MAT_ENAMEL;
-    b.bar(p(72.0, 0.0, zn), p(78.0, 0.0, zn + 0.4), 0.8, Color::rgb(210, 214, 222));
+    b.bar(p(72.0, 0.0, zn), p(78.0, 0.0, zn + 0.4), 0.8, Color::rgb(156, 160, 166));
     b.m.mat = MAT_PLAIN;
     for i in 0..8 {
         let a = TWO_PI * (i as f32) / 8.0;
         let d = TWO_PI * ((i + 1) as f32) / 8.0;
         let z = sheer_at(kind, 60.0) + 4.0;
-        b.bar(p(60.0 + 6.0 * cos(a), 6.0 * sin(a), z), p(60.0 + 6.0 * cos(d), 6.0 * sin(d), z), 0.9, Color::rgb(196, 176, 128));
+        b.bar(p(60.0 + 6.0 * cos(a), 6.0 * sin(a), z), p(60.0 + 6.0 * cos(d), 6.0 * sin(d), z), 0.9, Color::rgb(152, 138, 104));
     }
 }
 
-// The outboard about its pivot on the transom: the powerhead, the leg down into the water, the fin and the tiller's stub.
+fn oct_ring(x0: f32, x1: f32, hy: f32, ch: f32, z: f32) -> [P; 8] {
+    [
+        p(x0 + ch, -hy, z),
+        p(x1 - ch, -hy, z),
+        p(x1, -hy + ch, z),
+        p(x1, hy - ch, z),
+        p(x1 - ch, hy, z),
+        p(x0 + ch, hy, z),
+        p(x0, hy - ch, z),
+        p(x0, -hy + ch, z),
+    ]
+}
+
+fn loft_ring(b: &mut Build, a: &[P; 8], c: &[P; 8], col: Color) {
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        let o = p((a[i][0] + a[j][0]) * 0.5 - (-1.0), (a[i][1] + a[j][1]) * 0.5, 0.0);
+        b.quad(a[i], a[j], c[j], c[i], o, col);
+    }
+}
+
+fn cap_ring(b: &mut Build, r: &[P; 8], cx: f32, dir_z: f32, col: Color) {
+    let mid = p(cx, 0.0, r[0][2]);
+    let o = p(0.0, 0.0, dir_z);
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        b.tri(mid, r[i], r[j], o, col);
+    }
+}
+
+// Sculpted outboard motor about its pivot on the transom: tapered chamfered cowling, rear intake louver, tapered leg, cavitation plate & bullet gearcase.
 fn outboard(b: &mut Build, c: &Paint, far: bool) {
-    let black = Color::rgb(34, 36, 44);
-    b.m.mat = MAT_CARPAINT;
-    b.cube(-9.0, 7.0, -7.0, 7.0, 4.0, 15.0, black);
-    b.cube(-8.0, 5.0, -5.5, 5.5, 15.0, 18.0, black);
-    b.cube(-9.2, 7.2, -7.2, 7.2, 9.0, 11.0, c.top);
+    let cowl = Color::rgb(32, 34, 38);
+    let pan = Color::rgb(46, 50, 56);
+    let leg = Color::rgb(54, 58, 64);
+    let accent = shade(c.top, 0.85);
+    let r0 = oct_ring(-6.6, 4.8, 4.6, 1.4, 3.5);
+    let r1 = oct_ring(-8.6, 6.8, 6.3, 1.8, 6.6);
+    let r2 = oct_ring(-8.6, 6.6, 6.2, 1.8, 9.6);
+    let r3 = oct_ring(-8.4, 6.2, 6.0, 1.8, 11.4);
+    let r4 = oct_ring(-8.0, 5.8, 5.6, 1.8, 14.2);
+    let r5 = oct_ring(-6.8, 4.0, 4.3, 1.4, 17.4);
+    let r6 = oct_ring(-5.4, 2.8, 3.0, 1.0, 18.6);
     b.m.mat = MAT_PLAIN;
-    let grey = Color::rgb(116, 120, 130);
-    b.cube(-6.0, 0.0, -2.0, 2.0, -35.0, 4.0, grey);
-    b.cube(-8.0, 3.0, -2.8, 2.8, -41.5, -35.0, grey);
+    cap_ring(b, &r0, -0.9, -1.0, pan);
+    loft_ring(b, &r0, &r1, pan);
+    b.m.mat = MAT_CARPAINT;
+    loft_ring(b, &r1, &r2, cowl);
+    loft_ring(b, &r2, &r3, accent);
+    loft_ring(b, &r3, &r4, cowl);
+    loft_ring(b, &r4, &r5, cowl);
+    loft_ring(b, &r5, &r6, cowl);
+    cap_ring(b, &r6, -1.3, 1.0, cowl);
+    // recessed rear intake vent louver on the cowling
     if !far {
-        b.cube(-10.0, 1.0, -5.0, 5.0, -30.0, -28.8, grey); // the plate over the propeller
-        b.cube(-4.0, 1.0, -0.5, 0.5, -48.0, -41.0, grey);
-        b.cube(1.0, 6.0, -3.0, 3.0, -6.0, 3.0, black); // the clamp
+        b.m.mat = MAT_PLAIN;
+        b.quad(p(-8.35, -3.2, 14.0), p(-8.35, 3.2, 14.0), p(-7.7, 3.0, 16.0), p(-7.7, -3.0, 16.0), p(-1.0, 0.0, 0.2), Color::rgb(18, 20, 22));
+    }
+    // tapered hydrodynamic midsection leg
+    b.m.mat = MAT_PLAIN;
+    let m_top = [p(-6.2, -2.5, 3.5), p(2.0, -2.5, 3.5), p(2.0, 2.5, 3.5), p(-6.2, 2.5, 3.5)];
+    let m_bot = [p(-5.8, -1.6, -34.0), p(0.6, -1.6, -34.0), p(0.6, 1.6, -34.0), p(-5.8, 1.6, -34.0)];
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let o = p((m_top[i][0] + m_top[j][0]) * 0.5 + 2.0, (m_top[i][1] + m_top[j][1]) * 0.5, 0.0);
+        b.quad(m_top[i], m_top[j], m_bot[j], m_bot[i], o, leg);
+    }
+    // streamlined bullet lower gearcase torpedo (rear meets prop hub at x = -5.0, z = -39.0)
+    let g0 = oct_ring(-6.8, 2.4, 2.3, 0.9, -41.5);
+    let g1 = oct_ring(-6.6, 3.6, 2.6, 1.0, -39.0);
+    let g2 = oct_ring(-6.4, 2.6, 2.2, 0.9, -35.0);
+    cap_ring(b, &g0, -2.2, -1.0, leg);
+    loft_ring(b, &g0, &g1, leg);
+    loft_ring(b, &g1, &g2, leg);
+    cap_ring(b, &g2, -1.9, 1.0, leg);
+    if !far {
+        // anti-cavitation plate, swept skeg fin and twin transom clamps
+        b.cube(-10.0, 1.6, -4.8, 4.8, -30.5, -29.5, leg);
+        b.quad(p(-4.8, -0.5, -41.4), p(1.4, -0.5, -41.4), p(-0.6, -0.5, -47.8), p(-4.4, -0.5, -47.8), p(0.0, -1.0, 0.0), leg);
+        b.quad(p(-4.8, 0.5, -41.4), p(1.4, 0.5, -41.4), p(-0.6, 0.5, -47.8), p(-4.4, 0.5, -47.8), p(0.0, 1.0, 0.0), leg);
+        for side in [-1.0f32, 1.0] {
+            let cy = side * 2.6;
+            b.cube(1.6, 6.0, cy - 0.9, cy + 0.9, -5.5, 3.2, Color::rgb(30, 32, 36));
+        }
     }
 }
 

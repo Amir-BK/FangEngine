@@ -90,13 +90,13 @@ impl HeliControls {
 
 const MAIN: Vec3 = Vec3 { x: 0.0, y: 1.97, z: 0.0 };
 const TAIL: Vec3 = Vec3 { x: 0.28, y: 0.98, z: 6.46 };
-const RED: Color = Color { r: 199, g: 54, b: 32 };
-const CREAM: Color = Color { r: 238, g: 230, b: 204 };
-const GOLD: Color = Color { r: 246, g: 181, b: 50 };
-const STEEL: Color = Color { r: 98, g: 108, b: 116 };
-const DARK: Color = Color { r: 39, g: 46, b: 54 };
-const GLASS: Color = Color { r: 48, g: 79, b: 99 };
-const SKY: Color = Color { r: 96, g: 143, b: 162 };
+const RED: Color = Color { r: 152, g: 44, b: 36 };
+const CREAM: Color = Color { r: 206, g: 200, b: 180 };
+const GOLD: Color = Color { r: 194, g: 146, b: 48 };
+const STEEL: Color = Color { r: 86, g: 94, b: 102 };
+const DARK: Color = Color { r: 36, g: 42, b: 48 };
+const GLASS: Color = Color { r: 38, g: 56, b: 68 };
+const SKY: Color = Color { r: 66, g: 92, b: 108 };
 
 pub fn mesh() -> SkinMesh {
     let mut m = M::new();
