@@ -1651,6 +1651,19 @@ impl World {
         found
     }
 
+    // How many of the open houses have their middle within `far` of (x, y).
+    pub fn houses_within(&self, x: f64, y: f64, far: f64) -> usize {
+        let mut n = 0;
+        for idx in 0..self.open_slots.len() {
+            for h in self.slots[self.open_slots[idx]].open.iter() {
+                if (h.cx - x) * (h.cx - x) + (h.cy - y) * (h.cy - y) < far * far {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     // The same for the outer doorways alone, which shut behind a figure well inside (HouseWalk::enter_doors).
     pub fn house_door(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
         let mut best = 1.0f64;

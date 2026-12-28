@@ -343,6 +343,7 @@ impl DustDraw {
         } else {
             self.trees.clear();
         }
+        self.of_falls(game, eye);
         if self.puffs.len() > 0 {
             gpu.draw_puffs(&mut self.puffs, game.seconds as f32);
         }
@@ -476,5 +477,88 @@ impl DustDraw {
             }
         }
         self.trees.retain(|s| s.there);
+    }
+
+    // Volumetric plunge-pool mist and frothy splash plumes at nearby waterfalls.
+    fn of_falls(&mut self, game: &Game, eye: (f64, f64)) {
+        let now = game.seconds;
+        let mut seen: Vec<u32> = Vec::new();
+        for s in game.world.slots.iter() {
+            if !s.live || s.falls.is_empty() {
+                continue;
+            }
+            let ox = (s.cx as f64) * 1000.0;
+            let oy = (s.cy as f64) * 1000.0;
+            for f in s.falls.iter() {
+                if seen.contains(&f.key) {
+                    continue;
+                }
+                let high = f.from - f.to;
+                if high < 25.0 {
+                    continue;
+                }
+                let wx = ox + f.x;
+                let wy = oy + f.y;
+                let dist = ((wx - eye.0) * (wx - eye.0) + (wy - eye.1) * (wy - eye.1)).sqrt();
+                if dist > 18000.0 {
+                    continue;
+                }
+                seen.push(f.key);
+                let dist_fade = 1.0 - rise(dist, 12000.0, 18000.0);
+                let far = dist > 9000.0;
+                let impact = 22.0 + 0.22 * high;
+                let hscale = (high / 140.0).max(0.6).min(1.4);
+                let mist_n = if far { 8usize } else { 12usize };
+                let splash_n = if far { 10usize } else { 16usize };
+                let size_k = if far { 1.3 } else { 1.0 };
+                let seed_base = f.key as i32;
+                let ground = ((f.to - 16.0) * 0.01) as f32;
+
+                // Billowing mist clouds rising from the center of the plunge pool with minimal drift.
+                for k in 0..mist_n {
+                    let h0 = hash2(seed_base, k as i32, 311);
+                    let h1 = hash2(seed_base, k as i32, 312);
+                    let h2 = hash2(seed_base, k as i32, 313);
+                    let h3 = hash2(seed_base, k as i32, 314);
+                    let rate = 0.22 + 0.14 * h0;
+                    let cyc = now * rate + h1;
+                    let tau = cyc - cyc.floor();
+                    let alpha = rise(tau, 0.0, 0.16) * (1.0 - rise(tau, 0.45, 1.0)) * (0.20 + 0.12 * h2) * dist_fade;
+                    if alpha <= 0.004 {
+                        continue;
+                    }
+                    let side = ((((k as f64) + 0.5) / (mist_n as f64)) * 2.0 - 1.0) * f.half * 0.62 + (h3 - 0.5) * 10.0;
+                    let along = impact + (4.0 + 16.0 * h2) * tau;
+                    let px = wx + f.dx * along - f.dy * side;
+                    let py = wy + f.dy * along + f.dx * side;
+                    let pz = f.to + 14.0 + (26.0 + 36.0 * h0) * eased(tau, 0.55) * hscale;
+                    let wide = (42.0 + 24.0 * h2) * (0.80 + 0.75 * tau) * size_k;
+                    let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                    self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, Color::rgb(232, 244, 250), alpha as f32, (h3 * 997.0) as f32, (h1 * 6.3) as f32, ground));
+                }
+
+                // Brighter frothy splash collar right where the falling curtain enters the pool.
+                for k in 0..splash_n {
+                    let h0 = hash2(seed_base, k as i32, 411);
+                    let h1 = hash2(seed_base, k as i32, 412);
+                    let h2 = hash2(seed_base, k as i32, 413);
+                    let rate = 0.55 + 0.35 * h0;
+                    let cyc = now * rate + h1;
+                    let tau = cyc - cyc.floor();
+                    let alpha = rise(tau, 0.0, 0.12) * (1.0 - rise(tau, 0.40, 1.0)) * 0.62 * dist_fade;
+                    if alpha <= 0.004 {
+                        continue;
+                    }
+                    let side = ((((k as f64) + 0.5) / (splash_n as f64)) * 2.0 - 1.0) * f.half * 0.78 + (h2 - 0.5) * 10.0;
+                    let along = impact + 6.0 * (h0 - 0.5) + 10.0 * tau;
+                    let px = wx + f.dx * along - f.dy * side;
+                    let py = wy + f.dy * along + f.dx * side;
+                    let pz = f.to + 6.0 + 20.0 * tau;
+                    let wide = (30.0 + 20.0 * h2) * (0.80 + 0.55 * tau) * size_k;
+                    let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                    self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, Color::rgb(244, 250, 255), alpha as f32, (h0 * 997.0) as f32, (h2 * 6.3) as f32, ground));
+                }
+            }
+        }
     }
 }

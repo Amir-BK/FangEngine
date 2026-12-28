@@ -90,6 +90,7 @@ const CHALK_BOARD: u8 = 4;
 const CHART: u8 = 5;
 const CABINET: u8 = 6; // of the switch room
 const CELL_WALL: u8 = 7;
+const PRINT: u8 = 8;
 
 // A built-in thing: a box in the plan's x and y, heights above its storey's floor.
 #[derive(Clone, Copy)]
@@ -316,6 +317,44 @@ impl Room {
         for n in from..self.fits.len() {
             self.fits[n].look = if n == from { look } else { NOTHING };
             self.fits[n].out = out;
+        }
+    }
+
+    // A framed print above low furniture. Try the centre of the partition first,
+    // then move outwards past blackboards, shelving and door clearances.
+    fn hang(&mut self, s: &HouseSpec) {
+        let what = role(s, self.floor, self.room);
+        if what == CELLS || what == STORE || what == PARTS || what == EVIDENCE || what == LOCKERS {
+            return;
+        }
+        let seed = roll(s) % 120 + self.floor as u32 * 4 + self.room as u32;
+        let design = match s.civic {
+            SCHOOL => 12 + seed % 6,
+            POLICE | PRISON => 18 + seed % 6,
+            LAB => 27 + seed % 3,
+            POWER | NUCLEAR => 24 + seed % 3,
+            FIRE => 30 + seed % 3,
+            BASE => 33 + seed % 3,
+            _ => return,
+        };
+        if self.w < 52.0 {
+            return;
+        }
+        let reach = self.w * 0.5 - 26.0;
+        let steps = (reach / 8.0) as usize + 1;
+        for i in 0..(2 * steps + 1) {
+            let offset = ((i + 1) / 2) as f64 * reach / steps as f64;
+            let mid = self.w * 0.5 + if i % 2 == 0 { offset } else { -offset };
+            let area = self.area(mid - 26.0, mid + 26.0, 0.0, 19.0);
+            if self.kept(&area) || self.windows.iter().any(|w| w.hits(&area))
+                || self.pieces.iter().any(|p| p.top() > 38.0 && p.rect().hits(&area))
+                || self.fits.iter().any(|f| f.z1 > 38.0 && f.z0 < 70.0 && f.r.hits(&area)) {
+                continue;
+            }
+            let from = self.fits.len();
+            self.fit(mid - 22.0, mid + 22.0, 0.3, 1.3, 40.0, 67.0, design, true, false);
+            self.looks(from, PRINT, self.dy);
+            break;
         }
     }
 
@@ -1163,7 +1202,7 @@ pub(crate) fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: 
 }
 
 // All that is built into a building, with the floor each stands on.
-fn built(s: &HouseSpec) -> Vec<(Fit, Block)> {
+fn built(s: &HouseSpec, art: bool) -> Vec<(Fit, Block)> {
     let mut out: Vec<(Fit, Block)> = Vec::new();
     let plan = crate::civic::plan(s);
     let (a, f) = (s.shift - s.w * 0.5, s.front_b - s.d);
@@ -1171,7 +1210,10 @@ fn built(s: &HouseSpec) -> Vec<(Fit, Block)> {
         let geo = floor_geo(&plan, s.w, s.d, k);
         let z = s.level(k as i32) + GROUND_UP;
         for n in 0..plan.floors[k].rooms.len() {
-            let r = laid(s, &plan, &geo, k, n);
+            let mut r = laid(s, &plan, &geo, k, n);
+            if art && n > 0 && n <= 4 && s.civic != WATCH {
+                r.hang(s);
+            }
             for i in 0..r.fits.len() {
                 let q = r.fits[i];
                 out.push((q, Block::new(a + q.r.x0, a + q.r.x1, f + q.r.y0, f + q.r.y1, z + q.z0, z + q.z1)));
@@ -1185,7 +1227,7 @@ fn built(s: &HouseSpec) -> Vec<(Fit, Block)> {
 pub(crate) fn in_the_way(s: &HouseSpec) -> Vec<BuiltIn> {
     let mut out = Vec::new();
     if is(s.civic) {
-        for (q, _) in built(s) {
+        for (q, _) in built(s, false) {
             if q.z1 > 1.0 {
                 out.push(BuiltIn { floor: q.floor, r: q.r, z0: q.z0, z1: q.z1 });
             }
@@ -1216,7 +1258,7 @@ pub fn fit(h: &mut HouseWalk) {
         return;
     }
     let s = h.spec;
-    let list = built(&s);
+    let list = built(&s, false);
     for n in 0..list.len() {
         if list[n].0.solid {
             h.pieces.push(list[n].1);
@@ -1228,12 +1270,19 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     if !is(s.civic) {
         return;
     }
-    let list = built(s);
+    let list = built(s, pal.rich);
     for n in 0..list.len() {
         let (q, k) = list[n];
         b.mat = if q.wood { MAT_WOOD | MAT_INDOOR } else if q.colour == WALLING { MAT_CONCRETE | MAT_INDOOR } else { MAT_PLAIN | MAT_INDOOR };
         if !pal.rich {
             fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, pal.hex(q.colour));
+        } else if q.look == PRINT {
+            fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, pal.hex(DARK_WOOD));
+            b.mat = MAT_PLAIN | MAT_INDOOR;
+            let front = if q.out > 0.0 { k.f1 } else { k.f0 };
+            let at = |a, z, d| fr.at(a, front + q.out * d, z);
+            let (x, y, z) = (k.a0 + 1.5, k.a1 - 1.5, k.z0 + 1.5);
+            crate::wallart::print(b, pal, q.colour, at(x, z, 0.1), at(y, z, 0.1), at(x, k.z1 - 1.5, 0.1), at(x, z, 1.1));
         } else if q.look == HALL_BOARD || q.look == CORK_BOARD || q.look == CHALK_BOARD || q.look == CHART {
             board_face(b, fr, pal, s, &q, &k);
         } else if q.look == CABINET {

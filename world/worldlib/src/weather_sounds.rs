@@ -45,7 +45,7 @@ pub fn sounds(s: &Skies, ear: &Ear, dt: f32, out: &mut Vec<Emitter>) {
     let cloud = ((ear.high - CLOUD_TOPS[0]) / (CLOUD_TOPS[1] - CLOUD_TOPS[0])).max(0.0).min(1.0);
     let below = 1.0 - cloud * cloud * (3.0 - 2.0 * cloud);
     let held = |key: u32, patch: &'static str, side: f32, inputs: Vec<(&'static str, f32)>| -> Emitter {
-        Emitter { key: key, patch: patch, preset: "open", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.7 * keeps, passes: passes, side: Some(side), once: None, inputs: inputs }
+        Emitter { key: key, patch: patch, preset: "open", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.7 * keeps, reach: 0.0, passes: passes, side: Some(side), once: None, inputs: inputs }
     };
 
     let rain = s.rain as f32 * below;
@@ -81,6 +81,7 @@ pub fn sounds(s: &Skies, ear: &Ear, dt: f32, out: &mut Vec<Emitter>) {
             motion: Vec3::ZERO,
             near: ROUND,
             gain: c.level as f32 * keeps,
+            reach: 0.0,
             passes: passes,
             side: None,
             once: Some(since),

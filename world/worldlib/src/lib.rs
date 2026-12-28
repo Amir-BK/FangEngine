@@ -108,6 +108,7 @@ pub mod game;
 pub mod gfx;
 pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
+pub mod hearing;
 pub mod hedge; // how a hedge looks: its body and the leaves on it
 pub mod homing; // when a vehicle that was left somewhere stands at its place again, in the game for one
 pub mod horde; // the zombies of a shared world, as the server asks for them
@@ -130,6 +131,7 @@ pub mod markers; // the places marked on the map
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
 pub mod obstacle;
+mod wallart;
 mod oldfurniture; // the furniture of the richer look
 pub mod onslaught;
 pub mod padkeys;
@@ -246,6 +248,7 @@ pub mod letters; // solid 3D capitals for titles in the landscape
 pub mod sites;
 pub mod outposts;
 mod memorial;
+mod statues;
 pub mod motion;
 pub mod lying; // the figure flat on the ground
 pub mod town;

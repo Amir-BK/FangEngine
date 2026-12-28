@@ -213,21 +213,23 @@ fn rising(p: &mut Patch, park: &Park) {
     p.b.mat = MAT_ROCK;
     boulder(p.b, lx, ly, z + 30.0, 74.0, 78.0, 74.0, 911, rock.scaled(0.86));
     boulder(p.b, lx + 8.0, ly - 6.0, z + 90.0, 56.0, 66.0, 56.0, 415, rock);
-    // he looks the way one comes
-    let m = Man { a: a, o: 0.0, z: z + 20.0, fwd: (1.0, 0.0), high: 320.0 };
-    let pale = pal.hex(0xa89f90);
-    m.limb(p, park, [0.0, 34.0, -2.0], [0.0, 60.0, 2.0], 13.0, 15.0, rock);
-    m.lump(p, park, [0.0, 63.0, 2.0], 9.0, 10.0, 19.0, pale);
-    m.limb(p, park, [0.0, 68.0, 2.0], [-1.0, 79.0, 4.0], 5.0, 4.6, pale);
-    m.lump(p, park, [-1.0, 80.0, 5.0], 7.4, 8.4, 7.0, pale);
-    m.lump(p, park, [-1.0, 85.0, 4.4], 9.0, 5.0, 8.6, rock);
-    // the arm that holds the rifle, and the one that still is in the rock
-    m.limb(p, park, [-16.0, 66.0, 2.0], [-28.0, 53.0, 8.0], 6.4, 5.0, pale);
-    m.limb(p, park, [-28.0, 53.0, 8.0], [-18.0, 57.0, 17.0], 5.0, 3.6, pale);
-    m.limb(p, park, [-18.0, 30.0, 19.0], [-18.0, 90.0, 16.0], 2.6, 1.5, pal.hex(0x6e675c));
-    m.lump(p, park, [-18.0, 57.0, 17.5], 4.0, 4.0, 4.0, pale);
-    m.limb(p, park, [16.0, 66.0, 2.0], [27.0, 50.0, 0.0], 6.8, 6.4, pale);
-    m.limb(p, park, [27.0, 50.0, 0.0], [20.0, 30.0, 8.0], 6.4, 9.0, rock);
+    // The sentry rises out of the rock, looking down the steps. Only the
+    // upper body shows. The rifle stands in the crook of his right hand.
+    let guard = crate::statues::Cast {
+        pose: crate::statues::GUARD, origin: v(p,park,a,0.0,z+2.0),
+        front: Vec3::new(park.at.ux as f32,0.0,park.at.uy as f32), scale: 0.0168,
+        base: pal.hex(0xbeb7a7), shadow: pal.hex(0x595447),
+    };
+    guard.draw(p.b);
+    // Sink the stock and the lower edge of the jacket into the broken stone.
+    boulder(p.b, lx, ly, z + 127.0, 51.0, 31.0, 49.0, 749, rock);
+    let rifle = |h: f32| guard.at(Vec3::new(-27.0,h,34.0+(h-119.0)*0.13));
+    let metal = pal.hex(0x756f63);
+    link(p.b,rifle(30.0),rifle(92.0),10.0,6.0,metal);
+    link(p.b,rifle(90.0),rifle(113.0),7.0,5.0,metal);
+    link(p.b,rifle(112.0),rifle(144.0),4.0,3.6,metal);
+    link(p.b,rifle(144.0),rifle(174.0),2.8,2.6,metal);
+    link(p.b,rifle(168.0),rifle(171.0),4.1,4.1,rock);
     round_stop(p, park, a, 0.0, 84.0, z - 5.0, z + 290.0);
 }
 

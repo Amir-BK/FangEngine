@@ -398,6 +398,12 @@ void main() {
         n = normalize(n - vec3(grad.x, 0.0, grad.y));
         float cav = max(n1.x - (0.6 * n2.x + 0.4 * n3.x), 0.0);
         ground_ao = exp(-0.60 * cav * (0.45 + 0.55 * green) * (0.8 + 0.4 * max(-view.y, 0.0)));
+#if defined(LK_TIME) && !defined(PLANTS)
+        if (pos.y >= 0.0) {
+            float tr_crush = textureLod(u_trample, fract(w.xz * (1.0 / 16.0)), 0.0).b;
+            ground_ao *= 1.0 - 0.28 * tr_crush;
+        }
+#endif
         if (green > 0.0) {
             wrap = 0.22 * green;
             through = 0.08 * green;
@@ -473,21 +479,36 @@ void main() {
         spec = 1.6;
         gloss = 220.0;
     } else if (mat == ENAMEL) {
-        mirror = 0.05 + 0.45 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
-        spec = 0.9;
-        gloss = 70.0;
-    } else if (mat == CARPAINT || mat == TAILLAMP) {
-        // paint under a clear coat: a soft picture of the sky and the ground in it (below), and a sharp point of the sun
-        mirror = 0.07 + 0.55 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
-        spec = 1.1;
-        gloss = 120.0;
+        float nv = max(dot(-view, n), 0.0);
+        float under = smoothstep(0.15, -0.55, n.y);
+        col *= 1.0 - 0.16 * under;
+        mirror = (0.03 + 0.28 * pow(1.0 - nv, 4.0)) * (1.0 - 0.30 * under);
+        spec = 0.55;
+        gloss = 48.0;
+    } else if (mat == CARPAINT) {
+        // weathered clearcoat over metallic/enamel paint: subtle downward underbody grime and Schlick Fresnel
+        float nv = max(dot(-view, n), 0.0);
+        float under = smoothstep(0.15, -0.55, n.y);
+        col *= 1.0 - 0.22 * under;
+        col *= 0.90 + 0.10 * nv;
+        mirror = (0.045 + 0.42 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * under);
+        spec = 0.85;
+        gloss = 140.0;
+        wrap = 0.08;
+    } else if (mat == TAILLAMP) {
+        float nv = max(dot(-view, n), 0.0);
+        col *= 0.88;
+        mirror = 0.06 + 0.36 * pow(1.0 - nv, 4.0);
+        spec = 1.15;
+        gloss = 180.0;
     } else if (mat == CARGLASS) {
-        // three of the four samples are the pane, dark and mirroring; through the fourth the inside of the car shows (at one sample a
-        // pixel the pane is all there is)
-        col *= 0.22;
-        mirror = 0.24 + 0.66 * pow(1.0 - max(dot(-view, n), 0.0), 3.0);
-        spec = 1.4;
-        gloss = 260.0;
+        // three of the four samples are the pane, dark smoked green-slate and mirroring; through the fourth the inside of the car shows
+        // (at one sample a pixel the pane is all there is)
+        float nv = max(dot(-view, n), 0.0);
+        col *= vec3(0.14, 0.18, 0.17);
+        mirror = 0.18 + 0.62 * pow(1.0 - nv, 4.0);
+        spec = 1.25;
+        gloss = 240.0;
 #ifdef SAMPLE_MASK
         gl_SampleMask[0] = 0x77; // three in four at 4 and at 8 samples
 #endif
@@ -510,8 +531,12 @@ void main() {
 #ifndef PLANTS
         col = meadow(col, w.xz, min(pixel, length(v_rel) * 0.0015), lk_noise(w.xz + 11.0, 4.0));
 #endif
-        wrap = 0.35;
-        through = 0.08;
+        wrap = 0.46;
+        through = 0.34;
+        float tip = smoothstep(0.03, 0.22, col.g);
+        spec = 0.22 * tip;
+        gloss = 22.0;
+        sheen = 0.16 * tip;
     } else if (mat == LEAF) {
         col = lk_green(col);
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);

@@ -90,11 +90,13 @@ mod markdraw; // and its markers in the world
 mod royaledraw; // the wall of a battle royale's circle
 mod plants;
 mod scopeplants; // the same through a rifle scope
+mod trample; // persistent toroidal grass trample map
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod echoes; // and what the walls do to it (FANG_ECHO)
 mod ridges; // the far ground's fine heights on the mountains
 mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
@@ -702,6 +704,7 @@ struct Scene {
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     scope_plants: Option<scopeplants::ScopePlants>, // the same for a rifle scope
+    trample: trample::Trample,
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
     socks: sockdraw::SockDraw, // the airfields' windsocks
@@ -778,6 +781,7 @@ impl Scene {
             range: 0,
             plants: None,
             scope_plants: None,
+            trample: trample::Trample::new(),
             groves: None,
             landmarks: landmarks::Landmarks::new(),
             socks: sockdraw::SockDraw::new(),
@@ -1097,6 +1101,9 @@ impl Scene {
                 if let Err(e) = sp.update(gpu, game, self.camera.forward(), self.dt as f32, self.tree_fill) {
                     fail("cannot upload the plants for a scope", e);
                 }
+            }
+            if !self.again {
+                self.trample.update(gpu, game, self.dt as f32);
             }
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);

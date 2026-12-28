@@ -15,6 +15,7 @@
 // r how much of the sun they take, g how much of the sky they hide from straight below.
 layout(set = LK_SET, binding = 3) uniform sampler2D u_vol;
 layout(set = LK_SET, binding = 4) uniform sampler2D u_waves;
+layout(set = LK_SET, binding = 5) uniform sampler2D u_trample;
 const float LK_VOL_PERIOD = 7680.0;
 
 float lk_hash(ivec2 i) {

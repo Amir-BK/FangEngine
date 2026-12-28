@@ -72,23 +72,40 @@ fn factor(f: f64) -> Color {
     Color::rgb(v, v, v)
 }
 
+fn tint(r: f64, g: f64, b: f64) -> Color {
+    let ch = |x: f64| (x * 200.0).max(0.0).min(255.0) as u8;
+    Color::rgb(ch(r), ch(g), ch(b))
+}
+
 fn around(k: f64) -> (f64, f64) {
     let a = (k * 6.283185307179586) as f32;
     (cos(a) as f64, sin(a) as f64)
 }
 
-// A blade: a strip from its root that bends outwards and ends in a point.
-fn blade(b: &mut Batch, root: (f64, f64), out: (f64, f64), height: f64, width: f64, bend: f64) {
-    let side = (-out.1 * width * 0.5, out.0 * width * 0.5);
-    let n = Vec3::new((out.0 * 0.2) as f32, 1.0, (out.1 * 0.2) as f32);
+// A blade: a curved V-fold strip sunk slightly into the ground so slopes never show floating roots.
+fn blade_tinted(b: &mut Batch, root: (f64, f64), out: (f64, f64), height: f64, width: f64, bend: f64, cr: f64, cg: f64, cb: f64) {
+    let sdir = (-out.1, out.0);
+    let side = (sdir.0 * width * 0.5, sdir.1 * width * 0.5);
+    let nbl = Vec3::new((out.0 * 0.22 - sdir.0 * 0.34) as f32, 1.0, (out.1 * 0.22 - sdir.1 * 0.34) as f32);
+    let nbr = Vec3::new((out.0 * 0.22 + sdir.0 * 0.34) as f32, 1.0, (out.1 * 0.22 + sdir.1 * 0.34) as f32);
+    let nml = Vec3::new((out.0 * 0.52 - sdir.0 * 0.34) as f32, 0.88, (out.1 * 0.52 - sdir.1 * 0.34) as f32);
+    let nmr = Vec3::new((out.0 * 0.52 + sdir.0 * 0.34) as f32, 0.88, (out.1 * 0.52 + sdir.1 * 0.34) as f32);
+    let nt = Vec3::new((out.0 * 0.82) as f32, 0.72, (out.1 * 0.82) as f32);
     let mid = (root.0 + out.0 * bend * 0.35, root.1 + out.1 * bend * 0.35);
-    let a = vert(b, root.0 - side.0, 0.0, root.1 - side.1, n, factor(0.74));
-    let c = vert(b, root.0 + side.0, 0.0, root.1 + side.1, n, factor(0.74));
-    let d = vert(b, mid.0 + side.0 * 0.7, height * 0.6, mid.1 + side.1 * 0.7, n, factor(0.93));
-    let e = vert(b, mid.0 - side.0 * 0.7, height * 0.6, mid.1 - side.1 * 0.7, n, factor(0.93));
-    let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, n, factor(1.13));
+    let c_root = tint(0.46 * cr, 0.56 * cg, 0.50 * cb);
+    let c_mid = tint(0.92 * cr, 0.96 * cg, 0.84 * cb);
+    let c_tip = tint(1.20 * cr, 1.18 * cg, 0.86 * cb);
+    let a = vert(b, root.0 - side.0, -0.08, root.1 - side.1, nbl, c_root);
+    let c = vert(b, root.0 + side.0, -0.08, root.1 + side.1, nbr, c_root);
+    let d = vert(b, mid.0 + side.0 * 0.7, height * 0.6, mid.1 + side.1 * 0.7, nmr, c_mid);
+    let e = vert(b, mid.0 - side.0 * 0.7, height * 0.6, mid.1 - side.1 * 0.7, nml, c_mid);
+    let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, nt, c_tip);
     b.add_quad(a, c, d, e, Color::WHITE);
     b.add_tri(e, d, tip, Color::WHITE);
+}
+
+fn blade(b: &mut Batch, root: (f64, f64), out: (f64, f64), height: f64, width: f64, bend: f64) {
+    blade_tinted(b, root, out, height, width, bend, 1.0, 1.0, 1.0);
 }
 
 fn tuft(b: &mut Batch, blades: i32, spread: f64, width: f64, bend: f64, low: f64) {
@@ -97,8 +114,15 @@ fn tuft(b: &mut Batch, blades: i32, spread: f64, width: f64, bend: f64, low: f64
         let t = (i as f64) / (blades as f64);
         let out = around(t + 0.07 * roll(i, blades, 81));
         let far = spread * (0.25 + 0.75 * roll(i, blades, 82));
-        let height = low + (1.0 - low) * roll(i, blades, 83);
-        blade(b, (out.0 * far, out.1 * far), out, height, width, bend * (0.5 + roll(i, blades, 84)));
+        let stalk_like = i % 6 == 5;
+        let height = (low + (1.0 - low) * roll(i, blades, 83)) * if stalk_like { 1.18 } else { 1.0 };
+        let v = roll(i, blades, 141);
+        let (cr, cg, cb) = if stalk_like {
+            (1.16, 1.08, 0.80)
+        } else {
+            (0.92 + 0.16 * v, 0.94 + 0.12 * v, 0.88 + 0.16 * (1.0 - v))
+        };
+        blade_tinted(b, (out.0 * far, out.1 * far), out, height, width, bend * (0.5 + roll(i, blades, 84)), cr, cg, cb);
     }
 }
 
@@ -220,7 +244,7 @@ fn pebble(b: &mut Batch) {
     }
 }
 
-// A patch of turf: thin blades of two triangles strewn over about two of its heights each way.
+// A patch of turf: fuller curved V-fold blades with sunk roots, deep root AO, and two taller golden stalks.
 fn turf(b: &mut Batch) {
     b.mat = MAT_GRASS;
     for i in 0..16 {
@@ -228,16 +252,27 @@ fn turf(b: &mut Batch) {
         let far = 1.75 * (((i as f64) + 0.5) / 16.0).sqrt();
         let root = (at.0 * far, at.1 * far);
         let out = around(roll(i, 16, 110));
-        let height = 0.55 + 0.5 * roll(i, 16, 111);
-        let bend = 0.14 + 0.34 * roll(i, 16, 112);
-        let wide = 0.055 + 0.025 * roll(i, 16, 113);
-        let side = (-out.1 * wide, out.0 * wide);
-        let n = Vec3::new((out.0 * 0.2) as f32, 1.0, (out.1 * 0.2) as f32);
+        let stalk_like = i >= 14;
+        let height = if stalk_like { 0.88 + 0.38 * roll(i, 16, 111) } else { 0.55 + 0.5 * roll(i, 16, 111) };
+        let bend = if stalk_like { 0.30 + 0.34 * roll(i, 16, 112) } else { 0.14 + 0.34 * roll(i, 16, 112) };
+        let wide = if stalk_like { 0.048 } else { 0.064 + 0.028 * roll(i, 16, 113) };
+        let sdir = (-out.1, out.0);
+        let side = (sdir.0 * wide, sdir.1 * wide);
+        let nbl = Vec3::new((out.0 * 0.24 - sdir.0 * 0.34) as f32, 1.0, (out.1 * 0.24 - sdir.1 * 0.34) as f32);
+        let nbr = Vec3::new((out.0 * 0.24 + sdir.0 * 0.34) as f32, 1.0, (out.1 * 0.24 + sdir.1 * 0.34) as f32);
+        let nmr = Vec3::new((out.0 * 0.54 + sdir.0 * 0.34) as f32, 0.88, (out.1 * 0.54 + sdir.1 * 0.34) as f32);
+        let nt = Vec3::new((out.0 * 0.84) as f32, 0.72, (out.1 * 0.84) as f32);
+        let v = roll(i, 16, 142);
+        let (cr, cg, cb) = if stalk_like {
+            (1.18, 1.08, 0.78)
+        } else {
+            (0.92 + 0.16 * v, 0.94 + 0.12 * v, 0.88 + 0.16 * (1.0 - v))
+        };
         let mid = (root.0 + out.0 * bend * 0.3, root.1 + out.1 * bend * 0.3);
-        let a = vert(b, root.0 - side.0, 0.0, root.1 - side.1, n, factor(0.76));
-        let c = vert(b, root.0 + side.0, 0.0, root.1 + side.1, n, factor(0.76));
-        let m = vert(b, mid.0 + side.0 * 0.8, height * 0.55, mid.1 + side.1 * 0.8, n, factor(0.95));
-        let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, n, factor(1.14));
+        let a = vert(b, root.0 - side.0, -0.08, root.1 - side.1, nbl, tint(0.48 * cr, 0.58 * cg, 0.52 * cb));
+        let c = vert(b, root.0 + side.0, -0.08, root.1 + side.1, nbr, tint(0.48 * cr, 0.58 * cg, 0.52 * cb));
+        let m = vert(b, mid.0 + side.0 * 0.8, height * 0.55, mid.1 + side.1 * 0.8, nmr, tint(0.94 * cr, 0.98 * cg, 0.86 * cb));
+        let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, nt, tint(1.20 * cr, 1.18 * cg, 0.88 * cb));
         b.add_tri(a, c, m, Color::WHITE);
         b.add_tri(a, m, tip, Color::WHITE);
     }
@@ -393,13 +428,18 @@ pub fn template(kind: usize) -> Batch {
 
 // ---- the shapes some way off -------------------------------------------------------------------------------------------
 
-// A blade as one triangle, as wide as blade() and turf() have it on the whole: `half` is half its width at the root.
+// A blade as one triangle, matching blade_tinted() and turf() so near -> far LOD switches stay invisible.
 fn sliver(b: &mut Batch, root: (f64, f64), out: (f64, f64), height: f64, half: f64, bend: f64, low: f64, high: f64) {
-    let side = (-out.1 * half, out.0 * half);
-    let n = Vec3::new((out.0 * 0.2) as f32, 1.0, (out.1 * 0.2) as f32);
-    let a = vert(b, root.0 - side.0, 0.0, root.1 - side.1, n, factor(low));
-    let c = vert(b, root.0 + side.0, 0.0, root.1 + side.1, n, factor(low));
-    let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, n, factor(high));
+    let sdir = (-out.1, out.0);
+    let side = (sdir.0 * half, sdir.1 * half);
+    let nl = Vec3::new((out.0 * 0.42 - sdir.0 * 0.30) as f32, 0.90, (out.1 * 0.42 - sdir.1 * 0.30) as f32);
+    let nr = Vec3::new((out.0 * 0.42 + sdir.0 * 0.30) as f32, 0.90, (out.1 * 0.42 + sdir.1 * 0.30) as f32);
+    let nt = Vec3::new((out.0 * 0.80) as f32, 0.72, (out.1 * 0.80) as f32);
+    let c_lo = tint(0.50 * low / 0.74, 0.60 * low / 0.74, 0.54 * low / 0.74);
+    let c_hi = tint(1.18 * high / 1.13, 1.16 * high / 1.13, 0.86 * high / 1.13);
+    let a = vert(b, root.0 - side.0, -0.08, root.1 - side.1, nl, c_lo);
+    let c = vert(b, root.0 + side.0, -0.08, root.1 + side.1, nr, c_lo);
+    let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, nt, c_hi);
     b.add_tri(a, c, tip, Color::WHITE);
 }
 
@@ -493,8 +533,11 @@ pub fn far_template(kind: usize) -> Option<Batch> {
         for i in 0..16 {
             let at = around(0.618034 * (i as f64));
             let far = 1.75 * (((i as f64) + 0.5) / 16.0).sqrt();
-            let wide = 0.055 + 0.025 * roll(i, 16, 113);
-            sliver(&mut b, (at.0 * far, at.1 * far), around(roll(i, 16, 110)), 0.55 + 0.5 * roll(i, 16, 111), wide * 1.175, 0.14 + 0.34 * roll(i, 16, 112), 0.76, 1.14);
+            let wide = 0.064 + 0.028 * roll(i, 16, 113);
+            let stalk_like = i >= 14;
+            let h = if stalk_like { 0.88 + 0.38 * roll(i, 16, 111) } else { 0.55 + 0.5 * roll(i, 16, 111) };
+            let bend = if stalk_like { 0.30 + 0.34 * roll(i, 16, 112) } else { 0.14 + 0.34 * roll(i, 16, 112) };
+            sliver(&mut b, (at.0 * far, at.1 * far), around(roll(i, 16, 110)), h, wide * 1.175, bend, 0.76, 1.14);
         }
     } else {
         return None;

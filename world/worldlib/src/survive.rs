@@ -626,6 +626,7 @@ impl Survival {
     pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, boats: Option<&Boats>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
         let dt = (input.dt as f64).max(0.0).min(MAX_DT);
         self.events.clear();
+        self.fight.sent.clear();
         let pressed = input.keys & !self.prev_keys;
         let clicked = input.buttons & !self.prev_buttons;
         self.prev_keys = input.keys;

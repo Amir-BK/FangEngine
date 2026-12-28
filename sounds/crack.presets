@@ -1,0 +1,18 @@
+preset rifle
+label A rifle's round, two and a half times as fast as sound
+
+preset pistol
+label A pistol's, hardly faster than sound: thinner, and softer
+snap 0.7
+body 0.5
+rip 0.6
+crackle 0.6
+level 0.75
+
+preset hum
+label One slower than sound: no crack, it hums by
+snap 0
+rip 0.25
+crackle 0
+hum 1
+level 0.8
