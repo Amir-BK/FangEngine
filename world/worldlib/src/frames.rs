@@ -10,6 +10,7 @@ use survival::framing::{self, DECK, DOORWAY, DOOR_HALF, DOOR_HIGH, FAR_SIDE, FLI
 use survival::structure;
 
 use crate::blocks::{Blocks, Built, EAST, NORTH, WEST};
+use crate::gables::Gable;
 use crate::mats::{MAT_ENAMEL, MAT_WOOD};
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::storeys;
@@ -24,6 +25,7 @@ const RUST: Color = Color { r: 118, g: 82, b: 58 };
 const IRON: Color = Color { r: 62, g: 62, b: 66 };
 const ROW: f64 = 11.25; // a board of the siding: eight of them up a wall
 const LEAF: f64 = 1.2; // half as thick as a door is
+const VERGE: f64 = 6.0; // so far a roof stands out over a gable
 
 fn shade(c: Color, k: f64) -> Color {
     let f = |v: u8| -> u8 { ((v as f64) * k).max(0.0).min(255.0) as u8 };
@@ -100,24 +102,43 @@ impl Pen<'_> {
         }
     }
 
-    // A panel of a pitched roof: its corners are as high as they are far in from the edge.
+    // A panel of a pitched roof: its corners are as high as they are far in from the edge, or it is of a roof with gables (gables.rs).
     fn roof(&self, b: &mut Batch, metal: bool, near: bool) {
         let high = storeys::corners(self.p);
+        let gable = self.p.gable();
         let at = |s: f64, t: f64, down: f64| -> Vec3 {
             let (u, v) = (-HALF + SIDE * s, -HALF + SIDE * t);
             self.at(u, v, self.p.height(u, v) - self.p.z - down)
         };
+        // (over a gable it stands out a little)
+        let out = |n: usize, of: usize, along_v: bool| -> f64 {
+            let by = VERGE / SIDE;
+            match &gable {
+                Some(g) if g.along_v == along_v && n == 0 && g.first => -by,
+                Some(g) if g.along_v == along_v && n == of && g.last => 1.0 + by,
+                _ => (n as f64) / (of as f64),
+            }
+        };
+        let peaks = gable.map_or(false, |g| g.peaks());
         let inside = self.at(0.0, 0.0, -4.0);
         let above = self.at(0.0, 0.0, 200.0);
         // below: boards on rafters
         b.mat = MAT_WOOD;
-        let c = [at(0.0, 0.0, 4.0), at(1.0, 0.0, 4.0), at(1.0, 1.0, 4.0), at(0.0, 1.0, 4.0)];
         let folds = self.p.folds();
         let under = shade(WOODS[1], 0.85 * self.worn);
-        for t in if folds { [[0, 1, 2], [0, 2, 3]] } else { [[1, 2, 3], [1, 3, 0]] } {
-            tri_pts(b, c[t[0]], c[t[1]], c[t[2]], above, under);
+        let halves = if peaks { 2 } else { 1 };
+        for k in 0..halves {
+            for m in 0..halves {
+                let (s0, s1, t0, t1) = (out(k, halves, false), out(k + 1, halves, false), out(m, halves, true), out(m + 1, halves, true));
+                let c = [at(s0, t0, 4.0), at(s1, t0, 4.0), at(s1, t1, 4.0), at(s0, t1, 4.0)];
+                for t in if folds { [[0, 1, 2], [0, 2, 3]] } else { [[1, 2, 3], [1, 3, 0]] } {
+                    tri_pts(b, c[t[0]], c[t[1]], c[t[2]], above, under);
+                }
+            }
         }
-        if near {
+        if let Some(g) = gable.filter(|_g| near) {
+            self.rafters(b, &g);
+        } else if near {
             for u in [-HALF + 1.5, 0.0] {
                 let low = high.iter().fold(1.0e9, |a: f64, h| a.min(*h));
                 self.slab(b, (u, u + 2.5), (-HALF, HALF), ((low - 7.0).max(0.0), (low - 3.9).max(0.5)), shade(STUD, 0.8));
@@ -125,24 +146,82 @@ impl Pen<'_> {
         }
         // the edge that is seen from the side
         for (k, (u, v)) in [((-HALF, HALF), (-HALF - 1.0, -HALF + 0.6)), ((HALF - 0.6, HALF + 1.0), (-HALF, HALF)), ((-HALF, HALF), (HALF - 0.6, HALF + 1.0)), ((-HALF - 1.0, -HALF + 0.6), (-HALF, HALF))].iter().enumerate() {
-            if high[k] <= DECK && high[(k + 1) % 4] <= DECK {
+            let eaves = gable.map_or(true, |g| g.along_v == (k % 2 == 1));
+            if eaves && high[k] <= DECK && high[(k + 1) % 4] <= DECK {
                 self.slab(b, *u, *v, (-1.5, DECK - 0.2), shade(STUD, 0.92));
             }
         }
-        // above: shingles in rows, or sheets of metal with ribs
-        let rows = if near { 5 } else { 1 };
+        if let Some(g) = gable {
+            for (stands, to) in [(g.first, -1.0), (g.last, 1.0)] {
+                if stands {
+                    self.gable(b, &g, to, near);
+                }
+            }
+        }
+        // above: shingles in rows, or sheets of metal with ribs (that run down the slope)
+        let rows = if near { if peaks { 6 } else { 5 } } else { halves };
+        let ribs = gable.map_or(false, |g| g.along_v);
         b.mat = if metal { MAT_ENAMEL } else { MAT_WOOD };
         for k in 0..rows {
             for m in 0..rows {
-                let f = |n: usize| (n as f64) / (rows as f64);
-                let q = [at(f(k), f(m), 0.0), at(f(k + 1), f(m), 0.0), at(f(k + 1), f(m + 1), 0.0), at(f(k), f(m + 1), 0.0)];
+                let (s0, s1, t0, t1) = (out(k, rows, false), out(k + 1, rows, false), out(m, rows, true), out(m + 1, rows, true));
+                let q = [at(s0, t0, 0.0), at(s1, t0, 0.0), at(s1, t1, 0.0), at(s0, t1, 0.0)];
                 let n = ((self.p.x * 0.41 + self.p.y * 0.67).abs() as usize).wrapping_add(k * 5 + m * 3);
-                let col = if metal { if k % 2 == 0 { STEEL } else { RIB } } else { SHINGLES[n % 4] };
+                let col = if metal { if (if ribs { m } else { k }) % 2 == 0 { STEEL } else { RIB } } else { SHINGLES[n % 4] };
                 let col = shade(col, self.worn);
                 for t in if folds { [[0, 1, 2], [0, 2, 3]] } else { [[1, 2, 3], [1, 3, 0]] } {
                     tri_pts(b, q[t[0]], q[t[1]], q[t[2]], inside, col);
                 }
             }
+        }
+    }
+
+    // Under a roof with gables they go up the slope, from the eaves to the ridge.
+    fn rafters(&self, b: &mut Batch, g: &Gable) {
+        let halves = if g.peaks() { 2 } else { 1 };
+        let col = shade(STUD, 0.8 * self.worn);
+        for a in [-HALF * 0.5, HALF * 0.5] {
+            let at = |w: f64, down: f64, by: f64| -> Vec3 {
+                let z = DECK + g.height(w) - down;
+                if g.along_v { self.at(w, a + by, z) } else { self.at(a + by, w, z) }
+            };
+            for k in 0..halves {
+                let (w0, w1) = (-HALF + SIDE * (k as f64) / (halves as f64), -HALF + SIDE * ((k + 1) as f64) / (halves as f64));
+                let inside = at((w0 + w1) * 0.5, 6.0, 0.0);
+                quad_pts(b, at(w0, 8.0, -1.3), at(w1, 8.0, -1.3), at(w1, 8.0, 1.3), at(w0, 8.0, 1.3), inside, col);
+                for by in [-1.3, 1.3] {
+                    quad_pts(b, at(w0, 8.0, by), at(w1, 8.0, by), at(w1, 4.0, by), at(w0, 4.0, by), inside, shade(col, 0.9));
+                }
+            }
+        }
+    }
+
+    // What of a gable is under this panel, on its lower (-1) or its upper end: boards that stand upright, and one along the slope over them.
+    fn gable(&self, b: &mut Batch, g: &Gable, to: f64, near: bool) {
+        b.mat = MAT_WOOD;
+        // (w across the ridge; `by` out from the end of the panel)
+        let at = |w: f64, z: f64, by: f64| -> Vec3 {
+            let a = to * (HALF + by);
+            if g.along_v { self.at(w, a, z) } else { self.at(a, w, z) }
+        };
+        let boards = if g.peaks() { if near { 6 } else { 2 } } else if near { 5 } else { 1 };
+        let wide = SIDE / (boards as f64);
+        for k in 0..boards {
+            let (w0, w1) = (-HALF + wide * (k as f64), -HALF + wide * ((k + 1) as f64));
+            let (h0, h1) = (DECK + g.height(w0), DECK + g.height(w1));
+            let n = ((self.p.x * 0.29 + self.p.y * 0.83).abs() as usize).wrapping_add(k * 3);
+            let col = shade(WOODS[if near { n % 4 } else { 0 }], self.worn);
+            for (by, other) in [(THIN, -THIN), (-THIN, THIN)] {
+                quad_pts(b, at(w0, 0.0, by), at(w1, 0.0, by), at(w1, h1 - 2.0, by), at(w0, h0 - 2.0, by), at((w0 + w1) * 0.5, 0.0, other), col);
+            }
+        }
+        let halves = if g.peaks() { 2 } else { 1 };
+        for k in 0..halves {
+            let (w0, w1) = (-HALF + SIDE * (k as f64) / (halves as f64), -HALF + SIDE * ((k + 1) as f64) / (halves as f64));
+            let (h0, h1) = (DECK + g.height(w0), DECK + g.height(w1));
+            let col = shade(STUD, 0.92 * self.worn);
+            quad_pts(b, at(w0, h0 - 7.0, VERGE), at(w1, h1 - 7.0, VERGE), at(w1, h1 - 0.1, VERGE), at(w0, h0 - 0.1, VERGE), at((w0 + w1) * 0.5, h0, 0.0), col);
+            quad_pts(b, at(w0, h0 - 7.0, VERGE - 1.0), at(w1, h1 - 7.0, VERGE - 1.0), at(w1, h1 - 4.0, VERGE - 1.0), at(w0, h0 - 4.0, VERGE - 1.0), at((w0 + w1) * 0.5, h0, VERGE + 9.0), col);
         }
     }
 

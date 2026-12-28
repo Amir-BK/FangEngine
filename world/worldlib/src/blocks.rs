@@ -50,7 +50,7 @@ pub struct Built {
     pub uy: f64,
     pub z: f64,    // its bottom; its top is SIDE above
     pub foot: f64, // how far down it is made: to the ground, where that falls away a little under it
-    pub turn: u8,  // the side a flight goes up to: EAST ..= SOUTH
+    pub turn: u8,  // the side a flight goes up to: EAST ..= SOUTH; of a door, framing.rs; of a pitched roof, gables.rs
     pub over: bool, // well above the ground: a car goes under it
     pub left: f64, // of its strength, 1 to 0
     pub hid: u8,   // the sides that another block covers; of a pitched roof how high its corners are, two bits each (storeys.rs)
@@ -101,7 +101,7 @@ impl Built {
     }
 
     // Is it a pitched roof?
-    fn pitched(&self) -> bool {
+    pub(crate) fn pitched(&self) -> bool {
         self.framed() && framing::kind_of(self.kind) == framing::ROOF
     }
 
@@ -118,6 +118,9 @@ impl Built {
 
     // The height of the roof over the top of its panel at (u, v).
     fn pitch(&self, u: f64, v: f64) -> f64 {
+        if let Some(g) = self.gable() {
+            return g.height(if g.along_v { u } else { v });
+        }
         let (s, t) = (((u + HALF) / SIDE).max(0.0).min(1.0), ((v + HALF) / SIDE).max(0.0).min(1.0));
         let c = [self.corner(0), self.corner(1), self.corner(2), self.corner(3)];
         if self.folds() {
@@ -765,6 +768,15 @@ impl Blocks {
             let (pu, pv) = b.local(p[0], p[1]);
             let (qu, qv) = b.local(q[0], q[1]);
             if b.framed() {
+                if b.pitched() {
+                    // (what one sees of it, not the flat of it that holds a body)
+                    let t = b.enter_roof([pu, pv, p[2]], [qu, qv, q[2]], grow);
+                    if t < best {
+                        best = t;
+                        which = i;
+                    }
+                    continue;
+                }
                 let s = b.solids(bodies);
                 for k in 0..s.count {
                     let t = enter_box([pu, pv, p[2]], [qu, qv, q[2]], &b.solid(&s.list[k]), grow);
@@ -822,6 +834,9 @@ impl Blocks {
         for _turn in 0..3 {
             for i in self.pick(p[0] - room, p[0] + room, p[1] - room, p[1] + room) {
                 let b = &self.list[i];
+                if b.pitched() {
+                    continue; // (it is over one, or under one)
+                }
                 let s = if b.framed() { Some(b.solids(false)) } else { None };
                 for k in 0..s.map(|s| s.count).unwrap_or(b.parts()) {
                     let c = match &s {
