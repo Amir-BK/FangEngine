@@ -59,7 +59,6 @@ const TOLD_FROM: f64 = 400.0;
 const BURST: f64 = 260.0; // as in survive_fortify.rs
 const BURST_HUNT: f64 = 30.0;
 const SEEN_FROM: f64 = 3000.0;
-const RESTS: &str = "Something rests on it: take that down first";
 const UNHELD: &str = "What holds it up has to stand first";
 const DOOR_TAKES: &str = "A door for it takes 2 wood, 4 nails, 1 scrap metal"; // as framing::stage has it
 const PLANKS_TAKE: &str = "Planks on it take 2 wood, 4 nails";
@@ -403,11 +402,7 @@ impl Survival {
                 // (of stairs the upper half goes first, wherever one looks at them)
                 let above = if b.flight() && !storeys::upper(&b) { world.frame_at(&storeys::other_half(&b)).map(|i| world.blocks.list[i]) } else { None };
                 let b = above.filter(|a| a.flight()).unwrap_or(b);
-                if stage_of(&b) == 1 && world.frame_at(&b).map(|i| world.carries(i)).unwrap_or(false) {
-                    self.fort_say(RESTS);
-                } else {
-                    self.raise.work = Some(Work { b: b, down: true, done: 0.0 });
-                }
+                self.raise.work = Some(Work { b: b, down: true, done: 0.0 });
             }
             return false;
         }
@@ -916,15 +911,11 @@ impl Survival {
         }
     }
 
-    // The last stage of piece `i` comes off by hand. One that is more whole than broken gives back all it cost. True if something of it is
-    // left.
+    // The last stage of piece `i` comes off by hand. One that is more whole than broken gives back all it cost. What rested on the whole of it
+    // comes down, and nobody says so before (Yoav, 2026-12-28). True if something of it is left.
     fn raise_down(&mut self, world: &mut World, i: usize) -> bool {
         let b = world.blocks.list[i];
         let (kind, count) = (kind_of(&b), stage_of(&b));
-        if count == 1 && world.carries(i) {
-            self.fort_say(RESTS);
-            return false;
-        }
         let _ = self.raise_cancel(world, &b);
         self.mend_forget(&b);
         let s = framing::stage(kind, count - 1);
@@ -948,6 +939,9 @@ impl Survival {
         }
         self.foes.forget_ways();
         self.event(EventKind::CraftRefund, b.x, b.y, b.z, (EVENT + kind) as f64);
+        if count == 1 {
+            self.raise_fall(world);
+        }
         count > 1
     }
 

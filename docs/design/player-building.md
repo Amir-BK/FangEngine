@@ -312,7 +312,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - **Planning them.** One cannot look up far, so whoever looks up at all means the tops of the walls: the higher the look, the nearer the tile, down to over one's head. Upstairs the next tile and the next wall go where one looks, as below.
 - **Stairs** go up the way one looks. They are planned, brought to and dropped as one piece, and need four tiles in a row: one before them, two under them, and one where they come up. No floor may lie over them, and no wall may stand before or behind them, but a doorway may. The tile that one comes up on is planned with them, and hammered from their foot once they stand: two testers walked off the end of stairs that had none. Where nothing lies under that place, they are refused. Taken down, the upper half goes first.
 - **A pitched roof** takes its shape from the panels beside it: each corner is as high as it is far in from the roof's edge, 24 a tile and three tiles at most. So it slopes to all sides.
-- **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. Nobody takes down by hand what something else rests on: it says so.
+- **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. That goes for what is taken down by hand too, without a word before (Yoav, 2026-12-28; until then it was refused): the piece itself comes back whole, what rested on it is broken.
 - **Indoors** is what lies under a roof or floor with walls all round: planks, doorways and window walls close a room, bare studs do not. Rooms joined by a stairwell are one. It is what `world.indoors` answers, so the torch, the camera and the rest take it as they do a town house. Rain stops at any roof, and a barrel under one does not fill.
 - **Zombies** come up the stairs and go down them. Where no way leads up to somebody, they beat down the walls and doorways that hold up the floor under them. In the check a walker is with somebody upstairs in 3 to 9 s through an open door, and in 25 s through a shut one; one brute needs 138 s to bring down a house without stairs.
 - **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns. A falling tree comes to lie on the slope of a roof or of stairs, and an aeroplane goes on through the stairs as through a wall.
@@ -331,7 +331,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - A new wall goes into the gap one looks through, before an edge between two tiles.
 - With the camera close against one's back the guns go with the figure.
 - The camera no longer slips out through a built window behind one: it takes the hole for glass.
-- What cannot be done is now also said while one is planning, for instance "Something rests on it".
+- What cannot be done is now also said while one is planning, for instance "What holds it up has to stand first".
 
 **Otherwise than planned above**
 
@@ -410,5 +410,5 @@ An upper floor falls at once when the last wall that holds it is gone. Whoever i
 - **All walls in danger are taken together:** of two walls that hold the same tile either may go, but not both. As long as other walls hold it nothing is said, so in a whole house one wall under attack gives no warning.
 - **What it says:** "They are breaking what holds up your floor", or "the floor above", or "the roof"; and for fire "What holds up your floor is burning" and so on. Which wall it is stands on the line below, as before. Not more often than every 20 s.
 - **To whom:** only to who is in that house, on its floor or under its roof.
-- **Not of the player's own blows and shots:** who breaks his own walls has to know what rests on them. Nor of blasts, cars and falling trees, which leave no time.
+- **Not of the player's own blows and shots, nor when he takes a wall down by hand:** who breaks his own walls has to know what rests on them. Nor of blasts, cars and falling trees, which leave no time.
 - In arcade and in hardcore alike. It changes nothing but what the screen says.
