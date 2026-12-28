@@ -66,7 +66,7 @@ pub const COMMANDS: [Command; 51] = [
     Command { group: "FIGHT", word: "stalker", usage: "", when: When::Hunts, help: "something follows you" },
     Command { group: "FIGHT", word: "crate", usage: "", when: When::Crates, help: "a supply crate is dropped" },
     Command { group: "BREAK", word: "boom", usage: "KIND X Y", when: When::Survival, help: "it goes up where you look, or at X Y: grenade, pipe, charge, gas, fuel, crash" },
-    Command { group: "BREAK", word: "shot", usage: "GUN METRES", when: When::Survival, help: "only its sound, from so far off ahead: rifle, mosin, ak, carbine, shotgun, pistol, smg" },
+    Command { group: "BREAK", word: "shot", usage: "GUN METRES", when: When::Survival, help: "only its sound, from so far ahead: rifle, mosin, ak, carbine, shotgun, pistol, smg" },
     Command { group: "FIGHT", word: "tower", usage: "on or off", when: When::Beacon, help: "the radio tower's power" },
     Command { group: "FIGHT", word: "fly", usage: "", when: When::Survival, help: "fly freely, and back" },
     Command { group: "FIGHT", word: "onslaught", usage: "", when: When::Open, help: "the zombie horde begins (O)" },
