@@ -338,17 +338,10 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 - Stairs bear 24 in all, not 16, as they are two pieces.
 - What has lost its support falls at once, without a warning or a delay (Yoav, 2026-12-28). The plan asks for no full simulation of collapse: this is the two-tile rule, asked again whenever a piece goes.
 
-**Open questions**
-
-- Should a pitched roof be able to end in a gable, a triangle of wall under the end of a ridge? So far it slopes to all sides.
-  - **As it is:** the slope is worked out from the outline, so any shape is closed, L-shaped houses too, and the player has nothing to choose. But all roofs look alike, and small houses squat.
-  - **With gables:** the ridge runs through to the ends, as on every pitched house of the towns. It is a matter of looks: there is no attic, and zombies do not come in at that height.
-  - **What it takes:** a way to say which ends are gables; a rule for where two ridges meet; and the triangle has to stop sight, shots and rain, burn, and break.
-  - **Proposal, if yes:** the triangle comes with the panel of the roof, at no cost of its own and of the same stuff, and falls with it. So there is no new piece and nothing new to save but which ends are gables.
-
 **Not there**
 
 - The retractable rope ladder.
+- Gables: a pitched roof slopes to all sides. They come next, on their own, and by themselves at the two short ends of a rectangular house (Yoav, 2026-12-28). L-shaped houses keep the roof they have.
 - Railings: one can fall down a stairwell.
 - T at a window or wall plans boards or metal for that one, as in F3. Who wants to begin a new piece looks elsewhere first. A tester was confused by it.
 - Bots do not go upstairs in built houses.
