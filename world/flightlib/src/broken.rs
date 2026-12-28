@@ -65,7 +65,7 @@ fn of_helicopter(p: Vec3, m: Vec3) -> Option<Vec3> {
     if m.y > 1.75 && m.z < 4.5 {
         // the rotor: two blades are left, and droop
         let r = (p.x * p.x + p.z * p.z).sqrt();
-        return if m.x.abs() < 0.6 || m.x > 0.0 && m.z.abs() < 1.0 { Some(p - Y * (0.045 * r * r)) } else { None };
+        return if m.x.abs() < 0.6 { Some(p - Y * (0.045 * r * r)) } else { None };
     }
     if m.z > 2.7 {
         return Some(turned(turned(p, Vec3::new(0.0, 0.3, 2.7), Y, 0.7), Vec3::new(0.0, 0.3, 2.7), X, 0.22));
