@@ -57,6 +57,10 @@ const vec3 MUD = vec3(82, 66, 42);
 // OUTFIT, the fourth look byte: 0 anybody, 1 police, 2 a soldier, 3 a worker, 4 a suit
 const vec3 SUIT[4] = vec3[4](vec3(84, 84, 90), vec3(94, 86, 78), vec3(76, 82, 94), vec3(98, 96, 90));
 const vec3 TIE[4] = vec3[4](vec3(118, 54, 50), vec3(66, 80, 112), vec3(116, 96, 56), vec3(70, 88, 72));
+
+vec3 faded(vec3 c) {
+    return mix(c, vec3(dot(c, vec3(0.30, 0.59, 0.11))) * vec3(1.03, 1.0, 0.94), 0.34);
+}
 #endif
 
 void main() {
@@ -94,6 +98,12 @@ void main() {
         top = SUIT[b0 & 3]; bottom = top * 0.94; trim = TIE[(b0 >> 2) & 3];
     }
     vec3 boot = BOOT[b1 >> 6];
+    // washed out and dusty: the light of the game brings the colours up again
+    top = faded(top);
+    bottom = faded(bottom);
+    vest = faded(vest);
+    trim = faded(trim);
+    hat = faded(hat);
 
     vec3 col = SKIN[b1 & 7];
     bool bare = region == 0 || region == 22; // skin and hands
