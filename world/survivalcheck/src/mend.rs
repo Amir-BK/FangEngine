@@ -117,6 +117,7 @@ fn pieces(c: &mut Check, x: f64, y: f64) {
     stand_at(&mut g, x, wall.y - 74.0, wall.z + 20.0, 0.0, 1.0);
     let yaw = g.boom.yaw;
     let mut far = (false, 0, false, 9);
+    let mut told = (None, None);
     for n in 0..24 {
         g.boom.yaw = yaw + 0.03 * ((n / 2) as f32) * if n % 2 == 0 { 1.0 } else { -1.0 };
         calm(&mut g, 0, 0, 0.1, 4);
@@ -124,8 +125,17 @@ fn pieces(c: &mut Check, x: f64, y: f64) {
             tap(&mut g, KEY_T);
             far.0 = !survival(&g).building.on;
             far.1 = g.world.blocks.plans.len();
+            told.0 = survival(&g).fort_hint();
             calm(&mut g, KEY_E, 0, 0.1, 200);
             far.2 = code_at(&g, &wall) == 0 && counts(&g) == now;
+            // (two steps closer, with the same look, E is for it)
+            let (yaw, from) = (g.boom.yaw, (g.ch.x, g.ch.y, g.ch.yaw));
+            g.ch.place(from.0, from.1 + 20.0, from.2);
+            g.boom.yaw = yaw;
+            calm(&mut g, 0, 0, 0.1, 3);
+            told.1 = survival(&g).fort_hint();
+            g.ch.place(from.0, from.1, from.2);
+            g.boom.yaw = yaw;
             calm(&mut g, 0, 0, 0.1, 3);
             tap(&mut g, KEY_T);
             far.3 = g.world.blocks.plans.len();
@@ -133,6 +143,7 @@ fn pieces(c: &mut Check, x: f64, y: f64) {
         }
     }
     c.line(far == (true, 1, true, 0), &format!("from 2.2 m T plans what was there, E builds nothing from so far off, and T drops the plan again ({:?})", far));
+    c.line(told == (Some("drop the plan, or step closer to build it"), Some("drop the plan")), &format!("so far off the screen says to step closer, and no more once one has ({:?})", told));
     // a cube before the hole: it is that which is looked at
     let post = Built { kind: survival::building::WOOD, x: wall.x, y: wall.y - 30.0, z: wall.z, foot: wall.z, ..wall };
     stand_at(&mut g, x, wall.y - 100.0, wall.z + 20.0, 0.0, 1.0);
@@ -405,6 +416,91 @@ fn later(c: &mut Check, x: f64, y: f64) {
     c.line(!g.world.blocks.list.is_empty() && lines(&g.kept()) == 0, "a base of hardcore is written as before");
 }
 
+// What a piece gives back that has no room in the pack lies before one, and the screen says so.
+fn full(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(HARDCORE);
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    stand_at(&mut g, x, y, 1.0e6, 1.0, 0.0);
+    let wall = match g.world.blocks.list.iter().find(|b| framing::kind_of(b.kind) == WALL && (b.x - x).abs() < 1.0 && b.y > y).copied() {
+        Some(b) => b,
+        None => return c.line(false, "a wall to take down"),
+    };
+    let mut said = [false, false];
+    let mut wood = [0, 0];
+    for k in 0..2 {
+        survival_mut(&mut g).loot.ground.clear();
+        if k == 1 {
+            let _ = g.world.blocks.add(wall);
+            g.world.blocks.settle();
+            // (as much as goes in)
+            while survival_mut(&mut g).bag.add(item::WOOD, 1) > 0 {}
+        }
+        before(&mut g, &wall, x, y);
+        let had = survival(&g).bag.count(item::WOOD);
+        survival_mut(&mut g).raise_begin(WALL);
+        calm(&mut g, 0, 0, 0.1, 5);
+        for _n in 0..600 {
+            calm(&mut g, 0, BUTTON_RIGHT, 0.1, 1);
+            let s = survival(&g);
+            said[k] = said[k] || (s.fort.notice_left > 0.0 && s.fort.notice == "Your pack is full: the rest lies at your feet");
+        }
+        calm(&mut g, 0, 0, 0.1, 3);
+        tap(&mut g, KEY_T);
+        let s = survival(&g);
+        wood[k] = s.bag.count(item::WOOD) - had + s.loot.ground.iter().filter(|o| o.stack.item == item::WOOD).map(|o| o.stack.count as u32).sum::<u32>();
+    }
+    c.line(said == [false, true] && wood == [4, 4], &format!("what a wall gives back and the pack has no room for lies at one's feet, and that is said ({:?}, {:?} wood)", said, wood));
+}
+
+// A house of which nothing is left at all, as after a fire: it can be put back on the bare ground, floor first, after the game was closed too.
+fn gone(c: &mut Check, x: f64, y: f64) {
+    let mut g = begin(ARCADE);
+    let n = hut(&mut g, x, y, 2, HUNG, 1);
+    let was: Vec<Built> = g.world.blocks.list.clone();
+    stand_at(&mut g, x, y, 1.0e6, 1.0, 0.0);
+    for b in was.iter().rev() {
+        wear(&mut g, b, 0);
+    }
+    survival_mut(&mut g).loot.ground.clear();
+    calm(&mut g, 0, 0, 0.0, 30);
+    let bare = g.world.blocks.list.is_empty();
+    let text = g.kept();
+    let lines = text.lines().filter(|l| l.starts_with("broken ")).count();
+    let mut g = begin(ARCADE);
+    let _ = g.take_kept(&text);
+    stand_at(&mut g, x, y, 1.0e6, 1.0, 0.0);
+    give(&mut g, 40, 100, 0, 0);
+    let mut said = None;
+    for b in was.iter().filter(|b| framing::kind_of(b.kind) == FLOOR) {
+        // from the ground beside it, looking down at where it was
+        'look: for side in [-1.0, 1.0] {
+            stand_at(&mut g, b.x, b.y + side * 45.0, 1.0e6, 0.0, -side);
+            let yaw = g.boom.yaw;
+            for turn in -6..7 {
+                for tilt in [0.2, 0.35, 0.5, 0.65] {
+                    g.boom.yaw = yaw + 0.1 * (turn as f32);
+                    calm(&mut g, 0, 0, tilt, 3);
+                    if survival(&g).raise.hole.map_or(false, |o| (o.x - b.x).abs() < 1.0 && (o.y - b.y).abs() < 1.0 && framing::kind_of(o.kind) == FLOOR) {
+                        said = said.or(survival(&g).fort_hint());
+                        calm(&mut g, KEY_T, 0, tilt, 1);
+                        calm(&mut g, 0, 0, tilt, 2);
+                        calm(&mut g, KEY_E, 0, tilt, 400);
+                        calm(&mut g, 0, 0, tilt, 2);
+                        break 'look;
+                    }
+                }
+            }
+        }
+    }
+    for b in was.iter().filter(|b| framing::kind_of(b.kind) != FLOOR) {
+        give(&mut g, 8, 20, 2, 0);
+        let _ = mend(&mut g, b, x, y);
+    }
+    let back = was.iter().filter(|b| at(&g, b).map_or(false, |p| framing::kind_of(p.kind) == framing::kind_of(b.kind) && p.kind >= b.kind)).count();
+    let rest = survival(&g).raise.lost.len();
+    c.line(bare && lines == n && said == Some("put the floor back") && back == n && rest == 0, &format!("a house of which nothing is left is put back piece by piece ({} of {} remembered, {} back, {:?}, {} left to do)", lines, n, back, said, rest));
+}
+
 // In hardcore nothing changes: T at a hole begins to plan.
 fn hardcore(c: &mut Check, x: f64, y: f64) {
     let mut g = begin(HARDCORE);
@@ -430,6 +526,8 @@ pub fn run(c: &mut Check) {
     };
     pieces(c, x, y);
     begun(c, x, y);
+    gone(c, x, y);
+    full(c, x, y);
     upstairs(c, x, y);
     overhead(c, x, y);
     later(c, x, y);

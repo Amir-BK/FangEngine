@@ -441,12 +441,13 @@ impl Game {
         s
     }
 
-    // What is kept, as text; empty if nothing is built.
+    // What is kept, as text; empty if nothing is built, and nothing that was can be mended.
     pub fn kept(&self) -> String {
         let w = &self.world;
         let mut s = String::new();
         let crafted = self.survival.as_ref().map(|v| v.craft.props.len() > 0 || v.craft.blueprints.iter().any(|b| b.filled.iter().any(|n| *n > 0))).unwrap_or(false);
-        if !w.has_built() && !crafted {
+        let mends = self.survival.as_ref().map(|v| v.mode.voxel_build && v.raise.lost.len() > 0).unwrap_or(false);
+        if !w.has_built() && !crafted && !mends {
             return s;
         }
         let lot = |x: f64, y: f64| -> bool { w.is_kept(x, y) || w.doors.forts.iter().any(|f| f.counts() && f.lot_x == x && f.lot_y == y) };
@@ -652,6 +653,10 @@ impl Game {
         }
         let built = blocks.len() + frames.len() + forts.len() + props.len() + plans.len();
         if built == 0 {
+            // (of a house that is gone altogether)
+            if let Some(v) = self.survival.as_mut() {
+                v.mend_again(&self.world.blocks, &broken);
+            }
             return 0;
         }
         self.world.put_burnt(burnt, doused);

@@ -658,9 +658,14 @@ impl Survival {
             return;
         }
         if world.blocks.plans.is_empty() && !world.blocks.framed {
-            self.raise.rest();
-            self.raise.lost.clear();
-            return;
+            // (of a house that is gone altogether it is still known what stood there, where T mends: survive_mend.rs)
+            if !self.mode.voxel_build {
+                self.raise.lost.clear();
+            }
+            if self.raise.lost.is_empty() {
+                self.raise.rest();
+                return;
+            }
         }
         self.raise_work(s, world, ch, right);
         self.raise_bolt(s, world);
@@ -1246,7 +1251,13 @@ impl Survival {
         }
         if let Some(p) = self.raise.plan.filter(|_p| self.raise.first).or(self.raise.drops) {
             let window = kind_of(&p.b) == WINDOW && stage_of(&p.b) == 2 && !p.fed();
-            return Some(if window { "a metal plate instead" } else { "drop the plan" });
+            // (it is planned from farther off than it is built from, and E may be for something that lies nearer)
+            let far = !self.raise.first && off_to(&p.b, self.player.x, self.player.y) > framing::REACH;
+            return Some(match (window, far) {
+                (true, _) => "a metal plate instead",
+                (false, true) => "drop the plan, or step closer to build it",
+                _ => "drop the plan",
+            });
         }
         if let Some(b) = self.raise.hole {
             let s = framing::stage(kind_of(&b), 0);

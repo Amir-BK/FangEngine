@@ -286,7 +286,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `
 
 **Otherwise than planned above**
 
-- Right button, not E, takes pieces down.
+- Right button, not E, takes pieces down. What they give back and the pack has no room for lies at one's feet, and the screen says so.
 - A wall is one tile long and stands on a tile's edge; there are no corner posts to build.
 - Zombies do not wait 2 s before a built wall when it is the way in that they chose.
 
@@ -394,10 +394,10 @@ In arcade T is for the cubes, so a house of one's own could be mended only by wa
 - **T at a piece that has lost something** plans its next stage, and T again drops the plan, as in hardcore. The hint says what it would do.
 - **T at the hole that a piece left** plans that piece again: a wall, a doorway, a window wall, a tile, a panel of the roof, or the stairs, whole. E brings and hammers as ever, and with E held the planks follow on the studs.
 - **Overhead** one cannot look straight at a hole in the roof or the floor above. Looking up, T takes the nearest one ahead: the higher the look, the nearer, as in planning a roof.
-- **From as far off as cubes are put** (3.9 m), not only from where one works at it: to plan costs nothing, and to build it one steps closer. A cube that stands before the hole keeps T for the cubes.
+- **From as far off as cubes are put** (3.9 m), not only from where one works at it: to plan costs nothing, and to build it one steps closer. The screen says so at a plan that is too far off, since E may be for something that lies nearer (play-test, 2026-12-28). A cube that stands before the hole keeps T for the cubes.
 - **As it was:** what has been broken off is remembered, whoever did it, fire and one's own blows included. So a wall that had metal gets its metal back, with one more T.
 - **Everywhere else T is for the cubes,** also at a piece that is whole and at a hole with a cube in it. So T does not put metal on a plank wall that never had any.
-- **For how long:** until it is mended. It is kept with the base, one line `broken` for each piece in `fang-base.txt` (`keep.rs`), so T mends it after the game was closed and in the next life too. A build that does not know the line passes over it. At most 240 pieces, the last ones; with the last piece of a house gone nothing is remembered. In hardcore nothing is written.
+- **For how long:** until it is mended. It is kept with the base, one line `broken` for each piece in `fang-base.txt` (`keep.rs`), so T mends it after the game was closed and in the next life too. A build that does not know the line passes over it. At most 240 pieces, the last ones. A house of which nothing is left at all, as after a fire, is remembered too, and can be put back on the bare ground, floor first (play-test, 2026-12-28; before, it was forgotten with its last piece). In hardcore nothing is written.
 - **Not remembered:** what one took down by hand, and what was broken before the line was there. At such places T still goes on with studs that have no planks, and with a doorway that has no door.
 - A piece that is only worn, with all its stages still on it, cannot be mended, as in hardcore.
 - Hardcore is as it was, and so are town houses in arcade: their boards and patches are still in the list beside the bag.
