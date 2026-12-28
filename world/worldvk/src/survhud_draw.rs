@@ -926,7 +926,16 @@ fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
         if s.fort_progress().is_some() {
             return; // (what is being hammered at is told there)
         }
-        word(gpu, l, l.w / 2, base - (34.0 * l.u) as i32 - 7 * l.text, &told, if bad { GREY } else { WHITE }, 1.0);
+        // (what is to be said of it stands over it: in one line it would run into those over the bars)
+        let (told, note) = match told.find(" - ") {
+            Some(i) => (&told[..i], &told[i + 3..]),
+            None => (&told[..], ""),
+        };
+        let over = base - (34.0 * l.u) as i32 - 7 * l.text;
+        word(gpu, l, l.w / 2, over, told, if bad { GREY } else { WHITE }, 1.0);
+        if note.len() > 0 {
+            word(gpu, l, l.w / 2, over - 11 * l.text, note, if bad { RED } else { WHITE }, 1.0);
+        }
         let mut line: Vec<&str> = vec!["Left mouse", "plan"];
         if s.raise.first {
             line.push("Right mouse");

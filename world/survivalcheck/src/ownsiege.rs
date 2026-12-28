@@ -15,7 +15,7 @@ use worldlib::survive::EventKind;
 use worldlib::survive_course;
 
 use crate::cabin::{door, field, hut, set_door};
-use crate::foes::flat;
+use crate::foes::{drawn_bones, flat};
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 use crate::storeys::{self, house, stand_at};
 
@@ -308,6 +308,43 @@ fn begins(c: &mut Check) {
     c.line(hard == Some(true), "and in hardcore nobody does");
 }
 
+// What is drawn of those who beat on a wall that still stands stays on their side of it: how often a bone of one is farther in than a hand's
+// breadth, of so many that are near a wall. (In a corner too narrow for it the hand of one that bites is, for a frame or two.)
+fn outside(c: &mut Check) {
+    let mut g = match besieged(14, false) {
+        Some(v) => v.0,
+        None => return c.line(false, "fourteen are called"),
+    };
+    g.onslaught.set_rich(true);
+    let _ = to_phase(&mut g, Some(ASSAULT), 200);
+    let (mut deep, mut often, mut biting, mut all) = (0.0f64, 0, 0, 0);
+    for _f in 0..60 * 30 {
+        go(&mut g, 1);
+        let near: Vec<(u32, f64, f64, f64, bool)> = survival(&g).foes.list.iter().filter(|z| z.alive() && z.knock <= 0.0 && z.stagger <= 0.0).map(|z| (z.id, z.x, z.y, z.z, z.act != worldlib::survive_foes::Move::Free)).collect();
+        for (id, x, y, z, bites) in near {
+            if !g.world.blocks.list.iter().any(|b| (b.x - x).abs() < 60.0 && (b.y - y).abs() < 60.0) {
+                continue;
+            }
+            all += 1;
+            let mut most = 0.0f64;
+            for b in drawn_bones(&g, id) {
+                if let Some((t, i)) = g.world.blocks.barrier((x, y), (b[0], b[1]), z, 0.0) {
+                    let w = g.world.blocks.list[i];
+                    if framing::kind_of(w.kind) == framing::WALL && framing::stage_of(w.kind) > 1 && b[2] > w.z && b[2] < w.top() {
+                        most = most.max((1.0 - t) * ((b[0] - x).powi(2) + (b[1] - y).powi(2)).sqrt() - 4.0);
+                    }
+                }
+            }
+            if most > 4.0 {
+                often += !bites as u32;
+                biting += bites as u32;
+            }
+            deep = deep.max(most);
+        }
+    }
+    c.line(often == 0 && biting * 200 < all && all > 300, &format!("nothing of who beats on a wall is seen on its other side (of {}: {} times, and {} times the hand of one that bites, {:.0} at the most)", all, often, biting, deep));
+}
+
 fn twice(c: &mut Check) {
     let play = || {
         besieged(12, false).map(|(mut g, _x, _y, _z)| {
@@ -353,6 +390,7 @@ pub fn run(c: &mut Check) {
     open_door(c);
     upstairs(c);
     ends(c);
+    outside(c);
     twice(c);
     cost(c);
 }

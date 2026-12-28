@@ -376,3 +376,13 @@ A pitched roof over a rectangular house ends in a gable, a triangle of wall, at 
 **What it costs:** a roof of nine panels is 928 triangles near by and 208 from afar. To work out a roof after a change takes as long as in F4.
 
 **Not in it:** choosing the ends, windows in a gable, two ridges that meet.
+
+### From the play-tests of these houses (2026-12-28)
+
+Six testers built, wrecked and defended them. What changed:
+
+- **A panel of the roof goes over the house first**, not beside it, while there is a tile free within two of where one looks. One beyond the walls can still be planned, and the screen says so: "it stands out beyond the walls". The check: `survivalcheck storeys`.
+- **What is against a plan** stands on a line of its own over it.
+- **A door of one's own** is worked from as far as any other when one looks at it. Whoever stands in it is told so.
+- **No daylight between the boards** of a wall or a door, and none at the corner of the eaves under a gable.
+- **The flames of a piece that comes down** fall with it and burn out on the ground within 5 s.

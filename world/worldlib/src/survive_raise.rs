@@ -51,7 +51,8 @@ const DEEP: f64 = 60.0; // and stilts stand in no deeper water
 const LONGEST: f64 = 160.0; // nor are they longer than this
 const RAY: f64 = 260.0;
 const BESIDE: f64 = 10.0; // a plan that is looked past by no more than this is still meant
-const DOOR_REACH: f64 = 46.0;
+const DOOR_REACH: f64 = 46.0; // (one that is looked at from as far as any other door: door::REACH)
+const AT_IT: f64 = 0.8;
 const AHEAD: f64 = 0.35;
 const TOLD_FROM: f64 = 400.0;
 const BURST: f64 = 260.0; // as in survive_fortify.rs
@@ -94,13 +95,14 @@ pub struct Raise {
     pub kind: u8,    // what is planned next
     flows: bool,     // E is still held after a piece was done
     away: bool,      // a plan is looked at from too far off
+    out: bool,       // what is planned next is a roof beyond the walls
     pressed: bool,   // the button that chose the piece in the list is still down, and plans nothing yet
     falling: bool,   // what nothing holds up any more is coming down
 }
 
 impl Raise {
     pub fn new() -> Raise {
-        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, pressed: false, falling: false }
+        Raise { work: None, plan: None, piece: None, door: None, first: false, wants: false, bolting: None, ended: false, kind: FLOOR, flows: false, away: false, out: false, pressed: false, falling: false }
     }
 
     fn rest(&mut self) {
@@ -398,6 +400,7 @@ impl Survival {
 
     fn raise_spot(&mut self, world: &World, aim: &Aim, flight: Option<&Flight>) {
         self.building.back = None;
+        self.raise.out = false;
         let kind = framing::kind_of(self.building.kind);
         let pz = self.player.z;
         // the ground or the floor that is looked at, or below the farthest point in reach; from abreast of the figure, as shots are aimed
@@ -425,6 +428,7 @@ impl Survival {
             if why.is_empty() && b.flight() {
                 why = self.raise_against(world, &storeys::other_half(&b), flight);
             }
+            self.raise.out = world.stands_out(&b);
             self.building.spot = Some(Spot { block: b, why: why, lift: false });
             return;
         }
@@ -712,8 +716,9 @@ impl Survival {
                 let (dx, dy) = (b.x - px, b.y - py);
                 let far = (dx * dx + dy * dy).sqrt();
                 let ahead = far < 14.0 || (dx * gx + dy * gy) / far > AHEAD;
+                let reach = if (dx * gx + dy * gy) > AT_IT * far { door::REACH } else { DOOR_REACH };
                 let rank = far - if t.is_some() { 40.0 } else { 0.0 };
-                if gap(b, px, py) < DOOR_REACH && ahead && rank < swings {
+                if gap(b, px, py) < reach && ahead && rank < swings {
                     swings = rank;
                     self.raise.door = Some(*b);
                 }
@@ -915,17 +920,20 @@ impl Survival {
 
     // ---- doors
 
-    fn raise_blocked(&self, b: &Built) -> bool {
+    fn raise_blocked(&self, b: &Built) -> Option<&'static str> {
         let inside = |x: f64, y: f64, z: f64, r: f64| {
             let (u, v) = b.local(x, y);
             u.abs() < framing::DOOR_HALF && v.abs() < framing::THIN + r && z < b.z + framing::DOOR_HIGH && z > b.z - 40.0
         };
-        inside(self.player.x, self.player.y, self.player.z, BODY_RADIUS - 1.0)
-            || self.foes.list.iter().any(|z| z.alive() && inside(z.x, z.y, z.z, wall_radius(z.kind) - 1.0))
+        if inside(self.player.x, self.player.y, self.player.z, BODY_RADIUS - 1.0) {
+            return Some("You stand in the doorway");
+        }
+        let other = self.foes.list.iter().any(|z| z.alive() && inside(z.x, z.y, z.z, wall_radius(z.kind) - 1.0))
             || self.npcs.list.iter().any(|n| {
                 let p = n.place();
                 n.id != 0 && !n.dead && inside(p[0], p[1], p[2], BODY_RADIUS - 1.0)
-            })
+            });
+        other.then_some("Somebody stands in the doorway")
     }
 
     // The side of a wall one is on, as `turn` has it.
@@ -954,8 +962,8 @@ impl Survival {
             return true;
         }
         let open = !b.open();
-        if !open && self.raise_blocked(&b) {
-            self.fort_say("Somebody stands in the doorway");
+        if let Some(why) = self.raise_blocked(&b).filter(|_w| !open) {
+            self.fort_say(why);
             return true;
         }
         // away from who opens it
@@ -1248,6 +1256,10 @@ impl Survival {
                 out.push_str(" - ");
                 out.push_str(p.why);
                 (out, true)
+            }
+            Some(_p) if self.raise.out => {
+                out.push_str(" - it stands out beyond the walls");
+                (out, false)
             }
             _ => (out, false),
         }

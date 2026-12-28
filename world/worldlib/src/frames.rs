@@ -75,6 +75,14 @@ impl Pen<'_> {
             self.slab(b, u, (1.0, THIN), (from + 0.25, from + high), col);
             self.slab(b, u, (-THIN, -1.0), (from + 0.25, from + high), col);
         }
+        self.backed(b, u, z);
+    }
+
+    // Behind boards that have gaps between them: no light comes through.
+    fn backed(&self, b: &mut Batch, u: (f64, f64), z: (f64, f64)) {
+        for side in [-1.0, 1.0] {
+            quad_pts(b, self.at(u.0, 0.0, z.0), self.at(u.1, 0.0, z.0), self.at(u.1, 0.0, z.1), self.at(u.0, 0.0, z.1), self.at((u.0 + u.1) * 0.5, side, (z.0 + z.1) * 0.5), shade(WOODS[3], 0.4));
+        }
     }
 
     // Half the stairs of a storey: treads that stand out a little, and boards under them down to the floor.
@@ -148,7 +156,10 @@ impl Pen<'_> {
         for (k, (u, v)) in [((-HALF, HALF), (-HALF - 1.0, -HALF + 0.6)), ((HALF - 0.6, HALF + 1.0), (-HALF, HALF)), ((-HALF, HALF), (HALF - 0.6, HALF + 1.0)), ((-HALF - 1.0, -HALF + 0.6), (-HALF, HALF))].iter().enumerate() {
             let eaves = gable.map_or(true, |g| g.along_v == (k % 2 == 1));
             if eaves && high[k] <= DECK && high[(k + 1) % 4] <= DECK {
-                self.slab(b, *u, *v, (-1.5, DECK - 0.2), shade(STUD, 0.92));
+                // (as far out over a gable as the roof itself)
+                let long = |a: (f64, f64)| -> (f64, f64) { gable.map_or(a, |g| (if g.first { a.0 - VERGE } else { a.0 }, if g.last { a.1 + VERGE } else { a.1 })) };
+                let (u, v) = if k % 2 == 0 { (long(*u), *v) } else { (*u, long(*v)) };
+                self.slab(b, u, v, (-1.5, DECK - 0.2), shade(STUD, 0.92));
             }
         }
         if let Some(g) = gable {
@@ -389,6 +400,7 @@ fn leaf(p: &Built, t: f64, ox: f64, oy: f64, b: &mut Batch) {
         let part = long / 4.0;
         pen.slab(b, (part * (k as f64) + 0.15, part * ((k + 1) as f64) - 0.15), (-LEAF * 0.6, LEAF * 0.6), (0.6, DOOR_HIGH - 0.6), WOODS[(k * 3 + 1) % 4]);
     }
+    pen.backed(b, (0.15, long - 0.15), (0.6, DOOR_HIGH - 0.6));
     for z in [10.0, 58.0] {
         pen.slab(b, (1.0, long - 1.0), (-LEAF - 0.8, LEAF + 0.8), (z, z + 6.0), shade(STUD, 0.86));
     }
