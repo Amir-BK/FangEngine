@@ -479,21 +479,36 @@ void main() {
         spec = 1.6;
         gloss = 220.0;
     } else if (mat == ENAMEL) {
-        mirror = 0.05 + 0.45 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
-        spec = 0.9;
-        gloss = 70.0;
-    } else if (mat == CARPAINT || mat == TAILLAMP) {
-        // paint under a clear coat: a soft picture of the sky and the ground in it (below), and a sharp point of the sun
-        mirror = 0.07 + 0.55 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
-        spec = 1.1;
-        gloss = 120.0;
+        float nv = max(dot(-view, n), 0.0);
+        float under = smoothstep(0.15, -0.55, n.y);
+        col *= 1.0 - 0.16 * under;
+        mirror = (0.03 + 0.28 * pow(1.0 - nv, 4.0)) * (1.0 - 0.30 * under);
+        spec = 0.55;
+        gloss = 48.0;
+    } else if (mat == CARPAINT) {
+        // weathered clearcoat over metallic/enamel paint: subtle downward underbody grime and Schlick Fresnel
+        float nv = max(dot(-view, n), 0.0);
+        float under = smoothstep(0.15, -0.55, n.y);
+        col *= 1.0 - 0.22 * under;
+        col *= 0.90 + 0.10 * nv;
+        mirror = (0.045 + 0.42 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * under);
+        spec = 0.85;
+        gloss = 140.0;
+        wrap = 0.08;
+    } else if (mat == TAILLAMP) {
+        float nv = max(dot(-view, n), 0.0);
+        col *= 0.88;
+        mirror = 0.06 + 0.36 * pow(1.0 - nv, 4.0);
+        spec = 1.15;
+        gloss = 180.0;
     } else if (mat == CARGLASS) {
-        // three of the four samples are the pane, dark and mirroring; through the fourth the inside of the car shows (at one sample a
-        // pixel the pane is all there is)
-        col *= 0.22;
-        mirror = 0.24 + 0.66 * pow(1.0 - max(dot(-view, n), 0.0), 3.0);
-        spec = 1.4;
-        gloss = 260.0;
+        // three of the four samples are the pane, dark smoked green-slate and mirroring; through the fourth the inside of the car shows
+        // (at one sample a pixel the pane is all there is)
+        float nv = max(dot(-view, n), 0.0);
+        col *= vec3(0.14, 0.18, 0.17);
+        mirror = 0.18 + 0.62 * pow(1.0 - nv, 4.0);
+        spec = 1.25;
+        gloss = 240.0;
 #ifdef SAMPLE_MASK
         gl_SampleMask[0] = 0x77; // three in four at 4 and at 8 samples
 #endif
