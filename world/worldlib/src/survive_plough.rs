@@ -213,7 +213,7 @@ impl Survival {
                 breakwall::outer_stuff(s).is_some() && housechange::over(s, o.x, o.y, 0.0)
             };
             // (what stands of a house of one's own is seen to above, whole)
-            if o.kind == KIND_BLOCK && world.blocks.list.iter().any(|b| b.framed() && b.has(o.x, o.y) && o.z0 >= b.z - 0.01 && o.top <= b.top() + 0.01) {
+            if o.kind == KIND_BLOCK && world.blocks.list.iter().any(|b| b.framed() && b.has(o.x, o.y) && o.z0 >= b.box_of().z0 - 0.01 && o.top <= b.top() + 0.01) {
                 continue;
             }
             if o.rooftop || (o.house && houses.iter().any(opens)) {

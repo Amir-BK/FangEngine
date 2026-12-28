@@ -1717,7 +1717,7 @@ fn check_shore(c: &mut Check) {
 }
 
 // Where the bones of zombie `id` are drawn, in the world (empty: it is not there).
-fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
+pub(crate) fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
     let s = survival(g);
     let mut out = Vec::new();
     let mut bones = Vec::new();

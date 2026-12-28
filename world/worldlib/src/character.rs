@@ -1358,6 +1358,8 @@ const IN_PIVOT: f32 = 44.0;
 const WALL_GAP: f64 = 8.0; // kept between the camera and walls, floors and ceilings (the near plane's corners are 7.7 out)
 const HIDE_NEAR: f32 = 28.0; // the camera nearer the pivot than this: the figure is not drawn,
 const SHOW_FAR: f32 = 36.0; // until it is this far again
+const HEAD_AT: f64 = 47.0; // over the feet of one who stands: with the camera so near that
+const IN_HEAD: f64 = 17.0; // one would see into the neck
 const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the camera may stand beside walls, of its place there, best first
 const CAM_TURN: f32 = 2.0; // radians per second
 // Down a gun's sights (survive_sights.rs): the camera goes to the eye, and one may look farther up and down than the boom can.
@@ -1782,7 +1784,8 @@ impl Boom {
         let mut pitch = atan2((pa - alt) as f32, h);
         if world.houses {
             let out = ((back * back + right * right + up * up) as f32).sqrt() * reach;
-            if out < HIDE_NEAR {
+            let (hx, hy, hz) = (x - ch.x, y - ch.y, alt - ch.z - HEAD_AT + 11.0 * ch.crouch as f64);
+            if out < HIDE_NEAR || (ch.prone <= 0.0 && hx * hx + hy * hy + hz * hz < IN_HEAD * IN_HEAD) {
                 self.close = true;
             } else if out > SHOW_FAR {
                 self.close = false;

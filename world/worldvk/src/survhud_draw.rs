@@ -50,6 +50,8 @@ fn side_of(yaw: f32, dx: f64, dy: f64) -> i32 {
     }
 }
 
+const OTHER_FLOOR: f64 = 60.0; // a wall whose foot is so much over or under one's feet is on another floor
+
 // Where the door in front of the player is, in words, and whether it is straight ahead.
 fn door_side(game: &Game, s: &Survival) -> (&'static str, bool) {
     if let Some(u) = s.door {
@@ -370,7 +372,11 @@ impl SurvHud {
             if let Some(at) = s.breaking.at {
                 // zombies at a wall of the player's: which, and which way
                 let mut told = s.breaking.named.to_string();
+                // (of one on another floor that is said, not the way: one does not see it from here)
+                let up = at[2] - s.player.z;
                 told.push_str(match side_of(game.cam.yaw, at[0] - s.player.x, at[1] - s.player.y) {
+                    _ if up < -OTHER_FLOOR => " downstairs",
+                    _ if up > OTHER_FLOOR => " upstairs",
                     0 => " ahead",
                     1 => " behind you",
                     2 => " to the left",
@@ -920,7 +926,16 @@ fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
         if s.fort_progress().is_some() {
             return; // (what is being hammered at is told there)
         }
-        word(gpu, l, l.w / 2, base - (34.0 * l.u) as i32 - 7 * l.text, &told, if bad { GREY } else { WHITE }, 1.0);
+        // (what is to be said of it stands over it: in one line it would run into those over the bars)
+        let (told, note) = match told.find(" - ") {
+            Some(i) => (&told[..i], &told[i + 3..]),
+            None => (&told[..], ""),
+        };
+        let over = base - (34.0 * l.u) as i32 - 7 * l.text;
+        word(gpu, l, l.w / 2, over, told, if bad { GREY } else { WHITE }, 1.0);
+        if note.len() > 0 {
+            word(gpu, l, l.w / 2, over - 11 * l.text, note, if bad { RED } else { WHITE }, 1.0);
+        }
         let mut line: Vec<&str> = vec!["Left mouse", "plan"];
         if s.raise.first {
             line.push("Right mouse");
