@@ -21,6 +21,7 @@ layout(location = 3) flat in float v_mat;
 layout(location = 4) in vec3 v_shade; // what hardly changes over a blade of grass: plant.vert has worked it out
 layout(location = 5) in vec3 v_keep;
 layout(location = 6) in vec3 v_air;
+layout(location = 7) in vec2 v_blade; // x: blade height 0..1, y: rolling wind-wave crest intensity
 #endif
 
 layout(location = 0) out vec4 out_color;
@@ -409,7 +410,9 @@ void main() {
 #if defined(LK_TIME) && !defined(PLANTS)
         if (pos.y >= 0.0) {
             float tr_crush = textureLod(u_trample, fract(w.xz * (1.0 / 16.0)), 0.0).b;
-            ground_ao *= 1.0 - 0.28 * tr_crush;
+            col *= 1.0 - 0.36 * tr_crush;
+            col = mix(col, col * vec3(1.08, 0.96, 0.84), 0.35 * tr_crush);
+            ground_ao *= 1.0 - 0.24 * tr_crush;
         }
 #endif
         if (green > 0.0) {
@@ -610,15 +613,19 @@ void main() {
         through = 0.08;
 #endif
     } else if (mat == GRASS) {
-#ifndef PLANTS
+#ifdef PLANTS
+        float tip = v_blade.x;
+        float wave_crest = v_blade.y;
+#else
         col = meadow(col, w.xz, min(pixel, length(v_rel) * 0.0015), lk_noise(w.xz + 11.0, 4.0));
-#endif
-        wrap = 0.46;
-        through = 0.34;
         float tip = smoothstep(0.03, 0.22, col.g);
-        spec = 0.22 * tip;
+        float wave_crest = 0.0;
+#endif
+        wrap = 0.48;
+        through = 0.14 + 0.36 * tip;
+        spec = 0.28 * tip * tip;
         gloss = 22.0;
-        sheen = 0.16 * tip;
+        sheen = 0.24 * tip;
     } else if (mat == LEAF) {
         col = lk_green(col);
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);
@@ -799,8 +806,14 @@ void main() {
         if (cshade < 0.0) {
             cshade = CLOUD_SHADE(w, l);
         }
-        lit += light * col * (inner > 0.0 ? vec3(1.12, 1.08, 0.72) : vec3(1.1, 1.15, 0.45)) * (through * back * back * back * cshade);
+        float glow_pow = mat == GRASS ? back * back : back * back * back;
+        lit += light * col * (inner > 0.0 ? vec3(1.12, 1.08, 0.72) : vec3(1.08, 1.22, 0.56)) * (through * glow_pow * cshade);
     }
+#ifdef PLANTS
+    if (mat == GRASS && v_blade.y > 0.0 && sun > 0.0) {
+        lit += light * vec3(1.0, 0.96, 0.78) * (0.09 * v_blade.y * v_blade.x * sun);
+    }
+#endif
     if (spec > 0.0 && sun > 0.0) {
         vec3 h = normalize(l - view);
         glint = spec * sun * pow(max(dot(n, h), 0.0), gloss);
