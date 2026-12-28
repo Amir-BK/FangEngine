@@ -336,7 +336,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, r
 **Open questions**
 
 - Should a pitched roof be able to end in a gable? So far it slopes to all sides.
-- Should an upper floor hold on for a while after its last wall is gone?
+- When the last wall below that holds up an upper floor is gone, should the floor hold on for a while, as a warning to who stands on it? Now it falls at once.
 - Should a horde lay siege to a house of one's own (`destruction.md`, "Sieges")? So far it does so only to town houses; to a built one it comes as it did before.
 
 **Not there**
