@@ -24,7 +24,7 @@ use crate::flightshown;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
 use crate::survive_signal;
-use crate::survive_sounds::Once;
+use crate::survive_sounds::{Bare, Once};
 use crate::weather_sounds::{self, Ear};
 use crate::world::World;
 
@@ -377,6 +377,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     let mut scratch: Vec<Obstacle> = Vec::new();
     std::mem::swap(&mut scratch, &mut once.scratch);
     let head = [game.ch.x, game.ch.y, game.ch.z + 50.0];
+    once.bare.clear();
     for r in &once.rings {
         if r.age < 0.0 {
             continue;
@@ -391,6 +392,10 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             None => false,
         };
         let gain = if through { r.gain * HOUSE_KEEPS } else { r.gain };
+        // (whoever shoots in a house far off, or has a hand on the door, is as above)
+        if r.inside == Some(false) || (r.inside == Some(true) && share >= 1.0) {
+            once.bare.push(Bare { key: r.key, to: to, share: share as f32, gain: r.gain, passes: passes });
+        }
         out.push(Emitter { key: r.key, patch: r.patch, preset: r.preset, at: at, motion: Vec3::ZERO, near: r.near, gain: gain, reach: r.reach, passes: if through { HOUSE } else { passes }, side: None, once: Some(r.age), inputs: r.inputs.clone() });
     }
     once.scratch = scratch;

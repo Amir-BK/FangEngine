@@ -245,3 +245,18 @@ sound takes, or is not 10 dB(A) over the wind.
 
 **Not yet:** hills between the shot and the ear, wind that carries a sound or takes it away, the crack of a round that goes past, engines from far off, and shots of others on a server, which it does not tell of.
 The crack waits for a decision: with Advanced Ballistics a round flies at a third of its real speed ([aiming.md](aiming.md)), a rifle's at 280 m/s, slower than sound. So the shot is heard before its round arrives, where in truth the crack comes first and the shot after it.
+
+## Traced sound: what the real walls give back
+
+The owner, 28 December 2026: "going all in" on ray traced reverberation, as an engine module; environmental sound is a big thing for this kind of game. The crate is `fangecho`. It is a plugin as [plugins.md](plugins.md) has it: it knows
+`fang` only, neither the game nor the mixer.
+
+- **The game hands over plain walls** (`Scene`): upright boxes in metres round the ear, each of some stuff (plaster, brick, wood, stone, metal), the height of the ground, and the openings: doorways that stand open, windows, broken walls, and the corners of buildings. Gathered once per look, and
+  all rays go against that list. `worldlib`'s `hearing.rs` gathers them.
+- **Echoes and the size of a room** (`Tracer`). A fixed set of rays goes out from the ear and bounces; at every hit it is worked out what of it comes back to the ear, when and from where. Out of that come up to twelve single echoes, how loud the dense rest is, how long it rings, how
+  dull it gets and how much of the sky is open (`Answer`). A few rays a frame, so that a look takes about a third of a second; no clock and no chance, so that a recorded run stays the same.
+- **The way a sound takes** (`Ways`). From the ear through the openings to the source, the shortest way wins: it is heard from the doorway it comes through, as late and as faint as that way is long, duller with every corner; or straight through the walls, by what they are made of, if that is louder.
+- **The mixer plays it** (`fangsynth`'s `land.rs`): traced echoes take the place of the fixed ones for house walls and rooms. Woods, open country and slopes stay as they are: thousands of trunks are a matter of statistics, and the walls are known for about 180 m only.
+- **From the ear only.** A shot from far off gets the answer of the place where it is heard, not of the place where it is fired.
+
+Convolution comes after this and only for the first part of the answer, if the owner prefers it in a blind test.

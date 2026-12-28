@@ -95,6 +95,7 @@ mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod echoes; // and what the walls do to it (FANG_ECHO)
 mod ridges; // the far ground's fine heights on the mountains
 mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)

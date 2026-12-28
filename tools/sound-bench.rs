@@ -4,10 +4,12 @@
 //
 // A scene is a line each of:  seconds 6 | land OPEN WOODS TOWN HILLS ROOM | loud GAIN FROM FAINT AIR WET | hush 5 | answered 1 | wind 0.22
 // shot GUN AT METRES SIDE        (gun: rifle ak shotgun pistol charge; AT: seconds, when it is fired; SIDE -1 to 1)
+// traced REST AFTER LONG DAMP [LATE GAIN SIDE HZ]...      what rays found round a real place (tools/sound-places.rs)
+// near PATCH PRESET AT X Z NEAR GAIN HZ KEEP WET           any other sound, X metres to the right and Z ahead
 // step AT                        a footstep of one's own on a road, to set the volume by
 
 use fang::math::Vec3;
-use fangsynth::land::{Land, KINDS};
+use fangsynth::land::{Land, Tap, KINDS, NOWHERE, TAPS};
 use fangsynth::mix::{place, place_loud, Heard, Loud, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, Patch, Preset, RATE};
 use survival::weapon;
@@ -15,12 +17,14 @@ use worldlib::survive_sounds::{blast_at, shot_at};
 
 const FRAME: usize = RATE / 60;
 const GU: f64 = 100.0 / 3.0; // game units in a metre
-const TEXTS: [(&str, &str, &str); 5] = [
+const TEXTS: [(&str, &str, &str); 7] = [
     ("gun", include_str!("../sounds/gun.patch"), include_str!("../sounds/gun.presets")),
     ("report", include_str!("../sounds/report.patch"), include_str!("../sounds/report.presets")),
     ("blast", include_str!("../sounds/blast.patch"), include_str!("../sounds/blast.presets")),
     ("wind", include_str!("../sounds/wind.patch"), include_str!("../sounds/wind.presets")),
     ("step", include_str!("../sounds/step.patch"), include_str!("../sounds/step.presets")),
+    ("voice", include_str!("../sounds/voice.patch"), include_str!("../sounds/voice.presets")),
+    ("door", include_str!("../sounds/door.patch"), include_str!("../sounds/door.presets")),
 ];
 
 struct Ring {
@@ -66,7 +70,7 @@ impl Bench {
         }
         let right = Vec3::new(1.0, 0.0, 0.0);
         let mut how: Loud = LOUD;
-        let mut land = Land { of: [0.0; KINDS] };
+        let mut land: Land = NOWHERE;
         let (mut seconds, mut wind, mut answered) = (6.0f32, 0.22f32, 1.0f32);
         mixer.hush = HUSH;
         let mut rings: Vec<Ring> = Vec::new();
@@ -79,6 +83,29 @@ impl Bench {
                 "land" => {
                     for k in 0..KINDS {
                         land.of[k] = n(1 + k);
+                    }
+                }
+                "traced" => {
+                    // what rays found in a real place (tools/sound-places.rs): REST AFTER LONG DAMP and of each echo LATE GAIN SIDE HZ
+                    let t = &mut land.traced;
+                    t.look = 1;
+                    t.rest = n(1);
+                    t.after = n(2);
+                    t.long = n(3);
+                    t.damp = n(4);
+                    t.count = ((w.len().max(5) - 5) / 4).min(TAPS);
+                    for k in 0..t.count {
+                        t.taps[k] = Tap { late: n(5 + 4 * k), gain: n(6 + 4 * k), side: n(7 + 4 * k), hz: n(8 + 4 * k) };
+                    }
+                }
+                "near" => {
+                    // a sound of the game near by: PATCH PRESET FROM X Z NEAR GAIN HZ KEEP WET (metres to the right and ahead)
+                    if w.len() > 2 && TEXTS.iter().any(|t| t.0 == w[1]) {
+                        let mut spot = place(Vec3::new(n(4), 0.0, -n(5)), right, n(6).max(0.5));
+                        spot.gain *= n(7);
+                        spot.hz = spot.hz.min(n(8).max(60.0));
+                        spot.wet = n(10);
+                        rings.push(Ring { from: n(3), to: n(3) + n(9), heard: self.heard(key, w[1], w[2], spot, &[("force", 0.6)]) });
                     }
                 }
                 "loud" => how = Loud { gain: n(1), from: n(2), faint: n(3), air: n(4), wet: n(5) },

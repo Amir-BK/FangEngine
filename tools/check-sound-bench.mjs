@@ -7,7 +7,7 @@ const host = page.split('/*HOST*/')[1].split('/*END*/')[0];
 const engine = page.match(/const ENGINE = "([^"]+)"/)[1];
 const play = await new Function(host + 'return openEngine')()(Buffer.from(engine, 'base64'));
 let bad = 0;
-for (const n of ['1', '2', '3']) {
+for (const n of ['1', '2', '3', '4']) {
   const start = performance.now();
   const got = play(readFileSync(new URL(`check${n}.txt`, dir), 'utf8'));
   const ms = Math.round(performance.now() - start);

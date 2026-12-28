@@ -18,16 +18,20 @@ use std::time::Duration;
 
 use fang::math::Vec3;
 use fang::math::exp2;
-use fangsynth::land::Land;
+use fangsynth::land::{Land, NOWHERE};
 use fangsynth::mix::{doppler, place, place_loud, Heard, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
+use worldlib::flight::GU;
 use worldlib::survive_sounds::{name_of, Once, Told};
+
+use crate::echoes::Echoing;
 
 const PATCHES: [&str; 26] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report"];
 const BACKGROUND: [&str; 5] = ["wind", "gale", "rain", "river", "flutter"]; // what steps back while a shot rings
 const IN_A_ROOM: f32 = 0.18; // how much of a step, a door or a blow the walls of a room give back; out of doors only what is loud comes back
+const AT_HAND: f32 = 1.5; // metres: nothing is between the ear and what is nearer
 const LIE_EVERY: f32 = 0.4; // seconds between two looks at the land round the ear
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
@@ -63,6 +67,7 @@ pub struct Sound {
     seconds: f64,
     struck: f64, // Skies::time a frame ago
     land: Land,  // what is about the ear
+    echoing: Echoing, // and the walls there
     looked: f32, // seconds since it was looked at
 }
 
@@ -162,7 +167,7 @@ fn named(all: &Vec<String>, name: &str) -> Option<usize> {
 impl Sound {
     // `window`: whether there is one, and whether it is hidden.
     pub fn new(window: Option<bool>) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: Land { of: [0.0; 5] }, looked: LIE_EVERY };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: NOWHERE, echoing: Echoing::new(), looked: LIE_EVERY };
         if !on("FANG_VK_SOUND") {
             return s;
         }
@@ -181,7 +186,7 @@ impl Sound {
 
     // Window mode initializer with explicit enable & initial volume (0..1) so sound can be toggled/adjusted live.
     pub fn new_with(window: Option<bool>, enabled: bool, volume: f32) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: Land { of: [0.0; 5] }, looked: LIE_EVERY };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0, land: NOWHERE, echoing: Echoing::new(), looked: LIE_EVERY };
         let initial = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
         if window.is_none() && !enabled {
             return s;
@@ -223,6 +228,32 @@ impl Sound {
         }
     }
 
+    // The sounds near by take the way that was found for them: from the doorway they come through, and as dull as the walls make them.
+    fn take_ways(&mut self, ear: [f64; 3]) {
+        let mut asked = 0;
+        for b in &self.once.bare {
+            let d = [(b.to[0] - ear[0]) / GU, (b.to[1] - ear[1]) / GU, (b.to[2] - ear[2]) / GU];
+            let near = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32;
+            if near < AT_HAND {
+                continue;
+            }
+            let way = match self.echoing.way(b.key, b.to, &mut asked) {
+                Some(w) => w,
+                None => break,
+            };
+            if let Some(e) = self.emitters.iter_mut().find(|e| e.key == b.key) {
+                // (a wall at its true strength would leave nothing to hear: the root of it)
+                e.gain = b.gain * way.gain.max(0.0).sqrt();
+                e.passes = b.passes.min(way.hz);
+                if !way.direct {
+                    let far = e.at.length() - near + way.long;
+                    e.at = Vec3::new(way.from[0], way.from[2], way.from[1]) * far.max(near);
+                }
+            }
+        }
+        self.echoing.done();
+    }
+
     // `dazed`: Blasts::dazed, by which everything is dull and faint.
     fn heard(&self, right: Vec3, dazed: f32) -> Vec<Heard> {
         // full for the first half, then it clears
@@ -250,7 +281,9 @@ impl Sound {
             }
             spot.yields = BACKGROUND.contains(&e.patch);
             if e.reach <= 0.0 && e.once.is_some() && e.side.is_none() && e.patch != "thunder" {
-                spot.wet = IN_A_ROOM * self.land.of[fangsynth::land::ROOM];
+                // (under the open sky a step or a door rings hardly at all)
+                let shut = 1.0 - self.echoing.open;
+                spot.wet = IN_A_ROOM * if self.land.traced.look > 0 { shut * shut } else { self.land.of[fangsynth::land::ROOM] };
             }
             spot.hz = spot.hz.min(e.passes);
             // (not the tone in the ears, and not the first crack of what dazed them)
@@ -302,9 +335,15 @@ impl Sound {
         self.looked += dt;
         if self.looked >= LIE_EVERY {
             self.looked = 0.0;
-            self.land = Land { of: sounding::lie(&game.world, game.cam.x, game.cam.y, game.cam.alt) };
+            self.land.of = sounding::lie(&game.world, game.cam.x, game.cam.y, game.cam.alt);
         }
-        let list = self.heard(game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0)), dazed);
+        let right = game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0));
+        // (on foot the ear is the figure's, whose camera may be behind it)
+        let ear = if game.char_mode { [game.ch.x, game.ch.y, game.ch.z + 50.0] } else { [game.cam.x, game.cam.y, game.cam.alt] };
+        self.echoing.step(&game.world, ear, dt);
+        self.land.traced = self.echoing.now(right);
+        self.take_ways(ear);
+        let list = self.heard(right, dazed);
         self.seconds += dt as f64;
         self.since += dt;
         if self.log {
@@ -408,6 +447,7 @@ impl Sound {
             }
         }
         eprintln!("{}", line);
+        eprintln!("worldvk: walls at {:.1} s: {}", self.seconds, self.echoing.say());
     }
 
     // The end of the run: the thread closes the device, the file is written.

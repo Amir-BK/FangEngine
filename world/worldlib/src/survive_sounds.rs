@@ -139,6 +139,17 @@ pub struct Once {
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
+    pub bare: Vec<Bare>, // this frame's sounds near by, as they were with nothing between (sounding.rs)
+}
+
+// A sound that rings as it would be heard with nothing between it and the ear, for whoever knows its way better than sounding.rs, which only looks whether a wall
+// is there (worldvk's echoes.rs). `to`: where it is, or the point `share` of the way there, up to which walls are looked for.
+pub struct Bare {
+    pub key: u32,
+    pub to: [f64; 3],
+    pub share: f32,
+    pub gain: f32,
+    pub passes: f32,
 }
 
 fn half(phase: f32) -> bool {
@@ -414,7 +425,7 @@ impl Survival {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), gripped: false, stunned: 0.0, fuses: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), gripped: false, stunned: 0.0, fuses: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new(), bare: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.

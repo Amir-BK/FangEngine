@@ -1,6 +1,7 @@
 // land - what the place one is in gives back of a sound: single echoes (house walls, slopes, trunks) and after them a dense, fading rest.
 // One for the whole mixer, however many sounds ring in it: each voice says how much of it goes in (Spot::wet), and the game says how much
 // of each kind of place is about (Land). It is worked out only while something rings in it, so that without it every sample is as it was.
+// Where the walls round the ear are known (Traced: rays have found what they give back), that takes the place of the house walls and the room made up here.
 // The rest is a feedback delay network, eight delay lines that feed one another through a reflection matrix (Jot's design).
 
 use fang::math::{exp2, TWO_PI};
@@ -19,9 +20,44 @@ pub const ROOM: usize = 4; // four walls: short and bright
 #[derive(Clone, Copy)]
 pub struct Land {
     pub of: [f32; KINDS],
+    pub traced: Traced,
 }
 
-pub const NOWHERE: Land = Land { of: [0.0; KINDS] };
+pub const NOWHERE: Land = Land { of: [0.0; KINDS], traced: UNKNOWN };
+
+pub const TAPS: usize = 12;
+
+// One echo off a wall: how late (seconds), how loud beside the sound at one metre, from which side (-1 left, 1 right) and what is left of its pitch.
+#[derive(Clone, Copy)]
+pub struct Tap {
+    pub late: f32,
+    pub gain: f32,
+    pub side: f32,
+    pub hz: f32,
+}
+
+// What the walls round the ear give back, as found by rays (fangecho's Answer has the same). `look`: the number of the look it comes from; 0: the walls are
+// not known, and the kinds TOWN and ROOM stand for them. Only a new number is taken over, but for the sides, which follow the ear as it turns.
+#[derive(Clone, Copy)]
+pub struct Traced {
+    pub look: u32,
+    pub taps: [Tap; TAPS],
+    pub count: usize,
+    pub rest: f32,  // how loud all is that is no single echo, beside the sound at one metre,
+    pub after: f32, // seconds until it begins
+    pub long: f32,  // and until it is 60 dB down
+    pub damp: f32,  // Hz: above this it is gone sooner
+}
+
+pub const UNKNOWN: Traced = Traced { look: 0, taps: [Tap { late: 0.0, gain: 0.0, side: 0.0, hz: 0.0 }; TAPS], count: 0, rest: 0.0, after: 0.0, long: 0.1, damp: 4000.0 };
+
+// Nobody plays a game as loud as a shot is. An echo at its true strength, a hundredth of the shot, would be lost: it is played as the root of that times LIFT,
+// and what is strong already, in a room, no louder than LIFT / LEVEL.
+const LIFT: f32 = 2.0;
+const LEVEL: f32 = 3.0;
+const TOUCH: f32 = 0.008; // seconds: an echo sooner than this is fainter
+const LIFT_REST: f32 = 3.0;
+const FADE: f32 = 0.18; // seconds from one look to the next
 
 const LINE: usize = 1 << 17; // samples: the longest echo is within 2.9 s
 const WAY: usize = 1 << 13; // samples: the longest line of the network and of the smearing
@@ -154,7 +190,72 @@ impl Smear {
     }
 }
 
+// The echoes of one look, as they are played.
+#[derive(Clone, Copy)]
+struct Played {
+    late: [usize; TAPS],
+    gain: [f32; TAPS],
+    side: [f32; TAPS],
+    pass: [f32; TAPS],
+    low: [f32; TAPS],
+    left: [f32; TAPS],
+    right: [f32; TAPS],
+    count: usize,
+    rest: f32,
+    after: usize,
+}
+
+const NO_ECHO: Played = Played { late: [1; TAPS], gain: [0.0; TAPS], side: [0.0; TAPS], pass: [1.0; TAPS], low: [0.0; TAPS], left: [0.0; TAPS], right: [0.0; TAPS], count: 0, rest: 0.0, after: 1 };
+
+fn sane(v: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() { v.max(lo).min(hi) } else { lo }
+}
+
+fn samples_of(late: f32) -> usize {
+    ((sane(late, 0.0, 2.8) * (RATE as f32)) as usize).max(1).min(LINE - BLOCK - 1)
+}
+
+impl Played {
+    fn new(t: &Traced) -> Played {
+        let mut p = NO_ECHO;
+        p.count = t.count.min(TAPS);
+        for i in 0..p.count {
+            let e = t.taps[i];
+            p.late[i] = samples_of(e.late);
+            let g = sane(e.gain, 0.0, 4.0).sqrt();
+            // (the wall one leans on gives no echo, it only colours what one hears)
+            p.gain[i] = LIFT * g / (1.0 + LEVEL * g) * (sane(e.late, 0.0, 1.0) / TOUCH).min(1.0);
+            p.side[i] = sane(e.side, -1.0, 1.0);
+            p.pass[i] = through(sane(e.hz, 100.0, 16000.0));
+        }
+        p.turn();
+        // (the network adds up what goes round in it: the longer it rings, the less is put in)
+        let round = 943.0 / (RATE as f32); // seconds, the mean of IN
+        let g = exp2(-2.0 * 9.965784 * round / sane(t.long, 0.08, 4.0));
+        p.rest = LIFT_REST * sane(t.rest, 0.0, 9.0).sqrt() * ((1.0 - g) / g).sqrt();
+        p.after = samples_of(t.after);
+        p
+    }
+
+    fn turn(&mut self) {
+        for i in 0..TAPS {
+            self.left[i] = self.gain[i] * (1.0 - self.side[i]).max(0.0).sqrt();
+            self.right[i] = self.gain[i] * (1.0 + self.side[i]).max(0.0).sqrt();
+        }
+    }
+}
+
+fn ringing() -> Net {
+    let mut n = Net::new(IN);
+    n.set(0.7, 4200.0);
+    n
+}
+
 pub struct Echoes {
+    walls: [Played; 2], // the look that fades in, and the one before it
+    looks: u32,         // the first one's number
+    fade: f32,          // 0 to 1: how far in it is
+    rings: [f32; 2],    // `long` and `damp` of the room, as they are now
     kinds: Vec<Kind>,
     now: [f32; KINDS],
     line: Vec<f32>,
@@ -170,7 +271,7 @@ pub struct Echoes {
 impl Echoes {
     pub fn new() -> Echoes {
         let smear = || -> Smear { Smear { lines: vec![vec![0.0f32; WAY]; SMEAR.len()] } };
-        Echoes { kinds: kinds(), now: [0.0; KINDS], line: vec![0.0f32; LINE], at: LINE, low: [[0.0; 4]; KINDS], smears: [smear(), smear()], out: Net::new(OUT), room: Net::new(IN), still: RINGS_ON, set: [0.0; 2] }
+        Echoes { walls: [NO_ECHO; 2], looks: 0, fade: 1.0, rings: [0.7, 4200.0], kinds: kinds(), now: [0.0; KINDS], line: vec![0.0f32; LINE], at: LINE, low: [[0.0; 4]; KINDS], smears: [smear(), smear()], out: Net::new(OUT), room: ringing(), still: RINGS_ON, set: [0.0; 2] }
     }
 
     // Adds to `to` (BLOCK pairs) what comes back of `sent` in the place `land`. False: nothing rings.
@@ -181,6 +282,11 @@ impl Echoes {
         }
         if self.still >= RINGS_ON {
             self.now = land.of; // nobody hears it change
+            for k in [TOWN, ROOM] {
+                self.now[k] = if land.traced.look > 0 { 0.0 } else { land.of[k] };
+            }
+            self.look(&land.traced);
+            self.fade = 1.0;
             if !some {
                 return false;
             }
@@ -194,7 +300,8 @@ impl Echoes {
         // the network out of doors is one for all kinds: it rings as the kinds that are about do on the whole
         let (mut all, mut long, mut damp) = (0.0001f32, 0.00015f32, 0.12f32);
         for k in 0..KINDS {
-            let want = if land.of[k].is_finite() { land.of[k].max(0.0).min(1.0) } else { 0.0 };
+            let known = land.traced.look > 0 && (k == TOWN || k == ROOM);
+            let want = if land.of[k].is_finite() && !known { land.of[k].max(0.0).min(1.0) } else { 0.0 };
             self.now[k] += (want - self.now[k]) * ease;
             if k != ROOM {
                 let w = self.now[k] * self.kinds[k].rest;
@@ -206,9 +313,27 @@ impl Echoes {
         let set = [long / all, damp / all];
         if (set[0] - self.set[0]).abs() > 0.002 || (set[1] - self.set[1]).abs() > 1.0 {
             self.out.set(set[0], set[1]);
-            self.room.set(self.kinds[ROOM].long, self.kinds[ROOM].damp);
             self.set = set;
         }
+        if self.fade >= 1.0 && land.traced.look != self.looks {
+            self.look(&land.traced);
+            self.fade = 0.0;
+        } else if land.traced.look == self.looks {
+            for i in 0..self.walls[0].count {
+                let e = &mut self.walls[0].side[i];
+                *e += (sane(land.traced.taps[i].side, -1.0, 1.0) - *e) * 0.25;
+            }
+            self.walls[0].turn();
+        }
+        let ring = if land.traced.look > 0 { [sane(land.traced.long, 0.08, 4.0), sane(land.traced.damp, 300.0, 14000.0)] } else { [self.kinds[ROOM].long, self.kinds[ROOM].damp] };
+        if ring != self.rings {
+            for i in 0..2 {
+                let step = ring[i] - self.rings[i];
+                self.rings[i] = if step.abs() < 0.001 * ring[i] { ring[i] } else { self.rings[i] + step * ease };
+            }
+            self.room.set(self.rings[0], self.rings[1]);
+        }
+        let faster = 1.0 / ((RATE as f32) * FADE);
         let mut pass = [0.0f32; KINDS];
         for k in 0..KINDS {
             pass[k] = through(self.kinds[k].hz);
@@ -247,6 +372,22 @@ impl Echoes {
                     rest += v;
                 }
             }
+            self.fade = (self.fade + faster).min(1.0);
+            for n in 0..2 {
+                let w = if n == 0 { self.fade } else { 1.0 - self.fade };
+                if w <= 0.0 {
+                    continue;
+                }
+                let p = &mut self.walls[n];
+                for k in 0..p.count {
+                    p.low[k] += (self.line[(at - p.late[k]) % LINE] - p.low[k]) * p.pass[k];
+                    hard[0] += w * p.left[k] * p.low[k];
+                    hard[1] += w * p.right[k] * p.low[k];
+                }
+                if p.rest > 0.0 {
+                    room += w * p.rest * self.line[(at - p.after) % LINE];
+                }
+            }
             let l = self.smears[0].step(at, soft[0] + 0.5 * rest, 0);
             let r = self.smears[1].step(at, soft[1] + 0.5 * rest, 37);
             let a = self.out.step(at, 0.5 * (l + r) + 0.5 * rest);
@@ -258,7 +399,16 @@ impl Echoes {
         true
     }
 
+    fn look(&mut self, t: &Traced) {
+        self.walls[1] = self.walls[0];
+        self.walls[0] = if t.look > 0 { Played::new(t) } else { NO_ECHO };
+        self.looks = t.look;
+    }
+
     fn clear(&mut self) {
+        for p in self.walls.iter_mut() {
+            p.low = [0.0; TAPS];
+        }
         for v in self.line.iter_mut() {
             *v = 0.0;
         }
