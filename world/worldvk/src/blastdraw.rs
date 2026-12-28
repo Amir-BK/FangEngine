@@ -142,17 +142,33 @@ impl<'a> Out<'a> {
         self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, col, thick as f32, (seed * 997.0) as f32, turn as f32, (ground * 0.01) as f32));
     }
 
-    // A tongue of flame whose foot is at (x, y, z): half its width, its height.
-    fn flame(&mut self, x: f64, y: f64, z: f64, wide: f64, high: f64, much: f64, seed: f64) {
+    // A ball of dust or smoke at (x, y, z) with radius `wide`, with optional internal fire/ember under-glow.
+    fn hot_ball(&mut self, x: f64, y: f64, z: f64, _from: f64, wide: f64, col: Color, thick: f64, seed: f64, turn: f64, ember: f64) {
+        if thick <= 0.004 {
+            return;
+        }
+        let ground = self.grid.at(x, y);
+        let at = place(self.game, x, y, z.max(ground + 0.25 * wide));
+        self.puffs.push(Puff::hot_smoke(at, (wide * 0.01) as f32, col, thick as f32, (seed * 997.0) as f32, turn as f32, (ground * 0.01) as f32, ember as f32));
+    }
+
+    // A tongue of flame whose foot is at (x, y, z): half its width, its height, and optional horizontal lean.
+    fn flame_lean(&mut self, x: f64, y: f64, z: f64, wide: f64, high: f64, much: f64, seed: f64, lx: f64, lz: f64) {
         if much <= 0.02 {
             return;
         }
-        self.puffs.push(Puff::flame(place(self.game, x, y, z), (wide * 0.01) as f32, (high * 0.01) as f32, much as f32, (seed * 997.0) as f32));
+        self.puffs.push(Puff::flame_wind(place(self.game, x, y, z), (wide * 0.01) as f32, (high * 0.01) as f32, much as f32, (seed * 997.0) as f32, lx as f32, lz as f32));
     }
 
-    // The fire of one that bursts and is over: tongues every way out of a ball that grows at once.
+    // The fire of one that bursts and is over: tongues every way out of a ball that grows at once, with a brief incandescent soot core.
     fn burst(&mut self, b: &Boom, l: &Look, share: f64) {
         let a = b.age;
+        if a < 0.45 {
+            let r = l.ball * (0.45 + 0.55 * eased(a, 0.04));
+            let thick = 0.85 * (1.0 - rise(a, 0.14, 0.45));
+            let ember = 0.85 * (1.0 - rise(a, 0.0, 0.45));
+            self.hot_ball(b.at[0], b.at[1], b.at[2] + r * 0.25, b.ground + 30.0, r * 0.9, Color::rgb(36, 30, 27), thick, draws(b.id, 90, 1), a * 0.8, ember);
+        }
         if a >= l.burns {
             return;
         }
@@ -166,14 +182,15 @@ impl<'a> Out<'a> {
             let flat = (1.0 - up * up).max(0.0).sqrt();
             let turn = (k as f32 * 2.39996 + (b.id % 97) as f32) as f32;
             let far = 0.25 + 0.55 * draws(b.id, k, 1);
-            let (x, y) = (b.at[0] + cos(turn) as f64 * flat * r * far, b.at[1] + sin(turn) as f64 * flat * r * far);
+            let (ox, oy) = (cos(turn) as f64 * flat, sin(turn) as f64 * flat);
+            let (x, y) = (b.at[0] + ox * r * far, b.at[1] + oy * r * far);
             let z = b.at[2] + up * r * far - r * 0.45;
             let wide = r * (0.3 + 0.22 * draws(b.id, k, 2));
-            self.flame(x, y, z, wide, r * (0.85 + 0.6 * draws(b.id, k, 3)), much, draws(b.id, k, 4));
+            self.flame_lean(x, y, z, wide, r * (0.85 + 0.6 * draws(b.id, k, 3)), much, draws(b.id, k, 4), ox * 0.35, oy * 0.35);
         }
     }
 
-    // The ball of fire of gas and petrol: it rises and turns over, the flames die down into dark red and the smoke closes over them.
+    // The ball of fire of gas and petrol: it rises and turns over, glowing hotly through dark rolling smoke folds as it cools.
     fn rolling(&mut self, b: &Boom, l: &Look, share: f64, larger: f64) {
         let a = b.age;
         if a >= 2.6 {
@@ -188,20 +205,23 @@ impl<'a> Out<'a> {
             let round = round - round.floor();
             let lat = (-1.1 + 2.6 * round) as f32;
             let turn = (k as f64 * 2.39996 + (b.id % 97) as f64) as f32;
+            let (ct, st) = (cos(turn) as f64, sin(turn) as f64);
             let far = r * (0.45 + 0.35 * draws(b.id, k, 13));
-            let (x, y) = (b.at[0] + (cos(turn) * cos(lat)) as f64 * far, b.at[1] + (sin(turn) * cos(lat)) as f64 * far);
+            let (x, y) = (b.at[0] + ct * cos(lat) as f64 * far, b.at[1] + st * cos(lat) as f64 * far);
             let z = mid + sin(lat) as f64 * far * 0.85;
             // the fire
             let much = 1.0 - rise(a, 0.35 + 0.45 * draws(b.id, k, 14), 0.8 + 0.45 * draws(b.id, k, 14));
             let wide = r * (0.32 + 0.22 * draws(b.id, k, 15)) * larger;
-            self.flame(x, y, z - wide * 0.55, wide, wide * 1.5, much, draws(b.id, k, 16)); // (squat: many of them make one round ball)
-            // dark red where it has burnt, then black
-            let red = 0.75 * rise(a, 0.25, 0.6) * (1.0 - rise(a, 0.8, 1.3));
+            self.flame_lean(x, y, z - wide * 0.55, wide, wide * 1.5, much, draws(b.id, k, 16), ct * 0.28, st * 0.28); // (squat: many of them make one round ball)
+            // churning dark soot glowing incandescently from inside, then cooling
+            let soot = 0.85 * rise(a, 0.18, 0.55) * (1.0 - rise(a, 0.95, 1.8));
+            let core_ember = 0.95 * (1.0 - rise(a, 0.30, 1.7));
             if k % 2 == 0 {
-                self.ball(x, y, z, b.ground + 60.0, wide * 1.15, Color::rgb(128, 40, 18), red, draws(b.id, k, 17), a * 1.3 + k as f64);
+                self.hot_ball(x, y, z, b.ground + 60.0, wide * 1.18, Color::rgb(36, 30, 27), soot, draws(b.id, k, 17), a * 1.3 + k as f64, core_ember);
             }
             let black = 0.95 * rise(a, 0.45 + 0.4 * draws(b.id, k, 18), 1.2) * (1.0 - rise(a, 1.5, 2.6));
-            self.ball(x, y, z + 14.0 * a, b.ground + 60.0, r * (0.42 + 0.14 * a) * larger, Color::rgb(34, 29, 26), black, draws(b.id, k, 19), k as f64 + 0.6 * a);
+            let cool_ember = 0.55 * (1.0 - rise(a, 0.40, 1.8));
+            self.hot_ball(x, y, z + 14.0 * a, b.ground + 60.0, r * (0.42 + 0.14 * a) * larger, Color::rgb(34, 29, 26), black, draws(b.id, k, 19), k as f64 + 0.6 * a, cool_ember);
         }
     }
 
@@ -266,7 +286,8 @@ impl<'a> Out<'a> {
             let wide = l.column * room * (0.42 + 0.35 * eased(s, 0.9) + 0.085 * s) * (0.8 + 0.4 * draws(b.id, n, 5)) * larger;
             let ends = (GONE - start) * (0.55 + 0.45 * draws(b.id, n, 6));
             let thick = (if l.rolls { 0.82 } else { 0.44 }) * rise(s, 0.0, 0.3) * (1.0 - 0.45 * rise(s, 1.5, 5.0)) * (1.0 - rise(s, 0.35 * ends, ends));
-            self.ball(x, y, b.at[2] + up, b.at[2] + 30.0, wide, col, thick, draws(b.id, n, 7), 6.3 * draws(b.id, n, 8) + 0.12 * s);
+            let ember = if l.rolls && b.age < 3.5 && s < 2.2 { 0.45 * (1.0 - b.age / 3.5) * (1.0 - s / 2.2) } else { 0.0 };
+            self.hot_ball(x, y, b.at[2] + up, b.at[2] + 30.0, wide, col, thick, draws(b.id, n, 7), 6.3 * draws(b.id, n, 8) + 0.12 * s, ember);
         }
     }
 }

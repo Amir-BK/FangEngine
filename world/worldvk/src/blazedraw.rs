@@ -10,7 +10,7 @@ use fangvk::mesh::Puff;
 use worldlib::blazeshow::Show;
 use worldlib::game::Game;
 
-use crate::daylight::point;
+use crate::daylight::{point, streak};
 
 const LAMPS: usize = 14;         // of the fire's lights, the nearest
 const LAMPS_FAR: f32 = 260.0;    // renderer units: and none beyond this (780 m)
@@ -34,16 +34,17 @@ impl Blaze {
         self.show.frame(game, [game.ox + eye.x as f64 * 100.0, game.oy + eye.z as f64 * 100.0, eye.y as f64 * 100.0]);
     }
 
-    // `night`: 0 to 1; the smoke over a fire is pale enough then to take its light.
+    // `night`: 0 to 1; the lower smoke over a fire carries warm firelight under-glow both day and night, stronger at night.
     pub fn puffs(&self, game: &Game, night: f32, out: &mut Vec<Puff>) {
         for s in self.show.smoke.iter() {
-            let lit = night * s.warm;
-            let one = |c: u8, to: f32| (c as f32 + (to - c as f32) * lit) as u8;
-            let col = Color::rgb(one(s.col[0], 196.0), one(s.col[1], 126.0), one(s.col[2], 92.0));
-            out.push(Puff::cloud(place(game, s.at), (s.wide * 0.01) as f32, col, s.thick, s.seed, s.turn, (s.floor * 0.01) as f32));
+            let ember = s.warm * (0.38 + 0.52 * night);
+            let col = Color::rgb(s.col[0], s.col[1], s.col[2]);
+            out.push(Puff::hot_smoke(place(game, s.at), (s.wide * 0.01) as f32, col, s.thick, s.seed, s.turn, (s.floor * 0.01) as f32, ember));
         }
+        let (wx, wz) = (self.show.wind[0] * 0.75, self.show.wind[1] * 0.75);
         for f in self.show.flames.iter() {
-            out.push(Puff::flame(place(game, f.at), (f.half * 0.01) as f32, (f.high * 0.01) as f32, f.much, f.seed));
+            let (lx, lz) = if f.from == worldlib::blazeshow::WITHIN { (0.0, 0.0) } else { (wx, wz) };
+            out.push(Puff::flame_wind(place(game, f.at), (f.half * 0.01) as f32, (f.high * 0.01) as f32, f.much, f.seed, lx, lz));
         }
     }
 
@@ -84,9 +85,9 @@ impl Blaze {
         n
     }
 
-    // The sparks as points that shine; without the richer look (`soft` false) the flames too.
+    // The sparks as points that shine (or tapered directional streaks when moving); without the richer look (`soft` false) the flames too.
     pub fn points(&self, game: &Game, eye: Vec3, soft: bool, out: &mut Batch) {
-        let mut dot = |at: Vec3, half: f32, col: Color| {
+        let dot = |out: &mut Batch, at: Vec3, half: f32, col: Color| {
             let to = at - eye;
             let far = to.length_sq().sqrt();
             if far > 0.2 && far < 150.0 {
@@ -97,7 +98,25 @@ impl Blaze {
         for s in self.show.sparks.iter() {
             let h = s.heat;
             let col = Color::rgb((190.0 + 65.0 * h) as u8, (52.0 + 170.0 * h * h) as u8, (10.0 + 120.0 * h * h * h) as u8);
-            dot(place(game, s.at), (s.half * 0.01) as f32, col);
+            let at = place(game, s.at);
+            let speed2 = s.vel[0] * s.vel[0] + s.vel[1] * s.vel[1] + s.vel[2] * s.vel[2];
+            if speed2 > 1.0 {
+                let to = at - eye;
+                let far = to.length_sq().sqrt();
+                if far > 0.2 && far < 150.0 {
+                    let v = Vec3::new(s.vel[0] * 0.01, s.vel[2] * 0.01, s.vel[1] * 0.01);
+                    let mut dt_vec = v * 0.032;
+                    let len = dt_vec.length_sq().sqrt();
+                    if len > 0.28 {
+                        dt_vec = dt_vec * (0.28 / len);
+                    } else if len < 0.03 && len > 1.0e-5 {
+                        dt_vec = dt_vec * (0.03 / len);
+                    }
+                    streak(out, at, at - dt_vec, eye, ((s.half * 0.01) as f32).max(far * 0.0007), col);
+                }
+            } else {
+                dot(out, at, (s.half * 0.01) as f32, col);
+            }
         }
         if soft {
             return;
@@ -111,7 +130,7 @@ impl Blaze {
             for i in 0..6 {
                 let part = (t * (1.5 + 0.13 * ((k % 5) as f32)) + k as f32 * 0.37 + i as f32 / 6.0) % 1.0;
                 let side = 0.7 * half * sin(i as f32 * 2.39996 + k as f32);
-                dot(at + Vec3::new(side + 0.2 * half * sin(t * 7.0 + k as f32), part * high, 0.7 * half * sin(i as f32 * 4.1 + k as f32 * 2.3)), (half * 0.45).min(0.16) * (1.0 - part * 0.8), Color::rgb(255, (112.0 - 70.0 * part) as u8, (34.0 - 14.0 * part) as u8));
+                dot(out, at + Vec3::new(side + 0.2 * half * sin(t * 7.0 + k as f32), part * high, 0.7 * half * sin(i as f32 * 4.1 + k as f32 * 2.3)), (half * 0.45).min(0.16) * (1.0 - part * 0.8), Color::rgb(255, (112.0 - 70.0 * part) as u8, (34.0 - 14.0 * part) as u8));
             }
         }
     }

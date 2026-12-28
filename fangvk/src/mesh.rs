@@ -314,12 +314,26 @@ impl Puff {
     // `seed`: its own pattern. `turn`: how far it has turned (radians). `ground`: it fades out towards this height, so that no edge shows
     // where it meets the ground.
     pub fn cloud(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32, ground: f32) -> Puff {
-        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, seed % 997.0, turn], color: [color.r, color.g, color.b, unorm(thick)] }
+        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, seed.rem_euclid(997.0), turn], color: [color.r, color.g, color.b, unorm(thick)] }
+    }
+
+    // A cloud/smoke puff with internal fire/ember under-glow (`ember`: 0 to 1, quantized into `own[1]` above 1024).
+    pub fn hot_smoke(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32, ground: f32, ember: f32) -> Puff {
+        let h = (ember.max(0.0).min(1.0) * 63.0 + 0.5) as u32 as f32;
+        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, h * 1024.0 + seed.rem_euclid(997.0), turn], color: [color.r, color.g, color.b, unorm(thick)] }
+    }
+
+    // A tongue of flame that stands on `at`: half its width, its height, how strong it burns (0 to 1),
+    // with horizontal renderer-space wind lean (`lean_x`, `lean_z` in -1..1).
+    pub fn flame_wind(at: Vec3, wide: f32, high: f32, much: f32, seed: f32, lean_x: f32, lean_z: f32) -> Puff {
+        let lx = unorm(lean_x.max(-1.0).min(1.0) * 0.5 + 0.5);
+        let lz = unorm(lean_z.max(-1.0).min(1.0) * 0.5 + 0.5);
+        Puff { at: [at.x, at.y, at.z], wide: -wide.max(0.001), own: [high, seed.rem_euclid(997.0), 0.0], color: [lx, lz, 255, unorm(much)] }
     }
 
     // A tongue of flame that stands on `at`: half its width, its height, how strong it burns (0 to 1).
     pub fn flame(at: Vec3, wide: f32, high: f32, much: f32, seed: f32) -> Puff {
-        Puff { at: [at.x, at.y, at.z], wide: -wide.max(0.001), own: [high, seed % 997.0, 0.0], color: [255, 255, 255, unorm(much)] }
+        Puff::flame_wind(at, wide, high, much, seed, 0.0, 0.0)
     }
 
     // A soft camera-facing radial explosion flash (2 triangles, additive/glow blend like a flame).
