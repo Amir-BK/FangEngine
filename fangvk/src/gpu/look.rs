@@ -25,7 +25,9 @@ const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chu
 const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
 const LOOK_MODULES: usize = 22;
 const LOOK_PIPES: usize = 20;
-const DAY_MODULES: usize = 13;
+const DAY_MODULES: usize = 14;
+const TRAMPLE_SIDE: usize = 128;
+const TRAMPLE_BYTES: usize = TRAMPLE_SIDE * TRAMPLE_SIDE * 4;
 // the block of the time of day (shaders/night.glsl): 14 vectors, the lamps, and the night sky
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 14;
@@ -133,6 +135,14 @@ pub struct Look {
     day_modules: [u64; DAY_MODULES],
     day_pipes: [u64; LOOK_PIPES],
     far_layout: u64, // the far set as set 0 and the look's as set 1
+    // persistent toroidal grass trample map (128x128 RGBA8, 64 KB)
+    trample_tex: TextureId,
+    trample_sampler: u64,
+    trample_buf: [u64; FRAMES],
+    trample_mem: [u64; FRAMES],
+    trample_ptr: [*mut u8; FRAMES],
+    trample_cpu: Vec<u8>,
+    trample_dirty: bool,
     // of the frame being recorded: the directions across the shadow maps, and the middle of each square
     pub(super) right: Vec3,
     pub(super) up: Vec3,
@@ -201,6 +211,13 @@ impl Look {
             day_modules: [0u64; DAY_MODULES],
             day_pipes: [0u64; LOOK_PIPES],
             far_layout: 0,
+            trample_tex: 0,
+            trample_sampler: 0,
+            trample_buf: [0; FRAMES],
+            trample_mem: [0; FRAMES],
+            trample_ptr: [std::ptr::null_mut(); FRAMES],
+            trample_cpu: Vec::new(),
+            trample_dirty: false,
             right: Vec3::ZERO,
             up: Vec3::ZERO,
             sun: Vec3::ZERO,
@@ -466,9 +483,10 @@ impl Gpu {
         self.look.day_modules[10] = self.shader_module(&spv::TIME_THING_FRAG)?;
         self.look.day_modules[11] = self.shader_module(&spv::TIME_PLANT_FAR_VERT)?;
         self.look.day_modules[12] = self.shader_module(&spv::TIME_PLANTS_FRAG)?;
+        self.look.day_modules[13] = self.shader_module(&spv::TIME_PLANT_VERT)?;
         let m = self.look.day_modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(m[6], m[0], m[10], m[9], [m[11], m[12]], m[3], m[1], m[2], [m[4], m[5]], [m[7], m[8]], self.look.far_layout, &SCENERY, &mut pipes);
+        let made = self.make_look_pipelines(m[6], m[0], m[10], m[9], [m[13], m[12]], [m[11], m[12]], m[3], m[1], m[2], [m[4], m[5]], [m[7], m[8]], self.look.far_layout, &SCENERY, &mut pipes);
         self.look.day_pipes = pipes;
         made?;
         if self.cloud.on {
@@ -646,18 +664,19 @@ impl Gpu {
         Ok(())
     }
 
-    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade, 4: FFT wind waves) and the pipeline layout.
+    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade, 4: FFT wind waves, 5: grass trample map) and the pipeline layout.
     fn create_look_set(&mut self) -> Result<(), String> {
         let frames = self.active_frames();
         let fc = frames as u32;
-        let bindings: [VkDescriptorSetLayoutBinding; 5] = [
+        let bindings: [VkDescriptorSetLayoutBinding; 6] = [
+            VkDescriptorSetLayoutBinding { binding: 5, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
-        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 5, p_bindings: bindings.as_ptr() };
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 6, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
         // SAFETY: valid device; `bindings` outlives the call
         let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
@@ -680,7 +699,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.layout = layout;
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 3 * fc },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 4 * fc },
             VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 2 * fc },
         ];
         let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: fc, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
@@ -738,7 +757,119 @@ impl Gpu {
             // SAFETY: valid device; set not in use yet; write and winfo outlive the call
             unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
         }
+        // persistent toroidal 128x128 RGBA8 grass trample map (linear, repeat wrap)
+        let tsinfo = VkSamplerCreateInfo {
+            s_type: STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            mag_filter: FILTER_LINEAR,
+            min_filter: FILTER_LINEAR,
+            mipmap_mode: SAMPLER_MIPMAP_MODE_NEAREST,
+            address_mode_u: SAMPLER_ADDRESS_MODE_REPEAT,
+            address_mode_v: SAMPLER_ADDRESS_MODE_REPEAT,
+            address_mode_w: SAMPLER_ADDRESS_MODE_REPEAT,
+            mip_lod_bias: 0.0,
+            anisotropy_enable: FALSE,
+            max_anisotropy: 1.0,
+            compare_enable: FALSE,
+            compare_op: COMPARE_OP_ALWAYS,
+            min_lod: 0.0,
+            max_lod: 0.0,
+            border_color: BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
+            unnormalized_coordinates: FALSE,
+        };
+        let mut trample_sampler: u64 = 0;
+        // SAFETY: valid device and info
+        let r = unsafe { vkCreateSampler(self.device, &tsinfo, null(), &mut trample_sampler) };
+        vk("vkCreateSampler", r)?;
+        self.look.trample_sampler = trample_sampler;
+        let trample_tex = self.texture_create(TRAMPLE_SIDE as i32, TRAMPLE_SIDE as i32, FORMAT_R8G8B8A8_UNORM)?;
+        let mut init = vec![0u8; TRAMPLE_BYTES];
+        let mut k = 0;
+        while k < TRAMPLE_BYTES {
+            init[k] = 128;
+            init[k + 1] = 128;
+            init[k + 2] = 0;
+            init[k + 3] = 255;
+            k += 4;
+        }
+        self.texture_upload(trample_tex, &init)?;
+        self.look.trample_tex = trample_tex;
+        self.look.trample_cpu = init;
+        let tinfo = VkDescriptorImageInfo { sampler: trample_sampler, image_view: self.textures[trample_tex].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        for s in 0..frames {
+            let (tb, tm, _tf) = self.create_buffer(TRAMPLE_BYTES as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            self.look.trample_buf[s] = tb;
+            self.look.trample_mem[s] = tm;
+            self.look.trample_ptr[s] = self.map(tm)?;
+            let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 5, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &tinfo, p_buffer_info: null(), p_texel_buffer_view: null() };
+            // SAFETY: valid device; set not in use yet; write and tinfo outlive the call
+            unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        }
         Ok(())
+    }
+
+    // Updates the CPU copy of the persistent 128x128 RGBA8 grass trample map; call before begin_frame.
+    pub fn look_trample(&mut self, data: &[u8]) {
+        if !self.look.on || data.len() != TRAMPLE_BYTES {
+            return;
+        }
+        self.look.trample_cpu.copy_from_slice(data);
+        self.look.trample_dirty = true;
+    }
+
+    // Records a copy of the grass trample map into the frame's command buffer (outside a render pass).
+    pub(super) fn record_trample(&mut self) {
+        let slot = self.frame_slot;
+        if !self.look.on || !self.look.trample_dirty || self.look.trample_buf[slot] == 0 {
+            return;
+        }
+        self.look.trample_dirty = false;
+        let ptr = self.look.trample_ptr[slot];
+        // SAFETY: the staging buffer is mapped whole (TRAMPLE_BYTES) and this slot's prior frame has completed
+        unsafe { std::ptr::copy_nonoverlapping(self.look.trample_cpu.as_ptr(), ptr, TRAMPLE_BYTES) };
+        let image = self.textures[self.look.trample_tex].image;
+        let buffer = self.look.trample_buf[slot];
+        let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+        let to_dst = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: ACCESS_SHADER_READ_BIT,
+            dst_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            old_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            new_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        let to_read = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            dst_access_mask: ACCESS_SHADER_READ_BIT,
+            old_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            new_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        let region = VkBufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+            image_extent: extent3(TRAMPLE_SIDE as i32, TRAMPLE_SIDE as i32),
+        };
+        let shader_stages = PIPELINE_STAGE_VERTEX_SHADER_BIT | PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        // SAFETY: recording outside a render pass; image is in SHADER_READ_ONLY_OPTIMAL; buffer holds TRAMPLE_BYTES
+        unsafe {
+            vkCmdPipelineBarrier(self.cmd, shader_stages, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
+            vkCmdCopyBufferToImage(self.cmd, buffer, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, shader_stages, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
+        }
     }
 
     // The map of the volumetric clouds' shade that the look's shaders read. The sets are not in use.
@@ -786,7 +917,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.far_layout = layout;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(0, 0, 0, 0, [0, 0], 0, 0, 0, [0, 0], [0, 0], layout, &SHADOWS, &mut pipes);
+        let made = self.make_look_pipelines(0, 0, 0, 0, [0, 0], [0, 0], 0, 0, 0, [0, 0], [0, 0], layout, &SHADOWS, &mut pipes);
         // a failed call may still have made some of them, so keep whatever handles there are
         self.look.pipes = pipes;
         made
@@ -811,7 +942,7 @@ impl Gpu {
         self.look.modules[21] = self.shader_module(&spv::PLANT_FAR_VERT)?;
         let m = self.look.modules;
         let mut pipes = self.look.pipes;
-        let made = self.make_look_pipelines(m[17], m[0], m[20], 0, [m[21], m[20]], m[9], m[4], m[5], [m[15], m[16]], [m[18], m[19]], self.look.far_layout, &SCENERY[..SCENERY.len() - 1], &mut pipes);
+        let made = self.make_look_pipelines(m[17], m[0], m[20], 0, [m[8], m[20]], [m[21], m[20]], m[9], m[4], m[5], [m[15], m[16]], [m[18], m[19]], self.look.far_layout, &SCENERY[..SCENERY.len() - 1], &mut pipes);
         self.look.pipes = pipes;
         made?;
         if self.cloud.on {
@@ -821,9 +952,9 @@ impl Gpu {
     }
 
     // The pipelines `which` of the look into `pipes`, with these fragment shaders: the world where some of it is let through, the world that is
-    // solid, what is drawn as instances and has no walls, leaves, both shaders of the plants through a scope, distant roads, the sky, the far pass, water,
+    // solid, what is drawn as instances and has no walls, leaves, both shaders of normal plants, both shaders of the plants through a scope, distant roads, the sky, the far pass, water,
     // and both shaders of the puffs.
-    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, frag_thing: u64, leaves: u64, plants_far: [u64; 2], road: u64, sky: u64, far: u64, water: [u64; 2], puff: [u64; 2], far_layout: u64, which: &[usize], pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
+    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, frag_thing: u64, leaves: u64, plants: [u64; 2], plants_far: [u64; 2], road: u64, sky: u64, far: u64, water: [u64; 2], puff: [u64; 2], far_layout: u64, which: &[usize], pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, sky)];
@@ -834,7 +965,7 @@ impl Gpu {
         let s_trees: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, frag_thing)];
         let s_roads: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, road)];
         let s_far: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, far)];
-        let s_plants: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[8]), stage(f, frag_thing)];
+        let s_plants: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, plants[0]), stage(f, plants[1])];
         let s_plants_far: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, plants_far[0]), stage(f, plants_far[1])];
         let s_shadow: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[6])];
         let s_shadow_horde: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[7])];
@@ -1599,6 +1730,8 @@ impl Gpu {
             self.destroy_buffer(b, m);
             let (b, m) = (self.look.day_buf[s], self.look.day_mem[s]);
             self.destroy_buffer(b, m);
+            let (b, m) = (self.look.trample_buf[s], self.look.trample_mem[s]);
+            self.destroy_buffer(b, m);
         }
         // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle
         unsafe {
@@ -1616,6 +1749,7 @@ impl Gpu {
             vkDestroyPipelineLayout(d, self.look.layout, null());
             vkDestroyDescriptorPool(d, self.look.pool, null());
             vkDestroyDescriptorSetLayout(d, self.look.set_layout, null());
+            vkDestroySampler(d, self.look.trample_sampler, null());
             vkDestroySampler(d, self.look.sampler, null());
             vkDestroyFramebuffer(d, self.look.framebuffer_keep, null());
             vkDestroyFramebuffer(d, self.look.framebuffer, null());
