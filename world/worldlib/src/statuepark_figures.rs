@@ -220,7 +220,23 @@ fn rising(p: &mut Patch, park: &Park) {
         front: Vec3::new(park.at.ux as f32,0.0,park.at.uy as f32), scale: 0.0168,
         base: pal.hex(0xbeb7a7), shadow: pal.hex(0x595447),
     };
-    guard.draw(p.b);
+    if p.detail {
+        guard.draw(p.b);
+    } else {
+        // from afar: a body, a neck and a head, and the arms bent as the casting's are (statues.rs)
+        let (coat, skin) = (guard.base.mix(guard.shadow, 0.26), guard.base);
+        let mut limb = |from: [f32; 3], to: [f32; 3], r: f32, tip: f32, col: Color| {
+            link(p.b, guard.at(Vec3::new(from[0], from[1], from[2])), guard.at(Vec3::new(to[0], to[1], to[2])), r, tip, col);
+        };
+        limb([0.0, 78.0, 0.0], [-1.0, 139.0, -3.0], 27.0, 31.0, coat);
+        limb([0.0, 137.0, -2.0], [0.0, 152.0, 4.0], 11.0, 12.0, skin);
+        limb([0.0, 149.0, 4.0], [0.0, 171.0, 4.0], 17.0, 14.0, guard.base.mix(guard.shadow, 0.3));
+        for (elbow, hand) in [([-40.0, 110.0, 10.0], [-28.0, 119.0, 30.0]), ([36.0, 106.0, 1.0], [31.0, 79.0, 9.0])] {
+            let shoulder = [if elbow[0] < 0.0 { -19.0 } else { 18.0 }, 133.0, -4.0];
+            limb(shoulder, elbow, 13.0, 10.0, coat);
+            limb(elbow, hand, 10.0, 7.0, coat);
+        }
+    }
     // Sink the stock and the lower edge of the jacket into the broken stone.
     boulder(p.b, lx, ly, z + 127.0, 51.0, 31.0, 49.0, 749, rock);
     let rifle = |h: f32| guard.at(Vec3::new(-27.0,h,34.0+(h-119.0)*0.13));
