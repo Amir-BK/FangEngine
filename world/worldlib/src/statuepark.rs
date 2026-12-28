@@ -3,7 +3,7 @@
 // Everything is in the park's frame: a from the statue down to the gate, o to its left, z the height over the sea.
 
 use fang::batch::MAT_PLAIN;
-use crate::mats::{MAT_BARK, MAT_CONCRETE, MAT_FOLIAGE, MAT_ROCK, MAT_WATER, MAT_WOOD};
+use crate::mats::{MAT_BARK, MAT_CONCRETE, MAT_FOLIAGE, MAT_ROCK, MAT_WATER};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::places::Park;
@@ -430,38 +430,36 @@ fn gate(p: &mut Patch, park: &Park) {
 
 // ---------------------------------------------------------------- the avenue
 
-// Benches and lamps that no longer light, between the trees.
+// Benches and lamps that no longer light, between the trees (statuepark_props.rs); one bench is broken, one lamp bent, one without
+// its lantern.
 fn avenue(p: &mut Patch, park: &Park) {
     if !p.detail {
         return;
     }
-    let pal = p.pal;
     let z = park.terraces[3].z;
-    let wood = pal.hex(0x7a6248);
-    let iron = pal.hex(0x3c403c);
-    let glass = pal.hex(0x8d938c);
     for k in 0..5 {
         let a = 7030.0 + 160.0 * (k as f64);
         for s in [-1.0f64, 1.0] {
             if !close(p, park, a, s * 240.0, 200.0) {
                 continue;
             }
-            // the bench, its back to the trees; one is broken
-            p.b.mat = MAT_WOOD;
-            if !(k == 3 && s > 0.0) {
-                block(p, park, a - 38.0, a + 38.0, (s * 232.0).min(s * 256.0), (s * 232.0).max(s * 256.0), z + 14.0, z + 18.0, wood);
-                block(p, park, a - 38.0, a + 38.0, (s * 256.0).min(s * 261.0), (s * 256.0).max(s * 261.0), z + 24.0, z + 36.0, wood);
+            // the bench, its back to the trees
+            let broken = k == 3 && s > 0.0;
+            crate::statuepark_props::bench(p, park, a, s * 244.0, z, s, broken);
+            if !broken {
                 stop(p, park, KIND_FENCE, a - 38.0, a + 38.0, (s * 232.0).min(s * 261.0), (s * 232.0).max(s * 261.0), z - 5.0, z + 34.0);
-            }
-            p.b.mat = MAT_PLAIN;
-            for e in [-32.0, 32.0] {
-                block(p, park, a + e - 3.0, a + e + 3.0, (s * 236.0).min(s * 260.0), (s * 236.0).max(s * 260.0), z - 2.0, z + 13.5, iron);
             }
             // the lamp
             let la = a + 80.0;
-            solid(p, park, la - 4.0, la + 4.0, s * 228.0 - 4.0, s * 228.0 + 4.0, z - 3.0, z + 150.0, iron);
-            block(p, park, la - 3.0, la + 3.0, (s * 196.0).min(s * 223.0), (s * 196.0).max(s * 223.0), z + 143.0, z + 149.0, iron);
-            block(p, park, la - 9.0, la + 9.0, s * 196.0 - 9.0, s * 196.0 + 9.0, z + 130.0, z + 142.5, glass);
+            let state = if k == 1 && s > 0.0 {
+                crate::statuepark_props::BENT
+            } else if k == 3 && s < 0.0 {
+                crate::statuepark_props::BARE
+            } else {
+                crate::statuepark_props::WHOLE
+            };
+            crate::statuepark_props::lamp(p, park, la, s * 228.0, z, state, (k * 2 + if s > 0.0 { 1 } else { 0 }) as u32);
+            stop(p, park, KIND_STAND, la - 4.0, la + 4.0, s * 228.0 - 4.0, s * 228.0 + 4.0, z - 3.0, z + 150.0);
         }
     }
 }

@@ -76,6 +76,7 @@ pub mod sheds;
 pub mod ship;
 pub mod statuepark;
 mod statuepark_figures;
+mod statuepark_props;
 pub mod statuepark_hall;
 pub mod terminal;
 pub mod tower;
