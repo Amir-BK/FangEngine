@@ -44,6 +44,7 @@ const WINDOW_FAR: f64 = 1300.0; // game units: so far one shoots out of a car,
 const WINDOW_COS: f64 = 0.86; // so near the middle of the picture somebody has to be (30 degrees),
 const WINDOW_SHAKE: f64 = 0.03; // and so far off, in radians, the shaking car throws a shot
 const GROUND_STEP: f64 = 30.0; // between two looks for the ground along a shot
+const FIST_AHEAD: f64 = 6.0; // units from the chest to the fist that holds a gun
 
 // Dust where a shot met a wall or the ground, or a mark on a zombie.
 #[derive(Clone, Copy)]
@@ -110,7 +111,7 @@ pub struct Fight {
     pub slung: Vec<InHand>, // the long guns on the back, as they are drawn (slung.rs)
     pub unseen: bool, // the camera is squeezed against the player's back, who is not drawn then (look.frag): nor is what the hand holds
     pub soft: bool, // the flash of a shot is drawn as a soft glow (worldvk's shotdraw.rs), not as the star here
-    window: [f64; 3], // from the player to where the last shot out of a car window left (drawing only)
+    left: [f64; 3], // from the player to where the last shot left that was fired with no gun drawn: out of a car window, or with the camera at his back (drawing only)
     last: u8, // the weapon of the step before
     blend: StanceBlend,
 }
@@ -143,7 +144,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, window: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, left: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -372,7 +373,7 @@ impl Survival {
         // out of the window on that side
         let out = [(cos(yaw as f32) as f64) * 48.0, (sin(yaw as f32) as f64) * 48.0, weapon::EYE_HEIGHT - 8.0];
         let muzzle = [px + out[0], py + out[1], pz + out[2]];
-        self.fight.window = out;
+        self.fight.left = out;
         if self.ballistics {
             self.send_at(w, from, d, off, at.is_some(), muzzle);
             return;
@@ -605,7 +606,14 @@ impl Survival {
         let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, ch.lowered(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP), &mut self.scratch);
         let muzzle = match self.fight.held {
             Some(h) => h.muzzle(),
-            None => s.aim.chest,
+            None => {
+                // (with the camera at the player's back no gun is drawn: it leaves where the muzzle would be)
+                let c = s.aim.chest;
+                let far = FIST_AHEAD + survive_held::muzzle(w).0 as f64;
+                let m = [c[0] + dir[0] * far, c[1] + dir[1] * far, c[2] + dir[2] * far];
+                self.fight.left = [m[0] - px, m[1] - py, m[2] - self.player.z];
+                m
+            }
         };
         let yaw = atan2(dir[1] as f32, dir[0] as f32) as f64;
         let pitch = atan2(dir[2] as f32, (dir[0] * dir[0] + dir[1] * dir[1]).sqrt() as f32) as f64;
@@ -884,8 +892,8 @@ impl Survival {
         self.sights.allowed && !self.dead && self.player.on_foot && survive_sights::gun_fitted(w, self.fitted.on(w)[fit::SIGHT]).scope
     }
 
-    // The flash of the player's last shot and the light it leaves: at the gun in the hands, or outside the car window that was shot out of. None: long past,
-    // a gun without one, or nothing to be seen of it (through a scope, or with the camera at the player's back).
+    // The flash of the player's last shot and the light it leaves: at the gun in the hands, or where the shot left if none is drawn. None: long past,
+    // a gun without one, or nothing to be seen of it (through a scope).
     pub fn muzzle_flash(&self) -> Option<MuzzleFlash> {
         let w = self.weapon();
         if self.fight.shot > survive_held::GLOW_LIFE || !weapon::def(w).gun || !self.tuned(w).flash || self.dead {
@@ -894,10 +902,10 @@ impl Survival {
         let age = self.fight.shot;
         match self.fight.held {
             Some(h) if h.weapon == w && !self.fight.unseen && !self.sights.scoped() => Some(MuzzleFlash { weapon: w, at: h.muzzle(), forward: h.forward.normalized(), age: age, sights: self.sights.view }),
-            None if !self.player.on_foot => {
-                let o = self.fight.window;
+            None => {
+                let o = self.fight.left;
                 let at = [self.player.x + o[0], self.player.y + o[1], self.player.z + o[2]];
-                Some(MuzzleFlash { weapon: w, at: at, forward: Vec3::new(o[0] as f32, 0.0, o[1] as f32).normalized(), age: age, sights: false })
+                Some(MuzzleFlash { weapon: w, at: at, forward: Vec3::new(o[0] as f32, 0.0, o[1] as f32).normalized(), age: age, sights: self.player.on_foot })
             }
             _ => None,
         }

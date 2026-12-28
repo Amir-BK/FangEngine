@@ -57,7 +57,7 @@ pub fn glow(game: &Game, flashes: &[MuzzleFlash], puffs: &mut Vec<Puff>) {
         let left = (1.0 - 0.7 * f.age / FLASH_LIFE) as f32 * if f.sights { 0.55 } else { 1.0 };
         let size = f.size() * 0.01 * if f.sights { 0.24 } else { 0.55 };
         let at = Vec3::new(((f.at[0] - game.ox) * 0.01) as f32, (f.at[2] * 0.01) as f32, ((f.at[1] - game.oy) * 0.01) as f32);
-        for (ahead, wide, strong) in [(1.2f32, 4.4f32, 0.85f32), (4.6, 3.0, 0.7), (7.8, 1.8, 0.55)] {
+        for (ahead, wide, strong) in [(1.2f32, 4.4f32, 0.85f32), (3.2, 3.2, 0.7), (4.9, 2.2, 0.55)] {
             puffs.push(Puff::flash(at + f.forward * (size * ahead), size * wide, Color::rgb(255, 176, 74), left * strong));
         }
     }

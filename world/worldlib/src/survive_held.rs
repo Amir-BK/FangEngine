@@ -862,7 +862,7 @@ pub struct MuzzleFlash {
     pub at: [f64; 3],  // the muzzle, in game units
     pub forward: Vec3, // the barrel's way, a unit vector in the renderer's (x, up, y)
     pub age: f64,      // seconds since the shot
-    pub sights: bool,  // the player looks down the sights: it must not hide what is aimed at
+    pub sights: bool,  // the player looks down the sights, or from where he stands: it must not hide what is aimed at
 }
 
 impl MuzzleFlash {
