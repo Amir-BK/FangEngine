@@ -1,7 +1,7 @@
-// planar - figures cut in flat planes, head to boots: a man and a woman, their hair and beards, what they wear and carry, and one zombie.
+// planar - figures cut in flat planes, head to boots: a man and a woman, their hair and beards, what they wear and carry, and the dead.
 // Their shapes are data (planardata.rs, made by tools/planar-figures.sh); an outfit says which of them make a figure (survivor). Cloth and hair have one normal for each face; from plane to plane of skin the light
-// turns part of the way (SMOOTH), so that a face is cut and not cracked. The zombie is what Onslaught::set_planar puts in place of the
-// near ones, and still takes its colours from its look bytes (people.vert).
+// turns part of the way (SMOOTH), so that a face is cut and not cracked. The dead are finished figures, each near and far, all flat, and
+// take their colours from their look bytes (people.vert).
 
 use fang::anim::Skeleton;
 use fang::math::Vec3;
@@ -154,7 +154,7 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
         for i in 0..n {
             let p = &points[f[i] as usize];
             let color = match dye {
-                None => [region, p[6] as u8, p[7] as u8, 0],
+                None => [region, p[6] as u8, p[7] as u8, f[5].min(255) as u8],
                 Some(c) => {
                     let c = |j: usize| ((c[what][j] as u32 * f[5] as u32) / 100).min(255) as u8;
                     [c(0), c(1), c(2), 255]
@@ -292,29 +292,60 @@ pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit) -> SoftMesh {
     m
 }
 
-pub fn zombie(skel: &Skeleton, k: f32) -> SoftMesh {
-    let mut m = SoftMesh::new();
-    build(&mut m, skel, k, &ZOMBIE_POINTS, &ZOMBIE_FACES, None);
-    m
-}
+// ---- the dead: finished figures (tools/planar/dead.py), near and far. Their vertices hold no colour but what people.vert paints from the look bytes.
+const DEAD: [[Part; 2]; 12] = [
+    [(&DEAD_SHIRT_NEAR_POINTS, &DEAD_SHIRT_NEAR_FACES), (&DEAD_SHIRT_FAR_POINTS, &DEAD_SHIRT_FAR_FACES)],
+    [(&DEAD_JACKET_NEAR_POINTS, &DEAD_JACKET_NEAR_FACES), (&DEAD_JACKET_FAR_POINTS, &DEAD_JACKET_FAR_FACES)],
+    [(&DEAD_TEE_NEAR_POINTS, &DEAD_TEE_NEAR_FACES), (&DEAD_TEE_FAR_POINTS, &DEAD_TEE_FAR_FACES)],
+    [(&DEAD_HOODIE_NEAR_POINTS, &DEAD_HOODIE_NEAR_FACES), (&DEAD_HOODIE_FAR_POINTS, &DEAD_HOODIE_FAR_FACES)],
+    [(&DEAD_VESTMAN_NEAR_POINTS, &DEAD_VESTMAN_NEAR_FACES), (&DEAD_VESTMAN_FAR_POINTS, &DEAD_VESTMAN_FAR_FACES)],
+    [(&DEAD_WORKER_NEAR_POINTS, &DEAD_WORKER_NEAR_FACES), (&DEAD_WORKER_FAR_POINTS, &DEAD_WORKER_FAR_FACES)],
+    [(&DEAD_SKIRT_NEAR_POINTS, &DEAD_SKIRT_NEAR_FACES), (&DEAD_SKIRT_FAR_POINTS, &DEAD_SKIRT_FAR_FACES)],
+    [(&DEAD_SUIT_NEAR_POINTS, &DEAD_SUIT_NEAR_FACES), (&DEAD_SUIT_FAR_POINTS, &DEAD_SUIT_FAR_FACES)],
+    [(&DEAD_BRUTE_NEAR_POINTS, &DEAD_BRUTE_NEAR_FACES), (&DEAD_BRUTE_FAR_POINTS, &DEAD_BRUTE_FAR_FACES)],
+    [(&DEAD_GAUNT_NEAR_POINTS, &DEAD_GAUNT_NEAR_FACES), (&DEAD_GAUNT_FAR_POINTS, &DEAD_GAUNT_FAR_FACES)],
+    [(&DEAD_POLICE_NEAR_POINTS, &DEAD_POLICE_NEAR_FACES), (&DEAD_POLICE_FAR_POINTS, &DEAD_POLICE_FAR_FACES)],
+    [(&DEAD_SOLDIER_NEAR_POINTS, &DEAD_SOLDIER_NEAR_FACES), (&DEAD_SOLDIER_FAR_POINTS, &DEAD_SOLDIER_FAR_FACES)],
+];
+pub const DEAD_FIGURES: usize = DEAD.len();
+const PEOPLE: u32 = 8; // the first so many are anybody
+const WORKER: usize = 5;
+const SUIT: usize = 7;
+const BRUTE: usize = 8;
+const GAUNT: usize = 9; // the small fast ones
+const POLICE: usize = 10;
+const SOLDIER: usize = 11;
 
-// ---- the dead, each a finished figure (a stand-in until their shapes are made: all of them the test zombie)
-pub const DEAD_FIGURES: usize = 12;
-
+// Which of them zombie `id` is.
 pub fn dead_figure(id: u32, brute: bool, runner: bool, dress: u8) -> usize {
-    match (brute, runner, dress) {
-        (true, _, _) => 8,
-        (_, true, _) => 9,
-        (_, _, people::DRESS_POLICE) => 10,
-        (_, _, people::DRESS_SOLDIER) => 11,
-        _ => (id.wrapping_mul(0x9e3779b1) >> 16) as usize % 8,
+    if brute {
+        BRUTE
+    } else if runner {
+        GAUNT
+    } else if dress == people::DRESS_POLICE {
+        POLICE
+    } else if dress == people::DRESS_SOLDIER {
+        SOLDIER
+    } else {
+        ((id.wrapping_mul(0x9e3779b1) >> 16) % PEOPLE) as usize
     }
 }
 
-pub fn dead(skel: &Skeleton, k: f32, _which: usize, _lod: usize) -> SoftMesh {
-    zombie(skel, k)
+pub fn dead(skel: &Skeleton, k: f32, which: usize, lod: usize) -> SoftMesh {
+    let (points, faces) = DEAD[which.min(DEAD_FIGURES - 1)][lod.min(1)];
+    let mut m = SoftMesh::new();
+    build(&mut m, skel, k, points, faces, None);
+    m
 }
 
-pub fn dead_look(bytes: [u8; 4], _which: usize) -> [u8; 4] {
-    [bytes[0], bytes[1], bytes[2] & 0x87, 0]
+// The look bytes of figure `which`: the last says whose clothes have colours of their own (people.vert's OUTFIT).
+pub fn dead_look(bytes: [u8; 4], which: usize) -> [u8; 4] {
+    let outfit = match which {
+        POLICE => 1,
+        SOLDIER => 2,
+        WORKER => 3,
+        SUIT => 4,
+        _ => 0,
+    };
+    [bytes[0], bytes[1], bytes[2], outfit]
 }
