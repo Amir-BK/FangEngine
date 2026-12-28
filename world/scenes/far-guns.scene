@@ -1,0 +1,70 @@
+# Gunfire at known distances, to judge by ear (docs/design/audio.md): somebody seen firing from near and from far, then the same shots
+# 830 m off in the field, in the hills, in the woods and in a town, then a fight far away at dusk. The sound is what it is for: film it with sound.
+origin 0 0
+time 16:30
+weather clear
+length 104
+person ann at 833 169 face 180 gun ak level elite tough
+at 1.5 ann fire 833 229 for 0.5
+at 8 ann fire 833 229 for 0.5
+at 16 ann fire 833 229 for 0.5
+shot 0 to 6 at 819 165 up 1.7 look ann lens 40
+shot 6 to 13 at 683 159 up 2.5 look ann lens 180
+shot 13 to 22 at 433 143 up 5 look ann lens 450
+shot 22 to 37 at 833 169 up 1.7 look 633 129 up 6 to 633 209 up 6 lens 28
+at 23.00 do shot rifle 830
+at 29.50 do shot ak 830
+at 29.60 do shot ak 830
+at 29.70 do shot ak 830
+at 29.80 do shot ak 830
+shot 37 to 52 at -1025 -1356 up 1.7 look -1225 -1416 up 6 to -1225 -1296 up 6 lens 28
+at 38.00 do shot rifle 830
+at 44.50 do shot ak 830
+at 44.60 do shot ak 830
+at 44.70 do shot ak 830
+at 44.80 do shot ak 830
+shot 52 to 67 at -1356 1025 up 1.7 look -1156 985 up 6 to -1156 1065 up 6 lens 28
+at 53.00 do shot rifle 830
+at 59.50 do shot ak 830
+at 59.60 do shot ak 830
+at 59.70 do shot ak 830
+at 59.80 do shot ak 830
+shot 67 to 82 at 0 0 up 1.7 look 100 -10 up 6 to 100 10 up 6 lens 28
+at 68.00 do shot rifle 830
+at 74.50 do shot ak 830
+at 74.60 do shot ak 830
+at 74.70 do shot ak 830
+at 74.80 do shot ak 830
+at 81.9 time 19:20
+shot 82 to 104 at -1025 -1356 up 1.7 look -825 -1216 up 4 to -825 -1116 up 4 lens 35
+at 83.00 do shot rifle 900
+at 84.30 do shot ak 750
+at 84.40 do shot ak 750
+at 84.50 do shot ak 750
+at 85.10 do shot ak 760
+at 85.20 do shot ak 760
+at 85.30 do shot ak 760
+at 85.40 do shot ak 760
+at 86.00 do shot rifle 910
+at 87.20 do shot pistol 620
+at 87.48 do shot pistol 620
+at 87.76 do shot pistol 620
+at 88.40 do shot ak 750
+at 88.50 do shot ak 750
+at 88.60 do shot ak 750
+at 88.70 do shot ak 750
+at 88.80 do shot ak 750
+at 89.30 do shot mosin 1200
+at 90.10 do shot shotgun 640
+at 91.00 do shot ak 780
+at 91.10 do shot ak 780
+at 91.20 do shot ak 780
+at 91.80 do shot rifle 900
+at 92.60 do shot ak 760
+at 92.70 do shot ak 760
+at 92.80 do shot ak 760
+at 92.90 do shot ak 760
+at 93.00 do shot ak 760
+at 93.10 do shot ak 760
+at 94.60 do shot mosin 1200
+at 97.50 do shot rifle 900
