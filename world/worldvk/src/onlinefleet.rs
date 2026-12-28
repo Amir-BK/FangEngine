@@ -143,9 +143,6 @@ impl FleetView {
                     if let Some(view) = cars.other_view(v, far > FAR_CAR * closer, game.ox, game.oy) {
                         if fits(cars.mesh(view.mesh).indices.len()) {
                             push_skinned(cars.mesh(view.mesh), &view.bones, &view.model, &mut self.mats, posed, &mut self.verts);
-                            if gpu.look_on() {
-                                cardraw::surfaces(cars.mesh(view.mesh), &mut self.verts, false);
-                            }
                             cardraw::lamps(&mut self.verts, view.braking, lamps_on > LAMPS_ON);
                         }
                     }

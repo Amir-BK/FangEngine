@@ -13,31 +13,6 @@ use worldlib::game::Game;
 // a spoke is well under a pixel.
 const NEAR: f32 = 20.0;
 
-// Match cars::bake for moving vehicles. Use the unposed positions, so a
-// paint chip stays on its panel even when the vehicle banks or turns.
-pub fn surfaces(mesh: &fang::skin::SkinMesh, verts: &mut [Vertex], air: bool) {
-    if mesh.indices.len() != verts.len() {
-        return;
-    }
-    for t in 0..mesh.colors.len() {
-        let mat = mesh.mats[t];
-        let kind = if air {
-            if mat == flightlib::an2::GLAZING { 90 } else { 89 }
-        } else {
-            worldlib::carbody::finish(mat)
-        };
-        if kind == mat {
-            continue;
-        }
-        for j in 0..3 {
-            let k = 3 * t + j;
-            let p = mesh.positions[mesh.indices[k] as usize];
-            verts[k].color = worldlib::carbody::surface(p, mesh.colors[t], air);
-            verts[k].normal[3] = kind as i8;
-        }
-    }
-}
-
 // The lamps of a car in the dynamic buffer. The tail lamps are brighter while it brakes. For one of the others' by night (`lit`) the lamps
 // are made of the glass that glows by itself, as the shader lights a car's lamps only inside the driven one's box (night_scene.glsl); a
 // cracked head lamp stays dark.
@@ -159,9 +134,6 @@ impl CarDraw {
         if let Some(v) = cars.driven_view(game.ox, game.oy) {
             self.verts.clear();
             push_skinned(cars.mesh(v.mesh), &v.bones, &v.model, skin_mats, skin_posed, &mut self.verts);
-            if gpu.look_on() {
-                surfaces(cars.mesh(v.mesh), &mut self.verts, false);
-            }
             lamps(&mut self.verts, v.braking, false);
             gpu.draw_dynamic(&self.verts);
         }

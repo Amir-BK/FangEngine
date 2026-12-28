@@ -558,24 +558,10 @@ fn bake(b: &mut Batch, m: &SkinMesh, c: &Car, ox: f64, oy: f64) {
         let p = m.positions[i] + bone_rest(m.bones[i] as usize);
         b.add_vertex(model.transform_point(p));
     }
-    let previous = (b.mat, b.grain);
     for t in 0..m.colors.len() {
-        b.mat = carbody::finish(m.mats[t]);
-        b.grain = previous.1;
-        if b.mat != m.mats[t] {
-            let mut corners = [m.colors[t]; 3];
-            for j in 0..3 {
-                let p = m.positions[m.indices[t * 3 + j] as usize];
-                let s = carbody::surface(p, m.colors[t], false);
-                corners[j] = fang::color::Color::rgb(s[0], s[1], s[2]);
-                b.grain = s[3];
-            }
-            b.corner_colors.push((b.colors.len() as u32, corners));
-        }
+        b.mat = m.mats[t];
         b.add_tri(base + m.indices[t * 3], base + m.indices[t * 3 + 1], base + m.indices[t * 3 + 2], m.colors[t]);
     }
-    b.mat = previous.0;
-    b.grain = previous.1;
 }
 
 fn car_at(world: &World, state: CarState, style: u8, paint: u8, look: u8, parked: i32, left: u32) -> Car {

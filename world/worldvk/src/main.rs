@@ -1234,9 +1234,6 @@ impl Scene {
                     }
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
-                    if gpu.look_on() && !v.burnt {
-                        cardraw::surfaces(p.mesh, &mut self.skin_verts, true);
-                    }
                     gpu.draw_dynamic(&self.skin_verts);
                 }
             }
@@ -1249,9 +1246,6 @@ impl Scene {
                 for p in parts.iter() {
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &o.view.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
-                    if gpu.look_on() && !o.view.burnt {
-                        cardraw::surfaces(p.mesh, &mut self.skin_verts, true);
-                    }
                     gpu.draw_dynamic(&self.skin_verts);
                 }
             }
