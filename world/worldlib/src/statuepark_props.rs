@@ -180,20 +180,20 @@ pub fn lamp(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, state: u8, seed:
     let b = &mut *p.b;
     b.mat = MAT_ENAMEL;
     here.lathe(b, 0.0, 0.0, &[(11.0, -3.0), (11.0, 4.0), (8.8, 5.5), (8.8, 9.0), (7.0, 11.0), (5.8, 27.0), (7.4, 28.5), (7.4, 31.0), (4.6, 34.0)], 8, iron);
-    // the fluted post: a star of sixteen points
+    // the fluted post: a star of twelve points
     let mut rings = Vec::new();
     for (h, r) in [(33.0, 4.6), (48.0, 4.3), (76.0, 3.8), (113.0, 3.0)] {
         let mut ring = Vec::new();
-        for k in 0..16 {
-            let t = (k as f32) * (TAU / 16.0);
+        for k in 0..12 {
+            let t = (k as f32) * (TAU / 12.0);
             let far = if k % 2 == 0 { r } else { r * 0.72 };
             ring.push(here.at(far * (cos(t) as f64), far * (sin(t) as f64), h));
         }
         rings.push(ring);
     }
     loft(b, &rings, true, iron);
-    for (h, r) in [(46.0, 5.6), (100.0, 4.5), (111.0, 4.8)] {
-        here.lathe(b, 0.0, 0.0, &[(r * 0.7, h - 2.5), (r, h - 0.8), (r, h + 0.8), (r * 0.7, h + 2.5)], 8, worn);
+    for (h, r) in [(46.0, 5.6), (111.0, 4.8)] {
+        here.lathe(b, 0.0, 0.0, &[(r * 0.7, h - 2.5), (r, h), (r * 0.7, h + 2.5)], 6, worn);
     }
     if state == BARE {
         // the stump of the lantern's neck and a wire that hangs out of it
@@ -205,7 +205,6 @@ pub fn lamp(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, state: u8, seed:
     // two scrolls that carry the lantern
     for s in [-1.0, 1.0] {
         bar(b, &here, &[[s * 3.0, 0.0, 100.0], [s * 8.0, 0.0, 103.0], [s * 10.5, 0.0, 109.0], [s * 8.5, 0.0, 115.0], [s * 6.0, 0.0, 120.5]], 0.9, 4, iron);
-        bar(b, &here, &[[s * 8.0, 0.0, 103.0], [s * 6.0, 0.0, 105.5], [s * 6.8, 0.0, 108.0], [s * 8.6, 0.0, 107.0]], 0.7, 4, iron);
     }
     // the tray, the rim over the panes and the roof with its knob
     here.lathe(b, 0.0, 0.0, &[(2.6, 112.5), (3.2, 116.0), (8.2, 119.0), (8.8, 121.0), (7.2, 122.5)], 6, iron);
@@ -250,11 +249,10 @@ pub fn bench(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, s: f64, broken:
     let b = &mut *p.b;
     b.mat = MAT_ENAMEL;
     for u in [-33.0, 33.0] {
-        bar(b, &here, &[[u, -12.5, -2.0], [u, -9.0, 4.0], [u, -9.5, 10.0], [u, -11.0, 14.0]], 2.0, 4, iron);
-        bar(b, &here, &[[u, -11.5, 14.0], [u, 0.0, 13.8], [u, 11.0, 14.0]], 1.8, 4, iron);
-        bar(b, &here, &[[u, 16.0, -2.0], [u, 11.5, 6.0], [u, 12.0, 15.0], [u, 14.4, 25.0], [u, 17.6, 36.0], [u, 20.5, 39.0]], 1.9, 4, iron);
+        bar(b, &here, &[[u, -12.5, -2.0], [u, -9.0, 5.0], [u, -11.0, 14.0]], 2.0, 4, iron);
+        bar(b, &here, &[[u, -11.5, 14.0], [u, 11.0, 14.0]], 1.8, 4, iron);
+        bar(b, &here, &[[u, 16.0, -2.0], [u, 11.5, 8.0], [u, 12.0, 15.0], [u, 17.4, 36.0], [u, 20.5, 39.0]], 1.9, 4, iron);
         bar(b, &here, &[[u, -10.0, 14.0], [u, -13.0, 21.0], [u, -12.5, 25.0], [u, -9.0, 27.0], [u, 3.0, 26.0], [u, 13.6, 26.5]], 1.5, 4, iron);
-        bar(b, &here, &[[u, -12.6, 25.0], [u, -14.8, 23.0], [u, -13.6, 21.2]], 1.1, 4, iron);
     }
     bar(b, &here, &[[-33.0, 0.5, 6.0], [33.0, 0.5, 6.0]], 1.2, 4, iron);
     b.mat = MAT_WOOD;
