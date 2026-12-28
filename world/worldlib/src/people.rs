@@ -1488,6 +1488,29 @@ pub fn planar_zombie(skel: &Skeleton) -> SoftMesh {
     planar::zombie(skel, centimetre(skel))
 }
 
+// What a zombie wears because of who it was: nothing special, or the clothes of a service.
+pub const DRESS_ANY: u8 = 0;
+pub const DRESS_POLICE: u8 = 1;
+pub const DRESS_SOLDIER: u8 = 2;
+
+// The finished figures a zombie may be (planar.rs), each at LODS levels of detail; a figure's mesh has everything it needs and nothing hidden.
+pub const DEAD_FIGURES: usize = planar::DEAD_FIGURES;
+
+// Which of them zombie `id` is, from its number alone, so that it is the same near and far, alive and as a body.
+pub fn dead_figure(id: u32, brute: bool, runner: bool, dress: u8) -> usize {
+    planar::dead_figure(id, brute, runner, dress)
+}
+
+// Figure `which` (0..DEAD_FIGURES) at level of detail `lod` (0 near, 1 far), at the crowd's size.
+pub fn dead(skel: &Skeleton, which: usize, lod: usize) -> SoftMesh {
+    planar::dead(skel, centimetre(skel), which, lod)
+}
+
+// The look bytes of a zombie (zombie_look's) as figure `which` wears them.
+pub fn dead_look(bytes: [u8; 4], which: usize) -> [u8; 4] {
+    planar::dead_look(bytes, which)
+}
+
 // A centimetre of a figure 180 cm tall in the skeleton's units.
 fn centimetre(skel: &Skeleton) -> f32 {
     let at = |name: &str| skel.bind_world[BONE_NAMES.iter().position(|n| *n == name).unwrap_or(0)].transform_point(Vec3::ZERO);

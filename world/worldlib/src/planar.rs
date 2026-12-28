@@ -297,3 +297,24 @@ pub fn zombie(skel: &Skeleton, k: f32) -> SoftMesh {
     build(&mut m, skel, k, &ZOMBIE_POINTS, &ZOMBIE_FACES, None);
     m
 }
+
+// ---- the dead, each a finished figure (a stand-in until their shapes are made: all of them the test zombie)
+pub const DEAD_FIGURES: usize = 12;
+
+pub fn dead_figure(id: u32, brute: bool, runner: bool, dress: u8) -> usize {
+    match (brute, runner, dress) {
+        (true, _, _) => 8,
+        (_, true, _) => 9,
+        (_, _, people::DRESS_POLICE) => 10,
+        (_, _, people::DRESS_SOLDIER) => 11,
+        _ => (id.wrapping_mul(0x9e3779b1) >> 16) as usize % 8,
+    }
+}
+
+pub fn dead(skel: &Skeleton, k: f32, _which: usize, _lod: usize) -> SoftMesh {
+    zombie(skel, k)
+}
+
+pub fn dead_look(bytes: [u8; 4], _which: usize) -> [u8; 4] {
+    [bytes[0], bytes[1], bytes[2] & 0x87, 0]
+}
