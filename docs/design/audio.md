@@ -257,6 +257,8 @@ The owner, 28 December 2026: "going all in" on ray traced reverberation, as an e
   dull it gets and how much of the sky is open (`Answer`). A few rays a frame, so that a look takes about a third of a second; no clock and no chance, so that a recorded run stays the same.
 - **The way a sound takes** (`Ways`). From the ear through the openings to the source, the shortest way wins: it is heard from the doorway it comes through, as late and as faint as that way is long, duller with every corner; or straight through the walls, by what they are made of, if that is louder.
 - **The mixer plays it** (`fangsynth`'s `land.rs`): traced echoes take the place of the fixed ones for house walls and rooms. Woods, open country and slopes stay as they are: thousands of trunks are a matter of statistics, and the walls are known for about 180 m only.
+- **The dense rest must not sound like metal** (the owner, 28 December 2026, of the first version). It had eight short delay lines: single tones 6 Hz apart, each ringing by itself. Now there are sixteen longer ones whose lengths drift slowly, and what goes in is spread out first. Measured on
+  the last part of the answer: how far single tones stand out of the spectrum went from 2.35 to 1.16 (noise that fades alike: 0.95), and the strongest repeat from 0.22 to 0.09 (0.07). An echo off a wall is spread over a few milliseconds too: no wall is smooth. It costs 0.5 % of a core while something rings.
 - **From the ear only.** A shot from far off gets the answer of the place where it is heard, not of the place where it is fired.
 
 Convolution comes after this and only for the first part of the answer, if the owner prefers it in a blind test.
