@@ -162,6 +162,7 @@ pub struct HouseWalk {
     pub floor_y: f64, // the foot of the outer walls, below the ground
     pub rich: bool,
     pub walls: Vec<WallRun>,
+    pub cols: Vec<Vec<(f64, f64, Option<usize>)>>, // cached breakwall columns per wall
     pub cuts: Vec<Cut>,
     pub stairs: Vec<Flight>,
     pub holes: Vec<Cut>,    // the pieces of its walls that are broken (breakwall.rs), windows among them; none of them is in `cuts`
@@ -758,6 +759,7 @@ impl HouseWalk {
         h.add_solid();
         h.add_leaves(doors);
         crate::bunker::hang_hatch(&mut h, doors);
+        h.build_columns();
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
@@ -789,6 +791,7 @@ impl HouseWalk {
             floor_y: floor_y,
             rich: rich,
             walls: Vec::new(),
+            cols: Vec::new(),
             cuts: Vec::new(),
             stairs: Vec::new(),
             holes: Vec::new(),

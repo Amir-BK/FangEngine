@@ -20,6 +20,8 @@ use worldlib::shapes::{pt, quad_pts, tri_pts};
 use worldlib::survive_blast::{Boom, Hull, Lit};
 use worldlib::{housechange, ruins, sounding, survive_loot};
 
+use crate::dustdraw::GroundGrid;
+
 const BOOMS: usize = 6;              // drawn at once, the nearest
 const FEWER_BEYOND: f64 = 8000.0;    // fewer and larger balls farther off than 240 m,
 const HULLS_WITHIN: f64 = 9000.0;    // burnt pumps are drawn so near,
@@ -99,12 +101,12 @@ fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {
 }
 
 // What is kept of a boom from when it was first seen.
-#[derive(Clone, Copy)]
 struct Seen {
     id: u32,
     dust: Color, // of what it went off on
     indoors: bool,
     there: bool,
+    grid: GroundGrid, // cached ground heights for puff placement
 }
 
 struct Scorch {
@@ -126,15 +128,16 @@ pub struct BlastDraw {
 struct Out<'a> {
     game: &'a Game,
     puffs: &'a mut Vec<Puff>,
+    grid: &'a GroundGrid,
 }
 
 impl<'a> Out<'a> {
-    // A ball of dust or smoke at (x, y, z) with radius `wide`; it fades out towards what one would stand on under it, looked for from `from` down.
-    fn ball(&mut self, x: f64, y: f64, z: f64, from: f64, wide: f64, col: Color, thick: f64, seed: f64, turn: f64) {
+    // A ball of dust or smoke at (x, y, z) with radius `wide`; it fades out towards the cached ground height under it.
+    fn ball(&mut self, x: f64, y: f64, z: f64, _from: f64, wide: f64, col: Color, thick: f64, seed: f64, turn: f64) {
         if thick <= 0.004 {
             return;
         }
-        let ground = self.game.world.stand(x, y, from);
+        let ground = self.grid.at(x, y);
         let at = place(self.game, x, y, z.max(ground + 0.25 * wide));
         self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, col, thick as f32, (seed * 997.0) as f32, turn as f32, (ground * 0.01) as f32));
     }
@@ -236,7 +239,7 @@ impl<'a> Out<'a> {
             let out = l.dust * room * (0.75 + 0.35 * draws(b.id, n, 2)) * eased(a, 0.3) + 7.0 * a;
             let (x, y) = (b.at[0] + cos(turn) as f64 * out + wind.0 * gone, b.at[1] + sin(turn) as f64 * out + wind.1 * gone);
             let wide = (l.dust * room * (0.1 + 0.1 * eased(a, 0.4)) + 5.0 * a) * larger;
-            let ground = self.game.world.stand(x, y, b.ground + 40.0);
+            let ground = self.grid.at(x, y);
             let thick = 0.7 * rise(a, 0.0, 0.05) * (1.0 - rise(a, 0.4, 2.2 + 1.4 * draws(b.id, n, 3)));
             self.ball(x, y, ground + 0.4 * wide + 6.0 * a, b.ground + 40.0, wide, col, thick, draws(b.id, n, 4), 6.3 * draws(b.id, n, 5) + 0.3 * a);
         }
@@ -638,7 +641,9 @@ impl BlastDraw {
                 Some(i) => self.seen[i].there = true,
                 None => {
                     let (indoors, dust) = ground_of(game, b, &mut self.scratch);
-                    self.seen.push(Seen { id: b.id, dust: dust, indoors: indoors, there: true });
+                    let reach = look(b.kind).dust + 120.0;
+                    let grid = GroundGrid::sample(game, b.at[0], b.at[1], reach, b.at[2] + 60.0);
+                    self.seen.push(Seen { id: b.id, dust: dust, indoors: indoors, there: true, grid: grid });
                     if b.age < 1.0 {
                         self.scorch(game, b);
                     }
@@ -667,44 +672,57 @@ impl BlastDraw {
         for n in near.iter() {
             let b = &s.blasts.booms[n.1];
             let l = look(b.kind);
-            let kept = match self.seen.iter().find(|k| k.id == b.id) {
-                Some(k) => *k,
+            let kept_idx = match self.seen.iter().position(|k| k.id == b.id) {
+                Some(k) => k,
                 None => continue,
             };
+            let kept_dust = self.seen[kept_idx].dust;
+            let kept_indoors = self.seen[kept_idx].indoors;
             let beyond = n.0 as f64 > FEWER_BEYOND;
             let (share, larger) = if beyond { (0.4, 1.45) } else { (1.0, 1.0) };
             // in a room it has no room
-            let room = if kept.indoors { 0.45 } else { 1.0 };
-            let wind = if kept.indoors { (0.0, 0.0) } else { wind };
+            let room = if kept_indoors { 0.45 } else { 1.0 };
+            let wind = if kept_indoors { (0.0, 0.0) } else { wind };
             let smoke = if b.kind == blast::GAS || b.kind == blast::FUEL || b.kind == blast::CRASH {
                 Color::rgb(40, 34, 30)
             } else {
                 // powder smoke, with some of the ground in it
-                Color::rgb((80 + kept.dust.r as u32 * 2 / 5) as u8, (76 + kept.dust.g as u32 * 2 / 5) as u8, (72 + kept.dust.b as u32 * 2 / 5) as u8)
+                Color::rgb((80 + kept_dust.r as u32 * 2 / 5) as u8, (76 + kept_dust.g as u32 * 2 / 5) as u8, (72 + kept_dust.b as u32 * 2 / 5) as u8)
             };
-            let mut out = Out { game: game, puffs: &mut *puffs };
+            let mut out = Out { game: game, puffs: &mut *puffs, grid: &self.seen[kept_idx].grid };
             if l.rolls {
                 out.rolling(b, &l, share, larger);
             } else {
                 out.burst(b, &l, share);
             }
-            let dirt = Color::rgb((kept.dust.r as u32 * 7 / 8) as u8, (kept.dust.g as u32 * 7 / 8) as u8, (kept.dust.b as u32 * 7 / 8) as u8);
-            out.crack(b, &l, if kept.indoors { kept.dust } else { dirt }, share, larger, room);
-            out.ring(b, &l, kept.dust, share, larger, room, wind);
+            let dirt = Color::rgb((kept_dust.r as u32 * 7 / 8) as u8, (kept_dust.g as u32 * 7 / 8) as u8, (kept_dust.b as u32 * 7 / 8) as u8);
+            out.crack(b, &l, if kept_indoors { kept_dust } else { dirt }, share, larger, room);
+            out.ring(b, &l, kept_dust, share, larger, room, wind);
             out.column(b, &l, smoke, share, larger, wind, room);
-            flying(game, b, &l, kept.dust, share, eye, &mut self.batch);
+            flying(game, b, &l, kept_dust, share, eye, &mut self.batch);
         }
         self.put(gpu, 255);
-        // the flash: a ball within a ball within a ball (a lamp's glass that is bluer than red shines by day as by night, so the heart is so)
-        for (part, alpha, col) in [(0.55, 255u8, Color::rgb(250, 246, 252)), (0.75, 105, Color::rgb(246, 240, 250)), (1.0, 40, Color::rgb(255, 214, 130))] { // (the outer shells faint: a hard rim reads as a bubble)
+        // the flash: a soft radial Puff::flash with the richer look (2 tris), else nested spheres
+        if gpu.look_on() {
             for n in near.iter() {
                 let b = &s.blasts.booms[n.1];
                 if b.age < FLASHES && !self.calm {
-                    let r = look(b.kind).flash * (0.7 + 6.0 * b.age) * part;
-                    globe(&mut self.batch, place(game, b.at[0], b.at[1], b.at[2] + 4.0), (r * 0.01) as f32, col);
+                    let r = look(b.kind).flash * (0.85 + 6.0 * b.age);
+                    let strength = (1.0 - b.age / FLASHES).max(0.25) as f32;
+                    puffs.push(Puff::flash(place(game, b.at[0], b.at[1], b.at[2] + 4.0), (r * 0.01) as f32, Color::rgb(255, 224, 150), strength));
                 }
             }
-            self.put(gpu, alpha);
+        } else {
+            for (part, alpha, col) in [(0.55, 255u8, Color::rgb(250, 246, 252)), (0.75, 105, Color::rgb(246, 240, 250)), (1.0, 40, Color::rgb(255, 214, 130))] { // (the outer shells faint: a hard rim reads as a bubble)
+                for n in near.iter() {
+                    let b = &s.blasts.booms[n.1];
+                    if b.age < FLASHES && !self.calm {
+                        let r = look(b.kind).flash * (0.7 + 6.0 * b.age) * part;
+                        globe(&mut self.batch, place(game, b.at[0], b.at[1], b.at[2] + 4.0), (r * 0.01) as f32, col);
+                    }
+                }
+                self.put(gpu, alpha);
+            }
         }
         self.lit(game, eye, puffs, gpu);
         if !gpu.look_on() {
@@ -869,14 +887,17 @@ impl BlastDraw {
             self.scorches.remove(0);
         }
         let mut ring = Vec::new();
-        for (part, ragged) in [(0.38, 0.1), (0.68, 0.14), (1.0, 0.26)] {
+        for (band, (part, ragged)) in [(0.38, 0.1), (0.68, 0.14), (1.0, 0.26)].iter().copied().enumerate() {
             for k in 0..AROUND {
                 let a = (k as f64 / AROUND as f64 * 6.2831853) as f32;
-                let out = r * part * (1.0 + ragged * (draws(b.id, k + (ring.len() / AROUND) * 40, 31) - 0.45) * 1.6);
+                let jitter = draws(b.id, k + band * 40, 31);
+                let out = r * part * (1.0 + ragged * (jitter - 0.45) * 1.6);
                 let (x, y) = (b.at[0] + cos(a) as f64 * out, b.at[1] + sin(a) as f64 * out);
                 let z = game.world.stand(x, y, b.ground + 14.0);
                 let z = if (z - b.ground).abs() > 24.0 { b.ground } else { z };
-                ring.push([x, y, z + 1.6]);
+                // subtle raised dirt rim on the middle ring for shallow crater relief
+                let rim = if band == 1 { 1.2 + 1.6 * jitter } else { 0.0 };
+                ring.push([x, y, z + 1.6 + rim]);
             }
         }
         self.scorches.push(Scorch { at: [b.at[0], b.at[1], b.ground], ring: ring });

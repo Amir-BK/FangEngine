@@ -458,8 +458,9 @@ fn walls(c: &mut Check, g: &mut Game) {
     };
     let with = dark(g);
     let kept: Vec<_> = g.world.doors.holes.drain(..).collect();
+    g.world.doors.rebuild_hole_index();
     let without = dark(g);
-    g.world.doors.holes = kept;
+    g.world.doors.set_holes(kept);
     c.line(with > without, &format!("a closed house shows its holes from afar: {} triangles more", with - without.min(with)));
     g.teleport(hx + 12000.0, hy, 0.0);
     calm(g, 0, 0, 120);

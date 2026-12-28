@@ -438,7 +438,10 @@ impl World {
     // Is the opening of this piece gone: the window broken, or the door?
     fn fort_loose(&self, f: &Fort) -> bool {
         if f.kind == PLANKS || f.kind == PLATE {
-            return self.doors.holes.iter().any(|h| h.left <= 0.0 && h.lot_x == f.lot_x && h.lot_y == f.lot_y && same(&h.cut, &f.cut));
+            return self.doors.holes_for(f.lot_x, f.lot_y).iter().any(|&(_k, idx)| {
+                let h = &self.doors.holes[idx];
+                h.left <= 0.0 && same(&h.cut, &f.cut)
+            });
         }
         if f.kind != BAR {
             return false;

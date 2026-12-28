@@ -694,7 +694,7 @@ impl Survival {
                 break;
             }
             let (cut, window) = columns[c][r];
-            let had = world.doors.holes.iter().find(|w| w.lot_x == lot.0 && w.lot_y == lot.1 && breakwall::same(&w.cut, &cut)).map_or(1.0, |w| w.left);
+            let had = world.doors.holes_for(lot.0, lot.1).iter().find(|&&(_k, idx)| breakwall::same(&world.doors.holes[idx].cut, &cut)).map_or(1.0, |&(_k, idx)| world.doors.holes[idx].left);
             if had <= 0.0 {
                 continue;
             }

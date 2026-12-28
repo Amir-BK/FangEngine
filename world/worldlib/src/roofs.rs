@@ -17,6 +17,7 @@ use crate::world::World;
 pub const OF_A_HOUSE: usize = 8; // holes in one roof at most,
 pub const MOST: usize = 240; // and in a world
 pub const CORNERS: usize = 6;
+pub const MOST_SHAPES: usize = 7;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RoofHole {
@@ -28,6 +29,8 @@ pub struct RoofHole {
     pub uf: f64,
     pub long: f64, // half its length,
     pub wide: f64, // and half its width, which is no more than that
+    cached: [Shape; MOST_SHAPES],
+    cached_n: u8,
 }
 
 // A convex piece of the outline of a hole: its corners in the house's frame (a, f), one after the other with the inside on their left.
@@ -49,12 +52,36 @@ impl Shape {
 }
 
 impl RoofHole {
+    // Builds a RoofHole from its fields and precomputes its unit-scale outline shapes once.
+    pub fn from_fields(lot_x: f64, lot_y: f64, a: f64, f: f64, ua: f64, uf: f64, long: f64, wide: f64) -> RoofHole {
+        let mut h = RoofHole { lot_x: lot_x, lot_y: lot_y, a: a, f: f, ua: ua, uf: uf, long: long, wide: wide, cached: [Shape { p: [(0.0, 0.0); CORNERS] }; MOST_SHAPES], cached_n: 0 };
+        h.cached[0] = h.piece(0, 0.0, 0.0, h.long, h.wide * 0.72, 0.0, 1.0);
+        let n = 2 + (h.long / 50.0).floor().max(0.0).min(4.0) as usize;
+        for i in 0..n {
+            let k = 10 + (i as i32) * 10;
+            let t = ((i as f64 + 0.2 + 0.6 * h.draw(k)) / n as f64) * 2.0 - 1.0;
+            let side = if i % 2 == 0 { 0.44 } else { -0.44 };
+            h.cached[1 + i] = h.piece(k + 1, t * (h.long - 0.56 * h.wide), side * h.wide, 0.54 * h.wide, 0.42 * h.wide, (h.draw(k + 8) - 0.5) * 1.2, 1.0);
+        }
+        h.cached_n = (1 + n) as u8;
+        h
+    }
+
+    // Returns a copy assigned to `(lot_x, lot_y)`, rebuilding cached shapes if the lot changed (since `draw()` hashes it).
+    pub fn with_lot(self, lot_x: f64, lot_y: f64) -> RoofHole {
+        if self.lot_x == lot_x && self.lot_y == lot_y {
+            self
+        } else {
+            RoofHole::from_fields(lot_x, lot_y, self.a, self.f, self.ua, self.uf, self.long, self.wide)
+        }
+    }
+
     // Its middle at (x, y) of the world, its long side the way (dx, dy) there.
     pub fn new(s: &HouseSpec, x: f64, y: f64, dx: f64, dy: f64, long: f64, wide: f64) -> RoofHole {
         let (a, f) = to_local(s, x, y);
         let len = (dx * dx + dy * dy).sqrt().max(1.0e-9);
         let (dx, dy) = (dx / len, dy / len);
-        RoofHole { lot_x: s.lcx, lot_y: s.lcy, a: a, f: f, ua: dy * s.fx - dx * s.fy, uf: dx * s.fx + dy * s.fy, long: long, wide: wide }
+        RoofHole::from_fields(s.lcx, s.lcy, a, f, dy * s.fx - dx * s.fy, dx * s.fx + dy * s.fy, long, wide)
     }
 
     pub fn is_of(&self, s: &HouseSpec) -> bool {
@@ -89,22 +116,39 @@ impl RoofHole {
     // Its torn outline: a long piece down the middle, and smaller ones that stick out of it to the left and to the right. None reaches beyond `long` and
     // `wide`. `part`: so large, of 1 (the ceiling under it is torn open a little less).
     pub fn shapes(&self, part: f64) -> Vec<Shape> {
-        let mut out: Vec<Shape> = Vec::new();
-        out.push(self.piece(0, 0.0, 0.0, self.long, self.wide * 0.72, 0.0, part));
-        let n = 2 + (self.long / 50.0).floor().max(0.0).min(4.0) as i32;
+        let n = self.cached_n as usize;
+        let mut out: Vec<Shape> = Vec::with_capacity(n);
+        if (part - 1.0).abs() < 1.0e-12 {
+            out.extend_from_slice(&self.cached[..n]);
+            return out;
+        }
         for i in 0..n {
-            let k = 10 + i * 10;
-            let t = ((i as f64 + 0.2 + 0.6 * self.draw(k)) / n as f64) * 2.0 - 1.0;
-            let side = if i % 2 == 0 { 0.44 } else { -0.44 };
-            out.push(self.piece(k + 1, t * (self.long - 0.56 * self.wide), side * self.wide, 0.54 * self.wide, 0.42 * self.wide, (self.draw(k + 8) - 0.5) * 1.2, part));
+            let src = &self.cached[i];
+            let mut sh = Shape { p: [(0.0, 0.0); CORNERS] };
+            for k in 0..CORNERS {
+                sh.p[k] = (self.a + (src.p[k].0 - self.a) * part, self.f + (src.p[k].1 - self.f) * part);
+            }
+            out.push(sh);
         }
         out
     }
 
     // Is (a, f), in the house's frame, in it? `part` as in `shapes`.
     pub fn covers(&self, a: f64, f: f64, part: f64) -> bool {
+        if part <= 1.0e-9 {
+            return false;
+        }
         let (u, v) = self.along(a, f);
-        u.abs() <= self.long * part && v.abs() <= self.wide * part && self.shapes(part).iter().any(|s| s.covers(a, f))
+        if u.abs() > self.long * part || v.abs() > self.wide * part {
+            return false;
+        }
+        let (sa, sf) = if (part - 1.0).abs() < 1.0e-12 {
+            (a, f)
+        } else {
+            (self.a + (a - self.a) / part, self.f + (f - self.f) / part)
+        };
+        let n = self.cached_n as usize;
+        self.cached[..n].iter().any(|s| s.covers(sa, sf))
     }
 
     // Could it have been made so? (One from a file.)
@@ -159,7 +203,10 @@ impl World {
                 continue;
             }
             for (cut, _window) in column.iter() {
-                if !self.doors.holes.iter().any(|w| w.left <= 0.0 && w.lot_x == h.spec.lcx && w.lot_y == h.spec.lcy && same(&w.cut, cut)) {
+                if !self.doors.holes_for(h.spec.lcx, h.spec.lcy).iter().any(|&(_k, idx)| {
+                    let w = &self.doors.holes[idx];
+                    w.left <= 0.0 && same(&w.cut, cut)
+                }) {
                     break;
                 }
                 z = cut.z0;
@@ -212,7 +259,7 @@ impl World {
         if !may_open(s) || !over || !h.is_sound() || has >= OF_A_HOUSE || self.doors.roofs.len() >= MOST {
             return false;
         }
-        self.doors.roofs.push(RoofHole { lot_x: s.lcx, lot_y: s.lcy, ..h });
+        self.doors.roofs.push(h.with_lot(s.lcx, s.lcy));
         let (cx, cy) = self.drawn_by(s);
         if let Some(i) = self.get(cx, cy) {
             self.slots[i].stale = true;

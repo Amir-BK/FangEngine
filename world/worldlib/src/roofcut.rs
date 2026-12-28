@@ -170,9 +170,20 @@ fn size(poly: &[P]) -> f64 {
     (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt()
 }
 
-// Could the shape and a flat piece with these least and most of a and f have any of each other?
-fn reaches(shape: &Shape, lo: (f64, f64), hi: (f64, f64)) -> bool {
-    shape.p.iter().any(|p| p.0 > lo.0) && shape.p.iter().any(|p| p.0 < hi.0) && shape.p.iter().any(|p| p.1 > lo.1) && shape.p.iter().any(|p| p.1 < hi.1)
+fn shape_box(s: &Shape) -> [f64; 4] {
+    let (mut lo_a, mut hi_a, mut lo_f, mut hi_f) = (s.p[0].0, s.p[0].0, s.p[0].1, s.p[0].1);
+    for i in 1..CORNERS {
+        lo_a = lo_a.min(s.p[i].0);
+        hi_a = hi_a.max(s.p[i].0);
+        lo_f = lo_f.min(s.p[i].1);
+        hi_f = hi_f.max(s.p[i].1);
+    }
+    [lo_a, hi_a, lo_f, hi_f]
+}
+
+// Could the shape box [lo_a, hi_a, lo_f, hi_f] and a flat piece with these least and most of a and f have any of each other?
+fn reaches_box(box_: [f64; 4], lo: (f64, f64), hi: (f64, f64)) -> bool {
+    box_[1] > lo.0 && box_[0] < hi.0 && box_[3] > lo.1 && box_[2] < hi.1
 }
 
 // Takes a convex shape out of the pieces. True if there was any of them in it.
@@ -323,14 +334,21 @@ fn keep(seg: Option<((f64, f64), (f64, f64))>, c0: f64, ca: f64, cf: f64) -> Opt
 // One hole in one house's roof.
 struct Torn {
     hole: RoofHole,
-    big: Vec<Shape>,     // in the roof,
-    small: Vec<Shape>,   // in the ceiling,
-    notches: Vec<Shape>, // and the tiles that are gone beside it
+    big: Vec<Shape>,        // in the roof,
+    big_boxes: Vec<[f64; 4]>,
+    small: Vec<Shape>,      // in the ceiling,
+    small_boxes: Vec<[f64; 4]>,
+    notches: Vec<Shape>,    // and the tiles that are gone beside it
+    notch_boxes: Vec<[f64; 4]>,
 }
 
 impl Torn {
     fn new(hole: &RoofHole) -> Torn {
-        Torn { hole: *hole, big: hole.shapes(1.0), small: hole.shapes(CEIL), notches: Vec::new() }
+        let big = hole.shapes(1.0);
+        let small = hole.shapes(CEIL);
+        let big_boxes = big.iter().map(shape_box).collect();
+        let small_boxes = small.iter().map(shape_box).collect();
+        Torn { hole: *hole, big: big, big_boxes: big_boxes, small: small, small_boxes: small_boxes, notches: Vec::new(), notch_boxes: Vec::new() }
     }
 
     // A number of its own for each thing about it, 0 to 1.
@@ -535,10 +553,10 @@ fn cut_with(b: &mut Batch, first: usize, fr: &Frame, s: &HouseSpec, torn: &Vec<T
         let mut parts: Vec<Vec<P>> = Vec::new();
         let mut cut = false;
         for h in torn.iter() {
-            let list = if k == CEILING { &h.small } else { &h.big };
-            let more: &[Shape] = if k == COVERING { &h.notches } else { &[] };
-            for sh in list.iter().chain(more.iter()) {
-                if !reaches(sh, lo, hi) {
+            let (list, boxes) = if k == CEILING { (&h.small, &h.small_boxes) } else { (&h.big, &h.big_boxes) };
+            let (more, more_boxes): (&[Shape], &[[f64; 4]]) = if k == COVERING { (&h.notches, &h.notch_boxes) } else { (&[], &[]) };
+            for (sh, bx) in list.iter().zip(boxes.iter()).chain(more.iter().zip(more_boxes.iter())) {
+                if !reaches_box(*bx, lo, hi) {
                     continue;
                 }
                 if parts.is_empty() {
@@ -1236,6 +1254,7 @@ pub(crate) fn add(b: &mut Batch, first: usize, fr: &Frame, ctx: &Ctx, pal: &Pal,
     if near {
         for i in 0..torn.len() {
             let list = notches(&r, &torn[i]);
+            torn[i].notch_boxes = list.iter().map(shape_box).collect();
             torn[i].notches = list;
         }
     }
