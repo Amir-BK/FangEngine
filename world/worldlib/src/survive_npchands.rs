@@ -13,8 +13,9 @@ use survival::weapon;
 
 use crate::digest::Mix;
 use crate::lying;
-use crate::survive::{Blow, EventKind, Survival, CHEST};
+use crate::survive::{distance, Blow, EventKind, Survival, CHEST};
 use crate::survive_fight::{Sent, BOLT_BACK};
+use crate::survive_held;
 use crate::survive_npceyes::side;
 use crate::survive_npcs::{Npc, PLAYER, STEP};
 use crate::world::World;
@@ -26,7 +27,8 @@ const PEACE: f64 = 8.0; // it has not shot or struck for so long itself
 const PASS_NEAR: f64 = 60.0; // a round that goes by this close is noticed
 const HELPS: f64 = 300.0; // units: with a zombie this near to somebody a stranger's round that only goes by him was meant for that
 const MARK_OFF: f64 = 0.15; // radians: nobody farther from the line of the gun is what a shot was meant for
-const MUZZLE: f64 = 24.0; // units in front of its chest, for the tracer
+const LONG_GRIP: (f64, f64, f64) = (4.0, 3.9, 6.6); // units before, beside and over its chest: the fist that holds a long gun up to aim,
+const SHORT_GRIP: (f64, f64, f64) = (13.3, 1.2, 9.3); // and a short one (measured on the figures of npcshow.rs)
 
 pub struct Hands {
     pub weapon: u8, // weapon::*
@@ -296,8 +298,13 @@ impl Survival {
         self.event(EventKind::NpcShot, p[0], p[1], p[2], w as f64);
         let level = cos(pitch as f32) as f64;
         self.fight.sent.push(Sent { weapon: w, by: p, from: from, dir: [cos(yaw as f32) as f64 * level, sin(yaw as f32) as f64 * level, sin(pitch as f32) as f64], sure: false });
-        let muzzle = [from[0] + fx * MUZZLE, from[1] + fy * MUZZLE, from[2]];
+        // the muzzle of the gun it is drawn with, for the streak
+        let (ahead, aside, up) = if survive_held::gun_hold(w).map_or(true, |g| g.0) { LONG_GRIP } else { SHORT_GRIP };
+        let out = ahead + survive_held::muzzle(w).0 as f64;
+        let level = cos(pitch as f32) as f64;
+        let muzzle = [from[0] + fx * out * level - fy * aside, from[1] + fy * out * level + fx * aside, from[2] + up + out * sin(pitch as f32) as f64];
         let mark = self.npc_mark(n);
+        let far = mark.map_or(1.0e9, |m| distance(from, self.mark_now(&m)));
         let mut by = Shooter { by: n.id, band: n.band, from: p, chest: from[2], bolt: false };
         if self.ballistics {
             let zero = ballistics::zeros(w)[ballistics::usual(w)];
@@ -306,7 +313,7 @@ impl Survival {
                 let rolls = (n.rng.next_f32() as f64, n.rng.next_f32() as f64);
                 by.bolt = w == weapon::CROSSBOW && n.rng.next_f32() < BOLT_BACK;
                 let round = ballistics::fire(w, from, yaw, pitch, zero, rolls, load.pattern);
-                self.fly(round, by, muzzle, mark);
+                self.fly(round, by, muzzle, far, mark);
             }
             // the muzzle climbs, and the share that nobody brings back stays
             let up = ballistics::climb(w);

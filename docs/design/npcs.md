@@ -222,7 +222,7 @@ smoothly at any frame rate, and nothing of the picture is read back: a tape play
 
 - **Who is drawn.** The 16 nearest that are not behind the eye, none farther than 420 m. A figure is built when one first comes into view, at most one a frame, and dropped after 5 s out of use. Without NPCs none of this runs.
 - **Clothes.** What it wears by its bag (`npc::clothes`, `clothes::worn`), so that whoever searches the body finds what was seen on it; colours, hair and skin from its number, the same every time. Bandits wear dark jackets and black trousers, and a cap or a beanie.
-- **Arms.** The player's own stances (`survive_held.rs`): the gun is carried low, comes up when it aims and for a second after a shot, follows how far up it looks, is loaded and swung as the player's. A shot flashes at the muzzle.
+- **Arms.** The player's own stances (`survive_held.rs`): the gun is carried low, comes up when it aims and for a second after a shot, follows how far up it looks, is loaded and swung as the player's. A shot flashes at the muzzle, and its streak starts there (`LONG_GRIP`, `SHORT_GRIP` in `survive_npchands.rs`: measured on the drawn figures).
 - **The dead** fall as the player's figure does and lie there; one that already lay there when it came into view is not seen to fall. What it held is not drawn: it is in its bag.
 - **Words** stand over the head for as long as `said_t`, up to 90 m, two or three ways of saying each thing by the number. No names. They show through walls, as the names of other players do.
 - **Watching.** `FANG_NPC_WATCH=1` (`NpcShow::watch`) or `npc watch` in the console writes level, role, health and what it is doing over each head.

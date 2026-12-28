@@ -76,7 +76,8 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 
 - `Survival.ballistics: bool`. `FANG_BALLISTICS=0|1` wins, then the setting `ballistics=mode|on|off` (menu row "Advanced Ballistics", on the page Audio & HUD), then the mode.
 - `pellet()` branches: off, the old way. On, `shoot` puts rounds into `Fight.rounds`, each stepped once a step from the step it is fired in: walls (`sight_blocked`), ground, zombies. A round draws the
-  tracer of its last step. Out of a car window as well.
+  tracer of its last step. Out of a car window as well. It flies along the cross-hair's line, but is drawn from the gun's muzzle on, and comes over to its true line by what was
+  aimed at, or by 40 m (`Flying::seen`): only the picture knows of that.
 - Wind comes from `Skies` as `senses` does: full strength is 18 m/s.
 - `Z` sets the sights to the next distance; the screen says "sights 50 m". Shift held while standing in the sights holds the breath, for 4 s at most, and it costs stamina.
   (With `FANG_ARMS` it is Page Up and Page Down that set it, and a gun wanders whether there is ballistics or not, over the shoulder too: [arms.md](arms.md).)

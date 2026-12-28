@@ -10,6 +10,7 @@ use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
 use worldlib::game::Game;
 use worldlib::npcshow::NpcShow;
+use worldlib::survive_held::MuzzleFlash;
 
 use crate::figures::Figures;
 use crate::screen;
@@ -29,8 +30,8 @@ impl NpcDraw {
         NpcDraw { show: NpcShow::new(), batch: Batch::new(), verts: Vec::new() }
     }
 
-    // Once a frame, where the other figures are drawn.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
+    // Once a frame, where the other figures are drawn. `soft`: shotdraw.rs draws the flashes of their shots.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, figures: &mut Figures, scratch: &mut Vec<Vec3>, soft: bool) {
         let npcs = match &game.survival {
             Some(s) if s.npcs.on => &s.npcs,
             _ => {
@@ -51,6 +52,7 @@ impl NpcDraw {
             figures.player(gpu, &f.ch, &model, scratch);
         }
         self.batch = Batch::new();
+        self.show.soft = soft;
         self.show.weapons(game.ox, game.oy, &mut self.batch);
         if self.batch.triangle_count() > 0 {
             self.verts.clear();
@@ -59,6 +61,11 @@ impl NpcDraw {
                 gpu.draw_dynamic(&self.verts);
             }
         }
+    }
+
+    // The flashes of their shots, as of the last draw.
+    pub fn flashes(&self) -> Vec<MuzzleFlash> {
+        self.show.flashes()
     }
 
     // What they say, and for who watches what they are.

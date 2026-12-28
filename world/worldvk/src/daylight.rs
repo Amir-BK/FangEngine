@@ -18,6 +18,7 @@ use worldlib::cardrive::HALF_LENGTH;
 use worldlib::cars::HarmedCar;
 use worldlib::statuepark_hall;
 use worldlib::survive_fire;
+use worldlib::survive_held::MuzzleFlash;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
 use worldlib::roomlight::{RoomLight, VECS};
@@ -238,6 +239,7 @@ pub struct Daylight {
     street: Nearest,
     porch: Nearest,
     extra: Batch, // the points of light of far lamps and the porch lanterns, made anew each frame
+    pub shots: Vec<MuzzleFlash>, // the flashes of the shots just fired, set before `apply` (shotdraw.rs)
     pub puffs: Vec<Puff>, // the flames and the smoke of the fires, in the richer look; dustdraw.rs draws them with the dust
     pub blaze: crate::blazedraw::Blaze, // fire that goes from thing to thing
     trails: Vec<Trail>, // of the cars that smoke
@@ -415,7 +417,7 @@ impl Daylight {
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
             extra: Batch::new(),
-            puffs: Vec::new(), blaze: crate::blazedraw::Blaze::new(),
+            shots: Vec::new(), puffs: Vec::new(), blaze: crate::blazedraw::Blaze::new(),
             trails: Vec::new(),
             beacon: Batch::new(),
             halo: Batch::new(),
@@ -748,6 +750,7 @@ impl Daylight {
         let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
         let count = self.park_flame(game, camera_at, count, gpu.look_on());
         let count = crate::blastdraw::lamps(game, &mut self.block, count, self.calm);
+        let count = crate::shotdraw::lamps(game, &self.shots, &mut self.block, count, if self.calm { 0.0 } else { night });
         let count = self.bunker(game, camera_at, count);
         self.eyes(game, camera_at, night);
         self.tower(game, camera_at);
