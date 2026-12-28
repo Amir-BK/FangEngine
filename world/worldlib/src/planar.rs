@@ -123,6 +123,18 @@ fn colors(o: &Outfit) -> [[u8; 3]; KINDS] {
 // Puts a part's faces into `m`; without `dye` they are the crowd's.
 fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces, dye: Option<&[[u8; 3]; KINDS]>) {
     let head = BONE_NAMES.iter().position(|n| *n == "Head").unwrap_or(0);
+    let spine2 = BONE_NAMES.iter().position(|n| *n == "Spine2").unwrap_or(0);
+    let max_bone = skel.len().saturating_sub(1);
+    let safe_bone = |b: i16| -> usize {
+        let bi = b as usize;
+        if bi <= max_bone {
+            bi
+        } else if bi == 34 {
+            spine2
+        } else {
+            head
+        }
+    };
     let corners = |f: &[u16; 6]| if f[3] == f[0] { 3 } else { 4 };
     let place = |i: u16| {
         let p = &points[i as usize];
@@ -175,7 +187,10 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
                 }
                 normal = normal.normalized();
             }
-            ids[i] = m.add_vertex(skel, p[3] as usize, p[4] as usize, p[5] as f32 / 255.0, place(f[i]), normal, color, people::material(region));
+            let b0 = safe_bone(p[3]);
+            let b1 = safe_bone(p[4]);
+            let w1 = if b0 == b1 { 0.0 } else { p[5] as f32 / 255.0 };
+            ids[i] = m.add_vertex(skel, b0, b1, w1, place(f[i]), normal, color, people::material(region));
             let at = f[i] as usize;
             if first[at] == u32::MAX {
                 first[at] = ids[i];
@@ -201,10 +216,14 @@ fn hair(woman: bool, cut: u8, hat: bool) -> Option<Part> {
         (people::HAIR_LONG, false) => Some(either(woman, (&MAN_HAIR_LONG_POINTS, &MAN_HAIR_LONG_FACES), (&WOMAN_HAIR_LONG_POINTS, &WOMAN_HAIR_LONG_FACES))),
         (people::HAIR_BUN, false) => Some(either(woman, (&MAN_HAIR_BUN_POINTS, &MAN_HAIR_BUN_FACES), (&WOMAN_HAIR_BUN_POINTS, &WOMAN_HAIR_BUN_FACES))),
         (people::HAIR_CREST, false) => Some(either(woman, (&MAN_HAIR_CREST_POINTS, &MAN_HAIR_CREST_FACES), (&WOMAN_HAIR_CREST_POINTS, &WOMAN_HAIR_CREST_FACES))),
+        (people::HAIR_PONYTAIL, false) => Some(either(woman, (&MAN_HAIR_PONYTAIL_POINTS, &MAN_HAIR_PONYTAIL_FACES), (&WOMAN_HAIR_PONYTAIL_POINTS, &WOMAN_HAIR_PONYTAIL_FACES))),
+        (people::HAIR_BOB, false) => Some(either(woman, (&MAN_HAIR_BOB_POINTS, &MAN_HAIR_BOB_FACES), (&WOMAN_HAIR_BOB_POINTS, &WOMAN_HAIR_BOB_FACES))),
         (people::HAIR_SHORT, true) => Some(either(woman, (&MAN_TUCKED_SHORT_POINTS, &MAN_TUCKED_SHORT_FACES), (&WOMAN_TUCKED_SHORT_POINTS, &WOMAN_TUCKED_SHORT_FACES))),
         (people::HAIR_LONG, true) => Some(either(woman, (&MAN_TUCKED_LONG_POINTS, &MAN_TUCKED_LONG_FACES), (&WOMAN_TUCKED_LONG_POINTS, &WOMAN_TUCKED_LONG_FACES))),
         (people::HAIR_BUN, true) => Some(either(woman, (&MAN_TUCKED_BUN_POINTS, &MAN_TUCKED_BUN_FACES), (&WOMAN_TUCKED_BUN_POINTS, &WOMAN_TUCKED_BUN_FACES))),
         (people::HAIR_CREST, true) => Some(either(woman, (&MAN_TUCKED_CREST_POINTS, &MAN_TUCKED_CREST_FACES), (&WOMAN_TUCKED_CREST_POINTS, &WOMAN_TUCKED_CREST_FACES))),
+        (people::HAIR_PONYTAIL, true) => Some(either(woman, (&MAN_TUCKED_PONYTAIL_POINTS, &MAN_TUCKED_PONYTAIL_FACES), (&WOMAN_TUCKED_PONYTAIL_POINTS, &WOMAN_TUCKED_PONYTAIL_FACES))),
+        (people::HAIR_BOB, true) => Some(either(woman, (&MAN_TUCKED_BOB_POINTS, &MAN_TUCKED_BOB_FACES), (&WOMAN_TUCKED_BOB_POINTS, &WOMAN_TUCKED_BOB_FACES))),
         _ => None,
     }
 }

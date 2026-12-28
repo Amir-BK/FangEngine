@@ -6,7 +6,7 @@
 
 use fang::batch::{Batch, GRAIN_NONE};
 use fang::color::Color;
-use fang::math::{Mat4, Vec3};
+use fang::math::{Mat4, Quat, Vec3};
 use fang::skin::{SkinMesh, SoftMesh, SoftVert};
 
 #[repr(C)]
@@ -165,13 +165,53 @@ fn same_normal(v: &SoftVert, w: &SoftVert) -> bool {
     v.bone[0] == w.bone[0] && v.weight == w.weight && same(v.normal[0], w.normal[0]) && (v.weight <= 0.0 || (v.bone[1] == w.bone[1] && same(v.normal[1], w.normal[1])))
 }
 
+fn mat_to_quat(m: &Mat4) -> Quat {
+    let x = Vec3::new(m.m[0], m.m[1], m.m[2]);
+    let y = Vec3::new(m.m[4], m.m[5], m.m[6]);
+    let z = Vec3::new(m.m[8], m.m[9], m.m[10]);
+    let trace = x.x + y.y + z.z;
+    let q = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        Quat::new((y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25 * s)
+    } else if x.x > y.y && x.x > z.z {
+        let s = (1.0 + x.x - y.y - z.z).max(1.0e-9).sqrt() * 2.0;
+        Quat::new(0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s)
+    } else if y.y > z.z {
+        let s = (1.0 + y.y - x.x - z.z).max(1.0e-9).sqrt() * 2.0;
+        Quat::new((y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s, (z.x - x.z) / s)
+    } else {
+        let s = (1.0 + z.z - x.x - y.y).max(1.0e-9).sqrt() * 2.0;
+        Quat::new((z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s, (x.y - y.x) / s)
+    };
+    q.normalized()
+}
+
+fn is_rigid(m: &Mat4) -> bool {
+    let l0 = m.m[0] * m.m[0] + m.m[1] * m.m[1] + m.m[2] * m.m[2];
+    l0 > 0.96 && l0 < 1.04
+}
+
 // As push_skinned for a figure with smooth normals and soft joints (fang::skin::SoftMesh): each vertex is posed once, `posed` is
-// working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them.
+// working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them. Uses volume-preserving
+// dual-quaternion skinning on blended joints when bone matrices are rigid, falling back to LBS for scaled bones (ragdolls).
 pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
     let nb = bones.len();
     scratch.clear();
     for b in 0..nb {
         scratch.push(model.mul(&bones[b]));
+    }
+    let use_dqs = nb > 0 && mesh.inv_bind.len() >= nb && is_rigid(&bones[0]) && is_rigid(&bones[nb - 1]);
+    let mut dq_r: Vec<Quat> = Vec::new();
+    let mut dq_d: Vec<Quat> = Vec::new();
+    if use_dqs {
+        for b in 0..nb {
+            let sm = bones[b].mul(&mesh.inv_bind[b]);
+            let qr = mat_to_quat(&sm);
+            let tq = Quat::new(sm.m[12], sm.m[13], sm.m[14], 0.0).mul(qr);
+            let qd = Quat::new(tq.x * 0.5, tq.y * 0.5, tq.z * 0.5, tq.w * 0.5);
+            dq_r.push(qr);
+            dq_d.push(qd);
+        }
     }
     posed.clear();
     // The corners of a flat face have one normal, one after the other: it is turned once.
@@ -181,27 +221,64 @@ pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Ve
         let a = v.bone[0] as usize;
         let b = v.bone[1] as usize;
         let known = a < nb && b < nb;
-        let mut p = Vec3::ZERO;
+        let blended = known && v.weight > 0.0 && a != b;
         let first = if i < mesh.same.len() { mesh.same[i] as usize } else { i };
-        if first < i {
-            let at = posed[first].pos;
-            p = Vec3::new(at[0], at[1], at[2]);
-        } else if known {
-            p = scratch[a].transform_point(v.at[0]);
-            if v.weight > 0.0 {
-                p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
-            }
-        }
-        if i == 0 || !same_normal(v, &mesh.verts[i - 1]) {
-            let mut n = Vec3::ZERO;
-            if known {
-                n = scratch[a].transform_dir(v.normal[0]);
-                if v.weight > 0.0 {
-                    n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
+        let need_norm = i == 0 || !same_normal(v, &mesh.verts[i - 1]);
+        let mut p = Vec3::ZERO;
+        if use_dqs && blended {
+            if first < i && !need_norm {
+                let at = posed[first].pos;
+                p = Vec3::new(at[0], at[1], at[2]);
+            } else {
+                let w = v.weight;
+                let k = 1.0 - w;
+                let qa = dq_r[a];
+                let qb = dq_r[b];
+                let s = if qa.dot(qb) < 0.0 { -w } else { w };
+                let rx = qa.x * k + qb.x * s;
+                let ry = qa.y * k + qb.y * s;
+                let rz = qa.z * k + qb.z * s;
+                let rw = qa.w * k + qb.w * s;
+                let inv_l = 1.0 / (rx * rx + ry * ry + rz * rz + rw * rw).sqrt().max(1.0e-12);
+                let r = Quat::new(rx * inv_l, ry * inv_l, rz * inv_l, rw * inv_l);
+                if first < i {
+                    let at = posed[first].pos;
+                    p = Vec3::new(at[0], at[1], at[2]);
+                } else {
+                    let da = dq_d[a];
+                    let db = dq_d[b];
+                    let d = Quat::new((da.x * k + db.x * s) * inv_l, (da.y * k + db.y * s) * inv_l, (da.z * k + db.z * s) * inv_l, (da.w * k + db.w * s) * inv_l);
+                    let tq = d.mul(r.conjugate());
+                    let t = Vec3::new(tq.x * 2.0, tq.y * 2.0, tq.z * 2.0);
+                    let pm = r.rotate(v.bind_pos) + t;
+                    p = model.transform_point(pm);
+                }
+                if need_norm {
+                    let n = model.transform_dir(r.rotate(v.bind_normal)).normalized();
+                    turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
                 }
             }
-            let n = n.normalized();
-            turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+        } else {
+            if first < i {
+                let at = posed[first].pos;
+                p = Vec3::new(at[0], at[1], at[2]);
+            } else if known {
+                p = scratch[a].transform_point(v.at[0]);
+                if v.weight > 0.0 && a != b {
+                    p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
+                }
+            }
+            if need_norm {
+                let mut n = Vec3::ZERO;
+                if known {
+                    n = scratch[a].transform_dir(v.normal[0]);
+                    if v.weight > 0.0 && a != b {
+                        n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
+                    }
+                }
+                let n = n.normalized();
+                turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+            }
         }
         posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [turned[0], turned[1], turned[2], v.mat as i8], color: v.color });
     }

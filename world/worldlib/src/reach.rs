@@ -12,6 +12,8 @@ pub const UPPER_R: usize = 11;
 pub const HAND_R: usize = 13;
 const ARM_R: [usize; 3] = [11, 12, 13]; // upper arm, forearm, hand (rigdata::BONE_NAMES)
 const ARM_L: [usize; 3] = [7, 8, 9];
+const SHOULDER_L: usize = 6;
+const SHOULDER_R: usize = 10;
 const SPINE1: usize = 2;
 const SPINE2: usize = 3;
 const NECK: usize = 4;
@@ -43,13 +45,14 @@ pub struct Overlay {
     pub two: bool,
     pub chest: f32, // turned to the left after a look aside
     pub head: f32,
+    pub pitch: f32, // vertical look-at pitch (radians, up positive)
     pub right: Option<Reach>,
     pub left: Option<Reach>,
 }
 
 impl Overlay {
     pub fn none() -> Overlay {
-        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, key: None, kw: 0.0, two: false, chest: 0.0, head: 0.0, right: None, left: None }
+        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, key: None, kw: 0.0, two: false, chest: 0.0, head: 0.0, pitch: 0.0, right: None, left: None }
     }
 }
 
@@ -132,10 +135,36 @@ pub(crate) fn point_palm(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, 
     pose.rot[i] = pose.rot[i].nlerp(new, weight);
 }
 
+// Gently elevates and protracts the clavicle (LeftShoulder / RightShoulder) toward a target point so overhead swings,
+// aims, and reaches look natural without hyper-extending the elbow.
+pub(crate) fn shrug(skel: &Skeleton, pose: &mut Pose, shoulder_bone: usize, arm_bone: usize, target: Vec3, weight: f32) {
+    if weight <= 0.001 {
+        return;
+    }
+    let sh_pos = bone_frame(skel, pose, arm_bone).0;
+    let d = target - sh_pos;
+    if d.length_sq() < 0.0004 {
+        return;
+    }
+    let u = d.normalized();
+    let side = if shoulder_bone == SHOULDER_L { 1.0 } else { -1.0 };
+    // Elevate gently when arm reaches up; slight protraction when reaching ahead/across
+    let elev = ((u.y - 0.05).max(0.0) * 0.14).min(0.09) * weight;
+    let fwd = ((u.z * 0.4 - u.x * side * 0.2).max(0.0) * 0.08).min(0.06) * weight;
+    let chest_q = bone_frame(skel, pose, SPINE2).1;
+    let r_elev = Quat::from_axis_angle(chest_q.rotate(Vec3::new(0.0, 0.0, 1.0)), side * elev);
+    let r_fwd = Quat::from_axis_angle(chest_q.rotate(Vec3::new(0.0, 1.0, 0.0)), -side * fwd);
+    turn(skel, pose, shoulder_bone, r_elev.mul(r_fwd));
+}
+
 // Two bones: the elbow is put where both reach, on the side `pole` says.
 pub(crate) fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: Vec3, to: Reach, weight: f32) {
     if weight <= 0.001 {
         return;
+    }
+    if bones[0] == ARM_L[0] || bones[0] == ARM_R[0] {
+        let sh_bone = if bones[0] == ARM_L[0] { SHOULDER_L } else { SHOULDER_R };
+        shrug(skel, pose, sh_bone, bones[0], middle + to.grip, weight);
     }
     let shoulder = bone_frame(skel, pose, bones[0]).0;
     let hand = to.hand.normalized();
@@ -177,6 +206,7 @@ pub fn pose_leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], ankle: Vec3
 pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay, rolls: [f32; 2]) -> Option<Held> {
     let up = Vec3::new(0.0, 1.0, 0.0);
     rig::look_round(skel, pose, o.chest, o.head);
+    rig::look_pitch(skel, pose, o.pitch);
     if o.twist != 0.0 {
         let half = Quat::from_axis_angle(up, o.twist * o.weight * 0.5);
         turn(skel, pose, SPINE1, half);

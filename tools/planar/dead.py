@@ -94,7 +94,7 @@ def face(F,base=H.V,jaw=1.,hollow=1.,gore=1.,blind=0):
     """the head; blind: the side whose eye is gone"""
     V,FF=skull(base,jaw,hollow); at=lambda p:p*F.hs+HEAD
     for (r,t,p,out),n in zip(H.polys(V,FF),[f[2] for f in FF]+['']*999):
-        if r=='brow': continue
+        if r in ('brow','eyelid'): continue
         for s in (1,-1):
             m=V3(s,1,1); g=GORE.get(n,0)*gore*(1 if s>0 else .75); d=SINK.get(n,0)*.8; mat={'white':'white','iris':'white','pupil':'iris','lash':'dark','lip':'lip'}.get(r,'skin')
             if s==blind and mat in ('white','iris'): mat='dark'
@@ -120,12 +120,12 @@ def scalp(F,V,kind):
         for a,b,w in ENDS: lock(F,a,b,w,(np.array(a)+np.array(b))/2-mid,'hair',1.,.55)
     elif kind=='lank':   # long and wet, half over the face
         hair(F,V,'hair',.9,False,parted=1); a0=len(F.f)
-        for i,(a,b,w) in enumerate(LANK): m=(np.array(a)+np.array(b))/2; lock(F,a,b,w,V3(m[0],0,m[2]+1.),'hair',.94+.03*(i%4),.6,B.w_long)
+        for i,(a,b,w) in enumerate(LANK): m=(np.array(a)+np.array(b))/2; lock(F,a,b,w,V3(m[0],0,m[2]+1.),'hair',.94+.03*(i%4),.6,B.w_dead_long)
         F.locks=(a0,len(F.f))   # thin.py hangs a curtain in their place
     elif kind=='short': hair(F,V,grow=.9)
     elif kind=='bun':    # a knot that has come half undone
         put(F,B.cut('bun',V,F.hs))
-        for a,b,w in LANK[1:4]+LANK[8:9]: m=(np.array(a)+np.array(b))/2; lock(F,a,V3(*b)+V3(0,4,0),w*.7,V3(m[0],0,m[2]+1.),'hair',1.,.5,B.w_long)
+        for a,b,w in LANK[1:4]+LANK[8:9]: m=(np.array(a)+np.array(b))/2; lock(F,a,V3(*b)+V3(0,4,0),w*.7,V3(m[0],0,m[2]+1.),'hair',1.,.5,B.w_dead_long)
 ARM=[(20,-.8,0,4.6,4.8,0),(28,-.6,0,4.5,4.3,.1),(36,-.2,0,3.9,3.7,.1),(42,0,-.3,3.7,3.9,.15),(45,0,-.6,4.1,4.0,.15),(50,0,0,4.2,3.8,.1),(58,0,0,3.4,3.0,.1),(65,0,0,2.7,2.3,0),(66.4,0,0,2.8,2.1,0)]
 def arm(F,s,x0=20,k=1.,thin=.86,claw=1.2):
     R=[(x,a+132.8,c-6.2,d*k,e*k,f) for x,a,c,d,e,f in ARM if x>=x0]; tube(F,R,7,'x','skin',w_arm,s); hand(F,s,'hand',thin,claw)

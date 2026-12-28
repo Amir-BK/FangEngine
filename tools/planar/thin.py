@@ -68,5 +68,5 @@ def far(F,want=800):
     if b:   # long hair: thin locks would go first, so a curtain hangs in their place
         R=[[np.array((s*x,y,z))*F.hs+B.HEAD for s,x,z in ((1,x1,z1),(1,x1+.6,-1.),(1,6.4,-9.),(-1,6.4,-9.),(-1,x1+.6,-1.),(-1,x1,z1))] for y,x1,z1 in ((15.,8.2,3.6),(2.,9.4,4.6),(-9.,9.8,3.4))]
         for i in range(2):
-            for k in range(5): q=[R[i][k],R[i][k+1],R[i+1][k+1]-np.array((0,(k%2)*3.5*i,0)),R[i+1][k]-np.array((0,((k+1)%2)*3.5*i,0))]; X.both('hair',q,sum(q)/4-np.array((0,sum(q)[1]/4,-1.)),B.w_long,1.,.7)
+            for k in range(5): q=[R[i][k],R[i][k+1],R[i+1][k+1]-np.array((0,(k%2)*3.5*i,0)),R[i+1][k]-np.array((0,((k+1)%2)*3.5*i,0))]; X.both('hair',q,sum(q)/4-np.array((0,sum(q)[1]/4,-1.)),B.w_dead_long,1.,.7)
     n=sum(len(f[2])-2 for f in X.f); G=thin(G,want-n,lambda p,m:7. if m=='hair' else 3. if m in ('dark','white') and p[1]>144 else 2.2 if p[1]>140 else .8 if p[1]<14 else 3. if abs(p[0])>66 else .3 if m in ('dark','metal') else 1.,.25,stain=.35); G.f+=X.f; G.t=['base']*len(G.f); return G

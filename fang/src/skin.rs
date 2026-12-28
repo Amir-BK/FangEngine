@@ -127,6 +127,8 @@ impl SkinMesh {
 pub struct SoftVert {
     pub at: [Vec3; 2],     // the position in the space of each of the two bones
     pub normal: [Vec3; 2], // the unit normal in the space of each
+    pub bind_pos: Vec3,    // position in bind pose (for dual-quaternion skinning)
+    pub bind_normal: Vec3, // unit normal in bind pose
     pub bone: [u32; 2],
     pub weight: f32,       // the second bone's share, 0 to 1
     pub color: [u8; 4],    // what the four bytes mean is the renderer's affair
@@ -136,21 +138,30 @@ pub struct SoftVert {
 pub struct SoftMesh {
     pub verts: Vec<SoftVert>,
     pub indices: Vec<u32>, // three for each triangle
+    pub inv_bind: Vec<Mat4>, // inverse bind-pose matrices of the skeleton bones (empty disables DQS)
     pub same: Vec<u32>,    // for each vertex the first one in its place on its bones (share), itself if there is none: posed once for all
 }
 
 impl SoftMesh {
     pub fn new() -> SoftMesh {
-        SoftMesh { verts: Vec::new(), indices: Vec::new(), same: Vec::new() }
+        SoftMesh { verts: Vec::new(), indices: Vec::new(), inv_bind: Vec::new(), same: Vec::new() }
     }
 
     // A vertex at `bind` with the normal `normal` (both in the skeleton's rest pose) on bones `a` and `b`.
     pub fn add_vertex(&mut self, skel: &Skeleton, a: usize, b: usize, weight: f32, bind: Vec3, normal: Vec3, color: [u8; 4], mat: u8) -> u32 {
-        let ia = skel.inverse_bind(a);
-        let ib = skel.inverse_bind(b);
+        while self.inv_bind.len() < skel.bind_world.len() {
+            let idx = self.inv_bind.len();
+            self.inv_bind.push(skel.bind_world[idx].inverse_rigid());
+        }
+        let bn = normal.normalized();
+        let (ia, ib) = if a < self.inv_bind.len() && b < self.inv_bind.len() {
+            (self.inv_bind[a], self.inv_bind[b])
+        } else {
+            (skel.inverse_bind(a), skel.inverse_bind(b))
+        };
         let at = [ia.transform_point(bind), ib.transform_point(bind)];
-        let n = [ia.transform_dir(normal).normalized(), ib.transform_dir(normal).normalized()];
-        self.verts.push(SoftVert { at: at, normal: n, bone: [a as u32, b as u32], weight: weight, color: color, mat: mat });
+        let n = [ia.transform_dir(bn).normalized(), ib.transform_dir(bn).normalized()];
+        self.verts.push(SoftVert { at: at, normal: n, bind_pos: bind, bind_normal: bn, bone: [a as u32, b as u32], weight: weight, color: color, mat: mat });
         let id = (self.verts.len() - 1) as u32;
         self.same.push(id);
         id

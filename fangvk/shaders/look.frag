@@ -688,7 +688,7 @@ void main() {
     } else if (mat == DIRT) {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
     } else if (mat >= SKIN && mat <= SHEEN) {
-        lk_person(mat, n, view, col, wrap, spec, gloss);
+        lk_person(mat, n, view, l, col, wrap, spec, gloss);
 #endif
     }
 #ifdef WALLS
