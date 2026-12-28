@@ -88,7 +88,8 @@ struct Tally {
     stand_ins: usize, // buckets drawn from another's region,
     others: usize,    // of those, another figure's
     skins: usize,     // meshes written, all frames,
-    late: usize,      // and in the frames after the first of a crowd that stands still
+    late: usize,      // of those in the last 5 frames,
+    most: usize,      // and the most in one frame, without the bodies'
 }
 
 fn crowd_of(t: usize, many: u32) -> Vec<Figure> {
@@ -107,7 +108,7 @@ fn run(on: &mut Onslaught, near: usize, far: usize, many: u32, frames: usize, mo
     let cull = view();
     let mut cache = PoseCache::new(on.buckets(), near, far);
     let mut holds = vec![EMPTY; SLOTS + near + far];
-    let mut t = Tally { undrawn: 0, twice: 0, stand_ins: 0, others: 0, skins: 0, late: 0 };
+    let mut t = Tally { undrawn: 0, twice: 0, stand_ins: 0, others: 0, skins: 0, late: 0, most: 0 };
     for frame in 0..frames {
         let mut figures = crowd_of(if moving { frame } else { 0 }, many);
         let mut dolls: Vec<Doll> = Vec::new();
@@ -129,7 +130,8 @@ fn run(on: &mut Onslaught, near: usize, far: usize, many: u32, frames: usize, mo
             holds[r] = b;
         }
         t.skins += cache.skins.len();
-        if frame > 0 {
+        t.most = t.most.max(cache.skins.iter().filter(|s| s.0 >= SLOTS).count());
+        if frame + 5 >= frames {
             t.late += cache.skins.len();
         }
         let mut drawn = vec![0; on.buckets()];
@@ -160,10 +162,10 @@ fn run(on: &mut Onslaught, near: usize, far: usize, many: u32, frames: usize, mo
 }
 
 fn cache(c: &mut Check, on: &mut Onslaught) {
-    let fits = run(on, NEAR_REGIONS, FAR_REGIONS, 90, 5, false);
-    c.line(fits.undrawn == 0 && fits.twice == 0 && fits.stand_ins == 0 && fits.skins > 0 && fits.late == 0, &format!("the dressed dead: a crowd that fits has a region for every pose and writes none again while it stands still ({} written)", fits.skins));
+    let fits = run(on, NEAR_REGIONS, FAR_REGIONS, 90, 20, false);
+    c.line(fits.undrawn == 0 && fits.twice == 0 && fits.others == 0 && fits.skins > 0 && fits.late == 0, &format!("the dressed dead: a crowd that stands still has all its poses after a few frames and writes none again ({} written, {} drawn from another pose until then)", fits.skins, fits.stand_ins));
     let moving = run(on, NEAR_REGIONS, FAR_REGIONS, 600, 30, true);
-    c.line(moving.undrawn == 0 && moving.twice == 0 && moving.others == 0, &format!("the dressed dead: 600 on the move are all drawn, each as its own figure ({} from another pose, {} meshes written in 30 frames)", moving.stand_ins, moving.skins));
+    c.line(moving.undrawn == 0 && moving.twice == 0 && moving.others == 0 && moving.most <= 96, &format!("the dressed dead: 600 on the move are all drawn, each as its own figure ({} from another pose, {} meshes written in 30 frames, at most {} in one)", moving.stand_ins, moving.skins, moving.most));
     // a region for every figure in each class, and no more
     let tight = run(on, people::DEAD_FIGURES, people::DEAD_FIGURES, 600, 8, true);
     c.line(tight.undrawn == 0 && tight.twice == 0 && tight.others == 0 && tight.stand_ins > 0, &format!("the dressed dead: with 12 regions near and 12 far all are drawn as their own figure ({} from another pose)", tight.stand_ins));

@@ -78,7 +78,7 @@ struct Caster {
     at: Vec3,
     center: Vec3,
     radius: f32,
-    people: bool, // a dressed crowd (people.vert): some of its parts are not there
+    people: bool, // a dressed crowd (people.vert)
 }
 
 pub struct Look {
@@ -996,7 +996,7 @@ impl Gpu {
         let a_trees: [VkVertexInputAttributeDescription; 5] = [a_pos, a_normal, a_color, attr(3, 1, FORMAT_R16G16B16A16_UNORM, 0), attr(4, 1, FORMAT_R8G8B8A8_UNORM, 8)];
         let a_shadow: [VkVertexInputAttributeDescription; 2] = [a_pos, a_normal];
         let a_shadow_horde: [VkVertexInputAttributeDescription; 4] = [a_pos, rows[0], rows[1], rows[2]];
-        // the dressed crowd reads its colour bytes in the shadow pass too: they say which part a vertex belongs to
+        // the dressed crowd reads its colour bytes in the shadow pass too
         let a_shadow_people: [VkVertexInputAttributeDescription; 6] = [a_pos, a_color, rows[0], rows[1], rows[2], attr(6, 1, FORMAT_R8G8B8A8_UNORM, 48)];
         let in_shadow_people = vertex_input(&b_horde, &a_shadow_people);
         // the branching trees: their shadows read all of it too, a blade's corners are in the colour bytes
@@ -1306,7 +1306,7 @@ impl Gpu {
         [self.look.origin[0] + self.frame_pc[20], self.frame_pc[21], self.look.origin[1] + self.frame_pc[22]]
     }
 
-    // As horde_draw for a dressed crowd: the pose region holds a figure whose colour bytes are regions of paint and parts, and each
+    // As horde_draw for a dressed crowd: the pose region holds a figure whose colour bytes are regions of paint, dirt and blood, and each
     // instance's tint is its four look bytes (shaders/people.vert). Only with the look on; false if nothing was drawn.
     pub fn people_draw(&mut self, slot: usize, inst: &[HordeInstance]) -> bool {
         if !self.look.on {

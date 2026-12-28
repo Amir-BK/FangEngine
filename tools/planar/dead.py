@@ -312,4 +312,3 @@ def soldier():
     plates(F,rows,[(-46,-20,97,107,2.8),(-13,13,97,107,2.8),(20,46,97,107,2.8),(-34,-10,115,122,1.8),(126,150,100,110,3.),(-160,-120,99,113,3.4)])
     legs(F,k=1.02,cut=(0,0),knee=(-1,),seed=11); put(F,C.cargo(False)); c=f(-62,92); hs=[(c,5.5,5)]; tear(F,hs,('top',),11); flesh(F,TEE,[(c,9)],11); soil(F,115,st,[(c,10),(V3(-8.2,50,8),8)],1.,.8,.5,mud=1.2); return F
 FIGURES=[shirt,jacket,tee,hoodie,vestman,worker,skirt,suit,brute,gaunt,police,soldier]
-OUTFIT={'worker':3,'police':1,'soldier':2}

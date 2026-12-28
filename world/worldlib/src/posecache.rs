@@ -3,13 +3,19 @@
 // drawn replaced; the ragdolls and the near ones with bones of their own have a region each. Bookkeeping only: no GPU in it.
 //
 // The regions: SLOTS of the slots', then `near` of the near meshes' size, then `far` of the far ones'. A slot's may hold either, so those are
-// of the near size. A region drawn from in a frame is not replaced in that frame. Where a class is full, a bucket is drawn from another's
-// region: of its own figure if there is any.
+// of the near size. A region drawn from in a frame is not replaced in that frame.
+//
+// Skinning is what a crowd costs, so a frame skins only so many new poses (BUDGET). A bucket that gets none is drawn from the region of the
+// same figure in a pose a step or three away; a near one failing that from its figure's far mesh; and only where a class is full, from
+// whatever there is. The order in which they are served turns from frame to frame, so that nobody waits long.
 
 use crate::onslaught::{Onslaught, LODS, SLOTS};
 
 pub const NEAR_REGIONS: usize = 96; // of the shared near poses
 pub const FAR_REGIONS: usize = 768; // and of the far ones
+const BUDGET: [usize; LODS] = [8, 16]; // new shared poses a frame, near and far; up to HARD times as many where nothing else is close
+const HARD: usize = 3;
+const STEPS: usize = 3; // so many poses off is close: a tenth of a stride
 const NONE: usize = 0xFFFFFFFF;
 
 pub struct PoseCache {
@@ -23,6 +29,7 @@ pub struct PoseCache {
     full: [bool; LODS],   // this frame: nothing of the class is left to replace
     served: Vec<bool>,     // this frame, of each mesh: a region of it is drawn from
     misses: Vec<usize>,
+    spent: [usize; LODS],  // this frame: new poses of the class
     pub skins: Vec<(usize, usize)>, // this frame: (region, bucket) to skin and write, before any is drawn
     pub draws: Vec<(usize, usize)>, // this frame: (bucket, region) for every bucket that has instances
 }
@@ -42,6 +49,7 @@ impl PoseCache {
             full: [false; LODS],
             served: Vec::new(),
             misses: Vec::new(),
+            spent: [0; LODS],
             skins: Vec::new(),
             draws: Vec::new(),
         }
@@ -56,6 +64,7 @@ impl PoseCache {
     pub fn plan(&mut self, on: &Onslaught) {
         self.frame = self.frame.wrapping_add(1);
         self.full = [false; LODS];
+        self.spent = [0; LODS];
         self.served.clear();
         self.misses.clear();
         self.skins.clear();
@@ -87,29 +96,70 @@ impl PoseCache {
                 self.misses.push(b);
             }
         }
-        // regions for those that have none: first one for each mesh that has none drawn yet, then for the rest
+        // those that have none: first one for each mesh that is not drawn yet, then the rest
+        let n = self.misses.len();
+        let first = if n > 0 { (self.frame as usize).wrapping_mul(31) % n } else { 0 };
         for pass in 0..2 {
-            for k in 0..self.misses.len() {
+            for i in 0..n {
+                let k = (first + i) % n;
                 let b = self.misses[k];
-                let mesh = on.bucket_mesh(b);
-                if self.region_of[b] != NONE || (pass == 0 && mesh < self.served.len() && self.served[mesh]) {
+                if b == NONE {
                     continue;
                 }
-                if self.take(b, mesh % LODS) {
+                let mesh = on.bucket_mesh(b);
+                if pass == 0 && mesh < self.served.len() && self.served[mesh] {
+                    continue;
+                }
+                self.misses[k] = NONE;
+                let mut r = self.settle(on, b);
+                if r == NONE {
+                    r = self.stand_in(on, b);
+                }
+                if r != NONE {
+                    self.used[r] = self.frame;
                     self.serve(mesh);
+                    self.draws.push((b, r));
                 }
             }
         }
-        for k in 0..self.misses.len() {
-            let b = self.misses[k];
-            let mut r = self.region_of[b];
-            if r == NONE {
-                r = self.stand_in(on, b);
+    }
+
+    // A region of its own for shared bucket `b` while the frame's budget lasts, else one that shows nearly the same; NONE if there is neither.
+    fn settle(&mut self, on: &Onslaught, b: usize) -> usize {
+        let lod = on.bucket_lod(b);
+        if self.region_of[b] != NONE {
+            return self.region_of[b];
+        }
+        if self.spent[lod] < BUDGET[lod] && self.take(b, lod) {
+            return self.region_of[b];
+        }
+        let mut r = self.neighbour(on, b, STEPS);
+        if r == NONE && lod == 0 {
+            // the same figure and pose as the far mesh
+            r = self.settle(on, b + on.poses());
+        }
+        if r == NONE && self.spent[lod] < BUDGET[lod] * HARD && self.take(b, lod) {
+            r = self.region_of[b];
+        }
+        if r == NONE {
+            r = self.neighbour(on, b, on.poses());
+        }
+        r
+    }
+
+    // The region of the same mesh in the pose nearest to that of bucket `b`, at most `steps` away.
+    fn neighbour(&self, on: &Onslaught, b: usize, steps: usize) -> usize {
+        let poses = on.poses();
+        let pose = on.bucket_pose(b);
+        for d in 1..(steps + 1) {
+            if d <= pose && self.region_of[b - d] != NONE {
+                return self.region_of[b - d];
             }
-            if r != NONE {
-                self.draws.push((b, r));
+            if pose + d < poses && self.region_of[b + d] != NONE {
+                return self.region_of[b + d];
             }
         }
+        NONE
     }
 
     // What was to be written to region `r` could not be: it holds nothing.
@@ -166,6 +216,7 @@ impl PoseCache {
         self.used[best] = self.frame;
         self.region_of[b] = best;
         self.skins.push((best, b));
+        self.spent[lod] += 1;
         true
     }
 
@@ -188,24 +239,12 @@ impl PoseCache {
         best
     }
 
-    // A region for a bucket whose class is full: its figure in the nearest pose, else its figure at the other level (near: the far mesh in the
-    // same pose), else whatever is nearest.
+    // A region for a bucket whose class is full and holds nothing of its figure: that at the other level, else whatever is nearest.
     fn stand_in(&mut self, on: &Onslaught, b: usize) -> usize {
         let mesh = on.bucket_mesh(b);
         let lod = mesh % LODS;
         let other = 1 - lod;
-        let twin = mesh - lod + other; // the same figure at the other level
-        let mut r = self.nearest(on, b, lod, mesh);
-        if r == NONE && lod == 0 {
-            let far = b + on.poses(); // the next mesh's bucket of the same pose
-            if self.region_of[far] != NONE || self.take(far, other) {
-                r = self.region_of[far];
-                self.used[r] = self.frame;
-            }
-        }
-        if r == NONE {
-            r = self.nearest(on, b, other, twin);
-        }
+        let mut r = self.nearest(on, b, other, mesh - lod + other);
         if r == NONE {
             r = self.nearest(on, b, lod, NONE);
         }

@@ -145,6 +145,7 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
             }
         }
     }
+    let mut first = vec![u32::MAX; points.len()]; // the first corner made at each point
     for f in faces.iter() {
         let n = corners(f);
         let flat = across(f).normalized();
@@ -175,6 +176,11 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
                 normal = normal.normalized();
             }
             ids[i] = m.add_vertex(skel, p[3] as usize, p[4] as usize, p[5] as f32 / 255.0, place(f[i]), normal, color, people::material(region));
+            let at = f[i] as usize;
+            if first[at] == u32::MAX {
+                first[at] = ids[i];
+            }
+            m.share(ids[i], first[at]);
         }
         for t in 2..n {
             m.indices.push(ids[0]);
