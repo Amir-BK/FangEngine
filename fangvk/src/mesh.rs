@@ -321,4 +321,10 @@ impl Puff {
     pub fn flame(at: Vec3, wide: f32, high: f32, much: f32, seed: f32) -> Puff {
         Puff { at: [at.x, at.y, at.z], wide: -wide.max(0.001), own: [high, seed % 997.0, 0.0], color: [255, 255, 255, unorm(much)] }
     }
+
+    // A soft camera-facing radial explosion flash (2 triangles, additive/glow blend like a flame).
+    pub fn flash(at: Vec3, radius: f32, color: Color, strength: f32) -> Puff {
+        let r = radius.max(0.001);
+        Puff { at: [at.x, at.y, at.z], wide: -r, own: [r, 0.0, 1.0], color: [color.r, color.g, color.b, unorm(strength)] }
+    }
 }

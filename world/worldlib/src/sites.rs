@@ -793,6 +793,7 @@ fn shed_walk(s: &HouseSpec, foot: f64, before: f64, rich: bool, doors: &Doors) -
     let door = Cut { floor: 0, door: true, front: true, along_i: true, lo: SHED_DOOR[0], hi: SHED_DOOR[1], t0: f1 - SHED_T, t1: f1, z0: floor, z1: floor + SHED_DOOR_H, side: 1 };
     h.cuts.push(door);
     h.cuts.push(Cut { floor: 0, door: false, front: false, along_i: true, lo: SHED_WINDOW[0], hi: SHED_WINDOW[1], t0: f1 - SHED_T, t1: f1, z0: floor + 28.0, z1: floor + 48.0, side: 1 });
+    h.build_columns();
     h.add_solid();
     // its door opens outwards: there is no room for a leaf inside
     let leaf = Block::new(door.hi, door.hi + 3.0, f1, f1 + door.hi - door.lo - 2.0, door.z0 + 0.5, door.z1 - 1.0);

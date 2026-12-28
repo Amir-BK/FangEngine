@@ -10,9 +10,8 @@ use survival::breaking;
 use crate::cars::Smashed;
 use crate::grove::{self, GroveTree, Shapes};
 use crate::obstacle::Obstacle;
-use crate::shapes::{beam, pt, SCALE};
+use crate::shapes::{beam, pt, quad_pts, tri_pts, SCALE};
 use crate::survive::{EventKind, Step, Survival};
-use crate::survive_loot::slab;
 use crate::world::World;
 
 const EACH: usize = 7; // pieces from one thing
@@ -31,11 +30,15 @@ struct Bit {
     vz: f64,
     turn: f32,
     spin: f32,
+    pitch: f32,
+    pitch_spin: f32,
+    roll: f32,
     long: f64,
     age: f64,
     green: bool,
     metal: bool,
     stone: u8, // 0: none; else a lump of plaster (1) or brick (2)
+    resting: bool,
 }
 
 // A tree, or a lamp's post, on its way down.
@@ -96,11 +99,15 @@ impl Debris {
                 vz: 30.0 + 90.0 * (r.next_f32() as f64),
                 turn: r.next_f32() * TWO_PI,
                 spin: (r.next_f32() - 0.5) * 16.0,
+                pitch: r.next_f32() * TWO_PI,
+                pitch_spin: (r.next_f32() - 0.5) * 14.0,
+                roll: r.next_f32() * TWO_PI,
                 long: if stone > 0 { 4.0 + 6.0 * (r.next_f32() as f64) } else if count < 4 { 3.0 + 5.0 * (r.next_f32() as f64) } else { 10.0 + 16.0 * (r.next_f32() as f64) },
                 age: 0.0,
                 green: green,
                 metal: breaking::is_metal(stuff),
                 stone: stone,
+                resting: false,
             };
             self.bits.push(b);
         }
@@ -203,13 +210,32 @@ impl Debris {
         for i in 0..self.bits.len() {
             let mut b = self.bits[i];
             b.age += dt;
-            let ground = world.footing(b.x, b.y) + 0.5;
-            if b.z > ground || b.vz > 0.0 {
+            if !b.resting {
+                let ground = world.footing(b.x, b.y) + 0.5;
                 b.vz -= GRAVITY * dt;
                 b.x += b.vx * dt;
                 b.y += b.vy * dt;
-                b.z = (b.z + b.vz * dt).max(ground);
+                b.z += b.vz * dt;
                 b.turn += b.spin * (dt as f32);
+                b.pitch += b.pitch_spin * (dt as f32);
+                if b.z <= ground && b.vz <= 0.0 {
+                    b.z = ground;
+                    if b.vz < -45.0 {
+                        b.vz = -b.vz * 0.32;
+                        b.vx *= 0.55;
+                        b.vy *= 0.55;
+                        b.spin *= 0.5;
+                        b.pitch_spin *= 0.5;
+                    } else {
+                        b.vx = 0.0;
+                        b.vy = 0.0;
+                        b.vz = 0.0;
+                        b.pitch = 0.0;
+                        b.pitch_spin = 0.0;
+                        b.spin = 0.0;
+                        b.resting = true;
+                    }
+                }
             }
             self.bits[i] = b;
         }
@@ -223,13 +249,53 @@ impl Debris {
     pub fn draw(&self, ox: f64, oy: f64, out: &mut Batch) {
         for i in 0..self.bits.len() {
             let b = self.bits[i];
+            let scale = ((LASTS - b.age) / 0.6).max(0.0).min(1.0);
+            if scale < 0.05 {
+                continue;
+            }
+            let (cy, sy) = (cos(b.turn) as f64, sin(b.turn) as f64);
+            let (cp, sp) = (cos(b.pitch) as f64, sin(b.pitch) as f64);
+            let (cr, sr) = (cos(b.roll) as f64, sin(b.roll) as f64);
+            let rot = |lx: f64, ly: f64, lz: f64| -> Vec3 {
+                // roll around x, pitch around y, yaw around z
+                let y1 = ly * cr - lz * sr;
+                let z1 = ly * sr + lz * cr;
+                let x2 = lx * cp + z1 * sp;
+                let z2 = -lx * sp + z1 * cp;
+                let x3 = x2 * cy - y1 * sy;
+                let y3 = x2 * sy + y1 * cy;
+                pt(b.x - ox + x3, b.z + z2, b.y - oy + y3)
+            };
             if b.stone > 0 {
                 let col = if b.stone == 2 { Color::rgb(142, 80, 62) } else { Color::rgb(186, 178, 162) };
-                slab(out, b.x - ox, b.y - oy, b.z, b.turn, 0.0, b.long, b.long * 0.7, 4.0, col);
+                let s = b.long * 0.55 * scale;
+                let v = [
+                    rot(-s, -0.7 * s, -0.4 * s),
+                    rot(s, -0.5 * s, -0.5 * s),
+                    rot(0.1 * s, 0.9 * s, -0.3 * s),
+                    rot(-0.2 * s, 0.0, 0.9 * s),
+                ];
+                let mid = (v[0] + v[1] + v[2] + v[3]) * 0.25;
+                for f in [(0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)] {
+                    tri_pts(out, v[f.0], v[f.1], v[f.2], mid, col);
+                }
                 continue;
             }
             let col = if b.metal { Color::rgb(96, 100, 106) } else if b.green { Color::rgb(70, 104, 52) } else { Color::rgb(170, 146, 112) };
-            slab(out, b.x - ox, b.y - oy, b.z, b.turn, 0.0, b.long, 4.0, 2.0, col);
+            let hl = b.long * 0.5 * scale;
+            let hw = 2.0 * scale;
+            let hh = 1.0 * scale;
+            let taper = 0.6;
+            let p = [
+                rot(-hl, -hw, 0.0), rot(hl, -hw * taper, 0.0), rot(hl, hw * taper, 0.0), rot(-hl, hw, 0.0),
+                rot(-hl, -hw, hh * 2.0), rot(hl, -hw * taper, hh * 2.0), rot(hl, hw * taper, hh * 2.0), rot(-hl, hw, hh * 2.0),
+            ];
+            let inside = pt(b.x - ox, b.z + hh, b.y - oy);
+            quad_pts(out, p[4], p[5], p[6], p[7], inside, col);
+            for k in 0..4 {
+                let k2 = (k + 1) % 4;
+                quad_pts(out, p[k], p[k2], p[k2 + 4], p[k + 4], inside, col);
+            }
         }
         for i in 0..self.felled.len() {
             felled(out, &self.felled[i], ox, oy);
@@ -276,11 +342,15 @@ impl Survival {
                     vz: 60.0 + 130.0 * (r.next_f32() as f64),
                     turn: r.next_f32() * TWO_PI,
                     spin: (r.next_f32() - 0.5) * 16.0,
+                    pitch: r.next_f32() * TWO_PI,
+                    pitch_spin: (r.next_f32() - 0.5) * 14.0,
+                    roll: r.next_f32() * TWO_PI,
                     long: 12.0 + 18.0 * (r.next_f32() as f64),
                     age: 0.0,
                     green: t.green,
                     metal: t.metal,
                     stone: 0,
+                    resting: false,
                 };
                 self.debris.bits.push(b);
             }

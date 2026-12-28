@@ -39,7 +39,8 @@ layout(location = 10) out float v_high;       // over its ground
 const vec2 CORNER[6] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
 
 void main() {
-    bool flame = in_at.w < 0.0;
+    bool is_flash = in_at.w < 0.0 && in_own.z > 0.5;
+    bool flame = in_at.w < 0.0 && !is_flash;
     float wide = abs(in_at.w);
     vec2 c = CORNER[gl_VertexIndex % 6];
     vec3 middle = in_at.xyz + (flame ? vec3(0.0, 0.4 * in_own.x, 0.0) : vec3(0.0));
@@ -50,7 +51,15 @@ void main() {
     vec3 up;
     vec3 world;
     float near;
-    if (flame) {
+    if (is_flash) {
+        right = cross(vec3(0.0, 1.0, 0.0), toward);
+        right = length(right) > 1.0e-3 ? normalize(right) : vec3(1.0, 0.0, 0.0);
+        up = cross(toward, right);
+        v_uv = c;
+        world = in_at.xyz + (right * c.x + up * c.y) * wide;
+        near = smoothstep(0.05, 0.15, far);
+        v_own = vec4(2.0, 0.0, 0.0, wide);
+    } else if (flame) {
         vec2 flat_to = length(to.xz) > 1.0e-4 ? normalize(to.xz) : vec2(0.0, 1.0);
         right = vec3(flat_to.y, 0.0, -flat_to.x);
         // (seen from above it leans back, or one would see little but its foot)
@@ -82,7 +91,7 @@ void main() {
     v_haze_by = lk_haze(vec3(1.0), rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w) - v_haze_add;
     v_lit = vec3(0.0);
     v_shade = vec3(0.0);
-    if (!flame) {
+    if (!flame && !is_flash) {
         vec3 w = vec3(middle.x + lk.origin.x, middle.y, middle.z + lk.origin.y);
         vec3 sun = lk_sun(l) * lk_cloud_shade(w, l) * 0.46;
         vec3 lamps = vec3(0.0);

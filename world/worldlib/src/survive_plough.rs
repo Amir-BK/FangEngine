@@ -288,6 +288,7 @@ impl Survival {
                 self.harm(world, Harmed::Block(i), *part, By::Blast);
             }
         }
+        world.begin_edits();
         if !things.is_empty() {
             self.harm(world, Harmed::Things(things, way), ALL, By::Blast);
         }
@@ -296,6 +297,7 @@ impl Survival {
                 self.event(EventKind::Breaks, o.x, o.y, at[2], breaking::TREE as f64);
             }
         }
+        world.flush_edits();
         if let Some((spec, z)) = roof {
             p.holed = p.went;
             if world.open_roof(&spec, RoofHole::new(&spec, nose[0], nose[1], way.0, way.1, if rotor { 70.0 } else { 120.0 }, if rotor { 45.0 } else { 62.0 })) {

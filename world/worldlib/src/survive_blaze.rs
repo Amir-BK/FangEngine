@@ -604,8 +604,10 @@ impl Survival {
         self.blaze_sparks(world, s.dt, wind, rain);
         self.blaze_catches(world, rain);
         self.blaze_falls(world, s.dt);
+        world.begin_edits();
         self.blaze_ends(world);
         self.blaze_trees(world, s.dt);
+        world.flush_edits();
         self.blaze_walls(world, s.dt);
         self.blaze_smoke(world, s.dt);
         self.blaze_forgets();

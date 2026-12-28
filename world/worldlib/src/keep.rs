@@ -140,7 +140,7 @@ fn wall_of(w: &mut SplitWhitespace) -> Option<WallHole> {
 }
 
 fn hole_of(w: &mut SplitWhitespace) -> Option<RoofHole> {
-    let h = RoofHole { lot_x: number(w)?, lot_y: number(w)?, a: number(w)?, f: number(w)?, ua: number(w)?, uf: number(w)?, long: number(w)?, wide: number(w)? };
+    let h = RoofHole::from_fields(number(w)?, number(w)?, number(w)?, number(w)?, number(w)?, number(w)?, number(w)?, number(w)?);
     if h.is_sound() { Some(h) } else { None }
 }
 
@@ -411,7 +411,7 @@ impl World {
             self.plan_again(r.lot_x, r.lot_y);
         }
         self.doors.list = doors;
-        self.doors.holes = walls;
+        self.doors.set_holes(walls);
         self.doors.roofs = open;
         self.doors.roofs.truncate(roofs::MOST);
         self.doors.wrecks = pieces;

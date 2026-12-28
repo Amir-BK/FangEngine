@@ -100,7 +100,28 @@ void flame() {
     out_color = vec4(col * a, a * mix(0.9, 0.55, heat));
 }
 
+// A soft camera-facing radial explosion flash: hot white core fading smoothly into a warm halo.
+void flash() {
+    float r2 = dot(v_uv, v_uv);
+    if (r2 >= 1.0) {
+        discard;
+    }
+    float core = exp(-r2 * 6.5);
+    float halo = pow(1.0 - r2, 2.4);
+    float a = v_color.a * clamp(core + 0.55 * halo, 0.0, 1.0);
+    if (a <= 0.003) {
+        discard;
+    }
+    vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.96), clamp(core * 1.4, 0.0, 1.0));
+    col = mix(lk_finish(v_haze_add / max(vec3(1.0) - v_haze_by, vec3(1.0e-3))), col, v_haze_by);
+    out_color = vec4(col * a, a * 0.45);
+}
+
 void main() {
+    if (v_own.x > 1.5) {
+        flash();
+        return;
+    }
     if (v_own.x > 0.5) {
         flame();
         return;

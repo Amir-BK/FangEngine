@@ -1117,6 +1117,79 @@ pub fn count_ajar(lots: &Vec<HouseSpec>, open: &Vec<HouseWalk>, doors: &Doors) -
     n
 }
 
+// Closed-house breach silhouette: merges touching/overlapping broken holes per wall face into one jagged dark polygon
+// offset slightly proud of the wall face (so it never z-fights with the facade) instead of per-cell black cuboids.
+fn draw_jagged_breaches(b: &mut Batch, fr: &Frame, pal: &Pal, spec: &HouseSpec, holes: &[housewalk::Cut]) {
+    let dark = pal.hex(0x222120);
+    let seed = (spec.lcx.floor() as i32).wrapping_mul(73856093) ^ (spec.lcy.floor() as i32).wrapping_mul(19349663);
+    b.mat = MAT_PLAIN;
+    for side in 0..4i32 {
+        let mut rects: Vec<(f64, f64, f64, f64, f64, bool)> = Vec::new();
+        for c in holes.iter() {
+            if c.side != side {
+                continue;
+            }
+            let v = if side == 0 || side == 2 { c.t0 } else { c.t1 };
+            rects.push((c.lo, c.hi, c.z0, c.z1, v, c.along_i));
+        }
+        if rects.is_empty() {
+            continue;
+        }
+        // Merge overlapping or touching rectangles on this wall face into clusters
+        let mut merged = true;
+        while merged {
+            merged = false;
+            let mut i = 0;
+            while i < rects.len() {
+                let mut j = i + 1;
+                while j < rects.len() {
+                    let (a, c) = (rects[i], rects[j]);
+                    if a.5 == c.5 && a.0 <= c.1 + 1.0 && c.0 <= a.1 + 1.0 && a.2 <= c.3 + 1.0 && c.2 <= a.3 + 1.0 {
+                        rects[i] = (a.0.min(c.0), a.1.max(c.1), a.2.min(c.2), a.3.max(c.3), a.4, a.5);
+                        rects.remove(j);
+                        merged = true;
+                    } else {
+                        j += 1;
+                    }
+                }
+                i += 1;
+            }
+        }
+        let out_dir = if side == 0 || side == 2 { -1.0 } else { 1.0 };
+        for (ci, &(u0, u1, z0, z1, v, along_i)) in rects.iter().enumerate() {
+            let (mu, mz) = ((u0 + u1) * 0.5, (z0 + z1) * 0.5);
+            let (hu, hz) = ((u1 - u0) * 0.5, (z1 - z0) * 0.5);
+            if hu < 0.5 || hz < 0.5 {
+                continue;
+            }
+            let vf = v + out_dir * 1.2;
+            let pt_at = |u: f64, pv: f64, z: f64| if along_i { fr.at(u, pv, z) } else { fr.at(pv, u, z) };
+            let center = pt_at(mu, vf, mz);
+            let inside = pt_at(mu, v - out_dir * 10.0, mz);
+            const N: usize = 12;
+            let mut rim = [Vec3::ZERO; N];
+            let mut base = [Vec3::ZERO; N];
+            for k in 0..N {
+                let ang = (k as f64 / N as f64) * 6.283185307179586;
+                let (ca, sa) = (fang::math::cos(ang as f32) as f64, fang::math::sin(ang as f32) as f64);
+                let norm = ca.abs().max(sa.abs()).max(0.001);
+                let h = worldgen::hash::hash2(seed ^ (side * 313 + ci as i32 * 97), k as i32, 913);
+                // Keep breach organic: slightly pull vertices inward along the perimeter box
+                let shrink = 0.72 + 0.28 * h;
+                let u = mu + (ca / norm) * hu * shrink;
+                let z = mz + (sa / norm) * hz * shrink;
+                rim[k] = pt_at(u, vf, z);
+                base[k] = pt_at(u, v + out_dir * 0.2, z);
+            }
+            for k in 0..N {
+                let k2 = (k + 1) % N;
+                crate::shapes::tri_pts(b, center, rim[k], rim[k2], inside, dark);
+                crate::shapes::quad_pts(b, base[k], base[k2], rim[k2], rim[k], inside, dark);
+            }
+        }
+    }
+}
+
 // A house a chunk draws: with rooms when the chunk is built that way (`inner`) and its plan fits it, closed otherwise.
 fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &HouseSpec, detail: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors, open: &mut Vec<HouseWalk>) {
     let worn;
@@ -1138,29 +1211,18 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
     add_house(b, ctx, pal, ox, oy, spec, true, detail, front); // doors and windows at any distance: a far chunk's house would grow them on approach
     // what is broken out of its walls is dark from there
     let fr = Frame { x: spec.lcx - ox, y: spec.lcy - oy, fx: spec.fx, fy: spec.fy };
-    if spec.civic != 0 {
-        let mut holes: Vec<housewalk::Cut> = Vec::new();
-        for n in 0..doors.holes.len() {
-            let h = &doors.holes[n];
-            if h.left <= 0.0 && h.lot_x == spec.lcx && h.lot_y == spec.lcy {
-                holes.push(h.cut);
-            }
+    let mut outer_holes: Vec<housewalk::Cut> = Vec::new();
+    for idx in doors.holes_for(spec.lcx, spec.lcy) {
+        let h = &doors.holes[idx.1];
+        if h.left <= 0.0 && h.cut.side >= 0 {
+            outer_holes.push(h.cut);
         }
-        crate::breakwall::cut_out(b, first, &fr, &holes);
     }
-    for n in 0..doors.holes.len() {
-        let h = &doors.holes[n];
-        let c = h.cut;
-        if h.left > 0.0 || c.side < 0 || h.lot_x != spec.lcx || h.lot_y != spec.lcy {
-            continue;
-        }
-        let v = if c.side == 0 || c.side == 2 { c.t0 } else { c.t1 };
-        b.mat = MAT_PLAIN;
-        if c.along_i {
-            fr.cuboid(b, c.lo, c.hi, v - 1.5, v + 1.5, c.z0, c.z1, pal.hex(0x252524));
-        } else {
-            fr.cuboid(b, v - 1.5, v + 1.5, c.lo, c.hi, c.z0, c.z1, pal.hex(0x252524));
-        }
+    if spec.civic != 0 && !outer_holes.is_empty() {
+        crate::breakwall::cut_out(b, first, &fr, &outer_holes);
+    }
+    if !outer_holes.is_empty() {
+        draw_jagged_breaches(b, &fr, pal, spec, &outer_holes);
     }
     if !doors.roofs.is_empty() {
         crate::roofcut::add(b, first, &fr, ctx, pal, spec, &doors.roofs, None, detail);

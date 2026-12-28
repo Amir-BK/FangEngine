@@ -24,7 +24,7 @@ pub const FALLS: u8 = 0; // it has given way, and nobody has been told
 pub const HEARD: u8 = 1; // it is on its way down
 pub const LANDED: u8 = 2; // it is down, and whom it hit has been hit
 
-const PULL: f64 = 327.0; // units a second faster in each: 9.81 m/s2
+pub(crate) const PULL: f64 = 327.0; // units a second faster in each: 9.81 m/s2
 pub(crate) const SKIRT: f64 = 0.8; // the rubble runs out so steeply round the walls, down to the ground
 const RUNS_OUT: f64 = 130.0; // and no farther than this
 const RISES: f64 = 0.3; // the heap begins to grow at this part of the fall
@@ -365,8 +365,9 @@ impl World {
         let (x, y) = town::house_centre(s);
         let own = self.drawn_by(s);
         let mut holes: Vec<Cut> = Vec::new();
-        for h in self.doors.holes.iter() {
-            if h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy {
+        for &(_k, idx) in self.doors.holes_for(s.lcx, s.lcy) {
+            let h = &self.doors.holes[idx];
+            if h.left <= 0.0 {
                 holes.push(h.cut);
             }
         }
@@ -398,6 +399,7 @@ impl World {
         if !self.may_raze(s) {
             return false;
         }
+        self.force_flush_edits();
         let mut e = self.own_edits();
         let mut r = self.ruin_of(s, stuff);
         // (how much of it had burnt: its parts that are black, of so many as it has)
