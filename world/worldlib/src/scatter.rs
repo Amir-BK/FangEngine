@@ -502,7 +502,7 @@ pub fn add_boulders(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], wn: &[
     let mat = b.mat;
     for (lx, ly, r, k) in crate::falls::bank_rocks(falls) {
         let (x, y) = ((cx as f64) * 1000.0 + lx, (cy as f64) * 1000.0 + ly);
-        draw_rock(b, pal, hn, obs, lx, ly, surf(hn, lx, ly), x, y, r, k, k * 7 + 3, detail);
+        draw_rock(b, pal, hn, obs, lx, ly, surf(hn, lx, ly) - r * 0.22, x, y, r, k, k * 7 + 3, detail);
     }
     for j in 0..10 {
         for i in 0..10 {
