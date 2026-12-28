@@ -227,6 +227,11 @@ pub struct World {
     made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
 }
 
+// A tree that the editor has set there is felled for good: a removal takes only what the seed has grown.
+pub(crate) fn unplace(e: &mut edits::Edits, x: f64, y: f64) {
+    e.places.retain(|p| p.kind != edits::TREE || (p.x - x).abs() > 0.01 || (p.y - y).abs() > 0.01);
+}
+
 impl World {
     pub fn new(names: &str) -> World {
         World::with_max(names, R_MAX)
@@ -576,6 +581,7 @@ impl World {
         let mut e = self.own_edits();
         for i in 0..at.len() {
             if at[i].2 == KIND_TRUNK {
+                unplace(&mut e, at[i].0, at[i].1);
                 e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
                 continue;
             }

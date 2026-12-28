@@ -995,6 +995,30 @@ fn untouched(c: &mut Check) {
     c.line(found.is_some() && !g.world.logs.any() && g.world.logs.stamp == stamp && g.kept().is_empty() && g.world.tree_near(found.map(|o| o.x).unwrap_or(0.0), found.map(|o| o.y).unwrap_or(0.0), 10.0).is_some(), "with no tree felled there is no log, and nothing to keep");
 }
 
+// A tree that the world's editor has set there stays down as well, also when its chunk is made again.
+fn placed(c: &mut Check) {
+    let mut g = game();
+    let (x, y) = (g.ch.x + 60.0, g.ch.y + 60.0);
+    let text = format!("world dead-signal organic\nplace tree leafy {} {}\n", x, y);
+    let e = match worldlib::editfile::parse(&text) {
+        Ok(e) => e,
+        Err(errors) => return c.line(false, &format!("the check's own edits ({})", errors[0])),
+    };
+    g.world.change_edits(e);
+    for _n in 0..90 {
+        quiet(&mut g, 0, 0);
+    }
+    let stood = trees(&g).into_iter().find(|o| (o.x - x).abs() < 1.0 && (o.y - y).abs() < 1.0);
+    let gone = stood.map(|o| {
+        let done = g.world.break_things(&vec![(o.x, o.y, KIND_TRUNK)]);
+        for _n in 0..90 {
+            quiet(&mut g, 0, 0);
+        }
+        (done, there(&g, &o))
+    });
+    c.line(gone == Some((true, false)), &format!("a tree set there by the editor is felled for good ({:?}: felled, there again)", gone));
+}
+
 pub fn run(c: &mut Check) {
     println!("timber:");
     let mut g = game();
@@ -1002,6 +1026,7 @@ pub fn run(c: &mut Check) {
     let mut g = game();
     slope(c, &mut g);
     untouched(c);
+    placed(c);
     hitting(c);
     cube(c);
     thin_wall(c);
