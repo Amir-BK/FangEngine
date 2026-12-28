@@ -383,6 +383,7 @@ impl World {
         for b in blocks {
             self.blocks.add(b);
         }
+        self.blocks.settle();
         for p in plans {
             // (what goes on a piece only on that one)
             let n = framing::stage_of(p.b.kind);

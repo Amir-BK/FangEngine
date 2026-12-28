@@ -292,8 +292,67 @@ Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `
 
 **Not there**
 
-- Roofs, stairs, upper floors and being indoors (F4). So it rains into a house of one's own, and a barrel fills in it.
+- Roofs, stairs, upper floors and being indoors: they came with F4, below.
 - Nobody climbs through a built window, neither the player nor zombies.
 - Bots do not use built doors.
 - Grass grows through a low floor.
 - Shared worlds (F5).
+
+## As built: slice F4 (27 December 2026)
+
+Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, roofs and where the next piece goes: `worldlib/src/storeys.rs`. Zombies' ways over several floors: `worldlib/src/cellways.rs`. Check: `survivalcheck storeys`.
+
+| Piece | Stages | Each costs | Bears | Hammering |
+|---|---|---|---|---|
+| Stairs, two tiles long | 1, in two halves | 2 wood, 4 nails a half | 12 a half | 1.6 s a half, heard at 240 |
+| Upper floor, flat roof | 1 | 3 wood, 6 nails, as any floor | 20 | 2.4 s, heard at 230 |
+| Pitched roof | shingles, metal | 3 wood 6 nails; 2 scrap 2 nails | 16, 16 | 2.6 s, 240 and 310 |
+
+- **Upper floors** lie on the tops of walls, 96 above the floor below. A tile may be two tiles from one that lies on a wall, no more. Three storeys may stand on the first floor. Walls upstairs stand on a floor, or go on from the wall under them, as beside the stairs. A flat roof is a floor that nobody has built on.
+- **Planning them.** One cannot look up far, so whoever looks up at all means the tops of the walls: the higher the look, the nearer the tile, down to over one's head. Upstairs the next tile and the next wall go where one looks, as below.
+- **Stairs** go up the way one looks. They are planned, brought to and dropped as one piece, and need four tiles in a row: one before them, two under them, and one where they come up. No floor may lie over them, and no wall may stand before or behind them, but a doorway may. The tile that one comes up on is planned with them, and hammered from their foot once they stand: two testers walked off the end of stairs that had none. Where nothing lies under that place, they are refused. Taken down, the upper half goes first.
+- **A pitched roof** takes its shape from the panels beside it: each corner is as high as it is far in from the roof's edge, 24 a tile and three tiles at most. So it slopes to all sides.
+- **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. Nobody takes down by hand what something else rests on: it says so.
+- **Indoors** is what lies under a roof or floor with walls all round: planks, doorways and window walls close a room, bare studs do not. Rooms joined by a stairwell are one. It is what `world.indoors` answers, so the torch, the camera and the rest take it as they do a town house. Rain stops at any roof, and a barrel under one does not fill.
+- **Zombies** come up the stairs and go down them. Where no way leads up to somebody, they beat down the walls and doorways that hold up the floor under them. In the check a walker is with somebody upstairs in 3 to 9 s through an open door, and in 25 s through a shut one; one brute needs 138 s to bring down a house without stairs.
+- **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns. A falling tree comes to lie on the slope of a roof or of stairs, and an aeroplane goes on through the stairs as through a wall.
+- **Sieges** (`destruction.md`, "Sieges"; Yoav, 2026-12-28) come to a house of one's own as to a town house, in arcade: they gather, try it, assault up to three times with lulls between. `worldlib/src/survive_ownsiege.rs`, check: `survivalcheck ownsiege`.
+  - One is at home in what was a room when the siege began: a wall that is broken does not end it, a floor and roof that are gone do.
+  - Who tries it goes to a door, window or wall that none has tried. An assault goes for the 2 to 4 cheapest places, at least a tile and a half apart, and for whatever stands open.
+  - In the check 14 assault a house of planks with its door shut at three places, and are in after 9 s. With somebody upstairs the first is up there after 11 s.
+  - Unlike at a town house those behind do not press, so the blows of a crowd count no more than one by one.
+- **Kept** as `block` lines, like the rest. Houses saved with F3 load as they were.
+
+**From play-testers who held a house at night** (these are faults of F3)
+
+- Bullets no longer reach who presses against the far side of a door or planks.
+- A blow that misses a zombie does not wear one's own house, nor the floor under one.
+- The screen says where the wall is that is being beaten: "the plank wall behind you".
+- A new wall goes into the gap one looks through, before an edge between two tiles.
+- With the camera close against one's back the guns go with the figure.
+- The camera no longer slips out through a built window behind one: it takes the hole for glass.
+- What cannot be done is now also said while one is planning, for instance "Something rests on it".
+
+**Otherwise than planned above**
+
+- Stairs bear 24 in all, not 16, as they are two pieces.
+- What has lost its support falls at once, without a warning or a delay (Yoav, 2026-12-28). The plan asks for no full simulation of collapse: this is the two-tile rule, asked again whenever a piece goes.
+
+**Not there**
+
+- The retractable rope ladder.
+- Gables: a pitched roof slopes to all sides. They come next, on their own, and by themselves at the two short ends of a rectangular house (Yoav, 2026-12-28). L-shaped houses keep the roof they have.
+- Railings: one can fall down a stairwell.
+- T at a window or wall plans boards or metal for that one, as in F3. Who wants to begin a new piece looks elsewhere first. A tester was confused by it.
+- Bots do not go upstairs in built houses.
+- Shared worlds (F5).
+
+### From the play-tests of these houses (2026-12-28)
+
+Six testers built, wrecked and defended them. What changed:
+
+- **A panel of the roof goes over the house first**, not beside it, while there is a tile free within two of where one looks. One beyond the walls can still be planned, and the screen says so: "it stands out beyond the walls". The check: `survivalcheck storeys`.
+- **What is against a plan** stands on a line of its own over it.
+- **A door of one's own** is worked from as far as any other when one looks at it. Whoever stands in it is told so.
+- **No daylight between the boards** of a wall or a door.
+- **The flames of a piece that comes down** fall with it and burn out on the ground within 5 s.

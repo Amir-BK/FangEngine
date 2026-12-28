@@ -6,16 +6,18 @@ use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 use survival::building::SIDE;
-use survival::framing::{self, DECK, DOORWAY, DOOR_HALF, DOOR_HIGH, FAR_SIDE, FLOOR, HEAD, HIGH, HUNG, BARRED, PLATED, POST, SILL, THIN, WALL, WINDOW_HALF};
+use survival::framing::{self, DECK, DOORWAY, DOOR_HALF, DOOR_HIGH, FAR_SIDE, FLIGHT, FLOOR, HEAD, HIGH, HUNG, BARRED, PLATED, POST, RISE, ROOF, SILL, THIN, TREADS, WALL, WINDOW_HALF};
 use survival::structure;
 
-use crate::blocks::{Blocks, Built};
+use crate::blocks::{Blocks, Built, EAST, NORTH, WEST};
 use crate::mats::{MAT_ENAMEL, MAT_WOOD};
-use crate::shapes::{pt, quad_pts};
+use crate::shapes::{pt, quad_pts, tri_pts};
+use crate::storeys;
 
 const HALF: f64 = SIDE * 0.5;
 const STUD: Color = Color { r: 196, g: 158, b: 106 };
 const WOODS: [Color; 4] = [Color { r: 158, g: 124, b: 84 }, Color { r: 146, g: 113, b: 75 }, Color { r: 168, g: 134, b: 93 }, Color { r: 137, g: 106, b: 71 }];
+const SHINGLES: [Color; 4] = [Color { r: 112, g: 84, b: 62 }, Color { r: 101, g: 76, b: 57 }, Color { r: 121, g: 92, b: 68 }, Color { r: 94, g: 70, b: 53 }];
 const STEEL: Color = Color { r: 126, g: 128, b: 130 };
 const RIB: Color = Color { r: 150, g: 152, b: 152 };
 const RUST: Color = Color { r: 118, g: 82, b: 58 };
@@ -71,6 +73,85 @@ impl Pen<'_> {
             self.slab(b, u, (1.0, THIN), (from + 0.25, from + high), col);
             self.slab(b, u, (-THIN, -1.0), (from + 0.25, from + high), col);
         }
+        self.backed(b, u, z);
+    }
+
+    // Behind boards that have gaps between them: no light comes through.
+    fn backed(&self, b: &mut Batch, u: (f64, f64), z: (f64, f64)) {
+        for side in [-1.0, 1.0] {
+            quad_pts(b, self.at(u.0, 0.0, z.0), self.at(u.1, 0.0, z.0), self.at(u.1, 0.0, z.1), self.at(u.0, 0.0, z.1), self.at((u.0 + u.1) * 0.5, side, (z.0 + z.1) * 0.5), shade(WOODS[3], 0.4));
+        }
+    }
+
+    // Half the stairs of a storey: treads that stand out a little, and boards under them down to the floor.
+    fn stairs(&self, b: &mut Batch, near: bool) {
+        let deep = self.p.foot - self.p.z;
+        // (a, c): along the way up, from where to where; across it all but the strings at the sides
+        let part = |a: f64, c: f64| -> ((f64, f64), (f64, f64)) {
+            let across = (-HALF + 1.0, HALF - 1.0);
+            match self.p.turn {
+                EAST => ((a, c), across),
+                NORTH => (across, (a, c)),
+                WEST => ((-c, -a), across),
+                _ => (across, (-c, -a)),
+            }
+        };
+        let (run, up) = (SIDE / (TREADS as f64), RISE / (TREADS as f64));
+        for k in 0..TREADS {
+            let (a, top) = (-HALF + run * (k as f64), up * ((k + 1) as f64));
+            let (u, v) = part(a, a + run);
+            self.slab(b, u, v, (deep, top - 1.4), shade(WOODS[if near { k % 3 } else { 0 }], 0.8));
+            if near {
+                let (u, v) = part((a - 1.2).max(-HALF), a + run);
+                self.slab(b, u, v, (top - 1.4, top), STUD);
+            }
+        }
+    }
+
+    // A panel of a pitched roof: its corners are as high as they are far in from the edge.
+    fn roof(&self, b: &mut Batch, metal: bool, near: bool) {
+        let high = storeys::corners(self.p);
+        let at = |s: f64, t: f64, down: f64| -> Vec3 {
+            let (u, v) = (-HALF + SIDE * s, -HALF + SIDE * t);
+            self.at(u, v, self.p.height(u, v) - self.p.z - down)
+        };
+        let inside = self.at(0.0, 0.0, -4.0);
+        let above = self.at(0.0, 0.0, 200.0);
+        // below: boards on rafters
+        b.mat = MAT_WOOD;
+        let c = [at(0.0, 0.0, 4.0), at(1.0, 0.0, 4.0), at(1.0, 1.0, 4.0), at(0.0, 1.0, 4.0)];
+        let folds = self.p.folds();
+        let under = shade(WOODS[1], 0.85 * self.worn);
+        for t in if folds { [[0, 1, 2], [0, 2, 3]] } else { [[1, 2, 3], [1, 3, 0]] } {
+            tri_pts(b, c[t[0]], c[t[1]], c[t[2]], above, under);
+        }
+        if near {
+            for u in [-HALF + 1.5, 0.0] {
+                let low = high.iter().fold(1.0e9, |a: f64, h| a.min(*h));
+                self.slab(b, (u, u + 2.5), (-HALF, HALF), ((low - 7.0).max(0.0), (low - 3.9).max(0.5)), shade(STUD, 0.8));
+            }
+        }
+        // the edge that is seen from the side
+        for (k, (u, v)) in [((-HALF, HALF), (-HALF - 1.0, -HALF + 0.6)), ((HALF - 0.6, HALF + 1.0), (-HALF, HALF)), ((-HALF, HALF), (HALF - 0.6, HALF + 1.0)), ((-HALF - 1.0, -HALF + 0.6), (-HALF, HALF))].iter().enumerate() {
+            if high[k] <= DECK && high[(k + 1) % 4] <= DECK {
+                self.slab(b, *u, *v, (-1.5, DECK - 0.2), shade(STUD, 0.92));
+            }
+        }
+        // above: shingles in rows, or sheets of metal with ribs
+        let rows = if near { 5 } else { 1 };
+        b.mat = if metal { MAT_ENAMEL } else { MAT_WOOD };
+        for k in 0..rows {
+            for m in 0..rows {
+                let f = |n: usize| (n as f64) / (rows as f64);
+                let q = [at(f(k), f(m), 0.0), at(f(k + 1), f(m), 0.0), at(f(k + 1), f(m + 1), 0.0), at(f(k), f(m + 1), 0.0)];
+                let n = ((self.p.x * 0.41 + self.p.y * 0.67).abs() as usize).wrapping_add(k * 5 + m * 3);
+                let col = if metal { if k % 2 == 0 { STEEL } else { RIB } } else { SHINGLES[n % 4] };
+                let col = shade(col, self.worn);
+                for t in if folds { [[0, 1, 2], [0, 2, 3]] } else { [[1, 2, 3], [1, 3, 0]] } {
+                    tri_pts(b, q[t[0]], q[t[1]], q[t[2]], inside, col);
+                }
+            }
+        }
     }
 
     // A sheet of ribbed metal on the face at v.0.
@@ -96,7 +177,7 @@ fn first_at(all: &Blocks, i: usize, x: f64, y: f64) -> bool {
     let e = HALF;
     for k in all.pick(x, x, y, y) {
         let o = &all.list[k];
-        if k >= i || !o.framed() || (framing::kind_of(o.kind) == FLOOR) != floor || (o.z - b.z).abs() > 1.0 {
+        if k >= i || !o.framed() || (framing::kind_of(o.kind) == FLOOR) != floor || (!floor && !framing::upright(framing::kind_of(o.kind))) || (o.z - b.z).abs() > 1.0 {
             continue;
         }
         let (u, v) = o.local(x, y);
@@ -111,7 +192,8 @@ fn first_at(all: &Blocks, i: usize, x: f64, y: f64) -> bool {
 pub fn draw(all: &Blocks, i: usize, ox: f64, oy: f64, near: bool, b: &mut Batch) {
     let p = &all.list[i];
     let mut posts = [false; 4];
-    let ends = if framing::kind_of(p.kind) == FLOOR { 4 } else { 2 };
+    let kind = framing::kind_of(p.kind);
+    let ends = if kind == FLOOR { 4 } else if framing::upright(kind) { 2 } else { 0 };
     for k in 0..ends {
         let (u, v) = corner(p, k);
         let (x, y) = p.world(u, v);
@@ -131,6 +213,14 @@ fn solid(p: &Built, posts: [bool; 4], ox: f64, oy: f64, near: bool, b: &mut Batc
     let pen = Pen { p: p, ox: ox, oy: oy, worn: 0.6 + 0.4 * p.left.max(0.0).min(1.0) };
     let deep = p.foot - p.z;
     b.mat = MAT_WOOD;
+    if kind == FLIGHT {
+        pen.stairs(b, near);
+        return;
+    }
+    if kind == ROOF {
+        pen.roof(b, count >= 2, near);
+        return;
+    }
     if kind == FLOOR {
         for k in 0..4 {
             if posts[k] && deep < -0.5 {
@@ -159,6 +249,10 @@ fn solid(p: &Built, posts: [bool; 4], ox: f64, oy: f64, near: bool, b: &mut Batc
         }
     }
     let within = (-HALF + POST, HALF - POST);
+    if p.over && deep > -0.5 {
+        // (up on a floor: what closes it to the wall below, where no floor is beside it)
+        pen.slab(b, (-HALF, HALF), (-THIN, THIN), (0.4 - DECK, 0.0), STUD);
+    }
     if kind == WALL {
         if near || count == 1 {
             pen.slab(b, within, (-1.0, 1.0), (0.0, 3.0), STUD);
@@ -224,6 +318,7 @@ fn leaf(p: &Built, t: f64, ox: f64, oy: f64, b: &mut Batch) {
         let part = long / 4.0;
         pen.slab(b, (part * (k as f64) + 0.15, part * ((k + 1) as f64) - 0.15), (-LEAF * 0.6, LEAF * 0.6), (0.6, DOOR_HIGH - 0.6), WOODS[(k * 3 + 1) % 4]);
     }
+    pen.backed(b, (0.15, long - 0.15), (0.6, DOOR_HIGH - 0.6));
     for z in [10.0, 58.0] {
         pen.slab(b, (1.0, long - 1.0), (-LEAF - 0.8, LEAF + 0.8), (z, z + 6.0), shade(STUD, 0.86));
     }

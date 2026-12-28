@@ -205,6 +205,7 @@ pub mod survive_blaze;
 pub mod survive_break;
 pub mod survive_collapse; // what a house that gives way does
 pub mod survive_course; // the course of a siege
+pub mod survive_ownsiege; // and of one of a house that the player has built
 pub mod crashing; // what a car runs into in a house
 pub mod survive_crash; // and what comes of it
 pub mod survive_harm; // what breaks without a blow of the player's
@@ -214,6 +215,7 @@ pub mod survive_craft;
 pub mod survive_camp; // what stands in the world of one's own making, and is used there
 pub mod survive_fortify;
 pub mod survive_raise;
+pub mod storeys;
 pub mod splinters; // and what is seen and heard of it when they do (felled.rs)
 pub mod survive_debris;
 pub mod survive_haunt;

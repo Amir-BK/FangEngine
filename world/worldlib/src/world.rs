@@ -229,6 +229,11 @@ pub struct World {
     made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
 }
 
+// A tree that the editor has set there is felled for good: a removal takes only what the seed has grown.
+pub(crate) fn unplace(e: &mut edits::Edits, x: f64, y: f64) {
+    e.places.retain(|p| p.kind != edits::TREE || (p.x - x).abs() > 0.01 || (p.y - y).abs() > 0.01);
+}
+
 impl World {
     pub fn new(names: &str) -> World {
         World::with_max(names, R_MAX)
@@ -606,6 +611,7 @@ impl World {
             }
             for i in 0..at.len() {
                 if at[i].2 == KIND_TRUNK {
+                    unplace(&mut self.edits, at[i].0, at[i].1);
                     self.edits.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
                     continue;
                 }
@@ -627,6 +633,7 @@ impl World {
         let mut e = self.own_edits();
         for i in 0..at.len() {
             if at[i].2 == KIND_TRUNK {
+                unplace(&mut e, at[i].0, at[i].1);
                 e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
                 continue;
             }
@@ -1629,7 +1636,7 @@ impl World {
             }
         }
         if self.blocks.any() {
-            let t = self.blocks.enter(p, q, grow).0;
+            let t = self.blocks.view(p, q, grow);
             way.free = way.free.min(t);
             way.tight = way.tight.min(t);
         }
@@ -1729,6 +1736,9 @@ impl World {
 
     // Is (x, y, z) indoors in an open house?
     pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
+        if self.blocks.indoors(x, y, z) {
+            return true; // (a room the player built: storeys.rs)
+        }
         if !self.houses {
             return false;
         }

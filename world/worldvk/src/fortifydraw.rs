@@ -56,7 +56,7 @@ fn entry(k: u8) -> (u8, &'static str, Stage) {
     if k < structure::KINDS {
         return (k, structure::name(k), structure::stage(k, 0));
     }
-    let kind = k - structure::KINDS;
+    let kind = framing::placed(k - structure::KINDS);
     (survive_raise::ASK + kind, framing::name(kind), framing::stage(kind, 0))
 }
 
@@ -146,13 +146,13 @@ pub fn draw_list(gpu: &mut Gpu, s: &Survival, win: &invwin::Window, inv: &invwin
 
 // With the bag shut: what T does at the opening before the player, over what the other keys do there; and why something could not be done.
 pub fn hint(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
-    if s.dead || s.building.on {
+    if s.dead {
         return;
     }
     if s.fort.notice_left > 0.0 {
         word(gpu, l, l.w / 2, base - (128.0 * l.u) as i32, s.fort.notice, AMBER, 1.0);
     }
-    if s.beset || s.search_progress().is_some() || s.bar_progress().is_some() {
+    if s.building.on || s.beset || s.search_progress().is_some() || s.bar_progress().is_some() {
         return;
     }
     if let Some(words) = s.fort_hint() {
