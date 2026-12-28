@@ -2,8 +2,8 @@
 // One for the whole mixer, however many sounds ring in it: each voice says how much of it goes in (Spot::wet), and the game says how much
 // of each kind of place is about (Land). It is worked out only while something rings in it, so that without it every sample is as it was.
 // Where the walls round the ear are known (Traced: rays have found what they give back), that takes the place of the house walls and the room made up here.
-// The rest is a feedback delay network, delay lines that feed one another through a matrix (Jot's design): eight long ones out of doors (Net), and sixteen
-// for what walls give back (Room), which need care: too few or too short lines ring at single tones, and that sounds like metal.
+// The rest is a feedback delay network, sixteen delay lines that feed one another through a matrix (Jot's design): one for what walls give back and one with
+// longer lines out of doors. Too few or too short lines ring at single tones, and that sounds like metal.
 
 use fang::math::{exp2, sin, TWO_PI};
 
@@ -62,21 +62,18 @@ const FADE: f32 = 0.18; // seconds from one look to the next
 
 const LINE: usize = 1 << 17; // samples: the longest echo is within 2.9 s
 const WAY: usize = 1 << 13; // samples: the longest line of the network and of the smearing
-const LINES: usize = 8;
-const OUT: [usize; LINES] = [1867, 2383, 2917, 3511, 4093, 4787, 5419, 6151]; // out of doors: samples of each line, with no common factor
 const MANY: usize = 16;
 // Between walls. All of them together are over half a second: that many tones lie so close that none is heard by itself.
 const IN: [usize; MANY] = [701, 787, 883, 991, 1117, 1249, 1409, 1579, 1777, 1987, 2237, 2503, 2819, 3163, 3557, 3989];
-const ROUND: f32 = 1921.8; // their mean
+const OUT: [usize; MANY] = [1301, 1439, 1601, 1777, 1973, 2179, 2423, 2687, 2971, 3307, 3659, 4057, 4507, 4999, 5557, 6151]; // out of doors
 // Signs, a bit for each line: such that neither side is a row of the matrix (it would play one line's copy by itself), and the two have nothing in common.
 const LEFT: u32 = 0x7888;
 const RIGHT: u32 = 0xC60A;
 const DRIFT: f32 = 7.0; // samples: each line grows and shrinks by this, slowly, so that no tone stays where it is
 const SPREAD: [[usize; 4]; 2] = [[61, 107, 173, 271], [67, 113, 167, 283]]; // what goes in is spread out first, left and right apart
 const ROUGH: [[usize; 4]; 2] = [[29, 67, 109, 173], [31, 61, 127, 163]]; // and a wall is not smooth: its echo is no copy of the sound
-const ROUGHLY: f32 = 0.5;
-const SMEAR: [usize; 4] = [347, 731, 1201, 1933]; // a slope is no wall: what comes back from it is spread out
-const SMEARED: f32 = 0.62;
+const SMEAR: [usize; 6] = [149, 263, 431, 677, 1013, 1499]; // a slope is no wall: what comes back from it is spread out
+const SMEARED: f32 = 0.5;
 const EASE: f32 = 0.35; // seconds in which the place changes round one who walks
 const STILL: f32 = 1.0e-6; // what is fainter than this is nothing
 const RINGS_ON: usize = 9 * RATE / BLOCK; // blocks without anything new after which all of it is over
@@ -135,56 +132,11 @@ fn through(hz: f32) -> f32 {
     1.0 - exp2(-LOG2_E * TWO_PI * hz / (RATE as f32))
 }
 
+// The dense rest: between walls or out of doors.
 struct Net {
-    of: [usize; LINES],
-    lines: Vec<Vec<f32>>,
-    low: [f32; LINES],
-    keep: [f32; LINES],
-    k: f32,
-}
-
-impl Net {
-    fn new(of: [usize; LINES]) -> Net {
-        Net { of: of, lines: vec![vec![0.0f32; WAY]; LINES], low: [0.0; LINES], keep: [0.0; LINES], k: 1.0 }
-    }
-
-    // `long`: seconds until it is 60 dB down; `damp`: Hz.
-    fn set(&mut self, long: f32, damp: f32) {
-        for i in 0..LINES {
-            self.keep[i] = exp2(-9.965784 * (self.of[i] as f32) / ((RATE as f32) * long.max(0.05)));
-        }
-        self.k = through(damp);
-    }
-
-    fn step(&mut self, at: usize, v: f32) -> (f32, f32) {
-        let mut o = [0.0f32; LINES];
-        let mut sum = 0.0f32;
-        for i in 0..LINES {
-            let x = self.lines[i][(at + WAY - self.of[i]) % WAY];
-            self.low[i] += (x - self.low[i]) * self.k;
-            // the lows ring for `long`, the highs are gone sooner
-            o[i] = self.keep[i] * (0.25 * x + 0.75 * self.low[i]);
-            sum += o[i];
-        }
-        let back = v - 0.25 * sum;
-        for i in 0..LINES {
-            self.lines[i][at % WAY] = o[i] + back;
-        }
-        (0.5 * (o[0] - o[2] + o[4] - o[6]), 0.5 * (o[1] - o[3] + o[5] - o[7]))
-    }
-
-    fn clear(&mut self) {
-        for l in self.lines.iter_mut() {
-            for v in l.iter_mut() {
-                *v = 0.0;
-            }
-        }
-        self.low = [0.0; LINES];
-    }
-}
-
-// The dense rest between walls. What goes in at 1 comes out about as loud on each side, however long it rings.
-struct Room {
+    of: [usize; MANY],
+    round: f32, // samples: `damp` is what one round of this length leaves,
+    adds: bool, // the longer it rings, the more it adds up to; else what goes in at 1 comes out about as loud on each side, however long
     lines: Vec<Vec<f32>>,
     low: [f32; MANY],
     keep: [f32; MANY],
@@ -197,17 +149,17 @@ struct Room {
     spread: [Smear; 2],
 }
 
-impl Room {
-    fn new(long: f32, damp: f32) -> Room {
+impl Net {
+    fn new(of: [usize; MANY], round: f32, adds: bool, long: f32, damp: f32) -> Net {
         let mut late = [0.0f32; MANY];
         let mut phase = [0.0f32; MANY];
         for i in 0..MANY {
-            late[i] = IN[i] as f32;
+            late[i] = of[i] as f32;
             phase[i] = ((i * 7) % MANY) as f32 / (MANY as f32);
         }
         let zero = [0.0f32; MANY];
-        let spread = [Smear::new(SPREAD[0], ROUGHLY), Smear::new(SPREAD[1], ROUGHLY)];
-        let mut r = Room { lines: vec![vec![0.0f32; WAY]; MANY], low: zero, keep: zero, high: zero, k: zero, late, more: zero, phase, put: 0.0, spread };
+        let spread = [Smear::new(&SPREAD[0], SMEARED), Smear::new(&SPREAD[1], SMEARED)];
+        let mut r = Net { of, round, adds, lines: vec![vec![0.0f32; WAY]; MANY], low: zero, keep: zero, high: zero, k: zero, late, more: zero, phase, put: 0.0, spread };
         r.set(long, damp);
         r
     }
@@ -217,14 +169,21 @@ impl Room {
         let long = long.max(0.05);
         for i in 0..MANY {
             // A long line is gone through less often: each round takes more, so that all of them fade alike, at every pitch.
-            let share = (IN[i] as f32) / 943.0;
-            self.keep[i] = exp2(-9.965784 * (IN[i] as f32) / ((RATE as f32) * long));
+            let share = (self.of[i] as f32) / self.round;
+            self.keep[i] = exp2(-9.965784 * (self.of[i] as f32) / ((RATE as f32) * long));
             self.high[i] = exp2(-2.0 * share);
             self.k[i] = through(damp / share.sqrt());
         }
         // what goes round adds up: the longer it rings, the less is put in
-        let g = exp2(-2.0 * 9.965784 * ROUND / ((RATE as f32) * long));
-        self.put = 0.5 * ((1.0 - g) / g).sqrt();
+        let mut mean = 0.0f32;
+        for i in 0..MANY {
+            mean += (self.of[i] as f32) / (MANY as f32);
+        }
+        let sum = |round: f32| -> f32 {
+            let g = exp2(-2.0 * 9.965784 * round / ((RATE as f32) * long));
+            g / (1.0 - g)
+        };
+        self.put = 0.5 * ((if self.adds { sum(self.round) } else { 1.0 }) / sum(mean)).sqrt();
     }
 
     // Once a block: where the lines drift to.
@@ -232,7 +191,7 @@ impl Room {
         for i in 0..MANY {
             let turns = 0.31 + 0.053 * (i as f32); // a second
             self.phase[i] = (self.phase[i] + turns * (BLOCK as f32) / (RATE as f32)).fract();
-            let to = (IN[i] as f32) + DRIFT * sin(self.phase[i] * TWO_PI);
+            let to = (self.of[i] as f32) + DRIFT * sin(self.phase[i] * TWO_PI);
             self.more[i] = (to - self.late[i]) / (BLOCK as f32);
         }
     }
@@ -288,14 +247,14 @@ impl Room {
 
 // Spreads a sharp sound out in time without colouring it.
 struct Smear {
-    of: [usize; 4],
+    of: Vec<usize>,
     by: f32,
     lines: Vec<Vec<f32>>,
 }
 
 impl Smear {
-    fn new(of: [usize; 4], by: f32) -> Smear {
-        Smear { of, by, lines: vec![vec![0.0f32; WAY]; 4] }
+    fn new(of: &[usize], by: f32) -> Smear {
+        Smear { of: of.to_vec(), by, lines: vec![vec![0.0f32; WAY]; of.len()] }
     }
 
     fn clear(&mut self) {
@@ -308,7 +267,7 @@ impl Smear {
 
     fn step(&mut self, at: usize, v: f32, more: usize) -> f32 {
         let mut x = v;
-        for i in 0..4 {
+        for i in 0..self.of.len() {
             let old = self.lines[i][(at + WAY - self.of[i] - more) % WAY];
             let new = x + self.by * old;
             self.lines[i][at % WAY] = new;
@@ -383,14 +342,14 @@ pub struct Echoes {
     smears: [Smear; 2],
     rough: [Smear; 2],
     out: Net,
-    room: Room,
+    room: Net,
     still: usize, // blocks since something came in
     set: [f32; 2],
 }
 
 impl Echoes {
     pub fn new() -> Echoes {
-        Echoes { walls: [NO_ECHO; 2], looks: 0, fade: 1.0, rings: [0.7, 4200.0], kinds: kinds(), now: [0.0; KINDS], line: vec![0.0f32; LINE], at: LINE, low: [[0.0; 4]; KINDS], smears: [Smear::new(SMEAR, SMEARED), Smear::new(SMEAR, SMEARED)], rough: [Smear::new(ROUGH[0], ROUGHLY), Smear::new(ROUGH[1], ROUGHLY)], out: Net::new(OUT), room: Room::new(0.7, 4200.0), still: RINGS_ON, set: [0.0; 2] }
+        Echoes { walls: [NO_ECHO; 2], looks: 0, fade: 1.0, rings: [0.7, 4200.0], kinds: kinds(), now: [0.0; KINDS], line: vec![0.0f32; LINE], at: LINE, low: [[0.0; 4]; KINDS], smears: [Smear::new(&SMEAR, SMEARED), Smear::new(&SMEAR, SMEARED)], rough: [Smear::new(&ROUGH[0], SMEARED), Smear::new(&ROUGH[1], SMEARED)], out: Net::new(OUT, 3891.0, true, 1.0, 2000.0), room: Net::new(IN, 943.0, false, 0.7, 4200.0), still: RINGS_ON, set: [0.0; 2] }
     }
 
     // Adds to `to` (BLOCK pairs) what comes back of `sent` in the place `land`. False: nothing rings.
@@ -458,6 +417,7 @@ impl Echoes {
             pass[k] = through(self.kinds[k].hz);
         }
         self.room.drift();
+        self.out.drift();
         for i in 0..BLOCK {
             let at = self.at;
             self.line[at % LINE] = sent[i];
