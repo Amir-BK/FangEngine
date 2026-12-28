@@ -1,10 +1,9 @@
-# Puts the planar figures together: body.py (bodies, hair, beards, the zombie), clothes.py and gear.py. Run by tools/planar-figures.sh.
-import os,sys,numpy as np, head as H, body as B, clothes as C, gear as G
+# Puts the planar figures together: body.py (bodies, hair, beards), clothes.py and gear.py; the dead: dead.py, made lighter by thin.py. Run by tools/planar-figures.sh.
+import os,sys,numpy as np, head as H, body as B, clothes as C, gear as G, dead as D, thin as X
 from body import only,join,shaven,show,table,COL
 here=os.path.dirname(os.path.abspath(__file__)); out=os.path.join(here,'..','..','build','shape'); os.makedirs(out,exist_ok=True)
 def everything():
-    B.rng.seed(7); m,w,z,T=B.man(),B.woman(),B.zombie(),{}
-    T['ZOMBIE']=z
+    B.rng.seed(7); m,w,T=B.man(),B.woman(),{}
     for who,F,V,hs in (('MAN',m,H.MAN,1.),('WOMAN',w,H.WOMAN,.955)):
         her=who=='WOMAN'
         for tag,n in (('base',''),('tee','_TEE'),('jeans','_JEANS')): T[who+n]=only(F,tag)
@@ -17,6 +16,14 @@ def everything():
         for n,f in G.HATS.items(): T['%s_%s'%(who,n)]=f(her)
     for n,f in G.PACKS.items(): T['PACK_'+n]=f()
     return T
+def corpse(i):
+    F=D.FIGURES[i](); return D.FIGURES[i].__name__.upper(),X.near(F),X.far(F)
+def dead():
+    from concurrent.futures import ProcessPoolExecutor
+    T={}
+    with ProcessPoolExecutor(6) as pool:
+        for n,a,b in pool.map(corpse,range(len(D.FIGURES))): T['DEAD_%s_NEAR'%n]=a; T['DEAD_%s_FAR'%n]=b
+    return T
 def export(T,path):
     o="// Made by tools/planar-figures.sh; do not edit. The planar figures and what they wear (planar.rs builds the meshes from it).\n// A point: x, y, z in 0.01 cm (rest pose, from the feet), bone, second bone, the second one's share of 255, blood, dirt.\n// A face: its corners (the last is the first again for a triangle), material (planar.rs), tone in hundredths.\n"
     open(path,'w',newline='\n').write(o+''.join(table(f,n) for n,f in T.items()))
@@ -28,13 +35,12 @@ LOOKS={ # for --picture: which tables make a figure
  'hiking':'MAN MAN_HOODIE MAN_JEANS MAN_STRAPS_JACKET MAN_BELT PACK_HIKING MAN_BEANIE MAN_TUCKED_SHORT','tactical':'WOMAN WOMAN_JACKET WOMAN_VEST WOMAN_JEANS WOMAN_STRAPS_VEST PACK_TACTICAL WOMAN_BEANIE WOMAN_TUCKED_BUN'}
 def draw(name,faces):
     os.chdir(here); F=B.Fig(); F.f=faces
-    if name=='zombie': COL.update(skin=(142,152,132),hand=(142,152,132),lip=(120,66,62),white=(206,204,172),iris=(70,52,40),dark=(46,30,28),hair=(82,66,52),top=(134,132,126),jeans=(82,92,108),boot=(90,68,50),sole=(54,42,34),lace=(60,48,40))
-    show(F,name,name!='zombie')
+    show(F,name)
 if __name__=='__main__':
-    T=everything(); export(T,os.path.join(here,'..','..','world','worldlib','src','planardata.rs'))
+    T=everything(); T.update(dead()); export(T,os.path.join(here,'..','..','world','worldlib','src','planardata.rs'))
     for n,f in T.items(): print('%-22s %5d faces'%(n,len(f.f)))
     if '--picture' in sys.argv:
-        k=sys.argv.index('--picture'); names=sys.argv[k+1:] or list(LOOKS)+['zombie']
-        jobs=[(n,None if n=='zombie' else shaven(join(*(T[p] for p in LOOKS[n].split())))) for n in names]
+        k=sys.argv.index('--picture'); names=sys.argv[k+1:] or list(LOOKS)
+        jobs=[(n,shaven(join(*(T[p] for p in LOOKS[n].split())))) for n in names]
         from concurrent.futures import ProcessPoolExecutor
-        with ProcessPoolExecutor(4) as pool: list(pool.map(draw,[n for n,_ in jobs],[(T['ZOMBIE'] if f is None else f).f for _,f in jobs]))
+        with ProcessPoolExecutor(4) as pool: list(pool.map(draw,[n for n,_ in jobs],[f.f for _,f in jobs]))

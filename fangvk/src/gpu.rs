@@ -337,8 +337,8 @@ pub struct Gpu {
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
-    horde_poses: usize,      // pose regions in the horde buffer (per frame slot when 2 frames in flight)
-    horde_pose_bytes: usize, // size of one region
+    horde_at: Vec<usize>,    // where each pose region starts in the horde buffer's pose section (per frame slot when 2 frames in flight)
+    horde_room: Vec<usize>,  // and its size in bytes
     horde_pose_stride: usize, // distance between slot 0 and slot 1 pose sections (0 when 1 active frame)
     horde_inst_base: usize,  // where the instances start in the buffer
     horde_inst_cap: usize,   // how many instances fit per frame slot
@@ -599,8 +599,8 @@ impl Gpu {
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
-            horde_poses: 0,
-            horde_pose_bytes: 0,
+            horde_at: Vec::new(),
+            horde_room: Vec::new(),
             horde_pose_stride: 0,
             horde_inst_base: 0,
             horde_inst_cap: 0,
@@ -4162,15 +4162,35 @@ impl Gpu {
     // vertices (a posed mesh, see horde_set_pose) and room for `instances` instances per frame, all in one persistently mapped
     // buffer. Nothing is allocated per frame. Asking again for no more than what is reserved does nothing.
     pub fn horde_reserve(&mut self, poses: usize, verts_per_pose: usize, instances: usize) -> Result<(), String> {
+        self.horde_reserve_classes(&[(poses, verts_per_pose)], instances)
+    }
+
+    // The same with regions of more than one size: `(count, verts_per_pose)` for each class. The regions are numbered through the classes in
+    // the order given.
+    pub fn horde_reserve_classes(&mut self, classes: &[(usize, usize)], instances: usize) -> Result<(), String> {
+        let mut at: Vec<usize> = Vec::new();
+        let mut room: Vec<usize> = Vec::new();
+        let mut pose_stride = 0;
+        for c in 0..classes.len() {
+            let pose_bytes = (classes[c].1 * VERTEX_BYTES + 15) & !15usize;
+            for _k in 0..classes[c].0 {
+                at.push(pose_stride);
+                room.push(pose_bytes);
+                pose_stride += pose_bytes;
+            }
+        }
+        let poses = at.len();
         if self.horde_buf != 0 {
-            if poses <= self.horde_poses && verts_per_pose * VERTEX_BYTES <= self.horde_pose_bytes && instances <= self.horde_inst_cap {
+            let mut fits = poses <= self.horde_at.len() && instances <= self.horde_inst_cap;
+            for i in 0..poses {
+                fits = fits && room[i] <= self.horde_room[i];
+            }
+            if fits {
                 return Ok(());
             }
             return Err("the instancing buffer is already reserved, with less room than asked for".to_string());
         }
         let frames = self.active_frames();
-        let pose_bytes = (verts_per_pose * VERTEX_BYTES + 15) & !15usize;
-        let pose_stride = poses * pose_bytes;
         let base = frames * pose_stride;
         let total = base + frames * instances * INSTANCE_BYTES;
         if total == 0 {
@@ -4180,8 +4200,8 @@ impl Gpu {
         self.horde_buf = b;
         self.horde_mem = m;
         self.horde_ptr = self.map(m)?;
-        self.horde_poses = poses;
-        self.horde_pose_bytes = pose_bytes;
+        self.horde_at = at;
+        self.horde_room = room;
         self.horde_pose_stride = if frames == FRAMES { pose_stride } else { 0 };
         self.horde_inst_base = base;
         self.horde_inst_cap = instances;
@@ -4198,7 +4218,7 @@ impl Gpu {
     // may be reading its buffer, has been waited for by then). False if the vertices do not fit the region.
     pub fn horde_set_pose(&mut self, slot: usize, verts: &[Vertex]) -> bool {
         let bytes = verts.len() * VERTEX_BYTES;
-        if self.horde_buf == 0 || slot >= self.horde_poses || bytes > self.horde_pose_bytes {
+        if self.horde_buf == 0 || slot >= self.horde_at.len() || bytes > self.horde_room[slot] {
             return false;
         }
         let fslot = self.frame_slot;
@@ -4210,7 +4230,7 @@ impl Gpu {
                     r2 = d;
                 }
             }
-            let dst = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+            let dst = fslot * self.horde_pose_stride + self.horde_at[slot];
             // SAFETY: the region [dst, dst + bytes) is inside the mapping and `verts` has `bytes` bytes
             unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
         }
@@ -4223,7 +4243,7 @@ impl Gpu {
             let other = 1 - fslot;
             if !self.submitted[other] {
                 if !verts.is_empty() {
-                    let dst = other * self.horde_pose_stride + slot * self.horde_pose_bytes;
+                    let dst = other * self.horde_pose_stride + self.horde_at[slot];
                     // SAFETY: the other slot is idle and inside the mapping
                     unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
                 }
@@ -4250,7 +4270,7 @@ impl Gpu {
 
     // horde_draw with the pipeline that reads the instances: the plain crowd's, or the look's dressed one.
     fn horde_draw_as(&mut self, slot: usize, inst: &[HordeInstance], which: u32) -> bool {
-        if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_poses || inst.is_empty() {
+        if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_at.len() || inst.is_empty() {
             return false;
         }
         let verts = self.horde_verts[slot];
@@ -4262,7 +4282,7 @@ impl Gpu {
             return false;
         }
         let fslot = self.frame_slot;
-        let pose_off = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+        let pose_off = fslot * self.horde_pose_stride + self.horde_at[slot];
         if self.active_frames() == FRAMES && self.horde_pose_slot_gen[fslot][slot] != self.horde_pose_gen[slot] {
             let cache = &self.horde_pose_cache[slot];
             if !cache.is_empty() {

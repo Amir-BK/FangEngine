@@ -136,11 +136,12 @@ pub struct SoftVert {
 pub struct SoftMesh {
     pub verts: Vec<SoftVert>,
     pub indices: Vec<u32>, // three for each triangle
+    pub same: Vec<u32>,    // for each vertex the first one in its place on its bones (share), itself if there is none: posed once for all
 }
 
 impl SoftMesh {
     pub fn new() -> SoftMesh {
-        SoftMesh { verts: Vec::new(), indices: Vec::new() }
+        SoftMesh { verts: Vec::new(), indices: Vec::new(), same: Vec::new() }
     }
 
     // A vertex at `bind` with the normal `normal` (both in the skeleton's rest pose) on bones `a` and `b`.
@@ -150,7 +151,16 @@ impl SoftMesh {
         let at = [ia.transform_point(bind), ib.transform_point(bind)];
         let n = [ia.transform_dir(normal).normalized(), ib.transform_dir(normal).normalized()];
         self.verts.push(SoftVert { at: at, normal: n, bone: [a as u32, b as u32], weight: weight, color: color, mat: mat });
-        (self.verts.len() - 1) as u32
+        let id = (self.verts.len() - 1) as u32;
+        self.same.push(id);
+        id
+    }
+
+    // Vertex `id` is where the earlier vertex `first` is, on the same bones: only its normal and its colour are its own.
+    pub fn share(&mut self, id: u32, first: u32) {
+        if first < id && (id as usize) < self.same.len() {
+            self.same[id as usize] = first;
+        }
     }
 
     pub fn triangle_count(&self) -> usize {
