@@ -1,5 +1,5 @@
 // statuepark - the way up to the sword memorial (worldgen::places::Park): the gate, the avenue, the water, the ruined walls and the hall of the flame,
-// on five terraces, and the stairs between them. The statue is memorial.rs's; the hall and the mound statuepark_hall.rs, the figures statuepark_figures.rs.
+// on five terraces. The stairs between them are statuepark_stairs.rs's, the trees statuepark_trees.rs's. The statue is memorial.rs's; the hall and the mound statuepark_hall.rs, the figures statuepark_figures.rs.
 // Everything is in the park's frame: a from the statue down to the gate, o to its left, z the height over the sea.
 
 use fang::batch::MAT_PLAIN;
@@ -11,15 +11,12 @@ use worldgen::places::Park;
 use crate::landmarks::Patch;
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE, KIND_STAND};
 use crate::shapes::{jit, pt, quad_pts, tri_pts};
+use crate::statuepark_stairs::floors;
 use crate::town::{clip_chunk, mark_poly};
 
 pub const STAIR: f64 = 300.0; // half the width of the stairs
 const WAY: f64 = 200.0; // half the width of the paved way
 pub const PAVE: f64 = 2.5; // paving lies so far over the ground: feet sink less than one sees
-const TREAD: f64 = 30.0;
-const RISE: [f64; 2] = [2.5, 6.5]; // a tread over the slope, at its upper and lower edge: no foot is farther than that from what one sees
-// The flights, as far as the ground slopes: from the mound's to the gate's.
-pub const FLIGHTS: [[f64; 2]; 5] = [[1090.0, 1860.0], [2990.0, 3500.0], [5440.0, 5980.0], [6440.0, 6920.0], [7800.0, 8260.0]];
 pub const POOL: [f64; 3] = [3770.0, 5170.0, 150.0]; // from, to, half as wide
 pub const BASIN: [f64; 2] = [6180.0, 170.0]; // the square's round basin: where, its radius
 pub const GATE_A: f64 = 8925.0;
@@ -31,7 +28,7 @@ pub fn add(p: &mut Patch, park: &Park) {
         return;
     }
     paving(p, park);
-    stairs(p, park);
+    crate::statuepark_stairs::add(p, park);
     gate(p, park);
     avenue(p, park);
     square(p, park);
@@ -276,7 +273,7 @@ pub fn pave(p: &mut Patch, park: &Park, a0: f64, a1: f64, o0: f64, o1: f64, size
     let size = if p.detail { size } else { size * 2.0 };
     let (na, no) = (((a1 - a0) / size).ceil().max(1.0) as i32, ((o1 - o0) / size).ceil().max(1.0) as i32);
     let (da, dobj) = ((a1 - a0) / (na as f64), (o1 - o0) / (no as f64));
-    let joint = if p.detail { 3.0 } else { 0.0 };
+    let joint = if p.detail { 1.6 } else { 0.0 };
     for i in 0..na {
         for j in 0..no {
             let (s0, t0) = (a0 + da * (i as f64), o0 + dobj * (j as f64));
@@ -297,77 +294,24 @@ fn paving(p: &mut Patch, park: &Park) {
     let red = pal.hex(0x90776a);
     let dark = pal.hex(0x827e74);
     p.b.mat = MAT_CONCRETE;
-    // the way between the flights
-    pave(p, park, 8260.0, 8875.0, -WAY, WAY, 200.0, slab, 1);
-    pave(p, park, 6920.0, 7800.0, -WAY, WAY, 200.0, slab, 2);
+    // Between the flights, each of which lays a floor of its own at its top and its foot.
+    let f = [floors(park, 0), floors(park, 1), floors(park, 2), floors(park, 3), floors(park, 4)];
+    pave(p, park, f[4][1], 8875.0, -WAY, WAY, 200.0, slab, 1);
+    pave(p, park, f[3][1], f[4][0], -WAY, WAY, 200.0, slab, 2);
     // the gate's court and the bays for three cars
     pave(p, park, 8400.0, 8760.0, 480.0, 900.0, 140.0, dark, 3);
     pave(p, park, 8470.0, 8700.0, WAY, 480.0, 140.0, slab, 4);
     // the square
-    pave(p, park, 5980.0, 6440.0, -640.0, 640.0, 160.0, red, 5);
+    pave(p, park, f[2][1], f[3][0], -640.0, 640.0, 160.0, red, 5);
     // round the pool, the pairs' walk and the banner's
-    pave(p, park, 3500.0, POOL[0] - 20.0, -720.0, 720.0, 180.0, slab, 6);
-    pave(p, park, POOL[1] + 20.0, 5440.0, -720.0, 720.0, 180.0, slab, 7);
+    pave(p, park, f[1][1], POOL[0] - 20.0, -720.0, 720.0, 180.0, slab, 6);
+    pave(p, park, POOL[1] + 20.0, f[2][0], -720.0, 720.0, 180.0, slab, 7);
     for s in [-1.0f64, 1.0] {
         pave(p, park, POOL[0] - 20.0, POOL[1] + 20.0, (s * 175.0).min(s * 430.0), (s * 175.0).max(s * 430.0), 180.0, slab, 8);
         pave(p, park, POOL[0] - 20.0, POOL[1] + 20.0, (s * 430.0).min(s * 720.0), (s * 430.0).max(s * 720.0), 240.0, dark, 9);
     }
     // before the hall and round it
-    pave(p, park, 1860.0, 2990.0, -520.0, 520.0, 170.0, red, 10);
-}
-
-// Every flight: thin treads on the slope, and a stone cheek at each side.
-fn stairs(p: &mut Patch, park: &Park) {
-    let pal = p.pal;
-    let top = pal.hex(0xb4afa2);
-    let riser = pal.hex(0x8b867b);
-    let stone = pal.hex(0x8e675a);
-    for k in 0..FLIGHTS.len() {
-        let [from, to] = FLIGHTS[k];
-        if !close(p, park, (from + to) * 0.5, 0.0, 700.0) {
-            continue;
-        }
-        p.b.mat = MAT_CONCRETE;
-        let n = ((to - from) / TREAD).round() as i32;
-        let d = (to - from) / (n as f64);
-        for i in 0..n {
-            let (a0, a1) = (from + d * (i as f64), from + d * ((i + 1) as f64));
-            let steep = (profile(park, a0) - profile(park, a1)).abs() > 2.0;
-            if !p.detail {
-                // from afar a flight is one ramp
-                if i % 3 == 0 {
-                    drape(p, park, a0, (a0 + 3.0 * d).min(to), -STAIR, STAIR, [PAVE, PAVE], top);
-                }
-                continue;
-            }
-            let lift = if steep { RISE } else { [PAVE, PAVE] };
-            drape(p, park, a0, a1, -STAIR, STAIR, lift, top.scaled((1.0 + 0.05 * jit(21, i as u32)) as f32));
-            // the riser down to the next tread
-            for c in 0..8 {
-                let (o0, o1) = (-STAIR + STAIR * (c as f64) / 4.0, -STAIR + STAIR * ((c + 1) as f64) / 4.0);
-                let (q, r) = (park.at.at(a1, o0), park.at.at(a1, o1));
-                if steep && p.holds((q.0 + r.0) * 0.5, (q.1 + r.1) * 0.5) {
-                    let (u, w) = (p.ground(q.0, q.1), p.ground(r.0, r.1));
-                    face(p, park, [[a1, o0, u + 0.5], [a1, o1, w + 0.5], [a1, o1, w + RISE[1]], [a1, o0, u + RISE[1]]], [a1 - 50.0, o0, u], riser);
-                }
-            }
-        }
-        // (the ruined walls line the flight from the square down to the pool)
-        if k == 2 {
-            continue;
-        }
-        p.b.mat = MAT_ROCK;
-        let n = ((to - from) / 90.0).ceil() as i32;
-        let d = (to - from) / (n as f64);
-        for i in 0..n {
-            let (a0, a1) = (from + d * (i as f64), from + d * ((i + 1) as f64));
-            let (u, w) = (profile(park, a0), profile(park, a1));
-            for s in [-1.0, 1.0] {
-                let o = s * (STAIR + 20.0);
-                wall(p, park, [a0, o], [a1, o], 18.0, u.min(w) - 30.0, [u + 22.0, w + 22.0], stone, true);
-            }
-        }
-    }
+    pave(p, park, f[0][1], f[1][0], -520.0, 520.0, 170.0, red, 10);
 }
 
 // ---------------------------------------------------------------- the gate
@@ -681,13 +625,12 @@ fn banner(p: &mut Patch, park: &Park) {
 
 // ---------------------------------------------------------------- the trees
 
-// A slim poplar: the trunk and one tall body of leaves. The towns' trees would not stand in a row, and these are planted.
-fn poplar(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, seed: u32) {
+// A slim poplar without the richer look: the trunk and one tall body of leaves.
+fn poplar(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, high: f64, seed: u32) {
     if !holds(p, park, a, o) {
         return;
     }
     let pal = p.pal;
-    let high = 430.0 + 55.0 * jit(seed, 1);
     let wide = 44.0 + 6.0 * jit(seed, 2);
     let leaf = pal.hex(0x55672f).scaled((1.0 + 0.16 * jit(seed, 3)) as f32);
     let (x, y) = park.at.at(a, o);
@@ -728,30 +671,10 @@ fn poplar(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, seed: u32) {
 }
 
 fn poplars(p: &mut Patch, park: &Park) {
-    let t = &park.terraces;
-    // rows: from, to, how far apart, how far from the axis, the terrace
-    let rows: [(f64, f64, f64, f64, usize); 7] = [
-        (6990.0, 7730.0, 148.0, 310.0, 3),
-        (6990.0, 7730.0, 148.0, 450.0, 3),
-        (8330.0, 8730.0, 200.0, 1100.0, 4),
-        (3600.0, 5360.0, 220.0, 980.0, 1),
-        (1900.0, 2900.0, 200.0, 820.0, 0),
-        (6010.0, 6370.0, 180.0, 800.0, 2),
-        (7010.0, 7670.0, 220.0, 1100.0, 3),
-    ];
-    for k in 0..rows.len() {
-        let (from, to, gap, o, on) = rows[k];
-        let n = ((to - from) / gap).round() as i32;
-        for i in 0..n + 1 {
-            let a = from + (to - from) * (i as f64) / (n as f64);
-            for s in [-1.0f64, 1.0] {
-                let seed = (k as u32) * 100 + (i as u32) * 2 + if s > 0.0 { 1 } else { 0 };
-                // one here and there has died
-                if jit(77, seed) > 0.9 {
-                    continue;
-                }
-                poplar(p, park, a, s * o, t[on].z, seed);
-            }
-        }
+    if p.pal.forest {
+        return; // (real ones: statuepark_trees.rs)
+    }
+    for t in crate::statuepark_trees::all(park).iter() {
+        poplar(p, park, t.a, t.o, t.z, t.high * 0.8, t.seed);
     }
 }

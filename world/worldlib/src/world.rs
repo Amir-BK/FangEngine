@@ -1937,6 +1937,12 @@ impl World {
             Some(i) => {
                 let c = &self.slots[i];
                 let (lx, ly) = (gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0);
+                if c.ways.len() > 0 {
+                    // the park's stairs are laid without the mesh
+                    if let Some(z) = crate::statuepark_stairs::level(&c.ways, gx, gy) {
+                        return (z, 0.0);
+                    }
+                }
                 let (base, lift) = base_of(&c.hn, &c.rn, &c.lift, lx, ly);
                 if c.falls.len() > 0 {
                     // a fall's ledge is rock like the ground: exactly, for the bed under it is too steep for the cells of `lift`
