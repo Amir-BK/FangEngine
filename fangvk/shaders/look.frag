@@ -176,6 +176,14 @@ void main() {
 #else
     int packed_mat = int(v_mat + 0.5);
     int mat = packed_mat & 127;
+    bool skin = mat >= 87 && mat <= 90;
+    bool aircraft = skin && mat >= 89;
+    if (skin) {
+        int rgb = packed_mat >> 7;
+        col = lk_linear(vec3(rgb >> 11, (rgb >> 5) & 63, rgb & 31) / vec3(31.0, 63.0, 31.0));
+        mat = (mat == 88 || mat == 90) ? CARGLASS : CARPAINT;
+        packed_mat = mat;
+    }
     int grain = (packed_mat >> 7) & 255; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
 #ifdef WALLS
     rm_kept = 0.5 * float(packed_mat >> 15);
@@ -184,6 +192,10 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#endif
+#if defined(PLANTS) || defined(LEAVES)
+    const bool skin = false;
+    const bool aircraft = false;
 #endif
     // the walls, floors and ceilings of rooms have numbers that mean ground, bark and earth outdoors: nothing below is to take them for that
     int finish = 0;
@@ -478,6 +490,46 @@ void main() {
         mirror = 0.12 + 0.75 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
         spec = 1.6;
         gloss = 220.0;
+    } else if (skin) {
+        // Metres from the vehicle origin. The pattern moves with the body
+        // through steering, parking, flight and floating-origin changes.
+        vec3 p = aircraft ? (v_color - vec3(32,16,16)) * vec3(0.30,0.20,0.5)
+                          : (v_color - vec3(32,0,16)) * vec3(0.09,0.075,0.09);
+        vec2 q = vec2(p.x + 0.71*p.z, p.y + 0.31*p.z - 0.23*p.x);
+        vec2 crossGrain = vec2(p.z - 0.61*p.x, p.y - 0.45*p.z + 0.24*p.x);
+        float warp = lk_noise(crossGrain,8.0)-0.5;
+        q += warp*0.038;
+        float grazing = 1.0 - max(0.0,dot(-view,n));
+        float closeUp = seen(0.016, pixel);
+        float fleck = (lk_noise(q,64.0)-0.5)*closeUp;
+        float mottling = lk_noise(q,4.0) - 0.5;
+        float streak = (lk_noise(vec2(q.x, p.y*0.24 + warp*0.06),16.0) - 0.5) * (1.0-abs(n.y));
+        float dirt = clamp(0.38 + mottling*0.54 + fleck*0.69 + warp*0.53 + streak*0.32,0.0,1.0);
+        if (mat == CARGLASS) {
+            col *= aircraft ? 0.44 : 0.27;
+            col += vec3(0.047,0.044,0.038) * dirt*dirt;
+            mirror = (0.16 + 0.54*pow(grazing,3.0)) * (1.0 - 0.58*dirt);
+            gloss = 140.0;
+            spec = 0.85;
+#ifdef SAMPLE_MASK
+            if (!aircraft) gl_SampleMask[0] = 0x77;
+#endif
+        } else {
+            // Spray thrown behind the wheels, scabs at the sills, oxidised
+            // paint and long rain tracks beneath the window seals.
+            float sill = aircraft ? -0.55 : 0.49;
+            float wetline = sill + 0.31*mottling + 0.22*fleck + 0.11*streak;
+            float grime = 1.0 - smoothstep(wetline-0.12, wetline+0.31, p.y);
+            float chips = smoothstep(0.70,0.89,dirt + grime*0.27) * closeUp;
+            // The rotor, tyres and rubber trims collect dust without rusting.
+            float metal = smoothstep(0.032,0.10,max(col.r,max(col.g,col.b)));
+            col *= 0.86 + 0.16*mottling + 0.22*fleck - 0.07*streak + 0.14*warp;
+            col = mix(col, vec3(0.105,0.079,0.053), grime*(0.23+0.6*dirt));
+            col = mix(col, mix(vec3(0.044,0.029,0.022),vec3(0.24,0.084,0.029),dirt),chips*metal*0.85);
+            mirror = (0.033 + 0.22*pow(grazing,4.0)) * (1.0-dirt*0.8) * (1.0-grime);
+            gloss = 42.0;
+            spec = 0.35*(1.0-dirt);
+        }
     } else if (mat == ENAMEL) {
         mirror = 0.05 + 0.45 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
         spec = 0.9;

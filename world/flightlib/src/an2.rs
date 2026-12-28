@@ -39,16 +39,17 @@ pub const DISC_RPM: f32 = 1000.0;
 // How much of the disc's own colour is blended over what is behind it (0..255).
 pub const DISC_ALPHA: u8 = 70;
 
-const WHITE: Color = Color { r: 221, g: 212, b: 188 };
-const BLUE: Color = Color { r: 71, g: 117, b: 148 };
+const WHITE: Color = Color { r: 187, g: 181, b: 160 };
+const BLUE: Color = Color { r: 62, g: 92, b: 107 };
 const BELLY: Color = Color { r: 156, g: 151, b: 137 };
 const SILVER: Color = Color { r: 181, g: 178, b: 161 };
-const WING_TOP: Color = Color { r: 213, g: 202, b: 177 };
+const WING_TOP: Color = Color { r: 183, g: 176, b: 154 };
 const WING_UNDER: Color = Color { r: 152, g: 147, b: 135 };
 const DARK: Color = Color { r: 44, g: 48, b: 54 };
 const STRUT: Color = Color { r: 70, g: 76, b: 84 };
-const GLASS: Color = Color { r: 52, g: 65, b: 70 };
-const WINDSHIELD: Color = Color { r: 89, g: 110, b: 119 };
+pub const GLAZING: u8 = 24;
+pub(crate) const GLASS: Color = Color { r: 52, g: 65, b: 70 };
+pub(crate) const WINDSHIELD: Color = Color { r: 89, g: 110, b: 119 };
 const TYRE: Color = Color { r: 26, g: 26, b: 28 };
 const HUB: Color = Color { r: 176, g: 178, b: 184 };
 const YELLOW: Color = Color { r: 226, g: 190, b: 40 };
@@ -158,6 +159,8 @@ impl M {
 
     // A triangle wound so that it faces the direction `out`.
     fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, out: Vec3, col: Color) {
+        self.m.mat = if col.r == GLASS.r && col.g == GLASS.g && col.b == GLASS.b
+            || col.r == WINDSHIELD.r && col.g == WINDSHIELD.g && col.b == WINDSHIELD.b { GLAZING } else { 0 };
         let n = (b - a).cross(c - a);
         let ia = self.vtx(a);
         let ib = self.vtx(b);
@@ -355,6 +358,27 @@ fn fuselage(m: &mut M) {
         m.quad(skin(-3.68, -0.4, 0.016), skin(-3.68, -0.64, 0.016), skin(-2.44, -0.66, 0.016), skin(-2.61, -0.58, 0.016), out, Color::rgb(110, 100, 87));
         m.quad(skin(3.38, 0.26, 0.012), skin(3.41, -0.34, 0.012), skin(4.06, -0.28, 0.012), skin(4.02, 0.29, 0.012), out, Color::rgb(180, 164, 128));
     }
+    // The aluminium fuselage is assembled in bays. Lap joints run down
+    // from the window belt, with a narrow shadow behind each flange.
+    for sign in [-1.0f32, 1.0] {
+        let skin = |z: f32, y: f32, d: f32| Vec3::new(sign * (fus_at(z).0 + d), y, z);
+        let out = Vec3::new(sign, 0.0, 0.0);
+        for z in [-3.62, -2.66, -1.89, -1.02, 0.28, 1.57, 3.31, 4.25] {
+            let (_, bot, top) = fus_at(z);
+            let h = top - 0.26;
+            let l = bot + 0.24;
+            m.quad(skin(z,l,0.009), skin(z,h,0.009), skin(z+0.017,h,0.009), skin(z+0.017,l,0.009), out, Color::rgb(117,113,99));
+            for y in [l+0.09, 0.12, h-0.08] {
+                m.quad(skin(z-0.04,y,0.011), skin(z-0.04,y+0.024,0.011), skin(z-0.016,y+0.024,0.011), skin(z-0.016,y,0.011), out, STRUT);
+            }
+        }
+        // Cooling gills behind the radial. The trailing edge stands proud.
+        for i in 0..5 {
+            let z = -4.39 + i as f32 * 0.108;
+            m.quad(skin(z,-0.26,0.02),skin(z,0.46,0.02),skin(z+0.077,0.46,0.065),skin(z+0.077,-0.26,0.065),out,COWL);
+            m.quad(skin(z+0.077,-0.26,0.065),skin(z+0.077,0.46,0.065),skin(z+0.098,0.46,0.015),skin(z+0.098,-0.26,0.015),out,DARK);
+        }
+    }
     // the cabin windows: two rows of rounded panes standing a hand off the wall
     for side in 0..2 {
         let sg = if side == 0 { -1.0 } else { 1.0 };
@@ -372,28 +396,28 @@ fn fuselage(m: &mut M) {
     }
 }
 
-// an eight-sided pane in the plane x = const, facing sg along X
+// a rounded pane in the plane x = const, facing sg along X
 fn window(m: &mut M, x: f32, cy: f32, cz: f32, hz: f32, hy: f32, sg: f32) {
     let mut ring: Vec<Vec3> = Vec::new();
-    for k in 0..8 {
-        let a = (k as f32) * PI / 4.0 + PI / 8.0;
+    for k in 0..14 {
+        let a = (k as f32) * PI / 7.0 + PI / 14.0;
         ring.push(Vec3::new(x, cy + hy * 1.1 * sin(a), cz + hz * 1.1 * cos(a)));
     }
     let c = Vec3::new(x, cy, cz);
-    for k in 0..8 {
+    for k in 0..14 {
         let out = Vec3::new(sg, 0.0, 0.0);
         let a = ring[k];
-        let b = ring[(k + 1) % 8];
-        let rim = |v: Vec3| c + (v - c) * 1.17 - out * 0.018;
+        let b = ring[(k + 1) % 14];
+        let rim = |v: Vec3| c + (v - c) * 1.105 - out * 0.019;
         m.quad(a, b, rim(b), rim(a), out, STRUT);
-        m.tri(c, a, b, out, if k < 4 { GLASS } else { GLASS.scaled(1.24) });
+        m.tri(c, a, b, out, GLASS);
     }
 }
 
 // the glazed, bulged cockpit: a roof of glass that rises from the nose of the cabin and sinks back into it
 fn canopy(m: &mut M) {
     // z, base half width, top half width, base y, top y
-    let st = [[-4.0, 0.55, 0.32, 0.9, 0.95], [-3.55, 0.76, 0.5, 0.98, 1.45], [-2.0, 0.86, 0.58, 1.06, 1.52], [-1.3, 0.90, 0.6, 1.1, 1.3]];
+    let st = [[-4.0, 0.65, 0.51, 0.79, 0.99], [-3.55, 0.83, 0.62, 0.82, 1.57], [-2.0, 0.96, 0.72, 0.84, 1.59], [-1.3, 0.90, 0.6, 1.1, 1.3]];
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     for i in 0..st.len() {
         let s = st[i];
@@ -404,7 +428,7 @@ fn canopy(m: &mut M) {
         let a = &rings[k];
         let b = &rings[k + 1];
         for j in 0..4 {
-            m.rod(a[j], b[j], 0.058, 0.058, WHITE);
+            m.rod(a[j], b[j], 0.043, 0.043, WHITE);
         }
         for j in 0..3 {
             m.rod(a[j], a[j + 1], 0.06, 0.06, WHITE);
@@ -415,7 +439,7 @@ fn canopy(m: &mut M) {
             }
         }
     }
-    m.rod(Vec3::new(0.0, 0.96, -4.0), Vec3::new(0.0, 1.46, -3.55), 0.05, 0.05, WHITE);
+    m.rod(Vec3::new(0.0, 0.96, -4.0), Vec3::new(0.0, 1.57, -3.55), 0.05, 0.05, WHITE);
     let cols = [GLASS, WINDSHIELD, GLASS, WHITE];
     m.loft(&rings, &cols, Some(WINDSHIELD), Some(WHITE));
 }
@@ -426,7 +450,7 @@ fn engine(m: &mut M) {
     let cy = 0.25;
     // z, radius
     let st = [[-4.45, 0.74], [-4.7, 0.84], [-5.05, 0.87], [-5.3, 0.84]];
-    let sides = 12;
+    let sides = 20;
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     for i in 0..st.len() {
         let mut r: Vec<Vec3> = Vec::new();
@@ -436,7 +460,7 @@ fn engine(m: &mut M) {
         }
         rings.push(r);
     }
-    let cols = [COWL; 12];
+    let cols = [COWL; 20];
     m.loft(&rings, &cols, None, None);
     // the lip, a lighter ring around the front
     let mut lip: Vec<Vec<Vec3>> = Vec::new();
@@ -451,7 +475,7 @@ fn engine(m: &mut M) {
     }
     // Return the lip to the dark backplate. Without this inner wall the sky
     // can show through the cowling at an oblique angle.
-    let lc = [BLUE; 12];
+    let lc = [BLUE; 20];
     m.loft(&lip, &lc, None, None);
     // the dark inside of the cowl and the cylinder heads on it
     let mut inner: Vec<Vec3> = Vec::new();
@@ -588,11 +612,11 @@ fn wings(m: &mut M) {
             for i in 1..=ribs {
                 let x = 0.86 * i as f32;
                 for (a, b) in [(0.1, 0.3), (0.3, 0.79)] {
-                    m.quad(at(x, a), at(x + 0.035, a), at(x + 0.035, b), at(x, b), up, Color::rgb(184, 173, 150));
+                    m.quad(at(x, a), at(x + 0.035, a), at(x + 0.035, b), at(x, b), up, Color::rgb(150, 143, 128));
                 }
             }
             let x = if side > 0.0 { 4.38 } else { 2.65 };
-            m.quad(at(x, 0.36), at(x + 0.67, 0.33), at(x + 0.73, 0.68), at(x, 0.71), up, Color::rgb(194, 178, 144));
+            m.quad(at(x, 0.36), at(x + 0.67, 0.33), at(x + 0.73, 0.68), at(x, 0.71), up, Color::rgb(156, 143, 117));
         }
     }
     // upper wing: main part over the whole span in three pieces (blue tips), the fixed aft part in the middle, the ailerons
@@ -665,10 +689,10 @@ fn tail(m: &mut M) {
         m.rod(Vec3::new(s * 0.4, -0.38, 5.4), Vec3::new(s * 1.7, 0.41, 5.45), 0.05, 0.12, STRUT);
     }
     // the fin, with a long fillet forward onto the fuselage, and the rudder
-    let fin = [(0.95, 2.7), (2.7, 5.25), (2.7, 5.78), (0.5, 5.55), (0.4, 4.0)];
+    let fin = [(0.95, 2.7), (2.56, 4.99), (2.68, 5.23), (2.7, 5.78), (0.5, 5.55), (0.4, 4.0)];
     m.plate(&fin, -0.05, 0.05, WHITE, BLUE);
     m.part(BONE_RUDDER, pivot(BONE_RUDDER));
-    let rud = [(0.5, 5.55), (2.7, 5.78), (2.65, 6.45), (0.38, 6.62)];
+    let rud = [(0.5, 5.55), (2.7, 5.78), (2.67, 6.22), (2.55, 6.43), (2.28, 6.56), (0.38, 6.62)];
     m.plate(&rud, -0.045, 0.045, BLUE, BLUE);
     m.part(BONE_BODY, Vec3::ZERO);
 }
@@ -682,8 +706,9 @@ fn gear(m: &mut M) {
         m.rod(Vec3::new(s * 0.62, -0.95, -0.1), axle + Vec3::new(s * 0.05, 0.05, 0.0), 0.08, 0.12, STRUT);
         m.rod(Vec3::new(s * 0.2, -0.98, -0.5), Vec3::new(s * 0.2, -0.98, -0.5) + Vec3::new(s * 1.5, -0.5, 0.0), 0.05, 0.06, STRUT);
         m.rod(axle, Vec3::new(s * 0.85, -0.48, -1.49), 0.085, 0.085, SILVER);
-        m.wheel(Vec3::new(s * 1.78, -1.65, MAIN_LEFT.z), 0.23, 0.165, 10, STRUT, METAL);
-        m.wheel(Vec3::new(s * 1.78, -1.65, MAIN_LEFT.z), MAIN_WHEEL_RADIUS, 0.14, 12, TYRE, HUB);
+        m.wheel(Vec3::new(s * 1.78, -1.65, MAIN_LEFT.z), 0.24, 0.165, 14, STRUT, METAL);
+        m.wheel(Vec3::new(s * 1.78, -1.65, MAIN_LEFT.z), 0.11, 0.192, 10, DARK, STRUT);
+        m.wheel(Vec3::new(s * 1.78, -1.65, MAIN_LEFT.z), MAIN_WHEEL_RADIUS, 0.14, 20, TYRE, TYRE);
     }
     // the tail wheel on its leaf
     m.rod(Vec3::new(0.0, -0.4, 4.95), Vec3::new(0.0, -0.82, 5.3), 0.1, 0.08, STRUT);
