@@ -368,6 +368,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Opening => "opening",
         EventKind::HordeBroken => "horde broken",
         EventKind::SecondWind => "second wind",
+        EventKind::Moans => "moans",
         EventKind::Charge => "charge",
         EventKind::Throws => "throws",
         EventKind::Bursts => "bursts",
@@ -885,6 +886,15 @@ impl Once {
             }
             EventKind::Siren => {
                 self.ring(game, "siren", "wail", chest, 14.0, 0.8);
+            }
+            EventKind::Moans => {
+                // (one of Onslaught's horde, which is not in foes.list: rush.rs says when)
+                if self.voices(false) < 6 {
+                    let what = if self.rng.next_f32() < 0.6 { 1 } else { 2 };
+                    let kind = e.amount as foe::FoeKind;
+                    let i = self.ring(game, "voice", voice_of(kind, what), (e.x, e.y, e.z + HEAD * foe::def(kind).scale), if kind == foe::BRUTE { 9.0 } else { 4.0 }, 0.8);
+                    self.rings[i].who = u32::MAX;
+                }
             }
             EventKind::Reward | EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Throws => {

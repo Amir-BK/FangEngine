@@ -372,6 +372,9 @@ impl Game {
         }
         let mut m = Mix::new();
         self.onslaught.mix(&mut m);
+        if let Some(r) = &self.rush {
+            r.mix(&mut m);
+        }
         out[11] = m.get();
         out[12] = chunks(self);
         out[13] = doors(self);

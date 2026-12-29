@@ -353,11 +353,20 @@ impl Console {
                 }
             }
             "onslaught" => {
-                if game.survival.is_some() {
+                // (`onslaught plain`: the bare crowd without survival's world, for measuring and pictures)
+                if arg == "plain" && game.survival.is_none() {
+                    game.start_onslaught();
+                    return true;
+                }
+                if game.survival.is_some() && game.rush.is_none() {
                     self.say("not in survival (zombies N brings some)");
                     return false;
                 }
-                game.start_onslaught();
+                game.enable_rush();
+                // `onslaught auto [SECONDS]`: it takes the cards by itself, and begins so far into the run (for checks and pictures)
+                if arg == "auto" {
+                    game.rush_later(arg2.parse::<f64>().unwrap_or(0.0));
+                }
                 return true;
             }
             "map" => {

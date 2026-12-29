@@ -48,7 +48,7 @@ use fang::camera::Camera;
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::frame::Framebuffer;
-use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE, KEY_O};
+use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
 use fang::pad::Pad;
 use fang::render::CullView;
@@ -99,6 +99,7 @@ mod trample; // persistent toroidal grass trample map
 mod snowmap; // persistent toroidal snow deformation map (512x512 RGBA8)
 mod snowmesh; // camera-centered 3D displaced snow blanket
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
+mod rushdraw; // Onslaught's
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
@@ -977,7 +978,7 @@ impl Scene {
             let (hi, lo) = game.onslaught.triangle_counts();
             eprintln!("worldvk: onslaught: zombie body {} triangles ({} in the low-detail variant), at most {} alive", hi, lo, game.onslaught.horde_cap);
         }
-        if game.onslaught.on {
+        if game.onslaught.on && game.rush.is_none() {
             // the draw list does not need the GPU, so it is built before begin_frame waits for the last frame
             let t = Instant::now();
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
@@ -1000,7 +1001,14 @@ impl Scene {
             }
             (None, None) => None,
         };
-        if let Some((own, dolls, tracers)) = horde {
+        if let (true, Some((own, _dolls, tracers))) = (game.rush.is_some(), horde) {
+            // Onslaught: its own crowd, and the rounds of the gun in the player's hands
+            let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
+            game.onslaught.set_own(own);
+            game.onslaught.tracers.clear();
+            game.onslaught.tracers.extend_from_slice(tracers);
+            game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
+        } else if let Some((own, dolls, tracers)) = horde {
             // they go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             // who stands right before the lens is left out whole, not cut to pieces by it; not when the camera is pressed against the player:
@@ -1738,8 +1746,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     } else {
         age_buildings(&mut game, scene.as_ref().and_then(|s| s.decay));
     }
+    // Onslaught (worldlib's rush.rs): on survival's body and world, in a town
+    if from_launcher && mode == settings::GameMode::Onslaught {
+        game.enable_rush();
+    }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
-    if game.cars.is_some() && settings::full("FANG_BIKES", false) {
+    if game.cars.is_some() && game.rush.is_none() && settings::full("FANG_BIKES", false) {
         game.enable_bikes();
     }
     let missing = game.lay_test_map();
@@ -2935,7 +2947,6 @@ fn open_session(
     let menu_enabled = interactive || env_on("FANG_VK_MENU") || settings.from_launcher;
     let mut pause_menu = menu::Menu::new(menu::MenuKind::Pause, if game.royale.is_some() { DEFAULT_MAX_VIEW } else { game.world.rmax });
     pause_menu.open = false;
-    let mut start_onslaught = settings.from_launcher && settings.mode == settings::GameMode::Onslaught;
     let mut console = console::Console::new();
     if game.led.is_none() {
         console.start(&mut game, &mut scene.day, gpu.look_on());
@@ -3297,10 +3308,6 @@ fn open_session(
         let mut frame_keys = mask & !KEY_ESCAPE;
         if still || naming {
             frame_keys = 0;
-        }
-        if start_onslaught && !paused {
-            frame_keys |= KEY_O;
-            start_onslaught = false;
         }
         let mut input = Input {
             keys: frame_keys,

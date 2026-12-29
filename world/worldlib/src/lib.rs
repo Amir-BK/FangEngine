@@ -183,6 +183,7 @@ pub mod upkeep; // how well a building of the richer look has been looked after
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
 pub mod roompaint; // what rooms are papered, painted and laid with
 pub mod royale; // a round of last one standing, alone against bots
+pub mod rush; // Onslaught: a run of it, on survival's body and world
 pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
 pub mod scatter;
@@ -233,6 +234,7 @@ pub mod survive_ownsiege; // and of one of a house that the player has built
 pub mod crashing; // what a car runs into in a house
 pub mod survive_crash; // and what comes of it
 pub mod survive_harm; // what breaks without a blow of the player's
+pub mod survive_rush; // Onslaught's gun, and what its horde breaks
 pub mod survive_timber; // what a felled tree does
 pub mod survive_build;
 pub mod survive_craft;

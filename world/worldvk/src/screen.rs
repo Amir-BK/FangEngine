@@ -202,7 +202,7 @@ impl Screen {
                 }
                 None => (foot, self.map.open),
             };
-            if open {
+            if open || game.rush.is_some() {
             } else if let Some(word) = game.boat_prompt() {
                 prompt(gpu, foot, u, "F", if word == "ROW" { "row" } else { "drive boat" });
             } else if game.bike_in_reach().is_some() {
@@ -224,12 +224,12 @@ impl Screen {
                 prompt(gpu, foot - (i as i32) * (survhud_draw::LINE * u) as i32, u, key, words);
             }
         }
-        if game.onslaught.on {
+        if game.onslaught.on && game.rush.is_none() {
             score(gpu, game, u);
         }
         self.survival.numbers = self.numbers();
         self.survival.draw(gpu, game, self.map.open);
-        let shown = 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0);
+        let shown = if game.rush.is_some() { 0.0 } else { 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0) };
         if shown <= 0.0 || self.map.open || game.pointer.shows(game) {
             return; // the map and edit mode have their own line of keys
         }
