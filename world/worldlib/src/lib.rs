@@ -159,7 +159,9 @@ pub mod oldcivic; // the outside of the state's buildings in the richer look
 pub mod oldarms; // the arms that lie about, and what is fitted to them
 mod oldtrade;
 pub mod oldport; // the richer look: the lift truck, crates, drums, rope and bollards of a quay
+pub mod yardlife; // the richer look: the small things people left in gardens, fields and streets
 pub mod oldyard; // the richer look: benches, lamps, poles, bins, fences, tables and washing of the towns
+pub mod oldwear; // clothes, packs and hats as they lie about
 pub mod olditems; // how the things that lie about look after years; the loot goes by their older shapes
 pub mod upkeep; // how well a building of the richer look has been looked after
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera

@@ -2,6 +2,8 @@
 //   propview export FILE     writes FILE.json (what each is, where it stands, its size) and FILE.bin (22 bytes a triangle: three corners of
 //                            three i16 each, times the prop's `scale` in game units; the colour, 3 bytes; the material, 1)
 //   propview where           prints views of the towns' props in the island, for tools/room-sheet.sh
+//   propview solids          prints what stops people and cars at the port, the landings and in some towns: a prop drawn anew must not change it (the
+//                            same of the commit before, and diff)
 //   propview list            only prints the names and the triangles of each
 // A prop here is what stands, lies or hangs in the world and is no building, vehicle, person, tree or weapon in a hand. What is drawn by a
 // function of its own is asked for by itself; the set pieces of the port, the landing, the fishermen's place and the airfields are cut
@@ -19,6 +21,8 @@ use worldgen::hash::Seed;
 use worldgen::places::{Spot, FERRY, FISHERS, PORT};
 use worldgen::terrain::Ctx;
 use worldlib::beds;
+use worldlib::solids::Here;
+use worldlib::yardlife;
 use worldlib::chunk::surf;
 use worldlib::clutter;
 use worldlib::doors::Doors;
@@ -175,6 +179,31 @@ fn towns(book: &mut Book, pal: &Pal) {
             }
         }
         book.put("Fields", name, name, farm, tris);
+    }
+}
+
+// The small things that stand with the props of the towns (yardlife.rs), each by itself.
+fn small(book: &mut Book, pal: &Pal) {
+    let h = Here::new(0.0, 0.0, 0.0, 1.0, 0.0);
+    let place = [("scarecrow", "Fields and vegetable patches"), ("bean poles", "Vegetable patches"), ("watering can", "By beds of vegetables and flowers"), ("bricks round a flower bed", "Flower beds before houses"), ("tools against a shed", "Garden sheds"), ("washing basket", "Under washing lines"),
+        ("unfinished chess", "Garden tables"), ("tea things", "Garden tables"), ("newspaper", "Benches"), ("pail", "Water pumps"), ("loudspeakers", "Power poles"), ("high voltage plate", "Power poles")];
+    for (n, (name, place)) in place.iter().enumerate() {
+        let mut b = Batch::new();
+        match n {
+            0 => yardlife::scarecrow(&mut b, pal, &h, 3),
+            1 => yardlife::bean_poles(&mut b, pal, &h, 34.0, 1),
+            2 => yardlife::watering_can(&mut b, pal, &h),
+            3 => yardlife::edging(&mut b, pal, &h, 55.0, 0.0, 2, &|_: f64, _: f64| 0.0),
+            4 => yardlife::tools(&mut b, pal, &h),
+            5 => yardlife::basket(&mut b, pal, &h, 1),
+            6 => yardlife::chess(&mut b, pal, &h, 4),
+            7 => yardlife::tea(&mut b, pal, &h),
+            8 => yardlife::paper(&mut b, pal, &h, true),
+            9 => yardlife::pail(&mut b, pal, &h, pal.hex(0x5b6a76)),
+            10 => yardlife::horns(&mut b, pal, &h, 0.0),
+            _ => yardlife::warning(&mut b, pal, &h, 0.0, 0.0),
+        }
+        book.add("Small things of the towns", name, name, place, &b);
     }
 }
 
@@ -418,6 +447,20 @@ fn places() {
         (town::PROP_RAIL, "rail", 130.0, 55.0, 60), (town::PROP_BOARD, "board", 130.0, 55.0, 60), (town::PROP_CROP, "wheat", 170.0, 60.0, 0), (town::PROP_CROP, "potato", 170.0, 60.0, 0), (town::PROP_CROP, "maize", 170.0, 60.0, 0),
         (town::PROP_WELL, "well", 170.0, 60.0, 3),
     ];
+    // the port and the ferry's landing: the eye and what it looks at, both (along the quay, across, over its deck)
+    if let Some(n) = g.world.cache.laid(&seed) {
+        let views: [(u8, &str, [f64; 3], [f64; 3]); 8] = [
+            (PORT, "lift", [560.0, 620.0, 62.0], [440.0, 760.0, 44.0]), (PORT, "lift-far", [150.0, 500.0, 62.0], [430.0, 760.0, 40.0]), (PORT, "crates", [-60.0, 300.0, 60.0], [-190.0, 440.0, 30.0]), (PORT, "drums", [-560.0, -420.0, 58.0], [-640.0, -502.0, 20.0]),
+            (PORT, "coil", [700.0, 260.0, 52.0], [770.0, 320.0, 4.0]), (PORT, "cart", [-200.0, 180.0, 58.0], [-300.0, 270.0, 16.0]), (PORT, "cases", [690.0, 1200.0, 55.0], [780.0, 1290.0, 8.0]), (FERRY, "landing", [560.0, 420.0, 55.0], [640.0, 545.0, 18.0]),
+        ];
+        for (kind, name, eye, to) in views {
+            if let Some(q) = n.places.quay(kind) {
+                let (e, t) = (q.at.at(eye[0], eye[1]), q.at.at(to[0], to[1]));
+                let (dx, dy) = (t.0 - e.0, t.1 - e.1);
+                println!("port-{} {:.0} {:.0} {:.0} {:.0} {:.0}", name, e.0, e.1, q.at.z + worldlib::deck::LIFT + eye[2], dx.atan2(-dy).to_degrees().rem_euclid(360.0), (to[2] - eye[2]).atan2((dx * dx + dy * dy).sqrt()).to_degrees());
+            }
+        }
+    }
     let mut found = [0; 18];
     let mut parks_seen = 0;
     let r = 45; // (chunks: the towns and farms round the middle)
@@ -469,6 +512,42 @@ fn places() {
     }
 }
 
+// What stops people and cars at the port, the ferry's landings, the fishermen's place, and in towns and farms about the middle, a line each.
+fn solids() {
+    let mut g = Game::with_options(6, true, true, true);
+    g.set_island(worldgen::island::DEFAULT_RADIUS);
+    g.set_sea(true);
+    g.set_roads(true);
+    g.world.set_rich(true);
+    let mut spots: Vec<(i32, i32)> = vec![(0, -37), (1, -34), (43, -37), (-1, -34), (5, -36)];
+    if let Some(n) = g.world.cache.laid(&g.world.seed) {
+        for kind in [PORT, FERRY, worldgen::places::FERRY_ISLE, FISHERS] {
+            if let Some(q) = n.places.quay(kind) {
+                for (a, o) in [(0.0, 0.0), (0.0, -1500.0), (0.0, 1500.0), (1500.0, 0.0), (1500.0, 1500.0)] {
+                    let (x, y) = q.at.at(a, o);
+                    spots.push(((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32));
+                }
+            }
+        }
+    }
+    let mut list: Vec<String> = Vec::new();
+    for (cx, cy) in spots {
+        g.world.stream(cx, cy, 1, 0);
+        for k in 0..9 {
+            if let Some(i) = g.world.get(cx + k % 3 - 1, cy + k / 3 - 1) {
+                for o in g.world.slots[i].obs.iter() {
+                    list.push(format!("kind {} at {:.3} {:.3} along {:.4} {:.4} half {:.3} {:.3} from {:.3} to {:.3} over {} prop {}", o.kind, o.x, o.y, o.ux, o.uy, o.hu, o.hv, o.z0, o.top, o.rooftop, o.prop));
+                }
+            }
+        }
+    }
+    list.sort();
+    list.dedup();
+    for q in list.iter() {
+        println!("{}", q);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut pal = Pal::new();
@@ -477,6 +556,7 @@ fn main() {
     furniture(&mut book, &pal);
     litter(&mut book, &pal);
     towns(&mut book, &pal);
+    small(&mut book, &pal);
     for (n, name) in parks::SAMPLES.iter().enumerate() {
         let mut b = Batch::new();
         if let Some(bed) = parks::sample(&mut b, &pal, n) {
@@ -487,6 +567,10 @@ fn main() {
     plants(&mut book, &pal);
     pieces(&mut book);
     things(&mut book);
+    if args.len() > 1 && args[1] == "solids" {
+        solids();
+        return;
+    }
     if args.len() > 1 && args[1] == "where" {
         places();
         return;

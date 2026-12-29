@@ -331,8 +331,17 @@ pub fn add(p: &mut Patch, q: &Quay) {
         return;
     }
     let suitcase = y.p.pal.hex(if mirrored { 0x4d6046 } else { 0x7a4636 });
-    y.cuboid(-22.0, 6.0, 538.0, 548.0, z + 18.5, z + 36.0, suitcase);
-    y.cuboid(674.0, 692.0, 532.0, 552.0, z, z + 14.0, suitcase.scaled(0.8));
+    if y.p.pal.rich {
+        for (a, o, up, turn, high, light) in [(-8.0, 543.0, 17.6, 1.5, 17.5, 1.0), (683.0, 542.0, 0.0, 0.2, 14.0, 0.8)] {
+            if y.here(a, o) {
+                let h = y.stand(a, o, z + up).moved(0.0, 0.0, 0.0, turn);
+                crate::oldport::suitcase(y.p.b, y.p.pal, &h, 9.0, 24.0, high, suitcase.scaled(light));
+            }
+        }
+    } else {
+        y.cuboid(-22.0, 6.0, 538.0, 548.0, z + 18.5, z + 36.0, suitcase);
+        y.cuboid(674.0, 692.0, 532.0, 552.0, z, z + 14.0, suitcase.scaled(0.8));
+    }
     y.solid(674.0, 692.0, 532.0, 552.0, z - 4.0, z + 14.0);
     y.p.b.mat = MAT_PLAIN;
     for a in [1360.0, 1560.0, 1760.0] {

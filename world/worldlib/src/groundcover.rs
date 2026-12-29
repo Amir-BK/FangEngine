@@ -402,8 +402,9 @@ fn wheat(b: &mut Batch, rough: bool) {
         let nod = 0.05 + 0.09 * roll(i, 21, 146);
         let (tx, ty, tz) = (x + at.0 * nod, high + 0.22 - nod * 0.7, z + at.1 * nod);
         let (mx, my, mz) = ((x * 0.6 + tx * 0.4), high + 0.10, (z * 0.6 + tz * 0.4));
-        let (sx, sz) = (-at.1 * 0.015, at.0 * 0.015);
-        let c = [factor(1.02 * f), factor(1.22 * f), factor(1.12 * f)];
+        let fat = if rough { 0.014 } else { 0.0115 };
+        let (sx, sz) = (-at.1 * fat, at.0 * fat);
+        let c = [factor(0.74 * f), factor(1.16 * f), factor(0.98 * f)];
         let lo = vert(b, x, high - 0.02, z, up, c[0]);
         let hi = vert(b, tx, ty, tz, up, c[1]);
         let l = vert(b, mx + sx, my, mz + sz, up, c[2]);
@@ -413,13 +414,22 @@ fn wheat(b: &mut Batch, rough: bool) {
         if rough {
             continue;
         }
-        let o = vert(b, mx + at.0 * 0.015, my, mz + at.1 * 0.015, up, c[1]);
-        let q = vert(b, mx - at.0 * 0.015, my, mz - at.1 * 0.015, up, c[0]);
+        let o = vert(b, mx + at.0 * fat, my, mz + at.1 * fat, up, c[1]);
+        let q = vert(b, mx - at.0 * fat, my, mz - at.1 * fat, up, c[0]);
         b.add_tri(lo, o, hi, Color::WHITE);
         b.add_tri(lo, hi, q, Color::WHITE);
-        if i % 2 == 0 {
+        // its beard: three bristles, each from a side of the ear out past its tip
+        let (ax, ay, az) = (tx - mx, ty - my, tz - mz);
+        for (s, out) in [(1.0f64, 0.0f64), (-1.0, 0.0), (0.0, 1.0)] {
+            let (ex, ez) = (sx * s + at.0 * fat * out, sz * s + at.1 * fat * out);
+            let p0 = vert(b, mx + ex, my + 0.02, mz + ez, up, c[2]);
+            let p1 = vert(b, mx + ex * 0.4 + ax * 0.3, my + ay * 0.3, mz + ez * 0.4 + az * 0.3, up, c[2]);
+            let p2 = vert(b, mx + ex * 5.5 + ax * 1.75, my + ay * 1.62, mz + ez * 5.5 + az * 1.75, up, factor(1.26 * f));
+            b.add_tri(p0, p1, p2, Color::WHITE);
+        }
+        if i % 4 == 0 {
             let t = around(roll(i, 21, 147));
-            leaflet(b, [rx, high * 0.42, rz], [rx + t.0 * 0.26, high * 0.36, rz + t.1 * 0.26], 0.022, factor(0.62), factor(0.88));
+            leaflet(b, [rx, high * 0.40, rz], [rx + t.0 * 0.20, high * 0.26, rz + t.1 * 0.20], 0.012, factor(0.50), factor(0.70));
         }
     }
 }

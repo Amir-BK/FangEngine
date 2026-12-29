@@ -259,12 +259,6 @@ pub fn table(b: &mut Batch, pal: &Pal, h: &Here, tint: u8, seed: i32) {
     }
     b.grain = GRAIN_NONE;
     b.mat = MAT_PLAIN;
-    // what was left on it: a cup or a jar
-    if roll(seed, 1, 393) < 0.7 {
-        let (u, w) = (12.0 * (roll(seed, 2, 393) - 0.5), 26.0 * (roll(seed, 3, 393) - 0.5));
-        b.mat = MAT_ENAMEL;
-        h.lathe(b, u, w, &[(1.5, 23.3), (1.7, 26.4), (1.3, 26.4), (1.2, 24.0)], 6, pal.hex(0xa7a598));
-    }
     b.mat = MAT_PLAIN;
 }
 

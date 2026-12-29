@@ -28,12 +28,13 @@ fn wheel(b: &mut Batch, h: &Here, u: f64, w: f64, r: f64, thick: f64, out: f64, 
     let t = thick * 0.5;
     plain(b, MAT_PLAIN);
     let mut rings = Vec::new();
-    for (rr, at) in [(r * 0.90, -t), (r, -t * 0.55), (r, t * 0.55), (r * 0.92, t), (r * 0.64, t * 0.94)] {
+    for (rr, at) in [(r * 0.90, -t), (r, -t * 0.55), (r, t * 0.55), (r * 0.92, t), (r * 0.66, t * 0.94), (r * 0.60, t * 0.30)] {
         rings.push(s.ring(0.0, 0.0, at, rr, rr, 14));
     }
-    shell(b, &rings, true, false, tyre);
+    shell(b, &rings, true, true, tyre);
     plain(b, MAT_ENAMEL);
-    s.lathe(b, 0.0, 0.0, &[(r * 0.64, t * 0.94), (r * 0.52, t * 0.30), (r * 0.30, t * 0.34), (r * 0.26, t * 0.95), (r * 0.12, t * 1.05)], 14, rim);
+    s.lathe(b, 0.0, 0.0, &[(r * 0.60, t * 0.20), (r * 0.60, t * 0.62), (r * 0.52, t * 0.60)], 14, rim);
+    s.lathe(b, 0.0, 0.0, &[(r * 0.32, t * 0.50), (r * 0.27, t * 0.96), (r * 0.12, t * 1.05)], 8, rim.scaled(0.8));
 }
 
 // The outline of a cast or pressed body across u: from low to high, half as wide as `hw`, its upper edges cut off by `c`.
@@ -266,5 +267,129 @@ pub fn bollard(b: &mut Batch, pal: &Pal, h: &Here, col: Color) {
         let t = 0.7853982 + (i as f32) * 1.5707963;
         h.lathe(b, 5.1 * cos(t) as f64, 5.1 * sin(t) as f64, &[(0.7, 1.0), (0.6, 2.0)], 5, col.scaled(1.3));
     }
+    b.mat = MAT_PLAIN;
+}
+
+// A mooring post of a quay for big ships, 26 high: a wide foot, a waist, and a head that leans to the land with a horn on each side.
+pub fn mooring(b: &mut Batch, pal: &Pal, h: &Here, col: Color, near: bool) {
+    plain(b, MAT_ENAMEL);
+    let sides = if near { 12 } else { 6 };
+    h.lathe(b, 0.0, 0.0, &[(12.0, 0.0), (11.6, 1.6), (8.4, 2.6), (6.4, 6.0), (6.0, 14.0), (9.6, 18.6), (11.0, 21.0), (9.8, 24.0), (5.0, 25.8)], sides, col);
+    if near {
+        h.lathe(b, 0.0, 0.0, &[(6.6, 8.0), (6.5, 12.6), (5.0, 12.8)], sides, pal.hex(0x6f695d));
+        h.bar(b, &[[0.0, -14.4, 16.6], [0.0, 14.4, 16.6]], 2.1, 7, col);
+        for i in 0..6 {
+            let t = (i as f32) * TAU / 6.0;
+            h.lathe(b, 10.0 * cos(t) as f64, 10.0 * sin(t) as f64, &[(1.1, 1.6), (1.0, 3.2)], 6, col.scaled(1.25));
+        }
+    }
+    b.mat = MAT_PLAIN;
+}
+
+// ---- what those who left could not carry ----------------------------------------------------------------------------------
+
+// A suitcase of pressed card standing on its long side, `thick` along u and `wide` along w: bound edges, two straps, a handle.
+pub fn suitcase(b: &mut Batch, pal: &Pal, h: &Here, thick: f64, wide: f64, high: f64, col: Color) {
+    plain(b, MAT_CLOTH);
+    let (t, w) = (thick * 0.5, wide * 0.5);
+    let leather = pal.hex(0x4a372a);
+    let ring = |z: f64, i: f64| vec![h.at(i - t, 1.2 + i - w, z), h.at(t - i, 1.2 + i - w, z), h.at(t, 2.4 + i - w, z), h.at(t, w - 2.4 - i, z), h.at(t - i, w - 1.2 - i, z), h.at(i - t, w - 1.2 - i, z), h.at(-t, w - 2.4 - i, z), h.at(-t, 2.4 + i - w, z)];
+    shell(b, &vec![ring(0.0, 0.6), ring(0.8, 0.0), ring(high - 0.8, 0.0), ring(high, 0.6)], true, true, col);
+    // where it opens
+    h.block(b, -0.25, 0.25, 0.9 - w, w - 0.9, 0.6, high + 0.12, leather);
+    for s in [-1.0, 1.0] {
+        let at = s * w * 0.52;
+        h.block(b, -t - 0.25, t + 0.25, at - 0.8, at + 0.8, -0.1, high + 0.25, leather.scaled(1.15));
+        // caps on its corners
+        for z in [0.0, high - 2.4] {
+            h.block(b, -t - 0.12, t + 0.12, s * (w - 0.8) - 1.4, s * (w - 0.8) + 1.4, z - 0.1, z + 2.5, leather);
+        }
+    }
+    plain(b, MAT_ENAMEL);
+    h.bar(b, &[[0.0, -3.4, high], [0.0, -2.8, high + 2.4], [0.0, 2.8, high + 2.4], [0.0, 3.4, high]], 0.55, 5, leather);
+    for s in [-1.0, 1.0] {
+        h.block(b, t - 0.1, t + 0.4, s * w * 0.52 - 0.9, s * w * 0.52 + 0.9, high * 0.62, high * 0.62 + 1.5, pal.hex(0x8d8468));
+    }
+    b.mat = MAT_PLAIN;
+}
+
+// A box for fish of pressed sheet, 54 along u, 38 across and 11 high, its rim turned out. `open`: it is the one on top, with ice melted and dirt left in it.
+pub fn fish_box(b: &mut Batch, h: &Here, col: Color, worn: Worn, open: bool) {
+    put(b, worn);
+    let ring = |u: f64, w: f64, z: f64| vec![h.at(-u, -w, z), h.at(u, -w, z), h.at(u, w, z), h.at(-u, w, z)];
+    shell(b, &vec![ring(24.6, 16.6, 0.0), ring(26.0, 18.0, 9.4), ring(27.0, 19.0, 9.6), ring(27.0, 19.0, 11.0), ring(25.6, 17.6, 11.0), ring(24.6, 16.6, if open { 3.4 } else { 10.0 })], true, true, col);
+    if open {
+        let g = ring(24.7, 16.7, 3.6);
+        face(b, [g[0], g[1], g[2], g[3]], h.at(0.0, 0.0, 0.0), col.scaled(0.42));
+    }
+    // the holds at its ends
+    let dark = col.scaled(0.36);
+    for s in [-1.0, 1.0] {
+        let u = |z: f64| s * (24.72 + 1.4 * z / 9.4);
+        face(b, [h.at(u(5.6), -4.6, 5.6), h.at(u(5.6), 4.6, 5.6), h.at(u(8.0), 4.6, 8.0), h.at(u(8.0), -4.6, 8.0)], h.at(0.0, 0.0, 6.0), dark);
+    }
+    b.grain = GRAIN_NONE;
+}
+
+// A fish dried up where it fell, 14 long along u.
+pub fn fish(b: &mut Batch, h: &Here, col: Color) {
+    plain(b, MAT_PLAIN);
+    let ring = |u: f64, w: f64, z: f64| vec![h.at(u, -w, 0.4), h.at(u, w * 0.2, 0.0), h.at(u, w, 0.5), h.at(u, w * 0.7, z), h.at(u, -w * 0.6, z)];
+    shell(b, &vec![ring(-7.0, 0.3, 0.8), ring(-5.0, 1.5, 1.6), ring(-1.5, 2.2, 2.2), ring(3.0, 1.2, 1.4), ring(5.0, 0.4, 0.8)], true, true, col);
+    crate::solids::sheet(b, [h.at(4.6, 0.0, 0.6), h.at(7.4, -2.0, 0.5), h.at(6.4, 0.0, 0.9), h.at(7.6, 1.9, 1.4)], col.scaled(0.8));
+}
+
+// A wheel with spokes, its axle along w of `h`, whose origin is its hub.
+fn spoked(b: &mut Batch, h: &Here, r: f64, wood: Color, iron: Color) {
+    let at = |t: f32, q: f64| [q * cos(t) as f64, 0.0, q * sin(t) as f64];
+    let mut rim = Vec::new();
+    for k in 0..13 {
+        rim.push(at((k as f32) * TAU / 12.0, r - 1.0));
+    }
+    b.mat = MAT_WOOD;
+    h.bar(b, &rim, 1.3, 4, wood);
+    for k in 0..8 {
+        let t = (k as f32) * TAU / 8.0;
+        h.bar(b, &[at(t, 1.5), at(t, r - 1.4)], 0.7, 4, wood.scaled(0.92));
+    }
+    b.mat = MAT_ENAMEL;
+    h.bar(b, &[[0.0, -2.6, 0.0], [0.0, 2.6, 0.0]], 2.2, 7, iron);
+}
+
+// A two-wheeled hand cart, its shafts along +u, sunk to the side where its wheel has come off (that lies beside it): 38 to each end, 27 to
+// each side, its bed 24 up.
+pub fn hand_cart(b: &mut Batch, pal: &Pal, h: &Here) {
+    let (wood, iron) = (pal.hex(0x6d5f4c), pal.hex(0x4a413a));
+    // (leaning over about u, and down on its shafts)
+    let lean = Here { origin: h.at(0.0, 0.0, 17.0), u: h.u * 0.985 - h.up * 0.17, w: h.w * 0.965 - h.up * 0.26, up: h.up * 0.95 + h.u * 0.17 + h.w * 0.25 };
+    b.mat = MAT_WOOD;
+    b.grain = h.grain();
+    for w in [-17.0, 17.0] {
+        lean.board(b, [-38.0, w, 0.0], [66.0, w * 0.8, 1.0], [0.0, 1.5, 0.0], 1.4, wood.scaled(0.86));
+    }
+    for i in 0..8 {
+        if i != 5 {
+            let w = -20.0 + 5.72 * i as f64;
+            lean.board(b, [-38.0, w, 2.4], [36.0, w, 2.4], [0.0, 2.6, 0.0], 0.8, wood.scaled(0.9 + 0.05 * ((i * 3 % 5) as f32)));
+        }
+    }
+    for w in [-22.6, 22.6] {
+        for z in [6.2, 11.6] {
+            lean.board(b, [-38.0, w, z], [36.0, w, z], [0.0, 0.0, 2.2], 0.7, wood.scaled(if z > 8.0 { 1.06 } else { 0.96 }));
+        }
+        for u in [-34.0, 32.0] {
+            lean.board(b, [u, w * 1.05, -1.0], [u, w * 1.05, 15.0], [1.5, 0.0, 0.0], 0.8, wood.scaled(0.84));
+        }
+    }
+    for z in [6.2, 11.6] {
+        lean.board(b, [-38.6, -22.0, z], [-38.6, 22.0, z], [0.0, 0.0, 2.2], 0.7, wood);
+    }
+    b.mat = MAT_ENAMEL;
+    b.grain = GRAIN_NONE;
+    lean.bar(b, &[[-4.0, -28.0, -2.4], [-4.0, 28.0, -2.4]], 1.1, 5, iron);
+    let hub = Here { origin: lean.at(-4.0, -26.6, -2.4), u: h.u, w: lean.w, up: lean.up };
+    spoked(b, &hub, 17.0, wood, iron);
+    let flat = Here { origin: h.at(8.0, 47.0, 1.4), u: h.u, w: h.up, up: h.w };
+    spoked(b, &flat, 17.0, wood, iron);
     b.mat = MAT_PLAIN;
 }

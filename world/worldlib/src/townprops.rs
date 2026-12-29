@@ -2105,6 +2105,9 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
                 crate::screens::collect(b, first, ox, oy, None, screens);
             }
         }
+        if pal.rich {
+            crate::yardlife::beside(b, pal, hn, l.x, l.y, &p, own_seed(&p));
+        }
         let list = if i < first_placed { &mut *obs } else { &mut moved.placed };
         let from = list.len();
         obstacle_of(&p, g, list);
