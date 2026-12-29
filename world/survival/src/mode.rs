@@ -47,6 +47,10 @@ pub const ROYALE: Mode = Mode { number: 2, key: "royale", name: "Battle Royale",
 // windows as anywhere. Nobody is sent after anybody.
 pub const ZOMBIE_ROYALE: Mode = Mode { number: 3, key: "zombie-royale", name: "Zombie Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true, residents: 0.5, gunfire: 3.0, explosives: 1.0, pipe_bombs: false, tanks: true, arc: true, spreads: false, sieges: false, decay: 100 };
 
+// Onslaught (rush.rs): the same body, guns, blasts, fires and houses that break; nobody lives there and nobody is sent by the rules of survival, since the horde is another
+// (worldlib's onslaught.rs). Nothing is built, kept, eaten or drunk. Not in ALL: no server plays it.
+pub const ONSLAUGHT: Mode = Mode { number: 4, key: "onslaught", name: "Onslaught", residents: 0.0, tanks: true, arc: false, spreads: true, markers: false, decay: 60, sway: 0.0, ..ROYALE };
+
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {
     ((m.number & 7) as u16) << 1

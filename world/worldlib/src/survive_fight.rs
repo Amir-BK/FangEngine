@@ -33,7 +33,7 @@ use crate::survive_sights;
 use crate::survive_steady;
 use crate::world::World;
 
-const TRACER_LIFE: f32 = 0.08;
+pub(crate) const TRACER_LIFE: f32 = 0.08;
 const JOLT: f32 = 0.24; // seconds the picture is shaken by a blow that met something
 const PUFF_LIFE: f64 = 0.3;
 const MARK_LIFE: f64 = 0.22;
@@ -221,7 +221,7 @@ impl Survival {
         if !def.gun {
             return (0, 0);
         }
-        (self.fight.loaded[w as usize], self.bag.count(def.ammo))
+        (self.fight.loaded[w as usize], self.reserve(w))
     }
 
     // The wheel: the next (dir > 0) or previous kind of weapon one has, in the order of the ids, the fists among them. One for which there
@@ -280,7 +280,7 @@ impl Survival {
                 self.fight.reload_left -= dt;
                 if self.fight.reload_left <= 1.0e-9 {
                     self.fight.reload_left = 0.0;
-                    let n = fit::reload_amount(self.tuned(w).magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo));
+                    let n = fit::reload_amount(self.tuned(w).magazine, self.fight.loaded[w as usize], self.reserve(w));
                     self.bag.spend(def.ammo, n as u32);
                     self.fight.loaded[w as usize] += n;
                     self.event(EventKind::Reloaded, px, py, pz, n as f64);
@@ -342,10 +342,10 @@ impl Survival {
         }
         self.window_at = at;
         let tuned = self.tuned(w);
-        if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
+        if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.reserve(w)) > 0 {
             self.start_reload(w);
         }
-        let pull = s.keys.attack_now || (s.keys.attack && !weapon::one_pull(w));
+        let pull = s.keys.attack_now || (s.keys.attack && (!weapon::one_pull(w) || self.rush.is_some()));
         if !pull || self.fight.cooldown > 1.0e-9 || self.fight.reload_left > 0.0 {
             return;
         }
@@ -441,25 +441,25 @@ impl Survival {
         self.reload_step(w, dt);
         // the recoil comes back from when the gun is ready again (recoil.js counts from the shot; at these guns' cooldowns
         // nothing would ever be left of it)
-        let bloom = weapon::bloom_recovered(self.fight.bloom, (self.fight.shot - def.cooldown).max(0.0));
+        let bloom = weapon::bloom_recovered(self.fight.bloom, (self.fight.shot - self.between_shots(w)).max(0.0));
         let tuned = self.tuned(w);
-        let pull = s.keys.attack_now || (s.keys.attack && !weapon::one_pull(w));
+        let pull = s.keys.attack_now || (s.keys.attack && (!weapon::one_pull(w) || self.rush.is_some()));
         let free = self.fight.cooldown <= 1.0e-9;
         let mut fire = false;
         let mut blow = false;
         if def.gun {
-            if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
+            if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.reserve(w)) > 0 {
                 self.start_reload(w);
             }
             if pull && free && self.fight.reload_left <= 0.0 {
                 if self.fight.loaded[w as usize] > 0 {
                     fire = true;
                     self.fight.loaded[w as usize] -= 1;
-                    self.fight.cooldown += def.cooldown;
+                    self.fight.cooldown += self.between_shots(w);
                     self.fight.shot = 0.0;
                     self.fight.ready = if weapon::one_pull(w) { GUN_READY.max(def.cooldown) } else { GUN_READY };
                     self.event(EventKind::Shot, px, py, pz, w as f64);
-                } else if self.bag.count(def.ammo) > 0 {
+                } else if self.reserve(w) > 0 {
                     self.start_reload(w);
                 } else {
                     self.fight.cooldown = weapon::DRY_WAIT;
@@ -487,10 +487,11 @@ impl Survival {
         }
         if (fire || blow) && ch.prone <= 0.0 {
             // the figure turns at once to where it strikes; its legs keep going the way they were
+            let to = self.rush_yaw().unwrap_or(boom.yaw);
             if ch.speed > 0.0 {
-                ch.aside = wrap_angle(ch.yaw + ch.aside - boom.yaw);
+                ch.aside = wrap_angle(ch.yaw + ch.aside - to);
             }
-            ch.yaw = boom.yaw;
+            ch.yaw = to;
             self.player.yaw = ch.yaw;
         }
         let bloom_left = if fire { fit::bloom_after(bloom, tuned.bloom) } else { bloom };
@@ -660,6 +661,10 @@ impl Survival {
                 ground = true;
                 break;
             }
+        }
+        if self.rush.is_some() && by.by == PLAYER {
+            self.rush_round(world, from, d, reach * t, t < 1.0, w, muzzle);
+            return None;
         }
         // the zombies it could meet
         let mut targets: Vec<weapon::Target> = Vec::new();

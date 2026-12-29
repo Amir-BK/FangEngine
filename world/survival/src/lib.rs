@@ -27,6 +27,7 @@ pub mod npcaim;
 pub mod npcio;
 pub mod npcmind;
 pub mod royale;
+pub mod rush;
 pub mod senses;
 pub mod siege;
 pub mod signal;

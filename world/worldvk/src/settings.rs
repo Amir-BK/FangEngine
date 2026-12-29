@@ -72,7 +72,7 @@ impl GameMode {
             GameMode::Airlift => "Survival beside an aircraft with rifles and ammo",
             GameMode::Flight => "Airfield start beside the An-2 with air traffic",
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
-            GameMode::Onslaught => "Endless zombie horde instancing arena",
+            GameMode::Onslaught => "A gun, cards at every level, and a horde that breaks houses",
             GameMode::Online => "Walk the island together with other players",
             GameMode::TestMap => "A small island with every vehicle and item, no zombies",
             GameMode::Royale => "Jump over an island with 19 bots: the last one alive wins",

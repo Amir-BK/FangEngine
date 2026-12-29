@@ -1902,6 +1902,9 @@ impl Survival {
     }
 
     pub fn drop_stack(&mut self, stack: Stack, x: f64, y: f64, z: f64) {
+        if self.rush.is_some() {
+            return; // (nothing is picked up in Onslaught)
+        }
         let _ = self.loot.lay(x, y, z, stack, Vec::new());
         self.event(EventKind::Dropped, x, y, z, stack.item as f64);
     }

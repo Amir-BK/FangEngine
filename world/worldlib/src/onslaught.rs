@@ -38,6 +38,7 @@ use crate::ragdoll::Doll;
 use crate::rigdata;
 use crate::world::World;
 use crate::zombie_pose::{self, Anim, Rig, Slot};
+use survival::rush;
 
 pub const WALKER: usize = 0;
 pub const RUNNER: usize = 1;
@@ -78,6 +79,10 @@ const STAGGER_GAP: f32 = 0.5;
 const SPAWN_MIN: f32 = 900.0;
 const SPAWN_MAX: f32 = 1300.0;
 const RECYCLE_DIST: f32 = 1900.0; // a zombie left this far behind is moved to the spawn ring
+const HOSTED_MIN: f32 = 800.0; // of a hosted run: where the player does not see them come up, if there is such a place
+const HOSTED_MAX: f32 = 1350.0;
+const HOSTED_RECYCLE: f32 = 2100.0;
+const WAVE_WIDE: f32 = 0.45; // radians to each side of the way a wave comes from
 const MAX_SPAWNS_PER_TICK: usize = 8;
 const GHOST_CAP: usize = 256;
 const TRACER_CAP: usize = 32;
@@ -138,7 +143,30 @@ struct Zombie {
     wading: bool,
     stuck: f32,
     side: f32,
+    beat: f32, // hosted: seconds it still stands beating on what is in its way,
+    balk: f32, // and seconds it goes round instead, since that does not break
     id: u32,
+}
+
+// A zombie of a hosted run that strikes what is in its way (rush.rs asks the world what that is).
+#[derive(Clone, Copy)]
+pub struct Beat {
+    pub id: u32,
+    pub kind: u8,
+    pub at: [f64; 3], // its chest
+    pub way: (f64, f64),
+    pub radius: f64,
+}
+
+// One of them as a round, a blast or a fire meets it.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub index: usize,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub radius: f64,
+    pub scale: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -236,6 +264,13 @@ pub struct Onslaught {
     pub force_far: bool,  // for a picture (skyscene.rs "dead"): every figure uses the far mesh
     // the run
     pub on: bool,
+    // A run that rush.rs hosts: it shoots, hurts the player, counts levels and breaks walls itself, and is told here of what happens.
+    pub hosted: bool,
+    pub bite: f64,          // the hardest blow at the player in this step, 0: none,
+    pub bite_from: [f64; 3], // and whose
+    pub beats: Vec<Beat>,
+    pub fell: Vec<(f64, f64, f64, u8)>, // who died in this step, and the kind
+    pub side: Option<f32>, // newcomers come from about this way (a wave), else from all round
     pub state: u8,
     pub time: f32,
     pub hp: f32,
@@ -508,6 +543,12 @@ impl Onslaught {
             lod_dist: 3.0,
             force_far: false,
             on: false,
+            hosted: false,
+            bite: 0.0,
+            bite_from: [0.0; 3],
+            beats: Vec::new(),
+            fell: Vec::new(),
+            side: None,
             state: STATE_RUNNING,
             time: 0.0,
             hp: PLAYER_HP,
@@ -779,6 +820,9 @@ impl Onslaught {
     // Ends the run and removes every zombie.
     pub fn stop(&mut self) {
         self.on = false;
+        self.hosted = false;
+        self.beats.clear();
+        self.fell.clear();
         self.zs.clear();
         self.ghosts.clear();
         self.tracers.clear();
@@ -857,7 +901,7 @@ impl Onslaught {
             vx: 0.0,
             vy: 0.0,
             yaw: atan2(-dx, -dy),
-            hp: KIND_HP[kind],
+            hp: if self.hosted { KIND_HP[kind] * rush::tougher(self.time as f64) as f32 } else { KIND_HP[kind] },
             kind: kind as u8,
             variant: (self.rng.next_u32() & 3) as u8,
             speed_mul: self.rng.range(0.87, 1.13),
@@ -872,6 +916,8 @@ impl Onslaught {
             wading: false,
             stuck: 0.0,
             side: if self.next_id & 1 == 0 { 1.0 } else { -1.0 },
+            beat: 0.0,
+            balk: 0.0,
             id: self.next_id,
         };
         self.next_id = self.next_id.wrapping_add(1);
@@ -894,6 +940,10 @@ impl Onslaught {
 
     // A zombie on the spawn ring around the character (a few tries to find land).
     fn spawn_on_ring(&mut self, world: &World, cx: f64, cy: f64) {
+        if self.hosted {
+            let _ = self.spawn_unseen(world, cx, cy);
+            return;
+        }
         for _t in 0..4 {
             let d = (self.rng.range(SPAWN_MIN, SPAWN_MAX)) as f64;
             let a = self.rng.next_f32() * TWO_PI;
@@ -937,7 +987,12 @@ impl Onslaught {
     // The spawn director.
     fn direct(&mut self, world: &World, cx: f64, cy: f64, dt: f32) {
         let cap = self.horde_cap;
-        let (want_f, slope) = curve(self.time);
+        let (want_f, slope) = if self.hosted {
+            let t = self.time as f64;
+            (rush::crowd(t) as f32, (rush::crowd(t + 1.0) - rush::crowd(t)) as f32 + 2.0)
+        } else {
+            curve(self.time)
+        };
         let mut want = want_f as usize;
         let mut rate = (3.0 * slope).max(1.0);
         if self.stress > 0 {
@@ -970,7 +1025,8 @@ impl Onslaught {
         while i < self.zs.len() {
             let dx = (self.zs[i].x - cx) as f32;
             let dy = (self.zs[i].y - cy) as f32;
-            if dx * dx + dy * dy > RECYCLE_DIST * RECYCLE_DIST {
+            let far = if self.hosted { HOSTED_RECYCLE } else { RECYCLE_DIST };
+            if dx * dx + dy * dy > far * far {
                 self.remove(i);
             } else {
                 i += 1;
@@ -1068,6 +1124,10 @@ impl Onslaught {
                     z.windup -= dt;
                     if z.windup <= 0.0 {
                         damage += KIND_DAMAGE[kind];
+                        if self.hosted && rush::HARM[kind] > self.bite {
+                            self.bite = rush::HARM[kind];
+                            self.bite_from = [z.x, z.y, z.z];
+                        }
                         z.windup += 1.0 / KIND_RATE[kind];
                     }
                 }
@@ -1076,16 +1136,28 @@ impl Onslaught {
             }
             z.stagger = (z.stagger - dt).max(0.0);
             z.stagger_gap = (z.stagger_gap - dt).max(0.0);
-            let mut sp = KIND_SPEED[kind] * z.speed_mul;
+            let mut sp = if self.hosted { rush::PACE[kind] as f32 } else { KIND_SPEED[kind] } * z.speed_mul;
             if z.wading {
                 sp *= WADE_FACTOR;
             }
-            if in_reach || z.stagger > 0.0 {
+            if in_reach || z.stagger > 0.0 || z.beat > 0.0 {
                 sp = 0.0;
+            }
+            if self.hosted {
+                z.balk = (z.balk - dt).max(0.0);
+                if z.beat > 0.0 {
+                    z.beat -= dt;
+                    z.attack_phase += dt / rush::BEATS_EVERY as f32;
+                    z.attack_phase -= z.attack_phase.floor();
+                    if z.beat <= 0.0 {
+                        z.beat = 0.0;
+                        z.stuck = rush::BEATS_AFTER; // (and again at once, if it is still in the way)
+                    }
+                }
             }
             let mut fx = -sin(z.yaw);
             let mut fy = -cos(z.yaw);
-            if z.stuck > 0.2 && !in_reach && z.stagger <= 0.0 {
+            if z.stuck > 0.2 && !in_reach && z.stagger <= 0.0 && (!self.hosted || z.balk > 0.0) {
                 // steer around blocking obstacles smoothly
                 let sx = -fy * z.side;
                 let sy = fx * z.side;
@@ -1125,6 +1197,10 @@ impl Onslaught {
             } else {
                 z.stuck = 0.0;
             }
+            if self.hosted && blocked && z.stuck >= rush::BEATS_AFTER && z.balk <= 0.0 && z.beat <= 0.0 && dist > 1.0 {
+                let at = [z.x, z.y, z.z + (CHEST * KIND_SCALE[kind]) as f64 * 0.8];
+                self.beats.push(Beat { id: z.id, kind: z.kind, at: at, way: ((dxc / dist) as f64, (dyc / dist) as f64), radius: KIND_RADIUS[kind] as f64 });
+            }
             // stand on the ground (wading waist deep in water, as the character does); easing steps up kerbs
             if let Some(g) = ground_at(world, z.x, z.y) {
                 z.wading = g.0 < world.water(z.x, z.y) - 2.0;
@@ -1159,7 +1235,7 @@ impl Onslaught {
         }
         self.grid_dirty = true;
         self.slid = slid;
-        if damage > 0.0 && self.stress == 0 && !self.safe {
+        if damage > 0.0 && self.stress == 0 && !self.safe && !self.hosted {
             self.hp -= damage;
             if self.hp <= 0.0 {
                 self.hp = 0.0;
@@ -1447,6 +1523,10 @@ impl Onslaught {
         }
         self.remove(i);
         self.kills += 1;
+        if self.hosted {
+            self.fell.push((z.x, z.y, z.z, z.kind));
+            return;
+        }
         self.xp += KIND_XP[z.kind as usize];
         loop {
             let need = xp_needed(self.level);
@@ -1485,6 +1565,173 @@ impl Onslaught {
         }
     }
 
+    // ---- a run that rush.rs hosts ------------------------------------------------------------------------------------
+
+    pub fn start_hosted(&mut self, world: &World, cx: f64, cy: f64, seed: u32) {
+        self.start(world, cx, cy);
+        self.hosted = true;
+        self.side = None;
+        self.rng = Rng::new(seed | 1);
+    }
+
+    // One step of it: they come, walk, bite and beat; what of that concerns others is left in `bite` and `beats`. `fell` is emptied by the host,
+    // after what it does itself has killed some too.
+    pub fn step_hosted(&mut self, world: &World, dt_in: f32, cx: f64, cy: f64, cz: f64) {
+        let dt = dt_in.min(MAX_DT);
+        self.bite = 0.0;
+        self.beats.clear();
+        self.time += dt;
+        self.direct(world, cx, cy, dt);
+        self.move_zombies(world, cx, cy, cz, dt);
+        self.age(dt);
+    }
+
+    // One more, at a place the player does not see, else at the farthest that was tried.
+    fn spawn_unseen(&mut self, world: &World, cx: f64, cy: f64) -> bool {
+        let mut best: Option<(f64, f64, f64)> = None;
+        for _t in 0..6 {
+            let d = self.rng.range(HOSTED_MIN, HOSTED_MAX) as f64;
+            let a = match self.side {
+                Some(w) => w + self.rng.range(-WAVE_WIDE, WAVE_WIDE),
+                None => self.rng.next_f32() * TWO_PI,
+            };
+            let x = cx + (cos(a) as f64) * d;
+            let y = cy + (sin(a) as f64) * d;
+            let g = match ground_at(world, x, y) {
+                Some(g) if g.0 >= world.water(x, y) => g.1,
+                _ => continue,
+            };
+            let from = match ground_at(world, cx, cy) {
+                Some(f) => f.1 + 60.0,
+                None => continue,
+            };
+            if world.sight_blocked([cx, cy, from], [x, y, g + CHEST as f64], &mut self.obs_scratch).is_some() {
+                return self.spawn_at(world, x, y, cx, cy);
+            }
+            if best.map_or(true, |b| d > b.0) {
+                best = Some((d, x, y));
+            }
+        }
+        match best {
+            Some((_d, x, y)) => self.spawn_at(world, x, y, cx, cy),
+            None => false,
+        }
+    }
+
+    // `many` at once from the way `side`, `brutes` of them brutes.
+    pub fn send_wave(&mut self, world: &World, cx: f64, cy: f64, side: f32, many: usize, brutes: usize) {
+        self.side = Some(side);
+        for k in 0..many {
+            if self.zs.len() >= self.horde_cap {
+                break;
+            }
+            if self.spawn_unseen(world, cx, cy) && k < brutes {
+                let last = self.zs.len() - 1;
+                self.zs[last].kind = BRUTE as u8;
+                self.zs[last].hp = KIND_HP[BRUTE] * rush::tougher(self.time as f64) as f32;
+            }
+        }
+        self.side = None;
+    }
+
+    // What a beat came to: it broke something of it (then it stands and strikes), or that does not break (then it goes round).
+    pub fn beaten(&mut self, id: u32, hit: bool) {
+        for z in self.zs.iter_mut() {
+            if z.id == id {
+                if hit {
+                    z.beat = rush::BEATS_EVERY as f32;
+                    z.attack_phase = 0.0;
+                } else {
+                    z.balk = 1.5;
+                }
+                return;
+            }
+        }
+    }
+
+    // All who stand within `far` of (x, y).
+    pub fn marks(&self, x: f64, y: f64, far: f64, out: &mut Vec<Mark>) {
+        out.clear();
+        for i in 0..self.zs.len() {
+            let z = &self.zs[i];
+            let k = z.kind as usize;
+            if (z.x - x) * (z.x - x) + (z.y - y) * (z.y - y) < far * far {
+                out.push(Mark { index: i, x: z.x, y: z.y, z: z.z, radius: KIND_RADIUS[k] as f64, scale: KIND_SCALE[k] as f64 });
+            }
+        }
+    }
+
+    // Takes `harm` from zombie i and pushes it along (px, py). It stays in the list until `reap`, so that the indices of a step hold.
+    pub fn hurt(&mut self, i: usize, harm: f64, push: (f64, f64)) {
+        if i >= self.zs.len() {
+            return;
+        }
+        let z = &mut self.zs[i];
+        z.hp -= harm as f32;
+        let brute = z.kind as usize == BRUTE;
+        let k = if brute { 0.3 } else { 1.0 };
+        z.vx += (push.0 * k) as f32;
+        z.vy += (push.1 * k) as f32;
+        if z.stagger_gap <= 0.0 && !brute && (push.0 != 0.0 || push.1 != 0.0) {
+            z.stagger = STAGGER;
+            z.stagger_gap = STAGGER_GAP;
+            z.beat = 0.0;
+        }
+    }
+
+    // Those who have nothing left fall over.
+    pub fn reap(&mut self) {
+        let mut i = self.zs.len();
+        while i > 0 {
+            i -= 1;
+            if self.zs[i].hp <= 0.0 {
+                self.kill(i);
+            }
+        }
+    }
+
+    // The chest of the nearest one within `range` that is seen from (cx, cy, cz).
+    pub fn target(&mut self, world: &World, cx: f64, cy: f64, cz: f64, range: f64) -> Option<[f64; 3]> {
+        if self.grid_dirty || self.grid_cx != cx || self.grid_cy != cy {
+            self.rebuild_grid(cx, cy);
+        }
+        let (_d, i) = self.nearest_seen(world, cx, cy, cz, range as f32)?;
+        let z = &self.zs[i];
+        Some([z.x, z.y, z.z + (CHEST * KIND_SCALE[z.kind as usize]) as f64])
+    }
+
+    // Where between `from` and `to` of (cx, cy) most of them stand within `wide`: the feet of the one in the middle, and how many.
+    pub fn thickest(&mut self, cx: f64, cy: f64, from: f64, to: f64, wide: f64) -> Option<([f64; 3], usize)> {
+        if self.grid_dirty || self.grid_cx != cx || self.grid_cy != cy {
+            self.rebuild_grid(cx, cy);
+        }
+        let mut best: Option<([f64; 3], usize)> = None;
+        let steps = (self.zs.len() / 48).max(1); // (a sample is enough of many)
+        let reach = (wide / CELL).ceil() as i32;
+        let mut i = 0;
+        while i < self.zs.len() {
+            let z = self.zs[i];
+            let cell = self.cell_of[i];
+            i += steps;
+            let d = ((z.x - cx) * (z.x - cx) + (z.y - cy) * (z.y - cy)).sqrt();
+            if d < from || d > to || cell == NO_CELL {
+                continue;
+            }
+            let (gx, gy) = ((cell as usize % GRID) as i32, (cell as usize / GRID) as i32);
+            let mut n = 0;
+            for y in (gy - reach).max(0)..(gy + reach + 1).min(GRID as i32) {
+                for x in (gx - reach).max(0)..(gx + reach + 1).min(GRID as i32) {
+                    let c = y as usize * GRID + x as usize;
+                    n += (self.cell_start[c + 1] - self.cell_start[c]) as usize;
+                }
+            }
+            if best.map_or(true, |b| n > b.1) {
+                best = Some(([z.x, z.y, z.z], n));
+            }
+        }
+        best
+    }
+
     // ---- the draw list ------------------------------------------------------------------------------------------------
 
     // Builds this frame's instances: every figure inside the view and the fog (`fog_end` is the distance past which
@@ -1501,9 +1748,9 @@ impl Onslaught {
             let mut pose = walk_pose(z.kind as usize == RUNNER, z.phase);
             let mut lean = 0.0f32;
             if self.rich() {
-                let attack = if z.engaged { z.attack_phase } else { -1.0 };
+                let attack = if z.engaged || z.beat > 0.0 { z.attack_phase } else { -1.0 };
                 pose = zombie_pose::shared_index(&self.crowd_anim(&z, attack), z.id) as u16;
-            } else if z.engaged {
+            } else if z.engaged || z.beat > 0.0 {
                 pose = attack_pose(z.attack_phase);
                 lean = attack_lean(z.attack_phase);
             } else if z.stagger > 0.0 {

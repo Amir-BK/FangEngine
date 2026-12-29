@@ -11,7 +11,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 - [The generator](#the-generator), [towns](#organic-towns), [walk-in houses](#walk-in-houses)
 - [Flying, the far view, the look, weather, the console](#flying-an-an-2-airfields-and-a-far-view)
 - [Cars](#driving-cars-at-the-kerb), [bicycles](#bicycles), [gamepad](#gamepad)
-- [Survival](#survival), [Onslaught](#onslaught-a-skeletal-mesh-instancing-test)
+- [Survival](#survival), [Onslaught](#onslaught)
 
 ## Starting it
 
@@ -123,7 +123,23 @@ ones. The grid towns of the original are still in the code, for the checks that 
   about 256 frames/s against 300 in a grid town.
 - A scripted run with a horde on the curved streets gives the same final frame in the dev, -O3, proved and `rustc` builds.
 
-## Onslaught: a skeletal mesh instancing test
+## Onslaught
+
+In the launcher, `tools\onslaught.cmd`, or `onslaught` in the console (F1). A town, a pistol, and zombies from all sides until they have you; fifteen minutes is
+holding out. The gun fires by itself at the nearest one. Hold the left button to fire where you look.
+
+| Key | |
+|---|---|
+| WASD, Shift, Space | move, sprint, jump |
+| Left button | fire where you look: walls, cars and petrol pumps break as in survival |
+| 1, 2, 3 | take one of the three cards at each new level; the world waits |
+| R | with cards on the screen: three others (twice a run); otherwise reload |
+| Enter | after death: again, in another town |
+
+Cards bring better guns, more damage, speed, health and armour, and grenades, fire bottles and air strikes, which are thrown by themselves. The horde beats
+down doors, fences and walls that stand in its way, and houses with them. How it works: [docs/design/onslaught.md](../docs/design/onslaught.md).
+
+## The plain crowd: a skeletal mesh instancing test
 
 Press `O` in the world (either renderer) and zombies converge on the character, who fires
 automatically at the nearest one. Press `O` again to end it. It is off by default and changes

@@ -111,6 +111,7 @@ pub enum EventKind {
     BruteDown,    // it is dead, and has dropped the item `amount`
     Horde,        // many at once, from (x, y); `amount` of them
     HordeBroken,  // and most of them are down
+    Moans,        // one of Onslaught's horde: its kind (survival::foe)
     SecondWind,   // for `amount` kills one soon after the other
     Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
     Smelt,        // somebody smells the player in it
@@ -432,6 +433,7 @@ pub struct Survival {
     pub haunt: Haunt, // who is in a house that looked empty
     pub npcs: Npcs,   // people who are not players (docs/design/npcs.md)
     pub round: Option<Round>, // of last one standing (royale.rs)
+    pub rush: Option<crate::survive_rush::RushGun>, // Onslaught's gun and horde (survive_rush.rs, rush.rs)
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
@@ -559,6 +561,7 @@ impl Survival {
             haunt: Haunt::new(seed ^ 0x4a0f7),
             npcs: Npcs::new(seed ^ 0x9bc5),
             round: None,
+            rush: None,
             seed: seed,
             senses: (1.0, 1.0),
             scratch: Vec::new(),
@@ -801,7 +804,9 @@ impl Survival {
             interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };
-        let aim = self.aim(world, cam, ch);
+        let mut keys = keys;
+        let mut aim = self.aim(world, cam, ch);
+        keys.attack = self.rush_aim(&mut aim, keys.attack);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
         self.collapse_falls(world, ch, before);
@@ -1159,6 +1164,9 @@ impl Survival {
     pub fn hurt_player_by(&mut self, what: Blow, damage: f64, from: [f64; 3], bleed: bool) {
         if self.dead {
             return;
+        }
+        if self.rush.is_some() && (what == Blow::Blast || what == Blow::Fire || what == Blow::Tree) {
+            return; // (in Onslaught what one throws by itself, and what comes of it, is the horde's trouble)
         }
         if !self.needs.dead() {
             self.blow = what;

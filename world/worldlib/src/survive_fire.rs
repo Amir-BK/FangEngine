@@ -13,7 +13,7 @@ use crate::world::World;
 
 const SPEED: f64 = 620.0; // units a second as it leaves the hand,
 const LIFT: f64 = 0.16; // and how much steeper than the cross-hair it goes
-const GRAVITY: f64 = 330.0;
+pub(crate) const GRAVITY: f64 = 330.0;
 const WAIT: f64 = 0.7; // seconds between two throws
 const TOUCH: f64 = 30.0; // it breaks on a zombie this near its middle
 const LASTS: f64 = 14.0; // seconds a fire burns
@@ -36,6 +36,12 @@ pub struct Bottle {
     vy: f64,
     vz: f64,
     age: f64,
+}
+
+impl Bottle {
+    pub(crate) fn thrown(at: [f64; 3], v: [f64; 3]) -> Bottle {
+        Bottle { x: at[0], y: at[1], z: at[2], vx: v[0], vy: v[1], vz: v[2], age: 0.0 }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -162,7 +168,8 @@ impl Survival {
     }
 
     pub fn set_fire(&mut self, x: f64, y: f64, z: f64) {
-        self.burn_at(x, y, z, WIDE, 1.0);
+        let wide = self.rush.as_ref().map_or(WIDE, |r| r.fire_wide.max(WIDE));
+        self.burn_at(x, y, z, wide, 1.0);
         self.foes.noise(x, y, z, HEARD);
         self.event(EventKind::Bursts, x, y, z, 0.0);
     }

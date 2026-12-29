@@ -202,6 +202,20 @@ impl SurvHud {
         };
         let l = Layout::new(gpu.width(), gpu.height());
         let base = l.h - (PROMPT * l.u) as i32;
+        if let Some(r) = &game.rush {
+            // Onslaught has a screen of its own
+            if !map {
+                self.edges(gpu, game, s, &l);
+                if !s.dead && !r.choosing() {
+                    self.killed(gpu, &l);
+                    let dot = ((3.0 * l.u) as i32).max(3); // (the gun aims by itself; with the button it goes for this)
+                    gpu.hud_panel(l.w / 2 - dot / 2 - 1, l.h / 2 - dot / 2 - 1, dot + 2, dot + 2, BLACK, 0.4);
+                    gpu.hud_panel(l.w / 2 - dot / 2, l.h / 2 - dot / 2, dot, dot, WHITE, 0.9);
+                }
+                crate::rushdraw::draw(gpu, game, s, r);
+            }
+            return;
+        }
         if s.dead {
             // not at once: the figure is seen to fall (Enter starts again whenever it is pressed)
             if s.dead_for >= DEATH_WAIT {

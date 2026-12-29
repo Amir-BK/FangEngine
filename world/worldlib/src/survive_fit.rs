@@ -11,7 +11,13 @@ use crate::survive::{EventKind, Survival};
 impl Survival {
     // The gun in the hands (or any other kind) as it is now.
     pub fn tuned(&self, w: u8) -> Tuned {
-        fit::tuned(w, self.fitted.on(w), self.player.lying)
+        let mut t = fit::tuned(w, self.fitted.on(w), self.player.lying);
+        if let Some(r) = self.rush.as_ref() {
+            t.magazine = r.magazine;
+            t.reload = r.reload;
+            t.bloom *= 0.4;
+        }
+        t
     }
 
     // The gun in the hands that parts are put on; None: no gun there, or the switch is off.

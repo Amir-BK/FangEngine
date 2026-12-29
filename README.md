@@ -351,7 +351,12 @@ ones. The grid towns of the original are still in the code, for the checks that 
 
 ![A bend](docs/organic-bend.png)
 
-### Onslaught: a skeletal mesh instancing test
+### Onslaught
+
+A survivor-like: a gun that fires by itself, three cards at each new level, grenades, fire bottles and air strikes, and a horde that beats down doors, walls and
+whole houses. In the launcher, or `tools\onslaught.cmd` ([world/GUIDE.md](world/GUIDE.md), "Onslaught"; how it is made: [docs/design/onslaught.md](docs/design/onslaught.md)).
+
+### The plain crowd: a skeletal mesh instancing test
 
 Press `O` in the world (either renderer) and zombies converge on the character, who fires
 automatically at the nearest one. Press `O` again to end it. It is off by default and changes

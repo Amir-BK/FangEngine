@@ -179,6 +179,7 @@ pub struct Game {
     thrown: f64,                // the speed one came off a bicycle at, for survival's step
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
+    pub rush: Option<crate::rush::Rush>, // a run of Onslaught (rush.rs)
     pub royale: Option<Royale>,    // battle royale (royale.rs): each life is a round
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (begin_weather)
@@ -267,6 +268,7 @@ impl Game {
             boats_for: (usize::MAX, 0, false),
             yard: None,
             royale: None,
+            rush: None,
             traffic: None,
             skies: None,
             editor: Editor::new(),
@@ -589,7 +591,7 @@ impl Game {
     }
 
     // Survival from the beginning, where the figure stands.
-    fn new_life(&mut self) {
+    pub(crate) fn new_life(&mut self) {
         self.world.renew();
         if self.survival.as_ref().map(|s| s.dead).unwrap_or(false) {
             self.life += 1;
@@ -695,6 +697,13 @@ impl Game {
         self.ch.next_look();
         let (x, y) = self.start_place();
         self.abandon_car();
+        if self.rush.is_some() {
+            if let Some(c) = self.cars.as_mut() {
+                c.start_over();
+            }
+            self.start_rush();
+            return;
+        }
         // the next round (royale.rs): its own town, and it puts the player there itself
         if let Some(r) = self.royale.as_mut() {
             r.number = r.number.wrapping_add(1);
@@ -1741,6 +1750,7 @@ impl Game {
     // One frame of input: moves the figure and the camera, streams chunks, and sets the camera pose and the view distance.
     pub fn update(&mut self, input: &Input) {
         let left = self.stage_before(input);
+        let left = if self.rush.is_some() { self.rush_keys(&left) } else { left };
         self.update_own(&left);
         self.stage_after();
         self.stage_says();
@@ -2053,7 +2063,9 @@ impl Game {
                 dy /= len;
                 dir = Some((dx, dy));
             }
-            let mut face = if strafe != 0.0 || fwd < 0.0 || gait.face_camera { Some(self.boom.yaw) } else { None };
+            // (in Onslaught it faces whom the gun goes for)
+            let faced = self.survival.as_ref().and_then(|s| s.rush_yaw());
+            let mut face = if faced.is_some() { faced } else if strafe != 0.0 || fwd < 0.0 || gait.face_camera { Some(self.boom.yaw) } else { None };
             // the ground under the figure has to exist before it moves on
             let hx = (self.ch.x / 1000.0).floor() as i32;
             let hy = (self.ch.y / 1000.0).floor() as i32;
@@ -2158,12 +2170,12 @@ impl Game {
                 let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
                 self.ch.crawl(dt, dir, look, fwd < 0.0);
             } else if !climbed {
-                self.ch.log_pace = self.world.logs.pace(&self.world, self.ch.x, self.ch.y, self.ch.z) as f32;
+                self.ch.log_pace = self.world.logs.pace(&self.world, self.ch.x, self.ch.y, self.ch.z) as f32 * self.rush.as_ref().map_or(1.0, |r| r.kit.pace() as f32);
                 self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             }
             if gait.face_camera && dir.is_none() && !climbed && !obstacle_vaulting && !self.ch.airborne() && self.ch.prone <= 0.0 {
                 // standing still and aiming: the figure turns on the spot
-                self.ch.turn_to(self.boom.yaw, dt);
+                self.ch.turn_to(faced.unwrap_or(self.boom.yaw), dt);
             }
             if self.world.collide && !held && !climbed && !obstacle_vaulting {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
@@ -2342,7 +2354,7 @@ impl Game {
         // the parachute is on the back while one dives (aboard the figure is not drawn), and a canopy left lying goes with the place
         self.ch.set_rig(self.dive.is_some());
         if self.dive.is_none() {
-            self.boom.air_to = 0.0;
+            self.boom.air_to = if self.rush.is_some() { crate::rush::BACK } else { 0.0 };
         }
         // what was jumped out of flies on, and a new one comes in the end
         let (px, py, _yaw) = self.at();
@@ -2580,7 +2592,10 @@ impl Game {
         if self.led.is_some() {
             return;
         }
-        // in survival its step goes here instead: there is no onslaught
+        let own = self.rush_input(input);
+        let input = &own;
+        self.rush_before();
+        // in survival its step goes here instead: there is no onslaught but that of rush.rs, on top of it
         if let Some(s) = self.survival.as_mut() {
             s.diving = self.dive.is_some() || s.round.as_ref().map_or(false, |r| r.aboard);
             s.sights.allowed = self.sights_on;
@@ -2650,6 +2665,7 @@ impl Game {
                 s.blasts.cars.clear();
                 s.blasts.seat = (0.0, 0);
             }
+            self.rush_after();
             return;
         }
         // aboard and high above the ground, the zombies cannot get at the player
