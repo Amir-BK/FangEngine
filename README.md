@@ -717,7 +717,7 @@ walking and steering a car are on or off, as with keys.
 | Left stick | walk; press it to run | choose | pedal, brake, steer; press: hard | steer | fly | choose |
 | Right stick | look | | look | look | press: view | |
 | RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | pedal / brake | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | next page / - |
+| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | other column / - |
 | A | use | take or use | use (standing) | handbrake | wheel brakes | select |
 | X | reload | take all |  | radio | flaps | |
 | Y | get in | pick up, put down | get off | get out | get out | |
