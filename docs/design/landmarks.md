@@ -125,14 +125,14 @@ the statue's end), each a slope of `PARK_BANK` = 460 units below the next, over 
 | 2 | 500 | A small square with a round basin, dry nozzles and a coping of fitted stones, and in it one figure of rough stone, a man who grows out of the rock |
 | 2 to 1 | the stair | The ruined walls: on both sides of it, 5 m high and broken along the top, faces, hands and rifles in low relief, shell holes |
 | 1 | 2000 | The long pool, 1400 by 300, green, low, a coping round it, nozzles that play no more, weed; six pairs of figures along one side, a long wall like an unrolled banner along the other |
-| 0 | 1400 | The round hall, 14 m across the inside or more, one enters it from the terrace: a ring of wall with names cut into plates of dull bronze, a hole in the roof, in its middle a hand of white stone on a stepped plinth that holds a torch, and **the flame still burns**. A second door lets one out towards the statue |
+| 0 | 1400 | The round hall, 14 m across the inside or more, one enters it from the terrace: a ring of wall with names cut into plates of dull bronze, a hole in the roof, in its middle a hand of white stone on a stepped plinth that holds a torch, and **the flame is out**: soot in the bowl, a dead burner, candle ends on the plinth. A second door lets one out towards the statue |
 | the mound | | A path that winds or a stair up the mound (`MOUND` = 240) to the statue's square |
 
 - **The sword memorial** (`memorial.rs`) faces down the park, or south where there is no park. Its distant view and its obstacles turn with it.
   The memorial, the sentry in the basin and the bronze worker in town squares use the survivors' planar meshes. When a chunk is built,
   `statues.rs` poses the parts once and shades the faces in stone or bronze. The six pairs along the pool keep their rougher carved forms.
   The sentry is that mesh only in near chunks (some 1,600 vertices more in the basin's); from afar he is seven tapered limbs in the same pose.
-- The flame is the one thing that has a light of its own besides the tower (`daylight.rs`, `park_flame`): it flickers slowly and shallowly.
+- Nothing in the park has a light of its own. (The flame burnt at first; the owner put it out on 2026-12-29: nobody has kept a gas main going.)
 - Wreaths of fir and laurel (two lean on the plinth, two stand on wire outside), fallen leaves in the corners, one figure without its head, a tent somebody pitched in
   the hall's shelter with a bedroll, a pot over ashes and a rucksack. All of these are closed solids with shared corners (`statuepark_props.rs`), in near chunks
   only; from afar they are plain stand-ins or nothing. Names are invented.

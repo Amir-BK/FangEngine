@@ -16,7 +16,6 @@ use fangvk::mesh::{push_batch, Puff, Vertex};
 use survival::crash;
 use worldlib::cardrive::HALF_LENGTH;
 use worldlib::cars::HarmedCar;
-use worldlib::statuepark_hall;
 use worldlib::survive_fire;
 use worldlib::survive_held::MuzzleFlash;
 use worldlib::game::Game;
@@ -42,7 +41,6 @@ const STREET_REACH: f32 = 75.0; // and no farther than this from the point the c
 const PORCH_REACH: f32 = 36.0;
 const FIRE_FLAMES: usize = 34; // of one fire, drawn as squares (without the richer look),
 const PATCH_FLAMES: usize = 12; // and drawn as flames
-const FLAME_SEEN: f32 = 60.0; // the park's flame lights and moves this near
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
 const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
 const FLARE_HIGH: f32 = 7.0; // and how high they go
@@ -748,7 +746,6 @@ impl Daylight {
         self.blaze.points(game, camera_at, gpu.look_on(), &mut self.extra);
         let count = self.fires(game, camera_at, count, gpu.look_on());
         let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
-        let count = self.park_flame(game, camera_at, count, gpu.look_on());
         let count = crate::blastdraw::lamps(game, &mut self.block, count, self.calm);
         let count = crate::shotdraw::lamps(game, &self.shots, &mut self.block, count, if self.calm { 0.0 } else { night });
         let count = self.bunker(game, camera_at, count);
@@ -1069,43 +1066,6 @@ impl Daylight {
         }
         self.trails.retain(|q| q.seen);
         n
-    }
-
-    // The flame in the hall of the park (worldlib's statuepark_hall.rs): it burns day and night, with tongues that move and a light that
-    // flickers softly. Slow on purpose: flashes harm some people.
-    fn park_flame(&mut self, game: &Game, eye: Vec3, n: usize, soft: bool) -> usize {
-        let park = match game.world.cache.laid(&game.world.seed) {
-            Some(net) if net.civic => match &net.places.park {
-                Some(p) => p,
-                None => return n,
-            },
-            _ => return n,
-        };
-        let (x, y, z) = statuepark_hall::flame(park);
-        let foot = Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
-        let to = foot - eye;
-        if to.length_sq() > FLAME_SEEN * FLAME_SEEN {
-            return n;
-        }
-        let t = game.seconds as f32;
-        if soft {
-            for k in 0..5usize {
-                let turn = k as f32 * 2.39996;
-                let wide = if k == 0 { 0.0 } else { 0.05 };
-                let at = foot + Vec3::new(cos(turn) * wide, 0.0, sin(turn) * wide);
-                let (half, high) = if k == 0 { (0.095, 0.42) } else { (0.055, 0.24 + 0.04 * (k % 3) as f32) };
-                self.puffs.push(Puff::flame_wind(at, half, high, 0.92, 311.0 + k as f32 * 37.3, 0.0, 0.0));
-            }
-            let far = to.length_sq().sqrt().max(0.1);
-            point(&mut self.extra, foot + Vec3::new(0.0, 0.04, 0.0), to * (-1.0 / far), 0.045, Color::rgb(255, 130, 42));
-        } else {
-            for k in 0..7usize {
-                let turn = k as f32 * 2.39996;
-                let wide = if k == 0 { 0.0 } else { 0.06 };
-                self.flame(eye, foot + Vec3::new(cos(turn) * wide, 0.0, sin(turn) * wide), t * 0.45, k, if k == 0 { 0.42 } else { 0.28 }, 0.05);
-            }
-        }
-        self.glow(n, foot + Vec3::new(0.0, 0.35, 0.0), 0.8 + 0.05 * sin(t * 2.3) + 0.03 * sin(t * 3.7))
     }
 
     // Smoke over a fire: `many` balls that climb `high` from `at` one after the other, grow and fade, drifting with `wind`.

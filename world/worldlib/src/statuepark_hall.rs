@@ -1,8 +1,8 @@
 // statuepark_hall - the round hall of the park (statuepark.rs) with the names on its wall, the hand of white stone that holds the torch whose
-// flame still burns, what was left in its shelter, and the mound behind it: the paved round about the statue and the walls on its flank.
+// flame went out when the gas did, what was left in its shelter, and the mound behind it: the paved round about the statue and the walls on its flank.
 
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_ROCK, MAT_WOOD};
+use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_ROCK, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::places::Park;
@@ -10,7 +10,7 @@ use worldgen::places::Park;
 use crate::landmarks::Patch;
 use crate::obstacle::{Obstacle, KIND_STAND};
 use crate::cyrillic::glyph_strokes;
-use crate::shapes::{boulder, jit, link, quad_pts, tri_out, tri_pts};
+use crate::shapes::{boulder, jit, quad_pts, tri_out, tri_pts};
 use crate::statuepark::{block, close, face, holds, lay, profile, round_stop, stop, v, wall, HALL_A, PAVE};
 use crate::statuepark_props::{bar, loft, sheet, tube, Here, TAU};
 
@@ -21,12 +21,6 @@ const HIGH: f64 = 300.0; // the wall, under the roof
 const EYE: f64 = 135.0; // the radius of the hole in the roof
 const DOOR: f64 = 200.0; // how high the two doorways are
 const PLINTH: f64 = 46.0;
-
-// Where the flame burns, in the world: for who lights it (worldvk's daylight.rs).
-pub fn flame(park: &Park) -> (f64, f64, f64) {
-    let (x, y) = park.at.at(HALL_A, 0.0);
-    (x, y, park.terraces[0].z + 192.0)
-}
 
 // A point of the hall's plan: at radius r, `turn` parts of the wall from the side towards the gate.
 fn round(r: f64, turn: f64) -> (f64, f64) {
@@ -83,10 +77,10 @@ fn part_stop(p: &mut Patch, park: &Park, k: i32, r0: f64, r1: f64, z0: f64, top:
 fn shell(p: &mut Patch, park: &Park, z: f64) {
     let pal = p.pal;
     let stone = pal.hex(0xc6bfae);
-    let inner = pal.hex(0x6f685c);
+    let inner = pal.hex(0xc4baa4);
     let base = pal.hex(0x8e675a);
     let roof = pal.hex(0x857e72);
-    let under = pal.hex(0x4c473f);
+    let under = pal.hex(0xb8ae9a);
     for k in 0..PARTS {
         let (u, w) = (k as f64, (k + 1) as f64);
         let m = round((INNER + OUTER) * 0.5, u + 0.5);
@@ -144,7 +138,7 @@ fn shell(p: &mut Patch, park: &Park, z: f64) {
     if close(p, park, HALL_A, 0.0, INNER) {
         p.b.mat = MAT_CONCRETE;
         for k in 0..PARTS {
-            let tone = pal.hex(0x5e564c).scaled(if k % 2 == 0 { 1.0 } else { 0.88 });
+            let tone = pal.hex(0xb3a793).scaled(if k % 2 == 0 { 1.0 } else { 0.88 });
             lay(p, park, &[(HALL_A, 0.0), round(INNER, k as f64), round(INNER, (k + 1) as f64)], [0.0, 1.0], [PAVE + 0.8, PAVE + 0.8], tone);
         }
     }
@@ -260,7 +254,7 @@ fn plaque(p: &mut Patch, park: &Park, k: i32, z: f64) {
     }
 }
 
-// The hand of white stone on its plinth, the torch in it, and the flame.
+// The hand of white stone on its plinth, the torch in it, cold and black with soot, and the candles of those who kept a light there a while longer.
 fn hand(p: &mut Patch, park: &Park, z: f64) {
     if !holds(p, park, HALL_A, 0.0) {
         return;
@@ -276,16 +270,6 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
     let detail = p.detail;
     round_stop(p, park, HALL_A, 0.0, PLINTH + 2.0, z - 6.0, z + 180.0);
     let b = &mut *p.b;
-    let fire = [pal.hex(0xff8a1e), pal.hex(0xffc23c), pal.hex(0xff6414)];
-    let tongues = |b: &mut Batch| {
-        // the flame's heart in the bowl (the tongues that move are the drawing's)
-        b.mat = MAT_LAMP | MAT_LIT;
-        link(b, here.at(0.0, 0.0, 180.0), here.at(0.0, 1.0, 216.0), 14.0, 0.5, fire[0]);
-        link(b, here.at(5.0, -5.0, 180.0), here.at(9.0, -7.0, 204.0), 8.0, 0.5, fire[2]);
-        link(b, here.at(-6.0, 5.0, 180.0), here.at(-8.0, 9.0, 200.0), 8.0, 0.5, fire[2]);
-        link(b, here.at(0.0, 0.0, 182.0), here.at(1.0, 0.0, 226.0), 7.0, 0.3, fire[1]);
-        b.mat = MAT_PLAIN;
-    };
     b.mat = MAT_ROCK;
     if !detail {
         here.lathe(b, 0.0, 0.0, &[(48.0, -4.0), (46.0, 46.0)], 8, granite);
@@ -293,7 +277,6 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
         here.lathe(b, 0.0, 0.0, &[(24.0, 45.0), (13.0, 92.0)], 6, white);
         here.lathe(b, -5.0, 0.0, &[(14.0, 92.0), (18.0, 112.0), (18.0, 140.0), (10.0, 146.0)], 6, white);
         here.lathe(b, 0.0, 0.0, &[(7.0, 140.0), (10.0, 162.0), (26.0, 188.0)], 6, iron);
-        tongues(b);
         return;
     }
     // the plinth: sixteen sides in steps, a band and a star of bronze
@@ -362,9 +345,29 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
     b.mat = MAT_ENAMEL;
     here.lathe(b, 0.0, 0.0, &[(3.0, 85.0), (9.5, 89.0), (10.0, 93.0), (6.5, 97.0), (8.2, 101.0), (8.0, 150.0), (10.0, 152.0), (10.0, 154.5), (7.5, 157.0)], 10, iron);
     here.lathe(b, 0.0, 0.0, &[(7.5, 156.0), (14.0, 160.0), (15.0, 163.5), (11.5, 166.0)], 12, bronze);
-    here.lathe(b, 0.0, 0.0, &[(10.5, 165.0), (13.5, 168.0), (21.0, 177.0), (25.0, 182.0), (27.0, 184.0), (27.0, 188.0), (23.5, 188.5), (21.0, 184.0), (15.0, 180.0), (6.0, 178.5)], 14, iron);
+    here.lathe(b, 0.0, 0.0, &[(10.5, 165.0), (13.5, 168.0), (21.0, 177.0), (25.0, 182.0), (27.0, 184.0), (27.0, 184.6)], 14, iron);
+    let soot = pal.hex(0x1d1b19);
+    here.lathe(b, 0.0, 0.0, &[(27.0, 184.6), (27.0, 188.0), (23.5, 188.5), (21.0, 184.0), (15.0, 180.0), (6.0, 178.5)], 14, soot);
     here.lathe(b, 0.0, 0.0, &[(20.8, 176.0), (22.6, 177.6), (22.6, 178.8), (21.4, 179.6)], 14, bronze);
-    tongues(b);
+    // the dead burner over old ash, its pipe and three jets
+    here.lathe(b, 0.0, 0.0, &[(3.0, 178.0), (3.0, 189.0), (5.0, 190.0), (5.0, 192.5), (0.5, 193.0)], 8, soot.scaled(1.5));
+    for i in 0..3 {
+        let t = (i as f32) * (TAU / 3.0) + 0.4;
+        let (c, s) = (cos(t) as f64, sin(t) as f64);
+        tube(b, &[here.at(3.0 * c, 3.0 * s, 183.0), here.at(12.0 * c, 12.0 * s, 185.0), here.at(13.0 * c, 13.0 * s, 191.0)], &[1.2, 1.2, 1.0], 5, soot.scaled(1.7));
+    }
+    b.mat = MAT_PLAIN;
+    here.lathe(b, 0.0, 0.0, &[(17.0, 180.5), (9.0, 182.5), (0.5, 183.0)], 9, pal.hex(0x5d5a55));
+    // candle ends on the plinth's lower step, burnt down in pools of their wax; three to a side, none where the wreaths lean
+    let wax = [pal.hex(0xc9bfa2), pal.hex(0xb8ab8c), pal.hex(0x9c4a3c)];
+    for i in 0..11u32 {
+        let t = (0.9 + 0.13 * ((i % 6) as f64) + 0.05 * jit(91, i) + if i >= 6 { 3.05 } else { 0.0 }) as f32;
+        let r = 43.2 + 1.6 * jit(92, i);
+        let (u, w) = (r * (cos(t) as f64), r * (sin(t) as f64));
+        let (high, col) = (2.6 + 2.2 * jit(93, i), wax[(i % 3) as usize]);
+        here.lathe(b, u, w, &[(2.3, 15.8), (1.9, 16.7), (1.2, 17.0), (1.1, 16.6 + high), (0.3, 16.3 + high)], 7, col);
+        here.lathe(b, u, w, &[(0.25, 16.0 + high), (0.2, 17.4 + high)], 3, soot);
+    }
 }
 
 // A leaf folded along its rib, seen from both sides: its stalk, an edge, the rib, the other edge and the tip.
