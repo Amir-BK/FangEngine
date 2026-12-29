@@ -189,7 +189,7 @@ fn cost(c: &mut Check, x: f64, y: f64) {
         let _ = survival(&g).warn_of(&g.world);
     }
     let ms = t.elapsed().as_secs_f64() * 1000.0 / 50.0;
-    c.line(ms < 4.0, &format!("a look at a house of {} pieces of which {} burn takes {:.2} ms, twice a second", n, survival(&g).blaze.alight(), ms));
+    c.time(ms < 4.0, &format!("a look at a house of {} pieces of which {} burn takes {:.2} ms, twice a second", n, survival(&g).blaze.alight(), ms));
 }
 
 pub fn run(c: &mut Check) {

@@ -420,7 +420,8 @@ fn cost(c: &mut Check, dice: &mut Dice) {
     };
     let (small, tiles) = (roof(&rect(3, 3), lie, dice, false), rect(3, 3).len());
     let (near, far) = (count(&small, 0.0), count(&small, 2000.0));
-    c.line(settle < sloped * 1.5 + 1.0 && near < 1500 && far < 250 && far > 0, &format!("a roof of {} panels with its gables is {} triangles, and {} from afar", tiles, near, far));
+    c.time(settle < sloped * 1.5 + 1.0, "with gables under half as much again as without, and 1 ms");
+    c.line(near < 1500 && far < 250 && far > 0, &format!("a roof of {} panels with its gables is {} triangles, and {} from afar", tiles, near, far));
 }
 
 pub fn run(c: &mut Check) {

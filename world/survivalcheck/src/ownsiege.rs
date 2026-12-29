@@ -379,7 +379,7 @@ fn cost(c: &mut Check) {
         survival_mut(&mut g).dead = false;
     }
     println!("      40 besiege a built house, {} steps, {} pieces left: mean {:.3} ms, worst {:.3} ms, {} over 3 ms", frames, g.world.blocks.list.len(), total / frames as f64, worst, over);
-    c.line(total / (frames as f64) < 1.0, "with 40 at it the whole survival step is under 1 ms on average");
+    c.time(total / (frames as f64) < 1.0, "with 40 at it the whole survival step is under 1 ms on average");
 }
 
 pub fn run(c: &mut Check) {

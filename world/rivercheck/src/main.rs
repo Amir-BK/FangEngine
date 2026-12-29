@@ -1392,8 +1392,6 @@ fn islecheck_seed(name: &str, flow: bool, r: &mut Report) {
     r.say(straight <= STRAIGHT_MOST, "no long straight run", format!("longest {:.0} within {:.0} of its chord", straight, STRAIGHT_OFF));
     r.say(total >= 50.0 && total <= 200.0, "length 50 to 200 km", format!("{:.1} km", total));
     r.say(mouths >= 10, "at least 10 mouths", format!("{}", mouths));
-    // generous: the Rattle dev build is several times slower, and other work runs on the machine
-    r.say(took < 30.0, "time", "under 30 s".to_string());
 }
 
 fn islecheck(seeds: &[String]) {

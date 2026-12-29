@@ -16,7 +16,7 @@ use worldlib::ruins::stuff_of;
 use worldlib::survive::EventKind;
 use worldlib::town::{house_centre, HouseSpec};
 
-use crate::collapse::{before, columns, game, knock, round_about, typical, walk, Column};
+use crate::collapse::{before, columns, game, knock, public, round_about, typical, walk, Column};
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
 fn wait(g: &mut Game, frames: u32) {
@@ -172,8 +172,9 @@ pub fn run(c: &mut Check) {
     wait(&mut g, 60);
     let said = g.hole_word(&format!("{} {} turn 45 long 60 wide 20", x, y), [0.0; 3], [1.0, 0.0, 0.0]);
     let odd = [g.hole_word("here", [0.0; 3], [1.0, 0.0, 0.0]), g.hole_word("1 2 turn", [0.0; 3], [1.0, 0.0, 0.0]), g.hole_word(&format!("{} {} long 5 wide 20", x, y), [0.0; 3], [1.0, 0.0, 0.0])];
-    c.line(g.world.doors.roofs.len() == 1, &format!("hole X Y says \"{}\"; without sense \"{}\", \"{}\", \"{}\"", said, odd[0], odd[1], odd[2]));
+    c.line(g.world.doors.roofs.len() == 1 && said == "a hole in the roof" && odd[0].starts_with("hole X Y (") && odd[1] == odd[0] && odd[2] == "not there", &format!("hole X Y says \"{}\"; without sense \"{}\", \"{}\", \"{}\"", said, odd[0], odd[1], odd[2]));
     on_houses(c);
+    on_concrete(c);
     kept_and_cost(c);
 }
 
@@ -453,6 +454,30 @@ fn under_hole(g: &Game, s: &HouseSpec, storey: i32) -> Option<(f64, f64, f64)> {
     Some((x, y, walk.floor_z(if storey < 0 { walk.storeys - 1 } else { storey as usize })))
 }
 
+// Concrete keeps its walls and its roof, whatever tree comes down on it. (Only public buildings are of concrete. A game of its own: the search ends in another town.)
+fn on_concrete(c: &mut Check) {
+    let mut g = game();
+    g.world.set_rich(true);
+    g.world.set_forest(true);
+    wait(&mut g, 90);
+    let (grown, s) = match (sizes(&g), public(&mut g, breaking::CONCRETE)) {
+        (Some(grown), Some(s)) => (grown, s),
+        _ => return c.line(false, "there are trees of three sizes and a public building of concrete"),
+    };
+    let (mut least, mut holes) = (100, 0);
+    for size in 0..3 {
+        mend(&mut g);
+        let solid = columns(&g, (s.lcx, s.lcy));
+        if solid.is_empty() || onto(&mut g, &s, &grown[size]).is_none() {
+            return c.line(false, "the building of concrete has walls, and there is room for a tree before it");
+        }
+        let _ = settle(&mut g, &s);
+        least = least.min(solid.iter().filter(|q| g.world.wall_met([q.p.0, q.p.1, q.z], [q.q.0, q.q.1, q.z], true).map_or(false, |m| !g.world.wall_gone(&m))).count() * 100 / solid.len());
+        holes += holes_of(&g, &s).len();
+    }
+    c.line(least >= 99 && holes == 0, &format!("concrete keeps its walls and its roof under each of three trees ({} of a hundred places at the least, {} holes)", least, holes));
+}
+
 // A tree comes down on a house (docs/design/destruction.md, "A house takes the blow").
 fn on_houses(c: &mut Check) {
     let mut g = game();
@@ -465,22 +490,17 @@ fn on_houses(c: &mut Check) {
     };
     // the V, the hole and how the trunk lies, in each stuff
     let mut out = [[0u32; 3]; 4];
-    let (mut holed, mut bad, mut worst, mut concrete_holds, mut concrete_holes) = (0, 0, (0.0f64, 0.0f64), 0, 0);
+    let (mut holed, mut bad, mut worst) = (0, 0, (0.0f64, 0.0f64));
     let (mut down, mut fallen) = ([0u32; 4], [0u32; 4]);
-    for (k, what) in [breaking::SIDING, breaking::RENDER, breaking::BRICK, breaking::CONCRETE].iter().enumerate() {
+    for (k, what) in [breaking::SIDING, breaking::RENDER, breaking::BRICK].iter().enumerate() {
         let s = match typical(&mut g, *what, 1).or_else(|| typical(&mut g, *what, 0)) {
             Some(s) => s,
             None => {
-                if *what == breaking::CONCRETE {
-                    concrete_holds = 99;
-                    continue;
-                }
                 return c.line(false, "there are houses of wood, render and brick");
             }
         };
         for size in 0..3 {
             mend(&mut g);
-            let solid = if *what == breaking::CONCRETE { columns(&g, (s.lcx, s.lcy)) } else { Vec::new() };
             if onto(&mut g, &s, &grown[size]).is_none() {
                 return c.line(false, "there is room for a tree before the house");
             }
@@ -488,35 +508,29 @@ fn on_houses(c: &mut Check) {
             out[k][size] = pieces_of(&g, &s);
             down[k] += if cracked { 1 } else { 0 };
             fallen[k] += 1;
-            if *what == breaking::CONCRETE {
-                concrete_holds += solid.iter().filter(|q| g.world.wall_met([q.p.0, q.p.1, q.z], [q.q.0, q.q.1, q.z], true).map_or(false, |m| !g.world.wall_gone(&m))).count() * 100 / solid.len().max(1);
-                concrete_holes += holes_of(&g, &s).len();
-            } else {
-                if size == 2 && !holes_of(&g, &s).is_empty() {
-                    holed += 1;
-                }
-                if !cracked {
-                    let (deep, gap) = lies(&g, &s);
-                    bad += if deep > STUCK || gap > AIR { 1 } else { 0 };
-                    if deep > STUCK || gap > AIR {
-                        println!("      stuff {} size {}: {:.0} deep, {:.0} in the air; holes {}", what, size, deep, gap, holes_of(&g, &s).len());
-                        for l in g.world.logs.list.iter() {
-                            let (p, q) = (l.point(l.low()), l.point(l.top()));
-                            let (a, b) = (to_local(&s, p[0], p[1]), to_local(&s, q[0], q[1]));
-                            println!("        part {} {:.0}..{:.0} rest {:.2} from {:.0},{:.0},{:.0} to {:.0},{:.0},{:.0}; house a {:.0}..{:.0} f {:.0}..{:.0} top {:.0}", l.part, l.low(), l.top(), l.rest, a.0, a.1, p[2] - s.base, b.0, b.1, q[2] - s.base, s.shift - s.w * 0.5, s.shift + s.w * 0.5, s.front_b - s.d, s.front_b, s.top() - s.base);
-                        }
-                        for h in holes_of(&g, &s) {
-                            println!("        hole at {:.0},{:.0} way {:.1},{:.1} long {:.0} wide {:.0}", h.a, h.f, h.ua, h.uf, h.long, h.wide);
-                        }
+            if size == 2 && !holes_of(&g, &s).is_empty() {
+                holed += 1;
+            }
+            if !cracked {
+                let (deep, gap) = lies(&g, &s);
+                bad += if deep > STUCK || gap > AIR { 1 } else { 0 };
+                if deep > STUCK || gap > AIR {
+                    println!("      stuff {} size {}: {:.0} deep, {:.0} in the air; holes {}", what, size, deep, gap, holes_of(&g, &s).len());
+                    for l in g.world.logs.list.iter() {
+                        let (p, q) = (l.point(l.low()), l.point(l.top()));
+                        let (a, b) = (to_local(&s, p[0], p[1]), to_local(&s, q[0], q[1]));
+                        println!("        part {} {:.0}..{:.0} rest {:.2} from {:.0},{:.0},{:.0} to {:.0},{:.0},{:.0}; house a {:.0}..{:.0} f {:.0}..{:.0} top {:.0}", l.part, l.low(), l.top(), l.rest, a.0, a.1, p[2] - s.base, b.0, b.1, q[2] - s.base, s.shift - s.w * 0.5, s.shift + s.w * 0.5, s.front_b - s.d, s.front_b, s.top() - s.base);
                     }
-                    worst = (worst.0.max(deep), worst.1.max(gap));
+                    for h in holes_of(&g, &s) {
+                        println!("        hole at {:.0},{:.0} way {:.1},{:.1} long {:.0} wide {:.0}", h.a, h.f, h.ua, h.uf, h.long, h.wide);
+                    }
                 }
+                worst = (worst.0.max(deep), worst.1.max(gap));
             }
         }
     }
     let v = out[0][2] >= 4 && out[0][0] <= out[0][1] && out[0][1] <= out[0][2] && out[2][2] >= 1 && out[2][2] < out[0][2] && out[1][2] >= out[2][2];
     c.line(v, &format!("pieces out under a small, a middle and a large tree: wood {}, {}, {}; render {}, {}, {}; brick {}, {}, {}", out[0][0], out[0][1], out[0][2], out[1][0], out[1][1], out[1][2], out[2][0], out[2][1], out[2][2]));
-    c.line(concrete_holds >= 99 && concrete_holes == 0, &format!("concrete keeps its walls and its roof ({} holes)", concrete_holes));
     c.line(holed == 3, &format!("a large tree opens the roof of {} of 3 (wood, render, brick)", holed));
     c.line(bad == 0, &format!("and the trunk comes to rest: at the worst {:.0} into what holds it and {:.0} above all ({} of them badly)", worst.0, worst.1, bad));
 
@@ -541,6 +555,10 @@ fn on_houses(c: &mut Check) {
     let _ = fell(&mut g, &grown[2], at);
     for _n in 0..600 {
         survival_mut(&mut g).needs = Needs::new();
+        // (they stay where they are, and do not stroll out from under it)
+        for z in survival_mut(&mut g).foes.list.iter_mut() {
+            z.timer = 100.0;
+        }
         frame(&mut g, &input(0, 0));
         if g.world.logs.list.iter().all(|l| l.still() && l.told == logs::LANDED) {
             break;
@@ -710,7 +728,7 @@ fn kept_and_cost(c: &mut Check) {
     wait(&mut g, 120);
     let none = from.elapsed().as_secs_f64() * 1000.0 / 120.0;
     // (times of a busy machine say little: these are wide bounds)
-    c.line(longest < 40.0 && many < none + 2.0, &format!("the step in which it lands takes {:.1} ms (one of its fall {:.2}); a step with {} logs about, {} of them felled onto houses, {:.3} ms, without {:.3}", longest, usual, logs_now, onto_houses, many, none));
+    c.time(longest < 40.0 && many < none + 2.0, &format!("the step in which it lands takes {:.1} ms (one of its fall {:.2}); a step with {} logs about, {} of them felled onto houses, {:.3} ms, without {:.3}", longest, usual, logs_now, onto_houses, many, none));
 }
 
 // The table for a report (`survivalcheck rooftable`): what trees of three sizes do to homes, one after another until one comes down.

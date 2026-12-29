@@ -1033,7 +1033,7 @@ fn costs(c: &mut Check) {
         again = ms(&mut g);
     }
     println!("      (pieces of walls the world keeps after it: {}; the step after one piece alone gives way: {:.2} ms)", pieces, again);
-    c.line(best[0].0 - quiet_frame < 8.0 && best[1].0 - quiet_frame < 1.0, "a charge between houses with 40 near takes under 8 ms, a grenade with 20 under 1 ms");
+    c.time(best[0].0 - quiet_frame < 8.0 && best[1].0 - quiet_frame < 1.0, &format!("a charge between houses with 40 near takes {:.2} ms (bound 8), a grenade with 20 {:.2} ms (bound 1)", best[0].0 - quiet_frame, best[1].0 - quiet_frame));
     // holding G: the whole way, every step
     survival_mut(&mut g).foes.list.clear();
     let _ = survival_mut(&mut g).bag.add(item::GRENADE, 1);
@@ -1048,7 +1048,8 @@ fn costs(c: &mut Check) {
         }
     }
     let points = (survival(&g).blasts.arc.len(), survival(&g).blasts.on.len());
-    c.line(points.0 > 5 && points.1 > 5 && held - quiet_frame < 1.0, &format!("while G is held the way a grenade will go costs {:.2} ms a step ({} and {} points of it)", held - quiet_frame, points.0, points.1));
+    c.line(points.0 > 5 && points.1 > 5, &format!("while G is held the way a grenade will go is shown: {} and {} points of it", points.0, points.1));
+    c.time(held - quiet_frame < 1.0, &format!("that costs {:.2} ms a step (bound 1)", held - quiet_frame));
 }
 
 // What can go up besides what is thrown: a gas bottle that a round goes into, that burning petrol reaches or that stands by a campfire; a petrol

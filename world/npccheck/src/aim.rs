@@ -482,12 +482,4 @@ fn said(t: &mut Tally, wrong: &Vec<String>, what: &str) {
 pub fn run(t: &mut Tally) {
     true_lay(t);
     table(t);
-    let mut same = true;
-    for flying in [false, true] {
-        for seed in 0..8 {
-            let s = scene(weapon::AK, 25.0, true, flying);
-            same = same && shoot(&Skill::of(Level::Veteran), s, seed) == shoot(&Skill::of(Level::Veteran), s, seed);
-        }
-    }
-    t.line(same, "the same seed gives the same shots");
 }

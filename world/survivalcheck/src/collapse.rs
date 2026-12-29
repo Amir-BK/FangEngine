@@ -96,6 +96,15 @@ pub(crate) fn before(g: &mut Game, s: &HouseSpec) {
 
 // A home of this stuff that is neither the smallest nor the largest, the player before it; `storeys` 0: of any number. None if none turns up.
 pub(crate) fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
+    search(g, what, storeys, homes)
+}
+
+// The same among the public buildings: only those are of concrete.
+pub(crate) fn public(g: &mut Game, what: u8) -> Option<HouseSpec> {
+    search(g, what, 0, |g| g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.open.iter()).map(|h| h.spec).filter(|s| s.civic != 0).collect())
+}
+
+fn search(g: &mut Game, what: u8, storeys: i32, list_of: fn(&Game) -> Vec<HouseSpec>) -> Option<HouseSpec> {
     let (hx, hy) = (g.ch.x, g.ch.y);
     for n in 0..30 {
         if n > 0 {
@@ -103,7 +112,7 @@ pub(crate) fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec>
             g.teleport(hx + dx, hy + dy, 0.0);
             wait(g, 60);
         }
-        let mut list: Vec<HouseSpec> = homes(g).into_iter().filter(|s| stuff(s) == Some(what) && (storeys == 0 || s.storeys == storeys)).collect();
+        let mut list: Vec<HouseSpec> = list_of(g).into_iter().filter(|s| stuff(s) == Some(what) && (storeys == 0 || s.storeys == storeys)).collect();
         if list.len() > 0 {
             list.sort_by(|a, b| (a.w * a.d).partial_cmp(&(b.w * b.d)).unwrap_or(std::cmp::Ordering::Equal));
             let s = list[list.len() / 2];
@@ -1081,7 +1090,8 @@ fn cost(c: &mut Check, g: &mut Game) {
     let down = list.iter().filter(|s| g.world.raze(s, (g.ch.x, g.ch.y))).count();
     wait(g, 200);
     let ruins = step_time(g, at);
-    c.line(down == 3 && ruins - whole < 0.0001, &format!("a step with three ruins and 120 zombies takes {:.3} ms, one with the houses standing {:.3} ms", ruins * 1000.0, whole * 1000.0));
+    c.line(down == 3, &format!("{} houses come down for that", down));
+    c.time(ruins - whole < 0.0001, &format!("a step with three ruins and 120 zombies takes {:.3} ms, one with the houses standing {:.3} ms", ruins * 1000.0, whole * 1000.0));
 }
 
 pub fn run(c: &mut Check) {

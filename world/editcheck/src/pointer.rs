@@ -236,7 +236,7 @@ fn empty_handed(t: &mut Tally) {
         right(&mut g);
         answer(&g)
     };
-    t.check(has(&nothing, "nothing there to remove; the nearest"), "pointer: right on bare ground answers as the console does");
+    t.check(has(&nothing, "nothing there to remove; the nearest"), "pointer: right on bare ground says so and names the nearest");
 
     // the list
     empty_hand(&mut g);

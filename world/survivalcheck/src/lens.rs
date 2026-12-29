@@ -388,8 +388,7 @@ pub fn run(c: &mut Check) {
             println!("      {}: camera in a {} {} times", if side == 0 { "indoors" } else { "outside" }, WHAT[w], bad[side][w]);
         }
     }
-    c.line(houses > 3 && looks[0] > 10000 && looks[1] > 10000, "there are houses to look round in");
-    c.line(bad[0].iter().sum::<u32>() == 0, "indoors the camera is never in a wall, a door or a piece of furniture");
-    c.line(bad[1].iter().sum::<u32>() == 0, "nor beside a house");
+    c.line(houses > 3 && looks[0] > 10000 && bad[0].iter().sum::<u32>() == 0, "indoors the camera is never in a wall, a door or a piece of furniture");
+    c.line(looks[1] > 10000 && bad[1].iter().sum::<u32>() == 0, "nor beside a house");
     c.line(lost[0] as u64 * 1000 < looks[0] as u64 * 5 && lost[1] as u64 * 1000 < looks[1] as u64 * 5, "and it does not go up to the figure's head where the way back is free");
 }

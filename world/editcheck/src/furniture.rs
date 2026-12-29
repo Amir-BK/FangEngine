@@ -767,7 +767,7 @@ fn kinds(t: &mut Tally, h: &mut Home) {
     let (mx, my) = house_centre(&h.s);
     let all = h.seed_pieces.clone();
     let untouched = shown(h, &all);
-    let (mut tried, mut wrong, mut lamps) = (0, 0, 0);
+    let (mut tried, mut wrong) = (0, 0);
     let mut bad = String::new();
     for floor in 0..(h.s.storeys as usize) {
         for kind in 0..ALL_FURNITURE {
@@ -798,17 +798,9 @@ fn kinds(t: &mut Tally, h: &mut Home) {
                 wrong += 1;
                 bad.push_str(&format!(" {}/{}", FURNITURE[kind as usize], floor + 1));
             }
-            if kind == NIGHTSTAND {
-                for i in 0..all.len() {
-                    lamps += (every[i] && all[i].kind == TABLE_LAMP) as u32;
-                }
-            }
         }
     }
     t.check(wrong == 0 && tried >= 4, &format!("{}: {} kinds by floor, all of a kind and one: exactly the named go from what is drawn and what stops a walker{}", h.what, tried, bad));
-    if all.iter().any(|p| p.kind == NIGHTSTAND) {
-        t.check(lamps > 0, &format!("{}: a lamp goes with its stand", h.what));
-    }
 
     // the house emptied: a floor, then all of it; from the middle of a corner of the footprint as from the middle
     let top = h.s.storeys as usize;

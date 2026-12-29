@@ -1672,7 +1672,7 @@ fn costs(c: &mut Check) {
     let draw = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
     println!("      finding what E would act on {:.4} ms, drawing things and bodies {:.4} ms ({} vertices), {} things in {} houses open", find, draw, b.positions.len(), all, specs.len());
     c.line(found && hit == 2000, "a thing before the player is what E would act on, frame after frame");
-    c.line(find < 0.1, "finding it takes under 0.1 ms");
+    c.time(find < 0.1, &format!("finding it takes {:.4} ms (bound 0.1)", find));
 }
 
 pub fn run(c: &mut Check) {

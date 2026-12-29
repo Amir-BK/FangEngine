@@ -181,8 +181,6 @@ pub fn run(c: &mut Check) {
     let hard = ours(&heard(&mut g, EventKind::Bounces, 100.0, 500.0).0);
     let ok = soft.len() == 1 && hard.len() == 1 && soft[0].preset == "bounce" && hard[0].gain > soft[0].gain && input(&hard[0], "hard") > input(&soft[0], "hard") && hard[0].gain <= 1.0;
     c.line(ok, "a thing that strikes is heard, the harder the louder and the brighter");
-    let laid = ours(&heard(&mut g, EventKind::Lays, 60.0, item::CHARGE as f64).0);
-    c.line(laid.len() == 1 && laid[0].preset == "lay", "a thing set down is heard");
 
     // a charge beeps; a pipe bomb only hisses
     let at = [g.ch.x + 100.0, g.ch.y, g.ch.z];

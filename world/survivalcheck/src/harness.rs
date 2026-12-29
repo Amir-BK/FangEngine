@@ -26,6 +26,12 @@ impl Check {
             self.failures += 1;
         }
     }
+
+    // A time that was measured. It is printed, and marked when it is over its bound, but it never fails: a busy machine misses any
+    // bound (AGENTS.md, "Measure work, not time"). `what` has " ms" in it: check-survival.sh compares the builds' texts without such lines.
+    pub fn time(&self, within: bool, what: &str) {
+        println!("      {}{}", what, if within { "" } else { "  (OVER ITS BOUND)" });
+    }
 }
 
 pub fn input(keys: u64, buttons: u8) -> Input {
