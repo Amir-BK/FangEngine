@@ -1,7 +1,7 @@
 #!/bin/bash
-# Pictures of the park before the sword memorial (docs/design/landmarks.md), on one sheet to look at: 47 views, or those one asks for.
+# Pictures of the park before the sword memorial (docs/design/landmarks.md), on one sheet to look at: 49 views, or those one asks for.
 # Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/park-sheet.sh NAME [PATTERN]     25 s
-#   PATTERN: only views whose name has it (a grep -E pattern, e.g. 'pair|lamp'; r14 to r18 are the places of those reports, w- and x- the carved walls,
+#   PATTERN: only views whose name has it (a grep -E pattern, e.g. 'pair|lamp'; r14 to r19 are the places of those reports, w- and x- the carved walls,
 #   k- the same along them, where one sees whether a relief has sides).
 #   Writes build/shots/rooms-NAME.png and the single pictures build/shots/rm-NAME-VIEW.png. BIN, GAME, LIGHTS, HOLD, JOBS, SIZE: tools/room-sheet.sh.
 #   A view is a line below: its name, then where the camera is and what it looks at, each as a o z of the park's own frame on the default island:
@@ -27,6 +27,8 @@ pair5 5180 260 1000  5180 565 1030
 r17 7060 180 590  7300 260 640
 lamp 7180 130 610  7110 228 640
 r18 8290 -80 545  7400 60 690
+r19 6560 -150 900  6180 0 650
+r19-low 6050 -330 720  6180 60 655
 ruins 5950 150 700  5700 372 800
 flight 6950 -200 600  6440 60 640
 gate 9250 0 520  8925 340 560
