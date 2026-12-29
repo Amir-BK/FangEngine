@@ -113,6 +113,7 @@ pub struct IsleRoads {
     pub lots: Vec<OLot>,
     pub civic: bool, // Seed::civic: with barns among the lots, the ski lodge and the places' houses, and with what stands on the places
     pub lift: Option<crate::skilift::Skilift>, // the dead cable car behind the lodge
+    pub power: Option<crate::power::Power>, // the pylons and poles of its grid (power.rs)
     pub places: Places, // the places there is one of (places.rs); their lots come after the lodge's
     piece_at: Shelf,
     node_at: Shelf,
@@ -940,6 +941,10 @@ impl IsleRoads {
         }
         out.lot_at = Shelf::new(&lot_middles);
         out.places = places;
+        if seed.civic {
+            // (when all else stands, so that nothing moves for it)
+            out.power = crate::power::build(seed, water, towns, sites, &out);
+        }
         out
     }
 
@@ -1243,7 +1248,7 @@ impl Laid<'_> {
 
     fn drawn(&mut self, seed: &Seed) -> IsleRoads {
         let none = Vec::new();
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: self.cut_off.clone(), joined: self.joined, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, places: Places::none(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none), lot_at: Shelf::new(&none) };
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: self.cut_off.clone(), joined: self.joined, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, power: None, places: Places::none(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none), lot_at: Shelf::new(&none) };
         if self.p.len() > 0 {
             let (roads, entries) = draw(&mut self.net, &self.p, &self.goals, &self.ends);
             out.roads = roads;
