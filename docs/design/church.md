@@ -63,6 +63,8 @@ which steeples are near enough, as they do for the country's sites (`TreeField::
   steeple from afar about 1500.
 - **Churchyard.** A low wall beside and behind the nave with a gate, about fifteen graves. It stands 516 wide: the lot rule allows lots of 400, but every
   church of the default island stands on one of 520 or more.
-- **Left out.** Nothing of the tower breaks under fire or explosives (only the nave's walls do, as any house's); a steeple seen from afar does not show
-  damage. The dead follow up a ladder as anywhere, but are not expected to
+- **The belfry's arches.** One stands at the front and side ones; the back one, over the ladder's shaft, is looked through from across it.
+- **Destruction, untested.** The church is a plaster house to the destruction code. The tower's walls are not among the walls that break, and nothing of
+  burning, breaking or bringing down a church has been tried. A church that is down has no steeple from afar; one that is only damaged keeps it whole.
+- **Left out.** The dead follow up a ladder as anywhere, but are not expected to
   go from the nave to the belfry, two ladders one above the other (read from the code, not tried). The belfry's ladder is climbed from the loft only.

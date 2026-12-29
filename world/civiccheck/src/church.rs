@@ -1,7 +1,7 @@
 // The church (worldlib::church) on lots of every depth a town has: the open house is walked over as the game's step is pushed about
 // (its walls, what stands in it and its rails, at the walker's height), on the nave's floor, on the loft and in the belfry. Every room
-// of the plan is reached from the front door, each ladder from where it starts, the next from where the one before lands, all four
-// arches from the belfry's floor; no piece of furniture stands in a wall or a doorway, what holds things can be got at, and the open
+// of the plan is reached from the front door, each ladder from where it starts, the next from where the one before lands, and from the
+// belfry's floor its front and side arches (the back one is looked through across the ladder's shaft); no piece of furniture stands in a wall or a doorway, what holds things can be got at, and the open
 // house's windows are where the closed house has them. Who holds which town has one is in `kinds` (main.rs).
 
 use worldgen::furnish::{floor_geo, rect, Rect};
