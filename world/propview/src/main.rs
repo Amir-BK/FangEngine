@@ -539,7 +539,7 @@ fn places() {
                 }
                 // (from its front, a little to one side)
                 // (what stands against the front of a house has its face the other way)
-                let turn = if q.0 == town::PROP_FLOWERS || q.0 == town::PROP_BIN || q.0 == town::PROP_PICKET { -0.86 } else { 0.86 };
+                let turn = if q.0 == town::PROP_FLOWERS || q.0 == town::PROP_BIN || q.0 == town::PROP_PICKET || q.0 == town::PROP_SHED { -0.86 } else { 0.86 };
                 let (vx, vy) = (-p.uy * turn + p.ux * 0.5, p.ux * turn + p.uy * 0.5);
                 let (x, y) = (p.x + vx * q.2, p.y + vy * q.2);
                 let foot = land(&mut g, p.x, p.y);
