@@ -49,6 +49,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `cluttercheck` | what was left behind in the rooms: out of doorways, stairs, windows, furniture and loot, and inside its budget |
 | `planecheck` | no two faces that look different share a plane: furniture, rooms, roads |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
+| `powercheck` | the power grid: where pylons, poles and yards stand, and how high the wires hang ([docs/design/power.md](../docs/design/power.md)) |
 | `namecheck` | the names of towns and their signs, the same from both compilers |
 | `plantcheck` `treecheck` `farhousecheck` | plants; distant trees and houses (boxes, and with `meshes` the buildings' own meshes) against the real ones |
 | `eztreecheck` | the shapes of the branching trees |
