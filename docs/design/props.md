@@ -50,15 +50,18 @@ the plain one is as it was.
 
 - The engine has no image textures, so the spines, labels and print of books, files and newspapers are drawn as thin shapes, lifted 0.12 to 0.3 so that no two colours share a plane.
 - A television is about as deep as wide and stands on a cabinet with room beside it. **The places for loot on that cabinet moved with it** (`spots.rs`), so client and server of this
-  branch go out together.
+  branch go out together. The sum the server compares (`survive_loot.rs`, `rules`) holds which things lie in a house, not where: an older client may not be refused. Whoever merges this raises `PROTOCOL`.
 - A shed whose ground is too steep for a room has a door nailed shut with two boards, so one sees that it does not open.
-- Rule 8 holds for the street. In a house a full bookshelf has 2,550 triangles, a television 1,900, a lamp 700 to 840; what lies about may be 2,600 a storey (it was 1,500) and 5,200 a house (3,000).
+- Rule 8 is not kept by these, on purpose. In triangles: bookshelves 1,640 to 3,360, files 4,900 to 6,330, a shop shelf 5,360 to 8,100, store, parts and laboratory shelves 1,860 to 4,880, a television 1,890,
+  a lamp 710 to 840, a rack of fish 7,940, a well 2,720 to 3,120, a barrel 1,980, a garden shed 1,150 to 1,720 (and those stand in many gardens). What lies about may be 2,600 a storey (it was 1,500) and
+  5,200 a house (3,000).
+- **To decide at the merge:** the port's dearest chunk has 6,421 vertices, over the 4,000 that `survivalcheck places` allowed; the limit is now 7,000. Its cargo is of the first round.
 - The hunting rifle is as it was. The owner thinks it is not needed; taking it out changes what is found, what people carry and what the server compares, so it is work of its own.
 
 **What stops one has not changed.** `propview solids` prints every obstacle of the port, the landings, the fishermen's place and five pieces of towns; run it on two commits and `diff` them. It found
 the mooring posts without theirs once. So client and server of different builds agree, and the world's stamp stays.
 
 **What it costs** (`propview solids` says how many triangles; counted with `tools/count-work.py`): over 225 chunks of the port, landings and towns 62 % more triangles in the meshes (406,000 for 251,000) and
-1.7 % more work to build them. A field of wheat one stands in adds about 50,000 triangles of plants. `tools/count.sh` sees none of this: it plays the plain world.
+1.7 % more work to build them, after the first round. The second makes it 443,000 triangles; its work to build was not counted, and furniture is not in either number. A field of wheat one stands in adds about 50,000 triangles of plants. `tools/count.sh` sees none of this: it plays the plain world.
 
 **Known limits.** The plants of beds go at 85 to 114 m and leave a low body of their colour. One walks through the new things.

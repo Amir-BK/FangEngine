@@ -2015,7 +2015,7 @@ pub fn sample(b: &mut Batch, pal: &Pal, p: &Prop) -> Option<Bed> {
 }
 
 // A shed where houses can be walked into: with its room, or with the front it will then have. None if the ground under it is too steep for
-// a floor; then it shows no door at all.
+// a floor; then its door is nailed shut.
 fn open_shed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: f64, ask: &Ask, moved: &mut Moved, open: &mut Vec<HouseWalk>) -> Option<HouseSpec> {
     let ground = |a: f64, c: f64| surf(hn, l.x + l.ux * a - l.uy * c, l.y + l.uy * a + l.ux * c);
     let (hu, hv) = (p.len * 0.5, p.wid * 0.5);
