@@ -25,6 +25,8 @@ use worldlib::shapes::quad_pts;
 use worldlib::tower;
 
 use crate::heavens;
+use crate::ink::WHITE;
+use crate::screen;
 use crate::weather::Air;
 
 const _ROOMS_FIT: [u8; VECS] = [0; DAY_ROOM_VECS]; // (does not compile unless the shader's block has the room that roomlight.rs fills)
@@ -557,9 +559,9 @@ impl Daylight {
         text.push(':');
         text.push_str(&two(minutes % 60));
         let u = (gpu.height() as f32 / 720.0).max(0.7);
-        let scale = ((3.0 * u + 0.5) as i32).max(1);
-        let x = (gpu.width() - gpu.hud_label_width(scale, &text)) / 2;
-        gpu.hud_label(x, (24.0 * u) as i32, scale, Color::rgb(255, 255, 255), self.label.min(1.0), &text);
+        let scale = screen::size(14.0 * u);
+        let x = (gpu.width() - gpu.hud_words_width(scale, &text)) / 2;
+        gpu.hud_words(x, (24.0 * u) as i32, scale, WHITE, self.label.min(1.0), &text);
     }
 
     // Before begin_frame: the light of the hour and the lamps to the renderer, and the sun or moon to the environment.

@@ -3,7 +3,6 @@
 // play (survival's mode.rs, `markers`).
 
 use fang::camera::Camera;
-use fang::color::Color;
 use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
 use worldlib::farmap::Layer;
@@ -11,6 +10,7 @@ use worldlib::game::Game;
 use worldlib::markers::world_of;
 use worldlib::worldmap::METRE;
 
+use crate::ink::WHITE;
 use crate::map::pin;
 use crate::screen;
 
@@ -68,18 +68,17 @@ pub fn draw(gpu: &mut Gpu, game: &Game, camera: &Camera, far: Option<&Layer>, la
             break;
         }
         let words = format!("{}  {}", game.markers.list[s.1].name, distance(s.0));
-        let wide = gpu.hud_label_width(text, &words);
+        let wide = gpu.hud_words_width(text, &words);
         let (x, y) = (s.2 as i32 - wide / 2, (s.3 - 1.3 * z) as i32 - 9 * text);
         let mine = [x - 2 * text, y - text, x + wide + 2 * text, y + 8 * text];
         if taken.iter().any(|t| mine[0] < t[2] && mine[2] > t[0] && mine[1] < t[3] && mine[3] > t[1]) {
             continue;
         }
-        gpu.hud_label(x, y, text, WHITE, 0.95, &words);
+        gpu.hud_words(x, y, text, WHITE, 0.95, &words);
         taken.push(mine);
     }
 }
 
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 
 // The height of the ground or the water at a place, however far off.
 fn ground(game: &Game, far: Option<&Layer>, x: f64, y: f64) -> f64 {

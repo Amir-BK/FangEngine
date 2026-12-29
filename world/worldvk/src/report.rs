@@ -21,6 +21,7 @@ use worldlib::game::Game;
 use worldlib::pointed::pointed;
 
 use crate::console::Console;
+use crate::ink::{GREY, WHITE};
 use crate::menu::Menu;
 use crate::settings::Settings;
 use crate::frames::Frame;
@@ -32,8 +33,6 @@ const KEPT: usize = 600; // frames whose times a report has
 const SLOWEST: usize = 5;
 const TEXT_MAX: usize = 200;
 const NOTE_SECONDS: f32 = 4.0;
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const GREY: Color = Color { r: 200, g: 200, b: 200 };
 const DARK: Color = Color { r: 16, g: 16, b: 16 };
 
 pub struct Reports {
@@ -225,10 +224,10 @@ impl Reports {
         if let Some(t) = self.noted {
             if t.elapsed().as_secs_f32() < NOTE_SECONDS {
                 let scale = scale_of(gpu);
-                let w = (self.note.chars().count() as i32) * 6 * scale;
+                let w = gpu.hud_words_width(scale, &self.note);
                 let x = ((gpu.width() - w) / 2).max(0);
                 gpu.hud_panel(x - 6 * scale, 10 * scale, w + 12 * scale, 17 * scale, DARK, 0.8);
-                gpu.hud_text(x, 15 * scale, scale, WHITE, &self.note);
+                gpu.hud_words(x, 15 * scale, scale, WHITE, 1.0, &self.note);
             }
         }
     }
@@ -272,17 +271,17 @@ fn form(gpu: &mut Gpu, text: &str, at: (i32, i32), thing: &str) {
     gpu.hud_panel(0, top, w, high, DARK, 0.85);
     let x = 8 * scale;
     let mut y = top + 6 * scale;
-    gpu.hud_text(x, y, scale, WHITE, "What is wrong here? The game waits.");
+    gpu.hud_words(x, y, scale, WHITE, 1.0, "What is wrong here? The game waits.");
     y += step;
     let fits = ((w - 2 * x) / (6 * scale) - 3).max(1) as usize;
     let n = text.chars().count();
     let end: String = text.chars().skip(n - n.min(fits)).collect();
-    gpu.hud_text(x, y, scale, WHITE, &format!("> {}", end));
-    gpu.hud_rect(x + ((n.min(fits) as i32) + 2) * 6 * scale, y, scale.max(2), 7 * scale, WHITE);
+    gpu.hud_words(x, y, scale, WHITE, 1.0, &end);
+    gpu.hud_rect(x + gpu.hud_words_width(scale, &end) + 2 * scale, y, scale.max(2), 7 * scale, WHITE);
     y += step;
-    gpu.hud_text(x, y, scale, GREY, &format!("Pointing at: {}", thing));
+    gpu.hud_words(x, y, scale, GREY, 1.0, &format!("Pointing at: {}", thing));
     y += step;
-    gpu.hud_text(x, y, scale, GREY, "Mouse  point     Enter  send     Esc  back to the game");
+    gpu.hud_words(x, y, scale, GREY, 1.0, "Mouse  point     Enter  send     Esc  back to the game");
     // the pointer: a cross with a dark edge and nothing in its middle
     for (c, e) in [(DARK, scale.max(1)), (WHITE, 0)] {
         let (a, b, t) = (3 * scale, 9 * scale, scale);

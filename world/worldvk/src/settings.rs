@@ -49,44 +49,7 @@ pub enum GameMode {
     ZombieRoyale, // the same with zombies
 }
 
-pub const MODE_COUNT: i32 = 10;
-
 impl GameMode {
-    pub fn index(&self) -> i32 {
-        match self {
-            GameMode::Survival => 0,
-            GameMode::Hardcore => 1,
-            GameMode::Airlift => 2,
-            GameMode::Flight => 3,
-            GameMode::Sandbox => 4,
-            GameMode::Onslaught => 5,
-            GameMode::Online => 6,
-            GameMode::TestMap => 7,
-            GameMode::Royale => 8,
-            GameMode::ZombieRoyale => 9,
-        }
-    }
-
-    pub fn from_index(i: i32) -> GameMode {
-        let k = ((i % MODE_COUNT) + MODE_COUNT) % MODE_COUNT;
-        match k {
-            0 => GameMode::Survival,
-            1 => GameMode::Hardcore,
-            2 => GameMode::Airlift,
-            3 => GameMode::Flight,
-            4 => GameMode::Sandbox,
-            5 => GameMode::Onslaught,
-            6 => GameMode::Online,
-            7 => GameMode::TestMap,
-            8 => GameMode::Royale,
-            _ => GameMode::ZombieRoyale,
-        }
-    }
-
-    pub fn step(&self, dir: i32) -> GameMode {
-        GameMode::from_index(self.index() + dir)
-    }
-
     pub fn name(&self) -> &'static str {
         match self {
             GameMode::Survival => mode::ARCADE.name,

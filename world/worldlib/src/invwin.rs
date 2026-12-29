@@ -32,6 +32,7 @@ use crate::survive_bag::there;
 use crate::survive_within::OF_HOUSE;
 
 pub const VICINITY_COLUMNS: u8 = 9; // the longest thing there is lies flat in so many
+const LIST: f32 = 210.0; // how wide the list beside the window is, in a frame 720 high
 pub const KEYS: usize = 9;
 const DOUBLE_CLICK: f32 = 0.35;
 // The mark is on nothing of one's own: X then drops nothing.
@@ -311,8 +312,7 @@ pub struct Layout {
     pub title: i32, // the height of a title line
     pub panel: Rect,
     pub views: [Rect; 3], // what of each column is seen (the middle's: all of it)
-    pub titles: [Rect; 2], // over the left and the right column
-    pub status: Rect,      // how one is, over the middle
+    pub titles: [Rect; 3], // over the left and the right column, and over the middle (none in a narrow frame)
     pub figure: Rect,
     pub info: Rect, // the marked thing's name and facts
     pub foot: Rect, // the keys
@@ -321,6 +321,7 @@ pub struct Layout {
     pub heads: Vec<Head>,
     pub all: Vec<(u8, Rect)>, // the "take all"s, as Spot::All names them
     pub ground: Rect,         // of the left column: what is let go of here falls to the ground
+    pub loose: i32,           // where what lies loose begins
     pub high: [i32; 3], // of each column's content
     pub keys: [Rect; 9],
 }
@@ -384,27 +385,33 @@ impl Layout {
         let u = ((h as f32) / 720.0).min((w as f32) / 1100.0).max(0.7);
         let least = if h >= 600 { 2 } else { 1 };
         let text = font(14.0 * u).max(least);
-        let small = (text - 1).max(1);
-        let top = (h / 120).max(3);
+        let wide = w * 10 >= h * 12;
+        // (a small frame has smaller words for all but the names)
+        let small = if u > 0.75 { text } else { (text - 1).max(1) };
+        let top = if wide { (24.0 * u) as i32 } else { (h / 120).max(3) };
         let bottom = keys[0].y - (h / 100).max(4);
         let high = (bottom - top).max(100);
-        let wide = w * 10 >= h * 12;
-        let c = if wide { (high * 10 / 182).min(w * 10 / 272) } else { (high * 10 / 272).min(w * 10 / 172) }.max(8);
-        let gap = c / 2;
-        let pad = (c / 4).max(3);
-        let title = (7 * text + 6).max(c * 2 / 3);
-        let label = 7 * small + 3;
         let foot_high = 7 * small + 9;
-        let (vicinity, middle, gear) = (VICINITY_COLUMNS as i32 * c, 9 * c, 7 * c);
+        // beside the bag there is a list of what can be made (worldvk's craftdraw.rs), if that does not make the cells much smaller
+        let side = (24.0 * u) as i32;
+        let list = if view.shared.is_some() { 0 } else { (LIST * u) as i32 };
+        let by_height = (high - foot_high) * 10 / 145;
+        let beside = (w - 2 * side - list) * 100 / 2625;
+        let with_list = wide && beside * 10 >= by_height * 8;
+        let c = if with_list { by_height.min(beside) } else if wide { by_height.min(w * 10 / 262) } else { (high * 10 / 262).min(w * 10 / 172) }.max(8);
+        let gap = if wide { c * 3 / 4 } else { c / 2 };
+        let pad = if with_list { 0 } else { (c / 4).max(3) };
+        let title = (7 * text + 6).max(c * 2 / 3);
+        let (vicinity, middle, gear) = (VICINITY_COLUMNS as i32 * c, 8 * c, 7 * c);
         let total = if wide { vicinity + middle + gear + 2 * gap + 2 * pad } else { vicinity + gear + gap + 2 * pad };
-        let x0 = (w - total) / 2;
-        let body_top = top + title + 2;
+        let x0 = if with_list && list > 0 { side } else { (w - total) / 2 };
+        let body_top = top + title + if wide { c / 5 } else { 2 };
         let body_bottom = bottom - foot_high;
         // the places: four down each side of the figure
-        let row = label + 2 * c + c / 6;
+        let row = 2 * c + c / 6;
         let places_high = 4 * row - c / 6;
-        let mid_x = if wide { x0 + pad + vicinity + gap } else { x0 + pad };
-        let side_x = x0 + pad + middle + gap; // (a narrow frame: beside the places)
+        let mid_x = if wide { x0 + pad + vicinity + gap } else { x0 + pad + c / 2 };
+        let side_x = x0 + pad + vicinity + gap; // (a narrow frame: beside the places)
         let mut panes: Vec<Pane> = Vec::new();
         let mut heads: Vec<Head> = Vec::new();
         let places: [(u8, i32, i32); 8] = [(HEAD, 0, 0), (TOP, 0, 1), (VEST, 0, 2), (LEGS, 0, 3), (BACK, 1, 0), (SHOULDER, 1, 1), (SECOND, 1, 2), (HOLSTER, 1, 3)];
@@ -412,39 +419,37 @@ impl Layout {
             let (place, side, at) = places[i];
             let x = mid_x + side * (middle - 2 * c);
             let y = body_top + at * row;
-            panes.push(Pane { place: place, of: 0, cols: 1, rows: 1, at: Rect::new(x, y + label, 2 * c, 2 * c), column: MIDDLE });
-            heads.push(Head { at: Rect::new(x, y, 2 * c, label), words: PLACE_WORDS[place as usize].to_string(), note: String::new(), column: MIDDLE, place: true });
+            panes.push(Pane { place: place, of: 0, cols: 1, rows: 1, at: Rect::new(x, y, 2 * c, 2 * c), column: MIDDLE });
+            heads.push(Head { at: Rect::new(x, y, 2 * c, 2 * c), words: PLACE_WORDS[place as usize].to_string(), note: String::new(), column: MIDDLE, place: true });
         }
         let figure = Rect::new(mid_x + 2 * c + c / 4, body_top, middle - 4 * c - c / 2, places_high);
         // the places of a gun in the hands that takes parts, in a row under it
         // (in a small frame the hands give them some of their height)
         let small_frame = c < 24;
         let row_of_parts = view.gun_in_hands().map_or(false, |w| fit::takes_parts(w));
-        let slot = if small_frame { c } else { c * 3 / 2 };
+        let beside_blade = if wide { middle } else { gear } - 2 * c - c / 6;
+        let slot = if small_frame { c } else { beside_blade / fit::SLOTS as i32 };
         let under = if row_of_parts { slot + c / 6 } else { 0 };
         let hands_high = if row_of_parts && small_frame { 2 * c } else { 3 * c };
-        let (hands, info, status);
+        let (hands, below);
         if wide {
-            hands = Rect::new(mid_x + (middle - 5 * c) / 2, body_top + places_high + c / 4 + label, 5 * c, hands_high);
-            let y = hands.y + hands.h + c / 4 + under;
-            info = Rect::new(mid_x, y, middle, (body_bottom - y).max(0));
-            status = Rect::new(mid_x, top, middle, title);
+            hands = Rect::new(mid_x, body_top + places_high + c / 4, beside_blade, hands_high);
+            below = Rect::new(0, 0, 0, 0); // (under what is worn, further down)
         } else {
-            hands = Rect::new(side_x + c / 2, body_top + label, 5 * c, hands_high);
+            hands = Rect::new(side_x, body_top, beside_blade, hands_high);
             let y = hands.y + hands.h + c / 4 + under;
-            info = Rect::new(side_x, y, gear, (body_top + places_high - y).max(0));
-            status = Rect::new(x0 + pad, top, total - 2 * pad, title);
+            below = Rect::new(side_x, y, gear, (body_top + places_high - y).max(0));
         }
         // a blade or a bat beside them, as high as they are, in what is left of the width
         let edge = if wide { mid_x + middle } else { side_x + gear };
-        let melee = Rect::new(hands.x + hands.w + c / 4, hands.y, edge - (hands.x + hands.w + c / 4), hands.h);
+        let melee = Rect::new(edge - 2 * c, hands.y, 2 * c, hands.h);
         panes.push(Pane { place: SIDE, of: 0, cols: 1, rows: 1, at: melee, column: MIDDLE });
-        heads.push(Head { at: Rect::new(melee.x, melee.y - label, melee.w, label), words: PLACE_WORDS[SIDE as usize].to_string(), note: String::new(), column: MIDDLE, place: true });
+        heads.push(Head { at: melee, words: PLACE_WORDS[SIDE as usize].to_string(), note: String::new(), column: MIDDLE, place: true });
         panes.push(Pane { place: HANDS, of: 0, cols: 1, rows: 1, at: hands, column: MIDDLE });
-        heads.push(Head { at: Rect::new(hands.x, hands.y - label, hands.w, label), words: PLACE_WORDS[0].to_string(), note: String::new(), column: MIDDLE, place: true });
+        heads.push(Head { at: hands, words: PLACE_WORDS[0].to_string(), note: String::new(), column: MIDDLE, place: true });
         if row_of_parts {
             let wide_of = fit::SLOTS as i32 * slot;
-            let at = Rect::new(hands.x + (hands.w - wide_of) / 2, hands.y + hands.h + c / 6, wide_of, slot);
+            let at = Rect::new(if small_frame { hands.x + (hands.w - wide_of) / 2 } else { hands.x }, hands.y + hands.h + c / 6, wide_of, slot);
             panes.push(Pane { place: FITTED, of: 0, cols: fit::SLOTS as u8, rows: 1, at: at, column: MIDDLE });
         }
         // the two columns
@@ -452,8 +457,10 @@ impl Layout {
         let column_high = (body_bottom - column_top).max(c);
         let right_x = if wide { x0 + total - pad - gear } else { x0 + pad + vicinity + gap };
         let left = Rect::new(x0 + pad, column_top, vicinity, column_high);
-        let right = Rect::new(right_x, column_top, gear, column_high);
-        let titles = [Rect::new(left.x, titles_y, left.w, title), Rect::new(right.x, titles_y, right.w, title)];
+        // (what is said of the marked thing stands under what is worn)
+        let told = if wide { 12 * text + 4 * 11 * small } else { 0 };
+        let right = Rect::new(right_x, column_top, gear, (column_high - told).max(c));
+        let titles = [Rect::new(left.x, titles_y, left.w, title), Rect::new(right.x, titles_y, right.w, title), Rect::new(mid_x, top, if wide { middle } else { 0 }, title)];
 
         // the vicinity
         let mut tiles: Vec<Tile> = Vec::new();
@@ -492,7 +499,7 @@ impl Layout {
             let head_wide = if takes { left.w - wide_all } else { left.w };
             if let Some(name) = o.title {
                 // (a crate stays where it is: its head is words, and no thing to take)
-                heads.push(Head { at: Rect::new(left.x, y, head_wide, title), words: name.to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: LEFT, place: false });
+                heads.push(Head { at: Rect::new(left.x, y, head_wide, title), words: name.to_string(), note: format!("{} of {}", used, cols as u32 * rows as u32), column: LEFT, place: false });
             } else {
                 tiles.push(Tile { spot: Spot::Near(o.id), item: o.item, count: 1, turned: false, holds: true, known: true, full: !o.cargo.is_empty(), head: true, used: used as u16, cells: cols as u16 * rows as u16, at: Rect::new(left.x, y, head_wide, title) });
             }
@@ -504,8 +511,11 @@ impl Layout {
             y += rows as i32 * c + c / 4;
         }
         let ground_top = y;
-        heads.push(Head { at: Rect::new(left.x, y, left.w, title), words: "within reach".to_string(), note: String::new(), column: LEFT, place: false });
-        y += title;
+        if view.found.is_some() || !view.shown.is_empty() {
+            heads.push(Head { at: Rect::new(left.x, y, left.w, title), words: "Within reach".to_string(), note: String::new(), column: LEFT, place: false });
+            y += title;
+        }
+        let loose = y;
         // (the shown garments are their sections' heads, and not here)
         let mut rest: Vec<Near> = Vec::new();
         let mut things: Vec<ItemId> = Vec::new();
@@ -546,12 +556,14 @@ impl Layout {
                     used += ew as u32 * eh as u32;
                 }
             }
-            heads.push(Head { at: Rect::new(right.x, y, right.w, title), words: item::def(what).name.to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: RIGHT, place: false });
+            heads.push(Head { at: Rect::new(right.x, y, right.w, title), words: item::def(what).name.to_string(), note: format!("{} of {}", used, cols as u32 * rows as u32), column: RIGHT, place: false });
             y += title;
             panes.push(Pane { place: INSIDE + worn[i], of: what, cols: cols, rows: rows, at: Rect::new(right.x, y, cols as i32 * c, rows as i32 * c), column: RIGHT });
             y += rows as i32 * c + c / 4;
         }
         let right_high = y - (right.y - scroll[1]);
+        let y = right.y + right_high.min(right.h) + c / 4;
+        let info = if wide { Rect::new(right.x, y, gear, (body_bottom - y).max(0)) } else { below };
 
         Layout {
             w: w,
@@ -563,7 +575,6 @@ impl Layout {
             panel: Rect::new(x0, top, total, bottom - top),
             views: [Rect::new(x0, top, total, bottom - top), left, right],
             titles: titles,
-            status: status,
             figure: figure,
             info: info,
             foot: Rect::new(x0, body_bottom, total, foot_high),
@@ -572,6 +583,7 @@ impl Layout {
             heads: heads,
             all: all,
             ground: ground,
+            loose: loose,
             high: [0, left_high, right_high],
             keys: keys,
         }

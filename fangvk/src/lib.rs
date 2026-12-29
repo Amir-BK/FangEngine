@@ -7,6 +7,7 @@
 // in a browser) window_web.rs is the module `window`, vkweb.rs is Vulkan and spv_web.rs the shaders (tools/build-web.sh).
 pub mod clouds;
 pub mod compute;
+pub mod faces;
 pub mod gpu;
 pub mod letters;
 pub mod load;

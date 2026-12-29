@@ -11,9 +11,13 @@
 // Edges are smoothed by the scene's multisampling (4x unless FANG_VK_MSAA says otherwise), before any of this.
 // GpuOptions switches a part off.
 //
-// The overlay is flat rectangles: its letters are fang's 5 x 7 font, as without the look. hud_label gives them a rim.
+// The overlay is flat rectangles: hud_label's letters are fang's 5 x 7 font, as without the look, with a rim; hud_words has a finer font of its
+// own (faces.rs), with a thin one.
 
 use super::*;
+use crate::faces;
+
+const RIM: f32 = 0.7; // how dark the rim of hud_words is
 
 const MODS: usize = 9;
 const M_VERT: usize = 0;
@@ -97,6 +101,71 @@ pub struct Post {
     room: usize, // how many vertices the overlay may have by now
     cam: [f32; 4], // of the frame being recorded: near, far, the tangents of half the field of view
     lens: [f32; 2], // set_lens
+    letters: Vec<Vec<Vec<Piece>>>, // hud_words's, cut into rectangles when they are first drawn: by font and size of pixel, by letter
+}
+
+// A rectangle of a letter or of the rim round it, in pixels from the letter's top left.
+#[derive(Clone, Copy)]
+struct Piece {
+    x: i16,
+    y: i16,
+    w: i16,
+    h: i16,
+    rim: bool,
+}
+
+const LARGEST: i32 = 12; // pixels of the frame to one of a font of hud_words's
+
+// The rectangles of a letter whose pixels are `k` wide and high, first those of its rim, which is one pixel of the frame.
+fn cut_letter(face: &faces::Face, letter: usize, k: i32) -> Vec<Piece> {
+    let (wide, rows) = &face.letters[letter];
+    let k = k as usize;
+    let (w, h) = ((*wide as usize) * k + 2, face.rows * k + 2);
+    let lit = |x: usize, y: usize| x > 0 && y > 0 && x < w - 1 && y < h - 1 && (rows[(y - 1) / k] >> ((x - 1) / k)) & 1 != 0;
+    let mut kinds = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            if lit(x, y) {
+                kinds[y * w + x] = 2;
+                continue;
+            }
+            for (a, b) in [(0i32, 1i32), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let (p, q) = (x as i32 + a, y as i32 + b);
+                if p >= 0 && q >= 0 && lit(p as usize, q as usize) {
+                    kinds[y * w + x] = 1;
+                }
+            }
+        }
+    }
+    let mut out: Vec<Piece> = Vec::new();
+    for kind in 1..3u8 {
+        for y in 0..h {
+            let mut x = 0;
+            while x < w {
+                if kinds[y * w + x] != kind {
+                    x += 1;
+                    continue;
+                }
+                let from = x;
+                while x < w && kinds[y * w + x] == kind {
+                    x += 1;
+                }
+                // the same stretch just above is one rectangle with this
+                let mut joined = false;
+                for p in out.iter_mut() {
+                    if p.rim == (kind == 1) && p.x == from as i16 - 1 && p.w == (x - from) as i16 && p.y + p.h == y as i16 - 1 {
+                        p.h += 1;
+                        joined = true;
+                        break;
+                    }
+                }
+                if !joined {
+                    out.push(Piece { x: from as i16 - 1, y: y as i16 - 1, w: (x - from) as i16, h: 1, rim: kind == 1 });
+                }
+            }
+        }
+    }
+    out
 }
 
 impl Post {
@@ -135,6 +204,7 @@ impl Post {
             room: TEXT_MAX_VERTICES,
             cam: [0.0; 4],
             lens: [0.0, 0.0],
+            letters: Vec::new(),
         }
     }
 
@@ -935,6 +1005,56 @@ impl Gpu {
         font::text_width(text, scale)
     }
 
+    // The width of hud_words' text, pixels.
+    pub fn hud_words_width(&self, size: i32, text: &str) -> i32 {
+        words_width(size, text)
+    }
+
+    // Words in the finer font of faces.rs, large and small letters, each as wide as it needs. `size` is as hud_label's scale: the capitals stand in
+    // the middle of a height of 7 * size from `y` down, and no line is wider than hud_label's would be. With the look on they have a thin
+    // dark rim, but for dark ones, which stand on something light; without it they are drawn solid.
+    pub fn hud_words(&mut self, x: i32, y: i32, size: i32, c: Color, alpha: f32, text: &str) {
+        if alpha <= 0.0 || text.is_empty() {
+            return;
+        }
+        let (which, k) = faces::cut(size);
+        let k = k.min(LARGEST);
+        let face = &faces::FACES[which];
+        let top = y + (7 * size - (face.cap as i32) * k) / 2 - (face.top as i32) * k;
+        let set = which * (LARGEST as usize) + (k as usize) - 1;
+        if self.post.letters.is_empty() {
+            self.post.letters = vec![Vec::new(); faces::FACES.len() * (LARGEST as usize)];
+        }
+        if self.post.letters[set].is_empty() {
+            self.post.letters[set] = (0..faces::COUNT).map(|i| cut_letter(face, i, k)).collect();
+        }
+        let dark = (c.r as i32) + (c.g as i32) + (c.b as i32) < 300;
+        let rim = if self.post.on && !dark { RIM * alpha } else { 0.0 };
+        let letters = std::mem::take(&mut self.post.letters);
+        let mut at = x;
+        let count = text.chars().count();
+        for (n, ch) in text.chars().enumerate() {
+            let i = faces::index(ch);
+            let wide = (face.letters[i].0 as i32) * k;
+            for p in letters[set][i].iter() {
+                let mut w = p.w as i32;
+                if p.rim {
+                    // (where letters stand one pixel apart that pixel is the next one's rim)
+                    if k == 1 && n + 1 < count {
+                        w = w.min(wide - (p.x as i32));
+                    }
+                    if rim > 0.0 && w > 0 {
+                        self.post_panel(at + (p.x as i32), top + (p.y as i32), w, p.h as i32, Color::rgb(16, 16, 16), rim);
+                    }
+                } else {
+                    self.hud_panel(at + (p.x as i32), top + (p.y as i32), w, p.h as i32, c, alpha);
+                }
+            }
+            at += wide + k;
+        }
+        self.post.letters = letters;
+    }
+
     // Text in fang's 5 x 7 font over the finished picture, with a dark rim one font pixel wide so that it reads on any ground (only with
     // the look on: see look_on; without it nothing is drawn). `x` and `y` are its top left corner and `scale` the size of a font pixel,
     // all in whole pixels, so that the letters stay sharp; `alpha` 0 to 1.
@@ -981,5 +1101,37 @@ impl Gpu {
                 }
             }
         }
+    }
+}
+
+// The width of hud_words' text, pixels.
+pub fn words_width(size: i32, text: &str) -> i32 {
+    let (which, k) = faces::cut(size);
+    let k = k.min(LARGEST);
+    let mut w = 0;
+    for ch in text.chars() {
+        w += (faces::FACES[which].letters[faces::index(ch)].0 as i32 + 1) * k;
+    }
+    (w - k).max(0)
+}
+
+// hud_words' rectangles from (x, y) on, for who keeps them and draws them itself: (x, y, wide, high, is it of the rim).
+pub fn words_pieces<F: FnMut(i32, i32, i32, i32, bool)>(x: i32, y: i32, size: i32, text: &str, mut each: F) {
+    let (which, k) = faces::cut(size);
+    let k = k.min(LARGEST);
+    let face = &faces::FACES[which];
+    let top = y + (7 * size - (face.cap as i32) * k) / 2 - (face.top as i32) * k;
+    let mut at = x;
+    let count = text.chars().count();
+    for (n, ch) in text.chars().enumerate() {
+        let i = faces::index(ch);
+        let wide = (face.letters[i].0 as i32) * k;
+        for p in cut_letter(face, i, k).iter() {
+            let w = if p.rim && k == 1 && n + 1 < count { (p.w as i32).min(wide - (p.x as i32)) } else { p.w as i32 };
+            if w > 0 {
+                each(at + (p.x as i32), top + (p.y as i32), w, p.h as i32, p.rim);
+            }
+        }
+        at += wide + k;
     }
 }

@@ -12,12 +12,11 @@ use worldlib::pointer;
 use worldlib::things::Thing;
 
 use crate::console::Console;
+use crate::ink::{GREY, WHITE};
 use crate::screen;
 
 const GHOST_ALPHA: u8 = 150;
 const HUD_ROOM: usize = 1 << 20; // of the dynamic buffer, left for the words after the ghost: a buffer that overflows ends the run
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const GREY: Color = Color { r: 200, g: 200, b: 200 };
 const SHADOW: Color = Color { r: 16, g: 16, b: 16 };
 
 // After the game's update: what the view looks at, and the clicks' answers for the log.
@@ -111,7 +110,7 @@ pub fn hud(gpu: &mut Gpu, game: &Game, camera: &Camera, rich: bool, scale: i32) 
 
 fn word(gpu: &mut Gpu, rich: bool, x: i32, y: i32, scale: i32, c: Color, text: &str) {
     if rich {
-        gpu.hud_label(x, y, scale, c, 1.0, text);
+        gpu.hud_words(x, y, scale, c, 1.0, text);
     } else {
         gpu.hud_text(x + scale, y + scale, scale, SHADOW, text);
         gpu.hud_text(x, y, scale, c, text);

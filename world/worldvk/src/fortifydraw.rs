@@ -3,7 +3,6 @@
 // with the doors (World::draw_doors).
 
 use fang::batch::Batch;
-use fang::color::Color;
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
 use survival::framing;
@@ -14,17 +13,13 @@ use worldlib::survive::Survival;
 use worldlib::survive_raise;
 
 use crate::craftdraw;
-use crate::survhud::{Layout, Rect};
+use crate::ink::{DIM, GREY, WHITE};
+use crate::survhud::Layout;
 use crate::screen::prompt;
-use crate::survhud_draw::word;
+use crate::survhud_draw::{word, LINE};
 
 const GHOST_ALPHA: u8 = 150;
 const HUD_ROOM: usize = 1 << 20;
-const BLACK: Color = Color { r: 0, g: 0, b: 0 };
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const GREY: Color = Color { r: 205, g: 210, b: 216 };
-const GREEN: Color = Color { r: 120, g: 228, b: 148 };
-const AMBER: Color = Color { r: 255, g: 215, b: 105 };
 
 // After everything opaque.
 pub fn ghost(gpu: &mut Gpu, game: &Game, verts: &mut Vec<Vertex>) {
@@ -49,7 +44,7 @@ pub fn ghost(gpu: &mut Gpu, game: &Game, verts: &mut Vec<Vertex>) {
 }
 
 // The rows of the list: what goes on an opening, and then what a house of one's own is built from.
-const ROWS: u8 = structure::KINDS + framing::PLACED;
+pub const ROWS: u8 = structure::KINDS + framing::PLACED;
 
 // What a row asks for, what it is called, and its first stage.
 fn entry(k: u8) -> (u8, &'static str, Stage) {
@@ -60,70 +55,28 @@ fn entry(k: u8) -> (u8, &'static str, Stage) {
     (survive_raise::ASK + kind, framing::name(kind), framing::stage(kind, 0))
 }
 
-fn unit(inv: &invwin::Layout) -> f32 {
-    ((inv.h as f32) / 720.0).min((inv.w as f32) / 1100.0).max(0.7)
-}
-
-// The list: under that of crafting, or over it where there is no room below. None: there is none for it at all.
-fn list_rect(s: &Survival, inv: &invwin::Layout) -> Option<Rect> {
-    let over = craftdraw::sketches_rect(inv, s.recipes())?;
-    let u = unit(inv);
-    let high = (6.0 * u) as i32 * 2 + inv.title + (ROWS as i32) * (24.0 * u) as i32;
-    let y = if over.y + over.h + 6 + high <= inv.h - 4 { over.y + over.h + 6 } else { over.y - 6 - high };
-    if y < 4 { None } else { Some(Rect { x: over.x, y: y, w: over.w, h: high }) }
-}
-
-fn row(panel: Rect, inv: &invwin::Layout, k: u8) -> Rect {
-    let u = unit(inv);
-    let pad = (6.0 * u) as i32;
-    let high = (24.0 * u) as i32;
-    Rect { x: panel.x + pad, y: panel.y + pad + inv.title + (k as i32) * high, w: panel.w - 2 * pad, h: high - 2 }
-}
-
 // The kind whose row is at (x, y), if there is a list.
 pub fn clicked(s: &Survival, inv: &invwin::Layout, x: i32, y: i32) -> Option<u8> {
-    if !s.mode.blueprint_build {
-        return None;
-    }
-    let panel = list_rect(s, inv)?;
-    for k in 0..ROWS {
-        if row(panel, inv, k).has(x, y) {
-            return Some(entry(k).0);
-        }
-    }
-    None
-}
-
-fn fitting(gpu: &Gpu, scale: i32, text: &str, width: i32) -> i32 {
-    let mut s = scale;
-    while s > 1 && gpu.hud_label_width(s, text) > width {
-        s -= 1;
-    }
-    s
+    let list = craftdraw::list(inv, s)?;
+    list.pieces.iter().position(|r| r.has(x, y)).map(|k| entry(k as u8).0)
 }
 
 pub fn draw_list(gpu: &mut Gpu, s: &Survival, win: &invwin::Window, inv: &invwin::Layout) {
-    if !s.mode.blueprint_build {
-        return;
-    }
-    let panel = match list_rect(s, inv) {
-        Some(p) => p,
+    let list = match craftdraw::list(inv, s) {
+        Some(l) => l,
         None => return,
     };
-    let pad = (6.0 * unit(inv)) as i32;
-    gpu.hud_panel(panel.x, panel.y, panel.w, panel.h, BLACK, 0.72);
-    let (head, col) = if s.fort.notice_left > 0.0 { (s.fort.notice, AMBER) } else { ("BUILD", WHITE) };
-    let hs = fitting(gpu, if s.fort.notice_left > 0.0 { inv.small } else { inv.text }, head, panel.w - 2 * pad - 4);
-    gpu.hud_label(panel.x + pad + 2, panel.y + pad + (inv.title - 7 * hs) / 2, hs, col, 1.0, head);
-    gpu.hud_panel(panel.x + pad, panel.y + pad + inv.title - 3, panel.w - 2 * pad, 2, WHITE, 0.45);
-    for k in 0..ROWS {
-        let r = row(panel, inv, k);
+    let head = match list.build {
+        Some(r) => r,
+        None => return,
+    };
+    craftdraw::line(gpu, head, inv.small, if s.fort.notice_left > 0.0 { s.fort.notice } else { "Build" }, "", WHITE, false);
+    for (k, r) in list.pieces.iter().enumerate() {
+        let k = k as u8;
         let (_asks, name, first) = entry(k);
         // (a house is begun anywhere)
         let here = k >= structure::KINDS || s.fort.offers[k as usize];
         let have = first.parts.iter().all(|p| s.bag.count(p.item) >= p.count as u32);
-        let hover = win.by_mouse && r.has(win.px, win.py);
-        gpu.hud_panel(r.x, r.y, r.w, r.h, WHITE, if hover { 0.24 } else { 0.08 });
         // what its first stage takes, by the first letters
         let mut cost = String::new();
         for p in first.parts.iter() {
@@ -135,12 +88,7 @@ pub fn draw_list(gpu: &mut Gpu, s: &Survival, win: &invwin::Window, inv: &invwin
                 cost.push_str(&survival::item::def(p.item).name.to_uppercase()[..1]);
             }
         }
-        let cs = fitting(gpu, inv.small, &cost, r.w / 2);
-        let cw = gpu.hud_label_width(cs, &cost);
-        let ns = fitting(gpu, inv.small, name, r.w - cw - 12);
-        let alpha = if here { 1.0 } else { 0.62 };
-        gpu.hud_label(r.x + 4, r.y + (r.h - 7 * ns) / 2, ns, if !here { GREY } else if have { GREEN } else { WHITE }, alpha, name);
-        gpu.hud_label(r.x + r.w - cw - 4, r.y + (r.h - 7 * cs) / 2, cs, if have { GREEN } else { GREY }, alpha, &cost);
+        craftdraw::line(gpu, *r, inv.small, name, &cost, if !here { DIM } else if have { WHITE } else { GREY }, win.by_mouse && r.has(win.px, win.py));
     }
 }
 
@@ -153,8 +101,8 @@ pub fn hint(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
         // (over what is said of a door or a wall that is beaten on: survhud_draw.rs)
         let b = &s.breaking;
         let below = s.door_told > 0.0 || (b.told > 0.0 && (b.at.is_some() || b.hard || (b.left <= 0.0 && b.low)));
-        let y = if below { base - (108.0 * l.u) as i32 - 21 * l.text } else { base - (128.0 * l.u) as i32 };
-        word(gpu, l, l.w / 2, y, s.fort.notice, AMBER, 1.0);
+        let y = if below { base - ((4.0 * LINE + 6.0) * l.u) as i32 - 21 * l.text } else { base - (5.0 * LINE * l.u) as i32 };
+        word(gpu, l, l.w / 2, y, s.fort.notice, WHITE, 1.0);
     }
     if s.building.on || s.beset || s.search_progress().is_some() || s.bar_progress().is_some() {
         return;
@@ -162,13 +110,13 @@ pub fn hint(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
     if let Some(words) = s.fort_hint() {
         let mut up = 0.0;
         if s.use_prompt().is_some() {
-            up += 30.0;
+            up += LINE;
         }
         if s.fort_bar_prompt().is_some() || s.bar_prompt() || s.hide_at.is_some() {
-            up += 30.0;
+            up += LINE;
         }
         if s.leap_at.is_some() {
-            up += 30.0;
+            up += LINE;
         }
         prompt(gpu, base - (up * l.u) as i32, l.u, "T", words);
     }

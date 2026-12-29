@@ -116,6 +116,7 @@ mod invdraw; // survival: the inventory window on the screen (worldlib's invwin)
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
+mod ink; // the interface's colours and sizes
 mod frames;
 mod heavens; // the stars and the moon's phase
 mod birds;
@@ -2353,7 +2354,7 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     for it in rates.items.iter() {
         gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
     }
-    if !hidden && look {
+    if !hidden && look && menu.is_none() {
         screen.clean(gpu, game); // over the numbers: a window hides them, not they a window
     }
     if gpu.look_on() && !hidden && game.survival.is_none() {
@@ -3121,6 +3122,7 @@ fn open_session(
                 window.set_capture(false);
                 settings.sync_view(game.world.radius, game.world.rmax);
                 settings.debug_hud = screen.debug;
+                pause_menu.told = game.survival.as_ref().filter(|s| s.round.is_none()).map_or(String::new(), |s| format!("Day {}, {}", s.clock.day, s.clock.label()));
                 pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
                 if env_on("FANG_MENU_LOG") {
                     eprintln!("worldvk: menu: open {}", settings.summary());
@@ -3132,6 +3134,7 @@ fn open_session(
             window.set_capture(false);
             settings.sync_view(game.world.radius, game.world.rmax);
             settings.debug_hud = screen.debug;
+            pause_menu.told = game.survival.as_ref().filter(|s| s.round.is_none()).map_or(String::new(), |s| format!("Day {}, {}", s.clock.day, s.clock.label()));
             pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
             swallow_esc = true;
             if env_on("FANG_MENU_LOG") {

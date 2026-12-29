@@ -24,9 +24,9 @@ game foot 640 "[[60,4],[60,36,3,0],[60,0,-3,0],[600,4,1,0]]" "$wait20~the zombie
 # edit mode: things put down before and after a report
 game edit 460 "[[60,0],[4,$F2],[20,0,0,6],[4,1024],[40,0],[4,0,0,0,1],[20,0,9,0],[4,0,0,0,1],[150,0,1,0],[4,0,0,0,1],[20,0,-6,0],[4,0,0,0,1],[200,0]]" "$wait20~edits|" "FANG_CMD=tp town; time 12:00" &
 game fly 420 "[[60,0],[360,4]]" "$wait20~the wing is blue|" FANG_SURVIVAL=0 FANG_VK_START=1595953,-212432,280,272,3 FANG_VK_AT_PLANE=1 &
-# from the launcher: down to Launch, Enter; then in the game the menu (Escape), a shorter view and a slower mouse, a report over the menu, on with the game
-d="[1,8],[1,0]"; l="[1,1],[1,0]"
-game menu 460 "[[4,0],$d,$d,$d,$d,$d,[1,64],[60,0],[2,32768],[4,0],$d,$d,$d,$d,$d,$l,$l,$d,$l,$l,$l,[60,0],[2,32768],[30,0],[200,4,2,0]]" "$(printf '%130s' "")~the menu|" FANG_VK_LAUNCHER=1 FANG_SETTINGS=$D/settings.txt FANG_MENU_LOG=1 &
+# from the launcher: Enter on arcade; then in the game the menu (Escape), a slower mouse (second page) and a shorter view (Tab back, the first page), a report over the menu, on with the game
+d="[1,8],[1,0]"; l="[1,1],[1,0]"; e="[1,64],[1,0]"
+game menu 460 "[[4,0],[1,64],[60,0],[2,32768],[4,0],$d,$d,$e,$d,$d,$l,$l,[1,33554432],[1,0],[1,4],[1,0],$e,$d,$d,$d,$d,$l,$l,$l,[60,0],[2,32768],[30,0],[200,4,2,0]]" "$(printf '%130s' "")~the menu|" FANG_VK_LAUNCHER=1 FANG_SETTINGS=$D/settings.txt FANG_MENU_LOG=1 &
 game early 90 "[[90,4]]" "$(printf '%20s' "")~early|" "FANG_CMD=tp town" &
 game none 200 "[[60,4],[60,0]]" "" "FANG_CMD=tp town" "FANG_TAPE=$D/none.tape" &
 game crash 900 "[[900,4]]" "$wait20\`crash|" "FANG_CMD=tp town" &

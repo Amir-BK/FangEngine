@@ -23,6 +23,8 @@ use worldlib::markers::{world_of, Found};
 
 use crate::daylight::Daylight;
 
+use crate::ink::{DIM, GREY, PLATE, WHITE};
+
 const LINES: usize = 14; // of what was said, over the line being typed: more would cover the middle, which `what` looks at
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
@@ -778,25 +780,25 @@ impl Console {
         gpu.hud_panel(0, 0, w, rows * step + 10 * scale, Color::rgb(16, 16, 16), 0.8);
         let mut y = top;
         for i in (self.said.len() - shown)..self.said.len() {
-            let color = if self.said[i].starts_with("> ") { Color::rgb(140, 170, 200) } else { Color::rgb(200, 200, 200) };
+            let color = if self.said[i].starts_with("> ") { WHITE } else { GREY };
             gpu.hud_text_cased(left, y, scale, color, &self.said[i]);
             y += step;
         }
-        gpu.hud_text_cased(left, y, scale, Color::rgb(255, 255, 255), &format!("> {}", self.line));
+        gpu.hud_text_cased(left, y, scale, WHITE, &format!("> {}", self.line));
         let x = left + ((self.line.len() as i32) + 2) * 6 * scale;
-        gpu.hud_rect(x, y, scale.max(2), 7 * scale, Color::rgb(255, 255, 255));
+        gpu.hud_rect(x, y, scale.max(2), 7 * scale, WHITE);
         for row in below.iter() {
             y += step;
             for p in row.iter() {
                 let x = left + (p.at as i32) * 6 * scale;
                 if p.ink == Ink::Chosen {
-                    gpu.hud_rect(x - scale, y - scale, (p.text.len() as i32) * 6 * scale + scale, 10 * scale, Color::rgb(56, 108, 168));
+                    gpu.hud_rect(x - scale, y - scale, (p.text.len() as i32) * 6 * scale + scale, 10 * scale, WHITE);
                 }
                 let color = match p.ink {
-                    Ink::Hint => Color::rgb(230, 200, 120),
-                    Ink::Word => Color::rgb(150, 205, 150),
-                    Ink::Chosen => Color::rgb(255, 255, 255),
-                    Ink::Note => Color::rgb(150, 150, 150),
+                    Ink::Hint => GREY,
+                    Ink::Word => WHITE,
+                    Ink::Chosen => PLATE,
+                    Ink::Note => DIM,
                 };
                 gpu.hud_text_cased(x, y, scale, color, &p.text);
             }
