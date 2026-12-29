@@ -17,7 +17,7 @@ A prop is what stands, lies or hangs in the world. Buildings, vehicles, people, 
 
 The place and the time are those of [bleak.md](bleak.md): a village and a small town of the eastern bloc, furnished between 1965 and 1985, left not long ago.
 
-1. **Nothing newer than 1985 and nothing American.** No flat screens, plastic wheelie bins, mailboxes with a flag, fire plugs, white pickets.
+1. **Nothing newer than 1985 and nothing American.** No flat screens, plastic wheelie bins, mailboxes with a flag, white pickets.
 2. **State issue outside, home-made in the garden.** Streets have cast iron, concrete, bent tube and enamel plates, the same everywhere; gardens have boards, wire, buckets and whatever was at hand.
 3. **One of a kind.** A bench is drawn once and used in the street, the garden, the square and at the ferry; only its colour and wear differ.
 4. **Closed solids** (`solids.rs`): a board has a thickness, a tube is round, nothing is open from behind or below. No box where the thing is not a box.
@@ -25,4 +25,24 @@ The place and the time are those of [bleak.md](bleak.md): a village and a small 
 6. **Plants are plants**: stalks, leaves, ears and heads, no gems and cones. Near ones move with the wind, far ones are a plain body of the same colour.
 7. **Only the picture.** What stops a walker or a car, where loot lies and what the server knows stay as they are. A new prop either stands inside the shape that was there or
    is small enough to walk through.
-8. A prop costs what it is worth: under 300 triangles for what stands in every street, under 100 for what lies in every room.
+8. A prop costs what it is worth: under 300 triangles for what stands in every street, and more only for what there are a few of (the lift truck).
+
+## As built (2026-12-29)
+
+All 46 props first judged weak are redrawn, with what stood beside them in the port (fish boxes, drums, suitcases, hand cart, mooring posts), and twelve are new. Only the richer look has them;
+the plain one is as it was.
+
+| File (`world/worldlib/src/`) | What |
+|---|---|
+| `solids.rs` | The closed shapes everything here is made of: blocks, boards, tubes, turned things, lofts through rings. A shape finds its own outside |
+| `beds.rs`, `groundcover.rs` | Wheat, potatoes, maize, vegetables, flowers, planters and garden bushes: a low body in the chunk's mesh for the fields, and near the camera instanced plants that move with the wind |
+| `oldyard.rs` | Benches, lamps, poles, letter boxes, dustbins, hydrants, fences, tables, washing |
+| `oldport.rs` | Lift truck, pallet, crates, drums, rope, bollards, mooring posts, suitcases, fish boxes, hand cart |
+| `oldwear.rs` | Clothes, packs and hats as they lie about. Each stays in the room its first shape took, by which the loot is laid. The inventory's pictures show packs and hats in the figure's colours (`invpics.rs`, `dyed`) |
+| `yardlife.rs` | New: scarecrow, bean poles, watering can, bricks round flower beds, tools against a shed, washing basket, chess, tea things, newspaper, pail, loudspeakers, high voltage plate. `beside` places them by the numbers of the prop they stand with |
+| `oldfurniture.rs` | The television |
+
+**What stops one has not changed.** `propview solids` prints every obstacle of the port, the landings, the fishermen's place and five pieces of towns; run it on two commits and `diff` them. It found
+the mooring posts without theirs once. So client and server of different builds agree, and the world's stamp stays.
+
+**Known limits.** A garden bush is only its leaves and is gone beyond 85 m; the crops' plants go at 114 m and leave the low body. One walks through the new things.

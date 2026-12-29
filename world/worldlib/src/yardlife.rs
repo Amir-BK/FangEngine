@@ -14,7 +14,7 @@ use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_FOLIAGE, MAT_WOOD};
 use crate::solids::{face, sheet, shell, Here, TAU};
 use crate::townprops::{Prop, PROP_BENCH, PROP_CROP, PROP_FLOWERS, PROP_POLE, PROP_PUMP, PROP_SHED, PROP_TABLE, PROP_VEG, PROP_WASHING};
 
-fn roll(seed: i32, i: i32) -> f64 {
+pub fn roll(seed: i32, i: i32) -> f64 {
     hash2(seed.wrapping_add(i.wrapping_mul(7919)), i.wrapping_sub(seed.wrapping_mul(31)), 398)
 }
 

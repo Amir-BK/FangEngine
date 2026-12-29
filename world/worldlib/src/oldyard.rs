@@ -210,13 +210,13 @@ pub fn fence(b: &mut Batch, pal: &Pal, h: &Here, half: f64, rise: f64, what: u8,
     // the two rails on the garden's side, and on the street's the laths or boards, each a little different
     let (z0, z1) = if what == LATHS { (9.0, 24.0) } else { (9.0, 34.0) };
     for z in [z0, z1] {
-        h.board(b, [-half, 0.9, z + ground(-half)], [half, 0.9, z + ground(half)], [0.0, 0.0, 1.5], 0.7, old.scaled(0.9));
+        h.board(b, [-half, 0.7, z + ground(-half)], [half, 0.7, z + ground(half)], [0.0, 0.0, 1.5], 0.7, old.scaled(0.9));
     }
     b.grain = GRAIN_NONE;
     let (step, wide) = if what == LATHS { (8.6, 2.3) } else { (10.4, 4.95) };
     let n = ((2.0 * half / step) as i32).max(1);
     let step = 2.0 * half / n as f64;
-    let wide = if what == LATHS { wide } else { step * 0.476 };
+    let wide = if what == LATHS { wide } else { step * 0.459 }; // (so far apart that two that lean to each other do not meet)
     for i in 0..n {
         if roll(seed, i, 387) < if what == LATHS { 0.05 } else { 0.03 } {
             continue; // (gone)
@@ -225,8 +225,11 @@ pub fn fence(b: &mut Batch, pal: &Pal, h: &Here, half: f64, rise: f64, what: u8,
         let g = ground(a);
         let top = high - 2.0 * roll(seed, i, 388) - if what == LATHS { 0.0 } else { 0.6 };
         // (one that hangs by a nail)
-        let lean = if roll(seed, i, 389) < 0.05 { 3.4 } else { 0.8 * (roll(seed, i, 390) - 0.5) };
-        let (f0, f1) = (-0.2 - thin, thin * 0.4 - 1.5);
+        let hangs = roll(seed, i, 389) < 0.05;
+        let lean = if hangs { 3.4 } else { 0.8 * (roll(seed, i, 390) - 0.5) };
+        // (that one before the next board, not in it)
+        let off = if hangs { 1.0 } else { 0.0 };
+        let (f0, f1) = (-0.2 - thin - off, thin * 0.4 - 1.5 - off);
         let low = 1.6 + 1.6 * roll(seed, i, 391);
         let ring = |w: f64| vec![h.at(a - wide, w, g + low), h.at(a + wide, w, g + low), h.at(a + wide + lean, w, g + top - if what == LATHS { 3.4 } else { 0.8 * roll(seed, i, 392) }), h.at(a + lean, w, g + top), h.at(a - wide + lean, w, g + top - if what == LATHS { 3.4 } else { 0.4 })];
         shell(b, &vec![ring(f0), ring(f1)], true, true, shade(paint, seed, i));

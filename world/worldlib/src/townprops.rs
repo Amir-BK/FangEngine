@@ -1890,7 +1890,7 @@ fn draw_washing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, hn: &[f32; 121]) 
 }
 
 // The numbers of a thing whose list gives it none.
-fn own_seed(p: &Prop) -> i32 {
+pub fn own_seed(p: &Prop) -> i32 {
     p.seed.wrapping_add((p.x.floor() as i32).wrapping_mul(13)).wrapping_add((p.y.floor() as i32).wrapping_mul(7))
 }
 

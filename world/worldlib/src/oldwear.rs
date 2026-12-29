@@ -148,7 +148,7 @@ fn vest(b: &mut Batch, f: &Local) {
 fn tee(b: &mut Batch, f: &Local) {
     let col = hues(item::TEE)[0];
     for s in [-1.0f32, 1.0] {
-        let g = swung(f, 3.9, 0.0, s * 3.9, s * 0.35);
+        let g = swung(f, 3.9, 0.0, s * 3.6, s * 0.35);
         fold(b, &g, [-1.7, 1.9], [-1.5, 1.5], [0.0, 1.0], col.scaled(0.84));
     }
     fold(b, f, [-6.4, 6.0], [-4.3, 4.3], [0.2, 1.5], col);
@@ -350,7 +350,7 @@ fn boonie(b: &mut Batch, f: &Local) {
     // a brim that has been sat on
     let edge = |k: usize| {
         let t = (k as f32) * (TAU / 16.0);
-        f.at(7.7 * cos(t), 0.62 + 0.42 * sin(t * 2.0 + 0.6) + 0.18 * sin(t * 5.0), 7.7 * sin(t))
+        f.at(7.7 * cos(t), 0.5 + 0.42 * sin(t * 2.0 + 0.6) + 0.18 * sin(t * 5.0), 7.7 * sin(t))
     };
     for k in 0..16 {
         sheet(b, [round(f, 4.4, 0.95, k, 16), round(f, 4.4, 0.95, k + 1, 16), edge(k + 1), edge(k)], main.scaled(if k % 2 == 0 { 0.9 } else { 0.86 }));

@@ -463,6 +463,7 @@ fn places() {
     }
     let mut found = [0; 18];
     let mut parks_seen = 0;
+    let mut few = [0; 9];
     let r = 45; // (chunks: the towns and farms round the middle)
     for n in 0..(2 * r) * (2 * r) {
         let (cx, cy) = (n % (2 * r) - r, n / (2 * r) - r);
@@ -488,6 +489,27 @@ fn places() {
             }
         }
         for p in list.iter() {
+            // the small things by the props, by the same numbers as yardlife::beside: where one is, how high, and from which side and how far one looks
+            let sd = town::own_seed(p);
+            let (d, hu, hv) = (yardlife::roll(sd, 0), p.len * 0.5, p.wid * 0.5);
+            let small: [(u8, bool, &str, [f64; 3], [f64; 2]); 9] = [
+                (town::PROP_VEG, d >= 0.5 && d < 0.68, "scarecrow", [0.0, 0.0, 34.0], [60.0, 120.0]), (town::PROP_VEG, d < 0.5 && yardlife::roll(sd, 4) < 0.5, "beans", [0.0, 0.0, 14.0], [-40.0, 120.0]),
+                (town::PROP_SHED, d < 0.7, "tools", [hu, 0.0, 20.0], [100.0, 30.0]), (town::PROP_POLE, d < 0.16, "horns", [0.0, 0.0, 170.0], [110.0, 110.0]), (town::PROP_POLE, d > 0.6, "plate", [0.0, 0.0, 66.0], [10.0, -60.0]),
+                (town::PROP_TABLE, d < 0.3, "chess", [0.0, -4.0, 24.0], [24.0, 44.0]), (town::PROP_BENCH, d < 0.3, "paper", [0.0, 0.0, 17.0], [16.0, 60.0]), (town::PROP_FLOWERS, d < 0.65 && yardlife::roll(sd, 4) < 0.2, "edging", [0.0, hv, 6.0], [20.0, 70.0]),
+                (town::PROP_PUMP, d < 0.6, "pail", [0.0, -12.0, 12.0], [30.0, -70.0]),
+            ];
+            for (k, q) in small.iter().enumerate() {
+                if p.kind != q.0 || !q.1 || few[k] >= 2 {
+                    continue;
+                }
+                few[k] += 1;
+                let at = |u: f64, v: f64| (p.x + p.ux * u - p.uy * v, p.y + p.uy * u + p.ux * v);
+                let (t, e) = (at(q.3[0], q.3[1]), at(q.3[0] + q.4[0], q.3[1] + q.4[1]));
+                let foot = land(&mut g, t.0, t.1);
+                let eye = land(&mut g, e.0, e.1).max(foot) + 52.0;
+                let (dx, dy) = (t.0 - e.0, t.1 - e.1);
+                println!("{}-{} {:.0} {:.0} {:.0} {:.0} {:.0}", q.2, few[k], e.0, e.1, eye, dx.atan2(-dy).to_degrees().rem_euclid(360.0), (foot + q.3[2] - eye).atan2((dx * dx + dy * dy).sqrt()).to_degrees());
+            }
             for (k, q) in wanted.iter().enumerate() {
                 let crop = if q.1 == "wheat" { 0 } else if q.1 == "potato" { 1 } else if q.1 == "maize" { 2 } else { p.tint % 3 };
                 if p.kind != q.0 || crop != p.tint % 3 || (q.0 == town::PROP_CROP && p.len < 60.0) {
