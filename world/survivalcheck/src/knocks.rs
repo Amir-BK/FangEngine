@@ -377,32 +377,61 @@ fn hedges(c: &mut Check, g: &mut Game) {
     c.line(broke >= 1 && !standing(g, &o) && most[0] >= 50 && most[3] == 0 && left > 0 && survival(g).debris.others().0 == 0, &format!("a car bursts a hedge into {} leaves and no planks, and they are gone after a while", most[0]));
 }
 
-// A garden table goes to pieces under a hatchet. (No car gets into a garden.)
-fn tables(c: &mut Check, g: &mut Game) {
-    let all: Vec<Obstacle> = g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.obs.iter()).filter(|o| cardrive::is_table(o) && g.world.all_there(o.x, o.y)).copied().collect();
+// Strikes at `o` with a hatchet from four sides until it is gone. The most pieces and signs that flew, or None: it stands.
+fn hew(g: &mut Game, o: &Obstacle) -> Option<(usize, usize)> {
     arm(g, item::HATCHET);
-    for o in all.iter().take(3) {
-        for k in 0..4 {
-            let (hx, hy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][k];
-            let yaw = fang::math::atan2(-(hx as f32), -(hy as f32));
-            let mut pieces = 0;
-            g.teleport(o.x - hx * 48.0, o.y - hy * 48.0, yaw);
-            wait(g, 60);
-            for _n in 0..400 {
-                g.ch.place(o.x - hx * 48.0, o.y - hy * 48.0, yaw);
-                g.boom = Boom::new(yaw);
-                let s = survival_mut(g);
-                s.needs = Needs::new();
-                s.foes.list.clear();
-                frame(g, &input(0, BUTTON_LEFT));
-                pieces = pieces.max(survival(g).debris.count());
-                if !standing(g, o) {
-                    return c.line(pieces > 0, &format!("a hatchet breaks a garden table ({} in sight)", all.len()));
-                }
+    let off = 18.0 + if o.is_box() { o.hv.min(o.hu) } else { o.hu };
+    for (hx, hy) in [(o.uy, -o.ux), (-o.uy, o.ux), (o.ux, o.uy), (-o.ux, -o.uy)] {
+        let yaw = fang::math::atan2(-(hx as f32), -(hy as f32));
+        let (x, y) = (o.x - hx * off, o.y - hy * off);
+        g.teleport(x, y, yaw);
+        wait(g, 60);
+        let (mut pieces, mut signs) = (0, 0);
+        for _n in 0..400 {
+            g.ch.place(x, y, yaw);
+            g.boom = Boom::new(yaw);
+            let s = survival_mut(g);
+            s.needs = Needs::new();
+            s.foes.list.clear();
+            frame(g, &input(0, BUTTON_LEFT));
+            pieces = pieces.max(survival(g).debris.count());
+            signs = signs.max(survival(g).debris.others().1);
+            if !standing(g, o) {
+                return Some((pieces, signs));
             }
         }
     }
-    c.line(false, &format!("a hatchet breaks a garden table ({} in sight)", all.len()));
+    None
+}
+
+// A garden table goes to pieces under a hatchet. (No car gets into a garden.)
+fn tables(c: &mut Check, g: &mut Game) {
+    let all: Vec<Obstacle> = g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.obs.iter()).filter(|o| cardrive::is_table(o) && g.world.all_there(o.x, o.y)).copied().collect();
+    let got = all.iter().take(3).any(|o| hew(g, o).map_or(false, |n| n.0 > 0));
+    c.line(got, &format!("a hatchet breaks a garden table ({} in sight)", all.len()));
+}
+
+// The signs that stand about here, `what` they are, come off whole under a hatchet.
+fn boards(c: &mut Check, g: &mut Game, what: &str, least: usize) {
+    let mut all: Vec<Obstacle> = Vec::new();
+    for o in g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.obs.iter()) {
+        if cardrive::is_sign(o) && g.world.sign_of(o).is_some() && !all.iter().any(|q| q.x == o.x && q.y == o.y) {
+            all.push(*o);
+        }
+    }
+    let kinds = [all.iter().filter(|o| !o.is_box()).count(), all.iter().filter(|o| o.is_box()).count()];
+    // (one that is round and one that is a box, where there are both)
+    let some: Vec<Obstacle> = [false, true].iter().filter_map(|b| all.iter().find(|o| o.is_box() == *b).copied()).collect();
+    let mut told = String::new();
+    let mut good = some.len() >= least;
+    for o in some.iter() {
+        let had = survival(g).debris.others().1;
+        let got = hew(g, o);
+        let fine = got.map_or(false, |n| n.1 > had);
+        good = good && fine;
+        told.push_str(if fine { " [off]" } else if got.is_some() { " [gone, but no sign flew]" } else { " [stands]" });
+    }
+    c.line(good, &format!("{} come off whole under a hatchet ({} posts, {} boards):{}", what, kinds[0], kinds[1], told));
 }
 
 // The signs of the roads: a car takes them with it, whole. The chunks are made again after it, as when one comes back later.
@@ -475,6 +504,7 @@ pub fn run(c: &mut Check) {
     shoved(c, &mut g);
     hedges(c, &mut g);
     tables(c, &mut g);
+    boards(c, &mut g, "street signs", 1);
     // (only the airfields of an island with its own roads have fences)
     let mut g = Game::with_options(6, true, true, true);
     g.set_island(worldgen::island::DEFAULT_RADIUS);
@@ -486,6 +516,9 @@ pub fn run(c: &mut Check) {
     survival_mut(&mut g).newcomer = false;
     survival_mut(&mut g).director.on = false;
     wire(c, &mut g);
+    let _ = g.teleport_airfield();
+    wait(&mut g, 200);
+    boards(c, &mut g, "the airfield's signs", 2);
     g.world.set_rich(true);
     signs(c, &mut g);
 }
