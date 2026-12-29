@@ -459,6 +459,9 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             if !may_stand(ground.road_near(chunk, x, y), ground.on_pad(chunk, x, y), air_clear) {
                 continue;
             }
+            if bi != DESERT && worldgen::power::in_swath(&ground.swath, x, y) {
+                continue;
+            }
             // water and the mountain layer's tree line, as scatter.rs: by the chunk's mesh in band 0, by the far map beyond
             if near {
                 let high = seed.relief && (g.h > HIGH_H || g.slope > STEEP);
@@ -613,7 +616,8 @@ struct TileGround {
     roads: Vec<Vec<[f64; 4]>>, // centre lines
     pads: Vec<Vec<[f64; 9]>>,  // the grid's lot pads: rectangles along the axes (terrain.rs)
     rpads: Vec<Vec<[f64; 9]>>, // an organic town's: rotated rectangles (organic.rs)
-    bare: Vec<[f64; 9]>, // where nothing grows though no ground is levelled (IsleRoads::cleared)
+    bare: Vec<[f64; 9]>, // where nothing grows though no ground is levelled (IsleRoads::cleared, a transformer yard)
+    swath: Vec<[f64; 4]>, // the 110 kV lines whose swath reaches the tile (power.rs): no tree grows in it
     closed: Vec<Town>,         // organic towns whose plan was not asked for: nothing stands inside their circle
     // band 0 only (add_lakes): the lakes near the tile, the rectangles of their water's cover, and the mesh nodes worked out so far
     lakes: Vec<Field>,
@@ -636,7 +640,7 @@ fn chunks_of(ox: f64, oy: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> [i32; 4] {
 impl TileGround {
     // `plans`: take the streets and lots of organic towns from their plans (else only their gate stubs, and the town goes in `closed`).
     fn new(seed: &Seed, cache: &mut Cache, air: &Vec<Airfield>, organic: bool, plans: bool, ox: f64, oy: f64) -> TileGround {
-        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), bare: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), fresh: Vec::new(), regional: Vec::new(), dune: Vec::new() };
+        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), bare: Vec::new(), swath: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), fresh: Vec::new(), regional: Vec::new(), dune: Vec::new() };
         for _k in 0..(TILE_CHUNKS * TILE_CHUNKS) {
             g.roads.push(Vec::new());
             g.pads.push(Vec::new());
@@ -721,6 +725,14 @@ impl TileGround {
                 let far = p[4] + p[5] + 1000.0;
                 if p[0] > ox - far && p[0] < x1 + far && p[1] > oy - far && p[1] < y1 + far {
                     g.bare.push(p);
+                }
+            }
+            if let Some(power) = &net.power {
+                power.lanes(ox, oy, x1, y1, &mut g.swath);
+                for p in power.yard_pads() {
+                    if p[0] > ox - 1500.0 && p[0] < x1 + 1500.0 && p[1] > oy - 1500.0 && p[1] < y1 + 1500.0 {
+                        g.bare.push(p);
+                    }
                 }
             }
             for p in net.standing() {

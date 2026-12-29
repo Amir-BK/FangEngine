@@ -592,7 +592,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let is_tree = grows(&ctx.seed, forest, rt, tree_p, x, y);
             let is_cactus = !is_tree && cactus_p > 0.0 && rt < tree_p + cactus_p;
             let is_rock = !is_tree && !is_cactus && rt > 1.0 - rock_p && rt > 1.0 - rock_p * clearings::rocks(&ctx.seed, x, y);
-            if !is_tree && !is_cactus && !is_rock {
+            // (no tree under a high-voltage line, but a bush may grow where one would stand)
+            let felled = is_tree && ctx.in_swath(x, y);
+            if felled || !is_tree && !is_cactus && !is_rock {
                 if detail && pal.rich {
                     empty.push((gx, gy));
                 }

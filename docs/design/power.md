@@ -23,12 +23,18 @@ stand 150 to 250 m apart. The other measures are ordinary proportions, not taken
 
 ## Rules of the route
 
-- The 110 kV lines are a tree: the station, then always the town that is nearest to what is joined already (cost, not only distance: slopes, high
-  mountains, water). Class TOWN only, main island only. A town no line can reach is left out and the check says so.
-- A stand is never in water, on a road or its shoulder, on a lot, a yard, a runway or under an approach (`headroom`), at the ski lift, on a place of `places.rs`
-  or on the bunker's hut. Wires may cross roads, rivers and lakes, never a town, a lot or an airfield. They hang at least 233 (7 m) over the ground.
-- 10 kV follows the road network from the nearest yard to each village and hamlet, farther from the road's edge than signs stand, and changes sides
-  or leaves a pole out where something is in the way (a bridge, a junction, a farm).
+- The 110 kV lines are a tree: a yard beside the station, then always the town that is cheapest to join to what already stands (distance, slopes, high
+  mountains, water). A branch leaves at a pylon, which then holds the line as at a turn. Class TOWN only, main island only. Each yard has one gantry,
+  on the side the line comes from. A town no line or yard can be found for is left out, and the check says so.
+- A stand is never in water, on a road or its shoulder, on a lot, a yard, a runway or under an approach (`headroom`), at the ski lift, on a place of
+  `places.rs`, on the bunker's hut or on a steep river bank. Wires may cross roads, rivers and lakes, never a town, a lot or an airfield.
+- Wires hang at least 233 (7 m) over the ground at 110 kV (a pylon is raised where they would not), at 10 kV at least 150, and 180 over a road.
+- 10 kV follows the road network from the yards to each village and hamlet, farther from the road's edge than signs stand, and changes sides or
+  leaves a pole out where something is in the way (a bridge, a junction, a farm). It goes on past a village from another of its ways in; the other
+  ways into a large town are fed from its yard by cable under the town, where no road from elsewhere brings a line there. A village whose roads can
+  only be reached under an approach has no line.
+- A swath: no tree within `SWATH` of a 110 kV line, nor in a yard, near and far alike. Grass, bushes and young trees stay. 10 kV has none.
+- An island with a station and a large town has a grid, however small (battle royale's has a yard or two and a few pylons); without either, none.
 - Same seed, same grid, to the bit: no floats from outside (`water::cos64`, `sin64`), no hash maps.
 
 ## What the years did
@@ -41,9 +47,10 @@ pole in twelve leans, one in forty is broken off. A stork's nest on a pole near 
 | File | What |
 |---|---|
 | `worldgen/src/power.rs` | where everything stands, and where each wire hangs: the one source for all below |
+| `worldgen/src/terrain.rs`, `worldlib/src/scatter.rs`, `farforest.rs` | the swath |
 | `worldlib/src/powerline.rs` | pylons, poles, transformers, what stops people and vehicles |
 | `worldvk/src/wires.rs`, `tree.vert` (wire mode) | the wires, near and far alike |
-| `powercheck`, `tools/check-power.sh` | the check |
+| `powercheck`, `tools/check-power.sh` | the check: nine seeds, a plan of each in `build/power/`, and places for pictures (`--spots SEED`) |
 
 **Wires** are far thinner than a pixel from most places. They are drawn by one pass at every distance, never by the chunks, so nothing appears where the chunks end:
 a wire narrower on screen than a pixel or so is widened to that and blended by how much of it is real, as the distant roads' strips are.

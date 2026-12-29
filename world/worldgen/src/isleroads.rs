@@ -943,7 +943,7 @@ impl IsleRoads {
         out.places = places;
         if seed.civic {
             // (when all else stands, so that nothing moves for it)
-            out.power = crate::power::build(seed, water, towns, sites, &out);
+            out.power = crate::power::build(seed, water, towns, fields, sites, &out);
         }
         out
     }

@@ -333,6 +333,7 @@ pub struct Ctx {
     pub air: Vec<Airfield>,
     pub apads: Vec<[f64; 9]>,
     pub yards: Vec<[f64; 9]>, // the levelled ground of places.rs, among the apads too
+    pub lanes: Vec<[f64; 4]>, // the 110 kV lines whose swath reaches this chunk (power.rs): no tree grows in it
     pub fresh: Fresh, // the rolling land's lakes and rivers (Seed::rivers)
     pub organic: bool, // the towns are organic (the track of an airfield differs)
     pub edits: Edits,  // those that can matter to this chunk and its neighbours
@@ -682,6 +683,7 @@ impl Ctx {
             air: Vec::new(),
             apads: Vec::new(),
             yards: Vec::new(),
+            lanes: Vec::new(),
             fresh: Fresh::empty(cx, cy),
             organic: cache.towns.organic,
             edits: cache.edits.near((cx as f64) * CHUNK_F - EDIT_REACH, (cy as f64) * CHUNK_F - EDIT_REACH, (cx as f64) * CHUNK_F + CHUNK_F + EDIT_REACH, (cy as f64) * CHUNK_F + CHUNK_F + EDIT_REACH),
@@ -1302,6 +1304,19 @@ impl Ctx {
                 self.yards.push(p); // (no ground is levelled for it: only nothing grows)
             }
         }
+        if let Some(power) = &net.power {
+            power.lanes(x0, y0, x1, y1, &mut self.lanes);
+            for p in power.yard_pads() {
+                if rpad_distance(&p, x0 + 500.0, y0 + 500.0, 1.0) < 2000.0 {
+                    self.yards.push(p); // (nor for a transformer yard)
+                }
+            }
+        }
+    }
+
+    // Is (x, y) under a 110 kV line, where the trees were felled for it?
+    pub fn in_swath(&self, x: f64, y: f64) -> bool {
+        crate::power::in_swath(&self.lanes, x, y)
     }
 
     // Precomputes world-space AABBs for `rpads` and collects the indices of pads near the chunk.
