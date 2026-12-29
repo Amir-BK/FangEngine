@@ -3,7 +3,7 @@
 // Everything is in the park's frame: a from the statue down to the gate, o to its left, z the height over the sea.
 
 use fang::batch::MAT_PLAIN;
-use crate::mats::{MAT_BARK, MAT_CONCRETE, MAT_FOLIAGE, MAT_ROCK, MAT_WATER, MAT_WOOD};
+use crate::mats::{MAT_BARK, MAT_CONCRETE, MAT_FOLIAGE, MAT_WATER};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::places::Park;
@@ -171,6 +171,28 @@ pub fn wall(p: &mut Patch, park: &Park, from: [f64; 2], to: [f64; 2], half: f64,
     }
 }
 
+// Only what wall() would stop, for a wall that is drawn by other means.
+fn wall_stop(p: &mut Patch, park: &Park, from: [f64; 2], to: [f64; 2], half: f64, z0: f64, top: f64) {
+    let (da, dobj) = (to[0] - from[0], to[1] - from[1]);
+    let long = (da * da + dobj * dobj).sqrt();
+    let (am, om) = ((from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5);
+    if long < 0.1 || !holds(p, park, am, om) {
+        return;
+    }
+    let (x, y) = park.at.at(am, om);
+    let (ux, uy) = (park.at.ux, park.at.uy);
+    let mut f = Obstacle::new(KIND_STAND);
+    f.x = x;
+    f.y = y;
+    f.ux = (ux * da - uy * dobj) / long;
+    f.uy = (uy * da + ux * dobj) / long;
+    f.hu = long * 0.5;
+    f.hv = half;
+    f.z0 = z0;
+    f.top = top;
+    p.obs.push(f);
+}
+
 // The part of a convex polygon on the side a x + b y + c >= 0 of a line.
 fn cut(p: &[(f64, f64)], a: f64, b: f64, c: f64) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
@@ -326,11 +348,16 @@ fn gate(p: &mut Patch, park: &Park) {
     let pale = pal.hex(0xbdb6a8);
     let z = park.terraces[4].z;
     for s in [-1.0f64, 1.0] {
-        p.b.mat = MAT_ROCK;
+        p.b.mat = MAT_CONCRETE;
         let (lo, hi) = ((s * 270.0).min(s * 470.0), (s * 270.0).max(s * 470.0));
-        solid(p, park, GATE_A - 45.0, GATE_A + 45.0, lo, hi, z - 10.0, z + 245.0, granite);
-        block(p, park, GATE_A - 57.0, GATE_A + 57.0, lo - 12.0, hi + 12.0, z - 10.0, z + 26.0, dark);
-        block(p, park, GATE_A - 53.0, GATE_A + 53.0, lo - 8.0, hi + 8.0, z + 245.5, z + 267.0, dark);
+        if p.detail {
+            stop(p, park, KIND_STAND, GATE_A - 45.0, GATE_A + 45.0, lo, hi, z - 10.0, z + 245.0);
+            crate::statuepark_props::pylon(p, park, GATE_A, 45.0, lo, hi, z, if s > 0.0 { 41 } else { 43 });
+        } else {
+            solid(p, park, GATE_A - 45.0, GATE_A + 45.0, lo, hi, z - 10.0, z + 245.0, granite);
+            block(p, park, GATE_A - 57.0, GATE_A + 57.0, lo - 12.0, hi + 12.0, z - 10.0, z + 26.0, dark);
+            block(p, park, GATE_A - 53.0, GATE_A + 53.0, lo - 8.0, hi + 8.0, z + 245.5, z + 267.0, dark);
+        }
         p.b.mat = MAT_CONCRETE;
         for (a, out) in [(GATE_A + 45.0, 1.0), (GATE_A - 45.0, -1.0)] {
             let om = (lo + hi) * 0.5;
@@ -339,12 +366,18 @@ fn gate(p: &mut Patch, park: &Park) {
             }
         }
         // the low wall to the park's side
-        p.b.mat = MAT_ROCK;
+        p.b.mat = MAT_CONCRETE;
         let n = 7;
         for i in 0..n {
             let (u, w) = (482.0 + (1500.0 - 482.0) * (i as f64) / (n as f64), 482.0 + (1500.0 - 482.0) * ((i + 1) as f64) / (n as f64));
             wall(p, park, [GATE_A, s * u], [GATE_A, s * w], 16.0, z - 30.0, [z + 46.0, z + 46.0], granite, true);
-            block(p, park, GATE_A - 19.0, GATE_A + 19.0, (s * u).min(s * w), (s * u).max(s * w), z + 46.5, z + 53.0, dark);
+            if p.detail {
+                // the coping, stone by stone
+                let q = [(-20.0, 45.5), (-20.0, 50.0), (-15.0, 53.5), (15.0, 53.5), (20.0, 50.0), (20.0, 45.5)];
+                crate::statuepark_props::stone(p, park, [GATE_A, s * u + s * 0.8], [GATE_A, s * w - s * 0.8], [1.0, 0.0], [1.0, 0.0], z, &q, dark);
+            } else {
+                block(p, park, GATE_A - 19.0, GATE_A + 19.0, (s * u).min(s * w), (s * u).max(s * w), z + 46.5, z + 53.0, dark);
+            }
         }
     }
     // the lines of the three bays
@@ -359,38 +392,36 @@ fn gate(p: &mut Patch, park: &Park) {
 
 // ---------------------------------------------------------------- the avenue
 
-// Benches and lamps that no longer light, between the trees.
+// Benches and lamps that no longer light, between the trees (statuepark_props.rs); one bench is broken, one lamp bent, one without
+// its lantern.
 fn avenue(p: &mut Patch, park: &Park) {
     if !p.detail {
         return;
     }
-    let pal = p.pal;
     let z = park.terraces[3].z;
-    let wood = pal.hex(0x7a6248);
-    let iron = pal.hex(0x3c403c);
-    let glass = pal.hex(0x8d938c);
     for k in 0..5 {
         let a = 7030.0 + 160.0 * (k as f64);
         for s in [-1.0f64, 1.0] {
             if !close(p, park, a, s * 240.0, 200.0) {
                 continue;
             }
-            // the bench, its back to the trees; one is broken
-            p.b.mat = MAT_WOOD;
-            if !(k == 3 && s > 0.0) {
-                block(p, park, a - 38.0, a + 38.0, (s * 232.0).min(s * 256.0), (s * 232.0).max(s * 256.0), z + 14.0, z + 18.0, wood);
-                block(p, park, a - 38.0, a + 38.0, (s * 256.0).min(s * 261.0), (s * 256.0).max(s * 261.0), z + 24.0, z + 36.0, wood);
+            // the bench, its back to the trees
+            let broken = k == 3 && s > 0.0;
+            crate::statuepark_props::bench(p, park, a, s * 244.0, z, s, broken);
+            if !broken {
                 stop(p, park, KIND_FENCE, a - 38.0, a + 38.0, (s * 232.0).min(s * 261.0), (s * 232.0).max(s * 261.0), z - 5.0, z + 34.0);
-            }
-            p.b.mat = MAT_PLAIN;
-            for e in [-32.0, 32.0] {
-                block(p, park, a + e - 3.0, a + e + 3.0, (s * 236.0).min(s * 260.0), (s * 236.0).max(s * 260.0), z - 2.0, z + 13.5, iron);
             }
             // the lamp
             let la = a + 80.0;
-            solid(p, park, la - 4.0, la + 4.0, s * 228.0 - 4.0, s * 228.0 + 4.0, z - 3.0, z + 150.0, iron);
-            block(p, park, la - 3.0, la + 3.0, (s * 196.0).min(s * 223.0), (s * 196.0).max(s * 223.0), z + 143.0, z + 149.0, iron);
-            block(p, park, la - 9.0, la + 9.0, s * 196.0 - 9.0, s * 196.0 + 9.0, z + 130.0, z + 142.5, glass);
+            let state = if k == 1 && s > 0.0 {
+                crate::statuepark_props::BENT
+            } else if k == 3 && s < 0.0 {
+                crate::statuepark_props::BARE
+            } else {
+                crate::statuepark_props::WHOLE
+            };
+            crate::statuepark_props::lamp(p, park, la, s * 228.0, z, state, (k * 2 + if s > 0.0 { 1 } else { 0 }) as u32);
+            stop(p, park, KIND_STAND, la - 4.0, la + 4.0, s * 228.0 - 4.0, s * 228.0 + 4.0, z - 3.0, z + 150.0);
         }
     }
 }
@@ -406,15 +437,34 @@ fn square(p: &mut Patch, park: &Park) {
     let pal = p.pal;
     let stone = pal.hex(0xa9a294);
     let z = park.terraces[2].z;
-    p.b.mat = MAT_ROCK;
     for i in 0..16 {
+        let way = |t: f32| [cos(t) as f64, sin(t) as f64];
         let at = |k: i32| {
-            let t = (k as f32) * 0.3926991;
-            [a + r * (cos(t) as f64), r * (sin(t) as f64)]
+            let q = way((k as f32) * 0.3926991);
+            [a + r * q[0], r * q[1]]
         };
-        wall(p, park, at(i), at(i + 1), 14.0, z - 4.0, [z + 24.0, z + 24.0], stone, true);
+        if !p.detail {
+            p.b.mat = MAT_CONCRETE;
+            wall(p, park, at(i), at(i + 1), 14.0, z - 4.0, [z + 24.0, z + 24.0], stone, true);
+            continue;
+        }
+        wall_stop(p, park, at(i), at(i + 1), 14.0, z - 4.0, z + 24.0);
+        // the wall and its coping, mitred, a joint between two stones of the coping
+        let (from, to) = (i as f32 * 0.3926991, (i + 1) as f32 * 0.3926991);
+        let at_angle = |t: f32| [a + (r - 14.0) * way(t)[0], (r - 14.0) * way(t)[1]];
+        let under = [(2.0, -4.0), (2.0, 17.4), (26.0, 17.4), (26.0, -4.0)];
+        let top = [(-2.0, 17.0), (-2.0, 21.0), (2.0, 24.5), (25.0, 24.5), (30.0, 20.5), (30.0, 17.0)];
+        crate::statuepark_props::stone(p, park, at_angle(from), at_angle(to), way(from), way(to), z, &under, stone.scaled(0.8));
+        crate::statuepark_props::stone(p, park, at_angle(from + 0.006), at_angle(to - 0.006), way(from + 0.006), way(to - 0.006), z, &top, stone.scaled(1.0 + 0.05 * jit(52, i as u32) as f32));
     }
     water(p, park, a - r * 0.69, a + r * 0.69, -r * 0.69, r * 0.69, z + 9.0);
+    if p.detail {
+        // dry nozzles round the rock
+        for k in 0..4 {
+            let t = (k as f32) * 1.5707964 + 0.7853982;
+            crate::statuepark_props::nozzle(p, park, a + r * 0.6 * (cos(t) as f64), r * 0.6 * (sin(t) as f64), z);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the water
@@ -446,36 +496,50 @@ fn pool(p: &mut Patch, park: &Park) {
     let kerb = pal.hex(0xbcb6a6);
     let z = park.terraces[1].z;
     water(p, park, from, to, -half, half, z + 13.0);
-    // weed that has spread from the kerb
+    // weed that has spread from the kerb, and the nozzles of the jets that no longer play
     if p.detail {
-        p.b.mat = MAT_PLAIN;
-        let weed = [pal.hex(0x5d7032), pal.hex(0x74823c)];
-        for i in 0..70u32 {
+        for i in 0..64u32 {
             let a = from + 20.0 + (to - from - 40.0) * (0.5 + 0.5 * jit(51, i));
             let o = (half - 14.0 - 46.0 * jit(52, i).abs() * jit(53, i).abs()) * if i % 2 == 0 { 1.0 } else { -1.0 };
-            if !holds(p, park, a, o) {
-                continue;
-            }
-            let r = 7.0 + 5.0 * jit(54, i);
-            let h = z + 14.0 + 0.6 * ((i % 3 / 2) as f64); // (a height for each colour)
-            face(p, park, [[a - r, o, h], [a, o - r * 0.7, h], [a + r * 1.3, o, h], [a, o + r * 0.7, h]], [a, o, z - 100.0], weed[(i % 3 / 2) as usize]);
+            crate::statuepark_props::weed(p, park, a, o, z + 13.0, i);
+        }
+        for k in 0..6 {
+            crate::statuepark_props::nozzle(p, park, from + (to - from) * ((k as f64) + 0.5) / 6.0, 0.0, z + 3.0);
         }
     }
-    p.b.mat = MAT_ROCK;
     let n = 10;
     let d = (to - from) / (n as f64);
     for i in 0..n {
         let (a0, a1) = (from + d * (i as f64), from + d * ((i + 1) as f64));
         for s in [-1.0f64, 1.0] {
-            solid(p, park, a0, a1, (s * half).min(s * (half + 18.0)), (s * half).max(s * (half + 18.0)), z - 4.0, z + 23.0, kerb);
+            let (o0, o1) = ((s * half).min(s * (half + 18.0)), (s * half).max(s * (half + 18.0)));
+            if !p.detail {
+                p.b.mat = MAT_CONCRETE;
+                solid(p, park, a0, a1, o0, o1, z - 4.0, z + 23.0, kerb);
+                continue;
+            }
+            stop(p, park, KIND_STAND, a0, a1, o0, o1, z - 4.0, z + 23.0);
+            let tone = kerb.scaled(1.0 + 0.05 * jit(55, (i * 2) as u32 + if s > 0.0 { 1 } else { 0 }) as f32);
+            // (the first and last stop short of the end pieces)
+            let (c0, c1) = (a0 + if i == 0 { 2.2 } else { 0.0 }, a1 - if i == n - 1 { 2.2 } else { 0.0 });
+            crate::statuepark_props::stone(p, park, [c0, s * half], [c1, s * half], [0.0, s], [0.0, s], z, &crate::statuepark_props::UNDER, kerb.scaled(0.8));
+            crate::statuepark_props::stone(p, park, [c0 + 0.7, s * half], [c1 - 0.7, s * half], [0.0, s], [0.0, s], z, &crate::statuepark_props::COPING, tone);
         }
     }
-    for (a0, a1) in [(from - 18.0, from), (to, to + 18.0)] {
+    for (at, a0, a1, s) in [(from, from - 18.0, from, -1.0f64), (to, to, to + 18.0, 1.0)] {
         for k in 0..2 {
             let (o0, o1) = (-(half + 18.0) + (half + 18.0) * (k as f64), (half + 18.0) * (k as f64));
-            solid(p, park, a0, a1, o0, o1, z - 4.0, z + 23.0, kerb);
+            if !p.detail {
+                p.b.mat = MAT_CONCRETE;
+                solid(p, park, a0, a1, o0, o1, z - 4.0, z + 23.0, kerb);
+                continue;
+            }
+            stop(p, park, KIND_STAND, a0, a1, o0, o1, z - 4.0, z + 23.0);
+            crate::statuepark_props::stone(p, park, [at, o0], [at, o1], [s, 0.0], [s, 0.0], z, &crate::statuepark_props::UNDER, kerb.scaled(0.8));
+            crate::statuepark_props::stone(p, park, [at, o0 + 0.7], [at, o1 - 0.7], [s, 0.0], [s, 0.0], z, &crate::statuepark_props::COPING, kerb);
         }
     }
+    p.b.mat = MAT_PLAIN;
 }
 
 // ---------------------------------------------------------------- the trees

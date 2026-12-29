@@ -46,7 +46,7 @@ pub(crate) const DOFFED: u8 = 4; // his own cap in his hands
 pub(crate) struct Stone {
     pub rig: Rig,
     pub kit: u32,
-    hem: f32, // how far over the ground the coat or the skirt ends; 0: none
+    pub(crate) hem: f32, // how far over the ground the coat or the skirt ends; 0: none
     pub holds: u8,
     pub shaft: [f32; 3], // the foot of what it holds upright
     pub top: [f32; 3],
@@ -562,14 +562,24 @@ pub(crate) fn flag(b: &mut Batch, cast: &Cast, rig: &Rig, foot: Vec3, top: Vec3,
 // ---- a figure
 
 pub(crate) fn carve(b: &mut Batch, cast: &Cast, m: &Stone) {
+    carve_with(b, cast, m, false);
+}
+
+// The same; `dressed` leaves out what of the body itself lies under the clothes: only the head, the hands and the feet are drawn of it
+// (for reliefs, where every vertex counts and nothing is seen from below).
+pub(crate) fn carve_with(b: &mut Batch, cast: &Cast, m: &Stone, dressed: bool) {
     let (rig, kit) = (&m.rig, m.kit);
     let stone = cast.base.mix(cast.shadow, 0.2);
     let deep = cast.base.mix(cast.shadow, 0.5);
     let dark = cast.base.mix(cast.shadow, 0.68);
-    for (points, faces) in parts(kit).iter() {
+    for (n, (points, faces)) in parts(kit).iter().enumerate() {
         let drawn = |f: &[u16; 6]| {
             if points[f[0] as usize][3] == 31 {
                 return false; // stone never blinks
+            }
+            let seen = |q: &[i16; 8]| q[1] >= 13500 && q[0].abs() < 1800 || q[1] < 1600 || q[0].abs() > 6200;
+            if dressed && n == 0 && !(0..4).any(|i| seen(&points[f[i] as usize])) {
+                return false;
             }
             if kit & HEADLESS != 0 && of_bone(points, f, ["Head", "Neck"]) {
                 return false;
@@ -621,7 +631,7 @@ pub(crate) fn carve(b: &mut Batch, cast: &Cast, m: &Stone) {
 }
 
 // From afar: the same pose in a few tapered limbs.
-fn afar(b: &mut Batch, cast: &Cast, m: &Stone) {
+pub(crate) fn afar(b: &mut Batch, cast: &Cast, m: &Stone) {
     let (rig, kit) = (&m.rig, m.kit);
     let stone = cast.base.mix(cast.shadow, 0.2);
     let mut limb = |from: Vec3, to: Vec3, r: f32, tip: f32| {
@@ -775,7 +785,7 @@ fn pairs(p: &mut Patch, park: &Park) {
         if !holds(p, park, a, PAIRS_O) {
             continue;
         }
-        p.b.mat = MAT_ROCK;
+        p.b.mat = MAT_CONCRETE;
         step(p, park, a, [136.0, 87.0], [136.0, 87.0], z - 5.0, z + 7.0, base);
         step(p, park, a, [136.0, 87.0], [128.0, 79.0], z + 7.0, z + 12.0, base);
         step(p, park, a, [127.0, 78.0], [127.0, 78.0], z + 12.0, z + 30.0, base);

@@ -120,21 +120,24 @@ the statue's end), each a slope of `PARK_BANK` = 460 units below the next, over 
 
 | Terrace | Long | What |
 |---|---|---|
-| 4 | 800 | The gate: two granite blocks 8 m high, on each face a banner in folds over two bowed heads, a low wall between them and the sides, the road's end, room for three cars |
-| 3 | 900 | The avenue: a paved way between two double rows of poplars, benches, lamps that are dead |
-| 2 | 500 | A small square with a round basin and in it one figure of rough stone, a man who grows out of the rock |
+| 4 | 800 | The gate: two pylons of granite ashlar 8 m high, their cornices closed from below, on each face a banner in folds over two bowed heads, a low wall between them and the sides, the road's end, room for three cars |
+| 3 | 900 | The avenue: a paved way between two double rows of poplars, benches of slats on cast sides (one broken), cast-iron lamps with lanterns that are dead (one bent, one without its lantern) |
+| 2 | 500 | A small square with a round basin, dry nozzles and a coping of fitted stones, and in it one figure of rough stone, a man who grows out of the rock |
 | 2 to 1 | the stair | The ruined walls: on both sides of it, 5 m high and broken along the top, dressed stone with the brick bare above, windows with nothing behind, shell holes; on each a picture in relief that climbs with the stair (going up under fire on one, holding out on the other) |
-| 1 | 2000 | The long pool, 1400 by 300, green, low; six pairs of figures along one side, a long wall like an unrolled banner along the other, under its hem a procession in relief |
-| 0 | 1400 | The round hall, 14 m across the inside or more, one enters it from the terrace: a ring of wall with names, a hole in the roof, in its middle a hand of white stone that holds a torch, and **the flame still burns**. A second door lets one out towards the statue |
+| 1 | 2000 | The long pool, 1400 by 300, green, low, a coping round it, nozzles that play no more, weed; six pairs of figures along one side, a long wall like an unrolled banner along the other, under its hem a procession in relief |
+| 0 | 1400 | The round hall, 14 m across the inside or more, one enters it from the terrace: a ring of wall with names cut into plates of dull bronze, a hole in the roof, in its middle a hand of white stone on a stepped plinth that holds a torch, and **the flame is out**: soot in the bowl, a dead burner, candle ends on the plinth. A second door lets one out towards the statue |
 | the mound | | A path that winds or a stair up the mound (`MOUND` = 240) to the statue's square |
 
 - **The sword memorial** (`memorial.rs`) faces down the park, or south where there is no park. Its distant view and its obstacles turn with it.
   The memorial, the sentry in the basin and the bronze worker in town squares use the survivors' planar meshes. When a chunk is built,
   `statues.rs` poses the parts once and shades the faces in stone or bronze. The six pairs along the pool are cast from the same parts in poses of their own (`statuepark_poses.rs`: the trunk, the head, legs and arms of two bones, feet and hands), clothed, with carved helmets, shawls, coats, rifles and a flag (`statuepark_figures.rs`); `survivalcheck places` checks that their feet, knees and rifle butts rest on their plinths. The walls' reliefs (`statuepark_reliefs.rs`) are the same figures with their depth pressed flat and sunk into the wall; what is behind the face, faces inward, or is over the broken top is left out.
   The sentry is that mesh only in near chunks (some 1,600 vertices more in the basin's); from afar he is seven tapered limbs in the same pose.
-- The flame is the one thing that has a light of its own besides the tower (`daylight.rs`, `park_flame`): it flickers slowly and shallowly.
-- Wreaths, fallen leaves in the corners, one figure without its head, a tent somebody pitched in the hall's shelter.
-- **Built** in `statuepark.rs` (gate, avenue, square, walls, pool, paving), `statuepark_stairs.rs`, `statuepark_trees.rs`, `statuepark_figures.rs` and `statuepark_hall.rs` (hall, mound).
+- Nothing in the park has a light of its own. (The flame burnt at first; the owner put it out on 2026-12-29: nobody has kept a gas main going.)
+- Wreaths of fir and laurel (two lean on the plinth, two stand on wire outside), fallen leaves in the corners, one figure without its head, a tent somebody pitched in
+  the hall's shelter with a bedroll, a pot over ashes and a rucksack. All of these are closed solids with shared corners (`statuepark_props.rs`), in near chunks
+  only; from afar they are plain stand-ins or nothing. Names are invented.
+- **Built** in `statuepark.rs` (gate, avenue, square, walls, pool, paving), `statuepark_stairs.rs`, `statuepark_trees.rs`, `statuepark_figures.rs` with `statuepark_poses.rs`, `statuepark_reliefs.rs` (what is carved on the walls), `statuepark_hall.rs` (hall, mound) and
+  `statuepark_props.rs` (what one looks at from a metre).
   Paving and treads are cut on the triangles of the ground's mesh and mark `Chunk::lift`, so one stands on what one sees and no grass grows through.
   Nothing wild grows in the whole rectangle of the park (`Places::cleared`); the poplars are planted in rows,
   but they are the forest's own trees (`grove.rs`) with a poplar's outline, one list for the chunks and the distant view (`statuepark_trees.rs`); without the forest's look a plain spindle.

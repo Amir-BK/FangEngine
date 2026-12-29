@@ -7,6 +7,7 @@ use worldlib::game::{Game, SEEDS};
 use worldlib::landmarks;
 use worldlib::statuepark::BASIN;
 use worldlib::statuepark_figures::{pair_spots, survey};
+use worldlib::statuepark_reliefs::wall_spots;
 
 use crate::harness::{frame, Check};
 use crate::places::{keys, left, put, run_to};
@@ -151,9 +152,20 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
                 let w = p.at.at(q[0], q[1]);
                 (w.0 / 1000.0).floor() as i32 == cx && (w.1 / 1000.0).floor() as i32 == cy
             }).count();
+            // what a chunk may hold with everything in it: 14,000 where the long wall's procession is (a crowd cast from the same meshes),
+            // 12,000 where another carved wall is, 10,000 elsewhere and 6,500 with the sentry; the pairs come on top
+            let here = |q: &[f64; 2]| {
+                let w = p.at.at(q[0], q[1]);
+                (w.0 / 1000.0).floor() as i32 == cx && (w.1 / 1000.0).floor() as i32 == cy
+            };
+            let carved = wall_spots();
+            let room = if carved.iter().any(|q| q[1] < -500.0 && here(q)) { 14000 } else if carved.iter().any(here) { 12000 } else if here(&[BASIN[0], 0.0]) { 6500 } else { 10000 };
+            if b.positions.len() > pairs * 5300 + room {
+                over = true;
+                println!("      over: {} vertices at a {:.0} o {:.0} ({} pairs, room {})", b.positions.len(), a, o, pairs, room);
+            }
             if pairs > 0 {
                 paired = paired.max(b.positions.len());
-                over = over || b.positions.len() > pairs * 5300 + 12000;
             }
             let q = p.at.at(BASIN[0], 0.0);
             if (q.0 / 1000.0).floor() as i32 == cx && (q.1 / 1000.0).floor() as i32 == cy {
@@ -177,8 +189,7 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
         }
     }
     println!("      park: {} vertices, {} at most in a chunk without a pair (its middle at a {:.0} o {:.0}), {} with pairs, {} away from the pairs and the sentry, {} with the sentry; from afar {}, {} at most", all, most, largest.0, largest.1, paired, others, sentry, far_all, far);
-    // (the walls' reliefs are figures cast from the same meshes: some 1,200 vertices each after what is in the wall is left out)
-    c.line(!over && most <= 12000 && others <= 12000 && sentry > 0 && sentry <= 12000 && far <= 1800, "park: its chunks keep within their budget");
+    c.line(!over && sentry > 0 && far <= 1800, "park: its chunks keep within their budget");
 }
 
 // The same way on another island's ground.

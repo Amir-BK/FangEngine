@@ -4,7 +4,7 @@
 // which World::base asks before the mesh).
 
 use fang::batch::Batch;
-use crate::mats::{MAT_CONCRETE, MAT_ROCK};
+use crate::mats::MAT_CONCRETE;
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::places::{Park, Spot, PARK_FROM};
@@ -283,7 +283,7 @@ fn beam(p: &mut Patch, park: &Park, a: [f64; 2], o: [f64; 2], low: [f64; 2], top
 
 // A pedestal at an end of a balustrade, its foot at z: a plinth, a die with a moulded cap, and on it a shallow stone bowl.
 fn pedestal(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, stone: Color, cope: Color, bowl: bool) {
-    p.b.mat = MAT_ROCK;
+    p.b.mat = MAT_CONCRETE;
     block(p, park, a - 27.0, a + 27.0, o - 27.0, o + 27.0, z - 40.0, z + 9.0, stone.scaled(0.86));
     solid(p, park, a - 22.0, a + 22.0, o - 22.0, o + 22.0, z - 40.0, z + 48.0, stone);
     beam(p, park, [a - 25.0, a + 25.0], [o - 25.0, o + 25.0], [z + 48.0; 2], [z + 51.0; 2], cope.scaled(0.9));
@@ -344,7 +344,7 @@ fn floor(p: &mut Patch, park: &Park, w: &Way, end: usize, slab: Color, size: f64
     }
     // kerbs: along both sides, and beside the stair where the bank begins
     let kerb = pal.hex(0x9d978a);
-    p.b.mat = MAT_ROCK;
+    p.b.mat = MAT_CONCRETE;
     let edge = if end == 0 { w.a[0] } else { w.a[1] };
     let inner = STAIR + if w.k == 2 { 24.0 } else { RAIL + 4.0 };
     for s in [-1.0f64, 1.0] {
@@ -427,7 +427,7 @@ pub fn add(p: &mut Patch, park: &Park) {
         let line = |a: f64| w.z[0] + (w.z[1] - w.z[0]) * (a - w.a[0]) / (w.a[1] - w.a[0]) + PAVE;
         let (thick, high) = if low_one { (24.0, 13.0) } else { (RAIL, HANDS) };
         for s in [-1.0f64, 1.0] {
-            p.b.mat = MAT_ROCK;
+            p.b.mat = MAT_CONCRETE;
             for i in 0..m {
                 let a = [w.a[0] + (w.a[1] - w.a[0]) * (i as f64) / (m as f64), w.a[0] + (w.a[1] - w.a[0]) * ((i + 1) as f64) / (m as f64)];
                 let o = [(s * STAIR).min(s * (STAIR + thick)), (s * STAIR).max(s * (STAIR + thick))];
