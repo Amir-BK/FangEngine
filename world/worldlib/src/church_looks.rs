@@ -540,28 +540,82 @@ fn fitting(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, it: Fitting) {
         candlestick(b, fr, pal, q.a0 + 14.0, fm - 4.0, q.z1, 16.0, 3.0);
         candlestick(b, fr, pal, q.a1 - 14.0, fm - 4.0, q.z1, 16.0, 6.0);
     } else if it.kind == church::RETABLE {
-        // a painted panel in a frame with a gable
-        box_of(b, q.a0, q.a1, q.f0, q.f0 + 4.0, q.z0, q.z1 - 62.0, wood);
+        // a painted panel in a gilt frame with a gable
+        let top = q.z1 - 62.0;
+        box_of(b, q.a0, q.a1, q.f0, q.f0 + 4.0, q.z0, top, wood);
         for a in [q.a0, q.a1 - 6.0] {
-            box_of(b, a, a + 6.0, q.f0 + 4.0, q.f1, q.z0 + 30.0, q.z1 - 62.0, pal.hex(GILT));
+            box_of(b, a, a + 6.0, q.f0 + 4.0, q.f1, q.z0 + 30.0, top, pal.hex(GILT));
         }
-        box_of(b, q.a0 - 3.0, q.a1 + 3.0, q.f0 + 4.0, q.f1, q.z1 - 68.0, q.z1 - 62.0, pal.hex(GILT));
+        box_of(b, q.a0 - 3.0, q.a1 + 3.0, q.f0 + 4.0, q.f1, top - 6.0, top, pal.hex(GILT));
+        let apex = |f: f64| fr.at(am, f, top + 24.0);
+        let (l, r) = (|f: f64| fr.at(q.a0 + 6.0, f, top), |f: f64| fr.at(q.a1 - 6.0, f, top));
+        let inside = fr.at(am, q.f0 + 2.0, top + 8.0);
+        tri_pts(b, l(q.f0 + 4.5), r(q.f0 + 4.5), apex(q.f0 + 4.5), inside, wood.scaled(1.2));
+        tri_pts(b, l(q.f0), r(q.f0), apex(q.f0), inside, wood);
+        for (from, to) in [(q.a0 + 6.0, am), (q.a1 - 6.0, am)] {
+            let z = |a: f64| if a == am { top + 24.0 } else { top };
+            quad_pts(b, fr.at(from, q.f0, z(from)), fr.at(to, q.f0, z(to)), fr.at(to, q.f0 + 4.5, z(to)), fr.at(from, q.f0 + 4.5, z(from)), inside, pal.hex(GILT));
+        }
+        // the picture: a sky, and a saint in it with gold round the head
         b.mat = MAT_PLAIN | MAT_INDOOR;
-        box_of(b, q.a0 + 6.0, q.a1 - 6.0, q.f0 + 4.0, q.f0 + 5.0, q.z0 + 42.0, q.z1 - 68.0, pal.hex(0x4c5564));
-        box_of(b, q.a0 + 14.0, am - 4.0, q.f0 + 5.0, q.f0 + 5.6, q.z0 + 44.0, q.z0 + 66.0, pal.hex(0x74473c));
-        box_of(b, am + 4.0, q.a1 - 14.0, q.f0 + 5.0, q.f0 + 5.6, q.z0 + 44.0, q.z0 + 72.0, pal.hex(0x5c6148));
+        let (low, high) = (q.z0 + 42.0, top - 6.0);
+        box_of(b, q.a0 + 6.0, q.a1 - 6.0, q.f0 + 4.0, q.f0 + 5.0, low, high, pal.hex(0x4c5564));
+        box_of(b, q.a0 + 6.0, q.a1 - 6.0, q.f0 + 5.0, q.f0 + 5.3, low, low + 8.0, pal.hex(0x5c6148));
+        let face = |b: &mut Batch, u: f64, z: f64, r: f64, out: f64, col: Color| {
+            let p = |k: usize| {
+                let t = (k as f32) * 0.7853982;
+                fr.at(am + u + r * cos(t) as f64, q.f0 + out, z + r * sin(t) as f64)
+            };
+            for k in 0..8 {
+                tri_pts(b, fr.at(am + u, q.f0 + out, z), p(k), p(k + 1), fr.at(am + u, q.f0, z), col);
+            }
+        };
+        let paint = |b: &mut Batch, x0: f64, x1: f64, z0: f64, w0: f64, w1: f64, z1: f64, out: f64, col: Color| {
+            let f = q.f0 + out;
+            quad_pts(b, fr.at(am + x0 - w0, f, z0), fr.at(am + x0 + w0, f, z0), fr.at(am + x1 + w1, f, z1), fr.at(am + x1 - w1, f, z1), fr.at(am, q.f0, (z0 + z1) * 0.5), col);
+        };
+        let head = high - 10.0;
+        face(b, 0.0, head, 7.5, 5.4, pal.hex(GILT));
+        paint(b, 0.0, 0.0, low + 6.0, 13.0, 6.0, head - 4.0, 5.7, pal.hex(0x74473c));
+        paint(b, -3.0, -1.0, low + 6.0, 5.0, 2.0, head - 7.0, 6.0, pal.hex(0x8b7a5a));
+        face(b, 0.0, head, 4.0, 6.2, pal.hex(0xb7a58c));
     } else if it.kind == church::STATUE {
-        // a saint in a robe on a pedestal, the paint gone to the colour of the wood
+        // a saint in a robe on a pedestal, the paint gone to the colour of the stone
         b.mat = MAT_ROCK | MAT_INDOOR;
         box_of(b, q.a0 + 1.0, q.a1 - 1.0, q.f0, q.f1 - 1.0, q.z0, q.z0 + 30.0, stone);
         box_of(b, q.a0, q.a1, q.f0, q.f1, q.z0 + 30.0, q.z0 + 34.0, stone.scaled(0.9));
         b.mat = MAT_PLAIN | MAT_INDOOR;
-        let robe = pal.hex(if am < s.shift { 0x6f5f52 } else { 0x5b6470 });
-        post(b, fr, am, fm, q.z0 + 34.0, 8.0, 18.0, 8, robe);
-        post(b, fr, am, fm, q.z0 + 52.0, 6.0, 14.0, 8, robe.scaled(1.1));
-        box_of(b, am - 8.0, am + 8.0, fm - 3.0, fm + 3.0, q.z0 + 60.0, q.z0 + 66.0, robe.scaled(1.1));
-        post(b, fr, am, fm, q.z0 + 66.0, 4.5, 10.0, 8, pal.hex(0xb7a58c));
-        post(b, fr, am, fm - 4.5, q.z0 + 70.0, 7.5, 2.0, 10, pal.hex(GILT));
+        let left = am < s.shift;
+        let robe = pal.hex(if left { 0x6f5f52 } else { 0x5b6470 });
+        let two = [robe, robe.scaled(0.86)];
+        let skin = [pal.hex(0xb7a58c), pal.hex(0xa9977f)];
+        let z = q.z0 + 34.0;
+        post(b, fr, am, fm, z, 8.6, 1.5, 8, two[1]);
+        ring(b, fr, am, fm, z + 1.5, 8.6, z + 24.0, 5.2, two);
+        ring(b, fr, am, fm, z + 24.0, 5.2, z + 32.0, 8.0, two);
+        ring(b, fr, am, fm, z + 32.0, 8.0, z + 35.5, 2.6, two);
+        // (one of the two has his head bowed)
+        let (hf, hz) = if left { (fm, z) } else { (fm + 2.4, z - 1.6) };
+        ring(b, fr, am, hf, hz + 35.0, 2.6, hz + 37.0, 2.6, skin);
+        ring(b, fr, am, hf, hz + 36.5, 2.6, hz + 40.0, 4.6, skin);
+        ring(b, fr, am, hf, hz + 40.0, 4.6, hz + 44.0, 4.2, skin);
+        ring(b, fr, am, hf, hz + 44.0, 4.2, hz + 46.5, 1.6, skin);
+        post(b, fr, am, hf, hz + 45.0, 2.2, 2.0, 8, two[1]);
+        // the arms bent before the chest
+        for side in [-1.0, 1.0] {
+            let (a0, a1) = (am + side * 4.0, am + side * 8.0);
+            box_of(b, a0.min(a1), a0.max(a1), fm - 2.0, fm + 6.0, z + 24.0, z + 29.0, two[1]);
+        }
+        if left {
+            box_of(b, am - 8.0, am - 4.0, fm + 4.0, fm + 7.0, z + 24.5, z + 28.0, skin[0]);
+            // a staff with a cross at its head
+            box_of(b, am - 8.5, am - 6.5, fm + 4.0, fm + 6.0, z, z + 50.0, pal.hex(GILT));
+            box_of(b, am - 12.0, am - 3.0, fm + 4.2, fm + 5.8, z + 43.0, z + 45.0, pal.hex(GILT));
+        } else {
+            // the hands folded, fingers up
+            box_of(b, am - 4.2, am + 4.2, fm + 4.0, fm + 7.0, z + 24.5, z + 27.5, two[0]);
+            box_of(b, am - 1.6, am + 1.6, fm + 6.2, fm + 8.4, z + 27.0, z + 32.0, skin[0]);
+        }
     } else if it.kind == church::SIDE_ALTAR {
         box_of(b, q.a0, q.a1 - 2.0, q.f0 + 2.0, q.f1 - 2.0, q.z0, q.z1 - 3.0, wood);
         b.mat = MAT_PLAIN | MAT_INDOOR;

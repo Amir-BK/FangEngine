@@ -177,8 +177,8 @@ pub fn reshape(h: &mut HouseWalk) {
 pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
     let kind = plan.floors[floor].rooms[room].kind;
     if kind == NAVE {
-        // the cupboard for what a service needs, against the wall of the choir
-        piece(seed, floor, room, COUNTER, OUTER_T + 11.0, 126.0, [60.0, 22.0, 30.0], 1, out);
+        // the credence: a small dark cupboard for what a service needs, against the wall of the choir
+        piece(seed, floor, room, COUNTER, OUTER_T + 8.0, 126.0, [32.0, 16.0, 27.0], 1, out);
     } else if kind == SACRISTY {
         piece(seed, floor, room, WARDROBE, s.w - OUTER_T - 11.0, 92.0, [38.0, 20.0, 62.0], 3, out);
         piece(seed, floor, room, DRESSER, SACRISTY_X + 3.0 + 12.0, 30.0, [32.0, 22.0, 30.0], 1, out);

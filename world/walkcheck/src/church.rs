@@ -96,7 +96,7 @@ pub fn run(rep: &mut Report) {
         Some(f) => f,
         None => return rep.line(false, "one was found"),
     };
-    println!("      at {:.0} {:.0}, facing {:.2} {:.2}, floor {:.0}, {:.0} deep", s.lcx, s.lcy, s.fx, s.fy, s.base + GROUND_UP, s.d);
+    println!("      at {:.0} {:.0}, facing {:.2} {:.2}, floor {:.0}, {:.0} deep, front {:.0}, shift {:.0}", s.lcx, s.lcy, s.fx, s.fy, s.base + GROUND_UP, s.d, s.front_b, s.shift);
     let mut v = Visit { s: s, leap: 0.0, in_wall: 0, frames: 0 };
     let mid = (church::TOWER_X0 + church::TOWER_X1) * 0.5;
     let (cy, edge) = (church::choir(&s), church::loft_edge(&s));
