@@ -205,9 +205,9 @@ fn plaque(p: &mut Patch, park: &Park, k: i32, z: f64) {
     // u along the wall, w into the hall
     let here = Here::new(p, park, from.0, from.1, z, u, [-mid.0 / far, -mid.1 / far]);
     let pal = p.pal;
-    let plate = pal.hex(0x4a4133);
+    let plate = pal.hex(0x51483a);
     let frame = pal.hex(0x6a5a3e);
-    let cut = pal.hex(0x8f7f5c);
+    let cut = pal.hex(0xc0ae82);
     let b = &mut *p.b;
     b.mat = MAT_CONCRETE;
     let (x0, x1) = (long * 0.5 - 27.0, long * 0.5 + 27.0);
