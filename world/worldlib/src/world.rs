@@ -847,6 +847,7 @@ impl World {
     pub fn set_island(&mut self, radius: u32) {
         self.island = radius;
         self.seed.island = radius;
+        self.find_large();
         self.renew_cache();
         self.install_edits();
         self.doors.clear();
