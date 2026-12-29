@@ -4704,7 +4704,7 @@ impl Foes {
             let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
             // (the way to whom it is after: the player, or ahead of itself where that is not known)
             let to = if at_me { ((me.0 - z.x) as f32, (me.1 - z.y) as f32) } else { (-sin(z.yaw), -cos(z.yaw)) };
-            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, upm: crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: to.0, to_y: to.1, age: self.age as f32, climb: if z.climbs() || z.in_window() { Some(z.z) } else { None } };
+            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, brute: def.figure == foe::FIGURE_BRUTE, upm: crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: to.0, to_y: to.1, age: self.age as f32, climb: if z.climbs() || z.in_window() { Some(z.z) } else { None } };
             zombie_pose::advance(&mut z.anim, &seen);
             self.list[i] = z;
         }

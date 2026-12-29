@@ -688,7 +688,13 @@ void main() {
     } else if (mat == DIRT) {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
     } else if (mat >= SKIN && mat <= SHEEN) {
-        lk_person(mat, n, view, l, col, wrap, spec, gloss);
+        float rain_wet = 0.0;
+#ifdef WEATHER
+        if (!indoor) {
+            rain_wet = clamp(day.air.x, 0.0, 1.0);
+        }
+#endif
+        lk_person(mat, grain, n, view, l, rain_wet, col, wrap, spec, gloss);
 #endif
     }
 #ifdef WALLS
