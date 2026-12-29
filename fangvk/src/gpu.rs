@@ -40,6 +40,7 @@ pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_SNOW, DAY_STARS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
+pub use post::{words_pieces, words_width};
 mod sprite; // pictures, texel by texel (rattlib's sprites and textured shapes)
 pub use sprite::PictureVertex;
 

@@ -3,6 +3,7 @@
 // The walls, doors, windows and walking test here are worked out from the plan again, not taken from the placer, and the walking
 // grid is twice as fine as the placer's.
 //   furnishcheck [SEEDS [KIND SIZE]]   (KIND 0..3 and SIZE 0..2: only that one)
+//   furnishcheck forms                 (the richer look's shelves, lamps and television sets: a chunk's form and the near one together are the whole, forms.rs)
 // All of it, the twelve parts side by side: tools/check-furnish.sh
 
 use std::time::Instant;
@@ -14,6 +15,8 @@ use worldgen::houseplanner::house_plan;
 use worldgen::terrain::HOME_STOREY;
 use worldlib::furniture::{add_piece, piece_box, Place};
 use worldlib::gfx::Pal;
+
+mod forms;
 
 const SEEDS: u32 = 1000;
 const SCALE: f64 = 0.01;
@@ -378,6 +381,13 @@ fn same(a: &Vec<Piece>, b: &Vec<Piece>) -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "forms" {
+        if !forms::run() {
+            std::process::exit(1);
+        }
+        println!("ALL PASS");
+        return;
+    }
     let seeds: u32 = if args.len() > 1 { args[1].parse().expect("a number of seeds") } else { SEEDS };
     let pal = Pal::new();
     let mut t = Tally { fails: vec![0; PROPS.len()], first: vec![String::new(); PROPS.len()] };

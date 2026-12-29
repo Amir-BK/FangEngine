@@ -187,3 +187,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## X11 misc-fixed
+
+`fangvk/src/faces.rs` holds the letters of three fonts (6x10, 7x13, 10x20) of the X.Org font-misc-misc package
+(https://gitlab.freedesktop.org/xorg/font/misc-misc), as in Debian's xfonts-base 1.0.5, modified. Its `COPYING` says:
+
+```
+Public domain font.  Share and enjoy.
+```

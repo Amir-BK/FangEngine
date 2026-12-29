@@ -11,13 +11,14 @@ use fang::math::{cos, sin, tan, PI};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
 use survival::bag::{Cell, Entry, HANDS, INSIDE, SIDE, SHOULDER};
-use survival::craft::{self, SURFACE_BENCH, SURFACE_TABLE};
+use survival::craft::{self, SURFACE_BENCH};
 use survival::item;
 use worldlib::game::Game;
 use worldlib::invwin;
 use worldlib::survive::{Action, Survival};
 use worldlib::survive_craft::Blueprint;
 
+use crate::ink::{fitting, DIM, GREY, PLATE, SOFT, WHITE};
 use crate::invpics::Pictures;
 use crate::survhud::{Layout, Rect};
 use crate::survhud_draw::pointer;
@@ -28,13 +29,6 @@ const FOV_Y: f32 = 60.0;
 const CHIP_HIGH: f32 = 26.0; // the buttons under a blueprint,
 const CHIP_GAP: f32 = 8.0; // and the room over and under them
 const DOUBLE_CLICK: f32 = 0.35;
-const BLACK: Color = Color { r: 0, g: 0, b: 0 };
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const GREY: Color = Color { r: 205, g: 210, b: 216 };
-const CYAN: Color = Color { r: 120, g: 220, b: 255 };
-const AMBER: Color = Color { r: 255, g: 215, b: 105 };
-const GREEN: Color = Color { r: 120, g: 228, b: 148 };
-const RED: Color = Color { r: 255, g: 98, b: 86 };
 
 // After opaque geometry & pointerdraw::ghost: translucent cyan/amber blueprint sub-parts.
 pub fn ghost(gpu: &mut Gpu, game: &Game, verts: &mut Vec<Vertex>) {
@@ -74,14 +68,6 @@ pub fn project(game: &Game, w: i32, h: i32, p: [f64; 3]) -> Option<(i32, i32)> {
 }
 
 // The largest font pixel up to `scale` at which the words are no wider than `width`.
-fn fitting(gpu: &Gpu, scale: i32, text: &str, width: i32) -> i32 {
-    let mut s = scale;
-    while s > 1 && gpu.hud_label_width(s, text) > width {
-        s -= 1;
-    }
-    s
-}
-
 // Generous screen-space drop-zone Rect enclosing a blueprint in the 3D world.
 pub fn blueprint_rect(game: &Game, w: i32, h: i32, bp: &Blueprint) -> Option<Rect> {
     let u = ((h as f32) / 720.0).min((w as f32) / 1100.0).max(0.7);
@@ -126,76 +112,119 @@ pub fn blueprint_rect(game: &Game, w: i32, h: i32, bp: &Blueprint) -> Option<Rec
 
 // ---- State A: Craft Sketches sidebar in the right margin outside invwin::Layout --------------------------------------
 
-pub fn sketches_rect(inv: &invwin::Layout, recipes: usize) -> Option<Rect> {
-    let margin = inv.w - (inv.panel.x + inv.panel.w);
-    if margin < 150 {
-        return None;
-    }
-    let u = ((inv.h as f32) / 720.0).min((inv.w as f32) / 1100.0).max(0.7);
-    let wide = (margin - 16).min((240.0 * u) as i32);
-    let row_h = (24.0 * u) as i32;
-    let pad = (6.0 * u) as i32;
-    let high = pad + inv.title + (recipes as i32) * row_h + pad + inv.title;
-    let x = inv.panel.x + inv.panel.w + 8;
-    let y = (inv.titles[1].y - 2).max(4).min((inv.h - high - 4).max(4));
-    Some(Rect { x: x, y: y, w: wide, h: high })
+// The list beside the window: what can be made here first, then what needs something, under its name; and the pieces of a house
+// (fortifydraw.rs) under a head of their own.
+pub struct List {
+    pub at: Rect,
+    pub title: Rect,
+    pub heads: Vec<(Rect, &'static str)>,
+    pub rows: Vec<(Rect, usize, bool)>, // each recipe's place in Survival::recipe, and whether it can be made here
+    pub note: Rect,
+    pub build: Option<Rect>, // the head of the pieces,
+    pub pieces: Vec<Rect>,   // and theirs
 }
 
-pub fn sketch_row(panel: Rect, inv: &invwin::Layout, idx: usize) -> Rect {
-    let u = ((inv.h as f32) / 720.0).min((inv.w as f32) / 1100.0).max(0.7);
-    let row_h = (24.0 * u) as i32;
-    let pad = (6.0 * u) as i32;
-    Rect {
-        x: panel.x + pad,
-        y: panel.y + pad + inv.title + (idx as i32) * row_h,
-        w: panel.w - 2 * pad,
-        h: row_h - 2,
+// None: there is no room beside the window.
+pub fn list(inv: &invwin::Layout, s: &Survival) -> Option<List> {
+    let x = inv.panel.x + inv.panel.w + inv.cell * 3 / 4;
+    let wide = inv.w - inv.panel.x.min(inv.cell) - x;
+    if wide < 75 * inv.text {
+        return None;
+    }
+    let mut groups: [(&'static str, Vec<usize>); 4] = [("", Vec::new()), ("Needs a table", Vec::new()), ("Needs a workbench", Vec::new()), ("Outdoors only", Vec::new())];
+    for i in 0..s.recipes() {
+        let r = craft::def(s.recipe(i));
+        let g = if !craft::surface_ok(s.craft.surface, r.surface) {
+            if r.surface == SURFACE_BENCH { 2 } else { 1 }
+        } else if r.outdoor_only && s.player.indoors {
+            3
+        } else {
+            0
+        };
+        groups[g].1.push(i);
+    }
+    let pieces = if s.mode.blueprint_build { crate::fortifydraw::ROWS as i32 } else { 0 };
+    // in halves of a row
+    let mut halves = 2 * s.recipes() as i32 + 2;
+    for g in groups.iter().skip(1).filter(|g| !g.1.is_empty()) {
+        halves += if g.0.is_empty() { 0 } else { 3 };
+    }
+    if pieces > 0 {
+        halves += 3 + 2 * pieces;
+    }
+    let title = inv.titles[1];
+    let top = title.y + title.h + inv.cell / 5;
+    let row = (12 * inv.text).min((inv.h - 6 * inv.text - top) * 2 / halves);
+    if row < 8 * inv.text {
+        return None;
+    }
+    let mut out = List { at: Rect { x: x, y: title.y, w: wide, h: 0 }, title: Rect { x: x, y: title.y, w: wide, h: title.h }, heads: Vec::new(), rows: Vec::new(), note: Rect { x: x, y: 0, w: wide, h: row }, build: None, pieces: Vec::new() };
+    let mut y = top;
+    for (k, g) in groups.iter().enumerate() {
+        if g.1.is_empty() {
+            continue;
+        }
+        let under = if k > 0 { 6 * inv.text } else { 0 };
+        if k > 0 {
+            y += row / 2;
+            out.heads.push((Rect { x: x, y: y, w: wide, h: row }, g.0));
+            y += row;
+        }
+        for &i in g.1.iter() {
+            out.rows.push((Rect { x: x + under, y: y, w: wide - under, h: row }, i, k == 0));
+            y += row;
+        }
+    }
+    out.note.y = y;
+    y += row;
+    if pieces > 0 {
+        y += row / 2;
+        out.build = Some(Rect { x: x, y: y, w: wide, h: row });
+        y += row;
+        for _k in 0..pieces {
+            out.pieces.push(Rect { x: x, y: y, w: wide, h: row });
+            y += row;
+        }
+    }
+    out.at.h = y - out.at.y;
+    Some(out)
+}
+
+// A line of the list: its name, and at its other end what it takes. White lettering turned round under the pointer.
+pub fn line(gpu: &mut Gpu, at: Rect, size: i32, name: &str, note: &str, c: Color, chosen: bool) {
+    if chosen {
+        gpu.hud_panel(at.x - 3 * size, at.y, at.w + 3 * size, at.h, WHITE, 0.95);
+    }
+    let nw = if note.is_empty() { 0 } else { gpu.hud_words_width(size, note) + 2 * size };
+    let s = fitting(gpu, size, name, at.w - nw - 2 * size);
+    let y = at.y + (at.h - 7 * size) / 2;
+    gpu.hud_words(at.x, y, s, if chosen { PLATE } else { c }, 1.0, name);
+    if nw > 0 {
+        gpu.hud_words(at.x + at.w - nw, y, size, if chosen { PLATE } else { DIM }, 1.0, note);
     }
 }
 
 pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Window, inv: &invwin::Layout) {
-    let panel = match sketches_rect(inv, s.recipes()) {
+    let list = match list(inv, s) {
         Some(p) => p,
         None => return,
     };
-    let u = ((inv.h as f32) / 720.0).min((inv.w as f32) / 1100.0).max(0.7);
-    let pad = (6.0 * u) as i32;
-    let sm = inv.small;
-    gpu.hud_panel(panel.x, panel.y, panel.w, panel.h, BLACK, 0.72);
-    let surf = craft::surface_name(s.craft.surface);
-    let head = format!("CRAFT ({})", surf);
-    let hs = fitting(gpu, inv.text, &head, panel.w - 2 * pad - 4);
-    gpu.hud_label(panel.x + pad + 2, panel.y + pad + (inv.title - 7 * hs) / 2, hs, WHITE, 1.0, &head);
-    gpu.hud_panel(panel.x + pad, panel.y + pad + inv.title - 3, panel.w - 2 * pad, 2, WHITE, 0.45);
-    for i in 0..s.recipes() {
-        let r = craft::def(s.recipe(i));
-        let row = sketch_row(panel, inv, i);
-        let ok_surf = craft::surface_ok(s.craft.surface, r.surface);
-        let ok_out = !r.outdoor_only || !s.player.indoors;
-        let afford = s.craft_can_afford(&game.world, r.id);
-        let hover = win.by_mouse && row.has(win.px, win.py);
-        gpu.hud_panel(row.x, row.y, row.w, row.h, WHITE, if hover { 0.24 } else { 0.08 });
-        let tag = match r.surface {
-            SURFACE_TABLE => "[T]",
-            SURFACE_BENCH => "[B]",
-            _ => "[G]",
-        };
-        let ts = fitting(gpu, sm, tag, row.w / 3);
-        let tw = gpu.hud_label_width(ts, tag);
-        let name_col = if !ok_surf || !ok_out { GREY } else if afford { GREEN } else { WHITE };
-        let ns = fitting(gpu, sm, r.name, row.w - tw - 12);
-        gpu.hud_label(row.x + 4, row.y + (row.h - 7 * ns) / 2, ns, name_col, if ok_surf && ok_out { 1.0 } else { 0.62 }, r.name);
-        let tag_col = if ok_surf { CYAN } else { RED };
-        gpu.hud_label(row.x + row.w - tw - 4, row.y + (row.h - 7 * ts) / 2, ts, tag_col, 0.9, tag);
+    let size = inv.small;
+    gpu.hud_words(list.title.x, list.title.y + (list.title.h - 7 * inv.text) / 2, inv.text, WHITE, 1.0, "Craft");
+    for (at, words) in list.heads.iter() {
+        line(gpu, *at, size, words, "", SOFT, false);
     }
-    let foot_y = panel.y + panel.h - inv.title;
+    for &(at, i, here) in list.rows.iter() {
+        let r = craft::def(s.recipe(i));
+        let c = if here && s.craft_can_afford(&game.world, r.id) { WHITE } else if here { GREY } else { DIM };
+        line(gpu, at, size, r.name, "", c, win.by_mouse && at.has(win.px, win.py));
+    }
     // (how many stand, so that the most there can be comes as no surprise)
-    let built = format!("Built on island: {} of {}", s.craft.props.len(), craft::MAX_PROPS);
-    let tip = if s.craft.notice_left > 0.0 { s.craft.notice } else if s.craft.props.is_empty() { "Click to place" } else { &built[..] };
-    let tip_col = if s.craft.notice_left > 0.0 { AMBER } else { GREY };
-    let fs = fitting(gpu, sm, tip, panel.w - 2 * pad - 4);
-    gpu.hud_label(panel.x + pad + 2, foot_y + (inv.title - 7 * fs) / 2, fs, tip_col, 0.95, tip);
-    if win.by_mouse && panel.has(win.px, win.py) {
+    let built = format!("Built {} of {}", s.craft.props.len(), craft::MAX_PROPS);
+    let told = s.craft.notice_left > 0.0;
+    let tip = if told { s.craft.notice } else if s.craft.props.is_empty() { "" } else { &built[..] };
+    line(gpu, list.note, size, tip, "", if told { WHITE } else { DIM }, false);
+    if win.by_mouse && list.at.has(win.px, win.py) {
         pointer(gpu, win.px, win.py, (inv.cell / 24).max(1) + 1);
     }
 }
@@ -452,36 +481,35 @@ impl CraftHud {
             None => false,
         };
         let over_drop = self.by_mouse && drop.has(self.px, self.py);
-        let accent = if dragging_match && over_drop { GREEN } else if ready { AMBER } else { CYAN };
 
         if dragging_match {
-            gpu.hud_panel(drop.x, drop.y, drop.w, drop.h, accent, if over_drop { 0.22 } else { 0.08 });
+            gpu.hud_panel(drop.x, drop.y, drop.w, drop.h, WHITE, if over_drop { 0.22 } else { 0.08 });
         }
         let thick = ((2.0 * l.u) as i32).max(2);
         let arm = (drop.w.min(drop.h) / 5).max(14).min((28.0 * l.u) as i32);
         for k in 0..4 {
             let left = k % 2 == 0;
             let top = k / 2 == 0;
-            gpu.hud_panel(if left { drop.x } else { drop.x + drop.w - arm }, if top { drop.y } else { drop.y + drop.h - thick }, arm, thick, accent, 0.92);
-            gpu.hud_panel(if left { drop.x } else { drop.x + drop.w - thick }, if top { drop.y + thick } else { drop.y + drop.h - arm }, thick, arm - thick, accent, 0.92);
+            gpu.hud_panel(if left { drop.x } else { drop.x + drop.w - arm }, if top { drop.y } else { drop.y + drop.h - thick }, arm, thick, WHITE, 0.92);
+            gpu.hud_panel(if left { drop.x } else { drop.x + drop.w - thick }, if top { drop.y + thick } else { drop.y + drop.h - arm }, thick, arm - thick, WHITE, 0.92);
         }
 
-        let sm = (l.text - 1).max(1);
-        let head = if ready { format!("{} - READY", r.name) } else { r.name.to_string() };
-        let hw = gpu.hud_label_width(l.text, &head);
+        let sm = l.text;
+        let head = if ready { format!("{}, ready", r.name) } else { r.name.to_string() };
+        let hw = gpu.hud_words_width(l.text, &head);
         let line_h = 7 * sm + 6;
         let panel_h = 7 * l.text + 8 + (r.part_count as i32) * line_h + 6;
         let bar_y = (drop.y - panel_h - (8.0 * l.u) as i32).max(8);
         let panel_w = hw.max((210.0 * l.u) as i32) + 18;
         let panel_x = (drop.x + drop.w / 2 - panel_w / 2).max(8).min((l.w - panel_w - 8).max(8));
-        gpu.hud_panel(panel_x, bar_y, panel_w, panel_h, BLACK, 0.72);
-        gpu.hud_label(panel_x + 9, bar_y + 5, l.text, accent, 1.0, &head);
+        gpu.hud_panel(panel_x, bar_y, panel_w, panel_h, PLATE, 0.8);
+        gpu.hud_words(panel_x + 9, bar_y + 5, l.text, WHITE, 1.0, &head);
         for k in 0..r.part_count {
             let p = r.parts[k];
             let done = bp.filled[k] >= p.count;
             let py = bar_y + 7 * l.text + 10 + (k as i32) * line_h;
-            let label = format!("{} {}/{}", item::def(p.item).name, bp.filled[k], p.count);
-            gpu.hud_label(panel_x + 12, py, sm, if done { GREEN } else { WHITE }, if done { 0.95 } else { 0.9 }, &label);
+            let label = format!("{} {} of {}", item::def(p.item).name, bp.filled[k], p.count);
+            gpu.hud_words(panel_x + 12, py, sm, if done { DIM } else { WHITE }, 1.0, &label);
         }
 
         if s.craft.assembling == Some(bp_id) {
@@ -489,57 +517,55 @@ impl CraftHud {
                 let bw = (drop.w - 24).max(80);
                 let bx = drop.x + (drop.w - bw) / 2;
                 let by = drop.y + drop.h - (14.0 * l.u) as i32;
-                gpu.hud_panel(bx, by, bw, (6.0 * l.u) as i32, BLACK, 0.65);
-                gpu.hud_panel(bx, by, ((bw as f64) * done) as i32, (6.0 * l.u) as i32, AMBER, 0.95);
+                gpu.hud_panel(bx, by, bw, (3.0 * l.u) as i32, PLATE, 0.8);
+                gpu.hud_panel(bx, by, ((bw as f64) * done) as i32, (3.0 * l.u) as i32, WHITE, 1.0);
             }
         } else if dragging_match {
-            let msg = if over_drop { "Release to snap part!" } else { "Drop onto blueprint" };
-            let mw = gpu.hud_label_width(sm, msg);
-            gpu.hud_label(drop.x + (drop.w - mw) / 2, drop.y + drop.h - 7 * sm - 8, sm, accent, 1.0, msg);
+            let msg = if over_drop { "Let go to put it on" } else { "Drop it here" };
+            let mw = gpu.hud_words_width(sm, msg);
+            gpu.hud_words(drop.x + (drop.w - mw) / 2, drop.y + drop.h - 7 * sm - 8, sm, WHITE, 1.0, msg);
         }
 
         let ch = chips(drop, l.u);
-        let draw_chip = |gpu: &mut Gpu, r: Rect, label: &str, col: Color, enabled: bool| {
+        let draw_chip = |gpu: &mut Gpu, r: Rect, label: &str, enabled: bool| {
             let hov = enabled && self.by_mouse && r.has(self.px, self.py);
-            gpu.hud_panel(r.x, r.y, r.w, r.h, if hov { col } else { BLACK }, if hov { 0.45 } else { 0.72 });
-            let lw = gpu.hud_label_width(sm, label);
-            gpu.hud_label(r.x + (r.w - lw) / 2, r.y + (r.h - 7 * sm) / 2, sm, if enabled { col } else { GREY }, if enabled { 1.0 } else { 0.45 }, label);
+            gpu.hud_panel(r.x, r.y, r.w, r.h, if hov { WHITE } else { PLATE }, if hov { 0.95 } else { 0.8 });
+            let s = fitting(gpu, sm, label, r.w - 4);
+            let lw = gpu.hud_words_width(s, label);
+            gpu.hud_words(r.x + (r.w - lw) / 2, r.y + (r.h - 7 * s) / 2, s, if hov { PLATE } else if enabled { WHITE } else { DIM }, 1.0, label);
         };
-        draw_chip(gpu, ch.assemble, "Assemble", if ready { AMBER } else { GREY }, ready);
-        draw_chip(gpu, ch.pull, "Pull near", CYAN, !ready);
-        draw_chip(gpu, ch.refund, "Refund", RED, true);
-        draw_chip(gpu, ch.back, "Sketches", WHITE, true);
+        draw_chip(gpu, ch.assemble, "Assemble", ready);
+        draw_chip(gpu, ch.pull, "Pull near", !ready);
+        draw_chip(gpu, ch.refund, "Refund", true);
+        draw_chip(gpu, ch.back, "Sketches", true);
 
         // Bottom-docked strip of carried items using invpics.
         let entries = dock_entries(s);
         let shown = entries.len().min(20);
         let dock = docked_bag_rect(l.w, l.h, entries.len());
-        gpu.hud_panel(dock.x, dock.y, dock.w, dock.h, BLACK, 0.74);
-        let tip = if s.craft.notice_left > 0.0 { s.craft.notice } else if entries.is_empty() { "No carried items - use Pull near or collect parts" } else { "Drag parts onto blueprint (or double-click / E)" };
-        let tip_col = if s.craft.notice_left > 0.0 { AMBER } else { WHITE };
+        gpu.hud_panel(dock.x, dock.y, dock.w, dock.h, PLATE, 0.8);
+        let tip = if s.craft.notice_left > 0.0 { s.craft.notice } else if entries.is_empty() { "Nothing carried. Pull near takes what lies about" } else { "Drag parts onto the sketch, or double click, or E" };
         let ts = fitting(gpu, sm, tip, dock.w - 20);
-        gpu.hud_label(dock.x + 10, dock.y + 7, ts, tip_col, 0.95, tip);
+        gpu.hud_words(dock.x + 10, dock.y + 7, ts, WHITE, 1.0, tip);
         for i in 0..shown {
             let (cell, e) = entries[i];
             let slot = docked_slot(l.w, l.h, entries.len(), i);
             let needed = craft::can_feed_item(&bp.filled, &r, e.item).is_some();
             let hov = self.by_mouse && slot.has(self.px, self.py);
-            gpu.hud_panel(slot.x, slot.y, slot.w, slot.h, if needed { GREEN } else { WHITE }, if hov { 0.24 } else if needed { 0.14 } else { 0.08 });
-            if i == self.sel || needed {
-                let col = if i == self.sel { WHITE } else { GREEN };
-                let a = if i == self.sel { 1.0 } else { 0.7 };
-                let t = 2;
+            gpu.hud_panel(slot.x, slot.y, slot.w, slot.h, WHITE, if hov { 0.3 } else if needed { 0.2 } else { 0.06 });
+            if i == self.sel {
+                let (col, a, t) = (WHITE, 1.0, 2);
                 gpu.hud_panel(slot.x, slot.y, slot.w, t, col, a);
                 gpu.hud_panel(slot.x, slot.y + slot.h - t, slot.w, t, col, a);
                 gpu.hud_panel(slot.x, slot.y + t, t, slot.h - 2 * t, col, a);
                 gpu.hud_panel(slot.x + slot.w - t, slot.y + t, t, slot.h - 2 * t, col, a);
             }
             let inner = Rect { x: slot.x + 4, y: slot.y + 4, w: slot.w - 8, h: slot.h - 8 };
-            let alpha = if self.drag == Some(cell) { 0.3 } else { 1.0 };
+            let alpha = if self.drag == Some(cell) { 0.3 } else if needed { 1.0 } else { 0.45 };
             pics.item_within(gpu, e.item, inner, (slot.w / 2).max(16), alpha);
             if e.count > 1 {
                 let n = e.count.to_string();
-                gpu.hud_label(slot.x + slot.w - gpu.hud_label_width(sm, &n) - 3, slot.y + slot.h - 7 * sm - 3, sm, WHITE, alpha, &n);
+                gpu.hud_words(slot.x + slot.w - gpu.hud_words_width(sm, &n) - 3, slot.y + slot.h - 7 * sm - 3, sm, WHITE, alpha, &n);
             }
         }
         if let Some(dc) = self.drag {
@@ -571,11 +597,10 @@ pub fn world_label(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
     };
     let r = craft::def(bp.recipe);
     let ready = craft::all_filled(&bp.filled, &r);
-    let sm = (l.text - 1).max(1);
-    let txt = if ready { format!("{} (ready)", r.name) } else { r.name.to_string() };
-    let tw = gpu.hud_label_width(sm, &txt);
+    let sm = l.text;
+    let txt = if ready { format!("{}, ready", r.name) } else { r.name.to_string() };
+    let tw = gpu.hud_words_width(sm, &txt);
     let x = (px - tw / 2).max(8).min((l.w - tw - 8).max(8));
     let y = (py - 12).max(8).min((l.h - 40).max(8));
-    gpu.hud_panel(x - 6, y - 3, tw + 12, 7 * sm + 6, BLACK, 0.55);
-    gpu.hud_label(x, y, sm, if ready { AMBER } else { CYAN }, 0.95, &txt);
+    gpu.hud_words(x, y, sm, WHITE, 1.0, &txt);
 }

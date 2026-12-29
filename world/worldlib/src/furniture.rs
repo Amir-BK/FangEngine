@@ -624,15 +624,41 @@ pub fn has_looks(kind: u8) -> bool {
     kind == BED || kind == BOOKSHELF || kind == RUG || kind == PLANT || kind == PICTURE || kind == COAT_STAND
 }
 
+// What is drawn of a piece. A few kinds of the richer look are dear (oldshelves.rs, `dear`): of those a chunk has the body, and what is near the camera
+// gets the rest as a mesh of its own over it (closeups.rs). Body and goods together look as the whole.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Form {
+    Whole,
+    Body,  // its boards, and rough shapes that lie inside its goods
+    Goods, // all that the body has not
+}
+
+// Is a piece one that has goods of its own?
+pub fn dear(kind: u8, pal: &Pal) -> bool {
+    pal.rich && (kind == BOOKSHELF || kind == TV || kind == TABLE_LAMP || kind == FLOOR_LAMP)
+}
+
 // The mesh of one piece, added to the batch. The batch's `mat` is left as it was.
 // A piece as it is for good: its fronts shut and solid.
 pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
-    mesh(b, p, at, pal, false);
+    mesh(b, p, at, pal, false, Form::Whole);
+}
+
+// A piece as a chunk has it; `hollow` as in add_hollow.
+pub fn add_body(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
+    mesh(b, p, at, pal, hollow, Form::Body);
+}
+
+// And what a dear one shows from near by, over its body. Nothing for the others.
+pub fn add_goods(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
+    if dear(p.kind, pal) {
+        mesh(b, p, at, pal, false, Form::Goods);
+    }
 }
 
 // One that opens without its fronts, which add_fronts draws as they stand.
 pub fn add_hollow(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
-    mesh(b, p, at, pal, true);
+    mesh(b, p, at, pal, true, Form::Whole);
 }
 
 // The shut fronts as one board, for a piece too far off for more to show.
@@ -798,7 +824,7 @@ fn counter_of(pal: &Pal, used: u8) -> Option<(Color, Color, Color, u8)> {
     Some((pal.hex(q.0), pal.hex(q.1), pal.hex(q.2), q.3))
 }
 
-fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
+fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool, form: Form) {
     let was = b.mat;
     let c = paints(pal, p.house);
     let (fx, fy) = front_of(p.turn);
@@ -809,7 +835,7 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
     let hd = d * 0.5;
     let h = p.height;
     let other = if mix(p.tint, 5) % 2 == 0 { c.accent } else { c.fabric };
-    if pal.rich && oldfurniture::mesh(&k, b, &c, pal, p, hollow) {
+    if pal.rich && oldfurniture::mesh(&k, b, &c, pal, p, hollow, form) {
         b.mat = was;
         return;
     }

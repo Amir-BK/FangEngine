@@ -1,25 +1,20 @@
 // invdraw - the inventory window on the screen: what worldlib's invwin lays out, with the pictures of invpics. It draws from the
-// View alone, as invwin decides from it alone. Green, yellow and red under what is carried are what the rules answer
-// (invwin::verdict): it would go there, it would join a stack or change places, nothing would happen.
+// View alone, as invwin decides from it alone. What is chosen lies on white. Under what is carried is what the rules answer
+// (invwin::verdict): white where it would go, with a rim where it would join a stack or change places, red where nothing would happen.
 
 use fang::color::Color;
 use fangvk::gpu::Gpu;
-use survival::bag::{self, Cell, Verdict, FITTED, HANDS};
+use survival::bag::{self, Cell, Verdict, FITTED};
 use survival::fit;
 use survival::item::{self, ItemId, Kind};
 use survival::weapon;
-use worldlib::invwin::{drop_verdict, key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, Tile, View, Window, LEFT, MIDDLE, OF_CONTAINER, RIGHT};
+use worldlib::invwin::{drop_verdict, key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, Tile, View, Window, LEFT, OF_CONTAINER, PLACE_WORDS};
 
 use crate::invpics::Pictures;
-use crate::screen::WHITE;
+use crate::ink::{capital, fitting, DIM, GREY, PLATE, RED, SOFT, WHITE};
+use crate::screen;
 use crate::survhud_draw::{does, pointer, titled};
 
-const GREY: Color = Color { r: 200, g: 200, b: 200 };
-const DIM: Color = Color { r: 140, g: 140, b: 146 };
-const BLACK: Color = Color { r: 0, g: 0, b: 0 };
-const GREEN: Color = Color { r: 70, g: 200, b: 90 };
-const YELLOW: Color = Color { r: 232, g: 196, b: 40 };
-const RED: Color = Color { r: 224, g: 60, b: 50 };
 
 // A panel, the part of it that is inside `clip`.
 fn fill(gpu: &mut Gpu, r: Rect, clip: Rect, c: Color, alpha: f32) {
@@ -41,15 +36,6 @@ fn shrink(r: Rect, by: i32) -> Rect {
     Rect::new(r.x + by, r.y + by, r.w - 2 * by, r.h - 2 * by)
 }
 
-// The largest font pixel up to `scale` at which the words are no wider than `width`.
-fn fitting(gpu: &Gpu, scale: i32, text: &str, width: i32) -> i32 {
-    let mut s = scale;
-    while s > 1 && gpu.hud_label_width(s, text) > width {
-        s -= 1;
-    }
-    s
-}
-
 // Words in lines no wider than `width`.
 fn wrapped(gpu: &Gpu, scale: i32, text: &str, width: i32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
@@ -60,7 +46,7 @@ fn wrapped(gpu: &Gpu, scale: i32, text: &str, width: i32) -> Vec<String> {
             with.push(' ');
         }
         with.push_str(word);
-        if !line.is_empty() && gpu.hud_label_width(scale, &with) > width {
+        if !line.is_empty() && gpu.hud_words_width(scale, &with) > width {
             lines.push(line);
             line = word.to_string();
         } else {
@@ -73,25 +59,29 @@ fn wrapped(gpu: &Gpu, scale: i32, text: &str, width: i32) -> Vec<String> {
     lines
 }
 
-fn count_words(gpu: &mut Gpu, l: &Layout, r: Rect, count: u16, clip: Rect, alpha: f32) {
+fn count_words(gpu: &mut Gpu, l: &Layout, r: Rect, count: u16, clip: Rect, c: Color, alpha: f32) {
     if count < 2 {
         return;
     }
     let n = count.to_string();
-    let scale = if r.w >= l.cell * 2 { l.text } else { l.small };
-    let x = r.x + r.w - gpu.hud_label_width(scale, &n) - 3;
+    let scale = l.small;
+    let x = r.x + r.w - gpu.hud_words_width(scale, &n) - 3;
     let y = r.y + r.h - 7 * scale - 3;
     if y >= clip.y && y + 7 * scale <= clip.y + clip.h {
-        gpu.hud_label(x, y, scale, WHITE, alpha, &n);
+        gpu.hud_words(x, y, scale, c, alpha, &n);
     }
 }
 
 // A thing in its cells: a ground to stand on, its picture, its count.
-fn thing(gpu: &mut Gpu, l: &Layout, pics: &Pictures, r: Rect, what: ItemId, count: u16, turned: bool, clip: Rect, alpha: f32) {
-    fill(gpu, shrink(r, 1), clip, WHITE, 0.15 * alpha);
-    edge(gpu, shrink(r, 1), 1, clip, WHITE, 0.22 * alpha);
+fn thing(gpu: &mut Gpu, l: &Layout, pics: &Pictures, r: Rect, what: ItemId, count: u16, turned: bool, clip: Rect, alpha: f32, lit: Option<Rect>) {
+    let words = if lit == Some(r) {
+        place(gpu, r, clip, lit)
+    } else {
+        fill(gpu, shrink(r, 1), clip, WHITE, 0.1 * alpha);
+        WHITE
+    };
     pics.item(gpu, what, shrink(r, (l.cell / 10).max(2)), turned, alpha, (clip.y, clip.y + clip.h));
-    count_words(gpu, l, r, count, clip, alpha);
+    count_words(gpu, l, r, count, clip, words, alpha);
 }
 
 // Is `held` the thing that is named by this spot?
@@ -99,54 +89,45 @@ fn is_held(held: Option<Held>, spot: Spot) -> bool {
     held.map_or(false, |h| h.from == spot)
 }
 
-fn pane(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>) {
+fn pane(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>, lit: Option<Rect>) {
     let clip = l.views[p.column as usize];
     if p.body() {
-        let hands = p.place == HANDS;
-        fill(gpu, p.at, clip, BLACK, 0.35);
-        fill(gpu, p.at, clip, WHITE, if hands { 0.14 } else { 0.08 });
-        edge(gpu, p.at, if hands { (l.cell / 12).max(2) } else { 1 }, clip, WHITE, if hands { 0.75 } else { 0.28 });
+        let ground = place(gpu, p.at, clip, lit);
         if let Some(e) = view.thing(Cell::on(p.place)) {
             let faint = is_held(held, Spot::Cell(Cell::on(p.place)));
             let alpha = if faint { 0.3 } else { 1.0 };
             pics.item_within(gpu, e.item, shrink(p.at, (l.cell / 8).max(3)), l.cell * 3 / 2, alpha);
-            count_words(gpu, l, p.at, e.count, clip, alpha);
+            count_words(gpu, l, p.at, e.count, clip, if ground.r == PLATE.r { PLATE } else { WHITE }, alpha);
+        } else {
+            named_in(gpu, l, p.at, PLACE_WORDS[p.place as usize], ground);
         }
         return;
     }
     if p.place == FITTED {
-        gun_places(gpu, l, pics, view, p, held, clip);
+        gun_places(gpu, l, pics, view, p, held, clip, lit);
         return;
     }
     for y in 0..p.rows {
         for x in 0..p.cols {
             let r = p.cells(x, y, 1, 1);
-            fill(gpu, shrink(r, 1), clip, WHITE, 0.07);
+            place(gpu, r, clip, lit);
         }
     }
-    edge(gpu, p.at, 1, clip, WHITE, 0.3);
 }
 
-// The places of the gun in the hands: what is on it, the name of an empty place, and one the gun does not have drawn closed.
-fn gun_places(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>, clip: Rect) {
+// The places of the gun in the hands: what is on it, the name of an empty place, and one the gun does not have hardly to be seen.
+fn gun_places(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>, clip: Rect, lit: Option<Rect>) {
     let w = match view.gun_in_hands() {
         Some(w) => w,
         None => return,
     };
     for x in 0..p.cols {
         let r = p.cells(x, 0, 1, 1);
-        let inner = shrink(r, 1);
         if !fit::has(w, x as usize) {
-            fill(gpu, inner, clip, BLACK, 0.55);
-            edge(gpu, inner, 1, clip, WHITE, 0.1);
-            // (a bar across it: shut)
-            let bar = (l.cell / 8).max(2);
-            fill(gpu, Rect::new(r.x + r.w / 4, r.y + (r.h - bar) / 2, r.w / 2, bar), clip, WHITE, 0.16);
+            fill(gpu, shrink(r, 1), clip, WHITE, 0.03);
             continue;
         }
-        fill(gpu, inner, clip, BLACK, 0.35);
-        fill(gpu, inner, clip, WHITE, 0.08);
-        edge(gpu, inner, 1, clip, WHITE, 0.45);
+        let ground = place(gpu, r, clip, lit);
         let cell = Cell::new(FITTED, x, 0);
         match view.thing(cell) {
             Some(e) => {
@@ -154,22 +135,39 @@ fn gun_places(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, 
                 pics.item_within(gpu, e.item, shrink(r, (l.cell / 8).max(3)), l.cell, alpha);
             }
             None => {
-                let words = fit::SLOT_WORDS[x as usize];
-                let s = fitting(gpu, l.small, words, r.w - 4);
-                let wide = gpu.hud_label_width(s, words);
-                if wide <= r.w - 4 {
-                    gpu.hud_label(r.x + (r.w - wide) / 2, r.y + (r.h - 7 * s) / 2, s, DIM, 1.0, words);
-                } else if let Some(part) = fit::usual(w, x as usize) {
-                    // (no room for its name: faintly, what goes there)
-                    pics.item_within(gpu, part, shrink(r, (l.cell / 8).max(3)), l.cell, 0.3);
+                if !named_in(gpu, l, r, fit::SLOT_WORDS[x as usize], ground) {
+                    if let Some(part) = fit::usual(w, x as usize) {
+                        // (no room for its name: faintly, what goes there)
+                        pics.item_within(gpu, part, shrink(r, (l.cell / 8).max(3)), l.cell, 0.3);
+                    }
                 }
             }
         }
     }
 }
 
+// The ground of a place or a cell: white under what is chosen. Answers the colour of words on it.
+fn place(gpu: &mut Gpu, r: Rect, clip: Rect, lit: Option<Rect>) -> Color {
+    let chosen = lit == Some(r);
+    fill(gpu, shrink(r, 1), clip, WHITE, if chosen { 0.95 } else { 0.1 });
+    if chosen { PLATE } else { GREY }
+}
+
+// The name of an empty place in its middle; answers whether there was room for it.
+fn named_in(gpu: &mut Gpu, l: &Layout, r: Rect, name: &str, c: Color) -> bool {
+    // (the shoulders' own word is too long for a place)
+    let words = if name.starts_with("shoulder") { "Sling".to_string() } else { capital(name) };
+    let s = fitting(gpu, l.small, &words, r.w - 6);
+    let wide = gpu.hud_words_width(s, &words);
+    if wide > r.w - 4 {
+        return false;
+    }
+    gpu.hud_words(r.x + (r.w - wide) / 2, r.y + (r.h - 7 * s) / 2, s, c, 1.0, &words);
+    true
+}
+
 // The things that lie in a pane's grid.
-fn contents(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>) {
+fn contents(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>, lit: Option<Rect>) {
     if p.body() || p.place == FITTED {
         return;
     }
@@ -185,28 +183,21 @@ fn contents(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, he
         let (w, h) = bag::shape(e.item, e.turned);
         let r = p.cells(e.x, e.y, w, h);
         let alpha = if is_held(held, Spot::Cell(Cell::new(p.place, e.x, e.y))) { 0.3 } else { 1.0 };
-        thing(gpu, l, pics, r, e.item, e.count, e.turned, clip, alpha);
+        thing(gpu, l, pics, r, e.item, e.count, e.turned, clip, alpha, lit);
     }
 }
 
 fn heads(gpu: &mut Gpu, l: &Layout) {
     for h in l.heads.iter() {
         let clip = l.views[h.column as usize];
-        let scale = if h.place { l.small } else { l.text };
-        if h.at.y < clip.y || h.at.y + 7 * scale > clip.y + clip.h {
-            continue;
+        if h.place || h.at.y < clip.y || h.at.y + 7 * l.text > clip.y + clip.h {
+            continue; // (a place's name stands in it while it is empty)
         }
-        if h.place {
-            let s = fitting(gpu, scale, &h.words, h.at.w);
-            gpu.hud_label(h.at.x, h.at.y + 1, s, GREY, 1.0, &h.words);
-            continue;
-        }
-        let note = if h.note.is_empty() { 0 } else { gpu.hud_label_width(l.small, &h.note) + 2 * l.small };
-        let s = fitting(gpu, scale, &h.words, h.at.w - note - 4);
-        fill(gpu, Rect::new(h.at.x, h.at.y + 1, h.at.w, h.at.h - 3), clip, WHITE, 0.1);
-        gpu.hud_label(h.at.x + 3, h.at.y + (h.at.h - 7 * s) / 2, s, WHITE, 1.0, &h.words);
+        let note = if h.note.is_empty() { 0 } else { gpu.hud_words_width(l.small, &h.note) };
+        let s = fitting(gpu, l.text, &h.words, h.at.w - note - 4 * l.text);
+        gpu.hud_words(h.at.x, h.at.y + (h.at.h - 7 * s) / 2, s, SOFT, 1.0, &h.words);
         if note > 0 {
-            gpu.hud_label(h.at.x + h.at.w - note, h.at.y + (h.at.h - 7 * l.small) / 2, l.small, GREY, 1.0, &h.note);
+            gpu.hud_words(h.at.x + h.at.w - note, h.at.y + (h.at.h - 7 * l.small) / 2, l.small, DIM, 1.0, &h.note);
         }
     }
 }
@@ -218,19 +209,19 @@ fn section_head(gpu: &mut Gpu, l: &Layout, pics: &Pictures, t: Tile, clip: Rect,
         Spot::Near(_) => l.views[LEFT as usize].x + l.views[LEFT as usize].w - t.at.x,
         _ => t.at.w,
     };
-    fill(gpu, Rect::new(t.at.x, t.at.y + 1, all, t.at.h - 2), clip, WHITE, 0.13);
+    fill(gpu, Rect::new(t.at.x, t.at.y + 1, all, t.at.h - 2), clip, WHITE, 0.1);
     let side = t.at.h - 2;
     pics.item_within(gpu, t.item, Rect::new(t.at.x + 1, t.at.y + 1, side, side), side, alpha);
     if t.at.y < clip.y || t.at.y + 7 * l.text > clip.y + clip.h {
         return;
     }
-    let note = format!("{}/{}", t.used, t.cells);
-    let wide = gpu.hud_label_width(l.small, &note);
+    let note = format!("{} of {}", t.used, t.cells);
+    let wide = gpu.hud_words_width(l.small, &note);
     let x = t.at.x + side + 2 * l.small + 2;
     let words = item::def(t.item).name;
     let s = fitting(gpu, l.text, words, t.at.x + t.at.w - x - wide - 4 * l.small);
-    gpu.hud_label(x, t.at.y + (t.at.h - 7 * s) / 2, s, WHITE, alpha, words);
-    gpu.hud_label(t.at.x + t.at.w - wide - 2 * l.small, t.at.y + (t.at.h - 7 * l.small) / 2, l.small, GREY, alpha, &note);
+    gpu.hud_words(x, t.at.y + (t.at.h - 7 * s) / 2, s, WHITE, alpha, words);
+    gpu.hud_words(t.at.x + t.at.w - wide - 2 * l.small, t.at.y + (t.at.h - 7 * l.small) / 2, l.small, DIM, alpha, &note);
 }
 
 fn scrollbar(gpu: &mut Gpu, l: &Layout, win: &Window, k: usize, all: Rect) {
@@ -322,25 +313,25 @@ fn info(gpu: &mut Gpu, l: &Layout, view: &View, spot: Spot) {
     if y + 7 * s > r.y + r.h {
         return;
     }
-    gpu.hud_label(r.x, y, s, WHITE, 1.0, &title);
+    gpu.hud_words(r.x, y, s, WHITE, 1.0, &title);
     y += 11 * s;
     let mut facts = said_of(view, what);
     if let Spot::Near(id) = spot {
         if let Some(t) = view.near_of(id) {
             if t.cargo.len() > 0 {
-                facts.push_str(&format!(" ({} inside)", t.cargo.len()));
+                facts.push_str(&format!(", {} inside", t.cargo.len()));
             }
         }
     }
     let (w, h) = bag::shape(what, false);
-    let size = format!(" - {} x {}", w, h);
+    let size = format!(", takes {} x {}", w, h);
     let mut lines = wrapped(gpu, l.small, &facts, r.w);
     // the size stays in one piece: where the last line has no room for it, it goes under it
     if let Some(last) = lines.pop() {
         let whole = format!("{}{}", last, size);
-        if gpu.hud_label_width(l.small, &whole) > r.w {
+        if gpu.hud_words_width(l.small, &whole) > r.w {
             lines.push(last);
-            lines.push(size.trim().to_string());
+            lines.push(size.trim_start_matches(", ").to_string());
         } else {
             lines.push(whole);
         }
@@ -349,14 +340,35 @@ fn info(gpu: &mut Gpu, l: &Layout, view: &View, spot: Spot) {
         if y + 7 * l.small > r.y + r.h {
             break;
         }
-        gpu.hud_label(r.x, y, l.small, GREY, 1.0, line);
+        gpu.hud_words(r.x, y, l.small, GREY, 1.0, line);
         y += 10 * l.small;
     }
 }
 
+// The scale that gives screen.rs's lines the size of the window's words.
+fn gauge(l: &Layout) -> f32 {
+    l.small as f32 * 0.5
+}
+
+// A hint's words as keys and what they do.
+fn pairs_of(line: &'static str) -> Vec<&'static str> {
+    const KEYS: [&str; 17] = ["Double click or Enter", "Click or Enter", "Enter or E", "Drag or M", "double click", "Let go", "outside", "Arrows", "Enter", "drag", "Ctrl", "Drag", "E", "I", "M", "R", "X"];
+    let mut out = Vec::new();
+    for part in line.split("   ") {
+        for k in KEYS {
+            if part.len() > k.len() + 1 && part.starts_with(k) && part.as_bytes()[k.len()] == b' ' {
+                out.push(&part[..k.len()]);
+                out.push(&part[k.len() + 1..]);
+                break;
+            }
+        }
+    }
+    out
+}
+
 fn hint(view: &View, win: &Window) -> &'static str {
     if win.drag.is_some() {
-        return "Let go to put down   R turn   Ctrl half   outside: drop";
+        return "Let go to put down   R turn   Ctrl half   outside drop";
     }
     if win.carry.is_some() {
         return "Arrows move   M put down   R turn   Ctrl half   I close";
@@ -453,47 +465,38 @@ fn target(gpu: &mut Gpu, l: &Layout, view: &View, win: &Window, held: &Held, hal
         None => return,
     };
     let c = match answer {
-        Verdict::Fits => GREEN,
-        Verdict::Changes => YELLOW,
         Verdict::No => RED,
+        _ => WHITE,
     };
-    fill(gpu, shrink(r, 1), clip, c, 0.38);
-    edge(gpu, r, (l.cell / 12).max(2), clip, c, 0.95);
+    fill(gpu, shrink(r, 1), clip, c, if answer == Verdict::Changes { 0.15 } else { 0.45 });
+    if answer == Verdict::Changes {
+        edge(gpu, shrink(r, 1), (l.cell / 16).max(2), clip, c, 1.0);
+    }
 }
 
 // The window, over a darkened picture. `half`: Ctrl is held. `said`: what has just happened, in the place of the keys for as long as
 // it is worth reading. `under`: what lies on the darkened picture, under what is carried (the hotbar).
 pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layout, pics: &Pictures, half: bool, said: Option<&str>, under: F) {
     let all = Rect::new(0, 0, l.w, l.h);
-    fill(gpu, all, all, BLACK, 0.66);
+    fill(gpu, all, all, PLATE, 0.86);
     under(gpu);
     let left = l.views[LEFT as usize];
-    let right = l.views[RIGHT as usize];
-    for (k, v) in [left, right].iter().enumerate() {
+    for (k, name) in ["Around you", "Bag", "You"].iter().enumerate() {
         let t = l.titles[k];
-        let back = Rect::new(v.x - l.cell / 6, t.y - 2, v.w + l.cell / 3, v.y + v.h - t.y + 4);
-        fill(gpu, back, all, BLACK, 0.55);
-        let name = if k == 0 { "VICINITY" } else { "INVENTORY" };
-        gpu.hud_label(t.x + 3, t.y + (t.h - 7 * l.text) / 2, l.text, WHITE, 1.0, name);
-        fill(gpu, Rect::new(t.x, t.y + t.h - 2, t.w, 2), all, WHITE, 0.5);
-    }
-    // behind the figure and the places
-    let mut back = Rect::new(l.figure.x, l.figure.y, l.figure.w, l.figure.h);
-    for p in l.panes.iter() {
-        if p.column == MIDDLE {
-            let (x0, y0) = (back.x.min(p.at.x), back.y.min(p.at.y));
-            back = Rect::new(x0, y0, (back.x + back.w).max(p.at.x + p.at.w) - x0, (back.y + back.h).max(p.at.y + p.at.h) - y0);
+        if t.w > 0 {
+            gpu.hud_words(t.x, t.y + (t.h - 7 * l.text) / 2, l.text, WHITE, 1.0, name);
         }
     }
-    fill(gpu, shrink(back, -l.cell / 4), all, BLACK, 0.5);
     let held = if win.drag.is_some() { win.drag } else { win.carry };
+    // what is chosen, while nothing is on its way
+    let lit = if held.is_some() { None } else { l.rect_of(view, win.mark) };
     pics.figure(gpu, l.figure);
     heads(gpu, l);
     for i in 0..l.panes.len() {
-        pane(gpu, l, pics, view, l.panes[i], held);
+        pane(gpu, l, pics, view, l.panes[i], held, lit);
     }
     for i in 0..l.panes.len() {
-        contents(gpu, l, pics, view, l.panes[i], held);
+        contents(gpu, l, pics, view, l.panes[i], held, lit);
     }
     // what lies about, and the container's things
     for &t in l.tiles.iter() {
@@ -502,23 +505,24 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
             section_head(gpu, l, pics, t, left, alpha);
             continue;
         }
-        thing(gpu, l, pics, t.at, t.item, t.count, t.turned, left, alpha);
+        thing(gpu, l, pics, t.at, t.item, t.count, t.turned, left, alpha, lit);
         if t.holds {
             // a garment with room: full or empty. (What is in one that a server has not told of yet is not known: no mark.)
             let d = (l.cell / 5).max(4);
             let mark = Rect::new(t.at.x + 3, t.at.y + 3, d, d);
+            let c = if lit == Some(t.at) { PLATE } else { WHITE };
             if t.full {
-                fill(gpu, mark, left, WHITE, 0.9);
+                fill(gpu, mark, left, c, 0.9);
             } else if t.known {
-                edge(gpu, mark, 1, left, WHITE, 0.9);
+                edge(gpu, mark, 1, left, c, 0.9);
             }
         }
     }
     let empty_ground = view.near.is_empty();
     if empty_ground {
-        let y = l.ground.y + l.title + 4;
+        let y = l.loose + (l.title - 7 * l.small) / 2;
         if y >= left.y && y + 7 * l.small <= left.y + left.h {
-            gpu.hud_label(left.x + 3, y, l.small, DIM, 1.0, "nothing within reach");
+            gpu.hud_words(left.x, y, l.small, DIM, 1.0, "Nothing within reach");
         }
     }
     for &(place, a) in l.all.iter() {
@@ -527,7 +531,7 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
         let none = container && view.found.map_or(true, |f| f.items.is_empty());
         if a.y >= left.y && a.y + a.h <= left.y + left.h {
             let words = if none {
-                "empty"
+                "Empty"
             } else if container {
                 "E  take all"
             } else {
@@ -536,30 +540,25 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
             if !none && win.by_mouse && a.has(win.px, win.py) {
                 fill(gpu, a, left, WHITE, 0.2);
             }
-            let x = if container { a.x + 3 } else { a.x + a.w - gpu.hud_label_width(l.text, words) - 3 };
-            gpu.hud_label(x, a.y + (a.h - 7 * l.text) / 2, l.text, if none { DIM } else { WHITE }, 1.0, words);
+            let x = if container { a.x } else { a.x + a.w - gpu.hud_words_width(l.text, words) - 3 };
+            gpu.hud_words(x, a.y + (a.h - 7 * l.text) / 2, l.text, if none { DIM } else { WHITE }, 1.0, words);
         }
     }
     scrollbar(gpu, l, win, 0, all);
     scrollbar(gpu, l, win, 1, all);
-    // the pointed and the marked thing
-    let t = (l.cell / 14).max(2);
-    if let Some(r) = l.rect_of(view, win.mark) {
-        let column = l.column_of(win.mark);
-        let clip = match win.mark {
-            Spot::Key(_) => all,
-            _ => l.views[column as usize],
-        };
-        edge(gpu, r, t, if column == MIDDLE { all } else { clip }, WHITE, 1.0);
+    // a chosen line of words, and a head
+    if let Some(r) = lit.filter(|_r| matches!(win.mark, Spot::All(_)) || l.tile(win.mark).map_or(false, |t| t.head)) {
+        fill(gpu, Rect::new(r.x, r.y + r.h - 2, r.w, 2), left, WHITE, 1.0);
     }
     if let Some(h) = held {
         target(gpu, l, view, win, &h, half);
     }
     info(gpu, l, view, held.map_or(win.mark, |h| h.from));
-    let words = said.unwrap_or(hint(view, win));
-    let s = fitting(gpu, l.small, words, l.foot.w - 6);
-    fill(gpu, l.foot, all, BLACK, 0.55);
-    gpu.hud_label(l.foot.x + (l.foot.w - gpu.hud_label_width(s, words)) / 2, l.foot.y + (l.foot.h - 7 * s) / 2, s, if said.is_some() { WHITE } else { GREY }, 1.0, words);
+    let foot = l.foot.y + (l.foot.h + 7 * l.small) / 2;
+    match said {
+        Some(words) => screen::keys_at(gpu, foot, gauge(l), 1.0, &[words]),
+        None => screen::keys_at(gpu, foot, gauge(l), 1.0, &pairs_of(hint(view, win))),
+    }
     // what is on its way, at its real size, and the pointer over everything
     if let Some(h) = held {
         let (w, high) = bag::shape(h.item, h.turned);

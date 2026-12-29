@@ -18,7 +18,7 @@ use worldlib::people::Outfit;
 use worldlib::world::World;
 
 use crate::invpics::Pictures;
-use crate::screen::WHITE;
+use crate::ink::WHITE;
 use crate::survhud::{bag_words, layout_words, window_words, Layout, Rect, HOTBAR_AWAKE};
 use crate::survhud_draw as drawn;
 

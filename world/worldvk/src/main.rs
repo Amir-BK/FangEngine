@@ -109,6 +109,7 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod closeupdraw; // the goods on the shelves, lamps and television sets near the camera
 mod clutterdraw; // what lies about in the open houses near the camera
 mod timberdraw; // felled trees and the notches in those that stand
 mod ruinmesh; // the houses that come down
@@ -116,6 +117,7 @@ mod invdraw; // survival: the inventory window on the screen (worldlib's invwin)
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
+mod ink; // the interface's colours and sizes
 mod frames;
 mod heavens; // the stars and the moon's phase
 mod birds;
@@ -679,6 +681,7 @@ struct Scene {
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
     clutter: clutterdraw::ClutterDraw,
+    closeups: closeupdraw::CloseupDraw,
     timber: timberdraw::Timber,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
@@ -761,6 +764,7 @@ impl Scene {
             figs: Vec::new(),
             held: held::Held::new(),
             clutter: clutterdraw::ClutterDraw::new(),
+            closeups: closeupdraw::CloseupDraw::new(),
             timber: timberdraw::Timber::new(),
             bones: Vec::new(),
             batch: Vec::new(),
@@ -1284,6 +1288,7 @@ impl Scene {
         }
         self.held.draw(gpu, game);
         self.clutter.draw(gpu, game);
+        self.closeups.draw(gpu, game);
         self.ruins.draw(gpu, game, &self.house_meshes, self.houses.as_ref());
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {
@@ -2353,7 +2358,7 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     for it in rates.items.iter() {
         gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
     }
-    if !hidden && look {
+    if !hidden && look && menu.is_none() {
         screen.clean(gpu, game); // over the numbers: a window hides them, not they a window
     }
     if gpu.look_on() && !hidden && game.survival.is_none() {
@@ -3121,6 +3126,7 @@ fn open_session(
                 window.set_capture(false);
                 settings.sync_view(game.world.radius, game.world.rmax);
                 settings.debug_hud = screen.debug;
+                pause_menu.told = game.survival.as_ref().filter(|s| s.round.is_none()).map_or(String::new(), |s| format!("Day {}, {}", s.clock.day, s.clock.label()));
                 pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
                 if env_on("FANG_MENU_LOG") {
                     eprintln!("worldvk: menu: open {}", settings.summary());
@@ -3132,6 +3138,7 @@ fn open_session(
             window.set_capture(false);
             settings.sync_view(game.world.radius, game.world.rmax);
             settings.debug_hud = screen.debug;
+            pause_menu.told = game.survival.as_ref().filter(|s| s.round.is_none()).map_or(String::new(), |s| format!("Day {}, {}", s.clock.day, s.clock.label()));
             pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
             swallow_esc = true;
             if env_on("FANG_MENU_LOG") {
