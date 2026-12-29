@@ -46,7 +46,7 @@ things up in its docs instead of guessing.
 | Default pictures unchanged | `bash tools/wsl.sh EXAMPLES=world tools/build-rustc.sh` once, then `bash tools/check-frames.sh` | 20 s |
 | A still picture | `bash tools/shot.sh NAME X Y ALT HEADING PITCH` | 20 s |
 | Popping: stand-ins, the 480 m detail ring, in flight | `bash tools/check-pop.sh` (`--detail`; `--motion`: the circuit; `--quick`: three views), after the build | 80 s, 80 s, 4 min |
-| That the game takes every sound in `sounds/` (one it refuses is silent) | `bash tools/wsl.sh tools/check-sounds.sh`, after the build | 2 s |
+| That the game is heard: every sound in `sounds/` is taken, and a walk in the full game is not silent | `bash tools/check-sounds.sh`, after the build | 45 s |
 | How the player holds and swings things | `bash tools/wsl.sh tools/check-poses.sh`; `bash tools/pose-sheet.sh bat` (a picture; `--help`) | 20 s; 3 s |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
