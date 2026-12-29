@@ -42,6 +42,7 @@ pub const POLE_ARM: f64 = 252.0; // a pole's cross-arm over its foot
 pub const POLE_OUT: f64 = 30.0;
 pub const PIN: f64 = 9.0; // an insulator on its pin
 pub const SWATH: f64 = 420.0; // no tree so near the middle of a 110 kV line
+pub const POLE_SWATH: f64 = 170.0; // nor of a line of poles
 pub const YARD: (f64, f64) = (430.0, 330.0); // half a transformer yard along its line and across it
 
 #[derive(Clone, Copy)]
@@ -119,13 +120,14 @@ impl Stand {
 }
 
 impl Power {
-    // The 110 kV spans whose swath reaches the box, as [ax, ay, bx, by]: whoever places trees gathers these for its chunk or tile and asks
+    // The spans whose swath reaches the box, as [ax, ay, bx, by, its half width]: whoever places trees gathers these for its chunk or tile and asks
     // `in_swath` of each tree.
-    pub fn lanes(&self, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<[f64; 4]>) {
+    pub fn lanes(&self, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<[f64; 5]>) {
         for s in self.spans.iter() {
             let (p, q) = (&self.stands[s.a as usize], &self.stands[s.b as usize]);
-            if p.high_voltage() && q.high_voltage() && p.x.min(q.x) - SWATH <= x1 && p.x.max(q.x) + SWATH >= x0 && p.y.min(q.y) - SWATH <= y1 && p.y.max(q.y) + SWATH >= y0 {
-                out.push([p.x, p.y, q.x, q.y]);
+            let r = if p.high_voltage() && q.high_voltage() { SWATH } else { POLE_SWATH };
+            if p.x.min(q.x) - r <= x1 && p.x.max(q.x) + r >= x0 && p.y.min(q.y) - r <= y1 && p.y.max(q.y) + r >= y0 {
+                out.push([p.x, p.y, q.x, q.y, r]);
             }
         }
     }
@@ -164,8 +166,8 @@ impl Power {
 }
 
 // Is (x, y) in the swath of one of these lines (Power::lanes)? No tree grows there, in the chunks near by and in the forest seen from afar.
-pub fn in_swath(lanes: &[[f64; 4]], x: f64, y: f64) -> bool {
-    lanes.iter().any(|l| seg_dist(x, y, l[0], l[1], l[2], l[3]) < SWATH)
+pub fn in_swath(lanes: &[[f64; 5]], x: f64, y: f64) -> bool {
+    lanes.iter().any(|l| seg_dist(x, y, l[0], l[1], l[2], l[3]) < l[4])
 }
 
 // ---------------------------------------------------------------- the rules of the route

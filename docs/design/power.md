@@ -18,7 +18,7 @@ stand 150 to 250 m apart. The other measures are ordinary proportions, not taken
 | Apart | 5000 to 8300 | about 1700 |
 | Wires | three, and an earth wire over the top | three: one on the pole's top, two on a cross-arm |
 | Insulators | strings of discs: hanging on a plain pylon, along the wires where the line turns or ends | pins |
-| Route | straight, with few turns, over anything; a swath of `SWATH` to each side through the forest | beside the road, on one side of it |
+| Route | straight, with few turns, over anything; a swath of `SWATH` to each side through the forest | beside the road, on one side of it; a swath of `POLE_SWATH` |
 | Ends in | a yard with two transformers | a transformer on a pole at the village's first houses |
 
 ## Rules of the route
@@ -32,7 +32,7 @@ stand 150 to 250 m apart. The other measures are ordinary proportions, not taken
 - 10 kV follows the road network from the yards to each village and hamlet, farther from the road's edge than signs stand, and changes sides or
   leaves a pole out where something is in the way (a bridge, a junction, a farm). A line that comes to a village may go on from another of
   its ways in (through a large town only when there is no other way round). A village that no road with poles along it can reach has no line.
-- A swath: no tree within `SWATH` of a 110 kV line, nor in a yard, near and far alike. Grass, bushes and young trees stay. 10 kV has none.
+- A swath: no tree within `SWATH` of a 110 kV line, `POLE_SWATH` of a line of poles, nor in a yard, near and far alike. Grass, bushes and young trees stay.
 - An island with a station and a large town has a grid, however small (battle royale's has a yard or two and a few pylons); without either, none.
 - Same seed, same grid, to the bit: no floats from outside (`water::cos64`, `sin64`), no hash maps.
 

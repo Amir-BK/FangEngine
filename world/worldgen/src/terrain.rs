@@ -333,7 +333,7 @@ pub struct Ctx {
     pub air: Vec<Airfield>,
     pub apads: Vec<[f64; 9]>,
     pub yards: Vec<[f64; 9]>, // the levelled ground of places.rs, among the apads too
-    pub lanes: Vec<[f64; 4]>, // the 110 kV lines whose swath reaches this chunk (power.rs): no tree grows in it
+    pub lanes: Vec<[f64; 5]>, // the power lines whose swath reaches this chunk (power.rs): no tree grows in it
     pub fresh: Fresh, // the rolling land's lakes and rivers (Seed::rivers)
     pub organic: bool, // the towns are organic (the track of an airfield differs)
     pub edits: Edits,  // those that can matter to this chunk and its neighbours
@@ -1314,7 +1314,7 @@ impl Ctx {
         }
     }
 
-    // Is (x, y) under a 110 kV line, where the trees were felled for it?
+    // Is (x, y) under a power line, where the trees were felled for it?
     pub fn in_swath(&self, x: f64, y: f64) -> bool {
         crate::power::in_swath(&self.lanes, x, y)
     }

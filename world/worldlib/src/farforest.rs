@@ -617,7 +617,7 @@ struct TileGround {
     pads: Vec<Vec<[f64; 9]>>,  // the grid's lot pads: rectangles along the axes (terrain.rs)
     rpads: Vec<Vec<[f64; 9]>>, // an organic town's: rotated rectangles (organic.rs)
     bare: Vec<[f64; 9]>, // where nothing grows though no ground is levelled (IsleRoads::cleared, a transformer yard)
-    swath: Vec<[f64; 4]>, // the 110 kV lines whose swath reaches the tile (power.rs): no tree grows in it
+    swath: Vec<[f64; 5]>, // the power lines whose swath reaches the tile (power.rs): no tree grows in it
     closed: Vec<Town>,         // organic towns whose plan was not asked for: nothing stands inside their circle
     // band 0 only (add_lakes): the lakes near the tile, the rectangles of their water's cover, and the mesh nodes worked out so far
     lakes: Vec<Field>,
