@@ -1,7 +1,8 @@
 // port_crane - the portal crane on the quay, 25 m high: four legs on rails that a lorry drives between, a deck on them, a machine house with
 // its counterweight, a cab of glass and a lattice jib to the sea with a load that never came down. What is thick is drawn from afar too.
 
-use fang::batch::{MAT_GLASS, MAT_PLAIN, MAT_SIDING};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CONCRETE, MAT_GLASS, MAT_SIDING};
 
 use crate::deck::LIFT;
 use crate::port::Kit;
@@ -22,12 +23,13 @@ pub fn add(k: &mut Kit) {
     }
     let z = k.at.z + LIFT;
     let pal = k.p.pal;
-    let paint = pal.hex(0xc99a2c); // a yellow that has gone to mustard and rust
-    let rust = pal.hex(0x8a4a2a);
+    let paint = k.hue(0xc99a2c, 0x9e8a5a); // a yellow that has gone to mustard and rust
+    let rust = k.hue(0x8a4a2a, 0x80584a);
     let dark = pal.hex(0x34302d);
-    let white = pal.hex(0xb9b7ac);
+    let white = k.hue(0xb9b7ac, 0x9a978c);
     let near = !k.p.far;
-    k.mat(MAT_PLAIN);
+    // (in the richer look the rain has drawn rust down all of it)
+    k.worn(MAT_PLAIN, MAT_CONCRETE, z - 150.0);
     for i in 0..2 {
         for j in 0..2 {
             let (a, o) = (A[i], O[j]);
@@ -52,6 +54,7 @@ pub fn add(k: &mut Kit) {
     k.block(A[0], A[1], O[0] - 9.0, O[0] + 9.0, z + 142.0, z + DECK, true);
     k.block(A[0], A[1], O[1] - 9.0, O[1] + 9.0, z + 142.0, z + DECK, true);
     // the deck: girders round, plates on them
+    k.worn(MAT_PLAIN, MAT_CONCRETE, z + 160.0);
     for a in A {
         k.cuboid(a - 22.0, a + 22.0, O[0] - 40.0, O[1] + 40.0, z + DECK, z + DECK + 34.0, paint);
     }
@@ -63,9 +66,9 @@ pub fn add(k: &mut Kit) {
     // the slewing column and the machine house, its counterweight landward
     let (ma, mo) = (MID[0], MID[1]);
     k.cuboid(ma - 55.0, ma + 55.0, mo - 55.0, mo + 55.0, z + DECK + 40.0, z + HOUSE, dark);
-    k.mat(MAT_SIDING);
+    k.worn(MAT_SIDING, MAT_SIDING, z + 250.0);
     k.cuboid(ma - 130.0, ma + 70.0, mo - 75.0, mo + 75.0, z + HOUSE, z + HOUSE + 118.0, white);
-    k.mat(MAT_PLAIN);
+    k.worn(MAT_PLAIN, MAT_CONCRETE, z + 250.0);
     k.cuboid(ma - 138.0, ma + 76.0, mo - 82.0, mo + 82.0, z + HOUSE + 118.0, z + HOUSE + 128.0, rust);
     k.cuboid(ma - 200.0, ma - 130.0, mo - 70.0, mo + 70.0, z + HOUSE, z + HOUSE + 76.0, dark);
     k.block(ma - 200.0, ma + 76.0, mo - 82.0, mo + 82.0, z + HOUSE, z + HOUSE + 128.0, true);
@@ -130,9 +133,11 @@ pub fn add(k: &mut Kit) {
             }
         }
     }
-    let wood = pal.hex(0x8d714c);
+    let wood = k.hue(0x8d714c, 0x8a8476);
+    k.worn(MAT_PLAIN, MAT_SIDING, hang - 100.0);
     k.cuboid(TIP[0] - 40.0, TIP[0] + 40.0, mo - 40.0, mo + 40.0, hang, hang + 62.0, wood);
     k.block(TIP[0] - 40.0, TIP[0] + 40.0, mo - 40.0, mo + 40.0, hang, hang + 62.0, true);
+    k.mat(MAT_PLAIN);
     if k.p.detail {
         for h in [hang + 6.0, hang + 50.0] {
             k.cuboid(TIP[0] - 41.0, TIP[0] + 41.0, mo - 41.0, mo + 41.0, h, h + 6.0, wood.scaled(0.7));

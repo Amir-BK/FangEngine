@@ -35,11 +35,12 @@ root_gamerules_rs=examples/gamerules_rs/src/lib.rs; deps_gamerules_rs=""
 root_survival=examples/survival/src/lib.rs; deps_survival="fang gamerules_rs"
 root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightlib survival"
 root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
-root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk fangsound fangsynth netplay"
+root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk fangsound fangsynth fangecho netplay"
 root_vkcheck=build/vkcheck-src/main.rs;        deps_vkcheck="fang fangvk"
 root_rattlib=rattlib/src/lib.rs;           deps_rattlib="fang"
 root_fangsound=fangsound/src/lib.rs;       deps_fangsound=""
 root_fangsynth=fangsynth/src/lib.rs;       deps_fangsynth="fang"
+root_fangecho=fangecho/src/lib.rs;         deps_fangecho="fang"
 root_fangnet=fangnet/src/lib.rs;           deps_fangnet=""
 root_wire_rs=examples/wire_rs/src/lib.rs;  deps_wire_rs=""
 root_netplay=examples/netplay/src/lib.rs;  deps_netplay="worldlib survival wire_rs fangnet"
@@ -52,7 +53,7 @@ root_starlanelib=examples/starlanelib/src/lib.rs; deps_starlanelib="fang rattlib
 root_starlanevk=examples/starlanevk/src/main.rs; deps_starlanevk="fang fangvk fangsound rattlib rattlib_vk starlanelib"
 ALL="fang worldgen flightlib gamerules_rs survival worldlib fangvk"
 case $TARGET in
-  worldvk) CRATES="$ALL fangsound fangsynth fangnet wire_rs netplay worldvk" ;;
+  worldvk) CRATES="$ALL fangsound fangsynth fangecho fangnet wire_rs netplay worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;
   rollervk) CRATES="fang fangvk fangsound rattlib rattlib_vk rollerlib rollervk" ;;
   picturesvk) CRATES="fang fangvk fangsound rattlib rattlib_vk pictureslib picturesvk" ;;
@@ -60,11 +61,12 @@ case $TARGET in
   *) echo "error: unknown TARGET $TARGET" >&2; exit 2 ;;
 esac
 
+bash "$P/tools/shaders.sh" --check > /dev/null  # (says what to run if spv.rs is not made from the shaders)
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
 W=$(mktemp -d)
 NEW=""   # the standard library being compiled, until it is renamed into the cache
 trap 'rm -rf "$W" ${NEW:+"$NEW"}' EXIT
-cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/fangsynth" "$P/fangnet" "$P/rattlib" "$P/rattlib-vk" "$W/"
+cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/fangsynth" "$P/fangecho" "$P/fangnet" "$P/rattlib" "$P/rattlib-vk" "$W/"
 . "$P/tools/crates.sh"
 copy_crates "$W/examples"   # and those of world/
 mkdir -p "$P/build"

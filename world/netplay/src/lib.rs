@@ -21,7 +21,7 @@ use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 14;
+pub const PROTOCOL: u16 = 15;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -37,9 +37,8 @@ pub const BELL: u8 = 1;
 pub const FALL: u8 = 2;
 pub const CRASH: u8 = 3;
 pub const THUD: u8 = 5; // a car hits a zombie
-// Not the server's: this game's own word for something that breaks near (worldlib's splinters.rs).
+// Not the server's: this game's own word for something that breaks near (worldlib's splinters.rs); `loud` says of what stuff it is.
 pub const CRACK: u8 = 254;
-pub const CLANG: u8 = 255;
 const HEARD_MOST: usize = 16; // that wait to be taken
 
 #[derive(Clone, Copy, PartialEq)]
@@ -249,6 +248,7 @@ impl Session {
             self.throng.advance(at);
         }
         led.convoy.advance(self.company.now());
+        led.server_time = self.company.now().map(|step| step * worldlib::walker::STEP as f64);
         for why in led.said.drain(..) {
             self.notices.push(why.to_string());
         }

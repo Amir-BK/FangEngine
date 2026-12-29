@@ -70,6 +70,8 @@ const OP_CLEAR: u32 = 14; // image, 4 floats
 const OP_DISPATCH: u32 = 15; // x, y, z
 const OP_SETS: u32 = 16; // first, count, sets
 const OP_READ: u32 = 17; // image, width, height
+const OP_INDEX_BUFFER: u32 = 18; // buffer, offset (of 32-bit indices)
+const OP_DRAW_INDEXED: u32 = 19; // indices, instances, first index, vertex offset, first instance
 
 const MEMORY_DEVICE: u32 = 0; // the two memory types: the GPU's, which cannot be mapped, and the program's
 const MEMORY_HOST: u32 = 1;
@@ -778,8 +780,18 @@ unsafe extern "C" fn vkCmdBindDescriptorSets(cmd: VkCommandBuffer, _bind_point: 
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn vkCmdBindIndexBuffer(cmd: VkCommandBuffer, buffer: u64, offset: u64, _index_type: u32) {
+    record(cmd, OP_INDEX_BUFFER, &[buffer as u32, offset as u32]); // (the renderer has 32-bit indices only)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn vkCmdDraw(cmd: VkCommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) {
     record(cmd, OP_DRAW, &[vertex_count, instance_count, first_vertex, first_instance]);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn vkCmdDrawIndexed(cmd: VkCommandBuffer, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32) {
+    record(cmd, OP_DRAW_INDEXED, &[index_count, instance_count, first_index, vertex_offset as u32, first_instance]);
 }
 
 // Timestamps: the queue says it has none (timestamp_valid_bits), so marks.rs never makes a pool and none of these is reached.

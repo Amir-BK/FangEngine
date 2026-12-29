@@ -3,6 +3,7 @@
 // in which no house loses a piece is as it was. Ours, not ZombieGame's.
 
 use survival::bag::{Entry, Stack};
+use survival::blast;
 use survival::breaking;
 use survival::building;
 use survival::collapse;
@@ -23,6 +24,7 @@ use crate::ruins::{self, Ruin};
 use crate::shelves::house_key;
 use crate::survive::{Blow, EventKind, Survival};
 use crate::survive_foes::Zombie;
+use crate::survive_timber;
 use crate::survive_npcs::{Npc, Spot};
 use crate::things;
 use crate::town::{self, HouseSpec};
@@ -51,6 +53,9 @@ const OUT_OF_STUBS: f64 = 24.0; // from the walls, where nothing of them stands 
 
 const KEEPS_OFF: f64 = 150.0; // NPCs do not stay nearer to the walls of a house that cracks or comes down
 const RUNS_TO: f64 = 250.0;   // and run so far from them
+const NOTICES_LIT: f64 = 420.0; // a lit thing this near is noticed, if it is seen or beeps,
+const LIES_FIRST: f64 = 0.5; // when it has lain so long,
+const RUNS_FROM: f64 = 460.0; // and they run this far from it
 pub(crate) const FLEES_IT: u8 = 250; // what their way is for then (none of npcio's places)
 
 // Of a house that is on its way down: whom it has hurt already, so that nobody is hurt again when it lies, and what will lie in its rubble then.
@@ -65,13 +70,14 @@ struct Falling {
 pub struct Collapses {
     asked: Vec<(f64, f64)>,        // the lots of the houses that lost a piece of the ground floor's outer wall in this step,
     groaned: Vec<(f64, f64, f64)>, // of those that have groaned the lot, and when it was last heard (Survival::seconds),
-    pub first: Option<(f64, f64)>, // and the middle of one that groans for the first time in this step
+    pub first: Option<(f64, f64)>, // and the middle of one that groans for the first time in this step,
+    pub tree_on_it: bool,          // with a tree lying on it,
     falling: Vec<Falling>,         // and those that are on their way down
 }
 
 impl Collapses {
     pub fn new() -> Collapses {
-        Collapses { asked: Vec::new(), groaned: Vec::new(), first: None, falling: Vec::new() }
+        Collapses { asked: Vec::new(), groaned: Vec::new(), first: None, tree_on_it: false, falling: Vec::new() }
     }
 
     // For Game::fingerprint. (Nothing while no house has groaned or is on its way down.)
@@ -94,7 +100,7 @@ impl Collapses {
         }
     }
 
-    // A piece that helps to hold up the house of this lot has gone.
+    // A piece that helps to hold up the house of this lot has gone, or what lies on it is another.
     pub(crate) fn lost(&mut self, lot_x: f64, lot_y: f64) {
         if !self.asked.iter().any(|a| a.0 == lot_x && a.1 == lot_y) {
             self.asked.push((lot_x, lot_y));
@@ -103,10 +109,48 @@ impl Collapses {
 }
 
 impl Survival {
-    // NPCs do not stay in or by a house that cracks or is on its way down. True while `n` is getting away from one.
+    // Where the nearest lit thing lies that `n` gets away from: one that has lain there half a second, near enough, and seen or heard to beep. Who
+    // runs already does not have to see it again.
+    fn npc_minds_lit(&mut self, world: &World, n: &Npc, fleeing: bool) -> Option<[f64; 3]> {
+        let p = n.place();
+        let eye = n.eye();
+        let mut best: Option<(f64, [f64; 3])> = None;
+        for k in 0..self.blasts.lit.len() {
+            let l = self.blasts.lit[k];
+            // (a pump, a car or a wreck that is about to go up is not seen to be)
+            if l.lies < LIES_FIRST || l.kind == blast::FUEL || l.kind == blast::CRASH {
+                continue;
+            }
+            let d = (l.at[0] - p[0]).hypot(l.at[1] - p[1]);
+            if d >= if fleeing { RUNS_FROM + 60.0 } else { NOTICES_LIT } || best.map_or(false, |b| d >= b.0) {
+                continue;
+            }
+            let beeps = l.kind == blast::PIPE_BOMB || l.kind == blast::CHARGE;
+            let ahead = || (wrap_angle(atan2(-((l.at[0] - p[0]) as f32), -((l.at[1] - p[1]) as f32)) - n.look).abs() as f64) < n.skill.view;
+            if fleeing || beeps || (ahead() && self.npc_line(world, eye, [l.at[0], l.at[1], l.at[2] + 4.0])) {
+                best = Some((d, l.at));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    // NPCs do not stay by a thing that is about to go up, nor in or by a house that cracks or is on its way down. True while `n` is getting away
+    // from one.
     pub(crate) fn npc_flees(&mut self, world: &World, n: &mut Npc) -> bool {
         let p = n.place();
         let fleeing = n.going.goal.map_or(false, |g| g.what == FLEES_IT);
+        if let Some(at) = self.npc_minds_lit(world, n, fleeing) {
+            // straight away from it
+            let (dx, dy) = (p[0] - at[0], p[1] - at[1]);
+            let d = dx.hypot(dy);
+            let (ux, uy) = if d > 1.0 { (dx / d, dy / d) } else { (1.0, 0.0) };
+            let (x, y) = (at[0] + ux * RUNS_FROM, at[1] + uy * RUNS_FROM);
+            if !fleeing || n.going.goal.map_or(true, |g| (g.at[0] - x).abs().max((g.at[1] - y).abs()) > 100.0) {
+                n.going.go_to(Spot { what: FLEES_IT, id: 0, at: [x, y, world.footing(x, y)], worth: 1.0, side: 0 });
+                n.day.stop();
+            }
+            return true;
+        }
         // (who has run stays off until it lies, and does not turn back at the first step past the line)
         let keeps = if fleeing { RUNS_TO + KEEPS_OFF } else { KEEPS_OFF };
         let near = |s: &HouseSpec| housechange::over(s, p[0], p[1], keeps) && p[2] < s.top() + town::far_rise(s) + 30.0;
@@ -119,6 +163,12 @@ impl Survival {
         for r in world.ruins.list.iter() {
             if !r.lies() && near(&r.spec) {
                 house = Some(r.spec);
+            }
+        }
+        // (and one that burns as one that cracks)
+        for h in self.blaze.houses.iter() {
+            if near(&h.spec) && self.blaze.alight_in((h.spec.lcx, h.spec.lcy)) > 0 {
+                house = Some(h.spec);
             }
         }
         match house {
@@ -393,13 +443,25 @@ impl Survival {
             let b = world.blocks.list[i];
             if housechange::over(&s, b.x, b.y, building::SIDE * 0.5) {
                 let _ = world.blocks.remove(i);
+                self.foes.forget_ways();
+                if b.framed() {
+                    for m in Survival::frame_gives(world, &b) {
+                        add(&mut made, m.0, m.1);
+                    }
+                    continue;
+                }
                 let d = building::def(b.kind);
                 if b.left > building::WHOLE {
                     add(&mut made, d.item, d.cost);
                 }
-                self.foes.forget_ways();
             } else {
                 i += 1;
+            }
+        }
+        // and what was only planned there
+        while let Some(i) = world.blocks.plans.iter().position(|p| housechange::over(&s, p.b.x, p.b.y, building::SIDE * 0.5)) {
+            for m in world.blocks.plans.remove(i).brought() {
+                add(&mut made, m.0, m.1);
             }
         }
         // boards, patches and bars
@@ -541,7 +603,8 @@ impl Survival {
         self.event(EventKind::ZombieDied, z.x, z.y, z.z, z.kind as f64);
     }
 
-    // Once a step, when all blows have landed: each house that lost a piece is asked once how it stands. (One that cracks cannot be saved.)
+    // Once a step, when all blows have landed: each house that lost a piece, or has another load, is asked once how it stands. (One that cracks
+    // cannot be saved.)
     pub fn collapse_ask(&mut self, world: &mut World) {
         self.collapse.first = None;
         if self.collapse.asked.is_empty() {
@@ -552,16 +615,18 @@ impl Survival {
             if world.ruins.cracks.iter().any(|c| c.spec.lcx == lx && c.spec.lcy == ly) {
                 continue;
             }
-            let (spec, held) = match open_house(world, lx, ly) {
-                Some(h) => (h.spec, h.held(&world.doors)),
+            let (spec, held, load) = match open_house(world, lx, ly) {
+                Some(h) => (h.spec, h.held(&world.doors), survive_timber::load_on(world, h)),
                 None => continue,
             };
             let stuff = match ruins::stuff_of(&spec) {
                 Some(k) => k,
                 None => continue,
             };
-            let how = collapse::state(&held);
+            let how = collapse::state(&held, load);
             if how == collapse::FIRM {
+                // (whose tree is chopped away stops, and is heard anew if it groans again)
+                self.collapse.groaned.retain(|g| g.0 != lx || g.1 != ly);
                 continue;
             }
             let (x, y) = town::house_centre(&spec);
@@ -584,6 +649,7 @@ impl Survival {
                 None => {
                     self.collapse.groaned.push((lx, ly, self.seconds));
                     self.collapse.first = Some((x, y));
+                    self.collapse.tree_on_it = load > 0.0;
                 }
             }
             self.event(EventKind::HouseGroans, x, y, z, amount);

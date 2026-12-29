@@ -5,7 +5,8 @@
 // Interrupting pauses safely with deposited parts intact; refunding returns 100% of deposited parts (overflow spills to ground).
 // Pure rules live in survival::craft. Drawing ghosts and the drop-zone overlay live in worldvk/src/craftdraw.rs.
 
-use fang::batch::{Batch, MAT_LIT, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_LIT, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, PLACES};
@@ -283,8 +284,17 @@ impl Survival {
         (SURFACE_GROUND, [gx, gy, gz], yaw)
     }
 
+    // How many recipes there are here, and which is the i-th of them: those of the guns' parts and of the pipe bomb are not in every mode.
+    pub fn recipes(&self) -> usize {
+        craft::count_with(self.arms, self.mode.pipe_bombs)
+    }
+
+    pub fn recipe(&self, i: usize) -> u8 {
+        craft::nth_with(i, self.arms, self.mode.pipe_bombs)
+    }
+
     pub fn craft_unlocked(&self, recipe_id: u8) -> bool {
-        if (recipe_id as usize) >= craft::COUNT {
+        if (recipe_id as usize) >= craft::ALL {
             return false;
         }
         (self.craft.unlocked & (1u32 << recipe_id)) != 0
@@ -292,7 +302,7 @@ impl Survival {
 
     // Places a zero-cost translucent blueprint on the best nearby surface.
     pub fn craft_place(&mut self, world: &World, recipe_id: u8) -> Result<u32, &'static str> {
-        if !craft::is_there(recipe_id, self.arms) {
+        if !craft::is_there_with(recipe_id, self.arms, self.mode.pipe_bombs) {
             return Err("unknown recipe");
         }
         if !self.craft_unlocked(recipe_id) {
@@ -931,8 +941,8 @@ impl Survival {
         let trimmed = arg.trim();
         if trimmed.is_empty() || trimmed == "list" {
             let mut out = String::from("craft:");
-            for i in 0..craft::count(self.arms) {
-                let r = craft::def(craft::nth(i, self.arms));
+            for i in 0..self.recipes() {
+                let r = craft::def(self.recipe(i));
                 out.push_str(&format!(" {} ({})", r.key, craft::surface_name(r.surface)));
             }
             return out;
@@ -1150,5 +1160,5 @@ pub fn draw_craft_prop(out: &mut Batch, kind: u8, x: f64, y: f64, z: f64, yaw: f
 }
 
 fn mat_lamp_lit() -> u8 {
-    fang::batch::MAT_LAMP + MAT_LIT
+    crate::mats::MAT_LAMP + MAT_LIT
 }

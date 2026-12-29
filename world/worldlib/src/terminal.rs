@@ -4,7 +4,8 @@
 // Places are the plan's, in units: x along the front from the end toward land to the one toward the water (the front looks at the lane), y from
 // the back wall, by the walkway, to the front.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_PLASTER, MAT_SHINGLE};
 use fang::color::Color;
 use fang::math::Vec3;
 use survival::item::{self, ItemId};
@@ -54,7 +55,7 @@ pub fn storey(_civic: u8) -> Option<f64> {
 }
 
 pub fn wall_colour(pal: &Pal, _s: &HouseSpec) -> Color {
-    pal.hex(0xb9b4a2)
+    pal.hex(if pal.rich { 0xaca796 } else { 0xb9b4a2 })
 }
 
 pub fn wall_material(_s: &HouseSpec) -> u8 {
@@ -197,6 +198,10 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
 
 // The roof, the board with ПАРОМ over the front door, the eaves that stand out along the glass end.
 pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
+    if pal.rich {
+        weathered_exterior(b, fr, pal, s, near);
+        return;
+    }
     crate::town::roof_on(b, fr, pal, s, wall_material(s));
     let (board, white) = (pal.hex(0x2f4658), pal.hex(0xd6d2c2));
     let (start, f, top) = (s.shift - s.w * 0.5, s.front_b, s.top());
@@ -213,6 +218,40 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         // a drain pipe and its stain
         fr.cuboid(b, start + 6.0, start + 10.0, f + 0.5, f + 4.0, s.base, top, pal.hex(0x6b5b4a));
     }
+}
+
+// The richer look: a thin edge to the roof, the band in what is left of its green paint with a length gone, ПАРОМ on rusty iron with a
+// letter hanging, and by the door a meter box and posters.
+fn weathered_exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
+    let (start, f, back, top) = (s.shift - s.w * 0.5, s.front_b, s.front_b - s.d, s.top());
+    b.mat = MAT_SHINGLE;
+    fr.cuboid(b, start + 1.0, start + s.w - 1.0, back + 1.0, f - 1.0, top + 0.4, top + 4.0, pal.roofs[s.ri]);
+    crate::oldtrade::roof_edge(b, fr, pal, s, wall_material(s), wall_colour(pal, s), 19.0);
+    let green = pal.hex(0x66827c);
+    let was = crate::oldtrade::weather(b, MAT_CONCRETE, top - 160.0);
+    // (the band, past the glass end)
+    fr.cuboid(b, start + s.w, start + s.w + 14.0, back - 8.0, f + 8.0, top - 12.0, top - 6.0, green);
+    let end = if crate::upkeep::left(pal) { 130.0 } else { 86.8 };
+    fr.cuboid(b, start + CELL * 17.0, start + s.w - end, f, f + 8.0, top - 12.0, top - 6.0, green);
+    fr.cuboid(b, start + s.w - 86.0, start + s.w, f, f + 8.0, top - 12.0, top - 6.0, green.scaled(0.9));
+    fr.cuboid(b, start + DOORS - 54.0, start + DOORS + 54.0, f + 8.6, f + 11.0, top - 6.0, top + 24.0, pal.hex(0x5c7874));
+    b.grain = was;
+    b.mat = MAT_PLAIN;
+    for u in [-44.0, 42.0] {
+        fr.cuboid(b, start + DOORS + u - 1.0, start + DOORS + u + 1.0, f, f + 8.6, top + 2.0, top + 4.0, pal.hex(0x4a443d));
+    }
+    let origin = fr.at(start + DOORS, f + 11.8, top + 9.0);
+    let n = (fr.at(start + DOORS, f + 12.8, top + 9.0) - origin).normalized();
+    crate::oldtrade::worn_word(b, pal, s, origin, n, &PAROM, 20.0, pal.hex(0xbdb69f));
+    if near {
+        let walls = crate::walls::Walls::of(fr, s);
+        crate::oldtrade::pipe(b, &walls, pal, 0, start + 9.0, s.base, top - 2.0);
+        crate::oldtrade::pipe(b, &walls, pal, 1, start + s.w - 9.0, s.base, top - 2.0);
+        crate::oldtrade::meter(b, &walls, pal, 0, start + DOORS - 44.0, s.base + GROUND_UP + 38.0);
+        crate::oldtrade::posters(b, &walls, pal, s, 0, start + DOORS + 44.0, s.base + GROUND_UP + 30.0);
+        crate::oldtrade::patch(b, &walls, pal, 1, start + DOORS - 90.0, s.base + GROUND_UP + 12.0);
+    }
+    b.mat = MAT_PLAIN;
 }
 
 pub fn collision(_s: &HouseSpec, _obs: &mut Vec<Obstacle>) {}

@@ -63,13 +63,14 @@ const PROWL_ON: f64 = 0.8; // each time so much farther round it (radians),
 const PROWL_FAR: f64 = 700.0;
 const HUNT_SPARE: f64 = 2.0; // whom the director sends knows where the player is for as long as the way takes, and so many seconds more,
 const HUNT_MOST: f64 = 26.0; // but no longer than that
-const BROKEN_HEALTH: f64 = 25.0; // for breaking one
+pub(crate) const BROKEN_HEALTH: f64 = 25.0; // for breaking one
 const PACK_AFTER: f64 = 2200.0;
 const BRUTE_EVERY: u32 = 3; // bands
 const BRUTE_HUNT: f64 = 6.0; // seconds more than the others
 const BRUTE_DROPS: [(item::ItemId, item::ItemId, u16); 3] = [(item::SHOTGUN, item::SHELLS, 12), (item::SMG, item::AMMO_9, 60), (item::GARAND, item::AMMO_308, 24)];
 const HORDE_EVERY: u32 = 4; // the last of so many bands, by day
 const HORDE_NIGHT_WAIT: f64 = 0.35; // times the wait, until the one of the night
+pub(crate) const AFTER_SIEGE: f64 = 45.0; // seconds without anybody new after a siege that was held (as long as a lull of one)
 const HORDE_DUE: f64 = 30.0; // seconds of dark after which that one waits for no calm,
 const HORDE_BUSY: usize = 3; // unless more than this many are after the player already
 
@@ -90,6 +91,7 @@ pub struct Director {
     dark: f64,               // seconds this night has lasted
     pub opened: bool,        // the first morning's walkers have had their turn
     called: bool,            // by the console
+    pub rest: f64,           // seconds in which nobody new is sent
     brute: bool,             // one is to come with the band that is coming
     pub brutes: Vec<u32>,    // those that have come and are up
     pub fallen_brutes: u32,
@@ -104,7 +106,7 @@ pub struct Director {
 
 impl Director {
     pub fn new(seed: u32) -> Director {
-        Director { on: true, calm: 0.0, prowl: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, called: false, brute: false, brutes: Vec::new(), fallen_brutes: 0, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
+        Director { on: true, calm: 0.0, prowl: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, called: false, rest: 0.0, brute: false, brutes: Vec::new(), fallen_brutes: 0, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
     }
 }
 
@@ -143,6 +145,17 @@ impl Survival {
         }
         if self.director.coming > 0 {
             self.band_arrives(s, world, driving);
+            return;
+        }
+        // a siege has no bands on top of it
+        if self.course.is_some() && !self.director.called {
+            self.director.calm = 0.0;
+            return;
+        }
+        // and who has held out one has a moment
+        self.director.rest = (self.director.rest - s.dt).max(0.0);
+        if self.director.rest > 0.0 && !self.director.called {
+            self.director.calm = 0.0;
             return;
         }
         let near = if driving { CAR_AFTER } else { AFTER };
@@ -304,18 +317,23 @@ impl Survival {
         }
         if self.director.felled * 3 >= self.director.size * 2 {
             self.director.members.clear();
-            self.needs.stamina = survival::needs::MAX;
-            self.needs.health = (self.needs.health + BROKEN_HEALTH).min(survival::needs::MAX);
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             let felled = self.director.felled as f64;
             self.event(EventKind::HordeBroken, x, y, z, felled);
-            let free = match self.drops.lying {
-                Some(c) => c.open,
-                None => true,
-            };
-            if free {
-                self.send_crate(world);
-            }
+            self.thanks(world, BROKEN_HEALTH);
+        }
+    }
+
+    // What breaking a horde, or coming through a siege, gives: breath, so much health, and a supply crate if none lies unopened.
+    pub(crate) fn thanks(&mut self, world: &World, health: f64) {
+        self.needs.stamina = survival::needs::MAX;
+        self.needs.health = (self.needs.health + health).min(survival::needs::MAX);
+        let free = match self.drops.lying {
+            Some(c) => c.open,
+            None => true,
+        };
+        if free {
+            self.send_crate(world);
         }
     }
 

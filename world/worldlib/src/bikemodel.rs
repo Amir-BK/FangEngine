@@ -3,7 +3,8 @@
 // the right, and made in renderer units (100 game units of 3 m: a third). Bones move what moves: the wheels, the fork with the
 // handlebar, the cranks and the pedals. The far mesh is the same bicycle in flat strips, under 150 triangles.
 
-use fang::batch::{MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::MAT_PLAIN;
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{cos, sin, Mat4, Vec3, TWO_PI};
 use fang::skin::SkinMesh;
@@ -197,37 +198,38 @@ impl Make {
             }
             return;
         }
-        const N: usize = 18;
+        const N: usize = 24;
         for side in [-1.0, 1.0] {
-            self.ring(bone, cx, cy, 0.022 * side, 0.305, WHEEL_R, N, tyre, side);
-            self.ring(bone, cx, cy, 0.016 * side, 0.28, 0.305, N, rim, side);
+            self.ring(bone, cx, cy, 0.022 * side, 0.306, 0.328, N, tyre, side);
+            self.ring(bone, cx, cy, 0.017 * side, 0.328, WHEEL_R, N, tyre, side);
+            self.ring(bone, cx, cy, 0.016 * side, 0.282, 0.306, N, rim, side);
         }
-        self.band(bone, cx, cy, WHEEL_R, 0.022, 0.0, TWO_PI, N, tyre, false);
-        // spokes, thin and flat, from the hub's two sides in turn
-        for k in 0..10 {
-            let a = (k as f32) * (TWO_PI / 10.0);
+        self.band(bone, cx, cy, WHEEL_R, 0.017, 0.0, TWO_PI, N, tyre, false);
+        // slender spokes from the hub's two sides in turn
+        for k in 0..12 {
+            let a = (k as f32) * (TWO_PI / 12.0);
             let z = if k % 2 == 0 { 0.025 } else { -0.025 };
             let (c, s) = (cos(a), sin(a));
-            let w = 0.004;
+            let w = 0.003;
             let p = |r: f32, side: f32, z: f32| at(cx + r * c - side * w * s, cy + r * s + side * w * c, z);
             self.flat(bone, p(0.02, -1.0, z), p(0.02, 1.0, z), p(0.285, 1.0, 0.0), p(0.285, -1.0, 0.0), rim);
         }
-        self.tube(bone, (cx, cy, -0.05), (cx, cy, 0.05), 0.022, rim);
+        self.tube(bone, (cx, cy, -0.05), (cx, cy, 0.05), 0.020, rim);
     }
 }
 
 fn paint_of(kind: u8, paint: u8) -> Color {
     let c = match paint {
-        0 => (168, 42, 36),
-        1 => (36, 78, 140),
-        2 => (48, 110, 70),
-        3 => (38, 40, 44),
-        4 => (206, 160, 34),
-        _ => (212, 204, 180),
+        0 => (116, 44, 42),
+        1 => (48, 70, 98),
+        2 => (46, 78, 60),
+        3 => (40, 42, 46),
+        4 => (154, 132, 82),
+        _ => (176, 170, 154),
     };
     if kind == RUSTY {
         // what is left of the paint, gone brown
-        return Color::rgb(((c.0 as u32 + 2 * 122) / 3) as u8, ((c.1 as u32 + 2 * 72) / 3) as u8, ((c.2 as u32 + 2 * 46) / 3) as u8);
+        return Color::rgb(((c.0 as u32 + 2 * 104) / 3) as u8, ((c.1 as u32 + 2 * 66) / 3) as u8, ((c.2 as u32 + 2 * 44) / 3) as u8);
     }
     Color::rgb(c.0 as u8, c.1 as u8, c.2 as u8)
 }
@@ -284,7 +286,14 @@ pub fn bike_mesh(kind: u8, paint: u8, far: bool) -> SkinMesh {
         for z in [-1.0, 1.0] {
             k.tube(FORK, p(bar, 0.17 * z), (GRIP.0, GRIP.1, GRIP.2 * z), 0.013, chrome);
             k.tube(FORK, (GRIP.0 + 0.015, GRIP.1, (GRIP.2 - 0.03) * z), (GRIP.0 - 0.02, GRIP.1, (GRIP.2 + 0.035) * z), 0.02, black);
+            // brake lever
+            k.tube(FORK, (GRIP.0 + 0.03, GRIP.1 - 0.01, (GRIP.2 - 0.06) * z), (GRIP.0 + 0.06, GRIP.1 - 0.02, (GRIP.2 - 0.01) * z), 0.005, chrome);
         }
+        // vintage round front headlamp mounted at the fork crown
+        k.m.mat = MAT_ENAMEL;
+        k.tube(FORK, (HEAD_FOOT.0 + 0.04, HEAD_FOOT.1 + 0.05, 0.0), (HEAD_FOOT.0 + 0.11, HEAD_FOOT.1 + 0.06, 0.0), 0.034, chrome);
+        k.m.mat = MAT_PLAIN;
+        k.tube(FORK, (HEAD_FOOT.0 + 0.105, HEAD_FOOT.1 + 0.06, 0.0), (HEAD_FOOT.0 + 0.12, HEAD_FOOT.1 + 0.06, 0.0), 0.030, Color::rgb(220, 214, 186));
     }
     // the saddle and its post
     if !far {
@@ -293,8 +302,26 @@ pub fn bike_mesh(kind: u8, paint: u8, far: bool) -> SkinMesh {
     if far {
         k.flat(FRAME, at(SADDLE.0 - 0.12, SADDLE.1 - 0.04, 0.0), at(SADDLE.0 + 0.11, SADDLE.1 - 0.03, 0.0), at(SADDLE.0 + 0.11, SADDLE.1, 0.0), at(SADDLE.0 - 0.12, SADDLE.1, 0.0), leather);
     } else {
-        k.solid(FRAME, (SADDLE.0 - 0.11, SADDLE.1 - 0.045, -0.07), (SADDLE.0 + 0.02, SADDLE.1, 0.07), leather);
-        k.solid(FRAME, (SADDLE.0 + 0.02, SADDLE.1 - 0.035, -0.028), (SADDLE.0 + 0.13, SADDLE.1 - 0.005, 0.028), leather);
+        // sculpted tapered saddle with twin metal rails beneath
+        k.tube(FRAME, (SADDLE.0 - 0.08, SADDLE.1 - 0.045, -0.024), (SADDLE.0 + 0.07, SADDLE.1 - 0.032, -0.014), 0.005, chrome);
+        k.tube(FRAME, (SADDLE.0 - 0.08, SADDLE.1 - 0.045, 0.024), (SADDLE.0 + 0.07, SADDLE.1 - 0.032, 0.014), 0.005, chrome);
+        let y_b = SADDLE.1;
+        let p_bl = at(SADDLE.0 - 0.11, y_b, -0.072);
+        let p_br = at(SADDLE.0 - 0.11, y_b, 0.072);
+        let p_ml = at(SADDLE.0 + 0.01, y_b - 0.006, -0.046);
+        let p_mr = at(SADDLE.0 + 0.01, y_b - 0.006, 0.046);
+        let p_fl = at(SADDLE.0 + 0.13, y_b - 0.004, -0.018);
+        let p_fr = at(SADDLE.0 + 0.13, y_b - 0.004, 0.018);
+        let d = Vec3::new(0.0, -0.026 * S, 0.0);
+        let inside = at(SADDLE.0, y_b - 0.02, 0.0);
+        k.quad(FRAME, p_bl, p_br, p_mr, p_ml, inside, leather);
+        k.quad(FRAME, p_ml, p_mr, p_fr, p_fl, inside, leather);
+        k.quad(FRAME, p_bl + d, p_br + d, p_br, p_bl, inside, leather);
+        k.quad(FRAME, p_bl + d, p_ml + d, p_ml, p_bl, inside, leather);
+        k.quad(FRAME, p_br + d, p_mr + d, p_mr, p_br, inside, leather);
+        k.quad(FRAME, p_ml + d, p_fl + d, p_fl, p_ml, inside, leather);
+        k.quad(FRAME, p_mr + d, p_fr + d, p_fr, p_mr, inside, leather);
+        k.quad(FRAME, p_fl + d, p_fr + d, p_fr, p_fl, inside, leather);
     }
     // the cranks, the chain wheel and the chain, the pedals
     if !far {
@@ -334,30 +361,52 @@ pub fn bike_mesh(kind: u8, paint: u8, far: bool) -> SkinMesh {
                 k.tube(FRAME, (x, top, -0.075), (x, top, 0.075), 0.008, black);
             }
             k.tube(FRAME, (-0.34, top, 0.0), p(SEAT_TOP, 0.0), 0.008, black);
+            // red rear reflector on rack & slender chain guard
+            k.solid(FRAME, (-0.74, top - 0.02, -0.026), (-0.72, top + 0.02, 0.026), Color::rgb(168, 32, 30));
+            k.m.mat = MAT_ENAMEL;
+            k.flat(FRAME, at(BB.0, BB.1 + 0.10, 0.058), at(-AXLE, WHEEL_R + 0.05, 0.058), at(-AXLE, WHEEL_R - 0.01, 0.058), at(BB.0, BB.1 + 0.01, 0.058), col);
         }
     }
     if kind == BASKET {
-        // on the fork, before the handlebar: wider at the top
+        // open slatted wire/wicker basket on twin fork stays
         k.m.mat = MAT_PLAIN;
-        let wicker = Color::rgb(160, 120, 66);
-        let dark = Color::rgb(116, 84, 46);
-        let (x0, x1, y0, y1) = (0.43, 0.67, 0.80, 1.02);
+        let wicker = Color::rgb(128, 96, 56);
+        let dark = Color::rgb(72, 54, 34);
+        let (x0, x1, y0, y1) = (0.43, 0.66, 0.80, 1.02);
         let c = |x: f32, y: f32, z: f32| at(x, y, z);
-        let (b0, b1, t0, t1) = (0.11, 0.11, 0.17, 0.17);
+        let (b0, b1, t0, t1) = (0.11, 0.11, 0.165, 0.165);
         if far {
             k.flat(FORK, c(x0, y0, 0.0), c(x1, y0, 0.0), c(x1 + 0.02, y1, 0.0), c(x0 - 0.02, y1, 0.0), wicker);
             k.flat(FORK, c(x1, y0, -b1), c(x1, y0, b1), c(x1 + 0.02, y1, t1), c(x1 + 0.02, y1, -t1), wicker);
         } else {
+            // solid dark tray floor
             k.flat(FORK, c(x0, y0, -b0), c(x1, y0, -b1), c(x1, y0, b1), c(x0, y0, b0), dark);
-            k.flat(FORK, c(x0, y0, -b0), c(x0, y0, b0), c(x0 - 0.02, y1, t0), c(x0 - 0.02, y1, -t0), wicker);
-            k.flat(FORK, c(x1, y0, -b1), c(x1, y0, b1), c(x1 + 0.02, y1, t1), c(x1 + 0.02, y1, -t1), wicker);
-            for z in [-1.0, 1.0] {
-                k.flat(FORK, c(x0, y0, b0 * z), c(x1, y0, b1 * z), c(x1 + 0.02, y1, t1 * z), c(x0 - 0.02, y1, t0 * z), wicker);
-                k.tube(FORK, (x0 - 0.02, y1, t0 * z), (x1 + 0.02, y1, t1 * z), 0.012, dark);
+            // 4 corner posts
+            for z in [-1.0f32, 1.0] {
+                k.tube(FORK, (x0, y0, b0 * z), (x0 - 0.02, y1, t0 * z), 0.009, dark);
+                k.tube(FORK, (x1, y0, b1 * z), (x1 + 0.02, y1, t1 * z), 0.009, dark);
             }
-            k.tube(FORK, (x0 - 0.02, y1, -t0), (x0 - 0.02, y1, t0), 0.012, dark);
-            k.tube(FORK, (x1 + 0.02, y1, -t1), (x1 + 0.02, y1, t1), 0.012, dark);
-            k.tube(FORK, (x0, y0, 0.0), p(HEAD_TOP, 0.0), 0.009, black);
+            // open horizontal weave slats (3 bands with gaps so you can see through)
+            for s in [0.28f32, 0.60, 0.96] {
+                let yy = y0 + (y1 - y0) * s;
+                let xa = x0 - 0.02 * s;
+                let xb = x1 + 0.02 * s;
+                let zz = b0 + (t0 - b0) * s;
+                let r = if s > 0.9 { 0.011 } else { 0.007 };
+                let col_r = if s > 0.9 { dark } else { wicker };
+                k.tube(FORK, (xa, yy, -zz), (xa, yy, zz), r, col_r);
+                k.tube(FORK, (xb, yy, -zz), (xb, yy, zz), r, col_r);
+                k.tube(FORK, (xa, yy, -zz), (xb, yy, -zz), r, col_r);
+                k.tube(FORK, (xa, yy, zz), (xb, yy, zz), r, col_r);
+            }
+            // twin angled support struts down to the front axle & top mount bracket
+            k.tube(FORK, (x0, y0, 0.0), p(HEAD_TOP, 0.0), 0.008, black);
+            for z in [-1.0f32, 1.0] {
+                k.tube(FORK, (x0 + 0.08, y0, b0 * 0.6 * z), (AXLE, WHEEL_R, 0.05 * z), 0.006, black);
+            }
+            // slender chain guard on basket bikes too
+            k.m.mat = MAT_ENAMEL;
+            k.flat(FRAME, at(BB.0, BB.1 + 0.10, 0.058), at(-AXLE, WHEEL_R + 0.05, 0.058), at(-AXLE, WHEEL_R - 0.01, 0.058), at(BB.0, BB.1 + 0.01, 0.058), col);
         }
     }
     if rusty && !far {

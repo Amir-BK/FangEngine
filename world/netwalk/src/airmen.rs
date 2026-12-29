@@ -235,6 +235,40 @@ fn ground(g: &mut Gang, check: &mut Check, an2: Home) {
     check.line(out && stood, "and out: it stands there for all, with nobody in it");
 }
 
+// How fast `k` is told that the engine of the aircraft turns (255 at the most); the last that was told.
+fn turns(g: &Gang, k: usize, id: u32) -> Option<u8> {
+    g.all[k].rolls.get(&id).map(|(r, _)| r.steer)
+}
+
+// The engine starts with the lever, not with who gets in; left with it going, the aircraft runs down for all, and who gets in meanwhile
+// finds it as it turns and starts it again.
+fn engine(g: &mut Gang, check: &mut Check, an2: Home) {
+    let first = g.board(PILOT, an2, AN2);
+    g.run(2.0);
+    let cold = turns(g, STAYS, AN2);
+    check.line(first && cold == Some(0), &format!("one gets in and presses nothing: the engine stands ({:?})", cold));
+    g.press(PILOT, 128, 128, MORE, 0.7);
+    g.press(PILOT, 128, 128, LESS | BRAKE, 4.0);
+    let idles = turns(g, STAYS, AN2).unwrap_or(0);
+    let out = g.leave(PILOT);
+    g.run(1.5);
+    let later = turns(g, STAYS, AN2).unwrap_or(0);
+    let empty = seats(g, STAYS, AN2).is_empty();
+    check.line(out && empty && later > 0 && later < idles, &format!("the lever starts it, and left with it going it runs down, for one who looks on: {} and, 1.5 s after, {}", idles, later));
+    let again = g.board(SECOND, an2, AN2);
+    g.run(0.3);
+    let found = turns(g, STAYS, AN2).unwrap_or(0);
+    check.line(again && g.all[SECOND].place == 0 && found > 0 && found <= later, &format!("another gets in meanwhile, at the stick, and it turns on as it did: {}", found));
+    g.press(SECOND, 128, 128, MORE, 0.7);
+    g.press(SECOND, 128, 128, LESS | BRAKE, 3.0);
+    let picks_up = turns(g, STAYS, AN2).unwrap_or(0);
+    let out = g.leave(SECOND);
+    let since = g.now();
+    let stood = g.until(20.0, |g| g.all[STAYS].stands.get(&AN2).map_or(false, |t| t.how == STANDS));
+    let took = g.now() - since;
+    check.line(picks_up > found && out && stood && took > 4.0, &format!("starts it again ({}), and out: {:.1} s later it has run down and stands", picks_up, took));
+}
+
 // Off the ground from the end of the runway, four aboard: full lever, and after 20 s the nose held a little up, so that it climbs. One goes
 // out too low, one pulls, and the pilot leaves it to the device after the aircraft is let be.
 fn an2(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, an2: Home) {
@@ -432,7 +466,7 @@ fn crash(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, heli: Ho
     g.run(1.0);
     let mut replay = Replay::new(g, FLIER, id);
     let from = g.all[FLIER].seq;
-    while g.all[FLIER].seq - from < 8 * STEPS as u32 && g.all[FLIER].id != 0 {
+    while g.all[FLIER].seq - from < 14 * STEPS as u32 && g.all[FLIER].id != 0 {
         stick(g, FLIER, 128, MORE);
         g.frame();
         replay.take(world, &g.all[FLIER]);
@@ -464,6 +498,7 @@ fn fly(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     check.line(g.arrive(1), "eight come: three beside an An-2 at the end of a runway, one who stays there, four beside a helicopter");
     g.run(1.0);
     ground(&mut g, &mut check, homes[0]);
+    engine(&mut g, &mut check, homes[0]);
     crash(&mut g, &mut world, &mut check, url, homes[1]);
     an2(&mut g, &mut world, &mut check, url, homes[0]);
     end(&check);
@@ -480,7 +515,7 @@ fn keep(stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
     check.line(g.arrive(1), "five come: two beside an An-2, one who stays there, two beside a helicopter");
     g.run(1.0);
     let in_plane = g.board(PILOT, homes[0], AN2);
-    g.press(PILOT, 128, 128, MORE, 3.0);
+    g.press(PILOT, 128, 128, MORE, 6.5);
     g.press(PILOT, 128, 128, LESS | BRAKE, 8.0);
     g.press(PILOT, 128, 128, BRAKE, 2.0);
     let left = g.leave(PILOT);

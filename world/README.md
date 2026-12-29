@@ -1,8 +1,8 @@
 # The world
 
 The game made with Fang: an endless procedural world to walk, drive, fly and survive in. The engine is `fang/`, `fangvk/`, `fangsound/`,
-`fangsynth/` and `rattlib/`, and never uses anything from here (`tools/check-engine.sh` checks that). What the world does, its switches and
-how to run it are in the [main README](../README.md); the designs are in [docs/design](../docs/design).
+`fangsynth/` and `rattlib/`, and never uses anything from here (`tools/check-engine.sh` checks that). What the world does, its keys, its switches and
+how to run it are in [the guide](GUIDE.md); the designs are in [docs/design](../docs/design).
 
 Each folder is one crate, built by name with the scripts in `tools/` (`bash tools/wsl.sh EXAMPLES=walkcheck tools/build-rustc.sh`). A program
 that uses a crate from here belongs here too, not in `examples/`.
@@ -25,6 +25,8 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `worldvk` | the world on Vulkan, in a window or offscreen: the one to play |
 | `flightview` | the An-2 alone over a flat field |
 | `furnishview` | pictures of furnished floors of any kind of building, and of single pieces |
+| `roomview` | where to stand to see houses and each of their rooms; `tools/room-sheet.sh` takes the pictures |
+| `itemview` | pictures of the things that lie about, and as they were; `tools/item-sheet.sh` runs it |
 | `boatview` | pictures of the two boats from several sides |
 | `posecheck` | the poses of the hands: checks every weapon at every pace and way of looking, and draws sheets of them (`tools/pose-sheet.sh`) |
 | `worldserver` | the multiplayer server, plain Rattle, proved ([README](worldserver/README.md)) |
@@ -38,11 +40,13 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `flightcheck` `aircheck` | the flight model; the aeroplane in the world |
 | `survivalcheck` | the survival game, played from a script |
 | `editcheck` | the world's edit files |
+| `stagecheck` | scenes ([docs/design/scenes.md](../docs/design/scenes.md)); the scenes themselves are in `scenes/` |
 | `carcheck` `walkcheck` | driving, and a shared world's vehicles and aircraft as a client shows them; walking through houses |
 | `bikecheck` | the bicycles |
 | `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |
 | `housecheck` `furnishcheck` | house plans; furniture |
 | `roomcheck` | the rooms of every kind of building as a visitor finds them: windows clear, no floor shut off, all in reach |
+| `cluttercheck` | what was left behind in the rooms: out of doorways, stairs, windows, furniture and loot, and inside its budget |
 | `planecheck` | no two faces that look different share a plane: furniture, rooms, roads |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
 | `namecheck` | the names of towns and their signs, the same from both compilers |

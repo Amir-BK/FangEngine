@@ -243,6 +243,17 @@ pub fn ballistics_told() -> Option<bool> {
     None
 }
 
+// FANG_WEATHER, or `auto` where the full game has its weather: not with FANG_PLAIN=1, and not on a tape that does not say so (one from before).
+pub fn weather() -> Option<String> {
+    if let Ok(v) = std::env::var("FANG_WEATHER") {
+        return Some(v.trim().to_string());
+    }
+    if env_is_one("FANG_PLAIN") || std::env::var("FANG_TAPE_PLAY").is_ok() {
+        return None;
+    }
+    Some(crate::weather::AUTO.to_string())
+}
+
 // Whether blueprints build, where the setting has no say: FANG_BLUEPRINT_BUILD=0|1.
 pub fn blueprints_told() -> Option<bool> {
     std::env::var("FANG_BLUEPRINT_BUILD").ok().and_then(|v| parse_bool(&v))
@@ -651,6 +662,16 @@ impl Settings {
                     self.outfit.skin = n;
                     self.outfit = self.outfit.clamped();
                 }
+            } else if key == "outfit_body" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.body = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_beard" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.beard = n;
+                    self.outfit = self.outfit.clamped();
+                }
             }
         }
     }
@@ -693,6 +714,8 @@ impl Settings {
             format!("outfit_hair={}", self.outfit.hair),
             format!("outfit_hair_color={}", self.outfit.hair_color),
             format!("outfit_skin={}", self.outfit.skin),
+            format!("outfit_body={}", self.outfit.body),
+            format!("outfit_beard={}", self.outfit.beard),
         ]
     }
 

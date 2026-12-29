@@ -62,7 +62,7 @@ pub(crate) struct Place {
     cut: Cut,
     pub(crate) z: f64,
     pub(crate) inside: (f64, f64, f32),
-    outside: (f64, f64, f32),
+    pub(crate) outside: (f64, f64, f32),
 }
 
 fn place_of(spec: &HouseSpec, q: &Cut, z: f64) -> Place {
@@ -642,6 +642,55 @@ fn doors(c: &mut Check) -> Option<Place> {
     one
 }
 
+// Where a door was beaten down, B closes the doorway as T closes a hole: nailers, planks, metal.
+fn doorway(c: &mut Check, p: &Place) {
+    let mut g = start(HARDCORE);
+    calm(&mut g, 0, 60);
+    let at = match door_at(&g, p) {
+        Some(at) => at,
+        None => return c.line(false, "the door is there again"),
+    };
+    close(&mut g, p, true);
+    let shutters = g.world.doors.forts.len();
+    g.world.set_door(at, false);
+    stand(&mut g, p.inside, p.z);
+    give(&mut g, 2, 6, 2, 0);
+    calm(&mut g, 0, 2);
+    let shut_one = survival(&g).fort_doorway_prompt().is_none();
+    g.world.hit_door(at, 1.0e9);
+    calm(&mut g, 0, 2);
+    let open = way_in(&mut g, p, 20.0).0;
+    // with nothing at hand there is nothing for B to do
+    stand(&mut g, p.inside, p.z);
+    give(&mut g, 0, 0, 0, 0);
+    calm(&mut g, 0, 2);
+    let bare = survival(&g).fort_doorway_prompt().is_none();
+    press(&mut g, KEY_B);
+    let bare = bare && g.world.doors.forts.len() == shutters;
+    give(&mut g, 2, 6, 2, 0);
+    calm(&mut g, 0, 2);
+    let before = counts(&g);
+    let asked = survival(&g).fort_doorway_prompt();
+    c.line(shut_one && bare && asked.as_deref() == Some("Hold B: board up the doorway") && survival(&g).fort.spot.map(|o| o.kind) == Some(PATCH), "where a door was beaten down B boards up the doorway, with boards and nails at hand");
+    // the frame and the planks in one go, and the metal with the next
+    alone(&mut g, KEY_B, 190);
+    alone(&mut g, 0, 2);
+    let piece = |g: &Game| g.world.doors.forts.iter().find(|f| f.kind == PATCH).map(|f| (f.stage, f.hp));
+    let two = piece(&g).map(|f| f.0);
+    let more = survival(&g).fort_doorway_prompt();
+    alone(&mut g, KEY_B, 190);
+    alone(&mut g, 0, 2);
+    let three = piece(&g);
+    let done = two == Some(2) && more.is_some() && three == Some((3, structure::strength(PATCH, 3))) && counts(&g) == before && survival(&g).fort_doorway_prompt().is_none();
+    c.line(done && shut(&g, p, 0.5) && (g.world.door_bears_all(at) - structure::strength(PATCH, 3)).abs() < 1.0e-6, &format!("it holds nailers, planks and metal then, as many blows as a patch ({:?}), and stops sight", three));
+    let mut h = start(HARDCORE);
+    let took = h.take_kept(&g.kept());
+    c.line(took > 0 && h.world.doors.forts.iter().any(|f| f.kind == PATCH && f.cut.door && f.stage == 3), "it is there in the next session");
+    let (whole, blows) = way_in(&mut g, p, 200.0);
+    println!("      a walker comes through the open doorway in {:.1} s, through the boards in it in {:.1} s and {} blows", open.unwrap_or(0.0), whole.unwrap_or(-1.0), blows);
+    c.line(open.is_some() && whole.map_or(false, |t| t > open.unwrap_or(0.0) + 8.0) && blows > 5 && piece(&g).is_none(), "a zombie has to break that down first, and does");
+}
+
 // Somebody of that kind on one side of a window, the player on the other. The doors and the other windows are shut for good.
 fn before_window(p: &Place, kind: foe::FoeKind, inside: bool, many: usize) -> Game {
     let mut g = start(HARDCORE);
@@ -834,7 +883,7 @@ fn axes(c: &mut Check, p: &Place) {
     survival_mut(&mut g).loot.ground.clear();
     let i = g.world.doors.forts.len() - 1;
     let f = g.world.doors.forts[i];
-    g.world.doors.holes.push(worldlib::breakwall::WallHole { lot_x: f.lot_x, lot_y: f.lot_y, cut: f.cut, left: 0.0 });
+    g.world.doors.push_hole(worldlib::breakwall::WallHole { lot_x: f.lot_x, lot_y: f.lot_y, cut: f.cut, left: 0.0 });
     let s = g.survival.as_mut().unwrap();
     s.forts_fall(&mut g.world);
     c.line(g.world.doors.forts.is_empty() && count(&g, item::WOOD) == 3 && count(&g, item::NAILS) == 6, "with the window gone its boards lie on the floor, all of them");
@@ -966,6 +1015,7 @@ pub fn run(c: &mut Check) {
         }
     };
     feeding(c, &window);
+    doorway(c, &door);
     let mut g = start(HARDCORE);
     calm(&mut g, 0, 60);
     let mut places = openings(&g, false, 6);

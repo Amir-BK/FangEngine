@@ -48,7 +48,7 @@ pub const CRASH_POINTS: [Vec3; 14] = [
 pub const CRASH_KIND: [u8; 14] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 2, 2];
 
 // The overall extent of the model in its own frame (level attitude, wheels loaded as at rest): min and max corners.
-pub const BOUNDS_MIN: Vec3 = Vec3 { x: -9.1, y: -2.2, z: -5.4 };
-pub const BOUNDS_MAX: Vec3 = Vec3 { x: 9.1, y: 2.7, z: 6.65 };
+pub const BOUNDS_MIN: Vec3 = Vec3 { x: -9.2, y: -2.2, z: -5.4 };
+pub const BOUNDS_MAX: Vec3 = Vec3 { x: 9.2, y: 2.7, z: 6.65 };
 // Radius of a sphere about the origin that contains the model.
 pub const BOUNDING_RADIUS: f32 = 9.6;

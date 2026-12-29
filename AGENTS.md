@@ -60,6 +60,7 @@ things up in its docs instead of guessing.
 | NPCs and bots: their checks; what a level is worth, by duels, bands, last one standing (`docs/design/npcs.md`) | `bash tools/wsl.sh tools/check-npcs.sh --rustc`; `bash tools/npc-arena.sh duels` (`--help`); after a change to what they do all day `MINUTES=60 bash tools/npc-arena.sh soak foot 3` | 1 min; 2 s; 30 s |
 | Faces that would flicker: two that look different in one plane, in furniture, rooms, roads, the towns from outside, the cable car and the island's other places | `bash tools/wsl.sh tools/check-planes.sh` (`list`: every pair, with its place) | 40 s |
 | Places to land away from the airfields, and wood left between them | `bash tools/wsl.sh tools/check-open.sh` | 80 s |
+| A film of a scene: units with orders, a camera with a focal length (`docs/design/scenes.md`); its check | `SHEET=1 bash tools/film.sh FILE.scene` (a quick look; `--help`), without `SHEET=1` the film with sound; `bash tools/wsl.sh tools/check-stage.sh` | 25 s, 2 to 3 min; 1 min |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |
 | A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |
@@ -79,7 +80,8 @@ things up in its docs instead of guessing.
 - After changing `world/wire` run `bash tools/strip.sh`: it writes `world/wire_rs`, the same without contracts, for the clients. Never edit that.
 - After changing a shader run `bash tools/wsl.sh tools/shaders.sh`; it regenerates `fangvk/src/spv.rs`. Never edit or hand-merge
   that file. The browser's shaders are made from the same sources: `bash tools/wsl.sh tools/shaders-web.sh` regenerates
-  `web/shaders.mjs` and `fangvk/src/spv_web.rs` (`build-web.sh` says when it is due).
+  `web/shaders.mjs` and `fangvk/src/spv_web.rs`. The builds refuse such a file when it is not what the shaders give. Where both sides of
+  a merge changed a shader git stops at them: settle the shaders themselves, run both scripts in this order, and `git add` what they wrote.
 
 ## What to check, and when
 
@@ -137,8 +139,9 @@ device, an algorithm), look for a good open source Rust library and adapt the pa
 
 A program or library that uses a crate of the world goes in `world/`, anything else that shows the engine in `examples/`. Scripts find both by name
 (`tools/crates.sh`). `tools/check-engine.sh` (Linux) fails when one is in the wrong place or a file still names an old path.
+What can be used outside the game, and what needs Vulkan: `docs/design/plugins.md`. Change its row when you take a part out or tie one down.
 
 ## Files several slices touch
 
-`world/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
+`world/worldvk/src/main.rs`, `world/GUIDE.md` (what a player can press or switch) and `fangvk/README.md` are edited by most slices. Keep your change there small and
 local (one block, one paragraph), so that merges stay mechanical.

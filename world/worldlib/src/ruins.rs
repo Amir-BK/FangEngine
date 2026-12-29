@@ -3,6 +3,7 @@
 // over, with the stubs of its walls in the way. Whom it falls on is survive_collapse.rs; the numbers are survival::collapse. With none down every
 // question is answered at once and nothing in the world is other than it was.
 
+use survival::blaze;
 use survival::collapse;
 use survival::item::ItemId;
 use worldgen::edits::{self, chunk_of, Edits};
@@ -13,6 +14,7 @@ use worldgen::terrain::Ctx;
 use crate::collide;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, PlanSlot, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
+use crate::roofs::RoofHole;
 use crate::things;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
@@ -22,7 +24,7 @@ pub const FALLS: u8 = 0; // it has given way, and nobody has been told
 pub const HEARD: u8 = 1; // it is on its way down
 pub const LANDED: u8 = 2; // it is down, and whom it hit has been hit
 
-const PULL: f64 = 327.0; // units a second faster in each: 9.81 m/s2
+pub(crate) const PULL: f64 = 327.0; // units a second faster in each: 9.81 m/s2
 pub(crate) const SKIRT: f64 = 0.8; // the rubble runs out so steeply round the walls, down to the ground
 const RUNS_OUT: f64 = 130.0; // and no farther than this
 const RISES: f64 = 0.3; // the heap begins to grow at this part of the fall
@@ -40,7 +42,9 @@ pub struct Ruin {
     pub back: Vec<(ItemId, u16)>, // what comes back of all that the player had made it fast with (survive_collapse.rs)
     pub age: f64,        // seconds since it gave way
     pub told: u8,        // FALLS, HEARD or LANDED: what survive_collapse.rs has made of it
-    pub holes: Vec<Cut>, // the pieces of its walls that were out by then, for the picture of its fall
+    pub holes: Vec<Cut>, // the pieces of its walls that were out by then, for the picture of its fall,
+    pub roofs: Vec<RoofHole>, // and the holes in its roof
+    pub burnt: f64,      // how much of it was burnt then, 0 to 1
     pub high: f64,       // the heap over its base
     pub seed: u32,
     pub own: (i32, i32), // the chunk that draws the house as it stood (of the lot's origin, or of the footprint's middle: town::houses)
@@ -269,9 +273,10 @@ impl Ruins {
     }
 }
 
-// What a house's outer walls are made of; None: no blow breaks them, and it never comes down.
+// What a house's outer walls are made of; None: it never comes down.
 pub fn stuff_of(s: &HouseSpec) -> Option<u8> {
-    if worldgen::civic::fixed(s.civic) || worldgen::civic::park(s.civic) {
+    // (the hut over the bunker would bury whoever is down there: its walls break, but it stands)
+    if worldgen::civic::fixed(s.civic) || worldgen::civic::park(s.civic) || s.civic == worldgen::civic::BUNKER_SHED {
         return None;
     }
     crate::breakwall::outer_stuff(s)
@@ -343,8 +348,8 @@ impl World {
         }
     }
 
-    // The heap that house `s` would leave as it stands now, with the pieces broken out of its walls so far.
-    pub(crate) fn ruin_of(&mut self, s: &HouseSpec, stuff: u8) -> Ruin {
+    // The chunk that draws this house.
+    pub(crate) fn drawn_by(&mut self, s: &HouseSpec) -> (i32, i32) {
         let (x, y) = town::house_centre(s);
         let mut own = (chunk_of(x), chunk_of(y));
         for (spec, cx, cy) in things::house_specs_near(self, x, y, 2.0).iter() {
@@ -352,9 +357,17 @@ impl World {
                 own = (*cx, *cy);
             }
         }
+        own
+    }
+
+    // The heap that house `s` would leave as it stands now, with the pieces broken out of its walls so far.
+    pub(crate) fn ruin_of(&mut self, s: &HouseSpec, stuff: u8) -> Ruin {
+        let (x, y) = town::house_centre(s);
+        let own = self.drawn_by(s);
         let mut holes: Vec<Cut> = Vec::new();
-        for h in self.doors.holes.iter() {
-            if h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy {
+        for &(_k, idx) in self.doors.holes_for(s.lcx, s.lcy) {
+            let h = &self.doors.holes[idx];
+            if h.left <= 0.0 {
                 holes.push(h.cut);
             }
         }
@@ -373,7 +386,7 @@ impl World {
             foot = foot.min(ctx.ground(px, py));
         }
         let roof = town::far_rise(s);
-        Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: false, was: None, back: back, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32), own: own, bare: false }
+        Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: false, was: None, back: back, age: 0.0, told: FALLS, holes: holes, roofs: self.doors.roofs.iter().filter(|h| h.is_of(s)).copied().collect(), burnt: 0.0, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32), own: own, bare: false }
     }
 
     // The house comes down. It is a house gone from the edits from now on, and what is kept under its name goes (change_edits). `near`: where the player is.
@@ -386,8 +399,12 @@ impl World {
         if !self.may_raze(s) {
             return false;
         }
+        self.force_flush_edits();
         let mut e = self.own_edits();
         let mut r = self.ruin_of(s, stuff);
+        // (how much of it had burnt: its parts that are black, of so many as it has)
+        let rooms = (s.w / blaze::ROOM).round().max(1.0) * (s.d / blaze::ROOM).round().max(1.0) * s.storeys.max(1) as f64;
+        r.burnt = (self.doors.burnt.iter().filter(|b| b.lot_x == s.lcx && b.lot_y == s.lcy).count() as f64 / rooms).min(1.0);
         let (x, y) = (r.x, r.y);
         let own = r.own;
         if let Some(i) = housewalk::find_plan(&self.plans, s) {

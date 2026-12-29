@@ -193,7 +193,7 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 
 `tools\survive.cmd` has it. Everything is synthesised, with no recordings, so that the groans and guns can be judged before anybody looks for some.
 
-- **A sound that is played once** is a patch with a line `once SECONDS`. Three blocks serve it: `envelope` (attack, hold, decay), `clock` (seconds since the start)
+- **A sound that is played once** is a patch with a line `once SECONDS`. (What the place round it hears of it may be another step: `sent = ...`.) Three blocks serve it: `envelope` (attack, hold, decay), `clock` (seconds since the start)
   and `chance` (a number drawn once for every time it is played, so that no two steps are the same). The game gives it a key and an age; the mixer starts it once, ends it by
   itself and never cuts it short unless the game takes it back. 48 voices at most, and it counts what found none.
 - **The patches:** `gun` (twelve weapons, outside and in a room), `step` (player, walker, feral; road, grass, wood, sand, mud, water), `door`, `blow`, `handling`, `voice` (walker,
@@ -220,3 +220,69 @@ Running water is a patch too (`river`, inputs `rapid`, `fall`, `wide`; `worldlib
 ## A suppressed shot
 
 The preset `hushed` of the `gun` patch (`sounds/gun.presets`): what a shot sounds like through a suppressor, whatever the gun (arms.md, "What is fitted"). About 16 dB under the pistol, with the high band furthest down.
+
+## What carries: shots and blasts from far off
+
+The owner, 28 December 2026: the engine needs better sound propagation, as in ARMA. The first try put a rifle at 1500 m "11 dB over the wind between 500 Hz and 1 kHz"; the owner, at a usual volume, heard three of seven shots. Measured as the ear
+does (A-weighted, the loudest 200 ms) all of them stood 3 to 7 dB over the wind, at -40 dB, with most of what they had below 300 Hz, and one's own pistol was 4 dB louder than one's own footstep. The owner: shots in games are never as loud as real ones, there
+has to be reverb of the surroundings, and it can only be judged by comparing. So:
+
+- **Late.** Beyond 60 m it is heard as late as sound takes: a rifle 1.5 km off after 4.4 s (`Once::from_afar`).
+- **Loud** (`mix::LOUD`, `place_loud`). A shot is 2.4 times its patch; its peaks are bent, not cut (`bend`), and the ceiling no longer lets the crack push down the blast after it (`SEEN_IN`). From 10 m on it loses the same
+  number of decibels each time the distance doubles, about 3.2 for a rifle: half of what the inverse square law takes, for the way from a loudspeaker's loudest to the wind is only some 35 dB. So 0.05 is left at the end of its reach: rifles 2500 m, assault rifles 2200, shotguns
+  1600, pistols 1100, what goes up 5000, through a suppressor 400. What the place gives back falls off three quarters as sharply (`Loud::rest`), and the air takes the highs (`Loud::air`). See "Falling off" below.
+- **The background steps back** (`Mixer::hush`): while something loud rings, wind, rain and rivers are turned down and come back in 0.7 s. That is how a shot is loud without the loudspeaker being it.
+- **What the place gives back** (`fangsynth/src/land.rs`): one reverb for the whole mixer, mixed from five kinds of surroundings as ARMA 3 mixes its tails (forest, houses, meadows, interior): open country, woods, house walls, slopes, a room. House walls and rooms have echoes of their
+  own, all have a dense rest. `sounding::lie` says how much of each is round the ear, 2.5 times a second. In a room steps, doors and blows ring too; out of doors only what is loud. The patches' own tails are off for it (input `answered`). It costs the same however many shots ring, and nothing while none does.
+- **Sound.** From 180 m on a shot is not the gun's patch but `report`: a soft knock and a roll, the duller the farther (input `far`). At most ten ring at once.
+
+**Falling off.** The owner, 28 December 2026, of the first film: "the level of attenuation over long distances sounds completely wrong to me, I think you need to measure the perceived energy somehow, including the reverb tail". Measured so, the owner was right: from 200 to 1200 m a rifle's
+direct sound fell by 6 dB (free field: 16), its tail by 1, for the farther a shot was the more of it had been sent to the place, and at 180 m, where `gun` gives way to `report`, the tail even rose by 2.
+
+- **How it is measured:** the A-weighted energy of the whole event, tail and all (sound exposure level, as shooting noise is measured), of the shot alone and of its tail alone, at 25 to 1600 m. `node tools/check-sound-bench.mjs` fails when twice as far is not 2 to 6 dB fainter, or the tail rises.
+- **Metal** ("the somewhat metallic nature of the reverb") was not the reverb but what went into it. The patches make a shot of 0.1 to 0.4 s of hiss, where a muzzle blast lasts 3 to 5 ms. A hiss that short has pitches of its own, and the tail holds them for seconds. Measured: how far what stands out
+  of the spectrum in one 46 ms does so in the next: 0 for noise, 0.12 to 0.29 for our tails, about 0 since a patch can say with a line `sent = ...` what the place hears of it: for `gun`, `report` and `blast` a clean pulse. The same check fails above 0.08. Echoes off walls are each rough in their own way (`ROUGHS`).
+- **ARMA 3,** as open source mods configure it ([one](https://github.com/FinModA3/development/blob/master/fin_rk_rifles_c/cfgSounds.hpp), [another](https://github.com/HeroesMaker/asdg_r3f_compatibility/blob/master/cfgSoundshaders.hpp)): recordings for near, middle and far that fade into each other (at about 50, 300
+  and 500 to 1500 m), and tails of their own for forest, houses, meadows, trees and rooms, mixed by what is about. Shot and tail each fall off by a curve named after the inverse square down to nothing at the end of their range (1500 to 3000 m), and each goes through a low-pass that closes with distance.
+- **Not known:** how much of what comes back is left with distance in the open; no measurement was found. That trees make the tail longer the farther the source is, was (Kaneko and Gamper, MMSP 2021).
+
+**Close by** the land does not answer louder the nearer the gun is: what gives it back is as far from the gun as from the ear (`Loud::land`, 60 m). The owner, of the second film: "the nearby sample sounds a little too 'wet'". The echo of a shot from 15 m went down by 4.7 dB, from 120 m on nothing changed. In a
+room, whose walls are near, it is as it was.
+
+**A round that goes past** (the owner, 28 December 2026: "we should also have the 'bullet crackle' if you're the one who's getting shot at"). `ballistics::past` says what an ear hears of one, `Once::goes_past` rings it, `sounds/crack.patch` is the sound.
+
+- **Crack, then gun.** What is faster than sound drags a shock behind it, which is heard only by those it has flown past: so not behind the gun or beside it. It comes from the piece of its way a little before the place where it is nearest. How long after it the gun is heard says how far off that is: a rifle 100 m off 0.13 s and 0.29 s after the shot,
+  400 m off 0.58 and 1.17. For this the gun is heard as late as sound takes also from nearer than 60 m.
+- **At its true speed,** not the one it is seen to fly with: with Advanced Ballistics that is a third ([aiming.md](aiming.md)), slower than sound, and the gun would be heard before its round. So with it the crack is heard before the round is there: from 100 m by a quarter of a second.
+- **Slower than sound,** as a pistol's or a shotgun's round after some 20 m: it hums, within 6 m of the ear.
+- **Not** what a hill, a wall or a tree has stopped, nor what goes by more than 60 m off. At most eight at once. The player's own are not asked for.
+- **To hear it:** the console's `shot GUN METRES ASIDE`, the page ("Past you"), `world/scenes/under-fire.scene`. Checked by `survivalcheck blastsounds` (who hears one, and who not) and `check-sound-bench.mjs` (when, and how loud).
+
+**To compare by ear:** `bash tools/wsl.sh tools/build-sound-bench.sh` makes `build/sound-bench/index.html`, a page with the mixer, the patches and these rules in it: gun, distance, place, two versions A and B that one flips between as they play, a slider for each number of `LOUD`, a blind
+test, a slot for a recording of one's own. What it plays is what the game plays (`node tools/check-sound-bench.mjs`: the same samples as the native build). Numbers the owner settles on go into `mix::LOUD` and `mix::HUSH`, and the page's `NEW`.
+
+The console's `shot GUN METRES` is the sound of one, ahead of where one looks. `bash tools/hear-world.sh far` records a rifle at 30, 300, 800 and 1500 m, a burst, a pistol and a charge in the wind, and fails if one comes at another time than
+sound takes, or is not 10 dB(A) over the wind. (Until 28 December 2026 its window began with the shot and missed the attack of a lone one: it said 6 dB where there were 19.)
+
+**Only what is heard.** How far zombies and people in the game hear a shot is a rule of the game and has not changed.
+
+**Not yet:** hills between the shot and the ear, wind that carries a sound or takes it away, engines from far off, and shots of others on a server, which it does not tell of.
+
+## Traced sound: what the real walls give back
+
+The owner, 28 December 2026: "going all in" on ray traced reverberation, as an engine module; environmental sound is a big thing for this kind of game. The crate is `fangecho`. It is a plugin as [plugins.md](plugins.md) has it: it knows
+`fang` only, neither the game nor the mixer.
+
+- **The game hands over plain walls** (`Scene`): upright boxes in metres round the ear, each of some stuff (plaster, brick, wood, stone, metal), the height of the ground, and the openings: doorways that stand open, windows, broken walls, and the corners of buildings. Gathered once per look, and
+  all rays go against that list. `worldlib`'s `hearing.rs` gathers them.
+- **Echoes and the size of a room** (`Tracer`). A fixed set of rays goes out from the ear and bounces; at every hit it is worked out what of it comes back to the ear, when and from where. Out of that come up to twelve single echoes, how loud the dense rest is, how long it rings, how
+  dull it gets and how much of the sky is open (`Answer`). A few rays a frame, so that a look takes about a third of a second; no clock and no chance, so that a recorded run stays the same.
+- **The way a sound takes** (`Ways`). From the ear through the openings to the source, the shortest way wins: it is heard from the doorway it comes through, as late and as faint as that way is long, duller with every corner; or straight through the walls, by what they are made of, if that is louder.
+- **The mixer plays it** (`fangsynth`'s `land.rs`): traced echoes take the place of the fixed ones for house walls and rooms. Woods, open country and slopes stay as they are: thousands of trunks are a matter of statistics, and the walls are known for about 180 m only.
+- **The rest is noise that fades** (`fangsynth/src/tail.rs`), convolved with what rings; no delay lines that feed one another. The owner, 28 December 2026, of eight such lines: "a little metallic" (single tones stood out); of sixteen that drifted: "really bad, a swelling artifact, alien like". Taken apart one by one, the
+  swelling was not the lines but the shape that had been made up for hills: five late echoes and a rest that began 0.4 s after the shot, so that a rifle 800 m off sank 19 dB and came back up by 13. Now the answer is there at once and only ever fades: in every place a soon faded near part and a fainter far one that rolls on. The
+  rays say how the near part fades where they know the walls; for open country, woods and hills the numbers in `kinds()` are set by hand, not measured. The shot itself has no tail of its own any more (`answered`), and a burst's shots stand 7 to 11 dB out of the answer. `node tools/check-sound-bench.mjs` fails if an answer climbs by more than
+  2.5 dB. It costs about 1.3 % of a core while something rings, nothing else. The page plays both versions equally loud unless told not to (what is louder sounds better, whatever it is): by itself the new answer is 3 to 4 dB louder than the old one for shots 800 m off in hills and open country, and 2 to 5 dB fainter in rooms. In play distant shots are too rare to judge, so there is a scene of them: `world/scenes/far-guns.scene` (15 to 400 m seen, 830 m in field, hills, woods and town, a fight far off at dusk; `FPS=25 BLUR=1 SIZE=1280x720 bash tools/film.sh world/scenes/far-guns.scene`, 90 s). **A score is no ear:** the drifting lines measured better than the first ones.
+- **From the ear only.** A shot from far off gets the answer of the place where it is heard, not of the place where it is fired.
+
+Recorded answers of real valleys and woods could take the place of the hand-set noise in the same convolution. None are in the repository: they would need a licence that lets us give them on.

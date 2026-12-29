@@ -5,6 +5,7 @@ use fang::host::{BUTTON_LEFT, KEY_RESTART, KEY_UP};
 use survival::bag::{Cell, HANDS};
 use survival::building::{self, SIDE};
 use survival::foe;
+use survival::framing;
 use survival::item;
 use survival::needs::Needs;
 use survival::npc::{Level, Nature, Role};
@@ -392,6 +393,37 @@ fn cube(c: &mut Check) {
     c.line(held && falls == 1 && downs == 1 && now.lies() && now.rest > rest + 0.1, &format!("when the cube is gone it falls on, from {:.2} to {:.2} radians, and comes down again", rest, now.rest));
 }
 
+// Walls of a house of one's own under falling trees: thin as they are, each holds its trunk up, and is worn by it.
+fn thin_wall(c: &mut Check) {
+    let mut g = tall();
+    let (mut fell_on, mut held, mut worn) = (0, 0, 0);
+    for k in 0..5 {
+        let (o, way) = match clear_tree(&g, k, 280.0, 700.0) {
+            Some(t) => t,
+            None => break,
+        };
+        g.world.blocks.clear();
+        stand(&mut g, (o.x - way.0 * 200.0, o.y - way.1 * 200.0, 0.0));
+        let d = high_of(&g, &o) * 0.5 + 1.7 * k as f64;
+        let (x, y) = (o.x + way.0 * d, o.y + way.1 * d);
+        let ground = g.world.footing(x, y);
+        let b = Built { kind: framing::code(framing::WALL, 3), x: x, y: y, ux: -way.1, uy: way.0, z: ground, foot: ground, turn: 0, over: false, left: 1.0, hid: 0 };
+        let _ = g.world.blocks.add(b);
+        let i = match fell(&mut g, &o, way) {
+            Some(i) => i,
+            None => continue,
+        };
+        fell_on += 1;
+        let _ = land(&mut g, i, &[]);
+        let l = g.world.logs.list[i];
+        let p = l.point(d);
+        held += (p[2] > b.top() - 2.0) as u32;
+        worn += (g.world.blocks.list.first().map_or(true, |w| w.left < 1.0 || w.kind != b.kind)) as u32;
+        println!("      a wall at {:.0}, its top {:.0} up: the trunk is {:.0} up there", d, b.top() - ground, p[2] - ground);
+    }
+    c.line(fell_on >= 3 && held == fell_on && worn == fell_on, &format!("{} trees come down on built walls: {} lie on them, {} walls are the worse for it", fell_on, held, worn));
+}
+
 // A tree that comes down on a fence.
 fn fence(c: &mut Check) {
     let mut g = game();
@@ -507,7 +539,7 @@ fn house(c: &mut Check) {
         if landed && rest < 1.4 && who.is_some() {
             leaning += 1;
             let count = mine.len();
-            holed += if count >= 1 && count <= timber::PIECES { 1 } else { 0 };
+            holed += if count >= 1 && count <= 24 { 1 } else { 0 };
             most = most.max(count);
             bricks += mine.iter().filter(|w| w.left > 0.0).count();
             whole += mine.iter().filter(|w| w.left <= 0.0).count();
@@ -519,7 +551,7 @@ fn house(c: &mut Check) {
         }
         survival_mut(&mut g).foes.list.clear();
     }
-    c.line(leaning > 0 && holed == leaning && said == 0, &format!("on a house it leans, with 1 to {} pieces of the top of a wall struck ({} at most; {} out, {} of brick half broken): {} of {}", timber::PIECES, most, whole, bricks, holed, leaning));
+    c.line(leaning > 0 && holed == leaning && said == 0, &format!("on a house it comes down on the wall, and 1 to {} pieces under it are struck ({} at most; {} out, {} half broken): {} of {}", 24, most, whole, bricks, holed, leaning));
     c.line(sheltered > 0 && safe == sheltered, &format!("and nobody is hurt under its roof: {} of {}", safe, sheltered));
 }
 
@@ -883,20 +915,25 @@ fn many(c: &mut Check) {
     c.line(felled == timber::MOST + 1 && kept == timber::MOST && gone, &format!("{} trees felled leave {} logs, and the farthest goes", felled, kept));
 }
 
-// A car at speed goes into a tree, `aside` of its middle line.
+// A slow car goes into a tree, `aside` of its middle line. (What a fast one does: knocks.rs.)
 fn drive(g: &mut Game, o: &Obstacle, way: (f64, f64), aside: f64) -> (bool, f64, f64, u32) {
     let angle = fang::math::atan2(way.1 as f32, way.0 as f32) as f64;
     let from = (o.x - way.0 * 160.0 + way.1 * aside, o.y - way.1 * 160.0 - way.0 * aside);
     if let Some(cars) = g.cars.as_mut() {
         cars.put_driven(&g.world, from.0, from.1, angle, 0, 0);
         if let Some(d) = cars.driven.as_mut() {
-            d.state.speed = 450.0;
+            d.state.speed = 50.0;
         }
     }
     let logs = g.world.logs.list.len();
     let mut breaks = 0;
     let mut smashed = 0;
-    for _n in 0..45 {
+    for _n in 0..110 {
+        if g.world.logs.list.len() == logs {
+            if let Some(d) = g.cars.as_mut().and_then(|c| c.driven.as_mut()) {
+                d.state.speed = 280.0; // (whatever the ground does)
+            }
+        }
         quiet(g, KEY_UP, 0);
         breaks += seen(g, EventKind::Breaks);
         smashed += seen(g, EventKind::Smash);
@@ -941,10 +978,10 @@ fn car(c: &mut Check) {
         // the trunk is on the other side of the car's middle line than the car was moved to
         let on = (o.x - (o.x + way.1 * aside)) * -way.1 + (o.y - (o.y - way.0 * aside)) * way.0;
         sides += if side * on > 0.0 { 1 } else { 0 };
-        all = all && felled && (along - 0.342).abs() < 0.08 && far > 200.0 && speed > 200.0;
+        all = all && felled && (along - 0.342).abs() < 0.08 && far > 60.0 && speed > 150.0;
         told.push_str(&format!(" [{:.2} along, {:.2} aside, {:.0} on at {:.0}]", along, side, far, speed));
     }
-    c.line(all && sides == 2, &format!("a car fells a tree to the side it is on, 70 degrees from its way, and drives on:{}", told));
+    c.line(all && sides == 2, &format!("a slow car fells a tree to the side it is on, 70 degrees from its way, and drives on:{}", told));
 }
 
 // Nothing felled: nothing is other than it was.
@@ -958,6 +995,30 @@ fn untouched(c: &mut Check) {
     c.line(found.is_some() && !g.world.logs.any() && g.world.logs.stamp == stamp && g.kept().is_empty() && g.world.tree_near(found.map(|o| o.x).unwrap_or(0.0), found.map(|o| o.y).unwrap_or(0.0), 10.0).is_some(), "with no tree felled there is no log, and nothing to keep");
 }
 
+// A tree that the world's editor has set there stays down as well, also when its chunk is made again.
+fn placed(c: &mut Check) {
+    let mut g = game();
+    let (x, y) = (g.ch.x + 60.0, g.ch.y + 60.0);
+    let text = format!("world dead-signal organic\nplace tree leafy {} {}\n", x, y);
+    let e = match worldlib::editfile::parse(&text) {
+        Ok(e) => e,
+        Err(errors) => return c.line(false, &format!("the check's own edits ({})", errors[0])),
+    };
+    g.world.change_edits(e);
+    for _n in 0..90 {
+        quiet(&mut g, 0, 0);
+    }
+    let stood = trees(&g).into_iter().find(|o| (o.x - x).abs() < 1.0 && (o.y - y).abs() < 1.0);
+    let gone = stood.map(|o| {
+        let done = g.world.break_things(&vec![(o.x, o.y, KIND_TRUNK)]);
+        for _n in 0..90 {
+            quiet(&mut g, 0, 0);
+        }
+        (done, there(&g, &o))
+    });
+    c.line(gone == Some((true, false)), &format!("a tree set there by the editor is felled for good ({:?}: felled, there again)", gone));
+}
+
 pub fn run(c: &mut Check) {
     println!("timber:");
     let mut g = game();
@@ -965,8 +1026,10 @@ pub fn run(c: &mut Check) {
     let mut g = game();
     slope(c, &mut g);
     untouched(c);
+    placed(c);
     hitting(c);
     cube(c);
+    thin_wall(c);
     fence(c);
     house(c);
     wood(c);

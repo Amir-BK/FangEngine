@@ -2,7 +2,8 @@
 // the feeder in the middle of its foot, and what stands in the yard. The hall beside it is a lot (wharf.rs, TRANSMITTER).
 // Places are the yard's: a to the gate, o to its left, h over its level ground.
 
-use fang::batch::{MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CONCRETE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3, TWO_PI};
 use worldgen::places::{Spot, Tower, HALL, TOWER_FOOT, TOWER_TOP};

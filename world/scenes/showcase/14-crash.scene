@@ -1,0 +1,11 @@
+# An aeroplane comes down into a block of flats, goes on through it, blows up and brings it down. 16 s.
+island dead-signal km 10
+origin town
+time 17:20
+weather clear
+length 16
+path away 22 -3 up 3, 17 -2.5 up 4.5
+at 0 do dive {60.6 15.2} {face 95} 3 46 120
+at 7 do raze {60.6 15.2} cracks
+shot 0 to 1.6 at 26 -4 up 2 look -90 0 up 18 to -20 6 up 18 lens 35
+shot 1.6 to 16 on away look 55 12 up 7 lens 22

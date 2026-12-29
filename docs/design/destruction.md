@@ -2,7 +2,7 @@
 
 Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules. Added on 27 December: buildings and vehicles are to be destroyed by collisions, and there are to be grenades and other explosives.
 
-**Status:** D1 (trees) is built and waits for the owner; D2 (houses) is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
+**Status:** D1 (trees), D2 (houses) and D3 (collisions) are in `master` since 27 December 2026; D4 (explosives) and what a falling tree does to a house are built and wait for the owner; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
 ## The idea
 
@@ -56,6 +56,19 @@ Asked for by the owner on 27 December 2026: "trees falling down should have a ch
 2. **The house comes down by its one rule** (`survival::collapse`), which gets a load: the blows of the trees that lie on it, divided by about a quarter of what all its outer walls bear. It groans when it has less than 0.6 of its columns plus the load, and falls under 0.4 plus the load. So a wooden house of one storey falls to one large tree, one of two storeys to two, a brick house hardly ever; and who chops the tree away takes the load off.
 3. **The roof** breaks open along the trunk, as wide as the trunk and 10 to 25 units on each side, with torn edges and broken rafters, and the ceiling of the top storey with it: from the room one sees the sky and the trunk. Roofs of concrete stay whole. Whoever stands under it in the top storey is hit. A slice of its own: fire and explosives need holes in roofs too.
 
+**As built, trees on houses** (27 December 2026). Rules: `survival/src/timber.rs` (`blow`) and `collapse.rs` (the load); what the trunk does to the house: `survive_timber.rs`; the holes: `worldlib/src/roofs.rs`, how they look: `roofcut.rs`. Checks: `survivalcheck roofs rooflook`; `roofsurvey` fells a tree onto each of 200
+houses, `rooftable` prints the numbers. The console: `hole X Y turn D long L wide W`. What came to it while building:
+
+- **The wall takes at most two thirds of the blow, the roof the rest:** 14 rounds for every 3 m of tiles, 24 of a flat roof; one of concrete holds, and so do blocks of flats. The trunk falls on through the hole until it rests on the walls. If the hole would be under 1.2 m the roof holds and the trunk lies on it.
+- **Of 200 houses:** a tree of 8 m did nothing to any; one of 18 m tore a hole in 28 of 67 roofs and broke a piece of wall in 18; one of 28 m tore all of 66, on the average over 7 m, broke six pieces of wall, and brought 13 of the houses down at once. Trees of 28 m until it is down, for one, two and three storeys: wood 1, 2, 4;
+  render 1, 2, 3; brick 3, and with more storeys never. Who chops the tree away in time takes its load off; the screen says that the house groans under it.
+- **In the top storey** a person under the hole loses 25 of 100, a zombie reels, and doors, furniture and what the player built there lose half their strength. A tree that goes through is in the room: chop it up.
+- **Blasts open roofs too** (`blast::opens`). Laid on tiles, from the middle to the edge: a grenade 1.7 m, a pipe bomb 2.6, a gas bottle 3.2, a charge or an aircraft 4.3. From the floor under a flat roof only a charge does, 2.7 m; from the storey below nothing.
+- **The hole** is cut out of the drawn roof and ceiling, straight down. Round it are the tiles' broken edge, rafters and laths with splinters, the loft with its joists, plaster that hangs into the room, and tiles and laths on the floor. Closed houses in the distance show the same one, and a falling house keeps it. Chimneys that stand over a hole are gone.
+  Light, rain and snow come in. Making a house's chunk again costs 0.3 to 0.5 ms more for one hole and 1.1 for three on the largest house.
+- At most 8 holes in a house and 240 in a world. Near a base they stay beyond the session (a line `roof`); in a new life the roofs are whole again.
+- The step in which a large tree lands on a house takes 5 to 7 ms, once.
+
 **As built** (26 December 2026). Rules: `survival/src/timber.rs`; where a log is and how it falls: `worldlib/src/logs.rs`; what it hits, chopping it up: `survive_timber.rs`; as something in the way: `logwalk.rs`; one entry for whatever a tree, a fire, a zombie or a car breaks:
 `survive_harm.rs`. Checks: `survivalcheck timber logs treesounds`. What came to it while building:
 
@@ -106,7 +119,9 @@ A car, and what it drives into, measure each other in one unit: the damage of ro
 3. **It shows.** Under 0.6 it has a dent and a broken lamp; under 0.4 it smokes and has 85 % of its top speed; under 0.2 the smoke is black and it has 60 %; at 0 the engine is dead for good and it burns. In arcade a burning car goes up after 5 s, time enough to get out; in hardcore it burns out. What is left is a black shell: cover, and metal for who takes it apart. It stays until the car
    that it was is due to stand where it was parked again (`homing.rs`).
 4. **Who sits in it** is hurt by a sudden loss of speed from 32 km/h on: 1 of 100 at 40 km/h, 9 at 52, 35 at 70, 66 at 84.
-5. **An aircraft** that crashes is an explosive (below) as strong as a charge, where it hits, and its wreck burns.
+5. **An aircraft** does not stop at the first wall (`survival/src/plough.rs`, `worldlib/src/survive_plough.rs`). It weighs 4.5 cars, a helicopter 2, and goes on through what gives way to its body, each piece taking from its speed; it tears the roof open where it comes in from above, throws trees and lamps, and stops at what holds. Its wings break what they can and are
+   torn off after some fifteen pieces of a wooden wall. At 150 km/h it ends in the house or just behind it. It goes up 6 m after its body went into a wall, or where it stops, not at a sign or a branch on the way; its fuel sets the house alight, and a black, broken wreck stays (`flightlib/src/broken.rs`) until there is a new aircraft. Slower than 32 km/h it only stops, and goes up there.
+   Checks: `survivalcheck plough`. The console: `dive [heli] X Y HEADING [METRES UP] [METRES A SECOND] [FROM METRES OFF]`.
 
 In a shared world everything stays as it is: walls do not break there yet. Not yet either: standing cars that are pushed aside, boats that spring a leak, repairs (a wrench and scrap are the obvious way).
 
@@ -117,10 +132,29 @@ Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y
   room with 49 km/h left and can back out through its hole. Runs at siding until the engine is dead: 4, pickup and SUV 5, police 3, sports car 2, truck 12.
 - **Its ends keep what they ran into.** From 0.08 lost at one end that is dented and one of its lamps broken, from 0.3 it is crumpled and both are; the light on the road goes with them. A car that was only shot looks scratched and dusty. The plain look shows none of it.
 - **A fence costs 0.012**, not 0.02: 30 m of it were 0.3 of a car.
-- **A car that burns is not boarded any more.** Who sits in one is told, has three seconds and then loses 4 of 100 a second for the rest of the 20. In the arcade game nothing goes up yet: that comes with the explosives.
+- **A car that burns is not boarded any more.** Who sits in one is told, has three seconds and then loses 4 of 100 a second for the rest of the 20. Where the mode has `tanks` (all but hardcore) it goes up five seconds after its engine died ("Explosives", below).
 - **Standing cars** that are run into or shot are harmed like the others, and become cars that were left there: half an hour later, with nobody near, a whole one is parked there again.
 - **Cost:** 0.003 ms a step away from houses, 0.04 ms at a wall.
 - Open: only standing cars are harmed by shots, a driven one is not; what is thinner than the gap between two feelers of the car's front (a junction's post) can slip through it; the engine that dies and the fire have no sound of their own.
+
+### What a car knocks down
+
+**As built** (27 December 2026, after the owner had driven into things: lamps fell to bits, trees only tipped over). Rules and numbers: "Struck by a car" in `survival/src/timber.rs`; the flight: `worldlib/src/logfly.rs`. Checks: `survivalcheck knocks`.
+
+- **From 32 km/h on** a tree or a street lamp is torn off its foot. It takes a blow near its lower end, so it flies ahead and turns over as a stiff rod does; a tall one is hardly lifted, its foot is knocked away and its crown comes down over the car. It bounces off ground, roofs and walls, may break in two at the first hard
+  blow, hurts whom it meets, and comes to rest within a few seconds: from 5 to 16 m on at 53 to 65 km/h. A slower car pushes it over, as before.
+- **The car** loses speed by the weight of what it hits (at least 6 % of it) and condition by the energy, about 0.05 at full speed, and the picture shakes.
+- **A street lamp is a log of steel**, whoever brings it down, with a car, a bat or another tree: it falls or flies, lies there with its arm, is in the way, is saved, and is taken apart for its scrap where it lies.
+- **A log in the way**, thinner than what a car can fell, is sent off too. A thicker one stops the car as before.
+- **One condition for a car.** A bat, a hatchet, a round, a wall and a tree all take from the same one, and so all of them make it smoke and slow. Before, blows by hand had a count of their own. Whoever strikes or shoots a car sees what is left of it, and who drives a harmed one has it as a bar.
+- **Smoke stays where it was let out.** The picture keeps the last seconds of a smoking car's way (`Trail` in `worldvk/src/daylight.rs`). Before, the whole plume was placed by the car's speed of the moment, and swung about when it braked or steered. At speed it is thinner, and thinner still near the eye, or it would hide the car from its driver.
+- **An airfield's fence** gives way too, a length at a time (`MESH` in `survival/src/breaking.rs`, `carbox::is_mesh`): to a car from the speed that fells a lamp, to a hatchet in 7 to 8 blows, not to fists or knives. It swings down about its foot the way it was pushed (`World::thrown`; the radius of its removal keeps the side) and lies there in folds, its barbed wire sprung loose (`airbase::Laid`),
+  while the lengths beside it lean into the gap; whoever likes walks, drives or taxis over it, zombies too. The gate's blocks,
+  the bridges' rails and the port's fences stay as they are.
+- **A hedge or a shrub** bursts into leaves, which float down, lie about for some seconds and are gone; no planks (`survive_debris.rs`).
+- **Road signs** (signposts, town signs, warnings, kilometre posts, those in the streets, the airfield's at its gate) give way as other small posts do (`carbox::is_sign`) and come off whole: the chunk keeps the
+  triangles of each (`signfall.rs`), and the sign tumbles as a stiff body (`tumble.rs`) and lies there, up to ten of them, until the game is left. Nothing collides with it. A stub stays in the ground. A sign on two posts loses its plate with the first.
+- **A garden table** goes to pieces too. Bins, hydrants, letter boxes and benches burst as before. **What still stands**: utility poles, hand pumps, wells, the boards of petrol stations.
 
 ## Explosives
 
@@ -134,15 +168,41 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 | | Kills / hurts to | Wall damage, to | Heard | Where from |
 |---|---|---|---|---|
 | Grenade: 4 s after it leaves the hand | 3 m / 10 m | 40, 2.1 m: a hole in wood or render, none in brick | 90 m | military places; a few |
-| Pipe bomb: 6 s, and it whistles: zombies run to it | 4.5 m / 12 m | 60, 3 m: brick too, close by | 100 m | made of scrap, cloth and rounds (arcade) |
+| Pipe bomb: 6 s, and it whistles: zombies run to it | 4.5 m / 12 m | 60, 3 m: brick too, close by | 100 m | made of scrap, tape and shells (arcade) |
 | Charge: laid with E, 10 s | 7 m / 18 m | 150, 4.5 m: five pieces wide in brick, four in concrete | 180 m | military places, the port, the power station; rare |
-| Gas bottle: shot, or in a fire | 5 m / 13 m | 70, 3.6 m | 110 m | behind houses, diners, at camps |
+| Gas bottle: shot, or in a fire | 5 m / 13 m | 70, 3.6 m | 110 m | kitchens, the back rooms of shops and diners, camps |
 | Fuel drum, petrol pump, burning car | 3.6 m / 10 m | 50, 2.7 m, and what burns catches fire | 90 m | petrol stations, farms, airfields |
 
-- **Throwing.** The left button held swings the arm back, up to a second, and an arc shows where it goes (not in hardcore); let go, it flies, up to 22 m. The right button puts the pin back. It bounces off walls, floors and trees, rolls, and goes through an open door or window.
+- **Throwing.** With G, the key that throws fire bottles already. Held, it swings the arm back and an arc shows where the thing will go (not in hardcore); let go, it flies, up to 28 m; a tap throws at once, as before. The wheel takes the next kind that is in the bag, the right button puts it back. It bounces off walls, floors and trees, rolls,
+  and goes through an open door or window. A charge and a gas bottle are laid down the same way: a charge sticks to the wall one looks at.
+- **A gas bottle is a thing one can carry**, 4 x 4 cells in the bag: put it by a door, wait, and shoot it. (So nothing new has to stand in the world, whose pictures stay as they are.)
 - **People who are not players** run from one that lies near them. Zombies do not know what it is.
 - **The one who stands near** is dazed: the picture shakes, and everything sounds dull for 3 s.
 - A petrol bomb comes with the fire, in the next part: it needs what burns.
+
+**As built** (27 December 2026). The rules and all numbers: `survival/src/blast.rs`; what is thrown, laid and lit, and what a blast meets: `worldlib/src/survive_blast.rs`; flash, fire, dust, smoke and scorched ground: `worldvk/src/blastdraw.rs`, all worked out from the blast's age; the sounds:
+`sounds/blast.patch`. Checks: `survivalcheck blast blastsounds`. In the console `boom grenade X Y` (or `pipe`, `charge`, `gas`, `fuel`, `crash`; `up 60`, `in 3`) lets one go up, `give grenade 5` fills the bag.
+
+| | Kills a person or a walker / a soldier / a brute, to | Hole in siding / render / brick / concrete, pieces wide x high | A common car beside it |
+|---|---|---|---|
+| Grenade | 3 m / 1.1 m / not | 4x2 / 3x2 / none / none | loses 0.7 |
+| Pipe bomb | 4.5 m / 2.7 m / not | 5x3 / 4x3 / 3x2 / none | dead |
+| Charge | 6.9 m / 6.3 m / 3.5 m | 8x3 / 7x3 / 8x3 / 6x3 | dead |
+| Gas bottle | 5 m / 3.3 m / not | 6x3 / 5x3 / 5x3 / 4x2 | dead |
+| Petrol pump, car | 3.6 m / 1.2 m / not | 4x3 / 3x3 / 3x2 / none | loses 0.9 |
+
+- **Four charges bring a home down**, of wood, render or brick, by the house's own rule: two at each end. From the corners it takes five or six. (Counted on
+  forty homes of the played island, one to three storeys; one of them, a brick bungalow of 21 m, took six either way, another one five.)
+- **One a step.** What a blast sets off waits its turn, so ten gas bottles in a row go up one after another in a second, and none costs a frame. The step in which a charge goes up between two houses with 40 zombies near takes 1 to 2 ms; the picture of a blast 0.1 to 0.3 ms.
+- **A charge is laid with G** like everything else, not with E. It beeps, faster and faster; a pipe bomb's fuse spits, and zombies within 24 m leave what they are at and run to it.
+- **Where they are:** 47 grenades in a hundred barracks, 10 in a hundred police stations, in every second hut of an airfield's store and one time in five a charge, on every eighth dead soldier; gas bottles 1.3 to a hundred rooms, in kitchens and the back rooms of shops. In a round of the royale about ten grenades, two charges and a gas
+  bottle to a hundred rooms.
+- **In hardcore** half as many of all of it, no pipe bombs, no arc in the picture while G is held, and a burning car only burns out. (My proposal; the owner has not said yet what hardcore is to have.)
+- **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into goes up, once, burns for half a minute and stays there as a black hull.
+- **None in a shared world**: not on the ground, not in a crate, not on the dead.
+- **The ring shows where a thing comes to lie**, not where it first strikes: a grenade bounces and rolls some 3 m on. Thrown low along the ground it rolls up to 7.
+- `FANG_REDUCE_FLASHES=1`, the switch for gentle lightning, takes the white flash away and keeps the picture still.
+- Open: no button for G on a gamepad; the light of a blast goes through walls.
 
 ## Fire
 
@@ -173,6 +233,24 @@ wooden house that was half alight is rubble, any other fire goes out.
 
 **Cost.** Each step warms a tenth of the parts. Pieces that have burnt through go together, once a second and house, because the house's chunk is made again for them. The soot on walls is painted in when that happens.
 
+**As built.** The rules: `survival/src/blaze.rs`, `worldlib/src/survive_blaze.rs`. Everything that is hot goes through one entry, `Survival::warm(world, at, wide, share)`. The check: `survivalcheck blaze`. The console: `burn X Y wide W`. `FANG_FAST="30 450 900"` makes 30 steps of the game
+for each picture from 450 to 900, for films and pictures of what takes minutes. What came to it while building:
+
+- **How long a house takes.** A real one has more parts than the simulation's: a wooden house of two storeys (734 x 528, 48 parts) is all alight after 114 s, groans at 168, cracks at 194 and falls at 198. A brick one (60 parts) is all alight after 98 s and stands, black inside.
+- **What a room loses.** Its furniture after 20 to 50 s, its doors after 35, the roof over it after 60 (four holes a house at most). A third of what lay about or in a cupboard falls to the floor, the rest is gone. All that a house loses goes together every two seconds.
+- **Smoke** gets out, and stays out, once a third of the outer walls or two holes in the roof are open.
+- **What is hot.** A campfire lights what is a metre away after 58 s, a burning zombie what it beats on after 4, a burning car what is within a metre of it, petrol and gas that go up all they reach. What burns wears a car down, and sets off a gas bottle and a pump.
+- **What is left.** A house that comes down burning burns on in four to eight heaps for 60 to 90 s. A wooden house left behind with more than half of it burnt is rubble. Burnt trees fall as black logs, the 24 nearest; of the others a stump stays. Black logs give no wood.
+- **Trees have bounds of their own**, or a wood would use up the changes a world can hold: 60 burn at once, 300 an hour. Trees that burn out within a second go in one change.
+- **Rain** from half strength puts out what is under the open sky after 8 to 28 s. **Water**: a bottle or canteen for one part, which does not catch again for a minute. What is put out is black and can burn again later.
+- **The others.** Zombies hear a burning house, the farther the more of it burns (27 m at most). People leave a house that burns, choose no such house for the night, and take what burns for a wall.
+- **Cost.** Three houses and sixty trees alight with sixty zombies: 0.09 ms a frame, and none over 3 ms but where a chunk was made again.
+- **Not so.** Animals neither burn nor flee. Fences and trees that rain has put out do not look burnt. A tree more than 120 m away when its fire ends stands unburnt.
+
+**As built, the look.** Every part shows how far it is: first smoke, then flames that climb its wall and come out of windows and roof, then a black wall with embers; the soot is a colour at the corners of the walls, so that it grows over them without a texture. Over a house stands a column of smoke of 27 to 72 m that
+leans with the wind, and three of its fires light what is round them. Logs and rubble that have burnt are black. A fire is heard to 150 m. One burning house 27 m away costs the graphics card about 0.1 ms and the processor 0.3 ms a frame. Open: a storm that drives fire through a wood has single frames of 16 to 23 ms; the
+software renderer draws soot, but no flames.
+
 ## Sieges
 
 A siege is a crowd that knows where somebody is and cannot get at them. The rules of the crowd hold wherever there are zombies; the course of a siege is arcade's.
@@ -186,6 +264,17 @@ A siege is a crowd that knows where somebody is and cannot get at them. The rule
    The prices keep walls last by themselves: a plain door costs 600, a barred one with a plated beam 4,200, a window with planks and plate 4,700, a way through siding 4,800, through render 7,200.
 4. **A breach calls.** Where something gives way, everybody within 20 m goes there for 20 s and leaves the other places.
 
+**As built.** The rules: `survival/src/siege.rs`; what the zombies do with them: `siege_*` in `worldlib/src/survive_foes.rs`; the check: `survivalcheck siege`. What came to it while building:
+
+- **Who chooses what.** Twelve round a wooden house with two doors and six windows, all shut, are at three places after 15 s, at four with the front door barred. One is at a place within 110 units of it; who does not get 6 units nearer in 6 s chooses again.
+- **A length of wall** is up to two columns without a door or window on the ground floor, each column as strong as what is left of it; the weaker is beaten first. It counts only if there is a room behind it that leads on to the player.
+- **How long it takes.** Four walkers from one side are through siding after 25 s, through render after 54; four from all round need 97 s, as each takes a wall of its own, and twelve 34. A brute is through brick after 99 s. Nobody gets through concrete.
+- **Who calls.** Only who beats at its way into a house calls others, every 10 s, 600 units far. Those come to look, and join in only if they find the player.
+- **A breach** is a door or window that gives way, and also one that the player opens. Everybody at the house chooses anew then.
+- **Fences and hedges** used to stop a crowd for good. Who has been held by one for two seconds beats it down now: a walker in 10 s, three in 7. They leave them alone when a world has fewer than 1,000 changes left, as fire does.
+- **Not so.** Walls between rooms are not beaten; behind a shut inner door it is the door they go for.
+- **Nights** (`survival-balance.sh`, 8 each on nights 1, 2, 3 and 5): outdoors as before. Indoors with a bat, no door barred, 19 of 32 live to the morning instead of 22.
+
 **The course** (arcade: the night's pack and the hordes that are there now, with the numbers they have now)
 
 | Phase | How long | What one notices |
@@ -197,6 +286,18 @@ A siege is a crowd that knows where somebody is and cannot get at them. The rule
 | Over | after the third wave, at 70 % dead, or at dawn | the thanks that a broken horde gives now |
 
 It also ends when nobody has seen or heard the player for 90 s: leaving through the back window is an answer.
+
+**As built, the course.** Arcade only (`Mode::sieges`); the phases: `survival/src/siege.rs`, what is done with them: `worldlib/src/survive_course.rs`. The console: `siege [N]` (12, at most 40), `siege end`.
+
+- **It begins** when a horde, or six or more of the night's pack at once, come for a player who is indoors, in a house of one's own too (`player-building.md`, slice F4). They wait on three sides, 10 to 20 m from the walls, not under a street lamp (6 m) nor near a fire (12 m), and come at once when one of them is seen from nearer than 12 m, or at a shot.
+- **Testing:** one every 6 to 8 s. **The assault** goes for the 2 to 4 cheapest ways, and for whatever stands open. At most three assaults; from the third night one brute is with them.
+- **The screen** says the phase and how many there are: "They are gathering: 14", "Assault 1 of 3: 14 left", "Lull 37 s: 9 left".
+- **It ends** with all of them dead, at 70 % dead, at dawn, 90 s after they lost the player, or 60 s after the player has left. Whoever outlasts one gets the full breath, 25 health (50 if none got in) and a supply crate. For 45 s after that nobody new is sent.
+- **Who beats on a door or a built wall** is drawn as far back as it takes for head and arms to stay on their side (`foe_back` in `survive_foes.rs`; the check: `survivalcheck ownsiege`).
+- **A doorway whose door was beaten down** can be closed again: hold B inside it, for wood and nails like the patch of a wall. One walker then needs 74 s and 32 blows, not 0.8 s.
+- **Nights** (32 each on nights 1, 2, 3 and 5): with a bat in a house as it was found 91 of 128 live to the morning, 68 without sieges, as the waits give time to breathe; in one made fast 109, and 113 without. A night's siege has 8 or 9 zombies.
+- **Cost:** 0.1 ms a step on average with 40 zombies, 0.3 at worst.
+- **Not so.** They do not fall back "out of the light" but to where they had gathered. No check plays a siege with its brute.
 
 **In hardcore** nobody is sent, as before. A siege is what one brings on oneself: every zombie that beats on something calls those within 600 units every 10 s, so a crowd outside grows for as long as one is inside and heard, and goes away when it is quiet. Lights and fires by night draw them too (PR 12 has that rule for campfires).
 
@@ -232,7 +333,7 @@ PR 12 (the camp: a storage crate, a rain barrel) has to be settled before D5: fi
 
 Budget as before: under 1 ms a step with 120 zombies awake, no frame over 3 ms because of a rule. A house's chunk costs 3.4 to 5 ms to make again, so fire changes a chunk at most once a second.
 
-**Not in these slices:** a roof or an upper floor that falls by itself, and holes in roofs; burning grass; fire extinguishers; digging in rubble; mending a house beyond patches; any of it online (slice 6 of [multiplayer.md](multiplayer.md): the rules are kept in pure files so that the server can take them).
+**Not in these slices:** a roof or an upper floor that falls by itself; burning grass; fire extinguishers; digging in rubble; mending a house beyond patches; any of it online (slice 6 of [multiplayer.md](multiplayer.md): the rules are kept in pure files so that the server can take them).
 
 ## Decided
 

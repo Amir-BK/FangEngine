@@ -94,6 +94,7 @@ struct Place {
     gates: Vec<u32>,
 }
 
+#[derive(Clone)]
 pub struct IsleRoads {
     // what it was made from
     pub sh: u32,
@@ -131,6 +132,7 @@ struct Laid<'a> {
 }
 
 // Things by the tile their middle is in, so that a chunk finds those near it.
+#[derive(Clone)]
 struct Shelf {
     n: i64, // tiles each way
     start: Vec<u32>,
@@ -927,6 +929,10 @@ impl IsleRoads {
             for mut l in places.lots() {
                 l.idx = out.lots.len() as i32;
                 out.lots.push(l);
+            }
+            // (the last of all, so that nothing else moves for it)
+            if let Some(hut) = crate::bunker::build(seed, water, towns, fields, sites, &out) {
+                out.lots.push(hut);
             }
         }
         let mut lot_middles: Vec<[f64; 2]> = Vec::new();

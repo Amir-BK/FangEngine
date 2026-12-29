@@ -7,10 +7,15 @@ mod balance;
 mod ballistics;
 mod director;
 mod boats;
+mod plough;
+mod blast;
+mod blaze;
+mod blastsounds;
 mod breaking;
 mod building;
 mod craft;
 mod crash;
+mod deaddraw;
 mod clothes_report;
 mod collapse;
 mod keep;
@@ -22,15 +27,18 @@ mod flow;
 mod fight;
 mod fit;
 mod foes;
+mod cabin;
 mod camp;
 mod fortify;
 mod hardcore;
 mod harness;
 mod inventory;
 mod island;
+mod bunker;
 mod ladders;
 mod lens;
 mod life;
+mod knocks;
 mod logs;
 mod loot;
 mod lying;
@@ -40,12 +48,21 @@ mod night;
 mod pads;
 mod place_park;
 mod place_port;
+mod ownsiege;
+mod gables;
+mod mend;
+mod warn;
 mod place_tower;
 mod place_wreck;
 mod places;
 mod played;
 mod rivers;
+mod reach;
 mod roads;
+mod roofs;
+mod siege;
+mod rooflook;
+mod ragged;
 mod rounds;
 mod ruinlook;
 mod royale;
@@ -54,9 +71,12 @@ mod sight;
 mod sights;
 mod signal;
 mod thrill;
+mod storeys;
 mod timber;
 mod treesounds;
 mod housesounds;
+mod firelook;
+mod firesounds;
 mod sites;
 mod steady;
 mod swim;
@@ -70,6 +90,7 @@ fn part(name: &str) -> bool {
 }
 
 fn main() {
+    worldlib::reuse::on(); // it makes the same islands over and over
     foes::modes();
     if balance::asked() { return; } // `balance PLACE`: how hard the nights are
     // `survivalcheck golden-needs`: only the needs and bag printer, for tools/golden/survival-needs.mjs
@@ -84,6 +105,7 @@ fn main() {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
     if part("view") { view::run(&mut c); }
+    if part("deaddraw") { deaddraw::run_all(&mut c); }
     if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
@@ -91,6 +113,7 @@ fn main() {
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
     if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); ladders::built(&mut c); }
+    if part("bunker") { bunker::run(&mut c); }
     if part("loft") { ladders::run(&mut c, worldgen::civic::BARN); }
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
@@ -101,16 +124,34 @@ fn main() {
     if part("lying") { lying::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
+    if part("blast") { blast::run(&mut c); }
+    if part("plough") { plough::run(&mut c); }
+    if part("blaze") { blaze::run(&mut c); }
+    if part("blastsounds") { blastsounds::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
+    if part("roofs") { roofs::run(&mut c); }
+    if std::env::args().any(|a| a == "roofsurvey") { roofs::survey(&mut c); }
+    if std::env::args().any(|a| a == "rooftable") { roofs::table(&mut c); }
+    if part("rooflook") { rooflook::run(&mut c); }
+    if part("ragged") { ragged::run(&mut c); }
     if part("logs") { logs::run(&mut c); }
+    if part("knocks") { knocks::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }
     if part("crash") { crash::run(&mut c); }
+    if part("cabin") { cabin::run(&mut c); }
+    if part("storeys") { storeys::run(&mut c); }
+    if part("gables") { gables::run(&mut c); }
+    if part("mend") { mend::run(&mut c); }
+    if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
+    if part("siege") { siege::run(&mut c); }
+    if part("ownsiege") { ownsiege::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
+    if part("reach") { reach::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
@@ -122,6 +163,8 @@ fn main() {
     if part("thrill") { thrill::run(&mut c); }
     if part("treesounds") { treesounds::run(&mut c); }
     if part("housesounds") { housesounds::run(&mut c); }
+    if part("firelook") { firelook::run(&mut c); }
+    if part("firesounds") { firesounds::run(&mut c); }
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }

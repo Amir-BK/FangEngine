@@ -1,7 +1,7 @@
 // Houses from the console, in edit mode and on the map (docs/design/edits.md, "Houses"): placed, moved, removed and undone by command
 // and by click, the refusals, what is aimed at, what moves out of a new house's way, and the map that follows.
 
-use fang::batch::MAT_LIT;
+use worldlib::mats::MAT_LIT;
 use fang::host::{KEY_COMMA, KEY_F2, KEY_G, KEY_R, KEY_Z};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::terrain::Ctx;
@@ -529,27 +529,27 @@ fn map(t: &mut Tally) {
         }
     };
     // (the houses on the map, gone and placed)
-    let count = |baker: &Baker| match baker.shown(o.x, o.y) {
+    let count = |baker: &Baker, zoom: usize| match baker.shown(o.x, o.y, zoom) {
         Some(s) => (s.houses.len(), s.houses.iter().filter(|h| h.gone).count(), s.placed.len()),
         None => (0, 0, 0),
     };
     for zoom in 0..2 {
         let mut baker = Baker::new();
         bake(&mut baker, &mut g, zoom);
-        let plain = count(&baker);
+        let plain = count(&baker, zoom);
         let _ = tell(&mut g, &format!("place house medium {} {}", o.x + 2000.0, o.y));
         baker.step(&mut g.world, o.x, o.y, zoom);
-        let one = count(&baker);
+        let one = count(&baker, zoom);
         let _ = tell(&mut g, &format!("remove house {} {}", o.x, o.y));
         baker.step(&mut g.world, o.x, o.y, zoom);
-        let two = count(&baker);
+        let two = count(&baker, zoom);
         let mut fresh = Baker::new();
         bake(&mut fresh, &mut g, zoom);
-        let anew = count(&fresh);
+        let anew = count(&fresh, zoom);
         let _ = tell(&mut g, "undo");
         let _ = tell(&mut g, "undo");
         baker.step(&mut g.world, o.x, o.y, zoom);
-        let back = count(&baker);
+        let back = count(&baker, zoom);
         t.check(plain.0 > 10 && plain.1 == 0 && plain.2 == 0 && one == (plain.0, 0, 1) && two == (plain.0, 1, 1) && anew == two && back == plain, &format!("map, zoom {}: an open map follows a house placed, removed and undone, and is as one made anew ({:?} {:?} {:?})", zoom, plain, two, back));
     }
 }

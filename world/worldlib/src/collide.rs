@@ -45,6 +45,12 @@ fn clip(t0: &mut f64, t1: &mut f64, g0: f64, g1: f64) -> bool {
 // Where the line from p along d (the whole way: p + d) first is inside a building, a car, a trunk or a rock; 2.0 if it never is.
 // `roof_only`: of an open house only what is above its walls counts (the walls are asked of the house itself).
 pub(crate) fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: bool) -> f64 {
+    sight_span(o, p, d, roof_only).0
+}
+
+// And where it comes out of it again. (2.0, 2.0: it does not meet it.)
+fn sight_span(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: bool) -> (f64, f64) {
+    const NOT: (f64, f64) = (2.0, 2.0);
     let mut t0 = 0.0f64;
     let mut t1 = 1.0f64;
     let dx = p[0] - o.x;
@@ -52,7 +58,7 @@ pub(crate) fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: boo
     // (what is only overhead has nothing under it: a station's canopy)
     let bottom = if roof_only { o.top - 1.0 } else if o.rooftop { o.z0 } else { o.z0 - SIGHT_UNDER };
     if !clip(&mut t0, &mut t1, bottom - p[2], -d[2]) {
-        return 2.0;
+        return NOT;
     }
     if o.is_box() {
         let lu = dx * o.ux + dy * o.uy;
@@ -61,7 +67,7 @@ pub(crate) fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: boo
         let dv = -d[0] * o.uy + d[1] * o.ux;
         let inside = clip(&mut t0, &mut t1, lu - o.hu, du) && clip(&mut t0, &mut t1, -lu - o.hu, -du) && clip(&mut t0, &mut t1, lv - o.hv, dv) && clip(&mut t0, &mut t1, -lv - o.hv, -dv);
         if !inside {
-            return 2.0;
+            return NOT;
         }
         // under the roof: a pitched one is two planes falling away from the ridge
         let (k, dk) = if o.ridge == RIDGE_U {
@@ -73,31 +79,31 @@ pub(crate) fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: boo
         };
         let over = p[2] - o.top - o.rise;
         if !clip(&mut t0, &mut t1, over + k, d[2] + dk) || !clip(&mut t0, &mut t1, over - k, d[2] - dk) {
-            return 2.0;
+            return NOT;
         }
-        return t0;
+        return (t0, t1);
     }
     // a trunk or a rock: a standing cylinder
     if !clip(&mut t0, &mut t1, p[2] - o.top, d[2]) {
-        return 2.0;
+        return NOT;
     }
     let a = d[0] * d[0] + d[1] * d[1];
     let b = dx * d[0] + dy * d[1];
     let c = dx * dx + dy * dy - o.hu * o.hu;
     if a < 1.0e-12 {
-        return if c <= 0.0 { t0 } else { 2.0 };
+        return if c <= 0.0 { (t0, t1) } else { NOT };
     }
     let disc = b * b - a * c;
     if disc <= 0.0 {
-        return 2.0;
+        return NOT;
     }
     let root = disc.sqrt();
     t0 = t0.max((-b - root) / a);
     t1 = t1.min((-b + root) / a);
     if t0 < t1 {
-        t0
+        (t0, t1)
     } else {
-        2.0
+        NOT
     }
 }
 
@@ -112,7 +118,7 @@ impl World {
     }
 
     // The same without the felled trees, which walkers ask themselves (logwalk.rs).
-    fn standing_near(&self, x: f64, y: f64, r: f64, out: &mut Vec<Obstacle>) {
+    pub(crate) fn standing_near(&self, x: f64, y: f64, r: f64, out: &mut Vec<Obstacle>) {
         out.clear();
         let m = r + 130.0;
         let cx0 = ((x - m) / 1000.0).floor() as i32;
@@ -165,6 +171,9 @@ impl World {
 
     pub fn collide_solid(&self, x: &mut f64, y: &mut f64, r: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
         self.standing_near(*x, *y, r + 6.0, scratch);
+        if self.under(*x, *y, z) {
+            scratch.clear(); // what stands on the hill over the bunker
+        }
         if self.houses {
             // an open house is its walls, not its box; but for who is over them it is its roof, up to a step under him
             let mut keep = 0;
@@ -198,7 +207,7 @@ impl World {
             if self.blocks.push(x, y, r, z) {
                 moved = true;
             }
-            if self.logs.any() && self.logs.push(self, x, y, r, z) {
+            if self.logs.any() && !self.under(*x, *y, z) && self.logs.push(self, x, y, r, z) {
                 moved = true;
             }
             if !moved {
@@ -215,7 +224,26 @@ impl World {
     // standing cars and a petrol station's canopy, posts and pumps. Not by
     // the ground, fences and hedges, the windsock pole, furniture, or anything that moves. Only loaded chunks count. `scratch` is
     // working space.
+    // The roof of an opened house, which may have holes: a line goes in and out through them.
+    fn sight_roof(&self, o: &Obstacle, a: [f64; 3], d: [f64; 3]) -> f64 {
+        let (t0, t1) = sight_span(o, a, d, true);
+        if t0 > 1.0 || self.holed(o, a[0] + d[0] * t0, a[1] + d[1] * t0).is_none() {
+            return t0;
+        }
+        if t1 >= 1.0 || self.holed(o, a[0] + d[0] * t1, a[1] + d[1] * t1).is_some() { 2.0 } else { t1 }
+    }
+
     pub fn sight_blocked(&self, a: [f64; 3], b: [f64; 3], scratch: &mut Vec<Obstacle>) -> Option<f64> {
+        self.line_blocked(a, b, false, scratch)
+    }
+
+    // Is there a building's wall, floor or roof, or something built of cubes, on the line from a to b? As sight_blocked, without what stands about.
+    pub fn walled(&self, a: [f64; 3], b: [f64; 3]) -> bool {
+        let mut scratch: Vec<Obstacle> = Vec::new();
+        self.line_blocked(a, b, true, &mut scratch).is_some()
+    }
+
+    fn line_blocked(&self, a: [f64; 3], b: [f64; 3], walls: bool, scratch: &mut Vec<Obstacle>) -> Option<f64> {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let x0 = a[0].min(b[0]);
         let x1 = a[0].max(b[0]);
@@ -235,7 +263,7 @@ impl World {
                     for k in 0..list.len() {
                         let o = &list[k];
                         let kind = o.kind;
-                        if kind != KIND_BOX && kind != KIND_CAR && kind != KIND_TRUNK && kind != KIND_ROCK && kind != KIND_STAND {
+                        if kind != KIND_BOX && (walls || (kind != KIND_CAR && kind != KIND_TRUNK && kind != KIND_ROCK && kind != KIND_STAND)) {
                             continue;
                         }
                         let reach = if o.is_box() { o.reach() } else { o.hu };
@@ -246,9 +274,16 @@ impl World {
                 }
             }
         }
+        if self.under(a[0], a[1], a[2]) && self.under(b[0], b[1], b[2]) {
+            scratch.clear();
+        }
         let mut best = 2.0f64;
         for k in 0..scratch.len() {
             let roof_only = self.houses && self.opened(&scratch[k]);
+            if roof_only && !self.doors.roofs.is_empty() {
+                best = best.min(self.sight_roof(&scratch[k], a, d));
+                continue;
+            }
             best = best.min(sight_enter(&scratch[k], a, d, roof_only));
         }
         if self.houses {
@@ -302,7 +337,7 @@ impl World {
         let long = (off[0] * off[0] + off[1] * off[1]).sqrt();
         self.obstacles_near(p[0] + off[0] * 0.5, p[1] + off[1] * 0.5, long * 0.5 + room, scratch);
         scratch.retain(|o| o.kind == KIND_BOX);
-        if scratch.is_empty() {
+        if scratch.is_empty() || self.under(p[0], p[1], p[2]) {
             return 1.0;
         }
         let hits = |t: f64| {

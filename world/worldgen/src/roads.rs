@@ -64,7 +64,7 @@ pub fn region_of(i: i32) -> i32 {
     floor_div(i + TOWN_REGION / 2, TOWN_REGION)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Town {
     pub ok: bool,
     pub tx: i32,

@@ -8,7 +8,7 @@ use fang::color::Color;
 use fang::math::{tan, Mat4, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, Vertex, VERTEX_BYTES};
-use worldlib::boats::{Pose, Seated};
+use worldlib::boats::{Grasp, Pose, Seated};
 use worldlib::carbody;
 use worldlib::cars::CAR_RADIUS;
 use worldlib::company::Fellow;
@@ -51,35 +51,41 @@ pub fn near(game: &Game, x: f64, y: f64) -> bool {
 // The figure of one who sits at `place` of the car with record `id`, where that car is drawn (one's own as its keeper has it, another's
 // as the convoy has it), and the car's place. None: no such car is drawn, or too far off to be looked into.
 pub fn figure_in(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3])> {
-    if game.led.as_ref().and_then(|l| l.convoy.stand(id)).map_or(false, |s| fleetair::is_aircraft(s.home.kind)) {
+    let convoy = match game.convoy() {
+        Some(c) => c,
+        None => return None,
+    };
+    let rolls = convoy.rolling.iter().find(|v| v.id == id);
+    if convoy.stand(id).map(|s| s.home.kind).or(rolls.map(|v| v.kind)).map_or(false, fleetair::is_aircraft) {
         return flightshown::figure_aboard(game, id, place);
     }
     let own = game.cars.as_ref().filter(|c| c.own() == Some(id)).and_then(|c| c.driven.as_ref().map(|d| ([d.state.x, d.state.y, d.z], d.state.angle, d.pitch, d.roll, d.look)));
-    let other = game.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|v| v.id == id && v.kind == CAR).map(|v| ([v.x, v.y, v.z], v.angle, v.pitch, v.roll, v.looks[1])));
+    let other = rolls.filter(|v| v.kind == CAR).map(|v| ([v.x, v.y, v.z], v.angle, v.pitch, v.roll, v.looks[1]));
     let (at, angle, pitch, roll, look) = match own.or(other) {
         Some(c) => c,
         None => return None,
     };
     let (dx, dy) = (at[0] - game.cam.x, at[1] - game.cam.y);
-    if (look as usize) >= carbody::LOOKS || dx * dx + dy * dy > SEEN_INSIDE * SEEN_INSIDE {
+    if dx * dx + dy * dy > SEEN_INSIDE * SEEN_INSIDE {
         return None;
     }
-    let s = match carbody::seat_at(look, place) {
-        Some(s) => s,
-        None => return None,
-    };
+    seat_in_car(at, angle, pitch, roll, look, place).map(|s| (s, at))
+}
+
+// Who sits at `place` of a car that is drawn there. None: that body has no such seat.
+pub fn seat_in_car(at: [f64; 3], angle: f64, pitch: f64, roll: f64, look: u8, place: u8) -> Option<Seated> {
+    if (look as usize) >= carbody::LOOKS {
+        return None;
+    }
+    let s = carbody::seat_at(look, place)?;
     let (x, y, z) = (s[0], s[1], s[2]);
     // (the car's x, y, z are the renderer's x, z, y) the driver's hands on the wheel's rim, another's in his lap
-    let hand = |side: f32| {
-        if place == 0 {
-            Vec3::new((x + 16.5) * 0.01, 0.36, (y + 7.0 * side) * 0.01)
-        } else {
-            Vec3::new((x + 9.0) * 0.01, (z + 3.0) * 0.01, (y + 6.0 * side) * 0.01)
-        }
-    };
+    let wheel = carbody::wheel_held(look);
+    let held = |i: usize| Vec3::new(wheel[i][0], wheel[i][2], wheel[i][1]);
+    let lap = |side: f32| Vec3::new((x + 9.0) * 0.01, (z + 3.0) * 0.01, (y + 6.0 * side) * 0.01);
+    let (left, right, hold) = if place == 0 { (held(2) * 0.01, held(3) * 0.01, Grasp::Wheel { hub: held(0) * 0.01, ahead: held(1) }) } else { (lap(-1.0), lap(1.0), Grasp::Lap) };
     let clip = if place == 0 { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT };
-    let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch, roll: roll }, seat: Vec3::new(x * 0.01, z * 0.01, y * 0.01), floor: 0.13, aft: false, left: hand(-1.0), right: hand(1.0), lean: -0.15 };
-    Some((seated, at))
+    Some(Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch, roll: roll }, seat: Vec3::new(x * 0.01, z * 0.01, y * 0.01), floor: 0.13, aft: false, left: left, right: right, hold: hold, lean: -0.15 })
 }
 
 // A vehicle in use, where it is drawn: one of the others', or one's own.
@@ -108,14 +114,14 @@ impl FleetView {
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, lamps_on: f32, posed: &mut Vec<Vec3>) {
         self.drawn.clear();
         self.behind.clear();
-        let led = match &game.led {
-            Some(l) => l,
+        let convoy = match game.convoy() {
+            Some(c) => c,
             None => return,
         };
         let own_car = game.cars.as_ref().and_then(|c| c.own());
         let own_bike = game.bikes.as_ref().and_then(|b| b.own());
         let mut order: Vec<(f32, usize)> = Vec::new();
-        for (i, v) in led.convoy.rolling.iter().enumerate() {
+        for (i, v) in convoy.rolling.iter().enumerate() {
             let shown_as_own = (v.kind == CAR && own_car == Some(v.id)) || (v.kind == BIKE && own_bike == Some(v.id));
             let to = place(game, v.x, v.y, v.z) - camera.position;
             if (v.kind == CAR || v.kind == BIKE) && !shown_as_own && near(game, v.x, v.y) {
@@ -127,14 +133,15 @@ impl FleetView {
             }
         }
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let closer = crate::offline::vehicles(game);
         for &(far, i) in order.iter() {
-            let v = &led.convoy.rolling[i];
+            let v = &convoy.rolling[i];
             let room = gpu.dynamic_free();
             let fits = |indices: usize| indices * VERTEX_BYTES + KEPT_FREE <= room;
             self.verts.clear();
             if v.kind == CAR {
                 if let Some(cars) = &game.cars {
-                    if let Some(view) = cars.other_view(v, far > FAR_CAR, game.ox, game.oy) {
+                    if let Some(view) = cars.other_view(v, far > FAR_CAR * closer, game.ox, game.oy) {
                         if fits(cars.mesh(view.mesh).indices.len()) {
                             push_skinned(cars.mesh(view.mesh), &view.bones, &view.model, &mut self.mats, posed, &mut self.verts);
                             cardraw::lamps(&mut self.verts, view.braking, lamps_on > LAMPS_ON);
@@ -142,7 +149,7 @@ impl FleetView {
                     }
                 }
             } else if let Some(bikes) = &game.bikes {
-                if let Some(view) = bikes.other_view(v, far > FAR_BIKE, game.ox, game.oy) {
+                if let Some(view) = bikes.other_view(v, far > FAR_BIKE * closer, game.ox, game.oy) {
                     if fits(bikes.mesh(view.mesh).indices.len()) {
                         push_skinned(bikes.mesh(view.mesh), &view.bones, &view.model, &mut self.mats, posed, &mut self.verts);
                     }

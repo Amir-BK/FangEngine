@@ -1,7 +1,8 @@
 // shelves - what lies in the houses and the fronts one opens for it: laid out from a seed, with what became of it since; the search for what E would do;
 // and the drawing. The game for one (survive_loot.rs, which rolls and lays the things) and the world shared with others both use it.
 
-use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_INDOOR, MAT_LIT};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use survival::bag::Stack;
@@ -10,6 +11,7 @@ use survival::loot;
 use worldgen::furnish::{front_of, Piece, REMOVED};
 use worldgen::houseplan::HousePlan;
 
+use crate::clutter::Keep;
 use crate::doors;
 pub use crate::doorways::score_of;
 use crate::doorways::{DoorName, Seeker, FACING};
@@ -20,6 +22,7 @@ use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
 use crate::obstacle::Obstacle;
 use crate::pieces::{furniture_stamp, mix, piece_key};
+use crate::roomuse;
 use crate::shapes::pt;
 use crate::spots::{Bounds, LEAN};
 use crate::survive::Aim;
@@ -248,6 +251,7 @@ pub struct Shelves {
     pub seed: u32, // the game's: a house's own is made of it (survive_loot.rs, house_seed)
     pub arms: bool, // the newer weapons lie about (Survival::arms; a shared world always has them)
     pub round: bool, // a round of battle royale, with a table of its own
+    pub explosives: f64, // how much of what goes up lies about (Mode::explosives); none in a shared world
     pub shared: bool, // a world shared with others: a house's seed and what became of it is for the server to say. Until then nothing lies in it, and it is shut
     told: Vec<Told>,
     asked: Vec<(u64, u64, f32)>, // houses that the server has been asked about, and seconds until it is asked again
@@ -263,7 +267,7 @@ pub struct Shelves {
 impl Shelves {
     pub fn new(seed: u32) -> Shelves {
         let (meshes, bounds) = item_meshes();
-        Shelves { seed: seed, arms: false, round: false, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), lying: Vec::new(), meshes: meshes, bounds: bounds }
+        Shelves { seed: seed, arms: false, round: false, explosives: 0.0, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), lying: Vec::new(), meshes: meshes, bounds: bounds }
     }
 
     fn gone_of(&self, hx: i64, hy: i64, id: u64) -> u16 {
@@ -277,6 +281,29 @@ impl Shelves {
 
     pub fn is_open(&self, hx: i64, hy: i64, key: u32) -> bool {
         self.opened.iter().any(|o| o.0 == hx && o.1 == hy && o.2 == key)
+    }
+
+    // The seed the things of a house are laid out from; none while a shared world's server has not said.
+    pub fn seed_of(&self, world: &World, spec: &HouseSpec) -> Option<u32> {
+        let lot = (spec.lcx.to_bits(), spec.lcy.to_bits());
+        if self.shared { self.told.iter().find(|t| t.lot_x == lot.0 && t.lot_y == lot.1).map(|t| t.seed) } else { Some(house_seed(self.seed, world, spec)) }
+    }
+
+    // Every thing of a house as it is laid out, whether it has been taken or not.
+    pub fn laid(&self, seed: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, out: &mut Vec<Thing>) {
+        let table = if self.round { round_table(seed, plan) } else if self.shared || self.arms { Table::Arms } else { Table::Plain };
+        let much = if self.shared { 0.0 } else { self.explosives };
+        lay_house_by(seed, h, plan, pieces, &self.bounds, table, much, out);
+    }
+
+    // What a house's clutter keeps clear of: the places its things are laid, by their size.
+    pub fn keep_off(&self, things: &Vec<Thing>, out: &mut Vec<Keep>) {
+        for n in 0..things.len() {
+            let t = things[n];
+            let b = self.bounds[t.stack.item as usize];
+            let half = (b.x1 - b.x0).max(b.y1 - b.y0) * 0.5 * t.scale;
+            out.push(Keep { x: t.x, y: t.y, z0: t.z, z1: t.z + t.tall, r: 10.0 + half });
+        }
     }
 
     // Lays out the things of the open houses round (x, y), those that are new or whose furniture has changed, and forgets those of houses
@@ -314,11 +341,8 @@ impl Shelves {
                     }
                     let mut things: Vec<Thing> = Vec::new();
                     let lot = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
-                    let seed = if self.shared { self.told.iter().find(|t| t.lot_x == lot.0 && t.lot_y == lot.1).map(|t| t.seed) } else { Some(house_seed(self.seed, world, &h.spec)) };
-                    if let Some(seed) = seed {
-                        let plan = &world.plans[at].plan;
-                        let table = if self.round { round_table(seed, plan) } else if self.shared || self.arms { Table::Arms } else { Table::Plain };
-                        lay_house_by(seed, h, plan, &world.plans[at].pieces, &self.bounds, table, &mut things);
+                    if let Some(seed) = self.seed_of(world, &h.spec) {
+                        self.laid(seed, h, &world.plans[at].plan, &world.plans[at].pieces, &mut things);
                     } else if !self.asked.iter().any(|a| a.0 == lot.0 && a.1 == lot.1) {
                         self.asked.push((lot.0, lot.1, ASK_AGAIN));
                         self.ask.push(lot);
@@ -932,7 +956,7 @@ fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening
     let s = &h.spec;
     let lit = nightlights::lit_rooms(h, plan);
     let (px, py) = housewalk::to_world(s, h.a0, h.f0);
-    let at = Place { x: px - s.lcx, y: py - s.lcy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: crate::sites::storey(s.civic) };
+    let at = Place { x: px - s.lcx, y: py - s.lcy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: crate::sites::storey(s.civic), used: roomuse::HOME };
     for n in 0..pieces.len() {
         let p = pieces[n];
         if p.state == REMOVED || !furniture::opens(p.kind) || p.floor >= h.storeys {
@@ -943,7 +967,7 @@ fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening
         let (fx, fy) = front_of(p.turn);
         let light = if nightlights::lit_at(&lit, h, plan, p.floor, a, f) { MAT_INDOOR | MAT_LIT } else { MAT_INDOOR };
         let z = h.floor_z(0) + furniture::piece_box(&p, at.storey).z0;
-        out.push(Opening { key: piece_key(n, &p), piece: p, cx: cx, cy: cy, z: z, fx: -s.fy * fx + s.fx * fy, fy: s.fx * fx + s.fy * fy, swing: 0.0, at: at, light: light, mesh: Batch::new(), board: Batch::new() });
+        out.push(Opening { key: piece_key(n, &p), piece: p, cx: cx, cy: cy, z: z, fx: -s.fy * fx + s.fx * fy, fy: s.fx * fx + s.fy * fy, swing: 0.0, at: Place { used: roomuse::of(s, &p), ..at }, light: light, mesh: Batch::new(), board: Batch::new() });
     }
     out
 }

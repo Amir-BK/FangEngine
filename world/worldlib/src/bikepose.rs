@@ -16,6 +16,19 @@ const HAND_L: usize = 9;
 const HAND_R: usize = 13;
 const KNUCKLE: f32 = 0.06; // metres from the wrist: there the hand begins to curl,
 const ROUND: f32 = 0.036;  // and so far off its palm's side is the middle of what it holds
+const ROUND_HAFT: f32 = 0.027; // the same of a hand round a weapon, which is thinner;
+const GIVES: f32 = 0.038;      // its palm has given way so far from the wrist,
+const THUMB: f32 = 0.028;      // and what is farther than this to the thumb's side is drawn in, so that the thumb lies under a pistol's slide
+const THUMB_IN: f32 = 0.3;
+const RIM_TURN: f32 = 0.45; // radians: how far a hand on a steering wheel points in from straight ahead
+
+// How the hands of a figure's mesh are.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Hands {
+    Open,
+    Bar,    // round a bicycle's grips or a steering wheel's rim, which lie before the palm: reach_bar and reach_rim put the hand beside them
+    Weapon, // round a grip or a haft, which is drawn on the hand's own axis (reach::PALM from the wrist): the palm gives way, bent back at the wrist
+}
 
 // The way a hand lies on a bar (`side` 1 left, -1 right) and the way its palm looks: forward, a little down and in; down.
 fn hand_on_bar(side: f32) -> (Vec3, Vec3) {
@@ -28,6 +41,16 @@ fn hand_on_bar(side: f32) -> (Vec3, Vec3) {
 pub(crate) fn reach_bar(bar: Vec3, side: f32) -> Reach {
     let (hand, palm) = hand_on_bar(side);
     Reach { grip: bar + hand * (PALM - KNUCKLE) - palm * ROUND, hand: hand, pole: Vec3::new(side, -0.7, -0.3), palm: palm }
+}
+
+// The reach that puts a closed hand round a steering wheel's rim at `rim` (from the middle of the shoulders), from outside, the thumb along
+// it. `inward`: from there to the hub; `ahead`: square to the wheel, away from him.
+pub(crate) fn reach_rim(rim: Vec3, inward: Vec3, ahead: Vec3, side: f32) -> Reach {
+    let ahead = ahead.normalized();
+    let inward = (inward - ahead * inward.dot(ahead)).normalized();
+    let hand = ahead * cos(RIM_TURN) + inward * sin(RIM_TURN);
+    let palm = inward * cos(RIM_TURN) - ahead * sin(RIM_TURN);
+    Reach { grip: rim + hand * (PALM - KNUCKLE) - palm * ROUND, hand: hand, pole: Vec3::new(0.7 * side, -1.0, -0.2), palm: palm }
 }
 
 // How far the farther of the two reaches (the left first) is beyond its arm, metres; 0 or less: both are within.
@@ -51,16 +74,30 @@ fn palm_of(skel: &Skeleton, bone: usize) -> Vec3 {
 }
 
 // A point of the open hand, in its bone's space, curled: what is beyond the knuckles goes round the middle of the grip.
-fn curl(at: Vec3, palm: Vec3) -> (Vec3, f32) {
+// `thumb`: the way to the thumb's side.
+fn curl(at: Vec3, palm: Vec3, thumb: Vec3, hands: Hands) -> (Vec3, f32) {
+    let mut at = at;
+    let (mut round, mut back) = (ROUND, 0.0);
+    if hands == Hands::Weapon {
+        let given = (at.y / GIVES).max(0.0).min(1.0);
+        round = ROUND_HAFT;
+        back = ROUND_HAFT * given;
+        at = at - thumb * ((at.dot(thumb) - THUMB).max(0.0) * (1.0 - THUMB_IN) * given);
+    }
     let past = at.y - KNUCKLE;
     if past <= 0.0 {
-        return (at, 0.0);
+        return (at - palm * back, 0.0);
     }
-    let turn = (past / ROUND).min(3.6);
+    let turn = (past / round).min(3.6);
     let deep = at.dot(palm);
     let rest = at - Vec3::new(0.0, at.y, 0.0) - palm * deep;
-    let r = ROUND - deep;
-    (rest + Vec3::new(0.0, KNUCKLE + r * sin(turn), 0.0) + palm * (ROUND - r * cos(turn)), turn)
+    let r = round - deep;
+    (rest + Vec3::new(0.0, KNUCKLE + r * sin(turn), 0.0) + palm * (round - back - r * cos(turn)), turn)
+}
+
+// The way to the thumb's side in the hand bone's own space: ahead, as the arms are held out at rest.
+fn thumb_of(skel: &Skeleton, bone: usize) -> Vec3 {
+    skel.inverse_bind(bone).transform_dir(Vec3::new(0.0, 0.0, 1.0)).normalized()
 }
 
 fn turned(n: Vec3, palm: Vec3, turn: f32) -> Vec3 {
@@ -69,16 +106,16 @@ fn turned(n: Vec3, palm: Vec3, turn: f32) -> Vec3 {
     n + along * (y * cos(turn) - p * sin(turn) - y) + palm * (y * sin(turn) + p * cos(turn) - p)
 }
 
-// Both hands of a figure's mesh closed round a bar.
-pub(crate) fn close_soft(skel: &Skeleton, m: &mut SoftMesh) {
+// Both hands of a figure's mesh closed round what they hold.
+pub(crate) fn close_soft(skel: &Skeleton, m: &mut SoftMesh, hands: Hands) {
     for bone in [HAND_L, HAND_R] {
-        let palm = palm_of(skel, bone);
+        let (palm, thumb) = (palm_of(skel, bone), thumb_of(skel, bone));
         for i in 0..m.verts.len() {
             let v = &mut m.verts[i];
             if v.bone[0] as usize != bone {
                 continue;
             }
-            let (at, turn) = curl(v.at[0], palm);
+            let (at, turn) = curl(v.at[0], palm, thumb, hands);
             v.at[0] = at;
             v.normal[0] = turned(v.normal[0], palm, turn);
             if v.bone[1] as usize == bone {
@@ -89,12 +126,12 @@ pub(crate) fn close_soft(skel: &Skeleton, m: &mut SoftMesh) {
     }
 }
 
-pub(crate) fn close_skin(skel: &Skeleton, m: &mut SkinMesh) {
+pub(crate) fn close_skin(skel: &Skeleton, m: &mut SkinMesh, hands: Hands) {
     for bone in [HAND_L, HAND_R] {
-        let palm = palm_of(skel, bone);
+        let (palm, thumb) = (palm_of(skel, bone), thumb_of(skel, bone));
         for i in 0..m.positions.len() {
             if m.bones[i] as usize == bone {
-                m.positions[i] = curl(m.positions[i], palm).0;
+                m.positions[i] = curl(m.positions[i], palm, thumb, hands).0;
             }
         }
     }

@@ -3,6 +3,19 @@
 A small game library in Rust for a program that cannot see the screen. You draw by name, run with a script of key presses and
 read text: what is on the screen, your own values, and warnings. The same script always gives the same text and pixels.
 
+## As a package
+
+This page is written for the FangEngine repository, whose `tools/` scripts are not in the package. With
+[bell](https://rattlebell.com/docs/getting-started), in a project of your own (`"root": "src/main.rs"` in its `rattlebell.json`):
+
+```
+bell add rattlib
+bell run -- --run play.txt
+```
+
+The program below goes into `src/main.rs` and its script into `play.txt`. Every call on this page works; what needs the repository is a
+window and Vulkan (`rattlib_vk`), the Windows program, the bridge page, the examples and everything that starts with `tools/`.
+
 ## Start here
 
 `examples/mygame/src/main.rs` (make the folders; any name instead of `mygame`, with letters, digits and `_`):

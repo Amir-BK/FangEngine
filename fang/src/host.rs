@@ -13,13 +13,12 @@
 //
 // Key mask bits 0..7: left, right, up, down, thrust, fire, restart, brake.
 // Bits 8..15 (what the first protocol sent as its second key byte): bit 8 camera/mode (C), 9 strafe left (Q), 10 strafe right (E),
-// 11 view distance down (- or [), 12 view distance up (+ or ]), 13 O (onslaught mode, world example), 14 T (free),
+// 11 view distance down (- or [), 12 view distance up (+ or ]), 13 O, 14 T,
 // 15 Escape (the window path only: the bridge page never sends it, and `Input` does not carry it).
-// Bits 16..29 (new in v2): F board / leave a vehicle, G landing gear / spare, R, V camera view, B brakes, 1 2 3 4, Tab, PageUp,
-// PageDown, comma, period. Bit 30 (new, without renumbering anything): Ctrl (either one; throttle down aboard an aircraft). Bits 31 and 32: A and D, set
-// together with left and right, for a game where they do something else than the arrows (strafing). Bits 33..39: I, 5 6 7 8 9, M
-// (the survival game of the world example). Bits 40 and 41: F2 and Z (the world example's edit mode). Bit 42: Alt (either one; held to look
-// around). Bits 43..63 are unassigned.
+// Bits 16..29 (new in v2): F, G, R, V, B, 1 2 3 4, Tab, PageUp,
+// PageDown, comma, period. Bit 30 (new, without renumbering anything): Ctrl (either one). Bits 31 and 32: A and D, set
+// together with left and right, for a game where they do something else than the arrows (strafing). Bits 33..39: I, 5 6 7 8 9, M.
+// Bits 40 and 41: F2 and Z. Bit 42: Alt (either one). Bits 43..63 are unassigned.
 
 use std::io::{Read, Write};
 
@@ -138,27 +137,22 @@ impl Input {
     pub fn more(&self) -> bool {
         self.keys & KEY_MORE != 0
     }
-    // O: the onslaught mode of the world example.
-    pub fn onslaught(&self) -> bool {
+    pub fn key_o(&self) -> bool {
         self.keys & KEY_O != 0
     }
-    // F: board / leave a vehicle.
-    pub fn board(&self) -> bool {
+    pub fn key_f(&self) -> bool {
         self.keys & KEY_F != 0
     }
-    // G: landing gear (or whatever a game keeps spare).
-    pub fn gear(&self) -> bool {
+    pub fn key_g(&self) -> bool {
         self.keys & KEY_G != 0
     }
     pub fn key_r(&self) -> bool {
         self.keys & KEY_R != 0
     }
-    // V: camera view.
-    pub fn view(&self) -> bool {
+    pub fn key_v(&self) -> bool {
         self.keys & KEY_V != 0
     }
-    // B: brakes.
-    pub fn brakes(&self) -> bool {
+    pub fn key_b(&self) -> bool {
         self.keys & KEY_B != 0
     }
     // The number keys 1 to 4 (n outside 1..4 is never down).
@@ -190,8 +184,7 @@ impl Input {
     pub fn key_d(&self) -> bool {
         self.keys & KEY_D != 0
     }
-    // Ctrl (either one).
-    // Held: the mouse turns the camera only (the world example's freelook).
+    // Alt and Ctrl: either one.
     pub fn alt(&self) -> bool {
         self.keys & KEY_ALT != 0
     }

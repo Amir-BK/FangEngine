@@ -613,6 +613,41 @@ fn check_hand(c: &mut Check, g: &mut Game, yaw: f32) {
         None => false,
     };
     c.line(from_muzzle, "the tracer starts at the muzzle");
+    // and so does a round that flies: each step's streak goes on where the last one ended, until it is on the round's own line
+    g.set_ballistics(Some(true));
+    let mut leaves = false;
+    let mut goes_on = true;
+    let mut apart: Vec<f64> = Vec::new(); // from where it is to where it is drawn, step by step
+    arm(g, weapon::PISTOL);
+    g.boom.yaw = yaw;
+    g.boom.tilt = 0.0;
+    wait(g, 40, 0, BUTTON_RIGHT);
+    frame(g, &input(0, BUTTON_RIGHT | BUTTON_LEFT));
+    let mut last: Option<[f64; 3]> = None;
+    for k in 0..40 {
+        let s = survival(g);
+        if s.fight.rounds.len() != 1 || s.fight.tracers.is_empty() {
+            break;
+        }
+        let t = s.fight.tracers[s.fight.tracers.len() - 1];
+        let off = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])).sqrt();
+        let from = [t.ax, t.ay, t.az as f64];
+        let to = [t.bx, t.by, t.bz as f64];
+        if k == 0 {
+            leaves = s.fight.held.map_or(false, |h| off(h.muzzle(), from) < 0.01);
+        }
+        goes_on = goes_on && last.map_or(true, |l| off(l, from) < 0.01);
+        last = Some(to);
+        apart.push(off(s.fight.rounds[0].round.at, to));
+        frame(g, &input(0, BUTTON_RIGHT));
+    }
+    let nears = apart.windows(2).all(|w| w[1] <= w[0] + 0.01);
+    let joined = apart.len() > 3 && apart[0] > 1.0 && apart[apart.len() - 1] < apart[0] * 0.9;
+    if !(leaves && goes_on && nears && joined) {
+        println!("      leaves {} goes on {} nears {}: {:?}", leaves, goes_on, nears, apart);
+    }
+    c.line(leaves && goes_on && nears && joined, "a flying round is seen to leave the muzzle and comes onto its line");
+    g.set_ballistics(None);
 
     // Long guns stay two-handed even when NOT aiming (both idle and sprinting).
     let longs: [u8; 5] = [weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER];

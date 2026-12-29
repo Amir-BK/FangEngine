@@ -21,7 +21,7 @@ pub const SHOP: u8 = 20;
 pub const DINER: u8 = 21;
 pub const FUEL: u8 = 22; // a petrol station: a kiosk at the back of its lot, and before it a canopy over two pumps
 pub const FLATS: u8 = 23; // a block of flats of four storeys (worldlib::flats)
-pub const BLOCK: u8 = 26; // one of a large town, three to five storeys
+pub const BLOCK: u8 = 28; // one of a large town, three to five storeys
 pub const TOWER: u8 = 29; // and one of seven
 pub const LODGE: u8 = 25; // the ski lodge of an island (skilift.rs, worldlib::lodge)
 // The buildings of the places an island has one of (places.rs). From 50 on: a room's kind is worldlib's SERVICE and the building's code, and
@@ -37,6 +37,8 @@ pub const TRANSMITTER: u8 = 57; // the hall beside the radio tower
 pub const FREIGHTER: u8 = 58; // the ship that ran ashore beside the port: her hold
 pub const LIGHTHOUSE: u8 = 59; // on the port's mole
 pub const BARN: u8 = 24; // beside a farmhouse of an island's roads (isleroads.rs, worldlib::barn)
+pub const BUNKER_SHED: u8 = 26; // the hut in the mountains over the bunker (bunker.rs, worldlib::bunker): a lot like any,
+pub const BUNKER: u8 = 27; // and what is under it, which is no lot of its own
 
 // The order a town gives its kinds out in. The first OLDER stood before the shops, the diner and the station; those choose after them,
 // and the blocks of flats after those, so that no kind that stood before moves (civiccheck gives a town out both ways and compares).

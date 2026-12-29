@@ -4,7 +4,8 @@
 //
 // Places are the plan's, in units: x along the front from its end at the smaller `o`, y from the back wall to the front, which looks to the sea.
 
-use fang::batch::{Batch, MAT_PLASTER, MAT_SIDING};
+use fang::batch::Batch;
+use crate::mats::{MAT_PLASTER, MAT_SIDING};
 use fang::color::Color;
 use survival::item::{self, ItemId};
 use worldgen::civic::{FISH_HALL, HARBOUR_OFFICE, LIGHT_KEEPER, WAREHOUSE};
@@ -78,6 +79,18 @@ pub fn storey(civic: u8) -> Option<f64> {
 }
 
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
+    if pal.rich {
+        // (long unpainted; the warehouse's red sheets light enough to tell apart in the shade)
+        return pal.hex(if s.civic == HARBOUR_OFFICE {
+            0x9ca6a2
+        } else if s.civic == WAREHOUSE {
+            0xa47a6a
+        } else if s.civic == FISH_HALL {
+            0xb4b1a4
+        } else {
+            0xc2bcad
+        });
+    }
     pal.hex(if s.civic == HARBOUR_OFFICE {
         0x9fb0b0
     } else if s.civic == WAREHOUSE {

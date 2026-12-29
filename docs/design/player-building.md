@@ -187,7 +187,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 | Door bar | beam, metal on it | 1 wood 2 nails; 1 scrap | 15, 12 | 1.8, 1.4 s, 220 |
 
 - **Planning.** T before the opening that is looked at, within 62 units of the wall: planks, at a window T again a plate, then nothing. A plan costs nothing; dropping it gives back all that was brought, onto the floor if the bag is full. With the bag open the rows of
-  FORTIFY do the same for one kind, in both modes. The console word is `fort` (`planks`, `plate`, `patch`, `bar`, `list`).
+  BUILD (FORTIFY until F3) do the same for one kind, in both modes. The console word is `fort` (`planks`, `plate`, `patch`, `bar`, `list`).
 - **Building.** E brings all that is at hand, from the bag first and then from the floor within 85 units; held, it hammers. Letting go, a blow or stepping away stops the work where it is. With the key still down the next plank follows while there is material.
   A new stage mends what is under it.
 - **Taking down.** E held at a finished piece, 0.9 s a stage: all of its materials if more than half of that stage is left, else what breaking it leaves.
@@ -207,6 +207,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 
 - Zombies do not wait `TRIES` (2 s) before a patch. The hole stays a way in for their routing, as a shut door does; one that first looked for a way round lost interest before it struck.
 - B, not E, does all the work on a door's beam, since E opens the door. The quick bars that B always put up are still there where no beam is planned.
+- A doorway whose door was beaten down takes a patch too, with B (what it bears: `destruction.md`, "Sieges").
 - A hole that one can walk through is two broken pieces, one over the other, and each takes a patch of its own. One patch already keeps bodies out.
 - The plans are drawn see-through on the opening; there are no drop-zone brackets in the bag window.
 
@@ -215,7 +216,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 - The panes: a window has no broken state, so a zombie climbs through and the glass looks as before.
 - Pieces and patches on houses that are not open yet (far off) are not drawn.
 - Sliding doors (hangars, the barn's front) and doors wider than 70 units take no beam. No sounds of their own: they use those of crafting.
-- Slices F3 to F5.
+- Slices F4 and F5.
 
 ## As built: slice F2 (26 December 2026)
 
@@ -257,3 +258,157 @@ The campfire, the spikes, the workbench and the work light were there already as
 - Bullets and sight go through crates and barrels. Cars and other vehicles stop at them and do not break them.
 - The way-finding of zombies in houses does not know them; they are found by walking into them.
 - Shared worlds (F5).
+
+## As built: slice F3 (27 December 2026)
+
+Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `worldlib/src/survive_raise.rs`. The pieces stand among the blocks (`blocks.rs`) and are drawn by `worldlib/src/frames.rs`. Zombies' way in: `worldlib/src/cellways.rs`. Saving: `keep.rs`. Check: `survivalcheck cabin`.
+
+| Piece | Stages | Each costs | Bears | Hammering |
+|---|---|---|---|---|
+| Floor, 40 by 40 | 1 | 3 wood, 6 nails | 20 | 2.4 s, heard at 230 |
+| Wall | studs, planks, metal | 2 wood 4 nails; the same; 2 scrap 2 nails 1 tape | 10, 8, 18 | 1.8, 1.8, 2.6 s, 220 to 310 |
+| Doorway | frame, door | 2 wood 4 nails; the same and 1 scrap | 12, 10 (its bars: 9 more, free) | 1.8, 2.4 s, 230 and 220 |
+| Window wall | frame, then 1 to 4 boards or a plate | 2 wood 4 nails; boards and plate as in F1 | 12, then as in F1 | 1.8 s, 230, then as in F1 |
+
+- **Planning.** T, where no opening and no piece is looked at, begins it; a click on a row beside the open bag does so in both modes. A see-through piece shows where the next one goes, and says why when it cannot. The wheel or R changes the piece, the left button plans it, for nothing, and T ends it.
+  The right button drops the plan that is looked at. Up to 200 plans may be there at once; those nothing was brought to are not kept.
+- **Where they go.** The first floor tile is in line with a house if one is within 60 units, 5 above the ground; the next ones go against it, and a step of up to 22 is taken where the ground rises. Under a tile are posts down to the ground, 160 at most, and in no more than 60 of water. Walls go on the edges of tiles, or on the ground
+  (which may slope by 26 under one). Where walls end or meet there is a post, which costs nothing.
+- **Building** is as in F1: E brings what is at hand, held it hammers. With the key still down planks follow on the studs and a door in its frame, then the nearest plan in reach that there is material for, floors first. T at a piece that stands plans its next stage. Metal is never planned by itself. One works within 62 units of a piece, which is less far than one plans; from farther off E says to step closer.
+- **Taking down.** While planning, the right button held, 0.9 s a stage: all of its materials if more than half of the stage is left, else what breaking it leaves. (E is taken: it opens doors.)
+- **What it stops.** Studs stop bodies, not sight, shots or a spear; planks stop all three. Bullets wear planks down and do metal no harm. An axe takes a wall apart stage by stage.
+- **The door.** E opens it away from oneself and shuts it, unless somebody stands in it. B puts bars on, in 2 s, on the side one stands on, and only from there does E take them off. Bars do not mend a door that is worn.
+- **Zombies** come in by an open door, also when that is on the far side. Where all is shut they go to whatever takes least to get through and what lies on the way there, and beat on that. In the check a walker is in through a shut door in 21 s, a barred one in 40 s, and a bare window wall in 27 s.
+  They do not climb in at built windows.
+- **Blasts, fire, aircraft, trees.** A blast takes of a piece what its distance to it says, with all of its stages. What is planks or studs outside burns, in 35 s and with all of its stages, and sets alight what is beside it; a metal wall does not catch, but lit from inside such a house loses its floor, its door and its windows. An aeroplane or a helicopter breaks through walls as through a town house's. A falling tree
+  comes to lie on a wall and wears it. A car at speed goes through studs and planks, not through metal.
+- **Kept.** Pieces are `block` lines in `fang-base.txt`, as cubes are, and plans that something was brought to are `frame` lines.
+
+**Otherwise than planned above**
+
+- Right button, not E, takes pieces down. What they give back and the pack has no room for lies at one's feet, and the screen says so.
+- A wall is one tile long and stands on a tile's edge; there are no corner posts to build.
+- Zombies do not wait 2 s before a built wall when it is the way in that they chose.
+
+**Not there**
+
+- Roofs, stairs, upper floors and being indoors: they came with F4, below.
+- Nobody climbs through a built window, neither the player nor zombies.
+- Bots do not use built doors.
+- Grass grows through a low floor.
+- Shared worlds (F5).
+
+## As built: slice F4 (27 December 2026)
+
+Rules, costs and shapes: `survival/src/framing.rs`. What holds what up, rooms, roofs and where the next piece goes: `worldlib/src/storeys.rs`. Zombies' ways over several floors: `worldlib/src/cellways.rs`. Check: `survivalcheck storeys`.
+
+| Piece | Stages | Each costs | Bears | Hammering |
+|---|---|---|---|---|
+| Stairs, two tiles long | 1, in two halves | 2 wood, 4 nails a half | 12 a half | 1.6 s a half, heard at 240 |
+| Upper floor, flat roof | 1 | 3 wood, 6 nails, as any floor | 20 | 2.4 s, heard at 230 |
+| Pitched roof | shingles, metal | 3 wood 6 nails; 2 scrap 2 nails | 16, 16 | 2.6 s, 240 and 310 |
+
+- **Upper floors** lie on the tops of walls, 96 above the floor below. A tile may be two tiles from one that lies on a wall, no more. Three storeys may stand on the first floor. Walls upstairs stand on a floor, or go on from the wall under them, as beside the stairs. A flat roof is a floor that nobody has built on.
+- **Planning them.** One cannot look up far, so whoever looks up at all means the tops of the walls: the higher the look, the nearer the tile, down to over one's head. Upstairs the next tile and the next wall go where one looks, as below.
+- **Stairs** go up the way one looks. They are planned, brought to and dropped as one piece, and need four tiles in a row: one before them, two under them, and one where they come up. No floor may lie over them, and no wall may stand before or behind them, but a doorway may. The tile that one comes up on is planned with them, and hammered from their foot once they stand: two testers walked off the end of stairs that had none. Where nothing lies under that place, they are refused. Taken down, the upper half goes first.
+- **A pitched roof** takes its shape from the panels beside it: each corner is as high as it is far in from the roof's edge, 24 a tile and three tiles at most. So it slopes to all sides.
+- **What comes down.** A piece that nothing holds up any more falls, with what it carried, and leaves what a broken piece leaves. That goes for what is taken down by hand too, without a word before (Yoav, 2026-12-28; until then it was refused): the piece itself comes back whole, what rested on it is broken.
+- **Indoors** is what lies under a roof or floor with walls all round: planks, doorways and window walls close a room, bare studs do not. Rooms joined by a stairwell are one. It is what `world.indoors` answers, so the torch, the camera and the rest take it as they do a town house. Rain stops at any roof, and a barrel under one does not fill.
+- **Zombies** come up the stairs and go down them. Where no way leads up to somebody, they beat down the walls and doorways that hold up the floor under them. In the check a walker is with somebody upstairs in 3 to 9 s through an open door, and in 25 s through a shut one; one brute needs 138 s to bring down a house without stairs.
+- **Fire and blasts** (`destruction.md`) meet a piece as thin and as high as it is. Wood burns, metal on a wall does not catch. In the check a house of 77 pieces lit at one wall is gone in 43 s, both floors and the roof, and nothing hangs in the air while it burns. A falling tree comes to lie on the slope of a roof or of stairs, and an aeroplane goes on through the stairs as through a wall.
+- **Sieges** (`destruction.md`, "Sieges"; Yoav, 2026-12-28) come to a house of one's own as to a town house, in arcade: they gather, try it, assault up to three times with lulls between. `worldlib/src/survive_ownsiege.rs`, check: `survivalcheck ownsiege`.
+  - One is at home in what was a room when the siege began: a wall that is broken does not end it, a floor and roof that are gone do.
+  - Who tries it goes to a door, window or wall that none has tried. An assault goes for the 2 to 4 cheapest places, at least a tile and a half apart, and for whatever stands open.
+  - In the check 14 assault a house of planks with its door shut at three places, and are in after 9 s. With somebody upstairs the first is up there after 11 s.
+  - Unlike at a town house those behind do not press, so the blows of a crowd count no more than one by one.
+- **Kept** as `block` lines, like the rest. Houses saved with F3 load as they were.
+
+**From play-testers who held a house at night** (these are faults of F3)
+
+- Bullets no longer reach who presses against the far side of a door or planks.
+- A blow that misses a zombie does not wear one's own house, nor the floor under one.
+- The screen says where the wall is that is being beaten: "the plank wall behind you".
+- A new wall goes into the gap one looks through, before an edge between two tiles.
+- With the camera close against one's back the guns go with the figure.
+- The camera no longer slips out through a built window behind one: it takes the hole for glass.
+- What cannot be done is now also said while one is planning, for instance "What holds it up has to stand first".
+
+**Otherwise than planned above**
+
+- Stairs bear 24 in all, not 16, as they are two pieces.
+- What has lost its support falls at once, without a warning or a delay (Yoav, 2026-12-28). The plan asks for no full simulation of collapse: this is the two-tile rule, asked again whenever a piece goes.
+
+**Not there**
+
+- The retractable rope ladder.
+- Railings: one can fall down a stairwell.
+- T at a window or wall plans boards or metal for that one, as in F3. Who wants to begin a new piece looks elsewhere first. A tester was confused by it.
+- Bots do not go upstairs in built houses.
+- Shared worlds (F5).
+
+### As built: gables (after F4)
+
+A pitched roof over a rectangular house ends in a gable, a triangle of wall, at its two short ends, by itself (Yoav, 2026-12-28). There is no key, no new piece, no new cost and no new item. The shape is `worldlib/src/gables.rs`, the check `survivalcheck gables`.
+
+**Which roofs**
+
+- The panels of one height that touch are one roof. If they fill a rectangle, its ridge runs the long way through to both ends. All others slope to all sides as in F4: L-shaped ones, and any with a gap or a piece that sticks out.
+- On a square the gables look the way the door does, at the time the roof is complete. With no door, or doors to both ways, they always look the same way.
+- No wider than 7 tiles (8.4 m) across the ridge: beyond that it would be flat on top.
+- While one builds, the roof changes with each panel, as in F4. It has its gables whenever what is there is a rectangle.
+
+**Its shape**
+
+- It is as steep as before: `PITCH`, 24 for a tile. It is as high as it is far in from the nearer long side.
+- Over an odd number of tiles the ridge runs through the middle of a panel, 12 over its corners. So huts three tiles wide have a real ridge; in F4 they were flat on top.
+- Each end panel has its own slice of the gable, in upright boards. It falls, burns and breaks with that panel, and has no strength of its own. The roof stands out 6 over it, to look at only.
+
+**It keeps its shape**
+
+- Each panel remembers its place in the roof. So one that is shot or burnt away leaves a hole, and the rest does not change round it. One put back into the hole takes the shape that was there. One added outside makes it slope to all sides, until it is a rectangle again.
+- This is in `turn`, which roof panels did not use and which is saved already. No change to `fang-base.txt`: a base from F4 gets its gables when it is loaded.
+
+**What it stops**
+
+- Sight, shots, blows, blasts and the camera meet the slope and the gable that one sees. In F4 they met a flat slab at the foot of the roof, so a shot went through the slope. This is so for all pitched roofs now.
+- Bodies still meet the slab, and stand on the slope. Rain, warmth and being indoors go by the tile, as before.
+
+**What it costs:** a roof of nine panels is 928 triangles near by and 208 from afar. To work out a roof after a change takes as long as in F4.
+
+**Not in it:** choosing the ends, windows in a gable, two ridges that meet.
+
+### From the play-tests of these houses (2026-12-28)
+
+Six testers built, wrecked and defended them. What changed:
+
+- **A panel of the roof goes over the house first**, not beside it, while there is a tile free within two of where one looks. One beyond the walls can still be planned, and the screen says so: "it stands out beyond the walls". The check: `survivalcheck storeys`.
+- **What is against a plan** stands on a line of its own over it.
+- **A door of one's own** is worked from as far as any other when one looks at it. Whoever stands in it is told so.
+- **No daylight between the boards** of a wall or a door, and none at the corner of the eaves under a gable.
+- **The flames of a piece that comes down** fall with it and burn out on the ground within 5 s.
+
+### As built: mending in arcade (2026-12-28)
+
+In arcade T is for the cubes, so a house of one's own could be mended only by way of the list beside the bag. A tester in a siege did not find that. Now T mends there as well (Yoav, 2026-12-28). `worldlib/src/survive_mend.rs`, the check: `survivalcheck mend`.
+
+- **T at a piece that has lost something** plans its next stage, and T again drops the plan, as in hardcore. The hint says what it would do.
+- **T at the hole that a piece left** plans that piece again: a wall, a doorway, a window wall, a tile, a panel of the roof, or the stairs, whole. E brings and hammers as ever, and with E held the planks follow on the studs.
+- **Overhead** one cannot look straight at a hole in the roof or the floor above. Looking up, T takes the nearest one ahead: the higher the look, the nearer, as in planning a roof.
+- **From as far off as cubes are put** (3.9 m), not only from where one works at it: to plan costs nothing, and to build it one steps closer. The screen says so at a plan that is too far off, since E may be for something that lies nearer (play-test, 2026-12-28). A cube that stands before the hole keeps T for the cubes.
+- **As it was:** what has been broken off is remembered, whoever did it, fire and one's own blows included. So a wall that had metal gets its metal back, with one more T.
+- **Everywhere else T is for the cubes,** also at a piece that is whole and at a hole with a cube in it. So T does not put metal on a plank wall that never had any.
+- **For how long:** until it is mended. It is kept with the base, one line `broken` for each piece in `fang-base.txt` (`keep.rs`), so T mends it after the game was closed and in the next life too. A build that does not know the line passes over it. At most 240 pieces, the last ones. A house of which nothing is left at all, as after a fire, is remembered too, and can be put back on the bare ground, floor first (play-test, 2026-12-28; before, it was forgotten with its last piece). In hardcore nothing is written.
+- **Not remembered:** what one took down by hand, and what was broken before the line was there. At such places T still goes on with studs that have no planks, and with a doorway that has no door.
+- A piece that is only worn, with all its stages still on it, cannot be mended, as in hardcore.
+- Hardcore is as it was, and so are town houses in arcade: their boards and patches are still in the list beside the bag.
+
+### As built: a floor about to come down (2026-12-28)
+
+An upper floor falls at once when the last wall that holds it is gone. Whoever is in the house is now told before (Yoav, 2026-12-28). `worldlib/src/survive_warn.rs`, the check: `survivalcheck warn`.
+
+- **When:** zombies beat on, or fire burns, walls without which a floor, the stairs or a roof would come down. It is said from the first blow, or once enough of the walls have caught. A burning wall goes all at once at its end, so the fire itself counts, not the harm.
+- **All walls in danger are taken together:** of two walls that hold the same tile either may go, but not both. As long as other walls hold it nothing is said, so in a whole house one wall under attack gives no warning.
+- **What it says:** "They are breaking what holds up your floor", or "the floor above", or "the roof"; and for fire "What holds up your floor is burning" and so on. Which wall it is stands on the line below, as before. Not more often than every 20 s.
+- **To whom:** only to who is in that house, on its floor or under its roof.
+- **Not of the player's own blows and shots, nor when he takes a wall down by hand:** who breaks his own walls has to know what rests on them. Nor of blasts, cars and falling trees, which leave no time.
+- In arcade and in hardcore alike. It changes nothing but what the screen says.

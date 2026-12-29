@@ -9,7 +9,8 @@
 // canopy over its pumps and the price board. Those are placed from the kiosk's front alone (`f` forward from it), near enough to stay
 // on the lot's level pad.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
 use worldgen::civic::{DINER, FUEL, SHOP};
 use worldgen::furnish::{Piece, BASIN, BOOKSHELF, CHAIR, COUNTER, DESK, FRIDGE, OF_SEED, PLANT, SINK, SOFA, STOVE, TABLE, TOILET, WARDROBE};
@@ -76,6 +77,9 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
     } else {
         [0xd9d6c8, 0xc9d2d8, 0xd8cfae, 0xc7d0c0]
     };
+    if pal.rich {
+        return pal.hex(tones[s.wi & 3]).mix(pal.hex(0x9c978c), 0.42); // (long unpainted: greyer, no darker)
+    }
     pal.hex(tones[s.wi & 3])
 }
 
@@ -351,8 +355,8 @@ fn furnish_diner(s: &HouseSpec, room: usize, p: &mut Put) {
         p.add(COUNTER, split * 0.5 + 79.0, y, 30.0, 20.0, 30.0, 0);
         p.add(TABLE, split - INNER_T * 0.5 - 11.0, back * 0.5 + 8.0, 44.0, 20.0, 24.0, 3);
         if big_lot(s) {
-            // a worktable in the middle of the kitchen, clear of its back door
-            p.add(TABLE, split * 0.5, back * 0.5, 62.0, 34.0, 25.0, 0);
+            // a worktable in the kitchen, beside the way from its back door to the counter
+            p.add(TABLE, split * 0.5 - 66.0, back * 0.5, 62.0, 34.0, 25.0, 0);
         }
     } else {
         p.add(TOILET, w - OUTER_T - 24.0, OUTER_T + 13.0, 17.0, 24.0, 25.0, 0);
@@ -372,6 +376,13 @@ fn furnish_diner(s: &HouseSpec, room: usize, p: &mut Put) {
 // What the closed house and the open one both have: the flat roof with its parapet, the band over the windows with the sign on it, and
 // an awning over the door.
 pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
+    if pal.rich {
+        crate::oldtrade::front(b, fr, pal, s, near);
+        if s.civic == FUEL {
+            forecourt(b, fr, pal, s, near);
+        }
+        return;
+    }
     let accent = pal.hex(paint(s.civic));
     let cream = pal.hex(0xe8dfc4);
     let wall = wall_colour(pal, s);
@@ -384,7 +395,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     let (out, t, high) = (5.0, 8.0, 18.0);
     for edge in [[a - w - out, a + w + out, f - t, f + out], [a - w - out, a + w + out, f - s.d - out, f - s.d + t], [a - w - out, a - w + t, f - s.d + t, f - t], [a + w - t, a + w + out, f - s.d + t, f - t]] {
         fr.cuboid(b, edge[0], edge[1], edge[2], edge[3], roof - 1.0, roof + high, wall);
-        fr.cuboid(b, edge[0] - 2.0, edge[1] + 2.0, edge[2] - 2.0, edge[3] + 2.0, roof + high, roof + high + 3.0, pal.marker);
+        fr.cuboid(b, edge[0] - 2.0, edge[1] + 2.0, edge[2] - 2.0, edge[3] + 2.0, roof + high, roof + high + 3.0, pal.trim);
     }
     b.mat = MAT_PLAIN;
     let low = s.base + fascia(s.civic);
@@ -421,9 +432,14 @@ pub fn board_a(s: &HouseSpec) -> f64 {
 // under it is the towns' (townprops.rs).
 fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     let (a, f, z) = (s.shift, s.front_b, s.base);
-    let blue = pal.hex(paint(FUEL));
-    let cream = pal.hex(0xe8dfc4);
-    let steel = pal.hex(0xc9ccc9);
+    let rich = pal.rich;
+    let blue = if rich { crate::oldtrade::accent(pal, FUEL) } else { pal.hex(paint(FUEL)) };
+    let cream = pal.hex(if rich { 0xaca590 } else { 0xe8dfc4 });
+    let steel = pal.hex(if rich { 0xa49c8e } else { 0xc9ccc9 });
+    let was = b.grain;
+    // (in the richer look the paint is on rusty iron)
+    let (painted, iron) = if rich { (MAT_CONCRETE, MAT_CONCRETE) } else { (MAT_ENAMEL, MAT_ENAMEL) };
+    let foot = if rich { crate::roompaint::foot_byte(z - 40.0) } else { was };
     let black = pal.hex(0x25272a);
     b.mat = MAT_CONCRETE;
     // a far chunk has no paving of the towns: one slab stands for it, so that the forecourt does not turn to grass at a distance
@@ -432,7 +448,8 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
         fr.cuboid(b, a - half, a + half, f, f + BOARD_F, z - 10.0, z + 1.6, pal.hex(0x9d9a94));
     }
     fr.cuboid(b, a - ISLAND_HALF.0, a + ISLAND_HALF.0, f + ISLAND_F - ISLAND_HALF.1, f + ISLAND_F + ISLAND_HALF.1, z - 10.0, z + 5.0, pal.kerb);
-    b.mat = MAT_ENAMEL;
+    b.mat = iron;
+    b.grain = foot;
     for side in [-1.0, 1.0] {
         let u = a + side * POST_A;
         fr.cuboid(b, u - 5.0, u + 5.0, f + ISLAND_F - 5.0, f + ISLAND_F + 5.0, z - 30.0, z + CANOPY_UNDER + 8.0, steel);
@@ -440,8 +457,14 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     // two boxy pumps, a red one and a yellow one, each with a head, a dial on both faces and a hose on its outer side
     for side in [-1.0, 1.0] {
         let u = a + side * PUMP_A;
-        let body = pal.hex(if side < 0.0 { 0xb83b2a } else { 0xd39a27 });
-        b.mat = MAT_ENAMEL;
+        let body = pal.hex(match (side < 0.0, rich) {
+            (true, false) => 0xb83b2a,
+            (false, false) => 0xd39a27,
+            (true, true) => 0x945a4c,
+            (false, true) => 0xa89060,
+        });
+        b.mat = iron;
+        b.grain = foot;
         fr.cuboid(b, u - 11.0, u + 11.0, f + ISLAND_F - 8.0, f + ISLAND_F + 8.0, z + 5.0, z + 58.0, body);
         fr.cuboid(b, u - 13.0, u + 13.0, f + ISLAND_F - 10.0, f + ISLAND_F + 10.0, z + 58.0, z + 68.0, cream);
         for face in [-1.0, 1.0] {
@@ -453,6 +476,7 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
                 fr.cuboid(b, u - 6.0, u + 6.0, w - 0.6, w + 0.6, z + 30.0, z + 34.0, black);
             }
         }
+        b.grain = was;
         if near {
             // out from the head, down, and back to the nozzle in its holder
             let (e, o) = (u + side * 11.0, u + side * 17.0);
@@ -471,13 +495,35 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     fr.cuboid(b, a - half + t, a + half - t, back + t, front - t, z + CANOPY_UNDER + 6.0, z + CANOPY_TOP - 6.0, pal.hex(0xb4b1a6));
     b.mat = MAT_CONCRETE;
     fr.cuboid(b, a - half + t, a + half - t, back + t, front - t, z + CANOPY_TOP - 6.0, z + CANOPY_TOP - 3.0, pal.roofs[s.ri]);
-    b.mat = MAT_ENAMEL;
-    for edge in [[a - half, a + half, front - t, front], [a - half, a + half, back, back + t], [a - half, a - half + t, back + t, front - t], [a + half - t, a + half, back + t, front - t]] {
+    b.mat = painted;
+    b.grain = if rich { crate::roompaint::foot_byte(z + CANOPY_UNDER - 90.0) } else { was };
+    let edges = [[a - half, a + half, front - t, front], [a - half, a + half, back, back + t], [a - half, a - half + t, back + t, front - t], [a + half - t, a + half, back + t, front - t]];
+    for n in if rich { 1 } else { 0 }..4 {
+        let edge = edges[n];
         fr.cuboid(b, edge[0], edge[1], edge[2], edge[3], z + CANOPY_UNDER, z + CANOPY_TOP, blue);
     }
-    for edge in [[a - half - 0.8, a + half + 0.8, front, front + 0.8], [a - half - 0.8, a + half + 0.8, back - 0.8, back], [a - half - 0.8, a - half, back, front], [a + half, a + half + 0.8, back, front]] {
+    let lines = [[a - half - 0.8, a + half + 0.8, front, front + 0.8], [a - half - 0.8, a + half + 0.8, back - 0.8, back], [a - half - 0.8, a - half, back, front], [a + half, a + half + 0.8, back, front]];
+    for n in if rich { 1 } else { 0 }..4 {
+        let edge = lines[n];
         fr.cuboid(b, edge[0], edge[1], edge[2], edge[3], z + CANOPY_UNDER + 7.0, z + CANOPY_UNDER + 11.0, cream);
     }
+    if rich {
+        // the front of the band in pieces, one of them gone down to its beam
+        let each = half / 2.0;
+        let gone = (crate::roompaint::chance(s, 0, 7.0, 7510) * 4.0) as i32 % 4;
+        for k in 0..4 {
+            let (u, v) = (a - half + each * k as f64, a - half + each * (k + 1) as f64 - 0.8);
+            if k == gone && crate::upkeep::left(pal) {
+                b.mat = MAT_PLAIN;
+                fr.cuboid(b, u, v + 0.8, front - 4.0, front - 2.0, z + CANOPY_UNDER + 6.0, z + CANOPY_UNDER + 9.0, pal.hex(0x4e463d));
+                continue;
+            }
+            b.mat = painted;
+            fr.cuboid(b, u, v, front - t, front, z + CANOPY_UNDER, z + CANOPY_TOP, blue.scaled(if k % 2 == 0 { 1.0 } else { 0.9 }));
+            fr.cuboid(b, u, v, front, front + 0.8, z + CANOPY_UNDER + 7.0, z + CANOPY_UNDER + 11.0, cream);
+        }
+    }
+    b.grain = was;
     if near {
         // the lamps under it, over the lanes
         b.mat = MAT_LAMP | MAT_LIT;
@@ -490,18 +536,22 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     }
     // the price board on its pole, the station's letters on both faces and two rows of prices under them
     let (u, v) = (board_a(s), f + BOARD_F);
-    b.mat = MAT_ENAMEL;
+    b.mat = iron;
+    b.grain = foot;
     fr.cuboid(b, u - 3.0, u + 3.0, v - 3.0, v + 3.0, z - 30.0, z + 96.0, steel);
+    b.mat = painted;
     fr.cuboid(b, u - 24.0, u + 24.0, v - 4.0, v + 4.0, z + 96.0, z + 142.0, blue);
+    b.grain = was;
     b.mat = MAT_PLAIN;
     for row in [101.0, 110.0] {
         fr.cuboid(b, u - 17.0, u + 17.0, v - 4.8, v + 4.8, z + row, z + row + 5.0, cream);
     }
     if near {
         for dir in [-1.0, 1.0] {
-            crate::civic::letters(b, fr, pal, &crate::civic::FUEL_WORD, u, v + 4.0 * dir, z + 116.0, 3.4, dir);
+            crate::civic::letters(b, fr, &crate::civic::FUEL_WORD, u, v + 4.0 * dir, z + 116.0, 3.4, dir, crate::civic::ivory(pal));
         }
     }
+    b.grain = was;
 }
 
 // What of the forecourt stops: the canopy (only what is as high as it: the camera and aircraft; walkers and cars go under), the posts,
@@ -561,9 +611,9 @@ pub(crate) fn closed_door(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, k
     fr.cuboid(b, u - hw, u + hw, f - 3.0, f + 3.0, sill + 0.5, top, if dim { pal.hex(0x252524) } else { pal.door });
     b.mat = MAT_PLAIN;
     for q in [u - hw - 6.0, u + hw] {
-        fr.cuboid(b, q, q + 6.0, f - 1.0, f + 6.0 * way, sill, top + 6.0, pal.marker);
+        fr.cuboid(b, q, q + 6.0, f - 1.0, f + 6.0 * way, sill, top + 6.0, pal.trim);
     }
-    fr.cuboid(b, u - hw, u + hw, f - 1.0, f + 6.0 * way, top, top + 6.0, pal.marker);
+    fr.cuboid(b, u - hw, u + hw, f - 1.0, f + 6.0 * way, top, top + 6.0, pal.trim);
     if near {
         if !dim {
             fr.cuboid(b, u + hw - 7.0, u + hw - 4.0, f + 2.0 * way, f + 5.0 * way, sill + 32.0, sill + 36.0, pal.hex(BRASS));
@@ -598,7 +648,7 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
                 let panes = ((hw * 2.0 / 42.0 + 0.5) as i32).max(2);
                 for k in 1..panes {
                     let q = u - hw + hw * 2.0 * (k as f64) / (panes as f64);
-                    fr.cuboid(b, q - 1.5, q + 1.5, s.front_b - 1.0, s.front_b + 3.0, s.base + low, s.base + top, pal.marker);
+                    fr.cuboid(b, q - 1.5, q + 1.5, s.front_b - 1.0, s.front_b + 3.0, s.base + low, s.base + top, pal.trim);
                 }
             }
             continue;

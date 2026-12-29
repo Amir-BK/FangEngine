@@ -82,6 +82,11 @@ fn doors(g: &Game) -> u64 {
         m.long(h.cut.z0);
         m.long(h.left);
     }
+    for h in g.world.doors.roofs.iter() {
+        for v in [h.lot_x, h.lot_y, h.a, h.f, h.ua, h.uf, h.long, h.wide] {
+            m.long(v);
+        }
+    }
     for w in g.world.doors.wrecks.iter() {
         m.long(w.lot_x);
         m.long(w.lot_y);
@@ -90,6 +95,14 @@ fn doors(g: &Game) -> u64 {
         m.long(w.y);
         m.long(w.left);
     }
+    // (nothing where nothing has burnt)
+    for (n, list) in [&g.world.doors.burnt, &g.world.doors.doused].into_iter().enumerate() {
+        for b in list.iter() {
+            m.long(b.lot_x);
+            m.long(b.lot_y);
+            m.int((n * 1000000 + b.floor as usize * 10000 + b.i as usize * 100 + b.j as usize) as i64);
+        }
+    }
     crate::survive_fortify::mix(&g.world.doors.forts, &mut m);
     for b in g.world.blocks.list.iter() {
         m.int(b.kind as i64);
@@ -97,6 +110,13 @@ fn doors(g: &Game) -> u64 {
         m.long(b.y);
         m.long(b.z);
         m.long(b.left);
+        if b.framed() {
+            m.int(b.turn as i64);
+        }
+    }
+    crate::survive_raise::mix(&g.world.blocks.plans, &mut m);
+    if let Some(s) = g.survival.as_ref() {
+        crate::survive_mend::mix(&s.raise.lost, &mut m);
     }
     // (nothing where no tree has been felled)
     for l in g.world.logs.list.iter() {
@@ -118,6 +138,19 @@ fn doors(g: &Game) -> u64 {
         for v in l.off.at {
             m.long(v);
         }
+        if l.burnt {
+            m.flag(true);
+        }
+        if l.post != 0 {
+            m.int(l.post as i64);
+        }
+        if let Some(f) = &l.flight {
+            for v in [f.c, f.d, f.v, f.w] {
+                for q in v {
+                    m.long(q);
+                }
+            }
+        }
     }
     // (nothing where no house has come down)
     for r in g.world.ruins.list.iter() {
@@ -125,6 +158,9 @@ fn doors(g: &Game) -> u64 {
         m.long(r.spec.lcy);
         m.long(r.age);
         m.int(r.told as i64);
+        if r.burnt > 0.0 {
+            m.long(r.burnt);
+        }
     }
     for c in g.world.ruins.cracks.iter() {
         m.long(c.spec.lcx);
@@ -186,6 +222,11 @@ impl Game {
                 s.npcs.mix(&mut m); // (only then, so that older tapes agree)
             }
             s.collapse.mix(&mut m);
+            s.blasts.mix(&mut m);
+            s.blaze.mix(&mut m);
+            if let Some(c) = &s.course {
+                c.mix(&mut m); // (only while there is one, so that older tapes agree)
+            }
             out[3] = m.get();
 
             let mut m = Mix::new();
@@ -314,6 +355,12 @@ impl Game {
             m.real(f.plane.flaps);
             m.flag(f.rotor);
             m.long(f.other.origin.0);
+            // (nothing while neither has flown into something)
+            for p in f.ploughs.iter().flatten() {
+                for v in [p.vel[0], p.vel[1], p.vel[2], p.went, p.age, p.turns, p.wings[0], p.wings[1]] {
+                    m.long(v);
+                }
+            }
             m.long(f.other.origin.1);
             m.vec(f.other.plane.pos);
             out[9] = m.get();

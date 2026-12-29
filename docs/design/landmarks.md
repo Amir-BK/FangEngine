@@ -128,7 +128,10 @@ the statue's end), each a slope of `PARK_BANK` = 460 units below the next, over 
 | 0 | 1400 | The round hall, 14 m across the inside or more, one enters it from the terrace: a ring of wall with names, a hole in the roof, in its middle a hand of white stone that holds a torch, and **the flame still burns**. A second door lets one out towards the statue |
 | the mound | | A path that winds or a stair up the mound (`MOUND` = 240) to the statue's square |
 
-- **The statue** (`memorial.rs`) looks down its park, with its obstacles and its far view; without a park (and on the continent) every number is as it was.
+- **The sword memorial** (`memorial.rs`) faces down the park, or south where there is no park. Its distant view and its obstacles turn with it.
+  The memorial, the sentry in the basin and the bronze worker in town squares use the survivors' planar meshes. When a chunk is built,
+  `statues.rs` poses the parts once and shades the faces in stone or bronze. The six pairs along the pool keep their rougher carved forms.
+  The sentry is that mesh only in near chunks (some 1,600 vertices more in the basin's); from afar he is seven tapered limbs in the same pose.
 - The flame is the one thing that has a light of its own besides the tower (`daylight.rs`, `park_flame`): it flickers slowly and shallowly.
 - Wreaths, fallen leaves in the corners, one figure without its head, a tent somebody pitched in the hall's shelter.
 - **Built** in `statuepark.rs` (gate, avenue, square, walls, pool, stairs, paving, poplars), `statuepark_figures.rs` and `statuepark_hall.rs` (hall, mound).

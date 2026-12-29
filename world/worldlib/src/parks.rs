@@ -1,6 +1,7 @@
 // Public lots face their street. Positions below are relative to the middle of
 // the old building footprint, with +f towards the road, height above the pad.
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_WOOD};
 use fang::math::{cos, sin, Vec3};
 use worldgen::civic::{park, SQUARE};
 use worldgen::hash::hash2;
@@ -8,7 +9,7 @@ use worldgen::terrain::Ctx;
 
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
-use crate::shapes::{link, prism, quad_pts, tri_pts, Local};
+use crate::shapes::{link, prism, quad_pts, tri_pts};
 use crate::town::{grid_spec_of, house_centre, organic_spec_of, Frame, HouseSpec};
 
 pub fn lots(ctx: &Ctx, out: &mut Vec<HouseSpec>) {
@@ -189,29 +190,24 @@ fn monument(b: &mut Batch, pal: &Pal, fr: &Frame, a: f64, z: f64, space: bool) {
         }
         return;
     }
-    let bronze = pal.hex(0x436158);
-    let patina = pal.hex(0x608072);
-    let frame = Local { origin: p(0.0, 0.0, 0.0), front: Vec3::new(fr.fx as f32, 0.0, fr.fy as f32), side: Vec3::new(-fr.fy as f32, 0.0, fr.fx as f32), up: Vec3::new(0.0, 1.0, 0.0) };
-    for side in [-1.0, 1.0] {
-        let ankle = p(side * 13.0, side * 9.0, 91.0);
-        let knee = p(side * 11.0, side * 6.0 + 4.0, 111.0);
-        frame.oval(b, p(side * 13.0, side * 9.0 + 4.0, 88.0), 12.0, 5.0, 6.0, bronze);
-        link(b, ankle, knee, 5.5, 7.5, bronze);
-        link(b, knee, p(side * 7.0, 0.0, 137.0), 7.5, 9.5, bronze);
-    }
-    frame.oval(b, p(0.0, 0.0, 137.0), 10.0, 12.0, 17.0, bronze);
-    frame.oval(b, p(0.0, 1.0, 154.0), 12.0, 21.0, 21.0, patina);
-    link(b, p(0.0, 1.0, 164.0), p(0.0, 2.0, 180.0), 7.0, 6.0, bronze);
-    frame.oval(b, p(0.0, 3.0, 182.0), 10.0, 12.0, 8.0, patina);
-    frame.oval(b, p(0.0, 3.0, 190.0), 11.0, 6.0, 10.0, bronze);
-    frame.oval(b, p(0.0, 6.0, 188.0), 14.0, 2.0, 11.0, bronze);
-    link(b, p(-16.0, 0.0, 163.0), p(-25.0, 1.0, 144.0), 8.0, 6.0, patina);
-    link(b, p(-25.0, 1.0, 144.0), p(-20.0, 12.0, 128.0), 6.0, 4.0, bronze);
-    link(b, p(15.0, 0.0, 163.0), p(29.0, 12.0, 174.0), 8.0, 6.0, patina);
-    link(b, p(29.0, 12.0, 174.0), p(35.0, 21.0, 191.0), 6.0, 4.0, bronze);
-    frame.oval(b, p(35.0, 21.0, 192.0), 5.0, 6.0, 5.0, bronze);
-    link(b, p(35.0, 21.0, 183.0), p(35.0, 21.0, 211.0), 2.6, 2.6, bronze);
-    fr.cuboid(b, a + 24.0, a + 46.0, 16.0, 26.0, z + 207.0, z + 216.0, bronze);
+    // Cast the worker in verdigris bronze. The flat cap, jacket, boots and
+    // moustache come from the same parts the survivors wear.
+    let worker = crate::statues::Cast {
+        pose: crate::statues::WORKER, origin: p(0.0,0.0,84.0),
+        front: Vec3::new(fr.fx as f32,0.0,fr.fy as f32), scale: 0.0064,
+        base: pal.hex(0x82a293), shadow: pal.hex(0x253932),
+    };
+    worker.draw(b);
+    let iron = pal.hex(0x3b544c);
+    let handle = |h| worker.at(Vec3::new(-53.0,h,32.0));
+    link(b,handle(138.0),handle(202.0),1.65,1.45,iron);
+    link(b,handle(137.0),handle(141.0),2.0,2.0,pal.hex(0x698979));
+    // The hammer has a broad striking face and two bevelled ends.
+    let at = |x: f32| worker.at(Vec3::new(-53.0+x,198.0,32.0));
+    let worn = pal.hex(0x658175);
+    link(b,at(-17.0),at(-14.0),4.2,5.2,worn);
+    link(b,at(-14.0),at(14.0),5.2,5.2,iron);
+    link(b,at(14.0),at(17.0),5.2,4.2,worn);
 }
 
 // Three cast-concrete fountains. A stepped cascade, a crown of angled

@@ -2,7 +2,7 @@
 // drawn like the chunk, and the driven car is skinned into the dynamic vertex buffer like the figure. Nothing happens without cars.
 // In the richer look a chunk's cars have a second mesh with less to it (carbody.rs), drawn when the chunk is far from the camera.
 
-use fang::batch::{MAT_CARPAINT, MAT_LAMP, MAT_LIT, MAT_TAILLAMP};
+use worldlib::mats::{MAT_CARPAINT, MAT_LAMP, MAT_LIT, MAT_TAILLAMP};
 use fang::math::{Mat4, Vec3};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, push_skinned, Vertex};
@@ -112,6 +112,7 @@ impl CarDraw {
             Some(c) => c,
             None => return,
         };
+        let near = NEAR * crate::offline::vehicles(game);
         for i in 0..self.resident.len() {
             if let Some(m) = self.resident[i].mesh {
                 if let Some(w) = cars.group(i, game.ccx, game.ccy, game.world.radius) {
@@ -122,7 +123,7 @@ impl CarDraw {
                     let dz = (z - eye.z).max(eye.z - z - 10.0).max(0.0);
                     let mut shown = m;
                     if let Some(f) = self.resident[i].far {
-                        if dx * dx + dz * dz + eye.y * eye.y > NEAR * NEAR {
+                        if dx * dx + dz * dz + eye.y * eye.y > near * near {
                             shown = f;
                         }
                     }

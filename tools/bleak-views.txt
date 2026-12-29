@@ -1,0 +1,30 @@
+# The places the pictures of docs/design/bleak.md are taken from: VIEWS=tools/bleak-views.txt bash tools/room-sheet.sh NAME [PATTERN]
+# (printed by world/roomview: h0 to h3 four homes, base- the airfield's barracks, tower- its control tower)
+h0-front -5450 -982 796 24 3
+h0-back -5712 -2755 852 140 -2
+h0-0living0 -4912 -2201 799 187 -8
+h0-0hall1 -5112 -1747 799 337 -8
+h0-0bedroom2 -5241 -2129 799 262 -8
+h0-0kitchen3 -5038 -1904 799 127 -8
+h0-0living4 -5229 -1718 799 262 -8
+h0-0bath5 -5534 -1976 799 97 -8
+h0-1bedroom0 -4998 -1716 899 22 -8
+h0-1hall1 -5122 -2146 899 202 -8
+h0-1bedroom2 -5552 -1937 899 157 -8
+h0-1bath3 -5387 -2131 899 187 -8
+h1-front -4029 -4869 952 302 7
+h2-front -3919 -3148 785 238 0
+h3-front -4524 -5718 1030 122 -3
+base-front -221117 83539 668 132 -1
+base-back -219548 83811 638 248 2
+base-0room100 -220353 84121 674 340 -8
+base-0room181 -220396 84162 674 160 -8
+base-0room182 -220469 84369 674 340 -8
+base-0room183 -220371 83947 674 40 -8
+base-0room184 -220383 83945 674 340 -8
+tower-front 22831 -23199 1076 352 15
+tower-back 20842 -25595 1046 108 16
+tower-0room100 22524 -25129 1082 230 -8
+tower-1room100 22524 -25129 1172 230 -8
+tower-2room100 22524 -25129 1262 230 -8
+tower-9room210 22370 -25033 1892 140 -8

@@ -661,7 +661,7 @@ impl Game {
             (Some(f), Some(l)) => (f, l),
             _ => return 0.0,
         };
-        if !input.board() || !flies {
+        if !input.key_f() || !flies {
             f.jump = -1.0;
         } else if f.jump >= 0.0 {
             f.jump += dt;

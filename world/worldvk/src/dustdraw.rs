@@ -22,6 +22,45 @@ const GONE: f64 = 12.0;           // seconds after a house gave way by which its
 const TRICKLES: f64 = 1.2; // the last of what trickled while a house cracked is gone so long after it gave way, seconds
 const TREE_GONE: f64 = 1.5;       // and after a tree has landed
 
+// A 9x9 cached height grid covering `±reach` around `(cx, cy)` so dust and blast puffs do not call `world.stand()` per puff per frame.
+pub(crate) struct GroundGrid {
+    x0: f64,
+    y0: f64,
+    step: f64,
+    h: [f32; 81],
+}
+
+impl GroundGrid {
+    pub(crate) fn sample(game: &Game, cx: f64, cy: f64, reach: f64, from: f64) -> GroundGrid {
+        let step = (reach * 2.0 / 8.0).max(1.0);
+        let x0 = cx - reach;
+        let y0 = cy - reach;
+        let mut h = [0.0f32; 81];
+        for j in 0..9 {
+            let y = y0 + step * j as f64;
+            for i in 0..9 {
+                let x = x0 + step * i as f64;
+                h[j * 9 + i] = game.world.stand(x, y, from) as f32;
+            }
+        }
+        GroundGrid { x0: x0, y0: y0, step: step, h: h }
+    }
+
+    pub(crate) fn at(&self, x: f64, y: f64) -> f64 {
+        let fx = ((x - self.x0) / self.step).max(0.0).min(7.999);
+        let fy = ((y - self.y0) / self.step).max(0.0).min(7.999);
+        let i = fx.floor() as usize;
+        let j = fy.floor() as usize;
+        let u = fx - i as f64;
+        let v = fy - j as f64;
+        let h00 = self.h[j * 9 + i] as f64;
+        let h10 = self.h[j * 9 + i + 1] as f64;
+        let h01 = self.h[(j + 1) * 9 + i] as f64;
+        let h11 = self.h[(j + 1) * 9 + i + 1] as f64;
+        (h00 + (h10 - h00) * u) * (1.0 - v) + (h01 + (h11 - h01) * u) * v
+    }
+}
+
 // What is kept of a house or a log: where it is, which says which one it is, and when it began (game.seconds), once it has.
 struct Since {
     x: f64,
@@ -29,6 +68,8 @@ struct Since {
     part: u8,    // of a felled tree
     at: Option<f64>,
     there: bool, // still in the world's list
+    lay: Option<Log>, // how one that flew off was when it struck the ground: its dust stays there
+    grid: Option<GroundGrid>, // cached ground heights for house dust puffs
 }
 
 fn find(list: &mut Vec<Since>, x: f64, y: f64, part: u8) -> Option<usize> {
@@ -125,6 +166,7 @@ fn pale(c: Color) -> Color {
 struct Out<'a> {
     game: &'a Game,
     puffs: &'a mut Vec<Puff>,
+    grid: Option<&'a GroundGrid>,
 }
 
 impl<'a> Out<'a> {
@@ -133,7 +175,10 @@ impl<'a> Out<'a> {
         if thick <= 0.004 {
             return;
         }
-        let ground = self.game.world.stand(x, y, from);
+        let ground = match self.grid {
+            Some(g) => g.at(x, y),
+            None => self.game.world.stand(x, y, from),
+        };
         let at = Vec3::new(((x - self.game.ox) * 0.01) as f32, (z.max(ground + 0.25 * wide) * 0.01) as f32, ((y - self.game.oy) * 0.01) as f32);
         self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, col, thick as f32, (seed * 997.0) as f32, turn as f32, (ground * 0.01) as f32));
     }
@@ -342,6 +387,7 @@ impl DustDraw {
         } else {
             self.trees.clear();
         }
+        self.of_falls(game, eye);
         if self.puffs.len() > 0 {
             gpu.draw_puffs(&mut self.puffs, game.seconds as f32);
         }
@@ -376,7 +422,7 @@ impl DustDraw {
                 }
                 None => {
                     let at = if falling { Some(now - r.age) } else { None };
-                    self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true });
+                    self.houses.push(Since { x: r.spec.lcx, y: r.spec.lcy, part: 0, at: at, there: true, lay: None, grid: None });
                     at
                 }
             };
@@ -403,17 +449,27 @@ impl DustDraw {
                 break;
             }
             drawn += 1;
-            let mut out = Out { game: game, puffs: &mut self.puffs };
             let beyond = dist as f64 > FEWER_BEYOND;
             let (share, larger) = if beyond { (0.4, 1.45) } else { (1.0, 1.0) };
             if cracking {
                 if !beyond {
                     let c = &game.world.ruins.cracks[i];
-                    out.cracking(&House::new(&c.spec), colour(worldlib::ruins::stuff_of(&c.spec).unwrap_or(breaking::RENDER)), t);
+                    let h = House::new(&c.spec);
+                    let mut out = Out { game: game, puffs: &mut self.puffs, grid: None };
+                    out.cracking(&h, colour(worldlib::ruins::stuff_of(&c.spec).unwrap_or(breaking::RENDER)), t);
                 }
             } else {
                 let r = &game.world.ruins.list[i];
                 let h = House::new(&r.spec);
+                let grid_idx = find(&mut self.houses, r.spec.lcx, r.spec.lcy, 0);
+                if let Some(gi) = grid_idx {
+                    if self.houses[gi].grid.is_none() {
+                        let reach = r.spec.w.max(r.spec.d) * 0.5 + 420.0;
+                        self.houses[gi].grid = Some(GroundGrid::sample(game, r.x, r.y, reach, r.spec.base + 90.0));
+                    }
+                }
+                let grid = grid_idx.and_then(|gi| self.houses[gi].grid.as_ref());
+                let mut out = Out { game: game, puffs: &mut self.puffs, grid: grid };
                 if t < TRICKLES && !beyond && self.cracked.contains(&(r.spec.lcx, r.spec.lcy)) {
                     out.cracking(&h, colour(r.stuff), collapse::CRACKS + t);
                 }
@@ -429,12 +485,28 @@ impl DustDraw {
         }
         for i in 0..game.world.logs.list.len() {
             let l = &game.world.logs.list[i];
+            if l.post != 0 {
+                continue; // (a lamp's post raises none)
+            }
             let found = find(&mut self.trees, l.x, l.y, l.part);
+            let (mut l, mut struck) = (l, None);
+            if let (Some(k), Some(f)) = (found, &l.flight) {
+                if !f.first && self.trees[k].lay.is_none() {
+                    self.trees[k].lay = Some(l.rested());
+                    self.trees[k].at = Some(now - f.since);
+                }
+            }
+            if let Some(k) = found {
+                struck = self.trees[k].lay;
+            }
+            if let Some(q) = &struck {
+                l = q;
+            }
             if !l.lies() {
                 // on its way down (again, if what it leant on has gone)
                 match found {
                     Some(k) => self.trees[k].at = None,
-                    None => self.trees.push(Since { x: l.x, y: l.y, part: l.part, at: None, there: true }),
+                    None => self.trees.push(Since { x: l.x, y: l.y, part: l.part, at: None, there: true, lay: None, grid: None }),
                 }
                 continue;
             }
@@ -454,10 +526,93 @@ impl DustDraw {
             let (dx, dy) = (l.x - eye.0, l.y - eye.1);
             let dist = (dx * dx + dy * dy).sqrt();
             if t < TREE_GONE && dist < NONE_BEYOND {
-                let mut out = Out { game: game, puffs: &mut self.puffs };
+                let mut out = Out { game: game, puffs: &mut self.puffs, grid: None };
                 out.landing(l, t, if dist > FEWER_BEYOND { 1.45 } else { 1.0 });
             }
         }
         self.trees.retain(|s| s.there);
+    }
+
+    // Volumetric plunge-pool mist and frothy splash plumes at nearby waterfalls.
+    fn of_falls(&mut self, game: &Game, eye: (f64, f64)) {
+        let now = game.seconds;
+        let mut seen: Vec<u32> = Vec::new();
+        for s in game.world.slots.iter() {
+            if !s.live || s.falls.is_empty() {
+                continue;
+            }
+            let ox = (s.cx as f64) * 1000.0;
+            let oy = (s.cy as f64) * 1000.0;
+            for f in s.falls.iter() {
+                if seen.contains(&f.key) {
+                    continue;
+                }
+                let high = f.from - f.to;
+                if high < 25.0 {
+                    continue;
+                }
+                let wx = ox + f.x;
+                let wy = oy + f.y;
+                let dist = ((wx - eye.0) * (wx - eye.0) + (wy - eye.1) * (wy - eye.1)).sqrt();
+                if dist > 18000.0 {
+                    continue;
+                }
+                seen.push(f.key);
+                let dist_fade = 1.0 - rise(dist, 12000.0, 18000.0);
+                let far = dist > 9000.0;
+                let impact = 22.0 + 0.22 * high;
+                let hscale = (high / 140.0).max(0.6).min(1.4);
+                let mist_n = if far { 8usize } else { 12usize };
+                let splash_n = if far { 10usize } else { 16usize };
+                let size_k = if far { 1.3 } else { 1.0 };
+                let seed_base = f.key as i32;
+                let ground = ((f.to - 16.0) * 0.01) as f32;
+
+                // Billowing mist clouds rising from the center of the plunge pool with minimal drift.
+                for k in 0..mist_n {
+                    let h0 = hash2(seed_base, k as i32, 311);
+                    let h1 = hash2(seed_base, k as i32, 312);
+                    let h2 = hash2(seed_base, k as i32, 313);
+                    let h3 = hash2(seed_base, k as i32, 314);
+                    let rate = 0.22 + 0.14 * h0;
+                    let cyc = now * rate + h1;
+                    let tau = cyc - cyc.floor();
+                    let alpha = rise(tau, 0.0, 0.16) * (1.0 - rise(tau, 0.45, 1.0)) * (0.20 + 0.12 * h2) * dist_fade;
+                    if alpha <= 0.004 {
+                        continue;
+                    }
+                    let side = ((((k as f64) + 0.5) / (mist_n as f64)) * 2.0 - 1.0) * f.half * 0.62 + (h3 - 0.5) * 10.0;
+                    let along = impact + (4.0 + 16.0 * h2) * tau;
+                    let px = wx + f.dx * along - f.dy * side;
+                    let py = wy + f.dy * along + f.dx * side;
+                    let pz = f.to + 14.0 + (26.0 + 36.0 * h0) * eased(tau, 0.55) * hscale;
+                    let wide = (42.0 + 24.0 * h2) * (0.80 + 0.75 * tau) * size_k;
+                    let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                    self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, Color::rgb(232, 244, 250), alpha as f32, (h3 * 997.0) as f32, (h1 * 6.3) as f32, ground));
+                }
+
+                // Brighter frothy splash collar right where the falling curtain enters the pool.
+                for k in 0..splash_n {
+                    let h0 = hash2(seed_base, k as i32, 411);
+                    let h1 = hash2(seed_base, k as i32, 412);
+                    let h2 = hash2(seed_base, k as i32, 413);
+                    let rate = 0.55 + 0.35 * h0;
+                    let cyc = now * rate + h1;
+                    let tau = cyc - cyc.floor();
+                    let alpha = rise(tau, 0.0, 0.12) * (1.0 - rise(tau, 0.40, 1.0)) * 0.62 * dist_fade;
+                    if alpha <= 0.004 {
+                        continue;
+                    }
+                    let side = ((((k as f64) + 0.5) / (splash_n as f64)) * 2.0 - 1.0) * f.half * 0.78 + (h2 - 0.5) * 10.0;
+                    let along = impact + 6.0 * (h0 - 0.5) + 10.0 * tau;
+                    let px = wx + f.dx * along - f.dy * side;
+                    let py = wy + f.dy * along + f.dx * side;
+                    let pz = f.to + 6.0 + 20.0 * tau;
+                    let wide = (30.0 + 20.0 * h2) * (0.80 + 0.55 * tau) * size_k;
+                    let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                    self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, Color::rgb(244, 250, 255), alpha as f32, (h0 * 997.0) as f32, (h2 * 6.3) as f32, ground));
+                }
+            }
+        }
     }
 }

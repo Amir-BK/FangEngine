@@ -111,7 +111,8 @@ the zombies.
 **Limits.** A house that comes within reach changes its windows and front door from the closed house's even spacing to the plan's (walls and roof
 stay); in the plain look the glass panes go too. A plan's upper storey with no stair cannot be reached. A house of three storeys has up to 35000 triangles inside (two: 23000),
 half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the middle, with one of two storeys 3.4 (`walkcheck time`). Zombies find
-their way over all storeys (`survival.md`, "Ways through houses"), but not always through a room full of furniture. The richer look has no light of its own indoors: rooms are dim and ceilings darkest.
+their way over all storeys (`survival.md`, "Ways through houses"), but not always through a room full of furniture. In the richer look a room is lit through
+its windows and doors, and has old finishes, furniture and litter ([bleak.md](bleak.md)).
 
 ## Tower, hangar and sheds
 
@@ -121,6 +122,7 @@ houses off nothing of this is built and the meshes are the old ones.
 - **Control tower.** The fire lookout's plan (`civic.rs`) with ten storeys: nine flights that turn about, 24 m up to the cab. The cab is 48 wider than
   the shaft on every side (`HouseWalk::over`, `foot`), with its own walls, three windows a side and the floor round the stair, drawn by hand. A desk and chairs
   stand there, and the cab is lit by night. From afar its glass is dark; with the rooms there its windows are open holes, as a house's are.
+  The richer look draws tower and barracks its own way over the same walls and floors (`oldbase.rs`; [bleak.md](bleak.md), "Tower and barracks").
 - **Hangar.** One room under the open roof. The door is two leaves that slide apart along the outside of the front wall. The wall is 82 longer on each
   side than the shut leaves, so a leaf slides 165 and still covers its half of the old doorway: the way in is 330 wide. A workbench, shelves and a locker stand
   at the back. The aeroplane is not kept in it.

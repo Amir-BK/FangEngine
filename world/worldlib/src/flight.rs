@@ -18,14 +18,16 @@
 use fang::host::{Input, KEY_B, KEY_R, KEY_V};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
+use flightlib::broken;
 use flightlib::an2::{An2, Part, Pose, DISC_ALPHA};
 use flightlib::geom::CRASH_POINTS;
-use flightlib::helicopter::{self, HeliControls, HeliState};
+use flightlib::helicopter::{self, HeliControls};
 use fang::skin::SkinMesh;
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Ground, Plane, Surface, VirtualStick};
 use flightlib::pilot::{heading_rudder, wrap_pi, Pilot};
 use flightlib::player::{Keys, Player, key_stick};
 use flightlib::units;
+use survival::plough::{GOES_UP, LEAST, STOPS};
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::island::{islet, Islet, ISLETS, ISLET_AIR};
 use worldgen::terrain::Ctx;
@@ -43,6 +45,7 @@ pub const AUTO_OFF: u8 = 0;
 pub const AUTO_TAKEOFF: u8 = 1;
 pub const AUTO_CIRCUIT: u8 = 2;
 
+const SINKS: f64 = 0.12; // metres it comes down in one, sent by the console
 const ORIGIN_STEP: f64 = 256.0; // metres: the model's origin is a whole multiple of this in X and in Z
 pub(crate) const ORIGIN_REACH: f32 = 256.0; // the origin moves to the plane once the plane is farther than this from it, in X or in Z (at 2 km the cockpit view still moved by 0.2 px)
 const CIRCUIT_AGL: f32 = 80.0; // the circuit's height above the ground, metres
@@ -146,6 +149,7 @@ impl<'a> Ground for WorldGround<'a> {
 
 // What a renderer needs to draw the plane this frame (see Flight::view).
 pub struct PlaneView {
+    pub burnt: bool, // a black wreck
     pub model: Mat4, // model metres to renderer units, relative to the renderer's origin
     pub pose: Pose,
     pub rpm: f32,
@@ -162,7 +166,7 @@ pub(crate) fn picture_of(plane: &Plane, at: (f64, f64, f64), (ox, oy): (f64, f64
     m.m[13] = (at.2 * 0.01) as f32;
     m.m[14] = ((at.1 - oy) * 0.01) as f32;
     let turned = if rotor { Some(plane.drawn_prop_angle()) } else { None };
-    PlaneView { model: m, pose: plane.pose(), rpm: rpm, low: d2 > near * near, prop: prop, rotor: turned }
+    PlaneView { burnt: false, model: m, pose: plane.pose(), rpm: rpm, low: d2 > near * near, prop: prop, rotor: turned }
 }
 
 // The scripted pilot: taxi to the runway, line up, take off, climb straight (and, for the circuit, fly round and land).
@@ -240,6 +244,7 @@ pub(crate) fn stood_on(p: (f64, f64), heading: f32, rotor: bool, ground: f32) ->
     }
     plane.vel = Vec3::ZERO;
     plane.omega = Vec3::ZERO;
+    plane.cold();
     plane.snap_cameras();
     (plane, origin)
 }
@@ -472,6 +477,7 @@ fn islet_at(world: &mut World, x: f64, y: f64) -> Option<(Islet, Airfield)> {
 pub struct Flight {
     pub an2: An2,
     pub heli_mesh: SkinMesh,
+    scheme: usize,
     pub rotor: bool,          // `plane` is the helicopter
     pub plane: Plane,         // its positions are metres from `origin`
     pub origin: (f64, f64),   // the flight model's (x, z) = (0, 0) in metres of the world; moved by `rebase_at` only
@@ -513,17 +519,39 @@ pub struct Flight {
     wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in,
     left_for: [f32; 2], // seconds it has stood where somebody left it,
     fresh: [bool; 2],   // and whether nobody has been in it since it was put on a spot
+    blown: [bool; 2],   // a wreck that has gone up (survival's blast)
+    wrecks: [SkinMesh; 2],             // how they look then
+    pub ploughs: [Option<Ploughs>; 2], // what has struck something, until there is a new one
+    pub goes_on: bool,  // in survival what strikes something goes on through it
     looks_in: f32,      // seconds until it is seen again to where the two belong
     pub(crate) jump: f32, // seconds F has been held in the air; negative: not held since it was pressed there
     far: [Option<(i32, i32, Ctx)>; 2], // the generator's ground under an aircraft adrift far away, one for each kind
 }
 
+// One that has flown into something and goes on through it (survive_plough.rs).
+#[derive(Clone, Copy)]
+pub struct Ploughs {
+    pub vel: [f64; 3], // metres a second: east, south, up
+    pub went: f64,     // metres since it struck,
+    pub age: f64,      // and seconds
+    pub turns: f64,    // radians a second, seen from above
+    pub wings: [f64; 2], // what the left and the right one have broken, in rounds
+    pub hard: Option<f64>, // `went` where its body first met a wall or what holds it: a sign or a tree on the way does not blow it up
+    pub holed: f64,    // `went` where it last opened a roof
+    pub lies: bool,
+}
+
 impl Flight {
     pub fn new() -> Flight {
         let plane = Plane::parked(0.0, 0.0, 0.0, 0.0);
+        let (an2, heli_mesh) = (An2::new(), helicopter::mesh());
         Flight {
-            an2: An2::new(),
-            heli_mesh: helicopter::mesh(),
+            wrecks: [broken::plane(&an2.body), broken::helicopter(&heli_mesh)],
+            ploughs: [None; 2],
+            goes_on: false,
+            an2: an2,
+            heli_mesh: heli_mesh,
+            scheme: 0,
             rotor: false,
             plane: plane,
             origin: (0.0, 0.0),
@@ -563,6 +591,7 @@ impl Flight {
             wrecked: [0.0; 2],
             left_for: [0.0; 2],
             fresh: [true; 2],
+            blown: [false; 2],
             looks_in: 0.0,
             jump: -1.0,
             far: [None, None],
@@ -597,6 +626,75 @@ impl Flight {
 
     pub fn crashed(&self) -> bool {
         self.placed && self.plane.crashed()
+    }
+
+    // An aircraft that has crashed goes up, once: with somebody in it where it hits, else when it is down. That place (game units), and
+    // whether somebody sat in it.
+    pub(crate) fn wreck_to_blow(&mut self) -> Option<([f64; 3], bool)> {
+        for rotor in [false, true] {
+            let k = rotor as usize;
+            let in_use = rotor == self.rotor;
+            let (plane, origin) = if in_use { (&self.plane, self.origin) } else { (&self.other.plane, self.other.origin) };
+            if !self.placed || !plane.crashed() {
+                self.blown[k] = false;
+                self.ploughs[k] = None;
+            } else if !self.blown[k] && !self.adrift[k] && self.ploughs[k].map_or(true, |p| p.lies || p.hard.map_or(false, |h| p.went - h > GOES_UP[0] || p.vel[0].hypot(p.vel[1]) < STOPS) || p.age > GOES_UP[1]) {
+                self.blown[k] = true;
+                let at = [(origin.0 + plane.pos.x as f64) * GU, (origin.1 + plane.pos.z as f64) * GU, plane.pos.y as f64 * GU];
+                return Some((at, in_use && self.aboard));
+            }
+        }
+        None
+    }
+
+    // It has struck something at this speed (metres a second).
+    fn struck(&mut self, rotor: bool, vel: Vec3) {
+        if self.goes_on && !self.shared && vel.length() as f64 >= LEAST {
+            self.ploughs[rotor as usize] = Some(Ploughs { vel: [vel.x as f64, vel.z as f64, vel.y as f64], went: 0.0, age: 0.0, turns: 0.0, wings: [0.0; 2], hard: None, holed: -100.0, lies: false });
+        }
+    }
+
+    // One of the two, and its origin.
+    pub(crate) fn craft(&mut self, rotor: bool) -> (&mut Plane, (f64, f64)) {
+        if rotor == self.rotor { (&mut self.plane, self.origin) } else { (&mut self.other.plane, self.other.origin) }
+    }
+
+    // Where that one is, game units.
+    pub fn craft_at(&self, rotor: bool) -> (f64, f64, f64) {
+        let (p, o) = if rotor == self.rotor { (self.plane.pos, self.origin) } else { (self.other.plane.pos, self.other.origin) };
+        ((o.0 + p.x as f64) * GU, (o.1 + p.z as f64) * GU, p.y as f64 * GU)
+    }
+
+    // An aircraft comes from `far` metres off at (x, y), going the way `heading`, `up` metres over the ground there (the console's word): with nobody in it, or
+    // the one the player is in.
+    pub fn sent(&mut self, rotor: bool, x: f64, y: f64, ground: f64, heading: f32, up: f64, far: f64, speed: f32) {
+        let (px, py) = (x - sin(heading) as f64 * far * GU, y + cos(heading) as f64 * far * GU);
+        let (origin, at) = origin_at(px, py);
+        if self.shared {
+            return;
+        }
+        if self.rotor != rotor {
+            self.swap();
+        }
+        let k = self.rotor as usize;
+        self.placed = true;
+        self.settled = false;
+        self.origin = origin;
+        // (it comes down on it, not along the ground)
+        let mut p = Plane::airborne(Vec3::new(at.0, (ground / GU + up + far * SINKS) as f32, at.1), heading, speed);
+        p.vel.y = -speed * SINKS as f32;
+        if rotor {
+            p.heli = Some(helicopter::HeliState::new());
+            p.running = true;
+        }
+        p.att = p.att.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -SINKS as f32)).normalized();
+        self.plane = p;
+        self.adrift[k] = !self.aboard;
+        self.alone_for[k] = 0.0;
+        self.lever[k] = 0.75;
+        self.blown[k] = false;
+        self.ploughs[k] = None;
+        self.wrecked[k] = 0.0;
     }
 
     // Moves the flight model's origin to the multiple of ORIGIN_STEP nearest the game point (gx, gy), with everything that is held in
@@ -681,6 +779,16 @@ impl Flight {
     // The aircraft in use new on its spot of `af`, nose along the parking direction, settled; the player is not aboard. The other one stays
     // where it was left, but comes along to another airfield, and goes to its own spot when it stands in the way.
     pub fn park_fresh(&mut self, world: &World, af: &Airfield) {
+        // Keep the same fleet colours through a flight, a respawn and a change of airfield.
+        let scheme = world.seed_idx % 6;
+        if self.scheme != scheme {
+            self.scheme = scheme;
+            self.heli_mesh = helicopter::painted(scheme % 3);
+            self.an2 = An2::new();
+            if scheme >= 3 {
+                self.an2.trim(fang::color::Color::rgb(191, 125, 43));
+            }
+        }
         let p = spot(af, self.rotor);
         let other = self.other.rotor as usize;
         let mut along = !self.placed || (!self.adrift[other] && from_axis(self.other.rotor, &self.other.plane, self.other.origin, p.0, p.1) < CROWDED * GU);
@@ -778,7 +886,8 @@ impl Flight {
         self.boardable(self.rotor, &self.plane, self.origin, x, y).min(self.boardable(self.other.rotor, &self.other.plane, self.other.origin, x, y))
     }
 
-    // The player boards: the engine runs, the parking brake is on, the assist is on, the camera is the chase.
+    // The player boards: the parking brake is on, the assist is on, the camera is the chase. The engine is as it was, standing or still running
+    // down, until power is asked for (flightlib's `Plane::running`).
     pub fn board(&mut self) {
         self.aboard = true;
         self.fresh[self.rotor as usize] = false;
@@ -801,18 +910,11 @@ impl Flight {
         self.aboard && !self.plane.crashed() && rd.on_ground && rd.ground_speed_kmh < LEAVE_KMH
     }
 
-    // The player leaves: the plane stands where it is, parked. Returns where the figure stands (beside the door) and its yaw.
+    // The player leaves: the plane stands where it is, parked, and its engine runs down (`step_alone`). Returns where the figure stands (beside the door) and its yaw.
     pub fn leave(&mut self) -> (f64, f64, f32) {
         self.aboard = false;
         self.settled = true;
-        self.plane.vel = Vec3::ZERO;
-        self.plane.omega = Vec3::ZERO;
-        if self.rotor {
-            self.plane.rpm = 0.0;
-            self.plane.power = 0.0;
-            self.plane.throttle = 0.0;
-            self.plane.heli = Some(HeliState::new());
-        }
+        self.plane.shut_down();
         let (x, y) = self.model_to_game(DOOR_X, DOOR_Z);
         let (px, py, _pz) = self.pos_game();
         let yaw = atan2(-((px - x) as f32), -((py - y) as f32));
@@ -869,7 +971,7 @@ impl Flight {
         let (px, py, _pz) = self.pos_game();
         world.stream((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32, 1, 0);
         self.refresh_near(world);
-        if self.plane.crashed() {
+        if self.plane.crashed() && self.ploughs[self.rotor as usize].is_none() {
             let floor = under_wreck(&*world, &self.plane, self.origin, &mut self.scratch);
             self.plane.fall(dt, floor);
         }
@@ -899,7 +1001,11 @@ impl Flight {
             }
         }
         let other = if self.adrift[self.other.rotor as usize] { None } else { Some(&self.other) };
+        let (was, vel) = (before.crashed(), before.vel);
         sweep(&*world, self.rotor, &mut self.plane, self.origin, &before, other);
+        if !was && self.plane.crashed() {
+            self.struck(self.rotor, vel);
+        }
         self.aim(input, mouse_scale, None);
     }
 
@@ -1109,6 +1215,10 @@ impl Flight {
                 self.wrecked[k] += dt;
             } else {
                 self.left_for[k] += dt;
+                let plane = if rotor == self.rotor { &mut self.plane } else { &mut self.other.plane };
+                if plane.rpm > 0.0 {
+                    plane.run_down(dt);
+                }
             }
             if looks && if crashed { self.wrecked[k] >= NEW_AFTER } else { self.belongs_elsewhere(rotor, &islet, px, py) } {
                 let field = islet.map(|i| i.1).or(self.home);
@@ -1207,21 +1317,22 @@ impl Flight {
             }
             let beside = if in_use { self.other } else { Waiting { rotor: self.rotor, plane: self.plane, origin: self.origin } };
             let solid = !self.adrift[beside.rotor as usize] && (in_use || !self.aboard);
+            let (was, vel) = (before.crashed(), before.vel);
             sweep(w, rotor, &mut plane, origin, &before, if solid { Some(&beside) } else { None });
+            if !was && plane.crashed() {
+                self.struck(rotor, vel);
+            }
         }
         self.far[k] = Some(far);
         // down: a wreck that lies, or one that has set itself down and stands
-        let lies = plane.crashed() && (plane.crash_reason().name() != Crash::Obstacle.name() || plane.pos.y <= floor + plane.wreck_height() + 0.05);
+        let lies = plane.crashed() && (self.ploughs[k].is_some() || plane.crash_reason().name() != Crash::Obstacle.name() || plane.pos.y <= floor + plane.wreck_height() + 0.05);
         let stands = !plane.crashed() && self.alone_for[k] > 2.0 && plane.readouts().on_ground && plane.vel.length_sq() < 0.25;
         if lies || stands {
             self.adrift[k] = false;
             plane.vel = Vec3::ZERO;
             plane.omega = Vec3::ZERO;
-            if stands && rotor {
-                plane.rpm = 0.0;
-                plane.power = 0.0;
-                plane.throttle = 0.0;
-                plane.heli = Some(HeliState::new());
+            if stands {
+                plane.shut_down();
             }
             if in_use {
                 self.settled = true;
@@ -1286,7 +1397,7 @@ impl Flight {
     // aboard), or farther than it is seen. `cam` is the camera in game units, (ox, oy) the renderer's origin, `reach` the view
     // distance in renderer units.
     pub fn view(&self, world: &World, ox: f64, oy: f64, cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
-        let rpm = if self.settled { 0.0 } else { self.plane.rpm };
+        let rpm = if self.settled && self.plane.crashed() { 0.0 } else { self.plane.rpm };
         let prop = !(self.aboard && self.cam_kind == CameraKind::Cockpit);
         let seen = self.aboard || self.adrift[self.rotor as usize];
         self.view_of(world, self.rotor, &self.plane, self.origin, seen, rpm, prop, (ox, oy), cam, reach)
@@ -1298,7 +1409,7 @@ impl Flight {
             return None; // (there is no other one: `others`, flightshown.rs, has all of a shared world's)
         }
         let adrift = self.adrift[self.other.rotor as usize];
-        let rpm = if adrift { self.other.plane.rpm } else { 0.0 };
+        let rpm = if !adrift && self.other.plane.crashed() { 0.0 } else { self.other.plane.rpm };
         self.view_of(world, self.other.rotor, &self.other.plane, self.other.origin, adrift, rpm, true, (ox, oy), cam, reach)
     }
 
@@ -1335,12 +1446,14 @@ impl Flight {
         if d2 > lim * lim {
             return None;
         }
-        Some(picture_of(plane, (px, py, pz), (ox, oy), d2, rpm, prop, rotor))
+        let mut v = picture_of(plane, (px, py, pz), (ox, oy), d2, rpm, prop, rotor);
+        v.burnt = self.blown[rotor as usize] && plane.crashed();
+        Some(v)
     }
 
     // Draws the plane with the software renderer.
     pub fn draw(&self, r: &mut Renderer, v: &PlaneView) {
-        if v.rotor.is_some() {
+        if v.rotor.is_some() || v.burnt {
             for p in self.parts(v).iter() {
                 r.draw_skinned(p.mesh, &p.bones, &v.model);
             }
@@ -1351,7 +1464,7 @@ impl Flight {
 
     // Draws the see-through propeller disc of a plane at full power (software renderer); call it after everything opaque.
     pub fn draw_disc(&self, r: &mut Renderer, v: &PlaneView) {
-        if v.rotor.is_some() {
+        if v.rotor.is_some() || v.burnt {
             return;
         }
         self.an2.draw_disc(r, &v.model, &v.pose, v.rpm, v.low, v.prop);
@@ -1364,7 +1477,7 @@ impl Flight {
 
     // The disc's mesh and bone for a renderer that skins it itself, drawn blended with DISC_ALPHA after everything opaque.
     pub fn disc_part<'a>(&'a self, v: &PlaneView) -> Option<Part<'a>> {
-        if v.rotor.is_some() {
+        if v.rotor.is_some() || v.burnt {
             return None;
         }
         self.an2.disc_part(&v.pose, v.rpm, v.low, v.prop)
@@ -1372,6 +1485,9 @@ impl Flight {
 
     // The meshes and bones of the plane for a renderer that skins it itself: with `v.model` as the model matrix.
     pub fn parts<'a>(&'a self, v: &PlaneView) -> Vec<Part<'a>> {
+        if v.burnt {
+            return vec![Part { mesh: &self.wrecks[v.rotor.is_some() as usize], bones: vec![Mat4::IDENTITY] }];
+        }
         if let Some(angle) = v.rotor {
             if !v.prop {
                 return Vec::new(); // unobstructed pilot view

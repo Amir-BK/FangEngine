@@ -2,6 +2,7 @@
 // where the blocks are is worldlib's blocks.rs, and how they are placed survive_build.rs.
 
 use crate::breaking;
+use crate::framing;
 use crate::item::{self, ItemId};
 
 pub const WOOD: u8 = 0; // a block of planks
@@ -27,12 +28,21 @@ pub struct KindDef {
     pub hp: f64,      // for the blows of zombies, as a door's (door::HP)
 }
 
+// (what a house of one's own is made of stands among the blocks: framing.rs)
 pub fn def(kind: u8) -> KindDef {
+    if framing::is(kind) {
+        return framing::def(kind);
+    }
     match kind {
         STAIRS => KindDef { name: "wooden stairs", item: item::WOOD, cost: 1, stuff: breaking::PLANKS, size: 1.5, hp: 8.0 },
         METAL => KindDef { name: "metal block", item: item::SCRAP, cost: 2, stuff: breaking::PLATE, size: 1.0, hp: 32.0 },
         _ => KindDef { name: "wooden block", item: item::WOOD, cost: 1, stuff: breaking::PLANKS, size: 1.5, hp: 8.0 },
     }
+}
+
+// Is there such a kind?
+pub fn known(kind: u8) -> bool {
+    kind < KINDS || framing::is(kind)
 }
 
 // The kind after this one, or `by` before it.

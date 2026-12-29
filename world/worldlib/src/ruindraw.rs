@@ -6,11 +6,12 @@
 // In this file a point is (u across the house, h over its base, v towards its front) from the middle of the footprint, in game units. That frame is the
 // mirror image of the renderer's, so a face that looks out has its corners the other way round in it (`face`).
 
-use fang::batch::{Batch, GRAIN_NONE, MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, GRAIN_NONE};
+use crate::mats::{MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3};
 use survival::{breaking, collapse};
-use worldgen::hash::{hash2, hash_int};
+use worldgen::hash::{hash2, hash_int, mixed};
 use worldgen::terrain::Ctx;
 
 use crate::breakwall::halves;
@@ -106,12 +107,36 @@ impl Soup {
     }
 }
 
+// What is left of a thing of this colour after a fire: black char, a little of what it was through it, here and there white ash. `burnt`: how much
+// of the house burnt (Ruin::burnt); `n` and `salt` say which triangle, so that it stays as it is while the piece moves.
+fn charred(col: Color, mat: u8, burnt: f32, n: usize, salt: f64) -> Color {
+    if burnt <= 0.0 {
+        return col;
+    }
+    let (h, g) = (mixed(n as f64, salt, 8801) as f32, mixed(n as f64, salt, 8802) as f32);
+    let m = mat & 31;
+    if h < 0.08 {
+        col.mix(Color::rgb(186, 182, 174), 0.85 * burnt)
+    } else if h < 0.2 {
+        col.mix(Color::rgb(108, 102, 95), 0.85 * burnt)
+    } else if m == MAT_WOOD {
+        col.mix(Color::rgb(19, 15, 12), burnt * (0.86 + 0.12 * g))
+    } else if m == MAT_BRICK || m == MAT_CONCRETE {
+        // (masonry is sooty, not burnt)
+        col.mix(Color::rgb(58, 48, 44), burnt * (0.45 + 0.35 * g))
+    } else {
+        col.mix(Color::rgb(33, 30, 28), burnt * (0.7 + 0.28 * g))
+    }
+}
+
 // From the house's frame to the renderer's about (ox, oy).
 struct Map {
     o: Vec3,
     a: Vec3,
     h: Vec3,
     f: Vec3,
+    burnt: f32, // the house was, this much
+    salt: f64,
 }
 
 impl Map {
@@ -123,7 +148,16 @@ impl Map {
             a: Vec3::new(-fy * 0.01, 0.0, fx * 0.01),
             h: Vec3::new(0.0, 0.01, 0.0),
             f: Vec3::new(fx * 0.01, 0.0, fy * 0.01),
+            burnt: 0.0,
+            salt: s.lcx + s.lcy,
         }
+    }
+
+    // As new(), of a house that has come down.
+    fn of(r: &Ruin, ox: f64, oy: f64) -> Map {
+        let mut map = Map::new(&r.spec, ox, oy);
+        map.burnt = r.burnt as f32;
+        map
     }
 
     fn at(&self, p: Vec3) -> Vec3 {
@@ -150,7 +184,11 @@ impl Map {
             }
             out.mat = if whole { l.mat } else { l.mat & !(MAT_LIT | MAT_INDOOR) };
             out.grain = GRAIN_NONE;
-            out.add_tri_pts(put(s.pts[t * 3]), put(s.pts[t * 3 + 1]), put(s.pts[t * 3 + 2]), l.col);
+            if self.burnt > 0.5 {
+                out.mat &= !MAT_LIT;
+            }
+            let col = charred(l.col, l.mat, self.burnt, t, self.salt + s.pts[0].x as f64);
+            out.add_tri_pts(put(s.pts[t * 3]), put(s.pts[t * 3 + 1]), put(s.pts[t * 3 + 2]), col);
         }
     }
 }
@@ -183,6 +221,7 @@ pub struct Broken {
     weak: usize,  // the side that gives way first
     pub holes: usize, // as many pieces were out of its walls
     open: bool,       // and it was cut as it is drawn open
+    baked: bool,      // burnt char colours have been baked into the soups once
     mound: Option<Mound>,
     job: Option<Job>, // the work that is left
 }
@@ -257,13 +296,20 @@ fn even(lo: f64, hi: f64, step: f64) -> Vec<f32> {
     out
 }
 
-// What is left of a flat piece of a wall outside the stretch [t0, t1] by [h0, h1] of it.
+// What is left of a flat piece of a wall outside the stretch [t0, t1] by [h0, h1..h1_end] of it.
 fn less_stretch(p: Vec<Vec3>, axis: usize, g: &Gone, out: &mut Vec<Vec<Vec3>>) {
     let mut rest = p;
+    let sloped = (g.h1 - g.h1_end).abs() > 0.01 && g.t1 - g.t0 > 0.1;
+    let span = (g.t1 - g.t0).max(0.1);
     for edge in 0..4 {
         let (over, under) = if edge < 2 {
             let at = if edge == 0 { g.t0 } else { g.t1 };
             halves(&rest, &|q| coord(q, axis) - at)
+        } else if edge == 2 && sloped {
+            halves(&rest, &|q| {
+                let f = ((coord(q, axis) - g.t0) / span).max(0.0).min(1.0);
+                q.y - (g.h1 + (g.h1_end - g.h1) * f)
+            })
         } else {
             let at = if edge == 2 { g.h1 } else { g.h0 };
             halves(&rest, &|q| q.y - at)
@@ -287,6 +333,7 @@ struct Gone {
     t1: f32,
     h0: f32,
     h1: f32,
+    h1_end: f32, // height at t1 (equals h1 for level tops/holes)
     hole: bool,
 }
 
@@ -409,22 +456,40 @@ fn stumps(r: &Ruin) -> Vec<Gone> {
         if side >= 2 && n < 8 && at != 0 {
             let first = list[n - 1].z1 - s.base;
             let (c0, c1) = if at < 0 { (-hd, -hd + OUTER_T) } else { (hd - OUTER_T, hd) };
-            out.push(Gone { side: side, t0: c0 as f32, t1: c1 as f32, h0: UP, h1: first as f32, hole: false });
+            out.push(Gone { side: side, t0: c0 as f32, t1: c1 as f32, h0: UP, h1: first as f32, h1_end: first as f32, hole: false });
             if at < 0 {
                 t0 = -hd + OUTER_T;
             } else {
                 t1 = hd - OUTER_T;
             }
         }
-        // five teeth of odd widths: the corner's is whole, the others are broken off higher and lower by turns
-        let mut a = t0;
+        // five sloped teeth of odd widths: the corner stays highest, interior edges join with gentle jagged slopes instead of flat steps
+        let mut pts_t = [0.0f64; 6];
+        let mut pts_h = [0.0f64; 6];
+        pts_t[0] = t0;
         for k in 0..5 {
-            let c = if k == 4 { t1 } else { t0 + (t1 - t0) * ((k + 1) as f64 + 0.7 * (r.draw((n as i32) * 5 + k, 21) - 0.5)) / 5.0 };
-            let full = if at < 0 { k == 0 } else if at > 0 { k == 4 } else { k == 2 };
-            let down = if full { 0.0 } else if k % 2 == 1 { 11.0 + 11.0 * r.draw((n as i32) * 5 + k, 20) } else { 2.0 + 9.0 * r.draw((n as i32) * 5 + k, 20) };
-            let high = (top - down).max(GROUND_UP + 8.0);
-            out.push(Gone { side: side, t0: a as f32, t1: c as f32, h0: UP, h1: high as f32, hole: false });
-            a = c;
+            pts_t[k + 1] = if k == 4 { t1 } else { t0 + (t1 - t0) * ((k + 1) as f64 + 0.7 * (r.draw((n as i32) * 5 + (k as i32), 21) - 0.5)) / 5.0 };
+        }
+        for k in 0..6 {
+            let full = (at < 0 && k == 0) || (at > 0 && k == 5) || (at == 0 && (k == 2 || k == 3));
+            let down = if full {
+                0.0
+            } else if k % 2 == 1 {
+                10.0 + 13.0 * r.draw((n as i32) * 6 + (k as i32), 20)
+            } else {
+                2.0 + 10.0 * r.draw((n as i32) * 6 + (k as i32), 20)
+            };
+            pts_h[k] = (top - down).max(GROUND_UP + 8.0);
+        }
+        for k in 0..5 {
+            let h0_seg = pts_h[k];
+            let mut h1_seg = pts_h[k + 1];
+            // occasional small jagged masonry notch between adjacent teeth
+            if r.stuff != breaking::SIDING && r.draw((n as i32) * 7 + (k as i32), 22) < 0.35 {
+                let shift = (r.draw((n as i32) * 7 + (k as i32), 23) - 0.5) * 7.0;
+                h1_seg = (h1_seg + shift).max(GROUND_UP + 8.0).min(top);
+            }
+            out.push(Gone { side: side, t0: pts_t[k] as f32, t1: pts_t[k + 1] as f32, h0: UP, h1: h0_seg as f32, h1_end: h1_seg as f32, hole: false });
         }
     }
     out
@@ -455,13 +520,13 @@ fn standing(r: &Ruin, pal: &Pal, out: &mut Soup) {
         let n = outward(side);
         let along = if side < 2 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 0.0, 1.0) };
         let p = |a: f32, h: f32, depth: f32| on_wall(w, d, side, a, h, depth);
-        out.quad(p(g.t0, UP, 0.0), p(g.t1, UP, 0.0), p(g.t1, g.h1, 0.0), p(g.t0, g.h1, 0.0), n, wall);
-        out.quad(p(g.t0, UP, t), p(g.t1, UP, t), p(g.t1, g.h1, t), p(g.t0, g.h1, t), n * -1.0, back);
-        out.quad(p(g.t0, g.h1, 0.0), p(g.t1, g.h1, 0.0), p(g.t1, g.h1, t), p(g.t0, g.h1, t), Vec3::new(0.0, 1.0, 0.0), rim);
+        out.quad(p(g.t0, UP, 0.0), p(g.t1, UP, 0.0), p(g.t1, g.h1_end, 0.0), p(g.t0, g.h1, 0.0), n, wall);
+        out.quad(p(g.t0, UP, t), p(g.t1, UP, t), p(g.t1, g.h1_end, t), p(g.t0, g.h1, t), n * -1.0, back);
+        out.quad(p(g.t0, g.h1, 0.0), p(g.t1, g.h1_end, 0.0), p(g.t1, g.h1_end, t), p(g.t0, g.h1, t), Vec3::new(0.0, 1.0, 0.0), rim);
         let first = if side < 2 && g.t0 < -half + 0.1 { wall } else { back };
         let last = if side < 2 && g.t1 > half - 0.1 { wall } else { back };
         out.quad(p(g.t0, UP, 0.0), p(g.t0, g.h1, 0.0), p(g.t0, g.h1, t), p(g.t0, UP, t), along * -1.0, first);
-        out.quad(p(g.t1, UP, 0.0), p(g.t1, g.h1, 0.0), p(g.t1, g.h1, t), p(g.t1, UP, t), along, last);
+        out.quad(p(g.t1, UP, 0.0), p(g.t1, g.h1_end, 0.0), p(g.t1, g.h1_end, t), p(g.t1, UP, t), along, last);
     }
 }
 
@@ -487,6 +552,8 @@ fn ghost(world: &mut World, r: &Ruin) -> Batch {
         }
         _ => town::ghost_house(&mut b, &ctx, &world.pal, r.x, r.y, s, world.doors.worked),
     }
+    // what a tree had broken out of its roof stays out of its pieces
+    crate::roofcut::cut(&mut b, 0, &town::Frame { x: s.lcx - r.x, y: s.lcy - r.y, fx: s.fx, fy: s.fy }, s, &r.roofs);
     b
 }
 
@@ -567,16 +634,31 @@ impl Grid {
         let (w, d) = (s.w, s.d);
         let top = s.top() - s.base;
         let storey = sites::storey(s.civic);
+        let seed = hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) as i32;
         let mut wall: Vec<[Vec<f32>; 3]> = Vec::new();
         for side in 0..4 {
             let len = if side < 2 { w } else { d };
-            let along = even(-0.5 * len, 0.5 * len, COLUMN);
+            let mut along = even(-0.5 * len, 0.5 * len, COLUMN);
+            for k in 0..along.len() {
+                let lo_lim = if k == 0 { -0.5 * len as f32 + 12.0 } else { along[k - 1] + 16.0 };
+                let hi_lim = if k + 1 == along.len() { 0.5 * len as f32 - 12.0 } else { along[k + 1] - 16.0 };
+                if lo_lim < hi_lim {
+                    let j = 14.0 * (hash2(seed, side * 37 + k as i32, 85) as f32 - 0.5);
+                    along[k] = (along[k] + j).max(lo_lim).min(hi_lim);
+                }
+            }
             let mut up: Vec<f32> = Vec::new();
             let mut h = GROUND_UP;
             let high = top + 0.5 * w.max(d);
+            let mut row_i = 0i32;
             while h < high {
-                up.push(h as f32);
+                let mut at = h as f32;
+                if row_i > 0 {
+                    at += 8.0 * (hash2(seed, side * 53 + row_i, 86) as f32 - 0.5);
+                }
+                up.push(at);
                 h += storey / 3.0;
+                row_i += 1;
             }
             up.push(UP);
             let mut planes = [Vec::new(), up, Vec::new()];
@@ -587,7 +669,6 @@ impl Grid {
         let mut ru = even(-0.5 * w - 30.0, 0.5 * w + 30.0, ROOF_PANEL);
         let mut rv = even(-0.5 * d - 30.0, 0.5 * d + 30.0, ROOF_PANEL);
         // of odd sizes
-        let seed = hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) as i32;
         for k in 0..ru.len() {
             ru[k] += 14.0 * (hash2(seed, k as i32, 87) as f32 - 0.5);
         }
@@ -682,6 +763,44 @@ impl Grid {
         }
         if left.is_empty() {
             return;
+        }
+        if kind == WALL {
+            let along_i = if side < 2 { 0 } else { 2 };
+            let ci = key.2;
+            let cy = key.3;
+            let draw = hash2(ci * 59 + cy, side + 11, 94) as f32;
+            if draw < 0.55 {
+                let sign = if hash2(ci * 61 + cy, side + 13, 95) < 0.5 { 1.0 } else { -1.0 };
+                let ang = sign * (0.44 + 0.69 * (draw / 0.55)); // 25..65 degrees
+                let (cu, su) = (cos(ang), sin(ang));
+                // cell center from wall plane bounds so adjacent triangles in the same cell share the exact fracture line
+                let u_planes = &planes[along_i];
+                let h_planes = &planes[1];
+                let half_len = 0.5 * if side < 2 { self.w } else { self.d };
+                let u0 = if ci <= 0 { -half_len } else if ci as usize > u_planes.len() { half_len } else { u_planes[ci as usize - 1] };
+                let u1 = if ci + 1 <= 0 { -half_len } else if (ci + 1) as usize > u_planes.len() { half_len } else { u_planes[ci as usize] };
+                let h0 = if cy <= 0 { 0.0 } else if cy as usize > h_planes.len() { self.top } else { h_planes[cy as usize - 1] };
+                let h1 = if cy + 1 <= 0 { 0.0 } else if (cy + 1) as usize > h_planes.len() { self.top } else { h_planes[cy as usize] };
+                let (mu, mh) = (0.5 * (u0 + u1), 0.5 * (h0 + h1));
+                for piece in left.iter() {
+                    let (one, other) = halves(piece, &|q| (coord(q, along_i) - mu) * cu + (q.y - mh) * su);
+                    for (slot, poly) in [(0, &one), (1, &other)] {
+                        if poly.len() < 3 {
+                            continue;
+                        }
+                        let n = cell(cells, (WALL, side, ci, cy, slot));
+                        for k in 2..poly.len() {
+                            cells.list[n].soup.raw(poly[0], poly[k - 1], poly[k], l);
+                        }
+                        if skin {
+                            for p in poly.iter() {
+                                cells.list[n].skin.push((if side < 2 { p.x } else { p.z }, p.y));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
         }
         let n = cell(cells, key);
         for part in left.iter() {
@@ -827,13 +946,27 @@ fn thicken_wall(g: &Grid, c: &mut Cell, stuff: u8, wall: Color) {
     for q in ring.iter() {
         mid = (mid.0 + q.0 / (ring.len() as f32), mid.1 + q.1 / (ring.len() as f32));
     }
+    // slightly inset/shear the back-face ring so fracture edges look sheared rather than crisp prisms
+    let mut back_ring: Vec<(f32, f32)> = Vec::with_capacity(ring.len());
+    for (k, q) in ring.iter().enumerate() {
+        let (dx, dy) = (mid.0 - q.0, mid.1 - q.1);
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist > 0.5 {
+            let inset = (0.5 + 2.0 * hash2(c.key.2 * 31 + k as i32, c.key.3 * 17 + side, 96) as f32).min(dist * 0.2);
+            back_ring.push((q.0 + dx / dist * inset, q.1 + dy / dist * inset));
+        } else {
+            back_ring.push(*q);
+        }
+    }
     for k in 2..ring.len() {
-        c.soup.tri(p(ring[0], deep), p(ring[k - 1], deep), p(ring[k], deep), n * -1.0, back);
+        c.soup.tri(p(back_ring[0], deep), p(back_ring[k - 1], deep), p(back_ring[k], deep), n * -1.0, back);
     }
     for k in 0..ring.len() {
-        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        let k2 = (k + 1) % ring.len();
+        let (a, b) = (ring[k], ring[k2]);
+        let (ba, bb) = (back_ring[k], back_ring[k2]);
         let edge = (p(a, 0.0) + p(b, 0.0)) * 0.5 - p(mid, 0.0);
-        c.soup.quad(p(a, 0.0), p(b, 0.0), p(b, deep), p(a, deep), edge, rim);
+        c.soup.quad(p(a, 0.0), p(b, 0.0), p(bb, deep), p(ba, deep), edge, rim);
     }
 }
 
@@ -1290,13 +1423,31 @@ fn small_stuff(r: &Ruin, pal: &Pal, ctx: &Ctx, out: &mut Soup) {
             (Vec3::new(5.0 + 9.0 * draw(5) as f32, 1.2, 1.5), look(128, 100, 72, MAT_WOOD))
         };
         let mut c = [Vec3::ZERO; 8];
-        for m in 0..8 {
-            let x = if m % 4 == 1 || m % 4 == 2 { size.x } else { -size.x };
-            let y = if m >= 4 { size.y } else { -size.y };
-            let z = if m % 4 >= 2 { size.z } else { -size.z };
-            c[m] = turn.rotate(Vec3::new(x, y, z)) + at;
+        if what < 0.4 && r.stuff != breaking::SIDING {
+            // irregular 4-triangle tetrahedron for brick, plaster and concrete chunks (3x fewer tris than a box)
+            let mut v = [Vec3::ZERO; 4];
+            let offsets = [(-1.0, -0.8, -0.6), (1.0, -0.6, -0.7), (0.1, -0.7, 1.0), (-0.2, 1.0, 0.1)];
+            for m in 0..4 {
+                let jitter = (0.7 + 0.6 * draw(7 + m as i32)) as f32;
+                let local = Vec3::new(offsets[m].0 * size.x * jitter, offsets[m].1 * size.y * jitter, offsets[m].2 * size.z * jitter);
+                v[m] = turn.rotate(local) + at;
+            }
+            let mid = (v[0] + v[1] + v[2] + v[3]) * 0.25;
+            for f in [(0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)] {
+                let fc = (v[f.0] + v[f.1] + v[f.2]) * (1.0 / 3.0);
+                out.tri(v[f.0], v[f.1], v[f.2], fc - mid, l);
+            }
+        } else {
+            let taper = if r.stuff == breaking::SIDING && what < 0.4 { 0.55 } else { 1.0 };
+            for m in 0..8 {
+                let end = if m % 4 == 1 || m % 4 == 2 { taper } else { 1.0 };
+                let x = if m % 4 == 1 || m % 4 == 2 { size.x } else { -size.x };
+                let y = if m >= 4 { size.y } else { -size.y };
+                let z = (if m % 4 >= 2 { size.z } else { -size.z }) * end;
+                c[m] = turn.rotate(Vec3::new(x, y, z)) + at;
+            }
+            out.solid(&c, l, l);
         }
-        out.solid(&c, l, l);
     }
     // a curtain or a cloth, crumpled
     let cloth = [look(146, 60, 58, 0), look(70, 96, 128, 0), look(190, 170, 120, 0)];
@@ -1400,10 +1551,11 @@ pub fn begin(r: &Ruin) -> Broken {
             continue;
         }
         let off = if c.along_i { s.shift } else { fm };
-        gone.push(Gone { side: c.side % 4, t0: (c.lo - off) as f32, t1: (c.hi - off) as f32, h0: (c.z0 - s.base) as f32, h1: (c.z1 - s.base) as f32, hole: true });
+        let h1 = (c.z1 - s.base) as f32;
+        gone.push(Gone { side: c.side % 4, t0: (c.lo - off) as f32, t1: (c.hi - off) as f32, h0: (c.z0 - s.base) as f32, h1: h1, h1_end: h1, hole: true });
     }
     let job = Job { stage: DRAW, at: 0, scale: 1, drawn: Batch::new(), house: Soup::new(), gone: gone, stubs: stubs, grid: Grid::new(s), cells: Cells { list: Vec::new(), index: Vec::new() }, loose: Soup::new(), bunch: Vec::new(), around: Vec::new(), chimneys: Vec::new(), floor: Floor::new(s), leaners: 8 };
-    Broken { pieces: Vec::new(), stubs: Soup::new(), stay: Soup::new(), inside: Soup::new(), litter: Soup::new(), weak: weak_side(r), holes: r.holes.len(), open: false, mound: None, job: Some(job) }
+    Broken { pieces: Vec::new(), stubs: Soup::new(), stay: Soup::new(), inside: Soup::new(), litter: Soup::new(), weak: weak_side(r), holes: r.holes.len(), open: false, baked: false, mound: None, job: Some(job) }
 }
 
 // The house of `r` taken to pieces, all at once.
@@ -1475,7 +1627,7 @@ impl Broken {
 
     // Is it still the house as it stands: with no more broken out of it, and open or closed as it was when it was cut?
     pub fn fits(&self, world: &World, s: &HouseSpec) -> bool {
-        let holes = world.doors.holes.iter().filter(|h| h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy).count();
+        let holes = world.doors.holes_for(s.lcx, s.lcy).iter().filter(|&&(_k, idx)| world.doors.holes[idx].left <= 0.0).count();
         holes == self.holes && (self.job.as_ref().map_or(false, |j| j.stage == DRAW) || is_open(world, s) == self.open)
     }
 
@@ -1576,6 +1728,26 @@ impl Broken {
                 }
                 standing(r, &world.pal, &mut self.stubs);
                 small_stuff(r, &world.pal, &ctx, &mut self.litter);
+                if r.burnt > 0.0 {
+                    let burnt = r.burnt as f32;
+                    let salt = r.spec.lcx + r.spec.lcy;
+                    let bake_soup = |s: &mut Soup| {
+                        let s0 = if s.pts.is_empty() { 0.0 } else { s.pts[0].x as f64 };
+                        for t in 0..s.look.len() {
+                            if burnt > 0.5 {
+                                s.look[t].mat &= !MAT_LIT;
+                            }
+                            s.look[t].col = charred(s.look[t].col, s.look[t].mat, burnt, t, salt + s0);
+                        }
+                    };
+                    bake_soup(&mut self.stubs);
+                    bake_soup(&mut self.stay);
+                    bake_soup(&mut self.litter);
+                    for p in self.pieces.iter_mut() {
+                        bake_soup(&mut p.soup);
+                    }
+                    self.baked = true;
+                }
                 j.next();
             }
             _ => {
@@ -1626,34 +1798,68 @@ impl Broken {
         let start = if p.c0.y > UP + 60.0 { pivot + lean.rotate(p.c0 - pivot) } else { p.c0 };
         let need = p.c0.y - to.y;
         let fallen = r.sunk(p.after as f64) as f32 * p.faster;
-        let (h, q) = if need > 25.0 {
-            let h = (start.y - fallen).max(to.y);
-            (h, ((p.c0.y - h) / need).max(0.0).min(1.0))
+        let (mut h, q, mut hop, mut rock) = if need > 25.0 {
+            let free = start.y - fallen;
+            let (h, q) = if free > to.y {
+                (free, ((p.c0.y - free) / need).max(0.0).min(1.0))
+            } else {
+                (to.y, 1.0)
+            };
+            let mut hop = 0.0f32;
+            let mut rock = 0.0f32;
+            if free <= to.y && age < collapse::TAKES as f32 {
+                let t_hit = p.after + (2.0 * (start.y - to.y).max(0.0) / (ruins::PULL as f32 * p.faster)).sqrt();
+                let dt = age - t_hit;
+                if dt > 0.0 && dt < 0.28 {
+                    let s = dt / 0.28;
+                    let env = (1.0 - s) * (1.0 - s);
+                    let end_fade = 1.0 - smooth((age - (collapse::TAKES as f32 - 0.15)) / 0.15);
+                    hop = env * (sin(s * 6.2831853)).abs() * 5.0 * end_fade;
+                    rock = env * sin(s * 6.2831853) * 0.08 * end_fade;
+                }
+            }
+            (h, q, hop, rock)
         } else {
             let q = smooth(t / 0.7);
-            (start.y + (to.y - start.y) * q, q)
+            (start.y + (to.y - start.y) * q, q, 0.0, 0.0)
         };
+        if age >= collapse::TAKES as f32 {
+            hop = 0.0;
+            rock = 0.0;
+            h = to.y;
+        }
         let q = if age >= collapse::TAKES as f32 { 1.0 } else { q };
         let k = q * q.sqrt();
-        let turn = if start.y != p.c0.y { lean.slerp(p.turn, k) } else { Quat::IDENTITY.slerp(p.turn, k) };
-        let h = if age >= collapse::TAKES as f32 { to.y } else { h };
-        (Vec3::new(start.x + (to.x - start.x) * k, h, start.z + (to.z - start.z) * k), turn, q)
+        let mut turn = if start.y != p.c0.y { lean.slerp(p.turn, k) } else { Quat::IDENTITY.slerp(p.turn, k) };
+        if rock != 0.0 {
+            turn = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), rock).mul(turn);
+        }
+        (Vec3::new(start.x + (to.x - start.x) * k, h + hop, start.z + (to.z - start.z) * k), turn, q)
     }
 
     // What an open house had within, `down` under where it stood: drawn with the rest for the first INSIDE_SEEN seconds, until the walls are over it.
     pub fn within_of(&self, r: &Ruin, ox: f64, oy: f64, down: f32, out: &mut Batch) {
-        Map::new(&r.spec, ox, oy).emit(out, &self.inside, self.inside.look.len(), Quat::IDENTITY, Vec3::new(0.0, -down, 0.0), true);
+        Map::of(r, ox, oy).emit(out, &self.inside, self.inside.look.len(), Quat::IDENTITY, Vec3::new(0.0, -down, 0.0), true);
     }
 
     // All of it but that as it is `r.age` seconds after it gave way, about (ox, oy): as it stood at 0, as it lies from collapse::TAKES on.
     pub fn draw(&self, r: &Ruin, ox: f64, oy: f64, out: &mut Batch) {
-        let map = Map::new(&r.spec, ox, oy);
+        let mut scratch = Vec::new();
+        self.draw_with(r, ox, oy, out, &mut scratch);
+    }
+
+    // Same as `draw`, reusing `scratch` to avoid allocating temporary mound vertices each frame.
+    pub fn draw_with(&self, r: &Ruin, ox: f64, oy: f64, out: &mut Batch, scratch: &mut Vec<Vec3>) {
+        let mut map = Map::of(r, ox, oy);
         let heaped = r.heaped();
+        if let Some(m) = &self.mound {
+            m.emit(&map, heaped, out, scratch);
+        }
+        if self.baked {
+            map.burnt = 0.0;
+        }
         map.emit(out, &self.stubs, self.stubs.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
         map.emit(out, &self.stay, self.stay.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
-        if let Some(m) = &self.mound {
-            m.emit(&map, heaped, out);
-        }
         for p in self.pieces.iter() {
             let (at, turn, q) = self.pose(r, p, heaped);
             if p.lost && q >= 1.0 {
@@ -1666,7 +1872,11 @@ impl Broken {
 
     // The small stuff, for when one is near.
     pub fn small(&self, r: &Ruin, ox: f64, oy: f64, out: &mut Batch) {
-        Map::new(&r.spec, ox, oy).emit(out, &self.litter, self.litter.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
+        let mut map = Map::of(r, ox, oy);
+        if self.baked {
+            map.burnt = 0.0;
+        }
+        map.emit(out, &self.litter, self.litter.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
     }
 
     // For the check (survivalcheck ruinlook): as it lies, how far the lowest corner of a piece is over what is under it (none should be), how far
@@ -1859,21 +2069,26 @@ impl Mound {
         }
     }
 
-    fn emit(&self, map: &Map, heaped: f64, out: &mut Batch) {
+    fn emit(&self, map: &Map, heaped: f64, out: &mut Batch, at: &mut Vec<Vec3>) {
         let h = heaped as f32;
-        let mut at: Vec<Vec3> = Vec::new();
+        at.clear();
         for v in self.pts.iter() {
             at.push(Vec3::new(v.u, v.at(h), v.v));
         }
         out.grain = GRAIN_NONE;
         let under = self.low - 6.0;
-        for t in self.tris.iter() {
+        // (within the walls it is a dusty floor in a dark room at first, and the pieces it is made of show as it comes up: who is in there sees it)
+        let shown = (h * 5.0).min(1.0);
+        let floor = Color::rgb(58, 50, 42);
+        for (n, t) in self.tris.iter().enumerate() {
             let (a, b, c) = (at[t.0 as usize], at[t.1 as usize], at[t.2 as usize]);
             if a.y < under && b.y < under && c.y < under {
                 continue;
             }
-            out.mat = t.3.mat;
-            out.add_tri_pts(map.at(a), map.at(b), map.at(c), t.3.col);
+            let early = shown < 1.0 && !self.pts[t.0 as usize].skirt && !self.pts[t.1 as usize].skirt && !self.pts[t.2 as usize].skirt;
+            out.mat = if early && shown < 0.5 { MAT_DIRT | MAT_INDOOR } else { t.3.mat };
+            let col = charred(if early { floor.mix(t.3.col, shown) } else { t.3.col }, t.3.mat, map.burnt, n, map.salt);
+            out.add_tri_pts(map.at(a), map.at(b), map.at(c), col);
         }
     }
 }
@@ -1887,11 +2102,11 @@ pub fn within_down(r: &Ruin) -> f32 {
 
 // The heap and the stubs alone, for far off.
 pub fn coarse(r: &Ruin, pal: &Pal, ox: f64, oy: f64, out: &mut Batch) {
-    let map = Map::new(&r.spec, ox, oy);
+    let map = Map::of(r, ox, oy);
     let mut stubs = Soup::new();
     standing(r, pal, &mut stubs);
     map.emit(out, &stubs, stubs.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
-    Mound::new(r, pal, COARSE).emit(&map, 1.0, out);
+    Mound::new(r, pal, COARSE).emit(&map, 1.0, out, &mut Vec::new());
 }
 
 // A place where a crack may begin, along and up its wall, and which way it sets out (0: up, a quarter turn: along).
@@ -2035,6 +2250,77 @@ pub fn cracks(s: &HouseSpec, broken: &Vec<Cut>, openings: &Vec<Cut>, how_much: f
         }
     }
     map.emit(out, &lines, lines.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
+}
+
+// Pre-breakage radiating fracture lines on partially damaged outer wall pieces (`0.0 < left < 0.75`).
+// Offset at `-0.9` so it stays distinct from `cracks()` at `-1.0`.
+pub fn wall_wear(s: &HouseSpec, worn: &[(Cut, f32)], out: &mut Batch) {
+    if worn.is_empty() {
+        return;
+    }
+    let (x, y) = town::house_centre(s);
+    let map = Map::new(s, x, y);
+    let (w, d) = (s.w as f32, s.d as f32);
+    let top = (s.top() - s.base) as f32;
+    let fm = s.front_b - s.d * 0.5;
+    let seed = hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) as i32;
+    let dark = look(52, 44, 40, 0);
+    let mut lines = Soup::new();
+    for (idx, &(cut, left)) in worn.iter().enumerate() {
+        if cut.side < 0 || left <= 0.0 || left >= 0.75 {
+            continue;
+        }
+        let side = cut.side % 4;
+        let half = 0.5 * if side < 2 { w } else { d };
+        let off = if cut.along_i { s.shift } else { fm };
+        let t0 = (cut.lo - off) as f32;
+        let t1 = (cut.hi - off) as f32;
+        let h0 = (cut.z0 - s.base) as f32;
+        let h1 = (cut.z1 - s.base) as f32;
+        let damage = ((0.75 - left) / 0.75).max(0.0).min(1.0);
+        let draw = |k: i32| hash2(seed ^ (side * 4999) ^ (idx as i32 * 97), k, 91) as f32;
+        let ct = 0.5 * (t0 + t1) + (draw(1) - 0.5) * (t1 - t0) * 0.35;
+        let ch = 0.5 * (h0 + h1) + (draw(2) - 0.5) * (h1 - h0) * 0.35;
+        let count = 2 + (draw(3) * 3.0) as usize; // 2..=4
+        let max_len = (10.0 + 36.0 * damage).min(0.65 * (t1 - t0).max(h1 - h0));
+        let thick = 0.38 + 0.45 * damage;
+        let p = |t: f32, h: f32| on_wall(w, d, side, t, h, -0.9);
+        for b in 0..count {
+            let base_ang = 6.2831853 * (b as f32) / (count as f32) + (draw(10 + b as i32) - 0.5) * 0.9;
+            let len = max_len * (0.55 + 0.45 * draw(20 + b as i32));
+            let segs = 3 + ((damage * 2.0) as i32);
+            let (mut t, mut h, mut done) = (ct, ch, 0.0f32);
+            let mut prev: Option<(Vec3, Vec3)> = None;
+            for step in 0..segs {
+                let sl = len / (segs as f32);
+                let zig = if step % 2 == 0 { 0.28 } else { -0.28 };
+                let ang = base_ang + zig + (draw(40 + b as i32 * 11 + step) - 0.5) * 0.55;
+                let nt = (t + sl * sin(ang)).max(t0 + 1.0).min(t1 - 1.0).max(-half + 1.5).min(half - 1.5);
+                let nh = (h + sl * cos(ang)).max(h0 + 1.0).min(h1 - 1.0).max(UP).min(top - 3.0);
+                let (dt, dh) = (nt - t, nh - h);
+                let seg_len = (dt * dt + dh * dh).sqrt();
+                if seg_len < 0.5 {
+                    break;
+                }
+                let (pt, ph) = (dh / seg_len, -dt / seg_len);
+                let w0 = thick * (1.0 - done / len).max(0.0);
+                let w1 = thick * (1.0 - (done + seg_len) / len).max(0.0);
+                let (l0, r0) = match prev {
+                    Some(e) => e,
+                    None => (p(t - pt * w0, h - ph * w0), p(t + pt * w0, h + ph * w0)),
+                };
+                let (l1, r1) = (p(nt - pt * w1, nh - ph * w1), p(nt + pt * w1, nh + ph * w1));
+                lines.quad(l0, r0, r1, l1, outward(side), dark);
+                prev = Some((l1, r1));
+                t = nt;
+                h = nh;
+                done += seg_len;
+            }
+        }
+    }
+    if !lines.look.is_empty() {
+        map.emit(out, &lines, lines.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
+    }
 }
 
 // The ruins as the software renderer draws them: each made into a mesh when it lies, and as it is while it falls.

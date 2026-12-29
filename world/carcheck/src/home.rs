@@ -56,13 +56,14 @@ fn check_car(rep: &mut Report) {
         }
     };
     see(&mut c, &mut g, cx, cy);
-    let (_, i, k) = match c.in_reach(door.0, door.1) {
+    let at_door = [door.0, door.1, g.world.footing(door.0, door.1)];
+    let (_, i, k) = match c.in_reach(&g.world, at_door) {
         Some(r) => r,
         None => return rep.check("h.car", false, "a parked car is in reach of its door", "not"),
     };
     let from = c.nearest(door.0, door.1).unwrap_or((0.0, 0.0));
     c.board(&mut g.world, i, k, 0.0, (door.0, door.1, 100.0));
-    let empty = c.in_reach(door.0, door.1).is_none();
+    let empty = c.in_reach(&g.world, at_door).is_none();
     let to = (from.0 + FAR, from.1);
     if let Some(d) = c.driven.as_mut() {
         d.state.x = to.0;
@@ -72,7 +73,7 @@ fn check_car(rep: &mut Report) {
     let w = Wait { from: from, to: to };
     let stands = |c: &mut Cars, g: &mut Game| {
         see(c, g, cx, cy);
-        c.in_reach(door.0, door.1).is_some()
+        c.in_reach(&g.world, at_door).is_some()
     };
     let p = w.away(CLEAR);
     c.go_home(&mut g.world, AFTER as f32 - 1.0, p.0, p.1);
@@ -84,10 +85,10 @@ fn check_car(rep: &mut Report) {
     c.go_home(&mut g.world, 2.0, p.0, p.1);
     let back = stands(&mut c, &mut g);
     // and it can be taken again: a second one is not left behind
-    let again = match c.in_reach(door.0, door.1) {
+    let again = match c.in_reach(&g.world, at_door) {
         Some((_, i, k)) => {
             c.board(&mut g.world, i, k, 0.0, (door.0, door.1, 100.0));
-            c.in_reach(door.0, door.1).is_none()
+            c.in_reach(&g.world, at_door).is_none()
         }
         None => false,
     };
@@ -123,12 +124,13 @@ fn check_bike(rep: &mut Report) {
     for _i in 0..300 {
         b.stream(&mut g.world, cx, cy);
     }
-    let (_, i, k) = match b.in_reach(from.0, from.1) {
+    let feet = [from.0, from.1, g.world.footing(from.0, from.1)];
+    let (_, i, k) = match b.in_reach(&g.world, feet) {
         Some(r) => r,
         None => return rep.check("h.bike", false, "a bicycle is in reach", "not"),
     };
     b.board(&mut g.world, i, k, 0.0, (from.0, from.1, 100.0));
-    let empty = b.in_reach(from.0, from.1).is_none();
+    let empty = b.in_reach(&g.world, feet).is_none();
     let to = (from.0 + FAR, from.1);
     if let Some(r) = b.ridden.as_mut() {
         r.state.x = to.0;
@@ -137,11 +139,11 @@ fn check_bike(rep: &mut Report) {
     b.abandon(&mut g.world, true);
     let p = Wait { from: from, to: to }.away(CLEAR);
     b.go_home(&mut g.world, AFTER as f32 - 1.0, p.0, p.1);
-    let early = b.in_reach(from.0, from.1).is_some();
+    let early = b.in_reach(&g.world, feet).is_some();
     b.go_home(&mut g.world, 2.0, from.0, from.1);
-    let watched = b.in_reach(from.0, from.1).is_some();
+    let watched = b.in_reach(&g.world, feet).is_some();
     b.go_home(&mut g.world, 2.0, p.0, p.1);
-    let back = b.in_reach(from.0, from.1).is_some();
+    let back = b.in_reach(&g.world, feet).is_some();
     rep.check("h.bike", empty && !early && !watched && back, "so does a bicycle", &format!("taken {}, early {}, watched {}, back {}", empty, early, watched, back));
 }
 

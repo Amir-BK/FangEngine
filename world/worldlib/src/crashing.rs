@@ -26,7 +26,7 @@ const SPREAD: f64 = 94.0; // at a slant, how much farther the other corner is fr
 const RIDES: f64 = 16.0; // a car rides over what is lower than this above a floor (the sills under the holes among it)
 const SCRAPES: f64 = 3.0; // and what hangs so little below its roof does not hold it
 const BESIDE: f64 = 200.0; // houses this far beyond their reach are looked at
-const ALL: f64 = 1000.0; // of its strength taken off what gives way: all of it
+pub(crate) const ALL: f64 = 1000.0; // of its strength taken off what gives way: all of it
 
 // What a car's front can meet.
 #[derive(Clone, Copy)]
@@ -154,7 +154,7 @@ fn met(world: &World, car: &CarState, level: f64, rows: usize, reach: f64, craft
                 if !world.wall_gone(&w) {
                     let h = &world.slots[w.slot].open[w.house];
                     let spec = h.spec;
-                    let left = world.doors.holes.iter().find(|o| o.lot_x == spec.lcx && o.lot_y == spec.lcy && same_cut(&o.cut, &w.cut)).map_or(1.0, |o| o.left);
+                    let left = world.doors.holes_for(spec.lcx, spec.lcy).iter().find(|&&(_k, idx)| same_cut(&world.doors.holes[idx].cut, &w.cut)).map_or(1.0, |&(_k, idx)| world.doors.holes[idx].left);
                     // a ray that comes in between a wall's two faces has met its end: then what goes along the wall goes into it (one that starts in the wall is a corner that touches it)
                     let at = here(w.t);
                     let (a, f) = to_local(&spec, at[0], at[1]);
@@ -187,7 +187,7 @@ fn met(world: &World, car: &CarState, level: f64, rows: usize, reach: f64, craft
                 }
             }
             if world.blocks.any() {
-                let (t, n) = world.blocks.enter(p, q, 0.0);
+                let (t, n) = world.blocks.struck(p, q);
                 if t <= 1.0 {
                     let b = world.blocks.list[n];
                     let stuff = survival::building::def(b.kind).stuff;

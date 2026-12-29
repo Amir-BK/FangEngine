@@ -466,6 +466,7 @@ const FLAG_TRACKING: u8 = 8;
 const FLAG_SPACE: u8 = 16;
 const FLAG_NEAR: u8 = 32;
 const FLAG_SKIDS: u8 = 64;
+const FLAG_RUNNING: u8 = 128; // Plane::running
 
 fn crash_of(v: u8) -> Crash {
     let all = [Crash::None, Crash::HardLanding, Crash::WingTip, Crash::Nose, Crash::Belly, Crash::Tail, Crash::Water, Crash::Obstacle];
@@ -556,7 +557,8 @@ impl Aircraft {
                 | flag(tracking, FLAG_TRACKING)
                 | flag(space, FLAG_SPACE)
                 | flag(self.near_valid, FLAG_NEAR)
-                | flag(self.rotor && h.skid_contact, FLAG_SKIDS),
+                | flag(self.rotor && h.skid_contact, FLAG_SKIDS)
+                | flag(p.running, FLAG_RUNNING),
             origin: [self.origin.0.to_bits(), self.origin.1.to_bits()],
             near_at: [self.near_at.0.to_bits(), self.near_at.1.to_bits()],
         }
@@ -573,6 +575,7 @@ impl Aircraft {
         p.wind = Vec3::ZERO;
         p.power = f(r.power);
         p.throttle = f(r.throttle);
+        p.running = r.flags & FLAG_RUNNING != 0;
         p.rpm = f(r.rpm);
         p.flaps = f(r.flaps);
         p.elev = f(r.elev);
@@ -704,14 +707,20 @@ impl Aircraft {
 
     // One step with nobody at the stick, as Flight::fly_alone has it by the frame; `alone`: how many there were before this one. The An-2
     // goes on with the stick let go and its lever creeping back, the helicopter's cyclic lies over and its collective sinks. True: it has
-    // come to rest, as a wreck or on its wheels. Left on the ground at less than walking speed it is parked at once.
+    // come to rest, as a wreck, or on its wheels with the engine run down. Left on the ground at less than walking speed it is parked at once.
     pub fn coast(&mut self, world: &mut World, alone: u16, scratch: &mut Vec<Obstacle>) -> bool {
         self.follow();
+        let still = self.plane.vel.length_sq() == 0.0 && self.plane.omega.length_sq() == 0.0;
+        if alone > 0 && !self.plane.crashed() && !self.plane.running && still {
+            // parked: only the propeller or the rotor still turns
+            self.plane.substeps_run_down(SUBSTEPS);
+            return self.plane.rpm <= 0.0;
+        }
         if alone == 0 {
             let rd = self.plane.readouts();
             if !self.plane.crashed() && rd.on_ground && rd.ground_speed_kmh < flight::LEAVE_KMH {
                 self.park();
-                return true;
+                return self.plane.rpm <= 0.0;
             }
             self.player.lever = self.plane.throttle;
         }
@@ -733,7 +742,7 @@ impl Aircraft {
         if stands {
             self.park();
         }
-        stands
+        stands && self.plane.rpm <= 0.0
     }
 
     // Where somebody leaves it in the air, and how fast.
@@ -741,17 +750,10 @@ impl Aircraft {
         flight::leaves(&self.plane, self.origin)
     }
 
-    // It stands, and the engine is off.
+    // It stands, and the engine is cut: as Flight::leave.
     fn park(&mut self) {
-        self.plane.vel = Vec3::ZERO;
-        self.plane.omega = Vec3::ZERO;
-        self.plane.rpm = 0.0;
-        self.plane.power = 0.0;
-        self.plane.throttle = 0.0;
+        self.plane.shut_down();
         self.player.lever = 0.0;
-        if self.rotor {
-            self.plane.heli = Some(HeliState::new());
-        }
     }
 
     // Somebody takes the stick of one that was without anybody: on the ground as Flight::board has it, in the air with the lever where it was
@@ -775,7 +777,7 @@ impl Aircraft {
 impl AirRide {
     // What `put` wrote; None: not that many bytes.
     pub fn get(b: &[u8]) -> Option<AirRide> {
-        if b.len() != 184 || b[148] > 7 || b[151] > 127 {
+        if b.len() != 184 || b[148] > 7 {
             return None;
         }
         let w = |k: usize| get32(b, 4 * k);

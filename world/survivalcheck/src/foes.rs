@@ -16,8 +16,10 @@ use survival::night;
 use survival::senses::{self, Brain, Mind};
 use worldgen::houseplan::HousePlan;
 use worldgen::island;
+use worldgen::roads::{town_at, HAMLET, OMT_F, TOWN, VILLAGE};
 use worldgen::terrain::Ctx;
 use worldlib::character::SWIM_IN;
+use worldlib::farforest::{in_town, towns_near};
 use worldlib::flats;
 use worldlib::game::Game;
 use worldlib::housewalk::{make_plan, to_local, to_world, HouseWalk};
@@ -842,6 +844,58 @@ fn check_population(c: &mut Check) {
     c.line(most == foe::BODIES_CAP && timed, "at most 60 bodies lie, each with its time left");
 }
 
+// How many are up round somebody who has just come to (x, y); None if one cannot stand there.
+fn met_at(g: &mut Game, x: f64, y: f64) -> Option<usize> {
+    if !g.teleport(x, y, 0.0) {
+        return None;
+    }
+    for _f in 0..200 {
+        frame(g, &input(0, 0));
+        survival_mut(g).needs = Needs::new();
+        survival_mut(g).dead = false;
+    }
+    Some(survival(g).foes.list.iter().filter(|z| z.alive() && z.resident).count())
+}
+
+// The dead live in the settlements, more to a street the larger the place, and next to nobody in the wild (foe.rs, "who lives where").
+fn check_ecology(c: &mut Check) {
+    let mut g = new_game();
+    idle(&mut g, 240);
+    let seed = g.world.seed.clone();
+    let mut mean = [0.0f64; 4]; // the wild, hamlets, villages, towns
+    for (k, class) in [(1, HAMLET), (2, VILLAGE), (3, TOWN)] {
+        let (mut n, mut sum) = (0, 0);
+        for i in 0..81 {
+            let t = town_at(&seed, i % 9 - 4, i / 9 - 4);
+            if n < 4 && t.ok && t.class == class && (t.tx != 0 || t.ty != 0) {
+                if let Some(met) = met_at(&mut g, t.cx as f64 * OMT_F, t.cy as f64 * OMT_F) {
+                    n += 1;
+                    sum += met;
+                }
+            }
+        }
+        mean[k] = sum as f64 / (n as f64).max(1.0);
+    }
+    let (mut n, mut sum) = (0, 0);
+    let mut near = Vec::new();
+    for i in 0..60 {
+        let (a, r) = (i as f32 * 2.4, 12000.0 + 2500.0 * i as f64);
+        let (x, y) = (cos(a) as f64 * r, sin(a) as f64 * r);
+        towns_near(&seed, x, y, x, y, &mut near);
+        let wild = !in_town(&near, true, x, y, 5000.0) && g.world.airfield_near(x, y).map_or(true, |f| flat(f.cx, f.cy, x, y) > 9000.0);
+        if n < 12 && wild {
+            if let Some(met) = met_at(&mut g, x, y) {
+                n += 1;
+                sum += met;
+            }
+        }
+    }
+    mean[0] = sum as f64 / (n as f64).max(1.0);
+    println!("      zombies up round a player: {:.1} in the wild ({} places), {:.1} in a hamlet, {:.1} in a village, {:.1} in a town", mean[0], n, mean[1], mean[2], mean[3]);
+    c.line(n >= 8 && mean[0] < 1.0, "next to nobody lives in the wild");
+    c.line(mean[1] > 1.0 && mean[2] > 1.5 * mean[1] && mean[3] > 1.5 * mean[2] && mean[3] > 40.0, "the larger the settlement, the more to a street");
+}
+
 // ---- the car ----------------------------------------------------------------------------------------------------------------
 
 // The player drives at a zombie: answers its state after, the kills, whether it was touched, and the speed the car kept.
@@ -893,6 +947,7 @@ fn check_car(c: &mut Check) {
     // out of the window: one ahead and one behind the car
     let mut fell = [0, 0];
     let mut spent = 0;
+    let mut flashed = 0; // of these seen outside the window that the round left by
     for turn in 0..2 {
         let mut g = quiet();
         let (ux, uy) = lane(&mut g, 600.0);
@@ -914,11 +969,17 @@ fn check_car(c: &mut Check) {
             survival_mut(&mut g).needs.health = 90.0;
             frame(&mut g, &input(0, if f % 10 < 5 { BUTTON_LEFT } else { 0 }));
             fell[turn] += seen(&g, EventKind::ZombieDied);
-            spent += seen(&g, EventKind::Shot);
+            let shots = seen(&g, EventKind::Shot);
+            spent += shots;
+            let s = survival(&g);
+            if let (true, Some(m), Some(t)) = (shots > 0, s.muzzle_flash(), s.fight.tracers.last()) {
+                flashed += ((m.at[0] - t.ax).abs() < 0.01 && (m.at[1] - t.ay).abs() < 0.01) as usize;
+            }
         }
     }
     println!("      shot out of the car: ahead {}, behind {}, {} rounds", fell[0], fell[1], spent);
     c.line(fell[0] == 1 && fell[1] == 0, "the gun fires out of the car at whoever is ahead");
+    c.line(spent > 0 && flashed == spent as usize, "and each shot flashes where its streak starts");
 }
 
 // What a ride of the driven car over a zombie looks like, frame by frame: the zombie after it, the farthest it moved in one frame, the
@@ -1018,16 +1079,17 @@ fn check_ragdoll(c: &mut Check) {
     let mut flies = true;
     let mut last = 0.0;
     for k in 0..speeds.len() {
+        let mut far = 0.0; // (of the three: how one body tumbles is a matter of chance)
         for side in 0..3 {
             let r = ride(speeds[k], [0.0, 30.0, -50.0][side], 12.0);
             smooth = smooth && r.leap < 12.0 && r.jerk < 17.0; // 1000 units a second
             whole = whole && r.joint < 0.2 && r.deep < 1.0;
             lies = lies && !r.z.alive() && r.rest > 0.2 && r.rest < 9.5;
-            if side == 0 {
-                flies = flies && r.far > 40.0 && r.far > last;
-                last = r.far;
-            }
+            flies = flies && r.far > 40.0;
+            far += r.far / 3.0;
         }
+        flies = flies && far > last;
+        last = far;
     }
     c.line(smooth, "a body that a car hits moves from where it stood, without a leap");
     c.line(whole, "its bones hold together and stay out of the ground");
@@ -1662,7 +1724,7 @@ fn check_shore(c: &mut Check) {
 }
 
 // Where the bones of zombie `id` are drawn, in the world (empty: it is not there).
-fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
+pub(crate) fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
     let s = survival(g);
     let mut out = Vec::new();
     let mut bones = Vec::new();
@@ -2100,6 +2162,7 @@ pub fn run(c: &mut Check) {
     check_indoors(c);
     check_walls(c);
     check_population(c);
+    check_ecology(c);
     check_car(c);
     check_ragdoll(c);
     check_far(c);

@@ -18,9 +18,9 @@ pub struct Sample {
     pub spec: HouseSpec,
 }
 
-// Is a room only gone through? The halls of the public buildings and the stairwells of the flats.
+// Is a room only gone through? The halls of the public buildings, the stairwells of the flats and the bunker's passages.
 pub fn passage(kind: u8) -> bool {
-    kind == crate::civic::SERVICE || kind == crate::flats::STAIRWELL
+    kind == crate::civic::SERVICE || kind == crate::flats::STAIRWELL || kind == crate::bunker::PASSAGE
 }
 
 fn lot(civic: u8, n: u32, w: f64, d: f64, storeys: i32) -> HouseSpec {
@@ -67,7 +67,7 @@ pub fn samples(houses: u32) -> Vec<Sample> {
         ("lookout", WATCH, 200.0, 264.0), ("lodge", LODGE, LODGE_W, LODGE_D), ("harbour office", HARBOUR_OFFICE, 448.0, 384.0), ("warehouse", WAREHOUSE, 800.0, 544.0),
         ("fish hall", FISH_HALL, 704.0, 448.0), ("light keeper", LIGHT_KEEPER, 352.0, 352.0), ("freighter", FREIGHTER, 800.0, 320.0), ("lighthouse", LIGHTHOUSE, 240.0, 240.0),
         ("smokehouse", SMOKEHOUSE, 320.0, 320.0), ("boat shed", BOATSHED, 320.0, 448.0), ("ferry terminal", TERMINAL, 512.0, 352.0), ("transmitter", TRANSMITTER, 640.0, 448.0),
-        ("guard house", GATEHOUSE, 240.0, 240.0), ("airfield store", STORE, 460.0, 640.0),
+        ("bunker hut", BUNKER_SHED, worldgen::bunker::HUT_W, worldgen::bunker::HUT_D), ("bunker", BUNKER, worldgen::bunker::WIDE, worldgen::bunker::DEEP), ("guard house", GATEHOUSE, 240.0, 240.0), ("airfield store", STORE, 460.0, 640.0),
     ];
     for (n, (name, civic, w, d)) in single.iter().enumerate() {
         add(name, lot(*civic, n as u32, *w, *d, 1));

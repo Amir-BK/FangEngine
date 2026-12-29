@@ -1,0 +1,10 @@
+# The port with its crane, ship and lighthouse, from the water, as the evening comes. 16 s.
+island dead-signal km 10
+origin port
+time 17:20
+weather windy
+length 16
+path in 260 -120 up 5, 215 -114 up 8, 170 -104 up 14, 135 -96 up 22
+at 0 clouds 10
+at 0 time 18:40 over 16
+shot 0 to 16 on in look port lens 26 to 30 ease

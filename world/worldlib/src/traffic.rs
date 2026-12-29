@@ -17,7 +17,6 @@
 use fang::color::Color;
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI};
 use fang::render::Renderer;
-use fang::skin::SkinMesh;
 use flightlib::an2::{self, An2, Part, Surfaces, DISC_ALPHA};
 use flightlib::geom::{MAIN_LEFT, TAIL_WHEEL};
 use flightlib::model::{attitude, rest_pose};
@@ -423,38 +422,10 @@ pub struct TrafficView {
 
 const TRIMS: [[u8; 3]; 6] = [[176, 40, 34], [36, 118, 64], [222, 124, 24], [36, 84, 150], [120, 56, 140], [30, 130, 140]];
 
-// The An-2 with its blue trim (cheat line, wing tips, rudder, spinner) in another colour; the distant mesh, which has no trim, gets
-// it on the tail.
 fn livery(rgb: [u8; 3]) -> An2 {
     let mut a = An2::new();
-    let c = Color::rgb(rgb[0], rgb[1], rgb[2]);
-    recolour(&mut a.body, c);
-    recolour(&mut a.spinner, c);
-    let low = &mut a.low;
-    let n = low.colors.len();
-    for i in 0..n {
-        let mut tail = i * 3 + 2 < low.indices.len();
-        for k in 0..3 {
-            let j = i * 3 + k;
-            if tail && j < low.indices.len() {
-                let v = low.indices[j] as usize;
-                tail = v < low.positions.len() && low.positions[v].z > 3.0 && low.positions[v].y > 0.3;
-            }
-        }
-        if tail {
-            low.colors[i] = c;
-        }
-    }
+    a.trim(Color::rgb(rgb[0], rgb[1], rgb[2]));
     a
-}
-
-fn recolour(m: &mut SkinMesh, c: Color) {
-    for i in 0..m.colors.len() {
-        let o = m.colors[i];
-        if o.r == 36 && o.g == 84 && o.b == 150 {
-            m.colors[i] = c;
-        }
-    }
 }
 
 pub struct Traffic {
@@ -1085,7 +1056,7 @@ impl Traffic {
             let surfaces = Surfaces { elevator: a.elevator, aileron: 0.0, rudder: 0.0, flaps: flaps_of(a) };
             let low = d > LOW_BEYOND * GU;
             let prop = d < PROP_WITHIN * GU;
-            out.push(TrafficView { skin: i % self.skins.len(), view: PlaneView { model: m, pose: an2::pose(&surfaces, a.prop), rpm: a.rpm, low: low, prop: prop, rotor: None } });
+            out.push(TrafficView { skin: i % self.skins.len(), view: PlaneView { burnt: false, model: m, pose: an2::pose(&surfaces, a.prop), rpm: a.rpm, low: low, prop: prop, rotor: None } });
         }
         out
     }

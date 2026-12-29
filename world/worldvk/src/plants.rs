@@ -1,23 +1,26 @@
 // plants - the ground cover and the leaf sprays of the richer look on the GPU: for every chunk near the camera a batch of instance
 // records for each kind of plant, made from the chunk as it is (worldlib's groundcover.rs), a couple of chunks a frame, before the
-// camera is close enough to see them; drawn with fangvk's plant pipeline, which shrinks them away with distance and sways them.
+// camera is close enough to see them; drawn with fangvk's plant pipeline, which shrinks them away with distance and sways them. What a rifle
+// scope shows is scopeplants.rs's.
 
+use crate::offline;
 use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, TreeInstance, Vertex};
 use worldlib::game::Game;
 use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, PEBBLE, SHRUB, TURF};
 
-// Renderer units (3 m): where the last plants of the ground have shrunk away (60 m), and the leaves of the crowns (84 m).
-const END_GROUND: f32 = 20.0;
+// Renderer units (3 m): where the last plants of the ground have shrunk away (114 m), the leaves of the crowns (84 m), and the turf (114 m).
+const END_GROUND: f32 = 38.0;
 const END_CROWN: f32 = 28.0;
-const END_TURF: f32 = 13.0; // the thin blades (39 m), which the ground's own pattern of grass takes over from
-const RANKS: usize = 16;
+const END_TURF: f32 = 38.0;
+const LOD_FAR: f32 = 11.0; // switch grass kinds to 1-tri slivers from 33 m out
+pub const RANKS: usize = 16;
 const AHEAD: f64 = 800.0; // game units beyond the farthest plant drawn at which a chunk's plants are made
 const HIGH: f64 = 4000.0; // game units above the ground from which nothing is drawn or made
 const PER_FRAME: usize = 1; // a chunk's turf makes this 0.3 ms, 0.8 at the worst
-const SIDE: usize = 4; // the turf of a chunk is drawn in SIDE x SIDE tiles, each only as far as it is seen
-const TILES: usize = SIDE * SIDE;
+pub const SIDE: usize = 4; // the turf of a chunk is drawn in SIDE x SIDE tiles, each only as far as it is seen
+pub const TILES: usize = SIDE * SIDE;
 
 #[derive(Clone, Copy)]
 struct Resident {
@@ -33,7 +36,7 @@ struct Resident {
 }
 
 // The tile of the turf at (x, y) of a chunk, game units.
-fn tile_of(x: f64, y: f64) -> usize {
+pub fn tile_of(x: f64, y: f64) -> usize {
     let side = 1000.0 / (SIDE as f64);
     let i = ((x / side).max(0.0) as usize).min(SIDE - 1);
     let j = ((y / side).max(0.0) as usize).min(SIDE - 1);
@@ -47,8 +50,8 @@ fn standing(d: f32, end: f32) -> usize {
 }
 
 // How far from the eye the last plants of a kind go.
-fn end_of(kind: usize) -> f32 {
-    if kind == TURF {
+fn end_of(kind: usize, farther: f32) -> f32 {
+    farther * if kind == TURF {
         END_TURF
     } else if kind == SHRUB || kind >= FIRST_CROWN {
         END_CROWN
@@ -58,7 +61,8 @@ fn end_of(kind: usize) -> f32 {
 }
 
 pub struct PlantField {
-    shapes: [MeshId; KINDS],
+    pub shapes: [MeshId; KINDS],
+    far_shapes: [Option<MeshId>; KINDS],
     slots: Vec<Resident>, // by world slot
     live: Vec<usize>,     // indices into `slots` that are currently live
     list: Vec<Plant>,
@@ -80,21 +84,27 @@ fn across(v: f64) -> u16 {
     (((v * 0.01 + 3.0) / 16.0) * 65535.0 + 0.5).max(0.0).min(65535.0) as u16
 }
 
-fn record(p: &Plant) -> TreeInstance {
+pub fn record(p: &Plant) -> TreeInstance {
     TreeInstance { pos: [across(p.x), (p.h + 0.5).max(0.0).min(65535.0) as u16, across(p.y), ((p.turn as u16) << 8) | (p.rank as u16)], tint: [p.col.r, p.col.g, p.col.b, p.size] }
 }
 
 impl PlantField {
     pub fn new(gpu: &mut Gpu, game: &Game) -> Result<PlantField, String> {
         let mut shapes = [0 as MeshId; KINDS];
+        let mut far_shapes: [Option<MeshId>; KINDS] = [None; KINDS];
         let mut verts: Vec<Vertex> = Vec::new();
         for k in 0..KINDS {
             verts.clear();
             push_batch(&groundcover::template(k), &mut verts);
             shapes[k] = gpu.upload_mesh(&verts)?;
+            if let Some(shape) = groundcover::far_template(k) {
+                verts.clear();
+                push_batch(&shape, &mut verts);
+                far_shapes[k] = Some(gpu.upload_mesh(&verts)?);
+            }
         }
         let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, made: 0, batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
-        Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], live: Vec::new(), list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES] })
+        Ok(PlantField { shapes: shapes, far_shapes: far_shapes, slots: vec![empty; game.world.slots.len()], live: Vec::new(), list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES] })
     }
 
     fn release(&mut self, gpu: &mut Gpu, i: usize) {
@@ -117,7 +127,9 @@ impl PlantField {
         let x = game.ox + (game.cam_pos.x as f64) * 100.0;
         let y = game.oy + (game.cam_pos.z as f64) * 100.0;
         let above = (game.cam_pos.y as f64) * 100.0 - game.world.surface(x, y);
-        let far = (END_CROWN as f64) * 100.0 + AHEAD;
+        let farther = offline::farther(game);
+        let far = (END_GROUND.max(END_CROWN) as f64) * 100.0 * (farther as f64) + AHEAD;
+        let high = HIGH * (farther as f64);
         let mut idx = 0;
         while idx < self.live.len() {
             let i = self.live[idx];
@@ -129,11 +141,11 @@ impl PlantField {
                 idx += 1;
             }
         }
-        if above > HIGH {
+        if above > high {
             return Ok(());
         }
         let span = (far / 1000.0).ceil() as i32;
-        for _n in 0..PER_FRAME {
+        for _n in 0..(if offline::on() { usize::MAX } else { PER_FRAME }) {
             let mut best = far;
             let mut found: Option<usize> = None;
             for dy in -span..(span + 1) {
@@ -218,7 +230,8 @@ impl PlantField {
     pub fn draw(&self, gpu: &mut Gpu, game: &Game) {
         let x = game.ox + (game.cam_pos.x as f64) * 100.0;
         let y = game.oy + (game.cam_pos.z as f64) * 100.0;
-        if (game.cam_pos.y as f64) * 100.0 - game.world.surface(x, y) > HIGH {
+        let farther = offline::farther(game);
+        if (game.cam_pos.y as f64) * 100.0 - game.world.surface(x, y) > HIGH * (farther as f64) {
             return;
         }
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32; // the wind's clock
@@ -227,13 +240,18 @@ impl PlantField {
             let d = reach(x, y, r.cx, r.cy);
             let offset = Vec3::new(((r.cx - game.ccx) * 10) as f32, 0.0, ((r.cy - game.ccy) * 10) as f32);
             for k in 0..KINDS {
-                let end = end_of(k);
+                let end = end_of(k, farther);
                 if d > (end as f64) * 100.0 {
                     continue;
                 }
                 if let Some(m) = r.batch[k] {
                     if k != TURF {
-                        gpu.draw_plants(self.shapes[k], m, offset, time, end, k != PEBBLE, 0, r.upto[k][standing((d * 0.01) as f32, end)], None);
+                        let shape = if (d * 0.01) as f32 >= LOD_FAR {
+                            self.far_shapes[k].unwrap_or(self.shapes[k])
+                        } else {
+                            self.shapes[k]
+                        };
+                        gpu.draw_plants(shape, m, offset, time, end, k != PEBBLE, 0, r.upto[k][standing((d * 0.01) as f32, end)], None);
                         continue;
                     }
                     let side = 10.0 / (SIDE as f32);
@@ -249,7 +267,12 @@ impl PlantField {
                             if near < end {
                                 let half = 0.5 * (high - low);
                                 let radius = (0.5 * side * side + half * half).sqrt() + 0.4;
-                                gpu.draw_plants(self.shapes[k], m, offset, time, end, true, first, r.turf[t][standing(near, end)], Some((mid, radius)));
+                                let shape = if near >= LOD_FAR {
+                                    self.far_shapes[k].unwrap_or(self.shapes[k])
+                                } else {
+                                    self.shapes[k]
+                                };
+                                gpu.draw_plants(shape, m, offset, time, end, true, first, r.turf[t][standing(near, end)], Some((mid, radius)));
                             }
                         }
                         first += all;

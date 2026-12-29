@@ -8,7 +8,10 @@
 // `put` leaves out what would stand in a doorway, before a window or in another thing, so a layout counts on the room's real size.
 // Everything but the colours goes by the building's place, not by the seed: the built-in things are made again from the building alone.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_INDOOR, MAT_PLASTER, MAT_WOOD};
+use fang::color::Color;
+use fang::math::{cos, sin};
 use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
 use worldgen::furnish::{
     blocks, floor_geo, FloorGeo, Piece, Rect, rect, ARMCHAIR, BASIN, BED, BOOKSHELF, CHAIR, COAT_STAND, COFFEE_TABLE, COUNTER, DESK,
@@ -20,6 +23,8 @@ use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 
 use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk, GROUND_UP};
+use crate::roomuse;
+use crate::shapes::{quad_pts, tri_pts};
 use crate::spots::BuiltIn;
 use crate::town::{Frame, HouseSpec};
 
@@ -76,6 +81,17 @@ const CREAM: u32 = 0xd8cfa8;
 const RED: u32 = 0xb23a30;
 const YELLOW: u32 = 0xd9b23c;
 
+// What the richer look makes of a built-in box (`look`); the box stays as it is for all else.
+const AS_IS: u8 = 0;
+const NOTHING: u8 = 1; // part of something drawn as one
+const HALL_BOARD: u8 = 2; // the notices in the stair hall
+const CORK_BOARD: u8 = 3;
+const CHALK_BOARD: u8 = 4;
+const CHART: u8 = 5;
+const CABINET: u8 = 6; // of the switch room
+const CELL_WALL: u8 = 7;
+const PRINT: u8 = 8;
+
 // A built-in thing: a box in the plan's x and y, heights above its storey's floor.
 #[derive(Clone, Copy)]
 struct Fit {
@@ -86,6 +102,8 @@ struct Fit {
     colour: u32,
     wood: bool,
     solid: bool, // stops a walker
+    look: u8,
+    out: f64, // of a board: which way along its thin side the room is
 }
 
 struct Room {
@@ -141,6 +159,36 @@ fn role(s: &HouseSpec, floor: usize, room: usize) -> u8 {
         n = (n + 2) % 4;
     }
     roles[n]
+}
+
+// Where arms are stored: the barracks' company office with its arms store, the police's evidence room. Grenades are found there (survive_loot.rs).
+pub fn arms_room(s: &HouseSpec, floor: usize, room: usize) -> bool {
+    let what = if s.civic == BASE { ARMOURY } else if s.civic == POLICE { EVIDENCE } else { return false };
+    room >= 1 && room <= 4 && role(s, floor, room) == what
+}
+
+// What a room is used for, as its furniture looks (roomuse.rs).
+pub(crate) fn used_for(s: &HouseSpec, floor: usize, room: usize) -> u8 {
+    if s.civic == WATCH || room < 1 || room > 4 {
+        return roomuse::OFFICE;
+    }
+    match role(s, floor, room) {
+        CLASS => roomuse::CLASS,
+        MESS => roomuse::MESS,
+        STAFF | LIBRARY => roomuse::STAFF,
+        ENGINE | WORKSHOP | PARTS | SWITCH | EVIDENCE => roomuse::PARTS,
+        BENCHES | STORE => roomuse::LAB,
+        _ => roomuse::OFFICE,
+    }
+}
+
+// A floor that was always bare concrete: the fire engines' bays and the switch room.
+pub(crate) fn concrete_floor(s: &HouseSpec, floor: usize, room: usize) -> bool {
+    if s.civic == WATCH || room < 1 || room > 4 {
+        return false;
+    }
+    let what = role(s, floor, room);
+    what == ENGINE || what == SWITCH
 }
 
 // A room's frame and what is kept free in it: `a` and `b` of the plan's openings say whose they are.
@@ -261,7 +309,53 @@ impl Room {
         if solid && self.kept(&r) {
             return;
         }
-        self.fits.push(Fit { floor: self.floor, r: r, z0: z0, z1: z1, colour: colour, wood: wood, solid: solid });
+        self.fits.push(Fit { floor: self.floor, r: r, z0: z0, z1: z1, colour: colour, wood: wood, solid: solid, look: AS_IS, out: 0.0 });
+    }
+
+    // Says of the boxes from `from` on that the richer look draws `look` for the first of them and nothing for the rest.
+    fn looks(&mut self, from: usize, look: u8, out: f64) {
+        for n in from..self.fits.len() {
+            self.fits[n].look = if n == from { look } else { NOTHING };
+            self.fits[n].out = out;
+        }
+    }
+
+    // A framed print above low furniture. Try the centre of the partition first,
+    // then move outwards past blackboards, shelving and door clearances.
+    fn hang(&mut self, s: &HouseSpec) {
+        let what = role(s, self.floor, self.room);
+        if what == CELLS || what == STORE || what == PARTS || what == EVIDENCE || what == LOCKERS {
+            return;
+        }
+        let seed = roll(s) % 120 + self.floor as u32 * 4 + self.room as u32;
+        let design = match s.civic {
+            SCHOOL => 12 + seed % 6,
+            POLICE | PRISON => 18 + seed % 6,
+            LAB => 27 + seed % 3,
+            POWER | NUCLEAR => 24 + seed % 3,
+            FIRE => 30 + seed % 3,
+            BASE => 33 + seed % 3,
+            _ => return,
+        };
+        if self.w < 52.0 {
+            return;
+        }
+        let reach = self.w * 0.5 - 26.0;
+        let steps = (reach / 8.0) as usize + 1;
+        for i in 0..(2 * steps + 1) {
+            let offset = ((i + 1) / 2) as f64 * reach / steps as f64;
+            let mid = self.w * 0.5 + if i % 2 == 0 { offset } else { -offset };
+            let area = self.area(mid - 26.0, mid + 26.0, 0.0, 19.0);
+            if self.kept(&area) || self.windows.iter().any(|w| w.hits(&area))
+                || self.pieces.iter().any(|p| p.top() > 38.0 && p.rect().hits(&area))
+                || self.fits.iter().any(|f| f.z1 > 38.0 && f.z0 < 70.0 && f.r.hits(&area)) {
+                continue;
+            }
+            let from = self.fits.len();
+            self.fit(mid - 22.0, mid + 22.0, 0.3, 1.3, 40.0, 67.0, design, true, false);
+            self.looks(from, PRINT, self.dy);
+            break;
+        }
     }
 
     // ---- things that several rooms have
@@ -350,6 +444,7 @@ impl Room {
     fn board(&mut self, u: f64, half: f64, ground: u32, marks: u32, seed: u32) {
         self.fit(u - half - 2.0, u + half + 2.0, 0.3, 1.8, 24.0, 58.0, DARK_WOOD, true, false);
         self.fit(u - half, u + half, 1.0, 2.6, 26.0, 56.0, ground, false, false);
+        let from = self.fits.len() - 1;
         let mut a = u - half + 6.0;
         let mut k = 0;
         while a + 16.0 < u + half {
@@ -359,6 +454,9 @@ impl Room {
             a += 19.0;
             k += 1;
         }
+        let look = if ground == SLATE { CHALK_BOARD } else if ground == CORK { CORK_BOARD } else { CHART };
+        let out = self.dy;
+        self.looks(from, look, out);
     }
 
     // ---- the rooms
@@ -447,6 +545,14 @@ impl Room {
         }
     }
 
+    fn wall_look(&mut self) {
+        if let Some(f) = self.fits.last_mut() {
+            if f.colour == WALLING {
+                f.look = CELL_WALL;
+            }
+        }
+    }
+
     // Cells along the partition, each barred to the walkway with its gate slid open: a bed, a toilet and a basin.
     fn cells(&mut self) {
         let (w, d) = (self.w, self.d);
@@ -455,11 +561,13 @@ impl Room {
         let n = ((w - off) / 80.0).floor().max(2.0);
         let each = (w - off) / n;
         self.fit(off - 2.0, off + 2.0, 0.3, (self.door - 6.0).min(92.0).min(d - 48.0).max(70.0) + 2.0, 0.0, 68.0, WALLING, false, true);
+        self.wall_look();
         let deep = (self.door - 6.0).min(92.0).min(d - 48.0).max(70.0);
         for k in 0..n as usize {
             let (u0, u1) = (off + k as f64 * each, off + (k + 1) as f64 * each);
             if k + 1 < n as usize {
                 self.fit(u1 - 2.0, u1 + 2.0, 0.3, deep + 2.0, 0.0, 68.0, WALLING, false, true);
+                self.wall_look();
             }
             self.put(BED, u0 + 20.0, 33.0, TO_WINDOWS, 34.0, 64.0, 19.0);
             self.put(TOILET, u0 + 47.0, 11.1, TO_WINDOWS, 15.0, 21.0, 24.0);
@@ -564,6 +672,7 @@ impl Room {
             }
         }
         // a board of suspects
+        let from = self.fits.len();
         self.fit(w - 2.0, w - 0.4, 24.0, (self.door - 8.0).min(90.0), 26.0, 52.0, CORK, true, false);
         let mut v = 30.0;
         let mut k = 0;
@@ -572,6 +681,8 @@ impl Room {
             v += 13.0;
             k += 1;
         }
+        let out = -self.dx;
+        self.looks(from, CORK_BOARD, out);
     }
 
     // Lockers for what was taken in, shelves back to back with boxes of it, and a table to lay it out on.
@@ -889,12 +1000,17 @@ impl Room {
             let mut v = 58.0;
             let mut k = 0;
             while v + 34.0 <= d - 30.0 {
+                let from = self.fits.len();
                 self.fit(u - 12.0, u + 12.0, v, v + 34.0, 0.0, 60.0, PANEL, false, true);
                 for side in [-12.0, 12.0] {
                     // a dark door with its lamps on both faces
                     self.fit(u + side - 0.8, u + side + 0.8, v + 4.0, v + 30.0, 8.0, 46.0, OLIVE_DARK, false, false);
                     let lamp = if (k + u as i32) % 3 == 0 { RED } else { YELLOW };
                     self.fit(u + side - 1.6, u + side + 1.6, v + 8.0, v + 12.0, 50.0, 54.0, lamp, false, false);
+                }
+                // (a cabinet in a doorway is left out, its doors are not: those stay as they were)
+                if from < self.fits.len() && self.fits[from].colour == PANEL {
+                    self.looks(from, CABINET, 0.0);
                 }
                 v += 36.0;
                 k += 1;
@@ -969,11 +1085,13 @@ impl Room {
             self.put(CHAIR, w - 8.6, mid + (k as f64 - (n - 1) as f64 * 0.5) * 19.0, TO_END, 16.0, 16.0, 31.0);
         }
         // a board of notices over them
+        let from = self.fits.len();
         self.fit(w - 2.0, w - 0.4, mid - 32.0, mid + 32.0, 34.0, 54.0, CORK, true, false);
         for k in 0..4 {
             let v = mid - 28.0 + k as f64 * 15.0;
             self.fit(w - 3.4, w - 1.2, v, v + 10.0, 38.0 + (k % 2) as f64 * 2.0, 50.0, PAPER, false, false);
         }
+        self.looks(from, HALL_BOARD, -1.0);
         if self.floor == 0 {
             self.put(COAT_STAND, 8.0, d - 8.0, TO_PARTITION, 12.0, 12.0, 54.0);
             self.put(PLANT, w - 8.6, d - 9.0, TO_PARTITION, 15.0, 15.0, 34.0);
@@ -1084,7 +1202,7 @@ pub(crate) fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: 
 }
 
 // All that is built into a building, with the floor each stands on.
-fn built(s: &HouseSpec) -> Vec<(Fit, Block)> {
+fn built(s: &HouseSpec, art: bool) -> Vec<(Fit, Block)> {
     let mut out: Vec<(Fit, Block)> = Vec::new();
     let plan = crate::civic::plan(s);
     let (a, f) = (s.shift - s.w * 0.5, s.front_b - s.d);
@@ -1092,7 +1210,10 @@ fn built(s: &HouseSpec) -> Vec<(Fit, Block)> {
         let geo = floor_geo(&plan, s.w, s.d, k);
         let z = s.level(k as i32) + GROUND_UP;
         for n in 0..plan.floors[k].rooms.len() {
-            let r = laid(s, &plan, &geo, k, n);
+            let mut r = laid(s, &plan, &geo, k, n);
+            if art && n > 0 && n <= 4 && s.civic != WATCH {
+                r.hang(s);
+            }
             for i in 0..r.fits.len() {
                 let q = r.fits[i];
                 out.push((q, Block::new(a + q.r.x0, a + q.r.x1, f + q.r.y0, f + q.r.y1, z + q.z0, z + q.z1)));
@@ -1106,7 +1227,7 @@ fn built(s: &HouseSpec) -> Vec<(Fit, Block)> {
 pub(crate) fn in_the_way(s: &HouseSpec) -> Vec<BuiltIn> {
     let mut out = Vec::new();
     if is(s.civic) {
-        for (q, _) in built(s) {
+        for (q, _) in built(s, false) {
             if q.z1 > 1.0 {
                 out.push(BuiltIn { floor: q.floor, r: q.r, z0: q.z0, z1: q.z1 });
             }
@@ -1120,6 +1241,8 @@ pub(crate) fn in_the_way(s: &HouseSpec) -> Vec<BuiltIn> {
         blocks.extend(crate::barn::standing(s));
     } else if crate::ship::is(s.civic) {
         blocks.extend(crate::ship::standing(s));
+    } else if crate::bunker::is(s.civic) {
+        blocks.extend(crate::bunker::kept_clear(s));
     }
     let (a, f) = (s.shift - s.w * 0.5, s.front_b - s.d);
     for b in blocks {
@@ -1135,7 +1258,7 @@ pub fn fit(h: &mut HouseWalk) {
         return;
     }
     let s = h.spec;
-    let list = built(&s);
+    let list = built(&s, false);
     for n in 0..list.len() {
         if list[n].0.solid {
             h.pieces.push(list[n].1);
@@ -1147,10 +1270,242 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     if !is(s.civic) {
         return;
     }
-    let list = built(s);
+    let list = built(s, pal.rich);
     for n in 0..list.len() {
         let (q, k) = list[n];
         b.mat = if q.wood { MAT_WOOD | MAT_INDOOR } else if q.colour == WALLING { MAT_CONCRETE | MAT_INDOOR } else { MAT_PLAIN | MAT_INDOOR };
-        fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, pal.hex(q.colour));
+        if !pal.rich {
+            fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, pal.hex(q.colour));
+        } else if q.look == PRINT {
+            fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, pal.hex(DARK_WOOD));
+            b.mat = MAT_PLAIN | MAT_INDOOR;
+            let front = if q.out > 0.0 { k.f1 } else { k.f0 };
+            let at = |a, z, d| fr.at(a, front + q.out * d, z);
+            let (x, y, z) = (k.a0 + 1.5, k.a1 - 1.5, k.z0 + 1.5);
+            crate::wallart::print(b, pal, q.colour, at(x, z, 0.1), at(y, z, 0.1), at(x, k.z1 - 1.5, 0.1), at(x, z, 1.1));
+        } else if q.look == HALL_BOARD || q.look == CORK_BOARD || q.look == CHALK_BOARD || q.look == CHART {
+            board_face(b, fr, pal, s, &q, &k);
+        } else if q.look == CABINET {
+            cabinet(b, fr, pal, &k, n as u32);
+        } else if q.look == CELL_WALL {
+            // two paints, as the state's walls have, and no tiles
+            b.mat = MAT_PLASTER | MAT_INDOOR;
+            fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z0 + 40.0, pal.hex(0x6b7563));
+            fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0 + 40.0, k.z1, pal.hex(0xa39f8e));
+            if crate::upkeep::left(pal) {
+                marks(b, fr, pal, &k, n as u32);
+            }
+        } else if q.look == AS_IS {
+            fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, worn(pal, q.colour));
+        }
+    }
+}
+
+// The built-in colours after forty years: nothing white, nothing bright.
+fn worn(pal: &Pal, colour: u32) -> Color {
+    pal.hex(if colour == CORK { 0x6e5c43 } else if colour == PAPER { 0xaaa189 } else if colour == CREAM { 0x9f987a } else if colour == RED {
+        0x6b3329
+    } else if colour == YELLOW {
+        0x8a7738
+    } else if colour == IRON {
+        0x3a3936
+    } else if colour == TIMBER {
+        0x665039
+    } else if colour == PANEL {
+        0x596159
+    } else {
+        colour
+    })
+}
+
+// The face of a board: a flat thing on a wall, in its own measures of length along the wall, height, and lift out of it.
+struct Face<'a> {
+    b: &'a mut Batch,
+    fr: &'a Frame,
+    along_a: bool, // the wall runs along the house's a
+    at: f64,       // the board's face
+    out: f64,
+}
+
+impl Face<'_> {
+    fn p(&self, u: f64, z: f64, lift: f64) -> fang::math::Vec3 {
+        let d = self.at + self.out * lift;
+        if self.along_a { self.fr.at(u, d, z) } else { self.fr.at(d, u, z) }
+    }
+
+    fn quad(&mut self, q: [(f64, f64); 4], lift: f64, col: Color) {
+        let inside = self.p((q[0].0 + q[2].0) * 0.5, (q[0].1 + q[2].1) * 0.5, lift - 5.0);
+        let (a, c, d, e) = (self.p(q[0].0, q[0].1, lift), self.p(q[1].0, q[1].1, lift), self.p(q[2].0, q[2].1, lift), self.p(q[3].0, q[3].1, lift));
+        quad_pts(self.b, a, c, d, e, inside, col);
+    }
+
+    fn rect(&mut self, u0: f64, u1: f64, z0: f64, z1: f64, lift: f64, col: Color) {
+        self.quad([(u0, z0), (u1, z0), (u1, z1), (u0, z1)], lift, col);
+    }
+
+    // A sheet about (u, z), half as wide and high as given, turned a little: returns where a point of it lies.
+    fn sheet(&mut self, u: f64, z: f64, hw: f64, hh: f64, turn: f32, lift: f64, col: Color) {
+        let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
+        let at = |x: f64, y: f64| (u + x * ca - y * sa, z + x * sa + y * ca);
+        self.quad([at(-hw, -hh), at(hw, -hh), at(hw, hh), at(-hw, hh)], lift, col);
+    }
+
+    // What is left of one that was pulled off.
+    fn scrap(&mut self, u: f64, z: f64, w: f64, h: f64, lift: f64, col: Color) {
+        let inside = self.p(u + w * 0.3, z - h * 0.3, lift - 5.0);
+        let (a, c, d) = (self.p(u, z, lift), self.p(u + w, z, lift), self.p(u, z - h, lift));
+        tri_pts(self.b, a, c, d, inside, col);
+    }
+}
+
+// What a board shows: by the building, the storey and what kind of board it is.
+fn board_face(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, q: &Fit, k: &Block) {
+    let along_a = (k.a1 - k.a0) > (k.f1 - k.f0);
+    let (lo, hi) = if along_a { (k.a0, k.a1) } else { (k.f0, k.f1) };
+    let at = if along_a { if q.out > 0.0 { k.f1 } else { k.f0 } } else if q.out > 0.0 { k.a1 } else { k.a0 };
+    let (z0, z1) = (k.z0, k.z1);
+    let (mid, z, long) = ((lo + hi) * 0.5, (z0 + z1) * 0.5, hi - lo);
+    let (paper, dim, ink) = (pal.hex(0xaaa189), pal.hex(0x958b70), pal.hex(0x3d3a34));
+    let seed = mix(roll(s), q.floor as u32 * 16 + q.look as u32);
+    b.mat = MAT_PLAIN | MAT_INDOOR;
+    // the ground, in its box
+    let ground = if q.look == CHALK_BOARD { 0x2b3830 } else if q.look == CHART { 0x989079 } else { 0x6e5c43 };
+    fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z0, k.z1, pal.hex(ground));
+    let mut f = Face { b: b, fr: fr, along_a: along_a, at: at, out: q.out };
+    if q.look == CHALK_BOARD {
+        // wiped badly, half a lesson left, chalk on the ledge
+        let smear = pal.hex(0x435048);
+        f.quad([(lo + long * 0.08, z0 + 6.0), (lo + long * 0.46, z0 + 3.0), (lo + long * 0.52, z1 - 9.0), (lo + long * 0.14, z1 - 4.0)], 0.12, smear);
+        let chalk = pal.hex(0x9a9c92);
+        for i in 0..5 {
+            let n = mix(seed, i);
+            let u = lo + long * 0.5 + (n % 9) as f64;
+            let h = z1 - 5.0 - i as f64 * 4.6;
+            f.rect(u, u + long * 0.14 + (n % 7) as f64 * 2.0, h, h + 0.7, 0.24, chalk);
+            if n % 3 != 0 {
+                let e = u + long * 0.14 + (n % 7) as f64 * 2.0 + 2.5;
+                f.rect(e, e + 3.0 + (n % 5) as f64, h, h + 0.7, 0.24, chalk);
+            }
+        }
+        f.rect(lo + 2.0, hi - 2.0, z0 - 1.2, z0 + 0.4, 1.0, pal.hex(0x5b4a36));
+        f.rect(mid + 6.0, mid + 10.0, z0 + 0.4, z0 + 1.4, 1.12, chalk);
+        return;
+    }
+    if q.look == CHART {
+        for i in 0..6 {
+            let h = z0 + 4.0 + i as f64 * 4.4;
+            f.rect(lo + 4.0, hi - 4.0 - (mix(seed, i) % 20) as f64, h, h + 0.5, 0.12, ink);
+        }
+        f.rect(lo + long * 0.33, lo + long * 0.33 + 0.6, z0 + 3.0, z1 - 3.0, 0.24, ink);
+        if crate::upkeep::left(pal) {
+            f.scrap(lo, z1, long * 0.14, 8.0, 0.36, pal.hex(0x6e5c43));
+        }
+        return;
+    }
+    // notices: 0 a plan of the house, 1 wanted men, 2 what to do in a fire, 3 half torn down, 4 nothing left but the pins
+    let what = if q.look == CORK_BOARD {
+        if s.civic == POLICE { 1 } else { 3 }
+    } else {
+        let pair: [u32; 2] = if s.civic == POLICE { [1, 0] } else if s.civic == SCHOOL { [3, 2] } else if s.civic == FIRE { [2, 0] } else if s.civic == POWER { [0, 4] } else if s.civic == NUCLEAR { [2, 3] } else if s.civic == PRISON { [2, 4] } else if s.civic == LAB { [4, 3] } else { [2, 3] };
+        pair[(q.floor + roll(s) as usize % 2) % 2]
+    };
+    // (in a house in order somebody sees to it)
+    let what = if pal.upkeep == crate::upkeep::KEPT && what >= 3 { 2 } else { what };
+    let turn = |i: u32| ((mix(seed, i) % 9) as f32 - 4.0) * 0.022;
+    let u = |t: f64| lo + long * t;
+    if what == 0 {
+        f.sheet(u(0.4), z, 13.0, 7.5, turn(1), 0.12, paper);
+        for (du, dz, w, h) in [(-10.0, -5.0, 20.0, 0.6), (-10.0, 4.4, 20.0, 0.6), (-10.0, -5.0, 0.6, 10.0), (9.4, -5.0, 0.6, 10.0), (-2.0, -5.0, 0.6, 6.0), (-10.0, 0.6, 14.0, 0.6)] {
+            f.rect(u(0.4) + du, u(0.4) + du + w, z + dz, z + dz + h, 0.24, ink);
+        }
+        f.rect(u(0.4) + 4.0, u(0.4) + 6.0, z - 2.0, z, 0.36, pal.hex(0x6b3329));
+        f.sheet(u(0.82), z - 2.0, 4.0, 5.5, turn(2), 0.12, dim);
+    } else if what == 1 {
+        for i in 0..2 {
+            let c = u(0.24 + 0.34 * i as f64);
+            let h = z - 1.0 + (mix(seed, 5 + i) % 3) as f64;
+            f.sheet(c, h, 6.0, 8.0, turn(3 + i), 0.12, if i == 0 { paper } else { dim });
+            f.rect(c - 2.6, c + 2.6, h - 0.5, h + 5.5, 0.24, pal.hex(0x57534a));
+            f.rect(c - 4.2, c + 4.2, h - 3.4, h - 2.4, 0.24, ink);
+            f.rect(c - 4.2, c + 2.0, h - 5.6, h - 4.8, 0.24, ink);
+        }
+        f.scrap(u(0.78), z1 - 3.0, 8.0, 7.0, 0.12, dim);
+    } else if what == 2 {
+        f.sheet(u(0.62), z, 8.0, 9.0, turn(6), 0.12, paper);
+        f.rect(u(0.62) - 6.5, u(0.62) + 6.5, z + 4.0, z + 7.0, 0.24, pal.hex(0x6b3329));
+        for i in 0..4 {
+            let h = z + 1.6 - i as f64 * 2.4;
+            f.rect(u(0.62) - 5.5, u(0.62) + 5.5 - (mix(seed, 8 + i) % 5) as f64, h, h + 0.7, 0.24, ink);
+        }
+        f.sheet(u(0.2), z - 3.0, 5.0, 4.0, turn(7) * 2.0, 0.12, dim);
+    } else if what == 3 {
+        f.sheet(u(0.2), z + 1.0, 5.5, 7.0, turn(9), 0.12, dim);
+        f.quad([(u(0.44), z + 7.0), (u(0.44) + 12.0, z + 7.5), (u(0.44) + 11.0, z + 2.0), (u(0.44) + 1.0, z - 4.0)], 0.12, paper);
+        f.scrap(u(0.74), z + 6.0, 7.0, 6.0, 0.24, paper);
+        // one that hangs by a pin
+        f.sheet(u(0.7), z0 + 3.0, 4.0, 5.5, 0.55, 0.36, paper);
+        f.rect(u(0.2) - 4.0, u(0.2) + 3.0, z + 2.0, z + 2.7, 0.24, ink);
+    } else {
+        for i in 0..6 {
+            let c = u(0.1 + 0.16 * i as f64) + (mix(seed, 11 + i) % 5) as f64;
+            let h = z0 + 4.0 + (mix(seed, 17 + i) % 11) as f64;
+            f.rect(c, c + 1.0, h, h + 1.0, 0.12, ink);
+            if i % 3 == 0 {
+                f.scrap(c - 0.5, h + 1.2, 4.0, 3.0, 0.24, paper);
+            }
+        }
+    }
+}
+
+// What those who sat in a cell left on its walls: damp from the floor, a stain, days counted off in fives.
+fn marks(b: &mut Batch, fr: &Frame, pal: &Pal, k: &Block, n: u32) {
+    let long = k.f1 - k.f0;
+    let (at, out) = if n % 2 == 0 { (k.a0, -1.0) } else { (k.a1, 1.0) };
+    let seed = mix(n, 40);
+    let mut face = Face { b: b, fr: fr, along_a: false, at: at, out: out };
+    face.b.mat = MAT_PLASTER | MAT_INDOOR;
+    // (the damp stands higher in one place than in another)
+    let u = k.f0 + long * (0.1 + (seed % 5) as f64 * 0.1);
+    face.quad([(u, k.z0), (u + long * 0.32, k.z0), (u + long * 0.2, k.z0 + 15.0), (u + long * 0.06, k.z0 + 9.0)], 0.12, pal.hex(0x4a5244));
+    let v = k.f0 + long * (0.3 + (seed % 7) as f64 * 0.06);
+    face.quad([(v, k.z0 + 52.0), (v + 9.0, k.z0 + 49.0), (v + 13.0, k.z0 + 57.0), (v + 4.0, k.z0 + 61.0)], 0.12, pal.hex(0x928a72));
+    face.b.mat = MAT_PLAIN | MAT_INDOOR;
+    let ink = pal.hex(0x46443c);
+    let w = k.f0 + long * 0.15 + ((seed >> 4) % 9) as f64;
+    for i in 0..(5 + (seed >> 8) % 4) {
+        let c = w + i as f64 * 2.2 + (i / 5) as f64 * 2.0;
+        face.rect(c, c + 0.6, k.z0 + 44.0, k.z0 + 48.0, 0.36, ink);
+    }
+}
+
+// A transformer's cabinet: a grey case on a foot, a door with louvres and a warning plate on either long face, porcelain on top; all
+// within its box.
+fn cabinet(b: &mut Batch, fr: &Frame, pal: &Pal, k: &Block, n: u32) {
+    let steel = pal.hex(if n % 2 == 0 { 0x59645c } else { 0x666a65 });
+    b.mat = MAT_PLAIN | MAT_INDOOR;
+    fr.cuboid(b, k.a0 + 1.0, k.a1 - 1.0, k.f0 + 1.0, k.f1 - 1.0, k.z0, k.z0 + 4.0, pal.hex(0x2e302c));
+    let lid = k.z1 - 6.0;
+    fr.cuboid(b, k.a0 + 0.6, k.a1 - 0.6, k.f0, k.f1, k.z0 + 4.0, lid, steel);
+    let mid = (k.f0 + k.f1) * 0.5;
+    // the porcelain the cables leave by
+    fr.cuboid(b, (k.a0 + k.a1) * 0.5 - 2.0, (k.a0 + k.a1) * 0.5 + 2.0, mid - 8.0, mid + 8.0, lid, k.z1, pal.hex(0x8b8674));
+    for side in 0..2 {
+        let (at, out) = if side == 0 { (k.a0 + 0.6, -1.0) } else { (k.a1 - 0.6, 1.0) };
+        let mut face = Face { b: &mut *b, fr: fr, along_a: false, at: at, out: out };
+        let dark = pal.hex(0x262925);
+        face.rect(k.f0 + 3.0, k.f1 - 3.0, k.z0 + 7.0, lid - 3.0, 0.15, steel.scaled(0.84));
+        face.rect(mid - 0.3, mid + 0.3, k.z0 + 7.0, lid - 3.0, 0.3, dark);
+        for i in 0..4 {
+            let z = k.z0 + 11.0 + i as f64 * 3.0;
+            face.rect(k.f0 + 6.0, mid - 3.0, z, z + 1.2, 0.3, dark);
+        }
+        // the plate, and rust coming up from the foot
+        let inside = face.p(mid + 8.5, lid - 12.0, -5.0);
+        let (p, q, r) = (face.p(mid + 4.0, lid - 16.0, 0.3), face.p(mid + 13.0, lid - 16.0, 0.3), face.p(mid + 8.5, lid - 8.0, 0.3));
+        tri_pts(face.b, p, q, r, inside, pal.hex(0x9a8233));
+        face.rect(mid + 8.0, mid + 9.0, lid - 14.0, lid - 11.0, 0.45, dark);
+        if crate::upkeep::left(pal) {
+            face.scrap(k.f0 + 3.0, k.z0 + 12.0, 9.0, 8.0, 0.45, pal.hex(0x6e4a30));
+        }
     }
 }

@@ -26,7 +26,8 @@
 // two are mitred, and the pavement grows from nothing over NOSE; a wide street in the town comes to the next piece's width over
 // STEP_OVER.
 
-use fang::batch::{Batch, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
+use fang::batch::Batch;
+use crate::mats::{MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
 use fang::color::Color;
 use fang::math::{atan2, Vec3, PI};
 use worldgen::hash::hash2;

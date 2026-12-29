@@ -21,7 +21,8 @@ use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
 use worldlib::gfx::Pal;
 use worldlib::shapes::pt;
 use worldlib::spots::{Bounds, LEAN};
-use fang::batch::{Batch, MAT_INDOOR};
+use fang::batch::Batch;
+use worldlib::mats::MAT_INDOOR;
 use worldgen::houseplan::OPEN_FRONT;
 use worldlib::character::Boom;
 use worldlib::game::{Game, MOUSE_SENS};
@@ -1343,11 +1344,14 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
         let held = if t.lean || t.piece == NO_KEY {
             lo[2] - floor < 1.6 && lo[2] - floor > -0.1
         } else {
+            // (under its middle, or a hand's breadth beside it: a bat may lie across the seam between two cushions)
             let mut top = -1.0e12f64;
             for tri in solid.iter() {
-                if let Some(z) = under(tri, mid[0], mid[1]) {
-                    if z <= lo[2] + 0.2 {
-                        top = top.max(z);
+                for by in [(0.0, 0.0), (1.5, 0.0), (-1.5, 0.0), (0.0, 1.5), (0.0, -1.5)] {
+                    if let Some(z) = under(tri, mid[0] + by.0, mid[1] + by.1) {
+                        if z <= lo[2] + 0.2 {
+                            top = top.max(z);
+                        }
                     }
                 }
             }

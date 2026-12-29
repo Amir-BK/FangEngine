@@ -210,7 +210,7 @@ fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
     let ch = &f.ch;
     let gun = weapon::def(w).gun;
     let mut out = [0.0f32; FAULTS];
-    let armed = [strikes::two_handed(w) || (gun && survive_held::gun_hold(w).map_or(true, |g| g.0)) || (gun && (d.raised || d.reload >= 0.0)), true];
+    let armed = [strikes::two_handed(w) || (gun && survive_held::gun_hold(w).map_or(true, |g| g.0)) || (gun && (d.raised || d.reload >= 0.0 || d.pace != 3)), true];
     let across = (between(ch, LEFT[0]).0 - between(ch, RIGHT[0]).0).normalized();
     for n in 0..2 {
         if !armed[n] {
@@ -837,6 +837,7 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
         r.begin_frame(Color::rgb(186, 200, 214));
         for c in 0..columns {
             let mut f = Figure::new(keys.clone());
+            dress_for_sheet(&mut f.ch);
             f.on = read_parts();
             let mut d = STANDING;
             d.met = what == "met";
@@ -887,7 +888,7 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
                     m = m.mul(&Mat4::rotation_x(PI * 0.5 - pitch));
                 }
                 let m = m.mul(&Mat4::rotation_y(turn)).mul(&Mat4::scaling(scale));
-                r.draw_skinned(f.ch.mesh(), f.ch.bones(), &m.mul(&Mat4::scaling(k)));
+                draw_figure(&mut r, &f.ch, &m.mul(&Mat4::scaling(k)));
                 if w != weapon::FISTS {
                     let grip = m.transform_point(h.grip * k);
                     let mut o = Batch::new();
@@ -928,6 +929,7 @@ fn lying_sheet(w: u8, what: &str) {
         r.begin_frame(Color::rgb(186, 200, 214));
         for c in 0..COLUMNS {
             let mut f = Figure::new(Vec::new());
+            dress_for_sheet(&mut f.ch);
             f.on = read_parts();
             let mut d = STANDING;
             d.raised = true;
@@ -968,7 +970,7 @@ fn lying_sheet(w: u8, what: &str) {
                     m = m.mul(&Mat4::rotation_x(PI * 0.5 - pitch));
                 }
                 let m = m.mul(&Mat4::rotation_y(turn)).mul(&Mat4::scaling(scale));
-                r.draw_skinned(f.ch.mesh(), f.ch.bones(), &m.mul(&Mat4::scaling(k)));
+                draw_figure(&mut r, &f.ch, &m.mul(&Mat4::scaling(k)));
                 if row != 3 {
                     // the ground: a line along the figure and one across it
                     let mut o = Batch::new();
@@ -1003,6 +1005,7 @@ fn lying_sheet(w: u8, what: &str) {
 fn dressed(column: usize) -> Outfit {
     let mut o = Outfit::default();
     o.pack = people::PACK_NONE;
+    o.body = sheet_body().unwrap_or(people::BODY_MAN);
     o.top = [people::TOP_TEE, people::TOP_NONE, people::TOP_NONE, people::TOP_TEE, people::TOP_HOODIE, people::TOP_JACKET, people::TOP_JACKET, people::TOP_JACKET][column];
     o.top_color = [0, 0, 0, 6, 7, 3, 1, 3][column];
     if column == 1 {
@@ -1035,20 +1038,28 @@ fn posed(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4) -> Batch {
     b
 }
 
-// The long guns on the back: every one of them with every pack, standing, running and crouched. What of the figure (its arms left out) is
+// The long guns on the back: every one of them with every pack on every body, standing, running and crouched. What of the figure (its arms left out) is
 // inside a gun, and how far the first gun hangs from what is under it, both in cm.
 fn slung_check(only: &str) -> u32 {
     const PACKS: usize = people::PACK_COUNT as usize;
-    let mut found = [(0.0f32, [0.0f32; PACKS], (0, 0, false)); GUNS_ON_BACK.len()];
+    const BODIES: usize = people::BODY_COUNT as usize;
+    let mut found = [(0.0f32, [0.0f32; PACKS * BODIES], (0, 0, 0, false)); GUNS_ON_BACK.len()];
     let asked = |w: u8| only == "" || only == "slung" || only == NAMES[w as usize];
     if !GUNS_ON_BACK.iter().any(|w| asked(*w)) {
         return 0;
     }
-    for pack in 0..PACKS {
+    for case in 0..PACKS * BODIES {
+        let (body, pack) = (case / PACKS, case % PACKS);
         for pose in 0..3 {
             let mut f = Figure::new(Vec::new());
             f.ch.set_rich(true);
-            f.ch.set_outfit(carrying(pack as u8));
+            let mut o = carrying(body as u8, pack as u8);
+            if pose == 2 {
+                // the thickest that is worn on a back
+                o.top = people::TOP_HOODIE;
+                o.vest = people::VEST_ON;
+            }
+            f.ch.set_outfit(o);
             let mut d = STANDING;
             d.pace = if pose == 1 { 2 } else { 0 };
             d.sneak = pose == 2;
@@ -1062,10 +1073,10 @@ fn slung_check(only: &str) -> u32 {
                         let (inside, off) = gun_in_figure(&f.ch, GUNS_ON_BACK[g], second);
                         if inside > found[g].0 {
                             found[g].0 = inside;
-                            found[g].2 = (pack, pose, second);
+                            found[g].2 = (body, pack, pose, second);
                         }
                         if !second && pose == 0 {
-                            found[g].1[pack] = found[g].1[pack].max(off);
+                            found[g].1[case] = found[g].1[case].max(off);
                         }
                     }
                 }
@@ -1081,8 +1092,8 @@ fn slung_check(only: &str) -> u32 {
         let (worst, far, at) = found[g];
         // (how far off is judged on the bare back and the two widest packs: at the shoulders the others' edges slant away from under a gun)
         let wide = [people::PACK_NONE, people::PACK_FIELD, people::PACK_HIKING];
-        let good = worst < 1.0 && wide.iter().all(|k| far[*k as usize] < 5.8);
-        println!("{}  on the back: {:<10} {:.1} cm in the figure (pack, pose, second: {:?}), off each pack {:.1?} cm", if good { "PASS" } else { "FAIL" }, NAMES[w as usize], worst, at, far);
+        let good = worst < 1.0 && (0..BODIES).all(|b| wide.iter().all(|k| far[b * PACKS + *k as usize] < 5.8));
+        println!("{}  on the back: {:<10} {:.1} cm in the figure (body, pack, pose, second: {:?}), off each pack of each body {:.1?} cm", if good { "PASS" } else { "FAIL" }, NAMES[w as usize], worst, at, far);
         if !good {
             bad += 1;
         }
@@ -1093,8 +1104,37 @@ fn slung_check(only: &str) -> u32 {
 const GUNS_ON_BACK: [u8; 9] =
     [weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::SMG, weapon::AK, weapon::CARBINE, weapon::CROSSBOW];
 
-fn carrying(pack: u8) -> Outfit {
+// The figure of a sheet of poses: the clay one, or with FANG_BODY=1 or 2 the man in a jacket or the woman in a T-shirt with a pack.
+fn dress_for_sheet(ch: &mut Character) {
+    let body = match sheet_body() {
+        Some(b) => b,
+        None => return,
+    };
+    let mut o = carrying(body, if body == people::BODY_MAN { people::PACK_NONE } else { people::PACK_DAYPACK });
+    o.top = if body == people::BODY_MAN { people::TOP_JACKET } else { people::TOP_TEE };
+    ch.set_rich(true);
+    ch.set_outfit(o);
+}
+
+fn draw_figure(r: &mut Renderer, ch: &Character, m: &Mat4) {
+    match ch.dressed() {
+        Some(soft) => r.draw_batch(&posed(soft, ch.bones(), m), Vec3::ZERO),
+        None => r.draw_skinned(ch.mesh(), ch.bones(), m),
+    }
+}
+
+// FANG_BODY: the body that the pictures show, 1 the man, 2 the woman; None: the clay figure where there is a choice.
+fn sheet_body() -> Option<u8> {
+    match std::env::var("FANG_BODY").unwrap_or_default().trim() {
+        "1" => Some(people::BODY_MAN),
+        "2" => Some(people::BODY_WOMAN),
+        _ => None,
+    }
+}
+
+fn carrying(body: u8, pack: u8) -> Outfit {
     let mut o = Outfit::default();
+    o.body = body;
     o.pack = pack;
     o
 }
@@ -1179,7 +1219,7 @@ fn looks(guns: bool) {
                 let mut f = Figure::new(Vec::new());
                 f.ch.set_rich(rich);
                 // the two rows of a run: eight moments of one figure
-                let o = if guns { carrying(if c < 5 { c as u8 } else if c == 6 { people::PACK_DAYPACK } else { people::PACK_NONE }) } else if running { dressed(if row == 2 { 5 } else { 6 }) } else { dressed(c) };
+                let o = if guns { carrying(sheet_body().unwrap_or(people::BODY_MAN), if c < 5 { c as u8 } else if c == 6 { people::PACK_DAYPACK } else { people::PACK_NONE }) } else if running { dressed(if row == 2 { 5 } else { 6 }) } else { dressed(c) };
                 f.ch.set_outfit(o);
                 let mut d = STANDING;
                 if running || c == if guns { 5 } else { 7 } {
@@ -1242,6 +1282,44 @@ fn read_keys() -> Vec<[f32; rig::NUMBERS]> {
     out
 }
 
+// A figure at rest takes up a weapon and puts it away again: nothing of the trunk and the legs may jump.
+fn ease_check(only: &str) -> u32 {
+    if only != "" && only != "ease" {
+        return 0;
+    }
+    const MOST: f32 = 4.0; // cm in a step: a foot that is set down elsewhere is the quickest
+    let mut bad = 0;
+    for w in [weapon::RIFLE, weapon::PISTOL, weapon::BAT] {
+        let mut f = Figure::new(Vec::new());
+        let joints = |f: &mut Figure, w: u8| -> Vec<Vec3> {
+            f.step(w, &STANDING);
+            (0..22).filter(|b| *b < 6 || *b > 13).map(|b| between(&f.ch, b).0 * 100.0).collect()
+        };
+        for _i in 0..90 {
+            joints(&mut f, weapon::FISTS);
+        }
+        let mut last = joints(&mut f, weapon::FISTS);
+        let (mut most, mut when) = (0.0f32, 0);
+        for i in 0..180 {
+            let now = joints(&mut f, if i < 90 { w } else { weapon::FISTS });
+            for b in 0..now.len() {
+                let d = (now[b] - last[b]).length();
+                if d > most {
+                    most = d;
+                    when = i;
+                }
+            }
+            last = now;
+        }
+        let good = most < MOST;
+        println!("{}  taken up and put away: {:<8} at most {:.1} cm in a step (step {})", if good { "PASS" } else { "FAIL" }, NAMES[w as usize], most, when);
+        if !good {
+            bad += 1;
+        }
+    }
+    bad
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 2 && args[1] == "sheet" && args[2] == "looks" {
@@ -1268,7 +1346,7 @@ fn main() {
         std::process::exit(2);
     }
     let only = if args.len() > 1 { &args[1] } else { "" };
-    let bad = check(only, &read_keys()) + low_check(only) + fitted_check(only) + bolt_check(only) + slung_check(only);
+    let bad = check(only, &read_keys()) + low_check(only) + fitted_check(only) + bolt_check(only) + slung_check(only) + ease_check(only);
     if bad > 0 {
         println!("{} FAILED", bad);
         std::process::exit(1);

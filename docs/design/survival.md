@@ -74,7 +74,7 @@ Owns every shared file. A small game that runs end to end, with each rule in its
 
 Then the lead joins them, balances one night, and writes the scripted run.
 
-**On purpose unlike the original** (`senses.rs`): the undisturbed stand 1.5 to 4 s and stroll 3 to 7 s (ZombieGame: 3 to 7 and 1.5 to 3), so that fewer are statues; `tools/golden/survival-foes.mjs` knows. How zombies move is in [motion-and-things.md](motion-and-things.md).
+**On purpose unlike the original** (`senses.rs`): the undisturbed stand 1.5 to 4 s and stroll 3 to 7 s (ZombieGame: 3 to 7 and 1.5 to 3), so that fewer are statues; `tools/golden/survival-foes.mjs` knows. How many live where is ours too ("As built: foes"); the original's numbers stay in `foe.rs`, for Zombie Royale and the comparison. How zombies move is in [motion-and-things.md](motion-and-things.md).
 
 ## Beside it, independent of survival
 
@@ -268,6 +268,12 @@ from `loot_step`, which runs after `foes_step`: that must hear the list before c
 **The animals are off since 27 December 2026** (owner: too much like a cartoon, and good for nothing yet). `Survival` starts with `Wildlife::without_animals()`; berries and mushrooms
 grow where they always did. `animals on` in the F1 console brings them back for the rest of the life. What follows describes them as they are when they are on.
 
+**Being drawn anew**, to stand beside the planar people. The deer (`worldlib/src/deer.rs`): a hind, or one time in three a stag, about 105 cm at the withers and a tenth more. One skin
+of flat planes runs from the rump to the muzzle, in worn colours. The legs are solved from the hooves, and a hoof that carries stands still on the ground: one after another at a walk, in bounds at full
+speed. At two rests out of three it grazes. The fox (`fox.rs`) trots, runs stretched out with its brush behind it and noses along
+the ground; the rabbit (`rabbit.rs`) sits on its long hind feet and goes by leaps. All three share the skin, the legs and the steps of `beast.rs`; `survivalcheck wildlife` measures that no planted foot
+slides or sinks. `FANG_SKY=animals` pictures them beside a man, or in eight moments of a stride (`worldvk/src/skyscene.rs`; `FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD`).
+
 In Survival, use `C` to sneak up on wildlife. Deer graze in clearings, rabbits hop away from foxes, and foxes sniff the ground and
 give chase. Moving fast or firing a shot scares animals at greater distances. These are ambient animals with no damage or drops.
 On a fresh default world, try `tp 21160 -1470` in the F1 console to see a deer or `tp 22263 530` for a fox.
@@ -325,8 +331,7 @@ Shops, diners, petrol stations, blocks of flats and the barns beside the farmhou
   police, medicine at the laboratory, field rations, rifle rounds and the odd submachine gun at a base (`civiccheck` counts them).
 - **From afar** the buildings have stand-ins (`farhouses.rs`), and everything else of a site (the memorial, water towers, walls, tanks, cooling
   towers) is the chunks' own geometry out to 12 km (`outposts::pieces`, `worldvk/src/landmarks.rs`), each chunk's piece drawn while that chunk is not;
-  only rods and wires under 30 cm are left out. **Missing**: far versions of a town square's monument; a road to a country site; more zombies
-  there than elsewhere.
+  only rods and wires under 30 cm are left out. **Missing**: far versions of a town square's monument; a road to a country site.
 
 ## As built: fight
 
@@ -345,7 +350,7 @@ bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/
 - Later, with `FANG_ARMS` ([arms.md](arms.md)): the original's AK and service rifle, and ours the revolver, sawn-off shotgun, crossbow, machete, fire axe, crowbar and sledgehammer. Their numbers
   are in `weapon.rs`, their loads in `ballistics.rs`, where they are found in `survive_loot.rs` (`place_arms`).
 - Seen: right hand and left are turned to the weapon by two-bone IK on top of the clip (`Character::arms`, a `survive_held::Overlay`; off, the figure is posed as before). Aiming in survival looks over the right shoulder
-  (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (`MAT_LAMP + MAT_LIT`: it glows at night and lights nothing), dust on a wall, a dark fleck on a hit zombie.
+  (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (a soft glow, and at night a light on what is round it that fades slowly, so that a burst does not flicker: `worldvk/src/shotdraw.rs`; in the plain look, and with `FANG_REDUCE_FLASHES=1`, a star of `MAT_LAMP + MAT_LIT` that lights nothing), dust on a wall, a dark fleck on a hit zombie.
 - From the default camera a thrust, a punch and the middle of a swing are partly behind the figure's back.
 
 Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `build/survivalcheck-rustc` in the WSL distro; with `golden-fight` as its argument it also prints what the golden script reads
@@ -374,9 +379,21 @@ The zombies are the original's: minds (idle, wander, investigate, chase, hunt), 
 checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares senses, minds and tables with the JavaScript (`survivalcheck golden`; 28882 cases, all agree).
 
 - **A life starts with nobody within 600 units** (wave 0 put ten walkers in front). Checks that want somebody at hand call `crate::foes::hunters(&mut g)`; in the game's own terms that is `Survival::foes_hunters(world, x, y, yaw, count)`.
-- **Residents** are a pure function of the seed, the chunk and the place the life began: numbers by habitat and biome as `population.js`, planned when a chunk comes within 3 of the player, put into the world only where he cannot see it
+- **Residents** are a pure function of the seed, the chunk and the place the life began: numbers by the settlement (see "Who lives where"), planned when a chunk comes within 3 of the player, put into the world only where he cannot see it
   (never within 300; within 1900 not in front of the camera with a free line), put away 4 chunks off as they are. At most 90 by day and 60 at night are in the world, so that the pack finds room under `AWAKE_CAP`; a quarter of that is held
   for residents of houses, whose rooms come later than the streets. The killed stay dead. Past 1900 units a resident may appear in open view. What is left of a pack after dawn is kept like the residents.
+- **Who lives where** (`foe.rs`: `in_settlement`, `in_country`; the owner, 27 December 2026: too many zombies in the wild, which is not DayZ's way, and their number should go with the size of the place). ZombieGame's numbers had 150 to a square
+  kilometre of open country, eight round every lone house, and as many to a street in a hamlet as in a town. Now a settlement's chunks have (size - 1) x 0.08 of them, so the smallest hamlets have 8 % and the largest towns 64 %; a lone house or an
+  airfield's building has one or two about it, each building of a base, prison, laboratory or power station five, the wild three to a square kilometre. Averages over the default island, from `manycheck census towns` and `census country`:
+
+  | | Houses | Zombies before | now |
+  |---|---|---|---|
+  | Hamlet, size 2 and 3 | 8, 23 | 49, 109 | 4, 18 |
+  | Village, 4 to 6 | 25, 51, 74 | 145, 249, 343 | 32, 79, 138 |
+  | Town, 7 to 9 | 94, 128, 163 | 454, 582, 732 | 221, 323, 466 |
+  | A square kilometre of the wild | | 152 | 2 |
+
+  A large town had more than the 90 that may be up at once, so it feels much as it did. A server has the same rule. Zombie Royale keeps the old numbers ([modes.md](modes.md)). In arcade the director still sends its bands and hordes, wherever the player is.
 - **Numbers are never used twice in a life** (spawned ones count up, residents carry their chunk and place in the high half).
 - **Noises** are answered by the first `foes_step` that sees them, then cleared, so one made later in a step (a shot, a search) is heard in the next.
 - **Eyes** look every 0.2 s, spread over the steps, range and cone before the ray.
@@ -420,10 +437,11 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/worldmap.rs`: what is on it), on foot, in a car and in the air, in survival and without it, with the richer look. It began as the map of the town-names slice, which has the names.
 
 - **What it shows** is asked of the functions the world is made of, so it is true: the road lattice or the organic towns' plans, the houses, the lakes, the runways, woods, biomes and mountains, and the names of the towns, of the places an island has one of and of its ski lodge ([landmarks.md](landmarks.md)). It does not show police stations, bases and the like: those are for finding (or for a better map).
-- **Five zooms**, 1.5 to 32 km across, by the wheel or - and +. Houses and true shores to 4 km, streets to 8 km, runways and lakes to 16 km. The left button drags.
+- **Five zooms**, 1.5 to 32 km across, by the wheel or - and +. Houses and true shores to 4 km, streets to 8 km, runways and lakes to 16 km. The left button drags. The view glides from one zoom to the next in about a third of a second (`MapView::half`, by the frame's `dt`), and the pointer's place, the drag and the scale go with it.
+- **Never empty.** A new sheet has a rough ground over all of it from its first step on (`worldmap.rs`, `ROUGH`), drawn under the last sheet until the new one is finished. The last sheet of every zoom is kept, also a half-made one, and while the view needs nothing the sheets for the other zooms are made (on the endless continent only those without streets), so that zooming out usually finds its map ready.
 - **The world goes on.** One walks and drives with it open, but the mouse buttons and the wheel are the map's (`MapView::for_game` takes them out of the input before the game sees it). The bars, the red edge, the weapon and the plane's warnings stay on the screen. In a car or a plane the map is smaller and at the top, clear of the instruments. The bag takes its place, and the dead have none.
 - **Two items to be.** `Survival::map` (without it M does nothing) and `Survival::gps` (the arrow, the nearest town in the title, the map following the player; without it the map stays where it was dragged to, at first round the start). Both are true for everybody now; making them items means setting them from the bag. `FANG_SURVHUD_DEMO=nomap` and `nogps` show the game without.
-- **Cost.** A sheet half as large again as the view is made in counted steps over 30 to 130 frames; the runways are added after that at the pace the world places them. Measured on the endless continent, before the island, in two runs of 640 frames over all five zooms (rustc build, 1280x720): on average 0.3 to 2 ms a frame while a sheet is made, 95 of 100 frames under 6.3 ms, single frames up to 13 ms and one of 28 ms; nothing once it is done. Drawing it is 0.2 to 0.7 ms a frame on average, with single frames up to 14 ms. On the island with its islets the ground takes 2 to 3 ms a frame for its ten frames.
+- **Cost.** A sheet half as large again as the view is made in counted steps over 30 to 130 frames; the runways are added after that at the pace the world places them. Measured on the endless continent, before the island, in two runs of 640 frames over all five zooms (rustc build, 1280x720): on average 0.3 to 2 ms a frame while a sheet is made, 95 of 100 frames under 6.3 ms, single frames up to 13 ms and one of 28 ms; nothing once it is done (since the sheets for the other zooms are made ahead: once those are, too). Drawing it is 0.2 to 0.7 ms a frame on average, with single frames up to 14 ms. On the island with its islets the ground takes 2 to 3 ms a frame for its ten frames. Gliding and making ahead took the work with the map open from 10.7 to 15.1 million instructions a frame (160 frames, two zooms out); closed it costs nothing.
 - **Checks:** `bash tools/check-map.sh` (keys, mouse, bag, death, no map, no GPS, every zoom).
 - **The island.** The sea and the beach are in the ground's colours, the shore is a line through the cells of the ground with land and sea at their corners, so it follows bays, lagoons and islets; lots on the beach are left out as the world does it.
 - **Edit mode** (F2) rests while the map is open, as it does with the console: the mouse is the map's.

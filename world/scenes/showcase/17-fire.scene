@@ -1,0 +1,37 @@
+# A house burns by night, and two get away from it with the horde behind them. 20 s.
+island dead-signal km 10
+origin town
+time 21:30
+weather clear
+length 20.2
+path round 11 -39 up 2.2, 9 -36 up 2.4, 6 -34 up 2.6
+person ann at -9 -40 face 0 gun rifle level elite side 1 tough
+person bo at -10.5 -37.5 face 0 gun shotgun with fire_axe level elite side 1 tough
+zombies 16 at -18 -39 within 5
+zombies 20 at -9 -48 within 6
+at 0 do burn {-26 -46} wide 300
+at 0.5 do burn {-32 -46} wide 300
+at 1 do burn {-26 -52} wide 300
+at 2 do burn {-30 -56} wide 300
+at 3 do burn {-36 -50} wide 300
+at 5 do burn {-26 -46} wide 300
+at 8 do burn {-24 -50} wide 300
+at 11 do burn {-30 -46} wide 300
+at 14 do burn {-26 -52} wide 300
+at 0 ann fire zombies low
+at 0 bo fire zombies
+at 0.5 zombies hunt ann
+at 5.5 ann run 4 -38
+at 6 bo run 3 -35 fire zombies
+at 8.5 ann fire zombies low
+at 11.5 bo draw fire_axe
+at 12 zombies hunt bo
+at 12 bo strike zombies
+at 14.6 ann walk 22 -37.5
+at 15.2 bo sprint 3 -35.5
+at 17 bo walk 22 -35.5
+shot 0 to 6.6 on round look -18 -43 up 2.4 lens 28
+shot 6.6 to 8.5 ride ann 4 -1 1.3 look ann lens 26 shake 2
+shot 8.5 to 12 at 6.5 -37 up 1.1 look -8 -39.5 up 1.4 lens 26 shake 1.4
+shot 12 to 15.4 at 5.5 -35.5 up 1.3 look bo lens 35 shake 1.6
+shot 15.4 to 20.2 at 13.5 -36.5 up 1.3 look -8 -40 up 2.6 lens 30 shake 0.8

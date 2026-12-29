@@ -4,7 +4,8 @@
 //   Front face (facing oncoming traffic entering the town): Cyrillic town name in dark charcoal.
 //   Back face  (facing traffic leaving the town):          same Cyrillic name + red diagonal slash.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::MAT_ENAMEL;
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::roads::{dir_x, dir_y, region_of, town_at, KIND_CONN, KIND_STREET, OMT_F, ROAD_HALF};
@@ -17,6 +18,7 @@ use crate::cyrillic;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_POLE};
 use crate::shapes::{prism, pt, quad_pts, SCALE};
+use crate::signfall::{self, Stood};
 
 const SC: f32 = SCALE as f32;
 const SHOULDER_OFF: f64 = ROAD_HALF + 46.0;
@@ -145,9 +147,9 @@ pub(crate) fn add_box_oriented(b: &mut Batch, center: Vec3, right: Vec3, up: Vec
     quad_pts(b, c001, c101, c100, c000, center, col); // -up face
 }
 
-pub fn add_signs(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32) {
+pub fn add_signs(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, stood: &mut Vec<Stood>, cx: i32, cy: i32) {
     if ctx.seed.laid() {
-        crate::roadsigns::add(b, ctx, pal, hn, obs, keep, cx, cy);
+        crate::roadsigns::add(b, ctx, pal, hn, obs, keep, stood, cx, cy);
     }
     let mut signs: Vec<EntranceSign> = Vec::new();
     list_signs(ctx, cx, cy, &mut signs);
@@ -195,15 +197,32 @@ pub fn add_signs(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut
         let post_off = (plate_w_gu as f64) * 0.5 * 0.68;
         let post_top = g + PLATE_BOTTOM + plate_h_gu - 4.0;
         let post_end = if ctx.seed.civic { g + PLATE_BOTTOM + 0.5 } else { post_top };
+        let mut whole = true;
+        let mut marks = [b.colors.len(); 4];
+        let mut posts = [[0.0; 2]; 2];
         for side in 0..2 {
             let sg = if side == 0 { -1.0 } else { 1.0 };
             let px = lx + rx * post_off * sg;
             let py = ly + ry * post_off * sg;
             let pg = surf(hn, px, py);
+            posts[side] = [ox + px, oy + py];
+            if signfall::down(ctx, ox + px, oy + py) {
+                signfall::stub(b, px, py, pg, 2.4, post_col);
+                whole = false;
+                marks[side + 1] = b.colors.len();
+                continue;
+            }
             let post_base = pg - 8.0;
             let post_h = (post_end - post_base).max(20.0);
             prism(b, px, py, post_base, 2.4, post_h, 6, true, post_col);
-            obs.push(Obstacle::circle(KIND_POLE, ox + px, oy + py, 5.0, pg - 2.0, post_top));
+            obs.push(signfall::gives(Obstacle::circle(KIND_POLE, ox + px, oy + py, 5.0, pg - 2.0, post_top)));
+            marks[side + 1] = b.colors.len();
+        }
+        // Keep bushes/grass clear around the sign base.
+        keep.push([s.x, s.y, rx, ry, (plate_w_gu as f64) * 0.5 + 18.0, 28.0]);
+        if !whole {
+            signfall::keep(stood, b, &posts, &marks[..3]); // (the plate has gone with the first post)
+            continue;
         }
 
         // Enamel plate: dark backing/border box.
@@ -287,8 +306,8 @@ pub fn add_signs(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut
                 }
             }
         }
-        // Keep bushes/grass clear around the sign base.
-        keep.push([s.x, s.y, rx, ry, (plate_w_gu as f64) * 0.5 + 18.0, 28.0]);
+        marks[3] = b.colors.len();
+        signfall::keep(stood, b, &posts, &marks);
     }
     b.mat = MAT_PLAIN;
 }

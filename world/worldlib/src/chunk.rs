@@ -1,7 +1,8 @@
 // chunk - one 1000-unit chunk of the world turned into a fang Batch: terrain on the 100-unit relief nodes (one fang unit per
 // node), water, roads, buildings, trees and rocks. Also the height of the mesh itself, which the camera collides with.
 
-use fang::batch::{Batch, MAT_GROUND, MAT_PLAIN, MAT_WATER};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_GROUND, MAT_WATER};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::airfield::Airfield;
@@ -61,9 +62,11 @@ pub struct Chunk {
     pub gcol: Vec<Color>,   // the ground's colour at every node
     pub forest: bool,       // a forest chunk
     pub air: Vec<Airfield>, // the airfields near enough to keep clear of
+    pub sock: Option<[f64; 3]>, // the foot of the windsock's mast that stands in it (the richer look: the sock is drawn on it, windsock.rs)
     pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
     pub grove: Grove,        // its branching trees, far variant included (Pal::forest only; without it the trees are in `land`)
     pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
+    pub signs: Vec<crate::signfall::Stood>, // its road signs, to be knocked over whole; a detailed chunk only
     pub screens: Vec<Screen>, // what the cameras keep before (screens.rs); a detailed chunk only
     // a shared world's vehicles (fleet.rs): whether `obs` has them, at its end, and the seed's own once worked out
     pub felled: Vec<(u32, Obstacle)>, // what cars have knocked down here, with its place in `obs` as it was made (felled.rs)
@@ -76,7 +79,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), signs: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
     }
 }
 
@@ -331,6 +334,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     if pal.rich {
         smooth_ground(&mut b, &ctx, look, pal, &ch.hn, ox, oy);
+        ch.sock = airfield::sock_foot(&ctx, cx, cy);
         if detail {
             for i in 0..b.smooth_colors.len() {
                 ch.gcol.push(b.smooth_colors[i]);
@@ -342,6 +346,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             ch.forest = zone_for_chunk(seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
         }
     }
+    let mouth = if detail { crate::bunker::opening(&ctx, ox, oy) } else { None };
     let up = Vec3::new(0.0, -1.0, 0.0);
     // water_data of the nodes under water quads, each worked out once
     let mut wet = [Color::BLACK; 121];
@@ -364,7 +369,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             let v01 = (k + NODES) as u32;
             let v11 = (k + NODES + 1) as u32;
             b.mat = MAT_GROUND;
-            if pal.rich && b.smooth_colors.len() >= 121 {
+            if let Some(m) = mouth.filter(|m| crate::bunker::meets(m, (i as f64) * 100.0, (j as f64) * 100.0)) {
+                let bare = ground_colour(&ctx, look, pal, xc, yc, h00, 0.0, w, 0.0);
+                for t in [[v00, v01, v10], [v10, v01, v11]] {
+                    crate::bunker::less_mouth(&mut b, &m, t, bare);
+                }
+            } else if pal.rich && b.smooth_colors.len() >= 121 {
                 // the richer look draws with the vertices' own colours, so the triangles' face colours are never read
                 let c = b.smooth_colors[k];
                 b.add_tri(v00, v01, v10, c);
@@ -524,7 +534,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     let ask = Ask { houses: houses, inner: ch.inner, plans: plans, doors: doors };
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, &ask, &mut ch.open);
-    crate::airbase::add(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, cx, cy, detail, &ask, &mut ch.open);
+    crate::airbase::add(&mut b, &ctx, &cache.falling, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, &mut ch.signs, cx, cy, detail, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         let face = crate::outposts::facing(cache.laid(seed).as_deref());
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy, face);
@@ -559,13 +569,14 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         // fences, lamps, gardens
         let mut moved = townprops::Moved::new();
         townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail, &ask, &mut ch.open, &mut ch.screens);
+        ch.signs.append(&mut moved.signs);
         for i in 0..moved.sheds.len() {
             ch.sheds += 1;
             ch.ajar += if doors.front_open(&moved.sheds[i]) { 1 } else { 0 };
         }
         if detail {
             let first = b.colors.len();
-            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy);
+            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.signs, cx, cy);
             screens::collect(&b, first, ox, oy, None, &mut ch.screens);
             let n = obs.len();
             for i in 0..moved.gone.len() {

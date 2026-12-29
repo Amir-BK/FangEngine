@@ -8,7 +8,7 @@ use crate::item::{self, ItemId};
 
 pub const PLANKS: u8 = 0; // boards across a window: one to four
 pub const PLATE: u8 = 1; // or a sheet of scrap metal over it
-pub const PATCH: u8 = 2; // over a hole in a wall: nailers, planks, a sheet of metal
+pub const PATCH: u8 = 2; // over a hole in a wall, or where a door was: nailers, planks, a sheet of metal
 pub const BAR: u8 = 3; // behind a shut door: a beam in brackets, then plated
 pub const KINDS: u8 = 4;
 
@@ -38,7 +38,7 @@ pub struct Stage {
     pub stuff: u8, // breaking::*
 }
 
-fn stage_of(name: &'static str, wood: u16, nails: u16, scrap: u16, tape: u16, hp: f64, seconds: f64, noise: f64) -> Stage {
+pub(crate) fn stage_of(name: &'static str, wood: u16, nails: u16, scrap: u16, tape: u16, hp: f64, seconds: f64, noise: f64) -> Stage {
     let mut parts = [Part { item: item::WOOD, count: 0 }; MAX_PARTS];
     let mut n = 0;
     for (id, count) in [(item::WOOD, wood), (item::SCRAP, scrap), (item::NAILS, nails), (item::TAPE, tape)] {

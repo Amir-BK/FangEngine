@@ -64,6 +64,7 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
   the mouse and the pad turn slower by the ratio of the tangents.
 - The figure is not drawn in them. The gun is, placed so that its line of sight is the view's middle, with two hands and sleeves in the outfit's colours. `Fight::held` is that gun, so the
   muzzle, the flash and the tracer follow. Rear and front sight are extra pieces drawn only in this view. Through the scope there is no gun: a black ring round a clear circle, and a reticle.
+- Trees, grass and small plants are drawn as finely as they look through the scope, the trees for a budget of triangles ([forest.md](forest.md), "Through a rifle scope").
 - The cross-hair is not drawn in the sights.
 - **Fitted sights** ([arms.md](arms.md), "How fitted parts look"). A scope: the hunting rifle's view, wheel, distances and reticle, on any gun that takes one (on the crossbow the distances stay the bolt's: 10 to 50 m). A red dot:
   50 degrees (both eyes open), the eye looks through the ring of its window, the iron sights are folded away, and the dot is the screen's: red, 3 pixels at 720 lines and larger in a larger
@@ -75,7 +76,8 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 
 - `Survival.ballistics: bool`. `FANG_BALLISTICS=0|1` wins, then the setting `ballistics=mode|on|off` (menu row "Advanced Ballistics", on the page Audio & HUD), then the mode.
 - `pellet()` branches: off, the old way. On, `shoot` puts rounds into `Fight.rounds`, each stepped once a step from the step it is fired in: walls (`sight_blocked`), ground, zombies. A round draws the
-  tracer of its last step. Out of a car window as well.
+  tracer of its last step. Out of a car window as well. It flies along the cross-hair's line, but is drawn from the gun's muzzle on, and comes over to its true line by what was
+  aimed at, or by 40 m (`Flying::seen`): only the picture knows of that.
 - Wind comes from `Skies` as `senses` does: full strength is 18 m/s.
 - `Z` sets the sights to the next distance; the screen says "sights 50 m". Shift held while standing in the sights holds the breath, for 4 s at most, and it costs stamina.
   (With `FANG_ARMS` it is Page Up and Page Down that set it, and a gun wanders whether there is ballistics or not, over the shoulder too: [arms.md](arms.md).)

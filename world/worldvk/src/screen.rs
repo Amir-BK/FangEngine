@@ -161,10 +161,12 @@ impl Screen {
                             }
                         }
                         if rd.on_ground && !self.map.open {
-                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
+                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if !f.plane.running { "Hold Shift to start the rotor" } else if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
                         }
                     }
-                    if f.player.parking && !self.map.open {
+                    if !f.rotor && !f.plane.running && rd.on_ground && !self.map.open {
+                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Hold Shift to start the engine");
+                    } else if f.player.parking && !self.map.open {
                         banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
                     }
                 }
@@ -192,7 +194,7 @@ impl Screen {
             let (foot, open) = match &game.survival {
                 Some(s) => {
                     let tired = s.player.swimming && s.needs.stamina <= 0.0;
-                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() || tired { 30.0 } else { 0.0 };
+                    let above = if s.building.on { 64.0 } else if s.use_prompt().is_some() || s.search_progress().is_some() || tired { 30.0 } else { 0.0 };
                     ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead || self.map.open)
                 }
                 None => (foot, self.map.open),
@@ -310,9 +312,15 @@ pub fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
     gpu.hud_label(x, base as i32 - 7 * scale, scale, color, 1.0, text);
 }
 
-// A key and what it does, in the middle.
+// A key and what it does, in the middle; in smaller letters if it would run into the longest line over survival's bars, low on the left
+// (survhud_draw.rs), but in none smaller than that line's.
 pub fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
-    let scale = size(21.0 * u);
+    let least = size(14.0 * u);
+    let side = (36.0 * u) as i32 + gpu.hud_label_width(least, "your noise carries 100 m");
+    let mut scale = size(21.0 * u);
+    while scale > least && gpu.hud_label_width(scale, key) + 6 * scale + gpu.hud_label_width(scale, what) > gpu.width() - 2 * side {
+        scale -= 1;
+    }
     let kw = gpu.hud_label_width(scale, key) + 6 * scale;
     let x = (gpu.width() - kw - gpu.hud_label_width(scale, what)) / 2;
     gpu.hud_label(x, base - 7 * scale, scale, WHITE, 1.0, key);

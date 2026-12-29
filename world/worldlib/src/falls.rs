@@ -6,7 +6,8 @@
 // quads are cut along the lip (`split`), the upper level on one side and the lower on the other, and the sheet hangs between them.
 // Everything is cut into columns, each made by the chunk its middle lies in, so that neighbours fit.
 
-use fang::batch::{Batch, MAT_ROCK};
+use fang::batch::Batch;
+use crate::mats::MAT_ROCK;
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::mix;
@@ -18,23 +19,24 @@ use crate::obstacle::{Obstacle, KIND_FENCE};
 use crate::shapes::{pt, quad_pts};
 
 const COLUMN: f64 = 36.0;
-const SHOULDER: f64 = 70.0; // the ledge goes on into the banks
+const SHEET_COL: f64 = 14.0; // finer horizontal subdivision for undulating multi-jet waterfall sheets
+const SHOULDER: f64 = 42.0; // compact shoulder that tapers smoothly into the banks
 const BACK: f64 = 175.0; // how far up the river its top reaches
 const SKIN: f64 = 5.0; // of water on the lip
 const FOOT: f64 = 115.0; // the rock goes down so far below the lower water: under the pool's bed
-const ROWS: usize = 7; // of the falling sheet
+const ROWS: usize = 12; // of the falling sheet (lip curl, ballistic plunge, impact collar, submerged toe)
 const OVER: f64 = 60.0; // so far below the upper level the ledge stops nobody: who comes down the river goes over
 
 // A fall, in the chunk's own x and y.
 pub struct Brink {
     pub x: f64,
     pub y: f64,
-    dx: f64, // downstream
-    dy: f64,
+    pub dx: f64, // downstream
+    pub dy: f64,
     pub half: f64,
     pub from: f64, // the level above it
     pub to: f64,   // and below
-    key: u32,
+    pub key: u32,
 }
 
 impl Brink {
@@ -59,12 +61,24 @@ impl Brink {
     // The lip at the edge of column i: how far it juts out, and its height.
     fn lip(&self, i: i32) -> (f64, f64) {
         let side = (i as f64) * COLUMN;
-        let out = 4.0 + 20.0 * self.chance(i, 0x51);
+        let out = 4.0 + 18.0 * self.chance(i, 0x51);
         if side.abs() < self.half {
             (out, self.from - SKIN - 7.0 * self.chance(i, 0x52))
         } else {
-            (out + 6.0, self.from + 8.0 + 26.0 * self.chance(i, 0x52))
+            // Stay near water level so rock shoulders tuck into the bank instead of jutting above the grass.
+            let t = ((side.abs() - self.half) / SHOULDER).min(1.0);
+            (out - 4.0 * t, self.from - SKIN + 3.0 * (1.0 - t) - 10.0 * t)
         }
+    }
+
+    // Linearly interpolated lip outset at lateral offset `side`, so finer sheet columns stay flush with the rock lip.
+    fn lip_out(&self, side: f64) -> f64 {
+        let f = side / COLUMN;
+        let i = f.floor() as i32;
+        let t = f - (i as f64);
+        let a = self.lip(i).0;
+        let b = self.lip(i + 1).0;
+        a + (b - a) * t
     }
 
     // The height of the ledge's top at a place, if it is there.
@@ -177,27 +191,48 @@ pub fn add_ledges(b: &mut Batch, falls: &Vec<Brink>, pal: &Pal, hn: &[f32; 121],
             let foot = f.to - FOOT;
             let core = f.at(-60.0, (s0 + s1) * 0.5);
             let core = pt(core.0, foot, core.1);
-            // down the face: the lip, two steps in the rock, the foot; and back over the top
+            // down the face: the lip, a recessed undercut wet rock alcove behind the sheet, the foot; and back over the top
             let mut line = [[Vec3::ZERO; 5]; 2];
             for e in 0..2 {
-                let (s, (out, z), c) = ends[e];
-                let h = z - f.to;
+                let (s, (out, mut z), c) = ends[e];
+                // Outside the water channel, hug the actual terrain so rock never forms dam-like wing walls.
+                if s.abs() > f.half {
+                    let q0 = f.at(out, s);
+                    let g = surf(hn, q0.0.max(0.0).min(999.9), q0.1.max(0.0).min(999.9));
+                    let blend = ((s.abs() - f.half) / SHOULDER).min(1.0);
+                    z = z.min(g + 2.0 * (1.0 - blend) - 6.0 * blend);
+                }
+                let h = (z - f.to).max(4.0);
                 let p = |a: f64, z: f64| {
                     let q = f.at(a, s);
                     pt(q.0, z, q.1)
                 };
-                line[e][0] = p(-BACK, f.back((s0 + s1) * 0.5));
+                let mut z_back = f.back((s0 + s1) * 0.5);
+                if s.abs() > f.half {
+                    let qb = f.at(-BACK, s);
+                    let gb = surf(hn, qb.0.max(0.0).min(999.9), qb.1.max(0.0).min(999.9));
+                    z_back = z_back.min(gb - 2.0);
+                }
+                line[e][0] = p(-BACK, z_back);
                 line[e][1] = p(out, z);
-                line[e][2] = p(out - 3.0 + 8.0 * f.chance(c, 0x53), f.to + h * (0.55 + 0.2 * f.chance(c, 0x54)));
-                line[e][3] = p(out + 6.0 + 14.0 * f.chance(c, 0x55), f.to + h * (0.2 + 0.2 * f.chance(c, 0x56)));
-                line[e][4] = p(out + 16.0 + 14.0 * f.chance(c, 0x57), foot);
+                line[e][2] = p(out - 12.0 + 6.0 * f.chance(c, 0x53), f.to + h * (0.58 + 0.16 * f.chance(c, 0x54)));
+                line[e][3] = p(out - 6.0 + 8.0 * f.chance(c, 0x55), f.to + h * (0.22 + 0.16 * f.chance(c, 0x56)));
+                line[e][4] = p(out + 10.0 + 10.0 * f.chance(c, 0x57), foot);
             }
+            let wet_wall = ((s0 + s1) * 0.5).abs() < f.half + 24.0;
             for r in 0..4 {
-                let k = (if r == 0 { 0.86 } else { 1.0 }) + 0.22 * f.chance(i * 8 + r as i32, 0x58);
+                let base = if r == 0 {
+                    if wet_wall { 0.72 } else { 0.86 }
+                } else if wet_wall {
+                    0.54
+                } else {
+                    0.86
+                };
+                let k = base + (if wet_wall { 0.16 } else { 0.20 }) * f.chance(i * 8 + r as i32, 0x58);
                 quad_pts(b, line[0][r], line[1][r], line[1][r + 1], line[0][r + 1], core, shade(pal.rock, k));
             }
         }
-        // the ends of the ledge, in the banks
+        // the ends of the ledge, tucked cleanly under the banks
         for e in 0..2 {
             let i = if e == 0 { -n } else { n };
             let s = (i as f64) * COLUMN;
@@ -205,9 +240,11 @@ pub fn add_ledges(b: &mut Batch, falls: &Vec<Brink>, pal: &Pal, hn: &[f32; 121],
                 continue;
             }
             let (out, z) = f.lip(i);
-            let q = [f.at(-BACK, s), f.at(out, s), f.at(out + 20.0, s), f.at(-BACK, s)];
+            let q = [f.at(-BACK, s), f.at(out, s), f.at(out + 16.0, s), f.at(-BACK, s)];
+            let g0 = surf(hn, q[0].0.max(0.0).min(999.9), q[0].1.max(0.0).min(999.9)) - 6.0;
+            let g1 = surf(hn, q[1].0.max(0.0).min(999.9), q[1].1.max(0.0).min(999.9)) - 6.0;
             let c = f.at(0.0, 0.0);
-            quad_pts(b, pt(q[0].0, f.from - 4.0, q[0].1), pt(q[1].0, z, q[1].1), pt(q[2].0, f.to - FOOT, q[2].1), pt(q[3].0, f.to - FOOT, q[3].1), pt(c.0, f.to, c.1), shade(pal.rock, 1.0));
+            quad_pts(b, pt(q[0].0, (f.from - 4.0).min(g0), q[0].1), pt(q[1].0, z.min(g1), q[1].1), pt(q[2].0, f.to - FOOT, q[2].1), pt(q[3].0, f.to - FOOT, q[3].1), pt(c.0, f.to, c.1), shade(pal.rock, 0.72));
         }
         if lift.len() == LIFT_N * LIFT_N {
             let cell = 1000.0 / (LIFT_N as f64);
@@ -269,35 +306,50 @@ pub fn split(f: &Brink, x: f64, y: f64) -> [Vec<(f64, f64)>; 2] {
     out
 }
 
-// The falling sheets: `put` makes a corner of the water at (x, y), at a height, so white (0 to 1), and gives its number.
+// The falling sheets: undulating multi-jet ballistic arcs with a lip roll-over curl and boiling plunge-pool apron.
+// `put` makes a corner of the water at (x, y), at a height, so white (0 to 1), and gives its number.
 pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Batch, falls: &Vec<Brink>, colour: Color, mut put: F) {
     for f in falls {
-        let n = (f.half / COLUMN).ceil() as i32;
+        let n = (f.half / SHEET_COL).ceil() as i32;
+        let phase = (f.key % 97) as f64;
         for i in -n..n {
-            let mid = f.at(0.0, ((i as f64) + 0.5) * COLUMN);
+            let mid = f.at(0.0, ((i as f64) + 0.5) * SHEET_COL);
             if !inside(mid) {
                 continue;
             }
-            let high = f.from - f.to;
+            let high = (f.from - f.to).max(0.0);
             let mut rows = [[0u32; ROWS]; 2];
             for e in 0..2 {
                 let c = i + e as i32;
-                let s = ((c as f64) * COLUMN).max(-f.half).min(f.half);
-                let out = f.lip(c).0 + 3.0;
-                let throw = 12.0 + 0.16 * high * (0.7 + 0.6 * f.chance(c, 0x59));
+                let s = ((c as f64) * SHEET_COL).max(-f.half).min(f.half);
+                let frac = (s.abs() / f.half.max(1.0)).min(1.0);
+                let edge = (1.0 - frac * frac * frac * frac).max(0.0);
+                let wave = 0.5 + 0.5 * ((c as f64) * 1.15 + phase).sin();
+                let jet = 0.55 + 0.45 * wave * (0.6 + 0.8 * f.chance(c, 0x59));
+                let out = f.lip_out(s) + 4.0;
+                let throw = (20.0 + 0.24 * high) * (0.72 + 0.38 * jet) * (0.55 + 0.45 * edge);
                 for r in 0..ROWS {
-                    let (a, z) = if r == 0 {
-                        (0.0, f.from)
+                    let (a, z, white) = if r == 0 {
+                        (-6.0, f.from, 0.10 + 0.16 * edge)
+                    } else if r == 1 {
+                        (out * 0.55, f.from - 0.8, 0.36 + 0.18 * jet * edge)
+                    } else if r == ROWS - 2 {
+                        (out + throw + 2.5 * (0.6 + 0.4 * jet), f.to + 1.0, 0.96 * (0.65 + 0.35 * edge))
+                    } else if r == ROWS - 1 {
+                        // Dive straight beneath the pool surface so no angular apron flap crosses the horizontal water.
+                        (out + throw + 5.0 * (0.6 + 0.4 * jet), f.to - 4.0, 0.85 * edge)
                     } else {
-                        let t = ((r - 1) as f64) / ((ROWS - 2) as f64);
-                        (out + throw * t, f.from - 1.0 - (high + 9.0) * t * t)
+                        let t = ((r - 2) as f64) / ((ROWS - 4) as f64);
+                        let arch = t.powf(0.85);
+                        let drop = 0.12 * t + 0.88 * t * t;
+                        let w = (0.38 + 0.56 * t) * (0.80 + 0.20 * jet) * (0.55 + 0.45 * edge);
+                        (out + throw * arch, f.from - 1.5 - (high + 0.5) * drop, w)
                     };
                     let q = f.at(a, s);
-                    let white = if r == 0 { 0.12 } else { 0.35 + 0.65 * ((r - 1) as f64) / ((ROWS - 2) as f64) };
                     rows[e][r] = put(sea, q.0, q.1, z, white);
                 }
             }
-            let back = f.at(-200.0, ((i as f64) + 0.5) * COLUMN);
+            let back = f.at(-200.0, ((i as f64) + 0.5) * SHEET_COL);
             let back = pt(back.0, f.to - 100.0, back.1);
             for r in 0..(ROWS - 1) {
                 crate::shapes::quad_out(sea, rows[0][r], rows[1][r], rows[1][r + 1], rows[0][r + 1], back, colour);
@@ -306,18 +358,21 @@ pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Bat
     }
 }
 
-// The rocks that lie in the banks on both sides of a fall, where the ground's coarse step would show: (x, y, radius, a number of its own) in the
-// chunk's own x and y, those in the chunk only.
+// The rocks tucked beside the cliff cheeks and upper lip corners of a fall: (x, y, radius, a number of its own) in the chunk's own x and y.
 pub fn bank_rocks(falls: &Vec<Brink>) -> Vec<(f64, f64, f64, i32)> {
     let mut out = Vec::new();
     for f in falls {
-        for i in 0..8 {
-            // (four a side, beside the ledge: farther down they would wall in the pool)
+        for i in 0..6 {
             let side = if i % 2 == 0 { -1.0 } else { 1.0 };
-            let a = -45.0 + 34.0 * ((i / 2) as f64) + 26.0 * f.chance(i, 0x61);
             let high = ((f.from - f.to) / 130.0).min(1.0);
-            let r = (30.0 + 42.0 * f.chance(i, 0x63)) * (0.75 + 0.35 * high);
-            let s = side * (f.half + 0.7 * r + 45.0 * f.chance(i, 0x62));
+            let (a, s, r) = if i < 2 {
+                // Anchor one embedded boulder on each upper lip corner to mask the coarse river quad edge.
+                (-10.0 + 10.0 * f.chance(i, 0x61), side * (f.half + 8.0 + 8.0 * f.chance(i, 0x62)), (26.0 + 10.0 * f.chance(i, 0x63)) * (0.85 + 0.20 * high))
+            } else {
+                let row = ((i - 2) / 2) as f64;
+                let r = (20.0 + 18.0 * f.chance(i, 0x63)) * (0.80 + 0.25 * high);
+                (8.0 + 24.0 * row + 12.0 * f.chance(i, 0x61), side * (f.half + 0.25 * r + 6.0 * f.chance(i, 0x62)), r)
+            };
             let q = f.at(a, s);
             if inside(q) {
                 out.push((q.0, q.1, r, i + ((f.key & 0xffff) as i32)));

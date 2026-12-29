@@ -8,7 +8,7 @@ use fang::math::{Quat, Vec3, PI};
 use flightlib::geom::PILOT_EYE;
 use flightlib::model::{CameraKind, Plane};
 
-use crate::boats::{Pose, Seated};
+use crate::boats::{Grasp, Pose, Seated};
 use crate::character::{wrap_angle, Character};
 use crate::chute::{self, Canopy};
 use crate::convoy::{Convoy, Falling, Rolling};
@@ -27,6 +27,7 @@ use crate::world::World;
 const TURN: f32 = 2.0 * PI;
 const ROW: f32 = 1.1; // metres from one row of seats to the one behind
 const CABIN_EYE: f32 = 0.48; // metres over the An-2's centre of gravity: its cabin windows, and the eyes of one who sits behind the cockpit
+const UNDER_CANOPY: f32 = 0.95; // metres from the pilot's eye down to the seat the figures are drawn on: a hat stays under the An-2's glass roof
 const AT_WINDOW: f32 = 1.6; // metres beside the middle of either: outside its window, far enough that the hull leaves most of the view free
 const LOW: f64 = 6.0; // metres over the floor at which one who is told of no longer has come down
 const CANOPY_NEAR: f64 = 80.0; // metres: farther off a canopy has less to it
@@ -62,6 +63,11 @@ pub struct Fall {
 }
 
 impl Flight {
+    // Does one look out of the cockpit?
+    pub fn from_within(&self) -> bool {
+        self.cam_kind == CameraKind::Cockpit
+    }
+
     // Once a frame in a shared world, after the inputs: what one is in, at the stick or in another place (as the others see it), or neither.
     pub fn show(&mut self, world: &mut World, stick: Option<&Stick>, seat: Option<(&Rolling, u8)>, input: &Input, mouse_scale: f32) {
         let rising = input.keys & !self.shown_keys;
@@ -111,7 +117,9 @@ impl Flight {
             self.plane.shift((self.origin.0 - origin.0) as f32, (self.origin.1 - origin.1) as f32);
         }
         // the propeller goes on from where it was drawn: no step of the server has it
-        let from = if boarded { 0.0 } else { self.plane.prop_angle };
+        let id = stick.map(|s| s.id).or(seat.map(|s| s.0.id)).unwrap_or(0);
+        let from = if boarded { self.turned(id) } else { self.plane.prop_angle };
+        self.sky.own = id;
         p.prop_angle = (from + spin(p.rpm, rotor) * input.dt) % TURN;
         if boarded || rotor != self.rotor {
             self.plane = p;
@@ -158,6 +166,7 @@ pub fn told_plane(world: &World, r: &Rolling, origin: (f64, f64), prop: f32) -> 
     let go = (r.speed / GU) as f32;
     p.vel = Vec3::new(r.angle.cos() as f32 * go, 0.0, r.angle.sin() as f32 * go);
     p.rpm = r.steer as f32 * full_rpm(rotor);
+    p.running = r.steer > 0.0;
     p.power = r.steer as f32; // (the lever is not told: how fast the engine turns says how hard it works)
     if world.has((r.x / 1000.0).floor() as i32, (r.y / 1000.0).floor() as i32) {
         let (ap, _) = p.inner();
@@ -182,6 +191,7 @@ pub struct Other {
 
 pub struct Sky {
     pub list: Vec<Other>, // nearest first, made anew by `others`
+    own: u32, // the record of the aircraft one is or was last in: its propeller or rotor goes on from where `Flight::plane` has it
     seed: Vec<Parked>,    // the seed's on the airfields round `seed_at`
     seed_at: Option<(f64, f64, f64)>,
     rest: [Option<(f32, f32, f32)>; 2], // how one of each kind ([An-2, helicopter]) stands on level ground: height, pitch, roll
@@ -213,7 +223,7 @@ pub(crate) fn is_near(game: &Game, x: f64, y: f64) -> bool {
 
 impl Sky {
     pub fn new() -> Sky {
-        Sky { list: Vec::new(), seed: Vec::new(), seed_at: None, rest: [None; 2], divers: Vec::new(), lying: Vec::new() }
+        Sky { list: Vec::new(), own: 0, seed: Vec::new(), seed_at: None, rest: [None; 2], divers: Vec::new(), lying: Vec::new() }
     }
 
     // One that stands there, as the game for one has it on its spot.
@@ -260,6 +270,17 @@ impl Sky {
 }
 
 impl Flight {
+    // How far the propeller or the rotor of a record's aircraft was turned when it was drawn last; 0: it was not.
+    fn turned(&self, id: u32) -> f32 {
+        if id == 0 {
+            return 0.0;
+        }
+        if let Some(o) = self.sky.list.iter().find(|o| o.id == id) {
+            return o.plane.prop_angle;
+        }
+        if id == self.sky.own { self.plane.prop_angle } else { 0.0 }
+    }
+
     // The aircraft of a shared world that are not one's own, as `others` has them.
     pub fn shown_others(&self) -> &[Other] {
         &self.sky.list
@@ -281,7 +302,7 @@ impl Flight {
             }
             let rotor = r.kind == HELICOPTER;
             // the propeller goes on from where it was
-            let was = self.sky.list.iter().find(|o| o.id == r.id).map_or(0.0, |o| o.plane.prop_angle);
+            let was = self.turned(r.id);
             let prop = (was + spin(r.steer as f32 * full_rpm(rotor), rotor) * dt) % TURN;
             let origin = flight::origin_at(r.x, r.y).0;
             next.push((far(r.x, r.y), Other { id: r.id, rotor: rotor, flies: true, plane: told_plane(world, r, origin, prop), origin: origin }));
@@ -295,11 +316,14 @@ impl Flight {
             if far(x, y) > reach * reach || !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
                 continue;
             }
-            let (plane, origin) = if s.how == WRECK { wreck(&s) } else { self.sky.standing(world, s.home.kind, x, y, angle) };
+            let (mut plane, origin) = if s.how == WRECK { wreck(&s) } else { self.sky.standing(world, s.home.kind, x, y, angle) };
+            if s.how == STANDS {
+                plane.turned_to(self.turned(id)); // (it has run down, and stays as it stopped)
+            }
             next.push((far(x, y), Other { id: id, rotor: s.home.kind == HELICOPTER, flies: false, plane: plane, origin: origin }));
         }
         // the seed's on their spots: looked up again after the eye has moved some way
-        let moved = self.sky.seed_at.map_or(true, |a| far(a.0, a.1) > SEED_AGAIN * SEED_AGAIN || a.2 != reach);
+        let moved = self.shared && self.sky.seed_at.map_or(true, |a| far(a.0, a.1) > SEED_AGAIN * SEED_AGAIN || a.2 != reach);
         if moved {
             let r = reach + SEED_AGAIN;
             if fleetair::parked_over(world, cam.0 - r, cam.1 - r, cam.0 + r, cam.1 + r, &mut self.sky.seed) {
@@ -354,24 +378,36 @@ pub fn hue_for(who: u16) -> u8 {
 // The figure of one who sits at `place` of the aircraft with record `id`, where that aircraft is drawn (one's own, or another's), and the
 // aircraft's place. None: no such aircraft is drawn, or too far off to be looked into.
 pub fn figure_aboard(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3])> {
-    let (led, f) = match (&game.led, &game.flight) {
-        (Some(l), Some(f)) => (l, f),
+    let (convoy, f) = match (game.convoy(), &game.flight) {
+        (Some(c), Some(f)) => (c, f),
         _ => return None,
     };
-    let own = if f.aboard && led.convoy.mine.map_or(false, |m| m.id == id) { Some((&f.plane, f.origin, f.rotor)) } else { None };
+    let own = if f.aboard && convoy.mine.map_or(false, |m| m.id == id) { Some((&f.plane, f.origin, f.rotor)) } else { None };
     let (plane, origin, rotor) = match own.or_else(|| f.sky.list.iter().find(|o| o.id == id).map(|o| (&o.plane, o.origin, o.rotor))) {
         Some(a) => a,
         None => return None,
     };
-    let q = plane.drawn_pos();
-    let at = [(origin.0 + q.x as f64) * GU, (origin.1 + q.z as f64) * GU, q.y as f64 * GU];
+    let (seated, at) = seat_in(plane, origin, rotor, place);
     let (dx, dy) = (at[0] - game.cam.x, at[1] - game.cam.y);
     if dx * dx + dy * dy > (SEEN_INSIDE * GU) * (SEEN_INSIDE * GU) {
         return None;
     }
+    Some((seated, at))
+}
+
+// One's own figure at the stick, in the game for one. None: not aboard, it has crashed, or one looks out of his eyes.
+pub fn figure_at_stick(game: &Game) -> Option<(Seated, [f64; 3])> {
+    let f = game.flight.as_ref().filter(|f| f.aboard && !f.plane.crashed() && !f.from_within())?;
+    Some(seat_in(&f.plane, f.origin, f.rotor, 0))
+}
+
+// Who sits at `place` of an aircraft, and where the aircraft is.
+fn seat_in(plane: &Plane, origin: (f64, f64), rotor: bool, place: u8) -> (Seated, [f64; 3]) {
+    let q = plane.drawn_pos();
+    let at = [(origin.0 + q.x as f64) * GU, (origin.1 + q.z as f64) * GU, q.y as f64 * GU];
     // the seat, metres ahead of the centre of gravity, above it and to the right (two and two)
     let row = (place / 2) as f32;
-    let (ahead, up, side) = if rotor { (1.12 - ROW * row, -0.27, 0.4) } else { (-PILOT_EYE.z - ROW * row, an2_eye(place) - 0.75, -PILOT_EYE.x) };
+    let (ahead, up, side) = if rotor { (1.12 - ROW * row, -0.27, 0.4) } else { (-PILOT_EYE.z - ROW * row, an2_eye(place) - if place < 2 { UNDER_CANOPY } else { 0.75 }, -PILOT_EYE.x) };
     let side = if fleetair::on_the_left(if rotor { HELICOPTER } else { PLANE }, place) { -side } else { side };
     let in_space = |ahead: f32, up: f32, side: f32| Vec3::new(ahead, up, side) * ((GU / 100.0) as f32);
     let reach = if place == 0 { 0.4 } else { 0.25 }; // the pilot's hands are out to the stick, another's in his lap
@@ -379,8 +415,8 @@ pub fn figure_aboard(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3
     let (bank, pitch, heading) = plane.bank_pitch_heading();
     let angle = (heading - 0.5 * PI) as f64;
     let clip = if place == 0 { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT };
-    let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch as f64, roll: bank as f64 }, seat: in_space(ahead, up, side), floor: ((up - 0.45) as f64 * GU / 100.0) as f32, aft: false, left: hand(-1.0), right: hand(1.0), lean: -0.1 };
-    Some((seated, at))
+    let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch as f64, roll: bank as f64 }, seat: in_space(ahead, up, side), floor: ((up - 0.45) as f64 * GU / 100.0) as f32, aft: false, left: hand(-1.0), right: hand(1.0), hold: Grasp::Lap, lean: -0.1 };
+    (seated, at)
 }
 
 // The figure of another who has jumped, once a frame in place of all else that moves it: where he is, tipped and turning as far as is
@@ -410,11 +446,11 @@ pub fn diver_down(ch: &mut Character, x: f64, y: f64, yaw: f32) {
 impl Game {
     // The canopies of a shared world that are not one's own, into `b`: over the others who fall, and lying where they came down.
     pub(crate) fn other_canopies(&self, b: &mut Batch) {
-        let (led, f) = match (&self.led, &self.flight) {
-            (Some(l), Some(f)) => (l, f),
+        let (convoy, f) = match (self.convoy(), &self.flight) {
+            (Some(c), Some(f)) => (c, f),
             _ => return,
         };
-        for d in led.convoy.falling.iter() {
+        for d in convoy.falling.iter() {
             if d.open <= 0.0 {
                 continue;
             }

@@ -6,24 +6,29 @@
 // table, KEYS, read between its rows. At 05:36 and 19:30 the light that casts shadows passes from moon to sun and back; its colour is
 // zero there, so that nothing jumps. It goes to the shaders as one uniform block (fangvk's night.glsl), with the lamps near the camera.
 
-use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use worldlib::mats::{MAT_ENAMEL, MAT_LAMP, MAT_LIT};
 use fang::color::Color;
 use fang::host::Input;
 use fang::math::{cos, sin, Vec3, PI};
-use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS};
+use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_STARS};
 use fangvk::mesh::{push_batch, Puff, Vertex};
 use survival::crash;
 use worldlib::cardrive::HALF_LENGTH;
+use worldlib::cars::HarmedCar;
 use worldlib::statuepark_hall;
 use worldlib::survive_fire;
+use worldlib::survive_held::MuzzleFlash;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
+use worldlib::roomlight::{RoomLight, VECS};
 use worldlib::shapes::quad_pts;
 use worldlib::tower;
 
 use crate::heavens;
 use crate::weather::Air;
 
+const _ROOMS_FIT: [u8; VECS] = [0; DAY_ROOM_VECS]; // (does not compile unless the shader's block has the room that roomlight.rs fills)
 const RISE: f32 = 5.75; // the sun comes up and goes down, hours
 const SET: f32 = 19.25;
 const SUN_HIGH: f32 = 42.0; // its height at noon, degrees
@@ -36,7 +41,7 @@ const PORCH_LAMPS: usize = DAY_LAMPS - STREET_LAMPS;
 const STREET_REACH: f32 = 75.0; // and no farther than this from the point the camera looks at, renderer units (3 m)
 const PORCH_REACH: f32 = 36.0;
 const FIRE_FLAMES: usize = 34; // of one fire, drawn as squares (without the richer look),
-const PATCH_FLAMES: usize = 9; // and drawn as flames
+const PATCH_FLAMES: usize = 12; // and drawn as flames
 const FLAME_SEEN: f32 = 60.0; // the park's flame lights and moves this near
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
 const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
@@ -57,7 +62,10 @@ const DARK_AIR: f32 = 0.78;
 const DARK_LEAST: f32 = 0.6; // of a full moon's light on a night without one: with less there is nothing to see beyond the torch
 const USED_EASE: f32 = 0.012; // of the way in a frame, as the eyes get used to the dark
 const USED_MOST: f32 = 2.2;
+const DEEP_EASE: f32 = 0.08; // the same into the bunker
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
+const ROOM_EASE: f32 = 0.04; // the same for the eyes in a dim room by day,
+const ROOM_MOST: f32 = 1.1; // which see so much more there: the windows glare
 const TORCH_BY_DAY: f32 = 0.75;
 const THROUGH_UP: f32 = 0.42; // the player's chest, renderer units
 const THROUGH: f32 = 0.36; // so wide round it what is before it is seen through,
@@ -220,18 +228,27 @@ pub struct Daylight {
     rate: f32, // hours a second of game time (FANG_DAY)
     prev_key: bool,
     label: f32, // seconds the time is still shown
+    deep: f32, // is the eye in the bunker (worldlib's bunker.rs)? 0 to 1: no day gets there
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
+    calm: bool, // no strong flashes (blastdraw.rs)
+    rooms: RoomLight, // by which windows light gets into the rooms near the camera,
+    dim: f32,  // and how used the eyes are to the one it is in,
+    eye: [f64; 3], // where that was
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
     extra: Batch, // the points of light of far lamps and the porch lanterns, made anew each frame
+    pub shots: Vec<MuzzleFlash>, // the flashes of the shots just fired, set before `apply` (shotdraw.rs)
     pub puffs: Vec<Puff>, // the flames and the smoke of the fires, in the richer look; dustdraw.rs draws them with the dust
+    pub blaze: crate::blazedraw::Blaze, // fire that goes from thing to thing
+    trails: Vec<Trail>, // of the cars that smoke
     beacon: Batch, // the radio tower's lamp and the glow round it
     halo: Batch,
     lit: f32,  // how bright that lamp is now
     clock: f64, // the game's seconds where there is no survival to count them: a sum of the frames' times, so a session replays
     verts: Vec<Vertex>,
+    dark: u32, // FANG_DARK, for pictures of rooms: 1 the power is out as in survival, 2 and a torch where the camera is
 }
 
 // FANG_TIME=HH:MM (also HH) as hours.
@@ -264,7 +281,121 @@ fn two(n: u32) -> String {
     t
 }
 
+// Where a smoking car has been in the last seconds: its smoke stays where it was let out, whatever the car does next.
+struct Trail {
+    id: u32,
+    seed: f32,
+    seen: bool,
+    at: Vec<Was>,
+}
+
+#[derive(Clone, Copy)]
+struct Was {
+    t: f64,           // the game's seconds
+    middle: [f64; 3], // the world's units
+    bonnet: [f64; 3],
+    v: [f64; 2],      // units a second
+}
+
+const SMOKE_LASTS: f64 = 1.0 / 0.42; // seconds, one ball of it
+const SMOKE_BALLS: f64 = 30.0; // let out a second by a fast car; a slow one lets out every second of them, one that stands every fourth
+const WAKE: f64 = 0.35; // seconds for which the car's wake still draws a ball along
+
+impl Trail {
+    // How it was at `t`; None: before it began to smoke.
+    fn was(&self, t: f64) -> Option<Was> {
+        let n = self.at.len();
+        if n == 0 || t < self.at[0].t {
+            return None;
+        }
+        let mut i = n - 1;
+        while i > 0 && self.at[i].t > t {
+            i -= 1;
+        }
+        let a = self.at[i];
+        if i + 1 >= n {
+            return Some(a);
+        }
+        let b = self.at[i + 1];
+        let s = ((t - a.t) / (b.t - a.t).max(1.0e-6)).min(1.0);
+        let mix = |p: [f64; 3], q: [f64; 3]| [p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, p[2] + (q[2] - p[2]) * s];
+        Some(Was { t: t, middle: mix(a.middle, b.middle), bonnet: mix(a.bonnet, b.bonnet), v: b.v })
+    }
+}
+
 impl Daylight {
+    // The trail of the car `w`, with where it is now.
+    fn trail_of(&mut self, w: &HarmedCar, now: f64) -> usize {
+        let (ax, ay) = (cos(w.angle as f32) as f64, sin(w.angle as f32) as f64);
+        let ahead = HALF_LENGTH - 24.0;
+        let is = Was { t: now, middle: [w.x, w.y, w.z], bonnet: [w.x + ax * ahead, w.y + ay * ahead, w.z + 36.0], v: [ax * w.speed, ay * w.speed] };
+        let close = |t: &Trail| t.at.last().map_or(false, |q| (q.middle[0] - w.x).abs() + (q.middle[1] - w.y).abs() < 60.0);
+        // (one that has been got out of has another number, and the same smoke)
+        let k = match self.trails.iter().position(|t| t.id == w.id && close(t)).or_else(|| self.trails.iter().position(|t| !t.seen && close(t))) {
+            Some(k) => k,
+            None => {
+                self.trails.push(Trail { id: w.id, seed: (w.x.abs() % 503.0) as f32 + (w.y.abs() % 251.0) as f32, seen: true, at: Vec::new() });
+                self.trails.len() - 1
+            }
+        };
+        let t = &mut self.trails[k];
+        t.id = w.id;
+        t.seen = true;
+        if t.at.last().map_or(false, |q| q.t > now) {
+            t.at.clear();
+        }
+        if t.at.last().map_or(true, |q| q.t < now) {
+            t.at.push(is);
+        }
+        while t.at.len() > 2 && t.at[1].t < now - SMOKE_LASTS - 0.1 {
+            t.at.remove(0);
+        }
+        k
+    }
+
+    // The smoke of the car with trail `n`: balls that climb `high` from where the car was when it let them out, and grow and fade there. From a fast
+    // car they come closer together, are thinner, stream over its roof and climb less. `fire`: it burns, all of it.
+    fn plume(&mut self, n: usize, game: &Game, camera_at: Vec3, now: f64, fire: bool, high: f32, wide: f32, thick: f32, col: Color) {
+        let trail = &self.trails[n];
+        let (wx, wz) = wind_xz(game);
+        let last = (now * SMOKE_BALLS).floor();
+        let count = (SMOKE_LASTS * SMOKE_BALLS) as usize;
+        for back in 0..count {
+            let j = last - back as f64;
+            let born = j / SMOKE_BALLS;
+            let was = match trail.was(born) {
+                Some(w) => w,
+                None => break,
+            };
+            let pace = ((was.v[0] * was.v[0] + was.v[1] * was.v[1]).sqrt() * 0.01) as f32; // renderer units a second
+            let every = if pace > 2.4 { 1 } else if pace > 0.8 { 2 } else { 4 };
+            if (j as i64).rem_euclid(every) != 0 {
+                continue;
+            }
+            let age = now - born;
+            let part = (age / SMOKE_LASTS) as f32;
+            if part >= 1.0 {
+                break;
+            }
+            let own = trail.seed + (j as i64).rem_euclid(997) as f32 * 17.0;
+            let from = if fire { was.middle } else { was.bonnet };
+            let fast = (pace / 4.0).min(1.0);
+            let drawn = 0.4 * WAKE * age / (age + WAKE); // seconds of its way that it still goes along
+            let base = Vec3::new(((from[0] + was.v[0] * drawn - game.ox) * 0.01) as f32, (from[2] * 0.01) as f32 + if fire { 0.7 } else { 0.0 }, ((from[1] + was.v[1] * drawn - game.oy) * 0.01) as f32);
+            let climbs = high * (1.0 - 0.55 * fast);
+            let lean = part * part * climbs * 0.45;
+            let over = if fire { 0.0 } else { 0.34 * fast * (age as f32 * 7.0).min(1.0) };
+            let p = base + Vec3::new(wx * lean + 0.35 * wide * sin(own + part * 1.4), part * climbs + over, wz * lean + 0.35 * wide * cos(own * 1.7 + part * 1.1));
+            // (who drives looks along the whole trail, and it must not hide the car: it is thin there, and thinner the nearer it comes)
+            let d = p - camera_at;
+            let far = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+            let clear = 1.0 - fast * (1.0 - ((far - 1.0) / 4.5).max(0.0).min(1.0));
+            let much = thick * (1.0 - 0.55 * fast) * clear * (part * 5.0).min(1.0) * (1.0 - part);
+            let ember = if fire { 0.55 * (1.0 - part * 2.0).max(0.0) } else { 0.0 };
+            self.puffs.push(Puff::hot_smoke(p, wide * (0.55 + (1.0 + 0.5 * fast) * part), col, much, own, part, base.y - 10.0, ember));
+        }
+    }
+
     pub fn new(look: bool) -> Daylight {
         let mut d = Daylight {
             on: false,
@@ -275,18 +406,25 @@ impl Daylight {
             rate: 0.0,
             prev_key: false,
             label: 0.0,
+            deep: 0.0,
             inside: 0.0,
             used: 0.0,
+            calm: crate::blastdraw::calm(),
+            rooms: RoomLight::new(),
+            dim: 0.0,
+            eye: [1.0e9; 3],
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
             extra: Batch::new(),
-            puffs: Vec::new(),
+            shots: Vec::new(), puffs: Vec::new(), blaze: crate::blazedraw::Blaze::new(),
+            trails: Vec::new(),
             beacon: Batch::new(),
             halo: Batch::new(),
             lit: 0.0,
             clock: 0.0,
             verts: Vec::new(),
+            dark: std::env::var("FANG_DARK").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0),
         };
         let time = std::env::var("FANG_TIME").ok();
         let day = std::env::var("FANG_DAY").ok();
@@ -430,15 +568,37 @@ impl Daylight {
     pub fn apply(&mut self, gpu: &mut Gpu, game: &Game, camera_at: Vec3, forward: Vec3, env: &mut Environment) -> Result<(), String> {
         self.puffs.clear();
         if !self.on {
+            // the plain look has no light of the hour, but what burns is to be seen in it too: small flames and the sparks
+            self.extra = Batch::new();
+            self.blaze.frame(game, camera_at);
+            self.blaze.points(game, camera_at, false, &mut self.extra);
             return gpu.look_day(None);
         }
         let h = self.hours;
-        let mut k = self.light(h, if game.survival.is_some() { DARK_LEAST } else { 0.0 });
+        // (a scene's `lights on`: as before it all happened)
+        let dark = (game.survival.is_some() || self.dark > 0) && !game.stage.as_ref().map_or(false, |s| s.scene.lights);
+        let mut k = self.light(h, if dark { DARK_LEAST } else { 0.0 });
         let clear = match &self.air {
             Some(a) => a.disc(),
             None => 1.0,
         };
-        if game.survival.is_some() {
+        let below = game.world.under(camera_at.x as f64 * 100.0 + game.ox, camera_at.z as f64 * 100.0 + game.oy, camera_at.y as f64 * 100.0);
+        self.deep += ((if below { 1.0 } else { 0.0 }) - self.deep) * DEEP_EASE;
+        if self.deep < 0.004 {
+            self.deep = 0.0;
+        }
+        if self.deep > 0.0 {
+            // the hour is one of the night there, and nothing comes from the sky
+            let dark = self.light(1.0, DARK_LEAST);
+            for i in 1..k.len() {
+                k[i] += (dark[i] - k[i]) * self.deep;
+            }
+            for i in 1..5 {
+                k[i] *= 1.0 - self.deep;
+            }
+            k[27] *= 1.0 - self.deep;
+        }
+        if dark {
             // the power is out and nobody is at home: the moon is all there is
             let night = k[24];
             for i in 1..4 {
@@ -465,7 +625,7 @@ impl Daylight {
             k[23] *= 1.0 + USED_MOST * self.used;
         }
         let (exposure, night, stars, lamps, windows) = (k[23], k[24], k[25], k[26], k[27]);
-        let street = if game.survival.is_some() { 0.0 } else { lamps };
+        let street = if dark { 0.0 } else { lamps };
         for i in 0..self.block.len() {
             self.block[i] = 0.0;
         }
@@ -519,6 +679,24 @@ impl Daylight {
                 }
             }
         }
+        // the rooms of the houses near the camera, and the eyes that get used to them
+        let key = light_direction(h, phase.behind);
+        let eye = [camera_at.x as f64 * 100.0 + game.ox, camera_at.z as f64 * 100.0 + game.oy, camera_at.y as f64 * 100.0];
+        self.rooms.gather(&game.world, eye, game.ox, game.oy, [key.x as f64, key.y as f64, key.z as f64], &mut self.block[DAY_ROOMS * 4..(DAY_ROOMS + DAY_ROOM_VECS) * 4]);
+        let dim = if self.rooms.inside >= 0.0 { 1.0 - smooth(0.05, 0.90, self.rooms.inside as f32) } else { 0.0 };
+        // (somebody who is somewhere else at once has been there a while)
+        let far = (eye[0] - self.eye[0]).abs() + (eye[1] - self.eye[1]).abs() + (eye[2] - self.eye[2]).abs() > 300.0;
+        self.eye = eye;
+        self.dim += (dim - self.dim) * if far { 1.0 } else { ROOM_EASE };
+        let exposure = exposure * (1.0 + ROOM_MOST * self.dim * (1.0 - night));
+        self.block[15] = exposure;
+        if self.dark == 2 && game.survival.is_none() {
+            let from = camera_at + forward * TORCH_AHEAD;
+            let torch = [from.x, from.y, from.z, lamps.max(TORCH_BY_DAY), forward.x, forward.y, forward.z, 0.0];
+            for i in 0..8 {
+                self.block[36 + i] = torch[i];
+            }
+        }
         if let Some(s) = &game.survival {
             // it shines in the dark, and by day in a house
             let goal = if s.player.indoors { 1.0 } else { 0.0 };
@@ -562,9 +740,18 @@ impl Daylight {
         self.extra = Batch::new();
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
+        self.blaze.frame(game, camera_at);
+        let count = self.blaze.lamps(game, camera_at, &mut self.block, count, night, self.calm);
+        if gpu.look_on() {
+            self.blaze.puffs(game, night, &mut self.puffs);
+        }
+        self.blaze.points(game, camera_at, gpu.look_on(), &mut self.extra);
         let count = self.fires(game, camera_at, count, gpu.look_on());
         let count = self.wrecks(game, camera_at, night, count, gpu.look_on());
-        let count = self.park_flame(game, camera_at, count);
+        let count = self.park_flame(game, camera_at, count, gpu.look_on());
+        let count = crate::blastdraw::lamps(game, &mut self.block, count, self.calm);
+        let count = crate::shotdraw::lamps(game, &self.shots, &mut self.block, count, if self.calm { 0.0 } else { night });
+        let count = self.bunker(game, camera_at, count);
         self.eyes(game, camera_at, night);
         self.tower(game, camera_at);
         self.block[35] = count as f32;
@@ -690,27 +877,30 @@ impl Daylight {
         };
         let mut n = n;
         let t = s.seconds as f32;
+        let wind = wind_xz(game);
+        let (wx, wz) = (wind.0 * 0.75, wind.1 * 0.75);
         for f in s.fires.burning.iter() {
             let much = f.strength() as f32;
             let foot = Vec3::new(((f.x - game.ox) * 0.01) as f32, (f.z * 0.01) as f32, ((f.y - game.oy) * 0.01) as f32);
             let seed = (f.x.abs() % 503.0) as f32 + (f.y.abs() % 251.0) as f32;
-            let many = if soft { PATCH_FLAMES } else { FIRE_FLAMES };
+            let many = (if soft { PATCH_FLAMES } else { FIRE_FLAMES } as f64 * (f.wide / survive_fire::WIDE).max(0.5).min(1.6)) as usize;
             for k in 0..many {
                 // spread evenly over the round patch
-                let far = ((k as f32 + 0.5) / many as f32).sqrt() * (survive_fire::WIDE as f32) * 0.0095 * much;
+                let far = ((k as f32 + 0.5) / many as f32).sqrt() * (f.wide as f32) * 0.0095 * much;
                 let turn = k as f32 * 2.39996;
                 let high = 0.62 - 0.30 * (far / 0.95);
                 let at = foot + Vec3::new(cos(turn) * far, 0.0, sin(turn) * far);
                 if soft {
                     // no two as high
                     let own = 0.75 + 0.6 * ((k * 4 % PATCH_FLAMES) as f32 / PATCH_FLAMES as f32);
-                    self.puffs.push(Puff::flame(at, 0.13 + 0.12 * high * much, high * own * much, much, seed + k as f32 * 37.3));
+                    self.puffs.push(Puff::flame_wind(at, 0.13 + 0.12 * high * much, high * own * much, much, seed + k as f32 * 37.3, wx, wz));
                 } else {
                     self.flame(eye, at, t, k, high * much, 0.062 * much);
                 }
             }
             if soft {
-                self.smoke(foot + Vec3::new(0.0, 0.45 * much, 0.0), t, seed, 7, 2.1, 0.55 * much, 0.5 * much, Color::rgb(58, 52, 48));
+                self.smoke(foot + Vec3::new(0.0, 0.45 * much, 0.0), t, seed, 10, 2.2, 0.55 * much, 0.52 * much, Color::rgb(52, 46, 42), wind, 0.55 * much);
+                self.embers(eye, foot + Vec3::new(0.0, 0.18 * much, 0.0), t, seed, 10, 0.45 * much, 1.9 * much, wind);
             }
             n = self.glow(n, foot + Vec3::new(0.0, 0.55, 0.0), much * (0.85 + 0.15 * sin(t * 19.0)));
         }
@@ -721,19 +911,33 @@ impl Daylight {
             let foot = Vec3::new(((p.x - game.ox) * 0.01) as f32, (p.z * 0.01) as f32, ((p.y - game.oy) * 0.01) as f32);
             if p.kind == survival::craft::PROP_CAMPFIRE {
                 let seed = (p.x.abs() % 503.0) as f32 + (p.y.abs() % 251.0) as f32;
-                for k in 0..(if soft { 4usize } else { 6 }) {
+                for k in 0..(if soft { 6usize } else { 6 }) {
                     let turn = k as f32 * 2.39996;
-                    let wide = if k == 0 { 0.0 } else { 0.06 };
+                    let wide = if k == 0 { 0.0 } else { 0.055 + 0.02 * (k % 2) as f32 };
                     let at = foot + Vec3::new(cos(turn) * wide, 0.04, sin(turn) * wide);
                     if soft {
-                        let high = if k == 0 { 0.34 } else { 0.17 + 0.03 * k as f32 };
-                        self.puffs.push(Puff::flame(at, if k == 0 { 0.085 } else { 0.055 }, high, 1.0, seed + k as f32 * 37.3));
+                        let (half, high) = if k == 0 { (0.095, 0.36) } else { (0.052 + 0.01 * (k % 3) as f32, 0.16 + 0.04 * (k % 4) as f32) };
+                        self.puffs.push(Puff::flame_wind(at, half, high, 1.0, seed + k as f32 * 37.3, wx * 0.75, wz * 0.75));
                     } else {
                         self.flame(eye, at, t * 0.85, k, 0.24, 0.042);
                     }
                 }
                 if soft {
-                    self.smoke(foot + Vec3::new(0.0, 0.34, 0.0), t * 0.7, seed, 6, 1.1, 0.14, 0.42, Color::rgb(104, 98, 92));
+                    // glowing coals nestled in the fire pit
+                    for k in 0..7usize {
+                        let turn = k as f32 * 2.39996 + seed;
+                        let r = 0.02 + 0.09 * ((k as f32 + 0.5) / 7.0).sqrt();
+                        let at = foot + Vec3::new(cos(turn) * r, 0.02 + 0.02 * ((k % 2) as f32), sin(turn) * r);
+                        let to = at - eye;
+                        let far = to.length_sq().sqrt();
+                        if far > 0.15 && far < 80.0 {
+                            let pulse = 0.5 + 0.5 * sin(t * (2.6 + 0.7 * k as f32) + seed);
+                            let col = Color::rgb(255, (72.0 + 96.0 * pulse) as u8, (14.0 + 28.0 * pulse) as u8);
+                            point(&mut self.extra, at, to * (1.0 / far), 0.012 + 0.008 * pulse, col);
+                        }
+                    }
+                    self.smoke(foot + Vec3::new(0.0, 0.36, 0.0), t * 0.7, seed, 10, 1.35, 0.16, 0.38, Color::rgb(138, 134, 128), wind, 0.42);
+                    self.embers(eye, foot + Vec3::new(0.0, 0.10, 0.0), t, seed, 10, 0.12, 1.15, wind);
                 }
                 n = self.glow(n, foot + Vec3::new(0.0, 0.36, 0.0), 0.72 + 0.10 * sin(t * 11.0));
             } else if p.kind == survival::craft::PROP_WORK_LIGHT && n < DAY_LAMPS {
@@ -764,17 +968,45 @@ impl Daylight {
                     let flat = (to.x * to.x + to.z * to.z).sqrt().max(0.001);
                     let at = if front { at + Vec3::new(to.x / flat, 0.0, to.z / flat) * 0.16 } else { at };
                     let (half, high) = if front { (0.05, 0.15 + 0.04 * (k % 4) as f32) } else { (0.075 + 0.01 * (k % 3) as f32, 0.24 + 0.05 * (k % 4) as f32) };
-                    self.puffs.push(Puff::flame(at, half, high, 0.95, (z.id % 97) as f32 * 11.0 + k as f32 * 37.3));
+                    self.puffs.push(Puff::flame_wind(at, half, high, 0.95, (z.id % 97) as f32 * 11.0 + k as f32 * 37.3, wx, wz));
                 } else {
                     self.flame(eye, at, t + z.id as f32, k, 0.26, 0.036);
                 }
             }
             if soft {
-                self.smoke(foot + Vec3::new(0.0, 0.7 * tall * fall, 0.0), t, (z.id % 97) as f32 * 11.0, 5, 1.0, 0.22, 0.4, Color::rgb(58, 52, 48));
+                let zseed = (z.id % 97) as f32 * 11.0;
+                self.smoke(foot + Vec3::new(0.0, 0.7 * tall * fall, 0.0), t, zseed, 7, 1.15, 0.22, 0.42, Color::rgb(52, 46, 42), wind, 0.35);
+                self.embers(eye, foot + Vec3::new(0.0, 0.35 * tall * fall, 0.0), t, zseed, 4, 0.14, 0.9, wind);
             }
             if n < FIRE_LAMPS {
                 n = self.glow(n, foot + Vec3::new(0.0, 0.5 * tall, 0.0), 0.45);
             }
+        }
+        n
+    }
+
+    // The bunker's lamps, which still burn: those of the storey the eye is on, and from the hut the one at the foot of the ladder.
+    fn bunker(&mut self, game: &Game, eye: Vec3, n: usize) -> usize {
+        let d = match &game.world.deep {
+            Some(d) if game.world.houses => *d,
+            _ => return n,
+        };
+        let open = self.deep > 0.0 || game.world.hatch_open();
+        let mut n = n;
+        for l in worldlib::bunker::lamps() {
+            let p = d.lamp(&l);
+            let at = Vec3::new(((p[0] - game.ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - game.oy) * 0.01) as f32);
+            let to = at - eye;
+            // (walls and floors do not stop them: none is let through a floor)
+            if n >= DAY_LAMPS || to.length_sq() > 81.0 || to.y > 0.95 || to.y < if l.entry && open { -4.0 } else { -0.3 } {
+                continue;
+            }
+            let o = (DAY_HEAD + n) * 4;
+            self.block[o] = at.x;
+            self.block[o + 1] = at.y;
+            self.block[o + 2] = at.z;
+            self.block[o + 3] = if l.red { -4.0 - 0.55 } else { -2.0 - 0.85 }; // (night_scene.glsl)
+            n += 1;
         }
         n
     }
@@ -789,20 +1021,24 @@ impl Daylight {
         let list = cars.harmed((eye.x as f64) * 100.0 + game.ox, (eye.z as f64) * 100.0 + game.oy, SMOKE_SEEN);
         let mut n = n;
         let t = game.seconds as f32;
+        let wind = wind_xz(game);
+        let (wx, wz) = (wind.0 * 0.75, wind.1 * 0.75);
+        for q in self.trails.iter_mut() {
+            q.seen = false;
+        }
         for w in list.iter().filter(|w| w.whole < crash::SMOKES && w.dead < crash::BURNS + SHELL_SMOKES).take(SMOKERS) {
             let (dx, dy) = (cos(w.angle as f32), sin(w.angle as f32));
             let ahead = Vec3::new(dx, 0.0, dy);
             let side = Vec3::new(-dy, 0.0, dx);
             let middle = Vec3::new(((w.x - game.ox) * 0.01) as f32, (w.z * 0.01) as f32, ((w.y - game.oy) * 0.01) as f32);
             let bonnet = middle + ahead * (((HALF_LENGTH - 24.0) * 0.01) as f32) + Vec3::new(0.0, 0.36, 0.0);
-            // (what a moving one lets out stays behind it)
-            let trail = ahead * ((w.speed * 0.01) as f32);
+            let trail = self.trail_of(w, game.seconds);
             let seed = (w.x.abs() % 503.0) as f32 + (w.y.abs() % 251.0) as f32;
             if w.dead < 0.0 {
                 if soft && w.whole >= crash::SMOULDERS {
-                    self.trailed(bonnet, t, seed, 14, 1.4, 0.24, 0.42, Color::rgb(132, 130, 128), trail);
+                    self.plume(trail, game, eye, game.seconds, false, 1.4, 0.24, 0.42, Color::rgb(132, 130, 128));
                 } else if soft {
-                    self.trailed(bonnet, t, seed, 18, 2.4, 0.40, 0.62, Color::rgb(34, 31, 29), trail);
+                    self.plume(trail, game, eye, game.seconds, false, 2.4, 0.40, 0.62, Color::rgb(34, 31, 29));
                 }
             } else if w.dead < crash::BURNS {
                 let much = ((w.dead as f32) * 0.7 + 0.3).min(1.0).min((crash::BURNS - w.dead) as f32 * 0.25 + 0.35);
@@ -816,26 +1052,28 @@ impl Daylight {
                     };
                     if soft {
                         let high = 0.34 + 0.05 * ((k * 3) % 4) as f32;
-                        self.puffs.push(Puff::flame(at, 0.12, high * much, much, seed + k as f32 * 37.3));
+                        self.puffs.push(Puff::flame_wind(at, 0.12, high * much, much, seed + k as f32 * 37.3, wx, wz));
                     } else {
                         self.flame(eye, at, t, k, 0.36 * much, 0.055 * much);
                     }
                 }
                 if soft {
-                    self.trailed(middle + Vec3::new(0.0, 0.7, 0.0), t, seed, 22, 4.4, 0.62, 0.62 * much, Color::rgb(28, 25, 23), trail);
+                    self.plume(trail, game, eye, game.seconds, true, 4.4, 0.62, 0.62 * much, Color::rgb(28, 25, 23));
+                    self.embers(eye, middle + Vec3::new(0.0, 0.55, 0.0), t, seed, 12, 0.55, 2.2 * much, wind);
                 }
                 n = if n < FIRE_LAMPS { self.glow(n, middle + Vec3::new(0.0, 0.9, 0.0), much * (0.6 + 0.07 * sin(t * 17.0)) * (0.25 + 0.75 * night)) } else { n };
             } else if soft {
                 let left = 1.0 - ((w.dead - crash::BURNS) / SHELL_SMOKES) as f32;
-                self.trailed(middle + Vec3::new(0.0, 0.45, 0.0), t * 0.7, seed, 6, 1.4, 0.22, 0.4 * left, Color::rgb(96, 92, 90), trail);
+                self.smoke(middle + Vec3::new(0.0, 0.45, 0.0), t * 0.7, seed, 8, 1.5, 0.22, 0.4 * left, Color::rgb(96, 92, 90), wind, 0.12 * left);
             }
         }
+        self.trails.retain(|q| q.seen);
         n
     }
 
     // The flame in the hall of the park (worldlib's statuepark_hall.rs): it burns day and night, with tongues that move and a light that
     // flickers softly. Slow on purpose: flashes harm some people.
-    fn park_flame(&mut self, game: &Game, eye: Vec3, n: usize) -> usize {
+    fn park_flame(&mut self, game: &Game, eye: Vec3, n: usize, soft: bool) -> usize {
         let park = match game.world.cache.laid(&game.world.seed) {
             Some(net) if net.civic => match &net.places.park {
                 Some(p) => p,
@@ -850,31 +1088,77 @@ impl Daylight {
             return n;
         }
         let t = game.seconds as f32;
-        for k in 0..7usize {
-            let turn = k as f32 * 2.39996;
-            let wide = if k == 0 { 0.0 } else { 0.06 };
-            self.flame(eye, foot + Vec3::new(cos(turn) * wide, 0.0, sin(turn) * wide), t * 0.45, k, if k == 0 { 0.42 } else { 0.28 }, 0.05);
+        if soft {
+            for k in 0..5usize {
+                let turn = k as f32 * 2.39996;
+                let wide = if k == 0 { 0.0 } else { 0.05 };
+                let at = foot + Vec3::new(cos(turn) * wide, 0.0, sin(turn) * wide);
+                let (half, high) = if k == 0 { (0.095, 0.42) } else { (0.055, 0.24 + 0.04 * (k % 3) as f32) };
+                self.puffs.push(Puff::flame_wind(at, half, high, 0.92, 311.0 + k as f32 * 37.3, 0.0, 0.0));
+            }
+            let far = to.length_sq().sqrt().max(0.1);
+            point(&mut self.extra, foot + Vec3::new(0.0, 0.04, 0.0), to * (-1.0 / far), 0.045, Color::rgb(255, 130, 42));
+        } else {
+            for k in 0..7usize {
+                let turn = k as f32 * 2.39996;
+                let wide = if k == 0 { 0.0 } else { 0.06 };
+                self.flame(eye, foot + Vec3::new(cos(turn) * wide, 0.0, sin(turn) * wide), t * 0.45, k, if k == 0 { 0.42 } else { 0.28 }, 0.05);
+            }
         }
         self.glow(n, foot + Vec3::new(0.0, 0.35, 0.0), 0.8 + 0.05 * sin(t * 2.3) + 0.03 * sin(t * 3.7))
     }
 
-    // Smoke over a fire: `many` balls that climb `high` from `at` one after the other, grow and fade, each new one of a shape of its own.
-    fn smoke(&mut self, at: Vec3, t: f32, seed: f32, many: usize, high: f32, wide: f32, thick: f32, col: Color) {
-        self.trailed(at, t, seed, many, high, wide, thick, col, Vec3::ZERO);
-    }
-
-    // The same from a source that moves at `speed`: every ball stays where it was let out.
-    fn trailed(&mut self, at: Vec3, t: f32, seed: f32, many: usize, high: f32, wide: f32, thick: f32, col: Color, speed: Vec3) {
+    // Smoke over a fire: `many` balls that climb `high` from `at` one after the other, grow and fade, drifting with `wind`.
+    fn smoke(&mut self, at: Vec3, t: f32, seed: f32, many: usize, high: f32, wide: f32, thick: f32, col: Color, wind: (f32, f32), ember: f32) {
         for k in 0..many {
             let part = t * 0.42 + k as f32 / many as f32;
             let round = part.floor();
             let part = part - round;
             let own = seed + k as f32 * 17.0 + (round % 64.0) * 5.3;
-            // it leans off as it climbs
-            let lean = part * part * high * 0.3;
-            let p = at + Vec3::new(lean + 0.35 * wide * sin(own), part * high, lean * 0.5 + 0.35 * wide * cos(own * 1.7)) - speed * (part / 0.42);
+            let lean = part * part * high * 0.55;
+            let p = at + Vec3::new(wind.0 * lean + 0.32 * wide * sin(own + part * 1.4), part * high, wind.1 * lean + 0.32 * wide * cos(own * 1.7 + part * 1.1));
             let much = thick * (part * 5.0).min(1.0) * (1.0 - part);
-            self.puffs.push(Puff::cloud(p, wide * (0.55 + 1.0 * part), col, much, own, part, at.y - 10.0));
+            let hot = ember * (1.0 - part * 1.9).max(0.0);
+            self.puffs.push(Puff::hot_smoke(p, wide * (0.55 + 1.0 * part), col, much, own, part, at.y - 10.0, hot));
+        }
+    }
+
+    // Rising glowing ember streaks drifting with the wind above a fire.
+    fn embers(&mut self, eye: Vec3, at: Vec3, t: f32, seed: f32, many: usize, spread: f32, high: f32, wind: (f32, f32)) {
+        let to_fire = at - eye;
+        let far_fire = to_fire.length_sq().sqrt();
+        if far_fire > 90.0 {
+            return;
+        }
+        for k in 0..many {
+            let fk = k as f32;
+            let rate = 0.45 + 0.28 * ((k * 7 % many.max(1)) as f32 / many.max(1) as f32);
+            let phase = t * rate + seed * 0.13 + fk * 0.37;
+            let round = phase.floor();
+            let part = phase - round;
+            if part > 0.88 {
+                continue;
+            }
+            let own = seed + fk * 19.3 + (round % 64.0) * 7.1;
+            let ang = own * 2.39996;
+            let r = spread * (((k * 3 + 1) as f32 / (many.max(1) * 3) as f32)).sqrt();
+            let pos = |p: f32| {
+                let swirl = 0.16 * p;
+                let lean = p * p * high * 0.55;
+                at + Vec3::new(
+                    cos(ang) * r + wind.0 * lean + swirl * sin(own + p * 8.5),
+                    p * high * (1.2 - 0.2 * p),
+                    sin(ang) * r + wind.1 * lean + swirl * cos(own * 1.3 + p * 7.3),
+                )
+            };
+            let head = pos(part);
+            let tail = pos((part - 0.045).max(0.0));
+            let far = (head - eye).length_sq().sqrt();
+            if far > 0.15 && far < 90.0 {
+                let heat = (1.0 - part * part).max(0.0);
+                let col = Color::rgb((210.0 + 45.0 * heat) as u8, (64.0 + 166.0 * heat * heat) as u8, (14.0 + 110.0 * heat * heat * heat) as u8);
+                streak(&mut self.extra, head, tail, eye, (0.008 + 0.008 * heat).max(far * 0.0007), col);
+            }
         }
     }
 
@@ -996,7 +1280,8 @@ impl Daylight {
             push_batch(&self.halo, &mut self.verts);
             gpu.draw_beacon(&self.verts, (46.0 * self.lit) as u8);
         }
-        if !self.on || self.extra.triangle_count() == 0 {
+        // (with no hour's light there is nothing in `extra` but a fire's)
+        if self.extra.triangle_count() == 0 {
             return;
         }
         self.verts.clear();
@@ -1005,8 +1290,27 @@ impl Daylight {
     }
 }
 
+// Horizontal wind direction and strength (0..1) in renderer space (x, z).
+fn wind_xz(game: &Game) -> (f32, f32) {
+    if let Some(s) = &game.skies {
+        let a = s.wind.dir as f32;
+        let k = (0.08 + 0.85 * s.blow as f32).min(1.0);
+        return (cos(a) * k, sin(a) * k);
+    }
+    if let Some(s) = &game.survival {
+        let wx = (s.wind[0] / worldlib::survive_rounds::WIND_FULL) as f32;
+        let wz = (s.wind[1] / worldlib::survive_rounds::WIND_FULL) as f32;
+        let len = (wx * wx + wz * wz).sqrt();
+        if len > 1.0 {
+            return (wx / len, wz / len);
+        }
+        return (wx, wz);
+    }
+    (0.15, 0.08)
+}
+
 // A small diamond facing the eye (`look` is from the eye to it).
-fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32, col: Color) {
+pub(crate) fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32, col: Color) {
     let side = look.cross(Vec3::new(0.0, 1.0, 0.0));
     let side = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
     let up = side.cross(look);
@@ -1015,6 +1319,20 @@ fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32, col: Color) {
     // and a second one across it, so that it is nearly round
     let (s, u) = (side * (half * 0.707), up * (half * 0.707));
     quad_pts(b, at - s - u, at + s - u, at + s + u, at - s + u, at + look, col);
+}
+
+// A camera-facing tapered streak from `tail` (narrow) to `head` (wide), for fast glowing embers and sparks.
+pub(crate) fn streak(b: &mut Batch, head: Vec3, tail: Vec3, eye: Vec3, half: f32, col: Color) {
+    let to = head - eye;
+    let side = (head - tail).cross(to);
+    if side.length_sq() < 1.0e-12 {
+        let far = to.length_sq().sqrt().max(0.1);
+        point(b, head, to * (1.0 / far), half, col);
+        return;
+    }
+    let side = side.normalized() * half;
+    b.mat = MAT_LAMP | MAT_LIT;
+    quad_pts(b, tail - side * 0.25, head - side, head + side, tail + side * 0.25, head + to, col);
 }
 
 // A porch lantern: a pane of glass with a dark cap, about 12 cm across.

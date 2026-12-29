@@ -224,7 +224,7 @@ fn full(t: &mut Tally) {
     let mut scratch = Vec::new();
     let mut open = None;
     for k in 0..240 {
-        let (turn, far) = (k as f32 * 0.105, 2800.0 + 300.0 * (k / 60) as f64);
+        let (turn, far) = (k as f32 * 0.105, 3300.0 + 150.0 * (k / 60) as f64);
         let (x, y) = (g.ch.x + cos(turn) as f64 * far, g.ch.y + sin(turn) as f64 * far);
         let z = g.world.footing(x, y);
         let clear = |up: f64, near: &mut Vec<Obstacle>| g.world.sight_blocked([g.ch.x, g.ch.y, g.ch.z + 70.0], [x, y, z + up], near).is_none();

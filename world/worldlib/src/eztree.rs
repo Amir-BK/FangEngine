@@ -4,7 +4,7 @@
 // towards the sky, and its children are placed stratified along it. Added here: a branch stops at the outline its variant's crown is
 // to have, so that no bare stick pokes out of the leaves. Pure: no clock, the same result on every run.
 
-use fang::batch::{MAT_BARK, MAT_LEAF};
+use crate::mats::{MAT_BARK, MAT_LEAF};
 use fang::math::{atan2, cos, sin, Vec3, PI, TWO_PI};
 
 // The trees of an East European forest in summer. Each has to be itself by its silhouette alone, from 50 m away.

@@ -3,7 +3,8 @@
 //
 // The mesh is in the renderer's units about the car's middle: x forward, y up, z to the side.
 
-use fang::batch::{MAT_CARPAINT, MAT_LIT, MAT_PLAIN, MAT_TAILLAMP};
+use fang::batch::MAT_PLAIN;
+use crate::mats::{MAT_CARPAINT, MAT_LIT, MAT_TAILLAMP};
 use fang::color::Color;
 use fang::math::{sin, Vec3, PI};
 use fang::skin::SkinMesh;

@@ -5,11 +5,13 @@ use survival::camp;
 use survival::crash;
 use survival::needs::End;
 
-use crate::cars::Cars;
+use crate::cars::{Cars, Ripe};
 use crate::crashing::{Knock, Target};
 use crate::survive::{Blow, EventKind, Survival};
 use crate::survive_harm::{By, Harmed};
 use crate::world::World;
+
+const TANK: f64 = 20.0; // how high in a car its tank is
 
 impl Survival {
     // The crafted things that a car could run into, with their kinds and what is left of them.
@@ -64,10 +66,36 @@ impl Survival {
         self.crash_step(world, cars);
     }
 
+    // Cars that have burned long enough go up, where the mode has that, and are black shells from then on. Who still sits in one does not live.
+    pub(crate) fn tanks_go_up(&mut self, world: &mut World, cars: &mut Cars) {
+        if cars.ripe.is_empty() {
+            return;
+        }
+        let ripe: Vec<Ripe> = cars.ripe.drain(..).collect();
+        if !self.mode.tanks {
+            return;
+        }
+        for r in ripe.iter() {
+            let at = match cars.driven {
+                Some(d) if r.driven => [d.state.x, d.state.y, d.z],
+                _ => r.at,
+            };
+            cars.goes_up(world, r);
+            self.tank_goes_up(world, [at[0], at[1], at[2] + TANK], r.by);
+            if r.driven && cars.driven.is_some() {
+                self.car_hurts(Blow::Blast, 1000.0, (at[0], at[1], at[2]), true);
+            }
+        }
+    }
+
     // What the car did in its step (cars.struck): the things are broken, and the walls it has broken fall. Walls last, for what hangs on
-    // them falls with them, and forts and blocks from the last to the first, so that the numbers of the others stay.
+    // them falls with them, and forts from the last to the first, so that the numbers of the others stay.
     fn crash_step(&mut self, world: &mut World, cars: &Cars) {
-        if cars.struck.is_empty() {
+        self.knocked(world, &cars.struck);
+    }
+
+    pub(crate) fn knocked(&mut self, world: &mut World, struck: &Vec<Knock>) {
+        if struck.is_empty() {
             return;
         }
         let rank = |k: &Knock| match k.what {
@@ -76,8 +104,10 @@ impl Survival {
             Target::Wall(_) => 0,
             _ => 3000000,
         };
-        let mut list = cars.struck.clone();
+        let mut list = struck.clone();
         list.sort_by(|a, b| rank(b).cmp(&rank(a)));
+        // (a piece of a house may bring down others, so each is looked up again by where it stood)
+        let places: Vec<[f64; 3]> = world.blocks.list.iter().map(|b| [b.x, b.y, b.z]).collect();
         for k in list.iter() {
             match k.what {
                 Target::Door(d) => {
@@ -87,7 +117,10 @@ impl Survival {
                     self.harm(world, Harmed::Fort(i), k.part.min(1.0), By::Car);
                 }
                 Target::Block(i) => {
-                    self.harm(world, Harmed::Block(i), k.part, By::Car);
+                    let p = places[i];
+                    if let Some(i) = world.blocks.list.iter().position(|b| b.x == p[0] && b.y == p[1] && b.z == p[2]) {
+                        self.harm(world, Harmed::Block(i), k.part, By::Car);
+                    }
                 }
                 Target::Piece(m) => {
                     self.harm(world, Harmed::Piece(m, k.way), k.part, By::Car);

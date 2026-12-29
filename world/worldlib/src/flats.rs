@@ -8,7 +8,8 @@
 // that worldgen's furnishing takes it. The flights of the stair are one above the other along the wall of the first flat: up towards the
 // back, and back past them to the front, where the next one starts and the two doors are.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
+use fang::batch::{Batch, MAT_PLAIN};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL};
 use fang::color::Color;
 use worldgen::civic::{BLOCK, FLATS, TOWER};
 use survival::loot::searchable;
