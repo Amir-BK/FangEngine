@@ -4,6 +4,7 @@
 
 use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
+use worldlib::fleet::{BIKE, CAR};
 use worldlib::game::Game;
 
 const SIDE: usize = 128;
@@ -30,6 +31,8 @@ pub struct Trample {
     u8_map: Vec<u8>,
     prev_player: Option<[f64; 2]>,
     prev_wheels: Option<[[f64; 2]; 2]>,
+    prev_npcs: Vec<(u32, [f64; 2])>,
+    prev_convoy: Vec<(u32, [f64; 2])>,
 }
 
 impl Trample {
@@ -51,6 +54,8 @@ impl Trample {
             u8_map: u8_map,
             prev_player: None,
             prev_wheels: None,
+            prev_npcs: Vec::new(),
+            prev_convoy: Vec::new(),
         }
     }
 
@@ -154,7 +159,7 @@ impl Trample {
                     bx_f = rx;
                     by_f = ry;
                 }
-                let w = ((1.0 - d / radius).powf(1.4)) as f32;
+                let w = ((1.0 - d / radius).powf(1.15)) as f32;
                 let ix = wrap_cell(cx);
                 let idx = (iy * SIDE + ix) * 4;
                 let old_c = self.f32_map[idx + 2];
@@ -204,15 +209,16 @@ impl Trample {
             let a = d.state.angle as f32;
             let fx = cos(a) as f64;
             let fy = sin(a) as f64;
-            let lx = -fy * 26.0;
-            let ly = fx * 26.0;
+            let lx = -fy * 28.0;
+            let ly = fx * 28.0;
             let cur = [
                 [d.state.x + lx, d.state.y + ly],
                 [d.state.x - lx, d.state.y - ly],
             ];
             let prev = self.prev_wheels.unwrap_or(cur);
-            self.stamp_segment(prev[0], cur[0], 20.0, 1.0, 0.60);
-            self.stamp_segment(prev[1], cur[1], 20.0, 1.0, 0.60);
+            self.stamp_segment(prev[0], cur[0], 28.0, 1.0, 0.65);
+            self.stamp_segment(prev[1], cur[1], 28.0, 1.0, 0.65);
+            self.stamp_point(d.state.x, d.state.y, 32.0, 0.68, 0.60, fx, fy, true);
             self.prev_wheels = Some(cur);
             self.prev_player = None;
         } else {
@@ -221,12 +227,76 @@ impl Trample {
             if (game.ch.z - ground).abs() < 45.0 {
                 let cur = [game.ch.x, game.ch.y];
                 let prev = self.prev_player.unwrap_or(cur);
-                self.stamp_segment(prev, cur, 22.0, 0.92, 0.55);
+                self.stamp_segment(prev, cur, 38.0, 0.98, 0.62);
                 self.prev_player = Some(cur);
             } else {
                 self.prev_player = None;
             }
         }
+
+        // stamp nearby grounded NPCs so companions, crowds and scene actors leave persistent paths
+        let mut next_npcs: Vec<(u32, [f64; 2])> = Vec::new();
+        if let Some(s) = game.survival.as_ref() {
+            for n in s.npcs.list.iter() {
+                if n.dead {
+                    continue;
+                }
+                let p = n.feet.place();
+                if (p[0] - wx).abs() > 2200.0 || (p[1] - wy).abs() > 2200.0 {
+                    continue;
+                }
+                let ground = game.world.surface(p[0], p[1]);
+                if (p[2] - ground).abs() >= 45.0 {
+                    continue;
+                }
+                let cur = [p[0], p[1]];
+                let mut prev = cur;
+                for item in self.prev_npcs.iter() {
+                    if item.0 == n.id {
+                        prev = item.1;
+                        break;
+                    }
+                }
+                self.stamp_segment(prev, cur, 30.0, 0.90, 0.58);
+                next_npcs.push((n.id, cur));
+            }
+        }
+        self.prev_npcs = next_npcs;
+
+        // stamp nearby rolling convoy / scene vehicles (dual tire ruts for cars, narrow trail for bikes)
+        let mut next_convoy: Vec<(u32, [f64; 2])> = Vec::new();
+        if let Some(c) = game.convoy() {
+            for r in c.rolling.iter() {
+                if r.kind != CAR && r.kind != BIKE {
+                    continue;
+                }
+                if (r.x - wx).abs() > 2200.0 || (r.y - wy).abs() > 2200.0 {
+                    continue;
+                }
+                let cur = [r.x, r.y];
+                let mut prev = cur;
+                for item in self.prev_convoy.iter() {
+                    if item.0 == r.id {
+                        prev = item.1;
+                        break;
+                    }
+                }
+                if r.kind == CAR {
+                    let a = r.angle as f32;
+                    let fx = cos(a) as f64;
+                    let fy = sin(a) as f64;
+                    let lx = -fy * 28.0;
+                    let ly = fx * 28.0;
+                    self.stamp_segment([prev[0] + lx, prev[1] + ly], [cur[0] + lx, cur[1] + ly], 28.0, 1.0, 0.65);
+                    self.stamp_segment([prev[0] - lx, prev[1] - ly], [cur[0] - lx, cur[1] - ly], 28.0, 1.0, 0.65);
+                    self.stamp_point(cur[0], cur[1], 32.0, 0.68, 0.60, fx, fy, true);
+                } else {
+                    self.stamp_segment(prev, cur, 18.0, 0.85, 0.60);
+                }
+                next_convoy.push((r.id, cur));
+            }
+        }
+        self.prev_convoy = next_convoy;
 
         if !self.active {
             return;
@@ -239,7 +309,7 @@ impl Trample {
             let mut by = self.f32_map[i + 1];
             let mut c = self.f32_map[i + 2];
             if c > 0.0 {
-                c = (c - step_dt * (0.022 + 0.010 * c)).max(0.0);
+                c = (c - step_dt * (0.016 + 0.008 * c)).max(0.0);
                 if c < 0.003 {
                     let keep = (1.0 - step_dt * 2.0).max(0.0);
                     bx *= keep;
