@@ -194,10 +194,10 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     let kind = plan.floors[floor].rooms[room].kind;
     if kind == NAVE {
         // the credence: a small dark cupboard for what a service needs, against the wall of the choir
-        piece(seed, floor, room, COUNTER, OUTER_T + 8.0, 126.0, [32.0, 16.0, 27.0], 1, out);
+        piece(seed, floor, room, COUNTER, OUTER_T + 9.0, 126.0, [32.0, 18.0, 27.0], 1, out);
     } else if kind == SACRISTY {
         piece(seed, floor, room, WARDROBE, s.w - OUTER_T - 11.0, 92.0, [38.0, 20.0, 62.0], 3, out);
-        piece(seed, floor, room, DRESSER, SACRISTY_X + 3.0 + 12.0, 30.0, [32.0, 22.0, 30.0], 1, out);
+        piece(seed, floor, room, DRESSER, SACRISTY_X + 3.0 + 9.5, 30.0, [34.0, 17.0, 25.0], 1, out);
     }
 }
 
