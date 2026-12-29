@@ -130,8 +130,12 @@ fn catches(rpm: f32, rotor: bool) -> f32 {
     unit(rpm / if rotor { 250.0 } else { 500.0 })
 }
 
-fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, speed: f32, skid: f32, g: (f32, f32, f32)) -> Emitter {
-    Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
+fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, speed: f32, skid: f32, g: (f32, f32, f32), snow: f32) -> Emitter {
+    let mut inputs = vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)];
+    if snow > 0.01 {
+        inputs.push(("snow", snow));
+    }
+    Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, reach: 0.0, passes: OPEN, side: None, once: None, inputs: inputs }
 }
 
 const CRANK_METRES: f32 = 7.48; // the road one turn of a bicycle's cranks takes it (bikes.rs: wheels of 0.68 m, 3.5 turns)
@@ -206,6 +210,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     let mut ear = Vec3::ZERO; // how fast the camera moves with what it follows, m/s
     let mut rush = 0.0; // how fast the air goes past it
     let mut passes = OPEN;
+    let snow_cover = game.skies.as_ref().map_or(0.0, |s| s.cover as f32);
 
     if let Some(cars) = &game.cars {
         if let Some(d) = &cars.driven {
@@ -218,7 +223,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let preset = if heavy(d.style) { "pickup" } else { "car" };
             let t = &d.train;
             out.push(Emitter { key: CAR, patch: "motor", preset: preset, at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
-            out.push(tyres(CAR_TYRES, preset, at, Vec3::ZERO, CAR_NEAR, speed.abs(), t.skid, ground(&game.world, s.x, s.y)));
+            out.push(tyres(CAR_TYRES, preset, at, Vec3::ZERO, CAR_NEAR, speed.abs(), t.skid, ground(&game.world, s.x, s.y), snow_cover));
         }
     }
 
@@ -256,7 +261,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let pedal = if s.pedals { speed.abs() / CRANK_METRES } else { 0.0 };
             let kind = if r.kind == bikemodel::RUSTY { "rusty" } else { "ride" };
             out.push(Emitter { key: BIKE, patch: "bicycle", preset: kind, at: at, motion: Vec3::ZERO, near: BIKE_NEAR, gain: 1.0, reach: 0.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
-            out.push(tyres(BIKE_TYRES, "bicycle", at, Vec3::ZERO, BIKE_NEAR, speed.abs(), 0.0, ground(&game.world, s.x, s.y)));
+            out.push(tyres(BIKE_TYRES, "bicycle", at, Vec3::ZERO, BIKE_NEAR, speed.abs(), 0.0, ground(&game.world, s.x, s.y), snow_cover));
         }
     }
 
@@ -290,7 +295,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             }
             if p.wheel_load[0] + p.wheel_load[1] + p.wheel_load[2] > 500.0 {
                 let along = (p.vel.x * p.vel.x + p.vel.z * p.vel.z).sqrt();
-                let mut e = tyres(PLANE_TYRES, "aeroplane", at, motion, PLANE_NEAR, along, 0.0, ground(&game.world, q.0, q.1));
+                let mut e = tyres(PLANE_TYRES, "aeroplane", at, motion, PLANE_NEAR, along, 0.0, ground(&game.world, q.0, q.1), snow_cover);
                 e.passes = passes;
                 out.push(e);
             }
@@ -432,11 +437,12 @@ fn rolling<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3
         let key = ROLLING | ((v.id & 0x0fff_ffff) << 1);
         let at = from_camera(v.x, v.y, v.z + 15.0);
         let g = ground(&game.world, v.x, v.y);
+        let snow_cover = game.skies.as_ref().map_or(0.0, |s| s.cover as f32);
         if v.kind == KIND_CAR {
             let preset = if heavy(v.looks[0]) { "pickup" } else { "car" };
             if let Some(t) = game.cars.as_ref().and_then(|c| c.other_train(v.id)) {
                 out.push(Emitter { key: key, patch: "motor", preset: preset, at: at, motion: motion, near: CAR_NEAR, gain: 0.8 * gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
-                let mut e = tyres(key + 1, preset, at, motion, CAR_NEAR, speed.abs(), t.skid, g);
+                let mut e = tyres(key + 1, preset, at, motion, CAR_NEAR, speed.abs(), t.skid, g, snow_cover);
                 e.gain = gain;
                 e.passes = passes;
                 out.push(e);
@@ -446,7 +452,7 @@ fn rolling<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3
             let pedal = if pedals { speed.abs() / CRANK_METRES } else { 0.0 };
             let kind = if v.looks[0] == bikemodel::RUSTY { "rusty" } else { "ride" };
             out.push(Emitter { key: key, patch: "bicycle", preset: kind, at: at, motion: motion, near: BIKE_NEAR, gain: gain, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
-            let mut e = tyres(key + 1, "bicycle", at, motion, BIKE_NEAR, speed.abs(), 0.0, g);
+            let mut e = tyres(key + 1, "bicycle", at, motion, BIKE_NEAR, speed.abs(), 0.0, g, snow_cover);
             e.gain = gain;
             e.passes = passes;
             out.push(e);

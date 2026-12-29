@@ -1,0 +1,772 @@
+// snowmap - persistent toroidal 512x512 RGBA8 snow deformation map covering 48 m x 48 m (16 ru x 16 ru) around the camera.
+// Each texel encodes:
+//   R: carved trench depth (0..1)
+//   G: pushed-up snow berm / ridge height on the sides of tracks (0..1)
+//   B: tread / compacted snow roughness at rut bottom (0..1)
+//   A: local drift bias (0..1, neutral 0.5)
+// Works identically with u_trample's toroidal world wrap: uv = fract(w.xz * (1.0 / 16.0)).
+
+use fang::math::{cos, sin};
+use fangvk::gpu::Gpu;
+use survival::foe;
+use worldgen::weather as rules;
+use worldlib::fleet::{BIKE, CAR};
+use worldlib::game::Game;
+
+const SIDE: usize = 512;
+const SIDE_I32: i32 = 512;
+const HALF_I32: i32 = 256;
+const CELL_GU: f64 = 1600.0 / 512.0; // 3.125 gu (9.375 cm) per texel
+const BYTES: usize = SIDE * SIDE * 4;
+const NEUTRAL_A: f32 = 0.5;
+const NEUTRAL_A_U8: u8 = 128;
+
+// Car wheel offsets in car-local game units (cardrive HALF_LENGTH ~68, HALF_WIDTH ~28).
+const AXLE_FRONT: f64 = 46.0;
+const AXLE_REAR: f64 = -46.0;
+const TRACK_HALF: f64 = 25.0;
+
+fn wrap_cell(c: i32) -> usize {
+    let m = c % SIDE_I32;
+    (if m < 0 { m + SIDE_I32 } else { m }) as usize
+}
+
+fn to_byte(v: f32) -> u8 {
+    let c = if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v };
+    (c * 255.0 + 0.5) as u8
+}
+
+fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub struct SnowMap {
+    center: [i32; 2],
+    ready: bool,
+    active: bool,
+    uploaded_clean: bool,
+    dirty: bool,
+    decay_slice: usize,
+    f32_map: Vec<f32>,
+    u8_map: Vec<u8>,
+    tread_phase: f64,
+    prev_car_wheels: Option<[[f64; 2]; 4]>,
+    prev_car_center: Option<[f64; 2]>,
+    prev_bike_wheels: Option<[[f64; 2]; 2]>,
+    prev_player: Option<[f64; 3]>,
+    player_dist: f64,
+    player_foot: bool,
+    player_side: f64,
+    prev_npcs: Vec<(u32, [f64; 2], f64, bool)>,
+    prev_foes: Vec<(u32, [f64; 2], f64, bool)>,
+    prev_convoy: Vec<(u32, [f64; 2])>,
+    prev_plane_wheels: Option<[[f64; 2]; 3]>,
+    stamped_logs: Vec<(i32, i32, u8)>,
+}
+
+impl SnowMap {
+    pub fn new() -> SnowMap {
+        let mut f32_map = vec![0.0f32; BYTES];
+        let mut u8_map = vec![0u8; BYTES];
+        let mut i = 0;
+        while i < BYTES {
+            f32_map[i + 3] = NEUTRAL_A;
+            u8_map[i + 3] = NEUTRAL_A_U8;
+            i += 4;
+        }
+        SnowMap {
+            center: [0; 2],
+            ready: false,
+            active: false,
+            uploaded_clean: true,
+            dirty: false,
+            decay_slice: 0,
+            f32_map: f32_map,
+            u8_map: u8_map,
+            tread_phase: 0.0,
+            prev_car_wheels: None,
+            prev_car_center: None,
+            prev_bike_wheels: None,
+            prev_player: None,
+            player_dist: 0.0,
+            player_foot: false,
+            player_side: 1.0,
+            prev_npcs: Vec::new(),
+            prev_foes: Vec::new(),
+            prev_convoy: Vec::new(),
+            prev_plane_wheels: None,
+            stamped_logs: Vec::new(),
+        }
+    }
+
+    fn write_texel(&mut self, idx: usize, carved: f32, berm: f32, tread: f32, drift: f32) {
+        self.f32_map[idx] = carved;
+        self.f32_map[idx + 1] = berm;
+        self.f32_map[idx + 2] = tread;
+        self.f32_map[idx + 3] = drift;
+        self.u8_map[idx] = to_byte(carved);
+        self.u8_map[idx + 1] = to_byte(berm);
+        self.u8_map[idx + 2] = to_byte(tread);
+        self.u8_map[idx + 3] = to_byte(drift);
+    }
+
+    fn clear_all(&mut self) {
+        let mut i = 0;
+        while i < BYTES {
+            self.write_texel(i, 0.0, 0.0, 0.0, NEUTRAL_A);
+            i += 4;
+        }
+        self.active = false;
+        self.dirty = true;
+    }
+
+    fn clear_col(&mut self, wx: i32) {
+        let ix = wrap_cell(wx);
+        for iy in 0..SIDE {
+            let idx = (iy * SIDE + ix) * 4;
+            self.write_texel(idx, 0.0, 0.0, 0.0, NEUTRAL_A);
+        }
+        self.dirty = true;
+    }
+
+    fn clear_row(&mut self, wy: i32) {
+        let iy = wrap_cell(wy);
+        let row = iy * SIDE;
+        for ix in 0..SIDE {
+            let idx = (row + ix) * 4;
+            self.write_texel(idx, 0.0, 0.0, 0.0, NEUTRAL_A);
+        }
+        self.dirty = true;
+    }
+
+    fn shift_window(&mut self, nx: i32, ny: i32) {
+        if !self.ready {
+            self.center = [nx, ny];
+            self.ready = true;
+            return;
+        }
+        let dx = nx - self.center[0];
+        let dy = ny - self.center[1];
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        if dx.abs() >= SIDE_I32 || dy.abs() >= SIDE_I32 {
+            self.clear_all();
+            self.center = [nx, ny];
+            return;
+        }
+        if dx > 0 {
+            for k in 0..dx {
+                self.clear_col(self.center[0] + HALF_I32 + k);
+            }
+        } else if dx < 0 {
+            for k in 0..(-dx) {
+                self.clear_col(self.center[0] - HALF_I32 - 1 - k);
+            }
+        }
+        if dy > 0 {
+            for k in 0..dy {
+                self.clear_row(self.center[1] + HALF_I32 + k);
+            }
+        } else if dy < 0 {
+            for k in 0..(-dy) {
+                self.clear_row(self.center[1] - HALF_I32 - 1 - k);
+            }
+        }
+        self.center = [nx, ny];
+    }
+
+    // Bilinear CPU read of (carved, berm) at world coordinate (wx, wy) for the 3D snow sheet.
+    pub fn sample(&self, wx: f64, wy: f64) -> (f32, f32) {
+        if !self.active || !self.ready {
+            return (0.0, 0.0);
+        }
+        let gx = wx / CELL_GU - 0.5;
+        let gy = wy / CELL_GU - 0.5;
+        let x0 = gx.floor() as i32;
+        let y0 = gy.floor() as i32;
+        if (x0 - self.center[0]).abs() >= HALF_I32 - 1 || (y0 - self.center[1]).abs() >= HALF_I32 - 1 {
+            return (0.0, 0.0);
+        }
+        let fx = (gx - x0 as f64) as f32;
+        let fy = (gy - y0 as f64) as f32;
+        let ix0 = wrap_cell(x0);
+        let ix1 = wrap_cell(x0 + 1);
+        let iy0 = wrap_cell(y0) * SIDE;
+        let iy1 = wrap_cell(y0 + 1) * SIDE;
+        let i00 = (iy0 + ix0) * 4;
+        let i10 = (iy0 + ix1) * 4;
+        let i01 = (iy1 + ix0) * 4;
+        let i11 = (iy1 + ix1) * 4;
+        let c0 = self.f32_map[i00] + (self.f32_map[i10] - self.f32_map[i00]) * fx;
+        let c1 = self.f32_map[i01] + (self.f32_map[i11] - self.f32_map[i01]) * fx;
+        let b0 = self.f32_map[i00 + 1] + (self.f32_map[i10 + 1] - self.f32_map[i00 + 1]) * fx;
+        let b1 = self.f32_map[i01 + 1] + (self.f32_map[i11 + 1] - self.f32_map[i01 + 1]) * fx;
+        (c0 + (c1 - c0) * fy, b0 + (b1 - b0) * fy)
+    }
+
+    fn in_window(&self, cx: i32, cy: i32) -> bool {
+        cx > self.center[0] - HALF_I32 + 1
+            && cx < self.center[0] + HALF_I32 - 1
+            && cy > self.center[1] - HALF_I32 + 1
+            && cy < self.center[1] + HALF_I32 - 1
+    }
+
+    // Stamps a single rut dot at (wx, wy) with trench core, raised side berms, and periodic lug tread ribs.
+    fn stamp_rut_dot(&mut self, wx: f64, wy: f64, half_w: f64, depth: f32, berm_amp: f32, rib: f32, tread_amp: f32) {
+        let outer = half_w * 2.15;
+        let r_cells = (outer / CELL_GU).ceil() as i32;
+        let gx = (wx / CELL_GU).floor() as i32;
+        let gy = (wy / CELL_GU).floor() as i32;
+        let cx0 = (gx - r_cells).max(self.center[0] - HALF_I32 + 2);
+        let cx1 = (gx + r_cells).min(self.center[0] + HALF_I32 - 3);
+        let cy0 = (gy - r_cells).max(self.center[1] - HALF_I32 + 2);
+        let cy1 = (gy + r_cells).min(self.center[1] + HALF_I32 - 3);
+        for cy in cy0..(cy1 + 1) {
+            let py = (cy as f64 + 0.5) * CELL_GU;
+            let dy = py - wy;
+            let iy = wrap_cell(cy) * SIDE;
+            for cx in cx0..(cx1 + 1) {
+                let px = (cx as f64 + 0.5) * CELL_GU;
+                let dx = px - wx;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d >= outer {
+                    continue;
+                }
+                let ix = wrap_cell(cx);
+                let idx = (iy + ix) * 4;
+                let mut carved = self.f32_map[idx];
+                let mut berm = self.f32_map[idx + 1];
+                let mut tread = self.f32_map[idx + 2];
+                let drift = self.f32_map[idx + 3];
+                if d < half_w {
+                    let core = (1.0 - smoothstep(0.60, 1.0, d / half_w)) as f32;
+                    let c_new = core * depth;
+                    if c_new > carved {
+                        carved = c_new;
+                    }
+                    let t_new = core * tread_amp * (0.45 + 0.55 * rib);
+                    if t_new > tread {
+                        tread = t_new;
+                    }
+                    berm *= 1.0 - 0.85 * core;
+                } else if berm_amp > 0.001 && d > half_w * 0.85 {
+                    let u = (d - half_w * 1.38) / (half_w * 0.62);
+                    let bell = (-u * u * 2.2).exp() as f32;
+                    let add = bell * berm_amp * (1.0 - carved * 0.92);
+                    if add > 0.0 {
+                        let b_new = berm + add * (1.0 - berm * 0.72);
+                        berm = if b_new > 1.0 { 1.0 } else { b_new };
+                    }
+                }
+                self.write_texel(idx, carved, berm, tread, drift);
+                self.active = true;
+                self.dirty = true;
+            }
+        }
+    }
+
+    // Stamps a continuous tire or drag rut from p0 to p1.
+    fn stamp_rut(&mut self, p0: [f64; 2], p1: [f64; 2], half_w: f64, depth: f32, berm_amp: f32, tread_phase: f64, tread_amp: f32) {
+        let dx = p1[0] - p0[0];
+        let dy = p1[1] - p0[1];
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist > 450.0 {
+            self.stamp_rut_dot(p1[0], p1[1], half_w, depth, berm_amp, 0.5, tread_amp);
+            return;
+        }
+        let step_len = 2.5;
+        let steps = ((dist / step_len).ceil() as usize).max(1).min(96);
+        let inv = 1.0 / steps as f64;
+        for s in 0..(steps + 1) {
+            let u = s as f64 * inv;
+            let rib = (0.5 + 0.5 * sin((tread_phase + dist * u) as f32 * 0.45)).max(0.0);
+            self.stamp_rut_dot(p0[0] + dx * u, p0[1] + dy * u, half_w, depth, berm_amp, rib, tread_amp);
+        }
+    }
+
+    // Oriented oval/capsule boot footprint with a raised displaced rim.
+    fn stamp_boot(&mut self, wx: f64, wy: f64, yaw: f32, foot_side: f64, half_w: f64, half_l: f64, depth: f32, berm_amp: f32) {
+        let c = cos(yaw) as f64;
+        let s = sin(yaw) as f64;
+        // Local offset: slightly left/right of character center
+        let lat = foot_side * (half_w * 1.65 + 0.8);
+        let fx = wx - s * lat;
+        let fy = wy + c * lat;
+        let outer = half_l + half_w * 1.4;
+        let r_cells = (outer / CELL_GU).ceil() as i32;
+        let gx = (fx / CELL_GU).floor() as i32;
+        let gy = (fy / CELL_GU).floor() as i32;
+        let cx0 = (gx - r_cells).max(self.center[0] - HALF_I32 + 2);
+        let cx1 = (gx + r_cells).min(self.center[0] + HALF_I32 - 3);
+        let cy0 = (gy - r_cells).max(self.center[1] - HALF_I32 + 2);
+        let cy1 = (gy + r_cells).min(self.center[1] + HALF_I32 - 3);
+        for cy in cy0..(cy1 + 1) {
+            let py = (cy as f64 + 0.5) * CELL_GU;
+            let dy = py - fy;
+            let iy = wrap_cell(cy) * SIDE;
+            for cx in cx0..(cx1 + 1) {
+                let px = (cx as f64 + 0.5) * CELL_GU;
+                let dx = px - fx;
+                // Rotate into boot local coordinates (along = forward, across = lateral)
+                let along = dx * c + dy * s;
+                let across = -dx * s + dy * c;
+                let q = ((along / half_l) * (along / half_l) + (across / half_w) * (across / half_w)).sqrt();
+                if q >= 2.05 {
+                    continue;
+                }
+                let ix = wrap_cell(cx);
+                let idx = (iy + ix) * 4;
+                let mut carved = self.f32_map[idx];
+                let mut berm = self.f32_map[idx + 1];
+                let mut tread = self.f32_map[idx + 2];
+                let drift = self.f32_map[idx + 3];
+                if q < 1.05 {
+                    // Heel/ball arch variation along the boot sole
+                    let arch = 0.88 + 0.12 * ((along / half_l) * 2.2).cos().abs();
+                    let core = (1.0 - smoothstep(0.62, 1.05, q)) as f32 * arch as f32;
+                    let c_new = core * depth;
+                    if c_new > carved {
+                        carved = c_new;
+                    }
+                    let t_new = core * 0.65;
+                    if t_new > tread {
+                        tread = t_new;
+                    }
+                    berm *= 1.0 - 0.80 * core;
+                } else {
+                    let u = (q - 1.38) / 0.45;
+                    let bell = (-u * u * 2.0).exp() as f32;
+                    let add = bell * berm_amp * (1.0 - carved * 0.90);
+                    if add > 0.0 {
+                        let b_new = berm + add * (1.0 - berm * 0.72);
+                        berm = if b_new > 1.0 { 1.0 } else { b_new };
+                    }
+                }
+                self.write_texel(idx, carved, berm, tread, drift);
+                self.active = true;
+                self.dirty = true;
+            }
+        }
+    }
+
+    // Radial snow crater with raised outer ring (landings, fallen logs, blast impacts).
+    fn stamp_crater(&mut self, wx: f64, wy: f64, radius: f64, depth: f32, berm_amp: f32) {
+        let outer = radius * 1.9;
+        let r_cells = (outer / CELL_GU).ceil() as i32;
+        let gx = (wx / CELL_GU).floor() as i32;
+        let gy = (wy / CELL_GU).floor() as i32;
+        let cx0 = (gx - r_cells).max(self.center[0] - HALF_I32 + 2);
+        let cx1 = (gx + r_cells).min(self.center[0] + HALF_I32 - 3);
+        let cy0 = (gy - r_cells).max(self.center[1] - HALF_I32 + 2);
+        let cy1 = (gy + r_cells).min(self.center[1] + HALF_I32 - 3);
+        for cy in cy0..(cy1 + 1) {
+            let py = (cy as f64 + 0.5) * CELL_GU;
+            let dy = py - wy;
+            let iy = wrap_cell(cy) * SIDE;
+            for cx in cx0..(cx1 + 1) {
+                let px = (cx as f64 + 0.5) * CELL_GU;
+                let dx = px - wx;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d >= outer {
+                    continue;
+                }
+                let ix = wrap_cell(cx);
+                let idx = (iy + ix) * 4;
+                let mut carved = self.f32_map[idx];
+                let mut berm = self.f32_map[idx + 1];
+                let mut tread = self.f32_map[idx + 2];
+                let drift = self.f32_map[idx + 3];
+                if d < radius {
+                    let core = (1.0 - smoothstep(0.50, 1.0, d / radius)) as f32;
+                    if core * depth > carved {
+                        carved = core * depth;
+                    }
+                    if core * 0.5 > tread {
+                        tread = core * 0.5;
+                    }
+                    berm *= 1.0 - 0.75 * core;
+                } else {
+                    let u = (d - radius * 1.32) / (radius * 0.42);
+                    let bell = (-u * u * 2.2).exp() as f32;
+                    let b_new = berm + bell * berm_amp * (1.0 - carved * 0.9);
+                    berm = if b_new > 1.0 { 1.0 } else { b_new };
+                }
+                self.write_texel(idx, carved, berm, tread, drift);
+                self.active = true;
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn update(&mut self, gpu: &mut Gpu, game: &Game, dt: f32) {
+        let (cover, snow_rate, blizzard) = match &game.skies {
+            Some(s) => (
+                s.cover as f32,
+                s.snow as f32,
+                rules::blizzard_amount(s.snow, s.wind.strength) as f32,
+            ),
+            None => (0.0, 0.0, 0.0),
+        };
+        if cover <= 0.005 {
+            if self.active || !self.uploaded_clean {
+                self.clear_all();
+                gpu.look_snow(&self.u8_map);
+                self.uploaded_clean = true;
+                self.dirty = false;
+            }
+            self.prev_car_wheels = None;
+            self.prev_car_center = None;
+            self.prev_bike_wheels = None;
+            self.prev_player = None;
+            self.prev_plane_wheels = None;
+            self.stamped_logs.clear();
+            return;
+        }
+        self.uploaded_clean = false;
+
+        let wx = game.ox + (game.cam_pos.x as f64) * 100.0;
+        let wy = game.oy + (game.cam_pos.z as f64) * 100.0;
+        self.shift_window((wx / CELL_GU).floor() as i32, (wy / CELL_GU).floor() as i32);
+
+        let depth_scale = (0.55 + 0.45 * cover).min(1.0);
+        let step_dt = dt.max(0.0).min(0.1);
+
+        // 1. Driven car: all 4 wheels + underbody scrape in deep snow.
+        let driven = game.cars.as_ref().and_then(|c| c.driven);
+        if let Some(d) = driven {
+            let s = &d.state;
+            if !game.world.indoors(s.x, s.y, d.z + 15.0) {
+                let a = s.angle as f32;
+                let fx = cos(a) as f64;
+                let fy = sin(a) as f64;
+                let lx = -fy;
+                let ly = fx;
+                let cur = [
+                    [s.x + fx * AXLE_FRONT + lx * TRACK_HALF, s.y + fy * AXLE_FRONT + ly * TRACK_HALF],
+                    [s.x + fx * AXLE_FRONT - lx * TRACK_HALF, s.y + fy * AXLE_FRONT - ly * TRACK_HALF],
+                    [s.x + fx * AXLE_REAR + lx * TRACK_HALF, s.y + fy * AXLE_REAR + ly * TRACK_HALF],
+                    [s.x + fx * AXLE_REAR - lx * TRACK_HALF, s.y + fy * AXLE_REAR - ly * TRACK_HALF],
+                ];
+                let prev = self.prev_car_wheels.unwrap_or(cur);
+                let move_dist = ((cur[0][0] - prev[0][0]) * (cur[0][0] - prev[0][0]) + (cur[0][1] - prev[0][1]) * (cur[0][1] - prev[0][1])).sqrt();
+                if move_dist > 0.4 {
+                    for w in 0..4 {
+                        self.stamp_rut(prev[w], cur[w], 5.8, 0.96 * depth_scale, 0.72 * depth_scale, self.tread_phase, 0.85);
+                    }
+                    if cover > 0.65 {
+                        let prev_c = self.prev_car_center.unwrap_or([s.x, s.y]);
+                        let belly = 0.28 * ((cover - 0.5) * 2.0).min(1.0);
+                        self.stamp_rut(prev_c, [s.x, s.y], 16.0, belly, 0.0, 0.0, 0.25);
+                    }
+                    self.tread_phase += move_dist;
+                }
+                self.prev_car_wheels = Some(cur);
+                self.prev_car_center = Some([s.x, s.y]);
+            } else {
+                self.prev_car_wheels = None;
+                self.prev_car_center = None;
+            }
+            self.prev_bike_wheels = None;
+            self.prev_player = None;
+        } else if let Some(b) = game.bikes.as_ref().and_then(|bk| bk.shown()) {
+            // 2. Ridden bicycle: narrow front and rear wheel ruts.
+            self.prev_car_wheels = None;
+            self.prev_car_center = None;
+            self.prev_player = None;
+            if !game.world.indoors(b.x, b.y, b.z + 15.0) {
+                let a = b.angle as f32;
+                let fx = cos(a) as f64;
+                let fy = sin(a) as f64;
+                let cur = [
+                    [b.x + fx * 18.0, b.y + fy * 18.0],
+                    [b.x - fx * 18.0, b.y - fy * 18.0],
+                ];
+                let prev = self.prev_bike_wheels.unwrap_or(cur);
+                self.stamp_rut(prev[0], cur[0], 2.8, 0.82 * depth_scale, 0.45 * depth_scale, self.tread_phase, 0.55);
+                self.stamp_rut(prev[1], cur[1], 2.8, 0.82 * depth_scale, 0.45 * depth_scale, self.tread_phase, 0.55);
+                let md = (cur[0][0] - prev[0][0]).abs() + (cur[0][1] - prev[0][1]).abs();
+                self.tread_phase += md;
+                self.prev_bike_wheels = Some(cur);
+            } else {
+                self.prev_bike_wheels = None;
+            }
+        } else {
+            // 3. Player on foot: alternating oriented boot prints, landing craters, crouch drag.
+            self.prev_car_wheels = None;
+            self.prev_car_center = None;
+            self.prev_bike_wheels = None;
+            let ch = &game.ch;
+            let ground = game.world.footing(ch.x, ch.y);
+            let water = game.world.water(ch.x, ch.y);
+            let outdoors = !game.world.indoors(ch.x, ch.y, ch.z + 10.0) && water <= ground - 0.5;
+            if outdoors && (ch.z - ground).abs() < 45.0 {
+                let cur = [ch.x, ch.y, ch.z];
+                let mut stamp_now = false;
+                if let Some(prev) = self.prev_player {
+                    let dx = cur[0] - prev[0];
+                    let dy = cur[1] - prev[1];
+                    let step_d = (dx * dx + dy * dy).sqrt();
+                    if prev[2] - cur[2] > 18.0 {
+                        // Landing impact: both boots deep + small crater.
+                        self.stamp_crater(cur[0], cur[1], 14.0, 0.90 * depth_scale, 0.62 * depth_scale);
+                        self.stamp_boot(cur[0], cur[1], ch.yaw, -1.0, 3.0, 5.8, 0.98 * depth_scale, 0.68 * depth_scale);
+                        self.stamp_boot(cur[0], cur[1], ch.yaw, 1.0, 3.0, 5.8, 0.98 * depth_scale, 0.68 * depth_scale);
+                    } else if step_d < 150.0 {
+                        self.player_dist += step_d;
+                        let foot = ch.stride().map(|p| {
+                            let q = p - 0.02;
+                            q - q.floor() < 0.5
+                        });
+                        if let Some(f) = foot {
+                            if f != self.player_foot && ch.speed > 5.0 {
+                                self.player_foot = f;
+                                self.player_side = if f { -1.0 } else { 1.0 };
+                                stamp_now = true;
+                                self.player_dist = 0.0;
+                            }
+                        }
+                        if !stamp_now && self.player_dist >= 22.0 {
+                            self.player_side = -self.player_side;
+                            stamp_now = true;
+                            self.player_dist = 0.0;
+                        }
+                        // Crouch / prone furrow drag
+                        if (ch.crouch > 0.5 || ch.prone > 0.3) && step_d > 0.5 {
+                            self.stamp_rut([prev[0], prev[1]], [cur[0], cur[1]], if ch.prone > 0.3 { 10.0 } else { 5.2 }, 0.42 * depth_scale, 0.25 * depth_scale, 0.0, 0.30);
+                        }
+                    }
+                } else {
+                    stamp_now = true;
+                }
+                if stamp_now {
+                    self.stamp_boot(cur[0], cur[1], ch.yaw, self.player_side, 3.0, 5.8, 0.92 * depth_scale, 0.62 * depth_scale);
+                }
+                self.prev_player = Some(cur);
+            } else {
+                self.prev_player = None;
+            }
+        }
+
+        // 4. Grounded NPCs within 24 m of camera.
+        let mut next_npcs: Vec<(u32, [f64; 2], f64, bool)> = Vec::new();
+        if let Some(s) = game.survival.as_ref() {
+            for n in s.npcs.list.iter() {
+                if n.dead {
+                    continue;
+                }
+                let p = n.feet.place();
+                if (p[0] - wx).abs() > 800.0 || (p[1] - wy).abs() > 800.0 {
+                    continue;
+                }
+                if game.world.indoors(p[0], p[1], p[2] + 10.0) {
+                    continue;
+                }
+                let cur = [p[0], p[1]];
+                let mut accum = 0.0;
+                let mut side = true;
+                let mut yaw = 0.0f32;
+                let mut found = false;
+                for item in self.prev_npcs.iter() {
+                    if item.0 == n.id {
+                        let dx = cur[0] - item.1[0];
+                        let dy = cur[1] - item.1[1];
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        if dist > 0.3 && dist < 120.0 {
+                            accum = item.2 + dist;
+                            yaw = dy.atan2(dx) as f32;
+                        } else {
+                            accum = item.2;
+                        }
+                        side = item.3;
+                        found = true;
+                        break;
+                    }
+                }
+                if found && accum >= 22.0 {
+                    side = !side;
+                    accum = 0.0;
+                    self.stamp_boot(cur[0], cur[1], yaw, if side { -1.0 } else { 1.0 }, 2.9, 5.4, 0.85 * depth_scale, 0.52 * depth_scale);
+                }
+                next_npcs.push((n.id, cur, accum, side));
+            }
+            // 5. Grounded Zombies within 24 m of camera.
+            let mut next_foes: Vec<(u32, [f64; 2], f64, bool)> = Vec::new();
+            for z in s.foes.list.iter() {
+                if !z.alive() || (z.x - wx).abs() > 800.0 || (z.y - wy).abs() > 800.0 {
+                    continue;
+                }
+                if game.world.indoors(z.x, z.y, z.z + 10.0) {
+                    continue;
+                }
+                let cur = [z.x, z.y];
+                let mut accum = 0.0;
+                let mut side = true;
+                let mut moved = false;
+                for item in self.prev_foes.iter() {
+                    if item.0 == z.id {
+                        let dx = cur[0] - item.1[0];
+                        let dy = cur[1] - item.1[1];
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        if dist > 0.3 && dist < 120.0 {
+                            accum = item.2 + dist;
+                            moved = true;
+                        } else {
+                            accum = item.2;
+                        }
+                        side = item.3;
+                        break;
+                    }
+                }
+                let brute = z.kind == foe::BRUTE;
+                let stride_len = if brute { 26.0 } else { 20.0 };
+                if moved && accum >= stride_len {
+                    side = !side;
+                    accum = 0.0;
+                    let w = if brute { 4.2 } else { 2.8 };
+                    let l = if brute { 7.4 } else { 5.2 };
+                    let d = if brute { 0.98 } else { 0.80 };
+                    self.stamp_boot(cur[0], cur[1], z.yaw, if side { -1.0 } else { 1.0 }, w, l, d * depth_scale, 0.52 * depth_scale);
+                }
+                next_foes.push((z.id, cur, accum, side));
+            }
+            self.prev_foes = next_foes;
+        } else {
+            self.prev_foes.clear();
+        }
+        self.prev_npcs = next_npcs;
+
+        // 6. Rolling convoy / scene vehicles.
+        let mut next_convoy: Vec<(u32, [f64; 2])> = Vec::new();
+        if let Some(c) = game.convoy() {
+            for r in c.rolling.iter() {
+                if r.kind != CAR && r.kind != BIKE {
+                    continue;
+                }
+                if (r.x - wx).abs() > 800.0 || (r.y - wy).abs() > 800.0 {
+                    continue;
+                }
+                let cur = [r.x, r.y];
+                let mut prev = cur;
+                for item in self.prev_convoy.iter() {
+                    if item.0 == r.id {
+                        prev = item.1;
+                        break;
+                    }
+                }
+                if r.kind == CAR {
+                    let a = r.angle as f32;
+                    let fx = cos(a) as f64;
+                    let fy = sin(a) as f64;
+                    let lx = -fy * TRACK_HALF;
+                    let ly = fx * TRACK_HALF;
+                    for (ax, lat) in [(AXLE_FRONT, 1.0), (AXLE_FRONT, -1.0), (AXLE_REAR, 1.0), (AXLE_REAR, -1.0)] {
+                        self.stamp_rut(
+                            [prev[0] + fx * ax + lx * lat, prev[1] + fy * ax + ly * lat],
+                            [cur[0] + fx * ax + lx * lat, cur[1] + fy * ax + ly * lat],
+                            5.8,
+                            0.94 * depth_scale,
+                            0.68 * depth_scale,
+                            self.tread_phase,
+                            0.80,
+                        );
+                    }
+                } else {
+                    self.stamp_rut(prev, cur, 2.8, 0.80 * depth_scale, 0.42 * depth_scale, self.tread_phase, 0.5);
+                }
+                next_convoy.push((r.id, cur));
+            }
+        }
+        self.prev_convoy = next_convoy;
+
+        // 7. Landed / taxiing aircraft wheel tracks.
+        if let Some(f) = &game.flight {
+            let p = &f.plane;
+            if f.placed && !p.crashed() && (p.wheel_load[0] + p.wheel_load[1] + p.wheel_load[2] > 100.0) {
+                let q = f.pos_game();
+                if (q.0 - wx).abs() < 900.0 && (q.1 - wy).abs() < 900.0 {
+                    let fwd = p.att.rotate(fang::math::Vec3::new(0.0, 0.0, -1.0));
+                    let right = p.att.rotate(fang::math::Vec3::new(1.0, 0.0, 0.0));
+                    let cur = [
+                        [q.0 + right.x as f64 * 48.0 + fwd.x as f64 * 18.0, q.1 + right.z as f64 * 48.0 + fwd.z as f64 * 18.0],
+                        [q.0 - right.x as f64 * 48.0 + fwd.x as f64 * 18.0, q.1 - right.z as f64 * 48.0 + fwd.z as f64 * 18.0],
+                        [q.0 - fwd.x as f64 * 120.0, q.1 - fwd.z as f64 * 120.0],
+                    ];
+                    let prev = self.prev_plane_wheels.unwrap_or(cur);
+                    for k in 0..3 {
+                        self.stamp_rut(prev[k], cur[k], if k < 2 { 8.0 } else { 5.0 }, 0.96 * depth_scale, 0.72 * depth_scale, self.tread_phase, 0.65);
+                    }
+                    self.prev_plane_wheels = Some(cur);
+                } else {
+                    self.prev_plane_wheels = None;
+                }
+            } else {
+                self.prev_plane_wheels = None;
+            }
+        }
+
+        // 8. Newly resting felled logs near the camera leave furrows in the snow.
+        if game.world.logs.any() {
+            for l in game.world.logs.list.iter() {
+                if !l.lies() || l.post != 0 {
+                    continue;
+                }
+                if (l.x - wx).abs() > 800.0 || (l.y - wy).abs() > 800.0 {
+                    continue;
+                }
+                let key = (l.x.floor() as i32, l.y.floor() as i32, l.part);
+                if self.stamped_logs.contains(&key) {
+                    continue;
+                }
+                if self.in_window((l.x / CELL_GU).floor() as i32, (l.y / CELL_GU).floor() as i32) {
+                    let p0 = l.point(l.low());
+                    let p1 = l.point(l.top());
+                    self.stamp_rut([p0[0], p0[1]], [p1[0], p1[1]], (l.r * 1.4).max(8.0), 0.90 * depth_scale, 0.65 * depth_scale, 0.0, 0.45);
+                    self.stamped_logs.push(key);
+                    if self.stamped_logs.len() > 64 {
+                        self.stamped_logs.remove(0);
+                    }
+                }
+            }
+        }
+
+        // 9. Round-robin 4-slice snow refill/settling (128 rows/frame -> < 0.15 ms/frame).
+        if self.active && step_dt > 0.0 {
+            let rate = if snow_rate > 0.01 {
+                (0.014 * snow_rate + 0.040 * blizzard) * step_dt * 4.0
+            } else {
+                0.0018 * step_dt * 4.0
+            };
+            let berm_rate = rate * 1.3;
+            let row0 = self.decay_slice * (SIDE / 4);
+            let row1 = row0 + (SIDE / 4);
+            self.decay_slice = (self.decay_slice + 1) & 3;
+            let mut slice_changed = false;
+            for iy in row0..row1 {
+                let row = iy * SIDE;
+                for ix in 0..SIDE {
+                    let idx = (row + ix) * 4;
+                    let mut carved = self.f32_map[idx];
+                    let mut berm = self.f32_map[idx + 1];
+                    let mut tread = self.f32_map[idx + 2];
+                    if carved > 0.0 || berm > 0.0 || tread > 0.0 {
+                        carved = (carved - rate).max(0.0);
+                        berm = (berm - berm_rate).max(0.0);
+                        tread = (tread - rate * 1.1).max(0.0);
+                        self.write_texel(idx, carved, berm, tread, self.f32_map[idx + 3]);
+                        slice_changed = true;
+                    }
+                }
+            }
+            if slice_changed {
+                self.dirty = true;
+            }
+        }
+
+        if self.dirty {
+            gpu.look_snow(&self.u8_map);
+            self.dirty = false;
+        }
+    }
+}
