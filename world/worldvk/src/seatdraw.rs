@@ -4,7 +4,7 @@
 
 use fang::math::Vec3;
 use fangvk::gpu::Gpu;
-use worldlib::boats::Seated;
+use worldlib::boats::{Grasp, Seated};
 use worldlib::character::Character;
 use worldlib::flightshown;
 use worldlib::game::Game;
@@ -30,6 +30,7 @@ impl SeatDraw {
         };
         if game.survival.as_ref().map_or(false, |s| s.dead) {
             seated.lean = SLUMPED;
+            seated.hold = Grasp::Lap;
         }
         let ch = self.ch.get_or_insert_with(|| {
             let mut ch = Character::new();

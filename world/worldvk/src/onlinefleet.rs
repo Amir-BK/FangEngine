@@ -8,7 +8,7 @@ use fang::color::Color;
 use fang::math::{tan, Mat4, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, Vertex, VERTEX_BYTES};
-use worldlib::boats::{Pose, Seated};
+use worldlib::boats::{Grasp, Pose, Seated};
 use worldlib::carbody;
 use worldlib::cars::CAR_RADIUS;
 use worldlib::company::Fellow;
@@ -80,16 +80,12 @@ pub fn seat_in_car(at: [f64; 3], angle: f64, pitch: f64, roll: f64, look: u8, pl
     let s = carbody::seat_at(look, place)?;
     let (x, y, z) = (s[0], s[1], s[2]);
     // (the car's x, y, z are the renderer's x, z, y) the driver's hands on the wheel's rim, another's in his lap
-    let (ahead, height) = carbody::hands_at(look);
-    let hand = |side: f32| {
-        if place == 0 {
-            Vec3::new((x + ahead) * 0.01, height * 0.01, (y + 7.0 * side) * 0.01)
-        } else {
-            Vec3::new((x + 9.0) * 0.01, (z + 3.0) * 0.01, (y + 6.0 * side) * 0.01)
-        }
-    };
+    let wheel = carbody::wheel_held(look);
+    let held = |i: usize| Vec3::new(wheel[i][0], wheel[i][2], wheel[i][1]);
+    let lap = |side: f32| Vec3::new((x + 9.0) * 0.01, (z + 3.0) * 0.01, (y + 6.0 * side) * 0.01);
+    let (left, right, hold) = if place == 0 { (held(2) * 0.01, held(3) * 0.01, Grasp::Wheel { hub: held(0) * 0.01, ahead: held(1) }) } else { (lap(-1.0), lap(1.0), Grasp::Lap) };
     let clip = if place == 0 { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT };
-    Some(Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch, roll: roll }, seat: Vec3::new(x * 0.01, z * 0.01, y * 0.01), floor: 0.13, aft: false, left: hand(-1.0), right: hand(1.0), lean: -0.15 })
+    Some(Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch, roll: roll }, seat: Vec3::new(x * 0.01, z * 0.01, y * 0.01), floor: 0.13, aft: false, left: left, right: right, hold: hold, lean: -0.15 })
 }
 
 // A vehicle in use, where it is drawn: one of the others', or one's own.
