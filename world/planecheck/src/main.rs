@@ -6,6 +6,8 @@
 //              houses with their rooms, and all that stands there from outside (as below). No such pair within GAP_ROAD, however the roads
 //              meet, but for sides that cross (BAND)
 //   town-N     the same for the Nth town of the island, for a look at more kinds of things than those few have; not in the default run
+//   power      the grid's pylons, poles and yards from outside (worldlib's powerline.rs): every kind and fate made by hand, at all three levels of
+//              detail, and the island's own first yard and stands
 //   lift       the dead cable car's stations, towers and cabins from outside: everything there but the ground and what grows. Where one of the two lies
 //              inside another body nobody sees it, and it does not count
 //   outsides   the same for the island's other places (worldlib's landmarks.rs) and the ski lodge, their houses first shut and then opened, with
@@ -611,6 +613,63 @@ fn outsides(lift: bool, list_all: bool, worked: bool) -> usize {
     bad
 }
 
+// The grid: its hand-made sample, and the chunks of the island's own yards and of the first stands of every kind.
+fn grid(list_all: bool) -> usize {
+    let mut w = World::with_max(SEEDS[0], 4);
+    w.set_relief(true);
+    w.set_island(worldgen::island::DEFAULT_RADIUS);
+    w.set_roads(true);
+    w.set_organic(true);
+    w.set_rich(true);
+    w.set_houses(true);
+    let mut pal = Pal::new();
+    pal.dress(true);
+    let mut bad = 0;
+    let judge = |what: String, b: &Batch, list: bool| {
+        let faces = b.mats.iter().filter(|m| made(**m)).count();
+        let (mut pairs, mut area) = (0usize, 0.0);
+        for f in seen(b).iter() {
+            pairs += 1;
+            area += f.area;
+            if list || pairs <= 3 {
+                tell(b, f, &what, 0, 0, &Vec::new());
+            }
+        }
+        let ok = pairs == 0 && faces > 0;
+        println!("{} power.{} no two different faces in one plane, of {}: {} pairs, {:.0} square units", if ok { "PASS" } else { "FAIL" }, what, faces, pairs, area);
+        if ok { 0 } else { 1 }
+    };
+    for (level, what) in ["sample-far", "sample-chunk", "sample-near"].iter().enumerate() {
+        bad += judge(what.to_string(), &worldlib::powerline::sample(&w.seed, &pal, 100.0, level as u8), list_all);
+    }
+    let net = w.cache.laid(&w.seed);
+    let power = match net.as_ref().and_then(|n| n.power.as_ref()) {
+        Some(p) => p,
+        None => {
+            println!("FAIL power: the island has no grid");
+            return bad + 1;
+        }
+    };
+    let mut spots: Vec<(String, f64, f64)> = Vec::new();
+    for (i, y) in power.yards.iter().enumerate() {
+        spots.push((format!("yard-{}", i), y.x, y.y));
+    }
+    for kind in 0..6u8 {
+        if let Some(s) = power.stands.iter().find(|s| s.kind == kind) {
+            spots.push((format!("stand-kind-{}", kind), s.x, s.y));
+        }
+    }
+    for (what, x, y) in spots.iter() {
+        let (qx, qy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+        w.radius = 1;
+        w.stream(qx, qy, 1, 0);
+        if let Some(i) = w.get(qx, qy) {
+            bad += judge(what.clone(), &w.slots[i].land, list_all);
+        }
+    }
+    bad
+}
+
 // name, x, y, organic streets, on the island, how many chunks round it. The junctions are roadcheck's `spots`: where roads outside the
 // towns meet (highways, country roads, gravel, tracks).
 const SITES: [(&str, f64, f64, bool, bool, i32); 7] = [
@@ -636,6 +695,10 @@ fn main() {
         let mut rich = Pal::new();
         rich.dress(true);
         bad += furniture(&rich, ".rich", 12, 8);
+        done += 1;
+    }
+    if wanted("power") {
+        bad += grid(list_all);
         done += 1;
     }
     if wanted("lift") {

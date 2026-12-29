@@ -140,9 +140,9 @@ pub fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 pub const HOUSE_ROUND: f64 = 60.0;
 pub const LOT_OFF_RIVER: f64 = 900.0; // from the middle of a lot to the water
 pub const NO_WATER: f64 = -1.0e9;
-const CAUSEWAY: f64 = 330.0; // a road's middle to where a river may begin to dig, and how far until it digs fully
-const CAUSEWAY_SIDE: f64 = 200.0;
-const ABUTMENT: f64 = 60.0; // from the water's edge to where the ground carries the road again
+pub(crate) const CAUSEWAY: f64 = 330.0; // a road's middle to where a river may begin to dig, and how far until it digs fully
+pub(crate) const CAUSEWAY_SIDE: f64 = 200.0;
+pub(crate) const ABUTMENT: f64 = 60.0; // from the water's edge to where the ground carries the road again
 pub const DECK: f64 = 45.0; // a bridge's road over the water, at least
 const SHORE_RUN: f64 = 6.0; // so far from the shore for each unit of depth, for the look of the water and its banks
 const SEA: f64 = -1.5; // worldlib's WATER_Y
@@ -334,6 +334,7 @@ pub struct Ctx {
     pub air: Vec<Airfield>,
     pub apads: Vec<[f64; 9]>,
     pub yards: Vec<[f64; 9]>, // the levelled ground of places.rs, among the apads too
+    pub lanes: Vec<[f64; 5]>, // the power lines whose swath reaches this chunk (power.rs): no tree grows in it
     pub fresh: Fresh, // the rolling land's lakes and rivers (Seed::rivers)
     pub organic: bool, // the towns are organic (the track of an airfield differs)
     pub edits: Edits,  // those that can matter to this chunk and its neighbours
@@ -683,6 +684,7 @@ impl Ctx {
             air: Vec::new(),
             apads: Vec::new(),
             yards: Vec::new(),
+            lanes: Vec::new(),
             fresh: Fresh::empty(cx, cy),
             organic: cache.towns.organic,
             edits: cache.edits.near((cx as f64) * CHUNK_F - EDIT_REACH, (cy as f64) * CHUNK_F - EDIT_REACH, (cx as f64) * CHUNK_F + CHUNK_F + EDIT_REACH, (cy as f64) * CHUNK_F + CHUNK_F + EDIT_REACH),
@@ -1303,6 +1305,19 @@ impl Ctx {
                 self.yards.push(p); // (no ground is levelled for it: only nothing grows)
             }
         }
+        if let Some(power) = &net.power {
+            power.lanes(x0, y0, x1, y1, &mut self.lanes);
+            for p in power.yard_pads() {
+                if rpad_distance(&p, x0 + 500.0, y0 + 500.0, 1.0) < 2000.0 {
+                    self.yards.push(p); // (nor for a transformer yard)
+                }
+            }
+        }
+    }
+
+    // Is (x, y) under a power line, where the trees were felled for it?
+    pub fn in_swath(&self, x: f64, y: f64) -> bool {
+        crate::power::in_swath(&self.lanes, x, y)
     }
 
     // Precomputes world-space AABBs for `rpads` and collects the indices of pads near the chunk.
