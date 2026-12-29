@@ -2,7 +2,7 @@
 //   propview export FILE     writes FILE.json (what each is, where it stands, its size) and FILE.bin (22 bytes a triangle: three corners of
 //                            three i16 each, times the prop's `scale` in game units; the colour, 3 bytes; the material, 1)
 //   propview where           prints views of the towns' props in the island, for tools/room-sheet.sh
-//   propview solids          prints what stops people and cars at the port, the landings and in some towns: a prop drawn anew must not change it (the
+//   propview solids [N] [plain]   prints what stops people and cars at the port, the landings and in some towns: a prop drawn anew must not change it (the
 //                            same of the commit before, and diff)
 //   propview near X Y        the towns' props within 160 units of a place, with their numbers
 //   propview list            only prints the names and the triangles of each
@@ -495,7 +495,7 @@ fn places() {
             let (d, hu, hv) = (yardlife::roll(sd, 0), p.len * 0.5, p.wid * 0.5);
             let small: [(u8, bool, &str, [f64; 3], [f64; 2]); 9] = [
                 (town::PROP_VEG, d >= 0.5 && d < 0.68, "scarecrow", [0.0, 0.0, 34.0], [60.0, 120.0]), (town::PROP_VEG, d < 0.5 && yardlife::roll(sd, 4) < 0.5, "beans", [0.0, 0.0, 14.0], [-40.0, 120.0]),
-                (town::PROP_SHED, d < 0.7, "tools", [hu, 0.0, 20.0], [100.0, 30.0]), (town::PROP_LAMP, d < 0.08, "horns", [0.0, 0.0, 100.0], [70.0, 60.0]), (town::PROP_POLE, d > 0.6, "plate", [0.0, 0.0, 66.0], [10.0, -60.0]),
+                (town::PROP_SHED, d < 0.7, "tools", [hu, 0.0, 24.0], [46.0, -14.0]), (town::PROP_LAMP, d < 0.08, "horns", [0.0, 0.0, 100.0], [70.0, 60.0]), (town::PROP_POLE, d > 0.6, "plate", [0.0, 0.0, 66.0], [10.0, -60.0]),
                 (town::PROP_TABLE, d < 0.3, "chess", [0.0, -4.0, 24.0], [24.0, 44.0]), (town::PROP_BENCH, d < 0.3, "paper", [0.0, 0.0, 17.0], [16.0, 60.0]), (town::PROP_FLOWERS, d < 0.65 && yardlife::roll(sd, 4) < 0.2, "edging", [0.0, -hv, 6.0], [20.0, -70.0]),
                 (town::PROP_PUMP, d < 0.6, "pail", [0.0, -12.0, 12.0], [30.0, -70.0]),
             ];
@@ -564,7 +564,7 @@ fn solids() {
     g.set_island(worldgen::island::DEFAULT_RADIUS);
     g.set_sea(true);
     g.set_roads(true);
-    g.world.set_rich(true);
+    g.world.set_rich(!std::env::args().any(|a| a == "plain"));
     let mut spots: Vec<(i32, i32)> = vec![(0, -37), (1, -34), (43, -37), (-1, -34), (5, -36)];
     if let Some(n) = g.world.cache.laid(&g.world.seed) {
         for kind in [PORT, FERRY, worldgen::places::FERRY_ISLE, FISHERS] {

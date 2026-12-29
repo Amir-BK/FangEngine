@@ -2105,7 +2105,8 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
                 crate::screens::collect(b, first, ox, oy, None, screens);
             }
         }
-        if pal.rich {
+        // (what somebody placed stands alone, as the hand showed it)
+        if pal.rich && i < first_placed {
             crate::yardlife::beside(b, pal, hn, l.x, l.y, &p, own_seed(&p));
         }
         let list = if i < first_placed { &mut *obs } else { &mut moved.placed };
