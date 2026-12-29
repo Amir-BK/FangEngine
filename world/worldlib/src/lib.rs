@@ -8,6 +8,7 @@ pub mod airfield;
 pub mod angles;
 pub mod barn;
 pub mod samples; // one building of every kind, for the tools
+pub mod beds;
 pub mod bikemodel;
 pub mod bikepose;
 pub mod bikes;
@@ -163,8 +164,15 @@ pub mod reuse; // worlds that share what they have worked out, for the check pro
 pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod oldbase; // an airfield's control tower and barracks in the richer look
 pub mod oldcivic; // the outside of the state's buildings in the richer look
+pub mod pumpgun; // the shotgun
 pub mod oldarms; // the arms that lie about, and what is fitted to them
-mod oldtrade; // the outsides of shop, cafe and station in the richer look, and what other old buildings share with them
+mod oldtrade;
+pub mod oldport; // the richer look: the lift truck, crates, drums, rope and bollards of a quay
+pub mod oldshed; // the richer look: a garden shed of boards, its roof, its door
+pub mod oldshelves; // the richer look: books, tins, files and what else stands on shelves
+pub mod yardlife; // the richer look: the small things people left in gardens, fields and streets
+pub mod oldyard; // the richer look: benches, lamps, poles, bins, fences, tables and washing of the towns
+pub mod oldwear; // clothes, packs and hats as they lie about
 pub mod olditems; // how the things that lie about look after years; the loot goes by their older shapes
 pub mod upkeep; // how well a building of the richer look has been looked after
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
@@ -184,6 +192,7 @@ mod stance;
 pub mod skypose;
 pub mod sounding;
 pub mod soot; // what a fire leaves on a house that still stands
+pub mod solids;
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;
 pub mod provisions;
@@ -254,7 +263,7 @@ pub mod survive_sounds;
 pub mod things;
 mod civic;
 mod civicrooms; // what stands in the rooms of the public buildings
-mod roomuse; // what a room is used for, as its furniture looks
+pub mod roomuse; // what a room is used for, as its furniture looks
 pub mod ladders; // climbed on foot, and the roofs they lead to
 pub mod letters; // solid 3D capitals for titles in the landscape
 pub mod sites;

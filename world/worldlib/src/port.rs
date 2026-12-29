@@ -14,6 +14,7 @@ use crate::deck::LIFT;
 use crate::landmarks::Patch;
 use crate::obstacle::{Obstacle, KIND_STAND};
 use crate::shapes::pt;
+use crate::solids::Here;
 use crate::town::{clip_chunk, road_poly, Frame};
 
 const STREET: f64 = 130.0; // half the harbour street
@@ -57,6 +58,12 @@ impl Kit<'_, '_> {
 
     pub fn v(&self, a: f64, o: f64, h: f64) -> Vec3 {
         self.fr.at(o, a, h)
+    }
+
+    // The frame of a thing of oldport.rs or oldyard.rs that stands at (a, o), its u along `a` and its w along `o`.
+    pub fn here(&self, a: f64, o: f64, h: f64) -> Here {
+        let origin = self.v(a, o, h);
+        Here { origin: origin, u: self.v(a + 1.0, o, h) - origin, w: self.v(a, o + 1.0, h) - origin, up: Vec3::new(0.0, 0.01, 0.0) }
     }
 
     pub fn mat(&mut self, m: u8) {
@@ -261,10 +268,17 @@ fn edges(k: &mut Kit) {
 
 fn bollard(k: &mut Kit, a: f64, o: f64, col: Color) {
     let z = k.at.z + LIFT;
+    k.block(a - 10.0, a + 10.0, o - 10.0, o + 10.0, z, z + 23.0, false);
+    if k.p.pal.rich {
+        if k.has(a, o) {
+            let h = k.here(a, o, z);
+            crate::oldport::mooring(k.p.b, k.p.pal, &h, col.mix(Color::rgb(112, 72, 52), 0.25), k.p.detail);
+        }
+        return;
+    }
     k.mat(MAT_PLAIN);
     k.thing(a - 7.0, a + 7.0, o - 7.0, o + 7.0, z, z + 17.0, col);
     k.thing(a - 10.0, a + 10.0, o - 10.0, o + 10.0, z + 17.0, z + 23.0, col);
-    k.block(a - 10.0, a + 10.0, o - 10.0, o + 10.0, z, z + 23.0, false);
 }
 
 fn tyre(k: &mut Kit, a0: f64, a1: f64, o0: f64, o1: f64, h: f64, col: Color) {
@@ -282,6 +296,14 @@ fn lamps(k: &mut Kit) {
         let z = k.ground(a);
         let arm: f64 = if o < 0.0 { 34.0 } else { -34.0 };
         k.mat(MAT_PLAIN);
+        if k.p.pal.rich && !k.p.far {
+            k.block(a - 4.0, a + 4.0, o - 4.0, o + 4.0, z, z + 180.0, false);
+            if k.has(a, o) {
+                let h = k.here(a, o, z).moved(0.0, 0.0, 0.0, if arm > 0.0 { 1.5707963 } else { -1.5707963 });
+                crate::oldyard::lamp(k.p.b, k.p.pal, &h, 180.0, 34.0, false);
+            }
+            continue;
+        }
         k.solid(a - 4.0, a + 4.0, o - 4.0, o + 4.0, z, z + 180.0, iron);
         k.thing(a - 2.5, a + 2.5, o.min(o + arm), o.max(o + arm), z + 176.0, z + 181.0, iron);
         k.thing(a - 7.0, a + 7.0, o + arm - 9.0, o + arm + 9.0, z + 170.0, z + 177.0, glass);
@@ -300,12 +322,35 @@ fn left(k: &mut Kit) {
         let (a, o) = (810.0 - (n as f64 * 37.0) % 90.0, 1350.0 - (n as f64) * 34.0);
         let col = k.p.pal.hex(cases[n % 4]);
         let high = 14.0 + (n % 3) as f64 * 5.0;
+        if k.p.pal.rich {
+            if k.has(a, o) {
+                let h = k.here(a, o, z).moved(0.0, 0.0, 0.0, 0.25 * ((n * 5 % 7) as f64 - 3.0));
+                crate::oldport::suitcase(k.p.b, k.p.pal, &h, 8.0 + (n % 3) as f64, 24.0, high, col.mix(Color::rgb(104, 96, 82), 0.58));
+            }
+            continue;
+        }
         k.thing(a - 6.0, a + 6.0, o - 13.0, o + 13.0, z, z + high, col);
         k.thing(a - 2.0, a + 2.0, o - 5.0, o + 5.0, z + high, z + high + 4.0, col.scaled(0.5));
     }
     // a hand cart, one wheel gone, with its load beside it
     let wood = k.p.pal.hex(0x7b6448);
     let iron = k.p.pal.hex(0x2e2c2b);
+    if k.p.pal.rich {
+        k.block(-330.0, -270.0, 220.0, 320.0, z + 14.0, z + 30.0, false);
+        if k.has(-300.0, 270.0) {
+            let h = k.here(-300.0, 262.0, z).moved(0.0, 0.0, 0.0, 1.5707963);
+            crate::oldport::hand_cart(k.p.b, k.p.pal, &h);
+        }
+        for n in 0..9 {
+            let f = n as f64;
+            let (a, o) = (-240.0 + (f * 53.0) % 80.0, 350.0 + (f * 29.0) % 90.0);
+            if k.has(a, o) {
+                let h = k.here(a, o, z + 0.3).moved(0.0, 0.0, 0.0, f * 1.9);
+                crate::oldport::fish(k.p.b, &h, k.p.pal.hex(0x7c8486));
+            }
+        }
+        return;
+    }
     k.mat(MAT_WOOD);
     k.solid(-330.0, -270.0, 220.0, 320.0, z + 14.0, z + 30.0, wood);
     k.thing(-336.0, -328.0, 250.0, 290.0, z, z + 28.0, iron);

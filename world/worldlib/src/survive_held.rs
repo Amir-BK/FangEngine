@@ -15,8 +15,10 @@ use survival::weapon;
 
 pub use crate::reach::{pose_arms, pose_leg, shoulders, Overlay, Reach, HAND_R, PALM, UPPER_R};
 use crate::character::{Boom, Character};
+use crate::pumpgun;
 use crate::rig;
 use crate::shapes::pt;
+use crate::solids::Here;
 use crate::strikes;
 use crate::survive::{EventKind, Step, Survival};
 
@@ -477,6 +479,7 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             // Buttstock tucked cleanly into the right shoulder pocket.
             let grip = r * (0.165 + sx) - u * (0.035 - sy) + f * (0.265 - 0.045 * kick);
             let (ax, ay) = left_hold(&h, -0.5 / h.upm);
+            let ax = ax - pumped(h.weapon, h.shot, h.reload) * pumpgun::STROKE as f32 / h.upm;
             let mut pose = two_hands(flat, grip, forward, across(u, forward), ax, ay, round, -0.44, 0.14);
             let move_by = hand_motion(h, forward, pose.up);
             let side = forward.cross(pose.up).normalized();
@@ -764,13 +767,8 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
             slab(b, s, 1.8, 2.0, 0.0, 0.45, 0.18, black);
         }
         weapon::SHOTGUN => {
-            block(b, s, -9.0, -2.8, -1.6, 0.9, -0.1, 1.7, 0.7, 0.0, wood);
-            slab(b, s, -2.8, 4.0, 0.3, 2.2, 0.7, steel);
-            block(b, s, -1.5, 0.3, -1.8, 0.4, -1.8, 0.4, 0.55, -0.8, wood);
-            slab(b, s, 0.3, 2.2, -0.5, -0.25, 0.2, black);
-            rod(b, s, 4.0, 24.0, 1.7, 0.0, 0.52, 0.52, steel);
-            rod(b, s, 4.0, 20.0, 0.55, 0.0, 0.48, 0.48, black);
-            slab(b, s, 8.0, 14.5, -0.15, 1.2, 0.85, wood);
+            let g = Here { origin: o, u: x * size, w: s.z * size, up: y * size };
+            pumpgun::draw(b, &g, pumped(w, shot, reload) as f64, if reload < 0.0 { (shot - 0.42) as f64 } else { -1.0 });
         }
         weapon::SMG => {
             // a wire stock, the receiver with its bolt handle, a jacketed barrel and the magazine before the guard
@@ -969,6 +967,15 @@ fn cycle(w: u8, shot: f32, reload: f32, empty: bool) -> (f32, f32) {
         return (ramp(reload, 0.0, 0.1) - ramp(reload, 0.88, 1.0), ramp(reload, 0.1, 0.23) - ramp(reload, 0.74, 0.88));
     }
     (ramp(t, 0.14, 0.3) - ramp(t, 0.77, 0.91), ramp(t, 0.3, 0.5) - ramp(t, 0.56, 0.77))
+}
+
+// How far back a pump gun's fore-end is, 0 to 1, and the left hand on it.
+pub fn pumped(w: u8, shot: f32, reload: f32) -> f32 {
+    if w != weapon::SHOTGUN || reload >= 0.0 {
+        return 0.0;
+    }
+    let t = shot / weapon::def(w).cooldown as f32;
+    ramp(t, 0.26, 0.46) - ramp(t, 0.54, 0.76)
 }
 
 pub fn hand_motion(h: Holding, f: Vec3, u: Vec3) -> Vec3 {

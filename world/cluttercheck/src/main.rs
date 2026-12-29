@@ -373,16 +373,21 @@ fn look(ctx: &Ctx, seed: &Seed, pal: &Pal, shelves: &Shelves, s: &Sample, worked
             // no two faces of different colour in one plane, and none in that of a wall or the floor
             let all: Vec<(usize, ([[f64; 3]; 3], [f64; 3]))> = it.faces.iter().enumerate().flat_map(|(n, q)| tris(q).into_iter().map(move |x| (n, x))).collect();
             let mut worst = 0.0f64;
+            let mut pair = [[0u8; 3]; 2];
             for i in 0..all.len() {
                 for j in i + 1..all.len() {
                     let (p, q) = (it.faces[all[i].0].col, it.faces[all[j].0].col);
                     if all[i].0 != all[j].0 && (p.r != q.r || p.g != q.g || p.b != q.b) {
-                        worst = worst.max(shared(&all[i].1, &all[j].1, 0.1));
+                        let area = shared(&all[i].1, &all[j].1, 0.1);
+                        if area > worst {
+                            worst = area;
+                            pair = [[p.r, p.g, p.b], [q.r, q.g, q.b]];
+                        }
                     }
                 }
             }
             if worst > 0.05 {
-                fault(t, FLICKER, Some(it), format!("{:.2} square units", worst));
+                fault(t, FLICKER, Some(it), format!("{:.2} square units, colours {:?} and {:?}", worst, pair[0], pair[1]));
             }
             for q in it.faces.iter() {
                 for w in h.walls.iter().filter(|w| w.floor == k) {

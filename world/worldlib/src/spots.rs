@@ -206,10 +206,14 @@ pub fn areas(p: &Piece, lamp: bool, out: &mut Vec<Area>) {
                 area(out, -hw + 0.5, hw - 0.5, -hd + 0.5, hd - 0.5, h, AIR);
             }
         }
-        // before the screen, beside its foot
+        // beside the set, before what stands there at the back
         TV => {
-            area(out, -hw + 0.3, -6.3, 0.6, hd - 0.2, 13.0, AIR);
-            area(out, 6.3, hw - 0.3, 0.6, hd - 0.2, 13.0, AIR);
+            let top = crate::furniture::TV_STAND;
+            if crate::furniture::tv_side(p.house) < 0.0 {
+                area(out, 1.6, hw - 0.3, 0.6, hd - 0.2, top, AIR);
+            } else {
+                area(out, -hw + 0.3, -1.6, 0.6, hd - 0.2, top, AIR);
+            }
         }
         // a book and a cup
         COFFEE_TABLE => {

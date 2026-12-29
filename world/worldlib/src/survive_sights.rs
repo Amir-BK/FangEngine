@@ -48,6 +48,7 @@ pub struct Sights {
     cuff: [u8; 3],
     skin: [u8; 3],
     hand: Vec3, // how far the right hand is off the grip, at a bolt or a lever
+    pump: f32, // how far back the left one is, with a pump gun's fore-end
 }
 
 // Where the eye is behind a gun and what it looks over: the eye at (eye, line, 0), looking along x, so that the line of sight is
@@ -106,7 +107,7 @@ fn smooth(s: f32) -> f32 {
 
 impl Sights {
     pub fn new() -> Sights {
-        Sights { allowed: false, blocked: false, up: false, pressed: -1.0, zoom: 0, view: false, weapon: weapon::FISTS, sight: None, wanted: false, eye: [0.0; 3], look: [0.0, 1.0, 0.0], open: 0.0, sleeve: [0; 3], cuff: [0; 3], skin: [0; 3], hand: Vec3::ZERO }
+        Sights { allowed: false, blocked: false, up: false, pressed: -1.0, zoom: 0, view: false, pump: 0.0, weapon: weapon::FISTS, sight: None, wanted: false, eye: [0.0; 3], look: [0.0, 1.0, 0.0], open: 0.0, sleeve: [0; 3], cuff: [0; 3], skin: [0; 3], hand: Vec3::ZERO }
     }
 
     // The field of view with the camera `s` of its way to the eye: with s == 0 the very bits of Camera::new().
@@ -252,6 +253,7 @@ impl Survival {
         self.sights.sleeve = colors[3];
         self.sights.cuff = colors[4];
         self.sights.skin = colors[0];
+        self.sights.pump = survive_held::pumped(w, holding.shot, holding.reload) * crate::pumpgun::STROKE as f32;
         self.sights.hand = survive_held::hand_motion(h, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
         placed(w, holding.on, aim.eye, aim.look, holding.shot)
     }
@@ -318,7 +320,7 @@ impl Survival {
         tube(b, elbow, g.at(-13.0, -14.0, 9.0), 1.1, 1.25, sleeve);
         // the left hand: under the fore-end, or cupped round the right one
         let (fore, low, wide) = match w {
-            weapon::SHOTGUN => (11.2, -0.15, 0.85),
+            weapon::SHOTGUN => (11.2 - self.sights.pump, -0.3, 0.88),
             weapon::SMG => (7.0, 0.65, 0.55),
             weapon::RIFLE => (9.5, 0.0, 0.62),
             weapon::MOSIN => (12.5, -0.3, 0.68),

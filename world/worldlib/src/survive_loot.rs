@@ -875,7 +875,7 @@ fn laid(id: item::ItemId) -> Option<(f32, f32, f32, f32, bool)> {
         item::KNIFE => (1.25, -3.3, 0.0, 0.5, false),
         item::HATCHET => (1.07, -4.8, -0.9, 0.75, false),
         item::PISTOL => (2.0, -2.2, -2.9, 1.2, true),
-        item::SHOTGUN => (1.0, -7.0, 0.2, 0.9, false),
+        item::SHOTGUN => (0.92, -6.4, 0.0, 0.92, false),
         item::SPEAR => (0.9, -7.7, 0.0, 0.6, false),
         _ => return None,
     })
