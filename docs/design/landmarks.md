@@ -96,8 +96,6 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
   from somebody else: `WE HEAR YOU. LOOK` and the side of the sky and the distance. There a crate comes down, 1 to 1.5 km off, that holds about three times what others do, and is marked on
   the map; the line under the clock points to it once the message has been heard. The tower goes back to its hum. Another long night brings another crate.
 - It is a function of the game's clock and the seed like everything else, so a session replays. Online the switch does nothing yet, and says so.
-- Two of the notes found in drawers already point here: "Nobody is coming with the crates to help us…" and "They came all at once, from the river side. We thought it was
-  singing." One more, in the operator's room, names the switch.
 
 **As built** (`survive_signal.rs`, the rules in `survival/src/signal.rs`, `sounds/radio.patch`; checked by `survivalcheck signal`):
 
@@ -108,9 +106,8 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
   reaches, so that whoever held out there hears the answer.
 - The answer starts at dawn and is repeated until somebody has heard it or been at the crate. There is one such crate at a time: a later answer
   moves it. It holds what three crates do, has no guards of its own, and finds its exact place when one comes near.
-- The hall's note is in the first drawer opened in the hall, outside the other notes' order.
 - Online there is no signal yet; at the switch the screen says that it does nothing.
-- In Hardcore Survival (`beacon` in [modes.md](modes.md); the owner, 25 December 2026) the tower hums and sends as ever, but its switch is dead and says so: no full power, no long night, no answer, and no note about it.
+- In Hardcore Survival (`beacon` in [modes.md](modes.md); the owner, 25 December 2026) the tower hums and sends as ever, but its switch is dead and says so: no full power, no long night, no answer.
 - Console: `tower on|off`.
 
 ## The park

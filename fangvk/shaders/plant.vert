@@ -154,7 +154,11 @@ void main() {
     // Progressive snow burial: deep snow sinks blades under the blanket, while carved tracks reveal matted blades poking through.
     float snow_carved = 0.0;
     if (mat == 18 && day.air.y > 0.0) {
-        snow_carved = textureLod(u_snow, fract((world.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0).r;
+        vec2 s_rel = world.xz - pc.cam_fog_end.xz;
+        float s_mask = 1.0 - smoothstep(6.2, 7.6, max(abs(s_rel.x), abs(s_rel.y)));
+        if (s_mask > 0.0) {
+            snow_carved = textureLod(u_snow, fract((world.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0).r * s_mask;
+        }
         float bury = clamp((day.air.y - 0.15) * 1.15 * (1.0 - 0.85 * snow_carved), 0.0, 0.88);
         world.y -= max(p.y, 0.0) * (bury * 0.85);
     }

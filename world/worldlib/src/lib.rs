@@ -61,6 +61,7 @@ pub mod stage; // a scene: units, orders and a cinematic camera (docs/design/sce
 pub mod stagefile;
 pub mod stagepath;
 pub mod tumble; // one stiff thing that flies and comes to rest
+pub mod vault; // on-foot jumping, low-obstacle/window vaulting, and procedural jump/vault poses
 pub mod settle; // letters that stand or fall on uneven ground
 pub mod cloth; // XPBD vertex cloth simulation for long coat hems
 pub mod cyrillic;
@@ -252,7 +253,6 @@ pub mod survive_warn; // what holds up a floor is about to go
 pub mod survive_window;
 pub mod survive_within;
 pub mod survive_night;
-pub mod survive_notes;
 pub mod survive_npcs; // people who are not players (docs/design/npcs.md)
 pub mod survive_npccome;
 pub mod survive_npcday;

@@ -5,6 +5,7 @@
 //   B: tread / compacted snow roughness at rut bottom (0..1)
 //   A: local drift bias (0..1, neutral 0.5)
 // Works identically with u_trample's toroidal world wrap: uv = fract(w.xz * (1.0 / 16.0)).
+// Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: anatomical boot-sole SDF and ragged powder rims.
 
 use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
@@ -39,6 +40,35 @@ fn to_byte(v: f32) -> u8 {
 fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).max(0.0).min(1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+// Smooth deterministic wave noise for ragged powder breakage along track/boot edges.
+fn snow_wave(x: f64, y: f64) -> f64 {
+    let a = (x * 1.13 + y * 0.71).sin();
+    let b = (x * -0.57 + y * 1.39 + 1.7).sin();
+    let c = (x * 0.89 - y * 0.94 + 3.1).cos();
+    a * 0.48 + b * 0.32 + c * 0.20
+}
+
+// Anatomical boot-sole SDF in normalized boot coordinates (q_across, q_along) where ~1.0 = half-width/half-length.
+// Mirrors left/right for true boot asymmetry with distinct toe box, narrow waist/arch, and heel capsule.
+fn boot_sole_sdf(across: f64, along: f64, half_w: f64, half_l: f64, side: f64) -> f64 {
+    // Scale into wobble-fx metre-space (~0.048 m toe radius at half_w=3.0 gu, ~0.12 m half length at half_l=5.8 gu)
+    let sx = 0.068 / half_w.max(1.0);
+    let sy = 0.140 / half_l.max(1.0);
+    let qx = if side < 0.0 { -across * sx } else { across * sx };
+    let qy = along * sy;
+    let toe_dx = qx - 0.006 * (1.0 - qy * 6.0);
+    let toe_dy = (qy - 0.062).abs() - 0.045;
+    let toe_y = if toe_dy > 0.0 { toe_dy } else { 0.0 };
+    let toe = (toe_dx * toe_dx + toe_y * toe_y).sqrt() - 0.048;
+    let heel_dy = (qy + 0.098).abs() - 0.018;
+    let heel_y = if heel_dy > 0.0 { heel_dy } else { 0.0 };
+    let heel = (qx * qx + heel_y * heel_y).sqrt() - 0.036;
+    let arch = (qx.abs() - 0.027).max((qy + 0.03).abs() - 0.06);
+    let d_m = toe.min(heel).min(arch);
+    // Return signed distance in game units (~1 m = 33.33 gu).
+    d_m * 33.333
 }
 
 pub struct SnowMap {
@@ -213,27 +243,42 @@ impl SnowMap {
             && cy < self.center[1] + HALF_I32 - 1
     }
 
-    // Stamps a single rut dot at (wx, wy) with trench core, raised side berms, and periodic lug tread ribs.
-    fn stamp_rut_dot(&mut self, wx: f64, wy: f64, half_w: f64, depth: f32, berm_amp: f32, rib: f32, tread_amp: f32) {
-        let outer = half_w * 2.15;
+    // Stamps a smooth speed-independent capsule rut segment from p0 to p1 with beveled core, side berms, and lug tread ribs.
+    fn stamp_rut_seg(&mut self, p0: [f64; 2], p1: [f64; 2], half_w: f64, depth: f32, berm_amp: f32, phase0: f64, tread_amp: f32) {
+        let vx = p1[0] - p0[0];
+        let vy = p1[1] - p0[1];
+        let len2 = vx * vx + vy * vy;
+        let seg_len = len2.sqrt();
+        let outer = half_w * 2.25;
         let r_cells = (outer / CELL_GU).ceil() as i32;
-        let gx = (wx / CELL_GU).floor() as i32;
-        let gy = (wy / CELL_GU).floor() as i32;
-        let cx0 = (gx - r_cells).max(self.center[0] - HALF_I32 + 2);
-        let cx1 = (gx + r_cells).min(self.center[0] + HALF_I32 - 3);
-        let cy0 = (gy - r_cells).max(self.center[1] - HALF_I32 + 2);
-        let cy1 = (gy + r_cells).min(self.center[1] + HALF_I32 - 3);
+        let min_x = p0[0].min(p1[0]);
+        let max_x = p0[0].max(p1[0]);
+        let min_y = p0[1].min(p1[1]);
+        let max_y = p0[1].max(p1[1]);
+        let cx0 = ((min_x / CELL_GU).floor() as i32 - r_cells).max(self.center[0] - HALF_I32 + 2);
+        let cx1 = ((max_x / CELL_GU).floor() as i32 + r_cells).min(self.center[0] + HALF_I32 - 3);
+        let cy0 = ((min_y / CELL_GU).floor() as i32 - r_cells).max(self.center[1] - HALF_I32 + 2);
+        let cy1 = ((max_y / CELL_GU).floor() as i32 + r_cells).min(self.center[1] + HALF_I32 - 3);
+        let inv_len2 = if len2 > 1.0e-6 { 1.0 / len2 } else { 0.0 };
         for cy in cy0..(cy1 + 1) {
             let py = (cy as f64 + 0.5) * CELL_GU;
-            let dy = py - wy;
             let iy = wrap_cell(cy) * SIDE;
             for cx in cx0..(cx1 + 1) {
                 let px = (cx as f64 + 0.5) * CELL_GU;
-                let dx = px - wx;
-                let d = (dx * dx + dy * dy).sqrt();
-                if d >= outer {
+                let t = if len2 > 1.0e-6 {
+                    (((px - p0[0]) * vx + (py - p0[1]) * vy) * inv_len2).max(0.0).min(1.0)
+                } else {
+                    0.0
+                };
+                let dx = px - (p0[0] + vx * t);
+                let dy = py - (p0[1] + vy * t);
+                let d_raw = (dx * dx + dy * dy).sqrt();
+                if d_raw >= outer {
                     continue;
                 }
+                // Low-frequency powder edge breakage (below Nyquist on the 3.125 gu grid).
+                let rag = snow_wave(px * 0.075, py * 0.075);
+                let d = d_raw + 0.22 * rag * smoothstep(0.45, 0.95, d_raw / half_w);
                 let ix = wrap_cell(cx);
                 let idx = (iy + ix) * 4;
                 let mut carved = self.f32_map[idx];
@@ -241,23 +286,24 @@ impl SnowMap {
                 let mut tread = self.f32_map[idx + 2];
                 let drift = self.f32_map[idx + 3];
                 if d < half_w {
-                    let core = (1.0 - smoothstep(0.60, 1.0, d / half_w)) as f32;
+                    let core = (1.0 - smoothstep(0.32, 1.0, d / half_w)) as f32;
                     let c_new = core * depth;
                     if c_new > carved {
                         carved = c_new;
                     }
+                    let rib = (0.5 + 0.5 * sin((phase0 + seg_len * t) as f32 * 0.35)).max(0.0);
                     let t_new = core * tread_amp * (0.45 + 0.55 * rib);
                     if t_new > tread {
                         tread = t_new;
                     }
                     berm *= 1.0 - 0.85 * core;
-                } else if berm_amp > 0.001 && d > half_w * 0.85 {
-                    let u = (d - half_w * 1.38) / (half_w * 0.62);
-                    let bell = (-u * u * 2.2).exp() as f32;
-                    let add = bell * berm_amp * (1.0 - carved * 0.92);
-                    if add > 0.0 {
-                        let b_new = berm + add * (1.0 - berm * 0.72);
-                        berm = if b_new > 1.0 { 1.0 } else { b_new };
+                } else if berm_amp > 0.001 && d > half_w * 0.78 {
+                    let u = (d - half_w * 1.32) / (half_w * 0.72);
+                    let bell = (-u * u * 2.0).exp() as f32;
+                    let clumps = (0.70 + 0.30 * (0.5 + 0.5 * snow_wave(px * 0.11, py * 0.11))) as f32;
+                    let b_target = (bell * berm_amp * clumps * (1.0 - carved * 0.92)).min(1.0);
+                    if b_target > berm {
+                        berm = b_target;
                     }
                 }
                 self.write_texel(idx, carved, berm, tread, drift);
@@ -267,22 +313,30 @@ impl SnowMap {
         }
     }
 
-    // Stamps a continuous tire or drag rut from p0 to p1.
+    // Stamps a continuous tire or drag rut from p0 to p1, subdividing long moves into <= 50 gu capsule segments.
     fn stamp_rut(&mut self, p0: [f64; 2], p1: [f64; 2], half_w: f64, depth: f32, berm_amp: f32, tread_phase: f64, tread_amp: f32) {
         let dx = p1[0] - p0[0];
         let dy = p1[1] - p0[1];
         let dist = (dx * dx + dy * dy).sqrt();
         if dist > 450.0 {
-            self.stamp_rut_dot(p1[0], p1[1], half_w, depth, berm_amp, 0.5, tread_amp);
+            self.stamp_rut_seg(p1, p1, half_w, depth, berm_amp, tread_phase, tread_amp);
             return;
         }
-        let step_len = 2.5;
-        let steps = ((dist / step_len).ceil() as usize).max(1).min(96);
-        let inv = 1.0 / steps as f64;
-        for s in 0..(steps + 1) {
-            let u = s as f64 * inv;
-            let rib = (0.5 + 0.5 * sin((tread_phase + dist * u) as f32 * 0.45)).max(0.0);
-            self.stamp_rut_dot(p0[0] + dx * u, p0[1] + dy * u, half_w, depth, berm_amp, rib, tread_amp);
+        let max_seg = 50.0;
+        let segs = ((dist / max_seg).ceil() as usize).max(1);
+        let inv = 1.0 / segs as f64;
+        for s in 0..segs {
+            let u0 = s as f64 * inv;
+            let u1 = (s + 1) as f64 * inv;
+            self.stamp_rut_seg(
+                [p0[0] + dx * u0, p0[1] + dy * u0],
+                [p0[0] + dx * u1, p0[1] + dy * u1],
+                half_w,
+                depth,
+                berm_amp,
+                tread_phase + dist * u0,
+                tread_amp,
+            );
         }
     }
 
@@ -294,7 +348,7 @@ impl SnowMap {
         let lat = foot_side * (half_w * 1.65 + 0.8);
         let fx = wx - s * lat;
         let fy = wy + c * lat;
-        let outer = half_l + half_w * 1.4;
+        let outer = half_l + half_w * 2.0 + 3.0;
         let r_cells = (outer / CELL_GU).ceil() as i32;
         let gx = (fx / CELL_GU).floor() as i32;
         let gy = (fy / CELL_GU).floor() as i32;
@@ -312,8 +366,9 @@ impl SnowMap {
                 // Rotate into boot local coordinates (along = forward, across = lateral)
                 let along = dx * c + dy * s;
                 let across = -dx * s + dy * c;
-                let q = ((along / half_l) * (along / half_l) + (across / half_w) * (across / half_w)).sqrt();
-                if q >= 2.05 {
+                let base_edge = boot_sole_sdf(across, along, half_w, half_l, foot_side);
+                let edge = base_edge + 0.24 * snow_wave(px * 0.12, py * 0.12) + 0.10 * snow_wave(px * 0.24, py * 0.24);
+                if edge >= 5.2 {
                     continue;
                 }
                 let ix = wrap_cell(cx);
@@ -322,26 +377,29 @@ impl SnowMap {
                 let mut berm = self.f32_map[idx + 1];
                 let mut tread = self.f32_map[idx + 2];
                 let drift = self.f32_map[idx + 3];
-                if q < 1.05 {
-                    // Heel/ball arch variation along the boot sole
-                    let arch = 0.88 + 0.12 * ((along / half_l) * 2.2).cos().abs();
-                    let core = (1.0 - smoothstep(0.62, 1.05, q)) as f32 * arch as f32;
-                    let c_new = core * depth;
+                if edge < 0.0 {
+                    // Smooth anatomical sole depression with soft anti-aliased edge and lug tread ribs.
+                    let core = smoothstep(0.0, -1.8, edge) as f32;
+                    let lug = (0.5 + 0.5 * (along * 1.4 + 0.40 * across.abs()).sin()) as f32;
+                    let c_new = core * depth * (0.90 + 0.10 * lug);
                     if c_new > carved {
                         carved = c_new;
                     }
-                    let t_new = core * 0.65;
+                    let t_new = core * (0.45 + 0.45 * lug);
                     if t_new > tread {
                         tread = t_new;
                     }
-                    berm *= 1.0 - 0.80 * core;
+                    berm *= 1.0 - 0.85 * core;
                 } else {
-                    let u = (q - 1.38) / 0.45;
-                    let bell = (-u * u * 2.0).exp() as f32;
-                    let add = bell * berm_amp * (1.0 - carved * 0.90);
-                    if add > 0.0 {
-                        let b_new = berm + add * (1.0 - berm * 0.72);
-                        berm = if b_new > 1.0 { 1.0 } else { b_new };
+                    // Soft powder ridge pushed outward, stronger ahead of the toe where the boot kicks out.
+                    let ahead = smoothstep(0.0, 5.5, along);
+                    let outward = edge / (1.0 + 0.85 * ahead);
+                    let ragged = 0.50 + 0.50 * (0.5 + 0.5 * snow_wave(px * 0.14, py * 0.14));
+                    let fall = smoothstep(5.2, 1.4, edge + 0.6 * snow_wave(px * 0.10, py * 0.10));
+                    let hump = outward * (1.0 - outward).exp();
+                    let b_target = ((hump * (1.0 + 0.85 * ahead) * ragged * fall) as f32 * berm_amp * (1.0 - carved * 0.90)).min(1.0);
+                    if b_target > berm {
+                        berm = b_target;
                     }
                 }
                 self.write_texel(idx, carved, berm, tread, drift);
@@ -453,7 +511,7 @@ impl SnowMap {
                 let move_dist = ((cur[0][0] - prev[0][0]) * (cur[0][0] - prev[0][0]) + (cur[0][1] - prev[0][1]) * (cur[0][1] - prev[0][1])).sqrt();
                 if move_dist > 0.4 {
                     for w in 0..4 {
-                        self.stamp_rut(prev[w], cur[w], 5.8, 0.96 * depth_scale, 0.72 * depth_scale, self.tread_phase, 0.85);
+                        self.stamp_rut(prev[w], cur[w], 6.8, 0.96 * depth_scale, 0.72 * depth_scale, self.tread_phase, 0.85);
                     }
                     if cover > 0.65 {
                         let prev_c = self.prev_car_center.unwrap_or([s.x, s.y]);
@@ -484,8 +542,8 @@ impl SnowMap {
                     [b.x - fx * 18.0, b.y - fy * 18.0],
                 ];
                 let prev = self.prev_bike_wheels.unwrap_or(cur);
-                self.stamp_rut(prev[0], cur[0], 2.8, 0.82 * depth_scale, 0.45 * depth_scale, self.tread_phase, 0.55);
-                self.stamp_rut(prev[1], cur[1], 2.8, 0.82 * depth_scale, 0.45 * depth_scale, self.tread_phase, 0.55);
+                self.stamp_rut(prev[0], cur[0], 3.8, 0.82 * depth_scale, 0.45 * depth_scale, self.tread_phase, 0.55);
+                self.stamp_rut(prev[1], cur[1], 3.8, 0.82 * depth_scale, 0.45 * depth_scale, self.tread_phase, 0.55);
                 let md = (cur[0][0] - prev[0][0]).abs() + (cur[0][1] - prev[0][1]).abs();
                 self.tread_phase += md;
                 self.prev_bike_wheels = Some(cur);
@@ -511,8 +569,8 @@ impl SnowMap {
                     if prev[2] - cur[2] > 18.0 {
                         // Landing impact: both boots deep + small crater.
                         self.stamp_crater(cur[0], cur[1], 14.0, 0.90 * depth_scale, 0.62 * depth_scale);
-                        self.stamp_boot(cur[0], cur[1], ch.yaw, -1.0, 3.0, 5.8, 0.98 * depth_scale, 0.68 * depth_scale);
-                        self.stamp_boot(cur[0], cur[1], ch.yaw, 1.0, 3.0, 5.8, 0.98 * depth_scale, 0.68 * depth_scale);
+                        self.stamp_boot(cur[0], cur[1], ch.yaw, -1.0, 3.4, 6.2, 0.98 * depth_scale, 0.68 * depth_scale);
+                        self.stamp_boot(cur[0], cur[1], ch.yaw, 1.0, 3.4, 6.2, 0.98 * depth_scale, 0.68 * depth_scale);
                     } else if step_d < 150.0 {
                         self.player_dist += step_d;
                         let foot = ch.stride().map(|p| {
@@ -541,7 +599,7 @@ impl SnowMap {
                     stamp_now = true;
                 }
                 if stamp_now {
-                    self.stamp_boot(cur[0], cur[1], ch.yaw, self.player_side, 3.0, 5.8, 0.92 * depth_scale, 0.62 * depth_scale);
+                    self.stamp_boot(cur[0], cur[1], ch.yaw, self.player_side, 3.4, 6.2, 0.92 * depth_scale, 0.62 * depth_scale);
                 }
                 self.prev_player = Some(cur);
             } else {
@@ -587,7 +645,7 @@ impl SnowMap {
                 if found && accum >= 22.0 {
                     side = !side;
                     accum = 0.0;
-                    self.stamp_boot(cur[0], cur[1], yaw, if side { -1.0 } else { 1.0 }, 2.9, 5.4, 0.85 * depth_scale, 0.52 * depth_scale);
+                    self.stamp_boot(cur[0], cur[1], yaw, if side { -1.0 } else { 1.0 }, 3.2, 5.8, 0.85 * depth_scale, 0.52 * depth_scale);
                 }
                 next_npcs.push((n.id, cur, accum, side));
             }
@@ -624,8 +682,8 @@ impl SnowMap {
                 if moved && accum >= stride_len {
                     side = !side;
                     accum = 0.0;
-                    let w = if brute { 4.2 } else { 2.8 };
-                    let l = if brute { 7.4 } else { 5.2 };
+                    let w = if brute { 4.5 } else { 3.2 };
+                    let l = if brute { 7.6 } else { 5.6 };
                     let d = if brute { 0.98 } else { 0.80 };
                     self.stamp_boot(cur[0], cur[1], z.yaw, if side { -1.0 } else { 1.0 }, w, l, d * depth_scale, 0.52 * depth_scale);
                 }
@@ -665,7 +723,7 @@ impl SnowMap {
                         self.stamp_rut(
                             [prev[0] + fx * ax + lx * lat, prev[1] + fy * ax + ly * lat],
                             [cur[0] + fx * ax + lx * lat, cur[1] + fy * ax + ly * lat],
-                            5.8,
+                            6.8,
                             0.94 * depth_scale,
                             0.68 * depth_scale,
                             self.tread_phase,
@@ -673,7 +731,7 @@ impl SnowMap {
                         );
                     }
                 } else {
-                    self.stamp_rut(prev, cur, 2.8, 0.80 * depth_scale, 0.42 * depth_scale, self.tread_phase, 0.5);
+                    self.stamp_rut(prev, cur, 3.8, 0.80 * depth_scale, 0.42 * depth_scale, self.tread_phase, 0.5);
                 }
                 next_convoy.push((r.id, cur));
             }

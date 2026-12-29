@@ -115,6 +115,17 @@ impl Survival {
         best
     }
 
+    pub(crate) fn launch_window_leap(&mut self, ch: &mut Character, l: Leap) {
+        self.leap_at = None;
+        self.leap_hold = None;
+        self.leap = Some(l);
+        self.sneaking = false;
+        self.sights.up = false;
+        ch.begin_window_vault(l.from, l.to);
+        self.foes.noise(l.from[0], l.from[1], l.from[2], HEARD);
+        self.event(EventKind::Smash, l.from[0], l.from[1], l.from[2], breaking::PLANKS as f64);
+    }
+
     // Before the zombies think: the prompt, the jump and the landing.
     // At a window E waits: whether it is a tap, which opens, takes or searches what else is there, or is held is not known before.
     pub fn window_step(&mut self, world: &World, ch: &mut Character, pressed: bool, held: bool, dt: f64) {
@@ -132,6 +143,7 @@ impl Survival {
             self.player.x = ch.x;
             self.player.y = ch.y;
             self.player.z = ch.z;
+            ch.sync_window_vault(p as f32);
             self.leap = Some(l);
             if p >= 1.0 {
                 ch.z = l.to[2];
@@ -143,6 +155,7 @@ impl Survival {
                     self.needs.health -= harm;
                     self.event(EventKind::Hurt, ch.x, ch.y, ch.z, harm);
                 }
+                ch.finish_window_vault(if harm > 0.0 { 1.0 } else { 0.68 });
                 self.event(EventKind::Lands, ch.x, ch.y, ch.z, harm);
             }
             return;
@@ -162,10 +175,7 @@ impl Survival {
         } else if done < HOLD {
             self.leap_hold = Some(done);
         } else if let Some(l) = self.leap_at {
-            self.leap_at = None;
-            self.leap = Some(l);
-            self.foes.noise(l.from[0], l.from[1], l.from[2], HEARD);
-            self.event(EventKind::Smash, l.from[0], l.from[1], l.from[2], breaking::PLANKS as f64);
+            self.launch_window_leap(ch, l);
         }
     }
 

@@ -1000,6 +1000,99 @@ fn lying_sheet(w: u8, what: &str) {
     }
 }
 
+// Jumping and vaulting (WHAT): jump, hurdle, vault, window. Six moments across the arc,
+// four angles each, with a ground line and a reference fence/sill bar at the obstacle height.
+fn vault_sheet(what: &str) {
+    const COLUMNS: usize = 6;
+    let mut r = Renderer::new(W, H);
+    r.light_dir = Vec3::new(-0.35, 0.8, 0.5);
+    r.ambient = 0.5;
+    r.fog_color = Color::rgb(186, 200, 214);
+    r.fog_start = 900.0;
+    r.fog_end = 1000.0;
+    let pitch = 10.0f32 * PI / 180.0;
+    r.camera.fov_y = 20.0 * PI / 180.0;
+    r.camera.near = 0.2;
+    r.camera.far = 900.0;
+    r.camera.orientation = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -pitch);
+    let dist = 16.0f32;
+    r.camera.position = Vec3::new(0.0, fang::math::sin(pitch), fang::math::cos(pitch)) * dist;
+    let up = Vec3::new(0.0, fang::math::cos(pitch), -fang::math::sin(pitch));
+    let tall = 2.0 * dist * fang::math::tan(r.camera.fov_y * 0.5);
+    let wide = tall * W as f32 / H as f32;
+    let scale = tall / 4.0 / 1.45;
+    let obs_h: f32 = if what == "hurdle" { 30.0 } else if what == "window" { 24.0 } else if what == "vault" { 42.0 } else { 0.0 };
+    let moments: [f32; COLUMNS] = if what == "jump" { [0.08, 0.24, 0.42, 0.62, 0.78, 0.92] } else { [0.10, 0.26, 0.44, 0.60, 0.78, 0.94] };
+    let mut host = Host::new(W, H);
+    while host.poll().is_some() {
+        r.begin_frame(Color::rgb(186, 200, 214));
+        for c in 0..COLUMNS {
+            let mut ch = Character::new();
+            dress_for_sheet(&mut ch);
+            ch.animate(0.0);
+            worldlib::vault::pose_sheet_state(&mut ch, what, moments[c]);
+            ch.pose(0.0, 0.0);
+            let k = 0.01 * ch.units_per_metre();
+            let foot_off = (ch.z as f32) * 0.01;
+            let y_off = (ch.y as f32) * 0.01;
+            for row in 0..4 {
+                // behind, front quarter, side (right), above
+                let turn = [PI - 0.5, -0.5, PI * 0.5, PI][row];
+                let at = Vec3::new(((c as f32) + 0.5) / COLUMNS as f32 * wide - wide * 0.5, 0.0, 0.0) + up * (tall * (0.5 - (row as f32 + 0.88) / 4.0));
+                let mut base = Mat4::translation(at + if row == 3 { up * (tall * 0.08) } else { Vec3::ZERO });
+                if row == 3 {
+                    base = base.mul(&Mat4::rotation_x(PI * 0.5 - pitch));
+                }
+                let base = base.mul(&Mat4::rotation_y(turn)).mul(&Mat4::scaling(scale));
+                // Model sits at its true (x=0, z=foot_off, y=y_off) relative to the scene origin (obstacle at y=0, ground at z=0)
+                let fig_m = base.mul(&Mat4::translation(Vec3::new(0.0, foot_off, y_off))).mul(&Mat4::rotation_y(PI)).mul(&Mat4::scaling(k));
+                draw_figure(&mut r, &ch, &fig_m);
+                if row != 3 {
+                    let mut o = Batch::new();
+                    let ink = Color::rgb(70, 60, 50);
+                    for (a, b) in [(Vec3::new(0.0, 0.0, -0.55), Vec3::new(0.0, 0.0, 0.55)), (Vec3::new(-0.35, 0.0, 0.0), Vec3::new(0.35, 0.0, 0.0))] {
+                        let (a, b) = (base.transform_point(a), base.transform_point(b));
+                        let down = up * -0.006;
+                        o.add_tri_pts(a, b, b + down, ink);
+                        o.add_tri_pts(a, b + down, a + down, ink);
+                        o.add_tri_pts(a, b + down, b, ink);
+                        o.add_tri_pts(a, a + down, b + down, ink);
+                    }
+                    if obs_h > 0.0 {
+                        let bh = obs_h * 0.01;
+                        let bar = Color::rgb(138, 86, 48);
+                        let p0 = base.transform_point(Vec3::new(-0.42, bh, 0.0));
+                        let p1 = base.transform_point(Vec3::new(0.42, bh, 0.0));
+                        let p0b = base.transform_point(Vec3::new(-0.42, bh - 0.025, 0.0));
+                        let p1b = base.transform_point(Vec3::new(0.42, bh - 0.025, 0.0));
+                        let b0 = base.transform_point(Vec3::new(-0.42, 0.0, 0.0));
+                        let b1 = base.transform_point(Vec3::new(0.42, 0.0, 0.0));
+                        let b0r = base.transform_point(Vec3::new(-0.395, 0.0, 0.0));
+                        let b1l = base.transform_point(Vec3::new(0.395, 0.0, 0.0));
+                        let p0r = base.transform_point(Vec3::new(-0.395, bh, 0.0));
+                        let p1l = base.transform_point(Vec3::new(0.395, bh, 0.0));
+                        // horizontal top rail
+                        o.add_tri_pts(p0, p1, p1b, bar);
+                        o.add_tri_pts(p0, p1b, p0b, bar);
+                        o.add_tri_pts(p0, p1b, p1, bar);
+                        o.add_tri_pts(p0, p0b, p1b, bar);
+                        // side posts
+                        for (tl, tr, bl, br) in [(p0, p0r, b0, b0r), (p1l, p1, b1l, b1)] {
+                            o.add_tri_pts(bl, br, tr, bar);
+                            o.add_tri_pts(bl, tr, tl, bar);
+                            o.add_tri_pts(bl, tr, br, bar);
+                            o.add_tri_pts(bl, tl, tr, bar);
+                        }
+                    }
+                    o.finish();
+                    r.draw_batch(&o, Vec3::ZERO);
+                }
+            }
+        }
+        host.present(&r.fb);
+    }
+}
+
 // ---- the states of dress ------------------------------------------------------------------------------------------------------
 
 fn dressed(column: usize) -> Outfit {
@@ -1336,6 +1429,8 @@ fn main() {
                 let what = if args.len() > 3 { &args[3] } else { "blow" };
                 if what == "lie" || what == "lieup" || what == "crawl" || what == "flat" {
                     lying_sheet(w as u8, what);
+                } else if what == "jump" || what == "hurdle" || what == "vault" || what == "window" {
+                    vault_sheet(what);
                 } else {
                     sheet(w as u8, what, read_keys());
                 }
