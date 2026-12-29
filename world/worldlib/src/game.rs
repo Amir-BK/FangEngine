@@ -1371,6 +1371,11 @@ impl Game {
         still * self.bikes.as_ref().map_or(1.0, |b| b.wider()) + if self.boom.sights <= 0.0 { self.sprint_fov } else { 0.0 }
     }
 
+    // How many times nearer things look than to the bare eye: 1, and more through a scope.
+    pub fn nearer(&self) -> f64 {
+        (tan(Camera::new().fov_y * 0.5) / tan(self.fov() * 0.5)).max(1.0) as f64
+    }
+
     // How much slower the view turns for being narrower (1 but down sights).
     fn zoomed(&self) -> f32 {
         if self.boom.sights <= 0.0 {

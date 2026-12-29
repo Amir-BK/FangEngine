@@ -999,16 +999,32 @@ pub(crate) fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f
     walk
 }
 
-// The furniture of a house with rooms.
-pub fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
+// Where a piece of furniture stands in a batch about (ox, oy).
+pub(crate) fn place_of(h: &HouseWalk, p: &Piece, ox: f64, oy: f64) -> Place {
     let s = &h.spec;
     let (px, py) = housewalk::to_world(s, h.a0, h.f0);
-    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: sites::storey(s.civic), used: roomuse::HOME };
+    Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: sites::storey(s.civic), used: roomuse::of(s, p) }
+}
+
+// The furniture of a house with rooms, as its chunk has it: whoever draws the chunk gives what is near the camera its goods (closeups.rs).
+pub fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
+    draw_some(b, pal, h, pieces, ox, oy, false);
+}
+
+// The same with everything, for pieces that are in no chunk yet.
+pub fn draw_whole(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
+    draw_some(b, pal, h, pieces, ox, oy, true);
+}
+
+fn draw_some(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64, whole: bool) {
     let first = b.mats.len();
     for n in 0..pieces.len() {
         if pieces[n].state != REMOVED {
-            let at = Place { used: roomuse::of(s, &pieces[n]), ..at };
-            if h.hollow && furniture::opens(pieces[n].kind) {
+            let at = place_of(h, &pieces[n], ox, oy);
+            let hollow = h.hollow && furniture::opens(pieces[n].kind);
+            if !whole {
+                furniture::add_body(b, &pieces[n], &at, pal, hollow);
+            } else if hollow {
                 furniture::add_hollow(b, &pieces[n], &at, pal);
             } else {
                 add_piece(b, &pieces[n], &at, pal);

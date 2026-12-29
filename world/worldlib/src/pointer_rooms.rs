@@ -179,7 +179,7 @@ impl Furn {
             for k in 0..c.open.len() {
                 let h = &c.open[k];
                 if h.spec.lcx == to.lcx && h.spec.lcy == to.lcy {
-                    town::draw_pieces(b, &game.world.pal, h, &self.new, (c.cx as f64) * 1000.0, (c.cy as f64) * 1000.0);
+                    town::draw_whole(b, &game.world.pal, h, &self.new, (c.cx as f64) * 1000.0, (c.cy as f64) * 1000.0);
                     return Some((c.cx, c.cy));
                 }
             }
