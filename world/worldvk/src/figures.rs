@@ -4,14 +4,26 @@
 
 use std::time::Instant;
 
-use fang::math::Mat4;
+use fang::math::{Mat4, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, push_soft, push_soft_displaced, HordeInstance, Vertex};
 use worldlib::character::Character;
 use worldlib::onslaught::Onslaught;
 use worldlib::posecache::{PoseCache, FAR_REGIONS, NEAR_REGIONS};
 
+// A mouth that breathes out in this frame (breathdraw.rs).
+pub struct Mouth {
+    pub at: Vec3,    // the renderer's units, as all here
+    pub out: Vec3,   // the way it breathes
+    pub goes: Vec3,  // and how fast it goes along itself, units a second
+    pub hard: f32,   // how much leaves it now, 0 to 1
+    pub fast: f32,   // 0 rested .. 1 out of breath
+}
+
+const MOUTHS: usize = 64; // a frame
+
 pub struct Figures {
+    pub mouths: Vec<Mouth>, // of the figures drawn in this frame
     posed: Vec<Vertex>,
     verts: Vec<Vertex>,
     mats: Vec<Mat4>,
@@ -22,11 +34,11 @@ pub struct Figures {
 
 impl Figures {
     pub fn new() -> Figures {
-        Figures { posed: Vec::new(), verts: Vec::new(), mats: Vec::new(), bones: Vec::new(), batch: Vec::new(), cache: None }
+        Figures { mouths: Vec::new(), posed: Vec::new(), verts: Vec::new(), mats: Vec::new(), bones: Vec::new(), batch: Vec::new(), cache: None }
     }
 
     // The player, at the matrix ch.pose() gave: dressed with the look on, else the clay figure.
-    pub fn player(&mut self, gpu: &mut Gpu, ch: &Character, model: &Mat4, scratch: &mut Vec<fang::math::Vec3>) {
+    pub fn player(&mut self, gpu: &mut Gpu, ch: &Character, model: &Mat4, scratch: &mut Vec<Vec3>) {
         self.verts.clear();
         match ch.dressed() {
             Some(soft) => push_soft_displaced(soft, ch.bones(), model, ch.cloth_overrides(), &mut self.mats, &mut self.posed, &mut self.verts),
@@ -36,6 +48,10 @@ impl Figures {
             push_skinned(rig, ch.bones(), model, &mut self.mats, scratch, &mut self.verts);
         }
         gpu.draw_dynamic(&self.verts);
+        if let Some((hard, fast)) = ch.exhale().filter(|_b| gpu.look_on() && self.mouths.len() < MOUTHS) {
+            let (at, out) = ch.mouth(model);
+            self.mouths.push(Mouth { at: at, out: out, goes: ch.goes(), hard: hard, fast: fast });
+        }
     }
 
     // The dressed crowd of the draw list. Returns the microseconds spent posing and filling.

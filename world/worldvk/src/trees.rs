@@ -1101,7 +1101,7 @@ impl Meshed {
         }
     }
 
-    fn has(&self, cx: i32, cy: i32) -> bool {
+    pub fn has(&self, cx: i32, cy: i32) -> bool {
         self.n > 0 && self.at[(cy.rem_euclid(self.w) * self.w + cx.rem_euclid(self.w)) as usize] == Some((cx, cy))
     }
 

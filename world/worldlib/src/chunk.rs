@@ -44,6 +44,7 @@ pub struct Chunk {
     pub hn: [f32; 121], // mesh height of every node, game units
     pub wn: [f32; 121], // the height of the water's surface at every node: WATER_Y but for the lakes and rivers of the rolling land (World::water)
     pub falls: Vec<crate::falls::Brink>, // where that water comes down over a ledge (falls.rs)
+    pub ways: Vec<crate::statuepark_stairs::Way>, // the park's stairs in it: exact ground (statuepark_stairs.rs)
     pub rn: [f32; 121], // the mesh the roads are laid on: hn, but for a bridge (bridge.rs)
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
@@ -79,7 +80,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), signs: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), ways: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), signs: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
     }
 }
 
@@ -347,6 +348,11 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         }
     }
     let mouth = if detail { crate::bunker::opening(&ctx, ox, oy) } else { None };
+    let ways = match cache.laid(seed) {
+        Some(net) if net.civic => crate::statuepark_stairs::near(net.places.park.as_ref(), ox, oy),
+        _ => Vec::new(),
+    };
+    let bare = crate::statuepark_stairs::holes(&ways, ox, oy);
     let up = Vec3::new(0.0, -1.0, 0.0);
     // water_data of the nodes under water quads, each worked out once
     let mut wet = [Color::BLACK; 121];
@@ -377,18 +383,25 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             } else if pal.rich && b.smooth_colors.len() >= 121 {
                 // the richer look draws with the vertices' own colours, so the triangles' face colours are never read
                 let c = b.smooth_colors[k];
-                b.add_tri(v00, v01, v10, c);
-                b.add_tri(v10, v01, v11, c);
+                for t in [[v00, v01, v10], [v10, v01, v11]] {
+                    if bare.is_empty() || !crate::statuepark_stairs::less_ground(&mut b, &bare, t, c) {
+                        b.add_tri(t[0], t[1], t[2], c);
+                    }
+                }
             } else {
                 // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
                 let ha = (h00 + h01 + h10) / 3.0;
                 let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
                 let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w, 0.0);
-                b.add_tri(v00, v01, v10, ca);
+                if bare.is_empty() || !crate::statuepark_stairs::less_ground(&mut b, &bare, [v00, v01, v10], ca) {
+                    b.add_tri(v00, v01, v10, ca);
+                }
                 let hb = (h10 + h01 + h11) / 3.0;
                 let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
                 let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w, 0.0);
-                b.add_tri(v10, v01, v11, cb);
+                if bare.is_empty() || !crate::statuepark_stairs::less_ground(&mut b, &bare, [v10, v01, v11], cb) {
+                    b.add_tri(v10, v01, v11, cb);
+                }
             }
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
             let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
@@ -562,6 +575,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     let mut empty: Vec<(i32, i32)> = Vec::new();
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty, &mut ch.grove);
+    if let Some(net) = cache.laid(seed).filter(|n| n.civic) {
+        if let Some(park) = &net.places.park {
+            let hn = &ch.hn;
+            crate::statuepark_trees::add(park, pal, &ctx.edits, &|x, y| surf(hn, x, y), cx, cy, detail, &mut obs, &mut ch.grove);
+        }
+    }
     if seed.flow && !ctx.fresh.none {
         scatter::add_boulders(&mut b, &ctx, pal, &ch.hn, &ch.wn, &falls, &mut obs, cx, cy, detail);
     }
@@ -598,5 +617,6 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     ch.land = b;
     ch.water = sea;
     ch.falls = falls;
+    ch.ways = ways;
     ch
 }
