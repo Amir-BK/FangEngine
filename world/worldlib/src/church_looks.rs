@@ -113,7 +113,7 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
         } else if kind == OPEN_FRONT {
             let half = FRONT_HALF - 1.0;
             let f = s.front_b;
-            let top = floor + church::DOOR_UP;
+            let top = floor + church::DOOR_UP - 1.0; // (as the open house's leaf)
             b.mat = if ajar { MAT_PLAIN } else { MAT_WOOD };
             fr.cuboid(b, u - half, u + half, f - 3.0, f + 1.5, floor + 0.5, top, if ajar { pal.hex(DARK) } else { pal.door });
             if near {

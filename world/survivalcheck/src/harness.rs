@@ -35,6 +35,9 @@ pub fn input(keys: u64, buttons: u8) -> Input {
     i
 }
 
+// Streets to go on to when there are too few homes round where one starts (the start's come first).
+pub const STREETS: [(f64, f64); 5] = [(0.0, 0.0), (3000.0, 0.0), (-3000.0, 0.0), (0.0, 3000.0), (0.0, -3000.0)];
+
 pub fn new_game() -> Game {
     let mut g = Game::with_options(6, true, true, false);
     g.enable_survival();

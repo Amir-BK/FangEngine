@@ -637,15 +637,20 @@ fn emptied_then_shut(c: &mut Check) {
 
 // Before a shut front with several things behind it, so that some are left when one is taken: its house and one of them.
 fn before_a_front(g: &mut Game) -> Option<(HouseSpec, Thing)> {
-    quiet(g, 0, 600);
-    survival_mut(g).loot.ground.clear();
-    let specs = open_specs(g);
-    for h in 0..specs.len() {
-        let list = things_of(g, &specs[h]);
-        for t in list.iter() {
-            let behind = list.iter().filter(|o| o.piece == t.piece && o.inside).count();
-            if behind >= 2 && t.inside && swing_of(g, &specs[h], t.piece) == Some(0.0) && stand_at_front(g, &specs[h], t.piece) {
-                return Some((specs[h], *t));
+    for (n, (x, y)) in crate::harness::STREETS.iter().enumerate() {
+        if n > 0 {
+            g.teleport(*x, *y, 0.0);
+        }
+        quiet(g, 0, 600);
+        survival_mut(g).loot.ground.clear();
+        let specs = open_specs(g);
+        for h in 0..specs.len() {
+            let list = things_of(g, &specs[h]);
+            for t in list.iter() {
+                let behind = list.iter().filter(|o| o.piece == t.piece && o.inside).count();
+                if behind >= 2 && t.inside && swing_of(g, &specs[h], t.piece) == Some(0.0) && stand_at_front(g, &specs[h], t.piece) {
+                    return Some((specs[h], *t));
+                }
             }
         }
     }

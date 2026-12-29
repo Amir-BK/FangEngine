@@ -40,7 +40,7 @@ fn rooms() -> u64 {
     for kind in 0..128u8 {
         for n in 0..600u32 {
             roll_for(room_seed(n), kind, &kinds, &mut out);
-            if kind >= worldlib::bunker::HUT && kind <= worldlib::bunker::PUMPS {
+            if kind >= worldlib::bunker::HUT && kind <= worldlib::bunker::PUMPS || kind >= worldlib::church::NAVE && kind <= worldlib::church::BELFRY {
                 out.clear(); // (rooms that there were none of then)
             }
             h = fold(h, out.len() as u64);

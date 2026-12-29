@@ -596,6 +596,10 @@ fn public(c: &mut Check) {
                     let (u, v) = if c.along_i { (a, f) } else { (f, a) };
                     c.door && u > c.lo - 6.0 && u < c.hi + 6.0 && v > c.t0 - 13.0 && v < c.t1 + 13.0 && m[2] < c.z1 + 6.0 && m[2] > c.z0
                 };
+                // (a churchyard's low wall stands on the ground)
+                if s.civic == worldgen::civic::CHURCH && m[2] < s.base + 30.0 && f < s.front_b && (a - s.shift).abs() > s.w * 0.5 {
+                    continue;
+                }
                 // (and a ladder is held by the roof)
                 if size > 18.0 || h.cuts.iter().any(|c| frame(c)) || h.ladders.iter().any(|l| (l.a - a).abs() < 30.0 && (l.f - f).abs() < 30.0) {
                     continue;
