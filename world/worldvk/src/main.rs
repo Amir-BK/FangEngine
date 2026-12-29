@@ -119,6 +119,7 @@ mod trees;
 mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod afardraw; // the vehicles that stand too far off for cardraw and the others
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
+mod wires; // the power grid's wires, near and far
 mod settings;
 mod online; // a world shared with others
 mod onlinefleet; // its vehicles
@@ -704,6 +705,7 @@ struct Scene {
     trample: trample::Trample,
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
+    wires: wires::Wires,
     socks: sockdraw::SockDraw, // the airfields' windsocks
     afar: afardraw::AfarDraw,
     house_meshes: housemesh::HouseMeshes,
@@ -781,6 +783,7 @@ impl Scene {
             trample: trample::Trample::new(),
             groves: None,
             landmarks: landmarks::Landmarks::new(),
+            wires: wires::Wires::new(),
             socks: sockdraw::SockDraw::new(),
             afar: afardraw::AfarDraw::new(),
             house_meshes: housemesh::HouseMeshes::new(),
@@ -1054,6 +1057,7 @@ impl Scene {
         }
         if !self.again {
             self.ruins.update(gpu, game); // the houses that have come down (before begin_frame: it uploads)
+            self.wires.update(gpu, game);
         }
         // one step of the birds: queued here, recorded by begin_frame before the render pass
         if self.birds_n > 0 {
@@ -1196,6 +1200,9 @@ impl Scene {
         }
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
+        }
+        if self.range == 0 {
+            self.wires.draw(gpu, game); // (queued: they go over everything opaque)
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);

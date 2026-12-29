@@ -16,10 +16,11 @@
 //
 // The branching trees' stand-ins (FANG_VK_LOOK=1) have a shape and rules of their own: tree_forest.glsl.
 //
-// Four modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
+// Five modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
 // distant houses (a unit house, scaled by the record's width, depth, storeys and rise), 2 the distant roads: flat strips of road, runway
 // and apron lying on the far ground (a quad; its length, width, slope and direction are in the record, see the road branch below and
-// worldlib's farroads.rs), 3 a landmark (Gpu::draw_landmark): a mesh as the chunks have it, drawn once where it stands.
+// worldlib's farroads.rs), 3 a landmark (Gpu::draw_landmark): a mesh as the chunks have it, drawn once where it stands, 4 wires
+// (Gpu::draw_wires, see wire() below), which are drawn here at every distance and by nothing else.
 layout(location = 0) in vec3 in_pos;
 #ifdef LOOK
 layout(location = 1) in vec4 in_normal4; // the fourth: the material
@@ -57,6 +58,13 @@ const float ROAD_PULL_MAX = 0.9;      // of the distance, a stop for an eye in t
 #include "tree_forest.glsl"
 #endif
 
+// wires: one narrower on screen than a pixel or so is widened to that and blended by true / drawn width, as the road strips are
+const float WIRE_MIN_HALF_PX = 0.6;
+const float WIRE_FAINTEST = 0.3;  // how faint a widened one gets near: still a line against the sky
+const float WIRE_FADE = 500.0;    // from here (1.5 km) that floor fades out ...
+const float WIRE_GONE = 1000.0;   // ... and by here (3 km) nothing is left of a wire (worldvk's wires.rs culls there)
+const float WIRE_PULL = 0.98;     // beyond the chunk view's square: of the distance, for the far map's ground that stands a little high
+
 const float EDGE_KEEP = 0.02; // houses: the share of the distance beyond the chunk view's square that the pulled depth keeps
 
 // The depth of a point of a thing that stands at its real height, `gap` below the far map's ground (hills the chunks flatten), and is drawn
@@ -80,6 +88,43 @@ float pulled(vec3 p, vec4 c, vec2 mid, float k, float nearer, float rr, float d2
     return nc.z * c.w / nc.w;
 }
 
+// A wire. The mesh has two corners for every point of it: the position is the point on the wire (renderer units, x and z from the offset, y the
+// height), the normal the wire's direction, the colour's alpha 128 for the second side plus the radius in tenths of a game unit.
+// pc.offset_fog_start.y is half the frame's height in pixels. The corners are moved apart across the line of sight, in the world (by the wire's
+// radius, or what makes WIRE_MIN_HALF_PX on screen), so that the ribbon faces the eye wherever it is. The alpha goes to the fragment shader as
+// the normal's length, as the road strips' does; the normal itself is the wire's upper side, so its light does not change with the eye.
+void wire(float ring) {
+    vec3 p = in_pos + vec3(pc.offset_fog_start.x, 0.0, pc.offset_fog_start.z);
+    vec3 eye = pc.cam_fog_end.xyz;
+    vec3 t = normalize(in_normal);
+    vec3 to_eye = eye - p;
+    float dist = length(to_eye);
+    uint packed_side = uint(in_color.a * 255.0 + 0.5);
+    float side = packed_side < 128u ? -1.0 : 1.0;
+    float r = float(packed_side & 127u) * 0.001;
+    float focal_px = pc.offset_fog_start.y * length(vec3(pc.vp[0].y, pc.vp[1].y, pc.vp[2].y));
+    float ahead = (pc.vp * vec4(p, 1.0)).w;
+    float drawn = max(r, WIRE_MIN_HALF_PX * ahead / focal_px);
+    vec3 across = cross(t, to_eye);
+    float al = length(across);
+    across = al > 1.0e-4 * dist ? across / al : normalize(vec3(-t.z, 0.0, t.x + 1.0e-4));
+    vec3 q = p + across * (side * drawn);
+    float faint = WIRE_FAINTEST * (1.0 - smoothstep(WIRE_FADE, WIRE_GONE, dist));
+    float alpha = max(r / drawn, faint) * (1.0 - smoothstep(0.85 * WIRE_GONE, WIRE_GONE, dist));
+    vec4 c = pc.vp * vec4(q, 1.0);
+    // the far pass writes the far ground's depth beyond the chunk view's square (no chunk draws a wire: hence the far-off middle)
+    float z = c.w > 1.0 ? pulled(q, c, vec2(1.0e9), WIRE_PULL, 1.0, floor(ring / 32768.0), 0.0) : c.z;
+    gl_Position = vec4(c.x, -c.y, z, c.w);
+    vec3 n = vec3(0.0, 1.0, 0.0) - t * t.y;
+    float nl = length(n);
+    v_normal = (nl > 0.01 ? n / nl : vec3(1.0, 0.0, 0.0)) * max(alpha, 0.002);
+    v_color = in_color.rgb;
+    v_rel = q - eye;
+#ifdef LOOK
+    v_mat = 0.0; // plain
+#endif
+}
+
 void main() {
 #ifdef LOOK
     v_mat = 9.0; // leaves
@@ -93,6 +138,10 @@ void main() {
     }
 #endif
     ring -= mode * 4194304.0;
+    if (mode > 3.5) {
+        wire(ring);
+        return;
+    }
     if (mode > 2.5) {
         // landmark mode: the shape is a mesh in renderer units from its chunk's corner, with its own colours and materials. The record's x
         // says how far the far map's ground is above its floor, its z the floor (both unorm16 in game units)
