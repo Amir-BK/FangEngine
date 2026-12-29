@@ -26,6 +26,7 @@ use worldgen::civic::{DINER, FLATS, FUEL, LODGE, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::cars::Cars;
 use worldlib::character::{wrap_angle, Boom};
+use worldlib::closeups::{self, Closeups};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
 use worldlib::flats;
 use worldlib::premises;
@@ -354,6 +355,8 @@ struct Tally {
     dt: f32,      // the frame's length for walk and wait
     outside: u32, // frames in a row with the camera out of doors and the figure well inside
     tris_max: u32,
+    near: Closeups, // the goods near the camera, as the host has them made
+    near_max: u32,  // and the most triangles of them in a frame
     // the camera over the frames with the figure indoors
     indoor: u32,
     hidden: u32,    // of those, the figure not drawn
@@ -369,7 +372,7 @@ struct Tally {
 
 impl Tally {
     fn new() -> Tally {
-        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, dt: DT, outside: 0, tris_max: 0, indoor: 0, hidden: 0, shown_near: 0, reach_sum: 0, jump_max: 0, door_turns: 0, door_frames: 0, last_reach: -1.0, way: 0, first: Vec::new() }
+        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, dt: DT, outside: 0, tris_max: 0, near: Closeups::new(), near_max: 0, indoor: 0, hidden: 0, shown_near: 0, reach_sum: 0, jump_max: 0, door_turns: 0, door_frames: 0, last_reach: -1.0, way: 0, first: Vec::new() }
     }
 
     fn note(&mut self, what: &str, a: f64, f: f64, z: f64) {
@@ -550,6 +553,8 @@ fn frame(g: &mut Game, i: &Input, t: &mut Tally) {
     if n > t.tris_max {
         t.tris_max = n;
     }
+    t.near.step(&g.world, g.cam.x, g.cam.y, g.cam.alt, 1.0, false);
+    t.near_max = t.near_max.max(t.near.built);
 }
 
 // Is (x, y) free for a walker of radius r with its feet at z?
@@ -1239,6 +1244,8 @@ fn check_house(rep: &mut Report, p: &Pick) {
     rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame", t.plans_max));
     // (the fullest chunk had 59400 before the stairs had banisters, and has 63700 with them)
     rep.line(t.tris_max <= 65000, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms (65000 at most)", t.builds_max, t.tris_max));
+    let near = closeups::A_FRAME + closeups::MOST_IN_ONE;
+    rep.line(t.near_max <= near && (t.near_max > 0 || !rich_for(p)), &format!("goods near the camera are made a few a frame: {} triangles ({} at most)", t.near_max, near));
     let indoor = t.indoor.max(1);
     rep.line(t.shown_near == 0, &format!("the figure is not drawn when the camera is in it ({} frames)", t.shown_near));
     println!("     camera indoors: figure hidden {} percent of {} frames, mean reach {}, largest step {}, {} turns in {} doorway frames", t.hidden * 100 / indoor, t.indoor, t.reach_sum / (indoor as u64), t.jump_max, t.door_turns, t.door_frames);
@@ -2103,17 +2110,23 @@ fn check_moves() -> bool {
 fn print_times(picks: &Vec<Pick>) {
     let mut ms: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()]; // (a block of flats has four storeys)
     let mut tris = [0u32; 5];
+    let mut goods: Vec<(u32, f64)> = Vec::new(); // the frames that make goods near the camera (closeups.rs), and never a chunk with rooms
     for p in picks.iter() {
         let mut g = game_for(p);
         g.world.set_rich(true);
         let geo = geo_of(&g, &p.spec);
         put(&mut g, &geo, 0.0, geo.f1 + 150.0);
         let mut had: Vec<bool> = g.world.slots.iter().map(|s| s.live && s.open.len() > 0).collect();
+        let mut near = Closeups::new();
         for _n in 0..300 {
             let (built, before) = (g.world.interiors_built, g.world.house_tris_built);
             let start = std::time::Instant::now();
             g.update(&input(0));
+            near.step(&g.world, g.cam.x, g.cam.y, g.cam.alt, 1.0, false);
             let took = start.elapsed().as_secs_f64() * 1000.0;
+            if near.built > 0 {
+                goods.push((near.built, took));
+            }
             let mut tall = 0;
             for i in 0..g.world.slots.len() {
                 let s = &g.world.slots[i];
@@ -2135,6 +2148,11 @@ fn print_times(picks: &Vec<Pick>) {
         if n > 0 {
             println!("tallest {}: {} frames, middle {:.2} ms, 95 percent under {:.2}, worst {:.2}, {} triangles at most", k, n, ms[k][n / 2], ms[k][n * 95 / 100], ms[k][n - 1], tris[k]);
         }
+    }
+    goods.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    let n = goods.len();
+    if n > 0 {
+        println!("goods near the camera: {} frames, middle {:.2} ms, 95 percent under {:.2}, worst {:.2}, {} triangles at most", n, goods[n / 2].1, goods[n * 95 / 100].1, goods[n - 1].1, goods.iter().map(|q| q.0).max().unwrap_or(0));
     }
 }
 

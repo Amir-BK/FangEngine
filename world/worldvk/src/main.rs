@@ -109,6 +109,7 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod closeupdraw; // the goods on the shelves, lamps and television sets near the camera
 mod clutterdraw; // what lies about in the open houses near the camera
 mod timberdraw; // felled trees and the notches in those that stand
 mod ruinmesh; // the houses that come down
@@ -679,6 +680,7 @@ struct Scene {
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
     clutter: clutterdraw::ClutterDraw,
+    closeups: closeupdraw::CloseupDraw,
     timber: timberdraw::Timber,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
@@ -761,6 +763,7 @@ impl Scene {
             figs: Vec::new(),
             held: held::Held::new(),
             clutter: clutterdraw::ClutterDraw::new(),
+            closeups: closeupdraw::CloseupDraw::new(),
             timber: timberdraw::Timber::new(),
             bones: Vec::new(),
             batch: Vec::new(),
@@ -1284,6 +1287,7 @@ impl Scene {
         }
         self.held.draw(gpu, game);
         self.clutter.draw(gpu, game);
+        self.closeups.draw(gpu, game);
         self.ruins.draw(gpu, game, &self.house_meshes, self.houses.as_ref());
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {

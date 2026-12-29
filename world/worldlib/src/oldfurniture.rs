@@ -17,7 +17,7 @@ use worldgen::furnish::{
 };
 use worldgen::hash::mix;
 
-use crate::furniture::{boards, cab, fronts, tv_side, Cab, Front, Kit, Paints, TV_STAND};
+use crate::furniture::{boards, cab, fronts, tv_side, Cab, Form, Front, Kit, Paints, TV_STAND};
 use crate::gfx::Pal;
 use crate::oldshelves;
 use crate::roomuse;
@@ -151,7 +151,7 @@ pub(crate) fn hex(pal: &Pal, list: &[u32], at: u32) -> Color {
 }
 
 // The shapes of this look. False: the kind keeps its old one.
-pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hollow: bool) -> bool {
+pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hollow: bool, form: Form) -> bool {
     match p.kind {
         SOFA => divan(k, b, c, pal, p.house, false),
         ARMCHAIR => divan(k, b, c, pal, p.house, true),
@@ -175,8 +175,14 @@ pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hol
             on_shoe_cabinet(k, b, c, pal, p.house);
         }
         TV => {
-            veneer(k, b, c, p.kind, hollow);
-            television(k, b, c, pal, p.house);
+            if form != Form::Goods {
+                veneer(k, b, c, p.kind, hollow);
+            }
+            if form == Form::Body {
+                rough_set(k, b, pal, p.house);
+            } else {
+                television(k, b, c, pal, p.house);
+            }
         }
         DESK => desk(k, b, c, pal, p.house),
         COFFEE_TABLE => coffee_table(k, b, c, pal, p.house),
@@ -189,14 +195,14 @@ pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hol
         MIRROR => mirror(k, b, c, pal, p.house),
         RUG => rug(k, b, pal, p.tint),
         PLANT => plant(k, b, c, pal, p.tint),
-        TABLE_LAMP => lamp(k, b, c, pal, p.house, k.h * 0.55 + 0.6),
-        FLOOR_LAMP => lamp(k, b, c, pal, p.house, k.h - 10.0),
+        TABLE_LAMP => lamp(k, b, c, pal, p.house, k.h * 0.55 + 0.6, form == Form::Body),
+        FLOOR_LAMP => lamp(k, b, c, pal, p.house, k.h - 10.0, form == Form::Body),
         COAT_STAND => coat_stand(k, b, c, pal, p.tint),
         BOOKSHELF => {
             if roomuse::books(k.at.used) {
-                oldshelves::bookshelf(k, b, c, pal, p.tint);
+                oldshelves::bookshelf(k, b, c, pal, p.tint, form);
             } else {
-                oldshelves::shelf_unit(k, b, c, pal, p.tint);
+                oldshelves::shelf_unit(k, b, c, pal, p.tint, form);
             }
         }
         _ => return false,
@@ -900,6 +906,37 @@ fn television(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
         q.bar(b, &[[u + 0.6 + s * 0.3, 1.0, lid + 0.9], [u + 0.6 + s * long, 1.0 - back, lid + 6.6]], 0.1, 4, c.steel);
     }
     beside_set(&q, b, c, pal, house, -side * (hw - 8.6));
+}
+
+// The set as a chunk has it, inside the one above (oldshelves.rs says why): its case, the hump, the board with the glass; and what stands beside it.
+fn rough_set(k: &Kit, b: &mut Batch, pal: &Pal, house: u32) {
+    let q = here(k);
+    let (hw, hd) = (k.w * 0.5, k.d * 0.5);
+    let side = tv_side(house);
+    let foot = TV_STAND + 0.8;
+    let (ru, rh) = (10.1, 7.5);
+    let (u, h) = (side * (hw - ru - 0.5), foot + rh);
+    let front = hd - 1.5;
+    let case = hex(pal, &[0x6b4629, 0x55392a, 0x7a5634], mix(house, 92));
+    b.mat = MAT_WOOD;
+    q.block(b, u - ru + 0.5, u + ru - 0.5, -2.8, front - 0.95, h - rh + 0.5, h + rh - 0.5, case);
+    b.mat = MAT_PLAIN;
+    q.block(b, u - 3.2, u + 3.2, -hd + 0.4, -2.8, h - 3.5, h + 2.4, pal.hex(0x35312c));
+    q.plate(b, u - ru + 1.2, u + ru - 1.2, front - 0.8, h - rh + 1.2, h + rh - 1.2, 1.0, hex(pal, &[0x4a433a, 0x8f8874, 0x3a3632], mix(house, 97)));
+    b.mat = MAT_GLASS;
+    q.plate(b, u - 2.25 - 5.9, u - 2.25 + 5.9, front - 0.62, h - 5.0, h + 5.0, 1.0, pal.hex(0x4c5650).mix(pal.hex(0x9c937c), 0.1));
+    // the wireless, or the vase
+    let on = q.moved(-side * (hw - 8.6), -3.1, TV_STAND, 0.0);
+    if mix(house, 93) % 5 < 3 {
+        b.mat = MAT_WOOD;
+        on.stump(b, -6.0, 6.0, -2.8, 1.6, 0.0, 7.6, hex(pal, &[0x5d3a24, 0x6b4a2c, 0x4a3224], mix(house, 95)));
+        b.mat = MAT_PLAIN;
+        on.plate(b, -5.4, 5.4, 1.75, 3.7, 7.1, 1.0, pal.hex(0x8d7d58).scaled(0.9));
+    } else {
+        b.mat = MAT_ENAMEL;
+        on.lathe(b, 0.0, 0.0, &[(1.0, 0.05), (1.85, 2.4), (1.7, 3.7), (0.7, 5.3)], 6, hex(pal, &[0x7b4a3a, 0x4f6470, 0x8a7a48], mix(house, 94)));
+    }
+    b.mat = MAT_PLAIN;
 }
 
 // What stands at the back of the cabinet's free end: a radio, or a vase with what is left of the flowers and a pair of elephants.
@@ -1638,14 +1675,24 @@ fn plant(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
 
 // A lamp: on a table a turned and glazed foot (nothing of it wider than what lies beside it leaves free), on the floor a round one with a
 // column; a pleated shade with its trimmings, open at both ends, and in it the bulb. Some shades sit crooked.
-fn lamp(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, rim: f64) {
+fn lamp(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, rim: f64, rough: bool) {
     let q = here(k);
     let r = k.w * 0.5;
     let brass = pal.hex(0x8d7440);
     let low = rim < 12.0;
     b.mat = MAT_ENAMEL;
-    if low {
-        let glaze = hex(pal, &[0x47646a, 0x7a3f2c, 0x8f8464, 0x4c5a3c], mix(house, 94));
+    let glaze = hex(pal, &[0x47646a, 0x7a3f2c, 0x8f8464, 0x4c5a3c], mix(house, 94));
+    if rough {
+        // (inside the foot and the belly or the pole; the shade follows below)
+        if low {
+            q.lathe(b, 0.0, 0.0, &[(1.25, 0.1), (1.25, 1.2), (2.3, 3.0), (2.3, 4.1), (0.7, 6.4)], 6, glaze);
+            q.lathe(b, 0.0, 0.0, &[(0.28, 6.4), (0.28, rim + 1.6)], 4, brass);
+        } else {
+            b.mat = MAT_WOOD;
+            q.lathe(b, 0.0, 0.0, &[(r * 0.58, 0.05), (r * 0.58, 0.7), (0.7, 2.0)], 6, c.wood_dark);
+            q.lathe(b, 0.0, 0.0, &[(0.45, 2.0), (0.4, rim + 0.8)], 4, c.wood);
+        }
+    } else if low {
         q.lathe(b, 0.0, 0.0, &[(2.5, 0.0), (2.6, 0.35), (2.3, 0.7), (1.5, 1.0), (1.45, 1.3)], 10, pal.hex(0x5a402a));
         q.lathe(b, 0.0, 0.0, &[(1.4, 1.2), (2.3, 2.3), (2.65, 3.6), (2.3, 4.9), (1.2, 6.1), (0.8, 6.7)], 10, glaze);
         // a painted band about its belly
@@ -1661,7 +1708,9 @@ fn lamp(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, rim: f64) {
     // the bulb
     b.mat = MAT_GLASS;
     let glow = rim + 2.3;
-    q.lathe(b, 0.0, 0.0, &[(0.5, glow), (0.9, glow + 0.8), (0.95, glow + 1.3), (0.6, glow + 1.9), (0.2, glow + 2.05)], 7, pal.hex(0xb4ae9a));
+    if !rough {
+        q.lathe(b, 0.0, 0.0, &[(0.5, glow), (0.9, glow + 0.8), (0.95, glow + 1.3), (0.6, glow + 1.9), (0.2, glow + 2.05)], 7, pal.hex(0xb4ae9a));
+    }
     // the shade: pleats outside, a paler lining inside
     b.mat = MAT_CLOTH;
     let cloth = c.shade.mix(hex(pal, &[0x8f5a3c, 0x8a7c50, 0xa3916a, 0x6e7a62], mix(house, 95)), 0.6);
@@ -1678,6 +1727,12 @@ fn lamp(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, rim: f64) {
         }
         p
     };
+    if rough {
+        // (between the cloth and its lining)
+        shell(b, &vec![ring(0.01, r0 - 0.15, 0.14), ring(0.99, r1 - 0.15, 0.1)], false, false, cloth.scaled(0.95));
+        b.mat = MAT_PLAIN;
+        return;
+    }
     shell(b, &vec![ring(0.0, r0, 0.14), ring(1.0, r1, 0.1), ring(1.0, r1 - 0.3, 0.1), ring(0.0, r0 - 0.3, 0.14), ring(0.0, r0, 0.14)], false, false, cloth);
     for (f0, f1, rad0, rad1) in [(-0.02, 0.09, r0, r0 + (r1 - r0) * 0.09), (0.92, 1.02, r0 + (r1 - r0) * 0.92, r1)] {
         shell(b, &vec![ring(f0, rad0 - 0.1, 0.12), ring(f0, rad0 + 0.2, 0.12), ring(f1, rad1 + 0.2, 0.12), ring(f1, rad1 - 0.1, 0.12)], false, false, cloth.scaled(0.62));

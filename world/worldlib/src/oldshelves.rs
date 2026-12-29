@@ -3,13 +3,18 @@
 //
 // The boards and the rows are furniture.rs's (`books` gives the rows): loot lies beside a row, so everything keeps to the room of its row.
 // u across the front, w from the back to the front, h up, as in oldfurniture.rs.
+//
+// All that is dear: a shelf of books has 2,300 triangles, a shop's 5,000. So a chunk's mesh has the boards and `rough` goods, a tenth of that, and what
+// is near the camera gets the real ones as a mesh of its own (closeups.rs). The rough ones stay where they are when the real ones come: they
+// lie INSIDE them, each in its own (a block of books in the books, a post in a tin), so nothing has to be taken away. For that both must draw the
+// same rolls: a branch for `rough` may leave out triangles, never a roll that something after it needs. `furnishcheck forms` holds them to it.
 
 use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::hash::mix;
 
-use crate::furniture::{books, shelves, Book, Kit, Paints};
+use crate::furniture::{books, shelves, Book, Form, Kit, Paints};
 use crate::gfx::Pal;
 use crate::mats::{MAT_CLOTH, MAT_ENAMEL, MAT_GLASS, MAT_WOOD};
 use crate::oldfurniture::{here, stock};
@@ -59,6 +64,35 @@ impl Cell {
     fn deep(&self) -> f64 {
         self.w1 - self.w0
     }
+}
+
+// ---- rough shapes ------------------------------------------------------------------------------------------------------------
+
+// An upright through rings (radius, height), closed on top, open below. A round thing of ten sides has room for one of 0.95 of its radius.
+fn post(q: &Here, b: &mut Batch, u: f64, w: f64, outline: &[(f64, f64)], sides: usize, col: Color) {
+    q.lathe(b, u, w, outline, sides, col);
+}
+
+// A patch looking to the front at depth w.
+fn front(q: &Here, b: &mut Batch, u0: f64, u1: f64, w: f64, h0: f64, h1: f64, col: Color) {
+    q.plate(b, u0, u1, w, h0, h1, 1.0, col);
+}
+
+// One at u that looks along the shelf, to the side `out`.
+fn side(q: &Here, b: &mut Batch, u: f64, w0: f64, w1: f64, h0: f64, h1: f64, out: f64, col: Color) {
+    face(b, [q.at(u, w0, h0), q.at(u, w1, h0), q.at(u, w1, h1), q.at(u, w0, h1)], q.at(u - out, w0, h0), col);
+}
+
+// And one that looks up.
+fn lid(q: &Here, b: &mut Batch, u0: f64, u1: f64, w0: f64, w1: f64, h: f64, col: Color) {
+    face(b, [q.at(u0, w0, h), q.at(u1, w0, h), q.at(u1, w1, h), q.at(u0, w1, h)], q.at(u0, w0, h - 1.0), col);
+}
+
+// Front and both ends of something against the back of its shelf.
+fn slab(q: &Here, b: &mut Batch, u0: f64, u1: f64, w0: f64, w1: f64, h0: f64, h1: f64, col: Color) {
+    front(q, b, u0, u1, w1, h0, h1, col);
+    side(q, b, u0, w0, w1, h0, h1, -1.0, col.scaled(0.9));
+    side(q, b, u1, w0, w1, h0, h1, 1.0, col.scaled(0.9));
 }
 
 // ---- books -----------------------------------------------------------------------------------------------------------------
@@ -146,19 +180,85 @@ pub(crate) fn book(h: &Here, b: &mut Batch, t: f64, deep: f64, tall: f64, q: &Bi
     }
 }
 
-// Books side by side from u0 up to u1; false where one leans against the last.
-fn standing(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, from: f64, r: &mut Rolls, lean: bool) {
+// The colour of a book's back from afar, its label and bands in it.
+fn from_afar(q: &Binding) -> Color {
+    match q.way {
+        2 => q.cloth.scaled(0.85),
+        3 => q.cloth.scaled(0.9),
+        4 => q.cloth.scaled(0.95).mix(Color::rgb(168, 158, 130), 0.26),
+        _ => q.cloth.scaled(0.95).mix(q.ink, 0.05),
+    }
+}
+
+// Rough books side by side: the backs of two or so of them as one patch, as low and as far back as the least of them.
+struct Backs {
+    u0: f64,
+    u1: f64,
+    tall: f64,
+    deep: f64,
+    sum: [f64; 3],
+}
+
+const BACKS: f64 = 2.0; // so wide is a patch at the least
+const IN_BOOK: f64 = 0.5; // behind the foremost of a rounded back, and
+const UNDER_BOOK: f64 = 0.3; // under the boards' upper edge
+
+impl Backs {
+    fn new(u: f64) -> Backs {
+        Backs { u0: u, u1: u, tall: 1.0e9, deep: 1.0e9, sum: [0.0; 3] }
+    }
+
+    fn add(&mut self, t: f64, tall: f64, deep: f64, q: &Binding) {
+        let col = from_afar(q);
+        self.u1 += t;
+        self.tall = self.tall.min(tall);
+        self.deep = self.deep.min(deep);
+        self.sum = [self.sum[0] + col.r as f64 * t, self.sum[1] + col.g as f64 * t, self.sum[2] + col.b as f64 * t];
+    }
+
+    fn wide(&self) -> f64 {
+        self.u1 - self.u0
+    }
+
+    // Draws them, with the ends of the row where they are one.
+    fn draw(&self, h: &Here, b: &mut Batch, c: &Cell, first: bool, last: bool) {
+        let f = 1.0 / self.wide().max(0.01);
+        let col = Color::rgb((self.sum[0] * f).min(255.0) as u8, (self.sum[1] * f).min(255.0) as u8, (self.sum[2] * f).min(255.0) as u8);
+        let (w1, top) = (c.w0 + self.deep - IN_BOOK, self.tall - UNDER_BOOK);
+        let (u0, u1) = (self.u0 + if first { 0.1 } else { 0.0 }, self.u1 - if last { 0.1 } else { 0.0 });
+        front(h, b, u0, u1, w1, 0.0, top, col);
+        if first {
+            side(h, b, u0, c.w0, w1, 0.0, top, -1.0, col.scaled(0.9));
+        }
+        if last {
+            side(h, b, u1, c.w0, w1, 0.0, top, 1.0, col.scaled(0.9));
+        }
+    }
+}
+
+// Books side by side from u0 up to u1; `lean`: and one that leans against the last.
+fn standing(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, from: f64, r: &mut Rolls, lean: bool, rough: bool) {
     let mut u = from;
     let end = c.u1 - if lean { 2.6 } else { 0.0 };
     let mut last = 0.0;
+    let mut backs = Backs::new(u);
     while u < end - 0.5 {
         let t = r.between(0.75, 1.95).min(end - u);
         let tall = c.tall * r.between(0.72, 1.0);
         let deep = c.deep() - r.between(0.0, 1.3);
         let q = binding(pal, r);
-        book(&h.moved(u, c.w0, 0.0, 0.0), b, t, deep, tall, &q, leaves(pal, r));
+        let paper = leaves(pal, r);
+        if rough {
+            backs.add(t + 0.03, tall, deep, &q);
+        } else {
+            book(&h.moved(u, c.w0, 0.0, 0.0), b, t, deep, tall, &q, paper);
+        }
         u += t + 0.03;
         last = tall;
+        if rough && (backs.wide() >= BACKS || u >= end - 0.5) {
+            backs.draw(h, b, c, backs.u0 == from, u >= end - 0.5);
+            backs = Backs::new(u);
+        }
     }
     if lean && last > 0.0 {
         // (it stands on its left lower edge, and its left upper one is at the book beside it)
@@ -166,7 +266,15 @@ fn standing(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, from: f64, r: &mut Rol
         let tall = (c.tall * r.between(0.72, 0.9)).min(last * 0.98);
         let by = ((c.u1 - u - t) / tall).max(0.05).min(0.24);
         let q = binding(pal, r);
-        book(&h.moved(u + tall * by + 0.05, c.w0, 0.0, 0.0).tipped(-by), b, t, c.deep() - 0.9, tall, &q, leaves(pal, r));
+        let at = h.moved(u + tall * by + 0.05, c.w0, 0.0, 0.0).tipped(-by);
+        let paper = leaves(pal, r);
+        if rough {
+            let col = from_afar(&q);
+            front(&at, b, 0.1, t - 0.1, c.deep() - 0.9 - IN_BOOK, 0.1, tall - UNDER_BOOK, col);
+            side(&at, b, t - 0.1, 0.0, c.deep() - 0.9 - IN_BOOK, 0.1, tall - UNDER_BOOK, 1.0, col.scaled(0.9));
+        } else {
+            book(&at, b, t, c.deep() - 0.9, tall, &q, paper);
+        }
     }
 }
 
@@ -175,13 +283,24 @@ fn leaves(pal: &Pal, r: &mut Rolls) -> Color {
 }
 
 // Volumes of one work: the same cloth and height, a number on each.
-fn volumes(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
+fn volumes(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) {
     let mut q = binding(pal, r);
     q.way = [1, 2, 4][r.of(3)];
     let t = r.between(1.25, 1.75);
     let n = (c.wide() / (t + 0.03)).floor().max(1.0) as usize;
     let missing = if r.next() < 0.5 { r.of(n) } else { n };
     let paper = leaves(pal, r);
+    if rough {
+        // (one patch, or one on either side of the gap)
+        let gap = if n > 3 { missing } else { n };
+        for (i, j) in [(0, gap), (gap + 1, n)] {
+            if i < j {
+                let at = |k: usize| c.u0 + (t + 0.03) * k as f64;
+                slab(h, b, at(i) + 0.1, at(j) - 0.13, c.w0, c.w0 + c.deep() - 0.65 - IN_BOOK, 0.0, c.tall * 0.94 - UNDER_BOOK, from_afar(&q));
+            }
+        }
+        return;
+    }
     for i in 0..n {
         if i == missing && n > 3 {
             continue;
@@ -192,7 +311,7 @@ fn volumes(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
 }
 
 // Books lying on one another, their backs to the front; gives the height of the pile.
-fn piled(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) -> f64 {
+fn piled(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) -> f64 {
     let mut z = 0.0;
     let n = 3 + r.of(3);
     let mut long = c.wide().min(8.5);
@@ -206,7 +325,13 @@ fn piled(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) -> f64 {
         // laid on its side: its height runs along the shelf
         let at = h.moved(c.u0 + (c.wide() - long) * 0.5, c.w0 + 0.3, z, turn);
         let lying = Here { origin: at.at(0.0, 0.0, t), u: at.up * -1.0, w: at.w, up: at.u };
-        book(&lying, b, t, c.deep() - r.between(0.8, 1.6), long, &q, leaves(pal, r));
+        let deep = c.deep() - r.between(0.8, 1.6);
+        let paper = leaves(pal, r);
+        if rough {
+            slab(&at, b, 0.1, long - UNDER_BOOK, 0.0, deep - IN_BOOK, 0.05, t - 0.05, from_afar(&q));
+        } else {
+            book(&lying, b, t, deep, long, &q, paper);
+        }
         z += t + 0.03;
         long *= r.between(0.88, 0.98);
     }
@@ -214,7 +339,7 @@ fn piled(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) -> f64 {
 }
 
 // What people keep among their books, in the middle of `c` on height z.
-fn keepsake(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, z: f64, r: &mut Rolls) {
+fn keepsake(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, z: f64, r: &mut Rolls, rough: bool) {
     let (u, w) = ((c.u0 + c.u1) * 0.5, (c.w0 + c.w1) * 0.5 + 0.8);
     let room = c.tall - z;
     let kind = if room < 4.0 { 0 } else { r.of(4) };
@@ -224,6 +349,11 @@ fn keepsake(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, z: f64, r: &mut Rolls)
         let q = h.moved(u, w, z, r.between(-0.3, 0.3));
         let ring = |rad: f64, d: f64| round(&q, 0.0, 2.0, rad, d, 12);
         let case = pal.hex([0x5d6b60, 0x7a4a3c, 0x8b8878][r.of(3)]);
+        if rough {
+            q.block(b, -1.05, 1.05, -0.45, 0.45, 0.95, 3.05, case.mix(pal.hex(0xb4ad96), 0.5));
+            b.mat = MAT_PLAIN;
+            return;
+        }
         shell(b, &vec![ring(1.5, -0.8), ring(1.7, -0.5), ring(1.7, 0.6), ring(1.5, 0.75)], true, false, case);
         loft(b, &vec![ring(1.5, 0.6), ring(1.48, 0.66)], true, pal.hex(0xb4ad96));
         b.mat = MAT_PLAIN;
@@ -238,6 +368,11 @@ fn keepsake(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, z: f64, r: &mut Rolls)
         let q = h.moved(u, w - 0.6, z, r.between(-0.25, 0.25));
         let f = Here { origin: q.origin, u: q.w * -1.0, w: q.u, up: q.up }.tipped(0.2);
         b.mat = MAT_WOOD;
+        if rough {
+            f.block(b, -0.1, 0.1, -2.0, 2.0, 0.1, 5.3, pal.hex(0x7c7159));
+            b.mat = MAT_PLAIN;
+            return;
+        }
         f.block(b, -0.15, 0.15, -2.1, 2.1, 0.0, 5.4, pal.hex(0x5a4230));
         b.mat = MAT_PLAIN;
         f.block(b, -0.24, -0.15, -1.7, 1.7, 0.4, 5.0, pal.hex(0xa79f86));
@@ -248,11 +383,21 @@ fn keepsake(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, z: f64, r: &mut Rolls)
     } else if kind == 2 {
         // a vase of cut glass colour
         let col = pal.hex([0x4a6468, 0x74402f, 0x8a7a4a][r.of(3)]);
+        if rough {
+            post(&h.moved(u, w, z, 0.0), b, 0.0, 0.0, &[(0.85, 0.05), (1.45, 1.7), (1.4, 2.6), (0.55, 3.8)], 5, col);
+            b.mat = MAT_PLAIN;
+            return;
+        }
         h.moved(u, w, z, 0.0).lathe(b, 0.0, 0.0, &[(1.0, 0.0), (1.1, 0.3), (1.7, 1.6), (1.6, 2.6), (0.7, 3.8), (0.95, 4.6), (0.8, 4.6)], 10, col);
     } else {
         // a wooden doll, painted
         let q = h.moved(u, w, z, r.between(-0.4, 0.4));
         let coat = pal.hex([0x8a3a30, 0x3f5c56, 0x9a7a38][r.of(3)]);
+        if rough {
+            post(&q, b, 0.0, 0.0, &[(0.9, 0.05), (1.3, 0.8), (1.3, 1.7), (0.8, 2.9), (0.6, 4.0)], 5, coat);
+            b.mat = MAT_PLAIN;
+            return;
+        }
         q.lathe(b, 0.0, 0.0, &[(1.0, 0.0), (1.45, 0.7), (1.5, 1.7), (1.0, 2.9)], 10, coat);
         q.lathe(b, 0.0, 0.0, &[(0.95, 2.8), (1.05, 3.4), (0.75, 4.1), (0.2, 4.4)], 10, coat.scaled(0.7));
         b.mat = MAT_PLAIN;
@@ -272,8 +417,8 @@ fn round(q: &Here, u: f64, h: f64, r: f64, w: f64, sides: usize) -> Vec<fang::ma
     out
 }
 
-// The boards of a shelf unit. `open`: a rack without a back.
-fn frame(k: &Kit, b: &mut Batch, h: &Here, mat: u8, body: Color, back: Color, top: Color, open: bool) {
+// The boards of a shelf unit. `open`: a rack without a back. `lean`: without the faces that lie against another board.
+fn frame(k: &Kit, b: &mut Batch, h: &Here, mat: u8, body: Color, back: Color, top: Color, open: bool, lean: bool) {
     let (hw, hd) = (k.w * 0.5, k.d * 0.5);
     let under = k.h - 1.8;
     b.mat = mat;
@@ -292,7 +437,13 @@ fn frame(k: &Kit, b: &mut Batch, h: &Here, mat: u8, body: Color, back: Color, to
         }
     } else {
         for (u0, u1) in [(-hw, -hw + 1.8), (hw - 1.8, hw)] {
-            h.stump(b, u0, u1, -hd, hd, 0.0, under, body);
+            if lean {
+                front(h, b, u0, u1, hd, 0.0, under, body);
+                side(h, b, u0, -hd, hd, 0.0, under, -1.0, body);
+                side(h, b, u1, -hd, hd, 0.0, under, 1.0, body);
+            } else {
+                h.stump(b, u0, u1, -hd, hd, 0.0, under, body);
+            }
         }
         h.plate(b, -hw + 1.8, hw - 1.8, -hd + 1.2, 0.0, under, 1.0, back);
         h.plate(b, -hw + 1.8, hw - 1.8, -hd + 0.1, 0.0, under, -1.0, back);
@@ -306,16 +457,29 @@ fn frame(k: &Kit, b: &mut Batch, h: &Here, mat: u8, body: Color, back: Color, to
             // the plinth under the lowest
             h.plate(b, -in0, in0, hd - 0.9, 0.0, 0.9, 1.0, body.scaled(0.7));
         }
-        h.block(b, -in0, in0, w0, hd - 0.3, h0 + 0.8, h0 + 1.6, body.scaled(1.04));
+        if lean && !open {
+            // (its back is at the unit's, its ends are at the sides)
+            let col = body.scaled(1.04);
+            front(h, b, -in0, in0, hd - 0.3, h0 + 0.8, h0 + 1.6, col);
+            lid(h, b, -in0, in0, w0, hd - 0.3, h0 + 1.6, col);
+            if s > 0 {
+                face(b, [h.at(-in0, w0, h0 + 0.8), h.at(in0, w0, h0 + 0.8), h.at(in0, hd - 0.3, h0 + 0.8), h.at(-in0, hd - 0.3, h0 + 0.8)], h.at(0.0, 0.0, h0 + 1.6), col);
+            }
+        } else {
+            h.block(b, -in0, in0, w0, hd - 0.3, h0 + 0.8, h0 + 1.6, body.scaled(1.04));
+        }
     }
     h.block(b, -hw, hw, -hd, hd, under, k.h, top);
     b.mat = MAT_PLAIN;
 }
 
-pub(crate) fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
+pub(crate) fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32, form: Form) {
     let h = here(k);
     let hd = k.d * 0.5;
-    frame(k, b, &h, MAT_WOOD, c.wood, c.wood_dark, c.wood_dark, false);
+    let rough = form == Form::Body;
+    if form != Form::Goods {
+        frame(k, b, &h, MAT_WOOD, c.wood, c.wood_dark, c.wood_dark, false, rough);
+    }
     let step = (k.h - 2.0) / shelves(k.h) as f64;
     let mut rows: Vec<Book> = Vec::new();
     books(k.w, k.h, tint, &mut rows);
@@ -327,13 +491,13 @@ pub(crate) fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32
         b.mat = MAT_PLAIN;
         let way = if cell.wide() < 5.0 { 0 } else { r.of(9) };
         match way {
-            0 | 1 | 2 => standing(&on, b, pal, &cell, cell.u0, &mut r, false),
-            3 | 4 => standing(&on, b, pal, &cell, cell.u0, &mut r, true),
-            5 | 6 => volumes(&on, b, pal, &cell, &mut r),
+            0 | 1 | 2 => standing(&on, b, pal, &cell, cell.u0, &mut r, false, rough),
+            3 | 4 => standing(&on, b, pal, &cell, cell.u0, &mut r, true, rough),
+            5 | 6 => volumes(&on, b, pal, &cell, &mut r, rough),
             7 => {
-                let z = piled(&on, b, pal, &cell, &mut r);
+                let z = piled(&on, b, pal, &cell, &mut r, rough);
                 if cell.tall - z > 3.8 {
-                    keepsake(&on, b, pal, &cell, z, &mut r);
+                    keepsake(&on, b, pal, &cell, z, &mut r, rough);
                 }
             }
             _ => {
@@ -342,8 +506,8 @@ pub(crate) fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32
                 left.u1 = cell.u1 - 4.6;
                 let mut right = cell;
                 right.u0 = left.u1;
-                standing(&on, b, pal, &left, left.u0, &mut r, false);
-                keepsake(&on, b, pal, &right, 0.0, &mut r);
+                standing(&on, b, pal, &left, left.u0, &mut r, false, rough);
+                keepsake(&on, b, pal, &right, 0.0, &mut r, rough);
             }
         }
     }
@@ -352,7 +516,12 @@ pub(crate) fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32
 // ---- goods -----------------------------------------------------------------------------------------------------------------
 
 // A tin with its label and rims.
-fn tin(q: &Here, b: &mut Batch, u: f64, w: f64, z: f64, r: f64, tall: f64, label: Color, steel: Color) {
+fn tin(q: &Here, b: &mut Batch, u: f64, w: f64, z: f64, r: f64, tall: f64, label: Color, steel: Color, rough: bool) {
+    if rough {
+        b.mat = MAT_PLAIN;
+        post(q, b, u, w, &[(r * 0.88, z + 0.05), (r * 0.88, z + tall - 0.3)], 6, label.mix(Color::rgb(180, 170, 140), 0.2).mix(steel, 0.1));
+        return;
+    }
     b.mat = MAT_ENAMEL;
     q.lathe(b, u, w, &[(r, z), (r, z + 0.2), (r * 0.94, z + 0.3), (r * 0.94, z + tall - 0.3), (r, z + tall - 0.2), (r, z + tall), (r * 0.86, z + tall), (r * 0.84, z + tall - 0.18)], 10, steel);
     b.mat = MAT_PLAIN;
@@ -361,9 +530,21 @@ fn tin(q: &Here, b: &mut Batch, u: f64, w: f64, z: f64, r: f64, tall: f64, label
 }
 
 // A bottle: its glass, its label, its stopper.
-fn bottle(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, tall: f64, glass: Color, cork: Color, label: Option<Color>) {
+fn bottle(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, tall: f64, glass: Color, cork: Color, label: Option<Color>, rough: bool) {
     b.mat = MAT_GLASS;
     let neck = r * 0.36;
+    if rough {
+        if let Some(col) = label {
+            // (the glass over the label and under it is the label's too: from afar a paler foot)
+            b.mat = MAT_PLAIN;
+            post(q, b, u, w, &[(r * 0.86, 0.05), (r * 0.9, tall * 0.5)], 6, col.mix(glass, 0.35));
+            b.mat = MAT_GLASS;
+            post(q, b, u, w, &[(r * 0.8, tall * 0.5), (r * 0.7, tall * 0.68), (neck * 0.85, tall * 0.78), (neck * 0.85, tall * 0.98)], 5, glass);
+        } else {
+            post(q, b, u, w, &[(r * 0.86, 0.05), (r * 0.9, tall * 0.57), (r * 0.7, tall * 0.68), (neck * 0.85, tall * 0.78), (neck * 0.85, tall * 0.98)], 5, glass);
+        }
+        return;
+    }
     q.lathe(b, u, w, &[(r * 0.92, 0.0), (r, 0.25), (r, tall * 0.58), (r * 0.8, tall * 0.68), (neck, tall * 0.78), (neck, tall * 0.93), (neck * 1.25, tall * 0.94), (neck * 1.25, tall * 0.97)], 10, glass);
     b.mat = MAT_PLAIN;
     q.lathe(b, u, w, &[(neck * 0.9, tall * 0.95), (neck, tall), (neck * 0.7, tall)], 8, cork);
@@ -374,28 +555,44 @@ fn bottle(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, tall: f64, glass: Col
 }
 
 // A preserving jar with what is in it and its lid.
-fn jar(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, tall: f64, inside: Color, lid: Color) {
+fn jar(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, tall: f64, inside: Color, cover: Color, rough: bool) {
     b.mat = MAT_GLASS;
+    if rough {
+        post(q, b, u, w, &[(r * 0.84, 0.05), (r * 0.9, tall * 0.69)], 6, inside);
+        b.mat = MAT_ENAMEL;
+        post(q, b, u, w, &[(r * 0.62, tall * 0.69), (r * 0.62, tall * 0.97)], 5, cover);
+        return;
+    }
     q.lathe(b, u, w, &[(r * 0.9, 0.0), (r, 0.3), (r, tall * 0.7), (r * 0.72, tall * 0.84)], 10, inside);
     b.mat = MAT_ENAMEL;
-    q.lathe(b, u, w, &[(r * 0.8, tall * 0.82), (r * 0.82, tall * 0.98), (r * 0.7, tall)], 10, lid);
+    q.lathe(b, u, w, &[(r * 0.8, tall * 0.82), (r * 0.82, tall * 0.98), (r * 0.7, tall)], 10, cover);
 }
 
 // A paper packet: folded over at the top, with its printing.
-fn packet(q: &Here, b: &mut Batch, u: f64, w: f64, hu: f64, hw: f64, tall: f64, paper: Color, ink: Color) {
+fn packet(q: &Here, b: &mut Batch, u: f64, w: f64, hu: f64, hw: f64, tall: f64, paper: Color, ink: Color, rough: bool) {
     b.mat = MAT_PLAIN;
     let ring = |a: f64, c: f64, z: f64| vec![q.at(u - a, w - c, z), q.at(u + a, w - c, z), q.at(u + a, w + c, z), q.at(u - a, w + c, z)];
+    if rough {
+        shell(b, &vec![ring(hu * 0.9, hw * 0.84, 0.05), ring(hu * 0.9, hw * 0.84, tall * 0.78), ring(hu * 0.8, hw * 0.1, tall * 0.96)], false, true, paper.mix(ink, 0.25));
+        return;
+    }
     loft(b, &vec![ring(hu * 0.96, hw * 0.94, 0.0), ring(hu, hw, tall * 0.4), ring(hu * 0.97, hw * 0.92, tall * 0.8), ring(hu * 0.9, hw * 0.2, tall)], true, paper);
-    let front = |h0: f64, h1: f64, a: f64, col: Color, b: &mut Batch| q.block(b, u - a, u + a, w + hw * 0.6, w + hw + 0.07, h0, h1, col);
-    front(tall * 0.42, tall * 0.68, hu * 0.8, ink, b);
-    front(tall * 0.2, tall * 0.25, hu * 0.7, ink.scaled(0.8), b);
-    front(tall * 0.3, tall * 0.34, hu * 0.55, ink.scaled(0.8), b);
+    let print = |h0: f64, h1: f64, a: f64, col: Color, b: &mut Batch| q.block(b, u - a, u + a, w + hw * 0.6, w + hw + 0.07, h0, h1, col);
+    print(tall * 0.42, tall * 0.68, hu * 0.8, ink, b);
+    print(tall * 0.2, tall * 0.25, hu * 0.7, ink.scaled(0.8), b);
+    print(tall * 0.3, tall * 0.34, hu * 0.55, ink.scaled(0.8), b);
 }
 
 // A carton: tape over its lid and down its front, a label.
-fn carton(q: &Here, b: &mut Batch, c: &Cell, tall: f64, card: Color, pale: Color) {
+fn carton(q: &Here, b: &mut Batch, c: &Cell, tall: f64, card: Color, pale: Color, rough: bool) {
     b.mat = MAT_PLAIN;
     let w1 = c.w1 - 0.6;
+    if rough {
+        q.stump(b, c.u0 + 0.15, c.u1 - 0.15, c.w0 + 0.15, w1 - 0.25, 0.0, tall - 0.2, card);
+        let l = c.u0 + c.wide() * 0.12;
+        front(q, b, l, l + c.wide() * 0.4, w1 - 0.12, tall * 0.2, tall * 0.55, pale.scaled(0.92));
+        return;
+    }
     q.block(b, c.u0, c.u1, c.w0, w1, 0.0, tall, card);
     let m = (c.u0 + c.u1) * 0.5;
     let tape = card.mix(Color::rgb(150, 128, 84), 0.6);
@@ -410,7 +607,7 @@ fn carton(q: &Here, b: &mut Batch, c: &Cell, tall: f64, card: Color, pale: Color
     }
 }
 
-fn sales(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
+fn sales(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) {
     let m = (c.u0 + c.u1) * 0.5;
     match r.of(6) {
         0 | 1 => {
@@ -423,9 +620,9 @@ fn sales(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 let u = c.u0 + rad + (rad * 2.1) * i as f64;
                 for row in 0..2 {
                     if r.next() < 0.8 {
-                        tin(q, b, u, c.w1 - rad - 0.4 - 2.75 * row as f64 + r.between(-0.1, 0.1), 0.0, rad, tall, col, steel);
+                        tin(q, b, u, c.w1 - rad - 0.4 - 2.75 * row as f64 + r.between(-0.1, 0.1), 0.0, rad, tall, col, steel, rough);
                         if row == 0 && i + 1 < n && r.next() < 0.45 && c.tall > tall * 2.0 {
-                            tin(q, b, u + rad * 0.2, c.w1 - rad - 0.6, tall, rad, tall, col, steel);
+                            tin(q, b, u + rad * 0.2, c.w1 - rad - 0.6, tall, rad, tall, col, steel, rough);
                         }
                     }
                 }
@@ -438,7 +635,7 @@ fn sales(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             let n = ((c.wide() / 3.1).floor() as usize).max(1);
             for i in 0..n {
                 if r.next() < 0.82 {
-                    packet(&q.moved(c.u0 + 1.5 + 3.1 * i as f64, c.w1 - 1.7, 0.0, r.between(-0.12, 0.12)), b, 0.0, 0.0, 1.35, 0.95, 5.0f64.min(c.tall), paper, ink);
+                    packet(&q.moved(c.u0 + 1.5 + 3.1 * i as f64, c.w1 - 1.7, 0.0, r.between(-0.12, 0.12)), b, 0.0, 0.0, 1.35, 0.95, 5.0f64.min(c.tall), paper, ink, rough);
                 }
             }
         }
@@ -448,7 +645,7 @@ fn sales(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             for i in 0..n {
                 if r.next() < 0.8 {
                     let w = c.w1 - 1.4 - r.between(0.0, 1.2);
-                    bottle(q, b, c.u0 + 1.25 + 2.6 * i as f64, w, 1.1, (c.tall * 0.95).min(8.6), glass, pal.hex(0x8a8272), if r.next() < 0.8 { Some(pal.hex(0xa89e80)) } else { None });
+                    bottle(q, b, c.u0 + 1.25 + 2.6 * i as f64, w, 1.1, (c.tall * 0.95).min(8.6), glass, pal.hex(0x8a8272), if r.next() < 0.8 { Some(pal.hex(0xa89e80)) } else { None }, rough);
                 }
             }
         }
@@ -456,22 +653,35 @@ fn sales(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             let n = ((c.wide() / 3.4).floor() as usize).max(1);
             let inside = pal.hex([0x5e6a38, 0x7c3a28, 0x8a6a34][r.of(3)]);
             for i in 0..n {
-                jar(q, b, c.u0 + 1.6 + 3.4 * i as f64, c.w1 - 1.9 - r.between(0.0, 0.8), 1.5, 4.6f64.min(c.tall), inside, pal.hex(0x8f8d80));
+                jar(q, b, c.u0 + 1.6 + 3.4 * i as f64, c.w1 - 1.9 - r.between(0.0, 0.8), 1.5, 4.6f64.min(c.tall), inside, pal.hex(0x8f8d80), rough);
             }
         }
         _ => {
             let mut half = *c;
             half.u0 = m - (c.wide() * 0.5).min(4.5);
             half.u1 = m + (c.wide() * 0.5).min(4.5);
-            carton(q, b, &half, c.tall * 0.7, pal.hex(0x836c4c), pal.hex(0xa89f86));
+            carton(q, b, &half, c.tall * 0.7, pal.hex(0x836c4c), pal.hex(0xa89f86), rough);
         }
     }
 }
 
 // A crate of slats with something in it.
-fn slats(q: &Here, b: &mut Batch, c: &Cell, tall: f64, wood: Color, full: Color) {
+fn slats(q: &Here, b: &mut Batch, c: &Cell, tall: f64, wood: Color, full: Color, rough: bool) {
     b.mat = MAT_WOOD;
     let (u0, u1, w0, w1) = (c.u0, c.u1, c.w0, c.w1 - 0.3);
+    if rough {
+        for i in 0..3 {
+            let z = tall * (0.02 + 0.34 * i as f64) + 0.05;
+            let z1 = z - 0.1 + tall * 0.27;
+            let col = wood.scaled([1.0f32, 0.9, 1.07][i]);
+            front(q, b, u0 + 0.05, u1 - 0.05, w1 - 0.1, z, z1, col);
+            side(q, b, u0 + 0.1, w0 + 0.4, w1 - 0.4, z + 0.04, z1 - 0.04, -1.0, col.scaled(0.95));
+            side(q, b, u1 - 0.1, w0 + 0.4, w1 - 0.4, z + 0.04, z1 - 0.04, 1.0, col.scaled(0.95));
+        }
+        b.mat = MAT_PLAIN;
+        lid(q, b, u0 + 1.3, u1 - 1.3, w0 + 1.3, w1 - 1.3, tall * 0.58, full);
+        return;
+    }
     q.block(b, u0 + 0.3, u1 - 0.3, w0 + 0.3, w1 - 0.3, 0.1, 0.5, wood.scaled(0.7));
     for (u, w) in [(u0 + 0.35, w0 + 0.35), (u1 - 1.05, w0 + 0.35), (u0 + 0.35, w1 - 1.05), (u1 - 1.05, w1 - 1.05)] {
         q.block(b, u, u + 0.7, w, w + 0.7, 0.05, tall - 0.1, wood.scaled(0.8));
@@ -492,10 +702,15 @@ fn slats(q: &Here, b: &mut Batch, c: &Cell, tall: f64, wood: Color, full: Color)
 }
 
 // A sack, slumped, its neck tied.
-fn sack(q: &Here, b: &mut Batch, u: f64, w: f64, ru: f64, rw: f64, tall: f64, cloth: Color, r: &mut Rolls) {
+fn sack(q: &Here, b: &mut Batch, u: f64, w: f64, ru: f64, rw: f64, tall: f64, cloth: Color, r: &mut Rolls, rough: bool) {
     b.mat = MAT_CLOTH;
     let mut rings = Vec::new();
     let turn = r.between(0.0, 1.0) as f32;
+    if rough {
+        let ring = |h: f64, f: f64| q.ring(u, w, tall * h, ru * f, rw * f, 6);
+        shell(b, &vec![ring(0.02, 0.74), ring(0.14, 0.86), ring(0.4, 0.82), ring(0.6, 0.6), ring(0.78, 0.13)], false, true, cloth);
+        return;
+    }
     for (h, f) in [(0.0, 0.86), (0.12, 1.0), (0.38, 0.97), (0.6, 0.8), (0.76, 0.46), (0.82, 0.17), (0.93, 0.34), (1.0, 0.42)] {
         let mut ring = Vec::new();
         for k in 0..10 {
@@ -511,13 +726,25 @@ fn sack(q: &Here, b: &mut Batch, u: f64, w: f64, ru: f64, rw: f64, tall: f64, cl
 }
 
 // A coil: windings on windings.
-fn coil(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, thick: f64, n: usize, col: Color) {
+fn coil(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, thick: f64, n: usize, col: Color, rough: bool) {
     b.mat = MAT_PLAIN;
     for i in 0..n {
         let z = thick * (0.95 + 1.75 * i as f64);
         let off = 0.12 * ((i * 7 % 5) as f64 - 2.0) * thick;
-        let mut rings = Vec::new();
+        let col = col.scaled([1.0f32, 0.88, 1.06][i % 3]);
         const ROUND: usize = 12;
+        if rough {
+            // (a band along the middle of the rope)
+            for k in 0..ROUND {
+                let at = |k: usize, z: f64| {
+                    let t = ((k % ROUND) as f32) * (TAU / ROUND as f32);
+                    q.at(u + off + (r - thick) * cos(t) as f64, w + (r - thick) * sin(t) as f64, z)
+                };
+                face(b, [at(k, z - 0.45 * thick), at(k + 1, z - 0.45 * thick), at(k + 1, z + 0.45 * thick), at(k, z + 0.45 * thick)], q.at(u + off, w, z), col);
+            }
+            continue;
+        }
+        let mut rings = Vec::new();
         for k in 0..ROUND + 1 {
             let t = ((k % ROUND) as f32) * (TAU / ROUND as f32);
             let (cu, cw) = (cos(t) as f64, sin(t) as f64);
@@ -529,24 +756,29 @@ fn coil(q: &Here, b: &mut Batch, u: f64, w: f64, r: f64, thick: f64, n: usize, c
             }
             rings.push(ring);
         }
-        loft(b, &rings, false, col.scaled([1.0f32, 0.88, 1.06][i % 3]));
+        loft(b, &rings, false, col);
     }
 }
 
-fn store(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
+fn store(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) {
     let (um, wm) = ((c.u0 + c.u1) * 0.5, (c.w0 + c.w1) * 0.5);
     match r.of(7) {
-        0 | 1 => slats(q, b, c, c.tall * 0.8, pal.hex([0x7c6646, 0x6c5a42, 0x857256][r.of(3)]), pal.hex([0x6e5a38, 0x8a7848][r.of(2)])),
-        2 => sack(q, b, um, wm, (c.wide() * 0.47).min(3.9), c.deep() * 0.47, c.tall * 0.95, pal.hex([0x7d7052, 0x6b6450][r.of(2)]), r),
+        0 | 1 => slats(q, b, c, c.tall * 0.8, pal.hex([0x7c6646, 0x6c5a42, 0x857256][r.of(3)]), pal.hex([0x6e5a38, 0x8a7848][r.of(2)]), rough),
+        2 => sack(q, b, um, wm, (c.wide() * 0.47).min(3.9), c.deep() * 0.47, c.tall * 0.95, pal.hex([0x7d7052, 0x6b6450][r.of(2)]), r, rough),
         3 => {
             let rad = (c.wide() * 0.5).min(c.deep() * 0.5);
-            coil(q, b, um, wm, rad, 0.62, 3 + r.of(2), pal.hex(0x80704c));
+            coil(q, b, um, wm, rad, 0.62, 3 + r.of(2), pal.hex(0x80704c), rough);
         }
         4 => {
             // a fuel can: its body with a pressed cross, three handles and a spout
             b.mat = MAT_ENAMEL;
             let paint = pal.hex([0x4a5140, 0x5c3a30][r.of(2)]);
             let (hu, hw, tall) = ((c.wide() * 0.46).min(3.6), 1.7, (c.tall * 0.82).min(7.2));
+            if rough {
+                q.stump(b, um - hu + 0.15, um + hu - 0.15, wm - hw + 0.15, wm + hw - 0.15, 0.45, tall - 0.75, paint);
+                b.mat = MAT_PLAIN;
+                return;
+            }
             let ring = |a: f64, z: f64| vec![q.at(um - hu + a, wm - hw, z), q.at(um + hu - a, wm - hw, z), q.at(um + hu - a, wm + hw, z), q.at(um - hu + a, wm + hw, z)];
             loft(b, &vec![ring(0.4, 0.0), ring(0.0, 0.4), ring(0.0, tall - 0.7), ring(0.7, tall)], true, paint);
             for (a, e) in [(-1.0, 1.0), (1.0, -1.0)] {
@@ -562,27 +794,38 @@ fn store(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             b.mat = MAT_ENAMEL;
             let zinc = pal.hex(0x7f837e);
             let rad = (c.wide() * 0.48).min(c.deep() * 0.44).min(3.2);
+            if rough {
+                // (in the wall of the lowest, and in the topmost's where it looks out)
+                let sheet = |a: (f64, f64), e: (f64, f64)| vec![q.ring(um, wm, a.1, rad * a.0, rad * a.0, 12), q.ring(um, wm, e.1, rad * e.0, rad * e.0, 12)];
+                shell(b, &sheet((0.7, 0.05), (0.935, 4.55)), false, false, zinc.scaled(0.92));
+                shell(b, &sheet((0.862, 4.6), (0.935, 6.05)), false, false, zinc);
+                b.mat = MAT_PLAIN;
+                return;
+            }
             for i in 0..3 {
                 let z = 0.75 * i as f64;
                 q.lathe(b, um, wm, &[(rad * 0.72, z), (rad * 0.97, z + 4.6), (rad, z + 4.7), (rad, z + 4.95), (rad * 0.92, z + 4.9), (rad * 0.7, z + 0.8)], 12, zinc.scaled(0.92 + 0.06 * i as f32));
             }
             q.bar(b, &[[um - rad, wm, 6.2], [um - rad * 0.9, wm + rad * 0.7, 6.55], [um, wm + rad * 1.08, 6.7], [um + rad * 0.9, wm + rad * 0.7, 6.55], [um + rad, wm, 6.2]], 0.12, 4, zinc.scaled(0.6));
         }
-        _ => paints(q, b, pal, c, r),
+        _ => paints(q, b, pal, c, r, rough),
     }
     b.mat = MAT_PLAIN;
 }
 
 // Tins of paint, what has run down them, a handle.
-fn paints(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
+fn paints(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) {
     let n = ((c.wide() / 3.9).floor() as usize).max(1);
     for i in 0..n {
         let (u, w, rad, tall) = (c.u0 + 1.9 + 3.9 * i as f64, c.w1 - 2.2 - r.between(0.0, 1.0), 1.75, r.between(3.4, 4.2));
         let paint = pal.hex([0x4a6670, 0x7a3f30, 0x5c6a44, 0xa39a80][r.of(4)]);
-        tin(q, b, u, w, 0.0, rad, tall, pal.hex(0x73756c), pal.hex(0x868880));
-        q.lathe(b, u, w, &[(rad * 0.8, tall - 0.2), (rad * 0.74, tall - 0.12)], 10, paint);
+        tin(q, b, u, w, 0.0, rad, tall, pal.hex(0x73756c), pal.hex(0x868880), rough);
         let t = r.between(0.9, 2.2) as f32;
         let run = r.between(0.3, 0.7) * tall;
+        if rough {
+            continue;
+        }
+        q.lathe(b, u, w, &[(rad * 0.8, tall - 0.2), (rad * 0.74, tall - 0.12)], 10, paint);
         let at = |d: f64, a: f32| (u + rad * d * cos(t + a) as f64, w + rad * d * sin(t + a) as f64);
         let (p0, p1) = (at(1.05, -0.2), at(1.05, 0.2));
         face(b, [q.at(p0.0, p0.1, tall), q.at(p1.0, p1.1, tall), q.at(p1.0, p1.1, tall - run), q.at(p0.0, p0.1, tall - run * 0.8)], q.at(u, w, tall * 0.5), paint);
@@ -591,8 +834,12 @@ fn paints(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
 }
 
 // A gear wheel lying on its side, z the height of its lower face.
-fn gear(q: &Here, b: &mut Batch, u: f64, w: f64, z: f64, r: f64, thick: f64, teeth: usize, col: Color) {
+fn gear(q: &Here, b: &mut Batch, u: f64, w: f64, z: f64, r: f64, thick: f64, teeth: usize, col: Color, rough: bool) {
     b.mat = MAT_ENAMEL;
+    if rough {
+        post(q, b, u, w, &[(r * 0.8, z + 0.03), (r * 0.8, z + thick * 0.7)], 8, col);
+        return;
+    }
     let ring = |h: f64, f: f64| {
         let mut out = Vec::new();
         for k in 0..teeth * 4 {
@@ -606,7 +853,7 @@ fn gear(q: &Here, b: &mut Batch, u: f64, w: f64, z: f64, r: f64, thick: f64, tee
     q.lathe(b, u, w, &[(r * 0.36, z + thick * 0.5), (r * 0.36, z + thick * 1.35), (r * 0.2, z + thick * 1.35), (r * 0.18, z + thick * 0.8)], 8, col.scaled(0.85));
 }
 
-fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
+fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) {
     let (um, wm) = ((c.u0 + c.u1) * 0.5, (c.w0 + c.w1) * 0.5);
     let iron = pal.hex(0x50514b);
     match r.of(8) {
@@ -620,6 +867,14 @@ fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 let u = c.u0 + (wide + 0.2) * i as f64;
                 b.mat = MAT_ENAMEL;
                 let (w0, w1) = (c.w0 + 0.6, c.w1 - 0.2);
+                if rough {
+                    front(q, b, u + 0.05, u + wide - 0.05, w1 - 0.1, 0.0, tall * 0.45 - 0.05, paint);
+                    front(q, b, u + 0.25, u + wide - 0.25, w0 + 0.1, 0.0, tall - 0.05, paint);
+                    side(q, b, u + 0.1, w0 + 0.3, w1 - 0.3, 0.0, tall * 0.44, -1.0, paint.scaled(0.92));
+                    side(q, b, u + wide - 0.1, w0 + 0.3, w1 - 0.3, 0.0, tall * 0.44, 1.0, paint.scaled(0.92));
+                    lid(q, b, u + 0.3, u + wide - 0.3, w0 + 0.3, w1 - 0.3, tall * 0.3 - 0.08, pal.hex(0x4a4641));
+                    continue;
+                }
                 q.block(b, u, u + wide, w0, w0 + 0.2, 0.0, tall, paint);
                 q.block(b, u, u + wide, w1 - 0.2, w1, 0.0, tall * 0.45, paint);
                 q.block(b, u + 0.2, u + wide - 0.2, w0 + 0.2, w1 - 0.2, 0.0, tall * 0.3, pal.hex(0x3e3d39));
@@ -647,6 +902,11 @@ fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             let rad = (c.wide() * 0.42).min(c.tall * 0.36).min(2.9);
             let (w0, w1) = (c.w0 + 0.8, c.w1 - 1.6);
             let z = rad + 0.5;
+            if rough {
+                loft(b, &vec![round(q, um, z, rad * 0.88, w0 + 0.55, 8), round(q, um, z, rad * 0.88, w1 - 0.55, 8)], true, paint);
+                b.mat = MAT_PLAIN;
+                return;
+            }
             loft(b, &vec![round(q, um, z, rad * 0.7, w0, 12), round(q, um, z, rad * 0.96, w0 + 0.5, 12), round(q, um, z, rad * 0.96, w1 - 0.5, 12), round(q, um, z, rad * 0.62, w1, 12)], true, paint);
             for k in 0..9 {
                 let t = (k as f32 - 0.5) * (TAU / 16.0);
@@ -659,8 +919,8 @@ fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
         }
         3 => {
             let rad = (c.wide() * 0.48).min(c.deep() * 0.48);
-            gear(q, b, um, wm, 0.0, rad, 1.0, 14, pal.hex(0x62605a));
-            gear(q, b, um + rad * 0.16, wm + 0.2, 1.36, rad * 0.66, 0.9, 11, pal.hex(0x6e5844));
+            gear(q, b, um, wm, 0.0, rad, 1.0, 14, pal.hex(0x62605a), rough);
+            gear(q, b, um + rad * 0.16, wm + 0.2, 1.36, rad * 0.66, 0.9, 11, pal.hex(0x6e5844), rough);
         }
         4 => {
             // oil cans with their long spouts
@@ -669,8 +929,12 @@ fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 let (u, w) = (c.u0 + 2.0 + 4.0 * i as f64, c.w1 - 2.4 - r.between(0.0, 1.5));
                 b.mat = MAT_ENAMEL;
                 let paint = pal.hex([0x6e3a2e, 0x47584e, 0x86713c][r.of(3)]);
-                q.lathe(b, u, w, &[(1.55, 0.0), (1.6, 0.2), (1.55, 2.2), (0.9, 3.2), (0.42, 3.5), (0.42, 3.9), (0.3, 4.0)], 10, paint);
                 let s = if r.next() < 0.5 { -1.0 } else { 1.0 };
+                if rough {
+                    post(q, b, u, w, &[(1.42, 0.05), (1.42, 2.15), (0.38, 3.35), (0.36, 3.85)], 6, paint);
+                    continue;
+                }
+                q.lathe(b, u, w, &[(1.55, 0.0), (1.6, 0.2), (1.55, 2.2), (0.9, 3.2), (0.42, 3.5), (0.42, 3.9), (0.3, 4.0)], 10, paint);
                 q.bar(b, &[[u, w, 3.7], [u + s * 0.6, w + 0.1, 5.0], [u + s * 1.7, w + 0.3, 6.2f64.min(c.tall)]], 0.14, 5, pal.hex(0x85837a));
                 q.bar(b, &[[u - s * 1.4, w, 2.3], [u - s * 1.95, w, 1.9], [u - s * 1.95, w, 0.9], [u - s * 1.5, w, 0.6]], 0.12, 4, iron);
             }
@@ -686,6 +950,11 @@ fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                     let col = if r.next() < 0.6 { pal.hex(0x6f706a) } else { pal.hex(0x74543a) };
                     let w1 = c.w1 - r.between(0.0, 1.4);
                     b.mat = MAT_ENAMEL;
+                    if rough {
+                        let ring = |w: f64| vec![q.at(u - 0.39, w, z - 0.39), q.at(u + 0.39, w, z - 0.39), q.at(u + 0.39, w, z + 0.39), q.at(u - 0.39, w, z + 0.39)];
+                        shell(b, &vec![ring(c.w0), ring(w1 - 0.55)], false, true, col);
+                        continue;
+                    }
                     shell(b, &vec![round(q, u, z, rad, c.w0, 8), round(q, u, z, rad, w1, 8), round(q, u, z, rad * 0.7, w1, 8), round(q, u, z, rad * 0.68, w1 - 0.4, 8)], false, false, col);
                     loft(b, &vec![round(q, u, z, rad * 0.7, w1 - 0.5, 8), round(q, u, z, rad * 0.7, w1 - 0.36, 8)], true, pal.hex(0x23211f));
                 }
@@ -696,6 +965,10 @@ fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             b.mat = MAT_PLAIN;
             let (hu, hw) = ((c.wide() * 0.46).min(4.2), 2.3);
             let black = pal.hex(0x2f2f2f);
+            if rough {
+                q.stump(b, um - hu + 0.1, um + hu - 0.1, wm - hw + 0.1, wm + hw - 0.1, 0.0, 4.9, black.scaled(1.15));
+                return;
+            }
             q.block(b, um - hu, um + hu, wm - hw, wm + hw, 0.0, 4.6, black);
             q.block(b, um - hu - 0.12, um + hu + 0.12, wm - hw - 0.12, wm + hw + 0.12, 4.0, 5.0, black.scaled(1.3));
             q.block(b, um - hu * 0.7, um + hu * 0.7, wm + hw, wm + hw + 0.16, 1.2, 3.2, pal.hex(0x8a3f32));
@@ -707,12 +980,12 @@ fn parts(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 q.lathe(b, um + s * hu * 0.78, wm + hw * 0.6, &[(0.38, 4.9), (0.32, 5.8), (0.2, 5.85)], 8, pal.hex(0x868478));
             }
         }
-        _ => carton(q, b, c, c.tall * 0.6, pal.hex([0x7d6848, 0x6b6452][r.of(2)]), pal.hex(0xa89f86)),
+        _ => carton(q, b, c, c.tall * 0.6, pal.hex([0x7d6848, 0x6b6452][r.of(2)]), pal.hex(0xa89f86), rough),
     }
     b.mat = MAT_PLAIN;
 }
 
-fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
+fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) {
     let um = (c.u0 + c.u1) * 0.5;
     let wm = (c.w0 + c.w1) * 0.5 + 0.6;
     let clear = pal.hex(0x7d8c86);
@@ -729,6 +1002,10 @@ fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 let tall = r.between(4.2, 6.2).min(c.tall);
                 let glass = if r.next() < 0.6 { pal.hex(0x5a3a1c) } else { clear };
                 b.mat = MAT_GLASS;
+                if rough {
+                    post(q, b, u, w, &[(1.1, 0.05), (1.18, tall * 0.61), (0.44, tall * 0.78), (0.44, tall * 0.87)], 6, glass);
+                    continue;
+                }
                 q.lathe(b, u, w, &[(1.2, 0.0), (1.3, 0.2), (1.3, tall * 0.62), (1.05, tall * 0.72), (0.5, tall * 0.78), (0.5, tall * 0.86), (0.68, tall * 0.88)], 10, glass);
                 q.lathe(b, u, w, &[(0.42, tall * 0.88), (0.66, tall * 0.94), (0.6, tall), (0.3, tall)], 8, glass.scaled(1.25));
                 b.mat = MAT_PLAIN;
@@ -752,6 +1029,11 @@ fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 let f = r.between(0.8, 1.05);
                 let rest = pal.hex([0x5d6f3c, 0x7a4a2a, 0x3f5f6e, 0x7d8c86][r.of(4)]);
                 b.mat = MAT_GLASS;
+                if rough {
+                    post(q, b, u, w, &[(1.38 * f, 0.05), (1.45 * f, 0.4), (1.18 * f, 1.45 * f)], 6, rest);
+                    post(q, b, u, w, &[(1.16 * f, 1.52 * f), (0.44 * f, 3.6 * f), (0.44 * f, 5.0 * f)], 5, clear);
+                    continue;
+                }
                 q.lathe(b, u, w, &[(1.5 * f, 0.0), (1.66 * f, 0.25), (1.3 * f, 1.5 * f)], 10, rest);
                 q.lathe(b, u, w, &[(1.3 * f, 1.5 * f), (0.52 * f, 3.6 * f), (0.5 * f, 5.0 * f), (0.68 * f, 5.15 * f), (0.5 * f, 5.16 * f)], 10, clear);
             }
@@ -761,18 +1043,27 @@ fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             b.mat = MAT_WOOD;
             let wood = pal.hex(0x836844);
             let hu = (c.wide() * 0.47).min(5.0);
-            q.block(b, um - hu, um + hu, wm - 0.9, wm + 0.9, 0.0, 0.4, wood);
-            for s in [-1.0, 1.0] {
-                let u = um + s * (hu - 0.25);
-                q.block(b, u - 0.24, u + 0.24, wm - 0.86, wm + 0.86, 0.4, 3.5, wood.scaled(0.9));
+            if rough {
+                q.stump(b, um - hu + 0.1, um + hu - 0.1, wm - 0.8, wm + 0.8, 0.0, 0.35, wood);
+                q.block(b, um - hu + 0.6, um + hu - 0.6, wm - 0.7, wm + 0.7, 2.65, 2.9, wood);
+            } else {
+                q.block(b, um - hu, um + hu, wm - 0.9, wm + 0.9, 0.0, 0.4, wood);
+                for s in [-1.0, 1.0] {
+                    let u = um + s * (hu - 0.25);
+                    q.block(b, u - 0.24, u + 0.24, wm - 0.86, wm + 0.86, 0.4, 3.5, wood.scaled(0.9));
             }
-            q.block(b, um - hu + 0.5, um + hu - 0.5, wm - 0.8, wm + 0.8, 2.6, 2.95, wood.scaled(1.05));
+                q.block(b, um - hu + 0.5, um + hu - 0.5, wm - 0.8, wm + 0.8, 2.6, 2.95, wood.scaled(1.05));
+            }
             let n = (((hu * 2.0 - 1.6) / 1.15).floor() as usize).max(2);
             for i in 0..n {
                 if r.next() < 0.75 {
                     let u = um - hu + 1.1 + 1.15 * i as f64;
                     let full = pal.hex([0x7a2e28, 0x4a6a4a, 0x8a7a36, 0x44607a][r.of(4)]);
                     b.mat = MAT_GLASS;
+                    if rough {
+                        post(q, b, u, wm, &[(0.33, 0.85), (0.33, 4.7)], 4, clear.mix(full, 0.35));
+                        continue;
+                    }
                     q.lathe(b, u, wm, &[(0.2, 0.45), (0.4, 0.8), (0.4, 1.9)], 7, full);
                     q.lathe(b, u, wm, &[(0.4, 1.9), (0.4, 4.7), (0.5, 4.8), (0.36, 4.8)], 7, clear);
                 }
@@ -784,6 +1075,13 @@ fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             b.mat = MAT_ENAMEL;
             let black = pal.hex(0x2b2d2f);
             let brass = pal.hex(0x8a7440);
+            if rough {
+                q.stump(b, -1.9, 0.9, -1.4, 1.4, 0.0, 0.5, black);
+                q.stump(b, -1.95, -1.45, -0.25, 0.25, 0.5, 4.3, black);
+                post(&q, b, 0.3, 0.0, &[(0.4, 3.55), (0.4, 6.2), (0.3, 6.45), (0.3, 7.35)], 5, brass);
+                b.mat = MAT_PLAIN;
+                return;
+            }
             q.block(b, -2.0, 1.0, -1.5, 1.5, 0.0, 0.55, black);
             q.bar(b, &[[-1.3, 0.0, 0.4], [-1.7, 0.0, 2.4], [-1.7, 0.0, 4.4], [-0.7, 0.0, 5.8]], 0.42, 6, black);
             q.block(b, -1.4, 1.5, -1.2, 1.2, 2.3, 2.6, black.scaled(1.2));
@@ -799,6 +1097,11 @@ fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 let (u, w, f) = (c.u0 + 1.7 + 3.4 * i as f64, c.w1 - 1.9 - r.between(0.0, 0.9), r.between(0.75, 1.0));
                 b.mat = MAT_GLASS;
                 let rad = 1.45 * f;
+                if rough {
+                    // (in the glass, which is hollow)
+                    shell(b, &vec![q.ring(u, w, 0.25, rad * 0.94, rad * 0.94, 10), q.ring(u, w, 3.95 * f, rad * 0.97, rad * 0.97, 10)], false, false, clear);
+                    continue;
+                }
                 q.lathe(b, u, w, &[(rad * 0.95, 0.0), (rad, 0.2), (rad, 4.0 * f), (rad * 1.1, 4.2 * f), (rad * 0.94, 4.15 * f), (rad * 0.9, 0.6)], 10, clear);
             }
         }
@@ -807,13 +1110,25 @@ fn lab(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
 }
 
 // A lever arch file: marbled boards, a cloth back with its ring and its label.
-fn file(h: &Here, b: &mut Batch, pal: &Pal, t: f64, deep: f64, tall: f64, board: Color, r: &mut Rolls) {
+fn file(h: &Here, b: &mut Batch, pal: &Pal, t: f64, deep: f64, tall: f64, board: Color, r: &mut Rolls, rough: Option<(bool, bool)>) {
     let back = pal.hex(0x2f302f);
+    let papers = tall - r.between(0.5, 1.0);
+    if let Some((first, last)) = rough {
+        front(h, b, 0.05, t - 0.05, deep - 0.18, 0.0, tall - 0.05, back);
+        front(h, b, t * 0.16, t * 0.84, deep - 0.05, tall * 0.45, tall * 0.89, pal.hex(0xaca48a).scaled(0.86));
+        if first {
+            side(h, b, 0.08, 0.05, deep - 0.25, 0.0, tall - 0.05, -1.0, board);
+        }
+        if last {
+            side(h, b, t - 0.08, 0.05, deep - 0.25, 0.0, tall - 0.05, 1.0, board);
+        }
+        return;
+    }
     h.block(b, 0.0, 0.16, 0.0, deep - 0.2, 0.0, tall, board);
     h.block(b, t - 0.16, t, 0.0, deep - 0.2, 0.0, tall, board);
     h.block(b, 0.02, t - 0.02, deep - 0.2, deep, 0.0, tall, back);
     // the papers, not quite as high
-    h.block(b, 0.3, t - 0.35, 0.3, deep - 0.9, 0.1, tall - r.between(0.5, 1.0), pal.hex(0xa39a7e));
+    h.block(b, 0.3, t - 0.35, 0.3, deep - 0.9, 0.1, papers, pal.hex(0xa39a7e));
     let (l0, l1) = (tall * 0.44, tall * 0.9);
     h.block(b, t * 0.14, t * 0.86, deep - 0.05, deep + 0.06, l0, l1, pal.hex(0xaca48a));
     let ink = pal.hex(0x3b3630);
@@ -827,7 +1142,7 @@ fn file(h: &Here, b: &mut Batch, pal: &Pal, t: f64, deep: f64, tall: f64, board:
     b.mat = MAT_PLAIN;
 }
 
-fn office(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
+fn office(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: bool) {
     let um = (c.u0 + c.u1) * 0.5;
     b.mat = MAT_PLAIN;
     match r.of(8) {
@@ -839,11 +1154,12 @@ fn office(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
             let board = pal.hex([0x5b5c5a, 0x4d5550, 0x5c4a40][r.of(3)]);
             for i in 0..n {
                 let left = c.u0 + (t + 0.05) * i as f64;
+                let ends = if rough { Some((i == 0, i + 2 >= n)) } else { None };
                 if i > 0 && i + 1 == n && c.u1 - left > t + tall * 0.05 {
                     let by = ((c.u1 - left - t) / tall).min(0.2);
-                    file(&q.moved(left + tall * by, c.w0, 0.0, 0.0).tipped(-by), b, pal, t, c.deep() - 0.4, tall, board, r);
+                    file(&q.moved(left + tall * by, c.w0, 0.0, 0.0).tipped(-by), b, pal, t, c.deep() - 0.4, tall, board, r, ends);
                 } else {
-                    file(&q.moved(left, c.w0, 0.0, 0.0), b, pal, t, c.deep() - r.between(0.0, 0.6), tall, board, r);
+                    file(&q.moved(left, c.w0, 0.0, 0.0), b, pal, t, c.deep() - r.between(0.0, 0.6), tall, board, r, ends);
                 }
             }
         }
@@ -858,12 +1174,21 @@ fn office(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 }
                 let g = q.moved(um + r.between(-0.2, 0.2), (c.w0 + c.w1) * 0.5, z, r.between(-0.06, 0.06));
                 let card = pal.hex([0x8a7a58, 0x7c5f48, 0x6f7763, 0x927f62][r.of(4)]);
+                if rough {
+                    slab(&g, b, -hu + 0.3, hu - 0.3, -hw + 0.2, hw - 0.35, 0.1, t - 0.1, card.mix(pal.hex(0xaba288), 0.5));
+                    lid(&g, b, -hu + 0.1, hu - 0.1, -hw + 0.1, hw - 0.1, t - 0.04, card);
+                    z += t + 0.02;
+                    continue;
+                }
                 g.block(b, -hu + 0.2, hu - 0.2, -hw + 0.1, hw - 0.25, 0.07, t - 0.07, pal.hex(0xaba288));
                 g.block(b, -hu, hu, -hw, hw, 0.0, 0.08, card.scaled(0.85));
                 g.block(b, -hu, hu, -hw, hw, t - 0.08, t, card);
                 // the tape down its front
                 g.block(b, -0.18, 0.18, hw - 0.1, hw + 0.08, 0.0, t, pal.hex(0xa39b84));
                 z += t + 0.02;
+            }
+            if rough {
+                return;
             }
             let bow = q.moved(um, (c.w0 + c.w1) * 0.5, z, 0.2);
             bow.block(b, -0.18, 0.18, -hw + 0.4, hw - 0.4, 0.0, 0.07, pal.hex(0xa39b84));
@@ -877,6 +1202,12 @@ fn office(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
                 let u = c.u0 + 0.1 + 4.6 * i as f64;
                 let (w0, w1) = (c.w0 + 0.4, c.w1 - 0.5);
                 b.mat = MAT_WOOD;
+                if rough {
+                    q.stump(b, u + 0.1, u + 4.2, w0 + 0.1, w1 - 0.1, 0.0, 2.62, wood);
+                    b.mat = MAT_PLAIN;
+                    q.stump(b, u + 0.45, u + 3.85, w0 + 0.5, w1 - 0.5, 2.62, 3.45, pal.hex(0xa9a086));
+                    continue;
+                }
                 q.block(b, u, u + 4.3, w0, w1, 0.0, 2.7, wood);
                 b.mat = MAT_PLAIN;
                 q.block(b, u + 0.35, u + 3.95, w0 + 0.4, w1 - 0.4, 2.6, 3.5, pal.hex(0xa9a086));
@@ -892,18 +1223,23 @@ fn office(q: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls) {
         6 => {
             // loose papers in a pile, not quite square
             let (hu, hw) = ((c.wide() * 0.46).min(3.9), c.deep() * 0.42);
+            if rough {
+                let wm = (c.w0 + c.w1) * 0.5;
+                q.stump(b, um - hu + 0.8, um + hu - 0.8, wm - hw + 0.45, wm + hw - 0.45, 0.0, 2.5, pal.hex(0xa69c80));
+                return;
+            }
             for i in 0..5 {
                 let g = q.moved(um + r.between(-0.35, 0.35), (c.w0 + c.w1) * 0.5, 0.52 * i as f64, r.between(-0.1, 0.1));
                 g.block(b, -hu, hu, -hw, hw, 0.0, 0.5, pal.hex([0xa69c80, 0xb0a78e, 0x978d72][i % 3]));
             }
         }
-        _ => standing(q, b, pal, c, c.u0, r, true),
+        _ => standing(q, b, pal, c, c.u0, r, true, rough),
     }
     b.mat = MAT_PLAIN;
 }
 
 // Shelves of anything but books.
-pub(crate) fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
+pub(crate) fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32, form: Form) {
     let used = k.at.used;
     let h = here(k);
     let hd = k.d * 0.5;
@@ -917,10 +1253,13 @@ pub(crate) fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u3
     };
     // a tall rack is open: one sees through it
     let open = !wooden && k.h >= 66.0;
-    frame(k, b, &h, if wooden { MAT_WOOD } else { MAT_ENAMEL }, body, back, if wooden { c.wood_dark } else { body }, open);
+    let rough = form == Form::Body;
+    if form != Form::Goods {
+        frame(k, b, &h, if wooden { MAT_WOOD } else { MAT_ENAMEL }, body, back, if wooden { c.wood_dark } else { body }, open, rough);
+    }
     let count = shelves(k.h);
     let step = (k.h - 2.0) / count as f64;
-    if used == roomuse::SALES {
+    if used == roomuse::SALES && !rough {
         // the prices on the edges of the boards, here and there gone
         for s in 0..count {
             for i in 0..4 {
@@ -955,15 +1294,15 @@ pub(crate) fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u3
         let cell = Cell { u0: q.u0, u1: q.u1, w0: -hd + 1.5, w1: hd - q.deep + 0.6, tall: q.tall };
         b.mat = MAT_PLAIN;
         if used == roomuse::SALES {
-            sales(&on, b, pal, &cell, &mut r);
+            sales(&on, b, pal, &cell, &mut r, rough);
         } else if used == roomuse::STORE || used == roomuse::BARN_STORE {
-            store(&on, b, pal, &cell, &mut r);
+            store(&on, b, pal, &cell, &mut r, rough);
         } else if used == roomuse::PARTS {
-            parts(&on, b, pal, &cell, &mut r);
+            parts(&on, b, pal, &cell, &mut r, rough);
         } else if used == roomuse::LAB {
-            lab(&on, b, pal, &cell, &mut r);
+            lab(&on, b, pal, &cell, &mut r, rough);
         } else {
-            office(&on, b, pal, &cell, &mut r);
+            office(&on, b, pal, &cell, &mut r, rough);
         }
     }
     b.mat = MAT_PLAIN;
