@@ -27,6 +27,7 @@ use crate::world::World;
 const TURN: f32 = 2.0 * PI;
 const ROW: f32 = 1.1; // metres from one row of seats to the one behind
 const CABIN_EYE: f32 = 0.48; // metres over the An-2's centre of gravity: its cabin windows, and the eyes of one who sits behind the cockpit
+const UNDER_CANOPY: f32 = 0.95; // metres from the pilot's eye down to the seat the figures are drawn on: a hat stays under the An-2's glass roof
 const AT_WINDOW: f32 = 1.6; // metres beside the middle of either: outside its window, far enough that the hull leaves most of the view free
 const LOW: f64 = 6.0; // metres over the floor at which one who is told of no longer has come down
 const CANOPY_NEAR: f64 = 80.0; // metres: farther off a canopy has less to it
@@ -389,7 +390,7 @@ pub fn figure_aboard(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3
     }
     // the seat, metres ahead of the centre of gravity, above it and to the right (two and two)
     let row = (place / 2) as f32;
-    let (ahead, up, side) = if rotor { (1.12 - ROW * row, -0.27, 0.4) } else { (-PILOT_EYE.z - ROW * row, an2_eye(place) - 0.75, -PILOT_EYE.x) };
+    let (ahead, up, side) = if rotor { (1.12 - ROW * row, -0.27, 0.4) } else { (-PILOT_EYE.z - ROW * row, an2_eye(place) - if place < 2 { UNDER_CANOPY } else { 0.75 }, -PILOT_EYE.x) };
     let side = if fleetair::on_the_left(if rotor { HELICOPTER } else { PLANE }, place) { -side } else { side };
     let in_space = |ahead: f32, up: f32, side: f32| Vec3::new(ahead, up, side) * ((GU / 100.0) as f32);
     let reach = if place == 0 { 0.4 } else { 0.25 }; // the pilot's hands are out to the stick, another's in his lap
