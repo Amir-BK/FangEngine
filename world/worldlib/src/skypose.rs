@@ -64,6 +64,7 @@ fn sided(v: Vec3, s: f32) -> Vec3 {
 impl Character {
     // The pose out of an aircraft, and the matrix that puts the hips where the rules have them.
     pub(crate) fn pose_air(&mut self, f: Falling, ox: f64, oy: f64) -> Mat4 {
+        self.clear_jump_vault();
         let mut p = Pose::new(rigdata::BONES);
         p.copy_from(&self.anim.pose);
         self.held = None;
