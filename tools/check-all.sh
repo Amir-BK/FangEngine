@@ -5,7 +5,7 @@
 #   --only: just the STEPs named, by the names it prints (check-frames uses the builds that are there)     --quick skips the proofs and what is for the multiplayer server
 #   without a switch: everything; that is the daily run's job (tools/check-daily.sh)
 # Steps: that worldlib's modules use only what is in their layer or below, the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the engine without the world, the proofs, the multiplayer server, its clients and its chunks for many players, the three-way checks
-# (flight, air, survival, edits, civic, weather), faces that share a plane, places to land on the island, the rustc builds, that every sound can be heard, and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
+# (flight, air, survival, edits, civic, weather), faces that share a plane, places to land on the island, the rustc builds, that the game is heard, and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
 # The whole output is in build/check-all.log. Checkouts may run this at the same time: what they share (the standard library cache,
 # the proof workspace) is locked in the scripts that use it. Run only one per checkout: they share its build/ folder.
 # Only check-frames compares with hashes stored in the repository; the other hashes are for comparing runs.
@@ -79,7 +79,7 @@ step check-open ok lin tools/check-open.sh
 step check-poses ok lin tools/check-poses.sh
 built=1
 step build-vk-rustc ok lin tools/build-vk-rustc.sh || built=0
-step check-sounds ok lin tools/check-sounds.sh
+step check-sounds ok bash tools/check-sounds.sh
 step build-world-rustc ok lin EXAMPLES=world tools/build-rustc.sh || built=0
 # without both builds the binaries in build/ are old ones
 if [ $built = 1 ]; then step check-frames ok bash tools/check-frames.sh; else echo "FAIL check-frames (not run: a rustc build failed)"; status=1; fi
