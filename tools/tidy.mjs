@@ -2,7 +2,7 @@
 // Usage: node tools/tidy.mjs [--do] [--days N]     1 min; without --do it only says what would go. tools/check-daily.sh runs it with --do every night
 //        node tools/tidy.mjs --here [--do]         only this worktree, at once: its compiled files and raw frames. For the end of your own work
 // A worktree goes whole when its commit is in master, git sees no uncommitted file, and nothing was written there for N days (default 3). Its branch stays; its films
-// and tester reports move to build/kept/NAME of the main checkout first. After one idle day only what a build makes again goes, and never a before-, base-, golden or kept build.
+// and tester reports move to build/kept/NAME of the main checkout first. After one idle day what a build makes again goes from merged, clean ones, but never a before-, base-, golden or kept build.
 // Never touched: the main checkout, "after" and "daily", locked worktrees, one a program runs in. The app's own (.claude/worktrees) are the app's to remove: there only compiled files go.
 import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
@@ -159,6 +159,7 @@ await Promise.all(Array.from({ length: 6 }, async () => {
       if (!s.other.length) { await removeWhole(s); continue; }
       stay.push(`${basename(s.dir)} (holds ${s.other.join(' ')})`);
     } else if (s.idle >= days && !s.app) stay.push(`${basename(s.dir)} (${s.merged ? 'uncommitted files' : 'not merged'})`);
+    if (!s.merged || !s.clean) continue; // unfinished work keeps its builds
     const n = clearMade(s.all.filter((f) => made(f, s.build)));
     if (n > 5e6) console.log(`  ${basename(s.dir)}: compiled files, ${gb(n)}`);
   }
