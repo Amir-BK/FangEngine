@@ -73,6 +73,7 @@ pub mod fleetair; // the aircraft and the parachutes of such a world
 pub mod fleetboat; // the boats of such a world
 pub mod lighthouse;
 pub mod port;
+pub mod powerline;
 mod port_cargo;
 mod port_crane;
 pub mod portside;

@@ -34,6 +34,7 @@ use crate::sys::*;
 
 mod grove; // branching trees in great number
 mod puff; // soft dust, smoke and flames
+mod wires; // thin wires, near and far
 pub use puff::MOST_PUFFS;
 pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
@@ -79,6 +80,7 @@ const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); 
 const BOUND_PUFF: u32 = 9; // the look's dust, smoke and flames (puff.rs); no twin without the look
 const BOUND_LEAVES: u32 = 10; // the leaves of those trees (grove.rs)
 const BOUND_PLANTS_FAR: u32 = 11; // the plants through a scope (look.rs draw_plants_far)
+const BOUND_WIRES: u32 = 12; // thin wires (wires.rs)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -306,6 +308,8 @@ pub struct Gpu {
     pipe_blend: u64,
     pipe_trees: u64,
     pipe_roads: u64,
+    pipe_wires: u64,
+    wires: Vec<(MeshId, Vec3, i32)>, // draw_wires' queue for this frame: mesh, offset, the chunk view's half-width
     tree_edge: [f32; 3],     // where the branching trees' stand-ins fade in: up to how far from the camera, over how wide a ring (trees_edge)
     tree_mesh: [usize; 3],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house, 2 the road strip; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
@@ -569,6 +573,8 @@ impl Gpu {
             pipe_blend: 0,
             pipe_trees: 0,
             pipe_roads: 0,
+            pipe_wires: 0,
+            wires: Vec::new(),
             tree_edge: [0.0; 3],
             tree_mesh: [usize::MAX; 3],
             tree_vp: [0.0f32; 16],
@@ -2053,7 +2059,7 @@ impl Gpu {
             p_attachments: &blend_att_road,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 7] = [
+        let infos: [VkGraphicsPipelineCreateInfo; 8] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -2206,10 +2212,32 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // wires (wires.rs): the road strips' shaders and blending, but seen from both sides, depth tested and not written, over the clouds
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: road_stages.as_ptr(),
+                p_vertex_input_state: &vin_trees,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_sky,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_blend,
+                p_color_blend_state: &blend_road,
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: self.cloud.overlay_subpass(),
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 7] = [0u64; 7];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for seven
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 7, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let mut pipes: [u64; 8] = [0u64; 8];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for eight
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 8, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
@@ -2218,6 +2246,7 @@ impl Gpu {
         self.pipe_blend = pipes[4];
         self.pipe_trees = pipes[5];
         self.pipe_roads = pipes[6];
+        self.pipe_wires = pipes[7];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -2371,6 +2400,7 @@ impl Gpu {
             self.bound_vb_block = usize::MAX;
             self.look_set_bound = false;
         }
+        self.wire_flush();
         self.glass_flush();
     }
 
@@ -3753,6 +3783,7 @@ impl Gpu {
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world) };
         }
         self.dyn_cursor = 0;
+        self.wires.clear();
         self.horde_inst_used = 0;
         self.grove.used = 0;
         self.puffs.used = 0;
@@ -4144,6 +4175,8 @@ impl Gpu {
                 pipe = self.pipe_trees;
             } else if which == BOUND_ROADS {
                 pipe = self.pipe_roads;
+            } else if which == BOUND_WIRES {
+                pipe = self.pipe_wires;
             }
             if self.look.on {
                 pipe = self.look_pipe(which);
@@ -5150,6 +5183,7 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_blend, null());
                 vkDestroyPipeline(d, self.pipe_trees, null());
                 vkDestroyPipeline(d, self.pipe_roads, null());
+                vkDestroyPipeline(d, self.pipe_wires, null());
                 vkDestroyPipeline(d, self.pipe_far, null());
                 vkDestroyPipelineLayout(d, self.far_layout, null());
                 vkDestroyDescriptorPool(d, self.desc_pool, null());

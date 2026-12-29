@@ -343,7 +343,7 @@ pub fn sign(stamp: u32, rules: u32) -> u32 {
     stamp ^ rules.rotate_left(16)
 }
 
-// Every road, crossing, airfield and lone building of the island, the ground and the floors of the places there is one of, and the cable car. (The houses in the towns are not in it: their plans are made
+// Every road, crossing, airfield and lone building of the island, the ground and the floors of the places there is one of, the cable car and the power grid. (The houses in the towns are not in it: their plans are made
 // when somebody comes near.)
 fn mix_plan(m: &mut Mix, net: &IsleRoads) {
     m.word(net.pieces.len() as u64);
@@ -387,6 +387,30 @@ fn mix_plan(m: &mut Mix, net: &IsleRoads) {
         m.word(lift.stands.len() as u64);
         for s in lift.stands.iter() {
             for v in [s.x, s.y, s.z, s.rope] {
+                m.long(v);
+            }
+        }
+    }
+    if let Some(power) = &net.power {
+        m.word(power.stands.len() as u64);
+        for s in power.stands.iter() {
+            m.word(s.kind as u64);
+            m.word(s.fate as u64);
+            m.flag(s.nest);
+            for v in [s.x, s.y, s.z, s.ux, s.uy, s.tall, s.tip] {
+                m.long(v);
+            }
+        }
+        m.word(power.spans.len() as u64);
+        for s in power.spans.iter() {
+            m.word(s.a as u64);
+            m.word(s.b as u64);
+            m.word(s.parted as u64);
+            m.long(s.sag);
+        }
+        m.word(power.yards.len() as u64);
+        for y in power.yards.iter() {
+            for v in [y.x, y.y, y.z, y.ux, y.uy, y.low] {
                 m.long(v);
             }
         }

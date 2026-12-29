@@ -24,7 +24,7 @@ const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the bl
 const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chunks' ground thins out
 const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
 const LOOK_MODULES: usize = 23;
-const LOOK_PIPES: usize = 21;
+const LOOK_PIPES: usize = 22;
 const DAY_MODULES: usize = 15;
 const TRAMPLE_SIDE: usize = 128;
 const TRAMPLE_BYTES: usize = TRAMPLE_SIDE * TRAMPLE_SIDE * 4;
@@ -39,7 +39,7 @@ pub const DAY_ROOM_VECS: usize = 906;
 pub const DAY_FLOATS: usize = (DAY_ROOMS + DAY_ROOM_VECS) * 4;
 
 // the pipelines of what the camera sees (P_LEAVES last: without a time of day there is none), and of what the shadow maps do
-const SCENERY: [usize; 17] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID, P_PUFF, P_PLANTS_FAR, P_GLASS, P_LEAVES];
+const SCENERY: [usize; 18] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID, P_PUFF, P_PLANTS_FAR, P_GLASS, P_WIRES, P_LEAVES];
 const SHADOWS: [usize; 4] = [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE];
 const P_SKY: usize = 0;
 const P_WORLD: usize = 1;
@@ -62,6 +62,7 @@ const P_PUFF: usize = 17; // dust, smoke and flames (puff.rs)
 const P_PLANTS_FAR: usize = 18; // the plants through a scope (draw_plants_far)
 const P_LEAVES: usize = 19; // P_GROVE with the leaves' own fragment shader; the last one, as only the look with a time of day has it (look_pipe)
 const P_GLASS: usize = 20; // see-through glass panes and vehicle/boat windows (glass.frag), premultiplied blend in the overlay subpass
+const P_WIRES: usize = 21; // P_ROADS for wires: seen from both sides, depth not written, in the overlay subpass
 
 #[derive(Clone, Copy)]
 pub(super) struct GlassDraw {
@@ -1279,6 +1280,10 @@ impl Gpu {
         infos[P_GLASS].p_depth_stencil_state = &depth_seen;
         infos[P_GLASS].subpass = self.cloud.overlay_subpass();
         infos[P_GLASS].p_color_blend_state = &blend_glass;
+        infos[P_WIRES] = infos[P_ROADS];
+        infos[P_WIRES].p_rasterization_state = &raster_screen;
+        infos[P_WIRES].p_depth_stencil_state = &depth_seen;
+        infos[P_WIRES].subpass = self.cloud.overlay_subpass();
         for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;
@@ -1318,6 +1323,8 @@ impl Gpu {
             P_TREES
         } else if which == BOUND_ROADS {
             P_ROADS
+        } else if which == BOUND_WIRES {
+            P_WIRES
         } else if which == BOUND_PLANTS {
             P_PLANTS
         } else if which == BOUND_PLANTS_FAR {
