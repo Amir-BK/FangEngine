@@ -408,7 +408,7 @@ fn pile(what: item::ItemId) -> u16 {
         item::MRE => 5,
         item::BANDAGE => 30,
         item::MEDKIT => 2,
-        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK | item::CAP | item::BEANIE | item::BOONIE => 1,
+        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK | item::CAP | item::BEANIE | item::BOONIE | item::HELMET | item::BANDANA | item::SUNGLASSES => 1,
         item::JACKET | item::HOODIE | item::VEST | item::CARGO_PANTS | item::TEE | item::JEANS => 1,
         item::FIRE_BOTTLE => 6,
         item::AMMO_9 => 60,

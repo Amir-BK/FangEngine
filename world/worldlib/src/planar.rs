@@ -7,6 +7,8 @@ use fang::anim::Skeleton;
 use fang::math::Vec3;
 use fang::skin::SoftMesh;
 
+use survival::item::{self, ItemId};
+
 use crate::people::{self, Outfit};
 use crate::planardata::*;
 use crate::rigdata::BONE_NAMES;
@@ -257,6 +259,7 @@ fn hat(woman: bool, kind: u8) -> Option<Part> {
         people::HAT_BOONIE => Some(either(woman, (&MAN_BOONIE_POINTS, &MAN_BOONIE_FACES), (&WOMAN_BOONIE_POINTS, &WOMAN_BOONIE_FACES))),
         people::HAT_HELMET => Some(either(woman, (&MAN_HELMET_POINTS, &MAN_HELMET_FACES), (&WOMAN_HELMET_POINTS, &WOMAN_HELMET_FACES))),
         people::HAT_BANDANA => Some(either(woman, (&MAN_BANDANA_POINTS, &MAN_BANDANA_FACES), (&WOMAN_BANDANA_POINTS, &WOMAN_BANDANA_FACES))),
+        people::HAT_SUNGLASSES => Some(either(woman, (&MAN_SUNGLASSES_POINTS, &MAN_SUNGLASSES_FACES), (&WOMAN_SUNGLASSES_POINTS, &WOMAN_SUNGLASSES_FACES))),
         _ => None,
     }
 }
@@ -322,7 +325,7 @@ pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit) -> SoftMesh {
             parts.push(either(woman, (&MAN_BELT_POINTS, &MAN_BELT_FACES), (&WOMAN_BELT_POINTS, &WOMAN_BELT_FACES)));
         }
     }
-    let tucked_hat = o.hat != people::HAT_NONE && o.hat != people::HAT_BANDANA;
+    let tucked_hat = o.hat != people::HAT_NONE && o.hat != people::HAT_BANDANA && o.hat != people::HAT_SUNGLASSES;
     for p in [hair(woman, o.hair, tucked_hat), beard(woman, o.beard), hat(woman, o.hat)] {
         if let Some(p) = p {
             parts.push(p);
@@ -351,6 +354,22 @@ const DEAD: [[Part; 2]; 12] = [
     [(&DEAD_SOLDIER_NEAR_POINTS, &DEAD_SOLDIER_NEAR_FACES), (&DEAD_SOLDIER_FAR_POINTS, &DEAD_SOLDIER_FAR_FACES)],
 ];
 pub const DEAD_FIGURES: usize = DEAD.len();
+// What each of them may have on that can be taken off it, as tools/planar/dead.py dresses it: on the head, on the back, over its clothes, on the
+// face. (survivalcheck holds it against the faces of the figures.)
+const GEAR: [[Option<ItemId>; 4]; 12] = [
+    [Some(item::CAP), Some(item::DAYPACK), Some(item::VEST), Some(item::SUNGLASSES)],
+    [Some(item::BEANIE), Some(item::DAYPACK), None, Some(item::BANDANA)],
+    [Some(item::CAP), Some(item::DAYPACK), None, Some(item::SUNGLASSES)],
+    [None, Some(item::DAYPACK), None, Some(item::BANDANA)],
+    [Some(item::BEANIE), Some(item::DAYPACK), Some(item::VEST), Some(item::BANDANA)],
+    [Some(item::CAP), Some(item::DAYPACK), Some(item::VEST), Some(item::BANDANA)],
+    [Some(item::BEANIE), Some(item::DAYPACK), None, Some(item::SUNGLASSES)],
+    [None, Some(item::DAYPACK), None, Some(item::SUNGLASSES)], // (what it has over its shirt is a tie)
+    [None, Some(item::DAYPACK), None, None],
+    [None, None, None, Some(item::BANDANA)],
+    [Some(item::CAP), None, Some(item::VEST), Some(item::SUNGLASSES)],
+    [Some(item::HELMET), Some(item::DAYPACK), Some(item::VEST), Some(item::BANDANA)],
+];
 const PEOPLE: u32 = 8; // the first so many are anybody
 const WORKER: usize = 5;
 const SUIT: usize = 7;
@@ -372,6 +391,12 @@ pub fn dead_figure(id: u32, brute: bool, runner: bool, dress: u8) -> usize {
     } else {
         ((id.wrapping_mul(0x9e3779b1) >> 16) % PEOPLE) as usize
     }
+}
+
+// The same with the bit of the look that shows it.
+pub fn gear(which: usize) -> [(u8, Option<ItemId>); 4] {
+    let g = GEAR[which.min(DEAD_FIGURES - 1)];
+    [(people::LOOK_HAT, g[0]), (people::LOOK_PACK, g[1]), (people::LOOK_LAYER, g[2]), (people::LOOK_FACE, g[3])]
 }
 
 pub fn dead(skel: &Skeleton, k: f32, which: usize, lod: usize) -> SoftMesh {
@@ -398,7 +423,7 @@ pub fn dead_look(bytes: [u8; 4], which: usize) -> [u8; 4] {
             let keep_hat = (mix & 3) != 0; // ~75% keep cap/helmet
             b2 = (b2 & !4) | if keep_hat { 4 } else { 0 };
         }
-        let keep_layer = (mix % 5) != 0; // ~80% keep vest/pouches/tie
+        let keep_layer = if which == WORKER { mix % 5 < 2 } else { (mix % 5) != 0 }; // ~80% keep vest/pouches/tie, of the workers 40%
         b2 = (b2 & !16) | if keep_layer { 16 } else { 0 };
     }
     // Keep opt_hair coherent with opt_hat so hair and hats never overlap

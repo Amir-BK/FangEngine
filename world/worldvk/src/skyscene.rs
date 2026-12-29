@@ -19,7 +19,8 @@
 //   faces    a row of planar people (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which row: choices())
 //   pair     a man and a woman, and two zombies; FANG_FACES as for faces, but SET 1: running, 2: crouched
 //   dead     a row of the zombies' figures, one of each (people.rs dead); FANG_FACES=METRES,DEGREES,SET as for faces (8 m unless said), SET
-//            0: standing, 1: running, 2: striking, 3: standing, all as the far meshes at the same distance
+//            0: standing, 1: running, 2: striking, 3: standing, all as the far meshes at the same distance, 4: standing, and all that can be
+//            taken off a body is gone
 //   animals  what lives in the wild, with a man beside it (FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD: how far off, how far they turn, animals())
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
@@ -78,6 +79,8 @@ fn choices(set: i32) -> Vec<[u8; 11]> {
         7 | 8 => (0..5).map(|k| [set as u8 - 7, [0, 1][set as usize - 7], [3, 0][set as usize - 7], k, 0, [5, 1, 4, 3, 2][k as usize], [3, 0, 1, 3, 0][k as usize], [1, 0, 1, 2, 3][k as usize], k, [1, 3, 2, 1, 2][k as usize], [0, 0, 0, 1, 1][k as usize]]).collect(),
         // hats over every cut
         9 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
+        // helmet, bandana, sunglasses
+        12 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 4 + k % 3, 0]).collect(),
         // strangers, as the game makes them up
         10 | 11 => (0..5).map(|k| { let o = worldlib::npcshow::looks(k + 5 * (set as u32 - 10)); [o.body, o.hair, o.beard, o.hair_color, o.skin, o.top_color, o.top, o.pants, o.pack, o.hat, o.vest] }).collect(),
         _ => vec![plain([0, 0, 1, 0, 0, 1]), plain([1, 2, 0, 0, 0, 2])],
@@ -192,7 +195,7 @@ impl Scene {
         for k in 0..2 {
             let at = self.point(30.0, (k as f64 + 0.5) * PAIR_STEP, 0.0);
             let pose = if faces_asked()[2] == 1.0 { zombie_pose::SHARED_RUN + 4 + 6 * k } else if faces_asked()[2] == 2.0 { zombie_pose::SHARED_ATTACK + 6 + 12 * k } else if k == 0 { zombie_pose::SHARED_IDLE } else { zombie_pose::SHARED_SHAMBLE + 5 };
-            out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: 0, variant: 0, pose: pose as u16, id: 8 + 5 * k as u32, own: 0, doll: 0, dress: people::DRESS_ANY });
+            out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: 0, variant: 0, pose: pose as u16, id: 8 + 5 * k as u32, own: 0, doll: 0, dress: people::DRESS_ANY, taken: 0 });
         }
     }
 
@@ -212,7 +215,7 @@ impl Scene {
                 } else {
                     zombie_pose::SHARED_IDLE + (which % 3) * 24 + (5 * which) % 24
                 };
-                out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: kind as u8, variant: 0, pose: pose as u16, id: id, own: 0, doll: 0, dress: dress });
+                out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: kind as u8, variant: 0, pose: pose as u16, id: id, own: 0, doll: 0, dress: dress, taken: if set == 4.0 { people::LOOK_HAT | people::LOOK_PACK | people::LOOK_LAYER | people::LOOK_FACE } else { 0 } });
             }
         }
     }

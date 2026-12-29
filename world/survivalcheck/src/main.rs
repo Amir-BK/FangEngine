@@ -51,6 +51,7 @@ mod place_park;
 mod place_port;
 mod ownsiege;
 mod gables;
+mod gear;
 mod mend;
 mod warn;
 mod place_tower;
@@ -158,6 +159,7 @@ fn main() {
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
     if part("fit") { fit::run(&mut c); }
+    if part("gear") { gear::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
