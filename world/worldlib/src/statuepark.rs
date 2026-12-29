@@ -457,7 +457,13 @@ fn square(p: &mut Patch, park: &Park) {
         crate::statuepark_props::stone(p, park, at_angle(from), at_angle(to), way(from), way(to), z, &under, stone.scaled(0.8));
         crate::statuepark_props::stone(p, park, at_angle(from + 0.006), at_angle(to - 0.006), way(from + 0.006), way(to - 0.006), z, &top, stone.scaled(1.0 + 0.05 * jit(52, i as u32) as f32));
     }
-    water(p, park, a - r * 0.69, a + r * 0.69, -r * 0.69, r * 0.69, z + 9.0);
+    // the water has the ring's own corners, a little inside its wall, so that it ends in stone all round
+    let mut sheet = [[0.0f64; 2]; 16];
+    for i in 0..16 {
+        let t = (i as f32) * 0.3926991;
+        sheet[i] = [a + (r - 6.0) * (cos(t) as f64), (r - 6.0) * (sin(t) as f64)];
+    }
+    water(p, park, &sheet, z + 9.0);
     if p.detail {
         // dry nozzles round the rock
         for k in 0..4 {
@@ -469,16 +475,17 @@ fn square(p: &mut Patch, park: &Park) {
 
 // ---------------------------------------------------------------- the water
 
-// A flat sheet of green water at z. In the richer look the water's shader takes its colour as data (chunk.rs's water_data): the depth,
-// the distance from the shore and how deep a water it is. Shallow and near a shore is its green.
-pub fn water(p: &mut Patch, park: &Park, a0: f64, a1: f64, o0: f64, o1: f64, z: f64) {
+// A flat sheet of green water at z, with these corners (convex). In the richer look the water's shader takes its colour as data (chunk.rs's
+// water_data): the depth, the distance from the shore and how deep a water it is. Shallow and near a shore is its green.
+pub fn water(p: &mut Patch, park: &Park, corners: &[[f64; 2]], z: f64) {
     let col = if p.pal.rich { Color::rgb(70, 56, 0) } else { p.pal.hex(0x3e5c4a) };
     let (ox, oy) = (p.ox(), p.oy());
-    let at = |a: f64, o: f64| {
-        let q = park.at.at(a, o);
-        (q.0 - ox, q.1 - oy)
-    };
-    let poly = clip_chunk(&[at(a0, o0), at(a1, o0), at(a1, o1), at(a0, o1)]);
+    let mut poly = Vec::new();
+    for c in corners {
+        let q = park.at.at(c[0], c[1]);
+        poly.push((q.0 - ox, q.1 - oy));
+    }
+    let poly = clip_chunk(&poly);
     p.b.mat = MAT_WATER;
     for k in 1..poly.len().max(2) - 1 {
         let q = [poly[0], poly[k], poly[k + 1]];
@@ -495,7 +502,7 @@ fn pool(p: &mut Patch, park: &Park) {
     let pal = p.pal;
     let kerb = pal.hex(0xbcb6a6);
     let z = park.terraces[1].z;
-    water(p, park, from, to, -half, half, z + 13.0);
+    water(p, park, &[[from, -half], [to, -half], [to, half], [from, half]], z + 13.0);
     // weed that has spread from the kerb, and the nozzles of the jets that no longer play
     if p.detail {
         for i in 0..64u32 {

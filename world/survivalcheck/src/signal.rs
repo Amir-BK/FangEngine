@@ -132,10 +132,6 @@ fn hardcore(c: &mut Check) {
     let said = survival_mut(&mut g).command("tower", "on").unwrap_or_default();
     step(&mut g, 0);
     c.line(!thrown && !survival(&g).signal.full() && said == "not in hardcore survival", "neither E nor the console gives it full power");
-    if let Some(s) = g.survival.as_mut() {
-        s.find_note(&g.world);
-    }
-    c.line(!survival(&g).signal.note_found, "and no note in the hall speaks of it");
     survival_mut(&mut g).set_clock(Some("19:00".to_string()), Some("3".to_string()));
     let (came, dawns) = night_at(&mut g, (at.tower.0 + 1100.0, at.tower.1));
     c.line(dawns == 1 && came == 0 && survival(&g).drops.answer.is_none(), "a night under it: nobody comes and nothing answers");
@@ -217,10 +213,6 @@ fn hall(c: &mut Check, g: &mut Game) {
     step(g, KEY_E);
     step(g, 0);
     c.line(!survival(g).signal.full(), "and E switches it back");
-    if let Some(s) = g.survival.as_mut() {
-        s.find_note(&g.world);
-    }
-    c.line(survival(g).note_text().0 == "The switch in the hall wakes all of them.", "the first drawer in the hall has the note about it");
 }
 
 fn long_night(c: &mut Check, g: &mut Game) {

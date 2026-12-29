@@ -23,7 +23,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `decay`: how weathered the buildings look, 0 kept to 100 left for years ([bleak.md](bleak.md), "How weathered"); the picture only | 100 | 100 |
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
-**The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
+**The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, sirens; dark nights and the narrow
 torch; the radio tower's hum and Morse; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
 
 In hardcore a night is dark and nothing more: nobody comes because it is night. What makes it dangerous is that the player sees nothing and the light and noise they make carry as they always did.

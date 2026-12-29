@@ -354,13 +354,16 @@ impl SurvHud {
         if let (Some(w), false) = (s.leap_at, s.building.on) {
             // over what else E and B do here
             let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else if s.hide_at.is_none() && !s.bar_prompt() { 30.0 } else { 60.0 };
-            prompt(gpu, base - (up * l.u) as i32, l.u, "Hold E", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
+            prompt(gpu, base - (up * l.u) as i32, l.u, "Space / Hold E", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
             if let Some(done) = s.leap_progress() {
                 strip(gpu, &l, base + (30.0 * l.u) as i32, done, WHITE);
             }
             if up > 30.0 {
                 shove = 90.0;
             }
+        } else if s.leap.is_none() && !s.building.on && s.hide.is_none() && game.ch.vault.prompt.is_some() {
+            let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else { 30.0 };
+            prompt(gpu, base - (up * l.u) as i32, l.u, "Space", "vault");
         }
         if s.beset && s.needs.stamina >= 22.0 {
             prompt(gpu, base - (shove * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
@@ -449,7 +452,7 @@ impl SurvHud {
         }
     }
 
-    // Dusk, night or dawn, under the clock and the objective, and a note, if one was found. (What the radio tower's Morse says is for the ear.)
+    // Dusk, night or dawn, under the clock and the objective. (What the radio tower's Morse says is for the ear.)
     fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
         if s.lie_told > 0.0 {
             // why there was no lying down
@@ -460,14 +463,6 @@ impl SurvHud {
                 _ => "not now",
             };
             word(gpu, l, l.w / 2, (l.h as f32 * 0.66) as i32, why, WHITE, (s.lie_told as f32).min(1.0));
-        }
-        if s.note_left > 0.0 {
-            let (first, second) = s.note_text();
-            let a = (s.note_left as f32).min(1.0);
-            let y = (150.0 * l.u) as i32;
-            word(gpu, l, l.w / 2, y, &s.note_place(), GREY, a);
-            word(gpu, l, l.w / 2, y + 11 * l.text, first, WHITE, a);
-            word(gpu, l, l.w / 2, y + 21 * l.text, second, WHITE, a);
         }
         if self.message_left > 0.0 {
             word(gpu, l, l.w / 2, (112.0 * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));

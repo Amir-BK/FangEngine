@@ -111,5 +111,27 @@ vec3 lk_sky(vec3 ray, vec3 l) {
         float halo = exp(-pow((m_ang - 0.384) / 0.025, 2.0));
         col += vec3(0.075, 0.105, 0.165) * (shine * halo * (0.28 + 0.35 * day.air.w));
     }
+    // 22-degree solar ice halo, sundogs (parhelia), and sun pillar in snowy air.
+    // Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified.
+    if (day.air.y > 0.05 && day.sun.y > 0.02 && day.air.w < 0.92 && y > 0.0) {
+        float ice_halo = smoothstep(0.05, 0.55, day.air.y) * (1.0 - smoothstep(0.55, 0.92, day.air.w)) * smoothstep(0.02, 0.14, day.sun.y);
+        if (ice_halo > 0.0) {
+            float apart = degrees(acos(clamp(dot(ray, day.sun.xyz), -1.0, 1.0)));
+            vec3 past = vec3(apart) - vec3(21.6, 21.85, 22.15);
+            vec3 ring = smoothstep(-0.35, 0.30, past) * exp(-max(past, 0.0) * 0.85);
+            ring = mix(vec3(dot(ring, vec3(0.34))), ring, 0.62);
+            float h_deg = degrees(asin(clamp(ray.y, -1.0, 1.0)) - asin(clamp(day.sun.y, -1.0, 1.0)));
+            vec2 r_xz = normalize(ray.xz + vec2(1.0e-5, 0.0));
+            vec2 s_xz = normalize(day.sun.xz + vec2(1.0e-5, 0.0));
+            float around = degrees(acos(clamp(dot(r_xz, s_xz), -1.0, 1.0)));
+            float side = atan(h_deg, around * (r_xz.x * s_xz.y - r_xz.y * s_xz.x >= 0.0 ? 1.0 : -1.0));
+            float patchy = 0.74 + 0.22 * sin(side * 2.3 + 1.0) + 0.16 * sin(side * 5.1);
+            vec3 beyond = vec3(around) - vec3(21.5, 22.1, 22.9) / max(0.4, sqrt(max(1.0 - day.sun.y * day.sun.y, 0.0)));
+            vec3 dogs = smoothstep(-0.45, 0.35, beyond) * exp(-max(beyond, 0.0) * vec3(0.80, 0.62, 0.55)) * exp(-(h_deg * h_deg) / (0.95 * 0.95));
+            float pillar = exp(-(around * around) / (0.6 * 0.6)) * exp(-abs(h_deg) * 0.30) * smoothstep(-1.5, 1.0, h_deg);
+            vec3 sum = ring * (0.48 * patchy) + dogs * 0.52 + vec3(pillar * 0.12 + 0.018 * exp(-apart * 0.035));
+            col += sum * day.glow.rgb * (0.28 * ice_halo);
+        }
+    }
     return col;
 }

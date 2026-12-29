@@ -608,7 +608,6 @@ impl Game {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
-            s.story = old.story;
             // what lies about a base stays there (keep.rs); a round starts clean
             for g in old.loot.ground.iter() {
                 if self.royale.is_none() && self.world.is_kept(g.x, g.y) {
@@ -2075,55 +2074,141 @@ impl Game {
             if dead {
                 self.ch.let_go();
             }
+            let space_pressed = input.fire() && !self.prev_fire;
+            let can_space = self.survival.is_some()
+                && !gait.halt
+                && !held
+                && !dead
+                && !self.ch.climbing
+                && !self.ch.swimming
+                && self.ch.rising.is_none()
+                && self.ch.prone <= 0.0
+                && !self.pointer.console
+                && !self.survival.as_ref().map_or(false, |s| s.lying || s.hide.is_some() || s.leap.is_some() || s.building.on || s.ui_open());
+            if space_pressed && can_space {
+                let win_leap = self.survival.as_ref().and_then(|s| s.leap_at);
+                if let Some(l) = win_leap {
+                    if let Some(s) = self.survival.as_mut() {
+                        s.launch_window_leap(&mut self.ch, l);
+                    }
+                } else {
+                    self.ch.queue_jump();
+                }
+            }
+            self.ch.vault.prompt = None;
+            if can_space
+                && !self.ch.airborne()
+                && !self.ch.vaulting()
+                && self.ch.drop == 0.0
+                && self.survival.as_ref().map_or(false, |s| s.leap_at.is_none())
+            {
+                self.ch.vault.prompt = crate::vault::find_vault(&self.world, &self.ch, &mut self.obs_scratch);
+            }
+            let mut obstacle_vaulting = self.ch.vaulting() && !self.ch.vault.window_driven;
+            let mut jumped_now = false;
+            if !obstacle_vaulting
+                && can_space
+                && !self.ch.airborne()
+                && !self.ch.vaulting()
+                && self.ch.drop == 0.0
+                && self.ch.consume_jump_buf(dt)
+            {
+                let v = self.ch.vault.prompt.or_else(|| crate::vault::find_vault(&self.world, &self.ch, &mut self.obs_scratch));
+                if let Some(vt) = v {
+                    self.ch.start_vault(vt);
+                    obstacle_vaulting = true;
+                    if let Some(s) = self.survival.as_mut() {
+                        s.needs.spend(crate::vault::VAULT_STAMINA);
+                        s.sneaking = false;
+                        s.sights.up = false;
+                        s.foes.noise(self.ch.x, self.ch.y, self.ch.z, 220.0);
+                    }
+                } else {
+                    self.ch.start_jump(gait.sprint);
+                    jumped_now = true;
+                    if let Some(s) = self.survival.as_mut() {
+                        s.needs.spend(crate::vault::JUMP_STAMINA);
+                        s.sneaking = false;
+                        s.sights.up = false;
+                    }
+                }
+            }
             // a step on a ladder is one in place of all that follows (ladders.rs)
-            let climbed = self.world.collide && !held && self.ch.climb(&self.world, dt, fwd, dir, gait.sprint);
+            let climbed = !obstacle_vaulting && !self.ch.airborne() && self.world.collide && !held && self.ch.climb(&self.world, dt, fwd, dir, gait.sprint);
             if self.ch.climbing {
                 if let Some(h) = &self.ch.rungs {
                     self.boom.yaw = ladders::keep_off(self.boom.yaw, h, dt);
                 }
             }
+            if dead || self.ch.climbing || self.ch.swimming {
+                self.ch.clear_jump_vault();
+            }
             let turned = self.ch.yaw;
-            if !climbed && self.ch.prone > 0.0 {
+            if obstacle_vaulting {
+                if let Some(land_s) = self.ch.step_vault(dt, &self.world) {
+                    if self.ch.lively() {
+                        self.boom.land_dip(land_s * 0.65);
+                    }
+                }
+            } else if !climbed && self.ch.airborne() && !self.ch.vaulting() {
+                if !jumped_now {
+                    self.ch.step_air(dt, dir, face);
+                }
+            } else if !climbed && self.ch.prone > 0.0 {
                 let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
                 self.ch.crawl(dt, dir, look, fwd < 0.0);
             } else if !climbed {
                 self.ch.log_pace = self.world.logs.pace(&self.world, self.ch.x, self.ch.y, self.ch.z) as f32;
                 self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             }
-            if gait.face_camera && dir.is_none() && !climbed && self.ch.prone <= 0.0 {
+            if gait.face_camera && dir.is_none() && !climbed && !obstacle_vaulting && !self.ch.airborne() && self.ch.prone <= 0.0 {
                 // standing still and aiming: the figure turns on the spot
                 self.ch.turn_to(self.boom.yaw, dt);
             }
-            if self.world.collide && !held && !climbed {
+            if self.world.collide && !held && !climbed && !obstacle_vaulting {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
                 self.ch.lie_clear(ox, oy, turned, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
                 }
             }
-            if !held && !climbed {
+            if !held && !climbed && !obstacle_vaulting {
                 self.ch.keep_swimming(ox, oy, &self.world, dt);
             }
             let nx = (self.ch.x / 1000.0).floor() as i32;
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
-            if !held && !climbed {
-                let was = self.ch.z;
-                let perched = self.ch.perched;
-                self.ch.ground(&self.world);
-                // (out of a window one jumps by survive_window.rs)
-                if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
-                    self.ch.drop = 0.0;
-                } else if self.ch.drop > 0.0 || perched || self.rubbled || self.world.may_fall(ox, oy, was) {
-                    let high = self.ch.come_down(was, dt);
-                    if high > 18.0 && self.ch.lively() {
-                        let s = ((high as f32) / 140.0).min(1.0);
-                        self.ch.motion.stumble((high as f32 / 160.0).min(0.32));
-                        self.boom.land_dip(s);
+            if !held && !climbed && !obstacle_vaulting {
+                if self.ch.airborne() && !self.ch.vaulting() {
+                    if let Some(fall_h) = self.ch.step_jump_vertical(dt, &self.world, &mut self.obs_scratch) {
+                        if self.ch.lively() && !self.ch.swimming {
+                            self.boom.land_dip((0.28 + (fall_h as f32) / 130.0).min(1.0));
+                            if fall_h > 40.0 {
+                                self.ch.motion.stumble((fall_h as f32 / 160.0).min(0.32));
+                            }
+                        }
+                        if let Some(s) = self.survival.as_mut() {
+                            s.fell(fall_h);
+                        }
                     }
-                    // (with a house that comes down under one it is the house that hurts: survive_collapse.rs)
-                    if let Some(s) = self.survival.as_mut().filter(|_s| !self.rubbled) {
-                        s.fell(high);
+                } else {
+                    let was = self.ch.z;
+                    let perched = self.ch.perched;
+                    self.ch.ground(&self.world);
+                    // (out of a window one jumps by survive_window.rs)
+                    if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
+                        self.ch.drop = 0.0;
+                    } else if self.ch.drop > 0.0 || perched || self.rubbled || self.world.may_fall(ox, oy, was) {
+                        let high = self.ch.come_down(was, dt);
+                        if high > 18.0 && self.ch.lively() {
+                            let s = ((high as f32) / 140.0).min(1.0);
+                            self.ch.motion.stumble((high as f32 / 160.0).min(0.32));
+                            self.boom.land_dip(s);
+                        }
+                        // (with a house that comes down under one it is the house that hurts: survive_collapse.rs)
+                        if let Some(s) = self.survival.as_mut().filter(|_s| !self.rubbled) {
+                            s.fell(high);
+                        }
                     }
                 }
             }

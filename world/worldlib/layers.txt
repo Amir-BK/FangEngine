@@ -22,7 +22,7 @@ transmitter walls waterpoints wharf worldmap
 
 # A person's body: how it stands, moves and falls.
 layer figure
-character clothes lying motion ragdoll reach rig stance strikes
+character clothes lying motion ragdoll reach rig stance strikes vault
 
 # What one drives, rides, sails, flies and falls from, alone or in a shared world.
 layer vehicles
@@ -32,7 +32,7 @@ bikepose bikes boats boatshown cardrive cars convoy crashing fleet fleetair flee
 layer survival
 animal beast blocks cellways deer fox frames gables horde invwin onslaught posecache rabbit shelves splinters stagefile standin storeys throng walker wildlife
 survive survive_bag survive_blast survive_blaze survive_break survive_build survive_camp survive_collapse survive_course survive_craft survive_crash survive_crate survive_debris survive_director survive_doors survive_fight survive_fire
-survive_fit survive_foes survive_fortify survive_harm survive_haunt survive_held survive_hide survive_loot survive_lying survive_night survive_notes survive_npccome survive_npcday
+survive_fit survive_foes survive_fortify survive_harm survive_haunt survive_held survive_hide survive_loot survive_lying survive_night survive_npccome survive_npcday
 survive_npceyes survive_npchands survive_npcs survive_npcways survive_ownsiege survive_plough survive_mend survive_raise survive_rooms survive_rounds survive_sights survive_signal survive_sill survive_stalk survive_steady
 survive_timber survive_warn survive_window survive_within
 

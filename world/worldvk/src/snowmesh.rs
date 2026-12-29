@@ -1,11 +1,12 @@
-// snowmesh - camera-centered toroidal 3D snowdrifts & track berms (48x48 cells, 42 cm spacing, ~20 m x 20 m).
-// Raises organic world-anchored 3D snowdrift mounds on soft ground and real 3D pushed-up snow berms beside
-// tire ruts/footprints on both ground and roads. Zero uniform flat-ground lift and zero-seam normal blending
-// mean drifts and berms emerge seamlessly from the POM-shaded terrain with no circular ring or dither seam.
+// snowmesh - camera-centered toroidal 3D snowdrifts (48x48 cells, 42 cm spacing, ~20 m x 20 m).
+// Raises organic world-anchored 3D snowdrift mounds on soft ground, depressed smoothly where tracks pass through.
+// Fine tire ruts and pushed-up side berms are rendered at full pixel resolution by bicubic POM + analytical gradients
+// in weather_scene.glsl so there are no coarse 42 cm sawtooth triangles along tracks.
 // Pure triangle-list dynamic draw: works identically on Vulkan and WebGPU without hardware tessellation.
+// Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: asymmetric wind-leaned snowdrifts.
 
 use fang::color::Color;
-use fang::math::{sin, Vec3};
+use fang::math::{cos, sin, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::Vertex;
 use worldgen::weather as rules;
@@ -26,13 +27,17 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-// Smooth macro drift noise (world-space, matching visual scale of snowdrifts).
-fn drift_noise(wx: f64, wy: f64) -> f32 {
+// Asymmetric wind-leaned macro drift noise: gentle windward ramp and steeper leeward slip-face.
+fn drift_noise(wx: f64, wy: f64, wind_x: f32, wind_y: f32) -> f32 {
     let x = (wx * 0.0022) as f32;
     let y = (wy * 0.0022) as f32;
-    let a = sin(x * 1.7 + y * 0.9) * 0.5 + 0.5;
-    let b = sin(x * -0.8 + y * 2.3 + 1.4) * 0.5 + 0.5;
-    let c = sin(x * 3.1 + y * 2.7 + 0.6) * 0.5 + 0.5;
+    let u = x * wind_x + y * wind_y;
+    let v = -x * wind_y + y * wind_x;
+    let base = (sin(u * 1.3 + v * 0.9) * 0.55 + sin(u * -0.7 + v * 2.1 + 1.4) * 0.45) * 0.5 + 0.5;
+    let ul = u - 0.55 * (base - 0.5);
+    let a = sin(ul * 1.7 + v * 0.9) * 0.5 + 0.5;
+    let b = sin(ul * -0.8 + v * 2.3 + 1.4) * 0.5 + 0.5;
+    let c = sin(ul * 3.1 + v * 2.7 + 0.6) * 0.5 + 0.5;
     a * 0.50 + b * 0.35 + c * 0.15
 }
 
@@ -81,11 +86,20 @@ impl SnowMesh {
         if game.world.get(cx, cy).is_none() {
             return Sample { gz: 0.0, is_road: false, sheltered: true, underwater: false };
         }
+        let (base_z, lift) = game.world.base(wx, wy);
         let surf = game.world.surface(wx, wy);
-        let foot = game.world.footing(wx, wy);
         let water = game.world.water(wx, wy);
-        let is_road = foot > surf + 0.05;
-        let gz = foot.max(surf);
+        // Treat road cell and its immediate neighbors as road so drift mounds never encroach onto roads or kerbs.
+        let mut is_road = lift > 0.0 || base_z > surf + 0.05;
+        if !is_road {
+            for (ox, oy) in [(STEP_GU, 0.0), (-STEP_GU, 0.0), (0.0, STEP_GU), (0.0, -STEP_GU)] {
+                if game.world.base(wx + ox, wy + oy).1 > 0.0 {
+                    is_road = true;
+                    break;
+                }
+            }
+        }
+        let gz = (base_z + lift).max(surf);
         let underwater = water > gz - 1.0;
         let sheltered = game.world.indoors(wx, wy, gz + 10.0) || game.world.blocks.covered(wx, wy, gz + 10.0);
         Sample { gz: gz as f32, is_road: is_road, sheltered: sheltered, underwater: underwater }
@@ -141,10 +155,12 @@ impl SnowMesh {
         if !gpu.look_on() {
             return;
         }
-        let (cover, blizzard) = match &game.skies {
-            Some(s) => (s.cover as f32, rules::blizzard_amount(s.snow, s.wind.strength) as f32),
+        let (cover, blizzard, wind_dir) = match &game.skies {
+            Some(s) => (s.cover as f32, rules::blizzard_amount(s.snow, s.wind.strength) as f32, s.wind.dir as f32),
             None => return,
         };
+        let wind_x = cos(wind_dir);
+        let wind_y = sin(wind_dir);
         if cover <= 0.42 {
             return;
         }
@@ -185,17 +201,24 @@ impl SnowMesh {
                 let smp = self.cache[idx];
                 let r = (rx * rx + ry * ry).sqrt();
                 let edge_fade = 1.0 - smoothstep(0.75, 1.0, r);
-                let (carved, berm) = snowmap.sample(wx, wy);
-
                 // Organic world-anchored 3D snowdrift mounds on soft ground only (roads keep crisp curbs).
-                let mound = if smp.is_road {
+                let total = if smp.is_road {
                     0.0
                 } else {
-                    smoothstep(0.56, 0.88, drift_noise(wx, wy)) * 0.085 * depth_scale
+                    let mound = smoothstep(0.56, 0.88, drift_noise(wx, wy, wind_x, wind_y)) * 0.085 * depth_scale;
+                    if mound <= 0.002 {
+                        0.0
+                    } else {
+                        // 5-tap average so driving through a drift depresses it smoothly without single-vertex teeth.
+                        let half = STEP_GU * 0.5;
+                        let carved_smooth = snowmap.sample(wx, wy).0 * 0.40
+                            + snowmap.sample(wx + half, wy).0 * 0.15
+                            + snowmap.sample(wx - half, wy).0 * 0.15
+                            + snowmap.sample(wx, wy + half).0 * 0.15
+                            + snowmap.sample(wx, wy - half).0 * 0.15;
+                        (mound * (1.0 - 1.15 * carved_smooth)).max(0.0) * edge_fade
+                    }
                 };
-                // Real 3D pushed-up track berms beside tire ruts & footprints on both ground and roads.
-                let berm_h = smoothstep(0.06, 0.85, berm) * (if smp.is_road { 0.036 } else { 0.048 }) * depth_scale;
-                let total = ((mound * (1.0 - 1.15 * carved)).max(0.0) + berm_h) * edge_fade;
 
                 self.lifts[idx] = total;
                 self.heights[idx] = if total <= 0.002 {
