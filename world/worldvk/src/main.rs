@@ -116,6 +116,7 @@ mod invdraw; // survival: the inventory window on the screen (worldlib's invwin)
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
+mod ink; // the interface's colours and sizes
 mod frames;
 mod heavens; // the stars and the moon's phase
 mod birds;

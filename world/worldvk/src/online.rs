@@ -2,7 +2,6 @@
 // the server (netplay), and the other players on the screen, dressed and with their names over them.
 
 use fang::camera::Camera;
-use fang::color::Color;
 use fang::host::Input;
 use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
@@ -26,6 +25,7 @@ use worldlib::walker::Seen;
 use survival::weapon::FISTS;
 
 use crate::figures::Figures;
+use crate::ink::{SOFT, WHITE};
 use crate::onlinebag::BagView;
 use crate::onlinefleet::{figure_in, FleetView};
 use crate::screen;
@@ -44,8 +44,6 @@ const NAMED: f64 = 34000.0; // the server tells of nobody farther than this
 const OVER_CANOPY: f64 = 250.0; // game units from a diver's feet to the name over his canopy
 const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
 const NOTICE_SECONDS: f32 = 10.0;
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const GREY: Color = Color { r: 200, g: 200, b: 200 };
 
 // What a server has been told and has given: the word to be let in, and the key, which is the player. They are sent to no other server, whoever
 // may ask for them (a page's address can name one).
@@ -606,8 +604,8 @@ impl Online {
         // the radio tower's switch is the server's to work, and it cannot yet
         if let Some(at) = survive_signal::station(&game.world) {
             if !map_open && survive_signal::switch_in_reach(&game.world, &at, game.ch.x, game.ch.y, game.ch.z) {
-                let text = "the switch does nothing online yet";
-                gpu.hud_label((w - gpu.hud_label_width(small, text)) / 2, h - (122.0 * u) as i32, small, WHITE, 0.9, text);
+                let text = "The switch does nothing online yet";
+                gpu.hud_words((w - gpu.hud_words_width(small, text)) / 2, h - (122.0 * u) as i32, small, WHITE, 0.9, text);
             }
         }
         if !map_open {
@@ -631,25 +629,25 @@ impl Online {
                     None => continue,
                 };
                 let text = if b.far > 1500.0 { format!("{}  {} m", name, (b.far * 0.03) as i32) } else { name.clone() };
-                let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_label_width(small, &text) as f32);
+                let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_words_width(small, &text) as f32);
                 let y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (small as f32);
                 if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
-                    gpu.hud_label(x as i32, y as i32, small, WHITE, if b.far > 1500.0 { 0.6 } else { 0.9 }, &text);
+                    gpu.hud_words(x as i32, y as i32, small, WHITE, if b.far > 1500.0 { 0.6 } else { 0.9 }, &text);
                 }
             }
         }
         if let Some((text, left)) = &self.notice {
-            screen::banner(gpu, 0.2 * (h as f32), 16.0 * u, if *left < 1.0 { GREY } else { WHITE }, text);
+            screen::banner(gpu, 0.2 * (h as f32), 14.0 * u, if *left < 1.0 { SOFT } else { WHITE }, text);
         }
         let middle = 0.5 * (h as f32) - 40.0 * u;
         let (large, less) = match self.session.stage {
             Stage::Here => {
                 let n = self.session.company.list.len();
-                let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
+                let text = if n == 0 { "Nobody else is here".to_string() } else { format!("{} here with you", n) };
                 // (the inventory window takes the screen, and E is its own)
                 let window = game.led.as_ref().map_or(false, |l| l.bag_open);
                 if !window {
-                    gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                    gpu.hud_words((24.0 * u) as i32, (18.0 * u) as i32, small, SOFT, 0.9, &text);
                 }
                 let led = match game.led.as_ref().filter(|_| !map_open) {
                     Some(l) => l,
@@ -666,8 +664,8 @@ impl Online {
             _ if self.line.tries > 1 => ("There is no line to the server. Trying again".to_string(), self.line.trouble.clone()),
             _ => ("Asking the server to let you in".to_string(), String::new()),
         };
-        screen::banner(gpu, middle, 24.0 * u, WHITE, &large);
-        screen::banner(gpu, middle + 30.0 * u, 14.0 * u, GREY, &less);
+        screen::banner(gpu, middle, 21.0 * u, WHITE, &large);
+        screen::banner(gpu, middle + 30.0 * u, 14.0 * u, SOFT, &less);
     }
 }
 

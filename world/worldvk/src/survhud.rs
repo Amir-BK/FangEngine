@@ -54,8 +54,8 @@ impl Layout {
     // The key `i` of the hotbar, low in the middle; raised over the bars in a window too narrow for both (`side`: what the bars take
     // of its width, `row`: the height of one of their rows).
     pub fn hot(&self, i: usize, side: i32, row: i32) -> Rect {
-        let cell = (38.0 * self.u) as i32;
-        let gap = (4.0 * self.u) as i32;
+        let cell = (34.0 * self.u) as i32;
+        let gap = (2.0 * self.u) as i32;
         let wide = HOT as i32 * cell + (HOT as i32 - 1) * gap;
         let x0 = (self.w - wide) / 2;
         let lift = if x0 < side + gap { 4 * row + (8.0 * self.u) as i32 } else { 0 };
@@ -79,6 +79,7 @@ pub struct SurvHud {
     pub height: i32,
     // what fades
     pub flash: f32,
+    pub numbers: bool, // Tab's stand high on the left (screen.rs)
     pub flash_from: Option<(f64, f64)>, // where the blow came from; None: from nowhere (hunger, bleeding)
     pub hit: f32,
     pub kill: f32,      // the word after a kill,
@@ -250,6 +251,7 @@ impl SurvHud {
             width: 1280,
             height: 720,
             flash: 0.0,
+            numbers: false,
             flash_from: None,
             hit: 0.0,
             kill: 0.0,
@@ -512,9 +514,9 @@ impl SurvHud {
             self.win.update(input, &view, self.width, self.height, keys, &mut asks);
             if s.loot.container.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
                 let inv_l = self.win.layout(&view, self.width, self.height, keys);
-                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, s.recipes()) {
-                    for ri in 0..s.recipes() {
-                        if crate::craftdraw::sketch_row(panel, &inv_l, ri).has(self.win.px, self.win.py) {
+                if let Some(list) = crate::craftdraw::list(&inv_l, s) {
+                    for &(at, ri, _here) in list.rows.iter() {
+                        if at.has(self.win.px, self.win.py) {
                             asks.push(worldlib::survive::Action::CraftPlace(s.recipe(ri)));
                             break;
                         }

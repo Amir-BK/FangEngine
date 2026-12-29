@@ -15,16 +15,16 @@
 // FANG_SURVHUD_LOG=1 writes what it shows to stderr when that changes (tools/check-map.sh).
 
 use fang::color::Color;
-use fang::font;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_LESS, KEY_M, KEY_MORE};
 use fang::math::{cos, exp2, log2, sin, TWO_PI};
-use fangvk::gpu::Gpu;
+use fangvk::gpu::{words_pieces, words_width, Gpu};
 use fangvk::typing;
 use worldgen::roads::{HAMLET, TOWN, VILLAGE};
 use worldlib::game::{seed_name, Game};
 use worldlib::markers::{world_of, LONGEST};
 use worldlib::worldmap::{rough_n, Baker, Sheet, Strip, GRID, CITY, HOUSES_TO, LANDMARK, METRE, ROUGH, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
 
+use crate::ink::{GREY, PLATE, SOFT, WHITE};
 use crate::online::beside;
 
 const FIRST_ZOOM: usize = 1;
@@ -37,8 +37,7 @@ const KEEP: usize = 25000; // vertices of the overlay the names leave to what is
 
 const CLICK: i32 = 5; // pixels the mouse may move in a click on a marker
 
-const BACK: Color = Color { r: 16, g: 20, b: 18 };
-const BORDER: Color = Color { r: 170, g: 176, b: 168 };
+const BACK: Color = PLATE;
 const LINE: Color = Color { r: 220, g: 230, b: 220 };
 const WATER: Color = Color { r: 62, g: 108, b: 146 };
 const SHORE: Color = Color { r: 48, g: 74, b: 92 };
@@ -50,14 +49,9 @@ const WIRE: Color = Color { r: 52, g: 58, b: 60 }; // a compound's fence
 const STREET: Color = Color { r: 226, g: 222, b: 208 };
 const RUNWAY: Color = Color { r: 72, g: 76, b: 84 };
 const HOUSE: Color = Color { r: 92, g: 62, b: 52 };
-const TOWN_NAME: Color = Color { r: 245, g: 220, b: 130 };
-const CITY_NAME: Color = Color { r: 255, g: 190, b: 70 };
-const LANDMARK_NAME: Color = Color { r: 244, g: 158, b: 128 };
 const CRATE: Color = Color { r: 240, g: 140, b: 40 };
 const MARK: Color = Color { r: 90, g: 200, b: 255 };
 const PLAYER: Color = Color { r: 235, g: 64, b: 56 };
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const GREY: Color = Color { r: 205, g: 210, b: 205 };
 
 // The markers are kept in a file beside the settings', if those are kept.
 const FILE: &str = "fang-markers.txt";
@@ -219,49 +213,15 @@ impl<'a> TriBuf<'a> {
         self.verts.push(CachedTri { at: [[x0, y0], [x1, y1], [x0, y1]], color: [k, k, k] });
     }
 
-    // Same 5 x 7 font rasterizer with 1-px rim as fangvk::gpu::post::hud_label, buffered for reuse.
+    // Words as Gpu::hud_words draws them, kept for reuse.
     fn label(&mut self, x: i32, y: i32, scale: i32, c: Color, alpha: f32, text: &str) {
-        if alpha <= 0.0 || text.is_empty() {
-            return;
-        }
-        let bytes = text.as_bytes();
-        let w = bytes.len() * 6 + 1;
-        let mut ink: Vec<bool> = vec![false; w * 9];
-        for i in 0..bytes.len() {
-            let rows = font::glyph_rows(bytes[i]);
-            for row in 0..7 {
-                for col in 0..5 {
-                    ink[(row + 1) * w + i * 6 + col + 1] = (rows[row] >> (4 - col)) & 1 != 0;
-                }
+        words_pieces(x, y, scale, text, |x, y, w, h, rim| {
+            if rim {
+                self.panel(x, y, w, h, PLATE, 0.55 * alpha);
+            } else {
+                self.panel(x, y, w, h, c, alpha);
             }
-        }
-        for row in 0..9 {
-            let mut start = 0usize;
-            let mut kind = 0;
-            for col in 0..(w + 1) {
-                let mut k = 0;
-                if col < w && ink[row * w + col] {
-                    k = 1;
-                } else if col < w {
-                    for r in (row.max(1) - 1)..(row + 2).min(9) {
-                        for q in (col.max(1) - 1)..(col + 2).min(w) {
-                            if ink[r * w + q] {
-                                k = 2;
-                            }
-                        }
-                    }
-                }
-                if k != kind {
-                    let color = if kind == 1 { c } else { Color::rgb(16, 16, 16) };
-                    let cover = if kind == 1 { alpha } else { 0.6 * alpha };
-                    if kind != 0 {
-                        self.panel(x + ((start as i32) - 1) * scale, y + ((row as i32) - 1) * scale, ((col - start) as i32) * scale, scale, color, cover);
-                    }
-                    start = col;
-                    kind = k;
-                }
-            }
-        }
+        });
     }
 }
 
@@ -557,7 +517,6 @@ impl MapView {
         let high = side + 2 * head + 2 * pad;
         let ox = x0 - pad;
         let oy = y0 - pad - head;
-        gpu.hud_panel(ox - 2, oy - 2, wide + 4, high + 4, BORDER, 0.85);
         gpu.hud_panel(ox, oy, wide, high, BACK, 0.96);
         let v = View { x0: ox + pad, y0: oy + pad + head, side: side, u: u, text: text, x: self.x, y: self.y, per: (side as f64) / (2.0 * self.half * METRE), hole: [0.0; 4] };
         // what is shown is the zoom's the view is nearest to by now
@@ -662,29 +621,38 @@ impl MapView {
         }
         let at = (20.0 * u) as i32;
         gpu.hud_panel(v.x0 + side - at - (6.0 * u) as i32, v.y0 + (6.0 * u) as i32, at, at, BACK, 0.78);
-        gpu.hud_label(v.x0 + side - (6.0 * u) as i32 - (at + 5 * text) / 2, v.y0 + (6.0 * u) as i32 + (at - 7 * text) / 2, text, WHITE, 1.0, "N");
+        gpu.hud_words(v.x0 + side - (6.0 * u) as i32 - (at + 5 * text) / 2, v.y0 + (6.0 * u) as i32 + (at - 7 * text) / 2, text, WHITE, 1.0, "N");
         scale_bar(gpu, &v, zoom);
 
         let top = oy + pad + (head - 7 * text) / 2;
         let title = if self.gps { nearest(sheet, game) } else { "Map".to_string() };
-        gpu.hud_label(v.x0, top, text, WHITE, 1.0, &title);
-        if game.survival.is_none() {
-            let seed = format!("seed {}", seed_name(game.world.seed_idx));
-            gpu.hud_label(v.x0 + side - gpu.hud_label_width(text, &seed), top, text, GREY, 1.0, &seed);
-        }
-        let back = self.dragged && self.gps;
-        let foot = if self.naming.is_some() {
-            "type a name   Enter keep   Esc leave it"
-        } else if self.under(game, v.per).is_some() && !self.held {
-            "left click name   right click remove"
-        } else if back && 71 * 6 * text > side {
-            "right click marker   M M back to you" // (beside a car's instruments)
-        } else if back {
-            "M close   wheel zoom   drag move   right click marker   M M back to you"
-        } else {
-            "M close   wheel zoom   drag move   right click marker"
+        gpu.hud_words(v.x0, top, text, WHITE, 1.0, &title);
+        let told = match &game.survival {
+            Some(s) if s.round.is_some() => String::new(),
+            Some(s) => format!("Day {}, {}", s.clock.day, s.clock.label()),
+            None => format!("Seed {}", seed_name(game.world.seed_idx)),
         };
-        gpu.hud_label(v.x0, v.y0 + side + (head - 7 * text) / 2 + pad / 2, text, GREY, 0.9, foot);
+        gpu.hud_words(v.x0 + side - gpu.hud_words_width(text, &told), top, text, GREY, 1.0, &told);
+        let back = self.dragged && self.gps;
+        let foot: &[&str] = if self.naming.is_some() {
+            &["", "Type a name", "Enter", "keep", "Esc", "leave it"]
+        } else if self.under(game, v.per).is_some() && !self.held {
+            &["Left click", "name", "Right click", "remove"]
+        } else if back {
+            &["M", "close", "Wheel", "zoom", "Right click", "marker", "M M", "back to you"]
+        } else {
+            &["M", "close", "Wheel", "zoom", "Drag", "move", "Right click", "marker"]
+        };
+        // (a small map, beside a car's instruments, has smaller words here)
+        let mut size = text;
+        while size > 1 && foot.iter().map(|t| gpu.hud_words_width(size, t) + 7 * size).sum::<i32>() > side {
+            size -= 1;
+        }
+        let mut x = v.x0;
+        for (i, words) in foot.iter().enumerate() {
+            gpu.hud_words(x, v.y0 + side + (head - 7 * size) / 2 + pad / 2, size, if i % 2 == 0 { WHITE } else { GREY }, 1.0, words);
+            x += gpu.hud_words_width(size, words) + if words.is_empty() { 0 } else if i % 2 == 0 { 4 * size } else { 10 * size };
+        }
         let (px, py) = ((v.x0 + side / 2) as f32 + self.at.0 as f32, (v.y0 + side / 2) as f32 + self.at.1 as f32);
         if self.held && self.press.is_none() {
             drag_mark(gpu, px, py, u);
@@ -717,7 +685,7 @@ impl MapView {
             if !edited && gpu.hud_room() < KEEP {
                 continue;
             }
-            let w = gpu.hud_label_width(v.text, &name);
+            let w = gpu.hud_words_width(v.text, &name);
             let h = 7 * v.text;
             let lx = (x as i32 - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
             let ly = (y as i32 + 5).min(v.y0 + v.side - h - 3);
@@ -727,7 +695,7 @@ impl MapView {
             } else {
                 gpu.hud_panel(lx - 2, ly - 1, w + 4, h + 2, BACK, 0.72);
             }
-            gpu.hud_label(lx, ly, v.text, if edited { WHITE } else { MARK }, 1.0, &name);
+            gpu.hud_words(lx, ly, v.text, WHITE, 1.0, &name);
             taken.push([lx - 3, ly - 2, lx + w + 3, ly + h + 2]);
             taken.push([(x - 0.5 * z) as i32, (y - 1.3 * z) as i32, (x + 0.5 * z) as i32, y as i32]);
         }
@@ -830,7 +798,7 @@ fn names(zoom: usize, buf: &mut TriBuf, v: &View, sheet: &Sheet, marks: &[[i32; 
             buf.truncated = true;
             continue;
         }
-        let w = font::text_width(&p.name, v.text);
+        let w = words_width(v.text, &p.name);
         let h = 7 * v.text;
         let lx = (x - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
         // (a landmark's under its mark, for a town's is often over the same spot)
@@ -1140,19 +1108,12 @@ fn scale_bar(gpu: &mut Gpu, v: &View, zoom: usize) {
     gpu.hud_panel(x, y, long, 2, WHITE, 1.0);
     gpu.hud_panel(x, y - 3, 2, 5, WHITE, 1.0);
     gpu.hud_panel(x + long - 2, y - 3, 2, 5, WHITE, 1.0);
-    gpu.hud_label(x + 6, y - h - 4, v.text, WHITE, 1.0, &name);
+    gpu.hud_words(x + 6, y - h - 4, v.text, WHITE, 1.0, &name);
 }
 
 fn name_colour(class: i32) -> Color {
-    if class == LANDMARK {
-        LANDMARK_NAME
-    } else if class == CITY {
-        CITY_NAME
-    } else if class >= TOWN {
-        TOWN_NAME
-    } else {
-        WHITE
-    }
+    // (what is no town is said a little lower)
+    if class == LANDMARK { SOFT } else { WHITE }
 }
 
 // The town the player is in or nearest to.
