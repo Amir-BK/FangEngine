@@ -213,6 +213,8 @@ fn shape(body: u8) -> Shape {
     }
 }
 
+const SEATED_AHEAD: f32 = 5.5; // of the seat that `inside` builds
+
 // Where the figure of one who sits at `place` (fleet.rs: 0 at the wheel, 1 beside him, 2 and 3 behind) is put, in the car's space (x
 // ahead, y to the driver's side, z up): on the seats that `inside` builds, but sunk into them far enough that his head stays under the
 // roof, as a standing figure is large for these cabins. None: that body has no such seat that can be seen.
@@ -223,13 +225,25 @@ pub fn seat_at(look: u8, place: u8) -> Option<[f32; 3]> {
     if place < 2 {
         let front = s.cab[3] - 2.0;
         let sx = if s.bed { -6.0 } else if s.box_rear { s.cab[0] + 18.0 } else if front > 45.0 { 22.0 } else { 0.0 };
-        return Some([sx + 5.5, y, z]);
+        return Some([sx + SEATED_AHEAD, y, z]);
     }
     if s.bed || s.box_rear || place > 3 {
         return None;
     }
     let bx = bench(&s);
-    Some([bx + 5.5, y, z])
+    Some([bx + SEATED_AHEAD, y, z])
+}
+
+// The middle of the steering wheel: ahead of the driver's seat, and its height. Under a low roof it is nearer and lower, or its rim would
+// stand out through the windscreen.
+fn steering(s: &Shape) -> (f32, f32) {
+    if s.roof_z < 55.0 { (17.0, 30.0) } else { (22.0, 36.0) }
+}
+
+// Where the driver's hands are: the same, ahead of `seat_at`.
+pub fn hands_at(look: u8) -> (f32, f32) {
+    let (ahead, height) = steering(&shape(look % WORN));
+    (ahead - SEATED_AHEAD, height)
 }
 
 // Leave room for the inclined backrest under the fastback's rear glass.
@@ -909,8 +923,8 @@ fn inside(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
         return;
     }
     // the steering wheel before the driver
-    let cx = sx + 22.0;
-    let cz = 36.0;
+    let (ahead, cz) = steering(s);
+    let cx = sx + ahead;
     let n: usize = 10;
     for k in 0..n {
         let a0 = (k as f32) * TWO_PI / (n as f32);
@@ -1426,8 +1440,12 @@ fn ambulance_box(b: &mut Build, c: &Paint, far: bool) {
         b.cube(cx - 3.2, cx + 3.2, sa, sb, cz - 10.0, cz + 10.0, stripe);
         // Small upper side window near cab
         if !far {
+            // (the box is solid: a dark ground behind the pane, as at the back)
+            b.m.mat = MAT_PLAIN;
+            b.cube(-75.3, -56.7, sy.min(sy + side * 0.3), sy.max(sy + side * 0.3), 46.7, 63.3, c.trim);
             b.m.mat = MAT_CARGLASS;
-            b.cube(-74.0, -58.0, sa, sb, 48.0, 62.0, Color::rgb(68, 88, 108));
+            let at = |x: f32, z: f32| p(x, sy + side * 0.5, z);
+            b.quad(at(-74.0, 48.0), at(-58.0, 48.0), at(-58.0, 62.0), at(-74.0, 62.0), p(0.0, side, 0.0), Color::rgb(72, 88, 96));
             b.m.mat = MAT_ENAMEL;
         }
     }
@@ -1439,7 +1457,7 @@ fn ambulance_box(b: &mut Build, c: &Paint, far: bool) {
     for y in [-23.0f32, 23.0] {
         b.m.mat = MAT_PLAIN;
         b.plate(x0 - 0.55, y - 10.0, y + 10.0, 45.0, 61.0, -1.0, c.trim);
-        b.m.mat = MAT_GLASS;
+        b.m.mat = MAT_CARGLASS;
         b.plate(x0 - 0.74, y - 8.7, y + 8.7, 46.3, 59.7, -1.0, Color::rgb(77, 88, 91));
         b.m.mat = MAT_ENAMEL;
         b.plate(x0 - 0.64, y * 0.35 - 3.0, y * 0.35 + 3.0, 40.0, 41.6, -1.0, c.trim);

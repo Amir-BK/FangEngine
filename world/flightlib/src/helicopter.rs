@@ -95,11 +95,71 @@ const CREAM: Color = Color { r: 185, g: 176, b: 155 };
 const GOLD: Color = Color { r: 170, g: 131, b: 70 };
 const STEEL: Color = Color { r: 98, g: 108, b: 116 };
 const DARK: Color = Color { r: 39, g: 46, b: 54 };
+const LINING: Color = Color { r: 74, g: 77, b: 72 };
+const SEAT: Color = Color { r: 84, g: 72, b: 56 };
 use crate::an2::{GLASS, WINDSHIELD};
 
-pub fn glazing(c: Color) -> bool {
-    (c.r == GLASS.r && c.g == GLASS.g && c.b == GLASS.b)
-        || (c.r == WINDSHIELD.r && c.g == WINDSHIELD.g && c.b == WINDSHIELD.b)
+// The cabin's side is flat between these two stations and has two windows a side: the skin is left open behind them.
+const SIDE: f32 = 1.04;
+const OPEN_LOW: f32 = 0.03;
+const OPEN_HIGH: f32 = 0.66;
+const OPENINGS: [(f32, f32); 2] = [(-1.42, -0.46), (-0.17, 0.79)];
+const ROWS: [f32; 2] = [-1.12, -0.02]; // where one sits, in front and behind (worldlib's flightshown.rs)
+
+// The skin between two rings with the band of its windows left out (`open`), once more from within: the panes let one see it.
+fn lining(m: &mut M, a: &[Vec3], b: &[Vec3], open: &[usize]) {
+    let mut middle = Vec3::ZERO;
+    for p in a.iter().chain(b.iter()) {
+        middle = middle + *p * (1.0 / 24.0);
+    }
+    for i in 0..12 {
+        if open.contains(&i) {
+            continue;
+        }
+        let j = (i + 1) % 12;
+        let mid = (a[i] + a[j] + b[j] + b[i]) * 0.25;
+        m.quad(a[i], a[j], b[j], b[i], middle - mid, LINING);
+    }
+}
+
+// The band of the cabin's skin with the windows in it, from without and from within: `a` and `b` are the rings before and behind.
+fn window_band(m: &mut M, a: &[Vec3], b: &[Vec3], colour: Color) {
+    let (front, back, low) = (a[3].z, b[3].z, a[3].y);
+    for sign in [-1.0f32, 1.0] {
+        let at = |y: f32, z: f32| Vec3::new(sign * SIDE, y, z);
+        for (out, c) in [(sign, colour), (-sign, LINING)] {
+            let out = Vec3::new(out, 0.0, 0.0);
+            m.quad(at(low, front), at(low, back), at(OPEN_LOW, back), at(OPEN_LOW, front), out, c);
+            m.quad(at(OPEN_HIGH, front), at(OPEN_HIGH, back), at(b[2].y, back), at(a[2].y, front), out, c);
+            for (z0, z1) in [(front, OPENINGS[0].0), (OPENINGS[0].1, OPENINGS[1].0), (OPENINGS[1].1, back)] {
+                m.quad(at(OPEN_LOW, z0), at(OPEN_LOW, z1), at(OPEN_HIGH, z1), at(OPEN_HIGH, z0), out, c);
+            }
+        }
+    }
+}
+
+// Floor, back wall, instrument panel and four seats.
+fn cabin(m: &mut M, back: &[Vec3]) {
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let floor = -0.72;
+    let rows = [(-2.4, 0.62), (-2.27, 0.70), (-1.57, 0.88), (0.97, 0.88)];
+    for k in 0..rows.len() - 1 {
+        let ((a, wa), (b, wb)) = (rows[k], rows[k + 1]);
+        m.quad(Vec3::new(-wa, floor, a), Vec3::new(wa, floor, a), Vec3::new(wb, floor, b), Vec3::new(-wb, floor, b), up, DARK);
+    }
+    let c = Vec3::new(0.0, 0.05, back[0].z);
+    for i in 0..12 {
+        m.tri(c, back[i], back[(i + 1) % 12], Vec3::new(0.0, 0.0, -1.0), LINING);
+    }
+    m.cuboid(Vec3::new(0.0, -0.45, -2.12), 0.17, 0.27, 0.16, DARK);
+    m.cuboid(Vec3::new(0.0, -0.10, -2.12), 0.52, 0.10, 0.11, DARK);
+    for z in ROWS {
+        for x in [-0.4f32, 0.4] {
+            m.cuboid(Vec3::new(x, -0.50, z), 0.21, 0.14, 0.23, SEAT);
+            m.cuboid(Vec3::new(x, 0.00, z + 0.26), 0.21, 0.36, 0.05, SEAT);
+            m.cuboid(Vec3::new(x, 0.44, z + 0.27), 0.12, 0.08, 0.04, SEAT);
+        }
+    }
 }
 
 // A rolled rim, recessed mouth and dark throat, facing forward or aft.
@@ -200,6 +260,26 @@ pub fn painted(scheme: usize) -> SkinMesh {
         } else if k == 7 {
             cols = [lower; 12];
         }
+        if k < 3 {
+            lining(&mut m, &a, &b, &[0, 1, 2, 3, 4, 8, 9, 10, 11]);
+            if k == 0 {
+                let c = Vec3::new(0.0, -0.195, a[0].z);
+                for i in 0..12 {
+                    m.tri(c, a[i], a[(i + 1) % 12], Vec3::new(0.0, 0.0, 1.0), LINING);
+                }
+            }
+        } else if k == 3 {
+            lining(&mut m, &a, &b, &[2, 10]);
+            window_band(&mut m, &a, &b, upper);
+            cabin(&mut m, &b);
+            // (the rest of it, without that band)
+            let middle = Vec3::new(0.0, 0.05, 0.5 * (a[0].z + b[0].z));
+            for i in (0..12).filter(|i| *i != 2 && *i != 10) {
+                let j = (i + 1) % 12;
+                m.quad(a[i], a[j], b[j], b[i], (a[i] + a[j] + b[j] + b[i]) * 0.25 - middle, cols[i]);
+            }
+            continue;
+        }
         m.loft(&vec![a, b], &cols, cap, end);
     }
     // Landing lamp recessed in the chin fairing.
@@ -209,11 +289,17 @@ pub fn painted(scheme: usize) -> SkinMesh {
     for sign in [-1.0f32, 1.0] {
         let x = sign * 1.05;
         for z in [-0.94f32, 0.31] {
-            m.cuboid(Vec3::new(x, 0.36, z), 0.016, 0.396, 0.572, DARK);
-            m.cuboid(Vec3::new(x * 1.02, 0.36, z), 0.013, 0.35, 0.519, GLASS);
-            let pane = |h, u| Vec3::new(sign * 1.09, h, z + u);
-            m.quad(pane(0.68, -0.49), pane(0.68, 0.48), pane(0.52, 0.48), pane(0.42, -0.49),
-                Vec3::new(sign, 0.0, 0.0), WINDSHIELD);
+            // the rubber round the pane, and the pane in two tints
+            for y in [0.0, 0.72] {
+                m.cuboid(Vec3::new(x, y, z), 0.016, 0.036, 0.572, DARK);
+            }
+            for u in [-0.546, 0.546] {
+                m.cuboid(Vec3::new(x, 0.36, z + u), 0.016, 0.324, 0.026, DARK);
+            }
+            let pane = |h, u| Vec3::new(sign * 1.058, h, z + u);
+            let out = Vec3::new(sign, 0.0, 0.0);
+            m.quad(pane(0.69, -0.525), pane(0.69, 0.525), pane(0.52, 0.525), pane(0.42, -0.525), out, WINDSHIELD);
+            m.quad(pane(0.42, -0.525), pane(0.52, 0.525), pane(0.03, 0.525), pane(0.03, -0.525), out, GLASS);
             m.cuboid(Vec3::new(x, -0.37, z + 0.43), 0.044, 0.035, 0.117, DARK);
             m.cuboid(Vec3::new(x, -0.41, z + 0.591), 0.013, 0.36, 0.012, STEEL);
             m.rod(Vec3::new(0.61 * sign, -0.66, z), Vec3::new(1.18 * sign, -1.35, z), 0.107, 0.105, STEEL);
@@ -250,7 +336,10 @@ pub fn painted(scheme: usize) -> SkinMesh {
         }
         // Rear quarter light and mast braces.
         let q = |z: f32, y| Vec3::new(sign * (1.06 - (z - 0.98) * 0.35 / 0.86), y, z);
-        m.quad(q(1.12, 0.04), q(1.62, 0.09), q(1.62, 0.53), q(1.12, 0.61), Vec3::new(sign, 0.0, 0.0), GLASS);
+        let ground = Vec3::new(sign * 0.012, 0.0, 0.0); // (no hole behind this one)
+        for (off, c) in [(Vec3::ZERO, GLASS), (ground, DARK)] {
+            m.quad(q(1.12, 0.04) - off, q(1.62, 0.09) - off, q(1.62, 0.53) - off, q(1.12, 0.61) - off, Vec3::new(sign, 0.0, 0.0), c);
+        }
         m.rod(Vec3::new(sign * 0.32, 1.39, 0.23), Vec3::new(sign * 0.13, 1.79, 0.0), 0.044, 0.044, STEEL);
         m.cuboid(Vec3::new(sign * 1.1, 0.52, 4.87), 0.2, 0.067, 0.33, band);
     }
