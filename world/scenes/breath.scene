@@ -1,0 +1,25 @@
+# Breath in the cold (docs/design/weather.md, "As built: breath"): three who stand and wait, one who comes running and is out of breath, one who walks by.
+# It snows at first; then the sky clears, and the snow still lies.
+#   bash tools/film.sh world/scenes/breath.scene
+island film-one km 3
+origin airfield
+time 07:30
+weather snow
+length 20
+
+person ann at 60 14 face 200 role scavenger
+person bo at 61.6 12.2 face 330 role builder
+person cy at 58.8 12.3 face 60 role scavenger gun rifle
+person dee at 118 13 face 270 role scavenger
+person eve at 48 9 face 90 role builder
+
+at 0 dee sprint 64 13.4
+at 0 eve hold
+at 6 eve walk 72 9
+at 8 weather clear
+at 9.5 dee face 62 10
+
+shot 0 to 5 at 60.9 11.6 up 1.65 look ann lens 50
+shot 5 to 9 at 56 9.5 up 1.6 look ann lens 35
+shot 9 to 14 at 62.6 10.6 up 1.6 look dee lens 45
+shot 14 to 20 at 64.5 9 up 1.5 look ann lens 35

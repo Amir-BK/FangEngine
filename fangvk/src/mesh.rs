@@ -431,7 +431,7 @@ pub const GROVE_INSTANCE_BYTES: usize = 40;
 pub struct Puff {
     pub at: [f32; 3],
     pub wide: f32,      // a ball's radius; a flame: minus half its width
-    pub own: [f32; 3],  // a ball: the ground's height it fades out towards, its seed, its turn; a flame: its height, its seed, 0
+    pub own: [f32; 3],  // a ball: the ground's height it fades out towards, its seed (below 0: breath), its turn; a flame: its height, its seed, 0
     pub color: [u8; 4], // r, g, b, and how thick the ball is or how strong the flame burns
 }
 
@@ -447,6 +447,12 @@ impl Puff {
     // where it meets the ground.
     pub fn cloud(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32, ground: f32) -> Puff {
         Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, seed.rem_euclid(997.0), turn], color: [color.r, color.g, color.b, unorm(thick)] }
+    }
+
+    // A wisp of breath in the cold: a small ball that is seen nearer to the eye than dust is (puff.vert knows it by its seed, below 0) and has no ground to fade
+    // out towards.
+    pub fn breath(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32) -> Puff {
+        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [at.y - 100.0, -1.0 - seed.rem_euclid(997.0), turn], color: [color.r, color.g, color.b, unorm(thick)] }
     }
 
     // A cloud/smoke puff with internal fire/ember under-glow (`ember`: 0 to 1, quantized into `own[1]` above 1024).

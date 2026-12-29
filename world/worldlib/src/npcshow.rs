@@ -202,6 +202,7 @@ impl NpcShow {
                     ch.outfit = dress(n);
                     ch.chosen = ch.outfit;
                     ch.set_rich(true);
+                    ch.motion.begin_at((n.id % 97) as f32 * 1.37);
                     self.figures.push(Figure { id: n.id, ch: ch, far: 0.0, shown: false, blend: StanceBlend::new(), held: None, swung: 10.0, swings: 0, seen: 0.0, fresh: true });
                     self.figures.len() - 1
                 }
