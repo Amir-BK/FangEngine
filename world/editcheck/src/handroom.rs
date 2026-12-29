@@ -8,12 +8,12 @@ use fang::host::{KEY_COMMA, KEY_CTRL, KEY_E, KEY_F2, KEY_G, KEY_Q, KEY_R, KEY_Z}
 use worldgen::edits::FURNITURE;
 use worldgen::furnish::{self, stands_on, Piece, PLACED, REMOVED, SIZES, TABLE_LAMP};
 use worldlib::editor;
-use worldlib::furniture::{add_piece, has_looks, Place};
+use worldlib::furniture::{add_piece, dear, has_looks, Place};
 use worldlib::game::Game;
 use worldlib::housewalk::{self, looks, piece_at, piece_block, to_local, to_world};
 use worldlib::indoors::{self, Copies};
 use worldlib::sites;
-use worldlib::town::{house_centre, HouseSpec};
+use worldlib::town::{draw_pieces, draw_whole, house_centre, HouseSpec};
 
 use crate::inroom::{faces, fresh, front, opened, play, settle as rooms, Play};
 use crate::pointer::{alike, camera, gained, left, press, right, settle, step, tris, wheel, Tri};
@@ -161,7 +161,21 @@ fn same_tris(a: &Vec<Tri>, b: &Vec<Tri>) -> bool {
     a.len() == b.len() && (0..a.len()).all(|i| alike(&(a[i].0, a[i].1, a[i].2 & !MAT_LIT), &(b[i].0, b[i].1, b[i].2 & !MAT_LIT)))
 }
 
-// Every kind in the hand, put on the floor at (x, y) of storey k of `s`: the chunk gets the ghost's triangles. Returns how many
+// Of a dear piece (furniture.rs) the ghost has all, and the chunk its body: the last one of the kind put into the house, as town.rs draws the two.
+fn forms(p: &Play, s: &HouseSpec, kind: u8, cx: i32, cy: i32) -> Option<(Vec<Tri>, Vec<Tri>)> {
+    let w = &p.g.world;
+    let plan = housewalk::find_plan(&w.plans, s)?;
+    let q = w.plans[plan].pieces.iter().rev().find(|q| q.kind == kind && q.state == PLACED)?;
+    let h = w.slots[w.get(cx, cy)?].open.iter().find(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy)?;
+    let one = vec![*q];
+    let (ox, oy) = (cx as f64 * 1000.0, cy as f64 * 1000.0);
+    let (mut body, mut all) = (Batch::new(), Batch::new());
+    draw_pieces(&mut body, &w.pal, h, &one, ox, oy);
+    draw_whole(&mut all, &w.pal, h, &one, ox, oy);
+    Some((tris(&body), tris(&all)))
+}
+
+// Every kind in the hand, put on the floor at (x, y) of storey k of `s`: the chunk gets the ghost's triangles (of a dear one its body). Returns how many
 // kinds did, and the first that did not.
 fn ghosts_in(p: &mut Play, s: &HouseSpec, x: f64, y: f64, k: usize) -> (usize, String) {
     let (mut fine, mut wrong) = (0, String::new());
@@ -186,6 +200,10 @@ fn ghosts_in(p: &mut Play, s: &HouseSpec, x: f64, y: f64, k: usize) -> (usize, S
         let after = land(p, cx, cy);
         let got = gained(&before, &after);
         let ok = ghost.len() > 0 && match got {
+            Some(g) if dear(kind as u8, &p.g.world.pal) => match forms(p, s, kind as u8, cx, cy) {
+                Some((body, all)) => same_tris(&g, &body) && same_tris(&ghost, &all),
+                None => false,
+            },
             Some(g) => same_tris(&g, &ghost),
             None => false,
         };

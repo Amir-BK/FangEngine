@@ -1012,7 +1012,7 @@ pub fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>,
 }
 
 // The same with everything, for pieces that are in no chunk yet.
-pub(crate) fn draw_whole(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
+pub fn draw_whole(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
     draw_some(b, pal, h, pieces, ox, oy, true);
 }
 
