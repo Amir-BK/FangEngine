@@ -14,4 +14,4 @@ case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}
 export MSYS_NO_PATHCONV=1
 n=now; [ "$1" = "before" ] && n=before
 wsl -d rattle -u root -- "$W/build/propview-rustc" export "$W/build/props/$n" || { echo "FAIL export"; exit 1; }
-[ $n = before ] || node tools/props/page.mjs build/props/now build/props/before
+[ $n = before ] || node tools/props/page.mjs build/props/now build/props/before build/props/judged.json

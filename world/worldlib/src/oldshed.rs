@@ -1,8 +1,8 @@
 // oldshed - a garden shed of the richer look as somebody knocked it together: upright boards of whatever there was, posts at the corners, a
 // footing of bricks, a roof of corrugated sheets, tar paper or tin, a door of planks with a brace, a small window with a cross of bars.
 //
-// It is drawn over the walls that townprops.rs (one that stays shut) and sites.rs (one with a room) give it, in the frame of sites.rs: u across
-// the front, w forward, h over the ground in its middle. What stops people, the room, the door and the window are theirs and stay.
+// It is drawn over the walls that townprops.rs (one that stays shut) and sites.rs (one with a room) give it, in the frame of the prop: u across
+// the front, w forward, h over the ground in its middle. The walk of sites.rs counts across the front the other way (a = -u). What stops people, the room, the door and the window are theirs and stay.
 
 use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
@@ -70,11 +70,11 @@ pub fn dress(b: &mut Batch, pal: &Pal, h: &Here, hu: f64, hv: f64, top: f64, rid
         let c = if r % 11 == 0 { wall.mix(pal.hex(0x7a7468), 0.6) } else { wall };
         c.scaled(f * (0.86 + ((r >> 8) % 29) as f32 * 0.01))
     };
-    let (d0, d1, w0, w1) = (SHED_DOOR[0], SHED_DOOR[1], SHED_WINDOW[0], SHED_WINDOW[1]);
+    let (d0, d1, w0, w1) = (-SHED_DOOR[1], -SHED_DOOR[0], -SHED_WINDOW[1], -SHED_WINDOW[0]);
     let sill = [floor + 28.0, floor + 48.0];
     let lintel = floor + SHED_DOOR_H;
     for (k, q) in walls.iter().enumerate() {
-        let cuts: Vec<f64> = if k == 0 { vec![-hu, w0, w1, d0, d1, hu] } else if k < 2 { vec![-hu, hu] } else { vec![-hv, 0.0, hv] };
+        let cuts: Vec<f64> = if k == 0 { vec![-hu, d0, d1, w0, w1, hu] } else if k < 2 { vec![-hu, hu] } else { vec![-hv, 0.0, hv] };
         let up = |u: f64| if k < 2 { top } else { top + (ridge - top) * (1.0 - u.abs() / hv) };
         for i in 0..cuts.len() - 1 {
             let long = cuts[i + 1] - cuts[i];
@@ -84,10 +84,10 @@ pub fn dress(b: &mut Batch, pal: &Pal, h: &Here, hu: f64, hv: f64, top: f64, rid
                 let (u0, u1) = (cuts[i] + one * j as f64 + 0.16, cuts[i] + one * (j as f64 + 1.0) - 0.16);
                 let col = shade(1.0);
                 let thick = LIFT - 0.12 * (j % 3) as f64;
-                if k == 0 && i == 1 {
+                if k == 0 && i == 3 {
                     slat(b, q, u0, u1, low - 0.8, sill[0], sill[0], thick, col);
                     slat(b, q, u0, u1, sill[1], up(u0), up(u1), thick, col);
-                } else if k == 0 && i == 3 {
+                } else if k == 0 && i == 1 {
                     slat(b, q, u0, u1, lintel, up(u0), up(u1), thick, col);
                 } else {
                     // (rotten short at the foot here and there)
@@ -124,7 +124,10 @@ pub fn dress(b: &mut Batch, pal: &Pal, h: &Here, hu: f64, hv: f64, top: f64, rid
         q.plate(b, w0, w1, 0.2, sill[0], sill[1], 1.0, pal.hex(0x49524c));
     }
     if front == Front::Shut || front == Front::Nailed {
-        planks(b, pal, &q.moved(d1 - 0.5, 0.35, 0.0, 0.0), -(d1 - d0 - 1.0), floor + 0.4, lintel - 0.6, wall.scaled(0.78), key);
+        // the leaf behind the planks, as doors.rs has it: it shows between them
+        b.mat = MAT_WOOD;
+        q.plate(b, d0 + 1.0, d1 - 1.0, 0.2, floor + 0.5, lintel - 1.0, 1.0, wall.scaled(0.65));
+        planks(b, pal, &q.moved(d0 + 0.5, 0.35, 0.0, 0.0), d1 - d0 - 1.0, floor + 0.4, lintel - 0.6, wall.scaled(0.78), key);
     } else if front == Front::Ajar {
         b.mat = MAT_PLAIN;
         q.plate(b, d0, d1, 0.2, floor, lintel, 1.0, pal.hex(0x1f1c19));

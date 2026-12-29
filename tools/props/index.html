@@ -41,6 +41,7 @@ article{background:var(--card);border:1px solid var(--line);display:flex;flex-di
 .about h3{font-size:21px}.about h3::first-letter{text-transform:uppercase}
 .about p{margin:0;font-size:14px;color:var(--dim)}
 .about .why{color:var(--ink)}
+.you{font-style:italic}
 .pick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:auto}
 textarea{width:100%;min-height:72px;resize:vertical}
 dialog{width:min(1100px,96vw);max-height:94vh;border:0;padding:0;background:var(--card);color:var(--ink)}
@@ -58,7 +59,7 @@ footer{color:var(--dim);font-size:14px;padding-block:36px 50px}
 <div class="tools"><div class="wrap"><div class="row">
 <input id="find" type="search" placeholder="Find a prop" aria-label="Find a prop">
 <select id="group" aria-label="Kind of prop"><option value="">All kinds</option></select>
-<select id="show" aria-label="Which to show"><option value="">All</option><option value="changed">Redone and new</option><option value="weak">Weak, not redone yet</option><option value="open">Not judged yet</option><option value="redo">Marked redo</option><option value="keep">Marked keep</option></select>
+<select id="show" aria-label="Which to show"><option value="">All</option><option value="again">Redone since your note</option><option value="changed">Redone and new</option><option value="weak">Weak, not redone yet</option><option value="open">Not judged yet</option><option value="redo">Marked redo</option><option value="keep">Marked keep</option></select>
 <button id="copy" type="button">Copy the redo list</button></div>
 <p id="say" role="status">Loading the props</p></div></div>
 <main class="wrap" id="main"></main>
@@ -121,37 +122,41 @@ function view(cv,get,twin){const s={cv,mesh:get,yaw:.62,pitch:.36};views.set(cv,
   cv.onpointerup=cv.onpointercancel=()=>at=null;
   cv.onkeydown=e=>{const k={ArrowLeft:[.2,0],ArrowRight:[-.2,0],ArrowUp:[0,.12],ArrowDown:[0,-.12]}[e.key];if(k){e.preventDefault();turn(...k)}};return s}
 // ---- the catalogue
-const tag=p=>p.was?'Redone':p.fresh?'New':p.weak?'Weak':'';
+// a verdict from before the prop was redrawn is answered: it is shown as what was said, and the prop is open again
+const done=p=>{const s=said[p.id];return !!(p.again&&s&&s.at&&s.at<p.again)},cur=p=>done(p)?{}:said[p.id]||{};
+const tag=p=>p.was?'Redone':p.fresh?'New':p.kin?'Another kind':p.weak?'Weak':'';
 function card(p){const a=document.createElement('article');a.id='p-'+p.id;
   a.innerHTML=`<div class="stage"><canvas tabindex="0" role="img" aria-label="${esc(p.name)}, drag or use the arrow keys to turn it"></canvas>${tag(p)?`<span class="tag ${p.weak&&!p.was?'weak':''}">${tag(p)}</span>`:''}<button class="big" type="button">Larger</button>${p.was?'<button class="was" type="button" aria-pressed="false">Show before</button>':''}</div>
   <div class="about"><h3>${esc(p.name)}</h3><p>${esc(p.place)}</p><p>${p.cm[0]} × ${p.cm[1]} × ${p.cm[2]} cm, ${p.tris.toLocaleString()} triangles${p.was?` (${p.wasTris.toLocaleString()} before)`:''}</p>${p.why?`<p class="why">${esc(p.why)}</p>`:''}
+  <p class="you" hidden></p>
   <div class="pick"><button class="keep" type="button" aria-pressed="false">Keep</button><button class="redo" type="button" aria-pressed="false">Redo</button></div>
   <textarea id="n-${p.id}" aria-label="What is wrong with the ${esc(p.name)}" placeholder="What is wrong, or what it should be" hidden></textarea></div>`;
   let old=false;const q=s=>a.querySelector(s),s=view(q('canvas'),()=>old?p.was:p.mesh);
   if(p.was)q('.was').onclick=e=>{old=!old;e.target.setAttribute('aria-pressed',old);e.target.textContent=old?'Showing before':'Show before';again(s)};
   q('.big').onclick=()=>large(p);
-  q('.keep').onclick=()=>judge(p,{v:said[p.id]?.v==='keep'?'':'keep'});q('.redo').onclick=()=>judge(p,{v:said[p.id]?.v==='redo'?'':'redo'});
+  q('.keep').onclick=()=>judge(p,{v:cur(p).v==='keep'?'':'keep'});q('.redo').onclick=()=>judge(p,{v:cur(p).v==='redo'?'':'redo'});
   let t;q('textarea').oninput=e=>{clearTimeout(t);const n=e.target.value;t=setTimeout(()=>judge(p,{note:n}),700)};
   p.el=a;return a}
-function mark(p){const s=said[p.id]||{};p.el.querySelector('.keep').setAttribute('aria-pressed',s.v==='keep');p.el.querySelector('.redo').setAttribute('aria-pressed',s.v==='redo');
+function mark(p){const s=cur(p),y=p.el.querySelector('.you'),t0=p.el.querySelector('.tag');y.hidden=!done(p);if(done(p)){y.textContent='Redone since you marked it'+(said[p.id].note?': "'+said[p.id].note.trim()+'"':'');t0.textContent='Redone since your note'}else if(t0)t0.textContent=tag(p);
+  p.el.querySelector('.keep').setAttribute('aria-pressed',s.v==='keep');p.el.querySelector('.redo').setAttribute('aria-pressed',s.v==='redo');
   const t=p.el.querySelector('textarea');t.hidden=s.v!=='redo'&&!s.note;if(document.activeElement!==t)t.value=s.note||''}
-function sum(){const n=f=>all.filter(f).length,v=k=>n(p=>said[p.id]?.v===k);
-  $('sum').innerHTML=[[all.length,'props'],[n(p=>p.was),'redone'],[n(p=>p.fresh),'new'],[n(p=>p.weak&&!p.was),'weak, not redone yet'],[v('keep'),'kept by you'],[v('redo'),'to redo']].map(([a,b])=>`<span><b>${a}</b>${b}</span>`).join('')}
+function sum(){const n=f=>all.filter(f).length,v=k=>n(p=>cur(p).v===k);
+  $('sum').innerHTML=[[all.length,'props'],[n(p=>p.was),'redone'],[n(p=>p.fresh),'new'],[n(p=>p.weak&&!p.was),'weak, not redone yet'],[v('keep'),'kept by you'],[v('redo'),'to redo'],[n(done),'redone since your note']].map(([a,b])=>`<span><b>${a}</b>${b}</span>`).join('')}
 let line=Promise.resolve();
-function judge(p,x){said[p.id]={...(said[p.id]||{}),...x};mark(p);sum();const d={v:said[p.id].v||'',note:said[p.id].note||'',name:p.name,at:new Date().toISOString()};
+function judge(p,x){said[p.id]={...cur(p),...x,at:new Date().toISOString()};mark(p);sum();const d={v:said[p.id].v||'',note:said[p.id].note||'',name:p.name,at:said[p.id].at};
   try{localStorage.setItem('props',JSON.stringify(said))}catch{}
   if(!db){$('say').textContent='Kept in this browser only. Use "Copy the redo list" to hand it over.';return}
   line=line.then(()=>db.doc('verdicts/'+p.id).set(d)).then(()=>$('say').textContent='Saved: '+p.name,e=>$('say').textContent='Not saved: '+(e?.message||e))}
 function sift(){const f=$('find').value.trim().toLowerCase(),g=$('group').value,w=$('show').value;let n=0;
-  for(const s of document.querySelectorAll('section')){let any=0;for(const p of by[s.dataset.g]){const v=said[p.id]?.v||'';
-    const ok=(!g||p.group===g)&&(!f||(p.name+' '+p.place+' '+p.group).toLowerCase().includes(f))&&(!w||w==='changed'&&(p.was||p.fresh)||w==='weak'&&p.weak&&!p.was||w==='open'&&!v||w===v);p.el.hidden=!ok;any+=ok}
+  for(const s of document.querySelectorAll('section')){let any=0;for(const p of by[s.dataset.g]){const v=cur(p).v||'';
+    const ok=(!g||p.group===g)&&(!f||(p.name+' '+p.place+' '+p.group).toLowerCase().includes(f))&&(!w||w==='again'&&done(p)||w==='changed'&&(p.was||p.fresh||p.kin)||w==='weak'&&p.weak&&!p.was||w==='open'&&!v||w===v);p.el.hidden=!ok;any+=ok}
     s.hidden=!any;n+=any}
   $('say').textContent=n===all.length?`${n} props`:`${n} of ${all.length} props`}
 function large(p){const l=p.was?[['Before',p.was],['Now',p.mesh]]:[['',p.mesh]];$('dn').textContent=p.name;$('pair').innerHTML=l.map(([n])=>`<div class="stage"><canvas tabindex="0" role="img" aria-label="${esc(p.name+' '+n)}"></canvas>${n?`<span class="tag">${n}</span>`:''}</div>`).join('');
   const v=[...$('pair').querySelectorAll('canvas')].map((c,i)=>view(c,()=>l[i][1]));v.forEach(s=>{s.always=true;s.twins=v.filter(o=>o!==s)});$('dlg').showModal();v.forEach(again)}
 $('shut').onclick=()=>$('dlg').close();$('dlg').onclick=e=>{if(e.target===$('dlg'))$('dlg').close()};
 for(const i of['find','group','show'])$(i).addEventListener('input',sift);
-$('copy').onclick=async()=>{const t=all.filter(p=>said[p.id]?.v==='redo').map(p=>`${p.id}: ${said[p.id].note||'redo'}`).join('\n');try{await navigator.clipboard.writeText(t||'nothing marked redo');$('say').textContent='Copied'}catch{$('say').textContent='The browser did not allow copying'}};
+$('copy').onclick=async()=>{const t=all.filter(p=>cur(p).v==='redo').map(p=>`${p.id}: ${said[p.id].note||'redo'}`).join('\n');try{await navigator.clipboard.writeText(t||'nothing marked redo');$('say').textContent='Copied'}catch{$('say').textContent='The browser did not allow copying'}};
 (async()=>{
   try{const r=await fetch('props.json');if(!r.ok)throw r.status;all=await r.json()}catch(e){$('say').textContent='The props did not load ('+e+'). Reload the page to try again.';return}
   for(const p of all)(by[p.group]??=[]).push(p);
@@ -161,7 +166,7 @@ $('copy').onclick=async()=>{const t=all.filter(p=>said[p.id]?.v==='redo').map(p=
   try{said=JSON.parse(localStorage.getItem('props')||'{}')}catch{}
   all.forEach(mark);sum();if(gl)sift();
   db=window.claude?.use?await claude.use('db'):null;
-  if(db)db.collection('verdicts').onSnapshot(s=>{for(const d of s.docs){const v=d.data();if(v)said[d.id]={v:v.v,note:v.note}}all.forEach(mark);sum();ready=true},e=>$('say').textContent='Could not read what was saved: '+(e?.message||e));
+  if(db)db.collection('verdicts').onSnapshot(s=>{for(const d of s.docs){const v=d.data();if(v)said[d.id]={v:v.v,note:v.note,at:v.at}}all.forEach(mark);sum();ready=true},e=>$('say').textContent='Could not read what was saved: '+(e?.message||e));
 })();
 }
 </script></body></html>

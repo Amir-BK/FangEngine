@@ -1,5 +1,5 @@
 {
-"furniture-tv": {"weak":"Wide and flat from the front, like a flat screen. A set of the seventies is nearly square and deep.","now":"A tube set of the seventies on its stand, with an aerial, a crocheted mat and a vase or a transistor radio. What stands beside it differs from house to house."},
+"furniture-tv": {"weak":"Wide and flat from the front, like a flat screen.","now":"A tube set of about 1970, nearly as deep as it is wide, with a bulging screen in a pale mask, two channel knobs, a loudspeaker and a hump at the back. It stands at one end of a low cabinet on splayed legs with brass shoes; beside it a radio, or a vase and elephants.","again":"2026-12-29T02:46:56.689Z"},
 "street-bench": {"weak":"Thick planks on two black blocks, and four different benches in four places.","now":"Slats with gaps on cast iron sides with arms. Some have lost a slat."},
 "garden-bench": {"weak":"Thick planks on two black blocks, and four different benches in four places.","now":"Slats with gaps on cast iron sides with arms. Some have lost a slat."},
 "park-bench": {"weak":"Thick planks on two black blocks, and four different benches in four places.","now":"Slats with gaps on cast iron sides with arms. Some have lost a slat."},
@@ -44,5 +44,21 @@
 "item-44-tactical-pack": {"weak":"A box with a lid.","now":"A stuffed bag with a lid, straps with buckles, pockets, shoulder straps; two with a rolled blanket."},
 "item-45-cap": {"weak":"A block, hardly a hat.","now":"A crown of six gores with a button and a bent peak."},
 "item-46-beanie": {"weak":"A block, hardly a hat.","now":"A knitted cap with ribs and its edge turned up."},
-"item-47-boonie-hat": {"weak":"A block, hardly a hat.","now":"A soft crown with a band and a brim that has been sat on."}
+"item-47-boonie-hat": {"weak":"A block, hardly a hat.","now":"A soft crown with a band and a brim that has been sat on."},
+"furniture-table-lamp": {"weak":"A block with a cone on it.","now":"A glazed foot or a turned column, brass, a bulb, and a pleated shade with trimmings that sometimes sits crooked.","again":"2026-12-29T02:46:56.689Z"},
+"furniture-floor-lamp": {"weak":"A block with a cone on it.","now":"A glazed foot or a turned column, brass, a bulb, and a pleated shade with trimmings that sometimes sits crooked.","again":"2026-12-29T02:46:56.689Z"},
+"furniture-bookshelf": {"weak":"Boxes, not books.","now":"Books one by one: boards, leaves, a round back with bands, labels and titles. Sets, leaning ones, lying piles, a clock, a photo, a doll. No two shelves are alike.","again":"2026-12-29T02:46:56.689Z"},
+"furniture-shelf-of-files": {"weak":"Boxes, not files.","now":"Lever arch files with labels and finger holes, tied folders, boxes and ledgers.","again":"2026-12-29T02:46:56.689Z"},
+"furniture-shop-shelf": {"weak":"Plain boxes in rows.","now":"Real goods, sparse as in a looted shop: tins, bottles, jars, packets, sacks, coils, paint, gears, laboratory glass.","again":"2026-12-29T02:46:56.689Z"},
+"furniture-store-shelf": {"weak":"Plain boxes in rows.","now":"Real goods, sparse as in a looted shop: tins, bottles, jars, packets, sacks, coils, paint, gears, laboratory glass.","again":"2026-12-29T02:46:56.689Z"},
+"furniture-shelf-of-parts": {"weak":"Plain boxes in rows.","now":"Real goods, sparse as in a looted shop: tins, bottles, jars, packets, sacks, coils, paint, gears, laboratory glass.","again":"2026-12-29T02:46:56.689Z"},
+"furniture-laboratory-shelf": {"weak":"Plain boxes in rows.","now":"Real goods, sparse as in a looted shop: tins, bottles, jars, packets, sacks, coils, paint, gears, laboratory glass.","again":"2026-12-29T02:46:56.689Z"},
+"clutter-papers": {"weak":"The string did not go round the papers, and the mesh had holes.","now":"A closed bundle of newspapers with a printed front page, or of exercise books, with string round it both ways and a bow.","again":"2026-12-29T02:46:56.689Z"},
+"clutter-papers-2": {"weak":"The string did not go round the papers, and the mesh had holes.","now":"A closed bundle of newspapers with a printed front page, or of exercise books, with string round it both ways and a bow.","again":"2026-12-29T02:46:56.689Z"},
+"clutter-books": {"weak":"Boxes, not books.","now":"The same books as on the shelves, and one lying open with print on its leaves.","again":"2026-12-29T02:46:56.689Z"},
+"crafted-barrel": {"weak":"A plain tube.","now":"Bulging staves with tarred seams, four iron hoops with rivets, open at the top, and a dipper on the rim.","again":"2026-12-29T02:46:56.689Z"},
+"garden-shed": {"weak":"Flat boxes with a door painted on.","now":"Upright boards of different age, corner posts, a brick footing, a plank door with a brace and strap hinges, a window with bars, and one of three roofs: corrugated sheets, tar paper or tin.","again":"2026-12-29T02:46:56.689Z"},
+"rack-of-split-fish": {"weak":"Flat scraps, half of them invisible from any side.","now":"Fish with a head, gills, fins and a forked tail, split and held open by a splint, tied to the poles by the tail.","again":"2026-12-29T02:46:56.689Z"},
+"well": {"weak":"A disc on the ground under a drum far too high.","now":"A log crib with an open shaft, half a lid, a windlass with rope, crank and bucket under a roof of boards. The other kind is of concrete rings.","again":"2026-12-29T02:46:56.689Z"},
+"item-18-shotgun": {"weak":"Boxes; the other rifles are real ones.","now":"A Winchester 1897 with the short barrel: outside hammer, ribbed fore-end that slides when it is pumped, port, gate, magazine tube.","again":"2026-12-29T02:46:56.689Z"}
 }

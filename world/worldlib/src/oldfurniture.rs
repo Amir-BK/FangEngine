@@ -4,7 +4,8 @@
 // The same measures as there (u across the front, v from the back to the front, h up), the same boxes, and the same fronts, shelves and rows
 // of books: loot lies where it lay. What lies ON a piece does too (spots.rs `areas`), so seats, tops, rims and mattresses are at the heights
 // given there, or less than 0.5 under them, never over. A face that nobody sees is left out: the back of what stands against a wall, the
-// underside near the floor. The pieces must cost no more triangles than the old ones (furnishview count).
+// underside near the floor. The first pieces cost no more triangles than
+// the old ones; the television, the lamps and the shelves (oldshelves.rs) cost more, on purpose (docs/design/props.md, furnishview count).
 
 use fang::batch::{Batch, MAT_PLAIN};
 use crate::mats::{MAT_CLOTH, MAT_ENAMEL, MAT_GLASS, MAT_WOOD};
