@@ -28,7 +28,7 @@ use crate::carbody;
 use crate::cardents;
 use crate::cardrive::{self, car_obstacle, ground_pose_in, hits_circle, hits_obstacle, world_point, CarState, Lets, Rooms, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
-use crate::character::{eased_back, BODY_RADIUS};
+use crate::character::{eased_back, BODY_RADIUS, CHASE_LOW, SIGHT_UP};
 use crate::collide::{CHASE_MIN, CHASE_ROOM};
 use crate::crashing::{self, Burst, Knock};
 use crate::convoy::{Convoy, Rolling};
@@ -1960,7 +1960,7 @@ impl Cars {
         }
         if dx != 0 || dy != 0 {
             self.look_yaw = wrap(self.look_yaw - (dx as f32) * mouse_sens);
-            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, 0.4);
+            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, SIGHT_UP - CAM_PITCH);
             self.idle = 0.0;
         } else {
             self.idle += dt;
@@ -1979,9 +1979,10 @@ impl Cars {
             self.freed = dx == 0 && dy == 0 && (self.look_yaw != 0.0 || self.look_pitch != 0.0);
         }
         self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
-        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
-        let back = CAM_BACK * (cos(self.cam_pitch) as f64);
-        let want = [(sin(self.cam_yaw) as f64) * back, (cos(self.cam_yaw) as f64) * back, -CAM_BACK * (sin(self.cam_pitch) as f64)];
+        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, SIGHT_UP);
+        let low = self.cam_pitch.min(CHASE_LOW);
+        let back = CAM_BACK * (cos(low) as f64);
+        let want = [(sin(self.cam_yaw) as f64) * back, (cos(self.cam_yaw) as f64) * back, -CAM_BACK * (sin(low) as f64)];
         let k = (8.0 * dt).min(1.0) as f64;
         for i in 0..3 {
             self.off[i] += (want[i] - self.off[i]) * k;

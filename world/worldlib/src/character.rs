@@ -1496,7 +1496,8 @@ const LIE_PIVOT: f32 = 23.0; // the boom's pivot over somebody lying,
 const LIE_SHORTER: f32 = 0.15; // and how much of its length is given up
 const EYE_UP: f64 = 54.0; // the eye over the feet,
 const EYE_LOW: f64 = 11.0; // and so much lower crouched
-const SIGHT_UP: f32 = 1.05; // radians one may look up
+pub const SIGHT_UP: f32 = 1.05; // radians one may look up, on foot and in what one drives
+pub(crate) const CHASE_LOW: f32 = 0.18; // and a chase camera (cars, boats, bicycles) goes down with it so far: from there on the view alone goes up
 const SIGHT_DOWN: f32 = 1.4; // and down
 // A shot with advanced ballistics: how fast the camera is thrown up, and how fast it comes back (shares a second of what is left).
 const KICK_OUT: f32 = 26.0;

@@ -22,7 +22,7 @@ use worldgen::terrain::Ctx;
 
 use crate::boatshown::Sea;
 use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, FERRY, KINDS, MOTOR, PAINTS, ROW};
-use crate::character::BODY_RADIUS;
+use crate::character::{BODY_RADIUS, CHASE_LOW, SIGHT_UP};
 use crate::chunk::{surf, WATER_Y};
 use crate::digest::Mix;
 use crate::homing::{self, Clock};
@@ -1848,7 +1848,7 @@ impl Boats {
         let dy = input.mouse_dy();
         if dx != 0 || dy != 0 {
             self.look_yaw = wrap(self.look_yaw - (dx as f32) * mouse_sens);
-            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, 0.4);
+            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, SIGHT_UP - CAM_PITCH);
             self.idle = 0.0;
         } else {
             self.idle += dt;
@@ -1859,10 +1859,11 @@ impl Boats {
             }
         }
         self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
-        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
+        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, SIGHT_UP);
+        let low = self.cam_pitch.min(CHASE_LOW);
         let back = if d.kind == FERRY { 1250.0 } else if d.kind == MOTOR { 500.0 } else { 340.0 };
-        let flat = back * (cos(self.cam_pitch) as f64);
-        let want = [(sin(self.cam_yaw) as f64) * flat, (cos(self.cam_yaw) as f64) * flat, -back * (sin(self.cam_pitch) as f64)];
+        let flat = back * (cos(low) as f64);
+        let want = [(sin(self.cam_yaw) as f64) * flat, (cos(self.cam_yaw) as f64) * flat, -back * (sin(low) as f64)];
         let k = (8.0 * dt).min(1.0) as f64;
         for i in 0..3 {
             self.off[i] += (want[i] - self.off[i]) * k;

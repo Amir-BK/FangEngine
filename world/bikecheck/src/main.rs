@@ -15,7 +15,7 @@ use worldgen::terrain::{Cache, Ctx};
 use worldlib::bikemodel::{self, bike_mesh, bone_rest, KINDS};
 use worldlib::bikes::{self, bikes_in, ride_step, standing_bikes, Bike, BikeState, Bikes, Placed, U};
 use worldlib::cardrive::{hits_box, CarState};
-use worldlib::character::{Boom, RUN_SPEED, SPRINT_SPEED};
+use worldlib::character::{Boom, RUN_SPEED, SIGHT_UP, SPRINT_SPEED};
 use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_BOX, KIND_CAR, KIND_TRUNK};
 use worldlib::parkedcars::{parked_cars, Parked};
@@ -813,6 +813,12 @@ fn check_on_off(rep: &mut Report) {
     step(&mut g, KEY_F);
     step(&mut g, 0);
     rep.check("g.on", g.riding() && !g.driving() && g.ch.riding() && count(&g) == before - 1, "F gets on, and it no longer stands there", &format!("{} stood, {} now", before, count(&g)));
+    for _i in 0..60 {
+        let mut i = input(0, 1.0 / 60.0);
+        i.dy = -60;
+        g.update(&i);
+    }
+    rep.check("g.up", g.riding() && (g.cam.pitch - SIGHT_UP).abs() < 0.001 && g.cam.alt > g.ch.z, "in the saddle one looks up as far as on foot, over the ground", &format!("{}, {} up", fx(g.cam.pitch as f64, 2), fx(g.cam.alt - g.ch.z, 0)));
     hold(&mut g, KEY_UP, 90);
     let fast = match keeper(&g).ridden {
         Some(r) => r.state.speed / U,
