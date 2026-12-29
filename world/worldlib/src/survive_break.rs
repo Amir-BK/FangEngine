@@ -564,6 +564,9 @@ impl Survival {
                 at.push((o.x, o.y, o.kind));
             }
         }
+        for (o, _stuff, _size) in list.iter() {
+            world.thrown(o, way.0, way.1);
+        }
         if !at.is_empty() && !world.break_things(&at) {
             return false; // (as many edits as a world takes: they stay)
         }

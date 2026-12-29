@@ -316,8 +316,7 @@ impl Sound {
                 netplay::FALL => Told::Fall,
                 netplay::CRASH => Told::Crash,
                 netplay::THUD => Told::Thud,
-                netplay::CRACK => Told::Crack,
-                netplay::CLANG => Told::Clang,
+                netplay::CRACK => Told::Breaks(h.loud),
                 _ => continue,
             };
             self.once.told(game, what, h.at);

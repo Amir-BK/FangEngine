@@ -173,11 +173,12 @@ pub struct Cache {
     pub isle: Option<crate::islerivers::IsleRivers>, // the rivers of an island (islerivers.rs), once `ready_isle` has made them
     pub roads: Option<crate::isleroads::IsleRoads>,  // and its roads (isleroads.rs)
     pub signs: Option<crate::signs::Signs>,          // and what stands beside them (signs.rs)
+    pub falling: Vec<(f64, f64)>, // lengths of an airfield's fence that are taken away but still on their way down: no chunk draws them yet
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), sites_kept: 256, given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
+        Cache { sites: Vec::new(), sites_kept: 256, given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None, falling: Vec::new() }
     }
 
     // Lets it find what other worlds of the program have worked out, and them what it does (known.rs).
