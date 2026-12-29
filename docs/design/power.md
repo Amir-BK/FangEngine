@@ -30,9 +30,8 @@ stand 150 to 250 m apart. The other measures are ordinary proportions, not taken
   `places.rs`, on the bunker's hut or on a steep river bank. Wires may cross roads, rivers and lakes, never a town, a lot or an airfield.
 - Wires hang at least 233 (7 m) over the ground at 110 kV (a pylon is raised where they would not), at 10 kV at least 150, and 180 over a road.
 - 10 kV follows the road network from the yards to each village and hamlet, farther from the road's edge than signs stand, and changes sides or
-  leaves a pole out where something is in the way (a bridge, a junction, a farm). It goes on past a village from another of its ways in; the other
-  ways into a large town are fed from its yard by cable under the town, where no road from elsewhere brings a line there. A village whose roads can
-  only be reached under an approach has no line.
+  leaves a pole out where something is in the way (a bridge, a junction, a farm). A line that comes to a village may go on from another of
+  its ways in (through a large town only when there is no other way round). A village that no road with poles along it can reach has no line.
 - A swath: no tree within `SWATH` of a 110 kV line, nor in a yard, near and far alike. Grass, bushes and young trees stay. 10 kV has none.
 - An island with a station and a large town has a grid, however small (battle royale's has a yard or two and a few pylons); without either, none.
 - Same seed, same grid, to the bit: no floats from outside (`water::cos64`, `sin64`), no hash maps.

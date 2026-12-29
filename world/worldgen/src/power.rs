@@ -13,7 +13,7 @@ use crate::outposts::{Site, NUCLEAR};
 use crate::noise::smooth;
 use crate::rng::MixRng;
 use crate::roads::{organic_radius, Town, OMT_F, TOWN};
-use crate::terrain::{seg_dist, DECK, NODE};
+use crate::terrain::{seg_dist, ABUTMENT, CAUSEWAY, CAUSEWAY_SIDE, DECK, NODE};
 use crate::water::{cos64, sin64};
 
 // What a stand is.
@@ -435,15 +435,15 @@ impl<'a> Ways<'a> {
             let (px, py) = (i * NODE, j * NODE);
             let h = land(self.seed, px, py);
             let (dug, level, edge) = shape(&segs, px, py, h, false, self.water.flow);
-            if edge < 60.0 {
+            if edge < ABUTMENT {
                 return dug;
             }
             let mut road: f64 = 1.0e9;
             for p in near.iter() {
                 road = road.min(seg_dist(px, py, p.x1, p.y1, p.x2, p.y2));
             }
-            let v = h + (dug - h) * smooth(((road - 330.0) / 200.0).max(0.0).min(1.0));
-            if road < 330.0 && level > -1.0e9 {
+            let v = h + (dug - h) * smooth(((road - CAUSEWAY) / CAUSEWAY_SIDE).max(0.0).min(1.0));
+            if road < CAUSEWAY && level > -1.0e9 {
                 return v.max(level + DECK);
             }
             v
@@ -1530,24 +1530,12 @@ fn string(poles: &mut Poles, g: &Lanes, t: &Tree, starts: &Vec<(u32, f64, u32)>,
             continue;
         }
         let mut yard = NONE;
-        let mut below = false;
         for s in starts.iter() {
             if s.0 as usize == v && s.1 == t.dist[v] {
-                if s.2 == NONE {
-                    below = true;
-                } else {
-                    yard = s.2;
-                }
+                yard = s.2;
             }
         }
         if yard == NONE {
-            if below {
-                match poles.surface(g, &after[v], v, side0) {
-                    Some((k, side)) => todo.push((v as u32, k, side)),
-                    None if !after[v].is_empty() => return Err((NONE, v as u32)),
-                    None => {}
-                }
-            }
             continue;
         }
         let y = poles.out.yards[yard as usize];
@@ -1737,13 +1725,6 @@ fn low_lines(ways: &Ways, towns: &Vec<Town>, out: Power) -> Power {
             if ways.wire_free(from, at, 100.0, 0.0) {
                 starts.push((v, d * 1.5 + 500.0, n as u32));
                 taken.push(at);
-            }
-        }
-    }
-    for k in 0..towns.len() {
-        if supplied[k] {
-            for &e in g.gates[k].iter() {
-                starts.push((e, UNDER_TOWN, NONE)); // underground from its yard, when no road from there comes this way
             }
         }
     }

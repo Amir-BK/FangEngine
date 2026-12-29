@@ -317,7 +317,7 @@ fn check(w: &mut World, p: &Power) -> Report {
                 // the ground under it: the land, or as the terrain makes it (by a river, and under a road, where a bridge stands high)
                 let road = on_road(&near, q[0], q[1]);
                 let mut h = q[2] - land(&w.seed, q[0], q[1]);
-                if road || h < if high { 240.0 } else { 160.0 } {
+                if road || h < if high { 280.0 } else { 200.0 } {
                     h = q[2] - ground.at(&w.seed, &mut w.cache, q[0], q[1]);
                 }
                 low = low.min(h);
@@ -462,9 +462,7 @@ fn connected(w: &World, p: &Power, r: &mut Report) {
         let mut more = false;
         for t in w.towns.iter() {
             let near: Vec<usize> = (0..n).filter(|&k| !p.stands[k].high_voltage() && dist(at(&p.stands[k]), centre(t)) < organic_radius(t) + 4000.0).collect();
-            // (a large town's yard feeds them underground too)
-            let yard = t.class == TOWN && p.yards.iter().any(|y| dist([y.x, y.y], centre(t)) < organic_radius(t) + 6500.0);
-            if yard || near.iter().any(|&k| fed[parts[k]]) {
+            if near.iter().any(|&k| fed[parts[k]]) {
                 for &k in near.iter() {
                     if !fed[parts[k]] && p.stands[k].kind == STRUT {
                         fed[parts[k]] = true;

@@ -140,9 +140,9 @@ pub fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 pub const HOUSE_ROUND: f64 = 60.0;
 pub const LOT_OFF_RIVER: f64 = 900.0; // from the middle of a lot to the water
 pub const NO_WATER: f64 = -1.0e9;
-const CAUSEWAY: f64 = 330.0; // a road's middle to where a river may begin to dig, and how far until it digs fully
-const CAUSEWAY_SIDE: f64 = 200.0;
-const ABUTMENT: f64 = 60.0; // from the water's edge to where the ground carries the road again
+pub(crate) const CAUSEWAY: f64 = 330.0; // a road's middle to where a river may begin to dig, and how far until it digs fully
+pub(crate) const CAUSEWAY_SIDE: f64 = 200.0;
+pub(crate) const ABUTMENT: f64 = 60.0; // from the water's edge to where the ground carries the road again
 pub const DECK: f64 = 45.0; // a bridge's road over the water, at least
 const SHORE_RUN: f64 = 6.0; // so far from the shore for each unit of depth, for the look of the water and its banks
 const SEA: f64 = -1.5; // worldlib's WATER_Y
