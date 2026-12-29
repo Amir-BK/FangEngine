@@ -7,6 +7,9 @@ pub mod airdrop; // a round of battle royale begins in an aeroplane
 pub mod airfield;
 pub mod angles;
 pub mod barn;
+pub mod church; // the church of the towns and larger villages
+mod church_looks;
+pub mod churchyard; // and the graves beside it
 pub mod samples; // one building of every kind, for the tools
 pub mod bikemodel;
 pub mod bikepose;

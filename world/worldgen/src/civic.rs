@@ -36,10 +36,13 @@ pub const LIGHTHOUSE: u8 = 59; // on the port's mole
 pub const BARN: u8 = 24; // beside a farmhouse of an island's roads (isleroads.rs, worldlib::barn)
 pub const BUNKER_SHED: u8 = 26; // the hut in the mountains over the bunker (bunker.rs, worldlib::bunker): a lot like any,
 pub const BUNKER: u8 = 27; // and what is under it, which is no lot of its own
+// The church of the towns and the larger villages (worldlib::church, docs/design/church.md): one of wharf.rs's houses.
+pub const CHURCH: u8 = 40;
 
 // The order a town gives its kinds out in. The first OLDER stood before the shops, the diner and the station; those choose after them,
-// and the blocks of flats after those, so that no kind that stood before moves (civiccheck gives a town out both ways and compares).
-pub const ORDER: [u8; 13] = [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND, SHOP, DINER, SHOP, FUEL, FLATS, FLATS, FLATS];
+// and the blocks of flats after those, and the church last, so that no kind that stood before moves (civiccheck gives a town out both
+// ways and compares).
+pub const ORDER: [u8; 14] = [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND, SHOP, DINER, SHOP, FUEL, FLATS, FLATS, FLATS, CHURCH];
 pub const OLDER: usize = 6;
 pub const UNFLATTED: usize = 10; // the entries before the blocks of flats
 
@@ -66,6 +69,13 @@ pub fn homes(kind: u8) -> bool {
 // What the station asks of a lot: this deep, and this far from the centre in town radii.
 pub const FUEL_DEEP: f64 = 480.0;
 pub const FUEL_OUT: f64 = 0.6;
+
+// What a church asks of a lot (worldlib::church is 352 wide and at least 480 deep), how near the centre it would be, in town radii, and
+// the smallest village that has one.
+pub const CHURCH_WIDE: f64 = 400.0;
+pub const CHURCH_DEEP: f64 = 480.0;
+pub const CHURCH_IN: f64 = 0.6;
+pub const CHURCH_SIZE: i32 = 5;
 
 pub fn park(kind: u8) -> bool {
     kind == SQUARE || kind == PLAYGROUND
@@ -126,6 +136,9 @@ fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
         if t.class != TOWN && (kind == POWER || kind == DINER || (kind == SHOP && shop) || ((kind == POLICE || kind == FUEL) && t.size < 6)) {
             continue;
         }
+        if kind == CHURCH && t.class != TOWN && t.size < CHURCH_SIZE {
+            continue;
+        }
         if kind == FLATS && blocks.len() >= blocks_of_flats(t.class, t.size) {
             continue;
         }
@@ -160,6 +173,13 @@ fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
                     let large = if s.w >= FLATS_WIDE && s.d >= FLATS_DEEP { 4.0 } else { 0.0 };
                     let near = blocks.iter().any(|b| (b.0 - s.px) * (b.0 - s.px) + (b.1 - s.py) * (b.1 - s.py) < FLATS_APART * FLATS_APART);
                     large - (s.radius - FLATS_OUT).abs() * 3.0 - road * 0.1 - if near { 6.0 } else { 0.0 }
+                }
+                CHURCH => {
+                    // near the middle first, then on a street that goes on; only a lot the building fits on
+                    if s.d < CHURCH_DEEP || s.w < CHURCH_WIDE {
+                        continue;
+                    }
+                    (if s.radius <= CHURCH_IN { 4.0 } else { 0.0 }) + road - s.radius
                 }
                 _ => {
                     if s.radius < 0.62 {

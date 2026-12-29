@@ -1530,11 +1530,13 @@ impl World {
         }
         let (a, f) = housewalk::to_local(&h.spec, x, y);
         let (a0, a1, f0, f1) = h.foot(h.storeys - 1);
-        if a < a0 || a > a1 || f < f0 || f > f1 || self.doors.roof_hole(&h.spec, x, y).is_some() {
+        // (no roof runs through a church's tower)
+        if a < a0 || a > a1 || f < f0 || f > f1 || self.doors.roof_hole(&h.spec, x, y).is_some() || crate::church::open_above(&h.spec, a, f) {
             return None;
         }
         // (one that a ladder leads to is stood on where it is drawn: ladders.rs)
-        let mut roof = if crate::barn::is(h.spec.civic) { None } else { h.decks.first().map(|d| d.z1) };
+        let inside = crate::barn::is(h.spec.civic) || crate::church::is(h.spec.civic); // (their decks are lofts)
+        let mut roof = if inside { None } else { h.decks.first().map(|d| d.z1) };
         for o in self.slots[i].obs.iter() {
             if roof.is_some() {
                 break;
