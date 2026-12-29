@@ -39,7 +39,7 @@ impl Gpu {
         for i in 0..16 {
             pc[i] = self.tree_vp[i];
         }
-        pc[17] = (self.height as f32) * 0.5; // wires measure their width in pixels, as road strips do (the offset has no height)
+        pc[17] = (self.scene_h as f32) * 0.5; // wires measure their width in pixels, as road strips do (the offset has no height)
         for &(id, offset, rr) in list.iter() {
             pc[16] = offset.x;
             pc[18] = offset.z;

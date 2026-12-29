@@ -102,8 +102,8 @@ try {
   check('full screen from the menu', (await state()).full);
   await page.evaluate('document.exitFullscreen()');
   await sleep(700);
-  // five down the soft shadows, three more Save
-  for (let i = 0; i < 5; i++) await key('ArrowDown');
+  // six down the soft shadows, three more Save
+  for (let i = 0; i < 6; i++) await key('ArrowDown');
   await key('Enter');
   for (let i = 0; i < 3; i++) await key('ArrowDown');
   await key('Enter');

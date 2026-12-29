@@ -17,7 +17,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 
 | | |
 |---|---|
-| `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, volume, sensitivity, graphics |
+| `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, render scale (less is faster on a large screen), volume, sensitivity, graphics |
 | `tools\survive.cmd` | straight into survival |
 | `tools\royale.cmd`, `tools\zombie-royale.cmd` | the battle royales |
 | `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; beside a helicopter, in survival |

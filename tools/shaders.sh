@@ -75,7 +75,7 @@ n=100
 for e in world.vert world.frag sky.vert sky.frag hud.vert hud.frag horde.vert far.frag tree.vert plant.vert plant.vert:LK_TIME:TIME_PLANT_VERT plant.vert:FAR:PLANT_FAR_VERT plant.vert:FAR,LK_TIME:TIME_PLANT_FAR_VERT road.frag birds.comp birds.vert birds.frag \
   look.frag shadow.vert shadow.vert:HORDE:SHADOW_HORDE_VERT world.vert:LOOK:LOOK_WORLD_VERT horde.vert:LOOK:LOOK_HORDE_VERT \
   tree.vert:LOOK:LOOK_TREE_VERT sky.frag:LOOK:LOOK_SKY_FRAG far.frag:LOOK:LOOK_FAR_FRAG \
-  post_depth.frag post_depth.frag:MS:POST_DEPTH_MS_FRAG post_ao.frag post_blur.frag post_bright.frag post_bloom.frag post_compose.frag \
+  post_depth.frag post_depth.frag:MS:POST_DEPTH_MS_FRAG post_ao.frag post_blur.frag post_bright.frag post_bloom.frag post_compose.frag post_easu.frag post_rcas.frag \
   look.frag:ROAD:LOOK_ROAD_FRAG look.frag:ROAD,LK_TIME:TIME_ROAD_FRAG look.frag:LK_TIME:TIME_FRAG look.frag:THINGS:LOOK_THING_FRAG look.frag:LK_TIME,THINGS:TIME_THING_FRAG look.frag:LK_TIME,LEAVES:TIME_LEAVES_FRAG look.frag:LK_TIME,THINGS,PLANTS:TIME_PLANTS_FRAG look.frag:SAMPLE_MASK:LOOK_MASK_FRAG look.frag:LK_TIME,SAMPLE_MASK:TIME_MASK_FRAG sky.frag:LOOK,LK_TIME:TIME_SKY_FRAG far.frag:LOOK,LK_TIME:TIME_FAR_FRAG \
   text.vert text.frag picture.vert picture.frag people.vert:LOOK:PEOPLE_VERT people.vert:SHADOW:PEOPLE_SHADOW_VERT grove.vert grove.vert:SHADOW:GROVE_SHADOW_VERT \
   puff.vert puff.frag puff.vert:LK_TIME:TIME_PUFF_VERT puff.frag:LK_TIME:TIME_PUFF_FRAG \
