@@ -14,6 +14,7 @@ use crate::chunk::surf;
 use crate::cyrillic;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_POLE};
+use crate::signfall::{self, Stood};
 use crate::shapes::{disc, prism, pt, quad_pts, tri_pts, SCALE};
 use crate::townsign::add_box_oriented;
 
@@ -88,16 +89,27 @@ fn line(b: &mut Batch, ctx: &Ctx, f: &Face, p: &Place, v: f64, l: f64, side: f64
     f.text(b, right - 7.0 - far * 0.5, v, &d[..n], far + 2.0, CELL_H, col);
 }
 
-fn post(b: &mut Batch, obs: &mut Vec<Obstacle>, pal: &Pal, hn: &[f32; 121], x: f64, y: f64, ox: f64, oy: f64, r: f64, top: f64) {
+// False: it has been knocked down, and only a stub stands there.
+fn post(b: &mut Batch, ctx: &Ctx, obs: &mut Vec<Obstacle>, pal: &Pal, hn: &[f32; 121], x: f64, y: f64, ox: f64, oy: f64, r: f64, top: f64) -> bool {
     let g = surf(hn, x, y);
     b.mat = MAT_PLAIN;
+    if signfall::down(ctx, ox + x, oy + y) {
+        signfall::stub(b, x, y, g, r, pal.hex(0x7e848a));
+        return false;
+    }
     prism(b, x, y, g - 8.0, r, (top - g + 8.0).max(20.0), 6, true, pal.hex(0x7e848a));
-    obs.push(Obstacle::circle(KIND_POLE, ox + x, oy + y, 5.0, g - 2.0, top));
+    obs.push(signfall::gives(Obstacle::circle(KIND_POLE, ox + x, oy + y, 5.0, g - 2.0, top)));
+    true
 }
 
-fn signpost(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, s: &Sign, ox: f64, oy: f64) {
+fn signpost(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, stood: &mut Vec<Stood>, s: &Sign, ox: f64, oy: f64) {
     let (x, y) = (s.x - ox, s.y - oy);
     let g = surf(hn, x, y);
+    let first = b.colors.len();
+    if signfall::down(ctx, ox + x, oy + y) {
+        post(b, ctx, obs, pal, hn, x, y, ox, oy, POST_R, g);
+        return;
+    }
     let white = pal.hex(0xf3ebd6);
     let blue = pal.hex(0x1d4e89);
     let brown = pal.hex(0x6b4024);
@@ -139,11 +151,12 @@ fn signpost(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<
         }
         foot += h + PLATE_GAP;
     }
-    post(b, obs, pal, hn, x, y, ox, oy, POST_R, g + foot);
+    post(b, ctx, obs, pal, hn, x, y, ox, oy, POST_R, g + foot);
+    signfall::keep(stood, b, &[[ox + x, oy + y]], &[first, b.colors.len()]);
 }
 
 // "СТОЙ! ЗАПРЕТНАЯ ЗОНА", and for the station the trefoil over it.
-fn warning(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, s: &Sign, ox: f64, oy: f64) {
+fn warning(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, stood: &mut Vec<Stood>, s: &Sign, ox: f64, oy: f64) {
     const LOW: f64 = 46.0;
     const HIGH: f64 = 54.0;
     let (x, y) = (s.x - ox, s.y - oy);
@@ -156,9 +169,19 @@ fn warning(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, s
     let f = Face::of(mid, -s.dx, -s.dy);
     // (across the road: its posts stand at the two ends)
     let (rx, ry) = (-s.dy, s.dx);
-    for side in [-1.0, 1.0] {
+    let mut whole = true;
+    let mut marks = [b.colors.len(); 4];
+    let mut posts = [[0.0; 2]; 2];
+    for (k, side) in [-1.0, 1.0].iter().enumerate() {
         let at = side * WARN_HW * 0.66;
-        post(b, obs, pal, hn, x + rx * at + s.dx * 3.0, y + ry * at + s.dy * 3.0, ox, oy, 2.4, g + LOW + HIGH - 4.0);
+        let (px, py) = (x + rx * at + s.dx * 3.0, y + ry * at + s.dy * 3.0);
+        whole = post(b, ctx, obs, pal, hn, px, py, ox, oy, 2.4, g + LOW + HIGH - 4.0) && whole;
+        marks[k + 1] = b.colors.len();
+        posts[k] = [ox + px, oy + py];
+    }
+    if !whole {
+        signfall::keep(stood, b, &posts, &marks[..3]); // (the plate has gone with the first of them)
+        return;
     }
     b.mat = MAT_ENAMEL;
     add_box_oriented(b, mid, f.right, f.up, f.out, WARN_HW as f32 * SC, (HIGH * 0.5) as f32 * SC, THICK as f32 * SC, steel);
@@ -184,13 +207,20 @@ fn warning(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, s
         }
         disc(b, t.at(0.0, 0.0, THICK + 0.6), t.right, t.up, t.c, 4.0, ink);
     }
+    marks[3] = b.colors.len();
+    signfall::keep(stood, b, &posts, &marks);
 }
 
 // A low white post with a black band and the kilometre, on both faces.
-fn kilometre(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, s: &Sign, ox: f64, oy: f64) {
+fn kilometre(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, stood: &mut Vec<Stood>, s: &Sign, ox: f64, oy: f64) {
     let (x, y) = (s.x - ox, s.y - oy);
     let g = surf(hn, x, y);
     let white = pal.hex(0xf3ebd6);
+    let first = b.colors.len();
+    if signfall::down(ctx, s.x, s.y) {
+        signfall::stub(b, x, y, g, 5.0, white);
+        return;
+    }
     let ink = pal.hex(0x1c1e20);
     let mid = pt(x, g + 18.0, y);
     let f = Face::of(mid, -s.dx, -s.dy);
@@ -206,21 +236,22 @@ fn kilometre(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>,
         front.text(b, 0.0, 2.0, &d[..n], 2.0 * KM_HW - 5.0, 13.0, ink);
     }
     b.mat = MAT_PLAIN;
-    obs.push(Obstacle::circle(KIND_POLE, s.x, s.y, KM_HW * 0.7, g - 2.0, g + 40.0));
+    obs.push(signfall::gives(Obstacle::circle(KIND_POLE, s.x, s.y, KM_HW * 0.7, g - 2.0, g + 40.0)));
+    signfall::keep(stood, b, &[[s.x, s.y]], &[first, b.colors.len()]);
 }
 
-pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32) {
+pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, stood: &mut Vec<Stood>, cx: i32, cy: i32) {
     let (ox, oy) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
     for i in 0..ctx.signs.len() {
         let s = ctx.signs[i];
         if s.kind == POST {
-            signpost(b, ctx, pal, hn, obs, &s, ox, oy);
+            signpost(b, ctx, pal, hn, obs, stood, &s, ox, oy);
             keep.push([s.x, s.y, 1.0, 0.0, 30.0, 30.0]);
         } else if s.kind == WARN {
-            warning(b, pal, hn, obs, &s, ox, oy);
+            warning(b, ctx, pal, hn, obs, stood, &s, ox, oy);
             keep.push([s.x, s.y, -s.dy, s.dx, WARN_HW + 18.0, 28.0]);
         } else if s.kind == KM {
-            kilometre(b, pal, hn, obs, &s, ox, oy);
+            kilometre(b, ctx, pal, hn, obs, stood, &s, ox, oy);
             keep.push([s.x, s.y, -s.dy, s.dx, KM_HW + 14.0, 20.0]);
         }
     }

@@ -121,8 +121,7 @@ pub enum Told {
     Fall,
     Crash,
     Thud,  // a car hits a zombie
-    Crack, // and something of wood, or of metal, that cars knock down
-    Clang,
+    Breaks(u8), // and something that cars knock down, of this stuff (survival::breaking)
 }
 
 pub struct Once {
@@ -972,13 +971,7 @@ impl Once {
                 self.ring(game, if metal { "blow" } else { "door" }, if metal { "hit_car" } else { "struck" }, at, 7.0, 0.8);
             }
             EventKind::Chop => self.quiet.push((e.kind, "it breaks")),
-            EventKind::Breaks => {
-                if breaking::is_metal(e.amount as u8) {
-                    self.ring(game, "blow", "hit_car", chest, 10.0, 1.0);
-                } else {
-                    self.ring(game, "door", "broken", chest, 10.0, 1.0);
-                }
-            }
+            EventKind::Breaks | EventKind::Smash => self.breaks(game, e.amount as u8, chest),
             EventKind::Placed => {
                 let metal = e.amount == building::METAL as f64;
                 self.ring(game, if metal { "blow" } else { "door" }, if metal { "hit_car" } else { "struck" }, at, 4.0, 0.5);
@@ -1001,9 +994,6 @@ impl Once {
             }
             EventKind::CraftRefund => {
                 self.ring(game, "handling", "pick_up", at, 4.0, 0.6);
-            }
-            EventKind::Smash => {
-                self.ring(game, "door", "broken", chest, 12.0, 1.0);
             }
             EventKind::Stirs => {
                 // muffled by nothing: it is meant to be heard all over the house
@@ -1339,6 +1329,20 @@ impl Once {
         }
     }
 
+    // Something of this stuff breaks: leaves rustle, wire and signs clang and clatter down, wood cracks.
+    fn breaks(&mut self, game: &Game, stuff: u8, at: (f64, f64, f64)) {
+        if stuff == breaking::LEAVES {
+            self.ring(game, "timber", "leaves", at, 9.0, 1.0);
+        } else if breaking::is_metal(stuff) {
+            self.ring(game, "blow", "hit_car", at, 10.0, 1.0);
+            if stuff == breaking::MESH || stuff == breaking::POST {
+                self.ring(game, "bell", "clatter", at, 12.0, 1.0);
+            }
+        } else {
+            self.ring(game, "door", "broken", at, 11.0, 1.0);
+        }
+    }
+
     // What the server says is heard once in a shared world, at its place: another's bell, another who comes off his bicycle, another's
     // car that runs into something. The sounds are the ones that one's own make.
     pub fn told(&mut self, game: &Game, what: Told, at: [f64; 3]) {
@@ -1355,12 +1359,7 @@ impl Once {
             Told::Thud => {
                 self.ring(game, "blow", "hit_blunt", (at[0], at[1], at[2] + 30.0), 9.0, 1.0);
             }
-            Told::Crack => {
-                self.ring(game, "door", "broken", (at[0], at[1], at[2] + 20.0), 12.0, 1.0);
-            }
-            Told::Clang => {
-                self.ring(game, "blow", "hit_car", (at[0], at[1], at[2] + 20.0), 10.0, 1.0);
-            }
+            Told::Breaks(stuff) => self.breaks(game, stuff, (at[0], at[1], at[2] + 20.0)),
         }
     }
 

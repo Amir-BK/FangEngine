@@ -24,6 +24,8 @@ pub const KIND_CAMP: u8 = 11; // a crate, a barrel or a workbench that was craft
 pub const KIND_LOG: u8 = 12; // a length of a felled tree that lies (logwalk.rs), for vehicles and the falling; walkers and sight ask the logs themselves
 
 pub const WIRE: f64 = 2.0;
+pub const SIGN: f64 = 3.0;
+pub const TABLE: f64 = 4.0;
 
 pub const RIDGE_NONE: u8 = 0; // a flat roof: a slab `rise` above the walls
 pub const RIDGE_U: u8 = 1; // the ridge runs along u: the roof falls away with |v|
@@ -58,7 +60,7 @@ pub struct Obstacle {
     // A tree an edit file placed: 1 + its variant (worldgen::edits::TREE_*) and its size, for who makes its shape again
     // (groundcover.rs). `grown` is 0 for everything else.
     pub grown: u8,
-    pub size: f64, // (WIRE: a length of an airfield's fence)
+    pub size: f64, // (WIRE: a length of an airfield's fence; SIGN: a sign, or one of its posts; TABLE: a garden table with its chairs)
     pub prop: bool, // one of the towns' things (townprops.rs): an edit takes it away, so a car may knock it down
 }
 

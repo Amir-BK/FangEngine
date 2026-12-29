@@ -56,6 +56,7 @@ pub mod convoy; // and the vehicles they sit in
 pub mod stage; // a scene: units, orders and a cinematic camera (docs/design/scenes.md)
 pub mod stagefile;
 pub mod stagepath;
+pub mod tumble; // one stiff thing that flies and comes to rest
 pub mod settle; // letters that stand or fall on uneven ground
 pub mod cloth; // XPBD vertex cloth simulation for long coat hems
 pub mod cyrillic;
@@ -258,6 +259,7 @@ pub mod motion;
 pub mod lying; // the figure flat on the ground
 pub mod town;
 pub mod townprops;
+pub mod signfall; // a road sign that is knocked over: what a chunk keeps of it
 pub mod townsign;
 mod roadsigns;
 pub mod traffic;
