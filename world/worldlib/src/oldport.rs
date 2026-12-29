@@ -98,7 +98,7 @@ pub fn lift_truck(b: &mut Batch, pal: &Pal, h: &Here, paint: Color, worn: Worn, 
     }
     h.block(b, 30.0, 31.2, -15.6, 15.6, 78.0, 84.0, iron);
     h.block(b, 30.0, 31.2, -15.6, 15.6, 6.0, 13.0, iron);
-    h.block(b, 32.2, 34.6, -11.8, 11.8, 107.6, 112.0, steel.scaled(0.75));
+    h.block(b, 32.0, 34.5, -11.5, 11.5, 107.6, 112.4, steel.scaled(0.75));
     h.lathe(b, 33.0, 0.0, &[(2.7, 4.0), (2.7, 58.0), (1.4, 58.6), (1.4, 107.8)], 7, steel);
     // the carriage and the forks
     for z in [57.0, 68.0] {

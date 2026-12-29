@@ -4,6 +4,7 @@
 //   propview where           prints views of the towns' props in the island, for tools/room-sheet.sh
 //   propview solids          prints what stops people and cars at the port, the landings and in some towns: a prop drawn anew must not change it (the
 //                            same of the commit before, and diff)
+//   propview near X Y        the towns' props within 160 units of a place, with their numbers
 //   propview list            only prints the names and the triangles of each
 // A prop here is what stands, lies or hangs in the world and is no building, vehicle, person, tree or weapon in a hand. What is drawn by a
 // function of its own is asked for by itself; the set pieces of the port, the landing, the fishermen's place and the airfields are cut
@@ -534,6 +535,29 @@ fn places() {
     }
 }
 
+// The towns' props round a place.
+fn near(x: f64, y: f64) {
+    let mut g = Game::with_options(6, true, true, true);
+    g.set_island(worldgen::island::DEFAULT_RADIUS);
+    g.set_sea(true);
+    g.set_roads(true);
+    g.world.set_rich(true);
+    let seed = g.world.seed.clone();
+    let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+    for n in 0..9 {
+        let mut list = Vec::new();
+        let ctx = Ctx::new(&seed, &mut g.world.cache, cx + n % 3 - 1, cy + n / 3 - 1);
+        town::list_props(&ctx, cx + n % 3 - 1, cy + n / 3 - 1, &mut list);
+        for p in list.iter() {
+            let (dx, dy) = (x - p.x, y - p.y);
+            let (u, v) = (dx * p.ux + dy * p.uy, dy * p.ux - dx * p.uy);
+            if u.abs() < p.len * 0.5 + 160.0 && v.abs() < p.wid * 0.5 + 160.0 {
+                println!("kind {} tint {} at {:.2} {:.2} along {:.4} {:.4}, {:.2} by {:.2}; the place lies {:.2} along and {:.2} across", p.kind, p.tint, p.x, p.y, p.ux, p.uy, p.len, p.wid, u, v);
+            }
+        }
+    }
+}
+
 // What stops people and cars at the port, the ferry's landings, the fishermen's place, and in towns and farms about the middle, a line each.
 fn solids() {
     let mut g = Game::with_options(6, true, true, true);
@@ -589,6 +613,10 @@ fn main() {
     plants(&mut book, &pal);
     pieces(&mut book);
     things(&mut book);
+    if args.len() > 3 && args[1] == "near" {
+        near(args[2].parse().unwrap_or(0.0), args[3].parse().unwrap_or(0.0));
+        return;
+    }
     if args.len() > 1 && args[1] == "solids" {
         solids();
         return;

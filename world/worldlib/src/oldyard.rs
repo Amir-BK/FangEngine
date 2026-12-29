@@ -65,7 +65,7 @@ pub fn lamp(b: &mut Batch, pal: &Pal, h: &Here, high: f64, out: f64, glow: bool)
     let k = high - 164.0;
     b.mat = MAT_ENAMEL;
     h.lathe(b, 0.0, 0.0, &[(5.2, -4.0), (5.0, 2.0), (4.4, 24.0), (3.1, 27.0), (2.0, 146.0 + k)], 6, paint);
-    h.block(b, 3.6, 4.7, -1.9, 1.9, 6.0, 17.0, pal.hex(0x4c4740));
+    h.block(b, 3.6, 4.55, -1.75, 1.75, 6.0, 17.0, pal.hex(0x4c4740));
     let at = |u: f64, z: f64| h.at(u, 0.0, z + k);
     let (end, bow) = (out - 9.0, out * 0.26);
     tube(b, &[at(0.0, 143.0), at(1.0, 151.0), at(bow, 157.5), at(bow * 2.0, 159.6), at(end, 159.0)], &[1.9, 1.8, 1.6, 1.5, 1.4], 5, paint);
@@ -181,17 +181,18 @@ pub fn fence(b: &mut Batch, pal: &Pal, h: &Here, half: f64, rise: f64, what: u8,
     let ground = |a: f64| rise * (a + half) / (2.0 * half);
     let high = if what == LATHS { 33.0 } else if what == RAILS { 30.0 } else { 44.0 };
     b.mat = MAT_WOOD;
+    // (posts all of one shade: two runs may share one)
     for e in 0..2 {
         if e == 1 && !last {
             continue;
         }
-        let a = if e == 0 { 2.6 - half } else { half - 2.6 };
+        let a = if e == 0 { 3.5 - half } else { half - 3.5 }; // (its side farther in than the first board leans)
         let g = ground(a);
         if what == RAILS {
             // a round post, cut at a slant
-            h.lathe(b, a, 0.0, &[(2.5 - thin, g - 3.0), (2.3 - thin, g + high + 1.6)], 6, shade(old, seed, 70 + e));
+            h.lathe(b, a, 0.0, &[(3.0 - thin, g - 3.0), (2.8 - thin, g + high + 1.6)], 6, old);
         } else {
-            h.stump(b, a - 2.2 + thin, a + 2.2 - thin, thin - 2.0, 2.0 - thin, g - 3.0, g + high + 1.0 - thin, shade(old, seed, 70 + e));
+            h.stump(b, a - 2.2 + thin, a + 2.2 - thin, thin - 2.0, 2.0 - thin, g - 3.0, g + high + 1.0 - thin, old);
         }
     }
     b.grain = h.grain();
@@ -201,7 +202,7 @@ pub fn fence(b: &mut Batch, pal: &Pal, h: &Here, half: f64, rise: f64, what: u8,
             let z = if r == 0 { 12.0 } else { 24.5 };
             let down = roll(seed, r, 385) < 0.025;
             let (z0, z1) = (z + ground(-half), if down { 1.6 } else { z + 1.6 * (roll(seed, r, 386) - 0.5) } + ground(half));
-            tube(b, &[h.at(-half, 0.6, z0), h.at(half, if down { 5.0 } else { -0.4 }, z1)], &[1.9, 1.5], 5, shade(old, seed, r));
+            tube(b, &[h.at(-half, 0.6, z0), h.at(half, if down { 5.0 + 4.6 * r as f64 } else { -0.4 }, z1)], &[1.9, 1.5], 5, shade(old, seed, r));
         }
         b.grain = GRAIN_NONE;
         b.mat = MAT_PLAIN;
@@ -225,13 +226,16 @@ pub fn fence(b: &mut Batch, pal: &Pal, h: &Here, half: f64, rise: f64, what: u8,
         let g = ground(a);
         let top = high - 2.0 * roll(seed, i, 388) - if what == LATHS { 0.0 } else { 0.6 };
         // (one that hangs by a nail)
-        let hangs = roll(seed, i, 389) < 0.05;
-        let lean = if hangs { 3.4 } else { 0.8 * (roll(seed, i, 390) - 0.5) };
+        let ends = i == 0 || i == n - 1;
+        let hangs = !ends && roll(seed, i, 389) < 0.05;
+        let lean = if ends { 0.0 } else if hangs { 3.4 } else { 0.8 * (roll(seed, i, 390) - 0.5) };
         // (that one before the next board, not in it)
-        let off = if hangs { 1.0 } else { 0.0 };
+        let off = if hangs { 1.0 } else if i == 0 { -0.05 } else { 0.0 }; // (and the first a hair off the last of the run before, should they meet)
         let (f0, f1) = (-0.2 - thin - off, thin * 0.4 - 1.5 - off);
         let low = 1.6 + 1.6 * roll(seed, i, 391);
-        let ring = |w: f64| vec![h.at(a - wide, w, g + low), h.at(a + wide, w, g + low), h.at(a + wide + lean, w, g + top - if what == LATHS { 3.4 } else { 0.8 * roll(seed, i, 392) }), h.at(a + lean, w, g + top), h.at(a - wide + lean, w, g + top - if what == LATHS { 3.4 } else { 0.4 })];
+        // (the first and the last end short of the corner, where the next fence has its faces)
+        let (l, r) = ((a - wide).max(1.0 - half), (a + wide).min(half - 1.0));
+        let ring = |w: f64| vec![h.at(l, w, g + low), h.at(r, w, g + low), h.at(r + lean, w, g + top - if what == LATHS { 3.4 } else { 0.8 * roll(seed, i, 392) }), h.at(a + lean, w, g + top), h.at(l + lean, w, g + top - if what == LATHS { 3.4 } else { 0.4 })];
         shell(b, &vec![ring(f0), ring(f1)], true, true, shade(paint, seed, i));
     }
     b.mat = MAT_PLAIN;

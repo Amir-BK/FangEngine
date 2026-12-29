@@ -273,7 +273,9 @@ fn boxes(k: &mut Kit) {
                 // (each a little beside the one under it)
                 k.worn(MAT_PLAIN, MAT_CONCRETE, z - 20.0);
                 let worn = (k.p.b.mat, k.p.b.grain);
-                let q = k.here(a, o, z + l as f64 * 11.0).moved((l * 7 % 3) as f64 - 1.0, (l * 5 % 3) as f64 - 1.0, 0.0, 0.03 * ((l + n as i32) % 3 - 1) as f64);
+                // (the fourth stack would stand in the first: turned, and a little away)
+                let (away, turn) = if n == 3 { (9.0, 1.5707963) } else { (0.0, 0.0) };
+                let q = k.here(a + away, o, z + l as f64 * 11.0).moved(0.0, 0.0, 0.0, turn).moved((l * 7 % 3) as f64 - 1.0, (l * 5 % 3) as f64 - 1.0, 0.0, 0.03 * ((l + n as i32) % 3 - 1) as f64);
                 oldport::fish_box(k.p.b, &q, blue.scaled(0.94 + 0.04 * ((l * 2 + n as i32) % 4) as f32), worn, l == high - 1);
                 continue;
             }
