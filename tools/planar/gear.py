@@ -155,6 +155,31 @@ def boonie(her):
     hload(F,[[p+d for p in mid],[p+d for p in out]],'hat',.62,c=-up,w=B.w_brim_swing)
     hload(F,[out,[p+d for p in out]],'hattrim',.9,w=B.w_brim_swing)
     return F
+def helmet(her):
+    """crisp planar tactical helmet with brow rim and chinstrap"""
+    F=Fig(.955 if her else 1.); g=on_head(F,CROWN,1.05,tilt=.06,lift=.20); A=np.arange(12)*30.
+    low=lambda a:14.0+2.8*max(np.cos(np.radians(a)),0)-1.4*max(-np.cos(np.radians(a)),0)
+    hload(F,[[g(a,max(y,low(a)) if i else low(a),0.) for a in A] for i,y in enumerate((13.6,17.4,20.4,23.2,25.2,26.1))],'hat',lambda i,k:1.+.035*((k%2)*2-1))
+    F.add('hat',[g(a,26.1)*F.hs+HEAD for a in A],V3(0,1,0),w_head,1.05)
+    hload(F,[[g(a,low(a),-0.35) for a in A],[g(a,low(a)-.25,.8) for a in A],[g(a,low(a)+.65,.8) for a in A],[g(a,low(a)+.85,0.) for a in A]],'hattrim',c=V3(0,15,-1))
+    for s in (1,-1):
+        P=[V3(s*9.2,13.6,1.6),V3(s*8.5,6.2,1.6),V3(s*6.2,-.6,4.6),V3(s*1.,-3.4,8.6)]
+        strip(F,[p*F.hs+HEAD for p in P],1.0,.25,'strap',lambda p:V3(p[0],(p[1]-150)*.3,3),w=w_head)
+    return F
+def bandana(her):
+    """knotted forehead bandana with two short dynamic knot tails behind the head"""
+    F=Fig(.955 if her else 1.); g=on_head(F,CROWN,.05,tilt=.04); A=np.arange(16)*22.5
+    hload(F,[[g(a,y,o) for a in A] for y,o in ((15.6,.05),(15.8,.55),(18.2,.55),(18.4,.1))],'hat',lambda i,k:(.86,1.04,1.10)[i]*(1.03 if k%2 else .96),c=V3(0,17,-1))
+    # folded knot at the back of the head
+    kc=V3(0,15.8,-11.2)*F.hs+HEAD
+    F.slab([kc+V3(-2.0,-1.2,-.2),kc+V3(2.0,-1.2,-.2),kc+V3(2.0,1.2,-.2),kc+V3(-2.0,1.2,-.2)],1.4,V3(0,0,-1),'hattrim',w_head,1.05,.25)
+    # two trailing tails weighted to HairBack0..1 so they gently sway with the hair solver
+    for s,dx,dy in ((1,3.4,-10.2),(-1,-3.0,-8.6)):
+        a=V3(s*1.2,15.2,-11.8)*F.hs+HEAD
+        b=V3(s*dx,15.2+dy,-14.6)*F.hs+HEAD
+        x=V3(1.15,0,0)
+        F.both('hattrim',[a-x*.7,a+x*.7,b+x*1.05,b-x*1.05],V3(s*.2,0,-1),B.w_back_hair,1.02)
+    return F
 def tucked(name,V,hs):
     """a cut with a hat on: what would come through the crown is pressed flat, what is wholly under it is left out"""
     G=B.cut('short' if name=='short' else name,V,hs); F=Fig(hs); f=shell(CROWN,.92); c=V3(0,14,-1.)
@@ -171,4 +196,4 @@ def tucked(name,V,hs):
             o.append(a*hs+HEAD)
         F.t.append('base'); F.f.append((mat,tone,o,w,bl,di))
     return F
-PACKS=dict(DAYPACK=daypack,FIELD=field,HIKING=hiking,TACTICAL=tactical); HATS=dict(CAP=cap,BEANIE=beanie,BOONIE=boonie)
+PACKS=dict(DAYPACK=daypack,FIELD=field,HIKING=hiking,TACTICAL=tactical); HATS=dict(CAP=cap,BEANIE=beanie,BOONIE=boonie,HELMET=helmet,BANDANA=bandana)

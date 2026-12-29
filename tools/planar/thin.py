@@ -59,14 +59,15 @@ def thin(F,want,care=lambda p,mat:1.,joint=.5,keep=lambda p:False,stain=.5):
     for t,d in zip(T,dead):
         if not d: G.f.append((t[1],t[2],[P[j] for j in t[0]],[W[j] for j in t[0]],[x[0] for x in t[3]],[x[1] for x in t[3]]))
     G.t=['base']*len(G.f); return G
-def near(F,want=2400):
+def near(F,want=2650):
     # the face stays as it is cut; boots, undersides and what lies behind other cloth give first
-    return thin(F,want,lambda p,m:4. if p[1]>144 else .35 if p[1]<14 else .6 if m in ('dark','lace','sole') else 1.,.5,lambda p:142<p[1]<160 and p[2]>7.4 and abs(p[0])<7,.3)
-def far(F,want=800):
-    a,b=getattr(F,'locks',(0,0)); G=B.Fig(F.hs); G.f=[f for i,f in enumerate(F.f) if not a<=i<b and f[0]!='lace' and not (f[0]=='white' and f[2][0][1]<150)]   # no laces, no teeth
+    return thin(F,want,lambda p,m:4. if p[1]>144 else 1.8 if m.startswith('opt_') else .35 if p[1]<14 else .6 if m in ('dark','lace','sole') else 1.,.5,lambda p:142<p[1]<160 and p[2]>7.4 and abs(p[0])<7,.3)
+def far(F,want=850):
+    a,b=getattr(F,'locks',(0,0)); lmat=F.f[a][0] if b and a<len(F.f) else 'hair'
+    G=B.Fig(F.hs); G.f=[f for i,f in enumerate(F.f) if not a<=i<b and f[0] not in ('lace','opt_glass','opt_face') and not (f[0]=='white' and f[2][0][1]<150)]   # no laces, no teeth, no tiny face accessories
     X=B.Fig(F.hs)
     if b:   # long hair: thin locks would go first, so a curtain hangs in their place
         R=[[np.array((s*x,y,z))*F.hs+B.HEAD for s,x,z in ((1,x1,z1),(1,x1+.6,-1.),(1,6.4,-9.),(-1,6.4,-9.),(-1,x1+.6,-1.),(-1,x1,z1))] for y,x1,z1 in ((15.,8.2,3.6),(2.,9.4,4.6),(-9.,9.8,3.4))]
         for i in range(2):
-            for k in range(5): q=[R[i][k],R[i][k+1],R[i+1][k+1]-np.array((0,(k%2)*3.5*i,0)),R[i+1][k]-np.array((0,((k+1)%2)*3.5*i,0))]; X.both('hair',q,sum(q)/4-np.array((0,sum(q)[1]/4,-1.)),B.w_dead_long,1.,.7)
-    n=sum(len(f[2])-2 for f in X.f); G=thin(G,want-n,lambda p,m:7. if m=='hair' else 3. if m in ('dark','white') and p[1]>144 else 2.2 if p[1]>140 else .8 if p[1]<14 else 3. if abs(p[0])>66 else .3 if m in ('dark','metal') else 1.,.25,stain=.35); G.f+=X.f; G.t=['base']*len(G.f); return G
+            for k in range(5): q=[R[i][k],R[i][k+1],R[i+1][k+1]-np.array((0,(k%2)*3.5*i,0)),R[i+1][k]-np.array((0,((k+1)%2)*3.5*i,0))]; X.both(lmat,q,sum(q)/4-np.array((0,sum(q)[1]/4,-1.)),B.w_dead_long,1.,.7)
+    n=sum(len(f[2])-2 for f in X.f); G=thin(G,want-n,lambda p,m:7. if m in ('hair','opt_hair') else 3. if m in ('opt_hat','opt_pack','opt_vest') else 3. if m in ('dark','white') and p[1]>144 else 2.2 if p[1]>140 else .8 if p[1]<14 else 3. if abs(p[0])>66 else .3 if m in ('dark','metal') else 1.,.25,stain=.35); G.f+=X.f; G.t=['base']*len(G.f); return G
