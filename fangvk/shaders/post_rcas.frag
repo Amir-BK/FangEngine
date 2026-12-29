@@ -1,7 +1,8 @@
 #version 450
 // After post_easu.frag: sharpens the picture as far as its neighbours leave room for: RCAS of AMD FidelityFX Super Resolution 1.0.
 // Adapted from ffx-fsr/ffx_fsr1.h (FsrRcasF) of https://github.com/GPUOpen-Effects/FidelityFX-FSR at a21ffb8, Copyright (c) 2021 Advanced
-// Micro Devices, Inc., MIT (THIRD-PARTY-NOTICES.md). Modified: plain GLSL, exact divisions, always with its restraint on what looks like noise.
+// Micro Devices, Inc., MIT (THIRD-PARTY-NOTICES.md). Modified: plain GLSL, exact divisions, always with its restraint on what looks like noise, and
+// with one more: faint differences are left as they are.
 layout(set = 0, binding = 0) uniform sampler2D u_picture;
 
 layout(push_constant) uniform Post {
@@ -40,6 +41,7 @@ void main() {
     vec3 up = (1.0 - max(high, e)) / min(4.0 * low - 4.0, vec3(-1.0e-5));
     vec3 lobes = max(-down, up);
     float lobe = max(-0.1875, min(max(max(lobes.r, lobes.g), lobes.b), 0.0)) * pc.v.z;
-    lobe *= 1.0 - 0.5 * noise;
+    // (and not where hardly anything differs: the grain of bark, a road or the sky would come out as speckles)
+    lobe *= (1.0 - 0.5 * noise) * clamp((range - 0.02) * 10.0, 0.0, 1.0);
     out_color = vec4((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);
 }
