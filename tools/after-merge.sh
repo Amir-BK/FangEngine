@@ -45,8 +45,9 @@ round() {  # one pass over all that is queued, on the newest master
     bash "$WT/tools/wsl.sh" tools/build-server.sh > "$D/build.log" 2>&1 || { say "FAIL the build of the server, see build/after-merge/build.log"; return; }
   fi
   for s in $todo; do
-    if bash "$WT/tools/check-all.sh" --only "$s"; then say "PASS $s"
-    elif bash "$WT/tools/check-all.sh" --only "$s"; then say "PASS $s (the second time: flaky)"
+    if bash "$WT/tools/check-all.sh" --only "$s"; then say "PASS $s"; continue; fi
+    cp "$WT/build/check-all.log" "$D/$s-first.log"
+    if bash "$WT/tools/check-all.sh" --only "$s"; then say "PASS $s (the second time: flaky, see build/after-merge/$s-first.log)"
     else cp "$WT/build/check-all.log" "$D/$s.log"; say "FAIL $s twice, see build/after-merge/$s.log; last merge: $(git log -1 --format=%s "$commit" | cut -c1-80)"; fi
   done
   for s in world survivalcheck; do
