@@ -205,6 +205,10 @@ fn main() {
 
     if island {
         places = vec![("meadow", 65200.0, 70500.0), ("wood's edge", 60000.0, 40000.0), ("hillside", -90000.0, 60000.0), ("lowland", 0.0, -60000.0)];
+        if let Some(park) = world.cache.laid(&seed).and_then(|n| n.places.park.as_ref()) {
+            let (x, y) = park.at.at(5000.0, 0.0);
+            places.push(("statue's park", x, y)); // (its trees are planted: statuepark_trees.rs)
+        }
     }
     for organic in [false, true] {
         if island && !organic {
