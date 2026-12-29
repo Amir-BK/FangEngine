@@ -1,7 +1,7 @@
 // powerline - the grid as one sees and hits it (docs/design/power.md): lattice pylons, the gantry and the transformers of a yard, concrete
 // poles and the transformer on the last of them before a village. worldgen's power.rs says where everything stands and where every wire is
 // held; the wires themselves are drawn elsewhere (worldvk's wires.rs). Here are the insulators, whose lower ends are exactly where the wires
-// start, and what hangs from them: jumpers, the busbars of a yard, a stub where a wire has parted.
+// start, and what hangs from them: jumpers and the busbars of a yard. (What is left of a parted wire hangs in the wires' own pass.)
 //
 // A pylon or a pole is drawn by the chunk its foot is in, everything in a yard by the chunk its own middle is in, and both stop walkers,
 // cars, shots and aircraft in every chunk they reach into. From beyond the chunks (worldvk's landmarks.rs) it is the same shapes without
@@ -976,34 +976,6 @@ impl Ink<'_> {
         }
     }
 
-    // A stub of wire at a stand's end of a wire that has parted.
-    fn stubs(&mut self, power: &Power, i: usize) {
-        if self.level != NEAR || !self.mine(power.stands[i].x, power.stands[i].y) {
-            return;
-        }
-        for span in power.spans.iter() {
-            if span.parted == 0 || (span.a as usize != i && span.b as usize != i) {
-                continue;
-            }
-            for w in 0..power.wires(span) {
-                if span.parted & (1u8 << w) == 0 {
-                    continue;
-                }
-                let (p, q) = power.ends(span, w);
-                let (from, to) = if span.a as usize == i { (p, q) } else { (q, p) };
-                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-                let l = (dx * dx + dy * dy).sqrt().max(1.0);
-                let (dx, dy) = (dx / l, dy / l);
-                let col = self.hex(CABLE);
-                let knee = [from[0] + dx * 14.0, from[1] + dy * 14.0, from[2] - 22.0];
-                let end = [knee[0] + dx * 3.0, knee[1] + dy * 3.0, knee[2] - 34.0 - 7.0 * w as f64];
-                let (a, b, c) = (self.v(from), self.v(knee), self.v(end));
-                self.rod(a, b, 1.2, col);
-                self.rod(b, c, 1.2, col);
-            }
-        }
-    }
-
     fn stand(&mut self, s: &Stand, holds: &Vec<(f64, f64)>) {
         self.b.mat = MAT_PLAIN;
         if s.kind == PYLON || s.kind == ANGLE {
@@ -1423,7 +1395,6 @@ pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, hn:
         }
         let holds = if s.kind == PYLON || s.kind == POLE { Vec::new() } else { neighbours(power, i) };
         ink.stand(s, &holds);
-        ink.stubs(power, i);
     }
     ink.b.mat = MAT_PLAIN;
 }
