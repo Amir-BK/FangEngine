@@ -1,10 +1,9 @@
 // menu - Vulkan launcher and in-game pause/settings menu for worldvk.
-// Supports both keyboard (Up/Down/Left/Right/Tab/Enter/Space/Esc) and mouse (hover, click, slider drag).
-// Uses one Layout computed from frame (width, height) for both hit-testing and drawing.
-// Draws cleanly on both look mode (hud_panel/hud_label) and plain mode (hud_rect/hud_text).
+// A dark column on the left holds what there is to choose: in the launcher the ways to play, in a game to go on, and the pages of settings, whose rows stand
+// in a second column beside it. The chosen row is turned round, dark on white (ink.rs). By keyboard (arrows, Tab for the other column, Enter, Esc) and
+// mouse (click, a slider drags). One Layout for where a click is and what is drawn; with and without the look.
 
 use fang::color::Color;
-use fang::font;
 use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_ESCAPE, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_TAB, KEY_UP};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
@@ -12,6 +11,7 @@ use netplay::probe::{Found, Probe, Sign};
 use survival::mode;
 use worldlib::people::{self, Outfit};
 
+use crate::ink::{self, DIM, GREY, PLATE, RED, SOFT, WHITE};
 use crate::invpics::Portrait;
 use crate::online::{self, NAME_MOST, SERVER_MOST, WORD_MOST};
 use crate::settings::{GameMode, Settings, TIME_PRESETS};
@@ -34,7 +34,8 @@ pub enum MenuAction {
 
 #[derive(Clone, Copy, PartialEq)]
 enum RowId {
-    Mode,
+    ModeAt(u8), // a way to play, by its place in WAYS
+    Page(u8),   // a page of settings, by its place in PAGES
     Resolution,
     Fullscreen,
     VSync,
@@ -53,8 +54,9 @@ enum RowId {
     Markers,
     Dash,
     DebugHud,
-    BtnLaunch,
     BtnResume,
+    BtnSettings,
+    BtnBack, // from the launcher's settings
     BtnSave,
     BtnReset,
     BtnCharacter,
@@ -72,7 +74,6 @@ enum RowId {
     CharBody,
     BtnRandomChar,
     BtnCharBack,
-    BtnServers,
     ServerAt(u8), // a row of the list of servers
     BtnJoin,
     BtnServersBack,
@@ -96,109 +97,77 @@ impl Rect {
     }
 }
 
-const BACKDROP: Color = Color { r: 8, g: 11, b: 16 };
-const PANEL_BG: Color = Color { r: 16, g: 21, b: 29 };
-const PANEL_BORDER: Color = Color { r: 58, g: 72, b: 92 };
-const HEADER_BG: Color = Color { r: 22, g: 30, b: 42 };
-const TAB_IDLE: Color = Color { r: 24, g: 32, b: 44 };
-const TAB_ACTIVE: Color = Color { r: 56, g: 108, b: 168 };
-const ROW_SEL: Color = Color { r: 36, g: 52, b: 74 };
-const ROW_IDLE: Color = Color { r: 20, g: 26, b: 36 };
-const BTN_PRIMARY: Color = Color { r: 46, g: 116, b: 178 };
-const BTN_PRIMARY_SEL: Color = Color { r: 66, g: 142, b: 210 };
-const BTN_DANGER: Color = Color { r: 110, g: 46, b: 44 };
-const BTN_DANGER_SEL: Color = Color { r: 152, g: 60, b: 56 };
-const TRACK_BG: Color = Color { r: 12, g: 16, b: 22 };
-const TRACK_FILL: Color = Color { r: 78, g: 156, b: 224 };
-const TEXT_WHITE: Color = Color { r: 240, g: 244, b: 248 };
-const TEXT_GREY: Color = Color { r: 166, g: 178, b: 194 };
-const TEXT_DIM: Color = Color { r: 118, g: 132, b: 150 };
-const TEXT_ACCENT: Color = Color { r: 130, g: 196, b: 255 };
-const TEXT_GOOD: Color = Color { r: 122, g: 222, b: 148 };
+const GROUND: Color = Color { r: 40, g: 44, b: 49 }; // behind the launcher's figure
 
-const LAUNCHER_PLAY: [RowId; 7] = [
-    RowId::Mode,
+const WAYS: [GameMode; 10] = [
+    GameMode::Survival,
+    GameMode::Hardcore,
+    GameMode::Royale,
+    GameMode::ZombieRoyale,
+    GameMode::Online,
+    GameMode::Flight,
+    GameMode::Airlift,
+    GameMode::Sandbox,
+    GameMode::Onslaught,
+    GameMode::TestMap,
+];
+
+const PAGES: [&str; 4] = ["Graphics", "Sound and screen", "Game", "Keys"];
+const KEYS_PAGE: usize = 3;
+
+const GRAPHICS: [RowId; 11] = [
     RowId::Resolution,
     RowId::Fullscreen,
+    RowId::VSync,
+    RowId::Msaa,
+    RowId::ViewDistance,
+    RowId::Clouds,
+    RowId::Ao,
+    RowId::Bloom,
+    RowId::Grade,
+    RowId::BtnSave,
+    RowId::BtnReset,
+];
+
+const SOUND: [RowId; 8] = [
+    RowId::Sound,
     RowId::Volume,
+    RowId::Sensitivity,
+    RowId::Dash,
+    RowId::DebugHud,
+    RowId::Markers,
+    RowId::BtnSave,
+    RowId::BtnReset,
+];
+
+const GAME: [RowId; 5] = [
     RowId::TimePreset,
-    RowId::BtnLaunch,
-    RowId::BtnQuit,
-];
-
-// playing with others: the server, and the password for it, are on a page of their own
-const LAUNCHER_ONLINE: [RowId; 7] = [
-    RowId::Mode,
-    RowId::Name,
-    RowId::Resolution,
-    RowId::Fullscreen,
-    RowId::Volume,
-    RowId::BtnServers,
-    RowId::BtnQuit,
-];
-
-const LAUNCHER_GFX: [RowId; 9] = [
-    RowId::Resolution,
-    RowId::Fullscreen,
-    RowId::VSync,
-    RowId::Msaa,
-    RowId::ViewDistance,
-    RowId::Clouds,
-    RowId::Ao,
-    RowId::Bloom,
-    RowId::Grade,
-];
-
-const LAUNCHER_AUDIO: [RowId; 11] = [
-    RowId::Sound,
-    RowId::Volume,
-    RowId::Sensitivity,
-    RowId::Dash,
-    RowId::DebugHud,
     RowId::Ballistics,
     RowId::Blueprints,
-    RowId::Markers,
     RowId::BtnSave,
     RowId::BtnReset,
-    RowId::BtnCharacter,
 ];
 
-const PAUSE_MAIN: [RowId; 9] = [
-    RowId::BtnResume,
-    RowId::Resolution,
-    RowId::Fullscreen,
-    RowId::VSync,
-    RowId::Volume,
-    RowId::Sensitivity,
-    RowId::ViewDistance,
-    RowId::BtnToLauncher,
-    RowId::BtnQuit,
-];
-
-const PAUSE_GFX: [RowId; 9] = [
-    RowId::Resolution,
-    RowId::Fullscreen,
-    RowId::VSync,
-    RowId::ViewDistance,
-    RowId::Ao,
-    RowId::Bloom,
-    RowId::Grade,
-    RowId::Msaa,
-    RowId::Clouds,
-];
-
-const PAUSE_AUDIO: [RowId; 11] = [
-    RowId::Sound,
-    RowId::Volume,
-    RowId::Sensitivity,
-    RowId::Dash,
-    RowId::DebugHud,
-    RowId::Ballistics,
-    RowId::Blueprints,
-    RowId::Markers,
-    RowId::BtnSave,
-    RowId::BtnReset,
-    RowId::BtnCharacter,
+// What the page of keys tells, on foot in survival (world/GUIDE.md).
+const KEYS: [(&str, &str); 18] = [
+    ("W A S D", "Move"),
+    ("Shift", "Sprint"),
+    ("Space", "Jump, climb over"),
+    ("C, Z", "Crouch, lie down"),
+    ("Left click", "Attack"),
+    ("Right click", "Aim"),
+    ("R", "Reload"),
+    ("G", "Throw"),
+    ("V", "Shove"),
+    ("E", "Use, take"),
+    ("F", "Get in, get out"),
+    ("T, B", "Build, bar a door"),
+    ("I", "Bag"),
+    ("Q", "Torch"),
+    ("1 to 9", "What is on the bar"),
+    ("M", "Map"),
+    ("Alt", "Look round"),
+    ("F8", "Report a fault"),
 ];
 
 const CHAR_ROWS: [RowId; 12] = [
@@ -216,32 +185,18 @@ const CHAR_ROWS: [RowId; 12] = [
     RowId::BtnCharBack,
 ];
 
-fn rows_for(kind: MenuKind, tab: usize, mode: GameMode) -> &'static [RowId] {
-    match kind {
-        MenuKind::Launcher => match tab {
-            0 if mode == GameMode::Online => &LAUNCHER_ONLINE,
-            0 => &LAUNCHER_PLAY,
-            1 => &LAUNCHER_GFX,
-            _ => &LAUNCHER_AUDIO,
-        },
-        MenuKind::Pause => match tab {
-            0 => &PAUSE_MAIN,
-            1 => &PAUSE_GFX,
-            _ => &PAUSE_AUDIO,
-        },
-    }
-}
-
-fn tab_names(kind: MenuKind) -> [&'static str; 3] {
-    match kind {
-        MenuKind::Launcher => ["PLAY", "GRAPHICS", "AUDIO & HUD"],
-        MenuKind::Pause => ["MENU", "GRAPHICS", "AUDIO & HUD"],
-    }
-}
-
 fn is_button(id: RowId) -> bool {
     match id {
-        RowId::BtnLaunch | RowId::BtnResume | RowId::BtnSave | RowId::BtnReset | RowId::BtnCharacter | RowId::BtnToLauncher | RowId::BtnQuit | RowId::BtnRandomChar | RowId::BtnCharBack | RowId::BtnServers | RowId::BtnJoin | RowId::BtnServersBack => true,
+        RowId::ModeAt(_) | RowId::Page(_) | RowId::BtnResume | RowId::BtnSettings | RowId::BtnBack | RowId::BtnSave | RowId::BtnReset | RowId::BtnCharacter | RowId::BtnToLauncher | RowId::BtnQuit | RowId::BtnRandomChar | RowId::BtnCharBack | RowId::BtnJoin | RowId::BtnServersBack => true,
+        _ => false,
+    }
+}
+
+// Does it stand a little below the row before it?
+fn apart(kind: MenuKind, id: RowId) -> bool {
+    match id {
+        RowId::BtnCharacter => kind == MenuKind::Launcher,
+        RowId::BtnBack | RowId::BtnToLauncher | RowId::BtnSave | RowId::BtnRandomChar | RowId::Name => true,
         _ => false,
     }
 }
@@ -272,144 +227,84 @@ struct Layout {
     h: i32,
     u: f32,
     text: i32,
-    small: i32,
-    title_scale: i32,
-    panel: Rect,
-    header_h: i32,
-    tabs_y: i32,
-    tabs_h: i32,
-    rows_y: i32,
-    row_h: i32,
-    row_gap: i32,
-    pad: i32,
-    ctrl_x: i32,
-    ctrl_w: i32,
-    bar_w: i32,
-    rows_count: usize,
+    left: usize, // so many of the rows stand in the first column
+    plate: i32,  // how far the columns reach
+    title_y: i32,
+    second: i32, // where the second column's rows begin
+    rows: Vec<Rect>,
 }
 
+const TOP: f32 = 162.0; // the first row, in a frame 720 high
+const STEP: f32 = 34.0; // from one row to the next
+const HIGH: f32 = 30.0;
+const EDGE: f32 = 32.0; // left of the rows
+const FIRST: f32 = 316.0; // the width of the first column's rows,
+const SECOND: f32 = 388.0; // of the second's (and of the first's on a page with one column),
+const LIST: f32 = 738.0; // and of the servers'
+
 impl Layout {
-    fn new_docked(w: i32, h: i32, rows_count: usize, docked_left: bool) -> Layout {
-        let u = ((h as f32) / 720.0).min((w as f32) / 1000.0).max(0.6);
-        let text = ((14.0 * u) / 7.0 + 0.5).max(1.0) as i32;
-        let small = ((11.0 * u) / 7.0 + 0.5).max(1.0) as i32;
-        let title_scale = ((24.0 * u) / 7.0 + 0.5).max(2.0) as i32;
-        let pad = (22.0 * u) as i32;
-        let header_h = (74.0 * u) as i32;
-        let tabs_h = if docked_left { 0 } else { (32.0 * u) as i32 };
-        let row_h = (32.0 * u) as i32;
-        let row_gap = (5.0 * u) as i32;
-        let footer_h = (54.0 * u) as i32;
-
-        let max_rows = rows_count.max(7) as i32;
-        let base_w = if docked_left { 480.0 } else { 680.0 };
-        let pw = ((base_w * u) as i32).min(w - 24).max(300);
-        let needed_h = header_h + tabs_h + (18.0 * u) as i32 + max_rows * (row_h + row_gap) + footer_h;
-        let ph = needed_h.min(h - 20);
-        let px = if docked_left { (24.0 * u) as i32 } else { (w - pw) / 2 };
-        let py = (h - ph) / 2;
-        let tabs_y = py + header_h + (8.0 * u) as i32;
-        let rows_y = if docked_left { py + header_h + (14.0 * u) as i32 } else { tabs_y + tabs_h + (12.0 * u) as i32 };
-        let ctrl_w = ((pw - 2 * pad) * 46 / 100).max(140);
-        let ctrl_x = px + pw - pad - ctrl_w;
-        let bar_w = (ctrl_w * 64 / 100).max(70);
-        Layout {
-            w: w,
-            h: h,
-            u: u,
-            text: text,
-            small: small,
-            title_scale: title_scale,
-            panel: Rect { x: px, y: py, w: pw, h: ph },
-            header_h: header_h,
-            tabs_y: tabs_y,
-            tabs_h: tabs_h,
-            rows_y: rows_y,
-            row_h: row_h,
-            row_gap: row_gap,
-            pad: pad,
-            ctrl_x: ctrl_x,
-            ctrl_w: ctrl_w,
-            bar_w: bar_w,
-            rows_count: rows_count,
-        }
-    }
-
-    fn new(w: i32, h: i32, rows_count: usize) -> Layout {
-        Layout::new_docked(w, h, rows_count, false)
-    }
-
-    // The page of servers has no tabs, and its rows may be many: they shrink until they fit, in a small frame the header too.
-    fn new_list(w: i32, h: i32, rows_count: usize) -> Layout {
-        let mut l = Layout::new(w, h, rows_count);
-        let n = rows_count as i32;
-        let footer_h = (30.0 * l.u) as i32;
-        let top = (12.0 * l.u) as i32;
-        if l.header_h + top + n * (l.row_h + l.row_gap) + footer_h > h - 8 {
-            l.header_h = (h * 17 / 100).min(l.header_h).max(34); // (the title and the line under it need 34)
-            let each = (h - 8 - l.header_h - top - footer_h) / n;
-            l.row_gap = (each / 8).max(1);
-            l.row_h = (each - l.row_gap).min(l.row_h);
-        }
-        l.panel.h = l.header_h + top + n * (l.row_h + l.row_gap) + footer_h;
-        l.panel.y = (h - l.panel.h) / 2;
-        l.rows_y = l.panel.y + l.header_h + top;
-        l
-    }
-
-    fn tab_rect(&self, i: usize) -> Rect {
-        let gap = (8.0 * self.u) as i32;
-        let inner = self.panel.w - 2 * self.pad;
-        let tw = (inner - 2 * gap) / 3;
-        Rect { x: self.panel.x + self.pad + (i as i32) * (tw + gap), y: self.tabs_y, w: tw, h: self.tabs_h }
-    }
-
-    fn row_rect(&self, i: usize) -> Rect {
-        Rect {
-            x: self.panel.x + self.pad,
-            y: self.rows_y + (i as i32) * (self.row_h + self.row_gap),
-            w: self.panel.w - 2 * self.pad,
-            h: self.row_h,
-        }
-    }
-
-    fn slider_bar(&self, row_i: usize) -> Rect {
-        let r = self.row_rect(row_i);
-        let bh = (10.0 * self.u) as i32;
-        Rect { x: self.ctrl_x, y: r.y + (r.h - bh) / 2, w: self.bar_w, h: bh.max(6) }
-    }
-
-    fn tab_at(&self, x: i32, y: i32) -> Option<usize> {
-        for i in 0..3 {
-            if self.tab_rect(i).has(x, y) {
-                return Some(i);
+    // `ids`: the rows, `left` of them in the first column, `wide` each.
+    fn new(w: i32, h: i32, kind: MenuKind, ids: &[RowId], left: usize, wide: f32, two: bool) -> Layout {
+        // how many steps the longer column takes, and what is under it
+        let mut most = 0.0f32;
+        let mut at = 0.0f32;
+        for (i, id) in ids.iter().enumerate() {
+            if i == left {
+                at = 0.0;
             }
+            at += if i != 0 && i != left && apart(kind, *id) { 1.5 } else { 1.0 };
+            most = most.max(at);
         }
-        None
+        let across = if two { 2.0 * EDGE + FIRST + 18.0 + SECOND } else { wide + 2.0 * EDGE };
+        let u = ((h as f32) / 720.0).min((w as f32) / across).max(0.25);
+        // (many rows, of servers, stand closer)
+        let room = (h as f32 - (TOP + 60.0) * u) / most.max(1.0);
+        let step = (STEP * u).min(room);
+        let high = (HIGH * u).min(step * 0.94);
+        let mut rows = Vec::new();
+        let second = ((EDGE + FIRST + 50.0) * u) as i32;
+        let mut y = TOP * u;
+        for (i, id) in ids.iter().enumerate() {
+            if i == left {
+                y = TOP * u;
+            } else if i != 0 && apart(kind, *id) {
+                y += step * 0.5;
+            }
+            let (x, width) = if i < left { ((EDGE * u) as i32, wide) } else { (second, SECOND) };
+            rows.push(Rect { x: x, y: y as i32, w: (width * u) as i32, h: high as i32 });
+            y += step;
+        }
+        let plate = if two { second + ((SECOND + 16.0) * u) as i32 } else { ((wide + 2.0 * EDGE) * u) as i32 };
+        Layout { w: w, h: h, u: u, text: crate::screen::size(14.0 * u), left: left, plate: plate, title_y: (58.0 * u) as i32, second: second, rows: rows }
+    }
+
+    // The line of a slider in its row.
+    fn slider_bar(&self, i: usize) -> Rect {
+        let r = self.rows[i];
+        let (wide, high) = ((116.0 * self.u) as i32, ((3.0 * self.u) as i32).max(2));
+        Rect { x: r.x + r.w - (170.0 * self.u) as i32, y: r.y + (r.h - high) / 2, w: wide.max(10), h: high }
     }
 
     fn row_at(&self, x: i32, y: i32) -> Option<usize> {
-        for i in 0..self.rows_count {
-            if self.row_rect(i).has(x, y) {
-                return Some(i);
-            }
-        }
-        None
+        self.rows.iter().position(|r| r.has(x, y))
     }
 }
 
 pub struct Menu {
     pub kind: MenuKind,
     pub open: bool,
-    pub tab: usize,
-    pub selected: usize,
-    pub char_page: bool,
+    page: Option<usize>, // of the settings, shown in the second column
+    selected: usize,     // of rows(): the first column's, then the second's
+    begun: bool,         // the first frame has been
+    settings_page: bool, // the launcher's
+    char_page: bool,
+    pub told: String, // under the pause menu's title: the day and the hour
     servers_page: bool,
     probes: Vec<(Probe, String)>, // one a server while the page is open, and what was last logged of it
     home: Option<Probe>,          // looks for a server on this machine, as long as the list has none there
     adding: String,               // the address being typed
     entered: Option<RowId>,       // a typed row that Enter has just ended
-    portrait: Option<Portrait>, // of who is chosen, while the character page is open
+    portrait: Option<Portrait>, // of who is chosen, in the launcher and while the character page is open
     rand_seed: u32,
     prev_keys: u64,
     prev_buttons: u8,
@@ -433,9 +328,12 @@ impl Menu {
         Menu {
             kind: kind,
             open: kind == MenuKind::Launcher,
-            tab: 0,
+            page: None,
             selected: 0,
+            begun: false,
+            settings_page: false,
             char_page: false,
+            told: String::new(),
             servers_page: false,
             probes: Vec::new(),
             home: None,
@@ -475,31 +373,73 @@ impl Menu {
         }
     }
 
-    // The rows of what is shown now.
-    fn rows(&self, s: &Settings) -> Vec<RowId> {
+    // The rows of what is shown now, the first column's first; and how many those are.
+    fn rows(&self, s: &Settings) -> (Vec<RowId>, usize) {
         if self.char_page {
-            return CHAR_ROWS.to_vec();
+            return (CHAR_ROWS.to_vec(), CHAR_ROWS.len());
         }
-        if !self.servers_page {
-            return rows_for(self.kind, self.tab, s.mode).to_vec();
+        let mut rows: Vec<RowId> = Vec::new();
+        if self.servers_page {
+            rows.extend((0..s.online.servers().len()).map(|i| RowId::ServerAt(i as u8)));
+            rows.push(RowId::Name);
+            rows.push(RowId::Password);
+            rows.push(RowId::BtnJoin);
+            #[cfg(not(target_arch = "wasm32"))]
+            rows.push(RowId::AddServer);
+            rows.push(RowId::BtnServersBack);
+            let n = rows.len();
+            return (rows, n);
         }
-        let mut rows: Vec<RowId> = (0..s.online.servers().len()).map(|i| RowId::ServerAt(i as u8)).collect();
-        rows.push(RowId::Password);
-        rows.push(RowId::BtnJoin);
-        #[cfg(not(target_arch = "wasm32"))]
-        rows.push(RowId::AddServer);
-        rows.push(RowId::BtnServersBack);
-        rows
+        let pages = (0..PAGES.len()).map(|i| RowId::Page(i as u8));
+        if self.kind == MenuKind::Pause {
+            rows.push(RowId::BtnResume);
+            rows.extend(pages);
+            rows.extend([RowId::BtnCharacter, RowId::BtnToLauncher, RowId::BtnQuit]);
+        } else if self.settings_page {
+            rows.extend(pages);
+            rows.push(RowId::BtnBack);
+        } else {
+            rows.extend((0..WAYS.len()).map(|i| RowId::ModeAt(i as u8)));
+            rows.extend([RowId::BtnCharacter, RowId::BtnSettings, RowId::BtnQuit]);
+        }
+        let left = rows.len();
+        match self.page {
+            Some(0) => rows.extend(GRAPHICS),
+            Some(1) => rows.extend(SOUND),
+            // (the hour a game begins at is the launcher's)
+            Some(2) => rows.extend(GAME.iter().filter(|id| **id != RowId::TimePreset || self.kind == MenuKind::Launcher)),
+            _ => {}
+        }
+        (rows, left)
     }
 
-    fn layout(&self, w: i32, h: i32, rows_count: usize) -> Layout {
-        if self.servers_page {
-            Layout::new_list(w, h, rows_count)
-        } else if self.char_page {
-            Layout::new_docked(w, h, rows_count, true)
-        } else {
-            Layout::new(w, h, rows_count)
+    fn layout(&self, w: i32, h: i32, s: &Settings) -> Layout {
+        let (ids, left) = self.rows(s);
+        let wide = if self.servers_page { LIST } else if self.char_page { SECOND } else { FIRST };
+        Layout::new(w, h, self.kind, &ids, left, wide, self.page.is_some())
+    }
+
+    // Marks the row with this name.
+    fn mark(&mut self, id: RowId, s: &Settings) {
+        self.selected = self.rows(s).0.iter().position(|r| *r == id).unwrap_or(0);
+    }
+
+    fn open_page(&mut self, i: usize) {
+        if self.page != Some(i) {
+            self.page = Some(i);
+            self.log_msg(&format!("page {}", PAGES[i]));
         }
+        self.dragging = None;
+    }
+
+    // To a list of its own, and back to `at`.
+    fn leave(&mut self, at: RowId, s: &Settings) {
+        self.char_page = false;
+        self.settings_page = false;
+        self.servers_page = false;
+        self.page = None;
+        self.dragging = None;
+        self.mark(at, s);
     }
 
     fn found(&self, url: &str) -> Found {
@@ -587,15 +527,15 @@ impl Menu {
         self.log_msg("servers page open");
     }
 
-    fn close_servers(&mut self) {
+    fn close_servers(&mut self, s: &Settings) {
         self.servers_page = false;
         self.probes.clear();
         self.home = None;
         self.writing = None;
         self.entered = None;
         self.status_ttl = 0.0;
-        self.tab = 0;
-        self.selected = LAUNCHER_ONLINE.iter().position(|r| *r == RowId::BtnServers).unwrap_or(0);
+        let at = WAYS.iter().position(|m| *m == GameMode::Online).unwrap_or(0);
+        self.leave(RowId::ModeAt(at as u8), s);
         self.log_msg("servers page closed");
     }
 
@@ -608,7 +548,7 @@ impl Menu {
         self.log_msg(&format!("chose server {}", i));
         if let Found::There(sign) = self.found(&list[i]) {
             if sign.ours && sign.asks && s.online.word().is_empty() {
-                self.selected = list.len(); // the row after the list
+                self.mark(RowId::Password, s);
                 self.writing = Some(RowId::Password);
                 self.log_msg("typing Password");
             }
@@ -698,66 +638,66 @@ impl Menu {
     fn row_label(&self, id: RowId) -> &'static str {
         let pause = self.kind == MenuKind::Pause;
         match id {
-            RowId::Mode => "Game Mode",
+            RowId::ModeAt(i) => WAYS[(i as usize).min(WAYS.len() - 1)].name(),
+            RowId::Page(i) => PAGES[(i as usize).min(PAGES.len() - 1)],
+            RowId::BtnSettings => "Settings",
+            RowId::BtnBack => "Back",
             RowId::Resolution => "Resolution",
-            RowId::Fullscreen => "Display Mode",
-            RowId::VSync => "VSync",
-            RowId::Msaa => if pause { "MSAA (Restart)" } else { "MSAA" },
+            RowId::Fullscreen => "Display mode",
+            RowId::VSync => "Vertical sync",
+            RowId::Msaa => "Smooth edges",
             RowId::Sound => "Sound",
-            RowId::Volume => "Master Volume",
-            RowId::Sensitivity => "Mouse Sensitivity",
-            RowId::ViewDistance => "View Distance",
-            RowId::Clouds => if pause { "Clouds (Restart)" } else { "Volumetric Clouds" },
-            RowId::Ao => "Ambient Occlusion",
-            RowId::Bloom => "Bloom",
-            RowId::Grade => "Color Grade",
-            RowId::TimePreset => "Start Time",
-            RowId::Dash => "HUD Instruments",
-            RowId::DebugHud => "Debug Overlay",
-            RowId::Ballistics => "Advanced Ballistics",
-            RowId::Blueprints => "Blueprint Building",
-            RowId::Markers => "Markers in World",
-            RowId::BtnLaunch => "LAUNCH GAME",
-            RowId::BtnResume => "RESUME GAME",
-            RowId::BtnSave => "SAVE SETTINGS",
-            RowId::BtnReset => "RESET DEFAULTS",
-            RowId::BtnCharacter => "CHARACTER CUSTOMIZATION",
-            RowId::BtnToLauncher => "RETURN TO LAUNCHER",
-            RowId::BtnQuit => if pause { "QUIT TO DESKTOP" } else { "QUIT" },
+            RowId::Volume => "Volume",
+            RowId::Sensitivity => "Mouse speed",
+            RowId::ViewDistance => "View distance",
+            RowId::Clouds => "Clouds",
+            RowId::Ao => "Soft shadows",
+            RowId::Bloom => "Glow",
+            RowId::Grade => "Color grade",
+            RowId::TimePreset => "Starts at",
+            RowId::Dash => "Instruments",
+            RowId::DebugHud => "Numbers",
+            RowId::Ballistics => "Bullets fly",
+            RowId::Blueprints => "Building houses",
+            RowId::Markers => "Markers in the world",
+            RowId::BtnResume => "Resume",
+            RowId::BtnSave => "Save settings",
+            RowId::BtnReset => "Back to the defaults",
+            RowId::BtnCharacter => "Character",
+            RowId::BtnToLauncher => "Back to the launcher",
+            RowId::BtnQuit => if pause { "Quit to desktop" } else { "Quit" },
             RowId::CharTop => "Top",
-            RowId::CharTopColor => "Top Color",
+            RowId::CharTopColor => "Color of the top",
             RowId::CharPants => "Pants",
             RowId::CharPack => "Backpack",
             RowId::CharHat => "Headwear",
-            RowId::CharHair => "Hair Style",
-            RowId::CharBeard => "Facial Hair",
-            RowId::CharHairColor => "Hair Color",
-            RowId::CharSkin => "Skin Tone",
+            RowId::CharHair => "Hair",
+            RowId::CharBeard => "Beard",
+            RowId::CharHairColor => "Color of the hair",
+            RowId::CharSkin => "Skin",
             RowId::CharBody => "Body",
-            RowId::BtnRandomChar => "RANDOMIZE",
-            RowId::BtnCharBack => "BACK",
-            RowId::Name => "Your Name",
+            RowId::BtnRandomChar => "Anyone",
+            RowId::BtnCharBack => "Back",
+            RowId::Name => "Your name",
             RowId::Password => "Password",
-            RowId::AddServer => "Add a Server",
-            RowId::BtnServers => "CHOOSE A SERVER",
+            RowId::AddServer => "Add a server",
             RowId::ServerAt(_) => "Server",
-            RowId::BtnJoin => "JOIN",
-            RowId::BtnServersBack => "BACK",
+            RowId::BtnJoin => "Join",
+            RowId::BtnServersBack => "Back",
         }
     }
 
     fn row_value(&self, id: RowId, s: &Settings) -> String {
         let o = s.outfit.clamped();
         match id {
-            RowId::Mode => s.mode.name().to_string(),
             RowId::Resolution => s.res_label(),
             RowId::Fullscreen => if s.fullscreen { "Fullscreen".to_string() } else { "Windowed".to_string() },
             RowId::VSync => on_off(s.vsync),
-            RowId::Msaa => format!("{}x", s.msaa),
+            RowId::Msaa => format!("{} x", s.msaa),
             RowId::Sound => on_off(s.sound),
             RowId::Volume => format!("{}%", s.volume),
             RowId::Sensitivity => format!("{}%", s.sensitivity),
-            RowId::ViewDistance => format!("{} ch", s.view_distance),
+            RowId::ViewDistance => s.view_distance.to_string(),
             RowId::Clouds => on_off(s.clouds),
             RowId::Ao => on_off(s.ao),
             RowId::Bloom => on_off(s.bloom),
@@ -767,7 +707,7 @@ impl Menu {
             RowId::DebugHud => on_off(s.debug_hud),
             RowId::Ballistics => match s.ballistics {
                 Some(on) => on_off(on),
-                None => "In Hardcore".to_string(),
+                None => "In Hardcore only".to_string(),
             },
             RowId::Blueprints => on_off(s.blueprints),
             RowId::Markers => on_off(s.markers_shown()),
@@ -864,14 +804,13 @@ impl Menu {
     fn step_row(&mut self, id: RowId, dir: i32, s: &mut Settings) -> bool {
         let pause = self.kind == MenuKind::Pause;
         match id {
-            RowId::Mode => s.mode = s.mode.step(dir),
             RowId::Resolution => s.step_resolution(dir),
             RowId::Fullscreen => s.fullscreen = !s.fullscreen,
             RowId::VSync => s.vsync = !s.vsync,
             RowId::Msaa => {
                 s.step_msaa(dir);
                 if pause {
-                    self.set_status("MSAA applies on next launch (save settings)", true);
+                    self.set_status("Smooth edges change with the next game: save the settings", true);
                 }
             }
             RowId::Sound => s.sound = !s.sound,
@@ -881,7 +820,7 @@ impl Menu {
             RowId::Clouds => {
                 s.clouds = !s.clouds;
                 if pause {
-                    self.set_status("Clouds apply on next launch", true);
+                    self.set_status("Clouds change with the next game", true);
                 }
             }
             RowId::Ao => s.ao = !s.ao,
@@ -921,9 +860,31 @@ impl Menu {
                 self.log_msg(&format!("typing {}", self.row_label(id)));
                 MenuAction::None
             }
-            RowId::BtnLaunch => self.launch(s, save_path),
-            RowId::BtnServers => {
-                self.open_servers(s);
+            RowId::ModeAt(i) => {
+                s.mode = WAYS[(i as usize).min(WAYS.len() - 1)];
+                self.log_msg(&format!("mode {}", s.mode.key()));
+                if s.mode == GameMode::Online {
+                    self.open_servers(s);
+                    return MenuAction::None;
+                }
+                self.launch(s, save_path)
+            }
+            RowId::Page(i) => {
+                self.open_page(i as usize);
+                let (rows, left) = self.rows(s);
+                if rows.len() > left {
+                    self.selected = left;
+                }
+                MenuAction::None
+            }
+            RowId::BtnSettings => {
+                self.settings_page = true;
+                self.selected = 0;
+                self.open_page(0);
+                MenuAction::None
+            }
+            RowId::BtnBack => {
+                self.leave(RowId::BtnSettings, s);
                 MenuAction::None
             }
             RowId::ServerAt(i) => {
@@ -932,7 +893,7 @@ impl Menu {
             }
             RowId::BtnJoin => self.join(s, save_path),
             RowId::BtnServersBack => {
-                self.close_servers();
+                self.close_servers(s);
                 MenuAction::None
             }
             RowId::BtnResume => {
@@ -951,7 +912,7 @@ impl Menu {
                             self.log_msg(&format!("save failed: {}", e));
                         }
                     },
-                    None => self.set_status("Saving disabled (FANG_SETTINGS=none)", false),
+                    None => self.set_status("Saving is off (FANG_SETTINGS=none)", false),
                 }
                 MenuAction::None
             }
@@ -967,6 +928,7 @@ impl Menu {
             }
             RowId::BtnCharacter => {
                 self.char_page = true;
+                self.page = None;
                 self.selected = 0;
                 self.dragging = None;
                 self.log_msg("character page open");
@@ -980,15 +942,12 @@ impl Menu {
                 if body == people::BODY_MAN {
                     s.outfit.beard = (self.rand_seed.wrapping_mul(0x9e3779b1) >> 24) as u8 % people::BEARD_COUNT;
                 }
-                self.set_status("Randomized look", true);
+                self.set_status("Somebody else", true);
                 self.log_msg(&format!("random outfit {}", s.outfit.summary()));
                 MenuAction::SettingsChanged
             }
             RowId::BtnCharBack => {
-                self.char_page = false;
-                self.tab = 2;
-                self.selected = 7;
-                self.dragging = None;
+                self.leave(RowId::BtnCharacter, s);
                 self.log_msg("character page closed");
                 MenuAction::None
             }
@@ -1028,7 +987,7 @@ impl Menu {
         save_path: Option<&str>,
     ) -> MenuAction {
         let act = self.answer(typed, keys, buttons, cx, cy, dt, frame_w, frame_h, s, save_path);
-        if !self.char_page {
+        if !self.char_page && self.kind == MenuKind::Pause {
             self.portrait = None;
         } else if !self.portrait.as_ref().map_or(false, |p| p.shows(&s.outfit)) {
             self.portrait = Some(Portrait::new(s.outfit));
@@ -1064,11 +1023,19 @@ impl Menu {
         if self.servers_page {
             self.look(dt, s);
         }
-        let rows = self.rows(s);
+        if !self.begun {
+            // the way last played is marked
+            self.begun = true;
+            if self.kind == MenuKind::Launcher {
+                let at = WAYS.iter().position(|m| *m == s.mode).unwrap_or(0);
+                self.mark(RowId::ModeAt(at as u8), s);
+            }
+        }
+        let (rows, left) = self.rows(s);
         if self.selected >= rows.len() {
             self.selected = 0;
         }
-        let layout = self.layout(frame_w, frame_h, rows.len());
+        let layout = self.layout(frame_w, frame_h, s);
 
         // a click elsewhere, or Escape, ends the typing
         if self.write(typed, s) {
@@ -1097,14 +1064,15 @@ impl Menu {
         }
         if pressed & KEY_ESCAPE != 0 {
             if self.servers_page {
-                self.close_servers();
+                self.close_servers(s);
+                return MenuAction::None;
+            }
+            if self.settings_page {
+                self.leave(RowId::BtnSettings, s);
                 return MenuAction::None;
             }
             if self.char_page {
-                self.char_page = false;
-                self.tab = 2;
-                self.selected = 7;
-                self.dragging = None;
+                self.leave(RowId::BtnCharacter, s);
                 self.log_msg("character page closed (esc)");
                 return MenuAction::None;
             }
@@ -1116,22 +1084,30 @@ impl Menu {
                 MenuAction::Quit
             };
         }
-        if pressed & KEY_TAB != 0 && !self.char_page && !self.servers_page {
-            self.tab = (self.tab + 1) % 3;
-            self.selected = 0;
-            self.dragging = None;
-            self.log_msg(&format!("tab {}", tab_names(self.kind)[self.tab]));
+        if pressed & KEY_TAB != 0 {
+            // the other column
+            if rows.len() > left {
+                self.selected = if self.selected < left { left } else { self.page.map_or(0, |p| rows.iter().position(|r| *r == RowId::Page(p as u8)).unwrap_or(0)) };
+                self.dragging = None;
+            }
             return MenuAction::None;
         }
-        if pressed & KEY_UP != 0 {
-            self.selected = if self.selected == 0 { rows.len() - 1 } else { self.selected - 1 };
-        }
-        if pressed & KEY_DOWN != 0 {
-            self.selected = (self.selected + 1) % rows.len();
+        if pressed & (KEY_UP | KEY_DOWN) != 0 {
+            // round and round in the column
+            let (from, n) = if self.selected < left { (0, left) } else { (left, rows.len() - left) };
+            let by = if pressed & KEY_UP != 0 { n - 1 } else { 1 };
+            self.selected = from + (self.selected - from + by) % n;
+            if let RowId::Page(i) = rows[self.selected] {
+                self.open_page(i as usize);
+                return MenuAction::None; // (its rows are others)
+            }
         }
         let cur_id = rows[self.selected];
         if pressed & KEY_LEFT != 0 && self.step_row(cur_id, -1, s) {
             return MenuAction::SettingsChanged;
+        }
+        if pressed & KEY_RIGHT != 0 && matches!(cur_id, RowId::Page(_)) {
+            return self.activate(cur_id, s, save_path);
         }
         if pressed & KEY_RIGHT != 0 && self.step_row(cur_id, 1, s) {
             return MenuAction::SettingsChanged;
@@ -1166,17 +1142,6 @@ impl Menu {
         }
 
         if clicked {
-            if !self.char_page && !self.servers_page {
-                if let Some(t) = layout.tab_at(cx, cy) {
-                    if t != self.tab {
-                        self.tab = t;
-                        self.selected = 0;
-                        self.dragging = None;
-                        self.log_msg(&format!("tab {}", tab_names(self.kind)[self.tab]));
-                    }
-                    return MenuAction::None;
-                }
-            }
             if let Some(i) = layout.row_at(cx, cy) {
                 self.selected = i;
                 let id = rows[i];
@@ -1195,8 +1160,7 @@ impl Menu {
                         return MenuAction::None;
                     }
                 }
-                let dir = if cx < layout.ctrl_x + layout.ctrl_w / 2 && cx >= layout.ctrl_x { -1 } else { 1 };
-                if self.step_row(id, dir, s) {
+                if self.step_row(id, 1, s) {
                     return MenuAction::SettingsChanged;
                 }
             }
@@ -1205,247 +1169,249 @@ impl Menu {
     }
 
     pub fn draw(&self, gpu: &mut Gpu, s: &Settings) {
-        let rows = self.rows(s);
-        let docked = self.char_page && self.kind == MenuKind::Pause;
-        let l = self.layout(gpu.width(), gpu.height(), rows.len());
+        let (rows, left) = self.rows(s);
+        let l = self.layout(gpu.width(), gpu.height(), s);
         let look = gpu.look_on();
-
-        // Backdrop
-        let dim = if self.kind == MenuKind::Launcher { 1.0 } else if docked { 0.22 } else { 0.58 };
-        box_fill(gpu, look, 0, 0, l.w, l.h, BACKDROP, dim);
-        if self.kind == MenuKind::Launcher && !look {
-            // Subtle horizontal bands on the launcher canvas
-            box_fill(gpu, look, 0, 0, l.w, l.h / 3, Color::rgb(12, 18, 26), 1.0);
-            box_fill(gpu, look, 0, l.h * 2 / 3, l.w, l.h - l.h * 2 / 3, Color::rgb(6, 9, 13), 1.0);
+        let launcher = self.kind == MenuKind::Launcher;
+        if launcher {
+            box_fill(gpu, look, 0, 0, l.w, l.h, GROUND, 1.0);
+        } else {
+            // (without the look nothing can be seen through, and only the columns are filled)
+            gpu.hud_panel(0, 0, l.w, l.h, PLATE, if self.char_page { 0.35 } else { 0.25 });
         }
+        if launcher || self.char_page {
+            self.draw_portrait(gpu, &l, s);
+        }
+        box_fill(gpu, look, 0, 0, l.plate, l.h, PLATE, if launcher { 1.0 } else { 0.9 });
 
-        // Main panel + border + header
-        box_fill(gpu, look, l.panel.x, l.panel.y, l.panel.w, l.panel.h, PANEL_BG, 0.92);
-        box_outline(gpu, look, l.panel, PANEL_BORDER, 2);
-        box_fill(gpu, look, l.panel.x + 2, l.panel.y + 2, l.panel.w - 4, l.header_h - 2, HEADER_BG, 0.95);
-        box_fill(gpu, look, l.panel.x, l.panel.y + l.header_h, l.panel.w, 2, TAB_ACTIVE, 0.9);
-
+        let x = l.rows.first().map_or(0, |r| r.x) + (15.0 * l.u) as i32;
         let title = if self.servers_page {
-            "SERVERS"
+            "Servers"
         } else if self.char_page {
-            "CHARACTER"
-        } else if self.kind == MenuKind::Launcher {
-            "FANG ENGINE"
+            "Character"
+        } else if self.settings_page {
+            "Settings"
+        } else if launcher {
+            "Fang Engine"
         } else {
-            "PAUSED"
+            "Paused"
         };
-        let subtitle = if self.servers_page {
-            "CHOOSE ONE, THE PASSWORD, JOIN"
-        } else if self.char_page {
-            "OUTFIT, BACKPACK, APPEARANCE"
-        } else if self.kind == MenuKind::Launcher {
-            s.mode.description()
+        gpu.hud_words(x, l.title_y, ink::big(l.text), WHITE, 1.0, title);
+        let under = if self.servers_page {
+            "Choose one, type the password if it asks for one, and join"
+        } else if self.char_page && !launcher {
+            // (only survival by oneself has a next life in the same game)
+            if s.mode.survival() { "From your next life on" } else { "From your next game on" }
+        } else if launcher {
+            ""
         } else {
-            "SETTINGS & CONTROLS"
+            &self.told
         };
-        // (the list's header may be lower than the others')
-        let (title_y, subtitle_y) = if self.servers_page { (l.header_h * 14 / 74, l.header_h * 48 / 74) } else { ((14.0 * l.u) as i32, (48.0 * l.u) as i32) };
-        draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + title_y, l.title_scale, TEXT_WHITE, title);
-        draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + subtitle_y, l.small, TEXT_ACCENT, subtitle);
+        gpu.hud_words(x, l.title_y + (30.0 * l.u) as i32, l.text, GREY, 1.0, under);
 
-        // Tabs
-        if !self.char_page && !self.servers_page {
-            let names = tab_names(self.kind);
-            for i in 0..3 {
-                let tr = l.tab_rect(i);
-                let active = i == self.tab;
-                box_fill(gpu, look, tr.x, tr.y, tr.w, tr.h, if active { TAB_ACTIVE } else { TAB_IDLE }, 0.95);
-                if active {
-                    box_fill(gpu, look, tr.x, tr.y + tr.h - 2, tr.w, 2, TEXT_ACCENT, 1.0);
-                }
-                let ty = tr.y + (tr.h - 7 * l.text) / 2;
-                draw_centered(gpu, look, tr.x + tr.w / 2, ty, l.text, if active { TEXT_WHITE } else { TEXT_GREY }, names[i]);
-            }
-        }
-
-        if self.char_page {
-            self.draw_portrait(gpu, look, &l, s);
-        }
-
-        // Rows
         for i in 0..rows.len() {
-            let id = rows[i];
-            let r = l.row_rect(i);
-            let sel = i == self.selected;
-            let ty = r.y + (r.h - 7 * l.text) / 2;
-            if is_button(id) {
-                let is_primary = id == RowId::BtnLaunch || id == RowId::BtnResume || id == RowId::BtnServers || id == RowId::BtnJoin;
-                let is_danger = id == RowId::BtnQuit;
-                let bg = if is_primary {
-                    if sel { BTN_PRIMARY_SEL } else { BTN_PRIMARY }
-                } else if is_danger {
-                    if sel { BTN_DANGER_SEL } else { BTN_DANGER }
-                } else if sel {
-                    ROW_SEL
-                } else {
-                    TAB_IDLE
-                };
-                box_fill(gpu, look, r.x, r.y, r.w, r.h, bg, 0.95);
-                if sel {
-                    box_outline(gpu, look, r, TEXT_WHITE, 1);
-                }
-                draw_centered(gpu, look, r.x + r.w / 2, ty, l.text, TEXT_WHITE, self.row_label(id));
-                continue;
-            }
-            box_fill(gpu, look, r.x, r.y, r.w, r.h, if sel { ROW_SEL } else { ROW_IDLE }, if sel { 0.92 } else { 0.72 });
-            if sel {
-                box_fill(gpu, look, r.x, r.y, 3, r.h, TEXT_ACCENT, 1.0);
-            }
-            if let RowId::ServerAt(i) = id {
-                self.draw_server(gpu, look, &l, r, ty, sel, i as usize, s);
-                continue;
-            }
-            let label = self.row_label(id);
-            draw_text(gpu, look, r.x + (12.0 * l.u) as i32, ty, l.text, if sel { TEXT_WHITE } else { TEXT_GREY }, label);
-
-            if is_slider(id) {
-                let bar = l.slider_bar(i);
-                let frac = self.slider_frac(id, s).max(0.0).min(1.0);
-                box_fill(gpu, look, bar.x, bar.y, bar.w, bar.h, TRACK_BG, 1.0);
-                let fw = ((bar.w as f32) * frac + 0.5) as i32;
-                if fw > 0 {
-                    box_fill(gpu, look, bar.x, bar.y, fw, bar.h, TRACK_FILL, 1.0);
-                }
-                box_outline(gpu, look, bar, if sel { TEXT_ACCENT } else { PANEL_BORDER }, 1);
-                let val = self.row_value(id, s);
-                let vx = bar.x + bar.w + (10.0 * l.u) as i32;
-                draw_text(gpu, look, vx, ty, l.text, if sel { TEXT_WHITE } else { TEXT_ACCENT }, &val);
-            } else if is_text(id) {
-                // the end of it, if it is longer than the row
-                let writes = self.writing == Some(id);
-                let mut val = self.row_value(id, s);
-                if id == RowId::Password && self.asks_none(s) {
-                    val = "(none needed)".to_string();
-                } else if val.is_empty() && !writes {
-                    val = "(Enter to type)".to_string();
-                }
-                if writes {
-                    val.push('_');
-                }
-                let room = l.panel.w - 2 * l.pad - font::text_width(label, l.text) - (40.0 * l.u) as i32;
-                while font::text_width(&val, l.text) > room && val.len() > 1 {
-                    val.remove(0);
-                }
-                let vx = r.x + r.w - (12.0 * l.u) as i32 - font::text_width(&val, l.text);
-                draw_text(gpu, look, vx, ty, l.text, if sel || writes { TEXT_WHITE } else { TEXT_ACCENT }, &val);
-            } else {
-                let val = format!("< {} >", self.row_value(id, s));
-                let vw = font::text_width(&val, l.text);
-                let vx = r.x + r.w - (12.0 * l.u) as i32 - vw;
-                draw_text(gpu, look, vx, ty, l.text, if sel { TEXT_WHITE } else { TEXT_ACCENT }, &val);
+            self.draw_row(gpu, look, &l, rows[i], i, s);
+        }
+        let inner = l.second + (15.0 * l.u) as i32;
+        if self.page == Some(KEYS_PAGE) {
+            for (i, (key, what)) in KEYS.iter().enumerate() {
+                let y = ((TOP + 6.0 + 27.0 * i as f32) * l.u) as i32;
+                gpu.hud_words(inner, y, l.text, WHITE, 1.0, key);
+                gpu.hud_words(inner + (150.0 * l.u) as i32, y, l.text, GREY, 1.0, what);
             }
         }
 
-        if self.servers_page {
-            // one line under the rows: what went wrong, or else the keys
-            let y = l.panel.y + l.panel.h - (15.0 * l.u) as i32 - 4 * l.small;
-            let cx = l.panel.x + l.panel.w / 2;
-            if self.status_ttl > 0.0 && !self.status.is_empty() {
-                draw_centered(gpu, look, cx, y, l.small, if self.status_good { TEXT_GOOD } else { Color::rgb(255, 110, 90) }, &self.status);
-            } else {
-                draw_centered(gpu, look, cx, y, l.small, TEXT_DIM, "UP/DOWN SELECT   ENTER CHOOSE   ESC BACK");
+        // what is said of the chosen row, or what has just happened, under its column
+        let (from, n) = if self.selected < left { (0, left) } else { (left, rows.len()) };
+        let foot = l.rows[from..n].last().map_or(0, |r| r.y + r.h) + (20.0 * l.u) as i32;
+        let words_x = l.rows[from].x + (15.0 * l.u) as i32;
+        if self.status_ttl > 0.0 && !self.status.is_empty() {
+            let size = ink::fitting(gpu, l.text, &self.status, l.w - words_x);
+            gpu.hud_words(words_x, foot, size, if self.status_good { WHITE } else { RED }, 1.0, &self.status);
+        } else if self.selected < rows.len() {
+            gpu.hud_words(words_x, foot, l.text, DIM, 1.0, self.help(rows[self.selected]));
+        }
+
+        // beside the launcher's column: what the way to play is
+        let beside = l.plate + (30.0 * l.u) as i32;
+        let marked = rows.get(self.selected).copied();
+        if let Some(RowId::ModeAt(i)) = marked {
+            let way = WAYS[(i as usize).min(WAYS.len() - 1)];
+            let line = way.description();
+            let end = l.w - (26.0 * l.u) as i32;
+            let size = ink::fitting(gpu, l.text, line, end - beside);
+            if gpu.hud_words_width(size, line) <= end - beside {
+                gpu.hud_words(beside, l.h - (65.0 * l.u) as i32, size, WHITE, 1.0, line);
+                let hour = if way == GameMode::Online { "The server has its own time".to_string() } else if s.time_preset == 0 { "Starts at the default time".to_string() } else { format!("Starts in the {}", s.time_preset_label().to_lowercase().replacen(' ', ", ", 1)) };
+                gpu.hud_words(beside, l.h - (41.0 * l.u) as i32, size, SOFT, 1.0, &hour);
+                let what = if way == GameMode::Online { "servers" } else { "play" };
+                let wide = gpu.hud_words_width(size, "Enter") + 5 * size + gpu.hud_words_width(size, what);
+                if beside + gpu.hud_words_width(size, &hour) + 20 * size < end - wide {
+                    gpu.hud_words(end - wide, l.h - (41.0 * l.u) as i32, size, WHITE, 1.0, "Enter");
+                    gpu.hud_words(end - gpu.hud_words_width(size, what), l.h - (41.0 * l.u) as i32, size, SOFT, 1.0, what);
+                }
             }
+        }
+
+        // the keys, at the foot of the columns
+        let keys: &[&str] = if self.servers_page {
+            &["Enter", "choose", "Backspace", "remove", "Esc", "back"]
+        } else if self.char_page {
+            &["Left Right", "change", "Esc", "back"]
+        } else if self.page.is_some() {
+            &["Left Right", "change", "Tab", "other column", "Esc", if launcher { "back" } else { "resume" }]
+        } else if launcher {
+            &["Esc", "quit"]
+        } else {
+            &["Enter", "choose", "Esc", "resume"]
+        };
+        let mut at = x;
+        for (i, words) in keys.iter().enumerate() {
+            gpu.hud_words(at, l.h - (41.0 * l.u) as i32, l.text, if i % 2 == 0 { GREY } else { DIM }, 1.0, words);
+            at += gpu.hud_words_width(l.text, words) + if i % 2 == 0 { 5 } else { 12 } * l.text;
+        }
+    }
+
+    // A row: its name on the left, what it is set to on the right.
+    fn draw_row(&self, gpu: &mut Gpu, look: bool, l: &Layout, id: RowId, i: usize, s: &Settings) {
+        let r = l.rows[i];
+        let chosen = i == self.selected;
+        // (the page that is open stays marked while the other column has the keys)
+        let open = matches!(id, RowId::Page(p) if self.page == Some(p as usize));
+        if chosen || (open && self.selected >= l.left) {
+            box_fill(gpu, look, r.x, r.y, r.w, r.h, if chosen { WHITE } else { Color { r: 72, g: 77, b: 82 } }, 0.95);
+        }
+        let (strong, soft) = if chosen { (PLATE, PLATE) } else { (WHITE, SOFT) };
+        let pad = (15.0 * l.u) as i32;
+        let y = r.y + (r.h - 7 * l.text) / 2;
+        if let RowId::ServerAt(k) = id {
+            self.draw_server(gpu, look, l, r, y, chosen, k as usize, s);
             return;
         }
-
-        // Status message + footer hints
-        let foot_y = l.panel.y + l.panel.h - (36.0 * l.u) as i32;
-        if self.status_ttl > 0.0 && !self.status.is_empty() {
-            draw_centered(gpu, look, l.panel.x + l.panel.w / 2, foot_y - (16.0 * l.u) as i32, l.small, if self.status_good { TEXT_GOOD } else { Color::rgb(255, 110, 90) }, &self.status);
+        let label = self.row_label(id);
+        gpu.hud_words(r.x + pad, y, l.text, if is_button(id) { strong } else { soft }, 1.0, label);
+        if is_button(id) {
+            return;
         }
-        let hint = if self.char_page {
-            "UP/DN   LEFT/RIGHT   ESC BACK"
-        } else if self.kind == MenuKind::Launcher && self.tab == 0 && s.mode == GameMode::Online {
-            "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ENTER SELECT   ESC QUIT"
-        } else if self.kind == MenuKind::Launcher {
-            "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ENTER LAUNCH   ESC QUIT"
-        } else {
-            "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ESC RESUME"
-        };
-        draw_centered(gpu, look, l.panel.x + l.panel.w / 2, foot_y + (8.0 * l.u) as i32, l.small, TEXT_DIM, hint);
+        let right = r.x + r.w - pad;
+        let mut val = self.row_value(id, s);
+        let mut color = strong;
+        if is_slider(id) {
+            let bar = l.slider_bar(i);
+            let part = ((bar.w as f32) * self.slider_frac(id, s).max(0.0).min(1.0) + 0.5) as i32;
+            box_fill(gpu, look, bar.x, bar.y, bar.w, bar.h, Color { r: 128, g: 134, b: 140 }, 1.0);
+            box_fill(gpu, look, bar.x, bar.y, part, bar.h, strong, 1.0);
+        } else if is_text(id) {
+            let writes = self.writing == Some(id);
+            if id == RowId::Password && self.asks_none(s) {
+                val = "None needed".to_string();
+                color = if chosen { PLATE } else { DIM };
+            } else if val.is_empty() && !writes {
+                val = "Enter to type".to_string();
+                color = if chosen { PLATE } else { DIM };
+            }
+            if writes {
+                val.push('_');
+            }
+            // (the end of it, if it is longer than the row)
+            let room = r.w - 3 * pad - gpu.hud_words_width(l.text, label);
+            while val.chars().count() > 1 && gpu.hud_words_width(l.text, &val) > room {
+                val.remove(0);
+            }
+        }
+        let size = ink::fitting(gpu, l.text, &val, r.w - 3 * pad - gpu.hud_words_width(l.text, label));
+        gpu.hud_words(right - gpu.hud_words_width(size, &val), y, size, color, 1.0, &val);
     }
 
-    // Who is chosen, beside the page: the whole figure, and the head from near where there is room for both.
-    fn draw_portrait(&self, gpu: &mut Gpu, look: bool, l: &Layout, s: &Settings) {
-        let gap = (16.0 * l.u) as i32;
-        let x = l.panel.x + l.panel.w + gap;
-        let room = l.w - x - (24.0 * l.u) as i32;
+    // What a row is for, where its name does not say it.
+    fn help(&self, id: RowId) -> &'static str {
+        match id {
+            RowId::Msaa => "More is smoother, and slower",
+            RowId::ViewDistance => "How far you see in full",
+            RowId::Ao => "Shade in corners and under things",
+            RowId::Bloom => "Light spills over bright edges",
+            RowId::Grade => "The colors of the picture",
+            RowId::Dash => "Dials in cars and aircraft",
+            RowId::DebugHud => "Frame times and places, also on Tab",
+            RowId::Ballistics => "Bullets take time and drop",
+            RowId::Blueprints => "Plan a house of your own and build it",
+            RowId::Markers => "What you mark on the map",
+            RowId::TimePreset => "The hour a new game begins",
+            _ => "",
+        }
+    }
+
+    // Who is chosen, beside the columns: the whole figure, and on the page of the character the head from near where there is room for both.
+    fn draw_portrait(&self, gpu: &mut Gpu, l: &Layout, s: &Settings) {
         let who = match &self.portrait {
-            Some(p) if room > (120.0 * l.u) as i32 => p,
-            _ => return,
+            Some(p) => p,
+            None => return,
         };
-        let box_ = Rect { x: x, y: l.panel.y, w: room.min((720.0 * l.u) as i32), h: l.panel.h };
-        box_fill(gpu, look, box_.x, box_.y, box_.w, box_.h, Color::rgb(62, 72, 82), 0.95);
-        box_outline(gpu, look, box_, PANEL_BORDER, 2);
-        let foot = 7 * l.small + 2 * gap;
-        let both = box_.w > (460.0 * l.u) as i32;
-        let whole = if both { box_.w * 40 / 100 } else { box_.w };
-        let inner = |x: i32, w: i32| crate::survhud::Rect { x: x + gap, y: box_.y + gap, w: w - 2 * gap, h: box_.h - gap - foot };
-        who.whole(gpu, inner(box_.x, whole));
-        if both {
-            who.head(gpu, inner(box_.x + whole, box_.w - whole));
+        let _ = s;
+        let room = l.w - l.plate;
+        if room < (160.0 * l.u) as i32 || self.servers_page {
+            return;
         }
-        if self.kind == MenuKind::Pause {
-            // (only survival by oneself has a next life in the same game)
-            let lives = s.mode.survival();
-            draw_centered(gpu, look, box_.x + box_.w / 2, box_.y + box_.h - gap - 7 * l.small, l.small, TEXT_ACCENT, if lives { "FROM YOUR NEXT LIFE ON" } else { "FROM YOUR NEXT GAME ON" });
+        let (top, high) = ((70.0 * l.u) as i32, l.h - (190.0 * l.u) as i32);
+        let both = self.char_page && room > (560.0 * l.u) as i32;
+        let whole = if both { room * 45 / 100 } else { room };
+        who.whole(gpu, crate::survhud::Rect { x: l.plate, y: top, w: whole, h: high });
+        if both {
+            who.head(gpu, crate::survhud::Rect { x: l.plate + whole, y: top, w: room - whole - (30.0 * l.u) as i32, h: high });
         }
     }
 
-    // A server's row: its name, and on the right how it stands. The chosen one has a frame and an arrow.
-    fn draw_server(&self, gpu: &mut Gpu, look: bool, l: &Layout, r: Rect, ty: i32, sel: bool, i: usize, s: &Settings) {
+    // A server's row: its name, and on the right how it stands. The one that would be joined has a mark.
+    fn draw_server(&self, gpu: &mut Gpu, look: bool, l: &Layout, r: Rect, y: i32, chosen: bool, i: usize, s: &Settings) {
         let list = s.online.servers();
         if i >= list.len() {
             return;
         }
         let url = &list[i];
-        let chosen = *url == s.online.server;
-        if chosen {
-            box_outline(gpu, look, r, TEXT_GOOD, 1);
-        }
         let address = url.strip_prefix("wss://").or_else(|| url.strip_prefix("ws://")).unwrap_or(url);
         let mut name = address.split('/').next().unwrap_or(address).to_string();
-        let (state, color) = match self.found(url) {
-            Found::Looking => ("looking ...".to_string(), TEXT_DIM),
+        let mut good = false;
+        let state = match self.found(url) {
+            Found::Looking => "Looking".to_string(),
             Found::There(sign) => {
                 if !sign.title.is_empty() {
                     name = sign.title.clone();
                 }
                 if !sign.ours {
-                    ("other version".to_string(), TEXT_DIM)
+                    "Other version".to_string()
                 } else if sign.players >= sign.most {
-                    (format!("{}   {}/{}   full", mode_word(&sign), sign.players, sign.most), TEXT_DIM)
+                    format!("{}, full", ink::capital(mode_word(&sign)))
                 } else {
-                    (format!("{}   {}/{}   {:.0} ms", mode_word(&sign), sign.players, sign.most, sign.delay), TEXT_ACCENT)
+                    good = true;
+                    format!("{}, {} of {}, {:.0} ms", ink::capital(mode_word(&sign)), sign.players, sign.most, sign.delay)
                 }
             }
-            Found::Other => ("other version".to_string(), TEXT_DIM),
-            Found::Nobody(_) => ("nobody answers".to_string(), TEXT_DIM),
+            Found::Other => "Other version".to_string(),
+            Found::Nobody(_) => "Nobody answers".to_string(),
         };
-        let pad = (12.0 * l.u) as i32;
-        let vx = r.x + r.w - pad - font::text_width(&state, l.text);
-        draw_text(gpu, look, vx, ty, l.text, color, &state);
-        let mut shown = format!("{}{}", if chosen { "> " } else { "  " }, name);
-        while font::text_width(&shown, l.text) > vx - r.x - 2 * pad && shown.len() > 3 {
-            shown.pop();
+        let (strong, soft) = if chosen { (PLATE, PLATE) } else { (WHITE, if good { SOFT } else { DIM }) };
+        let pad = (15.0 * l.u) as i32;
+        let vx = r.x + r.w - pad - gpu.hud_words_width(l.text, &state);
+        gpu.hud_words(vx, y, l.text, soft, 1.0, &state);
+        let dot = 3 * l.text;
+        if *url == s.online.server {
+            box_fill(gpu, look, r.x + pad, y + 2 * l.text, dot, dot, strong, 1.0);
         }
-        draw_text(gpu, look, r.x + pad, ty, l.text, if sel || chosen { TEXT_WHITE } else { TEXT_GREY }, &shown);
+        let x = r.x + pad + 2 * dot;
+        while gpu.hud_words_width(l.text, &name) > vx - x - pad && name.chars().count() > 3 {
+            name.pop();
+        }
+        gpu.hud_words(x, y, l.text, strong, 1.0, &name);
     }
 
     pub fn draw_loading(gpu: &mut Gpu, mode_name: &str) {
-        let w = gpu.width();
-        let h = gpu.height();
+        let (w, h) = (gpu.width(), gpu.height());
         let look = gpu.look_on();
-        let scale = ((h as f32) / 360.0 + 0.5).max(2.0) as i32;
-        let sub = ((h as f32) / 540.0 + 0.5).max(1.0) as i32;
-        box_fill(gpu, look, 0, 0, w, h, BACKDROP, 1.0);
-        draw_centered(gpu, look, w / 2, h / 2 - 14 * scale, scale, TEXT_WHITE, "LOADING WORLD...");
-        draw_centered(gpu, look, w / 2, h / 2 + 4 * scale, sub, TEXT_ACCENT, mode_name);
+        let text = crate::screen::size((h as f32) * 14.0 / 720.0);
+        box_fill(gpu, look, 0, 0, w, h, PLATE, 1.0);
+        let large = ink::big(text);
+        gpu.hud_words((w - gpu.hud_words_width(large, mode_name)) / 2, h / 2 - 9 * large, large, WHITE, 1.0, mode_name);
+        gpu.hud_words((w - gpu.hud_words_width(text, "Loading the world")) / 2, h / 2 + 4 * text, text, GREY, 1.0, "Loading the world");
     }
 }
 
@@ -1458,7 +1424,7 @@ fn mode_word(sign: &Sign) -> &'static str {
 }
 
 fn on_off(b: bool) -> String {
-    if b { "ON".to_string() } else { "OFF".to_string() }
+    if b { "On" } else { "Off" }.to_string()
 }
 
 fn box_fill(gpu: &mut Gpu, look: bool, x: i32, y: i32, w: i32, h: i32, c: Color, alpha: f32) {
@@ -1467,24 +1433,4 @@ fn box_fill(gpu: &mut Gpu, look: bool, x: i32, y: i32, w: i32, h: i32, c: Color,
     } else {
         gpu.hud_rect(x, y, w, h, c);
     }
-}
-
-fn box_outline(gpu: &mut Gpu, look: bool, r: Rect, c: Color, t: i32) {
-    box_fill(gpu, look, r.x, r.y, r.w, t, c, 1.0);
-    box_fill(gpu, look, r.x, r.y + r.h - t, r.w, t, c, 1.0);
-    box_fill(gpu, look, r.x, r.y, t, r.h, c, 1.0);
-    box_fill(gpu, look, r.x + r.w - t, r.y, t, r.h, c, 1.0);
-}
-
-fn draw_text(gpu: &mut Gpu, look: bool, x: i32, y: i32, scale: i32, c: Color, text: &str) {
-    if look {
-        gpu.hud_label(x, y, scale, c, 1.0, text);
-    } else {
-        gpu.hud_text(x, y, scale, c, text);
-    }
-}
-
-fn draw_centered(gpu: &mut Gpu, look: bool, cx: i32, y: i32, scale: i32, c: Color, text: &str) {
-    let w = font::text_width(text, scale);
-    draw_text(gpu, look, cx - w / 2, y, scale, c, text);
 }
