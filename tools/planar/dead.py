@@ -6,6 +6,52 @@ from clothes import V3,grow,trunk,holes,neckline,band,plate,SHOULDER,LONG,furthe
 rng=B.rng; unit=lambda v:v/max(np.linalg.norm(v),1e-9)
 def put(F,X):
     F.f+=X.f; F.t+=X.t
+def retag(X,mapping,start=0):
+    """renames material tags on faces from `start` onwards for GPU modular part-masking"""
+    for i in range(start,len(X.f)):
+        f=X.f[i]
+        if f[0] in mapping: X.f[i]=(mapping[f[0]],)+f[1:]
+# ---- compact modular zombie accessories (toggled per-instance in people.vert)
+OPT_HAT={'hat':'opt_hat','hattrim':'opt_hattrim','strap':'opt_strap'}
+OPT_VEST={'vest':'opt_vest','vesttrim':'opt_vesttrim','metal':'opt_metal'}
+OPT_HAIR={'hair':'opt_hair'}
+def glasses(F):
+    """cracked dark sunglasses/eyewear across the brow bridge (opt_glass)"""
+    at=lambda p:p*F.hs+HEAD
+    for s in (1,-1):
+        q=[at(V3(s*x,y,z)) for x,y,z in ((1.0,9.9,10.9),(5.8,9.6,9.7),(5.6,12.2,9.9),(1.0,12.3,11.1))]
+        F.add('opt_glass',q,V3(s*.25,0,1),w_head,.95)
+        F.both('opt_glass',[at(V3(s*5.8,11.6,9.7)),at(V3(s*8.2,12.0,4.0)),at(V3(s*8.2,11.3,4.0)),at(V3(s*5.8,11.0,9.7))],V3(s,0,0),w_head,.9)
+    F.both('opt_glass',[at(V3(-1.1,11.8,11.1)),at(V3(1.1,11.8,11.1)),at(V3(1.1,11.2,11.1)),at(V3(-1.1,11.2,11.1))],V3(0,0,1),w_head,.9)
+def bandana_mask(F):
+    """lower-face cloth bandana / dust mask across nose and chin (opt_face)"""
+    at=lambda p:p*F.hs+HEAD
+    rows=[[(0,7.5,11.9),(3.8,7.2,10.9),(6.8,7.4,6.9),(8.2,8.4,1.2)],
+          [(0,3.6,11.7),(3.4,4.0,10.6),(6.2,4.8,6.6),(7.6,6.6,1.2)],
+          [(0,-1.8,10.5),(2.8,-0.8,9.6),(5.0,1.6,6.2),(6.4,4.6,1.6)]]
+    for s in (1,-1):
+        m=V3(s,1,1)
+        for i in range(2):
+            for k in range(3):
+                q=[at(V3(*rows[i][k])*m),at(V3(*rows[i][k+1])*m),at(V3(*rows[i+1][k+1])*m),at(V3(*rows[i+1][k])*m)]
+                F.both('opt_face',q,V3(s*(.2+.3*k),-.15,1.-.25*k),w_head,1.02-.06*i)
+def satchel(F,her=False):
+    """compact weathered daypack & cross-strap (opt_pack / opt_strap)"""
+    X=Fig(); rows=[(97,11.2,-11.0,-23.0),(101,12.6,-11.0,-25.6),(113,13.0,-11.0,-26.6),(124,11.6,-11.0,-24.6),(131,8.6,-11.5,-20.0)]
+    G.box(X,rows,'opt_pack',ch=.28)
+    G.box(X,[(99,8.4,-24.0,-28.2),(102,9.0,-24.0,-29.6),(111,8.8,-24.0,-29.2),(113,7.2,-24.5,-26.6)],'opt_pack',tone=.92)
+    f=shell(grow(HERS if her else TEE,1.8))
+    for s in (1,-1):
+        pts=[f(s*38,104,.7),f(s*32,120,.8),V3(s*10.2,135.2,-2.2),f(s*148,125,.8)]
+        G.strip(X,pts,3.6,.7,'opt_strap',lambda p:V3(p[0]*.25,.4,p[2]+2))
+    put(F,X)
+def opt_cap(F,her=False):
+    X=G.cap(her); retag(X,OPT_HAT); put(F,X)
+def opt_beanie(F,her=False):
+    X=G.beanie(her); retag(X,OPT_HAT); put(F,X)
+def opt_open_vest(F,her=False):
+    X=C.vest(her); X.f=[g for g in X.f if g[0] not in ('metal','dark')]; X.t=['base']*len(X.f)
+    retag(X,{'vest':'opt_vest','vesttrim':'opt_vesttrim','strap':'opt_strap'}); put(F,X)
 # ---- paint: how bloody and how dirty a spot is
 def soil(F,seed,start=0,wounds=(),bib=0.,hands=0.,patch=.0,mud=1.,where=None):
     """from face `start` on: blood from the mouth down the front (bib), on the hands, round the wounds (point, radius), a few patches; dust and mud"""
@@ -167,23 +213,26 @@ def top(F,rows,mat,seed,sl,thin=1.,wide=.0,cuff=None,ys=YS,rags=3.,hem=3.4,dip=3
 # ---- who they are
 def shirt():
     """a long shirt torn open over the ribs; one knee out"""
-    F=start(seed=7); st=len(F.f); f,R=top(F,grow(LEAN,.4),'top',1,(27,42)); H_=[(f(34,107),6.5,6.),(f(-46,95),6.5,5.)]
+    F=start(seed=7); retag(F,OPT_HAIR); st=len(F.f); f,R=top(F,grow(LEAN,.4),'top',1,(27,42)); H_=[(f(34,107),6.5,6.),(f(-46,95),6.5,5.)]
     tear(F,[(f(-150,120),5,5)]+H_,('top',),1); flesh(F,LEAN,[(c,11) for c,_,_ in H_]+[(f(-150,120),10)],1); legs(F,cut=(20,0),knee=(-1,),seed=1)
-    soil(F,5,st,[(c,10) for c,_,_ in H_]+[(V3(-8.2,50,8),9)],1.,1.,.8); return F
+    soil(F,5,st,[(c,10) for c,_,_ in H_]+[(V3(-8.2,50,8),9)],1.,1.,.8)
+    opt_cap(F,False); satchel(F,False); opt_open_vest(F,False); glasses(F); return F
 def jacket():
     """a zipped jacket with its collar up, one sleeve torn off at the shoulder"""
-    F=start(seed=61,hair='short',jaw=.45,gore=.6,base=H.MAN); st=len(F.f); J=C.jacket(False); cut=32
+    F=start(seed=61,hair='short',jaw=.45,gore=.6,base=H.MAN); retag(F,OPT_HAIR); st=len(F.f); J=C.jacket(False); cut=32
     # the right sleeve ends in rags; what is left of it is taken from the garment
     J.f=[g for g in J.f if not all(p[0]<-cut-1 for p in g[2])]; J.t=['base']*len(J.f); E=[g for g in J.f if g[0]=='top' and any(p[0]<-33 for p in g[2])]; J.f=[g for g in J.f if not any(g is e for e in E)]
     ring=[V3(-30.,132.2+6.6*np.sin(a),-6.2+7.2*np.cos(a)) for a in np.radians(90-36*np.arange(10))]; put(F,J); fray(F,ring,(-1,-.1,0),'top',w_arm,5.,62)
     f=shell(grow(TEE,1.2)); hs=[(f(-30,104),6,6.5),(f(140,112),5.5,6)]; tear(F,hs,('top',),2); flesh(F,TEE,[(c,11) for c,_,_ in hs],2)
     arm(F,1,56); arm(F,-1,20); legs(F,k=.94,cut=(0,30),knee=(1,),seed=2)
-    soil(F,15,st,[(hs[0][0],11),(V3(-24,133,-3),9)],.9,.9,.7); return F
+    soil(F,15,st,[(hs[0][0],11),(V3(-24,133,-3),9)],.9,.9,.7)
+    opt_beanie(F,False); satchel(F,False); bandana_mask(F); return F
 def tee():
     """a woman in a torn T-shirt, long wet hair"""
-    F=start(True,63,hair='lank',jaw=1.1); st=len(F.f); f,R=top(F,LEANHER,'top',3,(30,24),.86,hem=3.,rags=2.4); hs=[(f(52,99),6.5,6.),(f(-20,90),4.5,4.5)]
+    F=start(True,63,hair='lank',jaw=1.1); retag(F,OPT_HAIR); st=len(F.f); f,R=top(F,LEANHER,'top',3,(30,24),.86,hem=3.,rags=2.4); hs=[(f(52,99),6.5,6.),(f(-20,90),4.5,4.5)]
     tear(F,hs,('top',),3); flesh(F,LEANHER,[(c,10) for c,_,_ in hs],3); legs(F,True,.92,(34,0),(-1,),seed=3)
-    soil(F,25,st,[(hs[0][0],10),(V3(15,134,-3),8)],1.,.9,.6); return F
+    soil(F,25,st,[(hs[0][0],10),(V3(15,134,-3),8)],1.,.9,.6)
+    opt_cap(F,True); satchel(F,True); glasses(F); return F
 def hooded(F,mat='top'):
     """a hood drawn over the head: arches from the opening to the back"""
     A=[(10.6,8.6,24.6,-3.6),(8.6,9.9,26.4,-5.),(2.,10.9,27.6,-6.6),(-5.5,11.0,27.2,-7.6),(-11.5,9.2,23.6,-8.),(-15.,5.4,16.8,-7.6)]; P=[]
@@ -200,7 +249,8 @@ def hoodie():
     F=start(seed=64,hair='bald',jaw=1.15,base=H.MAN,blind=-1); st=len(F.f); hooded(F); rows=grow(LEAN,1.4); f,R=top(F,rows,'top',4,(0,47),1.,.8,'trim',dip=4.2,fold=.6,hem=0,rags=3.6); band(F,f,78,83.6,.3,'trim')
     q=[f(a,y,.15) for a,y in ((40,85),(0,84.6),(-40,85),(-40,91),(-24,99),(0,99.4),(24,99),(40,91))]; F.slab(q,1.2,V3(0,0,1),'top',w_trunk,1.05,.5,.72)
     hs=[(f(-26,113),6.5,6.)]; tear(F,hs,('top',),4); flesh(F,LEAN,[(hs[0][0],11)],4); legs(F,k=.96,cut=(0,0),knee=(1,),seed=4)
-    soil(F,35,st,[(hs[0][0],11),(V3(8.2,50,8),9)],1.1,1.,.6); return F
+    soil(F,35,st,[(hs[0][0],11),(V3(8.2,50,8),9)],1.1,1.,.6)
+    satchel(F,False); bandana_mask(F); return F
 def vestman():
     """an undershirt, bald, the belly open"""
     F=start(seed=65,hair='bald',jaw=.6,gore=.8,hollow=.7); st=len(F.f); rows=grow(LEAN,-.2); f=shell(rows)
@@ -212,26 +262,32 @@ def vestman():
     for i,(x,l) in enumerate(((-1.5,13),(2.2,17),(5.,10))): c0=f(14,95,-.2); P=[c0+V3(x,0,0),c0+V3(x*1.3,-l*.35,2.2),c0+V3(x*1.1,-l*.75,1.6),c0+V3(x*1.2,-l,.8)]; rr=[[p+V3(np.cos(a),0,np.sin(a))*r for a in np.radians(np.arange(5)*72)] for p,r in zip(P,(1.,1.25,1.1,.5))]; F.loft(rr,'lip',w_trunk); 
     for i in range(len(F.f)):
         if F.f[i][0]=='lip' and F.f[i][2][0][1]<110: g=F.f[i]; F.f[i]=g[:4]+([.62]*len(g[2]),[.2]*len(g[2]))
-    legs(F,k=.95,cut=(0,16),knee=(),seed=5); soil(F,45,st,[(hs[0][0],13)],.8,1.,.8); return F
+    legs(F,k=.95,cut=(0,16),knee=(),seed=5); soil(F,45,st,[(hs[0][0],13)],.8,1.,.8)
+    opt_beanie(F,False); satchel(F,False); opt_open_vest(F,False); bandana_mask(F); return F
 def worker():
     """a work vest over a torn T-shirt, a cap"""
-    F=start(seed=66,hair='none',jaw=.9,base=H.MAN); put(F,G.cap(False)); put(F,G.tucked('short',H.MAN,1.)); st=len(F.f); f,R=top(F,TEE,'tee',6,(33,26),1.,rags=2.2,hem=2.6)
-    X=C.vest(False); X.f=[g for g in X.f if g[0]!='metal' and not (g[0] in ('strap','dark') )]; X.t=['base']*len(X.f); put(F,X); fv=shell(grow(TEE,2.7)); hs=[(fv(-40,96),7,6),(fv(160,118),6,6)]; tear(F,hs,('vest',),6)
+    F=start(seed=66,hair='none',jaw=.9,base=H.MAN); n_cap=len(F.f); put(F,G.cap(False)); retag(F,OPT_HAT,n_cap)
+    n_hr=len(F.f); put(F,G.tucked('short',H.MAN,1.)); n_full=len(F.f); scalp(F,H.MAN,'short'); retag(F,OPT_HAIR,n_full)
+    st=len(F.f); f,R=top(F,TEE,'tee',6,(33,26),1.,rags=2.2,hem=2.6)
+    X=C.vest(False); X.f=[g for g in X.f if g[0]!='metal' and not (g[0] in ('strap','dark') )]; X.t=['base']*len(X.f); n_v=len(F.f); put(F,X); fv=shell(grow(TEE,2.7)); hs=[(fv(-40,96),7,6),(fv(160,118),6,6)]; tear(F,hs,('vest',),6)
     for y0,y1 in ((101,105),(121,125)):   # what is left of its bright bands
         for s in (1,-1):
             for a0,a1 in ((12,40),(118,150),(150,179)): plate(F,fv,s*a0,s*a1,y0,y1,.35,'metal',off=.25)
-    legs(F,k=1.,cut=(0,0),knee=(-1,),seed=6); soil(F,55,st,[(hs[0][0],9),(V3(-8.2,50,8),8)],1.,.8,.6); return F
+    retag(F,OPT_VEST,n_v)
+    legs(F,k=1.,cut=(0,0),knee=(-1,),seed=6); soil(F,55,st,[(hs[0][0],9),(V3(-8.2,50,8),8)],1.,.8,.6)
+    satchel(F,False); bandana_mask(F); return F
 def w_skirt(p): return ('Hips',side(p[0])+'UpLeg',.86*ss(1,9,abs(p[0]))*(1-ss(70,92,p[1])))
 def skirt():
     """a blouse and what is left of a skirt, bare legs, one shoe"""
-    F=start(True,67,hair='bun',jaw=.4,gore=.5,blind=1); st=len(F.f); f,R=top(F,LEANHER,'top',7,(0,48),.84,cuff='trim',hem=0,rags=3.); hs=[(f(-34,112),6,6),(f(10,92),5,4.5)]; tear(F,hs,('top',),7); flesh(F,LEANHER,[(c,10) for c,_,_ in hs],7)
+    F=start(True,67,hair='bun',jaw=.4,gore=.5,blind=1); retag(F,OPT_HAIR); st=len(F.f); f,R=top(F,LEANHER,'top',7,(0,48),.84,cuff='trim',hem=0,rags=3.); hs=[(f(-34,112),6,6),(f(10,92),5,4.5)]; tear(F,hs,('top',),7); flesh(F,LEANHER,[(c,10) for c,_,_ in hs],7)
     g=shell([(46,19.6,13.4,-13.8),(60,18.0,12.2,-13.0),(76,15.4,9.6,-11.4),(84,13.9,8.2,-10.0),(91,12.0,7.0,-8.8)]); A=[a*360/14 for a in range(14)]; S=[[g(a,y+(rng.uniform(-1,1) if 0<i<4 else 0),(.55 if k%2 else -.55)*(1-i*.2)) for k,a in enumerate(A)] for i,y in enumerate((50,62,74,83,91))]
     F.loft(S,'jeans',w_skirt,skip=lambda a,c:(a==0 and c in (2,3,9)) or (a==1 and c==2)); F.loft(S[:3],'dark',w_skirt,flip=-1,skip=lambda a,c:(a==0 and c in (2,3,9)) or (a==1 and c==2)); fray(F,S[0],(0,-1,0),'jeans',w_skirt,5.,7)
     for s in (1,-1): leg(F,s,80,.96,True)
-    boot(F,1); foot(F,-1); soil(F,65,st,[(hs[0][0],10),(V3(9,40,3),8)],.9,1.,.7); return F
+    boot(F,1); foot(F,-1); soil(F,65,st,[(hs[0][0],10),(V3(9,40,3),8)],.9,1.,.7)
+    opt_beanie(F,True); satchel(F,True); glasses(F); return F
 def suit():
     """an open jacket over a shirt, a loose tie"""
-    F=start(seed=68,hair='thin',jaw=.35,hollow=.8,gore=.7); st=len(F.f); f0,R0=trunk(F,grow(TEE,-.3),'under',dip=3.2); neckline(F,R0,'under',1.8,.86)
+    F=start(seed=68,hair='thin',jaw=.35,hollow=.8,gore=.7); retag(F,OPT_HAIR); st=len(F.f); f0,R0=trunk(F,grow(TEE,-.3),'under',dip=3.2); neckline(F,R0,'under',1.8,.86)
     n0=len(F.f); rows=grow(TEE,1.5); ys=[73,79,88,97,104,111,118.5,125.5,131.5,136,140]; f,R=top(F,rows,'top',8,(0,41),1.,.7,'trim',ys=ys,hem=0,rags=3.2,collar=False)
     # it stands open: the two columns in front are gone, wider towards the hem, and the lapels lie on what is beside them
     mid=lambda g:sum(g[2])/len(g[2]); gone=lambda g:abs(mid(g)[0])<6.4 and mid(g)[2]>0 and mid(g)[1]<141 and all(abs(p[0])<9 for p in g[2]); F.f=F.f[:n0]+[g for g in F.f[n0:] if not gone(g)]; F.t=['base']*len(F.f)
@@ -240,10 +296,12 @@ def suit():
         for i in range(4,9):
             a,b=R[i][c],R[i+1][c]; u=lambda k:f(s*(20+[0,9,17,24,20,8][k]),[104,111,118.5,125.5,131.5,136][k],1.2); F.both('trim',[a+V3(0,0,.7),b+V3(0,0,.7),u(i-3),u(i-4)],V3(s*.3,0,1),w_trunk,1.08)
     fray(F,R[0][1:14],(0,-1,0),'top',w_trunk,3.,8,.85)
-    T=[(0,133.6),(1.2,126),(.4,116),(1.6,106),(.8,98)]; W=[1.1,1.4,1.8,2.3,2.7]
+    n_tie=len(F.f); T=[(0,133.6),(1.2,126),(.4,116),(1.6,106),(.8,98)]; W=[1.1,1.4,1.8,2.3,2.7]
     for i in range(4): a,b=[f0(x*3,y,.8) for x,y in T[i:i+2]]; F.add('vesttrim',[a-V3(W[i],0,0),a+V3(W[i],0,0),b+V3(W[i+1],0,0),b-V3(W[i+1],0,0)],V3(0,0,1),w_trunk,1.)
     b=f0(2.4,98,.8); F.add('vesttrim',[b-V3(2.7,0,0),b+V3(2.7,0,0),b-V3(0,3,0)],V3(0,0,1),w_trunk,1.)
-    hang(F,R0,'under',2.6,8,.6); legs(F,k=.98,cut=(0,24),knee=(),seed=8); soil(F,75,st,[(f(-16,104),9),(f(150,118),9)],1.1,.8,.5); return F
+    retag(F,OPT_VEST,n_tie)
+    hang(F,R0,'under',2.6,8,.6); legs(F,k=.98,cut=(0,24),knee=(),seed=8); soil(F,75,st,[(f(-16,104),9),(f(150,118),9)],1.1,.8,.5)
+    glasses(F); satchel(F,False); return F
 def brute():
     """a huge one that has burst his shirt"""
     F=Fig(1.04); rng.seed(69); V=face(F,H.MAN,.8,.35); neck(F,'skin',1.34); st=len(F.f)
@@ -257,8 +315,9 @@ def brute():
         sleeve(F,R,s,A,'skin'); hand(F,s,'hand',1.35,1.6)
         Q=[V3(s*x,132.+9.4*np.sin(a),-6.+9.6*np.cos(a)) for a in np.radians(90-36*np.arange(10))]; P=[V3(s*19,130.6+9.8*np.sin(a),-5.2+9.6*np.cos(a)) for a in np.radians(90-36*np.arange(10))]; F.loft([P,Q],'top',w_arm); fray(F,Q,(s,-.1,0),'top',w_arm,3.6,69+s)
     hs=[(f(30,117),7,6.5),(f(-140,112),7,7)]; tear(F,hs,('top',),9); flesh(F,BIG,[(c,12) for c,_,_ in hs],9,False,-.8); neckline(F,R,'top')
+    n_br=len(F.f)
     for s in (1,-1):    # braces, one of them down
-        a=[f(s*30,y,1.) for y in ((84,96,108,120,130) if s>0 else (84,88))]; G.strip(F,a,2.6,.4,'strap',lambda p:V3(p[0]*.4,0,8.))
+        a=[f(s*30,y,1.) for y in ((84,96,108,120,130) if s>0 else (84,88))]; G.strip(F,a,2.6,.4,'vesttrim',lambda p:V3(p[0]*.4,0,8.))
     band(F,shell([(78,20.2,15.2,-15.6),(86,22.2,18.6,-15.8)]),80.5,84.5,.6,'strap')
     f2=shell([(70,6,7,-9),(76,19.0,13.6,-14.6),(84,20.6,15.6,-14.8)]); r=[[f2(a,y) for a in range(0,360,30)] for y in (70.5,76,82.5)]; F.loft(r,'jeans',w_trunk); F.cap(r[0],V3(0,-1.,0),'jeans',w_trunk,.8)
     for s,c in ((1,0),(-1,26)):
@@ -266,7 +325,7 @@ def brute():
         if c: leg(F,s,46,1.25); Q=tube(F,[r for r in L if r[0]>c],8,'y','jeans',w_leg,s); fray(F,Q[-1],(0,-1,0),'jeans',w_leg,4.2,71)
         else: trousers(F,s,'jeans',L)
         boot(F,s)
-    soil(F,85,st,[(hs[0][0],11),(f(-20,92),12)],1.2,1.1,.8); return F
+    soil(F,85,st,[(hs[0][0],11),(f(-20,92),12)],1.2,1.1,.8); satchel(F,False); return F
 def gaunt():
     """hardly more than bones: ribs, no shirt, bare feet, long fingers"""
     F=start(seed=70,hair='bald',jaw=1.15,hollow=1.5); st=len(F.f); THIN=[(78,13.6,8.6,-9.8),(86,12.6,6.8,-9.0),(94,11.4,5.6,-8.6),(102,12.4,7.4,-10.2),(112,14.6,9.4,-12.4),(122,16.2,9.6,-13.6),(131.5,15.8,8.2,-12.8),(136,12.2,5.8,-11.4),(140,6.8,4.6,-9.4)]
@@ -278,7 +337,8 @@ def gaunt():
     for y in range(92,130,6): b=f(180,y,0); F.slab([b+V3(-1.2,-1.6,.2),b+V3(1.2,-1.6,.2),b+V3(1.2,1.6,.2),b+V3(-1.2,1.6,.2)],1.1,V3(0,0,-1),'skin',w_trunk,1.05,.5)
     for s in (1,-1): sleeve(F,R,s,[(17.5,-3.7,2.0,5.0,5.8,0),(22.5,-1.6,.6,4.9,4.9,0),(28,-.9,0,4.2,4.0,0),(35,-.3,0,3.3,3.2,0),(41,0,-.3,3.2,3.4,0),(45,0,-.5,3.7,3.7,0),(50,0,0,3.4,3.2,0),(58,0,0,2.7,2.5,0),(66.4,0,0,2.6,2.0,0)],'skin'); hand(F,s,'hand',.8,2.6)
     legs(F,k=.84,cut=(52,38),knee=(),shoes='foot',seed=9); band(F,f,82,86,1.,'strap')
-    c=f(-28,95); soil(F,95,st,[(c,9)],1.2,1.2,.9); return F
+    c=f(-28,95); soil(F,95,st,[(c,9)],1.2,1.2,.9)
+    n_hr=len(F.f); scalp(F,H.V,'thin'); retag(F,OPT_HAIR,n_hr); bandana_mask(F); return F
 def helmet(F):
     g=G.on_head(F,G.CROWN,1.5,tilt=.06,lift=.3); A=np.arange(12)*30.; low=lambda a:13.4+3.4*max(np.cos(np.radians(a)),0)-1.2*max(-np.cos(np.radians(a)),0)
     G.hload(F,[[g(a,max(y,low(a)) if i else low(a),.0) for a in A] for i,y in enumerate((13,17.4,20.4,23.2,25.2,26.1))],'hat',lambda i,k:1.+.03*((k%2)*2-1)); F.add('hat',[g(a,26.1)*F.hs+HEAD for a in A],V3(0,1,0),w_head,1.04)
@@ -301,14 +361,21 @@ def plates(F,rows,pouches,mat='vest'):
     return f
 def police():
     """a police officer: uniform shirt, vest, belt and cap"""
-    F=start(seed=71,hair='none',jaw=1.05,base=H.MAN); put(F,G.cap(False)); put(F,G.tucked('short',H.MAN,1.)); st=len(F.f); rows=grow(TEE,.5); f,R=top(F,rows,'top',10,(0,36),1.,.2,'trim',hem=0,rags=3.); g=plates(F,rows,[(-40,-16,98,106,2.),(14,36,98,108,2.4)])
+    F=start(seed=71,hair='none',jaw=1.05,base=H.MAN); n_cap=len(F.f); put(F,G.cap(False)); retag(F,OPT_HAT,n_cap)
+    put(F,G.tucked('short',H.MAN,1.)); n_hr=len(F.f); scalp(F,H.MAN,'short'); retag(F,OPT_HAIR,n_hr)
+    st=len(F.f); rows=grow(TEE,.5); f,R=top(F,rows,'top',10,(0,36),1.,.2,'trim',hem=0,rags=3.); g=plates(F,rows,[(-40,-16,98,106,2.),(14,36,98,108,2.4)])
     plate(F,g,14,30,118,123,.6,'metal',off=1.9); band(F,f,80.5,85.5,.9,'strap')
-    for a0,a1,y0,y1,l in ((58,78,76,87,2.6),(-84,-60,70,88,3.2),(-52,-34,79,87,2.),(140,160,79,87,2.2)): plate(F,f,a0,a1,y0,y1,l,'strap',off=.9)
-    G.strip(F,[f(38,121,3.),f(38,129,3.)],3.,2.2,'dark',lambda p:V3(4,0,8.),tone=1.5)   # the radio
-    legs(F,k=1.,cut=(0,0),knee=(1,),seed=10); c=V3(-22,133,-2); soil(F,105,st,[(c,10),(V3(8.2,50,8),8)],1.1,.9,.5); return F
+    n_pouch=len(F.f)
+    for a0,a1,y0,y1,l in ((58,78,76,87,2.6),(-84,-60,70,88,3.2),(-52,-34,79,87,2.),(140,160,79,87,2.2)): plate(F,f,a0,a1,y0,y1,l,'vesttrim',off=.9)
+    G.strip(F,[f(38,121,3.),f(38,129,3.)],3.,2.2,'vesttrim',lambda p:V3(4,0,8.),tone=1.1)   # the radio
+    legs(F,k=1.,cut=(0,0),knee=(1,),seed=10); c=V3(-22,133,-2); soil(F,105,st,[(c,10),(V3(8.2,50,8),8)],1.1,.9,.5)
+    glasses(F); return F
 def soldier():
     """a soldier: field jacket, plates with magazine pouches, helmet, cargo trousers"""
-    F=start(seed=72,hair='none',jaw=.5,gore=.8,base=H.MAN,blind=1); helmet(F); st=len(F.f); rows=grow(TEE,1.); f,R=top(F,rows,'top',11,(49,0),1.,.6,'trim',ys=[76,80]+YS[2:],hem=0,rags=3.6); band(F,f,76,79.5,.3,'trim')
+    F=start(seed=72,hair='none',jaw=.5,gore=.8,base=H.MAN,blind=1); n_h=len(F.f); helmet(F); retag(F,{'hat':'opt_hat','hattrim':'opt_hattrim','strap':'opt_strap'},n_h)
+    n_hr=len(F.f); scalp(F,H.MAN,'short'); retag(F,OPT_HAIR,n_hr)
+    st=len(F.f); rows=grow(TEE,1.); f,R=top(F,rows,'top',11,(49,0),1.,.6,'trim',ys=[76,80]+YS[2:],hem=0,rags=3.6); band(F,f,76,79.5,.3,'trim')
     plates(F,rows,[(-46,-20,97,107,2.8),(-13,13,97,107,2.8),(20,46,97,107,2.8),(-34,-10,115,122,1.8),(126,150,100,110,3.),(-160,-120,99,113,3.4)])
-    legs(F,k=1.02,cut=(0,0),knee=(-1,),seed=11); put(F,C.cargo(False)); c=f(-62,92); hs=[(c,5.5,5)]; tear(F,hs,('top',),11); flesh(F,TEE,[(c,9)],11); soil(F,115,st,[(c,10),(V3(-8.2,50,8),8)],1.,.8,.5,mud=1.2); return F
+    legs(F,k=1.02,cut=(0,0),knee=(-1,),seed=11); put(F,C.cargo(False)); c=f(-62,92); hs=[(c,5.5,5)]; tear(F,hs,('top',),11); flesh(F,TEE,[(c,9)],11); soil(F,115,st,[(c,10),(V3(-8.2,50,8),8)],1.,.8,.5,mud=1.2)
+    satchel(F,False); bandana_mask(F); return F
 FIGURES=[shirt,jacket,tee,hoodie,vestman,worker,skirt,suit,brute,gaunt,police,soldier]

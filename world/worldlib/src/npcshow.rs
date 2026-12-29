@@ -87,7 +87,7 @@ pub fn looks(id: u32) -> Outfit {
     Outfit::random(id.wrapping_mul(0x2545f491).wrapping_add(0x51ed))
 }
 
-// What one is drawn in: what it wears by its bag, bandits in dark colours.
+// What one is drawn in: what it wears by its bag, bandits in dark colours with bandanas/beanies, tougher survivors with helmets/boonies.
 pub fn dress(n: &Npc) -> Outfit {
     let mut chosen = looks(n.id);
     let bandit = n.role == survival::npc::Role::Bandit;
@@ -95,8 +95,17 @@ pub fn dress(n: &Npc) -> Outfit {
         // navy, charcoal, burgundy
         chosen.top_color = [3, 4, 7][(n.id % 3) as usize];
         chosen.pants = people::PANTS_BLACK;
+        chosen.top = [people::TOP_JACKET, people::TOP_COAT, people::TOP_HOODIE][(n.id % 3) as usize];
     }
-    clothes::worn(&n.bag.list, &chosen).clamped()
+    let mut o = clothes::worn(&n.bag.list, &chosen).clamped();
+    if o.hat == people::HAT_NONE {
+        if bandit {
+            o.hat = if n.id % 2 == 0 { people::HAT_BANDANA } else { people::HAT_BEANIE };
+        } else if n.level.index() >= 2 {
+            o.hat = if n.id % 2 == 0 { people::HAT_HELMET } else { people::HAT_BOONIE };
+        }
+    }
+    o
 }
 
 // What one says (npcio::WARN ...), three ways each. A `victim`, who never meant to fight and was attacked, runs with other words than a bandit.
