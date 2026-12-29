@@ -18,6 +18,7 @@ use worldgen::furnish::{kind_name, Piece, BOOKSHELF, COUNTER, KINDS, OF_SEED, PI
 use worldgen::hash::Seed;
 use worldgen::places::{Spot, FERRY, FISHERS, PORT};
 use worldgen::terrain::Ctx;
+use worldlib::beds;
 use worldlib::chunk::surf;
 use worldlib::clutter;
 use worldlib::doors::Doors;
@@ -128,13 +129,13 @@ fn towns(book: &mut Book, pal: &Pal) {
         ("Streets", "crossing sign", street, prop(town::PROP_SIGN, 4, 8.0, 8.0, 0)),
         ("Streets", "street name sign", street, prop(town::PROP_SIGN, 5, 8.0, 8.0, 0)),
         ("Streets", "speed limit sign", street, prop(town::PROP_SIGN, 6, 8.0, 8.0, 0)),
-        ("Gardens", "mailbox", garden, prop(town::PROP_MAILBOX, 0, 14.0, 14.0, 1)),
-        ("Gardens", "mailbox red", garden, prop(town::PROP_MAILBOX, 1, 14.0, 14.0, 2)),
-        ("Gardens", "rubbish bin", garden, prop(town::PROP_BIN, 0, 22.0, 22.0, 1)),
-        ("Gardens", "rubbish bin blue", garden, prop(town::PROP_BIN, 1, 22.0, 22.0, 2)),
+        ("Gardens", "mailbox>letter box", garden, prop(town::PROP_MAILBOX, 0, 14.0, 14.0, 1)),
+        ("Gardens", "mailbox red>letter box red", garden, prop(town::PROP_MAILBOX, 1, 14.0, 14.0, 2)),
+        ("Gardens", "rubbish bin>dustbin", garden, prop(town::PROP_BIN, 0, 22.0, 22.0, 1)),
+        ("Gardens", "rubbish bin blue>dustbin green", garden, prop(town::PROP_BIN, 1, 22.0, 22.0, 2)),
         ("Gardens", "garden bench", garden, prop(town::PROP_BENCH, 0, 66.0, 20.0, 1)),
         ("Gardens", "garden table", garden, prop(town::PROP_TABLE, 0, 70.0, 56.0, 1)),
-        ("Gardens", "garden table white", garden, prop(town::PROP_TABLE, 1, 70.0, 56.0, 2)),
+        ("Gardens", "garden table white>garden table green", garden, prop(town::PROP_TABLE, 1, 70.0, 56.0, 2)),
         ("Gardens", "washing line", garden, prop(town::PROP_WASHING, 0, 150.0, 10.0, 5)),
         ("Gardens", "vegetable patch", garden, prop(town::PROP_VEG, 0, 160.0, 96.0, 3)),
         ("Gardens", "flower bed", garden, prop(town::PROP_FLOWERS, 0, 110.0, 18.0, 1)),
@@ -143,15 +144,19 @@ fn towns(book: &mut Book, pal: &Pal) {
         ("Gardens", "garden shed", garden, prop(town::PROP_SHED, 0, 96.0, 74.0, 1)),
         ("Gardens", "water pump", garden, prop(town::PROP_PUMP, 0, 50.0, 50.0, 1)),
         ("Gardens", "well", garden, prop(town::PROP_WELL, 0, 98.0, 80.0, 1)),
-        ("Fences", "picket fence", garden, prop(town::PROP_PICKET, 0x80, 80.0, 4.0, 1)),
+        ("Fences", "picket fence>lath fence", garden, prop(town::PROP_PICKET, 0x80, 80.0, 4.0, 1)),
         ("Fences", "hedge", garden, prop(town::PROP_HEDGE, 0x80, 80.0, 18.0, 1)),
         ("Fences", "rail fence", farm, prop(town::PROP_RAIL, 0x80, 80.0, 4.0, 1)),
         ("Fences", "board fence", garden, prop(town::PROP_BOARD, 0x80, 80.0, 4.0, 1)),
     ];
     for (group, name, place, p) in list.iter() {
         let mut b = Batch::new();
-        town::sample(&mut b, pal, p);
-        book.add(group, name, name, place, &b);
+        if let Some(bed) = town::sample(&mut b, pal, p) {
+            grown(&mut b, pal, &bed);
+        }
+        // (what has another name now keeps the one it was judged under)
+        let two = name.split('>').collect::<Vec<&str>>();
+        book.add(group, two[0], two[two.len() - 1], place, &b);
     }
     // a piece of each field: five rows with their earth
     for (tint, name) in ["wheat field", "potato field", "maize field"].iter().enumerate() {
@@ -159,7 +164,9 @@ fn towns(book: &mut Book, pal: &Pal) {
         for row in 0..5 {
             for kind in [town::PROP_FURROW, town::PROP_CROP] {
                 let mut b = Batch::new();
-                town::sample(&mut b, pal, &prop(kind, tint as u8, 200.0, if kind == town::PROP_CROP { 14.0 } else { 30.0 }, 40 + row));
+                if let Some(bed) = town::sample(&mut b, pal, &prop(kind, tint as u8, 200.0, if kind == town::PROP_CROP { 14.0 } else { 30.0 }, 40 + row)) {
+                    grown(&mut b, pal, &bed);
+                }
                 let by = pt(0.0, 0.0, (row as f64 - 2.0) * 56.0);
                 for t in 0..b.colors.len() {
                     let p = |c: usize| b.positions[b.indices[t * 3 + c] as usize] + by;
@@ -169,6 +176,37 @@ fn towns(book: &mut Book, pal: &Pal) {
         }
         book.put("Fields", name, name, farm, tris);
     }
+}
+
+// The plants of a bed, which the game draws instanced, as triangles in `b`.
+fn grown(b: &mut Batch, pal: &Pal, bed: &beds::Bed) {
+    let mut list = Vec::new();
+    beds::grow(pal, &[0.0; 121], bed, &mut list);
+    b.finish();
+    for p in list.iter() {
+        let t = groundcover::template(p.kind as usize);
+        let a = p.turn as f32 * (6.2831853 / 256.0);
+        let (c, s, k) = (a.cos(), a.sin(), p.size as f32 * 0.01);
+        let foot = pt(p.x, p.h, p.y);
+        for n in 0..t.colors.len() {
+            let at = |c3: usize| t.indices[n * 3 + c3] as usize;
+            let v = |c3: usize| {
+                let q = t.positions[at(c3)];
+                foot + Vec3::new((q.x * c + q.z * s) * k, q.y * k, (q.z * c - q.x * s) * k)
+            };
+            let own = t.smooth_colors[at(2)];
+            let by = |x: u8, y: u8| ((x as u32 * y as u32) / 200).min(255) as u8;
+            let col = if t.mats[n] == MAT_PLAIN { own } else { Color::rgb(by(own.r, p.col.r), by(own.g, p.col.g), by(own.b, p.col.b)) };
+            let i = b.add_vertex(v(0));
+            b.add_vertex(v(1));
+            b.add_vertex(v(2));
+            // (from both sides, as the game shows them)
+            b.mat = t.mats[n];
+            b.add_tri(i, i + 1, i + 2, col);
+            b.add_tri(i, i + 2, i + 1, col);
+        }
+    }
+    b.mat = MAT_PLAIN;
 }
 
 fn plants(book: &mut Book, pal: &Pal) {
@@ -381,12 +419,31 @@ fn places() {
         (town::PROP_WELL, "well", 170.0, 60.0, 3),
     ];
     let mut found = [0; 18];
+    let mut parks_seen = 0;
     let r = 45; // (chunks: the towns and farms round the middle)
     for n in 0..(2 * r) * (2 * r) {
         let (cx, cy) = (n % (2 * r) - r, n / (2 * r) - r);
         let mut list = Vec::new();
         let ctx = Ctx::new(&seed, &mut g.world.cache, cx, cy);
         town::list_props(&ctx, cx, cy, &mut list);
+        // the first few town squares and playgrounds: the planter with a bench behind it, and the whole
+        let mut lots = Vec::new();
+        parks::lots(&ctx, &mut lots);
+        for s in lots.iter().filter(|s| s.lcx >= cx as f64 * 1000.0 && s.lcx < cx as f64 * 1000.0 + 1000.0 && s.lcy >= cy as f64 * 1000.0 && s.lcy < cy as f64 * 1000.0 + 1000.0) {
+            let square = s.civic == worldgen::civic::SQUARE;
+            let (x, y) = worldlib::town::house_centre(s);
+            let at = |u: f64, v: f64| (x - s.fy * u + s.fx * v, y + s.fx * u + s.fy * v);
+            if parks_seen >= 3 {
+                continue;
+            }
+            parks_seen += 1;
+            let (hw, hd) = (s.w * 0.5, s.d * 0.5);
+            for (name, eye, to, up) in [("whole", (0.0, hd + 220.0), (0.0, 0.0), 150.0), ("near", (-hw + 150.0, hd + 40.0), (-hw + 56.0, hd - 60.0), 60.0), ("bench", (60.0, -hd + 130.0), (108.0, -hd + 20.0), 50.0)] {
+                let (e, t) = (at(eye.0, eye.1), at(to.0, to.1));
+                let (dx, dy) = (t.0 - e.0, t.1 - e.1);
+                println!("{}{}-{} {:.0} {:.0} {:.0} {:.0} {:.0}", if square { "square" } else { "play" }, parks_seen, name, e.0, e.1, s.base + up, dx.atan2(-dy).to_degrees().rem_euclid(360.0), (30.0 - up).atan2((dx * dx + dy * dy).sqrt()).to_degrees());
+            }
+        }
         for p in list.iter() {
             for (k, q) in wanted.iter().enumerate() {
                 let crop = if q.1 == "wheat" { 0 } else if q.1 == "potato" { 1 } else if q.1 == "maize" { 2 } else { p.tint % 3 };
@@ -398,7 +455,9 @@ fn places() {
                     continue;
                 }
                 // (from its front, a little to one side)
-                let (vx, vy) = (-p.uy * 0.86 + p.ux * 0.5, p.ux * 0.86 + p.uy * 0.5);
+                // (what stands against the front of a house has its face the other way)
+                let turn = if q.0 == town::PROP_FLOWERS || q.0 == town::PROP_BIN || q.0 == town::PROP_PICKET { -0.86 } else { 0.86 };
+                let (vx, vy) = (-p.uy * turn + p.ux * 0.5, p.ux * turn + p.uy * 0.5);
                 let (x, y) = (p.x + vx * q.2, p.y + vy * q.2);
                 let foot = land(&mut g, p.x, p.y);
                 let eye = land(&mut g, x, y).max(foot) + q.3;
@@ -420,7 +479,9 @@ fn main() {
     towns(&mut book, &pal);
     for (n, name) in parks::SAMPLES.iter().enumerate() {
         let mut b = Batch::new();
-        parks::sample(&mut b, &pal, n);
+        if let Some(bed) = parks::sample(&mut b, &pal, n) {
+            grown(&mut b, &pal, &bed);
+        }
         book.add("Squares and playgrounds", &format!("park {}", name), name, "Town squares and playgrounds", &b);
     }
     plants(&mut book, &pal);

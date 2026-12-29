@@ -167,7 +167,7 @@ pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hol
         }
         TV => {
             veneer(k, b, c, p.kind, hollow);
-            television(k, b, c, pal);
+            television(k, b, c, pal, p.house);
         }
         DESK => desk(k, b, c, pal, p.house),
         COFFEE_TABLE => coffee_table(k, b, c, pal, p.house),
@@ -749,50 +749,119 @@ fn on_shoe_cabinet(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     }
 }
 
-// A television set of the seventies in its wooden case: a deep box, a screen that bulges, knobs beside it and a bent aerial. Things lie on
-// the cabinet before it, so it does not reach forward of v 0.6.
-fn television(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal) {
-    let hw = k.w * 0.5;
-    let hd = k.d * 0.5;
-    let (foot, top) = (13.0, k.h - 6.0);
-    let (u0, u1) = (-hw + 4.0, hw - 4.0);
-    b.mat = MAT_WOOD;
-    let case = c.wood_light.scaled(0.92);
-    block(k, b, case, [u0, u1, -hd, 0.0], foot, [u0 + 0.8, u1 - 0.8, -hd + 2.0, 0.0], top, TOP | BACK | LEFT | RIGHT);
-    // the front: a frame round the screen
-    // (the panel is at -u: on the viewer's right in a house)
-    let (s0, s1, t0, t1) = (u0 + 8.4, u1 - 1.8, foot + 1.8, top - 1.8);
-    quad(k, b, case.scaled(0.9), [(u0, 0.0, foot), (u1, 0.0, foot), (s1, 0.0, t0), (s0, 0.0, t0)], (0.0, 1.0, 0.0));
-    quad(k, b, case.scaled(1.1), [(s0, 0.0, t1), (s1, 0.0, t1), (u1 - 0.8, 0.0, top), (u0 + 0.8, 0.0, top)], (0.0, 1.0, 0.0));
-    quad(k, b, case, [(u0, 0.0, foot), (s0, 0.0, t0), (s0, 0.0, t1), (u0 + 0.8, 0.0, top)], (0.0, 1.0, 0.0));
-    quad(k, b, case, [(s1, 0.0, t0), (u1, 0.0, foot), (u1 - 0.8, 0.0, top), (s1, 0.0, t1)], (0.0, 1.0, 0.0));
-    b.mat = MAT_GLASS;
-    let glass = pal.hex(0x434b45);
-    let (i0, i1, j0, j1) = (s0 + 3.0, s1 - 3.0, t0 + 2.6, t1 - 2.6);
+// A tube set of the seventies on its stand: a veneered case nearly as high as wide on four short feet, its back drawn in where the tube
+// ends, the picture bulging out of a pale mask, a strip of knobs beside it and an aerial of two rods. Beside it what stands beside a
+// television: a crocheted mat with a vase or a little radio, and the week's papers. Loot lies in front of it on the stand, so nothing
+// here comes farther forward than 0.6.
+fn television(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
+    let (hw, hd) = (k.w * 0.5, k.d * 0.5);
     let ahead = (0.0, 1.0, 0.0);
-    quad(k, b, glass, [(i0, 0.55, j0), (i1, 0.55, j0), (i1, 0.55, j1), (i0, 0.55, j1)], ahead);
-    quad(k, b, glass, [(s0, 0.0, t0), (s1, 0.0, t0), (i1, 0.55, j0), (i0, 0.55, j0)], ahead);
-    quad(k, b, glass, [(i0, 0.55, j1), (i1, 0.55, j1), (s1, 0.0, t1), (s0, 0.0, t1)], ahead);
-    quad(k, b, glass, [(s0, 0.0, t0), (i0, 0.55, j0), (i0, 0.55, j1), (s0, 0.0, t1)], ahead);
-    quad(k, b, glass, [(i1, 0.55, j0), (s1, 0.0, t0), (s1, 0.0, t1), (i1, 0.55, j1)], ahead);
-    // the panel with its knobs and the loudspeaker's slots
+    let stand = 13.0;
+    let (foot, top) = (stand + 1.5, k.h - 4.6);
+    let shift = if mix(house, 91) % 2 == 0 { -4.6 } else { 4.6 }; // to one side, so that there is room on the other
+    let (u0, u1) = (shift - 11.4, shift + 11.4);
+    b.mat = MAT_WOOD;
+    let case = hex(pal, &[0x6d4a30, 0x5c4333, 0x7a5a3c], mix(house, 92));
+    for u in [u0 + 2.2, u1 - 2.2] {
+        slab(k, b, c.black, u - 0.8, u + 0.8, -hd + 1.6, -0.9, stand, foot, SIDES);
+    }
+    lies_under(k, b, case.scaled(0.6), u0, u1, -hd + 2.0, 0.0, foot);
+    block(k, b, case, [u0, u1, -3.6, 0.0], foot, [u0 + 0.5, u1 - 0.5, -3.6, 0.0], top, TOP | LEFT | RIGHT);
+    // the back of the case, narrower and lower
+    block(k, b, c.black.scaled(1.3), [u0 + 2.0, u1 - 2.0, -hd + 0.2, -3.6], foot + 0.6, [u0 + 3.0, u1 - 3.0, -hd + 1.0, -3.6], top - 1.6, TOP | BACK | LEFT | RIGHT);
+    // the front: the frame of veneer about the mask and the strip of knobs
+    let (s0, s1, t0, t1) = (u0 + 5.6, u1 - 1.1, foot + 1.3, top - 1.3);
+    let edge = case.scaled(1.15);
+    quad(k, b, edge.scaled(0.85), [(u0, 0.0, foot), (u1, 0.0, foot), (u1 - 1.1, 0.0, t0), (u0 + 1.1, 0.0, t0)], ahead);
+    quad(k, b, edge, [(u0 + 1.1, 0.0, t1), (u1 - 1.1, 0.0, t1), (u1 - 0.5, 0.0, top), (u0 + 0.5, 0.0, top)], ahead);
+    quad(k, b, edge, [(u0, 0.0, foot), (u0 + 1.1, 0.0, t0), (u0 + 1.1, 0.0, t1), (u0 + 0.5, 0.0, top)], ahead);
+    quad(k, b, edge, [(s1, 0.0, t0), (u1, 0.0, foot), (u1 - 0.5, 0.0, top), (s1, 0.0, t1)], ahead);
+    // the mask, sunk towards the glass, and the glass: eight corners, highest in the middle
     b.mat = MAT_PLAIN;
-    let (p0, p1) = (u0 + 1.6, s0 - 1.2);
+    let mask = pal.hex(0x8b8270);
+    let (cu, ch) = ((s0 + s1) * 0.5, (t0 + t1) * 0.5);
+    let (ru, rh) = ((s1 - s0) * 0.5, (t1 - t0) * 0.5);
+    let corner = |i: usize, f: f64, v: f64| {
+        // the outline of a tube: straight sides that bow a little, corners cut round
+        let q = [(1.0, -0.62), (1.0, 0.62), (0.78, 1.0), (-0.78, 1.0), (-1.0, 0.62), (-1.0, -0.62), (-0.78, -1.0), (0.78, -1.0)][i % 8];
+        (cu + q.0 * ru * f, v, ch + q.1 * rh * f)
+    };
+    let frame = |i: usize| {
+        let q = [(1.0, -1.0), (1.0, 1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (-1.0, -1.0), (1.0, -1.0)][i % 8];
+        (cu + q.0 * ru, 0.02, ch + q.1 * rh)
+    };
+    for i in 0..8 {
+        let j = i + 1;
+        if i % 2 == 0 {
+            quad(k, b, mask.scaled(if i == 6 { 1.1 } else { 0.95 }), [frame(i), frame(j), corner(j, 0.84, -0.35), corner(i, 0.84, -0.35)], ahead);
+        } else {
+            tri(k, b, mask, [frame(i), corner(j, 0.84, -0.35), corner(i, 0.84, -0.35)], ahead);
+        }
+    }
+    b.mat = MAT_GLASS;
+    let glass = pal.hex(0x3d4540);
+    for i in 0..8 {
+        quad(k, b, glass, [corner(i, 0.84, -0.35), corner(i + 1, 0.84, -0.35), corner(i + 1, 0.52, 0.42), corner(i, 0.52, 0.42)], ahead);
+        tri(k, b, glass, [corner(i, 0.52, 0.42), corner(i + 1, 0.52, 0.42), (cu, 0.58, ch)], ahead);
+    }
+    // the strip: two dials, a row of keys and the loudspeaker's slots
+    b.mat = MAT_PLAIN;
+    let (p0, p1) = (u0 + 1.1, s0);
     let pm = (p0 + p1) * 0.5;
-    patch(k, b, c.stone, p0, p1, 0.14, t0, t1);
+    patch(k, b, pal.hex(0x4b463e), p0, p1, 0.03, t0, t1);
     for i in 0..2 {
-        let at = t1 - 2.2 - 3.6 * i as f64;
-        quad(k, b, c.steel.scaled(1.15), [(pm - 1.3, 0.5, at), (pm, 0.5, at - 1.3), (pm + 1.3, 0.5, at), (pm, 0.5, at + 1.3)], ahead);
+        let at = t1 - 2.1 - 3.5 * i as f64;
+        let mut last = ring(pm, at, 1.35, 1.0, 6, 0);
+        for n in 1..7 {
+            let now = ring(pm, at, 1.35, 1.0, 6, n);
+            tri(k, b, c.steel.scaled(1.05 + 0.05 * (n % 3) as f32), [(pm, 0.56, at), (last.0, 0.2, last.1), (now.0, 0.2, now.1)], ahead);
+            last = now;
+        }
     }
-    for i in 0..2 {
-        let at = t0 + 1.2 + 1.8 * i as f64;
-        patch(k, b, c.black, p0 + 0.8, p1 - 0.8, 0.28, at, at + 0.7);
+    patch(k, b, c.stone, p0 + 0.7, p1 - 0.7, 0.2, t1 - 8.3, t1 - 7.5);
+    for i in 0..3 {
+        let at = t0 + 0.8 + 1.3 * i as f64;
+        patch(k, b, c.black, p0 + 0.6, p1 - 0.6, 0.12, at, at + 0.6);
     }
-    // the aerial
+    // the aerial: a foot and two rods
     b.mat = MAT_ENAMEL;
-    let v = -hd + 3.5;
-    blade(k, b, c.steel, [(-0.9, v, top), (0.1, v, top), (-10.0, v - 1.0, k.h)], ahead);
-    blade(k, b, c.steel, [(-0.1, v + 0.2, top), (0.9, v + 0.2, top), (8.0, v - 1.0, k.h - 0.6)], ahead);
+    let v = -2.4;
+    slab(k, b, c.black, shift - 1.6, shift + 1.6, v - 1.0, v + 1.0, top, top + 0.9, TOP | SIDES);
+    blade(k, b, c.steel, [(shift - 0.7, v, top + 0.8), (shift - 0.1, v, top + 0.8), (shift - 8.0, v - 1.4, k.h - 0.1)], ahead);
+    blade(k, b, c.steel, [(shift + 0.1, v, top + 0.8), (shift + 0.7, v, top + 0.8), (shift + 6.6, v - 1.4, k.h - 0.9)], ahead);
+    // what stands beside it
+    b.mat = MAT_PLAIN;
+    let mid = -shift.signum() * (hw - 5.6);
+    let mut last = ring(mid, -3.4, 4.6, 0.62, 10, 0);
+    for n in 1..11 {
+        let far = if n % 2 == 0 { 4.6 } else { 3.9 };
+        let now = ring(mid, -3.4, far, 0.62, 10, n);
+        tri(k, b, c.linen, [(mid, -3.4, stand + 0.12), (last.0, last.1, stand + 0.12), (now.0, now.1, stand + 0.12)], (0.0, 0.0, 1.0));
+        last = now;
+    }
+    if mix(house, 93) % 5 < 3 {
+        // a vase, and what is left of the flowers
+        let glaze = hex(pal, &[0x7b4a3a, 0x4f6470, 0x8a7a48], mix(house, 94));
+        b.mat = MAT_ENAMEL;
+        for (r0, r1, h0, h1) in [(1.0, 1.9, 0.1, 2.6), (1.9, 0.8, 2.6, 5.4), (0.8, 1.2, 5.4, 6.4)] {
+            wall(k, b, glaze, mid, -3.4, r0, r1, stand + h0, stand + h1, 1.0, 7);
+        }
+        b.mat = MAT_PLAIN;
+        let dry = pal.hex(0x6f6040);
+        for (n, (du, h)) in [(-2.6, 13.0), (0.4, 15.0), (2.8, 12.2)].iter().enumerate() {
+            blade(k, b, dry, [(mid - 0.25, -3.4, stand + 6.0), (mid + 0.25, -3.4, stand + 6.0), (mid + du, -3.2, stand + h)], ahead);
+            blade(k, b, pal.hex([0x8a5a48, 0x927c4c, 0x7a5560][n]), [(mid + du - 1.0, -3.2, stand + h - 0.4), (mid + du + 0.8, -3.2, stand + h - 1.4), (mid + du * 1.2, -3.0, stand + h + 1.4)], ahead);
+        }
+    } else {
+        // a transistor radio with its cloth, its dial and a strap
+        b.mat = MAT_ENAMEL;
+        let (r0, r1) = (mid - 4.2, mid + 4.2);
+        slab(k, b, hex(pal, &[0x5d3a30, 0x6f6a58, 0x3f4a4c], mix(house, 95)), r0, r1, -5.0, -2.4, stand + 0.1, stand + 5.4, TOP | SIDES);
+        patch(k, b, pal.hex(0x9a8c68), r0 + 0.5, r0 + 4.9, -2.28, stand + 0.7, stand + 4.8);
+        patch(k, b, pal.hex(0xa39d88), r0 + 5.4, r1 - 0.5, -2.28, stand + 2.6, stand + 4.8);
+        patch(k, b, c.black, r0 + 5.9, r0 + 7.3, -2.2, stand + 0.8, stand + 2.0);
+        blade(k, b, c.steel, [(r1 - 0.6, -4.4, stand + 5.3), (r1 - 0.2, -4.4, stand + 5.3), (r1 - 0.2, -4.6, stand + 12.0)], ahead);
+    }
 }
 
 // A writing desk: a thin top, two tapered legs and a set of drawers; a sheet of paper, and in some houses a small radio.

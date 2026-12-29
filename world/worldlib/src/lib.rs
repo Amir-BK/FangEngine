@@ -8,6 +8,7 @@ pub mod airfield;
 pub mod angles;
 pub mod barn;
 pub mod samples; // one building of every kind, for the tools
+pub mod beds;
 pub mod bikemodel;
 pub mod bikepose;
 pub mod bikes;
@@ -156,7 +157,8 @@ pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod oldbase; // an airfield's control tower and barracks in the richer look
 pub mod oldcivic; // the outside of the state's buildings in the richer look
 pub mod oldarms; // the arms that lie about, and what is fitted to them
-mod oldtrade; // the outsides of shop, cafe and station in the richer look, and what other old buildings share with them
+mod oldtrade;
+pub mod oldyard; // the outsides of shop, cafe and station in the richer look, and what other old buildings share with them
 pub mod olditems; // how the things that lie about look after years; the loot goes by their older shapes
 pub mod upkeep; // how well a building of the richer look has been looked after
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
@@ -176,6 +178,7 @@ mod stance;
 pub mod skypose;
 pub mod sounding;
 pub mod soot; // what a fire leaves on a house that still stands
+pub mod solids;
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;
 pub mod provisions;

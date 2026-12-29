@@ -11,9 +11,9 @@
 // else is loaded or in what order, so neighbouring chunks agree. Draws are hashes of the place.
 
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::{MAT_CONCRETE, MAT_DIRT, MAT_ENAMEL, MAT_FOLIAGE, MAT_GLASS, MAT_LAMP, MAT_LIT, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
+use crate::mats::{MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
-use fang::math::{cos, sin, Vec3};
+use fang::math::Vec3;
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::hash::{hash2, js_round, roll};
@@ -26,14 +26,17 @@ use worldgen::terrain::{pad_distance, Ctx};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::chunk::surf;
+use crate::beds::{self, Bed};
 use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::hedge;
 use crate::housewalk::HouseWalk;
 use crate::nightlights::{self, Lamp, LAMP_PORCH, LAMP_STREET};
+use crate::oldyard;
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
-use crate::shapes::{blob, jit, prism, pt, quad_pts, tri_pts};
+use crate::shapes::{prism, pt, quad_pts, tri_pts};
 use crate::sites::{self, Ask};
+use crate::solids::Here;
 use crate::townsign::{CROSSING, LIMIT, NAMES, STOP};
 use crate::town::{self, road_poly, road_slope, HouseSpec};
 
@@ -111,7 +114,7 @@ const BUSH_SIDES: usize = 7;
 const YARD_HW: f64 = 70.0; // half the way from a barn's door to the road
 const YARD_DEEP: f64 = 150.0; // the yard before a barn
 const GATE_WIDE: f64 = 140.0; // the gap in a field's fence: a car is 90 wide
-const CROPS: [(u32, f64); 3] = [(0xc9ad55, 40.0), (0x5f9440, 22.0), (0x86a447, 52.0)]; // each crop's colour and height
+const CROP_EARTH: [u32; 3] = [0xc9ad55, 0x5f9440, 0x86a447]; // a field from far off
 const SLAB: f64 = 42.0; // the length of a slab of a path
 const RAMP: f64 = 22.0; // a path or drive climbs onto the pavement over this far
 
@@ -1723,56 +1726,12 @@ fn draw_fence(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
         hedge::Run { x: l.x, y: l.y, ox: p.x - l.x, oy: p.y - l.y, ux: l.ux, uy: l.uy, half: half }.draw(b, pal, hn, last);
         return;
     }
-    let col = if p.kind == PROP_PICKET {
-        pick(pal, [0xeeeae0, 0xe3dcc8, 0xd9e0e2, 0xeeeae0], k)
-    } else {
-        pick(pal, [0x8a6a48, 0x74583c, 0x9a8268, 0x8a6a48], k)
-    };
-    b.mat = if p.kind == PROP_PICKET { MAT_PLAIN } else { MAT_WOOD };
-    let h = fence_height(p.kind);
     // two neighbours' fences may stand in one line or share a corner: one of another colour or kind is a little thinner and lower
     let thin = [0.0, 0.2, 0.4, 0.0][k as usize] + if p.kind == PROP_PICKET { 0.1 } else { 0.0 };
-    // posts at the start, and at the end of a line
-    for e in 0..2 {
-        if e == 1 && !last {
-            continue;
-        }
-        let a = if e == 0 { -half } else { half - 6.0 };
-        let g = if e == 0 { g0 } else { g1 };
-        l.cuboid(b, a + thin, a + 6.0 - thin, thin - 3.0, 3.0 - thin, g - 3.0, g + h + 3.0 - thin, col);
-    }
-    if p.kind == PROP_PICKET {
-        for r in 0..2 {
-            let y = if r == 0 { 8.0 } else { 23.0 };
-            l.sheet(b, -half, half, thin, g0 + y, g0 + y + 4.0, g1 + y, g1 + y + 4.0, col);
-        }
-        let n = ((p.len / 13.0) as i32).max(1);
-        let step = p.len / (n as f64);
-        for i in 0..n {
-            let a = -half + ((i as f64) + 0.5) * step;
-            let g = g0 + (g1 - g0) * ((a + half) / p.len);
-            // a slat with a pointed top, from both sides
-            let p0 = l.at(a - 3.5, 1.5, g + 2.0);
-            let p1 = l.at(a + 3.5, 1.5, g + 2.0);
-            let p2 = l.at(a + 3.5, 1.5, g + h - 5.0);
-            let p3 = l.at(a - 3.5, 1.5, g + h - 5.0);
-            let tip = l.at(a, 1.5, g + h);
-            for s in 0..2 {
-                let inside = l.at(a, if s == 0 { -10.0 } else { 12.0 }, g + 10.0);
-                quad_pts(b, p0, p1, p2, p3, inside, col);
-                tri_pts(b, p3, p2, tip, inside, col);
-            }
-        }
-    } else if p.kind == PROP_RAIL {
-        for r in 0..2 {
-            let y = if r == 0 { 10.0 } else { 23.0 };
-            l.sheet(b, -half, half, thin, g0 + y, g0 + y + 5.0, g1 + y, g1 + y + 5.0, col);
-        }
-    } else {
-        l.sheet(b, -half, half, thin, g0 - 3.0, g0 + h - 3.0, g1 - 3.0, g1 + h - 3.0, col);
-        l.sheet(b, -half, half, 2.0 + thin, g0 + h - 3.0, g0 + h + 1.0, g1 + h - 3.0, g1 + h + 1.0, col.scaled(0.8));
-    }
-    b.mat = MAT_PLAIN;
+    let what = if p.kind == PROP_PICKET { oldyard::LATHS } else if p.kind == PROP_RAIL { oldyard::RAILS } else { oldyard::BOARDS };
+    // (each run its own numbers, so that no two look alike)
+    let seed = p.seed.wrapping_add((p.x.floor() as i32).wrapping_mul(31)).wrapping_add((p.y.floor() as i32).wrapping_mul(97));
+    oldyard::fence(b, pal, &Here::new(l.x, l.y, g0, l.ux, l.uy), half, g1 - g0, what, k, last, thin, seed);
 }
 
 // The wire from one pole to the next: two of them, hanging a little in the middle.
@@ -1821,7 +1780,7 @@ fn draw_strip(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, fa
     } else if p.kind == PROP_YARD {
         (MAT_DIRT, 0x9b8a6c, 1.5)
     } else if p.kind == PROP_FURROW && far {
-        (MAT_DIRT, CROPS[(p.tint % 3) as usize].0, 1.4)
+        (MAT_DIRT, CROP_EARTH[(p.tint % 3) as usize], 1.4)
     } else {
         (MAT_DIRT, 0x6e5238, 1.4)
     };
@@ -1927,149 +1886,32 @@ fn draw_washing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, hn: &[f32; 121]) 
     let half = p.len * 0.5;
     let g0 = surf(hn, l.x - l.ux * half, l.y - l.uy * half);
     let g1 = surf(hn, l.x + l.ux * half, l.y + l.uy * half);
-    let post = pal.hex(0x9a9ca0);
-    b.mat = MAT_PLAIN;
-    for e in 0..2 {
-        let a = if e == 0 { -half } else { half };
-        let y = if e == 0 { g0 } else { g1 };
-        l.cuboid(b, a - 2.5, a + 2.5, -2.5, 2.5, y - 4.0, y + 62.0, post);
-        l.cuboid(b, a - 2.0, a + 2.0, -13.0, 13.0, y + 59.0, y + 62.0, post);
-    }
-    l.sheet(b, -half, half, 0.0, g0 + 59.0, g0 + 60.2, g1 + 59.0, g1 + 60.2, pal.hex(0xd8d8d4));
-    // what hangs there
-    let n = 3 + (draw(p.seed, 1, 351) * 3.0) as i32;
-    let step = (p.len - 16.0) / (n as f64);
-    for i in 0..n {
-        let a = -half + 8.0 + (i as f64) * step + 2.0;
-        let w = step * (0.6 + 0.3 * draw(p.seed, i, 352));
-        let drop = 14.0 + 22.0 * draw(p.seed, i, 353);
-        let col = pal.hex([0xe9e6de, 0x5f83ad, 0xc95d4f, 0xe0b94e, 0x7ea36c, 0x3f4650][((draw(p.seed, i, 354) * 6.0) as usize).min(5)]);
-        // (from the line's lower edge: it slopes with the ground)
-        let (h0, h1) = (g0 + 59.0 + (g1 - g0) * (a + half) / p.len, g0 + 59.0 + (g1 - g0) * (a + w + half) / p.len);
-        l.sheet(b, a, a + w, 0.0, h0 - drop, h0, h1 - drop, h1, col);
-    }
+    oldyard::washing(b, pal, &Here::new(l.x, l.y, g0, l.ux, l.uy), half, g1 - g0, own_seed(p));
 }
 
-fn draw_veg(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
-    let hu = p.len * 0.5;
-    let hv = p.wid * 0.5;
-    b.mat = MAT_FOLIAGE;
-    for r in 0..3 {
-        let c = -hv + 18.0 + (r as f64) * (hv - 18.0);
-        let kind = ((draw(p.seed, r, 355) * 4.0) as usize).min(3);
-        let col = pal.hex([0x5f9440, 0x7ca64a, 0x41703a, 0x94a85a][kind]);
-        let size = [9.0, 7.0, 11.0, 6.0][kind];
-        let n = 8;
-        for i in 0..n {
-            let a = -hu + 12.0 + (i as f64) * ((p.len - 24.0) / ((n - 1) as f64));
-            let x = l.x + l.ux * a - l.uy * c;
-            let y = l.y + l.uy * a + l.ux * c;
-            let h = surf(hn, x, y);
-            let s = size * (0.8 + 0.4 * draw(p.seed, r * 11 + i, 356));
-            blob(b, x, y, h + s * 0.6, s, s * 1.1, s, 5, (p.seed as u32).wrapping_add((r * 11 + i) as u32), col);
-        }
-    }
-    b.mat = MAT_PLAIN;
+// The numbers of a thing whose list gives it none.
+fn own_seed(p: &Prop) -> i32 {
+    p.seed.wrapping_add((p.x.floor() as i32).wrapping_mul(13)).wrapping_add((p.y.floor() as i32).wrapping_mul(7))
 }
 
-// A row of a field: a plant every 22 units, each three faces up to a point.
-fn draw_crop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
-    let (hex, high) = CROPS[(p.tint % 3) as usize];
-    b.mat = MAT_FOLIAGE;
-    let n = (p.len / 22.0) as i32;
-    for i in 0..n {
-        let a = -p.len * 0.5 + 11.0 + (i as f64) * 22.0;
-        let (x, y) = (l.x + l.ux * a, l.y + l.uy * a);
-        let g = surf(hn, x, y);
-        let h = high * (0.8 + 0.4 * draw(p.seed, i, 363));
-        let turn = draw(p.seed, i, 364) * 2.0;
-        let col = pal.hex(hex).scaled((0.9 + 0.2 * draw(p.seed, i, 365)) as f32);
-        let at = |k: i32| {
-            let t = turn + (k as f64) * 2.0943951;
-            pt(x + 9.0 * js_cos(t), g, y + 9.0 * js_sin(t))
-        };
-        for k in 0..3 {
-            tri_pts(b, at(k), at(k + 1), pt(x, g + h, y), pt(x, g + h * 0.3, y), col);
-        }
-    }
-    b.mat = MAT_PLAIN;
-}
-
-fn draw_flowers(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
-    let n = ((p.len / 19.0) as i32).max(2);
-    // (nobody has weeded or watered them: dry heads on brown stalks)
-    let blooms = if pal.rich { [0x6e4a3c, 0x8c7440, 0x6a5a63, 0x85695a] } else { [0xe0394f, 0xf0b428, 0x9d5fd0, 0xf27ea0] };
-    let bloom = pal.hex(blooms[(p.tint & 3) as usize]);
-    let green = pal.hex(if pal.rich { 0x5d6338 } else { 0x5a8c3c });
-    b.mat = MAT_FOLIAGE;
-    for i in 0..n {
-        let a = -p.len * 0.5 + ((i as f64) + 0.5) * p.len / (n as f64);
-        let x = l.x + l.ux * a;
-        let y = l.y + l.uy * a;
-        let h = surf(hn, x, y);
-        blob(b, x, y, h + 4.0, 9.0, 6.0, 8.0, 5, (p.seed as u32).wrapping_add(i as u32), green);
-        for j in 0..3 {
-            let dx = (draw(p.seed, i * 3 + j, 357) - 0.5) * 14.0;
-            let dy = (draw(p.seed, i * 3 + j, 358) - 0.5) * 8.0;
-            blob(b, x + dx, y + dy, h + 9.0 + 4.0 * draw(p.seed, i * 3 + j, 359), 3.8, 3.0, 3.8, 4, (i * 3 + j) as u32, bloom);
-        }
-    }
-    b.mat = MAT_PLAIN;
-}
-
-// A round bush: two rings and a top (shapes.rs blob has one ring, which up close reads as a gem).
-fn bush(b: &mut Batch, x: f64, y: f64, g: f64, r: f64, seed: u32, col: Color) {
-    let top = pt(x, g + r * 1.5, y);
-    let inside = pt(x, g + r * 0.6, y);
-    let mut lo = [inside; BUSH_SIDES];
-    let mut hi = [inside; BUSH_SIDES];
-    for k in 0..BUSH_SIDES {
-        let an = (k as f64) * 6.283185307179586 / (BUSH_SIDES as f64);
-        let cs = cos(an as f32) as f64;
-        let sn = sin(an as f32) as f64;
-        let j = r * (1.0 + 0.16 * jit(seed, k as u32));
-        lo[k] = pt(x + cs * j, g + r * 0.45, y + sn * j);
-        hi[k] = pt(x + cs * j * 0.72, g + r * 1.15, y + sn * j * 0.72);
-    }
-    let dark = col.scaled(0.82);
-    for k in 0..BUSH_SIDES {
-        let k1 = (k + 1) % BUSH_SIDES;
-        let foot = pt(x, g - 1.0, y);
-        tri_pts(b, lo[k], lo[k1], foot, inside, dark);
-        quad_pts(b, lo[k], lo[k1], hi[k1], hi[k], inside, col);
-        tri_pts(b, hi[k], hi[k1], top, inside, col.scaled(1.1));
-    }
-}
-
-fn draw_shrub(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
-    let col = pick(pal, [0x4f7f36, 0x5d8c3c, 0x3f6d34, 0x77903f], p.tint);
-    let s = 14.0 + 8.0 * draw(p.seed, p.x.floor() as i32, 360);
-    b.mat = MAT_FOLIAGE;
-    bush(b, l.x, l.y, g, s, p.seed as u32, col);
-    bush(b, l.x + l.ux * s * 0.9, l.y + l.uy * s * 0.9, g, s * 0.66, (p.seed as u32).wrapping_add(9), col.scaled(1.08));
-    b.mat = MAT_PLAIN;
-}
-
-// A round table with a chair on each side of it, along `u`.
-fn draw_table(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
-    let wood = pick(pal, [0x9a7448, 0xe4e0d6, 0x5d6468, 0x9a7448], p.tint);
-    b.mat = MAT_WOOD;
-    prism(b, l.x, l.y, g, 3.0, 22.0, 5, false, wood);
-    prism(b, l.x, l.y, g + 22.0, 20.0, 3.0, 8, true, wood);
-    for e in 0..2 {
-        let sg = if e == 0 { -1.0 } else { 1.0 };
-        l.cuboid(b, sg * 25.0 - 8.0, sg * 25.0 + 8.0, -8.0, 8.0, g + 12.0, g + 15.0, wood);
-        l.cuboid(b, sg * 33.0 - 1.5, sg * 33.0 + 1.5, -8.0, 8.0, g + 15.0, g + 31.0, wood);
-        for k in 0..4 {
-            let a = sg * 25.0 + if k & 1 == 0 { -7.0 } else { 5.0 };
-            let c = if k & 2 == 0 { -7.0 } else { 5.0 };
-            l.cuboid(b, a, a + 2.0, c, c + 2.0, g - 1.0, g + 12.0, wood);
-        }
-    }
-    b.mat = MAT_PLAIN;
+// What grows in a prop's bed, if it is one (beds.rs draws the plants).
+fn bed_of(l: &Local, p: &Prop) -> Option<Bed> {
+    let kind = if p.kind == PROP_CROP {
+        beds::FIELD
+    } else if p.kind == PROP_VEG {
+        beds::VEGETABLES
+    } else if p.kind == PROP_FLOWERS {
+        beds::FLOWERS
+    } else if p.kind == PROP_SHRUB {
+        beds::BUSH
+    } else {
+        return None;
+    };
+    Some(Bed { kind: kind, tint: p.tint, x: l.x, y: l.y, ux: l.ux, uy: l.uy, len: p.len, wid: p.wid, level: 0.0, seed: own_seed(p) })
 }
 
 fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
+    let here = Here::new(l.x, l.y, g, l.ux, l.uy);
     if p.kind == PROP_PUMP || p.kind == PROP_WELL {
         let fr = crate::town::Frame { x: l.x, y: l.y, fx: l.uy, fy: -l.ux };
         if p.kind == PROP_WELL {
@@ -2079,43 +1921,17 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
         }
     } else if p.kind == PROP_LAMP {
         // u points at the road: the arm reaches over it
-        let metal = pal.hex(0x3d4448);
-        b.mat = MAT_ENAMEL;
-        prism(b, l.x, l.y, g - 4.0, 3.2, 164.0, 5, true, metal);
-        prism(b, l.x, l.y, g - 4.0, 6.0, 16.0, 5, true, metal);
-        l.cuboid(b, 0.0, 30.0, -2.0, 2.0, g + 156.0, g + 160.0, metal);
-        l.cuboid(b, 22.0, 40.0, -7.0, 7.0, g + 153.0, g + 159.0, metal);
-        b.mat = MAT_LAMP | MAT_LIT; // by day as before
-        l.cuboid(b, 24.0, 38.0, -5.0, 5.0, g + 150.0, g + 153.0, pal.hex(0xffe9b0));
+        oldyard::lamp(b, pal, &here, 164.0, 31.0, true);
     } else if p.kind == PROP_POLE {
-        let wood = pal.hex(0x6b5138);
-        b.mat = MAT_WOOD;
-        prism(b, l.x, l.y, g - 6.0, 5.0, 232.0, 6, true, wood);
-        l.cuboid(b, -3.0, 3.0, -26.0, 26.0, g + 208.0, g + 214.0, wood);
-        b.mat = MAT_PLAIN;
-        for s in 0..2 {
-            let c = if s == 0 { -20.0 } else { 20.0 };
-            l.cuboid(b, -2.0, 2.0, c - 2.0, c + 2.0, g + 214.0, g + 219.0, pal.hex(0x9bb4ae));
-        }
+        oldyard::pole(b, pal, &here, own_seed(p));
     } else if p.kind == PROP_MAILBOX {
-        let col = pick(pal, [0x2f5d8c, 0xa9382f, 0x33383d, 0x2f5d8c], p.tint);
-        b.mat = MAT_WOOD;
-        l.cuboid(b, -2.0, 2.0, -2.0, 2.0, g - 3.0, g + 26.0, pal.trunk);
-        b.mat = MAT_ENAMEL;
-        l.cuboid(b, -6.0, 6.0, -9.0, 9.0, g + 26.0, g + 37.0, col);
-        l.cuboid(b, 6.0, 7.5, -2.0, 3.0, g + 33.0, g + 42.0, pal.sock);
+        oldyard::letterbox(b, pal, &here, p.tint, own_seed(p));
     } else if p.kind == PROP_BIN {
-        let col = pick(pal, [0x3c4a41, 0x2e3a52, 0x4b4f55, 0x3c4a41], p.tint);
-        b.mat = MAT_ENAMEL;
-        l.cuboid(b, -10.0, 10.0, -10.0, 10.0, g - 1.0, g + 32.0, col);
-        l.cuboid(b, -11.0, 11.0, -11.0, 11.0, g + 32.0, g + 36.0, col.scaled(0.75));
+        oldyard::dustbin(b, pal, &here, p.tint, own_seed(p));
     } else if p.kind == PROP_HYDRANT {
-        let red = pal.hex(0xb53a2c);
-        b.mat = MAT_ENAMEL;
-        prism(b, l.x, l.y, g - 2.0, 6.5, 22.0, 6, false, red);
-        prism(b, l.x, l.y, g + 20.0, 8.0, 3.0, 6, true, red);
-        prism(b, l.x, l.y, g + 23.0, 4.0, 4.0, 6, true, red);
-        l.cuboid(b, -3.0, 3.0, -10.0, 10.0, g + 9.0, g + 15.0, red);
+        oldyard::hydrant(b, pal, &here, own_seed(p));
+    } else if p.kind == PROP_TABLE {
+        oldyard::table(b, pal, &here, p.tint, own_seed(p));
     } else if p.kind == PROP_SIGN && p.tint >= STOP {
         crate::townsign::road_sign(b, pal, l.x, l.y, g, l.ux, l.uy, p.tint, p.x, p.y);
     } else if p.kind == PROP_SIGN {
@@ -2141,20 +1957,8 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
         }
     } else if p.kind == PROP_BENCH {
         // the seat runs along s, the back is at -t: a garden bench lies along u with its back to the wall (-v), a street bench faces u
-        let street = p.len <= 20.5;
-        let q = if street { Local { x: l.x, y: l.y, ux: l.uy, uy: -l.ux } } else { Local { x: l.x, y: l.y, ux: l.ux, uy: l.uy } };
-        let wood = pick(pal, [0x8a6440, 0x6e5236, 0x4f6a52, 0x8a6440], p.tint);
-        let iron = pal.hex(0x34373a);
-        b.mat = MAT_WOOD;
-        q.cuboid(b, -32.0, 32.0, -7.0, 9.0, g + 15.0, g + 18.0, wood);
-        q.cuboid(b, -32.0, 32.0, -10.0, -7.0, g + 22.0, g + 34.0, wood);
-        b.mat = MAT_PLAIN;
-        for s in 0..2 {
-            let a = if s == 0 { -28.0 } else { 25.0 };
-            // (the posts of the back stand behind its board, not in it)
-            q.cuboid(b, a, a + 3.0, -11.0, 7.0, g - 1.0, g + 15.0, iron);
-            q.cuboid(b, a, a + 3.0, -11.0, -8.0, g + 15.0, g + 30.0, iron);
-        }
+        let q = if p.len <= 20.5 { Here::new(l.x, l.y, g, -l.uy, l.ux) } else { Here::new(l.x, l.y, g, -l.ux, -l.uy) };
+        oldyard::bench(b, pal, &q, 33.0, p.tint, own_seed(p));
     }
     b.mat = MAT_PLAIN;
 }
@@ -2165,20 +1969,12 @@ fn draw_prop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: 
         draw_fence(b, pal, hn, l, p);
     } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_YARD || p.kind == PROP_FURROW {
         draw_strip(b, pal, hn, l, p, false);
-    } else if p.kind == PROP_CROP {
-        draw_crop(b, pal, hn, l, p);
+    } else if let Some(bed) = bed_of(l, p) {
+        beds::body(b, pal, hn, &bed);
     } else if p.kind == PROP_SHED {
         draw_shed(b, pal, l, p, g, true, true);
     } else if p.kind == PROP_WASHING {
         draw_washing(b, pal, l, p, hn);
-    } else if p.kind == PROP_VEG {
-        draw_veg(b, pal, hn, l, p);
-    } else if p.kind == PROP_FLOWERS {
-        draw_flowers(b, pal, hn, l, p);
-    } else if p.kind == PROP_SHRUB {
-        draw_shrub(b, pal, l, p, g);
-    } else if p.kind == PROP_TABLE {
-        draw_table(b, pal, l, p, g);
     } else {
         draw_thing(b, pal, l, p, g);
     }
@@ -2197,11 +1993,12 @@ pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], place: &Place, cx:
     true
 }
 
-// One prop by itself on level ground, its middle at the batch's origin, for the tools that look at them (world/propview).
-pub fn sample(b: &mut Batch, pal: &Pal, p: &Prop) {
+// One prop by itself on level ground, its middle at the batch's origin, for the tools that look at them (world/propview); and what grows in it.
+pub fn sample(b: &mut Batch, pal: &Pal, p: &Prop) -> Option<Bed> {
     let l = Local { x: 0.0, y: 0.0, ux: p.ux, uy: p.uy };
     draw_prop(b, pal, &[0.0; 121], &l, p, 0.0);
     b.mat = MAT_PLAIN;
+    bed_of(&l, p)
 }
 
 // A shed where houses can be walked into: with its room, or with the front it will then have. None if the ground under it is too steep for
@@ -2242,11 +2039,12 @@ pub struct Moved {
     pub gone: Vec<Obstacle>,
     pub placed: Vec<Obstacle>,
     pub sheds: Vec<HouseSpec>, // not an edit: the sheds drawn closed that could have a room
+    pub beds: Vec<Bed>, // nor these: what has plants in it
 }
 
 impl Moved {
     pub fn new() -> Moved {
-        Moved { gone: Vec::new(), placed: Vec::new(), sheds: Vec::new() }
+        Moved { gone: Vec::new(), placed: Vec::new(), sheds: Vec::new(), beds: Vec::new() }
     }
 }
 
@@ -2300,6 +2098,9 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         } else {
             let first = b.colors.len();
             draw_prop(b, pal, hn, &l, &p, g);
+            if let Some(bed) = bed_of(&l, &p) {
+                moved.beds.push(bed);
+            }
             if p.kind == PROP_SIGN || p.kind == PROP_WELL || p.kind == PROP_WASHING {
                 crate::screens::collect(b, first, ox, oy, None, screens);
             }

@@ -78,7 +78,7 @@ pub fn well(b: &mut Batch, pal: &Pal, fr: &Frame, z: f64, roof: bool) {
             b.mat = MAT_ENAMEL;
             for i in -4..4 {
                 let a = i as f64 * 11.0;
-                let c = if i == -2 || i == 3 { pal.hex(0x824735) } else { pal.hex(0x994933) };
+                let c = if i == -2 || i == 3 { pal.hex(0x5f4338) } else { pal.hex(0x6f4a3c) };
                 for h in [60.0, 104.0] {
                     quad_pts(b, p(a, 0.0, 94.0), p(a+11.0, 0.0, 94.0), p(a+11.0, s*37.0, 72.0), p(a, s*37.0, 72.0), p(a, 0.0, h), c);
                 }
