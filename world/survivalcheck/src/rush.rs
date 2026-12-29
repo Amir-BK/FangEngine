@@ -4,6 +4,7 @@
 use fang::host::{KEY_1, KEY_RESTART};
 use survival::mode::ONSLAUGHT;
 use worldlib::game::Game;
+use worldlib::survive_sounds::Once;
 
 use crate::harness::{input, survival, survival_mut, Check};
 
@@ -50,8 +51,15 @@ pub fn run(c: &mut Check) {
     // eight minutes in, a player that cannot be hurt: what the horde does to the town
     g.rush_later(480.0, true);
     let mut worst = 100.0f64;
+    let mut once = Once::new();
+    let mut heard = 0;
     for n in 0..90 {
-        go(&mut g, 30, 0);
+        for _ in 0..30 {
+            go(&mut g, 1, 0);
+            once.step(&g, STEP);
+            // (a voice that is cut off as soon as it begins never gets this old)
+            heard += once.rings.iter().filter(|r| r.patch == "voice" && r.age > 0.5).count();
+        }
         let s = survival_mut(&mut g);
         worst = worst.min(s.needs.health);
         s.needs.health = 100.0;
@@ -62,12 +70,15 @@ pub fn run(c: &mut Check) {
     }
     c.line(kills(&g) > 40, "the gun and what is thrown kill the horde");
     c.line(worst < 100.0, "the horde hurts the player");
-    c.line(g.world.ruins.list.len() > 0, "a house has come down");
+    c.line(heard > 0, "the horde is heard");
+    c.line(g.world.ruins.list.len() > 0 && g.world.doors.holes.len() > 0, "a house has come down, and there are holes in walls");
     // dead, and again
     survival_mut(&mut g).needs.health = 0.0;
     go(&mut g, 90, 0);
     let dead = survival(&g).dead;
     go(&mut g, 2, KEY_RESTART);
     c.line(dead && !survival(&g).dead && kills(&g) == 0 && g.onslaught.time < 1.0, "after death Enter begins the next run");
-    c.line(g.world.ruins.list.is_empty() && g.world.changes_left() == whole, "and everything stands again");
+    let s = survival(&g);
+    let burns = s.fires.burning.len() + s.blasts.booms.len();
+    c.line(g.world.ruins.list.is_empty() && g.world.doors.holes.is_empty() && g.world.doors.burnt.is_empty() && !g.world.logs.any() && !s.blaze.any() && burns == 0 && g.world.changes_left() == whole, "and everything stands again, without a hole, a burnt room, a log or a fire");
 }

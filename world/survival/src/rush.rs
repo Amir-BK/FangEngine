@@ -93,10 +93,10 @@ pub struct Gun {
 pub const GUNS: [Gun; 6] = [
     Gun { weapon: weapon::PISTOL, item: item::PISTOL, name: "Pistol", level: 1, damage: 16.0, rate: 3.2, range: 520.0, pierce: 1, magazine: 12, reload: 1.1, says: "" },
     Gun { weapon: weapon::SMG, item: item::SMG, name: "Submachine gun", level: 3, damage: 10.0, rate: 10.0, range: 480.0, pierce: 1, magazine: 32, reload: 1.5, says: "Fast, light rounds" },
-    Gun { weapon: weapon::SHOTGUN, item: item::SHOTGUN, name: "Shotgun", level: 4, damage: 15.0, rate: 1.5, range: 330.0, pierce: 2, magazine: 8, reload: 2.0, says: "A whole fan of pellets, near by" },
-    Gun { weapon: weapon::AK, item: item::AK, name: "AK-47", level: 7, damage: 24.0, rate: 7.0, range: 640.0, pierce: 2, magazine: 30, reload: 1.7, says: "Hard rounds that go through two" },
-    Gun { weapon: weapon::GARAND, item: item::GARAND, name: "M1 Garand", level: 7, damage: 85.0, rate: 2.4, range: 900.0, pierce: 5, magazine: 8, reload: 1.5, says: "One round through a whole row" },
-    Gun { weapon: weapon::CARBINE, item: item::CARBINE, name: "Service rifle", level: 11, damage: 26.0, rate: 11.0, range: 700.0, pierce: 2, magazine: 60, reload: 1.9, says: "Fast and hard, sixty rounds" },
+    Gun { weapon: weapon::SHOTGUN, item: item::SHOTGUN, name: "Shotgun", level: 6, damage: 15.0, rate: 1.5, range: 330.0, pierce: 2, magazine: 8, reload: 2.0, says: "A whole fan of pellets, near by" },
+    Gun { weapon: weapon::AK, item: item::AK, name: "AK-47", level: 10, damage: 24.0, rate: 7.0, range: 640.0, pierce: 2, magazine: 30, reload: 1.7, says: "Hard rounds that go through two" },
+    Gun { weapon: weapon::GARAND, item: item::GARAND, name: "M1 Garand", level: 14, damage: 85.0, rate: 2.4, range: 900.0, pierce: 5, magazine: 8, reload: 1.5, says: "One round through a whole row" },
+    Gun { weapon: weapon::CARBINE, item: item::CARBINE, name: "Service rifle", level: 19, damage: 26.0, rate: 11.0, range: 700.0, pierce: 2, magazine: 60, reload: 1.9, says: "Fast and hard, sixty rounds" },
 ];
 
 // What makes the gun better, step by step. A new gun keeps the steps.

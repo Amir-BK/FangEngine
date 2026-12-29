@@ -39,7 +39,7 @@ const WORLD_VARIANTS = [
   { name: 'world-helicopter', base: ['fly'], env: { FANG_TRAFFIC: '4', FANG_CMD: 'heli' }, summary: 'Flight from beside the helicopter (Shift climbs, Ctrl descends, B hovers)' },
   { name: 'world-sandbox', base: ['world'], summary: 'The world without the survival game: full look, cars, houses, birds' },
   { name: 'world-drive', base: ['drive'], summary: 'The same, for driving (F1: car sports, truck, ambulance ...)' },
-  { name: 'world-onslaught', base: ['onslaught'], summary: 'The zombie horde (O ends it and begins again)' },
+  { name: 'world-onslaught', base: ['onslaught'], summary: 'A gun, cards at every level, and a horde that breaks houses' },
   { name: 'survival-browser', env: { FANG_SURVIVAL: '1', FANG_CARS: '1', FANG_HOUSES: '1' }, summary: 'Survival in the software renderer, at http://localhost:8787' },
   { name: 'world-browser', env: { FANG_CARS: '1', FANG_HOUSES: '1' }, summary: 'The world in the software renderer, at http://localhost:8787' },
 ];

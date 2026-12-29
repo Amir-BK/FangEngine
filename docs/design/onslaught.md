@@ -27,7 +27,7 @@ back for each run; nothing of a run is saved.
 - The gun aims and fires by itself at the nearest one in sight. With the left button it fires where the player looks: at a wall, a car, a petrol pump.
 - Every kill counts towards the next level (a brute 8, the others 1). A level gives a little health and three cards; the world stands still until one is taken
   with 1 to 3. R deals others, twice a run.
-- Cards: the next gun (submachine gun from level 3, shotgun 4, AK-47 and M1 Garand 7, service rifle 11), damage, rate of fire, piercing, magazine and reload,
+- Cards: the next gun (submachine gun from level 3, shotgun 6, AK-47 10, M1 Garand 14, service rifle 19), damage, rate of fire, piercing, magazine and reload,
   speed, health, healing, armour, faster levels, and what is thrown. A better gun is offered at every second level at least, and something to throw with the first cards.
 - Grenades, fire bottles and the air strike go off by themselves where the horde is thickest, never close to the player.
 - A wave comes every 90 seconds from one side, with brutes.
