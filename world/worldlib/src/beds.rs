@@ -130,7 +130,7 @@ pub fn grow(pal: &Pal, hn: &[f32; 121], bed: &Bed, out: &mut Vec<Plant>) {
         for r in 0..3 {
             let w = (bed.wid * 0.5 - 18.0) * (r as f64 - 1.0);
             let what = (roll(bed.seed, r, 355) * 4.0) as i32;
-            let (kind, high, step, col) = if what == 0 { (POTATO, 15.0, 14.0, 0x5a723c) } else if what == 1 { (CABBAGE, 12.0, 20.0, 0x6f8a62) } else if what == 2 { (CABBAGE, 11.0, 20.0, 0x7c6a74) } else { (DAHLIA, 21.0, 18.0, 0xa8472f) };
+            let (kind, high, step, col) = if what == 0 { (POTATO, 15.0, 14.0, 0x5a723c) } else if what == 1 { (CABBAGE, 12.0, 20.0, 0x6f8a62) } else if what == 2 { (CABBAGE, 11.0, 20.0, 0x6f7462) } else { (DAHLIA, 21.0, 18.0, 0xa8472f) };
             let n = ((bed.len - 16.0) / step) as i32;
             for i in 0..n {
                 let k = r * 64 + i;

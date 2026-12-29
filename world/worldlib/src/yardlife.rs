@@ -1,6 +1,6 @@
 // yardlife - the small things by which one sees that people lived there: a scarecrow in the field, poles for beans, a watering can by the
 // bed, whitewashed bricks round the flowers, tools against the shed, a basket under the washing, chess on the garden table, a paper on
-// the bench, the loudspeakers on their poles (docs/design/props.md). Only the picture: nothing here stops anybody or is known to the
+// the bench, the loudspeakers on lamps and poles (docs/design/props.md). Only the picture: nothing here stops anybody or is known to the
 // rules, so they are thin, low, or within what stops one already. `beside` puts them where townprops.rs' props are, by those props' own numbers.
 
 use fang::batch::{Batch, GRAIN_NONE, MAT_PLAIN};
@@ -12,7 +12,7 @@ use crate::chunk::surf;
 use crate::gfx::Pal;
 use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_FOLIAGE, MAT_WOOD};
 use crate::solids::{face, sheet, shell, Here, TAU};
-use crate::townprops::{Prop, PROP_BENCH, PROP_CROP, PROP_FLOWERS, PROP_POLE, PROP_PUMP, PROP_SHED, PROP_TABLE, PROP_VEG, PROP_WASHING};
+use crate::townprops::{Prop, PROP_BENCH, PROP_CROP, PROP_FLOWERS, PROP_LAMP, PROP_POLE, PROP_PUMP, PROP_SHED, PROP_TABLE, PROP_VEG, PROP_WASHING};
 
 pub fn roll(seed: i32, i: i32) -> f64 {
     hash2(seed.wrapping_add(i.wrapping_mul(7919)), i.wrapping_sub(seed.wrapping_mul(31)), 398)
@@ -317,6 +317,11 @@ pub fn beside(b: &mut Batch, pal: &Pal, hn: &[f32; 121], x: f64, y: f64, p: &Pro
         if dice > 0.6 {
             warning(b, pal, &stand(0.0, 0.0, 0.0).moved(0.0, 0.0, 0.0, 3.1415927), 3.3, 66.0);
         }
+    } else if p.kind == PROP_LAMP {
+        // (along the street: on the default island, which has no poles, the only ones)
+        if dice < 0.08 {
+            horns(b, pal, &stand(0.0, 0.0, 0.0).moved(0.0, 0.0, 0.0, 1.5707963), 112.0);
+        }
     } else if p.kind == PROP_CROP {
         // (not among the maize, where nobody would see it)
         if p.tint % 3 != 2 && dice < 0.07 {
@@ -334,12 +339,12 @@ pub fn beside(b: &mut Batch, pal: &Pal, hn: &[f32; 121], x: f64, y: f64, p: &Pro
         }
     } else if p.kind == PROP_FLOWERS {
         if dice < 0.65 {
-            // (on both long sides: against the house they are hidden, and cost nothing much)
-            let h = Here::new(x, y, 0.0, p.ux, p.uy);
-            edging(b, pal, &h, hu, hv + 1.6, seed, &ground);
+            // (its front is where w is less: the other side is the house's)
+            let h = Here::new(x, y, 0.0, -p.ux, -p.uy);
+            edging(b, pal, &h, hu, hv + 1.6, seed, &|u: f64, w: f64| ground(-u, -w));
         }
         if roll(seed, 4) < 0.2 {
-            watering_can(b, pal, &stand(hu * 0.6, hv + 9.0, 0.0).moved(0.0, 0.0, 0.0, 6.28 * roll(seed, 5)));
+            watering_can(b, pal, &stand(hu * 0.6, -hv - 9.0, 0.0).moved(0.0, 0.0, 0.0, 6.28 * roll(seed, 5)));
         }
     } else if p.kind == PROP_WASHING {
         if dice < 0.7 {

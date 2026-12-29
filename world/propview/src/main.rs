@@ -495,8 +495,8 @@ fn places() {
             let (d, hu, hv) = (yardlife::roll(sd, 0), p.len * 0.5, p.wid * 0.5);
             let small: [(u8, bool, &str, [f64; 3], [f64; 2]); 9] = [
                 (town::PROP_VEG, d >= 0.5 && d < 0.68, "scarecrow", [0.0, 0.0, 34.0], [60.0, 120.0]), (town::PROP_VEG, d < 0.5 && yardlife::roll(sd, 4) < 0.5, "beans", [0.0, 0.0, 14.0], [-40.0, 120.0]),
-                (town::PROP_SHED, d < 0.7, "tools", [hu, 0.0, 20.0], [100.0, 30.0]), (town::PROP_POLE, d < 0.16, "horns", [0.0, 0.0, 170.0], [110.0, 110.0]), (town::PROP_POLE, d > 0.6, "plate", [0.0, 0.0, 66.0], [10.0, -60.0]),
-                (town::PROP_TABLE, d < 0.3, "chess", [0.0, -4.0, 24.0], [24.0, 44.0]), (town::PROP_BENCH, d < 0.3, "paper", [0.0, 0.0, 17.0], [16.0, 60.0]), (town::PROP_FLOWERS, d < 0.65 && yardlife::roll(sd, 4) < 0.2, "edging", [0.0, hv, 6.0], [20.0, 70.0]),
+                (town::PROP_SHED, d < 0.7, "tools", [hu, 0.0, 20.0], [100.0, 30.0]), (town::PROP_LAMP, d < 0.08, "horns", [0.0, 0.0, 100.0], [70.0, 60.0]), (town::PROP_POLE, d > 0.6, "plate", [0.0, 0.0, 66.0], [10.0, -60.0]),
+                (town::PROP_TABLE, d < 0.3, "chess", [0.0, -4.0, 24.0], [24.0, 44.0]), (town::PROP_BENCH, d < 0.3, "paper", [0.0, 0.0, 17.0], [16.0, 60.0]), (town::PROP_FLOWERS, d < 0.65 && yardlife::roll(sd, 4) < 0.2, "edging", [0.0, -hv, 6.0], [20.0, -70.0]),
                 (town::PROP_PUMP, d < 0.6, "pail", [0.0, -12.0, 12.0], [30.0, -70.0]),
             ];
             for (k, q) in small.iter().enumerate() {
