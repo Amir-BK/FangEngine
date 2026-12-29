@@ -180,7 +180,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         piece(seed, floor, room, COUNTER, OUTER_T + 11.0, 126.0, [60.0, 22.0, 30.0], 1, out);
     } else if kind == SACRISTY {
         piece(seed, floor, room, WARDROBE, s.w - OUTER_T - 11.0, 86.0, [38.0, 20.0, 62.0], 3, out);
-        piece(seed, floor, room, DRESSER, 282.0, SACRISTY_Y - 3.0 - 12.0, [48.0, 22.0, 30.0], 2, out);
+        piece(seed, floor, room, DRESSER, 298.0, SACRISTY_Y - 3.0 - 12.0, [40.0, 22.0, 30.0], 2, out);
     }
 }
 
