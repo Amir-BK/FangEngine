@@ -48,7 +48,7 @@ pub fn run(c: &mut Check) {
     go(&mut g, 30, 0);
     c.line(g.onslaught.time > t, "one is taken with its key, and it goes on");
     // eight minutes in, a player that cannot be hurt: what the horde does to the town
-    g.rush_later(480.0);
+    g.rush_later(480.0, true);
     let mut worst = 100.0f64;
     for n in 0..90 {
         go(&mut g, 30, 0);

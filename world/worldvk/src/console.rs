@@ -363,9 +363,9 @@ impl Console {
                     return false;
                 }
                 game.enable_rush();
-                // `onslaught auto [SECONDS]`: it takes the cards by itself, and begins so far into the run (for checks and pictures)
-                if arg == "auto" {
-                    game.rush_later(arg2.parse::<f64>().unwrap_or(0.0));
+                // `onslaught later SECONDS`: it begins so far into the run; `auto`: and takes its cards by itself (for checks and pictures)
+                if arg == "auto" || arg == "later" {
+                    game.rush_later(arg2.parse::<f64>().unwrap_or(0.0), arg == "auto");
                 }
                 return true;
             }

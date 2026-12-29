@@ -189,10 +189,10 @@ impl Game {
         }
     }
 
-    // For checks and pictures: the run takes its cards by itself, and is `seconds` old, with about the levels it would have by then.
-    pub fn rush_later(&mut self, seconds: f64) {
+    // For checks and pictures: the run is `seconds` old, with about the levels it would have by then; `auto`: it takes its cards by itself.
+    pub fn rush_later(&mut self, seconds: f64, auto: bool) {
         if let Some(r) = self.rush.as_mut() {
-            r.auto = true;
+            r.auto = auto;
             r.wave = (seconds / rush::WAVE_EVERY) as u32;
             let _ = r.kit.learn((seconds * 1.6) as u32);
             self.onslaught.time = seconds as f32;
@@ -315,7 +315,10 @@ impl Game {
                 r.bitten = rush::HARM_EVERY;
                 s.hurt_player_by(Blow::Zombies, horde.bite * r.kit.takes() * 100.0 / r.kit.health(), horde.bite_from, false);
             }
-            s.needs.health = (s.needs.health + r.kit.mends() * dt * 100.0 / r.kit.health()).min(100.0);
+            // (not from nothing: survival's next step sees that it is over)
+            if s.needs.health > 0.0 {
+                s.needs.health = (s.needs.health + r.kit.mends() * dt * 100.0 / r.kit.health()).min(100.0);
+            }
             r.throws(horde, s, world, me, dt);
             r.waves(horde, world, me, dt);
         }
@@ -324,7 +327,7 @@ impl Game {
         let fell = std::mem::replace(&mut horde.fell, Vec::new());
         for f in fell.iter() {
             r.kills += 1;
-            if r.kit.learn(rush::WORTH[f.3 as usize]) && !s.dead {
+            if r.kit.learn(rush::WORTH[f.3 as usize]) && !s.dead && s.needs.health > 0.0 {
                 s.needs.health = (s.needs.health + rush::LEVEL_MENDS).min(100.0);
             }
         }

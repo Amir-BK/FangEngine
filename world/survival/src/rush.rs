@@ -62,9 +62,9 @@ pub fn beats(kind: usize, stuff: u8) -> f64 {
         return 0.0;
     }
     let hard = match kind {
-        2 => 9.0,
-        1 => 0.8,
-        _ => 1.2,
+        2 => 30.0,
+        1 => 2.5,
+        _ => 4.0,
     };
     hard / bears
 }
@@ -116,7 +116,7 @@ pub const LEARNS: usize = 4;
 pub const PERKS: usize = 5;
 const PERK_MOST: [u8; PERKS] = [4, 5, 4, 5, 3];
 
-// What is thrown by itself whenever it is ready, or by hand with G.
+// What is thrown by itself whenever it is ready.
 pub const GRENADES: usize = 0;
 pub const BOTTLES: usize = 1;
 pub const STRIKE: usize = 2;
@@ -221,6 +221,12 @@ impl Kit {
             let k = self.roll(2) as usize;
             self.offer.push(Card::Throw(k));
             pool.retain(|c| c.0 != Card::Throw(k));
+        }
+        // a better gun, where there is one, at every second level at least
+        if self.level % 2 == 0 {
+            if let Some(at) = pool.iter().position(|c| matches!(c.0, Card::Gun(_))) {
+                self.offer.push(pool.remove(at).0);
+            }
         }
         while self.offer.len() < CARDS && !pool.is_empty() {
             let all: u32 = pool.iter().map(|c| c.1).sum();
