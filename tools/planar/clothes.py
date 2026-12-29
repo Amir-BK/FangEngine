@@ -13,7 +13,7 @@ def grow(rows,d,hem=0):
 A=[0,20,42,66,92,118,146,180]; A=A+[-a for a in A[1:-1]][::-1]
 YS=[80,81.6,89,97,104,111,118.5,125.5,131.5,136,140]
 front=lambda a:max(np.cos(np.radians(a)),0)**1.5
-SHOULDER=[(17.5,-3.7,2.6,6.3,7.0,0),(22.5,-1.3,1.0,6.6,6.3,.1),(28,-.8,0,6.8,6.0,.25)]
+SHOULDER=[(17.2,-2.2,1.8,5.6,5.8,0),(22.0,-0.8,0.6,5.8,5.4,.1),(27.5,-0.5,0,5.9,5.3,.2)]
 further=lambda d:[(x+d*k,)+r for (x,*r),k in zip([(a[0],*a[1:]) for a in SHOULDER],(1.,.7,.3)) for r in [tuple(r)]]   # for a trunk that is wider
 LONG=[(34,-.5,0,6.7,6.0,.3),(39,-.3,-.2,6.5,5.9,.5),(43,-.1,-.6,6.3,5.9,.6),(46.5,-.1,-.4,6.5,6.0,.5),(53,-.1,0,6.1,5.5,.35),(59,-.1,0,5.5,5.1,.4),(62.4,0,0,5.0,4.6,.2)]
 def trunk(F,rows,mat,ys=YS,fold=.45,dip=3.6,low=2,w=w_trunk):
@@ -32,14 +32,16 @@ def sleeves(F,R,rows,mat,thin=1.,wide=0.,cuff=None):
     key=lambda q:tuple(np.round(q,3))
     for s in (1,-1):
         hole=holes(R,s); edge={key(q) for q in hole}; w=lambda q:w_trunk(q) if key(q) in edge else w_arm(q); rings=[hole]
-        def ring(x,oy,oz,rz,ry,fo):
+        def ring(x,oy,oz,rz,ry,fo,w_i):
             g=lambda:rng.uniform(-fo,fo)*1.5
-            return [V3(s*(x+g()),132.8+oy+(ry*thin+wide)*np.sin(a)+g(),-6.2+oz+(rz*thin+wide)*np.cos(a)+g()) for a in np.radians(90-36*np.arange(10))]
-        for r in rows: rings.append(ring(*r))
+            return [V3(s*(x+g()),132.8+oy+(ry*thin+w_i)*np.sin(a)+g(),-6.2+oz+(rz*thin+w_i)*np.cos(a)+g()) for a in np.radians(90-36*np.arange(10))]
+        for idx,r in enumerate(rows):
+            w_i=wide*(0.30 if idx==0 else 0.65 if idx==1 else 1.0)
+            rings.append(ring(*r,w_i))
         F.loft(rings,mat,w)
         end=rings[-1]
         if cuff:
-            C=[ring(*c) for c in ((61.9,0,0,4.6,4.3,0),(62.2,0,0,5.2,4.9,0),(66.8,0,0,4.7,4.3,0))]; F.loft(C,cuff,w_arm); end=C[-1]
+            C=[ring(*c,wide) for c in ((61.9,0,0,4.6,4.3,0),(62.2,0,0,5.2,4.9,0),(66.8,0,0,4.7,4.3,0))]; F.loft(C,cuff,w_arm); end=C[-1]
         m=sum(end)/10
         for i in range(10): u,v=end[i],end[(i+1)%10]; F.add('dark',[u,v,m+(v-m)*.7-V3(s*2.5,0,0),m+(u-m)*.7-V3(s*2.5,0,0)],V3(s,0,0),w_arm)
 def neckline(F,R,mat,up=1.5,k=.86,tone=.86):
@@ -167,7 +169,8 @@ def flannel(her):
 def coat(her):
     """open long field coat / parka extending past the hips with belt, pockets, and dynamic coat-tail sway"""
     F=Fig(); rng.seed(28)
-    w_coat=lambda p:('Hips','BackSwing',.35*(1-ss(58,80,p[1]))) if p[1]<82 else w_trunk(p)
+    # Lower coat-tail hem tagged with bone 34 (BackSwing) at tiny weight so cloth.rs uniquely drives XPBD cloth vertices
+    w_coat=lambda p:('Hips','BackSwing',.01) if p[1]<84 else w_trunk(p)
     rows0=grow(HERS if her else TEE,.25); f0,R0=trunk(F,rows0,'under',dip=3.0); neckline(F,R0,'under',1.0,.84)
     n0=len(F.f)
     base_rows=grow(HERS if her else TEE,1.7)

@@ -195,6 +195,11 @@ fn is_rigid(m: &Mat4) -> bool {
 // working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them. Uses volume-preserving
 // dual-quaternion skinning on blended joints when bone matrices are rigid, falling back to LBS for scaled bones (ragdolls).
 pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
+    push_soft_displaced(mesh, bones, model, &[], scratch, posed, out);
+}
+
+// Like push_soft, plus optional model-space vertex overrides (XPBD coat cloth simulation) with dynamic face-normal recomputation.
+pub fn push_soft_displaced(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, overrides: &[(u32, Vec3)], scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
     let nb = bones.len();
     scratch.clear();
     for b in 0..nb {
@@ -282,11 +287,57 @@ pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Ve
         }
         posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [turned[0], turned[1], turned[2], v.mat as i8], color: v.color });
     }
+    let has_cloth = !overrides.is_empty();
+    let mut touched: Vec<bool> = Vec::new();
+    if has_cloth {
+        touched = vec![false; posed.len()];
+        for k in 0..overrides.len() {
+            let (vid, mp) = overrides[k];
+            let idx = vid as usize;
+            if idx < posed.len() {
+                let wp = model.transform_point(mp);
+                posed[idx].pos = [wp.x, wp.y, wp.z];
+                touched[idx] = true;
+            }
+        }
+    }
     out.reserve(mesh.indices.len());
-    for k in 0..mesh.indices.len() {
-        let i = mesh.indices[k] as usize;
-        if i < posed.len() {
-            out.push(posed[i]);
+    if !has_cloth {
+        for k in 0..mesh.indices.len() {
+            let i = mesh.indices[k] as usize;
+            if i < posed.len() {
+                out.push(posed[i]);
+            }
+        }
+    } else {
+        let nt = mesh.indices.len() / 3;
+        for t in 0..nt {
+            let i0 = mesh.indices[t * 3] as usize;
+            let i1 = mesh.indices[t * 3 + 1] as usize;
+            let i2 = mesh.indices[t * 3 + 2] as usize;
+            if i0 >= posed.len() || i1 >= posed.len() || i2 >= posed.len() {
+                continue;
+            }
+            let mut v0 = posed[i0];
+            let mut v1 = posed[i1];
+            let mut v2 = posed[i2];
+            if touched[i0] || touched[i1] || touched[i2] {
+                let p0 = Vec3::new(v0.pos[0], v0.pos[1], v0.pos[2]);
+                let p1 = Vec3::new(v1.pos[0], v1.pos[1], v1.pos[2]);
+                let p2 = Vec3::new(v2.pos[0], v2.pos[1], v2.pos[2]);
+                let n = (p1 - p0).cross(p2 - p0).normalized();
+                if n.length_sq() > 0.25 {
+                    let nx = snorm(n.x);
+                    let ny = snorm(n.y);
+                    let nz = snorm(n.z);
+                    v0.normal = [nx, ny, nz, v0.normal[3]];
+                    v1.normal = [nx, ny, nz, v1.normal[3]];
+                    v2.normal = [nx, ny, nz, v2.normal[3]];
+                }
+            }
+            out.push(v0);
+            out.push(v1);
+            out.push(v2);
         }
     }
 }

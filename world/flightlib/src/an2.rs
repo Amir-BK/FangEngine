@@ -49,6 +49,17 @@ const DARK: Color = Color { r: 44, g: 48, b: 54 };
 const STRUT: Color = Color { r: 70, g: 76, b: 84 };
 pub(crate) const GLASS: Color = Color { r: 52, g: 65, b: 70 };
 pub(crate) const WINDSHIELD: Color = Color { r: 89, g: 110, b: 119 };
+const PANE_LIGHT: Color = Color { r: 64, g: 80, b: 86 }; // the lighter half of a cabin window
+const LINING: Color = Color { r: 62, g: 68, b: 64 };
+const SEAT: Color = Color { r: 88, g: 74, b: 56 };
+// What a pane is made of (SkinMesh::mats): the number of worldlib's MAT_CARGLASS, glass one sees through in the richer look. So there has to
+// be something behind every pane: an inside, or a dark ground where it stands on a solid wall. All else is 0, plain.
+pub const PANE_MAT: u8 = 24;
+
+fn is_glass(c: Color) -> bool {
+    [GLASS, WINDSHIELD, PANE_LIGHT].iter().any(|g| c.r == g.r && c.g == g.g && c.b == g.b)
+}
+
 const TYRE: Color = Color { r: 26, g: 26, b: 28 };
 const HUB: Color = Color { r: 176, g: 178, b: 184 };
 const YELLOW: Color = Color { r: 226, g: 190, b: 40 };
@@ -157,11 +168,12 @@ impl M {
     }
 
     // A triangle wound so that it faces the direction `out`.
-    fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, out: Vec3, col: Color) {
+    pub(crate) fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, out: Vec3, col: Color) {
         let n = (b - a).cross(c - a);
         let ia = self.vtx(a);
         let ib = self.vtx(b);
         let ic = self.vtx(c);
+        self.m.mat = if is_glass(col) { PANE_MAT } else { 0 };
         if n.dot(out) >= 0.0 {
             self.m.add_tri(ia, ib, ic, col);
         } else {
@@ -386,7 +398,9 @@ fn window(m: &mut M, x: f32, cy: f32, cz: f32, hz: f32, hy: f32, sg: f32) {
         let b = ring[(k + 1) % 8];
         let rim = |v: Vec3| c + (v - c) * 1.17 - out * 0.018;
         m.quad(a, b, rim(b), rim(a), out, STRUT);
-        m.tri(c, a, b, out, if k < 4 { GLASS } else { GLASS.scaled(1.24) });
+        m.tri(c, a, b, out, if k < 4 { GLASS } else { PANE_LIGHT });
+        let ground = out * 0.016; // the wall behind it has no hole
+        m.tri(c - ground, a - ground, b - ground, out, DARK);
     }
 }
 
@@ -418,6 +432,42 @@ fn canopy(m: &mut M) {
     m.rod(Vec3::new(0.0, 0.96, -4.0), Vec3::new(0.0, 1.46, -3.55), 0.05, 0.05, WHITE);
     let cols = [GLASS, WINDSHIELD, GLASS, WHITE];
     m.loft(&rings, &cols, Some(WINDSHIELD), Some(WHITE));
+    cockpit(m, &st);
+}
+
+// What is seen through the canopy (`st`: its stations). The roof of the fuselage goes on under it, so the inside is a dark deck just over that
+// roof, from pane to pane, with the backs of the two seats and the top of the instrument panel standing out of it, and a wall behind.
+fn cockpit(m: &mut M, st: &[[f32; 5]; 4]) {
+    // the canopy's half width at a height, and its top, at z
+    let section = |z: f32| {
+        let mut k = 0;
+        while k < 2 && z > st[k + 1][0] {
+            k += 1;
+        }
+        let t = (z - st[k][0]) / (st[k + 1][0] - st[k][0]);
+        let at = |i: usize| st[k][i] + (st[k + 1][i] - st[k][i]) * t;
+        (at(1), at(2), at(3), at(4))
+    };
+    let half = |z: f32, y: f32| {
+        let (wide, narrow, base, top) = section(z);
+        wide + (narrow - wide) * (y - base) / (top - base) - 0.012
+    };
+    let deck = |z: f32| fus_at(z).2 + 0.015;
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let rows = [-3.86, -3.7, -3.55, -2.4, -2.0, -1.36];
+    for k in 0..rows.len() - 1 {
+        let (a, b) = (rows[k], rows[k + 1]);
+        let (wa, wb) = (half(a, deck(a)), half(b, deck(b)));
+        m.quad(Vec3::new(-wa, deck(a), a), Vec3::new(wa, deck(a), a), Vec3::new(wb, deck(b), b), Vec3::new(-wb, deck(b), b), up, DARK);
+    }
+    let z = rows[rows.len() - 1];
+    let (low, high) = (deck(z), section(z).3 - 0.01);
+    let (wl, wh) = (half(z, low), half(z, high));
+    m.quad(Vec3::new(-wl, low, z), Vec3::new(wl, low, z), Vec3::new(wh, high, z), Vec3::new(-wh, high, z), Vec3::new(0.0, 0.0, -1.0), LINING);
+    m.cuboid(Vec3::new(0.0, 1.12, -3.42), 0.5, 0.07, 0.09, LINING);
+    for side in [-1.0f32, 1.0] {
+        m.cuboid(Vec3::new(side * -PILOT_EYE.x, 1.22, PILOT_EYE.z + 0.27), 0.2, 0.1, 0.045, SEAT);
+    }
 }
 
 // the engine: the cowl, the open front with its nine cylinder heads and the dark inside, the exhaust collector

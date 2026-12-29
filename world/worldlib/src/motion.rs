@@ -29,7 +29,9 @@ const SPINE1: usize = 2;
 const SPINE2: usize = 3;
 const NECK: usize = 4;
 const HEAD: usize = 5;
+const SHOULDER_L: usize = 6;
 const ARM_L: [usize; 3] = [7, 8, 9];
+const SHOULDER_R: usize = 10;
 const ARM_R: [usize; 3] = [11, 12, 13];
 const LEGS: [[usize; 3]; 2] = [[14, 15, 16], [18, 19, 20]];
 
@@ -740,6 +742,10 @@ impl Character {
                 reach::turn(&self.skel, &mut p, SPINE0, about_z(-tilt_g * 0.20));
             }
         }
+        // Strict 3D leg-reach pelvis drop IK (prevents hyper-extended snapping knees on slopes, stairs, and wide strides)
+        let mut targets = [Vec3::ZERO; 2];
+        let mut near_g = [0.0f32; 2];
+        let mut turned_a = [0.0f32; 2];
         for i in 0..2 {
             let f = m.feet[i];
             let (home, _) = base[i];
@@ -754,9 +760,34 @@ impl Character {
                     lift += STEP_LIFT * sin(f.step.min(1.0) * PI);
                 }
             }
-            let to = home + off + Vec3::new(0.0, f.ground + lift, forward[i]);
-            let near_ground = if f.planted && f.step < 0.0 { 1.0 } else { 1.0 - (home.y / 0.22).max(0.0).min(1.0) };
-            let pitch = -f.slope * near_ground;
+            targets[i] = home + off + Vec3::new(0.0, f.ground + lift, forward[i]);
+            near_g[i] = if f.planted && f.step < 0.0 { 1.0 } else { 1.0 - (home.y / 0.22).max(0.0).min(1.0) };
+            turned_a[i] = turned;
+        }
+        if !m.dead && !self.swimming && !self.climbing {
+            let mut extra_drop = 0.0f32;
+            for i in 0..2 {
+                let (hip, _) = reach::bone_frame(&self.skel, &p, LEGS[i][0]);
+                let la = self.skel.rest_pos[LEGS[i][1]].length();
+                let lb = self.skel.rest_pos[LEGS[i][2]].length();
+                let max_reach = (la + lb) * 0.985;
+                let dx = targets[i].x - hip.x;
+                let dz = targets[i].z - hip.z;
+                let max_dy = (max_reach * max_reach - (dx * dx + dz * dz)).max(0.04).sqrt();
+                let need = (targets[i].y + max_dy) - hip.y;
+                if need < extra_drop {
+                    extra_drop = need;
+                }
+            }
+            if extra_drop < -0.002 {
+                p.root.y += extra_drop.max(-0.24);
+            }
+        }
+        for i in 0..2 {
+            let f = m.feet[i];
+            let to = targets[i];
+            let turned = turned_a[i];
+            let pitch = -f.slope * near_g[i];
             let (now, _) = reach::bone_frame(&self.skel, &p, LEGS[i][2]);
             if (to - now).length() > 0.002 || turned.abs() > 0.01 || pitch.abs() > 0.015 {
                 leg(&self.skel, &mut p, LEGS[i], to, about_y(turned).mul(about_x(pitch)));
@@ -793,6 +824,38 @@ impl Character {
         reach::turn(skel, p, NECK, about_x(breath * deep * 0.7 * quiet));
         if fast > 0.01 {
             reach::turn(skel, p, SPINE0, about_x(0.1 * fast * quiet)); // and stooped a little
+        }
+        let unarmed = if self.arms.on { (1.0 - self.arms.weight).max(0.0) } else { 1.0 };
+        if !m.dead && unarmed > 0.01 {
+            // Natural relaxed clavicle drop (eliminates raised/boxy shelf shoulders) + breathing heave
+            let cw = unarmed;
+            let drop = 0.095 * cw - 0.03 * breath * fast;
+            reach::turn(skel, p, SHOULDER_L, about_z(-drop).mul(about_y(0.035 * cw)));
+            reach::turn(skel, p, SHOULDER_R, about_z(drop).mul(about_y(-0.035 * cw)));
+        }
+        if !m.dead && self.speed > 6.0 && unarmed > 0.01 {
+            // Athletic locomotion biomechanics: pelvis/ribcage counter-twist, Trendelenburg hip list, clavicle stride swing
+            let move_w = smooth(self.speed / 45.0) * (1.0 - self.crouch * 0.5);
+            let us = unarmed;
+            let sw = sin(TWO_PI * self.anim.phase());
+            let sprint_mul = if self.speed > 200.0 { 1.35 } else { 1.0 };
+            reach::turn(skel, p, 0, about_y(0.065 * sw * move_w * us).mul(about_z(0.032 * sw * move_w * us)));
+            reach::turn(skel, p, SPINE0, about_z(-0.030 * sw * move_w * us));
+            reach::turn(skel, p, SPINE1, about_y(-0.045 * sw * move_w * us));
+            reach::turn(skel, p, SPINE2, about_y(-0.065 * sw * move_w * us));
+            reach::turn(skel, p, NECK, about_y(0.075 * sw * move_w * us));
+            let sh_sw = 0.06 * sw * move_w * us * sprint_mul;
+            reach::turn(skel, p, SHOULDER_L, about_y(sh_sw));
+            reach::turn(skel, p, SHOULDER_R, about_y(sh_sw));
+        }
+        if m.calm > 0.001 && unarmed > 0.01 && !m.dead {
+            // Subtle contrapposto idle asymmetry so arms & stance feel human, not mirrored
+            let aw = m.calm * unarmed;
+            p.root.x += 0.015 * aw;
+            reach::turn(skel, p, ARM_L[0], about_z(-0.055 * aw));
+            reach::turn(skel, p, ARM_R[0], about_z(0.045 * aw));
+            reach::turn(skel, p, ARM_L[1], about_x(-0.04 * aw));
+            reach::turn(skel, p, ARM_R[1], about_x(-0.09 * aw));
         }
         if hurt_w > 0.01 {
             // protective low-health hunch and slight side favor

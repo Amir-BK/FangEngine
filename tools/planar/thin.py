@@ -61,7 +61,7 @@ def thin(F,want,care=lambda p,mat:1.,joint=.5,keep=lambda p:False,stain=.5):
     G.t=['base']*len(G.f); return G
 def near(F,want=2650):
     # the face stays as it is cut; boots, undersides and what lies behind other cloth give first
-    return thin(F,want,lambda p,m:4. if p[1]>144 else 1.8 if m.startswith('opt_') else .35 if p[1]<14 else .6 if m in ('dark','lace','sole') else 1.,.5,lambda p:142<p[1]<160 and p[2]>7.4 and abs(p[0])<7,.3)
+    return thin(F,want,lambda p,m:4. if p[1]>144 else 1.8 if m.startswith('opt_') else .35 if p[1]<14 else .6 if m in ('dark','lace','sole') else 1.,.5,lambda p:139<p[1]<160 and p[2]>7.4 and abs(p[0])<7,.3)
 def far(F,want=850):
     a,b=getattr(F,'locks',(0,0)); lmat=F.f[a][0] if b and a<len(F.f) else 'hair'
     G=B.Fig(F.hs); G.f=[f for i,f in enumerate(F.f) if not a<=i<b and f[0] not in ('lace','opt_glass','opt_face') and not (f[0]=='white' and f[2][0][1]<150)]   # no laces, no teeth, no tiny face accessories

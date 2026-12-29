@@ -11,10 +11,14 @@ def w_trunk(p):
     if y<90: return ('Hips',side(x)+'UpLeg',.8*(1-ss(74,94,y))*ss(0,5,abs(x)))
     if y<103: return ('Hips','Spine',ss(90,103,y))
     if y<115: return ('Spine','Spine1',ss(103,115,y))
+    if y>126 and abs(x)>9.5:
+        return ('Spine2',side(x)+'Shoulder',.85*ss(9.5,16.5,abs(x))*ss(126,134,y))
     return ('Spine1','Spine2',ss(114,127,y))
 def w_arm(p):
     x=abs(p[0]); s=side(p[0])
-    if x<30: return (s+'Arm','Spine2',1-ss(11,23,x))
+    if x<29:
+        hi=1.0 if p[1]>134 else 0.0
+        return (s+'Shoulder',s+'Arm',ss(14.5-hi*1.5,25.5+hi*2.5,x))
     if x<58: return (s+'Arm',s+'ForeArm',ss(39,47,x))
     return (s+'ForeArm',s+'Hand',ss(65,70,x))
 def w_leg(p):
@@ -243,7 +247,7 @@ def tee(F,rows,thin=1.,mat='tee'):
         f,m,k=(3,4,5) if s>0 else (11,10,9); hole=[R[9][m],R[9][f],R[8][f],R[7][f],R[6][f],R[6][m],R[6][k],R[7][k],R[8][k],R[9][k]]
         edge={tuple(np.round(q,3)) for q in hole}; w=lambda q:w_trunk(q) if tuple(np.round(q,3)) in edge else w_arm(q)
         rings=[hole]
-        for x,oy,oz,rz,ry,fo in ((17.5,-3.7,2.6,6.3,7.0,0),(22.5,-1.3,1.0,6.6,6.3,.1),(28,-.8,0,6.8,6.0,.25),(33,-.6,0,6.7,6.0,.2),(35.2,-.6,0,6.7,6.0,0)):
+        for x,oy,oz,rz,ry,fo in ((17.2,-2.2,1.8,5.6,5.8,0),(22.0,-0.8,0.6,5.8,5.4,.1),(27.5,-0.5,0,5.9,5.3,.2),(33,-.5,0,5.8,5.2,.2),(35.2,-.5,0,5.7,5.1,0)):
             t=[np.radians(90-36*i) for i in range(10)]; g=lambda:rng.uniform(-fo,fo)*1.6
             rings.append([np.array((s*(x+g()),132.8+oy+ry*thin*np.sin(a)+g(),-6.2+oz+rz*thin*np.cos(a)+g())) for a in t])
         F.loft(rings,mat,w); last=rings[-1]; m=sum(last)/10
@@ -438,7 +442,8 @@ def pose(F,drop=80,bend=12,fwd=0,look=0,soft=False):
         a=np.radians(d); c,s=np.cos(a),np.sin(a); return {'z':np.array([[c,-s,0],[s,c,0],[0,0,1]]),'x':np.array([[1,0,0],[0,c,-s],[0,s,c]]),'y':np.array([[c,0,s],[0,1,0],[-s,0,c]])}[ax]
     M={n:(np.eye(3),np.zeros(3)) for n in NAMES}
     for sd,s in (('Left',1),('Right',-1)):
-        A=R('x',-fwd)@R('z',-s*drop); o=j[sd+'Arm']; M[sd+'Arm']=(A,o-A@o)
+        S=R('z',-s*5); so=j[sd+'Shoulder']; M[sd+'Shoulder']=(S,so-S@so)
+        A=S@R('x',-fwd)@R('z',-s*drop); o=j[sd+'Arm']; ow=S@o+M[sd+'Shoulder'][1]; M[sd+'Arm']=(A,ow-A@o)
         B=A@R('y',-s*bend); e=j[sd+'ForeArm']; ew=A@e+M[sd+'Arm'][1]; M[sd+'ForeArm']=(B,ew-B@e)
         C=B@R('x',-s*0); h=j[sd+'Hand']; hw=B@h+M[sd+'ForeArm'][1]; M[sd+'Hand']=(C,hw-C@h)
     for eb,par in __import__('rig').EXTRA_PARENT.items(): M[eb]=M[par]
