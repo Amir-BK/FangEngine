@@ -135,8 +135,8 @@ pub(crate) fn fascia(b: &mut Batch, w: &Walls, pal: &Pal, s: &HouseSpec, u: f64,
         weather(b, mat, z0 - 90.0);
         let tone = 0.88 + 0.2 * chance(s, 0, 10.0 + k as f64, 7506) as f32;
         let from = b.positions.len();
-        // (the hanging one stands a little proud: it lies across its neighbour)
-        w.rib(b, 0, [p, q - 0.8], [z0 + 0.3 * (k & 1) as f64, z1], o + if k == hung { 0.6 } else { 0.0 }, ALL, col.scaled(tone));
+        // (the hanging one stands a little proud: it lies across its neighbour, and may lie across the downpipe, whose faces are 4.6 and 5.6 out)
+        w.rib(b, 0, [p, q - 0.8], [z0 + 0.3 * (k & 1) as f64, z1], o + if k == hung { 1.1 } else { 0.0 }, ALL, col.scaled(tone));
         if k == hung {
             // held at one upper corner, the other has sagged
             let pivot = w.at(0, p, o, z1);

@@ -30,6 +30,7 @@ pub fn run(name: &str) -> bool {
     seed.rivers = true;
     seed.roads = true;
     seed.grown = true;
+    let seed = worldgen::roads::with_large(&seed);
     let mut cache = Cache::new();
     cache.air.on = true;
     cache.towns.organic = true;

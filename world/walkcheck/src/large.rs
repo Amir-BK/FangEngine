@@ -10,7 +10,6 @@ use crate::{check_house, print_times_of, Pick, Report};
 // The survival game's island with its large towns, without the game.
 pub fn game(rich: bool) -> Game {
     let mut g = Game::with_options(6, true, true, true);
-    g.world.large = true;
     g.set_island(worldgen::island::DEFAULT_RADIUS);
     g.set_roads(true);
     g.world.seed.civic = true;

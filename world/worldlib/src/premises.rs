@@ -365,8 +365,8 @@ fn furnish_diner(s: &HouseSpec, room: usize, p: &mut Put) {
             // a second toilet and basin, and no mirror
             p.add(TOILET, w - OUTER_T - 58.0, OUTER_T + 13.0, 17.0, 24.0, 25.0, 0);
             p.add(BASIN, w - OUTER_T - 9.5, back * 0.8, 24.0, 17.0, 28.0, 3);
-            if s.w >= 600.0 {
-                // and a cabinet for the paper, on the back wall between the window and the toilets (the second toilet stands at w - 70)
+            if s.w >= 620.0 {
+                // and a cabinet for the paper, on the back wall between the window and the toilets (the second toilet stands at w - 70, 9 to each side)
                 p.add(COUNTER, split + 94.0, OUTER_T + 10.0, 24.0, 20.0, 30.0, 0);
             }
         }

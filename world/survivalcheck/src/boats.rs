@@ -210,6 +210,8 @@ fn all_back_off(c: &mut Check, g: &mut Game, fleet: &mut Boats) {
         n += 1;
         if done {
             off += 1;
+        } else {
+            println!("      the one at {:.0},{:.0} stays on the shore", b.x, b.y);
         }
         fleet.abandon(&mut g.world);
     }

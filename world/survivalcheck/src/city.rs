@@ -14,7 +14,6 @@ use crate::harness::{frame, input, seen, survival, survival_mut, Check};
 // The survival game's island with its roads and large towns, and nobody on it.
 fn game() -> Game {
     let mut g = Game::with_options(6, true, true, true);
-    g.world.large = true;
     g.set_island(worldgen::island::DEFAULT_RADIUS);
     g.set_roads(true);
     g.enable_survival();
