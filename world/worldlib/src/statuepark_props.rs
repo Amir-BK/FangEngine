@@ -2,12 +2,13 @@
 // solids whose corners are shared, so that nothing is open from behind or from below and a round post costs little.
 
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::{MAT_ENAMEL, MAT_WOOD};
+use crate::mats::{MAT_ENAMEL, MAT_ROCK, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::places::Park;
 
 use crate::landmarks::Patch;
+use crate::shapes::jit;
 use crate::statuepark::{holds, v};
 
 pub const TAU: f32 = 6.2831855;
@@ -293,4 +294,134 @@ pub fn bench(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, s: f64, broken:
     }
     b.grain = fang::batch::GRAIN_NONE;
     b.mat = MAT_PLAIN;
+}
+
+// ---------------------------------------------------------------- the gate
+
+// A pylon of the gate, `da` to either side of a and from lo to hi across: ashlar in five courses with its joints sunk, a stepped foot
+// and a cornice that is closed from below. The faces along the axis stay flat where the picture hangs (statuepark.rs).
+pub fn pylon(p: &mut Patch, park: &Park, a: f64, da: f64, lo: f64, hi: f64, z: f64, seed: u32) {
+    let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+    if !holds(p, park, a, mid) {
+        return;
+    }
+    let pal = p.pal;
+    let granite = pal.hex(0x857872);
+    let joint = pal.hex(0x54483f);
+    let dark = pal.hex(0x5e524e);
+    let top = pal.hex(0x6b5f59);
+    let here = Here::new(p, park, a, mid, z, [1.0, 0.0], [0.0, 1.0]);
+    let b = &mut *p.b;
+    b.mat = MAT_ROCK;
+    here.cuboid(b, 2.0 - da, da - 2.0, 2.0 - half, half - 2.0, 20.0, 248.0, joint);
+    // the blocks: each face's own u along it, out its outward side
+    let (bottom, course) = (26.0, 43.8);
+    for side in 0..4 {
+        // (across the face, its two ends; how far out it lies)
+        let (long, out) = if side < 2 { (half, da) } else { (da, half) };
+        let sign = if side % 2 == 0 { 1.0 } else { -1.0 };
+        let at = |t: f64, d: f64, h: f64| if side < 2 { here.at(sign * d, t, h) } else { here.at(t, sign * d, h) };
+        for c in 0..5u32 {
+            let (h0, h1) = (bottom + course * (c as f64), bottom + course * ((c + 1) as f64));
+            // the joints along a course, staggered from course to course
+            let shift = if (c + side as u32) % 2 == 0 { 0.0 } else { 0.22 };
+            let mut cuts = vec![-long];
+            if side < 2 {
+                cuts.push(long * (-0.36 + shift));
+                cuts.push(long * (0.30 + shift));
+            } else if c % 2 == 0 {
+                cuts.push(long * shift);
+            }
+            cuts.push(long);
+            for i in 0..cuts.len() - 1 {
+                let (t0, t1) = (cuts[i] + 0.7, cuts[i + 1] - 0.7);
+                let tone = granite.scaled(1.0 + 0.09 * jit(seed, side as u32 * 40 + c * 5 + i as u32) as f32);
+                let ring = |d: f64, e: f64| vec![at(t0 + e, d, h0 + 0.7 + e), at(t1 - e, d, h0 + 0.7 + e), at(t1 - e, d, h1 - 0.7 - e), at(t0 + e, d, h1 - 0.7 - e)];
+                loft(b, &vec![ring(out - 2.6, 0.0), ring(out - 1.2, 0.0), ring(out, 1.3)], true, tone);
+            }
+        }
+    }
+    // the foot and the cornice, stepped and chamfered: (how far beyond the pylon, height)
+    let around = |b: &mut Batch, outline: &[(f64, f64)], col: Color| {
+        let mut rings = Vec::new();
+        for q in outline {
+            let (u, w) = (da + q.0, half + q.0);
+            rings.push(vec![here.at(-u, -w, q.1), here.at(u, -w, q.1), here.at(u, w, q.1), here.at(-u, w, q.1)]);
+        }
+        loft(b, &rings, true, col);
+    };
+    around(b, &[(12.0, -10.0), (12.0, 17.0), (8.0, 21.0), (6.0, 21.5), (6.0, 25.0), (1.0, 28.0)], dark);
+    around(b, &[(-1.0, 244.0), (4.0, 247.0), (4.0, 250.0), (10.0, 254.0), (10.0, 263.0), (7.0, 266.0)], dark);
+    around(b, &[(1.0, 265.5), (1.0, 270.0), (-12.0, 274.0)], top);
+    b.mat = MAT_PLAIN;
+}
+
+// ---------------------------------------------------------------- kerbs
+
+// The outline of a coping and of the wall under it, as (across, height): across grows outwards from the water.
+pub const COPING: [(f64, f64); 6] = [(-2.0, 17.0), (-2.0, 21.0), (1.0, 23.5), (15.0, 23.5), (19.0, 20.5), (19.0, 17.0)];
+pub const UNDER: [(f64, f64); 4] = [(0.0, -4.0), (0.0, 17.4), (17.0, 17.4), (17.0, -4.0)];
+
+// One stone of a kerb or of a low wall from `from` to `to` in the plan, each end with its own outward step (so that stones round a
+// basin meet in a mitre): `outline` swept along it.
+pub fn stone(p: &mut Patch, park: &Park, from: [f64; 2], to: [f64; 2], out0: [f64; 2], out1: [f64; 2], z: f64, outline: &[(f64, f64)], col: Color) {
+    let (am, om) = ((from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5);
+    if !holds(p, park, am, om) {
+        return;
+    }
+    let end = |q: [f64; 2], out: [f64; 2]| outline.iter().map(|c| v(p, park, q[0] + out[0] * c.0, q[1] + out[1] * c.0, z + c.1)).collect::<Vec<Vec3>>();
+    let rings = vec![end(from, out0), end(to, out1)];
+    p.b.mat = MAT_ROCK;
+    loft(p.b, &rings, true, col);
+}
+
+// A dry nozzle: a turned foot of stone and a bronze pipe with its mouth.
+pub fn nozzle(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64) {
+    if !holds(p, park, a, o) {
+        return;
+    }
+    let pal = p.pal;
+    let here = Here::new(p, park, a, o, z, [1.0, 0.0], [0.0, 1.0]);
+    let b = &mut *p.b;
+    b.mat = MAT_ROCK;
+    here.lathe(b, 0.0, 0.0, &[(13.0, 0.0), (13.0, 12.0), (10.0, 15.0), (6.0, 17.0)], 8, pal.hex(0x8f897b));
+    b.mat = MAT_ENAMEL;
+    here.lathe(b, 0.0, 0.0, &[(3.2, 16.0), (2.6, 24.0), (4.2, 25.0), (4.6, 28.0), (2.8, 28.5), (2.2, 26.0)], 7, pal.hex(0x5e6a50));
+    b.mat = MAT_PLAIN;
+}
+
+// Weed on the water: round leaves that float, or a tuft of blades that stands out of it.
+pub fn weed(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, seed: u32) {
+    if !holds(p, park, a, o) {
+        return;
+    }
+    let pal = p.pal;
+    let col = [pal.hex(0x5d7032), pal.hex(0x74823c), pal.hex(0x8a7c3e)][(seed % 3) as usize];
+    let here = Here::new(p, park, a, o, z, [1.0, 0.0], [0.0, 1.0]);
+    let b = &mut *p.b;
+    b.mat = MAT_PLAIN;
+    if seed % 5 < 3 {
+        // a pad with a slit in it (a height for each colour)
+        let r = 5.0 + 3.5 * jit(seed, 1).abs();
+        let h = 0.6 + 0.5 * ((seed % 3) as f64);
+        let turn = 3.0 * jit(seed, 2) as f32;
+        let base = b.positions.len() as u32;
+        b.add_vertex(here.at(0.0, 0.0, h));
+        for i in 0..7 {
+            let t = turn + (i as f32) * 0.92;
+            b.add_vertex(here.at(r * (cos(t) as f64), r * (sin(t) as f64), h));
+        }
+        let under = here.at(0.0, 0.0, -50.0);
+        for i in 1..7u32 {
+            crate::shapes::tri_out(b, base, base + i, base + i + 1, under, col);
+        }
+    } else {
+        for i in 0..5u32 {
+            let t = ((i as f32) + (jit(seed, i + 3) as f32) * 0.5) * (TAU / 5.0);
+            let (du, dw) = (cos(t) as f64, sin(t) as f64);
+            let tall = 13.0 + 8.0 * jit(seed, i + 9).abs();
+            let (l, r, tip) = (here.at(du * 2.0 - dw * 1.4, dw * 2.0 + du * 1.4, 0.0), here.at(du * 2.0 + dw * 1.4, dw * 2.0 - du * 1.4, 0.0), here.at(du * (tall * 0.55), dw * (tall * 0.55), tall));
+            sheet(b, [l, r, tip, tip], col.scaled(if i % 2 == 0 { 1.0 } else { 0.85 }));
+        }
+    }
 }

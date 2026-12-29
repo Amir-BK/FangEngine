@@ -151,7 +151,7 @@ fn shell(p: &mut Patch, park: &Park, z: f64) {
 }
 
 // The names are cut into plates of bronze gone dull, on the flat of the wall between two piers: surnames out of the makers' heads, of
-// letters with few strokes (cyrillic.rs's numbers), and two initials.
+// letters with few strokes (cyrillic.rs's numbers), and an initial.
 const STEMS: [[u8; 3]; 12] = [[6, 3, 14], [21, 22, 15], [18, 8, 24], [16, 3, 14], [13, 11, 21], [14, 22, 6], [15, 3, 21], [24, 3, 18], [27, 11, 14], [26, 3, 6], [7, 11, 16], [19, 22, 21]];
 const ENDS: [&[u8]; 5] = [&[11, 16], &[22, 16], &[11, 13], &[3, 13], &[11, 26]];
 const INITIALS: [u8; 9] = [3, 6, 11, 13, 16, 18, 21, 22, 24];
@@ -241,13 +241,14 @@ fn plaque(p: &mut Patch, park: &Park, k: i32, z: f64) {
         word.push(0);
         word.push(INITIALS[((n * 2 + 1) % 9) as usize]);
         word.push(45);
-        word.push(INITIALS[((n / 2 + 4) % 9) as usize]);
-        word.push(45);
         let y = 144.0 - 25.0 * (row as f64);
-        let mut x = x0 + 3.5;
+        let mut x = x0 + 6.0;
         for id in word {
             if id == 45 {
-                letter(b, &here, id, x - 0.4, y, cut);
+                // (the stop: one small wedge)
+                let behind = here.at(x, -20.0, y);
+                let (l, r, t) = (here.at(x - 0.1, 1.9, y - 0.4), here.at(x + 1.3, 1.9, y - 0.4), here.at(x + 0.6, 1.9, y + 1.1));
+                tri_pts(b, l, r, t, behind, cut);
                 x += 2.6;
             } else if id == 0 {
                 x += 2.8;
@@ -300,17 +301,17 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
     here.lathe(b, 0.0, 0.0, &[(42.0, 45.5), (41.0, 47.5)], 16, pal.hex(0x8a7a70));
     b.mat = MAT_ENAMEL;
     here.lathe(b, 0.0, 0.0, &[(40.0, 19.0), (41.2, 19.8), (41.2, 22.2), (40.0, 23.0)], 16, bronze);
-    here.lathe(b, 0.0, 0.0, &[(40.0, 36.0), (40.9, 36.6), (40.9, 37.9), (40.0, 38.5)], 16, bronze);
     for side in [-1.0, 1.0] {
-        let mut star = Vec::new();
+        let base = b.positions.len() as u32;
         for i in 0..10 {
             let t = (i as f32) * (TAU / 10.0) + TAU / 4.0;
             let r = if i % 2 == 0 { 7.5 } else { 3.1 };
-            star.push(here.at(side * 39.3, side * r * (cos(t) as f64), 29.5 + r * (sin(t) as f64)));
+            b.add_vertex(here.at(side * 39.3, side * r * (cos(t) as f64), 29.5 + r * (sin(t) as f64)));
         }
-        let (tip, behind) = (here.at(side * 42.0, 0.0, 29.5), here.at(0.0, 0.0, 29.5));
-        for i in 0..10 {
-            tri_pts(b, tip, star[i], star[(i + 1) % 10], behind, bronze.scaled(1.1));
+        let tip = b.add_vertex(here.at(side * 42.0, 0.0, 29.5));
+        let behind = here.at(0.0, 0.0, 29.5);
+        for i in 0..10u32 {
+            tri_out(b, tip, base + i, base + (i + 1) % 10, behind, bronze.scaled(1.1));
         }
     }
     b.mat = MAT_CONCRETE;
@@ -417,27 +418,27 @@ fn wreath(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, la: f64, lo: f64, 
     if !detail {
         return;
     }
-    for i in 0..72u32 {
-        let turn = ((i as f32) + 0.5 * (jit(seed, i) as f32)) / 72.0;
+    for i in 0..64u32 {
+        let turn = ((i as f32) + 0.5 * (jit(seed, i) as f32)) / 64.0;
         let deg = [90.0, 25.0, 155.0, 75.0, 270.0, 340.0, 200.0][(i % 7) as usize] + 18.0 * (jit(seed + 1, i) as f32);
         // (some go the other way round, and a few stand off)
-        let go = if i % 11 == 5 { -0.046 } else { 0.046 };
+        let go = if i % 11 == 5 { -0.052 } else { 0.052 };
         let off = thick + if i % 13 == 3 { 3.6 } else { 1.3 };
         let patch = (turn > 0.12 && turn < 0.2) || (turn > 0.58 && turn < 0.63);
         let col = if patch { dry[(i % 2) as usize] } else { leaves[((i * 3 + seed) % 4) as usize] };
         // stalk, one edge, the rib, the other edge, the tip
         let q = [
             on(turn - go * 0.3, deg, thick - 0.4),
-            on(turn + go * 0.35, deg - 37.0, off),
+            on(turn + go * 0.35, deg - 40.0, off),
             on(turn + go * 0.35, deg, off + 1.8),
-            on(turn + go * 0.35, deg + 37.0, off),
+            on(turn + go * 0.35, deg + 40.0, off),
             on(turn + go, deg + 10.0 * (jit(seed + 2, i) as f32), off + 1.0),
         ];
         leaf(b, q, col);
     }
     // faded flowers
-    for i in 0..5u32 {
-        let turn = [0.68, 0.73, 0.78, 0.30, 0.96][i as usize];
+    for i in 0..4u32 {
+        let turn = [0.68, 0.75, 0.30, 0.96][i as usize];
         let deg = 90.0 + 30.0 * (jit(seed + 3, i) as f32);
         let col = if i % 2 == 0 { pal.hex(0xa9594c) } else { pal.hex(0xc6bca6) };
         let mid = on(turn, deg, thick + 4.6);
