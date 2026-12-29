@@ -17,6 +17,7 @@ use fang::host::{Input, BUTTON_LEFT};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
+use survival::breaking;
 use survival::crash;
 use survival::timber;
 use worldgen::edits::Place;
@@ -295,22 +296,15 @@ const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over wh
 const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
 const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
 
-// Something the driven car went through: its middle, its direction and length.
+// Something the driven car went through, as it stood, and what it is made of (survival::breaking).
 #[derive(Clone, Copy)]
 pub struct Smashed {
-    pub x: f64,
-    pub y: f64,
-    pub ux: f64,
-    pub uy: f64,
-    pub long: f64,
-    pub green: bool, // a hedge or a shrub
-    pub metal: bool, // a street lamp
+    pub o: Obstacle,
+    pub stuff: u8,
 }
 
-// The pieces that fly from what a car went through.
-fn smashed(o: &Obstacle, metal: bool) -> Smashed {
-    let round = !o.is_box();
-    Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: metal }
+fn smashed(o: &Obstacle) -> Smashed {
+    Smashed { o: *o, stuff: crate::breakwall::stuff_of(o).map_or(breaking::PLANKS, |s| s.0) }
 }
 
 // The tree or street lamp `o` gives way to a car of this weight and speed that goes the way (hx, hy). What a fast car meets is torn off its foot and flies
@@ -330,7 +324,7 @@ pub(crate) fn fell(world: &mut World, o: &Obstacle, car: (f64, f64), (hx, hy): (
         }
         cardrive::SMASH_KEEPS
     };
-    broken.push(smashed(o, cardrive::is_lamp(o)));
+    broken.push(smashed(o));
     Some(keeps)
 }
 
@@ -349,7 +343,7 @@ pub(crate) fn in_the_way(next: &CarState, fast: bool, near: &Vec<Obstacle>, brok
                 continue;
             }
             at.push((o.x, o.y, o.kind));
-            broken.push(smashed(&o, mesh));
+            broken.push(smashed(&o));
         }
     }
     at
@@ -1371,7 +1365,17 @@ impl Cars {
         }
         let at = in_the_way(&next, push || car.speed.abs() > cardrive::LAMP_FROM, &self.scratch, &mut self.smashed, &mut trees);
         if !at.is_empty() {
+            let back = if car.speed.abs() > 1.0 { car.speed < 0.0 } else { throttle < 0.0 };
+            let on = if back { -1.0 } else { 1.0 };
+            for t in self.smashed.iter() {
+                world.thrown(&t.o, cos(car.angle as f32) as f64 * on, sin(car.angle as f32) as f64 * on);
+            }
             if world.break_things(&at) {
+                // (steel is felt, planks and leaves are not)
+                if car.speed.abs() > cardrive::SMASH_FROM && self.smashed.iter().any(|t| cardrive::is_mesh(&t.o) || cardrive::is_sign(&t.o)) {
+                    self.shake = SHAKES;
+                    self.shake_size = ((car.speed.abs() / 900.0) as f32).max(0.3).min(0.7);
+                }
                 for _k in 0..at.len() {
                     car.speed *= cardrive::SMASH_KEEPS;
                 }

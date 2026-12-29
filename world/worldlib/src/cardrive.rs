@@ -9,7 +9,7 @@
 use fang::math::atan2;
 use worldgen::organic_rng::{js_cos, js_sin};
 
-pub use crate::carbox::{breaks, can_give, car_obstacle, hits_box, hits_circle, hits_obstacle, is_heavy, is_lamp, is_mesh, world_point, CarState, HALF_LENGTH, HALF_WIDTH, LAMP_FROM, SMASH_FROM, SMASH_KEEPS};
+pub use crate::carbox::{breaks, can_give, car_obstacle, hits_box, hits_circle, hits_obstacle, is_heavy, is_lamp, is_mesh, is_sign, is_table, world_point, CarState, HALF_LENGTH, HALF_WIDTH, LAMP_FROM, SMASH_FROM, SMASH_KEEPS};
 use crate::carmodel::{AMBULANCE, POLICE, SPORTS, SUV, TRUCK};
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_LOG};

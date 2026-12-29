@@ -337,7 +337,7 @@ impl Online {
         let mut list = std::mem::take(&mut self.session.heard);
         if let Some(led) = game.led.as_mut() {
             for c in led.splinters.cracks.drain(..) {
-                list.push(netplay::Heard { what: if c.metal { netplay::CLANG } else { netplay::CRACK }, loud: 0, at: c.at });
+                list.push(netplay::Heard { what: netplay::CRACK, loud: c.stuff, at: c.at });
             }
         }
         list

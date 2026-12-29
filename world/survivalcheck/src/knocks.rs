@@ -8,6 +8,7 @@ use worldlib::cardrive::{self, world_point, CarState};
 use worldlib::carmodel;
 use worldlib::character::Boom;
 use worldlib::game::Game;
+use worldlib::hedge::is_hedge;
 use worldlib::logs::Log;
 use worldlib::obstacle::{Obstacle, KIND_TRUNK};
 use worldlib::survive::EventKind;
@@ -33,22 +34,26 @@ fn wait(g: &mut Game, frames: u32) {
 
 // Things of this kind that a car can knock down, with a heading from which the way to them, and on behind them, is free.
 fn targets(g: &Game, lamp: bool, most: usize) -> Vec<(Obstacle, f64)> {
+    reachable(g, most, 1.0, |o| if lamp { cardrive::is_lamp(o) } else { o.kind == KIND_TRUNK && cardrive::is_heavy(o) })
+}
+
+// `room`: how much of the way has to be free, 1 all of it. What gives way itself is no hindrance to a shorter one.
+fn reachable<F: Fn(&Obstacle) -> bool>(g: &Game, most: usize, room: f64, right: F) -> Vec<(Obstacle, f64)> {
     let mut out: Vec<(Obstacle, f64)> = Vec::new();
     let mut near = Vec::new();
     for slot in g.world.slots.iter() {
         for o in slot.obs.iter() {
             let o: &Obstacle = o;
-            let right = if lamp { cardrive::is_lamp(o) } else { o.kind == KIND_TRUNK && cardrive::is_heavy(o) };
-            if !slot.live || !right || out.len() >= most || !g.world.all_there(o.x, o.y) {
+            if !slot.live || !right(o) || out.len() >= most || !g.world.all_there(o.x, o.y) {
                 continue;
             }
             for k in 0..8 {
                 let a = k as f64 * 0.785398;
                 let free = (0..12).all(|n| {
-                    let d = -520.0 + 100.0 * n as f64;
+                    let d = (-520.0 + 100.0 * n as f64) * room;
                     let p = world_point(&CarState::at(o.x, o.y, a), d, 0.0);
-                    g.world.obstacles_near(p.0, p.1, 70.0, &mut near);
-                    near.iter().all(|q| q.rooftop || (q.x == o.x && q.y == o.y)) && g.world.footing(p.0, p.1) > g.world.water(p.0, p.1) && (g.world.footing(p.0, p.1) - o.z0).abs() < 60.0
+                    g.world.obstacles_near(p.0, p.1, if room < 1.0 { 42.0 } else { 70.0 }, &mut near);
+                    near.iter().all(|q| q.rooftop || (q.x == o.x && q.y == o.y) || (room < 1.0 && (cardrive::is_sign(q) || is_hedge(q)) && (q.x - o.x).hypot(q.y - o.y) < 250.0)) && g.world.footing(p.0, p.1) > g.world.water(p.0, p.1) && (g.world.footing(p.0, p.1) - o.z0).abs() < 60.0
                 });
                 if free {
                     out.push((*o, a));
@@ -61,7 +66,11 @@ fn targets(g: &Game, lamp: bool, most: usize) -> Vec<(Obstacle, f64)> {
 }
 
 fn drive_at(g: &mut Game, o: &Obstacle, angle: f64, aside: f64, speed: f64) {
-    let p = world_point(&CarState::at(o.x, o.y, angle), -300.0, aside);
+    drive_from(g, o, angle, (-300.0, aside), speed);
+}
+
+fn drive_from(g: &mut Game, o: &Obstacle, angle: f64, from: (f64, f64), speed: f64) {
+    let p = world_point(&CarState::at(o.x, o.y, angle), from.0, from.1);
     let d = &mut g.cars;
     if let Some(cars) = d.as_mut() {
         cars.put_driven(&g.world, p.0, p.1, angle, carmodel::SEDAN, 0);
@@ -265,6 +274,7 @@ fn wire(c: &mut Check, g: &mut Game) {
     let there = |g: &Game, o: &Obstacle| g.world.slots.iter().any(|s| s.live && s.obs.iter().any(|q| q.x == o.x && q.y == o.y && cardrive::is_mesh(q)));
     let mut past = [0.0; 2];
     let mut stands = [true; 2];
+    let mut falls = 0;
     for (k, speed) in [200.0, 450.0].iter().enumerate() {
         let (o, a) = found[k];
         drive_at(g, &o, a, 0.0, *speed);
@@ -275,6 +285,7 @@ fn wire(c: &mut Check, g: &mut Game) {
                 }
             }
             quiet(g, if k == 0 { 0 } else { KEY_UP });
+            falls = falls.max(survival(g).debris.others().2);
         }
         let p = car(g).0;
         let (hx, hy) = world_point(&CarState::at(0.0, 0.0, a), 1.0, 0.0);
@@ -286,6 +297,12 @@ fn wire(c: &mut Check, g: &mut Game) {
         wait(g, 2);
     }
     c.line(stands[0] && past[0] < 0.0 && !stands[1] && past[1] > 100.0, &format!("an airfield's fence stops a car at {:.0} km/h, and one at {:.0} is {:.0} m past it", 200.0 * KMH, 450.0 * KMH, past[1] * 0.03));
+    // (which side: the radius of its removal says it, airbase.rs)
+    let (o, a) = found[1];
+    let (hx, hy) = world_point(&CarState::at(0.0, 0.0, a), 1.0, 0.0);
+    let left = o.ux * hy - o.uy * hx > 0.0;
+    let lies = g.world.lies_left(&o);
+    c.line(falls == 1 && lies == Some(left), &format!("it swings down the way the car goes ({}), and lies there", if left { "left" } else { "right" }));
     let (o, a) = found[2];
     arm(g, item::HATCHET);
     let (hx, hy) = world_point(&CarState::at(0.0, 0.0, a), 1.0, 0.0);
@@ -312,6 +329,139 @@ fn wire(c: &mut Check, g: &mut Game) {
     c.line(was && !there(g, &o) && open && blows >= 5, &format!("a hatchet opens it with {} blows, and one walks through", blows));
 }
 
+// Drives through `o` and on. How many of its kind went, and the most leaves, signs, lengths of fence and planks that flew at once.
+fn through(g: &mut Game, o: &Obstacle, a: f64, speed: f64) -> (u32, [usize; 4]) {
+    drive_from(g, o, a, (-130.0, 0.0), speed);
+    let mut most = [0; 4];
+    let mut broke = 0;
+    for _n in 0..36 {
+        quiet(g, KEY_UP);
+        broke += seen(g, EventKind::Smash);
+        let d = &survival(g).debris;
+        let n = d.others();
+        for (m, now) in most.iter_mut().zip([n.0, n.1, n.2, d.count()]) {
+            *m = (*m).max(now);
+        }
+    }
+    if let Some(cars) = g.cars.as_mut() {
+        cars.start_over();
+    }
+    wait(g, 2);
+    (broke, most)
+}
+
+// Is the thing solid, in a list of the chunks? And does a chunk still draw it as a sign that stands?
+fn standing(g: &Game, o: &Obstacle) -> bool {
+    g.world.slots.iter().any(|s| s.live && s.obs.iter().any(|q| q.x == o.x && q.y == o.y && q.kind == o.kind))
+}
+
+// A hedge bursts into leaves and nothing else, and is gone.
+fn hedges(c: &mut Check, g: &mut Game) {
+    // (one with nothing else but hedges in the way)
+    let list = reachable(g, 12, 0.33, is_hedge);
+    let mut got = None;
+    for (o, a) in list {
+        let (broke, most) = through(g, &o, a, 450.0);
+        got = Some((o, broke, most));
+        if most[3] == 0 {
+            break;
+        }
+        wait(g, 600);
+    }
+    let (o, broke, most) = match got {
+        Some(g) => g,
+        None => return c.line(false, "there is a hedge to drive through"),
+    };
+    let left = survival(g).debris.others().0;
+    wait(g, 700);
+    c.line(broke >= 1 && !standing(g, &o) && most[0] >= 50 && most[3] == 0 && left > 0 && survival(g).debris.others().0 == 0, &format!("a car bursts a hedge into {} leaves and no planks, and they are gone after a while", most[0]));
+}
+
+// A garden table goes to pieces under a hatchet. (No car gets into a garden.)
+fn tables(c: &mut Check, g: &mut Game) {
+    let all: Vec<Obstacle> = g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.obs.iter()).filter(|o| cardrive::is_table(o) && g.world.all_there(o.x, o.y)).copied().collect();
+    arm(g, item::HATCHET);
+    for o in all.iter().take(3) {
+        for k in 0..4 {
+            let (hx, hy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][k];
+            let yaw = fang::math::atan2(-(hx as f32), -(hy as f32));
+            let mut pieces = 0;
+            g.teleport(o.x - hx * 48.0, o.y - hy * 48.0, yaw);
+            wait(g, 60);
+            for _n in 0..400 {
+                g.ch.place(o.x - hx * 48.0, o.y - hy * 48.0, yaw);
+                g.boom = Boom::new(yaw);
+                let s = survival_mut(g);
+                s.needs = Needs::new();
+                s.foes.list.clear();
+                frame(g, &input(0, BUTTON_LEFT));
+                pieces = pieces.max(survival(g).debris.count());
+                if !standing(g, o) {
+                    return c.line(pieces > 0, &format!("a hatchet breaks a garden table ({} in sight)", all.len()));
+                }
+            }
+        }
+    }
+    c.line(false, &format!("a hatchet breaks a garden table ({} in sight)", all.len()));
+}
+
+// The signs of the roads: a car takes them with it, whole. The chunks are made again after it, as when one comes back later.
+fn signs(c: &mut Check, g: &mut Game) {
+    let mut seen_posts = [0; 2]; // with one post, with two
+    let mut all = true;
+    let mut told = String::new();
+    // (two of each kind there is, spread over the island)
+    let list = g.world.cache.signs.as_ref().map(|s| s.list.clone()).unwrap_or(Vec::new());
+    let mut places: Vec<(f64, f64)> = Vec::new();
+    for kind in 0..8 {
+        let same: Vec<(f64, f64)> = list.iter().filter(|s| s.kind == kind).map(|s| (s.x, s.y)).collect();
+        if !same.is_empty() {
+            places.push(same[same.len() / 3]);
+            places.push(same[same.len() * 2 / 3]);
+        }
+    }
+    for (x, y) in places {
+        g.teleport(x + 60.0, y, 0.0);
+        for _n in 0..200 {
+            quiet(g, 0);
+            if g.world.all_there(x, y) {
+                break;
+            }
+        }
+        let list = reachable(g, 3, 0.33, |o| cardrive::is_sign(o) && (o.x - x).hypot(o.y - y) < 700.0);
+        for (o, a) in list {
+            let posts = match g.world.sign_of(&o) {
+                Some(s) => s.0.posts.len(),
+                None => {
+                    all = false;
+                    told.push_str(&format!(" [{:.0} {:.0} is drawn by no chunk]", o.x, o.y));
+                    continue;
+                }
+            };
+            if seen_posts[posts - 1] >= 4 || !standing(g, &o) {
+                continue;
+            }
+            seen_posts[posts - 1] += 1;
+            let (broke, most) = through(g, &o, a, 450.0);
+            let by = |s: &worldlib::chunk::Chunk| s.live && (o.x / 1000.0 - 0.5 - s.cx as f64).abs() < 1.0 && (o.y / 1000.0 - 0.5 - s.cy as f64).abs() < 1.0;
+            for s in g.world.slots.iter_mut().filter(|s| by(s)) {
+                s.stale = true;
+            }
+            for _n in 0..100 {
+                if !g.world.slots.iter().any(|s| by(s) && s.stale) {
+                    break;
+                }
+                quiet(g, 0);
+            }
+            let gone = !standing(g, &o) && g.world.sign_of(&o).map_or(true, |s| posts == 2 && s.0.parts[2] == (0, 0));
+            let good = broke >= 1 && gone && most[1] >= 1;
+            all = all && good;
+            told.push_str(&format!(" [{} of {}: {}]", most[1], posts, if good { "gone" } else { "BAD" }));
+        }
+    }
+    c.line(all && seen_posts[0] > 0 && seen_posts[1] > 0, &format!("a car knocks over road signs with one post and with two, and they stay down when the chunk is made again:{}", told));
+}
+
 pub fn run(c: &mut Check) {
     println!("knocks:");
     let mut g = new_game();
@@ -323,6 +473,8 @@ pub fn run(c: &mut Check) {
     thrown(c, &mut g, true);
     thrown(c, &mut g, false);
     shoved(c, &mut g);
+    hedges(c, &mut g);
+    tables(c, &mut g);
     // (only the airfields of an island with its own roads have fences)
     let mut g = Game::with_options(6, true, true, true);
     g.set_island(worldgen::island::DEFAULT_RADIUS);
@@ -334,4 +486,6 @@ pub fn run(c: &mut Check) {
     survival_mut(&mut g).newcomer = false;
     survival_mut(&mut g).director.on = false;
     wire(c, &mut g);
+    g.world.set_rich(true);
+    signs(c, &mut g);
 }

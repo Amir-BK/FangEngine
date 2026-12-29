@@ -148,9 +148,13 @@ Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y
 - **A log in the way**, thinner than what a car can fell, is sent off too. A thicker one stops the car as before.
 - **One condition for a car.** A bat, a hatchet, a round, a wall and a tree all take from the same one, and so all of them make it smoke and slow. Before, blows by hand had a count of their own. Whoever strikes or shoots a car sees what is left of it, and who drives a harmed one has it as a bar.
 - **Smoke stays where it was let out.** The picture keeps the last seconds of a smoking car's way (`Trail` in `worldvk/src/daylight.rs`). Before, the whole plume was placed by the car's speed of the moment, and swung about when it braked or steered. At speed it is thinner, and thinner still near the eye, or it would hide the car from its driver.
-- **An airfield's fence** gives way too, a length at a time (`MESH` in `survival/src/breaking.rs`, `carbox::is_mesh`): to a car from the speed that fells a lamp, to a hatchet in 7 to 8 blows, not to fists or knives. The length lies bent on the ground, and whoever likes walks, drives or taxis over it, zombies too. The gate's blocks,
+- **An airfield's fence** gives way too, a length at a time (`MESH` in `survival/src/breaking.rs`, `carbox::is_mesh`): to a car from the speed that fells a lamp, to a hatchet in 7 to 8 blows, not to fists or knives. It swings down about its foot the way it was pushed (`World::thrown`; the radius of its removal keeps the side) and lies there in folds, its barbed wire sprung loose (`airbase::Laid`),
+  while the lengths beside it lean into the gap; whoever likes walks, drives or taxis over it, zombies too. The gate's blocks,
   the bridges' rails and the port's fences stay as they are.
-- Not so: signs, bins, hydrants, letter boxes and benches still burst into pieces.
+- **A hedge or a shrub** bursts into leaves, which float down, lie about for some seconds and are gone; no planks (`survive_debris.rs`).
+- **Road signs** (signposts, town signs, warnings, kilometre posts, those in the streets, the airfield's at its gate) give way as other small posts do (`carbox::is_sign`) and come off whole: the chunk keeps the
+  triangles of each (`signfall.rs`), and the sign tumbles as a stiff body (`tumble.rs`) and lies there, up to ten of them, until the game is left. Nothing collides with it. A stub stays in the ground. A sign on two posts loses its plate with the first.
+- **A garden table** goes to pieces too. Bins, hydrants, letter boxes and benches burst as before. **What still stands**: utility poles, hand pumps, wells, the boards of petrol stations.
 
 ## Explosives
 
