@@ -10,7 +10,7 @@ use crate::patch::{Patch, Preset};
 use crate::voice::Voice;
 use crate::{BLOCK, RATE};
 
-pub const MAX_INPUTS: usize = 6;
+pub const MAX_INPUTS: usize = 7; // the most of any patch in sounds/: `step`
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_VOICES: usize = 48; // more than this at once are not started (Mixer::dropped counts them)
 #[cfg(target_arch = "wasm32")]

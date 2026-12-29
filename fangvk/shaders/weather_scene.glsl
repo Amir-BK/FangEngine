@@ -86,16 +86,20 @@ float wx_ledges(vec2 p, vec2 wind_dir, float h) {
     return (up - down) * here;
 }
 
+// The way the winds that carved the snow blew. It is not the wind of the moment: `p` is up to 4096 units long, so a pattern laid along that would
+// slide over the ground, many units a second, whenever the wind turns.
+const vec2 WX_CARVED = vec2(0.8486, 0.5291);
+
 // Anisotropic wind-sculpted snow ripples and eroded ledges stretched along the prevailing wind direction.
-float wx_sastrugi(vec2 p, vec2 wind_dir, float pixel) {
+float wx_sastrugi(vec2 p, float pixel) {
     float show = seen(0.35, pixel);
     if (show <= 0.0) {
         return 0.0;
     }
-    float lean_a = wx_leaning(p, wind_dir, 2.6, 0.60, 19.0);
-    float lean_b = wx_leaning(p, wind_dir, 0.85, 0.50, 57.0);
+    float lean_a = wx_leaning(p, WX_CARVED, 2.6, 0.60, 19.0);
+    float lean_b = wx_leaning(p, WX_CARVED, 0.85, 0.50, 57.0);
     float h = lean_a * 0.68 + lean_b * 0.32;
-    float ledge = wx_ledges(p, wind_dir, h) * 0.35;
+    float ledge = wx_ledges(p, WX_CARVED, h) * 0.35;
     return (h + ledge) * show;
 }
 
@@ -148,8 +152,9 @@ vec3 wx_snow_sparkle(vec2 p, vec3 n, vec3 view, vec3 l, float pixel, float fresh
     return glint * show;
 }
 
-// Low wind-driven ground spindrift ribbon pattern scrolling downwind.
-float wx_spindrift_ribbon(vec2 p, vec2 wind_dir, float t) {
+// Low wind-driven ground spindrift ribbon pattern scrolling downwind, one of eight ways (`way`, in eighths of a circle).
+float wx_spindrift_way(vec2 p, float way, float t) {
+    vec2 wind_dir = vec2(cos(way * 0.78539816), sin(way * 0.78539816));
     vec2 perp = vec2(-wind_dir.y, wind_dir.x);
     vec2 q = vec2(dot(p, wind_dir), dot(p, perp));
     float gone = t * 2.4;
@@ -158,6 +163,14 @@ float wx_spindrift_ribbon(vec2 p, vec2 wind_dir, float t) {
     float lanes = lk_noise(vec2((q.x - gone) * 0.15, (q.y + bend) * 2.1), 1.0)
                 + 0.55 * lk_noise(vec2((q.x - gone * 1.15) * 0.42, (q.y + bend) * 5.6 + 20.0), 1.0);
     return smoothstep(0.55, 1.35, lanes);
+}
+
+// The ways are fixed and a turn of the wind fades from one to the next, or the ribbons would swing about a far corner of the world (as wd_wave in
+// wind.glsl). `wind` is not 0.
+float wx_spindrift_ribbon(vec2 p, vec2 wind, float t) {
+    float turn = atan(wind.y, wind.x) * 1.27323954;
+    float way = floor(turn);
+    return mix(wx_spindrift_way(p, way, t), wx_spindrift_way(p, way + 1.0, t), smoothstep(0.0, 1.0, turn - way));
 }
 
 // Toroidal 512x512 u_snow deformation map bounds (16 ru x 16 ru = 48 m x 48 m around the camera).
@@ -237,7 +250,7 @@ vec2 wx_snow_grad(vec2 p, float mask) {
 
 // View-adaptive Parallax Occlusion Mapping over the toroidal 512x512 u_snow deformation map.
 // Returns shifted world XZ and fills `out_tr` with (carved, berm, tread, drift).
-vec2 wx_snow_pom(vec2 wxz, vec2 rel_xz, vec3 view, float dist, float depth, vec2 wind_dir, float pixel, out vec4 out_tr) {
+vec2 wx_snow_pom(vec2 wxz, vec2 rel_xz, vec3 view, float dist, float depth, float pixel, out vec4 out_tr) {
     float mask = wx_snow_window(rel_xz);
     if (mask <= 0.0) {
         out_tr = vec4(0.0, 0.0, 0.0, 0.5);
@@ -272,7 +285,7 @@ vec2 wx_snow_pom(vec2 wxz, vec2 rel_xz, vec3 view, float dist, float depth, vec2
         } else {
             samp = vec4(0.0, 0.0, 0.0, 0.5);
         }
-        float sastr = wx_sastrugi(cur_xz, wind_dir, pixel) * 0.14 * depth;
+        float sastr = wx_sastrugi(cur_xz, pixel) * 0.14 * depth;
         // Surface height in 0..1 space (1 = highest berm crest, 0 = deep rut floor)
         h = clamp(0.60 + 0.38 * samp.g - 0.88 * samp.r + sastr, 0.0, 1.0);
         float surface_depth = 1.0 - h;
@@ -297,15 +310,15 @@ vec2 wx_snow_pom(vec2 wxz, vec2 rel_xz, vec3 view, float dist, float depth, vec2
 }
 
 // Reconstructs smooth C1-continuous height-gradient normal from u_snow + sastrugi ripples.
-vec3 wx_snow_normal(vec2 p, vec2 rel_xz, float has_track, vec3 base_n, vec2 wind_dir, float depth, float pixel, float bump) {
+vec3 wx_snow_normal(vec2 p, vec2 rel_xz, float has_track, vec3 base_n, float depth, float pixel, float bump) {
     float mask = wx_snow_window(rel_xz);
     vec2 tr_grad = vec2(0.0);
     if (mask > 0.0 && has_track > 0.0005) {
         tr_grad = wx_snow_grad(p, mask) * (4.4 * (0.45 + 0.55 * depth));
     }
-    float s_c = wx_sastrugi(p, wind_dir, pixel);
-    float s_x = wx_sastrugi(p + vec2(0.25, 0.0), wind_dir, pixel);
-    float s_z = wx_sastrugi(p + vec2(0.0, 0.25), wind_dir, pixel);
+    float s_c = wx_sastrugi(p, pixel);
+    float s_x = wx_sastrugi(p + vec2(0.25, 0.0), pixel);
+    float s_z = wx_sastrugi(p + vec2(0.0, 0.25), pixel);
     vec2 sa_grad = vec2(s_x - s_c, s_z - s_c) * (1.05 * depth);
     vec2 grad = tr_grad + sa_grad;
     return normalize(base_n + vec3(-grad.x + 0.10 * bump, 0.0, -grad.y + 0.08 * bump));
@@ -342,16 +355,14 @@ void wx_snow_optical(
         return;
     }
     float depth = day.snow_fx.z;
-    vec2 raw_wind = day.snow_fx.xy;
-    float wlen = length(raw_wind);
-    vec2 wind_dir = wlen > 0.02 ? raw_wind / wlen : vec2(0.85, 0.53);
+    float wlen = length(day.snow_fx.xy);
 
     vec4 tr = vec4(0.0, 0.0, 0.0, 0.5);
     vec2 p = wxz;
     float mask = wx_snow_window(rel_xz);
     if (mask > 0.0) {
         if (allow_pom && dist < 7.2) {
-            p = wx_snow_pom(wxz, rel_xz, view, dist, depth, wind_dir, pixel, tr);
+            p = wx_snow_pom(wxz, rel_xz, view, dist, depth, pixel, tr);
         } else {
             tr = wx_snow_sample(wxz, rel_xz);
         }
@@ -366,7 +377,7 @@ void wx_snow_optical(
 
     float bump = lk_noise(p, 2.0) - 0.5;
     float grain = seen(0.03, pixel) * (lk_noise(p + 3.0, 64.0) - 0.5);
-    float sastr = wx_sastrugi(p, wind_dir, pixel) * depth;
+    float sastr = wx_sastrugi(p, pixel) * depth;
 
     // Bright cool-white fresh powder vs darker blue-grey compacted snow inside tracks.
     vec3 fresh_col = vec3(0.86, 0.90, 0.96) * (1.0 + 0.08 * bump + 0.09 * grain + 0.18 * sastr);
@@ -384,7 +395,7 @@ void wx_snow_optical(
 
     // Shader-driven ground spindrift veil skimming across snow in high wind.
     if (wlen > 0.45 && day.air.y > 0.30 && dist < 40.0) {
-        float ribbon = wx_spindrift_ribbon(wxz, wind_dir, lk.origin.z);
+        float ribbon = wx_spindrift_ribbon(wxz, day.snow_fx.xy, lk.origin.z);
         float veil = ribbon * smoothstep(0.45, 0.95, wlen) * min(1.0, 0.11 / (max(-view.y, 0.0) + 0.06)) * 0.28 * snow_amt;
         float toward = pow(max(dot(-view, l), 0.0), 5.0);
         vec3 blown = mix(vec3(0.82, 0.88, 0.96), vec3(1.0, 0.96, 0.90), toward * 0.55) * (0.95 + 0.30 * toward);
@@ -394,7 +405,7 @@ void wx_snow_optical(
     col = mix(col, snow_col, snow_amt);
 
     vec2 p_rel = rel_xz + (p - wxz);
-    vec3 sn = wx_snow_normal(p, p_rel, tr.r + tr.g, gn, wind_dir, depth, pixel, bump);
+    vec3 sn = wx_snow_normal(p, p_rel, tr.r + tr.g, gn, depth, pixel, bump);
     n = normalize(mix(n, sn, clamp(0.88 * snow_amt + 0.45 * carved * lies, 0.0, 1.0)));
 
     // Cold compacted sheen inside tire treads; matte powder everywhere else.

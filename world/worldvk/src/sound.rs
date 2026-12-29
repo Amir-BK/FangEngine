@@ -1,6 +1,7 @@
 // sound - the world heard (FANG_VK_SOUND=1; off by default): every frame worldlib's sounding.rs lists what makes a sound, and here the
 // list is given its patches and places and goes to fangsynth's mixer. The patches are read from sounds/ in the folder the program is
-// started in. Without them the world is silent, and one line says so.
+// started in. Without them the world is silent, and one line says so; one that is wrong is told and left out, and the others are heard
+// (`worldvk --check-sounds` reads them all and fails if one is: tools/check-sounds.sh).
 //
 // In a window the mixer and the device (fangsound) live in a thread of their own: it keeps about 60 ms ahead of the loudspeaker
 // whatever the frames do, and while a frame is late everything goes on as it last was. Nothing comes back from it. Offscreen there is
@@ -20,7 +21,7 @@ use fang::math::Vec3;
 use fang::math::exp2;
 use fangsynth::land::{Land, NOWHERE};
 use fangsynth::mix::{doppler, place, place_loud, Heard, Loud, Mixer, Spot, HERE, HUSH, LOUD, MAX_INPUTS};
-use fangsynth::{parse_patch, parse_presets, wav, RATE};
+use fangsynth::{parse_patch, parse_presets, wav, Patch, Preset, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::flight::GU;
@@ -36,8 +37,9 @@ const LIE_EVERY: f32 = 0.4; // seconds between two looks at the land round the e
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
 
-// The names of a patch, which the mixer has by number.
+// The names of a patch, which the mixer has by number: its place in Sound::names.
 struct Names {
+    patch: &'static str,
     presets: Vec<String>,
     inputs: Vec<String>,
     once: f32, // seconds it lasts, of one that is played once
@@ -85,26 +87,61 @@ fn read(file: &str) -> Result<String, String> {
     }
 }
 
-fn load(mixer: &mut Mixer, names: &mut Vec<Names>) -> Result<(), String> {
-    for i in 0..PATCHES.len() {
-        let file = format!("sounds/{}.patch", PATCHES[i]);
-        let patch = parse_patch(&file, &read(&file)?)?;
-        let file = format!("sounds/{}.presets", PATCHES[i]);
-        let presets = parse_presets(&file, &read(&file)?, &patch)?;
-        let mut n = Names { presets: Vec::new(), inputs: Vec::new(), once: patch.once };
-        for p in &presets {
-            n.presets.push(p.name.clone());
-        }
-        for p in &patch.inputs {
-            n.inputs.push(p.name.clone());
-        }
-        if n.inputs.len() > MAX_INPUTS {
-            return Err(format!("{}: more than {} inputs", file, MAX_INPUTS));
-        }
-        names.push(n);
-        mixer.add(patch, presets);
+fn load_one(name: &'static str) -> Result<(Names, Patch, Vec<Preset>), String> {
+    let file = format!("sounds/{}.patch", name);
+    let patch = parse_patch(&file, &read(&file)?)?;
+    if patch.inputs.len() > MAX_INPUTS {
+        return Err(format!("{}: {} inputs, and the mixer takes {} (MAX_INPUTS in fangsynth/src/mix.rs)", file, patch.inputs.len(), MAX_INPUTS));
     }
-    Ok(())
+    let file = format!("sounds/{}.presets", name);
+    let presets = parse_presets(&file, &read(&file)?, &patch)?;
+    let mut n = Names { patch: name, presets: Vec::new(), inputs: Vec::new(), once: patch.once };
+    for p in &presets {
+        n.presets.push(p.name.clone());
+    }
+    for p in &patch.inputs {
+        n.inputs.push(p.name.clone());
+    }
+    Ok((n, patch, presets))
+}
+
+// Every patch that can be read, and what is wrong with the others.
+fn load(mixer: &mut Mixer, names: &mut Vec<Names>) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for i in 0..PATCHES.len() {
+        match load_one(PATCHES[i]) {
+            Ok((n, patch, presets)) => {
+                names.push(n);
+                mixer.add(patch, presets);
+            }
+            Err(e) => wrong.push(e),
+        }
+    }
+    wrong
+}
+
+// The same for a game that starts: false if there is nothing to be heard.
+fn loaded(mixer: &mut Mixer, names: &mut Vec<Names>, tell: bool) -> bool {
+    let wrong = load(mixer, names);
+    if tell && names.is_empty() {
+        eprintln!("worldvk: no sound: {}", wrong[0]);
+    } else if tell {
+        for e in &wrong {
+            eprintln!("worldvk: a sound is left out: {}", e);
+        }
+    }
+    !names.is_empty()
+}
+
+// `worldvk --check-sounds`: reads every sound as a game does, and starts none.
+pub fn check() -> bool {
+    let mut names = Vec::new();
+    let wrong = load(&mut Mixer::new(), &mut names);
+    for e in &wrong {
+        println!("FAIL {}", e);
+    }
+    println!("{} {} of {} sounds can be heard", if wrong.is_empty() { "PASS" } else { "FAIL" }, names.len(), PATCHES.len());
+    wrong.is_empty()
 }
 
 // The thread: as many samples as the device wants, until the other end of the channel is gone.
@@ -173,8 +210,7 @@ impl Sound {
         }
         let mut mixer = Mixer::new();
         mixer.hush = HUSH;
-        if let Err(e) = load(&mut mixer, &mut s.names) {
-            eprintln!("worldvk: no sound: {}", e);
+        if !loaded(&mut mixer, &mut s.names, true) {
             return s;
         }
         s.player = match window {
@@ -193,10 +229,7 @@ impl Sound {
         }
         let mut mixer = Mixer::new();
         mixer.hush = HUSH;
-        if let Err(e) = load(&mut mixer, &mut s.names) {
-            if enabled {
-                eprintln!("worldvk: no sound: {}", e);
-            }
+        if !loaded(&mut mixer, &mut s.names, enabled) {
             return s;
         }
         s.player = match window {
@@ -262,7 +295,7 @@ impl Sound {
         let how = Loud { land: LOUD.land * (1.0 - self.land.of[fangsynth::land::ROOM]), ..LOUD };
         let mut out: Vec<Heard> = Vec::new();
         for e in &self.emitters {
-            let patch = match PATCHES.iter().position(|p| *p == e.patch) {
+            let patch = match self.names.iter().position(|n| n.patch == e.patch) {
                 Some(p) => p,
                 None => continue,
             };
@@ -442,7 +475,7 @@ impl Sound {
             if n.once > 0.0 {
                 continue; // say_new has said it
             }
-            line.push_str(&format!(" | {}/{} #{} gain {:.3} side {:.2} hz {:.0}", PATCHES[h.patch], n.presets[h.preset], h.key, h.spot.gain, h.spot.side, h.spot.hz));
+            line.push_str(&format!(" | {}/{} #{} gain {:.3} side {:.2} hz {:.0}", n.patch, n.presets[h.preset], h.key, h.spot.gain, h.spot.side, h.spot.hz));
             for i in 0..n.inputs.len() {
                 line.push_str(&format!(" {} {:.2}", n.inputs[i], h.inputs[i]));
             }

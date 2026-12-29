@@ -118,8 +118,10 @@ void main() {
         float s = length(blow);
         float g = wd_gust(foot.xz + pc.wind.yz);
         vec2 to = blow / max(s, 0.001);
-        float wA = sin(dot(at, to * 0.42 + vec2(-to.y, to.x) * -0.18) - t * 1.65) * 0.5 + 0.5;
-        float wB = sin(dot(at, to * 0.16 + vec2(-to.y, to.x) * 0.28) - t * 0.92 + 1.3) * 0.5 + 0.5;
+        // (one runs a little to the left of the wind, some 14 units long, the other well to the right, 20 units)
+        float turn_to = s > 0.0 ? atan(to.y, to.x) * 1.27323954 : 0.0;
+        float wA = wd_wave(at, turn_to - 0.516, 298.0, t * 1.65);
+        float wB = wd_wave(at, turn_to + 1.339, 210.0, t * 0.92 - 1.3);
         float roll_g = wA * wA * 0.70 + wB * 0.36;
         float own = 6.2831853 * fract(rank * 7.0 + turn);
         float bow = s * (0.14 + s * (0.28 + 0.90 * g)) + (0.10 + 0.22 * s) * roll_g;

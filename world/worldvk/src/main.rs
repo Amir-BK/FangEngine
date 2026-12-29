@@ -1790,8 +1790,10 @@ fn main() {
         } else if args[i] == "--launcher" {
             launcher = true;
             windowed = true;
+        } else if args[i] == "--check-sounds" {
+            std::process::exit(if sound::check() { 0 } else { 1 });
         } else {
-            eprintln!("worldvk: unknown argument {} (expected --window or --launcher)", args[i]);
+            eprintln!("worldvk: unknown argument {} (expected --window, --launcher or --check-sounds)", args[i]);
             std::process::exit(2);
         }
     }

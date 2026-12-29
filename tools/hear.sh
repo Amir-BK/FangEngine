@@ -85,7 +85,7 @@ play_all() {
     st=0
     for s in $(sed -n 's/^preset //p' sounds/$m.presets); do
       if [ $m = step ]; then
-        for g in road=0 road=1 wood=1 sand=1 mud=1 water=1; do "$bin" play step $s takes "$dir" $g > "$dir/step-$s-${g/=/}.txt" || st=1; done
+        for g in road=0 road=1 wood=1 sand=1 mud=1 water=1 snow=1; do "$bin" play step $s takes "$dir" $g > "$dir/step-$s-${g/=/}.txt" || st=1; done
       elif [ $m = thunder ]; then
         for g in "0.05 1" "0.3 0.15" "1 0"; do "$bin" play thunder $s takes "$dir" far=${g% *} crack=${g#* } > "$dir/thunder-far${g% *}.txt" || st=1; done
       elif [ $m = timber ]; then
