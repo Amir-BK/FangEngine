@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use fang::math::Mat4;
 use fangvk::gpu::Gpu;
-use fangvk::mesh::{push_skinned, push_soft, HordeInstance, Vertex};
+use fangvk::mesh::{push_skinned, push_soft, push_soft_displaced, HordeInstance, Vertex};
 use worldlib::character::Character;
 use worldlib::onslaught::Onslaught;
 use worldlib::posecache::{PoseCache, FAR_REGIONS, NEAR_REGIONS};
@@ -29,7 +29,7 @@ impl Figures {
     pub fn player(&mut self, gpu: &mut Gpu, ch: &Character, model: &Mat4, scratch: &mut Vec<fang::math::Vec3>) {
         self.verts.clear();
         match ch.dressed() {
-            Some(soft) => push_soft(soft, ch.bones(), model, &mut self.mats, &mut self.posed, &mut self.verts),
+            Some(soft) => push_soft_displaced(soft, ch.bones(), model, ch.cloth_overrides(), &mut self.mats, &mut self.posed, &mut self.verts),
             None => push_skinned(ch.mesh(), ch.bones(), model, &mut self.mats, scratch, &mut self.verts),
         }
         if let Some(rig) = ch.rig() {

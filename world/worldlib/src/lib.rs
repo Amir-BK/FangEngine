@@ -58,6 +58,7 @@ pub mod stagefile;
 pub mod stagepath;
 pub mod tumble; // one stiff thing that flies and comes to rest
 pub mod settle; // letters that stand or fall on uneven ground
+pub mod cloth; // XPBD vertex cloth simulation for long coat hems
 pub mod cyrillic;
 pub mod deck;
 pub mod digest;

@@ -22,9 +22,10 @@ use crate::reach::{self, Overlay, Reach};
 use crate::survive_sights;
 use crate::bikemodel;
 use crate::bikepose;
-use crate::boats::Seated;
+use crate::boats::{Grasp, Seated};
 use crate::housewalk::STEP_UP;
 use crate::body;
+use crate::cloth::ClothSim;
 use crate::hair::{self, HairInput, HairSim};
 use crate::ladders::Hold;
 use crate::motion::Motion;
@@ -253,6 +254,7 @@ pub struct Character {
     pub(crate) hang: f32, // 0 as on foot .. 1 as drawn on a ladder
     pub(crate) rungs: Option<Hold>, // the one he is drawn on
     pub hair: HairSim, // procedural hair, brim, drawstrings, eyelids, brows
+    cloth: ClothSim,   // XPBD vertex cloth simulation (long coat hem)
     wind: [f32; 2],    // world wind (east, south) m/s for secondary motion
     hair_dt: f32,      // accumulated dt since last pose() step for hair/blink
     hair_time: f32,    // monotonic clock for smooth wind/turbulence/brow sway
@@ -279,7 +281,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), cloth: ClothSim::empty(), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
     }
 
     pub fn set_wind(&mut self, wx: f32, wy: f32) {
@@ -298,6 +300,10 @@ impl Character {
                 bikepose::close_soft(&self.skel, m, self.hands);
             }
         }
+        self.cloth = match &self.dressed {
+            Some(m) => ClothSim::from_mesh(m, &self.skel, self.outfit.top == people::TOP_COAT),
+            None => ClothSim::empty(),
+        };
         self.pose_cache.valid = false;
     }
 
@@ -344,12 +350,14 @@ impl Character {
             if self.hands != bikepose::Hands::Open {
                 bikepose::close_soft(&self.skel, &mut m, self.hands);
             }
+            self.cloth = ClothSim::from_mesh(&m, &self.skel, o.top == people::TOP_COAT);
             self.dressed = Some(m);
         } else {
             let (mut m, _h) = body::build_with_outfit(&self.skel, &o);
             if self.hands != bikepose::Hands::Open {
                 bikepose::close_skin(&self.skel, &mut m, self.hands);
             }
+            self.cloth = ClothSim::empty();
             self.mesh = m;
         }
         self.pose_cache.valid = false;
@@ -499,8 +507,16 @@ impl Character {
         o.weight = 1.0;
         o.rw = 1.0;
         o.lw = 1.0;
-        o.left = Some(grip_at(left - middle, 1.0));
-        o.right = Some(grip_at(ride - middle, -1.0));
+        let hold = |at: Vec3, side: f32| match s.hold {
+            Grasp::Lap => grip_at(at - middle, side),
+            Grasp::Across => bikepose::reach_bar(at - middle, side),
+            Grasp::Wheel { hub, ahead } => {
+                let there = if side > 0.0 { s.left } else { s.right };
+                bikepose::reach_rim(at - middle, back.rotate(hub - there), back.rotate(ahead), side)
+            }
+        };
+        o.left = Some(hold(left, 1.0));
+        o.right = Some(hold(ride, -1.0));
         reach::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         s.frame(ox, oy).mul(&Mat4::trs(at, q, k))
@@ -1156,7 +1172,7 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
-        let hands = if self.riding.is_some() {
+        let hands = if self.riding.is_some() || self.seated.map_or(false, |s| !matches!(s.hold, Grasp::Lap)) {
             bikepose::Hands::Bar
         } else if self.arms.on && self.arms.weight > 0.3 && self.seated.is_none() {
             bikepose::Hands::Weapon
@@ -1335,6 +1351,13 @@ impl Character {
             look_yaw: if self.arms.on { self.arms.head } else { 0.0 },
         };
         self.hair.step_and_apply(&self.skel, &mut self.mats, &inp);
+        if self.cloth.is_active() {
+            self.cloth.step(&self.skel, &self.mats, self.x, self.y, self.drawn_z(), model_q, scale, Vec3::new(self.wind[0], 0.0, self.wind[1]), self.hair_time, dt);
+        }
+    }
+
+    pub fn cloth_overrides(&self) -> &[(u32, Vec3)] {
+        self.cloth.overrides()
     }
 
     // One leg (0 the left) with its ankle at a point of the model's space, the foot along `toes` and the knee out towards `knee`.

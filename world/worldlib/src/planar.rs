@@ -15,7 +15,7 @@ type Points = &'static [[i16; 8]];
 type Faces = &'static [[u16; 6]];
 type Part = (Points, Faces);
 
-const KINDS: usize = 31;
+const KINDS: usize = 41;
 
 // The materials in the order of tools/planar/body.py's MATS: a colour, and the region that says what it is made of and, for a zombie, what
 // it is painted with. An outfit changes some of the colours (colors).
@@ -51,6 +51,17 @@ const MATERIALS: [([u8; 3], u8); KINDS] = [
     ([74, 80, 62], people::R_CAP),
     ([52, 54, 48], people::R_HAT_TRIM),
     ([120, 116, 106], people::R_SHIRT), // socks
+    // Zombie modular part-masking slots (people.vert: slot = raw_reg / 40, base = raw_reg % 40)
+    ([112, 78, 66], people::R_CAP + 40),          // 31 opt_hat (slot 1, bit 2)
+    ([78, 56, 48], people::R_HAT_TRIM + 40),      // 32 opt_hattrim (slot 1, bit 2)
+    ([96, 98, 74], people::R_PACK_MAIN + 80),     // 33 opt_pack (slot 2, bit 3)
+    ([60, 52, 44], people::R_PACK_STRAP + 80),    // 34 opt_strap (slot 2, bit 3)
+    ([112, 100, 74], people::R_VEST + 120),       // 35 opt_vest (slot 3, bit 4)
+    ([78, 66, 50], people::R_VEST_TRIM + 120),    // 36 opt_vesttrim (slot 3, bit 4)
+    ([74, 78, 68], people::R_HAT_TRIM + 160),     // 37 opt_face (slot 4, bit 5)
+    ([32, 34, 38], people::R_DARK + 160),         // 38 opt_glass (slot 4, bit 5)
+    ([78, 62, 48], people::R_HAIR + 200),         // 39 opt_hair (slot 5, bit 6)
+    ([142, 136, 120], people::R_METAL + 120),     // 40 opt_metal (slot 3, bit 4)
 ];
 const SKIN: usize = 0;
 const HAND: usize = 1;
@@ -144,7 +155,9 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
     let across = |f: &[u16; 6]| {
         if corners(f) == 3 { (place(f[1]) - place(f[0])).cross(place(f[2]) - place(f[0])) } else { (place(f[2]) - place(f[0])).cross(place(f[3]) - place(f[1])) }
     };
-    let soft = |f: &[u16; 6]| dye.is_some() && f[4] as usize <= LIP;
+    let soft = |f: &[u16; 6]| (f[4] as usize) <= LIP;
+    let sm = if dye.is_some() { SMOOTH } else { 0.48 };
+    let lift = if dye.is_some() { LIFT } else { 0.18 };
     // the planes of skin round every point
     let mut round: Vec<Vec<Vec3>> = Vec::new();
     for _ in 0..points.len() {
@@ -181,9 +194,9 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
                         sum = sum + *a;
                     }
                 }
-                normal = flat * (1.0 - SMOOTH) + sum.normalized() * SMOOTH;
+                normal = flat * (1.0 - sm) + sum.normalized() * sm;
                 if p[3] as usize == head && normal.y < 0.5 {
-                    normal.y += LIFT * (0.5 - normal.y);
+                    normal.y += lift * (0.5 - normal.y);
                 }
                 normal = normal.normalized();
             }
@@ -242,6 +255,8 @@ fn hat(woman: bool, kind: u8) -> Option<Part> {
         people::HAT_CAP => Some(either(woman, (&MAN_CAP_POINTS, &MAN_CAP_FACES), (&WOMAN_CAP_POINTS, &WOMAN_CAP_FACES))),
         people::HAT_BEANIE => Some(either(woman, (&MAN_BEANIE_POINTS, &MAN_BEANIE_FACES), (&WOMAN_BEANIE_POINTS, &WOMAN_BEANIE_FACES))),
         people::HAT_BOONIE => Some(either(woman, (&MAN_BOONIE_POINTS, &MAN_BOONIE_FACES), (&WOMAN_BOONIE_POINTS, &WOMAN_BOONIE_FACES))),
+        people::HAT_HELMET => Some(either(woman, (&MAN_HELMET_POINTS, &MAN_HELMET_FACES), (&WOMAN_HELMET_POINTS, &WOMAN_HELMET_FACES))),
+        people::HAT_BANDANA => Some(either(woman, (&MAN_BANDANA_POINTS, &MAN_BANDANA_FACES), (&WOMAN_BANDANA_POINTS, &WOMAN_BANDANA_FACES))),
         _ => None,
     }
 }
@@ -250,6 +265,8 @@ fn top(woman: bool, kind: u8) -> Part {
     match kind {
         people::TOP_JACKET => either(woman, (&MAN_JACKET_POINTS, &MAN_JACKET_FACES), (&WOMAN_JACKET_POINTS, &WOMAN_JACKET_FACES)),
         people::TOP_HOODIE => either(woman, (&MAN_HOODIE_POINTS, &MAN_HOODIE_FACES), (&WOMAN_HOODIE_POINTS, &WOMAN_HOODIE_FACES)),
+        people::TOP_FLANNEL => either(woman, (&MAN_FLANNEL_POINTS, &MAN_FLANNEL_FACES), (&WOMAN_FLANNEL_POINTS, &WOMAN_FLANNEL_FACES)),
+        people::TOP_COAT => either(woman, (&MAN_COAT_POINTS, &MAN_COAT_FACES), (&WOMAN_COAT_POINTS, &WOMAN_COAT_FACES)),
         people::TOP_NONE => either(woman, (&MAN_BARE_POINTS, &MAN_BARE_FACES), (&WOMAN_BARE_POINTS, &WOMAN_BARE_FACES)),
         _ => either(woman, (&MAN_TEE_POINTS, &MAN_TEE_FACES), (&WOMAN_TEE_POINTS, &WOMAN_TEE_FACES)),
     }
@@ -259,7 +276,7 @@ fn top(woman: bool, kind: u8) -> Part {
 fn straps(woman: bool, o: &Outfit) -> Part {
     if vested(o) {
         either(woman, (&MAN_STRAPS_VEST_POINTS, &MAN_STRAPS_VEST_FACES), (&WOMAN_STRAPS_VEST_POINTS, &WOMAN_STRAPS_VEST_FACES))
-    } else if o.top == people::TOP_JACKET || o.top == people::TOP_HOODIE {
+    } else if o.top == people::TOP_JACKET || o.top == people::TOP_HOODIE || o.top == people::TOP_FLANNEL || o.top == people::TOP_COAT {
         either(woman, (&MAN_STRAPS_JACKET_POINTS, &MAN_STRAPS_JACKET_FACES), (&WOMAN_STRAPS_JACKET_POINTS, &WOMAN_STRAPS_JACKET_FACES))
     } else {
         either(woman, (&MAN_STRAPS_SHIRT_POINTS, &MAN_STRAPS_SHIRT_FACES), (&WOMAN_STRAPS_SHIRT_POINTS, &WOMAN_STRAPS_SHIRT_FACES))
@@ -305,7 +322,8 @@ pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit) -> SoftMesh {
             parts.push(either(woman, (&MAN_BELT_POINTS, &MAN_BELT_FACES), (&WOMAN_BELT_POINTS, &WOMAN_BELT_FACES)));
         }
     }
-    for p in [hair(woman, o.hair, o.hat != people::HAT_NONE), beard(woman, o.beard), hat(woman, o.hat)] {
+    let tucked_hat = o.hat != people::HAT_NONE && o.hat != people::HAT_BANDANA;
+    for p in [hair(woman, o.hair, tucked_hat), beard(woman, o.beard), hat(woman, o.hat)] {
         if let Some(p) = p {
             parts.push(p);
         }
@@ -363,7 +381,8 @@ pub fn dead(skel: &Skeleton, k: f32, which: usize, lod: usize) -> SoftMesh {
     m
 }
 
-// The look bytes of figure `which`: the last says whose clothes have colours of their own (people.vert's OUTFIT).
+// The look bytes of figure `which`: the last says whose clothes have colours of their own (people.vert's OUTFIT),
+// and tunes the modular accessory bits in byte 2 so service roles keep their gear more often and hair never overlaps hats.
 pub fn dead_look(bytes: [u8; 4], which: usize) -> [u8; 4] {
     let outfit = match which {
         POLICE => 1,
@@ -372,5 +391,18 @@ pub fn dead_look(bytes: [u8; 4], which: usize) -> [u8; 4] {
         SUIT => 4,
         _ => 0,
     };
-    [bytes[0], bytes[1], bytes[2], outfit]
+    let mut b2 = bytes[2];
+    if which == POLICE || which == SOLDIER || which == WORKER || which == SUIT {
+        let mix = (bytes[0] as u32).wrapping_add((bytes[1] as u32).wrapping_mul(3));
+        if which != SUIT {
+            let keep_hat = (mix & 3) != 0; // ~75% keep cap/helmet
+            b2 = (b2 & !4) | if keep_hat { 4 } else { 0 };
+        }
+        let keep_layer = (mix % 5) != 0; // ~80% keep vest/pouches/tie
+        b2 = (b2 & !16) | if keep_layer { 16 } else { 0 };
+    }
+    // Keep opt_hair coherent with opt_hat so hair and hats never overlap
+    let has_hat = (b2 & 4) != 0;
+    b2 = (b2 & !64) | if has_hat { 0 } else { 64 };
+    [bytes[0], bytes[1], b2, outfit]
 }

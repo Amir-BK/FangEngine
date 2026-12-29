@@ -6,6 +6,9 @@
 // steps: a call of `step` does a bounded amount of work, counted and not timed, so that opening the map does not hold up a frame and a
 // scripted run gets the same map every time. The runways come last, at the pace AirCache places them.
 //
+// No part of a view is ever empty: a new sheet has a rough ground over the whole of it from its first step on. The last finished sheet of
+// every zoom is kept, and while there is nothing to do for the view the ones to the next zooms are made, so that they are there when wanted.
+//
 // The houses are those the edit file leaves and places. The seed's are all kept and the removed ones marked, so that a map that is open
 // while houses change (Sheet::follow) is right again without being made anew.
 //
@@ -36,7 +39,7 @@ use crate::world::World;
 
 pub const METRE: f64 = 1.0 / 0.03; // game units
 pub const ZOOMS: [f64; 5] = [750.0, 2000.0, 4000.0, 8000.0, 16000.0]; // metres from the middle of the view to its edge
-const HOUSES_TO: usize = 1; // the widest zoom with houses, and with the lakes' true shapes
+pub const HOUSES_TO: usize = 1; // the widest zoom with houses, and with the lakes' true shapes
 const STREETS_TO: usize = 2;
 const RUNWAYS_TO: usize = 3; // and lakes
 pub const GRID: i32 = 72; // cells of the ground across a view
@@ -46,6 +49,7 @@ const DISC: f64 = 0.6; // a far lake is drawn as a disc of this much of its boun
 
 // Work of one call of `step`.
 const GROUND_ROWS: i32 = 12;
+pub const ROUGH: i32 = 5; // cells of the ground to one of the rough ground, which is made at once: some 530 corners, less than half of what GROUND_ROWS are
 const WINDOWS: i32 = 24; // of the road lattice
 const REGIONS: i32 = 24; // town regions: a name, two country roads
 const LAKE_REGIONS: i32 = 1500; // looked at ...
@@ -101,6 +105,9 @@ pub struct Sheet {
     pub gy: f64,
     pub n: i32,
     pub ground: Vec<Color>,
+    pub rough: Vec<Color>, // the same with cells ROUGH times as wide, rough_n(n) + 1 corners a side: until the ground is whole
+    stage: i32,
+    at: i32, // within the stage
     shore: Vec<f64>, // on an island: how far each corner is from the shore, below 0 at sea
     pub water: Vec<[f64; 4]>, // rectangles x0, y0, x1, y1
     pub discs: Vec<[f64; 3]>, // x, y, radius
@@ -143,8 +150,18 @@ impl Sheet {
         self.marked = self.houses.len();
     }
 
+    // Is every corner of the ground there?
+    pub fn whole(&self) -> bool {
+        self.stage > GROUND
+    }
+
+    // How wide the cells are that it can be drawn with by now.
+    fn grain(&self) -> f64 {
+        if self.whole() { self.cell } else { self.cell * (ROUGH as f64) }
+    }
+
     // Is the view of `half` round (x, y) on it?
-    fn covers(&self, x: f64, y: f64, half: f64) -> bool {
+    pub fn covers(&self, x: f64, y: f64, half: f64) -> bool {
         (x - self.cx).abs() + half <= self.half && (y - self.cy).abs() + half <= self.half
     }
     fn of_world(&self, w: &World) -> bool {
@@ -199,11 +216,16 @@ const WATER: i32 = 4;
 const RUNWAYS: i32 = 5;
 const DONE: i32 = 6;
 
+// Cells of the rough ground a side, for n of the ground.
+pub fn rough_n(n: i32) -> i32 {
+    (n + ROUGH - 1) / ROUGH
+}
+
 pub struct Baker {
-    pub sheet: Option<Sheet>,
-    next: Option<Sheet>, // the one being made
-    stage: i32,
-    at: i32, // within the stage
+    done: Vec<Option<Sheet>>, // the last finished one of every zoom (but for its runways)
+    part: Vec<Option<Sheet>>, // and the one being made, or left when another zoom was wanted before it was finished
+    making: usize, // the zoom that is being worked on, ZOOMS.len() if none is
+    zoom: usize, // of the last step
     // its own, so that a wide map does not push what the chunks need out of the world's
     towns: TownCache,
     lakes: LakeCache,
@@ -240,71 +262,148 @@ fn house(s: &HouseSpec, grid: bool) -> House {
 
 impl Baker {
     pub fn new() -> Baker {
-        Baker { sheet: None, next: None, stage: DONE, at: 0, towns: TownCache::of(16, 16), lakes: LakeCache::new(), lobes: Lobes::new() }
+        Baker { done: vec![None, None, None, None, None], part: vec![None, None, None, None, None], making: ZOOMS.len(), zoom: 0, towns: TownCache::of(16, 16), lakes: LakeCache::new(), lobes: Lobes::new() }
     }
 
-    // The sheet to draw for a view round (x, y): the finished one while that is on it, else the one being made.
-    pub fn shown(&self, x: f64, y: f64) -> Option<&Sheet> {
-        if let Some(s) = &self.sheet {
-            if self.next.is_none() || s.covers(x, y, 0.0) {
+    // The finished sheet to draw for a view round (x, y) as wide as `zoom`'s, or somewhat wider or narrower: that zoom's; else a wider one the whole
+    // view is on; else a nearer one.
+    pub fn shown(&self, x: f64, y: f64, zoom: usize) -> Option<&Sheet> {
+        if let Some(s) = &self.done[zoom] {
+            if s.covers(x, y, 0.0) {
                 return Some(s);
             }
         }
-        self.next.as_ref()
-    }
-
-    // Is all of it there but the runways, and those too?
-    pub fn on_show(&self) -> bool {
-        self.stage >= RUNWAYS
-    }
-    pub fn finished(&self) -> bool {
-        self.stage == DONE
-    }
-
-    // Once a frame while the map is open: a little of what the view round (x, y) needs.
-    pub fn step(&mut self, world: &mut World, x: f64, y: f64, zoom: usize) {
-        let half = ZOOMS[zoom] * METRE;
-        if let Some(s) = &self.sheet {
-            if !s.of_world(world) {
-                self.sheet = None;
+        if let Some(s) = self.wider(x, y, ZOOMS[zoom] * METRE, zoom + 1) {
+            return Some(s);
+        }
+        for k in 0..zoom {
+            if let Some(s) = &self.done[zoom - 1 - k] {
+                if s.covers(x, y, 0.0) {
+                    return Some(s);
+                }
             }
         }
-        let wanted = match &self.next {
-            Some(s) => s.of_world(world) && s.zoom == zoom && s.covers(x, y, half),
-            None => match &self.sheet {
-                Some(s) => s.zoom == zoom && s.covers(x, y, half),
-                None => false,
-            },
-        };
-        if !wanted {
-            self.begin(world, x, y, zoom);
+        None
+    }
+
+    // What to draw for a view `half` wide each way, the lowest first: `shown`'s sheet, and where that does not reach the edges of the view the
+    // nearest finished one that does under it, or if there is none, of the others the one with the finest ground.
+    pub fn layers(&self, x: f64, y: f64, half: f64, zoom: usize) -> Vec<&Sheet> {
+        let mut out = Vec::new();
+        let top = self.shown(x, y, zoom);
+        if !top.map_or(false, |s| s.covers(x, y, half)) {
+            let mut found = self.wider(x, y, half, 0);
+            let unfinished = found.is_none();
+            for z in 0..ZOOMS.len() {
+                if let Some(s) = self.part[z].as_ref().filter(|s| s.covers(x, y, half)) {
+                    // (a wide one with all of its ground is often finer than the rough ground of a nearer one)
+                    if unfinished && found.map_or(true, |f| s.grain() < f.grain()) {
+                        found = Some(s);
+                    }
+                }
+            }
+            if let Some(s) = found {
+                out.push(s);
+            }
         }
-        self.work(world);
-        if let Some(s) = self.sheet.as_mut() {
-            s.follow(world.edits_stamp, &world.cache.edits);
+        if let Some(s) = top {
+            out.push(s);
         }
-        if let Some(s) = self.next.as_mut() {
-            s.follow(world.edits_stamp, &world.cache.edits);
+        if out.is_empty() {
+            // (nothing reaches all the edges: what there is for this zoom)
+            if let Some(s) = &self.part[zoom] {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    fn wider(&self, x: f64, y: f64, half: f64, from: usize) -> Option<&Sheet> {
+        for z in from..ZOOMS.len() {
+            if let Some(s) = &self.done[z] {
+                if s.covers(x, y, half) {
+                    return Some(s);
+                }
+            }
+        }
+        None
+    }
+
+    // Is all of the last step's view there but the runways, and those too?
+    pub fn on_show(&self) -> bool {
+        self.done[self.zoom].is_some() && self.making != self.zoom
+    }
+    pub fn finished(&self) -> bool {
+        self.on_show() && self.done[self.zoom].as_ref().map_or(false, |s| s.stage == DONE)
+    }
+
+    // Once a frame while the map is open: a little of what the view round (x, y) needs, or if it has all of it, of what the other zooms do.
+    pub fn step(&mut self, world: &mut World, x: f64, y: f64, zoom: usize) {
+        self.zoom = zoom;
+        for z in 0..ZOOMS.len() {
+            if self.done[z].as_ref().map_or(false, |s| !s.of_world(world)) {
+                self.done[z] = None;
+            }
+            if self.part[z].as_ref().map_or(false, |s| !s.of_world(world)) {
+                self.part[z] = None;
+            }
+        }
+        let ready = self.has(x, y, zoom);
+        if ready && self.done[zoom].as_ref().map_or(false, |s| s.stage == RUNWAYS) {
+            // it is on show by now, the runways are added to it as they are found
+            self.making = ZOOMS.len();
+            self.runways(zoom, world);
+        } else {
+            self.making = if ready { self.ahead(world, x, y, zoom) } else { zoom };
+            if self.making < ZOOMS.len() {
+                self.work(world, x, y);
+            }
+        }
+        for z in 0..ZOOMS.len() {
+            for s in [self.done[z].as_mut(), self.part[z].as_mut()] {
+                if let Some(s) = s {
+                    s.follow(world.edits_stamp, &world.cache.edits);
+                }
+            }
         }
     }
 
-    // A step of the sheet that is being made.
-    fn work(&mut self, world: &mut World) {
-        if self.stage == RUNWAYS {
-            // the sheet is on show by now, the runways are added to it as they are found
-            let mut s = match self.sheet.take() {
-                Some(s) => s,
-                None => return,
-            };
-            self.runway(&mut s, world);
-            self.sheet = Some(s);
-            return;
+    // Is there a finished sheet for the whole view round (x, y)?
+    fn has(&self, x: f64, y: f64, zoom: usize) -> bool {
+        self.done[zoom].as_ref().map_or(false, |s| s.covers(x, y, ZOOMS[zoom] * METRE))
+    }
+
+    // The zoom to make a sheet for while the view needs nothing: the next wider, the next nearer, then the others that are wider. On the endless
+    // continent only those without streets: the plans of its towns would push out of the world's caches what the chunks need.
+    fn ahead(&self, world: &World, x: f64, y: f64, zoom: usize) -> usize {
+        let least = if world.seed.laid() { 0 } else { STREETS_TO + 1 };
+        let last = ZOOMS.len();
+        let order = [zoom + 1, if zoom > 0 { zoom - 1 } else { last }, zoom + 2, zoom + 3, zoom + 4];
+        for k in 0..order.len() {
+            let z = order[k];
+            if z >= least && z < last && !self.has(x, y, z) {
+                return z;
+            }
         }
-        let mut s = match self.next.take() {
+        last
+    }
+
+    fn runways(&mut self, zoom: usize, world: &mut World) {
+        if let Some(mut s) = self.done[zoom].take() {
+            self.runway(&mut s, world);
+            self.done[zoom] = Some(s);
+        }
+    }
+
+    // A step of the sheet that is being made, which begins if there is none for the view round (x, y).
+    fn work(&mut self, world: &mut World, x: f64, y: f64) {
+        let z = self.making;
+        let old = self.part[z].take().filter(|s| s.covers(x, y, ZOOMS[z] * METRE));
+        let mut s = match old {
             Some(s) => s,
-            None => return,
+            None => self.begin(world, x, y, z),
         };
-        let over = match self.stage {
+        let over = match s.stage {
             GROUND => self.ground(&mut s, &world.seed),
             ROADS => self.roads(&mut s, world),
             PLANS => self.plans(&mut s, world),
@@ -315,17 +414,18 @@ impl Baker {
             },
         };
         if over {
-            self.stage += 1;
-            self.at = 0;
+            s.stage += 1;
+            s.at = 0;
         }
-        if self.stage == RUNWAYS {
-            self.sheet = Some(s);
+        if s.stage == RUNWAYS {
+            self.done[z] = Some(s);
+            self.making = ZOOMS.len();
         } else {
-            self.next = Some(s);
+            self.part[z] = Some(s);
         }
     }
 
-    fn begin(&mut self, world: &World, x: f64, y: f64, zoom: usize) {
+    fn begin(&mut self, world: &World, x: f64, y: f64, zoom: usize) -> Sheet {
         let view = ZOOMS[zoom] * METRE;
         let half = view * MARGIN;
         let cell = 2.0 * view / (GRID as f64);
@@ -333,7 +433,14 @@ impl Baker {
         let gx = ((x - half) / cell).floor() * cell;
         let gy = ((y - half) / cell).floor() * cell;
         let n = (2.0 * half / cell).ceil() as i32 + 1;
-        self.next = Some(Sheet {
+        let mut rough = Vec::new();
+        let wide = cell * (ROUGH as f64);
+        for j in 0..(rough_n(n) + 1) {
+            for i in 0..(rough_n(n) + 1) {
+                rough.push(self.colour(&world.seed, zoom, wide, gx + (i as f64) * wide, gy + (j as f64) * wide).0);
+            }
+        }
+        Sheet {
             zoom: zoom,
             cx: x,
             cy: y,
@@ -343,6 +450,9 @@ impl Baker {
             gy: gy,
             n: n,
             ground: Vec::new(),
+            rough: rough,
+            stage: GROUND,
+            at: 0,
             shore: Vec::new(),
             water: Vec::new(),
             discs: Vec::new(),
@@ -359,70 +469,72 @@ impl Baker {
             rivers: world.seed.rivers,
             organic: world.organic,
             laid: world.seed.laid(),
-        });
-        self.stage = GROUND;
-        self.at = 0;
+        }
     }
 
-    // Muted greens and browns by biome, darker woods, bare mountains lit from the north-west; the island's beach and the sea round it.
+    // A corner of the ground with cells as wide as `cell`, and how far it is from the shore. Muted greens and browns by biome, darker woods, bare
+    // mountains lit from the north-west; the island's beach and the sea round it.
+    fn colour(&mut self, seed: &Seed, zoom: usize, cell: f64, x: f64, y: f64) -> (Color, f64) {
+        let soft = [0.12, 0.3, 0.6, 0.9, 1.2][zoom]; // how gradually woods begin: far off they would be a chequerboard
+        // the share of land here: the cells the shore runs through are in between, the line on it is `coast`'s
+        let shore = if seed.island > 0 { coast_dist(seed, x, y) } else { 1.0e12 };
+        let land = (shore / cell + 0.5).max(0.0).min(1.0);
+        let deep = (-shore / SURF).max(0.0).min(1.0);
+        let sea = [mix(84.0, 40.0, deep), mix(136.0, 78.0, deep), mix(166.0, 114.0, deep)];
+        if land <= 0.0 {
+            return (Color::rgb(byte(sea[0]), byte(sea[1]), byte(sea[2])), shore);
+        }
+        let w = biome_weights(seed, x, y);
+        let mut c = [
+            w.temperate * 112.0 + w.swamp * 84.0 + w.desert * 158.0,
+            w.temperate * 130.0 + w.swamp * 106.0 + w.desert * 140.0,
+            w.temperate * 88.0 + w.swamp * 88.0 + w.desert * 102.0,
+        ];
+        // the woods have edges and copses finer than a cell: the share of four points round the corner
+        let mut wood = 0.0;
+        for k in 0..4 {
+            let ex = if k & 1 != 0 { 0.3 } else { -0.3 } * cell;
+            let ey = if k & 2 != 0 { 0.3 } else { -0.3 } * cell;
+            wood += ((forest_score(seed, &mut self.lobes, x + ex, y + ey) - FOREST_THRESHOLD) / soft + 0.5).max(0.0).min(1.0) * 0.125 * (1.0 - open(seed, x + ex, y + ey));
+        }
+        c = [mix(c[0], 48.0, wood), mix(c[1], 80.0, wood), mix(c[2], 46.0, wood)];
+        if seed.relief {
+            let h = relief::height(seed, x, y);
+            if h > 10.0 {
+                let t = (h / 26000.0).min(1.0);
+                c = [mix(c[0], 172.0, t), mix(c[1], 160.0, t), mix(c[2], 144.0, t)];
+                let rise = (relief::height(seed, x + cell, y) + relief::height(seed, x, y + cell) - 2.0 * h) / cell;
+                let light = (1.0 + 0.55 * rise).max(0.55).min(1.35);
+                c = [c[0] * light, c[1] * light, c[2] * light];
+            }
+        }
+        if shore < BEACH {
+            let sand = (1.5 - 1.5 * shore.max(0.0) / BEACH).min(1.0) * (BEACH / cell).min(1.0);
+            c = [mix(c[0], 206.0, sand), mix(c[1], 190.0, sand), mix(c[2], 142.0, sand)];
+            c = [mix(sea[0], c[0], land), mix(sea[1], c[1], land), mix(sea[2], c[2], land)];
+        }
+        (Color::rgb(byte(c[0]), byte(c[1]), byte(c[2])), shore)
+    }
+
     fn ground(&mut self, s: &mut Sheet, seed: &Seed) -> bool {
-        let soft = [0.12, 0.3, 0.6, 0.9, 1.2][s.zoom]; // how gradually woods begin: far off they would be a chequerboard
         for _k in 0..GROUND_ROWS {
-            if self.at > s.n {
+            if s.at > s.n {
                 break;
             }
-            let y = s.gy + (self.at as f64) * s.cell;
+            let y = s.gy + (s.at as f64) * s.cell;
             for i in 0..(s.n + 1) {
-                let x = s.gx + (i as f64) * s.cell;
-                // the share of land here: the cells the shore runs through are in between, the line on it is `coast`'s
-                let shore = if seed.island > 0 { coast_dist(seed, x, y) } else { 1.0e12 };
+                let (c, shore) = self.colour(seed, s.zoom, s.cell, s.gx + (i as f64) * s.cell, y);
+                s.ground.push(c);
                 if seed.island > 0 {
                     s.shore.push(shore);
                 }
-                let land = (shore / s.cell + 0.5).max(0.0).min(1.0);
-                let deep = (-shore / SURF).max(0.0).min(1.0);
-                let sea = [mix(84.0, 40.0, deep), mix(136.0, 78.0, deep), mix(166.0, 114.0, deep)];
-                if land <= 0.0 {
-                    s.ground.push(Color::rgb(byte(sea[0]), byte(sea[1]), byte(sea[2])));
-                    continue;
-                }
-                let w = biome_weights(seed, x, y);
-                let mut c = [
-                    w.temperate * 112.0 + w.swamp * 84.0 + w.desert * 158.0,
-                    w.temperate * 130.0 + w.swamp * 106.0 + w.desert * 140.0,
-                    w.temperate * 88.0 + w.swamp * 88.0 + w.desert * 102.0,
-                ];
-                // the woods have edges and copses finer than a cell: the share of four points round the corner
-                let mut wood = 0.0;
-                for k in 0..4 {
-                    let ex = if k & 1 != 0 { 0.3 } else { -0.3 } * s.cell;
-                    let ey = if k & 2 != 0 { 0.3 } else { -0.3 } * s.cell;
-                    wood += ((forest_score(seed, &mut self.lobes, x + ex, y + ey) - FOREST_THRESHOLD) / soft + 0.5).max(0.0).min(1.0) * 0.125 * (1.0 - open(seed, x + ex, y + ey));
-                }
-                c = [mix(c[0], 48.0, wood), mix(c[1], 80.0, wood), mix(c[2], 46.0, wood)];
-                if seed.relief {
-                    let h = relief::height(seed, x, y);
-                    if h > 10.0 {
-                        let t = (h / 26000.0).min(1.0);
-                        c = [mix(c[0], 172.0, t), mix(c[1], 160.0, t), mix(c[2], 144.0, t)];
-                        let rise = (relief::height(seed, x + s.cell, y) + relief::height(seed, x, y + s.cell) - 2.0 * h) / s.cell;
-                        let light = (1.0 + 0.55 * rise).max(0.55).min(1.35);
-                        c = [c[0] * light, c[1] * light, c[2] * light];
-                    }
-                }
-                if shore < BEACH {
-                    let sand = (1.5 - 1.5 * shore.max(0.0) / BEACH).min(1.0) * (BEACH / s.cell).min(1.0);
-                    c = [mix(c[0], 206.0, sand), mix(c[1], 190.0, sand), mix(c[2], 142.0, sand)];
-                    c = [mix(sea[0], c[0], land), mix(sea[1], c[1], land), mix(sea[2], c[2], land)];
-                }
-                s.ground.push(Color::rgb(byte(c[0]), byte(c[1]), byte(c[2])));
             }
-            self.at += 1;
+            s.at += 1;
         }
-        if self.at > s.n && seed.island > 0 {
+        if s.at > s.n && seed.island > 0 {
             coast(s);
         }
-        self.at > s.n
+        s.at > s.n
     }
 
     // To STREETS_TO the lattice, window by window; beyond it nothing here (`names` lays the country roads). The windows are as far apart as
@@ -440,11 +552,11 @@ impl Baker {
         let (x0, nx) = regions(s.cx, s.half, OMT_F * (step as f64), 0);
         let (y0, ny) = regions(s.cy, s.half, OMT_F * (step as f64), 0);
         for _k in 0..WINDOWS {
-            if self.at >= nx * ny {
+            if s.at >= nx * ny {
                 break;
             }
-            let lat = lattice_of(seed, &mut self.towns, world.organic, (x0 + self.at % nx) * step - 1, (y0 + self.at / nx) * step - 1);
-            self.at += 1;
+            let lat = lattice_of(seed, &mut self.towns, world.organic, (x0 + s.at % nx) * step - 1, (y0 + s.at / nx) * step - 1);
+            s.at += 1;
             lay(&lat, &mut s.roads);
             if s.zoom > HOUSES_TO {
                 continue;
@@ -461,7 +573,7 @@ impl Baker {
                 }
             }
         }
-        self.at >= nx * ny
+        s.at >= nx * ny
     }
 
     // Is a cell of the lattice in the circle of its region's town (organic towns)?
@@ -483,8 +595,8 @@ impl Baker {
         }
         let (x0, nx) = regions(s.cx + SPAN * 0.5, s.half, SPAN, 0);
         let (y0, ny) = regions(s.cy + SPAN * 0.5, s.half, SPAN, 0);
-        while self.at < nx * ny {
-            let t = self.towns.town(&world.seed, x0 + self.at % nx, y0 + self.at / nx);
+        while s.at < nx * ny {
+            let t = self.towns.town(&world.seed, x0 + s.at % nx, y0 + s.at / nx);
             if t.ok {
                 for _k in 0..3 {
                     if !world.cache.org.is_cached(&world.seed, t.tx, t.ty) {
@@ -495,7 +607,7 @@ impl Baker {
                     return false;
                 }
             }
-            self.at += 1;
+            s.at += 1;
             if !t.ok {
                 continue;
             }
@@ -519,7 +631,7 @@ impl Baker {
             }
             break;
         }
-        self.at >= nx * ny
+        s.at >= nx * ny
     }
 
     // The towns, and where the lattice is not on the sheet the country roads from hub to hub.
@@ -528,12 +640,12 @@ impl Baker {
         let (x0, nx) = regions(s.cx + SPAN * 0.5, s.half, SPAN, 1);
         let (y0, ny) = regions(s.cy + SPAN * 0.5, s.half, SPAN, 1);
         for _k in 0..REGIONS {
-            if self.at >= nx * ny {
+            if s.at >= nx * ny {
                 break;
             }
-            let tx = x0 + self.at % nx;
-            let ty = y0 + self.at / nx;
-            self.at += 1;
+            let tx = x0 + s.at % nx;
+            let ty = y0 + s.at / nx;
+            s.at += 1;
             let t = self.towns.town(seed, tx, ty);
             if t.ok {
                 let p = Place { x: (t.cx as f64) * OMT_F, y: (t.cy as f64) * OMT_F, class: t.class, name: town_name(seed, tx, ty).to_english() };
@@ -557,7 +669,7 @@ impl Baker {
                 }
             }
         }
-        self.at >= nx * ny
+        s.at >= nx * ny
     }
 
     fn water(&mut self, s: &mut Sheet, seed: &Seed) -> bool {
@@ -569,12 +681,12 @@ impl Baker {
         let near = s.zoom <= HOUSES_TO;
         let mut left = if near { SHAPES } else { LAKES };
         for _k in 0..LAKE_REGIONS {
-            if self.at >= nx * ny || left == 0 {
+            if s.at >= nx * ny || left == 0 {
                 break;
             }
-            let rx = x0 + self.at % nx;
-            let ry = y0 + self.at / nx;
-            self.at += 1;
+            let rx = x0 + s.at % nx;
+            let ry = y0 + s.at / nx;
+            s.at += 1;
             if candidate(seed, rx, ry).kind != CAND_LAKE {
                 continue;
             }
@@ -591,7 +703,7 @@ impl Baker {
                 s.discs.push([l.x, l.y, l.r * DISC]);
             }
         }
-        self.at >= nx * ny
+        s.at >= nx * ny
     }
 
     // One town's airfield a call if its place is known, else a step towards it (about 3 ms: airfield.rs).
@@ -599,13 +711,13 @@ impl Baker {
         let (x0, nx) = regions(s.cx + SPAN * 0.5, s.half, SPAN, 1);
         let (y0, ny) = regions(s.cy + SPAN * 0.5, s.half, SPAN, 1);
         if s.zoom > RUNWAYS_TO || !world.airfield {
-            self.stage = DONE;
+            s.stage = DONE;
             return;
         }
-        while self.at < nx * ny {
-            let t: Town = town_at(&world.seed, x0 + self.at % nx, y0 + self.at / nx);
+        while s.at < nx * ny {
+            let t: Town = town_at(&world.seed, x0 + s.at % nx, y0 + s.at / nx);
             if !t.ok || t.class < VILLAGE {
-                self.at += 1;
+                s.at += 1;
                 continue;
             }
             let c = &mut world.cache;
@@ -614,7 +726,7 @@ impl Baker {
                 return;
             }
             let af: Airfield = c.air.get(&world.seed, &mut c.towns, &mut c.lakes, &t);
-            self.at += 1;
+            s.at += 1;
             if af.ok {
                 let a = af.world(-HALF_LEN, 0.0);
                 let b = af.world(HALF_LEN, 0.0);
@@ -626,7 +738,7 @@ impl Baker {
                 }
             }
         }
-        self.stage = DONE;
+        s.stage = DONE;
     }
 }
 
