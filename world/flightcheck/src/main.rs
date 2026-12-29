@@ -602,6 +602,27 @@ fn check_x(r: &mut Report) {
 
 // ---------------------------------------------------------------- m: the mesh
 fn check_m(r: &mut Report) {
+    // Each paint scheme must have a complete, poseable cabin, mast and tail.
+    let mut valid = true;
+    let mut count = 0;
+    for scheme in 0..3 {
+        let m = flightlib::helicopter::painted(scheme);
+        let part = flightlib::helicopter::part(&m, 0.7);
+        let mut seen = [false; 3];
+        for i in 0..m.positions.len() {
+            let bone = m.bones[i] as usize;
+            if bone >= part.bones.len() || bone >= 3 {
+                valid = false;
+                continue;
+            }
+            seen[bone] = true;
+            let p = part.bones[bone].transform_point(m.positions[i]);
+            valid = valid && p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
+        }
+        valid = valid && seen[0] && seen[1] && seen[2] && (scheme == 0 || count == m.colors.len());
+        count = m.colors.len();
+    }
+    r.check("m.heli", valid, "three helicopter liveries pose on the same three bones", &format!("{} triangles each", count));
     let an = An2::new();
     let (blades, disc, low) = an.triangle_counts();
     let (lo, hi) = an.bounds();

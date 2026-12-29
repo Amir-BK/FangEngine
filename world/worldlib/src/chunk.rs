@@ -67,6 +67,7 @@ pub struct Chunk {
     pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
     pub grove: Grove,        // its branching trees, far variant included (Pal::forest only; without it the trees are in `land`)
     pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
+    pub signs: Vec<crate::signfall::Stood>, // its road signs, to be knocked over whole; a detailed chunk only
     pub screens: Vec<Screen>, // what the cameras keep before (screens.rs); a detailed chunk only
     // a shared world's vehicles (fleet.rs): whether `obs` has them, at its end, and the seed's own once worked out
     pub felled: Vec<(u32, Obstacle)>, // what cars have knocked down here, with its place in `obs` as it was made (felled.rs)
@@ -79,7 +80,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), ways: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), ways: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), signs: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
     }
 }
 
@@ -546,7 +547,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     let ask = Ask { houses: houses, inner: ch.inner, plans: plans, doors: doors };
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, &ask, &mut ch.open);
-    crate::airbase::add(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, cx, cy, detail, &ask, &mut ch.open);
+    crate::airbase::add(&mut b, &ctx, &cache.falling, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, &mut ch.signs, cx, cy, detail, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         let face = crate::outposts::facing(cache.laid(seed).as_deref());
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy, face);
@@ -587,13 +588,14 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         // fences, lamps, gardens
         let mut moved = townprops::Moved::new();
         townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail, &ask, &mut ch.open, &mut ch.screens);
+        ch.signs.append(&mut moved.signs);
         for i in 0..moved.sheds.len() {
             ch.sheds += 1;
             ch.ajar += if doors.front_open(&moved.sheds[i]) { 1 } else { 0 };
         }
         if detail {
             let first = b.colors.len();
-            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy);
+            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.signs, cx, cy);
             screens::collect(&b, first, ox, oy, None, &mut ch.screens);
             let n = obs.len();
             for i in 0..moved.gone.len() {

@@ -40,25 +40,25 @@ pub fn add(a: V, b: V, k: f64) -> V {
     [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 }
 
-fn dot(a: V, b: V) -> f64 {
+pub fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: V, b: V) -> V {
+pub fn cross(a: V, b: V) -> V {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-fn unit(a: V) -> V {
+pub fn unit(a: V) -> V {
     let l = dot(a, a).sqrt().max(1.0e-12);
     [a[0] / l, a[1] / l, a[2] / l]
 }
 
-fn whole(q: [f64; 4]) -> [f64; 4] {
+pub fn whole(q: [f64; 4]) -> [f64; 4] {
     let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1.0e-12);
     [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
 }
 
-fn times(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+pub fn times(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]]
 }
 

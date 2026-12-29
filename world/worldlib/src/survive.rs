@@ -155,7 +155,7 @@ pub enum EventKind {
     CraftTick,    // assembly hammer/noise pulse: recipe id
     CraftDone,    // finished assembling a recipe: recipe id
     CraftRefund,  // cleared/refunded a blueprint: recipe id
-    Smash,        // the car went through a fence; `amount` is its speed
+    Smash,        // the car went through a fence; `amount`: what it is made of (survival::breaking)
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
     Crash,        // the player's car ran into something, at `amount` units a second (or lost so much of its speed in it)

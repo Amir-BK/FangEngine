@@ -285,7 +285,7 @@ fn main() {
                     let mut obs = Vec::new();
                     let mut keep = Vec::new();
                     let ctx2 = Ctx::new(&seed, &mut cache, cx, cy);
-                    add_signs(&mut b, &ctx2, &pal, &ch.hn, &mut obs, &mut keep, cx, cy);
+                    add_signs(&mut b, &ctx2, &pal, &ch.hn, &mut obs, &mut keep, &mut Vec::new(), cx, cy);
                     if b.triangle_count() == 0 || obs.len() != signs.len() * 2 || keep.len() != signs.len() {
                         tris_ok = false;
                     }

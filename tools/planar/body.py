@@ -11,10 +11,14 @@ def w_trunk(p):
     if y<90: return ('Hips',side(x)+'UpLeg',.8*(1-ss(74,94,y))*ss(0,5,abs(x)))
     if y<103: return ('Hips','Spine',ss(90,103,y))
     if y<115: return ('Spine','Spine1',ss(103,115,y))
+    if y>126 and abs(x)>9.5:
+        return ('Spine2',side(x)+'Shoulder',.85*ss(9.5,16.5,abs(x))*ss(126,134,y))
     return ('Spine1','Spine2',ss(114,127,y))
 def w_arm(p):
     x=abs(p[0]); s=side(p[0])
-    if x<30: return (s+'Arm','Spine2',1-ss(11,23,x))
+    if x<29:
+        hi=1.0 if p[1]>134 else 0.0
+        return (s+'Shoulder',s+'Arm',ss(14.5-hi*1.5,25.5+hi*2.5,x))
     if x<58: return (s+'Arm',s+'ForeArm',ss(39,47,x))
     return (s+'ForeArm',s+'Hand',ss(65,70,x))
 def w_leg(p):
@@ -243,7 +247,7 @@ def tee(F,rows,thin=1.,mat='tee'):
         f,m,k=(3,4,5) if s>0 else (11,10,9); hole=[R[9][m],R[9][f],R[8][f],R[7][f],R[6][f],R[6][m],R[6][k],R[7][k],R[8][k],R[9][k]]
         edge={tuple(np.round(q,3)) for q in hole}; w=lambda q:w_trunk(q) if tuple(np.round(q,3)) in edge else w_arm(q)
         rings=[hole]
-        for x,oy,oz,rz,ry,fo in ((17.5,-3.7,2.6,6.3,7.0,0),(22.5,-1.3,1.0,6.6,6.3,.1),(28,-.8,0,6.8,6.0,.25),(33,-.6,0,6.7,6.0,.2),(35.2,-.6,0,6.7,6.0,0)):
+        for x,oy,oz,rz,ry,fo in ((17.2,-2.2,1.8,5.6,5.8,0),(22.0,-0.8,0.6,5.8,5.4,.1),(27.5,-0.5,0,5.9,5.3,.2),(33,-.5,0,5.8,5.2,.2),(35.2,-.5,0,5.7,5.1,0)):
             t=[np.radians(90-36*i) for i in range(10)]; g=lambda:rng.uniform(-fo,fo)*1.6
             rings.append([np.array((s*(x+g()),132.8+oy+ry*thin*np.sin(a)+g(),-6.2+oz+rz*thin*np.cos(a)+g())) for a in t])
         F.loft(rings,mat,w); last=rings[-1]; m=sum(last)/10
@@ -265,17 +269,24 @@ def woman():
 def w_back_hair(p):
     """back curtain & ponytail: smoothly blends Head -> HairBack0 -> HairBack1 -> HairBack2"""
     y=p[1]
-    if y>156: return ('Head','HairBack0',0.)
-    if y>147: return ('Head','HairBack0',ss(156,147,y))
-    if y>137: return ('HairBack0','HairBack1',ss(147,137,y))
-    return ('HairBack1','HairBack2',ss(137,128,y))
+    if y>154: return ('Head','HairBack0',0.)
+    if y>145: return ('Head','HairBack0',ss(154,145,y))
+    if y>136: return ('HairBack0','HairBack1',ss(145,136,y))
+    return ('HairBack1','HairBack2',ss(136,128,y))
+def w_curtain(p):
+    """inner hair curtain: gentler Head -> HairBack0 -> HairBack1 blend so the whole sheet moves cohesively"""
+    y=p[1]
+    if y>154: return ('Head','HairBack0',0.)
+    if y>145: return ('Head','HairBack0',ss(154,145,y))
+    return ('HairBack0','HairBack1',.65*ss(145,134,y))
 def w_side_hair(p):
     s='Left' if p[0]>=0 else 'Right'; y=p[1]
-    if y>147: return ('Head','Hair'+s+'0',ss(158,147,y))
-    return ('Hair'+s+'0','Hair'+s+'1',ss(147,134,y))
+    if y>154: return ('Head','Hair'+s+'0',0.)
+    if y>144: return ('Head','Hair'+s+'0',ss(154,144,y))
+    return ('Hair'+s+'0','Hair'+s+'1',ss(144,134,y))
 def w_front_hair(p):
     s='L' if p[0]>=0 else 'R'
-    return ('Head','HairFront'+s,ss(162,149,p[1]))
+    return ('Head','HairFront'+s,.65*ss(158,148,p[1]))
 def w_long(p):
     """hair that hangs down follows Head -> back/side/front spring-bone chains"""
     if p[2]<-3.5 or abs(p[0])<5.5: return w_back_hair(p)
@@ -296,15 +307,23 @@ def cut(name,V,hs):
     elif name=='long':
         hair(F,V,grow=1.5,locks=False,parted=1)
         # locks from the parting down past the shoulders, before and behind the ears
+        # each lock uses ONE consistent chain weight chosen by its root so locks never tear or cross-clip mid-strand
         for s in (1,-1):
             for a,b,w in (((5.4,20.8,4.6),(9.5,5.0,4.6),2.2),((7.6,16.0,3.6),(9.2,-7.5,4.2),2.1),((8.6,14.6,.4),(10.6,-9.5,2.4),2.5),((8.8,14.4,-3.0),(10.6,-10.5,-2.4),2.8),((7.6,14.4,-6.4),(8.4,-11.5,-7.6),3.0),((4.2,14.6,-9.4),(4.6,-12.6,-10.8),3.2),((6.6,19.0,-6.4),(9.0,3.0,-8.2),2.8),((3.2,20.4,-8.6),(4.0,4.0,-12.0),3.0)):
-                a,b=np.array(a),np.array(b)+rng.uniform(-.5,.5,3); m=np.array((s,1,1)); lock(F,a*m,b*m,w*1.12,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1+rng.uniform(-.05,.05),.8,w_long,.62)
-        lock(F,(0,15.0,-10.4),(.6,-13.2,-11.6),3.2,(0,0,-1),'hair',.97,1.,w_long,.6)
-        # what is under them, so that nothing shows through
-        c=np.array((0,0,-1.6)); R=[[c+np.array((rx*np.sin(np.radians(a)),y,rz*np.cos(np.radians(a)))) for a in range(74,287,30)] for y,rx,rz in ((14,8.9,9.0),(6,8.9,9.2),(-2,8.8,9.0),(-9,8.6,8.8))]
+                a,b=np.array(a,float),np.array(b,float)+rng.uniform(-.5,.5,3)
+                if a[2]<=-5.0:
+                    wf=w_back_hair
+                    if b[1]<0: b[2]-=1.8
+                else:
+                    wf=w_side_hair
+                    if b[1]<0: b[0]+=0.6
+                m=np.array((s,1,1)); lock(F,a*m,b*m,w*1.12,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1+rng.uniform(-.05,.05),.8,wf,.62)
+        lock(F,(0,15.0,-10.4),(.6,-13.2,-13.4),3.2,(0,0,-1),'hair',.97,1.,w_back_hair,.6)
+        # what is under them, so that nothing shows through (one cohesive sheet, pushed back on lower rows to clear neck/collar)
+        R=[[np.array((0,0,-2.4 if y<=0 else -1.6))+np.array((rx*np.sin(np.radians(a)),y,rz*np.cos(np.radians(a)))) for a in range(74,287,30)] for y,rx,rz in ((14,8.9,9.0),(6,8.9,9.2),(-2,8.8,9.0),(-9,8.6,8.8))]
         for i in range(3):
             for k in range(7):
-                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-1.6)),w_long,.86)
+                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-2.0)),w_curtain,.86)
     elif name=='bun':
         hair(F,V,grow=1.3,locks=False,parted=1)
         for s in (1,-1):   # swept back from the parting in broad strands
@@ -371,13 +390,14 @@ def cut(name,V,hs):
                 ((3.4,15.6,-9.6),(3.8,-0.8,-10.6),3.1),
             ):
                 a,b=np.array(a),np.array(b); m=np.array((s,1,1))
-                lock(F,a*m,b*m,w,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1.0+rng.uniform(-.04,.04),.82,w_long,.55)
+                wf=w_back_hair if a[2]<=-5.0 else w_side_hair
+                lock(F,a*m,b*m,w,((a+b)/2-np.array((0,(a+b)[1]/2,-1.)))*m,'hair',1.0+rng.uniform(-.04,.04),.82,wf,.55)
         lock(F,(0,15.2,-10.4),(.3,-0.8,-11.0),3.2,(0,0,-1),'hair',.96,.95,w_back_hair,.58)
         # inner curtain so no neck gaps show through from below
         c=np.array((0,0,-1.4)); R=[[c+np.array((rx*np.sin(np.radians(a)),y,rz*np.cos(np.radians(a)))) for a in range(72,289,27)] for y,rx,rz in ((14,8.9,9.0),(7,9.4,9.4),(0,8.7,8.8))]
         for i in range(2):
             for k in range(8):
-                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-1.4)),w_long,.82)
+                q=[R[i][k],R[i][k+1],R[i+1][k+1],R[i+1][k]]; F.both('hair',[p*hs+HEAD for p in q],sum(q)/4-np.array((0,sum(q)[1]/4,-1.4)),w_curtain,.82)
         # soft swept bangs across brow (proud of forehead plane to avoid clipping)
         for a,b,w in (((1.8,20.8,8.2),(-4.4,15.2,10.5),1.9),((-1.2,21.0,8.4),(4.6,15.9,10.3),1.7)):
             lock(F,a,b,w,(0,.35,1.),'hair',1.03,.95,w_front_hair,.45)
@@ -411,7 +431,8 @@ def beard(kind,V,hs):
     return F
 COL=dict(brow=(58,44,36),whisker=(70,52,42),shaved=(138,106,86),tee=(118,120,112),skin=(192,148,120),hand=(184,140,112),beard=(128,98,82),lip=(164,112,95),white=(192,186,174),iris=(84,64,48),pupil=(26,22,22),lash=(58,42,36),hair=(74,57,47),
  under=(168,164,152),vest=(104,90,66),vesttrim=(74,63,47),pack=(92,96,72),packtrim=(70,58,42),strap=(58,50,42),roll=(120,108,84),metal=(120,112,96),hat=(74,80,62),hattrim=(52,54,48),sock=(120,116,106),
- top=(66,74,56),trim=(52,58,45),lining=(52,50,44),shirt=(142,138,132),jeans=(70,84,102),boot=(92,68,54),sole=(56,48,42),lace=(60,48,40),dark=(34,30,30),wound=(112,34,28),teeth=(196,188,158),torn=(160,120,100))
+ top=(66,74,56),trim=(52,58,45),lining=(52,50,44),shirt=(142,138,132),jeans=(70,84,102),boot=(92,68,54),sole=(56,48,42),lace=(60,48,40),dark=(34,30,30),wound=(112,34,28),teeth=(196,188,158),torn=(160,120,100),
+ opt_hat=(112,78,66),opt_hattrim=(78,56,48),opt_pack=(96,98,74),opt_strap=(60,52,44),opt_vest=(112,100,74),opt_vesttrim=(78,66,50),opt_face=(74,78,68),opt_glass=(32,34,38),opt_hair=(78,62,48),opt_metal=(142,136,120))
 SMOOTH,LIMIT,LIFT=.6,.35,.35   # planar.rs has the same; LIFT: how much the planes of a face that lean down are turned up to the light
 def only(F,tag):
     G=Fig(F.hs); G.f=[f for f,t in zip(F.f,F.t) if t==tag]; G.t=[tag]*len(G.f); return G
@@ -421,7 +442,8 @@ def pose(F,drop=80,bend=12,fwd=0,look=0,soft=False):
         a=np.radians(d); c,s=np.cos(a),np.sin(a); return {'z':np.array([[c,-s,0],[s,c,0],[0,0,1]]),'x':np.array([[1,0,0],[0,c,-s],[0,s,c]]),'y':np.array([[c,0,s],[0,1,0],[-s,0,c]])}[ax]
     M={n:(np.eye(3),np.zeros(3)) for n in NAMES}
     for sd,s in (('Left',1),('Right',-1)):
-        A=R('x',-fwd)@R('z',-s*drop); o=j[sd+'Arm']; M[sd+'Arm']=(A,o-A@o)
+        S=R('z',-s*5); so=j[sd+'Shoulder']; M[sd+'Shoulder']=(S,so-S@so)
+        A=S@R('x',-fwd)@R('z',-s*drop); o=j[sd+'Arm']; ow=S@o+M[sd+'Shoulder'][1]; M[sd+'Arm']=(A,ow-A@o)
         B=A@R('y',-s*bend); e=j[sd+'ForeArm']; ew=A@e+M[sd+'Arm'][1]; M[sd+'ForeArm']=(B,ew-B@e)
         C=B@R('x',-s*0); h=j[sd+'Hand']; hw=B@h+M[sd+'ForeArm'][1]; M[sd+'Hand']=(C,hw-C@h)
     for eb,par in __import__('rig').EXTRA_PARENT.items(): M[eb]=M[par]
@@ -454,7 +476,8 @@ def show(F,name,soft=True):
     for i,im in enumerate(bust): o.paste(im.resize((440,440)),(i*440,760))
     o.save('../../build/shape/%s.png'%name)
     bust[1].save('../../build/shape/%s-bust.png'%name)
-MATS=['skin','hand','beard','lip','white','iris','pupil','lash','hair','top','tee','jeans','boot','sole','lace','dark','brow','whisker','shaved','under','trim','vest','vesttrim','pack','packtrim','strap','roll','metal','hat','hattrim','sock']
+MATS=['skin','hand','beard','lip','white','iris','pupil','lash','hair','top','tee','jeans','boot','sole','lace','dark','brow','whisker','shaved','under','trim','vest','vesttrim','pack','packtrim','strap','roll','metal','hat','hattrim','sock',
+      'opt_hat','opt_hattrim','opt_pack','opt_strap','opt_vest','opt_vesttrim','opt_face','opt_glass','opt_hair','opt_metal']
 def table(F,name):
     """points: 0.01 cm from the feet, two bones, the second's share, blood, dirt; faces: 3 or 4 points, material, tone in 1/100"""
     P={};pts=[];fc=[]

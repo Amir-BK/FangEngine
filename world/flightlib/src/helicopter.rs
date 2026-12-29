@@ -4,12 +4,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Mat4, Quat, Vec3, PI};
 use fang::skin::SkinMesh;
 
-use crate::an2::{M, Part};
-
-// Matching worldlib::mats values while keeping flightlib isolated from worldlib.
-const MAT_PLAIN: u8 = 0;
-const MAT_GLASS: u8 = 8;
-const MAT_ENAMEL: u8 = 17;
+use crate::an2::{fus_ring, M, Part};
 
 pub const SKID: f32 = 1.42;
 pub const MASS: f32 = 1600.0;
@@ -95,205 +90,307 @@ impl HeliControls {
 
 const MAIN: Vec3 = Vec3 { x: 0.0, y: 1.97, z: 0.0 };
 const TAIL: Vec3 = Vec3 { x: 0.28, y: 0.98, z: 6.46 };
-const RED: Color = Color { r: 152, g: 44, b: 36 };
-const CREAM: Color = Color { r: 206, g: 200, b: 180 };
-const GOLD: Color = Color { r: 194, g: 146, b: 48 };
-const STEEL: Color = Color { r: 86, g: 94, b: 102 };
-const DARK: Color = Color { r: 36, g: 42, b: 48 };
-const GLASS: Color = Color { r: 38, g: 56, b: 68 };
-const SKY: Color = Color { r: 66, g: 92, b: 108 };
+const RED: Color = Color { r: 135, g: 60, b: 46 };
+const CREAM: Color = Color { r: 185, g: 176, b: 155 };
+const GOLD: Color = Color { r: 170, g: 131, b: 70 };
+const STEEL: Color = Color { r: 98, g: 108, b: 116 };
+const DARK: Color = Color { r: 39, g: 46, b: 54 };
+const LINING: Color = Color { r: 74, g: 77, b: 72 };
+const SEAT: Color = Color { r: 84, g: 72, b: 56 };
+use crate::an2::{GLASS, WINDSHIELD};
 
-// Smooth 16-point rounded helicopter fuselage cross-section: z, half_w, bot, top.
-fn heli_ring(s: &[f32; 4]) -> Vec<Vec3> {
-    let z = s[0];
-    let hw = s[1];
-    let bot = s[2];
-    let top = s[3];
-    let cy = (bot + top) * 0.5;
-    let hy = (top - bot) * 0.5;
-    let mut ring: Vec<Vec3> = Vec::new();
-    for k in 0..16 {
-        // start at top center (theta = PI/2) and step clockwise around X-Y plane
-        let a = PI * 0.5 - (k as f32) * (2.0 * PI / 16.0);
-        let ca = cos(a);
-        let sa = sin(a);
-        // subtle squaring near the cabin floor/sides while staying smoothly rounded
-        let x = ca * hw * (1.0 + 0.08 * (1.0 - sa * sa));
-        let y = cy + sa * hy;
-        ring.push(Vec3::new(x, y, z));
+// The cabin's side is flat between these two stations and has two windows a side: the skin is left open behind them.
+const SIDE: f32 = 1.04;
+const OPEN_LOW: f32 = 0.03;
+const OPEN_HIGH: f32 = 0.66;
+const OPENINGS: [(f32, f32); 2] = [(-1.42, -0.46), (-0.17, 0.79)];
+const ROWS: [f32; 2] = [-1.12, -0.02]; // where one sits, in front and behind (worldlib's flightshown.rs)
+
+// The skin between two rings with the band of its windows left out (`open`), once more from within: the panes let one see it.
+fn lining(m: &mut M, a: &[Vec3], b: &[Vec3], open: &[usize]) {
+    let mut middle = Vec3::ZERO;
+    for p in a.iter().chain(b.iter()) {
+        middle = middle + *p * (1.0 / 24.0);
     }
-    ring
+    for i in 0..12 {
+        if open.contains(&i) {
+            continue;
+        }
+        let j = (i + 1) % 12;
+        let mid = (a[i] + a[j] + b[j] + b[i]) * 0.25;
+        m.quad(a[i], a[j], b[j], b[i], middle - mid, LINING);
+    }
 }
 
-// Per-face material-aware loft using `heli_ring` (16 segments).
-fn loft_heli(m: &mut M, r0: &Vec<Vec3>, r1: &Vec<Vec3>, cols: &[Color; 16], mats: &[u8; 16], cap0: Option<Color>, cap1: Option<Color>) {
-    let mut c0 = Vec3::ZERO;
-    let mut c1 = Vec3::ZERO;
-    for k in 0..16 {
-        c0 = c0 + r0[k];
-        c1 = c1 + r1[k];
-    }
-    c0 = c0 * (1.0 / 16.0);
-    c1 = c1 * (1.0 / 16.0);
-    let ctr = (c0 + c1) * 0.5;
-    for k in 0..16 {
-        let k1 = (k + 1) % 16;
-        let mid = (r0[k] + r0[k1] + r1[k1] + r1[k]) * 0.25;
-        m.m.mat = mats[k];
-        let a = r0[k];
-        let b = r0[k1];
-        let c = r1[k1];
-        let d = r1[k];
-        m.quad_out(a, b, c, d, mid - ctr, cols[k]);
-    }
-    if let Some(col) = cap0 {
-        m.m.mat = MAT_ENAMEL;
-        for k in 0..16 {
-            let k1 = (k + 1) % 16;
-            m.tri_out(c0, r0[k], r0[k1], c0 - c1, col);
+// The band of the cabin's skin with the windows in it, from without and from within: `a` and `b` are the rings before and behind.
+fn window_band(m: &mut M, a: &[Vec3], b: &[Vec3], colour: Color) {
+    let (front, back, low) = (a[3].z, b[3].z, a[3].y);
+    for sign in [-1.0f32, 1.0] {
+        let at = |y: f32, z: f32| Vec3::new(sign * SIDE, y, z);
+        for (out, c) in [(sign, colour), (-sign, LINING)] {
+            let out = Vec3::new(out, 0.0, 0.0);
+            m.quad(at(low, front), at(low, back), at(OPEN_LOW, back), at(OPEN_LOW, front), out, c);
+            m.quad(at(OPEN_HIGH, front), at(OPEN_HIGH, back), at(b[2].y, back), at(a[2].y, front), out, c);
+            for (z0, z1) in [(front, OPENINGS[0].0), (OPENINGS[0].1, OPENINGS[1].0), (OPENINGS[1].1, back)] {
+                m.quad(at(OPEN_LOW, z0), at(OPEN_LOW, z1), at(OPEN_HIGH, z1), at(OPEN_HIGH, z0), out, c);
+            }
         }
     }
-    if let Some(col) = cap1 {
-        m.m.mat = MAT_PLAIN;
-        for k in 0..16 {
-            let k1 = (k + 1) % 16;
-            m.tri_out(c1, r1[k], r1[k1], c1 - c0, col);
+}
+
+// Floor, back wall, instrument panel and four seats.
+fn cabin(m: &mut M, back: &[Vec3]) {
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let floor = -0.72;
+    let rows = [(-2.4, 0.62), (-2.27, 0.70), (-1.57, 0.88), (0.97, 0.88)];
+    for k in 0..rows.len() - 1 {
+        let ((a, wa), (b, wb)) = (rows[k], rows[k + 1]);
+        m.quad(Vec3::new(-wa, floor, a), Vec3::new(wa, floor, a), Vec3::new(wb, floor, b), Vec3::new(-wb, floor, b), up, DARK);
+    }
+    let c = Vec3::new(0.0, 0.05, back[0].z);
+    for i in 0..12 {
+        m.tri(c, back[i], back[(i + 1) % 12], Vec3::new(0.0, 0.0, -1.0), LINING);
+    }
+    m.cuboid(Vec3::new(0.0, -0.45, -2.12), 0.17, 0.27, 0.16, DARK);
+    m.cuboid(Vec3::new(0.0, -0.10, -2.12), 0.52, 0.10, 0.11, DARK);
+    for z in ROWS {
+        for x in [-0.4f32, 0.4] {
+            m.cuboid(Vec3::new(x, -0.50, z), 0.21, 0.14, 0.23, SEAT);
+            m.cuboid(Vec3::new(x, 0.00, z + 0.26), 0.21, 0.36, 0.05, SEAT);
+            m.cuboid(Vec3::new(x, 0.44, z + 0.27), 0.12, 0.08, 0.04, SEAT);
         }
     }
+}
+
+// A rolled rim, recessed mouth and dark throat, facing forward or aft.
+fn duct(m: &mut M, at: Vec3, radius: f32, dir: f32) {
+    let mut rings = Vec::new();
+    for (r, z) in [(0.88, -0.58), (1.0, -0.025), (0.77, 0.0)] {
+        let mut ring = Vec::new();
+        for k in 0..8 {
+            let a = k as f32 * PI * 0.25;
+            ring.push(at + Vec3::new(radius * r * cos(a), radius * r * sin(a), z * dir));
+        }
+        rings.push(ring);
+    }
+    m.loft(&rings, &[STEEL; 8], None, Some(DARK));
+}
+
+// Curve the glazing around the chin and pull the footwell in under it.
+fn nose(i: usize, s: &[f32; 5]) -> Vec<Vec3> {
+    let mut r = fus_ring(s);
+    if i <= 3 {
+        for k in [5, 8] {
+            r[k].x *= 0.88;
+        }
+        for k in [6, 7] {
+            r[k].x *= 0.83;
+        }
+        for k in [2, 11] {
+            r[k].x *= 0.96;
+        }
+    }
+    r
+}
+
+// A tubular runner swept up at the bow, with the worn steel underside.
+fn skid(m: &mut M, x: f32) {
+    let mut rings = Vec::new();
+    for (z, y) in [(-2.48, -1.13), (-2.28, -1.28), (-2.05, -1.35), (1.79, -1.35)] {
+        let mut ring = Vec::new();
+        for k in 0..8 {
+            let a = k as f32 * PI * 0.25;
+            ring.push(Vec3::new(x + 0.069*cos(a), y + 0.069*sin(a), z));
+        }
+        rings.push(ring);
+    }
+    m.loft(&rings, &[STEEL, DARK, DARK, STEEL, DARK, STEEL, STEEL, DARK], Some(DARK), Some(DARK));
 }
 
 pub fn mesh() -> SkinMesh {
+    painted(0)
+}
+
+// Rescue, field and works aircraft share the same skin and rotor pivots.
+pub fn painted(scheme: usize) -> SkinMesh {
+    let (upper, lower, band) = match scheme {
+        1 => (Color::rgb(83, 91, 62), Color::rgb(124, 124, 96), Color::rgb(55, 62, 50)),
+        2 => (Color::rgb(173, 121, 53), Color::rgb(83, 96, 102), CREAM),
+        _ => (RED, CREAM, GOLD),
+    };
     let mut m = M::new();
-    // 12 sculpted stations including a 5-station curved teardrop nose and sleek tapering tail boom.
-    let stations: [[f32; 4]; 12] = [
-        [-3.02, 0.20, -0.34, -0.06],
-        [-2.86, 0.50, -0.56, 0.08],
-        [-2.58, 0.78, -0.74, 0.34],
-        [-2.18, 0.96, -0.86, 0.72],
-        [-1.55, 1.05, -0.90, 1.00],
-        [0.98, 1.05, -0.90, 1.00],
-        [1.86, 0.72, -0.56, 0.90],
-        [2.60, 0.38, -0.04, 0.72],
-        [5.35, 0.21, 0.30, 0.74],
-        [5.65, 0.20, 0.34, 0.75],
-        [6.64, 0.14, 0.48, 0.78],
-        [6.74, 0.08, 0.52, 0.74],
+    // Stations along the nose, doors and tapering tail boom. Keep the stripe continuous.
+    let stations = [
+        [-2.78, 0.31, -0.45, 0.06, 0.14],
+        [-2.62, 0.66, -0.68, 0.41, 0.25],
+        [-2.27, 0.93, -0.83, 0.78, 0.32],
+        [-1.57, 1.04, -0.88, 0.98, 0.31],
+        [0.98, 1.04, -0.88, 0.98, 0.22],
+        [1.84, 0.69, -0.54, 0.89, 0.19],
+        [2.57, 0.37, -0.03, 0.71, 0.12],
+        [5.38, 0.21, 0.32, 0.74, 0.07],
+        [5.65, 0.20, 0.35, 0.75, 0.07],
+        [6.64, 0.14, 0.50, 0.78, 0.05],
     ];
-    for k in 0..11 {
-        let mut cols = [
-            RED, RED, RED, RED, GOLD, CREAM, CREAM, STEEL,
-            STEEL, CREAM, CREAM, GOLD, RED, RED, RED, RED,
-        ];
-        let mut mats = [MAT_ENAMEL; 16];
-        if k == 0 {
-            cols = [RED; 16];
-        } else if k == 1 {
-            // dark lower chin observation windows
-            for i in [5, 6, 9, 10] {
+    for k in 0..stations.len()-1 {
+        let cap = if k == 0 { Some(lower) } else { None };
+        let end = if k == 8 { Some(DARK) } else { None };
+        let mut cols = [upper, upper, upper, band, lower, lower, STEEL, lower, lower, band, upper, upper];
+        let a = nose(k, &stations[k]);
+        let b = nose(k + 1, &stations[k + 1]);
+        if k < 3 {
+            // Wrap the glazing right round the nose, including the pilot's footlights.
+            for i in [3, 4, 8, 9] {
                 cols[i] = GLASS;
-                mats[i] = MAT_GLASS;
             }
-        } else if k == 2 || k == 3 {
-            // panoramic wrap-around cockpit windscreen + chin glass
-            for i in [0, 1, 2, 13, 14, 15] {
-                cols[i] = if i == 0 || i == 15 { SKY } else { GLASS };
-                mats[i] = MAT_GLASS;
+            for i in [0, 1, 3, 5, 8, 10] {
+                m.rod(a[i], b[i], 0.034, 0.034, lower);
             }
-            if k == 2 {
-                for i in [5, 6, 9, 10] {
-                    cols[i] = GLASS;
-                    mats[i] = MAT_GLASS;
+            if k != 0 {
+                for i in [0, 1, 2, 3, 4, 8, 9, 10, 11] {
+                    m.rod(b[i], b[(i + 1) % 12], 0.036, 0.036, lower);
                 }
             }
-        } else if k == 9 {
-            cols = [CREAM; 16];
-        } else if k == 10 {
-            cols = [DARK; 16];
-            mats = [MAT_PLAIN; 16];
+            cols[0] = WINDSHIELD;
+            cols[1] = GLASS;
+            cols[2] = GLASS;
+            cols[10] = GLASS;
+            cols[11] = GLASS;
+            m.rod(Vec3::new(0.0, stations[k][3], stations[k][0]), Vec3::new(0.0, stations[k+1][3], stations[k+1][0]), 0.07, 0.06, DARK);
+        } else if k == 7 {
+            cols = [lower; 12];
         }
-        let cap0 = if k == 0 { Some(RED) } else { None };
-        let cap1 = if k == 10 { Some(DARK) } else { None };
-        loft_heli(&mut m, &heli_ring(&stations[k]), &heli_ring(&stations[k + 1]), &cols, &mats, cap0, cap1);
+        if k < 3 {
+            lining(&mut m, &a, &b, &[0, 1, 2, 3, 4, 8, 9, 10, 11]);
+            if k == 0 {
+                let c = Vec3::new(0.0, -0.195, a[0].z);
+                for i in 0..12 {
+                    m.tri(c, a[i], a[(i + 1) % 12], Vec3::new(0.0, 0.0, 1.0), LINING);
+                }
+            }
+        } else if k == 3 {
+            lining(&mut m, &a, &b, &[2, 10]);
+            window_band(&mut m, &a, &b, upper);
+            cabin(&mut m, &b);
+            // (the rest of it, without that band)
+            let middle = Vec3::new(0.0, 0.05, 0.5 * (a[0].z + b[0].z));
+            for i in (0..12).filter(|i| *i != 2 && *i != 10) {
+                let j = (i + 1) % 12;
+                m.quad(a[i], a[j], b[j], b[i], (a[i] + a[j] + b[j] + b[i]) * 0.25 - middle, cols[i]);
+            }
+            continue;
+        }
+        m.loft(&vec![a, b], &cols, cap, end);
     }
-    // slender cockpit structural mullions & center windshield post
-    m.m.mat = MAT_PLAIN;
-    m.rod(Vec3::new(0.0, 0.06, -2.86), Vec3::new(0.0, 0.72, -2.18), 0.055, 0.055, DARK);
-    m.rod(Vec3::new(0.0, 0.72, -2.18), Vec3::new(0.0, 1.00, -1.55), 0.055, 0.055, DARK);
-    for sign in [-1.0f32, 1.0] {
-        m.rod(Vec3::new(sign * 0.56, 0.08, -2.80), Vec3::new(sign * 0.74, 0.70, -2.18), 0.05, 0.05, DARK);
-        m.rod(Vec3::new(sign * 0.74, 0.70, -2.18), Vec3::new(sign * 0.80, 0.98, -1.55), 0.05, 0.05, DARK);
-    }
-    // nose landing light housing & pitot tube
-    m.cuboid(Vec3::new(0.0, -0.44, -2.96), 0.08, 0.06, 0.05, DARK);
-    m.m.mat = MAT_ENAMEL;
-    m.cuboid(Vec3::new(0.0, -0.44, -3.01), 0.065, 0.045, 0.015, CREAM);
-    m.m.mat = MAT_PLAIN;
-    m.rod(Vec3::new(0.32, -0.22, -2.90), Vec3::new(0.32, -0.22, -3.26), 0.018, 0.018, STEEL);
-
-    // Paired cabin doors with recessed glass panes, flush handles, step rails & slender tubular landing skids.
+    // Landing lamp recessed in the chin fairing.
+    m.cuboid(Vec3::new(0.0, -0.28, -2.79), 0.21, 0.106, 0.027, DARK);
+    m.cuboid(Vec3::new(0.0, -0.28, -2.82), 0.159, 0.076, 0.01, Color::rgb(206, 196, 152));
+    // Paired doors with inset panes, grab handles, engine vents and skid tubes.
     for sign in [-1.0f32, 1.0] {
         let x = sign * 1.05;
         for z in [-0.94f32, 0.31] {
-            m.m.mat = MAT_PLAIN;
-            m.cuboid(Vec3::new(x, 0.36, z), 0.016, 0.396, 0.572, DARK);
-            m.m.mat = MAT_GLASS;
-            m.cuboid(Vec3::new(x * 1.02, 0.36, z), 0.013, 0.35, 0.519, GLASS);
-            m.m.mat = MAT_PLAIN;
-            m.cuboid(Vec3::new(x, -0.37, z + 0.43), 0.036, 0.028, 0.11, DARK);
-            // slender angled landing skid cross-tubes
-            m.rod(Vec3::new(0.62 * sign, -0.66, z), Vec3::new(1.18 * sign, -1.35, z), 0.075, 0.075, STEEL);
+            // the rubber round the pane, and the pane in two tints
+            for y in [0.0, 0.72] {
+                m.cuboid(Vec3::new(x, y, z), 0.016, 0.036, 0.572, DARK);
+            }
+            for u in [-0.546, 0.546] {
+                m.cuboid(Vec3::new(x, 0.36, z + u), 0.016, 0.324, 0.026, DARK);
+            }
+            let pane = |h, u| Vec3::new(sign * 1.058, h, z + u);
+            let out = Vec3::new(sign, 0.0, 0.0);
+            m.quad(pane(0.69, -0.525), pane(0.69, 0.525), pane(0.52, 0.525), pane(0.42, -0.525), out, WINDSHIELD);
+            m.quad(pane(0.42, -0.525), pane(0.52, 0.525), pane(0.03, 0.525), pane(0.03, -0.525), out, GLASS);
+            m.cuboid(Vec3::new(x, -0.37, z + 0.43), 0.044, 0.035, 0.117, DARK);
+            m.cuboid(Vec3::new(x, -0.41, z + 0.591), 0.013, 0.36, 0.012, STEEL);
+            m.rod(Vec3::new(0.61 * sign, -0.66, z), Vec3::new(1.18 * sign, -1.35, z), 0.107, 0.105, STEEL);
         }
-        // boarding step rail along skid cross-tube
-        m.rod(Vec3::new(sign * 1.05, -1.16, -0.96), Vec3::new(sign * 1.05, -1.16, 0.32), 0.038, 0.038, STEEL);
-        // slender tubular landing skid with smooth 3-segment upturned forward tip
-        m.rod(Vec3::new(sign * 1.18, -1.35, 1.78), Vec3::new(sign * 1.18, -1.35, -1.85), 0.085, 0.085, DARK);
-        m.rod(Vec3::new(sign * 1.18, -1.35, -1.85), Vec3::new(sign * 1.18, -1.29, -2.18), 0.082, 0.082, DARK);
-        m.rod(Vec3::new(sign * 1.18, -1.29, -2.18), Vec3::new(sign * 1.18, -1.16, -2.44), 0.078, 0.078, DARK);
-        m.rod(Vec3::new(sign * 1.18, -1.16, -2.44), Vec3::new(sign * 1.18, -0.98, -2.60), 0.072, 0.072, DARK);
-        // turbine cowling side mesh intake vents & twin round exhaust tailpipes
+        skid(&mut m, sign * 1.18);
+        // Hinges, latches, tread plate and the lower door shut lines.
+        for z in [-1.49, -0.29, 0.91] {
+            m.cuboid(Vec3::new(1.054*sign,-0.33,z), 0.014,0.34,0.009, DARK);
+            for y in [-0.47, -0.11] {
+                m.cuboid(Vec3::new(1.07*sign,y,z), 0.024,0.038,0.063, STEEL);
+            }
+        }
+        for z in [-0.94, 0.31] {
+            m.cuboid(Vec3::new(1.05*sign,-0.64,z), 0.021,0.019,0.55, DARK);
+            m.cuboid(Vec3::new(1.18*sign,-1.34,z), 0.079,0.075,0.081, STEEL);
+        }
+        // Anti-slip ridges on the boarding step.
+        for j in 0..8 {
+            m.cuboid(Vec3::new(1.16*sign,-0.982,-0.92 + 0.17*j as f32),0.087,0.008,0.024,DARK);
+        }
         for i in 0..5 {
-            m.cuboid(Vec3::new(sign * 0.62, 1.18, 0.38 + 0.16 * i as f32), 0.014, 0.10, 0.045, DARK);
+            m.cuboid(Vec3::new(sign * 0.663, 1.16, 0.42 + 0.16 * i as f32), 0.036, 0.11, 0.048, DARK);
         }
-        m.rod(Vec3::new(sign * 0.38, 1.12, 1.56), Vec3::new(sign * 0.42, 1.12, 2.02), 0.19, 0.19, STEEL);
-        m.cuboid(Vec3::new(sign * 0.42, 1.12, 2.02), 0.075, 0.075, 0.02, DARK);
-        // horizontal stabilizer endplate fins
-        m.m.mat = MAT_ENAMEL;
-        m.plate(&[(0.28, 4.58), (0.76, 4.66), (0.76, 5.14), (0.28, 5.08)], sign * 1.08, sign * 1.14, GOLD, RED);
+        duct(&mut m, Vec3::new(sign * 0.34, 1.16, 1.98), 0.203, 1.0);
+        duct(&mut m, Vec3::new(sign * 0.26, 1.18, -0.99), 0.174, -1.0);
+        // Sliding door tracks, window gaskets and a step tied to the skid braces.
+        let edge = sign * 1.079;
+        m.cuboid(Vec3::new(edge, 0.76, 0.23), 0.023, 0.029, 0.76, STEEL);
+        m.cuboid(Vec3::new(edge, -0.61, 0.24), 0.025, 0.022, 0.74, DARK);
+        m.cuboid(Vec3::new(edge, 0.35, -0.72), 0.014, 0.36, 0.024, lower);
+        m.cuboid(Vec3::new(sign * 1.16, -1.02, -0.315), 0.09, 0.032, 0.69, STEEL);
+        for z in [-0.94, 0.31] {
+            m.rod(Vec3::new(sign * 0.86, -1.02, z), Vec3::new(sign * 1.17, -1.02, z), 0.055, 0.055, DARK);
+        }
+        // Rear quarter light and mast braces.
+        let q = |z: f32, y| Vec3::new(sign * (1.06 - (z - 0.98) * 0.35 / 0.86), y, z);
+        let ground = Vec3::new(sign * 0.012, 0.0, 0.0); // (no hole behind this one)
+        for (off, c) in [(Vec3::ZERO, GLASS), (ground, DARK)] {
+            m.quad(q(1.12, 0.04) - off, q(1.62, 0.09) - off, q(1.62, 0.53) - off, q(1.12, 0.61) - off, Vec3::new(sign, 0.0, 0.0), c);
+        }
+        m.rod(Vec3::new(sign * 0.32, 1.39, 0.23), Vec3::new(sign * 0.13, 1.79, 0.0), 0.044, 0.044, STEEL);
+        m.cuboid(Vec3::new(sign * 1.1, 0.52, 4.87), 0.2, 0.067, 0.33, band);
     }
-    // contoured upper turbine cowling / doghouse with sloped intake nose
-    m.m.mat = MAT_ENAMEL;
-    m.plate(&[(0.94, -1.18), (1.36, -0.56), (1.42, 0.02), (1.40, 1.24), (0.86, 1.98)], -0.58, 0.58, CREAM, RED);
-    // dorsal VHF whip antenna on tail boom
-    m.m.mat = MAT_PLAIN;
-    m.rod(Vec3::new(0.0, 0.72, 3.6), Vec3::new(0.0, 1.28, 3.78), 0.016, 0.016, DARK);
-    // swept vertical tail fin + ventral tail-guard stinger
-    m.m.mat = MAT_ENAMEL;
-    m.plate(&[(0.52, 5.86), (1.98, 6.56), (1.98, 7.04), (0.44, 6.69), (-0.20, 6.38)], -0.09, 0.09, RED, RED);
-    m.m.mat = MAT_PLAIN;
-    m.rod(Vec3::new(0.0, 0.36, 6.08), Vec3::new(0.0, -0.36, 6.46), 0.04, 0.04, DARK);
-    m.m.mat = MAT_ENAMEL;
-    m.cuboid(Vec3::new(0.0, 2.0, 6.8), 0.11, 0.073, 0.245, GOLD);
-    m.cuboid(Vec3::new(0.0, 0.52, 4.87), 1.1, 0.055, 0.33, RED);
-    // main rotor mast, swashplate collar & tail rotor gearbox
-    m.m.mat = MAT_PLAIN;
-    m.rod(Vec3::new(0.0, 1.38, 0.0), Vec3::new(0.0, 1.98, 0.0), 0.15, 0.15, STEEL);
-    m.cuboid(Vec3::new(0.0, 1.66, 0.0), 0.16, 0.06, 0.16, DARK);
+    // Tapered engine nacelle, broken into access panels.
+    let mut housing = Vec::new();
+    for s in [[-0.86,0.54,0.94,1.38,0.08], [-0.34,0.66,0.93,1.52,0.13],
+              [1.08,0.64,0.91,1.44,0.11], [1.72,0.55,0.84,1.32,0.08]] {
+        housing.push(fus_ring(&s));
+    }
+    m.loft(&housing, &[upper,upper,upper,upper,upper,STEEL,DARK,STEEL,upper,upper,upper,upper], Some(upper), Some(STEEL));
+    for sign in [-1.0f32, 1.0] {
+        for z in [-0.36,0.25,1.05] {
+            m.rod(Vec3::new(sign*0.657,1.0,z), Vec3::new(sign*0.657,1.33,z),0.016,0.022,DARK);
+        }
+        // Tail-plane braces and the hazard band at the rotor.
+        m.rod(Vec3::new(sign*0.21,0.27,4.47), Vec3::new(sign*0.96,0.50,4.87),0.034,0.045,STEEL);
+        let at = |y,z| Vec3::new(sign*0.107,y,z);
+        m.quad(at(1.52,6.37), at(1.68,6.44), at(1.68,6.97), at(1.52,6.93),Vec3::new(sign,0.0,0.0),lower);
+    }
+    m.plate(&[(0.53, 5.9), (1.98, 6.56), (1.98, 7.04), (0.44, 6.69), (-0.24, 6.38)], -0.1, 0.1, upper, upper);
+    m.cuboid(Vec3::new(0.0, 2.0, 6.8), 0.11, 0.073, 0.245, band);
+    m.cuboid(Vec3::new(0.0, 0.52, 4.87), 1.1, 0.06, 0.33, upper);
+    m.cuboid(Vec3::new(0.0, 1.46, 0.0), 0.29, 0.12, 0.32, DARK);
+    m.cuboid(Vec3::new(0.0, 1.74, 0.0), 0.23, 0.043, 0.23, STEEL);
+    m.rod(Vec3::new(0.0, 0.18, 6.1), Vec3::new(0.0, -0.52, 6.72), 0.05, 0.05, DARK);
+    m.cuboid(Vec3::new(0.0, 1.65, 0.0), 0.11, 0.32, 0.11, STEEL);
     m.cuboid(Vec3::new(0.14, 0.98, 6.46), 0.14, 0.084, 0.084, STEEL);
-    // main rotor hub & 3 slender blades with root grips and pitch links
     m.part(1, MAIN);
-    m.cuboid(MAIN, 0.26, 0.10, 0.26, DARK);
-    for k in 0..3 {
-        let a = k as f32 * (2.0 * PI / 3.0);
+    m.cuboid(MAIN, 0.26, 0.11, 0.26, DARK);
+    for k in 0..4 {
+        let a = k as f32 * (PI * 0.5);
         let d = Vec3::new(cos(a), 0.0, sin(a));
-        m.rod(MAIN + d * 0.20 + Vec3::new(0.0, -0.28, 0.0), MAIN + d * 0.32, 0.024, 0.024, STEEL);
-        m.rod(MAIN, MAIN + d * 0.85, 0.08, 0.13, STEEL);
-        m.rod(MAIN + d * 0.85, MAIN + d * 5.02, 0.052, 0.28, DARK);
-        m.rod(MAIN + d * 5.02, MAIN + d * 5.42, 0.052, 0.28, GOLD);
+        let hinge = MAIN + d * 0.51;
+        m.cuboid(hinge, 0.117, 0.074, 0.117, DARK);
+        m.rod(hinge, MAIN + d * 0.21 - Vec3::new(0.0, 0.2, 0.0), 0.037, 0.037, STEEL);
+        m.rod(MAIN, MAIN + d * 0.85, 0.09, 0.14, STEEL);
+        // Spanwise boxes keep the broad face horizontal on both axes.
+        for (start, end, colour) in [(0.85, 5.02, DARK), (5.02, 5.42, GOLD)] {
+            let reach = (end - start) * 0.5;
+            let c = MAIN + d * ((start + end) * 0.5);
+            if k % 2 == 0 {
+                m.cuboid(c, reach, 0.03, 0.15, colour);
+            } else {
+                m.cuboid(c, 0.15, 0.03, reach, colour);
+            }
+        }
     }
     m.part(2, TAIL);
-    m.cuboid(TAIL, 0.06, 0.86, 0.086, DARK);
+    m.cuboid(TAIL, 0.06, 0.86, 0.092, DARK);
     for sign in [-1.0f32, 1.0] {
-        m.cuboid(TAIL + Vec3::new(0.0, sign * 0.75, 0.0), 0.063, 0.077, 0.092, CREAM);
+        m.cuboid(TAIL + Vec3::new(0.0, sign * 0.75, 0.0), 0.063, 0.077, 0.096, CREAM);
     }
     m.m
 }

@@ -20,12 +20,13 @@ const ROUND_HAFT: f32 = 0.027; // the same of a hand round a weapon, which is th
 const GIVES: f32 = 0.038;      // its palm has given way so far from the wrist,
 const THUMB: f32 = 0.028;      // and what is farther than this to the thumb's side is drawn in, so that the thumb lies under a pistol's slide
 const THUMB_IN: f32 = 0.3;
+const RIM_TURN: f32 = 0.45; // radians: how far a hand on a steering wheel points in from straight ahead
 
 // How the hands of a figure's mesh are.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Hands {
     Open,
-    Bar,    // round a bicycle's grips, which lie before the palm: reach_bar puts the hand beside them
+    Bar,    // round a bicycle's grips or a steering wheel's rim, which lie before the palm: reach_bar and reach_rim put the hand beside them
     Weapon, // round a grip or a haft, which is drawn on the hand's own axis (reach::PALM from the wrist): the palm gives way, bent back at the wrist
 }
 
@@ -40,6 +41,16 @@ fn hand_on_bar(side: f32) -> (Vec3, Vec3) {
 pub(crate) fn reach_bar(bar: Vec3, side: f32) -> Reach {
     let (hand, palm) = hand_on_bar(side);
     Reach { grip: bar + hand * (PALM - KNUCKLE) - palm * ROUND, hand: hand, pole: Vec3::new(side, -0.7, -0.3), palm: palm }
+}
+
+// The reach that puts a closed hand round a steering wheel's rim at `rim` (from the middle of the shoulders), from outside, the thumb along
+// it. `inward`: from there to the hub; `ahead`: square to the wheel, away from him.
+pub(crate) fn reach_rim(rim: Vec3, inward: Vec3, ahead: Vec3, side: f32) -> Reach {
+    let ahead = ahead.normalized();
+    let inward = (inward - ahead * inward.dot(ahead)).normalized();
+    let hand = ahead * cos(RIM_TURN) + inward * sin(RIM_TURN);
+    let palm = inward * cos(RIM_TURN) - ahead * sin(RIM_TURN);
+    Reach { grip: rim + hand * (PALM - KNUCKLE) - palm * ROUND, hand: hand, pole: Vec3::new(0.7 * side, -1.0, -0.2), palm: palm }
 }
 
 // How far the farther of the two reaches (the left first) is beyond its arm, metres; 0 or less: both are within.

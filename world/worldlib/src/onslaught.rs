@@ -1527,6 +1527,7 @@ impl Onslaught {
         a.urge = 1.0;
         a.alert = 1.0;
         a.run = z.kind as usize == RUNNER;
+        a.brute = z.kind as usize == BRUTE;
         a.clock = self.time + (z.id % 977) as f32 * 0.1;
         if attack >= 0.0 {
             a.moving = 0.0;

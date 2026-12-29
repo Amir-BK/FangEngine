@@ -9,7 +9,7 @@ use worldgen::edits;
 use crate::breakwall::removals_of;
 use crate::carbox::can_give;
 use crate::obstacle::Obstacle;
-use crate::world::{World, WASHING_R};
+use crate::world::World;
 
 pub const MOST: usize = 512; // so many can be down at once; the next stay standing (and a car goes through them all the same)
 
@@ -156,7 +156,7 @@ impl World {
                 if let Some(i) = self.get(cx + dx, cy + dy) {
                     for (_, o) in self.slots[i].felled.iter() {
                         for kind in removals_of(o) {
-                            e.removals.push(edits::Removal { kind: *kind, x: o.x, y: o.y, r: if *kind == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
+                            e.removals.push(edits::Removal { kind: *kind, x: o.x, y: o.y, r: self.takes(*kind, o.x, o.y), line: 0 });
                         }
                     }
                 }

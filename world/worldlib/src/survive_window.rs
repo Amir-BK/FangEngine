@@ -2,6 +2,7 @@
 // door. From upstairs it costs health, and the glass is heard down the street. Nobody gets through the bars before the windows of a
 // police station's ground floor. Ours, not ZombieGame's.
 
+use survival::breaking;
 use worldgen::civic;
 
 use fang::math::{cos, sin};
@@ -164,7 +165,7 @@ impl Survival {
             self.leap_at = None;
             self.leap = Some(l);
             self.foes.noise(l.from[0], l.from[1], l.from[2], HEARD);
-            self.event(EventKind::Smash, l.from[0], l.from[1], l.from[2], 0.0);
+            self.event(EventKind::Smash, l.from[0], l.from[1], l.from[2], breaking::PLANKS as f64);
         }
     }
 

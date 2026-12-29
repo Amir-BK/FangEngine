@@ -23,14 +23,16 @@ const ARM_R: usize = 11;
 const LEG_L: usize = 14; // thigh, then shin, foot and toe
 const LEG_R: usize = 18;
 
-pub const VARIANTS: usize = 3; // characters: which leg is bad, which arm hangs, ...
-const RUN_VARIANTS: usize = 2;
+pub const VARIANTS: usize = 5; // characters: which leg is bad, which arm hangs or clutches, head loll, ...
+const RUN_VARIANTS: usize = 3;
 const STROLL_POSES: usize = 12; // of one walk cycle, per variant
 const SHAMBLE_POSES: usize = 20;
 const RUN_POSES: usize = 16;
 const IDLE_POSES: usize = 24; // of the IDLE_CYCLE seconds of standing about
 const ATTACK_POSES: usize = 12; // winding up, lunging, coming back: four each
 const ATTACK_STEP: usize = ATTACK_POSES / 3;
+const BRUTE_SHAMBLE_POSES: usize = 20;
+const BRUTE_ATTACK_POSES: usize = 12;
 const DEATH_POSES: usize = 3;
 pub const SHARED_STROLL: usize = 0;
 pub const SHARED_SHAMBLE: usize = SHARED_STROLL + VARIANTS * STROLL_POSES;
@@ -38,7 +40,9 @@ pub const SHARED_RUN: usize = SHARED_SHAMBLE + VARIANTS * SHAMBLE_POSES;
 pub const SHARED_IDLE: usize = SHARED_RUN + RUN_VARIANTS * RUN_POSES;
 pub const SHARED_ATTACK: usize = SHARED_IDLE + VARIANTS * IDLE_POSES;
 pub const SHARED_FLINCH: usize = SHARED_ATTACK + VARIANTS * ATTACK_POSES;
-pub const SHARED_DEATH: usize = SHARED_FLINCH + VARIANTS;
+pub const SHARED_BRUTE_SHAMBLE: usize = SHARED_FLINCH + VARIANTS;
+pub const SHARED_BRUTE_ATTACK: usize = SHARED_BRUTE_SHAMBLE + BRUTE_SHAMBLE_POSES;
+pub const SHARED_DEATH: usize = SHARED_BRUTE_ATTACK + BRUTE_ATTACK_POSES;
 pub const SHARED_POSES: usize = SHARED_DEATH + DEATH_POSES;
 const IDLE_CYCLE: f32 = 8.4; // seconds the shared poses of standing about take (three things to do)
 const BEHAVIOUR: f32 = 2.8; // seconds each thing one does while standing lasts
@@ -71,6 +75,7 @@ pub struct Anim {
     pub moving: f32,   // 0 stands .. 1 walks
     pub urge: f32,     // 0 strolls .. 1 comes on (shambles, or runs)
     pub run: bool,     // a feral: it runs where the others shamble
+    pub brute: bool,   // a brute: wide gorilla stomp & two-handed overhead smash
     pub alert: f32,    // 0 unaware .. 1 after somebody, arms out
     pub cock: f32,     // arms back for a blow
     pub strike: f32,   // and down on it
@@ -96,7 +101,7 @@ pub const CLIMB_CYCLE: f64 = 40.0; // game units a climber rises while each hand
 
 impl Anim {
     pub fn none() -> Anim {
-        Anim { live: false, phase: 0.0, moving: 0.0, urge: 0.0, run: false, alert: 0.0, cock: 0.0, strike: 0.0, leap: 0.0, act: ACT_FREE, side: 0, swings: 0, look: 0.0, hit_age: NO_HIT, hit_left: 0.0, hit_front: 0.0, hit_head: false, clock: 0.0, climb: 0.0, rise: 0.0, seed: 0, x: 0.0, y: 0.0 }
+        Anim { live: false, phase: 0.0, moving: 0.0, urge: 0.0, run: false, brute: false, alert: 0.0, cock: 0.0, strike: 0.0, leap: 0.0, act: ACT_FREE, side: 0, swings: 0, look: 0.0, hit_age: NO_HIT, hit_left: 0.0, hit_front: 0.0, hit_head: false, clock: 0.0, climb: 0.0, rise: 0.0, seed: 0, x: 0.0, y: 0.0 }
     }
 
     // A blow has landed, pushing along (left, front) of its own frame (a unit vector or nothing).
@@ -120,6 +125,7 @@ pub struct Seen {
     pub y: f64,
     pub yaw: f32,
     pub run: bool,       // a feral
+    pub brute: bool,     // a brute
     pub upm: f32,        // game units to a metre of its model, its build included
     pub after: bool,     // it knows of somebody and goes for them
     pub act: u8,
@@ -168,6 +174,7 @@ pub fn advance(a: &mut Anim, s: &Seen) {
         a.y = s.y;
     }
     a.run = s.run;
+    a.brute = s.brute;
     let dx = (s.x - a.x) as f32;
     let dy = (s.y - a.y) as f32;
     a.x = s.x;
@@ -261,10 +268,11 @@ pub struct Gait {
 
 const STROLL: Gait = Gait { stride: 0.8, duty: 0.68, lift: 0.07, crouch: 0.035, lean: 0.16 };
 const SHAMBLE: Gait = Gait { stride: 1.7, duty: 0.46, lift: 0.17, crouch: 0.09, lean: 0.34 };
-const RUN: Gait = Gait { stride: 2.6, duty: 0.29, lift: 0.3, crouch: 0.08, lean: 0.46 };
+const RUN: Gait = Gait { stride: 2.6, duty: 0.29, lift: 0.32, crouch: 0.12, lean: 0.58 };
+const BRUTE_GAIT: Gait = Gait { stride: 1.65, duty: 0.52, lift: 0.14, crouch: 0.14, lean: 0.38 };
 
 pub fn gait(a: &Anim) -> Gait {
-    let fast = if a.run { RUN } else { SHAMBLE };
+    let fast = if a.brute { BRUTE_GAIT } else if a.run { RUN } else { SHAMBLE };
     let t = smooth(a.urge);
     Gait { stride: mix(STROLL.stride, fast.stride, t), duty: mix(STROLL.duty, fast.duty, t), lift: mix(STROLL.lift, fast.lift, t), crouch: mix(STROLL.crouch, fast.crouch, t), lean: mix(STROLL.lean, fast.lean, t) }
 }
@@ -272,19 +280,22 @@ pub fn gait(a: &Anim) -> Gait {
 // What sets one character apart.
 #[derive(Clone, Copy)]
 struct Traits {
-    bad: f32,   // the bad leg: 1 the left, -1 the right
-    limp: f32,  // how bad, 0..1
-    drag: bool, // the bad foot is dragged
-    hang: f32,  // the arm that hangs: 1 left, -1 right, 0 neither
-    tilt: f32,  // the head to one side
+    bad: f32,    // the bad leg: 1 the left, -1 the right
+    limp: f32,   // how bad, 0..1
+    drag: bool,  // the bad foot is dragged
+    hang: f32,   // the arm that hangs broken: 1 left, -1 right, 0 neither
+    clutch: f32, // the arm that clutches ribs/belly: 1 left, -1 right, 0 neither
+    tilt: f32,   // the head to one side
     hunch: f32,
-    arms: f32,  // how high it holds them out
+    arms: f32,   // how high it holds them out
 }
 
 const TRAITS: [Traits; VARIANTS] = [
-    Traits { bad: 1.0, limp: 0.9, drag: true, hang: 0.0, tilt: 0.32, hunch: 0.10, arms: 0.05 },
-    Traits { bad: -1.0, limp: 0.6, drag: false, hang: 1.0, tilt: -0.22, hunch: 0.20, arms: -0.12 },
-    Traits { bad: -1.0, limp: 0.35, drag: false, hang: 0.0, tilt: -0.40, hunch: 0.02, arms: 0.22 },
+    Traits { bad: 1.0, limp: 0.9, drag: true, hang: 0.0, clutch: 0.0, tilt: 0.34, hunch: 0.10, arms: 0.06 },
+    Traits { bad: -1.0, limp: 0.65, drag: false, hang: 1.0, clutch: 0.0, tilt: -0.24, hunch: 0.24, arms: -0.10 },
+    Traits { bad: -1.0, limp: 0.40, drag: false, hang: -1.0, clutch: 0.0, tilt: -0.42, hunch: 0.06, arms: 0.20 },
+    Traits { bad: 1.0, limp: 0.55, drag: false, hang: 0.0, clutch: -1.0, tilt: 0.26, hunch: 0.26, arms: 0.10 },
+    Traits { bad: -1.0, limp: 0.72, drag: true, hang: 0.0, clutch: 0.0, tilt: -0.34, hunch: 0.16, arms: 0.28 },
 ];
 
 // ---- the rig's measures --------------------------------------------------------------------------------------------------------
@@ -441,7 +452,7 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
         }
         let stand_z = if bad { -0.09 } else { 0.08 } + if step > 0.0 && k == (a.seed as usize & 1) { 0.3 * step } else { 0.0 };
         let stand_y = if step > 0.0 && k == (a.seed as usize & 1) { 0.09 * sin(PI * u).max(0.0) * sin(TWO_PI * u).abs() * calm } else { 0.0 };
-        foot_x[k] = s * (0.11 + 0.035 * still);
+        foot_x[k] = s * (0.11 + 0.035 * still + if a.brute { 0.075 } else { 0.0 });
         foot_y[k] = mix(stand_y, y, m);
         foot_z[k] = mix(stand_z, z, m);
         // toes down as a foot leaves the ground, and a dragged one scrapes on them
@@ -516,11 +527,13 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
     }
 
     // ---- the trunk
-    let lean = g.lean * m + (0.12 + tr.hunch) * (1.0 - 0.3 * m) + 0.10 * reach * still + 0.5 * slump - 0.42 * cock + 0.62 * strike + 0.11 * slow;
+    let brute_hunch = if a.brute { 0.20 } else { 0.0 };
+    let lean = g.lean * m + (0.12 + tr.hunch + brute_hunch) * (1.0 - 0.3 * m) + 0.10 * reach * still + 0.5 * slump + if a.brute { -0.58 * cock + 0.85 * strike } else { -0.42 * cock + 0.62 * strike } + 0.11 * slow;
     let lean = mix(lean, 0.06, climb);
-    let strike_twist = (a.side as f32) * (0.35 * cock - 0.3 * strike);
+    let strike_twist = if a.brute { 0.0 } else { (a.side as f32) * (0.35 * cock - 0.3 * strike) };
     let twist = -0.16 * m * sin(TWO_PI * p) + 0.35 * look_round + 0.18 * slow + strike_twist + 0.16 * a.look * reach;
-    let tilt = 0.13 * dip * tr.bad * -1.0 + 0.13 * sway - 0.12 * shift * turn_side + 0.05 * m * sin(TWO_PI * p + 0.7) + 0.10 * twitch * turn_side;
+    let brute_roll = if a.brute { 0.11 * m * sin(TWO_PI * p) } else { 0.0 };
+    let tilt = 0.13 * dip * tr.bad * -1.0 + 0.13 * sway - 0.12 * shift * turn_side + (0.05 * m * sin(TWO_PI * p + 0.7) + brute_roll) + 0.10 * twitch * turn_side;
     bend(out, SPINE, lean * 0.45, twist * 0.3, tilt * 0.4);
     bend(out, SPINE + 1, lean * 0.3, twist * 0.35, tilt * 0.3);
     bend(out, SPINE + 2, lean * 0.25, twist * 0.35, tilt * 0.3);
@@ -529,21 +542,28 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
     for k in 0..2 {
         let s = if k == 0 { 1.0 } else { -1.0 };
         let upper_bone = if k == 0 { ARM_L } else { ARM_R };
-        let hangs = s == tr.hang;
+        let hangs = s == tr.hang && !a.brute;
+        let clutches = s == tr.clutch && !a.brute && !a.run;
         let swing = m * sin(TWO_PI * p + if k == 0 { PI } else { 0.0 });
         let loll = sin(t * 1.7 + if k == 0 { 0.0 } else { 2.1 });
-        // loose at its side
-        let mut upper = Vec3::new(0.20 * s, -1.0, 0.10 + 0.45 * swing + 0.28 * loll * still);
-        let mut fore = Vec3::new(0.06 * s, -1.0, 0.35 + 0.55 * swing + 0.42 * loll * still + 1.4 * twitch);
+        // loose at its side (wider gorilla carriage for brutes)
+        let out_w = if a.brute { 0.42 } else { 0.20 };
+        let mut upper = Vec3::new(out_w * s, -1.0, 0.10 + (if a.run { 0.68 } else { 0.45 }) * swing + 0.28 * loll * still);
+        let mut fore = Vec3::new(0.06 * s, -1.0, 0.35 + (if a.run { 0.75 } else { 0.55 }) * swing + 0.42 * loll * still + 1.4 * twitch);
+        // clutching ribs/belly until lunging
+        if clutches {
+            upper = upper.lerp(Vec3::new(0.28 * s, -0.82, 0.48), 0.75);
+            fore = fore.lerp(Vec3::new(-0.68 * s, -0.22, 0.72), 0.85);
+        }
         // before it has seen anyone, one arm is often half up and groping
-        let grope = if k == (a.seed as usize >> 1 & 1) && !hangs { 0.55 + 0.45 * sin(t * 1.6) } else { 0.0 };
+        let grope = if k == (a.seed as usize >> 1 & 1) && !hangs && !clutches { 0.55 + 0.45 * sin(t * 1.6) } else { 0.0 };
         fore = fore + Vec3::new(0.0, 0.7, 0.8) * grope;
         upper = upper + Vec3::new(0.0, 0.1, 0.35) * grope;
         // reaching for them: the hands bob with the gait and claw at the air
-        let want = if hangs { 0.12 * reach } else { reach };
+        let want = if hangs { 0.12 * reach } else if clutches { 0.25 * reach } else { reach };
         let claw = 0.16 * sin(t * 5.0 + 2.4 * s) + 0.14 * sin(TWO_PI * p * 2.0 + 1.5 * s) * m;
         let high = tr.arms + 0.09 * s * tr.bad;
-        let out_upper = Vec3::new(0.30 * s + 0.08 * s * loll, -0.55 + high + claw * 0.5, 0.95);
+        let out_upper = Vec3::new((if a.brute { 0.46 } else { 0.30 }) * s + 0.08 * s * loll, -0.55 + high + claw * 0.5, 0.95);
         let out_fore = Vec3::new(-0.10 * s, -0.12 + high + claw, 1.0);
         upper = upper.normalized().lerp(out_upper.normalized(), want);
         fore = fore.normalized().lerp(out_fore.normalized(), want);
@@ -553,24 +573,38 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
             upper = upper.normalized().lerp(Vec3::new(0.22 * s, 0.15 + 0.75 * u, 0.75).normalized(), climb);
             fore = fore.normalized().lerp(Vec3::new(-0.05 * s, 1.0, 0.35).normalized(), climb);
         }
-        // the blow
-        let mine = if a.side == 0 || (a.side as f32) * s > 0.0 { 1.0 } else { 0.25 };
-        let back = cock * mine;
-        upper = upper.lerp(Vec3::new(0.85 * s, 0.22, -0.45).normalized(), back);
-        fore = fore.lerp(Vec3::new(0.10 * s, 0.72, 0.60).normalized(), back);
-        let down = strike * mine;
-        upper = upper.lerp(Vec3::new(0.06 * s, -0.42, 0.9).normalized(), down);
-        fore = fore.lerp(Vec3::new(-0.30 * s, -0.62, 0.72).normalized(), down);
-        let shoulder = bone_frame(skel, out, skel.parents[upper_bone] as usize).1;
-        let top = aim(skel, out, upper_bone, shoulder, upper);
-        aim(skel, out, upper_bone + 1, top, fore);
-        // the hands hang from the wrists, and claw when out
-        out.rot[upper_bone + 2] = out.rot[upper_bone + 2].mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), 0.35 * want + 0.5 * down - 0.4 * back));
+        // the blow (brutes raise both arms high overhead and slam them down together)
+        if a.brute {
+            let back = cock;
+            upper = upper.lerp(Vec3::new(0.38 * s, 0.95, -0.20).normalized(), back);
+            fore = fore.lerp(Vec3::new(-0.08 * s, 0.95, 0.28).normalized(), back);
+            let down = strike;
+            upper = upper.lerp(Vec3::new(0.20 * s, -0.65, 0.85).normalized(), down);
+            fore = fore.lerp(Vec3::new(-0.18 * s, -0.82, 0.54).normalized(), down);
+            let shoulder = bone_frame(skel, out, skel.parents[upper_bone] as usize).1;
+            let top = aim(skel, out, upper_bone, shoulder, upper);
+            aim(skel, out, upper_bone + 1, top, fore);
+            out.rot[upper_bone + 2] = out.rot[upper_bone + 2].mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), 0.4 * want + 0.65 * down - 0.5 * back));
+        } else {
+            let mine = if a.side == 0 || (a.side as f32) * s > 0.0 { 1.0 } else { 0.25 };
+            let back = cock * mine;
+            upper = upper.lerp(Vec3::new(0.85 * s, 0.22, -0.45).normalized(), back);
+            fore = fore.lerp(Vec3::new(0.10 * s, 0.72, 0.60).normalized(), back);
+            let down = strike * mine;
+            upper = upper.lerp(Vec3::new(0.06 * s, -0.42, 0.9).normalized(), down);
+            fore = fore.lerp(Vec3::new(-0.30 * s, -0.62, 0.72).normalized(), down);
+            let shoulder = bone_frame(skel, out, skel.parents[upper_bone] as usize).1;
+            let top = aim(skel, out, upper_bone, shoulder, upper);
+            aim(skel, out, upper_bone + 1, top, fore);
+            // the hands hang from the wrists, and claw when out
+            out.rot[upper_bone + 2] = out.rot[upper_bone + 2].mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), 0.35 * want + 0.5 * down - 0.4 * back));
+        }
     }
 
     // ---- the head: to one side, up out of the hunch, on who it is after
     let seek = smooth(alert * 3.0);
-    let nod = -0.55 * lean * (0.3 + 0.7 * seek) + 0.28 * (1.0 - seek) + 0.55 * slump + 0.26 * slow - 0.2 * strike + 0.1 * m * sin(2.0 * TWO_PI * p + 0.9);
+    let feral_lift = if a.run { -0.22 * m } else { 0.0 };
+    let nod = -0.55 * lean * (0.3 + 0.7 * seek) + 0.28 * (1.0 - seek) + 0.55 * slump + 0.26 * slow - 0.2 * strike + 0.1 * m * sin(2.0 * TWO_PI * p + 0.9) + feral_lift;
     let yaw = a.look * seek + 0.8 * look_round + 0.3 * sway - 0.5 * twist;
     let roll = tr.tilt * (1.0 - 0.5 * seek) + 0.3 * slow + 0.45 * twitch * turn_side + 0.06 * sin(TWO_PI * p) * m;
     bend(out, NECK, nod * 0.45, yaw * 0.4, roll * 0.4);
@@ -588,9 +622,9 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
         }
         out.layer(tmp, &mask, e);
         let push = a.hit_left;
-        bend(out, SPINE, 0.22 * e * a.hit_front, 0.35 * e * push, -0.18 * e * push);
-        bend(out, SPINE + 2, 0.28 * e * a.hit_front, 0.40 * e * push, -0.20 * e * push);
-        bend(out, HEAD, 0.55 * e * a.hit_front, 0.30 * e * push, -0.30 * e * push);
+        bend(out, SPINE, 0.24 * e * a.hit_front, 0.38 * e * push, -0.20 * e * push);
+        bend(out, SPINE + 2, 0.32 * e * a.hit_front, 0.46 * e * push, -0.24 * e * push);
+        bend(out, HEAD, 0.68 * e * a.hit_front, 0.38 * e * push, -0.36 * e * push);
     }
     for i in 0..out.rot.len() {
         out.rot[i] = out.rot[i].normalized();
@@ -644,11 +678,33 @@ pub fn shared_anim(n: usize) -> (Anim, usize) {
             a.strike = 1.0 - u * 0.8;
         }
         a.side = if v == 0 { 0 } else if v == 1 { -1 } else { 1 };
-    } else {
+    } else if n < SHARED_BRUTE_SHAMBLE {
         v = (n - SHARED_FLINCH) % VARIANTS;
         a.alert = 1.0;
         a.hit(0.0, -1.0);
         a.hit_age = 0.08;
+    } else if n < SHARED_BRUTE_ATTACK {
+        v = 0;
+        a.brute = true;
+        a.phase = (n - SHARED_BRUTE_SHAMBLE) as f32 / BRUTE_SHAMBLE_POSES as f32;
+        a.moving = 1.0;
+        a.urge = 1.0;
+        a.alert = 1.0;
+    } else {
+        v = 0;
+        a.brute = true;
+        let i = n - SHARED_BRUTE_ATTACK;
+        let u = (i % ATTACK_STEP + 1) as f32 / ATTACK_STEP as f32;
+        a.alert = 1.0;
+        a.side = 0;
+        if i < ATTACK_STEP {
+            a.cock = u;
+        } else if i < 2 * ATTACK_STEP {
+            a.strike = u;
+            a.cock = 1.0 - u;
+        } else {
+            a.strike = 1.0 - u * 0.8;
+        }
     }
     a.seed = hash(v as u32, 7);
     (a, v)
@@ -669,10 +725,16 @@ pub fn shared_index(a: &Anim, id: u32) -> usize {
             (1, a.strike)
         };
         let i = ((part.1 * ATTACK_STEP as f32) as usize).min(ATTACK_STEP - 1);
+        if a.brute {
+            return SHARED_BRUTE_ATTACK + part.0 * ATTACK_STEP + i;
+        }
         return SHARED_ATTACK + v * ATTACK_POSES + part.0 * ATTACK_STEP + i;
     }
     if a.moving > 0.5 {
         let p = a.phase - a.phase.floor();
+        if a.brute {
+            return SHARED_BRUTE_SHAMBLE + (p * BRUTE_SHAMBLE_POSES as f32 + 0.5) as usize % BRUTE_SHAMBLE_POSES;
+        }
         let (first, count, variant) = if a.urge < 0.5 {
             (SHARED_STROLL, STROLL_POSES, v)
         } else if a.run {

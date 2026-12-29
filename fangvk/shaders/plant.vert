@@ -45,6 +45,7 @@ float seen(float size, float pixel) {
 layout(location = 4) out vec3 v_shade;  // how much of the sun the clouds let through; how much snow lies here and its bumps (weather_scene.glsl)
 layout(location = 5) out vec3 v_keep;   // so much of a colour comes through the air ...
 layout(location = 6) out vec3 v_air;    // ... and this is added on the way
+layout(location = 7) out vec2 v_blade;  // x: blade height 0..1, y: rolling wind-wave crest intensity
 #endif
 
 layout(location = 0) out vec3 v_normal;
@@ -71,7 +72,7 @@ void main() {
     float end = pc.wind.w;
     float f = clamp((end * (0.55 + 0.45 * rank) - dist) / (0.14 * end), 0.0, 1.0);
     float sight = 1.0;
-    float wider = mat == 18 ? clamp(pow(max(dist, 1.0) / 8.0, 0.45), 1.0, 3.0) : 1.0;
+    float wider = mat == 18 ? clamp(pow(max(dist, 1.0) / 11.5, 0.50), 1.0, 3.4) : 1.0;
 #endif
     if (f <= 0.0) {
         gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
@@ -83,6 +84,7 @@ void main() {
         v_shade = vec3(1.0, 0.0, 0.0);
         v_keep = vec3(0.0);
         v_air = vec3(0.0);
+        v_blade = vec2(0.0);
 #endif
         return;
     }
@@ -100,42 +102,54 @@ void main() {
     vec2 push = vec2(0.0);
 #ifdef LK_TIME
     if (mat == 18) {
-        vec4 tr = textureLod(u_trample, fract((foot.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0);
+        vec4 tr = textureLod(u_trample, fract((world.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0);
         crush = tr.b;
         push = tr.rg * 2.0 - 1.0;
     }
 #endif
     float wind_keep = 1.0 - 0.78 * crush;
-    // the wind: a slow swell that runs over the field, and a quicker shiver
+    float gust_crest = 0.0;
+    // the wind: travelling rolling gusts that visibly sweep across the meadow, plus quicker shimmer
     vec2 at = world.xz + pc.wind.yz;
     float t = pc.wind.x;
     if (pc.light_ambient.w > 0.0) {
-        // the plant bows with the wind, the more the higher up, and keeps its length; it nods about that, each in its own time
+        // the plant bows with the wind, the more the higher up, and keeps its length; rolling waves catch sunlight
         vec2 blow = wd_blow(pc.light_ambient.w);
         float s = length(blow);
         float g = wd_gust(foot.xz + pc.wind.yz);
-        float own = 6.2831853 * fract(rank * 7.0 + turn);
-        float bow = s * (0.10 + s * (0.22 + 0.85 * g));
-        float nod = sin(t * 2.3 + own) * (0.05 + 0.10 * s * g) + sin(t * 7.1 + own * 3.0 + 2.0 * in_pos.x) * (0.012 + 0.07 * s * s * g);
-        float lean = min(bow + nod, 1.15) * up * wind_keep;
         vec2 to = blow / max(s, 0.001);
+        float wA = sin(dot(at, to * 0.42 + vec2(-to.y, to.x) * -0.18) - t * 1.65) * 0.5 + 0.5;
+        float wB = sin(dot(at, to * 0.16 + vec2(-to.y, to.x) * 0.28) - t * 0.92 + 1.3) * 0.5 + 0.5;
+        float roll_g = wA * wA * 0.70 + wB * 0.36;
+        float own = 6.2831853 * fract(rank * 7.0 + turn);
+        float bow = s * (0.14 + s * (0.28 + 0.90 * g)) + (0.10 + 0.22 * s) * roll_g;
+        float nod = sin(t * 2.5 + own) * (0.06 + 0.12 * s * g) + sin(t * 7.1 + own * 3.0 + 2.0 * in_pos.x) * (0.015 + 0.08 * s * s * g);
+        float lean = min(bow + nod, 1.25) * up * wind_keep;
         world.xz += (to * sin(lean) + vec2(-to.y, to.x) * (0.35 * nod * up * wind_keep)) * max(p.y, 0.0);
         world.y -= max(p.y, 0.0) * (1.0 - cos(lean));
         if (mat == 18) {
-            vn = normalize(vn + vec3(to.x * sin(lean) * 0.95, -(1.0 - cos(lean)) * 0.45, to.y * sin(lean) * 0.95));
+            vn = normalize(vn + vec3(to.x * sin(lean) * 1.15, -(1.0 - cos(lean)) * 0.50, to.y * sin(lean) * 1.15));
+            gust_crest = clamp(roll_g * roll_g, 0.0, 1.0);
         }
     } else {
-        float gust = (sin(t * 1.7 + at.x * 0.9 + at.y * 0.6) + 0.45 * sin(t * 4.1 + at.x * 3.7 - at.y * 2.9)) * wind_keep;
-        world.xz += vec2(0.8, 0.6) * (0.085 * gust * size * f * min(max(in_pos.y, 0.0) * max(in_pos.y, 0.0), 1.2));
+        vec2 wdir = normalize(vec2(0.84, 0.54));
+        float wA = sin(dot(at, vec2(0.26, -0.17)) - t * 1.65) * 0.5 + 0.5;
+        float wB = sin(dot(at, vec2(0.11, 0.19)) - t * 0.92 + 1.3) * 0.5 + 0.5;
+        float roll_g = wA * wA * 0.72 + wB * 0.38;
+        float flutter = sin(t * 3.1 + turn * 7.0 + at.x * 1.7 + at.y * 1.3) * 0.14;
+        float gust = (0.12 + 0.62 * roll_g + flutter) * wind_keep;
+        world.xz += wdir * (0.28 * gust * size * f * min(max(in_pos.y, 0.0) * max(in_pos.y, 0.0), 1.3));
+        world.y -= max(p.y, 0.0) * clamp(0.10 * gust * gust * up, 0.0, 0.32);
         if (mat == 18) {
-            vn = normalize(vn + vec3(0.8, -0.15, 0.6) * (0.28 * gust * up));
+            vn = normalize(vn + vec3(wdir.x * gust * 0.85, -0.18 * gust, wdir.y * gust * 0.85));
+            gust_crest = clamp(roll_g * roll_g, 0.0, 1.0);
         }
     }
 #ifdef LK_TIME
     if (mat == 18 && crush > 0.005) {
-        world.xz += push * (crush * up * size * f * 1.05);
-        world.y -= max(p.y, 0.0) * (crush * 0.76);
-        vn = normalize(vn + vec3(push.x * crush * 1.15, -0.35 * crush, push.y * crush * 1.15));
+        world.xz += push * (crush * up * size * f * 1.35);
+        world.y -= max(p.y, 0.0) * (crush * 0.88);
+        vn = normalize(vn + vec3(push.x * crush * 1.35, -0.42 * crush, push.y * crush * 1.35));
     }
 #endif
     vec4 c = pc.vp * vec4(world, 1.0);
@@ -151,9 +165,10 @@ void main() {
     if (mat == 18) {
         v_color = meadow(v_color, w.xz, length(v_rel) * 0.0015 * sight, lk_noise(w.xz + 11.0, 4.0));
         if (crush > 0.005) {
-            v_color *= mix(1.0, 0.76, crush * (1.0 - 0.45 * up));
+            v_color *= mix(1.0, 0.58, crush * (1.0 - 0.30 * up));
         }
     }
+    v_blade = vec2(clamp(in_pos.y, 0.0, 1.0), gust_crest * wind_keep);
     v_shade = vec3(lk_cloud_shade(w, l), 0.0, 0.0);
     if (day.air.y > 0.0) {
         float start = mat == 18 ? 0.0 : 0.15; // grass and leaves, as in wx_surface

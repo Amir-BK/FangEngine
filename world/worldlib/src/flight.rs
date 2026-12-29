@@ -477,6 +477,7 @@ fn islet_at(world: &mut World, x: f64, y: f64) -> Option<(Islet, Airfield)> {
 pub struct Flight {
     pub an2: An2,
     pub heli_mesh: SkinMesh,
+    scheme: usize,
     pub rotor: bool,          // `plane` is the helicopter
     pub plane: Plane,         // its positions are metres from `origin`
     pub origin: (f64, f64),   // the flight model's (x, z) = (0, 0) in metres of the world; moved by `rebase_at` only
@@ -550,6 +551,7 @@ impl Flight {
             goes_on: false,
             an2: an2,
             heli_mesh: heli_mesh,
+            scheme: 0,
             rotor: false,
             plane: plane,
             origin: (0.0, 0.0),
@@ -777,6 +779,16 @@ impl Flight {
     // The aircraft in use new on its spot of `af`, nose along the parking direction, settled; the player is not aboard. The other one stays
     // where it was left, but comes along to another airfield, and goes to its own spot when it stands in the way.
     pub fn park_fresh(&mut self, world: &World, af: &Airfield) {
+        // Keep the same fleet colours through a flight, a respawn and a change of airfield.
+        let scheme = world.seed_idx % 6;
+        if self.scheme != scheme {
+            self.scheme = scheme;
+            self.heli_mesh = helicopter::painted(scheme % 3);
+            self.an2 = An2::new();
+            if scheme >= 3 {
+                self.an2.trim(fang::color::Color::rgb(191, 125, 43));
+            }
+        }
         let p = spot(af, self.rotor);
         let other = self.other.rotor as usize;
         let mut along = !self.placed || (!self.adrift[other] && from_axis(self.other.rotor, &self.other.plane, self.other.origin, p.0, p.1) < CROWDED * GU);
