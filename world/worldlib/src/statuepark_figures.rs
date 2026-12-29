@@ -791,7 +791,10 @@ fn pairs(p: &mut Patch, park: &Park) {
         step(p, park, a, [127.0, 78.0], [127.0, 78.0], z + 12.0, z + 30.0, base);
         step(p, park, a, [127.0, 78.0], [134.0, 84.0], z + 30.0, z + 34.0, cap);
         step(p, park, a, [134.0, 84.0], TOP_HALF, z + 34.0, z + PLINTH, cap);
-        stop(p, park, KIND_STAND, a - 134.0, a + 134.0, PAIRS_O - 84.0, PAIRS_O + 84.0, z - 5.0, z + PLINTH);
+        // (in two halves: what stops is only looked for so far outside its chunk)
+        for half in [-67.0, 67.0] {
+            stop(p, park, KIND_STAND, a + half - 67.0, a + half + 67.0, PAIRS_O - 84.0, PAIRS_O + 84.0, z - 5.0, z + PLINTH);
+        }
         p.b.mat = MAT_CONCRETE;
         // the figure's front is to the pool, so its left is against `a`
         let front = Vec3::new(park.at.uy as f32, 0.0, -park.at.ux as f32);

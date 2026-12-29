@@ -240,7 +240,8 @@ fn rubble(p: &mut Patch, park: &Park, wall: &Wall, ground: &dyn Fn(f64) -> f64, 
 
 // What stops along a wall, from its back to as far out as its reliefs stand.
 fn barrier(p: &mut Patch, park: &Park, wall: &Wall, s0: f64, s1: f64, thick: f64, z0: f64, top: f64) {
-    let mid = (PROUD as f64 - thick) * 0.5;
+    let proud = PROUD as f64 + 4.0; // (the layers of the clothes stand a little past PROUD)
+    let mid = (proud - thick) * 0.5;
     let (from, to) = ((wall.at)(s0, mid), (wall.at)(s1, mid));
     let (am, om) = ((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);
     let (da, dobj) = (to.0 - from.0, to.1 - from.1);
@@ -256,7 +257,7 @@ fn barrier(p: &mut Patch, park: &Park, wall: &Wall, s0: f64, s1: f64, thick: f64
     f.ux = (ux * da - uy * dobj) / long;
     f.uy = (uy * da + ux * dobj) / long;
     f.hu = long * 0.5;
-    f.hv = (PROUD as f64 + thick) * 0.5;
+    f.hv = (proud + thick) * 0.5;
     f.z0 = z0;
     f.top = top;
     p.obs.push(f);
@@ -339,9 +340,10 @@ fn broken_top(line: &[[f64; 2]; 11], seed: u32, s: f64) -> f64 {
 fn masonry(p: &mut Patch, park: &Park, wall: &Wall, ground: &dyn Fn(f64) -> f64, windows: &[[f64; 4]; 2], seed: u32) {
     let pal = p.pal;
     let stone = pal.hex(0xbab19f);
-    let bricks = [pal.hex(0x7a5a4c), pal.hex(0x73564a), pal.hex(0x6b5148)];
+    // (the brick's own texture is red: these greys come out a dull, sooty brick)
+    let bricks = [pal.hex(0x8a8688), pal.hex(0x817d7f), pal.hex(0x767375)];
     let core = pal.hex(0x6e6258);
-    let step = if p.detail { 27.0 } else { 140.0 };
+    let step = if p.detail { 32.0 } else { 140.0 };
     // the columns' edges: regular ones, and those of the windows
     let mut cuts: Vec<f64> = Vec::new();
     let mut s = 0.0;
@@ -491,7 +493,7 @@ fn firing() -> Stone {
     };
     let spec = Spec {
         pelvis: [0.0, 80.0, -2.0], chest: [-1.0, 125.0, 9.0], hips_turn: -0.35, chest_turn: -0.65, look: [0.45, 0.18, -0.18],
-        legs: [foot(10.0, 31.0, 0.0, 0.0), foot(-14.0, -34.0, -0.7, 0.0)],
+        legs: [foot(10.0, 31.0, 0.0, 0.0), foot(-4.0, -34.0, -0.7, 0.0)],
         arms: [
             grip([36.0, 96.0, 30.0], along(52.0), [-1.0, 0.3, 0.0], [dir.x, dir.y, dir.z]),
             grip([-60.0, 122.0, -14.0], along(24.0), [1.0, 0.1, 0.3], [dir.x, dir.y, dir.z]),
@@ -648,8 +650,12 @@ pub fn ruins(p: &mut Patch, park: &Park) {
         } else {
             // a rifleman firing from the window, the nurse and the wounded man, a woman at the wall, two great heads
             let (nurse, man) = helper_and_wounded();
-            // (his rifle goes out through the window)
-            carved(p, park, &wall, &feet(170.0, 0.0, 1.2), &on_wall(firing(), -1.35), col);
+            // (on a ledge, his rifle going out through the window; turned and set so that the braced leg too is out of the wall)
+            let level = ground(135.0);
+            ledge(p, park, &wall, 126.0, 224.0, level);
+            let mut f = set(176.0, level, 1.2);
+            (f.off, f.flat) = (17.0, 0.34);
+            carved(p, park, &wall, &f, &on_wall(firing(), -1.5), col);
             // (the two stand as they stood on their plinth)
             let (np, mp) = (nurse.rig.pos, man.rig.pos);
             let (nt, mt) = (nurse.rig.turn, man.rig.turn);
@@ -668,9 +674,9 @@ pub fn ruins(p: &mut Patch, park: &Park) {
         for (s, high, r) in if up { [(120.0, 110.0, 17.0), (330.0, 150.0, 23.0), (500.0, 96.0, 13.0)] } else { [(175.0, 90.0, 14.0), (360.0, 160.0, 21.0), (590.0, 130.0, 16.0)] } {
             hole(p, park, &rear, s, ground(s) + high, r, 1.0);
         }
-        rubble(p, park, &rear, &ground, 60.0, 170.0, 4, seed + 4);
+        rubble(p, park, &rear, &ground, 60.0, 170.0, 3, seed + 4);
         rubble(p, park, &rear, &ground, 380.0, 520.0, 6, seed + 5);
-        rubble(p, park, &wall, &ground, 10.0, 80.0, 5, seed + 2);
+        rubble(p, park, &wall, &ground, 10.0, 80.0, 4, seed + 2);
         rubble(p, park, &wall, &ground, 640.0, 695.0, 5, seed + 3);
     }
 }
@@ -809,7 +815,7 @@ pub fn banner(p: &mut Patch, park: &Park) {
             to.off = if i % 2 == 1 { 4.6 } else { 0.4 } + 0.5 * jit(72, n) as f32;
             to.grain = 2.2;
             carved(p, park, &wall, &to, &walker(n), carving);
-            if i + 1 < size {
+            if i + 1 < size && n != 15 {
                 let between = here + 24.0;
                 behind_walker(p, park, &wall, between, z + 11.0 + 5.0 * jit(64, n) as f64, 0.89 + 0.04 * jit(63, n) as f32, n + 1, carving.scaled(0.84));
             }
@@ -840,7 +846,7 @@ fn behind_walker(p: &mut Patch, park: &Park, wall: &Wall, s: f64, z: f64, k: f32
     if m.kit & HELMET != 0 {
         helmet(&mut b, &cast, &m.rig, col.scaled(0.92));
     }
-    // a long coat, its arms and two legs, all the way down
+    // a long coat and two legs, all the way down
     let rig = &m.rig;
     let flat = at(1.0, 0.0, 0.0);
     let low = |i: usize| rig.out(rig.knees[i] - at(0.0, 2.0, 0.0));
@@ -848,13 +854,12 @@ fn behind_walker(p: &mut Patch, park: &Park, wall: &Wall, s: f64, z: f64, k: f32
     let spine = |h: f32, deep: f32| rig.out(rig.trunk(at(0.0, h, deep)));
     rod(&mut b, &cast, &[knees, spine(92.0, -2.0), spine(126.0, -3.0), spine(137.0, -2.0), spine(143.0, -2.0)], &[17.0, 13.0, 18.0, 17.0, 6.0], &[15.0, 10.0, 12.0, 10.0, 6.0], flat, 6, col.scaled(0.92));
     for i in 0..2 {
-        rod(&mut b, &cast, &[rig.out(rig.ankles[i] - at(0.0, 7.0, 0.0)), low(i), rig.out(rig.knees[i] + at(0.0, 8.0, 0.0))], &[5.0, 6.5, 8.0], &[6.0, 7.0, 8.0], flat, 4, col.scaled(0.86));
-        rod(&mut b, &cast, &[rig.out(rig.shoulders[i]), rig.out(rig.elbows[i]), rig.out(rig.wrists[i])], &[6.0, 4.6, 3.2], &[6.0, 4.6, 3.2], flat, 4, col.scaled(0.9));
+        rod(&mut b, &cast, &[rig.out(rig.ankles[i] - at(0.0, 7.0, 0.0)), low(i), rig.out(rig.knees[i] + at(0.0, 8.0, 0.0))], &[5.0, 6.5, 8.0], &[6.0, 7.0, 8.0], flat, 6, col.scaled(0.92));
     }
     let mut to = set(s, z, k);
     to.flat = 0.24;
     to.off = 3.0;
-    to.grain = 2.4;
+    to.grain = 3.1;
     lay(p, park, wall, &to, &b);
 }
 
@@ -889,6 +894,7 @@ pub fn gate(p: &mut Patch, park: &Park, a: f64, out: f64, o: f64, z: f64) {
     let top = |_s: f64| z + 240.0;
     let wall = Wall { at: &at_wall, top: &top, back: 8.0 };
     let cast = casting(linen);
+    crate::statuepark::stop(p, park, KIND_STAND, (a + out * 22.0).min(a), (a + out * 22.0).max(a), o - 92.0, o + 92.0, z - 10.0, z + 190.0);
     let mirror = if o * out > 0.0 { 1.0f64 } else { -1.0 };
     // the cloth, in the carved thing's own frame: the pole at the pylon's outer edge
     let mut b = Batch::new();
