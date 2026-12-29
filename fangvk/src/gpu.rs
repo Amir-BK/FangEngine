@@ -3756,6 +3756,7 @@ impl Gpu {
         self.horde_inst_used = 0;
         self.grove.used = 0;
         self.puffs.used = 0;
+        self.puffs.veils = false;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.bound_vb_block = usize::MAX;

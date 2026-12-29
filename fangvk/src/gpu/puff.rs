@@ -19,12 +19,28 @@ pub struct PuffBuffer {
     pub mem: [u64; FRAMES],
     ptr: [*mut u8; FRAMES],
     pub used: usize,    // records written this frame
+    pub veils: bool,    // some of them dust, smoke or flames: the passes after the scene read VEIL then
     sorted: Vec<Puff>,  // the ones in view of a draw
 }
 
 impl PuffBuffer {
     pub fn off() -> PuffBuffer {
-        PuffBuffer { buf: [0; FRAMES], mem: [0; FRAMES], ptr: [std::ptr::null_mut(); FRAMES], used: 0, sorted: Vec::new() }
+        PuffBuffer { buf: [0; FRAMES], mem: [0; FRAMES], ptr: [std::ptr::null_mut(); FRAMES], used: 0, veils: false, sorted: Vec::new() }
+    }
+}
+
+// What a run of puffs has in common: its blend constant.
+const SMOKE: u8 = 0;
+const FLAME: u8 = 1;
+const BREATH: u8 = 2; // so thin that it says nothing to the passes after the scene: the whole picture would change a little with every breath
+
+fn kind(p: &Puff) -> u8 {
+    if p.wide < 0.0 {
+        FLAME
+    } else if p.own[1] < 0.0 {
+        BREATH
+    } else {
+        SMOKE
     }
 }
 
@@ -117,12 +133,13 @@ impl Gpu {
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let mut a = 0;
         while a < count {
-            let flame = seen[skip + a].wide < 0.0;
+            let one = kind(&seen[skip + a]);
             let mut b = a + 1;
-            while b < count && (seen[skip + b].wide < 0.0) == flame {
+            while b < count && kind(&seen[skip + b]) == one {
                 b += 1;
             }
-            let covers: f32 = 1.0 - VEIL - if flame { BURNS * (1.0 - VEIL) } else { 0.0 };
+            let covers: f32 = if one == BREATH { 1.0 } else { 1.0 - VEIL - if one == FLAME { BURNS * (1.0 - VEIL) } else { 0.0 } };
+            self.puffs.veils = self.puffs.veils || one != BREATH;
             let constants: [f32; 4] = [covers, covers, covers, covers];
             let bufs: [u64; 1] = [self.puffs.buf[slot]];
             let offs: [u64; 1] = [((first + a) * PUFF_BYTES) as u64];
