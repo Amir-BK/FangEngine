@@ -40,7 +40,7 @@ pub fn wave(n: u32) -> (usize, usize) {
 
 // The kinds are the horde's: walker, runner, brute. What one's blow takes, and what its death is worth.
 pub const PACE: [f64; 3] = [108.0, 172.0, 78.0]; // game units a second
-pub const HARM: [f64; 3] = [7.0, 5.0, 16.0];
+pub const HARM: [f64; 3] = [5.0, 3.5, 12.0];
 pub const HARM_EVERY: f64 = 0.28; // of those who strike in this time only the hardest blow counts: a crowd kills in seconds, not at once
 pub const WORTH: [u32; 3] = [1, 1, 8];
 

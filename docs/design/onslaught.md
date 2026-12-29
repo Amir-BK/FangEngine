@@ -40,8 +40,8 @@ At most 8 blows are looked into in one step.
 
 ## Measured
 
-Headless, `rustc` build, 2026-12-29: a player that runs in bends and takes the first card every time dies after 3 to 10 minutes (six runs), at level 10 to 32 with 300 to 4,400 kills;
-up to 8 houses are down by then. A whole run changes the world in about 100 places of 4,000.
+Headless, `rustc` build, 2026-12-29: a player that runs in bends and takes the first card every time dies after 4 to 7 minutes (six runs), at level 12 to 26 with 450 to 2,600 kills;
+2 to 4 houses are down by then. A whole run changes the world in about 100 places of 4,000.
 `survivalcheck rush` plays two minutes of it (8 s).
 
 ## The plain crowd
