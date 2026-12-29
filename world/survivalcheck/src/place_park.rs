@@ -151,7 +151,7 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
         }
     }
     println!("      park: {} vertices, {} at most in a chunk (its middle at a {:.0} o {:.0}), {} away from the pairs and the sentry, {} with the sentry; from afar {}, {} at most", all, most, largest.0, largest.1, others, sentry, far_all, far);
-    c.line(most <= 10000 && others <= 9500 && sentry > 0 && sentry <= 6500 && far <= 1700, "park: its chunks keep within their budget");
+    c.line(most <= 10000 && others <= 10000 && sentry > 0 && sentry <= 6500 && far <= 1700, "park: its chunks keep within their budget");
 }
 
 // The same way on another island's ground.

@@ -357,7 +357,7 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
     }
     b.mat = MAT_PLAIN;
     here.lathe(b, 0.0, 0.0, &[(17.0, 180.5), (9.0, 182.5), (0.5, 183.0)], 9, pal.hex(0x5d5a55));
-    // candle ends on the plinth's lower step, burnt down in pools of their wax; three to a side, none where the wreaths lean
+    // candle ends on the plinth's lower step, burnt down in pools of their wax; in two rows, none where the wreaths lean
     let wax = [pal.hex(0xc9bfa2), pal.hex(0xb8ab8c), pal.hex(0x9c4a3c)];
     for i in 0..11u32 {
         let t = (0.9 + 0.13 * ((i % 6) as f64) + 0.05 * jit(91, i) + if i >= 6 { 3.05 } else { 0.0 }) as f32;
@@ -375,7 +375,7 @@ fn leaf(b: &mut Batch, q: [Vec3; 5], col: Color) {
     for c in q.iter() {
         b.add_vertex(*c);
     }
-    for (half, tone) in [([0, 1, 4, 2], col), ([0, 2, 4, 3], col.scaled(0.84))] {
+    for (half, tone) in [([2, 0, 1, 4], col), ([2, 4, 3, 0], col.scaled(0.84))] { // (each half as a fan round the rib's middle)
         for t in [[0, 1, 2], [0, 2, 3]] {
             b.add_tri(base + half[t[0]], base + half[t[1]], base + half[t[2]], tone);
             b.add_tri(base + half[t[0]], base + half[t[2]], base + half[t[1]], tone);
@@ -467,7 +467,7 @@ fn wreath(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, la: f64, lo: f64, 
     };
     knot(b);
     for (s, out) in [(-1.0, 0.0), (1.0, 1.0)] {
-        let path = [[8.5, thick + 6.0, foot + 1.0], [8.5 + s * 5.0, thick + 8.0, foot * 0.5 + 1.0], [8.5 + s * 9.0, thick + 12.0 + out, 1.0], [8.5 + s * 14.0, thick + 19.0 + out * 4.0, 0.8]];
+        let path = [[8.5, thick + 6.0 - out * 1.2, foot + 1.0], [8.5 + s * 5.0, thick + 8.0 + out * 0.6, foot * 0.5 + 1.0], [8.5 + s * 9.0, thick + 12.0 + out, 1.0], [8.5 + s * 14.0, thick + 19.0 + out * 4.0, 0.8]];
         let mut strip = Vec::new();
         for i in 0..4 {
             let q = path[i];
