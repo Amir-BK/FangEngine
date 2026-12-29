@@ -229,7 +229,7 @@ void main() {
         vec3 s_sparkle = vec3(0.0);
         float sp_a = clamp((day.air.y - is_rd * 0.35) / (1.0 - is_rd * 0.35), 0.0, 1.0);
         float sp_lies = wx_lying(w.xz, pixel, sp_a);
-        wx_snow_optical(w.xz, n, view, l, dist_sp, pixel, sp_lies, is_rd, true, s_col, s_n, s_spec, s_gloss, s_mirror, s_through, s_shine, s_wrap, s_tint, s_sparkle);
+        wx_snow_optical(w.xz, v_rel.xz, n, view, l, dist_sp, pixel, sp_lies, is_rd, true, s_col, s_n, s_spec, s_gloss, s_mirror, s_through, s_shine, s_wrap, s_tint, s_sparkle);
         float s_nl = dot(s_n, l);
         float s_diff = clamp((s_nl + s_wrap) / (1.0 + s_wrap), 0.0, 1.0);
         float s_cshade = lk_cloud_shade(w, l);
@@ -838,7 +838,7 @@ void main() {
     vec3 snow_sparkle = vec3(0.0);
     if (!indoor && !glazed && day.air.x + day.air.y > 0.0) {
         float before = through;
-        wet = wx_surface(mat, w, pos, gn, view, l, length(v_rel), pixel, col, n, spec, gloss, mirror, through, snow_wrap, snow_shadow_tint, snow_sparkle);
+        wet = wx_surface(mat, w, pos, gn, view, l, length(v_rel), v_rel.xz, pixel, col, n, spec, gloss, mirror, through, snow_wrap, snow_shadow_tint, snow_sparkle);
         float keep_t = before > 0.0 ? through / before : (day.air.y > 0.0 ? 1.0 - day.air.y : 1.0);
         inner *= before > 0.0 ? through / before : 1.0; // no light comes through snow
         sheen *= keep_t;

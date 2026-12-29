@@ -160,24 +160,104 @@ float wx_spindrift_ribbon(vec2 p, vec2 wind_dir, float t) {
     return smoothstep(0.55, 1.35, lanes);
 }
 
+// Toroidal 512x512 u_snow deformation map bounds (16 ru x 16 ru = 48 m x 48 m around the camera).
+const float SNOW_SPAN = 16.0;
+const float SNOW_HALF = 8.0;
+const float SNOW_INV_SPAN = 1.0 / 16.0;
+const float SNOW_SIDE = 512.0;
+
+// Chebyshev window mask: 1.0 inside +/-6.2 ru, smoothly fades to 0.0 by +/-7.6 ru (12.8-texel safety margin inside +/-8.0 ru).
+float wx_snow_window(vec2 rel_xz) {
+    float box_d = max(abs(rel_xz.x), abs(rel_xz.y));
+    return 1.0 - smoothstep(SNOW_HALF - 1.8, SNOW_HALF - 0.40, box_d);
+}
+
+// 4-tap hardware-accelerated C2-continuous cubic B-spline reconstruction of u_snow.
+vec4 wx_snow_bicubic(vec2 p) {
+    vec2 tc = fract(p * SNOW_INV_SPAN) * SNOW_SIDE - 0.5;
+    vec2 i = floor(tc);
+    vec2 f = tc - i;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (1.0 / 6.0) * (-f3 + 3.0 * f2 - 3.0 * f + 1.0);
+    vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+    vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+    vec2 w3 = (1.0 / 6.0) * f3;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = w2 + w3;
+    vec2 h0 = (i - 0.5 + w1 / g0) * (1.0 / SNOW_SIDE);
+    vec2 h1 = (i + 1.5 + w3 / g1) * (1.0 / SNOW_SIDE);
+    vec4 s00 = textureLod(u_snow, fract(vec2(h0.x, h0.y)), 0.0);
+    vec4 s10 = textureLod(u_snow, fract(vec2(h1.x, h0.y)), 0.0);
+    vec4 s01 = textureLod(u_snow, fract(vec2(h0.x, h1.y)), 0.0);
+    vec4 s11 = textureLod(u_snow, fract(vec2(h1.x, h1.y)), 0.0);
+    return mix(mix(s00, s10, g1.x), mix(s01, s11, g1.x), g1.y);
+}
+
+// Bounded cubic B-spline sample of u_snow; returns neutral snow immediately outside the toroidal window.
+vec4 wx_snow_sample(vec2 p, vec2 rel_xz) {
+    float mask = wx_snow_window(rel_xz);
+    if (mask <= 0.0) {
+        return vec4(0.0, 0.0, 0.0, 0.5);
+    }
+    vec4 s = wx_snow_bicubic(p);
+    return vec4(s.rgb * mask, mix(0.5, s.a, mask));
+}
+
+// 8-tap exact analytical C1-continuous cubic B-spline height gradient of u_snow.
+vec2 wx_snow_grad(vec2 p, float mask) {
+    if (mask <= 0.0) {
+        return vec2(0.0);
+    }
+    vec2 tc = fract(p * SNOW_INV_SPAN) * SNOW_SIDE - 0.5;
+    vec2 i = floor(tc);
+    vec2 f = tc - i;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (1.0 / 6.0) * (-f3 + 3.0 * f2 - 3.0 * f + 1.0);
+    vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+    vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+    vec2 w3 = (1.0 / 6.0) * f3;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = w2 + w3;
+    vec2 h0 = (i - 0.5 + w1 / g0) * (1.0 / SNOW_SIDE);
+    vec2 h1 = (i + 1.5 + w3 / g1) * (1.0 / SNOW_SIDE);
+    vec2 nw1p = 2.0 * f - 1.5 * f2;
+    vec2 w3p = 0.5 * f2;
+    vec2 d = 0.5 + f - f2;
+    vec2 u0 = (i - 0.5 + nw1p / d) * (1.0 / SNOW_SIDE);
+    vec2 u1 = (i + 1.5 + w3p / d) * (1.0 / SNOW_SIDE);
+    const vec3 HW = vec3(-1.15, 0.72, -0.10);
+    float gx0 = dot(textureLod(u_snow, fract(vec2(u1.x, h0.y)), 0.0).rgb - textureLod(u_snow, fract(vec2(u0.x, h0.y)), 0.0).rgb, HW);
+    float gx1 = dot(textureLod(u_snow, fract(vec2(u1.x, h1.y)), 0.0).rgb - textureLod(u_snow, fract(vec2(u0.x, h1.y)), 0.0).rgb, HW);
+    float gy0 = dot(textureLod(u_snow, fract(vec2(h0.x, u1.y)), 0.0).rgb - textureLod(u_snow, fract(vec2(h0.x, u0.y)), 0.0).rgb, HW);
+    float gy1 = dot(textureLod(u_snow, fract(vec2(h1.x, u1.y)), 0.0).rgb - textureLod(u_snow, fract(vec2(h1.x, u0.y)), 0.0).rgb, HW);
+    return vec2(d.x * mix(gx0, gx1, g1.y), d.y * mix(gy0, gy1, g1.x)) * mask;
+}
+
 // View-adaptive Parallax Occlusion Mapping over the toroidal 512x512 u_snow deformation map.
 // Returns shifted world XZ and fills `out_tr` with (carved, berm, tread, drift).
-vec2 wx_snow_pom(vec2 wxz, vec3 view, float dist, float depth, vec2 wind_dir, float pixel, out vec4 out_tr) {
-    vec2 base_uv = wxz * (1.0 / 16.0);
-    vec4 raw = textureLod(u_snow, fract(base_uv), 0.0);
-    out_tr = raw;
-    float fade = 1.0 - smoothstep(8.5, 13.5, dist);
-    if (fade <= 0.01 || (raw.r + raw.g < 0.008 && depth < 0.35)) {
+vec2 wx_snow_pom(vec2 wxz, vec2 rel_xz, vec3 view, float dist, float depth, vec2 wind_dir, float pixel, out vec4 out_tr) {
+    float mask = wx_snow_window(rel_xz);
+    if (mask <= 0.0) {
+        out_tr = vec4(0.0, 0.0, 0.0, 0.5);
         return wxz;
     }
-    float pom_depth = (0.052 + 0.036 * depth) * fade;
+    vec4 raw = wx_snow_sample(wxz, rel_xz);
+    out_tr = raw;
+    float fade = mask * (1.0 - smoothstep(4.5, 6.8, dist));
+    bool has_track = (raw.r + raw.g) >= 0.004;
+    if (fade <= 0.01 || (!has_track && depth < 0.35)) {
+        return wxz;
+    }
+    float pom_depth = (0.044 + 0.028 * depth) * fade;
     vec2 ray = (view.xz / max(-view.y, 0.28)) * pom_depth;
     // Clamp extreme grazing offset so tracks stay coherent at low angles.
     float rlen = length(ray);
-    if (rlen > 0.26) {
-        ray *= 0.26 / rlen;
+    if (rlen > 0.22) {
+        ray *= 0.22 / rlen;
     }
-    const int STEPS = 7;
+    const int STEPS = 8;
     float layer_h = 1.0 / float(STEPS);
     vec2 step_xz = ray * layer_h;
     vec2 cur_xz = wxz;
@@ -186,7 +266,12 @@ vec2 wx_snow_pom(vec2 wxz, vec3 view, float dist, float depth, vec2 wind_dir, fl
     float h = 0.0;
     vec4 samp = raw;
     for (int i = 0; i < STEPS; i++) {
-        samp = textureLod(u_snow, fract(cur_xz * (1.0 / 16.0)), 0.0);
+        if (has_track) {
+            vec2 cur_rel = rel_xz + (cur_xz - wxz);
+            samp = wx_snow_sample(cur_xz, cur_rel);
+        } else {
+            samp = vec4(0.0, 0.0, 0.0, 0.5);
+        }
         float sastr = wx_sastrugi(cur_xz, wind_dir, pixel) * 0.14 * depth;
         // Surface height in 0..1 space (1 = highest berm crest, 0 = deep rut floor)
         h = clamp(0.60 + 0.38 * samp.g - 0.88 * samp.r + sastr, 0.0, 1.0);
@@ -196,7 +281,10 @@ vec2 wx_snow_pom(vec2 wxz, vec3 view, float dist, float depth, vec2 wind_dir, fl
             if (i > 0) {
                 float w = prev_diff / max(prev_diff - diff, 1.0e-4);
                 cur_xz -= step_xz * (1.0 - clamp(w, 0.0, 1.0));
-                samp = textureLod(u_snow, fract(cur_xz * (1.0 / 16.0)), 0.0);
+                if (has_track) {
+                    vec2 hit_rel = rel_xz + (cur_xz - wxz);
+                    samp = wx_snow_sample(cur_xz, hit_rel);
+                }
             }
             break;
         }
@@ -208,19 +296,13 @@ vec2 wx_snow_pom(vec2 wxz, vec3 view, float dist, float depth, vec2 wind_dir, fl
     return cur_xz;
 }
 
-// Reconstructs crisp height-gradient normal from u_snow + sastrugi ripples.
-vec3 wx_snow_normal(vec2 p, vec3 base_n, vec2 wind_dir, float depth, float pixel, float bump) {
-    const float TEX = 1.0 / 512.0;
-    vec2 uv = p * (1.0 / 16.0);
-    vec4 sl = textureLod(u_snow, fract(uv - vec2(TEX, 0.0)), 0.0);
-    vec4 sr = textureLod(u_snow, fract(uv + vec2(TEX, 0.0)), 0.0);
-    vec4 sd = textureLod(u_snow, fract(uv - vec2(0.0, TEX)), 0.0);
-    vec4 su = textureLod(u_snow, fract(uv + vec2(0.0, TEX)), 0.0);
-    float hl = sl.g * 0.72 - sl.r * 1.15 - sl.b * 0.10;
-    float hr = sr.g * 0.72 - sr.r * 1.15 - sr.b * 0.10;
-    float hd = sd.g * 0.72 - sd.r * 1.15 - sd.b * 0.10;
-    float hu = su.g * 0.72 - su.r * 1.15 - su.b * 0.10;
-    vec2 tr_grad = vec2(hr - hl, hu - hd) * (2.6 * (0.45 + 0.55 * depth));
+// Reconstructs smooth C1-continuous height-gradient normal from u_snow + sastrugi ripples.
+vec3 wx_snow_normal(vec2 p, vec2 rel_xz, float has_track, vec3 base_n, vec2 wind_dir, float depth, float pixel, float bump) {
+    float mask = wx_snow_window(rel_xz);
+    vec2 tr_grad = vec2(0.0);
+    if (mask > 0.0 && has_track > 0.0005) {
+        tr_grad = wx_snow_grad(p, mask) * (4.4 * (0.45 + 0.55 * depth));
+    }
     float s_c = wx_sastrugi(p, wind_dir, pixel);
     float s_x = wx_sastrugi(p + vec2(0.25, 0.0), wind_dir, pixel);
     float s_z = wx_sastrugi(p + vec2(0.0, 0.25), wind_dir, pixel);
@@ -233,6 +315,7 @@ vec3 wx_snow_normal(vec2 p, vec3 base_n, vec2 wind_dir, float depth, float pixel
 // Outputs updated col, n, spec, gloss, mirror, through, shine, and fills out_wrap / out_sss_tint / out_sparkle.
 void wx_snow_optical(
     vec2 wxz,
+    vec2 rel_xz,
     vec3 gn,
     vec3 view,
     vec3 l,
@@ -265,10 +348,13 @@ void wx_snow_optical(
 
     vec4 tr = vec4(0.0, 0.0, 0.0, 0.5);
     vec2 p = wxz;
-    if (allow_pom && dist < 13.5) {
-        p = wx_snow_pom(wxz, view, dist, depth, wind_dir, pixel, tr);
-    } else if (dist < 16.0) {
-        tr = textureLod(u_snow, fract(wxz * (1.0 / 16.0)), 0.0);
+    float mask = wx_snow_window(rel_xz);
+    if (mask > 0.0) {
+        if (allow_pom && dist < 7.2) {
+            p = wx_snow_pom(wxz, rel_xz, view, dist, depth, wind_dir, pixel, tr);
+        } else {
+            tr = wx_snow_sample(wxz, rel_xz);
+        }
     }
     float carved = clamp(tr.r, 0.0, 1.0);
     float berm = clamp(tr.g, 0.0, 1.0);
@@ -307,7 +393,8 @@ void wx_snow_optical(
 
     col = mix(col, snow_col, snow_amt);
 
-    vec3 sn = wx_snow_normal(p, gn, wind_dir, depth, pixel, bump);
+    vec2 p_rel = rel_xz + (p - wxz);
+    vec3 sn = wx_snow_normal(p, p_rel, tr.r + tr.g, gn, wind_dir, depth, pixel, bump);
     n = normalize(mix(n, sn, clamp(0.88 * snow_amt + 0.45 * carved * lies, 0.0, 1.0)));
 
     // Cold compacted sheen inside tire treads; matte powder everywhere else.
@@ -326,7 +413,7 @@ void wx_snow_optical(
 }
 
 // `gn` is the surface's own normal, without its pattern. Changes its colour, normal and shine; returns how wet it is to the eye (0 to 1).
-float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, vec3 l, float dist, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through, inout float out_wrap, inout vec3 out_shadow_tint, inout vec3 out_sparkle) {
+float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, vec3 l, float dist, vec2 rel_xz, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through, inout float out_wrap, inout vec3 out_shadow_tint, inout vec3 out_sparkle) {
     out_wrap = 0.0;
     out_shadow_tint = vec3(1.0);
     out_sparkle = vec3(0.0);
@@ -423,7 +510,7 @@ float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, vec3 l, float di
                 bool is_ground_like = (soft || hard) && gn.y > 0.75 && pos.y > -0.05;
                 if (is_ground_like) {
                     float is_rd = hard ? 1.0 : 0.0;
-                    wx_snow_optical(w.xz, gn, view, l, dist, pixel, lies, is_rd, true, col, n, spec, gloss, mirror, through, shine, out_wrap, out_shadow_tint, out_sparkle);
+                    wx_snow_optical(w.xz, rel_xz, gn, view, l, dist, pixel, lies, is_rd, true, col, n, spec, gloss, mirror, through, shine, out_wrap, out_shadow_tint, out_sparkle);
                 } else {
                     float bump = lk_noise(w.xz, 2.0) - 0.5;
                     float grain = seen(0.03, pixel) * (lk_noise(w.xz + 3.0, 64.0) - 0.5);

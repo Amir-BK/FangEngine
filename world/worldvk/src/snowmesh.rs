@@ -1,7 +1,7 @@
-// snowmesh - camera-centered toroidal 3D snowdrifts & track berms (48x48 cells, 42 cm spacing, ~20 m x 20 m).
-// Raises organic world-anchored 3D snowdrift mounds on soft ground and real 3D pushed-up snow berms beside
-// tire ruts/footprints on both ground and roads. Zero uniform flat-ground lift and zero-seam normal blending
-// mean drifts and berms emerge seamlessly from the POM-shaded terrain with no circular ring or dither seam.
+// snowmesh - camera-centered toroidal 3D snowdrifts (48x48 cells, 42 cm spacing, ~20 m x 20 m).
+// Raises organic world-anchored 3D snowdrift mounds on soft ground, depressed smoothly where tracks pass through.
+// Fine tire ruts and pushed-up side berms are rendered at full pixel resolution by bicubic POM + analytical gradients
+// in weather_scene.glsl so there are no coarse 42 cm sawtooth triangles along tracks.
 // Pure triangle-list dynamic draw: works identically on Vulkan and WebGPU without hardware tessellation.
 // Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: asymmetric wind-leaned snowdrifts.
 
@@ -201,17 +201,24 @@ impl SnowMesh {
                 let smp = self.cache[idx];
                 let r = (rx * rx + ry * ry).sqrt();
                 let edge_fade = 1.0 - smoothstep(0.75, 1.0, r);
-                let (carved, berm) = snowmap.sample(wx, wy);
-
                 // Organic world-anchored 3D snowdrift mounds on soft ground only (roads keep crisp curbs).
-                let mound = if smp.is_road {
+                let total = if smp.is_road {
                     0.0
                 } else {
-                    smoothstep(0.56, 0.88, drift_noise(wx, wy, wind_x, wind_y)) * 0.085 * depth_scale
+                    let mound = smoothstep(0.56, 0.88, drift_noise(wx, wy, wind_x, wind_y)) * 0.085 * depth_scale;
+                    if mound <= 0.002 {
+                        0.0
+                    } else {
+                        // 5-tap average so driving through a drift depresses it smoothly without single-vertex teeth.
+                        let half = STEP_GU * 0.5;
+                        let carved_smooth = snowmap.sample(wx, wy).0 * 0.40
+                            + snowmap.sample(wx + half, wy).0 * 0.15
+                            + snowmap.sample(wx - half, wy).0 * 0.15
+                            + snowmap.sample(wx, wy + half).0 * 0.15
+                            + snowmap.sample(wx, wy - half).0 * 0.15;
+                        (mound * (1.0 - 1.15 * carved_smooth)).max(0.0) * edge_fade
+                    }
                 };
-                // Real 3D pushed-up track berms beside tire ruts & footprints on both ground and roads.
-                let berm_h = smoothstep(0.06, 0.85, berm) * (if smp.is_road { 0.036 } else { 0.048 }) * depth_scale;
-                let total = ((mound * (1.0 - 1.15 * carved)).max(0.0) + berm_h) * edge_fade;
 
                 self.lifts[idx] = total;
                 self.heights[idx] = if total <= 0.002 {
