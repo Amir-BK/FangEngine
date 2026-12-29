@@ -21,6 +21,7 @@ layout(location = 3) flat in float v_mat;
 layout(location = 4) in vec3 v_shade; // what hardly changes over a blade of grass: plant.vert has worked it out
 layout(location = 5) in vec3 v_keep;
 layout(location = 6) in vec3 v_air;
+layout(location = 7) in vec2 v_blade; // x: blade height 0..1, y: rolling wind-wave crest intensity
 #endif
 
 layout(location = 0) out vec4 out_color;
@@ -179,6 +180,13 @@ void main() {
 #else
     int packed_mat = int(v_mat + 0.5);
     int mat = packed_mat & 127;
+    bool skin = mat == 89 || mat == 90;
+    if (skin) {
+        int rgb = packed_mat >> 7;
+        col = lk_linear(vec3(rgb >> 11, (rgb >> 5) & 63, rgb & 31) / vec3(31.0, 63.0, 31.0));
+        mat = mat == 90 ? CARGLASS : CARPAINT;
+        packed_mat = mat;
+    }
     int grain = (packed_mat >> 7) & 255; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
 #ifdef WALLS
     rm_kept = 0.5 * float(packed_mat >> 15);
@@ -187,6 +195,9 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#endif
+#if defined(PLANTS) || defined(LEAVES)
+    const bool skin = false;
 #endif
     // the walls, floors and ceilings of rooms have numbers that mean ground, bark and earth outdoors: nothing below is to take them for that
     int finish = 0;
@@ -409,7 +420,9 @@ void main() {
 #if defined(LK_TIME) && !defined(PLANTS)
         if (pos.y >= 0.0) {
             float tr_crush = textureLod(u_trample, fract(w.xz * (1.0 / 16.0)), 0.0).b;
-            ground_ao *= 1.0 - 0.28 * tr_crush;
+            col *= 1.0 - 0.36 * tr_crush;
+            col = mix(col, col * vec3(1.08, 0.96, 0.84), 0.35 * tr_crush);
+            ground_ao *= 1.0 - 0.24 * tr_crush;
         }
 #endif
         if (green > 0.0) {
@@ -550,6 +563,41 @@ void main() {
             }
 #endif
         }
+    } else if (skin) {
+        // Rest position in metres from the helicopter origin.
+        vec3 p = (v_color - vec3(32,16,16)) * vec3(0.30,0.20,0.5);
+        vec2 q = vec2(p.x + 0.71*p.z, p.y + 0.31*p.z - 0.23*p.x);
+        vec2 crossGrain = vec2(p.z - 0.61*p.x, p.y - 0.45*p.z + 0.24*p.x);
+        float warp = lk_noise(crossGrain,8.0)-0.5;
+        q += warp*0.038;
+        float grazing = 1.0 - max(0.0,dot(-view,n));
+        float closeUp = seen(0.016, pixel);
+        float fleck = (lk_noise(q,64.0)-0.5)*closeUp;
+        float mottling = lk_noise(q,4.0) - 0.5;
+        float streak = (lk_noise(vec2(q.x, p.y*0.24 + warp*0.06),16.0) - 0.5) * (1.0-abs(n.y));
+        float dirt = clamp(0.38 + mottling*0.54 + fleck*0.69 + warp*0.53 + streak*0.32,0.0,1.0);
+        if (mat == CARGLASS) {
+            col *= 0.44;
+            col += vec3(0.047,0.044,0.038) * dirt*dirt;
+            mirror = (0.16 + 0.54*pow(grazing,3.0)) * (1.0 - 0.58*dirt);
+            gloss = 140.0;
+            spec = 0.85;
+        } else {
+            // Dirt on the belly, chips at the sills, oxidised
+            // paint and long rain tracks beneath the window seals.
+            float sill = -0.55;
+            float wetline = sill + 0.31*mottling + 0.22*fleck + 0.11*streak;
+            float grime = 1.0 - smoothstep(wetline-0.12, wetline+0.31, p.y);
+            float chips = smoothstep(0.70,0.89,dirt + grime*0.27) * closeUp;
+            // The rotor, tyres and rubber trims collect dust without rusting.
+            float metal = smoothstep(0.032,0.10,max(col.r,max(col.g,col.b)));
+            col *= 0.86 + 0.16*mottling + 0.22*fleck - 0.07*streak + 0.14*warp;
+            col = mix(col, vec3(0.105,0.079,0.053), grime*(0.23+0.6*dirt));
+            col = mix(col, mix(vec3(0.044,0.029,0.022),vec3(0.24,0.084,0.029),dirt),chips*metal*0.85);
+            mirror = (0.033 + 0.22*pow(grazing,4.0)) * (1.0-dirt*0.8) * (1.0-grime);
+            gloss = 42.0;
+            spec = 0.35*(1.0-dirt);
+        }
     } else if (mat == ENAMEL) {
         float nv = max(dot(-view, n), 0.0);
         float under = smoothstep(0.15, -0.55, n.y);
@@ -610,15 +658,19 @@ void main() {
         through = 0.08;
 #endif
     } else if (mat == GRASS) {
-#ifndef PLANTS
+#ifdef PLANTS
+        float tip = v_blade.x;
+        float wave_crest = v_blade.y;
+#else
         col = meadow(col, w.xz, min(pixel, length(v_rel) * 0.0015), lk_noise(w.xz + 11.0, 4.0));
-#endif
-        wrap = 0.46;
-        through = 0.34;
         float tip = smoothstep(0.03, 0.22, col.g);
-        spec = 0.22 * tip;
+        float wave_crest = 0.0;
+#endif
+        wrap = 0.48;
+        through = 0.14 + 0.36 * tip;
+        spec = 0.28 * tip * tip;
         gloss = 22.0;
-        sheen = 0.16 * tip;
+        sheen = 0.24 * tip;
     } else if (mat == LEAF) {
         col = lk_green(col);
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);
@@ -805,8 +857,14 @@ void main() {
         if (cshade < 0.0) {
             cshade = CLOUD_SHADE(w, l);
         }
-        lit += light * col * (inner > 0.0 ? vec3(1.12, 1.08, 0.72) : vec3(1.1, 1.15, 0.45)) * (through * back * back * back * cshade);
+        float glow_pow = mat == GRASS ? back * back : back * back * back;
+        lit += light * col * (inner > 0.0 ? vec3(1.12, 1.08, 0.72) : vec3(1.08, 1.22, 0.56)) * (through * glow_pow * cshade);
     }
+#ifdef PLANTS
+    if (mat == GRASS && v_blade.y > 0.0 && sun > 0.0) {
+        lit += light * vec3(1.0, 0.96, 0.78) * (0.09 * v_blade.y * v_blade.x * sun);
+    }
+#endif
     if (spec > 0.0 && sun > 0.0) {
         vec3 h = normalize(l - view);
         glint = spec * sun * pow(max(dot(n, h), 0.0), gloss);

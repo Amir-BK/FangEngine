@@ -10,11 +10,11 @@ use fangvk::mesh::{push_batch, TreeInstance, Vertex};
 use worldlib::game::Game;
 use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, PEBBLE, SHRUB, TURF};
 
-// Renderer units (3 m): where the last plants of the ground have shrunk away (108 m), the leaves of the crowns (84 m), and the turf (102 m).
-const END_GROUND: f32 = 36.0;
+// Renderer units (3 m): where the last plants of the ground have shrunk away (114 m), the leaves of the crowns (84 m), and the turf (114 m).
+const END_GROUND: f32 = 38.0;
 const END_CROWN: f32 = 28.0;
-const END_TURF: f32 = 34.0;
-const LOD_FAR: f32 = 9.0; // switch grass kinds to 1-tri slivers from 27 m out
+const END_TURF: f32 = 38.0;
+const LOD_FAR: f32 = 11.0; // switch grass kinds to 1-tri slivers from 33 m out
 pub const RANKS: usize = 16;
 const AHEAD: f64 = 800.0; // game units beyond the farthest plant drawn at which a chunk's plants are made
 const HIGH: f64 = 4000.0; // game units above the ground from which nothing is drawn or made

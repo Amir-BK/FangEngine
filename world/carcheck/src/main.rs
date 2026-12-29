@@ -1122,6 +1122,32 @@ fn check_vehicles(rep: &mut Report) {
     }
     rep.check("v.mesh", all_ok, "all 7 vehicle styles build valid finite meshes", &format!("{} styles, {} near carbody tris", ALL_STYLES, total_tris));
 
+    // Parked variants also include the estate, hatchback and van. Exercise both
+    // detail levels and the burn pass, with all four wheels on their own bones.
+    let mut complete = true;
+    let mut built = 0;
+    for body in 0..=worldlib::carbody::BODY_AMBULANCE {
+        for wear in [0, worldlib::carbody::WORN] {
+            for far in [false, true] {
+                for paint in [2, worldlib::carbody::BURNT] {
+                    let m = worldlib::carbody::car_mesh(body + wear, paint, far);
+                    let mut mask = 0u32;
+                    for i in 0..m.positions.len() {
+                        if m.bones[i] < 5 {
+                            mask |= 1u32 << m.bones[i];
+                        } else {
+                            complete = false;
+                        }
+                        complete = complete && m.positions[i].length_sq().is_finite();
+                    }
+                    complete = complete && mask == 31 && m.indices.len() == m.colors.len() * 3 && m.colors.len() == m.mats.len();
+                    built += 1;
+                }
+            }
+        }
+    }
+    rep.check("v.variants", complete, "body and wheel bones on every variant", &format!("{} meshes", built));
+
     // 2. All 7 vehicle styles appear among parked cars across the default seeds.
     let mut counts = [0u32; ALL_STYLES];
     for i in 0..SEEDS.len() {

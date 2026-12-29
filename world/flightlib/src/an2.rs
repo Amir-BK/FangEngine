@@ -9,7 +9,7 @@
 //   disc   1 bone: the fast-propeller stand-in, a full ring (grey blades, yellow tips) that is the same at every angle, so the spin
 //          does not show; drawn blended (DISC_ALPHA) after everything opaque, see An2::disc_part
 //   low    the whole plane as one bone in under 400 triangles, for the distance
-// Livery: white upper fuselage, a blue cheat line, grey belly, blue rudder, wing tips and cowl lip in silver-grey, black and yellow
+// Livery: canvas upper fuselage, a blue cheat line, grey belly, matching rudder, wing tips and cowl lip, black and yellow
 // propeller. No registration or airline mark.
 
 use fang::color::Color;
@@ -18,11 +18,6 @@ use fang::render::Renderer;
 use fang::skin::SkinMesh;
 
 use crate::geom::*;
-
-// Matching worldlib::mats values while keeping flightlib isolated from worldlib.
-const MAT_PLAIN: u8 = 0;
-const MAT_GLASS: u8 = 8;
-const MAT_ENAMEL: u8 = 17;
 
 pub const BONE_BODY: usize = 0;
 pub const BONE_RUDDER: usize = 1;
@@ -42,24 +37,24 @@ pub const MAX_FLAP_DEFLECTION: f32 = 0.6;
 // Above this engine speed (rpm) the blades are replaced by the disc.
 pub const DISC_RPM: f32 = 1000.0;
 // How much of the disc's own colour is blended over what is behind it (0..255).
-pub const DISC_ALPHA: u8 = 42;
+pub const DISC_ALPHA: u8 = 70;
 
-const WHITE: Color = Color { r: 204, g: 204, b: 196 };
-const BLUE: Color = Color { r: 44, g: 72, b: 108 };
-const BELLY: Color = Color { r: 122, g: 128, b: 134 };
-const SILVER: Color = Color { r: 162, g: 166, b: 170 };
-const WING_TOP: Color = Color { r: 196, g: 198, b: 190 };
-const WING_UNDER: Color = Color { r: 130, g: 136, b: 142 };
-const DARK: Color = Color { r: 40, g: 44, b: 50 };
-const STRUT: Color = Color { r: 64, g: 70, b: 78 };
-const GLASS: Color = Color { r: 34, g: 48, b: 64 };
-const WINDSHIELD: Color = Color { r: 64, g: 84, b: 102 };
-const TYRE: Color = Color { r: 24, g: 24, b: 26 };
-const HUB: Color = Color { r: 146, g: 148, b: 154 };
-const YELLOW: Color = Color { r: 192, g: 158, b: 48 };
-const BLADE: Color = Color { r: 28, g: 28, b: 32 };
-const COWL: Color = Color { r: 62, g: 68, b: 78 };
-const METAL: Color = Color { r: 98, g: 102, b: 108 };
+const WHITE: Color = Color { r: 221, g: 212, b: 188 };
+const BLUE: Color = Color { r: 71, g: 117, b: 148 };
+const BELLY: Color = Color { r: 156, g: 151, b: 137 };
+const SILVER: Color = Color { r: 181, g: 178, b: 161 };
+const WING_TOP: Color = Color { r: 213, g: 202, b: 177 };
+const WING_UNDER: Color = Color { r: 152, g: 147, b: 135 };
+const DARK: Color = Color { r: 44, g: 48, b: 54 };
+const STRUT: Color = Color { r: 70, g: 76, b: 84 };
+pub(crate) const GLASS: Color = Color { r: 52, g: 65, b: 70 };
+pub(crate) const WINDSHIELD: Color = Color { r: 89, g: 110, b: 119 };
+const TYRE: Color = Color { r: 26, g: 26, b: 28 };
+const HUB: Color = Color { r: 176, g: 178, b: 184 };
+const YELLOW: Color = Color { r: 226, g: 190, b: 40 };
+const BLADE: Color = Color { r: 30, g: 30, b: 34 };
+const COWL: Color = Color { r: 99, g: 108, b: 107 };
+const METAL: Color = Color { r: 110, g: 114, b: 120 };
 
 // What the pilot has moved: the deflections of the surfaces as the model shows them (-1..1, flaps 0..1), as Plane::surfaces() gives.
 #[derive(Clone, Copy)]
@@ -174,17 +169,9 @@ impl M {
         }
     }
 
-    pub(crate) fn tri_out(&mut self, a: Vec3, b: Vec3, c: Vec3, out: Vec3, col: Color) {
-        self.tri(a, b, c, out, col);
-    }
-
-    fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, out: Vec3, col: Color) {
+    pub(crate) fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, out: Vec3, col: Color) {
         self.tri(a, b, c, out, col);
         self.tri(a, c, d, out, col);
-    }
-
-    pub(crate) fn quad_out(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, out: Vec3, col: Color) {
-        self.quad(a, b, c, d, out, col);
     }
 
     // A tube through consecutive rings of equal length (a convex section): quad k of each segment gets cols[k]; the ends are capped
@@ -340,15 +327,35 @@ pub(crate) fn fus_ring(s: &[f32; 5]) -> Vec<Vec3> {
 
 fn fuselage(m: &mut M) {
     m.part(BONE_BODY, Vec3::ZERO);
-    m.m.mat = MAT_ENAMEL;
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     for i in 0..FUS.len() {
         rings.push(fus_ring(&FUS[i]));
     }
     let cols = [WHITE, WHITE, WHITE, BLUE, BELLY, BELLY, BELLY, BELLY, BELLY, BLUE, WHITE, WHITE];
     m.loft(&rings, &cols, Some(DARK), Some(WHITE));
-    // the cabin windows: reflective aircraft glass panes standing a hand off the wall
-    m.m.mat = MAT_GLASS;
+    // Cargo door aft of the windows. Follow the changing section instead of
+    // floating a straight panel out over the taper of the tail.
+    for side in [-1.0f32, 1.0] {
+        let skin = |z: f32, y: f32, d: f32| Vec3::new(side * (fus_at(z).0 + d), y, z);
+        let out = Vec3::new(side, 0.0, 0.0);
+        for (a, z) in [(2.19, 2.8), (2.8, 3.22)] {
+            for h in [-0.56, 0.57] {
+                m.rod(skin(a, h, 0.012), skin(z, h, 0.012), 0.032, 0.028, STRUT);
+            }
+        }
+        for z in [2.19, 3.22] {
+            m.rod(skin(z, -0.56, 0.012), skin(z, 0.57, 0.012), 0.03, 0.03, STRUT);
+        }
+        m.rod(skin(2.29, 0.11, 0.04), skin(2.51, 0.11, 0.04), 0.05, 0.055, DARK);
+        for z in [2.34, 2.95] {
+            m.rod(skin(z, -0.49, 0.0), skin(z, -1.08, 0.15), 0.035, 0.035, STRUT);
+        }
+        m.rod(skin(2.34, -1.08, 0.15), skin(2.95, -1.08, 0.15), 0.06, 0.09, STRUT);
+        // Exhaust streak below the cockpit and a replacement sheet on the rear fuselage.
+        m.quad(skin(-3.68, -0.4, 0.016), skin(-3.68, -0.64, 0.016), skin(-2.44, -0.66, 0.016), skin(-2.61, -0.58, 0.016), out, Color::rgb(110, 100, 87));
+        m.quad(skin(3.38, 0.26, 0.012), skin(3.41, -0.34, 0.012), skin(4.06, -0.28, 0.012), skin(4.02, 0.29, 0.012), out, Color::rgb(180, 164, 128));
+    }
+    // the cabin windows: two rows of rounded panes standing a hand off the wall
     for side in 0..2 {
         let sg = if side == 0 { -1.0 } else { 1.0 };
         let zs = [-1.35, -0.7, -0.05, 0.6, 1.25, 1.9];
@@ -356,14 +363,13 @@ fn fuselage(m: &mut M) {
             let z = zs[w];
             let (hw, bot, top) = fus_at(z);
             let cy = bot + 0.69 * (top - bot);
-            let x = sg * (hw + 0.04);
-            window(m, x, cy, z, 0.2, 0.17, sg);
+            let x = sg * (hw + 0.028);
+            window(m, x, cy, z, 0.21, 0.21, sg);
         }
         // two small panes for the cockpit's side glass
         let (hw, bot, top) = fus_at(-3.15);
         window(m, sg * (hw + 0.04), bot + 0.69 * (top - bot), -3.15, 0.24, 0.2, sg);
     }
-    m.m.mat = MAT_ENAMEL;
 }
 
 // an eight-sided pane in the plane x = const, facing sg along X
@@ -375,41 +381,52 @@ fn window(m: &mut M, x: f32, cy: f32, cz: f32, hz: f32, hy: f32, sg: f32) {
     }
     let c = Vec3::new(x, cy, cz);
     for k in 0..8 {
-        m.tri(c, ring[k], ring[(k + 1) % 8], Vec3::new(sg, 0.0, 0.0), GLASS);
+        let out = Vec3::new(sg, 0.0, 0.0);
+        let a = ring[k];
+        let b = ring[(k + 1) % 8];
+        let rim = |v: Vec3| c + (v - c) * 1.17 - out * 0.018;
+        m.quad(a, b, rim(b), rim(a), out, STRUT);
+        m.tri(c, a, b, out, if k < 4 { GLASS } else { GLASS.scaled(1.24) });
     }
 }
 
-// the glazed, stepped An-2 cockpit greenhouse with structural mullions and painted roof cap
+// the glazed, bulged cockpit: a roof of glass that rises from the nose of the cabin and sinks back into it
 fn canopy(m: &mut M) {
+    // z, base half width, top half width, base y, top y
     let st = [[-4.0, 0.55, 0.32, 0.9, 0.95], [-3.55, 0.76, 0.5, 0.98, 1.45], [-2.0, 0.86, 0.58, 1.06, 1.52], [-1.3, 0.90, 0.6, 1.1, 1.3]];
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     for i in 0..st.len() {
         let s = st[i];
         rings.push(vec![Vec3::new(-s[1], s[3], s[0]), Vec3::new(-s[2], s[4], s[0]), Vec3::new(s[2], s[4], s[0]), Vec3::new(s[1], s[3], s[0])]);
     }
-    m.m.mat = MAT_GLASS;
+    // Split windscreen, brow and side pillars of the raised cockpit.
+    for k in 0..3 {
+        let a = &rings[k];
+        let b = &rings[k + 1];
+        for j in 0..4 {
+            m.rod(a[j], b[j], 0.058, 0.058, WHITE);
+        }
+        for j in 0..3 {
+            m.rod(a[j], a[j + 1], 0.06, 0.06, WHITE);
+        }
+        if k == 1 {
+            for j in [0, 2] {
+                m.rod((a[j] + b[j]) * 0.5, (a[j + 1] + b[j + 1]) * 0.5, 0.052, 0.052, WHITE);
+            }
+        }
+    }
+    m.rod(Vec3::new(0.0, 0.96, -4.0), Vec3::new(0.0, 1.46, -3.55), 0.05, 0.05, WHITE);
     let cols = [GLASS, WINDSHIELD, GLASS, WHITE];
     m.loft(&rings, &cols, Some(WINDSHIELD), Some(WHITE));
-    // structural mullions & painted roof cap
-    m.m.mat = MAT_PLAIN;
-    m.rod(Vec3::new(0.0, 0.95, -4.0), Vec3::new(0.0, 1.45, -3.55), 0.045, 0.045, DARK);
-    for sign in [-1.0f32, 1.0] {
-        m.rod(Vec3::new(sign * 0.55, 0.90, -4.0), Vec3::new(sign * 0.50, 1.45, -3.55), 0.04, 0.04, DARK);
-        m.rod(Vec3::new(sign * 0.50, 1.45, -3.55), Vec3::new(sign * 0.58, 1.52, -2.0), 0.04, 0.04, DARK);
-        m.rod(Vec3::new(sign * 0.76, 0.98, -3.55), Vec3::new(sign * 0.50, 1.45, -3.55), 0.04, 0.04, DARK);
-        m.rod(Vec3::new(sign * 0.86, 1.06, -2.0), Vec3::new(sign * 0.58, 1.52, -2.0), 0.04, 0.04, DARK);
-    }
-    m.m.mat = MAT_ENAMEL;
-    m.quad(Vec3::new(-0.48, 1.47, -3.50), Vec3::new(0.48, 1.47, -3.50), Vec3::new(0.56, 1.54, -2.02), Vec3::new(-0.56, 1.54, -2.02), Vec3::new(0.0, 1.0, 0.0), WHITE);
 }
 
-// the engine: 16-sided smooth cowl, rounded radial lip, 9 cylinder heads, crankcase, lower flaps & twin exhaust pipes
+// the engine: the cowl, the open front with its nine cylinder heads and the dark inside, the exhaust collector
 fn engine(m: &mut M) {
     m.part(BONE_BODY, Vec3::ZERO);
     let cy = 0.25;
+    // z, radius
     let st = [[-4.45, 0.74], [-4.7, 0.84], [-5.05, 0.87], [-5.3, 0.84]];
-    let sides = 16;
-    m.m.mat = MAT_ENAMEL;
+    let sides = 12;
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     for i in 0..st.len() {
         let mut r: Vec<Vec3> = Vec::new();
@@ -419,11 +436,11 @@ fn engine(m: &mut M) {
         }
         rings.push(r);
     }
-    let cols = [COWL; 16];
+    let cols = [COWL; 12];
     m.loft(&rings, &cols, None, None);
-    // smooth rounded radial lip around the front
+    // the lip, a lighter ring around the front
     let mut lip: Vec<Vec<Vec3>> = Vec::new();
-    let zr = [[-5.3, 0.84], [-5.37, 0.79], [-5.37, 0.66]];
+    let zr = [[-5.3, 0.84], [-5.34, 0.8], [-5.36, 0.66]];
     for i in 0..zr.len() {
         let mut r: Vec<Vec3> = Vec::new();
         for k in 0..sides {
@@ -432,14 +449,20 @@ fn engine(m: &mut M) {
         }
         lip.push(r);
     }
-    let lc = [SILVER; 16];
+    // Return the lip to the dark backplate. Without this inner wall the sky
+    // can show through the cowling at an oblique angle.
+    let lc = [BLUE; 12];
     m.loft(&lip, &lc, None, None);
-    // dark cowl interior, 9 cylinder heads and pushrod tubes
-    m.m.mat = MAT_PLAIN;
+    // the dark inside of the cowl and the cylinder heads on it
     let mut inner: Vec<Vec3> = Vec::new();
     for k in 0..sides {
         let a = (k as f32) * 2.0 * PI / (sides as f32);
         inner.push(Vec3::new(0.66 * cos(a), cy + 0.66 * sin(a), -5.0));
+    }
+    for k in 0..sides {
+        let j = (k + 1) % sides;
+        let inward = Vec3::new(0.0, cy, -5.0) - inner[k];
+        m.quad(lip[2][k], lip[2][j], inner[j], inner[k], inward, STRUT);
     }
     let c = Vec3::new(0.0, cy, -5.0);
     for k in 0..sides {
@@ -447,26 +470,26 @@ fn engine(m: &mut M) {
     }
     for k in 0..9 {
         let a = (k as f32) * 2.0 * PI / 9.0;
-        let dir = Vec3::new(cos(a), sin(a), 0.0);
-        m.cuboid(Vec3::new(0.46 * dir.x, cy + 0.46 * dir.y, -5.08), 0.09, 0.09, 0.09, METAL);
-        m.rod(Vec3::new(0.18 * dir.x, cy + 0.18 * dir.y, -5.12), Vec3::new(0.44 * dir.x, cy + 0.44 * dir.y, -5.12), 0.025, 0.025, DARK);
+        m.cuboid(Vec3::new(0.46 * cos(a), cy + 0.46 * sin(a), -5.08), 0.09, 0.09, 0.09, METAL);
+        let ray = |r: f32, z: f32| Vec3::new(r * cos(a), cy + r * sin(a), z);
+        m.rod(ray(0.16, -5.22), ray(0.48, -5.18), 0.068, 0.076, SILVER);
+        m.rod(ray(0.47, -5.12), ray(0.65, -5.12), 0.23, 0.16, STRUT);
     }
-    // lower twin exhaust collector pipes
-    for sign in [-1.0f32, 1.0] {
-        m.rod(Vec3::new(sign * 0.56, cy - 0.58, -4.60), Vec3::new(sign * 0.72, cy - 0.70, -4.18), 0.09, 0.09, DARK);
-    }
+    // Curved exhaust collector runs back from the lower cowl.
+    m.rod(Vec3::new(-0.43, -0.32, -4.66), Vec3::new(-0.68, -0.53, -4.23), 0.155, 0.155, STRUT);
+    m.rod(Vec3::new(-0.68, -0.53, -4.23), Vec3::new(-0.82, -0.55, -3.63), 0.155, 0.155, DARK);
     // the gear housing in the middle
     let mut hubr: Vec<Vec<Vec3>> = Vec::new();
     for zz in 0..2 {
         let z = if zz == 0 { -5.0 } else { -5.34 };
         let mut r: Vec<Vec3> = Vec::new();
-        for k in 0..12 {
-            let a = (k as f32) * 2.0 * PI / 12.0;
+        for k in 0..8 {
+            let a = (k as f32) * PI / 4.0;
             r.push(Vec3::new(0.2 * cos(a), cy + 0.2 * sin(a), z));
         }
         hubr.push(r);
     }
-    let hc = [METAL; 12];
+    let hc = [METAL; 8];
     m.loft(&hubr, &hc, None, Some(METAL));
 }
 
@@ -557,15 +580,26 @@ const LO_C: f32 = 2.0;
 const HINGE: f32 = 0.8;
 
 fn wings(m: &mut M) {
+    // Rib tapes and patches lie on the actual flat spans of the airfoil, clear of the hinges.
+    for (y, z, chord, ribs) in [(UP_Y, UP_Z, UP_C, 9), (LO_Y, LO_Z, LO_C, 7)] {
+        for side in [-1.0f32, 1.0] {
+            let at = |x, t| sec_pt(x * side, y, z, chord, t, true) + Vec3::new(0.0, 0.009, 0.0);
+            let up = Vec3::new(0.0, 1.0, 0.0);
+            for i in 1..=ribs {
+                let x = 0.86 * i as f32;
+                for (a, b) in [(0.1, 0.3), (0.3, 0.79)] {
+                    m.quad(at(x, a), at(x + 0.035, a), at(x + 0.035, b), at(x, b), up, Color::rgb(184, 173, 150));
+                }
+            }
+            let x = if side > 0.0 { 4.38 } else { 2.65 };
+            m.quad(at(x, 0.36), at(x + 0.67, 0.33), at(x + 0.73, 0.68), at(x, 0.71), up, Color::rgb(194, 178, 144));
+        }
+    }
     // upper wing: main part over the whole span in three pieces (blue tips), the fixed aft part in the middle, the ailerons
     m.part(BONE_BODY, Vec3::ZERO);
-    m.m.mat = MAT_ENAMEL;
     wing_main(m, -8.1, 8.1, UP_Y, UP_Z, UP_C, HINGE, WING_TOP, WING_UNDER, 0);
     wing_main(m, -8.75, -8.1, UP_Y, UP_Z, UP_C, HINGE, BLUE, BLUE, -1);
     wing_main(m, 8.1, 8.75, UP_Y, UP_Z, UP_C, HINGE, BLUE, BLUE, 1);
-    // wingtip navigation lights (port red, starboard green)
-    m.cuboid(Vec3::new(-9.12, UP_Y + 0.04, UP_Z + 0.35), 0.05, 0.05, 0.09, Color { r: 176, g: 38, b: 36 });
-    m.cuboid(Vec3::new(9.12, UP_Y + 0.04, UP_Z + 0.35), 0.05, 0.05, 0.09, Color { r: 42, g: 138, b: 68 });
     wing_aft(m, -4.4, 4.4, UP_Y, UP_Z, UP_C, HINGE, WING_TOP, WING_UNDER);
     wing_aft(m, -9.1, -8.7, UP_Y, UP_Z, UP_C, HINGE, BLUE, BLUE);
     wing_aft(m, 8.7, 9.1, UP_Y, UP_Z, UP_C, HINGE, BLUE, BLUE);
@@ -590,7 +624,6 @@ fn wings(m: &mut M) {
 
 fn struts(m: &mut M) {
     m.part(BONE_BODY, Vec3::ZERO);
-    m.m.mat = MAT_PLAIN;
     let up_f = UP_Y - 0.05;
     let lo_t = LO_Y + 0.05;
     for side in 0..2 {
@@ -614,7 +647,6 @@ fn struts(m: &mut M) {
 fn tail(m: &mut M) {
     // tailplane: the fixed front part and two elevators, braced from below
     m.part(BONE_BODY, Vec3::ZERO);
-    m.m.mat = MAT_ENAMEL;
     let y = 0.45;
     let z_le = 4.9;
     let c = 1.4;
@@ -634,7 +666,7 @@ fn tail(m: &mut M) {
     }
     // the fin, with a long fillet forward onto the fuselage, and the rudder
     let fin = [(0.95, 2.7), (2.7, 5.25), (2.7, 5.78), (0.5, 5.55), (0.4, 4.0)];
-    m.plate(&fin, -0.05, 0.05, WHITE, WHITE);
+    m.plate(&fin, -0.05, 0.05, WHITE, BLUE);
     m.part(BONE_RUDDER, pivot(BONE_RUDDER));
     let rud = [(0.5, 5.55), (2.7, 5.78), (2.65, 6.45), (0.38, 6.62)];
     m.plate(&rud, -0.045, 0.045, BLUE, BLUE);
@@ -643,13 +675,14 @@ fn tail(m: &mut M) {
 
 fn gear(m: &mut M) {
     m.part(BONE_BODY, Vec3::ZERO);
-    m.m.mat = MAT_PLAIN;
     for side in 0..2 {
         let s = if side == 0 { -1.0 } else { 1.0 };
         let axle = Vec3::new(s * 1.75, -1.65, MAIN_LEFT.z);
         m.rod(Vec3::new(s * 0.62, -0.95, -0.95), axle + Vec3::new(s * 0.05, 0.05, 0.0), 0.12, 0.18, STRUT);
         m.rod(Vec3::new(s * 0.62, -0.95, -0.1), axle + Vec3::new(s * 0.05, 0.05, 0.0), 0.08, 0.12, STRUT);
         m.rod(Vec3::new(s * 0.2, -0.98, -0.5), Vec3::new(s * 0.2, -0.98, -0.5) + Vec3::new(s * 1.5, -0.5, 0.0), 0.05, 0.06, STRUT);
+        m.rod(axle, Vec3::new(s * 0.85, -0.48, -1.49), 0.085, 0.085, SILVER);
+        m.wheel(Vec3::new(s * 1.78, -1.65, MAIN_LEFT.z), 0.23, 0.165, 10, STRUT, METAL);
         m.wheel(Vec3::new(s * 1.78, -1.65, MAIN_LEFT.z), MAIN_WHEEL_RADIUS, 0.14, 12, TYRE, HUB);
     }
     // the tail wheel on its leaf
@@ -697,21 +730,20 @@ pub fn spinner_mesh() -> SkinMesh {
     m.m
 }
 
-// a smooth 12-sided tapered cone from the hub forward (the part of the propeller mesh must be set)
+// a cone from the hub forward (the part of the propeller mesh must be set)
 fn spinner(m: &mut M) {
     let o = PROP_HUB;
-    m.m.mat = MAT_ENAMEL;
     let mut rr: Vec<Vec<Vec3>> = Vec::new();
-    let st = [[0.0f32, 0.3], [-0.18, 0.27], [-0.34, 0.16], [-0.44, 0.0]];
-    for i in 0..4 {
+    let st = [[0.0f32, 0.3], [-0.2, 0.26], [-0.4, 0.0]];
+    for i in 0..3 {
         let mut r: Vec<Vec3> = Vec::new();
-        for k in 0..12 {
-            let a = (k as f32) * 2.0 * PI / 12.0;
+        for k in 0..8 {
+            let a = (k as f32) * PI / 4.0;
             r.push(o + Vec3::new(st[i][1] * cos(a), st[i][1] * sin(a), st[i][0]));
         }
         rr.push(r);
     }
-    let sc = [BLUE; 12];
+    let sc = [BLUE; 8];
     m.loft(&rr, &sc, Some(BLUE), None);
 }
 
@@ -766,7 +798,7 @@ fn low_mesh() -> SkinMesh {
         }
         cr.push(r);
     }
-    let cc = [COWL; 8];
+    let cc = [BLUE; 8];
     m.loft(&cr, &cc, Some(COWL), Some(DARK));
     // wings as plain slabs
     m.cuboid(Vec3::new(0.0, UP_Y + 0.05, UP_Z + 1.2), 9.1, 0.1, 1.2, WING_TOP);
@@ -774,7 +806,7 @@ fn low_mesh() -> SkinMesh {
     // tail
     m.cuboid(Vec3::new(0.0, 0.5, 5.6), 2.8, 0.06, 0.7, WHITE);
     let fin = [(0.4, 3.2), (2.7, 5.3), (2.7, 6.45), (0.4, 6.6)];
-    m.plate(&fin, -0.05, 0.05, WHITE, WHITE);
+    m.plate(&fin, -0.05, 0.05, WHITE, BLUE);
     // struts as flat ribbons, gear as two stubs and two boxes
     for side in 0..2 {
         let s = if side == 0 { -1.0 } else { 1.0 };
@@ -814,6 +846,18 @@ impl An2 {
         tail(&mut m);
         gear(&mut m);
         An2 { body: m.m, prop: prop_mesh(), spinner: spinner_mesh(), disc: disc_mesh(), low: low_mesh() }
+    }
+
+    // The same enamel on the tips, spinner (both propeller speeds) and far tail.
+    pub fn trim(&mut self, colour: Color) {
+        for mesh in [&mut self.body, &mut self.prop, &mut self.spinner, &mut self.low] {
+            for i in 0..mesh.colors.len() {
+                let c = mesh.colors[i];
+                if c.r == BLUE.r && c.g == BLUE.g && c.b == BLUE.b {
+                    mesh.colors[i] = colour;
+                }
+            }
+        }
     }
 
     // triangles of the detailed plane with the blades, of the detailed plane with the spinner and the disc instead, and of the

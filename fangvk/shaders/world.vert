@@ -41,5 +41,16 @@ void main() {
 #endif
     v_normal = in_normal;
     v_color = in_color.rgb;
+#ifdef LOOK
+    // Helicopter surfaces (helidraw::surfaces). Carry the constant RGB565
+    // paint with the flat material and interpolate the local coordinates.
+    int skin = int(in_normal4.w * 127.0 + 0.5);
+    if (skin == 89 || skin == 90) {
+        ivec4 bytes = ivec4(in_color * 255.0 + 0.5);
+        int xyz = bytes.r + (bytes.g << 8);
+        v_mat = float(skin + ((bytes.b + (bytes.a << 8)) << 7));
+        v_color = vec3(xyz & 63, (xyz >> 6) & 31, xyz >> 11);
+    }
+#endif
     v_rel = world - pc.cam_fog_end.xyz;
 }
