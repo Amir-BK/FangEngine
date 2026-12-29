@@ -710,6 +710,34 @@ fn ring(g: &Game, batch: &Batch) -> (u32, u32, u32) {
     (turned, holes, inside)
 }
 
+// Without the sights one looks as far up as with them, and a shot goes where the cross-hair is there too.
+fn high(c: &mut Check) {
+    let mut g = fresh(weapon::PISTOL);
+    for &(buttons, how) in [(0u8, "from the hip"), (BUTTON_RIGHT, "over the shoulder")].iter() {
+        for &tilt in [-0.6f32, -0.8, -0.95, -1.1, -1.235].iter() {
+            arm(&mut g, weapon::PISTOL);
+            g.boom.tilt = LEVEL_TILT;
+            hold(&mut g, 60, 0, buttons);
+            for _f in 0..60 {
+                let dy = ((tilt - g.boom.tilt) / MOUSE_SENS).max(-40.0) as i32;
+                moved(&mut g, 0, dy, 0, buttons);
+            }
+            // somebody in the air there, the cross-hair on the chest
+            let l = look(&g);
+            let at = [g.cam.x + l[0] * 420.0, g.cam.y + l[1] * 420.0, g.cam.alt + l[2] * 420.0 - 36.0];
+            let yaw = g.cam.yaw;
+            survival_mut(&mut g).foes.spawn(foe::WALKER, at[0], at[1], at[2], yaw + PI, Mind::Idle, false);
+            survival_mut(&mut g).fight.rng = Rng::new(5);
+            hold(&mut g, 1, 0, buttons | BUTTON_LEFT);
+            let hit = seen(&g, EventKind::Shot) == 1 && seen(&g, EventKind::Hit) > 0;
+            let off = ((g.cam.x - g.ch.x) * (g.cam.x - g.ch.x) + (g.cam.y - g.ch.y) * (g.cam.y - g.ch.y)).sqrt();
+            println!("      {} at tilt {:.2}: pitch {:.2}, the camera {:.0} away and {:.0} up", how, g.boom.tilt, g.cam.pitch, off, g.cam.alt - g.ch.z);
+            c.line(!up(&g) && (g.cam.pitch + 0.1853 + tilt).abs() < 0.12, &format!("{} one looks up as far as down the sights (tilt {:.2})", how, tilt));
+            c.line(hit, &format!("{} the shot hits what the cross-hair is on up there (tilt {:.2})", how, tilt));
+        }
+    }
+}
+
 // Down the sights one looks up and down; the way in and out has no jump.
 fn way(c: &mut Check) {
     let mut g = fresh(weapon::PISTOL);
@@ -728,7 +756,7 @@ fn way(c: &mut Check) {
         moved(&mut g, 0, -60, 0, 0);
     }
     hold(&mut g, 1, 0, BUTTON_RIGHT);
-    let mut steps = (0.0f64, 0.0f32);
+    let (mut steps, was) = ((0.0f64, 0.0f32), g.cam.pitch);
     for _f in 0..30 {
         let (p, a) = ([g.cam.x, g.cam.y, g.cam.alt], look(&g));
         moved(&mut g, 0, -1, 0, 0);
@@ -737,8 +765,8 @@ fn way(c: &mut Check) {
         let cosine = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).min(1.0) as f32;
         steps = (steps.0.max(d), steps.1.max(atan2((1.0 - cosine * cosine).max(0.0).sqrt(), cosine)));
     }
-    println!("      lowered while looking up: at most {:.1} units and {:.3} radians a frame, tilt {:.3}", steps.0, steps.1, g.boom.tilt);
-    c.line(steps.0 < 22.0 && steps.1 < 0.14 && g.boom.tilt >= worldlib::character::TILT_MIN, "lowering them does not jump, and the tilt is back within the boom's limits");
+    println!("      lowered while looking up: at most {:.1} units and {:.3} radians a frame, pitch {:.3} to {:.3}", steps.0, steps.1, was, g.cam.pitch);
+    c.line(steps.0 < 22.0 && steps.1 < 0.14 && (g.cam.pitch - was).abs() < 0.1, "lowering them does not jump, and one still looks as far up");
     // in and out from level, with something near on the cross-hair
     for &tilt in [LEVEL_TILT, 0.3, -0.35].iter() {
         let mut g = fresh(weapon::PISTOL);
@@ -879,12 +907,12 @@ fn walls(c: &mut Check) {
                     }
                     g.ch.place(x, y, 0.0);
                     g.ch.z = feet;
-                    for m in 0..48 {
+                    for m in 0..64 {
                         let (turn, tilt, share) = (m % 16, m / 16, [1.0f32, 0.75, 0.5][(m % 3) as usize]);
                         let mut boom = Boom::new(PI * (turn as f32) / 8.0);
                         boom.shoulder = true;
                         boom.zoom = 1.0;
-                        boom.look(0.0, [LEVEL_TILT, 0.5, -0.45][tilt as usize]);
+                        boom.look(0.0, [LEVEL_TILT, 0.5, -0.45, -1.1][tilt as usize]);
                         boom.raise = true;
                         boom.sights = share;
                         let v = boom.update(&g.world, &g.ch, 0.0, true, 0.0, true, &mut obs);
@@ -924,6 +952,7 @@ pub fn run(c: &mut Check) {
     steadiness(c);
     views(c);
     way(c);
+    high(c);
     drawn(c);
     fitted_sights(c);
     walls(c);

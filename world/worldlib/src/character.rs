@@ -1504,11 +1504,14 @@ const KICK_HOME: f32 = 5.0;
 // The mouse tilts the boom: the camera's angle above the pivot's height (0 = level with it, up positive) is the default one (the
 // atan of BOOM_UP over BOOM_BACK, 0.1853) plus `tilt`, kept between these limits so that the camera neither goes below the figure's
 // feet nor over the top. `tilt` is 0 until the mouse moves, and while it is 0 nothing below differs from the keyboard-only camera.
+// One may look up farther than that, as far as down the sights: the boom then stays at its lowest and the view alone goes on up, while
+// the camera closes in, so that the cross-hair's ray still passes near enough to the shooter for a shot to start on it (weapon::AIM_FROM_REACH).
 const TILT_ANGLE_MIN: f32 = -0.3;
 const TILT_ANGLE_MAX: f32 = 1.45;
 const TILT_DEFAULT_ANGLE: f32 = 0.1853;
-pub const TILT_MIN: f32 = TILT_ANGLE_MIN - TILT_DEFAULT_ANGLE;
+pub const TILT_MIN: f32 = -SIGHT_UP - TILT_DEFAULT_ANGLE;
 pub const TILT_MAX: f32 = TILT_ANGLE_MAX - TILT_DEFAULT_ANGLE;
+const LOOK_NEAR: f32 = 40.0; // the boom's length when one looks up as far as one can (and a dive's part on top)
 
 const WATER_PIVOT: f64 = 26.0; // over the swell's highest crest and WAVE_GAP
 const WAVE_GAP: f64 = 6.0; // kept between the camera and the highest the swell can stand where it is
@@ -1648,8 +1651,8 @@ impl Boom {
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
     pub fn look(&mut self, dyaw: f32, dtilt: f32) {
         self.yaw = wrap_angle(self.yaw + dyaw);
-        let (low, high) = if self.sights > 0.0 || self.raise { (-SIGHT_UP - TILT_DEFAULT_ANGLE, SIGHT_DOWN - TILT_DEFAULT_ANGLE) } else { (TILT_MIN, TILT_MAX) };
-        self.tilt = clampf(self.tilt + dtilt, low, high);
+        let high = if self.sights > 0.0 || self.raise { SIGHT_DOWN - TILT_DEFAULT_ANGLE } else { TILT_MAX };
+        self.tilt = clampf(self.tilt + dtilt, TILT_MIN, high);
     }
 
     // Where the eye of somebody who looks down sights is, kept off walls as the boom's pivot is.
@@ -1805,10 +1808,16 @@ impl Boom {
         // the camera's heading and tilt: with freelook not the figure's
         let yaw = if self.free_yaw != 0.0 { wrap_angle(self.yaw + self.free_yaw) } else { self.yaw };
         let tilt = self.tilt + self.free_tilt;
+        let mut beyond = 0.0f32; // how much farther up one looks than the boom goes down
         let (back, up) = if tilt != 0.0 {
             // the same boom length, swung up or down around the pivot
-            let len = (back * back + up * up).sqrt();
-            let a = clampf(atan2(up, back) + tilt, TILT_ANGLE_MIN, TILT_ANGLE_MAX);
+            let mut len = (back * back + up * up).sqrt();
+            let want = atan2(up, back) + tilt;
+            let a = clampf(want, TILT_ANGLE_MIN, TILT_ANGLE_MAX);
+            if want < TILT_ANGLE_MIN {
+                beyond = TILT_ANGLE_MIN - want;
+                len += (len.min(LOOK_NEAR + self.air) - len) * (beyond / (SIGHT_UP + TILT_ANGLE_MIN)).min(1.0);
+            }
             (len * cos(a), len * sin(a))
         } else {
             (back, up)
@@ -1977,6 +1986,7 @@ impl Boom {
                 pitch = atan2((pa - ca) as f32, ((dx * dx + dy * dy) as f32).sqrt().max(1.0));
             }
         }
+        pitch += beyond;
         let (mut x, mut y, mut yaw) = (x, y, yaw);
         if !world.houses {
             self.close = false; // (nothing else sets it there)
