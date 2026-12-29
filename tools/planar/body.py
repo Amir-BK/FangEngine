@@ -427,7 +427,8 @@ def beard(kind,V,hs):
     return F
 COL=dict(brow=(58,44,36),whisker=(70,52,42),shaved=(138,106,86),tee=(118,120,112),skin=(192,148,120),hand=(184,140,112),beard=(128,98,82),lip=(164,112,95),white=(192,186,174),iris=(84,64,48),pupil=(26,22,22),lash=(58,42,36),hair=(74,57,47),
  under=(168,164,152),vest=(104,90,66),vesttrim=(74,63,47),pack=(92,96,72),packtrim=(70,58,42),strap=(58,50,42),roll=(120,108,84),metal=(120,112,96),hat=(74,80,62),hattrim=(52,54,48),sock=(120,116,106),
- top=(66,74,56),trim=(52,58,45),lining=(52,50,44),shirt=(142,138,132),jeans=(70,84,102),boot=(92,68,54),sole=(56,48,42),lace=(60,48,40),dark=(34,30,30),wound=(112,34,28),teeth=(196,188,158),torn=(160,120,100))
+ top=(66,74,56),trim=(52,58,45),lining=(52,50,44),shirt=(142,138,132),jeans=(70,84,102),boot=(92,68,54),sole=(56,48,42),lace=(60,48,40),dark=(34,30,30),wound=(112,34,28),teeth=(196,188,158),torn=(160,120,100),
+ opt_hat=(112,78,66),opt_hattrim=(78,56,48),opt_pack=(96,98,74),opt_strap=(60,52,44),opt_vest=(112,100,74),opt_vesttrim=(78,66,50),opt_face=(74,78,68),opt_glass=(32,34,38),opt_hair=(78,62,48),opt_metal=(142,136,120))
 SMOOTH,LIMIT,LIFT=.6,.35,.35   # planar.rs has the same; LIFT: how much the planes of a face that lean down are turned up to the light
 def only(F,tag):
     G=Fig(F.hs); G.f=[f for f,t in zip(F.f,F.t) if t==tag]; G.t=[tag]*len(G.f); return G
@@ -470,7 +471,8 @@ def show(F,name,soft=True):
     for i,im in enumerate(bust): o.paste(im.resize((440,440)),(i*440,760))
     o.save('../../build/shape/%s.png'%name)
     bust[1].save('../../build/shape/%s-bust.png'%name)
-MATS=['skin','hand','beard','lip','white','iris','pupil','lash','hair','top','tee','jeans','boot','sole','lace','dark','brow','whisker','shaved','under','trim','vest','vesttrim','pack','packtrim','strap','roll','metal','hat','hattrim','sock']
+MATS=['skin','hand','beard','lip','white','iris','pupil','lash','hair','top','tee','jeans','boot','sole','lace','dark','brow','whisker','shaved','under','trim','vest','vesttrim','pack','packtrim','strap','roll','metal','hat','hattrim','sock',
+      'opt_hat','opt_hattrim','opt_pack','opt_strap','opt_vest','opt_vesttrim','opt_face','opt_glass','opt_hair','opt_metal']
 def table(F,name):
     """points: 0.01 cm from the feet, two bones, the second's share, blood, dirt; faces: 3 or 4 points, material, tone in 1/100"""
     P={};pts=[];fc=[]

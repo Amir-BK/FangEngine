@@ -136,6 +136,70 @@ def vest(her):
             if s>0: 
                 q=[f(-9,y,.5),f(9,y,.5),f(9,y+2.2,.5),f(-9,y+2.2,.5)]; F.slab(q,.6,V3(0,0,1),'strap',w_trunk,1.1,.1); q=[f(-4,y-.4,1.),f(4,y-.4,1.),f(4,y+2.6,1.),f(-4,y+2.6,1.)]; F.slab(q,.6,V3(0,0,1),'dark',w_trunk,1.5,.2)
     return F
+def flannel(her):
+    """open button-up flannel overshirt over an undershirt, rolled forearm cuffs and chest pockets"""
+    F=Fig(); rng.seed(27); rows=grow(HERS if her else TEE,.2); f0,R0=trunk(F,rows,'under',dip=3.2)
+    neckline(F,R0,'under',1.2,.86)
+    n0=len(F.f); rows2=grow(HERS if her else TEE,1.7); f,R=trunk(F,rows2,'top',[78.5,80.5]+YS[2:],fold=.4,dip=2.8)
+    # leave the front placket cleanly open down the chest (columns 0 & 13) to show the undershirt beneath
+    mid=lambda g:sum(g[2])/len(g[2])
+    gone=lambda g:abs(mid(g)[0])<5.8 and mid(g)[2]>0 and mid(g)[1]<138.5 and all(abs(p[0])<9.2 for p in g[2])
+    F.f=F.f[:n0]+[g for g in F.f[n0:] if not gone(g)]; F.t=['base']*len(F.f)
+    # rolled forearm sleeves + bare lower forearms
+    sleeves(F,R,further(1.2)+LONG[:4]+[(48.0,-.1,-.1,6.0,5.5,.25)],'top',.9 if her else 1.,.55)
+    for s in (1,-1):
+        tube(F,[(47.8,132.8, -6.2,5.6*(.9 if her else 1.)+.5,5.3*(.9 if her else 1.)+.5,0),(51.0,132.8,-6.2,5.4*(.9 if her else 1.)+.5,5.1*(.9 if her else 1.)+.5,0)],8,'x','trim',w_arm,s,tone=1.08)
+        tube(F,[(50.6,132.8,-6.2,4.4*(.9 if her else 1.),4.1*(.9 if her else 1.),0),(57.5,132.8,-6.2,3.8*(.9 if her else 1.),3.5*(.9 if her else 1.),0),(63.5,132.8,-6.2,3.1*(.9 if her else 1.),2.6*(.9 if her else 1.),0),(66.4,132.8,-6.2,2.9*(.9 if her else 1.),2.2*(.9 if her else 1.),0)],8,'x','skin',w_arm,s)
+        # front placket edges and rolled shirt collar flaps
+        for i in range(9):
+            c=1 if s>0 else 13; a,b=R[i][c],R[i+1][c]; o=lambda p:p-V3(p[0]*.12,0,1.2)
+            F.both('trim',[a,b,o(b),o(a)],V3(-s,0,.4),w_trunk,.9)
+        plate(F,f,s*26,s*54,113,122,.9,'trim',tone=1.06)
+        plate(F,f,s*24.5,s*55.5,119,122.8,1.3,'top',tone=1.10)
+    # folded shirt collar
+    ang=[18,46,80,118,156,180]; ang=ang+[360-a for a in ang[:-1]][::-1]
+    e=shell([(136,9.2,6.8,-10.2),(144,8.6,6.2,-9.8)]); y0=lambda a:139.0-3.2*front(a)
+    foot=[e(a,y0(a)-1.0,.4) for a in ang]; top=[e(a,y0(a)+2.6,.9) for a in ang]; out=[e(a,y0(a)-.5,2.4) for a in ang]
+    for i in range(len(ang)-1):
+        F.both('trim',[foot[i],foot[i+1],top[i+1],top[i]],V3(0,.3,1 if ang[i]<90 or ang[i]>270 else -1),w_chest,1.02)
+        F.both('top',[top[i],top[i+1],out[i+1],out[i]],V3(0,1,0),w_chest,1.08)
+    return F
+def coat(her):
+    """open long field coat / parka extending past the hips with belt, pockets, and dynamic coat-tail sway"""
+    F=Fig(); rng.seed(28)
+    w_coat=lambda p:('Hips','BackSwing',.35*(1-ss(58,80,p[1]))) if p[1]<82 else w_trunk(p)
+    rows0=grow(HERS if her else TEE,.25); f0,R0=trunk(F,rows0,'under',dip=3.0); neckline(F,R0,'under',1.0,.84)
+    n0=len(F.f)
+    base_rows=grow(HERS if her else TEE,1.7)
+    # flare slightly past the hips down to mid-thigh
+    hem_rows=[(58.0,19.4 if not her else 18.8,13.6,-15.8),(69.0,18.8 if not her else 18.2,13.0,-15.2)]+base_rows
+    ys_coat=[58,68,78,88,97,104,111,118.5,125.5,131.5,136,140]
+    f,R=trunk(F,hem_rows,'top',ys_coat,fold=.55,dip=2.8,low=3,w=w_coat)
+    # open front panel showing undershirt & waist belt
+    mid=lambda g:sum(g[2])/len(g[2])
+    gone=lambda g:abs(mid(g)[0])<6.2 and mid(g)[2]>0 and mid(g)[1]<137.0 and all(abs(p[0])<9.5 for p in g[2])
+    F.f=F.f[:n0]+[g for g in F.f[n0:] if not gone(g)]; F.t=['base']*len(F.f)
+    sleeves(F,R,further(1.0 if her else 1.4)+LONG,'top',.90 if her else 1.,.55 if her else .75,'trim')
+    for s,c in ((1,1),(-1,13)):
+        for i in range(len(ys_coat)-2):
+            a,b=R[i][c],R[i+1][c]; o=lambda p:p-V3(p[0]*.10,0,1.8)
+            F.both('top',[a,b,o(b),o(a)],V3(-s,0,.3),w_coat,.74)
+        for i in range(6,10):
+            a,b=R[i][c],R[i+1][c]; u=lambda k:f(s*(18+[0,8,15,20,16][k]),[111,118.5,125.5,131.5,136][k],1.3)
+            F.both('trim',[a+V3(0,0,.6),b+V3(0,0,.6),u(i-5),u(i-6)],V3(s*.3,0,1),w_trunk,1.08)
+        plate(F,f,s*30,s*62,78,91,1.1,'trim',tone=.96,w=w_coat)
+        plate(F,f,s*28.5,s*63.5,87.5,91.8,1.7,'top',tone=1.10,w=w_coat)
+    # waist belt tied around the open sides & back
+    band(F,f,94.0,98.6,.85,'strap',skip=22,w=w_trunk)
+    # high weather collar (seated neatly down on the shoulders with no throat gap)
+    ang=[16,38,66,96,126,154,180]; ang=ang+[360-a for a in ang[:-1]][::-1]
+    e=shell([(134,10.0,7.2,-11.0),(147,9.2,6.6,-10.6)]); y0=lambda a:138.8-3.2*front(a)
+    foot=[e(a,y0(a)-1.4,.7) for a in ang]; top=[e(a,y0(a)+4.8,.7) for a in ang]; out=[e(a,y0(a)-.8,2.8) for a in ang]
+    for i in range(len(ang)-1):
+        F.both('trim',[foot[i],foot[i+1],top[i+1],top[i]],V3(0,.2,1 if ang[i]<90 or ang[i]>270 else -1),w_chest,.98)
+        F.both('top',[top[i],top[i+1],out[i+1],out[i]],V3(0,1,0),w_chest,1.08)
+    neckline(F,R,'top',.8,.8)
+    return F
 # ---- legs
 SHAPE=lambda her:[(y,o,p,u*k,v*k,fo) for (y,o,p,u,v,fo) in LEG for k in [np.interp(y,[12,30,60,78,84,92],[.9,.92,.96,.96,.92,.84]) if her else np.interp(y,[72,78,84,92],[1.,.97,.9,.82])]]
 def shorts(her):

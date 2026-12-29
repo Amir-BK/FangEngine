@@ -5,9 +5,45 @@ const int SKIN = 20;
 const int CLOTH = 21;
 const int SHEEN = 22;
 
-void lk_person(int mat, vec3 n, vec3 view, vec3 l, inout vec3 col, inout float wrap, inout float spec, inout float gloss) {
+void lk_person(int mat, int grain, vec3 n, vec3 view, vec3 l, float rain_wet, inout vec3 col, inout float wrap, inout float spec, inout float gloss) {
     float edge = 1.0 - clamp(dot(-view, n), 0.0, 1.0); // toward the outline
-    if (mat == SKIN) {
+    bool is_dead = (grain & 1) != 0;
+    float blood = float((grain >> 1) & 7) / 7.0;
+    bool eye_glint = (grain & 16) != 0;
+
+    if (is_dead) {
+        if (eye_glint) {
+            // Pale milky cataract sheen that catches flashlight & headlights eerily at night
+            wrap = 0.25;
+            col *= 1.15;
+            spec = 0.45;
+            gloss = 48.0;
+        } else if (mat == SKIN) {
+            // Necrotic bruised olive terminator & cooler clammy edge falloff
+            wrap = 0.26;
+            float nl = dot(n, l);
+            float term = exp(-pow((nl - 0.06) * 3.2, 2.0));
+            col *= mix(vec3(1.0), vec3(0.84, 0.90, 0.78), term * 0.55);
+            col *= mix(vec3(1.0), vec3(0.92, 0.98, 0.95), edge * edge * 0.7);
+            spec = 0.10;
+            gloss = 26.0;
+        } else if (mat == CLOTH) {
+            // Heavier matte tattered folds
+            wrap = 0.22;
+            col *= 0.92 + 0.42 * edge * edge;
+        } else {
+            // Dead hair, worn leather, sunglasses lenses
+            wrap = 0.14;
+            col *= 1.0 + 0.55 * edge * edge;
+            spec = 0.12;
+            gloss = 22.0;
+        }
+        if (blood > 0.15) {
+            col *= 1.0 - 0.16 * blood;
+            spec = max(spec, 0.38 * blood);
+            gloss = mix(gloss, 64.0, blood);
+        }
+    } else if (mat == SKIN) {
         // warm subsurface shadow terminator and outline scatter
         wrap = 0.36;
         float nl = dot(n, l);
@@ -34,5 +70,15 @@ void lk_person(int mat, vec3 n, vec3 view, vec3 l, inout vec3 col, inout float w
         col += col * (0.36 * band * facing);
         spec = 0.08 + 0.10 * band * facing;
         gloss = 16.0;
+    }
+
+    // Dynamic rain weathering on outdoor humans and zombies
+    if (rain_wet > 0.0) {
+        if (mat == CLOTH) {
+            col *= 1.0 - 0.18 * rain_wet;
+        } else if (!eye_glint) {
+            spec = max(spec, 0.22 * rain_wet);
+            gloss = mix(gloss, 52.0, rain_wet * 0.6);
+        }
     }
 }

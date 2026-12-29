@@ -16,6 +16,7 @@ use survival::item;
 use survival::weapon;
 
 use crate::character::{wrap_angle, Character};
+use crate::people;
 use crate::reach::{self, Reach};
 use crate::rig::{self, Held};
 use crate::rigdata;
@@ -162,6 +163,8 @@ pub struct Motion {
     pub health: f32,     // 0..1 for subtle injured posture (1.0 healthy)
     pub air_drop: f32,   // 0..1 smoothed airborne fall pose weight
     pub look_pitch: f32, // unarmed camera look pitch (radians, up positive)
+    pub load: f32,       // 0..1 carried pack + weapon weight posture factor
+    pub brake: f32,      // 0..1 hard-stop brace pulse
 }
 
 impl Motion {
@@ -203,6 +206,8 @@ impl Motion {
             health: 1.0,
             air_drop: 0.0,
             look_pitch: 0.0,
+            load: 0.0,
+            brake: 0.0,
         }
     }
 
@@ -376,7 +381,22 @@ impl Character {
         let yaw = self.yaw;
         let aside = self.aside;
         let air_want = if self.drop > 45.0 && !self.swimming { ((self.drop - 45.0) / 140.0).min(1.0) as f32 } else { 0.0 };
+        let pack_load: f32 = match self.outfit.pack {
+            people::PACK_DAYPACK => 0.22,
+            people::PACK_FIELD => 0.48,
+            people::PACK_TACTICAL => 0.62,
+            people::PACK_HIKING => 0.85,
+            _ => 0.0,
+        };
+        let weapon_load: f32 = match self.motion.blow {
+            weapon::SLEDGE => 0.30,
+            weapon::RIFLE | weapon::SHOTGUN | weapon::MOSIN | weapon::GARAND | weapon::WINCHESTER | weapon::AK | weapon::CARBINE | weapon::FIRE_AXE => 0.18,
+            weapon::SMG | weapon::BAT | weapon::NAIL_BAT | weapon::CROWBAR => 0.10,
+            _ => 0.0,
+        };
+        let load_want = (pack_load + weapon_load).min(1.0);
         let m = &mut self.motion;
+        m.load = towards(m.load, load_want, 4.0 * dt);
         m.air_drop = towards(m.air_drop, air_want, 10.0 * dt);
         m.time += dt;
         if m.time > 3600.0 {
@@ -385,6 +405,11 @@ impl Character {
         if dt > 0.0 {
             // leaning: with the pace, into its changes, and into a turn
             let change = ((speed - m.speed) / dt).max(-1400.0).min(900.0);
+            if m.speed > 130.0 && change < -650.0 {
+                m.brake = towards(m.brake, 1.0, 14.0 * dt);
+            } else {
+                m.brake = towards(m.brake, 0.0, 6.5 * dt);
+            }
             let forward = cos(aside);
             let goal = (change * 0.00018 + (speed - 100.0).max(0.0) * 0.0005) * forward;
             m.lean = towards(m.lean, goal.max(-0.17).min(0.2), 7.0 * dt);
@@ -707,6 +732,14 @@ impl Character {
         // the legs: the feet where they stand, on the ground that is there
         let low = m.feet[0].ground.min(m.feet[1].ground).min(0.0);
         p.root.y += low + m.lag;
+        if !m.dead && !self.swimming && !self.climbing {
+            // subtle lateral pelvis tilt following hills & stairs while keeping the torso upright
+            let tilt_g = (m.feet[0].ground - m.feet[1].ground).max(-0.26).min(0.26);
+            if tilt_g.abs() > 0.01 {
+                reach::turn(&self.skel, &mut p, 0, about_z(tilt_g * 0.22));
+                reach::turn(&self.skel, &mut p, SPINE0, about_z(-tilt_g * 0.20));
+            }
+        }
         for i in 0..2 {
             let f = m.feet[i];
             let (home, _) = base[i];
@@ -766,6 +799,20 @@ impl Character {
             reach::turn(skel, p, SPINE0, about_x(0.10 * hurt_w).mul(about_z(0.04 * hurt_w)));
             reach::turn(skel, p, SPINE1, about_x(0.06 * hurt_w));
             reach::turn(skel, p, NECK, about_x(-0.08 * hurt_w));
+        }
+        if !m.dead && m.load > 0.05 && !self.arms.on {
+            // physical counterbalance from carried backpack and weapon weight (unarmed so weapon IK limits stay exact)
+            let ld = m.load * (1.0 - self.crouch * 0.5);
+            reach::turn(skel, p, SPINE0, about_x(0.048 * ld));
+            reach::turn(skel, p, SPINE1, about_x(0.032 * ld));
+            reach::turn(skel, p, NECK, about_x(-0.065 * ld));
+            p.root.y -= 0.015 * ld;
+        }
+        if !m.dead && m.brake > 0.01 && !self.arms.on {
+            // brief counter-lean and knee compression on hard stops
+            let bk = m.brake;
+            reach::turn(skel, p, SPINE0, about_x(-0.08 * bk));
+            p.root.y -= 0.035 * bk;
         }
         if !self.arms.on && m.look_pitch.abs() > 0.002 && !m.dead {
             rig::look_pitch(skel, p, m.look_pitch * 0.7);
