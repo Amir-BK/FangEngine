@@ -657,8 +657,8 @@ impl Menu {
             RowId::TimePreset => "Starts at",
             RowId::Dash => "Instruments",
             RowId::DebugHud => "Numbers",
-            RowId::Ballistics => "Bullets fly",
-            RowId::Blueprints => "Building houses",
+            RowId::Ballistics => "Advanced ballistics",
+            RowId::Blueprints => "Blueprint building",
             RowId::Markers => "Markers in the world",
             RowId::BtnResume => "Resume",
             RowId::BtnSave => "Save settings",
@@ -667,16 +667,16 @@ impl Menu {
             RowId::BtnToLauncher => "Back to the launcher",
             RowId::BtnQuit => if pause { "Quit to desktop" } else { "Quit" },
             RowId::CharTop => "Top",
-            RowId::CharTopColor => "Color of the top",
+            RowId::CharTopColor => "Top color",
             RowId::CharPants => "Pants",
             RowId::CharPack => "Backpack",
             RowId::CharHat => "Headwear",
             RowId::CharHair => "Hair",
             RowId::CharBeard => "Beard",
-            RowId::CharHairColor => "Color of the hair",
+            RowId::CharHairColor => "Hair color",
             RowId::CharSkin => "Skin",
             RowId::CharBody => "Body",
-            RowId::BtnRandomChar => "Anyone",
+            RowId::BtnRandomChar => "Random",
             RowId::BtnCharBack => "Back",
             RowId::Name => "Your name",
             RowId::Password => "Password",
@@ -1258,6 +1258,8 @@ impl Menu {
             &["Enter", "choose", "Backspace", "remove", "Esc", "back"]
         } else if self.char_page {
             &["Left Right", "change", "Esc", "back"]
+        } else if self.page == Some(KEYS_PAGE) {
+            &["Esc", if launcher { "back" } else { "resume" }]
         } else if self.page.is_some() {
             &["Left Right", "change", "Tab", "other column", "Esc", if launcher { "back" } else { "resume" }]
         } else if launcher {

@@ -68,7 +68,7 @@ What you run depends on the compiler that built it:
   trained fixed-point neural network (`world/worldgen/src/townname.rs`,
   `tools/train-townname-nn.py`). With the richer look, towns get 3D vector-stroke Cyrillic
   entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
-  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; markers stand in the world too, with name and distance (setting "Markers in World"); `tp marker NAME` goes there, `markers` lists them; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an island's own places. They are kept in `fang-markers.txt`, each for its own world.
+  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; markers stand in the world too, with name and distance (setting "Markers in the world"); `tp marker NAME` goes there, `markers` lists them; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an island's own places. They are kept in `fang-markers.txt`, each for its own world.
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
@@ -619,8 +619,8 @@ Press **R** to load, hold the right mouse button to aim and click the left butto
 **The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
 things within reach: on the ground, on furniture, and in cupboards that stand open), in the middle your figure with the places on the body and the hands, right the grids of all you wear.
 **Mouse:** a click takes what lies near (on a garment on the ground with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
-thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
-fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
+thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; a white cell takes it, a white rim changes places, and red says it
+cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
 the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
 
@@ -644,8 +644,8 @@ rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the windo
 
 **Advanced ballistics**, on in Hardcore Survival and off in Arcade, make bullets take time, drop, lose force and drift in the wind (three times as
 much as real ones, since nobody is farther than about 100 m). Then a gun climbs with every shot, and one aims better through its sights than over the shoulder.
-**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced Ballistics" in the
-menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
+**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced ballistics" in the
+menu (Settings, Game) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
 
 **A gun that is aimed wanders**, with ballistics or without: a little down the sights, two and a half times as much over the shoulder, less crouched or in
 Arcade, more walking or tired. **Shift** held while aiming and standing still holds the breath for up to four seconds, which costs stamina.
@@ -673,7 +673,7 @@ a beam behind the door, and costs nothing; T again takes the plan back. **E** br
 beam in place, and E lifts it. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
 **A camp:** the list beside the open bag (**I**) also has a storage crate, a rain barrel, a campfire, spikes, a workbench and a work light. Click one, then **E** brings what it takes and, held, builds it. **E** opens the crate, which keeps what you put in it even after you die, and drinks from the
 barrel, which fills when it rains, or fills an empty bottle or canteen there. Hold **B** to take one down again. A fire is seen from afar at night, by zombies too.
-"Blueprint Building" in the menu (Audio & HUD) or `FANG_BLUEPRINT_BUILD=0` turns building off.
+"Blueprint building" in the menu (Settings, Game) or `FANG_BLUEPRINT_BUILD=0` turns building off.
 
 **Other people** (on in the full game; `FANG_NPCS=0` turns them off): you are not the only one alive. Scavengers go from house to house, builders board one up and live in it, bandits go about in bands. Some greet you, some warn you and shoot
 if you come nearer all the same, and bandits shoot on sight. They are players without a person behind them: they see and hear only so far, tire, bleed, run out of rounds, and zombies hunt them too. What one takes out of a house is gone, and a

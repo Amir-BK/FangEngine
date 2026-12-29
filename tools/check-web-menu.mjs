@@ -14,9 +14,11 @@ if (process.argv.includes('--help')) {
 }
 const [WIDTH, HEIGHT] = [1280, 720];
 const CENTRE = [640, 300]; // away from every button
-const LAUNCH = [640, 468], QUIT = [640, 505]; // in the launcher (y 452 to 484, 489 to 521)
-const BACK = [640, 505], QUIT_GAME = [640, 542]; // "return to launcher" and "quit" of the menu in the game (y 489 to 521, 526 to 558)
-const NEXT_MODE = [947, 283], NEXT_TIME = [885, 431]; // the arrows to the right in the launcher
+const row = (i) => [190, 177 + 34 * i]; // of the first column of the launcher and of the menu in the game; those after the gap are half a row lower
+const LAUNCH = row(0), SETTINGS = row(11.5), QUIT = row(12.5); // in the launcher; a click on a way to play plays it
+const WAYS = ['survival', 'hardcore', 'royale', 'zombie-royale', 'online', 'flight', 'airlift', 'sandbox', 'onslaught', 'testmap'];
+const GAME_PAGE = row(2), SETTINGS_BACK = row(4.5), TIME = [590, 177]; // in the launcher's settings: the page, and in its column the hour a game starts at
+const BACK = row(6.5), QUIT_GAME = row(7.5); // "Back to the launcher" and "Quit" of the menu in the game
 const VK = { Escape: 27, Tab: 9, Enter: 13, ArrowDown: 40, F1: 112, F2: 113, Space: 32 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -75,8 +77,11 @@ try {
   let s = await state();
   check('quitting in the launcher stays there', since('quit (esc)') && !s.over, s);
 
-  await click(NEXT_TIME);
-  await click(NEXT_TIME);
+  await click(SETTINGS);
+  await click(GAME_PAGE);
+  await click(TIME);
+  await click(TIME);
+  await click(SETTINGS_BACK);
   await click(LAUNCH);
   await ready();
   const first = await state();
@@ -88,18 +93,19 @@ try {
   s = await state();
   check('losing the capture as Escape does opens the menu once', page.log.slice(mark).filter((l) => l.includes('menu: open (esc)')).length === 1 && !since('resume') && !s.captured, s);
 
+  // Graphics, into its rows, and on the second
   await key('ArrowDown');
+  await key('Enter');
   await key('ArrowDown');
   await key('Enter');
   await sleep(700);
   check('full screen from the menu', (await state()).full);
   await page.evaluate('document.exitFullscreen()');
   await sleep(700);
-  await key('Tab');
-  for (let i = 0; i < 4; i++) await key('ArrowDown');
+  // five down the soft shadows, three more Save
+  for (let i = 0; i < 5; i++) await key('ArrowDown');
   await key('Enter');
-  await key('Tab');
-  for (let i = 0; i < 8; i++) await key('ArrowDown');
+  for (let i = 0; i < 3; i++) await key('ArrowDown');
   await key('Enter');
   await sleep(400);
   const text = await kept('fang-settings.txt');
@@ -113,9 +119,6 @@ try {
   for (let i = 0; i < 3; i++) {
     mark = page.log.length;
     await key('Escape');
-    if (i === 0) {
-      await key('Tab');
-    }
     await sleep(300);
     await click(BACK);
     await ready();
@@ -135,10 +138,9 @@ try {
   await ready();
   s = await state();
   check('quitting a game leads to the launcher', since('launcher open') && !s.over, s);
-  for (const [clicks, mode] of [[1, 'hardcore'], [1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught'], [2, 'testmap'], [1, 'royale'], [1, 'zombie-royale']]) {
+  for (const mode of ['hardcore', 'airlift', 'flight', 'sandbox', 'onslaught', 'testmap', 'royale', 'zombie-royale']) {
     mark = page.log.length;
-    for (let i = 0; i < clicks; i++) await click(NEXT_MODE);
-    await click(LAUNCH);
+    await click(row(WAYS.indexOf(mode)));
     await ready();
     s = await state();
     check(`mode ${mode}`, since(`session open mode=${mode}`) && s.errors.length === 0 && !s.over, s);

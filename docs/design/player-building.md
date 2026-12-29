@@ -199,7 +199,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
   shut door, still bear. So a near door is beaten on as ever, and a barred one sends them to a window. A window with no room to come down behind it (a wardrobe) is none for them, nor is one from which furniture shuts off the way on, nor is one on a police station's ground floor, which has bars.
 - **Round the furniture.** Who comes in by a window can come down behind a counter or a table with its chairs, and the way by the doorways of a house, which knows no furniture, held them there for good. One that climbed in, or that a room has held up for 2 s, now
   finds its way through the free squares (8 units) of that storey: `worldlib/src/survive_rooms.rs`.
-- **The switch.** `blueprint_build` is on in both modes. "Blueprint Building" in the options (Audio & HUD) turns it off, also in the middle of a game, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. What stands stays.
+- **The switch.** `blueprint_build` is on in both modes. "Blueprint building" in the settings (Game) turns it off, also in the middle of a game, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. What stands stays.
 - **Kept.** Pieces, plans that something was brought to, crafted things and their blueprints are in `fang-base.txt` and outlast a death. Round a piece the house stays as it was, as round a cube; crafted things keep nothing round them (decided so).
   Hardcore has a base of its own there, apart from arcade's.
 

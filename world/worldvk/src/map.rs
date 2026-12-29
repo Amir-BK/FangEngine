@@ -510,13 +510,17 @@ impl MapView {
         let fh = gpu.height();
         let u = unit_of(fh);
         let pad = (10.0 * u) as i32;
-        let head = (24.0 * u) as i32;
+        let head = (HEAD * u) as i32;
         let (x0, y0, side) = square(fw, fh, game);
         let text = ((1.35 * u) + 0.5).max(1.0) as i32;
         let wide = side + 2 * pad;
         let high = side + 2 * head + 2 * pad;
         let ox = x0 - pad;
         let oy = y0 - pad - head;
+        let words = crate::screen::size(14.0 * u); // over and under the map
+        if !(game.aboard() || game.driving() || game.boating()) {
+            gpu.hud_panel(0, 0, fw, fh, BACK, 0.45);
+        }
         gpu.hud_panel(ox, oy, wide, high, BACK, 0.96);
         let v = View { x0: ox + pad, y0: oy + pad + head, side: side, u: u, text: text, x: self.x, y: self.y, per: (side as f64) / (2.0 * self.half * METRE), hole: [0.0; 4] };
         // what is shown is the zoom's the view is nearest to by now
@@ -624,15 +628,15 @@ impl MapView {
         gpu.hud_words(v.x0 + side - (6.0 * u) as i32 - (at + 5 * text) / 2, v.y0 + (6.0 * u) as i32 + (at - 7 * text) / 2, text, WHITE, 1.0, "N");
         scale_bar(gpu, &v, zoom);
 
-        let top = oy + pad + (head - 7 * text) / 2;
+        let top = oy + (pad + head - 7 * words) / 2;
         let title = if self.gps { nearest(sheet, game) } else { "Map".to_string() };
-        gpu.hud_words(v.x0, top, text, WHITE, 1.0, &title);
+        gpu.hud_words(v.x0, top, words, WHITE, 1.0, &title);
         let told = match &game.survival {
             Some(s) if s.round.is_some() => String::new(),
             Some(s) => format!("Day {}, {}", s.clock.day, s.clock.label()),
             None => format!("Seed {}", seed_name(game.world.seed_idx)),
         };
-        gpu.hud_words(v.x0 + side - gpu.hud_words_width(text, &told), top, text, GREY, 1.0, &told);
+        gpu.hud_words(v.x0 + side - gpu.hud_words_width(words, &told), top, words, GREY, 1.0, &told);
         let back = self.dragged && self.gps;
         let foot: &[&str] = if self.naming.is_some() {
             &["", "Type a name", "Enter", "keep", "Esc", "leave it"]
@@ -644,13 +648,13 @@ impl MapView {
             &["M", "close", "Wheel", "zoom", "Drag", "move", "Right click", "marker"]
         };
         // (a small map, beside a car's instruments, has smaller words here)
-        let mut size = text;
+        let mut size = words;
         while size > 1 && foot.iter().map(|t| gpu.hud_words_width(size, t) + 7 * size).sum::<i32>() > side {
             size -= 1;
         }
         let mut x = v.x0;
         for (i, words) in foot.iter().enumerate() {
-            gpu.hud_words(x, v.y0 + side + (head - 7 * size) / 2 + pad / 2, size, if i % 2 == 0 { WHITE } else { GREY }, 1.0, words);
+            gpu.hud_words(x, v.y0 + side + (head + pad - 7 * size) / 2, size, if i % 2 == 0 { WHITE } else { GREY }, 1.0, words);
             x += gpu.hud_words_width(size, words) + if words.is_empty() { 0 } else if i % 2 == 0 { 4 * size } else { 10 * size };
         }
         let (px, py) = ((v.x0 + side / 2) as f32 + self.at.0 as f32, (v.y0 + side / 2) as f32 + self.at.1 as f32);
@@ -861,6 +865,8 @@ impl View {
     }
 }
 
+const HEAD: f32 = 28.0; // the height of the lines over and under the map
+
 // The size of what is drawn: 1 in a frame of 720 lines.
 fn unit_of(fh: i32) -> f32 {
     ((fh as f32) / 720.0).max(0.7)
@@ -870,7 +876,7 @@ fn unit_of(fh: i32) -> f32 {
 fn square(fw: i32, fh: i32, game: &Game) -> (i32, i32, i32) {
     let u = unit_of(fh);
     let pad = (10.0 * u) as i32;
-    let head = (24.0 * u) as i32;
+    let head = (HEAD * u) as i32;
     let side = side_of(fw, fh, game);
     let aboard = game.aboard() || game.driving() || game.boating();
     let oy = if aboard { pad } else { ((fh - side - 2 * head - 2 * pad) / 2).max(0) };
