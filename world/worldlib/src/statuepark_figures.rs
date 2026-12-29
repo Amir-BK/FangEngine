@@ -42,6 +42,7 @@ pub(crate) const RIFLE: u8 = 1; // grounded, a hand round it
 pub(crate) const FLAG: u8 = 2;
 pub(crate) const GRENADE: u8 = 3; // a stick grenade in the right hand
 pub(crate) const DOFFED: u8 = 4; // his own cap in his hands
+pub(crate) const POLE: u8 = 5;
 
 pub(crate) struct Stone {
     pub rig: Rig,
@@ -612,6 +613,8 @@ pub(crate) fn carve_with(b: &mut Batch, cast: &Cast, m: &Stone, dressed: bool) {
         rifle(b, cast, rig, rig.out(a3(m.shaft)), rig.out(a3(m.top)), deep, dark);
     } else if m.holds == FLAG {
         flag(b, cast, rig, rig.out(a3(m.shaft)), rig.out(a3(m.top)), stone, dark);
+    } else if m.holds == POLE {
+        rod(b, cast, &[rig.out(a3(m.shaft)), rig.out(a3(m.top))], &[2.3, 2.0], &[2.3, 2.0], rig.dir(at(0.0, 0.0, 1.0)), 6, dark);
     } else if m.holds == GRENADE {
         let c = rig.wrists[1];
         let hand = &rig.spec.arms[1].hand;

@@ -5,7 +5,7 @@
 use crate::mats::{MAT_BRICK, MAT_CONCRETE, MAT_ROCK};
 use fang::batch::Batch;
 use fang::color::Color;
-use fang::math::{sin, Vec3};
+use fang::math::{exp2, sin, Vec3};
 use worldgen::places::Park;
 
 use crate::landmarks::Patch;
@@ -37,11 +37,12 @@ struct Set {
     off: f32,
     holes: [f64; 3], // a shell hole through it: along, height, radius (none if 0)
     foot: f64, // under this height and the 30 over it the carving runs out into the wall (0: it does not)
+    pressed: bool, // what lies behind the wall's face is pressed flat before it and not left out: no arm or leg ends in the stone
     grain: f64, // points closer together than this, units, are made one (0: none): fewer faces where there are many figures
 }
 
 fn set(s: f64, z: f64, k: f32) -> Set {
-    Set { s: s, z: z, k: k, flat: 0.45, off: 1.0, holes: [0.0; 3], foot: 0.0, grain: 0.0 }
+    Set { s: s, z: z, k: k, flat: 0.45, off: 1.0, holes: [0.0; 3], foot: 0.0, pressed: true, grain: 0.0 }
 }
 
 fn casting(col: Color) -> Cast {
@@ -62,6 +63,9 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
             let e = d - (PROUD - 6.0);
             d = (PROUD - 6.0) + 6.0 * e / (e + 12.0);
         }
+        if to.pressed && d < 8.0 {
+            d = 0.8 + 7.2 * exp2((d - 8.0) / 5.0);
+        }
         // (what was put on later lies a hair further out: pressed flat, the layers of the clothes would else share a plane)
         let mut d = d.max(-wall.back) + 3.1 * n as f32 / b.positions.len() as f32 + 0.3 * jit(503, n as u32) as f32;
         if to.foot > 0.0 {
@@ -80,7 +84,7 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
         let i = [b.indices[t * 3] as usize, b.indices[t * 3 + 1] as usize, b.indices[t * 3 + 2] as usize];
         let (x, y, z) = (spot[i[0]], spot[i[1]], spot[i[2]]);
         let deep = x[2].max(y[2]).max(z[2]);
-        if deep <= 1.8 || (over[i[0]] && over[i[1]] && over[i[2]]) {
+        if (deep <= 1.8 && !to.pressed) || (over[i[0]] && over[i[1]] && over[i[2]]) {
             continue;
         }
         let facing = (y[0] - x[0]) * (z[1] - x[1]) - (y[1] - x[1]) * (z[0] - x[0]); // the normal's part out of the wall
@@ -552,6 +556,15 @@ fn falling() -> Stone {
     stone(spec, 0.0, 0.0, 0.0, 1.0, BARE_HEAD | BELT, 0.0)
 }
 
+// About to throw: the right arm drawn back with the grenade, the left pointing where it is to go.
+fn throwing() -> Stone {
+    let mut spec = thrower(0.0).rig.spec;
+    spec.arms[0] = open([26.0, 116.0, 44.0], [16.0, 128.0, 66.0], [0.0, 0.25, 1.0], [0.6, 0.8, 0.0], 0.3);
+    let mut m = stone(spec, 0.0, 0.0, 0.0, 1.0, HELMET | BELT | STRAPS, 0.0);
+    m.holds = GRENADE;
+    m
+}
+
 // One who stands higher and reaches down, and one who reaches up to his hand.
 fn puller() -> Stone {
     let spec = Spec {
@@ -578,7 +591,7 @@ fn mourning() -> Stone {
         legs: [foot(9.0, 18.0, 0.1, 0.0), foot(-10.0, -2.0, -0.1, 0.0)],
         arms: [open([55.0, 130.0, 10.0], [14.0, 172.0, 24.0], [0.0, 0.8, 0.6], [0.0, 0.5, -1.0], 0.25), open([-55.0, 130.0, 10.0], [-18.0, 158.0, 34.0], [0.0, 0.7, 0.7], [0.0, 0.5, -1.0], 0.25)],
     };
-    stone(spec, 0.0, 0.0, 0.0, 1.0, WOMAN | SHAWL, 9.0)
+    stone(spec, 0.0, 0.0, 0.0, 1.0, WOMAN, 9.0)
 }
 
 fn standing(look: [f32; 3]) -> Rig {
@@ -636,8 +649,7 @@ pub fn ruins(p: &mut Patch, park: &Park) {
             carved(p, park, &wall, &f, &on_wall(falling(), 1.15), col);
             let mut t = feet(225.0, -2.0, 1.3);
             (t.off, t.flat) = (9.0, 0.31);
-            t.holes = [204.0, ground(204.0) + 50.0, 20.0];
-            carved(p, park, &wall, &t, &on_wall(thrower(0.0), 1.05), col);
+            carved(p, park, &wall, &t, &on_wall(throwing(), 1.05), col);
             carved(p, park, &wall, &feet(345.0, 4.0, 1.38), &on_wall(charger(), 1.2), col);
             carved(p, park, &wall, &feet(465.0, 2.0, 1.18), &on_wall(pulled(), 1.25), col.scaled(0.95));
             // (he kneels on a ledge of the broken wall and has the other's hand)
@@ -663,7 +675,7 @@ pub fn ruins(p: &mut Patch, park: &Park) {
             carved(p, park, &wall, &feet(325.0 + (np.x * 1.28) as f64, 0.0, 1.28), &on_wall(nurse, nt), col.scaled(0.95));
             carved(p, park, &wall, &feet(440.0, 0.0, 1.22), &on_wall(mourning(), -1.15), col);
             great_head(p, park, &wall, &ground, 528.0, 2.3, [0.15, -0.1, 0.05], 0.35, HELMET, col);
-            great_head(p, park, &wall, &ground, 628.0, 1.85, [-0.3, 0.3, -0.1], -0.5, WOMAN | SHAWL, col.scaled(0.95));
+            great_head(p, park, &wall, &ground, 628.0, 1.85, [-0.3, 0.3, -0.1], -0.5, WOMAN, col.scaled(0.95));
             rubble(p, park, &wall, &ground, 130.0, 210.0, 3, 6);
             hole(p, park, &wall, 112.0, ground(112.0) + 58.0, 17.0, 1.0);
             hole(p, park, &wall, 408.0, ground(408.0) + 262.0, 15.0, 1.0);
@@ -710,7 +722,7 @@ fn walker(n: u32) -> Stone {
     spec.chest[1] += 3.2;
     spec.legs = [foot(9.0, 14.0, 0.0, 0.0), foot(-9.0, -stride * 0.8, 0.0, 0.9)];
     spec.look = [0.12 * ((n % 3) as f32 - 1.0), 0.18 * ((n % 4) as f32 - 1.0), 0.0];
-    // (one mother and one flag among them all)
+    // (one mother and one bearer among them all)
     let kind = if n == 15 || n == 13 { 1 } else { n % 9 };
     if kind == 6 {
         return on_wall(mother(0.0), -1.2);
@@ -725,7 +737,7 @@ fn walker(n: u32) -> Stone {
         spec.arms = [grip([48.0, 92.0, -6.0], along(12.0), [-1.0, 0.0, 0.3], [dir.x, dir.y, dir.z]), hangs(-1.0, 24.0 - stride)];
     }
     if kind == 4 {
-        // the flag, held before him in both hands
+        // the pole that bears the stone banner over them, in both hands
         let (low, dir) = (at(4.0, 96.0, 28.0), at(0.0, 1.0, -0.06).normalized());
         let up = |h: f32| {
             let q = low + dir * h;
@@ -733,9 +745,9 @@ fn walker(n: u32) -> Stone {
         };
         spec.arms = [grip([48.0, 96.0, 6.0], up(8.0), [-1.0, 0.0, 0.2], [dir.x, dir.y, dir.z]), grip([-50.0, 110.0, 0.0], up(34.0), [1.0, 0.0, 0.3], [dir.x, dir.y, dir.z])];
         let mut m = stone(spec, him.pos.x, 0.0, -1.2, 1.0, HELMET | SHORN, 0.0);
-        m.holds = FLAG;
-        m.shaft = up(-50.0);
-        m.top = up(112.0);
+        m.holds = POLE;
+        m.shaft = up(-88.0);
+        m.top = up(80.0);
         return m;
     }
     let kit = if kind == 2 { BARE_HEAD | BEARD } else if kind == 7 { CAP } else { HELMET };
@@ -814,7 +826,13 @@ pub fn banner(p: &mut Patch, park: &Park) {
             // (neighbours that overlap are not in one depth)
             to.off = if i % 2 == 1 { 4.6 } else { 0.4 } + 0.5 * jit(72, n) as f32;
             to.grain = 2.2;
-            carved(p, park, &wall, &to, &walker(n), carving);
+            to.pressed = false;
+            let mut m = walker(n);
+            if m.holds == POLE {
+                // up to the banner's hem
+                m.top[1] = ((banner_high(here) - fold(here).0 - 3.0) / to.k as f64) as f32;
+            }
+            carved(p, park, &wall, &to, &m, carving);
             if i + 1 < size && n != 15 {
                 let between = here + 24.0;
                 behind_walker(p, park, &wall, between, z + 11.0 + 5.0 * jit(64, n) as f64, 0.89 + 0.04 * jit(63, n) as f32, n + 1, carving.scaled(0.84));
@@ -826,41 +844,20 @@ pub fn banner(p: &mut Patch, park: &Park) {
     }
 }
 
-// One of the second row: the head as the others' are, the body a few rough masses down to his feet, hardly raised from the face.
+// One of the second row: a figure like the others, with nothing in his hands and hardly raised from the face; some in greatcoats.
 fn behind_walker(p: &mut Patch, park: &Park, wall: &Wall, s: f64, z: f64, k: f32, n: u32, col: Color) {
-    let q = (wall.at)(s, 0.0);
-    if !holds(p, park, q.0, q.1) {
-        return;
-    }
-    let kind = [1u32, 2, 0, 7, 3, 8, 5][(n % 7) as usize];
-    let mut m = walker(kind);
+    let mut m = walker([1u32, 2, 0, 7, 3, 8, 5][(n % 7) as usize]);
     m.rig.turn = -1.15 - 0.2 * jit(67, n) as f32;
-    let cast = casting(col);
-    let mut b = Batch::new();
-    for (i, (points, faces)) in parts(m.kit).iter().enumerate() {
-        let drawn = |f: &[u16; 6]| i != 2 && points[f[0] as usize][3] != 31 && points[f[0] as usize][1] >= 14200 && points[f[0] as usize][0].abs() < 1800;
-        let place = |q: Vec3, bone: &str, other: &str, share: f32| m.rig.place(q, bone, other, share);
-        let paint = |mat: u16, tone: u16, at: Vec3| weathered(&cast, mat, tone, at);
-        cast.part_by(&mut b, points, faces, &drawn, &place, &paint);
-    }
-    if m.kit & HELMET != 0 {
-        helmet(&mut b, &cast, &m.rig, col.scaled(0.92));
-    }
-    // a long coat and two legs, all the way down
-    let rig = &m.rig;
-    let flat = at(1.0, 0.0, 0.0);
-    let low = |i: usize| rig.out(rig.knees[i] - at(0.0, 2.0, 0.0));
-    let knees = (low(0) + low(1)) * 0.5;
-    let spine = |h: f32, deep: f32| rig.out(rig.trunk(at(0.0, h, deep)));
-    rod(&mut b, &cast, &[knees, spine(92.0, -2.0), spine(126.0, -3.0), spine(137.0, -2.0), spine(143.0, -2.0)], &[17.0, 13.0, 18.0, 17.0, 6.0], &[15.0, 10.0, 12.0, 10.0, 6.0], flat, 6, col.scaled(0.92));
-    for i in 0..2 {
-        rod(&mut b, &cast, &[rig.out(rig.ankles[i] - at(0.0, 7.0, 0.0)), low(i), rig.out(rig.knees[i] + at(0.0, 8.0, 0.0))], &[5.0, 6.5, 8.0], &[6.0, 7.0, 8.0], flat, 6, col.scaled(0.92));
+    m.holds = NOTHING;
+    if n % 2 == 0 {
+        m.hem = 34.0;
     }
     let mut to = set(s, z, k);
     to.flat = 0.24;
     to.off = 3.0;
     to.grain = 3.1;
-    lay(p, park, wall, &to, &b);
+    to.pressed = false;
+    carved(p, park, wall, &to, &m, col);
 }
 
 // Where the carved walls run, a point every hundred units or so, for the check's budget.
