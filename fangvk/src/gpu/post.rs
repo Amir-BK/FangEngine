@@ -17,7 +17,7 @@
 use super::*;
 use crate::faces;
 
-const RIM: f32 = 0.55; // how dark the rim of hud_words is
+const RIM: f32 = 0.7; // how dark the rim of hud_words is
 
 const MODS: usize = 9;
 const M_VERT: usize = 0;

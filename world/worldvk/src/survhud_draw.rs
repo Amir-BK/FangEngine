@@ -237,7 +237,7 @@ impl SurvHud {
             }
             self.killed(gpu, &l);
             if gun && s.fight.shot > 6.0 && s.window_at.is_some() {
-                prompt(gpu, l.h - ((PROMPT + LINE) * l.u) as i32, l.u, "Left mouse", "shoot out of the window");
+                prompt(gpu, l.h - ((PROMPT + LINE) * l.u) as i32, l.u, "Left click", "shoot out of the window");
             }
             if s.police {
                 let y = l.h - (PROMPT * l.u) as i32;
@@ -329,7 +329,7 @@ impl SurvHud {
                 prompt(gpu, base - (LINE * l.u) as i32, l.u, "B", &words);
             }
         } else if s.blaze.douse.is_some() && !s.building.on {
-            prompt(gpu, base, l.u, "E", "put it out (water)");
+            prompt(gpu, base, l.u, "E", "put it out with water");
         } else if let Some(words) = s.fort_doorway_prompt().filter(|_w| !s.building.on) {
             prompt(gpu, base, l.u, "Hold B", words.strip_prefix("Hold B: ").unwrap_or(&words));
         } else if let Some(n) = bandage_key(s).filter(|_n| !s.building.on) {
@@ -944,9 +944,9 @@ fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
         if note.len() > 0 {
             word(gpu, l, l.w / 2, over - 11 * l.text, note, if bad { RED } else { WHITE }, 1.0);
         }
-        let mut line: Vec<&str> = vec!["Left mouse", "plan"];
+        let mut line: Vec<&str> = vec!["Left click", "plan"];
         if s.raise.first {
-            line.push("Right mouse");
+            line.push("Right click");
             line.push("drop the plan");
         } else if s.raise.piece.is_some() {
             line.push("Hold right mouse");
@@ -981,9 +981,9 @@ fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
         }
     }
     word(gpu, l, l.w / 2, base - (34.0 * l.u) as i32 - 7 * l.text, &told, color, 1.0);
-    let mut line: Vec<&str> = vec!["Left mouse", "place"];
+    let mut line: Vec<&str> = vec!["Left click", "place"];
     if s.building.back.is_some() {
-        line.push("Right mouse");
+        line.push("Right click");
         line.push("take back");
     }
     line.push("Wheel");

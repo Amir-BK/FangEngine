@@ -236,7 +236,7 @@ impl Screen {
         if self.mode == PLANE && crate::dash::passenger(game) {
             keys(gpu, u, shown, &["Alt", "look round", "V", "view", "F", "jump, get out"]);
         } else if game.in_helicopter() {
-            keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
+            keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
         } else if self.mode == CARRIED {

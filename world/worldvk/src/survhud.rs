@@ -176,6 +176,8 @@ pub fn layout_words(l: &invwin::Layout) -> String {
     for &(place, a) in l.all.iter() {
         parts.push_str(&format!(" all{}={},{}", all_words(place), a.x, a.y));
     }
+    // (foot: where the column of what is worn ends; the rest of it is scrolled to)
+    parts.push_str(&format!(" foot={},{}", l.views[2].x, l.views[2].y + l.views[2].h));
     parts.push_str(&format!(" ground={},{} key1={},{}", l.ground.x, l.ground.y, l.keys[0].x, l.keys[0].y));
     parts
 }
