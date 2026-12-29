@@ -411,14 +411,6 @@ pub struct Survival {
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
-    pub story: u32,      // how much of Misha's story has been found, in all lives (survive_notes.rs)
-    pub note: u32,       // the note last found, from 1 (survive_notes.rs)
-    pub drawers: u32,    // pieces of furniture searched,
-    pub drawers_seen: Vec<(i64, i64, u32)>, // which (by house and piece),
-    pub drawer_new: bool, // and whether the one opened in this step is new,
-    pub drawer_kind: u8,  // and what the last new one is
-    pub note_left: f64,  // and seconds the screen still shows it
-    pub note_read: bool, // with the window of what was found open
     pub heard: f64,      // how far off the player was just heard, game units,
     heard_left: f64,     // and for how long that is told
     pub police: bool,    // the player drives a police car,
@@ -543,14 +535,6 @@ impl Survival {
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
-            story: 0,
-            note: 0,
-            drawers: 0,
-            drawers_seen: Vec::new(),
-            drawer_new: false,
-            drawer_kind: 0,
-            note_left: 0.0,
-            note_read: false,
             heard: 0.0,
             heard_left: 0.0,
             police: false,
@@ -897,7 +881,6 @@ impl Survival {
                 self.heard = 0.0;
             }
             self.beset = on_foot && self.hide.is_none() && self.crowded(world);
-            self.note_step(world, dt);
             self.crate_solid(ch);
             self.seconds += dt;
             if self.needs.dead() {

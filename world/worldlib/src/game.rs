@@ -608,7 +608,6 @@ impl Game {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
-            s.story = old.story;
             // what lies about a base stays there (keep.rs); a round starts clean
             for g in old.loot.ground.iter() {
                 if self.royale.is_none() && self.world.is_kept(g.x, g.y) {
