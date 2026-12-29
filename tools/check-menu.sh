@@ -212,7 +212,7 @@ logged() {
   fi
 }
 
-# go: as run, but beside others, four at a time (cases 4 to 10 have files of their own; they are looked at when all have run)
+# go: as run, but beside others, four at a time (each has files of its own; they are looked at when all have run)
 BESIDE=0
 go() {
   [ $BESIDE -ge 4 ] && { wait $WITH; WITH=""; BESIDE=0; }
@@ -277,14 +277,16 @@ logged returnmem "launcher open mode=sandbox .* sound=0 " "window to launcher wi
 
 # Case 11: every mode has the whole game, and FANG_CARS, FANG_HOUSES and FANG_RELIEF=0 win in a session started from the launcher.
 LAUNCH=$ENTER
+WITH=""; BESIDE=0
 write_settings "$D/mode.txt" mode=sandbox
-run mode "$(keys $LAUNCH)" -- --launcher
-logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: all on"
+go mode "$(keys $LAUNCH)" -- --launcher
 write_settings "$D/off.txt" mode=sandbox
-run off "$(keys $LAUNCH)" FANG_CARS=0 FANG_HOUSES=0 FANG_RELIEF=0 -- --launcher
-logged off "session open .* cars=0 houses=0 relief=0" "launcher session: FANG_CARS, FANG_HOUSES, FANG_RELIEF=0 turn them off"
+go off "$(keys $LAUNCH)" FANG_CARS=0 FANG_HOUSES=0 FANG_RELIEF=0 -- --launcher
 write_settings "$D/on.txt" mode=flight
-run on "$(keys $LAUNCH)" -- --launcher
+go on "$(keys $LAUNCH)" -- --launcher
+wait $WITH
+logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: all on"
+logged off "session open .* cars=0 houses=0 relief=0" "launcher session: FANG_CARS, FANG_HOUSES, FANG_RELIEF=0 turn them off"
 logged on "session open .* look=1 .* far=1 .* cars=1 houses=1 relief=1" "launcher session: flight has all of it too"
 
 # Case 11b: survival is two modes: the row under arcade is hardcore, kept under a name of its own; which one a session plays is what was
