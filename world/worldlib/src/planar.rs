@@ -69,6 +69,7 @@ const SKIN: usize = 0;
 const HAND: usize = 1;
 const STUBBLE: usize = 2;
 const LIP: usize = 3;
+const IRIS: usize = 5;
 const HAIR: usize = 8;
 const TOP: usize = 9; // a jacket or a hoodie
 const TEE: usize = 10;
@@ -112,6 +113,7 @@ fn colors(o: &Outfit) -> [[u8; 3]; KINDS] {
     c[HAND] = mix(skin, [0, 0, 0], 0.05);
     c[STUBBLE] = if o.beard == people::BEARD_NONE || o.beard == people::BEARD_MOUSTACHE { skin } else { mix(skin, hair, 0.5) };
     c[LIP] = mix(skin, [142, 66, 62], 0.42);
+    c[IRIS] = pal[people::R_IRIS as usize];
     c[HAIR] = hair;
     c[BROW] = mix(hair, [0, 0, 0], 0.22);
     c[WHISKER] = mix(hair, [0, 0, 0], 0.08);
