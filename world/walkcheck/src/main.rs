@@ -8,6 +8,7 @@
 //   walkcheck sites      only the control tower, the hangar and the sheds (sites.rs); `sites list` where they stand
 //   walkcheck lodge      only the ski lodge and the dead cable car behind it (skilift.rs)
 //   walkcheck ladders    only the ladders (climb.rs); `ladders K` only the Kth kind of building with one
+//   walkcheck church     only the church: its door, nave, sacristy, loft and belfry (church.rs)
 //   walkcheck list       the houses taken
 //   walkcheck time       how long the frames take in which rooms are made
 //   walkcheck map K      the storeys of house K (of list) as text: walls, furniture, stairs, and where a walker does not get
@@ -15,6 +16,7 @@
 //   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
+mod church;
 mod climb;
 mod sites;
 mod skilift;
@@ -1744,7 +1746,7 @@ fn check_forecourt(rep: &mut Report, p: &Pick) {
 
 // The parts of the whole check, which do not depend on each other: `walkcheck part K` runs one by itself (tools/check-walk.sh all, side by side).
 const HOUSE_PARTS: usize = 8;
-const PARTS: usize = HOUSE_PARTS + 5 + climb::PARTS;
+const PARTS: usize = HOUSE_PARTS + 6 + climb::PARTS;
 
 fn run_part(k: usize) -> bool {
     let mut rep = Report { fails: 0 };
@@ -1762,8 +1764,10 @@ fn run_part(k: usize) -> bool {
         sites::run(&mut rep);
     } else if k == HOUSE_PARTS + 4 {
         skilift::run(&mut rep);
+    } else if k == HOUSE_PARTS + 5 {
+        church::run(&mut rep);
     } else {
-        climb::run(&mut rep, Some(k - HOUSE_PARTS - 5));
+        climb::run(&mut rep, Some(k - HOUSE_PARTS - 6));
     }
     rep.fails == 0
 }
@@ -2307,6 +2311,14 @@ fn main() {
     if args.len() > 1 && args[1] == "lodge" {
         let mut rep = Report { fails: 0 };
         skilift::run(&mut rep);
+        if rep.fails > 0 {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "church" {
+        let mut rep = Report { fails: 0 };
+        church::run(&mut rep);
         if rep.fails > 0 {
             std::process::exit(1);
         }
