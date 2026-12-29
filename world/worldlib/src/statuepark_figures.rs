@@ -25,81 +25,82 @@ const TOP_HALF: [f64; 2] = [130.0, 80.0]; // the top of a plinth, half as long a
 const UNIT: f32 = 1.32;
 
 // What is carved on a figure, holds or has lost.
-const HELMET: u32 = 1;
-const CAP: u32 = 2;
-const BARE_HEAD: u32 = 4;
-const SHAWL: u32 = 8;
-const WOMAN: u32 = 16;
-const BELT: u32 = 32;
-const STRAPS: u32 = 64;
-const HEADLESS: u32 = 128;
-const ARMLESS: u32 = 256; // the left forearm is gone
-const BEARD: u32 = 512;
+pub(crate) const HELMET: u32 = 1;
+pub(crate) const CAP: u32 = 2;
+pub(crate) const BARE_HEAD: u32 = 4;
+pub(crate) const SHAWL: u32 = 8;
+pub(crate) const WOMAN: u32 = 16;
+pub(crate) const BELT: u32 = 32;
+pub(crate) const STRAPS: u32 = 64;
+pub(crate) const HEADLESS: u32 = 128;
+pub(crate) const ARMLESS: u32 = 256; // the left forearm is gone
+pub(crate) const BEARD: u32 = 512;
+pub(crate) const SHORN: u32 = 1024; // no hair under the helmet or cap (reliefs: too small to see)
 
-const NOTHING: u8 = 0;
-const RIFLE: u8 = 1; // grounded, a hand round it
-const FLAG: u8 = 2;
-const GRENADE: u8 = 3; // a stick grenade in the right hand
-const DOFFED: u8 = 4; // his own cap in his hands
+pub(crate) const NOTHING: u8 = 0;
+pub(crate) const RIFLE: u8 = 1; // grounded, a hand round it
+pub(crate) const FLAG: u8 = 2;
+pub(crate) const GRENADE: u8 = 3; // a stick grenade in the right hand
+pub(crate) const DOFFED: u8 = 4; // his own cap in his hands
 
-struct Stone {
-    rig: Rig,
-    kit: u32,
+pub(crate) struct Stone {
+    pub rig: Rig,
+    pub kit: u32,
     hem: f32, // how far over the ground the coat or the skirt ends; 0: none
-    holds: u8,
-    shaft: [f32; 3], // the foot of what it holds upright
-    top: [f32; 3],
+    pub holds: u8,
+    pub shaft: [f32; 3], // the foot of what it holds upright
+    pub top: [f32; 3],
 }
 
-fn foot(x: f32, z: f32, turn: f32, heel: f32) -> Leg {
+pub(crate) fn foot(x: f32, z: f32, turn: f32, heel: f32) -> Leg {
     let s = if x > 0.0 { 1.0 } else { -1.0 };
     Leg { kneels: false, ball: [x, 0.0, z], turn: turn, heel: heel, knee: [x + 2.0 * s, 55.0, z + 60.0] }
 }
 
-fn kneel(turn: f32) -> Leg {
+pub(crate) fn kneel(turn: f32) -> Leg {
     Leg { kneels: true, ball: [0.0; 3], turn: turn, heel: 1.25, knee: [0.0; 3] }
 }
 
-fn open(elbow: [f32; 3], wrist: [f32; 3], fingers: [f32; 3], back: [f32; 3], curl: f32) -> Arm {
+pub(crate) fn open(elbow: [f32; 3], wrist: [f32; 3], fingers: [f32; 3], back: [f32; 3], curl: f32) -> Arm {
     Arm { elbow: elbow, hand: Hand { kind: OPEN, at: wrist, fingers: fingers, back: back, curl: curl } }
 }
 
-fn grip(elbow: [f32; 3], centre: [f32; 3], fingers: [f32; 3], shaft: [f32; 3]) -> Arm {
+pub(crate) fn grip(elbow: [f32; 3], centre: [f32; 3], fingers: [f32; 3], shaft: [f32; 3]) -> Arm {
     Arm { elbow: elbow, hand: Hand { kind: GRIP, at: centre, fingers: fingers, back: shaft, curl: 0.0 } }
 }
 
 // An arm that hangs.
-fn hangs(s: f32, forward: f32) -> Arm {
+pub(crate) fn hangs(s: f32, forward: f32) -> Arm {
     open([40.0 * s, 108.0, -16.0], [24.0 * s, 82.0, forward], [0.0, -1.0, 0.1], [s, 0.0, 0.1], 0.6)
 }
 
 // A forearm laid on the knee of its side.
-fn on_knee(s: f32) -> Arm {
+pub(crate) fn on_knee(s: f32) -> Arm {
     Arm { elbow: [50.0 * s, 70.0, -20.0], hand: Hand { kind: KNEE_HAND, at: [1.0 * s, 8.5, -3.0], fingers: [-0.2 * s, -0.55, 1.0], back: [0.0, 1.0, 0.3], curl: 0.5 } }
 }
 
 // A point as the figure's frame has it: of its own trunk, or of another's.
-fn on(rig: &Rig, x: f32, y: f32, z: f32) -> [f32; 3] {
+pub(crate) fn on(rig: &Rig, x: f32, y: f32, z: f32) -> [f32; 3] {
     let q = rig.trunk(at(x, y, z));
     [q.x, q.y, q.z]
 }
 
-fn from(rig: &Rig, other: &Rig, p: Vec3) -> [f32; 3] {
+pub(crate) fn from(rig: &Rig, other: &Rig, p: Vec3) -> [f32; 3] {
     let q = rig.back(other.out(p));
     [q.x, q.y, q.z]
 }
 
-fn stone(spec: Spec, x: f32, z: f32, turn: f32, size: f32, kit: u32, hem: f32) -> Stone {
+pub(crate) fn stone(spec: Spec, x: f32, z: f32, turn: f32, size: f32, kit: u32, hem: f32) -> Stone {
     Stone { rig: Rig::solve(spec, at(x, 0.0, z), turn, size), kit: kit, hem: hem, holds: NOTHING, shaft: [0.0; 3], top: [0.0; 3] }
 }
 
 // The trunk alone, to lay another's hand on before one's own is solved.
-fn bare(pelvis: [f32; 3], chest: [f32; 3], x: f32, z: f32, turn: f32) -> Rig {
+pub(crate) fn bare(pelvis: [f32; 3], chest: [f32; 3], x: f32, z: f32, turn: f32) -> Rig {
     let spec = Spec { pelvis: pelvis, chest: chest, hips_turn: 0.0, chest_turn: 0.0, look: [0.0; 3], legs: [foot(9.0, 12.0, 0.0, 0.0), foot(-9.0, 12.0, 0.0, 0.0)], arms: [hangs(1.0, 2.0), hangs(-1.0, 2.0)] };
     Rig::solve(spec, at(x, 0.0, z), turn, 1.0)
 }
 
-fn flag_bearer(x: f32) -> Stone {
+pub(crate) fn flag_bearer(x: f32) -> Stone {
     // the pole goes up through both fists
     let low = at(-12.0, 101.0, 32.0);
     let dir = at(-0.26, 1.0, -0.14).normalized();
@@ -123,7 +124,7 @@ fn flag_bearer(x: f32) -> Stone {
 }
 
 // On one knee (`s`: 1 the left, -1 the right), the rifle grounded on that side.
-fn rifleman(s: f32, x: f32, turn: f32, look: [f32; 3], kit: u32) -> Stone {
+pub(crate) fn rifleman(s: f32, x: f32, turn: f32, look: [f32; 3], kit: u32) -> Stone {
     let knee = kneel(0.12 * s);
     let front = foot(-13.0 * s, 33.0, -0.1 * s, 0.0);
     let held = grip([62.0 * s, 62.0, -14.0], [32.0 * s, 80.0, 17.0], [-s, 0.0, 0.35], [0.0, 1.0, 0.0]);
@@ -137,7 +138,7 @@ fn rifleman(s: f32, x: f32, turn: f32, look: [f32; 3], kit: u32) -> Stone {
     m
 }
 
-fn sentinel(x: f32, turn: f32, look: [f32; 3], kit: u32) -> Stone {
+pub(crate) fn sentinel(x: f32, turn: f32, look: [f32; 3], kit: u32) -> Stone {
     let spec = Spec {
         pelvis: [0.0, 84.0, -2.0], chest: [0.0, 130.0, -2.5], hips_turn: 0.0, chest_turn: -0.08, look: look,
         legs: [foot(13.0, 15.0, 0.22, 0.0), foot(-13.0, 12.0, -0.22, 0.0)],
@@ -151,7 +152,7 @@ fn sentinel(x: f32, turn: f32, look: [f32; 3], kit: u32) -> Stone {
 }
 
 // The nurse bears him up: his arm over her shoulders, hers round his back.
-fn helper_and_wounded() -> (Stone, Stone) {
+pub(crate) fn helper_and_wounded() -> (Stone, Stone) {
     let (nurse_at, man_at) = ((23.0, -7.0, 0.05), (-16.0, 3.0, 0.1));
     let (np, nc) = ([0.0, 83.0, -2.0], [-4.0, 128.0, 2.0]);
     let (mp, mc) = ([-1.0, 67.0, -2.0], [8.0, 111.0, 4.0]);
@@ -175,7 +176,7 @@ fn helper_and_wounded() -> (Stone, Stone) {
     (stone(spec, nurse_at.0, nurse_at.1, nurse_at.2, 0.99, WOMAN | SHAWL | BELT, 30.0), wounded)
 }
 
-fn thrower(x: f32) -> Stone {
+pub(crate) fn thrower(x: f32) -> Stone {
     let spec = Spec {
         pelvis: [0.0, 77.0, 3.0], chest: [-3.0, 122.0, 8.0], hips_turn: -0.4, chest_turn: -0.75, look: [0.1, -0.1, 0.0],
         legs: [foot(15.0, 40.0, 0.0, 0.0), foot(-18.0, -23.0, -0.75, 0.7)],
@@ -187,7 +188,7 @@ fn thrower(x: f32) -> Stone {
 }
 
 // On his left knee, a hand to his chest, looking up at the thrower.
-fn hurt(x: f32) -> Stone {
+pub(crate) fn hurt(x: f32) -> Stone {
     let knee = bare([0.0, 41.5, -5.0], [1.0, 86.0, 6.0], x, 4.0, -0.2);
     let spec = Spec {
         pelvis: [0.0, 41.5, -5.0], chest: [1.0, 86.0, 6.0], hips_turn: 0.0, chest_turn: -0.1, look: [0.6, -0.25, 0.1],
@@ -197,7 +198,7 @@ fn hurt(x: f32) -> Stone {
     stone(spec, x, 4.0, -0.2, 0.99, BARE_HEAD | BELT | STRAPS | BEARD, 0.0)
 }
 
-fn mother(x: f32) -> Stone {
+pub(crate) fn mother(x: f32) -> Stone {
     let (pelvis, chest) = ([0.0, 83.0, -3.0], [0.0, 126.0, 5.0]);
     let her = bare(pelvis, chest, x, 0.0, 0.1);
     let (l, r) = (on(&her, 6.0, 118.0, 19.0), on(&her, -6.0, 115.0, 20.0));
@@ -209,7 +210,7 @@ fn mother(x: f32) -> Stone {
     stone(spec, x, 0.0, 0.1, 0.99, WOMAN | SHAWL, 8.0)
 }
 
-fn old_man(x: f32) -> Stone {
+pub(crate) fn old_man(x: f32) -> Stone {
     let spec = Spec {
         pelvis: [0.0, 83.0, -2.0], chest: [0.0, 128.0, 3.0], hips_turn: 0.0, chest_turn: 0.0, look: [0.1, 0.42, -0.1],
         legs: [foot(11.0, 15.0, 0.2, 0.0), foot(-12.0, 9.0, -0.25, 0.0)],
@@ -223,7 +224,7 @@ fn old_man(x: f32) -> Stone {
     m
 }
 
-fn saluter(x: f32) -> Stone {
+pub(crate) fn saluter(x: f32) -> Stone {
     let (pelvis, chest) = ([0.0, 83.0, 1.0], [0.0, 129.0, 3.0]);
     let him = bare(pelvis, chest, x, 2.0, -0.2);
     let heart = on(&him, 5.0, 117.0, 16.0);
@@ -248,7 +249,7 @@ fn two(k: usize) -> (Stone, Stone) {
 }
 
 // The stone's colour on a face at `q`, of the casting's material and tone: here and there the rain has left streaks, and moss grows low down.
-fn weathered(cast: &Cast, mat: u16, tone: u16, q: Vec3) -> Color {
+pub(crate) fn weathered(cast: &Cast, mat: u16, tone: u16, q: Vec3) -> Color {
     // (buckles and seams less black than the sentry's: on a figure this near they would read as a chequer)
     let col = cast.tint(if mat == 15 { 29 } else { mat }, (tone + 200) / 3);
     let rel = q - cast.origin;
@@ -263,11 +264,11 @@ fn weathered(cast: &Cast, mat: u16, tone: u16, q: Vec3) -> Color {
     }
 }
 
-type Points = &'static [[i16; 8]];
-type Faces = &'static [[u16; 6]];
+pub(crate) type Points = &'static [[i16; 8]];
+pub(crate) type Faces = &'static [[u16; 6]];
 
 // The parts that make `kit`: the body's head, hands and boots, clothes, hair.
-fn parts(kit: u32) -> Vec<(Points, Faces)> {
+pub(crate) fn parts(kit: u32) -> Vec<(Points, Faces)> {
     let her = kit & WOMAN != 0;
     let mut out: Vec<(Points, Faces)> = Vec::new();
     if her {
@@ -292,7 +293,7 @@ fn parts(kit: u32) -> Vec<(Points, Faces)> {
     }
     if kit & BARE_HEAD != 0 {
         out.push((&MAN_HAIR_SHORT_POINTS, &MAN_HAIR_SHORT_FACES));
-    } else if kit & (HELMET | CAP) != 0 {
+    } else if kit & (HELMET | CAP) != 0 && kit & SHORN == 0 {
         out.push((&MAN_TUCKED_SHORT_POINTS, &MAN_TUCKED_SHORT_FACES));
     }
     if kit & CAP != 0 {
@@ -305,7 +306,7 @@ fn parts(kit: u32) -> Vec<(Points, Faces)> {
 }
 
 // Which of the head, the neck or the left forearm a face is of.
-fn of_bone(points: Points, f: &[u16; 6], names: [&str; 2]) -> bool {
+pub(crate) fn of_bone(points: Points, f: &[u16; 6], names: [&str; 2]) -> bool {
     (0..4).any(|i| {
         let name = bone_name(points[f[i] as usize][3]);
         name == names[0] || name == names[1]
@@ -328,7 +329,7 @@ fn fallen(b: &mut Batch, cast: &Cast, parts: &[(Points, Faces)], names: [&str; 2
 // ---- what is carved onto them
 
 // Rows of rings, from the first up (each counterclockwise seen from where the last is, as x to z), closed at both ends.
-fn turned_shell(b: &mut Batch, cast: &Cast, rows: &[Vec<Vec3>], col: Color) {
+pub(crate) fn turned_shell(b: &mut Batch, cast: &Cast, rows: &[Vec<Vec3>], col: Color) {
     let n = rows[0].len();
     let base = b.positions.len() as u32;
     let mut mids: Vec<Vec3> = Vec::new();
@@ -366,7 +367,7 @@ fn ring(c: Vec3, rx: f32, rz: f32, n: usize) -> Vec<Vec3> {
 }
 
 // A rod through `spine`, `sides`-cornered, so wide and so thick at each of its points (the width lies across `flat`).
-fn rod(b: &mut Batch, cast: &Cast, spine: &[Vec3], wide: &[f32], thick: &[f32], flat: Vec3, sides: usize, col: Color) {
+pub(crate) fn rod(b: &mut Batch, cast: &Cast, spine: &[Vec3], wide: &[f32], thick: &[f32], flat: Vec3, sides: usize, col: Color) {
     let mut rows: Vec<Vec<Vec3>> = Vec::new();
     for j in 0..spine.len() {
         let next = spine[(j + 1).min(spine.len() - 1)];
@@ -383,7 +384,7 @@ fn rod(b: &mut Batch, cast: &Cast, spine: &[Vec3], wide: &[f32], thick: &[f32], 
 }
 
 // The steel helmet: its brim low over the brows and lower behind, a dome over it.
-fn helmet(b: &mut Batch, cast: &Cast, rig: &Rig, col: Color) {
+pub(crate) fn helmet(b: &mut Batch, cast: &Cast, rig: &Rig, col: Color) {
     // of each row: half as wide, half as deep, how high in front, and how much lower behind
     let profile: [[f32; 4]; 7] = [[9.0, 11.0, 162.5, 1.0], [12.6, 15.2, 159.6, 3.6], [12.9, 15.5, 160.6, 3.6], [11.2, 13.2, 162.6, 2.6], [10.8, 12.6, 167.5, 0.8], [8.4, 9.8, 172.4, 0.0], [4.2, 4.9, 175.0, 0.0]];
     let rows: Vec<Vec<Vec3>> = profile.iter().map(|r| {
@@ -397,7 +398,7 @@ fn helmet(b: &mut Batch, cast: &Cast, rig: &Rig, col: Color) {
 }
 
 // A sheet of cloth of given points (rows of `n`) with thickness: `back` is from a point of its face to the one behind.
-fn cloth(b: &mut Batch, cast: &Cast, grid: &[Vec3], n: usize, back: &[Vec3], col: Color, inner: Color) {
+pub(crate) fn cloth(b: &mut Batch, cast: &Cast, grid: &[Vec3], n: usize, back: &[Vec3], col: Color, inner: Color) {
     let m = grid.len() / n;
     let base = b.positions.len() as u32;
     for q in grid.iter() {
@@ -444,7 +445,7 @@ fn cloth(b: &mut Batch, cast: &Cast, grid: &[Vec3], n: usize, back: &[Vec3], col
 }
 
 // A shawl over the head and down the shoulders, open in front of the face.
-fn shawl(b: &mut Batch, cast: &Cast, rig: &Rig, col: Color) {
+pub(crate) fn shawl(b: &mut Batch, cast: &Cast, rig: &Rig, col: Color) {
     // of each row: half as wide, half as deep, its middle's height and depth, how far round the front it reaches, and how much of it goes with
     // the head
     let rows: [[f32; 6]; 6] = [
@@ -520,21 +521,22 @@ fn broken(b: &mut Batch, cast: &Cast, c: Vec3, axis: Vec3, r: f32, long: f32, co
     turned_shell(b, cast, &rows, col);
 }
 
-fn rifle(b: &mut Batch, cast: &Cast, rig: &Rig, foot: Vec3, top: Vec3, col: Color, dark: Color) {
+pub(crate) fn rifle(b: &mut Batch, cast: &Cast, rig: &Rig, foot: Vec3, top: Vec3, col: Color, dark: Color) {
     let up = (top - foot).normalized();
     let fwd = rig.dir(at(0.0, 0.0, 1.0));
     let across = rig.dir(at(1.0, 0.0, 0.0));
     let long = (top - foot).length();
     let p = |h: f32, f: f32| foot + up * h + fwd * f;
     // the stock: butt, wrist, and the fore-end under the barrel
-    rod(b, cast, &[p(0.0, -1.0), p(5.0, -1.2), p(26.0, -0.6), p(36.0, 0.0), p(80.0, 0.0)], &[2.4, 2.5, 1.8, 2.0, 1.6], &[6.0, 6.0, 2.6, 2.6, 2.0], across, 4, col);
+    rod(b, cast, &[p(0.0, -1.0), p(5.0, -1.2), p(26.0, -0.6), p(35.0, 0.0)], &[2.4, 2.5, 1.8, 2.0], &[6.0, 6.0, 2.6, 2.6], across, 4, col);
+    rod(b, cast, &[p(57.0, 0.2), p(80.0, 0.2)], &[2.5, 2.3], &[2.6, 2.4], across, 4, col);
     rod(b, cast, &[p(34.0, 1.2), p(58.0, 1.2)], &[2.3, 2.3], &[2.4, 2.4], across, 6, dark); // the action
     rod(b, cast, &[p(56.0, 1.0), p(long, 0.6)], &[1.4, 1.2], &[1.4, 1.2], across, 6, dark); // the barrel
     rod(b, cast, &[p(40.0, 1.2), p(40.0, 1.2) - across * 6.0 - up * 1.5], &[1.0, 1.4], &[1.0, 1.4], fwd, 4, dark); // the bolt
     rod(b, cast, &[p(long - 7.0, 1.6), p(long - 4.0, 1.6)], &[0.5, 0.5], &[2.2, 0.6], across, 4, dark); // the foresight
 }
 
-fn flag(b: &mut Batch, cast: &Cast, rig: &Rig, foot: Vec3, top: Vec3, col: Color, dark: Color) {
+pub(crate) fn flag(b: &mut Batch, cast: &Cast, rig: &Rig, foot: Vec3, top: Vec3, col: Color, dark: Color) {
     let up = (top - foot).normalized();
     let fwd = rig.dir(at(0.0, 0.0, 1.0));
     rod(b, cast, &[foot, top], &[2.3, 2.0], &[2.3, 2.0], fwd, 6, dark);
@@ -559,7 +561,7 @@ fn flag(b: &mut Batch, cast: &Cast, rig: &Rig, foot: Vec3, top: Vec3, col: Color
 
 // ---- a figure
 
-fn carve(b: &mut Batch, cast: &Cast, m: &Stone) {
+pub(crate) fn carve(b: &mut Batch, cast: &Cast, m: &Stone) {
     let (rig, kit) = (&m.rig, m.kit);
     let stone = cast.base.mix(cast.shadow, 0.2);
     let deep = cast.base.mix(cast.shadow, 0.5);

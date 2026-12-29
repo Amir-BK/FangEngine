@@ -120,17 +120,17 @@ the statue's end), each a slope of `PARK_BANK` = 460 units below the next, over 
 
 | Terrace | Long | What |
 |---|---|---|
-| 4 | 800 | The gate: two granite blocks 8 m high with a relief of banners, a low wall between them and the sides, the road's end, room for three cars |
+| 4 | 800 | The gate: two granite blocks 8 m high, on each face a banner in folds over two bowed heads, a low wall between them and the sides, the road's end, room for three cars |
 | 3 | 900 | The avenue: a paved way between two double rows of poplars, benches, lamps that are dead |
 | 2 | 500 | A small square with a round basin and in it one figure of rough stone, a man who grows out of the rock |
-| 2 to 1 | the stair | The ruined walls: on both sides of it, 5 m high and broken along the top, faces, hands and rifles in low relief, shell holes |
-| 1 | 2000 | The long pool, 1400 by 300, green, low; six pairs of figures along one side, a long wall like an unrolled banner along the other |
+| 2 to 1 | the stair | The ruined walls: on both sides of it, 5 m high and broken along the top, dressed stone with the brick bare above, windows with nothing behind, shell holes; on each a picture in relief that climbs with the stair (going up under fire on one, holding out on the other) |
+| 1 | 2000 | The long pool, 1400 by 300, green, low; six pairs of figures along one side, a long wall like an unrolled banner along the other, under its hem a procession in relief |
 | 0 | 1400 | The round hall, 14 m across the inside or more, one enters it from the terrace: a ring of wall with names, a hole in the roof, in its middle a hand of white stone that holds a torch, and **the flame still burns**. A second door lets one out towards the statue |
 | the mound | | A path that winds or a stair up the mound (`MOUND` = 240) to the statue's square |
 
 - **The sword memorial** (`memorial.rs`) faces down the park, or south where there is no park. Its distant view and its obstacles turn with it.
   The memorial, the sentry in the basin and the bronze worker in town squares use the survivors' planar meshes. When a chunk is built,
-  `statues.rs` poses the parts once and shades the faces in stone or bronze. The six pairs along the pool are cast from the same parts in poses of their own (`statuepark_poses.rs`: the trunk, the head, legs and arms of two bones, feet and hands), clothed, with carved helmets, shawls, coats, rifles and a flag (`statuepark_figures.rs`); `survivalcheck places` checks that their feet, knees and rifle butts rest on their plinths.
+  `statues.rs` poses the parts once and shades the faces in stone or bronze. The six pairs along the pool are cast from the same parts in poses of their own (`statuepark_poses.rs`: the trunk, the head, legs and arms of two bones, feet and hands), clothed, with carved helmets, shawls, coats, rifles and a flag (`statuepark_figures.rs`); `survivalcheck places` checks that their feet, knees and rifle butts rest on their plinths. The walls' reliefs (`statuepark_reliefs.rs`) are the same figures with their depth pressed flat and sunk into the wall; what is behind the face, faces inward, or is over the broken top is left out.
   The sentry is that mesh only in near chunks (some 1,600 vertices more in the basin's); from afar he is seven tapered limbs in the same pose.
 - The flame is the one thing that has a light of its own besides the tower (`daylight.rs`, `park_flame`): it flickers slowly and shallowly.
 - Wreaths, fallen leaves in the corners, one figure without its head, a tent somebody pitched in the hall's shelter.

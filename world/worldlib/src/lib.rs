@@ -77,6 +77,7 @@ pub mod ship;
 pub mod statuepark;
 pub mod statuepark_figures;
 mod statuepark_poses;
+mod statuepark_reliefs;
 pub mod statuepark_hall;
 pub mod statuepark_stairs;
 pub mod statuepark_trees;
