@@ -7,7 +7,7 @@ def everything():
     for who,F,V,hs in (('MAN',m,H.MAN,1.),('WOMAN',w,H.WOMAN,.955)):
         her=who=='WOMAN'
         for tag,n in (('base',''),('tee','_TEE'),('jeans','_JEANS')): T[who+n]=only(F,tag)
-        for n,f in (('JACKET',C.jacket),('HOODIE',C.hoodie),('BARE',C.bare),('VEST',C.vest),('SHORTS',C.shorts),('CARGO',C.cargo)): T[who+'_'+n]=f(her)
+        for n,f in (('JACKET',C.jacket),('HOODIE',C.hoodie),('FLANNEL',C.flannel),('COAT',C.coat),('BARE',C.bare),('VEST',C.vest),('SHORTS',C.shorts),('CARGO',C.cargo)): T[who+'_'+n]=f(her)
         for i,n in enumerate(('SHIRT','JACKET','VEST')): T['%s_STRAPS_%s'%(who,n)]=G.straps(her,i)
         T[who+'_BELT']=G.belt(her)
         for n in B.CUTS:
@@ -30,6 +30,8 @@ def export(T,path):
 LOOKS={ # for --picture: which tables make a figure
  'man':'MAN MAN_TEE MAN_JEANS MAN_HAIR_SHORT','woman':'WOMAN WOMAN_TEE WOMAN_JEANS WOMAN_HAIR_BUN',
  'jacket':'MAN MAN_JACKET MAN_JEANS MAN_HAIR_SHORT','hoodie':'WOMAN WOMAN_HOODIE WOMAN_JEANS WOMAN_HAIR_LONG','bare':'MAN MAN_BARE MAN_SHORTS MAN_HAIR_SHORT',
+ 'flannel':'MAN MAN_FLANNEL MAN_JEANS MAN_CARGO MAN_HAIR_SHORT','coat':'WOMAN WOMAN_COAT WOMAN_JEANS WOMAN_HAIR_LONG',
+ 'helmet':'MAN MAN_JACKET MAN_VEST MAN_JEANS MAN_CARGO MAN_HELMET MAN_TUCKED_SHORT','bandana':'WOMAN WOMAN_FLANNEL WOMAN_JEANS WOMAN_BANDANA WOMAN_HAIR_PONYTAIL',
  'ponytail':'WOMAN WOMAN_TEE WOMAN_JEANS WOMAN_HAIR_PONYTAIL','bob':'WOMAN WOMAN_JACKET WOMAN_JEANS WOMAN_HAIR_BOB',
  'vest':'MAN MAN_TEE MAN_VEST MAN_JEANS MAN_CARGO MAN_HAIR_SHORT','bare-her':'WOMAN WOMAN_BARE WOMAN_SHORTS WOMAN_HAIR_BUN','vest-her':'WOMAN WOMAN_HOODIE WOMAN_VEST WOMAN_JEANS WOMAN_CARGO WOMAN_HAIR_BUN',
  'daypack':'WOMAN WOMAN_TEE WOMAN_JEANS WOMAN_STRAPS_SHIRT PACK_DAYPACK WOMAN_CAP WOMAN_TUCKED_LONG','field':'MAN MAN_JACKET MAN_JEANS MAN_CARGO MAN_STRAPS_JACKET PACK_FIELD MAN_BOONIE MAN_TUCKED_SHORT',

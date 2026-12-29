@@ -60,10 +60,12 @@ pub const TOP_JACKET: u8 = 0;
 pub const TOP_HOODIE: u8 = 1;
 pub const TOP_VEST: u8 = 2;
 pub const TOP_TEE: u8 = 3;
-pub const TOP_NONE: u8 = 4; // a plain undershirt with bare arms
-pub const TOP_COUNT: u8 = 5;
-pub const TOP_CHOICES: u8 = 4; // those that the launcher offers: TOP_NONE is only what one is without a garment
-pub const TOP_NAMES: [&str; 5] = ["Jacket", "Hoodie", "Vest", "T-Shirt", "None"];
+pub const TOP_FLANNEL: u8 = 4;
+pub const TOP_COAT: u8 = 5;
+pub const TOP_NONE: u8 = 6; // a plain undershirt with bare arms
+pub const TOP_COUNT: u8 = 7;
+pub const TOP_CHOICES: u8 = 6; // those that the launcher offers: TOP_NONE is only what one is without a garment
+pub const TOP_NAMES: [&str; 7] = ["Jacket", "Hoodie", "Vest", "T-Shirt", "Flannel", "Coat", "None"];
 
 // A vest worn over whatever top there is, or none (Outfit::vest). TOP_VEST is older: a top with a vest painted into it.
 pub const VEST_NONE: u8 = 0;
@@ -116,8 +118,10 @@ pub const HAT_NONE: u8 = 0;
 pub const HAT_CAP: u8 = 1;
 pub const HAT_BEANIE: u8 = 2;
 pub const HAT_BOONIE: u8 = 3;
-pub const HAT_COUNT: u8 = 4;
-pub const HAT_NAMES: [&str; 4] = ["None", "Cap", "Beanie", "Boonie"];
+pub const HAT_HELMET: u8 = 4;
+pub const HAT_BANDANA: u8 = 5;
+pub const HAT_COUNT: u8 = 6;
+pub const HAT_NAMES: [&str; 6] = ["None", "Cap", "Beanie", "Boonie", "Helmet", "Bandana"];
 
 pub const HAIR_SHORT: u8 = 0;
 pub const HAIR_LONG: u8 = 1;
@@ -336,7 +340,7 @@ impl Outfit {
                 self.top = i;
                 return Ok(format!("top: {}", TOP_NAMES[i as usize]));
             }
-            return Err("top: jacket, hoodie, vest, tee, none".to_string());
+            return Err("top: jacket, hoodie, vest, tee, flannel, coat, none".to_string());
         }
         if k == "color" || k == "top_color" || k == "topcolor" {
             if let Some(i) = match_name(v, &TOP_COLOR_NAMES) {
@@ -376,7 +380,7 @@ impl Outfit {
                 self.hat = i;
                 return Ok(format!("hat: {}", HAT_NAMES[i as usize]));
             }
-            return Err("hat: none, cap, beanie, boonie".to_string());
+            return Err("hat: none, cap, beanie, boonie, helmet, bandana".to_string());
         }
         if k == "hair" {
             if let Some(i) = match_name(v, &HAIR_NAMES) {
@@ -472,6 +476,8 @@ impl Outfit {
             HAT_CAP => (scale_rgb(chosen, 0.85), [44, 46, 50]),
             HAT_BEANIE => ([126, 64, 52], [96, 48, 38]),
             HAT_BOONIE => ([112, 106, 76], [72, 68, 50]),
+            HAT_HELMET => ([86, 92, 74], [54, 56, 48]),
+            HAT_BANDANA => (scale_rgb(chosen, 0.92), scale_rgb(chosen, 0.65)),
             _ => (top, seam),
         };
         [
@@ -515,11 +521,12 @@ impl Outfit {
 }
 
 pub fn material(region: u8) -> u8 {
-    if region == R_SKIN || region == R_HAND || region == R_LIP || region == R_BELLY {
+    let r = region % 40;
+    if r == R_SKIN || r == R_HAND || r == R_LIP || r == R_BELLY {
         MAT_SKIN
-    } else if region == R_HAIR || region == R_LOCK || region == R_BOOT || region == R_SOLE || region == R_BELT || region == R_METAL || region == R_PACK_ACCENT {
+    } else if r == R_HAIR || r == R_LOCK || r == R_BOOT || r == R_SOLE || r == R_BELT || r == R_METAL || r == R_PACK_ACCENT {
         MAT_SHEEN
-    } else if region == R_EYE || region == R_IRIS || region == R_DARK {
+    } else if r == R_EYE || r == R_IRIS || r == R_DARK {
         MAT_PLAIN
     } else {
         MAT_CLOTH
@@ -575,7 +582,24 @@ pub fn zombie_look(id: u32, brute: bool, runner: bool) -> ([u8; 4], f32, f32) {
     g = (g ^ (g >> 15)).wrapping_mul(0x846ca68b);
     g ^= g >> 16;
     let blood = if (g & 3) == 0 { 128 } else { 0 };
-    let bytes = [(h & 255) as u8, ((h >> 8) & 255) as u8, (((h >> 16) & 3) | blood) as u8, 0];
+    // Modular accessory bitmask in bits 2..6 (matching people.vert slot 1..5):
+    //   bit 2 (4):  opt_hat (~33% civilians; tuned per role in dead_look)
+    //   bit 3 (8):  opt_pack (~25%)
+    //   bit 4 (16): opt_layer (~50%)
+    //   bit 5 (32): opt_face (~22%)
+    //   bit 6 (64): opt_hair (!opt_hat so hair never clips through a hat)
+    let opt_hat = ((g >> 2) % 3) == 0;
+    let opt_pack = ((g >> 4) & 3) == 0;
+    let opt_layer = ((g >> 6) & 1) == 0;
+    let opt_face = ((g >> 7) % 9) < 2;
+    let opt_hair = !opt_hat;
+    let mut flags = blood;
+    if opt_hat { flags |= 4; }
+    if opt_pack { flags |= 8; }
+    if opt_layer { flags |= 16; }
+    if opt_face { flags |= 32; }
+    if opt_hair { flags |= 64; }
+    let bytes = [(h & 255) as u8, ((h >> 8) & 255) as u8, (((h >> 16) & 3) | flags) as u8, 0];
     let mut wide = 0.9 + 0.2 * (((g >> 16) & 255) as f32) / 255.0;
     let mut tall = 0.93 + 0.13 * ((g >> 24) as f32) / 255.0;
     if brute {
