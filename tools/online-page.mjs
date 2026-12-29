@@ -95,7 +95,9 @@ export async function pointTo(p, [x, y]) {
 export async function onto(p, name) {
   for (let turns = 0; turns < 40; turns++) {
     const [x, y] = middle(p, name);
-    const [, top, , high] = laid(p).panel;
+    const { panel, at } = laid(p);
+    const top = panel[1];
+    const high = (name.startsWith('in-') ? at.get('foot')[1] : top + panel[3]) - top;
     if (y > top && y < top + high) return pointTo(p, [x, y]);
     await pointTo(p, [x, top + Math.floor(high / 2)]);
     await p.evaluate(`fang.input.wheel(${y < top ? -120 : 120})`);

@@ -22,6 +22,9 @@ pub fn hues(id: ItemId) -> [Color; 3] {
         item::CAP => Color::rgb(66, 94, 86),
         item::BEANIE => Color::rgb(118, 68, 56),
         item::BOONIE => Color::rgb(112, 106, 76),
+        item::HELMET => Color::rgb(86, 92, 74),
+        item::BANDANA => Color::rgb(122, 60, 50),
+        item::SUNGLASSES => Color::rgb(30, 32, 36),
         item::JACKET => Color::rgb(68, 98, 88),
         item::HOODIE => Color::rgb(130, 78, 60),
         item::VEST => Color::rgb(88, 98, 70),
@@ -41,6 +44,9 @@ pub fn draw(b: &mut Batch, f: &Local, id: ItemId) -> bool {
         item::CAP => cap(b, f),
         item::BEANIE => beanie(b, f),
         item::BOONIE => boonie(b, f),
+        item::HELMET => helmet(b, f),
+        item::BANDANA => bandana(b, f),
+        item::SUNGLASSES => sunglasses(b, f),
         item::JACKET => jacket(b, f),
         item::HOODIE => hoodie(b, f),
         item::VEST => vest(b, f),
@@ -355,4 +361,34 @@ fn boonie(b: &mut Batch, f: &Local) {
     for k in 0..16 {
         sheet(b, [round(f, 4.4, 0.95, k, 16), round(f, 4.4, 0.95, k + 1, 16), edge(k + 1), edge(k)], main.scaled(if k % 2 == 0 { 0.9 } else { 0.86 }));
     }
+}
+
+// It stands on its rim, the strap out beside it.
+fn helmet(b: &mut Batch, f: &Local) {
+    let [main, strap, dark] = hues(item::HELMET);
+    b.mat = MAT_PLAIN;
+    crown(b, f, &[[5.3, 0.1], [5.35, 1.0]], 12, 1, dark, dark);
+    crown(b, f, &[[5.25, 1.0], [5.0, 2.6], [4.1, 4.1], [2.4, 5.0], [0.0, 5.2]], 12, 3, main, main.scaled(0.92));
+    b.mat = MAT_CLOTH;
+    strip(b, f, [3.6, 3.8], [4.2, 5.2], 0.6, 0.12, strap);
+    strip(b, f, [4.2, 5.2], [0.4, 5.3], 0.6, 0.12, strap);
+}
+
+// Folded to a triangle and once more.
+fn bandana(b: &mut Batch, f: &Local) {
+    let main = hues(item::BANDANA)[0];
+    fold(b, f, [-4.4, 4.4], [-2.8, 2.8], [0.0, 0.7], main.scaled(0.86));
+    fold(b, f, [-3.4, 2.9], [-2.3, 1.7], [0.7, 1.2], main);
+}
+
+// They lie on their lenses' lower edge, the sides folded in behind.
+fn sunglasses(b: &mut Batch, f: &Local) {
+    let lens = hues(item::SUNGLASSES)[0];
+    b.mat = MAT_ENAMEL;
+    for s in [-1.0f32, 1.0] {
+        let (near, far) = (s * 0.4, s * 3.2);
+        sheet(b, [f.at(0.0, 0.1, near), f.at(0.0, 0.1, far), f.at(0.35, 1.5, far), f.at(0.35, 1.6, near)], lens);
+        sheet(b, [f.at(0.35, 1.45, far), f.at(0.35, 1.2, far), f.at(1.1, 1.0, -far * 0.7), f.at(1.1, 1.25, -far * 0.7)], lens.scaled(0.8));
+    }
+    sheet(b, [f.at(0.3, 1.25, -0.45), f.at(0.3, 1.25, 0.45), f.at(0.35, 1.6, 0.45), f.at(0.35, 1.6, -0.45)], lens);
 }

@@ -4,7 +4,6 @@
 // own (main.rs).
 
 use fang::camera::Camera;
-use fang::color::Color;
 use fang::math::{tan, Mat4, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, Vertex, VERTEX_BYTES};
@@ -21,6 +20,7 @@ use worldlib::game::Game;
 use worldlib::rigdata;
 
 use crate::cardraw;
+use crate::ink::WHITE;
 
 const FAR_CAR: f32 = 20.0; // renderer units of 3 m: the far mesh beyond 60 m,
 const FAR_BIKE: f32 = 10.0; // a bicycle's beyond 30
@@ -35,7 +35,6 @@ const OVER_HELICOPTER: f64 = 100.0; // and the helicopter
 const OVER_BOAT: f64 = 110.0; // and from the water to those over a boat
 const OVER_FERRY: f64 = 260.0; // and over the ferry's wheelhouse
 const NAMED: f32 = 340.0; // renderer units: as far as other players are named
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const SEEN_INSIDE: f64 = 3000.0; // game units (90 m): farther off nothing is made out through a car's glass
 
 fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {
@@ -242,10 +241,10 @@ impl FleetView {
             if far > 1500.0 {
                 text = format!("{}  {} m", text, (far * 0.03) as i32);
             }
-            let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_label_width(size, &text) as f32);
+            let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_words_width(size, &text) as f32);
             let y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (size as f32);
             if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
-                gpu.hud_label(x as i32, y as i32, size, WHITE, if far > 1500.0 { 0.6 } else { 0.9 }, &text);
+                gpu.hud_words(x as i32, y as i32, size, WHITE, if far > 1500.0 { 0.6 } else { 0.9 }, &text);
             }
         }
     }

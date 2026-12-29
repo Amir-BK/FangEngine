@@ -22,7 +22,7 @@ fn zombie(id: u32, near: bool, pose: usize) -> Figure {
     let kind = if id % 10 == 8 { BRUTE } else if id % 10 == 9 { RUNNER } else { WALKER };
     let dress = if kind != WALKER { people::DRESS_ANY } else if id % 13 == 1 { people::DRESS_POLICE } else if id % 13 == 2 { people::DRESS_SOLDIER } else { people::DRESS_ANY };
     let across = (id % 7) as f64 * 20.0 - 60.0;
-    Figure { x: across, y: if near { -250.0 } else { -1500.0 }, z: 0.0, yaw: 0.0, lean: 0.0, kind: kind as u8, variant: 0, pose: pose as u16, id: id, own: 0, doll: 0, dress: dress }
+    Figure { x: across, y: if near { -250.0 } else { -1500.0 }, z: 0.0, yaw: 0.0, lean: 0.0, kind: kind as u8, variant: 0, pose: pose as u16, id: id, own: 0, doll: 0, dress: dress, taken: 0 }
 }
 
 fn figure_of(f: &Figure) -> usize {

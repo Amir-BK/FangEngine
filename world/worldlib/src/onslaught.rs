@@ -184,6 +184,7 @@ pub struct Figure {
     pub own: u8,     // 0, or 1 + the slot of the near zombie whose own bones it is (set_own); else it is drawn as `pose`
     pub doll: u8,    // 0, or 1 + the slot of the ragdoll it is: then (x, y, z) is that one's place, and yaw, lean and pose say nothing
     pub dress: u8,   // people::DRESS_*: the richer look's figure may be that of a service
+    pub taken: u8,   // people::LOOK_*: what somebody has taken off this body
 }
 
 // The pose of a walking (or, `jog`, running) figure `phase` (0..1) through its cycle.
@@ -1508,12 +1509,12 @@ impl Onslaught {
             } else if z.stagger > 0.0 {
                 lean = -0.4 * z.stagger / STAGGER;
             }
-            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0, own: 0, dress: people::DRESS_ANY });
+            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0, own: 0, dress: people::DRESS_ANY, taken: 0 });
         }
         for g in 0..self.ghosts.len() {
             let h = self.ghosts[g];
             let pose = if self.rich() { h.pose - (POSE_DEATH as u16) + (zombie_pose::SHARED_DEATH as u16) } else { h.pose };
-            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: pose, id: h.id, doll: 0, own: 0, dress: people::DRESS_ANY });
+            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: pose, id: h.id, doll: 0, own: 0, dress: people::DRESS_ANY, taken: 0 });
         }
         self.lay_out(ox, oy, cull, fog_end);
     }
@@ -1639,7 +1640,7 @@ impl Onslaught {
             // the richer look: who this was, which figure and in what colours, and a build of their own (drawing only: nothing collides with it)
             let (bytes, wide, tall) = people::zombie_look(f.id, kind == BRUTE, kind == RUNNER);
             let figure = people::dead_figure(f.id, kind == BRUTE, kind == RUNNER, f.dress);
-            look = people::dead_look(bytes, figure);
+            look = people::bared(people::dead_look(bytes, figure), f.taken);
             mesh = figure * LODS + lod;
             build = (wide, tall);
         }

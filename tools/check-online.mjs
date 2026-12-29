@@ -154,19 +154,16 @@ try {
   await ann.goto(`${site.url}/index.html?${query}`);
   await until('the launcher', 60, () => ann.log.some((l) => l.includes('launcher open')));
   await sleep(1000);
-  await until('the mode Online', 20, async () => {
-    await press('ArrowRight');
-    await sleep(150);
-    return ann.log.some((l) => l.includes('Game Mode -> Online'));
-  });
-  // the name; then the page of servers: the one the page knows is found, chosen, and its password typed
+  // four down from arcade is Online, whose page has the servers; under the only one the name; then the server is found, chosen, and its password typed
+  for (let i = 0; i < 4; i++) await press('ArrowDown');
+  await press('Enter');
+  await until('the page of servers', 20, () => ann.log.some((l) => l.includes('servers page open')));
   await press('ArrowDown');
   await press('Enter');
   await type('ann');
   await press('Enter');
   await sleep(150);
-  for (let i = 0; i < 4; i++) await press('ArrowDown');
-  await press('Enter');
+  await press('ArrowUp');
   await until('the server in the list', 20, () => ann.log.some((l) => l.includes('menu: server 0 there Check 0/32')));
   await press('Enter');
   await type(WORD);

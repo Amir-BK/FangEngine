@@ -719,7 +719,7 @@ fn rect(gpu: &mut Gpu, x: f32, y: f32, w: f32, h: f32, color: Color, cover: f32)
 // Text centred on (cx, cy) with capitals about `cap` pixels high, on the whole pixels, without a rim (it stands on a dial).
 fn text(gpu: &mut Gpu, cx: f32, cy: f32, cap: f32, color: Color, s: &str) {
     let scale = ((cap / 7.0 + 0.5) as i32).max(1);
-    let x = cx - 0.5 * (gpu.hud_label_width(scale, s) as f32);
+    let x = cx - 0.5 * (gpu.hud_words_width(scale, s) as f32);
     let y = cy - 3.5 * (scale as f32);
     gpu.hud_text((x + 0.5) as i32, (y + 0.5) as i32, scale, color, s);
 }
@@ -727,7 +727,7 @@ fn text(gpu: &mut Gpu, cx: f32, cy: f32, cap: f32, color: Color, s: &str) {
 // A dial's number on a plate of its own, so that the hand passing behind it does not spoil it.
 fn readout(gpu: &mut Gpu, cx: f32, cy: f32, cap: f32, s: &str) {
     let scale = ((cap / 7.0 + 0.5) as i32).max(1);
-    let w = (gpu.hud_label_width(scale, s) + 4 * scale) as f32;
+    let w = (gpu.hud_words_width(scale, s) + 4 * scale) as f32;
     let h = (11 * scale) as f32;
     rect(gpu, cx - 0.5 * w, cy - 0.5 * h, w, h, FACE, 0.85);
     text(gpu, cx, cy, cap, WHITE, s);

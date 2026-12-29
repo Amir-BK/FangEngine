@@ -180,6 +180,14 @@ def bandana(her):
         x=V3(1.15,0,0)
         F.both('hattrim',[a-x*.7,a+x*.7,b+x*1.05,b-x*1.05],V3(s*.2,0,-1),B.w_back_hair,1.02)
     return F
+def sunglasses(her):
+    """what the dead wear too (dead.py, glasses), with a frame of its own"""
+    F=Fig(.955 if her else 1.); at=lambda x,y,z:V3(x,y,z)*F.hs+HEAD
+    for s in (1,-1):
+        F.both('hat',[at(s*x,y,z) for x,y,z in ((1.3,11.9,11.1),(5.9,11.9,9.8),(6.3,10.7,9.4),(5.0,8.7,9.9),(2.6,8.5,10.9),(1.4,10.0,11.2))],V3(s*.32,0,1),w_head,1.)
+        F.both('hattrim',[at(s*5.8,11.7,9.6),at(s*8.6,11.9,3.8),at(s*8.6,11.3,3.8),at(s*5.8,11.0,9.6)],V3(s,0,0),w_head,.9)
+    F.both('hattrim',[at(-1.4,11.8,11.15),at(1.4,11.8,11.15),at(1.4,11.3,11.15),at(-1.4,11.3,11.15)],V3(0,0,1),w_head,.9)
+    return F
 def tucked(name,V,hs):
     """a cut with a hat on: what would come through the crown is pressed flat, what is wholly under it is left out"""
     G=B.cut('short' if name=='short' else name,V,hs); F=Fig(hs); f=shell(CROWN,.92); c=V3(0,14,-1.)
@@ -196,4 +204,4 @@ def tucked(name,V,hs):
             o.append(a*hs+HEAD)
         F.t.append('base'); F.f.append((mat,tone,o,w,bl,di))
     return F
-PACKS=dict(DAYPACK=daypack,FIELD=field,HIKING=hiking,TACTICAL=tactical); HATS=dict(CAP=cap,BEANIE=beanie,BOONIE=boonie,HELMET=helmet,BANDANA=bandana)
+PACKS=dict(DAYPACK=daypack,FIELD=field,HIKING=hiking,TACTICAL=tactical); HATS=dict(CAP=cap,BEANIE=beanie,BOONIE=boonie,HELMET=helmet,BANDANA=bandana,SUNGLASSES=sunglasses)

@@ -4,7 +4,6 @@
 
 use fang::batch::Batch;
 use fang::camera::Camera;
-use fang::color::Color;
 use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
@@ -13,11 +12,10 @@ use worldlib::npcshow::NpcShow;
 use worldlib::survive_held::MuzzleFlash;
 
 use crate::figures::Figures;
+use crate::ink::{SOFT, WHITE};
 use crate::screen;
 
 const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const YELLOW: Color = Color { r: 240, g: 220, b: 130 };
 
 pub struct NpcDraw {
     show: NpcShow,
@@ -87,7 +85,7 @@ impl NpcDraw {
             if d < 0.3 {
                 continue;
             }
-            let wide = gpu.hud_label_width(small, &text) as f32;
+            let wide = gpu.hud_words_width(small, &text) as f32;
             let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * wide;
             let mut y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (small as f32);
             // (who would be written over another is written above it)
@@ -104,7 +102,7 @@ impl NpcDraw {
             }
             if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
                 taken.push((x, y, wide));
-                gpu.hud_label(x as i32, y as i32, small, if watching { YELLOW } else { WHITE }, 0.9, &text);
+                gpu.hud_words(x as i32, y as i32, small, if watching { WHITE } else { SOFT }, 0.9, &text);
             }
         }
     }

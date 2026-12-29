@@ -47,7 +47,7 @@ pub fn size(item: u8) -> (u8, u8) {
         41 | 87 => (4, 4),             // the packs (and a gas bottle)
         42 => (5, 5),
         43 | 44 => (6, 6),
-        45 => (2, 2),                  // hats
+        45 | 88 => (2, 2),             // hats, a helmet
         46 => (2, 1),
         47 => (3, 2),
         48 => (4, 3),                  // jacket, hoodie, vest
@@ -79,7 +79,7 @@ pub fn stack(item: u8) -> u16 {
 /// Where on the body it belongs; HANDS: nowhere else.
 pub fn slot(item: u8) -> u8 {
     match item {
-        45 | 46 | 47 => HEAD,
+        45 | 46 | 47 | 88 | 89 | 90 => HEAD,
         48 | 49 | 54 => TOP,
         50 => VEST,
         51 | 55 => LEGS,

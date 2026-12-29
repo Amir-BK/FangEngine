@@ -27,7 +27,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 | `tools\server.cmd` | a multiplayer server of your own ([worldserver/README.md](worldserver/README.md)) |
 | `tools\rattlib.cmd` | a list of every mode and every rattlib game; it runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu) |
 
-In the window a click captures the mouse, **Esc** opens the settings, **Alt+Enter** or **F11** switches full screen, and **Alt** held looks around without turning: the run,
+In the window a click captures the mouse, **Esc** opens the menu and its settings ([docs/design/interface.md](../docs/design/interface.md)), **Alt+Enter** or **F11** switches full screen, and **Alt** held looks around without turning: the run,
 the aim and the flight stick stay, and the view comes back when you let go. **F8** reports what is wrong, with a recording of the session.
 
 The Vulkan game (`worldvk`) has everything without a switch. Some switches turn one part of it off with `=0`, for the checks, and `FANG_PLAIN=1` turns off all that are not set
@@ -36,7 +36,7 @@ to 1 ([fangvk/README.md](../fangvk/README.md), "The full game"). In the software
 ## The map
 
 **M**, or `map` in the console, opens a map with the real roads, houses, lakes and runways on it. Drag with the left button, set a marker with the right one (again on it: gone), and
-click a marker to name it. Markers stand in the world too, with name and distance (setting "Markers in World"), and are kept in `fang-markers.txt`, each for its own world.
+click a marker to name it. Markers stand in the world too, with name and distance (setting "Markers in the world"), and are kept in `fang-markers.txt`, each for its own world.
 In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp city` goes to the nearest of the island's two
 large towns, with blocks of flats and towers ([docs/design/cities.md](../docs/design/cities.md)); `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
 island's own places.
@@ -379,10 +379,12 @@ Press **R** to load, hold the right mouse button to aim and click the left butto
 **The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
 things within reach: on the ground, on furniture, and in cupboards that stand open), in the middle your figure with the places on the body and the hands, right the grids of all you wear.
 **Mouse:** a click takes what lies near (on a garment on the ground with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
-thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
-fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
+thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; a white cell takes it, a white rim changes places, and red says it
+cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
 the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down (as a click then does), **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
+
+**The dead:** what you see on a zombie you can take off its body: its hat or helmet, backpack, vest, sunglasses or bandana. Few have a backpack. Its clothes are rags.
 
 **Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a
 part there or onto the gun, or double click it; click what is fitted, or drag it off, to take it off. A suppressor, one of scrap (made at a
@@ -404,8 +406,8 @@ rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the windo
 
 **Advanced ballistics**, on in Hardcore Survival and off in Arcade, make bullets take time, drop, lose force and drift in the wind (three times as
 much as real ones, since nobody is farther than about 100 m). Then a gun climbs with every shot, and one aims better through its sights than over the shoulder.
-**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced Ballistics" in the
-menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
+**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced ballistics" in the
+menu (Settings, Game) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
 
 **A gun that is aimed wanders**, with ballistics or without: a little down the sights, two and a half times as much over the shoulder, less crouched or in
 Arcade, more walking or tired. **Shift** held while aiming and standing still holds the breath for up to four seconds, which costs stamina.
@@ -440,7 +442,7 @@ in it: sneak, or get out. **E** with a bottle or canteen of water puts out what 
 wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. At something broken of a house you built yourself, **T** mends that instead (below). Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
 What you build stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
-**Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row of BUILD beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
+**Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row under Build beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
 a beam behind the door, and costs nothing; T again takes the plan back. **E** brings the wood, nails, scrap and tape you have, and holding it hammers, which is heard. Holding E at a finished piece takes it down again. For a door's beam use **B** instead: held it builds, pressed it puts the
 beam in place, and E lifts it (in your next life, and when you start the game again, it is lifted). Where a door was beaten down, hold **B** in the doorway to board it up. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
 **A house of your own** (single player): press **T** in the open, or click Floor, Wall, Doorway, Window wall, Stairs or Roof beside the open bag. A see-through piece shows where it goes; the left button plans it, the wheel changes the piece, the right button drops a plan, and **T** ends planning. Then **E** brings the
@@ -449,7 +451,7 @@ away from it, as if to plan another, and then hold the right button on it. Whate
 Look up while planning and a floor or roof goes on top of the walls, nearer the higher you look. Stairs need four tiles in a row, and bring the floor tile at their top with them: keep **E** held. Under a roof with walls all round you are indoors, and it stays dry. Mind the walls below: when nothing holds a floor up any more it comes down, and zombies who cannot reach you upstairs see to that.
 **A camp:** the list beside the open bag (**I**) also has a storage crate, a rain barrel, a campfire, spikes, a workbench and a work light. Click one, then **E** brings what it takes and, held, builds it. **E** opens the crate, which keeps what you put in it even after you die, and drinks from the
 barrel, which fills when it rains, or fills an empty bottle or canteen there. Hold **B** to take one down again. A fire is seen from afar at night, by zombies too.
-"Blueprint Building" in the menu (Audio & HUD) or `FANG_BLUEPRINT_BUILD=0` turns building off.
+"Blueprint building" in the menu (Settings, Game) or `FANG_BLUEPRINT_BUILD=0` turns building off.
 
 **Other people** (on in the full game; `FANG_NPCS=0` turns them off): you are not the only one alive. Scavengers go from house to house, builders board one up and live in it, bandits go about in bands. Some greet you, some warn you and shoot
 if you come nearer all the same, and bandits shoot on sight. They are players without a person behind them: they see and hear only so far, tire, bleed, run out of rounds, and zombies hunt them too. What one takes out of a house is gone, and a
@@ -493,7 +495,7 @@ walking and steering a car are on or off, as with keys.
 | Left stick | walk; press it to run | choose | pedal, brake, steer; press: hard | steer | fly | choose |
 | Right stick | look | | look | look | press: view | |
 | RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | pedal / brake | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | next page / - |
+| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | other column / - |
 | A | use | take or use | use (standing) | handbrake | wheel brakes | select |
 | X | reload | take all |  | radio | flaps | |
 | Y | get in | pick up, put down | get off | get out | get out | |

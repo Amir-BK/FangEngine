@@ -46,9 +46,10 @@ online_dir() {
   mkdir -p "$1"
   printf 'mode=online\nresolution=320x200\n' > "$1/settings.txt"
 }
-# rows of the launcher: 0 Mode, 1 Your Name, 2 Resolution, 3 Display, 4 Volume, 5 Choose a server, 6 Quit
-# rows of the page of servers: the servers, Password, Join, Add a Server, Back
-to_servers() { k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $ENTER; }
+# rows of the launcher: the ten ways to play (0 arcade, 1 hardcore, 2 Battle Royale, 3 Zombie Royale, 4 online, 5 flight, 6 airlift, 7 sandbox, 8 onslaught,
+# 9 Test Map), 10 Character, 11 Settings, 12 Quit; the way last played is marked, and Enter plays it
+# rows of the page of servers: the servers, Your name, Password, Join, Add a server, Back
+to_servers() { k $ENTER; }
 
 # a server of this checkout, for the cases that need one
 PORT=$((20000 + RANDOM % 20000))
@@ -66,7 +67,7 @@ fi
 # of their own beside the settings, and are in no line of the log. The second server of the list is nobody.
 O5="$D/online"; online_dir "$O5"
 printf '# servers\nws://127.0.0.1:%s/   # this one\nnot an address\nws://127.0.0.1:1/\n' "$PORT" > "$O5/fang-servers.txt"
-begin; k $DOWN; k $ENTER; typed "bob miller|"; k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $ENTER; idle 2000; k $ENTER; typed "sesame|"
+begin; to_servers; k $DOWN; k $DOWN; k $ENTER; typed "bob miller|"; idle 2000; k $UP; k $UP; k $ENTER; typed "sesame|"
 online case5 "$O5" FANG_VK_FRAMES=1000000 FANG_VK_SECONDS=20 &
 joins=$!
 
@@ -78,7 +79,7 @@ stays=$!
 
 # Case 5c: nobody there: JOIN says so and starts nothing. An address that is none is not added; one that is, is, and is kept
 O5c="$D/nobody"; online_dir "$O5c"; printf 'ws://127.0.0.1:1/\n' > "$O5c/fang-servers.txt"
-begin; to_servers; idle 1000; k $DOWN; k $DOWN; k $ENTER; k $DOWN; k $ENTER; typed "nonsense|"; k $ENTER
+begin; to_servers; idle 1000; k $DOWN; k $DOWN; k $DOWN; k $ENTER; k $DOWN; k $ENTER; typed "nonsense|"; k $ENTER
 # (the row still holds what was not added: eight backspaces)
 typed $'\b\b\b\b\b\b\b\bws://127.0.0.1:2/|'; idle 5; k $ESC; k $ESC
 online case5c "$O5c" FANG_VK_FRAMES=1000000
@@ -100,14 +101,17 @@ O5e="$D/away"; online_dir "$O5e"
 env FANG_VK_FAR=0 FANG_VK_LOOK=0 FANG_VK_CLOUDS=0 FANG_VK_HEADLESS=1 FANG_ONLINE=1 FANG_ONLINE_LOG=1 FANG_SERVER=ws://127.0.0.1:1/ FANG_SETTINGS="$O5e/settings.txt" FANG_VK_FRAMES=60 \
   timeout 180 "$BIN" --window > "$D/case5e.log" 2>&1
 
-# Case 1: Launcher UI navigation, change mode/resolution/volume, toggle VSync in Graphics tab, launch game
-# Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 TimePreset, 5 Launch, 6 Quit
-# Mode starts Survival Arcade -> 4x RIGHT (Hardcore, Airlift, Flight) -> Sandbox
-# Resolution starts 1280x720 -> 1x RIGHT -> 1600x900
-# Volume starts 80 -> 2x LEFT -> 70
-# TAB -> Graphics tab: 0 Res, 1 Display, 2 VSync -> 2x DOWN, 1x RIGHT -> VSync OFF
-# TAB -> Audio tab, TAB -> Play tab, 5x DOWN -> Launch, ENTER
-SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
+# A script that presses each key in turn (one frame down, one up), after a few frames for the session to start.
+keys() {
+  local out="[[3,0]" k
+  for k in "$@"; do out="$out,[1,$k],[1,0]"; done
+  echo "$out,[2,0]]"
+}
+
+# Case 1: in the launcher, from arcade up to Settings, whose first page (Graphics) is open; into its rows: resolution one to the right, two down vertical
+# sync off; Tab, back to the pages, and down to Sound and screen; into its rows and down to the volume, two to the left (80 -> 70); Esc, back to the
+# launcher's rows, on Settings; four up is the sandbox, and Enter plays
+SCRIPT1=$(keys $UP $UP $ENTER $ENTER $RIGHT $DOWN $DOWN $RIGHT $TAB $DOWN $ENTER $DOWN $LEFT $LEFT $ESC $UP $UP $UP $UP $ENTER)
 FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT1" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/launcher.ppm" \
   timeout 180 "$BIN" --launcher > "$D/case1.log" 2>&1
 c1=$?
@@ -129,9 +133,15 @@ else
   fail "launcher: missing capture $D/launcher.ppm"
 fi
 
+# The menu in a game: 0 Resume, 1 Graphics, 2 Sound and screen, 3 Game, 4 Keys, 5 Character, 6 Back to the launcher, 7 Quit.
+# Sound and screen: 0 Sound, 1 Volume, 2 Mouse speed, 3 Instruments, 4 Numbers, 5 Markers, 6 Save, 7 Back to the defaults
+AUDIO="$DOWN $DOWN $ENTER"           # from Resume to its first row
+VOL="$AUDIO $DOWN"
+SAVE="$UP $UP $ENTER"                # from the first row, round to Save
+VOLSAVE="$DOWN $DOWN $DOWN $DOWN $DOWN $ENTER" # and from the volume
+
 # Case 2: Pause menu in --window with FANG_VK_MENU=1 loads saved settings, ESC opens menu (does not quit), adjusts volume & saves
-# Pause Menu tab rows: 0 Resume, 1 Res, 2 Display, 3 VSync, 4 Volume, 5 Sensitivity, 6 ViewDist, 7 ToLauncher, 8 Quit
-SCRIPT2="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0],[1,$ESC],[4,0]]"
+SCRIPT2=$(keys $ESC $VOL $LEFT $VOLSAVE $ESC)
 FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT2" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/pause.ppm" \
   timeout 180 "$BIN" --window > "$D/case2.log" 2>&1
 c2=$?
@@ -159,16 +169,6 @@ else
   grep "worldvk: menu:" "$D/case3.log" || tail -n 10 "$D/case3.log"
 fi
 
-# A script that presses each key in turn (one frame down, one up), after a few frames for the session to start.
-keys() {
-  local out="[[3,0]" k
-  for k in "$@"; do out="$out,[1,$k],[1,0]"; done
-  echo "$out,[2,0]]"
-}
-# Pause menu: DOWN to "Master Volume" on the first tab; TAB twice is Audio & HUD, whose rows 5 to 9 are Ballistics, Blueprints, Markers, Save and Reset.
-VOL="$DOWN $DOWN $DOWN $DOWN"
-AUDIO="$TAB $TAB"
-SAVE="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
 MORE=4096
 
 # A settings file as the launcher writes it: the arguments replace lines of the defaults.
@@ -212,79 +212,90 @@ logged() {
   fi
 }
 
+# go: as run, but beside others, four at a time (each has files of its own; they are looked at when all have run)
+BESIDE=0
+go() {
+  [ $BESIDE -ge 4 ] && { wait $WITH; WITH=""; BESIDE=0; }
+  run "$@" &
+  WITH="$WITH $!"; BESIDE=$((BESIDE + 1))
+}
+WITH=""
 # Case 4: saving from --window keeps what the window mode does not take from the file, and writes what was changed in the menu.
 # FANG_VK_MAXVIEW=6 makes the world clamp the view: the program's doing, not the user's.
 write_settings "$D/keep.txt" $OWN
 write_settings "$D/keep.want" $OWN volume=75
-run keep "$(keys $ESC $VOL $LEFT $AUDIO $SAVE)" -- --window
-check keep "window save: keeps mode, sound, clouds, view, time and outfit; writes the changed volume"
+go keep "$(keys $ESC $VOL $LEFT $VOLSAVE)" -- --window
 write_settings "$D/clamp.txt" $OWN
 write_settings "$D/clamp.want" $OWN
-run clamp "$(keys $ESC $AUDIO $SAVE)" FANG_VK_MAXVIEW=6 -- --window
-check clamp "window save: a view distance only clamped by the world is not written"
+go clamp "$(keys $ESC $AUDIO $SAVE)" FANG_VK_MAXVIEW=6 -- --window
 
 # Case 5: the view and the debug overlay changed by keys while playing count
 write_settings "$D/play.txt" $OWN
 write_settings "$D/play.want" $OWN view_distance=9 debug_hud=1
-run play "$(keys $MORE $TAB $ESC $AUDIO $SAVE)" -- --window
-check play "window save: view distance (+) and debug overlay (Tab) changed while playing are written"
+go play "$(keys $MORE $TAB $ESC $AUDIO $SAVE)" -- --window
 
 # Case 6: an environment override active during a save is not written
 write_settings "$D/env.txt" $OWN
 write_settings "$D/env.want" $OWN
-run env "$(keys $ESC $AUDIO $SAVE)" FANG_SOUND=0 FANG_SOUND_VOLUME=0.5 FANG_VK_VSYNC=false FANG_VK_LOOK=0 -- --window
-check env "env override: not written by a save"
-logged env "session open .* vsync=0 .* sound=0 vol=50 " "env override: FANG_VK_VSYNC=false turns vsync off"
+go env "$(keys $ESC $AUDIO $SAVE)" FANG_SOUND=0 FANG_SOUND_VOLUME=0.5 FANG_VK_VSYNC=false FANG_VK_LOOK=0 -- --window
 write_settings "$D/soundon.txt"
-run soundon "$(keys)" FANG_VK_SOUND=true -- --window
-logged soundon "session open .* sound=1 " "env override: FANG_VK_SOUND=true turns sound on"
+go soundon "$(keys)" FANG_VK_SOUND=true -- --window
 
 # Case 7: a value the user changes while an override is active is written
 write_settings "$D/envchange.txt" $OWN
 write_settings "$D/envchange.want" $OWN volume=45
-run envchange "$(keys $ESC $VOL $LEFT $AUDIO $SAVE)" FANG_SOUND_VOLUME=0.5 -- --window
-check envchange "env override: a value changed in the menu is written"
+go envchange "$(keys $ESC $VOL $LEFT $VOLSAVE)" FANG_SOUND_VOLUME=0.5 -- --window
 
 # Case 8: reset defaults, then save, writes the default of every key
 write_settings "$D/reset.txt" $OWN msaa=2 sensitivity=150
 write_settings "$D/reset.want"
-run reset "$(keys $ESC $AUDIO $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER $UP $ENTER)" -- --window
-check reset "reset defaults then save: writes the defaults"
+go reset "$(keys $ESC $AUDIO $UP $ENTER $UP $ENTER)" -- --window
 
-# Case 9: change, save, change back, save: the last value is in the file. Volume row 1 of the audio tab, Save row 7.
+# Case 9: change, save, change back, save: the last value is in the file.
 write_settings "$D/back.txt" $OWN
 write_settings "$D/back.want" $OWN
-run back "$(keys $ESC $AUDIO $DOWN $LEFT $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER $UP $UP $UP $UP $UP $UP $UP $RIGHT $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER)" -- --window
+go back "$(keys $ESC $VOL $LEFT $VOLSAVE $UP $UP $UP $UP $UP $RIGHT $VOLSAVE)" -- --window
+
+# Case 10: from --window, "Back to the launcher" shows the launcher's settings (the launcher's ESC then quits)
+TO_LAUNCHER="$ESC $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
+write_settings "$D/return.txt" $OWN
+go return "$(keys $TO_LAUNCHER)" -- --window
+go returnmem "$(keys $TO_LAUNCHER)" FANG_SETTINGS=none -- --window
+wait $WITH
+check keep "window save: keeps mode, sound, clouds, view, time and outfit; writes the changed volume"
+check clamp "window save: a view distance only clamped by the world is not written"
+check play "window save: view distance (+) and debug overlay (Tab) changed while playing are written"
+check env "env override: not written by a save"
+logged env "session open .* vsync=0 .* sound=0 vol=50 " "env override: FANG_VK_VSYNC=false turns vsync off"
+logged soundon "session open .* sound=1 " "env override: FANG_VK_SOUND=true turns sound on"
+check envchange "env override: a value changed in the menu is written"
+check reset "reset defaults then save: writes the defaults"
 logged back "saved .* vol=75 " "change and save: saved"
 check back "change back and save: the final value is written"
-
-# Case 10: from --window, "Return to launcher" shows the launcher's settings (the launcher's ESC then quits)
-TO_LAUNCHER="$ESC $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
-write_settings "$D/return.txt" $OWN
-run return "$(keys $TO_LAUNCHER)" -- --window
 logged return "launcher open mode=flight .* sound=1 .* view=12 .* clouds=1 " "window to launcher: shows the launcher's saved settings"
-run returnmem "$(keys $TO_LAUNCHER)" FANG_SETTINGS=none -- --window
 logged returnmem "launcher open mode=sandbox .* sound=0 " "window to launcher with saving off: keeps the values in memory"
 
-# Case 11: every mode has the whole game, and FANG_CARS, FANG_HOUSES and FANG_RELIEF=0 win in a session started from the launcher. Play tab row 5 is Launch.
-LAUNCH="$DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
+# Case 11: every mode has the whole game, and FANG_CARS, FANG_HOUSES and FANG_RELIEF=0 win in a session started from the launcher.
+LAUNCH=$ENTER
+WITH=""; BESIDE=0
 write_settings "$D/mode.txt" mode=sandbox
-run mode "$(keys $LAUNCH)" -- --launcher
-logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: all on"
+go mode "$(keys $LAUNCH)" -- --launcher
 write_settings "$D/off.txt" mode=sandbox
-run off "$(keys $LAUNCH)" FANG_CARS=0 FANG_HOUSES=0 FANG_RELIEF=0 -- --launcher
-logged off "session open .* cars=0 houses=0 relief=0" "launcher session: FANG_CARS, FANG_HOUSES, FANG_RELIEF=0 turn them off"
+go off "$(keys $LAUNCH)" FANG_CARS=0 FANG_HOUSES=0 FANG_RELIEF=0 -- --launcher
 write_settings "$D/on.txt" mode=flight
-run on "$(keys $LAUNCH)" -- --launcher
+go on "$(keys $LAUNCH)" -- --launcher
+wait $WITH
+logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: all on"
+logged off "session open .* cars=0 houses=0 relief=0" "launcher session: FANG_CARS, FANG_HOUSES, FANG_RELIEF=0 turn them off"
 logged on "session open .* look=1 .* far=1 .* cars=1 houses=1 relief=1" "launcher session: flight has all of it too"
 
-# Case 11b: survival is two modes: one step to the right of arcade is hardcore, kept under a name of its own; which one a session plays is what was
+# Case 11b: survival is two modes: the row under arcade is hardcore, kept under a name of its own; which one a session plays is what was
 # picked, whatever FANG_HARDCORE says, and without the launcher that switch decides (three sessions side by side).
 # Bullets fly in hardcore only, unless the setting says otherwise, and FANG_BALLISTICS wins over both (two more)
 write_settings "$D/hard.txt"
 write_settings "$D/hard.want" mode=hardcore
 write_settings "$D/arcade.txt"
-run hard "$(keys $RIGHT $LAUNCH)" -- --launcher & one=$!
+run hard "$(keys $DOWN $LAUNCH)" -- --launcher & one=$!
 run arcade "$(keys $LAUNCH)" FANG_HARDCORE=1 -- --launcher & two=$!
 run hardenv "$(keys)" FANG_SURVIVAL=1 FANG_HARDCORE=1 -- --window & three=$!
 write_settings "$D/flies.txt" ballistics=on
@@ -297,20 +308,20 @@ write_settings "$D/noplans.txt" blueprints=0
 run noplans "$(keys $LAUNCH)" -- --launcher & six=$!
 write_settings "$D/plans.txt" mode=hardcore blueprints=0
 run plans "$(keys $LAUNCH)" FANG_BLUEPRINT_BUILD=1 -- --launcher & seven=$!
-# ... and, at the other end of the list: Zombie Royale one step to the left of arcade, Battle Royale two, the Test Map three
+# ... and, below them Battle Royale and Zombie Royale, and the Test Map last of the ways to play (over arcade, round by Quit, Settings and Character)
 write_settings "$D/royale.txt"
-run royale "$(keys $LEFT $LEFT $LAUNCH)" -- --launcher & nine=$!
+run royale "$(keys $DOWN $DOWN $LAUNCH)" -- --launcher & nine=$!
 write_settings "$D/testmap.txt"
-run testmap "$(keys $LEFT $LEFT $LEFT $LAUNCH)" -- --launcher & eight=$!
+run testmap "$(keys $UP $UP $UP $UP $LAUNCH)" -- --launcher & eight=$!
 wait $six $seven $eight $nine
 write_settings "$D/undead.txt"
-run undead "$(keys $LEFT $LAUNCH)" -- --launcher
+run undead "$(keys $DOWN $DOWN $DOWN $LAUNCH)" -- --launcher
 logged arcade "session open .* survival=arcade .* blueprints=1" "launcher session: arcade builds with blueprints"
 logged noplans "session open .* survival=arcade .* blueprints=0" "launcher session: not with Blueprint Building off"
 logged plans "session open .* survival=hardcore .* blueprints=1" "launcher session: FANG_BLUEPRINT_BUILD=1 wins over the setting"
 logged flies "session open mode=survival .* survival=arcade ballistics=1" "launcher session: arcade with Advanced Ballistics on"
 logged flat "session open mode=hardcore .* survival=hardcore ballistics=0" "launcher session: FANG_BALLISTICS=0 wins over the mode and the setting"
-logged hard "changed Game Mode -> Hardcore Survival" "launcher: hardcore survival is beside arcade"
+logged hard "menu: mode hardcore" "launcher: hardcore survival is beside arcade"
 logged hard "session open mode=hardcore .* survival=hardcore ballistics=1" "launcher session: hardcore, where bullets fly"
 check hard "launcher: hardcore is kept"
 logged arcade "session open mode=survival .* survival=arcade ballistics=0" "launcher session: a kept mode=survival is arcade, whatever the switch says"
@@ -321,8 +332,8 @@ logged testmap "session open mode=testmap .* survival=arcade" "launcher session:
 if grep -q "the test map has no" "$D/testmap.log"; then fail "launcher session: something has no place on the Test Map"; else pass "launcher session: all has its place on the Test Map"; fi
 logged hardenv "session open .* survival=hardcore ballistics=1" "window: FANG_HARDCORE=1 is hardcore"
 
-# Case 12: from a session back to the launcher (row 7 of the pause menu), and out of it with ESC: the script starts again on each screen
-SCRIPT4="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
+# Case 12: from a session back to the launcher (row 6 of the menu in a game), and out of it with ESC: the script starts again on each screen
+SCRIPT4=$(keys $TO_LAUNCHER)
 FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT4" FANG_VK_FRAMES=60 \
   timeout 180 "$BIN" --window > "$D/case4.log" 2>&1
 c4=$?
