@@ -1678,11 +1678,6 @@ impl Survival {
     fn work_front(&mut self, t: Target) {
         let at = (t.key.hx, t.key.hy, t.key.n as u32);
         let open = self.loot.shelves.turn(at.0, at.1, at.2);
-        if open && !self.drawers_seen.contains(&at) {
-            self.drawers_seen.push(at);
-            self.drawer_new = true;
-            self.drawer_kind = t.thing;
-        }
         if open {
             let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
             let quiet = if self.sneaking || self.player.lying { loot::SNEAK_NOISE } else { 1.0 };

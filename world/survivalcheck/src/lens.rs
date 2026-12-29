@@ -330,12 +330,12 @@ pub fn run(c: &mut Check) {
                     }
                     g.ch.place(x, y, 0.0);
                     g.ch.z = feet;
-                    for m in 0..96 {
-                        let (turn, tilt, aim) = (m % 16, (m / 16) % 3, m / 48);
+                    for m in 0..128 {
+                        let (turn, tilt, aim) = (m % 16, (m / 16) % 4, m / 64);
                         let mut boom = Boom::new(PI * (turn as f32) / 8.0);
                         boom.shoulder = true;
                         boom.zoom = aim as f32;
-                        boom.look(0.0, [LEVEL_TILT, 0.3, -0.35][tilt]);
+                        boom.look(0.0, [LEVEL_TILT, 0.3, -0.35, -1.1][tilt]);
                         let v = boom.update(&g.world, &g.ch, 0.0, aim == 1, 1.0 / 60.0, true, &mut obs);
                         let h = &g.world.slots[i].open[k];
                         let (ca, cf) = to_local(&spec, v.x, v.y);
