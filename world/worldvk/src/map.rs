@@ -577,8 +577,9 @@ impl MapView {
             self.cached_tris.clear();
             let mut buf = TriBuf { verts: &mut self.cached_tris, room: room_static, truncated: false };
             if let Some(s) = under {
-                // (what the sheet over it will hide is left out; its last cells may not be drawn, see `ground`)
-                let (gx, gy, wide) = (sheet.gx, sheet.gy, ((sheet.n - 4) as f64) * sheet.cell);
+                // (what the sheet over it will hide is left out; its last cells may not be drawn)
+                let skip = skip_of(&v, sheet.cell);
+                let (gx, gy, wide) = (sheet.gx, sheet.gy, ((sheet.n / skip * skip) as f64) * sheet.cell);
                 let below = View { hole: [v.sx(gx), v.sy(gy), v.sx(gx + wide), v.sy(gy + wide)], ..v };
                 paint(&mut buf, &below, s, zoom);
             }
@@ -917,17 +918,23 @@ fn side_of(fw: i32, fh: i32, game: &Game) -> i32 {
     (fh * (if game.aboard() || game.driving() || game.boating() { 60 } else { 80 }) / 100).min(fw * 68 / 100)
 }
 
+// Every how many cells of `small` game units the ground is drawn with: so many that no more are in view than for the sheet's own zoom, or little more.
+fn skip_of(v: &View, small: f64) -> i32 {
+    let across = (v.side as f64) / (small * v.per); // cells in view
+    let mut skip = 1;
+    while across / (skip as f64) > 1.25 * (GRID as f64) {
+        skip *= 2;
+    }
+    skip
+}
+
 // The ground: the cells of the sheet that are in view, each shaded from corner to corner; the rough ones until all the others are there.
 // Of a finer sheet (while a wider one is made) every second or fourth corner does.
 fn ground(buf: &mut TriBuf, v: &View, s: &Sheet) {
     let e = v.edges();
     let (n, small, corners) = if s.whole() { (s.n, s.cell, &s.ground) } else { (rough_n(s.n), s.cell * (ROUGH as f64), &s.rough) };
     let wide = n + 1;
-    let across = (v.side as f64) / (small * v.per); // cells in view
-    let mut skip = 1;
-    while across / (skip as f64) > 1.25 * (GRID as f64) {
-        skip *= 2;
-    }
+    let skip = skip_of(v, small);
     let cell = small * (skip as f64);
     let mut j = 0;
     while j + skip <= n {
