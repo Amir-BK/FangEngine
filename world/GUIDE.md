@@ -37,7 +37,8 @@ to 1 ([fangvk/README.md](../fangvk/README.md), "The full game"). In the software
 
 **M**, or `map` in the console, opens a map with the real roads, houses, lakes and runways on it. Drag with the left button, set a marker with the right one (again on it: gone), and
 click a marker to name it. Markers stand in the world too, with name and distance (setting "Markers in World"), and are kept in `fang-markers.txt`, each for its own world.
-In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
+In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp city` goes to the nearest of the island's two
+large towns, with blocks of flats and towers ([docs/design/cities.md](../docs/design/cities.md)); `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
 island's own places.
 
 Each town has a Cyrillic name, from a composer of Russian and Czech word parts that knows what lies near (mountains, lakes, forests, an airfield, a power station, a paired town), blended with a

@@ -81,7 +81,7 @@ pub const ESTATES: f64 = 0.65;
 const LARGE_HAS: [(u8, usize, f64, f64); 16] = [
     (SQUARE, 1, 0.0, 0.2),
     (POLICE, 1, 0.0, 0.3),
-    (TOWER, 4, 0.05, 0.36),
+    (TOWER, 8, 0.05, 0.46),
     (SCHOOL, 2, 0.32, 0.62),
     (FIRE, 1, 0.3, 0.5),
     (FIRE, 1, 0.65, 0.95),

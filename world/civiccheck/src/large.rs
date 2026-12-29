@@ -65,7 +65,7 @@ pub fn run(name: &str) -> bool {
         let kinds = organic_sites(&t, &again, &ORDER);
         let same = (0..again.len()).all(|n| kinds[n].kind == p.lots[n].civic);
         let fewest = *quarter.iter().min().unwrap_or(&0);
-        let good = p.lots.len() > 400 && fewest * 6 > p.lots.len() && blocks * 2 > centre && has[BLOCK as usize] > 80 && has[TOWER as usize] == 4 && has[SCHOOL as usize] == 2
+        let good = p.lots.len() > 400 && fewest * 6 > p.lots.len() && blocks * 2 > centre && has[BLOCK as usize] > 80 && has[TOWER as usize] == 8 && has[SCHOOL as usize] == 2
             && has[POLICE as usize] == 2 && has[FIRE as usize] == 2 && has[SQUARE as usize] == 3 && has[PLAYGROUND as usize] == 5 && has[SHOP as usize] == 19 && has[DINER as usize] == 4;
         said.push_str(&format!("; {} lots ({} in the poorest quarter), {} blocks and {} towers, {} of {} in the centre flats, {} on top of something, {} too small", p.lots.len(), fewest, has[BLOCK as usize], has[TOWER as usize], blocks, centre, on, small));
         ok = ok && good && same && on == 0 && small == 0;
