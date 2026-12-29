@@ -20,6 +20,7 @@ const LONG: f64 = 3000.0; // a span longer than this is one of the pylons'
 const PHASE: u8 = 12; // radii, tenths of a game unit: a 110 kV line's three wires ...
 const EARTH: u8 = 8; // ... the earth wire over them
 const POLE: u8 = 7; // and a 10 kV line's
+const FALLEN: usize = 14; // segments of a parted end, near and far alike: its drop would move where the meshes change over
 const ALUMINIUM: [u8; 3] = [84, 86, 90]; // dark and weathered
 const STEEL: [u8; 3] = [70, 70, 72]; // the earth wire
 
@@ -77,8 +78,8 @@ fn hanging(seed: &Seed, h: [f64; 3], dx: f64, dy: f64, reach: f64, steps: usize,
     }
 }
 
-// The wires of one span into `mesh`: `long` and `short` segments for a whole wire of each kind, `fallen` for a parted end.
-fn span(seed: &Seed, p: &Power, s: &Span, mesh: &mut Mesh, x0: f64, y0: f64, long: usize, short: usize, fallen: usize, points: &mut Vec<[f64; 3]>) {
+// The wires of one span into `mesh`, a whole wire of each kind in `long` or `short` segments.
+fn span(seed: &Seed, p: &Power, s: &Span, mesh: &mut Mesh, x0: f64, y0: f64, long: usize, short: usize, points: &mut Vec<[f64; 3]>) {
     let (a, b) = (&p.stands[s.a as usize], &p.stands[s.b as usize]);
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let length = (dx * dx + dy * dy).sqrt().max(1.0);
@@ -97,7 +98,7 @@ fn span(seed: &Seed, p: &Power, s: &Span, mesh: &mut Mesh, x0: f64, y0: f64, lon
             let reach = if a.high_voltage() { (length * 0.35).min(2600.0) } else { (length * 0.45).min(760.0) };
             for (stand, h, way) in [(a, from, 1.0), (b, to, -1.0)] {
                 if stand.fate != DOWN {
-                    hanging(seed, h, dx * way, dy * way, reach, fallen, points);
+                    hanging(seed, h, dx * way, dy * way, reach, FALLEN, points);
                     mesh.line(points, x0, y0, radius, c);
                 }
             }
@@ -166,8 +167,8 @@ impl Wires {
             let mut near = Mesh { verts: Vec::new(), index: Vec::new() };
             let mut far = near.clone();
             for &i in of[k].iter() {
-                span(seed, p, &p.spans[i], &mut near, cx, cy, 20, 8, 14, &mut points);
-                span(seed, p, &p.spans[i], &mut far, cx, cy, 8, 3, 6, &mut points);
+                span(seed, p, &p.spans[i], &mut near, cx, cy, 20, 8, &mut points);
+                span(seed, p, &p.spans[i], &mut far, cx, cy, 8, 3, &mut points);
             }
             if near.index.is_empty() {
                 continue;
