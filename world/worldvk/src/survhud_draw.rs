@@ -452,7 +452,7 @@ impl SurvHud {
         }
     }
 
-    // Dusk, night or dawn, under the clock and the objective, and a note, if one was found. (What the radio tower's Morse says is for the ear.)
+    // Dusk, night or dawn, under the clock and the objective. (What the radio tower's Morse says is for the ear.)
     fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
         if s.lie_told > 0.0 {
             // why there was no lying down
@@ -463,14 +463,6 @@ impl SurvHud {
                 _ => "not now",
             };
             word(gpu, l, l.w / 2, (l.h as f32 * 0.66) as i32, why, WHITE, (s.lie_told as f32).min(1.0));
-        }
-        if s.note_left > 0.0 {
-            let (first, second) = s.note_text();
-            let a = (s.note_left as f32).min(1.0);
-            let y = (150.0 * l.u) as i32;
-            word(gpu, l, l.w / 2, y, &s.note_place(), GREY, a);
-            word(gpu, l, l.w / 2, y + 11 * l.text, first, WHITE, a);
-            word(gpu, l, l.w / 2, y + 21 * l.text, second, WHITE, a);
         }
         if self.message_left > 0.0 {
             word(gpu, l, l.w / 2, (112.0 * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
