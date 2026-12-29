@@ -296,6 +296,9 @@ impl Landmarks {
             None => sites.extend(houses.sites.iter()),
         }
         for c in houses.steeples.iter() {
+            if game.world.ruins.list.iter().any(|r| r.spec.lcx == c.spec.lcx && r.spec.lcy == c.spec.lcy) {
+                continue; // (a church that is coming down, or lies)
+            }
             let (x, y) = house_centre(&c.spec);
             if layer.ground_at(x, y).is_some() {
                 sites.push(Site { kind: CHURCH, x: x, y: y, z: c.spec.base, half: 250.0 });

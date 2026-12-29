@@ -407,7 +407,8 @@ impl TreeField {
 
     // Forgets the site of tile (tx, ty), and its churches.
     fn leave(&mut self, tx: i32, ty: i32) {
-        self.steeples.retain(|s| !((s.spec.lcx / TILE_GU).floor() as i32 == tx && (s.spec.lcy / TILE_GU).floor() as i32 == ty));
+        // (by the chunk that draws each, which is in the tile that listed it; its lot's line can be in the next one)
+        self.steeples.retain(|s| !(s.cx.div_euclid(TILE_CHUNKS) == tx && s.cy.div_euclid(TILE_CHUNKS) == ty));
         let mut k = 0;
         while k < self.sites.len() {
             let s = self.sites[k];
