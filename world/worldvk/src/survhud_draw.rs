@@ -660,6 +660,8 @@ impl SurvHud {
     }
 }
 
+const REST: f32 = 0.55; // how much of itself the hotbar shows when it has not been used for a while: still to be read on snow
+
 // The nine keys, low in the middle: what each names and how many of it there are. With a window open the free ones show too: a thing
 // dragged onto one binds it.
 pub fn hotbar(gpu: &mut Gpu, pics: Option<&Pictures>, bag: &Bag, open: bool, awake: f32, l: &Layout) {
@@ -673,7 +675,7 @@ pub fn hotbar(gpu: &mut Gpu, pics: Option<&Pictures>, bag: &Bag, open: bool, awa
         }
     }
     // bright for a while after a change, or while a window is open
-    let a = if open { 1.0 } else { 0.35 + 0.65 * (awake / (0.5 * HOTBAR_AWAKE)).min(1.0) };
+    let a = if open { 1.0 } else { REST + (1.0 - REST) * (awake / (0.5 * HOTBAR_AWAKE)).min(1.0) };
     let held = bag.hand();
     for i in 0..HOT {
         let r = keys[i];
@@ -699,8 +701,8 @@ pub fn hotbar(gpu: &mut Gpu, pics: Option<&Pictures>, bag: &Bag, open: bool, awa
             let inner = Rect { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
             pics.item_within(gpu, what, inner, r.w / 2, shown);
         }
-        if a > 0.5 {
-            gpu.hud_words(r.x + 3, r.y + 3, 1.max(l.text - 1), SOFT, 2.0 * a - 1.0, &(i + 1).to_string());
+        if a > REST {
+            gpu.hud_words(r.x + 3, r.y + 3, 1.max(l.text - 1), SOFT, (a - REST) / (1.0 - REST), &(i + 1).to_string());
         }
         if count > 1 {
             let n = count.to_string();

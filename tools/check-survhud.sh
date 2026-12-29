@@ -43,8 +43,8 @@ I=8589934592; E=1024; X=128; M=549755813888; ENTER=64; LEFT=1; RIGHT=2; UP=4; DO
 
 # The script being written (S) and where its pointer is (CX, CY). A segment is [frames, keys, dx, dy, buttons, wheel].
 # A container is open from the start: no I to open the window.
-found() { S="[[10,0]"; CX=62; CY=100; }                              # on the first thing found
-begin() { S="[[10,0],[1,$I],[3,0]"; CX=413; CY=406; }                # the window opens with the pointer on the hands
+found() { S="[[10,0]"; CX=62; CY=119; }                              # on the first thing found
+begin() { S="[[10,0],[1,$I],[3,0]"; CX=505; CY=444; }                # the window opens with the pointer on the hands
 press() { S+=",[1,$1],[3,0]"; }                                      # a key
 go()    { S+=",[1,0,$(($1 - CX)),$(($2 - CY))],[2,0]"; CX=$1; CY=$2; }
 click() { S+=",[2,0,0,0,1],[2,0]"; }
@@ -54,7 +54,7 @@ hold()  { S+=",[2,0,0,0,1],[1,0,$(($1 - CX)),$(($2 - CY)),1],[4,0,0,0,1]"; CX=$1
 wheel() { S+=",[1,0,0,0,0,$1],[3,0]"; }
 shut()  { S+=",[1,$I],[5,0]]"; }
 
-# Middles at 1280 x 720. The places: head 413,75; top 413,157; hands 413,406; sidearm 641,321; melee 641,406. A cell (x, y) of the jeans' grid:
+# Middles at 1280 x 720. The places: head 432,94; top 432,176; hands 505,444; sidearm 660,340; melee 660,444. A cell (x, y) of the jeans' grid:
 # 745+38x, 100+38y; of the daypack's: 745+38x, 210+38y; of what lies at one's feet first ("lying0"): 43+38x, 100+38y. A key k of the hotbar (1 to 9): 460+36k, 677.
 # The start (demo "carry"): a pistol in hand, a bat in the place for blades; beans (two cans), bandages (3) and rounds (45) in the jeans, two
 # water bottles in a daypack. Keys: 1 pistol, 2 beans, 3 water, 4 bandages. The player is hungry, thirsty and hurt ("low").
@@ -83,13 +83,13 @@ expect hover "mark in-legs@0,0 open 1" "the mark goes with the pointer"
 expect hover "event used: Canned beans" "E uses what the pointer is on"
 
 # a double click on the bat takes it in hand, and the pistol goes into the sidearm's place
-begin; go 641 406; twice; shut
+begin; go 660 444; twice; shut
 run hold carry "$S"
 expect hold "bag .*hands:batx1.*mark melee open 1" "a double click takes the bat in hand"
 expect hold "bag .*sidearm:pistolx1.*hands:batx1|bag .*hands:batx1.*sidearm:pistolx1" "the pistol goes into its own place"
 
 # every weapon in a place of its own: two long guns, a sidearm, an axe, and one in the hands; a double click changes the hands' with the sidearm
-begin; go 641 321; twice; shut
+begin; go 660 340; twice; shut
 run armed armed "$S"
 expect armed "bag .*hands:pistolx1.*sidearm:revolverx1.*shoulder:akx1.*shoulder 2:smgx1.*melee:fire_axex1" "two long guns, a sidearm and an axe are outside the grids"
 last armed "bag .*(hands:revolverx1.*sidearm:pistolx1|sidearm:pistolx1.*hands:revolverx1)" "a double click changes the two sidearms"
@@ -117,7 +117,7 @@ last refused "bag .*in-legs@0,0:beansx1 in-legs@2,0:beansx1 in-back@0,0:waterx1 
 begin
 go 81 624; drag 859 210
 go 271 624; drag 640 677
-go 745 210; drag 230 740
+go 745 210; drag 330 640
 go 859 100; drag 1200 300
 shut
 run ground carry,litter "$S"
@@ -130,7 +130,7 @@ expect ground "event dropped: Bandage" "and one dragged out of the window"
 # taken out; the empty
 # jacket is picked up, which puts it on, and the empty T-shirt lies there in its place. The T-shirt is then dragged into the hands, and a
 # double click changes the two
-begin; go 43 100; drag 745 100; go 270 63; click; go 413 406; press $I; press $E; press $I; go 43 100; drag 413 406; twice; shut
+begin; go 43 100; drag 745 100; go 270 63; click; go 505 444; press $I; press $E; press $I; go 43 100; drag 505 444; twice; shut
 run jacket jacket "$S"
 expect jacket "open 1 \| lying jacket 0,0:beansx1 2,0:bandagex2" "what is in the jacket is shown beside the bag"
 expect jacket "bag .*in-legs@0,0:beansx1.*lying jacket 2,0:bandagex2" "a drag takes the beans out of it"
@@ -142,7 +142,7 @@ expect jacket "bag .*top:teex1.*hands:jacketx1|bag .*hands:jacketx1.*top:teex1" 
 
 # changing a garment that is worn (demo "dressed": the largest clothes, all full): the jacket that lies there, dragged onto the top,
 # takes (by the head of its section) the place of the worn one, which falls with its things, for the hands are full
-begin; go 90 63; drag 413 157; shut
+begin; go 90 63; drag 432 176; shut
 run wear dressed,litter "$S"
 expect wear "bag .*top:jacketx1.*in-top@0,0:beansx1" "the new jacket is on, with what was in it"
 expect wear "\| ground .* [0-9]+:jacketx1\+([3-9]|1[0-9])" "the old one lies there with all it held"
@@ -159,7 +159,7 @@ run scrollkeys dressed,litter "$S"
 expect scrollkeys "at in-back@[0-9],[5-8] scroll 0,[1-9]" "the arrows bring the pack's lower rows into view"
 
 # a searched container: click the first thing, then what moved into its place; a click on "take all" takes the rest
-found; click; go 43 100; click; go 40 204; click; shut
+found; click; go 43 100; click; go 60 169; click; shut   # ("take all" stands under what is left)
 run found found "$S"
 expect found "event picked up: Canned beans" "a click takes a found thing"
 expect found "found waterx1 ammo9x15 bandagex3" "... and it leaves the container"
@@ -217,9 +217,9 @@ drags() { # SIZE HX HY BX BY FX FY RX RY
   begin; CX=$2; CY=$3; go $4 $5; hold $6 $7; S+="]"; run white-$1 low,carry "$S" $1
   begin; CX=$2; CY=$3; go $4 $5; hold $8 $9; S+="]"; run red-$1 low,carry "$S" $1
 }
-drags 1280x720 413 406 745 210 859 210 745 100
-drags 1920x1080 630 619 1137 320 1311 320 1137 152
-drags 500x900 300 43 300 419 387 419 300 334
+drags 1280x720 505 444 745 210 859 210 745 100
+drags 1920x1080 770 677 1137 320 1311 320 1137 152
+drags 500x900 356 72 300 419 387 419 300 334
 for size in 1280x720 1920x1080 500x900; do
   last white-$size "bag .*in-back@0,0:waterx1.*at in-back@0,0" "a bottle is on its way and not yet put down ($size)"
 done

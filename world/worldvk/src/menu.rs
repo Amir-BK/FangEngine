@@ -362,6 +362,13 @@ impl Menu {
     }
 
     pub fn sync_keys(&mut self, keys: u64, buttons: u8) {
+        if self.kind == MenuKind::Pause {
+            // opened anew: on Resume, with no page beside it
+            self.page = None;
+            self.char_page = false;
+            self.selected = 0;
+            self.status_ttl = 0.0;
+        }
         self.prev_keys = keys;
         self.prev_buttons = buttons;
         self.dragging = None;
@@ -1160,7 +1167,7 @@ impl Menu {
                         return MenuAction::None;
                     }
                 }
-                if self.step_row(id, 1, s) {
+                if !is_slider(id) && self.step_row(id, 1, s) {
                     return MenuAction::SettingsChanged;
                 }
             }
