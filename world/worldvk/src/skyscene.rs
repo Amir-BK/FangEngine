@@ -19,8 +19,8 @@
 //   faces    a row of planar people (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which row: choices())
 //   pair     a man and a woman, and two zombies; FANG_FACES as for faces, but SET 1: running, 2: crouched
 //   dead     a row of the zombies' figures, one of each (people.rs dead); FANG_FACES=METRES,DEGREES,SET as for faces (8 m unless said), SET
-//            0: standing, 1: running, 2: striking, 3: standing, all as the far meshes at the same distance, 4: standing, and all that can be
-//            taken off a body is gone
+//            0: standing, 1: running, 2: striking, 3: standing, all as the far meshes at the same distance, 5: standing, those of each
+//            figure that wear most, 4: the same with all that can be taken off a body gone
 //   animals  what lives in the wild, with a man beside it (FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD: how far off, how far they turn, animals())
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
@@ -103,15 +103,28 @@ fn faces_from(far: f32) -> [f32; 3] {
     a
 }
 
-// The number, kind and dress of a zombie that is figure `which`: the first that the game's rule gives it, if any does.
-fn dead_who(which: usize) -> Option<(u32, usize, u8)> {
+// The number, kind and dress of a zombie that is figure `which`: the first that the game's rule gives it, if any does, or of those the one that
+// wears most.
+fn dead_who(which: usize, most: bool) -> Option<(u32, usize, u8)> {
+    let mut worn = Vec::new();
     let tries = [(onslaught::WALKER, people::DRESS_ANY), (onslaught::BRUTE, people::DRESS_ANY), (onslaught::RUNNER, people::DRESS_ANY), (onslaught::WALKER, people::DRESS_POLICE), (onslaught::WALKER, people::DRESS_SOLDIER)];
     for k in 0..tries.len() {
         let (kind, dress) = tries[k];
+        let mut best: Option<(u32, usize)> = None;
         for id in 0..4096u32 {
-            if people::dead_figure(id, kind == onslaught::BRUTE, kind == onslaught::RUNNER, dress) == which {
-                return Some((id, kind, dress));
+            let (brute, runner) = (kind == onslaught::BRUTE, kind == onslaught::RUNNER);
+            if people::dead_figure(id, brute, runner, dress) == which {
+                if !most {
+                    return Some((id, kind, dress));
+                }
+                people::dead_gear(id, brute, runner, dress, &mut worn);
+                if best.map_or(true, |b| worn.len() > b.1) {
+                    best = Some((id, worn.len()));
+                }
             }
+        }
+        if let Some((id, _)) = best {
+            return Some((id, kind, dress));
         }
     }
     None
@@ -205,7 +218,7 @@ impl Scene {
         let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
         let n = people::DEAD_FIGURES;
         for which in 0..n {
-            if let Some((id, kind, dress)) = dead_who(which) {
+            if let Some((id, kind, dress)) = dead_who(which, set >= 4.0) {
                 let at = self.point(30.0, (which as f64 - (n as f64 - 1.0) * 0.5) * DEAD_STEP, 0.0);
                 // (each at its own moment of what they all do)
                 let pose = if set == 1.0 {
