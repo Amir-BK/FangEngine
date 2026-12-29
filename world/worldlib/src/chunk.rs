@@ -542,6 +542,9 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         if let Some(lift) = &net.lift {
             crate::skilift::add(&mut b, &mut obs, &mut ch.keep, seed, lift, pal, cx, cy);
         }
+        if let Some(power) = &net.power {
+            crate::powerline::add(&mut b, &mut obs, &mut ch.keep, &ch.hn, seed, power, pal, cx, cy, detail);
+        }
         if net.civic {
             crate::landmarks::add(&mut b, &mut obs, &mut lift, &ch.hn, &net.places, pal, cx, cy, detail);
         }
