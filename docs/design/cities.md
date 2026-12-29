@@ -31,7 +31,7 @@ An island has room for one in 16 to 68 regions, and finding them takes 3 ms. It 
 | Middle | 0.3 to 0.65 | slabs and blocks of flats with yards between them, schools, playgrounds, shops |
 | Edge | beyond | the houses of today, petrol stations on the roads out |
 
-Of some 500 lots about 90 are blocks and town houses, 25 are shops and public buildings (two schools, two fire stations, three petrol stations), the rest houses. In the centre the gaps between lots go from 60..140 to 0..30 units, so that there are street fronts.
+Of some 500 lots about 110 are blocks and town houses, 8 are towers, 25 are shops and public buildings (two schools, two fire stations, three petrol stations, two churches of which one stands in the middle: [church.md](church.md)), the rest houses. In the centre the gaps between lots go from 60..140 to 0..30 units, so that there are street fronts.
 
 **What it is for.** The richest place of the island and the most dangerous: twice the zombies outside per hectare in the centre, more of them soldiers and police, and good things in the towers' upper floors. Arcade's crates and hordes stay as they are.
 
