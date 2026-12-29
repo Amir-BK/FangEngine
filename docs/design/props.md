@@ -63,21 +63,22 @@ the plain one is as it was.
 **Dear furniture** (2026-12-29). A chunk's rooms are made in one frame, and with these shelves, lamps and sets in it the fullest had 249,504 triangles of rooms: `walkcheck` failed on 50 lines and the
 frame took 13 ms. Four kinds had 92 % of the furniture's triangles: bookshelves (all uses), televisions, table lamps and floor lamps (`furniture::dear`). Each is drawn in two parts now:
 
-- **The body**, in the chunk's mesh: the boards, and rough goods, 78 to 480 triangles (books two at a time as one patch of their colour, a post for a bottle, a box for a carton).
-- **The goods**, within 700 units (21 m; farther through a scope): the very ones the owner approved, a mesh of its own for each piece, the nearest first and about 6,000 triangles a frame.
+- **The body**, in the chunk's mesh: the boards, and rough goods, 78 to 480 triangles in the middle (books two at a time as one patch of their colour, a post for a bottle, a box for a carton).
+- **The goods**, within 700 units (21 m; through a scope as much farther as it magnifies, for what is in the picture): the very ones the owner approved, a mesh of its own for each
+  piece, the nearest first and about 6,000 triangles a frame. At most 160 pieces have theirs, the nearest ones; `walkcheck` meets 89, and waits 2 frames at most for one within 10 m.
 - The rough goods lie inside the real ones and stay there, so nothing is hidden or swapped, and a piece that has not got its goods yet is never bare. Both draw the same rolls. **After changing a shelf, a
-  lamp or a set run `build/furnishcheck-rustc forms`** (part of `check-furnish.sh`): it draws both forms from nine sides and fails where body and goods together are not the whole piece.
-- In twenty rooms by day and thirteen by night the picture is the one from before: at most 0.2 % of the pixels differ by more than 8 of 255, by the smoothing of edges. `FANG_CLOSEUPS=0` shows the bodies alone.
+  lamp or a set run `build/furnishcheck-rustc forms`** (part of `check-furnish.sh`): it draws both forms from fifteen sides, from behind too, and fails where body and goods together are not the whole piece.
+- In twenty rooms by day and thirteen by night the picture is the one from before: at most 0.2 % of the pixels differ by more than 8 of 255, by the smoothing of edges. Through the rifle's scope into a shop it is the same as well. `FANG_CLOSEUPS=0` shows the bodies alone.
 - `propview`, the page and everything else that calls `add_piece` has the whole piece.
 
-| The frame that makes the chunk (`walkcheck time`, middle; one machine, one after another) | before the redrawn props | with them | now |
+| The frame that makes the chunk (`walkcheck time`, middle; one after another on a busy machine, where two runs of one program differ by a third) | before the redrawn props | with them | now |
 |---|---|---|---|
 | a house of three storeys | 8.5 ms | 12.8 | 6.9 |
 | a block of flats (organic) | 10.8 ms | 13.2 | 7.0 |
 | a shop (grid) | 1.6 ms | 7.5 | 2.0 |
 | a tower (`walkcheck large time`) | | 20.5 | 10.8 |
-| the fullest chunk of homes: triangles of rooms | 73,714 | 249,504 | 78,484 |
-| one of 71,222: instructions to make it | 374 million | 774 | 343 |
+| the fullest chunk of homes: triangles of rooms | 73,714 | 249,504 | 78,768 |
+| one of 71,470: instructions to make it (exact) | 374 million | 774 | 344 |
 
 A frame that makes goods takes 3.1 ms in the middle and has 13,266 triangles of them at most in `walkcheck`. Its limits are 48,000 for a house (it was 40,000) and 80,000 for a chunk (65,000), since the old ones were
 passed over before the redrawn props too. Of the time that is left most goes into walls, floors and which rooms have light, not into furniture.

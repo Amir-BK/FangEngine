@@ -10,7 +10,7 @@ use worldlib::game::Game;
 
 use crate::offline;
 
-const LENS: f64 = 2.0; // through a scope they are drawn so much farther off at the most
+const ROUND: f32 = 0.7; // no piece is farther than so many metres from its middle
 
 pub struct CloseupDraw {
     on: bool,
@@ -27,8 +27,10 @@ impl CloseupDraw {
         if !self.on {
             return;
         }
-        let farther = if offline::on() { offline::farther(game) as f64 } else { game.nearer().min(LENS) };
-        self.near.step(&game.world, game.cam.x, game.cam.y, game.cam.alt, farther, offline::on());
+        let farther = if offline::on() { offline::farther(game) as f64 } else { game.nearer() };
+        let place = |x: f64, y: f64, z: f64| Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
+        let looked = |x: f64, y: f64, z: f64| gpu.in_view(place(x, y, z), ROUND);
+        self.near.step(&game.world, game.cam.x, game.cam.y, game.cam.alt, farther, &looked, offline::on());
         for m in self.near.gone.drain(..) {
             gpu.release_mesh(m as MeshId);
         }

@@ -18,9 +18,11 @@ use crate::town::{self, Frame};
 use crate::world::World;
 
 pub const REACH: f64 = 700.0; // game units (21 m): from there on a book is two pixels wide and its title none
+const NONE: f64 = 1.0e9;
 const KEEP: f64 = 1.15; // one that is there stays so much farther
 const UP: f64 = 2.0; // a storey counts for so much more than its height: there is a floor between
-const MOST: usize = 160; // pieces at once: no more are begun, the nearest have theirs by then
+pub const MOST: usize = 160; // pieces at once: when it is full, the farthest goes for one that is nearer
+const HOLD: f64 = 60.0; // by so much at least, so that two do not take turns
 pub const A_FRAME: u32 = 6000; // triangles: no other piece is begun in a frame after so many
 pub const MOST_IN_ONE: u32 = 9000; // that the dearest piece has (a shop's shelf)
 
@@ -35,6 +37,7 @@ pub struct Closeup {
     pub batch: Batch,        // new: the host takes it
     pub mesh: Option<usize>, // and keeps here what it made of it
     seen: bool,
+    away: f64, // from the eye, as `step` counts it
 }
 
 pub struct Closeups {
@@ -42,6 +45,7 @@ pub struct Closeups {
     pub gone: Vec<usize>, // meshes that are not drawn any more, for the host to let go
     interiors: u32,       // World::interiors_built at the last step
     pub built: u32,       // triangles made by it
+    pub lacks: f64,       // how near the nearest piece is that it left without its goods (more than any reach: none)
 }
 
 // A piece that is near enough: how far, its slot, its house there, its number.
@@ -74,7 +78,7 @@ fn goods(world: &World, h: &HouseWalk, plan: usize, n: usize) -> Batch {
 
 impl Closeups {
     pub fn new() -> Closeups {
-        Closeups { list: Vec::new(), gone: Vec::new(), interiors: 0, built: 0 }
+        Closeups { list: Vec::new(), gone: Vec::new(), interiors: 0, built: 0, lacks: NONE }
     }
 
     fn drop_one(&mut self, i: usize) {
@@ -83,9 +87,11 @@ impl Closeups {
         }
     }
 
-    // The pieces near an eye at (x, y) and height z, seen `farther` times as far as by the bare eye. `all`: every missing one at once (a picture nobody waits for).
-    pub fn step(&mut self, world: &World, x: f64, y: f64, z: f64, farther: f64, all: bool) {
+    // The pieces near an eye at (x, y) and height z, seen `farther` times as far as by the bare eye. What the bare eye would not reach has goods only where
+    // `looked` says that a place (x, y, height) is in the picture: through a scope that is a narrow part of it. `all`: every missing one at once (a picture nobody waits for).
+    pub fn step(&mut self, world: &World, x: f64, y: f64, z: f64, farther: f64, looked: &dyn Fn(f64, f64, f64) -> bool, all: bool) {
         self.built = 0;
+        self.lacks = NONE;
         let busy = world.interiors_built != self.interiors;
         self.interiors = world.interiors_built;
         for c in self.list.iter_mut() {
@@ -97,7 +103,7 @@ impl Closeups {
             let mut houses: Vec<(usize, usize)> = Vec::new();
             world.open_houses_near(x, y, reach * KEEP, &mut houses);
             for q in houses.iter() {
-                self.look_in(world, q.0, q.1, [x, y, z], reach, &mut want);
+                self.look_in(world, q.0, q.1, [x, y, z], reach, looked, &mut want);
             }
         }
         let mut i = 0;
@@ -108,21 +114,37 @@ impl Closeups {
                 self.drop_one(i);
             }
         }
-        // (a frame that has made a chunk with rooms has done enough)
-        if busy && !all {
-            return;
-        }
         want.sort_by(|a, b| a.away.total_cmp(&b.away));
         for w in want.iter() {
-            if (self.built >= A_FRAME || self.list.len() >= MOST) && !all {
+            // (a frame that has made a chunk with rooms has done enough)
+            if !all && (busy || self.built >= A_FRAME || !self.room_for(w)) {
+                self.lacks = w.away;
                 break;
             }
             self.make(world, w);
         }
     }
 
+    // Room for one more: when the list is full, that of the farthest, if it is farther than this one.
+    fn room_for(&mut self, w: &Near) -> bool {
+        if self.list.len() < MOST {
+            return true;
+        }
+        let mut far = 0;
+        for i in 1..self.list.len() {
+            if self.list[i].away > self.list[far].away {
+                far = i;
+            }
+        }
+        if self.list[far].away < w.away + HOLD {
+            return false;
+        }
+        self.drop_one(far);
+        true
+    }
+
     // Marks the pieces of one house that stay, and lists those that lack their goods or have those of an earlier chunk.
-    fn look_in(&mut self, world: &World, slot: usize, house: usize, eye: [f64; 3], reach: f64, want: &mut Vec<Near>) {
+    fn look_in(&mut self, world: &World, slot: usize, house: usize, eye: [f64; 3], reach: f64, looked: &dyn Fn(f64, f64, f64) -> bool, want: &mut Vec<Near>) {
         let h = &world.slots[slot].open[house];
         let plan = match housewalk::find_plan(&world.plans, &h.spec) {
             Some(p) if world.plans[p].ready() => p,
@@ -139,13 +161,14 @@ impl Closeups {
             let low = h.floor_z(0) + piece_box(p, crate::sites::storey(h.spec.civic)).z0;
             let (dx, dy, dz) = (px - eye[0], py - eye[1], (low + p.height * 0.5 - eye[2]) * UP);
             let away = (dx * dx + dy * dy + dz * dz).sqrt();
-            if away > reach * KEEP {
+            if away > reach * KEEP || (away > REACH * KEEP && !looked(px, py, low + p.height * 0.5)) {
                 continue;
             }
             let key = piece_key(n, p);
             match self.list.iter().position(|c| c.lot == lot && c.key == key && same(&c.piece, p)) {
                 Some(i) => {
                     self.list[i].seen = true;
+                    self.list[i].away = away;
                     if self.list[i].made == world.slots[slot].made {
                         continue;
                     }
@@ -173,6 +196,6 @@ impl Closeups {
         if let Some(i) = self.list.iter().position(|c| c.lot == lot && c.key == key && same(&c.piece, &p)) {
             self.drop_one(i);
         }
-        self.list.push(Closeup { lot: lot, key: key, piece: p, made: world.slots[w.slot].made, x: h.spec.lcx, y: h.spec.lcy, batch: batch, mesh: None, seen: true });
+        self.list.push(Closeup { lot: lot, key: key, piece: p, made: world.slots[w.slot].made, x: h.spec.lcx, y: h.spec.lcy, batch: batch, mesh: None, seen: true, away: w.away });
     }
 }

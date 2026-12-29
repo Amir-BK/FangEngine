@@ -360,6 +360,9 @@ struct Tally {
     tris_max: u32,
     near: Closeups, // the goods near the camera, as the host has them made
     near_max: u32,  // and the most triangles of them in a frame
+    near_most: usize, // the most pieces that had theirs at once
+    near_wait: u32, // frames in a row with one within half their reach that lacks its own, and the most of those
+    near_late: u32,
     // the camera over the frames with the figure indoors
     indoor: u32,
     hidden: u32,    // of those, the figure not drawn
@@ -375,7 +378,7 @@ struct Tally {
 
 impl Tally {
     fn new() -> Tally {
-        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, dt: DT, outside: 0, tris_max: 0, near: Closeups::new(), near_max: 0, indoor: 0, hidden: 0, shown_near: 0, reach_sum: 0, jump_max: 0, door_turns: 0, door_frames: 0, last_reach: -1.0, way: 0, first: Vec::new() }
+        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, dt: DT, outside: 0, tris_max: 0, near: Closeups::new(), near_max: 0, near_most: 0, near_wait: 0, near_late: 0, indoor: 0, hidden: 0, shown_near: 0, reach_sum: 0, jump_max: 0, door_turns: 0, door_frames: 0, last_reach: -1.0, way: 0, first: Vec::new() }
     }
 
     fn note(&mut self, what: &str, a: f64, f: f64, z: f64) {
@@ -557,8 +560,11 @@ fn frame(g: &mut Game, i: &Input, t: &mut Tally) {
     if n > t.tris_max {
         t.tris_max = n;
     }
-    t.near.step(&g.world, g.cam.x, g.cam.y, g.cam.alt, 1.0, false);
+    t.near.step(&g.world, g.cam.x, g.cam.y, g.cam.alt, 1.0, &|_, _, _| true, false);
     t.near_max = t.near_max.max(t.near.built);
+    t.near_most = t.near_most.max(t.near.list.len());
+    t.near_wait = if t.near.lacks < closeups::REACH * 0.5 { t.near_wait + 1 } else { 0 };
+    t.near_late = t.near_late.max(t.near_wait);
 }
 
 // Is (x, y) free for a walker of radius r with its feet at z?
@@ -1232,9 +1238,9 @@ fn check_house(rep: &mut Report, p: &Pick) {
     if tris.is_none() {
         return;
     }
-    // A frame that makes a chunk with a house of three storeys takes 6.9 ms in the middle (walkcheck time, rustc, the whole update, a busy machine, 2026-12-29). It
-    // took 8.5 in the same hour with the furniture before the redrawn props, whose houses had up to 46946 triangles (the limit was 40000, and passed over), and
-    // 12.8 with all of theirs in the chunk. The fullest has 46870 now, of which about 20000 are furniture; the time goes into the walls and what is worked out for them.
+    // The fullest house has 47380, about 20000 of them furniture (docs/design/props.md, "Dear furniture"). The limit was 40000, and passed over: a house had up to
+    // 46946 before the redrawn props. The frame that makes such a chunk does less work now than then (344 million instructions for 374, the count below), and
+    // takes no longer: 6.9 to 9.2 ms in the middle for three storeys in runs of walkcheck time (rustc, 2026-12-29, a busy machine), 8.5 before the props, 10.9 to 12.8 with them.
     // (a block of flats has four storeys and eight flats: it has 50000)
     let most = if p.spec.civic == FLATS { 50000 } else if worldgen::civic::flats(p.spec.civic) { 12500 * p.spec.storeys as u32 } else { 48000 };
     rep.line(tris.unwrap_or(0) < most, &format!("triangles of the house's inside are bounded (under {})", most));
@@ -1250,13 +1256,14 @@ fn check_house(rep: &mut Report, p: &Pick) {
     rep.line(t.cam_wall == 0, &format!("camera never in or beyond a wall ({} frames)", t.cam_wall));
     rep.line(t.cam_line == 0, &format!("camera always has a clear line to the head ({} frames without)", t.cam_line));
     rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame", t.plans_max));
-    // The fullest chunk, two houses in it, has 78484; it had 73714 before the redrawn props (with 65000 allowed), and 249504 with all of theirs. The one that
-    // has 71222 takes 343 million instructions to make, against 374 before the redrawn props and 774 with all of theirs.
+    // The fullest chunk of homes, two houses in it, has 78768; it had 73714 before the redrawn props (with 65000 allowed), and 249504 with all of theirs. The one
+    // that has 71470 takes 344 million instructions to make (callgrind, World::stream), against 374 before the redrawn props and 774 with all of theirs.
     // (in the centre of a large town two blocks can stand in one chunk: 8 to 15 ms for the frame that makes it, to be brought down before large towns are the rule)
     let fullest = if p.spec.civic == BLOCK || p.spec.civic == TOWER { 110000 } else { 80000 };
     rep.line(t.tris_max <= fullest, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms ({} at most)", t.builds_max, t.tris_max, fullest));
     let near = closeups::A_FRAME + closeups::MOST_IN_ONE;
     rep.line(t.near_max <= near && (t.near_max > 0 || !rich_for(p)), &format!("goods near the camera are made a few a frame: {} triangles ({} at most)", t.near_max, near));
+    rep.line(t.near_late <= 10, &format!("what is within 10 m has its goods soon: after {} frames (10 at most), {} pieces at once", t.near_late, t.near_most));
     let indoor = t.indoor.max(1);
     rep.line(t.shown_near == 0, &format!("the figure is not drawn when the camera is in it ({} frames)", t.shown_near));
     println!("     camera indoors: figure hidden {} percent of {} frames, mean reach {}, largest step {}, {} turns in {} doorway frames", t.hidden * 100 / indoor, t.indoor, t.reach_sum / (indoor as u64), t.jump_max, t.door_turns, t.door_frames);
@@ -2139,7 +2146,7 @@ fn print_times(picks: &Vec<Pick>) {
             let (built, before) = (g.world.interiors_built, g.world.house_tris_built);
             let start = std::time::Instant::now();
             g.update(&input(0));
-            near.step(&g.world, g.cam.x, g.cam.y, g.cam.alt, 1.0, false);
+            near.step(&g.world, g.cam.x, g.cam.y, g.cam.alt, 1.0, &|_, _, _| true, false);
             let took = start.elapsed().as_secs_f64() * 1000.0;
             if near.built > 0 {
                 goods.push((near.built, took));

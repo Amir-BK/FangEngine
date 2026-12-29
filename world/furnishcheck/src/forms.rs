@@ -128,7 +128,7 @@ pub fn run() -> bool {
     let mut pal = Pal::new();
     pal.dress(true);
     let mut views: Vec<View> = Vec::new();
-    for yaw in [-65.0, -25.0, 0.0, 40.0] {
+    for yaw in [-150.0, -65.0, -25.0, 0.0, 40.0, 115.0, 180.0] {
         for pitch in [4.0, 30.0] {
             views.push(view(yaw, pitch));
         }

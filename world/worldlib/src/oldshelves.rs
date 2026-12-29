@@ -445,6 +445,7 @@ fn frame(k: &Kit, b: &mut Batch, h: &Here, mat: u8, body: Color, back: Color, to
                 front(h, b, u0, u1, hd, 0.0, under, body);
                 side(h, b, u0, -hd, hd, 0.0, under, -1.0, body);
                 side(h, b, u1, -hd, hd, 0.0, under, 1.0, body);
+                h.plate(b, u0, u1, -hd, 0.0, under, -1.0, body);
             } else {
                 h.stump(b, u0, u1, -hd, hd, 0.0, under, body);
             }
