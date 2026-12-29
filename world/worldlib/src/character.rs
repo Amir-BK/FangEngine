@@ -22,7 +22,7 @@ use crate::reach::{self, Overlay, Reach};
 use crate::survive_sights;
 use crate::bikemodel;
 use crate::bikepose;
-use crate::boats::Seated;
+use crate::boats::{Grasp, Seated};
 use crate::housewalk::STEP_UP;
 use crate::body;
 use crate::cloth::ClothSim;
@@ -507,8 +507,16 @@ impl Character {
         o.weight = 1.0;
         o.rw = 1.0;
         o.lw = 1.0;
-        o.left = Some(grip_at(left - middle, 1.0));
-        o.right = Some(grip_at(ride - middle, -1.0));
+        let hold = |at: Vec3, side: f32| match s.hold {
+            Grasp::Lap => grip_at(at - middle, side),
+            Grasp::Across => bikepose::reach_bar(at - middle, side),
+            Grasp::Wheel { hub, ahead } => {
+                let there = if side > 0.0 { s.left } else { s.right };
+                bikepose::reach_rim(at - middle, back.rotate(hub - there), back.rotate(ahead), side)
+            }
+        };
+        o.left = Some(hold(left, 1.0));
+        o.right = Some(hold(ride, -1.0));
         reach::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         s.frame(ox, oy).mul(&Mat4::trs(at, q, k))
@@ -1164,7 +1172,7 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
-        let hands = if self.riding.is_some() {
+        let hands = if self.riding.is_some() || self.seated.map_or(false, |s| !matches!(s.hold, Grasp::Lap)) {
             bikepose::Hands::Bar
         } else if self.arms.on && self.arms.weight > 0.3 && self.seated.is_none() {
             bikepose::Hands::Weapon

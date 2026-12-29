@@ -214,6 +214,9 @@ fn shape(body: u8) -> Shape {
 }
 
 const SEATED_AHEAD: f32 = 5.5; // of the seat that `inside` builds
+const RIM_R: f32 = 7.8; // the steering wheel, to the middle of its rim,
+const RIM_THICK: f32 = 0.6; // half as thick as the rim is,
+const HELD_AT: f32 = 0.4; // and how far over its middle the hands are, radians
 
 // Where the figure of one who sits at `place` (fleet.rs: 0 at the wheel, 1 beside him, 2 and 3 behind) is put, in the car's space (x
 // ahead, y to the driver's side, z up): on the seats that `inside` builds, but sunk into them far enough that his head stays under the
@@ -223,9 +226,7 @@ pub fn seat_at(look: u8, place: u8) -> Option<[f32; 3]> {
     let y = if place == 0 || place == 2 { 18.0 } else { -18.0 };
     let z = s.roof_z - 39.0;
     if place < 2 {
-        let front = s.cab[3] - 2.0;
-        let sx = if s.bed { -6.0 } else if s.box_rear { s.cab[0] + 18.0 } else if front > 45.0 { 22.0 } else { 0.0 };
-        return Some([sx + SEATED_AHEAD, y, z]);
+        return Some([front_seat(&s) + SEATED_AHEAD, y, z]);
     }
     if s.bed || s.box_rear || place > 3 {
         return None;
@@ -237,13 +238,25 @@ pub fn seat_at(look: u8, place: u8) -> Option<[f32; 3]> {
 // The middle of the steering wheel: ahead of the driver's seat, and its height. Under a low roof it is nearer and lower, or its rim would
 // stand out through the windscreen.
 fn steering(s: &Shape) -> (f32, f32) {
-    if s.roof_z < 55.0 { (17.0, 30.0) } else { (22.0, 36.0) }
+    if s.roof_z < 55.0 { (15.0, 30.0) } else { (16.5, 34.0) }
 }
 
-// Where the driver's hands are: the same, ahead of `seat_at`.
-pub fn hands_at(look: u8) -> (f32, f32) {
-    let (ahead, height) = steering(&shape(look % WORN));
-    (ahead - SEATED_AHEAD, height)
+// The steering wheel as the driver holds it, in the car's space as `seat_at`: its middle, the way it faces (away from him), and where on its
+// rim his left and his right hand are, a little over the middle.
+pub fn wheel_held(look: u8) -> [[f32; 3]; 4] {
+    let s = shape(look % WORN);
+    let (ahead, cz) = steering(&s);
+    let cx = front_seat(&s) + ahead;
+    let on = |a: f32| {
+        let q = steer_rim(cx, cz, a, RIM_R, 0.0);
+        [q[0], q[1], q[2]]
+    };
+    [[cx, 18.0, cz], [0.89, 0.0, -0.45], on(0.5 * TWO_PI - HELD_AT), on(HELD_AT)]
+}
+
+// Where the front seats are.
+fn front_seat(s: &Shape) -> f32 {
+    if s.bed { -6.0 } else if s.box_rear { s.cab[0] + 18.0 } else if s.cab[3] - 2.0 > 45.0 { 22.0 } else { 0.0 }
 }
 
 // Leave room for the inclined backrest under the fastback's rear glass.
@@ -897,7 +910,7 @@ fn inside(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
     let zd = belt(s, front) - 1.0;
     b.cube(front - 9.0, front, -37.0, 37.0, zd - 7.0, zd, c.trim);
     // front seats
-    let sx = if s.bed { -6.0 } else if s.box_rear { s.cab[0] + 18.0 } else if front > 45.0 { 22.0 } else { 0.0 };
+    let sx = front_seat(s);
     for side in [-1.0f32, 1.0] {
         let y = side * 18.0;
         b.cube(sx - 2.0, sx + 13.0, y - 9.0, y + 9.0, FLOOR, FLOOR + 9.0, c.seat);
@@ -925,18 +938,27 @@ fn inside(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
     // the steering wheel before the driver
     let (ahead, cz) = steering(s);
     let cx = sx + ahead;
-    let n: usize = 10;
+    let n: usize = 12;
     for k in 0..n {
         let a0 = (k as f32) * TWO_PI / (n as f32);
         let a1 = ((k + 1) as f32) * TWO_PI / (n as f32);
-        b.quad(steer_rim(cx, cz, a0, 9.0), steer_rim(cx, cz, a1, 9.0), steer_rim(cx, cz, a1, 6.6), steer_rim(cx, cz, a0, 6.6), p(-1.0, 0.0, 0.5), c.dark);
+        // the four sides of the rim: to the driver, outside, away from him, inside
+        let t = RIM_THICK;
+        let edge = [(RIM_R - t, -t), (RIM_R + t, -t), (RIM_R + t, t), (RIM_R - t, t)];
+        let am = 0.5 * (a0 + a1);
+        for i in 0..4 {
+            let (e, f) = (edge[i], edge[(i + 1) % 4]);
+            let (mid, over) = (steer_rim(0.0, 0.0, am, RIM_R, 0.0), steer_rim(0.0, 0.0, am, 0.5 * (e.0 + f.0), 0.5 * (e.1 + f.1)));
+            let out = p(over[0] - mid[0], over[1] - mid[1], over[2] - mid[2]);
+            b.quad(steer_rim(cx, cz, a0, e.0, e.1), steer_rim(cx, cz, a1, e.0, e.1), steer_rim(cx, cz, a1, f.0, f.1), steer_rim(cx, cz, a0, f.0, f.1), out, mix(c.dark, c.seat, 0.2));
+        }
     }
-    b.quad(p(cx - 0.5, 9.0, cz - 1.0), p(cx - 0.5, 27.0, cz - 1.0), p(cx + 0.5, 27.0, cz + 1.0), p(cx + 0.5, 9.0, cz + 1.0), p(-1.0, 0.0, 0.5), c.dark);
+    b.quad(p(cx - 0.5, 18.0 - RIM_R, cz - 1.0), p(cx - 0.5, 18.0 + RIM_R, cz - 1.0), p(cx + 0.5, 18.0 + RIM_R, cz + 1.0), p(cx + 0.5, 18.0 - RIM_R, cz + 1.0), p(-1.0, 0.0, 0.5), c.dark);
 }
 
-// A point of the steering wheel's rim, which leans back.
-fn steer_rim(cx: f32, cz: f32, a: f32, r: f32) -> P {
-    p(cx + r * sin(a) * 0.45, 18.0 + r * cos(a), cz + r * sin(a) * 0.89)
+// A point of the steering wheel's rim, which leans back; `deep`: beyond its plane, away from the driver.
+fn steer_rim(cx: f32, cz: f32, a: f32, r: f32, deep: f32) -> P {
+    p(cx + r * sin(a) * 0.45 + deep * 0.89, 18.0 + r * cos(a), cz + r * sin(a) * 0.89 - deep * 0.45)
 }
 
 // A leaning backrest from (x0, the floor's seat) to (x1, height z1).
