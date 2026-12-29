@@ -149,7 +149,7 @@ fn shell(p: &mut Patch, park: &Park, z: f64) {
 const STEMS: [[u8; 3]; 12] = [[14, 3, 23], [21, 22, 15], [18, 8, 24], [16, 3, 14], [13, 11, 21], [14, 22, 6], [15, 3, 21], [24, 3, 18], [27, 11, 14], [26, 22, 23], [7, 11, 16], [19, 22, 21]];
 const ENDS: [[u8; 2]; 5] = [[11, 16], [22, 16], [11, 13], [3, 13], [11, 26]];
 const INITIALS: [u8; 9] = [3, 6, 11, 13, 16, 18, 21, 22, 24];
-const ROWS: u32 = 4;
+const ROWS: u32 = 3;
 
 // One letter at (x, y) of the plate, its strokes that follow on from each other drawn as one bent ribbon.
 fn letter(b: &mut Batch, here: &Here, id: u8, x: f64, y: f64, col: Color) {
@@ -235,7 +235,7 @@ fn plaque(p: &mut Patch, park: &Park, k: i32, z: f64) {
         word.push(0);
         word.push(INITIALS[((n * 2 + 1) % 9) as usize]);
         word.push(45);
-        let y = 144.0 - 25.0 * (row as f64);
+        let y = 140.0 - 32.0 * (row as f64);
         let mut x = x0 + 6.0;
         for id in word {
             if id == 45 {
