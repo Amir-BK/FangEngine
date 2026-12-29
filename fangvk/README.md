@@ -87,6 +87,7 @@ time, and nothing that opens the game for a player sets them (`FULL` in `world/w
 | `FANG_CARS`, `FANG_HOUSES` | cars to drive, houses with rooms |
 | `FANG_BIKES` | bicycles, where there are cars |
 | `FANG_FLOW` | its rivers run, with rapids and falls |
+| `FANG_LARGE_TOWNS` | an island has two large towns, with blocks of flats and towers (`docs/design/cities.md`) |
 | `FANG_SEA`, `FANG_RIVERS`, `FANG_ROADS` | an island's deep sea, its rivers and rolling land, its network of roads |
 | `FANG_SIGHTS` | in survival, a tap of the right button looks down the gun's sights |
 | `FANG_NPCS` | in survival, people who are not players: scavengers, builders, bands of bandits ([docs/design/npcs.md](../docs/design/npcs.md)); `FANG_NPC_TUNE=veteran:reaction:0.3` changes their levels |

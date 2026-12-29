@@ -17,7 +17,7 @@ use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, 
 use worldlib::commands::{self, Offer};
 use worldlib::editor;
 use worldlib::game::Game;
-use worldlib::landmarks::named;
+use worldlib::landmarks::{city_near, named};
 use worldlib::survive_signal;
 use worldlib::markers::{world_of, Found};
 
@@ -32,6 +32,10 @@ const OFFERED: usize = 6; // rows of choices under the line
 fn landmark(game: &Game, word: &str) -> Option<(f64, f64, f32)> {
     if word.eq_ignore_ascii_case("bunker") {
         return game.world.deep.map(|d| d.before()); // (no map tells of it, and neither does the list of names)
+    }
+    if word.eq_ignore_ascii_case("city") {
+        let (x, y, _) = game.at();
+        return city_near(&game.world.seed, x, y).map(|p| (p.0, p.1, 0.0));
     }
     let net = game.world.cache.laid(&game.world.seed)?;
     named(net).iter().find(|n| n.word.eq_ignore_ascii_case(word)).map(|n| n.before)

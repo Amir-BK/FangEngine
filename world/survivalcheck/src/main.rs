@@ -16,6 +16,7 @@ mod building;
 mod craft;
 mod crash;
 mod deaddraw;
+mod city;
 mod clothes_report;
 mod collapse;
 mod keep;
@@ -138,6 +139,7 @@ fn main() {
     if part("knocks") { knocks::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
+    if part("city") { city::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }

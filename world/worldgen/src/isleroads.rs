@@ -111,6 +111,7 @@ pub struct IsleRoads {
     pub pieces: Vec<OPiece>,
     pub nodes: Vec<ONode>,
     pub lots: Vec<OLot>,
+    pub larges: u8,  // Seed::larges
     pub civic: bool, // Seed::civic: with barns among the lots, the ski lodge and the places' houses, and with what stands on the places
     pub lift: Option<crate::skilift::Skilift>, // the dead cable car behind the lodge
     pub power: Option<crate::power::Power>, // the pylons and poles of its grid (power.rs)
@@ -1248,7 +1249,7 @@ impl Laid<'_> {
 
     fn drawn(&mut self, seed: &Seed) -> IsleRoads {
         let none = Vec::new();
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: self.cut_off.clone(), joined: self.joined, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, power: None, places: Places::none(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none), lot_at: Shelf::new(&none) };
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: self.cut_off.clone(), joined: self.joined, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), larges: seed.larges, civic: seed.civic, lift: None, power: None, places: Places::none(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none), lot_at: Shelf::new(&none) };
         if self.p.len() > 0 {
             let (roads, entries) = draw(&mut self.net, &self.p, &self.goals, &self.ends);
             out.roads = roads;

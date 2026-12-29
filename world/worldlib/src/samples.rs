@@ -18,9 +18,9 @@ pub struct Sample {
     pub spec: HouseSpec,
 }
 
-// Is a room only gone through? The halls of the public buildings, the stairwells of the flats and the bunker's passages.
+// Is a room only gone through? The halls of the public buildings, the stairwells of the flats, the bunker's passages and the church's porch.
 pub fn passage(kind: u8) -> bool {
-    kind == crate::civic::SERVICE || kind == crate::flats::STAIRWELL || kind == crate::bunker::PASSAGE
+    kind == crate::civic::SERVICE || kind == crate::flats::STAIRWELL || kind == crate::bunker::PASSAGE || kind == crate::church::PORCH
 }
 
 fn lot(civic: u8, n: u32, w: f64, d: f64, storeys: i32) -> HouseSpec {
@@ -49,7 +49,9 @@ pub fn samples(houses: u32) -> Vec<Sample> {
     for n in 0..4 {
         for (w, d) in [(512.0, 360.0), (620.0, 460.0), (800.0, 620.0)] {
             add("flats", lot(FLATS, n, w, d, 4));
+            add("flats of a large town", lot(BLOCK, n, w, d, 4));
         }
+        add("tower", lot(TOWER, n, 560.0 + n as f64 * 30.0, 460.0, 7));
     }
     let towns = [("police", POLICE), ("school", SCHOOL), ("fire station", FIRE), ("power station", POWER), ("shop", SHOP), ("diner", DINER), ("petrol station", FUEL)];
     for (name, civic) in towns {
@@ -59,6 +61,9 @@ pub fn samples(houses: u32) -> Vec<Sample> {
     }
     for (n, (w, d)) in [(420.0, 340.0), (470.0, 400.0), (560.0, 460.0)].iter().enumerate() {
         add("barn", lot(BARN, n as u32, *w, *d, 1));
+    }
+    for (n, (w, d)) in [(520.0, 480.0), (660.0, 544.0), (800.0, 620.0)].iter().enumerate() {
+        add("church", lot(CHURCH, n as u32, *w, *d, 1));
     }
     let single = [
         ("barracks", BASE, 740.0, 400.0), ("prison", PRISON, 700.0, 460.0), ("prison", PRISON, 600.0, 400.0), ("laboratory", LAB, 780.0, 540.0), ("nuclear", NUCLEAR, 760.0, 400.0),

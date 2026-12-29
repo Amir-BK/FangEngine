@@ -481,6 +481,7 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
     }
     // what stands there, from outside: the houses in the middle opened, those at the edge shut
     let (mut faces, mut pairs, mut area) = (0usize, 0usize, 0.0);
+    let mut told: Vec<(i32, i32, [f64; 3])> = Vec::new();
     for dy in -reach..reach + 1 {
         for dx in -reach..reach + 1 {
             let c = match w.get(cx + dx, cy + dy) {
@@ -493,7 +494,20 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
                 area += f.area;
                 if list_all || pairs <= 3 {
                     tell(&c.land, f, what, c.cx, c.cy, &c.open);
+                    told.push((c.cx, c.cy, f.at));
                 }
+            }
+        }
+    }
+    // (and in which of the houses that are shut)
+    for (qx, qy, at) in told.iter() {
+        let mut list = Vec::new();
+        worldlib::town::openable_lots(&worldgen::terrain::Ctx::new(&w.seed, &mut w.cache, *qx, *qy), *qx, *qy, &mut list);
+        for s in list.iter().filter(|s| !w.slots.iter().any(|c| c.live && c.open.iter().any(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy))) {
+            let (a, o) = worldlib::housewalk::to_local(s, *qx as f64 * 1000.0 + at[0], *qy as f64 * 1000.0 + at[2]);
+            let (a, o) = (a - s.shift + s.w * 0.5, s.front_b - o);
+            if a > -20.0 && a < s.w + 20.0 && o > -20.0 && o < s.d + 20.0 {
+                println!("    at {:.0} height {:.1}: by the shut house of code {}, {:.1} x {:.1}: {:.1} from its left end, {:.1} behind its front, {:.1} over its base, which is {:.1} under its walls' top", *qx as f64 * 1000.0 + at[0], at[1], s.civic, s.w, s.d, a, o, at[1] - s.base, s.top() - s.base);
             }
         }
     }

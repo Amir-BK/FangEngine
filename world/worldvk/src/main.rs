@@ -1210,7 +1210,7 @@ impl Scene {
         if let Some(hf) = self.houses.as_mut() {
             hf.draw(gpu, game);
             let ring = hf.ring_number(game);
-            self.landmarks.draw(gpu, game, ring);
+            self.landmarks.draw(gpu, game, hf, ring);
             self.afar.draw(gpu, game, ring);
             self.house_meshes.draw(gpu, game, ring);
         }
@@ -1678,6 +1678,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if !settings::full("FANG_FLOW", false) {
         game.world.set_flow(false); // the rivers without rapids and falls, as in a tape from before them
     }
+    // one or two of the island's towns are large (docs/design/cities.md); FANG_LARGE_TOWNS=0: none, as in a tape from before them. The island is another one without
+    game.world.large = settings::full("FANG_LARGE_TOWNS", false);
     if settings::full("FANG_ROADS", false) && !env_off("FANG_RIVERS") {
         game.set_roads(true);
     } else if rivers {

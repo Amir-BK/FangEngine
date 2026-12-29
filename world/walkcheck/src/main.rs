@@ -8,6 +8,7 @@
 //   walkcheck sites      only the control tower, the hangar and the sheds (sites.rs); `sites list` where they stand
 //   walkcheck lodge      only the ski lodge and the dead cable car behind it (skilift.rs)
 //   walkcheck ladders    only the ladders (climb.rs); `ladders K` only the Kth kind of building with one
+//   walkcheck church     only the church: its door, nave, sacristy, loft and belfry (church.rs)
 //   walkcheck list       the houses taken
 //   walkcheck time       how long the frames take in which rooms are made
 //   walkcheck map K      the storeys of house K (of list) as text: walls, furniture, stairs, and where a walker does not get
@@ -15,14 +16,16 @@
 //   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
+mod church;
 mod climb;
 mod sites;
+mod large;
 mod skilift;
 
 use fang::batch::Batch;
 use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_F, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
-use worldgen::civic::{DINER, FLATS, FUEL, LODGE, SHOP};
+use worldgen::civic::{BLOCK, DINER, FLATS, FUEL, LODGE, SHOP, TOWER};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::cars::Cars;
 use worldlib::character::{wrap_angle, Boom};
@@ -407,8 +410,9 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
     } else {
         // the ground, or the steps at a door
         // (which may lie above the floor on a slope)
-        let ground = g.world.surface(g.ch.x, g.ch.y);
-        z < geo.floor_z(0).max(ground) + 0.6 && z > ground - 4.0
+        let (ground, asphalt) = g.world.base(g.ch.x, g.ch.y);
+        let settles = if near { 0.6 } else { 4.0 }; // (off a road or onto one the feet follow over some frames: Character::ground)
+        z < geo.floor_z(0).max(ground + asphalt.max(0.0)) + settles && z > ground - 4.0
     };
     if !ok {
         t.off_floor += 1;
@@ -887,6 +891,9 @@ fn game_for(p: &Pick) -> Game {
     if p.spec.civic == LODGE {
         return skilift::game(rich_for(p));
     }
+    if p.spec.civic == BLOCK || p.spec.civic == TOWER {
+        return large::game(rich_for(p));
+    }
     let mut g = if p.spec.civic != 0 { civic_game(p.organic) } else { new_game(p.organic, true) };
     if rich_for(p) {
         g.world.set_rich(true);
@@ -1228,7 +1235,7 @@ fn check_house(rep: &mut Report, p: &Pick) {
 // the largest houses of three storeys have about 35000, half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the
     // middle and one of two storeys 3.4 (walkcheck time, rustc, the whole update)
     // (a block of flats has four storeys and eight flats: it has 50000)
-    let most = if p.spec.civic == FLATS { 50000 } else { 40000 };
+    let most = if p.spec.civic == FLATS { 50000 } else if worldgen::civic::flats(p.spec.civic) { 12500 * p.spec.storeys as u32 } else { 40000 };
     rep.line(tris.unwrap_or(0) < most, &format!("triangles of the house's inside are bounded (under {})", most));
     wait(&mut g, 10, &mut t, &mut script);
     let res = tour(&mut g, &geo, &mut t, &mut script, 0);
@@ -1243,7 +1250,9 @@ fn check_house(rep: &mut Report, p: &Pick) {
     rep.line(t.cam_line == 0, &format!("camera always has a clear line to the head ({} frames without)", t.cam_line));
     rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame", t.plans_max));
     // (the fullest chunk had 59400 before the stairs had banisters, and has 63700 with them)
-    rep.line(t.tris_max <= 65000, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms (65000 at most)", t.builds_max, t.tris_max));
+    // (in the centre of a large town two blocks can stand in one chunk: 8 to 15 ms for the frame that makes it, to be brought down before large towns are the rule)
+    let fullest = if p.spec.civic == BLOCK || p.spec.civic == TOWER { 110000 } else { 65000 };
+    rep.line(t.tris_max <= fullest, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms ({} at most)", t.builds_max, t.tris_max, fullest));
     let near = closeups::A_FRAME + closeups::MOST_IN_ONE;
     rep.line(t.near_max <= near && (t.near_max > 0 || !rich_for(p)), &format!("goods near the camera are made a few a frame: {} triangles ({} at most)", t.near_max, near));
     let indoor = t.indoor.max(1);
@@ -1667,6 +1676,10 @@ fn kind_name(civic: u8) -> &'static str {
         "diner"
     } else if civic == FLATS {
         "block of flats"
+    } else if civic == BLOCK {
+        "block of a large town"
+    } else if civic == TOWER {
+        "tower"
     } else {
         "petrol station"
     }
@@ -1751,7 +1764,7 @@ fn check_forecourt(rep: &mut Report, p: &Pick) {
 
 // The parts of the whole check, which do not depend on each other: `walkcheck part K` runs one by itself (tools/check-walk.sh all, side by side).
 const HOUSE_PARTS: usize = 8;
-const PARTS: usize = HOUSE_PARTS + 5 + climb::PARTS;
+const PARTS: usize = HOUSE_PARTS + 6 + climb::PARTS;
 
 fn run_part(k: usize) -> bool {
     let mut rep = Report { fails: 0 };
@@ -1769,8 +1782,10 @@ fn run_part(k: usize) -> bool {
         sites::run(&mut rep);
     } else if k == HOUSE_PARTS + 4 {
         skilift::run(&mut rep);
+    } else if k == HOUSE_PARTS + 5 {
+        church::run(&mut rep);
     } else {
-        climb::run(&mut rep, Some(k - HOUSE_PARTS - 5));
+        climb::run(&mut rep, Some(k - HOUSE_PARTS - 6));
     }
     rep.fails == 0
 }
@@ -2160,6 +2175,10 @@ fn print_times(picks: &Vec<Pick>) {
 fn print_premises_times() {
     let mut picks: Vec<Pick> = Vec::new();
     pick_premises(&mut picks);
+    print_times_of(&picks);
+}
+
+fn print_times_of(picks: &Vec<Pick>) {
     for p in picks.iter() {
         let mut ms: Vec<f64> = Vec::new();
         let mut tris = 0;
@@ -2322,9 +2341,29 @@ fn main() {
         }
         return;
     }
+    if args.len() > 1 && args[1] == "large" {
+        let mut rep = Report { fails: 0 };
+        if args.len() > 2 && args[2] == "time" {
+            large::times();
+            return;
+        }
+        large::run(&mut rep);
+        if rep.fails > 0 {
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.len() > 1 && args[1] == "lodge" {
         let mut rep = Report { fails: 0 };
         skilift::run(&mut rep);
+        if rep.fails > 0 {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "church" {
+        let mut rep = Report { fails: 0 };
+        church::run(&mut rep);
         if rep.fails > 0 {
             std::process::exit(1);
         }

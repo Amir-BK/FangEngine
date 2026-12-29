@@ -7,8 +7,8 @@
 // warnings, town signs and kilometre posts.
 //
 // What a signpost says: each of its plates is for one road out of the junction, and names what lies nearest along that road without
-// coming back through the junction: a town, or a landmark's gate if one comes first. A highway's plate also names the nearest town of the
-// first class, if the first line is not one. Distances are by road, to the gate. A town joins its own gates, in a straight line.
+// coming back through the junction: a town, or a landmark's gate if one comes first. A highway's plate also names the large town that way
+// (roads::with_large), or without one the nearest town of the first class, if the first line is not one. Distances are by road, to the gate. A town joins its own gates, in a straight line.
 
 use crate::airfield::Airfield;
 use crate::hash::Seed;
@@ -19,7 +19,7 @@ use crate::organic::{band_of, half_of, rect_seg, rects_overlap, rpad_distance, O
 use crate::organic_streets::HIGHWAY;
 use crate::outposts::{BASE, LAB, MEMORIAL, NUCLEAR, PRISON};
 use crate::places::{FERRY, FERRY_ISLE, FISHERS, PORT, TOWER};
-use crate::roads::{organic_radius, town_at, TOWN};
+use crate::roads::{is_large, organic_radius, town_at, TOWN};
 use crate::townname::town_name;
 use crate::water::{cos64, sin64};
 
@@ -620,6 +620,7 @@ fn posts(g: &mut Graph, room: &mut Room, out: &mut Signs) {
             let highway = road.cls == HIGHWAY;
             let mut town: Option<Place> = None;
             let mut great: Option<Place> = None;
+            let mut city: Option<Place> = None; // a large town
             let mut mark: Option<Place> = None;
             g.begin();
             g.open(to, e.len);
@@ -631,14 +632,17 @@ fn posts(g: &mut Graph, room: &mut Room, out: &mut Signs) {
                         town = Some(p);
                     }
                     // (the second line names a town only along a fair way to it)
-                    if great.is_none() && end.class == TOWN && p.dist < direct[k as usize] * 1.25 + 0.5 * KILOMETRE {
-                        great = Some(p);
+                    if end.class == TOWN && p.dist < direct[k as usize] * 1.25 + 0.5 * KILOMETRE {
+                        great = great.or(Some(p));
+                        if city.is_none() && is_large(&town_at(seed, end.tx, end.ty)) {
+                            city = Some(p);
+                        }
                     }
                 } else if end.what == 2 && mark.is_none() {
                     mark = Some(p);
                 }
                 // nothing more is wanted
-                if town.is_some() && (great.is_some() || !highway) {
+                if town.is_some() && (!highway || great.is_some() && (city.is_some() || seed.larges == 0)) {
                     break;
                 }
             }
@@ -656,8 +660,9 @@ fn posts(g: &mut Graph, room: &mut Room, out: &mut Signs) {
             let l = (dx * dx + dy * dy).sqrt().max(1.0e-9);
             let mut plate = Plate { dx: dx / l, dy: dy / l, first: first, more: false, second: first, len: 0.0 };
             if highway {
-                if let Some(t) = great {
-                    if !(first.to == TO_TOWN && town_at(seed, first.tx, first.ty).class == TOWN) {
+                if let Some(t) = city.or(great) {
+                    let same = first.to == TO_TOWN && first.tx == t.tx && first.ty == t.ty;
+                    if !same && (city.is_some() || !(first.to == TO_TOWN && town_at(seed, first.tx, first.ty).class == TOWN)) {
                         plate.more = true;
                         plate.second = t;
                     }

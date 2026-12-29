@@ -32,7 +32,7 @@ fn lots(g: &mut Game, towns: usize, out: &mut Vec<HouseSpec>) {
     }
 }
 
-fn find(kind: u8) -> Option<(Game, HouseSpec)> {
+pub(crate) fn find(kind: u8) -> Option<(Game, HouseSpec)> {
     let mut g = skilift::game(true);
     if kind == BARN {
         let lot = *g.world.cache.roads.as_ref()?.lots.iter().find(|l| l.civic == BARN)?;
@@ -50,7 +50,7 @@ fn find(kind: u8) -> Option<(Game, HouseSpec)> {
     None
 }
 
-fn walk_of<'a>(g: &'a Game, s: &HouseSpec) -> Option<&'a HouseWalk> {
+pub(crate) fn walk_of<'a>(g: &'a Game, s: &HouseSpec) -> Option<&'a HouseWalk> {
     g.world.slots.iter().filter(|c| c.live).flat_map(|c| c.open.iter()).find(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy)
 }
 
