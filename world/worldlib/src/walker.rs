@@ -298,6 +298,14 @@ pub fn stamp(world: &mut World) -> u32 {
         Some(net) => {
             mix_plan(&mut m, net);
             lodge = net.lots.iter().find(|l| l.civic == LODGE).map(|l| (l.x, l.y));
+            if let Some(park) = net.places.park.as_ref().filter(|_| net.civic) {
+                // the park's stairs: ground of their own (statuepark_stairs.rs)
+                for k in 0..5 {
+                    for v in crate::statuepark_stairs::way(park, k).numbers() {
+                        m.long(v);
+                    }
+                }
+            }
         }
         None => m.word(0),
     }

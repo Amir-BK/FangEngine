@@ -81,6 +81,9 @@ void main() {
         // one comes into it: it goes before the eye reaches its middle. A big one is still there far inside its own radius, or a cloud would
         // have a room cleared round the one who stands in it.
         near = smoothstep(0.25 + 0.1 * wide, 0.8 + 0.7 * wide, far);
+        if (in_own.y < 0.0) {
+            near = smoothstep(0.06, 0.30, far); // breath is small and thin: a face fills the picture before it is in the way
+        }
         float ember_q = floor(max(in_own.y, 0.0) / 1024.0);
         float ember = min(ember_q / 63.0, 1.0);
         float seed_raw = in_own.y - ember_q * 1024.0;
@@ -123,6 +126,11 @@ void main() {
         float fwd = pow(max(dot(view_dir, l), 0.0), 4.0);
         v_haze_by = min(sun * (0.28 * fwd) * hb, vec3(0.65));
         v_haze_add = ember > 0.0 ? vec3(1.0, 0.36, 0.05) * hb : vec3(0.0);
+        if (in_own.y < 0.0) {
+            // breath is droplets and no dust: the light goes through it, so its far side is hardly darker, and against the sun it shines
+            v_shade = mix(v_shade, v_lit, 0.75);
+            v_haze_by = min(sun * (0.10 + 0.75 * fwd) * hb, vec3(0.65));
+        }
     }
 
     vec4 p = pc.vp * vec4(world, 1.0);

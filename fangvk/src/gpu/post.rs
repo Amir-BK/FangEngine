@@ -768,7 +768,7 @@ impl Gpu {
             self.post_step(AO_A, ao, P_BLUR, S_BLUR_Y, [0.0, 1.0, 0.0, 0.0]);
             self.post.ao_ready = true;
         }
-        let veil = if self.puffs.used > 0 { puff::VEIL } else { 0.0 };
+        let veil = if self.puffs.veils { puff::VEIL } else { 0.0 };
         let bloom = self.post.bloom;
         if bloom || !self.post.bloom_ready {
             let (qw, qh) = self.post.size[GLOW_A];

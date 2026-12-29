@@ -420,6 +420,7 @@ impl Online {
                 None => {
                     let mut ch = Character::new();
                     ch.set_rich(true);
+                    ch.motion.begin_at((who % 97) as f32 * 1.37);
                     self.bodies.push(Body { who: who, ch: ch, blows: Blows::new(), seen: false, far: 0.0, dives: None, rails: false });
                     self.bodies.len() - 1
                 }

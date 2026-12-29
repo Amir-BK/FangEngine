@@ -220,6 +220,33 @@ pub fn build_woods(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx:
     if cache.edits.places.len() > 0 {
         placed(seed, cache, layer, pal, tx, ty, band, out, woods);
     }
+    if pal.forest {
+        planted(seed, cache, pal, tx, ty, band, out, woods);
+    }
+}
+
+// The poplars of the statue's park (statuepark_trees.rs), as the chunks list them.
+fn planted(seed: &Seed, cache: &mut Cache, pal: &Pal, tx: i32, ty: i32, band: i32, out: &mut Vec<TreeInst>, woods: &mut Vec<FarTree>) {
+    let (ox, oy) = ((tx as f64) * TILE_GU, (ty as f64) * TILE_GU);
+    let trees = match cache.laid(seed) {
+        Some(net) if net.civic => match &net.places.park {
+            Some(park) => crate::statuepark_trees::all(park),
+            None => return,
+        },
+        _ => return,
+    };
+    for t in trees.iter() {
+        if t.x < ox || t.x >= ox + TILE_GU || t.y < oy || t.y >= oy + TILE_GU || cache.edits.gone(edits::TREE, t.x, t.y) {
+            continue;
+        }
+        let tree = crate::statuepark_trees::grown(pal, t, t.x - ox, t.y - oy, t.z);
+        // (a planted row stays as long as anything does: a low rank)
+        let rank = 0.05;
+        out.push(tall_stand_in(t.x, t.y, ox, oy, t.z, t.high, tree.spread as f64, tree.species as usize, rank, tree.leaf, (tree.turn as f64) / 256.0));
+        if band <= WOODS_BAND {
+            woods.push(FarTree { tree: tree, rank: rank as f32 });
+        }
+    }
 }
 
 // The stand-in of a tree with its foot at (x, y), on the far map's ground of height `ground`: `height` as drawn, the crown's radius as a

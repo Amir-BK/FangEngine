@@ -268,7 +268,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
   close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
-  player in survival. On a server everybody has the same weather.
+  player in survival. On a server everybody has the same weather. While it snows, while snow lies and up on the white summits one sees people breathe, faster after a sprint; zombies do not.
 - **Distant trees** (with the distant terrain; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
