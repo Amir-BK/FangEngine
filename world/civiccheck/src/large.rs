@@ -1,7 +1,7 @@
 // large - the large towns of every seed's island (worldgen::roads::with_large, docs/design/cities.md): that there are two, far enough apart and built up all
 // round, what stands in them, and that no two lots and no lot and street lie on each other.
 
-use worldgen::civic::{flats, organic_sites, BLOCK, CENTRE, DINER, FIRE, ORDER, PLAYGROUND, POLICE, SCHOOL, SHOP, SQUARE, TOWER};
+use worldgen::civic::{flats, organic_sites, BLOCK, CENTRE, CHURCH, DINER, FIRE, ORDER, PLAYGROUND, POLICE, SCHOOL, SHOP, SQUARE, TOWER};
 use worldgen::hash::Seed;
 use worldgen::island::DEFAULT_RADIUS;
 use worldgen::organic::{rect_seg, rects_overlap, OLot};
@@ -47,6 +47,8 @@ pub fn run(name: &str) -> bool {
             }
             small += (flats(l.civic) && (l.w < 512.0 || l.d < 360.0)) as usize;
         }
+        // how far out the nearer church is
+        let inner = p.lots.iter().filter(|l| l.civic == CHURCH).map(|l| ((l.px - p.cx) * (l.px - p.cx) + (l.py - p.cy) * (l.py - p.cy)).sqrt() / r).fold(9.0, f64::min);
         let mut on = 0;
         for a in 0..p.lots.len() {
             let me = around(&p.lots[a], 29.0);
@@ -66,8 +68,8 @@ pub fn run(name: &str) -> bool {
         let same = (0..again.len()).all(|n| kinds[n].kind == p.lots[n].civic);
         let fewest = *quarter.iter().min().unwrap_or(&0);
         let good = p.lots.len() > 400 && fewest * 6 > p.lots.len() && blocks * 2 > centre && has[BLOCK as usize] > 80 && has[TOWER as usize] == 8 && has[SCHOOL as usize] == 2
-            && has[POLICE as usize] == 2 && has[FIRE as usize] == 2 && has[SQUARE as usize] == 3 && has[PLAYGROUND as usize] == 5 && has[SHOP as usize] == 19 && has[DINER as usize] == 4;
-        said.push_str(&format!("; {} lots ({} in the poorest quarter), {} blocks and {} towers, {} of {} in the centre flats, {} on top of something, {} too small", p.lots.len(), fewest, has[BLOCK as usize], has[TOWER as usize], blocks, centre, on, small));
+            && has[POLICE as usize] == 2 && has[FIRE as usize] == 2 && has[SQUARE as usize] == 3 && has[PLAYGROUND as usize] == 5 && has[SHOP as usize] == 19 && has[DINER as usize] == 4 && has[CHURCH as usize] == 2 && inner < 0.45;
+        said.push_str(&format!("; {} lots ({} in the poorest quarter), {} blocks and {} towers, {} of {} in the centre flats, {} on top of something, {} too small, {} churches, one {:.2} out", p.lots.len(), fewest, has[BLOCK as usize], has[TOWER as usize], blocks, centre, on, small, has[CHURCH as usize], inner));
         ok = ok && good && same && on == 0 && small == 0;
     }
     println!("{} {}: {} large towns{}", if ok { "PASS" } else { "FAIL" }, name, seed.larges, said);

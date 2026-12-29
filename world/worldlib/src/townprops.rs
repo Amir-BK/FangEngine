@@ -360,10 +360,18 @@ fn side_style(plot: &Plot) -> u8 {
     }
 }
 
+// A church's plot is as wide as its churchyard (churchyard.rs).
+fn keep_yard(p: &mut Plot) {
+    if crate::church::is(p.civic) {
+        p.w += 2.0 * (crate::churchyard::OUT + 8.0);
+    }
+}
+
 fn grid_plot(ctx: &Ctx, k: usize) -> Plot {
     let lot = ctx.lots[k];
     let s = town::grid_spec_of(&ctx.seed, &lot, 0.0);
     let mut p = Plot::of_spec(&s);
+    keep_yard(&mut p);
     p.bare = town::house_gone(&ctx.edits, &s);
     p.grid = true;
     p.kerbed = true;
@@ -435,6 +443,7 @@ fn organic_plot(ctx: &Ctx, k: usize) -> Plot {
     let lot = ctx.olots[k];
     let s = town::organic_spec_of(&ctx.seed, &lot);
     let mut p = Plot::of_spec(&s);
+    keep_yard(&mut p);
     p.bare = town::house_gone(&ctx.edits, &s);
     p.rank = lot.idx;
     p.farm = lot.tx == FARM;
@@ -587,7 +596,8 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
         // (a barn's yard reaches farther than a house's garden)
         let reach = if lot.civic == worldgen::civic::BARN { PLOT_REACH + 800.0 } else { PLOT_REACH };
         // (no garden, fence or path round the lodge in the mountains, nor at the places of places.rs)
-        if !crate::lodge::is(lot.civic) && !crate::wharf::is(lot.civic) && (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
+        // (the church is a town's own lot: its forecourt is paved and its neighbours keep off its churchyard)
+        if !crate::lodge::is(lot.civic) && (!crate::wharf::is(lot.civic) || crate::church::is(lot.civic)) && (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }

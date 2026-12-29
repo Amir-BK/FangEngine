@@ -126,6 +126,7 @@ pub struct TreeField {
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
     pub sites: Vec<Site>, // kind 1: the outposts of the live tiles (landmarks.rs draws what stands in their yards)
+    pub steeples: Vec<farhouses::Steeple>, // and the churches of the live tiles (their steeples, likewise)
     pub meshed: Meshed,   // kind 1: the chunks whose real buildings stand beyond the view (housemesh.rs): their boxes are left out
     pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free, as the chunks do (on; a tile waits for its airfields)
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
@@ -309,6 +310,7 @@ impl TreeField {
             radius: radius,
             roads_radius: rkm * 1000.0 / 0.03,
             sites: Vec::new(),
+            steeples: Vec::new(),
             meshed: Meshed::new(),
             clear_air: true,
             reach: reach,
@@ -403,8 +405,9 @@ impl TreeField {
         t.live && t.tx == tx && t.ty == ty && t.band < 0 && !self.meshed.has(cx, cy)
     }
 
-    // Forgets the site of tile (tx, ty).
+    // Forgets the site of tile (tx, ty), and its churches.
     fn leave(&mut self, tx: i32, ty: i32) {
+        self.steeples.retain(|s| !((s.spec.lcx / TILE_GU).floor() as i32 == tx && (s.spec.lcy / TILE_GU).floor() as i32 == ty));
         let mut k = 0;
         while k < self.sites.len() {
             let s = self.sites[k];
@@ -756,7 +759,7 @@ impl TreeField {
             if let Some(s) = site(&seed, &mut game.world.cache, tx, ty) {
                 self.sites.push(s);
             }
-            farhouses::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, &mut self.scratch, &mut self.scratch_owners);
+            farhouses::build_tile_and_steeples(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, &mut self.scratch, &mut self.scratch_owners, &mut self.steeples);
         } else {
             farroads::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band == 0, &mut self.scratch);
         }

@@ -257,6 +257,8 @@ fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
                     }
                 }
             }
+            // (a church's tower goes on up through the ceiling)
+            c.up_hole = c.up_hole || crate::church::open_above(&h.spec, a, f);
             if h.well.map_or(false, |w| w.has(a, f)) {
                 // (the shaft to the bunker: bunker.rs draws its lining)
                 c.hole = c.hole || !h.buried && k == 0;
