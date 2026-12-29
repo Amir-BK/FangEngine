@@ -354,13 +354,16 @@ impl SurvHud {
         if let (Some(w), false) = (s.leap_at, s.building.on) {
             // over what else E and B do here
             let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else if s.hide_at.is_none() && !s.bar_prompt() { 30.0 } else { 60.0 };
-            prompt(gpu, base - (up * l.u) as i32, l.u, "Hold E", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
+            prompt(gpu, base - (up * l.u) as i32, l.u, "Space / Hold E", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
             if let Some(done) = s.leap_progress() {
                 strip(gpu, &l, base + (30.0 * l.u) as i32, done, WHITE);
             }
             if up > 30.0 {
                 shove = 90.0;
             }
+        } else if s.leap.is_none() && !s.building.on && s.hide.is_none() && game.ch.vault.prompt.is_some() {
+            let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else { 30.0 };
+            prompt(gpu, base - (up * l.u) as i32, l.u, "Space", "vault");
         }
         if s.beset && s.needs.stamina >= 22.0 {
             prompt(gpu, base - (shove * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });

@@ -22,7 +22,7 @@ transmitter walls waterpoints wharf worldmap
 
 # A person's body: how it stands, moves and falls.
 layer figure
-character clothes lying motion ragdoll reach rig stance strikes
+character clothes lying motion ragdoll reach rig stance strikes vault
 
 # What one drives, rides, sails, flies and falls from, alone or in a shared world.
 layer vehicles
