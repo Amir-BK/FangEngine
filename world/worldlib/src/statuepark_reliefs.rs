@@ -16,6 +16,12 @@ use crate::statuepark_figures::*;
 use crate::statuepark_poses::{v as at, Rig, Spec};
 use crate::statues::Cast;
 
+// Each point of a relief lies up to 0.3 units off its depth, by a seed. Pressed so flat, two layers of the clothes can still share a plane and
+// flicker; `planecheck outsides list` names the place. Then the figure there (at so many units along its wall) gets another seed here.
+const GRAINS: [(u32, u32); 17] = [
+    (55, 1094), (79, 336), (99, 1565), (123, 940), (280, 953), (301, 1558), (422, 1038), (446, 1191), (471, 578),
+    (495, 968), (628, 1592), (652, 509), (816, 237), (835, 1435), (859, 1834), (1218, 266), (1242, 1055),
+];
 const PROUD: f32 = 20.0; // the most a relief stands out of its wall, units; its wall stops people as far out
 
 // ---------------------------------------------------------------- the relief
@@ -35,14 +41,13 @@ struct Set {
     k: f32,
     flat: f32,
     off: f32,
-    holes: [f64; 3], // a shell hole through it: along, height, radius (none if 0)
     foot: f64, // under this height and the 30 over it the carving runs out into the wall (0: it does not)
     pressed: bool, // what lies behind the wall's face is pressed flat before it and not left out: no arm or leg ends in the stone
     grain: f64, // points closer together than this, units, are made one (0: none): fewer faces where there are many figures
 }
 
 fn set(s: f64, z: f64, k: f32) -> Set {
-    Set { s: s, z: z, k: k, flat: 0.45, off: 1.0, holes: [0.0; 3], foot: 0.0, pressed: true, grain: 0.0 }
+    Set { s: s, z: z, k: k, flat: 0.45, off: 1.0, foot: 0.0, pressed: true, grain: 0.0 }
 }
 
 fn casting(col: Color) -> Cast {
@@ -50,9 +55,10 @@ fn casting(col: Color) -> Cast {
 }
 
 // The carved thing `b` (its points in cm * 0.01: +x to the viewer's right, +y up, +z out) laid into the wall. What is wholly behind the face,
-// over the wall's broken edge or in a shell hole is left out.
+// over the wall's broken edge is left out (or, behind the face, pressed flat before it).
 fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
     let mut spot: Vec<[f64; 3]> = Vec::new(); // along, height, out
+    let seed = GRAINS.iter().find(|g| g.0 == to.s as u32).map_or(503, |g| g.1);
     let mut over: Vec<bool> = Vec::new();
     for (n, q) in b.positions.iter().enumerate() {
         let s = to.s + (q.x * 100.0 * to.k) as f64;
@@ -67,7 +73,7 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
             d = 0.8 + 7.2 * exp2((d - 8.0) / 5.0);
         }
         // (what was put on later lies a hair further out: pressed flat, the layers of the clothes would else share a plane)
-        let mut d = d.max(-wall.back) + 3.1 * n as f32 / b.positions.len() as f32 + 0.3 * jit(503, n as u32) as f32;
+        let mut d = d.max(-wall.back) + 3.1 * n as f32 / b.positions.len() as f32 + 0.3 * jit(seed, n as u32) as f32;
         if to.foot > 0.0 {
             d *= ((h - to.foot) / 30.0).max(0.0).min(1.0) as f32;
         }
@@ -89,11 +95,6 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
         }
         let facing = (y[0] - x[0]) * (z[1] - x[1]) - (y[1] - x[1]) * (z[0] - x[0]); // the normal's part out of the wall
         if facing < 0.0 {
-            continue;
-        }
-        let (cs, ch) = ((x[0] + y[0] + z[0]) / 3.0, (x[1] + y[1] + z[1]) / 3.0);
-        let [hs, hh, r] = to.holes;
-        if r > 0.0 && (cs - hs) * (cs - hs) + (ch - hh) * (ch - hh) < r * r {
             continue;
         }
         // (a face that has shrunk to a line is none)
@@ -119,9 +120,6 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
         let col = b.colors[t].scaled(0.86 + 0.2 * (mean / 14.0).max(0.0).min(1.0));
         p.b.add_tri(ids[i[0]], ids[i[1]], ids[i[2]], col);
     }
-    if r_of(to) > 0.0 {
-        hole(p, park, wall, to.holes[0], to.holes[1], to.holes[2], 1.0);
-    }
 }
 
 // For each point the one that stands for all in its cell of a grid: the first of them. Faces stay joined as they were. Over `neck`, where
@@ -143,10 +141,6 @@ fn gather(spot: &[[f64; 3]], grain: f64, neck: f64) -> Vec<usize> {
         one[keys[n].1] = keys[first].1;
     }
     one
-}
-
-fn r_of(to: &Set) -> f64 {
-    to.holes[2]
 }
 
 // A posed figure in the wall.

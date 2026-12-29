@@ -152,14 +152,14 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
                 let w = p.at.at(q[0], q[1]);
                 (w.0 / 1000.0).floor() as i32 == cx && (w.1 / 1000.0).floor() as i32 == cy
             }).count();
-            // what a chunk may hold with everything in it: 14,000 where the long wall's procession is (a crowd cast from the same meshes),
-            // 12,000 where another carved wall is, 10,000 elsewhere and 6,500 with the sentry; the pairs come on top
+            // what a chunk may hold with everything in it: 16,000 where the long wall's procession is (two rows cast from the same meshes),
+            // 13,000 where another carved wall is, 10,000 elsewhere and 6,500 with the sentry; the pairs come on top
             let here = |q: &[f64; 2]| {
                 let w = p.at.at(q[0], q[1]);
                 (w.0 / 1000.0).floor() as i32 == cx && (w.1 / 1000.0).floor() as i32 == cy
             };
             let carved = wall_spots();
-            let room = if carved.iter().any(|q| q[1] < -500.0 && here(q)) { 14000 } else if carved.iter().any(here) { 12000 } else if here(&[BASIN[0], 0.0]) { 6500 } else { 10000 };
+            let room = if carved.iter().any(|q| q[1] < -500.0 && here(q)) { 16000 } else if carved.iter().any(here) { 13000 } else if here(&[BASIN[0], 0.0]) { 6500 } else { 10000 };
             if b.positions.len() > pairs * 5300 + room {
                 over = true;
                 println!("      over: {} vertices at a {:.0} o {:.0} ({} pairs, room {})", b.positions.len(), a, o, pairs, room);
