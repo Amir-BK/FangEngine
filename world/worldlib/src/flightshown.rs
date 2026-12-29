@@ -63,6 +63,11 @@ pub struct Fall {
 }
 
 impl Flight {
+    // Does one look out of the cockpit?
+    pub fn from_within(&self) -> bool {
+        self.cam_kind == CameraKind::Cockpit
+    }
+
     // Once a frame in a shared world, after the inputs: what one is in, at the stick or in another place (as the others see it), or neither.
     pub fn show(&mut self, world: &mut World, stick: Option<&Stick>, seat: Option<(&Rolling, u8)>, input: &Input, mouse_scale: f32) {
         let rising = input.keys & !self.shown_keys;
@@ -382,12 +387,24 @@ pub fn figure_aboard(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3
         Some(a) => a,
         None => return None,
     };
-    let q = plane.drawn_pos();
-    let at = [(origin.0 + q.x as f64) * GU, (origin.1 + q.z as f64) * GU, q.y as f64 * GU];
+    let (seated, at) = seat_in(plane, origin, rotor, place);
     let (dx, dy) = (at[0] - game.cam.x, at[1] - game.cam.y);
     if dx * dx + dy * dy > (SEEN_INSIDE * GU) * (SEEN_INSIDE * GU) {
         return None;
     }
+    Some((seated, at))
+}
+
+// One's own figure at the stick, in the game for one. None: not aboard, it has crashed, or one looks out of his eyes.
+pub fn figure_at_stick(game: &Game) -> Option<(Seated, [f64; 3])> {
+    let f = game.flight.as_ref().filter(|f| f.aboard && !f.plane.crashed() && !f.from_within())?;
+    Some(seat_in(&f.plane, f.origin, f.rotor, 0))
+}
+
+// Who sits at `place` of an aircraft, and where the aircraft is.
+fn seat_in(plane: &Plane, origin: (f64, f64), rotor: bool, place: u8) -> (Seated, [f64; 3]) {
+    let q = plane.drawn_pos();
+    let at = [(origin.0 + q.x as f64) * GU, (origin.1 + q.z as f64) * GU, q.y as f64 * GU];
     // the seat, metres ahead of the centre of gravity, above it and to the right (two and two)
     let row = (place / 2) as f32;
     let (ahead, up, side) = if rotor { (1.12 - ROW * row, -0.27, 0.4) } else { (-PILOT_EYE.z - ROW * row, an2_eye(place) - if place < 2 { UNDER_CANOPY } else { 0.75 }, -PILOT_EYE.x) };
@@ -399,7 +416,7 @@ pub fn figure_aboard(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3
     let angle = (heading - 0.5 * PI) as f64;
     let clip = if place == 0 { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT };
     let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch as f64, roll: bank as f64 }, seat: in_space(ahead, up, side), floor: ((up - 0.45) as f64 * GU / 100.0) as f32, aft: false, left: hand(-1.0), right: hand(1.0), lean: -0.1 };
-    Some((seated, at))
+    (seated, at)
 }
 
 // The figure of another who has jumped, once a frame in place of all else that moves it: where he is, tipped and turning as far as is
