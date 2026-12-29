@@ -156,7 +156,7 @@ fn session(t: &mut Tally, dir: &str) {
     t.check(has(&said, &at("tree", &tree)) && has(&said, "9 m away"), "console: what: the same looked at from the side, 9 m off");
     let said = say(&mut g, "what", [tree.x, tree.y, 3000.0], [tree.x + 100.0, tree.y, 4000.0]);
     let high = say(&mut g, "what", [tree.x, tree.y, 9000.0], [tree.x, tree.y + 1.0, 0.0]);
-    t.check(said == "you are looking at the sky" && (has(&high, "sky") || has(&high, "tree")), "console: what: the sky is said, and nothing is found past 8000");
+    t.check(said == "you are looking at the sky" && !has(&high, "tree"), "console: what: the sky is said, and nothing is found past 8000");
 
     // remove: the thing looked at
     let line = format!("remove tree {} {}", tree.x.round(), tree.y.round());
@@ -254,7 +254,7 @@ fn session(t: &mut Tally, dir: &str) {
             for cy in edits::chunk_of(y - 500.0)..(edits::chunk_of(y + 500.0) + 1) {
                 for cx in edits::chunk_of(x - 500.0)..(edits::chunk_of(x + 500.0) + 1) {
                     let (a, b) = (things::info(&mut g.world, cx, cy), things::info(&mut h.world, cx, cy));
-                    same = same && a.things.len() == b.things.len();
+                    same = same && a.things.len() == b.things.len() && a.things.iter().zip(b.things.iter()).all(|(p, q)| p.kind == q.kind && p.x == q.x && p.y == q.y && p.top == q.top);
                 }
             }
             same && h.editor.text() == saved && h.editor.unsaved() == 0

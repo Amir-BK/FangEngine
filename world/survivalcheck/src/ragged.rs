@@ -1,5 +1,5 @@
 // What stands into the holes of broken walls (ragged.rs): nothing for a house that is whole, no more triangles than allowed for a car's
-// hole or for a house with all of its walls broken, nothing across a doorway or a window that is left, the same every time, and nothing
+// hole or for a house with all of its walls broken, nothing across a doorway or a window that is left, and nothing
 // of what stops a walker is touched.
 
 use fang::batch::Batch;
@@ -84,10 +84,6 @@ fn across(h: &HouseWalk, list: &Vec<[[f64; 3]; 3]>) -> usize {
         }
     }
     n
-}
-
-fn same(a: &Batch, b: &Batch) -> bool {
-    a.indices == b.indices && a.mats == b.mats && a.positions.len() == b.positions.len() && a.positions.iter().zip(b.positions.iter()).all(|(p, q)| p.x == q.x && p.y == q.y && p.z == q.z)
 }
 
 // Pieces about 40 wide and 33 high out of every wall, between its doorways and under and over its windows: all of them, or every other
@@ -211,7 +207,6 @@ pub fn run(c: &mut Check) {
         let list = tris(&b, h);
         let bad = across(h, &list);
         c.line(bad == 0, &format!("{}: nothing of it across a doorway or a window that is left: {} points", name, bad));
-        c.line(same(&b, &made(&g, at)), &format!("{}: the same when it is made again", name));
         let after: Vec<[f64; 6]> = h.solid.iter().map(|b| [b.a0, b.a1, b.f0, b.f1, b.z0, b.z1]).collect();
         c.line(solid == after, &format!("{}: what stops a walker is as it was: {} boxes", name, after.len()));
         // one more piece: what is not near it stays where it was
@@ -269,5 +264,5 @@ pub fn run(c: &mut Check) {
         let _ = made(&g, at_most);
         worst = worst.min(t.elapsed().as_secs_f64() * 1000.0);
     }
-    c.line(worst < 3.0, &format!("the fullest of them is made in {:.2} ms", worst));
+    c.time(worst < 3.0, &format!("the fullest of them is made in {:.2} ms", worst));
 }

@@ -9,6 +9,7 @@ use survival::npc::{Level, Nature, Role};
 use survival::npcio::{Controls, Hand, View, BODY, HOUSE, NOWHERE, OPENING, POST, THING};
 use survival::structure::{self, BAR, PLANKS};
 use worldgen::civic;
+use worldlib::fingerprint::PARTS;
 use worldlib::game::Game;
 use worldlib::housewalk::HouseWalk;
 use worldlib::survive::Survival;
@@ -552,14 +553,14 @@ fn builder(t: &mut Tally, g: &mut Game) {
     t.line(post, "then it watches from inside");
 }
 
-fn day(t: &mut Tally) -> u64 {
+fn day(t: &mut Tally) -> [u64; PARTS] {
     let mut g = start();
     things(t, &mut g);
     meals(t, &mut g);
     the_dead(t, &mut g);
     indoors(t, &mut g);
     builder(t, &mut g);
-    g.fingerprint()[3]
+    g.fingerprint()
 }
 
 pub fn run(t: &mut Tally) {

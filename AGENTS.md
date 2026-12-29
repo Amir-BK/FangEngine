@@ -14,7 +14,8 @@ things up in its docs instead of guessing.
   `examples/rules/` and the multiplayer server are (`world/worldserver/README.md`). A `.rs` file cannot hold a contract.
 - **Not quite Rust.** In the dialect integer overflow always aborts, where `rustc -O` wraps: use `wrapping_*` when wrapping is meant. In
   plain Rattle `x as u16` does not truncate; you have to prove that the value fits.
-- **What a proof says.** `tools/prove.sh` proves memory safety only: a proved program may still panic or draw the wrong picture.
+- **What a proof says.** `tools/prove.sh` proves memory safety only: a proved program may still panic or draw the wrong picture. It proves the engine, the
+  libraries and the games, not the check programs (`prove.sh survivalcheck` does one).
   `tools/build.sh` builds without proofs. The Vulkan backend and the Windows sound output are not proved.
 - **Where it runs.** The official compiler only targets x86-64 Linux, without a C library, so it runs in WSL here. The Windows exe and
   the browser build are made by `rustc`.
@@ -102,7 +103,8 @@ The game changes quickly and many branches are open at once, so the whole matrix
 - **Measure work, not time.** `bash tools/count.sh` counts the instructions the game executes in fixed replays and compares them with `master`'s baseline. A replay
   always does the same work, so the count is the same to 0.01 % on a busy machine: use it on your branch to see what a change costs, and to compare two ways.
   It does not see the graphics card, waiting for memory or uneven frames; for a change to shaders or to what is drawn, start `after-merge.sh --time`.
-- **A time or a timeout from a busy machine is not a finding.** Do not optimise, raise a limit or build a new way of measuring because of one.
+- **A time or a timeout from a busy machine is not a finding.** So the checks of rules do not fail for one: `survivalcheck` prints it with
+  `Check::time`, which marks it when it is over its bound. Do not optimise, raise a limit or build a new way of measuring because of one.
   A cost is worth work when `count.sh` says `MORE` and the feature does not explain it, when `--time` says `SLOWER`, or when a check fails twice in the queue.
 - **Once a day:** `bash tools/check-daily.sh` runs everything on `master` in a worktree of its own. It tries a failed step once more by
   itself, and for one that fails again it lists the merges since the last green run. That goes before new features: one agent runs only the failed

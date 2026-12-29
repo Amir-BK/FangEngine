@@ -384,7 +384,8 @@ fn many(c: &mut Check, g: &mut Game, x: f64, y: f64) {
     g.world.blocks.draw(x, y, x, y, &mut out);
     let drawn = started.elapsed().as_secs_f64() * 1000.0;
     println!("      {} hits; a push {:.2} us, a line {:.1} us, the picture {:.2} ms, {} triangles", hits, push, sight, drawn, out.triangle_count());
-    c.line(out.triangle_count() < 60000 && push < 40.0 && sight < 400.0 && drawn < 60.0, "so many are still asked and drawn quickly, in under 60 ms");
+    c.line(out.triangle_count() < 60000, &format!("so many are drawn with {} triangles", out.triangle_count()));
+    c.time(push < 40.0 && sight < 400.0 && drawn < 60.0, "a push under 0.04 ms, a line under 0.4 ms, the picture under 60 ms");
     c.line(g.fingerprint() != before, "what is built is in the world's fingerprint");
     g.world.reset_doors();
     c.line(!g.world.blocks.any() && g.fingerprint() == before, "a new life has none, and the fingerprint is as before");

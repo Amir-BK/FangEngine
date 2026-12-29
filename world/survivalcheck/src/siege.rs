@@ -654,7 +654,7 @@ fn cost(c: &mut Check) {
         survival_mut(&mut g).dead = false;
     }
     println!("      120 round one house, {} steps: mean {:.3} ms, worst {:.3} ms", frames, total / frames as f64, worst);
-    c.line(total / (frames as f64) < 1.0, "with 120 round one house the whole survival step is under 1 ms on average");
+    c.time(total / (frames as f64) < 1.0, "with 120 round one house the whole survival step is under 1 ms on average");
 }
 
 // ---- the course of a siege: the rules alone --------------------------------------------------------------------------------
@@ -1264,7 +1264,7 @@ fn course_cost(c: &mut Check) {
         survival_mut(&mut g).dead = false;
     }
     println!("      40 besiege one house, {} steps, {} still up: mean {:.3} ms, worst {:.3} ms, {} over 3 ms", frames, up(&g), total / frames as f64, worst, over);
-    c.line(total / (frames as f64) < 1.0, "siege course: with 40 besieging a house the whole survival step is under 1 ms on average");
+    c.time(total / (frames as f64) < 1.0, "siege course: with 40 besieging a house the whole survival step is under 1 ms on average");
 }
 
 pub fn run(c: &mut Check) {

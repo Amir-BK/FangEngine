@@ -169,7 +169,7 @@ fn walks(outside: bool) -> (f64, usize, f32) {
     }
     let steps = match &survival(&mut g).npcs.list[i].driver {
         Driver::Own(_, state) => state[0],
-        _ => 300.0,
+        _ => 0.0,
     };
     (far, got.len(), steps)
 }

@@ -1,15 +1,16 @@
 #!/bin/bash
-# Proves memory safety of Fang and every example with Rattle's Bazel rules and copies the verified
+# Proves memory safety of Fang, its libraries and every game and example with Rattle's Bazel rules and copies the verified
 # executables to build/<name>-proved.   Run inside WSL (as root):  bash tools/prove.sh [crate ...]
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
 #   PROOF_DIR    scratch workspace (default /root/fangproof-shared); all checkouts use it, one after another
-# With no arguments it proves everything; otherwise only the named binaries (and what they depend on).
+# With no arguments it proves everything but the check programs, which nobody plays; otherwise only the named binaries (and what they
+# depend on), a check program too: bash tools/prove.sh survivalcheck
 set -uo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof-shared}
 LIBS="worldgen gamerules_rs survival worldlib flightlib rollerlib pictureslib starlanelib"
-BINS="asteroids echocheck demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck manycheck carcheck bikecheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck eztreecheck survivalcheck npccheck editcheck rattlibcheck bricks roller pictures skyhop starlane gallery invaders jumper snake hear"
+BINS="asteroids demo world worldbench radiance flightview bricks roller pictures skyhop starlane gallery invaders jumper snake hear"
 [ $# -gt 0 ] && BINS="$*"
 
 # One proof at a time for this workspace, shared by all checkouts (a Bazel output base takes about 8 GB and a cold build, so there

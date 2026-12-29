@@ -947,7 +947,7 @@ fn cost(c: &mut Check, g: &mut Game, spot: &Spot) {
     }
     whole(g);
     // (the walls give way only the first time: the others look through the hole)
-    c.line(times[1] < 0.1, &format!("the look ahead takes {:.4} ms away from houses and {:.4} ms at a wall", times[0], times[1]));
+    c.time(times[1] < 0.1, &format!("the look ahead takes {:.4} ms away from houses and {:.4} ms at a wall", times[0], times[1]));
 }
 
 pub fn run(c: &mut Check) {

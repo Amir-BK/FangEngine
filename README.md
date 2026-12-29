@@ -834,7 +834,7 @@ Rattle has no prebuilt compiler, so bootstrap it once, then build:
 ```sh
 bash tools/bootstrap-rattle.sh     # clones and bootstraps the Rattle compiler; takes hours
 bash tools/build.sh                # writes build/<example> for every example; add -O3 for a release build
-bash tools/prove.sh                # verified build of everything with Bazel; writes build/<example>-proved
+bash tools/prove.sh                # verified build of the engine, the libraries and the games with Bazel; writes build/<example>-proved
 ```
 
 `build.sh` compiles Rattle's standard library from source alongside Fang, so it doesn't need Bazel.

@@ -1,12 +1,15 @@
 // rivers - plays the rolling land (FANG_RIVERS=1): over a bridge on foot, its railing, wading and leaving a lake, cars at the water, some seconds of
 // survival beside it, and the switch off again. Places are those of the first seed (rivercheck bridges dead-signal+organic, rivercheck places).
 
+use fang::math::{cos, sin};
+use survival::foe;
+use survival::senses::Mind;
 use worldlib::cardrive::{blocked, drive, ground_pose, CarState};
 use worldlib::chunk::WATER_Y;
 use worldlib::game::Game;
 use worldlib::obstacle::Obstacle;
 
-use crate::harness::{frame, input, new_game, Check, DT};
+use crate::harness::{frame, input, new_game, survival_mut, Check, DT};
 
 const BRIDGES: [[f64; 4]; 3] = [[-126720.0, -35827.0, 0.0, 1.0], [111360.0, -138946.0, 0.0, 1.0], [113724.0, -145920.0, 1.0, 0.0]]; // x, y, along
 const LAKE: [f64; 2] = [19000.0, 8000.0];
@@ -107,6 +110,16 @@ pub fn run(c: &mut Check) {
     c.line(frames < 6000 && g.ch.z >= level - 3.0, &format!("and one walks out of it after {} frames", frames));
 
     // survival beside the water: nothing stands under it or over the ground
+    // (nobody lives by this lake: some are put on its shore, and come for the player)
+    let (px, py) = (g.ch.x, g.ch.y);
+    for k in 0..24 {
+        let a = k as f32 * 0.2618;
+        let (x, y) = (px + cos(a) as f64 * 500.0, py + sin(a) as f64 * 500.0);
+        let z = g.world.footing(x, y);
+        if z >= g.world.water(x, y) {
+            let _ = survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Hunt, true);
+        }
+    }
     let mut ok = true;
     let mut most = 0;
     for i in 0..900 {
@@ -124,7 +137,7 @@ pub fn run(c: &mut Check) {
             }
         }
     }
-    c.line(ok, &format!("15 s of survival beside it: up to {} zombies, none under the water", most));
+    c.line(ok && most > 5, &format!("15 s of survival beside it: up to {} zombies, none under the water", most));
 
     g.set_rivers(false);
     go(&mut g, LAKE[0], LAKE[1]);
