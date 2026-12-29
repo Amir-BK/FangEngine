@@ -207,9 +207,10 @@ void main() {
         mat = mat == ROOM_FLOOR ? WOOD : PLASTER;
     }
 #endif
+// Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: snow forward scattering, prismatic sparkles, cyan SSS rim.
 #ifdef WEATHER
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
-        out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
+        out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos, v_color), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
         return;
     }
     // Close 3D organic snowdrifts and track berms (worldvk's snowmesh.rs): zero stippled edge seam.
@@ -225,7 +226,7 @@ void main() {
         float s_shine = 0.0;
         float s_wrap = 0.0;
         vec3 s_tint = vec3(1.0);
-        float s_sparkle = 0.0;
+        vec3 s_sparkle = vec3(0.0);
         float sp_a = clamp((day.air.y - is_rd * 0.35) / (1.0 - is_rd * 0.35), 0.0, 1.0);
         float sp_lies = wx_lying(w.xz, pixel, sp_a);
         wx_snow_optical(w.xz, n, view, l, dist_sp, pixel, sp_lies, is_rd, true, s_col, s_n, s_spec, s_gloss, s_mirror, s_through, s_shine, s_wrap, s_tint, s_sparkle);
@@ -236,17 +237,20 @@ void main() {
         s_sun = nt_sun(s_sun, s_cshade, false);
         vec3 s_light = lk_sun(l);
         vec3 s_around = lk_ambient(s_n) * s_tint;
-        vec3 s_lit = s_col * (s_light * (s_diff * s_sun) + s_around);
-        // Subtle subsurface translucency on sunlit crests.
+        // Forward sun scattering through snowdrifts when looking toward the low sun.
+        float s_fwd = 0.90 + 0.55 * pow(max(dot(view, l), 0.0), 4.0);
+        vec3 s_lit = s_col * (s_light * (s_diff * s_sun * s_fwd) + s_around);
+        // Backlit thin-rim cyan-white SSS translucency on sunlit drift/berm crests.
         float s_rim = pow(1.0 - max(dot(s_n, -view), 0.0), 2.5) * v_color.r;
-        s_lit += s_light * vec3(0.75, 0.88, 1.0) * (0.14 * s_rim * s_sun);
+        s_lit += s_light * vec3(0.68, 0.86, 1.0) * (0.18 * s_rim * s_sun);
         if (s_spec > 0.0 && s_sun > 0.0) {
             vec3 h = normalize(l - view);
             float s_glint = s_spec * s_sun * pow(max(dot(s_n, h), 0.0), s_gloss);
             s_lit += s_light * s_glint;
         }
-        if (s_sparkle > 0.0 && s_sun > 0.0) {
-            s_lit += s_light * vec3(1.15, 1.22, 1.35) * (s_sparkle * s_sun * 2.2);
+        float s_sp_max = max(s_sparkle.r, max(s_sparkle.g, s_sparkle.b));
+        if (s_sp_max > 0.0 && s_sun > 0.0) {
+            s_lit += s_light * s_sparkle * (s_sun * 2.1);
         }
         if (s_mirror > 0.0) {
             vec3 r = reflect(view, s_n);
@@ -255,7 +259,7 @@ void main() {
         }
         float s_glow;
         s_lit = nt_surface(s_lit, s_col, v_color, s_n, pos, w, view, 0.0, 36.0, GROUND, false, false, s_glow);
-        out_color = vec4(lk_finish(lk_haze(s_lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - max(s_glow, smoothstep(0.45, 1.3, s_sparkle * s_sun * 2.0)));
+        out_color = vec4(lk_finish(lk_haze(s_lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - max(s_glow, smoothstep(0.45, 1.3, s_sp_max * s_sun * 2.0)));
         return;
     }
 #endif
@@ -831,7 +835,7 @@ void main() {
     float wet = 0.0;
     float snow_wrap = 0.0;
     vec3 snow_shadow_tint = vec3(1.0);
-    float snow_sparkle = 0.0;
+    vec3 snow_sparkle = vec3(0.0);
     if (!indoor && !glazed && day.air.x + day.air.y > 0.0) {
         float before = through;
         wet = wx_surface(mat, w, pos, gn, view, l, length(v_rel), pixel, col, n, spec, gloss, mirror, through, snow_wrap, snow_shadow_tint, snow_sparkle);
@@ -873,6 +877,13 @@ void main() {
     }
 #endif
     vec3 lit = col * (light * (diff * sun) + around);
+#ifdef WEATHER
+    if (!indoor && snow_wrap > 0.0 && sun > 0.0) {
+        // Forward sun scattering through lying snow when looking toward the low sun.
+        float s_fwd = 0.55 * pow(max(dot(view, l), 0.0), 4.0) * (snow_wrap / 0.38);
+        lit += col * light * (diff * sun * s_fwd);
+    }
+#endif
 #ifndef PLANTS
     lit += glass_room;
 #endif
@@ -926,9 +937,10 @@ void main() {
         lit += light * glint;
     }
 #ifdef WEATHER
-    if (snow_sparkle > 0.0 && sun > 0.0) {
-        lit += light * vec3(1.15, 1.22, 1.35) * (snow_sparkle * sun * 2.2);
-        glint = max(glint, snow_sparkle * sun * 2.0);
+    float sp_max = max(snow_sparkle.r, max(snow_sparkle.g, snow_sparkle.b));
+    if (sp_max > 0.0 && sun > 0.0) {
+        lit += light * snow_sparkle * (sun * 2.1);
+        glint = max(glint, sp_max * sun * 2.0);
     }
 #endif
     // alpha below 1 glows (post_bright.frag); the sun's point on a car's coat does not

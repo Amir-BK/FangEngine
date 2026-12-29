@@ -8,6 +8,7 @@
 // The rain and snow in the air: streaks and flakes in two boxes round the camera, a small dense one and a wide one. Each has a place of its own
 // in the box, which repeats through the world and falls with the wind in TRUE world space (not glued to the camera). Streaks show the true
 // relative velocity past the lens, and the wrap box leads forward along camera motion so fast driving/flying stays seamless. None is drawn under a roof.
+// Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: flake size distribution, tumbling glints, exposure-conserving streak thinning.
 
 use fang::color::Color;
 use fang::math::{cos, exp2, sin, Vec3};
@@ -296,8 +297,12 @@ fn sheltered(roofs: &Vec<Obstacle>, leaks: &Vec<Leak>, x: f64, y: f64, z: f64) -
 
 // A quad from a to b, `half` wide to each side, facing the eye at the origin of `to`.
 fn streak(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, side: Vec3, mat: i8, down: bool) {
+    streak_c(out, a, b, side, mat, down, 255);
+}
+
+fn streak_c(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, side: Vec3, mat: i8, down: bool, bright: u8) {
     let n = Vec3::new(0.0, if down { -1.0 } else { 1.0 }, 0.0);
-    let c = Color::rgb(255, 255, 255);
+    let c = Color::rgb(bright, bright, bright);
     let corners = [a - side, b - side, b + side, a - side, b + side, a + side];
     for i in 0..6 {
         let mut v = Vertex::new(corners[i], n, c);
@@ -360,10 +365,11 @@ pub fn command(game: &mut Game, word: &str) -> String {
 }
 
 // The end of a flake: a triangle that turns the way streak()'s do.
-fn cap(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, c: Vec3) {
+fn cap_c(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, c: Vec3, bright: u8) {
     let corners = [a, b, c];
+    let col = Color::rgb(bright, bright, bright);
     for i in 0..3 {
-        let mut v = Vertex::new(corners[i], Vec3::new(0.0, 1.0, 0.0), Color::rgb(255, 255, 255));
+        let mut v = Vertex::new(corners[i], Vec3::new(0.0, 1.0, 0.0), col);
         v.normal[3] = SNOWFLAKE;
         out.push(v);
     }
@@ -632,18 +638,31 @@ impl Weather {
             }
             let here = cam + rel;
             if snow {
-                let r = (0.0035 + 0.0035 * p[3]).max(d * 0.0011) * edge;
+                // Cubic size distribution: mostly fine flakes, rare larger clumps; fall speed & sail vary per flake.
+                let luck = p[3];
+                let big = luck * luck * luck.sqrt();
+                let r_base = (0.0028 + 0.0062 * big).max(d * 0.00105) * edge;
+                // Exposure-conserving smear: long high-speed streaks thin out so they stay airy.
+                let spread = if long > 0.08 { 1.0 / (1.0 + 0.42 * (long / r_base.max(0.004))) } else { 1.0 };
+                let r = r_base * (0.55 + 0.45 * spread);
+                // Mid-air flat crystal tumbling: flashes brightly when aligned, softens edge-on.
+                let t = clock as f32 * (1.5 + 4.0 * luck) + luck * 40.0;
+                let turned = sin(t).abs();
+                let twinkle = (0.62 + 0.38 * turned) * (0.68 + 0.32 * spread);
+                let bright = (twinkle.max(0.25).min(1.0) * 255.0 + 0.5) as u8;
                 let up = rel.cross(Vec3::new(0.0, 1.0, 0.0)).cross(rel).normalized();
-                let tail = way * 0.5 - up * r;
+                // Bigger clumps fall slightly faster; lighter flakes sail further with the wind.
+                let sail = 1.15 - 0.35 * luck;
+                let tail = way * (0.5 * sail) - up * r;
                 let side = tail.cross(rel).normalized() * r;
                 if b == 0 {
                     // near by it has six corners: a third off each end is as wide as the middle
                     let (tip, mid) = (tail * 1.1, tail * 0.5);
-                    streak(&mut self.verts, here - mid, here + mid, side, mat, false);
-                    cap(&mut self.verts, here - mid + side, here - tip, here - mid - side);
-                    cap(&mut self.verts, here + mid - side, here + tip, here + mid + side);
+                    streak_c(&mut self.verts, here - mid, here + mid, side, mat, false, bright);
+                    cap_c(&mut self.verts, here - mid + side, here - tip, here - mid - side, bright);
+                    cap_c(&mut self.verts, here + mid - side, here + tip, here + mid + side, bright);
                 } else {
-                    streak(&mut self.verts, here - tail, here + tail, side, mat, false);
+                    streak_c(&mut self.verts, here - tail, here + tail, side, mat, false, bright);
                 }
             } else {
                 let w = (0.0011f32).max(d * 0.00050) * edge;

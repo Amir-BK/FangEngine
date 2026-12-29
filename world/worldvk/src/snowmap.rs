@@ -5,6 +5,7 @@
 //   B: tread / compacted snow roughness at rut bottom (0..1)
 //   A: local drift bias (0..1, neutral 0.5)
 // Works identically with u_trample's toroidal world wrap: uv = fract(w.xz * (1.0 / 16.0)).
+// Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: anatomical boot-sole SDF and ragged powder rims.
 
 use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
@@ -39,6 +40,35 @@ fn to_byte(v: f32) -> u8 {
 fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).max(0.0).min(1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+// Smooth deterministic wave noise for ragged powder breakage along track/boot edges.
+fn snow_wave(x: f64, y: f64) -> f64 {
+    let a = (x * 1.13 + y * 0.71).sin();
+    let b = (x * -0.57 + y * 1.39 + 1.7).sin();
+    let c = (x * 0.89 - y * 0.94 + 3.1).cos();
+    a * 0.48 + b * 0.32 + c * 0.20
+}
+
+// Anatomical boot-sole SDF in normalized boot coordinates (q_across, q_along) where ~1.0 = half-width/half-length.
+// Mirrors left/right for true boot asymmetry with distinct toe box, narrow waist/arch, and heel capsule.
+fn boot_sole_sdf(across: f64, along: f64, half_w: f64, half_l: f64, side: f64) -> f64 {
+    // Scale into wobble-fx metre-space (~0.048 m toe radius at half_w=3.0 gu, ~0.12 m half length at half_l=5.8 gu)
+    let sx = 0.068 / half_w.max(1.0);
+    let sy = 0.140 / half_l.max(1.0);
+    let qx = if side < 0.0 { -across * sx } else { across * sx };
+    let qy = along * sy;
+    let toe_dx = qx - 0.006 * (1.0 - qy * 6.0);
+    let toe_dy = (qy - 0.062).abs() - 0.045;
+    let toe_y = if toe_dy > 0.0 { toe_dy } else { 0.0 };
+    let toe = (toe_dx * toe_dx + toe_y * toe_y).sqrt() - 0.048;
+    let heel_dy = (qy + 0.098).abs() - 0.018;
+    let heel_y = if heel_dy > 0.0 { heel_dy } else { 0.0 };
+    let heel = (qx * qx + heel_y * heel_y).sqrt() - 0.036;
+    let arch = (qx.abs() - 0.027).max((qy + 0.03).abs() - 0.06);
+    let d_m = toe.min(heel).min(arch);
+    // Return signed distance in game units (~1 m = 33.33 gu).
+    d_m * 33.333
 }
 
 pub struct SnowMap {
@@ -230,10 +260,13 @@ impl SnowMap {
             for cx in cx0..(cx1 + 1) {
                 let px = (cx as f64 + 0.5) * CELL_GU;
                 let dx = px - wx;
-                let d = (dx * dx + dy * dy).sqrt();
-                if d >= outer {
+                let d_raw = (dx * dx + dy * dy).sqrt();
+                if d_raw >= outer {
                     continue;
                 }
+                // Ragged powder edge perturbation so tire ruts break organically instead of smooth tubes.
+                let rag = snow_wave(px * 0.22, py * 0.22);
+                let d = d_raw + 0.42 * rag * smoothstep(0.45, 0.95, d_raw / half_w);
                 let ix = wrap_cell(cx);
                 let idx = (iy + ix) * 4;
                 let mut carved = self.f32_map[idx];
@@ -241,7 +274,7 @@ impl SnowMap {
                 let mut tread = self.f32_map[idx + 2];
                 let drift = self.f32_map[idx + 3];
                 if d < half_w {
-                    let core = (1.0 - smoothstep(0.60, 1.0, d / half_w)) as f32;
+                    let core = (1.0 - smoothstep(0.58, 1.0, d / half_w)) as f32;
                     let c_new = core * depth;
                     if c_new > carved {
                         carved = c_new;
@@ -251,10 +284,11 @@ impl SnowMap {
                         tread = t_new;
                     }
                     berm *= 1.0 - 0.85 * core;
-                } else if berm_amp > 0.001 && d > half_w * 0.85 {
+                } else if berm_amp > 0.001 && d > half_w * 0.82 {
                     let u = (d - half_w * 1.38) / (half_w * 0.62);
                     let bell = (-u * u * 2.2).exp() as f32;
-                    let add = bell * berm_amp * (1.0 - carved * 0.92);
+                    let clumps = (0.55 + 0.45 * (0.5 + 0.5 * snow_wave(px * 0.30, py * 0.30))) as f32;
+                    let add = bell * berm_amp * clumps * (1.0 - carved * 0.92);
                     if add > 0.0 {
                         let b_new = berm + add * (1.0 - berm * 0.72);
                         berm = if b_new > 1.0 { 1.0 } else { b_new };
@@ -294,7 +328,7 @@ impl SnowMap {
         let lat = foot_side * (half_w * 1.65 + 0.8);
         let fx = wx - s * lat;
         let fy = wy + c * lat;
-        let outer = half_l + half_w * 1.4;
+        let outer = half_l + half_w * 2.0 + 3.0;
         let r_cells = (outer / CELL_GU).ceil() as i32;
         let gx = (fx / CELL_GU).floor() as i32;
         let gy = (fy / CELL_GU).floor() as i32;
@@ -312,8 +346,9 @@ impl SnowMap {
                 // Rotate into boot local coordinates (along = forward, across = lateral)
                 let along = dx * c + dy * s;
                 let across = -dx * s + dy * c;
-                let q = ((along / half_l) * (along / half_l) + (across / half_w) * (across / half_w)).sqrt();
-                if q >= 2.05 {
+                let base_edge = boot_sole_sdf(across, along, half_w, half_l, foot_side);
+                let edge = base_edge + 0.34 * snow_wave(px * 0.28, py * 0.28) + 0.14 * snow_wave(px * 0.75, py * 0.75);
+                if edge >= 5.2 {
                     continue;
                 }
                 let ix = wrap_cell(cx);
@@ -322,25 +357,29 @@ impl SnowMap {
                 let mut berm = self.f32_map[idx + 1];
                 let mut tread = self.f32_map[idx + 2];
                 let drift = self.f32_map[idx + 3];
-                if q < 1.05 {
-                    // Heel/ball arch variation along the boot sole
-                    let arch = 0.88 + 0.12 * ((along / half_l) * 2.2).cos().abs();
-                    let core = (1.0 - smoothstep(0.62, 1.05, q)) as f32 * arch as f32;
-                    let c_new = core * depth;
+                if edge < 0.0 {
+                    // Crisp anatomical sole depression with transverse lug tread ribs.
+                    let core = smoothstep(0.0, -1.2, edge) as f32;
+                    let lug = (0.5 + 0.5 * (along * 2.1 + 0.55 * across.abs()).sin()) as f32;
+                    let c_new = core * depth * (0.90 + 0.10 * lug);
                     if c_new > carved {
                         carved = c_new;
                     }
-                    let t_new = core * 0.65;
+                    let t_new = core * (0.45 + 0.45 * lug);
                     if t_new > tread {
                         tread = t_new;
                     }
-                    berm *= 1.0 - 0.80 * core;
+                    berm *= 1.0 - 0.85 * core;
                 } else {
-                    let u = (q - 1.38) / 0.45;
-                    let bell = (-u * u * 2.0).exp() as f32;
-                    let add = bell * berm_amp * (1.0 - carved * 0.90);
+                    // Ragged powder ridge pushed outward, stronger ahead of the toe where the boot kicks out.
+                    let ahead = smoothstep(0.0, 5.5, along);
+                    let outward = edge / (1.0 + 0.85 * ahead);
+                    let ragged = 0.35 + 0.65 * (0.5 + 0.5 * snow_wave(px * 0.35, py * 0.35));
+                    let fall = smoothstep(5.2, 1.4, edge + 1.0 * snow_wave(px * 0.20, py * 0.20));
+                    let hump = outward * (1.0 - outward).exp();
+                    let add = (hump * (1.0 + 0.85 * ahead) * ragged * fall) as f32 * berm_amp * (1.0 - carved * 0.90);
                     if add > 0.0 {
-                        let b_new = berm + add * (1.0 - berm * 0.72);
+                        let b_new = berm + add * (1.0 - berm * 0.70);
                         berm = if b_new > 1.0 { 1.0 } else { b_new };
                     }
                 }

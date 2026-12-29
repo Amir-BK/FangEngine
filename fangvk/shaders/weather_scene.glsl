@@ -1,5 +1,6 @@
 // weather_scene.glsl - a surface of the scenery in the rain and under the snow (weather.glsl has the air and the ground far away). Included by
 // look.frag when it is compiled with LK_TIME, after the materials' names and seen().
+// Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: sastrugi ledges, prismatic sparkles, multi-bounce blue shadows, spindrift veil.
 
 // A streak of rain, a flake, and the close 3D displaced snow blanket. All numbers below LIT are taken, so these use free slots inside INDOOR.
 const int SNOWPACK = 92;
@@ -7,11 +8,11 @@ const int RAINDROP = 94;
 const int SNOWFLAKE = 95;
 
 // The rain and the snow in the air are not a surface: they have the light of the sky round them and of the lamps.
-vec3 wx_falling(int mat, vec3 pos) {
+vec3 wx_falling(int mat, vec3 pos, vec3 tint) {
     vec3 around = 0.5 * (day.amb_up.rgb + day.amb_side.rgb) + 0.25 * day.key.rgb;
     vec3 lamps = day.horizon.w > 0.0 ? nt_lamps(pos, vec3(0.0, 1.0, 0.0)) : vec3(0.0);
     lamps += nt_headlamps(pos, normalize(day.car.xyz - pos + vec3(0.0, 1.0e-3, 0.0)));
-    return mat == SNOWFLAKE ? (around * 1.6 + lamps) * vec3(0.92, 0.95, 1.0) : around * 1.35 + 0.8 * lamps;
+    return mat == SNOWFLAKE ? (around * 1.6 + lamps) * vec3(0.92, 0.95, 1.0) * tint : around * 1.35 + 0.8 * lamps;
 }
 
 bool wx_driven(vec3 pos) {
@@ -63,44 +64,100 @@ float wx_puddle(vec2 p, float pixel, float wet, float soaked) {
     return a - mix(0.80, soaked, smoothstep(0.05, 1.0, wet));
 }
 
-// Anisotropic wind-sculpted snow ripples (sastrugi) stretched along the prevailing wind direction.
+// Asymmetric wind-leaned drift wave: gentle windward ramp, steeper leeward face.
+float wx_leaning(vec2 p, vec2 wind_dir, float size, float lean, float seed) {
+    vec2 perp = vec2(-wind_dir.y, wind_dir.x);
+    vec2 q = vec2(dot(p, wind_dir), dot(p, perp)) / size * vec2(0.72, 1.0) + seed;
+    float h = lk_noise(q, 1.0) - 0.5;
+    return lk_noise(q - vec2(lean * h, 0.0), 1.0) - 0.5;
+}
+
+// Shallow wind-eroded snow steps (sastrugi ledges) curving around wind-swept rises.
+float wx_ledges(vec2 p, vec2 wind_dir, float h) {
+    vec2 perp = vec2(-wind_dir.y, wind_dir.x);
+    vec2 q = vec2(dot(p, wind_dir), dot(p, perp));
+    vec2 bend = vec2(lk_noise(q * 0.6 + 9.0, 1.0) - 0.5, lk_noise(q * 0.6 + 31.0, 1.0) - 0.5);
+    float level = h * 5.0 + 1.8 * (lk_noise(q * vec2(0.26, 0.95) + 0.85 * bend, 1.0) - 0.5) + 0.30 * (lk_noise(q * vec2(0.9, 2.6) + 5.0, 2.0) - 0.5);
+    float f = fract(level);
+    float sheet = floor(level);
+    float here = smoothstep(-0.1, 0.5, lk_noise(q * vec2(0.4, 0.7) + sheet * 3.3, 1.0) - 0.5);
+    float down = smoothstep(0.0, 0.68, f);
+    float up = smoothstep(0.62, 1.0, f);
+    return (up - down) * here;
+}
+
+// Anisotropic wind-sculpted snow ripples and eroded ledges stretched along the prevailing wind direction.
 float wx_sastrugi(vec2 p, vec2 wind_dir, float pixel) {
     float show = seen(0.35, pixel);
     if (show <= 0.0) {
         return 0.0;
     }
-    vec2 perp = vec2(-wind_dir.y, wind_dir.x);
-    vec2 q = vec2(dot(p, wind_dir) * 0.35, dot(p, perp) * 1.45);
-    float a = lk_noise(q + vec2(19.0, 41.0), 1.0) - 0.5;
-    float b = lk_noise(q * 2.1 + vec2(7.0, 83.0), 2.0) - 0.5;
-    float ridge = (a * 0.68 + b * 0.32);
-    return ridge * show;
+    float lean_a = wx_leaning(p, wind_dir, 2.6, 0.60, 19.0);
+    float lean_b = wx_leaning(p, wind_dir, 0.85, 0.50, 57.0);
+    float h = lean_a * 0.68 + lean_b * 0.32;
+    float ledge = wx_ledges(p, wind_dir, h) * 0.35;
+    return (h + ledge) * show;
 }
 
-// Procedural anti-aliased ice-crystal diamond glints (never shimmers at distance).
-float wx_snow_sparkle(vec2 p, vec3 n, vec3 view, vec3 l, float pixel, float fresh) {
-    float show = seen(0.03, pixel) * fresh;
+// Chromatic rainbow tint for prismatic ice-crystal glints.
+vec3 wx_rainbow(float x) {
+    return clamp(1.5 - abs(4.0 * vec3(x) - vec3(1.0, 2.0, 3.0)), 0.0, 1.0);
+}
+
+// Procedural anti-aliased prismatic power-law ice-crystal glints (never shimmers at distance).
+vec3 wx_snow_sparkle(vec2 p, vec3 n, vec3 view, vec3 l, float pixel, float fresh) {
+    float show = seen(0.03, pixel) * fresh * (1.0 - 0.85 * day.air.w);
     if (show <= 0.0 || l.y <= 0.02) {
-        return 0.0;
+        return vec3(0.0);
     }
     vec3 h = normalize(l - view);
-    float glint = 0.0;
-    // Two staggered micro-crystal grids for crisp view-dependent flashes.
+    vec3 glint = vec3(0.0);
+    // Two staggered micro-crystal grids; test 4 facets per crystal for crisp view-dependent flashes.
     for (int i = 0; i < 2; i++) {
         float freq = i == 0 ? 32.0 : 64.0;
         ivec2 m = ivec2(int(4096.0 * freq) - 1);
         ivec2 cell = ivec2(floor(p * freq)) & m;
         float r0 = lk_hash(cell + ivec2(17 * i, 53 * i));
-        if (r0 < 0.72) {
+        if (r0 < 0.68) {
             continue;
         }
-        float r1 = lk_hash(cell + ivec2(97, 29 + 41 * i));
-        float r2 = lk_hash(cell + ivec2(193, 71 + 13 * i));
-        vec3 micro_n = normalize(n + vec3(r1 - 0.5, 0.25, r2 - 0.5) * 0.68);
-        float s = pow(max(dot(micro_n, h), 0.0), 180.0);
-        glint = max(glint, s * (0.65 + 0.35 * (i == 0 ? 1.0 : 0.7)));
+        float lined = 0.0;
+        for (int k = 0; k < 4; k++) {
+            float ra = lk_hash(cell + ivec2(97 + 23 * k, 29 + 41 * i));
+            float rb = lk_hash(cell + ivec2(193 + 11 * k, 71 + 13 * i + 7 * k));
+            vec3 micro_n = normalize(n * 1.25 + vec3(ra - 0.5, 0.25, rb - 0.5) * 0.72);
+            lined = max(lined, dot(micro_n, h));
+        }
+        float flash = smoothstep(0.988, 1.0, lined);
+        if (flash <= 0.0) {
+            continue;
+        }
+        float luck = lk_hash(cell + ivec2(131, 47 * i + 19));
+        float l2 = luck * luck;
+        float l6 = l2 * l2 * l2;
+        float l18 = l6 * l6 * l6;
+        // Power-law sparkle brightness: most crystals stay subtle while rare ones blaze like diamonds.
+        float strength = (0.06 + 0.16 * luck + 0.90 * l6 + 4.0 * l18) * (i == 0 ? 1.0 : 0.78);
+        vec3 col = vec3(flash * strength);
+        if (lk_hash(cell + ivec2(211, 37 * i + 5)) < 0.28) {
+            float hue = fract(r0 + (1.0 - lined) / 0.012);
+            col *= mix(vec3(1.0), 2.1 * wx_rainbow(hue), 0.58);
+        }
+        glint = max(glint, col);
     }
     return glint * show;
+}
+
+// Low wind-driven ground spindrift ribbon pattern scrolling downwind.
+float wx_spindrift_ribbon(vec2 p, vec2 wind_dir, float t) {
+    vec2 perp = vec2(-wind_dir.y, wind_dir.x);
+    vec2 q = vec2(dot(p, wind_dir), dot(p, perp));
+    float gone = t * 2.4;
+    float bend = 0.55 * (lk_noise(vec2((q.x - gone) * 0.22, q.y * 0.30), 1.0) - 0.5)
+               + 0.30 * (lk_noise(vec2((q.x - gone * 0.9) * 0.55, q.y * 0.50 + 30.0), 1.0) - 0.5);
+    float lanes = lk_noise(vec2((q.x - gone) * 0.15, (q.y + bend) * 2.1), 1.0)
+                + 0.55 * lk_noise(vec2((q.x - gone * 1.15) * 0.42, (q.y + bend) * 5.6 + 20.0), 1.0);
+    return smoothstep(0.55, 1.35, lanes);
 }
 
 // View-adaptive Parallax Occlusion Mapping over the toroidal 512x512 u_snow deformation map.
@@ -193,11 +250,11 @@ void wx_snow_optical(
     inout float shine,
     out float out_wrap,
     out vec3 out_shadow_tint,
-    out float out_sparkle
+    out vec3 out_sparkle
 ) {
     out_wrap = 0.0;
     out_shadow_tint = vec3(1.0);
-    out_sparkle = 0.0;
+    out_sparkle = vec3(0.0);
     if (lies <= 0.0) {
         return;
     }
@@ -230,11 +287,23 @@ void wx_snow_optical(
     vec3 packed_col = vec3(0.56, 0.65, 0.78) * (1.0 + 0.06 * grain - 0.16 * tread);
     vec3 snow_col = mix(fresh_col, packed_col, clamp(carved * 0.85 + tread * 0.25, 0.0, 1.0));
 
-    // Trench cavity ambient occlusion + luminous cool-blue scatter in shadowed ruts.
-    float cav_ao = 1.0 - 0.42 * carved * (1.0 - 0.45 * berm);
-    snow_col *= cav_ao;
-    // Slight bright highlight lift on pushed-up berm crests.
-    snow_col *= 1.0 + 0.08 * berm * (1.0 - carved);
+    // Multi-bounce glacial blue-shift in track cavities (ice absorbs red first on every bounce).
+    float cav_ao = 1.0 - 0.50 * carved * (1.0 - 0.42 * berm);
+    vec3 keeps = vec3(0.68, 0.80, 0.91);
+    vec3 bounce_blue = vec3(cav_ao) / (vec3(1.0) - keeps * (1.0 - cav_ao));
+    snow_col *= bounce_blue;
+    // Slight bright highlight lift and thin-rim cyan translucency on pushed-up berm crests.
+    float rim_thin = berm * (1.0 - carved);
+    snow_col *= mix(vec3(1.0), vec3(1.04, 1.08, 1.12), rim_thin);
+
+    // Shader-driven ground spindrift veil skimming across snow in high wind.
+    if (wlen > 0.45 && day.air.y > 0.30 && dist < 40.0) {
+        float ribbon = wx_spindrift_ribbon(wxz, wind_dir, lk.origin.z);
+        float veil = ribbon * smoothstep(0.45, 0.95, wlen) * min(1.0, 0.11 / (max(-view.y, 0.0) + 0.06)) * 0.28 * snow_amt;
+        float toward = pow(max(dot(-view, l), 0.0), 5.0);
+        vec3 blown = mix(vec3(0.82, 0.88, 0.96), vec3(1.0, 0.96, 0.90), toward * 0.55) * (0.95 + 0.30 * toward);
+        snow_col = mix(snow_col, blown, clamp(veil, 0.0, 0.55));
+    }
 
     col = mix(col, snow_col, snow_amt);
 
@@ -249,18 +318,18 @@ void wx_snow_optical(
     through *= 1.0 - snow_amt;
     shine *= 1.0 - snow_amt;
 
-    // Subsurface scattering wrap + blue shadow scatter + anti-aliased crystal sparkles.
+    // Subsurface scattering wrap + multi-bounce blue shadow scatter + prismatic crystal sparkles.
     out_wrap = 0.38 * snow_amt;
-    out_shadow_tint = mix(vec3(1.0), vec3(0.76, 0.87, 1.12), snow_amt * (0.55 + 0.45 * carved));
+    out_shadow_tint = mix(vec3(1.0), bounce_blue * vec3(0.90, 0.96, 1.10), snow_amt * (0.60 + 0.40 * carved));
     float fresh = clamp(1.0 - 0.78 * carved, 0.0, 1.0) * snow_amt;
     out_sparkle = wx_snow_sparkle(p, n, view, l, pixel, fresh) * (1.0 + 0.6 * berm);
 }
 
 // `gn` is the surface's own normal, without its pattern. Changes its colour, normal and shine; returns how wet it is to the eye (0 to 1).
-float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, vec3 l, float dist, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through, inout float out_wrap, inout vec3 out_shadow_tint, inout float out_sparkle) {
+float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, vec3 l, float dist, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through, inout float out_wrap, inout vec3 out_shadow_tint, inout vec3 out_sparkle) {
     out_wrap = 0.0;
     out_shadow_tint = vec3(1.0);
-    out_sparkle = 0.0;
+    out_sparkle = vec3(0.0);
     float wet = day.air.x;
     float cover = day.air.y;
     bool leafy = mat == FOLIAGE || mat == LEAF || mat == CROWN || mat == FARCROWN;
