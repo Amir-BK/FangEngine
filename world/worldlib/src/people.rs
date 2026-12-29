@@ -11,6 +11,8 @@ use crate::mats::{MAT_CLOTH, MAT_SHEEN, MAT_SKIN};
 use fang::math::Vec3;
 use fang::skin::SoftMesh;
 
+use survival::item::ItemId;
+
 use crate::planar;
 use crate::rigdata::BONE_NAMES;
 
@@ -120,8 +122,10 @@ pub const HAT_BEANIE: u8 = 2;
 pub const HAT_BOONIE: u8 = 3;
 pub const HAT_HELMET: u8 = 4;
 pub const HAT_BANDANA: u8 = 5;
-pub const HAT_COUNT: u8 = 6;
-pub const HAT_NAMES: [&str; 6] = ["None", "Cap", "Beanie", "Boonie", "Helmet", "Bandana"];
+pub const HAT_SUNGLASSES: u8 = 6; // (on the head too: there is no other place for them)
+pub const HAT_COUNT: u8 = 7;
+const HAT_DRAWN: u8 = 6; // of them the first so many are drawn for somebody made up
+pub const HAT_NAMES: [&str; 7] = ["None", "Cap", "Beanie", "Boonie", "Helmet", "Bandana", "Sunglasses"];
 
 pub const HAIR_SHORT: u8 = 0;
 pub const HAIR_LONG: u8 = 1;
@@ -301,7 +305,7 @@ impl Outfit {
             top_color: ((h >> 8) & 255) as u8 % TOP_COLOR_COUNT,
             pants: ((h >> 16) & 255) as u8 % PANTS_CHOICES,
             pack: ((h >> 24) & 255) as u8 % PACK_COUNT,
-            hat: (g & 255) as u8 % HAT_COUNT,
+            hat: (g & 255) as u8 % HAT_DRAWN,
             hair: if woman && hair == HAIR_BALD { HAIR_LONG } else { hair },
             hair_color: ((g >> 16) & 255) as u8 % HAIR_COLOR_COUNT,
             skin: ((g >> 24) & 255) as u8 % SKIN_COUNT,
@@ -478,6 +482,7 @@ impl Outfit {
             HAT_BOONIE => ([112, 106, 76], [72, 68, 50]),
             HAT_HELMET => ([86, 92, 74], [54, 56, 48]),
             HAT_BANDANA => (scale_rgb(chosen, 0.92), scale_rgb(chosen, 0.65)),
+            HAT_SUNGLASSES => ([30, 32, 36], [30, 32, 36]),
             _ => (top, seam),
         };
         [
@@ -561,11 +566,45 @@ pub fn dead_look(bytes: [u8; 4], which: usize) -> [u8; 4] {
     planar::dead_look(bytes, which)
 }
 
+// The bits of a look's third byte (people.vert leaves out what has none), as far as they are things that can be taken off a body.
+pub const LOOK_HAT: u8 = 4;
+pub const LOOK_PACK: u8 = 8;
+pub const LOOK_LAYER: u8 = 16;
+pub const LOOK_FACE: u8 = 32;
+pub const LOOK_HAIR: u8 = 64; // under a hat there is none
+
+// What a zombie wears that is of use to somebody: the bit of its look and the thing. It is exactly what is seen of it: the drawing goes by the
+// same bytes. Its clothes are not among them: they are torn.
+pub fn dead_gear(id: u32, brute: bool, runner: bool, dress: u8, out: &mut Vec<(u8, ItemId)>) {
+    let which = dead_figure(id, brute, runner, dress);
+    let look = dead_look(zombie_look(id, brute, runner).0, which);
+    out.clear();
+    for (bit, what) in planar::gear(which) {
+        if let Some(what) = what {
+            if look[2] & bit != 0 {
+                out.push((bit, what));
+            }
+        }
+    }
+}
+
+// The look of one from whom `taken` (LOOK_*) has been taken.
+pub fn bared(look: [u8; 4], taken: u8) -> [u8; 4] {
+    let mut b = look[2] & !taken;
+    if taken & LOOK_HAT != 0 {
+        b |= LOOK_HAIR;
+    }
+    [look[0], look[1], b, look[3]]
+}
+
 // A centimetre of a figure 180 cm tall in the skeleton's units.
 fn centimetre(skel: &Skeleton) -> f32 {
     let at = |name: &str| skel.bind_world[BONE_NAMES.iter().position(|n| *n == name).unwrap_or(0)].transform_point(Vec3::ZERO);
     (at("Head") - at("Hips")).length() / HIPS_TO_HEAD
 }
+
+const PACKS: u32 = 8;
+const LAYERS: u32 = 15;
 
 // Who a zombie was: its look bytes (people.vert reads them; dead_look adds the last) and how much wider and taller than usual it is, from its
 // number alone, so that the game's random series is not touched. `brute` and `runner` are the kinds that have their own build.
@@ -584,13 +623,17 @@ pub fn zombie_look(id: u32, brute: bool, runner: bool) -> ([u8; 4], f32, f32) {
     let blood = if (g & 3) == 0 { 128 } else { 0 };
     // Modular accessory bitmask in bits 2..6 (matching people.vert slot 1..5):
     //   bit 2 (4):  opt_hat (~33% civilians; tuned per role in dead_look)
-    //   bit 3 (8):  opt_pack (~25%)
-    //   bit 4 (16): opt_layer (~50%)
+    //   bit 3 (8):  opt_pack (PACKS in a hundred)
+    //   bit 4 (16): opt_layer (LAYERS in a hundred; who was in a service: dead_look)
     //   bit 5 (32): opt_face (~22%)
     //   bit 6 (64): opt_hair (!opt_hat so hair never clips through a hat)
     let opt_hat = ((g >> 2) % 3) == 0;
-    let opt_pack = ((g >> 4) & 3) == 0;
-    let opt_layer = ((g >> 6) & 1) == 0;
+    // (what gives room, and can be taken off the body: rare, and by dice that decide nothing else)
+    let mut k = g.wrapping_add(0x3c6ef372).wrapping_mul(0x85ebca6b);
+    k = (k ^ (k >> 13)).wrapping_mul(0xc2b2ae35);
+    k ^= k >> 16;
+    let opt_pack = (k & 0xffff) % 100 < PACKS;
+    let opt_layer = (k >> 16) % 100 < LAYERS;
     let opt_face = ((g >> 7) % 9) < 2;
     let opt_hair = !opt_hat;
     let mut flags = blood;

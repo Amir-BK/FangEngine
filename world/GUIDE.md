@@ -384,6 +384,8 @@ cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the whe
 the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down (as a click then does), **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
 
+**The dead:** what you see on a zombie you can take off its body: its hat or helmet, backpack, vest, sunglasses or bandana. Few have a backpack. Its clothes are rags.
+
 **Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a
 part there or onto the gun, or double click it; click what is fitted, or drag it off, to take it off. A suppressor, one of scrap (made at a
 bench from 2 scrap and 1 tape), a red dot, a rifle scope, a foregrip, a bipod and an extended magazine; which gun takes which is in

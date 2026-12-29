@@ -12,7 +12,7 @@ def retag(X,mapping,start=0):
         f=X.f[i]
         if f[0] in mapping: X.f[i]=(mapping[f[0]],)+f[1:]
 # ---- compact modular zombie accessories (toggled per-instance in people.vert)
-OPT_HAT={'hat':'opt_hat','hattrim':'opt_hattrim','strap':'opt_strap'}
+OPT_HAT={'hat':'opt_hat','hattrim':'opt_hattrim','strap':'opt_hattrim'}
 OPT_VEST={'vest':'opt_vest','vesttrim':'opt_vesttrim','metal':'opt_metal'}
 OPT_HAIR={'hair':'opt_hair'}
 def glasses(F):
@@ -51,7 +51,7 @@ def opt_beanie(F,her=False):
     X=G.beanie(her); retag(X,OPT_HAT); put(F,X)
 def opt_open_vest(F,her=False):
     X=C.vest(her); X.f=[g for g in X.f if g[0] not in ('metal','dark')]; X.t=['base']*len(X.f)
-    retag(X,{'vest':'opt_vest','vesttrim':'opt_vesttrim','strap':'opt_strap'}); put(F,X)
+    retag(X,{'vest':'opt_vest','vesttrim':'opt_vesttrim','strap':'opt_vesttrim'}); put(F,X)
 # ---- paint: how bloody and how dirty a spot is
 def soil(F,seed,start=0,wounds=(),bib=0.,hands=0.,patch=.0,mud=1.,where=None):
     """from face `start` on: blood from the mouth down the front (bib), on the hands, round the wounds (point, radius), a few patches; dust and mud"""
@@ -368,19 +368,18 @@ def police():
     """a police officer: uniform shirt, vest, belt and cap"""
     F=start(seed=71,hair='none',jaw=1.05,base=H.MAN); n_cap=len(F.f); put(F,G.cap(False)); retag(F,OPT_HAT,n_cap)
     put(F,G.tucked('short',H.MAN,1.)); n_hr=len(F.f); scalp(F,H.MAN,'short'); retag(F,OPT_HAIR,n_hr)
-    st=len(F.f); rows=grow(TEE,.5); f,R=top(F,rows,'top',10,(0,36),1.,.2,'trim',hem=0,rags=3.); g=plates(F,rows,[(-40,-16,98,106,2.),(14,36,98,108,2.4)])
+    st=len(F.f); rows=grow(TEE,.5); f,R=top(F,rows,'top',10,(0,36),1.,.2,'trim',hem=0,rags=3.); n_v=len(F.f); g=plates(F,rows,[(-40,-16,98,106,2.),(14,36,98,108,2.4)])
     plate(F,g,14,30,118,123,.6,'metal',off=1.9); band(F,f,80.5,85.5,.9,'strap')
-    n_pouch=len(F.f)
     for a0,a1,y0,y1,l in ((58,78,76,87,2.6),(-84,-60,70,88,3.2),(-52,-34,79,87,2.),(140,160,79,87,2.2)): plate(F,f,a0,a1,y0,y1,l,'vesttrim',off=.9)
-    G.strip(F,[f(38,121,3.),f(38,129,3.)],3.,2.2,'vesttrim',lambda p:V3(4,0,8.),tone=1.1)   # the radio
+    G.strip(F,[f(38,121,3.),f(38,129,3.)],3.,2.2,'vesttrim',lambda p:V3(4,0,8.),tone=1.1); retag(F,OPT_VEST,n_v)   # the radio; all of it can be taken off
     legs(F,k=1.,cut=(0,0),knee=(1,),seed=10); c=V3(-22,133,-2); soil(F,105,st,[(c,10),(V3(8.2,50,8),8)],1.1,.9,.5)
     glasses(F); return F
 def soldier():
     """a soldier: field jacket, plates with magazine pouches, helmet, cargo trousers"""
-    F=start(seed=72,hair='none',jaw=.5,gore=.8,base=H.MAN,blind=1); n_h=len(F.f); helmet(F); retag(F,{'hat':'opt_hat','hattrim':'opt_hattrim','strap':'opt_strap'},n_h)
+    F=start(seed=72,hair='none',jaw=.5,gore=.8,base=H.MAN,blind=1); n_h=len(F.f); helmet(F); retag(F,{'hat':'opt_hat','hattrim':'opt_hattrim','strap':'opt_hattrim'},n_h)
     n_hr=len(F.f); scalp(F,H.MAN,'short'); retag(F,OPT_HAIR,n_hr)
-    st=len(F.f); rows=grow(TEE,1.); f,R=top(F,rows,'top',11,(49,0),1.,.6,'trim',ys=[76,80]+YS[2:],hem=0,rags=3.6); band(F,f,76,79.5,.3,'trim')
-    plates(F,rows,[(-46,-20,97,107,2.8),(-13,13,97,107,2.8),(20,46,97,107,2.8),(-34,-10,115,122,1.8),(126,150,100,110,3.),(-160,-120,99,113,3.4)])
+    st=len(F.f); rows=grow(TEE,1.); f,R=top(F,rows,'top',11,(49,0),1.,.6,'trim',ys=[76,80]+YS[2:],hem=0,rags=3.6); band(F,f,76,79.5,.3,'trim'); n_v=len(F.f)
+    plates(F,rows,[(-46,-20,97,107,2.8),(-13,13,97,107,2.8),(20,46,97,107,2.8),(-34,-10,115,122,1.8),(126,150,100,110,3.),(-160,-120,99,113,3.4)]); retag(F,OPT_VEST,n_v)
     legs(F,k=1.02,cut=(0,0),knee=(-1,),seed=11); put(F,C.cargo(False)); c=f(-62,92); hs=[(c,5.5,5)]; tear(F,hs,('top',),11); flesh(F,TEE,[(c,9)],11); soil(F,115,st,[(c,10),(V3(-8.2,50,8),8)],1.,.8,.5,mud=1.2)
     satchel(F,False); bandana_mask(F); return F
 FIGURES=[shirt,jacket,tee,hoodie,vestman,worker,skirt,suit,brute,gaunt,police,soldier]

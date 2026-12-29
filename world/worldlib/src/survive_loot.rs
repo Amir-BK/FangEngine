@@ -35,7 +35,8 @@ use crate::shapes::{prism, pt, quad_pts, tri_pts};
 use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
-use crate::survive_foes::Body;
+use crate::people;
+use crate::survive_foes::{gear_of, Body};
 use crate::survive_blast::Lit;
 use crate::survive_within::Within;
 use crate::town::HouseSpec;
@@ -683,7 +684,7 @@ fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle", "helmet", "bandana", "sunglasses"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -1081,6 +1082,13 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         if id == item::CAP {
             slab(out, x, y, z + 0.6, turn, 5.0, 5.0, 7.0, 0.9, dark);
         }
+    } else if id == item::HELMET {
+        prism(out, x, y, z, 5.8, 3.0, 8, true, Color::rgb(86, 92, 74));
+        prism(out, x, y, z + 3.0, 4.2, 2.2, 8, true, Color::rgb(86, 92, 74));
+    } else if id == item::BANDANA {
+        slab(out, x, y, z, turn, 0.0, 9.0, 6.0, 1.2, Color::rgb(126, 64, 52));
+    } else if id == item::SUNGLASSES {
+        slab(out, x, y, z, turn, 0.0, 3.0, 7.0, 1.6, dark);
     } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS {
         let col = if id == item::JACKET { Color::rgb(38, 128, 112) } else if id == item::HOODIE { Color::rgb(156, 72, 48) } else if id == item::VEST { Color::rgb(82, 98, 62) } else if id == item::TEE { Color::rgb(198, 194, 182) } else if id == item::JEANS { Color::rgb(62, 86, 122) } else { Color::rgb(82, 90, 62) };
         slab(out, x, y, z, turn, 0.0, 14.0, 11.0, 2.2, col);
@@ -1509,7 +1517,39 @@ impl Survival {
         if t.thing == foe::SOLDIER && ((mix(mix(self.seed, 0x64e7), n) % 8000) as f64) < 1000.0 * much {
             loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
         }
+        // What it is seen to wear. A pack that the rows give is the one on its back, and none where there is none. The pack comes last: who takes
+        // all takes that first, and has its room for the rest.
+        let packed = out.iter().position(|st| bag::slot(st.item) == bag::BACK).map(|i| out.remove(i));
+        let mut on: Vec<(u8, item::ItemId)> = Vec::new();
+        gear_of(n, t.thing, &mut on);
+        on.reverse();
+        for of_pack in [false, true] {
+            for g in on.iter().filter(|g| (g.0 == people::LOOK_PACK) == of_pack) {
+                out.push(if of_pack { packed.unwrap_or(Stack { item: g.1, count: 1 }) } else { Stack { item: g.1, count: 1 } });
+            }
+        }
         out
+    }
+
+    // What has been taken off a zombie's body of what it wore (people::LOOK_*), by the player or by somebody else: it is not drawn there any more.
+    pub(crate) fn body_lacks(&self, id: u32, kind: FoeKind) -> u8 {
+        let key = Key { what: ON_BODY, hx: 0, hy: 0, n: id as u64 };
+        let left = match self.loot.stored_at(key) {
+            Some(i) => &self.loot.stored[i].items,
+            None => match self.loot.rummaged.iter().find(|s| s.key == key) {
+                Some(s) => &s.items,
+                None => return 0, // nobody has been at it
+            },
+        };
+        let mut on: Vec<(u8, item::ItemId)> = Vec::new();
+        gear_of(id, kind, &mut on);
+        let mut lacks = 0;
+        for (bit, what) in on {
+            if !left.iter().any(|s| bag::slot(s.item) == bag::slot(what) && (bit == people::LOOK_PACK || s.item == what)) {
+                lacks |= bit;
+            }
+        }
+        lacks
     }
 
     // The window of a searched source.

@@ -32,7 +32,7 @@ size_of i =
     (cond (eqb i 41 || eqb i 87) (4, 4)
     (cond (eqb i 42) (5, 5)
     (cond (eqb i 43 || eqb i 44) (6, 6)
-    (cond (eqb i 45) (2, 2)
+    (cond (eqb i 45 || eqb i 88) (2, 2)
     (cond (eqb i 46) (2, 1)
     (cond (eqb i 47) (3, 2)
     (cond (eqb i 48) (4, 3)
@@ -44,7 +44,7 @@ size_of i =
 
 abbrev pub slot_of : ℕ → ℕ
 slot_of i =
-  cond (eqb i 45 || eqb i 46 || eqb i 47) 1
+  cond (eqb i 45 || eqb i 46 || eqb i 47 || eqb i 88 || eqb i 89 || eqb i 90) 1
     (cond (eqb i 48 || eqb i 49 || eqb i 54) 2
     (cond (eqb i 50) 3
     (cond (eqb i 51 || eqb i 55) 4

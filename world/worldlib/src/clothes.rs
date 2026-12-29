@@ -38,6 +38,9 @@ pub fn worn(list: &[Entry], chosen: &Outfit) -> Outfit {
         Some(item::CAP) => people::HAT_CAP,
         Some(item::BEANIE) => people::HAT_BEANIE,
         Some(item::BOONIE) => people::HAT_BOONIE,
+        Some(item::HELMET) => people::HAT_HELMET,
+        Some(item::BANDANA) => people::HAT_BANDANA,
+        Some(item::SUNGLASSES) => people::HAT_SUNGLASSES,
         _ => people::HAT_NONE,
     };
     o.pack = match at(list, BACK) {
