@@ -124,7 +124,8 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     let cy = choir(s);
     for y in [70.0, cy + 50.0] {
         m.hole(OPEN_WINDOW, false, 0.0, y, 18.0, 0, -1);
-        m.hole(OPEN_WINDOW, false, w, y, 18.0, if y < SACRISTY_Y { 2 } else { 0 }, -1);
+        let sacristy = y < SACRISTY_Y; // (there it keeps clear of the wardrobe)
+        m.hole(OPEN_WINDOW, false, w, if sacristy { 42.0 } else { y }, 18.0, if sacristy { 2 } else { 0 }, -1);
     }
     // small ones under the loft
     m.hole(OPEN_WINDOW, false, 0.0, s.d - 80.0, 16.0, 0, -1);
@@ -179,8 +180,8 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         // the cupboard for what a service needs, against the wall of the choir
         piece(seed, floor, room, COUNTER, OUTER_T + 11.0, 126.0, [60.0, 22.0, 30.0], 1, out);
     } else if kind == SACRISTY {
-        piece(seed, floor, room, WARDROBE, s.w - OUTER_T - 11.0, 86.0, [38.0, 20.0, 62.0], 3, out);
-        piece(seed, floor, room, DRESSER, 298.0, SACRISTY_Y - 3.0 - 12.0, [40.0, 22.0, 30.0], 2, out);
+        piece(seed, floor, room, WARDROBE, s.w - OUTER_T - 11.0, 92.0, [38.0, 20.0, 62.0], 3, out);
+        piece(seed, floor, room, DRESSER, SACRISTY_X + 3.0 + 12.0, 30.0, [32.0, 22.0, 30.0], 1, out);
     }
 }
 
