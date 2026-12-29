@@ -797,8 +797,8 @@ fn screen_ring(q: &Here, u: f64, h: f64, v: f64, ru: f64, rh: f64, cut: f64) -> 
 // The outline of a tube's glass: sides that bow, corners well rounded.
 fn tube_ring(q: &Here, u: f64, h: f64, v: f64, ru: f64, rh: f64) -> Vec<Vec3> {
     let mut out = Vec::new();
-    for k in 0..20 {
-        let t = (k as f32 + 0.5) * (TAU / 20.0);
+    for k in 0..16 {
+        let t = (k as f32 + 0.5) * (TAU / 16.0);
         let (c, s) = (cos(t) as f64, sin(t) as f64);
         let f = 1.0 / (c * c * c * c + s * s * s * s).sqrt().sqrt();
         out.push(q.at(u + ru * c * f, v, h + rh * s * f));
@@ -913,7 +913,7 @@ fn beside_set(q: &Here, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, u: f64
         b.mat = MAT_PLAIN;
         on.block(b, -ru + 1.0, ru - 1.0, v1 - 0.1, v1 + 0.1, 3.6, rh * 2.0 - 1.0, pal.hex(0x8d7d58));
         for i in 0..5 {
-            let at = 4.15 + 0.72 * i as f64;
+            let at = 4.15 + 0.68 * i as f64;
             on.block(b, -ru + 1.0, ru - 1.0, v1, v1 + 0.2, at, at + 0.16, pal.hex(0x6b5c3f));
         }
         b.mat = MAT_GLASS;
@@ -1645,28 +1645,28 @@ fn lamp(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, rim: f64) {
     b.mat = MAT_ENAMEL;
     if low {
         let glaze = hex(pal, &[0x47646a, 0x7a3f2c, 0x8f8464, 0x4c5a3c], mix(house, 94));
-        q.lathe(b, 0.0, 0.0, &[(2.5, 0.0), (2.6, 0.35), (2.3, 0.7), (1.5, 1.0), (1.45, 1.3)], 14, pal.hex(0x5a402a));
-        q.lathe(b, 0.0, 0.0, &[(1.4, 1.2), (2.3, 2.3), (2.65, 3.6), (2.3, 4.9), (1.2, 6.1), (0.8, 6.7)], 14, glaze);
+        q.lathe(b, 0.0, 0.0, &[(2.5, 0.0), (2.6, 0.35), (2.3, 0.7), (1.5, 1.0), (1.45, 1.3)], 10, pal.hex(0x5a402a));
+        q.lathe(b, 0.0, 0.0, &[(1.4, 1.2), (2.3, 2.3), (2.65, 3.6), (2.3, 4.9), (1.2, 6.1), (0.8, 6.7)], 10, glaze);
         // a painted band about its belly
-        q.lathe(b, 0.0, 0.0, &[(2.66, 3.2), (2.7, 3.6), (2.62, 4.0), (2.4, 4.0)], 14, glaze.mix(Color::rgb(190, 178, 146), 0.6));
-        q.lathe(b, 0.0, 0.0, &[(0.75, 6.6), (0.75, 7.0), (0.32, 7.2), (0.32, rim + 0.9), (0.6, rim + 1.0), (0.6, rim + 2.3)], 8, brass);
+        q.lathe(b, 0.0, 0.0, &[(2.66, 3.2), (2.7, 3.6), (2.62, 4.0), (2.4, 4.0)], 10, glaze.mix(Color::rgb(190, 178, 146), 0.6));
+        q.lathe(b, 0.0, 0.0, &[(0.75, 6.6), (0.75, 7.0), (0.32, 7.2), (0.32, rim + 0.9), (0.6, rim + 1.0), (0.6, rim + 2.3)], 7, brass);
     } else {
         b.mat = MAT_WOOD;
-        q.lathe(b, 0.0, 0.0, &[(r * 0.62, 0.0), (r * 0.64, 0.7), (r * 0.5, 1.4), (r * 0.2, 1.9), (0.85, 3.2)], 14, c.wood_dark);
-        q.lathe(b, 0.0, 0.0, &[(0.75, 3.0), (0.6, rim * 0.3), (1.15, rim * 0.33), (0.6, rim * 0.36), (0.55, rim * 0.8), (0.95, rim * 0.83), (0.5, rim * 0.86), (0.45, rim + 0.9)], 8, c.wood);
+        q.lathe(b, 0.0, 0.0, &[(r * 0.62, 0.0), (r * 0.64, 0.7), (r * 0.5, 1.4), (r * 0.2, 1.9), (0.85, 3.2)], 10, c.wood_dark);
+        q.lathe(b, 0.0, 0.0, &[(0.75, 3.0), (0.6, rim * 0.3), (1.15, rim * 0.33), (0.6, rim * 0.36), (0.55, rim * 0.8), (0.95, rim * 0.83), (0.5, rim * 0.86), (0.45, rim + 0.9)], 7, c.wood);
         b.mat = MAT_ENAMEL;
-        q.lathe(b, 0.0, 0.0, &[(0.7, rim + 0.8), (0.7, rim + 2.4)], 8, brass);
+        q.lathe(b, 0.0, 0.0, &[(0.7, rim + 0.8), (0.7, rim + 2.4)], 7, brass);
     }
     // the bulb
     b.mat = MAT_GLASS;
     let glow = rim + 2.3;
-    q.lathe(b, 0.0, 0.0, &[(0.5, glow), (0.9, glow + 0.8), (0.95, glow + 1.3), (0.6, glow + 1.9), (0.2, glow + 2.05)], 8, pal.hex(0xb4ae9a));
+    q.lathe(b, 0.0, 0.0, &[(0.5, glow), (0.9, glow + 0.8), (0.95, glow + 1.3), (0.6, glow + 1.9), (0.2, glow + 2.05)], 7, pal.hex(0xb4ae9a));
     // the shade: pleats outside, a paler lining inside
     b.mat = MAT_CLOTH;
     let cloth = c.shade.mix(hex(pal, &[0x8f5a3c, 0x8a7c50, 0xa3916a, 0x6e7a62], mix(house, 95)), 0.6);
     let shade = if mix(house, 96) % 3 == 0 { q.moved(0.0, 0.0, rim, (mix(house, 99) % 628) as f64 * 0.01).tipped(0.09) } else { q.moved(0.0, 0.0, rim, 0.0) };
     let high = k.h - rim - 0.5;
-    const N: usize = 32;
+    const N: usize = 20;
     let (r0, r1) = (r * 0.93, r * 0.56);
     let ring = |f: f64, rad: f64, pleat: f64| {
         let mut p = Vec::new();
@@ -1679,7 +1679,7 @@ fn lamp(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, rim: f64) {
     };
     shell(b, &vec![ring(0.0, r0, 0.14), ring(1.0, r1, 0.1), ring(1.0, r1 - 0.3, 0.1), ring(0.0, r0 - 0.3, 0.14), ring(0.0, r0, 0.14)], false, false, cloth);
     for (f0, f1, rad0, rad1) in [(-0.02, 0.09, r0, r0 + (r1 - r0) * 0.09), (0.92, 1.02, r0 + (r1 - r0) * 0.92, r1)] {
-        shell(b, &vec![ring(f0, rad0 - 0.36, 0.14), ring(f0, rad0 + 0.2, 0.12), ring(f1, rad1 + 0.2, 0.12), ring(f1, rad1 - 0.36, 0.12), ring(f0, rad0 - 0.36, 0.14)], false, false, cloth.scaled(0.62));
+        shell(b, &vec![ring(f0, rad0 - 0.1, 0.12), ring(f0, rad0 + 0.2, 0.12), ring(f1, rad1 + 0.2, 0.12), ring(f1, rad1 - 0.1, 0.12)], false, false, cloth.scaled(0.62));
     }
     b.mat = MAT_ENAMEL;
     for i in 0..3 {

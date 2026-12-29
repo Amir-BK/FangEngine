@@ -451,12 +451,12 @@ fn places() {
     g.world.set_rich(true);
     let seed = g.world.seed.clone();
     // kind, its name, how far off and how high the eye is, and how many are passed over between the two
-    let wanted: [(u8, &str, f64, f64, i32); 18] = [
+    let wanted: [(u8, &str, f64, f64, i32); 19] = [
         (town::PROP_BENCH, "bench", 110.0, 50.0, 9), (town::PROP_LAMP, "lamp", 230.0, 55.0, 60), (town::PROP_POLE, "pole", 260.0, 55.0, 40), (town::PROP_HYDRANT, "hydrant", 80.0, 45.0, 9),
         (town::PROP_MAILBOX, "mailbox", 90.0, 50.0, 30), (town::PROP_BIN, "bin", 90.0, 50.0, 30), (town::PROP_TABLE, "table", 120.0, 55.0, 9), (town::PROP_WASHING, "washing", 200.0, 55.0, 9),
         (town::PROP_VEG, "veg", 150.0, 60.0, 9), (town::PROP_FLOWERS, "flowers", 120.0, 50.0, 30), (town::PROP_SHRUB, "shrub", 120.0, 50.0, 30), (town::PROP_PICKET, "picket", 130.0, 55.0, 90),
         (town::PROP_RAIL, "rail", 130.0, 55.0, 60), (town::PROP_BOARD, "board", 130.0, 55.0, 60), (town::PROP_CROP, "wheat", 170.0, 60.0, 0), (town::PROP_CROP, "potato", 170.0, 60.0, 0), (town::PROP_CROP, "maize", 170.0, 60.0, 0),
-        (town::PROP_WELL, "well", 170.0, 60.0, 3),
+        (town::PROP_WELL, "well", 170.0, 60.0, 3), (town::PROP_SHED, "shed", 190.0, 58.0, 4),
     ];
     // the port and the ferry's landing: the eye and what it looks at, both (along the quay, across, over its deck)
     if let Some(n) = g.world.cache.laid(&seed) {
@@ -472,7 +472,14 @@ fn places() {
             }
         }
     }
-    let mut found = [0; 18];
+    // and the fishermen's racks
+    let quay = g.world.cache.laid(&seed).and_then(|n| n.places.quay(FISHERS).map(|q| (q.at.at(-880.0, -640.0), q.at.at(-950.0, -760.0))));
+    if let Some((e, t)) = quay {
+        let (dx, dy) = (t.0 - e.0, t.1 - e.1);
+        let z = land(&mut g, e.0, e.1);
+        println!("fish {:.0} {:.0} {:.0} {:.0} 3", e.0, e.1, z + 58.0, dx.atan2(-dy).to_degrees().rem_euclid(360.0));
+    }
+    let mut found = [0; 19];
     let mut parks_seen = 0;
     let mut few = [0; 9];
     let r = 45; // (chunks: the towns and farms round the middle)
@@ -538,7 +545,7 @@ fn places() {
                 let foot = land(&mut g, p.x, p.y);
                 let eye = land(&mut g, x, y).max(foot) + q.3;
                 let heading = (-vx).atan2(vy).to_degrees().rem_euclid(360.0);
-                let aim = foot + if q.1 == "lamp" || q.1 == "pole" { 90.0 } else { 20.0 };
+                let aim = foot + if q.1 == "lamp" || q.1 == "pole" { 90.0 } else if q.1 == "shed" { 48.0 } else { 20.0 };
                 println!("{}{} {:.0} {:.0} {:.0} {:.0} {:.0}", q.1, if found[k] == 1 { "-a" } else { "-b" }, x, y, eye, heading, (aim - eye).atan2(q.2).to_degrees());
             }
         }

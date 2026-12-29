@@ -88,27 +88,27 @@ pub(crate) fn book(h: &Here, b: &mut Batch, t: f64, deep: f64, tall: f64, q: &Bi
     let bow = (t * 0.28).min(0.4);
     let edge = 0.14f64.min(t * 0.2);
     let mid = h.at(t * 0.5, deep * 0.5, tall * 0.5);
-    // the two boards, the leaves between them a little lower, and the back in five faces
+    // the two boards, the leaves between them a little lower, and the back in three faces
     let side = q.cloth.scaled(0.9);
     face(b, [h.at(0.0, 0.0, 0.0), h.at(0.0, deep - bow, 0.0), h.at(0.0, deep - bow, tall), h.at(0.0, 0.0, tall)], mid, side);
     face(b, [h.at(t, 0.0, 0.0), h.at(t, deep - bow, 0.0), h.at(t, deep - bow, tall), h.at(t, 0.0, tall)], mid, side);
-    let leaves = tall - 0.1;
+    let leaves = tall - 0.16;
     face(b, [h.at(edge, 0.0, leaves), h.at(t - edge, 0.0, leaves), h.at(t - edge, deep - bow, leaves), h.at(edge, deep - bow, leaves)], mid, paper);
     for (u0, u1) in [(0.0, edge), (t - edge, t)] {
         face(b, [h.at(u0, 0.0, tall), h.at(u1, 0.0, tall), h.at(u1, deep - bow, tall), h.at(u0, deep - bow, tall)], mid, q.cloth);
     }
-    let out = [(0.0, 0.0), (0.2, 0.75), (0.5, 1.0), (0.8, 0.75), (1.0, 0.0)];
+    let out = [(0.0, 0.0), (0.24, 0.92), (0.76, 0.92), (1.0, 0.0)];
     let spine = |i: usize, lift: f64, at: f64| h.at(out[i].0 * t, deep - bow + bow * out[i].1 + lift, at);
-    let shade = [0.92f32, 1.04, 1.04, 0.92];
-    for i in 0..4 {
+    let shade = [0.9f32, 1.04, 0.9];
+    for i in 0..3 {
         face(b, [spine(i, 0.0, 0.0), spine(i + 1, 0.0, 0.0), spine(i + 1, 0.0, tall), spine(i, 0.0, tall)], mid, q.cloth.scaled(shade[i]));
     }
     let cap = h.at(t * 0.5, deep, 0.0);
-    face(b, [spine(0, 0.0, tall), spine(1, 0.0, tall), spine(3, 0.0, tall), spine(4, 0.0, tall)], cap, q.cloth.scaled(0.8));
+    face(b, [spine(0, 0.0, tall), spine(1, 0.0, tall), spine(2, 0.0, tall), spine(3, 0.0, tall)], cap, q.cloth.scaled(0.8));
     // the printing: bands round the back, a label, and the words of a title
     let mut band = |from: f64, to: f64, col: Color| {
-        for i in 0..4 {
-            face(b, [spine(i, 0.05, from), spine(i + 1, 0.05, from), spine(i + 1, 0.05, to), spine(i, 0.05, to)], mid, col);
+        for i in 0..3 {
+            face(b, [spine(i, 0.17, from), spine(i + 1, 0.17, from), spine(i + 1, 0.17, to), spine(i, 0.17, to)], mid, col);
         }
     };
     let label = q.way == 2 || q.way == 4;
@@ -129,7 +129,7 @@ pub(crate) fn book(h: &Here, b: &mut Batch, t: f64, deep: f64, tall: f64, q: &Bi
     }
     let ink = if q.way == 4 { Color::rgb(66, 52, 44) } else { q.ink };
     let mut words = |u0: f64, u1: f64, h0: f64, h1: f64| {
-        let lift = deep + 0.09 - bow * 0.25;
+        let lift = deep - bow * 0.08 + 0.3;
         face(b, [h.at(u0, lift, h0), h.at(u1, lift, h0), h.at(u1, lift, h1), h.at(u0, lift, h1)], mid, ink);
     };
     if t > 1.35 || label {

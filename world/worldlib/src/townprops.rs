@@ -1853,7 +1853,7 @@ fn apron(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, lift: f
 
 // The colour of a shed's walls.
 pub(crate) fn shed_wall(pal: &Pal, tint: u8) -> Color {
-    pick(pal, [0x8c6b4a, 0x6f8468, 0x9a5b48, 0x8c6b4a], tint)
+    pick(pal, if pal.rich { [0x857058, 0x737f6c, 0x8a6456, 0x857058] } else { [0x8c6b4a, 0x6f8468, 0x9a5b48, 0x8c6b4a] }, tint)
 }
 
 // `front`: with its door and window; `walls` false: only the roof and the gables (the rest is an open one's: sites.rs).
@@ -2025,7 +2025,7 @@ fn open_shed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: 
     }
     let spec = sites::shed_spec(p.x, p.y, -p.uy, p.ux, p.len, p.wid, g, high, p.tint);
     let mut roomy = false;
-    let mut dress = (Front::Blank, sites::SHED_UP);
+    let mut dress = (Front::Nailed, sites::SHED_UP);
     if let Some(s) = &spec {
         roomy = sites::add_shed(b, pal, p.x - l.x, p.y - l.y, s, g, ground(-22.0, hv + 40.0), ask, open);
         if !roomy {

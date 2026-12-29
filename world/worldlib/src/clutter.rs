@@ -883,14 +883,15 @@ fn papers(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
             loft(&mut b, &vec![ring(-hy), ring(hy)], true, col);
         } else {
             // a cover over its leaves
-            on.block(&mut b, -hx + 0.12, hx - 0.12, -hy + 0.1, hy - 0.1, 0.0, t - 0.08, pal.hex(0xaaa288));
+            on.block(&mut b, -hx + 0.12, hx - 0.12, -hy + 0.1, hy - 0.1, 0.0, t - 0.2, pal.hex(0xaaa288));
             on.block(&mut b, -hx, hx, -hy, hy, t - 0.08, t, col);
         }
-        z += t;
-        last = Here { origin: on.at(0.0, 0.0, t + 0.05), u: on.u, w: on.w, up: on.up };
+        z += t + 0.13; // (no two sheets in one plane)
+        last = Here { origin: on.at(0.0, 0.0, t + 0.12), u: on.u, w: on.w, up: on.up };
     }
     let under = last.at(0.0, 0.0, -5.0);
-    let print = |x0: f64, x1: f64, y0: f64, y1: f64, col: Color, b: &mut Batch| face(b, [last.at(x0, y0, 0.0), last.at(x1, y0, 0.0), last.at(x1, y1, 0.0), last.at(x0, y1, 0.0)], under, col);
+    let on = |up: f64, x0: f64, x1: f64, y0: f64, y1: f64, col: Color, b: &mut Batch| face(b, [last.at(x0, y0, up), last.at(x1, y0, up), last.at(x1, y1, up), last.at(x0, y1, up)], under, col);
+    let print = |x0: f64, x1: f64, y0: f64, y1: f64, col: Color, b: &mut Batch| on(0.0, x0, x1, y0, y1, col, b);
     let ink = pal.hex(0x3a3732);
     if news {
         // the head of the paper, a picture, and its columns
@@ -898,8 +899,8 @@ fn papers(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
         print(2.4, 6.2, 3.7, 4.0, ink, &mut b);
         print(2.4, 5.2, 3.1, 3.3, ink, &mut b);
         print(-6.2, 6.2, 2.5, 2.62, ink, &mut b);
-        print(-6.1, -1.2, -1.9, 1.9, pal.hex(0x6f6a5c), &mut b);
-        print(-4.6, -2.7, -1.9, 0.9, pal.hex(0x4a463d), &mut b);
+        on(0.0, -6.1, -1.2, -1.9, 1.9, pal.hex(0x6f6a5c), &mut b);
+        on(0.12, -4.6, -2.7, -1.9, 0.9, pal.hex(0x4a463d), &mut b);
         for c in 0..3 {
             let x = -0.7 + 2.35 * c as f64;
             for r in 0..9 {
@@ -917,13 +918,13 @@ fn papers(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
         print(-2.8, 2.8, 0.9, 3.9, pal.hex(0xaea68c), &mut b);
         for r in 0..3 {
             let y = 3.2 - 0.8 * r as f64;
-            print(-2.3, 2.2 - 0.9 * r as f64, y - 0.07, y + 0.07, ink, &mut b);
+            on(0.12, -2.3, 2.2 - 0.9 * r as f64, y - 0.07, y + 0.07, ink, &mut b);
         }
     }
     // the string, close about the bundle both ways, and the bow that ties it
     let string = pal.hex(0x7c6a4a);
     let r = 0.15;
-    let (x, y, top) = (hx + 0.3, hy + 0.3, z + 0.12);
+    let (x, y, top) = (hx + 0.3, hy + 0.3, z + 0.2);
     let at = if news { 0.8 } else { 0.0 };
     h.bar(&mut b, &[[at, -y, ABOVE], [at, -y, z - 0.35], [at, -y + 0.45, top], [at, y - 0.45, top], [at, y, z - 0.35], [at, y, ABOVE]], r, 5, string);
     h.bar(&mut b, &[[-x, 0.2, ABOVE], [-x, 0.2, z - 0.35], [-x + 0.45, 0.2, top + 0.02], [at - 0.5, 0.2, top + 0.05], [at, 0.2, top + 0.24], [at + 0.5, 0.2, top + 0.05], [x - 0.45, 0.2, top + 0.02], [x, 0.2, z - 0.35], [x, 0.2, ABOVE]], r, 5, string);
@@ -946,17 +947,17 @@ fn books(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
     let n = 1 + (dice.next() * 3.0) as usize;
     for i in 0..n {
         let col = pal.hex(dice.of(&covers));
-        let (along, away) = (-9.0 + 9.0 * i as f64 + dice.between(-1.0, 1.0), dice.between(-2.0, 2.0));
+        let (along, away) = (-11.0 + 11.0 * i as f64 + dice.between(-0.3, 0.3), dice.between(-1.0, 1.0));
         let (deep, tall) = (dice.between(4.8, 6.4), dice.between(7.0, 8.6));
-        let t = 1.1 + 0.45 * i as f64; // (they may lie over one another: no two tops in one plane)
-        let on = h.moved(along, away, ABOVE, dice.between(-1.2, 1.2));
+        let t = 1.1 + 0.45 * i as f64;
+        let on = h.moved(along, away, ABOVE, dice.between(-0.5, 0.5)); // (so far apart that none is in another)
         // laid on its side: what is its height runs along x
         let lying = Here { origin: on.at(-tall * 0.5, -deep * 0.5, t), u: on.up * -1.0, w: on.w, up: on.u };
         let bound = Binding { cloth: col, ink: pal.hex(0xa89058), way: (dice.next() * 5.0) as usize };
         book(&lying, &mut b, t, deep, tall, &bound, pal.hex(0xa99d7c));
         // the title on its cover, and a frame about it
         let mid = on.at(0.0, 0.0, 0.0);
-        let mut print = |x0: f64, x1: f64, y0: f64, y1: f64| face(&mut b, [on.at(x0, y0, t + 0.05), on.at(x1, y0, t + 0.05), on.at(x1, y1, t + 0.05), on.at(x0, y1, t + 0.05)], mid, bound.ink);
+        let mut print = |x0: f64, x1: f64, y0: f64, y1: f64| face(&mut b, [on.at(x0, y0, t + 0.12), on.at(x1, y0, t + 0.12), on.at(x1, y1, t + 0.12), on.at(x0, y1, t + 0.12)], mid, bound.ink);
         let (hx, hy) = (tall * 0.5, deep * 0.5);
         print(hx * 0.36, hx * 0.52, -hy * 0.62, hy * 0.42);
         print(hx * 0.1, hx * 0.2, -hy * 0.45, hy * 0.25);
@@ -965,15 +966,15 @@ fn books(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
         }
     }
     // the open one: its boards, and the leaves rising from the fold and falling to both sides
-    let on = h.moved(dice.between(-5.0, 5.0), 15.0, ABOVE, dice.between(-1.0, 1.0));
+    let on = h.moved(dice.between(-5.0, 5.0), 15.0, ABOVE, dice.between(-0.6, 0.6));
     let col = pal.hex(dice.of(&covers));
     on.block(&mut b, -7.2, 7.2, -5.0, 5.0, 0.0, 0.22, col);
     let paper = pal.hex(0xaaa288);
     let ink = pal.hex(0x5c574c);
     let line = [(0.0, 0.5), (0.7, 1.15), (2.2, 1.4), (4.6, 1.15), (6.7, 0.75)];
     for side in [-1.0, 1.0] {
-        let ring = |y: f64| vec![on.at(0.0, y, 0.22), on.at(side * line[0].0, y, line[0].1), on.at(side * line[1].0, y, line[1].1), on.at(side * line[2].0, y, line[2].1), on.at(side * line[3].0, y, line[3].1), on.at(side * line[4].0, y, line[4].1), on.at(side * 6.6, y, 0.22)];
-        loft(&mut b, &vec![ring(-4.7), ring(4.7)], true, if side > 0.0 { paper } else { paper.scaled(0.96) });
+        let ring = |y: f64| vec![on.at(0.0, y, 0.34), on.at(side * line[0].0, y, line[0].1), on.at(side * line[1].0, y, line[1].1), on.at(side * line[2].0, y, line[2].1), on.at(side * line[3].0, y, line[3].1), on.at(side * line[4].0, y, line[4].1), on.at(side * 6.6, y, 0.34)];
+        loft(&mut b, &vec![ring(-4.7), ring(4.7)], true, paper);
         // the lines of print, over the bend of the leaf
         let under = on.at(side * 3.0, 0.0, -3.0);
         for r in 0..11 {
@@ -985,7 +986,7 @@ fn books(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
                 let (p, n) = (line[i], line[i + 1]);
                 let from = if i == 2 { (p.0 - 0.0, p.1) } else { p };
                 let to = (p.0 + (n.0 - p.0) * f, p.1 + (n.1 - p.1) * f);
-                face(&mut b, [on.at(side * from.0, y - 0.1, from.1 + 0.05), on.at(side * to.0, y - 0.1, to.1 + 0.05), on.at(side * to.0, y + 0.1, to.1 + 0.05), on.at(side * from.0, y + 0.1, from.1 + 0.05)], under, ink);
+                face(&mut b, [on.at(side * from.0, y - 0.1, from.1 + 0.13), on.at(side * to.0, y - 0.1, to.1 + 0.13), on.at(side * to.0, y + 0.1, to.1 + 0.13), on.at(side * from.0, y + 0.1, from.1 + 0.13)], under, ink);
             }
         }
     }

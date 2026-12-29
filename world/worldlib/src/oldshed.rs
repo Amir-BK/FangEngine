@@ -16,7 +16,7 @@ use crate::solids::{face, Here};
 const LIFT: f64 = 0.7; // how thick a board is
 
 pub fn roof_colour(pal: &Pal, tint: u8) -> Color {
-    pal.hex([0x7d7c72, 0x4a4844, 0x7a5040][(tint % 3) as usize])
+    pal.hex([0x7d7c72, 0x4c4a46, 0x7a5a4c][(tint % 3) as usize])
 }
 
 // What is to be seen in the openings: a shut door and its glass, a dark hole and the glass, or only the frames about them.
@@ -25,7 +25,7 @@ pub enum Front {
     Shut,
     Ajar,
     Open,
-    Blank, // neither: the ground is too steep for a floor
+    Nailed, // shut for good, with boards across: the ground is too steep for a floor, so nobody gets in
 }
 
 // The number its boards go by: of the place where it stands.
@@ -74,7 +74,7 @@ pub fn dress(b: &mut Batch, pal: &Pal, h: &Here, hu: f64, hv: f64, top: f64, rid
     let sill = [floor + 28.0, floor + 48.0];
     let lintel = floor + SHED_DOOR_H;
     for (k, q) in walls.iter().enumerate() {
-        let cuts: Vec<f64> = if k == 0 && front != Front::Blank { vec![-hu, w0, w1, d0, d1, hu] } else if k < 2 { vec![-hu, hu] } else { vec![-hv, 0.0, hv] };
+        let cuts: Vec<f64> = if k == 0 { vec![-hu, w0, w1, d0, d1, hu] } else if k < 2 { vec![-hu, hu] } else { vec![-hv, 0.0, hv] };
         let up = |u: f64| if k < 2 { top } else { top + (ridge - top) * (1.0 - u.abs() / hv) };
         for i in 0..cuts.len() - 1 {
             let long = cuts[i + 1] - cuts[i];
@@ -84,7 +84,7 @@ pub fn dress(b: &mut Batch, pal: &Pal, h: &Here, hu: f64, hv: f64, top: f64, rid
                 let (u0, u1) = (cuts[i] + one * j as f64 + 0.16, cuts[i] + one * (j as f64 + 1.0) - 0.16);
                 let col = shade(1.0);
                 let thick = LIFT - 0.12 * (j % 3) as f64;
-                if k == 0 && i == 1 && front != Front::Blank {
+                if k == 0 && i == 1 {
                     slat(b, q, u0, u1, low - 0.8, sill[0], sill[0], thick, col);
                     slat(b, q, u0, u1, sill[1], up(u0), up(u1), thick, col);
                 } else if k == 0 && i == 3 {
@@ -104,10 +104,6 @@ pub fn dress(b: &mut Batch, pal: &Pal, h: &Here, hu: f64, hv: f64, top: f64, rid
         h.stump(b, u - 2.1, u + 2.1, w - 2.1, w + 2.1, low - 0.3, top - 0.6, post);
     }
     roof(b, pal, h, hu, hv, top, ridge, tint, post, front == Front::Open);
-    if front == Front::Blank {
-        b.mat = MAT_PLAIN;
-        return;
-    }
     // the frames of the door and of the window
     let q = &walls[0];
     let trim = wall.scaled(1.22).mix(pal.hex(0x9a927e), 0.45);
@@ -127,11 +123,24 @@ pub fn dress(b: &mut Batch, pal: &Pal, h: &Here, hu: f64, hv: f64, top: f64, rid
         b.mat = MAT_GLASS;
         q.plate(b, w0, w1, 0.2, sill[0], sill[1], 1.0, pal.hex(0x49524c));
     }
-    if front == Front::Shut {
+    if front == Front::Shut || front == Front::Nailed {
         planks(b, pal, &q.moved(d1 - 0.5, 0.35, 0.0, 0.0), -(d1 - d0 - 1.0), floor + 0.4, lintel - 0.6, wall.scaled(0.78), key);
     } else if front == Front::Ajar {
         b.mat = MAT_PLAIN;
         q.plate(b, d0, d1, 0.2, floor, lintel, 1.0, pal.hex(0x1f1c19));
+    }
+    if front == Front::Nailed {
+        let grey = pal.hex(0x857b6a);
+        for (n, (a0, a1)) in [(17.0, 24.0), (43.0, 37.5)].iter().enumerate() {
+            b.mat = MAT_WOOD;
+            let tone = grey.scaled([1.0f32, 0.86][n]);
+            q.board(b, [d0 - 4.6, 3.1, floor + a0], [d1 + 4.6, 3.1, floor + a1], [0.0, 0.0, 2.5], 0.55, tone);
+            b.mat = MAT_ENAMEL;
+            for u in [d0 - 2.0, d0 - 0.9, d1 + 0.9, d1 + 2.0] {
+                let z = floor + a0 + (a1 - a0) * (u - d0 + 4.6) / (d1 - d0 + 9.2);
+                q.block(b, u - 0.3, u + 0.3, 3.5, 3.85, z - 0.3, z + 0.3, pal.hex(0x4a423c));
+            }
+        }
     }
     // a horseshoe over the door
     b.mat = MAT_ENAMEL;
