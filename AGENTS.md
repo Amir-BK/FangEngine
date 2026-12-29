@@ -30,6 +30,9 @@ things up in its docs instead of guessing.
 - Every script in `tools/` works on the checkout it lives in. From Git Bash on Windows, run the Linux ones through
   `bash tools/wsl.sh tools/NAME.sh` (it passes this checkout's path to the WSL distro). Do not write `/mnt/d/Rattlesnake/...` by hand.
 - Commit on your branch when its light check passes ("What to check, and when"). Do not push, and do not merge into `master`: the lead merges.
+- Clean up after yourself: when your work is done, run `node tools/tidy.mjs --here --do` in your worktree. It deletes compiled files and raw frames, which a build makes again.
+  The nightly run removes a worktree whole, with its pictures and logs, once it is merged, clean and idle for 3 days; films and reports move to `build/kept/` of the main checkout.
+  So nothing that should last belongs in a worktree's `build/`. A proof workspace of your own in WSL (about 8 GB each) goes as soon as you are done with it, its Bazel output too.
 - `tools-index.md` lists every tool in one line each; each script's header has its usage (`--help` prints it). After adding or
   changing a tool run `bash tools/tools-index.sh`.
 
@@ -69,6 +72,7 @@ things up in its docs instead of guessing.
 | **Before a branch is merged** | `bash tools/check-all.sh --branch [STEP ...]` | 3 min (7 beside much other work), and the steps named |
 | What a change costs, in instructions (exact on a busy machine) | `bash tools/count.sh`, after the builds its header names | 1 min |
 | After a larger merge: steps and work on `master`, queued | `bash tools/after-merge.sh STEP ...`; `after-merge.sh results` | in the background |
+| Clear away what finished work left on the disk (without `--do` it only says what) | `node tools/tidy.mjs --here --do` in your worktree; the nightly run does the rest | 15 s |
 | The whole check matrix, once a day on `master` | `bash tools/check-daily.sh` | 19 min beside other work |
 
 - Never open a visible window: every tool above runs hidden or offscreen.
