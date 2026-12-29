@@ -464,21 +464,20 @@ fn on_concrete(c: &mut Check) {
         (Some(grown), Some(s)) => (grown, s),
         _ => return c.line(false, "there are trees of three sizes and a public building of concrete"),
     };
-    let (mut least, mut holes, mut struck) = (100, 0, 0);
+    let (mut pieces, mut holes, mut struck) = (0, 0, 0);
     for size in 0..3 {
         mend(&mut g);
-        let solid = columns(&g, (s.lcx, s.lcy));
-        if solid.is_empty() || onto(&mut g, &s, &grown[size]).is_none() {
-            return c.line(false, "the building of concrete has walls, and there is room for a tree before it");
+        if onto(&mut g, &s, &grown[size]).is_none() {
+            return c.line(false, "there is room for a tree before the building of concrete");
         }
         let _ = settle(&mut g, &s);
         // (that it does lie on the building)
         let on = |l: &logs::Log| (0..60).map(|n| l.point(l.low() + (l.top() - l.low()) * n as f64 / 60.0)).any(|p| worldlib::housechange::over(&s, p[0], p[1], 0.0) && p[2] > s.top() - 10.0);
         struck += g.world.logs.list.iter().any(|l| on(l)) as u32;
-        least = least.min(solid.iter().filter(|q| g.world.wall_met([q.p.0, q.p.1, q.z], [q.q.0, q.q.1, q.z], true).map_or(false, |m| !g.world.wall_gone(&m))).count() * 100 / solid.len());
+        pieces += pieces_of(&g, &s);
         holes += holes_of(&g, &s).len();
     }
-    c.line(struck == 3 && least >= 99 && holes == 0, &format!("concrete keeps its walls and its roof under each of {} trees that lie on it ({} of a hundred places at the least, {} holes)", struck, least, holes));
+    c.line(struck == 3 && pieces == 0 && holes == 0, &format!("concrete keeps its walls and its roof under each of {} trees that lie on it ({} pieces out, {} holes)", struck, pieces, holes));
 }
 
 // A tree comes down on a house (docs/design/destruction.md, "A house takes the blow").
