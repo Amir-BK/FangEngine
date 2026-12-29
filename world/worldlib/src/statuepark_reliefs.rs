@@ -17,12 +17,16 @@ use crate::statuepark_poses::{v as at, Rig, Spec};
 use crate::statues::Cast;
 
 // Each point of a relief lies up to 0.3 units off its depth, by a seed. Pressed so flat, two layers of the clothes can still share a plane and
-// flicker; `planecheck outsides list` names the place. Then the figure there (at so many units along its wall) gets another seed here.
+// flicker; `planecheck outsides list` names the place. Then the figure there gets another seed: those of the long wall, by how many units along it they stand, here; those of the ruined walls, their Set's `seed`.
 const GRAINS: [(u32, u32); 17] = [
     (55, 1094), (79, 336), (99, 1565), (123, 940), (280, 953), (301, 1558), (422, 1038), (446, 1191), (471, 578),
     (495, 968), (628, 1592), (652, 509), (816, 237), (835, 1435), (859, 1834), (1218, 266), (1242, 1055),
 ];
 const PROUD: f32 = 20.0; // the most a relief stands out of its wall, units; its wall stops people as far out
+
+fn grain(s: f64) -> u32 {
+    GRAINS.iter().find(|g| g.0 == s as u32).map_or(503, |g| g.1)
+}
 
 // ---------------------------------------------------------------- the relief
 
@@ -42,12 +46,13 @@ struct Set {
     flat: f32,
     off: f32,
     foot: f64, // under this height and the 30 over it the carving runs out into the wall (0: it does not)
-    pressed: bool, // what lies behind the wall's face is pressed flat before it and not left out: no arm or leg ends in the stone
+    pressed: bool, // what lies behind the wall's face is pressed flat before it and not left out: no arm or leg ends in the stone; and the rims go back to it
+    seed: u32, // of the points' small steps in depth (GRAINS)
     grain: f64, // points closer together than this, units, are made one (0: none): fewer faces where there are many figures
 }
 
 fn set(s: f64, z: f64, k: f32) -> Set {
-    Set { s: s, z: z, k: k, flat: 0.45, off: 1.0, foot: 0.0, pressed: true, grain: 0.0 }
+    Set { s: s, z: z, k: k, flat: 0.45, off: 1.0, foot: 0.0, pressed: true, seed: 503, grain: 0.0 }
 }
 
 fn casting(col: Color) -> Cast {
@@ -58,7 +63,6 @@ fn casting(col: Color) -> Cast {
 // over the wall's broken edge is left out (or, behind the face, pressed flat before it).
 fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
     let mut spot: Vec<[f64; 3]> = Vec::new(); // along, height, out
-    let seed = GRAINS.iter().find(|g| g.0 == to.s as u32).map_or(503, |g| g.1);
     let mut over: Vec<bool> = Vec::new();
     for (n, q) in b.positions.iter().enumerate() {
         let s = to.s + (q.x * 100.0 * to.k) as f64;
@@ -73,7 +77,7 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
             d = 0.8 + 7.2 * exp2((d - 8.0) / 5.0);
         }
         // (what was put on later lies a hair further out: pressed flat, the layers of the clothes would else share a plane)
-        let mut d = d.max(-wall.back) + 3.1 * n as f32 / b.positions.len() as f32 + 0.3 * jit(seed, n as u32) as f32;
+        let mut d = d.max(-wall.back) + 3.1 * n as f32 / b.positions.len() as f32 + 0.3 * jit(to.seed, n as u32) as f32;
         if to.foot > 0.0 {
             d *= ((h - to.foot) / 30.0).max(0.0).min(1.0) as f32;
         }
@@ -84,6 +88,8 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
     let one = if to.grain > 0.0 { gather(&spot, to.grain, to.z + (140.0 * to.k) as f64) } else { (0..spot.len()).collect() };
     let mut ids = vec![u32::MAX; spot.len()];
     p.b.mat = MAT_CONCRETE;
+    let mut rim: Vec<(usize, usize, Color)> = Vec::new();
+    let mut laid: Vec<[usize; 3]> = Vec::new();
     // (of two faces that have come to have the same corners only one stays: they would flicker)
     let mut kept: Vec<Vec<(usize, usize)>> = vec![Vec::new(); spot.len()];
     for t in 0..b.indices.len() / 3 {
@@ -119,6 +125,43 @@ fn lay(p: &mut Patch, park: &Park, wall: &Wall, to: &Set, b: &Batch) {
         let mean = ((x[2] + y[2] + z[2]) / 3.0) as f32;
         let col = b.colors[t].scaled(0.86 + 0.2 * (mean / 14.0).max(0.0).min(1.0));
         p.b.add_tri(ids[i[0]], ids[i[1]], ids[i[2]], col);
+        if to.pressed {
+            laid.push(i);
+            for (u, w) in [(i[0], i[1]), (i[1], i[2]), (i[2], i[0])] {
+                rim.push((u, w, col));
+            }
+        }
+    }
+    // Where the faces end, a side goes back to the wall: along it one would else look behind the figure. (Not where just outside the edge
+    // there is another face as far out: that edge is inside the figure, and the sides of the clothes' layers would lie in one plane.)
+    let covered = |u: usize, w: usize| {
+        let (ds, dh) = (spot[w][0] - spot[u][0], spot[w][1] - spot[u][1]);
+        let long = (ds * ds + dh * dh).sqrt().max(0.01);
+        let q = [(spot[u][0] + spot[w][0]) * 0.5 + 0.7 * dh / long, (spot[u][1] + spot[w][1]) * 0.5 - 0.7 * ds / long];
+        let out = (spot[u][2] + spot[w][2]) * 0.5 - 3.5;
+        laid.iter().any(|t| {
+            let left = |a: usize, b: usize| (spot[b][0] - spot[a][0]) * (q[1] - spot[a][1]) - (spot[b][1] - spot[a][1]) * (q[0] - spot[a][0]) >= 0.0;
+            spot[t[0]][2].max(spot[t[1]][2]).max(spot[t[2]][2]) > out && left(t[0], t[1]) && left(t[1], t[2]) && left(t[2], t[0])
+        })
+    };
+    rim.sort_by_key(|e| (e.0, e.1));
+    rim.dedup_by_key(|e| (e.0, e.1));
+    let mut foot = vec![u32::MAX; spot.len()];
+    for &(u, w, col) in rim.iter() {
+        if spot[u][2].max(spot[w][2]) < 1.5 || rim.binary_search_by_key(&(w, u), |e| (e.0, e.1)).is_ok() || covered(u, w) {
+            continue;
+        }
+        for n in [u, w] {
+            if foot[n] == u32::MAX {
+                // (never quite straight back: soles and straight edges would share a plane)
+                let off = |k: u32| 0.7 * jit(to.seed ^ k, n as u32) as f64;
+                let q = (wall.at)(spot[n][0] + off(911), -0.5);
+                let at = v(p, park, q.0, q.1, spot[n][1] + off(733));
+                foot[n] = p.b.add_vertex(at);
+            }
+        }
+        p.b.add_tri(ids[w], ids[u], foot[u], col.scaled(0.9));
+        p.b.add_tri(ids[w], foot[u], foot[w], col.scaled(0.9));
     }
 }
 
@@ -313,7 +356,7 @@ const THICK: f64 = 48.0;
 const SKIN: f64 = 5.0; // the dressed stone stands so far before the brick
 
 // Where the top of a wall breaks (along, over the ground), and its windows (from, to along; sill, head over the ground at its middle).
-const UP_TOP: [[f64; 2]; 11] = [[0.0, 90.0], [45.0, 150.0], [95.0, 258.0], [190.0, 232.0], [262.0, 288.0], [340.0, 240.0], [395.0, 292.0], [468.0, 262.0], [545.0, 285.0], [640.0, 205.0], [700.0, 95.0]];
+const UP_TOP: [[f64; 2]; 11] = [[0.0, 90.0], [45.0, 150.0], [95.0, 262.0], [142.0, 318.0], [196.0, 296.0], [262.0, 250.0], [330.0, 262.0], [395.0, 292.0], [545.0, 285.0], [640.0, 205.0], [700.0, 95.0]];
 const UP_WINDOWS: [[f64; 4]; 2] = [[20.0, 0.0, 0.0, 0.0], [566.0, 622.0, 112.0, 196.0]];
 const HOLD_TOP: [[f64; 2]; 11] = [[0.0, 85.0], [60.0, 222.0], [128.0, 268.0], [205.0, 172.0], [250.0, 180.0], [300.0, 280.0], [395.0, 250.0], [470.0, 294.0], [545.0, 232.0], [620.0, 250.0], [700.0, 80.0]];
 const HOLD_WINDOWS: [[f64; 4]; 2] = [[52.0, 108.0, 108.0, 186.0], [20.0, 0.0, 0.0, 0.0]];
@@ -550,10 +593,10 @@ fn falling() -> Stone {
     stone(spec, 0.0, 0.0, 0.0, 1.0, BARE_HEAD | BELT, 0.0)
 }
 
-// About to throw: the right arm drawn back with the grenade, the left pointing where it is to go.
+// About to throw: the right arm drawn back with the grenade, the left bent before him.
 fn throwing() -> Stone {
     let mut spec = thrower(0.0).rig.spec;
-    spec.arms[0] = open([26.0, 116.0, 44.0], [16.0, 128.0, 66.0], [0.0, 0.25, 1.0], [0.6, 0.8, 0.0], 0.3);
+    spec.arms[0] = open([38.0, 98.0, 18.0], [12.0, 113.0, 46.0], [-0.3, 0.3, 1.0], [0.6, 0.6, 0.4], 1.4);
     let mut m = stone(spec, 0.0, 0.0, 0.0, 1.0, HELMET | BELT | STRAPS, 0.0);
     m.holds = GRENADE;
     m
@@ -639,10 +682,11 @@ pub fn ruins(p: &mut Patch, park: &Park) {
             // one falls at the foot of the stair, a thrower, two who charge ahead, one who pulls another up
             // (both stand well out: what they fling back would else be inside the wall)
             let mut f = feet(105.0, -4.0, 1.3);
-            (f.off, f.flat) = (15.0, 0.3);
+            (f.off, f.flat) = (6.0, 0.3);
             carved(p, park, &wall, &f, &on_wall(falling(), 1.15), col);
             let mut t = feet(225.0, -2.0, 1.3);
-            (t.off, t.flat) = (9.0, 0.31);
+            (t.off, t.flat) = (5.0, 0.31);
+            t.seed = 844;
             carved(p, park, &wall, &t, &on_wall(throwing(), 1.05), col);
             carved(p, park, &wall, &feet(345.0, 4.0, 1.38), &on_wall(charger(), 1.2), col);
             carved(p, park, &wall, &feet(465.0, 2.0, 1.18), &on_wall(pulled(), 1.25), col.scaled(0.95));
@@ -660,7 +704,7 @@ pub fn ruins(p: &mut Patch, park: &Park) {
             let level = ground(135.0);
             ledge(p, park, &wall, 126.0, 224.0, level);
             let mut f = set(176.0, level, 1.2);
-            (f.off, f.flat) = (17.0, 0.34);
+            (f.off, f.flat) = (6.0, 0.34);
             carved(p, park, &wall, &f, &on_wall(firing(), -1.5), col);
             // (the two stand as they stood on their plinth)
             let (np, mp) = (nurse.rig.pos, man.rig.pos);
@@ -821,6 +865,7 @@ pub fn banner(p: &mut Patch, park: &Park) {
             to.off = if i % 2 == 1 { 4.6 } else { 0.4 } + 0.5 * jit(72, n) as f32;
             to.grain = 2.2;
             to.pressed = false;
+            to.seed = grain(here);
             let mut m = walker(n);
             if m.holds == POLE {
                 // up to the banner's hem
@@ -851,6 +896,7 @@ fn behind_walker(p: &mut Patch, park: &Park, wall: &Wall, s: f64, z: f64, k: f32
     to.off = 3.0;
     to.grain = 3.1;
     to.pressed = false;
+    to.seed = grain(s);
     carved(p, park, wall, &to, &m, col);
 }
 

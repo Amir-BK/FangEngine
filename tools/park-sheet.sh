@@ -1,12 +1,13 @@
 #!/bin/bash
-# Pictures of the park before the sword memorial (docs/design/landmarks.md), on one sheet to look at: 21 views, or those one asks for.
+# Pictures of the park before the sword memorial (docs/design/landmarks.md), on one sheet to look at: 47 views, or those one asks for.
 # Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/park-sheet.sh NAME [PATTERN]     25 s
-#   PATTERN: only views whose name has it (a grep -E pattern, e.g. 'pair|lamp'; r14 to r18 are the places of those reports).
+#   PATTERN: only views whose name has it (a grep -E pattern, e.g. 'pair|lamp'; r14 to r18 are the places of those reports, w- and x- the carved walls,
+#   k- the same along them, where one sees whether a relief has sides).
 #   Writes build/shots/rooms-NAME.png and the single pictures build/shots/rm-NAME-VIEW.png. BIN, GAME, LIGHTS, HOLD, JOBS, SIZE: tools/room-sheet.sh.
 #   A view is a line below: its name, then where the camera is and what it looks at, each as a o z of the park's own frame on the default island:
 #   a from the statue down to the gate, o to its left, z over the sea (the terraces lie at 1150 900 650 526 426, the statue's square at 1400).
 #   VIEW="NAME a o z a o z" adds one of your own.
-[ "$1" = "--help" ] || [ $# -lt 1 ] && { sed -n '2,9p' "$0"; exit 0; }
+[ "$1" = "--help" ] || [ $# -lt 1 ] && { sed -n '2,10p' "$0"; exit 0; }
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p build
 { cat <<'V'
@@ -31,6 +32,32 @@ flight 6950 -200 600  6440 60 640
 gate 9250 0 520  8925 340 560
 banner 4200 -250 1000  4400 -620 1000
 over 5900 1500 1500  4700 0 900
+w-up 5700 110 870 5720 372 900
+w-up1 5920 140 820 5930 372 810
+w-up3 5500 100 990 5500 372 1000
+w-up4 5750 250 900 5700 372 870
+w-hold 5700 -110 870 5720 -372 900
+w-hold1 5520 -140 990 5520 -372 960
+w-hold2 5740 -130 900 5750 -372 880
+w-heads 5920 -180 800 5940 -360 770
+w-ban1 4000 -390 990 4000 -630 1000
+w-ban2 4500 -390 990 4500 -650 1000
+w-ban3 4980 -390 990 4980 -610 1000
+w-gate2 8600 -370 560 8880 -370 570
+x-fire2 5480 -20 960 5500 -360 960
+x-thr 5830 120 830 5850 360 830
+x-hold-stair 5850 60 1000 5650 -372 900
+x-up-stair 5850 -60 1000 5650 372 900
+x-ban15 4470 -20 1010 4470 -630 1010
+k-fire 5400 -290 920 5540 -350 900
+k-fire2 5640 -300 880 5530 -350 910
+k-fall 6080 270 760 5950 350 760
+k-throw 5930 280 800 5830 350 790
+k-pull 5400 280 930 5500 350 920
+k-man 5780 -290 830 5690 -350 850
+k-ban 4120 -500 960 4250 -590 950
+k-ban2 4700 -480 960 4560 -590 950
+k-far 6900 700 900 5700 0 850
 V
 [ -z "$VIEW" ] || echo "$VIEW"; } > build/park-frame.txt
 python - > build/park-views.txt <<'P'
