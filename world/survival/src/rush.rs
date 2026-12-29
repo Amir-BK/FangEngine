@@ -270,8 +270,8 @@ impl Kit {
 
     // ---- what it all makes ---------------------------------------------------------------------------------------------------------------------------
 
-    pub fn held(&self) -> &'static Gun {
-        &GUNS[self.gun]
+    pub fn held(&self) -> Gun {
+        GUNS[self.gun]
     }
 
     pub fn damage(&self) -> f64 {
