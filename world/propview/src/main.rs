@@ -577,10 +577,14 @@ fn solids() {
         }
     }
     let mut list: Vec<String> = Vec::new();
-    for (cx, cy) in spots {
+    let (mut tris, mut chunks) = (0, 0);
+    let most: usize = std::env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(spots.len());
+    for (cx, cy) in spots.into_iter().take(most) {
         g.world.stream(cx, cy, 1, 0);
         for k in 0..9 {
             if let Some(i) = g.world.get(cx + k % 3 - 1, cy + k / 3 - 1) {
+                tris += g.world.slots[i].tris as usize;
+                chunks += 1;
                 for o in g.world.slots[i].obs.iter() {
                     list.push(format!("kind {} at {:.3} {:.3} along {:.4} {:.4} half {:.3} {:.3} from {:.3} to {:.3} over {} prop {}", o.kind, o.x, o.y, o.ux, o.uy, o.hu, o.hv, o.z0, o.top, o.rooftop, o.prop));
                 }
@@ -589,6 +593,7 @@ fn solids() {
     }
     list.sort();
     list.dedup();
+    eprintln!("{} triangles in {} chunks", tris, chunks);
     for q in list.iter() {
         println!("{}", q);
     }
@@ -596,6 +601,18 @@ fn solids() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 3 && args[1] == "near" {
+        near(args[2].parse().unwrap_or(0.0), args[3].parse().unwrap_or(0.0));
+        return;
+    }
+    if args.len() > 1 && args[1] == "solids" {
+        solids();
+        return;
+    }
+    if args.len() > 1 && args[1] == "where" {
+        places();
+        return;
+    }
     let mut pal = Pal::new();
     pal.dress(true);
     let mut book = Book { all: Vec::new() };
@@ -613,18 +630,6 @@ fn main() {
     plants(&mut book, &pal);
     pieces(&mut book);
     things(&mut book);
-    if args.len() > 3 && args[1] == "near" {
-        near(args[2].parse().unwrap_or(0.0), args[3].parse().unwrap_or(0.0));
-        return;
-    }
-    if args.len() > 1 && args[1] == "solids" {
-        solids();
-        return;
-    }
-    if args.len() > 1 && args[1] == "where" {
-        places();
-        return;
-    }
     if args.len() < 3 || args[1] != "export" {
         for s in book.all.iter() {
             println!("{:5} {:24} {}", s.tris.len(), s.group, s.id);

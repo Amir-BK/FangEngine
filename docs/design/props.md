@@ -39,10 +39,13 @@ the plain one is as it was.
 | `oldyard.rs` | Benches, lamps, poles, letter boxes, dustbins, hydrants, fences, tables, washing |
 | `oldport.rs` | Lift truck, pallet, crates, drums, rope, bollards, mooring posts, suitcases, fish boxes, hand cart |
 | `oldwear.rs` | Clothes, packs and hats as they lie about. Each stays in the room its first shape took, by which the loot is laid. The inventory's pictures show packs and hats in the figure's colours (`invpics.rs`, `dyed`) |
-| `yardlife.rs` | New: scarecrow, bean poles, watering can, bricks round flower beds, tools against a shed, washing basket, chess, tea things, newspaper, pail, loudspeakers, high voltage plate. `beside` places them by the numbers of the prop they stand with |
+| `yardlife.rs` | New: scarecrow, bean poles, watering can, bricks round flower beds, tools against a shed, washing basket, chess, tea things, newspaper, pail, loudspeakers on street lamps (and on power poles, which with the high voltage plates stand only in the grid towns). `beside` places them by the numbers of the prop they stand with |
 | `oldfurniture.rs` | The television |
 
 **What stops one has not changed.** `propview solids` prints every obstacle of the port, the landings, the fishermen's place and five pieces of towns; run it on two commits and `diff` them. It found
 the mooring posts without theirs once. So client and server of different builds agree, and the world's stamp stays.
+
+**What it costs** (`propview solids` says how many triangles; counted with `tools/count-work.py`): over 225 chunks of the port, landings and towns 60 % more triangles in the meshes (400,000 for 250,000) and
+1.7 % more work to build them. A field of wheat one stands in adds about 50,000 triangles of plants. `tools/count.sh` sees none of this: it plays the plain world.
 
 **Known limits.** A garden bush is only its leaves and is gone beyond 85 m; the crops' plants go at 114 m and leave the low body. One walks through the new things.
