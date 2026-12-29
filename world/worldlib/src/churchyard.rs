@@ -64,7 +64,7 @@ pub fn graves(s: &HouseSpec) -> Vec<Grave> {
         y += 44.0;
     }
     let mut x = 26.0;
-    while x < 260.0 {
+    while x < 240.0 {
         add(&mut out, x, -44.0, true);
         x += 46.0;
     }

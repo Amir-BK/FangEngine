@@ -437,13 +437,16 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     b.mat = MAT_PLASTER | MAT_INDOOR;
     for q in church::tower_walls(s) {
         if q.z0 < eaves {
-            cube(b, fr, Block::new(q.a0, q.a1, q.f0, q.f1, q.z0, q.z1.min(eaves)), plaster);
+            // (the wall under the loft's doorway stops at the underside of the boards, or their tops would lie in one plane)
+            let top = if (q.z1 - loft).abs() < 0.5 { loft - 5.0 } else { q.z1.min(eaves) };
+            cube(b, fr, Block::new(q.a0, q.a1, q.f0, q.f1, q.z0, top), plaster);
         }
     }
-    // the choir's step, and the runner that leads up to it from the door
+    // the choir's step (sunk into the floor and the walls), and the runner that leads up to it from the door
     b.mat = MAT_CONCRETE | MAT_INDOOR;
-    cube(b, fr, wharf::block(s, OUTER_T, church::SACRISTY_X - 3.0, OUTER_T, church::SACRISTY_Y + 3.0, floor, floor + 8.0), stone);
-    cube(b, fr, wharf::block(s, OUTER_T, s.w - OUTER_T, church::SACRISTY_Y + 3.0, cy, floor, floor + 8.0), stone);
+    let wall = OUTER_T - 1.0;
+    cube(b, fr, wharf::block(s, wall, church::SACRISTY_X - 1.0, wall, church::SACRISTY_Y + 2.0, floor - 1.0, floor + 8.0), stone);
+    cube(b, fr, wharf::block(s, wall, s.w - wall, church::SACRISTY_Y + 2.0, cy, floor - 1.0, floor + 8.0), stone);
     b.mat = MAT_PLAIN | MAT_INDOOR;
     let mid = (TOWER_X0 + TOWER_X1) * 0.5;
     let porch = s.d - TOWER_DEEP;
@@ -451,7 +454,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     // the loft: boards on joists, and two posts under its edge
     let edge = church::loft_edge(s);
     b.mat = MAT_WOOD | MAT_INDOOR;
-    cube(b, fr, wharf::block(s, OUTER_T, s.w - OUTER_T, edge, s.d - OUTER_T, loft - 5.0, loft), wood);
+    cube(b, fr, wharf::block(s, OUTER_T, s.w - OUTER_T, edge, s.d - OUTER_T + 1.0, loft - 5.0, loft), wood);
     cube(b, fr, wharf::block(s, OUTER_T, s.w - OUTER_T, edge, edge + 8.0, loft - 13.0, loft - 5.0), wood.scaled(0.8));
     let mut x = 40.0;
     while x < s.w - 30.0 {
@@ -616,9 +619,9 @@ fn fitting(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, it: Fitting) {
             box_of(b, a0.min(a1), a0.max(a1), fm - 2.0, fm + 6.0, z + 24.0, z + 29.0, two[1]);
         }
         if left {
-            box_of(b, am - 8.0, am - 4.0, fm + 4.0, fm + 7.0, z + 24.5, z + 28.0, skin[0]);
+            box_of(b, am - 7.6, am - 4.4, fm + 4.0, fm + 7.0, z + 24.5, z + 28.0, skin[0]);
             // a staff with a cross at its head
-            box_of(b, am - 8.5, am - 6.5, fm + 4.0, fm + 6.0, z, z + 50.0, pal.hex(GILT));
+            box_of(b, am - 8.5, am - 6.5, fm + 4.5, fm + 6.5, z, z + 50.0, pal.hex(GILT));
             box_of(b, am - 12.0, am - 3.0, fm + 4.2, fm + 5.8, z + 43.0, z + 45.0, pal.hex(GILT));
         } else {
             // the hands folded, fingers up
