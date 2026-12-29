@@ -1,8 +1,9 @@
 // statuepark_props - what stands and lies in the park (statuepark.rs, statuepark_hall.rs), made to be looked at from a metre: closed
 // solids whose corners are shared, so that nothing is open from behind or from below and a round post costs little.
+// Cut stone is MAT_CONCRETE here: MAT_ROCK has the moss and the pits of a boulder.
 
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::{MAT_ENAMEL, MAT_ROCK, MAT_WOOD};
+use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::places::Park;
@@ -313,7 +314,7 @@ pub fn pylon(p: &mut Patch, park: &Park, a: f64, da: f64, lo: f64, hi: f64, z: f
     let top = pal.hex(0x6b5f59);
     let here = Here::new(p, park, a, mid, z, [1.0, 0.0], [0.0, 1.0]);
     let b = &mut *p.b;
-    b.mat = MAT_ROCK;
+    b.mat = MAT_CONCRETE;
     here.cuboid(b, 2.0 - da, da - 2.0, 2.0 - half, half - 2.0, 20.0, 248.0, joint);
     // the blocks: each face's own u along it, out its outward side
     let (bottom, course) = (26.0, 43.8);
@@ -372,7 +373,7 @@ pub fn stone(p: &mut Patch, park: &Park, from: [f64; 2], to: [f64; 2], out0: [f6
     }
     let end = |q: [f64; 2], out: [f64; 2]| outline.iter().map(|c| v(p, park, q[0] + out[0] * c.0, q[1] + out[1] * c.0, z + c.1)).collect::<Vec<Vec3>>();
     let rings = vec![end(from, out0), end(to, out1)];
-    p.b.mat = MAT_ROCK;
+    p.b.mat = MAT_CONCRETE;
     loft(p.b, &rings, true, col);
 }
 
@@ -384,7 +385,7 @@ pub fn nozzle(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64) {
     let pal = p.pal;
     let here = Here::new(p, park, a, o, z, [1.0, 0.0], [0.0, 1.0]);
     let b = &mut *p.b;
-    b.mat = MAT_ROCK;
+    b.mat = MAT_CONCRETE;
     here.lathe(b, 0.0, 0.0, &[(13.0, 0.0), (13.0, 12.0), (10.0, 15.0), (6.0, 17.0)], 8, pal.hex(0x8f897b));
     b.mat = MAT_ENAMEL;
     here.lathe(b, 0.0, 0.0, &[(3.2, 16.0), (2.6, 24.0), (4.2, 25.0), (4.6, 28.0), (2.8, 28.5), (2.2, 26.0)], 7, pal.hex(0x5e6a50));

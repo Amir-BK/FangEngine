@@ -269,7 +269,7 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
     let detail = p.detail;
     round_stop(p, park, HALL_A, 0.0, PLINTH + 2.0, z - 6.0, z + 180.0);
     let b = &mut *p.b;
-    b.mat = MAT_ROCK;
+    b.mat = MAT_CONCRETE;
     if !detail {
         here.lathe(b, 0.0, 0.0, &[(48.0, -4.0), (46.0, 46.0)], 8, granite);
         b.mat = MAT_CONCRETE;
@@ -703,7 +703,7 @@ fn mound(p: &mut Patch, park: &Park) {
         if way {
             continue;
         }
-        p.b.mat = MAT_ROCK;
+        p.b.mat = MAT_CONCRETE;
         let (u, w) = (c(i, 1092.0), c(i + 1, 1092.0));
         wall(p, park, [u.0, u.1], [w.0, w.1], 12.0, z - 40.0, [z + 34.0, z + 34.0], stone, true);
         let a = c(i, 1092.0);
@@ -714,13 +714,18 @@ fn mound(p: &mut Patch, park: &Park) {
         if !close(p, park, a, 0.0, out + 100.0) {
             continue;
         }
-        let g = profile(park, a);
-        p.b.mat = MAT_ROCK;
+        p.b.mat = MAT_CONCRETE;
         for s in [-1.0f64, 1.0] {
             let n = 4;
             for i in 0..n {
                 let (u, w) = (345.0 + (out - 345.0) * (i as f64) / (n as f64), 345.0 + (out - 345.0) * ((i + 1) as f64) / (n as f64));
-                wall(p, park, [a, s * u], [a, s * w], 20.0, g - 230.0, [g + 36.0, g + 36.0], stone, true); // (down to the grass where the mound curves away)
+                // (each piece as high as the slope is there, which swells beside the stair)
+                let (x, y) = park.at.at(a, s * (u + w) * 0.5);
+                if !p.holds(x, y) {
+                    continue;
+                }
+                let g = if p.hn.is_some() { p.ground(x, y).max(profile(park, a) - 60.0) } else { profile(park, a) };
+                wall(p, park, [a, s * u], [a, s * w], 20.0, g - 230.0, [g + 36.0, g + 36.0], stone, true);
                 block(p, park, a - 24.0, a + 24.0, (s * u).min(s * w), (s * u).max(s * w), g + 36.5, g + 46.0, cope);
             }
         }

@@ -363,7 +363,7 @@ fn gate(p: &mut Patch, park: &Park) {
     let pale = pal.hex(0xbdb6a8);
     let z = park.terraces[4].z;
     for s in [-1.0f64, 1.0] {
-        p.b.mat = MAT_ROCK;
+        p.b.mat = MAT_CONCRETE;
         let (lo, hi) = ((s * 270.0).min(s * 470.0), (s * 270.0).max(s * 470.0));
         if p.detail {
             stop(p, park, KIND_STAND, GATE_A - 45.0, GATE_A + 45.0, lo, hi, z - 10.0, z + 245.0);
@@ -381,7 +381,7 @@ fn gate(p: &mut Patch, park: &Park) {
             }
         }
         // the low wall to the park's side
-        p.b.mat = MAT_ROCK;
+        p.b.mat = MAT_CONCRETE;
         let n = 7;
         for i in 0..n {
             let (u, w) = (482.0 + (1500.0 - 482.0) * (i as f64) / (n as f64), 482.0 + (1500.0 - 482.0) * ((i + 1) as f64) / (n as f64));
@@ -459,7 +459,7 @@ fn square(p: &mut Patch, park: &Park) {
             [a + r * q[0], r * q[1]]
         };
         if !p.detail {
-            p.b.mat = MAT_ROCK;
+            p.b.mat = MAT_CONCRETE;
             wall(p, park, at(i), at(i + 1), 14.0, z - 4.0, [z + 24.0, z + 24.0], stone, true);
             continue;
         }
@@ -616,7 +616,7 @@ fn pool(p: &mut Patch, park: &Park) {
         for s in [-1.0f64, 1.0] {
             let (o0, o1) = ((s * half).min(s * (half + 18.0)), (s * half).max(s * (half + 18.0)));
             if !p.detail {
-                p.b.mat = MAT_ROCK;
+                p.b.mat = MAT_CONCRETE;
                 solid(p, park, a0, a1, o0, o1, z - 4.0, z + 23.0, kerb);
                 continue;
             }
@@ -632,7 +632,7 @@ fn pool(p: &mut Patch, park: &Park) {
         for k in 0..2 {
             let (o0, o1) = (-(half + 18.0) + (half + 18.0) * (k as f64), (half + 18.0) * (k as f64));
             if !p.detail {
-                p.b.mat = MAT_ROCK;
+                p.b.mat = MAT_CONCRETE;
                 solid(p, park, a0, a1, o0, o1, z - 4.0, z + 23.0, kerb);
                 continue;
             }
