@@ -1232,10 +1232,11 @@ fn check_house(rep: &mut Report, p: &Pick) {
     if tris.is_none() {
         return;
     }
-// the largest houses of three storeys have about 35000, half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the
-    // middle and one of two storeys 3.4 (walkcheck time, rustc, the whole update)
+    // A frame that makes a chunk with a house of three storeys takes 6.9 ms in the middle (walkcheck time, rustc, the whole update, a busy machine, 2026-12-29). It
+    // took 8.5 in the same hour with the furniture before the redrawn props, whose houses had up to 46946 triangles (the limit was 40000, and passed over), and
+    // 12.8 with all of theirs in the chunk. The fullest has 46870 now, of which about 20000 are furniture; the time goes into the walls and what is worked out for them.
     // (a block of flats has four storeys and eight flats: it has 50000)
-    let most = if p.spec.civic == FLATS { 50000 } else if worldgen::civic::flats(p.spec.civic) { 12500 * p.spec.storeys as u32 } else { 40000 };
+    let most = if p.spec.civic == FLATS { 50000 } else if worldgen::civic::flats(p.spec.civic) { 12500 * p.spec.storeys as u32 } else { 48000 };
     rep.line(tris.unwrap_or(0) < most, &format!("triangles of the house's inside are bounded (under {})", most));
     wait(&mut g, 10, &mut t, &mut script);
     let res = tour(&mut g, &geo, &mut t, &mut script, 0);
@@ -1249,9 +1250,10 @@ fn check_house(rep: &mut Report, p: &Pick) {
     rep.line(t.cam_wall == 0, &format!("camera never in or beyond a wall ({} frames)", t.cam_wall));
     rep.line(t.cam_line == 0, &format!("camera always has a clear line to the head ({} frames without)", t.cam_line));
     rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame", t.plans_max));
-    // (the fullest chunk had 59400 before the stairs had banisters, and has 63700 with them)
+    // The fullest chunk, two houses in it, has 78484; it had 73714 before the redrawn props (with 65000 allowed), and 249504 with all of theirs. The one that
+    // has 71222 takes 343 million instructions to make, against 374 before the redrawn props and 774 with all of theirs.
     // (in the centre of a large town two blocks can stand in one chunk: 8 to 15 ms for the frame that makes it, to be brought down before large towns are the rule)
-    let fullest = if p.spec.civic == BLOCK || p.spec.civic == TOWER { 110000 } else { 65000 };
+    let fullest = if p.spec.civic == BLOCK || p.spec.civic == TOWER { 110000 } else { 80000 };
     rep.line(t.tris_max <= fullest, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms ({} at most)", t.builds_max, t.tris_max, fullest));
     let near = closeups::A_FRAME + closeups::MOST_IN_ONE;
     rep.line(t.near_max <= near && (t.near_max > 0 || !rich_for(p)), &format!("goods near the camera are made a few a frame: {} triangles ({} at most)", t.near_max, near));

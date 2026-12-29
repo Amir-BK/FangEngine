@@ -50,6 +50,7 @@ runs() {
   echo "rivers-isle rivercheck islecheck"
   for s in dead-signal ashfall mirelands; do echo "relief-$s reliefcheck settle $s 15"; echo "lakes-$s reliefcheck wet $s 12"; done
   echo "furnish furnishcheck 300 2 1"
+  echo "furnish-forms furnishcheck forms"
   echo "airbase airbasecheck dead-signal"
 }
 for p in survivalcheck walkcheck civiccheck aircheck editcheck; do [ -x build/$p-rustc ] || { echo "no build/$p-rustc: build first (without --no-build)" >&2; exit 2; }; done

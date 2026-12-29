@@ -328,7 +328,11 @@ fn piled(h: &Here, b: &mut Batch, pal: &Pal, c: &Cell, r: &mut Rolls, rough: boo
         let deep = c.deep() - r.between(0.8, 1.6);
         let paper = leaves(pal, r);
         if rough {
-            slab(&at, b, 0.1, long - UNDER_BOOK, 0.0, deep - IN_BOOK, 0.05, t - 0.05, from_afar(&q));
+            // (nothing at its lower end, as the book itself: that would be seen through it)
+            let (u1, w1, col) = (long - UNDER_BOOK, deep - IN_BOOK, from_afar(&q));
+            front(&at, b, 0.1, u1, w1, 0.05, t - 0.05, col);
+            side(&at, b, u1, 0.0, w1, 0.05, t - 0.05, 1.0, col.scaled(0.9));
+            lid(&at, b, 0.1, u1, 0.0, w1, t - 0.05, col.scaled(0.95));
         } else {
             book(&lying, b, t, deep, long, &q, paper);
         }
