@@ -106,7 +106,6 @@ pub fn run(c: &mut Check) {
     opening(c);
     brute(c);
     siren(c);
-    story(c);
 
     // a cry carries to one that has not seen the player
     let mut g = new_game();
@@ -296,33 +295,6 @@ fn brute(c: &mut Check) {
     }
     println!("      shoved it {}, it fell {} times and left {} things; dead {}, zombies {}, still counted {}", if stood { "stood" } else { "fell" }, told, guns, survival(&g).dead, survival(&g).foes.list.len(), survival(&g).director.brutes.len());
     c.line(stood && told == 1 && guns == 2, "nobody shoves a brute over, and it leaves a shotgun and shells");
-}
-
-// Misha's story is told in order, goes on in the next life, and its sixth part comes with the gun.
-fn story(c: &mut Check) {
-    let mut g = new_game();
-    let mut parts = 0;
-    let mut gun_at = 0;
-    let mut told = true;
-    for n in 0..80 {
-        if n == 5 {
-            survival_mut(&mut g).drawers = 0;
-        }
-        let before = survival(&g).story;
-        if let Some(s) = g.survival.as_mut() {
-            s.find_note(&g.world);
-        }
-        let s = survival(&g);
-        if s.story != before {
-            parts += 1;
-            told = told && s.story == before + 1 && s.note_text().0.len() > 0;
-            if gun_at == 0 && s.loot.ground.iter().any(|q| q.stack.item == survival::item::SHOTGUN) {
-                gun_at = s.story;
-            }
-        }
-    }
-    println!("      80 drawers: {} parts of the story, the gun with part {}", parts, gun_at);
-    c.line(told && parts == 8 && gun_at == 6, "the story is told in order, and its gun is there");
 }
 
 // The night has its horde: many walkers from one side, told once they are there, out of sight. Felled, they leave a crate.

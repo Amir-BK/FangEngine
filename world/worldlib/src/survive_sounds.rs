@@ -131,6 +131,8 @@ pub struct Once {
     next: u32,
     foot: bool, // which half of the cycle the player's feet are in
     since: f32, // the player's last step
+    was_air: bool,
+    was_vault: bool,
     beat: f32, // until the next beat of a heart near death
     swam: bool, // the player was swimming a frame ago
     strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
@@ -448,7 +450,7 @@ impl Survival {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), gripped: false, stunned: 0.0, fuses: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new(), bare: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, was_air: false, was_vault: false, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), gripped: false, stunned: 0.0, fuses: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new(), bare: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -1275,6 +1277,18 @@ impl Once {
             return;
         }
         let c = &game.ch;
+        let now_air = c.airborne();
+        let now_vault = c.vaulting();
+        if !self.was_air && now_air {
+            self.tread(game, "player", (c.x, c.y, c.z), 0.55, 5.0, c.wading);
+        } else if !self.was_vault && now_vault {
+            self.tread(game, "player", (c.x, c.y, c.z), 0.45, 5.0, false);
+            self.ring(game, "blow", "hit_blunt", (c.x, c.y, c.z + 30.0), 4.0, 0.30);
+        } else if (self.was_air || self.was_vault) && !now_air && !now_vault && !c.swimming {
+            self.tread(game, "player", (c.x, c.y, c.z), 0.85, 6.0, c.wading);
+        }
+        self.was_air = now_air;
+        self.was_vault = now_vault;
         if c.swimming {
             self.strokes(game);
             return;

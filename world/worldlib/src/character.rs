@@ -256,6 +256,7 @@ pub struct Character {
     pub(crate) hang: f32, // 0 as on foot .. 1 as drawn on a ladder
     pub(crate) rungs: Option<Hold>, // the one he is drawn on
     pub hair: HairSim, // procedural hair, brim, drawstrings, eyelids, brows
+    pub vault: crate::vault::VaultState, // jumping, obstacle/window vaulting, landing compression
     cloth: ClothSim,   // XPBD vertex cloth simulation (long coat hem)
     wind: [f32; 2],    // world wind (east, south) m/s for secondary motion
     hair_dt: f32,      // accumulated dt since last pose() step for hair/blink
@@ -283,7 +284,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), cloth: ClothSim::empty(), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), vault: crate::vault::VaultState::new(), cloth: ClothSim::empty(), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
     }
 
     pub fn set_wind(&mut self, wx: f32, wy: f32) {
@@ -434,6 +435,7 @@ impl Character {
         self.let_go();
         self.hang = 0.0;
         self.rungs = None;
+        self.clear_jump_vault();
         self.hair.reset();
         self.hair_dt = 0.0;
         self.hair_time = 0.0;
@@ -473,6 +475,7 @@ impl Character {
         self.drawn = 0.0;
         self.let_go();
         self.hang = 0.0;
+        self.clear_jump_vault();
         self.seated = Some(s);
         self.pose_cache.valid = false;
     }
@@ -554,6 +557,7 @@ impl Character {
         self.drawn = 0.0;
         self.let_go();
         self.hang = 0.0;
+        self.clear_jump_vault();
         self.riding = Some(r);
     }
 
@@ -946,6 +950,7 @@ impl Character {
     // Picks the clip for the current speed (with hysteresis), cross-fades to it when it changes, and advances the animation.
     pub fn animate(&mut self, dt: f32) {
         self.lie_advance(dt);
+        self.vault_advance(dt);
         self.hair_dt = (self.hair_dt + dt).min(0.1);
         self.hair_time += dt;
         if self.hair_time > 3600.0 {
@@ -1055,7 +1060,7 @@ impl Character {
         if self.prone > 0.0 {
             return self.crawl_stride();
         }
-        if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() || self.riding.is_some() {
+        if self.airborne() || self.vaulting() || self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() || self.riding.is_some() {
             return None;
         }
         if self.lively() && self.crouch > 0.5 {
@@ -1214,7 +1219,7 @@ impl Character {
             }
         }
         let lively = self.lively();
-        let can_cache = self.hang <= 0.0 && self.prone <= 0.0; // (a lying figure moves by itself: the breath, the gun, the slope)
+        let can_cache = self.hang <= 0.0 && self.prone <= 0.0 && !self.airborne() && !self.vaulting() && self.vault.land_t <= 0.0; // (a lying figure moves by itself: the breath, the gun, the slope)
         if can_cache
             && self.pose_cache.valid
             && !self.mats.is_empty()
@@ -1254,14 +1259,16 @@ impl Character {
                 self.hang_pose(&mut p);
             }
             self.skel.world(&p, &mut self.mats);
-        } else if self.arms.on || self.crouch > 0.0 || self.hang > 0.0 {
+        } else if self.arms.on || self.crouch > 0.0 || self.hang > 0.0 || self.airborne() || self.vaulting() || self.vault.land_t > 0.0 {
             let mut p = self.sidestep(&self.anim.pose); // the clip's pose unchanged when the legs are straight
             if self.crouch > 0.0 {
                 self.apply_stealth(&mut p);
             }
-            if self.arms.on {
+            if self.arms.on && !matches!(self.vault.active.map(|v| v.kind), Some(crate::vault::VaultKind::High)) {
                 reach::pose_arms(&self.skel, &mut p, &self.arms, [0.0; 2]);
             }
+            self.apply_land_compression(&mut p);
+            self.apply_jump_vault(&mut p);
             if self.hang > 0.0 {
                 self.hang_pose(&mut p);
             }
