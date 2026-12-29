@@ -14,6 +14,7 @@ use crate::deck::LIFT;
 use crate::landmarks::Patch;
 use crate::obstacle::{Obstacle, KIND_STAND};
 use crate::shapes::pt;
+use crate::solids::Here;
 use crate::town::{clip_chunk, road_poly, Frame};
 
 const STREET: f64 = 130.0; // half the harbour street
@@ -57,6 +58,12 @@ impl Kit<'_, '_> {
 
     pub fn v(&self, a: f64, o: f64, h: f64) -> Vec3 {
         self.fr.at(o, a, h)
+    }
+
+    // The frame of a thing of oldport.rs or oldyard.rs that stands at (a, o), its u along `a` and its w along `o`.
+    pub fn here(&self, a: f64, o: f64, h: f64) -> Here {
+        let origin = self.v(a, o, h);
+        Here { origin: origin, u: self.v(a + 1.0, o, h) - origin, w: self.v(a, o + 1.0, h) - origin, up: Vec3::new(0.0, 0.01, 0.0) }
     }
 
     pub fn mat(&mut self, m: u8) {
@@ -282,6 +289,14 @@ fn lamps(k: &mut Kit) {
         let z = k.ground(a);
         let arm: f64 = if o < 0.0 { 34.0 } else { -34.0 };
         k.mat(MAT_PLAIN);
+        if k.p.pal.rich && !k.p.far {
+            k.block(a - 4.0, a + 4.0, o - 4.0, o + 4.0, z, z + 180.0, false);
+            if k.has(a, o) {
+                let h = k.here(a, o, z).moved(0.0, 0.0, 0.0, if arm > 0.0 { 1.5707963 } else { -1.5707963 });
+                crate::oldyard::lamp(k.p.b, k.p.pal, &h, 180.0, 34.0, false);
+            }
+            continue;
+        }
         k.solid(a - 4.0, a + 4.0, o - 4.0, o + 4.0, z, z + 180.0, iron);
         k.thing(a - 2.5, a + 2.5, o.min(o + arm), o.max(o + arm), z + 176.0, z + 181.0, iron);
         k.thing(a - 7.0, a + 7.0, o + arm - 9.0, o + arm + 9.0, z + 170.0, z + 177.0, glass);

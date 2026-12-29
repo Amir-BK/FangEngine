@@ -16,6 +16,7 @@ use crate::deck::LIFT;
 use crate::landmarks::{Patch, FAR_FOOT};
 use crate::obstacle::{Obstacle, KIND_POLE, KIND_STAND};
 use crate::shapes::{link, prism, pt, quad_pts};
+use crate::solids::Here;
 use crate::town::{clip_chunk, Frame};
 
 const STEEL: u32 = 0x6f726e;
@@ -82,6 +83,12 @@ impl Yard<'_, '_> {
         t.z0 = z0;
         t.top = top;
         self.p.obs.push(t);
+    }
+
+    // The frame of a thing that stands at (a, o): its u along `a`, its w along `o`.
+    fn stand(&self, a: f64, o: f64, h: f64) -> Here {
+        let origin = self.fr.at(o, a, h);
+        Here { origin: origin, u: self.fr.at(o, a + 1.0, h) - origin, w: self.fr.at(o + 1.0, a, h) - origin, up: Vec3::new(0.0, 0.01, 0.0) }
     }
 
     // A round post on its own, from z0 to z1.
@@ -241,6 +248,15 @@ fn dolphin(y: &mut Yard, a: f64, o: f64, z: f64) {
 
 // A lamp that does not light.
 fn lamp(y: &mut Yard, a: f64, o: f64, z: f64, toward: f64) {
+    if y.p.pal.rich && !y.p.far {
+        if y.here(a, o) {
+            let w = y.q.at.at(a, o);
+            y.p.obs.push(Obstacle::circle(KIND_POLE, w.0, w.1, 5.0, z - 4.0, z + 170.0));
+            let h = y.stand(a, o, z).moved(0.0, 0.0, 0.0, 1.5707963 * toward);
+            crate::oldyard::lamp(y.p.b, y.p.pal, &h, 170.0, 34.0, false);
+        }
+        return;
+    }
     let dark = y.p.pal.hex(DARK);
     let (steel, _, _) = old_iron(y, z - 60.0);
     y.post(a, o, 5.0, z - 4.0, z + 170.0, steel);
@@ -282,19 +298,34 @@ pub fn add(p: &mut Patch, q: &Quay) {
     y.p.b.mat = MAT_CONCRETE;
     for a in [-420.0, -20.0, 380.0, 780.0, 1180.0] {
         for o in [-249.0, 253.0] {
-            if y.p.detail {
+            if y.p.detail && y.p.pal.rich {
+                if y.here(a, o) {
+                    let w = y.q.at.at(a, o);
+                    y.p.obs.push(Obstacle::circle(KIND_POLE, w.0, w.1, 6.0, z, z + 15.0));
+                    let h = y.stand(a, o, z);
+                    crate::oldport::bollard(y.p.b, y.p.pal, &h, if (a > 0.0) != mirrored { dark } else { rust });
+                }
+            } else if y.p.detail {
                 y.post(a, o, 6.0, z, z + 15.0, if (a > 0.0) != mirrored { dark } else { rust });
             }
         }
     }
     y.p.b.mat = MAT_WOOD;
     for a in [-60.0, 640.0] {
+        y.solid(a - 34.0, a + 34.0, 536.0, 554.0, z - 4.0, z + 34.0);
+        if y.p.pal.rich {
+            if y.here(a, 545.0) {
+                let h = y.stand(a, 545.0, z);
+                crate::oldyard::bench(y.p.b, y.p.pal, &h, 34.0, if mirrored { 1 } else { 0 }, a as i32);
+            }
+            continue;
+        }
+        y.p.b.mat = MAT_WOOD;
         y.cuboid(a - 34.0, a + 34.0, 536.0, 552.0, z + 14.0, z + 18.0, wood);
         y.cuboid(a - 34.0, a + 34.0, 550.0, 554.0, z + 22.0, z + 34.0, wood);
         for s in [-28.0, 28.0] {
             y.cuboid(a + s - 2.0, a + s + 2.0, 537.0, 551.0, z, z + 14.0, dark);
         }
-        y.solid(a - 34.0, a + 34.0, 536.0, 554.0, z - 4.0, z + 34.0);
     }
     if !y.p.detail {
         return;
