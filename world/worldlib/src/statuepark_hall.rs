@@ -152,8 +152,8 @@ fn shell(p: &mut Patch, park: &Park, z: f64) {
 
 // The names are cut into plates of bronze gone dull, on the flat of the wall between two piers: surnames out of the makers' heads, of
 // letters with few strokes (cyrillic.rs's numbers), and an initial.
-const STEMS: [[u8; 3]; 12] = [[6, 3, 14], [21, 22, 15], [18, 8, 24], [16, 3, 14], [13, 11, 21], [14, 22, 6], [15, 3, 21], [24, 3, 18], [27, 11, 14], [26, 3, 6], [7, 11, 16], [19, 22, 21]];
-const ENDS: [&[u8]; 5] = [&[11, 16], &[22, 16], &[11, 13], &[3, 13], &[11, 26]];
+const STEMS: [[u8; 3]; 12] = [[14, 3, 23], [21, 22, 15], [18, 8, 24], [16, 3, 14], [13, 11, 21], [14, 22, 6], [15, 3, 21], [24, 3, 18], [27, 11, 14], [26, 22, 23], [7, 11, 16], [19, 22, 21]];
+const ENDS: [[u8; 2]; 5] = [[11, 16], [22, 16], [11, 13], [3, 13], [11, 26]];
 const INITIALS: [u8; 9] = [3, 6, 11, 13, 16, 18, 21, 22, 24];
 const ROWS: u32 = 4;
 
@@ -237,7 +237,7 @@ fn plaque(p: &mut Patch, park: &Park, k: i32, z: f64) {
     for row in 0..ROWS {
         let n = (k as u32) * 41 + row * 7;
         let mut word: Vec<u8> = STEMS[((n * 5 + k as u32) % 12) as usize].to_vec();
-        word.extend_from_slice(ENDS[((n / 3 + row) % 5) as usize]);
+        word.extend_from_slice(&ENDS[((n / 3 + row) % 5) as usize]);
         word.push(0);
         word.push(INITIALS[((n * 2 + 1) % 9) as usize]);
         word.push(45);
@@ -267,7 +267,6 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
     }
     let pal = p.pal;
     let white = pal.hex(0xe4dfd0);
-    let joint = pal.hex(0xd3cdbd);
     let grey = pal.hex(0xb9b3a4);
     let iron = pal.hex(0x6f6a5a);
     let bronze = pal.hex(0x9a7a44);
@@ -349,7 +348,7 @@ fn hand(p: &mut Patch, park: &Park, z: f64) {
         let turn = if f == 3 { -8.0 } else { 0.0 };
         let path = [round_it(152.0 + turn, r + 1.0, h - 1.0), round_it(112.0 + turn, r + 3.6, h), round_it(82.0 + turn, r + 0.5, h + 0.3), round_it(48.0 + turn, r + 2.0, h + 0.6), round_it(14.0 + turn, r - 0.4, h + 0.8), round_it(-20.0 + turn, r + 1.2, h + 0.8), round_it(-48.0 + turn, r - 0.6, h + 0.6), round_it(-74.0 + turn, r - 1.6, h + 0.4)];
         let radius = [thick, thick * 1.18, thick * 0.92, thick * 1.06, thick * 0.86, thick * 0.94, thick * 0.82, thick * 0.4];
-        tube(b, &path, &radius, 7, if f % 2 == 0 { white } else { joint });
+        tube(b, &path, &radius, 7, white);
         // the nail
         let n = |deg: f32, out: f64, up: f64| round_it(deg + turn, out, h + 0.5 + up);
         let far = r + thick * 0.55;
@@ -576,6 +575,13 @@ fn gear(p: &mut Patch, park: &Park, a: f64, o: f64, g: f64) {
     let (x, y) = park.at.at(a, o);
     let (ox, oy) = (p.ox(), p.oy());
     let b = &mut *p.b;
+    // each thing is built large round its own middle and then drawn together
+    let shrink = |b: &mut Batch, from: usize, about: Vec3, by: f32| {
+        for i in from..b.positions.len() {
+            b.positions[i] = about + (b.positions[i] - about) * by;
+        }
+    };
+    let first = b.positions.len();
     b.mat = MAT_CLOTH;
     let roll = pal.hex(0x7c5a4a);
     let strap = pal.hex(0x37342c);
@@ -589,9 +595,11 @@ fn gear(p: &mut Patch, park: &Park, a: f64, o: f64, g: f64) {
     for w in [5.0, 24.0] {
         bar(b, &here, &[[64.0, w, 8.4], [64.0, w + 3.4, 8.4]], 9.1, 10, strap);
     }
+    shrink(b, first, here.at(64.0, 16.0, 0.0), 0.65);
     // the fire: ashes, three charred sticks, three stones and the pot on them
     b.mat = MAT_PLAIN;
     let (pu, pw) = (80.0, -34.0);
+    let first = b.positions.len();
     here.lathe(b, pu, pw, &[(15.0, -0.5), (12.0, 0.6), (5.0, 1.6)], 11, pal.hex(0x55534e));
     for (du, dw) in [(19.0, 6.0), (-15.0, 12.0), (-4.0, -18.0)] {
         bar(b, &here, &[[pu + du, pw + dw, 1.6], [pu - du * 0.15, pw - dw * 0.15, 3.0]], 1.5, 5, pal.hex(0x211d1a));
@@ -615,10 +623,12 @@ fn gear(p: &mut Patch, park: &Park, a: f64, o: f64, g: f64) {
     }
     loft(b, &rings, true, tin);
     bar(b, &here, &[[pu - 9.4, pw, 18.0], [pu - 7.0, pw, 25.0], [pu, pw, 28.0], [pu + 7.0, pw, 25.0], [pu + 9.4, pw, 18.0]], 0.6, 4, pal.hex(0x34352f));
+    shrink(b, first, here.at(pu, pw, 0.0), 0.65);
+    let first = b.positions.len();
     // the rucksack: a soft body, its flap, two pockets and the straps
     b.mat = MAT_CLOTH;
     let sack = pal.hex(0x5c5a3c);
-    let (su, sw) = (66.0, -66.0);
+    let (su, sw) = (66.0, -62.0);
     let soft = |u: f64, w: f64, ru: f64, rw: f64, h: f64| {
         let (cu, cw) = (ru * 0.55, rw * 0.55);
         vec![here.at(u - cu, w - rw, h), here.at(u + cu, w - rw, h), here.at(u + ru, w - cw, h), here.at(u + ru, w + cw, h), here.at(u + cu, w + rw, h), here.at(u - cu, w + rw, h), here.at(u - ru, w + cw, h), here.at(u - ru, w - cw, h)]
@@ -629,6 +639,7 @@ fn gear(p: &mut Patch, park: &Park, a: f64, o: f64, g: f64) {
         loft(b, &vec![soft(su, sw + s * 15.5, 6.5, 4.0, 3.0), soft(su, sw + s * 16.0, 7.5, 4.6, 9.0), soft(su, sw + s * 14.5, 5.5, 3.4, 18.0)], true, sack.scaled(0.86));
         bar(b, &here, &[[su + 9.0, sw + s * 5.5, 35.0], [su + 13.0, sw + s * 6.0, 26.0], [su + 13.6, sw + s * 6.5, 14.0], [su + 12.0, sw + s * 7.0, 5.0]], 1.3, 4, strap);
     }
+    shrink(b, first, here.at(su, sw, 0.0), 0.6);
     b.mat = MAT_PLAIN;
 }
 

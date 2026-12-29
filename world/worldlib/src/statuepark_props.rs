@@ -299,7 +299,8 @@ pub fn bench(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, s: f64, broken:
 // ---------------------------------------------------------------- the gate
 
 // A pylon of the gate, `da` to either side of a and from lo to hi across: ashlar in five courses with its joints sunk, a stepped foot
-// and a cornice that is closed from below. The faces along the axis stay flat where the picture hangs (statuepark.rs).
+// and a cornice that is closed from below. No block stands further than `da` out, so what hangs before the faces along the axis
+// (statuepark.rs) clears them.
 pub fn pylon(p: &mut Patch, park: &Park, a: f64, da: f64, lo: f64, hi: f64, z: f64, seed: u32) {
     let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
     if !holds(p, park, a, mid) {
