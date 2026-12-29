@@ -16,19 +16,19 @@ OPT_HAT={'hat':'opt_hat','hattrim':'opt_hattrim','strap':'opt_strap'}
 OPT_VEST={'vest':'opt_vest','vesttrim':'opt_vesttrim','metal':'opt_metal'}
 OPT_HAIR={'hair':'opt_hair'}
 def glasses(F):
-    """cracked dark sunglasses/eyewear across the brow bridge (opt_glass)"""
+    """sleek dark sunglasses angled cleanly around the brow/cheek contour (opt_glass)"""
     at=lambda p:p*F.hs+HEAD
     for s in (1,-1):
-        q=[at(V3(s*x,y,z)) for x,y,z in ((1.0,9.9,10.9),(5.8,9.6,9.7),(5.6,12.2,9.9),(1.0,12.3,11.1))]
-        F.add('opt_glass',q,V3(s*.25,0,1),w_head,.95)
-        F.both('opt_glass',[at(V3(s*5.8,11.6,9.7)),at(V3(s*8.2,12.0,4.0)),at(V3(s*8.2,11.3,4.0)),at(V3(s*5.8,11.0,9.7))],V3(s,0,0),w_head,.9)
-    F.both('opt_glass',[at(V3(-1.1,11.8,11.1)),at(V3(1.1,11.8,11.1)),at(V3(1.1,11.2,11.1)),at(V3(-1.1,11.2,11.1))],V3(0,0,1),w_head,.9)
+        q=[at(V3(s*x,y,z)) for x,y,z in ((1.0,10.1,10.7),(5.9,9.9,9.1),(5.7,11.9,9.3),(1.0,12.0,10.9))]
+        F.add('opt_glass',q,V3(s*.32,0,1),w_head,.95)
+        F.both('opt_glass',[at(V3(s*5.8,11.5,9.2)),at(V3(s*8.1,11.9,3.8)),at(V3(s*8.1,11.4,3.8)),at(V3(s*5.8,11.0,9.2))],V3(s,0,0),w_head,.9)
+    F.both('opt_glass',[at(V3(-1.1,11.7,10.8)),at(V3(1.1,11.7,10.8)),at(V3(1.1,11.2,10.8)),at(V3(-1.1,11.2,10.8))],V3(0,0,1),w_head,.9)
 def bandana_mask(F):
-    """lower-face cloth bandana / dust mask across nose and chin (opt_face)"""
+    """folded lower-face bandana with crisp V-point at the chin (opt_face)"""
     at=lambda p:p*F.hs+HEAD
-    rows=[[(0,7.5,11.9),(3.8,7.2,10.9),(6.8,7.4,6.9),(8.2,8.4,1.2)],
-          [(0,3.6,11.7),(3.4,4.0,10.6),(6.2,4.8,6.6),(7.6,6.6,1.2)],
-          [(0,-1.8,10.5),(2.8,-0.8,9.6),(5.0,1.6,6.2),(6.4,4.6,1.6)]]
+    rows=[[(0,7.4,11.8),(3.8,7.2,10.8),(6.8,7.4,6.9),(8.2,8.4,1.2)],
+          [(0,3.4,11.6),(3.4,3.9,10.6),(6.2,4.8,6.6),(7.6,6.6,1.2)],
+          [(0,-1.8,10.4),(2.8,-0.5,9.6),(5.0,1.4,6.2),(6.4,4.8,1.6)]]
     for s in (1,-1):
         m=V3(s,1,1)
         for i in range(2):
@@ -58,10 +58,10 @@ def soil(F,seed,start=0,wounds=(),bib=0.,hands=0.,patch=.0,mud=1.,where=None):
     q_=np.random.RandomState(seed); run=(q_.uniform(5.5,10),q_.uniform(96,122),q_.uniform(-7,7))   # how wide it is at the throat, how far down it runs, where to
     def blood(p):
         x,y,z=p; v=0.
-        if bib and y<140: v=bib*(1-ss(.5,run[0]*ss(run[1]-14,136,y)+1.5,abs(x-run[2]*(140-y)/40+9*(noise(p,.11,seed)-.5)*(140-y)/30)))*ss(-1,4,z)*ss(run[1]-6,run[1]+8,y)*(1.35-.8*noise(p,.45,seed+4))
+        if bib and y<140: v=bib*(1-ss(.4,run[0]*0.72*ss(run[1]-14,136,y)+1.2,abs(x-run[2]*(140-y)/40+9*(noise(p,.11,seed)-.5)*(140-y)/30)))*ss(-1,4,z)*ss(run[1]-6,run[1]+8,y)*(1.25-.75*noise(p,.45,seed+4))
         if abs(x)>56 and y>120: v=max(v,hands*ss(58,80,abs(x))*(.45+.8*noise(p,.5,seed+1)))
-        for c,r in wounds: v=max(v,1.05*(1-ss(r*.35,r,np.linalg.norm(p-c)+3*(noise(p,.5,seed+2)-.5))))
-        return min(1,max(v,patch*ss(.74,.92,noise(p,.24,seed+3))))
+        for c,r in wounds: v=max(v,1.0*(1-ss(r*.30,r,np.linalg.norm(p-c)+2.6*(noise(p,.5,seed+2)-.5))))
+        return min(1,max(v,patch*0.45*ss(.74,.92,noise(p,.24,seed+3))))
     dirt=lambda p:min(1,.08+.7*ss(.5,.85,noise(p,.2,seed+5))+mud*.75*(1-ss(10,48,p[1])))
     for i in range(start,len(F.f)):
         m,t,q,w,bl,di=F.f[i]
@@ -134,27 +134,32 @@ def skull(base,jaw,hollow=1.):
     for n in 'u0 u1 u2 u3'.split(): mv(n,0,.1,-.55)
     for n in 'nb nt nw nc'.split(): mv(n,-.2,0,-.35)
     mv('tip',0,.2,-.8*k); mv('sept',0,.4,-.6*k)
-    for n,d in dict(lipb=3.0,lb=2.9,dent=3.0,chin=3.0,chinb=3.0,cs=2.9,cb=2.8,q2=1.8,jm=1.8,jmb=1.7,jawc=.5,jawb=.4).items(): mv(n,0,-d*jaw,-d*.33*jaw)
+    for n,d in dict(lipb=3.0,lb=2.9,dent=3.0,chin=3.0,chinb=3.0,cs=2.9,cb=2.8,q2=1.8,jm=1.8,jmb=1.7,jawc=.5,jawb=.4).items(): mv(n,0,-d*jaw*0.62,-d*.33*jaw*0.62)
     return V,[f for f in H.F if f[2] not in ('seam lipb lb lm','lm lb mc')]
 def face(F,base=H.V,jaw=1.,hollow=1.,gore=1.,blind=0):
     """the head; blind: the side whose eye is gone"""
     V,FF=skull(base,jaw,hollow); at=lambda p:p*F.hs+HEAD
     for (r,t,p,out),n in zip(H.polys(V,FF),[f[2] for f in FF]+['']*999):
-        if r in ('brow','eyelid'): continue
+        if r=='eyelid': continue
         for s in (1,-1):
-            m=V3(s,1,1); g=GORE.get(n,0)*gore*(1 if s>0 else .75); d=SINK.get(n,0)*.8; mat={'white':'white','iris':'white','pupil':'iris','lash':'dark','lip':'lip'}.get(r,'skin')
+            m=V3(s,1,1); g=GORE.get(n,0)*gore*(1 if s>0 else .75); d=SINK.get(n,0)*.8
+            mat={'white':'white','iris':'white','pupil':'iris','lash':'dark','lip':'lip','brow':'hair'}.get(r,'skin')
+            if r=='brow':
+                # furrowed scowl: lower inner brow ridge slightly
+                pp=[a*m+V3(0,-0.45 if a[0]<3.2 else -0.1,0) for a in p]
+                F.add(mat,[at(a) for a in pp],out*m,w_head,0.72,0.,d); continue
             if s==blind and mat in ('white','iris'): mat='dark'
             if s==blind and n in ('el1 l1 l2 el2','ei ns l1 el1','el2 l2 l3 eo','l1 ck l2','ck q1 q3','nc q1 ck l1'): g=.95
             F.add(mat,[at(a*m) for a in p],out*m,w_head,1,g,d)
     P=lambda n,s=1:np.array(V[n],float)*V3(s,1,1)
-    ring=[P('seam'),P('lm'),P('mc'),P('lb'),P('lipb'),P('lb',-1),P('mc',-1),P('lm',-1)]; back=V3(0,3.7-1.5*jaw,5.2)
+    ring=[P('seam'),P('lm'),P('mc'),P('lb'),P('lipb'),P('lb',-1),P('mc',-1),P('lm',-1)]; back=V3(0,3.7-1.1*jaw,5.2)
     for i in range(8): F.add('dark',[at(ring[i]),at(ring[(i+1)%8]),at(back)],V3(0,0,1.),w_head,1,.35)
-    z=base['seam'][2]-10.2; up=[(-2.1,3.75,8.9+z),(-1.3,3.75,9.65+z),(0,3.8,9.9+z),(1.3,3.75,9.65+z),(2.1,3.75,8.9+z)]
+    z=base['seam'][2]-10.2-0.35; up=[(-2.1,3.75,8.9+z),(-1.3,3.75,9.65+z),(0,3.8,9.9+z),(1.3,3.75,9.65+z),(2.1,3.75,8.9+z)]
     for i in range(4):
-        for y,h,zz in ((0,-.95-.12*(i%2),0),(-3.4*jaw-(1-jaw)*.6,.75+.15*((i+1)%2),-1.0*jaw)):
+        for y,h,zz in ((0,-.65-.08*(i%2),0),(-2.2*jaw-(1-jaw)*.5,.50+.10*((i+1)%2),-0.6*jaw)):
             if y<0 and (i==1 or jaw<.5): continue
-            a,b=[V3(*up[k])+V3(0,y+(.25 if y<0 else .1),zz) for k in (i,i+1)]; g=(b-a)*.05
-            F.add('white',[at(a+g),at(b-g),at(b-g+V3(0,h,-.1)),at(a+g+V3(0,h,-.1))],V3(0,0,1.),w_head,1,.0,.5)
+            a,b=[V3(*up[k])+V3(0,y+(.18 if y<0 else .06),zz) for k in (i,i+1)]; g=(b-a)*.07
+            F.add('white',[at(a+g),at(b-g),at(b-g+V3(0,h,-.1)),at(a+g+V3(0,h,-.1))],V3(0,0,1.),w_head,.72,.0,.68)
     return V
 ENDS=[((6.6,18.6,1.0),(8.9,10.4,4.6),1.5),((7.8,16.4,-1.6),(9.6,7.0,-1.0),1.7),((7.8,13.0,-4.6),(9.2,3.0,-4.6),1.8),((6.0,11.0,-8.0),(6.8,.6,-8.6),2.2),((2.2,11.0,-9.6),(2.6,-.6,-10.0),2.4),((-2.4,11.4,-9.6),(-3.0,.8,-10.2),2.4),((-6.0,11.0,-7.6),(-7.4,2.4,-7.8),2.2),((-7.8,14.6,-3.6),(-9.4,5.6,-3.4),1.8),((-7.2,17.6,.2),(-9.2,9.4,2.6),1.6),((-2.4,21.8,3.0),(-4.6,15.4,9.6),1.3),((2.0,22.6,2.2),(4.2,17.6,8.6),1.1),((-4.0,21.0,-5.0),(-5.6,16.4,-10.0),2.2),((3.4,21.4,-5.6),(3.6,15.6,-11.0),2.3)]
 LANK=[((5.0,20.6,4.8),(8.6,2.0,7.2),1.7),((7.4,17.0,3.4),(9.6,-8.0,5.4),1.9),((8.2,15.0,.2),(10.2,-12.5,2.2),2.3),((8.4,14.6,-3.4),(9.8,-9.5,-3.2),2.5),((7.2,14.6,-6.6),(8.4,-14.5,-7.4),2.7),((3.8,14.8,-9.4),(4.2,-12.0,-11.0),2.9),((-3.8,14.8,-9.4),(-3.6,-15.0,-10.6),2.9),((-7.2,14.6,-6.6),(-8.8,-10.0,-7.8),2.7),
