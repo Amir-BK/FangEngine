@@ -117,6 +117,13 @@ fn furniture(book: &mut Book, pal: &Pal) {
     for (kind, used, name, place) in uses {
         book.add("Furniture", &format!("furniture {}", name), name, place, &piece(kind, 0, 5, used, true));
     }
+    // (what stands on them differs from one to the next)
+    for n in 2..5u32 {
+        book.add("Furniture", &format!("furniture bookshelf {}", n), &format!("bookshelf {}", n), ROOMS, &piece(BOOKSHELF, n as usize, 77 + 5 * n, roomuse::HOME, true));
+    }
+    for (used, name, place) in [(roomuse::OFFICE, "shelf of files", "Offices"), (roomuse::SALES, "shop shelf", "Shops"), (roomuse::STORE, "store shelf", "Stores and warehouses"), (roomuse::PARTS, "shelf of parts", "Workshops, petrol station"), (roomuse::LAB, "laboratory shelf", "Laboratory")] {
+        book.add("Furniture", &format!("furniture {} 2", name), &format!("{} 2", name), place, &piece(BOOKSHELF, 0, 23, used, true));
+    }
 }
 
 // The things of the towns: kind, tint, length and width as the towns lay them.
@@ -149,6 +156,9 @@ fn towns(book: &mut Book, pal: &Pal) {
         ("Gardens", "garden shed", garden, prop(town::PROP_SHED, 0, 96.0, 74.0, 1)),
         ("Gardens", "water pump", garden, prop(town::PROP_PUMP, 0, 50.0, 50.0, 1)),
         ("Gardens", "well", garden, prop(town::PROP_WELL, 0, 98.0, 80.0, 1)),
+        ("Gardens", "well of concrete", garden, prop(town::PROP_WELL, 1, 98.0, 80.0, 1)),
+        ("Gardens", "garden shed 2", garden, prop(town::PROP_SHED, 1, 96.0, 74.0, 1)),
+        ("Gardens", "garden shed 3", garden, prop(town::PROP_SHED, 2, 96.0, 74.0, 1)),
         ("Fences", "picket fence>lath fence", garden, prop(town::PROP_PICKET, 0x80, 80.0, 4.0, 1)),
         ("Fences", "hedge", garden, prop(town::PROP_HEDGE, 0x80, 80.0, 18.0, 1)),
         ("Fences", "rail fence", farm, prop(town::PROP_RAIL, 0x80, 80.0, 4.0, 1)),

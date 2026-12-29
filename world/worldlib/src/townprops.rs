@@ -32,6 +32,7 @@ use crate::gfx::Pal;
 use crate::hedge;
 use crate::housewalk::HouseWalk;
 use crate::nightlights::{self, Lamp, LAMP_PORCH, LAMP_STREET};
+use crate::oldshed::{self, Front};
 use crate::oldyard;
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
 use crate::shapes::{prism, pt, quad_pts, tri_pts};
@@ -1856,21 +1857,28 @@ pub(crate) fn shed_wall(pal: &Pal, tint: u8) -> Color {
 }
 
 // `front`: with its door and window; `walls` false: only the roof and the gables (the rest is an open one's: sites.rs).
-fn draw_shed(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, front: bool, walls: bool) {
+// `dress`: near by in the richer look, what its front shows and how high its floor is over the ground (oldshed.rs).
+fn draw_shed(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, front: bool, walls: bool, dress: Option<(Front, f64)>) {
     let hu = p.len * 0.5;
     let hv = p.wid * 0.5;
     let wall = shed_wall(pal, p.tint);
-    let roof = pick(pal, [0x55585c, 0x6a4438, 0x49505a, 0x55585c], p.tint);
+    let roof = if pal.rich { oldshed::roof_colour(pal, p.tint) } else { pick(pal, [0x55585c, 0x6a4438, 0x49505a, 0x55585c], p.tint) };
+    let dress = if pal.rich { dress } else { None };
+    let under = if dress.is_some() { wall.scaled(0.5) } else { wall };
     let top = g + 68.0;
     let ridge = g + 94.0;
     b.mat = MAT_SIDING;
     if walls {
-        l.cuboid(b, -hu, hu, -hv, hv, g - 10.0, top, wall);
+        l.cuboid(b, -hu, hu, -hv, hv, g - 10.0, top, under);
     }
     let inside = l.at(0.0, 0.0, top);
     for e in 0..2 {
         let a = if e == 0 { -hu } else { hu };
-        tri_pts(b, l.at(a, -hv, top), l.at(a, hv, top), l.at(a, 0.0, ridge), inside, wall);
+        tri_pts(b, l.at(a, -hv, top), l.at(a, hv, top), l.at(a, 0.0, ridge), inside, under);
+    }
+    if let Some((what, floor)) = dress {
+        oldshed::dress(b, pal, &Here::new(l.x, l.y, g, l.ux, l.uy), hu, hv, 68.0, 94.0, floor, wall, p.tint, oldshed::key(p.x, p.y), what);
+        return;
     }
     b.mat = MAT_SHINGLE;
     for s in 0..2 {
@@ -1977,7 +1985,7 @@ fn draw_prop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: 
     } else if let Some(bed) = bed_of(l, p) {
         beds::body(b, pal, hn, &bed);
     } else if p.kind == PROP_SHED {
-        draw_shed(b, pal, l, p, g, true, true);
+        draw_shed(b, pal, l, p, g, true, true, Some((Front::Shut, sites::SHED_UP)));
     } else if p.kind == PROP_WASHING {
         draw_washing(b, pal, l, p, hn);
     } else {
@@ -2017,13 +2025,15 @@ fn open_shed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: 
     }
     let spec = sites::shed_spec(p.x, p.y, -p.uy, p.ux, p.len, p.wid, g, high, p.tint);
     let mut roomy = false;
+    let mut dress = (Front::Blank, sites::SHED_UP);
     if let Some(s) = &spec {
         roomy = sites::add_shed(b, pal, p.x - l.x, p.y - l.y, s, g, ground(-22.0, hv + 40.0), ask, open);
         if !roomy {
             moved.sheds.push(*s);
         }
+        dress = (if roomy { Front::Open } else if ask.ajar(s) && ask.doors.worked { Front::Ajar } else { Front::Shut }, high - g + sites::SHED_UP);
     }
-    draw_shed(b, pal, l, p, g, false, !roomy);
+    draw_shed(b, pal, l, p, g, false, !roomy, Some(dress));
     spec
 }
 
@@ -2079,7 +2089,7 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         }
         if !detail {
             if p.kind == PROP_SHED {
-                draw_shed(b, pal, &l, &p, g, false, true);
+                draw_shed(b, pal, &l, &p, g, false, true, None);
             } else if p.kind == PROP_YARD || p.kind == PROP_FURROW {
                 draw_strip(b, pal, hn, &l, &p, true);
             }

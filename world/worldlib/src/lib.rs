@@ -158,9 +158,12 @@ pub mod reuse; // worlds that share what they have worked out, for the check pro
 pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod oldbase; // an airfield's control tower and barracks in the richer look
 pub mod oldcivic; // the outside of the state's buildings in the richer look
+pub mod pumpgun; // the shotgun
 pub mod oldarms; // the arms that lie about, and what is fitted to them
 mod oldtrade;
 pub mod oldport; // the richer look: the lift truck, crates, drums, rope and bollards of a quay
+pub mod oldshed; // the richer look: a garden shed of boards, its roof, its door
+pub mod oldshelves; // the richer look: books, tins, files and what else stands on shelves
 pub mod yardlife; // the richer look: the small things people left in gardens, fields and streets
 pub mod oldyard; // the richer look: benches, lamps, poles, bins, fences, tables and washing of the towns
 pub mod oldwear; // clothes, packs and hats as they lie about

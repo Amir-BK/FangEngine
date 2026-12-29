@@ -7,19 +7,21 @@
 // underside near the floor. The pieces must cost no more triangles than the old ones (furnishview count).
 
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::{MAT_ENAMEL, MAT_GLASS, MAT_WOOD};
+use crate::mats::{MAT_CLOTH, MAT_ENAMEL, MAT_GLASS, MAT_WOOD};
 use fang::color::Color;
-use fang::math::{cos, sin, TWO_PI};
+use fang::math::{cos, sin, Vec3, TWO_PI};
 use worldgen::furnish::{
     Piece, ARMCHAIR, BASIN, BATH, BED, BOOKSHELF, CHAIR, COAT_STAND, COFFEE_TABLE, DESK, DRESSER, FLOOR_LAMP, FRIDGE, MIRROR, NIGHTSTAND, PICTURE, PLANT,
     RUG, SHOE_CABINET, SOFA, STOVE, TABLE, TABLE_LAMP, TOILET, TV, WARDROBE,
 };
 use worldgen::hash::mix;
 
-use crate::furniture::{boards, books, cab, fronts, shelves, Book, Cab, Front, Kit, Paints};
+use crate::furniture::{boards, cab, fronts, tv_side, Cab, Front, Kit, Paints, TV_STAND};
 use crate::gfx::Pal;
+use crate::oldshelves;
 use crate::roomuse;
 use crate::shapes::{quad_pts, tri_pts};
+use crate::solids::{loft, shell, tube, Here, TAU};
 
 // The faces of a block: which of them are drawn.
 const TOP: u32 = 1;
@@ -31,6 +33,12 @@ const RIGHT: u32 = 32;
 const SIDES: u32 = FRONT | BACK | LEFT | RIGHT;
 
 type At = (f64, f64, f64); // u, v, h
+
+// The piece's own u, v and h for the closed shapes of solids.rs.
+pub(crate) fn here(k: &Kit) -> Here {
+    let o = k.p(0.0, 0.0, 0.0);
+    Here { origin: o, u: k.p(1.0, 0.0, 0.0) - o, w: k.p(0.0, 1.0, 0.0) - o, up: k.p(0.0, 0.0, 1.0) - o }
+}
 
 // A quad (corners in cyclic order) that looks the way of `out`.
 fn quad(k: &Kit, b: &mut Batch, col: Color, c: [At; 4], out: At) {
@@ -137,7 +145,7 @@ fn disc(k: &Kit, b: &mut Batch, col: Color, u: f64, v: f64, r: f64, h: f64, sv: 
     }
 }
 
-fn hex(pal: &Pal, list: &[u32], at: u32) -> Color {
+pub(crate) fn hex(pal: &Pal, list: &[u32], at: u32) -> Color {
     pal.hex(list[(at as usize) % list.len()])
 }
 
@@ -185,9 +193,9 @@ pub(crate) fn mesh(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hol
         COAT_STAND => coat_stand(k, b, c, pal, p.tint),
         BOOKSHELF => {
             if roomuse::books(k.at.used) {
-                bookshelf(k, b, c, pal, p.tint);
+                oldshelves::bookshelf(k, b, c, pal, p.tint);
             } else {
-                shelf_unit(k, b, c, pal, p.tint);
+                oldshelves::shelf_unit(k, b, c, pal, p.tint);
             }
         }
         _ => return false,
@@ -542,15 +550,38 @@ fn bed(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
     }
 }
 
+// The legs of the cabinet a television stands on: thin, tapered and splayed, in brass shoes, under a frame of battens.
+fn splayed(k: &Kit, b: &mut Batch, c: &Paints, foot: f64) {
+    let q = here(k);
+    let (hw, hd) = (k.w * 0.5, k.d * 0.5);
+    b.mat = MAT_WOOD;
+    let wood = c.wood_dark.scaled(0.9);
+    q.block(b, -hw + 2.6, hw - 2.6, hd - 3.6, hd - 2.8, foot - 0.9, foot, wood);
+    q.block(b, -hw + 2.6, hw - 2.6, -hd + 1.4, -hd + 2.2, foot - 0.9, foot, wood);
+    for s in [-1.0, 1.0] {
+        for (v, out) in [(hd - 3.2, 1.5), (-hd + 1.9, -1.1)] {
+            let at = |f: f64| q.at(s * (hw - 4.6 + 2.2 * (1.0 - f)), v + out * (1.0 - f), foot * f);
+            b.mat = MAT_WOOD;
+            tube(b, &[at(0.18), at(1.0)], &[0.5, 0.95], 8, wood);
+            b.mat = MAT_ENAMEL;
+            tube(b, &[at(0.0), at(0.2)], &[0.42, 0.56], 8, Color::rgb(134, 112, 64));
+        }
+    }
+    b.mat = MAT_WOOD;
+}
+
 // The veneer family: a body with thin edges under a thin top, on short tapered legs, and fronts where `fronts` has them. `hollow`: the
 // carcass alone, with its shelves (add_fronts draws the fronts).
 fn veneer(k: &Kit, b: &mut Batch, c: &Paints, kind: u8, hollow: bool) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
-    let Cab { height, lid, cols: _, rows } = cab(kind, k.w, k.h);
+    let Cab { height, lid, cols: _, rows, foot } = cab(kind, k.w, k.h);
     let under = height - 1.0; // of the thin top
     b.mat = MAT_WOOD;
-    for i in 0..2 {
+    if kind == TV {
+        splayed(k, b, c, foot);
+    }
+    for i in 0..if kind == TV { 0 } else { 2 } {
         let s = if i == 0 { -1.0 } else { 1.0 };
         let outer = if i == 0 { LEFT } else { RIGHT };
         leg(k, b, c.wood_dark, (s * (hw - 1.3), hd - 2.4), (s * (hw - 2.2), hd - 2.8), 0.55, 1.1, 0.0, 3.0, FRONT | outer);
@@ -559,16 +590,16 @@ fn veneer(k: &Kit, b: &mut Batch, c: &Paints, kind: u8, hollow: bool) {
     // the set's cabinet is dark, with lighter doors
     let (body, front) = if kind == TV { (c.wood_dark, c.wood) } else { (c.wood, c.wood_light) };
     if !hollow {
-        slab(k, b, body, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, 3.0, under, FRONT | LEFT | RIGHT);
+        slab(k, b, body, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, foot, under, FRONT | LEFT | RIGHT);
     } else {
         let dim = body.scaled(0.78);
         let roof = height - lid;
-        patch(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, 3.0, roof);
+        patch(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, foot, roof);
         for i in 0..2 {
             let (u0, u1) = if i == 0 { (-hw + 0.4, -hw + 1.4) } else { (hw - 1.4, hw - 0.4) };
-            slab(k, b, body, u0, u1, -hd, hd - 1.4, 3.0, under, FRONT | LEFT | RIGHT);
+            slab(k, b, body, u0, u1, -hd, hd - 1.4, foot, under, FRONT | LEFT | RIGHT);
         }
-        slab(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, 3.0, 4.2, TOP | FRONT);
+        slab(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, foot, foot + 1.2, TOP | FRONT);
         // the rail over the fronts, and its underside seen from inside
         patch(k, b, body, -hw + 1.4, hw - 1.4, hd - 1.4, roof, under);
         lies_under(k, b, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, roof - 0.05);
@@ -587,7 +618,7 @@ fn veneer(k: &Kit, b: &mut Batch, c: &Paints, kind: u8, hollow: bool) {
         }
     }
     // the back, in one board (seen when a car has shoved it off its wall)
-    patch_back(k, b, c.wood_dark, -hw + 0.4, hw - 0.4, -hd, 3.0, height);
+    patch_back(k, b, c.wood_dark, -hw + 0.4, hw - 0.4, -hd, foot, height);
     // (only a high one shows the underside of its overhang)
     let below = if under > 40.0 { UNDER } else { 0 };
     slab(k, b, c.wood_dark, -hw, hw, -hd, hd, under, height, TOP | FRONT | LEFT | RIGHT | below);
@@ -624,7 +655,7 @@ pub(crate) fn ajar(p: &Piece) -> bool {
 }
 
 // How many places in a hundred of a shelf have something on them: more where somebody still fills them.
-fn stock(pal: &Pal, few: u32) -> u32 {
+pub(crate) fn stock(pal: &Pal, few: u32) -> u32 {
     few + (90 - few.min(90)) * pal.upkeep as u32 / crate::upkeep::KEPT as u32
 }
 
@@ -632,7 +663,7 @@ fn stock(pal: &Pal, few: u32) -> u32 {
 fn locker(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, p: &Piece, hollow: bool) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
-    let Cab { height, lid, cols: _, rows: _ } = cab(WARDROBE, k.w, k.h);
+    let Cab { height, lid, cols: _, rows: _, foot: _ } = cab(WARDROBE, k.w, k.h);
     let under = height - 1.0;
     let paint = locker_paint(pal, p.house);
     let dim = paint.scaled(0.72);
@@ -749,119 +780,191 @@ fn on_shoe_cabinet(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
     }
 }
 
-// A tube set of the seventies on its stand: a veneered case nearly as high as wide on four short feet, its back drawn in where the tube
-// ends, the picture bulging out of a pale mask, a strip of knobs beside it and an aerial of two rods. Beside it what stands beside a
-// television: a crocheted mat with a vase or a little radio, and the week's papers. Loot lies in front of it on the stand, so nothing
-// here comes farther forward than 0.6.
+// A ring of the cabinet of a set: a box about (u, h) at depth v, its corners cut round.
+fn screen_ring(q: &Here, u: f64, h: f64, v: f64, ru: f64, rh: f64, cut: f64) -> Vec<Vec3> {
+    let mut out = Vec::new();
+    for (su, sh) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+        let (cu, ch) = (u + su * (ru - cut), h + sh * (rh - cut));
+        let first = su * sh > 0.0;
+        for i in 0..3 {
+            let t = (if first { i } else { 2 - i }) as f32 * 0.7853982;
+            out.push(q.at(cu + su * cut * cos(t) as f64, v, ch + sh * cut * sin(t) as f64));
+        }
+    }
+    out
+}
+
+// The outline of a tube's glass: sides that bow, corners well rounded.
+fn tube_ring(q: &Here, u: f64, h: f64, v: f64, ru: f64, rh: f64) -> Vec<Vec3> {
+    let mut out = Vec::new();
+    for k in 0..20 {
+        let t = (k as f32 + 0.5) * (TAU / 20.0);
+        let (c, s) = (cos(t) as f64, sin(t) as f64);
+        let f = 1.0 / (c * c * c * c + s * s * s * s).sqrt().sqrt();
+        out.push(q.at(u + ru * c * f, v, h + rh * s * f));
+    }
+    out
+}
+
+fn dial(q: &Here, b: &mut Batch, u: f64, h: f64, v: f64, r: f64, out: f64, n: usize, col: Color) {
+    let ring = |rad: f64, at: f64| {
+        let mut p = Vec::new();
+        for k in 0..n {
+            let t = k as f32 * (TAU / n as f32);
+            p.push(q.at(u + rad * cos(t) as f64, at, h + rad * sin(t) as f64));
+        }
+        p
+    };
+    shell(b, &vec![ring(r, v - 0.05), ring(r * 0.94, v + out), ring(r * 0.5, v + out * 1.1)], false, true, col);
+}
+
+// The television: a tube set of about 1970. A case of veneer nearly as deep as its cabinet, behind it the hump for the neck of the tube, in
+// front the bulging glass in its mask, two knobs for the channels, keys, the cloth of the loudspeaker; a lace mat and an aerial on it. It
+// stands at one end; at the other is what else people keep there.
 fn television(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32) {
+    let q = here(k);
     let (hw, hd) = (k.w * 0.5, k.d * 0.5);
-    let ahead = (0.0, 1.0, 0.0);
-    let stand = 13.0;
-    let (foot, top) = (stand + 1.5, k.h - 4.6);
-    let shift = if mix(house, 91) % 2 == 0 { -4.6 } else { 4.6 }; // to one side, so that there is room on the other
-    let (u0, u1) = (shift - 11.4, shift + 11.4);
+    let side = tv_side(house);
+    let foot = TV_STAND + 0.8;
+    let (ru, rh) = (10.1, 7.5);
+    let (u, h) = (side * (hw - ru - 0.5), foot + rh);
+    let front = hd - 1.5;
+    let case = hex(pal, &[0x6b4629, 0x55392a, 0x7a5634], mix(house, 92));
+    b.mat = MAT_PLAIN;
+    for s in [-1.0, 1.0] {
+        for v in [front - 1.8, -1.6] {
+            q.lathe(b, u + s * (ru - 2.0), v, &[(0.55, TV_STAND), (0.7, foot + 0.1)], 6, c.black);
+        }
+    }
+    // the case, and the back with the hump
     b.mat = MAT_WOOD;
-    let case = hex(pal, &[0x6d4a30, 0x5c4333, 0x7a5a3c], mix(house, 92));
-    for u in [u0 + 2.2, u1 - 2.2] {
-        slab(k, b, c.black, u - 0.8, u + 0.8, -hd + 1.6, -0.9, stand, foot, SIDES);
-    }
-    lies_under(k, b, case.scaled(0.6), u0, u1, -hd + 2.0, 0.0, foot);
-    block(k, b, case, [u0, u1, -3.6, 0.0], foot, [u0 + 0.5, u1 - 0.5, -3.6, 0.0], top, TOP | LEFT | RIGHT);
-    // the back of the case, narrower and lower
-    block(k, b, c.black.scaled(1.3), [u0 + 2.0, u1 - 2.0, -hd + 0.2, -3.6], foot + 0.6, [u0 + 3.0, u1 - 3.0, -hd + 1.0, -3.6], top - 1.6, TOP | BACK | LEFT | RIGHT);
-    // the front: the frame of veneer about the mask and the strip of knobs
-    let (s0, s1, t0, t1) = (u0 + 5.6, u1 - 1.1, foot + 1.3, top - 1.3);
-    let edge = case.scaled(1.15);
-    quad(k, b, edge.scaled(0.85), [(u0, 0.0, foot), (u1, 0.0, foot), (u1 - 1.1, 0.0, t0), (u0 + 1.1, 0.0, t0)], ahead);
-    quad(k, b, edge, [(u0 + 1.1, 0.0, t1), (u1 - 1.1, 0.0, t1), (u1 - 0.5, 0.0, top), (u0 + 0.5, 0.0, top)], ahead);
-    quad(k, b, edge, [(u0, 0.0, foot), (u0 + 1.1, 0.0, t0), (u0 + 1.1, 0.0, t1), (u0 + 0.5, 0.0, top)], ahead);
-    quad(k, b, edge, [(s1, 0.0, t0), (u1, 0.0, foot), (u1 - 0.5, 0.0, top), (s1, 0.0, t1)], ahead);
-    // the mask, sunk towards the glass, and the glass: eight corners, highest in the middle
+    shell(b, &vec![screen_ring(&q, u, h, front, ru, rh, 1.1), screen_ring(&q, u, h, -2.9, ru - 0.1, rh - 0.1, 1.1)], false, true, case);
     b.mat = MAT_PLAIN;
-    let mask = pal.hex(0x8b8270);
-    let (cu, ch) = ((s0 + s1) * 0.5, (t0 + t1) * 0.5);
-    let (ru, rh) = ((s1 - s0) * 0.5, (t1 - t0) * 0.5);
-    let corner = |i: usize, f: f64, v: f64| {
-        // the outline of a tube: straight sides that bow a little, corners cut round
-        let q = [(1.0, -0.62), (1.0, 0.62), (0.78, 1.0), (-0.78, 1.0), (-1.0, 0.62), (-1.0, -0.62), (-0.78, -1.0), (0.78, -1.0)][i % 8];
-        (cu + q.0 * ru * f, v, ch + q.1 * rh * f)
-    };
-    let frame = |i: usize| {
-        let q = [(1.0, -1.0), (1.0, 1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (-1.0, -1.0), (1.0, -1.0)][i % 8];
-        (cu + q.0 * ru, 0.02, ch + q.1 * rh)
-    };
-    for i in 0..8 {
-        let j = i + 1;
-        if i % 2 == 0 {
-            quad(k, b, mask.scaled(if i == 6 { 1.1 } else { 0.95 }), [frame(i), frame(j), corner(j, 0.84, -0.35), corner(i, 0.84, -0.35)], ahead);
-        } else {
-            tri(k, b, mask, [frame(i), corner(j, 0.84, -0.35), corner(i, 0.84, -0.35)], ahead);
-        }
+    let shut = pal.hex(0x35312c);
+    shell(b, &vec![screen_ring(&q, u, h - 0.2, -2.9, ru - 0.8, rh - 0.9, 1.2), screen_ring(&q, u, h - 0.4, -4.3, ru - 1.8, rh - 1.8, 1.4), screen_ring(&q, u, h - 0.6, -5.0, 5.0, 4.4, 1.4), screen_ring(&q, u, h - 0.6, -hd + 0.25, 3.8, 3.5, 1.4)], false, true, shut);
+    for i in 0..5 {
+        // the slots it breathes through
+        let z = h + rh - 2.0 - 0.05 * i as f64;
+        q.block(b, u - ru * 0.7 + 3.0 * i as f64, u - ru * 0.7 + 4.6 + 1.0 * i as f64, -3.9, -3.5, z - 0.4, z + 0.45, c.black);
     }
+    // the front: a rim of the case, in it the board that carries all
+    let board = hex(pal, &[0x4a433a, 0x8f8874, 0x3a3632], mix(house, 97));
+    b.mat = MAT_WOOD;
+    shell(b, &vec![screen_ring(&q, u, h, front - 0.02, ru, rh, 1.1), screen_ring(&q, u, h, front + 0.12, ru - 0.25, rh - 0.25, 1.0), screen_ring(&q, u, h, front + 0.12, ru - 0.75, rh - 0.75, 0.8), screen_ring(&q, u, h, front - 0.3, ru - 0.8, rh - 0.8, 0.8), screen_ring(&q, u, h, front - 0.02, ru, rh, 1.1)], false, false, case.scaled(1.25));
+    b.mat = MAT_PLAIN;
+    loft(b, &vec![screen_ring(&q, u, h, front - 0.6, ru - 0.7, rh - 0.7, 0.8), screen_ring(&q, u, h, front - 0.25, ru - 0.7, rh - 0.7, 0.8)], true, board);
+    // the glass: wide of the middle, in a pale mask
+    let (su, sru, srh) = (u - 2.25, 6.7, 5.75);
+    let mask = pal.hex(0x9c937c);
+    shell(b, &vec![tube_ring(&q, su, h, front - 0.3, sru + 0.35, srh + 0.35), tube_ring(&q, su, h, front + 0.22, sru + 0.2, srh + 0.2), tube_ring(&q, su, h, front + 0.22, sru - 0.1, srh - 0.1), tube_ring(&q, su, h, front - 0.1, sru - 0.45, srh - 0.45), tube_ring(&q, su, h, front - 0.3, sru + 0.35, srh + 0.35)], false, false, mask);
     b.mat = MAT_GLASS;
-    let glass = pal.hex(0x3d4540);
-    for i in 0..8 {
-        quad(k, b, glass, [corner(i, 0.84, -0.35), corner(i + 1, 0.84, -0.35), corner(i + 1, 0.52, 0.42), corner(i, 0.52, 0.42)], ahead);
-        tri(k, b, glass, [corner(i, 0.52, 0.42), corner(i + 1, 0.52, 0.42), (cu, 0.58, ch)], ahead);
+    let glass = pal.hex(0x4c5650);
+    shell(b, &vec![tube_ring(&q, su, h, front - 0.15, sru - 0.4, srh - 0.4), tube_ring(&q, su, h, front + 0.42, sru * 0.8, srh * 0.8), tube_ring(&q, su, h, front + 0.86, sru * 0.52, srh * 0.52), tube_ring(&q, su, h, front + 1.05, sru * 0.2, srh * 0.2)], false, true, glass);
+    // the controls: two big knobs with their rings, small ones, a row of keys, the cloth of the loudspeaker behind its bars
+    b.mat = MAT_ENAMEL;
+    let pu = u + 6.75;
+    for (i, at) in [(0, h + 4.6), (1, h + 1.5)] {
+        dial(&q, b, pu, at, front - 0.25, 1.35, 0.12, 14, pal.hex(0xa59c84));
+        dial(&q, b, pu, at, front - 0.13, 0.85, 0.75, 10, pal.hex(0x2e2c2a));
+        let t = 0.9f32 + 1.7 * i as f32 + (mix(house, 98) % 7) as f32 * 0.4;
+        let (du, dh) = (cos(t) as f64, sin(t) as f64);
+        q.board(b, [pu + 0.1 * du, front + 0.7, at + 0.1 * dh], [pu + 0.7 * du, front + 0.7, at + 0.7 * dh], [-0.09 * dh, 0.0, 0.09 * du], 0.05, pal.hex(0xb8ae94));
     }
-    // the strip: two dials, a row of keys and the loudspeaker's slots
-    b.mat = MAT_PLAIN;
-    let (p0, p1) = (u0 + 1.1, s0);
-    let pm = (p0 + p1) * 0.5;
-    patch(k, b, pal.hex(0x4b463e), p0, p1, 0.03, t0, t1);
-    for i in 0..2 {
-        let at = t1 - 2.1 - 3.5 * i as f64;
-        let mut last = ring(pm, at, 1.35, 1.0, 6, 0);
-        for n in 1..7 {
-            let now = ring(pm, at, 1.35, 1.0, 6, n);
-            tri(k, b, c.steel.scaled(1.05 + 0.05 * (n % 3) as f32), [(pm, 0.56, at), (last.0, 0.2, last.1), (now.0, 0.2, now.1)], ahead);
-            last = now;
-        }
-    }
-    patch(k, b, c.stone, p0 + 0.7, p1 - 0.7, 0.2, t1 - 8.3, t1 - 7.5);
     for i in 0..3 {
-        let at = t0 + 0.8 + 1.3 * i as f64;
-        patch(k, b, c.black, p0 + 0.6, p1 - 0.6, 0.12, at, at + 0.6);
+        dial(&q, b, pu - 1.2 + 1.2 * i as f64, h - 0.9, front - 0.25, 0.36, 0.5, 8, pal.hex(0x8f8874));
+    }
+    b.mat = MAT_PLAIN;
+    q.block(b, pu - 1.9, pu + 1.9, front - 0.4, front - 0.2, h - 5.9, h - 2.0, pal.hex(0x7d6f52));
+    for i in 0..6 {
+        let at = pu - 1.65 + 0.66 * i as f64;
+        q.block(b, at - 0.13, at + 0.13, front - 0.3, front - 0.02, h - 5.9, h - 2.0, board.scaled(0.72));
+    }
+    // a lace mat over its top, hanging down in front
+    let linen = pal.hex(0xb1a98f);
+    let lid = h + rh;
+    let mut mat = Vec::new();
+    for i in 0..9 {
+        let du = -4.6 + 1.15 * i as f64;
+        mat.push((u + 0.6 + du, if i % 2 == 0 { 1.5 } else { 0.9 } + 0.12 * (4.0 - (i as f64 - 4.0).abs())));
+    }
+    for i in 0..8 {
+        let (p, n) = (mat[i], mat[i + 1]);
+        quad(k, b, linen.scaled(if i % 2 == 0 { 1.0 } else { 0.94 }), [(p.0, -1.2, lid + 0.06), (n.0, -1.2, lid + 0.06), (n.0, front + 0.2, lid + 0.06), (p.0, front + 0.2, lid + 0.06)], (0.0, 0.0, 1.0));
+        quad(k, b, linen.scaled(if i % 2 == 0 { 0.92 } else { 0.86 }), [(p.0, front + 0.2, lid + 0.06), (n.0, front + 0.2, lid + 0.06), (n.0, front + 0.24, lid - n.1), (p.0, front + 0.24, lid - p.1)], (0.0, 1.0, 0.0));
     }
     // the aerial: a foot and two rods
     b.mat = MAT_ENAMEL;
-    let v = -2.4;
-    slab(k, b, c.black, shift - 1.6, shift + 1.6, v - 1.0, v + 1.0, top, top + 0.9, TOP | SIDES);
-    blade(k, b, c.steel, [(shift - 0.7, v, top + 0.8), (shift - 0.1, v, top + 0.8), (shift - 8.0, v - 1.4, k.h - 0.1)], ahead);
-    blade(k, b, c.steel, [(shift + 0.1, v, top + 0.8), (shift + 0.7, v, top + 0.8), (shift + 6.6, v - 1.4, k.h - 0.9)], ahead);
-    // what stands beside it
-    b.mat = MAT_PLAIN;
-    let mid = -shift.signum() * (hw - 5.6);
-    let mut last = ring(mid, -3.4, 4.6, 0.62, 10, 0);
-    for n in 1..11 {
-        let far = if n % 2 == 0 { 4.6 } else { 3.9 };
-        let now = ring(mid, -3.4, far, 0.62, 10, n);
-        tri(k, b, c.linen, [(mid, -3.4, stand + 0.12), (last.0, last.1, stand + 0.12), (now.0, now.1, stand + 0.12)], (0.0, 0.0, 1.0));
-        last = now;
+    q.lathe(b, u + 0.6, 1.0, &[(1.5, lid + 0.06), (1.5, lid + 0.35), (0.7, lid + 1.0), (0.3, lid + 1.1)], 10, c.black);
+    for (s, long, back) in [(-1.0, 7.4, 1.6), (1.0, 6.4, 2.2)] {
+        q.bar(b, &[[u + 0.6 + s * 0.3, 1.0, lid + 0.9], [u + 0.6 + s * long, 1.0 - back, lid + 6.6]], 0.1, 4, c.steel);
     }
+    beside_set(&q, b, c, pal, house, -side * (hw - 8.6));
+}
+
+// What stands at the back of the cabinet's free end: a radio, or a vase with what is left of the flowers and a pair of elephants.
+fn beside_set(q: &Here, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, u: f64) {
+    let on = q.moved(u, -3.1, TV_STAND, 0.0);
     if mix(house, 93) % 5 < 3 {
-        // a vase, and what is left of the flowers
-        let glaze = hex(pal, &[0x7b4a3a, 0x4f6470, 0x8a7a48], mix(house, 94));
-        b.mat = MAT_ENAMEL;
-        for (r0, r1, h0, h1) in [(1.0, 1.9, 0.1, 2.6), (1.9, 0.8, 2.6, 5.4), (0.8, 1.2, 5.4, 6.4)] {
-            wall(k, b, glaze, mid, -3.4, r0, r1, stand + h0, stand + h1, 1.0, 7);
-        }
+        // a wireless of the fifties, its corners round: cloth, scale, two knobs
+        b.mat = MAT_WOOD;
+        let wood = hex(pal, &[0x5d3a24, 0x6b4a2c, 0x4a3224], mix(house, 95));
+        let (ru, rh, v0, v1) = (6.6, 4.1, -2.9, 2.2);
+        shell(b, &vec![screen_ring(&on, 0.0, rh, v1, ru - 0.3, rh - 0.3, 1.2), screen_ring(&on, 0.0, rh, v1 - 0.4, ru, rh, 1.4), screen_ring(&on, 0.0, rh, v0, ru, rh, 1.4)], true, true, wood);
         b.mat = MAT_PLAIN;
-        let dry = pal.hex(0x6f6040);
-        for (n, (du, h)) in [(-2.6, 13.0), (0.4, 15.0), (2.8, 12.2)].iter().enumerate() {
-            blade(k, b, dry, [(mid - 0.25, -3.4, stand + 6.0), (mid + 0.25, -3.4, stand + 6.0), (mid + du, -3.2, stand + h)], ahead);
-            blade(k, b, pal.hex([0x8a5a48, 0x927c4c, 0x7a5560][n]), [(mid + du - 1.0, -3.2, stand + h - 0.4), (mid + du + 0.8, -3.2, stand + h - 1.4), (mid + du * 1.2, -3.0, stand + h + 1.4)], ahead);
+        on.block(b, -ru + 1.0, ru - 1.0, v1 - 0.1, v1 + 0.1, 3.6, rh * 2.0 - 1.0, pal.hex(0x8d7d58));
+        for i in 0..5 {
+            let at = 4.15 + 0.72 * i as f64;
+            on.block(b, -ru + 1.0, ru - 1.0, v1, v1 + 0.2, at, at + 0.16, pal.hex(0x6b5c3f));
+        }
+        b.mat = MAT_GLASS;
+        on.block(b, -3.4, 3.4, v1 - 0.1, v1 + 0.16, 1.2, 3.0, pal.hex(0x4a4a36));
+        b.mat = MAT_PLAIN;
+        for i in 0..7 {
+            let at = -2.9 + 0.9 * i as f64;
+            on.block(b, at, at + 0.4, v1, v1 + 0.22, 2.2, 2.4, pal.hex(0xb0a070));
+        }
+        on.block(b, 0.7, 0.86, v1, v1 + 0.24, 1.3, 2.9, pal.hex(0x9a3a2a));
+        b.mat = MAT_ENAMEL;
+        for s in [-1.0, 1.0] {
+            dial(&on, b, s * 4.8, 2.1, v1, 0.9, 0.6, 10, pal.hex(0x3a2a20));
+            dial(&on, b, s * 4.8, 2.1, v1 + 0.6, 0.5, 0.12, 8, pal.hex(0xa08c58));
         }
     } else {
-        // a transistor radio with its cloth, its dial and a strap
+        let glaze = hex(pal, &[0x7b4a3a, 0x4f6470, 0x8a7a48], mix(house, 94));
         b.mat = MAT_ENAMEL;
-        let (r0, r1) = (mid - 4.2, mid + 4.2);
-        slab(k, b, hex(pal, &[0x5d3a30, 0x6f6a58, 0x3f4a4c], mix(house, 95)), r0, r1, -5.0, -2.4, stand + 0.1, stand + 5.4, TOP | SIDES);
-        patch(k, b, pal.hex(0x9a8c68), r0 + 0.5, r0 + 4.9, -2.28, stand + 0.7, stand + 4.8);
-        patch(k, b, pal.hex(0xa39d88), r0 + 5.4, r1 - 0.5, -2.28, stand + 2.6, stand + 4.8);
-        patch(k, b, c.black, r0 + 5.9, r0 + 7.3, -2.2, stand + 0.8, stand + 2.0);
-        blade(k, b, c.steel, [(r1 - 0.6, -4.4, stand + 5.3), (r1 - 0.2, -4.4, stand + 5.3), (r1 - 0.2, -4.6, stand + 12.0)], ahead);
+        on.lathe(b, 0.0, 0.0, &[(1.1, 0.0), (1.2, 0.3), (2.1, 2.4), (1.9, 3.8), (0.85, 5.4), (0.9, 6.0), (1.35, 6.7), (0.8, 6.6)], 12, glaze);
+        b.mat = MAT_PLAIN;
+        let dry = pal.hex(0x6f6040);
+        for n in 0..5 {
+            let t = 0.7 + 1.3 * n as f64;
+            let (du, dv) = (2.6 * cos(t as f32) as f64, 1.6 * sin(t as f32) as f64);
+            let h = 11.5 + (mix(house, 120 + n) % 30) as f64 * 0.1;
+            on.bar(b, &[[0.15 * du, 0.15 * dv, 6.0], [0.5 * du, 0.5 * dv, 9.0], [du, dv, h]], 0.09, 4, dry);
+            // a dry head
+            let col = hex(pal, &[0x8a5a48, 0x927c4c, 0x7a5560], n);
+            on.lathe(b, du, dv, &[(0.2, h - 0.3), (0.85, h + 0.2), (1.0, h + 0.7), (0.4, h + 0.9)], 7, col);
+        }
+        // white elephants in a row, for luck
+        b.mat = MAT_ENAMEL;
+        let bone = c.white.mix(pal.hex(0xa89c80), 0.4);
+        for (i, f) in [1.0, 0.75, 0.55].iter().enumerate() {
+            let e = on.moved(3.4 + 1.5 * i as f64, 0.3, 0.0, 0.25);
+            for (a, w) in [(-0.45, -0.3), (0.45, -0.3), (-0.45, 0.3), (0.45, 0.3)] {
+                e.lathe(b, a * f, w * f, &[(0.24 * f, 0.0), (0.24 * f, 1.0 * f)], 6, bone);
+            }
+            let ring = |a: f64, h: f64, r: f64| {
+                let mut p = Vec::new();
+                for j in 0..8 {
+                    let t = j as f32 * (TAU / 8.0);
+                    p.push(e.at(a * f, r * f * 0.85 * cos(t) as f64, (h + r * sin(t) as f64) * f));
+                }
+                p
+            };
+            loft(b, &vec![ring(-0.95, 1.4, 0.25), ring(-0.7, 1.4, 0.7), ring(0.3, 1.45, 0.75), ring(0.75, 1.75, 0.55), ring(1.25, 1.7, 0.4)], true, bone);
+            e.bar(b, &[[1.15 * f, 0.0, 1.6 * f], [1.6 * f, 0.0, 1.1 * f], [1.6 * f, 0.0, 0.5 * f], [1.85 * f, 0.0, 0.3 * f]], 0.14 * f, 5, bone);
+        }
     }
+    b.mat = MAT_PLAIN;
 }
 
 // A writing desk: a thin top, two tapered legs and a set of drawers; a sheet of paper, and in some houses a small radio.
@@ -1532,38 +1635,58 @@ fn plant(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
     }
 }
 
-// A lamp whose fringed cloth shade sits askew; `rim`: the height of the shade's lower edge.
+// A lamp: on a table a turned and glazed foot (nothing of it wider than what lies beside it leaves free), on the floor a round one with a
+// column; a pleated shade with its trimmings, open at both ends, and in it the bulb. Some shades sit crooked.
 fn lamp(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, house: u32, rim: f64) {
+    let q = here(k);
     let r = k.w * 0.5;
-    b.mat = MAT_PLAIN;
-    block(k, b, c.wood_dark, [-r * 0.55, r * 0.55, -r * 0.55, r * 0.55], 0.0, [-r * 0.3, r * 0.3, -r * 0.3, r * 0.3], 1.6, TOP | SIDES);
-    wall(k, b, c.black, 0.0, 0.0, 0.8, 0.6, 1.6, rim + 2.0, 1.0, 3);
-    let cloth = c.shade.mix(hex(pal, &[0x9a6a48, 0x8a8058, 0xa89a70], mix(house, 95)), 0.55);
-    const N: usize = 6;
-    let lean = (mix(house, 96) % 628) as f32 * 0.01;
-    // the lower edge: tipped, higher on one side; the upper ring slid the other way
-    let low = |i: usize| rim + 0.9 * cos((i % N) as f32 * TWO_PI / N as f32 - lean) as f64;
-    let (ou, ov) = (-(cos(lean) as f64) * r * 0.16, -(sin(lean) as f64) * r * 0.16);
-    let high = |i: usize| k.h - 0.7 - 0.6 * cos((i % N) as f32 * TWO_PI / N as f32 - lean) as f64;
-    for i in 0..N {
-        let (a, e) = (ring(0.0, 0.0, r * 0.98, 1.0, N, i), ring(0.0, 0.0, r * 0.98, 1.0, N, i + 1));
-        let (d, f) = (ring(ou, ov, r * 0.46, 1.0, N, i), ring(ou, ov, r * 0.46, 1.0, N, i + 1));
-        let m = ring(0.0, 0.0, 1.0, 1.0, N * 2, i * 2 + 1);
-        quad(k, b, cloth, [(a.0, a.1, low(i)), (e.0, e.1, low(i + 1)), (f.0, f.1, high(i + 1)), (d.0, d.1, high(i))], (m.0, m.1, 0.4));
-        // the fringe: two tassels a side
-        for t in 0..2 {
-            let (s0, s1) = (t as f64 * 0.5, t as f64 * 0.5 + 0.5);
-            let p = |s: f64| (a.0 + (e.0 - a.0) * s, a.1 + (e.1 - a.1) * s, low(i) + (low(i + 1) - low(i)) * s);
-            let mut tip = p((s0 + s1) * 0.5);
-            tip.2 -= 1.2;
-            tri(k, b, cloth.scaled(0.7), [p(s0), p(s1), tip], (m.0, m.1, 0.0));
+    let brass = pal.hex(0x8d7440);
+    let low = rim < 12.0;
+    b.mat = MAT_ENAMEL;
+    if low {
+        let glaze = hex(pal, &[0x47646a, 0x7a3f2c, 0x8f8464, 0x4c5a3c], mix(house, 94));
+        q.lathe(b, 0.0, 0.0, &[(2.5, 0.0), (2.6, 0.35), (2.3, 0.7), (1.5, 1.0), (1.45, 1.3)], 14, pal.hex(0x5a402a));
+        q.lathe(b, 0.0, 0.0, &[(1.4, 1.2), (2.3, 2.3), (2.65, 3.6), (2.3, 4.9), (1.2, 6.1), (0.8, 6.7)], 14, glaze);
+        // a painted band about its belly
+        q.lathe(b, 0.0, 0.0, &[(2.66, 3.2), (2.7, 3.6), (2.62, 4.0), (2.4, 4.0)], 14, glaze.mix(Color::rgb(190, 178, 146), 0.6));
+        q.lathe(b, 0.0, 0.0, &[(0.75, 6.6), (0.75, 7.0), (0.32, 7.2), (0.32, rim + 0.9), (0.6, rim + 1.0), (0.6, rim + 2.3)], 8, brass);
+    } else {
+        b.mat = MAT_WOOD;
+        q.lathe(b, 0.0, 0.0, &[(r * 0.62, 0.0), (r * 0.64, 0.7), (r * 0.5, 1.4), (r * 0.2, 1.9), (0.85, 3.2)], 14, c.wood_dark);
+        q.lathe(b, 0.0, 0.0, &[(0.75, 3.0), (0.6, rim * 0.3), (1.15, rim * 0.33), (0.6, rim * 0.36), (0.55, rim * 0.8), (0.95, rim * 0.83), (0.5, rim * 0.86), (0.45, rim + 0.9)], 8, c.wood);
+        b.mat = MAT_ENAMEL;
+        q.lathe(b, 0.0, 0.0, &[(0.7, rim + 0.8), (0.7, rim + 2.4)], 8, brass);
+    }
+    // the bulb
+    b.mat = MAT_GLASS;
+    let glow = rim + 2.3;
+    q.lathe(b, 0.0, 0.0, &[(0.5, glow), (0.9, glow + 0.8), (0.95, glow + 1.3), (0.6, glow + 1.9), (0.2, glow + 2.05)], 8, pal.hex(0xb4ae9a));
+    // the shade: pleats outside, a paler lining inside
+    b.mat = MAT_CLOTH;
+    let cloth = c.shade.mix(hex(pal, &[0x8f5a3c, 0x8a7c50, 0xa3916a, 0x6e7a62], mix(house, 95)), 0.6);
+    let shade = if mix(house, 96) % 3 == 0 { q.moved(0.0, 0.0, rim, (mix(house, 99) % 628) as f64 * 0.01).tipped(0.09) } else { q.moved(0.0, 0.0, rim, 0.0) };
+    let high = k.h - rim - 0.5;
+    const N: usize = 32;
+    let (r0, r1) = (r * 0.93, r * 0.56);
+    let ring = |f: f64, rad: f64, pleat: f64| {
+        let mut p = Vec::new();
+        for i in 0..N {
+            let t = i as f32 * (TAU / N as f32);
+            let rr = rad + if i % 2 == 0 { pleat } else { -pleat };
+            p.push(shade.at(rr * cos(t) as f64, rr * sin(t) as f64, high * f));
         }
+        p
+    };
+    shell(b, &vec![ring(0.0, r0, 0.14), ring(1.0, r1, 0.1), ring(1.0, r1 - 0.3, 0.1), ring(0.0, r0 - 0.3, 0.14), ring(0.0, r0, 0.14)], false, false, cloth);
+    for (f0, f1, rad0, rad1) in [(-0.02, 0.09, r0, r0 + (r1 - r0) * 0.09), (0.92, 1.02, r0 + (r1 - r0) * 0.92, r1)] {
+        shell(b, &vec![ring(f0, rad0 - 0.36, 0.14), ring(f0, rad0 + 0.2, 0.12), ring(f1, rad1 + 0.2, 0.12), ring(f1, rad1 - 0.36, 0.12), ring(f0, rad0 - 0.36, 0.14)], false, false, cloth.scaled(0.62));
     }
-    let top = ring(ou, ov, r * 0.46, 1.0, N, 0);
-    for i in 1..N - 1 {
-        let (a, e) = (ring(ou, ov, r * 0.46, 1.0, N, i), ring(ou, ov, r * 0.46, 1.0, N, i + 1));
-        tri(k, b, cloth.scaled(0.8), [(top.0, top.1, high(0)), (a.0, a.1, high(i)), (e.0, e.1, high(i + 1))], (0.0, 0.0, 1.0));
+    b.mat = MAT_ENAMEL;
+    for i in 0..3 {
+        let t = i as f32 * (TAU / 3.0) + 0.3;
+        shade.bar(b, &[[0.0, 0.0, high * 0.86], [(r1 - 0.2) * cos(t) as f64, (r1 - 0.2) * sin(t) as f64, high * 0.96]], 0.07, 4, brass);
     }
+    b.mat = MAT_PLAIN;
 }
 
 // A coat stand with a padded jacket or a long coat left on it.
@@ -1623,237 +1746,4 @@ fn coat_stand(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
             patch(k, b, dark.mix(cloth, 0.4), -waist + 0.3, waist - 0.3, vf + 0.28, at, at + 0.5);
         }
     }
-}
-
-// A shelf unit whose books have slumped: some lean, some lie flat, the spines dull. Every row stays in the room `books` gives it.
-fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
-    let hw = k.w * 0.5;
-    let hd = k.d * 0.5;
-    let under = k.h - 1.8;
-    b.mat = MAT_WOOD;
-    for i in 0..2 {
-        let (u0, u1) = if i == 0 { (-hw, -hw + 1.8) } else { (hw - 1.8, hw) };
-        slab(k, b, c.wood, u0, u1, -hd, hd, 0.0, under, FRONT | LEFT | RIGHT);
-    }
-    patch(k, b, c.wood_dark, -hw + 1.8, hw - 1.8, -hd + 1.2, 0.0, under);
-    patch_back(k, b, c.wood_dark, -hw, hw, -hd, 0.0, k.h);
-    let count = shelves(k.h);
-    let step = (k.h - 2.0) / count as f64;
-    let mut rows: Vec<Book> = Vec::new();
-    books(k.w, k.h, tint, &mut rows);
-    let spine = |n: u32| hex(pal, &[0x6e4438, 0x4d5450, 0x66603f, 0x8a744a, 0x55463c, 0x8f8772, 0x73352c], n);
-    let pages = c.linen.scaled(0.86);
-    for s in 0..count {
-        let h0 = s as f64 * step;
-        b.mat = MAT_WOOD;
-        slab(k, b, c.wood, -hw + 1.8, hw - 1.8, -hd + 1.2, hd - 0.3, h0, h0 + 1.6, TOP | FRONT);
-        b.mat = MAT_PLAIN;
-        for i in 0..rows.len() {
-            let r = rows[i];
-            if r.shelf != s {
-                continue;
-            }
-            let n = mix(tint, 100u32.wrapping_add(i as u32));
-            let (col, col2) = (spine((n >> 4) % 7), spine((n >> 12) % 7));
-            let (v0, v1) = (-hd + 1.5, hd - r.deep);
-            let y = h0 + 1.6;
-            let wide = r.u1 - r.u0;
-            match n % 4 {
-                // a few lying flat on one another
-                0 => {
-                    let t = (r.tall * 0.22).min(2.6);
-                    slab(k, b, col, r.u0, r.u1, v0, v1, y, y + t, FRONT | LEFT | RIGHT);
-                    slab(k, b, col2, r.u0 + 0.4, r.u1 - 0.9, v0, v1 - 0.5, y + t, y + t * 1.8, TOP | FRONT | LEFT | RIGHT);
-                }
-                // one leaning against the rest
-                1 => {
-                    let m = r.u1 - wide * 0.45;
-                    slab(k, b, col, r.u0, m, v0, v1, y, y + r.tall, TOP | FRONT | LEFT | RIGHT);
-                    let t = (r.u1 - m) * 0.45;
-                    let top = y + r.tall * 0.86;
-                    quad(k, b, col2, [(r.u1 - t, v1 - 0.3, y), (r.u1, v1 - 0.3, y), (m + t, v1 - 0.3, top), (m, v1 - 0.3, top)], (0.0, 1.0, 0.0));
-                    quad(k, b, pages, [(m, v0, top), (m + t, v0, top), (m + t, v1 - 0.3, top), (m, v1 - 0.3, top)], (0.0, 0.0, 1.0));
-                    quad(k, b, col2.scaled(0.8), [(r.u1, v0, y), (r.u1, v1 - 0.3, y), (m + t, v1 - 0.3, top), (m + t, v0, top)], (1.0, 0.0, 0.4));
-                }
-                // standing, of two heights
-                _ => {
-                    let m = r.u0 + wide * (0.4 + ((n >> 20) % 3) as f64 * 0.1);
-                    let low = y + r.tall * (0.74 + ((n >> 24) % 3) as f64 * 0.06);
-                    slab(k, b, col, r.u0, m, v0, v1, y, y + r.tall, TOP | FRONT | LEFT | RIGHT);
-                    slab(k, b, col2, m, r.u1, v0, v1 - 0.4, y, low, TOP | FRONT | RIGHT);
-                }
-            }
-        }
-    }
-    b.mat = MAT_WOOD;
-    slab(k, b, c.wood_dark, -hw, hw, -hd, hd, under, k.h, TOP | FRONT | LEFT | RIGHT | UNDER);
-}
-
-// Shelves of anything but books, in the same boards and within the room of the same rows (`books` gives it, and loot lies where it did): a
-// shop's last cartons, tins and jars behind their price strips; crates, sacks and rope in a store; boxes and spares; a laboratory's bottles;
-// in an office binders and bundles of paper.
-fn shelf_unit(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
-    let used = k.at.used;
-    let hw = k.w * 0.5;
-    let hd = k.d * 0.5;
-    let under = k.h - 1.8;
-    let wooden = used == roomuse::OFFICE || used == roomuse::STAFF || used == roomuse::CLASS || used == roomuse::MESS;
-    let (frame, back) = if wooden { (c.wood, c.wood_dark) } else if used == roomuse::SALES || used == roomuse::LAB { (pal.hex(0x9a988a), pal.hex(0x77766c)) } else { (pal.hex(0x585d55), pal.hex(0x42463f)) };
-    // a tall rack is open: one sees through it
-    let open = !wooden && k.h >= 66.0;
-    b.mat = if wooden { MAT_WOOD } else { MAT_PLAIN };
-    for i in 0..2 {
-        let (u0, u1) = if i == 0 { (-hw, -hw + 1.8) } else { (hw - 1.8, hw) };
-        slab(k, b, frame, u0, u1, -hd, hd, 0.0, under, FRONT | LEFT | RIGHT | if open { BACK } else { 0 });
-    }
-    if open {
-        // two braces across the back
-        let v = -hd + 0.6;
-        for i in 0..2 {
-            let (a, e) = if i == 0 { (-hw + 1.8, hw - 1.8) } else { (hw - 1.8, -hw + 1.8) };
-            blade(k, b, back, [(a, v + 0.15 * i as f64, 1.0), (a, v + 0.15 * i as f64, 3.0), (e, v + 0.15 * i as f64, under - 1.0)], (0.0, 1.0, 0.0));
-        }
-    } else {
-        patch(k, b, back, -hw + 1.8, hw - 1.8, -hd + 1.2, 0.0, under);
-        patch_back(k, b, back, -hw, hw, -hd, 0.0, k.h);
-    }
-    let count = shelves(k.h);
-    let step = (k.h - 2.0) / count as f64;
-    let mut rows: Vec<Book> = Vec::new();
-    books(k.w, k.h, tint, &mut rows);
-    for s in 0..count {
-        let h0 = s as f64 * step;
-        b.mat = if wooden { MAT_WOOD } else { MAT_PLAIN };
-        slab(k, b, frame, -hw + 1.8, hw - 1.8, -hd + 1.2, hd - 0.3, h0, h0 + 1.6, TOP | FRONT | if open { UNDER } else { 0 });
-        // a price strip on the edge of the board, here and there gone
-        if used == roomuse::SALES && mix(tint, 300 + s as u32) % 4 != 0 {
-            b.mat = MAT_PLAIN;
-            let a = -hw + 3.0 + (mix(tint, 320 + s as u32) % 9) as f64;
-            patch(k, b, pal.hex(0xb4a880), a, a + (k.w * 0.3).min(16.0), hd - 0.16, h0 + 0.3, h0 + 1.3);
-        }
-    }
-    for i in 0..rows.len() {
-        let r = rows[i];
-        let n = mix(tint, 200u32.wrapping_add(i as u32));
-        let y = r.shelf as f64 * step + 1.6;
-        let (v0, v1) = (-hd + 1.5, hd - r.deep);
-        let wide = r.u1 - r.u0;
-        if wide < 2.0 {
-            continue;
-        }
-        let kind = (n >> 4) % 4;
-        let part = |a: f64| r.u0 + wide * a;
-        let um = part(0.5);
-        let vm = (v0 + v1) * 0.5;
-        let round = (wide * 0.5).min((v1 - v0) * 0.5);
-        b.mat = MAT_PLAIN;
-        if used == roomuse::SALES {
-            // near empty
-            if n % 100 >= stock(pal, 45) {
-                continue;
-            }
-            if kind < 2 {
-                let tall = r.tall * 0.8;
-                let col = hex(pal, &[0x8a7a5a, 0x7a5146, 0x5f6e66, 0x9a9580], n >> 8);
-                slab(k, b, col, r.u0, r.u1, v0, v1 - 1.0, y, y + tall, TOP | FRONT | LEFT | RIGHT);
-                patch(k, b, pal.hex(0xb3ab92), part(0.15), part(0.85), v1 - 0.86, y + tall * 0.3, y + tall * 0.6);
-            } else if kind == 2 {
-                // two tins
-                let tin = pal.hex(0x8b8d86);
-                for j in 0..2 {
-                    let u = part(0.27 + 0.46 * j as f64);
-                    let rr = round.min(wide * 0.22);
-                    wall(k, b, if j == 0 { tin } else { hex(pal, &[0x7a5146, 0x66735c], n >> 8) }, u, v1 - rr, rr, rr, y, y + r.tall * 0.45, 1.0, 4);
-                    disc(k, b, tin.scaled(1.1), u, v1 - rr, rr, y + r.tall * 0.45, 1.0, 4);
-                }
-            } else {
-                jar(k, b, pal, um, v1 - round, round * 0.8, y, r.tall * 0.8, n >> 8);
-            }
-        } else if used == roomuse::STORE || used == roomuse::BARN_STORE {
-            if n % 100 >= stock(pal, 65) {
-                continue;
-            }
-            let back_too = if open { BACK } else { 0 };
-            if kind < 2 {
-                // a crate of slats
-                let tall = r.tall * 0.85;
-                let wood = hex(pal, &[0x86704e, 0x756247, 0x8c7c5e], n >> 8);
-                b.mat = MAT_WOOD;
-                slab(k, b, wood, r.u0, r.u1, v0, v1, y, y + tall, TOP | FRONT | LEFT | RIGHT | back_too);
-                patch(k, b, wood.scaled(0.5), r.u0 + 0.6, r.u1 - 0.6, v1 + 0.12, y + tall * 0.42, y + tall * 0.56);
-            } else if kind == 2 {
-                // a sack, slumped
-                let col = hex(pal, &[0x8a7c5c, 0x6f6a58], n >> 8);
-                block(k, b, col, [r.u0, r.u1, v0, v1], y, [part(0.22), part(0.68), v0 + 1.0, v1 - 1.2], y + r.tall * 0.8, TOP | FRONT | LEFT | RIGHT | back_too);
-            } else {
-                // a coil of rope
-                let rope = pal.hex(0x8f7d58);
-                wall(k, b, rope, um, vm, round, round, y, y + r.tall * 0.35, 1.0, 6);
-                disc(k, b, rope.scaled(0.85), um, vm, round, y + r.tall * 0.35, 1.0, 6);
-                disc(k, b, back.scaled(0.6), um, vm, round * 0.45, y + r.tall * 0.35 + 0.12, 1.0, 4);
-            }
-        } else if used == roomuse::PARTS {
-            if n % 100 >= stock(pal, 70) {
-                continue;
-            }
-            if kind < 2 {
-                let tall = r.tall * (0.45 + 0.15 * kind as f64);
-                let col = hex(pal, &[0x8a7a5a, 0x5f6b58, 0x6a5a4a, 0x7c3f32], n >> 8);
-                slab(k, b, col, r.u0, r.u1, v0, v1, y, y + tall, TOP | FRONT | LEFT | RIGHT);
-                patch(k, b, pal.hex(0xaaa288), part(0.2), part(0.6), v1 + 0.12, y + tall * 0.35, y + tall * 0.75);
-            } else if kind == 2 {
-                // a motor or a reel
-                let iron = pal.hex(0x4a4a44);
-                wall(k, b, iron, um, vm, round, round, y, y + r.tall * 0.6, 1.0, 5);
-                disc(k, b, pal.hex(0x8a5a36), um, vm, round, y + r.tall * 0.6, 1.0, 5);
-            } else {
-                // lengths of pipe and rod
-                for j in 0..2 {
-                    let u = part(0.1 + 0.5 * j as f64);
-                    slab(k, b, if j == 0 { c.steel } else { pal.hex(0x86603f) }, u, u + wide * 0.25, v0, v1, y, y + 1.6, TOP | FRONT | LEFT);
-                }
-            }
-        } else if used == roomuse::LAB {
-            if n % 100 >= stock(pal, 50) {
-                continue;
-            }
-            for j in 0..2 {
-                let rr = round.min(wide * 0.23);
-                if j == 0 || kind < 3 {
-                    jar(k, b, pal, part(0.26 + 0.48 * j as f64), v1 - rr, rr, y, r.tall * (0.55 + 0.1 * ((n >> (8 + j)) % 4) as f64), n >> (10 + j));
-                }
-            }
-        } else {
-            // binders, or a bundle of papers
-            if n % 100 >= stock(pal, 80) {
-                continue;
-            }
-            if kind == 3 {
-                let paper = pal.hex(0x9e957a);
-                slab(k, b, paper, r.u0, r.u1, v0, v1, y, y + r.tall * 0.22, FRONT | LEFT | RIGHT);
-                slab(k, b, paper.scaled(0.85), part(0.1), part(0.85), v0, v1 - 0.6, y + r.tall * 0.22, y + r.tall * 0.4, TOP | FRONT | LEFT | RIGHT);
-                continue;
-            }
-            let tall = r.tall * 0.95;
-            let col = hex(pal, &[0x3c3d3a, 0x5a4a38, 0x4a5248, 0x6a3c32, 0x77705c], n >> 8);
-            slab(k, b, col, r.u0, r.u1, v0, v1, y, y + tall, TOP | FRONT | LEFT | RIGHT);
-            // the joins between them, and their labels
-            patch(k, b, col.scaled(0.5), part(0.48), part(0.52), v1 + 0.12, y, y + tall);
-            for j in 0..2 {
-                let a = 0.1 + 0.5 * j as f64;
-                patch(k, b, pal.hex(0xaea68c), part(a), part(a + 0.3), v1 + 0.12, y + tall * 0.55, y + tall * 0.78);
-            }
-        }
-    }
-    b.mat = if wooden { MAT_WOOD } else { MAT_PLAIN };
-    slab(k, b, if wooden { c.wood_dark } else { frame }, -hw, hw, -hd, hd, under, k.h, TOP | FRONT | LEFT | RIGHT | UNDER);
-}
-
-// A jar or a bottle of dull glass with its lid.
-fn jar(k: &Kit, b: &mut Batch, pal: &Pal, u: f64, v: f64, r: f64, h0: f64, tall: f64, roll: u32) {
-    b.mat = MAT_GLASS;
-    let glass = hex(pal, &[0x6f8078, 0x7a5c36, 0x66705a, 0x8a8c7c], roll);
-    wall(k, b, glass, u, v, r, r, h0, h0 + tall * 0.75, 1.0, 4);
-    b.mat = MAT_PLAIN;
-    disc(k, b, pal.hex(0x6c6a5e), u, v, r, h0 + tall * 0.75, 1.0, 4);
 }

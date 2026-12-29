@@ -25,15 +25,17 @@ use crate::furniture;
 use crate::gfx::Pal;
 use crate::housewalk::{self, piece_block, Block, Cut, HouseWalk, DOOR_H, OUTER_T};
 use crate::nightlights;
+use crate::oldshelves::{book, Binding};
 use crate::pieces::furniture_stamp;
 use crate::roompaint;
 use crate::shapes::{quad_pts, tri_pts};
+use crate::solids::{face, loft, Here};
 use crate::town::{Frame, HouseSpec};
 use crate::upkeep;
 use crate::world::World;
 
-pub const STOREY_TRIS: usize = 1500; // the most for one storey,
-pub const HOUSE_TRIS: usize = 3000; // and for a whole house
+pub const STOREY_TRIS: usize = 2600; // the most for one storey,
+pub const HOUSE_TRIS: usize = 5200; // and for a whole house
 
 // What a thing is.
 pub const RADIATOR: u8 = 0;
@@ -223,6 +225,18 @@ impl Shape {
         self.quad(q, [back(p[0]), back(p[1]), back(p[2]), back(p[3])], [mid[0] + out[0], mid[1] + out[1], mid[2] + out[2]], col, mat);
     }
 
+    // What was drawn in `own` below, into this frame.
+    fn take(&mut self, q: &Pose, b: &Batch) {
+        for t in 0..b.colors.len() {
+            let v = |k: usize| b.positions[b.indices[t * 3 + k] as usize] * 100.0;
+            let (p0, p1, p2) = (v(0), v(1), v(2));
+            let n = (p1 - p0).cross(p2 - p0).normalized();
+            let mid = (p0 + p1 + p2) * (1.0 / 3.0) - n * 0.5;
+            let at = |p: Vec3| [p.x as f64, p.z as f64, p.y as f64];
+            self.tri(q, [at(p0), at(p1), at(p2)], at(mid), b.colors[t], b.mats[t]);
+        }
+    }
+
     // Moves all of it by (da, df).
     fn shift(&mut self, da: f64, df: f64) {
         for n in 0..self.faces.len() {
@@ -242,6 +256,11 @@ impl Shape {
             b.f1 += df;
         }
     }
+}
+
+// The frame to draw a thing in with solids.rs, for `take`: u is its x, w its y.
+fn own() -> Here {
+    Here { origin: Vec3::ZERO, u: Vec3::new(0.01, 0.0, 0.0), w: Vec3::new(0.0, 0.0, 0.01), up: Vec3::new(0.0, 0.01, 0.0) }
 }
 
 // The rolls of one thing: from 0 to 1, each drawn after the other.
@@ -842,56 +861,138 @@ fn cardboard(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
     s
 }
 
-// Newspapers, tied into a bundle.
+// Old newspapers or school exercise books in a bundle, tied round both ways.
 fn papers(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
     let mut s = Shape::new();
-    let inks = [0xaaa48d, 0x989178, 0xb0a889, 0x8f8a76];
     let q = q.moved(0.0, 0.0, 0.0, dice.between(-0.4, 0.4));
-    let string = pal.hex(0x5f4f3a);
-    let n = 3 + (dice.next() * 3.0) as usize;
+    let news = dice.next() < 0.65;
+    let (hx, hy) = if news { (6.9, 4.9) } else { (4.4, 5.6) };
+    let shades = if news { [0x9b9378, 0xa79e82, 0x8d8569, 0xb0a78c] } else { [0x6d7a68, 0x7c6a50, 0x5f6c7a, 0x7d5a4a] };
+    let mut b = Batch::new();
+    let h = own();
+    let n = 6 + (dice.next() * 4.0) as usize;
     let mut z = ABOVE;
+    let mut last = h;
     for i in 0..n {
-        let dx = dice.between(-0.6, 0.6);
-        let dy = dice.between(-0.6, 0.6);
-        let t = dice.between(1.3, 2.1);
-        s.slab(&q, -7.0 + dx, 7.0 + dx, -5.0 + dy, 5.0 + dy, z, z + t, pal.hex(inks[(i + n) & 3]), MAT_PLAIN, if i + 1 == n { STANDING } else { X0 | X1 | Y0 | Y1 });
+        let t = if news { dice.between(0.55, 0.95) } else { dice.between(0.35, 0.5) };
+        let on = h.moved(dice.between(-0.13, 0.13), dice.between(-0.13, 0.13), z, dice.between(-0.02, 0.02));
+        let col = pal.hex(shades[(i + n) & 3]);
+        if news {
+            // a folded sheet: round at the fold, open at the other side
+            let ring = |y: f64| vec![on.at(-hx, y, t * 0.3), on.at(-hx + 0.25, y, 0.0), on.at(hx, y, 0.0), on.at(hx, y, t), on.at(-hx + 0.25, y, t), on.at(-hx, y, t * 0.7)];
+            loft(&mut b, &vec![ring(-hy), ring(hy)], true, col);
+        } else {
+            // a cover over its leaves
+            on.block(&mut b, -hx + 0.12, hx - 0.12, -hy + 0.1, hy - 0.1, 0.0, t - 0.08, pal.hex(0xaaa288));
+            on.block(&mut b, -hx, hx, -hy, hy, t - 0.08, t, col);
+        }
         z += t;
+        last = Here { origin: on.at(0.0, 0.0, t + 0.05), u: on.u, w: on.w, up: on.up };
     }
-    s.slab(&q, -0.6, 0.6, -5.9, 5.9, ABOVE, z + 0.35, string, MAT_PLAIN, Y0 | Y1 | Z1);
-    s.slab(&q, -7.9, 7.9, -0.6, 0.6, ABOVE, z + 0.7, string, MAT_PLAIN, X0 | X1 | Z1);
+    let under = last.at(0.0, 0.0, -5.0);
+    let print = |x0: f64, x1: f64, y0: f64, y1: f64, col: Color, b: &mut Batch| face(b, [last.at(x0, y0, 0.0), last.at(x1, y0, 0.0), last.at(x1, y1, 0.0), last.at(x0, y1, 0.0)], under, col);
+    let ink = pal.hex(0x3a3732);
+    if news {
+        // the head of the paper, a picture, and its columns
+        print(-5.9, 1.6, 3.0, 4.2, ink, &mut b);
+        print(2.4, 6.2, 3.7, 4.0, ink, &mut b);
+        print(2.4, 5.2, 3.1, 3.3, ink, &mut b);
+        print(-6.2, 6.2, 2.5, 2.62, ink, &mut b);
+        print(-6.1, -1.2, -1.9, 1.9, pal.hex(0x6f6a5c), &mut b);
+        print(-4.6, -2.7, -1.9, 0.9, pal.hex(0x4a463d), &mut b);
+        for c in 0..3 {
+            let x = -0.7 + 2.35 * c as f64;
+            for r in 0..9 {
+                let y = 1.7 - 0.68 * r as f64;
+                let short = if (r * 5 + c * 3) % 7 == 0 { 0.8 } else { 0.0 };
+                print(x, x + 2.0 - short, y - 0.12, y + 0.12, ink.mix(pal.hex(0x9b9378), 0.35), &mut b);
+            }
+        }
+        for r in 0..3 {
+            let y = -2.6 - 0.68 * r as f64;
+            print(-6.1, -1.2, y - 0.12, y + 0.12, ink.mix(pal.hex(0x9b9378), 0.35), &mut b);
+        }
+    } else {
+        // the label of an exercise book, with a name and a class in it
+        print(-2.8, 2.8, 0.9, 3.9, pal.hex(0xaea68c), &mut b);
+        for r in 0..3 {
+            let y = 3.2 - 0.8 * r as f64;
+            print(-2.3, 2.2 - 0.9 * r as f64, y - 0.07, y + 0.07, ink, &mut b);
+        }
+    }
+    // the string, close about the bundle both ways, and the bow that ties it
+    let string = pal.hex(0x7c6a4a);
+    let r = 0.15;
+    let (x, y, top) = (hx + 0.3, hy + 0.3, z + 0.12);
+    let at = if news { 0.8 } else { 0.0 };
+    h.bar(&mut b, &[[at, -y, ABOVE], [at, -y, z - 0.35], [at, -y + 0.45, top], [at, y - 0.45, top], [at, y, z - 0.35], [at, y, ABOVE]], r, 5, string);
+    h.bar(&mut b, &[[-x, 0.2, ABOVE], [-x, 0.2, z - 0.35], [-x + 0.45, 0.2, top + 0.02], [at - 0.5, 0.2, top + 0.05], [at, 0.2, top + 0.24], [at + 0.5, 0.2, top + 0.05], [x - 0.45, 0.2, top + 0.02], [x, 0.2, z - 0.35], [x, 0.2, ABOVE]], r, 5, string);
+    h.lathe(&mut b, at, 0.2, &[(0.36, top + 0.1), (0.42, top + 0.32), (0.2, top + 0.52)], 6, string);
+    for (sx, sy) in [(1.0, 1.0), (-1.0, 0.8)] {
+        h.bar(&mut b, &[[at, 0.2, top + 0.3], [at + sx * 0.9, 0.2 + sy * 0.7, top + 0.55], [at + sx * 1.7, 0.2 + sy * 0.6, top + 0.2], [at + sx * 1.0, 0.2 + sy * 0.1, top + 0.12], [at, 0.2, top + 0.3]], 0.1, 4, string);
+        h.bar(&mut b, &[[at, 0.2, top + 0.3], [at + sx * 0.7, 0.2 - sy * 1.1, top + 0.2], [at + sx * 1.1, 0.2 - sy * 2.3, top + 0.08]], 0.1, 4, string);
+    }
+    s.take(&q, &b);
     s
 }
+
 
 // Books off their shelf: some shut, one lying open.
 fn books(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
     let mut s = Shape::new();
-    let covers = [0x6f4c43, 0x4f5c53, 0x59566a, 0x796848, 0x55606c];
-    let paper = pal.hex(0xa9a288);
+    let covers = [0x5e2f2a, 0x3c4a38, 0x2f3d4c, 0x7a6238, 0x456064];
+    let mut b = Batch::new();
+    let h = own();
     let n = 1 + (dice.next() * 3.0) as usize;
     for i in 0..n {
         let col = pal.hex(dice.of(&covers));
-        let along = -9.0 + 9.0 * i as f64 + dice.between(-1.0, 1.0);
-        let away = dice.between(-2.0, 2.0);
-        let at = q.moved(along, away, 0.0, dice.between(-1.2, 1.2));
-        let x = dice.between(2.4, 3.4);
-        let y = dice.between(3.2, 4.4);
-        let t = 1.2 + 0.45 * i as f64; // (they may lie over one another: no two tops in one plane)
-        s.slab(&at, -x, x, -y, y, ABOVE, ABOVE + t, col, MAT_PLAIN, X0 | Y0 | Y1 | Z1);
-        // the edges of its leaves
-        s.slab(&at, -x, x, -y, y, ABOVE + 0.1, ABOVE + t - 0.35, paper, MAT_PLAIN, X1);
+        let (along, away) = (-9.0 + 9.0 * i as f64 + dice.between(-1.0, 1.0), dice.between(-2.0, 2.0));
+        let (deep, tall) = (dice.between(4.8, 6.4), dice.between(7.0, 8.6));
+        let t = 1.1 + 0.45 * i as f64; // (they may lie over one another: no two tops in one plane)
+        let on = h.moved(along, away, ABOVE, dice.between(-1.2, 1.2));
+        // laid on its side: what is its height runs along x
+        let lying = Here { origin: on.at(-tall * 0.5, -deep * 0.5, t), u: on.up * -1.0, w: on.w, up: on.u };
+        let bound = Binding { cloth: col, ink: pal.hex(0xa89058), way: (dice.next() * 5.0) as usize };
+        book(&lying, &mut b, t, deep, tall, &bound, pal.hex(0xa99d7c));
+        // the title on its cover, and a frame about it
+        let mid = on.at(0.0, 0.0, 0.0);
+        let mut print = |x0: f64, x1: f64, y0: f64, y1: f64| face(&mut b, [on.at(x0, y0, t + 0.05), on.at(x1, y0, t + 0.05), on.at(x1, y1, t + 0.05), on.at(x0, y1, t + 0.05)], mid, bound.ink);
+        let (hx, hy) = (tall * 0.5, deep * 0.5);
+        print(hx * 0.36, hx * 0.52, -hy * 0.62, hy * 0.42);
+        print(hx * 0.1, hx * 0.2, -hy * 0.45, hy * 0.25);
+        for e in [-1.0, 1.0] {
+            print(e * hx * 0.84 - 0.05, e * hx * 0.84 + 0.05, -hy * 0.82, hy * 0.62);
+        }
     }
-    // the open one
-    let along = dice.between(-5.0, 5.0);
-    let at = q.moved(along, 15.0, 0.0, dice.between(-1.0, 1.0));
+    // the open one: its boards, and the leaves rising from the fold and falling to both sides
+    let on = h.moved(dice.between(-5.0, 5.0), 15.0, ABOVE, dice.between(-1.0, 1.0));
     let col = pal.hex(dice.of(&covers));
-    s.slab(&at, -7.2, 7.2, -5.0, 5.0, ABOVE, ABOVE + 0.4, col, MAT_PLAIN, Z1);
+    on.block(&mut b, -7.2, 7.2, -5.0, 5.0, 0.0, 0.22, col);
+    let paper = pal.hex(0xaaa288);
+    let ink = pal.hex(0x5c574c);
+    let line = [(0.0, 0.5), (0.7, 1.15), (2.2, 1.4), (4.6, 1.15), (6.7, 0.75)];
     for side in [-1.0, 1.0] {
-        let (z0, z1) = (ABOVE + 0.75, ABOVE + 2.1);
-        s.quad(&at, [[0.0, -4.5, z0], [side * 3.0, -4.5, z1], [side * 3.0, 4.5, z1], [0.0, 4.5, z0]], [side, 0.0, -2.0], paper, MAT_PLAIN);
-        s.quad(&at, [[side * 3.0, -4.5, z1], [side * 6.6, -4.5, z0 + 0.2], [side * 6.6, 4.5, z0 + 0.2], [side * 3.0, 4.5, z1]], [side * 4.0, 0.0, -4.0], paper.scaled(0.9), MAT_PLAIN);
+        let ring = |y: f64| vec![on.at(0.0, y, 0.22), on.at(side * line[0].0, y, line[0].1), on.at(side * line[1].0, y, line[1].1), on.at(side * line[2].0, y, line[2].1), on.at(side * line[3].0, y, line[3].1), on.at(side * line[4].0, y, line[4].1), on.at(side * 6.6, y, 0.22)];
+        loft(&mut b, &vec![ring(-4.7), ring(4.7)], true, if side > 0.0 { paper } else { paper.scaled(0.96) });
+        // the lines of print, over the bend of the leaf
+        let under = on.at(side * 3.0, 0.0, -3.0);
+        for r in 0..11 {
+            let y = 3.9 - 0.7 * r as f64;
+            if side < 0.0 && (r == 3 || r == 4 || r == 5) {
+                continue;
+            }
+            for (i, f) in [(2, 1.0), (3, if r % 5 == 4 { 0.3 } else { 0.85 })] {
+                let (p, n) = (line[i], line[i + 1]);
+                let from = if i == 2 { (p.0 - 0.0, p.1) } else { p };
+                let to = (p.0 + (n.0 - p.0) * f, p.1 + (n.1 - p.1) * f);
+                face(&mut b, [on.at(side * from.0, y - 0.1, from.1 + 0.05), on.at(side * to.0, y - 0.1, to.1 + 0.05), on.at(side * to.0, y + 0.1, to.1 + 0.05), on.at(side * from.0, y + 0.1, from.1 + 0.05)], under, ink);
+            }
+        }
     }
+    s.take(q, &b);
     s
 }
+
 
 fn suitcase(pal: &Pal, q: &Pose, dice: &mut Dice) -> Shape {
     let mut s = Shape::new();

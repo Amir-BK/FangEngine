@@ -51,13 +51,13 @@ pub const GATE_HALF: f64 = 165.0; // half the hangar's way in, with the leaves s
 const LEAF_W: f64 = 385.0; // each of its two leaves
 const GATE_TOP: f64 = 150.0; // above the pad
 const SHED_T: f64 = 4.0; // a shed's walls
-const SHED_UP: f64 = 2.0; // its floor above the ground
+pub(crate) const SHED_UP: f64 = 2.0; // its floor above the ground
 const SHED_WALL: f64 = 68.0;
 const SHED_RIDGE: f64 = 94.0;
-const SHED_DOOR: [f64; 2] = [2.0, 42.0]; // across its front
+pub(crate) const SHED_DOOR: [f64; 2] = [2.0, 42.0]; // across its front
 pub const SHED_MID: f64 = 22.0; // its middle
-const SHED_WINDOW: [f64; 2] = [-32.0, -10.0];
-const SHED_DOOR_H: f64 = 60.0;
+pub(crate) const SHED_WINDOW: [f64; 2] = [-32.0, -10.0];
+pub(crate) const SHED_DOOR_H: f64 = 60.0;
 const SHED_SLOPE: f64 = 5.0; // ground that rises more than this under it leaves no room to stand: it stays closed
 
 // How a chunk is built, as far as these buildings ask.
@@ -70,7 +70,7 @@ pub struct Ask<'a> {
 
 impl Ask<'_> {
     // Does the door of one that is drawn closed stand open?
-    fn ajar(&self, s: &HouseSpec) -> bool {
+    pub(crate) fn ajar(&self, s: &HouseSpec) -> bool {
         !self.doors.worked || self.doors.front_open(s)
     }
 }
@@ -830,6 +830,9 @@ pub fn add_shed(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, g: f6
     let f = s.front_b;
     let col = crate::townprops::shed_wall(pal, s.wi as u8);
     if !ask.inner {
+        if pal.rich {
+            return false; // (oldshed.rs draws them)
+        }
         if ask.ajar(s) && ask.doors.worked {
             let q = dim(pal, s);
             b.mat = q.mat;
@@ -845,7 +848,7 @@ pub fn add_shed(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, g: f6
     let mut h = shed_walk(s, g - SOLE, before, pal.rich, ask.doors);
     let first = b.colors.len();
     let top = g + SHED_WALL;
-    let outside = Skin { mat: MAT_SIDING, col: col, grain: GRAIN_NONE };
+    let outside = Skin { mat: MAT_SIDING, col: if pal.rich { col.scaled(0.5) } else { col }, grain: GRAIN_NONE };
     let inside = Skin { mat: MAT_WOOD | MAT_INDOOR, col: col.scaled(0.9), grain: GRAIN_NONE };
     shell(b, &fr, &h, 0, SHED_T, [g - SOLE, top], top + 3.0, top, top, &outside, &inside, &inside);
     loft(b, &fr, h.a1 + 6.0, h.f1 + 7.0, top - 5.0, g + SHED_RIDGE + 3.0, h.a1 - SHED_T, h.f1, top, &inside, &inside);
