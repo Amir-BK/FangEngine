@@ -19,7 +19,8 @@ const out = [...a.values()].map((p) => {
   const q = { id: p.id, group: p.group, name: p.name, place: p.place, tris: p.tris, cm: p.cm };
   const o = b && b.get(p.id);
   if (b && !o) q.fresh = 1;
-  if (o && (o.mesh !== p.mesh || o.scale !== p.scale)) { q.was = o.mesh; q.wasTris = o.tris; }
+  // (the same number of triangles and nobody judged it: other shades or another body, not redrawn)
+  if (o && (o.mesh !== p.mesh || o.scale !== p.scale) && (o.tris !== p.tris || judged[p.id])) { q.was = o.mesh; q.wasTris = o.tris; }
   const j = judged[p.id];
   if (j) { q.weak = 1; q.why = q.was ? j.now || '' : j.weak; }
   q.mesh = p.mesh;
