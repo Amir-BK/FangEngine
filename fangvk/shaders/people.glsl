@@ -19,14 +19,14 @@ void lk_person(int mat, int grain, vec3 n, vec3 view, vec3 l, float rain_wet, in
             spec = 0.45;
             gloss = 48.0;
         } else if (mat == SKIN) {
-            // Necrotic bruised olive terminator & cooler clammy edge falloff
-            wrap = 0.26;
+            // Pallid ashen corpse terminator with cool slate edge falloff
+            wrap = 0.28;
             float nl = dot(n, l);
-            float term = exp(-pow((nl - 0.06) * 3.2, 2.0));
-            col *= mix(vec3(1.0), vec3(0.84, 0.90, 0.78), term * 0.55);
-            col *= mix(vec3(1.0), vec3(0.92, 0.98, 0.95), edge * edge * 0.7);
-            spec = 0.10;
-            gloss = 26.0;
+            float term = exp(-pow((nl - 0.06) * 3.0, 2.0));
+            col *= mix(vec3(1.0), vec3(0.88, 0.86, 0.84), term * 0.45);
+            col *= mix(vec3(1.0), vec3(0.94, 0.95, 0.96), edge * edge * 0.6);
+            spec = 0.09;
+            gloss = 24.0;
         } else if (mat == CLOTH) {
             // Heavier matte tattered folds
             wrap = 0.22;

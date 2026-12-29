@@ -34,8 +34,8 @@ layout(location = 3) flat out float v_mat;
 
 // Worn, washed-out clothes and dead skin, sRGB. Nothing is near black: a figure has to read against the road.
 const vec3 SKIN[8] = vec3[8](
-    vec3(142, 158, 134), vec3(158, 170, 150), vec3(128, 148, 136), vec3(162, 162, 140),
-    vec3(138, 152, 150), vec3(122, 140, 114), vec3(152, 152, 138), vec3(112, 122, 104));
+    vec3(172, 162, 152), vec3(156, 150, 136), vec3(144, 146, 134), vec3(164, 150, 134),
+    vec3(132, 126, 116), vec3(148, 136, 122), vec3(118, 108, 98),  vec3(136, 138, 126));
 const vec3 TOP[16] = vec3[16](
     vec3(98, 110, 128), vec3(150, 142, 120), vec3(128, 82, 72), vec3(90, 108, 88),
     vec3(158, 152, 136), vec3(138, 118, 78), vec3(72, 98, 108), vec3(90, 112, 112),
@@ -52,7 +52,7 @@ const vec3 HAIR[8] = vec3[8](
 const vec3 BOOT[4] = vec3[4](vec3(92, 68, 52), vec3(108, 84, 60), vec3(92, 91, 92), vec3(76, 72, 70));
 const vec3 SHIRT[4] = vec3[4](vec3(170, 164, 148), vec3(140, 146, 152), vec3(156, 146, 128), vec3(150, 150, 142));
 const vec3 HAT[4] = vec3[4](vec3(122, 74, 62), vec3(74, 88, 106), vec3(96, 98, 74), vec3(84, 82, 84));
-const vec3 DRIED = vec3(92, 18, 14);
+const vec3 DRIED = vec3(66, 16, 14);
 const vec3 MUD = vec3(82, 66, 42);
 // OUTFIT, the fourth look byte: 0 anybody, 1 police, 2 a soldier, 3 a worker, 4 a suit
 const vec3 SUIT[4] = vec3[4](vec3(84, 84, 90), vec3(94, 86, 78), vec3(76, 82, 94), vec3(98, 96, 90));
@@ -143,7 +143,7 @@ void main() {
     col = min(col * tone, vec3(255.0));
 
     // stains: the mesh says where, the look how much; a soft threshold gives each a core and a short edge
-    float blood = smoothstep(0.34, 0.66, in_color.g) * ((b2 & 128) != 0 ? 0.95 : 0.74);
+    float blood = smoothstep(0.18, 0.86, in_color.g) * ((b2 & 128) != 0 ? 0.85 : 0.62);
     float dirt = smoothstep(0.08, 0.62, in_color.b) * (0.5 + 0.16 * float((b0 + b1 * 3) & 3));
     if (region == 12 || region == 9 || region == 15 || slot == 4) {
         blood = 0.0;

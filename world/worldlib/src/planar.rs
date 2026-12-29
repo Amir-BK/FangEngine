@@ -155,7 +155,9 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
     let across = |f: &[u16; 6]| {
         if corners(f) == 3 { (place(f[1]) - place(f[0])).cross(place(f[2]) - place(f[0])) } else { (place(f[2]) - place(f[0])).cross(place(f[3]) - place(f[1])) }
     };
-    let soft = |f: &[u16; 6]| dye.is_some() && f[4] as usize <= LIP;
+    let soft = |f: &[u16; 6]| (f[4] as usize) <= LIP;
+    let sm = if dye.is_some() { SMOOTH } else { 0.48 };
+    let lift = if dye.is_some() { LIFT } else { 0.18 };
     // the planes of skin round every point
     let mut round: Vec<Vec<Vec3>> = Vec::new();
     for _ in 0..points.len() {
@@ -192,9 +194,9 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
                         sum = sum + *a;
                     }
                 }
-                normal = flat * (1.0 - SMOOTH) + sum.normalized() * SMOOTH;
+                normal = flat * (1.0 - sm) + sum.normalized() * sm;
                 if p[3] as usize == head && normal.y < 0.5 {
-                    normal.y += LIFT * (0.5 - normal.y);
+                    normal.y += lift * (0.5 - normal.y);
                 }
                 normal = normal.normalized();
             }
