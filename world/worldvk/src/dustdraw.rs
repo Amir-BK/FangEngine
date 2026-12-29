@@ -368,8 +368,8 @@ impl DustDraw {
         DustDraw { houses: Vec::new(), cracked: Vec::new(), trees: Vec::new(), puffs: Vec::new() }
     }
 
-    // After everything opaque: the dust of this frame, and `fires` (their flames and smoke) with it.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, fires: &[Puff]) {
+    // After everything opaque: the dust of this frame, `fires` (their flames and smoke), and snow spray/spindrift with it.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, fires: &[Puff], car_shedding: f32) {
         if !gpu.look_on() {
             return;
         }
@@ -388,6 +388,7 @@ impl DustDraw {
             self.trees.clear();
         }
         self.of_falls(game, eye);
+        self.of_snow(game, eye, car_shedding);
         if self.puffs.len() > 0 {
             gpu.draw_puffs(&mut self.puffs, game.seconds as f32);
         }
@@ -612,6 +613,137 @@ impl DustDraw {
                     let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
                     self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, Color::rgb(244, 250, 255), alpha as f32, (h0 * 997.0) as f32, (h2 * 6.3) as f32, ground));
                 }
+            }
+        }
+    }
+
+    // Tire snow rooster-tails, driven-car snow shedding flurries, sprint heel kick-ups, and blizzard ground-hugging spindrift.
+    fn of_snow(&mut self, game: &Game, eye: (f64, f64), car_shedding: f32) {
+        let skies = match &game.skies {
+            Some(s) if s.cover > 0.15 => s,
+            _ => return,
+        };
+        let cover = skies.cover as f32;
+        let now = game.seconds;
+        let wa = skies.wind.dir as f32;
+        let wind_x = cos(wa) as f64;
+        let wind_y = sin(wa) as f64;
+        let wind_s = skies.wind.strength as f32;
+        let snow_col = Color::rgb(236, 244, 252);
+
+        // 1. Driven car rear-tire rooster-tails & roof snow shedding.
+        if let Some(d) = game.cars.as_ref().and_then(|c| c.driven) {
+            let s = &d.state;
+            let speed_mps = (s.speed.abs() / 33.333) as f32;
+            if speed_mps > 2.5 && !game.world.indoors(s.x, s.y, d.z + 15.0) {
+                let a = s.angle as f32;
+                let fx = cos(a) as f64;
+                let fy = sin(a) as f64;
+                let lx = -fy;
+                let ly = fx;
+                let dir_sign = if s.speed >= 0.0 { 1.0 } else { -1.0 };
+                let intensity = ((speed_mps - 2.0) / 14.0).min(1.0) * cover * (0.75 + 0.55 * d.train.skid);
+                let ground = (d.z * 0.01) as f32;
+                for wheel in 0..2 {
+                    let side = if wheel == 0 { 25.0 } else { -25.0 };
+                    let wx = s.x - fx * 48.0 * dir_sign + lx * side;
+                    let wy = s.y - fy * 48.0 * dir_sign + ly * side;
+                    for k in 0..5usize {
+                        let h0 = hash2(wheel as i32 + 11, k as i32, 701);
+                        let h1 = hash2(wheel as i32 + 11, k as i32, 702);
+                        let rate = 1.6 + 0.9 * h0;
+                        let cyc = now * rate + h1;
+                        let tau = cyc - cyc.floor();
+                        let alpha = rise(tau, 0.0, 0.14) * (1.0 - rise(tau, 0.35, 1.0)) * 0.52 * intensity as f64;
+                        if alpha <= 0.008 {
+                            continue;
+                        }
+                        let back = (18.0 + (45.0 + 35.0 * speed_mps as f64) * tau) * dir_sign;
+                        let spread = (h0 - 0.5) * (20.0 + 35.0 * tau);
+                        let px = wx - fx * back + lx * spread + wind_x * 28.0 * tau;
+                        let py = wy - fy * back + ly * spread + wind_y * 28.0 * tau;
+                        let pz = d.z + 10.0 + (18.0 + 32.0 * h1) * tau;
+                        let wide = (18.0 + 26.0 * tau) * (0.7 + 0.5 * intensity as f64);
+                        let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                        self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, snow_col, alpha as f32, (h0 * 997.0) as f32, (h1 * 6.3) as f32, ground));
+                    }
+                }
+                if car_shedding > 0.05 {
+                    let shed_a = (car_shedding * 0.55).min(0.45) as f64;
+                    for k in 0..4usize {
+                        let h0 = hash2(k as i32, 3, 733);
+                        let h1 = hash2(k as i32, 3, 734);
+                        let cyc = now * (2.2 + 0.8 * h0) + h1;
+                        let tau = cyc - cyc.floor();
+                        let alpha = rise(tau, 0.0, 0.15) * (1.0 - rise(tau, 0.35, 1.0)) * shed_a;
+                        if alpha <= 0.008 {
+                            continue;
+                        }
+                        let px = s.x + fx * (35.0 - 110.0 * tau) + lx * (h0 - 0.5) * 46.0 + wind_x * 25.0 * tau;
+                        let py = s.y + fy * (35.0 - 110.0 * tau) + ly * (h0 - 0.5) * 46.0 + wind_y * 25.0 * tau;
+                        let pz = d.z + 44.0 + 18.0 * h1 - 12.0 * tau;
+                        let wide = 22.0 + 22.0 * tau;
+                        let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                        self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, snow_col, alpha as f32, (h0 * 997.0) as f32, (h1 * 6.3) as f32, ground));
+                    }
+                }
+            }
+        } else if game.ch.speed > 90.0 && cover > 0.35 {
+            // 2. Footstep snow kick-up while running/sprinting through deeper snow.
+            let ch = &game.ch;
+            if !game.world.indoors(ch.x, ch.y, ch.z + 10.0) {
+                let ground = (ch.z * 0.01) as f32;
+                let a = ch.yaw;
+                let fx = cos(a) as f64;
+                let fy = sin(a) as f64;
+                for k in 0..3usize {
+                    let h0 = hash2(k as i32, 7, 751);
+                    let h1 = hash2(k as i32, 7, 752);
+                    let cyc = now * (2.6 + 0.7 * h0) + h1;
+                    let tau = cyc - cyc.floor();
+                    let alpha = rise(tau, 0.0, 0.12) * (1.0 - rise(tau, 0.35, 1.0)) * 0.30 * cover as f64;
+                    if alpha <= 0.008 {
+                        continue;
+                    }
+                    let px = ch.x - fx * (10.0 + 28.0 * tau) + (h0 - 0.5) * 18.0;
+                    let py = ch.y - fy * (10.0 + 28.0 * tau) + (h1 - 0.5) * 18.0;
+                    let pz = ch.z + 6.0 + 18.0 * tau;
+                    let wide = 10.0 + 14.0 * tau;
+                    let at = Vec3::new(((px - game.ox) * 0.01) as f32, (pz * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                    self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, snow_col, alpha as f32, (h0 * 997.0) as f32, (h1 * 6.3) as f32, ground));
+                }
+            }
+        }
+
+        // 3. Blizzard / windy-snow ground-hugging spindrift ribbons near the camera.
+        if cover > 0.40 && wind_s > 0.55 {
+            let drift_strength = ((wind_s - 0.50) / 0.50).min(1.0) * ((cover - 0.35) / 0.65).min(1.0);
+            let count = (12.0 + 8.0 * drift_strength) as usize;
+            let px_perp = -wind_y;
+            let py_perp = wind_x;
+            for k in 0..count {
+                let h0 = hash2(k as i32, 19, 777);
+                let h1 = hash2(k as i32, 19, 778);
+                let h2 = hash2(k as i32, 19, 779);
+                let speed = 190.0 + 170.0 * wind_s as f64;
+                let span = 1800.0;
+                let cyc = now * (speed / span) + h0;
+                let tau = cyc - cyc.floor();
+                let along = (tau - 0.5) * span;
+                let side = (h1 - 0.5) * 1500.0;
+                let px = eye.0 + wind_x * along + px_perp * side;
+                let py = eye.1 + wind_y * along + py_perp * side;
+                let gz = game.world.footing(px, py).max(game.world.surface(px, py));
+                if game.world.indoors(px, py, gz + 12.0) {
+                    continue;
+                }
+                let alpha = rise(tau, 0.0, 0.22) * (1.0 - rise(tau, 0.78, 1.0)) * (0.14 + 0.14 * h2) * drift_strength as f64;
+                if alpha <= 0.008 {
+                    continue;
+                }
+                let wide = 120.0 + 110.0 * h2;
+                let at = Vec3::new(((px - game.ox) * 0.01) as f32, ((gz + 20.0 + 28.0 * h0) * 0.01) as f32, ((py - game.oy) * 0.01) as f32);
+                self.puffs.push(Puff::cloud(at, (wide * 0.01) as f32, snow_col, alpha as f32, (h2 * 997.0) as f32, (h0 * 6.3) as f32, (gz * 0.01) as f32));
             }
         }
     }

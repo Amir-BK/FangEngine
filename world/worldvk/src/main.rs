@@ -95,6 +95,8 @@ mod royaledraw; // the wall of a battle royale's circle
 mod plants;
 mod scopeplants; // the same through a rifle scope
 mod trample; // persistent toroidal grass trample map
+mod snowmap; // persistent toroidal snow deformation map (512x512 RGBA8)
+mod snowmesh; // camera-centered 3D displaced snow blanket
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
@@ -703,6 +705,8 @@ struct Scene {
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     scope_plants: Option<scopeplants::ScopePlants>, // the same for a rifle scope
     trample: trample::Trample,
+    snowmap: snowmap::SnowMap,
+    snowmesh: snowmesh::SnowMesh,
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
     socks: sockdraw::SockDraw, // the airfields' windsocks
@@ -781,6 +785,8 @@ impl Scene {
             plants: None,
             scope_plants: None,
             trample: trample::Trample::new(),
+            snowmap: snowmap::SnowMap::new(),
+            snowmesh: snowmesh::SnowMesh::new(),
             groves: None,
             landmarks: landmarks::Landmarks::new(),
             socks: sockdraw::SockDraw::new(),
@@ -1104,6 +1110,7 @@ impl Scene {
             }
             if !self.again {
                 self.trample.update(gpu, game, self.dt as f32);
+                self.snowmap.update(gpu, game, self.dt as f32);
             }
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
@@ -1200,6 +1207,7 @@ impl Scene {
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
         }
+        self.snowmesh.draw(gpu, game, &self.snowmap);
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.bikes.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
@@ -1301,7 +1309,7 @@ impl Scene {
             if soft {
                 shotdraw::glow(game, &self.shots(game), &mut self.day.puffs);
             }
-            self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
+            self.dust.draw(gpu, game, &self.day.puffs, self.weather.car_shedding); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque

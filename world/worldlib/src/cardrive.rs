@@ -478,6 +478,30 @@ pub fn drive_in(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake:
     driven_on(car, style, throttle, steer, handbrake, dt, world, plane, None, Some(rooms), power, scratch)
 }
 
+// Offline winter driving variant using a pre-adjusted VehicleSpec (does not touch step_free or online lockstep).
+pub fn drive_in_spec(car: &CarState, mut spec: VehicleSpec, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, rooms: Option<&Rooms>, power: f64, scratch: &mut Vec<Obstacle>) -> CarState {
+    spec.max_speed *= power;
+    spec.accel *= power;
+    let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
+    let h = (dt as f64) / (n as f64);
+    let mut c = *car;
+    for _i in 0..n {
+        let mut t = throttle;
+        if handbrake {
+            t = 0.0;
+            if c.speed > 0.0 {
+                c.speed = (c.speed - spec.brake * h).max(0.0);
+            } else {
+                c.speed = (c.speed + spec.brake * h).min(0.0);
+            }
+        }
+        let next = step_in(&c, &spec, t, steer, h, world, plane, None, rooms, scratch);
+        let next = if next.speed == 0.0 && c.speed.abs() > GLANCE_FROM { glance(&c, h, world, plane, None, rooms, scratch) } else { next };
+        c = next;
+    }
+    c
+}
+
 fn driven_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, mut way: Option<&mut Way>, rooms: Option<&Rooms>, power: f64, scratch: &mut Vec<Obstacle>) -> CarState {
     let mut spec = vehicle_spec(style);
     spec.max_speed *= power;

@@ -11,7 +11,7 @@ use worldlib::mats::{MAT_ENAMEL, MAT_LAMP, MAT_LIT};
 use fang::color::Color;
 use fang::host::Input;
 use fang::math::{cos, sin, Vec3, PI};
-use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_STARS};
+use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_SNOW, DAY_STARS};
 use fangvk::mesh::{push_batch, Puff, Vertex};
 use survival::crash;
 use worldlib::cardrive::HALF_LENGTH;
@@ -662,6 +662,14 @@ impl Daylight {
             }
             for i in 0..4 {
                 self.block[DAY_MIST * 4 + i] = a.mist[i];
+            }
+            let sfx = a.snow_fx();
+            for i in 0..4 {
+                self.block[DAY_SNOW * 4 + i] = sfx[i];
+            }
+        } else {
+            for i in 0..4 {
+                self.block[DAY_SNOW * 4 + i] = 0.0;
             }
         }
         self.block[46] = camera_at.y; // the air thins with the height, weather or not

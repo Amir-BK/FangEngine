@@ -151,6 +151,13 @@ void main() {
         world.y -= max(p.y, 0.0) * (crush * 0.88);
         vn = normalize(vn + vec3(push.x * crush * 1.35, -0.42 * crush, push.y * crush * 1.35));
     }
+    // Progressive snow burial: deep snow sinks blades under the blanket, while carved tracks reveal matted blades poking through.
+    float snow_carved = 0.0;
+    if (mat == 18 && day.air.y > 0.0) {
+        snow_carved = textureLod(u_snow, fract((world.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0).r;
+        float bury = clamp((day.air.y - 0.15) * 1.15 * (1.0 - 0.85 * snow_carved), 0.0, 0.88);
+        world.y -= max(p.y, 0.0) * (bury * 0.85);
+    }
 #endif
     vec4 c = pc.vp * vec4(world, 1.0);
     gl_Position = vec4(c.x, -c.y, (c.w - c.z) * 0.5, c.w);

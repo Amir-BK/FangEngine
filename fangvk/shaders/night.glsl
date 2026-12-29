@@ -31,6 +31,7 @@ layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 star[LK_STARS]; // the brightest stars. xyz: towards one, w: its brightness (0 to 1), plus 2 for a red one, 4 for a blue one
     vec4 mist;      // the layer of mist on the low ground (weather.glsl): x its density by unit of way (0: none), y its depth, z the height it lies at,
                     // w and haze.w the eye's place among its banks, which drift (east and south, in the noise's period)
+    vec4 snow_fx;   // xy: wind vector for sastrugi/drifts, z: snow pile depth (0..1), w: snow remaining on driven car (0..1)
     vec4 room[RL_LIGHTS + 2 * 320]; // the houses nearest the eye, for roomlight.glsl. Of each of two: the corner of its footprint on the ground
                     // floor (renderer units), how much of this light counts (0: no house); the way of its front, its width and depth; the
                     // height of a storey, the lowest listed, how many, how high they reach; the first rectangle of each storey; how far the top

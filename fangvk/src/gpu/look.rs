@@ -28,13 +28,16 @@ const LOOK_PIPES: usize = 21;
 const DAY_MODULES: usize = 15;
 const TRAMPLE_SIDE: usize = 128;
 const TRAMPLE_BYTES: usize = TRAMPLE_SIDE * TRAMPLE_SIDE * 4;
+const SNOW_SIDE: usize = 512;
+const SNOW_BYTES: usize = SNOW_SIDE * SNOW_SIDE * 4;
 // the block of the time of day (shaders/night.glsl): 14 vectors, the lamps, and the night sky
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 14;
 pub const DAY_STARS: usize = 64; // the brightest stars, after one vector for the moon and the turn of the sky
 pub const DAY_HEAVEN: usize = DAY_HEAD + DAY_LAMPS;
 pub const DAY_MIST: usize = DAY_HEAVEN + 1 + DAY_STARS;
-pub const DAY_ROOMS: usize = DAY_MIST + 1; // the rooms of the nearest houses (night.glsl's `room`)
+pub const DAY_SNOW: usize = DAY_MIST + 1;
+pub const DAY_ROOMS: usize = DAY_SNOW + 1; // the rooms of the nearest houses (night.glsl's `room`)
 pub const DAY_ROOM_VECS: usize = 906;
 pub const DAY_FLOATS: usize = (DAY_ROOMS + DAY_ROOM_VECS) * 4;
 
@@ -156,6 +159,13 @@ pub struct Look {
     trample_ptr: [*mut u8; FRAMES],
     trample_cpu: Vec<u8>,
     trample_dirty: bool,
+    // persistent toroidal snow deformation map (512x512 RGBA8, 1 MB)
+    snow_tex: TextureId,
+    snow_buf: [u64; FRAMES],
+    snow_mem: [u64; FRAMES],
+    snow_ptr: [*mut u8; FRAMES],
+    snow_cpu: Vec<u8>,
+    snow_dirty: bool,
     // of the frame being recorded: the directions across the shadow maps, and the middle of each square
     pub(super) right: Vec3,
     pub(super) up: Vec3,
@@ -234,6 +244,12 @@ impl Look {
             trample_ptr: [std::ptr::null_mut(); FRAMES],
             trample_cpu: Vec::new(),
             trample_dirty: false,
+            snow_tex: 0,
+            snow_buf: [0; FRAMES],
+            snow_mem: [0; FRAMES],
+            snow_ptr: [std::ptr::null_mut(); FRAMES],
+            snow_cpu: Vec::new(),
+            snow_dirty: false,
             right: Vec3::ZERO,
             up: Vec3::ZERO,
             sun: Vec3::ZERO,
@@ -716,11 +732,12 @@ impl Gpu {
         Ok(())
     }
 
-    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade, 4: FFT wind waves, 5: grass trample map) and the pipeline layout.
+    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade, 4: FFT wind waves, 5: grass trample map, 6: snow deformation map) and the pipeline layout.
     fn create_look_set(&mut self) -> Result<(), String> {
         let frames = self.active_frames();
         let fc = frames as u32;
-        let bindings: [VkDescriptorSetLayoutBinding; 6] = [
+        let bindings: [VkDescriptorSetLayoutBinding; 7] = [
+            VkDescriptorSetLayoutBinding { binding: 6, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 5, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
@@ -728,7 +745,7 @@ impl Gpu {
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
-        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 6, p_bindings: bindings.as_ptr() };
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 7, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
         // SAFETY: valid device; `bindings` outlives the call
         let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
@@ -751,7 +768,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.layout = layout;
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 4 * fc },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 5 * fc },
             VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 2 * fc },
         ];
         let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: fc, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
@@ -858,6 +875,30 @@ impl Gpu {
             // SAFETY: valid device; set not in use yet; write and tinfo outlive the call
             unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
         }
+        // persistent toroidal 512x512 RGBA8 snow deformation map (linear, repeat wrap)
+        let snow_tex = self.texture_create(SNOW_SIDE as i32, SNOW_SIDE as i32, FORMAT_R8G8B8A8_UNORM)?;
+        let mut sinit = vec![0u8; SNOW_BYTES];
+        let mut sk = 0;
+        while sk < SNOW_BYTES {
+            sinit[sk] = 0;
+            sinit[sk + 1] = 0;
+            sinit[sk + 2] = 0;
+            sinit[sk + 3] = 128;
+            sk += 4;
+        }
+        self.texture_upload(snow_tex, &sinit)?;
+        self.look.snow_tex = snow_tex;
+        self.look.snow_cpu = sinit;
+        let sinfo = VkDescriptorImageInfo { sampler: trample_sampler, image_view: self.textures[snow_tex].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        for s in 0..frames {
+            let (sb, sm, _sf) = self.create_buffer(SNOW_BYTES as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            self.look.snow_buf[s] = sb;
+            self.look.snow_mem[s] = sm;
+            self.look.snow_ptr[s] = self.map(sm)?;
+            let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 6, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &sinfo, p_buffer_info: null(), p_texel_buffer_view: null() };
+            // SAFETY: valid device; set not in use yet; write and sinfo outlive the call
+            unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        }
         Ok(())
     }
 
@@ -917,6 +958,69 @@ impl Gpu {
         };
         let shader_stages = PIPELINE_STAGE_VERTEX_SHADER_BIT | PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         // SAFETY: recording outside a render pass; image is in SHADER_READ_ONLY_OPTIMAL; buffer holds TRAMPLE_BYTES
+        unsafe {
+            vkCmdPipelineBarrier(self.cmd, shader_stages, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
+            vkCmdCopyBufferToImage(self.cmd, buffer, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, shader_stages, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
+        }
+    }
+
+    // Updates the CPU copy of the persistent 512x512 RGBA8 snow deformation map; call before begin_frame.
+    pub fn look_snow(&mut self, data: &[u8]) {
+        if !self.look.on || data.len() != SNOW_BYTES {
+            return;
+        }
+        self.look.snow_cpu.copy_from_slice(data);
+        self.look.snow_dirty = true;
+    }
+
+    // Records a copy of the snow deformation map into the frame's command buffer (outside a render pass).
+    pub(super) fn record_snow(&mut self) {
+        let slot = self.frame_slot;
+        if !self.look.on || !self.look.snow_dirty || self.look.snow_buf[slot] == 0 {
+            return;
+        }
+        self.look.snow_dirty = false;
+        let ptr = self.look.snow_ptr[slot];
+        // SAFETY: the staging buffer is mapped whole (SNOW_BYTES) and this slot's prior frame has completed
+        unsafe { std::ptr::copy_nonoverlapping(self.look.snow_cpu.as_ptr(), ptr, SNOW_BYTES) };
+        let image = self.textures[self.look.snow_tex].image;
+        let buffer = self.look.snow_buf[slot];
+        let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+        let to_dst = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: ACCESS_SHADER_READ_BIT,
+            dst_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            old_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            new_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        let to_read = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            dst_access_mask: ACCESS_SHADER_READ_BIT,
+            old_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            new_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        let region = VkBufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+            image_extent: extent3(SNOW_SIDE as i32, SNOW_SIDE as i32),
+        };
+        let shader_stages = PIPELINE_STAGE_VERTEX_SHADER_BIT | PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        // SAFETY: recording outside a render pass; image is in SHADER_READ_ONLY_OPTIMAL; buffer holds SNOW_BYTES
         unsafe {
             vkCmdPipelineBarrier(self.cmd, shader_stages, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
             vkCmdCopyBufferToImage(self.cmd, buffer, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
@@ -1802,6 +1906,8 @@ impl Gpu {
             let (b, m) = (self.look.day_buf[s], self.look.day_mem[s]);
             self.destroy_buffer(b, m);
             let (b, m) = (self.look.trample_buf[s], self.look.trample_mem[s]);
+            self.destroy_buffer(b, m);
+            let (b, m) = (self.look.snow_buf[s], self.look.snow_mem[s]);
             self.destroy_buffer(b, m);
         }
         // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle

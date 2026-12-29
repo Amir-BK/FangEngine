@@ -410,6 +410,7 @@ pub struct Cars {
     shake: f32,                // seconds the picture still shakes from it,
     shake_size: f32,           // and how much
     pub crafted: Vec<(u32, u8, f64)>, // the crafted things it can run into: number, kind, what is left (survival says, before a step)
+    pub snow: f64,                    // lying snow cover (0..1) for offline winter traction and drag; 0 in shared worlds
     rooms: Rooms,              // what stands in its way in houses with holes
     indoors: bool,             // the view is in the house with it
     meshes: Vec<SkinMesh>, // every style in every paint
@@ -691,6 +692,7 @@ impl Cars {
             cam_pitch: 0.0,
             unseen: 1.0,
             seen: 1.0,
+            snow: 0.0,
             scratch: Vec::new(),
         }
     }
@@ -1752,7 +1754,24 @@ impl Cars {
             // the walls that gave way are in what is solid until the house is made again: it waits where it is for this step
             d.state.speed = speed;
         } else {
-            d.state = if self.rooms.lots.is_empty() && power == 1.0 {
+            let winter = if !self.shared && self.snow > 0.1 {
+                let on_road = world.footing(before.x, before.y) > world.surface(before.x, before.y) + 0.05;
+                let sn = self.snow.min(1.0);
+                let offroad_sn = if on_road { sn * 0.45 } else { sn };
+                let mut spec = cardrive::vehicle_spec(d.style);
+                spec.max_speed *= 1.0 - 0.14 * offroad_sn;
+                spec.accel *= 1.0 - 0.18 * sn;
+                spec.brake *= 1.0 - 0.30 * sn;
+                spec.high_speed_grip = (spec.high_speed_grip + 0.22 * sn).min(0.75);
+                spec.steer_out *= 1.0 - 0.20 * sn;
+                Some(spec)
+            } else {
+                None
+            };
+            d.state = if let Some(spec) = winter {
+                let rooms_opt = if self.rooms.lots.is_empty() { None } else { Some(&self.rooms) };
+                cardrive::drive_in_spec(&before, spec, throttle, steer, input.fire(), dt, world, plane, rooms_opt, power, &mut self.scratch)
+            } else if self.rooms.lots.is_empty() && power == 1.0 {
                 cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch)
             } else {
                 cardrive::drive_in(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &self.rooms, power, &mut self.scratch)
@@ -1785,6 +1804,11 @@ impl Cars {
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
         d.train.step(rules_of(d.style), d.state.speed as f32, cardrive::vehicle_spec(d.style).max_speed as f32, pedal as f32, steer as f32, dt);
+        if !self.shared && self.snow > 0.1 {
+            let speed_share = (d.state.speed.abs() / 300.0).min(1.0) as f32;
+            let turn_or_brake = (steer.abs() as f32 * 0.45 + if d.braking { 0.55 } else { 0.0 }).min(1.0);
+            d.train.skid = d.train.skid.max(speed_share * turn_or_brake * self.snow as f32 * 0.65);
+        }
         // the wheels turn with the distance covered along the car's heading
         let h = world_point(&d.state, 1.0, 0.0);
         let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);
