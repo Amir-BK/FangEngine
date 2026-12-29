@@ -37,7 +37,8 @@ to 1 ([fangvk/README.md](../fangvk/README.md), "The full game"). In the software
 
 **M**, or `map` in the console, opens a map with the real roads, houses, lakes and runways on it. Drag with the left button, set a marker with the right one (again on it: gone), and
 click a marker to name it. Markers stand in the world too, with name and distance (setting "Markers in World"), and are kept in `fang-markers.txt`, each for its own world.
-In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
+In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp city` goes to the nearest of the island's two
+large towns, with blocks of flats and towers ([docs/design/cities.md](../docs/design/cities.md)); `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
 island's own places.
 
 Each town has a Cyrillic name, from a composer of Russian and Czech word parts that knows what lies near (mountains, lakes, forests, an airfield, a power station, a paired town), blended with a
@@ -470,7 +471,7 @@ from ZombieGame and compared with its JavaScript. That is **Survival Arcade**; w
 you by day or night, no supply crates, no brutes ([docs/design/modes.md](../docs/design/modes.md)). `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Things lie in the houses where they would (on tables, desks, beds and floors, or
-behind the doors of wardrobes, fridges and cupboards): `E` takes the thing looked at, or opens and shuts what is in front. Towns have a police station, a school, a fire station and a power station, and the country has bases,
+behind the doors of wardrobes, fridges and cupboards): `E` takes the thing looked at, or opens and shuts what is in front. Towns have a police station, a school, a fire station and a power station; every town and larger village has a church, its steeple seen from afar, and one climbs from its nave by ladders to the organ loft and the bell ([docs/design/church.md](../docs/design/church.md)); and the country has bases,
 prisons, laboratories, fire lookouts, water towers, a rare nuclear station and one sword memorial; towns have a square and a playground too; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and

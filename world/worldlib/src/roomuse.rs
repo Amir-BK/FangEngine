@@ -2,7 +2,7 @@
 // home and a library, a public building's cupboards are steel lockers. Read off the building and the room when a mesh is made: a Piece says
 // nothing of it, so what is saved, sent and laid out is as before. Only the richer look asks.
 
-use worldgen::civic::{BARN, DINER, FLATS, FUEL, LODGE, SHOP};
+use worldgen::civic::{BARN, DINER, FUEL, LODGE, SHOP};
 use worldgen::furnish::{Piece, BOOKSHELF, COUNTER, TABLE, WARDROBE};
 
 use crate::civicrooms;
@@ -24,6 +24,7 @@ pub const STORE: u8 = 7; // crates, sacks, rope
 pub const PARTS: u8 = 8; // boxes and spares
 pub const LAB: u8 = 9; // jars and bottles
 pub const BARN_STORE: u8 = 10; // as STORE, with its old wooden cupboard
+pub const VESTRY: u8 = 11; // a church's cupboards, of dark wood
 
 // Books on the shelves?
 pub fn books(at: u8) -> bool {
@@ -32,13 +33,13 @@ pub fn books(at: u8) -> bool {
 
 // Cupboards of steel?
 pub fn lockers(at: u8) -> bool {
-    at != HOME && at != DINER_ROOM && at != BARN_STORE
+    at != HOME && at != DINER_ROOM && at != BARN_STORE && at != VESTRY
 }
 
 // The use of the room that the piece `p` of building `s` stands in; HOME for what looks the same everywhere.
 pub fn of(s: &HouseSpec, p: &Piece) -> u8 {
     let civic = s.civic;
-    if civic == 0 || civic == FLATS || civic == LODGE || !(p.kind == TABLE || p.kind == BOOKSHELF || p.kind == WARDROBE || p.kind == COUNTER) {
+    if civic == 0 || worldgen::civic::flats(civic) || civic == LODGE || !(p.kind == TABLE || p.kind == BOOKSHELF || p.kind == WARDROBE || p.kind == COUNTER) {
         HOME
     } else if civicrooms::is(civic) {
         civicrooms::used_for(s, p.floor, p.room)
@@ -50,6 +51,8 @@ pub fn of(s: &HouseSpec, p: &Piece) -> u8 {
         DINER_ROOM
     } else if civic == BARN {
         BARN_STORE
+    } else if crate::church::is(civic) {
+        VESTRY
     } else if portside::is(civic) {
         portside_use(s, p)
     } else if terminal::is(civic) {

@@ -15,7 +15,7 @@
 use crate::hash::Seed;
 use crate::organic_rng::Mulberry;
 use crate::organic_streets::{Frontage, Gate, Growing, Layout, Pt, COUNTRY, HIGHWAY};
-use crate::roads::{connector, dir_x, dir_y, hub, organic_radius, Town, KERB_W, OMT, OMT_F, ROAD_HW};
+use crate::roads::{connector, dir_x, dir_y, hub, is_large, organic_radius, Town, KERB_W, OMT, OMT_F, ROAD_HW};
 use crate::terrain::altitude_at;
 use crate::zones::{lakes_depth, regions_near, LakeCache, Lakes, CHUNK_F};
 
@@ -998,12 +998,23 @@ fn place_lots(seed: &Seed, t: &Town, f: &Frontage, pl: &mut Place, rng: &mut Mul
         if lots.len() >= MAX_LOTS {
             break;
         }
-        let w = 520.0 + rng.next() * 280.0;
-        let d0 = 400.0 + rng.next() * 220.0;
+        let mut w = 520.0 + rng.next() * 280.0;
+        let mut d0 = 400.0 + rng.next() * 220.0;
         let front_b = 690.0 - rng.next() * 40.0;
-        let shift = (rng.next() - 0.5) * 80.0;
-        let setback = 90.0 + rng.next() * 30.0;
-        let gap = 60.0 + rng.next() * 80.0;
+        let mut shift = (rng.next() - 0.5) * 80.0;
+        let mut setback = 90.0 + rng.next() * 30.0;
+        let mut gap = 60.0 + rng.next() * 80.0;
+        if is_large(t) {
+            // in the centre of a large town the lots are narrow and stand close, right behind the pavement
+            let at = polyline_at(&f.pts, &fr, (s + w * 0.5).min(total));
+            if (at.0 * at.0 + at.1 * at.1).sqrt() < organic_radius(t) * crate::civic::CENTRE {
+                w = 520.0 + (w - 520.0) * 0.6;
+                d0 = 400.0 + (d0 - 400.0) * 0.5;
+                shift = 0.0;
+                setback = 52.0 + (setback - 90.0) * 0.2;
+                gap = 62.0 + (gap - 60.0) * 0.2;
+            }
+        }
         let sc = s + w * 0.5;
         if sc + w * 0.5 > total - 40.0 {
             break;

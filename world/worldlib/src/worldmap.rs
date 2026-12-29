@@ -27,7 +27,7 @@ use worldgen::isleroads::{surface, IsleRoads};
 use worldgen::places::{Spot, PARK_FROM};
 use worldgen::organic::half_of;
 use worldgen::relief;
-use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
+use worldgen::roads::{connector, hub, is_large, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::upland::gentle;
 use worldgen::townname::town_name;
 use worldgen::clearings::open;
@@ -87,11 +87,12 @@ pub struct House {
 }
 
 pub const LANDMARK: i32 = -1; // one of the places an island has one of (worldgen::places)
+pub const CITY: i32 = 3; // a large town (worldgen::roads::with_large)
 
 pub struct Place {
     pub x: f64,
     pub y: f64,
-    pub class: i32, // roads::HAMLET, VILLAGE or TOWN, or LANDMARK
+    pub class: i32, // roads::HAMLET, VILLAGE or TOWN, or CITY or LANDMARK
     pub name: String,
 }
 
@@ -648,9 +649,10 @@ impl Baker {
             s.at += 1;
             let t = self.towns.town(seed, tx, ty);
             if t.ok {
-                let p = Place { x: (t.cx as f64) * OMT_F, y: (t.cy as f64) * OMT_F, class: t.class, name: town_name(seed, tx, ty).to_english() };
+                let class = if is_large(&t) { CITY } else { t.class };
+                let p = Place { x: (t.cx as f64) * OMT_F, y: (t.cy as f64) * OMT_F, class: class, name: town_name(seed, tx, ty).to_english() };
                 let mut k = s.places.len();
-                while k > 0 && s.places[k - 1].class < t.class {
+                while k > 0 && s.places[k - 1].class < class {
                     k -= 1;
                 }
                 s.places.insert(k, p);

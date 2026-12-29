@@ -23,7 +23,7 @@ use fangvk::typing;
 use worldgen::roads::{HAMLET, TOWN, VILLAGE};
 use worldlib::game::{seed_name, Game};
 use worldlib::markers::{world_of, LONGEST};
-use worldlib::worldmap::{rough_n, Baker, Sheet, Strip, GRID, HOUSES_TO, LANDMARK, METRE, ROUGH, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
+use worldlib::worldmap::{rough_n, Baker, Sheet, Strip, GRID, CITY, HOUSES_TO, LANDMARK, METRE, ROUGH, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
 
 use crate::online::beside;
 
@@ -51,6 +51,7 @@ const STREET: Color = Color { r: 226, g: 222, b: 208 };
 const RUNWAY: Color = Color { r: 72, g: 76, b: 84 };
 const HOUSE: Color = Color { r: 92, g: 62, b: 52 };
 const TOWN_NAME: Color = Color { r: 245, g: 220, b: 130 };
+const CITY_NAME: Color = Color { r: 255, g: 190, b: 70 };
 const LANDMARK_NAME: Color = Color { r: 244, g: 158, b: 128 };
 const CRATE: Color = Color { r: 240, g: 140, b: 40 };
 const MARK: Color = Color { r: 90, g: 200, b: 255 };
@@ -808,7 +809,7 @@ fn names(zoom: usize, buf: &mut TriBuf, v: &View, sheet: &Sheet, marks: &[[i32; 
         let mut r = 0;
         if zoom >= 2 {
             // near by the streets are the mark
-            r = ((if p.class >= TOWN { 4.5 } else if p.class == VILLAGE { 3.2 } else { 2.2 }) * v.u) as i32;
+            r = ((if p.class == CITY { 7.0 } else if p.class >= TOWN { 4.5 } else if p.class == VILLAGE { 3.2 } else { 2.2 }) * v.u) as i32;
             buf.panel(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2, BACK, 1.0);
             buf.panel(x - r, y - r, 2 * r, 2 * r, name_colour(p.class), 1.0);
         }
@@ -1145,6 +1146,8 @@ fn scale_bar(gpu: &mut Gpu, v: &View, zoom: usize) {
 fn name_colour(class: i32) -> Color {
     if class == LANDMARK {
         LANDMARK_NAME
+    } else if class == CITY {
+        CITY_NAME
     } else if class >= TOWN {
         TOWN_NAME
     } else {

@@ -891,6 +891,19 @@ fn settle(world: &mut World, g: &mut Ground, kind: u8, paint: u8, s: &Spot) -> O
         if g.heights(world, q.0, q.1).0 > level - draught || g.heights(world, r.0, r.1).0 > level - draught {
             return None;
         }
+        // nor in a river's course where it meets the lake: the current would press it along the shore, and a rower cannot back off
+        if world.rivers {
+            if let Some(net) = world.cache.network(&world.seed) {
+                for n in 0..6 {
+                    for side in [-1.0, 0.0, 1.0] {
+                        let o = hull_point(x, y, angle, stern - 24.0 * n as f64, h.half as f64 * side);
+                        if net.at(o.0, o.1).map_or(false, |r| r.dist < r.half) {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
         let f = hull_point(x, y, angle, fore, 0.0);
         let bed = g.heights(world, f.0, f.1).0;
         if bed < level - draught || bed > level + 10.0 {

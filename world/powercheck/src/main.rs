@@ -142,6 +142,7 @@ fn world(name: &str) -> World {
     s.rivers = true;
     s.roads = true;
     s.grown = true;
+    let s = worldgen::roads::with_large(&s);
     let mut c = Cache::new();
     c.air.on = true;
     c.towns.organic = true;

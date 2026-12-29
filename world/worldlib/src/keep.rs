@@ -342,6 +342,9 @@ impl World {
             s.push(self.seed.name[i] as char);
         }
         s.push_str(&format!(" {} {} {} {} {} {} {}", bit(self.organic), bit(self.grown), self.island, bit(self.relief), bit(self.rivers), bit(self.sea), bit(self.roads)));
+        if self.seed.larges > 0 {
+            s.push_str(" large");
+        }
         s
     }
 

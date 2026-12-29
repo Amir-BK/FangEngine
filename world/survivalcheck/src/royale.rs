@@ -796,10 +796,10 @@ pub fn run_zombies(c: &mut Check) {
                     bitten += (n.killer == 0 && round(&g).outside(p[0], p[1]).is_none()) as i32;
                 }
             }
-            // (the 100 m circle, until it begins to close)
-            if round(&g).now.stage == 3 && !round(&g).now.closing {
+            // (the 100 m circle, when it has just closed: later the last of the living shoot them, and how many depends on the fight)
+            if within == usize::MAX && round(&g).now.stage == 3 && !round(&g).now.closing {
                 let r = round(&g).placed(round(&g).now.current);
-                within = within.min(s.foes.list.iter().filter(|z| z.alive() && (z.x - r[0]).powi(2) + (z.y - r[1]).powi(2) < r[2] * r[2]).count());
+                within = s.foes.list.iter().filter(|z| z.alive() && (z.x - r[0]).powi(2) + (z.y - r[1]).powi(2) < r[2] * r[2]).count();
             }
         }
         if within != usize::MAX {

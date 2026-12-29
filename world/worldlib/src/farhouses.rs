@@ -71,7 +71,21 @@ const HANGAR_WALL: f64 = 200.0; // airfield.rs's numbers (private there; world/f
 const HANGAR_RISE: f64 = 120.0;
 const HANGAR_PAINT: usize = 1; // its walls' and its roof's place in the palette
 
+// A church whose lot is in a tile: its steeple is too slim for a box, and is drawn from afar as the landmarks are (worldvk's
+// landmarks.rs), out while the chunk that draws the church is, (cx, cy).
+#[derive(Clone, Copy)]
+pub struct Steeple {
+    pub spec: HouseSpec,
+    pub cx: i32,
+    pub cy: i32,
+}
+
+fn steeple_of(spec: &HouseSpec, x: f64, y: f64) -> Steeple {
+    Steeple { spec: *spec, cx: (x / 1000.0).floor() as i32, cy: (y / 1000.0).floor() as i32 }
+}
+
 // A box with a gable roof, as a record holds one.
+#[derive(Clone, Copy)]
 struct Block {
     x: f64, // the middle of the footprint
     y: f64,
@@ -132,6 +146,14 @@ fn push(mut b: Block, height: f64, ox: f64, oy: f64, chunk: u8, out: &mut Vec<Tr
         b.rise = 6.0;
         out.push(record(&b, ox, oy));
         owners.push(chunk);
+        if wall > 2.0 * whole {
+            // (seven storeys take a third box, in the middle)
+            let mut c = b;
+            c.floor += (wall - whole) * 0.5;
+            c.ground += (wall - whole) * 0.5;
+            out.push(record(&c, ox, oy));
+            owners.push(chunk);
+        }
         b.rise = rise;
         b.floor += wall - whole;
         b.ground += wall - whole; // as a tower's boxes: the gap is the lowest one's (tree.vert's depth pull)
@@ -251,7 +273,7 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
 }
 
 // The stand-in of the house on an oriented lot, unless an edit has taken it away.
-fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OLot, ox: f64, oy: f64, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
+fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OLot, ox: f64, oy: f64, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>, steeples: &mut Vec<Steeple>) {
     let spec = organic_spec_of(seed, lot);
     // (the hut over the bunker is among trees, and not to be made out from farther away than the chunks)
     if house_gone(edits, &spec) || lot.civic == worldgen::civic::BUNKER_SHED {
@@ -263,11 +285,19 @@ fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OL
         None => lot.alt,
     };
     push(house(&spec, ground, pal), premises::far_height(&spec), ox, oy, chunk_in_tile(lot.px, lot.py, ox, oy), out, owners);
+    if crate::church::is(spec.civic) {
+        steeples.push(steeple_of(&spec, lot.px, lot.py));
+    }
 }
 
 // The stand-in houses, hangars and towers of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
 // plans and the airfields are cached there; building some of them takes a few milliseconds, once).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
+    build_tile_and_steeples(seed, cache, layer, pal, tx, ty, out, owners, &mut Vec::new());
+}
+
+// The same, and the churches of the tile appended to `steeples`.
+pub fn build_tile_and_steeples(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>, steeples: &mut Vec<Steeple>) {
     out.clear();
     owners.clear();
     let ox = (tx as f64) * TILE_GU;
@@ -298,7 +328,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         if airfields[k].fenced {
             if let Some(l) = airbase::barracks_lot(&airfields[k], &airfields) {
                 if l.px >= ox && l.px < x1 && l.py >= oy && l.py < y1 {
-                    add_lot(seed, &cache.edits, layer, pal, &l, ox, oy, out, owners);
+                    add_lot(seed, &cache.edits, layer, pal, &l, ox, oy, out, owners, steeples);
                 }
             }
         }
@@ -349,6 +379,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 None => continue,
             };
             push(house(&spec, g.h, pal), premises::far_height(&spec), ox, oy, chunk_in_tile(lcx, lcy, ox, oy), out, owners);
+            if crate::church::is(spec.civic) {
+                steeples.push(steeple_of(&spec, lcx, lcy));
+            }
         }
     }
 
@@ -386,7 +419,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         }
     }
     for m in 0..lone.len() {
-        add_lot(seed, &cache.edits, layer, pal, &lone[m], ox, oy, out, owners);
+        add_lot(seed, &cache.edits, layer, pal, &lone[m], ox, oy, out, owners, steeples);
     }
     // the organic towns' lots whose house's middle is in the tile (as add_buildings owns them)
     if organic {
@@ -402,7 +435,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 if lot.px < ox || lot.px >= x1 || lot.py < oy || lot.py >= y1 {
                     continue;
                 }
-                add_lot(seed, &cache.edits, layer, pal, &lot, ox, oy, out, owners);
+                add_lot(seed, &cache.edits, layer, pal, &lot, ox, oy, out, owners, steeples);
             }
         }
     }

@@ -13,7 +13,7 @@ use fang::batch::{Batch, MAT_PLAIN};
 use crate::mats::{MAT_INDOOR, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{atan2, Vec3};
-use worldgen::civic::{BUNKER_SHED, DINER, FIRE, FLATS, POLICE, SCHOOL, SHOP};
+use worldgen::civic::{BUNKER_SHED, DINER, FIRE, POLICE, SCHOOL, SHOP};
 use worldgen::hash::mix as mix_word;
 use worldgen::houseplan::OPEN_WINDOW;
 use worldgen::terrain::Ctx;
@@ -27,7 +27,7 @@ use crate::reach::Reach;
 use crate::rigdata;
 use crate::town::{Frame, HouseSpec};
 use crate::world::World;
-use crate::{barn, civic, flats};
+use crate::{barn, church, civic, flats};
 
 pub const RISE: f32 = 40.0; // game units a second (1.2 m), up or down
 pub const HASTE: f32 = 1.6; // times that with the sprint key
@@ -154,7 +154,7 @@ impl Hold {
 
 // Of a flat roof's rim: how far it stands out of the wall, how far in its inside is, and the crest and the deck over the walls' top.
 fn rim(kind: u8) -> Option<(f64, f64, f64, f64)> {
-    if kind == FLATS {
+    if flats::is(kind) {
         Some((3.0, 8.0, 12.0, 4.0)) // flats.rs, exterior
     } else if kind == SHOP || kind == DINER {
         Some((7.0, 10.0, 21.0, 4.0)) // premises.rs, exterior
@@ -166,11 +166,14 @@ fn rim(kind: u8) -> Option<(f64, f64, f64, f64)> {
 }
 
 pub fn has(kind: u8) -> bool {
-    rim(kind).is_some() || barn::is(kind) || kind == BUNKER_SHED
+    rim(kind).is_some() || barn::is(kind) || church::is(kind) || kind == BUNKER_SHED
 }
 
-// Where the ladder of a building is; None: it has none.
+// Where the ladder of a building is; None: it has none. A church has two (church::mounts): this is its first, from the floor.
 pub fn mount(s: &HouseSpec) -> Option<Mount> {
+    if church::is(s.civic) {
+        return Some(church::mounts(s)[0]);
+    }
     if barn::is(s.civic) {
         return Some(loft_mount(s));
     }
@@ -259,9 +262,22 @@ fn loft_mount(s: &HouseSpec) -> Mount {
     Mount { a: s.shift + barn::LADDER_A, f: edge + back + AWAY, oa: 0.0, of: 1.0, back: back, deep: deep, foot: s.base + GROUND_UP, deck: deck, crest: deck, over: back + AWAY + deep + BODY_RADIUS + 1.0 }
 }
 
+// A ladder up to the edge of a floor at f = `edge` that goes on towards higher f, at `a`, from `foot` to `deck` (a church's two).
+pub fn against(a: f64, edge: f64, foot: f64, deck: f64) -> Mount {
+    let (back, deep) = (6.0, 5.0);
+    Mount { a: a, f: edge - back - AWAY, oa: 0.0, of: -1.0, back: back, deep: deep, foot: foot, deck: deck, crest: deck, over: back + AWAY + deep + BODY_RADIUS + 1.0 }
+}
+
 // Puts the ladder of an open building into it, with the deck it leads to and the edge round that.
 pub fn fit(h: &mut HouseWalk, ctx: &Ctx) {
     let s = h.spec;
+    if church::is(s.civic) {
+        // (church.rs has put in the loft and the belfry that its two lead to)
+        for m in church::mounts(&s) {
+            stand(h, m);
+        }
+        return;
+    }
     let mut m = match mount(&s) {
         Some(m) => m,
         None => return,
@@ -284,7 +300,11 @@ pub fn fit(h: &mut HouseWalk, ctx: &Ctx) {
         let (x, y) = to_world(&s, m.a, m.f);
         m.foot = ctx.ground(x, y);
     }
-    // the ladder itself is in a walker's way
+    stand(h, m);
+}
+
+// Stands a ladder in the house: it is in a walker's way itself.
+fn stand(h: &mut HouseWalk, m: Mount) {
     let (ra, rf) = (m.a - m.oa * AWAY, m.f - m.of * AWAY);
     let (ha, hf) = (HALF * m.of.abs() + 1.0, HALF * m.oa.abs() + 1.0);
     h.pieces.push(Block::new(ra - ha, ra + ha, rf - hf, rf + hf, m.foot - 20.0, m.crest));
@@ -411,12 +431,20 @@ pub fn mix(world: &World, cx: i32, cy: i32, sum: u32) -> u32 {
         add(v);
     }
     // (few towns have a building with one at the landing: a made-up one of every kind stands for the rest)
-    for kind in 0..32u8 {
+    for kind in 0..(worldgen::civic::CHURCH + 1) {
         let made = civic::spec(HouseSpec { civic: kind, lcx: 0.0, lcy: 0.0, fx: 0.0, fy: 1.0, w: 640.0, d: 460.0, front_b: 230.0, shift: 0.0, storeys: 2, wi: 0, ri: 0, pitched: false, ridge_lat: true, base: 0.0, door_side: 0 });
         if !has(kind) {
             continue;
         }
-        if let Some(m) = mount(&made) {
+        let list: Vec<Mount> = if church::is(kind) {
+            church::mounts(&made).to_vec()
+        } else {
+            match mount(&made) {
+                Some(m) => vec![m],
+                None => Vec::new(),
+            }
+        };
+        for m in list {
             for v in [m.a, m.f, m.oa, m.of, m.deck, m.crest, m.over] {
                 add(v);
             }
@@ -615,8 +643,8 @@ fn part(b: &mut Batch, fr: &Frame, m: &Mount, u: [f64; 2], v: [f64; 2], z: [f64;
     fr.cuboid(b, a[0].min(a[1]), a[0].max(a[1]), f[0].min(f[1]), f[0].max(f[1]), z[0], z[1], col);
 }
 
-// The ladder with the rails to hold on to at its top. `foot`: the ground before it.
-fn rungs(b: &mut Batch, fr: &Frame, m: &Mount, foot: f64, rail: Color, rung: Color) {
+// The ladder with the rails to hold on to at its top. `foot`: the ground before it. `held`: fastened to the wall behind it.
+fn rungs(b: &mut Batch, fr: &Frame, m: &Mount, foot: f64, held: bool, rail: Color, rung: Color) {
     let top = m.crest + HANDS_UP;
     let inside = -(m.back + m.deep + 3.0);
     for sg in [-1.0, 1.0] {
@@ -627,7 +655,7 @@ fn rungs(b: &mut Batch, fr: &Frame, m: &Mount, foot: f64, rail: Color, rung: Col
         part(b, fr, m, u, [inside, inside + 2.2], [m.deck, top - 2.2], rail);
         // what holds it to the wall
         let mut z = m.deck - 24.0;
-        while z > foot + 30.0 {
+        while held && z > foot + 30.0 {
             part(b, fr, m, [sg * HALF - 0.8, sg * HALF + 0.8], [-m.back - 0.5, -1.1], [z, z + 1.6], rail);
             z -= 96.0;
         }
@@ -651,7 +679,7 @@ pub(crate) fn exterior(b: &mut Batch, ctx: &Ctx, fr: &Frame, pal: &Pal, s: &Hous
     let (x, y) = to_world(s, m.a, m.f);
     let steel = pal.hex(0x59615f);
     b.mat = MAT_PLAIN;
-    rungs(b, fr, &m, ctx.ground(x, y), steel, pal.hex(0x747b76));
+    rungs(b, fr, &m, ctx.ground(x, y), true, steel, pal.hex(0x747b76));
     if m.crest <= m.deck {
         let (a0, a1) = (s.shift - s.w * 0.5 + 3.0, s.shift + s.w * 0.5 - 3.0);
         let (f0, f1) = (s.front_b - s.d + 3.0, s.front_b - 3.0);
@@ -669,7 +697,20 @@ pub(crate) fn inside_barn(b: &mut Batch, fr: &Frame, s: &HouseSpec, timber: Colo
     let half = s.w * 0.5 - 14.0;
     b.mat = MAT_WOOD | MAT_INDOOR;
     guard(b, fr, &m, (s.shift - half, edge), (s.shift + half, edge), timber);
-    rungs(b, fr, &m, m.foot + 4.0, timber, timber.scaled(1.15));
+    rungs(b, fr, &m, m.foot + 4.0, true, timber, timber.scaled(1.15));
+}
+
+// A church's two ladders, of timber, and the rails at the loft's edge and the belfry floor's.
+pub(crate) fn inside_church(b: &mut Batch, fr: &Frame, s: &HouseSpec, timber: Color) {
+    b.mat = MAT_WOOD | MAT_INDOOR;
+    let (a0, a1) = (s.shift - s.w * 0.5, s.shift + s.w * 0.5);
+    let sides = [(a0 + 14.0, a1 - 14.0), (a0 + church::TOWER_X0 + church::TOWER_T, a0 + church::TOWER_X1 - church::TOWER_T)];
+    for (m, (p, q)) in church::mounts(s).iter().zip(sides) {
+        // (2.5 past the deck's edge, on the deck)
+        let edge = m.f + AWAY + m.back + 2.5;
+        guard(b, fr, m, (p, edge), (q, edge), timber);
+        rungs(b, fr, m, m.foot + 4.0, false, timber, timber.scaled(1.15));
+    }
 }
 
 // A rail from p to q (a, f) on the deck, open where the ladder comes up.

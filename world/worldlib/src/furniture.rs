@@ -790,6 +790,8 @@ fn counter_of(pal: &Pal, used: u8) -> Option<(Color, Color, Color, u8)> {
         (0x808074, 0x8b8a7d, 0x3b403c, MAT_PLAIN)
     } else if used == roomuse::SALES {
         (0x6d776c, 0x7e877a, 0x7f6a4e, MAT_WOOD)
+    } else if used == roomuse::VESTRY {
+        (0x33261c, 0x3f2f22, 0x4a3727, MAT_WOOD)
     } else {
         return None;
     };
