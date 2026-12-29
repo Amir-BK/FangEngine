@@ -6,18 +6,22 @@
 // Places are the plan's, in units: x along the front, y from the back wall to the front. What is drawn is church_looks.rs, the graves
 // beside it churchyard.rs.
 
+use fang::batch::Batch;
 use fang::color::Color;
 use survival::item::{self, ItemId};
 use worldgen::civic::CHURCH;
 use worldgen::furnish::{Piece, COUNTER, DRESSER, WARDROBE};
 use worldgen::houseplan::{HousePlan, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 
+use crate::church_looks;
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
 use crate::housewalk::{to_local, to_world, Block, HouseWalk, GROUND_UP, OUTER_T};
 use crate::ladders::Mount;
 use crate::obstacle::{Obstacle, KIND_BOX};
-use crate::town::HouseSpec;
+use crate::outposts::Piece as FarPiece;
+use crate::town::{Frame, HouseSpec};
+use crate::upkeep;
 use crate::wharf::{self, block, piece, Make};
 
 // (kinds of rooms of its own: SERVICE + 40 to 44)
@@ -172,6 +176,18 @@ pub fn reshape(h: &mut HouseWalk) {
             h.cuts[n].z1 = floor + z1;
         }
     }
+}
+
+// Its steeple by itself, for the view from afar (worldvk's landmarks.rs): the geometry the chunks draw above the eaves, from the
+// corner of chunk (cx, cy), weathered as the chunk's house is.
+pub fn far_steeple(s: &HouseSpec, pal: &Pal, cx: i32, cy: i32) -> FarPiece {
+    let own = upkeep::own(pal, s.lcx, s.lcy);
+    let pal = own.as_ref().unwrap_or(pal);
+    let mut b = Batch::new();
+    let fr = Frame { x: s.lcx - (cx as f64) * 1000.0, y: s.lcy - (cy as f64) * 1000.0, fx: s.fx, fy: s.fy };
+    church_looks::steeple(&mut b, &fr, pal, s);
+    upkeep::mark(&mut b, 0, pal);
+    FarPiece { cx: cx, cy: cy, batch: b }
 }
 
 pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {

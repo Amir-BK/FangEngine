@@ -2,24 +2,31 @@
 // towers, a compound's walls and watchtowers), seen from beyond the chunks. It is the chunks' own geometry, made by the same function, a
 // piece for each chunk, and a piece is drawn exactly while its chunk is not: so nothing appears or changes on the way there. The buildings
 // of a site are the distant houses' (worldlib's farhouses.rs), whose tiles (trees.rs, kind 1) also say which sites are near enough;
-// an island with its own roads (worldgen's isleroads.rs) knows all of its sites from the start.
+// an island with its own roads (worldgen's isleroads.rs) knows all of its sites from the start. A church's steeple is drawn the same way
+// (church.rs): the houses' tiles say which are near enough. Out to FANG_VK_HOUSE_KM the church's real mesh is drawn (housemesh.rs), with its
+// steeple, so there the landmark is left out as it is while the chunk is drawn.
 
 use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, TreeInstance, Vertex};
-use worldgen::civic::LODGE;
+use worldgen::civic::{CHURCH, LODGE};
 use worldgen::outposts::Site;
+use worldlib::church;
+use worldlib::farhouses::Steeple;
 use worldlib::farmap::Layer;
 use worldlib::game::Game;
 use worldlib::landmarks;
 use worldlib::outposts;
 use worldlib::skilift;
+use worldlib::town::house_centre;
 
 use crate::fail;
 use crate::trees::{chunk_drawn, TreeField};
 
 // A piece is drawn up to so many times its radius away: there it is some 6 pixels wide.
 const FAR: f32 = 300.0;
+// (a steeple is what one steers by, from 3 km: its radius counts for more)
+const STEEPLE_SEEN: f32 = 1.5;
 
 struct Piece {
     cx: i32,
@@ -86,7 +93,7 @@ impl Landmarks {
         Landmarks { made: Vec::new(), verts: Vec::new() }
     }
 
-    fn make(&mut self, gpu: &mut Gpu, game: &Game, layer: &Layer, s: Site) {
+    fn make(&mut self, gpu: &mut Gpu, game: &Game, layer: &Layer, steeples: &Vec<Steeple>, s: Site) {
         let gap = rise(&s, layer).ceil().min(65535.0) as u16;
         let floor = s.z.max(0.0).min(65535.0) as u16;
         let at = [TreeInstance { pos: [gap, 0, floor, 0], tint: [0, 0, 0, 0] }];
@@ -95,7 +102,9 @@ impl Landmarks {
             Err(e) => fail("cannot upload a landmark", e),
         };
         let mut l = Landmark { site: s, record: record, pieces: Vec::new() };
-        let made = if s.kind == LODGE {
+        let made = if s.kind == CHURCH {
+            steeples.iter().filter(|c| house_centre(&c.spec) == (s.x, s.y)).map(|c| church::far_steeple(&c.spec, &game.world.pal, c.cx, c.cy)).collect()
+        } else if s.kind == LODGE {
             stand_pieces(game, &s)
         } else if landmarks::is_stand(s.kind) {
             match game.world.cache.laid(&game.world.seed) {
@@ -111,6 +120,7 @@ impl Landmarks {
             match gpu.upload_mesh(&self.verts) {
                 Ok(m) => {
                     let (mid, radius) = gpu.mesh_sphere(m);
+                    let radius = if s.kind == CHURCH { radius * STEEPLE_SEEN } else { radius };
                     l.pieces.push(Piece { cx: p.cx, cy: p.cy, mesh: m, mid: mid, radius: radius });
                 }
                 Err(e) => fail("cannot upload a landmark", e),
@@ -146,6 +156,12 @@ impl Landmarks {
             }
             None => sites.extend(houses.sites.iter()),
         }
+        for c in houses.steeples.iter() {
+            let (x, y) = house_centre(&c.spec);
+            if layer.ground_at(x, y).is_some() {
+                sites.push(Site { kind: CHURCH, x: x, y: y, z: c.spec.base, half: 250.0 });
+            }
+        }
         let mut k = 0;
         while k < self.made.len() {
             let s = self.made[k].site;
@@ -163,17 +179,17 @@ impl Landmarks {
             if self.made.iter().any(|l| same(&l.site, s)) {
                 continue;
             }
-            self.make(gpu, game, layer, *s);
+            self.make(gpu, game, layer, &houses.steeples, *s);
             if !fill {
                 break;
             }
         }
     }
 
-    pub fn draw(&self, gpu: &mut Gpu, game: &Game, ring: f32) {
+    pub fn draw(&self, gpu: &mut Gpu, game: &Game, houses: &TreeField, ring: f32) {
         for l in self.made.iter() {
             for p in l.pieces.iter() {
-                if chunk_drawn(game, p.cx, p.cy) {
+                if chunk_drawn(game, p.cx, p.cy) || l.site.kind == CHURCH && houses.meshed.has(p.cx, p.cy) {
                     continue;
                 }
                 let off = Vec3::new((((p.cx as f64) * 1000.0 - game.ox) * 0.01) as f32, 0.0, (((p.cy as f64) * 1000.0 - game.oy) * 0.01) as f32);

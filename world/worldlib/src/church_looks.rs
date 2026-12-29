@@ -200,14 +200,23 @@ fn bell(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     let bronze = pal.hex(BRONZE);
     let dark = pal.hex(DARK);
     fr.cuboid(b, a - 2.5, a + 2.5, f - 2.5, f + 2.5, bz + 74.0, bz + 84.0, dark);
-    post(b, fr, a, f, bz + 68.0, 7.0, 7.0, 10, bronze);
-    post(b, fr, a, f, bz + 58.0, 11.0, 10.0, 10, bronze);
-    post(b, fr, a, f, bz + 49.0, 14.5, 9.0, 10, bronze.scaled(1.08));
-    post(b, fr, a, f, bz + 44.0, 17.0, 5.0, 10, bronze.scaled(0.9));
+    // its side from the lip up to the crown: (height over the deck, radius)
+    let side: [(f64, f64); 8] = [(44.0, 17.0), (46.5, 16.6), (50.0, 13.6), (56.0, 11.6), (65.0, 10.4), (71.0, 9.4), (74.5, 6.6), (76.0, 2.0)];
+    for n in 0..side.len() - 1 {
+        let ((z0, r0), (z1, r1)) = (side[n], side[n + 1]);
+        let col = if n == 0 || n == 4 { bronze.scaled(1.18) } else { bronze };
+        let p = |k: usize, r: f64, z: f64| {
+            let t = (k as f32) * 0.5235988;
+            fr.at(a + r * cos(t) as f64, f + r * sin(t) as f64, bz + z)
+        };
+        for k in 0..12 {
+            quad_pts(b, p(k, r0, z0), p(k + 1, r0, z0), p(k + 1, r1, z1), p(k, r1, z1), fr.at(a, f, bz + (z0 + z1) * 0.5), col);
+        }
+    }
     // (the dark of its mouth, seen from below, and the clapper that hangs still)
-    for k in 0..10 {
+    for k in 0..12 {
         let p = |n: usize| {
-            let t = (n as f32) * 0.62831855;
+            let t = (n as f32) * 0.5235988;
             fr.at(a + 17.0 * cos(t) as f64, f + 17.0 * sin(t) as f64, bz + 44.0)
         };
         tri_pts(b, fr.at(a, f, bz + 44.0), p(k), p(k + 1), fr.at(a, f, bz + 60.0), dark);

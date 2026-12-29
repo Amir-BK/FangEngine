@@ -1193,7 +1193,7 @@ impl Scene {
         if let Some(hf) = self.houses.as_mut() {
             hf.draw(gpu, game);
             let ring = hf.ring_number(game);
-            self.landmarks.draw(gpu, game, ring);
+            self.landmarks.draw(gpu, game, hf, ring);
             self.afar.draw(gpu, game, ring);
             self.house_meshes.draw(gpu, game, ring);
         }

@@ -45,3 +45,24 @@ which steeples are near enough, as they do for the country's sites (`TreeField::
 ## Codes
 
 `civic::CHURCH` = 40. Kinds of rooms `SERVICE` + 40 to 44: nave, porch, sacristy, loft, belfry. (28 and 29 are taken by the large towns' blocks.)
+
+## As built
+
+- **Code.** `worldlib/src/church.rs` (plan, furniture, what stands in it, collision, supplies), `church_looks.rs` (outside and inside), `churchyard.rs`; the
+  hand-off is `wharf.rs`'s. Checks: `civiccheck` (the church's part and the towns' kinds), `walkcheck church`, `roomcheck` (`check-rooms.sh`, the `church` rows).
+- **Lot.** A lot at least 480 deep and 400 wide, within 0.6 of the radius if one fits, on a through street if one is there. On the five check seeds every town
+  and every village of size 5 and more has one, all near the middle and on a through street.
+- **Measures.** Nave 352 wide, 480 to 560 deep, walls 200; tower 160 square, flush with the front; its walls end at 520, the helmet at 680, the cross at
+  740. The belfry's floor is at 412.
+- **The way up** is two ladders: from the nave to the organ loft (at 108 over the floor, 216 deep), and from the loft, inside the tower, to the belfry.
+  The roof is cut round the tower and the church has no ceiling there.
+- **From afar.** Out to `FANG_VK_HOUSE_KM` (3 km) the church is its own mesh, as every house is (`housemesh.rs`), steeple and all. Beyond that the nave is a
+  distant house, and the steeple (what stands above the eaves) is a landmark, drawn exactly while neither the church's chunk nor its mesh is. It is listed
+  with the houses' distant tiles (`farhouses::build_tile_and_steeples`), and drawn to about 3.5 km.
+- **Cost in triangles** (one church): doors and windows about 370, the outside with the steeple and the churchyard about 2900, the inside about 3500, the
+  steeple from afar about 1500.
+- **Churchyard.** A low wall beside and behind the nave with a gate, about fifteen graves. It stands 516 wide: the lot rule allows lots of 400, but every
+  church of the default island stands on one of 520 or more.
+- **Left out.** Nothing of the tower breaks under fire or explosives (only the nave's walls do, as any house's); a steeple seen from afar does not show
+  damage. The dead follow up a ladder as anywhere, but are not expected to
+  go from the nave to the belfry, two ladders one above the other (read from the code, not tried). The belfry's ladder is climbed from the loft only.
