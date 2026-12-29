@@ -117,6 +117,21 @@ pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, keep: &
     }
 }
 
+pub const SAMPLES: [&str; 8] = ["bench", "planter", "worker monument", "rocket monument", "cascade fountain", "crown fountain", "octagonal fountain", "playground"];
+
+// One of a square's or a playground's things by itself at the batch's origin, for the tools that look at them (world/propview).
+pub fn sample(b: &mut Batch, pal: &Pal, what: usize) {
+    let fr = Frame { x: 0.0, y: 0.0, fx: 0.0, fy: 1.0 };
+    match what {
+        0 => bench(b, pal, &fr, 0.0, 0.0, 0.0),
+        1 => planter(b, pal, &fr, 0.0, 0.0, 0.0),
+        2 | 3 => monument(b, pal, &fr, 0.0, 0.0, what == 3),
+        4..=6 => fountain(b, pal, &fr, 0.0, 0.0, what as i32 - 4, true),
+        _ => playground(b, pal, &fr, 0.0, true),
+    }
+    b.mat = MAT_PLAIN;
+}
+
 fn bench(b: &mut Batch, pal: &Pal, fr: &Frame, a: f64, f: f64, z: f64) {
     b.mat = MAT_CONCRETE;
     for side in [-31.0, 31.0] {

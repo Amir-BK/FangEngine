@@ -2197,6 +2197,13 @@ pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], place: &Place, cx:
     true
 }
 
+// One prop by itself on level ground, its middle at the batch's origin, for the tools that look at them (world/propview).
+pub fn sample(b: &mut Batch, pal: &Pal, p: &Prop) {
+    let l = Local { x: 0.0, y: 0.0, ux: p.ux, uy: p.uy };
+    draw_prop(b, pal, &[0.0; 121], &l, p, 0.0);
+    b.mat = MAT_PLAIN;
+}
+
 // A shed where houses can be walked into: with its room, or with the front it will then have. None if the ground under it is too steep for
 // a floor; then it shows no door at all.
 fn open_shed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: f64, ask: &Ask, moved: &mut Moved, open: &mut Vec<HouseWalk>) -> Option<HouseSpec> {
