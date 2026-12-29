@@ -167,7 +167,9 @@ pub struct Motion {
     pub look_pitch: f32, // unarmed camera look pitch (radians, up positive)
     pub load: f32,       // 0..1 carried pack + weapon weight posture factor
     pub brake: f32,      // 0..1 hard-stop brace pulse
-    pub hush: f32,       // 0..1 how far the breath is held (survive_steady.rs)
+    pub hush: f32,       // 0..1 how far the breath is held (survive_steady.rs), or not to be seen: read by exhale() only
+    own: f32,            // where its time began (begin_at)
+    sat: f32,            // seconds it has sat or ridden
 }
 
 // Breaths a second.
@@ -191,26 +193,28 @@ impl Motion {
         if self.dead {
             return (0.0, fast);
         }
-        let grows = RESTED * cos(self.time * TWO_PI * RESTED) * (1.0 - fast) + SPENT * cos(self.time * TWO_PI * SPENT) * fast;
+        let t = self.time + self.sat;
+        let grows = RESTED * cos(t * TWO_PI * RESTED) * (1.0 - fast) + SPENT * cos(t * TWO_PI * SPENT) * fast;
         let most = RESTED * (1.0 - fast) + SPENT * fast;
         ((-grows / most).max(0.0).min(1.0) * (1.0 - self.hush.max(0.0).min(1.0)), fast)
     }
 
-    // Time goes by (a figure that sits or rides has nothing else of this).
-    pub(crate) fn pass(&mut self, dt: f32) {
-        self.time += dt;
-        if self.time > 3600.0 {
-            self.time -= 3600.0;
-        }
+    // Time goes by for one who sits or rides, as far as his breath is concerned; nothing else of this moves there.
+    pub(crate) fn sit(&mut self, dt: f32) {
+        self.sat = (self.sat + dt) % 3600.0;
     }
 
-    // Starts its breath and its shifting about somewhere else, so that figures made at one moment do not breathe as one.
+    // For figures that are only drawn: begins its breath and its shifting about somewhere else, so that those made at one moment do not breathe as one.
     pub fn begin_at(&mut self, seconds: f32) {
+        self.own = seconds;
         self.time = seconds;
     }
 
-    pub fn breathing(&self) -> f32 {
-        self.time
+    // As it was made, for a figure that is put somewhere else.
+    pub(crate) fn anew(&self, skel: &Skeleton) -> Motion {
+        let mut m = Motion::new(skel);
+        m.begin_at(self.own);
+        m
     }
 
     pub fn new(skel: &Skeleton) -> Motion {
@@ -253,6 +257,8 @@ impl Motion {
             look_pitch: 0.0,
             load: 0.0,
             hush: 0.0,
+            own: 0.0,
+            sat: 0.0,
             brake: 0.0,
         }
     }
@@ -444,7 +450,11 @@ impl Character {
         let m = &mut self.motion;
         m.load = towards(m.load, load_want, 4.0 * dt);
         m.air_drop = towards(m.air_drop, air_want, 10.0 * dt);
-        m.pass(dt);
+        m.sat = 0.0;
+        m.time += dt;
+        if m.time > 3600.0 {
+            m.time -= 3600.0;
+        }
         if dt > 0.0 {
             // leaning: with the pace, into its changes, and into a turn
             let change = ((speed - m.speed) / dt).max(-1400.0).min(900.0);

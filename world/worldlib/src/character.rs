@@ -417,9 +417,7 @@ impl Character {
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
         let survival = self.motion.survival;
-        let time = self.motion.breathing();
-        self.motion = Motion::new(&self.skel);
-        self.motion.begin_at(time); // (each goes on breathing in a time of his own)
+        self.motion = self.motion.anew(&self.skel);
         self.motion.survival = survival;
         self.arms = Overlay::none();
         self.swimming = false;
@@ -451,9 +449,7 @@ impl Character {
         if self.seated.is_none() {
             // (the weight and the feet of the land are left at the gunwale)
             let survival = self.motion.survival;
-            let time = self.motion.breathing();
-            self.motion = Motion::new(&self.skel);
-            self.motion.begin_at(time); // (each goes on breathing in a time of his own)
+            self.motion = self.motion.anew(&self.skel);
             self.motion.survival = survival;
         }
         if self.seated.is_none() || self.gait != s.clip {
@@ -461,7 +457,7 @@ impl Character {
             self.anim = Animator::new(&self.skel, s.clip);
         }
         self.anim.advance(&self.clips, dt, 1.0, 1.0);
-        self.motion.pass(dt);
+        self.motion.sit(dt);
         self.speed = 0.0;
         self.aside = 0.0;
         self.legs = 0.0;
@@ -533,15 +529,13 @@ impl Character {
     pub fn ride(&mut self, r: Pedals, dt: f32) {
         if self.riding.is_none() {
             let survival = self.motion.survival;
-            let time = self.motion.breathing();
-            self.motion = Motion::new(&self.skel);
-            self.motion.begin_at(time); // (each goes on breathing in a time of his own)
+            self.motion = self.motion.anew(&self.skel);
             self.motion.survival = survival;
             self.gait = rigdata::CLIP_IDLE;
             self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
         }
         self.anim.advance(&self.clips, dt, 1.0, 1.0);
-        self.motion.pass(dt);
+        self.motion.sit(dt);
         self.x = r.x;
         self.y = r.y;
         self.z = r.z;

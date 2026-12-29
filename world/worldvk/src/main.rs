@@ -1308,6 +1308,7 @@ impl Scene {
             self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
+        self.figures.mouths.clear(); // (where no breath was drawn)
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
         craftdraw::ghost(gpu, game, &mut self.skin_verts);
         fortifydraw::ghost(gpu, game, &mut self.skin_verts);

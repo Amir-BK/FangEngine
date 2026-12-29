@@ -91,6 +91,7 @@ const FLY_PITCH_LIMIT: f32 = 1.4;
 const FLY_NOTCH: f64 = 1.25;
 const FLY_MUL_MIN: f64 = 0.1;
 const FLY_MUL_MAX: f64 = 30.0;
+const AIMING_HUSH: f32 = 0.65; // of one's own breath in the cold is not drawn while one aims
 
 // Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
 fn start_point(idx: usize, name: &str, relief: bool, island: u32) -> (f64, f64) {
@@ -2122,7 +2123,8 @@ impl Game {
             if self.ch.lively() {
                 if let Some(s) = &self.survival {
                     self.ch.motion.health = (s.needs.health / 100.0).max(0.0).min(1.0) as f32;
-                    self.ch.motion.hush = s.steady.breath as f32;
+                    // (one who aims over the shoulder has less of it before what he aims at)
+                    self.ch.motion.hush = (s.steady.breath as f32).max(if self.boom.shoulder { AIMING_HUSH * self.boom.zoom } else { 0.0 });
                 }
                 if let Some(k) = &self.skies {
                     let blow = (k.blow as f32) * 8.0;

@@ -121,9 +121,10 @@ porch or a tree gives no shelter; there is no fog spell in the rules, as the ori
 - **Cold** is `Skies::chill`, 0 to 1: while it snows, as long as snow lies, and always up where the summits are white. Neither night nor rain is cold. In a house it is six tenths of that, in the bunker nothing. There is no temperature
   in the rules; when warmth comes, this is the place to ask it.
 - **It goes with the chest** (`Motion::exhale`): 16 breaths a minute at rest, 45 thicker ones after a sprint or badly hurt, none while Shift holds the breath. Figures made at one moment start at different points of it.
-- **A wisp stays where it was breathed**, slows down, rises and goes with the wind. Down the sights one's own figure is not drawn, so nothing is breathed over the target.
+- **A wisp stays where it was breathed**, slows down, rises and goes with the wind. One's own is a third as thick while one aims over the shoulder, and down the sights there is none.
 - **Drawn as the dust and smoke are** (`Puff::breath`), but it is seen nearer to the eye, lets the light through, and says nothing to the passes after the scene (`gpu/puff.rs`, `BREATH`): with dust's own veil the whole
-  picture changed a little with every breath. It thins out from 27 m and ends at 39 m. In mild weather every picture is as before.
+  picture changed a little with every breath. It thins out from 27 m and ends at 39 m. In mild weather nothing is drawn and the player's figure
+  is as before; other people sway each in a time of their own.
 - **To see it:** `bash tools/film.sh world/scenes/breath.scene`. `weathercheck` has the rule and the rhythm (`cold.rs`).
 
 ## As built: the sound
