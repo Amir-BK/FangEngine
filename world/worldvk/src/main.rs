@@ -84,6 +84,7 @@ mod seatdraw; // one's own figure in a car or an aircraft
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
+mod breathdraw; // the breath of people in the cold
 mod dustdraw; // dust where houses and trees come down, and the flames and smoke of fires
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
@@ -712,6 +713,7 @@ struct Scene {
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
+    breath: breathdraw::BreathDraw,     // ... the breath of people in the cold
     dust: dustdraw::DustDraw,           // ... and the dust of what comes down
     blasts: blastdraw::BlastDraw,       // ... and what goes up
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
@@ -790,6 +792,7 @@ impl Scene {
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
+            breath: breathdraw::BreathDraw::new(),
             dust: dustdraw::DustDraw::new(),
             blasts: blastdraw::BlastDraw::new(),
             cloud_time: 0.0,
@@ -1301,6 +1304,7 @@ impl Scene {
             if soft {
                 shotdraw::glow(game, &self.shots(game), &mut self.day.puffs);
             }
+            self.breath.draw(game, &mut self.figures.mouths, &mut self.day.puffs);
             self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }

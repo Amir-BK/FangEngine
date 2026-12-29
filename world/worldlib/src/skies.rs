@@ -3,6 +3,7 @@
 // else, so that a run is a function of its input. Nobody who draws is known here: worldvk's weather.rs reads it. Off (Game::skies is None) unless
 // a host asks for it: worldvk does, but for its plain checks. In a shared world its clock is the server's (keep_to), so everybody has the same.
 
+use worldgen::colour::snow_of;
 use worldgen::hash::Seed;
 use worldgen::weather::{self, Strike, Timeline, Weather, Wind, Winds};
 use worldgen::weather_sound as heard;
@@ -159,6 +160,16 @@ impl Skies {
 
     pub fn word(&self) -> &'static str {
         weather::WORDS[self.now.spell as usize]
+    }
+
+    // How cold the air is at this height (game units), as far as breath shows it: 0 mild .. 1 freezing. It is cold while it snows and as long as snow lies, and
+    // always up where the summits are white (worldgen's colour.rs). Neither the hour nor rain makes it cold.
+    pub fn chill(&self, height: f64) -> f64 {
+        let s = snow_of(&self.seed);
+        let up = ((height - (s.line - s.fade)) / s.fade).max(0.0).min(1.0);
+        // (a thin rest of snow in the thaw is no frost any more)
+        let lies = (self.cover * 2.0).min(1.0);
+        (self.snow * 4.0).min(1.0).max(lies).max(up)
     }
 
     // The seed the weather belongs to is not this one any more.

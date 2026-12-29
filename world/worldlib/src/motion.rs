@@ -167,9 +167,52 @@ pub struct Motion {
     pub look_pitch: f32, // unarmed camera look pitch (radians, up positive)
     pub load: f32,       // 0..1 carried pack + weapon weight posture factor
     pub brake: f32,      // 0..1 hard-stop brace pulse
+    pub hush: f32,       // 0..1 how far the breath is held (survive_steady.rs)
 }
 
+// Breaths a second.
+const RESTED: f32 = 0.27;
+const SPENT: f32 = 0.75; // just sprinted, or badly injured
+
 impl Motion {
+    // How hard it breathes, 0 rested .. 1 just sprinted.
+    fn pants(&self) -> f32 {
+        self.exert.max(self.badly_hurt() * 0.45)
+    }
+
+    // 0 .. 1 as its health goes from under a half to nothing.
+    fn badly_hurt(&self) -> f32 {
+        if !self.dead && self.health < 0.45 { ((0.45 - self.health) / 0.45).max(0.0).min(1.0) } else { 0.0 }
+    }
+
+    // The breath that leaves it now, 0 none (it breathes in, holds it, or is dead) .. 1, and how hard it breathes: the chest of Character::weigh as it goes in.
+    pub fn exhale(&self) -> (f32, f32) {
+        let fast = self.pants();
+        if self.dead {
+            return (0.0, fast);
+        }
+        let grows = RESTED * cos(self.time * TWO_PI * RESTED) * (1.0 - fast) + SPENT * cos(self.time * TWO_PI * SPENT) * fast;
+        let most = RESTED * (1.0 - fast) + SPENT * fast;
+        ((-grows / most).max(0.0).min(1.0) * (1.0 - self.hush.max(0.0).min(1.0)), fast)
+    }
+
+    // Time goes by (a figure that sits or rides has nothing else of this).
+    pub(crate) fn pass(&mut self, dt: f32) {
+        self.time += dt;
+        if self.time > 3600.0 {
+            self.time -= 3600.0;
+        }
+    }
+
+    // Starts its breath and its shifting about somewhere else, so that figures made at one moment do not breathe as one.
+    pub fn begin_at(&mut self, seconds: f32) {
+        self.time = seconds;
+    }
+
+    pub fn breathing(&self) -> f32 {
+        self.time
+    }
+
     pub fn new(skel: &Skeleton) -> Motion {
         Motion {
             survival: false,
@@ -209,6 +252,7 @@ impl Motion {
             air_drop: 0.0,
             look_pitch: 0.0,
             load: 0.0,
+            hush: 0.0,
             brake: 0.0,
         }
     }
@@ -400,10 +444,7 @@ impl Character {
         let m = &mut self.motion;
         m.load = towards(m.load, load_want, 4.0 * dt);
         m.air_drop = towards(m.air_drop, air_want, 10.0 * dt);
-        m.time += dt;
-        if m.time > 3600.0 {
-            m.time -= 3600.0;
-        }
+        m.pass(dt);
         if dt > 0.0 {
             // leaning: with the pace, into its changes, and into a turn
             let change = ((speed - m.speed) / dt).max(-1400.0).min(900.0);
@@ -815,9 +856,9 @@ impl Character {
             p.root.y -= lean.abs() * 0.08;
         }
         // breathing: quicker and deeper after a sprint or when badly injured
-        let hurt_w = if !m.dead && m.health < 0.45 { ((0.45 - m.health) / 0.45).max(0.0).min(1.0) } else { 0.0 };
-        let fast = m.exert.max(hurt_w * 0.45);
-        let breath = sin(m.time * TWO_PI * 0.27) * (1.0 - fast) + sin(m.time * TWO_PI * 0.75) * fast;
+        let hurt_w = m.badly_hurt();
+        let fast = m.pants();
+        let breath = sin(m.time * TWO_PI * RESTED) * (1.0 - fast) + sin(m.time * TWO_PI * SPENT) * fast;
         let deep = 0.016 + 0.05 * fast;
         let quiet = if self.speed < 3.0 { 1.0 } else { 0.35 };
         reach::turn(skel, p, SPINE2, about_x(-breath * deep * quiet));

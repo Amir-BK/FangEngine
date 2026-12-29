@@ -199,6 +199,8 @@ impl PoseCache {
     }
 }
 
+const MOUTH: Vec3 = Vec3 { x: 0.0, y: 0.035, z: 0.13 }; // just before the lips, from the head's joint, model metres
+
 pub struct Character {
     pub x: f64, // game units, the world's x
     pub y: f64, // game units, the world's y (the renderer's z)
@@ -415,7 +417,9 @@ impl Character {
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
         let survival = self.motion.survival;
+        let time = self.motion.breathing();
         self.motion = Motion::new(&self.skel);
+        self.motion.begin_at(time); // (each goes on breathing in a time of his own)
         self.motion.survival = survival;
         self.arms = Overlay::none();
         self.swimming = false;
@@ -447,7 +451,9 @@ impl Character {
         if self.seated.is_none() {
             // (the weight and the feet of the land are left at the gunwale)
             let survival = self.motion.survival;
+            let time = self.motion.breathing();
             self.motion = Motion::new(&self.skel);
+            self.motion.begin_at(time); // (each goes on breathing in a time of his own)
             self.motion.survival = survival;
         }
         if self.seated.is_none() || self.gait != s.clip {
@@ -455,6 +461,7 @@ impl Character {
             self.anim = Animator::new(&self.skel, s.clip);
         }
         self.anim.advance(&self.clips, dt, 1.0, 1.0);
+        self.motion.pass(dt);
         self.speed = 0.0;
         self.aside = 0.0;
         self.legs = 0.0;
@@ -526,12 +533,15 @@ impl Character {
     pub fn ride(&mut self, r: Pedals, dt: f32) {
         if self.riding.is_none() {
             let survival = self.motion.survival;
+            let time = self.motion.breathing();
             self.motion = Motion::new(&self.skel);
+            self.motion.begin_at(time); // (each goes on breathing in a time of his own)
             self.motion.survival = survival;
             self.gait = rigdata::CLIP_IDLE;
             self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
         }
         self.anim.advance(&self.clips, dt, 1.0, 1.0);
+        self.motion.pass(dt);
         self.x = r.x;
         self.y = r.y;
         self.z = r.z;
@@ -1380,6 +1390,31 @@ impl Character {
         o.left = from(left);
         o.right = from(right);
         reach::pose_arms(&self.skel, p, &o, [0.0; 2]);
+    }
+
+    // The breath that leaves the mouth now, 0 to 1, and how hard he breathes (Motion::exhale); None for one who has none to be seen: dead, in the water, falling
+    // through the air, or behind the panes of a car or an aircraft (of those who sit only a rower is in the open).
+    pub fn exhale(&self) -> Option<(f32, f32)> {
+        let shut = self.seated.map_or(false, |s| !matches!(s.hold, Grasp::Across));
+        if self.motion.dead || self.limp || self.swimming || self.falling.is_some() || shut {
+            return None;
+        }
+        Some(self.motion.exhale()).filter(|b| b.0 > 0.02)
+    }
+
+    // Where the mouth is and which way it breathes, as of the last pose(), which gave `model`.
+    pub fn mouth(&self, model: &Mat4) -> (Vec3, Vec3) {
+        if self.mats.len() <= HEAD {
+            return (model.transform_point(Vec3::new(0.0, 1.6, 0.12)), model.transform_dir(Vec3::new(0.0, 0.0, 1.0)).normalized());
+        }
+        let head = model.mul(&self.mats[HEAD]);
+        (head.transform_point(MOUTH), head.transform_dir(Vec3::new(0.0, -0.18, 1.0)).normalized())
+    }
+
+    // How fast he goes over the ground, in the renderer's units and axes.
+    pub fn goes(&self) -> Vec3 {
+        let way = self.yaw + self.aside;
+        Vec3::new(-sin(way), 0.0, -cos(way)) * (self.speed * 0.01)
     }
 
     // Game units to a model metre.

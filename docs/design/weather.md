@@ -114,6 +114,18 @@ porch or a tree gives no shelter; there is no fog spell in the rules, as the ori
 - **Distance.** They fade before a pixel covers 1.3 units; wet soil is as dark near as far (0.30), so no line runs where the chunks end.
 - **Pictures only.** Nothing in the game knows where a puddle is: no splash, no sound, no slip. ZombieGame's splashes need the same noise on the CPU, bit for bit.
 
+## As built: breath
+
+- **People's breath shows when it is cold** (`worldvk/src/breathdraw.rs`): the player, those who are not players, the others online, riders, rowers and the actors of a scene. Not the dead, nor the zombies, so breath also
+  tells who is alive. Nobody has any in the water, in the air or behind the panes of a car or an aircraft.
+- **Cold** is `Skies::chill`, 0 to 1: while it snows, as long as snow lies, and always up where the summits are white. Neither night nor rain is cold. In a house it is six tenths of that, in the bunker nothing. There is no temperature
+  in the rules; when warmth comes, this is the place to ask it.
+- **It goes with the chest** (`Motion::exhale`): 16 breaths a minute at rest, 45 thicker ones after a sprint or badly hurt, none while Shift holds the breath. Figures made at one moment start at different points of it.
+- **A wisp stays where it was breathed**, slows down, rises and goes with the wind. Down the sights one's own figure is not drawn, so nothing is breathed over the target.
+- **Drawn as the dust and smoke are** (`Puff::breath`), but it is seen nearer to the eye, lets the light through, and says nothing to the passes after the scene (`gpu/puff.rs`, `BREATH`): with dust's own veil the whole
+  picture changed a little with every breath. It thins out from 27 m and ends at 39 m. In mild weather every picture is as before.
+- **To see it:** `bash tools/film.sh world/scenes/breath.scene`. `weathercheck` has the rule and the rhythm (`cold.rs`).
+
 ## As built: the sound
 
 - **Off is as before**: without weather the six older recordings of `tools/hear-world.sh` and the 80 older sounds of `tools/hear.sh` have the same samples as before the slice.

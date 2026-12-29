@@ -2122,6 +2122,7 @@ impl Game {
             if self.ch.lively() {
                 if let Some(s) = &self.survival {
                     self.ch.motion.health = (s.needs.health / 100.0).max(0.0).min(1.0) as f32;
+                    self.ch.motion.hush = s.steady.breath as f32;
                 }
                 if let Some(k) = &self.skies {
                     let blow = (k.blow as f32) * 8.0;
