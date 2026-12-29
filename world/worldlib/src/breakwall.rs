@@ -750,6 +750,12 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     if !o.prop {
         return None;
     }
+    if crate::carbox::is_sign(o) {
+        return Some((breaking::POST, 1.0));
+    }
+    if crate::carbox::is_table(o) {
+        return Some((breaking::PLANKS, 1.0));
+    }
     if crate::carbox::is_lamp(o) {
         return Some((breaking::LAMP, 1.0));
     }
@@ -774,6 +780,10 @@ pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
         &[edits::TREE]
     } else if o.kind == KIND_ROCK {
         &[edits::ROCK]
+    } else if crate::carbox::is_sign(o) {
+        &[edits::SIGN]
+    } else if crate::carbox::is_table(o) {
+        &[edits::TABLE]
     } else if crate::carbox::is_lamp(o) {
         &[edits::LAMP]
     } else if crate::carbox::is_mesh(o) {

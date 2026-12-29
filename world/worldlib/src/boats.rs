@@ -185,6 +185,14 @@ pub struct BoatView {
     pub model: Mat4,
 }
 
+// How the hands of one who sits hold what `Seated` puts them at. Directions and places are in the vehicle's space.
+#[derive(Clone, Copy)]
+pub enum Grasp {
+    Lap,                               // nothing: open hands
+    Across,                            // the handles of the oars, from above
+    Wheel { hub: Vec3, ahead: Vec3 }, // a steering wheel's rim from outside; `ahead` is square to the wheel, away from him
+}
+
 // The one in the boat, for drawing him (Character::sit): where the hull is, the seat and the floor under it, and his hands.
 #[derive(Clone, Copy)]
 pub struct Seated {
@@ -198,6 +206,7 @@ pub struct Seated {
     pub aft: bool,  // he looks aft, as a rower does
     pub left: Vec3, // where his hands are, the boat's space
     pub right: Vec3,
+    pub hold: Grasp,
     pub lean: f32, // of the back, radians, forward positive
 }
 
@@ -239,6 +248,11 @@ pub fn seated_in(kind: u8, m: &Moving, dead: bool) -> Seated {
         aft: aft,
         left: grips.0,
         right: grips.1,
+        hold: match boatmodel::hub(kind) {
+            _ if dead => Grasp::Lap,
+            Some(hub) => Grasp::Wheel { hub: hub, ahead: Vec3::new(1.0, 0.0, 0.0) },
+            None => Grasp::Across,
+        },
         lean: lean,
     }
 }

@@ -189,6 +189,12 @@ impl Edits {
         false
     }
 
+    // The removal by which just the thing whose own place is (x, y) was knocked down in the game (worldlib's World::break_things), not one of a
+    // circle that an edit file clears: its radius, which of a length of fence says the way it fell.
+    pub fn knocked(&self, kind: u8, x: f64, y: f64) -> Option<f64> {
+        self.removals.iter().rev().find(|r| r.kind == kind && r.r < 2.0 && (r.x - x).abs() < 0.05 && (r.y - y).abs() < 0.05).map(|r| r.r)
+    }
+
     // Those that can matter in the rectangle (x0, y0)-(x1, y1): the removals that reach into it, the placings in it, and the placed
     // houses that reach into it (their ground and what they take). No furniture: nothing outdoors asks for it.
     pub fn near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Edits {

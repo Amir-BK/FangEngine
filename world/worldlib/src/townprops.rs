@@ -35,6 +35,7 @@ use crate::nightlights::{self, Lamp, LAMP_PORCH, LAMP_STREET};
 use crate::oldyard;
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
 use crate::shapes::{prism, pt, quad_pts, tri_pts};
+use crate::signfall::{self, Stood};
 use crate::sites::{self, Ask};
 use crate::solids::Here;
 use crate::townsign::{CROSSING, LIMIT, NAMES, STOP};
@@ -1707,7 +1708,11 @@ fn obstacle_of(p: &Prop, g: f64, obs: &mut Vec<Obstacle>) {
     } else {
         let (r, h) = post_of(p.kind);
         if r > 0.0 {
-            obs.push(Obstacle::circle(KIND_POLE, p.x, p.y, r, g - 5.0, g + h));
+            let mut o = Obstacle::circle(KIND_POLE, p.x, p.y, r, g - 5.0, g + h);
+            if p.kind == PROP_TABLE {
+                o.size = crate::obstacle::TABLE;
+            }
+            obs.push(o);
         }
     }
 }
@@ -2040,11 +2045,12 @@ pub struct Moved {
     pub placed: Vec<Obstacle>,
     pub sheds: Vec<HouseSpec>, // not an edit: the sheds drawn closed that could have a room
     pub beds: Vec<Bed>, // nor these: what has plants in it
+    pub signs: Vec<Stood>, // nor this: the street signs (signfall.rs)
 }
 
 impl Moved {
     pub fn new() -> Moved {
-        Moved { gone: Vec::new(), placed: Vec::new(), sheds: Vec::new(), beds: Vec::new() }
+        Moved { gone: Vec::new(), placed: Vec::new(), sheds: Vec::new(), beds: Vec::new(), signs: Vec::new() }
     }
 }
 
@@ -2101,6 +2107,9 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
             if let Some(bed) = bed_of(&l, &p) {
                 moved.beds.push(bed);
             }
+            if p.kind == PROP_SIGN {
+                signfall::keep(&mut moved.signs, b, &[[p.x, p.y]], &[first, b.colors.len()]);
+            }
             if p.kind == PROP_SIGN || p.kind == PROP_WELL || p.kind == PROP_WASHING {
                 crate::screens::collect(b, first, ox, oy, None, screens);
             }
@@ -2114,6 +2123,9 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         obstacle_of(&p, g, list);
         for k in from..list.len() {
             list[k].prop = true;
+            if p.kind == PROP_SIGN {
+                list[k] = signfall::gives(list[k]);
+            }
         }
         if let Some(s) = shed {
             let last = list.len() - 1;
@@ -2127,7 +2139,11 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
             if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH || p.kind == PROP_YARD || p.kind == PROP_FURROW {
                 keep.push([p.x, p.y, p.ux, p.uy, p.len * 0.5, p.wid * 0.5]);
             }
-            obstacle_of(&p, surf(hn, p.x - ox, p.y - oy), &mut moved.gone);
+            let g = surf(hn, p.x - ox, p.y - oy);
+            if p.kind == PROP_SIGN && signfall::down(ctx, p.x, p.y) {
+                signfall::stub(b, p.x - ox, p.y - oy, g, 2.0, pal.hex(0x696d6a));
+            }
+            obstacle_of(&p, g, &mut moved.gone);
         }
     }
     b.mat = MAT_PLAIN;

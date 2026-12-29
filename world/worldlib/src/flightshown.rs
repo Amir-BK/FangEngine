@@ -8,7 +8,7 @@ use fang::math::{Quat, Vec3, PI};
 use flightlib::geom::PILOT_EYE;
 use flightlib::model::{CameraKind, Plane};
 
-use crate::boats::{Pose, Seated};
+use crate::boats::{Grasp, Pose, Seated};
 use crate::character::{wrap_angle, Character};
 use crate::chute::{self, Canopy};
 use crate::convoy::{Convoy, Falling, Rolling};
@@ -415,7 +415,7 @@ fn seat_in(plane: &Plane, origin: (f64, f64), rotor: bool, place: u8) -> (Seated
     let (bank, pitch, heading) = plane.bank_pitch_heading();
     let angle = (heading - 0.5 * PI) as f64;
     let clip = if place == 0 { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT };
-    let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch as f64, roll: bank as f64 }, seat: in_space(ahead, up, side), floor: ((up - 0.45) as f64 * GU / 100.0) as f32, aft: false, left: hand(-1.0), right: hand(1.0), lean: -0.1 };
+    let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch as f64, roll: bank as f64 }, seat: in_space(ahead, up, side), floor: ((up - 0.45) as f64 * GU / 100.0) as f32, aft: false, left: hand(-1.0), right: hand(1.0), hold: Grasp::Lap, lean: -0.1 };
     (seated, at)
 }
 

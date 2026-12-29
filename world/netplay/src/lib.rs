@@ -37,9 +37,8 @@ pub const BELL: u8 = 1;
 pub const FALL: u8 = 2;
 pub const CRASH: u8 = 3;
 pub const THUD: u8 = 5; // a car hits a zombie
-// Not the server's: this game's own word for something that breaks near (worldlib's splinters.rs).
+// Not the server's: this game's own word for something that breaks near (worldlib's splinters.rs); `loud` says of what stuff it is.
 pub const CRACK: u8 = 254;
-pub const CLANG: u8 = 255;
 const HEARD_MOST: usize = 16; // that wait to be taken
 
 #[derive(Clone, Copy, PartialEq)]

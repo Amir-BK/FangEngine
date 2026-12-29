@@ -905,6 +905,13 @@ pub fn bones(kind: u8, m: &Moving) -> Vec<Mat4> {
     out
 }
 
+// The middle of the steering wheel, in the model's space. None: a boat with oars.
+pub fn hub(kind: u8) -> Option<Vec3> {
+    let still = Moving { sweep: 0.0, dip: 0.0, steer: 0.0, spin: 0.0, shipped: false };
+    let bone = if kind == FERRY { 1 } else if kind == MOTOR { 3 } else { return None };
+    Some(bones(kind, &still)[bone].transform_point(fang_pos(p(0.0, 0.0, 0.0))))
+}
+
 // Where the hands of the one in the boat are, the left and the right, in the model's space: on the handles of the oars as `m` has them
 // (a rower looks aft, so his left hand holds the starboard oar) or on the rim of the wheel.
 pub fn grips(kind: u8, m: &Moving) -> (Vec3, Vec3) {
