@@ -162,6 +162,17 @@ const HAIR_COLORS: [[u8; 3]; 6] = [
     [54, 36, 26],   // Dark Brown
 ];
 
+pub const EYE_COLOR_COUNT: u8 = 6;
+pub const EYE_COLOR_NAMES: [&str; 6] = ["Brown", "Dark Brown", "Hazel", "Green", "Blue", "Grey"];
+const EYE_COLORS: [[u8; 3]; 6] = [
+    [84, 64, 48],    // Brown
+    [50, 36, 30],    // Dark Brown
+    [126, 98, 46],   // Hazel
+    [76, 118, 70],   // Green
+    [66, 112, 158],  // Blue
+    [124, 136, 144], // Grey
+];
+
 pub const SKIN_COUNT: u8 = 5;
 pub const SKIN_NAMES: [&str; 5] = ["Light", "Fair", "Medium", "Tan", "Deep"];
 const SKIN_COLORS: [[u8; 3]; 5] = [
@@ -185,6 +196,7 @@ pub struct Outfit {
     pub vest: u8,
     pub body: u8,
     pub beard: u8,
+    pub eye_color: u8,
 }
 
 fn step_u8(v: u8, n: u8, dir: i32) -> u8 {
@@ -250,6 +262,7 @@ impl Outfit {
             vest: VEST_NONE,
             body: BODY_MAN,
             beard: BEARD_NONE,
+            eye_color: 0,
         }
     }
 
@@ -266,12 +279,13 @@ impl Outfit {
             vest: self.vest % VEST_COUNT,
             body: self.body % BODY_COUNT,
             beard: self.beard % BEARD_COUNT,
+            eye_color: self.eye_color % EYE_COLOR_COUNT,
         }
     }
 
     // As the multiplayer server passes it on. A field more goes behind these.
     pub fn to_bytes(&self) -> Vec<u8> {
-        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin, self.vest, self.body, self.beard]
+        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin, self.vest, self.body, self.beard, self.eye_color]
     }
 
     // Whatever comes is something one can wear; None: too little of it.
@@ -282,7 +296,8 @@ impl Outfit {
         let vest = if b.len() > 8 { b[8] } else { VEST_NONE };
         let body = if b.len() > 9 { b[9] } else { BODY_MAN };
         let beard = if b.len() > 10 { b[10] } else { BEARD_NONE };
-        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest, body: body, beard: beard };
+        let eye_color = if b.len() > 11 { b[11] } else { 0 };
+        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest, body: body, beard: beard, eye_color: eye_color };
         Some(o.clamped())
     }
 
@@ -312,6 +327,7 @@ impl Outfit {
             vest: VEST_NONE,
             body: if woman { BODY_WOMAN } else { BODY_MAN },
             beard: beard,
+            eye_color: ((k >> 16) & 255) as u8 % EYE_COLOR_COUNT,
         }
     }
 
@@ -327,6 +343,7 @@ impl Outfit {
             "skin" => self.skin = step_u8(self.skin, SKIN_COUNT, dir),
             "body" => self.body = step_u8(self.body, BODY_COUNT, dir),
             "beard" => self.beard = step_u8(self.beard, BEARD_COUNT, dir),
+            "eye_color" => self.eye_color = step_u8(self.eye_color, EYE_COLOR_COUNT, dir),
             _ => {}
         }
     }
@@ -421,7 +438,14 @@ impl Outfit {
             }
             return Err("beard: none, stubble, moustache, short, full".to_string());
         }
-        Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, skin, body, beard, random, reset".to_string())
+        if k == "eyecolor" || k == "eye_color" || k == "eyes" {
+            if let Some(i) = match_name(v, &EYE_COLOR_NAMES) {
+                self.eye_color = i;
+                return Ok(format!("eye color: {}", EYE_COLOR_NAMES[i as usize]));
+            }
+            return Err("eyecolor: brown, darkbrown, hazel, green, blue, grey".to_string());
+        }
+        Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, eyecolor, skin, body, beard, random, reset".to_string())
     }
 
     pub fn summary(&self) -> String {
@@ -499,7 +523,7 @@ impl Outfit {
             belt,                    // 10 belt
             [52, 30, 24],            // 11 mouth
             [240, 236, 228],         // 12 eye
-            [56, 42, 34],            // 13 iris
+            EYE_COLORS[o.eye_color as usize], // 13 iris
             mix_rgb(skin, [164, 76, 72], 0.5), // 14 lip
             cap_col,                 // 15 hat main
             yoke,                    // 16 collar

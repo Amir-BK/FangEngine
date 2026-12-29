@@ -492,7 +492,7 @@ impl Console {
     fn outfit_cmd(&mut self, arg: &str, arg2: &str, game: &mut Game) {
         if arg.is_empty() {
             self.say(&game.ch.outfit.summary());
-            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|skin|body|beard VALUE  |  outfit random  |  outfit reset");
+            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|eyecolor|skin|body|beard VALUE  |  outfit random  |  outfit reset");
             return;
         }
         let k = arg.to_ascii_lowercase();

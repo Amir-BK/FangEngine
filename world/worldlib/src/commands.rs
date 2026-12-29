@@ -360,7 +360,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
     } else if first == "crash" && n == 1 {
         add(&mut out, "later", "when the frame is drawn");
     } else if first == "outfit" && n == 1 {
-        add_all(&mut out, &["top", "color", "pants", "vest", "pack", "hat", "hair", "haircolor", "skin", "body", "beard"], "");
+        add_all(&mut out, &["top", "color", "pants", "vest", "pack", "hat", "hair", "haircolor", "eyecolor", "skin", "body", "beard"], "");
         add(&mut out, "random", "all of it by chance");
         add(&mut out, "reset", "as at the start");
     } else if (first == "outfit" && n == 2) || ((first == "pack" || first == "hat") && n == 1) {
@@ -373,6 +373,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
             "hat" => add_names(&mut out, &people::HAT_NAMES),
             "hair" => add_names(&mut out, &people::HAIR_NAMES),
             "haircolor" => add_names(&mut out, &people::HAIR_COLOR_NAMES),
+            "eyecolor" => add_names(&mut out, &people::EYE_COLOR_NAMES),
             "body" => add_names(&mut out, &people::BODY_NAMES),
             "beard" => add_names(&mut out, &people::BEARD_NAMES),
             "skin" => add_names(&mut out, &people::SKIN_NAMES),

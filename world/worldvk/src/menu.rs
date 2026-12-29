@@ -70,6 +70,7 @@ enum RowId {
     CharHair,
     CharBeard,
     CharHairColor,
+    CharEyeColor,
     CharSkin,
     CharBody,
     BtnRandomChar,
@@ -170,7 +171,7 @@ const KEYS: [(&str, &str); 18] = [
     ("F8", "Report a fault"),
 ];
 
-const CHAR_ROWS: [RowId; 12] = [
+const CHAR_ROWS: [RowId; 13] = [
     RowId::CharBody,
     RowId::CharTop,
     RowId::CharTopColor,
@@ -180,6 +181,7 @@ const CHAR_ROWS: [RowId; 12] = [
     RowId::CharHair,
     RowId::CharBeard,
     RowId::CharHairColor,
+    RowId::CharEyeColor,
     RowId::CharSkin,
     RowId::BtnRandomChar,
     RowId::BtnCharBack,
@@ -681,6 +683,7 @@ impl Menu {
             RowId::CharHair => "Hair",
             RowId::CharBeard => "Beard",
             RowId::CharHairColor => "Hair color",
+            RowId::CharEyeColor => "Eye color",
             RowId::CharSkin => "Skin",
             RowId::CharBody => "Body",
             RowId::BtnRandomChar => "Random",
@@ -726,6 +729,7 @@ impl Menu {
             RowId::CharHair => people::HAIR_NAMES[o.hair as usize].to_string(),
             RowId::CharBeard => people::BEARD_NAMES[o.beard as usize].to_string(),
             RowId::CharHairColor => people::HAIR_COLOR_NAMES[o.hair_color as usize].to_string(),
+            RowId::CharEyeColor => people::EYE_COLOR_NAMES[o.eye_color as usize].to_string(),
             RowId::CharSkin => people::SKIN_NAMES[o.skin as usize].to_string(),
             RowId::CharBody => people::BODY_NAMES[o.body as usize].to_string(),
             RowId::Name => s.online.name.clone(),
@@ -851,6 +855,7 @@ impl Menu {
             RowId::CharHair => s.outfit.step_field("hair", dir),
             RowId::CharBeard => s.outfit.step_field("beard", dir),
             RowId::CharHairColor => s.outfit.step_field("hair_color", dir),
+            RowId::CharEyeColor => s.outfit.step_field("eye_color", dir),
             RowId::CharSkin => s.outfit.step_field("skin", dir),
             RowId::CharBody => s.outfit.step_field("body", dir),
             _ => return false,

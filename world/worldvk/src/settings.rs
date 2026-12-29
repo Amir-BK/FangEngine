@@ -635,6 +635,11 @@ impl Settings {
                     self.outfit.beard = n;
                     self.outfit = self.outfit.clamped();
                 }
+            } else if key == "outfit_eye_color" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.eye_color = n;
+                    self.outfit = self.outfit.clamped();
+                }
             }
         }
     }
@@ -679,6 +684,7 @@ impl Settings {
             format!("outfit_skin={}", self.outfit.skin),
             format!("outfit_body={}", self.outfit.body),
             format!("outfit_beard={}", self.outfit.beard),
+            format!("outfit_eye_color={}", self.outfit.eye_color),
         ]
     }
 

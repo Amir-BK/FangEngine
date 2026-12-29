@@ -81,9 +81,20 @@ fn choices(set: i32) -> Vec<[u8; 11]> {
         9 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
         // helmet, bandana, sunglasses
         12 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 4 + k % 3, 0]).collect(),
+        // the colours of eyes (eyes)
+        13 => (0..people::EYE_COLOR_COUNT).map(|k| plain([k % 2, 0, 0, 0, k % 5, 4])).collect(),
         // strangers, as the game makes them up
         10 | 11 => (0..5).map(|k| { let o = worldlib::npcshow::looks(k + 5 * (set as u32 - 10)); [o.body, o.hair, o.beard, o.hair_color, o.skin, o.top_color, o.top, o.pants, o.pack, o.hat, o.vest] }).collect(),
         _ => vec![plain([0, 0, 1, 0, 0, 1]), plain([1, 2, 0, 0, 0, 2])],
+    }
+}
+
+// And the colour of the eyes of number `k` there.
+fn eyes(set: i32, k: usize) -> u8 {
+    match set {
+        10 | 11 => worldlib::npcshow::looks(k as u32 + 5 * (set as u32 - 10)).eye_color,
+        13 => k as u8,
+        _ => 0,
     }
 }
 
@@ -447,6 +458,7 @@ impl Scene {
                     o.pack = c[8];
                     o.hat = c[9];
                     o.vest = c[10];
+                    o.eye_color = eyes(set as i32, k);
                 }
                 list.push((2 + k as u16, people::BODY_NAMES[o.body as usize], o.to_bytes(), seen));
             }
