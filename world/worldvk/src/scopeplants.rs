@@ -187,6 +187,7 @@ impl ScopePlants {
         groundcover::cover(&game.world.seed, &game.world.pal, ch, game.world.organic, &mut self.list);
         groundcover::crowns(&game.world.seed, &game.world.pal, ch, &mut self.list); // appends
         worldlib::hedge::leaves(&game.world.pal, ch, &mut self.list); // and so does this
+        worldlib::beds::plants(&game.world.pal, ch, &mut self.list); // and this
         let place = |p: &Plant| ((p.kind as usize) * TILES + tile_of(p.x, p.y)) * RANKS + RANKS - 1 - (p.rank >> 4) as usize;
         self.ends.clear();
         self.ends.resize(KINDS * TILES * RANKS + 1, 0);

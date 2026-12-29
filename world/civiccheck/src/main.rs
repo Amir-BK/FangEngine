@@ -1150,7 +1150,8 @@ fn main() {
                     let mut mesh = fang::batch::Batch::new();
                     let mut obs = Vec::new();
                     let mut keep = Vec::new();
-                    worldlib::parks::add(&mut mesh, &ctx, &Pal::new(), &mut obs, &mut keep, x, y, true);
+                    let mut beds = Vec::new();
+                    worldlib::parks::add(&mut mesh, &ctx, &Pal::new(), &mut obs, &mut keep, &mut beds, x, y, true);
                     if mesh.triangle_count() < 100 || obs.len() < 5 || keep.is_empty() || !worldlib::town::house_gone(&ctx.edits, &s) {
                         ok = false;
                     }

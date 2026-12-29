@@ -3,7 +3,7 @@
 // picture: how much room a thing takes, which the loot's rules go by on the client and the server (survive_loot.rs, item_meshes), is that of the
 // shape it had before, and a shape here stays inside that (world/itemview looks at every one).
 // The arms and what is fitted to a gun are in oldarms.rs.
-// Clothes, hats and packs are not here: they have the colours that the figure wears them in (worldvk's invpics.rs), and go with the figures' look.
+// Clothes, hats and packs are in oldwear.rs.
 
 use fang::batch::{Batch, MAT_PLAIN};
 use crate::mats::MAT_ENAMEL;
@@ -77,7 +77,7 @@ pub fn draw(b: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: ItemId) -> boo
         item::CANTEEN => canteen(b, &f, 6.8),
         item::HALF_CANTEEN => canteen(b, &f, 3.9),
         item::EMPTY_CANTEEN => canteen(b, &f, 0.0),
-        _ => return oldarms::draw(b, &f, id),
+        _ => return crate::oldwear::draw(b, &f, id) || oldarms::draw(b, &f, id),
     }
     b.mat = MAT_PLAIN;
     true

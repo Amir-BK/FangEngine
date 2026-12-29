@@ -43,7 +43,8 @@ pub const POLE_OUT: f64 = 30.0;
 pub const PIN: f64 = 9.0; // an insulator on its pin
 pub const SWATH: f64 = 420.0; // no tree so near the middle of a 110 kV line
 pub const POLE_SWATH: f64 = 170.0; // nor of a line of poles
-pub const YARD: (f64, f64) = (430.0, 330.0); // half a transformer yard along its line and across it
+const YARD_LONG: f64 = 430.0; // (by itself for BEHIND_GANTRY: the prover takes no field of a pair in a constant)
+pub const YARD: (f64, f64) = (YARD_LONG, 330.0); // half a transformer yard along its line and across it
 
 #[derive(Clone, Copy)]
 pub struct Stand {
@@ -483,7 +484,7 @@ fn gap_to(near: &Vec<OPiece>, x: f64, y: f64) -> f64 {
 
 const YARD_ROUND: f64 = 560.0; // round a yard's middle: its corners and a little more
 const YARD_LEVEL: f64 = 54.0; // the ground in it differs by less than this (60 is the most)
-const BEHIND_GANTRY: f64 = YARD.0 - 60.0;
+const BEHIND_GANTRY: f64 = YARD_LONG - 60.0;
 
 // How good a place (x, y) is for a yard (smaller is better), if it is one at all.
 fn yard_spot(ways: &Ways, taken: &Vec<Yard>, x: f64, y: f64) -> Option<f64> {

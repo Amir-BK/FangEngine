@@ -19,6 +19,7 @@ use crate::gfx::Pal;
 use crate::housewalk::{HouseWalk, GROUND_UP, OUTER_T};
 use crate::obstacle::Obstacle;
 use crate::shapes::{link, quad_pts, tri_pts};
+use crate::solids::Here;
 use crate::town::{Frame, HouseSpec};
 use crate::wharf::{self, block, piece, Make};
 
@@ -154,7 +155,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     b.mat = MAT_WOOD | MAT_INDOOR;
     if s.civic == SMOKEHOUSE {
         // rods under the ceiling of the smoke room, and what still hangs from them
-        let fish = pal.hex(0x8a6436);
+        let (dark, pale) = (pal.hex(0x4a3826), pal.hex(0x8a6436));
         for (k, y) in [62.0, 112.0, 162.0, 250.0].iter().enumerate() {
             let y = *y;
             link(b, fr.at(a0 + 170.0, f0 + y, floor + 84.0), fr.at(a0 + s.w - OUTER_T, f0 + y, floor + 84.0), 2.0, 2.0, timber);
@@ -165,10 +166,13 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
                 }
                 let u = a0 + 182.0 + 13.5 * (j as f64);
                 let long = 14.0 + (roll % 5) as f64;
-                let col = fish.scaled(0.8 + ((roll >> 4) % 5) as f32 * 0.1);
-                for sg in [-1.0, 1.0] {
-                    quad_pts(b, fr.at(u, f0 + y + 0.5 * sg, floor + 83.0), fr.at(u + 4.0, f0 + y + 1.6 * sg, floor + 84.0 - long * 0.65), fr.at(u, f0 + y + 0.5 * sg, floor + 83.0 - long), fr.at(u - 4.0, f0 + y + 1.6 * sg, floor + 84.0 - long * 0.65), fr.at(u, f0 + y - 30.0 * sg, floor + 75.0), col);
-                }
+                // smoked brown, tied by the tail
+                let o = fr.at(u, f0 + y, floor + 83.0);
+                let bed = Here { origin: o, u: fr.at(u + 1.0, f0 + y, floor + 83.0) - o, w: fr.at(u, f0 + y + 1.0, floor + 83.0) - o, up: fr.at(u, f0 + y, floor + 84.0) - o };
+                b.mat = MAT_PLAIN | MAT_INDOOR;
+                let hung = bed.moved(0.0, 0.0, 0.0, ((roll >> 9) % 628) as f64 * 0.01);
+                crate::fishers::dried(b, &hung, long * 1.2, 0.8 + ((roll >> 4) % 5) as f32 * 0.1, dark, pale);
+                b.mat = MAT_WOOD | MAT_INDOOR;
             }
         }
         // soot on the wall behind the stove, and its pipe

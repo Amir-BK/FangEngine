@@ -5,6 +5,7 @@ use fang::batch::MAT_PLAIN;
 use crate::mats::{MAT_CONCRETE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 
+use crate::oldport;
 use crate::port::Kit;
 use crate::portside::{CRATE, STACK};
 use crate::shapes::quad_pts;
@@ -178,6 +179,11 @@ fn stack(k: &mut Kit) {
 fn crate_box(k: &mut Kit, a0: f64, a1: f64, o0: f64, o1: f64, h0: f64, h1: f64) {
     let wood = k.hue(0x93774f, 0x67645b); // (grey weathered planks)
     k.worn(MAT_WOOD, MAT_SIDING, h0 - 20.0);
+    if k.p.pal.rich {
+        let (worn, near, h) = ((k.p.b.mat, k.p.b.grain), k.p.detail, k.here(0.0, 0.0, 0.0));
+        oldport::crate_of(k.p.b, &h, a0, a1, o0, o1, h0, h1 - 0.2, wood, worn, near);
+        return;
+    }
     k.cuboid(a0, a1, o0, o1, h0, h1 - 0.2, wood);
     if k.p.detail {
         let dark = wood.scaled(if k.p.pal.rich { 0.74 } else { 0.65 });
@@ -215,6 +221,11 @@ fn crates(k: &mut Kit) {
         let (a, o) = (coils[n][0], coils[n][1]);
         if k.p.detail && k.has(a, o) {
             let z = k.ground(a);
+            if k.p.pal.rich {
+                let h = k.here(a, o, z).moved(0.0, 0.0, 0.0, n as f64 * 1.3);
+                oldport::coil(k.p.b, &h, rope);
+                continue;
+            }
             let (x, y) = k.at.at(a, o);
             let (lx, ly) = (x - k.p.ox(), y - k.p.oy());
             k.mat(MAT_PLAIN);
@@ -233,7 +244,13 @@ fn crates(k: &mut Kit) {
         let (x, y) = k.at.at(a, o);
         let (lx, ly) = (x - k.p.ox(), y - k.p.oy());
         k.worn(MAT_PLAIN, MAT_CONCRETE, z - 20.0);
-        crate::shapes::prism(k.p.b, lx, ly, z, 16.0, 40.0, 9, true, if n % 2 == 0 { barrel } else { barrel.scaled(0.7) });
+        let col = if n % 2 == 0 { barrel } else { barrel.scaled(0.7) };
+        if k.p.pal.rich {
+            let (worn, near, h) = ((k.p.b.mat, k.p.b.grain), k.p.detail, k.here(a, o, z).moved(0.0, 0.0, 0.0, n as f64 * 2.1));
+            oldport::drum(k.p.b, &h, col, worn, near);
+        } else {
+            crate::shapes::prism(k.p.b, lx, ly, z, 16.0, 40.0, 9, true, col);
+        }
         k.block(a - 15.0, a + 15.0, o - 15.0, o + 15.0, z, z + 40.0, false);
     }
 }
@@ -252,6 +269,16 @@ fn boxes(k: &mut Kit) {
         k.mat(MAT_PLAIN);
         for l in 0..high {
             let h = z + (l as f64) * 13.0;
+            if k.p.pal.rich {
+                // (each a little beside the one under it)
+                k.worn(MAT_PLAIN, MAT_CONCRETE, z - 20.0);
+                let worn = (k.p.b.mat, k.p.b.grain);
+                // (the fourth stack would stand in the first: turned, and a little away)
+                let (away, turn) = if n == 3 { (9.0, 1.5707963) } else { (0.0, 0.0) };
+                let q = k.here(a + away, o, z + l as f64 * 11.0).moved(0.0, 0.0, 0.0, turn).moved((l * 7 % 3) as f64 - 1.0, (l * 5 % 3) as f64 - 1.0, 0.0, 0.03 * ((l + n as i32) % 3 - 1) as f64);
+                oldport::fish_box(k.p.b, &q, blue.scaled(0.94 + 0.04 * ((l * 2 + n as i32) % 4) as f32), worn, l == high - 1);
+                continue;
+            }
             k.cuboid(a - 27.0, a + 27.0, o - 19.0, o + 19.0, h, h + 11.0, blue);
             k.cuboid(a - 23.0, a + 23.0, o - 15.0, o + 15.0, h + 11.0, h + 12.4, blue.scaled(0.5));
         }
@@ -261,7 +288,12 @@ fn boxes(k: &mut Kit) {
         for n in 0..14 {
             let f = n as f64;
             let (a, o) = (-590.0 + (f * 31.0) % 70.0, 1060.0 + (f * 47.0) % 110.0);
-            if k.has(a, o) {
+            if k.p.pal.rich {
+                if k.has(a, o) {
+                    let q = k.here(a, o, z + 0.4).moved(0.0, 0.0, 0.0, f * 2.4);
+                    oldport::fish(k.p.b, &q, fish.scaled(0.8));
+                }
+            } else if k.has(a, o) {
                 k.cuboid(a, a + 13.0, o, o + 4.0, z + 0.3, z + 3.0 + (n % 2) as f64, fish);
             }
         }
@@ -277,7 +309,23 @@ fn truck(k: &mut Kit, a: f64, o: f64) {
     let yellow = k.hue(0xc7862a, 0xa68c58);
     let dark = k.p.pal.hex(0x2b2827);
     let wood = k.hue(0x93774f, 0x67645b);
+    k.block(a - 46.0, a + 36.0, o - 32.0, o + 32.0, z, z + 100.0, false);
+    k.block(a + 36.0, a + 90.0, o - 28.0, o + 28.0, z + 56.0, z + 100.0, false);
     k.worn(MAT_PLAIN, MAT_CONCRETE, z - 20.0);
+    if k.p.pal.rich {
+        let (worn, near, h) = ((k.p.b.mat, k.p.b.grain), k.p.detail, k.here(a, o, z));
+        oldport::lift_truck(k.p.b, k.p.pal, &h, yellow, worn, near);
+        oldport::pallet(k.p.b, &h.moved(57.0, 0.0, 53.4, 0.0), wood, near);
+        crate_box(k, a + 42.6, a + 71.0, o - 15.0, o + 15.0, z + 60.0, z + 86.0);
+        if near {
+            let white = k.p.pal.hex(0x3b3a36);
+            k.mat(MAT_PLAIN);
+            for v in [-1.0, 1.0] {
+                k.text(a - 30.0, o + v * 22.1, z + 29.0, 0.0, v, &[36, 39], 10.0, white);
+            }
+        }
+        return;
+    }
     k.cuboid(a - 40.0, a + 30.0, o - 26.0, o + 26.0, z + 10.0, z + 38.0, yellow);
     k.cuboid(a - 46.0, a - 40.0, o - 27.0, o + 27.0, z + 8.0, z + 46.0, dark);
     for da in [-30.0, 20.0] {
@@ -301,8 +349,6 @@ fn truck(k: &mut Kit, a: f64, o: f64) {
     k.mat(MAT_WOOD);
     k.cuboid(a + 40.0, a + 90.0, o - 28.0, o + 28.0, z + 60.0, z + 66.0, wood);
     crate_box(k, a + 46.0, a + 84.0, o - 20.0, o + 20.0, z + 66.0, z + 100.0);
-    k.block(a - 46.0, a + 36.0, o - 32.0, o + 32.0, z, z + 100.0, false);
-    k.block(a + 36.0, a + 90.0, o - 28.0, o + 28.0, z + 56.0, z + 100.0, false);
 }
 
 // A small boat on two trestles, waiting for its paint.

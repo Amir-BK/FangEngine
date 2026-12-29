@@ -17,6 +17,7 @@ use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HATCH, HEAD};
 use crate::roofs::RoofHole;
 use crate::roompaint;
 use crate::shapes::quad_pts;
+use crate::solids::Here;
 use crate::sites;
 use crate::survive_fortify::Fort;
 use crate::town::{Frame, HouseSpec};
@@ -377,7 +378,20 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
         leaf.cuboid(b, (len * 0.16, len * 0.24), (-half, half), (z.1 - 11.0, z.1), mats, wood);
         return;
     }
-    leaf.cuboid(b, (0.0, len), (-half, half), z, mats, wood);
+    let boarded = pal.rich && h.spec.civic == sites::SHED;
+    leaf.cuboid(b, (0.0, len), (if boarded { 1.2 - half } else { -half }, half), z, mats, wood);
+    if boarded {
+        // planks on the outside, where its closed twin has them
+        let o = leaf.point(0.0, 1.2 - half, 0.0);
+        let q = Here { origin: o, u: leaf.point(1.0, 1.2 - half, 0.0) - o, w: leaf.point(0.0, 0.2 - half, 0.0) - o, up: leaf.point(0.0, 1.2 - half, 1.0) - o };
+        crate::oldshed::planks(b, pal, &q, len, z.0, z.1, wood.scaled(1.2), crate::oldshed::key(h.spec.lcx, h.spec.lcy));
+        let bars = ((d.hp - full) / survival::door::BARS * 3.0).ceil().max(0.0) as usize;
+        for k in 0..bars.min(3) {
+            let low = z.0 + 12.0 + 17.0 * (k as f64);
+            leaf.cuboid(b, (-3.0, len + 3.0), (-half - 2.4, half + 2.0), (low, low + 7.0), mats, plank);
+        }
+        return;
+    }
     if painted {
         // two panels; in some houses the upper one is frosted glass
         let (lo, hi) = ((5.0, len - 9.0), (z.0 + 38.0, z.1 - 6.0));

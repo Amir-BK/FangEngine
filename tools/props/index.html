@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Prop review</title>
+<meta name="claude:search" content="A catalogue of every prop in a survival game, from benches and wheat to television sets, tins and signs. Each one is a small 3D model that can be turned round, with its old shape for comparison. The reader marks each as keep or redo and writes what is wrong. Also called an asset review, prop gallery or model viewer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=PT+Sans:wght@400;700&family=PT+Sans+Narrow:wght@700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f1f2ee,#161c1f);--ink:light-dark(#182226,#e6e9e4);--dim:light-dark(#56636a,#9aa7ab);--paint:light-dark(#3d6272,#29444f);--on:#f4f6f1;--stage:light-dark(#d5dad6,#2a3337);--line:light-dark(#c3cbc8,#36434a);--red:light-dark(#b9331f,#e0563f);--card:light-dark(#fff,#1e272b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "PT Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"PT Sans Narrow","PT Sans",sans-serif;line-height:1.08;margin:0}
+.wrap{max-width:1320px;margin:auto;padding-inline:max(16px,3vw)}
+header{background:var(--paint);color:var(--on);padding-block:22px 18px}
+header h1{font-size:clamp(32px,5vw,46px)}
+header p{margin:8px 0 0;max-width:68ch}
+.sum{display:flex;flex-wrap:wrap;gap:6px 26px;margin-top:14px;font-size:17px}
+.sum b{font:700 26px/1 "PT Sans Narrow",sans-serif;margin-inline-end:5px}
+.tools{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding-block:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,select,textarea,button{font:inherit;color:inherit;border-radius:3px}
+input,select,textarea{background:var(--card);border:1px solid var(--line);padding:9px 10px;min-height:44px}
+#find{flex:1 1 160px}#group{flex:1 1 170px}
+button{cursor:pointer;background:var(--card);border:1px solid var(--line);min-height:44px;padding:8px 14px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,canvas:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--paint);border-color:var(--paint);color:var(--on)}
+button.redo[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+#say{color:var(--dim);font-size:14px;min-height:20px;margin:6px 0 0}
+section{padding-top:30px}
+section h2{font-size:28px;margin-bottom:12px}
+section h2 small{font:400 15px "PT Sans",sans-serif;color:var(--dim);margin-inline-start:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:16px}
+article{background:var(--card);border:1px solid var(--line);display:flex;flex-direction:column}
+.stage{position:relative;background:var(--stage)}
+.stage canvas{display:block;width:100%;aspect-ratio:4/3;touch-action:pan-y;cursor:grab}
+.tag{position:absolute;left:0;top:0;background:var(--paint);color:var(--on);font-size:14px;padding:3px 9px}
+.tag.weak{background:var(--red);color:#fff}
+.was{position:absolute;right:6px;top:48px;font-size:14px;padding:4px 10px}
+.big{position:absolute;right:6px;top:6px;font-size:14px;padding:4px 10px}
+.about{padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px;flex:1}
+.about h3{font-size:21px}.about h3::first-letter{text-transform:uppercase}
+.about p{margin:0;font-size:14px;color:var(--dim)}
+.about .why{color:var(--ink)}
+.you{font-style:italic}
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:auto}
+textarea{width:100%;min-height:72px;resize:vertical}
+dialog{width:min(1100px,96vw);max-height:94vh;border:0;padding:0;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:#0b1012cc}
+dialog .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:2px;background:var(--line)}
+dialog .stage canvas{aspect-ratio:1/1;max-height:66vh}
+dialog .foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px}
+dialog h2{font-size:26px}
+footer{color:var(--dim);font-size:14px;padding-block:36px 50px}
+[hidden]{display:none!important}
+</style></head><body>
+<header><div class="wrap"><h1>Prop review</h1>
+<p>Every prop in the game, as the game builds it. Drag one to turn it. Press Keep or Redo, and say what is wrong if you like; it is saved as you go.</p>
+<div class="sum" id="sum"></div></div></header>
+<div class="tools"><div class="wrap"><div class="row">
+<input id="find" type="search" placeholder="Find a prop" aria-label="Find a prop">
+<select id="group" aria-label="Kind of prop"><option value="">All kinds</option></select>
+<select id="show" aria-label="Which to show"><option value="">All</option><option value="again">Redone since your note</option><option value="changed">Redone and new</option><option value="weak">Weak, not redone yet</option><option value="open">Not judged yet</option><option value="redo">Marked redo</option><option value="keep">Marked keep</option></select>
+<button id="copy" type="button">Copy the redo list</button></div>
+<p id="say" role="status">Loading the props</p></div></div>
+<main class="wrap" id="main"></main>
+<footer class="wrap">Shapes and colours are the game's own. Its surface patterns (wood grain, rust, dirt, cloth) and its light are not drawn here, so everything looks plainer than in play. Sizes are width, depth and height.</footer>
+<dialog id="dlg" aria-labelledby="dn"><div class="pair" id="pair"></div><div class="foot"><h2 id="dn"></h2><button id="shut" type="button">Close</button></div></dialog>
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let all=[],by={},said={},db=null,ready=false;
+// ---- drawing: one WebGL canvas, copied into each picture that is on the screen
+const gc=document.createElement('canvas'),gl=gc.getContext('webgl',{antialias:true,preserveDrawingBuffer:true,alpha:true,premultipliedAlpha:false});
+const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o};
+let pr,U={};
+if(gl){pr=gl.createProgram();
+gl.attachShader(pr,sh(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec3 n;attribute vec4 c;uniform mat4 vp;uniform float flat_;uniform vec3 sun;varying vec3 vn;varying vec4 vc;varying vec3 vp3;
+void main(){vec3 q=p;if(flat_>.5){q=p-sun*(p.y/sun.y);q.y=.002;}vn=n;vc=c;vp3=q;gl_Position=vp*vec4(q,1.);}`));
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`precision highp float;varying vec3 vn;varying vec4 vc;varying vec3 vp3;uniform float flat_;uniform vec3 sun;uniform vec3 eye;
+void main(){if(flat_>.5){gl_FragColor=vec4(.05,.08,.09,.30);return;}vec3 n=normalize(vn);float m=floor(vc.a*255.+.5);float l=max(dot(n,sun),0.);
+vec3 a=mix(vec3(.40,.39,.37),vec3(.60,.64,.68),n.y*.5+.5);vec3 k=vc.rgb*(a+l*vec3(.62,.59,.52));
+if(m==8.||m==17.||m==72.||m==81.){vec3 h=normalize(sun+normalize(eye-vp3));k+=pow(max(dot(n,h),0.),24.)*.22;}
+gl_FragColor=vec4(k,1.);}`));
+gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw gl.getProgramInfoLog(pr);gl.useProgram(pr);for(const u of['vp','flat_','sun','eye'])U[u]=gl.getUniformLocation(pr,u);
+const s=[.45,.8,.52],d=Math.hypot(...s);gl.uniform3f(U.sun,s[0]/d,s[1]/d,s[2]/d);gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)}
+const kept=new Map();
+function mesh(b64){ // 22 bytes a triangle: nine i16, colour, material
+  if(kept.has(b64)){const m=kept.get(b64);kept.delete(b64);kept.set(b64,m);return m}
+  const s=atob(b64),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);
+  const v=new DataView(u.buffer),n=u.length/22,out=new ArrayBuffer(n*84),f=new Float32Array(out),c=new Uint8Array(out),lo=[9,9,9],hi=[-9,-9,-9];
+  for(let t=0;t<n;t++){const p=[];for(let k=0;k<9;k++){const x=v.getInt16(t*22+k*2,true)/32000;p.push(x);lo[k%3]=Math.min(lo[k%3],x);hi[k%3]=Math.max(hi[k%3],x)}
+    const a=[p[3]-p[0],p[4]-p[1],p[5]-p[2]],b=[p[6]-p[0],p[7]-p[1],p[8]-p[2]],m=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],d=Math.hypot(...m)||1;
+    for(let k=0;k<3;k++){const o=(t*3+k)*7;for(let j=0;j<3;j++){f[o+j]=p[k*3+j];f[o+3+j]=m[j]/d}for(let j=0;j<4;j++)c[(o+6)*4+j]=u[t*22+18+j]}}
+  const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,out,gl.STATIC_DRAW);
+  const m={buf,n:n*3,lo,hi};kept.set(b64,m);if(kept.size>120){const[k,o]=kept.entries().next().value;gl.deleteBuffer(o.buf);kept.delete(k)}return m}
+function draw(cv,b64,yaw,pitch){
+  if(!gl)return;const r=cv.getBoundingClientRect(),q=Math.min(2,devicePixelRatio||1),w=Math.max(1,Math.round(r.width*q)),h=Math.max(1,Math.round(r.height*q));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  if(gc.width<w||gc.height<h){gc.width=Math.max(w,gc.width);gc.height=Math.max(h,gc.height)}
+  gl.viewport(0,0,w,h);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const m=mesh(b64),mid=(m.lo[1]+m.hi[1])/2,rad=Math.hypot((m.hi[0]-m.lo[0])/2,(m.hi[1]-m.lo[1])/2,(m.hi[2]-m.lo[2])/2)||1;
+  const fov=.44,asp=w/h,cs=Math.cos,sn=Math.sin,F=[sn(yaw)*cs(pitch),sn(pitch),cs(yaw)*cs(pitch)],R=[cs(yaw),0,-sn(yaw)],P=[-sn(yaw)*sn(pitch),cs(pitch),-cs(yaw)*sn(pitch)];
+  // as near as the corners of its box allow
+  const t=Math.tan(fov/2);let D=0;for(let i=0;i<8;i++){const x=[i&1?m.hi[0]:m.lo[0],(i&2?m.hi[1]:m.lo[1])-mid,i&4?m.hi[2]:m.lo[2]],dot=a=>a[0]*x[0]+a[1]*x[1]+a[2]*x[2];D=Math.max(D,dot(F)+Math.max(Math.abs(dot(R))/(t*asp),Math.abs(dot(P))/t)*1.12)}
+  const e=[F[0]*D,F[1]*D+mid,F[2]*D],nr=Math.max(.01,D-rad*2.2),fr=D+rad*4,a=1/t,z=(fr+nr)/(nr-fr),zz=2*fr*nr/(nr-fr),d=v=>-(v[0]*e[0]+v[1]*e[1]+v[2]*e[2]);
+  gl.uniformMatrix4fv(U.vp,false,[R[0]*a/asp,P[0]*a,F[0]*z,-F[0],R[1]*a/asp,P[1]*a,F[1]*z,-F[1],R[2]*a/asp,P[2]*a,F[2]*z,-F[2],d(R)*a/asp,d(P)*a,d(F)*z+zz,-d(F)]);
+  gl.uniform3f(U.eye,...e);gl.bindBuffer(gl.ARRAY_BUFFER,m.buf);
+  [['p',3,gl.FLOAT,false,0],['n',3,gl.FLOAT,false,12],['c',4,gl.UNSIGNED_BYTE,true,24]].forEach(([n,s,ty,no,o])=>{const l=gl.getAttribLocation(pr,n);if(l>=0){gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,s,ty,no,28,o)}});
+  gl.enable(gl.CULL_FACE);gl.uniform1f(U.flat_,0);gl.drawArrays(gl.TRIANGLES,0,m.n);
+  if(pitch>.02){gl.disable(gl.CULL_FACE);gl.enable(gl.BLEND);gl.enable(gl.STENCIL_TEST);gl.uniform1f(U.flat_,1);gl.depthFunc(gl.LESS);gl.drawArrays(gl.TRIANGLES,0,m.n);gl.disable(gl.STENCIL_TEST);gl.disable(gl.BLEND)}
+  const x=cv.getContext('2d');x.clearRect(0,0,w,h);x.drawImage(gc,0,gc.height-h,w,h,0,0,w,h)}
+// (a page that is not in front gets no animation frames)
+const soon=f=>{let d=0;const g=()=>{if(!d){d=1;f()}};requestAnimationFrame(g);setTimeout(g,120)};
+const seen=new Set(),dirty=new Set();let asked=false;
+function again(s){dirty.add(s);if(!asked){asked=true;soon(()=>{asked=false;let n=0;for(const s of dirty){dirty.delete(s);if(seen.has(s.cv)||s.always){draw(s.cv,s.mesh(),s.yaw,s.pitch);if(++n>14)break}}if(dirty.size)again([...dirty][0])})}}
+const views=new WeakMap(),look=new IntersectionObserver(es=>{for(const e of es){if(e.isIntersecting){seen.add(e.target);again(views.get(e.target))}else seen.delete(e.target)}},{rootMargin:'300px'});
+const size=new ResizeObserver(es=>{for(const e of es)again(views.get(e.target))});
+function view(cv,get,twin){const s={cv,mesh:get,yaw:.62,pitch:.36};views.set(cv,s);look.observe(cv);size.observe(cv);let at=null;
+  const turn=(x,y)=>{for(const o of[s,...(s.twins||[])]){o.yaw-=x;o.pitch=Math.max(-.5,Math.min(1.45,o.pitch+y));again(o)}};
+  cv.onpointerdown=e=>{at=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+  cv.onpointermove=e=>{if(!at)return;turn((e.clientX-at[0])*.011,(e.clientY-at[1])*.009);at=[e.clientX,e.clientY]};
+  cv.onpointerup=cv.onpointercancel=()=>at=null;
+  cv.onkeydown=e=>{const k={ArrowLeft:[.2,0],ArrowRight:[-.2,0],ArrowUp:[0,.12],ArrowDown:[0,-.12]}[e.key];if(k){e.preventDefault();turn(...k)}};return s}
+// ---- the catalogue
+// a verdict from before the prop was redrawn is answered: it is shown as what was said, and the prop is open again
+const done=p=>{const s=said[p.id];return !!(p.again&&s&&s.at&&s.at<p.again)},cur=p=>done(p)?{}:said[p.id]||{};
+const tag=p=>p.was?'Redone':p.fresh?'New':p.kin?'Another kind':p.weak?'Weak':'';
+function card(p){const a=document.createElement('article');a.id='p-'+p.id;
+  a.innerHTML=`<div class="stage"><canvas tabindex="0" role="img" aria-label="${esc(p.name)}, drag or use the arrow keys to turn it"></canvas>${tag(p)?`<span class="tag ${p.weak&&!p.was?'weak':''}">${tag(p)}</span>`:''}<button class="big" type="button">Larger</button>${p.was?'<button class="was" type="button" aria-pressed="false">Show before</button>':''}</div>
+  <div class="about"><h3>${esc(p.name)}</h3><p>${esc(p.place)}</p><p>${p.cm[0]} × ${p.cm[1]} × ${p.cm[2]} cm, ${p.tris.toLocaleString()} triangles${p.was?` (${p.wasTris.toLocaleString()} before)`:''}</p>${p.why?`<p class="why">${esc(p.why)}</p>`:''}
+  <p class="you" hidden></p>
+  <div class="pick"><button class="keep" type="button" aria-pressed="false">Keep</button><button class="redo" type="button" aria-pressed="false">Redo</button></div>
+  <textarea id="n-${p.id}" aria-label="What is wrong with the ${esc(p.name)}" placeholder="What is wrong, or what it should be" hidden></textarea></div>`;
+  let old=false;const q=s=>a.querySelector(s),s=view(q('canvas'),()=>old?p.was:p.mesh);
+  if(p.was)q('.was').onclick=e=>{old=!old;e.target.setAttribute('aria-pressed',old);e.target.textContent=old?'Showing before':'Show before';again(s)};
+  q('.big').onclick=()=>large(p);
+  q('.keep').onclick=()=>judge(p,{v:cur(p).v==='keep'?'':'keep'});q('.redo').onclick=()=>judge(p,{v:cur(p).v==='redo'?'':'redo'});
+  let t;q('textarea').oninput=e=>{clearTimeout(t);const n=e.target.value;t=setTimeout(()=>judge(p,{note:n}),700)};
+  p.el=a;return a}
+function mark(p){const s=cur(p),y=p.el.querySelector('.you'),t0=p.el.querySelector('.tag');y.hidden=!done(p);if(done(p)){y.textContent='Redone since you marked it'+(said[p.id].note?': "'+said[p.id].note.trim()+'"':'');t0.textContent='Redone since your note'}else if(t0)t0.textContent=tag(p);
+  p.el.querySelector('.keep').setAttribute('aria-pressed',s.v==='keep');p.el.querySelector('.redo').setAttribute('aria-pressed',s.v==='redo');
+  const t=p.el.querySelector('textarea');t.hidden=s.v!=='redo'&&!s.note;if(document.activeElement!==t)t.value=s.note||''}
+function sum(){const n=f=>all.filter(f).length,v=k=>n(p=>cur(p).v===k);
+  $('sum').innerHTML=[[all.length,'props'],[n(p=>p.was),'redone'],[n(p=>p.fresh),'new'],[n(p=>p.weak&&!p.was),'weak, not redone yet'],[v('keep'),'kept by you'],[v('redo'),'to redo'],[n(done),'redone since your note']].map(([a,b])=>`<span><b>${a}</b>${b}</span>`).join('')}
+let line=Promise.resolve();
+function judge(p,x){said[p.id]={...cur(p),...x,at:new Date().toISOString()};mark(p);sum();const d={v:said[p.id].v||'',note:said[p.id].note||'',name:p.name,at:said[p.id].at};
+  try{localStorage.setItem('props',JSON.stringify(said))}catch{}
+  if(!db){$('say').textContent='Kept in this browser only. Use "Copy the redo list" to hand it over.';return}
+  line=line.then(()=>db.doc('verdicts/'+p.id).set(d)).then(()=>$('say').textContent='Saved: '+p.name,e=>$('say').textContent='Not saved: '+(e?.message||e))}
+function sift(){const f=$('find').value.trim().toLowerCase(),g=$('group').value,w=$('show').value;let n=0;
+  for(const s of document.querySelectorAll('section')){let any=0;for(const p of by[s.dataset.g]){const v=cur(p).v||'';
+    const ok=(!g||p.group===g)&&(!f||(p.name+' '+p.place+' '+p.group).toLowerCase().includes(f))&&(!w||w==='again'&&done(p)||w==='changed'&&(p.was||p.fresh||p.kin)||w==='weak'&&p.weak&&!p.was||w==='open'&&!v||w===v);p.el.hidden=!ok;any+=ok}
+    s.hidden=!any;n+=any}
+  $('say').textContent=n===all.length?`${n} props`:`${n} of ${all.length} props`}
+function large(p){const l=p.was?[['Before',p.was],['Now',p.mesh]]:[['',p.mesh]];$('dn').textContent=p.name;$('pair').innerHTML=l.map(([n])=>`<div class="stage"><canvas tabindex="0" role="img" aria-label="${esc(p.name+' '+n)}"></canvas>${n?`<span class="tag">${n}</span>`:''}</div>`).join('');
+  const v=[...$('pair').querySelectorAll('canvas')].map((c,i)=>view(c,()=>l[i][1]));v.forEach(s=>{s.always=true;s.twins=v.filter(o=>o!==s)});$('dlg').showModal();v.forEach(again)}
+$('shut').onclick=()=>$('dlg').close();$('dlg').onclick=e=>{if(e.target===$('dlg'))$('dlg').close()};
+for(const i of['find','group','show'])$(i).addEventListener('input',sift);
+$('copy').onclick=async()=>{const t=all.filter(p=>cur(p).v==='redo').map(p=>`${p.id}: ${said[p.id].note||'redo'}`).join('\n');try{await navigator.clipboard.writeText(t||'nothing marked redo');$('say').textContent='Copied'}catch{$('say').textContent='The browser did not allow copying'}};
+(async()=>{
+  try{const r=await fetch('props.json');if(!r.ok)throw r.status;all=await r.json()}catch(e){$('say').textContent='The props did not load ('+e+'). Reload the page to try again.';return}
+  for(const p of all)(by[p.group]??=[]).push(p);
+  $('group').insertAdjacentHTML('beforeend',Object.keys(by).map(g=>`<option>${esc(g)}</option>`).join(''));
+  for(const g in by){const s=document.createElement('section');s.dataset.g=g;s.innerHTML=`<h2>${esc(g)}<small>${by[g].length}</small></h2><div class="grid"></div>`;s.lastChild.append(...by[g].map(card));$('main').append(s)}
+  if(!gl)$('say').textContent='This browser has no WebGL, so the shapes cannot be drawn.';
+  try{said=JSON.parse(localStorage.getItem('props')||'{}')}catch{}
+  all.forEach(mark);sum();if(gl)sift();
+  db=window.claude?.use?await claude.use('db'):null;
+  if(db)db.collection('verdicts').onSnapshot(s=>{for(const d of s.docs){const v=d.data();if(v)said[d.id]={v:v.v,note:v.note,at:v.at}}all.forEach(mark);sum();ready=true},e=>$('say').textContent='Could not read what was saved: '+(e?.message||e));
+})();
+}
+</script></body></html>

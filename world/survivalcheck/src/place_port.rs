@@ -33,7 +33,8 @@ pub fn port(c: &mut Check, g: &mut Game, q: &Quay) {
                 far = far.max(p.batch.positions.len());
             }
         }
-        c.line(near > 500 && near <= 4000 && far > 100 && far <= 1500, &format!("port: {} vertices in its dearest chunk near, {} from afar", near, far));
+        // (4,000 until its cargo was redrawn as closed solids, docs/design/props.md: 6,421 then)
+        c.line(near > 500 && near <= 7000 && far > 100 && far <= 1500, &format!("port: {} vertices in its dearest chunk near, {} from afar", near, far));
     }
     let way: [(f64, f64); 8] = [(-2300.0, 0.0), (-700.0, 0.0), (250.0, 0.0), (250.0, -1200.0), (250.0, -60.0), (250.0, 620.0), (250.0, 1625.0), (3350.0, 1625.0)];
     let mut scratch = Vec::new();
