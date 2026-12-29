@@ -1654,8 +1654,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if !settings::full("FANG_FLOW", false) {
         game.world.set_flow(false); // the rivers without rapids and falls, as in a tape from before them
     }
-    // FANG_LARGE_TOWNS=1: one or two of the island's towns are large (docs/design/cities.md), a trial: the island is another one with it
-    game.world.large = env_on("FANG_LARGE_TOWNS");
+    // one or two of the island's towns are large (docs/design/cities.md); FANG_LARGE_TOWNS=0: none, as in a tape from before them. The island is another one without
+    game.world.large = settings::full("FANG_LARGE_TOWNS", false);
     if settings::full("FANG_ROADS", false) && !env_off("FANG_RIVERS") {
         game.set_roads(true);
     } else if rivers {

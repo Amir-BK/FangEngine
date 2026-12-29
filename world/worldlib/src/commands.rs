@@ -259,6 +259,9 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
         }
         add(&mut out, "wardrobe", "the nearest wardrobe");
         if let Some(net) = game.world.cache.laid(&game.world.seed) {
+            if game.world.seed.larges > 0 {
+                add(&mut out, "city", "the nearest large town");
+            }
             for l in named(net).iter() {
                 add(&mut out, l.word, l.name);
             }

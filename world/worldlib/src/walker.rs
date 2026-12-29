@@ -145,6 +145,7 @@ pub fn dress(world: &mut World) {
     world.set_relief(true);
     world.set_island(island::DEFAULT_RADIUS);
     world.set_sea(true);
+    world.large = true;
     world.set_roads(true);
     world.set_houses(true);
 }
