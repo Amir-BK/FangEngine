@@ -1530,9 +1530,18 @@ impl Once {
             r.inputs.push(("wood", 1.0));
         } else {
             let g = ground(&game.world, at.0, at.1);
-            r.inputs.push(("road", g.0));
-            r.inputs.push(("sand", g.1));
-            r.inputs.push(("mud", g.2));
+            let snow = game.skies.as_ref().map_or(0.0, |s| s.cover as f32);
+            if snow > 0.05 {
+                let keep = 1.0 - 0.85 * snow;
+                r.inputs.push(("road", g.0 * keep));
+                r.inputs.push(("sand", g.1 * keep));
+                r.inputs.push(("mud", g.2 * keep));
+                r.inputs.push(("snow", snow));
+            } else {
+                r.inputs.push(("road", g.0));
+                r.inputs.push(("sand", g.1));
+                r.inputs.push(("mud", g.2));
+            }
         }
     }
 }

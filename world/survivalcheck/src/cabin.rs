@@ -958,6 +958,76 @@ fn keeping(c: &mut Check, x: f64, y: f64) {
     c.line(h.world.blocks.list.is_empty() && h.world.blocks.plans.is_empty(), "a line that makes no sense puts nothing there");
 }
 
+// The door barred from inside, and its man dead or the game closed: whoever begins again begins outside, and gets in.
+fn unlocked(c: &mut Check, x: f64, y: f64) {
+    let stage = |g: &Game| framing::stage_of(door(g).kind);
+    let mut told = String::new();
+    let (mut kept, mut lived, mut same, mut entered) = (0, 0, true, 0);
+    let mut words = String::new();
+    for worn in [1.0, 15.0 / 22.0] {
+        let mut g = start();
+        let _ = hut(&mut g, x, y, 2, HUNG, 2);
+        if let Some(i) = g.world.blocks.list.iter().position(|b| framing::kind_of(b.kind) == DOORWAY) {
+            g.world.blocks.list[i].left = worn;
+        }
+        let before = door(&g);
+        put(&mut g, x + 20.0, y, 1.0, 0.0);
+        calm(&mut g, KEY_B, 0, 0.0, 1);
+        calm(&mut g, 0, 0, 0.0, 150);
+        let barred = stage(&g) == BARRED;
+        let whole = counts(&g);
+        let text = g.kept();
+        // closed and begun again
+        let mut h = start();
+        let _ = h.take_kept(&text);
+        kept += (barred && stage(&h) == HUNG && !door(&h).open()) as u32;
+        // (the bars mend nothing, however often this goes on)
+        let near = |b: Built| (b.left - before.left).abs() < 0.05 && b.left <= before.left + 1.0e-9;
+        same = same && near(door(&h)) && h.world.blocks.list.len() == g.world.blocks.list.len();
+        let again = h.kept();
+        let mut k = start();
+        let _ = k.take_kept(&again);
+        same = same && k.kept() == again;
+        // the next life
+        survival_mut(&mut g).bag.clear();
+        survival_mut(&mut g).dead = true;
+        calm(&mut g, KEY_RESTART, 0, 0.0, 1);
+        calm(&mut g, 0, 0, 0.0, 60);
+        lived += (!survival(&g).dead && stage(&g) == HUNG && !door(&g).open()) as u32;
+        same = same && near(door(&g)) && counts(&g)[1] == whole[1];
+        told.push_str(&format!(" {:.2} {:.2} {:.2}", before.left, door(&h).left, door(&g).left));
+        for g in [&mut g, &mut h] {
+            put(g, x + 100.0, y, -1.0, 0.0);
+            calm(g, 0, 0, 0.0, 10);
+            words = survival(g).use_prompt().unwrap_or_default();
+            calm(g, KEY_E, 0, 0.0, 1);
+            calm(g, 0, 0, 0.0, 30);
+            calm(g, KEY_UP, 0, 0.0, 60);
+            entered += (door(g).open() && g.ch.x < x + 45.0) as u32;
+        }
+    }
+    c.line(kept == 2 && lived == 2, &format!("a door barred from inside is shut, but not barred, when the game is begun again ({} of 2) and in the next life ({} of 2)", kept, lived));
+    c.line(same, &format!("it is as worn as it was, and nothing else changed (of its strength:{})", told));
+    c.line(entered == 4 && words == "Open door", &format!("and one opens it from outside and walks in ({} of 4, \"{}\")", entered, words));
+    // with nobody in it a door without bars is no worse off: they leave it be
+    let mut g = start();
+    let _ = hut(&mut g, x, y, 2, HUNG, 0);
+    put(&mut g, x + 900.0, y, 1.0, 0.0);
+    for n in 0..8 {
+        let (fx, fy) = (x + 170.0 * cos((n as f32) * 0.785) as f64, y + 170.0 * sin((n as f32) * 0.785) as f64);
+        let z = g.world.footing(fx, fy);
+        survival_mut(&mut g).foes.spawn(foe::WALKER, fx, fy, z, 0.0, if n % 2 == 0 { Mind::Idle } else { Mind::Hunt }, true);
+    }
+    let stood = g.world.blocks.list.clone();
+    for _n in 0..3600 {
+        let s = survival_mut(&mut g);
+        s.needs = Needs::new();
+        frame(&mut g, &input(0, 0));
+    }
+    let hurt = g.world.blocks.list.iter().zip(stood.iter()).filter(|(a, b)| a.left != b.left || a.kind != b.kind).count();
+    c.line(g.world.blocks.list.len() == stood.len() && hurt == 0 && !door(&g).open(), &format!("eight walkers round it for a minute, and its man outside, strike none of it ({} pieces)", hurt));
+}
+
 // One piece alone on the field: a wall of planks, or what `kind` and `stage` say, its long way at the angle `turn`.
 fn alone(g: &mut Game, kind: u8, stage: u8, x: f64, y: f64, turn: f32) -> Built {
     g.world.blocks.clear();
@@ -1123,6 +1193,7 @@ pub fn run(c: &mut Check) {
     muddle(c, x, y);
     ground(c);
     keeping(c, x, y);
+    unlocked(c, x, y);
     blasts(c, &mut g, x, y);
     burns(c, x, y);
     flown_into(c, x, y);

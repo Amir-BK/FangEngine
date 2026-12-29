@@ -1895,7 +1895,9 @@ impl Game {
             }
         } else if driving {
             // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
+            let offline_snow = if self.led.is_none() { self.skies.as_ref().map_or(0.0, |k| k.cover) } else { 0.0 };
             if let Some(c) = self.cars.as_mut() {
+                c.snow = offline_snow;
                 c.step(&mut self.world, self.flight.as_ref(), &hands, self.mouse_sens);
             }
             let mut speed = 0.0;

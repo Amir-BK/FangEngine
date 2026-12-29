@@ -1,8 +1,8 @@
 // weather_scene.glsl - a surface of the scenery in the rain and under the snow (weather.glsl has the air and the ground far away). Included by
 // look.frag when it is compiled with LK_TIME, after the materials' names and seen().
 
-// A streak of rain and a flake: only worldvk's weather.rs makes them. All numbers below LIT are taken, so these are two that no surface can have, the
-// branching trees' crowns (30 and 31) inside a house (64 more).
+// A streak of rain, a flake, and the close 3D displaced snow blanket. All numbers below LIT are taken, so these use free slots inside INDOOR.
+const int SNOWPACK = 92;
 const int RAINDROP = 94;
 const int SNOWFLAKE = 95;
 
@@ -63,8 +63,204 @@ float wx_puddle(vec2 p, float pixel, float wet, float soaked) {
     return a - mix(0.80, soaked, smoothstep(0.05, 1.0, wet));
 }
 
+// Anisotropic wind-sculpted snow ripples (sastrugi) stretched along the prevailing wind direction.
+float wx_sastrugi(vec2 p, vec2 wind_dir, float pixel) {
+    float show = seen(0.35, pixel);
+    if (show <= 0.0) {
+        return 0.0;
+    }
+    vec2 perp = vec2(-wind_dir.y, wind_dir.x);
+    vec2 q = vec2(dot(p, wind_dir) * 0.35, dot(p, perp) * 1.45);
+    float a = lk_noise(q + vec2(19.0, 41.0), 1.0) - 0.5;
+    float b = lk_noise(q * 2.1 + vec2(7.0, 83.0), 2.0) - 0.5;
+    float ridge = (a * 0.68 + b * 0.32);
+    return ridge * show;
+}
+
+// Procedural anti-aliased ice-crystal diamond glints (never shimmers at distance).
+float wx_snow_sparkle(vec2 p, vec3 n, vec3 view, vec3 l, float pixel, float fresh) {
+    float show = seen(0.03, pixel) * fresh;
+    if (show <= 0.0 || l.y <= 0.02) {
+        return 0.0;
+    }
+    vec3 h = normalize(l - view);
+    float glint = 0.0;
+    // Two staggered micro-crystal grids for crisp view-dependent flashes.
+    for (int i = 0; i < 2; i++) {
+        float freq = i == 0 ? 32.0 : 64.0;
+        ivec2 m = ivec2(int(4096.0 * freq) - 1);
+        ivec2 cell = ivec2(floor(p * freq)) & m;
+        float r0 = lk_hash(cell + ivec2(17 * i, 53 * i));
+        if (r0 < 0.72) {
+            continue;
+        }
+        float r1 = lk_hash(cell + ivec2(97, 29 + 41 * i));
+        float r2 = lk_hash(cell + ivec2(193, 71 + 13 * i));
+        vec3 micro_n = normalize(n + vec3(r1 - 0.5, 0.25, r2 - 0.5) * 0.68);
+        float s = pow(max(dot(micro_n, h), 0.0), 180.0);
+        glint = max(glint, s * (0.65 + 0.35 * (i == 0 ? 1.0 : 0.7)));
+    }
+    return glint * show;
+}
+
+// View-adaptive Parallax Occlusion Mapping over the toroidal 512x512 u_snow deformation map.
+// Returns shifted world XZ and fills `out_tr` with (carved, berm, tread, drift).
+vec2 wx_snow_pom(vec2 wxz, vec3 view, float dist, float depth, vec2 wind_dir, float pixel, out vec4 out_tr) {
+    vec2 base_uv = wxz * (1.0 / 16.0);
+    vec4 raw = textureLod(u_snow, fract(base_uv), 0.0);
+    out_tr = raw;
+    float fade = 1.0 - smoothstep(8.5, 13.5, dist);
+    if (fade <= 0.01 || (raw.r + raw.g < 0.008 && depth < 0.35)) {
+        return wxz;
+    }
+    float pom_depth = (0.052 + 0.036 * depth) * fade;
+    vec2 ray = (view.xz / max(-view.y, 0.28)) * pom_depth;
+    // Clamp extreme grazing offset so tracks stay coherent at low angles.
+    float rlen = length(ray);
+    if (rlen > 0.26) {
+        ray *= 0.26 / rlen;
+    }
+    const int STEPS = 7;
+    float layer_h = 1.0 / float(STEPS);
+    vec2 step_xz = ray * layer_h;
+    vec2 cur_xz = wxz;
+    float cur_layer = 0.0;
+    float prev_diff = 0.0;
+    float h = 0.0;
+    vec4 samp = raw;
+    for (int i = 0; i < STEPS; i++) {
+        samp = textureLod(u_snow, fract(cur_xz * (1.0 / 16.0)), 0.0);
+        float sastr = wx_sastrugi(cur_xz, wind_dir, pixel) * 0.14 * depth;
+        // Surface height in 0..1 space (1 = highest berm crest, 0 = deep rut floor)
+        h = clamp(0.60 + 0.38 * samp.g - 0.88 * samp.r + sastr, 0.0, 1.0);
+        float surface_depth = 1.0 - h;
+        float diff = surface_depth - cur_layer;
+        if (diff <= 0.0) {
+            if (i > 0) {
+                float w = prev_diff / max(prev_diff - diff, 1.0e-4);
+                cur_xz -= step_xz * (1.0 - clamp(w, 0.0, 1.0));
+                samp = textureLod(u_snow, fract(cur_xz * (1.0 / 16.0)), 0.0);
+            }
+            break;
+        }
+        prev_diff = diff;
+        cur_xz += step_xz;
+        cur_layer += layer_h;
+    }
+    out_tr = samp;
+    return cur_xz;
+}
+
+// Reconstructs crisp height-gradient normal from u_snow + sastrugi ripples.
+vec3 wx_snow_normal(vec2 p, vec3 base_n, vec2 wind_dir, float depth, float pixel, float bump) {
+    const float TEX = 1.0 / 512.0;
+    vec2 uv = p * (1.0 / 16.0);
+    vec4 sl = textureLod(u_snow, fract(uv - vec2(TEX, 0.0)), 0.0);
+    vec4 sr = textureLod(u_snow, fract(uv + vec2(TEX, 0.0)), 0.0);
+    vec4 sd = textureLod(u_snow, fract(uv - vec2(0.0, TEX)), 0.0);
+    vec4 su = textureLod(u_snow, fract(uv + vec2(0.0, TEX)), 0.0);
+    float hl = sl.g * 0.72 - sl.r * 1.15 - sl.b * 0.10;
+    float hr = sr.g * 0.72 - sr.r * 1.15 - sr.b * 0.10;
+    float hd = sd.g * 0.72 - sd.r * 1.15 - sd.b * 0.10;
+    float hu = su.g * 0.72 - su.r * 1.15 - su.b * 0.10;
+    vec2 tr_grad = vec2(hr - hl, hu - hd) * (2.6 * (0.45 + 0.55 * depth));
+    float s_c = wx_sastrugi(p, wind_dir, pixel);
+    float s_x = wx_sastrugi(p + vec2(0.25, 0.0), wind_dir, pixel);
+    float s_z = wx_sastrugi(p + vec2(0.0, 0.25), wind_dir, pixel);
+    vec2 sa_grad = vec2(s_x - s_c, s_z - s_c) * (1.05 * depth);
+    vec2 grad = tr_grad + sa_grad;
+    return normalize(base_n + vec3(-grad.x + 0.10 * bump, 0.0, -grad.y + 0.08 * bump));
+}
+
+// SOTA optical snow shading shared by both the 3D displaced snowpack and terrain/road snow cover.
+// Outputs updated col, n, spec, gloss, mirror, through, shine, and fills out_wrap / out_sss_tint / out_sparkle.
+void wx_snow_optical(
+    vec2 wxz,
+    vec3 gn,
+    vec3 view,
+    vec3 l,
+    float dist,
+    float pixel,
+    float lies,
+    float is_road,
+    bool allow_pom,
+    inout vec3 col,
+    inout vec3 n,
+    inout float spec,
+    inout float gloss,
+    inout float mirror,
+    inout float through,
+    inout float shine,
+    out float out_wrap,
+    out vec3 out_shadow_tint,
+    out float out_sparkle
+) {
+    out_wrap = 0.0;
+    out_shadow_tint = vec3(1.0);
+    out_sparkle = 0.0;
+    if (lies <= 0.0) {
+        return;
+    }
+    float depth = day.snow_fx.z;
+    vec2 raw_wind = day.snow_fx.xy;
+    float wlen = length(raw_wind);
+    vec2 wind_dir = wlen > 0.02 ? raw_wind / wlen : vec2(0.85, 0.53);
+
+    vec4 tr = vec4(0.0, 0.0, 0.0, 0.5);
+    vec2 p = wxz;
+    if (allow_pom && dist < 13.5) {
+        p = wx_snow_pom(wxz, view, dist, depth, wind_dir, pixel, tr);
+    } else if (dist < 16.0) {
+        tr = textureLod(u_snow, fract(wxz * (1.0 / 16.0)), 0.0);
+    }
+    float carved = clamp(tr.r, 0.0, 1.0);
+    float berm = clamp(tr.g, 0.0, 1.0);
+    float tread = clamp(tr.b, 0.0, 1.0);
+
+    // Reveal underlying wet road/soil at bottom of very deep carved tracks.
+    float reveal = smoothstep(0.68, 0.96, carved) * mix(0.62, 0.90, is_road);
+    float snow_amt = lies * (1.0 - reveal);
+
+    float bump = lk_noise(p, 2.0) - 0.5;
+    float grain = seen(0.03, pixel) * (lk_noise(p + 3.0, 64.0) - 0.5);
+    float sastr = wx_sastrugi(p, wind_dir, pixel) * depth;
+
+    // Bright cool-white fresh powder vs darker blue-grey compacted snow inside tracks.
+    vec3 fresh_col = vec3(0.86, 0.90, 0.96) * (1.0 + 0.08 * bump + 0.09 * grain + 0.18 * sastr);
+    vec3 packed_col = vec3(0.56, 0.65, 0.78) * (1.0 + 0.06 * grain - 0.16 * tread);
+    vec3 snow_col = mix(fresh_col, packed_col, clamp(carved * 0.85 + tread * 0.25, 0.0, 1.0));
+
+    // Trench cavity ambient occlusion + luminous cool-blue scatter in shadowed ruts.
+    float cav_ao = 1.0 - 0.42 * carved * (1.0 - 0.45 * berm);
+    snow_col *= cav_ao;
+    // Slight bright highlight lift on pushed-up berm crests.
+    snow_col *= 1.0 + 0.08 * berm * (1.0 - carved);
+
+    col = mix(col, snow_col, snow_amt);
+
+    vec3 sn = wx_snow_normal(p, gn, wind_dir, depth, pixel, bump);
+    n = normalize(mix(n, sn, clamp(0.88 * snow_amt + 0.45 * carved * lies, 0.0, 1.0)));
+
+    // Cold compacted sheen inside tire treads; matte powder everywhere else.
+    float rut_spec = (0.14 * tread + 0.06 * carved) * (0.4 + 0.6 * is_road);
+    mirror = mix(mirror * (1.0 - snow_amt), 0.14 * reveal * is_road, reveal);
+    spec = mix(spec * (1.0 - snow_amt), max(rut_spec, 0.22 * reveal * is_road), max(snow_amt, reveal));
+    gloss = mix(gloss, mix(26.0, 48.0, tread), snow_amt);
+    through *= 1.0 - snow_amt;
+    shine *= 1.0 - snow_amt;
+
+    // Subsurface scattering wrap + blue shadow scatter + anti-aliased crystal sparkles.
+    out_wrap = 0.38 * snow_amt;
+    out_shadow_tint = mix(vec3(1.0), vec3(0.76, 0.87, 1.12), snow_amt * (0.55 + 0.45 * carved));
+    float fresh = clamp(1.0 - 0.78 * carved, 0.0, 1.0) * snow_amt;
+    out_sparkle = wx_snow_sparkle(p, n, view, l, pixel, fresh) * (1.0 + 0.6 * berm);
+}
+
 // `gn` is the surface's own normal, without its pattern. Changes its colour, normal and shine; returns how wet it is to the eye (0 to 1).
-float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through) {
+float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, vec3 l, float dist, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through, inout float out_wrap, inout vec3 out_shadow_tint, inout float out_sparkle) {
+    out_wrap = 0.0;
+    out_shadow_tint = vec3(1.0);
+    out_sparkle = 0.0;
     float wet = day.air.x;
     float cover = day.air.y;
     bool leafy = mat == FOLIAGE || mat == LEAF || mat == CROWN || mat == FARCROWN;
@@ -120,39 +316,60 @@ float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, ino
             n = normalize(mix(n, gn, 0.5 * wet)); // the film of water levels the grain
         }
     }
-    if (cover > 0.0 && !(car && wx_driven(pos))) {
-        // ZombieGame's classes (snow-look.js SNOW_CLASSES): where on the way to full cover it begins, how steep it may be, the most there is
-        float start = hard ? 0.35 : leafy || car || other ? 0.15 : 0.0;
-        float most = mat == KERB ? 0.40 : hard ? 0.80 : mat == GRASS ? 0.35 : wall ? 0.0 : 1.0;
-        float steep = leafy ? 0.10 : car || other ? 0.35 : 0.50;
-        float a = clamp((cover - start) / (1.0 - start), 0.0, 1.0);
-        float up = leafy ? 0.65 * gn.y + 0.35 * n.y : gn.y;
+    if (cover > 0.0) {
+        // Driven car sheds snow as speed builds (day.snow_fx.w).
+        float eff_cover = (car && wx_driven(pos)) ? day.snow_fx.w : cover;
+        if (eff_cover > 0.005) {
+            // ZombieGame's classes (snow-look.js SNOW_CLASSES): where on the way to full cover it begins, how steep it may be, the most there is
+            float start = hard ? 0.35 : leafy || car || other ? 0.15 : 0.0;
+            float most = mat == KERB ? 0.45 : hard ? 0.86 : mat == GRASS ? 0.35 : wall ? 0.0 : 1.0;
+            float steep = leafy ? 0.10 : car || other ? 0.35 : 0.50;
+            float a = clamp((eff_cover - start) / (1.0 - start), 0.0, 1.0);
+            float up = leafy ? 0.65 * gn.y + 0.35 * n.y : gn.y;
 #ifdef PLANTS
-        float lies = v_shade.y * most * smoothstep(steep - 0.05, steep + 0.30, up); // (plant.vert has worked out the noises)
+            float lies = v_shade.y * most * smoothstep(steep - 0.05, steep + 0.30, up); // (plant.vert has worked out the noises)
 #else
-        float lies = wx_lying(w.xz, pixel, a) * most * smoothstep(steep - 0.05, steep + 0.30, up);
+            float lies = wx_lying(w.xz, pixel, a) * most * smoothstep(steep - 0.05, steep + 0.30, up);
 #endif
-        if (mat == STREET || mat == PAINT) {
-            // wheels keep two tracks a little clearer than the rest: broken up along the road by noise, not drawn as lines
-            lies *= 0.75 + 0.25 * lk_noise(w.xz + 9.0, 0.5);
-        }
-        if (lies > 0.0) {
-            if (mat == PAINT) {
-                col = mix(col, vec3(0.055, 0.058, 0.065), smoothstep(0.1, 0.7, lies)); // the lines go under with the road
+            if (mat == STREET || mat == PAINT) {
+                // wheels keep two tracks a little clearer than the rest: broken up along the road by noise, not drawn as lines
+                lies *= 0.78 + 0.22 * lk_noise(w.xz + 9.0, 0.5);
             }
+            if (lies > 0.0) {
+                if (mat == PAINT) {
+                    col = mix(col, vec3(0.055, 0.058, 0.065), smoothstep(0.1, 0.7, lies)); // the lines go under with the road
+                }
 #ifdef PLANTS
-            float bump = v_shade.z;
-            const float grain = 0.0;
+                float bump = v_shade.z;
+                const float grain = 0.0;
+                col = mix(col, WX_SNOW * (1.0 + 0.10 * bump + 0.10 * grain), lies);
+                n = normalize(mix(n, normalize(gn + vec3(0.10 * bump, 0.0, 0.08 * bump)), 0.85 * lies));
+                mirror *= 1.0 - lies;
+                spec *= 1.0 - lies;
+                through *= 1.0 - lies;
+                shine *= 1.0 - lies;
+                out_wrap = 0.32 * lies;
+                out_shadow_tint = mix(vec3(1.0), vec3(0.80, 0.89, 1.10), lies * 0.55);
 #else
-            float bump = lk_noise(w.xz, 2.0) - 0.5;
-            float grain = seen(0.03, pixel) * (lk_noise(w.xz + 3.0, 64.0) - 0.5);
+                bool is_ground_like = (soft || hard) && gn.y > 0.75 && pos.y > -0.05;
+                if (is_ground_like) {
+                    float is_rd = hard ? 1.0 : 0.0;
+                    wx_snow_optical(w.xz, gn, view, l, dist, pixel, lies, is_rd, true, col, n, spec, gloss, mirror, through, shine, out_wrap, out_shadow_tint, out_sparkle);
+                } else {
+                    float bump = lk_noise(w.xz, 2.0) - 0.5;
+                    float grain = seen(0.03, pixel) * (lk_noise(w.xz + 3.0, 64.0) - 0.5);
+                    col = mix(col, vec3(0.86, 0.90, 0.96) * (1.0 + 0.10 * bump + 0.10 * grain), lies);
+                    n = normalize(mix(n, normalize(gn + vec3(0.10 * bump, 0.0, 0.08 * bump)), 0.85 * lies));
+                    mirror *= 1.0 - lies;
+                    spec *= 1.0 - lies;
+                    through *= 1.0 - lies;
+                    shine *= 1.0 - lies;
+                    out_wrap = 0.34 * lies;
+                    out_shadow_tint = mix(vec3(1.0), vec3(0.78, 0.88, 1.10), lies * 0.5);
+                    out_sparkle = wx_snow_sparkle(w.xz, n, view, l, pixel, lies * 0.85);
+                }
 #endif
-            col = mix(col, WX_SNOW * (1.0 + 0.10 * bump + 0.10 * grain), lies);
-            n = normalize(mix(n, normalize(gn + vec3(0.10 * bump, 0.0, 0.08 * bump)), 0.85 * lies));
-            mirror *= 1.0 - lies;
-            spec *= 1.0 - lies;
-            through *= 1.0 - lies;
-            shine *= 1.0 - lies;
+            }
         }
     }
     return shine;

@@ -75,7 +75,7 @@ vec3 wx_sky(vec3 col, vec3 ray, vec3 l) {
     return wx_misted(col, ray, 1.0e5, l);
 }
 
-const vec3 WX_SNOW = vec3(0.80, 0.85, 0.92); // lying snow, linear
+const vec3 WX_SNOW = vec3(0.84, 0.89, 0.96); // lying snow, linear (cool-white powder matching wx_snow_shade)
 
 // How much snow lies on soft ground at a place, 0 to 1: patches first, then all of it. A patch too small to see is its average, so that
 // the chunks and the distant ground agree.

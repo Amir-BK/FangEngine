@@ -212,6 +212,52 @@ void main() {
         out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
         return;
     }
+    // Close 3D organic snowdrifts and track berms (worldvk's snowmesh.rs): zero stippled edge seam.
+    if (indoor && !shines && mat + INDOOR == SNOWPACK) {
+        float dist_sp = length(v_rel);
+        float is_rd = v_color.g;
+        vec3 s_col = mix(vec3(0.24, 0.22, 0.20), vec3(0.12, 0.12, 0.13), is_rd);
+        vec3 s_n = n;
+        float s_spec = 0.0;
+        float s_gloss = 24.0;
+        float s_mirror = 0.0;
+        float s_through = 0.0;
+        float s_shine = 0.0;
+        float s_wrap = 0.0;
+        vec3 s_tint = vec3(1.0);
+        float s_sparkle = 0.0;
+        float sp_a = clamp((day.air.y - is_rd * 0.35) / (1.0 - is_rd * 0.35), 0.0, 1.0);
+        float sp_lies = wx_lying(w.xz, pixel, sp_a);
+        wx_snow_optical(w.xz, n, view, l, dist_sp, pixel, sp_lies, is_rd, true, s_col, s_n, s_spec, s_gloss, s_mirror, s_through, s_shine, s_wrap, s_tint, s_sparkle);
+        float s_nl = dot(s_n, l);
+        float s_diff = clamp((s_nl + s_wrap) / (1.0 + s_wrap), 0.0, 1.0);
+        float s_cshade = lk_cloud_shade(w, l);
+        float s_sun = sun_shadow(pos, n, clamp(dot(n, l), 0.0, 1.0), 1.0) * s_cshade;
+        s_sun = nt_sun(s_sun, s_cshade, false);
+        vec3 s_light = lk_sun(l);
+        vec3 s_around = lk_ambient(s_n) * s_tint;
+        vec3 s_lit = s_col * (s_light * (s_diff * s_sun) + s_around);
+        // Subtle subsurface translucency on sunlit crests.
+        float s_rim = pow(1.0 - max(dot(s_n, -view), 0.0), 2.5) * v_color.r;
+        s_lit += s_light * vec3(0.75, 0.88, 1.0) * (0.14 * s_rim * s_sun);
+        if (s_spec > 0.0 && s_sun > 0.0) {
+            vec3 h = normalize(l - view);
+            float s_glint = s_spec * s_sun * pow(max(dot(s_n, h), 0.0), s_gloss);
+            s_lit += s_light * s_glint;
+        }
+        if (s_sparkle > 0.0 && s_sun > 0.0) {
+            s_lit += s_light * vec3(1.15, 1.22, 1.35) * (s_sparkle * s_sun * 2.2);
+        }
+        if (s_mirror > 0.0) {
+            vec3 r = reflect(view, s_n);
+            r.y = abs(r.y);
+            s_lit = mix(s_lit, lk_sky(r, l), s_mirror);
+        }
+        float s_glow;
+        s_lit = nt_surface(s_lit, s_col, v_color, s_n, pos, w, view, 0.0, 36.0, GROUND, false, false, s_glow);
+        out_color = vec4(lk_finish(lk_haze(s_lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - max(s_glow, smoothstep(0.45, 1.3, s_sparkle * s_sun * 2.0)));
+        return;
+    }
 #endif
 #if defined(LK_TIME) && !defined(ROAD) && !defined(LEAVES) && !defined(PLANTS)
     // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
@@ -783,12 +829,16 @@ void main() {
     }
 #ifdef WEATHER
     float wet = 0.0;
+    float snow_wrap = 0.0;
+    vec3 snow_shadow_tint = vec3(1.0);
+    float snow_sparkle = 0.0;
     if (!indoor && !glazed && day.air.x + day.air.y > 0.0) {
         float before = through;
-        wet = wx_surface(mat, w, pos, gn, view, pixel, col, n, spec, gloss, mirror, through);
+        wet = wx_surface(mat, w, pos, gn, view, l, length(v_rel), pixel, col, n, spec, gloss, mirror, through, snow_wrap, snow_shadow_tint, snow_sparkle);
         float keep_t = before > 0.0 ? through / before : (day.air.y > 0.0 ? 1.0 - day.air.y : 1.0);
         inner *= before > 0.0 ? through / before : 1.0; // no light comes through snow
         sheen *= keep_t;
+        wrap = max(wrap, snow_wrap);
     }
 #endif
     float nl = dot(n, l);
@@ -804,6 +854,11 @@ void main() {
     }
     vec3 light = lk_sun(l);
     vec3 around = indoor ? lk_room(n) : lk_ambient(n) * ground_ao;
+#ifdef WEATHER
+    if (!indoor && snow_wrap > 0.0) {
+        around *= snow_shadow_tint;
+    }
+#endif
 #ifdef LK_TIME
     if (indoor) {
         around *= 1.0 - 0.65 * smoothstep(5.0, 16.0, length(v_rel)) * (1.0 - day.sun.w); // (as rl_light has it for the houses it knows)
@@ -870,6 +925,12 @@ void main() {
         glint = spec * sun * pow(max(dot(n, h), 0.0), gloss);
         lit += light * glint;
     }
+#ifdef WEATHER
+    if (snow_sparkle > 0.0 && sun > 0.0) {
+        lit += light * vec3(1.15, 1.22, 1.35) * (snow_sparkle * sun * 2.2);
+        glint = max(glint, snow_sparkle * sun * 2.0);
+    }
+#endif
     // alpha below 1 glows (post_bright.frag); the sun's point on a car's coat does not
     float shine = mat >= CARPAINT && mat <= TAILLAMP ? 0.0 : smoothstep(0.35, 1.2, glint);
 #if defined(LK_TIME) && !defined(PLANTS)

@@ -910,6 +910,40 @@ fn lines(text: &str, what: &str) -> usize {
     text.lines().filter(|l| l.starts_with(what)).count()
 }
 
+// A beam behind the only door, and its man dead or the game closed: it is lifted, whole, and the door opens from outside.
+fn lifted(c: &mut Check, door: &Place) {
+    let mut good = Vec::new();
+    for metal in [1, 2] {
+        let mut g = start(HARDCORE);
+        calm(&mut g, 0, 60);
+        stand(&mut g, door.inside, door.z);
+        if let Some(at) = door_at(&g, door) {
+            g.world.set_door(at, false);
+        }
+        set(&mut g, door, BAR, metal);
+        g.world.doors.forts[0].hp -= 1.5;
+        let was = g.world.doors.forts[0];
+        let text = g.kept();
+        let mut h = start(HARDCORE);
+        let _ = h.take_kept(&text);
+        survival_mut(&mut g).dead = true;
+        calm(&mut g, KEY_RESTART, 1);
+        for g in [&mut g, &mut h] {
+            alone(g, 0, 60);
+            let now = only(g);
+            let whole = now.map_or(false, |f| !f.on && f.stage == was.stage && f.hp == was.hp && f.whole == was.whole);
+            stand(g, door.outside, door.z - 18.0);
+            let words = survival(g).use_prompt().unwrap_or_default();
+            press(g, KEY_E);
+            alone(g, 0, 40);
+            let open = door_at(g, door).map_or(false, |at| g.world.slots[at.slot].open[at.house].doors[at.n].open);
+            good.push((was.on, whole, words == "Open door", open));
+        }
+    }
+    let all = good.len() == 4 && good.iter().all(|t| t.0 && t.1 && t.2 && t.3);
+    c.line(all, &format!("a beam is lifted, and as strong as it was, in the next life and when the game is begun again, and the door opens from outside ({:?})", good));
+}
+
 fn keeping(c: &mut Check, window: &Place, door: &Place, hole: &(Place, Spot)) {
     let mut g = start(HARDCORE);
     g.world.set_rich(true);
@@ -1037,6 +1071,7 @@ pub fn run(c: &mut Check) {
     axes(c, &window);
     if let Some(h) = &hole {
         keeping(c, &window, &door, h);
+        lifted(c, &door);
     }
     switch(c, &window);
 }
