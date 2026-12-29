@@ -292,6 +292,13 @@ impl Gpu {
         if self.look.pipes[P_SHADOW] == 0 || self.in_frame {
             return;
         }
+        if rest && self.scaled() {
+            // (the plain picture has no pass that brings it up)
+            if let Err(e) = self.set_render_scale(100) {
+                eprintln!("fangvk: {}", e);
+                return;
+            }
+        }
         if !rest && !self.look.on {
             self.look.shadow_ready = false; // the maps were not kept up meanwhile (this is called every frame: only a change counts)
         }

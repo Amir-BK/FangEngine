@@ -8,6 +8,8 @@
 //   3. what glows (the scene's alpha says: the sun and its glints) at a quarter of the size, blurred twice (post_bright, post_bloom);
 //   4. the finished picture in the usual colour image (post_compose.frag: the shade, the glow, the colour grade), and over it the
 //      overlay (text.vert, text.frag), so that readback and the blit to a window are what they were.
+// With a render scale under 100 (Gpu::set_render_scale) the scene and 1 to 3 are smaller than the frame: 4 then goes into an image of that size, is
+// brought up along its edges (post_easu.frag) and sharpened (post_rcas.frag) into the colour image, and the overlay is as fine as ever.
 // Edges are smoothed by the scene's multisampling (4x unless FANG_VK_MSAA says otherwise), before any of this.
 // GpuOptions switches a part off.
 //
@@ -19,32 +21,37 @@ use crate::faces;
 
 const RIM: f32 = 0.7; // how dark the rim of hud_words is
 
-const MODS: usize = 9;
+const MODS: usize = 11;
 const M_VERT: usize = 0;
-const M_TEXT_VERT: usize = 7;
-const M_TEXT_FRAG: usize = 8;
+const M_TEXT_VERT: usize = 9;
+const M_TEXT_FRAG: usize = 10;
 
-// the pipelines; the fragment module of pipeline k (below P_TEXT) is k + 1
-const PIPES: usize = 7;
+// the pipelines; the fragment module of pipeline k (below P_SMALL) is k + 1
+const PIPES: usize = 10;
 const P_DIST: usize = 0;
 const P_AO: usize = 1;
 const P_BLUR: usize = 2;
 const P_BRIGHT: usize = 3;
 const P_BLOOM: usize = 4;
 const P_COMPOSE: usize = 5;
-const P_TEXT: usize = 6;
+const P_EASU: usize = 6;
+const P_RCAS: usize = 7;
+const P_SMALL: usize = 8; // P_COMPOSE into the smaller picture
+const P_TEXT: usize = 9;
 
 // the images, and their framebuffers
-const IMAGES: usize = 6;
-const SCENE: usize = 0; // full size, RGBA8: the scene (alpha: what does not glow)
+const IMAGES: usize = 8;
+const SCENE: usize = 0; // the scene's size ("full" here), RGBA8: the scene (alpha: what does not glow)
 const DIST: usize = 1; // full size, R32F
 const AO_A: usize = 2; // half size: the ambient occlusion, and the finished one
 const AO_B: usize = 3;
 const GLOW_A: usize = 4; // a quarter size
 const GLOW_B: usize = 5;
+const SMALL: usize = 6; // the finished picture at the scene's size, where that is not the frame's (else one pixel)
+const RAISED: usize = 7; // and at the frame's, before it is sharpened
 
 // one descriptor set for what each draw reads
-const SETS: usize = 8;
+const SETS: usize = 10;
 const S_DEPTH: usize = 0;
 const S_AO: usize = 1;
 const S_BLUR_X: usize = 2;
@@ -53,6 +60,10 @@ const S_BRIGHT: usize = 4;
 const S_BLOOM_X: usize = 5;
 const S_BLOOM_Y: usize = 6;
 const S_COMPOSE: usize = 7;
+const S_EASU: usize = 8;
+const S_RCAS: usize = 9;
+
+const SHARP: f32 = 0.87; // post_rcas.frag's: 1 is all there is (0.2 of a stop less, as AMD's own sample has it)
 
 const BINDINGS: usize = 4;
 const POST_PUSH_BYTES: u32 = 48; // cam, size, v (see the shaders)
@@ -69,6 +80,7 @@ struct TextVertex {
 
 pub struct Post {
     pub on: bool,
+    pub(super) scales: bool, // the scene has a pass of its own here, so it may be smaller than the frame
     depth_usage: u32, // IMAGE_USAGE_SAMPLED_BIT if the scene's depth can be read (else no ambient occlusion)
     ao: bool,
     bloom: bool,
@@ -172,6 +184,7 @@ impl Post {
     pub fn off() -> Post {
         Post {
             on: false,
+            scales: false,
             depth_usage: 0,
             ao: false,
             bloom: false,
@@ -229,6 +242,7 @@ impl Gpu {
                 Err(_) => false,
             },
         };
+        self.post.scales = look;
         if !look {
             return;
         }
@@ -479,15 +493,18 @@ impl Gpu {
         self.post.modules[P_BRIGHT + 1] = self.shader_module(&spv::POST_BRIGHT_FRAG)?;
         self.post.modules[P_BLOOM + 1] = self.shader_module(&spv::POST_BLOOM_FRAG)?;
         self.post.modules[P_COMPOSE + 1] = self.shader_module(&spv::POST_COMPOSE_FRAG)?;
+        self.post.modules[P_EASU + 1] = self.shader_module(&spv::POST_EASU_FRAG)?;
+        self.post.modules[P_RCAS + 1] = self.shader_module(&spv::POST_RCAS_FRAG)?;
         self.post.modules[M_TEXT_VERT] = self.shader_module(&spv::TEXT_VERT)?;
         self.post.modules[M_TEXT_FRAG] = self.shader_module(&spv::TEXT_FRAG)?;
         let m = self.post.modules;
         let v = shader_stage(SHADER_STAGE_VERTEX_BIT, m[M_VERT]);
         let f = SHADER_STAGE_FRAGMENT_BIT;
         let mut stages: [[VkPipelineShaderStageCreateInfo; 2]; PIPES] = [[v, v]; PIPES];
-        for k in 0..P_TEXT {
+        for k in 0..P_SMALL {
             stages[k][1] = shader_stage(f, m[k + 1]);
         }
+        stages[P_SMALL][1] = stages[P_COMPOSE][1];
         stages[P_TEXT] = [shader_stage(SHADER_STAGE_VERTEX_BIT, m[M_TEXT_VERT]), shader_stage(f, m[M_TEXT_FRAG])];
 
         let none = VkPipelineVertexInputStateCreateInfo {
@@ -595,6 +612,7 @@ impl Gpu {
         infos[P_AO].render_pass = self.post.pass_ao;
         infos[P_BLUR].render_pass = self.post.pass_ao;
         infos[P_COMPOSE].render_pass = self.post.pass_final;
+        infos[P_RCAS].render_pass = self.post.pass_final;
         infos[P_TEXT].render_pass = self.post.pass_final;
         infos[P_TEXT].p_vertex_input_state = &text_in;
         infos[P_TEXT].p_color_blend_state = &blend_over;
@@ -608,10 +626,11 @@ impl Gpu {
 
     // The images, framebuffers and descriptor sets of the current frame size (after the frame's own images).
     pub(super) fn create_post_targets(&mut self) -> Result<(), String> {
-        let (w, h) = (self.width, self.height);
+        let (w, h) = (self.scene_w, self.scene_h);
         let half = ((w + 1) / 2, (h + 1) / 2);
         let quarter = ((w / 4).max(1), (h / 4).max(1));
-        self.post.size = [(w, h), (w, h), half, half, quarter, quarter];
+        let (small, raised) = if self.scaled() { ((w, h), (self.width, self.height)) } else { ((1, 1), (1, 1)) };
+        self.post.size = [(w, h), (w, h), half, half, quarter, quarter, small, raised];
         for i in 0..IMAGES {
             let format = if i == DIST { FORMAT_R32_SFLOAT } else if i == AO_A || i == AO_B { self.post.ao_format } else { FORMAT_R8G8B8A8_UNORM };
             let (iw, ih) = self.post.size[i];
@@ -635,7 +654,7 @@ impl Gpu {
         self.post.scene_fb = self.post_framebuffer(pass, &scene[0..count], w, h)?;
         let views: [u64; 1] = [self.color_view];
         let pass = self.post.pass_final;
-        self.post.final_fb = self.post_framebuffer(pass, &views, w, h)?;
+        self.post.final_fb = self.post_framebuffer(pass, &views, self.width, self.height)?;
 
         let read = IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         let (near, linear) = (self.post.nearest, self.post.linear);
@@ -671,6 +690,8 @@ impl Gpu {
         self.post_bind(S_COMPOSE, 1, near, v[AO_A], read);
         self.post_bind(S_COMPOSE, 2, near, v[DIST], read);
         self.post_bind(S_COMPOSE, 3, linear, v[GLOW_A], read);
+        self.post_bind(S_EASU, 0, near, v[SMALL], read);
+        self.post_bind(S_RCAS, 0, near, v[RAISED], read);
         self.post.ao_ready = false;
         self.post.bloom_ready = false;
         Ok(())
@@ -790,7 +811,7 @@ impl Gpu {
         let viewport = VkViewport { x: 0.0, y: 0.0, width: w as f32, height: h as f32, min_depth: 0.0, max_depth: 1.0 };
         let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: w as u32, height: h as u32 } };
         let c = self.post.cam;
-        let pc: [f32; 12] = [c[0], c[1], c[2], c[3], self.width as f32, self.height as f32, self.samples as f32, self.post.lens[1], v[0], v[1], v[2], v[3]];
+        let pc: [f32; 12] = [c[0], c[1], c[2], c[3], self.scene_w as f32, self.scene_h as f32, self.samples as f32, self.post.lens[1], v[0], v[1], v[2], v[3]];
         let sets: [u64; 1] = [self.post.sets[set]];
         // SAFETY: recording inside the pass the pipeline was made for; the set holds every image its shader reads, in the layouts it
         // names; pc is POST_PUSH_BYTES long
@@ -843,7 +864,7 @@ impl Gpu {
         if bloom || !self.post.bloom_ready {
             let (qw, qh) = self.post.size[GLOW_A];
             let (tx, ty) = (1.0 / (qw as f32), 1.0 / (qh as f32));
-            let spread = ((self.height as f32) / 720.0).max(1.0);
+            let spread = ((self.scene_h as f32) / 720.0).max(1.0);
             self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [veil, 0.0, tx, ty]);
             for k in 0..2 {
                 let step = if k == 0 { spread } else { spread * 2.2 };
@@ -854,7 +875,14 @@ impl Gpu {
         }
         let flags = [if ao { 1.0 + self.post.lens[0] } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, veil];
         let (pass, fb, w, h) = (self.post.pass_final, self.post.final_fb, self.width, self.height);
-        self.post_open(pass, fb, w, h, P_COMPOSE, S_COMPOSE, flags);
+        if self.scaled() {
+            let size = [w as f32, h as f32, SHARP, 0.0];
+            self.post_step(SMALL, true, P_SMALL, S_COMPOSE, flags);
+            self.post_step(RAISED, true, P_EASU, S_EASU, size);
+            self.post_open(pass, fb, w, h, P_RCAS, S_RCAS, size);
+        } else {
+            self.post_open(pass, fb, w, h, P_COMPOSE, S_COMPOSE, flags);
+        }
         self.post_overlay();
         // SAFETY: recording, inside the final pass
         unsafe { vkCmdEndRenderPass(self.cmd) };

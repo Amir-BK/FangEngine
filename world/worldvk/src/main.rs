@@ -7,7 +7,7 @@
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
 // Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
 // at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks), and fangvk's
-// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
+// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_SCALE, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
 // manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM; with
@@ -2451,6 +2451,9 @@ fn apply_frame_size(s: &settings::Settings, gpu: &mut Gpu) {
 // Those of them that change the game or the picture: a tape that is played has them too.
 fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, screen: &mut screen::Screen) {
     gpu.set_post_options(s.ao, s.bloom, s.grade);
+    if let Err(e) = gpu.set_render_scale(s.scale) {
+        eprintln!("worldvk: render scale: {}", e);
+    }
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.choose_for_next(s.outfit); // (who is out there already stays as he is)
@@ -2498,7 +2501,7 @@ type SessionStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option
 fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, headless: bool, save_path: Option<String>) -> LauncherStep {
     let (ww, wh) = window.size();
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
-    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false), reserve_blocks: Some(0) };
+    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false), scale: None, reserve_blocks: Some(0) };
     let mut gpu = match Gpu::new_windowed_with(ww.max(64), wh.max(64), &target, true, true, opts) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan launcher", e),

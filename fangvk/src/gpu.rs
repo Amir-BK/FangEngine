@@ -61,6 +61,7 @@ const POOL_BLOCK_BYTES: u64 = 16 << 20; // a block of the mesh memory pool (a re
 const POOL_RESERVE_BLOCKS: usize = 10; // a window run gets this many blocks at the start: one made during a flight costs that frame 3 to 7 ms
 const POOL_ALIGN: u64 = 320; // LCM(64, 20): every mesh starts at a multiple of both 64 bytes and VERTEX_BYTES (20)
 const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that uploads to device-local blocks go through
+const SCALE_LEAST: i32 = 50; // set_render_scale's: with fewer pixels to go by, post_easu.frag has nothing to find edges in
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
@@ -238,18 +239,22 @@ pub struct GpuOptions {
     pub ao: Option<bool>,
     pub bloom: Option<bool>,
     pub grade: Option<bool>,
+    pub scale: Option<i32>, // see Gpu::set_render_scale
     pub reserve_blocks: Option<usize>,
 }
 
 impl GpuOptions {
     pub fn from_env() -> GpuOptions {
-        GpuOptions { look: None, clouds: None, msaa: None, ao: None, bloom: None, grade: None, reserve_blocks: None }
+        GpuOptions { look: None, clouds: None, msaa: None, ao: None, bloom: None, grade: None, scale: None, reserve_blocks: None }
     }
 }
 
 pub struct Gpu {
     width: i32,
     height: i32,
+    scene_w: i32, // what the scene is drawn at: smaller than the frame with a render scale under 100
+    scene_h: i32,
+    scale: i32,
     opts: GpuOptions,
     validating: bool,
     instance: VkInstance,
@@ -510,6 +515,9 @@ impl Gpu {
         Gpu {
             width: width,
             height: height,
+            scene_w: width,
+            scene_h: height,
+            scale: 100,
             opts: GpuOptions::from_env(),
             validating: false,
             instance: 0,
@@ -759,7 +767,7 @@ impl Gpu {
 
     // What one sees of the picture (seen_square), in pixels.
     fn seen_area(&self) -> VkRect2D {
-        let (w, h) = (self.width as i32, self.height as i32);
+        let (w, h) = (self.scene_w, self.scene_h);
         let half = if self.square > 0.0 { ((h as f32) * self.square * 0.5) as i32 + 1 } else { w.max(h) };
         let (x, y) = ((w / 2 - half).max(0), (h / 2 - half).max(0));
         VkRect2D { offset: VkOffset2D { x: x, y: y }, extent: VkExtent2D { width: (w - 2 * x) as u32, height: (h - 2 * y) as u32 } }
@@ -811,6 +819,28 @@ impl Gpu {
             self.resize_frame(w, h)?;
         }
         Ok(())
+    }
+
+    // The scene is drawn at so many hundredths of the frame's width and height (SCALE_LEAST to 100) and brought up to its size (post.rs): the frame's cost goes
+    // by its pixels. What is laid over it (hud_...) stays as fine as the frame. Without the richer look the scene is always drawn whole.
+    pub fn set_render_scale(&mut self, percent: i32) -> Result<(), String> {
+        let k = percent.max(SCALE_LEAST).min(100);
+        if self.scale != k {
+            self.scale = k;
+            if self.post.scales {
+                self.resize_frame(self.width, self.height)?;
+            }
+        }
+        Ok(())
+    }
+
+    // The size the scene is drawn at.
+    pub fn scene_size(&self) -> (i32, i32) {
+        (self.scene_w, self.scene_h)
+    }
+
+    fn scaled(&self) -> bool {
+        self.scene_w != self.width || self.scene_h != self.height
     }
 
     // Maps a window client pixel position into frame pixel coordinates, matching record_blit's aspect-fit rectangle.
@@ -1556,31 +1586,42 @@ impl Gpu {
         };
 
         self.post_prepare();
+        self.scale = match self.opts.scale {
+            Some(k) => k,
+            None => match std::env::var("FANG_VK_SCALE") {
+                Ok(v) => v.trim().parse::<i32>().unwrap_or(100),
+                Err(_) => 100,
+            },
+        }.max(SCALE_LEAST).min(100);
         self.create_frame_images()
     }
 
     // The images of the frame (colour, the multisampled colour, depth) and the readback buffer, at the current width and height.
     fn create_frame_images(&mut self) -> Result<(), String> {
         let s = self.samples;
+        let k = if self.post.scales { self.scale } else { 100 };
+        self.scene_w = ((self.width * k + 50) / 100).max(1);
+        self.scene_h = ((self.height * k + 50) / 100).max(1);
+        let (sw, sh) = (self.scene_w, self.scene_h);
         let color_usage = IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_TRANSFER_SRC_BIT;
         let (ci, cm, cv) = self.create_image(FORMAT_R8G8B8A8_UNORM, 1, color_usage, IMAGE_ASPECT_COLOR_BIT)?;
         self.color_image = ci;
         self.color_mem = cm;
         self.color_view = cv;
         if s > 1 {
-            let (mi, mm, mv) = self.create_image(FORMAT_R8G8B8A8_UNORM, s, IMAGE_USAGE_COLOR_ATTACHMENT_BIT, IMAGE_ASPECT_COLOR_BIT)?;
+            let (mi, mm, mv) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, s, IMAGE_USAGE_COLOR_ATTACHMENT_BIT, IMAGE_ASPECT_COLOR_BIT, sw, sh)?;
             self.msaa_image = mi;
             self.msaa_mem = mm;
             self.msaa_view = mv;
         }
         let aspect = if self.depth_format == FORMAT_D32_SFLOAT { IMAGE_ASPECT_DEPTH_BIT } else { IMAGE_ASPECT_DEPTH_BIT | IMAGE_ASPECT_STENCIL_BIT };
         let read_back = if self.cloud.on { IMAGE_USAGE_INPUT_ATTACHMENT_BIT } else { 0 };
-        let (di, dm, dv) = self.create_image(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | self.post.depth_usage() | read_back, aspect)?;
+        let (di, dm, dv) = self.create_image_sized(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | self.post.depth_usage() | read_back, aspect, sw, sh)?;
         self.depth_image = di;
         self.depth_mem = dm;
         self.depth_view = dv;
         if self.cloud.on {
-            let (w, h) = self.cloud.low_size(self.width, self.height);
+            let (w, h) = self.cloud.low_size(sw, sh);
             let (li, lm, lv) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
             self.cloud.low_image = li;
             self.cloud.low_mem = lm;
@@ -1771,8 +1812,8 @@ impl Gpu {
             render_pass: rp,
             attachment_count: count,
             p_attachments: views.as_ptr(),
-            width: self.width as u32,
-            height: self.height as u32,
+            width: self.scene_w as u32, // (the colour image may be larger: nothing is drawn here then, see look_rest)
+            height: self.scene_h as u32,
             layers: 1,
         };
         let mut fb: u64 = 0;
@@ -3162,7 +3203,7 @@ impl Gpu {
             self.look_bind_far();
         }
         let seen = self.seen_area();
-        let all = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        let all = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.scene_w as u32, height: self.scene_h as u32 } };
         // SAFETY: as above; the scissor is dynamic state of every pipeline, and is the whole picture again afterwards
         unsafe {
             if self.square > 0.0 {
@@ -3755,14 +3796,14 @@ impl Gpu {
             p_next: null(),
             render_pass: scene_pass,
             framebuffer: scene_target,
-            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } },
+            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.scene_w as u32, height: self.scene_h as u32 } },
             clear_value_count: 2,
             p_clear_values: clears.as_ptr(),
         };
         // SAFETY: the command buffer is recording; the clear values (colour, then depth) match the attachments
         unsafe { vkCmdBeginRenderPass(self.cmd, &rp, SUBPASS_CONTENTS_INLINE) };
-        let viewport = VkViewport { x: 0.0, y: 0.0, width: self.width as f32, height: self.height as f32, min_depth: 0.0, max_depth: 1.0 };
-        let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        let viewport = VkViewport { x: 0.0, y: 0.0, width: self.scene_w as f32, height: self.scene_h as f32, min_depth: 0.0, max_depth: 1.0 };
+        let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.scene_w as u32, height: self.scene_h as u32 } };
         // SAFETY: recording; every pipeline has viewport and scissor as dynamic state, and they hold for the rest of the pass
         unsafe {
             vkCmdSetViewport(self.cmd, 0, 1, &viewport);
@@ -4486,7 +4527,7 @@ impl Gpu {
             pc[30] = self.tree_edge[2];
         }
         if slot == 2 {
-            pc[17] = (self.height as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
+            pc[17] = (self.scene_h as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
         }
         // SAFETY: recording; pc is FRAME_PUSH_BYTES long
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };

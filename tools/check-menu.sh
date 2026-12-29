@@ -175,7 +175,7 @@ MORE=4096
 write_settings() {
   local f=$1 kv
   shift
-  printf '%s\n' '# FangEngine settings' mode=survival resolution=1280x720 fullscreen=0 vsync=1 msaa=4 sound=1 volume=80 sensitivity=100 \
+  printf '%s\n' '# FangEngine settings' mode=survival resolution=1280x720 fullscreen=0 vsync=1 msaa=4 render_scale=100 sound=1 volume=80 sensitivity=100 \
     view_distance=24 clouds=1 ao=1 bloom=1 grade=1 dash=1 debug_hud=0 time_preset=0 ballistics=mode blueprints=1 markers=mode \
     outfit_top=0 outfit_color=0 outfit_pants=0 outfit_pack=1 outfit_hat=0 outfit_hair=0 outfit_hair_color=0 outfit_skin=0 outfit_body=0 outfit_beard=0 outfit_eye_color=0 > "$f"
   for kv in "$@"; do sed -i "s/^${kv%%=*}=.*/$kv/" "$f"; done
@@ -247,7 +247,7 @@ write_settings "$D/envchange.want" $OWN volume=45
 go envchange "$(keys $ESC $VOL $LEFT $VOLSAVE)" FANG_SOUND_VOLUME=0.5 -- --window
 
 # Case 8: reset defaults, then save, writes the default of every key
-write_settings "$D/reset.txt" $OWN msaa=2 sensitivity=150
+write_settings "$D/reset.txt" $OWN msaa=2 render_scale=67 sensitivity=150
 write_settings "$D/reset.want"
 go reset "$(keys $ESC $AUDIO $UP $ENTER $UP $ENTER)" -- --window
 

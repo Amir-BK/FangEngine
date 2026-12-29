@@ -26,6 +26,7 @@ pub const RESOLUTIONS: [(i32, i32, &str); 7] = [
 ];
 
 pub const MSAA_LEVELS: [u32; 4] = [1, 2, 4, 8];
+pub const RENDER_SCALES: [i32; 5] = [100, 85, 75, 67, 50]; // hundredths of the frame's width and height the scene is drawn at
 
 pub const TIME_PRESETS: [(&str, &str); 5] = [
     ("Default", ""),
@@ -141,6 +142,7 @@ pub struct Settings {
     pub fullscreen: bool,
     pub vsync: bool,
     pub msaa: u32,
+    pub scale: i32, // Gpu::set_render_scale
     pub sound: bool,
     pub volume: i32,        // 0..=100
     pub sensitivity: i32,   // 25..=250 (percent of WINDOW_MOUSE_SENS)
@@ -286,6 +288,7 @@ impl Settings {
             fullscreen: false,
             vsync: true,
             msaa: 4,
+            scale: 100,
             sound: true,
             volume: 80,
             sensitivity: 100,
@@ -348,6 +351,7 @@ impl Settings {
             fullscreen: false,
             vsync: true,
             msaa: 4,
+            scale: 100,
             sound: env_is_one("FANG_VK_SOUND"),
             volume: 100,
             sensitivity: 100,
@@ -383,6 +387,7 @@ impl Settings {
                 s.fullscreen = loaded.fullscreen;
                 s.vsync = loaded.vsync;
                 s.msaa = loaded.msaa;
+                s.scale = loaded.scale;
                 s.volume = loaded.volume;
                 s.sensitivity = loaded.sensitivity;
                 s.dash = loaded.dash;
@@ -421,6 +426,11 @@ impl Settings {
         if let Ok(v) = std::env::var("FANG_VK_MSAA") {
             if let Ok(m) = v.trim().parse::<u32>() {
                 self.msaa = clamp_msaa(m);
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_SCALE") {
+            if let Ok(k) = v.trim().parse::<i32>() {
+                self.scale = k.max(50).min(100);
             }
         }
         if let Ok(v) = std::env::var("FANG_VK_SOUND") {
@@ -508,6 +518,10 @@ impl Settings {
             } else if key == "msaa" {
                 if let Ok(m) = val.parse::<u32>() {
                     self.msaa = clamp_msaa(m);
+                }
+            } else if key == "render_scale" {
+                if let Ok(k) = val.parse::<i32>() {
+                    self.scale = k.max(50).min(100);
                 }
             } else if key == "sound" {
                 if let Some(b) = parse_bool(val) {
@@ -652,6 +666,7 @@ impl Settings {
             format!("fullscreen={}", if self.fullscreen { 1 } else { 0 }),
             format!("vsync={}", if self.vsync { 1 } else { 0 }),
             format!("msaa={}", self.msaa),
+            format!("render_scale={}", self.scale),
             format!("sound={}", if self.sound { 1 } else { 0 }),
             format!("volume={}", self.volume),
             format!("sensitivity={}", self.sensitivity),
@@ -765,6 +780,7 @@ impl Settings {
             ao: Some(self.ao),
             bloom: Some(self.bloom),
             grade: Some(self.grade),
+            scale: Some(self.scale),
             reserve_blocks: None,
         }
     }
@@ -820,6 +836,12 @@ impl Settings {
         self.msaa = MSAA_LEVELS[next as usize];
     }
 
+    pub fn step_scale(&mut self, dir: i32) {
+        let n = RENDER_SCALES.len() as i32;
+        let at = RENDER_SCALES.iter().position(|k| *k <= self.scale).unwrap_or(0) as i32;
+        self.scale = RENDER_SCALES[(((at + dir) % n + n) % n) as usize];
+    }
+
     pub fn step_time_preset(&mut self, dir: i32) {
         let n = TIME_PRESETS.len() as i32;
         let next = (((self.time_preset as i32) + dir) % n + n) % n;
@@ -863,12 +885,13 @@ impl Settings {
 
     pub fn summary(&self) -> String {
         format!(
-            "mode={} res={} fs={} vsync={} msaa={} sound={} vol={} sens={} view={} look={} clouds={} ao={} bloom={} grade={} far={} dash={}",
+            "mode={} res={} fs={} vsync={} msaa={} scale={} sound={} vol={} sens={} view={} look={} clouds={} ao={} bloom={} grade={} far={} dash={}",
             self.mode.key(),
             self.res_label(),
             if self.fullscreen { 1 } else { 0 },
             if self.vsync { 1 } else { 0 },
             self.msaa,
+            self.scale,
             if self.sound { 1 } else { 0 },
             self.volume,
             self.sensitivity,
