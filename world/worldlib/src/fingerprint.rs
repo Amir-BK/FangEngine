@@ -110,6 +110,13 @@ fn doors(g: &Game) -> u64 {
         m.long(b.y);
         m.long(b.z);
         m.long(b.left);
+        if b.framed() {
+            m.int(b.turn as i64);
+        }
+    }
+    crate::survive_raise::mix(&g.world.blocks.plans, &mut m);
+    if let Some(s) = g.survival.as_ref() {
+        crate::survive_mend::mix(&s.raise.lost, &mut m);
     }
     // (nothing where no tree has been felled)
     for l in g.world.logs.list.iter() {
@@ -365,6 +372,15 @@ impl Game {
         }
         let mut m = Mix::new();
         self.onslaught.mix(&mut m);
+        if let Some(r) = &self.rush {
+            r.mix(&mut m);
+        }
+        if let Some(a) = &self.airlift {
+            a.mix(&mut m);
+        }
+        if let Some(w) = &self.swarm {
+            w.mix(&mut m);
+        }
         out[11] = m.get();
         out[12] = chunks(self);
         out[13] = doors(self);

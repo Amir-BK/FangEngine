@@ -770,6 +770,7 @@ pub fn run_zombies(c: &mut Check) {
     let refused = mode::find("zombie-royale").is_none() && mode::numbered(ZOMBIE_ROYALE.number).is_none() && !ZOMBIE_ROYALE.with_voxel_build(Some(true)).builds();
     c.line(refused && ZOMBIE_ROYALE.round && !ZOMBIE_ROYALE.hunts, "it is a round like the other, and a server does not offer it");
     let (mut few, mut most, mut crowded, mut late, mut long, mut open) = (usize::MAX, 0, 0, usize::MAX, 0.0f64, 0);
+    let mut closed = 0;
     let (mut bitten, mut shot, mut food) = (0, 0, 0);
     let mut told: Vec<String> = Vec::new();
     for seed in [1, 3, 5] {
@@ -796,14 +797,15 @@ pub fn run_zombies(c: &mut Check) {
                     bitten += (n.killer == 0 && round(&g).outside(p[0], p[1]).is_none()) as i32;
                 }
             }
-            // (the 100 m circle, until it begins to close)
-            if round(&g).now.stage == 3 && !round(&g).now.closing {
+            // (the 200 m circle, when it has just closed: later the last of the living shoot them, and most rounds are won before the next has closed)
+            if within == usize::MAX && round(&g).now.stage == 2 && !round(&g).now.closing {
                 let r = round(&g).placed(round(&g).now.current);
-                within = within.min(s.foes.list.iter().filter(|z| z.alive() && (z.x - r[0]).powi(2) + (z.y - r[1]).powi(2) < r[2] * r[2]).count());
+                within = s.foes.list.iter().filter(|z| z.alive() && (z.x - r[0]).powi(2) + (z.y - r[1]).powi(2) < r[2] * r[2]).count();
             }
         }
         if within != usize::MAX {
             late = late.min(within);
+            closed += 1;
         }
         long = long.max(if round(&g).winner.is_some() { round(&g).t } else { 9999.0 });
         // what the dead of the island have on them: nothing to eat
@@ -815,7 +817,7 @@ pub fn run_zombies(c: &mut Check) {
     c.line(few >= 150 && most < 700 && open == 3, &format!("they live all over the island from the start ({}, at most {} near the town)", told.join(", "), crowded));
     c.line(bitten >= 4 && shot >= 12, &format!("the bots fall to them and to each other ({} and {} in 3 rounds)", bitten, shot));
     c.line(long <= 730.0, &format!("a round still ends with a winner, at the latest after {:.0} s", long));
-    c.line(late >= 8, &format!("they follow into the last circles (at least {} within the one of 100 m)", if late == usize::MAX { 0 } else { late }));
+    c.line(closed > 0 && late >= 20, &format!("they follow into the last circles (at least {} within the one of 200 m, in the {} rounds that came so far)", if closed == 0 { 0 } else { late }, closed));
     c.line(food == 0, "nothing to eat on them");
 }
 

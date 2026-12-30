@@ -9,6 +9,7 @@ in    wood       0         0..1     The floor of a house
 in    sand       0         0..1
 in    mud        0         0..1
 in    water      0         0..1     Wading
+in    snow       0         0..1     Lying snow
 
 knob  heel       1         0..3     The thud of the heel
 knob  heel_hz    74   Hz   30..200      and how deep: heavy people are deeper
@@ -23,8 +24,8 @@ vary    = chance  low=0.88 high=1.14 seed=5
 more    = chance  low=0.7 high=1.15 seed=6
 white   = noise   seed=1
 other   = noise   seed=2
-grass   = clamp(1-road-wood-sand-mud-water, 0, 1)
-hard    = clamp(road+wood, 0, 1)
+grass   = clamp(1-road-wood-sand-mud-water-snow, 0, 1)
+hard    = clamp(road+wood, 0, 1) * (1 - 0.85*snow)
 soft    = 1 - hard
 toe_at  = (0.13 - 0.085*force)*vary
 
@@ -32,7 +33,7 @@ toe_at  = (0.13 - 0.085*force)*vary
 heel1   = envelope attack=0.001+0.005*soft decay=0.06+0.05*soft
 heel2   = envelope at=toe_at attack=0.003+0.006*soft decay=0.05+0.05*soft
 thud    = sine     hz=vary*heel_hz*(1+1.1*pow(0.001,t/0.06))
-body    = heel * thud * (heel1 + 0.4*heel2)
+body    = heel * (1 - 0.5*snow) * thud * (heel1 + 0.4*heel2)
 
 # the sole: a short tick on something hard, a dull press on something soft
 tick1   = envelope attack=0.0022 decay=0.028+0.06*soft
@@ -62,13 +63,18 @@ splash  = bandpass in=other*splash1 hz=vary*(700+2600*pow(0.001,t/0.5)) q=0.6
 drops   = grains   rate=110*water*pow(0.01,t/0.5) hz=2600 spread=0.7 length=0.01 thump=0.5 seed=8
 wets    = 0.9*mud*suck + water*(0.4*splash+0.3*drops)
 
+# snow: crisp ice-crystal crunch and muffled compression
+snow_crunch = grains   rate=480*snow*pow(0.001,t/0.22) hz=vary*3400 spread=0.55 length=0.005 seed=9
+snow_pack   = bandpass in=other*tick1 hz=vary*1150 q=0.9
+snows       = snow * (0.95*snow_crunch + 0.55*snow_pack)
+
 # a foot that is dragged
 pull    = envelope attack=0.09 hold=0.08 decay=0.3
-scrape  = bandpass in=other*pull hz=vary*(1500*hard+2100*grass+1700*sand+600*mud+800*water) q=0.8
+scrape  = bandpass in=other*pull hz=vary*(1500*hard+2100*grass+1700*sand+600*mud+800*water+1600*snow) q=0.8
 drags   = 0.5*drag*scrape
 
 strength = more*(0.1+0.75*force)
 ends    = envelope hold=0.42 decay=0.18
-whole   = level*ends*strength*(0.3*body+2.4*soles+floor+1.5*loosely+wets+0.8*drags)
+whole   = level*ends*strength*(0.3*body+2.4*soles+floor+1.5*loosely+wets+snows+0.8*drags)
 top     = lowpass  in=whole hz=5000+7000*force
 out     = highpass in=top hz=30

@@ -26,6 +26,7 @@ pub const RESOLUTIONS: [(i32, i32, &str); 7] = [
 ];
 
 pub const MSAA_LEVELS: [u32; 4] = [1, 2, 4, 8];
+pub const RENDER_SCALES: [i32; 5] = [100, 85, 75, 67, 50]; // hundredths of the frame's width and height the scene is drawn at
 
 pub const TIME_PRESETS: [(&str, &str); 5] = [
     ("Default", ""),
@@ -49,44 +50,7 @@ pub enum GameMode {
     ZombieRoyale, // the same with zombies
 }
 
-pub const MODE_COUNT: i32 = 10;
-
 impl GameMode {
-    pub fn index(&self) -> i32 {
-        match self {
-            GameMode::Survival => 0,
-            GameMode::Hardcore => 1,
-            GameMode::Airlift => 2,
-            GameMode::Flight => 3,
-            GameMode::Sandbox => 4,
-            GameMode::Onslaught => 5,
-            GameMode::Online => 6,
-            GameMode::TestMap => 7,
-            GameMode::Royale => 8,
-            GameMode::ZombieRoyale => 9,
-        }
-    }
-
-    pub fn from_index(i: i32) -> GameMode {
-        let k = ((i % MODE_COUNT) + MODE_COUNT) % MODE_COUNT;
-        match k {
-            0 => GameMode::Survival,
-            1 => GameMode::Hardcore,
-            2 => GameMode::Airlift,
-            3 => GameMode::Flight,
-            4 => GameMode::Sandbox,
-            5 => GameMode::Onslaught,
-            6 => GameMode::Online,
-            7 => GameMode::TestMap,
-            8 => GameMode::Royale,
-            _ => GameMode::ZombieRoyale,
-        }
-    }
-
-    pub fn step(&self, dir: i32) -> GameMode {
-        GameMode::from_index(self.index() + dir)
-    }
-
     pub fn name(&self) -> &'static str {
         match self {
             GameMode::Survival => mode::ARCADE.name,
@@ -106,10 +70,10 @@ impl GameMode {
         match self {
             GameMode::Survival => "Hordes, brutes, supply crates, a pack every night",
             GameMode::Hardcore => "Slow and quiet: they come for what they see and hear",
-            GameMode::Airlift => "Survival beside an aircraft with rifles and ammo",
+            GameMode::Airlift => "Fly supplies between walled colonies on little fuel",
             GameMode::Flight => "Airfield start beside the An-2 with air traffic",
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
-            GameMode::Onslaught => "Endless zombie horde instancing arena",
+            GameMode::Onslaught => "A gun, cards at every level, and a horde that breaks houses",
             GameMode::Online => "Walk the island together with other players",
             GameMode::TestMap => "A small island with every vehicle and item, no zombies",
             GameMode::Royale => "Jump over an island with 19 bots: the last one alive wins",
@@ -178,6 +142,7 @@ pub struct Settings {
     pub fullscreen: bool,
     pub vsync: bool,
     pub msaa: u32,
+    pub scale: i32, // Gpu::set_render_scale
     pub sound: bool,
     pub volume: i32,        // 0..=100
     pub sensitivity: i32,   // 25..=250 (percent of WINDOW_MOUSE_SENS)
@@ -211,7 +176,7 @@ fn env_is_one(name: &str) -> bool {
 
 // What the full game has, on unless its switch is 0. No way to play sets these: they are for checks, which look at one thing at a time, and
 // FANG_PLAIN=1 turns off all that are not set to 1: the small plain world the first pictures were made of. A tape has all of them (tape.rs).
-pub const FULL: [&str; 14] = ["FANG_ARMS", "FANG_BIKES", "FANG_CARS", "FANG_FLOW", "FANG_HOUSES", "FANG_NPCS", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_SIGHTS", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
+pub const FULL: [&str; 15] = ["FANG_ARMS", "FANG_BIKES", "FANG_CARS", "FANG_FLOW", "FANG_HOUSES", "FANG_LARGE_TOWNS", "FANG_NPCS", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_SIGHTS", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
 
 // Is this one of FULL on? `before`: what it was without its switch when they were off by default. A tape of that time does not have it.
 pub fn full(name: &str, before: bool) -> bool {
@@ -323,6 +288,7 @@ impl Settings {
             fullscreen: false,
             vsync: true,
             msaa: 4,
+            scale: 100,
             sound: true,
             volume: 80,
             sensitivity: 100,
@@ -385,6 +351,7 @@ impl Settings {
             fullscreen: false,
             vsync: true,
             msaa: 4,
+            scale: 100,
             sound: env_is_one("FANG_VK_SOUND"),
             volume: 100,
             sensitivity: 100,
@@ -420,6 +387,7 @@ impl Settings {
                 s.fullscreen = loaded.fullscreen;
                 s.vsync = loaded.vsync;
                 s.msaa = loaded.msaa;
+                s.scale = loaded.scale;
                 s.volume = loaded.volume;
                 s.sensitivity = loaded.sensitivity;
                 s.dash = loaded.dash;
@@ -458,6 +426,11 @@ impl Settings {
         if let Ok(v) = std::env::var("FANG_VK_MSAA") {
             if let Ok(m) = v.trim().parse::<u32>() {
                 self.msaa = clamp_msaa(m);
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_SCALE") {
+            if let Ok(k) = v.trim().parse::<i32>() {
+                self.scale = k.max(50).min(100);
             }
         }
         if let Ok(v) = std::env::var("FANG_VK_SOUND") {
@@ -545,6 +518,10 @@ impl Settings {
             } else if key == "msaa" {
                 if let Ok(m) = val.parse::<u32>() {
                     self.msaa = clamp_msaa(m);
+                }
+            } else if key == "render_scale" {
+                if let Ok(k) = val.parse::<i32>() {
+                    self.scale = k.max(50).min(100);
                 }
             } else if key == "sound" {
                 if let Some(b) = parse_bool(val) {
@@ -672,6 +649,11 @@ impl Settings {
                     self.outfit.beard = n;
                     self.outfit = self.outfit.clamped();
                 }
+            } else if key == "outfit_eye_color" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.eye_color = n;
+                    self.outfit = self.outfit.clamped();
+                }
             }
         }
     }
@@ -684,6 +666,7 @@ impl Settings {
             format!("fullscreen={}", if self.fullscreen { 1 } else { 0 }),
             format!("vsync={}", if self.vsync { 1 } else { 0 }),
             format!("msaa={}", self.msaa),
+            format!("render_scale={}", self.scale),
             format!("sound={}", if self.sound { 1 } else { 0 }),
             format!("volume={}", self.volume),
             format!("sensitivity={}", self.sensitivity),
@@ -716,6 +699,7 @@ impl Settings {
             format!("outfit_skin={}", self.outfit.skin),
             format!("outfit_body={}", self.outfit.body),
             format!("outfit_beard={}", self.outfit.beard),
+            format!("outfit_eye_color={}", self.outfit.eye_color),
         ]
     }
 
@@ -796,6 +780,7 @@ impl Settings {
             ao: Some(self.ao),
             bloom: Some(self.bloom),
             grade: Some(self.grade),
+            scale: Some(self.scale),
             reserve_blocks: None,
         }
     }
@@ -851,6 +836,12 @@ impl Settings {
         self.msaa = MSAA_LEVELS[next as usize];
     }
 
+    pub fn step_scale(&mut self, dir: i32) {
+        let n = RENDER_SCALES.len() as i32;
+        let at = RENDER_SCALES.iter().position(|k| *k <= self.scale).unwrap_or(0) as i32;
+        self.scale = RENDER_SCALES[(((at + dir) % n + n) % n) as usize];
+    }
+
     pub fn step_time_preset(&mut self, dir: i32) {
         let n = TIME_PRESETS.len() as i32;
         let next = (((self.time_preset as i32) + dir) % n + n) % n;
@@ -894,12 +885,13 @@ impl Settings {
 
     pub fn summary(&self) -> String {
         format!(
-            "mode={} res={} fs={} vsync={} msaa={} sound={} vol={} sens={} view={} look={} clouds={} ao={} bloom={} grade={} far={} dash={}",
+            "mode={} res={} fs={} vsync={} msaa={} scale={} sound={} vol={} sens={} view={} look={} clouds={} ao={} bloom={} grade={} far={} dash={}",
             self.mode.key(),
             self.res_label(),
             if self.fullscreen { 1 } else { 0 },
             if self.vsync { 1 } else { 0 },
             self.msaa,
+            self.scale,
             if self.sound { 1 } else { 0 },
             self.volume,
             self.sensitivity,

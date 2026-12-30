@@ -9,6 +9,7 @@ use crate::cars::{Cars, Ripe};
 use crate::crashing::{Knock, Target};
 use crate::survive::{Blow, EventKind, Survival};
 use crate::survive_harm::{By, Harmed};
+use crate::survive_npcs::PLAYER;
 use crate::world::World;
 
 const TANK: f64 = 20.0; // how high in a car its tank is
@@ -54,11 +55,15 @@ impl Survival {
                 // (it is felt once a second, not sixty times)
                 let felt = burns.floor() > (burns - dt).floor();
                 self.car_hurts(Blow::Fire, crash::SCORCHES * dt, at, false);
+                self.ignite_player(3.0);
                 if felt && !self.dead {
                     self.event(EventKind::Hurt, at.0, at.1, at.2, crash::SCORCHES);
                 }
             }
             self.car_hurts(Blow::Crash, cars.hurt, at, true);
+        }
+        for o in cars.met.iter() {
+            self.pump_struck(world, o, PLAYER);
         }
         for e in cars.dies.iter() {
             self.event(EventKind::CarDies, e.0, e.1, e.2, if e.3 { 1.0 } else { 0.0 });
@@ -89,7 +94,7 @@ impl Survival {
     }
 
     // What the car did in its step (cars.struck): the things are broken, and the walls it has broken fall. Walls last, for what hangs on
-    // them falls with them, and forts and blocks from the last to the first, so that the numbers of the others stay.
+    // them falls with them, and forts from the last to the first, so that the numbers of the others stay.
     fn crash_step(&mut self, world: &mut World, cars: &Cars) {
         self.knocked(world, &cars.struck);
     }
@@ -106,6 +111,8 @@ impl Survival {
         };
         let mut list = struck.clone();
         list.sort_by(|a, b| rank(b).cmp(&rank(a)));
+        // (a piece of a house may bring down others, so each is looked up again by where it stood)
+        let places: Vec<[f64; 3]> = world.blocks.list.iter().map(|b| [b.x, b.y, b.z]).collect();
         for k in list.iter() {
             match k.what {
                 Target::Door(d) => {
@@ -115,7 +122,10 @@ impl Survival {
                     self.harm(world, Harmed::Fort(i), k.part.min(1.0), By::Car);
                 }
                 Target::Block(i) => {
-                    self.harm(world, Harmed::Block(i), k.part, By::Car);
+                    let p = places[i];
+                    if let Some(i) = world.blocks.list.iter().position(|b| b.x == p[0] && b.y == p[1] && b.z == p[2]) {
+                        self.harm(world, Harmed::Block(i), k.part, By::Car);
+                    }
                 }
                 Target::Piece(m) => {
                     self.harm(world, Harmed::Piece(m, k.way), k.part, By::Car);

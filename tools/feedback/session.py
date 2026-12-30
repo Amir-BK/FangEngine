@@ -15,7 +15,7 @@ import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 KEPT = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "fang", "programs")
-SOURCES = ["fang", "fangvk", "fangsound", "fangsynth", "rattlib", "rattlib-vk", "world", "examples", "sounds", "tools/crates.sh", "tools/build-rattlib.sh", "tools/build-rustc.sh", "tools/build-vk-rustc.sh"]
+SOURCES = ["fang", "fangvk", "fangsound", "fangsynth", "fangecho", "rattlib", "rattlib-vk", "world", "examples", "sounds", "tools/crates.sh", "tools/build-rattlib.sh", "tools/build-rustc.sh", "tools/build-vk-rustc.sh"]
 YES, NO, CANNOT = "yes", "no", "cannot say"
 
 

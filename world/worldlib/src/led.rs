@@ -23,7 +23,8 @@ use crate::character::{wrap_angle, Character};
 use crate::convoy::{Convoy, Rolling};
 use crate::doorways::DoorName;
 use crate::felled::Thing;
-use crate::fleet::{self, Home, Ride, Way};
+use crate::cardrive::CarState;
+use crate::fleet::{self, Home, Ride, Way, CAR};
 use crate::fleetair::{self, air_of, DIVER};
 use crate::obstacle::Obstacle;
 use crate::ride::{self, BikeRide, BoatRide, CarRide, DiveRide, Flown, ASSIST, BRAKE, FLAPS};
@@ -89,6 +90,7 @@ pub enum Wish {
     // own by its home. `place` 255: the first that is free.
     Board { id: u32, home: Home, place: u8 },
     Leave, // out of it
+    Dress { id: u32 }, // field-dress a dead animal carcass
 }
 
 // What is in a garment that one looks into where it lies, as the server says: first the garment, in the hands, then its things, each in
@@ -666,6 +668,18 @@ impl Led {
         while self.since >= STEP {
             self.since -= STEP;
             self.input(world, body, &press);
+        }
+        self.over_bushes(world);
+    }
+
+    // The wild bushes that the cars about go over, one's own and the others'.
+    fn over_bushes(&mut self, world: &mut World) {
+        if let Some(Ride::Car(r)) = self.ride {
+            let of = f64::from_bits;
+            self.splinters.rolls_over(world, &CarState { speed: of(r.speed), ..CarState::at(of(r.x), of(r.y), of(r.angle)) });
+        }
+        for r in self.convoy.rolling.iter().filter(|r| r.kind == CAR) {
+            self.splinters.rolls_over(world, &CarState { speed: r.speed, ..CarState::at(r.x, r.y, r.angle) });
         }
     }
 

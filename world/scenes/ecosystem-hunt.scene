@@ -1,0 +1,25 @@
+# Ecosystem showcase 3: all six island species in a sunlit afternoon meadow before a survivor's rifle shot spooks the herd and flushes crows.
+island dead-signal km 10
+origin airfield
+time 15:20
+weather clear
+length 10
+
+person ann at -9 60 face 15 role scavenger gun rifle tough
+
+path showcase -5 50 up 2.2, 1 49 up 2.3, 6 50 up 2.4
+path stampede 7 49 up 2.6, 0 47 up 3.2, -7 48 up 3.8
+
+at 0 do animals clear
+at 0.05 do animals spawn stag {-2 65} 1
+at 0.05 do animals spawn deer {1 68} 2
+at 0.05 do animals spawn boar {6 64} 2
+at 0.05 do animals spawn fox {-1 61} 1
+at 0.05 do animals spawn rabbit {4 61} 2
+at 0.05 do animals spawn crow {1 65} 5
+at 3.2 ann aim 2 65
+at 3.7 ann fire 2 65 for 1.5
+at 4.5 do animals spawn wolf {-5 69} 2
+
+shot 0 to 4.0 on showcase look 1 65 up 0.85 lens 38 ease
+shot 4.0 to 10 on stampede look 0 65 up 1.1 lens 28 ease

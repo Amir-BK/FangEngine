@@ -259,7 +259,12 @@ fn helicopter(gpu: &mut Gpu, f: &Flight, u: f32) {
     // status & caution lamps
     let lh = 18.0 * u;
     let gap = 4.0 * u;
-    lamp(gpu, bars, foot - 124.0 * u - lh - gap, 80.0 * u, lh, u, if hs.auto_hover { "HOVER" } else { "LEVEL" }, hs.auto_hover || (!rd.on_ground && hs.lever == 0.0), GREEN);
+    // Two lamps, not one with two names: the height can be held with hover off too, and one lamp that stayed green looked like a hover
+    // that cannot be switched off.
+    let half = 0.5 * (80.0 * u - gap);
+    let holds = !rd.on_ground && if hs.auto_hover { rd.vertical_speed.abs() < 0.5 } else { hs.lever == 0.0 };
+    lamp(gpu, bars, foot - 124.0 * u - lh - gap, half, lh, u, "HOVER", hs.auto_hover, GREEN);
+    lamp(gpu, bars + half + gap, foot - 124.0 * u - lh - gap, half, lh, u, "LEVEL", holds, GREEN);
     let low_rpm_red = !rd.on_ground && rd.rpm < 300.0;
     let low_rpm_amber = rd.rpm < 312.0;
     lamp(
@@ -716,18 +721,18 @@ fn rect(gpu: &mut Gpu, x: f32, y: f32, w: f32, h: f32, color: Color, cover: f32)
     }
 }
 
-// Text centred on (cx, cy) with capitals about `cap` pixels high, on the whole pixels, without a rim (it stands on a dial).
+// Text centred on (cx, cy) with capitals about `cap` pixels high, on the whole pixels.
 fn text(gpu: &mut Gpu, cx: f32, cy: f32, cap: f32, color: Color, s: &str) {
     let scale = ((cap / 7.0 + 0.5) as i32).max(1);
-    let x = cx - 0.5 * (gpu.hud_label_width(scale, s) as f32);
+    let x = cx - 0.5 * (gpu.hud_words_width(scale, s) as f32);
     let y = cy - 3.5 * (scale as f32);
-    gpu.hud_text((x + 0.5) as i32, (y + 0.5) as i32, scale, color, s);
+    gpu.hud_words((x + 0.5) as i32, (y + 0.5) as i32, scale, color, 1.0, s);
 }
 
 // A dial's number on a plate of its own, so that the hand passing behind it does not spoil it.
 fn readout(gpu: &mut Gpu, cx: f32, cy: f32, cap: f32, s: &str) {
     let scale = ((cap / 7.0 + 0.5) as i32).max(1);
-    let w = (gpu.hud_label_width(scale, s) + 4 * scale) as f32;
+    let w = (gpu.hud_words_width(scale, s) + 4 * scale) as f32;
     let h = (11 * scale) as f32;
     rect(gpu, cx - 0.5 * w, cy - 0.5 * h, w, h, FACE, 0.85);
     text(gpu, cx, cy, cap, WHITE, s);

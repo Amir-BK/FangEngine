@@ -3,7 +3,9 @@
 // rest, and falls on when that is gone. When it goes up is flight.rs' business (wreck_to_blow), and what that does the blast's. Ours, not ZombieGame's.
 
 use fang::math::{Quat, Vec3};
+use survival::blast;
 use survival::breaking;
+use survival::building::{self, SIDE};
 use survival::plough::{self, Hull};
 use survival::timber;
 
@@ -11,7 +13,7 @@ use crate::breakwall::{self, WallHit};
 use crate::flight::{Flight, Ploughs, GU};
 use crate::housechange;
 use crate::housewalk::{to_world, Cut};
-use crate::obstacle::{Obstacle, KIND_CAR, KIND_LOG, KIND_ROCK, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAR, KIND_LOG, KIND_ROCK, KIND_TRUNK};
 use crate::roofs::{self, RoofHole};
 use crate::survive::{EventKind, Survival};
 use crate::survive_harm::{By, Harmed};
@@ -172,6 +174,27 @@ impl Survival {
                 }
             }
         }
+        // houses of one's own
+        let mut built: Vec<([f64; 3], f64)> = Vec::new();
+        for b in world.blocks.list.iter() {
+            if !b.framed() || (b.x - at[0]).abs() > REACH || (b.y - at[1]).abs() > REACH {
+                continue;
+            }
+            let half = SIDE * 0.4;
+            let (low, high) = (b.z + (b.top() - b.z) * 0.1, b.z + (b.top() - b.z) * 0.9);
+            let v = (b.half() - 2.0).max(0.0) * 0.8;
+            let mut own = [[0.0; 3]; 9];
+            for n in 0..8 {
+                let (x, y) = b.world(if n & 1 == 0 { -half } else { half }, if n & 2 == 0 { -v } else { v });
+                own[n] = frame.inside([x, y, if n & 4 == 0 { low } else { high }]);
+            }
+            own[8] = frame.inside([b.x, b.y, (low + high) * 0.5]);
+            if let Some(hull) = meets(rotor, p, &own, 0.15) {
+                let d = building::def(b.kind);
+                into_wall = into_wall || hull.wing == 0 && b.half() < half;
+                built.push(([b.x, b.y, b.z], met(&hull, blast::strength(d.stuff) * d.size, p)));
+            }
+        }
         // roofs, and what cannot be broken of houses
         let mut near: Vec<Obstacle> = Vec::new();
         world.obstacles_near(at[0], at[1], REACH, &mut near);
@@ -189,6 +212,10 @@ impl Survival {
                 let s = &world.slots[*slot].open[*house].spec;
                 breakwall::outer_stuff(s).is_some() && housechange::over(s, o.x, o.y, 0.0)
             };
+            // (what stands of a house of one's own is seen to above, whole)
+            if o.kind == KIND_BLOCK && world.blocks.list.iter().any(|b| b.framed() && b.has(o.x, o.y) && o.z0 >= b.box_of().z0 - 0.01 && o.top <= b.top() + 0.01) {
+                continue;
+            }
             if o.rooftop || (o.house && houses.iter().any(opens)) {
                 continue;
             }
@@ -255,6 +282,13 @@ impl Survival {
         if !goes.is_empty() {
             self.harm(world, Harmed::Walls(goes, way), 1.0, By::Blast);
         }
+        for (place, part) in built.iter() {
+            // (one may have come down with another)
+            if let Some(i) = world.blocks.list.iter().position(|b| b.x == place[0] && b.y == place[1] && b.z == place[2]) {
+                self.harm(world, Harmed::Block(i), *part, By::Blast);
+            }
+        }
+        world.begin_edits();
         if !things.is_empty() {
             self.harm(world, Harmed::Things(things, way), ALL, By::Blast);
         }
@@ -263,6 +297,7 @@ impl Survival {
                 self.event(EventKind::Breaks, o.x, o.y, at[2], breaking::TREE as f64);
             }
         }
+        world.flush_edits();
         if let Some((spec, z)) = roof {
             p.holed = p.went;
             if world.open_roof(&spec, RoofHole::new(&spec, nose[0], nose[1], way.0, way.1, if rotor { 70.0 } else { 120.0 }, if rotor { 45.0 } else { 62.0 })) {

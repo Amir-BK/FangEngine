@@ -17,6 +17,7 @@ use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HATCH, HEAD};
 use crate::roofs::RoofHole;
 use crate::roompaint;
 use crate::shapes::quad_pts;
+use crate::solids::Here;
 use crate::sites;
 use crate::survive_fortify::Fort;
 use crate::town::{Frame, HouseSpec};
@@ -60,6 +61,7 @@ pub struct Doors {
     pub list: Vec<DoorRecord>,
     pub wrecks: Vec<Wreck>,   // the furniture that was struck or broken (wreck.rs),
     pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs),
+    hole_by_lot: Vec<((u64, u64), usize)>, // sorted index into `holes` keyed by (lot_x.to_bits(), lot_y.to_bits())
     pub roofs: Vec<RoofHole>, // the holes in their roofs (roofs.rs),
     pub forts: Vec<Fort>,     // what the houses are made fast with (survive_fortify.rs)
     pub burnt: Vec<Burnt>,    // and what of them has burnt,
@@ -68,14 +70,61 @@ pub struct Doors {
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() }
+        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), hole_by_lot: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() }
+    }
+
+    // Rebuilds the sorted lot index to match `self.holes`.
+    pub fn rebuild_hole_index(&mut self) {
+        self.hole_by_lot.clear();
+        self.hole_by_lot.reserve(self.holes.len());
+        for (i, h) in self.holes.iter().enumerate() {
+            self.hole_by_lot.push(((h.lot_x.to_bits(), h.lot_y.to_bits()), i));
+        }
+        self.hole_by_lot.sort_unstable();
+    }
+
+    // Appends a wall hole and inserts its lot key into the sorted index.
+    pub fn push_hole(&mut self, h: WallHole) -> usize {
+        let idx = self.holes.len();
+        let entry = ((h.lot_x.to_bits(), h.lot_y.to_bits()), idx);
+        self.holes.push(h);
+        let pos = self.hole_by_lot.partition_point(|e| *e < entry);
+        self.hole_by_lot.insert(pos, entry);
+        idx
+    }
+
+    // Retains matching wall holes and rebuilds the sorted lot index once.
+    pub fn retain_holes<F: FnMut(&WallHole) -> bool>(&mut self, f: F) {
+        let before = self.holes.len();
+        self.holes.retain(f);
+        if self.holes.len() != before {
+            self.rebuild_hole_index();
+        }
+    }
+
+    pub fn clear_holes(&mut self) {
+        self.holes.clear();
+        self.hole_by_lot.clear();
+    }
+
+    pub fn set_holes(&mut self, holes: Vec<WallHole>) {
+        self.holes = holes;
+        self.rebuild_hole_index();
+    }
+
+    // Returns sorted index slice of `((lot_x_bits, lot_y_bits), hole_idx)` for `(lot_x, lot_y)`.
+    pub fn holes_for(&self, lot_x: f64, lot_y: f64) -> &[((u64, u64), usize)] {
+        let key = (lot_x.to_bits(), lot_y.to_bits());
+        let lo = self.hole_by_lot.partition_point(|e| e.0 < key);
+        let hi = self.hole_by_lot[lo..].partition_point(|e| e.0 == key) + lo;
+        &self.hole_by_lot[lo..hi]
     }
 
     // Every house as it was made.
     pub fn clear(&mut self) {
         self.list.clear();
         self.wrecks.clear();
-        self.holes.clear();
+        self.clear_holes();
         self.roofs.clear();
         self.forts.clear();
         self.burnt.clear();
@@ -86,7 +135,7 @@ impl Doors {
     pub fn forget(&mut self, lot_x: f64, lot_y: f64) {
         self.list.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.wrecks.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
-        self.holes.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+        self.retain_holes(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.roofs.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.forts.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.burnt.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
@@ -329,7 +378,20 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
         leaf.cuboid(b, (len * 0.16, len * 0.24), (-half, half), (z.1 - 11.0, z.1), mats, wood);
         return;
     }
-    leaf.cuboid(b, (0.0, len), (-half, half), z, mats, wood);
+    let boarded = pal.rich && h.spec.civic == sites::SHED;
+    leaf.cuboid(b, (0.0, len), (if boarded { 1.2 - half } else { -half }, half), z, mats, wood);
+    if boarded {
+        // planks on the outside, where its closed twin has them
+        let o = leaf.point(0.0, 1.2 - half, 0.0);
+        let q = Here { origin: o, u: leaf.point(1.0, 1.2 - half, 0.0) - o, w: leaf.point(0.0, 0.2 - half, 0.0) - o, up: leaf.point(0.0, 1.2 - half, 1.0) - o };
+        crate::oldshed::planks(b, pal, &q, len, z.0, z.1, wood.scaled(1.2), crate::oldshed::key(h.spec.lcx, h.spec.lcy));
+        let bars = ((d.hp - full) / survival::door::BARS * 3.0).ceil().max(0.0) as usize;
+        for k in 0..bars.min(3) {
+            let low = z.0 + 12.0 + 17.0 * (k as f64);
+            leaf.cuboid(b, (-3.0, len + 3.0), (-half - 2.4, half + 2.0), (low, low + 7.0), mats, plank);
+        }
+        return;
+    }
     if painted {
         // two panels; in some houses the upper one is frosted glass
         let (lo, hi) = ((5.0, len - 9.0), (z.0 + 38.0, z.1 - 6.0));

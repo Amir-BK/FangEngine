@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.netcheck.crate.given use
     saves-first_of-given, saves-impl-Dice-bags-given, saves-impl-Dice-bytes-given, saves-impl-Dice-kept-given, saves-impl-Dice-marks-given, saves-impl-Dice-old-given,
     saves-impl-Dice-people-given, saves-impl-Dice-pocketed-given, saves-impl-Dice-pockets-given, saves-impl-Dice-save-given, saves-impl-Dice-whole-given,
-    wires-impl-Dice-bytes-given, wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pieces-given, wires-impl-Dice-zombies-given,
+    wires-impl-Dice-beasts-given, wires-impl-Dice-bytes-given, wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pieces-given, wires-impl-Dice-zombies-given,
     wires-impl-Dice-rolls-given, wires-impl-Dice-seats-given, saves-impl-Dice-fleet-given
 from Rattle.netcheck.specs use all_of, bagged_short, folk_short, holder_short, house_short, placed_short, vehicle_short
 
@@ -47,6 +47,9 @@ saves-first_of = record { loop-e = λ now. length now.v ≤ 250 }
 
 abbrev pub wires-impl-Dice-zombies {𝓁} : wires-impl-Dice-zombies-given {𝓁, _}
 wires-impl-Dice-zombies = record { more = λ now. length now.v ≤ now.n }
+
+abbrev pub wires-impl-Dice-beasts {𝓁} : wires-impl-Dice-beasts-given {𝓁, _}
+wires-impl-Dice-beasts = record { more = λ now. length now.v ≤ now.n }
 
 abbrev pub saves-impl-Dice-marks {𝓁} : saves-impl-Dice-marks-given {𝓁, _}
 saves-impl-Dice-marks = record { more = λ now. length now.v ≤ now.n }

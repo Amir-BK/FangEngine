@@ -10,7 +10,7 @@ use worldgen::organic_rng::{js_cos, js_sin};
 use crate::angles::wrap64;
 use crate::bikes;
 use crate::boatmodel::{self, hull, at_rest, Moving, FERRY, ROW};
-use crate::boats::{self, Boat, BoatState, BoatView, Boats, Driven, Pose, Seated};
+use crate::boats::{self, Boat, BoatState, BoatView, Boats, Driven, Grasp, Pose, Seated};
 use crate::cars::Cars;
 use crate::convoy::{Convoy, Rolling};
 use crate::fleet::{Standing, BOAT, STANDS};
@@ -127,7 +127,7 @@ pub fn aboard(a: &Afloat, place: u8) -> Aboard {
     }
     let (x, y, z) = (at[0] as f32, at[2] as f32, at[1] as f32);
     let hand = |side: f32| Vec3::new((x + 9.0) * 0.01, (y + 3.0) * 0.01, (z + 6.0 * side) * 0.01);
-    Aboard::Sits(Seated { clip: rigdata::CLIP_SIT, x: a.x, y: a.y, angle: a.angle, pose: a.pose, seat: Vec3::new(x * 0.01, y * 0.01, z * 0.01), floor: hull(a.kind).floor * 0.01, aft: turn > QUARTER, left: hand(-1.0), right: hand(1.0), lean: 0.05 })
+    Aboard::Sits(Seated { clip: rigdata::CLIP_SIT, x: a.x, y: a.y, angle: a.angle, pose: a.pose, seat: Vec3::new(x * 0.01, y * 0.01, z * 0.01), floor: hull(a.kind).floor * 0.01, aft: turn > QUARTER, left: hand(-1.0), right: hand(1.0), hold: Grasp::Lap, lean: 0.05 })
 }
 
 impl Boats {

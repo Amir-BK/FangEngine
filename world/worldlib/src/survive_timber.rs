@@ -588,7 +588,7 @@ impl Survival {
                 for i in 0..world.blocks.list.len() {
                     let b = &world.blocks.list[i];
                     let (u, v) = b.local(p[0], p[1]);
-                    if b.has(p[0], p[1]) && (lower - b.height(u, v)).abs() < best {
+                    if b.bears_at(p[0], p[1], EVERY) && (lower - b.height(u, v)).abs() < best {
                         best = (lower - b.height(u, v)).abs();
                         held = Some(i);
                     }
@@ -694,7 +694,7 @@ impl Survival {
                 break;
             }
             let (cut, window) = columns[c][r];
-            let had = world.doors.holes.iter().find(|w| w.lot_x == lot.0 && w.lot_y == lot.1 && breakwall::same(&w.cut, &cut)).map_or(1.0, |w| w.left);
+            let had = world.doors.holes_for(lot.0, lot.1).iter().find(|&&(_k, idx)| breakwall::same(&world.doors.holes[idx].cut, &cut)).map_or(1.0, |&(_k, idx)| world.doors.holes[idx].left);
             if had <= 0.0 {
                 continue;
             }
@@ -809,9 +809,10 @@ impl Survival {
 
         // and what the player built and set up there
         let there = |x: f64, y: f64, z: f64| z > floor - 30.0 && z < eaves + 60.0 && inside(x, y);
-        for i in (0..world.blocks.list.len()).rev() {
-            let b = world.blocks.list[i];
-            if there(b.x, b.y, b.z) {
+        let built: Vec<[f64; 3]> = world.blocks.list.iter().rev().map(|b| [b.x, b.y, b.z]).filter(|p| there(p[0], p[1], p[2])).collect();
+        for p in built {
+            // (one may have come down with another)
+            if let Some(i) = world.blocks.list.iter().position(|b| b.x == p[0] && b.y == p[1] && b.z == p[2]) {
                 let _ = self.harm(world, Harmed::Block(i), timber::WRECKS, By::Tree);
             }
         }

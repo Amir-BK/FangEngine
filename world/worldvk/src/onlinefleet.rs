@@ -4,11 +4,10 @@
 // own (main.rs).
 
 use fang::camera::Camera;
-use fang::color::Color;
 use fang::math::{tan, Mat4, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, Vertex, VERTEX_BYTES};
-use worldlib::boats::{Pose, Seated};
+use worldlib::boats::{Grasp, Pose, Seated};
 use worldlib::carbody;
 use worldlib::cars::CAR_RADIUS;
 use worldlib::company::Fellow;
@@ -21,6 +20,7 @@ use worldlib::game::Game;
 use worldlib::rigdata;
 
 use crate::cardraw;
+use crate::ink::WHITE;
 
 const FAR_CAR: f32 = 20.0; // renderer units of 3 m: the far mesh beyond 60 m,
 const FAR_BIKE: f32 = 10.0; // a bicycle's beyond 30
@@ -35,7 +35,6 @@ const OVER_HELICOPTER: f64 = 100.0; // and the helicopter
 const OVER_BOAT: f64 = 110.0; // and from the water to those over a boat
 const OVER_FERRY: f64 = 260.0; // and over the ferry's wheelhouse
 const NAMED: f32 = 340.0; // renderer units: as far as other players are named
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const SEEN_INSIDE: f64 = 3000.0; // game units (90 m): farther off nothing is made out through a car's glass
 
 fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {
@@ -66,25 +65,26 @@ pub fn figure_in(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3])> 
         None => return None,
     };
     let (dx, dy) = (at[0] - game.cam.x, at[1] - game.cam.y);
-    if (look as usize) >= carbody::LOOKS || dx * dx + dy * dy > SEEN_INSIDE * SEEN_INSIDE {
+    if dx * dx + dy * dy > SEEN_INSIDE * SEEN_INSIDE {
         return None;
     }
-    let s = match carbody::seat_at(look, place) {
-        Some(s) => s,
-        None => return None,
-    };
+    seat_in_car(at, angle, pitch, roll, look, place).map(|s| (s, at))
+}
+
+// Who sits at `place` of a car that is drawn there. None: that body has no such seat.
+pub fn seat_in_car(at: [f64; 3], angle: f64, pitch: f64, roll: f64, look: u8, place: u8) -> Option<Seated> {
+    if (look as usize) >= carbody::LOOKS {
+        return None;
+    }
+    let s = carbody::seat_at(look, place)?;
     let (x, y, z) = (s[0], s[1], s[2]);
     // (the car's x, y, z are the renderer's x, z, y) the driver's hands on the wheel's rim, another's in his lap
-    let hand = |side: f32| {
-        if place == 0 {
-            Vec3::new((x + 16.5) * 0.01, 0.36, (y + 7.0 * side) * 0.01)
-        } else {
-            Vec3::new((x + 9.0) * 0.01, (z + 3.0) * 0.01, (y + 6.0 * side) * 0.01)
-        }
-    };
+    let wheel = carbody::wheel_held(look);
+    let held = |i: usize| Vec3::new(wheel[i][0], wheel[i][2], wheel[i][1]);
+    let lap = |side: f32| Vec3::new((x + 9.0) * 0.01, (z + 3.0) * 0.01, (y + 6.0 * side) * 0.01);
+    let (left, right, hold) = if place == 0 { (held(2) * 0.01, held(3) * 0.01, Grasp::Wheel { hub: held(0) * 0.01, ahead: held(1) }) } else { (lap(-1.0), lap(1.0), Grasp::Lap) };
     let clip = if place == 0 { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT };
-    let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch, roll: roll }, seat: Vec3::new(x * 0.01, z * 0.01, y * 0.01), floor: 0.13, aft: false, left: hand(-1.0), right: hand(1.0), lean: -0.15 };
-    Some((seated, at))
+    Some(Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch, roll: roll }, seat: Vec3::new(x * 0.01, z * 0.01, y * 0.01), floor: 0.13, aft: false, left: left, right: right, hold: hold, lean: -0.15 })
 }
 
 // A vehicle in use, where it is drawn: one of the others', or one's own.
@@ -241,10 +241,10 @@ impl FleetView {
             if far > 1500.0 {
                 text = format!("{}  {} m", text, (far * 0.03) as i32);
             }
-            let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_label_width(size, &text) as f32);
+            let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_words_width(size, &text) as f32);
             let y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (size as f32);
             if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
-                gpu.hud_label(x as i32, y as i32, size, WHITE, if far > 1500.0 { 0.6 } else { 0.9 }, &text);
+                gpu.hud_words(x as i32, y as i32, size, WHITE, if far > 1500.0 { 0.6 } else { 0.9 }, &text);
             }
         }
     }

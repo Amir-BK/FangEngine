@@ -20,6 +20,7 @@
 #![targets("x86_64-linux")]
 
 mod dice;
+mod fauna;
 mod fences;
 mod ground;
 mod guest;
@@ -59,7 +60,7 @@ use worldlib::standin::COUNTS;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 15;
+const PROTOCOL: u16 = 17;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -479,6 +480,13 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
                     }
                 }
             }
+            Ask::Dress { id } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].work(Work::Dress { id });
+                    }
+                }
+            }
             // nobody says hello twice
             _ => return false,
         }
@@ -544,6 +552,9 @@ fn report(guests: &mut Vec<Guest>, isle: &mut Island, step: u32) {
                 g.tell(&Tell::Now { step, answered: p.answered, waiting: p.waits(), own: own(&p.feet), others: others(&isle.players, i) });
                 let c = p.feet.chunk();
                 g.tell(&isle.horde.told(step, shifted(c[0]), shifted(c[1])));
+                if step % 2 == 0 {
+                    g.tell(&isle.fauna.told(step, shifted(c[0]), shifted(c[1])));
+                }
                 if let Some(t) = isle.rides.ride_told(p.who, step, p.answered) {
                     g.tell(&t);
                 }

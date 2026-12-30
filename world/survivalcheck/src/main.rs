@@ -15,6 +15,8 @@ mod breaking;
 mod building;
 mod craft;
 mod crash;
+mod deaddraw;
+mod city;
 mod clothes_report;
 mod collapse;
 mod keep;
@@ -26,6 +28,7 @@ mod flow;
 mod fight;
 mod fit;
 mod foes;
+mod cabin;
 mod camp;
 mod fortify;
 mod hardcore;
@@ -46,6 +49,11 @@ mod night;
 mod pads;
 mod place_park;
 mod place_port;
+mod ownsiege;
+mod gables;
+mod gear;
+mod mend;
+mod warn;
 mod place_tower;
 mod place_wreck;
 mod places;
@@ -60,11 +68,15 @@ mod ragged;
 mod rounds;
 mod ruinlook;
 mod royale;
+mod airlift;
+mod rush;
 mod sea;
 mod sight;
 mod sights;
 mod signal;
 mod thrill;
+mod storeys;
+mod swarm;
 mod timber;
 mod treesounds;
 mod housesounds;
@@ -98,6 +110,7 @@ fn main() {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
     if part("view") { view::run(&mut c); }
+    if part("deaddraw") { deaddraw::run_all(&mut c); }
     if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
@@ -130,18 +143,26 @@ fn main() {
     if part("knocks") { knocks::run(&mut c); }
     if part("collapse") { collapse::run(&mut c); }
     if part("building") { building::run(&mut c); }
+    if part("city") { city::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }
     if part("crash") { crash::run(&mut c); }
+    if part("cabin") { cabin::run(&mut c); }
+    if part("storeys") { storeys::run(&mut c); }
+    if part("gables") { gables::run(&mut c); }
+    if part("mend") { mend::run(&mut c); }
+    if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }
+    if part("ownsiege") { ownsiege::run(&mut c); }
     if part("camp") { camp::run(&mut c); }
     if part("reach") { reach::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
     if part("fit") { fit::run(&mut c); }
+    if part("gear") { gear::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
@@ -154,6 +175,9 @@ fn main() {
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }
+    if part("airlift") { airlift::run(&mut c); }
+    if part("rush") { rush::run(&mut c); }
+    if part("swarm") { swarm::run(&mut c); }
     if part("royale") { royale::run(&mut c); }
     if part("royaleidle") { royale::run_out(&mut c); }
     if part("royaleloot") { royale::run_loot(&mut c); }

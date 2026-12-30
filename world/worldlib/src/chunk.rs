@@ -44,6 +44,7 @@ pub struct Chunk {
     pub hn: [f32; 121], // mesh height of every node, game units
     pub wn: [f32; 121], // the height of the water's surface at every node: WATER_Y but for the lakes and rivers of the rolling land (World::water)
     pub falls: Vec<crate::falls::Brink>, // where that water comes down over a ledge (falls.rs)
+    pub ways: Vec<crate::statuepark_stairs::Way>, // the park's stairs in it: exact ground (statuepark_stairs.rs)
     pub rn: [f32; 121], // the mesh the roads are laid on: hn, but for a bridge (bridge.rs)
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
@@ -64,8 +65,11 @@ pub struct Chunk {
     pub air: Vec<Airfield>, // the airfields near enough to keep clear of
     pub sock: Option<[f64; 3]>, // the foot of the windsock's mast that stands in it (the richer look: the sock is drawn on it, windsock.rs)
     pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
+    pub beds: Vec<crate::beds::Bed>, // and what grows in it: fields, vegetables, flowers (beds.rs); a detailed chunk only
     pub grove: Grove,        // its branching trees, far variant included (Pal::forest only; without it the trees are in `land`)
+    pub trod: Vec<(f64, f64)>, // the low shrubs of its ground cover that are flat (brush.rs), by their places in it
     pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
+    pub signs: Vec<crate::signfall::Stood>, // its road signs, to be knocked over whole; a detailed chunk only
     pub screens: Vec<Screen>, // what the cameras keep before (screens.rs); a detailed chunk only
     // a shared world's vehicles (fleet.rs): whether `obs` has them, at its end, and the seed's own once worked out
     pub felled: Vec<(u32, Obstacle)>, // what cars have knocked down here, with its place in `obs` as it was made (felled.rs)
@@ -78,7 +82,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), ways: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), beds: Vec::new(), grove: Grove::empty(), trod: Vec::new(), lamps: Vec::new(), signs: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
     }
 }
 
@@ -166,10 +170,17 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
             }
         }
     }
-    // wet bank and lake bed
+    // wet bank and lake / river bed
     let g = ctx.depth(x, y);
     if g > -WET_BAND {
-        let c2 = wet_shore(c1, g, 60.0, LAKE_SAND, vnoise2(x / 90.0, y / 90.0, 40));
+        let bank = if !ctx.fresh.none {
+            let n = vnoise2(x / 180.0, y / 180.0, 44);
+            let cobble = [0.36 + 0.06 * n, 0.34 + 0.05 * n, 0.28 + 0.04 * n];
+            mix3(LAKE_SAND, cobble, 0.65 + 0.25 * (1.0 - n))
+        } else {
+            LAKE_SAND
+        };
+        let c2 = wet_shore(c1, g, 60.0, bank, vnoise2(x / 90.0, y / 90.0, 40));
         return pal.c(c2);
     }
     pal.c(c1)
@@ -346,6 +357,11 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         }
     }
     let mouth = if detail { crate::bunker::opening(&ctx, ox, oy) } else { None };
+    let ways = match cache.laid(seed) {
+        Some(net) if net.civic => crate::statuepark_stairs::near(net.places.park.as_ref(), ox, oy),
+        _ => Vec::new(),
+    };
+    let bare = crate::statuepark_stairs::holes(&ways, ox, oy);
     let up = Vec3::new(0.0, -1.0, 0.0);
     // water_data of the nodes under water quads, each worked out once
     let mut wet = [Color::BLACK; 121];
@@ -376,18 +392,25 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             } else if pal.rich && b.smooth_colors.len() >= 121 {
                 // the richer look draws with the vertices' own colours, so the triangles' face colours are never read
                 let c = b.smooth_colors[k];
-                b.add_tri(v00, v01, v10, c);
-                b.add_tri(v10, v01, v11, c);
+                for t in [[v00, v01, v10], [v10, v01, v11]] {
+                    if bare.is_empty() || !crate::statuepark_stairs::less_ground(&mut b, &bare, t, c) {
+                        b.add_tri(t[0], t[1], t[2], c);
+                    }
+                }
             } else {
                 // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
                 let ha = (h00 + h01 + h10) / 3.0;
                 let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
                 let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w, 0.0);
-                b.add_tri(v00, v01, v10, ca);
+                if bare.is_empty() || !crate::statuepark_stairs::less_ground(&mut b, &bare, [v00, v01, v10], ca) {
+                    b.add_tri(v00, v01, v10, ca);
+                }
                 let hb = (h10 + h01 + h11) / 3.0;
                 let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
                 let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w, 0.0);
-                b.add_tri(v10, v01, v11, cb);
+                if bare.is_empty() || !crate::statuepark_stairs::less_ground(&mut b, &bare, [v10, v01, v11], cb) {
+                    b.add_tri(v10, v01, v11, cb);
+                }
             }
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
             let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
@@ -533,7 +556,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     let ask = Ask { houses: houses, inner: ch.inner, plans: plans, doors: doors };
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, &ask, &mut ch.open);
-    crate::airbase::add(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, cx, cy, detail, &ask, &mut ch.open);
+    crate::airbase::add(&mut b, &ctx, &cache.falling, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, &mut ch.signs, cx, cy, detail, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         let face = crate::outposts::facing(cache.laid(seed).as_deref());
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy, face);
@@ -542,12 +565,15 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         if let Some(lift) = &net.lift {
             crate::skilift::add(&mut b, &mut obs, &mut ch.keep, seed, lift, pal, cx, cy);
         }
+        if let Some(power) = &net.power {
+            crate::powerline::add(&mut b, &mut obs, &mut ch.keep, &ch.hn, seed, power, pal, cx, cy, detail);
+        }
         if net.civic {
             crate::landmarks::add(&mut b, &mut obs, &mut lift, &ch.hn, &net.places, pal, cx, cy, detail);
         }
     }
     if seed.civic {
-        crate::parks::add(&mut b, &ctx, pal, &mut obs, &mut ch.keep, cx, cy, detail);
+        crate::parks::add(&mut b, &ctx, pal, &mut obs, &mut ch.keep, &mut ch.beds, cx, cy, detail);
     }
     ch.lift = lift;
     town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail, ch.inner, plans, doors, &mut ch.open, &mut ch.screens);
@@ -561,6 +587,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     let mut empty: Vec<(i32, i32)> = Vec::new();
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty, &mut ch.grove);
+    if let Some(net) = cache.laid(seed).filter(|n| n.civic) {
+        if let Some(park) = &net.places.park {
+            let hn = &ch.hn;
+            crate::statuepark_trees::add(park, pal, &ctx.edits, &|x, y| surf(hn, x, y), cx, cy, detail, &mut obs, &mut ch.grove);
+        }
+    }
     if seed.flow && !ctx.fresh.none {
         scatter::add_boulders(&mut b, &ctx, pal, &ch.hn, &ch.wn, &falls, &mut obs, cx, cy, detail);
     }
@@ -568,13 +600,17 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         // fences, lamps, gardens
         let mut moved = townprops::Moved::new();
         townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail, &ask, &mut ch.open, &mut ch.screens);
+        for i in 0..moved.beds.len() {
+            ch.beds.push(moved.beds[i]);
+        }
+        ch.signs.append(&mut moved.signs);
         for i in 0..moved.sheds.len() {
             ch.sheds += 1;
             ch.ajar += if doors.front_open(&moved.sheds[i]) { 1 } else { 0 };
         }
         if detail {
             let first = b.colors.len();
-            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy);
+            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.signs, cx, cy);
             screens::collect(&b, first, ox, oy, None, &mut ch.screens);
             let n = obs.len();
             for i in 0..moved.gone.len() {
@@ -596,5 +632,6 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     ch.land = b;
     ch.water = sea;
     ch.falls = falls;
+    ch.ways = ways;
     ch
 }

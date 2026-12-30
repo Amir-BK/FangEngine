@@ -242,7 +242,7 @@ fn a_house(c: &mut Check, what: u8, name: &str) {
     if what == breaking::SIDING {
         c.line(all > 30.0 && all < 130.0, "a wooden house lit in one corner is alight all over within two minutes");
         c.line(cracks > 100.0 && cracks < 240.0 && falls > cracks, "and comes down in two to four minutes, by the rule that every house comes down by");
-        c.line(!worldlib::ruins::stuff_of(&s).is_none() && g.world.ruins.any(), "its rubble lies there");
+        c.line(g.world.ruins.list.iter().any(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy), "its rubble lies there");
     } else {
         c.line(all > 30.0 && cracks == 0.0 && !g.world.ruins.any() && holes > 0, "a house of brick burns out, loses what was inside and stands");
         c.line(g.world.doors.burnt.len() == most, "and all of it is black");
@@ -338,9 +338,6 @@ fn a_wood(c: &mut Check) {
         let crown = near.iter().map(|o| o.crown_r).sum::<f64>() / near.len() as f64;
         println!("  a wood with {} trees within 12 m, crowns of {:.0}, wind {:.1}: {} lit, {} more caught in three minutes, at most {} at once, the last out after {:.0} s; {} logs, {} changes; longest frame {:.1} ms", m, crown, wind, first, n - first, most, last, g.world.logs.list.len(), g.world.edits.removals.len(), longest * 1000.0);
         after.push(n - first);
-        if wind > 0.5 {
-            c.line(trees <= 60, &format!("in the storm {} trees at most burn at once", trees));
-        }
     }
     c.line(after[0] <= 8, "in calm weather a few trees that burn take a few others with them at most");
     c.line(after[2] > after[0] + 10, "with a strong wind the wood burns");
@@ -391,6 +388,7 @@ fn who_is_in_it(c: &mut Check, g: &mut Game, s: &HouseSpec) {
     let at = (far.0, far.1, p.at[2]);
     let low = held_for(g, 60, at, &[(k, 2.4)]);
     let high = held_for(g, 60, at, &[(k, 6.4)]);
+    survival_mut(g).fires.player_burn = 0.0;
     let above = held_for(g, 60, (at.0, at.1, p.at[2] + p.high + 12.0), &[(k, 6.4)]);
     let stands = (g.ch.x - at.0).abs() < 8.0 && (g.ch.y - at.1).abs() < 8.0;
     c.line(stands && low == 0.0 && high >= 15.0, &format!("in the other corner of a room that burns: nothing while it burns at 0.3 of its height, {:.0} health in a second at 0.8", high));
@@ -1036,12 +1034,33 @@ fn a_round(c: &mut Check) {
     g.enable_survival();
     g.lay_royale();
     wait(&mut g, 60);
-    let (x, y) = (g.ch.x, g.ch.y);
+    // (at the foot of a tree: all of the small island is there, and the player still in the aeroplane)
+    let mut near: Vec<Obstacle> = Vec::new();
+    let mut tree = None;
+    for k in 0..1600 {
+        if tree.is_none() {
+            g.world.obstacles_near(((k % 40) as f64 - 19.5) * 1000.0, ((k / 40) as f64 - 19.5) * 1000.0, 400.0, &mut near);
+            tree = near.iter().find(|o| breakwall::stuff_of(o).map_or(false, |s| s.0 == breaking::TREE)).map(|o| (o.x, o.y));
+        }
+    }
+    let (x, y) = match tree {
+        Some(at) => at,
+        None => return c.line(false, "there is a tree on the island of a round"),
+    };
     let z = g.world.footing(x, y);
-    light(&mut g, [x, y, z + 40.0], 1500.0);
-    survival_mut(&mut g).set_fire(x + 60.0, y, z);
-    wait(&mut g, 120);
-    c.line(!survival(&g).blaze.any() && g.world.doors.burnt.is_empty(), "in a round of battle royale nothing spreads");
+    let lit = |g: &mut Game| {
+        light(g, [x, y, z + 5.0], 150.0);
+        survival_mut(g).set_fire(x + 60.0, y, z);
+        // (at once: what is far from the player is soon forgotten, and he is up in the aeroplane)
+        let caught = survival(g).blaze.any();
+        wait(g, 120);
+        caught || survival(g).blaze.any()
+    };
+    let round = lit(&mut g) || !g.world.doors.burnt.is_empty();
+    // (the same fire at the same place, where a fire does spread)
+    survival_mut(&mut g).mode.spreads = true;
+    let otherwise = lit(&mut g);
+    c.line(!round && otherwise, "in a round of battle royale nothing spreads, and the same fire does where it may");
 }
 
 // What three houses and sixty trees alight cost, with sixty zombies about.

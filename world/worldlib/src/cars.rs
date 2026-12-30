@@ -17,24 +17,26 @@ use fang::host::{Input, BUTTON_LEFT};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
+use survival::breaking;
 use survival::crash;
 use survival::timber;
 use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
 use crate::angles::wrap64;
+use crate::brush::Brush;
 use crate::carbody;
 use crate::cardents;
 use crate::cardrive::{self, car_obstacle, ground_pose_in, hits_circle, hits_obstacle, world_point, CarState, Lets, Rooms, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
-use crate::character::{eased_back, BODY_RADIUS};
+use crate::character::{eased_back, BODY_RADIUS, CHASE_LOW, SIGHT_UP};
 use crate::collide::{CHASE_MIN, CHASE_ROOM};
 use crate::crashing::{self, Burst, Knock};
 use crate::convoy::{Convoy, Rolling};
 use crate::digest::Mix;
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::fleet::{Standing, CAR};
-use crate::obstacle::KIND_LOG;
+use crate::obstacle::{KIND_FENCE, KIND_LOG, KIND_STAND};
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
 use crate::housechange::{self, Raised};
@@ -295,22 +297,15 @@ const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over wh
 const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
 const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
 
-// Something the driven car went through: its middle, its direction and length.
+// Something the driven car went through, as it stood, and what it is made of (survival::breaking).
 #[derive(Clone, Copy)]
 pub struct Smashed {
-    pub x: f64,
-    pub y: f64,
-    pub ux: f64,
-    pub uy: f64,
-    pub long: f64,
-    pub green: bool, // a hedge or a shrub
-    pub metal: bool, // a street lamp
+    pub o: Obstacle,
+    pub stuff: u8,
 }
 
-// The pieces that fly from what a car went through.
-fn smashed(o: &Obstacle, metal: bool) -> Smashed {
-    let round = !o.is_box();
-    Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: metal }
+fn smashed(o: &Obstacle) -> Smashed {
+    Smashed { o: *o, stuff: crate::breakwall::stuff_of(o).map_or(breaking::PLANKS, |s| s.0) }
 }
 
 // The tree or street lamp `o` gives way to a car of this weight and speed that goes the way (hx, hy). What a fast car meets is torn off its foot and flies
@@ -330,7 +325,7 @@ pub(crate) fn fell(world: &mut World, o: &Obstacle, car: (f64, f64), (hx, hy): (
         }
         cardrive::SMASH_KEEPS
     };
-    broken.push(smashed(o, cardrive::is_lamp(o)));
+    broken.push(smashed(o));
     Some(keeps)
 }
 
@@ -349,7 +344,7 @@ pub(crate) fn in_the_way(next: &CarState, fast: bool, near: &Vec<Obstacle>, brok
                 continue;
             }
             at.push((o.x, o.y, o.kind));
-            broken.push(smashed(&o, mesh));
+            broken.push(smashed(&o));
         }
     }
     at
@@ -405,6 +400,8 @@ pub struct Cars {
     others: Vec<Other>,
     pub smash: bool,           // fences give way (survival)
     pub smashed: Vec<Smashed>, // in this frame
+    pub brushed: Vec<Brush>,   // the wild bushes it went over in this frame,
+    pub met: Vec<Obstacle>,    // and what it ran into that no car knocks down (a petrol pump among them: survive_crash.rs)
     jolted: f64,               // of its condition the trees, lamps and logs that it met in this frame have cost it
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
     pub struck: Vec<Knock>,    // what the car ran into in this frame, for survival to carry on with (survive_crash.rs)
@@ -416,6 +413,7 @@ pub struct Cars {
     shake: f32,                // seconds the picture still shakes from it,
     shake_size: f32,           // and how much
     pub crafted: Vec<(u32, u8, f64)>, // the crafted things it can run into: number, kind, what is left (survival says, before a step)
+    pub snow: f64,                    // lying snow cover (0..1) for offline winter traction and drag; 0 in shared worlds
     rooms: Rooms,              // what stands in its way in houses with holes
     indoors: bool,             // the view is in the house with it
     meshes: Vec<SkinMesh>, // every style in every paint
@@ -672,6 +670,8 @@ impl Cars {
             edits_seen: 0,
             smash: false,
             smashed: Vec::new(),
+            brushed: Vec::new(),
+            met: Vec::new(),
             jolted: 0.0,
             stuck: 0.0,
             struck: Vec::new(),
@@ -697,6 +697,7 @@ impl Cars {
             cam_pitch: 0.0,
             unseen: 1.0,
             seen: 1.0,
+            snow: 0.0,
             scratch: Vec::new(),
         }
     }
@@ -1348,7 +1349,16 @@ impl Cars {
     // What the car would run into in this frame and can go through is knocked down, and takes some of its speed.
     fn go_through(&mut self, world: &mut World, car: &mut CarState, style: u8, throttle: f64, dt: f32) {
         self.smashed.clear();
+        self.brushed.clear();
         self.jolted = 0.0;
+        if self.smash {
+            // (they cost it a little speed, and nothing of its condition)
+            let ahead = world_point(car, car.speed * (dt as f64), 0.0);
+            self.brushed = world.car_flattens(&CarState { x: ahead.0, y: ahead.1, ..*car });
+            for b in self.brushed.iter() {
+                car.speed *= b.keeps();
+            }
+        }
         let push = self.stuck > PUSHES;
         if !self.smash || (car.speed.abs() < cardrive::SMASH_FROM && !push) {
             return;
@@ -1371,7 +1381,17 @@ impl Cars {
         }
         let at = in_the_way(&next, push || car.speed.abs() > cardrive::LAMP_FROM, &self.scratch, &mut self.smashed, &mut trees);
         if !at.is_empty() {
+            let back = if car.speed.abs() > 1.0 { car.speed < 0.0 } else { throttle < 0.0 };
+            let on = if back { -1.0 } else { 1.0 };
+            for t in self.smashed.iter() {
+                world.thrown(&t.o, cos(car.angle as f32) as f64 * on, sin(car.angle as f32) as f64 * on);
+            }
             if world.break_things(&at) {
+                // (steel is felt, planks and leaves are not)
+                if car.speed.abs() > cardrive::SMASH_FROM && self.smashed.iter().any(|t| cardrive::is_mesh(&t.o) || cardrive::is_sign(&t.o)) {
+                    self.shake = SHAKES;
+                    self.shake_size = ((car.speed.abs() / 900.0) as f32).max(0.3).min(0.7);
+                }
                 for _k in 0..at.len() {
                     car.speed *= cardrive::SMASH_KEEPS;
                 }
@@ -1440,6 +1460,14 @@ impl Cars {
                         // (met broadside it bends at neither end)
                         let along = (front.0 - c.state.x) * ux + (front.1 - c.state.y) * uy;
                         hit.push((c.state.x, c.state.y, c.style, if along.abs() > AT_ITS_END { along.signum() } else { 0.0 }));
+                    }
+                }
+            }
+            if v >= crash::FROM {
+                world.obstacles_near(on.0, on.1, 160.0, &mut self.scratch);
+                for o in self.scratch.iter() {
+                    if (o.kind == KIND_STAND || o.kind == KIND_FENCE) && !o.prop && hits_obstacle(&probe, o) {
+                        self.met.push(*o);
                     }
                 }
             }
@@ -1725,6 +1753,7 @@ impl Cars {
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
         self.struck.clear();
+        self.met.clear();
         self.hurt = 0.0;
         self.shake = (self.shake - dt).max(0.0);
         // with its engine dead the pedals only brake; a harmed one has less of its engine
@@ -1748,7 +1777,24 @@ impl Cars {
             // the walls that gave way are in what is solid until the house is made again: it waits where it is for this step
             d.state.speed = speed;
         } else {
-            d.state = if self.rooms.lots.is_empty() && power == 1.0 {
+            let winter = if !self.shared && self.snow > 0.1 {
+                let on_road = world.footing(before.x, before.y) > world.surface(before.x, before.y) + 0.05;
+                let sn = self.snow.min(1.0);
+                let offroad_sn = if on_road { sn * 0.45 } else { sn };
+                let mut spec = cardrive::vehicle_spec(d.style);
+                spec.max_speed *= 1.0 - 0.14 * offroad_sn;
+                spec.accel *= 1.0 - 0.18 * sn;
+                spec.brake *= 1.0 - 0.30 * sn;
+                spec.high_speed_grip = (spec.high_speed_grip + 0.22 * sn).min(0.75);
+                spec.steer_out *= 1.0 - 0.20 * sn;
+                Some(spec)
+            } else {
+                None
+            };
+            d.state = if let Some(spec) = winter {
+                let rooms_opt = if self.rooms.lots.is_empty() { None } else { Some(&self.rooms) };
+                cardrive::drive_in_spec(&before, spec, throttle, steer, input.fire(), dt, world, plane, rooms_opt, power, &mut self.scratch)
+            } else if self.rooms.lots.is_empty() && power == 1.0 {
                 cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch)
             } else {
                 cardrive::drive_in(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &self.rooms, power, &mut self.scratch)
@@ -1781,6 +1827,11 @@ impl Cars {
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
         d.train.step(rules_of(d.style), d.state.speed as f32, cardrive::vehicle_spec(d.style).max_speed as f32, pedal as f32, steer as f32, dt);
+        if !self.shared && self.snow > 0.1 {
+            let speed_share = (d.state.speed.abs() / 300.0).min(1.0) as f32;
+            let turn_or_brake = (steer.abs() as f32 * 0.45 + if d.braking { 0.55 } else { 0.0 }).min(1.0);
+            d.train.skid = d.train.skid.max(speed_share * turn_or_brake * self.snow as f32 * 0.65);
+        }
         // the wheels turn with the distance covered along the car's heading
         let h = world_point(&d.state, 1.0, 0.0);
         let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);
@@ -1932,7 +1983,7 @@ impl Cars {
         }
         if dx != 0 || dy != 0 {
             self.look_yaw = wrap(self.look_yaw - (dx as f32) * mouse_sens);
-            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, 0.4);
+            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, SIGHT_UP - CAM_PITCH);
             self.idle = 0.0;
         } else {
             self.idle += dt;
@@ -1951,9 +2002,10 @@ impl Cars {
             self.freed = dx == 0 && dy == 0 && (self.look_yaw != 0.0 || self.look_pitch != 0.0);
         }
         self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
-        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
-        let back = CAM_BACK * (cos(self.cam_pitch) as f64);
-        let want = [(sin(self.cam_yaw) as f64) * back, (cos(self.cam_yaw) as f64) * back, -CAM_BACK * (sin(self.cam_pitch) as f64)];
+        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, SIGHT_UP);
+        let low = self.cam_pitch.min(CHASE_LOW);
+        let back = CAM_BACK * (cos(low) as f64);
+        let want = [(sin(self.cam_yaw) as f64) * back, (cos(self.cam_yaw) as f64) * back, -CAM_BACK * (sin(low) as f64)];
         let k = (8.0 * dt).min(1.0) as f64;
         for i in 0..3 {
             self.off[i] += (want[i] - self.off[i]) * k;

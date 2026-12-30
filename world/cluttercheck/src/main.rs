@@ -49,6 +49,13 @@ const STEP: f64 = 4.0;
 const BODY: f64 = 11.0; // half a walker's width, when it picks its way through
 const ROLLS: u32 = 5; // loot laid so often
 
+// Houses with nothing broken in them.
+fn unharmed(worked: bool) -> Doors {
+    let mut doors = Doors::none();
+    doors.worked = worked;
+    doors
+}
+
 fn meet(b: &Block, o: &Block, give: f64) -> bool {
     b.a0 < o.a1 - give && o.a0 < b.a1 - give && b.f0 < o.f1 - give && o.f0 < b.f1 - give && b.z0 < o.z1 - give && o.z0 < b.z1 - give
 }
@@ -230,7 +237,7 @@ fn look(ctx: &Ctx, seed: &Seed, pal: &Pal, shelves: &Shelves, s: &Sample, worked
     while !slot.ready() {
         slot.furnish_next(seed, &spec);
     }
-    let doors = Doors { worked: worked, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() };
+    let doors = unharmed(worked);
     let mut h = HouseWalk::new(ctx, &spec, &slot.plan, spec.base, true, &doors);
     h.add_pieces(&slot.pieces);
     worldlib::samples::fit(&mut h);
@@ -366,16 +373,21 @@ fn look(ctx: &Ctx, seed: &Seed, pal: &Pal, shelves: &Shelves, s: &Sample, worked
             // no two faces of different colour in one plane, and none in that of a wall or the floor
             let all: Vec<(usize, ([[f64; 3]; 3], [f64; 3]))> = it.faces.iter().enumerate().flat_map(|(n, q)| tris(q).into_iter().map(move |x| (n, x))).collect();
             let mut worst = 0.0f64;
+            let mut pair = [[0u8; 3]; 2];
             for i in 0..all.len() {
                 for j in i + 1..all.len() {
                     let (p, q) = (it.faces[all[i].0].col, it.faces[all[j].0].col);
                     if all[i].0 != all[j].0 && (p.r != q.r || p.g != q.g || p.b != q.b) {
-                        worst = worst.max(shared(&all[i].1, &all[j].1, 0.1));
+                        let area = shared(&all[i].1, &all[j].1, 0.1);
+                        if area > worst {
+                            worst = area;
+                            pair = [[p.r, p.g, p.b], [q.r, q.g, q.b]];
+                        }
                     }
                 }
             }
             if worst > 0.05 {
-                fault(t, FLICKER, Some(it), format!("{:.2} square units", worst));
+                fault(t, FLICKER, Some(it), format!("{:.2} square units, colours {:?} and {:?}", worst, pair[0], pair[1]));
             }
             for q in it.faces.iter() {
                 for w in h.walls.iter().filter(|w| w.floor == k) {
@@ -478,9 +490,9 @@ fn changes(ctx: &Ctx, pal: &Pal, s: &Sample, slot: &PlanSlot, doors: &Doors, h: 
         let (t0, t1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
         broken.push(Cut { floor: 0, door: false, front: false, along_i: w.along_i, lo: lo, hi: hi, t0: t0, t1: t1, z0: h.floor_z(0), z1: h.floor_z(0) + 40.0, side: -1 });
     }
-    let mut after = Doors { worked: doors.worked, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() };
+    let mut after = unharmed(doors.worked);
     for c in broken.iter() {
-        after.holes.push(WallHole { lot_x: s.spec.lcx, lot_y: s.spec.lcy, cut: *c, left: 0.0 });
+        let _ = after.push_hole(WallHole { lot_x: s.spec.lcx, lot_y: s.spec.lcy, cut: *c, left: 0.0 });
     }
     let mut g = HouseWalk::new(ctx, &s.spec, &slot.plan, s.spec.base, true, &after);
     g.add_pieces(&slot.pieces);

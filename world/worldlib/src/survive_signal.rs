@@ -94,14 +94,13 @@ pub struct Signal {
     serial: u32,          // messages sent
     pub heard: u32,       // and how many of the tower's own were listened to
     told: bool,           // what full power means has been said
-    pub note_found: bool, // the hall's note (survive_notes.rs)
     pub stood: u32,       // pulses of this night that fell due at full power with the player there, one after the other up to the last
     pub dawn: bool,       // a night was lived through in this step
 }
 
 impl Signal {
     pub fn new() -> Signal {
-        Signal { full: false, radio: false, station: None, source: SILENT, quality: 0.0, in_hall: false, at_switch: false, t: 0.0, sending: false, answering: false, answer: None, text: String::new(), chars: 0, got: 0, listened: false, serial: 0, heard: 0, told: false, note_found: false, stood: 0, dawn: false }
+        Signal { full: false, radio: false, station: None, source: SILENT, quality: 0.0, in_hall: false, at_switch: false, t: 0.0, sending: false, answering: false, answer: None, text: String::new(), chars: 0, got: 0, listened: false, serial: 0, heard: 0, told: false, stood: 0, dawn: false }
     }
 
     // Is the tower at full power? (Its lamp stays lit then.)
@@ -140,7 +139,7 @@ impl Signal {
 
     // For Game::fingerprint, once anybody has had to do with it (tapes from before stay as they were).
     pub(crate) fn mix(&self, m: &mut Mix) {
-        if !(self.full || self.radio || self.heard > 0 || self.stood > 0 || self.answer.is_some() || self.note_found) {
+        if !(self.full || self.radio || self.heard > 0 || self.stood > 0 || self.answer.is_some()) {
             return;
         }
         m.flag(self.full);

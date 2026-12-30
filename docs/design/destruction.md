@@ -148,9 +148,17 @@ Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y
 - **A log in the way**, thinner than what a car can fell, is sent off too. A thicker one stops the car as before.
 - **One condition for a car.** A bat, a hatchet, a round, a wall and a tree all take from the same one, and so all of them make it smoke and slow. Before, blows by hand had a count of their own. Whoever strikes or shoots a car sees what is left of it, and who drives a harmed one has it as a bar.
 - **Smoke stays where it was let out.** The picture keeps the last seconds of a smoking car's way (`Trail` in `worldvk/src/daylight.rs`). Before, the whole plume was placed by the car's speed of the moment, and swung about when it braked or steered. At speed it is thinner, and thinner still near the eye, or it would hide the car from its driver.
-- **An airfield's fence** gives way too, a length at a time (`MESH` in `survival/src/breaking.rs`, `carbox::is_mesh`): to a car from the speed that fells a lamp, to a hatchet in 7 to 8 blows, not to fists or knives. The length lies bent on the ground, and whoever likes walks, drives or taxis over it, zombies too. The gate's blocks,
+- **An airfield's fence** gives way too, a length at a time (`MESH` in `survival/src/breaking.rs`, `carbox::is_mesh`): to a car from the speed that fells a lamp, to a hatchet in 7 to 8 blows, not to fists or knives. It swings down about its foot the way it was pushed (`World::thrown`; the radius of its removal keeps the side) and lies there in folds, its barbed wire sprung loose (`airbase::Laid`),
+  while the lengths beside it lean into the gap; whoever likes walks, drives or taxis over it, zombies too. The gate's blocks,
   the bridges' rails and the port's fences stay as they are.
-- Not so: signs, bins, hydrants, letter boxes and benches still burst into pieces.
+- **A hedge or a shrub** bursts into leaves, which float down, lie about for some seconds and are gone; no planks (`survive_debris.rs`).
+- **A wild bush** and the young trees of a wood's floor (up to 6 m) burst into leaves too, for any car faster than 5 km/h; a slower one parts them. It costs the car up to 8 % of its speed each and nothing of its condition. The larger saplings fall over as well. A blast flattens those within its reach. What is flat stays so until the
+  world is left. It is no edit, for a drive through a wood flattens hundreds: `World::flat` keeps the last 6,000 (`brush.rs`). On foot one walks through them as before. Together each player sees only what their own picture flattened. The bushes of the deserts are part of the ground's mesh and stay.
+- **A petrol pump** that a car runs into at 26 km/h or more breaks: petrol burns at its foot, and 2.5 s later it goes up as one that was shot does, and takes the other pump along. Who backs off at once gets away with the crash; who stays loses most of their health and nearly half of the car (`Survival::pump_struck`). Slower than that nothing happens.
+  Not in a shared world, where nothing goes up yet.
+- **Road signs** (signposts, town signs, warnings, kilometre posts, those in the streets, the airfield's at its gate) give way as other small posts do (`carbox::is_sign`) and come off whole: the chunk keeps the
+  triangles of each (`signfall.rs`), and the sign tumbles as a stiff body (`tumble.rs`) and lies there, up to ten of them, until the game is left. Nothing collides with it. A stub stays in the ground. A sign on two posts loses its plate with the first.
+- **A garden table** goes to pieces too. Bins, hydrants, letter boxes and benches burst as before. **What still stands**: utility poles, hand pumps, wells, the boards of petrol stations.
 
 ## Explosives
 
@@ -194,7 +202,7 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 - **Where they are:** 47 grenades in a hundred barracks, 10 in a hundred police stations, in every second hut of an airfield's store and one time in five a charge, on every eighth dead soldier; gas bottles 1.3 to a hundred rooms, in kitchens and the back rooms of shops. In a round of the royale about ten grenades, two charges and a gas
   bottle to a hundred rooms.
 - **In hardcore** half as many of all of it, no pipe bombs, no arc in the picture while G is held, and a burning car only burns out. (My proposal; the owner has not said yet what hardcore is to have.)
-- **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into goes up, once, burns for half a minute and stays there as a black hull.
+- **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into, or a car, goes up, once, burns for half a minute and stays there as a black hull.
 - **None in a shared world**: not on the ground, not in a crate, not on the dead.
 - **The ring shows where a thing comes to lie**, not where it first strikes: a grenade bounces and rolls some 3 m on. Thrown low along the ground it rolls up to 7.
 - `FANG_REDUCE_FLASHES=1`, the switch for gentle lightning, takes the white flash away and keeps the picture still.
@@ -285,10 +293,11 @@ It also ends when nobody has seen or heard the player for 90 s: leaving through 
 
 **As built, the course.** Arcade only (`Mode::sieges`); the phases: `survival/src/siege.rs`, what is done with them: `worldlib/src/survive_course.rs`. The console: `siege [N]` (12, at most 40), `siege end`.
 
-- **It begins** when a horde, or six or more of the night's pack at once, come for a player who is indoors. They wait on three sides, 10 to 20 m from the walls, not under a street lamp (6 m) nor near a fire (12 m), and come at once when one of them is seen from nearer than 12 m, or at a shot.
+- **It begins** when a horde, or six or more of the night's pack at once, come for a player who is indoors, in a house of one's own too (`player-building.md`, slice F4). They wait on three sides, 10 to 20 m from the walls, not under a street lamp (6 m) nor near a fire (12 m), and come at once when one of them is seen from nearer than 12 m, or at a shot.
 - **Testing:** one every 6 to 8 s. **The assault** goes for the 2 to 4 cheapest ways, and for whatever stands open. At most three assaults; from the third night one brute is with them.
 - **The screen** says the phase and how many there are: "They are gathering: 14", "Assault 1 of 3: 14 left", "Lull 37 s: 9 left".
-- **It ends** with all of them dead, at 70 % dead, at dawn, 90 s after they lost the player, or 60 s after the player has left. Whoever outlasts one gets the full breath, 25 health (50 if none got in) and a supply crate.
+- **It ends** with all of them dead, at 70 % dead, at dawn, 90 s after they lost the player, or 60 s after the player has left. Whoever outlasts one gets the full breath, 25 health (50 if none got in) and a supply crate. For 45 s after that nobody new is sent.
+- **Who beats on a door or a built wall** is drawn as far back as it takes for head and arms to stay on their side (`foe_back` in `survive_foes.rs`; the check: `survivalcheck ownsiege`).
 - **A doorway whose door was beaten down** can be closed again: hold B inside it, for wood and nails like the patch of a wall. One walker then needs 74 s and 32 blows, not 0.8 s.
 - **Nights** (32 each on nights 1, 2, 3 and 5): with a bat in a house as it was found 91 of 128 live to the morning, 68 without sieges, as the waits give time to breathe; in one made fast 109, and 113 without. A night's siege has 8 or 9 zombies.
 - **Cost:** 0.1 ms a step on average with 40 zombies, 0.3 at worst.

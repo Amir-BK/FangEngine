@@ -22,11 +22,13 @@ if [ $WORLD = 1 ]; then
   rustc --edition 2021 -O $FLAGS -A dead_code -D warnings --crate-type rlib --crate-name survival -L dependency=build --extern fang=build/libfang.rlib --extern gamerules_rs=build/libgamerules_rs.rlib -o build/libsurvival.rlib $(crate_dir survival)/src/lib.rs
   rustc --edition 2021 -O $FLAGS -A dead_code -D warnings --crate-type rlib --crate-name worldlib -L dependency=build --extern fang=build/libfang.rlib --extern worldgen=build/libworldgen.rlib --extern flightlib=build/libflightlib.rlib --extern survival=build/libsurvival.rlib -o build/libworldlib.rlib $(crate_dir worldlib)/src/lib.rs
 fi
+case " $EXAMPLES " in *" echocheck "*) rustc --edition 2021 -O $FLAGS -A dead_code -D warnings --crate-type rlib --crate-name fangecho -L dependency=build --extern fang=build/libfang.rlib -o build/libfangecho.rlib fangecho/src/lib.rs ;; esac
 # the examples do not depend on each other: up to JOBS at a time
 JOBS=${JOBS:-4}
 build_example() {
   local more=""
   ! uses_world "$1" || more="--extern worldgen=build/libworldgen.rlib --extern worldlib=build/libworldlib.rlib --extern flightlib=build/libflightlib.rlib --extern survival=build/libsurvival.rlib"
+  [ "$1" != echocheck ] || more="--extern fangecho=build/libfangecho.rlib"
   rustc --edition 2021 -O $FLAGS -D warnings -L dependency=build --extern fang=build/libfang.rlib $more -o build/$1-rustc $(crate_dir $1)/src/main.rs
 }
 PIDS=()

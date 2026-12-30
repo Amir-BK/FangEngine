@@ -35,7 +35,7 @@ use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{SEDAN, TRUCK};
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, Cut, HouseWalk, PlanSlot};
-use worldlib::obstacle::{Obstacle, KIND_TRUNK};
+use worldlib::obstacle::{Obstacle, KIND_FENCE, KIND_TRUNK};
 use worldlib::survive::EventKind;
 use worldlib::survive_craft::CraftProp;
 use worldlib::survive_loot::Ground;
@@ -1033,7 +1033,7 @@ fn costs(c: &mut Check) {
         again = ms(&mut g);
     }
     println!("      (pieces of walls the world keeps after it: {}; the step after one piece alone gives way: {:.2} ms)", pieces, again);
-    c.line(best[0].0 - quiet_frame < 8.0 && best[1].0 - quiet_frame < 1.0, "a charge between houses with 40 near takes under 8 ms, a grenade with 20 under 1 ms");
+    c.time(best[0].0 - quiet_frame < 8.0 && best[1].0 - quiet_frame < 1.0, &format!("a charge between houses with 40 near takes {:.2} ms (bound 8), a grenade with 20 {:.2} ms (bound 1)", best[0].0 - quiet_frame, best[1].0 - quiet_frame));
     // holding G: the whole way, every step
     survival_mut(&mut g).foes.list.clear();
     let _ = survival_mut(&mut g).bag.add(item::GRENADE, 1);
@@ -1048,7 +1048,8 @@ fn costs(c: &mut Check) {
         }
     }
     let points = (survival(&g).blasts.arc.len(), survival(&g).blasts.on.len());
-    c.line(points.0 > 5 && points.1 > 5 && held - quiet_frame < 1.0, &format!("while G is held the way a grenade will go costs {:.2} ms a step ({} and {} points of it)", held - quiet_frame, points.0, points.1));
+    c.line(points.0 > 5 && points.1 > 5, &format!("while G is held the way a grenade will go is shown: {} and {} points of it", points.0, points.1));
+    c.time(held - quiet_frame < 1.0, &format!("that costs {:.2} ms a step (bound 1)", held - quiet_frame));
 }
 
 // What can go up besides what is thrown: a gas bottle that a round goes into, that burning petrol reaches or that stands by a campfire; a petrol
@@ -1355,7 +1356,8 @@ fn pumps_near(g: &Game) -> Vec<Obstacle> {
     list
 }
 
-fn pumps(c: &mut Check) {
+// A game beside a petrol station, and its pumps (none: there is no station within reach).
+fn at_station() -> (Game, Vec<Obstacle>) {
     let mut g = quiet();
     let (hx, hy) = (g.ch.x, g.ch.y);
     let mut found = pumps_near(&g);
@@ -1372,9 +1374,161 @@ fn pumps(c: &mut Check) {
         }
         found = pumps_near(&g);
     }
+    (g, found)
+}
+
+// A car runs into a pump: petrol burns at its foot, and a while later it goes up, with the other one. A driver who backs off at once lives; a nudge does nothing.
+fn pump_run_into(c: &mut Check) {
+    for backs in [true, false] {
+        let (mut g, found) = at_station();
+        if found.is_empty() {
+            return c.line(false, "there is a petrol station");
+        }
+        let p = found[0];
+        g.enable_cars();
+        // from the side with room, across the island
+        let mut near = Vec::new();
+        let mut from = None;
+        for side in [1.0, -1.0] {
+            let (dx, dy) = (-p.uy * side, p.ux * side);
+            let free = (2..7).all(|n| {
+                let (x, y) = (p.x + dx * 60.0 * n as f64, p.y + dy * 60.0 * n as f64);
+                g.world.obstacles_near(x, y, 46.0, &mut near);
+                near.iter().all(|q| q.rooftop)
+            });
+            if free && from.is_none() {
+                from = Some((dx, dy));
+            }
+        }
+        let (dx, dy) = match from {
+            Some(f) => f,
+            None => return c.line(false, "a car gets to the pump"),
+        };
+        let angle = atan2(-dy as f32, -dx as f32) as f64;
+        let put = |g: &mut Game, speed: f64| {
+            if let Some(cars) = g.cars.as_mut() {
+                cars.put_driven(&g.world, p.x + dx * 200.0, p.y + dy * 200.0, angle, SEDAN, 0);
+                if let Some(d) = cars.driven.as_mut() {
+                    d.state.speed = speed;
+                }
+            }
+        };
+        if backs {
+            put(&mut g, 150.0);
+            let none = goes_up_after(&mut g, 5.0);
+            c.line(none.is_none() && survival(&g).blasts.hulls.is_empty() && survival(&g).fires.burning.is_empty(), "a car that rolls against a pump does nothing to it");
+        }
+        put(&mut g, 430.0);
+        let (mut met, mut up, mut booms) = (None, None, 0);
+        let mut burns = false;
+        for n in 0..420 {
+            let s = survival_mut(&mut g);
+            s.foes.list.clear();
+            let keys = if backs && met.map_or(false, |m| n > m + 20) { fang::host::KEY_DOWN } else { 0 };
+            frame(&mut g, &input(keys, 0));
+            if met.is_none() && !survival(&g).fires.burning.is_empty() {
+                met = Some(n);
+                burns = survival(&g).blasts.hulls.is_empty();
+            }
+            let now = seen(&g, EventKind::Explodes);
+            if now > 0 && up.is_none() {
+                up = Some(n);
+            }
+            booms += now;
+        }
+        let after = match (met, up) {
+            (Some(m), Some(u)) => (u - m) as f64 / 60.0,
+            _ => 0.0,
+        };
+        let s = survival(&g);
+        let left = g.cars.as_ref().and_then(|v| v.driven).map_or(0.0, |d| d.cond.whole);
+        println!("      the driver {}: {:.0} of 100 health, {:.2} of the car", if backs { "backs off" } else { "stays" }, s.needs.health, left);
+        if backs {
+            c.line(burns && s.blasts.hulls.len() == 2 && booms >= 2 && after > 2.0 && after < 3.0, &format!("a car at 46 km/h breaks a pump: petrol burns there, {:.1} s later it goes up, and the other with it", after));
+            c.line(!s.dead && s.needs.health > 40.0, "a driver who backs off after a third of a second lives");
+        } else {
+            c.line(left < 0.7 && (s.dead || s.needs.health < 40.0), "one who stays is badly hurt, and so is the car");
+        }
+    }
+}
+
+// The driven car at 46 km/h into `o`, coming from the side `from` and off its middle by `aside`. Whether it hit something, and whether something burns or is about to go up.
+fn run_into(g: &mut Game, o: &Obstacle, from: (f64, f64), aside: (f64, f64)) -> (bool, bool) {
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, o.x + from.0 * 200.0 + aside.0, o.y + from.1 * 200.0 + aside.1, atan2(-from.1 as f32, -from.0 as f32) as f64, SEDAN, 0);
+        if let Some(d) = cars.driven.as_mut() {
+            d.state.speed = 430.0;
+        }
+    }
+    let mut lit = false;
+    for _n in 0..100 {
+        survival_mut(g).foes.list.clear();
+        frame(g, &input(0, 0));
+        lit = lit || !survival(g).fires.burning.is_empty() || !survival(g).blasts.lit.is_empty();
+    }
+    (g.cars.as_ref().and_then(|v| v.driven).map_or(0.0, |d| d.cond.whole) < 1.0, lit)
+}
+
+// What only stands beside the pumps leaks nothing; the pump of an airfield's depot does as a station's.
+fn posts_and_depot(c: &mut Check) {
+    let (mut g, found) = at_station();
+    g.enable_cars();
+    let mut near = Vec::new();
+    let mut got = Vec::new();
+    if let Some(p) = found.first() {
+        g.world.obstacles_near(p.x, p.y, 60.0, &mut near);
+        if let Some(o) = near.iter().find(|o| o.hu == 5.0 && o.hv == 5.0).copied() {
+            // (the post is 52 from the pump, less than a car is wide: with the car's one side, so that the other passes clear of the pump)
+            let aside = ((o.x - p.x) * 0.5, (o.y - p.y) * 0.5);
+            for side in [1.0, -1.0] {
+                let from = (-p.uy * side, p.ux * side);
+                let free = (2..7).all(|n| {
+                    g.world.obstacles_near(o.x + from.0 * 60.0 * n as f64, o.y + from.1 * 60.0 * n as f64, 46.0, &mut near);
+                    near.iter().all(|q| q.rooftop)
+                });
+                if free && got.is_empty() {
+                    got.push(run_into(&mut g, &o, from, aside));
+                }
+            }
+        }
+    }
+    c.line(got == [(true, false)], "a post of the station's roof costs the car, and nothing burns");
+    let mut g = Game::with_options(6, true, true, true);
+    g.set_island(worldgen::island::DEFAULT_RADIUS);
+    g.set_sea(true);
+    g.set_roads(true);
+    g.enable_cars();
+    g.enable_survival();
+    survival_mut(&mut g).foes.nobody = true;
+    survival_mut(&mut g).newcomer = false;
+    survival_mut(&mut g).director.on = false;
+    let _ = g.teleport_airfield();
+    let mut depot = None;
+    for _n in 0..200 {
+        frame(&mut g, &input(0, 0));
+        depot = g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.obs.iter()).find(|o| o.kind == KIND_FENCE && o.hu == 24.0 && o.hv == 16.0).copied();
+        if depot.is_some() {
+            break;
+        }
+    }
+    let mut got = (false, false);
+    if let Some(o) = depot {
+        g.teleport(o.x + 300.0, o.y, 0.0);
+        for _n in 0..100 {
+            frame(&mut g, &input(0, 0));
+        }
+        // (down the lane between the tanks and the bank, which it stands in at one side)
+        got = run_into(&mut g, &o, (-o.ux, -o.uy), (o.uy * 17.0, -o.ux * 17.0));
+    }
+    c.line(got == (true, true), "the pump of an airfield's depot breaks as well");
+}
+
+fn pumps(c: &mut Check) {
+    let (mut g, found) = at_station();
     if found.is_empty() {
         return c.line(false, "there is a petrol station");
     }
+    let (hx, hy) = (found[0].x + 9000.0, found[0].y);
     // the player off to a side from which the first is seen
     let p = found[0];
     let mid = [p.x, p.y, p.z0 + 44.0];
@@ -1934,6 +2088,8 @@ pub fn run(c: &mut Check) {
     set_alight(c);
     house_bottle(c);
     pumps(c);
+    pump_run_into(c);
+    posts_and_depot(c);
     lured(c);
     people(c);
     round_runs(c);

@@ -4,7 +4,7 @@
 
 use crate::mats::{MAT_BRICK, MAT_INDOOR, MAT_PLASTER, MAT_ROOM_CEILING, MAT_ROOM_FLOOR, MAT_ROOM_WALL, MAT_SIDING};
 use fang::color::Color;
-use worldgen::civic::{BOATSHED, FIRE, FLATS, LODGE, POLICE, POWER, SCHOOL, SMOKEHOUSE, TRANSMITTER, WAREHOUSE};
+use worldgen::civic::{BOATSHED, FIRE, LODGE, POLICE, POWER, SCHOOL, SMOKEHOUSE, TRANSMITTER, WAREHOUSE};
 use worldgen::hash::hash2;
 use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
@@ -101,7 +101,7 @@ pub fn wall(pal: &Pal, s: &HouseSpec, k: usize, r: i32, room: u8) -> Finish {
                 FIRE => 0x82655a,
                 PRISON => 0x727d70,
                 POWER | NUCLEAR | LAB | CONTROL => 0x7c8c83,
-                FLATS => oil,
+                k if worldgen::civic::flats(k) => oil,
                 _ => OILS[pick(OILS.len(), t)],
             };
             wall_of(pal, hex, OIL)

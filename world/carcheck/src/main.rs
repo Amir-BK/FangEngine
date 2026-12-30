@@ -29,7 +29,7 @@ use worldlib::bikes::{BikeState, Saddle};
 use worldlib::cardrive::{blocked, step_free, step_free_spec, vehicle_spec, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{car_mesh, car_parts, style_name, ALL_STYLES, AMBULANCE, PICKUP, POLICE, SEDAN, SPORTS, STYLES, SUV, TRUCK};
 use worldlib::cars::{Car, Cars};
-use worldlib::character::Boom;
+use worldlib::character::{Boom, SIGHT_UP};
 use worldlib::chunk::WATER_Y;
 use worldlib::convoy::Rolling;
 use worldlib::fleet::{Home, Stand, Standing, BIKE, CAR, ROLLS, STANDS};
@@ -1122,6 +1122,32 @@ fn check_vehicles(rep: &mut Report) {
     }
     rep.check("v.mesh", all_ok, "all 7 vehicle styles build valid finite meshes", &format!("{} styles, {} near carbody tris", ALL_STYLES, total_tris));
 
+    // Parked variants also include the estate, hatchback and van. Exercise both
+    // detail levels and the burn pass, with all four wheels on their own bones.
+    let mut complete = true;
+    let mut built = 0;
+    for body in 0..=worldlib::carbody::BODY_AMBULANCE {
+        for wear in [0, worldlib::carbody::WORN] {
+            for far in [false, true] {
+                for paint in [2, worldlib::carbody::BURNT] {
+                    let m = worldlib::carbody::car_mesh(body + wear, paint, far);
+                    let mut mask = 0u32;
+                    for i in 0..m.positions.len() {
+                        if m.bones[i] < 5 {
+                            mask |= 1u32 << m.bones[i];
+                        } else {
+                            complete = false;
+                        }
+                        complete = complete && m.positions[i].length_sq().is_finite();
+                    }
+                    complete = complete && mask == 31 && m.indices.len() == m.colors.len() * 3 && m.colors.len() == m.mats.len();
+                    built += 1;
+                }
+            }
+        }
+    }
+    rep.check("v.variants", complete, "body and wheel bones on every variant", &format!("{} meshes", built));
+
     // 2. All 7 vehicle styles appear among parked cars across the default seeds.
     let mut counts = [0u32; ALL_STYLES];
     for i in 0..SEEDS.len() {
@@ -1201,6 +1227,38 @@ fn check_freelook(rep: &mut Report, rich: bool) {
     let b = freelook_run(rich, KEY_UP | KEY_LEFT, KEY_ALT, true).2;
     let same = a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.angle.to_bits() == b.angle.to_bits();
     rep.check("f.drive", same, "and the car drives the same while its driver looks around", &format!("{} {} and {} {}", fx(a.x, 1), fx(a.y, 1), fx(b.x, 1), fx(b.y, 1)));
+}
+
+// The mouse pushed far up at the wheel of a standing car, then left alone: the view's pitch and the camera's height over the car's
+// ground at the end of the push, and the pitch later.
+fn look_up_run(rich: bool, alt: u64) -> (f32, f64, f32) {
+    let mut g = new_game(false, rich);
+    settle(&mut g);
+    let mut all: Vec<Car> = Vec::new();
+    standing(&g, 0, 0, 3, &mut all);
+    let t = all[0].state;
+    let world = &g.world;
+    if let Some(c) = g.cars.as_mut() {
+        c.put_driven(world, t.x, t.y, t.angle, SEDAN, 1);
+    }
+    for _k in 0..60 {
+        let mut i = input(alt);
+        i.dy = -60;
+        g.update(&i);
+    }
+    let z = cars(&g).driven.map_or(0.0, |d| d.z);
+    let (up, over) = (g.cam.pitch, g.cam.alt - z);
+    for _k in 0..90 {
+        step(&mut g, 0);
+    }
+    (up, over, g.cam.pitch)
+}
+
+fn check_look_up(rep: &mut Report, rich: bool) {
+    let plain = look_up_run(rich, 0);
+    let free = look_up_run(rich, KEY_ALT);
+    let high = |a: f32| (a - SIGHT_UP).abs() < 0.001;
+    rep.check("f.up", high(plain.0) && high(free.0) && plain.1 > 0.0 && high(plain.2) && free.2 < 0.0, "at the wheel one looks up as far as on foot, over the ground, and with Alt it goes back", &format!("{} then {}, with Alt {} then {}, the camera {} up", fx(plain.0 as f64, 2), fx(plain.2 as f64, 2), fx(free.0 as f64, 2), fx(free.2 as f64, 2), fx(plain.1, 0)));
 }
 
 // The first petrol station's lot of the chunks round the spawn.
@@ -1540,6 +1598,7 @@ fn main() {
     check_drive(&mut rep, rich);
     check_crashes(&mut rep, rich);
     check_freelook(&mut rep, rich);
+    check_look_up(&mut rep, rich);
     check_vehicles(&mut rep);
     check_station(&mut rep, false, rich);
     check_station(&mut rep, true, rich);

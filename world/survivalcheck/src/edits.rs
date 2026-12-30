@@ -14,7 +14,7 @@ use worldgen::organic_rng::js_atan2;
 use worldgen::terrain::Ctx;
 use worldlib::editfile;
 use worldlib::editor;
-use worldlib::game::Game;
+use worldlib::game::{Game, MOUSE_SENS};
 use worldlib::housechange::over;
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
 use worldlib::padkeys::Hands;
@@ -1094,7 +1094,8 @@ fn by_pad(c: &mut Check) {
                 break 'spots;
             }
             let mut down = input(0, 0);
-            down.dy = if turn == 7 { -60 } else { 0 };
+            // up again, but no farther than a little over level: the floor and the walls are looked for, not the ceiling
+            down.dy = if turn == 7 { (((-0.48 - g.boom.tilt) / MOUSE_SENS) as i32).max(-60).min(0) } else { 0 };
             if n == 0 {
                 down.dy = 25;
             }

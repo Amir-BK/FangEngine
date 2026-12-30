@@ -1,11 +1,13 @@
-// planar - figures cut in flat planes, head to boots: a man and a woman, their hair and beards, what they wear and carry, and one zombie.
+// planar - figures cut in flat planes, head to boots: a man and a woman, their hair and beards, what they wear and carry, and the dead.
 // Their shapes are data (planardata.rs, made by tools/planar-figures.sh); an outfit says which of them make a figure (survivor). Cloth and hair have one normal for each face; from plane to plane of skin the light
-// turns part of the way (SMOOTH), so that a face is cut and not cracked. The zombie is what Onslaught::set_planar puts in place of the
-// near ones, and still takes its colours from its look bytes (people.vert).
+// turns part of the way (SMOOTH), so that a face is cut and not cracked. The dead are finished figures, each near and far, all flat, and
+// take their colours from their look bytes (people.vert).
 
 use fang::anim::Skeleton;
 use fang::math::Vec3;
 use fang::skin::SoftMesh;
+
+use survival::item::{self, ItemId};
 
 use crate::people::{self, Outfit};
 use crate::planardata::*;
@@ -15,7 +17,7 @@ type Points = &'static [[i16; 8]];
 type Faces = &'static [[u16; 6]];
 type Part = (Points, Faces);
 
-const KINDS: usize = 31;
+const KINDS: usize = 41;
 
 // The materials in the order of tools/planar/body.py's MATS: a colour, and the region that says what it is made of and, for a zombie, what
 // it is painted with. An outfit changes some of the colours (colors).
@@ -51,11 +53,23 @@ const MATERIALS: [([u8; 3], u8); KINDS] = [
     ([74, 80, 62], people::R_CAP),
     ([52, 54, 48], people::R_HAT_TRIM),
     ([120, 116, 106], people::R_SHIRT), // socks
+    // Zombie modular part-masking slots (people.vert: slot = raw_reg / 40, base = raw_reg % 40)
+    ([112, 78, 66], people::R_CAP + 40),          // 31 opt_hat (slot 1, bit 2)
+    ([78, 56, 48], people::R_HAT_TRIM + 40),      // 32 opt_hattrim (slot 1, bit 2)
+    ([96, 98, 74], people::R_PACK_MAIN + 80),     // 33 opt_pack (slot 2, bit 3)
+    ([60, 52, 44], people::R_PACK_STRAP + 80),    // 34 opt_strap (slot 2, bit 3)
+    ([112, 100, 74], people::R_VEST + 120),       // 35 opt_vest (slot 3, bit 4)
+    ([78, 66, 50], people::R_VEST_TRIM + 120),    // 36 opt_vesttrim (slot 3, bit 4)
+    ([74, 78, 68], people::R_HAT_TRIM + 160),     // 37 opt_face (slot 4, bit 5)
+    ([32, 34, 38], people::R_DARK + 160),         // 38 opt_glass (slot 4, bit 5)
+    ([78, 62, 48], people::R_HAIR + 200),         // 39 opt_hair (slot 5, bit 6)
+    ([142, 136, 120], people::R_METAL + 120),     // 40 opt_metal (slot 3, bit 4)
 ];
 const SKIN: usize = 0;
 const HAND: usize = 1;
 const STUBBLE: usize = 2;
 const LIP: usize = 3;
+const IRIS: usize = 5;
 const HAIR: usize = 8;
 const TOP: usize = 9; // a jacket or a hoodie
 const TEE: usize = 10;
@@ -99,6 +113,7 @@ fn colors(o: &Outfit) -> [[u8; 3]; KINDS] {
     c[HAND] = mix(skin, [0, 0, 0], 0.05);
     c[STUBBLE] = if o.beard == people::BEARD_NONE || o.beard == people::BEARD_MOUSTACHE { skin } else { mix(skin, hair, 0.5) };
     c[LIP] = mix(skin, [142, 66, 62], 0.42);
+    c[IRIS] = pal[people::R_IRIS as usize];
     c[HAIR] = hair;
     c[BROW] = mix(hair, [0, 0, 0], 0.22);
     c[WHISKER] = mix(hair, [0, 0, 0], 0.08);
@@ -123,6 +138,18 @@ fn colors(o: &Outfit) -> [[u8; 3]; KINDS] {
 // Puts a part's faces into `m`; without `dye` they are the crowd's.
 fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces, dye: Option<&[[u8; 3]; KINDS]>) {
     let head = BONE_NAMES.iter().position(|n| *n == "Head").unwrap_or(0);
+    let spine2 = BONE_NAMES.iter().position(|n| *n == "Spine2").unwrap_or(0);
+    let max_bone = skel.len().saturating_sub(1);
+    let safe_bone = |b: i16| -> usize {
+        let bi = b as usize;
+        if bi <= max_bone {
+            bi
+        } else if bi == 34 {
+            spine2
+        } else {
+            head
+        }
+    };
     let corners = |f: &[u16; 6]| if f[3] == f[0] { 3 } else { 4 };
     let place = |i: u16| {
         let p = &points[i as usize];
@@ -132,7 +159,9 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
     let across = |f: &[u16; 6]| {
         if corners(f) == 3 { (place(f[1]) - place(f[0])).cross(place(f[2]) - place(f[0])) } else { (place(f[2]) - place(f[0])).cross(place(f[3]) - place(f[1])) }
     };
-    let soft = |f: &[u16; 6]| dye.is_some() && f[4] as usize <= LIP;
+    let soft = |f: &[u16; 6]| (f[4] as usize) <= LIP;
+    let sm = if dye.is_some() { SMOOTH } else { 0.48 };
+    let lift = if dye.is_some() { LIFT } else { 0.18 };
     // the planes of skin round every point
     let mut round: Vec<Vec<Vec3>> = Vec::new();
     for _ in 0..points.len() {
@@ -145,6 +174,7 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
             }
         }
     }
+    let mut first = vec![u32::MAX; points.len()]; // the first corner made at each point
     for f in faces.iter() {
         let n = corners(f);
         let flat = across(f).normalized();
@@ -154,7 +184,7 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
         for i in 0..n {
             let p = &points[f[i] as usize];
             let color = match dye {
-                None => [region, p[6] as u8, p[7] as u8, 0],
+                None => [region, p[6] as u8, p[7] as u8, f[5].min(255) as u8],
                 Some(c) => {
                     let c = |j: usize| ((c[what][j] as u32 * f[5] as u32) / 100).min(255) as u8;
                     [c(0), c(1), c(2), 255]
@@ -168,13 +198,21 @@ fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces
                         sum = sum + *a;
                     }
                 }
-                normal = flat * (1.0 - SMOOTH) + sum.normalized() * SMOOTH;
+                normal = flat * (1.0 - sm) + sum.normalized() * sm;
                 if p[3] as usize == head && normal.y < 0.5 {
-                    normal.y += LIFT * (0.5 - normal.y);
+                    normal.y += lift * (0.5 - normal.y);
                 }
                 normal = normal.normalized();
             }
-            ids[i] = m.add_vertex(skel, p[3] as usize, p[4] as usize, p[5] as f32 / 255.0, place(f[i]), normal, color, people::material(region));
+            let b0 = safe_bone(p[3]);
+            let b1 = safe_bone(p[4]);
+            let w1 = if b0 == b1 { 0.0 } else { p[5] as f32 / 255.0 };
+            ids[i] = m.add_vertex(skel, b0, b1, w1, place(f[i]), normal, color, people::material(region));
+            let at = f[i] as usize;
+            if first[at] == u32::MAX {
+                first[at] = ids[i];
+            }
+            m.share(ids[i], first[at]);
         }
         for t in 2..n {
             m.indices.push(ids[0]);
@@ -195,10 +233,14 @@ fn hair(woman: bool, cut: u8, hat: bool) -> Option<Part> {
         (people::HAIR_LONG, false) => Some(either(woman, (&MAN_HAIR_LONG_POINTS, &MAN_HAIR_LONG_FACES), (&WOMAN_HAIR_LONG_POINTS, &WOMAN_HAIR_LONG_FACES))),
         (people::HAIR_BUN, false) => Some(either(woman, (&MAN_HAIR_BUN_POINTS, &MAN_HAIR_BUN_FACES), (&WOMAN_HAIR_BUN_POINTS, &WOMAN_HAIR_BUN_FACES))),
         (people::HAIR_CREST, false) => Some(either(woman, (&MAN_HAIR_CREST_POINTS, &MAN_HAIR_CREST_FACES), (&WOMAN_HAIR_CREST_POINTS, &WOMAN_HAIR_CREST_FACES))),
+        (people::HAIR_PONYTAIL, false) => Some(either(woman, (&MAN_HAIR_PONYTAIL_POINTS, &MAN_HAIR_PONYTAIL_FACES), (&WOMAN_HAIR_PONYTAIL_POINTS, &WOMAN_HAIR_PONYTAIL_FACES))),
+        (people::HAIR_BOB, false) => Some(either(woman, (&MAN_HAIR_BOB_POINTS, &MAN_HAIR_BOB_FACES), (&WOMAN_HAIR_BOB_POINTS, &WOMAN_HAIR_BOB_FACES))),
         (people::HAIR_SHORT, true) => Some(either(woman, (&MAN_TUCKED_SHORT_POINTS, &MAN_TUCKED_SHORT_FACES), (&WOMAN_TUCKED_SHORT_POINTS, &WOMAN_TUCKED_SHORT_FACES))),
         (people::HAIR_LONG, true) => Some(either(woman, (&MAN_TUCKED_LONG_POINTS, &MAN_TUCKED_LONG_FACES), (&WOMAN_TUCKED_LONG_POINTS, &WOMAN_TUCKED_LONG_FACES))),
         (people::HAIR_BUN, true) => Some(either(woman, (&MAN_TUCKED_BUN_POINTS, &MAN_TUCKED_BUN_FACES), (&WOMAN_TUCKED_BUN_POINTS, &WOMAN_TUCKED_BUN_FACES))),
         (people::HAIR_CREST, true) => Some(either(woman, (&MAN_TUCKED_CREST_POINTS, &MAN_TUCKED_CREST_FACES), (&WOMAN_TUCKED_CREST_POINTS, &WOMAN_TUCKED_CREST_FACES))),
+        (people::HAIR_PONYTAIL, true) => Some(either(woman, (&MAN_TUCKED_PONYTAIL_POINTS, &MAN_TUCKED_PONYTAIL_FACES), (&WOMAN_TUCKED_PONYTAIL_POINTS, &WOMAN_TUCKED_PONYTAIL_FACES))),
+        (people::HAIR_BOB, true) => Some(either(woman, (&MAN_TUCKED_BOB_POINTS, &MAN_TUCKED_BOB_FACES), (&WOMAN_TUCKED_BOB_POINTS, &WOMAN_TUCKED_BOB_FACES))),
         _ => None,
     }
 }
@@ -217,6 +259,9 @@ fn hat(woman: bool, kind: u8) -> Option<Part> {
         people::HAT_CAP => Some(either(woman, (&MAN_CAP_POINTS, &MAN_CAP_FACES), (&WOMAN_CAP_POINTS, &WOMAN_CAP_FACES))),
         people::HAT_BEANIE => Some(either(woman, (&MAN_BEANIE_POINTS, &MAN_BEANIE_FACES), (&WOMAN_BEANIE_POINTS, &WOMAN_BEANIE_FACES))),
         people::HAT_BOONIE => Some(either(woman, (&MAN_BOONIE_POINTS, &MAN_BOONIE_FACES), (&WOMAN_BOONIE_POINTS, &WOMAN_BOONIE_FACES))),
+        people::HAT_HELMET => Some(either(woman, (&MAN_HELMET_POINTS, &MAN_HELMET_FACES), (&WOMAN_HELMET_POINTS, &WOMAN_HELMET_FACES))),
+        people::HAT_BANDANA => Some(either(woman, (&MAN_BANDANA_POINTS, &MAN_BANDANA_FACES), (&WOMAN_BANDANA_POINTS, &WOMAN_BANDANA_FACES))),
+        people::HAT_SUNGLASSES => Some(either(woman, (&MAN_SUNGLASSES_POINTS, &MAN_SUNGLASSES_FACES), (&WOMAN_SUNGLASSES_POINTS, &WOMAN_SUNGLASSES_FACES))),
         _ => None,
     }
 }
@@ -225,6 +270,8 @@ fn top(woman: bool, kind: u8) -> Part {
     match kind {
         people::TOP_JACKET => either(woman, (&MAN_JACKET_POINTS, &MAN_JACKET_FACES), (&WOMAN_JACKET_POINTS, &WOMAN_JACKET_FACES)),
         people::TOP_HOODIE => either(woman, (&MAN_HOODIE_POINTS, &MAN_HOODIE_FACES), (&WOMAN_HOODIE_POINTS, &WOMAN_HOODIE_FACES)),
+        people::TOP_FLANNEL => either(woman, (&MAN_FLANNEL_POINTS, &MAN_FLANNEL_FACES), (&WOMAN_FLANNEL_POINTS, &WOMAN_FLANNEL_FACES)),
+        people::TOP_COAT => either(woman, (&MAN_COAT_POINTS, &MAN_COAT_FACES), (&WOMAN_COAT_POINTS, &WOMAN_COAT_FACES)),
         people::TOP_NONE => either(woman, (&MAN_BARE_POINTS, &MAN_BARE_FACES), (&WOMAN_BARE_POINTS, &WOMAN_BARE_FACES)),
         _ => either(woman, (&MAN_TEE_POINTS, &MAN_TEE_FACES), (&WOMAN_TEE_POINTS, &WOMAN_TEE_FACES)),
     }
@@ -234,7 +281,7 @@ fn top(woman: bool, kind: u8) -> Part {
 fn straps(woman: bool, o: &Outfit) -> Part {
     if vested(o) {
         either(woman, (&MAN_STRAPS_VEST_POINTS, &MAN_STRAPS_VEST_FACES), (&WOMAN_STRAPS_VEST_POINTS, &WOMAN_STRAPS_VEST_FACES))
-    } else if o.top == people::TOP_JACKET || o.top == people::TOP_HOODIE {
+    } else if o.top == people::TOP_JACKET || o.top == people::TOP_HOODIE || o.top == people::TOP_FLANNEL || o.top == people::TOP_COAT {
         either(woman, (&MAN_STRAPS_JACKET_POINTS, &MAN_STRAPS_JACKET_FACES), (&WOMAN_STRAPS_JACKET_POINTS, &WOMAN_STRAPS_JACKET_FACES))
     } else {
         either(woman, (&MAN_STRAPS_SHIRT_POINTS, &MAN_STRAPS_SHIRT_FACES), (&WOMAN_STRAPS_SHIRT_POINTS, &WOMAN_STRAPS_SHIRT_FACES))
@@ -280,7 +327,8 @@ pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit) -> SoftMesh {
             parts.push(either(woman, (&MAN_BELT_POINTS, &MAN_BELT_FACES), (&WOMAN_BELT_POINTS, &WOMAN_BELT_FACES)));
         }
     }
-    for p in [hair(woman, o.hair, o.hat != people::HAT_NONE), beard(woman, o.beard), hat(woman, o.hat)] {
+    let tucked_hat = o.hat != people::HAT_NONE && o.hat != people::HAT_BANDANA && o.hat != people::HAT_SUNGLASSES;
+    for p in [hair(woman, o.hair, tucked_hat), beard(woman, o.beard), hat(woman, o.hat)] {
         if let Some(p) = p {
             parts.push(p);
         }
@@ -292,8 +340,96 @@ pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit) -> SoftMesh {
     m
 }
 
-pub fn zombie(skel: &Skeleton, k: f32) -> SoftMesh {
+// ---- the dead: finished figures (tools/planar/dead.py), near and far. Their vertices hold no colour but what people.vert paints from the look bytes.
+const DEAD: [[Part; 2]; 12] = [
+    [(&DEAD_SHIRT_NEAR_POINTS, &DEAD_SHIRT_NEAR_FACES), (&DEAD_SHIRT_FAR_POINTS, &DEAD_SHIRT_FAR_FACES)],
+    [(&DEAD_JACKET_NEAR_POINTS, &DEAD_JACKET_NEAR_FACES), (&DEAD_JACKET_FAR_POINTS, &DEAD_JACKET_FAR_FACES)],
+    [(&DEAD_TEE_NEAR_POINTS, &DEAD_TEE_NEAR_FACES), (&DEAD_TEE_FAR_POINTS, &DEAD_TEE_FAR_FACES)],
+    [(&DEAD_HOODIE_NEAR_POINTS, &DEAD_HOODIE_NEAR_FACES), (&DEAD_HOODIE_FAR_POINTS, &DEAD_HOODIE_FAR_FACES)],
+    [(&DEAD_VESTMAN_NEAR_POINTS, &DEAD_VESTMAN_NEAR_FACES), (&DEAD_VESTMAN_FAR_POINTS, &DEAD_VESTMAN_FAR_FACES)],
+    [(&DEAD_WORKER_NEAR_POINTS, &DEAD_WORKER_NEAR_FACES), (&DEAD_WORKER_FAR_POINTS, &DEAD_WORKER_FAR_FACES)],
+    [(&DEAD_SKIRT_NEAR_POINTS, &DEAD_SKIRT_NEAR_FACES), (&DEAD_SKIRT_FAR_POINTS, &DEAD_SKIRT_FAR_FACES)],
+    [(&DEAD_SUIT_NEAR_POINTS, &DEAD_SUIT_NEAR_FACES), (&DEAD_SUIT_FAR_POINTS, &DEAD_SUIT_FAR_FACES)],
+    [(&DEAD_BRUTE_NEAR_POINTS, &DEAD_BRUTE_NEAR_FACES), (&DEAD_BRUTE_FAR_POINTS, &DEAD_BRUTE_FAR_FACES)],
+    [(&DEAD_GAUNT_NEAR_POINTS, &DEAD_GAUNT_NEAR_FACES), (&DEAD_GAUNT_FAR_POINTS, &DEAD_GAUNT_FAR_FACES)],
+    [(&DEAD_POLICE_NEAR_POINTS, &DEAD_POLICE_NEAR_FACES), (&DEAD_POLICE_FAR_POINTS, &DEAD_POLICE_FAR_FACES)],
+    [(&DEAD_SOLDIER_NEAR_POINTS, &DEAD_SOLDIER_NEAR_FACES), (&DEAD_SOLDIER_FAR_POINTS, &DEAD_SOLDIER_FAR_FACES)],
+];
+pub const DEAD_FIGURES: usize = DEAD.len();
+// What each of them may have on that can be taken off it, as tools/planar/dead.py dresses it: on the head, on the back, over its clothes, on the
+// face. (survivalcheck holds it against the faces of the figures.)
+const GEAR: [[Option<ItemId>; 4]; 12] = [
+    [Some(item::CAP), Some(item::DAYPACK), Some(item::VEST), Some(item::SUNGLASSES)],
+    [Some(item::BEANIE), Some(item::DAYPACK), None, Some(item::BANDANA)],
+    [Some(item::CAP), Some(item::DAYPACK), None, Some(item::SUNGLASSES)],
+    [None, Some(item::DAYPACK), None, Some(item::BANDANA)],
+    [Some(item::BEANIE), Some(item::DAYPACK), Some(item::VEST), Some(item::BANDANA)],
+    [Some(item::CAP), Some(item::DAYPACK), Some(item::VEST), Some(item::BANDANA)],
+    [Some(item::BEANIE), Some(item::DAYPACK), None, Some(item::SUNGLASSES)],
+    [None, Some(item::DAYPACK), None, Some(item::SUNGLASSES)], // (what it has over its shirt is a tie)
+    [None, Some(item::DAYPACK), None, None],
+    [None, None, None, Some(item::BANDANA)],
+    [Some(item::CAP), None, Some(item::VEST), Some(item::SUNGLASSES)],
+    [Some(item::HELMET), Some(item::DAYPACK), Some(item::VEST), Some(item::BANDANA)],
+];
+const PEOPLE: u32 = 8; // the first so many are anybody
+const WORKER: usize = 5;
+const SUIT: usize = 7;
+const BRUTE: usize = 8;
+const GAUNT: usize = 9; // the small fast ones
+const POLICE: usize = 10;
+const SOLDIER: usize = 11;
+
+// Which of them zombie `id` is.
+pub fn dead_figure(id: u32, brute: bool, runner: bool, dress: u8) -> usize {
+    if brute {
+        BRUTE
+    } else if runner {
+        GAUNT
+    } else if dress == people::DRESS_POLICE {
+        POLICE
+    } else if dress == people::DRESS_SOLDIER {
+        SOLDIER
+    } else {
+        ((id.wrapping_mul(0x9e3779b1) >> 16) % PEOPLE) as usize
+    }
+}
+
+// The same with the bit of the look that shows it.
+pub fn gear(which: usize) -> [(u8, Option<ItemId>); 4] {
+    let g = GEAR[which.min(DEAD_FIGURES - 1)];
+    [(people::LOOK_HAT, g[0]), (people::LOOK_PACK, g[1]), (people::LOOK_LAYER, g[2]), (people::LOOK_FACE, g[3])]
+}
+
+pub fn dead(skel: &Skeleton, k: f32, which: usize, lod: usize) -> SoftMesh {
+    let (points, faces) = DEAD[which.min(DEAD_FIGURES - 1)][lod.min(1)];
     let mut m = SoftMesh::new();
-    build(&mut m, skel, k, &ZOMBIE_POINTS, &ZOMBIE_FACES, None);
+    build(&mut m, skel, k, points, faces, None);
     m
+}
+
+// The look bytes of figure `which`: the last says whose clothes have colours of their own (people.vert's OUTFIT),
+// and tunes the modular accessory bits in byte 2 so service roles keep their gear more often and hair never overlaps hats.
+pub fn dead_look(bytes: [u8; 4], which: usize) -> [u8; 4] {
+    let outfit = match which {
+        POLICE => 1,
+        SOLDIER => 2,
+        WORKER => 3,
+        SUIT => 4,
+        _ => 0,
+    };
+    let mut b2 = bytes[2];
+    if which == POLICE || which == SOLDIER || which == WORKER || which == SUIT {
+        let mix = (bytes[0] as u32).wrapping_add((bytes[1] as u32).wrapping_mul(3));
+        if which != SUIT {
+            let keep_hat = (mix & 3) != 0; // ~75% keep cap/helmet
+            b2 = (b2 & !4) | if keep_hat { 4 } else { 0 };
+        }
+        let keep_layer = if which == WORKER { mix % 5 < 2 } else { (mix % 5) != 0 }; // ~80% keep vest/pouches/tie, of the workers 40%
+        b2 = (b2 & !16) | if keep_layer { 16 } else { 0 };
+    }
+    // Keep opt_hair coherent with opt_hat so hair and hats never overlap
+    let has_hat = (b2 & 4) != 0;
+    b2 = (b2 & !64) | if has_hat { 0 } else { 64 };
+    [bytes[0], bytes[1], b2, outfit]
 }

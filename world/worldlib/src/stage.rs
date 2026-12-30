@@ -31,7 +31,7 @@ use crate::fleetair::{self, PLANE};
 use crate::game::{Game, SEEDS};
 use crate::landmarks;
 use crate::letters::letters;
-use crate::obstacle::Obstacle;
+use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::ruins;
 use crate::settle::{self, Block, Field, Pose, Track};
 use crate::skydive::{self, Dive, Diving, Pull};
@@ -1225,16 +1225,28 @@ impl Stage {
             return;
         }
         let mut near: Vec<Obstacle> = Vec::new();
+        if kind == CAR {
+            let bushes = world.car_flattens(&CarState { speed: r.speed, ..CarState::at(r.at[0], r.at[1], r.angle) });
+            s.brushed(world, &bushes, r.angle, r.speed);
+        }
         if kind == CAR && r.speed >= cardrive::SMASH_FROM {
             let far = r.speed * dt * 1.5 + 4.0;
             let next = CarState { speed: r.speed, ..CarState::at(r.at[0] + js_cos(r.angle) * far, r.at[1] + js_sin(r.angle) * far, r.angle) };
             world.obstacles_near(next.x, next.y, 160.0, &mut near);
+            for o in near.iter() {
+                if r.speed >= survival::crash::FROM && cardrive::hits_obstacle(&next, o) {
+                    s.pump_struck(world, o, 0);
+                }
+            }
             let mut smashed: Vec<Smashed> = Vec::new();
             let mut trees: Vec<Obstacle> = Vec::new();
             let at = cars::in_the_way(&next, r.speed > cardrive::LAMP_FROM, &near, &mut smashed, &mut trees);
+            for t in smashed.iter() {
+                world.thrown(&t.o, js_cos(r.angle), js_sin(r.angle));
+            }
             if at.len() > 0 && world.break_things(&at) {
                 for t in smashed.iter() {
-                    s.planks(t, r.angle, r.speed, r.at[2]);
+                    s.planks(world, t, r.angle, r.speed, r.at[2]);
                     r.speed *= cardrive::SMASH_KEEPS;
                 }
             }
@@ -1247,7 +1259,7 @@ impl Stage {
                 }
             }
             for t in felled.iter() {
-                s.planks(t, r.angle, r.speed, r.at[2]);
+                s.planks(world, t, r.angle, r.speed, r.at[2]);
             }
             let car = CarState { speed: r.speed, ..CarState::at(r.at[0], r.at[1], r.angle) };
             let mut knocks: Vec<Knock> = Vec::new();
@@ -1286,9 +1298,11 @@ impl Stage {
                     within && z > o.z0 && z < o.top + o.rise * 0.5
                 });
                 if struck {
-                    let t = Smashed { x: x, y: y, ux: -n, uy: c, long: 8.0 * M, green: false, metal: true };
+                    let mut wing = Obstacle::new(KIND_CAR);
+                    (wing.x, wing.y, wing.ux, wing.uy, wing.hu) = (x, y, -n, c, 4.0 * M);
+                    let t = Smashed { o: wing, stuff: breaking::CAR };
                     for _ in 0..4 {
-                        s.planks(&t, r.angle, r.speed * 0.4, z);
+                        s.planks(world, &t, r.angle, r.speed * 0.4, z);
                     }
                     s.blast(world, survival::blast::CRASH, [x, y, z], 0);
                     self.struck.push(([x, y, z], v));

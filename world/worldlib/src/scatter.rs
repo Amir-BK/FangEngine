@@ -197,7 +197,7 @@ pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]]
     clear_spot(ctx, hn, obs, keep, x, y, ox, oy).map(|h| (x, y, h))
 }
 
-// The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one.
+// The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one; a car flattens it (brush.rs).
 fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool, wood: &mut Grove) {
     let (x, y, h) = match bush_spot(ctx, hn, obs, keep, gx, gy, ox, oy, forest) {
         Some(s) => s,
@@ -247,7 +247,7 @@ pub fn add_bushes(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[O
     b.mat = MAT_PLAIN;
 }
 
-// The undergrowth of a wood, in thickets with open floor between them, and here and there a fallen trunk. Nothing collides with either.
+// The undergrowth of a wood, in thickets with open floor between them, and here and there a fallen trunk. Nothing collides with either; a car flattens the plants (brush.rs).
 pub fn add_undergrowth(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], cx: i32, cy: i32, wood: &mut Grove) {
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
@@ -502,7 +502,7 @@ pub fn add_boulders(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], wn: &[
     let mat = b.mat;
     for (lx, ly, r, k) in crate::falls::bank_rocks(falls) {
         let (x, y) = ((cx as f64) * 1000.0 + lx, (cy as f64) * 1000.0 + ly);
-        draw_rock(b, pal, hn, obs, lx, ly, surf(hn, lx, ly), x, y, r, k, k * 7 + 3, detail);
+        draw_rock(b, pal, hn, obs, lx, ly, surf(hn, lx, ly) - r * 0.22, x, y, r, k, k * 7 + 3, detail);
     }
     for j in 0..10 {
         for i in 0..10 {
@@ -510,15 +510,22 @@ pub fn add_boulders(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], wn: &[
             let (lx, ly) = (((i as f64) + 0.15 + 0.7 * roll(gx, gy, 131)) * 100.0, ((j as f64) + 0.15 + 0.7 * roll(gx, gy, 132)) * 100.0);
             let (x, y) = ((cx as f64) * 1000.0 + lx, (cy as f64) * 1000.0 + ly);
             let h = surf(hn, lx, ly);
-            if surf(wn, lx, ly) < h + 8.0 || !crate::falls::clear(falls, lx, ly) {
+            let deep = surf(wn, lx, ly) - h;
+            if deep < 3.0 || !crate::falls::clear(falls, lx, ly) {
                 continue;
             }
             let white = ctx.fresh.flow(x, y).white;
-            if white < 0.12 || roll(gx, gy, 133) > 0.06 + 0.30 * white || ctx.road_near(x, y) < ROAD_HALF + 170.0 {
+            if ctx.road_near(x, y) < ROAD_HALF + 170.0 {
                 continue;
             }
-            let r = 30.0 + 38.0 * roll(gx, gy, 134) * roll(gx, gy, 135);
-            draw_rock(b, pal, hn, obs, lx, ly, h, x, y, r, gx, gy, detail);
+            if deep >= 8.0 && white >= 0.12 && roll(gx, gy, 133) <= 0.06 + 0.30 * white {
+                let r = 30.0 + 38.0 * roll(gx, gy, 134) * roll(gx, gy, 135);
+                draw_rock(b, pal, hn, obs, lx, ly, h, x, y, r, gx, gy, detail);
+            } else if deep < 38.0 && white >= 0.02 && roll(gx, gy, 133) <= 0.04 {
+                // smaller mossy stream stones in gentle flowing reaches and shallow bars
+                let r = 14.0 + 14.0 * roll(gx, gy, 134);
+                draw_rock(b, pal, hn, obs, lx, ly, h - r * 0.18, x, y, r, gx, gy, detail);
+            }
         }
     }
     b.mat = mat;
@@ -592,7 +599,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let is_tree = grows(&ctx.seed, forest, rt, tree_p, x, y);
             let is_cactus = !is_tree && cactus_p > 0.0 && rt < tree_p + cactus_p;
             let is_rock = !is_tree && !is_cactus && rt > 1.0 - rock_p && rt > 1.0 - rock_p * clearings::rocks(&ctx.seed, x, y);
-            if !is_tree && !is_cactus && !is_rock {
+            // (no tree under a power line, but a bush may grow where one would stand)
+            let felled = is_tree && ctx.in_swath(x, y);
+            if felled || !is_tree && !is_cactus && !is_rock {
                 if detail && pal.rich {
                     empty.push((gx, gy));
                 }

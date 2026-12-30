@@ -7,7 +7,7 @@
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
 // Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
 // at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks), and fangvk's
-// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
+// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_SCALE, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
 // manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM; with
@@ -48,7 +48,7 @@ use fang::camera::Camera;
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::frame::Framebuffer;
-use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE, KEY_O};
+use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
 use fang::pad::Pad;
 use fang::render::CullView;
@@ -58,10 +58,11 @@ use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
 use worldlib::farmap::{self, FarBaker};
 use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
-use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
+use fangvk::mesh::{push_batch, push_skinned, HordeInstance, Vertex, VERTEX_BYTES};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::{Figure, Tracer};
+use worldlib::onslaught::{Figure, Tracer, LOD_DIST};
+use worldlib::survive_held::MuzzleFlash;
 use worldlib::ragdoll::Doll;
 use worldlib::zombie_pose::Slot;
 use worldlib::waves;
@@ -75,11 +76,16 @@ mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
+mod swarmdraw; // Airlift's swarm, the dead as seen from the air
+mod shotdraw; // and of a shot: its streak, the glow and the light of its flash
 mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
+mod helidraw;
+mod seatdraw; // one's own figure in a car or an aircraft
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
+mod breathdraw; // the breath of people in the cold
 mod dustdraw; // dust where houses and trees come down, and the flames and smoke of fires
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
@@ -90,16 +96,23 @@ mod markdraw; // and its markers in the world
 mod royaledraw; // the wall of a battle royale's circle
 mod plants;
 mod scopeplants; // the same through a rifle scope
+mod trample; // persistent toroidal grass trample map
+mod snowmap; // persistent toroidal snow deformation map (512x512 RGBA8)
+mod snowmesh; // camera-centered 3D displaced snow blanket
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
+mod rushdraw; // Onslaught's
+mod airliftdraw; // and Airlift's
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod echoes; // and what the walls do to it (FANG_ECHO)
 mod ridges; // the far ground's fine heights on the mountains
 mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod closeupdraw; // the goods on the shelves, lamps and television sets near the camera
 mod clutterdraw; // what lies about in the open houses near the camera
 mod timberdraw; // felled trees and the notches in those that stand
 mod ruinmesh; // the houses that come down
@@ -107,6 +120,7 @@ mod invdraw; // survival: the inventory window on the screen (worldlib's invwin)
 mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
+mod ink; // the interface's colours and sizes
 mod frames;
 mod heavens; // the stars and the moon's phase
 mod birds;
@@ -114,6 +128,7 @@ mod trees;
 mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod afardraw; // the vehicles that stand too far off for cardraw and the others
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
+mod wires; // the power grid's wires, near and far
 mod settings;
 mod online; // a world shared with others
 mod onlinefleet; // its vehicles
@@ -122,7 +137,6 @@ mod onlinebag; // and what one has there
 mod npcdraw; // the people who are not players (worldlib's npcshow)
 mod menu;
 
-const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
@@ -652,11 +666,6 @@ impl FarView {
 }
 
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
-// FANG_PLANAR=1: the near zombies are the planar test one (worldlib's planar.rs).
-fn planar_asked() -> bool {
-    env_number("FANG_PLANAR").map_or(false, |n| n > 0)
-}
-
 struct Scene {
     resident: Vec<Resident>,
     resident_live: Vec<usize>, // indices into `resident` with a mesh uploaded
@@ -671,10 +680,12 @@ struct Scene {
     // the crowd (onslaught mode)
     stand_ins: Vec<worldlib::onslaught::Figure>, // the zombies of a picture's scene (skyscene.rs)
     horde_ready: bool,
+    swarm: swarmdraw::SwarmDraw,
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
     clutter: clutterdraw::ClutterDraw,
+    closeups: closeupdraw::CloseupDraw,
     timber: timberdraw::Timber,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
@@ -702,8 +713,12 @@ struct Scene {
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     scope_plants: Option<scopeplants::ScopePlants>, // the same for a rifle scope
+    trample: trample::Trample,
+    snowmap: snowmap::SnowMap,
+    snowmesh: snowmesh::SnowMesh,
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
+    wires: wires::Wires,
     socks: sockdraw::SockDraw, // the airfields' windsocks
     afar: afardraw::AfarDraw,
     house_meshes: housemesh::HouseMeshes,
@@ -711,6 +726,7 @@ struct Scene {
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
+    breath: breathdraw::BreathDraw,     // ... the breath of people in the cold
     dust: dustdraw::DustDraw,           // ... and the dust of what comes down
     blasts: blastdraw::BlastDraw,       // ... and what goes up
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
@@ -723,6 +739,9 @@ struct Scene {
     npcs: npcdraw::NpcDraw,         // the figures of those who are not players
     cloud_haste: f64,               // a scene's `clouds`; else 1
     stage: stagedraw::StageDraw,    // the vehicles of a scene (FANG_SCENE)
+    seat: seatdraw::SeatDraw,
+    water_fauna: worldlib::waterfauna::WaterFauna,
+    fauna_verts: Vec<Vertex>,
 }
 
 impl Scene {
@@ -747,10 +766,12 @@ impl Scene {
             camera: camera,
             stand_ins: Vec::new(),
             horde_ready: false,
+            swarm: swarmdraw::SwarmDraw::new(),
             horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
             clutter: clutterdraw::ClutterDraw::new(),
+            closeups: closeupdraw::CloseupDraw::new(),
             timber: timberdraw::Timber::new(),
             bones: Vec::new(),
             batch: Vec::new(),
@@ -778,8 +799,12 @@ impl Scene {
             range: 0,
             plants: None,
             scope_plants: None,
+            trample: trample::Trample::new(),
+            snowmap: snowmap::SnowMap::new(),
+            snowmesh: snowmesh::SnowMesh::new(),
             groves: None,
             landmarks: landmarks::Landmarks::new(),
+            wires: wires::Wires::new(),
             socks: sockdraw::SockDraw::new(),
             afar: afardraw::AfarDraw::new(),
             house_meshes: housemesh::HouseMeshes::new(),
@@ -787,6 +812,7 @@ impl Scene {
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
+            breath: breathdraw::BreathDraw::new(),
             dust: dustdraw::DustDraw::new(),
             blasts: blastdraw::BlastDraw::new(),
             cloud_time: 0.0,
@@ -798,6 +824,9 @@ impl Scene {
             npcs: npcdraw::NpcDraw::new(),
             cloud_haste: 1.0,
             stage: stagedraw::StageDraw::new(),
+            seat: seatdraw::SeatDraw::new(),
+            water_fauna: worldlib::waterfauna::WaterFauna::new(),
+            fauna_verts: Vec::new(),
             dt: 0.0,
         }
     }
@@ -839,6 +868,7 @@ impl Scene {
             markdraw::draw(gpu, game, &self.camera, self.far.as_ref().map(|f| &f.baker.front), &mut screen.marked);
         }
         if !screen.map.open {
+            airliftdraw::marks(gpu, game, &self.camera);
             self.npcs.hud(gpu, game, &self.camera); // and what people say
         }
     }
@@ -957,7 +987,7 @@ impl Scene {
             let (hi, lo) = game.onslaught.triangle_counts();
             eprintln!("worldvk: onslaught: zombie body {} triangles ({} in the low-detail variant), at most {} alive", hi, lo, game.onslaught.horde_cap);
         }
-        if game.onslaught.on {
+        if game.onslaught.on && game.rush.is_none() {
             // the draw list does not need the GPU, so it is built before begin_frame waits for the last frame
             let t = Instant::now();
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
@@ -980,7 +1010,14 @@ impl Scene {
             }
             (None, None) => None,
         };
-        if let Some((own, dolls, tracers)) = horde {
+        if let (true, Some((own, _dolls, tracers))) = (game.rush.is_some(), horde) {
+            // Onslaught: its own crowd, and the rounds of the gun in the player's hands
+            let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
+            game.onslaught.set_own(own);
+            game.onslaught.tracers.clear();
+            game.onslaught.tracers.extend_from_slice(tracers);
+            game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
+        } else if let Some((own, dolls, tracers)) = horde {
             // they go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             // who stands right before the lens is left out whole, not cut to pieces by it; not when the camera is pressed against the player:
@@ -1053,6 +1090,10 @@ impl Scene {
         }
         if !self.again {
             self.ruins.update(gpu, game); // the houses that have come down (before begin_frame: it uploads)
+            self.wires.update(gpu, game);
+        }
+        if game.world.sea && !self.again {
+            self.water_fauna.step(&game.world, (game.cam.x, game.cam.y), (game.ch.x, game.ch.y, game.ch.z), game.seconds, self.dt as f64);
         }
         // one step of the birds: queued here, recorded by begin_frame before the render pass
         if self.birds_n > 0 {
@@ -1098,6 +1139,10 @@ impl Scene {
                     fail("cannot upload the plants for a scope", e);
                 }
             }
+            if !self.again {
+                self.trample.update(gpu, game, self.dt as f32);
+                self.snowmap.update(gpu, game, self.dt as f32);
+            }
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         let join = match self.far.as_ref() {
@@ -1111,6 +1156,7 @@ impl Scene {
         let beam = game.wake_line(&mut self.wake);
         gpu.look_wake(beam, &self.wake);
         gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.force)) } else { None });
+        self.day.shots = self.shots(game);
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {
             let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
@@ -1185,12 +1231,16 @@ impl Scene {
         if let Some(hf) = self.houses.as_mut() {
             hf.draw(gpu, game);
             let ring = hf.ring_number(game);
-            self.landmarks.draw(gpu, game, ring);
+            self.landmarks.draw(gpu, game, hf, ring);
             self.afar.draw(gpu, game, ring);
             self.house_meshes.draw(gpu, game, ring);
         }
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
+        }
+        self.snowmesh.draw(gpu, game, &self.snowmap);
+        if self.range == 0 {
+            self.wires.draw(gpu, game); // (queued: they go over everything opaque)
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
@@ -1208,11 +1258,17 @@ impl Scene {
             self.afar.draw_rolling(gpu, game, self.far.as_ref().map(|fv| &fv.baker.front), &self.camera);
         }
         self.stage.draw(gpu, game, &self.camera, self.day.lamps_on(), self.dt, &mut self.figures, &mut self.skin_posed);
-        self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed); // those who are not players (FANG_NPCS)
+        // (soft balls are drawn in the richer look only; without them a flash is a star)
+        let soft = gpu.look_on() && self.range == 0 && !self.blasts.calm;
+        if let Some(s) = game.survival.as_mut() {
+            s.fight.soft = soft;
+        }
+        self.npcs.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed, soft); // those who are not players (FANG_NPCS)
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
         }
+        self.seat.draw(gpu, game, self.dt, &mut self.figures, &mut self.skin_posed);
         let planes = game.plane_views();
         for v in planes.iter() {
             if let Some(f) = &game.flight {
@@ -1228,6 +1284,9 @@ impl Scene {
                     }
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    if gpu.look_on() && v.rotor.is_some() && !v.burnt {
+                        helidraw::surfaces(p.mesh, &mut self.skin_verts);
+                    }
                     gpu.draw_dynamic(&self.skin_verts);
                 }
             }
@@ -1244,12 +1303,28 @@ impl Scene {
                 }
             }
         }
+        airliftdraw::world(gpu, game, &self.camera, &mut self.skin_verts);
         if game.onslaught.on || game.survival.is_some() || game.mob.is_some() || !self.stand_ins.is_empty() {
             self.draw_horde(gpu, game);
         }
+        self.swarm.try_it(game, env_number("FANG_SWARM")); // a swarm without the mode, for a look at it
+        if game.swarm.is_some() {
+            let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
+            self.swarm.draw(gpu, game, &cull);
+        }
         self.held.draw(gpu, game);
         self.clutter.draw(gpu, game);
+        self.closeups.draw(gpu, game);
         self.ruins.draw(gpu, game, &self.house_meshes, self.houses.as_ref());
+        if game.world.sea && !self.water_fauna.critters.is_empty() {
+            let mut fb = Batch::new();
+            self.water_fauna.draw(game.ox, game.oy, &mut fb);
+            if fb.triangle_count() > 0 {
+                self.fauna_verts.clear();
+                push_batch(&fb, &mut self.fauna_verts);
+                gpu.draw_dynamic(&self.fauna_verts);
+            }
+        }
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
@@ -1281,9 +1356,14 @@ impl Scene {
         }
         if self.range == 0 {
             self.blasts.draw(gpu, game, self.camera.position, &mut self.day.puffs); // (its balls are sorted with all others)
-            self.dust.draw(gpu, game, &self.day.puffs); // soft, sorted as one: after everything opaque
+            if soft {
+                shotdraw::glow(game, &self.shots(game), &mut self.day.puffs);
+            }
+            self.breath.draw(game, &mut self.figures.mouths, &mut self.day.puffs);
+            self.dust.draw(gpu, game, &self.day.puffs, self.weather.car_shedding); // soft, sorted as one: after everything opaque
             self.weather.draw(gpu, game);
         }
+        self.figures.mouths.clear(); // (where no breath was drawn)
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
         craftdraw::ghost(gpu, game, &mut self.skin_verts);
         fortifydraw::ghost(gpu, game, &mut self.skin_verts);
@@ -1292,13 +1372,20 @@ impl Scene {
         self.split.dynamic = micros(t);
     }
 
+    // The flashes of the shots just fired: the player's, and those of the people who are not players as they were last drawn.
+    fn shots(&self, game: &Game) -> Vec<MuzzleFlash> {
+        let mut all = self.npcs.flashes();
+        all.extend(game.survival.as_ref().and_then(|s| s.muzzle_flash()));
+        all
+    }
+
     // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the
     // persistent buffer, then every instance of it goes down in one instanced draw.
     fn draw_horde(&mut self, gpu: &mut Gpu, game: &mut Game) {
         let ox = game.ox;
         let oy = game.oy;
         let on = &mut game.onslaught;
-        if on.dressed(0).is_some() {
+        if on.rich() {
             match self.figures.crowd(gpu, on) {
                 Ok((pose, fill)) => {
                     self.t_pose = pose;
@@ -1349,15 +1436,7 @@ impl Scene {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
                 let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
-                // from the hip in a narrow room the camera is right behind the gun: the beam begins a little way off, or it is a wall across the view
-                let near = (a - self.camera.position).length();
-                let long = (b - a).length();
-                let skip = (BEAM_FROM - near).max(0.0);
-                if long <= skip {
-                    continue;
-                }
-                let a = a + (b - a) * (skip / long.max(0.001));
-                push_ribbon(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
+                shotdraw::streak(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
             }
             gpu.draw_dynamic(&self.ribbon);
         }
@@ -1445,12 +1524,11 @@ fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
     game.ch.set_rich(true);
-    game.onslaught.set_planar(planar_asked());
     if s.look {
         game.onslaught.set_rich(true); // its zombies dressed, as in survival
     }
     game.onslaught.horde_cap = HORDE_CAP;
-    game.onslaught.lod_dist = 5.0;
+    game.onslaught.lod_dist = LOD_DIST;
     game.enable_shared();
     weather::from_env(&mut game, s.look);
     game
@@ -1534,7 +1612,6 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(s) = settings {
         game.ch.set_outfit(s.outfit);
     }
-    game.onslaught.set_planar(planar_asked());
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
         game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
@@ -1542,7 +1619,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.onslaught.set_rich(true);
     }
     game.onslaught.horde_cap = HORDE_CAP;
-    game.onslaught.lod_dist = 5.0;
+    game.onslaught.lod_dist = LOD_DIST;
     if let Ok(v) = std::env::var("FANG_HORDE") {
         if let Ok(n) = v.trim().parse::<usize>() {
             game.onslaught.stress = n.min(5000);
@@ -1637,6 +1714,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if !settings::full("FANG_FLOW", false) {
         game.world.set_flow(false); // the rivers without rapids and falls, as in a tape from before them
     }
+    // one or two of the island's towns are large (docs/design/cities.md); FANG_LARGE_TOWNS=0: none, as in a tape from before them. The island is another one without
+    game.world.large = settings::full("FANG_LARGE_TOWNS", false);
     if settings::full("FANG_ROADS", false) && !env_off("FANG_RIVERS") {
         game.set_roads(true);
     } else if rivers {
@@ -1694,8 +1773,16 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     } else {
         age_buildings(&mut game, scene.as_ref().and_then(|s| s.decay));
     }
+    // Onslaught (worldlib's rush.rs): on survival's body and world, in a town
+    if from_launcher && mode == settings::GameMode::Onslaught {
+        game.enable_rush();
+    }
+    // Airlift (worldlib's airlift.rs): survival's world from a helicopter
+    if from_launcher && mode == settings::GameMode::Airlift && !game.enable_airlift() {
+        eprintln!("worldvk: airlift: this island has too few places for colonies");
+    }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
-    if game.cars.is_some() && settings::full("FANG_BIKES", false) {
+    if game.cars.is_some() && game.rush.is_none() && game.airlift.is_none() && settings::full("FANG_BIKES", false) {
         game.enable_bikes();
     }
     let missing = game.lay_test_map();
@@ -1734,8 +1821,10 @@ fn main() {
         } else if args[i] == "--launcher" {
             launcher = true;
             windowed = true;
+        } else if args[i] == "--check-sounds" {
+            std::process::exit(if sound::check() { 0 } else { 1 });
         } else {
-            eprintln!("worldvk: unknown argument {} (expected --window or --launcher)", args[i]);
+            eprintln!("worldvk: unknown argument {} (expected --window, --launcher or --check-sounds)", args[i]);
             std::process::exit(2);
         }
     }
@@ -2311,10 +2400,14 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
             screen::top_left(game, fw, scale, &mut rates.items);
         }
     }
-    for it in rates.items.iter() {
-        gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+    if look {
+        screen::print(gpu, &rates.items);
+    } else {
+        for it in rates.items.iter() {
+            gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+        }
     }
-    if !hidden && look {
+    if !hidden && look && menu.is_none() {
         screen.clean(gpu, game); // over the numbers: a window hides them, not they a window
     }
     if gpu.look_on() && !hidden && game.survival.is_none() {
@@ -2393,6 +2486,9 @@ fn apply_frame_size(s: &settings::Settings, gpu: &mut Gpu) {
 // Those of them that change the game or the picture: a tape that is played has them too.
 fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, screen: &mut screen::Screen) {
     gpu.set_post_options(s.ao, s.bloom, s.grade);
+    if let Err(e) = gpu.set_render_scale(s.scale) {
+        eprintln!("worldvk: render scale: {}", e);
+    }
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.choose_for_next(s.outfit); // (who is out there already stays as he is)
@@ -2440,7 +2536,7 @@ type SessionStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option
 fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, headless: bool, save_path: Option<String>) -> LauncherStep {
     let (ww, wh) = window.size();
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
-    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false), reserve_blocks: Some(0) };
+    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false), scale: None, reserve_blocks: Some(0) };
     let mut gpu = match Gpu::new_windowed_with(ww.max(64), wh.max(64), &target, true, true, opts) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan launcher", e),
@@ -2891,15 +2987,11 @@ fn open_session(
     let menu_enabled = interactive || env_on("FANG_VK_MENU") || settings.from_launcher;
     let mut pause_menu = menu::Menu::new(menu::MenuKind::Pause, if game.royale.is_some() { DEFAULT_MAX_VIEW } else { game.world.rmax });
     pause_menu.open = false;
-    let mut start_onslaught = settings.from_launcher && settings.mode == settings::GameMode::Onslaught;
     let mut console = console::Console::new();
     if game.led.is_none() {
         console.start(&mut game, &mut scene.day, gpu.look_on());
     }
     let mut muted_buttons: u8 = 0; // the same after a report
-    if settings.from_launcher && settings.mode == settings::GameMode::Airlift {
-        console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
-    }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
             "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={} decay={}",
@@ -3082,6 +3174,7 @@ fn open_session(
                 window.set_capture(false);
                 settings.sync_view(game.world.radius, game.world.rmax);
                 settings.debug_hud = screen.debug;
+                pause_menu.told = game.survival.as_ref().filter(|s| s.round.is_none()).map_or(String::new(), |s| format!("Day {}, {}", s.clock.day, s.clock.label()));
                 pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
                 if env_on("FANG_MENU_LOG") {
                     eprintln!("worldvk: menu: open {}", settings.summary());
@@ -3093,6 +3186,7 @@ fn open_session(
             window.set_capture(false);
             settings.sync_view(game.world.radius, game.world.rmax);
             settings.debug_hud = screen.debug;
+            pause_menu.told = game.survival.as_ref().filter(|s| s.round.is_none()).map_or(String::new(), |s| format!("Day {}, {}", s.clock.day, s.clock.label()));
             pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
             swallow_esc = true;
             if env_on("FANG_MENU_LOG") {
@@ -3251,10 +3345,6 @@ fn open_session(
         let mut frame_keys = mask & !KEY_ESCAPE;
         if still || naming {
             frame_keys = 0;
-        }
-        if start_onslaught && !paused {
-            frame_keys |= KEY_O;
-            start_onslaught = false;
         }
         let mut input = Input {
             keys: frame_keys,

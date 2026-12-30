@@ -15,6 +15,8 @@ pub const OTHERS_MOST: usize = 63;
 pub const MARKS_MOST: u16 = 1024;
 /// How many zombies one message has at most.
 pub const ZOMBIES_MOST: u16 = 512;
+/// How many animals one message has at most.
+pub const BEASTS_MOST: u16 = 256;
 /// The most entries of a list in one message: what somebody wears and carries, or what is in a garment that lies on the ground.
 pub const PIECES_MOST: u8 = 250;
 /// The longest state of a ride, in bytes.
@@ -82,6 +84,19 @@ pub struct Zombie {
     pub state: u8,
 }
 
+/// An animal, only to be drawn: its number, its place as near.rt packs it, 256ths of a turn, species, state, and packed flags (stag, size, altitude).
+#[derive(Clone, Copy)]
+pub struct Beast {
+    pub id: u32,
+    pub x: u16,
+    pub y: u16,
+    pub z: u16,
+    pub turn: u8,
+    pub kind: u8,
+    pub state: u8,
+    pub flags: u8,
+}
+
 /// A vehicle that moves, only to be drawn: its record's number, its place as Other has it, the heading in 65536ths of a turn, how it is pitched
 /// and rolled, how the front wheels are turned, and its speed. What the last four numbers mean is the game's. It takes 25 bytes. Somebody who
 /// falls or hangs under a parachute is one too: 2^31 and the player's number.
@@ -131,7 +146,7 @@ pub enum Tell {
     /// All the zombies near a chunk (its two numbers plus 32768, from which their places are counted) after `step`. One that is not in it is not there.
     Herd { step: u32, area_x: u16, area_y: u16, list: Vec<Zombie> },
     /// The figure has been taken away; where it is now the next Now says. `why`: 1 a zombie has caught it, 2 it was in an aircraft that has
-    /// crashed, 3 it came down too hard.
+    /// crashed, 3 it came down too hard, 4 a wolf or a boar has bitten it.
     Moved { why: u8 },
     /// From now on this is one's turn (Ask's Step has it), and one sits in that place of the vehicle of that record, or is on foot (`id` 0):
     /// then `place` is 0 got out, 1 fell off, 2 taken out, 3 jumped and in the air, 4 down again (the turn is as it was).
@@ -150,6 +165,8 @@ pub enum Tell {
     /// A fence, a post or another such thing that cars knock down is so from now on: `how` 0 it stands again, 1 it has just been broken, 2 it lies.
     /// Which one: its kind and the bits of its place, as the game has them.
     Broke { how: u8, kind: u8, x: u64, y: u64 },
+    /// All the animals near a chunk (its two numbers plus 32768, from which their places are counted) after `step`.
+    Fauna { step: u32, area_x: u16, area_y: u16, list: Vec<Beast> },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -251,6 +268,29 @@ fn zombie(r: &mut Rest) -> Option<Zombie> {
     let kind = r.u8()?;
     let state = r.u8()?;
     Some(Zombie { id, x, y, z, turn, kind, state })
+}
+
+fn put_beast(out: &mut Vec<u8>, o: &Beast) {
+    put_u32(out, o.id);
+    put_u16(out, o.x);
+    put_u16(out, o.y);
+    put_u16(out, o.z);
+    out.push(o.turn);
+    out.push(o.kind);
+    out.push(o.state);
+    out.push(o.flags);
+}
+
+fn beast(r: &mut Rest) -> Option<Beast> {
+    let id = r.u32()?;
+    let x = r.u16()?;
+    let y = r.u16()?;
+    let z = r.u16()?;
+    let turn = r.u8()?;
+    let kind = r.u8()?;
+    let state = r.u8()?;
+    let flags = r.u8()?;
+    Some(Beast { id, x, y, z, turn, kind, state, flags })
 }
 
 fn put_roll(out: &mut Vec<u8>, o: &Roll) {
@@ -442,6 +482,14 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             put_u64(&mut out, *x);
             put_u64(&mut out, *y);
         }
+        Tell::Fauna { step, area_x, area_y, list } => {
+            out.push(23);
+            put_u32(&mut out, *step);
+            put_u16(&mut out, *area_x);
+            put_u16(&mut out, *area_y);
+            put_u16(&mut out, list.len() as u16);
+            put_beasts(&mut out, list);
+        }
     }
     out
 }
@@ -461,6 +509,12 @@ fn put_pieces(out: &mut Vec<u8>, pieces: &[Piece]) {
 fn put_zombies(out: &mut Vec<u8>, list: &[Zombie]) {
     for o in list {
         put_zombie(out, o);
+    }
+}
+
+fn put_beasts(out: &mut Vec<u8>, list: &[Beast]) {
+    for o in list {
+        put_beast(out, o);
     }
 }
 
@@ -512,6 +566,21 @@ fn zombies(mut r: Rest, n: u16) -> Option<Vec<Zombie>> {
     let mut left = n;
     while left > 0 {
         let o = zombie(&mut r)?;
+        out.push(o);
+        left -= 1;
+    }
+    if !r.done() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Exactly n animals, and nothing after them.
+fn beasts(mut r: Rest, n: u16) -> Option<Vec<Beast>> {
+    let mut out: Vec<Beast> = Vec::new();
+    let mut left = n;
+    while left > 0 {
+        let o = beast(&mut r)?;
         out.push(o);
         left -= 1;
     }
@@ -760,6 +829,18 @@ fn broke(mut r: Rest) -> Option<Tell> {
     Some(Tell::Broke { how, kind, x, y })
 }
 
+fn fauna(mut r: Rest) -> Option<Tell> {
+    let step = r.u32()?;
+    let area_x = r.u16()?;
+    let area_y = r.u16()?;
+    let n = r.u16()?;
+    if n > BEASTS_MOST {
+        return None;
+    }
+    let them = beasts(r, n)?;
+    Some(Tell::Fauna { step, area_x, area_y, list: them })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell> {
     let mut r = Rest::of(bytes);
@@ -786,6 +867,7 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         20 => return stands(r),
         21 => return heard(r),
         22 => return broke(r),
+        23 => return fauna(r),
         _ => return None,
     }
 }

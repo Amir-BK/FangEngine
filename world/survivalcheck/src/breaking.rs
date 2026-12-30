@@ -439,7 +439,7 @@ fn walls(c: &mut Check, g: &mut Game) {
     c.line(stopped == tries, &format!("a whole wall stops walkers and sight, and one with a hole at its foot walkers: {} of {}", stopped, tries));
     c.line(through == tries && sees == tries && ways == tries, &format!("two pieces out, one over the other, and one walks ({}), sees ({}) and is followed ({}) through, of {}", through, sees, ways, tries));
     let t = times(&took);
-    c.line(t.0 < 60.0, &format!("the house is made again in {:.1} ms, {:.1} at most", t.0, t.1));
+    c.time(t.0 < 60.0, &format!("the house is made again in {:.1} ms, {:.1} at most", t.0, t.1));
 
     // kept while the house is unloaded, and dark in its closed walls
     let s = &list[0];
@@ -458,8 +458,9 @@ fn walls(c: &mut Check, g: &mut Game) {
     };
     let with = dark(g);
     let kept: Vec<_> = g.world.doors.holes.drain(..).collect();
+    g.world.doors.rebuild_hole_index();
     let without = dark(g);
-    g.world.doors.holes = kept;
+    g.world.doors.set_holes(kept);
     c.line(with > without, &format!("a closed house shows its holes from afar: {} triangles more", with - without.min(with)));
     g.teleport(hx + 12000.0, hy, 0.0);
     calm(g, 0, 0, 120);
@@ -591,7 +592,7 @@ fn all_of_it(c: &mut Check, g: &mut Game) {
     let t = times(&took);
     println!("      {} pieces of {} homes; the slowest frame {:.1} ms, {} records", pieces, list.len().min(5), t.1, g.world.doors.holes.len());
     c.line(pieces > 100 && stuck == 0 && doors && empty == 0, &format!("houses can be stripped to their posts: {} would not break, {} boxes without a size, doors as before: {}", stuck, empty, doors));
-    c.line(t.0 < 60.0, &format!("and the frames do not take long over it: {:.1} ms", t.0));
+    c.time(t.0 < 60.0, &format!("and the frames do not take long over it: {:.1} ms", t.0));
     survival_mut(g).dead = true;
     frame(g, &input(fang::host::KEY_RESTART, 0));
     calm(g, 0, 0, 200);

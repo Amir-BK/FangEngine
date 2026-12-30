@@ -98,7 +98,7 @@ pub fn furniture_scale(id: ItemId) -> f64 {
         0.8
     } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS || id == item::CLOTH || id == item::DIRTY_CLOTHES {
         0.8
-    } else if id == item::MEDKIT || id == item::CAP || id == item::BEANIE || id == item::BOONIE || id == item::KNIFE || id == item::HATCHET || id == item::MACHETE {
+    } else if id == item::MEDKIT || id == item::CAP || id == item::BEANIE || id == item::BOONIE || id == item::HELMET || id == item::BANDANA || id == item::SUNGLASSES || id == item::KNIFE || id == item::HATCHET || id == item::MACHETE {
         0.75
     } else if id == item::WOOD {
         0.6
@@ -109,7 +109,7 @@ pub fn furniture_scale(id: ItemId) -> f64 {
 
 fn wears(id: ItemId) -> bool {
     id == item::CLOTH || id == item::DIRTY_CLOTHES || id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS || id == item::CAP
-        || id == item::BEANIE || id == item::BOONIE || id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK
+        || id == item::BEANIE || id == item::BOONIE || id == item::HELMET || id == item::BANDANA || id == item::SUNGLASSES || id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK
 }
 
 fn eats(id: ItemId) -> bool {
@@ -206,10 +206,14 @@ pub fn areas(p: &Piece, lamp: bool, out: &mut Vec<Area>) {
                 area(out, -hw + 0.5, hw - 0.5, -hd + 0.5, hd - 0.5, h, AIR);
             }
         }
-        // before the screen, beside its foot
+        // beside the set, before what stands there at the back
         TV => {
-            area(out, -hw + 0.3, -6.3, 0.6, hd - 0.2, 13.0, AIR);
-            area(out, 6.3, hw - 0.3, 0.6, hd - 0.2, 13.0, AIR);
+            let top = crate::furniture::TV_STAND;
+            if crate::furniture::tv_side(p.house) < 0.0 {
+                area(out, 1.6, hw - 0.3, 0.6, hd - 0.2, top, AIR);
+            } else {
+                area(out, -hw + 0.3, -1.6, 0.6, hd - 0.2, top, AIR);
+            }
         }
         // a book and a cup
         COFFEE_TABLE => {

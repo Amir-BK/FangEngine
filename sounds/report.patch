@@ -1,0 +1,55 @@
+patch report
+about A shot from far off. What is left of the crack goes with the distance, the blast comes soft and low, and the land gives it back: from
+about far away one hears more of the roll than of the shot. How late and how loud it comes the game says.
+once  3.2
+
+in    far        0.5       0..1     How far off: 0 a few hundred metres, 1 a kilometre and a half and more
+in    answered   0         0..1     The mixer's land gives it back (land.rs): then it has no roll of its own
+
+knob  crack      1         0..3     What is left of the crack
+knob  front      1         0..3     The blast itself
+knob  front_hz   520  Hz   150..2000    and how deep it is
+knob  thump      1         0..3     The punch under it
+knob  thump_hz   70   Hz   30..200
+knob  roll       1         0..3     What the land gives back
+knob  roll_len   1.6  s    0.3..2.2     and for how long
+knob  level      1         0..6     Loudness
+
+vary    = chance   low=0.92 high=1.09 seed=1
+white   = noise    seed=2
+other   = noise    seed=3
+third   = noise    seed=4
+uneven  = drift    seconds=0.09 seed=5
+t       = clock
+
+# the shot: sharp from some hundred metres, a soft knock from far off
+k1      = envelope attack=0.0008+0.003*far decay=0.03+0.05*far
+snap    = bandpass in=white*k1 hz=2600-1500*far q=0.6
+k2      = envelope attack=0.002+0.010*far hold=0.004 decay=(0.16+0.16*far)*(1-0.55*answered)
+push    = bandpass in=other*k2 hz=vary*front_hz*(1-0.35*far) q=0.7
+k3      = envelope attack=0.003+0.009*far decay=(0.26+0.2*far)*(1-0.4*answered)
+low     = sine     hz=vary*thump_hz*(1+1.2*pow(0.001,t/0.09))
+struck  = drive    in=(1-0.75*far)*1.6*crack*snap+3.2*front*push+0.55*thump*low*k3 amount=1
+
+# the land: a first answer from near by, then slopes and woods farther off, each later, longer and duller
+a1      = chance   low=0.16 high=0.32 seed=11
+a2      = chance   low=0.45 high=0.80 seed=12
+a3      = chance   low=0.95 high=1.50 seed=13
+b1      = chance   low=0.35 high=0.75 seed=14
+b2      = chance   low=0.25 high=0.65 seed=15
+b3      = chance   low=0.10 high=0.45 seed=16
+r0      = envelope at=0.03 attack=0.06 decay=0.7*roll_len
+r1      = envelope at=a1 attack=0.03+0.05*far decay=0.8*roll_len
+r2      = envelope at=a2 attack=0.08+0.08*far decay=1.0*roll_len
+r3      = envelope at=a3 attack=0.15+0.10*far decay=1.1*roll_len
+hall    = lowpass  in=third*(0.55*r0+b1*r1+b2*r2+b3*r3) hz=(1300-650*far)*pow(0.35,t/roll_len) q=0.6
+rolls   = (1-answered)*roll*(0.45+0.4*far)*(1+0.45*uneven)*hall
+
+ends    = envelope hold=2.1 decay=0.9
+whole   = level*ends*((0.6+0.3*answered)*struck+1.5*rolls)
+out     = highpass in=whole hz=40
+
+# What the land hears is the blast alone, as in gun.patch
+sharp1  = envelope hold=0.0004 decay=0.004
+broad1  = envelope hold=0.0015 decay=0.016
+sent    = highpass in=level*(1.1*crack*sharp1+0.8*front*broad1) hz=90

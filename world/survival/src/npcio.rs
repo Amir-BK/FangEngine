@@ -9,7 +9,7 @@ use fang::math::{cos, sin, PI};
 
 use crate::npc::{Nature, Role};
 
-pub const VERSION: u32 = 1; // goes up when a field of either comes, goes or changes its meaning: a model is trained for one version
+pub const VERSION: u32 = 2; // goes up when a field of either comes, goes or changes its meaning: a model is trained for one version
 
 pub const KNOWN: usize = 6; // others it knows of, the most dangerous first
 pub const NOISES: usize = 3; // the last ones first
@@ -140,6 +140,7 @@ pub struct Arm {
     pub spare: u16,  // rounds for it in the bag
     pub reload: f32, // seconds until it is loaded; 0: it is not being loaded
     pub wait: f32,   // seconds until it can shoot or strike again
+    pub shot: f32,   // seconds since its own last shot; LONG_AGO: never
     pub cone: f32,   // radians: a round goes anywhere within this of where it points, as the NPC stands and holds it now
     pub has_gun: bool, // one with rounds for it
     pub has_blade: bool,
@@ -195,6 +196,8 @@ pub struct Zone {
     pub distance: f32,
     pub radius: f32,
     pub shrinks: f32, // units a second
+    pub next_outside: bool, // outside the next circle
+    pub next_left: f32,     // seconds until the current circle begins to close; 0 while closing, LONG_AGO when !on
 }
 
 #[derive(Clone)]
@@ -206,6 +209,7 @@ pub struct View {
     pub air: Air,
     pub fall: Fall,
     pub light: f32,     // 1 by day .. 0 pitch dark
+    pub gunfire: f32,   // how much farther shots carry to zombies (Mode::gunfire)
     pub struck: f32,    // seconds since it was last hurt,
     pub struck_from: f32, // the bearing of who did it,
     pub passed: f32,    // seconds since a round last went close by,
@@ -227,10 +231,11 @@ impl View {
             time: 0.0,
             dt: 0.0,
             me: Me { role: role, nature: nature, level: 0.0, health: 100.0, stamina: 100.0, food: 100.0, water: 100.0, bleeding: 0, winded: false, speed: 0.0, sneaking: false, pitch: 0.0, indoors: false, swimming: false, bandages: 0, meals: 0 },
-            arm: Arm { weapon: 0, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, cone: 0.0, has_gun: false, has_blade: false },
+            arm: Arm { weapon: 0, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, shot: LONG_AGO, cone: 0.0, has_gun: false, has_blade: false },
             air: Air { flying: false, zero: 50.0, across: 0.0, along: 0.0 },
             fall: Fall { age: LONG_AGO, hit: false, aside: 0.0, over: 0.0 },
             light: 1.0,
+            gunfire: 1.0,
             struck: LONG_AGO,
             struck_from: 0.0,
             passed: LONG_AGO,
@@ -241,7 +246,7 @@ impl View {
             way: Way { on: false, there: false, what: NOWHERE, id: 0, bearing: 0.0, distance: 0.0, left: 0.0 },
             room: [ROOM; WAYS],
             band: Band { size: 1, fallen: 0, number: 0, near: 0, engaged: false, bearing: 0.0, distance: 0.0 },
-            zone: Zone { on: false, outside: false, bearing: 0.0, distance: 0.0, radius: 0.0, shrinks: 0.0 },
+            zone: Zone { on: false, outside: false, bearing: 0.0, distance: 0.0, radius: 0.0, shrinks: 0.0, next_outside: false, next_left: LONG_AGO },
         }
     }
 }
@@ -418,6 +423,7 @@ impl Row {
         self.put("spare", v.arm.spare as f32 / 60.0);
         self.put("reload", v.arm.reload / 4.0);
         self.put("wait", v.arm.wait);
+        self.put("shot", v.arm.shot / SOON);
         self.put("cone", v.arm.cone * 5.0);
         self.yes("has_gun", v.arm.has_gun);
         self.yes("has_blade", v.arm.has_blade);
@@ -430,6 +436,7 @@ impl Row {
         self.put("fall_aside", v.fall.aside * 5.0);
         self.put("fall_over", v.fall.over * 5.0);
         self.put("light", v.light);
+        self.put("gunfire", v.gunfire / 4.0);
         self.put("struck", v.struck / SOON);
         self.way("struck_from", v.struck_from);
         self.put("passed", v.passed / SOON);
@@ -495,6 +502,8 @@ impl Row {
         self.put("zone_distance", v.zone.distance / FAR);
         self.put("zone_radius", v.zone.radius / FAR);
         self.put("zone_shrinks", v.zone.shrinks / 100.0);
+        self.yes("zone_next_outside", v.zone.next_outside);
+        self.put("zone_next_left", v.zone.next_left / 120.0);
     }
 
     // Controls, in the order of `controls_from`.

@@ -38,7 +38,7 @@ what was needed, the part was adapted into the source ([THIRD-PARTY-NOTICES.md](
  the world     worldlib, on worldgen   survival   flightlib
  --------------------------------------------------------------------------
  the engine    rattlib-vk
-               rattlib   fangvk   fangsynth   fangsound   fangnet
+               rattlib   fangvk   fangsynth   fangecho   fangsound   fangnet
                fang
 ```
 
@@ -51,6 +51,7 @@ A module uses only what stands below it; the line in the middle is the one betwe
 | [`fang`](fang/src) | The core: vectors and matrices, meshes, skeletons and clips, cameras, a software rasterizer, a bitmap font, the gamepad's mapping, and the frame protocol that makes every run repeatable | nothing |
 | [`fangvk`](fangvk/README.md) | The GPU: a Vulkan 1.0 renderer with hand-written bindings, windows on Windows and Linux, compute shaders, shadows, clouds, water, and the same renderer over WebGPU in a browser | `fang` |
 | [`fangsynth`](docs/design/audio.md) | Sounds that follow the game, made from short text files ([`sounds/`](sounds)) and mixed in stereo. It touches no device | `fang` |
+| [`fangecho`](fangecho/README.md) | What walls do to a sound, found by rays: echoes, how long a room rings, and the way a sound takes through a doorway or round a corner | `fang` |
 | [`fangsound`](fangsound/src/lib.rs) | The sound device, on Windows and in a browser. On Linux it is silent | nothing |
 | [`fangnet`](fangnet/src/lib.rs) | A WebSocket client that a frame loop can use without ever waiting: Windows, browser and Linux | nothing |
 | [`rattlib`](rattlib/README.md) | A small game library in raylib's spirit for programs that cannot see the screen: draw by name, play from a script, read as text what is on the screen and what looks wrong | `fang` |
@@ -112,11 +113,16 @@ and those below it, never one above:
 - **Battle Royale** and **Zombie Royale** against bots, by parachute on to a small island.
 - **Online:** players from Windows and from browsers on one server, with shared doors, loot, vehicles and zombies. It has no real fights yet
   ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
-- **Flight**, **Airlift**, **Onslaught**, a **Sandbox** and a **Test Map** with every vehicle and item laid out.
+- **Onslaught**, a survivor-like: a gun that fires by itself, three cards at each new level, grenades, fire bottles and air strikes, and a horde that beats
+  down doors, walls and whole houses ([docs/design/onslaught.md](docs/design/onslaught.md)).
+- **Airlift**: fly supplies between walled colonies with a helicopter, a hook on a line and little fuel, over towns full of zombies that follow noise
+  ([docs/design/airlift.md](docs/design/airlift.md)).
+- **Flight**, a **Sandbox** and a **Test Map** with every vehicle and item laid out.
 
 They share one world, made from a seed:
 
-- **An island** with mountains, rivers, lakes, a sea to swim and sail in, towns with streets grown as curves, and a port, a ski lodge and a bunker to find.
+- **An island** with mountains, rivers, lakes, a sea to swim and sail in, towns with streets grown as curves, one or two of them
+  [large](docs/design/cities.md) with blocks of flats and towers, [churches](docs/design/church.md) one can climb, and a port, a ski lodge and a bunker to find.
   Outside survival it is an endless continent.
 - **Buildings one can walk into**, furnished, and left to the weather for years.
 - **Things to drive:** ten kinds of car and truck, bicycles, boats, a ferry, an An-2 with a flight model that stalls, a helicopter, and a parachute at every seat of the aircraft.
@@ -154,13 +160,13 @@ What you run depends on the compiler that built it:
 
 ## What is proved
 
-- **Memory safety, with no annotations from us:** `fang`, `fangsynth`, `rattlib`, the world's libraries and most programs that open no window. No
+- **Memory safety, with no annotations from us:** `fang`, `fangsynth`, `rattlib`, the world's libraries, and the games and examples that open no window. No
   out-of-bounds writes, no use after free. Such a program may still panic (a bad index or an integer overflow stops it) or draw the wrong picture.
 - **Behaviour, by contracts:** the server's crates. For every possible input, what is written to the network or a save is what is read back, no bytes can crash the
   reader, and moving things about in a bag neither loses nor doubles one. [Its README](world/worldserver/README.md) says what each crate promises, and what is not proved.
   `examples/rules/` was the first try: the bookkeeping of a horde mode.
 - **Never proved:** the Vulkan backend, the sound output, the network client, `rattlib-vk`, every program that opens a window with them, and the
-  development tools that `tools/prove.sh` does not list.
+  development tools that `tools/prove.sh` does not list. It proves a check program only when that is named: `prove.sh survivalcheck`.
 
 **Is Rattle useful for games?** Not for the part a player runs, and not because of the language. It compiled our Rust unchanged, matched `rustc`
 for speed, and gives the same frames on scripted runs. But its programs run on x86-64 Linux only, and it has no package manager and no libraries for windows, sound or
@@ -187,7 +193,7 @@ bash tools/build-vk-rustc.sh                # Linux: build/worldvk-rustc (needs 
 bash tools/bootstrap-rattle.sh     # clones and bootstraps the Rattle compiler; takes hours
 bash tools/build.sh                # the engine and its programs, to build/NAME; add -O3 for a release build
 bash tools/build-vk.sh -O3         # the Vulkan game; bash tools/play.sh opens its launcher
-bash tools/prove.sh                # verified builds with Bazel, to build/NAME-proved
+bash tools/prove.sh                # verified builds of the engine, the libraries and the games with Bazel, to build/NAME-proved
 bash tools/build-server.sh         # proves and builds the multiplayer server
 ```
 

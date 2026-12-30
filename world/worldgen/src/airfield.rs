@@ -285,7 +285,7 @@ fn seg_point(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> (f64, f64) {
 // is what really keeps the strip off the streets).
 pub fn town_reach(t: &Town) -> f64 {
     let grid = ((2 * t.size + 1) as f64) * OMT_F;
-    organic_radius(t).max(grid).min(RT_CAP)
+    grid.min(RT_CAP).max(organic_radius(t))
 }
 
 // ---------------------------------------------------------------- the cache

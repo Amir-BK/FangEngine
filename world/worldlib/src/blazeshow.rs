@@ -68,6 +68,7 @@ pub struct Lamp {
 #[derive(Clone, Copy)]
 pub struct Spark {
     pub at: [f64; 3],
+    pub vel: [f32; 3], // game units per second, for directional ember streaks ([0; 3]: static pulsing ember)
     pub half: f64,
     pub heat: f32, // 1 white hot, 0 about to go out
 }
@@ -103,6 +104,7 @@ pub struct Show {
     pub lamps: Vec<Lamp>,
     pub sparks: Vec<Spark>,
     pub veil: f32, // how thick the smoke is about the eye, 0 to 1
+    pub wind: [f32; 2], // normalized wind direction/strength in game (x, y)
     columns: Vec<Column>,
     charred: Vec<Charred>,
     last: f64,
@@ -185,8 +187,8 @@ struct Build<'a> {
 impl<'a> Build<'a> {
     fn flame(&mut self, at: [f64; 3], half: f64, high: f64, much: f64, seed: f64, from: u8) {
         if much > 0.01 {
-            // the tops of the taller ones are blown along
-            self.show.flames.push(Flame { at: [at[0] + self.wind[0] * high * 0.2, at[1] + self.wind[1] * high * 0.2, at[2]], half: half, high: high, much: much.min(1.0) as f32, seed: (seed * 997.0) as f32, from: from });
+            // keep the flame foot anchored on the fuel; puff.vert bends the upper body with wind
+            self.show.flames.push(Flame { at: at, half: half, high: high, much: much.min(1.0) as f32, seed: (seed * 997.0) as f32, from: from });
         }
     }
 
@@ -359,7 +361,11 @@ impl<'a> Build<'a> {
             What::Room { .. } => {}
             _ => {
                 let shed = is_a(p, breaking::SHED);
+                // a wall of a house of one's own: up both of its faces and over its top; its floor: on top of that
+                let built = matches!(p.what, What::Block { .. });
+                let (wall, deck) = (built && p.half.1 < 6.0, built && p.high < 10.0);
                 let (per, least, most, tall) = match p.what {
+                    What::Block { .. } if wall => (4.0, 6.0, 10.0, 38.0),
                     What::Block { .. } | What::Prop { .. } | What::Board { .. } => (14.0, 3.0, 4.0, 22.0),
                     What::Heap { .. } => (20.0, 4.0, 7.0, 30.0),
                     What::Length { .. } => (18.0, 2.0, 9.0, 30.0),
@@ -369,14 +375,16 @@ impl<'a> Build<'a> {
                 for k in 0..n as i32 {
                     let q = |m: i32| r(10 + k * 8 + m);
                     let along = p.half.0 * ((k as f64 + q(0)) / n.max(1) as f64 * 2.0 - 1.0);
-                    let aside = p.half.1.max(3.0) * (q(1) * 2.0 - 1.0);
+                    let aside = if wall { (p.half.1 + 3.0 + 2.0 * q(1)) * if k % 2 == 0 { 1.0 } else { -1.0 } } else { p.half.1.max(3.0) * (q(1) * 2.0 - 1.0) };
                     let (x, y) = (p.at[0] + along * p.u.0 - aside * p.u.1, p.at[1] + along * p.u.1 + aside * p.u.0);
-                    if !p.flames(x, y, 4.0) {
+                    if !p.flames(x, y, if wall { 6.0 } else { 4.0 }) {
                         continue;
                     }
                     // a shed burns from its walls and, taller, from its top
                     let (z, high) = if shed {
                         if k % 3 == 0 { (p.at[2] + p.high - 14.0, tall * (0.8 + 0.9 * q(2))) } else { (p.at[2] + p.high * 0.5 * q(3), tall * (0.6 + 0.6 * q(2))) }
+                    } else if deck {
+                        (p.at[2] + p.high, tall * (0.5 + 0.8 * q(2)))
                     } else if let What::Heap { .. } = p.what {
                         (p.at[2] + p.high * 0.5 * q(3), tall * (0.4 + q(2)))
                     } else {
@@ -406,14 +414,14 @@ impl<'a> Build<'a> {
             let age = self.t - born;
             let part = (age / LIFE).max(0.0).min(1.0);
             let r = |j: i32| draw(at[0] + (m & 1023) as f64, at[1], 600 + j);
-            let wide = (44.0 + spread * 0.55 * (1.0 - part) + 340.0 * power(part, 0.9)) * larger * (0.55 + 0.45 * strength) * (0.75 + 0.5 * r(0));
+            let wide = (54.0 + spread * 0.60 * (1.0 - part) + 360.0 * power(part, 0.92)) * larger * (0.55 + 0.45 * strength) * (0.75 + 0.5 * r(0));
             let drift = age * (0.3 + 1.1 * part);
             let turn = r(1) * 6.283;
-            // it does not go straight up: each ball a little to one side
+            // it does not go straight up: each ball curls to one side with gentle multi-frequency sway
             let off = 0.45 * wide * r(2) + spread * 0.3 * r(3);
-            let x = at[0] + (self.wind[0] * 190.0 + 9.0) * drift + off * cosf(turn + 0.21 * age);
-            let y = at[1] + (self.wind[1] * 190.0 + 4.0) * drift + off * sinf(turn + 0.17 * age);
-            let z = at[2] + high * power(part, 0.82) + 0.2 * wide * (r(4) - 0.5);
+            let x = at[0] + (self.wind[0] * 190.0 + 9.0) * drift + off * cosf(turn + 0.21 * age) + 0.14 * wide * sinf(0.47 * age + turn * 2.0);
+            let y = at[1] + (self.wind[1] * 190.0 + 4.0) * drift + off * sinf(turn + 0.17 * age) + 0.14 * wide * cosf(0.39 * age + turn * 1.7);
+            let z = at[2] + high * part * (1.35 - 0.35 * part) + 0.2 * wide * (r(4) - 0.5);
             let thick = 0.98 * (0.55 + 0.45 * strength).min(1.0) * rise(age, 0.0, 0.5) * (1.0 - part * part * part);
             // darkest at the fire, paler as the air gets into it
             let (low, top): ([f64; 3], [f64; 3]) = match tone {
@@ -423,7 +431,7 @@ impl<'a> Build<'a> {
             };
             let pale = (part * 1.2 + 0.25 * (r(5) - 0.5)).max(0.0).min(1.0);
             let col = [(low[0] + (top[0] - low[0]) * pale) as u8, (low[1] + (top[1] - low[1]) * pale) as u8, (low[2] + (top[2] - low[2]) * pale) as u8];
-            self.show.smoke.push(Smoke { at: [x, y, z], wide: wide, col: col, thick: thick as f32, seed: (r(6) * 997.0) as f32, turn: (turn + 0.12 * age) as f32, floor: at[2] - 300.0, warm: (1.0 - part * 2.6).max(0.0) as f32 });
+            self.show.smoke.push(Smoke { at: [x, y, z], wide: wide, col: col, thick: thick as f32, seed: (r(6) * 997.0) as f32, turn: (turn + 0.12 * age) as f32, floor: at[2] - 300.0, warm: (1.0 - part * 2.1).max(0.0) as f32 });
         }
     }
 
@@ -527,7 +535,18 @@ impl<'a> Build<'a> {
             let swirl = 26.0 * q * sinf(self.t * (3.0 + 3.0 * g(3)) + turn);
             let x = at[0] + off * cosf(turn) + swirl + self.wind[0] * along;
             let y = at[1] + off * sinf(turn) + 26.0 * q * cosf(self.t * 3.3 + turn) + self.wind[1] * along;
-            self.show.sparks.push(Spark { at: [x, y, at[2] - 20.0 + up], half: 1.4 + 2.2 * g(4) * g(4), heat: (1.0 - q * q) as f32 });
+            let z = at[2] - 20.0 + up;
+            let dt_s = 0.025;
+            let qp = (q - dt_s / lasts).max(0.0);
+            let tp = self.t - dt_s;
+            let upp = (120.0 + 560.0 * g(2)) * power(qp, 0.85) * if far { 1.3 } else { 1.0 };
+            let alongp = qp * if far { 1500.0 } else { 260.0 };
+            let xp = at[0] + off * cosf(turn) + 26.0 * qp * sinf(tp * (3.0 + 3.0 * g(3)) + turn) + self.wind[0] * alongp;
+            let yp = at[1] + off * sinf(turn) + 26.0 * qp * cosf(tp * 3.3 + turn) + self.wind[1] * alongp;
+            let zp = at[2] - 20.0 + upp;
+            let inv_dt = 1.0 / dt_s;
+            let vel = [((x - xp) * inv_dt) as f32, ((y - yp) * inv_dt) as f32, ((z - zp) * inv_dt) as f32];
+            self.show.sparks.push(Spark { at: [x, y, z], vel: vel, half: 1.4 + 2.2 * g(4) * g(4), heat: (1.0 - q * q) as f32 });
         }
     }
 
@@ -551,7 +570,7 @@ impl<'a> Build<'a> {
                 let thick = l.thick(h) * 0.98;
                 let side = cosf(turn) * thick;
                 let heat = left * (0.28 + 0.2 * sinf(self.t * (1.3 + r(2)) + r(3) * 6.283));
-                self.show.sparks.push(Spark { at: [p[0] - l.uy * side, p[1] + l.ux * side, p[2] + sinf(turn) * thick], half: 0.6 + 1.0 * r(4) * left, heat: heat as f32 });
+                self.show.sparks.push(Spark { at: [p[0] - l.uy * side, p[1] + l.ux * side, p[2] + sinf(turn) * thick], vel: [0.0; 3], half: 0.6 + 1.0 * r(4) * left, heat: heat as f32 });
             }
         }
     }
@@ -605,7 +624,7 @@ fn about(game: &Game, s: &Survival, eye: [f64; 3]) -> f64 {
 
 impl Show {
     pub fn new() -> Show {
-        Show { flames: Vec::new(), smoke: Vec::new(), lamps: Vec::new(), sparks: Vec::new(), veil: 0.0, columns: Vec::new(), charred: Vec::new(), last: 0.0 }
+        Show { flames: Vec::new(), smoke: Vec::new(), lamps: Vec::new(), sparks: Vec::new(), veil: 0.0, wind: [0.0, 0.0], columns: Vec::new(), charred: Vec::new(), last: 0.0 }
     }
 
     // All of it for one picture, seen from `eye`. Where nothing burns and nothing has lately, all the lists stay empty.
@@ -615,6 +634,7 @@ impl Show {
         self.lamps.clear();
         self.sparks.clear();
         self.veil = 0.0;
+        self.wind = [0.0, 0.0];
         let s = match &game.survival {
             Some(s) => s,
             None => return,
@@ -632,6 +652,7 @@ impl Show {
             return;
         }
         let (wind, _) = s.blaze.held.unwrap_or(([s.wind[0] / WIND_FULL, s.wind[1] / WIND_FULL], s.rain));
+        self.wind = [wind[0] as f32, wind[1] as f32];
         self.sources(game, s, t);
         let far = |x: f64, y: f64| ((x - eye[0]) * (x - eye[0]) + (y - eye[1]) * (y - eye[1])).sqrt();
         // the nearest first

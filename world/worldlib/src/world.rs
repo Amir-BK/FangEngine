@@ -77,6 +77,8 @@ fn reach_of(m: &Mark) -> [f64; 4] {
         }
     } else if m[3] >= 0.0 && (m[0] == edits::POLE as f64 || m[0] == edits::ALL as f64) {
         r += WIRE_SPAN;
+    } else if m[0] == edits::FENCE as f64 && (m[3] == crate::airbase::LEFT || m[3] == crate::airbase::RIGHT) {
+        r += worldgen::airbase::PANEL; // (the lengths beside it hang from it)
     }
     [m[1] - r, m[2] - r, m[1] + r, m[2] + r]
 }
@@ -197,6 +199,7 @@ pub struct World {
     pub flow: bool,   // those rivers have rapids and falls and are seen to run (docs/design/flow.md); on, FANG_FLOW=0 turns it off
     pub sea: bool,    // a deep sea to swim and sail in (docs/design/water.md); FANG_SEA=1 turns it on (off by default)
     pub roads: bool,  // one network of roads for the island (worldgen::isleroads); FANG_ROADS=1 turns it on (off by default)
+    pub large: bool,  // and it has large towns (worldgen::roads::with_large): to be cleared before `set_roads`; FANG_LARGE_TOWNS=0 does (on by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
@@ -211,6 +214,8 @@ pub struct World {
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub fleet: Fleet, // the vehicles of a world that several play in (fleet.rs); off unless switched on
+    pub(crate) flat: Vec<(f64, f64, bool)>, // the wild bushes that something went over, and whether each was a low shrub (brush.rs)
+    sides: Vec<(f64, f64, f64)>, // the way lengths of an airfield's fence were thrown (World::thrown)
     pub(crate) felled: Vec<crate::felled::Thing>, // what cars have knocked down in such a world (felled.rs)
     pub(crate) eyes: Vec<[i32; 2]>, // the chunks the eyes were in when the streaming last ran; for one eye, the camera's alone
     pub(crate) many: bool,          // chunks are kept for several eyes (for_many): found by `places`, not in a ring
@@ -220,11 +225,18 @@ pub struct World {
     pub interiors_built: u32,
     pub house_tris_built: u32, // triangles of house interiors made by chunk builds
     pub edits: Edits,      // the edit file's (worldgen::edits); `cache.edits` has them only in the world they are for
+    defer_edits: u32,      // nesting depth of deferred/batched edit updates
+    edits_dirty: bool,     // edits were appended while deferred
     pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world asks `touched` since the number it has
     pub pieces_changed: u32, // goes up whenever a change while playing is one of furniture lines (change_edits)
     log: Vec<(u32, [f64; 4])>, // the rectangles each of those changes reaches, with the number it made
     house_log: Vec<(u32, [f64; 4])>, // and those of them that a line of a house reaches
     made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
+}
+
+// A tree that the editor has set there is felled for good: a removal takes only what the seed has grown.
+pub(crate) fn unplace(e: &mut edits::Edits, x: f64, y: f64) {
+    e.places.retain(|p| p.kind != edits::TREE || (p.x - x).abs() > 0.01 || (p.y - y).abs() > 0.01);
 }
 
 impl World {
@@ -239,7 +251,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_from: INNER_R, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, large: true, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_from: INNER_R, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), flat: Vec::new(), sides: Vec::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), defer_edits: 0, edits_dirty: false, edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -316,6 +328,7 @@ impl World {
             self.empty_slot(i);
         }
         self.epoch = self.epoch.wrapping_add(1);
+        self.flat.clear();
         self.plans.clear();
         self.cache.levels.clear();
     }
@@ -353,9 +366,32 @@ impl World {
         }
     }
 
+    // Defers `change_edits` calls from `break_things` until the matching `flush_edits`, so a blast/plough/fire diffs once per step.
+    pub fn begin_edits(&mut self) {
+        self.defer_edits = self.defer_edits.saturating_add(1);
+    }
+
+    pub fn flush_edits(&mut self) {
+        if self.defer_edits > 0 {
+            self.defer_edits -= 1;
+        }
+        if self.defer_edits == 0 && self.edits_dirty {
+            self.force_flush_edits();
+        }
+    }
+
+    pub(crate) fn force_flush_edits(&mut self) {
+        if self.edits_dirty {
+            self.edits_dirty = false;
+            let e = self.edits.clone();
+            self.change_edits_in(e, None);
+        }
+    }
+
     // The edits of a file (or Edits::none()); every chunk is dropped.
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
+        self.edits_dirty = false;
         self.logs.clear();
         self.ruins.clear();
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
@@ -476,14 +512,12 @@ impl World {
                 k += 1;
             }
         }
-        let mut k = 0;
-        while k < self.doors.holes.len() {
-            let (x, y) = (self.doors.holes[k].lot_x, self.doors.holes[k].lot_y);
-            if change.renamed(self, x, y) {
-                self.doors.holes.remove(k);
-            } else {
-                k += 1;
-            }
+        let mut holes = std::mem::replace(&mut self.doors.holes, Vec::new());
+        let before = holes.len();
+        holes.retain(|h| !change.renamed(self, h.lot_x, h.lot_y));
+        self.doors.holes = holes;
+        if self.doors.holes.len() != before {
+            self.doors.rebuild_hole_index();
         }
         let mut k = 0;
         while k < self.doors.roofs.len() {
@@ -566,6 +600,64 @@ impl World {
         e
     }
 
+    // What is about to be knocked down is pushed the way (wx, wy): a length of an airfield's fence comes to lie on that side (airbase.rs). To be said
+    // before break_things, or `fell`.
+    pub fn thrown(&mut self, o: &Obstacle, wx: f64, wy: f64) {
+        if !crate::carbox::is_mesh(o) || wx * wx + wy * wy < 1.0e-6 {
+            return;
+        }
+        let r = if crate::airbase::side_of(o.ux, o.uy, wx, wy) > 0.0 { crate::airbase::LEFT } else { crate::airbase::RIGHT };
+        self.sides.retain(|s| s.0 != o.x || s.1 != o.y);
+        if self.sides.len() >= crate::felled::MOST {
+            self.sides.remove(0);
+        }
+        self.sides.push((o.x, o.y, r));
+    }
+
+    // A length of fence starts to go down, and somebody else draws it until it lies.
+    pub(crate) fn falls(&mut self, o: &Obstacle) {
+        self.cache.falling.push((o.x, o.y));
+    }
+
+    // Only these are still on their way down: the chunks draw the others.
+    pub(crate) fn still_fall(&mut self, now: &[(f64, f64)]) {
+        let mut k = 0;
+        while k < self.cache.falling.len() {
+            let (x, y) = self.cache.falling[k];
+            if now.contains(&(x, y)) {
+                k += 1;
+                continue;
+            }
+            self.cache.falling.remove(k);
+            if let Some(i) = self.get((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+                self.slots[i].repaint = true;
+            }
+        }
+    }
+
+    // Is the chunk that draws what stands or lies at (x, y) still to be made again?
+    pub(crate) fn to_repaint(&self, x: f64, y: f64) -> bool {
+        self.get((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32).map_or(false, |i| self.slots[i].repaint || self.slots[i].stale)
+    }
+
+    // To which side of its run a length of an airfield's fence that somebody threw down lies: true to the left.
+    pub fn lies_left(&self, o: &Obstacle) -> Option<bool> {
+        self.edits.knocked(edits::FENCE, o.x, o.y).map(|r| r == crate::airbase::LEFT)
+    }
+
+    // The radius of the removal that takes such a thing at (x, y) away.
+    pub(crate) fn takes(&self, kind: u8, x: f64, y: f64) -> f64 {
+        if kind == edits::WASHING {
+            return WASHING_R;
+        }
+        if kind == edits::FENCE {
+            if let Some(s) = self.sides.iter().find(|s| s.0 == x && s.1 == y) {
+                return s.2;
+            }
+        }
+        1.5
+    }
+
     // The fences, hedges, benches and small posts whose own places are `at` are knocked down (a car in survival): out of what stops
     // one at once, and out of the picture when their chunk is made again, by a removal like the editor's. False if the edits are
     // another world's, or too many.
@@ -573,16 +665,47 @@ impl World {
         if at.len() * BREAKS.len() > self.changes_left() {
             return false;
         }
+        if self.defer_edits > 0 {
+            if self.edits.is_empty() {
+                self.edits.world.clear();
+                for i in 0..self.seed.len {
+                    self.edits.world.push(self.seed.name[i] as char);
+                }
+                self.edits.organic = self.organic;
+            }
+            for i in 0..at.len() {
+                if at[i].2 == KIND_TRUNK {
+                    unplace(&mut self.edits, at[i].0, at[i].1);
+                    self.edits.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
+                    continue;
+                }
+                let kinds = self.breaks_by(at[i]);
+                for k in 0..kinds.len() {
+                    let r = self.takes(kinds[k], at[i].0, at[i].1);
+                    self.edits.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: r, line: 0 });
+                }
+            }
+            let chunk = |v: f64| (v / 1000.0).floor() as i32;
+            for i in 0..self.slots.len() {
+                let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+                if live && at.iter().any(|p| (chunk(p.0) - cx).abs() <= 2 && (chunk(p.1) - cy).abs() <= 2) {
+                    self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && o.kind == p.2));
+                }
+            }
+            self.edits_dirty = true;
+            return true;
+        }
         let mut e = self.own_edits();
         for i in 0..at.len() {
             if at[i].2 == KIND_TRUNK {
+                unplace(&mut e, at[i].0, at[i].1);
                 e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
                 continue;
             }
             // (what it is may be told from its shape, and a world takes only so many edits)
             let kinds = self.breaks_by(at[i]);
             for k in 0..kinds.len() {
-                e.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: if kinds[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
+                e.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: self.takes(kinds[k], at[i].0, at[i].1), line: 0 });
             }
         }
         // (what stands is in the list of its own chunk or of one beside it: to search them all takes milliseconds)
@@ -634,6 +757,7 @@ impl World {
         self.seed.roads = self.roads;
         self.seed.grown = self.grown;
         self.seed_idx = idx;
+        self.find_large();
         self.renew_cache();
         self.install_edits();
         self.doors.clear();
@@ -725,6 +849,7 @@ impl World {
     pub fn set_island(&mut self, radius: u32) {
         self.island = radius;
         self.seed.island = radius;
+        self.find_large();
         self.renew_cache();
         self.install_edits();
         self.doors.clear();
@@ -808,6 +933,7 @@ impl World {
             self.seed.rivers = true;
             self.seed.civic = true;
         }
+        self.find_large();
         self.renew_cache();
         self.install_edits();
         self.doors.clear();
@@ -816,6 +942,14 @@ impl World {
         self.ruins.clear();
         self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
+    }
+
+    // The places of the large towns, if it is to have any. (After everything else about the seed is settled.)
+    fn find_large(&mut self) {
+        self.seed.larges = 0;
+        if self.large && self.seed.laid() {
+            self.seed = worldgen::roads::with_large(&self.seed);
+        }
     }
 
     // The largest view distance this world was made for (the host's choice), and the distance within which chunks get everything.
@@ -942,6 +1076,7 @@ impl World {
             ch.grove = Grove::empty();
             ch.gcol = Vec::new();
             ch.lamps = Vec::new();
+            ch.signs = Vec::new();
         }
         let i = match self.get(cx, cy) {
             Some(i) => i,
@@ -967,6 +1102,7 @@ impl World {
                 self.repaint(i, inner);
             }
         }
+        self.stay_flat(i);
         self.set_open_slot(i, !self.slots[i].open.is_empty());
         if came {
             self.live += 1;
@@ -994,6 +1130,7 @@ impl World {
         c.gcol = ch.gcol;
         c.grove = ch.grove;
         c.lamps = ch.lamps;
+        c.signs = ch.signs;
         c.screens = ch.screens;
     }
 
@@ -1408,11 +1545,13 @@ impl World {
         }
         let (a, f) = housewalk::to_local(&h.spec, x, y);
         let (a0, a1, f0, f1) = h.foot(h.storeys - 1);
-        if a < a0 || a > a1 || f < f0 || f > f1 || self.doors.roof_hole(&h.spec, x, y).is_some() {
+        // (no roof runs through a church's tower)
+        if a < a0 || a > a1 || f < f0 || f > f1 || self.doors.roof_hole(&h.spec, x, y).is_some() || crate::church::open_above(&h.spec, a, f) {
             return None;
         }
         // (one that a ladder leads to is stood on where it is drawn: ladders.rs)
-        let mut roof = if crate::barn::is(h.spec.civic) { None } else { h.decks.first().map(|d| d.z1) };
+        let inside = crate::barn::is(h.spec.civic) || crate::church::is(h.spec.civic); // (their decks are lofts)
+        let mut roof = if inside { None } else { h.decks.first().map(|d| d.z1) };
         for o in self.slots[i].obs.iter() {
             if roof.is_some() {
                 break;
@@ -1578,7 +1717,7 @@ impl World {
             }
         }
         if self.blocks.any() {
-            let t = self.blocks.enter(p, q, grow).0;
+            let t = self.blocks.view(p, q, grow);
             way.free = way.free.min(t);
             way.tight = way.tight.min(t);
         }
@@ -1645,6 +1784,19 @@ impl World {
         found
     }
 
+    // How many of the open houses have their middle within `far` of (x, y).
+    pub fn houses_within(&self, x: f64, y: f64, far: f64) -> usize {
+        let mut n = 0;
+        for idx in 0..self.open_slots.len() {
+            for h in self.slots[self.open_slots[idx]].open.iter() {
+                if (h.cx - x) * (h.cx - x) + (h.cy - y) * (h.cy - y) < far * far {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     // The same for the outer doorways alone, which shut behind a figure well inside (HouseWalk::enter_doors).
     pub fn house_door(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
         let mut best = 1.0f64;
@@ -1665,6 +1817,9 @@ impl World {
 
     // Is (x, y, z) indoors in an open house?
     pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
+        if self.blocks.indoors(x, y, z) {
+            return true; // (a room the player built: storeys.rs)
+        }
         if !self.houses {
             return false;
         }
@@ -1836,6 +1991,20 @@ impl World {
         }
     }
 
+    // River current velocity at (gx, gy), game units per second; (0, 0) when still or flow is off.
+    pub fn flow(&self, gx: f64, gy: f64) -> (f64, f64) {
+        if !self.seed.flow || !self.rivers {
+            return (0.0, 0.0);
+        }
+        match self.cache.network(&self.seed) {
+            Some(net) => {
+                let f = net.flow_at(gx, gy);
+                (f.x, f.y)
+            }
+            None => (0.0, 0.0),
+        }
+    }
+
     // Height of what is drawn to stand on: the terrain mesh, or the road surface where there is one.
     pub fn footing(&self, gx: f64, gy: f64) -> f64 {
         let (base, lift) = self.base(gx, gy);
@@ -1863,6 +2032,12 @@ impl World {
             Some(i) => {
                 let c = &self.slots[i];
                 let (lx, ly) = (gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0);
+                if c.ways.len() > 0 {
+                    // the park's stairs are laid without the mesh
+                    if let Some(z) = crate::statuepark_stairs::level(&c.ways, gx, gy) {
+                        return (z, 0.0);
+                    }
+                }
                 let (base, lift) = base_of(&c.hn, &c.rn, &c.lift, lx, ly);
                 if c.falls.len() > 0 {
                     // a fall's ledge is rock like the ground: exactly, for the bed under it is too steep for the cells of `lift`

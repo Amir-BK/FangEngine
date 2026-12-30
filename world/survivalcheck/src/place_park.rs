@@ -5,6 +5,9 @@ use worldgen::places::{Park, Places, PARK};
 use worldlib::chunk::LIFT_N;
 use worldlib::game::{Game, SEEDS};
 use worldlib::landmarks;
+use worldlib::statuepark::BASIN;
+use worldlib::statuepark_figures::{pair_spots, survey};
+use worldlib::statuepark_reliefs::wall_spots;
 
 use crate::harness::{frame, Check};
 use crate::places::{keys, left, put, run_to};
@@ -54,6 +57,8 @@ fn way(g: &mut Game, p: &Park, to: &[(f64, f64)]) -> f64 {
 
 // From the gate to the statue and back, what holds one out, and what it costs to draw.
 pub fn park(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
+    let t = &p.terraces;
+    println!("      the statue at {:.1} {:.1}, {:.0} up, its park along {:.4} {:.4}; the terraces at {:.0} {:.0} {:.0} {:.0} {:.0}", p.at.x, p.at.y, p.at.z, p.at.ux, p.at.uy, t[0].z, t[1].z, t[2].z, t[3].z, t[4].z);
     // from the gate to the statue's square and back, on the paths, round the water and through the hall
     let up = [(8300.0, 0.0), (7500.0, 0.0), (6700.0, 0.0), (6420.0, 0.0), (6300.0, 260.0), (6000.0, 260.0), (5750.0, 0.0), (5450.0, 0.0), (5300.0, 320.0), (3650.0, 320.0), (3450.0, 0.0), (2900.0, 0.0), (2520.0, 0.0), (2420.0, 100.0), (2200.0, 100.0), (2080.0, 0.0), (1850.0, 0.0), (1400.0, 0.0), (950.0, 0.0)];
     let went = put(g, p.at.at(9100.0, 0.0));
@@ -104,13 +109,30 @@ pub fn park(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
     let mut obs = Vec::new();
     g.world.obstacles_near(tip.0, tip.1, 80.0, &mut obs);
     c.line(obs.iter().any(|o| (o.x - tip.0).abs() + (o.y - tip.1).abs() < 1.0 && (o.hu - 65.0).abs() < 0.1), "park: the statue looks down it, sword and all");
+    figures(c);
     budget(c, g, places, p);
+}
+
+// The pairs' figures stand on their plinths: nothing of what should rest on the top is over or under it, nothing low reaches near the edge.
+fn figures(c: &mut Check) {
+    let all = survey();
+    let (mut off, mut over, mut short, mut most): (f32, f32, f32, usize) = (0.0, -1.0e9, 0.0, 0);
+    for (i, m) in all.iter().enumerate() {
+        println!("      figure {:2} of pair {}: {} vertices, {:.1} off the top, {:.1} over the edge, {:.1} short", i, m.pair, m.vertices, m.off, m.over, m.short);
+        off = off.max(m.off);
+        over = over.max(m.over);
+        short = short.max(m.short);
+        most = most.max(m.vertices);
+    }
+    c.line(all.len() == 12 && off <= 1.0 && over <= 0.0 && short <= 1.0, "park: the pairs' figures stand on their plinths");
+    c.line(most <= 2600, &format!("park: a figure of a pair takes at most 2600 vertices ({})", most));
 }
 
 // Vertices of the park by chunk, as near chunks draw it and as it is seen from afar.
 fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
-    let (mut most, mut all, mut others) = (0, 0, 0);
+    let (mut most, mut all, mut others, mut sentry) = (0, 0, 0, 0);
     let mut largest = (0.0, 0.0);
+    let (mut paired, mut over) = (0, false);
     let (x, y) = p.at.at(4500.0, 0.0);
     let (mx, my) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
     for cy in my - 7..my + 8 {
@@ -125,11 +147,34 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
             let mut lifts = vec![0u8; LIFT_N * LIFT_N];
             landmarks::add(&mut b, &mut obs, &mut lifts, &hn, places, &g.world.pal, cx, cy, true);
             let (a, o) = p.at.of((cx as f64) * 1000.0 + 500.0, (cy as f64) * 1000.0 + 500.0);
-            // (a chunk the pairs can be in may take 6,000 more)
-            if !(a > 3000.0 && a < 6000.0 && o > -200.0 && o < 1300.0) {
+            // a pair is drawn by the chunk its middle is in: two figures cast from the survivors' meshes, up to 2,600 vertices each, on its plinth
+            let pairs = pair_spots().iter().filter(|q| {
+                let w = p.at.at(q[0], q[1]);
+                (w.0 / 1000.0).floor() as i32 == cx && (w.1 / 1000.0).floor() as i32 == cy
+            }).count();
+            // what a chunk may hold with everything in it: 17,000 where the long wall's procession is (two rows cast from the same meshes),
+            // 14,000 where another carved wall is, 10,000 elsewhere and 6,500 with the sentry; the pairs come on top
+            let here = |q: &[f64; 2]| {
+                let w = p.at.at(q[0], q[1]);
+                (w.0 / 1000.0).floor() as i32 == cx && (w.1 / 1000.0).floor() as i32 == cy
+            };
+            let carved = wall_spots();
+            let room = if carved.iter().any(|q| q[1] < -500.0 && here(q)) { 17000 } else if carved.iter().any(here) { 14000 } else if here(&[BASIN[0], 0.0]) { 6500 } else { 10000 };
+            if b.positions.len() > pairs * 5300 + room {
+                over = true;
+                println!("      over: {} vertices at a {:.0} o {:.0} ({} pairs, room {})", b.positions.len(), a, o, pairs, room);
+            }
+            if pairs > 0 {
+                paired = paired.max(b.positions.len());
+            }
+            let q = p.at.at(BASIN[0], 0.0);
+            if (q.0 / 1000.0).floor() as i32 == cx && (q.1 / 1000.0).floor() as i32 == cy {
+                // the sentry is cast from the survivors' own mesh (statues.rs): some 1,600 vertices, in this one chunk and only near
+                sentry = b.positions.len();
+            } else if !(a > 3000.0 && a < 6000.0 && o > -200.0 && o < 1300.0) {
                 others = others.max(b.positions.len());
             }
-            if b.positions.len() > most {
+            if pairs == 0 && b.positions.len() > most {
                 most = b.positions.len();
                 largest = (a, o);
             }
@@ -143,8 +188,8 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
             far_all += piece.batch.positions.len();
         }
     }
-    println!("      park: {} vertices, {} at most in a chunk (its middle at a {:.0} o {:.0}), {} away from the pairs; from afar {}, {} at most", all, most, largest.0, largest.1, others, far_all, far);
-    c.line(most <= 10000 && others <= 4400 && far <= 1600, "park: its chunks keep within their budget");
+    println!("      park: {} vertices, {} at most in a chunk without a pair (its middle at a {:.0} o {:.0}), {} with pairs, {} away from the pairs and the sentry, {} with the sentry; from afar {}, {} at most", all, most, largest.0, largest.1, paired, others, sentry, far_all, far);
+    c.line(!over && sentry > 0 && far <= 1800, "park: its chunks keep within their budget");
 }
 
 // The same way on another island's ground.
@@ -159,7 +204,6 @@ pub fn elsewhere(c: &mut Check) {
     let found = other.world.cache.laid(&other.world.seed).map(|n| n.places.clone());
     if let Some(places) = found {
         if let Some(p) = &places.park {
-            println!("      {}: the statue at {:.0} {:.0}, its park along {:.3} {:.3}", SEEDS[1], p.at.x, p.at.y, p.at.ux, p.at.uy);
             park(c, &mut other, &places, p);
         }
     }

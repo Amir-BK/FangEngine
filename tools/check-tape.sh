@@ -44,14 +44,14 @@ ROOM="[[200,0],[1,0,-92,-104],[8,0],[1,0,0,0,1],[6,0],[1,0,-40,75],[8,0],[1,0,0,
 record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_RIVERS=0 FANG_ORGANIC=0 FANG_VK_START=1110,-748,62,180,-22 "FANG_CMD=edit; at 280; save $D/room.txt" FANG_VK_SIZE=1280x720 &
 wait
 # down a scope with advanced ballistics: the tap, the next distance, the wheel, the breath held, a shot, a walk, another, lowered. Once because the mode is
-# hardcore, once in arcade because the settings say so, begun in the launcher (whose keys, down to Launch, the session gets too)
+# hardcore, once in arcade because the settings say so, begun in the launcher (whose key, Enter on arcade, the session gets too)
 PGUP=67108864
 AIM="[4,$R],[200,0],[4,0,0,0,2],[40,0],[1,$PGUP],[20,0],[1,0,0,0,0,1],[20,0,1,0],[80,16],[2,16,0,0,1],[90,0],[60,4],[30,0],[2,0,0,0,1],[60,0],[4,0,0,0,2],[40,0]]"
-LAUNCH="[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,64],[1,0]"
+LAUNCH="[1,64],[1,0]"
 printf '%s\n' mode=survival ballistics=on resolution=1280x720 > $D/wish-settings.txt
 record aim 720 "[[60,0],$AIM" FANG_HARDCORE=1 "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
 record before 420 "[[60,0],[4,$R],[200,0],[30,0,0,0,2],[4,0,2,0,3],[60,0,0,0,2],[4,0,-3,1,3],[50,0]]" FANG_HARDCORE=1 FANG_SIGHTS=0 FANG_BALLISTICS=0 "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
-WAY=--launcher record wish 720 "[[3,0],$LAUNCH,[45,0],$AIM" FANG_VK_MENU=1 FANG_SETTINGS=$D/wish-settings.txt "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
+WAY=--launcher record wish 720 "[[3,0],$LAUNCH,[55,0],$AIM" FANG_VK_MENU=1 FANG_SETTINGS=$D/wish-settings.txt "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
 wait
 # a base: built in one session, there when the next begins, and on that one's tape
 T=16384

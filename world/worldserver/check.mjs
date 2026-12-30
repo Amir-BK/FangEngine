@@ -4,7 +4,7 @@ import net from 'node:net';
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { wait, text, step, WHO, helloOf, move, drop, pick, open, clientOn, TEE, JEANS, TOP, LEGS } from './talk.mjs';
+import { wait, text, step, WHO, helloOf, move, drop, pick, open, dress, clientOn, TEE, JEANS, TOP, LEGS } from './talk.mjs';
 
 const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4];
 const PROTOCOL = +/^const PROTOCOL: u16 = (\d+);/m.exec(readFileSync(new URL('src/main.rt', import.meta.url), 'utf8'))[1], WORLD = parseInt(process.argv[5], 16);
@@ -26,8 +26,8 @@ function take(x, y, id, want) { const b = Buffer.alloc(9); b.writeBigUInt64LE(Bi
 const keep = (line, secret = SECRET) => Buffer.concat([Buffer.from([5]), text(secret), text(line)]);
 const client = first => clientOn(PORT, first);
 // What the others are told: hair, skin and colours as chosen, the rest as dressed (worldlib's people.rs): a T-shirt, jeans or the chosen
-// trousers, no pack, no hat, no vest, and as the body and the beard are not chosen here, a man without one.
-const dressed = ([, topColor, pants, , , hair, hairColor, skin]) => [3, topColor, pants === 1 || pants === 6 ? 0 : pants, 0, 0, hair, hairColor, skin, 0, 0, 0].join();
+// trousers, no pack, no hat, no vest, and as the body, the beard and the eyes are not chosen here, a man without one and with brown ones.
+const dressed = ([, topColor, pants, , , hair, hairColor, skin]) => [3, topColor, pants === 1 || pants === 6 ? 0 : pants, 0, 0, hair, hairColor, skin, 0, 0, 0, 0].join();
 // ---- and one by hand, for what a browser would never send
 const GREETING = 'GET /x HTTP/1.1\r\nHost: a\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ';
 function raw(greeting = GREETING + randomBytes(16).toString('base64') + '\r\n\r\n') {
@@ -180,7 +180,7 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   await wait(300);
   for (const m of [pick(1), pick(4294967295, [200, 9, 9]), move([24, 0, 0], [0, 0, 0], 1, 77), move([TOP, 0, 0], [24, 0, 0], 1, 0)]) c.ws.send(m);
   await wait(500);
-  const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'herd' && m.is !== 'came' && m.is !== 'left');
+  const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'herd' && m.is !== 'fauna' && m.is !== 'came' && m.is !== 'left');
   check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there, in a house or on the ground, and empty cells: nothing happens (${after.map(m => m.is)})`);
   c.ws.send(open(12345));
   check((await c.until(x => x.last('cargo')))?.there === 0 && !c.closed, 'and a look into a garment that is not there is answered with that');
@@ -255,6 +255,10 @@ check(Math.abs(a.all('now').filter(m => m.at > t0).length / secs - 15) < 1.5, 'f
   const chunk = v => Math.floor(v / 1000) + 32768;
   check(Math.abs(herds.length / secs - 15) < 1.5 && herds.every(h => { const n = nows.get(h.step); return n && Math.abs(chunk(n.x) - h.area[0]) <= 1 && Math.abs(chunk(n.y) - h.area[1]) <= 1; }),
     'and each says which zombies are round the player');
+  const faunas = a.all('fauna').filter(m => m.at > t0);
+  check(Math.abs(faunas.length / secs - 15) < 1.5 && faunas.every(f => { const n = nows.get(f.step); return n && Math.abs(chunk(n.x) - f.area[0]) <= 1 && Math.abs(chunk(n.y) - f.area[1]) <= 1; }),
+    'and each says which animals are round the player');
+  a.ws.send(dress(999999));
 }
 check(seq - f1.answered >= 0 && seq - f1.answered < 12 && f1.answered > 60, 'the last input is answered soon');
 

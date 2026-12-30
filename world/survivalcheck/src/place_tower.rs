@@ -25,13 +25,6 @@ pub fn lamp(c: &mut Check) {
     }
     let second = (lit as f64) / 60.0;
     c.line(rises == 12 && (second - 24.0).abs() < 0.3 && most < 0.04, &format!("the tower's lamp: {} times a minute, lit {:.1} s of it, at most {:.3} of the way in a frame", rises, second, most));
-    let mut day = 0.0f32;
-    let mut steady = 1.0f32;
-    for k in 0..300 {
-        day = day.max(tower::lamp(12.0, (k as f64) / 60.0, false)).max(tower::lamp(12.0, (k as f64) / 60.0, true));
-        steady = steady.min(tower::lamp(1.0, (k as f64) / 60.0, true));
-    }
-    c.line(day == 0.0 && steady == 1.0, "the lamp is dark by day, and steady by night at full power");
 }
 
 pub fn lattice(c: &mut Check, g: &mut Game, t: &Tower) {

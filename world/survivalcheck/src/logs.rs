@@ -1070,8 +1070,9 @@ fn cost(c: &mut Check, at: (f64, f64), way: (f64, f64)) {
     let whole = stepped(at, way, false);
     let broke = stepped(at, way, true);
     // (limits far above what is usual, so that a busy machine does not reach them; and "ms", so that check-survival.sh does not compare the lines)
-    c.line(broke.us < 400.0 && broke.parts > timber::MOST, &format!("{} trees in {} parts ({} broken off) with 120 walkers cost {:.3} ms a step, the same trees whole {:.3}", broke.trees, broke.parts, broke.broken, broke.us / 1000.0, whole.us / 1000.0));
-    c.line(broke.each < 2.0, &format!("felling one, with all it asks, takes {:.3} ms ({:.2} at most)", broke.each, broke.most));
+    c.line(broke.parts > timber::MOST, &format!("{} trees lie in {} parts ({} broken off)", broke.trees, broke.parts, broke.broken));
+    c.time(broke.us < 400.0, &format!("{} trees in {} parts ({} broken off) with 120 walkers cost {:.3} ms a step, the same trees whole {:.3}", broke.trees, broke.parts, broke.broken, broke.us / 1000.0, whole.us / 1000.0));
+    c.time(broke.each < 2.0, &format!("felling one, with all it asks, takes {:.3} ms ({:.2} at most)", broke.each, broke.most));
 }
 
 struct Cost {

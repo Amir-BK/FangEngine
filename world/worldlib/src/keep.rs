@@ -1,12 +1,16 @@
 // keep - what stays of the world round what the player has built. A new life has whole houses, shut doors and nothing built; but within
 // ROUND of a block, or of what a house is made fast with (survive_fortify.rs), all is left as it was: the blocks and the pieces, the walls,
 // doors and furniture of the houses there, what was felled, and what lies on the ground. What was crafted to stand in the world, and the
-// blueprints, stay too, but nothing round them. The same as text is what a host writes to a file, so that it is there when the game is
+// blueprints, stay too, but nothing round them. Only the bars and beams that held doors from inside are off, since one begins outside
+// (`unbarred`). The same as text is what a host writes to a file, so that it is there when the game is
 // started again (worldvk's basefile.rs). With nothing built there is nothing to keep, and every world is as it was without this.
 //
 // The text, one thing a line, every number written so that it is read as the same one:
 //   world NAME SWITCHES                                     which world it is of: in another one nothing of it is taken
-//   block KIND X Y UX UY Z FOOT TURN OVER LEFT
+//   block KIND X Y UX UY Z FOOT TURN OVER LEFT              a cube, or a piece of a house of one's own (survival::framing),
+//   frame KIND X Y UX UY Z FOOT TURN OVER LEFT FED FED FED PROGRESS
+//                                                           and what was brought to the plan of one, or of its next stage
+//   broken KIND X Y UX UY Z FOOT TURN OVER LEFT             a piece of such a house as it was before it was broken (survive_mend.rs)
 //   door LOTX LOTY N FRONT OPEN HP BARRED MENDS
 //   wall LOTX LOTY FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LEFT
 //   fort LOTX LOTY KIND FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LOW STAGE HP WHOLE PLANNED FED FED FED PROGRESS ON X Y Z
@@ -35,12 +39,13 @@ use survival::bag::{self, Entry, Stack, INSIDE};
 use survival::building;
 use survival::camp;
 use survival::craft;
+use survival::framing;
 use survival::item;
 use survival::structure;
 use survival::timber;
 use worldgen::edits;
 
-use crate::blocks::Built;
+use crate::blocks::{Built, Plan};
 use crate::breakwall::WallHole;
 use crate::doors::{Burnt, DoorRecord};
 use crate::eztree;
@@ -54,6 +59,7 @@ use crate::survive_camp::{self, Store};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
 use crate::survive_loot::Ground;
+use crate::survive_raise::bars_off;
 use crate::town;
 use crate::world::World;
 use crate::wreck::Wreck;
@@ -82,20 +88,39 @@ fn flag(w: &mut SplitWhitespace) -> Option<bool> {
 }
 
 fn block_of(w: &mut SplitWhitespace) -> Option<Built> {
+    let kind = whole(w, 255.0).map(|k| k as u8).filter(|k| building::known(*k))?;
     let b = Built {
-        kind: whole(w, (building::KINDS - 1) as f64)? as u8,
+        kind: kind,
         x: number(w)?,
         y: number(w)?,
         ux: number(w)?,
         uy: number(w)?,
         z: number(w)?,
         foot: number(w)?,
-        turn: whole(w, 3.0)? as u8,
+        turn: whole(w, if framing::is(kind) { 255.0 } else { 3.0 })? as u8,
         over: flag(w)?,
         left: number(w)?,
         hid: 0,
     };
     if (b.ux * b.ux + b.uy * b.uy - 1.0).abs() < 1.0e-3 && b.left > 0.0 && b.left <= 1.0 { Some(b) } else { None }
+}
+
+fn frame_of(w: &mut SplitWhitespace) -> Option<Plan> {
+    let b = block_of(w)?;
+    if !b.framed() || framing::stage_of(b.kind) > framing::stages(framing::kind_of(b.kind)) {
+        return None;
+    }
+    let mut p = Plan { b: b, filled: [0; structure::MAX_PARTS], progress: 0.0 };
+    let s = p.stage();
+    for k in 0..structure::MAX_PARTS {
+        p.filled[k] = whole(w, s.parts[k].count as f64)? as u16;
+    }
+    p.progress = number(w)?.max(0.0).min(s.seconds);
+    if p.fed() { Some(p) } else { None }
+}
+
+fn block_text(b: &Built) -> String {
+    format!("{} {} {} {} {} {} {} {} {} {}", b.kind, b.x, b.y, b.ux, b.uy, b.z, b.foot, b.turn, bit(b.over), b.left)
 }
 
 fn door_of(w: &mut SplitWhitespace) -> Option<DoorRecord> {
@@ -118,7 +143,7 @@ fn wall_of(w: &mut SplitWhitespace) -> Option<WallHole> {
 }
 
 fn hole_of(w: &mut SplitWhitespace) -> Option<RoofHole> {
-    let h = RoofHole { lot_x: number(w)?, lot_y: number(w)?, a: number(w)?, f: number(w)?, ua: number(w)?, uf: number(w)?, long: number(w)?, wide: number(w)? };
+    let h = RoofHole::from_fields(number(w)?, number(w)?, number(w)?, number(w)?, number(w)?, number(w)?, number(w)?, number(w)?);
     if h.is_sound() { Some(h) } else { None }
 }
 
@@ -290,10 +315,23 @@ fn item_of(w: &mut SplitWhitespace) -> Option<item::ItemId> {
     None
 }
 
+// A door of one's own as a new life or a new session finds it. Whoever barred it from inside begins outside, and nobody is in there who
+// could open: the bars are off and it is shut, as worn as it was.
+fn unbarred(b: Built) -> Built {
+    let mut b = b;
+    if b.framed() && framing::kind_of(b.kind) == framing::DOORWAY && framing::stage_of(b.kind) == framing::BARRED {
+        b.left = bars_off(&b);
+        b.kind = framing::code(framing::DOORWAY, framing::HUNG);
+        b.turn = 0;
+    }
+    b
+}
+
 impl World {
     // Is (x, y) near enough to something built that it stays as it is?
     pub fn is_kept(&self, x: f64, y: f64) -> bool {
         self.blocks.list.iter().any(|b| (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) < ROUND * ROUND)
+            || self.blocks.plans.iter().any(|p| p.fed() && (p.b.x - x) * (p.b.x - x) + (p.b.y - y) * (p.b.y - y) < ROUND * ROUND)
             || self.doors.forts.iter().any(|f| f.counts() && (f.x - x) * (f.x - x) + (f.y - y) * (f.y - y) < ROUND * ROUND)
     }
 
@@ -304,17 +342,22 @@ impl World {
             s.push(self.seed.name[i] as char);
         }
         s.push_str(&format!(" {} {} {} {} {} {} {}", bit(self.organic), bit(self.grown), self.island, bit(self.relief), bit(self.rivers), bit(self.sea), bit(self.roads)));
+        if self.seed.larges > 0 {
+            s.push_str(" large");
+        }
         s
     }
 
     // A new life: all is whole and shut again, but for what is round something built.
     pub fn renew(&mut self) {
         self.raise_ruins(false);
-        if !self.blocks.any() && !self.doors.forts.iter().any(|f| f.counts()) {
+        if !self.has_built() {
             self.reset_doors();
             return;
         }
         let blocks = self.blocks.list.clone();
+        let mut plans = self.blocks.plans.clone();
+        plans.retain(|p| p.fed());
         let mut doors = self.doors.list.clone();
         let mut walls = self.doors.holes.clone();
         let mut open = self.doors.roofs.clone();
@@ -333,7 +376,7 @@ impl World {
         doused.retain(|r| self.is_kept(r.lot_x, r.lot_y) || lots.iter().any(|l| l.0 == r.lot_x && l.1 == r.lot_y));
         self.reset_doors();
         self.put_burnt(burnt, doused);
-        self.put_kept(blocks, doors, walls, open, pieces, forts);
+        self.put_kept(blocks, plans, doors, walls, open, pieces, forts);
     }
 
     // What of its houses is black, in a world that has nothing of the kind.
@@ -348,10 +391,27 @@ impl World {
         self.doors.doused = doused;
     }
 
+    // Does something stand in this world that a player built, or was something brought for it?
+    fn has_built(&self) -> bool {
+        self.blocks.any() || self.blocks.plans.iter().any(|p| p.fed()) || self.doors.forts.iter().any(|f| f.counts())
+    }
+
     // Puts what was kept into a world that has nothing of the kind.
-    fn put_kept(&mut self, blocks: Vec<Built>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, open: Vec<RoofHole>, pieces: Vec<Wreck>, forts: Vec<Fort>) {
+    fn put_kept(&mut self, blocks: Vec<Built>, plans: Vec<Plan>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, open: Vec<RoofHole>, pieces: Vec<Wreck>, forts: Vec<Fort>) {
         for b in blocks {
-            self.blocks.add(b);
+            self.blocks.add(unbarred(b));
+        }
+        self.blocks.settle();
+        for p in plans {
+            // (what goes on a piece only on that one)
+            let n = framing::stage_of(p.b.kind);
+            let fits = match self.blocks.at(p.b.x, p.b.y, p.b.z).map(|i| self.blocks.list[i].kind) {
+                Some(k) => framing::is(k) && n > 1 && framing::stage_of(k) == n - 1,
+                None => n == 1,
+            };
+            if fits && self.blocks.plan_at(&p.b).is_none() {
+                self.blocks.plans.push(p);
+            }
         }
         // the houses there are made again with it
         let mut lots: Vec<(f64, f64)> = Vec::new();
@@ -369,12 +429,14 @@ impl World {
             self.plan_again(r.lot_x, r.lot_y);
         }
         self.doors.list = doors;
-        self.doors.holes = walls;
+        self.doors.set_holes(walls);
         self.doors.roofs = open;
         self.doors.roofs.truncate(roofs::MOST);
         self.doors.wrecks = pieces;
-        for f in forts {
+        for mut f in forts {
             lots.push((f.lot_x, f.lot_y));
+            // (a beam is lifted, for the same reason as bars are off: it leans beside the door)
+            f.on = f.on && f.kind != structure::BAR;
             let _ = self.add_fort(f);
         }
         for i in 0..self.slots.len() {
@@ -398,18 +460,22 @@ impl Game {
         s
     }
 
-    // What is kept, as text; empty if nothing is built.
+    // What is kept, as text; empty if nothing is built, and nothing that was can be mended.
     pub fn kept(&self) -> String {
         let w = &self.world;
         let mut s = String::new();
         let crafted = self.survival.as_ref().map(|v| v.craft.props.len() > 0 || v.craft.blueprints.iter().any(|b| b.filled.iter().any(|n| *n > 0))).unwrap_or(false);
-        if !w.blocks.any() && !w.doors.forts.iter().any(|f| f.counts()) && !crafted {
+        let mends = self.survival.as_ref().map(|v| v.mode.voxel_build && v.raise.lost.len() > 0).unwrap_or(false);
+        if !w.has_built() && !crafted && !mends {
             return s;
         }
         let lot = |x: f64, y: f64| -> bool { w.is_kept(x, y) || w.doors.forts.iter().any(|f| f.counts() && f.lot_x == x && f.lot_y == y) };
         s.push_str(&format!("world {}\n", self.mark()));
         for b in w.blocks.list.iter() {
-            s.push_str(&format!("block {} {} {} {} {} {} {} {} {} {}\n", b.kind, b.x, b.y, b.ux, b.uy, b.z, b.foot, b.turn, bit(b.over), b.left));
+            s.push_str(&format!("block {}\n", block_text(b)));
+        }
+        for p in w.blocks.plans.iter().filter(|p| p.fed()) {
+            s.push_str(&format!("frame {} {} {} {} {}\n", block_text(&p.b), p.filled[0], p.filled[1], p.filled[2], p.progress));
         }
         for r in w.doors.list.iter() {
             if lot(r.lot_x, r.lot_y) {
@@ -470,6 +536,10 @@ impl Game {
             }
         }
         if let Some(v) = &self.survival {
+            // (T mends only where it is for the cubes otherwise)
+            for b in v.raise.lost.iter().filter(|_b| v.mode.voxel_build) {
+                s.push_str(&format!("broken {}\n", block_text(b)));
+            }
             for p in v.craft.props.iter() {
                 // (its age in steps, or the file would be written again and again for a fire that burns)
                 s.push_str(&format!("prop {} {} {} {} {} {} {} {}\n", p.kind, p.x, p.y, p.z, p.yaw, (p.age / AGES).floor() * AGES, p.hp, bit(p.on)));
@@ -510,6 +580,8 @@ impl Game {
     // world's. A line that makes no sense is passed over.
     pub fn take_kept(&mut self, text: &str) -> usize {
         let mut blocks: Vec<Built> = Vec::new();
+        let mut frames: Vec<Plan> = Vec::new();
+        let mut broken: Vec<Built> = Vec::new();
         let mut doors: Vec<DoorRecord> = Vec::new();
         let mut walls: Vec<WallHole> = Vec::new();
         let mut roofs: Vec<RoofHole> = Vec::new();
@@ -543,6 +615,8 @@ impl Game {
             }
             match word {
                 "block" => blocks.extend(block_of(&mut w)),
+                "frame" => frames.extend(frame_of(&mut w)),
+                "broken" => broken.extend(block_of(&mut w)),
                 "door" => doors.extend(door_of(&mut w)),
                 "wall" => walls.extend(wall_of(&mut w)),
                 "roof" => roofs.extend(hole_of(&mut w)),
@@ -596,12 +670,16 @@ impl Game {
                 _ => {}
             }
         }
-        let built = blocks.len() + forts.len() + props.len() + plans.len();
+        let built = blocks.len() + frames.len() + forts.len() + props.len() + plans.len();
         if built == 0 {
+            // (of a house that is gone altogether)
+            if let Some(v) = self.survival.as_mut() {
+                v.mend_again(&self.world.blocks, &broken);
+            }
             return 0;
         }
         self.world.put_burnt(burnt, doused);
-        self.world.put_kept(blocks, doors, walls, roofs, pieces, forts);
+        self.world.put_kept(blocks, frames, doors, walls, roofs, pieces, forts);
         // (before what lies about, some of which lies on their rubble)
         self.world.raze_again(&ruined, (self.ch.x, self.ch.y));
         for r in self.world.ruins.list.iter_mut() {
@@ -624,6 +702,7 @@ impl Game {
             }
         }
         if let Some(v) = self.survival.as_mut() {
+            v.mend_again(&self.world.blocks, &broken);
             for g in lying {
                 let _ = v.loot.lay(g.x, g.y, g.z, g.stack, g.cargo);
             }

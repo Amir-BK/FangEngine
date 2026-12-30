@@ -151,17 +151,31 @@ pub(crate) struct Cab {
     pub(crate) lid: f64,
     pub(crate) cols: i32,
     pub(crate) rows: i32,
+    pub(crate) foot: f64, // where its body begins, over its legs
+}
+
+// A counter's doors: one, a pair, or as many pairs as keep a door no wider than a person's arm is long (about 60 cm).
+fn counter_doors(w: f64) -> i32 {
+    if w > 26.0 { 2 * ((w - 2.0) / 36.0).ceil() as i32 } else { 1 }
+}
+
+// How high the cabinet is that a television stands on: the set takes the rest of the piece.
+pub(crate) const TV_STAND: f64 = 18.5;
+
+// Which end of its cabinet the set stands at, -1 or 1; the other end is free (spots.rs lays things there).
+pub(crate) fn tv_side(house: u32) -> f64 {
+    if mix(house, 91) % 2 == 0 { -1.0 } else { 1.0 }
 }
 
 pub(crate) fn cab(kind: u8, w: f64, h: f64) -> Cab {
     match kind {
-        NIGHTSTAND => Cab { height: h, lid: 1.5, cols: 1, rows: 2 },
-        WARDROBE => Cab { height: h, lid: 2.5, cols: 2, rows: 1 },
-        DRESSER => Cab { height: h - 4.0, lid: 1.8, cols: 2, rows: 3 },
-        TV => Cab { height: 13.0, lid: 1.5, cols: 2, rows: 1 },
-        COUNTER => Cab { height: h, lid: 3.0, cols: if w > 26.0 { 2 } else { 1 }, rows: 1 },
-        SINK => Cab { height: h - 6.0, lid: 3.0, cols: 2, rows: 1 },
-        _ => Cab { height: h - 3.0, lid: 1.8, cols: 2, rows: 1 },
+        NIGHTSTAND => Cab { height: h, lid: 1.5, cols: 1, rows: 2, foot: 3.0 },
+        WARDROBE => Cab { height: h, lid: 2.5, cols: 2, rows: 1, foot: 3.0 },
+        DRESSER => Cab { height: h - 4.0, lid: 1.8, cols: 2, rows: 3, foot: 3.0 },
+        TV => Cab { height: TV_STAND, lid: 1.5, cols: 2, rows: 1, foot: 6.5 },
+        COUNTER => Cab { height: h, lid: 3.0, cols: counter_doors(w), rows: 1, foot: 3.0 },
+        SINK => Cab { height: h - 6.0, lid: 3.0, cols: 2, rows: 1, foot: 3.0 },
+        _ => Cab { height: h - 3.0, lid: 1.8, cols: 2, rows: 1, foot: 3.0 },
     }
 }
 
@@ -187,12 +201,12 @@ pub fn fronts(kind: u8, w: f64, h: f64, out: &mut Vec<Front>) {
     }
     let c = cab(kind, w, h);
     let cw = (w - 2.0) / c.cols as f64;
-    let ch = (c.height - c.lid - 4.0) / c.rows as f64;
+    let ch = (c.height - c.lid - c.foot - 1.0) / c.rows as f64;
     for i in 0..c.cols {
         for j in 0..c.rows {
             let u0 = -hw + 1.0 + i as f64 * cw + 0.5;
-            let h0 = 3.5 + j as f64 * ch + 0.4;
-            out.push(Front { u0: u0, u1: u0 + cw - 1.0, h0: h0, h1: h0 + ch - 0.8, drawer: c.rows > 1, right: !(c.cols == 2 && i == 0) });
+            let h0 = c.foot + 0.5 + j as f64 * ch + 0.4;
+            out.push(Front { u0: u0, u1: u0 + cw - 1.0, h0: h0, h1: h0 + ch - 0.8, drawer: c.rows > 1, right: c.cols == 1 || i % 2 == 1 });
         }
     }
 }
@@ -250,7 +264,7 @@ pub fn hollows(kind: u8, w: f64, d: f64, h: f64, out: &mut Vec<Hollow>) {
     }
     let mut tops: Vec<f64> = Vec::new();
     boards(kind, w, h, &mut tops);
-    let (floor, roof, back, front) = if kind == FRIDGE { (3.5, h - 1.0, -hd + 1.2, hd - 2.4) } else { (4.2, c.height - c.lid - 0.6, -hd + 1.2, hd - 1.8) };
+    let (floor, roof, back, front) = if kind == FRIDGE { (3.5, h - 1.0, -hd + 1.2, hd - 2.4) } else { (c.foot + 1.2, c.height - c.lid - 0.6, -hd + 1.2, hd - 1.8) };
     let mut low = floor;
     for i in 0..tops.len() + 1 {
         let next = if i < tops.len() { tops[i] - 1.0 } else { roof };
@@ -379,10 +393,10 @@ impl Kit {
         let c = cab(kind, self.w, self.h);
         let dim = body.scaled(0.78);
         let roof = c.height - c.lid;
-        self.cube(b, mat, dim, -hw + 0.4, hw - 0.4, -hd, -hd + 1.0, 3.0, roof);
-        self.cube(b, mat, body, -hw + 0.4, -hw + 1.4, -hd + 1.0, hd - 1.4, 3.0, roof);
-        self.cube(b, mat, body, hw - 1.4, hw - 0.4, -hd + 1.0, hd - 1.4, 3.0, roof);
-        self.cube(b, mat, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, 3.0, 4.2);
+        self.cube(b, mat, dim, -hw + 0.4, hw - 0.4, -hd, -hd + 1.0, c.foot, roof);
+        self.cube(b, mat, body, -hw + 0.4, -hw + 1.4, -hd + 1.0, hd - 1.4, c.foot, roof);
+        self.cube(b, mat, body, hw - 1.4, hw - 0.4, -hd + 1.0, hd - 1.4, c.foot, roof);
+        self.cube(b, mat, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, c.foot, c.foot + 1.2);
         if c.lid > 0.0 {
             self.lid(b, kind, mat, top, roof, c.height);
         }
@@ -410,26 +424,26 @@ impl Kit {
     fn cabinet(&self, b: &mut Batch, kind: u8, hollow: bool, body: Color, front: Color, knob: Color, top: Color, mat: u8) {
         let hw = self.w * 0.5;
         let hd = self.d * 0.5;
-        let Cab { height, lid, cols, rows } = cab(kind, self.w, self.h);
-        self.cube(b, MAT_PLAIN, knob, -hw + 1.5, hw - 1.5, -hd, hd - 3.0, 0.0, 3.0);
+        let Cab { height, lid, cols, rows, foot } = cab(kind, self.w, self.h);
+        self.cube(b, MAT_PLAIN, knob, -hw + 1.5, hw - 1.5, -hd, hd - 3.0, 0.0, foot);
         if hollow {
             self.carcass(b, kind, body, top, mat);
             return;
         }
-        self.cube(b, mat, body, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, 3.0, height - lid);
+        self.cube(b, mat, body, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, foot, height - lid);
         if lid > 0.0 {
             self.lid(b, kind, mat, top, height - lid, height);
         }
         let cw = (self.w - 2.0) / cols as f64;
-        let ch = (height - lid - 4.0) / rows as f64;
+        let ch = (height - lid - foot - 1.0) / rows as f64;
         for i in 0..cols {
             for j in 0..rows {
                 let u0 = -hw + 1.0 + i as f64 * cw + 0.5;
-                let h0 = 3.5 + j as f64 * ch + 0.4;
+                let h0 = foot + 0.5 + j as f64 * ch + 0.4;
                 self.face(b, mat, front, u0, u0 + cw - 1.0, hd - 0.9, h0, h0 + ch - 0.8);
                 if rows == 1 {
                     // doors: a knob by the middle
-                    let k = if cols == 2 && i == 0 { u0 + cw - 3.6 } else { u0 + 1.6 };
+                    let k = if cols > 1 && i % 2 == 0 { u0 + cw - 3.6 } else { u0 + 1.6 };
                     self.cube(b, MAT_PLAIN, knob, k, k + 1.0, hd - 0.9, hd - 0.1, h0 + ch * 0.55, h0 + ch * 0.55 + 4.0);
                 } else {
                     let m = u0 + (cw - 1.0) * 0.5;
@@ -610,15 +624,41 @@ pub fn has_looks(kind: u8) -> bool {
     kind == BED || kind == BOOKSHELF || kind == RUG || kind == PLANT || kind == PICTURE || kind == COAT_STAND
 }
 
+// What is drawn of a piece. A few kinds of the richer look are dear (oldshelves.rs, `dear`): of those a chunk has the body, and what is near the camera
+// gets the rest as a mesh of its own over it (closeups.rs). Body and goods together look as the whole.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Form {
+    Whole,
+    Body,  // its boards, and rough shapes that lie inside its goods
+    Goods, // all that the body has not
+}
+
+// Is a piece one that has goods of its own?
+pub fn dear(kind: u8, pal: &Pal) -> bool {
+    pal.rich && (kind == BOOKSHELF || kind == TV || kind == TABLE_LAMP || kind == FLOOR_LAMP)
+}
+
 // The mesh of one piece, added to the batch. The batch's `mat` is left as it was.
 // A piece as it is for good: its fronts shut and solid.
 pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
-    mesh(b, p, at, pal, false);
+    mesh(b, p, at, pal, false, Form::Whole);
+}
+
+// A piece as a chunk has it; `hollow` as in add_hollow.
+pub fn add_body(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
+    mesh(b, p, at, pal, hollow, Form::Body);
+}
+
+// And what a dear one shows from near by, over its body. Nothing for the others.
+pub fn add_goods(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
+    if dear(p.kind, pal) {
+        mesh(b, p, at, pal, false, Form::Goods);
+    }
 }
 
 // One that opens without its fronts, which add_fronts draws as they stand.
 pub fn add_hollow(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
-    mesh(b, p, at, pal, true);
+    mesh(b, p, at, pal, true, Form::Whole);
 }
 
 // The shut fronts as one board, for a piece too far off for more to show.
@@ -717,7 +757,8 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         }
         // a door: `along` it from the hinge, `out` from its back face
         let slack = if ajar && n == 1 { 1.0 - e } else { 0.0 };
-        let turn = (e * 1.75) as f32;
+        // (where pairs stand side by side a door stops short of square, or it would stand in its neighbour's)
+        let turn = (e * if list.len() > 2 { 1.35 } else { 1.75 }) as f32;
         let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
         let (hinge, side) = if f.right { (f.u1, -1.0) } else { (f.u0, 1.0) };
         let hinge_v = face_v - 0.5;
@@ -775,13 +816,15 @@ fn counter_of(pal: &Pal, used: u8) -> Option<(Color, Color, Color, u8)> {
         (0x808074, 0x8b8a7d, 0x3b403c, MAT_PLAIN)
     } else if used == roomuse::SALES {
         (0x6d776c, 0x7e877a, 0x7f6a4e, MAT_WOOD)
+    } else if used == roomuse::VESTRY {
+        (0x33261c, 0x3f2f22, 0x4a3727, MAT_WOOD)
     } else {
         return None;
     };
     Some((pal.hex(q.0), pal.hex(q.1), pal.hex(q.2), q.3))
 }
 
-fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
+fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool, form: Form) {
     let was = b.mat;
     let c = paints(pal, p.house);
     let (fx, fy) = front_of(p.turn);
@@ -792,7 +835,7 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
     let hd = d * 0.5;
     let h = p.height;
     let other = if mix(p.tint, 5) % 2 == 0 { c.accent } else { c.fabric };
-    if pal.rich && oldfurniture::mesh(&k, b, &c, pal, p, hollow) {
+    if pal.rich && oldfurniture::mesh(&k, b, &c, pal, p, hollow, form) {
         b.mat = was;
         return;
     }
@@ -842,10 +885,12 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
         }
         TV => {
             k.cabinet(b, p.kind, hollow, c.wood_dark, c.wood, c.black, c.wood, MAT_WOOD);
-            k.cube(b, MAT_PLAIN, c.black, -6.0, 6.0, -3.0, 3.0, 13.0, 14.0);
-            k.cube(b, MAT_PLAIN, c.black, -1.5, 1.5, -2.0, 0.0, 14.0, 17.0);
-            k.cube(b, MAT_PLAIN, c.black, -hw + 1.0, hw - 1.0, -2.0, 0.2, 16.0, h);
-            k.face(b, MAT_GLASS, pal.hex(0x3a4654), -hw + 2.2, hw - 2.2, 0.35, 17.2, h - 1.2);
+            // a deep set at one end of it
+            let u = tv_side(p.house) * (hw - 10.6);
+            k.cube(b, MAT_WOOD, c.wood, u - 10.0, u + 10.0, -1.0, hd - 1.6, TV_STAND, h - 1.0);
+            k.cube(b, MAT_PLAIN, c.black, u - 7.5, u + 7.5, -hd + 0.4, -1.0, TV_STAND + 1.0, h - 3.0);
+            k.face(b, MAT_GLASS, pal.hex(0x3a4654), u - 8.6, u + 4.4, hd - 1.4, TV_STAND + 1.6, h - 2.6);
+            k.face(b, MAT_PLAIN, c.black, u + 5.4, u + 9.0, hd - 1.4, TV_STAND + 1.6, h - 2.6);
         }
         RUG => {
             k.top(b, MAT_PLAIN, other.scaled(0.8), -hw, hw, -hd, hd, 0.5);

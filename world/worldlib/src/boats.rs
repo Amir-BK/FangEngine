@@ -22,7 +22,7 @@ use worldgen::terrain::Ctx;
 
 use crate::boatshown::Sea;
 use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, FERRY, KINDS, MOTOR, PAINTS, ROW};
-use crate::character::BODY_RADIUS;
+use crate::character::{BODY_RADIUS, CHASE_LOW, SIGHT_UP};
 use crate::chunk::{surf, WATER_Y};
 use crate::digest::Mix;
 use crate::homing::{self, Clock};
@@ -185,6 +185,14 @@ pub struct BoatView {
     pub model: Mat4,
 }
 
+// How the hands of one who sits hold what `Seated` puts them at. Directions and places are in the vehicle's space.
+#[derive(Clone, Copy)]
+pub enum Grasp {
+    Lap,                               // nothing: open hands
+    Across,                            // the handles of the oars, from above
+    Wheel { hub: Vec3, ahead: Vec3 }, // a steering wheel's rim from outside; `ahead` is square to the wheel, away from him
+}
+
 // The one in the boat, for drawing him (Character::sit): where the hull is, the seat and the floor under it, and his hands.
 #[derive(Clone, Copy)]
 pub struct Seated {
@@ -198,6 +206,7 @@ pub struct Seated {
     pub aft: bool,  // he looks aft, as a rower does
     pub left: Vec3, // where his hands are, the boat's space
     pub right: Vec3,
+    pub hold: Grasp,
     pub lean: f32, // of the back, radians, forward positive
 }
 
@@ -239,6 +248,11 @@ pub fn seated_in(kind: u8, m: &Moving, dead: bool) -> Seated {
         aft: aft,
         left: grips.0,
         right: grips.1,
+        hold: match boatmodel::hub(kind) {
+            _ if dead => Grasp::Lap,
+            Some(hub) => Grasp::Wheel { hub: hub, ahead: Vec3::new(1.0, 0.0, 0.0) },
+            None => Grasp::Across,
+        },
         lean: lean,
     }
 }
@@ -515,6 +529,13 @@ pub fn step_on(world: &World, kind: u8, s: &BoatState, throttle: f64, steer: f64
         let k = 1.0 - 1.2 * h;
         n.vx *= k;
         n.vy *= k;
+    } else if world.seed.flow {
+        let (fx, fy) = world.flow(s.x, s.y);
+        if fx * fx + fy * fy > 1.0e-4 {
+            let nudge = if kind == FERRY { 0.22 } else { 0.42 };
+            n.x += fx * nudge * h;
+            n.y += fy * nudge * h;
+        }
     }
     // the edge of the sea that can be sailed: turned back softly
     if world.seed.island > 0 {
@@ -876,6 +897,19 @@ fn settle(world: &mut World, g: &mut Ground, kind: u8, paint: u8, s: &Spot) -> O
         let r = hull_point(x, y, angle, stern, (-h.half * 0.5) as f64);
         if g.heights(world, q.0, q.1).0 > level - draught || g.heights(world, r.0, r.1).0 > level - draught {
             return None;
+        }
+        // nor in a river's course where it meets the lake: the current would press it along the shore, and a rower cannot back off
+        if world.rivers {
+            if let Some(net) = world.cache.network(&world.seed) {
+                for n in 0..6 {
+                    for side in [-1.0, 0.0, 1.0] {
+                        let o = hull_point(x, y, angle, stern - 24.0 * n as f64, h.half as f64 * side);
+                        if net.at(o.0, o.1).map_or(false, |r| r.dist < r.half) {
+                            return None;
+                        }
+                    }
+                }
+            }
         }
         let f = hull_point(x, y, angle, fore, 0.0);
         let bed = g.heights(world, f.0, f.1).0;
@@ -1821,7 +1855,7 @@ impl Boats {
         let dy = input.mouse_dy();
         if dx != 0 || dy != 0 {
             self.look_yaw = wrap(self.look_yaw - (dx as f32) * mouse_sens);
-            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, 0.4);
+            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, SIGHT_UP - CAM_PITCH);
             self.idle = 0.0;
         } else {
             self.idle += dt;
@@ -1832,10 +1866,11 @@ impl Boats {
             }
         }
         self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
-        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
+        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, SIGHT_UP);
+        let low = self.cam_pitch.min(CHASE_LOW);
         let back = if d.kind == FERRY { 1250.0 } else if d.kind == MOTOR { 500.0 } else { 340.0 };
-        let flat = back * (cos(self.cam_pitch) as f64);
-        let want = [(sin(self.cam_yaw) as f64) * flat, (cos(self.cam_yaw) as f64) * flat, -back * (sin(self.cam_pitch) as f64)];
+        let flat = back * (cos(low) as f64);
+        let want = [(sin(self.cam_yaw) as f64) * flat, (cos(self.cam_yaw) as f64) * flat, -back * (sin(low) as f64)];
         let k = (8.0 * dt).min(1.0) as f64;
         for i in 0..3 {
             self.off[i] += (want[i] - self.off[i]) * k;

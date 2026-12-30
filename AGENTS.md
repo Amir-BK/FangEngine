@@ -14,7 +14,8 @@ things up in its docs instead of guessing.
   `examples/rules/` and the multiplayer server are (`world/worldserver/README.md`). A `.rs` file cannot hold a contract.
 - **Not quite Rust.** In the dialect integer overflow always aborts, where `rustc -O` wraps: use `wrapping_*` when wrapping is meant. In
   plain Rattle `x as u16` does not truncate; you have to prove that the value fits.
-- **What a proof says.** `tools/prove.sh` proves memory safety only: a proved program may still panic or draw the wrong picture.
+- **What a proof says.** `tools/prove.sh` proves memory safety only: a proved program may still panic or draw the wrong picture. It proves the engine, the
+  libraries and the games, not the check programs (`prove.sh survivalcheck` does one).
   `tools/build.sh` builds without proofs. The Vulkan backend and the Windows sound output are not proved.
 - **Where it runs.** The official compiler only targets x86-64 Linux, without a C library, so it runs in WSL here. The Windows exe and
   the browser build are made by `rustc`.
@@ -30,6 +31,9 @@ things up in its docs instead of guessing.
 - Every script in `tools/` works on the checkout it lives in. From Git Bash on Windows, run the Linux ones through
   `bash tools/wsl.sh tools/NAME.sh` (it passes this checkout's path to the WSL distro). Do not write `/mnt/d/Rattlesnake/...` by hand.
 - Commit on your branch when its light check passes ("What to check, and when"). Do not push, and do not merge into `master`: the lead merges.
+- Clean up after yourself: when your work is done, run `node tools/tidy.mjs --here --do` in your worktree. It deletes compiled files and raw frames, which a build makes again.
+  The nightly run removes a worktree whole, with its pictures and logs, once it is merged, clean and idle for 3 days; films and reports move to `build/kept/` of the main checkout.
+  So nothing that should last belongs in a worktree's `build/`. A proof workspace of your own in WSL (about 8 GB each) goes as soon as you are done with it, its Bazel output too.
 - `tools-index.md` lists every tool in one line each; each script's header has its usage (`--help` prints it). After adding or
   changing a tool run `bash tools/tools-index.sh`.
 
@@ -42,6 +46,7 @@ things up in its docs instead of guessing.
 | Default pictures unchanged | `bash tools/wsl.sh EXAMPLES=world tools/build-rustc.sh` once, then `bash tools/check-frames.sh` | 20 s |
 | A still picture | `bash tools/shot.sh NAME X Y ALT HEADING PITCH` | 20 s |
 | Popping: stand-ins, the 480 m detail ring, in flight | `bash tools/check-pop.sh` (`--detail`; `--motion`: the circuit; `--quick`: three views), after the build | 80 s, 80 s, 4 min |
+| That the game is heard: every sound in `sounds/` is taken, and a walk in the full game is not silent | `bash tools/check-sounds.sh`, after the build | 45 s |
 | How the player holds and swings things | `bash tools/wsl.sh tools/check-poses.sh`; `bash tools/pose-sheet.sh bat` (a picture; `--help`) | 20 s; 3 s |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
@@ -70,6 +75,7 @@ things up in its docs instead of guessing.
 | **Before a branch is merged** | `bash tools/check-all.sh --branch [STEP ...]` | 3 min (7 beside much other work), and the steps named |
 | What a change costs, in instructions (exact on a busy machine) | `bash tools/count.sh`, after the builds its header names | 1 min |
 | After a larger merge: steps and work on `master`, queued | `bash tools/after-merge.sh STEP ...`; `after-merge.sh results` | in the background |
+| Clear away what finished work left on the disk (without `--do` it only says what) | `node tools/tidy.mjs --here --do` in your worktree; the nightly run does the rest | 15 s |
 | The whole check matrix, once a day on `master` | `bash tools/check-daily.sh` | 19 min beside other work |
 
 - Never open a visible window: every tool above runs hidden or offscreen.
@@ -99,7 +105,8 @@ The game changes quickly and many branches are open at once, so the whole matrix
 - **Measure work, not time.** `bash tools/count.sh` counts the instructions the game executes in fixed replays and compares them with `master`'s baseline. A replay
   always does the same work, so the count is the same to 0.01 % on a busy machine: use it on your branch to see what a change costs, and to compare two ways.
   It does not see the graphics card, waiting for memory or uneven frames; for a change to shaders or to what is drawn, start `after-merge.sh --time`.
-- **A time or a timeout from a busy machine is not a finding.** Do not optimise, raise a limit or build a new way of measuring because of one.
+- **A time or a timeout from a busy machine is not a finding.** So the checks of rules do not fail for one: `survivalcheck` prints it with
+  `Check::time`, which marks it when it is over its bound. Do not optimise, raise a limit or build a new way of measuring because of one.
   A cost is worth work when `count.sh` says `MORE` and the feature does not explain it, when `--time` says `SLOWER`, or when a check fails twice in the queue.
 - **Once a day:** `bash tools/check-daily.sh` runs everything on `master` in a worktree of its own. It tries a failed step once more by
   itself, and for one that fails again it lists the merges since the last green run. That goes before new features: one agent runs only the failed

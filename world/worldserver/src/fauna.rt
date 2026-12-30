@@ -1,0 +1,120 @@
+//! The island's wildlife ecosystem on the server. One simulation runs inside `worldlib::fauna_sim::FaunaSim`
+//! (the same deterministic `Wildlife` code single-player uses), driven with whole-number walker coordinates.
+//! Animals live round every player, and each minds the player who is nearest to it. Every player is told of those within 3 chunks of them 15 times a
+//! second (`Tell::Fauna`). Whom a wolf or a boar bites is carried off as by a zombie, until slice 5 brings wounds (docs/design/multiplayer.md, "The stand-in").
+
+use minds::choice::Place;
+use wire::near;
+use wire::tell::{self, Tell};
+use worldlib::fauna_sim::{FaunaSim, FoeSpot, Sight};
+use worldlib::walker::{Feet, SNEAKS};
+use worldlib::world::World;
+
+use crate::horde::{Horde, UNNOTICED};
+use crate::island::Player;
+use crate::rides::Rides;
+
+/// Most animals packed into one `Tell::Fauna` message (matches `wire::tell::BEASTS_MOST`).
+const BEASTS_MOST: usize = 256;
+/// Speed threshold (in 256ths of a game unit per second) above which a player counts as running to wildlife.
+const RUNS: u16 = 51200;
+
+#[derive(Drop)]
+pub struct Fauna {
+    sim: FaunaSim,
+    clock: u32,
+    /// Who has been bitten in this step, the same one perhaps twice.
+    pub bitten: Vec<u16>,
+}
+
+impl Fauna {
+    #[unconfined]
+    pub fn new(seed: u32) -> Fauna {
+        Fauna { sim: FaunaSim::new(seed), clock: 0, bitten: Vec::new() }
+    }
+
+    /// One simulation step of the island's animals, reading live players and zombies (plus fallen zombie bodies)
+    /// and forwarding animal alarm/attack noises back to the horde.
+    #[unconfined]
+    pub fn step(&mut self, world: &World, players: &[Player], rides: &Rides, horde: &mut Horde) {
+        self.clock = self.clock.wrapping_add(1);
+        self.bitten.clear();
+        let mut sights: Vec<Sight> = Vec::new();
+        // (whom a zombie cannot get hold of an animal leaves alone, too: who sits in a car, and who has only just come)
+        for f in Horde::figures(players, rides).iter() {
+            sights.push(Sight {
+                who: f.who,
+                x: f.at.x,
+                y: f.at.y,
+                z: f.at.z,
+                sneaks: f.feet.state & SNEAKS != 0,
+                runs: f.speed > RUNS,
+                on_foot: !f.rides,
+                in_reach: f.since >= UNNOTICED && !f.unseen,
+            });
+        }
+        if sights.len() == 0 {
+            return;
+        }
+        let mut foes: Vec<FoeSpot> = Vec::new();
+        for z in horde.list.iter() {
+            foes.push(FoeSpot { x: z.body.x, y: z.body.y, z: z.body.z, kind: z.body.kind, alive: true });
+        }
+        for f in horde.standin.fallen.iter() {
+            foes.push(FoeSpot { x: f.body.x, y: f.body.y, z: f.body.z, kind: f.body.kind, alive: false });
+        }
+        let res = self.sim.step(world, &sights, &foes, self.clock);
+        for n in res.noises.iter() {
+            horde.noise(Place { x: n.0[0], y: n.0[1], z: n.0[2] }, n.1);
+        }
+        if !horde.standin.stay {
+            self.bitten = res.bitten;
+        }
+    }
+
+    /// How far the nearest wolf or boar is from a place, squared.
+    #[unconfined]
+    pub fn nearest(&self, at: &Place) -> u64 {
+        self.sim.nearest_biter([at.x, at.y, at.z])
+    }
+
+    /// A melee strike from `feet` toward `aim`. Returns the hit animal's id if any.
+    #[unconfined]
+    pub fn strike(&mut self, feet: &Feet, aim: u16) -> Option<u32> {
+        let s = feet.seen();
+        self.sim.strike([s.x, s.y, s.z], aim)
+    }
+
+    /// Attempts to field-dress the carcass `id` from `feet`. Returns `(raw_meat, pelt)` if valid and within reach.
+    #[unconfined]
+    pub fn dress(&mut self, feet: &Feet, id: u32) -> Option<(u16, u16)> {
+        let s = feet.seen();
+        self.sim.dress([s.x, s.y, s.z], id)
+    }
+
+    /// Every animal near this chunk, packed for `Tell::Fauna`.
+    #[unconfined]
+    pub fn told(&self, step: u32, area_x: u16, area_y: u16) -> Tell
+        ensures { specs.tell_short result }
+    {
+        let cx = area_x as i32 - 32768;
+        let cy = area_y as i32 - 32768;
+        let near = self.sim.near(cx, cy);
+        let mut list: Vec<tell::Beast> = Vec::new();
+        'each: for b in near.iter() {
+            if list.len() < BEASTS_MOST {
+                list.push(tell::Beast {
+                    id: b.id,
+                    x: near::part(b.x, area_x),
+                    y: near::part(b.y, area_y),
+                    z: near::part_up(b.z),
+                    turn: b.turn,
+                    kind: b.kind,
+                    state: b.state,
+                    flags: b.flags,
+                });
+            }
+        }
+        Tell::Fauna { step, area_x, area_y, list }
+    }
+}

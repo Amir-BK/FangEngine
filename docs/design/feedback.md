@@ -279,7 +279,7 @@ picture a replay: then both sides show the same six moments.
 ## As built: step 3
 
 `fang/src/reports.rs` (the folder, shared with `worldvk`), `rattlib/src/session.rs` (sessions, `same`, filing), `rattlib/src/form.rs` (the form), the window's side in `rattlib-vk`,
-`tools/game.cmd NAME` to play with reports on. Checked by `rattlibcheck` (made-up windows, on both compilers, and proved memory safe) and `tools/check-rattlib-report.sh`
+`tools/game.cmd NAME` to play with reports on. Checked by `rattlibcheck` (made-up windows, on both compilers) and `tools/check-rattlib-report.sh`
 (`rollervk.exe` in a hidden window with a stand-in gamepad; runs that fail and programs that die on Linux).
 
 - **A session plays the same again**, and its picture at a report's frame was the report's byte for byte (Windows, one graphics card).

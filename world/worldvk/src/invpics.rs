@@ -156,10 +156,12 @@ fn view_of(id: ItemId) -> (f32, f32) {
         (25.0, 30.0)
     } else if id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK {
         (68.0, 16.0)
-    } else if id == item::CAP || id == item::BEANIE || id == item::BOONIE {
+    } else if id == item::CAP || id == item::BEANIE || id == item::BOONIE || id == item::HELMET || id == item::BANDANA || id == item::SUNGLASSES {
         (55.0, 30.0)
     } else if (id >= item::BREAD && id <= item::SOAP) || id == item::JAM_BREAD || id == item::CHEESE_BREAD {
         (20.0, 38.0)
+    } else if id == item::RAW_MEAT || id == item::COOKED_MEAT || id == item::PELT {
+        (25.0, 48.0)
     } else {
         (0.0, 72.0)
     }
@@ -183,7 +185,7 @@ fn weapon_mesh(id: ItemId) -> Option<Batch> {
 // ---- clothes: flat shapes -------------------------------------------------------------------------------------------
 
 // The things one wears, whose pictures go by the outfit.
-const WORN: [ItemId; 13] = [item::TEE, item::JEANS, item::CARGO_PANTS, item::HOODIE, item::JACKET, item::VEST, item::CAP, item::BEANIE, item::BOONIE, item::DAYPACK, item::FIELD_PACK, item::HIKING_PACK, item::TACTICAL_PACK];
+const WORN: [ItemId; 16] = [item::TEE, item::JEANS, item::CARGO_PANTS, item::HOODIE, item::JACKET, item::VEST, item::CAP, item::BEANIE, item::BOONIE, item::HELMET, item::BANDANA, item::SUNGLASSES, item::DAYPACK, item::FIELD_PACK, item::HIKING_PACK, item::TACTICAL_PACK];
 
 // The colours of the figure wearing `id` and nothing else, with the looks of `chosen`: by the regions of its paint.
 fn paint_of(id: ItemId, chosen: &Outfit) -> Vec<[u8; 3]> {
@@ -191,7 +193,7 @@ fn paint_of(id: ItemId, chosen: &Outfit) -> Vec<[u8; 3]> {
         item::TEE | item::HOODIE | item::JACKET => bag::TOP,
         item::VEST => bag::VEST,
         item::JEANS | item::CARGO_PANTS => bag::LEGS,
-        item::CAP | item::BEANIE | item::BOONIE => bag::HEAD,
+        item::CAP | item::BEANIE | item::BOONIE | item::HELMET | item::BANDANA | item::SUNGLASSES => bag::HEAD,
         _ => bag::BACK,
     };
     let on = [bag::Entry { item: id, count: 1, place: place, x: 0, y: 0, turned: false }];
@@ -321,16 +323,34 @@ fn garment_picture(shape: &Vec<Patch>, main: u8, paint: &Vec<[u8; 3]>) -> Pictur
     picture
 }
 
-// A hat's or pack's colour on the figure in place of the one its bundle on the ground has (survive_loot::shape). (The daypack has no roll:
-// its lid has the colour of its pocket.)
+// A hat's or pack's colour on the figure in place of the one its bundle on the ground has (oldwear.rs, `hues`), as much lighter or darker as
+// that is there. (The daypack has no roll: its lid has the colour of its pocket.)
 fn dyed(id: ItemId, c: [u8; 3], paint: &Vec<[u8; 3]>) -> [u8; 3] {
-    let dark = c == [44, 46, 50];
-    let region = match id {
-        item::CAP | item::BEANIE | item::BOONIE => if dark { people::R_HAT_TRIM } else { people::R_CAP },
-        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK => if dark && id != item::DAYPACK { people::R_PACK_ROLL } else if dark || c == [72, 54, 40] { people::R_PACK_ACCENT } else { people::R_PACK_MAIN },
+    let regions = match id {
+        item::CAP | item::BEANIE | item::BOONIE | item::HELMET | item::BANDANA | item::SUNGLASSES => [people::R_CAP, people::R_HAT_TRIM, people::R_HAT_TRIM],
+        item::DAYPACK => [people::R_PACK_MAIN, people::R_PACK_ACCENT, people::R_PACK_ACCENT],
+        item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK => [people::R_PACK_MAIN, people::R_PACK_ACCENT, people::R_PACK_ROLL],
         _ => return c,
     };
-    paint[region as usize]
+    let sum = |q: [u8; 3]| q[0] as f32 + q[1] as f32 + q[2] as f32;
+    let mut best = (60.0f32, 3usize, 1.0f32); // (farther from all three: steel, which stays)
+    for (n, h) in worldlib::oldwear::hues(id).iter().enumerate() {
+        let own = [h.r, h.g, h.b];
+        let k = sum(c) / sum(own);
+        let mut off = 60.0 * (k - 1.0).abs();
+        for i in 0..3 {
+            off += (c[i] as f32 - own[i] as f32 * k).abs();
+        }
+        if off < best.0 {
+            best = (off, n, k);
+        }
+    }
+    if best.1 == 3 {
+        return c;
+    }
+    let q = paint[regions[best.1] as usize];
+    let by = |x: u8| (x as f32 * best.2).min(255.0) as u8;
+    [by(q[0]), by(q[1]), by(q[2])]
 }
 
 fn item_picture(id: ItemId, mesh: &Batch, chosen: &Outfit) -> Picture {

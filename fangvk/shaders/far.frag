@@ -44,28 +44,57 @@ layout(location = 0) out vec4 out_color;
 #include "look.glsl"
 layout(set = 1, binding = 0) uniform sampler2DShadow u_shadow;
 
-// The shadow of the trees that stand on this ground beyond the chunks (and of the chunks' own at their edge): the two widest maps, as look.frag's sun_shadow.
+// Rotated 9-tap Vogel-disk PCF on one of the two widest cascade tiles, clamped inside the tile interior.
+float near_shadow_sample(int i, vec3 pos, vec3 n, float bias_k, float t, float rot, float spread) {
+    // (and a little more than look_shadow.glsl: the chunks' ground, which this one may lie under, is in the maps too)
+    vec3 p = pos + n * (0.3 + lk.texel[i] * bias_k * (0.65 + 0.30 * spread));
+    vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
+    vec2 tile = vec2(float(i & 1), float(i >> 1)) * 0.5;
+    vec2 lo = tile + vec2(t);
+    vec2 hi = tile + vec2(0.5 - t);
+    vec2 center = tile + s.xy * 0.5;
+    float sum = 0.0;
+    for (int k = 0; k < 9; k++) {
+        float r = sqrt((float(k) + 0.5) / 9.0) * spread;
+        float theta = float(k) * 2.3999632 + rot;
+        vec2 off = vec2(cos(theta), sin(theta)) * (r * t);
+        sum += textureLod(u_shadow, vec3(clamp(center + off, lo, hi), s.z), 0.0);
+    }
+    return sum / 9.0;
+}
+
+// The shadow of the trees that stand on this ground beyond the chunks (and of the chunks' own at their edge): the two widest maps, matching look_shadow.glsl.
 float near_shadow(vec3 pos, vec3 n, float nl) {
+    float bias_k = 1.0 + 2.0 * (1.0 - nl);
+    float t = (lk.join.z > 0.0) ? lk.join.z : (1.0 / 4096.0);
+    float rot = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    int ci = -1;
+    float cm = 0.0;
     for (int i = 2; i < 4; i++) {
-        // (and a little more than there: the chunks' ground, which this one may lie under, is in the maps too)
-        vec3 p = pos + n * (0.3 + lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
+        vec3 p = pos + n * (0.3 + lk.texel[i] * bias_k);
         vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
         vec2 e = abs(s.xy - 0.5);
-        float m = max(e.x, e.y);
-        if (m > 0.492 || s.z <= 0.0 || s.z >= 1.0) {
-            continue;
+        float m = length(e);
+        if (m <= 0.488 && s.z > 0.0 && s.z < 1.0) {
+            ci = i;
+            cm = m;
+            break;
         }
-        vec2 base = vec2(float(i & 1), float(i >> 1)) * 0.5;
-        float sum = 0.0;
-        for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
-                sum += textureLod(u_shadow, vec3(base + s.xy * 0.5 + vec2(float(x), float(y)) / 4096.0, s.z), 0.0);
-            }
-        }
-        sum /= 9.0;
-        return i == 3 ? mix(sum, 1.0, smoothstep(0.42, 0.492, m)) : sum;
     }
-    return 1.0;
+    if (ci < 0) {
+        return 1.0;
+    }
+    float spread = (ci == 2) ? mix(1.20, 2.40, smoothstep(0.30, 0.488, cm)) : 1.35;
+    float sum = near_shadow_sample(ci, pos, n, bias_k, t, rot, spread);
+    if (ci == 2) {
+        if (cm > 0.34) {
+            float blend = smoothstep(0.34, 0.488, cm);
+            float next = near_shadow_sample(3, pos, n, bias_k, t, rot, 1.35);
+            return mix(sum, next, blend);
+        }
+        return sum;
+    }
+    return mix(sum, 1.0, smoothstep(0.34, 0.488, cm));
 }
 #endif
 
@@ -500,7 +529,7 @@ void main() {
         if (ray.y >= 0.0) {
 #ifdef LOOK
             vec3 raw = lk_sky_full(ray, light, at);
-            out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+            out_color = vec4(raw, 0.0);
 #else
             out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
 #endif
@@ -539,7 +568,7 @@ void main() {
     if (!hit) {
 #ifdef LOOK
         vec3 raw = lk_sky_full(ray, light, at);
-        out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+        out_color = vec4(raw, 0.0);
 #else
         out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
 #endif
@@ -723,10 +752,7 @@ void main() {
     if (wet > 0.0) {
         // the chunks' water (look.glsl), with every ripple too small to see
         vec3 up = vec3(0.0, 1.0, 0.0);
-        vec3 w_albedo = lk_water_albedo(0.3 + 0.7 * lake.y);
-        if (far.v[16].x > 0.0 && -lake.z < 5.5) {
-            w_albedo = mix(w_albedo, vec3(0.18, 0.62, 0.60) * 0.82, smoothstep(5.5, 0.2, -lake.z) * smoothstep(0.02, 0.25, light.y));
-        }
+        vec3 w_albedo = lk_water_far(-lake.z, far.v[16].x > 0.0, light);
         vec3 w_lit = lk_water_light(w_albedo, up, ray, light, sh * clouds, w, 1.0);
         if (far.v[16].x > 0.0 && -lake.z > 0.05 && -lake.z < 1.8) {
             float rib = smoothstep(0.28, 0.72, lk_noise(w.xz, 0.25)) * exp(-max(-lake.z - 0.1, 0.0) / 0.75) * (1.0 - smoothstep(800.0, 2200.0, t));
@@ -735,13 +761,13 @@ void main() {
         }
         lcol = mix(lcol, w_lit, wet);
     }
-    col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
+    col = lk_haze(lcol, p - o, light, v6.w, v7.w);
     float edge_l = length((p - o).xz);
     if (edge_l > 0.9 * radius) {
-        vec3 sky = lk_finish(lk_sky_full(ray, light, at));
+        vec3 sky = lk_sky_full(ray, light, at);
         col = mix(col, sky, smoothstep(0.9 * radius, radius, edge_l));
     }
-    out_color = vec4(col, 1.0);
+    out_color = vec4(col, 0.0);
     return;
 #endif
     lit *= mix(v8.y, 1.0, sh);

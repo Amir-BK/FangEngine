@@ -3,7 +3,7 @@ use fang::batch::{Batch, MAT_PLAIN};
 use crate::mats::{MAT_CONCRETE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
-use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};
+use worldgen::civic::{DINER, FIRE, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::Piece;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, FORM_HALF, FORM_STRAIGHT};
@@ -66,7 +66,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         BASE | crate::sites::GATEHOUSE => pal.hex(if pal.rich { 0xc2b188 } else { 0xc3c1a2 }), // (once the army's ochre)
         crate::sites::STORE => pal.hex(0x80877c),
         SHOP | DINER | FUEL => premises::wall_colour(pal, s),
-        FLATS => flats::wall_colour(pal, s),
+        k if flats::is(k) => flats::wall_colour(pal, s),
         worldgen::civic::BARN => barn::wall_colour(pal, s),
         worldgen::civic::LODGE => lodge::wall_colour(pal, s),
         k if wharf::is(k) => wharf::wall_colour(pal, s),
@@ -113,10 +113,12 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
             }
             f.rooms.push(hall);
             for side in [0.0, 1.0] {
-                let hw = if k == s.storeys - 1 { 4.4 } else { 1.5 };
-                opening(&mut f, OPEN_WINDOW, false, side * w, 8.0, hw, 0, -1);
+                // (in the two walls along the stair they are beside it: its landing would cross them)
+                let (hw, by_stair) = if k == s.storeys - 1 { (4.4, false) } else { (1.5, side == 0.0) };
+                opening(&mut f, OPEN_WINDOW, false, side * w, if by_stair { 11.9 } else { 8.0 }, hw, 0, -1);
                 if k > 0 {
-                    opening(&mut f, OPEN_WINDOW, true, side * 16.0, 6.0, hw, 0, -1);
+                    let (at, hw) = if by_stair { (142.0 * w / s.w, 18.0 * w / s.w) } else { (6.0, hw) }; // (up to the brace outside)
+                    opening(&mut f, OPEN_WINDOW, true, side * 16.0, at, hw, 0, -1);
                 }
             }
         } else {

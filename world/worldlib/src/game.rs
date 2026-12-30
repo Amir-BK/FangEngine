@@ -36,7 +36,7 @@ use fang::camera::Camera;
 use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_PERIOD};
 use fang::math::{atan2, cos, sin, tan, Quat, Vec3};
 use flightlib::model::CameraKind;
 use survival::bag::Cell;
@@ -91,6 +91,7 @@ const FLY_PITCH_LIMIT: f32 = 1.4;
 const FLY_NOTCH: f64 = 1.25;
 const FLY_MUL_MIN: f64 = 0.1;
 const FLY_MUL_MAX: f64 = 30.0;
+const AIMING_HUSH: f32 = 0.65; // of one's own breath in the cold is not drawn while one aims
 
 // Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
 fn start_point(idx: usize, name: &str, relief: bool, island: u32) -> (f64, f64) {
@@ -178,6 +179,10 @@ pub struct Game {
     thrown: f64,                // the speed one came off a bicycle at, for survival's step
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
+    pub rush: Option<crate::rush::Rush>, // a run of Onslaught (rush.rs)
+    pub airlift: Option<crate::airlift::Airlift>, // and one of Airlift (airlift.rs)
+    pub swarm: Option<crate::swarm::Swarm>, // the dead as one sees them from the air (Airlift),
+    pub noises: Vec<crate::swarm::Noise>, // and what they hear in this frame
     pub royale: Option<Royale>,    // battle royale (royale.rs): each life is a round
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (begin_weather)
@@ -200,6 +205,8 @@ pub struct Game {
     prev_camera: bool,
     prev_more: bool,
     prev_less: bool,
+    prev_period: bool,
+    sprint_fov: f32, // smoothed FOV boost when sprinting or freefalling (lively only)
     // results of the last update
     pub ccx: i32, // the chunk the camera is in
     pub ccy: i32,
@@ -264,6 +271,10 @@ impl Game {
             boats_for: (usize::MAX, 0, false),
             yard: None,
             royale: None,
+            rush: None,
+            airlift: None,
+            swarm: None,
+            noises: Vec::new(),
             traffic: None,
             skies: None,
             editor: Editor::new(),
@@ -285,6 +296,8 @@ impl Game {
             prev_camera: false,
             prev_more: false,
             prev_less: false,
+            prev_period: false,
+            sprint_fov: 0.0,
             ccx: 0,
             ccy: 0,
             ox: 0.0,
@@ -584,7 +597,7 @@ impl Game {
     }
 
     // Survival from the beginning, where the figure stands.
-    fn new_life(&mut self) {
+    pub(crate) fn new_life(&mut self) {
         self.world.renew();
         if self.survival.as_ref().map(|s| s.dead).unwrap_or(false) {
             self.life += 1;
@@ -603,7 +616,6 @@ impl Game {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
-            s.story = old.story;
             // what lies about a base stays there (keep.rs); a round starts clean
             for g in old.loot.ground.iter() {
                 if self.royale.is_none() && self.world.is_kept(g.x, g.y) {
@@ -625,6 +637,8 @@ impl Game {
                 for b in old.craft.blueprints.iter() {
                     s.craft.put_blueprint(*b);
                 }
+                // and what is broken of a house of one's own can be mended still
+                s.mend_again(&self.world.blocks, &old.raise.lost);
             }
             if old.dead && self.mode.mercy {
                 // who has died once knows the start: something to fight with, and the dark is close
@@ -687,8 +701,19 @@ impl Game {
     // Enter after death: a new life at the seed's start.
     fn restart_survival(&mut self) {
         self.ch.next_look();
+        if self.airlift.is_some() {
+            self.airlift_again();
+            return;
+        }
         let (x, y) = self.start_place();
         self.abandon_car();
+        if self.rush.is_some() {
+            if let Some(c) = self.cars.as_mut() {
+                c.start_over();
+            }
+            self.start_rush();
+            return;
+        }
         // the next round (royale.rs): its own town, and it puts the player there itself
         if let Some(r) = self.royale.as_mut() {
             r.number = r.number.wrapping_add(1);
@@ -1317,7 +1342,7 @@ impl Game {
 
     // The figure and the camera beside the plane's parking spot of an airfield; with `fresh` a new plane is put on the spot first (after a
     // crash). The plane is placed here if this is its airfield and it has not been placed yet.
-    fn arrive_at(&mut self, af: Airfield, fresh: bool) {
+    pub(crate) fn arrive_at(&mut self, af: Airfield, fresh: bool) {
         let p = af.park_pos();
         let mut rotor = false;
         let ccx = (p.0 / 1000.0).floor() as i32;
@@ -1362,7 +1387,12 @@ impl Game {
             Some(s) => s.sights.fov(self.boom.sights),
             None => Camera::new().fov_y,
         };
-        still * self.bikes.as_ref().map_or(1.0, |b| b.wider())
+        still * self.bikes.as_ref().map_or(1.0, |b| b.wider()) + if self.boom.sights <= 0.0 { self.sprint_fov } else { 0.0 }
+    }
+
+    // How many times nearer things look than to the bare eye: 1, and more through a scope.
+    pub fn nearer(&self) -> f64 {
+        (tan(Camera::new().fov_y * 0.5) / tan(self.fov() * 0.5)).max(1.0) as f64
     }
 
     // How much slower the view turns for being narrower (1 but down sights).
@@ -1730,6 +1760,8 @@ impl Game {
     // One frame of input: moves the figure and the camera, streams chunks, and sets the camera pose and the view distance.
     pub fn update(&mut self, input: &Input) {
         let left = self.stage_before(input);
+        let left = if self.rush.is_some() { self.rush_keys(&left) } else { left };
+        let left = if self.airlift.is_some() { self.airlift_keys(&left) } else { left };
         self.update_own(&left);
         self.stage_after();
         self.stage_says();
@@ -1752,7 +1784,7 @@ impl Game {
         let mut again = false; // Enter after death, in survival
         if let Some(s) = &self.survival {
             // (and after a round that was won: royale.rs)
-            again = (s.dead || s.round.as_ref().map_or(false, |r| r.won())) && input.restart() && !self.prev_restart;
+            again = (s.dead || self.airlift.as_ref().map_or(false, |a| a.over) || s.round.as_ref().map_or(false, |r| r.won())) && input.restart() && !self.prev_restart;
         }
         if again {
             self.restart_survival();
@@ -1888,7 +1920,9 @@ impl Game {
             }
         } else if driving {
             // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
+            let offline_snow = if self.led.is_none() { self.skies.as_ref().map_or(0.0, |k| k.cover) } else { 0.0 };
             if let Some(c) = self.cars.as_mut() {
+                c.snow = offline_snow;
                 c.step(&mut self.world, self.flight.as_ref(), &hands, self.mouse_sens);
             }
             let mut speed = 0.0;
@@ -2040,7 +2074,9 @@ impl Game {
                 dy /= len;
                 dir = Some((dx, dy));
             }
-            let mut face = if strafe != 0.0 || fwd < 0.0 || gait.face_camera { Some(self.boom.yaw) } else { None };
+            // (in Onslaught it faces whom the gun goes for)
+            let faced = self.survival.as_ref().and_then(|s| s.rush_yaw());
+            let mut face = if faced.is_some() { faced } else if strafe != 0.0 || fwd < 0.0 || gait.face_camera { Some(self.boom.yaw) } else { None };
             // the ground under the figure has to exist before it moves on
             let hx = (self.ch.x / 1000.0).floor() as i32;
             let hy = (self.ch.y / 1000.0).floor() as i32;
@@ -2061,53 +2097,170 @@ impl Game {
             if dead {
                 self.ch.let_go();
             }
+            let space_pressed = input.fire() && !self.prev_fire;
+            let can_space = self.survival.is_some()
+                && !gait.halt
+                && !held
+                && !dead
+                && !self.ch.climbing
+                && !self.ch.swimming
+                && self.ch.rising.is_none()
+                && self.ch.prone <= 0.0
+                && !self.pointer.console
+                && !self.survival.as_ref().map_or(false, |s| s.lying || s.hide.is_some() || s.leap.is_some() || s.building.on || s.ui_open());
+            if space_pressed && can_space {
+                let win_leap = self.survival.as_ref().and_then(|s| s.leap_at);
+                if let Some(l) = win_leap {
+                    if let Some(s) = self.survival.as_mut() {
+                        s.launch_window_leap(&mut self.ch, l);
+                    }
+                } else {
+                    self.ch.queue_jump();
+                }
+            }
+            self.ch.vault.prompt = None;
+            if can_space
+                && !self.ch.airborne()
+                && !self.ch.vaulting()
+                && self.ch.drop == 0.0
+                && self.survival.as_ref().map_or(false, |s| s.leap_at.is_none())
+            {
+                self.ch.vault.prompt = crate::vault::find_vault(&self.world, &self.ch, &mut self.obs_scratch);
+            }
+            let mut obstacle_vaulting = self.ch.vaulting() && !self.ch.vault.window_driven;
+            let mut jumped_now = false;
+            if !obstacle_vaulting
+                && can_space
+                && !self.ch.airborne()
+                && !self.ch.vaulting()
+                && self.ch.drop == 0.0
+                && self.ch.consume_jump_buf(dt)
+            {
+                let v = self.ch.vault.prompt.or_else(|| crate::vault::find_vault(&self.world, &self.ch, &mut self.obs_scratch));
+                if let Some(vt) = v {
+                    self.ch.start_vault(vt);
+                    obstacle_vaulting = true;
+                    if let Some(s) = self.survival.as_mut() {
+                        s.needs.spend(crate::vault::VAULT_STAMINA);
+                        s.sneaking = false;
+                        s.sights.up = false;
+                        s.foes.noise(self.ch.x, self.ch.y, self.ch.z, 220.0);
+                    }
+                } else {
+                    self.ch.start_jump(gait.sprint);
+                    jumped_now = true;
+                    if let Some(s) = self.survival.as_mut() {
+                        s.needs.spend(crate::vault::JUMP_STAMINA);
+                        s.sneaking = false;
+                        s.sights.up = false;
+                    }
+                }
+            }
             // a step on a ladder is one in place of all that follows (ladders.rs)
-            let climbed = self.world.collide && !held && self.ch.climb(&self.world, dt, fwd, dir, gait.sprint);
+            let climbed = !obstacle_vaulting && !self.ch.airborne() && self.world.collide && !held && self.ch.climb(&self.world, dt, fwd, dir, gait.sprint);
             if self.ch.climbing {
                 if let Some(h) = &self.ch.rungs {
                     self.boom.yaw = ladders::keep_off(self.boom.yaw, h, dt);
                 }
             }
+            if dead || self.ch.climbing || self.ch.swimming {
+                self.ch.clear_jump_vault();
+            }
             let turned = self.ch.yaw;
-            if !climbed && self.ch.prone > 0.0 {
+            if obstacle_vaulting {
+                if let Some(land_s) = self.ch.step_vault(dt, &self.world) {
+                    if self.ch.lively() {
+                        self.boom.land_dip(land_s * 0.65);
+                    }
+                }
+            } else if !climbed && self.ch.airborne() && !self.ch.vaulting() {
+                if !jumped_now {
+                    self.ch.step_air(dt, dir, face);
+                }
+            } else if !climbed && self.ch.prone > 0.0 {
                 let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
                 self.ch.crawl(dt, dir, look, fwd < 0.0);
             } else if !climbed {
-                self.ch.log_pace = self.world.logs.pace(&self.world, self.ch.x, self.ch.y, self.ch.z) as f32;
+                self.ch.log_pace = self.world.logs.pace(&self.world, self.ch.x, self.ch.y, self.ch.z) as f32 * self.rush.as_ref().map_or(1.0, |r| r.kit.pace() as f32);
                 self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             }
-            if gait.face_camera && dir.is_none() && !climbed && self.ch.prone <= 0.0 {
+            if gait.face_camera && dir.is_none() && !climbed && !obstacle_vaulting && !self.ch.airborne() && self.ch.prone <= 0.0 {
                 // standing still and aiming: the figure turns on the spot
-                self.ch.turn_to(self.boom.yaw, dt);
+                self.ch.turn_to(faced.unwrap_or(self.boom.yaw), dt);
             }
-            if self.world.collide && !held && !climbed {
+            if self.world.collide && !held && !climbed && !obstacle_vaulting {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
                 self.ch.lie_clear(ox, oy, turned, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
                 }
             }
-            if !held && !climbed {
+            if !held && !climbed && !obstacle_vaulting {
                 self.ch.keep_swimming(ox, oy, &self.world, dt);
+                self.ch.drift_water(&self.world, dt, &mut self.obs_scratch);
             }
             let nx = (self.ch.x / 1000.0).floor() as i32;
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
-            if !held && !climbed {
-                let was = self.ch.z;
-                let perched = self.ch.perched;
-                self.ch.ground(&self.world);
-                // (out of a window one jumps by survive_window.rs)
-                if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
-                    self.ch.drop = 0.0;
-                } else if self.ch.drop > 0.0 || perched || self.rubbled || self.world.may_fall(ox, oy, was) {
-                    let high = self.ch.come_down(was, dt);
-                    // (with a house that comes down under one it is the house that hurts: survive_collapse.rs)
-                    if let Some(s) = self.survival.as_mut().filter(|_s| !self.rubbled) {
-                        s.fell(high);
+            if !held && !climbed && !obstacle_vaulting {
+                if self.ch.airborne() && !self.ch.vaulting() {
+                    if let Some(fall_h) = self.ch.step_jump_vertical(dt, &self.world, &mut self.obs_scratch) {
+                        if self.ch.lively() && !self.ch.swimming {
+                            self.boom.land_dip((0.28 + (fall_h as f32) / 130.0).min(1.0));
+                            if fall_h > 40.0 {
+                                self.ch.motion.stumble((fall_h as f32 / 160.0).min(0.32));
+                            }
+                        }
+                        if let Some(s) = self.survival.as_mut() {
+                            s.fell(fall_h);
+                        }
+                    }
+                } else {
+                    let was = self.ch.z;
+                    let perched = self.ch.perched;
+                    self.ch.ground(&self.world);
+                    // (out of a window one jumps by survive_window.rs)
+                    if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
+                        self.ch.drop = 0.0;
+                    } else if self.ch.drop > 0.0 || perched || self.rubbled || self.world.may_fall(ox, oy, was) {
+                        let high = self.ch.come_down(was, dt);
+                        if high > 18.0 && self.ch.lively() {
+                            let s = ((high as f32) / 140.0).min(1.0);
+                            self.ch.motion.stumble((high as f32 / 160.0).min(0.32));
+                            self.boom.land_dip(s);
+                        }
+                        // (with a house that comes down under one it is the house that hurts: survive_collapse.rs)
+                        if let Some(s) = self.survival.as_mut().filter(|_s| !self.rubbled) {
+                            s.fell(high);
+                        }
                     }
                 }
             }
+            if self.ch.lively() {
+                if let Some(s) = &self.survival {
+                    self.ch.motion.health = (s.needs.health / 100.0).max(0.0).min(1.0) as f32;
+                    // (one who aims over the shoulder has less of it before what he aims at)
+                    self.ch.motion.hush = (s.steady.breath as f32).max(if self.boom.shoulder { AIMING_HUSH * self.boom.zoom } else { 0.0 });
+                }
+                if let Some(k) = &self.skies {
+                    let blow = (k.blow as f32) * 8.0;
+                    self.ch.set_wind(cos(k.wind.dir as f32) * blow, sin(k.wind.dir as f32) * blow);
+                }
+                self.ch.motion.look_pitch = -self.boom.tilt;
+                let target_fov = if self.dive.is_some() { 0.085 } else if self.ch.speed > 235.0 { 0.055 } else { 0.0 };
+                let fov_rate = if target_fov > self.sprint_fov { 5.5 } else { 12.0 };
+                self.sprint_fov += (target_fov - self.sprint_fov) * (fov_rate * dt).min(1.0);
+                if target_fov == 0.0 && self.sprint_fov < 0.001 {
+                    self.sprint_fov = 0.0;
+                }
+            } else {
+                self.sprint_fov = 0.0;
+            }
+            let period_now = input.keys & KEY_PERIOD != 0;
+            if period_now && !self.prev_period && !self.pointer.console && !self.survival.as_ref().map_or(false, |s| s.ui_open()) {
+                self.boom.swap_shoulder();
+            }
+            self.prev_period = period_now;
             self.ch.limp = dead && self.ch.swimming;
             self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);
@@ -2138,7 +2291,7 @@ impl Game {
                     dz = self.cam.alt - self.ch.lowered(self.ch.z + CHEST, crate::lying::CHEST_UP);
                 }
                 let (dx, dy) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y);
-                s.fight.unseen = self.boom.sights < survive_sights::SWAP && s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
+                s.fight.unseen = self.boom.sights < survive_sights::SWAP && (s.player.indoors || self.world.blocks.hems(self.ch.x, self.ch.y, self.ch.z)) && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
             }
             ground = self.ch.z;
         } else {
@@ -2213,7 +2366,7 @@ impl Game {
         // the parachute is on the back while one dives (aboard the figure is not drawn), and a canopy left lying goes with the place
         self.ch.set_rig(self.dive.is_some());
         if self.dive.is_none() {
-            self.boom.air_to = 0.0;
+            self.boom.air_to = if self.rush.is_some() { crate::rush::BACK } else { 0.0 };
         }
         // what was jumped out of flies on, and a new one comes in the end
         let (px, py, _yaw) = self.at();
@@ -2451,7 +2604,14 @@ impl Game {
         if self.led.is_some() {
             return;
         }
-        // in survival its step goes here instead: there is no onslaught
+        self.airlift_step();
+        if let Some(w) = self.swarm.as_mut() {
+            w.step(&self.world, (input.dt as f64).min(0.1), [self.cam.x, self.cam.y, self.cam.alt], &self.noises);
+        }
+        let own = self.rush_input(input);
+        let input = &own;
+        self.rush_before();
+        // in survival its step goes here instead: there is no onslaught but that of rush.rs, on top of it
         if let Some(s) = self.survival.as_mut() {
             s.diving = self.dive.is_some() || s.round.as_ref().map_or(false, |r| r.aboard);
             s.sights.allowed = self.sights_on;
@@ -2475,6 +2635,7 @@ impl Game {
             if let Some(c) = self.cars.as_mut() {
                 // what it ran into has been seen to; and the car learns what is crafted, for its next step
                 c.struck.clear();
+                c.met.clear();
                 c.dies.clear();
                 c.hurt = 0.0;
                 c.harm_driven(s.foes.car_cost);
@@ -2521,6 +2682,7 @@ impl Game {
                 s.blasts.cars.clear();
                 s.blasts.seat = (0.0, 0);
             }
+            self.rush_after();
             return;
         }
         // aboard and high above the ground, the zombies cannot get at the player
@@ -2872,7 +3034,7 @@ fn push_big(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, color: Color, te
     out.push(HudText { x: x, y: y, scale: scale, color: color, text: text.to_string() });
 }
 
-fn shadow() -> Color {
+pub fn shadow() -> Color {
     Color::rgb(30, 40, 60)
 }
 

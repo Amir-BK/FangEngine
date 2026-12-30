@@ -101,7 +101,14 @@ pub const GRENADE: ItemId = 84; // the ids from here to 87 go up: survival::blas
 pub const PIPE_BOMB: ItemId = 85;
 pub const CHARGE: ItemId = 86;
 pub const GAS_BOTTLE: ItemId = 87;
-pub const COUNT: usize = 88;
+// worn on the head, as the dead have them (worldlib's planar.rs, GEAR)
+pub const HELMET: ItemId = 88;
+pub const BANDANA: ItemId = 89;
+pub const SUNGLASSES: ItemId = 90;
+pub const RAW_MEAT: ItemId = 91;
+pub const COOKED_MEAT: ItemId = 92;
+pub const PELT: ItemId = 93;
+pub const COUNT: usize = 94;
 
 // What is left in the hand when one of these is drunk or used up; None: nothing.
 pub fn leaves(id: ItemId) -> Option<ItemId> {
@@ -248,6 +255,12 @@ fn table(id: ItemId) -> ItemDef {
         PIPE_BOMB => row("Pipe bomb", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         CHARGE => row("Demolition charge", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         GAS_BOTTLE => row("Gas bottle", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        HELMET => row("Helmet", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BANDANA => row("Bandana", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        SUNGLASSES => row("Sunglasses", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        RAW_MEAT => row("Raw meat", Kind::Food, 1, 10.0, -5.0, 0.0, false, weapon::FISTS),
+        COOKED_MEAT => row("Cooked meat", Kind::Food, 1, 48.0, -2.0, 10.0, false, weapon::FISTS),
+        PELT => row("Animal pelt", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         _ => row("Dirty clothes", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
     }
 }
@@ -262,7 +275,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer", "ammo762", "ammo556", "ammo44", "bolts", "suppressor", "muffler", "red_dot", "scope", "foregrip", "bipod", "big_magazine", "empty_bottle", "canteen", "half_canteen", "empty_canteen", "grenade", "pipe_bomb", "charge", "gas_bottle"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer", "ammo762", "ammo556", "ammo44", "bolts", "suppressor", "muffler", "red_dot", "scope", "foregrip", "bipod", "big_magazine", "empty_bottle", "canteen", "half_canteen", "empty_canteen", "grenade", "pipe_bomb", "charge", "gas_bottle", "helmet", "bandana", "sunglasses", "raw_meat", "cooked_meat", "pelt"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

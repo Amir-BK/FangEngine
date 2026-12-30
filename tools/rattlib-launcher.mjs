@@ -32,14 +32,14 @@ const WORLD_VARIANTS = [
   { name: 'survival', base: ['survive'], summary: 'Survival Arcade on the island: hordes, brutes, supply crates; 08:00 start, 30-min day, loot, cars, map (M)' },
   { name: 'survival-hardcore', base: ['survive'], env: { FANG_HARDCORE: '1' }, summary: 'Hardcore Survival: the same island, slow and quiet; nobody is sent after you' },
   { name: 'survival-testmap', base: ['survive'], env: { FANG_TEST_MAP: '1' }, summary: 'Test Map: a small island with every vehicle and item laid out, no zombies' },
-  { name: 'survival-airlift', base: ['survive', 'airlift'], summary: 'Survival beside the helicopter, with three rifles' },
+  { name: 'survival-airlift', base: ['survive', 'airlift'], summary: 'Airlift: supplies between walled colonies by helicopter, on little fuel' },
   { name: 'survival-night', base: ['survive'], env: { FANG_TIME: '19:30' }, summary: 'Survival from 19:30: the pack arrives soon' },
   { name: 'survival-fast', base: ['survive'], env: { FANG_DAY: '10' }, summary: 'Survival with a whole day in 10 minutes' },
   { name: 'world-flight', base: ['fly'], env: { FANG_TRAFFIC: '4' }, summary: 'Flight: starts between the An-2 and the helicopter (F boards the nearer), air traffic' },
   { name: 'world-helicopter', base: ['fly'], env: { FANG_TRAFFIC: '4', FANG_CMD: 'heli' }, summary: 'Flight from beside the helicopter (Shift climbs, Ctrl descends, B hovers)' },
   { name: 'world-sandbox', base: ['world'], summary: 'The world without the survival game: full look, cars, houses, birds' },
   { name: 'world-drive', base: ['drive'], summary: 'The same, for driving (F1: car sports, truck, ambulance ...)' },
-  { name: 'world-onslaught', base: ['onslaught'], summary: 'The zombie horde (O ends it and begins again)' },
+  { name: 'world-onslaught', base: ['onslaught'], summary: 'A gun, cards at every level, and a horde that breaks houses' },
   { name: 'survival-browser', env: { FANG_SURVIVAL: '1', FANG_CARS: '1', FANG_HOUSES: '1' }, summary: 'Survival in the software renderer, at http://localhost:8787' },
   { name: 'world-browser', env: { FANG_CARS: '1', FANG_HOUSES: '1' }, summary: 'The world in the software renderer, at http://localhost:8787' },
 ];
@@ -162,7 +162,7 @@ function scanRattlibExamples({ includeAll, localOnly }) {
 }
 
 // What the programs are made of: one that is older than its sources is built again before it starts.
-const ENGINE = ['fang', 'fangvk', 'fangsound', 'fangsynth'];
+const ENGINE = ['fang', 'fangvk', 'fangsound', 'fangsynth', 'fangecho'];
 const WORLD_CRATES = ['worldgen', 'flightlib', 'gamerules_rs', 'survival', 'worldlib', 'worldvk', 'world'];
 
 function newestSource(root, dirs) {

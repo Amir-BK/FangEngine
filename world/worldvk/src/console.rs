@@ -17,11 +17,13 @@ use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, 
 use worldlib::commands::{self, Offer};
 use worldlib::editor;
 use worldlib::game::Game;
-use worldlib::landmarks::named;
+use worldlib::landmarks::{city_near, named};
 use worldlib::survive_signal;
 use worldlib::markers::{world_of, Found};
 
 use crate::daylight::Daylight;
+
+use crate::ink::{DIM, GREY, PLATE, WHITE};
 
 const LINES: usize = 14; // of what was said, over the line being typed: more would cover the middle, which `what` looks at
 const MAX_LINE: usize = 100;
@@ -32,6 +34,10 @@ const OFFERED: usize = 6; // rows of choices under the line
 fn landmark(game: &Game, word: &str) -> Option<(f64, f64, f32)> {
     if word.eq_ignore_ascii_case("bunker") {
         return game.world.deep.map(|d| d.before()); // (no map tells of it, and neither does the list of names)
+    }
+    if word.eq_ignore_ascii_case("city") {
+        let (x, y, _) = game.at();
+        return city_near(&game.world.seed, x, y).map(|p| (p.0, p.1, 0.0));
     }
     let net = game.world.cache.laid(&game.world.seed)?;
     named(net).iter().find(|n| n.word.eq_ignore_ascii_case(word)).map(|n| n.before)
@@ -85,11 +91,6 @@ impl Console {
         let m = self.want_menu;
         self.want_menu = false;
         m
-    }
-
-    // Runs preset semicolon-separated commands (e.g. from the launcher) before the first frame.
-    pub fn run_preset(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
-        self.script(commands, game, day, look);
     }
 
     // FANG_CMD: commands to begin with, separated by semicolons.
@@ -347,11 +348,46 @@ impl Console {
                 }
             }
             "onslaught" => {
-                if game.survival.is_some() {
+                // (`onslaught plain`: the bare crowd without survival's world, for measuring and pictures)
+                if arg == "plain" && game.survival.is_none() {
+                    game.start_onslaught();
+                    return true;
+                }
+                if game.survival.is_some() && game.rush.is_none() {
                     self.say("not in survival (zombies N brings some)");
                     return false;
                 }
-                game.start_onslaught();
+                game.enable_rush();
+                // `onslaught later SECONDS`: it begins so far into the run; `auto`: and takes its cards by itself (for checks and pictures)
+                if arg == "auto" || arg == "later" {
+                    game.rush_later(arg2.parse::<f64>().unwrap_or(0.0), arg == "auto");
+                }
+                return true;
+            }
+            "airlift" => {
+                if game.led.is_some() || game.rush.is_some() || game.royale.is_some() {
+                    self.say("not in this way to play");
+                    return false;
+                }
+                if !game.enable_airlift() {
+                    self.say("this island has too few places for colonies (it needs its roads and airfields)");
+                    return false;
+                }
+                // `airlift deliver`, `fetch` or `relieve`: with such a job already; `airlift auto`: he plays it himself (for checks and pictures; airpilot.rs)
+                let kind = match arg {
+                    "deliver" => Some(survival::airlift::Kind::Deliver),
+                    "fetch" => Some(survival::airlift::Kind::Fetch),
+                    "relieve" => Some(survival::airlift::Kind::Relieve),
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    let _ = game.airlift_take(k);
+                }
+                if let Some(a) = game.airlift.as_mut() {
+                    if arg == "auto" || arg2 == "auto" {
+                        a.pilot = Some(worldlib::airpilot::Pilot::new());
+                    }
+                }
                 return true;
             }
             "map" => {
@@ -390,6 +426,14 @@ impl Console {
                 let said = match game.survival.as_mut() {
                     Some(_) if game.led.is_some() => "not in a shared world".to_string(),
                     Some(s) => s.boom_word(&mut game.world, line.trim()[4..].trim(), eye, dir),
+                    None => "only in survival".to_string(),
+                };
+                self.say(&said);
+            }
+            "shot" => {
+                let said = match game.survival.as_mut() {
+                    Some(_) if game.led.is_some() => "not in a shared world".to_string(),
+                    Some(s) => s.shot_word(line.trim()[4..].trim(), eye, dir),
                     None => "only in survival".to_string(),
                 };
                 self.say(&said);
@@ -478,7 +522,7 @@ impl Console {
     fn outfit_cmd(&mut self, arg: &str, arg2: &str, game: &mut Game) {
         if arg.is_empty() {
             self.say(&game.ch.outfit.summary());
-            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|skin|body|beard VALUE  |  outfit random  |  outfit reset");
+            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|eyecolor|skin|body|beard VALUE  |  outfit random  |  outfit reset");
             return;
         }
         let k = arg.to_ascii_lowercase();
@@ -563,6 +607,56 @@ impl Console {
             }
             if word == "tower" && s.signal.station.is_none() {
                 s.signal.station = survive_signal::station(&game.world); // FANG_CMD comes before the first step
+            }
+            if word == "animals" {
+                if rest == "clear" {
+                    s.wildlife.animals.clear();
+                    self.say("animals cleared");
+                    return true;
+                }
+                if let Some(args) = rest.strip_prefix("campfire ") {
+                    let parts: Vec<&str> = args.split_whitespace().collect();
+                    if parts.len() == 2 {
+                        if let (Ok(x), Ok(y)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>()) {
+                            s.place_campfire(&game.world, x, y);
+                            self.say("campfire lit");
+                            return true;
+                        }
+                    }
+                    self.say("animals campfire X Y");
+                    return true;
+                }
+                if let Some(args) = rest.strip_prefix("spawn ") {
+                    let parts: Vec<&str> = args.split_whitespace().collect();
+                    if parts.len() >= 3 {
+                        let spec = match parts[0] {
+                            "deer" => Some((worldlib::wildlife::DEER, false)),
+                            "stag" => Some((worldlib::wildlife::DEER, true)),
+                            "fox" => Some((worldlib::wildlife::FOX, false)),
+                            "rabbit" => Some((worldlib::wildlife::RABBIT, false)),
+                            "wolf" => Some((worldlib::wildlife::WOLF, false)),
+                            "boar" => Some((worldlib::wildlife::BOAR, false)),
+                            "crow" => Some((worldlib::wildlife::CROW, false)),
+                            _ => None,
+                        };
+                        if let (Some((kind, stag)), Ok(x), Ok(y)) = (spec, parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
+                            let mut count = 1u32;
+                            let mut dead = false;
+                            for p in &parts[3..] {
+                                if *p == "dead" {
+                                    dead = true;
+                                } else if let Ok(n) = p.parse::<u32>() {
+                                    count = n;
+                                }
+                            }
+                            let got = s.wildlife.spawn_here(&game.world, kind, x, y, count, stag, dead);
+                            self.say(&format!("spawned {}", got));
+                            return true;
+                        }
+                    }
+                    self.say("animals spawn KIND X Y [N] [dead]");
+                    return true;
+                }
             }
             if let Some(said) = s.command(word, rest) {
                 self.say(&said);
@@ -766,25 +860,25 @@ impl Console {
         gpu.hud_panel(0, 0, w, rows * step + 10 * scale, Color::rgb(16, 16, 16), 0.8);
         let mut y = top;
         for i in (self.said.len() - shown)..self.said.len() {
-            let color = if self.said[i].starts_with("> ") { Color::rgb(140, 170, 200) } else { Color::rgb(200, 200, 200) };
+            let color = if self.said[i].starts_with("> ") { WHITE } else { GREY };
             gpu.hud_text_cased(left, y, scale, color, &self.said[i]);
             y += step;
         }
-        gpu.hud_text_cased(left, y, scale, Color::rgb(255, 255, 255), &format!("> {}", self.line));
+        gpu.hud_text_cased(left, y, scale, WHITE, &format!("> {}", self.line));
         let x = left + ((self.line.len() as i32) + 2) * 6 * scale;
-        gpu.hud_rect(x, y, scale.max(2), 7 * scale, Color::rgb(255, 255, 255));
+        gpu.hud_rect(x, y, scale.max(2), 7 * scale, WHITE);
         for row in below.iter() {
             y += step;
             for p in row.iter() {
                 let x = left + (p.at as i32) * 6 * scale;
                 if p.ink == Ink::Chosen {
-                    gpu.hud_rect(x - scale, y - scale, (p.text.len() as i32) * 6 * scale + scale, 10 * scale, Color::rgb(56, 108, 168));
+                    gpu.hud_rect(x - scale, y - scale, (p.text.len() as i32) * 6 * scale + scale, 10 * scale, WHITE);
                 }
                 let color = match p.ink {
-                    Ink::Hint => Color::rgb(230, 200, 120),
-                    Ink::Word => Color::rgb(150, 205, 150),
-                    Ink::Chosen => Color::rgb(255, 255, 255),
-                    Ink::Note => Color::rgb(150, 150, 150),
+                    Ink::Hint => GREY,
+                    Ink::Word => WHITE,
+                    Ink::Chosen => PLATE,
+                    Ink::Note => DIM,
                 };
                 gpu.hud_text_cased(x, y, scale, color, &p.text);
             }

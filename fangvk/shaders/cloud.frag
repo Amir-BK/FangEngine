@@ -64,13 +64,18 @@ const float SHAPE_PERIOD = 480.0;   // the billows: cells of 120, 60 and 30 unit
 const float LUMP_PERIOD = 160.0;    // the middle lumps: cells of 40, 20 and 10 units
 const float DETAIL_PERIOD = 96.0;   // the fine erosion: cells of 12 and 6 units
 const float LUMP_FAR = 3600.0;      // the lumps fade out by here
-const float DETAIL_FAR = 1100.0;    // the fine erosion fades out by here
+const float DETAIL_FAR = 850.0;     // the fine erosion fades out by here
 const float WARP = 110.0;           // units: the billows push the outlines about by up to half of this
 const vec2 WIND = vec2(1.6, -0.4);  // units a second, about 5 m/s; clouds.rs wraps the time at a whole number of periods of it
-const float CLEAR_REACH = 84.0;     // units round a point that g_clear guarantees are empty (the blue channel's 12 texels, less one for the
-                                    // filter, the warp, and a step's jitter: with more, rays came out of a skip inside a cloud and its rim was a saw)
+const float CLEAR_REACH = 80.0;     // units round a point that g_clear guarantees are empty (clouds.rs SKIP = 16 texels = 240 u, less wind-shear,
+                                    // warp, dual weather sample and filter margin: with more, rays came out of a skip inside a cloud and its rim was a saw)
 
-const float SWING = 84.0;           // units: how far a cloud's own base lies from the common one at most, up or down (base_at, and the sag)
+const float SWING = 100.0;          // units: how far a cloud's own base lies from the common one at most, up or down (base_at, and the sag)
+
+// How many pixels of the frame one of the half-size target is wide: 2, or 3 on the largest frames (clouds.rs low_size).
+float low_scale() {
+    return floor(c.v[13].x / max(c.v[13].z, 1.0) + 0.5);
+}
 
 float g_dist = 0.0; // in: the sample's distance from the eye, for the level of detail (0: everything)
 bool g_clear;       // out: there is no cloud within CLEAR_REACH units (horizontally) of the point just asked about
@@ -129,7 +134,7 @@ float cloud_density(vec3 world_pos, float time) {
     float span = c.v[8].y - c.v[8].x;
     float drift = drift_at(w);
     // (the lowest and the highest a base can be here, the sag of the underside, and the highest top)
-    g_gap = max(drift - 0.65 * TALL_LOWERS - 10.0 - world_pos.y, world_pos.y - (drift + 0.35 * TALL_LOWERS + span));
+    g_gap = max(drift - 0.65 * TALL_LOWERS - 26.0 - world_pos.y, world_pos.y - (drift + 0.35 * TALL_LOWERS + span));
     if (g_gap > 0.0) {
         return 0.0;
     }
@@ -141,7 +146,7 @@ float cloud_density(vec3 world_pos, float time) {
     }
     float base = drift + TALL_LOWERS * (0.35 - here.g);
     float h = (world_pos.y - base) / span;
-    if (h <= -0.05 || h >= 1.0) {
+    if (h <= -0.095 || h >= 1.0) {
         return 0.0;
     }
     // altitude wind-shear aligned with WIND (bounded inside CLEAR_REACH so empty-air skips stay exact)
@@ -152,8 +157,8 @@ float cloud_density(vec3 world_pos, float time) {
     h += ((broad.z - 0.5) * (32.0 / 290.0) + (broad.y - 0.5) * (16.0 / 290.0)) * (1.0 - smoothstep(0.05, 0.30, h));
     g_level = clamp(h, 0.0, 1.0);
     if (h <= 0.0) {
-        g_near = here.r > threshold - 0.25;
-        g_field = -0.5;
+        g_near = h > -0.10 || here.r > threshold - 0.25;
+        g_field = g_near ? max(h * 5.0, -0.5) : -0.5;
         return 0.0;
     }
     // the map is read a little to one side, by the billows: the outlines wrinkle and the sides are not upright walls
@@ -192,7 +197,9 @@ float cloud_density(vec3 world_pos, float time) {
         return 0.0;
     }
     // the lumps both eat and add (round 0 on average), so that the edges bulge
-    float lump = 1.0 - smoothstep(0.5 * LUMP_FAR, LUMP_FAR, g_dist);
+    // Resolution-aware distance (identical in LOW and full-res when half/third-res is active, so silhouette pixels match sky pixels).
+    float eff_dist = g_dist * (c.v[5].w > 0.5 ? 0.65 * low_scale() : 1.0);
+    float lump = 1.0 - smoothstep(0.5 * LUMP_FAR, LUMP_FAR, eff_dist);
     if (lump > 0.0) {
         // (not at the rim of the body, where what they add would be cut off flat)
         float lumps = noise3(q / LUMP_PERIOD).x;
@@ -203,7 +210,7 @@ float cloud_density(vec3 world_pos, float time) {
     if (d <= 0.0) {
         return 0.0;
     }
-    float detail = 1.0 - smoothstep(0.5 * DETAIL_FAR, DETAIL_FAR, g_dist);
+    float detail = 1.0 - smoothstep(0.45 * DETAIL_FAR, DETAIL_FAR, eff_dist);
     if (detail > 0.0) {
         float fine = noise3(q / DETAIL_PERIOD).y;
         d -= detail * (1.0 - fine) * 0.32 * (1.0 - smoothstep(0.1, 0.55, d));
@@ -211,10 +218,10 @@ float cloud_density(vec3 world_pos, float time) {
     // the rim frays into wind-streaked threads, more so high up and where the cloud is thin
     if (lump > 0.0 && d < 0.65 && !g_soft) {
         // (drawn out along the wind, three times as long; every length across the ground divides PERIOD)
-        float thread = 0.6 * noise3(vec3((q.x + h * 96.0) / 480.0, q.yz / 160.0)).z;
-        float small = 1.0 - smoothstep(1200.0, 1800.0, g_dist);
-        thread += 0.4 * (small > 0.0 ? mix(0.5, noise3(vec3(q.z / 64.0, (q.x + h * 64.0) / 192.0, q.y / 64.0)).z, small) : 0.5);
-        d -= lump * smoothstep(0.30, 0.70, thread) * 0.50 * (1.0 - d / 0.65) * (0.55 + 0.45 * hp);
+        float thread = 0.70 * noise3(vec3((q.x + h * 96.0) / 480.0, q.yz / 160.0)).z;
+        float small = 1.0 - smoothstep(380.0, 760.0, eff_dist);
+        thread += 0.30 * (small > 0.0 ? mix(0.5, noise3(vec3(q.z / 64.0, (q.x + h * 64.0) / 192.0, q.y / 64.0)).z, small) : 0.5);
+        d -= lump * smoothstep(0.30, 0.70, thread) * 0.44 * (1.0 - d / 0.65) * (0.55 + 0.45 * hp);
     }
     g_field = d;
     if (g_soft) {
@@ -641,15 +648,13 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
         g_soft = false;
     }
 #ifdef LOOK
-    // the light so far belongs to the share 1 - through: encoded as a colour of its own and weighed again below
+    // linear HDR: keep radiance proportional to transmittance (1 - through)
     vec3 shown = col / max(1.0 - through, 1.0e-3);
     vec3 near_shown = near_sum.rgb / max(1.0 - near_sum.a, 1.0e-3);
 #ifdef LK_TIME
     shown = wx_misted(shown, ray, t_in, light);
     near_shown = wx_misted(near_shown, ray, t_in, light);
 #endif
-    shown = lk_finish(shown);
-    near_shown = lk_finish(near_shown);
 #endif
     // the last little bit of transparency goes (the march stopped there)
     through = max(through - OPAQUE, 0.0) / (1.0 - OPAQUE);
@@ -716,9 +721,10 @@ float sheet_seen(float eye_y) {
 // One sheet as the clouds are: rgb its light, weighed, a what it lets through.
 vec4 sheet_shown(vec3 lit, float cover) {
 #ifdef LOOK
-    lit = lk_finish(lit);
-#endif
+    return vec4(lit * cover, 1.0 - cover);
+#else
     return vec4(min(lit, vec3(1.0)) * cover, 1.0 - cover);
+#endif
 }
 
 // How much clearer than a usual fair day it is, 0 to 1 (no heaps at all).
@@ -733,13 +739,20 @@ float deck_field(vec2 q, float far_off) {
     return mix(0.62 * a + 0.38 * b, a, far_off);
 }
 
+float sheet_foot(float t, float ray_y) {
+    float py = c.v[5].w > 0.5 ? max(c.v[13].w, 1.0) : max(c.v[13].y, 1.0);
+    return t * (2.0 * c.v[1].w / py) / max(abs(ray_y), 0.08);
+}
+
 vec4 deck(vec3 eye, vec3 ray, float t) {
     vec2 q = eye.xz + ray.xz * t - DECK_WIND * c.v[8].w;
-    float far_off = smoothstep(3000.0, 9000.0, t);
+    float foot = sheet_foot(t, ray.y);
+    float far_off = max(smoothstep(2200.0, 6500.0, t), smoothstep(6.0, 22.0, foot));
     float n = deck_field(q, far_off);
     float from = mix(0.60, 0.30, clamp((c.v[4].z - 0.3) / 0.6, 0.0, 1.0)); // bad weather closes it too
     from += 0.22 * few();
-    float body = smoothstep(from, from + 0.26, n);
+    float edge = mix(0.26, 0.38, smoothstep(16.0, 64.0, foot));
+    float body = smoothstep(from, from + edge, n);
     if (body <= 0.0) {
         return vec4(0.0, 0.0, 0.0, 1.0);
     }
@@ -760,10 +773,16 @@ vec4 ice(vec3 eye, vec3 ray, float t) {
     float strands = noise3(vec3(s.x * 0.0 + q.x + bend, s.y + bend * 0.6, 0.62)).z;
     float threads = noise3(vec3(s.x + 1.5 * bend, 5.0 * s.y + 2.2 * bend, 0.17)).z;
     float hairs = noise3(vec3(2.0 * s.x + 3.0 * bend, 14.0 * s.y + 5.0 * bend, 0.83)).z;
-    float fine = 1.0 - smoothstep(9000.0, 26000.0, t);
-    float n = 0.50 * strands + 0.32 * mix(0.5, threads, 0.4 + 0.6 * fine) + 0.18 * mix(0.5, hairs, fine);
+    float foot = sheet_foot(t, ray.y);
+    float hair_w = (1.0 - smoothstep(4000.0, 11000.0, t)) * (1.0 - smoothstep(5.0, 16.0, foot));
+    float thread_w = (1.0 - smoothstep(8500.0, 22000.0, t)) * (1.0 - smoothstep(14.0, 44.0, foot));
+    float n = 0.50 * strands + 0.32 * mix(0.5, threads, thread_w) + 0.18 * mix(0.5, hairs, hair_w);
     float body = smoothstep(0.44, 0.86, n) * smoothstep(0.46, 0.72, broad.z + 0.12 * strands);
+#ifdef LOOK
+    float cover = body * 0.28 * (1.0 - 0.7 * few()) * (1.0 - smoothstep(20000.0, 46000.0, t)) * smoothstep(0.0, 200.0, abs(eye.y - ICE_Y));
+#else
     float cover = body * 0.60 * (1.0 - 0.7 * few()) * (1.0 - smoothstep(20000.0, 46000.0, t)) * smoothstep(0.0, 200.0, abs(eye.y - ICE_Y));
+#endif
     return sheet_shown(sheet_light(ray, 1.0, 0.34), cover * sheet_seen(eye.y));
 }
 
@@ -795,7 +814,7 @@ bool under_all(vec3 eye, vec3 ray, float t) {
         return false;
     }
     vec3 p = eye + ray * t;
-    float gap = drift_at(p.xz - WIND * c.v[8].w) - 0.65 * TALL_LOWERS - 10.0 - p.y;
+    float gap = drift_at(p.xz - WIND * c.v[8].w) - 0.65 * TALL_LOWERS - 26.0 - p.y;
     float left = max(p.y - (c.v[8].x - SWING), 0.0) / -ray.y; // to the end of the layer
     return gap > left * max(DRIFT_SLOPE * length(ray.xz) + ray.y, 0.0);
 }
@@ -878,17 +897,16 @@ float ground_shade(vec3 p) {
 // lies behind the clouds. To be blended colour = out.rgb + behind * (1 - out.a).
 vec4 composite(vec4 far_sum, vec4 near_sum, float near_share, float shade) {
     vec4 sum = mix(far_sum, near_sum, near_share);
+#ifdef LOOK
+    return vec4(sum.rgb, 1.0 - sum.a * (1.0 - shade));
+#else
     return vec4(min(sum.rgb, vec3(1.0)), 1.0 - sum.a * (1.0 - shade));
+#endif
 }
 
 // The unit ray through a point of the frame in normalised device coordinates.
 vec3 ray_at(vec2 ndc) {
     return normalize(c.v[0].xyz + (ndc.x * c.v[0].w) * c.v[1].xyz - (ndc.y * c.v[1].w) * c.v[2].xyz);
-}
-
-// How many pixels of the frame one of the half-size target is wide: 2, or 3 on the largest frames (clouds.rs low_size).
-float low_scale() {
-    return floor(c.v[13].x / c.v[13].z + 0.5);
 }
 
 // interleaved gradient noise: the same offset in a pixel every frame (there is no history to average over)
@@ -1011,7 +1029,7 @@ void main() {
     if (beams.x + beams.y > 0.0) {
         // the air lies in front of the clouds and of the scene alike
         float keep = 1.0 - beams.y - 0.5 * beams.x;
-        out_color.rgb = out_color.rgb * keep + lk_finish(lk_sun(c.v[5].xyz)) * beams.x * 0.8;
+        out_color.rgb = out_color.rgb * keep + lk_sun(c.v[5].xyz) * beams.x * 0.22;
         out_color.a = 1.0 - (1.0 - out_color.a) * keep;
     }
 #endif

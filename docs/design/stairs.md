@@ -19,6 +19,9 @@ A step is about 7.2 units (22 cm) high, fourteen to a storey of 100. The walker 
 The upper storey has a rail round the hole, but none where the next flight's banister goes down to the floor (`skirt`). Banisters are solid, and the
 zombies' map of a room has them (`Flight::sides`).
 
+Under a concrete stair with a landing the space too low to stand in (under 56) is walled in, in the hall's own paint (`Flight::walled`, `stairlooks::below`): what stops
+a walker there is that wall, and shots and the camera stop at it too. Steel and timber ones stay open below.
+
 ## Looks (`world/worldlib/src/stairlooks.rs`)
 
 `finish` picks one from the building's kind; a home's comes from its place, so it is the same every time.

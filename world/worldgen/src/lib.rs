@@ -44,6 +44,7 @@ pub mod isleroads;
 pub mod rivers_query;
 pub mod rng;
 pub mod signs;
+pub mod power;
 pub mod skilift;
 pub mod bunker;
 pub mod roads;

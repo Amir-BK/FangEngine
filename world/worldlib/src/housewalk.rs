@@ -162,12 +162,14 @@ pub struct HouseWalk {
     pub floor_y: f64, // the foot of the outer walls, below the ground
     pub rich: bool,
     pub walls: Vec<WallRun>,
+    pub cols: Vec<Vec<(f64, f64, Option<usize>)>>, // cached breakwall columns per wall
     pub cuts: Vec<Cut>,
     pub stairs: Vec<Flight>,
     pub holes: Vec<Cut>,    // the pieces of its walls that are broken (breakwall.rs), windows among them; none of them is in `cuts`
     pub ways: Vec<Cut>,     // and where one can walk through them
     pub roofs: Vec<crate::roofs::RoofHole>, // the holes in its roof, and in the ceiling of its top storey under them (roofs.rs)
     pub solid: Vec<Block>,  // walls with the doorways cut out of them, what is over the doorways, and door leaves standing free
+    pub partitions: Vec<Block>, // walls of a house's own making that no sight goes through (church.rs: its tower's), in `solid` too
     pub rails: Vec<WallRun>, // round the stair holes (floor: the storey they stand on)
     pub floors: Vec<Block>, // what is stood on indoors: z1 the floor, z0 the ceiling below it
     pub cover: Vec<Block>,  // only the camera minds these: the top ceiling, the roof over the front door, the treads
@@ -724,6 +726,9 @@ impl HouseWalk {
 
     // Is (x, y, z) indoors?
     pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
+        if crate::church::in_tower(&self.spec, x, y, z) {
+            return true; // (over the eaves, inside its tower)
+        }
         let (a, f) = to_local(&self.spec, x, y);
         if let Some(w) = self.well {
             if w.has(a, f) && z > w.z0 && z <= w.z1 {
@@ -751,6 +756,8 @@ impl HouseWalk {
         premises::reshape(&mut h);
         barn::reshape(&mut h);
         crate::transmitter::reshape(&mut h); // its ground floor's tall windows
+        crate::church::reshape(&mut h); // and a church's
+        crate::ship::reshape(&mut h); // the freighter's over her bulwark
         h.add_stairs(plan);
         h.add_holes(doors);
         h.add_roofs(doors);
@@ -758,6 +765,7 @@ impl HouseWalk {
         h.add_solid();
         h.add_leaves(doors);
         crate::bunker::hang_hatch(&mut h, doors);
+        h.build_columns();
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
@@ -789,12 +797,14 @@ impl HouseWalk {
             floor_y: floor_y,
             rich: rich,
             walls: Vec::new(),
+            cols: Vec::new(),
             cuts: Vec::new(),
             stairs: Vec::new(),
             holes: Vec::new(),
             ways: Vec::new(),
             roofs: Vec::new(),
             solid: Vec::new(),
+            partitions: Vec::new(),
             rails: Vec::new(),
             floors: Vec::new(),
             cover: Vec::new(),
@@ -849,7 +859,7 @@ impl HouseWalk {
         }
         // (these have fronts of their own, without them)
         let civic = self.spec.civic;
-        if civic == 0 || crate::bunker::is(civic) || crate::premises::is(civic) || crate::flats::is(civic) || crate::barn::is(civic) || crate::lodge::is(civic) || crate::sites::of_sites(civic) {
+        if civic == 0 || crate::bunker::is(civic) || crate::premises::is(civic) || crate::flats::is(civic) || crate::barn::is(civic) || crate::lodge::is(civic) || crate::church::is(civic) || crate::sites::of_sites(civic) {
             return;
         }
         let (z, roof) = (self.spec.base, self.top());
@@ -1061,6 +1071,7 @@ impl HouseWalk {
                 let hung = k > 0 && self.flight_at(k - 1, &b);
                 let mut q = Flight::new(k, b, s.up, s.form, hung);
                 q.open = stairlooks::finish(&self.spec).open() || q.half();
+                q.walled = q.half() && !hung && stairlooks::finish(&self.spec) == stairlooks::Finish::Concrete;
                 self.dress(&mut q);
                 self.stairs.push(q);
             }
@@ -1402,6 +1413,9 @@ impl HouseWalk {
         let top = crate::oldbase::ceiling(self, self.storeys - 1);
         let (a0, a1, f0, f1) = self.foot(self.storeys - 1);
         let mut lid = vec![Block::new(a0, a1, f0, f1, top, self.top() + 2.0)];
+        if crate::church::is(self.spec.civic) {
+            lid = less_rect(&lid, &crate::church::shaft(&self.spec)); // (its tower goes up through the ceiling)
+        }
         if let Some(w) = if self.buried { self.well } else { None } {
             lid = less_rect(&lid, &w);
         }
@@ -1849,6 +1863,9 @@ impl HouseWalk {
         }
         let floors = self.floors.len();
         let top = self.lids.min(self.cover.len()); // (the ceiling; the rest of `cover` does not count)
+        for p in self.partitions.iter() {
+            best = best.min(enter_box(from, to, p, 0.0));
+        }
         for i in 0..floors + top {
             let b = if i < floors { self.floors[i] } else { self.cover[i - floors] };
             if i < floors || !self.through_roof(from, to, &b) {

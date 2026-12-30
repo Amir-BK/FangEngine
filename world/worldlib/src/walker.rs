@@ -123,6 +123,7 @@ fn go_so(world: &World, body: &mut Character, press: &Press, strolls: bool, near
     body.collide(ox, oy, world, near);
     fleet::push_off(world, &mut body.x, &mut body.y, body.z, near);
     body.keep_swimming(ox, oy, world, STEP);
+    body.drift_water(world, STEP, near);
     if !body.swimming && body.speed > 1.0 {
         if let Some((x, y)) = doorways::guide(world, (ox, oy), (body.x, body.y), body.z, STEP as f64, near) {
             body.x = x;
@@ -298,6 +299,14 @@ pub fn stamp(world: &mut World) -> u32 {
         Some(net) => {
             mix_plan(&mut m, net);
             lodge = net.lots.iter().find(|l| l.civic == LODGE).map(|l| (l.x, l.y));
+            if let Some(park) = net.places.park.as_ref().filter(|_| net.civic) {
+                // the park's stairs: ground of their own (statuepark_stairs.rs)
+                for k in 0..5 {
+                    for v in crate::statuepark_stairs::way(park, k).numbers() {
+                        m.long(v);
+                    }
+                }
+            }
         }
         None => m.word(0),
     }
@@ -335,7 +344,7 @@ pub fn sign(stamp: u32, rules: u32) -> u32 {
     stamp ^ rules.rotate_left(16)
 }
 
-// Every road, crossing, airfield and lone building of the island, the ground and the floors of the places there is one of, and the cable car. (The houses in the towns are not in it: their plans are made
+// Every road, crossing, airfield and lone building of the island, the ground and the floors of the places there is one of, the cable car and the power grid. (The houses in the towns are not in it: their plans are made
 // when somebody comes near.)
 fn mix_plan(m: &mut Mix, net: &IsleRoads) {
     m.word(net.pieces.len() as u64);
@@ -379,6 +388,30 @@ fn mix_plan(m: &mut Mix, net: &IsleRoads) {
         m.word(lift.stands.len() as u64);
         for s in lift.stands.iter() {
             for v in [s.x, s.y, s.z, s.rope] {
+                m.long(v);
+            }
+        }
+    }
+    if let Some(power) = &net.power {
+        m.word(power.stands.len() as u64);
+        for s in power.stands.iter() {
+            m.word(s.kind as u64);
+            m.word(s.fate as u64);
+            m.flag(s.nest);
+            for v in [s.x, s.y, s.z, s.ux, s.uy, s.tall, s.tip] {
+                m.long(v);
+            }
+        }
+        m.word(power.spans.len() as u64);
+        for s in power.spans.iter() {
+            m.word(s.a as u64);
+            m.word(s.b as u64);
+            m.word(s.parted as u64);
+            m.long(s.sag);
+        }
+        m.word(power.yards.len() as u64);
+        for y in power.yards.iter() {
+            for v in [y.x, y.y, y.z, y.ux, y.uy, y.low] {
                 m.long(v);
             }
         }

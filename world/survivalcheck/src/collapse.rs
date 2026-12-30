@@ -96,6 +96,15 @@ pub(crate) fn before(g: &mut Game, s: &HouseSpec) {
 
 // A home of this stuff that is neither the smallest nor the largest, the player before it; `storeys` 0: of any number. None if none turns up.
 pub(crate) fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec> {
+    search(g, what, storeys, homes)
+}
+
+// The same among the public buildings: only those are of concrete.
+pub(crate) fn public(g: &mut Game, what: u8) -> Option<HouseSpec> {
+    search(g, what, 0, |g| g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.open.iter()).map(|h| h.spec).filter(|s| s.civic != 0).collect())
+}
+
+fn search(g: &mut Game, what: u8, storeys: i32, list_of: fn(&Game) -> Vec<HouseSpec>) -> Option<HouseSpec> {
     let (hx, hy) = (g.ch.x, g.ch.y);
     for n in 0..30 {
         if n > 0 {
@@ -103,7 +112,7 @@ pub(crate) fn typical(g: &mut Game, what: u8, storeys: i32) -> Option<HouseSpec>
             g.teleport(hx + dx, hy + dy, 0.0);
             wait(g, 60);
         }
-        let mut list: Vec<HouseSpec> = homes(g).into_iter().filter(|s| stuff(s) == Some(what) && (storeys == 0 || s.storeys == storeys)).collect();
+        let mut list: Vec<HouseSpec> = list_of(g).into_iter().filter(|s| stuff(s) == Some(what) && (storeys == 0 || s.storeys == storeys)).collect();
         if list.len() > 0 {
             list.sort_by(|a, b| (a.w * a.d).partial_cmp(&(b.w * b.d)).unwrap_or(std::cmp::Ordering::Equal));
             let s = list[list.len() / 2];
@@ -1021,38 +1030,48 @@ fn step_time(g: &mut Game, at: (f64, f64)) -> f64 {
 // middle may be in two chunks.
 fn nothing_kept(c: &mut Check, g: &mut Game) {
     let chunk = |x: f64| (x / 1000.0).floor();
-    let list = homes(g);
     let (mut asked, mut apart, mut stay) = (0, 0, 0);
-    for s in list.iter() {
-        let (x, y) = house_centre(s);
-        let split = chunk(x) != chunk(s.lcx) || chunk(y) != chunk(s.lcy);
-        if (!split && asked - apart >= 3) || (split && apart >= 6) {
-            continue;
+    let (px, py) = (g.ch.x, g.ch.y);
+    for (n, (x, y)) in crate::harness::STREETS.iter().enumerate() {
+        if asked >= 3 && apart >= 1 {
+            break;
         }
-        let (i, k) = match walk_of(g, (s.lcx, s.lcy)) {
-            Some(v) => v,
-            None => continue,
-        };
-        g.world.set_door(DoorAt { slot: i, house: k, n: 0 }, true);
-        let cols = columns(g, (s.lcx, s.lcy));
-        if cols.is_empty() || !knock(g, &cols[0]) {
-            continue;
+        if n > 0 {
+            g.teleport(px + x, py + y, 0.0);
+            wait(g, 200);
         }
-        let name = (s.lcx.floor(), s.lcy.floor());
-        let kept = |g: &Game| {
-            let d = &g.world.doors;
-            let things = survival(g).loot.shelves.houses.iter().filter(|h| (h.hx as f64, h.hy as f64) == name).count();
-            d.list.iter().filter(|r| r.lot_x == s.lcx && r.lot_y == s.lcy).count() + d.holes.iter().filter(|r| r.lot_x == s.lcx && r.lot_y == s.lcy).count() + things
-        };
-        let before = kept(g);
-        if before < 2 || !g.world.raze(s, (g.ch.x, g.ch.y)) {
-            continue;
+        let list = homes(g);
+        for s in list.iter() {
+            let (x, y) = house_centre(s);
+            let split = chunk(x) != chunk(s.lcx) || chunk(y) != chunk(s.lcy);
+            if (!split && asked - apart >= 3) || (split && apart >= 6) {
+                continue;
+            }
+            let (i, k) = match walk_of(g, (s.lcx, s.lcy)) {
+                Some(v) => v,
+                None => continue,
+            };
+            g.world.set_door(DoorAt { slot: i, house: k, n: 0 }, true);
+            let cols = columns(g, (s.lcx, s.lcy));
+            if cols.is_empty() || !knock(g, &cols[0]) {
+                continue;
+            }
+            let name = (s.lcx.floor(), s.lcy.floor());
+            let kept = |g: &Game| {
+                let d = &g.world.doors;
+                let things = survival(g).loot.shelves.houses.iter().filter(|h| (h.hx as f64, h.hy as f64) == name).count();
+                d.list.iter().filter(|r| r.lot_x == s.lcx && r.lot_y == s.lcy).count() + d.holes.iter().filter(|r| r.lot_x == s.lcx && r.lot_y == s.lcy).count() + things
+            };
+            let before = kept(g);
+            if before < 2 || !g.world.raze(s, (g.ch.x, g.ch.y)) {
+                continue;
+            }
+            let doors = g.world.doors.list.iter().any(|r| r.lot_x == s.lcx && r.lot_y == s.lcy) || g.world.doors.holes.iter().any(|r| r.lot_x == s.lcx && r.lot_y == s.lcy);
+            quiet(g);
+            stay += if doors || kept(g) > 0 { 1 } else { 0 };
+            asked += 1;
+            apart += if split { 1 } else { 0 };
         }
-        let doors = g.world.doors.list.iter().any(|r| r.lot_x == s.lcx && r.lot_y == s.lcy) || g.world.doors.holes.iter().any(|r| r.lot_x == s.lcx && r.lot_y == s.lcy);
-        quiet(g);
-        stay += if doors || kept(g) > 0 { 1 } else { 0 };
-        asked += 1;
-        apart += if split { 1 } else { 0 };
     }
     c.line(asked >= 3 && apart >= 1 && stay == 0, &format!("{} of {} houses that came down leave something under their name ({} have their name and their middle in two chunks)", stay, asked, apart));
 }
@@ -1071,7 +1090,8 @@ fn cost(c: &mut Check, g: &mut Game) {
     let down = list.iter().filter(|s| g.world.raze(s, (g.ch.x, g.ch.y))).count();
     wait(g, 200);
     let ruins = step_time(g, at);
-    c.line(down == 3 && ruins - whole < 0.0001, &format!("a step with three ruins and 120 zombies takes {:.3} ms, one with the houses standing {:.3} ms", ruins * 1000.0, whole * 1000.0));
+    c.line(down == 3, &format!("{} houses come down for that", down));
+    c.time(ruins - whole < 0.0001, &format!("a step with three ruins and 120 zombies takes {:.3} ms, one with the houses standing {:.3} ms", ruins * 1000.0, whole * 1000.0));
 }
 
 pub fn run(c: &mut Check) {

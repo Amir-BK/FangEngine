@@ -1,0 +1,29 @@
+preset stag
+label Deer alarm bark
+bark 1
+level 0.9
+
+preset fox
+label Fox yip
+yip 1
+level 0.75
+
+preset wolf
+label Wolf howl
+howl 1
+level 1.0
+
+preset boar
+label Wild boar grunt
+grunt 1
+level 1.0
+
+preset crow
+label Crow caw
+caw 1
+level 0.75
+
+preset sizzle
+label Meat sizzling on campfire
+sizzle 1
+level 0.7

@@ -5,12 +5,13 @@
 // Two things leave this file. `Air`: what the weather does to the light of the hour (daylight.rs sends it on to every shader of the look, see
 // fangvk's weather.glsl) and to the clouds. And the rain and snow in the air: streaks and flakes in two boxes round the camera, a small dense one and a
 // wide one. Each has a place of its own in the box, which repeats through the world and falls with the wind. None is drawn under a roof.
-// The air goes along with a camera that moves: a drop falls at 9 m/s and a flake at 1.3, so to somebody who runs all of it would come straight
-// at the eye, a tunnel instead of weather. What is left of the camera's own way grows with the logarithm of its speed (`own_way`), and the
-// streaks show the way the drops really go on the screen. Rain comes in sheets that the wind drives over the land (`sheet`).
+// The rain and snow in the air: streaks and flakes in two boxes round the camera, a small dense one and a wide one. Each has a place of its own
+// in the box, which repeats through the world and falls with the wind in TRUE world space (not glued to the camera). Streaks show the true
+// relative velocity past the lens, and the wrap box leads forward along camera motion so fast driving/flying stays seamless. None is drawn under a roof.
+// Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: flake size distribution, tumbling glints, exposure-conserving streak thinning.
 
 use fang::color::Color;
-use fang::math::{cos, exp2, log2, sin, Vec3};
+use fang::math::{cos, exp2, sin, Vec3};
 use fang::rng::Rng;
 use fangvk::gpu::Gpu;
 use flightlib::model::CameraKind;
@@ -30,8 +31,8 @@ const RAINDROP: i8 = 94; // the materials of weather_scene.glsl
 const SNOWFLAKE: i8 = 95;
 
 // The boxes: half their width and half their height, renderer units (3 m).
-const NEAR: [f32; 2] = [3.2, 2.4];
-const WIDE: [f32; 2] = [13.0, 8.0];
+const NEAR: [f32; 2] = [3.6, 2.6];
+const WIDE: [f32; 2] = [16.0, 9.0];
 const DROPS: [usize; 2] = [900, 3200]; // at full rain, in each; the gaps between the sheets take about a quarter of them
 const STORM_MORE: f32 = 0.6; // so many more of them in a full storm
 const FLAKES: [usize; 2] = [1000, 3200]; // at full snow
@@ -39,12 +40,12 @@ const BLIZZARD_MORE: f32 = 0.7;
 const MOST: usize = 5500; // in a box
 const RAIN_FALLS: f32 = 3.0; // units a second (9 m/s)
 const SNOW_FALLS: f32 = 0.42;
-const OWN_RAIN: f32 = 0.35; // units a second: up to about here the camera's own way counts in full (own_way)
-const OWN_SNOW: f32 = 0.09;
-const SETTLE: f32 = 0.12; // seconds in which half of a change of the camera's speed is felt: a turn of the head does not whip the rain about
+const SETTLE: f32 = 0.045; // seconds in which half of a change of the camera's speed is felt
 const GUSTS_GO: f64 = 4.0; // units a second that sheets of rain, and the gusts in the plants, move at full wind
-const SHUTTER: f32 = 0.11; // seconds of its way that a streak shows
-const LONGEST: f32 = 1.3; // units
+const SHUTTER_RAIN: f32 = 0.048; // seconds of relative motion that a rain streak shows
+const SHUTTER_SNOW: f32 = 0.032; // seconds of relative motion that a moving flake shows
+const LONGEST_RAIN: f32 = 1.65; // units
+const LONGEST_SNOW: f32 = 0.95; // units
 const ASIDE: f32 = 0.8; // more than half the longest streak reaches back into the picture
 const CLEAR: f32 = 0.03; // of the sky has clouds, set clear by hand
 const WINDY: f32 = 0.24;
@@ -78,6 +79,9 @@ pub struct Air {
     dim: f32, // the share of the light that is gone
     pub wet: f32,
     pub cover: f32,
+    pub depth: f32,
+    pub car_snow: f32,
+    pub wind_xz: [f32; 2],
     flash: f32,
     pub mist: [f32; 4], // night.glsl's mist
     mist_south: f32,    // and the last of its numbers
@@ -102,6 +106,9 @@ impl Air {
         let blizzard = rules::blizzard_amount(s.snow, s.wind.strength) as f32;
         let (rain, snow, storm) = (s.rain as f32, s.snow as f32, s.storm as f32);
         let closed = (0.94 * rain).max(0.90 * snow).max(storm);
+        let depth = ((s.cover as f32) * (0.85 + 0.25 * blizzard)).min(1.0);
+        let a = s.wind.dir as f32;
+        let blow = s.blow as f32;
         Air {
             closed: closed,
             grey: closed * under,
@@ -112,10 +119,17 @@ impl Air {
             dim: (rules::storm_dim(s.rain, s.storm) as f32).max(0.10 * snow + 0.12 * blizzard),
             wet: s.wet as f32,
             cover: s.cover as f32,
+            depth: depth,
+            car_snow: s.cover as f32,
+            wind_xz: [cos(a) * blow, sin(a) * blow],
             flash: s.flash(gentle).0 as f32,
             mist: [0.0, MIST_DEEP, 0.0, 0.0],
             mist_south: 0.0,
         }
+    }
+
+    pub fn snow_fx(&self) -> [f32; 4] {
+        [self.wind_xz[0], self.wind_xz[1], self.depth, self.car_snow]
     }
 
     // Changes the row of the hour (daylight.rs KEYS); `high` is the sine of the height of the light that casts the shadows.
@@ -232,16 +246,9 @@ pub struct Weather {
     pub fair: f32,       // how much of the sky has clouds when they do not
     clock: f64,          // seconds, for the days that come and go
     pub force: f32,      // how hard the wind blows, 0 to 1 (Gpu::look_sea)
-}
-
-// What is left of the camera's own speed `v` for what falls past it: the same direction, all of it up to about `whole` units a second, and beyond
-// that its logarithm. Somebody who runs sees the rain lean against them, and a flier more so, and it still falls.
-fn own_way(v: Vec3, whole: f32) -> Vec3 {
-    let l = v.length();
-    if l < 1.0e-4 {
-        return Vec3::ZERO;
-    }
-    v * (whole * log2(1.0 + l / whole) * 0.6931472 / l)
+    pub car_snow: f32,   // snow remaining on the driven car, 0 to 1
+    pub car_shedding: f32, // how fast the driven car is shedding snow right now
+    was_driving: bool,
 }
 
 const SHEETS: f64 = 640.0; // units: the sheets repeat, a whole number of waves of each of the two below
@@ -290,8 +297,12 @@ fn sheltered(roofs: &Vec<Obstacle>, leaks: &Vec<Leak>, x: f64, y: f64, z: f64) -
 
 // A quad from a to b, `half` wide to each side, facing the eye at the origin of `to`.
 fn streak(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, side: Vec3, mat: i8, down: bool) {
+    streak_c(out, a, b, side, mat, down, 255);
+}
+
+fn streak_c(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, side: Vec3, mat: i8, down: bool, bright: u8) {
     let n = Vec3::new(0.0, if down { -1.0 } else { 1.0 }, 0.0);
-    let c = Color::rgb(255, 255, 255);
+    let c = Color::rgb(bright, bright, bright);
     let corners = [a - side, b - side, b + side, a - side, b + side, a + side];
     for i in 0..6 {
         let mut v = Vertex::new(corners[i], n, c);
@@ -354,10 +365,11 @@ pub fn command(game: &mut Game, word: &str) -> String {
 }
 
 // The end of a flake: a triangle that turns the way streak()'s do.
-fn cap(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, c: Vec3) {
+fn cap_c(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, c: Vec3, bright: u8) {
     let corners = [a, b, c];
+    let col = Color::rgb(bright, bright, bright);
     for i in 0..3 {
-        let mut v = Vertex::new(corners[i], Vec3::new(0.0, 1.0, 0.0), Color::rgb(255, 255, 255));
+        let mut v = Vertex::new(corners[i], Vec3::new(0.0, 1.0, 0.0), col);
         v.normal[3] = SNOWFLAKE;
         out.push(v);
     }
@@ -394,6 +406,9 @@ impl Weather {
             force: 0.0,
             mist: 0.0,
             mist_at: 0.0,
+            car_snow: 0.0,
+            car_shedding: 0.0,
+            was_driving: false,
         }
     }
 
@@ -442,24 +457,46 @@ impl Weather {
             air.mist = [MIST * self.mist, MIST_DEEP, self.mist_at, east as f32];
             air.mist_south = south as f32;
         }
+        let driven = game.cars.as_ref().and_then(|c| c.driven);
+        let driving = driven.is_some();
+        if driving {
+            if !self.was_driving {
+                self.car_snow = s.cover as f32;
+            }
+            let d = driven.unwrap();
+            let speed_mps = (d.state.speed.abs() / 33.333) as f32;
+            let shed = ((speed_mps - 1.5).max(0.0) * 0.065 * dt).min(self.car_snow);
+            self.car_snow = (self.car_snow - shed).max(0.0);
+            if speed_mps < 2.0 {
+                self.car_snow = (self.car_snow + s.snow as f32 * 0.015 * dt).min(s.cover as f32);
+            }
+            self.car_shedding = if dt > 1.0e-4 { shed / dt } else { 0.0 };
+        } else {
+            self.car_snow = s.cover as f32;
+            self.car_shedding = 0.0;
+        }
+        self.was_driving = driving;
+        air.car_snow = self.car_snow;
         let step = dt as f64;
         let (rain, snow) = falls(s, &air);
         let eye = [game.ox * 0.01 + game.cam_pos.x as f64, game.cam_pos.y as f64, game.oy * 0.01 + game.cam_pos.z as f64];
         let mut d = Vec3::new((eye[0] - self.eye[0]) as f32, (eye[1] - self.eye[1]) as f32, (eye[2] - self.eye[2]) as f32);
-        // a camera that jumps does not fly
-        if dt <= 1.0e-4 || d.length() >= 60.0 * dt {
+        // a camera that jumps does not fly (allow high-speed flight up to 260 ru/s = 780 m/s)
+        if dt <= 1.0e-4 || d.length() >= 260.0 * dt {
             d = Vec3::ZERO;
         }
         if dt > 1.0e-4 {
             self.moves = self.moves + (d * (1.0 / dt) - self.moves) * (1.0 - exp2(-dt / SETTLE));
         }
-        // the air goes along with the camera, but for what is left of its own way
-        let rain = rain * dt + d - own_way(self.moves, OWN_RAIN) * dt;
-        let snow = snow * dt + d - own_way(self.moves, OWN_SNOW) * dt;
-        for i in 0..3 {
-            self.gone[i] += (if i == 0 { rain.x } else if i == 1 { rain.y } else { rain.z }) as f64;
-            self.drift[i] += (if i == 0 { snow.x } else if i == 1 { snow.y } else { snow.z }) as f64;
-        }
+        // True world-space advection: particles fall through the world regardless of camera motion.
+        let rain_step = rain * dt;
+        let snow_step = snow * dt;
+        self.gone[0] += rain_step.x as f64;
+        self.gone[1] += rain_step.y as f64;
+        self.gone[2] += rain_step.z as f64;
+        self.drift[0] += snow_step.x as f64;
+        self.drift[1] += snow_step.y as f64;
+        self.drift[2] += snow_step.z as f64;
         let a = s.wind.dir as f32;
         self.blown[0] += cos(a) as f64 * s.blow * GUSTS_GO * step;
         self.blown[1] += sin(a) as f64 * s.blow * GUSTS_GO * step;
@@ -491,7 +528,8 @@ impl Weather {
             Some(s) if gpu.look_on() => s,
             _ => return,
         };
-        let air = Air::new(s, self.gentle, game.cam_pos.y);
+        let mut air = Air::new(s, self.gentle, game.cam_pos.y);
+        air.car_snow = self.car_snow;
         self.bolt(gpu, game, s);
         let open = 1.0 - smooth(OVER_CLOUDS[0], OVER_CLOUDS[1], game.cam_pos.y);
         if open <= 0.0 || (air.rain <= 0.0 && air.snow <= 0.0) {
@@ -535,18 +573,28 @@ impl Weather {
         let snow = mat == SNOWFLAKE;
         let gone = if snow { &self.drift } else { &self.gone };
         let size = [2.0 * half[0] as f64, 2.0 * half[1] as f64, 2.0 * half[0] as f64];
+        // Shift wrap center forward along camera velocity so fast vehicles/aircraft enter new particles far ahead.
+        let speed = self.moves.length();
+        let lead = if speed > 0.5 {
+            self.moves * ((speed * 0.16).min(0.38 * half[0]) / speed)
+        } else {
+            Vec3::ZERO
+        };
+        let box_eye = [self.eye[0] + lead.x as f64, self.eye[1] + lead.y as f64, self.eye[2] + lead.z as f64];
         // where the box's own corner is in its period
         let mut at = [0.0f32; 3];
         for i in 0..3 {
-            at[i] = part((gone[i] - self.eye[i]) / size[i] + 0.5 + 0.37 * b as f64);
+            at[i] = part((gone[i] - box_eye[i]) / size[i] + 0.5 + 0.37 * b as f64);
         }
         let cam = game.cam_pos;
         let ahead = game.cam_orient.rotate(Vec3::new(0.0, 0.0, -1.0));
-        // what the eye sees of the way it falls while the picture is taken
-        let mut way = if snow { (falls - own_way(self.moves, OWN_SNOW)) * 0.018 } else { (falls - own_way(self.moves, OWN_RAIN)) * SHUTTER };
+        // True relative velocity of each drop/flake as seen by the moving camera.
+        let rel_vel = falls - self.moves;
+        let mut way = if snow { rel_vel * SHUTTER_SNOW } else { rel_vel * SHUTTER_RAIN };
         let long = way.length();
-        if long > LONGEST {
-            way = way * (LONGEST / long);
+        let max_len = if snow { LONGEST_SNOW } else { LONGEST_RAIN };
+        if long > max_len {
+            way = way * (max_len / long);
         }
         // the camera's place over the sheets of rain, which repeat every SHEETS
         let mut over = [0.0f32; 2];
@@ -559,7 +607,7 @@ impl Weather {
             let fx = p[0] + at[0];
             let fy = p[1] + at[1];
             let fz = p[2] + at[2];
-            let mut rel = Vec3::new((fx - fx.floor() - 0.5) * size[0] as f32, (fy - fy.floor() - 0.5) * size[1] as f32, (fz - fz.floor() - 0.5) * size[2] as f32);
+            let mut rel = Vec3::new((fx - fx.floor() - 0.5) * size[0] as f32, (fy - fy.floor() - 0.5) * size[1] as f32, (fz - fz.floor() - 0.5) * size[2] as f32) + lead;
             // behind the camera, or too far aside for a screen of any shape: more than half of them
             if rel.dot(ahead) + ASIDE < 0.5 * rel.length() {
                 continue;
@@ -571,34 +619,50 @@ impl Weather {
             }
             let d = rel.length();
             // they thin out towards the edge of the box, so that none comes or goes at once; the wide box leaves the middle to the small one
-            let mut edge = 1.0 - smooth(0.75, 1.0, (rel.x.abs().max(rel.z.abs()) / half[0]).max(rel.y.abs() / half[1]));
+            let rel_box = rel - lead;
+            let mut edge = 1.0 - smooth(0.75, 1.0, (rel_box.x.abs().max(rel_box.z.abs()) / half[0]).max(rel_box.y.abs() / half[1]));
             if !snow {
                 let q = p[3] * 61.0;
                 edge *= ((sheet(over[0] + rel.x, over[1] + rel.z) - q + q.floor()) * 6.0).max(0.0).min(1.0);
             }
-            let from = if closed { CABIN } else if b == 0 { LENS } else { NEAR[0] * 0.6 };
+            let lens_pad = (speed * 0.03).min(0.45);
+            let from = if closed { CABIN } else if b == 0 { LENS + lens_pad } else { NEAR[0] * 0.6 };
             if edge <= 0.02 || d < from {
                 continue;
             }
             let x = (game.ox * 0.01 + (cam.x + rel.x) as f64) * 100.0;
             let y = (game.oy * 0.01 + (cam.z + rel.z) as f64) * 100.0;
-            if !self.roofs.is_empty() && sheltered(&self.roofs, &self.leaks, x, y, ((cam.y + rel.y) as f64) * 100.0) {
+            let z = ((cam.y + rel.y) as f64) * 100.0;
+            if (!self.roofs.is_empty() && sheltered(&self.roofs, &self.leaks, x, y, z)) || game.world.blocks.covered(x, y, z) {
                 continue;
             }
             let here = cam + rel;
             if snow {
-                let r = (0.0035 + 0.0035 * p[3]).max(d * 0.0011) * edge;
+                // Cubic size distribution: mostly fine flakes, rare larger clumps; fall speed & sail vary per flake.
+                let luck = p[3];
+                let big = luck * luck * luck.sqrt();
+                let r_base = (0.0028 + 0.0062 * big).max(d * 0.00105) * edge;
+                // Exposure-conserving smear: long high-speed streaks thin out so they stay airy.
+                let spread = if long > 0.08 { 1.0 / (1.0 + 0.42 * (long / r_base.max(0.004))) } else { 1.0 };
+                let r = r_base * (0.55 + 0.45 * spread);
+                // Mid-air flat crystal tumbling: flashes brightly when aligned, softens edge-on.
+                let t = clock as f32 * (1.5 + 4.0 * luck) + luck * 40.0;
+                let turned = sin(t).abs();
+                let twinkle = (0.62 + 0.38 * turned) * (0.68 + 0.32 * spread);
+                let bright = (twinkle.max(0.25).min(1.0) * 255.0 + 0.5) as u8;
                 let up = rel.cross(Vec3::new(0.0, 1.0, 0.0)).cross(rel).normalized();
-                let tail = way * 0.5 - up * r;
+                // Bigger clumps fall slightly faster; lighter flakes sail further with the wind.
+                let sail = 1.15 - 0.35 * luck;
+                let tail = way * (0.5 * sail) - up * r;
                 let side = tail.cross(rel).normalized() * r;
                 if b == 0 {
                     // near by it has six corners: a third off each end is as wide as the middle
                     let (tip, mid) = (tail * 1.1, tail * 0.5);
-                    streak(&mut self.verts, here - mid, here + mid, side, mat, false);
-                    cap(&mut self.verts, here - mid + side, here - tip, here - mid - side);
-                    cap(&mut self.verts, here + mid - side, here + tip, here + mid + side);
+                    streak_c(&mut self.verts, here - mid, here + mid, side, mat, false, bright);
+                    cap_c(&mut self.verts, here - mid + side, here - tip, here - mid - side, bright);
+                    cap_c(&mut self.verts, here + mid - side, here + tip, here + mid + side, bright);
                 } else {
-                    streak(&mut self.verts, here - tail, here + tail, side, mat, false);
+                    streak_c(&mut self.verts, here - tail, here + tail, side, mat, false, bright);
                 }
             } else {
                 let w = (0.0011f32).max(d * 0.00050) * edge;

@@ -45,7 +45,7 @@ Seen in the pictures of the unchanged game (`tools/room-sheet.sh`):
 5. Left in a hurry, not a hundred years ago: a chair on its side, a drawer out, papers; no jungle, no collapse. (Destruction is another branch.)
 6. Thin and deep: window frames set back in the wall, thin bars, a sill; thin eaves with a gutter. No boxes standing out.
 7. Planar and slightly angular like the new figures; patterns come from the shader, coarse enough to belong to flat faces.
-8. A room must still make sense: no window blocked, everything in reach (`tools/check-rooms.sh`).
+8. A room must still make sense: no window blocked, everything in reach, and no window low over what one stands on, be it a floor, a gallery or a stair (`tools/check-rooms.sh`).
 
 ## As built
 
@@ -141,8 +141,8 @@ ground is the shape in the hand, only duller, so it is known again. All 84 toget
 
 ### Clutter
 
-`world/worldlib/src/clutter.rs` puts what was left behind into the rooms of the homes, the barracks, the police station and the school: at most 1,500 triangles a storey and
-3,000 a house, in a mesh of their own (`world/worldvk/src/clutterdraw.rs`) for the four open houses nearest the camera. Nothing collides with it, and loot, layouts and
+`world/worldlib/src/clutter.rs` puts what was left behind into the rooms of the homes, the barracks, the police station and the school: at most 2,600 triangles a storey and
+5,200 a house, in a mesh of their own (`world/worldvk/src/clutterdraw.rs`) for the four open houses nearest the camera. Nothing collides with it, and loot, layouts and
 the server know nothing of it. A thing that would come within 10 units of where loot lies, stand on a piece of furniture or close a way between two doors is left out.
 `FANG_CLUTTER=0` draws none; `bash tools/wsl.sh tools/check-clutter.sh` checks it (`world/cluttercheck`).
 

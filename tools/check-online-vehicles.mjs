@@ -180,8 +180,9 @@ try {
     up = server();
     await until('the server once more', 30, () => up.text.includes('worldserver: protocol'));
     for (const [i, p] of pages.entries()) {
+      const before = p.log.length; // (its log still says that it was on the island, from the round with the car)
       await p.goto(`${site.url}/index.html?FANG_VK_LAUNCHER=0&FANG_ONLINE=1&FANG_NAME=${names[i]}&FANG_WORD=${WORD}&FANG_ONLINE_LOG=10&FANG_SERVER=${encodeURIComponent(SERVER)}`);
-      await until(`${names[i]} on the island`, 60, () => last(p.log)?.stage === 'here');
+      await until(`${names[i]} on the island`, 60, () => last(p.log.slice(before))?.stage === 'here');
       for (const kind of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type: kind, x: 480, y: 270, button: 'left', clickCount: 1 });
     }
     await sleep(800);

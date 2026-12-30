@@ -34,11 +34,13 @@ use crate::sys::*;
 
 mod grove; // branching trees in great number
 mod puff; // soft dust, smoke and flames
+mod wires; // thin wires, near and far
 pub use puff::MOST_PUFFS;
 pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
-pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_STARS}; // the block of the time of day (Gpu::look_day)
+pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_ROOMS, DAY_ROOM_VECS, DAY_SNOW, DAY_STARS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
+pub use post::{words_pieces, words_width};
 mod sprite; // pictures, texel by texel (rattlib's sprites and textured shapes)
 pub use sprite::PictureVertex;
 
@@ -59,6 +61,7 @@ const POOL_BLOCK_BYTES: u64 = 16 << 20; // a block of the mesh memory pool (a re
 const POOL_RESERVE_BLOCKS: usize = 10; // a window run gets this many blocks at the start: one made during a flight costs that frame 3 to 7 ms
 const POOL_ALIGN: u64 = 320; // LCM(64, 20): every mesh starts at a multiple of both 64 bytes and VERTEX_BYTES (20)
 const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that uploads to device-local blocks go through
+const SCALE_LEAST: i32 = 50; // set_render_scale's: with fewer pixels to go by, post_easu.frag has nothing to find edges in
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
@@ -79,6 +82,7 @@ const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); 
 const BOUND_PUFF: u32 = 9; // the look's dust, smoke and flames (puff.rs); no twin without the look
 const BOUND_LEAVES: u32 = 10; // the leaves of those trees (grove.rs)
 const BOUND_PLANTS_FAR: u32 = 11; // the plants through a scope (look.rs draw_plants_far)
+const BOUND_WIRES: u32 = 12; // thin wires (wires.rs)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -203,6 +207,15 @@ struct StagedCopy {
     size: u64,
 }
 
+// See-through glass triangles routed to P_GLASS (glass.frag) when the richer look is active:
+// MAT_CARGLASS (24), or MAT_GLASS (8) with SPLINTERS grain (color.a == 2) and neither MAT_LIT nor MAT_INDOOR.
+fn is_see_through_glass(v: &Vertex) -> bool {
+    let raw = v.normal[3] as u8;
+    let mat = raw & 31;
+    let flags = raw & 96; // MAT_LIT (32) | MAT_INDOOR (64)
+    mat == 24 || (mat == 8 && flags == 0 && v.color[3] == 2)
+}
+
 struct MeshSlot {
     live: bool,
     buffer: u64, // the block's buffer
@@ -210,6 +223,8 @@ struct MeshSlot {
     offset: u64, // where the mesh starts in it
     bytes: u64, // the range it holds (aligned)
     vertices: u32, // 0 for a shape with indices: what draws plain meshes leaves it alone
+    glass_vertices: u32, // see-through glass vertices stored directly after `vertices` (when look.on)
+    glass_center: Vec3, // bounding-box center of those glass vertices (for back-to-front sorting)
     indices: u32, // upload_shape: the corners of its triangles ...
     index_at: u64, // ... and where in the buffer their numbers start (behind its vertices, in the same range)
     center: Vec3, // bounding sphere of the vertices as given (before the draw call's offset)
@@ -224,18 +239,22 @@ pub struct GpuOptions {
     pub ao: Option<bool>,
     pub bloom: Option<bool>,
     pub grade: Option<bool>,
+    pub scale: Option<i32>, // see Gpu::set_render_scale
     pub reserve_blocks: Option<usize>,
 }
 
 impl GpuOptions {
     pub fn from_env() -> GpuOptions {
-        GpuOptions { look: None, clouds: None, msaa: None, ao: None, bloom: None, grade: None, reserve_blocks: None }
+        GpuOptions { look: None, clouds: None, msaa: None, ao: None, bloom: None, grade: None, scale: None, reserve_blocks: None }
     }
 }
 
 pub struct Gpu {
     width: i32,
     height: i32,
+    scene_w: i32, // what the scene is drawn at: smaller than the frame with a render scale under 100
+    scene_h: i32,
+    scale: i32,
     opts: GpuOptions,
     validating: bool,
     instance: VkInstance,
@@ -295,6 +314,8 @@ pub struct Gpu {
     pipe_blend: u64,
     pipe_trees: u64,
     pipe_roads: u64,
+    pipe_wires: u64,
+    wires: Vec<(MeshId, Vec3, i32)>, // draw_wires' queue for this frame: mesh, offset, the chunk view's half-width
     tree_edge: [f32; 3],     // where the branching trees' stand-ins fade in: up to how far from the camera, over how wide a ring (trees_edge)
     tree_mesh: [usize; 3],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house, 2 the road strip; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
@@ -326,8 +347,8 @@ pub struct Gpu {
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
-    horde_poses: usize,      // pose regions in the horde buffer (per frame slot when 2 frames in flight)
-    horde_pose_bytes: usize, // size of one region
+    horde_at: Vec<usize>,    // where each pose region starts in the horde buffer's pose section (per frame slot when 2 frames in flight)
+    horde_room: Vec<usize>,  // and its size in bytes
     horde_pose_stride: usize, // distance between slot 0 and slot 1 pose sections (0 when 1 active frame)
     horde_inst_base: usize,  // where the instances start in the buffer
     horde_inst_cap: usize,   // how many instances fit per frame slot
@@ -337,6 +358,11 @@ pub struct Gpu {
     horde_pose_gen: Vec<u64>,
     horde_pose_slot_gen: [Vec<u64>; FRAMES],
     horde_pose_cache: Vec<Vec<u8>>,
+    swarm_buf: u64, // the instances of the shared meshes drawn many times over (swarm_draw), a part for each frame slot
+    swarm_mem: u64,
+    swarm_ptr: *mut u8,
+    swarm_cap: usize,  // how many fit per frame slot
+    swarm_used: usize, // written this frame
     cloud: CloudPass,        // the cloud layer (clouds.rs), off unless FANG_VK_CLOUDS=1
     bound_pipe: u32,         // which of the scenery pipelines is bound (BOUND_WORLD, BOUND_HORDE, BOUND_BLEND)
     bound_vb_block: usize,   // pool block currently bound at binding 0 offset 0 (usize::MAX if none)
@@ -494,6 +520,9 @@ impl Gpu {
         Gpu {
             width: width,
             height: height,
+            scene_w: width,
+            scene_h: height,
+            scale: 100,
             opts: GpuOptions::from_env(),
             validating: false,
             instance: 0,
@@ -558,6 +587,8 @@ impl Gpu {
             pipe_blend: 0,
             pipe_trees: 0,
             pipe_roads: 0,
+            pipe_wires: 0,
+            wires: Vec::new(),
             tree_edge: [0.0; 3],
             tree_mesh: [usize::MAX; 3],
             tree_vp: [0.0f32; 16],
@@ -588,8 +619,8 @@ impl Gpu {
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
-            horde_poses: 0,
-            horde_pose_bytes: 0,
+            horde_at: Vec::new(),
+            horde_room: Vec::new(),
             horde_pose_stride: 0,
             horde_inst_base: 0,
             horde_inst_cap: 0,
@@ -599,6 +630,11 @@ impl Gpu {
             horde_pose_gen: Vec::new(),
             horde_pose_slot_gen: [Vec::new(), Vec::new()],
             horde_pose_cache: Vec::new(),
+            swarm_buf: 0,
+            swarm_mem: 0,
+            swarm_ptr: std::ptr::null_mut(),
+            swarm_cap: 0,
+            swarm_used: 0,
             bound_pipe: BOUND_WORLD,
             bound_vb_block: usize::MAX,
             hud_verts: Vec::new(),
@@ -675,11 +711,11 @@ impl Gpu {
             },
         };
         if look {
-            self.create_look()?;
             self.create_post()?;
+            self.create_look()?;
         }
         self.create_clouds()?;
-        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit, pipeline_cache: self.pipeline_cache });
+        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: if self.post.on { self.post.scene_pass } else { self.render_pass }, layout: self.layout, samples: self.samples, push_limit: self.push_limit, pipeline_cache: self.pipeline_cache });
         if self.windowed {
             self.create_sync()?;
             self.create_swapchain()?;
@@ -741,7 +777,7 @@ impl Gpu {
 
     // What one sees of the picture (seen_square), in pixels.
     fn seen_area(&self) -> VkRect2D {
-        let (w, h) = (self.width as i32, self.height as i32);
+        let (w, h) = (self.scene_w, self.scene_h);
         let half = if self.square > 0.0 { ((h as f32) * self.square * 0.5) as i32 + 1 } else { w.max(h) };
         let (x, y) = ((w / 2 - half).max(0), (h / 2 - half).max(0));
         VkRect2D { offset: VkOffset2D { x: x, y: y }, extent: VkExtent2D { width: (w - 2 * x) as u32, height: (h - 2 * y) as u32 } }
@@ -793,6 +829,28 @@ impl Gpu {
             self.resize_frame(w, h)?;
         }
         Ok(())
+    }
+
+    // The scene is drawn at so many hundredths of the frame's width and height (SCALE_LEAST to 100) and brought up to its size (post.rs): the frame's cost goes
+    // by its pixels. What is laid over it (hud_...) stays as fine as the frame. Without the richer look the scene is always drawn whole.
+    pub fn set_render_scale(&mut self, percent: i32) -> Result<(), String> {
+        let k = percent.max(SCALE_LEAST).min(100);
+        if self.scale != k {
+            self.scale = k;
+            if self.post.scales {
+                self.resize_frame(self.width, self.height)?;
+            }
+        }
+        Ok(())
+    }
+
+    // The size the scene is drawn at.
+    pub fn scene_size(&self) -> (i32, i32) {
+        (self.scene_w, self.scene_h)
+    }
+
+    fn scaled(&self) -> bool {
+        self.scene_w != self.width || self.scene_h != self.height
     }
 
     // Maps a window client pixel position into frame pixel coordinates, matching record_blit's aspect-fit rectangle.
@@ -1538,32 +1596,44 @@ impl Gpu {
         };
 
         self.post_prepare();
+        self.scale = match self.opts.scale {
+            Some(k) => k,
+            None => match std::env::var("FANG_VK_SCALE") {
+                Ok(v) => v.trim().parse::<i32>().unwrap_or(100),
+                Err(_) => 100,
+            },
+        }.max(SCALE_LEAST).min(100);
         self.create_frame_images()
     }
 
     // The images of the frame (colour, the multisampled colour, depth) and the readback buffer, at the current width and height.
     fn create_frame_images(&mut self) -> Result<(), String> {
         let s = self.samples;
+        let k = if self.post.scales { self.scale } else { 100 };
+        self.scene_w = ((self.width * k + 50) / 100).max(1);
+        self.scene_h = ((self.height * k + 50) / 100).max(1);
+        let (sw, sh) = (self.scene_w, self.scene_h);
         let color_usage = IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_TRANSFER_SRC_BIT;
         let (ci, cm, cv) = self.create_image(FORMAT_R8G8B8A8_UNORM, 1, color_usage, IMAGE_ASPECT_COLOR_BIT)?;
         self.color_image = ci;
         self.color_mem = cm;
         self.color_view = cv;
         if s > 1 {
-            let (mi, mm, mv) = self.create_image(FORMAT_R8G8B8A8_UNORM, s, IMAGE_USAGE_COLOR_ATTACHMENT_BIT, IMAGE_ASPECT_COLOR_BIT)?;
+            let (mi, mm, mv) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, s, IMAGE_USAGE_COLOR_ATTACHMENT_BIT, IMAGE_ASPECT_COLOR_BIT, sw, sh)?;
             self.msaa_image = mi;
             self.msaa_mem = mm;
             self.msaa_view = mv;
         }
         let aspect = if self.depth_format == FORMAT_D32_SFLOAT { IMAGE_ASPECT_DEPTH_BIT } else { IMAGE_ASPECT_DEPTH_BIT | IMAGE_ASPECT_STENCIL_BIT };
         let read_back = if self.cloud.on { IMAGE_USAGE_INPUT_ATTACHMENT_BIT } else { 0 };
-        let (di, dm, dv) = self.create_image(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | self.post.depth_usage() | read_back, aspect)?;
+        let (di, dm, dv) = self.create_image_sized(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | self.post.depth_usage() | read_back, aspect, sw, sh)?;
         self.depth_image = di;
         self.depth_mem = dm;
         self.depth_view = dv;
         if self.cloud.on {
-            let (w, h) = self.cloud.low_size(self.width, self.height);
-            let (li, lm, lv) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
+            let (w, h) = self.cloud.low_size(sw, sh);
+            let low_fmt = if self.post.hdr { FORMAT_R16G16B16A16_SFLOAT } else { FORMAT_R8G8B8A8_UNORM };
+            let (li, lm, lv) = self.create_image_sized(low_fmt, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
             self.cloud.low_image = li;
             self.cloud.low_mem = lm;
             self.cloud.low_view = lv;
@@ -1641,7 +1711,7 @@ impl Gpu {
     fn create_render_pass(&mut self) -> Result<(), String> {
         let s = self.samples;
         if self.cloud.on {
-            self.cloud.create_low_pass(self.device)?;
+            self.cloud.create_low_pass(self.device, self.post.hdr)?;
             self.render_pass = self.cloud.render_pass(self.device, self.depth_format, s, false)?;
             return Ok(());
         }
@@ -1753,8 +1823,8 @@ impl Gpu {
             render_pass: rp,
             attachment_count: count,
             p_attachments: views.as_ptr(),
-            width: self.width as u32,
-            height: self.height as u32,
+            width: self.scene_w as u32, // (the colour image may be larger: nothing is drawn here then, see look_rest)
+            height: self.scene_h as u32,
             layers: 1,
         };
         let mut fb: u64 = 0;
@@ -2042,7 +2112,7 @@ impl Gpu {
             p_attachments: &blend_att_road,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 7] = [
+        let infos: [VkGraphicsPipelineCreateInfo; 8] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -2195,10 +2265,32 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // wires (wires.rs): the road strips' shaders and blending, but seen from both sides, depth tested and not written, over the clouds
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: road_stages.as_ptr(),
+                p_vertex_input_state: &vin_trees,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_sky,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_blend,
+                p_color_blend_state: &blend_road,
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: self.cloud.overlay_subpass(),
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 7] = [0u64; 7];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for seven
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 7, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let mut pipes: [u64; 8] = [0u64; 8];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for eight
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 8, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
@@ -2207,6 +2299,7 @@ impl Gpu {
         self.pipe_blend = pipes[4];
         self.pipe_trees = pipes[5];
         self.pipe_roads = pipes[6];
+        self.pipe_wires = pipes[7];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -2360,6 +2453,8 @@ impl Gpu {
             self.bound_vb_block = usize::MAX;
             self.look_set_bound = false;
         }
+        self.wire_flush();
+        self.glass_flush();
     }
 
     // ---- textures and the far pass ---------------------------------------------------------------------------------
@@ -3119,7 +3214,7 @@ impl Gpu {
             self.look_bind_far();
         }
         let seen = self.seen_area();
-        let all = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        let all = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.scene_w as u32, height: self.scene_h as u32 } };
         // SAFETY: as above; the scissor is dynamic state of every pipeline, and is the whole picture again afterwards
         unsafe {
             if self.square > 0.0 {
@@ -3163,7 +3258,7 @@ impl Gpu {
             }
         }
         let plain = if index.is_empty() { verts.len() as u32 } else { 0 };
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: plain, indices: index.len() as u32, index_at: 0, center: Vec3::ZERO, radius: 0.0 };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: plain, glass_vertices: 0, glass_center: Vec3::ZERO, indices: index.len() as u32, index_at: 0, center: Vec3::ZERO, radius: 0.0 };
         if !verts.is_empty() {
             // bounding sphere: centre of the box, farthest vertex
             let mut lo = Vec3::new(verts[0].pos[0], verts[0].pos[1], verts[0].pos[2]);
@@ -3182,6 +3277,7 @@ impl Gpu {
             }
             slot.center = c;
             slot.radius = m.sqrt();
+            let mut partitioned: Vec<Vertex> = Vec::new();
             let mut bytes = verts.len() * VERTEX_BYTES;
             let mut src = verts.as_ptr() as *const u8;
             let mut both: Vec<u32> = Vec::new(); // the vertices and then the indices
@@ -3192,6 +3288,28 @@ impl Gpu {
                 both.extend_from_slice(index);
                 bytes = both.len() * 4;
                 src = both.as_ptr() as *const u8;
+            } else if self.look.on && verts.len() >= 3 && verts.len() % 3 == 0 && verts.chunks_exact(3).any(|tri| is_see_through_glass(&tri[0])) {
+                let mut glass: Vec<Vertex> = Vec::new();
+                partitioned.reserve(verts.len());
+                for tri in verts.chunks_exact(3) {
+                    if is_see_through_glass(&tri[0]) {
+                        glass.extend_from_slice(tri);
+                    } else {
+                        partitioned.extend_from_slice(tri);
+                    }
+                }
+                let mut glo = Vec3::new(glass[0].pos[0], glass[0].pos[1], glass[0].pos[2]);
+                let mut ghi = glo;
+                for v in glass.iter() {
+                    glo = Vec3::new(glo.x.min(v.pos[0]), glo.y.min(v.pos[1]), glo.z.min(v.pos[2]));
+                    ghi = Vec3::new(ghi.x.max(v.pos[0]), ghi.y.max(v.pos[1]), ghi.z.max(v.pos[2]));
+                }
+                slot.vertices = partitioned.len() as u32;
+                slot.glass_vertices = glass.len() as u32;
+                slot.glass_center = (glo + ghi) * 0.5;
+                partitioned.extend_from_slice(&glass);
+                bytes = partitioned.len() * VERTEX_BYTES;
+                src = partitioned.as_ptr() as *const u8;
             }
             let (block, offset, taken) = self.upload_bytes(src, bytes)?;
             slot.index_at = offset + (verts.len() * VERTEX_BYTES) as u64;
@@ -3521,6 +3639,7 @@ impl Gpu {
         self.meshes[id].buffer = 0;
         self.meshes[id].bytes = 0;
         self.meshes[id].vertices = 0;
+        self.meshes[id].glass_vertices = 0;
         self.meshes[id].indices = 0;
         self.free_slots.push(id);
         if bytes == 0 {
@@ -3668,6 +3787,8 @@ impl Gpu {
         self.marks.reset(self.cmd, marks::BEGIN, marks::POST + 1);
         self.marks.mark(self.cmd, marks::BEGIN);
         self.record_rows();
+        self.record_trample();
+        self.record_snow();
         // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
         self.compute.record(self.cmd);
         if self.cloud.on {
@@ -3680,20 +3801,20 @@ impl Gpu {
         ];
         self.marks.mark(self.cmd, marks::PREPARE);
         // with the look on the scene goes into a pass of its own, which the post passes read (post.rs)
-        let (scene_pass, scene_target) = self.post_begin(camera.near, camera.far, tan_x, tan_y);
+        let (scene_pass, scene_target) = self.post_begin(camera, l, tan_x, tan_y);
         let rp = VkRenderPassBeginInfo {
             s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             p_next: null(),
             render_pass: scene_pass,
             framebuffer: scene_target,
-            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } },
+            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.scene_w as u32, height: self.scene_h as u32 } },
             clear_value_count: 2,
             p_clear_values: clears.as_ptr(),
         };
         // SAFETY: the command buffer is recording; the clear values (colour, then depth) match the attachments
         unsafe { vkCmdBeginRenderPass(self.cmd, &rp, SUBPASS_CONTENTS_INLINE) };
-        let viewport = VkViewport { x: 0.0, y: 0.0, width: self.width as f32, height: self.height as f32, min_depth: 0.0, max_depth: 1.0 };
-        let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        let viewport = VkViewport { x: 0.0, y: 0.0, width: self.scene_w as f32, height: self.scene_h as f32, min_depth: 0.0, max_depth: 1.0 };
+        let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.scene_w as u32, height: self.scene_h as u32 } };
         // SAFETY: recording; every pipeline has viewport and scissor as dynamic state, and they hold for the rest of the pass
         unsafe {
             vkCmdSetViewport(self.cmd, 0, 1, &viewport);
@@ -3716,9 +3837,12 @@ impl Gpu {
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world) };
         }
         self.dyn_cursor = 0;
+        self.wires.clear();
         self.horde_inst_used = 0;
+        self.swarm_used = 0;
         self.grove.used = 0;
         self.puffs.used = 0;
+        self.puffs.veils = false;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.bound_vb_block = usize::MAX;
@@ -3888,32 +4012,43 @@ impl Gpu {
 
     // Draws an uploaded mesh translated by `offset`. Meshes outside the view are skipped here. Returns false if it was.
     pub fn draw_mesh(&mut self, id: MeshId, offset: Vec3) -> bool {
-        if !self.in_frame || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
+        if !self.in_frame || id >= self.meshes.len() || !self.meshes[id].live || (self.meshes[id].vertices == 0 && self.meshes[id].glass_vertices == 0) {
             return false;
         }
         let center = self.meshes[id].center + offset;
         let blk = self.meshes[id].block;
-        self.look_cast(self.meshes[id].buffer, blk, self.meshes[id].offset, self.meshes[id].vertices, offset, center, self.meshes[id].radius);
+        let buf = self.meshes[id].buffer;
+        let n = self.meshes[id].vertices;
+        let gn = self.meshes[id].glass_vertices;
+        if n > 0 {
+            self.look_cast(buf, blk, self.meshes[id].offset, n, offset, center, self.meshes[id].radius);
+        }
         if !self.visible(center, self.meshes[id].radius) {
             self.stats.culled += 1;
             return false;
         }
-        let buf = self.meshes[id].buffer;
-        let n = self.meshes[id].vertices;
-        let first_vert = (self.meshes[id].offset / (VERTEX_BYTES as u64)) as u32;
-        self.use_world_pipeline();
-        self.push_frame(offset);
-        if self.bound_vb_block != blk {
-            let offs: [u64; 1] = [0];
-            let bufs: [u64; 1] = [buf];
-            // SAFETY: recording with the scenery pipeline bound; binding the 16 MiB pool block at offset 0
-            unsafe { vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr()) };
-            self.bound_vb_block = blk;
+        if n > 0 {
+            let first_vert = (self.meshes[id].offset / (VERTEX_BYTES as u64)) as u32;
+            self.use_world_pipeline();
+            self.push_frame(offset);
+            if self.bound_vb_block != blk {
+                let offs: [u64; 1] = [0];
+                let bufs: [u64; 1] = [buf];
+                // SAFETY: recording with the scenery pipeline bound; binding the 16 MiB pool block at offset 0
+                unsafe { vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr()) };
+                self.bound_vb_block = blk;
+            }
+            // SAFETY: POOL_ALIGN is a multiple of VERTEX_BYTES (20), so `first_vert` starts the mesh's `n` vertices
+            unsafe { vkCmdDraw(self.cmd, n, 1, first_vert, 0) };
+            self.stats.draws += 1;
+            self.stats.triangles += n / 3;
         }
-        // SAFETY: POOL_ALIGN is a multiple of VERTEX_BYTES (20), so `first_vert` starts the mesh's `n` vertices
-        unsafe { vkCmdDraw(self.cmd, n, 1, first_vert, 0) };
-        self.stats.draws += 1;
-        self.stats.triangles += n / 3;
+        if self.look.on && gn > 0 {
+            let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
+            let dist_sq = (self.meshes[id].glass_center + offset - eye).length_sq();
+            let g_off = self.meshes[id].offset + (n as u64) * (VERTEX_BYTES as u64);
+            self.look.glasses.push(look::GlassDraw { dist_sq: dist_sq, buffer: buf, offset: g_off, verts: gn, translate: offset });
+        }
         true
     }
 
@@ -3928,6 +4063,75 @@ impl Gpu {
     pub fn draw_dynamic(&mut self, verts: &[Vertex]) -> bool {
         if !self.in_frame || verts.is_empty() {
             return false;
+        }
+        if self.look.on && verts.len() >= 3 && verts.len() % 3 == 0 && verts.chunks_exact(3).any(|tri| is_see_through_glass(&tri[0])) {
+            let mut opaque = std::mem::take(&mut self.look.glass_opaque);
+            let mut glass = std::mem::take(&mut self.look.glass_tmp);
+            opaque.clear();
+            glass.clear();
+            for tri in verts.chunks_exact(3) {
+                if is_see_through_glass(&tri[0]) {
+                    glass.extend_from_slice(tri);
+                } else {
+                    opaque.extend_from_slice(tri);
+                }
+            }
+            let op_bytes = opaque.len() * VERTEX_BYTES;
+            let op_aligned = (op_bytes + 15) & !15usize;
+            let gl_bytes = glass.len() * VERTEX_BYTES;
+            let gl_aligned = (gl_bytes + 15) & !15usize;
+            if !self.dyn_ensure_room(op_aligned + gl_aligned) {
+                opaque.clear();
+                glass.clear();
+                self.look.glass_opaque = opaque;
+                self.look.glass_tmp = glass;
+                return false;
+            }
+            if !opaque.is_empty() {
+                // SAFETY: dyn_ensure_room reserved op_aligned + gl_aligned bytes at dyn_cursor
+                unsafe { std::ptr::copy_nonoverlapping(opaque.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), op_bytes) };
+                let mut lo = Vec3::new(opaque[0].pos[0], opaque[0].pos[1], opaque[0].pos[2]);
+                let mut hi = lo;
+                for v in opaque.iter() {
+                    lo = Vec3::new(lo.x.min(v.pos[0]), lo.y.min(v.pos[1]), lo.z.min(v.pos[2]));
+                    hi = Vec3::new(hi.x.max(v.pos[0]), hi.y.max(v.pos[1]), hi.z.max(v.pos[2]));
+                }
+                let c = (lo + hi) * 0.5;
+                self.look_cast(self.dyn_buf, usize::MAX, self.dyn_cursor as u64, opaque.len() as u32, Vec3::ZERO, c, (hi - c).length());
+                self.use_world_pipeline();
+                self.push_frame(Vec3::ZERO);
+                let offs: [u64; 1] = [self.dyn_cursor as u64];
+                let bufs: [u64; 1] = [self.dyn_buf];
+                // SAFETY: recording with the scenery pipeline bound; the opaque vertices were just written at that offset
+                unsafe {
+                    vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+                    vkCmdDraw(self.cmd, opaque.len() as u32, 1, 0, 0);
+                }
+                self.bound_vb_block = usize::MAX;
+                self.dyn_cursor += op_aligned;
+                self.stats.draws += 1;
+                self.stats.triangles += (opaque.len() / 3) as u32;
+            }
+            if !glass.is_empty() {
+                let g_off = self.dyn_cursor;
+                // SAFETY: dyn_ensure_room reserved room for glass right after opaque
+                unsafe { std::ptr::copy_nonoverlapping(glass.as_ptr() as *const u8, self.dyn_ptr.add(g_off), gl_bytes) };
+                let mut glo = Vec3::new(glass[0].pos[0], glass[0].pos[1], glass[0].pos[2]);
+                let mut ghi = glo;
+                for v in glass.iter() {
+                    glo = Vec3::new(glo.x.min(v.pos[0]), glo.y.min(v.pos[1]), glo.z.min(v.pos[2]));
+                    ghi = Vec3::new(ghi.x.max(v.pos[0]), ghi.y.max(v.pos[1]), ghi.z.max(v.pos[2]));
+                }
+                let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
+                let dist_sq = ((glo + ghi) * 0.5 - eye).length_sq();
+                self.look.glasses.push(look::GlassDraw { dist_sq: dist_sq, buffer: self.dyn_buf, offset: g_off as u64, verts: glass.len() as u32, translate: Vec3::ZERO });
+                self.dyn_cursor += gl_aligned;
+            }
+            opaque.clear();
+            glass.clear();
+            self.look.glass_opaque = opaque;
+            self.look.glass_tmp = glass;
+            return true;
         }
         let bytes = verts.len() * VERTEX_BYTES;
         if !self.dyn_ensure_room(bytes) {
@@ -4026,6 +4230,8 @@ impl Gpu {
                 pipe = self.pipe_trees;
             } else if which == BOUND_ROADS {
                 pipe = self.pipe_roads;
+            } else if which == BOUND_WIRES {
+                pipe = self.pipe_wires;
             }
             if self.look.on {
                 pipe = self.look_pipe(which);
@@ -4045,15 +4251,35 @@ impl Gpu {
     // vertices (a posed mesh, see horde_set_pose) and room for `instances` instances per frame, all in one persistently mapped
     // buffer. Nothing is allocated per frame. Asking again for no more than what is reserved does nothing.
     pub fn horde_reserve(&mut self, poses: usize, verts_per_pose: usize, instances: usize) -> Result<(), String> {
+        self.horde_reserve_classes(&[(poses, verts_per_pose)], instances)
+    }
+
+    // The same with regions of more than one size: `(count, verts_per_pose)` for each class. The regions are numbered through the classes in
+    // the order given.
+    pub fn horde_reserve_classes(&mut self, classes: &[(usize, usize)], instances: usize) -> Result<(), String> {
+        let mut at: Vec<usize> = Vec::new();
+        let mut room: Vec<usize> = Vec::new();
+        let mut pose_stride = 0;
+        for c in 0..classes.len() {
+            let pose_bytes = (classes[c].1 * VERTEX_BYTES + 15) & !15usize;
+            for _k in 0..classes[c].0 {
+                at.push(pose_stride);
+                room.push(pose_bytes);
+                pose_stride += pose_bytes;
+            }
+        }
+        let poses = at.len();
         if self.horde_buf != 0 {
-            if poses <= self.horde_poses && verts_per_pose * VERTEX_BYTES <= self.horde_pose_bytes && instances <= self.horde_inst_cap {
+            let mut fits = poses <= self.horde_at.len() && instances <= self.horde_inst_cap;
+            for i in 0..poses {
+                fits = fits && room[i] <= self.horde_room[i];
+            }
+            if fits {
                 return Ok(());
             }
             return Err("the instancing buffer is already reserved, with less room than asked for".to_string());
         }
         let frames = self.active_frames();
-        let pose_bytes = (verts_per_pose * VERTEX_BYTES + 15) & !15usize;
-        let pose_stride = poses * pose_bytes;
         let base = frames * pose_stride;
         let total = base + frames * instances * INSTANCE_BYTES;
         if total == 0 {
@@ -4063,8 +4289,8 @@ impl Gpu {
         self.horde_buf = b;
         self.horde_mem = m;
         self.horde_ptr = self.map(m)?;
-        self.horde_poses = poses;
-        self.horde_pose_bytes = pose_bytes;
+        self.horde_at = at;
+        self.horde_room = room;
         self.horde_pose_stride = if frames == FRAMES { pose_stride } else { 0 };
         self.horde_inst_base = base;
         self.horde_inst_cap = instances;
@@ -4081,7 +4307,7 @@ impl Gpu {
     // may be reading its buffer, has been waited for by then). False if the vertices do not fit the region.
     pub fn horde_set_pose(&mut self, slot: usize, verts: &[Vertex]) -> bool {
         let bytes = verts.len() * VERTEX_BYTES;
-        if self.horde_buf == 0 || slot >= self.horde_poses || bytes > self.horde_pose_bytes {
+        if self.horde_buf == 0 || slot >= self.horde_at.len() || bytes > self.horde_room[slot] {
             return false;
         }
         let fslot = self.frame_slot;
@@ -4093,7 +4319,7 @@ impl Gpu {
                     r2 = d;
                 }
             }
-            let dst = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+            let dst = fslot * self.horde_pose_stride + self.horde_at[slot];
             // SAFETY: the region [dst, dst + bytes) is inside the mapping and `verts` has `bytes` bytes
             unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
         }
@@ -4106,7 +4332,7 @@ impl Gpu {
             let other = 1 - fslot;
             if !self.submitted[other] {
                 if !verts.is_empty() {
-                    let dst = other * self.horde_pose_stride + slot * self.horde_pose_bytes;
+                    let dst = other * self.horde_pose_stride + self.horde_at[slot];
                     // SAFETY: the other slot is idle and inside the mapping
                     unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
                 }
@@ -4133,7 +4359,7 @@ impl Gpu {
 
     // horde_draw with the pipeline that reads the instances: the plain crowd's, or the look's dressed one.
     fn horde_draw_as(&mut self, slot: usize, inst: &[HordeInstance], which: u32) -> bool {
-        if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_poses || inst.is_empty() {
+        if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_at.len() || inst.is_empty() {
             return false;
         }
         let verts = self.horde_verts[slot];
@@ -4145,7 +4371,7 @@ impl Gpu {
             return false;
         }
         let fslot = self.frame_slot;
-        let pose_off = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+        let pose_off = fslot * self.horde_pose_stride + self.horde_at[slot];
         if self.active_frames() == FRAMES && self.horde_pose_slot_gen[fslot][slot] != self.horde_pose_gen[slot] {
             let cache = &self.horde_pose_cache[slot];
             if !cache.is_empty() {
@@ -4195,6 +4421,61 @@ impl Gpu {
         true
     }
 
+    // ---- uploaded meshes drawn many times over ----------------------------------------------------------------------
+
+    // Draws a mesh of upload_mesh once for every instance: a pose that is shared by thousands and never changes, so it is skinned and uploaded once
+    // (a swarm; no region of the horde's buffer is taken). `people`: the dressed pipeline, the mesh and the instances as people_draw takes them;
+    // else as horde_draw does. `cast`: they throw shadows (with the look on). The instances go to a buffer of their own, made at the first
+    // call with room for `most` a frame. False if nothing was drawn.
+    pub fn swarm_draw(&mut self, id: MeshId, inst: &[HordeInstance], most: usize, people: bool, cast: bool) -> bool {
+        if !self.in_frame || inst.is_empty() || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 || (people && !self.look.on) {
+            return false;
+        }
+        if self.swarm_buf == 0 {
+            let total = (FRAMES * most * INSTANCE_BYTES) as u64;
+            let made = self.create_buffer(total, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+            let (b, m) = match made {
+                Ok((b, m, _f)) => (b, m),
+                Err(_) => return false,
+            };
+            self.swarm_ptr = match self.map(m) {
+                Ok(p) => p,
+                Err(_) => return false,
+            };
+            self.swarm_buf = b;
+            self.swarm_mem = m;
+            self.swarm_cap = most;
+        }
+        if self.swarm_used + inst.len() > self.swarm_cap {
+            self.dynamic_overflow = true;
+            return false;
+        }
+        let at = (self.frame_slot * self.swarm_cap + self.swarm_used) * INSTANCE_BYTES;
+        // SAFETY: the instances [used, used + len) are inside this frame slot's part of the mapped buffer, and begin_frame waited for the slot
+        unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr() as *const u8, self.swarm_ptr.add(at), inst.len() * INSTANCE_BYTES) };
+        let buf = self.meshes[id].buffer;
+        let off = self.meshes[id].offset;
+        let verts = self.meshes[id].vertices;
+        if cast {
+            self.look_cast_swarm(buf, off, verts, self.swarm_buf, at as u64, inst, people);
+        }
+        self.push_frame(Vec3::ZERO);
+        self.use_pipeline(if people { BOUND_PEOPLE } else { BOUND_HORDE });
+        let offs: [u64; 2] = [off, at as u64];
+        let bufs: [u64; 2] = [buf, self.swarm_buf];
+        // SAFETY: recording with a pipeline of two bindings bound: binding 0 the mesh's `verts` vertices in its pool block, binding 1 one record per
+        // drawn instance at `at`
+        unsafe {
+            vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, verts, inst.len() as u32, 0, 0);
+        }
+        self.bound_vb_block = usize::MAX;
+        self.swarm_used += inst.len();
+        self.stats.draws += 1;
+        self.stats.triangles += (verts / 3) * (inst.len() as u32);
+        true
+    }
+
     // ---- distant trees (instanced stand-ins) ------------------------------------------------------------------------
     //
     // One small shape (trees_shape: the vertices of a tree of height 1 and crown radius 1, see shaders/tree.vert) is drawn once for every
@@ -4221,7 +4502,7 @@ impl Gpu {
     // Copies a batch of tree instances into GPU memory (until release_mesh). `center` and `radius` are a bounding sphere of the trees
     // in the batch's own space (what draw_trees adds its offset to), for culling. Call between frames.
     pub fn upload_trees(&mut self, inst: &[TreeInstance], center: Vec3, radius: f32) -> Result<MeshId, String> {
-        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, indices: 0, index_at: 0, center: center, radius: radius };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, glass_vertices: 0, glass_center: Vec3::ZERO, indices: 0, index_at: 0, center: center, radius: radius };
         if !inst.is_empty() {
             let bytes = inst.len() * TREE_INSTANCE_BYTES;
             let src = inst.as_ptr() as *const u8;
@@ -4313,7 +4594,7 @@ impl Gpu {
             pc[30] = self.tree_edge[2];
         }
         if slot == 2 {
-            pc[17] = (self.height as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
+            pc[17] = (self.scene_h as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
         }
         // SAFETY: recording; pc is FRAME_PUSH_BYTES long
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
@@ -4342,7 +4623,7 @@ impl Gpu {
     // (the depth row already reversed), `offset` (renderer units) where a mesh's offset would be. Nothing is drawn (false) if the
     // sphere of `radius` round `offset` is outside the view. Call inside a frame, with the opaque scenery.
     pub fn draw_instances(&mut self, drawer: usize, buffer: usize, first: u32, count: u32, vertices: u32, offset: Vec3, radius: f32) -> bool {
-        if !self.in_frame || count == 0 || vertices == 0 {
+        if !self.in_frame || count == 0 || vertices == 0 || (self.post.hdr && !self.post.on) {
             return false;
         }
         let pipe = self.compute.drawer_pipeline(drawer);
@@ -4966,6 +5247,8 @@ impl Drop for Gpu {
             }
             let (b, m) = (self.horde_buf, self.horde_mem);
             self.destroy_buffer(b, m);
+            let (b, m) = (self.swarm_buf, self.swarm_mem);
+            self.destroy_buffer(b, m);
             for i in 0..FRAMES {
                 let (b, m) = (self.far_buf[i], self.far_mem[i]);
                 self.destroy_buffer(b, m);
@@ -5012,6 +5295,7 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_blend, null());
                 vkDestroyPipeline(d, self.pipe_trees, null());
                 vkDestroyPipeline(d, self.pipe_roads, null());
+                vkDestroyPipeline(d, self.pipe_wires, null());
                 vkDestroyPipeline(d, self.pipe_far, null());
                 vkDestroyPipelineLayout(d, self.far_layout, null());
                 vkDestroyDescriptorPool(d, self.desc_pool, null());

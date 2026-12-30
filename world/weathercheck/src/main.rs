@@ -2,7 +2,7 @@
 // promises: the timeline is continuous, asked in any order it gives the same answers, forced() holds each spell, the flash limiter
 // never lets more than 3 spikes into a second, and the look numbers keep their bounds. Each check is a PASS or FAIL line; the last line
 // is ALL PASS (exit code 0) or the count of failures (exit code 1).
-// The windsocks that hang in this wind (worldlib::windsock) are checked with it: socks.rs.
+// The windsocks that hang in this wind (worldlib::windsock) are checked with it: socks.rs. And when it is so cold that one sees people breathe: cold.rs.
 // `weathercheck golden` prints the "G" lines that tools/golden/weather.mjs compares with the ORIGINAL JavaScript (it calls the same
 // functions with the same inputs). Rust prints the shortest decimal of each number, which reads back to the same f64.
 
@@ -12,6 +12,7 @@ use worldgen::weather::{spell_named, spike_ms, storm_dim, strike_brightness, str
 use worldgen::weather::{step_cover, thaw_intensity, wetness, Strike, Timeline, Weather, Winds, BLIZZARD, CLEAR, RAIN, SAFE_GAP_MS, SNOW, STORM, WINDY, WORDS};
 use worldgen::weather_sound::{crack_share, enclosure_cutoff, enclosure_gain, rumble_seconds, thunder_delay, thunder_level, wind_level, wind_pitch};
 
+mod cold;
 mod socks;
 
 const NAMES: [&str; 3] = ["dead-signal", "ashfall", "mirelands"];
@@ -364,6 +365,7 @@ fn self_check() -> u32 {
     let constants_ok = (exp(1.0) - 2.718281828459045).abs() < 1e-14 && (ln(2.0) - 0.6931471805599453).abs() < 1e-14;
     tal.check("exp and ln series", exp_ok && constants_ok, "round trips on 1e-9 .. 1");
     socks::check(&mut tal);
+    cold::check(&mut tal);
     if tal.fails == 0 {
         println!("ALL PASS ({} checks)", tal.n);
     } else {

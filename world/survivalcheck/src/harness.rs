@@ -26,6 +26,12 @@ impl Check {
             self.failures += 1;
         }
     }
+
+    // A time that was measured. It is printed, and marked when it is over its bound, but it never fails: a busy machine misses any
+    // bound (AGENTS.md, "Measure work, not time"). `what` has " ms" in it: check-survival.sh compares the builds' texts without such lines.
+    pub fn time(&self, within: bool, what: &str) {
+        println!("      {}{}", what, if within { "" } else { "  (OVER ITS BOUND)" });
+    }
 }
 
 pub fn input(keys: u64, buttons: u8) -> Input {
@@ -34,6 +40,9 @@ pub fn input(keys: u64, buttons: u8) -> Input {
     i.buttons = buttons;
     i
 }
+
+// Streets to go on to when there are too few homes round where one starts (the start's come first).
+pub const STREETS: [(f64, f64); 5] = [(0.0, 0.0), (3000.0, 0.0), (-3000.0, 0.0), (0.0, 3000.0), (0.0, -3000.0)];
 
 pub fn new_game() -> Game {
     let mut g = Game::with_options(6, true, true, false);

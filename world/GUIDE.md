@@ -11,23 +11,23 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 - [The generator](#the-generator), [towns](#organic-towns), [walk-in houses](#walk-in-houses)
 - [Flying, the far view, the look, weather, the console](#flying-an-an-2-airfields-and-a-far-view)
 - [Cars](#driving-cars-at-the-kerb), [bicycles](#bicycles), [gamepad](#gamepad)
-- [Survival](#survival), [Onslaught](#onslaught-a-skeletal-mesh-instancing-test)
+- [Survival](#survival), [Onslaught](#onslaught), [Airlift](#airlift)
 
 ## Starting it
 
 | | |
 |---|---|
-| `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, volume, sensitivity, graphics |
+| `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, render scale (less is faster on a large screen), volume, sensitivity, graphics |
 | `tools\survive.cmd` | straight into survival |
 | `tools\royale.cmd`, `tools\zombie-royale.cmd` | the battle royales |
-| `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; beside a helicopter, in survival |
+| `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; supplies between colonies by helicopter |
 | `tools\world.cmd`, `tools\drive.cmd`, `tools\onslaught.cmd` | the world without survival; towns to drive in; the zombie horde |
 | `tools\testmap.cmd` | every vehicle and item on a small island |
 | `tools\web.cmd` | the browser build, served to this machine |
 | `tools\server.cmd` | a multiplayer server of your own ([worldserver/README.md](worldserver/README.md)) |
 | `tools\rattlib.cmd` | a list of every mode and every rattlib game; it runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu) |
 
-In the window a click captures the mouse, **Esc** opens the settings, **Alt+Enter** or **F11** switches full screen, and **Alt** held looks around without turning: the run,
+In the window a click captures the mouse, **Esc** opens the menu and its settings ([docs/design/interface.md](../docs/design/interface.md)), **Alt+Enter** or **F11** switches full screen, and **Alt** held looks around without turning: the run,
 the aim and the flight stick stay, and the view comes back when you let go. **F8** reports what is wrong, with a recording of the session.
 
 The Vulkan game (`worldvk`) has everything without a switch. Some switches turn one part of it off with `=0`, for the checks, and `FANG_PLAIN=1` turns off all that are not set
@@ -36,8 +36,9 @@ to 1 ([fangvk/README.md](../fangvk/README.md), "The full game"). In the software
 ## The map
 
 **M**, or `map` in the console, opens a map with the real roads, houses, lakes and runways on it. Drag with the left button, set a marker with the right one (again on it: gone), and
-click a marker to name it. Markers stand in the world too, with name and distance (setting "Markers in World"), and are kept in `fang-markers.txt`, each for its own world.
-In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
+click a marker to name it. Markers stand in the world too, with name and distance (setting "Markers in the world"), and are kept in `fang-markers.txt`, each for its own world.
+In the console `tp marker NAME` goes to one and `markers` lists them; `towns` and `tp town NAME` do the same for towns; `tp city` goes to the nearest of the island's two
+large towns, with blocks of flats and towers ([docs/design/cities.md](../docs/design/cities.md)); `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an
 island's own places.
 
 Each town has a Cyrillic name, from a composer of Russian and Czech word parts that knows what lies near (mountains, lakes, forests, an airfield, a power station, a paired town), blended with a
@@ -87,7 +88,7 @@ outside the process, best of three:
 The golden check and the benchmark's JavaScript side import the original game's sources, so they
 only run with access to that repository (`--root`). The Rattle side needs nothing from it.
 
-The figure is a man or a woman built in code and dressed (`outfit`, `pack` and `hat` in the console, or the settings menu), on a 22-bone skeleton. The clip is chosen
+The figure is a man or a woman built in code and dressed (`outfit`, `pack` and `hat` in the console, or the settings menu), on a 22-bone animation skeleton extended with 13 procedural bones for dynamic hair, brim, drawstrings, eyelids and brows. The clip is chosen
 from ground speed and its playback rate follows the speed, so planted feet do not slide at steady speeds.
 
 Skeleton and animations: Universal Animation Library (Standard) by Quaternius
@@ -97,7 +98,7 @@ generated table (`worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`);
 
 Controls outside survival, on foot: up or W runs, down or S steps back, A/D or Q/E step
 aside (the figure keeps facing ahead), left/right turn the camera, Shift walks, Space
-sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
+sprints, X close-up, `.` swaps over-the-shoulder side, C switches to free-fly, - and + change the view distance, Enter next seed.
 Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space goes fast.
 
 ## Organic towns
@@ -122,7 +123,38 @@ ones. The grid towns of the original are still in the code, for the checks that 
   about 256 frames/s against 300 in a grid town.
 - A scripted run with a horde on the curved streets gives the same final frame in the dev, -O3, proved and `rustc` builds.
 
-## Onslaught: a skeletal mesh instancing test
+## Airlift
+
+In the launcher, `tools\airlift.cmd`, or `airlift` in the console (F1). You fly a helicopter between eight colonies: airfields, and bases, prisons and laboratories behind walls, one of them across the water.
+Their stores run down, and a colony without any is lost. With half of them lost, or no helicopter left (two are spare), it is over; **Enter** flies again.
+
+- **A job.** Land at a colony, or hover low and slowly in it, and take one of its jobs with **1**, **2** or **3**: bring a crate to another colony, fetch one from a town, or lead the dead away from
+  walls. **4** gives it up. The way is marked, and drawn on the map (**M**) with the circle that the tank reaches.
+- **Fuel** (at the top) goes faster with a crate on the line. Every colony fills the tank while you stand in it, from its own store of fuel; a crate of fuel fills that. With an empty tank you come down where you are.
+- **The hook.** **R** lets 20 m of line out and takes it in. Bring the hook to the crate slowly and it takes it; the small plan beside the middle shows where the crate is, seen from above. **B** hovers.
+  A crate swings when you fly hard, and breaks when it comes down faster than 7 m/s. Set it down inside the walls; **Space** lets go.
+- **The dead** come to the rotor when you are low, and fill some towns by the thousand. A crate with a crowd round it cannot be lifted, and on the ground among them they pull you out. Lead them away: they
+  follow you, and go rather to a siren (**T**), which howls for a minute.
+
+How it works: [docs/design/airlift.md](../docs/design/airlift.md).
+
+## Onslaught
+
+In the launcher, `tools\onslaught.cmd`, or `onslaught` in the console (F1). A town, a pistol, and zombies from all sides until they have you; fifteen minutes is
+holding out. The gun fires by itself at the nearest one. Hold the left button to fire where you look.
+
+| Key | |
+|---|---|
+| WASD, Shift, Space | move, sprint, jump |
+| Left button | fire where you look: walls, cars and petrol pumps break as in survival |
+| 1, 2, 3 | take one of the three cards at each new level; the world waits |
+| R | with cards on the screen: three others (twice a run); otherwise reload |
+| Enter | after death: again, in another town |
+
+Cards bring better guns, more damage, speed, health and armour, and grenades, fire bottles and air strikes, which are thrown by themselves. The horde beats
+down doors, fences and walls that stand in its way, and houses with them. How it works: [docs/design/onslaught.md](../docs/design/onslaught.md).
+
+## The plain crowd: a skeletal mesh instancing test
 
 Press `O` in the world (either renderer) and zombies converge on the character, who fires
 automatically at the nearest one. Press `O` again to end it. It is off by default and changes
@@ -268,7 +300,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
   close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
-  player in survival. On a server everybody has the same weather.
+  player in survival. On a server everybody has the same weather. While it snows, while snow lies and up on the white summits one sees people breathe, faster after a sprint; zombies do not.
 - **Distant trees** (with the distant terrain; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
@@ -371,17 +403,17 @@ puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [do
 
 Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](../docs/design/modes.md)).
 Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to jump out of an aeroplane over a small island with 19 bots, a new island each round, find a weapon and stay in the closing circle: the last one alive wins. `tools\zombie-royale.cmd`, or Zombie Royale, is the same with zombies: every shot calls them.
-Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
-Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
-Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
+Three rifles turn up in houses: the Mosin-Nagant (bolt action), the M1 Garand (semi-automatic) and the Winchester (lever action). **R** loads, the right mouse button held aims, the left one fires once per click.
 
 **The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
 things within reach: on the ground, on furniture, and in cupboards that stand open), in the middle your figure with the places on the body and the hands, right the grids of all you wear.
 **Mouse:** a click takes what lies near (on a garment on the ground with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
-thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
-fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
+thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; a white cell takes it, a white rim changes places, and red says it
+cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
 the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down (as a click then does), **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
+
+**The dead:** what you see on a zombie you can take off its body: its hat or helmet, backpack, vest, sunglasses or bandana. Few have a backpack. Its clothes are rags.
 
 **Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a
 part there or onto the gun, or double click it; click what is fitted, or drag it off, to take it off. A suppressor, one of scrap (made at a
@@ -403,13 +435,13 @@ rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the windo
 
 **Advanced ballistics**, on in Hardcore Survival and off in Arcade, make bullets take time, drop, lose force and drift in the wind (three times as
 much as real ones, since nobody is farther than about 100 m). Then a gun climbs with every shot, and one aims better through its sights than over the shoulder.
-**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced Ballistics" in the
-menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
+**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced ballistics" in the
+menu (Settings, Game) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
 
 **A gun that is aimed wanders**, with ballistics or without: a little down the sights, two and a half times as much over the shoulder, less crouched or in
 Arcade, more walking or tired. **Shift** held while aiming and standing still holds the breath for up to four seconds, which costs stamina.
 
-**Z** lies down, and gets up again; **C** gets up to a crouch and **Space** stands up (on a gamepad: hold **B**). Lying one is hard to see and to hear, a gun wanders
+**Z** lies down, and gets up again; **C** gets up to a crouch and **Space** stands up (on a gamepad: hold **B**). On foot, **Space** jumps, vaults low fences and obstacles, or leaps out of an open window (holding **E** at a window also leaps). Lying one is hard to see and to hear, a gun wanders
 a quarter as much, and one crawls, slowly. There is no lying down against a wall, on a steep slope or in deep water; a click with anything that is no gun, a blow,
 a ladder or a car gets one up. (`FANG_ARMS=0` takes all this back: then a gun wanders only with ballistics and only down the sights, and **Z** sets the sights'
 distance.)
@@ -418,33 +450,37 @@ distance.)
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
 **Zombies want in.** A crowd round the house you are in spreads over its doors, windows and holes, those behind push, and what gives way calls the others there. If every way in is well barred they beat through wood in half a minute and plaster in a minute; brick stops all but brutes, concrete everybody.
 They beat down garden fences too, and their beating brings others from nearby.
-In arcade a horde or a night's pack that finds you indoors **lays siege**: they gather, try the doors, then storm the house up to three times, with a lull between to mend things in. Hold out and a supply crate comes down.
+In arcade a horde or a night's pack that finds you indoors, in a house you built too, **lays siege**: they gather, try the doors, then storm the house up to three times, with a lull between to mend things in. Hold out and a supply crate comes down.
 **A felled tree falls**, away from your blow, so get out of its way: it kills the zombies under it, costs you more than half your health, and goes through fences and the top of a wooden wall. The log stays where it comes
 down. You and the zombies clamber over it slowly, cars do not get past, and it stops low shots. Its wood is in the log: chop it up length by length. A tall one often breaks where it strikes the ground or a roof.
 On a house a tall tree breaks the wall under it and tears the roof open, down into the rooms, and then it rains in; a small house may come down under it, and a brick one hardly ever. What goes up on a roof opens it too.
 **A house comes down** when enough of the outer walls of its ground floor are gone: about four pieces in ten. It groans and cracks first, for a few seconds: get out. Whoever is inside or close beside it is badly hurt or killed. The rubble can be walked on, holds what was in the
 house and gives wood and scrap. Concrete buildings stand. In a new life the houses stand again, except near something you built.
-**Trees and street lamps fly** when a car hits them at 32 km/h or more, and lie where they come to rest; a slower car pushes them over. The wire fence round an airfield can be run down or cut open as well. An aircraft flown into a house ploughs on through its walls, blows up inside, sets it alight and stays there as a black wreck. Blows, shots and crashes all take from the one condition of a car, which a bar shows while you drive a harmed one.
+**Trees and street lamps fly** when a car hits them at 32 km/h or more, and lie where they come to rest; a slower car pushes them over. Wild bushes and saplings burst into leaves under any car. The wire fence round an airfield can be run down or cut open as well. An aircraft flown into a house ploughs on through its walls, blows up inside, sets it alight and stays there as a black wreck. Blows, shots and crashes all take from the one condition of a car, which a bar shows while you drive a harmed one.
 **Cars go through walls** if they are fast and heavy enough: a common car through wood from about 45 km/h, a truck from 30, brick only at full speed, concrete never. It costs the car: it crumples, then smokes and loses power, at last the engine dies and it burns, so get out (**F**);
 what is left is a black shell. Stopping dead from more than some 50 km/h hurts you too.
 **Some things go up.** Hold **G** to see where a grenade, a pipe bomb or a fire bottle will land, and let go to throw it (a tap throws at once); the wheel takes the next kind in the bag, the right button puts it back. A demolition charge is laid the same way, on a wall too, and a gas bottle set down: shoot it
 when somebody stands beside it. A grenade opens a wooden wall but none of brick, a charge tears a wide hole into either, and four of them, two at each end, bring a house down. Grenades lie in barracks and police stations and on dead soldiers, charges in an airfield's store, gas bottles in kitchens and behind shops; a pipe bomb is
-made at a table from scrap, tape and shells, and zombies run to it (not in Hardcore, where all of these are rarer). Petrol pumps go up when they are shot, and in Arcade a car does, five seconds after it catches fire. Whatever goes up is heard very far.
-`FANG_REDUCE_FLASHES=1` takes the flash away and keeps the picture still.
+made at a table from scrap, tape and shells, and zombies run to it (not in Hardcore, where all of these are rarer). Petrol pumps go up when they are shot, or a little over two seconds after a car has crashed into one, and in Arcade a car does, five seconds after it catches fire. Whatever goes up is heard very far.
+`FANG_REDUCE_FLASHES=1` takes the flash away and keeps the picture still; a gun's shot then has a small star at its muzzle that lights nothing.
 **Fire spreads** (not in the battle royales). What a fire bottle, burning petrol, an explosion of gas or petrol, a burning car or a campfire a metre away sets alight burns on, and lights what is beside it: fences, hedges, trees, logs, sheds, your own cubes, crates and boards, and
 houses, room by room and from one to the next, faster and farther with the wind. A wooden house is all in flames after two minutes, comes down after a little over three and goes on burning in its rubble; of a brick one only the inside burns. Smoke fills the rooms and chokes who stands upright
 in it: sneak, or get out. **E** with a bottle or canteen of water puts out what burns before you, and rain puts out what is under the open sky. Zombies that burn carry the fire on, and others come to see what burns.
 
 **Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
-wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. At something broken of a house you built yourself, **T** mends that instead (below). Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
 What you build stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
-**Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row of FORTIFY beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
+**Making a house fast:** stand inside before a window, a hole in a wall or a shut door and press **T** (in arcade, where T is for the cubes, click a row under Build beside the open bag). That plans boards or a metal plate over the window, a patch over the hole, or
 a beam behind the door, and costs nothing; T again takes the plan back. **E** brings the wood, nails, scrap and tape you have, and holding it hammers, which is heard. Holding E at a finished piece takes it down again. For a door's beam use **B** instead: held it builds, pressed it puts the
-beam in place, and E lifts it. Where a door was beaten down, hold **B** in the doorway to board it up. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
+beam in place, and E lifts it (in your next life, and when you start the game again, it is lifted). Where a door was beaten down, hold **B** in the doorway to board it up. What you make stays, as blocks do. It is worth it: zombies climb, very slowly, through a window that has no boards; **V** shoves one out again.
+**A house of your own** (single player): press **T** in the open, or click Floor, Wall, Doorway, Window wall, Stairs or Roof beside the open bag. A see-through piece shows where it goes; the left button plans it, the wheel changes the piece, the right button drops a plan, and **T** ends planning. Then **E** brings the
+materials and, held, builds: studs first, then planks, and a door in a doorway. **T** at a wall plans metal on it, at a window wall boards. In arcade **T** is for mending only: at a broken piece, or at the hole it left, it plans the piece as it was, and **E** puts it back, also in your next life and when you start the game again, even if nothing is left of the house. **E** opens and shuts your door, **B** bars it from inside; in your next life, and when you start the game again, the bars are off, so that you get in. Zombies walk in where it is open, and beat on the weakest place where it is not. To take a piece down, press **T**
+away from it, as if to plan another, and then hold the right button on it. Whatever rested on it falls and breaks, so begin at the top. When zombies or fire are at the last walls that hold up a floor or the roof, the screen warns you while you are inside; when you break them yourself it does not. It burns as any wooden house does, but for walls with metal on them, and a blast opens it.
+Look up while planning and a floor or roof goes on top of the walls, nearer the higher you look. Stairs need four tiles in a row, and bring the floor tile at their top with them: keep **E** held. Under a roof with walls all round you are indoors, and it stays dry. Mind the walls below: when nothing holds a floor up any more it comes down, and zombies who cannot reach you upstairs see to that.
 **A camp:** the list beside the open bag (**I**) also has a storage crate, a rain barrel, a campfire, spikes, a workbench and a work light. Click one, then **E** brings what it takes and, held, builds it. **E** opens the crate, which keeps what you put in it even after you die, and drinks from the
 barrel, which fills when it rains, or fills an empty bottle or canteen there. Hold **B** to take one down again. A fire is seen from afar at night, by zombies too.
-"Blueprint Building" in the menu (Audio & HUD) or `FANG_BLUEPRINT_BUILD=0` turns building off.
+"Blueprint building" in the menu (Settings, Game) or `FANG_BLUEPRINT_BUILD=0` turns building off.
 
 **Other people** (on in the full game; `FANG_NPCS=0` turns them off): you are not the only one alive. Scavengers go from house to house, builders board one up and live in it, bandits go about in bands. Some greet you, some warn you and shoot
 if you come nearer all the same, and bandits shoot on sight. They are players without a person behind them: they see and hear only so far, tire, bleed, run out of rounds, and zombies hunt them too. What one takes out of a house is gone, and a
@@ -458,7 +494,7 @@ In the F1 console, `heli` or `plane` puts both back on the nearest apron and tak
 The engine stands until you ask for power: hold **Shift**. A rotor needs 8 seconds before it lifts, the An-2 3.5 before it idles; left behind, they wind down, and whoever gets in again starts from there. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
 The lift lever stays where it is let go: a tap moves it a little, holding moves it faster. Its notch in the middle (the lamp LEVEL) holds the height, and
 the lever stops there on the way. To land, slow down and tap **Ctrl**: below 25 m the helicopter lets itself down gently and stops its drift, unless it
-drops fast. Holding **F** in the air jumps out ([Flying](#flying-an-an-2-airfields-and-a-far-view)). **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
+drops fast. Holding **F** in the air jumps out ([Flying](#flying-an-an-2-airfields-and-a-far-view)). **B** stops and hovers (the lamp HOVER), and **B** again flies on as before it, climbing, sinking or level, by where the lift lever was. If you changed the height with **Shift** or **Ctrl** while hovering, it holds the new one (LEVEL). The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
 
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
@@ -466,13 +502,14 @@ from ZombieGame and compared with its JavaScript. That is **Survival Arcade**; w
 you by day or night, no supply crates, no brutes ([docs/design/modes.md](../docs/design/modes.md)). `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Things lie in the houses where they would (on tables, desks, beds and floors, or
-behind the doors of wardrobes, fridges and cupboards): `E` takes the thing looked at, or opens and shuts what is in front. Towns have a police station, a school, a fire station and a power station, and the country has bases,
+behind the doors of wardrobes, fridges and cupboards): `E` takes the thing looked at, or opens and shuts what is in front. Towns have a police station, a school, a fire station and a power station; every town and larger village has a church, its steeple seen from afar, and one climbs from its nave by ladders to the organ loft and the bell ([docs/design/church.md](../docs/design/church.md)); and the country has bases,
 prisons, laboratories, fire lookouts, water towers, a rare nuclear station and one sword memorial; towns have a square and a playground too; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS` (with the mountains; `FANG_RIVERS=0` takes it back)
 gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](../docs/design/rolling-land.md)); `FANG_FLOW` lets them run, with rapids and small waterfalls ([docs/design/flow.md](../docs/design/flow.md)). `FANG_ROADS`
-(`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](../docs/design/roads.md)). `FANG_SEA`
+(`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](../docs/design/roads.md)). `FANG_LARGE_TOWNS`
+(`FANG_LARGE_TOWNS=0` takes it back) makes one or two of the towns large, with a centre of blocks of flats and towers ([docs/design/cities.md](../docs/design/cities.md)). `FANG_SEA`
 (`FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](../docs/design/water.md)). An island's summits
 are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](../docs/design/mountains.md)), and somewhere a bunker under a hut ([docs/design/bunker.md](../docs/design/bunker.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
 memorial, a port, a fishing village and a ferry, one of each ([docs/design/landmarks.md](../docs/design/landmarks.md)). Design, keys and what is missing: [docs/design/survival.md](../docs/design/survival.md).
@@ -488,7 +525,7 @@ walking and steering a car are on or off, as with keys.
 | Left stick | walk; press it to run | choose | pedal, brake, steer; press: hard | steer | fly | choose |
 | Right stick | look | | look | look | press: view | |
 | RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | pedal / brake | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | next page / - |
+| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | other column / - |
 | A | use | take or use | use (standing) | handbrake | wheel brakes | select |
 | X | reload | take all |  | radio | flaps | |
 | Y | get in | pick up, put down | get off | get out | get out | |

@@ -1,10 +1,10 @@
 @echo off
-rem Opens FangWorld directly in Onslaught zombie horde mode on Windows, on the real GPU.
+rem Opens FangWorld in Onslaught on Windows, on the real GPU: a gun, cards at every level, and a horde that breaks houses (world/GUIDE.md).
 rem Runs build\worldvk.exe, which tools/build-vk-win.sh builds (in the WSL distro).
-rem Controls: WASD move, Mouse look, Shift walk / Space sprint, O toggle onslaught, F1 console (car TYPE spawns a vehicle).
+rem Controls: WASD move, mouse look, Shift sprint, Space jump, left button fire where you look, 1 to 3 take a card, R other cards, Enter again.
 rem Click in the window to capture the mouse, Esc lets it go (Esc again ends the program).
 rem Extra NAME=value pairs go to worldvk; quote each one, for instance:
-rem   tools\onslaught.cmd "FANG_HORDE=1000" "FANG_TIME=22:00"
+rem   tools\onslaught.cmd "FANG_TIME=22:00"
 rem F8 reports what is wrong (tools/survive.cmd says more); "FANG_REPORT=0" and "FANG_VK_SOUND=0" turn reports and sound off.
 setlocal
 cd /d "%~dp0.."

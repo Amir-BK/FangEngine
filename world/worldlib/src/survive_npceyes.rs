@@ -521,7 +521,23 @@ impl Survival {
                 spots.push(Spot { what: LAST_SEEN, id: k.id, at: k.at, worth: 0.8, side: 0 });
             }
             let d = flat(here, k.at).max(1.0);
-            let away = [here[0] + (here[0] - k.at[0]) / d * RUN_TO, here[1] + (here[1] - k.at[1]) / d * RUN_TO, here[2]];
+            let mut away = [here[0] + (here[0] - k.at[0]) / d * RUN_TO, here[1] + (here[1] - k.at[1]) / d * RUN_TO, here[2]];
+            if let Some(z) = self.npcs.zone {
+                let off_z = |p: [f64; 3]| flat(p, [z.x, z.y, 0.0]);
+                if off_z(away) > z.radius * 0.95 {
+                    let base = atan2((here[1] - k.at[1]) as f32, (here[0] - k.at[0]) as f32);
+                    let mut best_d = off_z(away);
+                    for turn in [0.7854f32, -0.7854, 1.5708, -1.5708] {
+                        let a = base + turn;
+                        let cand = [here[0] + cos(a) as f64 * RUN_TO, here[1] + sin(a) as f64 * RUN_TO, here[2]];
+                        let cd = off_z(cand);
+                        if cd < best_d && world.has((cand[0] / 1000.0).floor() as i32, (cand[1] / 1000.0).floor() as i32) {
+                            best_d = cd;
+                            away = cand;
+                        }
+                    }
+                }
+            }
             if world.has((away[0] / 1000.0).floor() as i32, (away[1] / 1000.0).floor() as i32) {
                 spots.push(Spot { what: AWAY, id: 1, at: away, worth: 0.5, side: 0 });
             }
@@ -535,6 +551,26 @@ impl Survival {
             }
             if let Some(r) = best {
                 spots.push(Spot { what: LAST_SEEN, id: 0, at: r.at, worth: 0.4, side: 0 });
+            }
+            // in Zombie Royale, someone who just fired a loud shot indoors gets an outdoor exit spot before zombies surround the house
+            if self.mode.gunfire > 1.5 && n.going.indoors && n.hands.shot < 15.0 && n.hands.weapon != survival::weapon::CROSSBOW {
+                let base = match self.npcs.zone {
+                    Some(z) => atan2((z.y - here[1]) as f32, (z.x - here[0]) as f32),
+                    None => n.look + fang::math::PI,
+                };
+                for turn in [0.0f32, 0.7854, -0.7854, 1.5708, -1.5708, 2.3562, -2.3562, fang::math::PI] {
+                    let a = base + turn;
+                    let tx = here[0] + cos(a) as f64 * 500.0;
+                    let ty = here[1] + sin(a) as f64 * 500.0;
+                    if !world.has((tx / 1000.0).floor() as i32, (ty / 1000.0).floor() as i32) || world.water_over(tx, ty) > 0.0 {
+                        continue;
+                    }
+                    let tz = world.footing(tx, ty);
+                    if !world.inside_building(tx, ty, tz + 10.0, &mut self.npcs.near) {
+                        spots.push(Spot { what: AWAY, id: 2, at: [tx, ty, tz], worth: 0.9, side: 0 });
+                        break;
+                    }
+                }
             }
         }
         // (builders with a house work each for themselves, in and about it)
@@ -564,9 +600,20 @@ impl Survival {
             let d = flat(here, [q.x, q.y, 0.0]);
             let outside = flat(here, [z.x, z.y, 0.0]) > z.radius;
             let way = (d - q.radius * 0.6).max(0.0);
-            if outside || d > q.radius * 0.8 && q.left < (way / PACE).max(20.0) {
+            let margin = 20.0 + 35.0 * n.skill.caution;
+            if outside || d > q.radius * 0.8 && q.left < (way / PACE).max(margin) {
                 let k = (q.radius * 0.6 / d.max(1.0)).min(1.0);
-                let at = [q.x + (here[0] - q.x) * k, q.y + (here[1] - q.y) * k, here[2]];
+                let mut at = [q.x + (here[0] - q.x) * k, q.y + (here[1] - q.y) * k, here[2]];
+                if q.radius > 400.0 && d > 1.0 {
+                    let spread = ((n.id % 11) as f32 - 5.0) * 0.06;
+                    let base = atan2((here[1] - q.y) as f32, (here[0] - q.x) as f32) + spread;
+                    let r_in = (d * k).min(q.radius * 0.65);
+                    let tx = q.x + cos(base) as f64 * r_in;
+                    let ty = q.y + sin(base) as f64 * r_in;
+                    if world.has((tx / 1000.0).floor() as i32, (ty / 1000.0).floor() as i32) && world.water_over(tx, ty) <= 0.0 {
+                        at = [tx, ty, here[2]];
+                    }
+                }
                 spots.push(Spot { what: ZONE, id: 1, at: at, worth: if outside { 1.3 } else { 0.55 } + way / 5000.0, side: 1 });
             }
         } else if let Some(z) = self.npcs.zone {
@@ -678,6 +725,7 @@ impl Survival {
         };
         n.view.fall = n.hands.fall;
         n.view.light = self.daylight() as f32;
+        n.view.gunfire = self.mode.gunfire as f32;
         n.view.struck = n.eyes.struck as f32;
         n.view.struck_from = bearing(look, n.eyes.struck_at[0] - here[0], n.eyes.struck_at[1] - here[1]);
         n.view.passed = n.eyes.passed as f32;
@@ -746,9 +794,13 @@ impl Survival {
         n.view.zone = match self.npcs.zone {
             Some(z) => {
                 let d = flat(here, [z.x, z.y, 0.0]);
-                Zone { on: true, outside: d > z.radius, bearing: bearing(look, z.x - here[0], z.y - here[1]), distance: d as f32, radius: z.radius as f32, shrinks: z.shrinks as f32 }
+                let (next_outside, next_left) = match z.next {
+                    Some(q) => (flat(here, [q.x, q.y, 0.0]) > q.radius, q.left as f32),
+                    None => (false, npcio::LONG_AGO),
+                };
+                Zone { on: true, outside: d > z.radius, bearing: bearing(look, z.x - here[0], z.y - here[1]), distance: d as f32, radius: z.radius as f32, shrinks: z.shrinks as f32, next_outside: next_outside, next_left: next_left }
             }
-            None => Zone { on: false, outside: false, bearing: 0.0, distance: 0.0, radius: 0.0, shrinks: 0.0 },
+            None => Zone { on: false, outside: false, bearing: 0.0, distance: 0.0, radius: 0.0, shrinks: 0.0, next_outside: false, next_left: npcio::LONG_AGO },
         };
     }
 

@@ -22,7 +22,7 @@ const NEAR_IT: f64 = 250.0; // whose car it was: one so near that moves
 #[derive(Clone, Copy)]
 pub struct Crack {
     pub at: [f64; 3],
-    pub metal: bool,
+    pub stuff: u8, // survival::breaking
 }
 
 pub struct Splinters {
@@ -41,18 +41,33 @@ impl Splinters {
         self.cracks.clear();
     }
 
-    fn breaks(&mut self, world: &World, o: &Obstacle, way: (f64, f64), speed: f64) {
+    fn breaks(&mut self, world: &mut World, o: &Obstacle, way: (f64, f64), speed: f64) {
         let stuff = match stuff_of(o) {
             Some(s) => s.0,
             None => return,
         };
+        world.thrown(o, way.0, way.1);
         let grown = if stuff == breaking::TREE { world.grown_at(o.x, o.y) } else { None };
         let ground = self.debris.topples(world, o, stuff, way, speed, grown);
-        self.cracks.push(Crack { at: [o.x, o.y, ground], metal: breaking::is_metal(stuff) });
+        self.cracks.push(Crack { at: [o.x, o.y, ground], stuff: stuff });
+    }
+
+    // A car, one's own or another's, is here now: the wild bushes under it go flat. That is this game's picture alone: they stop nobody, so
+    // the server knows nothing of them, and the drive is the same with them.
+    pub fn rolls_over(&mut self, world: &mut World, car: &CarState) {
+        let on = if car.speed < 0.0 { -1.0 } else { 1.0 };
+        let way = (cos(car.angle as f32) as f64 * on, sin(car.angle as f32) as f64 * on);
+        let list = world.car_flattens(car);
+        for b in list.iter() {
+            self.debris.rustles(world, b, way, car.speed.abs());
+        }
+        if let Some(b) = list.first() {
+            self.cracks.push(Crack { at: [b.x, b.y, b.z], stuff: breaking::LEAVES });
+        }
     }
 
     // One's own car has gone through these in an input taken for the first time.
-    pub fn went_through(&mut self, world: &World, broke: &[Obstacle], ride: &Ride) {
+    pub fn went_through(&mut self, world: &mut World, broke: &[Obstacle], ride: &Ride) {
         let r = match ride {
             Ride::Car(r) => r,
             _ => return,
@@ -73,7 +88,7 @@ impl Splinters {
     }
 
     // The server says that a thing is broken in this moment; the world still has it. `feet`: where one is.
-    pub fn told(&mut self, world: &World, t: &Thing, convoy: &Convoy, feet: (f64, f64)) {
+    pub fn told(&mut self, world: &mut World, t: &Thing, convoy: &Convoy, feet: (f64, f64)) {
         if let Some(k) = self.own.iter().position(|o| o == t) {
             self.own.remove(k);
             return;

@@ -539,53 +539,64 @@ fn patches(c: &mut Check) -> Option<(Place, Spot)> {
 fn doors(c: &mut Check) -> Option<Place> {
     let mut g = start(HARDCORE);
     calm(&mut g, 0, 60);
-    let list = openings(&g, true, 30);
+    let mut doors = 0;
     let (mut asked, mut free, mut up, mut lift, mut again, mut held, mut down) = (0, 0, 0, 0, 0, 0, 0);
     let mut one = None;
-    for p in list.iter() {
-        g.world.doors.forts.clear();
-        stand(&mut g, p.inside, p.z);
-        give(&mut g, 1, 2, 1, 0);
-        calm(&mut g, 0, 2);
-        let at = match door_at(&g, p) {
-            Some(d) => d,
-            None => continue,
-        };
-        g.world.set_door(at, false);
-        calm(&mut g, 0, 40);
-        if survival(&g).door.map(|u| u.at != at || u.open).unwrap_or(true) || survival(&g).fort.spot.map(|o| o.kind) != Some(BAR) {
-            continue;
+    for (n, (x, y)) in crate::harness::STREETS.iter().enumerate() {
+        if asked >= 3 {
+            break;
         }
-        asked += 1;
-        let before = counts(&g);
-        press(&mut g, KEY_T);
-        free += (only(&g).map(|f| f.kind == BAR && f.planned).unwrap_or(false) && counts(&g) == before) as i32;
-        calm(&mut g, KEY_B, 130);
-        calm(&mut g, 0, 2);
-        up += (stage(&g) == 1 && g.world.beam_at(at).is_some() && counts(&g) == before) as i32;
-        // E lifts it, E opens the door, E shuts it, B puts it back
-        press(&mut g, KEY_E);
-        let off = g.world.beam_at(at).is_none() && !g.world.slots[at.slot].open[at.house].doors[at.n].open;
-        press(&mut g, KEY_E);
-        lift += (off && g.world.slots[at.slot].open[at.house].doors[at.n].open) as i32;
-        g.world.set_door(at, false);
-        calm(&mut g, 0, 40);
-        press(&mut g, KEY_B);
-        again += (g.world.beam_at(at).is_some() && survival(&g).barring.is_none()) as i32;
-        // from outside it stays shut
-        stand(&mut g, p.outside, p.z);
-        press(&mut g, KEY_E);
-        held += (g.world.beam_at(at).is_some() && !g.world.slots[at.slot].open[at.house].doors[at.n].open) as i32;
-        stand(&mut g, p.inside, p.z);
-        calm(&mut g, KEY_B, 80);
-        calm(&mut g, 0, 2);
-        down += (g.world.doors.forts.is_empty() && counts(&g) == before) as i32;
-        one = one.or(Some(*p));
+        if n > 0 {
+            g.teleport(*x, *y, 0.0);
+            calm(&mut g, 0, 200);
+        }
+        let list = openings(&g, true, 30);
+        doors += list.len();
+        for p in list.iter() {
+            g.world.doors.forts.clear();
+            stand(&mut g, p.inside, p.z);
+            give(&mut g, 1, 2, 1, 0);
+            calm(&mut g, 0, 2);
+            let at = match door_at(&g, p) {
+                Some(d) => d,
+                None => continue,
+            };
+            g.world.set_door(at, false);
+            calm(&mut g, 0, 40);
+            if survival(&g).door.map(|u| u.at != at || u.open).unwrap_or(true) || survival(&g).fort.spot.map(|o| o.kind) != Some(BAR) {
+                continue;
+            }
+            asked += 1;
+            let before = counts(&g);
+            press(&mut g, KEY_T);
+            free += (only(&g).map(|f| f.kind == BAR && f.planned).unwrap_or(false) && counts(&g) == before) as i32;
+            calm(&mut g, KEY_B, 130);
+            calm(&mut g, 0, 2);
+            up += (stage(&g) == 1 && g.world.beam_at(at).is_some() && counts(&g) == before) as i32;
+            // E lifts it, E opens the door, E shuts it, B puts it back
+            press(&mut g, KEY_E);
+            let off = g.world.beam_at(at).is_none() && !g.world.slots[at.slot].open[at.house].doors[at.n].open;
+            press(&mut g, KEY_E);
+            lift += (off && g.world.slots[at.slot].open[at.house].doors[at.n].open) as i32;
+            g.world.set_door(at, false);
+            calm(&mut g, 0, 40);
+            press(&mut g, KEY_B);
+            again += (g.world.beam_at(at).is_some() && survival(&g).barring.is_none()) as i32;
+            // from outside it stays shut
+            stand(&mut g, p.outside, p.z);
+            press(&mut g, KEY_E);
+            held += (g.world.beam_at(at).is_some() && !g.world.slots[at.slot].open[at.house].doors[at.n].open) as i32;
+            stand(&mut g, p.inside, p.z);
+            calm(&mut g, KEY_B, 80);
+            calm(&mut g, 0, 2);
+            down += (g.world.doors.forts.is_empty() && counts(&g) == before) as i32;
+            one = one.or(Some(*p));
+        }
     }
     if let Some(p) = &one {
         println!("      the first of them: stand at {:.0} {:.0}, facing {:.2}", p.inside.0, p.inside.1, p.inside.2);
     }
-    println!("      {} doors of {}: planned {}, barred {}, lifted {}, put back {}, held from outside {}, taken down {}", asked, list.len(), free, up, lift, again, held, down);
+    println!("      {} doors of {}: planned {}, barred {}, lifted {}, put back {}, held from outside {}, taken down {}", asked, doors, free, up, lift, again, held, down);
     c.line(asked >= 3 && free == asked && up == asked, "behind a shut door T plans a beam, and B held puts it up");
     c.line(lift == asked && again == asked && held == asked, "E lifts it, B puts it back, and from outside the door stays shut");
     c.line(down == asked, "B held takes it down again, with all it cost");
@@ -883,7 +894,7 @@ fn axes(c: &mut Check, p: &Place) {
     survival_mut(&mut g).loot.ground.clear();
     let i = g.world.doors.forts.len() - 1;
     let f = g.world.doors.forts[i];
-    g.world.doors.holes.push(worldlib::breakwall::WallHole { lot_x: f.lot_x, lot_y: f.lot_y, cut: f.cut, left: 0.0 });
+    g.world.doors.push_hole(worldlib::breakwall::WallHole { lot_x: f.lot_x, lot_y: f.lot_y, cut: f.cut, left: 0.0 });
     let s = g.survival.as_mut().unwrap();
     s.forts_fall(&mut g.world);
     c.line(g.world.doors.forts.is_empty() && count(&g, item::WOOD) == 3 && count(&g, item::NAILS) == 6, "with the window gone its boards lie on the floor, all of them");
@@ -897,6 +908,40 @@ fn sorted(text: &str) -> Vec<String> {
 
 fn lines(text: &str, what: &str) -> usize {
     text.lines().filter(|l| l.starts_with(what)).count()
+}
+
+// A beam behind the only door, and its man dead or the game closed: it is lifted, whole, and the door opens from outside.
+fn lifted(c: &mut Check, door: &Place) {
+    let mut good = Vec::new();
+    for metal in [1, 2] {
+        let mut g = start(HARDCORE);
+        calm(&mut g, 0, 60);
+        stand(&mut g, door.inside, door.z);
+        if let Some(at) = door_at(&g, door) {
+            g.world.set_door(at, false);
+        }
+        set(&mut g, door, BAR, metal);
+        g.world.doors.forts[0].hp -= 1.5;
+        let was = g.world.doors.forts[0];
+        let text = g.kept();
+        let mut h = start(HARDCORE);
+        let _ = h.take_kept(&text);
+        survival_mut(&mut g).dead = true;
+        calm(&mut g, KEY_RESTART, 1);
+        for g in [&mut g, &mut h] {
+            alone(g, 0, 60);
+            let now = only(g);
+            let whole = now.map_or(false, |f| !f.on && f.stage == was.stage && f.hp == was.hp && f.whole == was.whole);
+            stand(g, door.outside, door.z - 18.0);
+            let words = survival(g).use_prompt().unwrap_or_default();
+            press(g, KEY_E);
+            alone(g, 0, 40);
+            let open = door_at(g, door).map_or(false, |at| g.world.slots[at.slot].open[at.house].doors[at.n].open);
+            good.push((was.on, whole, words == "Open door", open));
+        }
+    }
+    let all = good.len() == 4 && good.iter().all(|t| t.0 && t.1 && t.2 && t.3);
+    c.line(all, &format!("a beam is lifted, and as strong as it was, in the next life and when the game is begun again, and the door opens from outside ({:?})", good));
 }
 
 fn keeping(c: &mut Check, window: &Place, door: &Place, hole: &(Place, Spot)) {
@@ -1026,6 +1071,7 @@ pub fn run(c: &mut Check) {
     axes(c, &window);
     if let Some(h) = &hole {
         keeping(c, &window, &door, h);
+        lifted(c, &door);
     }
     switch(c, &window);
 }

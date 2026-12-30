@@ -179,6 +179,7 @@ impl Birds {
         let per = ((total + FLOCKS - 1) / FLOCKS).max(64);
         let slots = (total + per - 1) / per;
         let bytes = (slots * per * BIRD_BYTES) as u64;
+        let look_on = gpu.look_on();
         let c = &mut gpu.compute;
         let mut buffers = [0usize; 2];
         for k in 0..2 {
@@ -202,7 +203,8 @@ impl Birds {
             VkVertexInputAttributeDescription { location: 0, binding: 0, format: FORMAT_R32G32B32A32_SFLOAT, offset: 0 },
             VkVertexInputAttributeDescription { location: 1, binding: 0, format: FORMAT_R32G32B32A32_SFLOAT, offset: 16 },
         ];
-        let drawer = match c.drawer_create(&spv::BIRDS_VERT, &spv::BIRDS_FRAG, BIRD_BYTES as u32, &attributes) {
+        let frag: &[u32] = if look_on { &spv::LOOK_BIRDS_FRAG } else { &spv::BIRDS_FRAG };
+        let drawer = match c.drawer_create(&spv::BIRDS_VERT, frag, BIRD_BYTES as u32, &attributes) {
             Ok(d) => d,
             Err(e) => fail("birds", e),
         };

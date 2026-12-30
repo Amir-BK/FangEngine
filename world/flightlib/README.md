@@ -65,7 +65,7 @@ use flightlib::an2::An2;
 use flightlib::model::{Plane, Controls, Ground, Surface, CameraKind, FlatGround, VirtualStick};
 use flightlib::units;
 
-let an2 = An2::new();                                // meshes, built once (1704 triangles with blades, 316 far variant)
+let an2 = An2::new();                                // meshes, built once (2876 triangles with blades, 252 far variant)
 let mut plane = Plane::parked(x_m, z_m, heading_rad, ground_height_m);   // on the ground, engine idle, brakes are the caller's
 let mut plane = Plane::new(position_m, heading_rad); // in the air at rest speed 0 (use Plane::airborne(pos, heading, speed))
 plane.step(dt, &controls, &ground);                  // any dt (fixed 120 Hz substeps inside, max 5 s per call), deterministic
@@ -96,8 +96,8 @@ for p in an2.parts(&plane.pose(), plane.rpm, far, true) { /* p.mesh: &SkinMesh, 
 ## Mesh
 
 Flat shaded, per-triangle colours, CCW front faces, a `SkinMesh` with eight bones: body, rudder, two elevators, two ailerons (upper wing),
-two flaps (lower wing, inner trailing edge); the propeller is a separate mesh posed by one bone (`pose.prop`). Livery: white, blue cheat
-line and wing tips, silver cowl, grey belly, no airline marks. 1704 triangles (blades), 1800 (spinner and disc), the far variant (`low`, drawn beyond
+two flaps (lower wing, inner trailing edge); the propeller is a separate mesh posed by one bone (`pose.prop`). The default livery has cream canvas, a blue cheat
+line, matching wing tips and cowl lip, and a grey belly. The mesh uses 2876 triangles (blades), 2972 (spinner and disc), the far variant (`low`, drawn beyond
 about 350 m) 252, without the propeller.
 
 ## Facts used (Wikipedia, "Antonov An-2", and general knowledge)

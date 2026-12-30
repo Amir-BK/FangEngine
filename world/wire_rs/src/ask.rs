@@ -49,6 +49,8 @@ pub enum Ask {
     Board { kind: u8, area_x: u16, area_y: u16, n: u16, id: u32, place: u8 },
     /// Gets out of it, or jumps.
     Leave,
+    /// Field-dresses an animal carcass by its id.
+    Dress { id: u32 },
 }
 
 pub fn write(ask: &Ask) -> Vec<u8> {
@@ -142,6 +144,10 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             out.push(*place);
         }
         Ask::Leave => out.push(14),
+        Ask::Dress { id } => {
+            out.push(15);
+            put_u32(&mut out, *id);
+        }
     }
     out
 }
@@ -255,6 +261,7 @@ pub fn read(bytes: &[u8]) -> Option<Ask> {
         12 => return Some(Ask::Open { id: r.last_u32()? }),
         13 => return board(r),
         14 => return if r.done() { Some(Ask::Leave) } else { None },
+        15 => return Some(Ask::Dress { id: r.last_u32()? }),
         _ => return None,
     }
 }

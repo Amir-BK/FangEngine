@@ -947,6 +947,7 @@ fn check_car(c: &mut Check) {
     // out of the window: one ahead and one behind the car
     let mut fell = [0, 0];
     let mut spent = 0;
+    let mut flashed = 0; // of these seen outside the window that the round left by
     for turn in 0..2 {
         let mut g = quiet();
         let (ux, uy) = lane(&mut g, 600.0);
@@ -968,11 +969,17 @@ fn check_car(c: &mut Check) {
             survival_mut(&mut g).needs.health = 90.0;
             frame(&mut g, &input(0, if f % 10 < 5 { BUTTON_LEFT } else { 0 }));
             fell[turn] += seen(&g, EventKind::ZombieDied);
-            spent += seen(&g, EventKind::Shot);
+            let shots = seen(&g, EventKind::Shot);
+            spent += shots;
+            let s = survival(&g);
+            if let (true, Some(m), Some(t)) = (shots > 0, s.muzzle_flash(), s.fight.tracers.last()) {
+                flashed += ((m.at[0] - t.ax).abs() < 0.01 && (m.at[1] - t.ay).abs() < 0.01) as usize;
+            }
         }
     }
     println!("      shot out of the car: ahead {}, behind {}, {} rounds", fell[0], fell[1], spent);
     c.line(fell[0] == 1 && fell[1] == 0, "the gun fires out of the car at whoever is ahead");
+    c.line(spent > 0 && flashed == spent as usize, "and each shot flashes where its streak starts");
 }
 
 // What a ride of the driven car over a zombie looks like, frame by frame: the zombie after it, the farthest it moved in one frame, the
@@ -1717,7 +1724,7 @@ fn check_shore(c: &mut Check) {
 }
 
 // Where the bones of zombie `id` are drawn, in the world (empty: it is not there).
-fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
+pub(crate) fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
     let s = survival(g);
     let mut out = Vec::new();
     let mut bones = Vec::new();

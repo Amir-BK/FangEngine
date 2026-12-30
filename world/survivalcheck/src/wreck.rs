@@ -242,7 +242,7 @@ fn strip(c: &mut Check, g: &mut Game) {
     println!("      {} pieces of {} homes, {} stacks fell out of them; the slowest frame {:.1} ms", pieces, looked, spilled, slowest);
     c.line(pieces > 60 && stuck == 0 && solid == 0, &format!("homes can be emptied: {} pieces, {} would not break, {} still in the way", pieces, stuck, solid));
     c.line(spilled > 3 && lost == 0, &format!("what lay on and in them is on the floor, no more and no less ({} stacks)", spilled));
-    c.line(slowest < 120.0, &format!("and no frame takes long over it: {:.1} ms", slowest));
+    c.time(slowest < 120.0, &format!("and no frame takes long over it: {:.1} ms", slowest));
     // away and back
     let at = match list.first() {
         Some(l) => *l,
@@ -596,6 +596,10 @@ fn public(c: &mut Check) {
                     let (u, v) = if c.along_i { (a, f) } else { (f, a) };
                     c.door && u > c.lo - 6.0 && u < c.hi + 6.0 && v > c.t0 - 13.0 && v < c.t1 + 13.0 && m[2] < c.z1 + 6.0 && m[2] > c.z0
                 };
+                // (a churchyard's low wall stands on the ground)
+                if s.civic == worldgen::civic::CHURCH && m[2] < s.base + 30.0 && f < s.front_b && (a - s.shift).abs() > s.w * 0.5 {
+                    continue;
+                }
                 // (and a ladder is held by the roof)
                 if size > 18.0 || h.cuts.iter().any(|c| frame(c)) || h.ladders.iter().any(|l| (l.a - a).abs() < 30.0 && (l.f - f).abs() < 30.0) {
                     continue;
@@ -627,7 +631,7 @@ fn public(c: &mut Check) {
     c.line(looked >= 4 && by_hand >= 3 && wrong == 0, &format!("a hatchet breaks a piece out of {} public buildings of {} in as many blows as the rules say", by_hand - wrong, looked));
     c.line(shut == 0 && stuck == 0, &format!("and their walls can all be broken: {} would not, {} pieces stuck", shut, stuck));
     c.line(hanging == 0, &format!("nothing hangs before the holes: {} triangles", hanging));
-    c.line(slowest < 150.0, &format!("no frame takes long over it: {:.1} ms", slowest));
+    c.time(slowest < 150.0, &format!("no frame takes long over it: {:.1} ms", slowest));
 }
 
 pub fn run(c: &mut Check) {

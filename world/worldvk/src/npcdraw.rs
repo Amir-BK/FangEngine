@@ -4,19 +4,18 @@
 
 use fang::batch::Batch;
 use fang::camera::Camera;
-use fang::color::Color;
 use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
 use worldlib::game::Game;
 use worldlib::npcshow::NpcShow;
+use worldlib::survive_held::MuzzleFlash;
 
 use crate::figures::Figures;
+use crate::ink::{SOFT, WHITE};
 use crate::screen;
 
 const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const YELLOW: Color = Color { r: 240, g: 220, b: 130 };
 
 pub struct NpcDraw {
     show: NpcShow,
@@ -29,8 +28,8 @@ impl NpcDraw {
         NpcDraw { show: NpcShow::new(), batch: Batch::new(), verts: Vec::new() }
     }
 
-    // Once a frame, where the other figures are drawn.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
+    // Once a frame, where the other figures are drawn. `soft`: shotdraw.rs draws the flashes of their shots.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, figures: &mut Figures, scratch: &mut Vec<Vec3>, soft: bool) {
         let npcs = match &game.survival {
             Some(s) if s.npcs.on => &s.npcs,
             _ => {
@@ -51,6 +50,7 @@ impl NpcDraw {
             figures.player(gpu, &f.ch, &model, scratch);
         }
         self.batch = Batch::new();
+        self.show.soft = soft;
         self.show.weapons(game.ox, game.oy, &mut self.batch);
         if self.batch.triangle_count() > 0 {
             self.verts.clear();
@@ -59,6 +59,11 @@ impl NpcDraw {
                 gpu.draw_dynamic(&self.verts);
             }
         }
+    }
+
+    // The flashes of their shots, as of the last draw.
+    pub fn flashes(&self) -> Vec<MuzzleFlash> {
+        self.show.flashes()
     }
 
     // What they say, and for who watches what they are.
@@ -80,7 +85,7 @@ impl NpcDraw {
             if d < 0.3 {
                 continue;
             }
-            let wide = gpu.hud_label_width(small, &text) as f32;
+            let wide = gpu.hud_words_width(small, &text) as f32;
             let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * wide;
             let mut y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (small as f32);
             // (who would be written over another is written above it)
@@ -97,7 +102,7 @@ impl NpcDraw {
             }
             if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
                 taken.push((x, y, wide));
-                gpu.hud_label(x as i32, y as i32, small, if watching { YELLOW } else { WHITE }, 0.9, &text);
+                gpu.hud_words(x as i32, y as i32, small, if watching { WHITE } else { SOFT }, 0.9, &text);
             }
         }
     }

@@ -93,6 +93,7 @@ pub struct Npc {
     pub step_t: f64, // seconds until its next footstep is heard
     pub dead: bool,
     pub down: f64, // seconds since
+    pub burn: f64, // seconds it still burns (survive_fire.rs)
     pub killer: u32, // who did it: PLAYER, another's number, or 0
     pub hurt_by: (u32, f64), // who hurt it last, and when (age)
     // ---- the head
@@ -142,6 +143,7 @@ impl Npc {
             step_t: 0.0,
             dead: true,
             down: 0.0,
+            burn: 0.0,
             killer: 0,
             hurt_by: (0, 0.0),
             eyes: Eyes::new(),
@@ -464,11 +466,13 @@ impl Survival {
         self.fight.rounds.clear();
         self.loot.bodies.clear();
         self.events.clear();
+        self.fight.sent.clear();
     }
 
     // The arena's step, STEP seconds: NPCs and their rounds, without a player, zombies or anything to look at.
     pub fn npcs_alone(&mut self, world: &mut World) {
         self.events.clear();
+        self.fight.sent.clear();
         for n in self.foes.noises.iter() {
             self.npcs.heard.push(Heard { x: n.x, y: n.y, z: n.z, radius: n.radius });
         }

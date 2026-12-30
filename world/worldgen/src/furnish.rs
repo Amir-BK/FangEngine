@@ -1873,6 +1873,8 @@ fn kitchen(st: &Storey, plan: &HousePlan, room: &mut Room) {
     picture(st, plan, room, None);
 }
 
+const LONG_BATH: f64 = 11000.0; // square units
+
 fn bathroom(st: &Storey, plan: &HousePlan, room: &mut Room) {
     if against_wall(st, plan, room, TOILET, 17.0, 24.0, 25.0, LIKE_FAR, 16.0).is_none() {
         against_wall(st, plan, room, TOILET, 15.0, 21.0, 24.0, LIKE_FAR, 8.0);
@@ -2117,17 +2119,44 @@ pub fn furnish(plan: &HousePlan, width: f64, depth: f64, seed: u32) -> Vec<Piece
 
 // The same for room r of storey k alone, added to `out`: a room a frame is what a game can spare (a house takes several milliseconds).
 pub fn furnish_room(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
-    furnish_round(plan, width, depth, seed, k, r, &Vec::new(), out);
+    furnish_round(plan, width, depth, seed, k, r, &Vec::new(), false, out);
 }
 
-// The same with places that nothing may stand in: ways through the room that its doors do not tell of.
-pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, ways: &Vec<Rect>, out: &mut Vec<Piece>) {
+// Between two doors of a room that face each other the straight way stays free: nobody walks round a table to the door before him.
+fn facing(st: &Storey, plan: &HousePlan, room: &mut Room) {
+    let list = &st.geo.holes;
+    for i in 0..list.len() {
+        for j in i + 1..list.len() {
+            let (p, q) = (&list[i], &list[j]);
+            let (lo, hi) = (p.lo.max(q.lo), p.hi.min(q.hi));
+            if !p.door || !q.door || p.along_x != q.along_x || hi - lo < 2.0 * BODY {
+                continue;
+            }
+            let (from, to) = if p.t1 < q.t0 { (p.t1, q.t0) } else { (q.t1, p.t0) };
+            let mid = (lo + hi) * 0.5;
+            let way = |a: f64, e: f64| if p.along_x { rect(mid - BODY, a, mid + BODY, e) } else { rect(a, mid - BODY, e, mid + BODY) };
+            let all = way(from + 1.0, to - 1.0);
+            if to - from < 30.0 || st.geo.walls.iter().any(|w| w.r.hits(&all)) {
+                continue;
+            }
+            let c = way((from + to) * 0.5, (from + to) * 0.5);
+            if room_at(&st.cells, plan, st.w, st.d, (c.x0 + c.x1) * 0.5, (c.y0 + c.y1) * 0.5) == room.index as i32 {
+                room.keep.push(all);
+            }
+        }
+    }
+}
+
+// The same with places that nothing may stand in: ways through the room that its doors do not tell of. `linen`: a long bathroom also has a cupboard and
+// a shelf (those of the deep blocks of a large town would stand bare).
+pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, ways: &Vec<Rect>, linen: bool, out: &mut Vec<Piece>) {
     let house = house_colour(seed);
     let st = Storey { geo: floor_geo(plan, width, depth, k), cells: cell_rooms(plan, k), w: width, d: depth };
     let mut room = new_room(&st, plan, k, r, seed, house);
     for n in 0..ways.len() {
         room.keep.push(ways[n]);
     }
+    facing(&st, plan, &mut room);
     if room.kind == ROOM_BEDROOM {
         bedroom(&st, plan, &mut room);
     } else if room.kind == ROOM_LIVING {
@@ -2136,6 +2165,10 @@ pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usi
         kitchen(&st, plan, &mut room);
     } else if room.kind == ROOM_BATHROOM {
         bathroom(&st, plan, &mut room);
+        if linen && room.area > LONG_BATH {
+            against_wall(&st, plan, &mut room, DRESSER, 34.0, 15.0, 25.0, LIKE_CORNER, 20.0);
+            against_wall(&st, plan, &mut room, BOOKSHELF, 30.0, 12.0, 44.0, LIKE_CORNER, 20.0);
+        }
     } else if room.kind == ROOM_HALL {
         hall(&st, plan, &mut room);
     }

@@ -18,3 +18,17 @@ float wd_gust(vec2 at) {
     float c = sin(k * (691.0 * at.x + 353.0 * at.y) + 1.3 * b);
     return clamp(0.5 + 0.26 * a + 0.17 * b + 0.09 * c, 0.0, 1.0);
 }
+
+// A wave of light and bending that runs over a meadow, 0 to 1. `turn` is the way it runs in eighths of a circle, `waves` how many of it go into 4096
+// units, `gone` how far it has run by itself, in radians. It is never one wave turned to the wind: `at` is up to 4096 units long, so the
+// least turn would swing the wave about a far corner of the world, and all the grass would change its shade at once. The eight ways are fixed and whole
+// in 4096 units, and a turn of the wind only fades from one to the next.
+float wd_way(vec2 at, float way, float waves, float gone) {
+    vec2 whole = floor(vec2(cos(way * 0.78539816), sin(way * 0.78539816)) * waves + 0.5);
+    return 0.5 + 0.5 * sin((6.2831853 / 4096.0) * dot(whole, at) - gone);
+}
+
+float wd_wave(vec2 at, float turn, float waves, float gone) {
+    float way = floor(turn);
+    return mix(wd_way(at, way, waves, gone), wd_way(at, way + 1.0, waves, gone), smoothstep(0.0, 1.0, turn - way));
+}

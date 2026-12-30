@@ -330,12 +330,12 @@ pub fn run(c: &mut Check) {
                     }
                     g.ch.place(x, y, 0.0);
                     g.ch.z = feet;
-                    for m in 0..96 {
-                        let (turn, tilt, aim) = (m % 16, (m / 16) % 3, m / 48);
+                    for m in 0..128 {
+                        let (turn, tilt, aim) = (m % 16, (m / 16) % 4, m / 64);
                         let mut boom = Boom::new(PI * (turn as f32) / 8.0);
                         boom.shoulder = true;
                         boom.zoom = aim as f32;
-                        boom.look(0.0, [LEVEL_TILT, 0.3, -0.35][tilt]);
+                        boom.look(0.0, [LEVEL_TILT, 0.3, -0.35, -1.1][tilt]);
                         let v = boom.update(&g.world, &g.ch, 0.0, aim == 1, 1.0 / 60.0, true, &mut obs);
                         let h = &g.world.slots[i].open[k];
                         let (ca, cf) = to_local(&spec, v.x, v.y);
@@ -388,8 +388,7 @@ pub fn run(c: &mut Check) {
             println!("      {}: camera in a {} {} times", if side == 0 { "indoors" } else { "outside" }, WHAT[w], bad[side][w]);
         }
     }
-    c.line(houses > 3 && looks[0] > 10000 && looks[1] > 10000, "there are houses to look round in");
-    c.line(bad[0].iter().sum::<u32>() == 0, "indoors the camera is never in a wall, a door or a piece of furniture");
-    c.line(bad[1].iter().sum::<u32>() == 0, "nor beside a house");
+    c.line(houses > 3 && looks[0] > 10000 && bad[0].iter().sum::<u32>() == 0, "indoors the camera is never in a wall, a door or a piece of furniture");
+    c.line(looks[1] > 10000 && bad[1].iter().sum::<u32>() == 0, "nor beside a house");
     c.line(lost[0] as u64 * 1000 < looks[0] as u64 * 5 && lost[1] as u64 * 1000 < looks[1] as u64 * 5, "and it does not go up to the figure's head where the way back is free");
 }

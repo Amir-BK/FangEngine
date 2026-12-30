@@ -36,6 +36,7 @@ use crate::wreck::{made_of, PieceHit};
 
 const KNOWS: f64 = 700.0; // units: things and bodies farther off it does not know of,
 const LIT: f64 = 9000.0; // in a round guns with a light over them (royaledraw.rs), and
+const UPGRADE_LIT: f64 = 3000.0; // nearby upgrades for bots that only have a weak gun or low ammo
 const HOUSES: f64 = 1500.0; // houses farther off than this,
 const FROM_HOME: f64 = 2400.0; // and a builder goes no farther from home, unless it is hungry or thirsty and has nothing left (houses do not fill up again)
 const ON_THE_WAY: f64 = 1.5; // what it is on its way to it still knows of so many times as far off: the way out of a door may lead away from it at first
@@ -688,13 +689,19 @@ impl Survival {
         let knows = |what: u8, id: u32, d: f64, most: f64| d <= most * if goal == (what, id) { ON_THE_WAY } else { 1.0 };
         let offer = |what: u8, id: u32, at: [f64; 3], worth: f64, of: Of| Offer { spot: Spot { what: what, id: id, at: at, worth: worth, side: 0 }, of: of };
         let mut may: Vec<Offer> = Vec::new();
-        // (in a round of battle royale a light stands over every gun, which who has none goes by)
+        // (in a round of battle royale a light stands over every gun, which who has none goes by; with a weak gun or low ammo it also spots nearby upgrades)
         let lights = self.mode.round && !n.bag.list.iter().any(|e| gun_of(e.item).is_some());
+        let wants_upgrade = self.mode.round && !lights && n.bag.list.iter().filter_map(|e| gun_of(e.item)).all(|w| {
+            let d = weapon::def(w);
+            w == weapon::PISTOL || w == weapon::SAWN_OFF || w == weapon::REVOLVER || n.bag.count(d.ammo) < d.magazine as u32
+        });
         // ---- things on the ground, and in the house it is in
         for g in self.loot.ground.iter() {
             let d = flat(here, g.x, g.y);
-            let lit = lights && gun_of(g.stack.item).is_some();
-            if !knows(THING, g.id, d, if lit { LIT } else { KNOWS }) || far(g.x, g.y) {
+            let is_gun = gun_of(g.stack.item).is_some();
+            let lit = lights && is_gun;
+            let most = if lit { LIT } else if wants_upgrade && is_gun { UPGRADE_LIT } else { KNOWS };
+            if !knows(THING, g.id, d, most) || far(g.x, g.y) {
                 continue;
             }
             // (who stays in takes only what is in with it; and a garment with things in it is left: they would be lost)

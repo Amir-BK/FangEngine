@@ -5,8 +5,10 @@
 use fang::batch::Batch;
 use fang::math::atan2;
 use worldgen::civic::LODGE;
+use worldgen::hash::Seed;
 use worldgen::isleroads::IsleRoads;
 use worldgen::outposts::Site;
+use worldgen::roads::{town_at, OMT_F};
 use worldgen::places::{Places, FERRY, FERRY_ISLE, FISHERS, PARK, PORT, TOWER, TOWER_FOOT, TOWER_YARD};
 
 use crate::chunk::{surf, LIFT_N};
@@ -57,6 +59,20 @@ pub fn named(net: &IsleRoads) -> Vec<Named> {
         add("Ski lodge", "lodge", l.px, l.py, (l.px + l.fx * 700.0, l.py + l.fy * 700.0), -l.fx, -l.fy);
     }
     out
+}
+
+// The middle of the large town (worldgen::roads::with_large) nearest to a point.
+pub fn city_near(seed: &Seed, x: f64, y: f64) -> Option<(f64, f64)> {
+    let far = |p: &(f64, f64)| (p.0 - x) * (p.0 - x) + (p.1 - y) * (p.1 - y);
+    let mut best: Option<(f64, f64)> = None;
+    for k in 0..(seed.larges as usize).min(seed.large.len()) {
+        let t = town_at(seed, seed.large[k].0 as i32, seed.large[k].1 as i32);
+        let p = ((t.cx as f64) * OMT_F, (t.cy as f64) * OMT_F);
+        if best.map_or(true, |b| far(&p) < far(&b)) {
+            best = Some(p);
+        }
+    }
+    best
 }
 
 // One chunk's share of a place: where its geometry goes, and what stops and carries there. A maker adds only what belongs to this chunk: a thing to the

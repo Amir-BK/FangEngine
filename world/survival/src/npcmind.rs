@@ -250,6 +250,7 @@ impl Script {
     fn pick(&mut self, v: &View) -> Option<usize> {
         let mut best: Option<usize> = None;
         let mut most = 0.0;
+        let armed_human = (v.gunfire > 1.5 || v.zone.on) && v.known.iter().any(|o| o.what == PERSON && o.sure >= 1.0 && o.age <= 0.0 && self.is_foe(o) && o.holds == GUN && o.distance < 1200.0);
         for k in 0..KNOWN {
             let o = v.known[k];
             // (rid of him, but not before it has looked round)
@@ -262,7 +263,11 @@ impl Script {
                 if o.age > 0.0 || o.distance > ZOMBIE_NEAR * if (ZOMBIE, o.id) == self.foe { 1.2 } else { 1.0 } || self.leaves(&o) {
                     continue;
                 }
-                4.0 * (1.0 - o.distance / 420.0)
+                let mut z_s = 4.0 * (1.0 - o.distance / 420.0);
+                if armed_human && o.distance > 160.0 {
+                    z_s *= 0.35;
+                }
+                z_s
             } else {
                 2.0 / (0.3 + o.distance / 1000.0) * if o.age <= 0.0 { 1.5 } else { 1.0 / (1.0 + 0.3 * o.age) } * if o.aims { 1.4 } else { 1.0 }
             };
@@ -320,6 +325,24 @@ impl Script {
         n
     }
 
+    fn human_foes(&self, v: &View) -> usize {
+        let mut n = 0;
+        for o in v.known.iter() {
+            if o.what == PERSON && self.is_foe(o) && o.age < 6.0 && o.sure >= 1.0 {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    fn siege_risk(&self, v: &View) -> bool {
+        v.gunfire > 1.5 && v.me.indoors && v.arm.shot < 12.0 && v.arm.weapon != weapon::CROSSBOW && self.skill.caution > 0.35
+    }
+
+    fn gun_strong(&self, v: &View) -> bool {
+        v.arm.has_gun && v.arm.weapon != weapon::PISTOL && v.arm.weapon != weapon::SAWN_OFF && v.arm.weapon != weapon::REVOLVER && v.arm.spare >= v.arm.magazine / 2
+    }
+
     // The best place of a kind that is offered.
     fn place(&self, v: &View, what: u8) -> Option<usize> {
         for k in 0..PLACES {
@@ -337,7 +360,8 @@ impl Script {
     // ---- what mood it is in -------------------------------------------------------------------------------------------------------------
 
     fn decide(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
-        let fighter = self.role == Role::Fighter;
+        let arena_fighter = self.role == Role::Fighter && !v.zone.on;
+        let royale_fighter = self.role == Role::Fighter && v.zone.on;
         if let Some(k) = foe {
             let o = v.known[k];
             let seen = o.age <= 0.0;
@@ -345,13 +369,25 @@ impl Script {
             let in_it = self.mood == Mood::Fight || self.mood == Mood::Hide || self.mood == Mood::Peek || self.mood == Mood::Search;
             let need = (1.1 - self.skill.courage as f32 - self.heart - if in_it { IN_IT } else { 0.0 }).max(NO_HOPE);
             let weak = v.me.health < self.skill.flee as f32 && (o.what == PERSON || self.zombies(v) > 1);
-            let run = !fighter && (weak || (o.what == PERSON && self.odds(v, o.distance) < need) || (o.what == ZOMBIE && self.zombies(v) >= HORDE));
+            let kite_zombies = if v.gunfire > 1.5 && self.skill.caution > 0.35 { 3 } else { HORDE };
+            let run = if arena_fighter {
+                false
+            } else if royale_fighter {
+                if o.what == ZOMBIE {
+                    self.zombies(v) >= kite_zombies || (v.gunfire > 1.5 && self.skill.caution > 0.35 && self.zombies(v) >= 2 && (!v.arm.has_blade || v.me.health < 55.0 || v.me.stamina < 25.0)) || weak
+                } else {
+                    v.zone.radius > 1500.0 && ((v.me.health < self.skill.flee as f32 && (v.me.bandages > 0 || self.odds(v, o.distance) < 0.7)) || (self.human_foes(v) >= 2 && self.odds(v, o.distance) < need))
+                }
+            } else {
+                weak || (o.what == PERSON && self.odds(v, o.distance) < need) || (o.what == ZOMBIE && self.zombies(v) >= kite_zombies)
+            };
             if self.mood == Mood::Flee {
                 // once it runs it runs, unless it is caught or the odds are others now (and not only because it has not seen him for so long)
                 let knows = o.age < RID_OF || self.back >= LOOKS_BACK;
                 let caught = o.what == PERSON && v.me.winded && o.distance < CAUGHT && seen;
                 let blocked = o.what == ZOMBIE && o.distance < IN_THE_WAY && (v.me.winded || self.t > 0.8 && o.bearing.abs() < 1.2);
-                if self.t > 6.0 && !run && knows || caught || blocked {
+                let after = if royale_fighter && o.what == PERSON { 4.0 } else { 6.0 };
+                if self.t > after && !run && knows || caught || blocked {
                     self.fled = 0;
                     self.corner = if caught { STANDS } else if blocked { CUTS_DOWN } else { 0.0 };
                     self.to(Mood::Fight);
@@ -359,7 +395,8 @@ impl Script {
                 return;
             }
             let stands = in_it && self.corner > 0.0 && o.distance < GETS_OFF || v.me.winded && o.distance < if in_it { GETS_OFF } else { 90.0 };
-            if run && (self.place(v, AWAY).is_some() || o.what == ZOMBIE) && !stands {
+            let way_out = self.place(v, AWAY).is_some() || o.what == ZOMBIE || (v.zone.on && v.zone.outside && self.place(v, ZONE).is_some());
+            if run && way_out && !stands {
                 self.fled = if o.what == PERSON && self.nature != Nature::Hostile { o.id } else { 0 };
                 self.to(Mood::Flee);
                 self.says(c, FLEES, 8.0);
@@ -440,9 +477,12 @@ impl Script {
 
     // Under fire, hurt or with an empty gun, and something to stand behind.
     fn wants_cover(&mut self, v: &View) -> bool {
+        if v.zone.on && v.zone.outside {
+            return false;
+        }
         let pressed = v.struck < 1.5 || v.passed < 1.0;
         let empty = v.arm.gun && (v.arm.loaded == 0 || v.arm.reload > 0.0);
-        let hurt = v.me.health < self.skill.heal as f32 && v.me.bandages > 0;
+        let hurt = (v.me.health < self.skill.heal as f32 || v.me.bleeding > 0) && v.me.bandages > 0;
         if !(pressed || empty || hurt) {
             return false;
         }
@@ -579,13 +619,18 @@ impl Script {
         if c.ahead != 0.0 || c.aside != 0.0 {
             self.face(v, v.way.bearing, 0.4, c);
             // quietly past zombies that have not noticed it; and nobody dawdles outside of the circle, or far behind the leader
-            let hurry = p.what == ZONE && (v.zone.outside || p.side != 0) || p.what == LEADER && p.distance > 450.0;
-            c.sprint = hurry && v.me.stamina > 25.0;
+            let evade = p.what == AWAY && self.siege_risk(v);
+            let hurry = evade || p.what == ZONE && (v.zone.outside || p.side != 0) || p.what == LEADER && p.distance > 450.0;
+            c.sprint = hurry && v.me.stamina > 20.0;
             if !hurry && self.skill.caution > 0.3 {
+                let z_far = if v.gunfire > 1.5 { 550.0 } else { 420.0 };
                 for o in v.known.iter() {
-                    if o.what == ZOMBIE && o.age <= 0.0 && o.distance < 420.0 && o.towards < 25.0 {
+                    if o.what == ZOMBIE && o.age <= 0.0 && o.distance < z_far && o.towards < 25.0 {
                         c.sneak = true;
                     }
+                }
+                if v.zone.on && !v.zone.outside && v.zone.radius < 3500.0 && v.zone.radius > 600.0 && self.skill.caution > 0.45 && p.what == POST && v.noises[0].age < 6.0 {
+                    c.sneak = true;
                 }
             }
         }
@@ -598,9 +643,10 @@ impl Script {
         let mut best: Option<usize> = None;
         let mut most = -1.0e9;
         let lead = if from.is_none() { self.place(v, LEADER).map(|k| v.places[k]) } else { None };
+        let evade = from.is_none() && self.siege_risk(v);
         for k in 0..PLACES {
             let p = v.places[k];
-            if p.what == NOWHERE || p.what == COVER || (p.what == AWAY && from.is_none()) || self.gave_up(p.what, p.id) {
+            if p.what == NOWHERE || p.what == COVER || (p.what == AWAY && from.is_none() && !evade) || self.gave_up(p.what, p.id) {
                 continue;
             }
             let mut less = 0.0;
@@ -615,8 +661,20 @@ impl Script {
                 less = if finds { 0.0 } else if p.what == AWAY { 4.0 } else { 2.0 };
             }
             // (a noise: whoever looks for a fight goes to see, the others would rather not)
-            if p.what == LAST_SEEN && !(self.nature == Nature::Hostile || self.role == Role::Fighter) {
-                continue;
+            if p.what == LAST_SEEN {
+                if !(self.nature == Nature::Hostile || self.role == Role::Fighter) {
+                    continue;
+                }
+                if v.zone.on {
+                    if !v.arm.has_gun || v.me.health < self.skill.heal as f32 || v.me.bleeding > 0 || (v.zone.next_outside && v.zone.next_left < 35.0) || evade {
+                        continue;
+                    }
+                    if !self.gun_strong(v) && v.zone.radius > 10000.0 && self.skill.caution > 0.35 {
+                        less += 0.35;
+                    } else if v.zone.radius < 3500.0 && self.skill.caution > 0.55 {
+                        less += 0.25;
+                    }
+                }
             }
             // one near its leader minds its own business, but only near there: else it would turn back half way, again and again
             if p.what == LEADER && p.distance < BEHIND && self.plan.0 != LEADER {
@@ -828,19 +886,24 @@ impl Script {
         }
         let best = (Script::best_range(v) * (1.3 - 0.6 * self.skill.press as f32)).min(if v.air.flying { 1.0e6 } else { 0.7 * weapon::flight(v.arm.weapon) as f32 });
         let loading = v.arm.reload > 0.0 || v.arm.loaded == 0;
+        let edge_in = v.zone.on && !v.zone.outside && v.zone.shrinks > 0.0 && v.zone.distance > v.zone.radius * 0.85;
+        let move_to = |want: f32| {
+            let w = wrap(want);
+            if edge_in && wrap(w - v.zone.bearing).abs() > 1.6 { v.zone.bearing } else { w }
+        };
         if o.distance > best * 1.35 && !loading {
             // nearer, those who know how from the side
             let turn = if self.round != 0.0 { self.round * 0.8 } else { 0.25 * self.strafe };
-            self.walks(v, wrap(o.bearing + turn), c);
+            self.walks(v, move_to(o.bearing + turn), c);
         } else if o.distance < best * 0.4 || (loading && o.distance < 700.0) {
-            self.walks(v, wrap(o.bearing + PI - 0.5 * self.strafe), c);
+            self.walks(v, move_to(o.bearing + PI - 0.5 * self.strafe), c);
         } else if o.distance < 760.0 {
             // near enough that standing still is worse than the shaking of a step
             if self.strafe_t <= 0.0 {
                 self.strafe = -self.strafe;
                 self.strafe_t = self.between(0.5, 1.7);
             }
-            self.walks(v, wrap(o.bearing + self.strafe * PI * 0.5), c);
+            self.walks(v, move_to(o.bearing + self.strafe * PI * 0.5), c);
         } else {
             c.sneak = self.skill.caution > 0.4;
         }
@@ -868,7 +931,11 @@ impl Script {
     // A zombie or two are for the blade, which nobody hears; more are for the gun.
     fn fights_zombie(&mut self, v: &View, o: &Contact, c: &mut Controls) {
         let many = self.zombies(v);
-        let gun = v.arm.has_gun && (many >= 3 || !v.arm.has_blade || v.me.stamina < 20.0 || v.me.health < 45.0);
+        let gun = if v.gunfire > 1.5 && self.skill.caution > 0.35 && v.arm.weapon != weapon::CROSSBOW {
+            v.arm.has_gun && (many >= 5 || !v.arm.has_blade && (many >= 2 || v.me.health < 65.0) || v.me.health < 35.0 || v.me.winded)
+        } else {
+            v.arm.has_gun && (many >= 3 || !v.arm.has_blade || v.me.stamina < 20.0 || v.me.health < 45.0)
+        };
         let behind = wrap(o.bearing + PI);
         if gun {
             c.hand = Hand::Gun;
@@ -902,6 +969,10 @@ impl Script {
     }
 
     fn hides(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        if v.zone.on && v.zone.outside {
+            self.to(Mood::Fight);
+            return;
+        }
         let k = match self.place(v, COVER) {
             Some(k) => k,
             None => {
@@ -947,7 +1018,7 @@ impl Script {
                 c.reload = false; // (enough for now)
                 self.hide_for = self.hide_for.min(self.t + 0.5);
             }
-        } else if v.me.bandages > 0 && v.me.health < self.skill.heal as f32 {
+        } else if v.me.bandages > 0 && (v.me.bleeding > 0 || v.me.health < self.skill.heal as f32) {
             c.hand = Hand::Bandage;
             self.hide_for = self.t + 0.4;
         }
@@ -959,6 +1030,10 @@ impl Script {
 
     // Out to the side until it sees the other, or has been out long enough.
     fn peeks(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        if v.zone.on && v.zone.outside {
+            self.to(Mood::Fight);
+            return;
+        }
         let o = match foe {
             Some(k) => v.known[k],
             None => return,
@@ -980,23 +1055,36 @@ impl Script {
 
     // The foe is out of sight: a moment with the gun on where it was, then after it, the bold straight on and the clever from the side.
     fn searches(&mut self, v: &View, c: &mut Controls) {
+        if v.zone.on && v.zone.outside {
+            if let Some(z) = self.place(v, ZONE) {
+                self.goes(v, z, c);
+                self.face(v, v.way.bearing, 0.8, c);
+                c.sprint = v.me.stamina > 20.0;
+                return;
+            }
+        }
         let mut o = Contact::none();
         for k in 0..KNOWN {
             if (v.known[k].what, v.known[k].id) == self.foe {
                 o = v.known[k];
             }
         }
+        let evade = self.siege_risk(v);
+        if evade && o.age > 2.0 {
+            self.to(Mood::Day);
+            return;
+        }
         if v.arm.gun && v.arm.loaded * 2 < v.arm.magazine && v.arm.spare > 0 && v.arm.reload <= 0.0 {
             c.reload = true;
         }
-        if v.me.bandages > 0 && v.me.health < self.skill.heal as f32 && o.age > 2.5 {
+        if v.me.bandages > 0 && (v.me.bleeding > 0 || v.me.health < self.skill.heal as f32) && o.age > 2.0 && !evade {
             c.hand = Hand::Bandage;
             c.goal = STAY;
             c.sneak = true;
             self.face(v, o.bearing, 0.6, c);
             return;
         }
-        let waits = 0.6 + 4.0 * self.skill.caution as f32 * (1.0 - 0.7 * self.skill.press as f32);
+        let waits = if evade { 0.0 } else { 0.6 + 4.0 * self.skill.caution as f32 * (1.0 - 0.7 * self.skill.press as f32) };
         let k = self.place(v, LAST_SEEN);
         if self.t < waits || k.is_none() {
             c.goal = STAY;
@@ -1055,10 +1143,12 @@ impl Script {
             }
         }
         let mut goes = from + PI;
-        match self.place(v, AWAY) {
+        let to_zone = if v.zone.on && v.zone.outside { self.place(v, ZONE) } else { None };
+        match to_zone.or_else(|| self.place(v, AWAY)) {
             Some(k) => {
+                let want = v.places[k].what;
                 self.goes(v, k, c);
-                if v.way.on && v.way.what == AWAY && !v.way.there {
+                if v.way.on && v.way.what == want && !v.way.there {
                     goes = v.way.bearing;
                 }
             }

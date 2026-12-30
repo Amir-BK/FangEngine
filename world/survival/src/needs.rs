@@ -281,9 +281,12 @@ impl Needs {
             return Consumed::Nothing;
         }
         if what.kind == Kind::Food || what.kind == Kind::Drink {
-            if (what.food > 0.0 && self.food < MAX) || (what.water > 0.0 && self.water < MAX) {
+            if (what.food > 0.0 && self.food < MAX) || (what.water > 0.0 && self.water < MAX) || (what.heal > 0.0 && self.health < MAX) {
                 self.food = (self.food + what.food).max(0.0).min(MAX);
                 self.water = (self.water + what.water).max(0.0).min(MAX);
+                if what.heal > 0.0 {
+                    self.health = (self.health + what.heal).min(MAX);
+                }
                 return if what.kind == Kind::Drink { Consumed::Drank } else { Consumed::Ate };
             }
         } else if what.kind == Kind::Heal {

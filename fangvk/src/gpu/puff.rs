@@ -12,27 +12,47 @@ use crate::sys::*;
 
 pub const MOST_PUFFS: usize = 2000; // a frame
 pub(super) const VEIL: f32 = 0.12; // in a frame with puffs, what the alpha is short of 1 tells of their cover up to here, and of a glow beyond
-const BURNS: f32 = 0.45; // how strongly a flame glows
+const BURNS: f32 = 0.54; // how strongly a flame glows
 
 pub struct PuffBuffer {
     pub buf: [u64; FRAMES],
     pub mem: [u64; FRAMES],
     ptr: [*mut u8; FRAMES],
     pub used: usize,    // records written this frame
+    pub veils: bool,    // some of them dust, smoke or flames: the passes after the scene read VEIL then
     sorted: Vec<Puff>,  // the ones in view of a draw
 }
 
 impl PuffBuffer {
     pub fn off() -> PuffBuffer {
-        PuffBuffer { buf: [0; FRAMES], mem: [0; FRAMES], ptr: [std::ptr::null_mut(); FRAMES], used: 0, sorted: Vec::new() }
+        PuffBuffer { buf: [0; FRAMES], mem: [0; FRAMES], ptr: [std::ptr::null_mut(); FRAMES], used: 0, veils: false, sorted: Vec::new() }
+    }
+}
+
+// What a run of puffs has in common: its blend constant.
+const SMOKE: u8 = 0;
+const FLAME: u8 = 1;
+const BREATH: u8 = 2; // so thin that it says nothing to the passes after the scene: the whole picture would change a little with every breath
+
+fn kind(p: &Puff) -> u8 {
+    if p.wide < 0.0 {
+        FLAME
+    } else if p.own[1] < 0.0 {
+        BREATH
+    } else {
+        SMOKE
     }
 }
 
 // The middle of a puff and how far it reaches from there.
 fn ball(p: &Puff) -> (Vec3, f32) {
     if p.wide < 0.0 {
-        let high = p.own[0];
-        (Vec3::new(p.at[0], p.at[1] + 0.5 * high, p.at[2]), (-p.wide * 1.5).max(0.7 * high))
+        if p.own[2] > 0.5 {
+            (Vec3::new(p.at[0], p.at[1], p.at[2]), -p.wide)
+        } else {
+            let high = p.own[0];
+            (Vec3::new(p.at[0], p.at[1] + 0.5 * high, p.at[2]), (-p.wide * 1.65).max(0.90 * high))
+        }
     } else {
         (Vec3::new(p.at[0], p.at[1], p.at[2]), p.wide * 1.5)
     }
@@ -68,7 +88,19 @@ impl Gpu {
             return false;
         }
         let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
-        puffs.sort_by_key(|p| u32::MAX - (ball(p).0 - eye).length_sq().to_bits());
+        let has_smoke = puffs.iter().any(|p| p.wide >= 0.0);
+        let has_flame = puffs.iter().any(|p| p.wide < 0.0);
+        if has_smoke && has_flame {
+            // Quantized 0.75 m depth bands when both kinds are present to reduce interleaved blend-constant draw splits.
+            puffs.sort_by_key(|p| {
+                let b = ball(p).0 - eye;
+                let band = (b.length_sq().sqrt() * 4.0) as u32;
+                let kind = if p.wide < 0.0 { 1u32 } else { 0u32 };
+                (u32::MAX - band, kind)
+            });
+        } else {
+            puffs.sort_by_key(|p| u32::MAX - (ball(p).0 - eye).length_sq().to_bits());
+        }
         let mut seen = std::mem::take(&mut self.puffs.sorted);
         seen.clear();
         for p in puffs.iter() {
@@ -101,12 +133,13 @@ impl Gpu {
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let mut a = 0;
         while a < count {
-            let flame = seen[skip + a].wide < 0.0;
+            let one = kind(&seen[skip + a]);
             let mut b = a + 1;
-            while b < count && (seen[skip + b].wide < 0.0) == flame {
+            while b < count && kind(&seen[skip + b]) == one {
                 b += 1;
             }
-            let covers: f32 = 1.0 - VEIL - if flame { BURNS * (1.0 - VEIL) } else { 0.0 };
+            let covers: f32 = if one == BREATH { 1.0 } else { 1.0 - VEIL - if one == FLAME { BURNS * (1.0 - VEIL) } else { 0.0 } };
+            self.puffs.veils = self.puffs.veils || one != BREATH;
             let constants: [f32; 4] = [covers, covers, covers, covers];
             let bufs: [u64; 1] = [self.puffs.buf[slot]];
             let offs: [u64; 1] = [((first + a) * PUFF_BYTES) as u64];

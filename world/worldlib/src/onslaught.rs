@@ -18,7 +18,9 @@
 // jog; a zombie in reach of the character plays four phases of the idle clip while its instance matrix leans it in and out
 // (a lunge); a dying one is a phase of the sprint clip (limbs flung out) and tips over backwards through its matrix.
 // The richer look has its own poses instead (zombie_pose.rs: limping gaits, reaching, blows, standing about), more of them, and in
-// the survival game the zombies near the player have bones of their own, in buckets like the ragdolls'.
+// the survival game the zombies near the player have bones of their own, in buckets like the ragdolls'. It also has many bodies in place of
+// one: DEAD_FIGURES finished figures (people.rs), so its shared buckets are a pose of a figure at a level of detail, far too many for a
+// renderer to keep them all skinned (posecache.rs).
 
 use fang::anim::{Clip, Pose, Skeleton};
 use fang::color::Color;
@@ -36,6 +38,7 @@ use crate::ragdoll::Doll;
 use crate::rigdata;
 use crate::world::World;
 use crate::zombie_pose::{self, Anim, Rig, Slot};
+use survival::rush;
 
 pub const WALKER: usize = 0;
 pub const RUNNER: usize = 1;
@@ -76,6 +79,10 @@ const STAGGER_GAP: f32 = 0.5;
 const SPAWN_MIN: f32 = 900.0;
 const SPAWN_MAX: f32 = 1300.0;
 const RECYCLE_DIST: f32 = 1900.0; // a zombie left this far behind is moved to the spawn ring
+const HOSTED_MIN: f32 = 800.0; // of a hosted run: where the player does not see them come up, if there is such a place
+const HOSTED_MAX: f32 = 1350.0;
+const HOSTED_RECYCLE: f32 = 2100.0;
+const WAVE_WIDE: f32 = 0.45; // radians to each side of the way a wave comes from
 const MAX_SPAWNS_PER_TICK: usize = 8;
 const GHOST_CAP: usize = 256;
 const TRACER_CAP: usize = 32;
@@ -105,8 +112,10 @@ pub const POSES: usize = zombie_pose::SHARED_POSES; // the more of the two (buck
 pub const LODS: usize = 2;
 pub const DOLLS: usize = 72; // bodies with bones of their own at once: all that may lie, and a few that will get up again
 pub const SLOTS: usize = DOLLS + zombie_pose::OWN_MAX;
-// Buckets: lod * poses() + pose, from shared() on a doll's slot, then the near zombies'. This is the most there are.
-pub const BUCKETS: usize = POSES * LODS + SLOTS;
+// Buckets: mesh * poses() + pose, from shared_buckets() on a doll's slot, then the near zombies'. A mesh is a level of detail, with the
+// richer look figure * LODS + level. This is the most there are.
+pub const BUCKETS: usize = POSES * people::DEAD_FIGURES * LODS + SLOTS;
+pub const LOD_DIST: f32 = 5.0; // renderer units (15 m): the games that draw on the GPU use the far mesh beyond it
 
 pub const STATE_RUNNING: u8 = 0;
 pub const STATE_OVERRUN: u8 = 1;
@@ -134,7 +143,30 @@ struct Zombie {
     wading: bool,
     stuck: f32,
     side: f32,
+    beat: f32, // hosted: seconds it still stands beating on what is in its way,
+    balk: f32, // and seconds it goes round instead, since that does not break
     id: u32,
+}
+
+// A zombie of a hosted run that strikes what is in its way (rush.rs asks the world what that is).
+#[derive(Clone, Copy)]
+pub struct Beat {
+    pub id: u32,
+    pub kind: u8,
+    pub at: [f64; 3], // its chest
+    pub way: (f64, f64),
+    pub radius: f64,
+}
+
+// One of them as a round, a blast or a fire meets it.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub index: usize,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub radius: f64,
+    pub scale: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -179,6 +211,8 @@ pub struct Figure {
     pub id: u32,     // whose it is: the dressed look keeps to it
     pub own: u8,     // 0, or 1 + the slot of the near zombie whose own bones it is (set_own); else it is drawn as `pose`
     pub doll: u8,    // 0, or 1 + the slot of the ragdoll it is: then (x, y, z) is that one's place, and yaw, lean and pose say nothing
+    pub dress: u8,   // people::DRESS_*: the richer look's figure may be that of a service
+    pub taken: u8,   // people::LOOK_*: what somebody has taken off this body
 }
 
 // The pose of a walking (or, `jog`, running) figure `phase` (0..1) through its cycle.
@@ -227,8 +261,16 @@ pub struct Onslaught {
     pub horde_cap: usize, // most zombies alive at once
     pub stress: usize,    // FANG_HORDE: a run starts with this many alive and holds the count (0 = the director's curve)
     pub lod_dist: f32,    // renderer units: figures nearer than this use the detailed mesh
+    pub force_far: bool,  // for a picture (skyscene.rs "dead"): every figure uses the far mesh
     // the run
     pub on: bool,
+    // A run that rush.rs hosts: it shoots, hurts the player, counts levels and breaks walls itself, and is told here of what happens.
+    pub hosted: bool,
+    pub bite: f64,          // the hardest blow at the player in this step, 0: none,
+    pub bite_from: [f64; 3], // and whose
+    pub beats: Vec<Beat>,
+    pub fell: Vec<(f64, f64, f64, u8)>, // who died in this step, and the kind
+    pub side: Option<f32>, // newcomers come from about this way (a wave), else from all round
     pub state: u8,
     pub time: f32,
     pub hp: f32,
@@ -260,8 +302,7 @@ pub struct Onslaught {
     skel: Skeleton,
     clips: Vec<Clip>,
     meshes: Vec<SkinMesh>,
-    planar: bool, // the near ones are the planar test zombie
-    dressed: Vec<SoftMesh>, // the richer look: the dressed crowd at both levels of detail (people.rs); empty: the clay ones
+    dressed: Vec<SoftMesh>, // the richer look: the figures at both levels of detail (people.rs), figure * LODS + level; empty: the clay ones
     posed: Vec<PosedMesh>, // software drawing: one per bucket, skinned when the bucket is used
     scratch: Pose,
     tmp: Pose,
@@ -269,7 +310,7 @@ pub struct Onslaught {
     arm_axes: [Vec3; 2],
     bones: Vec<Mat4>,
     doll_bones: Vec<Vec<Mat4>>, // of the ragdolls, by slot,
-    doll_lod: Vec<usize>,       // the level of detail each is drawn at,
+    doll_mesh: Vec<usize>,      // the mesh each is drawn with (as in a shared bucket's number),
     doll_stamp: Vec<u32>,       // and a number that changes whenever either does
     pub upm: f32,    // game units per model metre
     pub height: f32, // the figure's height, model metres
@@ -278,6 +319,7 @@ pub struct Onslaught {
     // this frame's draw list
     pub instances: Vec<Instance>,
     pub bucket_start: Vec<u32>,
+    fill: Vec<u32>, // lay_out's working space: where the next instance of each bucket goes
     stage: Vec<Instance>,
     figures: Vec<Figure>, // what this frame's list is laid out from
     pub drawn: i32,
@@ -499,7 +541,14 @@ impl Onslaught {
             horde_cap: 400,
             stress: 0,
             lod_dist: 3.0,
+            force_far: false,
             on: false,
+            hosted: false,
+            bite: 0.0,
+            bite_from: [0.0; 3],
+            beats: Vec::new(),
+            fell: Vec::new(),
+            side: None,
             state: STATE_RUNNING,
             time: 0.0,
             hp: PLAYER_HP,
@@ -530,7 +579,6 @@ impl Onslaught {
             skel: skel,
             clips: clips,
             meshes: meshes,
-            planar: false,
             dressed: Vec::new(),
             posed: posed,
             scratch: scratch,
@@ -539,7 +587,7 @@ impl Onslaught {
             arm_axes: arm_axes,
             bones: Vec::new(),
             doll_bones: doll_bones,
-            doll_lod: vec![0; SLOTS],
+            doll_mesh: vec![0; SLOTS],
             doll_stamp: vec![0; SLOTS],
             upm: upm,
             height: height,
@@ -547,6 +595,7 @@ impl Onslaught {
             nat_jog: rigdata::CLIP_SPEED[rigdata::CLIP_JOG] * upm,
             instances: Vec::new(),
             bucket_start: bucket_start,
+            fill: vec![0; BUCKETS],
             stage: Vec::new(),
             figures: Vec::new(),
             drawn: 0,
@@ -566,33 +615,47 @@ impl Onslaught {
         clampf(speed / (natural * scale), 0.3, 2.6) / self.clips[clip].duration()
     }
 
-    // The planar test zombie for the near ones; to be called before set_rich.
-    pub fn set_planar(&mut self, on: bool) {
-        self.planar = on;
-    }
-
-    // The dressed crowd on or off (the richer look). It changes what is drawn, never what happens.
+    // The dressed dead on or off (the richer look). It changes what is drawn, never what happens.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed.clear();
         if on {
-            self.dressed.push(if self.planar { people::planar_zombie(&self.skel) } else { people::crowd(&self.skel, false, self.height) });
-            self.dressed.push(people::crowd(&self.skel, true, self.height));
+            for figure in 0..people::DEAD_FIGURES {
+                for lod in 0..LODS {
+                    self.dressed.push(people::dead(&self.skel, figure, lod));
+                }
+            }
         }
     }
 
-    // The dressed body at a level of detail; None with the richer look off.
-    pub fn dressed(&self, lod: usize) -> Option<&SoftMesh> {
-        if lod < self.dressed.len() {
-            Some(&self.dressed[lod])
+    // The dressed body that bucket `b` is drawn with; None with the richer look off.
+    pub fn bucket_dressed(&self, b: usize) -> Option<&SoftMesh> {
+        let mesh = self.bucket_mesh(b);
+        if mesh < self.dressed.len() {
+            Some(&self.dressed[mesh])
         } else {
             None
         }
     }
 
-    // Triangles of the detailed body and of the low-detail one.
+    // The most indices any figure has near, and any has far: what a renderer's pose regions must hold.
+    pub fn dressed_sizes(&self) -> (usize, usize) {
+        let mut most = (0, 0);
+        for i in 0..self.dressed.len() {
+            let n = self.dressed[i].indices.len();
+            if i % LODS == 0 {
+                most.0 = n.max(most.0);
+            } else {
+                most.1 = n.max(most.1);
+            }
+        }
+        most
+    }
+
+    // Triangles of the detailed body and of the low-detail one (of the richer look's figures the largest).
     pub fn triangle_counts(&self) -> (usize, usize) {
-        if self.dressed.len() == LODS {
-            return (self.dressed[0].triangle_count(), self.dressed[1].triangle_count());
+        if self.rich() {
+            let most = self.dressed_sizes();
+            return (most.0 / 3, most.1 / 3);
         }
         (self.meshes[0].triangle_count(), self.meshes[1].triangle_count())
     }
@@ -664,9 +727,9 @@ impl Onslaught {
         }
     }
 
-    // The shared poses of the look that is on, and the buckets: the shared ones by level of detail, then those with bones of their
-    // own (without the richer look only ragdolls have them). What a renderer reserves room for.
-    fn poses(&self) -> usize {
+    // The shared poses of the look that is on, and the buckets: the shared ones by mesh, then those with bones of their own (without the
+    // richer look only ragdolls have them). What a renderer draws from.
+    pub fn poses(&self) -> usize {
         if self.rich() {
             POSES
         } else {
@@ -674,43 +737,52 @@ impl Onslaught {
         }
     }
 
-    fn shared(&self) -> usize {
-        self.poses() * LODS
+    pub fn shared_buckets(&self) -> usize {
+        self.poses() * if self.rich() { people::DEAD_FIGURES * LODS } else { LODS }
     }
 
     pub fn buckets(&self) -> usize {
-        self.shared() + if self.rich() { SLOTS } else { DOLLS }
+        self.shared_buckets() + if self.rich() { SLOTS } else { DOLLS }
     }
 
     // The bones of what bucket `b` holds: a shared pose, or one ragdoll.
     pub fn bucket_bones(&mut self, b: usize, out: &mut Vec<Mat4>) {
-        if b < self.shared() {
-            self.pose_bones(b % self.poses(), out);
+        if b < self.shared_buckets() {
+            self.pose_bones(self.bucket_pose(b), out);
             return;
         }
         out.clear();
-        let own = &self.doll_bones[b - self.shared()];
+        let own = &self.doll_bones[b - self.shared_buckets()];
         for i in 0..own.len() {
             out.push(own[i]);
         }
     }
 
-    // The level of detail of a bucket.
-    pub fn bucket_lod(&self, b: usize) -> usize {
-        if b < self.shared() {
+    // The mesh a bucket is drawn with (figure * LODS + level of detail; without the richer look the level), its level of detail, and of a
+    // shared bucket the pose.
+    pub fn bucket_mesh(&self, b: usize) -> usize {
+        if b < self.shared_buckets() {
             b / self.poses()
         } else {
-            self.doll_lod[b - self.shared()]
+            self.doll_mesh[b - self.shared_buckets()]
         }
+    }
+
+    pub fn bucket_lod(&self, b: usize) -> usize {
+        self.bucket_mesh(b) % LODS
+    }
+
+    pub fn bucket_pose(&self, b: usize) -> usize {
+        b % self.poses()
     }
 
     // A number that is another one whenever what the bucket holds has changed (never 0): a renderer that keeps the skinned mesh of a
     // bucket keeps it until then.
     pub fn bucket_stamp(&self, b: usize) -> u32 {
-        if b < self.shared() {
+        if b < self.shared_buckets() {
             1
         } else {
-            self.doll_stamp[b - self.shared()]
+            self.doll_stamp[b - self.shared_buckets()]
         }
     }
 
@@ -748,6 +820,9 @@ impl Onslaught {
     // Ends the run and removes every zombie.
     pub fn stop(&mut self) {
         self.on = false;
+        self.hosted = false;
+        self.beats.clear();
+        self.fell.clear();
         self.zs.clear();
         self.ghosts.clear();
         self.tracers.clear();
@@ -826,7 +901,7 @@ impl Onslaught {
             vx: 0.0,
             vy: 0.0,
             yaw: atan2(-dx, -dy),
-            hp: KIND_HP[kind],
+            hp: if self.hosted { KIND_HP[kind] * rush::tougher(self.time as f64) as f32 } else { KIND_HP[kind] },
             kind: kind as u8,
             variant: (self.rng.next_u32() & 3) as u8,
             speed_mul: self.rng.range(0.87, 1.13),
@@ -841,6 +916,8 @@ impl Onslaught {
             wading: false,
             stuck: 0.0,
             side: if self.next_id & 1 == 0 { 1.0 } else { -1.0 },
+            beat: 0.0,
+            balk: 0.0,
             id: self.next_id,
         };
         self.next_id = self.next_id.wrapping_add(1);
@@ -863,6 +940,10 @@ impl Onslaught {
 
     // A zombie on the spawn ring around the character (a few tries to find land).
     fn spawn_on_ring(&mut self, world: &World, cx: f64, cy: f64) {
+        if self.hosted {
+            let _ = self.spawn_unseen(world, cx, cy);
+            return;
+        }
         for _t in 0..4 {
             let d = (self.rng.range(SPAWN_MIN, SPAWN_MAX)) as f64;
             let a = self.rng.next_f32() * TWO_PI;
@@ -906,7 +987,12 @@ impl Onslaught {
     // The spawn director.
     fn direct(&mut self, world: &World, cx: f64, cy: f64, dt: f32) {
         let cap = self.horde_cap;
-        let (want_f, slope) = curve(self.time);
+        let (want_f, slope) = if self.hosted {
+            let t = self.time as f64;
+            (rush::crowd(t) as f32, (rush::crowd(t + 1.0) - rush::crowd(t)) as f32 + 2.0)
+        } else {
+            curve(self.time)
+        };
         let mut want = want_f as usize;
         let mut rate = (3.0 * slope).max(1.0);
         if self.stress > 0 {
@@ -939,7 +1025,8 @@ impl Onslaught {
         while i < self.zs.len() {
             let dx = (self.zs[i].x - cx) as f32;
             let dy = (self.zs[i].y - cy) as f32;
-            if dx * dx + dy * dy > RECYCLE_DIST * RECYCLE_DIST {
+            let far = if self.hosted { HOSTED_RECYCLE } else { RECYCLE_DIST };
+            if dx * dx + dy * dy > far * far {
                 self.remove(i);
             } else {
                 i += 1;
@@ -1037,6 +1124,10 @@ impl Onslaught {
                     z.windup -= dt;
                     if z.windup <= 0.0 {
                         damage += KIND_DAMAGE[kind];
+                        if self.hosted && rush::HARM[kind] > self.bite {
+                            self.bite = rush::HARM[kind];
+                            self.bite_from = [z.x, z.y, z.z];
+                        }
                         z.windup += 1.0 / KIND_RATE[kind];
                     }
                 }
@@ -1045,16 +1136,28 @@ impl Onslaught {
             }
             z.stagger = (z.stagger - dt).max(0.0);
             z.stagger_gap = (z.stagger_gap - dt).max(0.0);
-            let mut sp = KIND_SPEED[kind] * z.speed_mul;
+            let mut sp = if self.hosted { rush::PACE[kind] as f32 } else { KIND_SPEED[kind] } * z.speed_mul;
             if z.wading {
                 sp *= WADE_FACTOR;
             }
-            if in_reach || z.stagger > 0.0 {
+            if in_reach || z.stagger > 0.0 || z.beat > 0.0 {
                 sp = 0.0;
+            }
+            if self.hosted {
+                z.balk = (z.balk - dt).max(0.0);
+                if z.beat > 0.0 {
+                    z.beat -= dt;
+                    z.attack_phase += dt / rush::BEATS_EVERY as f32;
+                    z.attack_phase -= z.attack_phase.floor();
+                    if z.beat <= 0.0 {
+                        z.beat = 0.0;
+                        z.stuck = rush::BEATS_AFTER; // (and again at once, if it is still in the way)
+                    }
+                }
             }
             let mut fx = -sin(z.yaw);
             let mut fy = -cos(z.yaw);
-            if z.stuck > 0.2 && !in_reach && z.stagger <= 0.0 {
+            if z.stuck > 0.2 && !in_reach && z.stagger <= 0.0 && (!self.hosted || z.balk > 0.0) {
                 // steer around blocking obstacles smoothly
                 let sx = -fy * z.side;
                 let sy = fx * z.side;
@@ -1094,6 +1197,10 @@ impl Onslaught {
             } else {
                 z.stuck = 0.0;
             }
+            if self.hosted && blocked && z.stuck >= rush::BEATS_AFTER && z.balk <= 0.0 && z.beat <= 0.0 && dist > 1.0 {
+                let at = [z.x, z.y, z.z + (CHEST * KIND_SCALE[kind]) as f64 * 0.8];
+                self.beats.push(Beat { id: z.id, kind: z.kind, at: at, way: ((dxc / dist) as f64, (dyc / dist) as f64), radius: KIND_RADIUS[kind] as f64 });
+            }
             // stand on the ground (wading waist deep in water, as the character does); easing steps up kerbs
             if let Some(g) = ground_at(world, z.x, z.y) {
                 z.wading = g.0 < world.water(z.x, z.y) - 2.0;
@@ -1128,7 +1235,7 @@ impl Onslaught {
         }
         self.grid_dirty = true;
         self.slid = slid;
-        if damage > 0.0 && self.stress == 0 && !self.safe {
+        if damage > 0.0 && self.stress == 0 && !self.safe && !self.hosted {
             self.hp -= damage;
             if self.hp <= 0.0 {
                 self.hp = 0.0;
@@ -1416,6 +1523,10 @@ impl Onslaught {
         }
         self.remove(i);
         self.kills += 1;
+        if self.hosted {
+            self.fell.push((z.x, z.y, z.z, z.kind));
+            return;
+        }
         self.xp += KIND_XP[z.kind as usize];
         loop {
             let need = xp_needed(self.level);
@@ -1454,6 +1565,173 @@ impl Onslaught {
         }
     }
 
+    // ---- a run that rush.rs hosts ------------------------------------------------------------------------------------
+
+    pub fn start_hosted(&mut self, world: &World, cx: f64, cy: f64, seed: u32) {
+        self.start(world, cx, cy);
+        self.hosted = true;
+        self.side = None;
+        self.rng = Rng::new(seed | 1);
+    }
+
+    // One step of it: they come, walk, bite and beat; what of that concerns others is left in `bite` and `beats`. `fell` is emptied by the host,
+    // after what it does itself has killed some too.
+    pub fn step_hosted(&mut self, world: &World, dt_in: f32, cx: f64, cy: f64, cz: f64) {
+        let dt = dt_in.min(MAX_DT);
+        self.bite = 0.0;
+        self.beats.clear();
+        self.time += dt;
+        self.direct(world, cx, cy, dt);
+        self.move_zombies(world, cx, cy, cz, dt);
+        self.age(dt);
+    }
+
+    // One more, at a place the player does not see, else at the farthest that was tried.
+    fn spawn_unseen(&mut self, world: &World, cx: f64, cy: f64) -> bool {
+        let mut best: Option<(f64, f64, f64)> = None;
+        for _t in 0..6 {
+            let d = self.rng.range(HOSTED_MIN, HOSTED_MAX) as f64;
+            let a = match self.side {
+                Some(w) => w + self.rng.range(-WAVE_WIDE, WAVE_WIDE),
+                None => self.rng.next_f32() * TWO_PI,
+            };
+            let x = cx + (cos(a) as f64) * d;
+            let y = cy + (sin(a) as f64) * d;
+            let g = match ground_at(world, x, y) {
+                Some(g) if g.0 >= world.water(x, y) => g.1,
+                _ => continue,
+            };
+            let from = match ground_at(world, cx, cy) {
+                Some(f) => f.1 + 60.0,
+                None => continue,
+            };
+            if world.sight_blocked([cx, cy, from], [x, y, g + CHEST as f64], &mut self.obs_scratch).is_some() {
+                return self.spawn_at(world, x, y, cx, cy);
+            }
+            if best.map_or(true, |b| d > b.0) {
+                best = Some((d, x, y));
+            }
+        }
+        match best {
+            Some((_d, x, y)) => self.spawn_at(world, x, y, cx, cy),
+            None => false,
+        }
+    }
+
+    // `many` at once from the way `side`, `brutes` of them brutes.
+    pub fn send_wave(&mut self, world: &World, cx: f64, cy: f64, side: f32, many: usize, brutes: usize) {
+        self.side = Some(side);
+        for k in 0..many {
+            if self.zs.len() >= self.horde_cap {
+                break;
+            }
+            if self.spawn_unseen(world, cx, cy) && k < brutes {
+                let last = self.zs.len() - 1;
+                self.zs[last].kind = BRUTE as u8;
+                self.zs[last].hp = KIND_HP[BRUTE] * rush::tougher(self.time as f64) as f32;
+            }
+        }
+        self.side = None;
+    }
+
+    // What a beat came to: it broke something of it (then it stands and strikes), or that does not break (then it goes round).
+    pub fn beaten(&mut self, id: u32, hit: bool) {
+        for z in self.zs.iter_mut() {
+            if z.id == id {
+                if hit {
+                    z.beat = rush::BEATS_EVERY as f32;
+                    z.attack_phase = 0.0;
+                } else {
+                    z.balk = 1.5;
+                }
+                return;
+            }
+        }
+    }
+
+    // All who stand within `far` of (x, y).
+    pub fn marks(&self, x: f64, y: f64, far: f64, out: &mut Vec<Mark>) {
+        out.clear();
+        for i in 0..self.zs.len() {
+            let z = &self.zs[i];
+            let k = z.kind as usize;
+            if (z.x - x) * (z.x - x) + (z.y - y) * (z.y - y) < far * far {
+                out.push(Mark { index: i, x: z.x, y: z.y, z: z.z, radius: KIND_RADIUS[k] as f64, scale: KIND_SCALE[k] as f64 });
+            }
+        }
+    }
+
+    // Takes `harm` from zombie i and pushes it along (px, py). It stays in the list until `reap`, so that the indices of a step hold.
+    pub fn hurt(&mut self, i: usize, harm: f64, push: (f64, f64)) {
+        if i >= self.zs.len() {
+            return;
+        }
+        let z = &mut self.zs[i];
+        z.hp -= harm as f32;
+        let brute = z.kind as usize == BRUTE;
+        let k = if brute { 0.3 } else { 1.0 };
+        z.vx += (push.0 * k) as f32;
+        z.vy += (push.1 * k) as f32;
+        if z.stagger_gap <= 0.0 && !brute && (push.0 != 0.0 || push.1 != 0.0) {
+            z.stagger = STAGGER;
+            z.stagger_gap = STAGGER_GAP;
+            z.beat = 0.0;
+        }
+    }
+
+    // Those who have nothing left fall over.
+    pub fn reap(&mut self) {
+        let mut i = self.zs.len();
+        while i > 0 {
+            i -= 1;
+            if self.zs[i].hp <= 0.0 {
+                self.kill(i);
+            }
+        }
+    }
+
+    // The chest of the nearest one within `range` that is seen from (cx, cy, cz).
+    pub fn target(&mut self, world: &World, cx: f64, cy: f64, cz: f64, range: f64) -> Option<[f64; 3]> {
+        if self.grid_dirty || self.grid_cx != cx || self.grid_cy != cy {
+            self.rebuild_grid(cx, cy);
+        }
+        let (_d, i) = self.nearest_seen(world, cx, cy, cz, range as f32)?;
+        let z = &self.zs[i];
+        Some([z.x, z.y, z.z + (CHEST * KIND_SCALE[z.kind as usize]) as f64])
+    }
+
+    // Where between `from` and `to` of (cx, cy) most of them stand within `wide`: the feet of the one in the middle, and how many.
+    pub fn thickest(&mut self, cx: f64, cy: f64, from: f64, to: f64, wide: f64) -> Option<([f64; 3], usize)> {
+        if self.grid_dirty || self.grid_cx != cx || self.grid_cy != cy {
+            self.rebuild_grid(cx, cy);
+        }
+        let mut best: Option<([f64; 3], usize)> = None;
+        let steps = (self.zs.len() / 48).max(1); // (a sample is enough of many)
+        let reach = (wide / CELL).ceil() as i32;
+        let mut i = 0;
+        while i < self.zs.len() {
+            let z = self.zs[i];
+            let cell = self.cell_of[i];
+            i += steps;
+            let d = ((z.x - cx) * (z.x - cx) + (z.y - cy) * (z.y - cy)).sqrt();
+            if d < from || d > to || cell == NO_CELL {
+                continue;
+            }
+            let (gx, gy) = ((cell as usize % GRID) as i32, (cell as usize / GRID) as i32);
+            let mut n = 0;
+            for y in (gy - reach).max(0)..(gy + reach + 1).min(GRID as i32) {
+                for x in (gx - reach).max(0)..(gx + reach + 1).min(GRID as i32) {
+                    let c = y as usize * GRID + x as usize;
+                    n += (self.cell_start[c + 1] - self.cell_start[c]) as usize;
+                }
+            }
+            if best.map_or(true, |b| n > b.1) {
+                best = Some(([z.x, z.y, z.z], n));
+            }
+        }
+        best
+    }
+
     // ---- the draw list ------------------------------------------------------------------------------------------------
 
     // Builds this frame's instances: every figure inside the view and the fog (`fog_end` is the distance past which
@@ -1470,20 +1748,20 @@ impl Onslaught {
             let mut pose = walk_pose(z.kind as usize == RUNNER, z.phase);
             let mut lean = 0.0f32;
             if self.rich() {
-                let attack = if z.engaged { z.attack_phase } else { -1.0 };
+                let attack = if z.engaged || z.beat > 0.0 { z.attack_phase } else { -1.0 };
                 pose = zombie_pose::shared_index(&self.crowd_anim(&z, attack), z.id) as u16;
-            } else if z.engaged {
+            } else if z.engaged || z.beat > 0.0 {
                 pose = attack_pose(z.attack_phase);
                 lean = attack_lean(z.attack_phase);
             } else if z.stagger > 0.0 {
                 lean = -0.4 * z.stagger / STAGGER;
             }
-            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0, own: 0 });
+            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0, own: 0, dress: people::DRESS_ANY, taken: 0 });
         }
         for g in 0..self.ghosts.len() {
             let h = self.ghosts[g];
             let pose = if self.rich() { h.pose - (POSE_DEATH as u16) + (zombie_pose::SHARED_DEATH as u16) } else { h.pose };
-            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: pose, id: h.id, doll: 0, own: 0 });
+            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: pose, id: h.id, doll: 0, own: 0, dress: people::DRESS_ANY, taken: 0 });
         }
         self.lay_out(ox, oy, cull, fog_end);
     }
@@ -1497,6 +1775,7 @@ impl Onslaught {
         a.urge = 1.0;
         a.alert = 1.0;
         a.run = z.kind as usize == RUNNER;
+        a.brute = z.kind as usize == BRUTE;
         a.clock = self.time + (z.id % 977) as f32 * 0.1;
         if attack >= 0.0 {
             a.moving = 0.0;
@@ -1552,6 +1831,7 @@ impl Onslaught {
             self.place(ox, oy, cull, fog_end, &f);
         }
         // sort by bucket (a counting sort, so equal buckets keep their order)
+        let buckets = self.buckets();
         for b in 0..(BUCKETS + 1) {
             self.bucket_start[b] = 0;
         }
@@ -1559,7 +1839,7 @@ impl Onslaught {
         for i in 0..m {
             self.bucket_start[(self.stage[i].bucket as usize) + 1] += 1;
         }
-        for b in 0..BUCKETS {
+        for b in 0..buckets {
             if self.bucket_start[b + 1] > 0 {
                 self.poses_used += 1;
             }
@@ -1569,15 +1849,22 @@ impl Onslaught {
         for _i in 0..m {
             self.instances.push(Instance { model: Mat4::IDENTITY, tint: Color::WHITE, bucket: 0, look: [0, 0, 0, 0] });
         }
-        // fill each bucket from its start, using the cell_pos scratch (BUCKETS is far smaller than the grid)
-        for b in 0..BUCKETS {
-            self.cell_pos[b] = self.bucket_start[b];
+        // fill each bucket from its start
+        for b in 0..buckets {
+            self.fill[b] = self.bucket_start[b];
         }
         for i in 0..m {
             let inst = self.stage[i];
             let b = inst.bucket as usize;
-            self.instances[self.cell_pos[b] as usize] = inst;
-            self.cell_pos[b] += 1;
+            self.instances[self.fill[b] as usize] = inst;
+            self.fill[b] += 1;
+        }
+    }
+
+    fn slot_wears(&mut self, slot: usize, mesh: usize) {
+        if self.doll_mesh[slot] != mesh {
+            self.doll_mesh[slot] = mesh;
+            self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
         }
     }
 
@@ -1592,39 +1879,31 @@ impl Onslaught {
         }
         self.drawn += 1;
         let d = pos - cull.camera_position();
-        let lod = if d.dot(d) < self.lod_dist * self.lod_dist { 0 } else { 1 };
+        let lod = if !self.force_far && d.dot(d) < self.lod_dist * self.lod_dist { 0 } else { 1 };
+        let mut mesh = lod;
         let mut look = [0u8; 4];
         let mut build = (1.0, 1.0);
         if !self.dressed.is_empty() {
-            // the richer look: who this was, and a build of their own (drawing only: nothing collides with it)
+            // the richer look: who this was, which figure and in what colours, and a build of their own (drawing only: nothing collides with it)
             let (bytes, wide, tall) = people::zombie_look(f.id, kind == BRUTE, kind == RUNNER);
-            look = bytes;
-            if self.planar {
-                // its tears and sleeves are cut into the mesh: nothing bared by colour, no parts
-                look[2] &= 0x87;
-                look[3] = 0;
-            }
+            let figure = people::dead_figure(f.id, kind == BRUTE, kind == RUNNER, f.dress);
+            look = people::bared(people::dead_look(bytes, figure), f.taken);
+            mesh = figure * LODS + lod;
             build = (wide, tall);
         }
         let mut model = body_matrix(pos, f.yaw, f.lean, scale, build);
-        let mut bucket = lod * self.poses() + f.pose as usize;
+        let mut bucket = mesh * self.poses() + f.pose as usize;
         if f.own > 0 && (f.own as usize) <= zombie_pose::OWN_MAX && !self.doll_bones[DOLLS + f.own as usize - 1].is_empty() {
             let slot = DOLLS + f.own as usize - 1;
-            bucket = self.shared() + slot;
-            if self.doll_lod[slot] != lod {
-                self.doll_lod[slot] = lod;
-                self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
-            }
+            bucket = self.shared_buckets() + slot;
+            self.slot_wears(slot, mesh);
         }
         if f.doll > 0 && (f.doll as usize) <= DOLLS {
             // a ragdoll's bones have its turn, size and build in them, in game units
             let slot = f.doll as usize - 1;
-            bucket = self.shared() + slot;
+            bucket = self.shared_buckets() + slot;
             model = Mat4::trs(pos, Quat::IDENTITY, 0.01);
-            if self.doll_lod[slot] != lod {
-                self.doll_lod[slot] = lod;
-                self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
-            }
+            self.slot_wears(slot, mesh);
         }
         let kt = KIND_TINT[kind];
         let vt = VARIANT_TINT[f.variant as usize & 3];
@@ -1640,13 +1919,13 @@ impl Onslaught {
         if !self.on && self.instances.is_empty() && self.tracers.is_empty() {
             return;
         }
-        for b in 0..BUCKETS {
+        for b in 0..self.buckets() {
             let (a, e) = self.bucket_range(b);
             if a == e {
                 continue;
             }
             let lod = self.bucket_lod(b);
-            let shared = self.shared();
+            let shared = self.shared_buckets();
             let poses = self.poses();
             if b < shared && self.dressed.is_empty() {
                 sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, b % poses, &mut self.bones);

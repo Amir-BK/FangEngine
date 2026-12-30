@@ -5,7 +5,7 @@
 // is the one of a garment that lies open (survive_bag.rs). Rules: survival::camp. Ours, not ZombieGame's.
 
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::MAT_WOOD;
+use crate::mats::{MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, TWO_PI};
 use survival::bag::{Entry, Stack, SHOWN};
@@ -20,7 +20,8 @@ use crate::character::BODY_RADIUS;
 use crate::collide::sight_enter;
 use crate::digest::Mix;
 use crate::obstacle::{Obstacle, KIND_CAMP};
-use crate::shapes::{prism, pt, quad_pts};
+use crate::shapes::prism;
+use crate::solids::{face, shell, Here};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_foes::wall_radius;
@@ -402,7 +403,7 @@ impl Survival {
         if self.rain > 0.0 {
             for k in 0..self.camp.stores.len() {
                 let (id, x, y, z) = (self.camp.stores[k].id, self.camp.stores[k].g.x, self.camp.stores[k].g.y, self.camp.stores[k].g.z);
-                if self.craft.prop(id).map_or(false, |p| p.kind == PROP_BARREL) && !world.indoors(x, y, z + 40.0) {
+                if self.craft.prop(id).map_or(false, |p| p.kind == PROP_BARREL) && !world.sheltered(x, y, z + 40.0) {
                     self.camp.stores[k].water = camp::rained(self.camp.stores[k].water, self.rain, s.dt);
                 }
             }
@@ -598,8 +599,7 @@ impl Survival {
     }
 }
 
-const STAVES: usize = 12;
-const OUTER: f64 = 11.0;
+const STAVES: usize = 18;
 const INNER: f64 = 9.8;
 
 // A crate or a barrel at (x, y) of the batch.
@@ -619,23 +619,58 @@ pub fn draw_prop(out: &mut Batch, kind: u8, x: f64, y: f64, z: f64, yaw: f32) {
         out.mat = MAT_PLAIN;
         return;
     }
-    // staves about a hollow, open at the top
-    let high = 33.0;
+    // a rain barrel: staves that bulge, tarred seams, four hoops, open at the top, a dipper on its rim
+    let h = Here::new(x, y, z, cos(yaw) as f64, sin(yaw) as f64);
+    let high: f64 = 33.0;
+    let line: [(f64, f64); 7] = [(0.0, 10.4), (5.0, 11.4), (11.0, 12.1), (16.5, 12.35), (22.0, 12.1), (28.0, 11.4), (high, 10.7)];
+    let at = |r: f64, t: f32, up: f64| h.at(r * cos(t) as f64, r * sin(t) as f64, up);
+    let seam = Color::rgb(58, 46, 36);
+    let shades = [1.0f32, 0.86, 1.08, 0.94, 0.8, 1.03, 0.9];
     for k in 0..STAVES {
-        let a0 = yaw + (k as f32) * TWO_PI / (STAVES as f32);
-        let a1 = yaw + ((k + 1) as f32) * TWO_PI / (STAVES as f32);
-        let (c0, s0, c1, s1) = (cos(a0) as f64, sin(a0) as f64, cos(a1) as f64, sin(a1) as f64);
-        let mid = pt(x, z + high * 0.5, y);
-        let far = pt(x + (c0 + c1) * 20.0, z + high * 0.5, y + (s0 + s1) * 20.0);
-        let col = if k % 2 == 0 { wood } else { pale };
-        let at = |r: f64, c: f64, s: f64, h: f64| pt(x + c * r, z + h, y + s * r);
-        quad_pts(out, at(OUTER, c0, s0, 0.0), at(OUTER, c1, s1, 0.0), at(OUTER, c1, s1, high), at(OUTER, c0, s0, high), mid, col);
-        quad_pts(out, at(INNER, c0, s0, 1.0), at(INNER, c1, s1, 1.0), at(INNER, c1, s1, high), at(INNER, c0, s0, high), far, dark);
-        quad_pts(out, at(INNER, c0, s0, high), at(INNER, c1, s1, high), at(OUTER, c1, s1, high), at(OUTER, c0, s0, high), mid, dark);
+        let one = TWO_PI / (STAVES as f32);
+        let (t0, t1, t2) = (one * k as f32, one * (k as f32 + 0.93), one * (k as f32 + 1.0));
+        let col = Color::rgb(124, 98, 70).scaled(shades[(k * 3) % 7]);
+        let top = high - [0.0, 0.35, 0.1, 0.5, 0.2][k % 5];
+        for i in 0..line.len() - 1 {
+            let ((h0, r0), (h1, r1)) = (line[i], line[i + 1]);
+            let h1 = h1.min(top);
+            let mid = h.at(0.0, 0.0, (h0 + h1) * 0.5);
+            face(out, [at(r0, t0, h0), at(r0, t1, h0), at(r1, t1, h1), at(r1, t0, h1)], mid, col);
+            face(out, [at(r0, t1, h0), at(r0, t2, h0), at(r1, t2, h1), at(r1, t1, h1)], mid, seam);
+        }
+        // its upper end, and inside down to the bottom
+        let mid = h.at(0.0, 0.0, 10.0);
+        face(out, [at(INNER + 0.1, t0, top), at(INNER + 0.1, t2, top), at(10.7, t2, top), at(10.7, t0, top)], mid, col.scaled(1.12));
+        let far = at(40.0, (t0 + t2) * 0.5, 15.0);
+        face(out, [at(INNER + 0.1, t0, 1.0), at(INNER + 0.1, t2, 1.0), at(INNER + 0.1, t2, top), at(INNER + 0.1, t0, top)], far, col.scaled(0.5));
     }
-    prism(out, x, y, z + 0.5, INNER, 1.0, STAVES, true, dark);
+    h.lathe(out, 0.0, 0.0, &[(INNER, 0.6), (INNER, 1.5)], STAVES, Color::rgb(66, 52, 40));
+    out.mat = MAT_ENAMEL;
+    let rust = Color::rgb(92, 78, 68);
+    for (i, up) in [2.2, 8.6, 23.0, 29.4].iter().enumerate() {
+        // the hoop lies on the staves: as wide as they are at its two edges
+        let wide = |a: f64| {
+            let mut r = line[0].1;
+            for j in 0..line.len() - 1 {
+                if a >= line[j].0 {
+                    r = line[j].1 + (line[j + 1].1 - line[j].1) * (a - line[j].0) / (line[j + 1].0 - line[j].0);
+                }
+            }
+            r
+        };
+        let ring = |a: f64, over: f64| h.ring(0.0, 0.0, a, wide(a) + over, wide(a) + over, STAVES * 2);
+        shell(out, &vec![ring(*up, -0.2), ring(*up, 0.28), ring(up + 1.9, 0.28), ring(up + 1.9, -0.2), ring(*up, -0.2)], false, false, rust.scaled([1.0f32, 0.88, 1.1, 0.94][i]));
+        // the rivets where its ends meet
+        let side = h.moved(0.0, 0.0, 0.0, 0.5 + 1.4 * i as f64);
+        for w in [-0.6, 0.6] {
+            let r = wide(up + 0.95) + 0.2;
+            side.block(out, r, r + 0.3, w - 0.22, w + 0.22, up + 0.73, up + 1.17, rust.scaled(0.7));
+        }
+    }
+    // the dipper: its cup outside, its handle over the rim
+    let cup = Color::rgb(142, 148, 140);
+    let d = h.moved(0.0, 0.0, 0.0, 1.05);
+    d.bar(out, &[[9.4, 0.0, 30.6], [10.2, 0.0, 33.6], [11.6, 0.0, 33.4], [13.0, 0.0, 27.0], [13.2, 0.0, 22.5]], 0.24, 5, cup.scaled(0.8));
+    d.lathe(out, 15.0, 0.0, &[(1.5, 18.6), (1.9, 19.0), (2.1, 22.4), (2.25, 22.5), (1.95, 22.3), (1.7, 19.4)], 12, cup);
     out.mat = MAT_PLAIN;
-    for h in [5.0, 25.0] {
-        prism(out, x, y, z + h, OUTER + 0.5, 2.2, STAVES, false, Color::rgb(92, 96, 102));
-    }
 }

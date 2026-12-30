@@ -1,15 +1,16 @@
 #!/bin/bash
-# Proves memory safety of Fang and every example with Rattle's Bazel rules and copies the verified
+# Proves memory safety of Fang, its libraries and every game and example with Rattle's Bazel rules and copies the verified
 # executables to build/<name>-proved.   Run inside WSL (as root):  bash tools/prove.sh [crate ...]
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
 #   PROOF_DIR    scratch workspace (default /root/fangproof-shared); all checkouts use it, one after another
-# With no arguments it proves everything; otherwise only the named binaries (and what they depend on).
+# With no arguments it proves everything but the check programs, which nobody plays; otherwise only the named binaries (and what they
+# depend on), a check program too: bash tools/prove.sh survivalcheck
 set -uo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof-shared}
 LIBS="worldgen gamerules_rs survival worldlib flightlib rollerlib pictureslib starlanelib"
-BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck manycheck carcheck bikecheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck eztreecheck survivalcheck npccheck editcheck rattlibcheck bricks roller pictures skyhop starlane gallery invaders jumper snake hear"
+BINS="asteroids demo world worldbench radiance flightview bricks roller pictures skyhop starlane gallery invaders jumper snake hear"
 [ $# -gt 0 ] && BINS="$*"
 
 # One proof at a time for this workspace, shared by all checkouts (a Bazel output base takes about 8 GB and a cold build, so there
@@ -55,6 +56,9 @@ rattle_library(
     visibility = ["//visibility:public"],
 )
 B
+# and fangecho
+mkdir -p fangecho && cp -r "$P/fangecho/src" fangecho/src
+sed 's/fangsynth/fangecho/' fangsynth/BUILD.bazel > fangecho/BUILD.bazel
 for lib in $LIBS; do
   D=""; case $lib in rollerlib|pictureslib|starlanelib) D=', "//rattlib"';; worldlib) D=', "//examples/worldgen", "//examples/flightlib", "//examples/survival"';; survival) D=', "//examples/gamerules_rs"';; esac
   K=""; [ $lib = worldlib ] && K="const_eval = True,"   # its constants hold structs with a &str, as in build-server.sh
@@ -69,10 +73,10 @@ rattle_library(
 )
 B
 done
-TARGETS="//fang //rattlib //fangsynth"
+TARGETS="//fang //rattlib //fangsynth //fangecho"
 for ex in $LIBS; do TARGETS="$TARGETS //examples/$ex"; done
 for ex in $BINS; do
-  D=""; case $ex in hear) D=", \"//rattlib\", \"//fangsynth\", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; rattlibcheck|bricks|skyhop|gallery|invaders|jumper|snake) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; pictures) D=", \"//rattlib\", \"//examples/pictureslib\"";; starlane) D=", \"//rattlib\", \"//examples/starlanelib\"";; walkcheck|manycheck|carcheck|bikecheck|housecheck|furnishcheck|towncheck|plantcheck|streetcheck|treecheck|eztreecheck|survivalcheck|npccheck|editcheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; world*) D=", \"//examples/worldgen\"";; esac
+  D=""; case $ex in echocheck) D=", \"//fangecho\"";; hear) D=", \"//rattlib\", \"//fangsynth\", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; rattlibcheck|bricks|skyhop|gallery|invaders|jumper|snake) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; pictures) D=", \"//rattlib\", \"//examples/pictureslib\"";; starlane) D=", \"//rattlib\", \"//examples/starlanelib\"";; walkcheck|manycheck|carcheck|bikecheck|housecheck|furnishcheck|towncheck|plantcheck|streetcheck|treecheck|eztreecheck|survivalcheck|npccheck|editcheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; world*) D=", \"//examples/worldgen\"";; esac
   mkdir -p "examples/$ex" && cp -r "$P/$(crate_dir $ex)/src" "examples/$ex/src"
   cat > "examples/$ex/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_binary")

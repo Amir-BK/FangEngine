@@ -12,12 +12,16 @@ use survival::item;
 // The barns (worldlib::barn) are laid out on lots of their sizes, and on every seed's island each one beside a farmhouse is held against
 // the world: level, on dry land, clear of roads, water and other lots, its door to be walked to from a road; and no farmhouse and no road
 // sign moves for them.
-// The ski lodge and the cable car of every island: skilift.rs. The bunker under its mountains: bunker.rs.
+// The church: church.rs lays it out on lots of every depth and walks it over, loft and belfry too; `kinds` gives the towns out with it
+// last: each town and each village of size 5 and more that has a lot it fits on has one, no hamlet has, and nothing moves for it.
+// The ski lodge and the cable car of every island: skilift.rs. The bunker under its mountains: bunker.rs. Its large towns: large.rs.
 mod bunker;
+mod church;
+mod large;
 mod places;
 mod skilift;
 
-use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, LODGE, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
+use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, CHURCH, CHURCH_DEEP, CHURCH_IN, CHURCH_SIZE, CHURCH_WIDE, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, LODGE, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
 use worldgen::roads::{HAMLET, OMT_F, TOWN, VILLAGE};
 use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
 use worldgen::hash::Seed;
@@ -42,8 +46,15 @@ use worldlib::townprops::{list_props, PROP_YARD};
 use worldlib::survive_loot::things_in;
 use worldlib::town::{openable_lots, organic_spec_of, HouseSpec};
 
-const PLANS: usize = 5 + SEEDS.len(); // density to kinds, and the farms of each seed
+const PLANS: usize = 6 + SEEDS.len(); // density to kinds, the church, and the farms of each seed
 const PARTS: usize = PLANS + SEEDS.len() + 3; // the plans; the lodge and the places of each seed; the towns of the grid; the organic ones; the country's sites
+
+// Houses with nothing broken in them.
+fn unharmed(worked: bool) -> Doors {
+    let mut doors = Doors::none();
+    doors.worked = worked;
+    doors
+}
 
 // What the far view draws of a site (outposts::pieces) must be in the site's own chunks, vertex for vertex, and be there at all.
 fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
@@ -181,7 +192,7 @@ fn holes(walk: &HouseWalk, plan: &HousePlan) -> String {
         outer += 1;
         let (start, scale) = if o.along_i { (s.shift - s.w * 0.5, s.w / plan.cw as f64) } else { (s.front_b - s.d, s.d / plan.ch as f64) };
         let (lo, hi) = (start + o.from * scale, start + o.to * scale);
-        let street = o.along_i && o.at > 0.0 && s.civic != FLATS && s.civic != BARN;
+        let street = o.along_i && o.at > 0.0 && !worldgen::civic::flats(s.civic) && s.civic != BARN;
         let up = s.level(k as i32) - s.base;
         let (low, top) = if !street { (up + 44.0, up + 82.0) } else if s.civic == SHOP { (40.0, 108.0) } else if s.civic == DINER { (44.0, 102.0) } else { (40.0, 100.0) };
         let found = walk.cuts.iter().any(|c| {
@@ -231,7 +242,7 @@ fn layouts(seed: &Seed) -> bool {
                     // the bales and posts, in the plan's places
                     walls.extend(barn::standing(&s).iter().map(|q| rect(q.a0 + w * 0.5, q.f0 + d * 0.5, q.a1 + w * 0.5, q.f1 + d * 0.5)));
                 }
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &unharmed(true));
                 let mut wrong = holes(&walk, &slot.plan);
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
@@ -308,7 +319,7 @@ fn flat_layouts(seed: &Seed) -> bool {
                 lots += 1;
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), roofs: Vec::new(), forts: Vec::new(), burnt: Vec::new(), doused: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &unharmed(true));
                 let mut wrong = holes(&walk, &slot.plan);
                 if !fits(&s, &slot.plan) || walk.stairs.len() != 3 || walk.stairs.iter().filter(|f| f.hung).count() != 2 {
                     wrong = format!("{} flights, or the plan does not fit", walk.stairs.len());
@@ -420,6 +431,7 @@ fn kinds() -> bool {
             let mut stations: Vec<(f64, f64)> = Vec::new();
             let mut planned: Vec<HouseSpec> = Vec::new();
             let (mut old_kinds, mut moved, mut wrong, mut through, mut off_through) = (0, 0, 0, 0, 0);
+            let mut churches = [0usize; 4]; // places that owe one, those that have one, near the middle, on a through street
             for ty in -4..5 {
                 for tx in -4..5 {
                     let t = cache.towns.town(&seed, tx, ty);
@@ -439,7 +451,7 @@ fn kinds() -> bool {
                     };
                     // the blocks: only in towns, as many as the size says where there are lots for them, and nothing else moves
                     let flats: Vec<usize> = (0..new.len()).filter(|k| new[*k].kind == FLATS).collect();
-                    moved += (0..new.len()).filter(|k| unflatted[*k].kind != new[*k].kind && !(unflatted[*k].kind == 0 && new[*k].kind == FLATS)).count() as i32;
+                    moved += (0..new.len()).filter(|k| unflatted[*k].kind != new[*k].kind && !(unflatted[*k].kind == 0 && (new[*k].kind == FLATS || new[*k].kind == CHURCH))).count() as i32;
                     let free = (0..new.len()).filter(|k| unflatted[*k].kind == 0 && unflatted[*k].d >= 360.0).count();
                     if flats.len() != blocks_of_flats(t.class, t.size).min(free) {
                         println!("FAIL kinds: town ({}, {}) class {} size {} has {} blocks of flats", tx, ty, t.class, t.size, flats.len());
@@ -464,13 +476,13 @@ fn kinds() -> bool {
                         if [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND].contains(&o.kind) {
                             old_kinds += 1;
                         }
-                        if o.kind != s.kind && !(o.kind == 0 && (s.kind == SHOP || s.kind == DINER || s.kind == FUEL || s.kind == FLATS)) {
+                        if o.kind != s.kind && !(o.kind == 0 && (s.kind == SHOP || s.kind == DINER || s.kind == FUEL || s.kind == FLATS || s.kind == CHURCH)) {
                             moved += 1;
                         }
                         if o.kind == 0 && o.d >= 360.0 {
                             spare += 1;
                         }
-                        if o.kind == 0 && (s.kind == 0 || s.kind == FUEL || s.kind == FLATS) && s.d >= FUEL_DEEP && s.radius >= FUEL_OUT {
+                        if o.kind == 0 && (s.kind == 0 || s.kind == FUEL || s.kind == FLATS || s.kind == CHURCH) && s.d >= FUEL_DEEP && s.radius >= FUEL_OUT {
                             eligible += 1;
                             on_through = on_through || s.through;
                         }
@@ -481,6 +493,28 @@ fn kinds() -> bool {
                         } else if s.kind == FUEL {
                             count[2] += 1;
                             station = Some(s);
+                        }
+                    }
+                    // the church: one in every town and larger village that has a lot it fits on, on the best of them
+                    let fit: Vec<usize> = (0..new.len()).filter(|k| (new[*k].kind == 0 || new[*k].kind == CHURCH) && new[*k].d >= CHURCH_DEEP && new[*k].w >= CHURCH_WIDE).collect();
+                    let has: Vec<usize> = (0..new.len()).filter(|k| new[*k].kind == CHURCH).collect();
+                    let owed = t.class == TOWN || (t.class == VILLAGE && t.size >= CHURCH_SIZE);
+                    if has.len() != (owed && !fit.is_empty()) as usize || has.iter().any(|k| !fit.contains(k)) {
+                        println!("FAIL kinds: town ({}, {}) class {} size {}: {} churches, {} lots fit", tx, ty, t.class, t.size, has.len(), fit.len());
+                        ok = false;
+                    }
+                    if owed {
+                        churches[0] += 1;
+                        churches[1] += has.len();
+                        if let Some(&k) = has.first() {
+                            let s = new[k];
+                            let near = fit.iter().any(|j| new[*j].radius <= CHURCH_IN);
+                            if near && s.radius > CHURCH_IN {
+                                println!("FAIL kinds: the church of town ({}, {}) is {:.2} out although a lot nearer fits", tx, ty, s.radius);
+                                ok = false;
+                            }
+                            churches[2] += (s.radius <= CHURCH_IN) as usize;
+                            churches[3] += s.through as usize;
                         }
                     }
                     let shops = if t.class == VILLAGE { spare.min(1) } else if t.class == TOWN { if spare >= 3 { 2 } else { spare.min(1) } } else { 0 };
@@ -511,6 +545,10 @@ fn kinds() -> bool {
                 "{} {} kinds: {} hamlets, {} villages, {} towns; {} shops, {} diners, {} stations ({} on a through street, {} not); {} older kinds, {} lots moved, {} unlike the plan's",
                 SEEDS[n], if organic { "organic" } else { "grid" }, towns[0], towns[1], towns[2], given[0], given[1], given[2], through, off_through, old_kinds, moved, wrong
             );
+            println!("     {} of {} towns and larger villages have a church; {} near the middle, {} on a through street", churches[1], churches[0], churches[2], churches[3]);
+            if churches[1] == 0 {
+                ok = false;
+            }
             // the forecourt of every one of them, not only of the first that is found
             let mut clear = 0;
             for &(wx, wy) in stations.iter() {
@@ -766,6 +804,7 @@ fn farms(name: &str) -> bool {
             s.rivers = true;
             s.roads = true;
             s.grown = true;
+            let s = worldgen::roads::with_large(&s);
             let mut c = Cache::new();
             c.air.on = true;
             c.towns.organic = true;
@@ -996,6 +1035,15 @@ fn main() {
         println!("{}", if skilift::run(&args[2]) { "PASS" } else { "FAIL" });
         return;
     }
+    // civiccheck large: only the large towns
+    if args.len() > 1 && args[1] == "large" {
+        let mut ok = true;
+        for name in SEEDS.iter() {
+            ok = large::run(name) && ok;
+        }
+        println!("{}", if ok { "PASS" } else { "FAIL" });
+        return;
+    }
     // civiccheck bunker [SEED]: only the bunker, on one seed or all of them
     if args.len() > 1 && args[1] == "bunker" {
         let mut ok = true;
@@ -1041,7 +1089,8 @@ fn main() {
                 2 => flat_layouts(&seed),
                 3 => loot(&seed),
                 4 => kinds(),
-                _ => farms(SEEDS[k - 5]),
+                5 => church::layouts(&seed),
+                _ => farms(SEEDS[k - 6]),
             } && ok;
         }
     }
@@ -1049,6 +1098,7 @@ fn main() {
         if asked(PLANS + k) {
             ok = skilift::run(SEEDS[k]) && ok;
             ok = places::run(SEEDS[k]) && ok;
+            ok = large::run(SEEDS[k]) && ok;
             ok = bunker::run(SEEDS[k]) && ok;
         }
     }
@@ -1100,7 +1150,8 @@ fn main() {
                     let mut mesh = fang::batch::Batch::new();
                     let mut obs = Vec::new();
                     let mut keep = Vec::new();
-                    worldlib::parks::add(&mut mesh, &ctx, &Pal::new(), &mut obs, &mut keep, x, y, true);
+                    let mut beds = Vec::new();
+                    worldlib::parks::add(&mut mesh, &ctx, &Pal::new(), &mut obs, &mut keep, &mut beds, x, y, true);
                     if mesh.triangle_count() < 100 || obs.len() < 5 || keep.is_empty() || !worldlib::town::house_gone(&ctx.edits, &s) {
                         ok = false;
                     }

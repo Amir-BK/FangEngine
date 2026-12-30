@@ -15,7 +15,7 @@ use crate::clothes;
 use crate::convoy::Falling;
 use crate::flightshown;
 use crate::people::{self, Outfit};
-use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
+use crate::survive_held::{self, Holding, MuzzleFlash, Overlay, StanceBlend, HAND_R, PALM};
 use crate::survive_npcs::{Npc, Npcs};
 use crate::world::World;
 
@@ -27,7 +27,6 @@ const STALE: f64 = 0.5; // one not moved for so long starts afresh
 const HEARD: f64 = 3000.0; // game units (90 m): words farther off are not shown
 const JUMP: f64 = 100.0; // put elsewhere, not walked
 const RAISED: f64 = 1.0; // seconds a gun stays up after its shot
-const FLASH: f64 = 0.05; // and its flash is seen
 
 // A weapon where the posed hand has it.
 #[derive(Clone, Copy)]
@@ -78,6 +77,7 @@ impl Act {
 pub struct NpcShow {
     pub watch: bool, // over each head: level, role, health and what it is after (FANG_NPC_WATCH=1)
     pub figures: Vec<Figure>, // the nearest first
+    pub soft: bool, // their flashes are drawn as a soft glow (worldvk's shotdraw.rs), not as the star here
     act: Act,
     last: f64, // the game's time at the step before
 }
@@ -87,7 +87,7 @@ pub fn looks(id: u32) -> Outfit {
     Outfit::random(id.wrapping_mul(0x2545f491).wrapping_add(0x51ed))
 }
 
-// What one is drawn in: what it wears by its bag, bandits in dark colours.
+// What one is drawn in: what it wears by its bag, bandits in dark colours with bandanas/beanies, tougher survivors with helmets/boonies.
 pub fn dress(n: &Npc) -> Outfit {
     let mut chosen = looks(n.id);
     let bandit = n.role == survival::npc::Role::Bandit;
@@ -95,8 +95,17 @@ pub fn dress(n: &Npc) -> Outfit {
         // navy, charcoal, burgundy
         chosen.top_color = [3, 4, 7][(n.id % 3) as usize];
         chosen.pants = people::PANTS_BLACK;
+        chosen.top = [people::TOP_JACKET, people::TOP_COAT, people::TOP_HOODIE][(n.id % 3) as usize];
     }
-    clothes::worn(&n.bag.list, &chosen).clamped()
+    let mut o = clothes::worn(&n.bag.list, &chosen).clamped();
+    if o.hat == people::HAT_NONE {
+        if bandit {
+            o.hat = if n.id % 2 == 0 { people::HAT_BANDANA } else { people::HAT_BEANIE };
+        } else if n.level.index() >= 2 {
+            o.hat = if n.id % 2 == 0 { people::HAT_HELMET } else { people::HAT_BOONIE };
+        }
+    }
+    o
 }
 
 // What one says (npcio::WARN ...), three ways each. A `victim`, who never meant to fight and was attacked, runs with other words than a bandit.
@@ -147,7 +156,7 @@ impl NpcShow {
     pub fn new() -> NpcShow {
         let watch = std::env::var("FANG_NPC_WATCH").map_or(false, |v| v.trim() == "1");
         let act = Act::from(&std::env::var("FANG_NPC_ACT").unwrap_or_default());
-        NpcShow { watch: watch, figures: Vec::new(), act: act, last: 0.0 }
+        NpcShow { watch: watch, figures: Vec::new(), soft: false, act: act, last: 0.0 }
     }
 
     // Once a frame, after the simulation. `eye` and `forward` are the camera's, in the renderer's units with the world's (ox, oy) at its middle;
@@ -193,6 +202,7 @@ impl NpcShow {
                     ch.outfit = dress(n);
                     ch.chosen = ch.outfit;
                     ch.set_rich(true);
+                    ch.motion.begin_at((n.id % 97) as f32 * 1.37);
                     self.figures.push(Figure { id: n.id, ch: ch, far: 0.0, shown: false, blend: StanceBlend::new(), held: None, swung: 10.0, swings: 0, seen: 0.0, fresh: true });
                     self.figures.len() - 1
                 }
@@ -233,14 +243,29 @@ impl NpcShow {
                 if h.outdoors {
                     survive_held::keep_whole(out, from);
                 }
-                if weapon::def(h.weapon).gun && h.weapon != weapon::CROSSBOW && (h.shot as f64) < FLASH {
+            }
+        }
+        if !self.soft {
+            for f in self.flashes() {
+                f.build(ox, oy, out);
+            }
+        }
+    }
+
+    // The flashes of their shots and the light they leave, as of the last update.
+    pub fn flashes(&self) -> Vec<MuzzleFlash> {
+        let mut all = Vec::new();
+        for f in self.figures.iter().filter(|f| f.shown) {
+            if let Some(h) = f.held {
+                if weapon::def(h.weapon).gun && h.weapon != weapon::CROSSBOW && (h.shot as f64) < survive_held::GLOW_LIFE {
                     let (x, y) = survive_held::muzzle(h.weapon);
-                    let muzzle = at + h.forward * (x * 0.01) + h.up * (y * 0.01);
-                    let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG || h.weapon == weapon::REVOLVER { 2.3 } else if h.weapon == weapon::SAWN_OFF { 4.0 } else { 3.2 };
-                    survive_held::build_flash(out, muzzle, h.forward, size);
+                    let d = h.forward * x + h.up * y;
+                    let at = [h.at[0] + d.x as f64, h.at[1] + d.z as f64, h.at[2] + d.y as f64];
+                    all.push(MuzzleFlash { weapon: h.weapon, at: at, forward: h.forward.normalized(), age: h.shot as f64, sights: false });
                 }
             }
         }
+        all
     }
 
     // What stands over the heads this frame: (where, the text, is it for who watches).

@@ -40,7 +40,7 @@ pub struct Command {
 pub const GROUPS: [&str; 8] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "BREAK", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
-pub const COMMANDS: [Command; 50] = [
+pub const COMMANDS: [Command; 52] = [
     Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
     Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
     Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
@@ -49,6 +49,7 @@ pub const COMMANDS: [Command; 50] = [
     Command { group: "GO", word: "markers", usage: "", when: When::Always, help: "the map's markers; a right click on the map sets one" },
     Command { group: "GO", word: "where", usage: "", when: When::Always, help: "where you are, in the units of tp X Y" },
     Command { group: "GO", word: "map", usage: "", when: When::Always, help: "open or close the map (M)" },
+    Command { group: "GO", word: "airlift", usage: "", when: When::Always, help: "supplies between the colonies, by helicopter" },
     Command { group: "DRIVE", word: "car", usage: "TYPE PAINT", when: When::Always, help: "drive a car; the paint is 0 to 7" },
     Command { group: "DRIVE", word: "bike", usage: "", when: When::Bikes, help: "a bicycle beside you" },
     Command { group: "SKY", word: "time", usage: "HH:MM", when: When::Clock, help: "set the time of day (; types a colon)" },
@@ -66,6 +67,7 @@ pub const COMMANDS: [Command; 50] = [
     Command { group: "FIGHT", word: "stalker", usage: "", when: When::Hunts, help: "something follows you" },
     Command { group: "FIGHT", word: "crate", usage: "", when: When::Crates, help: "a supply crate is dropped" },
     Command { group: "BREAK", word: "boom", usage: "KIND X Y", when: When::Survival, help: "it goes up where you look, or at X Y: grenade, pipe, charge, gas, fuel, crash" },
+    Command { group: "BREAK", word: "shot", usage: "GUN METRES", when: When::Survival, help: "only its sound, from so far ahead: rifle, mosin, ak, carbine, shotgun, pistol, smg" },
     Command { group: "FIGHT", word: "tower", usage: "on or off", when: When::Beacon, help: "the radio tower's power" },
     Command { group: "FIGHT", word: "fly", usage: "", when: When::Survival, help: "fly freely, and back" },
     Command { group: "FIGHT", word: "onslaught", usage: "", when: When::Open, help: "the zombie horde begins (O)" },
@@ -258,6 +260,9 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
         }
         add(&mut out, "wardrobe", "the nearest wardrobe");
         if let Some(net) = game.world.cache.laid(&game.world.seed) {
+            if game.world.seed.larges > 0 {
+                add(&mut out, "city", "the nearest large town");
+            }
             for l in named(net).iter() {
                 add(&mut out, l.word, l.name);
             }
@@ -356,7 +361,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
     } else if first == "crash" && n == 1 {
         add(&mut out, "later", "when the frame is drawn");
     } else if first == "outfit" && n == 1 {
-        add_all(&mut out, &["top", "color", "pants", "vest", "pack", "hat", "hair", "haircolor", "skin", "body", "beard"], "");
+        add_all(&mut out, &["top", "color", "pants", "vest", "pack", "hat", "hair", "haircolor", "eyecolor", "skin", "body", "beard"], "");
         add(&mut out, "random", "all of it by chance");
         add(&mut out, "reset", "as at the start");
     } else if (first == "outfit" && n == 2) || ((first == "pack" || first == "hat") && n == 1) {
@@ -369,6 +374,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
             "hat" => add_names(&mut out, &people::HAT_NAMES),
             "hair" => add_names(&mut out, &people::HAIR_NAMES),
             "haircolor" => add_names(&mut out, &people::HAIR_COLOR_NAMES),
+            "eyecolor" => add_names(&mut out, &people::EYE_COLOR_NAMES),
             "body" => add_names(&mut out, &people::BODY_NAMES),
             "beard" => add_names(&mut out, &people::BEARD_NAMES),
             "skin" => add_names(&mut out, &people::SKIN_NAMES),

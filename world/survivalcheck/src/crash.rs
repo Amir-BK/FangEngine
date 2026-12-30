@@ -7,7 +7,7 @@ use survival::mode::HARDCORE;
 use survival::breaking;
 use survival::crash;
 use survival::needs::Needs;
-use survival::{building, foe, item};
+use survival::{building, foe, framing, item};
 use worldlib::blocks::{self, Built};
 use worldlib::cardrive::{self, world_point, CarState};
 use worldlib::carmodel;
@@ -790,25 +790,61 @@ fn past_blocks(g: &mut Game, spot: &Spot, kind: u8) -> (bool, usize) {
     away(g, spot, carmodel::SEDAN, cardrive::vehicle_spec(carmodel::SEDAN).max_speed);
     let car = cars_of(g).driven.map(|d| d.state).expect("a car");
     for k in -2..3 {
-        for up in 0..2 {
+        for up in 0..if framing::is(kind) { 1 } else { 2 } {
             let at = world_point(&car, cardrive::HALF_LENGTH + 40.0, (k as f64) * building::SIDE);
             let z = g.world.footing(at.0, at.1) + (up as f64) * building::SIDE;
-            let b = Built { kind: kind, x: at.0, y: at.1, ux: 1.0, uy: 0.0, z: z, foot: z, turn: blocks::EAST, over: blocks::Blocks::is_over(z, g.world.footing(at.0, at.1)), left: 1.0, hid: 0 };
+            // (a wall stands across its way)
+            let (ux, uy) = if framing::is(kind) { (-(car.angle as f32).sin() as f64, (car.angle as f32).cos() as f64) } else { (1.0, 0.0) };
+            let b = Built { kind: kind, x: at.0, y: at.1, ux: ux, uy: uy, z: z, foot: z, turn: if framing::is(kind) { 0 } else { blocks::EAST }, over: blocks::Blocks::is_over(z, g.world.footing(at.0, at.1)), left: 1.0, hid: 0 };
             g.world.blocks.add(b);
         }
     }
+    let built = g.world.blocks.list.len();
     wait(g, 40);
     let along = cars_of(g).driven.map_or(0.0, |d| ((d.state.x - car.x) * (car.angle as f32).cos() as f64) + ((d.state.y - car.y) * (car.angle as f32).sin() as f64));
-    let gone = 10 - g.world.blocks.list.len();
+    let gone = built - g.world.blocks.list.len();
     g.world.blocks.clear();
     whole(g);
     (along > cardrive::HALF_LENGTH + 60.0, gone)
+}
+
+// Two walls side by side that a car meets in one step, and on the one that it breaks first a roof three tiles long: all of that comes down with
+// it, so the other wall has another number by then.
+fn porch(c: &mut Check, g: &mut Game, spot: &Spot) {
+    away(g, spot, carmodel::SEDAN, cardrive::vehicle_spec(carmodel::SEDAN).max_speed);
+    let car = cars_of(g).driven.map(|d| d.state).expect("a car");
+    let (ux, uy) = (-(car.angle as f32).sin() as f64, (car.angle as f32).cos() as f64);
+    let front = cardrive::HALF_LENGTH + 40.0;
+    let o = world_point(&car, front, 0.0);
+    let z = g.world.footing(o.0, o.1);
+    let mut list: Vec<(u8, f64, f64, f64)> = Vec::new();
+    for k in 0..3 {
+        list.push((framing::code(framing::FLOOR, 1), front + 20.0 + 40.0 * (k as f64), -20.0, z + framing::HIGH));
+    }
+    list.push((framing::code(framing::WALL, 1), front, 20.0, z));
+    list.push((framing::code(framing::WALL, 1), front, -20.0, z));
+    for (kind, a, b, z) in list {
+        let at = world_point(&car, a, b);
+        let _ = g.world.blocks.add(Built { kind: kind, x: at.0, y: at.1, ux: ux, uy: uy, z: z, foot: z, turn: 0, over: blocks::Blocks::is_over(z, g.world.footing(at.0, at.1)), left: 1.0, hid: 0 });
+    }
+    let (built, loose) = (g.world.blocks.list.len(), g.world.unborne().len());
+    wait(g, 40);
+    let left = g.world.blocks.list.len();
+    g.world.blocks.clear();
+    whole(g);
+    c.line(built == 5 && loose == 0 && left == 0, &format!("a car through two built walls at once, with a roof on one of them: of {} pieces {} are left", built, left));
 }
 
 fn bases(c: &mut Check, g: &mut Game, spot: &Spot) {
     let wood = past_blocks(g, spot, building::WOOD);
     let plate = past_blocks(g, spot, building::METAL);
     c.line(wood.0 && wood.1 >= 2 && !plate.0 && plate.1 == 0, &format!("a sedan at top speed goes through a wall of wooden cubes ({} gone, past it: {}) and not through one of plate ({} gone, past it: {})", wood.1, wood.0, plate.1, plate.0));
+    // walls of a house of one's own, on the ground: one row of them
+    let studs = past_blocks(g, spot, framing::code(framing::WALL, 1));
+    let planks = past_blocks(g, spot, framing::code(framing::WALL, 2));
+    let metal = past_blocks(g, spot, framing::code(framing::WALL, 3));
+    porch(c, g, spot);
+    c.line(studs.0 && studs.1 >= 1 && planks.0 && planks.1 >= 1 && !metal.0 && metal.1 == 0, &format!("and through built walls of studs ({} gone) and planks ({} gone), not through metal ({} gone, past it: {})", studs.1, planks.1, metal.1, metal.0));
 }
 
 fn zombies(c: &mut Check, g: &mut Game, spot: &Spot) {
@@ -911,7 +947,7 @@ fn cost(c: &mut Check, g: &mut Game, spot: &Spot) {
     }
     whole(g);
     // (the walls give way only the first time: the others look through the hole)
-    c.line(times[1] < 0.1, &format!("the look ahead takes {:.4} ms away from houses and {:.4} ms at a wall", times[0], times[1]));
+    c.time(times[1] < 0.1, &format!("the look ahead takes {:.4} ms away from houses and {:.4} ms at a wall", times[0], times[1]));
 }
 
 pub fn run(c: &mut Check) {

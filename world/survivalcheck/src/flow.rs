@@ -75,8 +75,61 @@ pub fn run(c: &mut Check) {
     c.line(over == tried, &format!("one gets over {}", over));
     c.line(held == tried, &format!("and up none: {} hold", held));
 
+    // river current carries a swimmer downstream when flow is on
+    let mut drift_ok = false;
+    let mut drift_dist = 0.0;
+    if !falls.is_empty() {
+        let (p, d, _, _, _) = falls[0];
+        let (sx, sy) = (p[0] + 130.0 * d[0], p[1] + 130.0 * d[1]);
+        go(&mut g, sx, sy);
+        let (fx, fy) = g.world.flow(sx, sy);
+        if fx * fx + fy * fy > 4.0 && g.ch.swimming {
+            let mut scratch: Vec<Obstacle> = Vec::new();
+            for _ in 0..60 {
+                g.ch.drift_water(&g.world, DT, &mut scratch);
+            }
+            let mvx = g.ch.x - sx;
+            let mvy = g.ch.y - sy;
+            drift_dist = (mvx * mvx + mvy * mvy).sqrt();
+            drift_ok = mvx * fx + mvy * fy > 0.0 && drift_dist > 1.0;
+        }
+    }
+    c.line(drift_ok, &format!("river current carries a swimmer downstream ({:.1} units in 1 s)", drift_dist));
+
+    // waterfauna spawns and draws finite geometry in freshwater and marine habitats
+    let mut wf = worldlib::waterfauna::WaterFauna::new();
+    if !falls.is_empty() {
+        let (p, d, _, _, _) = falls[0];
+        let (sx, sy) = (p[0] + 130.0 * d[0], p[1] + 130.0 * d[1]);
+        g.world.stream((sx / 1000.0).floor() as i32, (sy / 1000.0).floor() as i32, 3, 0);
+        for _ in 0..4 {
+            wf.step(&g.world, (sx, sy), (sx, sy, g.ch.z), 1.0, DT as f64);
+        }
+    }
+    let fresh_n = wf.critters.len();
+    let sea_x = worldgen::island::shore_on_ray(&g.world.seed, 1.0, 0.0);
+    g.world.stream((sea_x / 1000.0).floor() as i32, 0, 3, 0);
+    for _ in 0..4 {
+        wf.step(&g.world, (sea_x, 0.0), (sea_x, 0.0, 0.0), 2.0, DT as f64);
+    }
+    let total_n = wf.critters.len();
+    let mut fb = fang::batch::Batch::new();
+    wf.draw(sea_x - 500.0, -500.0, &mut fb);
+    let mut finite = true;
+    for v in fb.positions.iter() {
+        finite = finite && v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    }
+    c.line(total_n > 0 && fb.triangle_count() > 0 && finite, &format!("waterfauna populated {} freshwater, {} total critters with {} valid tris", fresh_n, total_n, fb.triangle_count()));
+
     // the rivers as they were
     g.world.set_flow(false);
+    let (fx0, fy0) = if !falls.is_empty() {
+        let (p, d, _, _, _) = falls[0];
+        g.world.flow(p[0] + 130.0 * d[0], p[1] + 130.0 * d[1])
+    } else {
+        (0.0, 0.0)
+    };
+    c.line(fx0 == 0.0 && fy0 == 0.0, "with flow off the river current is zero");
     let mut left = 0;
     if let Some(net) = g.world.cache.network(&g.world.seed) {
         left = net.segs.iter().filter(|s| s.lip > 0.0).count();

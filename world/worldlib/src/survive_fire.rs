@@ -13,7 +13,7 @@ use crate::world::World;
 
 const SPEED: f64 = 620.0; // units a second as it leaves the hand,
 const LIFT: f64 = 0.16; // and how much steeper than the cross-hair it goes
-const GRAVITY: f64 = 330.0;
+pub(crate) const GRAVITY: f64 = 330.0;
 const WAIT: f64 = 0.7; // seconds between two throws
 const TOUCH: f64 = 30.0; // it breaks on a zombie this near its middle
 const LASTS: f64 = 14.0; // seconds a fire burns
@@ -24,6 +24,13 @@ const ALIGHT: f64 = 5.0; // seconds a zombie burns on
 const BURNS: f64 = 0.62; // what that takes a second (a walker has 2.1)
 const SCORCH: f64 = 5.0; // what it takes the player in each
 const SCORCH_EVERY: f64 = 0.4; // of these
+pub const PLAYER_ALIGHT: f64 = 4.5; // seconds the player burns on after leaving fire
+const PLAYER_BURN_DMG: f64 = 3.0; // damage per burn tick while burning outside fire
+const PLAYER_BURN_EVERY: f64 = 0.5; // seconds between ongoing burn ticks (6 HP/s)
+const CAMP_PLAYER_TOUCH: f64 = 22.0; // stepping onto a lit campfire
+const ZOMBIE_SPREAD_R: f64 = 28.0; // burning zombie igniting touching zombie
+const ZOMBIE_SPREAD_MIN: f64 = 1.5; // burning zombie must have >1.5s burn left to pass fire on
+const CAR_BURN_R: f64 = 85.0; // burning car igniting nearby zombies
 const FLOOR: f64 = 60.0; // no farther up or down
 const MOST: usize = 5; // fires at once
 
@@ -36,6 +43,12 @@ pub struct Bottle {
     vy: f64,
     vz: f64,
     age: f64,
+}
+
+impl Bottle {
+    pub(crate) fn thrown(at: [f64; 3], v: [f64; 3]) -> Bottle {
+        Bottle { x: at[0], y: at[1], z: at[2], vx: v[0], vy: v[1], vz: v[2], age: 0.0 }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -58,6 +71,8 @@ impl Fire {
 pub struct Fires {
     pub flying: Vec<Bottle>,
     pub burning: Vec<Fire>,
+    pub player_burn: f64, // remaining seconds the player is on fire
+    player_burn_wait: f64,
     wait: f64,
     scorch: f64,
     others: f64, // the same for everybody who is not the player
@@ -65,11 +80,35 @@ pub struct Fires {
 
 impl Fires {
     pub fn new() -> Fires {
-        Fires { flying: Vec::new(), burning: Vec::new(), wait: 0.0, scorch: 0.0, others: 0.0 }
+        Fires { flying: Vec::new(), burning: Vec::new(), player_burn: 0.0, player_burn_wait: 0.0, wait: 0.0, scorch: 0.0, others: 0.0 }
     }
 }
 
 impl Survival {
+    pub fn ignite_player(&mut self, seconds: f64) {
+        if self.dead || self.rush.is_some() || seconds <= 0.0 {
+            return;
+        }
+        if self.fires.player_burn <= 0.0 {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::Catches, x, y, z + 30.0, 0.0);
+            self.fires.player_burn_wait = PLAYER_BURN_EVERY;
+        }
+        self.fires.player_burn = self.fires.player_burn.max(seconds);
+    }
+
+    pub fn ignite_zombie(&mut self, i: usize, seconds: f64) {
+        if i >= self.foes.list.len() || !self.foes.list[i].alive() || seconds <= 0.0 {
+            return;
+        }
+        let was = self.foes.list[i].burn;
+        self.foes.list[i].burn = was.max(seconds);
+        if was <= 0.0 {
+            let z = self.foes.list[i];
+            self.event(EventKind::Catches, z.x, z.y, z.z + 30.0, 0.0);
+        }
+    }
+
     // `thrown`: the key was pressed.
     pub fn fire_step(&mut self, s: &Step, world: &World, thrown: bool) {
         self.fires.wait -= s.dt;
@@ -121,48 +160,162 @@ impl Survival {
             f.age += s.dt;
         }
         self.fires.burning.retain(|f| f.age < f.lasts);
-        self.burn_foes(world, s.dt);
+        self.burn_foes(s, world, s.dt);
         self.fires.scorch -= s.dt;
-        if self.player.on_foot && !self.dead && self.fires.scorch <= 0.0 {
+        if self.dead {
+            self.fires.player_burn = (self.fires.player_burn - s.dt).max(0.0);
+        } else {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
-            // (burning petrol, or a part that burns: water puts out only the latter)
-            let at = match self.in_fire(x, y, z) {
-                Some(f) => Some([f.x, f.y, f.z]),
-                None => self.blaze.sears(x, y, z).filter(|_a| !wades(world, x, y, z)),
-            };
-            if let Some(at) = at {
-                self.fires.scorch = SCORCH_EVERY;
-                self.hurt_player_by(Blow::Fire, SCORCH, at, false);
+            let wet = self.player.on_foot && (self.player.swimming || wades(world, x, y, z));
+            if wet && self.fires.player_burn > 0.0 {
+                self.fires.player_burn = 0.0;
+                self.event(EventKind::Hisses, x, y, z + 15.0, 0.0);
+            }
+            if self.player.on_foot {
+                // (burning petrol, a part that burns, or a lit campfire: water puts out the latter two)
+                let mut camp = false;
+                let at = match self.in_fire(x, y, z) {
+                    Some(f) => Some([f.x, f.y, f.z]),
+                    None if wet => None,
+                    None => match self.blaze.sears(x, y, z) {
+                        Some(a) => Some(a),
+                        None => {
+                            let mut hit = None;
+                            for p in self.craft.props.iter() {
+                                if p.kind == survival::craft::PROP_CAMPFIRE && p.on && (z - p.z).abs() < 40.0 {
+                                    let (dx, dy) = (x - p.x, y - p.y);
+                                    if dx * dx + dy * dy < CAMP_PLAYER_TOUCH * CAMP_PLAYER_TOUCH {
+                                        camp = true;
+                                        hit = Some([p.x, p.y, p.z]);
+                                        break;
+                                    }
+                                }
+                            }
+                            hit
+                        }
+                    },
+                };
+                if let Some(at) = at {
+                    self.ignite_player(if camp { 3.5 } else { PLAYER_ALIGHT });
+                    self.fires.player_burn_wait = PLAYER_BURN_EVERY;
+                    if self.fires.scorch <= 0.0 {
+                        self.fires.scorch = SCORCH_EVERY;
+                        self.hurt_player_by(Blow::Fire, SCORCH, at, false);
+                    }
+                } else if self.fires.player_burn > 0.0 {
+                    let prone = if self.lying || self.player.lying { 2.0 } else { 0.0 };
+                    let rate = 1.0 + 2.5 * self.rain + prone;
+                    self.fires.player_burn = (self.fires.player_burn - s.dt * rate).max(0.0);
+                    self.fires.player_burn_wait -= s.dt;
+                    if self.fires.player_burn > 0.0 && self.fires.player_burn_wait <= 0.0 {
+                        self.fires.player_burn_wait = PLAYER_BURN_EVERY;
+                        self.hurt_player_by(Blow::Fire, PLAYER_BURN_DMG, [x, y, z], false);
+                    }
+                }
+                if self.fires.player_burn > 0.5 && !self.dead {
+                    for i in 0..self.foes.list.len() {
+                        let q = self.foes.list[i];
+                        if q.alive() && q.burn < 1.0 && (q.z - z).abs() < 45.0 {
+                            let (dx, dy) = (q.x - x, q.y - y);
+                            if dx * dx + dy * dy < ZOMBIE_SPREAD_R * ZOMBIE_SPREAD_R && !wades(world, q.x, q.y, q.z) {
+                                self.ignite_zombie(i, ALIGHT * 0.8);
+                            }
+                        }
+                    }
+                }
             }
         }
         self.burn_people(world, s.dt);
     }
 
-    // People who are not players are burnt by what burns as the player is.
+    // People who are not players are burnt by what burns as the player is, and burn on for a while.
     fn burn_people(&mut self, world: &World, dt: f64) {
-        self.fires.others -= dt;
-        if !self.blaze.any() || self.fires.others > 0.0 {
+        if self.npcs.list.is_empty() {
             return;
         }
-        let mut burnt: Vec<(u32, [f64; 3])> = Vec::new();
-        for n in self.npcs.list.iter() {
-            let p = n.place();
-            if !n.dead && !n.aloft() && !wades(world, p[0], p[1], p[2]) {
-                if let Some(at) = self.blaze.sears(p[0], p[1], p[2]) {
-                    burnt.push((n.id, at));
+        let mut lit_now: Vec<(u32, [f64; 3], bool)> = Vec::new();
+        let mut after: Vec<(u32, [f64; 3])> = Vec::new();
+        let mut hiss: Vec<[f64; 3]> = Vec::new();
+        self.fires.others -= dt;
+        let check_direct = self.fires.others <= 0.0;
+        let has_world_fire = self.blaze.any() || !self.fires.burning.is_empty() || self.craft.props.iter().any(|p| p.kind == survival::craft::PROP_CAMPFIRE && p.on);
+        for i in 0..self.npcs.list.len() {
+            let p = self.npcs.list[i].place();
+            let dead = self.npcs.list[i].dead;
+            let aloft = self.npcs.list[i].aloft();
+            if dead {
+                if self.npcs.list[i].burn > 0.0 {
+                    self.npcs.list[i].burn = (self.npcs.list[i].burn - dt).max(0.0);
+                }
+                continue;
+            }
+            if aloft {
+                continue;
+            }
+            let wet = wades(world, p[0], p[1], p[2]);
+            if wet && self.npcs.list[i].burn > 0.0 {
+                self.npcs.list[i].burn = 0.0;
+                hiss.push([p[0], p[1], p[2] + 15.0]);
+            }
+            let mut in_direct = None;
+            if has_world_fire && (check_direct || self.npcs.list[i].burn <= 0.0) {
+                in_direct = match self.in_fire(p[0], p[1], p[2]) {
+                    Some(f) => Some([f.x, f.y, f.z]),
+                    None if wet => None,
+                    None => self.blaze.sears(p[0], p[1], p[2]).or_else(|| {
+                        for prop in self.craft.props.iter() {
+                            if prop.kind == survival::craft::PROP_CAMPFIRE && prop.on && (p[2] - prop.z).abs() < 40.0 {
+                                let (dx, dy) = (p[0] - prop.x, p[1] - prop.y);
+                                if dx * dx + dy * dy < CAMP_PLAYER_TOUCH * CAMP_PLAYER_TOUCH {
+                                    return Some([prop.x, prop.y, prop.z]);
+                                }
+                            }
+                        }
+                        None
+                    }),
+                };
+            }
+            if let Some(at) = in_direct {
+                let id = self.npcs.list[i].id;
+                let was = self.npcs.list[i].burn;
+                self.npcs.list[i].burn = was.max(PLAYER_ALIGHT);
+                if check_direct {
+                    lit_now.push((id, at, was <= 0.0));
+                } else if was <= 0.0 {
+                    lit_now.push((id, at, true));
+                }
+            } else if self.npcs.list[i].burn > 0.0 {
+                let was = self.npcs.list[i].burn;
+                let rate = 1.0 + 2.5 * self.rain;
+                let now = (was - dt * rate).max(0.0);
+                self.npcs.list[i].burn = now;
+                if (now / PLAYER_BURN_EVERY).floor() < (was / PLAYER_BURN_EVERY).floor() {
+                    after.push((self.npcs.list[i].id, p));
                 }
             }
         }
-        if burnt.len() > 0 {
+        if !lit_now.is_empty() && check_direct {
             self.fires.others = SCORCH_EVERY;
         }
-        for (id, at) in burnt {
-            self.npc_wounded(id, SCORCH, false, 0, at);
+        for p in hiss {
+            self.event(EventKind::Hisses, p[0], p[1], p[2], 0.0);
+        }
+        for (id, at, fresh) in lit_now {
+            if fresh {
+                self.event(EventKind::Catches, at[0], at[1], at[2] + 30.0, 0.0);
+            }
+            if check_direct {
+                self.npc_wounded(id, SCORCH, false, 0, at);
+            }
+        }
+        for (id, at) in after {
+            self.npc_wounded(id, PLAYER_BURN_DMG, false, 0, at);
         }
     }
 
     pub fn set_fire(&mut self, x: f64, y: f64, z: f64) {
-        self.burn_at(x, y, z, WIDE, 1.0);
+        let wide = self.rush.as_ref().map_or(WIDE, |r| r.fire_wide.max(WIDE));
+        self.burn_at(x, y, z, wide, 1.0);
         self.foes.noise(x, y, z, HEARD);
         self.event(EventKind::Bursts, x, y, z, 0.0);
     }
@@ -185,26 +338,45 @@ impl Survival {
         None
     }
 
-    fn burn_foes(&mut self, world: &World, dt: f64) {
+    fn burn_foes(&mut self, s: &Step, world: &World, dt: f64) {
+        let mut hot_cars: Vec<(f64, f64, f64)> = Vec::new();
+        if let Some(c) = s.cars {
+            for car in c.harmed(self.player.x, self.player.y, 4000.0).iter() {
+                if car.dead >= 0.0 && car.dead < survival::crash::BURNS {
+                    hot_cars.push((car.x, car.y, car.z));
+                }
+            }
+        }
+        let mut spreaders: Vec<(f64, f64, f64)> = Vec::new();
+        let decay = dt * (1.0 + 1.5 * self.rain);
         for i in 0..self.foes.list.len() {
             let mut z = self.foes.list[i];
             if !z.alive() {
                 if z.burn > 0.0 {
-                    self.foes.list[i].burn = z.burn - dt;
+                    self.foes.list[i].burn = (z.burn - decay).max(0.0);
                 }
                 continue;
             }
-            if self.in_fire(z.x, z.y, z.z).is_some() || self.blaze.sears(z.x, z.y, z.z).is_some() {
+            let by_car = !hot_cars.is_empty() && hot_cars.iter().any(|c| (c.2 - z.z).abs() < FLOOR && (c.0 - z.x) * (c.0 - z.x) + (c.1 - z.y) * (c.1 - z.y) < CAR_BURN_R * CAR_BURN_R);
+            if self.in_fire(z.x, z.y, z.z).is_some() || self.blaze.sears(z.x, z.y, z.z).is_some() || by_car {
+                let was = z.burn;
                 z.burn = ALIGHT;
+                if was <= 0.0 {
+                    self.event(EventKind::Catches, z.x, z.y, z.z + 30.0, 0.0);
+                }
             }
             if z.burn <= 0.0 {
                 continue;
             }
             if wades(world, z.x, z.y, z.z) {
                 self.foes.list[i].burn = 0.0;
+                self.event(EventKind::Hisses, z.x, z.y, z.z + 10.0, 0.0);
                 continue;
             }
-            z.burn -= dt;
+            z.burn -= decay;
+            if z.burn > ZOMBIE_SPREAD_MIN {
+                spreaders.push((z.x, z.y, z.z));
+            }
             let last = z.hp <= BURNS * dt;
             if !last {
                 z.hp -= BURNS * dt;
@@ -212,6 +384,18 @@ impl Survival {
             self.foes.list[i] = z;
             if last {
                 self.hurt_zombie(world, i, z.hp + 0.001, false, z.x + z.face_x, z.y + z.face_y, 0.0, 0.0);
+            }
+        }
+        if !spreaders.is_empty() {
+            for j in 0..self.foes.list.len() {
+                let q = self.foes.list[j];
+                if !q.alive() || q.burn >= 1.0 {
+                    continue;
+                }
+                let near = spreaders.iter().any(|sp| (sp.2 - q.z).abs() < 45.0 && (sp.0 - q.x) * (sp.0 - q.x) + (sp.1 - q.y) * (sp.1 - q.y) < ZOMBIE_SPREAD_R * ZOMBIE_SPREAD_R);
+                if near && !wades(world, q.x, q.y, q.z) {
+                    self.ignite_zombie(j, ALIGHT * 0.85);
+                }
             }
         }
     }

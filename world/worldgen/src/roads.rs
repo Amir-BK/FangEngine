@@ -88,6 +88,11 @@ const TOWN_SLOPE: f64 = 0.07; // the steepest upland a town stands on
 pub const LOT_SLOPE: f64 = 0.11; // and a lot
 
 pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
+    for k in 0..(seed.larges as usize).min(seed.large.len()) {
+        if (seed.large[k].0 as i32, seed.large[k].1 as i32) == (tx, ty) {
+            return Town { ok: true, tx: tx, ty: ty, cx: tx * TOWN_REGION, cy: ty * TOWN_REGION, size: LARGE, class: TOWN, r: circle(TOWN, LARGE, seed.grown) };
+        }
+    }
     let mut k = seed.key();
     k.word("town");
     k.int(tx as i64);
@@ -182,6 +187,97 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
         return Town::none(tx, ty);
     }
     Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class, r: circle(class, size, seed.grown) }
+}
+
+// An island with roads of its own has one or two large towns, each in the middle of its region.
+pub const LARGE: i32 = 15;
+const LARGE_NEAR: f64 = 3.0; // regions from the start, at least,
+const LARGE_APART: f64 = 6.0; // and from one to the other
+const LARGE_OPEN: f64 = 4.0; // what ground that cannot be built on speaks against a place, times its share of the circle
+
+pub fn is_large(t: &Town) -> bool {
+    t.ok && t.size >= LARGE
+}
+
+// How much of the ground within `r` of (x, y) can be built on, 0 to 1: what a lot asks of its own place (organic.rs), at points of a grid.
+fn open_share(seed: &Seed, x: f64, y: f64, r: f64) -> f64 {
+    let (mut all, mut open) = (0, 0);
+    for j in -5..6 {
+        for i in -5..6 {
+            let (u, v) = (i as f64 * r / 5.5, j as f64 * r / 5.5);
+            if u * u + v * v > r * r {
+                continue;
+            }
+            all += 1;
+            if crate::island::on_land(seed, x + u, y + v, crate::island::BEACH + 600.0) && crate::upland::gentle(seed, x + u, y + v, 480.0, LOT_SLOPE) {
+                open += 1;
+            }
+        }
+    }
+    open as f64 / all as f64
+}
+
+// The seed with its large towns chosen: of the regions that have room for one (on land, gentle, away from the mountains), one by a draw of its
+// own, and one far enough from that.
+pub fn with_large(seed: &Seed) -> Seed {
+    let mut s = *seed;
+    s.larges = 0;
+    if s.island == 0 {
+        return s;
+    }
+    let reach = ((s.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
+    let far = ((LARGE as f64) + FOOTPRINT_EXTRA) * OMT_F;
+    let r = circle(TOWN, LARGE, true);
+    // the regions that have room, and what speaks for each: a draw, ground without slopes above all, and a little that it is near
+    let mut sites: Vec<(i32, i32, f64)> = Vec::new();
+    for ty in -reach..(reach + 1) {
+        for tx in -reach..(reach + 1) {
+            let away = ((tx * tx + ty * ty) as f64).sqrt();
+            let (x, y) = (((tx * TOWN_REGION) as f64) * OMT_F, ((ty * TOWN_REGION) as f64) * OMT_F);
+            if away < LARGE_NEAR || crate::island::village_at(&s, tx, ty) || !crate::island::on_land(&s, x, y, far + crate::island::BEACH + 1200.0) || range_near(&s, x, y, far + TOWN_MARGIN) {
+                continue;
+            }
+            if !crate::upland::gentle_plateau(&s, x, y, r, TOWN_SLOPE) || !crate::upland::gentle_plateau(&s, x, y, r * 0.5, TOWN_SLOPE) {
+                continue;
+            }
+            let mut key = s.key();
+            key.word("large");
+            key.int(tx as i64);
+            key.int(ty as i64);
+            sites.push((tx, ty, MixRng::from_key(&key).next() - 0.25 * away / (reach as f64) - LARGE_OPEN * (1.0 - open_share(&s, x, y, r))));
+        }
+    }
+    for k in 0..s.large.len() {
+        let mut best: Option<(i32, i32, f64)> = None;
+        for at in sites.iter() {
+            let (dx, dy) = (at.0 - s.large[0].0 as i32, at.1 - s.large[0].1 as i32);
+            if k > 0 && ((dx * dx + dy * dy) as f64).sqrt() < LARGE_APART {
+                continue;
+            }
+            if best.map_or(true, |b| at.2 > b.2) {
+                best = Some(*at);
+            }
+        }
+        match best {
+            Some(at) => {
+                s.large[k] = (at.0 as i16, at.1 as i16);
+                s.larges = k as u8 + 1;
+            }
+            None => break,
+        }
+    }
+    s
+}
+
+// Is this place, of a lot of town (tx, ty), in the centre of a large town?
+pub fn in_centre(seed: &Seed, tx: i32, ty: i32, x: f64, y: f64) -> bool {
+    for k in 0..seed.larges as usize {
+        if seed.large[k].0 as i32 == tx && seed.large[k].1 as i32 == ty {
+            let (dx, dy) = (x - ((tx * TOWN_REGION) as f64) * OMT_F, y - ((ty * TOWN_REGION) as f64) * OMT_F);
+            return (dx * dx + dy * dy).sqrt() < crate::civic::CENTRE * circle(TOWN, LARGE, true);
+        }
+    }
+    false
 }
 
 // Street radius used by lakes' offTowns (organicRadiusOf).

@@ -15,7 +15,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `fast`: walkers 98 plus or minus 22 units a second, ferals 172, 14 in a hundred are ferals | yes | no: ZombieGame's own, 75 plus or minus 10, 145 and 8 in a hundred |
 | `beacon`: the radio tower's switch works: full power calls the whole night's pack there, and who holds out gets an answer and its crate ([landmarks.md](landmarks.md), "The signal") | yes | no: the tower hums and sends as ever, its switch is dead |
 | `appetite`: how fast food and water run down, beside ZombieGame's | 1: water lasts half a day of the clock (15 minutes), food two thirds | 0.5: water lasts a whole day (30 minutes), food a day and a third |
-| `markers`: the map's markers stand in the world too; the setting "Markers in World" can say otherwise | yes | yes, for now |
+| `markers`: the map's markers stand in the world too; the setting "Markers in the world" can say otherwise | yes | yes, for now |
 | `strangers`: how many other people live on the island, beside what is designed ([npcs.md](npcs.md)) | 1 | 0.6 |
 | `company`: seconds without anybody near until somebody comes by | 240 | never |
 | `raids`: bands of bandits are sent after the player | yes | no |
@@ -23,7 +23,10 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `decay`: how weathered the buildings look, 0 kept to 100 left for years ([bleak.md](bleak.md), "How weathered"); the picture only | 100 | 100 |
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
-**The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
+**Onslaught** (4, `onslaught`) is a mode here too, a round with nothing kept: what it has besides is in [onslaught.md](onslaught.md).
+**Airlift** (5, `airlift`) is one too, flown and never on foot: [airlift.md](airlift.md).
+
+**The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, sirens; dark nights and the narrow
 torch; the radio tower's hum and Morse; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
 
 In hardcore a night is dark and nothing more: nobody comes because it is night. What makes it dangerous is that the player sees nothing and the light and noise they make carry as they always did.
@@ -34,7 +37,7 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 - **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore, `FANG_TEST_MAP=1` beside it the Test Map, `FANG_ROYALE=1` Battle Royale, `FANG_ROYALE_ZOMBIES=1` beside that Zombie Royale (all below).
 - **Voxel Build Mode** follows the mode; `FANG_VOXEL_BUILD=1` or `0` turns it on or off in either, also from the launcher. (The owner, 25 December 2026: cubes of 1.2 m clash with the look of the game and are not the
   building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both.)
-- **Building with blueprints** ([player-building.md](player-building.md)) is in both modes; "Blueprint Building" in the options (Audio & HUD) turns it off, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. Where there are no cubes, T is its key.
+- **Building with blueprints** ([player-building.md](player-building.md)) is in both modes; "Blueprint building" in the settings (Game) turns it off, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. Where there are no cubes, T is its key.
 - **A server:** `--mode arcade` or `--mode hardcore` when it is started (`tools\server.cmd --mode hardcore` for one on this machine). It says its number in the `options` of Here and Welcome, bits 1 to 3; the list of servers
   and the console show it. It is not kept in the save. A server's zombies go by `fast`, so hardcore's are slower and fewer of them are ferals. Crates and fights are not on a server yet (slice 5 of
   [multiplayer.md](multiplayer.md)): that slice must ask the mode what it may do.

@@ -37,6 +37,7 @@ use crate::survive_build::Building;
 use crate::survive_craft::Craft;
 use crate::survive_camp::Camp;
 use crate::survive_fortify::Fortify;
+use crate::survive_raise::Raise;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_course::Course;
@@ -110,6 +111,7 @@ pub enum EventKind {
     BruteDown,    // it is dead, and has dropped the item `amount`
     Horde,        // many at once, from (x, y); `amount` of them
     HordeBroken,  // and most of them are down
+    Moans,        // one of Onslaught's horde: its kind (survival::foe)
     SecondWind,   // for `amount` kills one soon after the other
     Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
     Smelt,        // somebody smells the player in it
@@ -154,7 +156,7 @@ pub enum EventKind {
     CraftTick,    // assembly hammer/noise pulse: recipe id
     CraftDone,    // finished assembling a recipe: recipe id
     CraftRefund,  // cleared/refunded a blueprint: recipe id
-    Smash,        // the car went through a fence; `amount` is its speed
+    Smash,        // the car went through a fence; `amount`: what it is made of (survival::breaking)
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
     Crash,        // the player's car ran into something, at `amount` units a second (or lost so much of its speed in it)
@@ -188,6 +190,12 @@ pub enum EventKind {
     SiegeOver,    // it is over: 0 beaten off, 1 broken, 2 dawn, 3 they lost the player, 4 he left them; 10 more if none got into the house
     CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
     CarBurns,     // and the player sits in it while it burns
+    AnimalCall,   // species kind (survival::fauna)
+    AnimalHit,    // damage
+    AnimalDied,   // species kind
+    AnimalDressed,// species kind
+    MeatCooked,   // 1.0
+    SnareSprung,  // 1.0
 }
 
 // What a blow to the player came from.
@@ -201,6 +209,7 @@ pub enum Blow {
     Fall,
     Blast,
     Crash, // the car they sat in stopped too fast
+    Animal,
 }
 
 #[derive(Clone, Copy)]
@@ -373,6 +382,8 @@ pub struct Survival {
     pub steady: Steady, // the breath, with ballistics (survive_steady.rs)
     pub loot: Loot,
     pub wildlife: crate::wildlife::Wildlife,
+    pub dress: Option<(u32, f64, f64)>, // (animal id, done, need) while field-dressing a carcass
+    pub carcass_target: Option<u32>,    // undressed carcass id in front of the player
     pub door: Option<DoorUse>, // the door E would work
     pub barring: Option<Barring>, // the one being barred
     pub newcomer: bool, // the first life since the game was started
@@ -404,19 +415,12 @@ pub struct Survival {
     pub building: Building,
     pub craft: Craft,
     pub fort: Fortify,
+    pub raise: Raise, // and building one's own
     pub camp: Camp, // what was crafted to stand in the world: what is in it, and what is done at it
     pub rain: f64, // how hard it rains, 0 to 1 (skies.rs); 0 without weather
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
-    pub story: u32,      // how much of Misha's story has been found, in all lives (survive_notes.rs)
-    pub note: u32,       // the note last found, from 1 (survive_notes.rs)
-    pub drawers: u32,    // pieces of furniture searched,
-    pub drawers_seen: Vec<(i64, i64, u32)>, // which (by house and piece),
-    pub drawer_new: bool, // and whether the one opened in this step is new,
-    pub drawer_kind: u8,  // and what the last new one is
-    pub note_left: f64,  // and seconds the screen still shows it
-    pub note_read: bool, // with the window of what was found open
     pub heard: f64,      // how far off the player was just heard, game units,
     heard_left: f64,     // and for how long that is told
     pub police: bool,    // the player drives a police car,
@@ -438,6 +442,7 @@ pub struct Survival {
     pub haunt: Haunt, // who is in a house that looked empty
     pub npcs: Npcs,   // people who are not players (docs/design/npcs.md)
     pub round: Option<Round>, // of last one standing (royale.rs)
+    pub rush: Option<crate::survive_rush::RushGun>, // Onslaught's gun and horde (survive_rush.rs, rush.rs)
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
@@ -453,7 +458,7 @@ pub struct Survival {
     pieces_seen: u32, // World::pieces_changed whose furniture the zombies have been moved out of
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
     let dz = b[2] - a[2];
@@ -503,7 +508,9 @@ impl Survival {
             sights: Sights::new(),
             steady: Steady::new(),
             loot: Loot::new(seed),
-            wildlife: crate::wildlife::Wildlife::without_animals(),
+            wildlife: crate::wildlife::Wildlife::new(),
+            dress: None,
+            carcass_target: None,
             door: None,
             barring: None,
             slip: None,
@@ -535,19 +542,12 @@ impl Survival {
             building: Building::new(),
             craft: Craft::new(),
             fort: Fortify::new(),
+            raise: Raise::new(),
             camp: Camp::new(),
             rain: 0.0,
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
-            story: 0,
-            note: 0,
-            drawers: 0,
-            drawers_seen: Vec::new(),
-            drawer_new: false,
-            drawer_kind: 0,
-            note_left: 0.0,
-            note_read: false,
             heard: 0.0,
             heard_left: 0.0,
             police: false,
@@ -572,6 +572,7 @@ impl Survival {
             haunt: Haunt::new(seed ^ 0x4a0f7),
             npcs: Npcs::new(seed ^ 0x9bc5),
             round: None,
+            rush: None,
             seed: seed,
             senses: (1.0, 1.0),
             scratch: Vec::new(),
@@ -623,6 +624,7 @@ impl Survival {
     pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, boats: Option<&Boats>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
         let dt = (input.dt as f64).max(0.0).min(MAX_DT);
         self.events.clear();
+        self.fight.sent.clear();
         let pressed = input.keys & !self.prev_keys;
         let clicked = input.buttons & !self.prev_buttons;
         self.prev_keys = input.keys;
@@ -813,7 +815,9 @@ impl Survival {
             interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };
-        let aim = self.aim(world, cam, ch);
+        let mut keys = keys;
+        let mut aim = self.aim(world, cam, ch);
+        keys.attack = self.rush_aim(&mut aim, keys.attack);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
         self.collapse_falls(world, ch, before);
@@ -837,6 +841,7 @@ impl Survival {
         self.fire_step(&s, world, out == Some(survival::item::FIRE_BOTTLE));
         self.blast_step(&s, world, out);
         self.blaze_step(&s, world);
+        self.warn_step(s.dt, world);
         self.toss.unseen();
         self.door = None;
         self.loot_keep(world, dt);
@@ -873,12 +878,61 @@ impl Survival {
                 self.fight.age(dt);
             }
             self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
+            self.raise_step(&s, world, ch, on_foot && !busy && self.hide.is_none(), input.buttons & BUTTON_RIGHT != 0);
             self.camp_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
-            let bar = bar && !self.fort_bar_key(world, &s.aim) && !self.camp_key();
+            let bar = bar && !self.fort_bar_key(world, &s.aim) && !self.raise_bar() && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
-            self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
+            let shot_at = self.events.iter().find(|e| e.kind == EventKind::Shot).map(|e| [e.x, e.y, e.z]).unwrap_or([self.player.x, self.player.y, self.player.z]);
+            let mut eco_zombies = Vec::new();
+            let mut eco_bodies = Vec::new();
+            let mut eco_fires = Vec::new();
+            if self.wildlife.is_on() {
+                for z in self.foes.list.iter() {
+                    if (z.x - self.player.x).abs() > 2400.0 || (z.y - self.player.y).abs() > 2400.0 {
+                        continue;
+                    }
+                    if z.alive() {
+                        eco_zombies.push(crate::wildlife::Threat { x: z.x, y: z.y, z: z.z, kind: z.kind });
+                    } else if eco_bodies.len() < 16 {
+                        eco_bodies.push([z.x, z.y, z.z]);
+                    }
+                }
+                for p in self.craft.props.iter() {
+                    if p.kind == survival::craft::PROP_CAMPFIRE && p.on {
+                        eco_fires.push(crate::wildlife::FireSpot { x: p.x, y: p.y, z: p.z });
+                    }
+                }
+            }
+            let eco_ctx = crate::wildlife::EcoContext {
+                hour: self.clock.hour,
+                rain: self.rain,
+                shot: shot,
+                shot_at: shot_at,
+                zombies: &eco_zombies,
+                zombie_bodies: &eco_bodies,
+                fires: &eco_fires,
+            };
+            let mut eco_events = crate::wildlife::EcoEvents::new();
+            let mut eco_player = self.player;
+            if self.npcs.ghost {
+                eco_player.in_reach = false;
+            }
+            self.wildlife.step_eco(world, &eco_player, self.seed, dt, &eco_ctx, &mut self.loot, &mut eco_events);
+            for (at, radius) in eco_events.noises.iter() {
+                self.foes.noise(at[0], at[1], at[2], *radius);
+            }
+            for (at, kind) in eco_events.calls.iter() {
+                self.event(EventKind::AnimalCall, at[0], at[1], at[2], *kind as f64);
+            }
+            for h in eco_events.player_hits.iter() {
+                self.hurt_player_by(Blow::Animal, h.damage, h.at, h.bleed);
+            }
+            if self.wildlife.is_on() && !self.wildlife.animals.is_empty() {
+                self.foes.notice_wildlife(&mut self.wildlife.animals, dt);
+            }
+            self.dress_step(world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_E != 0, dt);
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
             self.course_step(&s, world);
@@ -891,11 +945,11 @@ impl Survival {
                 self.heard = 0.0;
             }
             self.beset = on_foot && self.hide.is_none() && self.crowded(world);
-            self.note_step(world, dt);
             self.crate_solid(ch);
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;
+                self.fires.player_burn = self.fires.player_burn.min(2.5);
                 self.bag_open = false;
                 self.close_container();
                 self.craft.assembling = None;
@@ -1171,6 +1225,9 @@ impl Survival {
         if self.dead {
             return;
         }
+        if self.rush.is_some() && (what == Blow::Blast || what == Blow::Fire || what == Blow::Tree) {
+            return; // (in Onslaught what one throws by itself, and what comes of it, is the horde's trouble)
+        }
         if !self.needs.dead() {
             self.blow = what;
         }
@@ -1195,6 +1252,71 @@ impl Survival {
             self.needs.bleed();
         }
         self.event(EventKind::Hurt, from[0], from[1], from[2], damage);
+    }
+
+    pub fn has_blade(&self) -> bool {
+        self.bag.count(item::KNIFE) > 0 || self.bag.count(item::HATCHET) > 0 || self.bag.count(item::MACHETE) > 0
+    }
+
+    pub fn dress_start(&mut self, id: u32) {
+        self.dress = Some((id, 0.0, survival::fauna::dress_seconds(self.has_blade())));
+    }
+
+    fn dress_step(&mut self, world: &World, able: bool, held: bool, dt: f64) {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let (fx, fy) = (-(sin(self.gaze) as f64), -(cos(self.gaze) as f64));
+        self.carcass_target = if able && !self.dead && !self.ui_open() && self.wildlife.is_on() {
+            self.wildlife.carcass_near(px, py, pz, fx, fy).map(|i| self.wildlife.animals[i].id)
+        } else {
+            None
+        };
+        let (cid, done, need) = match self.dress {
+            Some(d) => d,
+            None => return,
+        };
+        let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != px || e.y != py));
+        if !able || !held || struck || self.dead || self.ui_open() {
+            self.dress = None;
+            return;
+        }
+        let idx = match self.wildlife.animals.iter().position(|a| a.id == cid && !a.alive() && !a.dressed) {
+            Some(i) => i,
+            None => {
+                self.dress = None;
+                return;
+            }
+        };
+        let a = self.wildlife.animals[idx];
+        let d = ((a.x - px) * (a.x - px) + (a.y - py) * (a.y - py)).sqrt();
+        if d > 125.0 || (a.z - pz).abs() > 50.0 {
+            self.dress = None;
+            return;
+        }
+        let next = done + dt;
+        if next < need - 1.0e-9 {
+            self.dress = Some((cid, next, need));
+            return;
+        }
+        self.wildlife.animals[idx].dressed = true;
+        self.wildlife.animals[idx].dead_age = 0.0;
+        let def = survival::fauna::def(a.kind);
+        if def.meat > 0 {
+            let left = self.bag.add(item::RAW_MEAT, def.meat);
+            if left > 0 {
+                let z = world.stand(a.x, a.y, a.z);
+                let _ = self.loot.lay(a.x, a.y, z, survival::bag::Stack { item: item::RAW_MEAT, count: left }, Vec::new());
+            }
+        }
+        if def.pelt > 0 {
+            let left = self.bag.add(item::PELT, def.pelt);
+            if left > 0 {
+                let z = world.stand(a.x, a.y, a.z);
+                let _ = self.loot.lay(a.x, a.y, z, survival::bag::Stack { item: item::PELT, count: left }, Vec::new());
+            }
+        }
+        self.foes.noise(a.x, a.y, a.z, 180.0);
+        self.event(EventKind::AnimalDressed, a.x, a.y, a.z, a.kind as f64);
+        self.dress = None;
     }
 
     // The weapon in hand (weapon::*).

@@ -106,6 +106,11 @@ struct Cell {
 
 const GONE: usize = 6;
 
+// Is a cell wall from the bottom to the top?
+fn whole(c: &Cell) -> bool {
+    c.wall && c.gones == 0 && c.c0 >= c.c1
+}
+
 // The heights over which a cell is solid.
 fn solid(c: &Cell, z0: f64, z1: f64, out: &mut Vec<(f64, f64)>) {
     out.clear();
@@ -201,16 +206,22 @@ struct Grid {
 }
 
 fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
-    let mut cells: Vec<Cell> = Vec::new();
+    let mut cells: Vec<Cell> = Vec::with_capacity(g.nx * g.ny);
+    // (a tower has many walls and holes, and a cell is asked about each: only those of this storey, and of the walls those that reach the row)
+    let walls: Vec<Block> = h.walls.iter().filter(|w| w.floor == k).map(|w| w.b).collect();
+    let cuts: Vec<Cut> = h.cuts.iter().filter(|c| c.floor == k).copied().collect();
+    let mut row: Vec<Block> = Vec::new();
     for j in 0..g.ny {
+        let f = (g.ys[j] + g.ys[j + 1]) * 0.5;
+        row.clear();
+        row.extend(walls.iter().filter(|w| f >= w.f0 && f <= w.f1).copied());
         for i in 0..g.nx {
             let a = (g.xs[i] + g.xs[i + 1]) * 0.5;
-            let f = (g.ys[j] + g.ys[j + 1]) * 0.5;
-            let mut c = Cell { wall: h.wall_at(k, a, f), c0: 1.0e9, c1: -1.0e9, door: false, room: ROOM_HALL, id: -1, hole: false, up_hole: false, gone: [(0.0, 0.0); GONE], gones: 0 };
+            let mut c = Cell { wall: row.iter().any(|w| w.has(a, f)), c0: 1.0e9, c1: -1.0e9, door: false, room: ROOM_HALL, id: -1, hole: false, up_hole: false, gone: [(0.0, 0.0); GONE], gones: 0 };
             if c.wall {
-                for n in 0..h.cuts.len() {
-                    let cut = h.cuts[n];
-                    if cut.floor == k && cut.covers(a, f) {
+                for n in 0..cuts.len() {
+                    let cut = cuts[n];
+                    if cut.covers(a, f) {
                         c.c0 = c.c0.min(cut.z0);
                         c.c1 = c.c1.max(cut.z1);
                         c.door = c.door || cut.door;
@@ -246,6 +257,8 @@ fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
                     }
                 }
             }
+            // (a church's tower goes on up through the ceiling)
+            c.up_hole = c.up_hole || crate::church::open_above(&h.spec, a, f);
             if h.well.map_or(false, |w| w.has(a, f)) {
                 // (the shaft to the bunker: bunker.rs draws its lining)
                 c.hole = c.hole || !h.buried && k == 0;
@@ -257,15 +270,43 @@ fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
     cells
 }
 
+// What the walls, the floor and the ceiling of each room of a storey are painted with, in the richer look: at 0 what is in no room, at r + 1 room r.
+struct Rooms {
+    walls: Vec<roompaint::Finish>,
+    floors: Vec<roompaint::Finish>,
+    ceilings: Vec<roompaint::Finish>,
+}
+
+fn wet(room: u8) -> bool {
+    room == ROOM_KITCHEN || room == ROOM_BATHROOM || room == flats::STAIRWELL || premises::tiled(room)
+}
+
+fn rooms_of(pal: &Pal, s: &HouseSpec, plan: &HousePlan, k: usize) -> Rooms {
+    let mut out = Rooms { walls: Vec::new(), floors: Vec::new(), ceilings: Vec::new() };
+    if !pal.rich {
+        return out;
+    }
+    for n in 0..plan.floors[k].rooms.len() + 1 {
+        let (id, room) = if n == 0 { (-1, ROOM_HALL) } else { (n as i32 - 1, plan.floors[k].rooms[n - 1].kind) };
+        out.walls.push(roompaint::wall(pal, s, k, id, room));
+        out.floors.push(roompaint::floor(pal, s, k, id, room, wet(room)));
+        out.ceilings.push(roompaint::ceiling(pal, s, k, id));
+    }
+    out
+}
+
 // The vertical faces between two neighbouring cells (either may be outside the house: -1), on the line `p` of the axis, over u0..u1.
-fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cells: &Vec<Cell>, k: usize, lo_cell: i32, hi_cell: i32, axis: usize, p: f64, u0: f64, u1: f64) {
+fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, rooms: &Rooms, cells: &Vec<Cell>, k: usize, lo_cell: i32, hi_cell: i32, axis: usize, p: f64, u0: f64, u1: f64) {
     let z0 = h.wall_z0(k);
     let z1 = h.wall_z1(k);
     for turn in 0..2 {
         // the faces of the lower cell look up the axis, those of the higher one down it
         let (from, to, dir) = if turn == 0 { (lo_cell, hi_cell, 1.0) } else { (hi_cell, lo_cell, -1.0) };
-        if from < 0 {
+        if from < 0 || !cells[from as usize].wall {
             continue;
+        }
+        if to >= 0 && whole(&cells[to as usize]) {
+            continue; // (nothing of it is seen)
         }
         let mut pieces: Vec<(f64, f64)> = Vec::new();
         solid(&cells[from as usize], z0, z1, &mut pieces);
@@ -309,7 +350,7 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
                 face(b, fr, axis, p, u0, u1, lo, hi, dir, paint.reveal);
             } else if pal.rich && !barn::is(h.spec.civic) && !h.buried && other.room != crate::bunker::HUT {
                 // (the byte that tells how high it is goes no farther than 3.6 m: a higher room has a plain wall over that)
-                let q = roompaint::wall(pal, &h.spec, k, other.id, other.room);
+                let q = &rooms.walls[(other.id + 1) as usize];
                 let split = h.floor_z(k) + roompaint::TELLS;
                 let was = b.grain;
                 b.mat = q.mat;
@@ -333,7 +374,7 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
     }
 }
 
-fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g: &Grid, cells: &Vec<Cell>, below: &Vec<Cell>, k: usize) {
+fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, rooms: &Rooms, g: &Grid, cells: &Vec<Cell>, below: &Vec<Cell>, k: usize) {
     let nx = g.nx;
     let ny = g.ny;
     let fz = h.floor_z(k);
@@ -342,14 +383,14 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
         for i in 0..nx + 1 {
             let lo = if i == 0 { -1 } else { (j * nx + i - 1) as i32 };
             let hi = if i == nx { -1 } else { (j * nx + i) as i32 };
-            sides(b, fr, h, pal, paint, cells, k, lo, hi, FACE_A, g.xs[i], g.ys[j], g.ys[j + 1]);
+            sides(b, fr, h, pal, paint, rooms, cells, k, lo, hi, FACE_A, g.xs[i], g.ys[j], g.ys[j + 1]);
         }
     }
     for j in 0..ny + 1 {
         for i in 0..nx {
             let lo = if j == 0 { -1 } else { ((j - 1) * nx + i) as i32 };
             let hi = if j == ny { -1 } else { (j * nx + i) as i32 };
-            sides(b, fr, h, pal, paint, cells, k, lo, hi, FACE_F, g.ys[j], g.xs[i], g.xs[i + 1]);
+            sides(b, fr, h, pal, paint, rooms, cells, k, lo, hi, FACE_F, g.ys[j], g.xs[i], g.xs[i + 1]);
         }
     }
     for j in 0..ny {
@@ -357,16 +398,15 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
             let c = cells[j * nx + i];
             let (u0, u1, v0, v1) = (g.xs[i], g.xs[i + 1], g.ys[j], g.ys[j + 1]);
             let threshold = c.wall && (c.door && c.c0 <= fz + 0.01 || c.gones > 0 && c.gone[0].0 <= fz + 0.01);
-            let wet = c.room == ROOM_KITCHEN || c.room == ROOM_BATHROOM || c.room == flats::STAIRWELL || premises::tiled(c.room);
             let bare = h.spec.civic == sites::CONTROL || h.buried; // (the control tower and the bunker are bare concrete)
             if pal.rich && !bare && !barn::is(h.spec.civic) {
                 if (!c.wall || threshold) && !c.hole {
-                    let q = roompaint::floor(pal, &h.spec, k, c.id, c.room, wet);
+                    let q = &rooms.floors[(c.id + 1) as usize];
                     b.mat = q.mat;
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, q.col);
                 }
             } else if (!c.wall || threshold) && !c.hole {
-                if wet {
+                if wet(c.room) {
                     b.mat = MAT_CONCRETE | MAT_INDOOR;
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.tile);
                 } else {
@@ -377,7 +417,7 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
             if !c.wall && !c.up_hole && !barn::is(h.spec.civic) {
                 // (a barn's hall is open to its roof: barn.rs draws that)
                 if pal.rich && !h.buried {
-                    let q = roompaint::ceiling(pal, &h.spec, k, c.id);
+                    let q = &rooms.ceilings[(c.id + 1) as usize];
                     b.mat = q.mat;
                     face(b, fr, FACE_H, cz, u0, u1, v0, v1, -1.0, q.col);
                 } else {
@@ -711,7 +751,7 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
     let mut below: Vec<Cell> = Vec::new();
     for k in 0..storeys {
         let cells = cells_of(&g, h, plan, k);
-        storey(b, fr, h, pal, &paint, &g, &cells, &below, k);
+        storey(b, fr, h, pal, &paint, &rooms_of(pal, &h.spec, plan, k), &g, &cells, &below, k);
         below = cells;
     }
     for n in 0..h.stairs.len() {

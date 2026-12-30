@@ -43,11 +43,12 @@ const REELS: f64 = 0.8; // and reels for so many seconds
 const FLUNG: f32 = 175.0; // units a second the dead fly who stood where it kills,
 const UPWARDS: f32 = 75.0; // and as many up
 const BITS: usize = 24; // flying pieces of what one blast breaks, or about
-const FELT: f64 = 8.0; // a wall is felt for its pieces so finely
 const BOTTLE: f64 = 17.0; // a gas bottle on the ground stands so high,
 const PIERCES: f64 = 5.0; // and a round that passes this near to its middle line goes into it
 const SKIN: f64 = 1.5; // a round that comes so near a pump's box has struck it,
 const PUMP_HOLDS: f64 = 2.5; // and so many pistol rounds' damage it takes: two do not do it, three do, also from a little off
+const TORN: f64 = 2.5; // seconds until a pump that a car has run into goes up: long enough to back away from it,
+const LEAKS: f64 = 42.0; // and how wide the petrol burns at its foot until then
 const SLOW: [f64; 2] = [2.0, 4.0]; // seconds until what burning petrol reaches goes up, least and most
 const WARMS: f64 = 40.0; // what stands so near a lit campfire
 const SEATED: f64 = 55.0; // a car reaches so far round who sits in it
@@ -461,40 +462,39 @@ fn walls_met(world: &World, slot: usize, house: usize, b: &Blast, at: [f64; 3], 
             out.push((WallHit { t: 0.0, slot: slot, house: house, cut: *c, stuff: breaking::WINDOW }, 1.0, mid));
         }
     }
-    let mut met: Vec<Cut> = Vec::new();
-    for w in h.walls.iter() {
-        let near = near_point([a, f, at[2]], &w.b, 0.0);
-        if apart([a, f, at[2]], near) >= b.reach {
+    let p = [a, f, at[2]];
+    for i in 0..h.walls.len() {
+        let w = h.walls[i];
+        let stuff = match h.wall_stuff(i) {
+            Some(s) => s,
+            None => continue,
+        };
+        let full = blast::strength(stuff);
+        if full <= 0.0 || apart(p, near_point(p, &w.b, 0.0)) >= b.reach {
             continue;
         }
-        let (lo, hi, q0, q1) = if w.along_i { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
         let u = if w.along_i { a } else { f };
-        let mut s = lo.max(u - b.reach) + 1.0;
-        while s < hi.min(u + b.reach) {
-            let mut z = w.b.z0.max(h.floor_z(w.floor)).max(at[2] - b.reach) + 1.0;
-            while z < w.b.z1.min(at[2] + b.reach) {
-                // a short line through the wall there
-                let (p, q) = if w.along_i { (to_world(&h.spec, s, q0 - 0.5), to_world(&h.spec, s, q1 + 0.5)) } else { (to_world(&h.spec, q0 - 0.5, s), to_world(&h.spec, q1 + 0.5, s)) };
-                let found = h.piece_met([p.0, p.1, z], [q.0, q.1, z], true);
-                z += FELT;
-                let (cut, stuff) = match found {
-                    Some((_t, cut, stuff)) if stuff != breaking::WINDOW => (cut, stuff),
-                    _ => continue,
-                };
-                if met.iter().any(|c| breakwall::same(c, &cut)) {
-                    continue;
+        for column in h.wall_columns(i).iter() {
+            if column.is_empty() {
+                continue;
+            }
+            let (lo, hi) = (column[0].0.lo, column[0].0.hi);
+            let du = (lo - u).max(u - hi).max(0.0);
+            if du >= b.reach {
+                continue;
+            }
+            for &(cut, window) in column.iter() {
+                if window {
+                    continue; // windows were checked above
                 }
-                met.push(cut);
                 let m = WallHit { t: 0.0, slot: slot, house: house, cut: cut, stuff: stuff };
-                let full = blast::strength(stuff);
-                if full <= 0.0 || world.wall_gone(&m) {
+                if world.wall_gone(&m) {
                     continue;
                 }
                 if let Some((d, mid)) = cut_met(world, h, &cut, at, from, b.reach, scratch) {
                     out.push((m, blast::rounds(b, d) / full, mid));
                 }
             }
-            s += FELT;
         }
     }
 }
@@ -607,13 +607,22 @@ fn struck(world: &World, s: &Survival, b: &Blast, at: [f64; 3], from: Rays, scra
         }
     }
     for c in world.blocks.list.iter() {
-        let h = SIDE * 0.5;
-        let cube = Block::new(c.x - h, c.x + h, c.y - h, c.y + h, c.z, c.z + SIDE);
-        let near = near_point(at, &cube, 0.0);
+        // (in its own frame: a wall of a house of one's own is thin and high, and stands any way round)
+        let cube = c.box_of();
+        let nearest = |p: [f64; 3], inset: f64| {
+            if c.pitched() {
+                return c.near_roof(p, -inset);
+            }
+            let (u, v) = c.local(p[0], p[1]);
+            let q = near_point([u, v, p[2]], &cube, inset);
+            let (x, y) = c.world(q[0], q[1]);
+            [x, y, q[2]]
+        };
+        let near = nearest(at, 0.0);
         let def = building::def(c.kind);
         let full = blast::strength(def.stuff) * def.size;
         let part = if full > 0.0 { blast::rounds(b, apart(at, near)) / full } else { 0.0 };
-        if part > 0.0 && open_to(world, from, near_point(from.p, &cube, 2.0), 8.0, scratch) {
+        if part > 0.0 && open_to(world, from, nearest(from.p, if c.framed() { -1.0 } else { 2.0 }), 8.0, scratch) {
             out.cubes.push(([c.x, c.y, c.z], part));
         }
     }
@@ -912,6 +921,13 @@ impl Survival {
         }
         self.blast_living(world, &b, at, from, by);
         self.blast_breaks(world, at, hit);
+        // the wild bushes round it (not those on the hill over a bunker, nor those under what goes up in the air)
+        if !world.under(at[0], at[1], at[2]) && at[2] - world.footing(at[0], at[1]) < b.reach {
+            let r = b.reach + 30.0;
+            for bush in world.flatten([at[0] - r, at[1] - r, at[0] + r, at[1] + r], |x, y, near| (x - at[0]).hypot(y - at[1]) < b.reach + near).iter() {
+                self.debris.rustles(world, bush, away(at, bush.x, bush.y), 260.0);
+            }
+        }
         self.blast_lights(sets_off, by);
         // (what is hot of it: petrol and gas set alight what they reach, a gas bottle half as far)
         let hot = match kind {
@@ -1020,6 +1036,7 @@ impl Survival {
         let spare = self.blasts.spare.take().unwrap_or_else(|| Debris::new(1));
         let real = std::mem::replace(&mut self.debris, spare);
         self.breaking.by = Some(By::Blast);
+        world.begin_edits();
         let mut broke: Vec<([f64; 3], (f64, f64), u8)> = Vec::new();
         for (m, part, mid) in hit.walls.iter() {
             if world.wall_gone(m) {
@@ -1116,6 +1133,7 @@ impl Survival {
                 self.logs_come_down(world, &spec);
             }
         }
+        world.flush_edits();
         self.breaking.by = None;
         // some of the pieces fly: about BITS in all, of all the places that broke
         let every = (broke.len() * 3 + BITS - 1) / BITS;
@@ -1293,6 +1311,20 @@ impl Survival {
             }
         }
         self.light(blast::FUEL, item::GAS_BOTTLE, mid, [0.0, 0.0, 0.0], left, by);
+    }
+
+    // A car has run into `o`. A pump breaks open: what runs out burns at its foot, and soon it goes up.
+    pub(crate) fn pump_struck(&mut self, world: &World, o: &Obstacle, by: u32) {
+        let mid = pump_middle(o);
+        if !is_pump(o) || self.gone_up(o) || self.blasts.lit.iter().any(|l| l.kind == blast::FUEL && apart(l.at, mid) < 20.0) {
+            return;
+        }
+        let ground = world.stand(o.x, o.y, mid[2]);
+        self.burn_at(o.x, o.y, ground, LEAKS, 1.0);
+        self.debris.burst(mid, (o.ux, o.uy), 6, o.hu, breaking::POST);
+        self.event(EventKind::Breaks, mid[0], mid[1], ground, breaking::POST as f64);
+        self.foes.noise(mid[0], mid[1], ground, breaking::CRASH);
+        self.light_pump(mid, TORN, by);
     }
 
     // One that stands or lies (a gas bottle, a pump) is to go up in `left` seconds.

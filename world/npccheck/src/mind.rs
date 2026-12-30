@@ -39,7 +39,7 @@ fn stage(role: Role, nature: Nature, level: Level) -> Stage {
     let mut v = View::new(role, nature);
     v.dt = 1.0 / 30.0;
     v.me.level = level.index() as f32 / 3.0;
-    v.arm = npcio::Arm { weapon: weapon::PISTOL, gun: true, loaded: 12, magazine: 12, spare: 24, reload: 0.0, wait: 0.0, cone: 0.02, has_gun: true, has_blade: true };
+    v.arm = npcio::Arm { weapon: weapon::PISTOL, gun: true, loaded: 12, magazine: 12, spare: 24, reload: 0.0, wait: 0.0, shot: npcio::LONG_AGO, cone: 0.02, has_gun: true, has_blade: true };
     Stage { mind: Script::new(Skill::of(level), role, nature, 7), v: v, x: 0.0, y: 0.0, look: 0.0, t: 0.0, others: Vec::new(), places: Vec::new(), goal: None, fired: 0, said: Vec::new() }
 }
 
@@ -55,6 +55,7 @@ impl Stage {
         self.v.time += dt as f64;
         self.v.struck += dt;
         self.v.passed += dt;
+        self.v.arm.shot += dt;
         for o in self.others.iter_mut() {
             o.x += o.v[0] * dt;
             o.y += o.v[1] * dt;
@@ -98,6 +99,7 @@ impl Stage {
             self.fired += 1;
             self.v.arm.loaded -= 1;
             self.v.arm.wait = 0.3;
+            self.v.arm.shot = 0.0;
         }
         if c.say != npcio::NOTHING {
             self.said.push(c.say);
@@ -181,7 +183,7 @@ pub fn run(t: &mut Tally) {
 
     // nothing in its hands, one with a gun ahead, a house to the side and one behind that one
     let mut s = stage(Role::Fighter, Nature::Hostile, Level::Regular);
-    s.v.arm = npcio::Arm { weapon: weapon::FISTS, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, cone: 0.02, has_gun: false, has_blade: false };
+    s.v.arm = npcio::Arm { weapon: weapon::FISTS, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, shot: npcio::LONG_AGO, cone: 0.02, has_gun: false, has_blade: false };
     s.others.push(person(FOE, 1, 0.0, -700.0));
     s.places.push((HOUSE, 4, 0.0, -900.0, 0.45));
     s.places.push((HOUSE, 5, 600.0, 200.0, 0.45));
@@ -198,7 +200,7 @@ pub fn run(t: &mut Tally) {
 
     // and with nothing to find: it does not stand at a post or in the middle of the circle to be shot
     let mut s = stage(Role::Fighter, Nature::Hostile, Level::Elite);
-    s.v.arm = npcio::Arm { weapon: weapon::FISTS, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, cone: 0.02, has_gun: false, has_blade: false };
+    s.v.arm = npcio::Arm { weapon: weapon::FISTS, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, shot: npcio::LONG_AGO, cone: 0.02, has_gun: false, has_blade: false };
     s.v.zone.on = true;
     s.v.zone.radius = 2000.0;
     s.others.push(person(FOE, 1, 0.0, -700.0));
@@ -315,4 +317,66 @@ pub fn run(t: &mut Tally) {
     s.places.push((LAST_SEEN, 1, 0.0, -500.0, 0.8));
     s.runs(9.0);
     t.line(s.y < -250.0, &format!("a bandit goes after a foe who is out of sight ({} units in 9 seconds)", (-s.y).round()));
+
+    // Battle Royale self-preservation: a hurt fighter in a round disengages to flee/heal, while an arena fighter never does
+    let mut r = stage(Role::Fighter, Nature::Hostile, Level::Regular);
+    r.v.zone.on = true;
+    r.v.zone.radius = 5000.0;
+    r.v.me.health = 20.0;
+    r.v.me.bandages = 1;
+    r.others.push(person(FOE, 1, 0.0, -500.0));
+    r.places.push((AWAY, 1, 0.0, 900.0, 0.5));
+    let c = r.runs(2.0);
+    let mut a = stage(Role::Fighter, Nature::Hostile, Level::Regular);
+    a.v.me.health = 20.0;
+    a.v.me.bandages = 1;
+    a.others.push(person(FOE, 1, 0.0, -500.0));
+    a.places.push((AWAY, 1, 0.0, 900.0, 0.5));
+    a.runs(2.0);
+    t.line(r.mind.mood == Mood::Flee && c.sprint && a.mind.mood != Mood::Flee, "a hurt fighter in a round disengages to flee; an arena fighter never does");
+
+    // Zone-safe fleeing: outside the circle, a fleeing fighter runs toward ZONE instead of AWAY
+    let mut zf = stage(Role::Fighter, Nature::Hostile, Level::Regular);
+    zf.v.zone.on = true;
+    zf.v.zone.outside = true;
+    zf.v.zone.radius = 5000.0;
+    zf.v.me.health = 20.0;
+    zf.v.me.bandages = 1;
+    zf.others.push(person(FOE, 1, 0.0, -300.0));
+    zf.places.push((AWAY, 1, 0.0, 900.0, 0.5));
+    zf.places.push((ZONE, 1, 0.0, -900.0, 1.3));
+    zf.runs(1.5);
+    t.line(zf.mind.mood == Mood::Flee && zf.goal.map_or(false, |g| g.0 == ZONE), "outside the circle, a fleeing fighter runs into the safe zone instead of AWAY");
+
+    // Zombie Royale noise discipline & kiting: a veteran in gunfire=3 kites/flees 3 zombies instead of firing loud shots
+    let mut zv = stage(Role::Fighter, Nature::Hostile, Level::Veteran);
+    zv.v.zone.on = true;
+    zv.v.zone.radius = 5000.0;
+    zv.v.gunfire = 3.0;
+    for k in 0..3 {
+        zv.others.push(zombie(k, -60.0 + 60.0 * k as f32, -200.0));
+    }
+    zv.runs(1.0);
+    let mut zn = stage(Role::Fighter, Nature::Hostile, Level::Rookie);
+    zn.v.zone.on = true;
+    zn.v.zone.radius = 5000.0;
+    zn.v.gunfire = 1.0;
+    for k in 0..3 {
+        zn.others.push(zombie(k, -60.0 + 60.0 * k as f32, -200.0));
+    }
+    zn.runs(1.0);
+    t.line(zv.fired == 0 && zv.mind.mood == Mood::Flee && zn.fired > 0, &format!("in Zombie Royale a veteran kites 3 zombies quietly ({} shots), while a normal-gunfire rookie shoots ({} shots)", zv.fired, zn.fired));
+
+    // Zombie Royale indoor siege evasion: after a loud shot indoors, a veteran sprints for the outdoor AWAY spot
+    let mut se = stage(Role::Fighter, Nature::Hostile, Level::Veteran);
+    se.v.zone.on = true;
+    se.v.zone.radius = 5000.0;
+    se.v.gunfire = 3.0;
+    se.v.me.indoors = true;
+    se.v.arm.shot = 1.0;
+    se.places.push((AWAY, 2, 0.0, -500.0, 0.9));
+    se.places.push((HOUSE, 5, 300.0, 0.0, 0.45));
+    se.places.push((POST, 6, 400.0, 200.0, 0.15));
+    let sc = se.runs(0.5);
+    t.line(se.goal.map_or(false, |g| g.0 == AWAY) && sc.sprint, "after a loud shot indoors in Zombie Royale, a veteran sprints out to AWAY");
 }

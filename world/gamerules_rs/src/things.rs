@@ -41,13 +41,13 @@ pub fn size(item: u8) -> (u8, u8) {
         52 => (5, 3),                  // the submachine gun
         23 => (1, 4),                  // wood
         26 | 27 | 81 | 82 | 83 => (2, 2),  // scrap, dirty clothes, a canteen however full
-        31 | 34 | 86 => (2, 2),        // bread, jam, a charge
-        32 | 58 | 59 => (2, 1),        // cheese, jam bread, cheese bread
+        31 | 34 | 86 | 93 => (2, 2),        // bread, jam, a charge, pelt
+        32 | 58 | 59 | 91 | 92 => (2, 1),   // cheese, jam bread, cheese bread, raw/cooked meat
         73 | 74 | 76 | 78 => (2, 1),   // suppressors, a scope, a bipod
         41 | 87 => (4, 4),             // the packs (and a gas bottle)
         42 => (5, 5),
         43 | 44 => (6, 6),
-        45 => (2, 2),                  // hats
+        45 | 88 => (2, 2),             // hats, a helmet
         46 => (2, 1),
         47 => (3, 2),
         48 => (4, 3),                  // jacket, hoodie, vest
@@ -71,7 +71,7 @@ pub fn stack(item: u8) -> u16 {
         23 => 5,       // wood
         25 | 26 | 27 => 10,
         35 | 36 | 72 => 6,  // berries, mushrooms, bolts
-        37 | 38 | 39 | 40 => 4,
+        37 | 38 | 39 | 40 | 91 | 92 | 93 => 4,
         _ => 1,
     }
 }
@@ -79,7 +79,7 @@ pub fn stack(item: u8) -> u16 {
 /// Where on the body it belongs; HANDS: nowhere else.
 pub fn slot(item: u8) -> u8 {
     match item {
-        45 | 46 | 47 => HEAD,
+        45 | 46 | 47 | 88 | 89 | 90 => HEAD,
         48 | 49 | 54 => TOP,
         50 => VEST,
         51 | 55 => LEGS,

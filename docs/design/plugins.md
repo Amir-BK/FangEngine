@@ -6,7 +6,7 @@ or ties one down changes its row here. It goes on from the layers of `worldlib` 
 **In short**
 
 - The engine never uses the game (`tools/check-engine.sh`). Inside the game only programs use Vulkan, never the libraries.
-- Ready to be used elsewhere: `fang`, `rattlib`, `fangsynth` and `flightlib`. `worldgen` is, but for one licence (below). None is published.
+- Ready to be used elsewhere: `fang`, `rattlib`, `fangsynth`, `fangecho` and `flightlib`. `worldgen` is, but for one licence (below). `fangecho` still lacks a manifest. None is published.
 - Next to be taken out of the game: cars, then boats and bicycles.
 - The look of the island (its streets, trees, water, weather and night) is written into the Vulkan renderer and is the hardest to separate.
 
@@ -17,7 +17,7 @@ or ties one down changes its row here. It goes on from the layers of `worldlib` 
 | | Crates |
 |---|---|
 | **No renderer at all** | `worldgen` `gamerules_rs` `fangnet` `fangsound`, and the multiplayer server's `wire` `gate` `areas` `minds` `gamerules` |
-| **`fang` only:** numbers, triangles, text. Whoever uses them chooses the renderer | `rattlib` `fangsynth` `flightlib` `survival` `worldlib`, and `netplay` (with `fangnet`) |
+| **`fang` only:** numbers, triangles, text. Whoever uses them chooses the renderer | `rattlib` `fangsynth` `fangecho` `flightlib` `survival` `worldlib`, and `netplay` (with `fangnet`) |
 | **`fangvk`** | `rattlib-vk`, `worldvk` (the game one plays), and the examples `picturesvk` `rollervk` `starlanevk` |
 
 So all that the game *is* exists without Vulkan: `worldlib` makes the triangles of houses, cars and people, and the program `world` draws them in software. What
@@ -66,6 +66,7 @@ them. They can be used from this repository.
 | Core, software renderer | `fang` | no | accepted, packed, not published | |
 | Small-game library | `rattlib` | no; a window needs `rattlib-vk` | accepted, packed, not published | |
 | Synthesiser | `fangsynth` | no | accepted with its program, not published | |
+| Walls and sound | `fangecho` | no | new on 28 December 2026, knows `fang` only; README and `examples/echocheck` are there | not tried as a package, a manifest |
 | Aircraft | `flightlib` | no | accepted with its program, not published | the names of these three are general ones, and a published name stays: decide before |
 | World from a seed | `worldgen` | no | accepted with its program, **not to be published yet** | **Licence:** the streets of the grid towns (`roads.rs`: `street`, `lay_out`) follow `build_city_street` of Cataclysm: DDA statement by statement, which is CC BY-SA 3.0 and not MIT. They must be written anew, or the owner decides otherwise. Else: its interface is `land.rs`, in metres; the game itself does not go through it, so change it when the game's world gets a new switch (`Land::island`) |
 | Cars | `worldlib`: `cars` `cardrive` `crashing` `drivetrain` `carmodel` `carbody` `cardents` | no | tied | they ask `World` for ground and obstacles, and `survival` for harm |

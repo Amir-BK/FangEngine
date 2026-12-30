@@ -1,15 +1,17 @@
 // Public lots face their street. Positions below are relative to the middle of
 // the old building footprint, with +f towards the road, height above the pad.
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::{MAT_CONCRETE, MAT_ENAMEL, MAT_WOOD};
+use crate::mats::{MAT_CONCRETE, MAT_DIRT, MAT_ENAMEL};
 use fang::math::{cos, sin, Vec3};
 use worldgen::civic::{park, SQUARE};
 use worldgen::hash::hash2;
 use worldgen::terrain::Ctx;
 
+use crate::beds::{self, Bed};
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
-use crate::shapes::{link, prism, quad_pts, tri_pts, Local};
+use crate::shapes::{link, prism, quad_pts, tri_pts};
+use crate::solids::{shell, Here};
 use crate::town::{grid_spec_of, house_centre, organic_spec_of, Frame, HouseSpec};
 
 pub fn lots(ctx: &Ctx, out: &mut Vec<HouseSpec>) {
@@ -28,7 +30,7 @@ pub fn lots(ctx: &Ctx, out: &mut Vec<HouseSpec>) {
     }
 }
 
-pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
+pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, beds: &mut Vec<Bed>, cx: i32, cy: i32, detail: bool) {
     let mut list = Vec::new();
     lots(ctx, &mut list);
     let ox = cx as f64 * 1000.0;
@@ -101,6 +103,9 @@ pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, keep: &
                 fr.cuboid(b, -w + 12.0, w - 12.0, v - 1.5, v + 1.5, z + 1.5, z + 2.5, pal.hex(0x83776c));
             }
             planter(b, pal, &fr, 62.0 - w, d - 38.0, z);
+            if detail && pal.rich {
+                beds.push(earth(&fr, 62.0 - w, d - 38.0, z, s.lcx.floor() as i32));
+            }
             let pump = Frame {
                 x: x - ox - s.fy * (w - 62.0) + s.fx * (d - 38.0),
                 y: y - oy + s.fx * (w - 62.0) + s.fy * (d - 38.0),
@@ -117,37 +122,59 @@ pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, keep: &
     }
 }
 
+pub const SAMPLES: [&str; 8] = ["bench", "planter", "worker monument", "rocket monument", "cascade fountain", "crown fountain", "octagonal fountain", "playground"];
+
+// One of a square's or a playground's things by itself at the batch's origin, for the tools that look at them (world/propview).
+pub fn sample(b: &mut Batch, pal: &Pal, what: usize) -> Option<Bed> {
+    let fr = Frame { x: 0.0, y: 0.0, fx: 0.0, fy: 1.0 };
+    match what {
+        0 => bench(b, pal, &fr, 0.0, 0.0, 0.0),
+        1 => planter(b, pal, &fr, 0.0, 0.0, 0.0),
+        2 | 3 => monument(b, pal, &fr, 0.0, 0.0, what == 3),
+        4..=6 => fountain(b, pal, &fr, 0.0, 0.0, what as i32 - 4, true),
+        _ => playground(b, pal, &fr, 0.0, true),
+    }
+    b.mat = MAT_PLAIN;
+    if what == 1 { Some(earth(&fr, 0.0, 0.0, 0.0, 3)) } else { None }
+}
+
+// The bench of all streets and gardens, longer (oldyard.rs). Its back is to the edge of the square.
 fn bench(b: &mut Batch, pal: &Pal, fr: &Frame, a: f64, f: f64, z: f64) {
-    b.mat = MAT_CONCRETE;
-    for side in [-31.0, 31.0] {
-        let x = a + side;
-        fr.cuboid(b, x - 4.0, x + 4.0, f - 10.0, f + 10.0, z + 1.0, z + 17.0, pal.hex(0x686962));
-        fr.cuboid(b, x - 2.0, x + 2.0, f - 12.0, f - 9.0, z + 12.0, z + 36.0, pal.hex(0x444340));
-    }
-    b.mat = MAT_WOOD;
-    for i in 0..3 {
-        let y = f - 8.0 + i as f64 * 6.0;
-        fr.cuboid(b, a - 46.0, a + 46.0, y, y + 5.0, z + 16.0, z + 18.0, pal.hex(0xa76642));
-    }
-    fr.cuboid(b, a - 46.0, a + 46.0, f - 9.0, f - 6.0, z + 26.0, z + 35.0, pal.hex(0xa76642));
+    let (x, y) = (fr.x - fr.fy * a + fr.fx * f, fr.y + fr.fx * a + fr.fy * f);
+    crate::oldyard::bench(b, pal, &Here::new(x, y, z + 1.6, -fr.fy, fr.fx), 46.0, 3, (a * 7.0 + z + fr.x) as i32);
     b.mat = MAT_CONCRETE;
 }
 
-// Cast stone planters with a chipped red mosaic band and clumps of marigolds.
-fn planter(b: &mut Batch, pal: &Pal, fr: &Frame, x: f64, y: f64, z: f64) {
+// A trough of washed concrete on two feet, its sides leaning out to a smooth rim, a corner of it chipped; full of earth. The flowers in it
+// are beds.rs' (`earth`).
+fn planter(b: &mut Batch, pal: &Pal, fr: &Frame, a: f64, f: f64, z: f64) {
+    let h = Here::new(fr.x - fr.fy * a + fr.fx * f, fr.y + fr.fx * a + fr.fy * f, z, -fr.fy, fr.fx);
+    let ring = |u: f64, w: f64, t: f64| vec![h.at(-u, -w, t), h.at(u, -w, t), h.at(u, w, t), h.at(-u, w, t)];
+    let (washed, smooth) = (pal.hex(0x827c70), pal.hex(0x99958a));
     b.mat = MAT_CONCRETE;
-    for (w, d, lo, hi, tint) in [(30.0, 13.0, 1.0, 10.0, 0x74736b), (35.0, 17.0, 10.0, 21.0, 0xac573c), (36.0, 18.0, 21.0, 25.0, 0xc6bcaa), (32.0, 14.0, 25.0, 25.6, 0x514237)] {
-        fr.cuboid(b, x-w, x+w, y-d, y+d, z+lo, z+hi, pal.hex(tint));
+    for u in [-20.0, 20.0] {
+        h.stump(b, u - 5.0, u + 5.0, -11.0, 11.0, 0.0, 6.0, smooth.scaled(0.7));
     }
-    b.mat = MAT_PLAIN;
-    for k in 0..12 {
-        let u = x - 26.0 + (k % 6) as f64 * 10.5;
-        let v = y + if k < 6 { 6.0 } else { -6.0 };
-        let h = z + 33.0 + (k * 7 % 5) as f64;
-        link(b, fr.at(u, v, z + 25.0), fr.at(u + 2.0, v, h), 6.0, 3.5, pal.hex(0x506334));
-        link(b, fr.at(u + 2.0, v, h), fr.at(u + 2.0, v, h + 3.0), 3.8, 2.6, if k % 3 == 0 { pal.hex(0xe09328) } else { pal.hex(0xbf3926) });
+    shell(b, &vec![ring(28.0, 11.5, 5.0), ring(33.5, 16.0, 21.0)], true, false, washed);
+    // the panels between plain ribs
+    for i in 0..5 {
+        let u = -28.0 + 14.0 * i as f64;
+        for s in [-1.0, 1.0] {
+            h.board(b, [u * 0.90, s * 11.9, 5.4], [u * 1.06, s * 16.2, 21.0], [1.3, 0.0, 0.0], 0.7, smooth.scaled(0.92));
+        }
     }
+    // the rim, up its outside, over its top and down to the earth
+    shell(b, &vec![ring(34.0, 16.4, 20.6), ring(36.0, 18.0, 21.4), ring(36.0, 18.0, 25.4), ring(32.6, 14.8, 25.8), ring(32.2, 14.4, 23.0)], true, false, smooth);
+    h.block(b, 32.4, 36.3, 14.6, 18.3, 23.4, 26.0, pal.hex(0x6d675d));
+    b.mat = MAT_DIRT;
+    let g = ring(32.4, 14.6, 23.6);
+    crate::solids::face(b, [g[0], g[1], g[2], g[3]], h.at(0.0, 0.0, 0.0), pal.hex(0x4c4034));
     b.mat = MAT_CONCRETE;
+}
+
+// The earth in that planter.
+fn earth(fr: &Frame, a: f64, f: f64, z: f64, seed: i32) -> Bed {
+    Bed { kind: beds::PLANTER, tint: (seed & 3) as u8, x: fr.x - fr.fy * a + fr.fx * f, y: fr.y + fr.fx * a + fr.fy * f, ux: -fr.fy, uy: fr.fx, len: 60.0, wid: 26.0, level: z + 23.4, seed: seed }
 }
 
 // A bronze foundry worker and a space-age memorial on the same granite steps.
@@ -190,29 +217,24 @@ fn monument(b: &mut Batch, pal: &Pal, fr: &Frame, a: f64, z: f64, space: bool) {
         }
         return;
     }
-    let bronze = pal.hex(0x436158);
-    let patina = pal.hex(0x608072);
-    let frame = Local { origin: p(0.0, 0.0, 0.0), front: Vec3::new(fr.fx as f32, 0.0, fr.fy as f32), side: Vec3::new(-fr.fy as f32, 0.0, fr.fx as f32), up: Vec3::new(0.0, 1.0, 0.0) };
-    for side in [-1.0, 1.0] {
-        let ankle = p(side * 13.0, side * 9.0, 91.0);
-        let knee = p(side * 11.0, side * 6.0 + 4.0, 111.0);
-        frame.oval(b, p(side * 13.0, side * 9.0 + 4.0, 88.0), 12.0, 5.0, 6.0, bronze);
-        link(b, ankle, knee, 5.5, 7.5, bronze);
-        link(b, knee, p(side * 7.0, 0.0, 137.0), 7.5, 9.5, bronze);
-    }
-    frame.oval(b, p(0.0, 0.0, 137.0), 10.0, 12.0, 17.0, bronze);
-    frame.oval(b, p(0.0, 1.0, 154.0), 12.0, 21.0, 21.0, patina);
-    link(b, p(0.0, 1.0, 164.0), p(0.0, 2.0, 180.0), 7.0, 6.0, bronze);
-    frame.oval(b, p(0.0, 3.0, 182.0), 10.0, 12.0, 8.0, patina);
-    frame.oval(b, p(0.0, 3.0, 190.0), 11.0, 6.0, 10.0, bronze);
-    frame.oval(b, p(0.0, 6.0, 188.0), 14.0, 2.0, 11.0, bronze);
-    link(b, p(-16.0, 0.0, 163.0), p(-25.0, 1.0, 144.0), 8.0, 6.0, patina);
-    link(b, p(-25.0, 1.0, 144.0), p(-20.0, 12.0, 128.0), 6.0, 4.0, bronze);
-    link(b, p(15.0, 0.0, 163.0), p(29.0, 12.0, 174.0), 8.0, 6.0, patina);
-    link(b, p(29.0, 12.0, 174.0), p(35.0, 21.0, 191.0), 6.0, 4.0, bronze);
-    frame.oval(b, p(35.0, 21.0, 192.0), 5.0, 6.0, 5.0, bronze);
-    link(b, p(35.0, 21.0, 183.0), p(35.0, 21.0, 211.0), 2.6, 2.6, bronze);
-    fr.cuboid(b, a + 24.0, a + 46.0, 16.0, 26.0, z + 207.0, z + 216.0, bronze);
+    // Cast the worker in verdigris bronze. The flat cap, jacket, boots and
+    // moustache come from the same parts the survivors wear.
+    let worker = crate::statues::Cast {
+        pose: crate::statues::WORKER, origin: p(0.0,0.0,84.0),
+        front: Vec3::new(fr.fx as f32,0.0,fr.fy as f32), scale: 0.0064,
+        base: pal.hex(0x82a293), shadow: pal.hex(0x253932),
+    };
+    worker.draw(b);
+    let iron = pal.hex(0x3b544c);
+    let handle = |h| worker.at(Vec3::new(-53.0,h,32.0));
+    link(b,handle(138.0),handle(202.0),1.65,1.45,iron);
+    link(b,handle(137.0),handle(141.0),2.0,2.0,pal.hex(0x698979));
+    // The hammer has a broad striking face and two bevelled ends.
+    let at = |x: f32| worker.at(Vec3::new(-53.0+x,198.0,32.0));
+    let worn = pal.hex(0x658175);
+    link(b,at(-17.0),at(-14.0),4.2,5.2,worn);
+    link(b,at(-14.0),at(14.0),5.2,5.2,iron);
+    link(b,at(14.0),at(17.0),5.2,4.2,worn);
 }
 
 // Three cast-concrete fountains. A stepped cascade, a crown of angled
@@ -283,10 +305,10 @@ fn fountain(b: &mut Batch, pal: &Pal, fr: &Frame, a: f64, z: f64, kind: i32, det
 }
 
 fn playground(b: &mut Batch, pal: &Pal, fr: &Frame, z: f64, blue: bool) {
-    let red = pal.hex(0xc3442c);
-    let teal = pal.hex(0x217c89);
-    let yellow = pal.hex(0xe6b33e);
-    let steel = pal.hex(0x969993);
+    let red = pal.hex(0x94493a);
+    let teal = pal.hex(0x3f6f74);
+    let yellow = pal.hex(0xb0914e);
+    let steel = pal.hex(0x8b8d87);
     let paint = if blue { teal } else { red };
     let accent = if blue { red } else { teal };
     let p = |x, y, h| fr.at(x, y, z + h);

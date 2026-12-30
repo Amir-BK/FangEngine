@@ -122,8 +122,9 @@ impl HouseWalk {
     pub fn held(&self, doors: &Doors) -> [(u16, u16); 4] {
         let mut out = [(0u16, 0u16); 4];
         let mut gone: Vec<Cut> = Vec::new();
-        for h in doors.holes.iter() {
-            if h.left <= 0.0 && h.lot_x == self.spec.lcx && h.lot_y == self.spec.lcy && h.cut.floor == 0 && !self.cuts.iter().any(|c| !c.door && same(c, &h.cut)) {
+        for &(_k, idx) in doors.holes_for(self.spec.lcx, self.spec.lcy) {
+            let h = &doors.holes[idx];
+            if h.left <= 0.0 && h.cut.floor == 0 && !self.cuts.iter().any(|c| !c.door && same(c, &h.cut)) {
                 gone.push(h.cut);
             }
         }
@@ -149,7 +150,7 @@ impl HouseWalk {
         let mut out: Vec<Vec<(Cut, bool)>> = Vec::new();
         let (_u0, _u1, q0, q1) = self.run_of(i);
         let (floor, top) = (self.floor_z(k), self.ceil_z(k));
-        for (lo, hi, window) in self.columns(i) {
+        for &(lo, hi, window) in self.columns(i) {
             let whole = Cut { floor: k, door: false, front: false, along_i: self.walls[i].along_i, lo: lo, hi: hi, t0: q0, t1: q1, z0: floor, z1: top, side: side };
             let mut pieces: Vec<(Cut, bool)> = Vec::new();
             match window {
@@ -227,8 +228,20 @@ impl HouseWalk {
         Cut { z0: floor + (top - floor) * at / rows, z1: floor + (top - floor) * (at + 1.0) / rows, ..*col }
     }
 
-    // The columns wall i breaks in: from, to, and the window (in `cuts`) each is under and over.
-    fn columns(&self, i: usize) -> Vec<(f64, f64, Option<usize>)> {
+    // The columns wall i breaks in: cached after HouseWalk::new finishes adding walls and cuts.
+    pub(crate) fn build_columns(&mut self) {
+        self.cols.clear();
+        for i in 0..self.walls.len() {
+            let c = self.compute_columns(i);
+            self.cols.push(c);
+        }
+    }
+
+    fn columns(&self, i: usize) -> &[(f64, f64, Option<usize>)] {
+        &self.cols[i]
+    }
+
+    fn compute_columns(&self, i: usize) -> Vec<(f64, f64, Option<usize>)> {
         let w = self.walls[i];
         let (mut u0, mut u1, q0, q1) = self.run_of(i);
         if w.along_i && self.side_of(i) >= 0 {
@@ -309,8 +322,8 @@ impl HouseWalk {
         // beside a corner or a doorway, whose post stays: the column next to it
         let mut pick = list.len();
         let mut near = POST;
-        for k in 0..list.len() {
-            let d = (list[k].0 - u).max(u - list[k].1).max(0.0);
+        for (k, &(lo, hi, _window)) in list.iter().enumerate() {
+            let d = (lo - u).max(u - hi).max(0.0);
             if d < near {
                 near = d;
                 pick = k;
@@ -410,9 +423,9 @@ impl HouseWalk {
 
     // The pieces of this house that are broken.
     pub(crate) fn add_holes(&mut self, doors: &Doors) {
-        for n in 0..doors.holes.len() {
-            let h = &doors.holes[n];
-            if h.left <= 0.0 && h.lot_x == self.spec.lcx && h.lot_y == self.spec.lcy {
+        for &(_k, idx) in doors.holes_for(self.spec.lcx, self.spec.lcy) {
+            let h = &doors.holes[idx];
+            if h.left <= 0.0 {
                 self.holes.push(h.cut);
             }
         }
@@ -737,6 +750,12 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     if !o.prop {
         return None;
     }
+    if crate::carbox::is_sign(o) {
+        return Some((breaking::POST, 1.0));
+    }
+    if crate::carbox::is_table(o) {
+        return Some((breaking::PLANKS, 1.0));
+    }
     if crate::carbox::is_lamp(o) {
         return Some((breaking::LAMP, 1.0));
     }
@@ -761,6 +780,10 @@ pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
         &[edits::TREE]
     } else if o.kind == KIND_ROCK {
         &[edits::ROCK]
+    } else if crate::carbox::is_sign(o) {
+        &[edits::SIGN]
+    } else if crate::carbox::is_table(o) {
+        &[edits::TABLE]
     } else if crate::carbox::is_lamp(o) {
         &[edits::LAMP]
     } else if crate::carbox::is_mesh(o) {
@@ -816,9 +839,10 @@ impl World {
         let floor = h.floor_z(c.floor);
         let mut top = floor + crate::housewalk::STEP_UP;
         for _n in 0..4 {
-            for w in self.doors.holes.iter() {
+            for &(_k, idx) in self.doors.holes_for(h.spec.lcx, h.spec.lcy) {
+                let w = &self.doors.holes[idx];
                 let q = &w.cut;
-                let same = w.lot_x == h.spec.lcx && w.lot_y == h.spec.lcy && w.left <= 0.0 && q.along_i == c.along_i && (q.t0 - c.t0).abs() < 1.0;
+                let same = w.left <= 0.0 && q.along_i == c.along_i && (q.t0 - c.t0).abs() < 1.0;
                 if same && q.lo.max(c.lo) + 24.0 < q.hi.min(c.hi) && q.z0 <= top + 0.5 && q.z1 > top {
                     top = q.z1;
                 }
@@ -829,8 +853,9 @@ impl World {
 
     // What is left of a piece of a wall of house `h`: 1 whole, 0 a hole.
     pub(crate) fn piece_left(&self, h: &HouseWalk, c: &Cut) -> f64 {
-        for w in self.doors.holes.iter() {
-            if w.lot_x == h.spec.lcx && w.lot_y == h.spec.lcy && same(&w.cut, c) {
+        for &(_k, idx) in self.doors.holes_for(h.spec.lcx, h.spec.lcy) {
+            let w = &self.doors.holes[idx];
+            if same(&w.cut, c) {
                 return w.left.max(0.0);
             }
         }
@@ -841,7 +866,10 @@ impl World {
     // the same shot still meets it.)
     pub fn wall_gone(&self, m: &WallHit) -> bool {
         let s = &self.slots[m.slot].open[m.house].spec;
-        self.doors.holes.iter().any(|h| h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy && same(&h.cut, &m.cut))
+        self.doors.holes_for(s.lcx, s.lcy).iter().any(|&(_k, idx)| {
+            let h = &self.doors.holes[idx];
+            h.left <= 0.0 && same(&h.cut, &m.cut)
+        })
     }
 
     // Takes `part` of its strength off the piece of wall that was met. Answers what is left of it, 1 to 0; at 0 it is a hole, and the
@@ -849,10 +877,10 @@ impl World {
     pub fn hurt_wall(&mut self, m: &WallHit, part: f64) -> f64 {
         let s = self.slots[m.slot].open[m.house].spec;
         let mut at = None;
-        for n in 0..self.doors.holes.len() {
-            let h = &self.doors.holes[n];
-            if h.lot_x == s.lcx && h.lot_y == s.lcy && same(&h.cut, &m.cut) {
-                at = Some(n);
+        for &(_k, idx) in self.doors.holes_for(s.lcx, s.lcy) {
+            if same(&self.doors.holes[idx].cut, &m.cut) {
+                at = Some(idx);
+                break;
             }
         }
         let n = match at {
@@ -861,8 +889,7 @@ impl World {
                 if self.doors.holes.len() >= MOST {
                     return 1.0;
                 }
-                self.doors.holes.push(WallHole { lot_x: s.lcx, lot_y: s.lcy, cut: m.cut, left: 1.0 });
-                self.doors.holes.len() - 1
+                self.doors.push_hole(WallHole { lot_x: s.lcx, lot_y: s.lcy, cut: m.cut, left: 1.0 })
             }
         };
         let left = self.doors.holes[n].left - part;
@@ -884,8 +911,8 @@ impl World {
         }
         for k in 0..windows.len() {
             let c = windows[k];
-            self.doors.holes.retain(|h| h.lot_x != s.lcx || h.lot_y != s.lcy || !same(&h.cut, &c));
-            self.doors.holes.push(WallHole { lot_x: s.lcx, lot_y: s.lcy, cut: c, left: 0.0 });
+            self.doors.retain_holes(|h| h.lot_x != s.lcx || h.lot_y != s.lcy || !same(&h.cut, &c));
+            self.doors.push_hole(WallHole { lot_x: s.lcx, lot_y: s.lcy, cut: c, left: 0.0 });
         }
         self.slots[m.slot].stale = true;
         0.0
@@ -911,7 +938,7 @@ impl World {
                 self.slots[i].stale = true;
             }
         }
-        self.doors.holes.clear();
+        self.doors.clear_holes();
         self.doors.roofs.clear();
     }
 

@@ -6,6 +6,7 @@ use fang::host::{KEY_F, KEY_UP};
 use worldlib::boatmodel::{hull, FERRY, MOTOR, ROW};
 use worldlib::boats;
 use worldlib::boatshown::{self, Aboard};
+use worldlib::character::SIGHT_UP;
 use worldlib::convoy::Rolling;
 use worldlib::fleet::{Home, Ride, Stand, Standing, BOAT, GONE, ROLLS, STANDS};
 use worldlib::fleetboat;
@@ -289,6 +290,12 @@ pub fn check(rep: &mut Report) {
     });
     let mine = count(&g, ROW) - rows;
     rep.check("b.own", g.boating() && g.ch.seated() && behind > 80.0 && behind < 600.0 && wake > 2 && mine == 1, "one sits in it, the camera behind it and its wake drawn, and it is drawn once", &format!("boating {}, seated {}, camera {} behind, wake of {} points, {} more rowing boat(s)", g.boating(), g.ch.seated(), fx(behind, 0), wake, mine));
+    for _i in 0..30 {
+        let mut i = input(0);
+        i.dy = -120;
+        g.update(&i);
+    }
+    rep.check("b.up", g.boating() && (g.cam.pitch - SIGHT_UP).abs() < 0.001 && g.cam.alt > water, "in it one looks up as far as on foot, the camera over the water", &format!("{}, {} over it", fx(g.cam.pitch as f64, 2), fx(g.cam.alt - water, 0)));
 
     // out of it: nothing of one's own is left
     if let Some(led) = g.led.as_mut() {

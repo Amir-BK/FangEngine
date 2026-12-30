@@ -17,7 +17,10 @@
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
 //   faces    a row of planar people (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which row: choices())
-//   pair     a man and a woman, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces, but SET 1: running, 2: crouched
+//   pair     a man and a woman, and two zombies; FANG_FACES as for faces, but SET 1: running, 2: crouched
+//   dead     a row of the zombies' figures, one of each (people.rs dead); FANG_FACES=METRES,DEGREES,SET as for faces (8 m unless said), SET
+//            0: standing, 1: running, 2: striking, 3: standing, all as the far meshes at the same distance, 5: standing, those of each
+//            figure that wear most, 4: the same with all that can be taken off a body gone
 //   animals  what lives in the wild, with a man beside it (FANG_ANIMALS=METRES,DEGREES,WHAT,AHEAD: how far off, how far they turn, animals())
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
@@ -34,9 +37,9 @@ use worldlib::people::{self, Outfit};
 use worldlib::ride::{self, Aircraft, DiveRide, Flown};
 use worldlib::skydive::Dive;
 use worldlib::walker;
-use worldlib::wildlife::{Animal, DEER, FOX, RABBIT};
+use worldlib::wildlife::{Animal, BOAR, DEER, FOX, RABBIT, WOLF};
 
-use worldlib::onslaught::Figure;
+use worldlib::onslaught::{self, Figure};
 use worldlib::zombie_pose;
 
 use crate::online::{Online, Wishes};
@@ -44,6 +47,7 @@ use crate::online::{Online, Wishes};
 const QUARTER: f64 = 1.5707963267948966;
 const ME: u16 = 1;
 const PAIR_STEP: f64 = 0.95; // metres between those of "pair"
+const DEAD_STEP: f64 = 0.9;  // and of "dead"
 
 pub struct Scene {
     name: String,
@@ -75,21 +79,66 @@ fn choices(set: i32) -> Vec<[u8; 11]> {
         7 | 8 => (0..5).map(|k| [set as u8 - 7, [0, 1][set as usize - 7], [3, 0][set as usize - 7], k, 0, [5, 1, 4, 3, 2][k as usize], [3, 0, 1, 3, 0][k as usize], [1, 0, 1, 2, 3][k as usize], k, [1, 3, 2, 1, 2][k as usize], [0, 0, 0, 1, 1][k as usize]]).collect(),
         // hats over every cut
         9 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 1 + k % 3, 0]).collect(),
+        // helmet, bandana, sunglasses
+        12 => (0..5).map(|k| [k % 2, k, 0, k, 0, 1, 3, 0, 0, 4 + k % 3, 0]).collect(),
+        // the colours of eyes (eyes)
+        13 => (0..people::EYE_COLOR_COUNT).map(|k| plain([k % 2, 0, 0, 0, k % 5, 4])).collect(),
         // strangers, as the game makes them up
         10 | 11 => (0..5).map(|k| { let o = worldlib::npcshow::looks(k + 5 * (set as u32 - 10)); [o.body, o.hair, o.beard, o.hair_color, o.skin, o.top_color, o.top, o.pants, o.pack, o.hat, o.vest] }).collect(),
         _ => vec![plain([0, 0, 1, 0, 0, 1]), plain([1, 2, 0, 0, 0, 2])],
     }
 }
 
+// And the colour of the eyes of number `k` there.
+fn eyes(set: i32, k: usize) -> u8 {
+    match set {
+        10 | 11 => worldlib::npcshow::looks(k as u32 + 5 * (set as u32 - 10)).eye_color,
+        13 => k as u8,
+        _ => 0,
+    }
+}
+
 // FANG_FACES, or two and a half metres, face on, the usual looks.
 fn faces_asked() -> [f32; 3] {
-    let mut a = [2.5, 0.0, 0.0];
+    faces_from(2.5)
+}
+
+// FANG_FACES, or `far` metres, face on, set 0.
+fn faces_from(far: f32) -> [f32; 3] {
+    let mut a = [far, 0.0, 0.0];
     if let Ok(v) = std::env::var("FANG_FACES") {
         for (i, w) in v.split(',').take(3).enumerate() {
             a[i] = w.trim().parse::<f32>().unwrap_or(a[i]);
         }
     }
     a
+}
+
+// The number, kind and dress of a zombie that is figure `which`: the first that the game's rule gives it, if any does, or of those the one that
+// wears most.
+fn dead_who(which: usize, most: bool) -> Option<(u32, usize, u8)> {
+    let mut worn = Vec::new();
+    let tries = [(onslaught::WALKER, people::DRESS_ANY), (onslaught::BRUTE, people::DRESS_ANY), (onslaught::RUNNER, people::DRESS_ANY), (onslaught::WALKER, people::DRESS_POLICE), (onslaught::WALKER, people::DRESS_SOLDIER)];
+    for k in 0..tries.len() {
+        let (kind, dress) = tries[k];
+        let mut best: Option<(u32, usize)> = None;
+        for id in 0..4096u32 {
+            let (brute, runner) = (kind == onslaught::BRUTE, kind == onslaught::RUNNER);
+            if people::dead_figure(id, brute, runner, dress) == which {
+                if !most {
+                    return Some((id, kind, dress));
+                }
+                people::dead_gear(id, brute, runner, dress, &mut worn);
+                if best.map_or(true, |b| worn.len() > b.1) {
+                    best = Some((id, worn.len()));
+                }
+            }
+        }
+        if let Some((id, _)) = best {
+            return Some((id, kind, dress));
+        }
+    }
+    None
 }
 
 // FANG_ANIMALS, or from six metres off, side on, standing, 30 m ahead of the aircraft's spots.
@@ -105,7 +154,7 @@ fn animals_asked() -> [f64; 4] {
 
 impl Scene {
     // The scene "animals": WHAT 0 a hind and a stag stand, 1 they graze, 2 they walk, 3 they run, 4 to 7 the same of a fox and a rabbit; a fraction
-    // is how far through a stride. 8 and 9 a deer, 10 and 11 a fox, 12 and 13 a rabbit in eight moments of a stride, slow and at full speed.
+    // is how far through a stride. 8 and 9 a deer, 10 and 11 a fox, 12 and 13 a rabbit, 14 and 15 a wolf, 16 and 17 a boar in eight moments of a stride, slow and at full speed.
     pub fn animals(&self, game: &Game, out: &mut Vec<Animal>) {
         out.clear();
         if self.name != "animals" || !self.ready {
@@ -115,11 +164,11 @@ impl Scene {
         let (what, part) = (what.floor() as i32, what - what.floor());
         let moments = what >= 8;
         for k in 0..(if moments { 8 } else { 2 }) {
-            let small = what >= 4 && what != 8 && what != 9;
-            let kind = if moments { [DEER, FOX, RABBIT][((what - 8) / 2 % 3) as usize] } else if what < 4 { DEER } else if k == 0 { FOX } else { RABBIT };
+            let small = what >= 4 && what < 8;
+            let kind = if moments { [DEER, FOX, RABBIT, WOLF, BOAR][((what - 8) / 2 % 5) as usize] } else if what < 4 { DEER } else if k == 0 { FOX } else { RABBIT };
             let does = if moments { 2 + (what & 1) } else { what & 3 };
             // (the moments in two rows, the first four behind)
-            let wide = if kind == DEER { 2.4 } else if kind == FOX { 1.15 } else { 0.6 };
+            let wide = if kind == DEER { 2.4 } else if kind == WOLF || kind == BOAR { 1.8 } else if kind == FOX { 1.15 } else { 0.6 };
             let (on, right) = if moments { (if k < 4 { wide } else { 0.0 }, ((k & 3) as f64 - 1.5) * wide) } else if small { (0.0, [-0.75, 0.25][k]) } else { (0.0, [-1.9, 0.35][k]) };
             let at = self.point(ahead + on, right, 0.0);
             let mut a = Animal::new(kind, at[0], at[1], game.world.footing(at[0], at[1]), 7);
@@ -127,7 +176,7 @@ impl Scene {
             a.stag = k == 1 && !moments;
             a.idle = 0.4;
             a.graze = if does == 1 { 1.0 } else { 0.0 };
-            a.speed = if does == 2 { [33.0, 22.0, 26.0][kind as usize] } else if does == 3 { [219.0, 149.0, 172.0][kind as usize] } else { 0.0 };
+            a.speed = if does == 2 { [33.0, 22.0, 26.0, 36.0, 28.0][kind as usize] } else if does == 3 { [219.0, 149.0, 172.0, 205.0, 168.0][kind as usize] } else { 0.0 };
             a.alarm = if does == 3 { 1.0 } else { 0.0 };
             a.stride = (if moments { k as f64 / 8.0 } else { part + 0.35 * k as f64 }) as f32 * 6.2831855;
             out.push(a);
@@ -157,8 +206,11 @@ impl Scene {
         o
     }
 
-    // The zombies of "pair": one stands, one strikes.
+    // The zombies of "pair" (one stands, one strikes) and of "dead" (a row of the figures).
     pub fn dead(&self, game: &Game, out: &mut Vec<Figure>) {
+        if self.name == "dead" && self.ready {
+            self.row(game, out);
+        }
         if self.name != "pair" || !self.ready {
             return;
         }
@@ -167,7 +219,28 @@ impl Scene {
         for k in 0..2 {
             let at = self.point(30.0, (k as f64 + 0.5) * PAIR_STEP, 0.0);
             let pose = if faces_asked()[2] == 1.0 { zombie_pose::SHARED_RUN + 4 + 6 * k } else if faces_asked()[2] == 2.0 { zombie_pose::SHARED_ATTACK + 6 + 12 * k } else if k == 0 { zombie_pose::SHARED_IDLE } else { zombie_pose::SHARED_SHAMBLE + 5 };
-            out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: 0, variant: 0, pose: pose as u16, id: 8 + 5 * k as u32, own: 0, doll: 0 });
+            out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: 0, variant: 0, pose: pose as u16, id: 8 + 5 * k as u32, own: 0, doll: 0, dress: people::DRESS_ANY, taken: 0 });
+        }
+    }
+
+    fn row(&self, game: &Game, out: &mut Vec<Figure>) {
+        let [_, turned, set] = faces_from(8.0);
+        let angle = self.angle(0.0) + 3.141592653589793 + turned as f64 * 3.141592653589793 / 180.0;
+        let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
+        let n = people::DEAD_FIGURES;
+        for which in 0..n {
+            if let Some((id, kind, dress)) = dead_who(which, set >= 4.0) {
+                let at = self.point(30.0, (which as f64 - (n as f64 - 1.0) * 0.5) * DEAD_STEP, 0.0);
+                // (each at its own moment of what they all do)
+                let pose = if set == 1.0 {
+                    zombie_pose::SHARED_RUN + (which % 2) * 16 + (3 * which) % 16
+                } else if set == 2.0 {
+                    zombie_pose::SHARED_ATTACK + (which % 3) * 12 + 4 + which % 4
+                } else {
+                    zombie_pose::SHARED_IDLE + (which % 3) * 24 + (5 * which) % 24
+                };
+                out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: kind as u8, variant: 0, pose: pose as u16, id: id, own: 0, doll: 0, dress: dress, taken: if set == 4.0 { people::LOOK_HAT | people::LOOK_PACK | people::LOOK_LAYER | people::LOOK_FACE } else { 0 } });
+            }
         }
     }
 
@@ -213,8 +286,8 @@ impl Scene {
                 (self.point(ahead - far, 0.0, if small { 0.75 } else { 1.6 }), self.point(ahead, 0.0, if small { 0.25 } else { 0.85 }))
             }
             "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
-            "faces" | "pair" => {
-                let far = faces_asked()[0] as f64;
+            "faces" | "pair" | "dead" => {
+                let far = if self.name == "dead" { faces_from(8.0)[0] } else { faces_asked()[0] } as f64;
                 (self.point(30.0 - far, 0.0, 1.62), self.point(30.0, 0.0, 1.62))
             }
             _ => (self.point(24.0, 14.0, 6.0), self.point(-4.0, 0.0, 1.0)),
@@ -282,6 +355,9 @@ impl Scene {
             self.begin(game);
         }
         self.frame += 1;
+        if self.name == "dead" {
+            game.onslaught.force_far = faces_from(8.0)[2] == 3.0;
+        }
         if let Some(led) = game.led.as_mut() {
             led.convoy.rolling.clear();
             led.convoy.falling.clear();
@@ -382,6 +458,7 @@ impl Scene {
                     o.pack = c[8];
                     o.hat = c[9];
                     o.vest = c[10];
+                    o.eye_color = eyes(set as i32, k);
                 }
                 list.push((2 + k as u16, people::BODY_NAMES[o.body as usize], o.to_bytes(), seen));
             }

@@ -35,7 +35,8 @@ use crate::shapes::{prism, pt, quad_pts, tri_pts};
 use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
-use crate::survive_foes::Body;
+use crate::people;
+use crate::survive_foes::{gear_of, Body};
 use crate::survive_blast::Lit;
 use crate::survive_within::Within;
 use crate::town::HouseSpec;
@@ -92,7 +93,7 @@ pub struct Loot {
     rummaged: Vec<Stored>,            // what NPCs left on a zombie's body that the player has not searched (survive_npcday.rs)
     pub shelves: Shelves,             // the things and fronts of the houses
     pub(crate) started: bool,         // the things near the start are there
-    target: Option<Target>,           // what E would do
+    pub(crate) target: Option<Target>,           // what E would do
     pub(crate) source: Option<Target>, // of the search or the window
     pending: Vec<Stack>,              // what the search under way will find
     from_x: f64,                      // where it began
@@ -683,7 +684,7 @@ fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle", "helmet", "bandana", "sunglasses", "raw meat", "cooked meat", "pelt"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -875,7 +876,7 @@ fn laid(id: item::ItemId) -> Option<(f32, f32, f32, f32, bool)> {
         item::KNIFE => (1.25, -3.3, 0.0, 0.5, false),
         item::HATCHET => (1.07, -4.8, -0.9, 0.75, false),
         item::PISTOL => (2.0, -2.2, -2.9, 1.2, true),
-        item::SHOTGUN => (1.0, -7.0, 0.2, 0.9, false),
+        item::SHOTGUN => (0.92, -6.4, 0.0, 0.92, false),
         item::SPEAR => (0.9, -7.7, 0.0, 0.6, false),
         _ => return None,
     })
@@ -979,6 +980,19 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         let top = if id == item::JAM_BREAD { Color::rgb(176, 46, 56) } else { Color::rgb(228, 194, 72) };
         slab(out, x, y, z, turn, 0.0, 10.0, 7.0, 2.4, Color::rgb(172, 124, 72));
         slab(out, x, y, z + 2.4, turn, 0.0, 8.6, 5.8, 0.8, top);
+    } else if id == item::RAW_MEAT {
+        slab(out, x, y, z, turn, 0.0, 10.0, 6.8, 2.6, Color::rgb(166, 52, 48));
+        slab(out, x, y, z + 0.4, turn, 0.0, 10.8, 7.4, 0.9, Color::rgb(218, 200, 186));
+        slab(out, x, y, z + 0.6, turn, 4.6, 2.8, 2.6, 1.4, Color::rgb(226, 220, 204));
+    } else if id == item::COOKED_MEAT {
+        slab(out, x, y, z, turn, 0.0, 10.0, 6.8, 2.6, Color::rgb(112, 62, 34));
+        slab(out, x, y, z + 2.4, turn, -2.0, 1.4, 6.0, 0.5, Color::rgb(46, 30, 22));
+        slab(out, x, y, z + 2.4, turn, 1.6, 1.4, 6.0, 0.5, Color::rgb(46, 30, 22));
+        slab(out, x, y, z + 0.6, turn, 4.6, 2.8, 2.4, 1.3, Color::rgb(218, 206, 184));
+    } else if id == item::PELT {
+        slab(out, x, y, z, turn, 0.0, 12.0, 8.8, 2.0, Color::rgb(122, 92, 66));
+        slab(out, x, y, z + 1.8, turn, 0.0, 10.8, 7.6, 1.4, Color::rgb(164, 138, 110));
+        slab(out, x, y, z + 0.8, turn, 0.0, 1.6, 9.2, 2.8, Color::rgb(176, 152, 108));
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
@@ -1081,6 +1095,13 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         if id == item::CAP {
             slab(out, x, y, z + 0.6, turn, 5.0, 5.0, 7.0, 0.9, dark);
         }
+    } else if id == item::HELMET {
+        prism(out, x, y, z, 5.8, 3.0, 8, true, Color::rgb(86, 92, 74));
+        prism(out, x, y, z + 3.0, 4.2, 2.2, 8, true, Color::rgb(86, 92, 74));
+    } else if id == item::BANDANA {
+        slab(out, x, y, z, turn, 0.0, 9.0, 6.0, 1.2, Color::rgb(126, 64, 52));
+    } else if id == item::SUNGLASSES {
+        slab(out, x, y, z, turn, 0.0, 3.0, 7.0, 1.6, dark);
     } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS {
         let col = if id == item::JACKET { Color::rgb(38, 128, 112) } else if id == item::HOODIE { Color::rgb(156, 72, 48) } else if id == item::VEST { Color::rgb(82, 98, 62) } else if id == item::TEE { Color::rgb(198, 194, 182) } else if id == item::JEANS { Color::rgb(62, 86, 122) } else { Color::rgb(82, 90, 62) };
         slab(out, x, y, z, turn, 0.0, 14.0, 11.0, 2.2, col);
@@ -1509,7 +1530,39 @@ impl Survival {
         if t.thing == foe::SOLDIER && ((mix(mix(self.seed, 0x64e7), n) % 8000) as f64) < 1000.0 * much {
             loot::put_in(&mut out, Stack { item: item::GRENADE, count: 1 });
         }
+        // What it is seen to wear. A pack that the rows give is the one on its back, and none where there is none. The pack comes last: who takes
+        // all takes that first, and has its room for the rest.
+        let packed = out.iter().position(|st| bag::slot(st.item) == bag::BACK).map(|i| out.remove(i));
+        let mut on: Vec<(u8, item::ItemId)> = Vec::new();
+        gear_of(n, t.thing, &mut on);
+        on.reverse();
+        for of_pack in [false, true] {
+            for g in on.iter().filter(|g| (g.0 == people::LOOK_PACK) == of_pack) {
+                out.push(if of_pack { packed.unwrap_or(Stack { item: g.1, count: 1 }) } else { Stack { item: g.1, count: 1 } });
+            }
+        }
         out
+    }
+
+    // What has been taken off a zombie's body of what it wore (people::LOOK_*), by the player or by somebody else: it is not drawn there any more.
+    pub(crate) fn body_lacks(&self, id: u32, kind: FoeKind) -> u8 {
+        let key = Key { what: ON_BODY, hx: 0, hy: 0, n: id as u64 };
+        let left = match self.loot.stored_at(key) {
+            Some(i) => &self.loot.stored[i].items,
+            None => match self.loot.rummaged.iter().find(|s| s.key == key) {
+                Some(s) => &s.items,
+                None => return 0, // nobody has been at it
+            },
+        };
+        let mut on: Vec<(u8, item::ItemId)> = Vec::new();
+        gear_of(id, kind, &mut on);
+        let mut lacks = 0;
+        for (bit, what) in on {
+            if !left.iter().any(|s| bag::slot(s.item) == bag::slot(what) && (bit == people::LOOK_PACK || s.item == what)) {
+                lacks |= bit;
+            }
+        }
+        lacks
     }
 
     // The window of a searched source.
@@ -1638,11 +1691,6 @@ impl Survival {
     fn work_front(&mut self, t: Target) {
         let at = (t.key.hx, t.key.hy, t.key.n as u32);
         let open = self.loot.shelves.turn(at.0, at.1, at.2);
-        if open && !self.drawers_seen.contains(&at) {
-            self.drawers_seen.push(at);
-            self.drawer_new = true;
-            self.drawer_kind = t.thing;
-        }
         if open {
             let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
             let quiet = if self.sneaking || self.player.lying { loot::SNEAK_NOISE } else { 1.0 };
@@ -1774,7 +1822,9 @@ impl Survival {
             self.door = self.find_door(world, score);
             if s.keys.interact && !self.loot.closed {
                 let boards = self.fort.first; // (what is looked at goes before a door beside it)
-                if let Some(u) = self.door.filter(|_u| !boards) {
+                if self.raise_early() && self.raise_use(world) {
+                    // (a plan or a door of one's own house, looked at)
+                } else if let Some(u) = self.door.filter(|_u| !boards) {
                     self.use_door(world, u);
                     self.door = self.find_door(world, score);
                 } else if self.craft.target.is_some() || self.craft.target_prop.is_some() {
@@ -1786,10 +1836,14 @@ impl Survival {
                     }
                 } else if self.fort_use(world) {
                     // (that was for a plan on a window or a hole)
+                } else if self.raise_use(world) {
+                    // (and that for one of a house of one's own, or its door)
                 } else if let Some(t) = self.loot.target {
                     self.use_target(t);
                     self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
-                } else {
+                } else if let Some(cid) = self.carcass_target {
+                    self.dress_start(cid);
+                } else if !self.raise_lacks() {
                     self.fort_undo();
                 }
             }
@@ -1819,6 +1873,9 @@ impl Survival {
             }
             return Some(if self.signal.full() { "Switch the tower back to its hum" } else { "Switch the tower to full power" }.to_string());
         }
+        if let Some(words) = self.raise_prompt(true).filter(|_w| self.raise_early()) {
+            return Some(words);
+        }
         if let Some(u) = self.door.as_ref().filter(|_u| !self.fort.first) {
             if let Some(words) = self.fort_door_prompt() {
                 return Some(words);
@@ -1831,12 +1888,19 @@ impl Survival {
         if let Some(cp) = self.craft_prompt() {
             return Some(cp);
         }
-        if let Some(words) = self.fort_prompt(true) {
+        if let Some(words) = self.fort_prompt(true).or_else(|| self.raise_prompt(true)) {
             return Some(words);
         }
         let t = match self.loot.target {
             Some(t) => t,
-            None => return self.fort_prompt(false),
+            None => {
+                if let Some(cid) = self.carcass_target {
+                    if let Some(a) = self.wildlife.animals.iter().find(|a| a.id == cid && !a.alive() && !a.dressed) {
+                        return Some(format!("Hold E: dress the {}{}", survival::fauna::def(a.kind).name, if self.has_blade() { " (blade)" } else { "" }));
+                    }
+                }
+                return self.raise_prompt(false).or_else(|| self.fort_prompt(false));
+            }
         };
         let mut words = String::new();
         if let Some(w) = self.loot.shelves.words(&t) {
@@ -1848,10 +1912,16 @@ impl Survival {
         Some(words)
     }
 
-    // How far the search under way is, 0 to 1.
+    // How far the search, dressing, or cooking under way is, 0 to 1.
     pub fn search_progress(&self) -> Option<f64> {
         if !self.player.on_foot {
             return None;
+        }
+        if let Some((_, done, need)) = self.dress {
+            return Some((done / need).min(1.0));
+        }
+        if let Some(p) = self.craft_cook_progress() {
+            return Some(p);
         }
         match &self.loot.search {
             Some(s) => Some((s.done / s.need).min(1.0)),
@@ -1860,6 +1930,9 @@ impl Survival {
     }
 
     pub fn drop_stack(&mut self, stack: Stack, x: f64, y: f64, z: f64) {
+        if self.rush.is_some() {
+            return; // (nothing is picked up in Onslaught)
+        }
         let _ = self.loot.lay(x, y, z, stack, Vec::new());
         self.event(EventKind::Dropped, x, y, z, stack.item as f64);
     }

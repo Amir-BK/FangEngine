@@ -168,3 +168,73 @@ Permission to use, copy, modify, and distribute this
 software is freely granted, provided that this notice
 is preserved.
 ```
+
+## wobble FX
+
+- Source: https://github.com/dxu/wobble-fx at `d5b1d66`, MIT.
+- Used in: `fangvk/shaders/weather_scene.glsl`, `fangvk/shaders/look.frag`, `fangvk/shaders/night.glsl`, `world/worldvk/src/snowmap.rs`,
+  `world/worldvk/src/snowmesh.rs`, `world/worldvk/src/weather.rs`. Modified: adapted ideas and formulas for multi-bounce snow cavity
+  blue-shift, forward scattering, prismatic power-law ice sparkles, wind-leaned asymmetric drifts and sastrugi ledges, ground spindrift
+  veil ribbons, 22° solar ice halo with sundogs and sun pillar, anatomical boot-sole SDF with ragged powder rims, and size/tumble/exposure
+  scaling for falling snowflakes.
+
+```
+MIT License
+
+Copyright (c) 2026 dxu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## AMD FidelityFX Super Resolution 1.0
+
+- Source: https://github.com/GPUOpen-Effects/FidelityFX-FSR at `a21ffb8`, MIT.
+- Used in: `fangvk/shaders/post_easu.frag` (EASU, the upscaling) and `fangvk/shaders/post_rcas.frag` (RCAS, the sharpening), from
+  `ffx-fsr/ffx_fsr1.h`; `fangvk/src/spv.rs` and `web/shaders.mjs` hold what is compiled from them. Modified: plain GLSL, exact divisions, single fetches.
+
+```
+Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## X11 misc-fixed
+
+`fangvk/src/faces.rs` holds the letters of three fonts (6x10, 7x13, 10x20) of the X.Org font-misc-misc package
+(https://gitlab.freedesktop.org/xorg/font/misc-misc), as in Debian's xfonts-base 1.0.5, modified. Its `COPYING` says:
+
+```
+Public domain font.  Share and enjoy.
+```

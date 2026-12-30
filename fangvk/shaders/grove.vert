@@ -47,7 +47,11 @@ layout(location = 3) flat out float v_mat;
 
 const float LEAF_REACH = 0.06; // eztree.rs has the same
 const float BARK_REACH = 0.05; // likewise
+#ifdef SHADOW
+const float GROW = 0.47;       // closer to area-preserving 0.5 in shadow cascades so forest floor shadow density stays even across LODs
+#else
 const float GROW = 0.40;       // how much a crown's blades grow as it loses some: 0.5 would keep their area, and a crown overlaps itself
+#endif
 const float LARGEST = 9.0;
 const float BIRCH_LEAN = 0.15; // timberdraw.rs has the same
 

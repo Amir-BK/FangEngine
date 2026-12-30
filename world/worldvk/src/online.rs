@@ -1,15 +1,16 @@
 // online - a world shared with others (docs/design/multiplayer.md): who one is and where the server is (Wishes, kept in a file of its own), the line to
 // the server (netplay), and the other players on the screen, dressed and with their names over them.
 
+use fang::batch::Batch;
 use fang::camera::Camera;
-use fang::color::Color;
-use fang::host::Input;
-use fang::math::{tan, Vec3};
+use fang::host::{Input, KEY_E};
+use fang::math::{sin, cos, tan, Vec3};
 use fangvk::gpu::Gpu;
-use fangvk::mesh::VERTEX_BYTES;
+use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
 use netplay::line::Line;
 use netplay::probe;
 use netplay::{reason, Player, Session, Stage};
+use survival::fauna;
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
 use worldlib::fleet::{BIKE, BOAT, CAR};
@@ -17,7 +18,7 @@ use worldlib::boatshown::{self, Aboard};
 use worldlib::fleetair;
 use worldlib::flightshown;
 use worldlib::game::Game;
-use worldlib::led::Led;
+use worldlib::led::{Led, Wish};
 use worldlib::clothes;
 use worldlib::people::Outfit;
 use worldlib::standin::Blows;
@@ -26,6 +27,7 @@ use worldlib::walker::Seen;
 use survival::weapon::FISTS;
 
 use crate::figures::Figures;
+use crate::ink::{SOFT, WHITE};
 use crate::onlinebag::BagView;
 use crate::onlinefleet::{figure_in, FleetView};
 use crate::screen;
@@ -44,8 +46,6 @@ const NAMED: f64 = 34000.0; // the server tells of nobody farther than this
 const OVER_CANOPY: f64 = 250.0; // game units from a diver's feet to the name over his canopy
 const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
 const NOTICE_SECONDS: f32 = 10.0;
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
-const GREY: Color = Color { r: 200, g: 200, b: 200 };
 
 // What a server has been told and has given: the word to be let in, and the key, which is the player. They are sent to no other server, whoever
 // may ask for them (a page's address can name one).
@@ -290,6 +290,8 @@ pub struct Online {
     bag: BagView,
     notice: Option<(String, f32)>, // what the server's keeper said last, and for how many more seconds it is shown
     fleet: FleetView,
+    keys: u64,
+    fauna_verts: Vec<Vertex>,
 }
 
 impl Online {
@@ -298,7 +300,7 @@ impl Online {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
             Err(_) => 0.0,
         };
-        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None, fleet: FleetView::new() }
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None, fleet: FleetView::new(), keys: 0, fauna_verts: Vec::new() }
     }
 
     // A picture's made-up company (skyscene.rs), with no server: somebody of this name is there, under this number; the first is oneself.
@@ -337,7 +339,7 @@ impl Online {
         let mut list = std::mem::take(&mut self.session.heard);
         if let Some(led) = game.led.as_mut() {
             for c in led.splinters.cracks.drain(..) {
-                list.push(netplay::Heard { what: if c.metal { netplay::CLANG } else { netplay::CRACK }, loud: 0, at: c.at });
+                list.push(netplay::Heard { what: netplay::CRACK, loud: c.stuff, at: c.at });
             }
         }
         list
@@ -379,8 +381,27 @@ impl Online {
         }
     }
 
+    fn carcass_target(&self, game: &Game) -> Option<(u32, u8)> {
+        let fx = -(sin(game.boom.yaw) as f64);
+        let fy = -(cos(game.boom.yaw) as f64);
+        self.session.flock.carcass_near(game.ch.x, game.ch.y, game.ch.z, fx, fy)
+    }
+
     // The frame's keys and mouse: the bag's window has them while it is open. What is left is for the figure.
     pub fn input(&mut self, game: &mut Game, input: &Input, width: i32, height: i32) -> Input {
+        let pressed = input.keys & !self.keys;
+        self.keys = input.keys;
+        if pressed & KEY_E != 0 {
+            if let Some(led) = game.led.as_mut() {
+                if !led.bag_open && led.placed && led.door.is_none() && led.target.is_none() {
+                    let fx = -(sin(game.boom.yaw) as f64);
+                    let fy = -(cos(game.boom.yaw) as f64);
+                    if let Some((id, _)) = self.session.flock.carcass_near(game.ch.x, game.ch.y, game.ch.z, fx, fy) {
+                        led.wishes.push(Wish::Dress { id: id });
+                    }
+                }
+            }
+        }
         match game.led.as_mut() {
             Some(led) => self.bag.input(led, &game.world, &game.ch, input, width, height),
             None => *input,
@@ -420,6 +441,7 @@ impl Online {
                 None => {
                     let mut ch = Character::new();
                     ch.set_rich(true);
+                    ch.motion.begin_at((who % 97) as f32 * 1.37);
                     self.bodies.push(Body { who: who, ch: ch, blows: Blows::new(), seen: false, far: 0.0, dives: None, rails: false });
                     self.bodies.len() - 1
                 }
@@ -580,6 +602,13 @@ impl Online {
     // are on (Daylight::lamps_on).
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, lamps: f32, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
         self.fleet.draw(gpu, game, camera, lamps, scratch);
+        let mut batch = Batch::new();
+        self.session.flock.draw(game.ox, game.oy, &mut batch);
+        if batch.triangle_count() > 0 {
+            self.fauna_verts.clear();
+            push_batch(&batch, &mut self.fauna_verts);
+            gpu.draw_dynamic(&self.fauna_verts);
+        }
         for b in self.bodies.iter_mut() {
             let size = match b.ch.dressed() {
                 Some(m) => m.indices.len() * VERTEX_BYTES,
@@ -605,8 +634,8 @@ impl Online {
         // the radio tower's switch is the server's to work, and it cannot yet
         if let Some(at) = survive_signal::station(&game.world) {
             if !map_open && survive_signal::switch_in_reach(&game.world, &at, game.ch.x, game.ch.y, game.ch.z) {
-                let text = "the switch does nothing online yet";
-                gpu.hud_label((w - gpu.hud_label_width(small, text)) / 2, h - (122.0 * u) as i32, small, WHITE, 0.9, text);
+                let text = "The switch does nothing online yet";
+                gpu.hud_words((w - gpu.hud_words_width(small, text)) / 2, h - (122.0 * u) as i32, small, WHITE, 0.9, text);
             }
         }
         if !map_open {
@@ -630,25 +659,25 @@ impl Online {
                     None => continue,
                 };
                 let text = if b.far > 1500.0 { format!("{}  {} m", name, (b.far * 0.03) as i32) } else { name.clone() };
-                let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_label_width(small, &text) as f32);
+                let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_words_width(small, &text) as f32);
                 let y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (small as f32);
                 if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
-                    gpu.hud_label(x as i32, y as i32, small, WHITE, if b.far > 1500.0 { 0.6 } else { 0.9 }, &text);
+                    gpu.hud_words(x as i32, y as i32, small, WHITE, if b.far > 1500.0 { 0.6 } else { 0.9 }, &text);
                 }
             }
         }
         if let Some((text, left)) = &self.notice {
-            screen::banner(gpu, 0.2 * (h as f32), 16.0 * u, if *left < 1.0 { GREY } else { WHITE }, text);
+            screen::banner(gpu, 0.2 * (h as f32), 14.0 * u, if *left < 1.0 { SOFT } else { WHITE }, text);
         }
         let middle = 0.5 * (h as f32) - 40.0 * u;
         let (large, less) = match self.session.stage {
             Stage::Here => {
                 let n = self.session.company.list.len();
-                let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
+                let text = if n == 0 { "Nobody else is here".to_string() } else { format!("{} here with you", n) };
                 // (the inventory window takes the screen, and E is its own)
                 let window = game.led.as_ref().map_or(false, |l| l.bag_open);
                 if !window {
-                    gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                    gpu.hud_words((24.0 * u) as i32, (18.0 * u) as i32, small, SOFT, 0.9, &text);
                 }
                 let led = match game.led.as_ref().filter(|_| !map_open) {
                     Some(l) => l,
@@ -656,6 +685,11 @@ impl Online {
                 };
                 if let Some(text) = would(led).filter(|_| !window) {
                     screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
+                } else if !window {
+                    if let Some((_, kind)) = self.carcass_target(game) {
+                        let text = format!("Dress the {}", fauna::def(kind).name);
+                        screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
+                    }
                 }
                 self.bag.draw(gpu, led);
                 return;
@@ -665,8 +699,8 @@ impl Online {
             _ if self.line.tries > 1 => ("There is no line to the server. Trying again".to_string(), self.line.trouble.clone()),
             _ => ("Asking the server to let you in".to_string(), String::new()),
         };
-        screen::banner(gpu, middle, 24.0 * u, WHITE, &large);
-        screen::banner(gpu, middle + 30.0 * u, 14.0 * u, GREY, &less);
+        screen::banner(gpu, middle, 21.0 * u, WHITE, &large);
+        screen::banner(gpu, middle + 30.0 * u, 14.0 * u, SOFT, &less);
     }
 }
 

@@ -580,6 +580,17 @@ impl Voice {
         self.left = BLOCK;
     }
 
+    // What the place round it hears of the block that `render` gave last (a line `sent = ...`). Without such a line: false, and it is the sound itself.
+    pub fn sent(&self, patch: &Patch, to: &mut [f32; BLOCK]) -> bool {
+        match patch.sent {
+            Some(s) => {
+                to.copy_from_slice(&self.sounds[s * BLOCK..s * BLOCK + BLOCK]);
+                true
+            }
+            None => false,
+        }
+    }
+
     // The next samples, as many as `to` holds, 1.0 being full scale. The inputs may be set before every call.
     pub fn render(&mut self, patch: &Patch, to: &mut [f32]) {
         let mut done = 0;

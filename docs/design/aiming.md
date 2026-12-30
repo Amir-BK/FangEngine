@@ -59,7 +59,7 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 
 - `Game.sights_on` (default false; `FANG_SIGHTS`) allows it. `Survival.sights: Sights { up: bool, pressed: f64, zoom: usize }` is the state; `Gait.sights` carries it to the camera.
 - `Boom.sights` 0..1 eases in 0.18 s. It is a third pose of the boom: the camera goes from where the boom has it to the eye, `(ch.x, ch.y, ch.z + 54 - 11 * crouch)`, kept out of walls by the same
-  `stand_off`. When the sights go up, yaw and tilt are set so that the cross-hair stays on what it was on. In them one may look up to 60 degrees.
+  `stand_off`. When the sights go up, yaw and tilt are set so that the cross-hair stays on what it was on. In them one may look up to 60 degrees, and as far without them: the boom stops at 17, then the view goes on up by itself and the camera closes in to 40 units, so that a shot still starts on the cross-hair's ray. In cars and boats and on bicycles it is the same 60 degrees (`character::SIGHT_UP`): their camera stops at 10, at its usual distance, and the view goes on up. A driver's shots go by the heading of the view alone.
 - `Game::fov()`: 60 degrees, exactly as before without sights; 46 down iron sights; the scope 4, 6 and 8 times (wheel). Both renderers set `camera.fov_y` from it, `survhud_draw.rs` uses it, and
   the mouse and the pad turn slower by the ratio of the tangents.
 - The figure is not drawn in them. The gun is, placed so that its line of sight is the view's middle, with two hands and sleeves in the outfit's colours. `Fight::held` is that gun, so the
@@ -74,9 +74,10 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 
 ## The join
 
-- `Survival.ballistics: bool`. `FANG_BALLISTICS=0|1` wins, then the setting `ballistics=mode|on|off` (menu row "Advanced Ballistics", on the page Audio & HUD), then the mode.
+- `Survival.ballistics: bool`. `FANG_BALLISTICS=0|1` wins, then the setting `ballistics=mode|on|off` (menu row "Advanced ballistics", on the page Game), then the mode.
 - `pellet()` branches: off, the old way. On, `shoot` puts rounds into `Fight.rounds`, each stepped once a step from the step it is fired in: walls (`sight_blocked`), ground, zombies. A round draws the
-  tracer of its last step. Out of a car window as well.
+  tracer of its last step. Out of a car window as well. It flies along the cross-hair's line, but is drawn from the gun's muzzle on, and comes over to its true line by what was
+  aimed at, or by 40 m (`Flying::seen`): only the picture knows of that.
 - Wind comes from `Skies` as `senses` does: full strength is 18 m/s.
 - `Z` sets the sights to the next distance; the screen says "sights 50 m". Shift held while standing in the sights holds the breath, for 4 s at most, and it costs stamina.
   (With `FANG_ARMS` it is Page Up and Page Down that set it, and a gun wanders whether there is ballistics or not, over the shoulder too: [arms.md](arms.md).)

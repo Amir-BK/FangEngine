@@ -381,15 +381,18 @@ fn shores(c: &mut Check) {
         looked += 1;
         let (p, d, half) = falls[k];
         g.world.stream((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32, 2, 0);
-        // the deepest place across it
+        // the deepest place across it, of those where one can be if there are any (a boulder of the bank may hang over the very deepest)
         let mut best = (0.0f64, 0.0, 0.0);
+        let mut free = false;
         for a in 0..4 {
             for s in -8..9 {
                 let (a, s) = (50.0 + 30.0 * (a as f64), (s as f64) / 8.0 * half);
                 let (x, y) = (p[0] + a * d[0] - s * d[1], p[1] + a * d[1] + s * d[0]);
                 let deep = g.world.water_over(x, y);
-                if deep > best.0 {
+                let can = g.can_swim(x, y);
+                if (can && !free) || (can == free && deep > best.0) {
                     best = (deep, x, y);
+                    free = can;
                 }
             }
         }

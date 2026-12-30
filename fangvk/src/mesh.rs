@@ -6,7 +6,7 @@
 
 use fang::batch::{Batch, GRAIN_NONE};
 use fang::color::Color;
-use fang::math::{Mat4, Vec3};
+use fang::math::{Mat4, Quat, Vec3};
 use fang::skin::{SkinMesh, SoftMesh, SoftVert};
 
 #[repr(C)]
@@ -165,13 +165,58 @@ fn same_normal(v: &SoftVert, w: &SoftVert) -> bool {
     v.bone[0] == w.bone[0] && v.weight == w.weight && same(v.normal[0], w.normal[0]) && (v.weight <= 0.0 || (v.bone[1] == w.bone[1] && same(v.normal[1], w.normal[1])))
 }
 
+fn mat_to_quat(m: &Mat4) -> Quat {
+    let x = Vec3::new(m.m[0], m.m[1], m.m[2]);
+    let y = Vec3::new(m.m[4], m.m[5], m.m[6]);
+    let z = Vec3::new(m.m[8], m.m[9], m.m[10]);
+    let trace = x.x + y.y + z.z;
+    let q = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        Quat::new((y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25 * s)
+    } else if x.x > y.y && x.x > z.z {
+        let s = (1.0 + x.x - y.y - z.z).max(1.0e-9).sqrt() * 2.0;
+        Quat::new(0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s)
+    } else if y.y > z.z {
+        let s = (1.0 + y.y - x.x - z.z).max(1.0e-9).sqrt() * 2.0;
+        Quat::new((y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s, (z.x - x.z) / s)
+    } else {
+        let s = (1.0 + z.z - x.x - y.y).max(1.0e-9).sqrt() * 2.0;
+        Quat::new((z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s, (x.y - y.x) / s)
+    };
+    q.normalized()
+}
+
+fn is_rigid(m: &Mat4) -> bool {
+    let l0 = m.m[0] * m.m[0] + m.m[1] * m.m[1] + m.m[2] * m.m[2];
+    l0 > 0.96 && l0 < 1.04
+}
+
 // As push_skinned for a figure with smooth normals and soft joints (fang::skin::SoftMesh): each vertex is posed once, `posed` is
-// working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them.
+// working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them. Uses volume-preserving
+// dual-quaternion skinning on blended joints when bone matrices are rigid, falling back to LBS for scaled bones (ragdolls).
 pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
+    push_soft_displaced(mesh, bones, model, &[], scratch, posed, out);
+}
+
+// Like push_soft, plus optional model-space vertex overrides (XPBD coat cloth simulation) with dynamic face-normal recomputation.
+pub fn push_soft_displaced(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, overrides: &[(u32, Vec3)], scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
     let nb = bones.len();
     scratch.clear();
     for b in 0..nb {
         scratch.push(model.mul(&bones[b]));
+    }
+    let use_dqs = nb > 0 && mesh.inv_bind.len() >= nb && is_rigid(&bones[0]) && is_rigid(&bones[nb - 1]);
+    let mut dq_r: Vec<Quat> = Vec::new();
+    let mut dq_d: Vec<Quat> = Vec::new();
+    if use_dqs {
+        for b in 0..nb {
+            let sm = bones[b].mul(&mesh.inv_bind[b]);
+            let qr = mat_to_quat(&sm);
+            let tq = Quat::new(sm.m[12], sm.m[13], sm.m[14], 0.0).mul(qr);
+            let qd = Quat::new(tq.x * 0.5, tq.y * 0.5, tq.z * 0.5, tq.w * 0.5);
+            dq_r.push(qr);
+            dq_d.push(qd);
+        }
     }
     posed.clear();
     // The corners of a flat face have one normal, one after the other: it is turned once.
@@ -181,31 +226,118 @@ pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Ve
         let a = v.bone[0] as usize;
         let b = v.bone[1] as usize;
         let known = a < nb && b < nb;
+        let blended = known && v.weight > 0.0 && a != b;
+        let first = if i < mesh.same.len() { mesh.same[i] as usize } else { i };
+        let need_norm = i == 0 || !same_normal(v, &mesh.verts[i - 1]);
         let mut p = Vec3::ZERO;
-        if known {
-            p = scratch[a].transform_point(v.at[0]);
-            if v.weight > 0.0 {
-                p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
-            }
-        }
-        if i == 0 || !same_normal(v, &mesh.verts[i - 1]) {
-            let mut n = Vec3::ZERO;
-            if known {
-                n = scratch[a].transform_dir(v.normal[0]);
-                if v.weight > 0.0 {
-                    n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
+        if use_dqs && blended {
+            if first < i && !need_norm {
+                let at = posed[first].pos;
+                p = Vec3::new(at[0], at[1], at[2]);
+            } else {
+                let w = v.weight;
+                let k = 1.0 - w;
+                let qa = dq_r[a];
+                let qb = dq_r[b];
+                let s = if qa.dot(qb) < 0.0 { -w } else { w };
+                let rx = qa.x * k + qb.x * s;
+                let ry = qa.y * k + qb.y * s;
+                let rz = qa.z * k + qb.z * s;
+                let rw = qa.w * k + qb.w * s;
+                let inv_l = 1.0 / (rx * rx + ry * ry + rz * rz + rw * rw).sqrt().max(1.0e-12);
+                let r = Quat::new(rx * inv_l, ry * inv_l, rz * inv_l, rw * inv_l);
+                if first < i {
+                    let at = posed[first].pos;
+                    p = Vec3::new(at[0], at[1], at[2]);
+                } else {
+                    let da = dq_d[a];
+                    let db = dq_d[b];
+                    let d = Quat::new((da.x * k + db.x * s) * inv_l, (da.y * k + db.y * s) * inv_l, (da.z * k + db.z * s) * inv_l, (da.w * k + db.w * s) * inv_l);
+                    let tq = d.mul(r.conjugate());
+                    let t = Vec3::new(tq.x * 2.0, tq.y * 2.0, tq.z * 2.0);
+                    let pm = r.rotate(v.bind_pos) + t;
+                    p = model.transform_point(pm);
+                }
+                if need_norm {
+                    let n = model.transform_dir(r.rotate(v.bind_normal)).normalized();
+                    turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
                 }
             }
-            let n = n.normalized();
-            turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+        } else {
+            if first < i {
+                let at = posed[first].pos;
+                p = Vec3::new(at[0], at[1], at[2]);
+            } else if known {
+                p = scratch[a].transform_point(v.at[0]);
+                if v.weight > 0.0 && a != b {
+                    p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
+                }
+            }
+            if need_norm {
+                let mut n = Vec3::ZERO;
+                if known {
+                    n = scratch[a].transform_dir(v.normal[0]);
+                    if v.weight > 0.0 && a != b {
+                        n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
+                    }
+                }
+                let n = n.normalized();
+                turned = [snorm(n.x), snorm(n.y), snorm(n.z)];
+            }
         }
         posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [turned[0], turned[1], turned[2], v.mat as i8], color: v.color });
     }
+    let has_cloth = !overrides.is_empty();
+    let mut touched: Vec<bool> = Vec::new();
+    if has_cloth {
+        touched = vec![false; posed.len()];
+        for k in 0..overrides.len() {
+            let (vid, mp) = overrides[k];
+            let idx = vid as usize;
+            if idx < posed.len() {
+                let wp = model.transform_point(mp);
+                posed[idx].pos = [wp.x, wp.y, wp.z];
+                touched[idx] = true;
+            }
+        }
+    }
     out.reserve(mesh.indices.len());
-    for k in 0..mesh.indices.len() {
-        let i = mesh.indices[k] as usize;
-        if i < posed.len() {
-            out.push(posed[i]);
+    if !has_cloth {
+        for k in 0..mesh.indices.len() {
+            let i = mesh.indices[k] as usize;
+            if i < posed.len() {
+                out.push(posed[i]);
+            }
+        }
+    } else {
+        let nt = mesh.indices.len() / 3;
+        for t in 0..nt {
+            let i0 = mesh.indices[t * 3] as usize;
+            let i1 = mesh.indices[t * 3 + 1] as usize;
+            let i2 = mesh.indices[t * 3 + 2] as usize;
+            if i0 >= posed.len() || i1 >= posed.len() || i2 >= posed.len() {
+                continue;
+            }
+            let mut v0 = posed[i0];
+            let mut v1 = posed[i1];
+            let mut v2 = posed[i2];
+            if touched[i0] || touched[i1] || touched[i2] {
+                let p0 = Vec3::new(v0.pos[0], v0.pos[1], v0.pos[2]);
+                let p1 = Vec3::new(v1.pos[0], v1.pos[1], v1.pos[2]);
+                let p2 = Vec3::new(v2.pos[0], v2.pos[1], v2.pos[2]);
+                let n = (p1 - p0).cross(p2 - p0).normalized();
+                if n.length_sq() > 0.25 {
+                    let nx = snorm(n.x);
+                    let ny = snorm(n.y);
+                    let nz = snorm(n.z);
+                    v0.normal = [nx, ny, nz, v0.normal[3]];
+                    v1.normal = [nx, ny, nz, v1.normal[3]];
+                    v2.normal = [nx, ny, nz, v2.normal[3]];
+                }
+            }
+            out.push(v0);
+            out.push(v1);
+            out.push(v2);
         }
     }
 }
@@ -299,7 +431,7 @@ pub const GROVE_INSTANCE_BYTES: usize = 40;
 pub struct Puff {
     pub at: [f32; 3],
     pub wide: f32,      // a ball's radius; a flame: minus half its width
-    pub own: [f32; 3],  // a ball: the ground's height it fades out towards, its seed, its turn; a flame: its height, its seed, 0
+    pub own: [f32; 3],  // a ball: the ground's height it fades out towards, its seed (below 0: breath), its turn; a flame: its height, its seed, 0
     pub color: [u8; 4], // r, g, b, and how thick the ball is or how strong the flame burns
 }
 
@@ -314,11 +446,37 @@ impl Puff {
     // `seed`: its own pattern. `turn`: how far it has turned (radians). `ground`: it fades out towards this height, so that no edge shows
     // where it meets the ground.
     pub fn cloud(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32, ground: f32) -> Puff {
-        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, seed % 997.0, turn], color: [color.r, color.g, color.b, unorm(thick)] }
+        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, seed.rem_euclid(997.0), turn], color: [color.r, color.g, color.b, unorm(thick)] }
+    }
+
+    // A wisp of breath in the cold: a small ball that is seen nearer to the eye than dust is (puff.vert knows it by its seed, below 0) and has no ground to fade
+    // out towards.
+    pub fn breath(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32) -> Puff {
+        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [at.y - 100.0, -1.0 - seed.rem_euclid(997.0), turn], color: [color.r, color.g, color.b, unorm(thick)] }
+    }
+
+    // A cloud/smoke puff with internal fire/ember under-glow (`ember`: 0 to 1, quantized into `own[1]` above 1024).
+    pub fn hot_smoke(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32, ground: f32, ember: f32) -> Puff {
+        let h = (ember.max(0.0).min(1.0) * 63.0 + 0.5) as u32 as f32;
+        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, h * 1024.0 + seed.rem_euclid(997.0), turn], color: [color.r, color.g, color.b, unorm(thick)] }
+    }
+
+    // A tongue of flame that stands on `at`: half its width, its height, how strong it burns (0 to 1),
+    // with horizontal renderer-space wind lean (`lean_x`, `lean_z` in -1..1).
+    pub fn flame_wind(at: Vec3, wide: f32, high: f32, much: f32, seed: f32, lean_x: f32, lean_z: f32) -> Puff {
+        let lx = unorm(lean_x.max(-1.0).min(1.0) * 0.5 + 0.5);
+        let lz = unorm(lean_z.max(-1.0).min(1.0) * 0.5 + 0.5);
+        Puff { at: [at.x, at.y, at.z], wide: -wide.max(0.001), own: [high, seed.rem_euclid(997.0), 0.0], color: [lx, lz, 255, unorm(much)] }
     }
 
     // A tongue of flame that stands on `at`: half its width, its height, how strong it burns (0 to 1).
     pub fn flame(at: Vec3, wide: f32, high: f32, much: f32, seed: f32) -> Puff {
-        Puff { at: [at.x, at.y, at.z], wide: -wide.max(0.001), own: [high, seed % 997.0, 0.0], color: [255, 255, 255, unorm(much)] }
+        Puff::flame_wind(at, wide, high, much, seed, 0.0, 0.0)
+    }
+
+    // A soft camera-facing radial explosion flash (2 triangles, additive/glow blend like a flame).
+    pub fn flash(at: Vec3, radius: f32, color: Color, strength: f32) -> Puff {
+        let r = radius.max(0.001);
+        Puff { at: [at.x, at.y, at.z], wide: -r, own: [r, 0.0, 1.0], color: [color.r, color.g, color.b, unorm(strength)] }
     }
 }
