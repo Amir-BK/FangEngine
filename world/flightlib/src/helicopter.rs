@@ -39,7 +39,7 @@ pub fn soft_sink(agl: f32) -> f32 {
 pub struct HeliState {
     pub collective: f32,      // 0..1 current blade pitch
     pub collective_cmd: f32,  // 0..1 commanded collective
-    pub lever: f32,           // -0.5..0.5 where the pilot left the collective lever: 0 holds the height, it stays where it is let go
+    pub lever: f32,           // -0.5..0.5 where the pilot left the collective lever: 0 holds the height, it stays where it is let go, also through auto-hover
     pub press: f32,           // seconds the lever has been moved the same way (+ up, - down); slow at first, for small corrections
     pub notch: f32,           // seconds the lever still rests in its notch at 0 although it is being moved on
     pub torque: f32,          // 0..1.25 engine torque load fraction (1.0 = max continuous)

@@ -259,10 +259,10 @@ fn helicopter(gpu: &mut Gpu, f: &Flight, u: f32) {
     // status & caution lamps
     let lh = 18.0 * u;
     let gap = 4.0 * u;
-    // Two lamps, not one with two names: hover leaves the lever in its notch, so the height is still held when it is switched off, and
-    // one lamp that stayed green looked like a hover that cannot be switched off.
+    // Two lamps, not one with two names: the height can be held with hover off too, and one lamp that stayed green looked like a hover
+    // that cannot be switched off.
     let half = 0.5 * (80.0 * u - gap);
-    let holds = !rd.on_ground && hs.lever == 0.0 && (!hs.auto_hover || rd.vertical_speed.abs() < 0.5);
+    let holds = !rd.on_ground && if hs.auto_hover { rd.vertical_speed.abs() < 0.5 } else { hs.lever == 0.0 };
     lamp(gpu, bars, foot - 124.0 * u - lh - gap, half, lh, u, "HOVER", hs.auto_hover, GREEN);
     lamp(gpu, bars + half + gap, foot - 124.0 * u - lh - gap, half, lh, u, "LEVEL", holds, GREEN);
     let low_rpm_red = !rd.on_ground && rd.rpm < 300.0;
