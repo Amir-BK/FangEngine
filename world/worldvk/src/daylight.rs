@@ -730,7 +730,9 @@ impl Daylight {
         }
         if let Some(s) = &game.survival {
             // what stands between the camera and the player, or the car, is seen through
-            if s.player.on_foot && game.boom.sights >= worldlib::survive_sights::SWAP {
+            if game.squad.is_some() {
+                self.block[WHO + 3] = 0.0;
+            } else if s.player.on_foot && game.boom.sights >= worldlib::survive_sights::SWAP {
                 // at the eye nothing stands between, and the gun and hands before it are not to be thinned out
                 self.block[WHO + 3] = 0.0;
             } else if s.player.on_foot && !s.dead {

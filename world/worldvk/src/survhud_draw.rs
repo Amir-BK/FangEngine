@@ -206,6 +206,10 @@ impl SurvHud {
             crate::airliftdraw::draw(gpu, game, a, map);
             return;
         }
+        if let Some(q) = &game.squad {
+            crate::squaddraw::draw(gpu, game, q, map);
+            return;
+        }
         if let Some(r) = &game.rush {
             // Onslaught has a screen of its own
             if !map {

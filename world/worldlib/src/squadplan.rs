@@ -59,7 +59,7 @@ impl Squad {
                     }
                     let times = (points / cost) as f64;
                     // (more than he has left is worth no more; and who is nearly done for is finished off)
-                    let worth = (sum * times).min(o.hp * 1.1) * if o.hp < 30.0 { 1.25 } else { 1.0 };
+                    let worth = (sum * times).min(o.hp.max(25.0) * 1.1) * if o.hp < 30.0 { 1.25 } else { 1.0 };
                     if worth > best.map_or(0.0, |b| b.worth) {
                         best = Some(Shot { worth: worth, at: *j, aims: aims, burst: burst });
                     }

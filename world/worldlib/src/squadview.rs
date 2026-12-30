@@ -13,7 +13,8 @@ use crate::squadgrid::long;
 use crate::squadplan::Order;
 use crate::world::World;
 
-const PAN: f64 = 900.0; // units a second, at the usual height
+const PAN: f64 = 700.0; // units a second, at the usual height
+const USUAL: f64 = 760.0;
 const NEAR: f64 = 300.0; // the camera's distance from what it looks at
 const FAR: f64 = 2300.0;
 const EDGE: f64 = 6.0; // pixels: at the edge of the picture the pointer moves it
@@ -31,6 +32,7 @@ pub struct View {
     pub pointer: [f64; 2], // pixels of the picture
     pub size: (i32, i32),
     pub fov: f32,
+    pub system: bool, // the pointer is where the system shows its own
     moved: bool, // the pointer, ever
 }
 
@@ -52,11 +54,16 @@ impl Hover {
 
 impl View {
     pub fn new(at: [f64; 3]) -> View {
-        View { at: at, to: at, yaw: 0.0, yaw_to: 0.0, tilt: 0.86, far: 1050.0, far_to: 1050.0, eye: at, pointer: [640.0, 360.0], size: (1280, 720), fov: 1.0, moved: false }
+        View { at: at, to: at, yaw: 0.0, yaw_to: 0.0, tilt: 0.86, far: USUAL, far_to: USUAL, eye: at, pointer: [640.0, 360.0], size: (1280, 720), fov: 1.0, system: false, moved: false }
     }
 
     pub fn look_at(&mut self, at: [f64; 3]) {
         self.to = at;
+    }
+
+    // The motion that brings the pointer to a pixel of the picture.
+    pub fn toward(&self, x: i32, y: i32) -> (i32, i32) {
+        (x - self.pointer[0] as i32, y - self.pointer[1] as i32)
     }
 
     // The way through a pixel of the picture.
@@ -128,7 +135,7 @@ impl Squad {
         }
         if go[0] != 0.0 || go[1] != 0.0 {
             let (fx, fy) = ahead(v.yaw);
-            let pace = PAN * dt * (v.far / 1050.0).max(0.5);
+            let pace = PAN * dt * (v.far / USUAL).max(0.5);
             v.to[0] += (fx * go[1] - fy * go[0]) * pace;
             v.to[1] += (fy * go[1] + fx * go[0]) * pace;
             v.at[0] += (fx * go[1] - fy * go[0]) * pace;

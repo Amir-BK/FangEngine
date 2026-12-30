@@ -224,7 +224,7 @@ impl Screen {
         }
         self.survival.numbers = self.numbers();
         self.survival.draw(gpu, game, self.map.open);
-        let shown = if game.rush.is_some() || game.airlift.is_some() { 0.0 } else { 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0) };
+        let shown = if game.rush.is_some() || game.airlift.is_some() || game.squad.is_some() { 0.0 } else { 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0) };
         if shown <= 0.0 || self.map.open || game.pointer.shows(game) {
             return; // the map and edit mode have their own line of keys
         }

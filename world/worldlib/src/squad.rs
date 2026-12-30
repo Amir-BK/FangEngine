@@ -33,6 +33,7 @@ use crate::world::World;
 pub const HALF: f64 = 1800.0; // game units: the ground reaches so far from the middle of the base
 pub const EYES: f64 = 52.0; // of who stands: from there one sees, and shoots
 const LOOKS: f64 = 0.12; // seconds between two looks round
+const HOUR: f64 = 10.0;
 const EXIT: f64 = 190.0; // the way home: so near it one is there
 const FOLLOWS: usize = 6; // orders one of them thinks of in a turn, at most
 const NUMBERS: f64 = 1.6; // seconds a number stands over somebody
@@ -1354,6 +1355,20 @@ const WRECKS: [(&str, f64, f64, i32, i32); 6] = [
     ("car sedan", -930.0, -170.0, 85, 1),
 ];
 
+// Rocks before the walls, to go from one to the next: x, y, size.
+const ROCKS: [(f64, f64, f64); 10] = [
+    (-120.0, 1290.0, 1.0),
+    (-420.0, 1300.0, 1.2),
+    (-700.0, 1260.0, 1.0),
+    (190.0, 1330.0, 1.2),
+    (480.0, 1290.0, 1.0),
+    (-330.0, 1560.0, 1.1),
+    (60.0, 1500.0, 1.2),
+    (-60.0, -1330.0, 1.1),
+    (240.0, -1300.0, 1.0),
+    (-330.0, -1290.0, 1.0),
+];
+
 impl Game {
     // Squad from the beginning, in this world: call it last, as enable_survival, which it does itself. False: this island has no base.
     pub fn enable_squad(&mut self) -> bool {
@@ -1435,6 +1450,11 @@ impl Game {
         // the wrecks and the truck, on top of what is changed already
         let name = crate::seeds::seed_name(self.world.seed_idx);
         let mut text = format!("world {} {}\n", name, if self.world.organic { "organic" } else { "grid" });
+        // (from above the trees would hide everybody)
+        text += &format!("remove tree {:.0} {:.0} within 2000\n", site[0], site[1]);
+        for r in ROCKS.iter() {
+            text += &format!("place rock {:.0} {:.0} size {}\n", site[0] + r.0, site[1] + r.1, r.2);
+        }
         for w in WRECKS.iter() {
             text += &format!("place {} {:.0} {:.0} turn {} paint {}\n", w.0, site[0] + w.1, site[1] + w.2, w.3, w.4);
         }
@@ -1447,6 +1467,7 @@ impl Game {
         if edits.is_empty() {
             edits = more;
         } else {
+            edits.removals.extend(more.removals.iter().copied());
             edits.places.extend(more.places.iter().copied());
         }
         self.world.raise_ruins(true);
@@ -1472,7 +1493,7 @@ impl Game {
         s.wildlife.set_on(false);
         s.npcs.ghost = true;
         s.npcs.list.clear();
-        s.clock.hour = 7.6;
+        s.clock.hour = HOUR;
         let mut units: Vec<Unit> = Vec::new();
         let mut taken: Vec<[f64; 3]> = Vec::new();
         let (ex, ey) = (exit[0] - site[0], exit[1] - site[1]);
@@ -1597,7 +1618,7 @@ impl Game {
         s.needs = survival::needs::Needs::new();
         s.dead = false;
         s.torch = false;
-        s.clock.hour = 7.6;
+        s.clock.hour = HOUR;
         if q.dt > 0.0 {
             q.step(&mut self.world, s);
             for u in q.units.iter() {

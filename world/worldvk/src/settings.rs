@@ -41,6 +41,7 @@ pub enum GameMode {
     Survival, // arcade (survival's mode.rs)
     Hardcore,
     Airlift,
+    Squad,
     Flight,
     Sandbox,
     Onslaught,
@@ -56,6 +57,7 @@ impl GameMode {
             GameMode::Survival => mode::ARCADE.name,
             GameMode::Hardcore => mode::HARDCORE.name,
             GameMode::Airlift => "Airlift",
+            GameMode::Squad => "Squad",
             GameMode::Flight => "Flight",
             GameMode::Sandbox => "Sandbox",
             GameMode::Onslaught => "Onslaught",
@@ -71,6 +73,7 @@ impl GameMode {
             GameMode::Survival => "Hordes, brutes, supply crates, a pack every night",
             GameMode::Hardcore => "Slow and quiet: they come for what they see and hear",
             GameMode::Airlift => "Fly supplies between walled colonies on little fuel",
+            GameMode::Squad => "Four against a walled base, in turns: bring the captive out",
             GameMode::Flight => "Airfield start beside the An-2 with air traffic",
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
             GameMode::Onslaught => "A gun, cards at every level, and a horde that breaks houses",
@@ -86,6 +89,7 @@ impl GameMode {
             GameMode::Survival => "survival",
             GameMode::Hardcore => mode::HARDCORE.key,
             GameMode::Airlift => "airlift",
+            GameMode::Squad => mode::SQUAD.key,
             GameMode::Flight => "flight",
             GameMode::Sandbox => "sandbox",
             GameMode::Onslaught => "onslaught",
@@ -98,7 +102,7 @@ impl GameMode {
 
     // One of the ways to play the survival game?
     pub fn survival(&self) -> bool {
-        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift || *self == GameMode::TestMap || self.royale()
+        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift || *self == GameMode::Squad || *self == GameMode::TestMap || self.royale()
     }
 
     // Rounds of last one standing?
@@ -114,6 +118,8 @@ impl GameMode {
             Some(GameMode::Hardcore)
         } else if t == "airlift" {
             Some(GameMode::Airlift)
+        } else if t == mode::SQUAD.key {
+            Some(GameMode::Squad)
         } else if t == "flight" {
             Some(GameMode::Flight)
         } else if t == "sandbox" {

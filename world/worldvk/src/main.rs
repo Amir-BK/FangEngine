@@ -48,7 +48,7 @@ use fang::camera::Camera;
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::frame::Framebuffer;
-use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE};
+use fang::host::{BUTTON_MIDDLE, Host, Input, BUTTON_LEFT, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
 use fang::pad::Pad;
 use fang::render::CullView;
@@ -102,6 +102,8 @@ mod snowmesh; // camera-centered 3D displaced snow blanket
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod rushdraw; // Onslaught's
 mod airliftdraw; // and Airlift's
+mod squaddraw; // and Squad's,
+mod roofcut; // with the roofs off where somebody is
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
@@ -685,6 +687,7 @@ struct Scene {
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
     clutter: clutterdraw::ClutterDraw,
+    roofs: roofcut::RoofCut,
     closeups: closeupdraw::CloseupDraw,
     timber: timberdraw::Timber,
     bones: Vec<Mat4>,
@@ -771,6 +774,7 @@ impl Scene {
             figs: Vec::new(),
             held: held::Held::new(),
             clutter: clutterdraw::ClutterDraw::new(),
+            roofs: roofcut::RoofCut::new(),
             closeups: closeupdraw::CloseupDraw::new(),
             timber: timberdraw::Timber::new(),
             bones: Vec::new(),
@@ -912,6 +916,16 @@ impl Scene {
             }
             li += 1;
         }
+        for (i, verts) in self.roofs.changed(game) {
+            match (self.resident[i].mesh, gpu.upload_mesh(&verts)) {
+                (Some(old), Ok(new)) => {
+                    gpu.release_mesh(old);
+                    self.resident[i].mesh = Some(new);
+                }
+                (None, Ok(new)) => gpu.release_mesh(new),
+                (_, Err(e)) => fail("cannot upload a chunk", e),
+            }
+        }
         self.in_view = 0;
         self.tris_in_view = 0;
         let rad = game.world.radius;
@@ -922,6 +936,7 @@ impl Scene {
                         let s = &game.world.slots[i];
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
+                        self.roofs.takes(game, i, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
                             Ok(m) => {
                                 self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch };
@@ -1304,6 +1319,7 @@ impl Scene {
             }
         }
         airliftdraw::world(gpu, game, &self.camera, &mut self.skin_verts);
+        squaddraw::world(gpu, game, &mut self.skin_verts);
         if game.onslaught.on || game.survival.is_some() || game.mob.is_some() || !self.stand_ins.is_empty() {
             self.draw_horde(gpu, game);
         }
@@ -1781,8 +1797,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if from_launcher && mode == settings::GameMode::Airlift && !game.enable_airlift() {
         eprintln!("worldvk: airlift: this island has too few places for colonies");
     }
+    // Squad (worldlib's squad.rs): four against a walled base, in turns
+    if from_launcher && mode == settings::GameMode::Squad && !game.enable_squad() {
+        eprintln!("worldvk: squad: this island has no base");
+    }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
-    if game.cars.is_some() && game.rush.is_none() && game.airlift.is_none() && settings::full("FANG_BIKES", false) {
+    if game.cars.is_some() && game.rush.is_none() && game.airlift.is_none() && game.squad.is_none() && settings::full("FANG_BIKES", false) {
         game.enable_bikes();
     }
     let missing = game.lay_test_map();
@@ -2016,6 +2036,7 @@ fn run_offscreen(width: i32, height: i32) {
             let v = stops[(frame / hold - 1) as usize];
             game.put_camera(v[0], v[1], v[2], v[3], v[4]);
         }
+        game.squad_frame(gpu.width(), gpu.height());
         game.update(&seen);
         if let (Some(s), Some(o)) = (sea.as_mut(), scene.online.as_mut()) {
             s.after(&mut game, o, &input);
@@ -3194,7 +3215,7 @@ fn open_session(
             }
         }
         // (over the open map a mouse that is free stays free: it points there)
-        if window.can_capture() && !headless && !pause_menu.open && !console.open && (window.captured() || !screen.map.open) {
+        if window.can_capture() && !headless && !pause_menu.open && !console.open && game.squad.is_none() && (window.captured() || !screen.map.open) {
             if window.captured() {
                 if win_keys & KEY_ESCAPE != 0 {
                     window.set_capture(false);
@@ -3330,6 +3351,15 @@ fn open_session(
         } else {
             screen.map.system = false;
         }
+        // (Squad is played with the free pointer: its own goes where that is)
+        if let (Some(q), true) = (game.squad.as_mut(), !headless && play.is_none() && !screen.map.open) {
+            if window.captured() {
+                window.set_capture(false);
+            }
+            let (a, b) = (gpu.window_to_frame(before.0, before.1), gpu.window_to_frame(pointer.0, pointer.1));
+            q.view.system = true;
+            (wdx, wdy) = if window.buttons() & BUTTON_MIDDLE != 0 { (b.0 - a.0, b.1 - a.1) } else { q.view.toward(b.0, b.1) };
+        }
         if pad.dx != 0 || pad.dy != 0 {
             screen.map.system = false;
         }
@@ -3385,6 +3415,7 @@ fn open_session(
                 o.hear(&mut game, &mut settings.online, save_path.as_deref(), input.dt);
                 seen = o.input(&mut game, &seen, step.width, step.height);
             }
+            game.squad_frame(step.width, step.height);
             game.update(&seen);
             if let Some(o) = scene.online.as_mut() {
                 o.say(&mut game, input.dt);
