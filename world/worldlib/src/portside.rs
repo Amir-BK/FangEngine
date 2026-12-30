@@ -35,7 +35,8 @@ pub const ROOF: f64 = 6.0; // the roof's deck over the walls' top
 pub const GALLERY: f64 = 100.0; // over the floor
 pub const GALLERY_FROM: f64 = 640.0; // x of its edge
 pub const LORRY: [f64; 3] = [300.0, 75.0, 130.0]; // the sliding door's middle (x), half its width and its height
-pub const HIGH_SILL: f64 = 110.0; // the warehouse's windows over its floor
+pub const HIGH_SILL: f64 = GALLERY + 26.0; // the warehouse's windows over its floor: as high over the gallery as any window over its storey's floor,
+pub const HIGH_GLASS: f64 = 30.0; // and up to under the roof
 pub const STEPS: usize = 14; // of the stair to the gallery
 // crates on the floor beside the lorry's way: x0, x1, y0, y1, height
 pub const FREIGHT: [[f64; 5]; 4] = [[238.0, 300.0, 24.0, 84.0, 44.0], [302.0, 366.0, 24.0, 84.0, 36.0], [258.0, 318.0, 30.0, 78.0, 74.0], [330.0, 390.0, 150.0, 210.0, 30.0]];
@@ -345,7 +346,7 @@ pub fn fit(h: &mut HouseWalk) {
         let c = h.cuts[n];
         if !c.door {
             h.cuts[n].z0 = floor + HIGH_SILL;
-            h.cuts[n].z1 = floor + HIGH_SILL + 40.0;
+            h.cuts[n].z1 = floor + HIGH_SILL + HIGH_GLASS;
         } else if c.side == 1 && ((c.lo + c.hi) * 0.5 - middle).abs() < 40.0 {
             // the sliding door stands open: no leaf in it
             h.cuts[n].lo = middle - LORRY[1];

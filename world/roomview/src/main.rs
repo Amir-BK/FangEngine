@@ -226,6 +226,12 @@ fn main() {
                     view(s, &format!("h{}-{}", n, what), (a, f, ctx.ground(x, y).max(s.base - 30.0) + EYE + 12.0), (s.shift, face, s.base + top * 0.50));
                 }
             }
+            if s.civic == worldgen::civic::WAREHOUSE {
+                // its gallery, which is no storey of the plan: the windows at its end and in both long walls
+                let (x, y, z) = (s.shift - s.w * 0.5, s.front_b - s.d, s.base + housewalk::GROUND_UP + worldlib::portside::GALLERY + EYE);
+                view(s, &format!("h{}-gallery-front", n), (x + 665.0, y + 200.0, z), (x + 735.0, y + s.d, z - 40.0));
+                view(s, &format!("h{}-gallery-back", n), (x + 665.0, y + 330.0, z), (x + 760.0, y, z - 40.0));
+            }
             for k in 0..slot.plan.floors.len() {
                 if k >= 3 && k + 1 < slot.plan.floors.len() {
                     continue; // (of a tower: its foot and its top)
