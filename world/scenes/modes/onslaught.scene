@@ -1,0 +1,13 @@
+# The word falls into the street, and they come round it. 8 s.
+island dead-signal km 10
+origin town
+time 18:30
+weather clear
+length 8
+text "ONSLAUGHT" at 34 0 face 180 high 4.6 deep 1.8 paint 214 58 44 from 0.3 drop 13 loose 3
+zombies 26 at 56 0 within 16
+person ann at 6 0 face 0 role scavenger gun rifle tough
+at 1.8 zombies hunt ann
+at 2.6 ann fire zombies for 5
+shot 0 to 4 at -4 -3 up 1.4 look 34 0 up 4 lens 26 shake 0.8
+shot 4 to 8 at 1 2.6 up 1.7 look 20 0 up 1.4 lens 35 shake 1.4

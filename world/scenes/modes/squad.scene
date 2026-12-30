@@ -1,0 +1,21 @@
+# Four go past the word, low, towards the guns of the base. 8 s.
+island dead-signal km 10
+origin town
+time 16:50
+weather clear
+length 8
+text "SQUAD" at 40 0 face 180 high 5 deep 1.8 paint 150 164 96
+person brick at 6 -4 face 0 role scavenger gun rifle
+person magpie at 2 -1.5 face 0 role scavenger gun smg
+person deacon at 4 1.6 face 0 role scavenger gun rifle
+person stitch at 0 4 face 0 role scavenger gun pistol
+at 0.3 brick run 30 -9
+at 0.8 magpie run 28 -4
+at 0.5 deacon run 29 4
+at 1.2 stitch run 27 8
+at 4.6 brick aim 80 -10 low
+at 4.9 magpie aim 80 0 low
+at 4.8 deacon aim 80 6 low
+at 5.2 stitch aim 80 12 low
+path down -9 0 up 7, -4 0 up 4, 7 0 up 1.7
+shot 0 to 8 on down look 34 0 up 2 lens 26 ease shake 0.4

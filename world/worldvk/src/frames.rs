@@ -67,12 +67,13 @@ pub struct FrameLog {
     long_stream: u64,
     long_game: u64,
     worst: [Frame; WORST], // the worst first
+    all: Vec<f32>, // every counted frame, ms: how even they are
 }
 
 impl FrameLog {
     pub fn new(slow_ms: f64, warmup: u64, after_s: f64) -> FrameLog {
         let slow: Vec<Frame> = if slow_ms > 0.0 { Vec::with_capacity(4096) } else { Vec::new() };
-        FrameLog { slow_ms: slow_ms, warmup: warmup, after_s: after_s, slow: slow, slow_omitted: 0, counted: 0, over: [0; 5], long_stream: 0, long_game: 0, worst: [NO_FRAME; WORST] }
+        FrameLog { slow_ms: slow_ms, warmup: warmup, after_s: after_s, slow: slow, slow_omitted: 0, counted: 0, over: [0; 5], long_stream: 0, long_game: 0, worst: [NO_FRAME; WORST], all: Vec::with_capacity(1 << 17) }
     }
 
     pub fn add(&mut self, f: &Frame) {
@@ -87,6 +88,9 @@ impl FrameLog {
             return;
         }
         self.counted += 1;
+        if self.all.len() < self.all.capacity() {
+            self.all.push(f.ms as f32);
+        }
         if f.stream > LONG_US {
             self.long_stream += 1;
         }
@@ -130,10 +134,33 @@ impl FrameLog {
         eprintln!("{}", s);
     }
 
+    // How even the frames were: the usual one, the slowest in a hundred and in a thousand, and the step from one to the next. FANG_VK_TIMES=FILE: each of them, a line.
+    fn even(&self) -> String {
+        let n = self.all.len();
+        if n < 100 {
+            return String::new();
+        }
+        if let Ok(name) = std::env::var("FANG_VK_TIMES") {
+            let lines: Vec<String> = self.all.iter().map(|ms| format!("{:.3}", ms)).collect();
+            if let Err(e) = std::fs::write(&name, lines.join("\n")) {
+                eprintln!("worldvk: {}: {}", name, e);
+            }
+        }
+        let at = |list: &Vec<f32>, part: f64| list[((list.len() - 1) as f64 * part) as usize];
+        let sorted = |mut list: Vec<f32>| {
+            list.sort_by(|a, b| a.total_cmp(b));
+            list
+        };
+        let ms = sorted(self.all.clone());
+        let step = sorted((1..n).map(|i| (self.all[i] - self.all[i - 1]).abs()).collect());
+        format!("\nworldvk: even: usual {:.2} ms, 1 in 100 over {:.2}, 1 in 1000 over {:.2}, worst {:.2}; from one frame to the next usually {:.2}, 1 in 100 over {:.2}; {} frames", at(&ms, 0.5), at(&ms, 0.99), at(&ms, 0.999), ms[n - 1], at(&step, 0.5), at(&step, 0.99), n)
+    }
+
     // The histogram and the worst frames.
     pub fn print_histogram(&self) {
         let mut s = format!("worldvk: frames over 4/8/16/33/100 ms from {} s of the script: {}/{}/{}/{}/{} of {}", self.after_s, self.over[0], self.over[1], self.over[2], self.over[3], self.over[4], self.counted);
         s.push_str(&format!("; stream over 3 ms in {}, game over 3 ms in {}", self.long_stream, self.long_game));
+        s.push_str(&self.even());
         for k in 0..WORST {
             let f = self.worst[k];
             if f.ms <= 0.0 {

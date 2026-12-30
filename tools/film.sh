@@ -7,21 +7,23 @@
 #   BLUR=5         blur by movement, as behind a film camera's shutter: on by itself but for SHEET=1 (and FPS=40, which it does not go into); BLUR=1: none
 #   FROM=4 TO=9    only these seconds (what is before them is played, not kept); SPANS=1-3,6-9: only those, black between     FPS=50  pictures a second: 50, 40, 25, 20, 10
 #   SIZE=1920x1080 the picture; 1920x804 is the wide format (2.39 to 1)             TILES=20  pictures in the sheet
+#   KEYS.json in the place of FILE.scene: somebody plays, with the screen's words and numbers. Rows as in tools/film.mjs, HOLD=60 pictures before the first; the mode by NAME=value
 #   LOG=1          a line each second with where everybody is, in metres of the scene     NAME=value after NAME goes to the program
 #   A mistake in the file: every bad line with its number, and exit status 1.
-[ "$1" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
-[ $# -ge 1 ] || { sed -n '3,11p' "$0" >&2; exit 2; }
+[ "$1" = "--help" ] && { sed -n '2,12p' "$0"; exit 0; }
+[ $# -ge 1 ] || { sed -n '3,12p' "$0" >&2; exit 2; }
 set -e
 linux() { case "$1" in [A-Za-z]:*) echo "/mnt/$(echo "${1:0:1}" | tr 'A-Z' 'a-z')${1:2}" ;; *) echo "$1" ;; esac; }
 [ -f "$1" ] || { echo "film: no file $1" >&2; exit 2; }
 file=$(linux "$(cd "$(dirname "$1")" && (pwd -W 2>/dev/null || pwd))/$(basename "$1")")
-name=$(basename "$1" .scene); shift
+case "$1" in *.json) keys="$(cd "$(dirname "$1")" && (pwd -W 2>/dev/null || pwd))/$(basename "$1")" ;; esac
+name=$(basename "$1" .scene); name=${name%.json}; shift
 case "${1:-=}" in *=*) ;; *) name=$1; shift ;; esac
 cd "$(dirname "$0")/.."
 W=$(linux "$(pwd -W 2>/dev/null || pwd)")
-hold=60
+hold=${HOLD:-60}
 sound=1
-if [ "$SHEET" = 1 ]; then name=$name-look; FPS=${FPS:-10}; SIZE=${SIZE:-960x540}; hold=30; sound=0; fi
+if [ "$SHEET" = 1 ]; then name=$name-look; [ -n "$keys" ] || { FPS=${FPS:-10}; hold=30; }; SIZE=${SIZE:-960x540}; sound=0; fi
 fps=${FPS:-50}
 if [ "$FINAL" = 1 ]; then SUPER=${SUPER:-2}; OFFLINE=1; fi
 [ "$SHEET" = 1 ] || [ "$fps" = 40 ] || BLUR=${BLUR:-5}
@@ -32,10 +34,12 @@ D=build/films
 mkdir -p "$D"
 rm -f "$D/$name.mp4" "$D/$name.png" "$D/$name.wav" "$D/$name.silent.mp4"
 snd=(); [ $sound = 1 ] && snd=(FANG_VK_SOUND=1 "FANG_VK_SOUND_WAV=$W/$D/$name.wav")
+what=("FANG_SCENE=$file" FANG_SCENE_HOLD=$hold FANG_SCENE_LOG=${LOG:-0} FANG_VK_HUD=0)
+[ -n "$keys" ] && { what=(FANG_SURVIVAL=1); export KEYS="$keys"; }
 export MSYS_NO_PATHCONV=1
 node tools/film.mjs "$D/$name.silent.mp4" "$fps" $hold "${FROM:-0}" "${TO:-0}" wsl -d rattle -u root -- env \
   VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-  "FANG_SCENE=$file" FANG_SCENE_HOLD=$hold FANG_SCENE_LOG=${LOG:-0} FANG_VK_FILL=1 FANG_VK_HUD=0 "FANG_VK_SIZE=$drawn" FANG_OFFLINE=${OFFLINE:-0} "${snd[@]}" "$@" "$W/build/worldvk-rustc" 2>&1 \
+  "${what[@]}" FANG_VK_FILL=1 "FANG_VK_SIZE=$drawn" FANG_OFFLINE=${OFFLINE:-0} "${snd[@]}" "$@" "$W/build/worldvk-rustc" 2>&1 \
   | tee "$D/$name.log" | grep -E "^(film|scene|worldvk):|panicked|error" | grep -v "scene: length" || true
 [ -s "$D/$name.silent.mp4" ] && grep -q "^film: .* frames of" "$D/$name.log" || { echo "film: failed, see $D/$name.log" >&2; exit 1; }
 if [ $sound = 1 ] && [ -s "$D/$name.wav" ]; then
