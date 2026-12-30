@@ -1235,7 +1235,7 @@ pub fn weather_map() -> Vec<u8> {
     out
 }
 
-pub const SKIP: usize = 12; // texels: the reach of the blue channel (cloud.frag's CLEAR_REACH is it in units, less a margin)
+pub const SKIP: usize = 16; // texels: the reach of the blue channel (cloud.frag's CLEAR_REACH plus wind-shear, warp, dual weather sample and filter margin)
 
 // Every value becomes the mean of the 3 x 3 round it (the map wraps).
 fn soften(v: &mut Vec<f32>, n: usize) {
