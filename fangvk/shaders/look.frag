@@ -473,10 +473,13 @@ void main() {
         ground_ao = exp(-0.60 * cav * (0.45 + 0.55 * green) * (0.8 + 0.4 * max(-view.y, 0.0)));
 #if defined(LK_TIME) && !defined(PLANTS)
         if (pos.y >= 0.0) {
-            float tr_crush = textureLod(u_trample, fract(w.xz * (1.0 / 16.0)), 0.0).b;
-            col *= 1.0 - 0.36 * tr_crush;
-            col = mix(col, col * vec3(1.08, 0.96, 0.84), 0.35 * tr_crush);
-            ground_ao *= 1.0 - 0.24 * tr_crush;
+            float tr_mask = 1.0 - smoothstep(6.2, 7.6, max(abs(v_rel.x), abs(v_rel.z)));
+            if (tr_mask > 0.0) {
+                float tr_crush = textureLod(u_trample, fract(w.xz * (1.0 / 16.0)), 0.0).b * tr_mask;
+                col *= 1.0 - 0.36 * tr_crush;
+                col = mix(col, col * vec3(1.08, 0.96, 0.84), 0.35 * tr_crush);
+                ground_ao *= 1.0 - 0.24 * tr_crush;
+            }
         }
 #endif
         if (green > 0.0) {
