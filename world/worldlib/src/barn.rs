@@ -241,7 +241,8 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, h: &HouseWalk, worked
     let edge = back + loft_deep(s);
     let (a0, a1) = (mid - half + OUTER_T, mid + half - OUTER_T);
     fr.cuboid(b, a0, a1, f0, edge, floor + LOFT_UP, floor + LOFT_UP + LOFT_T, boards);
-    fr.cuboid(b, a0, a1, edge - 6.0, edge + 2.0, floor + LOFT_UP - 7.0, floor + LOFT_UP + LOFT_T + 1.0, timber);
+    // (its ends are in the walls: flush with the loft's they would lie in one plane with them)
+    fr.cuboid(b, a0 - 2.0, a1 + 2.0, edge - 6.0, edge + 2.0, floor + LOFT_UP - 7.0, floor + LOFT_UP + LOFT_T + 1.0, timber);
     for q in loft_bales(s) {
         bale(b, fr, pal, q.a0, q.a1, q.f0, q.f1, q.z0, q.z1);
     }
