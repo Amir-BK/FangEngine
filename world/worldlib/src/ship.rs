@@ -90,7 +90,8 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     for x in [64.0, 144.0, 312.0, 392.0] {
         g.hole(OPEN_WINDOW, true, h, x, 12.0, 0, -1);
     }
-    for x in [64.0, 144.0, 260.0, 340.0, 400.0] {
+    // (none behind the stair)
+    for x in [64.0, 260.0, 340.0, 400.0] {
         g.hole(OPEN_WINDOW, true, 0.0, x, 12.0, 0, -1);
     }
     g.stair([4.0, 1.0, 13.0, 5.0], 3, FORM_STRAIGHT);
