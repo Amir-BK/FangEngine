@@ -74,6 +74,9 @@ const WHO: usize = 52; // where the player's place is in the block (night.glsl's
 const BAR_UP: f32 = 0.63; // the light bar over the road
 const TORCH_UP: f32 = 0.44; // the torch over the player's feet and ahead of the player, renderer units
 const TORCH_AHEAD: f32 = 0.10;
+const EYES_DARK: f32 = 0.25; // of the night, or of a dim room: from there on the eyes of the one that follows shine
+const EYES_AT: Vec3 = Vec3 { x: 0.0, y: 0.115, z: 0.09 }; // between them, from the head's joint, model metres
+const EYES_APART: f32 = 0.011; // half of what they are apart, renderer units
 const LABEL_SECONDS: f32 = 3.0; // the time is shown this long after a step
 
 // One row an hour of the clock that has something to say. Colours are linear light.
@@ -852,7 +855,7 @@ impl Daylight {
             Some(s) => s,
             None => return,
         };
-        if s.stalk.who == 0 || night < 0.25 && !s.player.indoors {
+        if s.stalk.who == 0 || night.max(self.dim) < EYES_DARK {
             return;
         }
         for z in s.foes.list.iter() {
@@ -861,16 +864,29 @@ impl Daylight {
             }
             let (fx, fy) = (-sin(z.yaw), -cos(z.yaw));
             let tall = survival::foe::def(z.kind).scale as f32;
-            let head = Vec3::new(((z.x - game.ox) * 0.01) as f32 + fx * 0.075, (z.z * 0.01) as f32 + 0.69 * tall, ((z.y - game.oy) * 0.01) as f32 + fy * 0.075);
+            let foot = Vec3::new(((z.x - game.ox) * 0.01) as f32, (z.z * 0.01) as f32, ((z.y - game.oy) * 0.01) as f32);
+            let mut head = foot + Vec3::new(fx * 0.075, 0.69 * tall, fy * 0.075);
+            let mut look = Vec3::new(fx, 0.0, fy);
+            let mut side = Vec3::new(fy, 0.0, -fx);
+            // it leans, ducks and bites: the eyes are where its head is drawn
+            if let Some(f) = s.stalker_face(&game.onslaught) {
+                let root = f.head.transform_point(Vec3::ZERO);
+                head = Vec3::new(((f.at[0] - game.ox) * 0.01) as f32, (f.at[2] * 0.01) as f32, ((f.at[1] - game.oy) * 0.01) as f32) + f.head.transform_point(EYES_AT) * 0.01;
+                look = (f.head.transform_point(Vec3::new(0.0, 0.0, 1.0)) - root).normalized();
+                side = (f.head.transform_point(Vec3::new(1.0, 0.0, 0.0)) - root).normalized();
+            } else if z.knock > 0.0 {
+                continue; // (it lies)
+            }
             let to = eye - head;
             let far = to.length_sq().sqrt().max(0.1);
-            if (to.x * fx + to.z * fy) / far < 0.3 {
+            if to.dot(look) / far < 0.3 {
                 continue;
             }
             for k in 0..2 {
-                let side = (if k == 0 { 0.021f32 } else { -0.021 }) * (1.0f32).max(far * 0.12);
-                let at = head + Vec3::new(fy * side, 0.0, -fx * side) + to * (0.22 / far);
-                point(&mut self.extra, at, to * (-1.0 / far), 0.0085f32.max(far * 0.0023), Color::rgb(255, 60, 26));
+                let aside = (if k == 0 { EYES_APART } else { -EYES_APART }) * (1.0f32).max(far * 0.12);
+                // (a little before the face, as seen from here; near by they are no larger than eyes)
+                let at = head + side * aside + to * ((far * 0.03).min(0.22) / far);
+                point(&mut self.extra, at, to * (-1.0 / far), 0.0032f32.max(far * 0.0023), Color::rgb(255, 60, 26));
             }
         }
     }

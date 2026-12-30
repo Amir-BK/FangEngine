@@ -53,6 +53,7 @@ mod ownsiege;
 mod gables;
 mod gear;
 mod mend;
+mod sills;
 mod warn;
 mod place_tower;
 mod place_wreck;
@@ -152,6 +153,7 @@ fn main() {
     if part("storeys") { storeys::run(&mut c); }
     if part("gables") { gables::run(&mut c); }
     if part("mend") { mend::run(&mut c); }
+    if part("sills") { sills::run(&mut c); }
     if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }

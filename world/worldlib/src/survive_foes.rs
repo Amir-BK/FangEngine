@@ -501,7 +501,7 @@ impl Foes {
         }
     }
 
-    fn doll_index(&self, id: u32) -> Option<usize> {
+    pub(crate) fn doll_index(&self, id: u32) -> Option<usize> {
         let mask = self.doll_map_id.len() - 1;
         let mut slot = (id.wrapping_mul(0x9E3779B1) as usize) & mask;
         loop {
@@ -4788,7 +4788,7 @@ impl Foes {
     }
 
     // The bones of figure `f` as the richer look shows it: what the easing of a fall starts from, and of a getting up ends at.
-    fn bones_of(&self, crowd: &Onslaught, f: &Figure, out: &mut Vec<Mat4>) {
+    pub(crate) fn bones_of(&self, crowd: &Onslaught, f: &Figure, out: &mut Vec<Mat4>) {
         if f.own > 0 {
             let bones = &self.own[f.own as usize - 1].bones;
             out.clear();

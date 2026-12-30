@@ -247,7 +247,7 @@ fn others(c: &mut Check) {
     });
     up_by(c, "nor on the way out of a window", true, &|g| {
         let p = [g.ch.x, g.ch.y, g.ch.z];
-        survival_mut(g).leap = Some(Leap { from: p, to: p, t: 0.0 });
+        survival_mut(g).leap = Some(Leap { from: p, to: p, t: 0.0, sill: None, into: false });
         hold(g, 2, 0, 0);
     });
     up_by(c, "nor while building with cubes", false, &|g| {

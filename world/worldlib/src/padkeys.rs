@@ -12,7 +12,7 @@ const LOOK_AIMING: f32 = 1.4;
 const STICK_REACH: f32 = 0.8; // of the plane's stick, with the pad's all the way over
 
 // In survival, on foot.
-fn walk() -> [Bind; 19] {
+fn walk() -> [Bind; 20] {
     [
         key(PAD_START, KEY_ESCAPE),
         key(PAD_STICK_UP, KEY_UP),
@@ -20,6 +20,7 @@ fn walk() -> [Bind; 19] {
         key(PAD_STICK_LEFT, KEY_LEFT | KEY_A),
         key(PAD_STICK_RIGHT, KEY_RIGHT | KEY_D),
         latch(PAD_L3, KEY_THRUST),
+        key(PAD_R3, KEY_FIRE), // jump, vault, through a window
         mouse(PAD_RT, BUTTON_LEFT),
         mouse(PAD_LT, BUTTON_RIGHT),
         key(PAD_SOUTH, KEY_E),

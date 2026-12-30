@@ -2,7 +2,7 @@
 // with a made-up pad and no device.
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_BRAKE, KEY_C, KEY_D, KEY_E, KEY_ESCAPE, KEY_F, KEY_FIRE, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
-use fang::pad::{dead_zone, Added, Pad, PadKeys, GAME, PAD_BACK, PAD_EAST, PAD_L3, PAD_NORTH, PAD_RB, PAD_SOUTH, PAD_START, PAD_UP, PAD_WEST};
+use fang::pad::{dead_zone, Added, Pad, PadKeys, GAME, PAD_BACK, PAD_EAST, PAD_L3, PAD_NORTH, PAD_R3, PAD_RB, PAD_SOUTH, PAD_START, PAD_UP, PAD_WEST};
 use worldlib::game::Game;
 use worldlib::padkeys::Hands;
 
@@ -124,6 +124,14 @@ fn on_foot(c: &mut Check) {
     play(&mut g, &mut h, &held(PAD_EAST));
     c.line(a.keys == KEY_C && sneaks && !survival(&g).sneaking, "pad: B sneaks, on and off");
     play(&mut g, &mut h, &Pad::idle());
+    let ground = g.ch.z;
+    let a = play(&mut g, &mut h, &held(PAD_R3));
+    let mut up = 0.0f64;
+    for _n in 0..90 {
+        play(&mut g, &mut h, &Pad::idle());
+        up = up.max(g.ch.z - ground);
+    }
+    c.line(a.keys == KEY_FIRE && up > 10.0 && (g.ch.z - ground).abs() < 1.0, "pad: the right stick, pressed, jumps");
 
     // with arms: B held half a second lies down, tapped it sneaks still (on letting go)
     g.arms_on = true;

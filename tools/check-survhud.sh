@@ -103,7 +103,7 @@ shut
 run turn carry "$S"
 expect turn "bag .*in-back@1,3:waterx1 turned" "R turns what is dragged"
 expect turn "bag .*in-legs@4,1:ammo9x22 .*in-back@0,4:ammo9x23" "Ctrl takes half a stack"
-expect turn "keys 1:pistol 2:beans 4:bandage 5:water" "a drag onto a key of the hotbar binds it"
+expect turn "keys 1:pistol 2:bat 3:beans 5:water" "a drag onto a key of the hotbar binds it"
 
 # a drop that cannot be, then from the ground into a cell, onto a key, and from one's own to the ground and out of the window (demo
 # "litter": a jacket and a full hiking pack, each a section with its grid, and under them "within reach" with loose things: two cans of

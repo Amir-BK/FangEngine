@@ -1,7 +1,7 @@
 // thrill - checks of what is ours to make a life exciting, beside the director (director.rs): somebody on duty in every police
 // station, searches that seldom end with nothing, and what a kill gives back.
 
-use fang::host::{KEY_B, KEY_E, KEY_G, KEY_Q};
+use fang::host::{KEY_B, KEY_E, KEY_FIRE, KEY_G, KEY_Q};
 use survival::bag::Stack;
 use survival::foe;
 use survival::item;
@@ -639,20 +639,17 @@ fn leaping(c: &mut Check) {
             None => continue,
         };
         asked += 1;
-        // B is for doors only, and a tap of E is not enough; it takes what lies there, as anywhere
+        // B is for doors only, and E, tapped or held, takes what lies there, as anywhere, and leads nowhere
         survival_mut(&mut g).loot.ground.clear();
         survival_mut(&mut g).bag.clear();
         survival_mut(&mut g).drop_stack(Stack { item: item::NAILS, count: 1 }, x, y, z);
-        for k in 0..20 {
+        for k in 0..70 {
             survival_mut(&mut g).foes.list.clear();
-            frame(&mut g, &input(if k == 2 { KEY_B } else if k == 8 || k == 9 { KEY_E } else { 0 }, 0));
+            frame(&mut g, &input(if k == 2 { KEY_B } else if k == 8 || k == 9 || (k >= 20 && k < 62) { KEY_E } else { 0 }, 0));
         }
         stayed += (survival(&g).leap.is_none() && survival(&g).player.indoors) as i32;
         took += survival(&g).loot.ground.is_empty() as i32;
-        for _k in 0..32 {
-            survival_mut(&mut g).foes.list.clear();
-            frame(&mut g, &input(KEY_E, 0));
-        }
+        frame(&mut g, &input(KEY_FIRE, 0));
         for _k in 0..50 {
             survival_mut(&mut g).foes.list.clear();
             frame(&mut g, &input(0, 0));
@@ -672,8 +669,8 @@ fn leaping(c: &mut Check) {
     }
     println!("      {} windows, {} to get out of, {} of them upstairs; {} times out, {} times the wrong price", places.len(), asked, upstairs, out, wrong);
     c.line(asked > 10 && upstairs > 3 && out == asked && wrong == 0, "out of a window and onto the ground, at a price from upstairs");
-    println!("      a tap of E there: stayed in {} times, took what lay there {} times", stayed, took);
-    c.line(stayed == asked && took * 10 >= asked * 9, "only with E held; a tap takes what lies there");
+    println!("      E there: stayed in {} times, took what lay there {} times", stayed, took);
+    c.line(stayed == asked && took * 10 >= asked * 9, "only with the jump key; E takes what lies there, and held it leads nowhere");
 }
 
 // The one that follows (survive_stalk.rs): comes from behind, slips away when it is looked at, comes for who looks away, and does not

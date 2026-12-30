@@ -90,6 +90,7 @@ pub struct Airlift {
     pub job: Option<Job>,
     pub load: Option<Crate>,
     loose: bool, // the crate has been put where it stands in the world
+    dropped: bool, // and has been let go, and does not lie yet
     pub hook: Hook,
     pub lures: Vec<Lure>,
     pub here: Option<usize>,
@@ -389,6 +390,7 @@ impl Game {
             job: None,
             load: None,
             loose: false,
+            dropped: false,
             hook: Hook::new([0.0; 3]),
             lures: Vec::new(),
             here: None,
@@ -831,6 +833,7 @@ impl Airlift {
         if p.known && there(world, p.x, p.y) {
             self.load = Some(Crate::new([p.x / GU, p.y / GU, p.z / GU], rules::WEIGHS[j.goods]));
             self.loose = true;
+            self.dropped = false;
         }
     }
 
@@ -847,6 +850,7 @@ impl Airlift {
         let (gx, gy) = (c.at[0] * GU, c.at[1] * GU);
         if c.hung && self.pressed & KEY_FIRE != 0 {
             self.hook.lets_go(&mut c);
+            self.dropped = true;
             s.event(EventKind::Bounces, gx, gy, c.at[2] * GU, 100.0);
         } else if self.hook.reaches(&c) && self.hook.down {
             let held = swarm.map_or(0, |w| w.count(gx, gy, 3.0 * GU));
@@ -856,6 +860,7 @@ impl Airlift {
                 }
             } else {
                 self.hook.takes(&mut c);
+                self.dropped = false;
                 s.event(EventKind::Bounces, gx, gy, c.at[2] * GU, 200.0);
                 let to = self.colonies[j.to].name.clone();
                 self.say(false, format!("It hangs. Bring it to {}. B ends the hover.", to));
@@ -878,12 +883,20 @@ impl Airlift {
         let to = &self.colonies[j.to];
         let half = self.halves[j.to];
         let inside = half > 0.0 && (gx - to.at[0] * GU).abs() < half && (gy - to.at[1] * GU).abs() < half;
-        let near = apart([self.pads[j.to].x / GU, self.pads[j.to].y / GU], [c.at[0], c.at[1]]) < HERE;
+        let off = apart([self.pads[j.to].x / GU, self.pads[j.to].y / GU], [c.at[0], c.at[1]]);
+        let near = off < HERE;
         if c.lies && !c.hung && (inside || near) && (j.kind == Kind::Fetch || j.from != j.to) {
             self.colonies[j.to].takes(j.goods);
             let name = self.colonies[j.to].name.clone();
             self.finished(format!("{} has its {}.", name, rules::NAMES[j.goods]));
             s.event(EventKind::CrateLanded, gx, gy, c.at[2] * GU, 0.0);
+        } else if c.lies && !c.hung && self.dropped {
+            // it lies where nobody fetches it: said once each time
+            self.dropped = false;
+            let way = if off < 1000.0 { format!("{:.0} m", off) } else { format!("{:.1} km", off / 1000.0) };
+            let walls = if half > 0.0 { " or inside the walls" } else { "" };
+            let text = format!("Too far off. The crate lies {} from the pad of {}; it counts within {:.0} m{}.", way, to.name, HERE, walls);
+            self.say(true, text);
         }
     }
 

@@ -369,10 +369,7 @@ impl SurvHud {
         if let (Some(w), false) = (s.leap_at, s.building.on) {
             // over what else E and B do here
             let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else if s.hide_at.is_none() && !s.bar_prompt() { LINE } else { 2.0 * LINE };
-            prompt(gpu, base - (up * l.u) as i32, l.u, "Space / Hold E", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
-            if let Some(done) = s.leap_progress() {
-                strip(gpu, &l, base + (6.0 * l.u) as i32, done, WHITE);
-            }
+            prompt(gpu, base - (up * l.u) as i32, l.u, "Space", if w.into { "climb in at the window" } else if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
             if up > LINE {
                 shove = 3.0 * LINE;
             }

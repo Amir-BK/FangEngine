@@ -355,7 +355,6 @@ impl Survival {
             self.barring = None;
             self.slip = None;
             self.leap_at = None;
-            self.leap_hold = None;
         }
         if self.loot.source.map_or(false, |t| housechange::over(s, t.x, t.y, 8.0)) {
             self.close_container();

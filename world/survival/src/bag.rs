@@ -271,6 +271,8 @@ fn onto_body(list: &mut Vec<Entry>, parted: &[Entry]) -> Option<Vec<Entry>> {
     Some(old)
 }
 
+const GROUPS: u8 = 5;
+
 // What a key is given to by itself: a weapon, food, drink, a bandage (0: nothing).
 fn group(what: ItemId) -> u8 {
     let kind = item::def(what).kind;
@@ -354,7 +356,7 @@ impl Bag {
     }
 
     // Puts up to `n` of an item in; answers how many went in. A garment is put on where its place is free. The first weapon, when the
-    // hands are empty, is taken into them; the first weapon, food, drink and bandage are given a free key.
+    // hands are empty, is taken into them; every weapon, and the first food, drink and bandage, are given a free key.
     pub fn add(&mut self, what: ItemId, n: u16) -> u16 {
         let mut got = 0;
         if is_clothing(what) {
@@ -708,12 +710,15 @@ impl Bag {
         self.hot[key] = Some(what);
     }
 
-    // The first weapon, food, drink and bandage bind themselves to free keys; the key of one that is used up goes to the next.
+    // Every weapon, and the first food, drink and bandage, bind themselves to free keys; the key of one that is used up goes to the next.
+    // A weapon leaves enough keys for the first of each other kind that has none yet.
     pub fn bind_first(&mut self, what: ItemId) {
         let g = group(what);
         if g == 0 {
             return;
         }
+        let kept = if g == 1 { (2..GROUPS).filter(|n| !self.hot.iter().flatten().any(|h| group(*h) == *n)).count() } else { 0 };
+        let spare = self.hot.iter().filter(|h| h.is_none()).count() > kept;
         let mut stale = None;
         let mut free = None;
         for k in 0..KEYS {
@@ -723,10 +728,11 @@ impl Bag {
                         return;
                     }
                     if group(h) == g {
-                        if self.count(h) > 0 {
+                        if self.count(h) == 0 {
+                            stale = stale.or(Some(k));
+                        } else if g != 1 {
                             return;
                         }
-                        stale = Some(k);
                     }
                 }
                 None => {
@@ -738,7 +744,7 @@ impl Bag {
         }
         if let Some(k) = stale {
             self.hot[k] = Some(what);
-        } else if let Some(k) = free {
+        } else if let (Some(k), true) = (free, spare) {
             self.hot[k] = Some(what);
         }
     }

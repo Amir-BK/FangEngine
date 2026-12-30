@@ -244,7 +244,7 @@ fn lowering(c: &mut Check) {
     });
     lowers(c, "a leap out of a window", &|g| {
         let p = [g.ch.x, g.ch.y, g.ch.z];
-        survival_mut(g).leap = Some(Leap { from: p, to: p, t: 0.0 });
+        survival_mut(g).leap = Some(Leap { from: p, to: p, t: 0.0, sill: None, into: false });
         hold(g, 1, 0, 0);
     });
     lowers(c, "building with cubes", &|g| hold(g, 2, KEY_T, 0));

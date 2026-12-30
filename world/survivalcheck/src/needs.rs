@@ -176,6 +176,7 @@ pub fn run(c: &mut Check) {
     c.line(b.spend(item::AMMO_9, 15) == 15 && b.count(item::AMMO_9) == 55, "ammunition is spent from the later stacks");
     b.add(item::PISTOL, 1);
     c.line(b.hot[0] == Some(item::PISTOL) && KEYS == 9 && b.hot.len() == KEYS, "the keys are 1 to 9, the first weapon takes the first free one");
+    keys_of_weapons(c);
     let mut full = Needs::new();
     let at = b.find(item::AMMO_9).unwrap_or(Cell::on(HANDS));
     let _ = b.lift(Cell::on(HANDS));
@@ -186,6 +187,34 @@ pub fn run(c: &mut Check) {
     c.line(other.use_at(at, &mut full) == Consumed::Nothing && other.count(item::BEANS) == 1, "a full player is refused food and keeps it");
     c.line(item::food_in(item::CTX_ZOMBIE, 0.0) == item::RATION_BAR && item::food_in(item::CTX_ZOMBIE, 0.99) == item::CHOCOLATE, "a zombie's food is a ration bar or chocolate");
     c.line(item::food_in(item::CTX_GENERAL, 0.0) == item::BEANS && item::food_in(item::CTX_GENERAL, 0.999) == item::CEREAL, "general food runs from beans to cereal");
+}
+
+// Every weapon has a key of its own, and those are never all of them.
+fn keys_of_weapons(c: &mut Check) {
+    let mut b = Bag::new();
+    let _ = (b.add(item::HATCHET, 1), b.add(item::PISTOL, 1));
+    c.line(b.hot[0] == Some(item::HATCHET) && b.hot[1] == Some(item::PISTOL), "the second weapon has a key too");
+    b.add(item::PISTOL, 1);
+    c.line(b.hot[2].is_none(), "another of the same has the same key");
+    let mut had = 2;
+    for what in [item::KNIFE, item::REVOLVER, item::CROWBAR, item::MACHETE, item::BAT, item::SMG, item::SAWN_OFF, item::FIRE_AXE] {
+        // (more than one can carry: the bag's room is not what is looked at)
+        if b.add(what, 1) == 1 {
+            had += 1;
+        } else {
+            let _ = b.lift(b.find(item::PISTOL).unwrap_or(Cell::on(HANDS)));
+            had += b.add(what, 1) as usize;
+        }
+    }
+    let armed = b.hot.iter().flatten().filter(|w| item::def(**w).kind == Kind::Weapon).count();
+    println!("      {} weapons were there, {} of {} keys are weapons'", had, armed, KEYS);
+    c.line(armed >= 4 && armed <= KEYS - 3, "many weapons leave three keys for food, drink and bandages");
+    let mut b = Bag::new();
+    let _ = (b.add(item::HATCHET, 1), b.add(item::KNIFE, 1), b.add(item::BEANS, 1), b.add(item::BANDAGE, 1));
+    c.line(b.hot[2] == Some(item::BEANS) && b.hot[3] == Some(item::BANDAGE), "food and bandages have theirs after the weapons");
+    let _ = b.lift(b.find(item::KNIFE).unwrap_or(Cell::on(HANDS)));
+    b.add(item::CROWBAR, 1);
+    c.line(b.hot[0] == Some(item::HATCHET) && b.hot[1] == Some(item::CROWBAR), "the key of a weapon that is gone goes to the next one");
 }
 
 // The golden printer. Every number is printed as Rust's shortest decimal, which reads back to the same f64.
