@@ -1,5 +1,5 @@
 // swarmdraw - the swarm (worldlib's swarm.rs) on the screen: thousands of the dead, each an instance of one of a few meshes that are skinned once and kept (fangvk's swarm_draw).
-// Three meshes for a figure by how far it stands: the dressed figure's near one, its far one, and beyond that one of 44 triangles made here, in the same paint (people.vert), so
+// Three meshes for a figure by how far it stands: the dressed figure's near one, its far one, and beyond that one of 48 triangles made here, in the same paint (people.vert), so
 // that clothes and stride stay as they are at the change. With the look off: the clay body near and the made one far.
 
 use fang::color::Color;
@@ -28,16 +28,18 @@ pub struct SwarmDraw {
     meshes: Vec<MeshId>, // of the figures: figure * LODS + level, then pose; then the made one's poses
     lists: Vec<Vec<HordeInstance>>, // one for each mesh
     failed: bool,
-    frames: u32,  // drawn, for the sway of those who stand
+    looked: bool, // FANG_SWARM has been acted on
+    rich: bool,   // the meshes are the dressed ones
 }
 
 // FANG_SWARM=n: a swarm of n in the town nearest the start, without the mode; FANG_SWARM_NOISE=1: with a steady noise at its middle.
-pub fn from_env(game: &mut Game, many: i64) {
+fn from_env(game: &mut Game, many: i64) {
     if many <= 0 || game.swarm.is_some() {
         return;
     }
     let towns = game.towns_near();
     if towns.is_empty() {
+        eprintln!("worldvk: swarm: there is no town near the start");
         return;
     }
     let (x, y) = (towns[0].1, towns[0].2);
@@ -149,11 +151,20 @@ fn pose_of(n: usize, rich: bool) -> usize {
 
 impl SwarmDraw {
     pub fn new() -> SwarmDraw {
-        SwarmDraw { meshes: Vec::new(), lists: Vec::new(), failed: false, frames: 0 }
+        SwarmDraw { meshes: Vec::new(), lists: Vec::new(), failed: false, looked: false, rich: false }
+    }
+
+    // FANG_SWARM (`many`), at the first frame.
+    pub fn try_it(&mut self, game: &mut Game, many: Option<i64>) {
+        if !self.looked {
+            self.looked = true;
+            from_env(game, many.unwrap_or(0));
+        }
     }
 
     // Every mesh, skinned once.
     fn build(&mut self, gpu: &mut Gpu, on: &mut Onslaught) -> Result<(), String> {
+        let since = std::time::Instant::now();
         let rich = on.rich() && gpu.look_on();
         let mut bones: Vec<Mat4> = Vec::new();
         let mut mats: Vec<Mat4> = Vec::new();
@@ -161,6 +172,7 @@ impl SwarmDraw {
         let mut scratch: Vec<Vec3> = Vec::new();
         let mut verts: Vec<Vertex> = Vec::new();
         // the figures' meshes come in the skeleton's units, the made one in game units; both end up in game units
+        let mut corners = 0;
         let grow = Mat4::trs(Vec3::ZERO, fang::math::Quat::IDENTITY, on.upm);
         let mut mat = 0u8;
         let figures = if rich { FIGURES } else { 1 };
@@ -177,18 +189,20 @@ impl SwarmDraw {
                     } else {
                         push_skinned(on.mesh(1), &bones, &grow, &mut mats, &mut scratch, &mut verts);
                     }
+                    corners += verts.len();
                     self.meshes.push(gpu.upload_mesh(&verts)?);
                 }
             }
         }
         for n in 0..POSES {
             tiny(n, mat, !rich, &mut verts);
+            corners += verts.len();
             self.meshes.push(gpu.upload_mesh(&verts)?);
         }
         for _m in 0..self.meshes.len() {
             self.lists.push(Vec::new());
         }
-        eprintln!("worldvk: swarm: {} meshes", self.meshes.len());
+        eprintln!("worldvk: swarm: {} meshes, {} vertices, built in {} ms", self.meshes.len(), corners, since.elapsed().as_millis());
         Ok(())
     }
 
@@ -200,14 +214,23 @@ impl SwarmDraw {
         if self.failed {
             return;
         }
+        let rich = game.onslaught.rich() && gpu.look_on();
+        // (the look may be changed while it runs: then they are made anew)
+        if !self.meshes.is_empty() && rich != self.rich {
+            for m in self.meshes.iter() {
+                gpu.release_mesh(*m);
+            }
+            self.meshes.clear();
+            self.lists.clear();
+        }
         if self.meshes.is_empty() {
+            self.rich = rich;
             if let Err(e) = self.build(gpu, &mut game.onslaught) {
                 eprintln!("worldvk: swarm: {}", e);
                 self.failed = true;
                 return;
             }
         }
-        let rich = game.onslaught.rich() && gpu.look_on();
         let figures = if rich { FIGURES } else { 1 };
         let made = figures * LODS * POSES;
         for l in self.lists.iter_mut() {
@@ -215,15 +238,14 @@ impl SwarmDraw {
         }
         let eye = cull.camera_position();
         let reach = game.reach - 2.0;
-        self.frames = self.frames.wrapping_add(1);
-        let time = self.frames;
         for s in swarm.seen.iter() {
             let pos = Vec3::new(((s.x - game.ox) * 0.01) as f32, (s.z * 0.01) as f32, ((s.y - game.oy) * 0.01) as f32);
             if !cull.sphere_visible(pos, 0.8, reach) {
                 continue;
             }
             let pose = if s.pace < 6.0 {
-                STROLL + HURRIED + (time + (s.look >> 9) % 64) as usize / 16 % STAND
+                // (each stance is held a couple of seconds, each in its own time)
+                STROLL + HURRIED + (swarm.time * 0.5 + ((s.look >> 9) % 64) as f64 * 0.13) as usize % STAND
             } else if s.pace < 55.0 {
                 ((s.phase * STROLL as f32) as usize).min(STROLL - 1)
             } else {
@@ -251,8 +273,9 @@ impl SwarmDraw {
             self.lists[mesh].push(HordeInstance { row0: [c * w, 0.0, sn * w, pos.x], row1: [0.0, t, 0.0, pos.y], row2: [-sn * w, 0.0, c * w, pos.z], tint: tint });
         }
         for m in 0..self.meshes.len() {
-            // (only those near enough to matter throw shadows)
-            gpu.swarm_draw(self.meshes[m], &self.lists[m], MOST, rich, m < made);
+            // only the near meshes throw shadows: of a crowd within 120 m they were too dear
+            let near = m < made && (m / POSES) % LODS == 0;
+            gpu.swarm_draw(self.meshes[m], &self.lists[m], MOST, rich, near);
         }
     }
 }

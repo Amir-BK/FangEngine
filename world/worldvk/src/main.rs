@@ -1297,9 +1297,7 @@ impl Scene {
         if game.onslaught.on || game.survival.is_some() || game.mob.is_some() || !self.stand_ins.is_empty() {
             self.draw_horde(gpu, game);
         }
-        if let Some(n) = env_number("FANG_SWARM") {
-            swarmdraw::from_env(game, n); // a swarm without the mode, for a look at it
-        }
+        self.swarm.try_it(game, env_number("FANG_SWARM")); // a swarm without the mode, for a look at it
         if game.swarm.is_some() {
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             self.swarm.draw(gpu, game, &cull);
