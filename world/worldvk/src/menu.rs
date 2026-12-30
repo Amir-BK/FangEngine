@@ -153,7 +153,7 @@ const GAME: [RowId; 5] = [
 ];
 
 // What the page of keys tells, on foot in survival (world/GUIDE.md).
-const KEYS: [(&str, &str); 18] = [
+const KEYS: [(&str, &str); 19] = [
     ("W A S D", "Move"),
     ("Shift", "Sprint"),
     ("Space", "Jump, climb over"),
@@ -168,6 +168,7 @@ const KEYS: [(&str, &str); 18] = [
     ("T, B", "Build, bar a door"),
     ("I", "Bag"),
     ("Q", "Torch"),
+    ("Q, E", "Lean, in a round"),
     ("1 to 9", "What is on the bar"),
     ("M", "Map"),
     ("Alt", "Look round"),

@@ -271,7 +271,20 @@ fn onto_body(list: &mut Vec<Entry>, parted: &[Entry]) -> Option<Vec<Entry>> {
     Some(old)
 }
 
-// What a key is given to by itself: a weapon, food, drink, a bandage (0: nothing).
+const MEDKITS: u8 = 5;
+
+// Is it a backpack?
+fn is_pack(e: &Entry) -> bool {
+    things::slot(e.item) == BACK
+}
+
+// How many cells a garment has inside.
+fn room_in(what: ItemId) -> u32 {
+    let (across, down) = things::grid(what);
+    across as u32 * down as u32
+}
+
+// What a key is given to by itself: a weapon, food, drink, a bandage, in a round also a medkit (0: nothing).
 fn group(what: ItemId) -> u8 {
     let kind = item::def(what).kind;
     if kind == Kind::Weapon {
@@ -282,6 +295,8 @@ fn group(what: ItemId) -> u8 {
         3
     } else if what == item::BANDAGE {
         4
+    } else if what == item::MEDKIT {
+        MEDKITS
     } else {
         0
     }
@@ -290,6 +305,7 @@ fn group(what: ItemId) -> u8 {
 pub struct Bag {
     pub list: Vec<Entry>,
     pub hot: [Option<ItemId>; 9], // what the keys 1 to 9 name: a kind of thing, wherever it is
+    pub round: bool, // the bag of a round of last one standing: one backpack at a time, and a key for every kind of weapon, bandage and medkit that comes in
 }
 
 impl Bag {
@@ -303,12 +319,14 @@ impl Bag {
 
     // Nothing at all, not even clothes.
     pub fn empty() -> Bag {
-        Bag { list: Vec::new(), hot: [None; 9] }
+        Bag { list: Vec::new(), hot: [None; 9], round: false }
     }
 
     // As new.
     pub fn clear(&mut self) {
+        let round = self.round;
         *self = Bag::new();
+        self.round = round;
     }
 
     pub fn get(&self, cell: Cell) -> Option<Entry> {
@@ -408,6 +426,9 @@ impl Bag {
         if parted.len() == 0 {
             return false;
         }
+        if self.one_too_many(parted) {
+            return false;
+        }
         let what = parted[0].item;
         let mut took = false;
         if is_clothing(what) {
@@ -436,13 +457,13 @@ impl Bag {
         if parted.len() == 0 || !is_clothing(parted[0].item) {
             return None;
         }
+        if self.one_too_many(parted) {
+            let had = self.list.iter().find(|e| is_pack(e))?.item;
+            return if room_in(had) < room_in(parted[0].item) { self.change_pack(parted) } else { None };
+        }
         let place = things::slot(parted[0].item);
         let i = pack::at(&self.list, place, 0, 0)?;
-        let room = |id: ItemId| {
-            let (across, down) = things::grid(id);
-            across as u32 * down as u32
-        };
-        if pack::filled(&self.list, place) || room(self.list[i].item) >= room(parted[0].item) {
+        if pack::filled(&self.list, place) || room_in(self.list[i].item) >= room_in(parted[0].item) {
             return None;
         }
         let mut with = self.list.clone();
@@ -455,6 +476,55 @@ impl Bag {
             self.bind_first(parted[i].item);
         }
         Some(old)
+    }
+
+    // Has one a backpack, worn or carried?
+    pub fn has_pack(&self) -> bool {
+        self.list.iter().any(is_pack)
+    }
+
+    // In a round: would these things bring a second backpack in? (In survival one can be carried in the hands, or empty inside another.)
+    fn one_too_many(&self, parted: &[Entry]) -> bool {
+        self.round && parted.iter().any(is_pack) && self.has_pack()
+    }
+
+    // A backpack from outside goes onto the back in place of the one that one has, and what was in that goes over: into the same cells where they are
+    // free, else wherever there is room. The old one is answered, with what found none, to lie on the ground. None: nothing was done.
+    fn change_pack(&mut self, parted: &[Entry]) -> Option<Vec<Entry>> {
+        if parted.len() == 0 || !is_pack(&parted[0]) {
+            return None;
+        }
+        let i = self.list.iter().position(is_pack)?;
+        let mut with = self.list.clone();
+        let old = pack::part(&mut with, i);
+        if !pack::join(&mut with, parted, BACK, 0, 0, false) {
+            return None;
+        }
+        let mut over: Vec<Entry> = Vec::new();
+        for e in old.iter().skip(1) {
+            if !pack::join(&mut with, &[loose(e.item, e.count)], INSIDE + BACK, e.x, e.y, e.turned) {
+                over.push(*e);
+            }
+        }
+        let mut left: Vec<Entry> = Vec::new();
+        left.push(old[0]);
+        for e in over.iter() {
+            if !settle(&mut with, &[loose(e.item, e.count)], None) {
+                left.push(*e);
+            }
+        }
+        self.list = with;
+        self.bind_all(parted);
+        Some(left)
+    }
+
+    // In a round: the keys for what came in by a drag or the like. (Elsewhere only what `add`, `receive` and `change` bring gets one.)
+    fn bind_all(&mut self, parted: &[Entry]) {
+        if self.round {
+            for e in parted.iter() {
+                self.bind_first(e.item);
+            }
+        }
     }
 
     // Takes up to `n` out of one cell (not a garment with things in it: `lift` takes that).
@@ -585,17 +655,26 @@ impl Bag {
 
     // The same for a garment that is not in the list (it lies on the ground, or in one that does).
     pub fn put_on(&mut self, parted: &[Entry]) -> Option<Vec<Entry>> {
-        onto_body(&mut self.list, parted)
+        if self.one_too_many(parted) {
+            return self.change_pack(parted);
+        }
+        let left = onto_body(&mut self.list, parted)?;
+        self.bind_all(parted);
+        Some(left)
     }
 
     // And a thing that is not in the list is taken in hand.
     pub fn hand_over(&mut self, parted: &[Entry], home: &mut Option<Cell>) -> bool {
+        if self.one_too_many(parted) {
+            return false;
+        }
         let mut with = self.list.clone();
         if !into_hands(&mut with, parted, *home) {
             return false;
         }
         self.list = with;
         *home = None;
+        self.bind_all(parted);
         true
     }
 
@@ -646,7 +725,16 @@ impl Bag {
         }
         let turned = turned && to.place >= INSIDE;
         let before = self.hand().map(|h| h.item);
-        if transfer(src, from, n, &mut self.list, to, turned) {
+        // (a second backpack only changes with the first; a thing with things in it is looked at with them)
+        let second = self.round && {
+            let mut look = src.clone();
+            self.one_too_many(&pack::part(&mut look, i))
+        };
+        if second && to.place != BACK {
+            return None;
+        }
+        if !second && transfer(src, from, n, &mut self.list, to, turned) {
+            self.bind_all(&[loose(e.item, n)]);
             if self.hand().map(|h| h.item) != before {
                 *home = None;
             }
@@ -692,7 +780,7 @@ impl Bag {
 
     // The same things and keys, to try a move on.
     pub fn copy(&self) -> Bag {
-        Bag { list: self.list.clone(), hot: self.hot }
+        Bag { list: self.list.clone(), hot: self.hot, round: self.round }
     }
 
     // A key names a kind of thing from now on, and no other key does.
@@ -708,12 +796,14 @@ impl Bag {
         self.hot[key] = Some(what);
     }
 
-    // The first weapon, food, drink and bandage bind themselves to free keys; the key of one that is used up goes to the next.
+    // The first weapon, food, drink and bandage bind themselves to free keys; the key of one that is used up goes to the next. In a round so does
+    // every kind of weapon, and the medkit: a key that names something one has is never taken from it.
     pub fn bind_first(&mut self, what: ItemId) {
         let g = group(what);
-        if g == 0 {
+        if g == 0 || (g == MEDKITS && !self.round) {
             return;
         }
+        let every = self.round && (g == 1 || g >= 4); // (each kind has a key of its own, not the first of them alone)
         let mut stale = None;
         let mut free = None;
         for k in 0..KEYS {
@@ -723,10 +813,13 @@ impl Bag {
                         return;
                     }
                     if group(h) == g {
-                        if self.count(h) > 0 {
+                        if self.count(h) == 0 {
+                            if stale.is_none() || !every {
+                                stale = Some(k);
+                            }
+                        } else if !every {
                             return;
                         }
-                        stale = Some(k);
                     }
                 }
                 None => {

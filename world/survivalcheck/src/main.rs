@@ -67,6 +67,7 @@ mod rooflook;
 mod ragged;
 mod rounds;
 mod ruinlook;
+mod peek;
 mod royale;
 mod airlift;
 mod squad;
@@ -180,6 +181,7 @@ fn main() {
     if part("squad") { squad::run(&mut c); }
     if part("rush") { rush::run(&mut c); }
     if part("swarm") { swarm::run(&mut c); }
+    if part("peek") { peek::run(&mut c); }
     if part("royale") { royale::run(&mut c); }
     if part("royaleidle") { royale::run_out(&mut c); }
     if part("royaleloot") { royale::run_loot(&mut c); }

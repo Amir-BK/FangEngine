@@ -163,6 +163,7 @@ impl FaunaSim {
                 x: at.0,
                 y: at.1,
                 z: at.2,
+                aside: [0.0; 2],
                 yaw: 0.0,
                 moving: false,
                 sprinting: p.runs,

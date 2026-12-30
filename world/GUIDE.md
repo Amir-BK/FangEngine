@@ -422,6 +422,8 @@ puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [do
 
 Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](../docs/design/modes.md)).
 Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to jump out of an aeroplane over a small island with 19 bots, a new island each round, find a weapon and stay in the closing circle: the last one alive wins. `tools\zombie-royale.cmd`, or Zombie Royale, is the same with zombies: every shot calls them.
+In both, **Q** and **E** held lean out to the left and the right, to look and shoot past a corner; what leans out can be hit there. Aiming they always lean. Otherwise **E** still takes and opens what the screen offers, and leans where
+it offers nothing, and **Q** tapped is the torch. One wears one backpack: a larger one takes over what is in the old, which stays on the ground. Every new kind of weapon, bandages and medkits get the next free key of the hotbar.
 Three rifles turn up in houses: the Mosin-Nagant (bolt action), the M1 Garand (semi-automatic) and the Winchester (lever action). **R** loads, the right mouse button held aims, the left one fires once per click.
 
 **The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
@@ -544,7 +546,7 @@ walking and steering a car are on or off, as with keys.
 | Left stick | walk; press it to run | choose | pedal, brake, steer; press: hard | steer | fly | choose |
 | Right stick | look | | look | look | press: view | |
 | RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | pedal / brake | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | other column / - |
+| RB / LB | next / previous weapon; aiming in a battle royale: lean right / left | drop / turn | RB: bell | | rudder right / left | other column / - |
 | A | use | take or use | use (standing) | handbrake | wheel brakes | select |
 | X | reload | take all |  | radio | flaps | |
 | Y | get in | pick up, put down | get off | get out | get out | |

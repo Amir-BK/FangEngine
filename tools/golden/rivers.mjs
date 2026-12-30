@@ -1,15 +1,16 @@
 // rivers.mjs - checks the Rust port of the river network (world/worldgen/src/rivers*.rs, civicplan.rs, coast.rs, opensimplex.rs) against
 // the ORIGINAL JavaScript of the game (public/rivers.js and what it imports), every number compared by its bits.
 //
-//   node tools/golden/rivers.mjs [--root D:/Repositories/ZombieGame/public] [--seeds a,b,c] [--quick] [--organic] [--dump dir] -- <rivercheck dump command...>
+//   node tools/golden/rivers.mjs [--root D:/Repositories/ZombieGame/public] [--seeds a,b,c] [--quick] [--organic] [--streets file] [--dump dir] -- <rivercheck dump command...>
 //
 // The original modules are imported as they are, in the configuration that is ported: grid towns (ZG_ORGANIC_TOWNS=0; the game itself ships
-// organic towns on, and roads.rs ports the grid ones) and WATER_GAME. This script writes a list of commands (nodes, flows, reaches, levels,
+// organic towns on, and roads.rs has grid ones, with streets of its own: --streets) and WATER_GAME. This script writes a list of commands (nodes, flows, reaches, levels,
 // lakes, the finished pieces of each region, point queries near the rivers), works out what the original answers and feeds the same list to
 // rivercheck; it runs the port twice, the second time with the commands of each seed in reverse order, so that nothing may depend on what was
 // asked before. It names the first differing line, and prints what the cases exercised. --organic runs the original with organic towns on
 // instead, to count how far the game as shipped is from the port (differences are then expected).
 import { spawnSync } from 'node:child_process';
+import { useStreets } from './streets.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -24,6 +25,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--seeds') seeds = argv[++i].split(',');
   else if (argv[i] === '--quick') quick = true;
   else if (argv[i] === '--organic') organic = true;
+  else if (argv[i] === '--streets') useStreets(argv[++i]); // our street plans, which are not the original's (streets.mjs)
   else if (argv[i] === '--') { cmd = argv.slice(i + 1); break; }
   else { console.error('unknown argument', argv[i]); process.exit(2); }
 }

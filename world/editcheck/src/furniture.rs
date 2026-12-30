@@ -870,7 +870,8 @@ fn find(organic: bool, public: bool) -> Option<(HouseSpec, i32, i32)> {
                 town::houses(&ctx, 1 + dx, -2 + dy, 0.0, &mut list);
                 for i in 0..list.len() {
                     let s = list[i].0;
-                    if s.storeys < 2 || worldgen::civic::planned(s.civic) == public || sites::of_sites(s.civic) {
+                    if s.storeys < 2 || worldgen::civic::planned(s.civic) == public || sites::of_sites(s.civic) || s.civic == worldgen::civic::FLATS {
+                        // (a block of flats has doors in niches, off the sides of the rooms: `corners`)
                         continue;
                     }
                     if let Some(slot) = indoor::furnished(&w, &s) {

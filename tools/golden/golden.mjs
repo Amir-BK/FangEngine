@@ -6,24 +6,28 @@
 // The original modules are imported as they are (legacy height field and grid towns: ZG_GRADED_TERRAIN=0, ZG_ORGANIC_TOWNS=0).
 // Their private helpers (hashString, mix, vnoise, latticeNoise) are not exported, so the script cuts their source text out of the
 // original files at run time and evaluates it unchanged (sliceDecl); nothing is copied into this repository.
+// --streets FILE: the original with our street plans, which are not its own (streets.mjs). check-golden.sh always gives it.
 // worldcheck prints the same samples as little-endian f64 in the order of the sections below; keep both in step.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { useStreets } from './streets.mjs';
 
 process.env.ZG_GRADED_TERRAIN = '0';
 process.env.ZG_ORGANIC_TOWNS = '0';
 
 const argv = process.argv.slice(2);
-let root = 'D:/Repositories/ZombieGame/public', dump = null, file = null, cmd = null;
+let root = 'D:/Repositories/ZombieGame/public', dump = null, file = null, cmd = null, streets = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--root') root = argv[++i];
   else if (argv[i] === '--dump') dump = argv[++i];
   else if (argv[i] === '--file') file = argv[++i];
+  else if (argv[i] === '--streets') streets = argv[++i];
   else if (argv[i] === '--') { cmd = argv.slice(i + 1); break; }
   else { console.error('unknown argument', argv[i]); process.exit(2); }
 }
+if (streets) useStreets(streets);
 if (!file && !(cmd && cmd.length)) { console.error('usage: golden.mjs [--root dir] [--dump f] (--file out.bin | -- command...)'); process.exit(2); }
 
 const imp = (f) => import(pathToFileURL(path.join(root, f)).href);

@@ -14,13 +14,17 @@ W=$(pwd -W 2>/dev/null || pwd)
 L=$W
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); L="/mnt/$d${W:2}" ;; esac
 export MSYS_NO_PATHCONV=1
-bash tools/wsl.sh EXAMPLES=rivercheck tools/build-rustc.sh
+bash tools/wsl.sh "EXAMPLES=rivercheck worldcheck" tools/build-rustc.sh
 RUN=(wsl -d "${RATTLE_DISTRO:-rattle}" -u root -- "$L/build/rivercheck-rustc")
 command -v wsl >/dev/null 2>&1 || RUN=("$L/build/rivercheck-rustc")
 case "${1:-}" in
   --time) "${RUN[@]}" time "${RIVERS_SEED:-dead-signal}" ;;
   --fit) "${RUN[@]}" fit "${RIVERS_SEED:-dead-signal}" ;;
   --map) mkdir -p build/shots; "${RUN[@]}" map "${RIVERS_SEED:-dead-signal}" "$L/build/shots/rivers-map.png" ;;
-  ""|--quick) node "$W/tools/golden/rivers.mjs" --root "${ZOMBIEGAME_PUBLIC:-D:/Repositories/ZombieGame/public}" ${1:-} -- "${RUN[@]}" dump ;;
+  ""|--quick)
+    mkdir -p build/golden
+    # the original gets our street plans: they are not its own (tools/golden/streets.mjs)
+    "${RUN[@]/rivercheck-rustc/worldcheck-rustc}" streets 12 dead-signal ashfall mirelands cinder-fork p22 p100 p249 p375 p347 p393 > build/golden/streets-rivers.txt
+    node "$W/tools/golden/rivers.mjs" --root "${ZOMBIEGAME_PUBLIC:-D:/Repositories/ZombieGame/public}" ${1:-} --streets build/golden/streets-rivers.txt -- "${RUN[@]}" dump ;;
   *) echo "usage: $0 [--quick | --time | --fit | --map]" >&2; exit 2 ;;
 esac

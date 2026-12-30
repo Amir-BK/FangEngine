@@ -810,8 +810,9 @@ fn warned(t: &mut Tally, w: &mut World) {
     t.check(on.contains("on another house") && named.contains("named as the house of the lot there is"), "on a house of the seed's, and at the origin of a lot, which names its house");
     let seed = w.seed;
     let mut road = String::new();
-    for k in 0..400 {
-        let px = x + (k as f64) * 50.0;
+    for k in 0..800 {
+        // back towards the town in the middle first, then away from it
+        let px = if k < 400 { x - (k as f64) * 50.0 * x.signum() } else { x + ((k - 400) as f64) * 50.0 * x.signum() };
         let ctx = Ctx::new(&seed, &mut w.cache, chunk_of(px), chunk_of(y));
         if ctx.road_near(px, y) < 20.0 {
             road = said(w, &line_of(0, px.round(), y, 0.0, ""));

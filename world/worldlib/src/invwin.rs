@@ -105,6 +105,7 @@ pub struct View<'a> {
     pub gun: Option<Gunsmith>, // parts are fitted to guns here (the arms switch, in a game for one)
     pub list: &'a [Entry], // worn and carried
     pub hot: [Option<ItemId>; 9],
+    pub round: bool, // Bag::round
     pub home: Option<Cell>, // where what is in the hands came from
     pub bag_open: bool,     // the bag itself is open (a container shows it without): X is then survive.rs's
     pub found: Option<Found<'a>>,
@@ -732,7 +733,7 @@ fn own_of(view: &View) -> Bag {
     for e in view.list.iter() {
         list.push(*e);
     }
-    Bag { list: list, hot: view.hot }
+    Bag { list: list, hot: view.hot, round: view.round }
 }
 
 // The list of the shown garment whose grid a place is: it in the hands, its things in place INSIDE.
@@ -881,7 +882,7 @@ pub fn key_verdict(view: &View, held: &Held) -> Verdict {
     for e in view.list.iter() {
         list.push(*e);
     }
-    let mut own = Bag { list: list, hot: view.hot };
+    let mut own = Bag { list: list, hot: view.hot, round: view.round };
     // (as survive_bag's take_garment and take_in do it)
     let went = if bag::is_clothing(what) {
         match bag::held_list(what, count, cargo) {
