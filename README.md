@@ -117,6 +117,8 @@ and those below it, never one above:
   down doors, walls and whole houses ([docs/design/onslaught.md](docs/design/onslaught.md)).
 - **Airlift**: fly supplies between walled colonies with a helicopter, a hook on a line and little fuel, over towns full of zombies that follow noise
   ([docs/design/airlift.md](docs/design/airlift.md)).
+- **Squad**: four hired hands against a walled base in turns, seen from above, with action points, cover and aimed shots, to bring a captive out
+  ([docs/design/squad.md](docs/design/squad.md)).
 - **Flight**, a **Sandbox** and a **Test Map** with every vehicle and item laid out.
 
 They share one world, made from a seed:

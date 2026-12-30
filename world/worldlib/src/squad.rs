@@ -80,6 +80,7 @@ pub struct Unit {
     pub grenades: u8,
     pub bandages: u8,
     pub bleeds: bool,
+    pub seer: Option<usize>, // one of theirs: the nearest of ours who sees him now
     pub seen: bool, // by the other side, now;
     pub last: Option<[f64; 3]>, // and where it was when it was seen last
     pub alert: bool, // it knows that somebody is there,
@@ -502,7 +503,7 @@ impl Squad {
     fn look_round(&mut self, world: &World, s: &Survival) {
         let n = self.units.len();
         let mut near = std::mem::replace(&mut self.near, Vec::new());
-        let mut seen = vec![false; n];
+        let mut seen: Vec<Option<usize>> = vec![None; n];
         let mut spotted: Vec<(usize, usize)> = Vec::new(); // who of theirs sees whom of ours
         for e in 0..n {
             if self.units[e].ours || !self.units[e].alive {
@@ -517,8 +518,9 @@ impl Squad {
                 if far > rules::SEES {
                     continue;
                 }
-                if !seen[e] && b.who != rules::CAPTIVE && far <= if a.low { rules::SEES_LOW } else { rules::SEES } && sees(world, b.eye(), a.at, a.low, &mut near) {
-                    seen[e] = true;
+                let nearer = seen[e].map_or(true, |k| far < self.units[k].metres(a.at));
+                if nearer && b.who != rules::CAPTIVE && far <= if a.low { rules::SEES_LOW } else { rules::SEES } && sees(world, b.eye(), a.at, a.low, &mut near) {
+                    seen[e] = Some(m);
                 }
                 if far <= if b.low { rules::SEES_LOW } else { rules::SEES } {
                     let look = s.npcs.at(a.id).map_or(0.0, |k| s.npcs.list[k].look);
@@ -545,7 +547,8 @@ impl Squad {
                 continue;
             }
             let was = self.units[e].seen;
-            self.units[e].seen = seen[e] && self.units[e].alive;
+            self.units[e].seer = seen[e];
+            self.units[e].seen = seen[e].is_some() && self.units[e].alive;
             if self.units[e].seen {
                 self.units[e].last = Some(self.units[e].at);
             }
@@ -583,18 +586,14 @@ impl Squad {
         }
     }
 
-    // The first of ours to see it says so.
+    // Who sees it says so, and with the first one it is their move.
     fn sighted(&mut self, e: usize) {
-        let at = self.units[e].at;
-        let mut best: Option<usize> = None;
-        for (i, u) in self.units.iter().enumerate() {
-            if u.ours && u.fights() && best.map_or(true, |b| u.metres(at) < self.units[b].metres(at)) {
-                best = Some(i);
-            }
-        }
-        if let Some(i) = best {
+        if let Some(i) = self.units[e].seer {
             if self.units[i].said_for <= 0.0 {
                 self.say(i, Say::Contact);
+            }
+            if self.phase == Phase::Free {
+                self.choose(i);
             }
         }
     }
@@ -1544,6 +1543,7 @@ impl Game {
                 grenades: f.grenades,
                 bandages: f.bandages,
                 bleeds: false,
+                seer: None,
                 seen: false,
                 last: None,
                 alert: false,

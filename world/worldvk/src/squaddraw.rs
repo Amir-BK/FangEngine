@@ -263,7 +263,7 @@ fn heads(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
         }
     }
     for n in q.numbers.iter() {
-        if let Some(p) = q.view.seen([n.at[0], n.at[1], n.at[2] + 14.0 + 26.0 * n.age]) {
+        if let Some(p) = q.view.seen([n.at[0], n.at[1], n.at[2] + 40.0 + 26.0 * n.age]) {
             middle(gpu, p[0] as i32, p[1] as i32 - 8 * text, ink::big(text), if n.bad { RED } else { WHITE }, &n.text);
         }
     }
@@ -366,6 +366,9 @@ fn pointer(gpu: &mut Gpu, _game: &Game, q: &Squad, u: f32, text: i32) {
         } else if k.f.gun.is_some() {
             if q.hover.odds <= 0.0 {
                 lines.push((String::from("No line of fire"), RED));
+                if let Some(m) = o.seer.filter(|m| *m != q.chosen) {
+                    lines.push((format!("{} sees them", q.units[m].f.name), WHITE));
+                }
             } else {
                 lines.push((format!("{}  {:.0} %", o.f.name, q.hover.odds * 100.0), WHITE));
                 if k.loaded == 0 {
@@ -388,7 +391,7 @@ fn pointer(gpu: &mut Gpu, _game: &Game, q: &Squad, u: f32, text: i32) {
 
 fn brief(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
     let (w, h) = (gpu.width(), gpu.height());
-    let (wide, high) = ((620.0 * u) as i32, (372.0 * u) as i32);
+    let (wide, high) = ((620.0 * u) as i32, (404.0 * u) as i32);
     let (x, mut y) = ((w - wide) / 2, (h - high) / 2);
     gpu.hud_panel(x, y, wide, high, PLATE, 0.86);
     let pad = (28.0 * u) as i32;

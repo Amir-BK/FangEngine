@@ -63,6 +63,10 @@ impl View {
 
     // The motion that brings the pointer to a pixel of the picture.
     pub fn toward(&self, x: i32, y: i32) -> (i32, i32) {
+        // (out of the window it does not move the picture)
+        let (w, h, b) = (self.size.0, self.size.1, EDGE as i32 + 3);
+        let out = x < 0 || y < 0 || x >= w || y >= h;
+        let (x, y) = if out { (x.max(b).min(w - b), y.max(b).min(h - b)) } else { (x, y) };
         (x - self.pointer[0] as i32, y - self.pointer[1] as i32)
     }
 
@@ -396,9 +400,11 @@ impl Squad {
 
     // Whom one would lose sight of: the camera goes with who walks, if he leaves the middle of the picture.
     fn follows(&mut self) {
+        // (when they play by themselves: with the first of them, or with the one they came for)
+        let first = self.captive().filter(|c| !self.units[*c].bound).or(self.units.iter().position(|u| u.ours && u.alive)).unwrap_or(0);
         for k in 0..self.units.len() {
             let u = &self.units[k];
-            if u.act.is_none() || !u.ours && !u.seen || self.phase == Phase::Free && (k != self.chosen || self.auto && k != 0) {
+            if u.act.is_none() || !u.ours && !u.seen || self.phase == Phase::Free && k != if self.auto { first } else { self.chosen } {
                 continue;
             }
             let (w, h) = (self.view.size.0 as f64, self.view.size.1 as f64);

@@ -25,6 +25,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 
 **Onslaught** (4, `onslaught`) is a mode here too, a round with nothing kept: what it has besides is in [onslaught.md](onslaught.md).
 **Airlift** (5, `airlift`) is one too, flown and never on foot: [airlift.md](airlift.md).
+**Squad** (6, `squad`) is one in turns, seen from above, with nothing kept and no zombies: [squad.md](squad.md).
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, sirens; dark nights and the narrow
 torch; the radio tower's hum and Morse; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.

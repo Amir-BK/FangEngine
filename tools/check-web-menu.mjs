@@ -15,8 +15,8 @@ if (process.argv.includes('--help')) {
 const [WIDTH, HEIGHT] = [1280, 720];
 const CENTRE = [640, 300]; // away from every button
 const row = (i) => [190, 177 + 34 * i]; // of the first column of the launcher and of the menu in the game; those after the gap are half a row lower
-const LAUNCH = row(0), SETTINGS = row(11.5), QUIT = row(12.5); // in the launcher; a click on a way to play plays it
-const WAYS = ['survival', 'hardcore', 'royale', 'zombie-royale', 'online', 'flight', 'airlift', 'sandbox', 'onslaught', 'testmap'];
+const LAUNCH = row(0), SETTINGS = row(12.5), QUIT = row(13.5); // in the launcher; a click on a way to play plays it
+const WAYS = ['survival', 'hardcore', 'royale', 'zombie-royale', 'online', 'flight', 'airlift', 'sandbox', 'onslaught', 'testmap', 'squad'];
 const GAME_PAGE = row(2), SETTINGS_BACK = row(4.5), TIME = [590, 177]; // in the launcher's settings: the page, and in its column the hour a game starts at
 const BACK = row(6.5), QUIT_GAME = row(7.5); // "Back to the launcher" and "Quit" of the menu in the game
 const VK = { Escape: 27, Tab: 9, Enter: 13, ArrowDown: 40, F1: 112, F2: 113, Space: 32 };
@@ -138,7 +138,7 @@ try {
   await ready();
   s = await state();
   check('quitting a game leads to the launcher', since('launcher open') && !s.over, s);
-  for (const mode of ['hardcore', 'airlift', 'flight', 'sandbox', 'onslaught', 'testmap', 'royale', 'zombie-royale']) {
+  for (const mode of ['hardcore', 'airlift', 'flight', 'sandbox', 'onslaught', 'testmap', 'squad', 'royale', 'zombie-royale']) {
     mark = page.log.length;
     await click(row(WAYS.indexOf(mode)));
     await ready();

@@ -4,9 +4,12 @@
 use fangvk::mesh::Vertex;
 use worldgen::outposts::BASE;
 use worldlib::game::Game;
+use worldlib::mats::MAT_INDOOR;
 use worldlib::housewalk::{to_local, HouseWalk};
 use worldlib::world::World;
 
+const INDOOR: i8 = MAT_INDOOR as i8;
+const SURFACES: i8 = 28; // beyond them are the rain's and the snow's, which have numbers of their own there
 const OVER: f64 = 50.0; // over the floor: there it is cut
 const EAVES: f64 = 45.0; // so far beyond the walls
 const TENTS: [f64; 3] = [-840.0, -545.0, -250.0]; // outposts.rs: the middles of the tents, south of the base's
@@ -163,11 +166,18 @@ fn cut(k: &mut Kept, world: &World, list: &[Place], verts: &mut Vec<Vertex>) {
         let top = t[0].pos[1].max(t[1].pos[1]).max(t[2].pos[1]) as f64 * 100.0;
         let x = ox + (t[0].pos[0] + t[1].pos[0] + t[2].pos[0]) as f64 * 33.3333;
         let y = oy + (t[0].pos[2] + t[1].pos[2] + t[2].pos[2]) as f64 * 33.3333;
-        let over = mine.iter().find(|p| top > p.over && (x - p.mid.0).abs() < p.reach && (y - p.mid.1).abs() < p.reach && p.holds(world, x, y, EAVES)).map(|p| (p.over * 0.01) as f32);
-        let level = match over {
-            Some(l) => l,
-            None => {
-                verts.extend_from_slice(t);
+        let place = mine.iter().find(|p| (x - p.mid.0).abs() < p.reach && (y - p.mid.1).abs() < p.reach && p.holds(world, x, y, EAVES));
+        let mut t = [t[0], t[1], t[2]];
+        // (it stands in the open now: the sky lights it, and not what came in at the windows)
+        if place.is_some() && t[0].normal[3] >= INDOOR && t[0].normal[3] < INDOOR + SURFACES {
+            for v in t.iter_mut() {
+                v.normal[3] -= INDOOR;
+            }
+        }
+        let level = match place {
+            Some(p) if top > p.over => (p.over * 0.01) as f32,
+            _ => {
+                verts.extend_from_slice(&t);
                 continue;
             }
         };
