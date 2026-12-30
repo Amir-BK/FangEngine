@@ -8,7 +8,8 @@ towns. A hook picks supplies up and sets them down, and sometimes a distraction 
 
 One flies the helicopter and never leaves it. Three things pull against each other:
 
-- **Fuel.** The tank does not reach everywhere, and a load on the hook burns more. Colonies fill it, for a price in time; one runs dry in the air.
+- **Fuel.** A full tank is some 18 km with nothing on the line and 12 to 16 with a crate, at the 40 m/s the helicopter keeps up without sinking; the colonies are 3 to 8 km apart, and no job needs more than
+  65 % of a tank. Colonies fill it from their own store, in 18 seconds; one runs dry in the air, and then comes down.
 - **Noise.** A helicopter is the loudest thing on the island. Where it hovers the dead come, and they stay under it. Setting a crate down slowly over a colony brings them to its walls.
 - **The swarm.** Hundreds in a village, thousands in a town. They hold what they stand on: a crate with a crowd round it cannot be hooked. They have to be drawn away first.
 
@@ -20,9 +21,13 @@ Nothing of the world changes, so its stamp does not either. The seed already has
 |---|---|---|
 | Airfield | the apron of a town's airfield; the first one is home | land |
 | Base | the walled yard of a military base, on the main island and on the smaller ones | land or hook |
-| Prison | the walled yard | land or hook |
+| Prison | the open yard behind its wall | land or hook |
+| Laboratory | the ground south of the building, inside the wall | land or hook |
 
-Roofs: a crate on the hook can be set down on one, as the hook goes by what stands there. The helicopter itself cannot land on a roof yet: every touch of a building is a crash in `flight.rs`
+Eight are chosen for a run: home, then again and again the nearest that keeps its distance from the others, and an airfield across the water. The pad and the place for a crate are looked for once the chunks
+there exist (`settle`), clear and level; the check does so for every colony.
+
+Roofs, still to do: a crate on the hook can be set down on one, as the hook goes by what stands there. The helicopter itself cannot land on a roof yet: every touch of a building is a crash in `flight.rs`
 (`sweep`), and that code is shared with the server. That is a slice of its own.
 
 ## Jobs
@@ -65,3 +70,17 @@ The mode and the swarm know of each other only this: `Swarm::new(seed, homes, wa
 | `world/worldvk/src/airliftdraw.rs` | the screen, the line, the crates, the marks |
 | `world/worldvk/src/swarmdraw.rs` | the swarm's instances |
 | `world/survivalcheck/src/airlift.rs` | the check |
+| `world/worldlib/src/airpilot.rs` | somebody who plays it with nothing but the keys: the check flies whole jobs with him, and `airlift auto` in the console shows him |
+
+## What was found on the way
+
+- The hook swings with the helicopter's own movement, and a real one would for minutes. More than half of the swing is gone in a second here, or nobody could aim with it. Letting the line out switches the hover on, whose
+  stick is gentler then.
+- The helicopter feels 55 % of the crate's pull. With all of it there was hardly any lift left to fly with.
+- With the line out the camera looks down on the hook, but only while one is slow: on the way one has to see where one is going.
+- Trying it: `FANG_CMD="airlift auto"` with `FANG_SURVIVAL=1` (without it there is no island, and so no colonies); `airlift deliver`, `fetch` or `relieve` begins with such a job. The check: `PARTS=airlift bash tools/wsl.sh
+  tools/check-survival.sh`.
+
+## Later
+
+Landing on roofs, the An-2 (its runs would be long ones between airfields, with goods thrown out under parachutes), playing it together.
