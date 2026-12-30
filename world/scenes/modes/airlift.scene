@@ -1,0 +1,13 @@
+# The helicopter flies round the word, close enough to blow the grass about. 9 s.
+island dead-signal km 10
+origin airfield
+time 07:40
+weather clear
+length 9
+path round 44 -50 up 11, 58 -26 up 8, 62 0 up 7, 66 34 up 9, 96 52 up 15, 126 30 up 20, 128 -20 up 20, 96 -62 up 15 closed
+path eye 22 -9 up 1.8, 24 2 up 2.4, 28 10 up 4
+vehicle heli helicopter at 44 -50 up 11
+person pilot in heli seat 0
+text "AIRLIFT" at 92 0 face 180 high 11 deep 3.4 paint 230 92 40
+at 0 heli drive round speed 92 through
+shot 0 to 9 on eye look 92 0 up 8 lens 24 ease shake 0.6

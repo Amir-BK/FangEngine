@@ -364,6 +364,21 @@ impl Console {
                 }
                 return true;
             }
+            "squad" => {
+                if game.led.is_some() || game.rush.is_some() || game.royale.is_some() || game.airlift.is_some() {
+                    self.say("not in this way to play");
+                    return false;
+                }
+                if !game.enable_squad() {
+                    self.say("this island has no base to raid");
+                    return false;
+                }
+                // `squad auto`: the four play by themselves (for checks, pictures and films)
+                if let (Some(q), "auto") = (game.squad.as_mut(), arg) {
+                    q.auto = true;
+                }
+                return true;
+            }
             "airlift" => {
                 if game.led.is_some() || game.rush.is_some() || game.royale.is_some() {
                     self.say("not in this way to play");

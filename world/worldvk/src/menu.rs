@@ -101,7 +101,7 @@ impl Rect {
 
 const GROUND: Color = Color { r: 40, g: 44, b: 49 }; // behind the launcher's figure
 
-const WAYS: [GameMode; 10] = [
+const WAYS: [GameMode; 11] = [
     GameMode::Survival,
     GameMode::Hardcore,
     GameMode::Royale,
@@ -112,6 +112,7 @@ const WAYS: [GameMode; 10] = [
     GameMode::Sandbox,
     GameMode::Onslaught,
     GameMode::TestMap,
+    GameMode::Squad,
 ];
 
 const PAGES: [&str; 4] = ["Graphics", "Sound and screen", "Game", "Keys"];

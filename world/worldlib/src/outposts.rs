@@ -1,7 +1,7 @@
 // Compound furniture in site-local coordinates. One chunk owns each mesh.
 // Neighbour chunks collect the same solids for walking, driving and flight.
 use fang::batch::{Batch, MAT_PLAIN};
-use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL};
+use crate::mats::{MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::hash::hash2;
@@ -11,7 +11,8 @@ use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
 use crate::roompaint::aged;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
-use crate::shapes::{disc, link, pt, quad_pts, tri_pts};
+use crate::shapes::{disc, pt, quad_pts, tri_pts};
+use crate::solids::{sheet, tube};
 use crate::town::Frame;
 
 const PLANT_CONCRETE: u32 = 0xb9b4a7;
@@ -38,8 +39,9 @@ impl Yard {
         pt(self.s.x + x - self.ox, self.s.z + h, self.s.y + y - self.oy)
     }
 
-    fn brick(&mut self, b: &mut Batch, x: f64, y: f64, w: f64, d: f64, lo: f64, hi: f64, c: Color, solid: bool) {
-        if solid && (self.s.x+x-self.ox-500.0).abs() < w+700.0 && (self.s.y+y-self.oy-500.0).abs() < d+700.0 {
+    // What one walks and shoots against, with nothing to be seen of it.
+    fn stop(&mut self, x: f64, y: f64, w: f64, d: f64, lo: f64, hi: f64) {
+        if (self.s.x+x-self.ox-500.0).abs() < w+700.0 && (self.s.y+y-self.oy-500.0).abs() < d+700.0 {
             let mut o = Obstacle::new(KIND_BOX);
             o.x = self.s.x+x;
             o.y = self.s.y+y;
@@ -48,6 +50,12 @@ impl Yard {
             o.z0 = self.s.z+lo;
             o.top = self.s.z+hi;
             self.obs.push(o);
+        }
+    }
+
+    fn brick(&mut self, b: &mut Batch, x: f64, y: f64, w: f64, d: f64, lo: f64, hi: f64, c: Color, solid: bool) {
+        if solid {
+            self.stop(x, y, w, d, lo, hi);
         }
         let slim = (w*2.0).min(d*2.0).max((w*2.0).max(d*2.0).min(hi-lo)); // the middle one of its three sizes
         if self.owns(x,y) && !(self.far && slim < FINE) {
@@ -174,29 +182,161 @@ impl Yard {
         }
     }
 
+    fn tent_far(&self, b: &mut Batch, x: f64, y: f64, olive: Color) {
+        b.mat = MAT_CLOTH;
+        for side in [-1.0,1.0] {
+            let q = |u: f64, v: f64, h: f64| self.at(x+side*u,y+v,h);
+            sheet(b,[q(0.0,-180.0,121.0),q(0.0,180.0,121.0),q(118.0,180.0,60.0),q(118.0,-180.0,60.0)],olive);
+            sheet(b,[q(111.0,-174.0,0.0),q(111.0,174.0,0.0),q(111.0,174.0,62.0),q(111.0,-174.0,62.0)],olive.scaled(0.86));
+        }
+    }
+
+    // An army tent, open at both ends: canvas that hangs a little between three wooden frames, walls in folds with a muddy hem, curtains tied back at the corners, ropes
+    // to pegs, and in it a cot and a crate. What stops anybody is `camp`'s.
+    fn tent(&self, b: &mut Batch, pal: &Pal, x: f64, y: f64) {
+        const ALONG: usize = 12; // widths of canvas from end to end, six between two frames
+        const DOWN: usize = 5; // from the ridge to the eave
+        const FOLDS: usize = 36;
+        let seed = (x*7.0+y) as i32;
+        let cloth = aged(pal, 0x676a4a);
+        let mud = aged(pal, 0x5a5140);
+        let dark = aged(pal, 0x2c3027);
+        let wood = aged(pal, 0x7d6546);
+        let rope = aged(pal, 0xa89b7c);
+        let tone = |i: usize, j: usize| 0.93+0.11*hash2(i as i32+seed, j as i32, 7473) as f32;
+        let pi = std::f32::consts::PI;
+        let hump = |t: f64| sin(t as f32*pi) as f64;
+        for side in [-1.0,1.0] {
+            let q = |u: f64, v: f64, h: f64| self.at(x+side*u,y+v,h);
+            // a point of the roof: `i` along, `j` down; `off` out of the cloth
+            let roof = |i: usize, j: usize, off: f64| {
+                let (v,t) = (-180.0+360.0*i as f64/ALONG as f64, j as f64/DOWN as f64);
+                let bay = hump((i % 6) as f64/6.0);
+                q(118.0*t+off*0.45, v, 121.0-61.0*t-(2.5+3.5*hump(t))*bay-2.0*hump(t)+off)
+            };
+            b.mat = MAT_CLOTH;
+            for i in 0..ALONG {
+                for j in 0..DOWN {
+                    let patch = side > 0.0 && i == ((seed & 3) + 3) as usize && j == 2;
+                    let c = if patch { aged(pal, 0x7d7650) } else { cloth.scaled(tone(i,if side > 0.0 { 1 } else { 2 })*(1.0-0.018*j as f32)) };
+                    sheet(b,[roof(i,j,0.0),roof(i+1,j,0.0),roof(i+1,j+1,0.0),roof(i,j+1,0.0)],c);
+                }
+                // the edge that hangs over the wall
+                let (p,r) = (roof(i,DOWN,0.0),roof(i+1,DOWN,0.0));
+                let low = |k: usize| Vec3::new(0.0,-(0.085+0.03*hash2(k as i32,seed,7474) as f32),0.0);
+                sheet(b,[p,r,r+low(i+1),p+low(i)],cloth.scaled(0.84*tone(i,3)));
+            }
+            for i in 0..ALONG+1 {
+                let seam: Vec<Vec3> = (0..DOWN+1).map(|j| roof(i,j,0.5)).collect();
+                tube(b,&seam,&vec![if i % 6 == 0 { 1.3 } else { 0.6 };DOWN+1],4,cloth.scaled(0.70));
+            }
+            let hem: Vec<Vec3> = (0..ALONG+1).map(|i| roof(i,DOWN,0.3)).collect();
+            tube(b,&hem,&vec![0.9;ALONG+1],4,cloth.scaled(0.72));
+            // the wall in its folds, with two windows whose blinds are rolled up
+            let fold = |k: usize, h: f64| {
+                let v = -174.0+348.0*k as f64/FOLDS as f64;
+                q(111.0+if k % 2 == 0 { -1.6 } else { 1.6 }*(0.4+0.6*(1.0-h/62.0))+1.5*(1.0-h/62.0),v,h)
+            };
+            for k in 0..FOLDS {
+                let c = cloth.scaled(0.86*tone(k,4)*if k % 2 == 0 { 0.95 } else { 1.03 });
+                sheet(b,[fold(k,9.0),fold(k+1,9.0),fold(k+1,62.0),fold(k,62.0)],c);
+                sheet(b,[fold(k,0.0),fold(k+1,0.0),fold(k+1,9.0),fold(k,9.0)],mud.scaled(tone(k,5)));
+            }
+            for v in [-88.0,88.0] {
+                for u in [107.5,114.5] {
+                    sheet(b,[q(u,v-17.0,24.0),q(u,v+17.0,24.0),q(u,v+17.0,44.0),q(u,v-17.0,44.0)],dark);
+                }
+                tube(b,&[q(115.0,v-19.0,46.0),q(115.0,v+19.0,46.0)],&[2.3,2.3],6,cloth.scaled(0.95));
+            }
+            for end in [-1.0,1.0] {
+                let e = |u: f64, out: f64, h: f64| q(u,end*(179.0+out),h);
+                // half of the gable, its lower edge drawn up in the middle, and the curtain gathered at the corner
+                sheet(b,[e(0.0,0.0,120.0),e(0.0,1.0,88.0),e(62.0,1.0,80.0),e(62.0,0.0,88.5)],cloth.scaled(0.90));
+                sheet(b,[e(62.0,0.0,88.5),e(62.0,1.0,80.0),e(96.0,1.0,66.0),e(116.0,0.0,60.5)],cloth.scaled(0.87));
+                let tie = [e(101.0,2.0,34.0),e(113.0,2.0,34.0)];
+                let mut last = [e(74.0,0.0,76.0),tie[0],e(94.0,5.0,1.0)];
+                for k in 1..6 {
+                    let t = k as f64/5.0;
+                    let bulge = if k % 2 == 0 { 0.0 } else { 4.5 };
+                    let next = [e(74.0+42.0*t,bulge,76.0-15.0*t),e(101.0+12.0*t,2.0+bulge*0.4,34.0),e(94.0+21.0*t,5.0+bulge,1.0)];
+                    let c = cloth.scaled(if k % 2 == 0 { 0.80 } else { 0.95 });
+                    sheet(b,[last[0],next[0],next[1],last[1]],c);
+                    sheet(b,[last[1],next[1],next[2],last[2]],c.scaled(0.94));
+                    last = next;
+                }
+                tube(b,&[tie[0],tie[1]],&[2.0,2.0],5,rope);
+                tube(b,&[e(117.0,0.0,60.0),e(131.0,30.0,1.0)],&[0.55,0.55],4,rope);
+                tube(b,&[e(130.5,29.0,4.0),e(132.0,32.0,-3.0)],&[1.1,0.8],5,wood);
+            }
+            // frames and the ropes at the side
+            b.mat = MAT_WOOD;
+            for v in [-174.0,0.0,174.0] {
+                tube(b,&[q(0.0,v,113.0),q(112.0,v,54.5)],&[2.2,2.0],6,wood);
+                tube(b,&[q(107.0,v,60.0),q(107.0,v,-2.0)],&[2.4,2.4],6,wood);
+                tube(b,&[q(0.0,v,88.0),q(60.0,v,88.0)],&[1.7,1.7],6,wood);
+            }
+            for v in [-116.0,-58.0,0.0,58.0,116.0] {
+                tube(b,&[q(118.0,v,58.5),q(139.0,v,1.0)],&[0.55,0.55],4,rope);
+                tube(b,&[q(138.0,v,4.0),q(140.5,v,-3.0)],&[1.1,0.8],5,wood);
+            }
+        }
+        let q = |u: f64, v: f64, h: f64| self.at(x+u,y+v,h);
+        let ridge: Vec<Vec3> = (0..ALONG+1).map(|i| q(0.0,-180.0+30.0*i as f64,121.3-2.5*hump((i % 6) as f64/6.0))).collect();
+        tube(b,&ridge,&vec![2.0;ALONG+1],6,cloth.scaled(0.66));
+        // the groundsheet, and the cot with its blanket turned back
+        b.mat = MAT_CLOTH;
+        sheet(b,[q(-106.0,-172.0,1.5),q(106.0,-172.0,1.5),q(106.0,172.0,1.5),q(-106.0,172.0,1.5)],aged(pal, 0x4a4b3c));
+        let block = |b: &mut Batch, u: (f64,f64), v: (f64,f64), h: (f64,f64), c: Color| {
+            let fr = Frame { x: self.s.x-self.ox, y: self.s.y-self.oy, fx: 0.0, fy: -1.0 };
+            fr.cuboid(b,x+u.0,x+u.1,-(y+v.1),-(y+v.0),self.s.z+h.0,self.s.z+h.1,c);
+        };
+        block(b,(-88.0,-48.0),(-57.0,57.0),(12.0,14.5),aged(pal, 0x8a8362));
+        block(b,(-88.5,-47.5),(-20.0,57.5),(14.0,17.0),aged(pal, 0x5b4a40));
+        block(b,(-88.8,-47.2),(-28.0,-17.0),(14.0,18.0),aged(pal, 0xa39a84));
+        block(b,(-83.0,-53.0),(-54.0,-36.0),(14.5,20.0),aged(pal, 0xb0a890));
+        b.mat = MAT_WOOD;
+        for v in [-50.0,0.0,50.0] {
+            for s in [-1.0,1.0] {
+                tube(b,&[q(-68.0-18.0*s,v-6.0,1.0),q(-68.0+18.0*s,v+6.0,13.0)],&[1.1,1.1],5,wood);
+            }
+        }
+        // the crate: boards with gaps, two battens, a lid that lies askew
+        let plank = aged(pal, 0x917349);
+        for k in 0..4 {
+            block(b,(51.5,96.5),(-112.5,-57.5),(0.5+9.4*k as f64,9.3+9.4*k as f64),plank.scaled(tone(k,6)));
+        }
+        block(b,(53.0,95.0),(-111.0,-59.0),(0.5,37.0),dark);
+        for v in [-104.0,-70.0] {
+            block(b,(50.5,97.5),(v,v+5.0),(0.5,38.3),plank.scaled(0.82));
+        }
+        let lid = |u: f64, v: f64, h: f64| q(74.0+u+0.09*v,-85.0+v-0.09*u,h);
+        for k in 0..4 {
+            let u = -24.0+12.0*k as f64;
+            let c = plank.scaled(1.03*tone(k,7));
+            sheet(b,[lid(u,-29.0,41.0),lid(u+11.3,-29.0,41.0),lid(u+11.3,29.0,41.0),lid(u,29.0,41.0)],c);
+            for v in [-29.0,29.0] {
+                sheet(b,[lid(u,v,41.0),lid(u+11.3,v,41.0),lid(u+11.3,v,38.4),lid(u,v,38.4)],c.scaled(0.85));
+            }
+        }
+    }
+
     fn camp(&mut self, b: &mut Batch, pal: &Pal) {
         let olive = aged(pal, 0x626347);
         let dark = aged(pal, 0x383d31);
         for x in [-840.0,-545.0,-250.0] {
             let y = 716.0;
-            b.mat = MAT_CLOTH;
-            // Open-ended canvas shelters with a ridge pole and separate cot.
             for side in [-1.0,1.0] {
-                self.brick(b,x+side*110.0,y,3.0,172.0,0.0,64.0,olive,true);
-                if self.owns(x,y) {
-                    let q = |u,v,h| self.at(x+side*u,y+v,h);
-                    for back in [0.0,1.0] {
-                        let mid = q(45.0,0.0,back*170.0);
-                        quad_pts(b,q(0.0,-180.0,121.0),q(0.0,180.0,121.0),q(118.0,180.0,60.0),q(118.0,-180.0,60.0),mid,olive);
-                    }
-                    for v in [-174.0,0.0,174.0] {
-                        link(b,q(0.0,v,122.0),q(118.0,v,61.0),3.0,3.0,dark);
-                        link(b,q(110.0,v,63.0),q(110.0,v,0.0),4.0,4.0,dark);
-                    }
+                self.stop(x+side*110.0,y,3.0,172.0,0.0,64.0);
+            }
+            self.stop(x-68.0,y,21.0,58.0,0.0,18.0);
+            self.stop(x+74.0,y-85.0,23.0,28.0,0.0,41.0);
+            if self.owns(x,y) {
+                if self.far {
+                    self.tent_far(b,x,y,olive);
+                } else {
+                    self.tent(b,pal,x,y);
                 }
             }
-            self.brick(b,x-68.0,y,21.0,58.0,0.0,18.0,dark,true);
-            self.brick(b,x+74.0,y-85.0,23.0,28.0,0.0,41.0,aged(pal, 0x917349),true);
         }
         // Four firing lanes, backstop, distance boards and knee-high firing rests.
         b.mat = MAT_CONCRETE;

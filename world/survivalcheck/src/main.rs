@@ -70,6 +70,7 @@ mod ruinlook;
 mod peek;
 mod royale;
 mod airlift;
+mod squad;
 mod rush;
 mod sea;
 mod sight;
@@ -177,6 +178,7 @@ fn main() {
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }
     if part("airlift") { airlift::run(&mut c); }
+    if part("squad") { squad::run(&mut c); }
     if part("rush") { rush::run(&mut c); }
     if part("swarm") { swarm::run(&mut c); }
     if part("peek") { peek::run(&mut c); }

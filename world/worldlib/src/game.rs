@@ -181,6 +181,7 @@ pub struct Game {
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
     pub rush: Option<crate::rush::Rush>, // a run of Onslaught (rush.rs)
     pub airlift: Option<crate::airlift::Airlift>, // and one of Airlift (airlift.rs)
+    pub squad: Option<crate::squad::Squad>, // and a mission of Squad (squad.rs)
     pub swarm: Option<crate::swarm::Swarm>, // the dead as one sees them from the air (Airlift),
     pub noises: Vec<crate::swarm::Noise>, // and what they hear in this frame
     pub royale: Option<Royale>,    // battle royale (royale.rs): each life is a round
@@ -273,6 +274,7 @@ impl Game {
             royale: None,
             rush: None,
             airlift: None,
+            squad: None,
             swarm: None,
             noises: Vec::new(),
             traffic: None,
@@ -1405,7 +1407,7 @@ impl Game {
 
     // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors, or flying freely where it was left).
     pub fn character_visible(&self) -> bool {
-        if self.stage.as_ref().map_or(false, |s| !s.played()) {
+        if self.squad.is_some() || self.stage.as_ref().map_or(false, |s| !s.played()) {
             return false;
         }
         if self.aboard() || self.driving() || !self.placed() || self.carried().is_some() {
@@ -1762,8 +1764,10 @@ impl Game {
         let left = self.stage_before(input);
         let left = if self.rush.is_some() { self.rush_keys(&left) } else { left };
         let left = if self.airlift.is_some() { self.airlift_keys(&left) } else { left };
+        let left = if self.squad.is_some() { self.squad_keys(&left) } else { left };
         self.update_own(&left);
         self.stage_after();
+        self.squad_after();
         self.stage_says();
     }
 
@@ -2631,6 +2635,7 @@ impl Game {
             return;
         }
         self.airlift_step();
+        self.squad_step();
         if let Some(w) = self.swarm.as_mut() {
             w.step(&self.world, (input.dt as f64).min(0.1), [self.cam.x, self.cam.y, self.cam.alt], &self.noises);
         }

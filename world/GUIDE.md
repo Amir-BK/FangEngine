@@ -11,7 +11,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 - [The generator](#the-generator), [towns](#organic-towns), [walk-in houses](#walk-in-houses)
 - [Flying, the far view, the look, weather, the console](#flying-an-an-2-airfields-and-a-far-view)
 - [Cars](#driving-cars-at-the-kerb), [bicycles](#bicycles), [gamepad](#gamepad)
-- [Survival](#survival), [Onslaught](#onslaught), [Airlift](#airlift)
+- [Survival](#survival), [Onslaught](#onslaught), [Airlift](#airlift), [Squad](#squad)
 
 ## Starting it
 
@@ -21,6 +21,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 | `tools\survive.cmd` | straight into survival |
 | `tools\royale.cmd`, `tools\zombie-royale.cmd` | the battle royales |
 | `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; supplies between colonies by helicopter |
+| `tools\squad.cmd` | four against a walled base, in turns |
 | `tools\world.cmd`, `tools\drive.cmd`, `tools\onslaught.cmd` | the world without survival; towns to drive in; the zombie horde |
 | `tools\testmap.cmd` | every vehicle and item on a small island |
 | `tools\web.cmd` | the browser build, served to this machine |
@@ -137,6 +138,25 @@ Their stores run down, and a colony without any is lost. With half of them lost,
   follow you, and go rather to a siren (**T**), which howls for a minute.
 
 How it works: [docs/design/airlift.md](../docs/design/airlift.md).
+
+## Squad
+
+In the launcher, `tools\squad.cmd`, or `squad` in the console (F1). Major Krol and ten men hold the island's walled base, and with them Linnet, a radio engineer, tied up in the north barracks. You send four
+people in, seen from above: cut Linnet loose and bring them back to the truck. The gate in the south is open, and there is a gap in the wall in the north. It ends when Linnet is back or dead, or nobody is left to go on.
+
+You walk freely until somebody sees somebody. Then it goes in turns, and everything takes from the points on a person's card. After two rounds without anybody in sight you walk freely again.
+
+- **Buttons:** the row at the foot of the picture has everything the chosen one can do, with its key and its price in points; what cannot be done now is dim. A click is as good as the key.
+- **Whom:** **1** to **5** or a click on somebody or their card; **Space** the next one.
+- **Go:** click the ground. In a turn the line on the ground is how far one gets, and the pointer says what the way costs. Outside a turn **Shift** and a click sends all of them.
+- **Shoot:** click an enemy. The pointer says how likely it is to hit and what it costs. **Right click** aims better, for more points; **F** is for a burst, **R** loads. Distance, what hides the target, and what stands in the way all
+  count, and a round that misses flies on.
+- **C** crouches: harder to see and to hit behind a rock or a car, a little steadier, slower. **G** and a click throws a grenade. **B** bandages whoever is chosen, or somebody hurt that you click; an open wound bleeds each turn.
+- **Linnet:** click them, and whoever is chosen goes there and cuts them loose. After that you lead them like the others, without a weapon.
+- **Enter** ends the turn. Whoever has points left may get to act in the other side's turn, when an enemy comes into sight; so may they in yours.
+- **Look:** **W A S D** or the edge of the picture, **Q** and **E** turn it, the wheel goes nearer. **V** takes all roofs off; those over people you see are off anyway.
+
+How it works: [docs/design/squad.md](../docs/design/squad.md).
 
 ## Onslaught
 

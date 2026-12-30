@@ -373,7 +373,7 @@ impl Sound {
         }
         let right = game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0));
         // (on foot the ear is the figure's, whose camera may be behind it)
-        let ear = if game.char_mode { [game.ch.x, game.ch.y, game.ch.z + 50.0] } else { [game.cam.x, game.cam.y, game.cam.alt] };
+        let ear = if let Some(q) = &game.squad { [q.view.at[0], q.view.at[1], q.view.at[2] + 250.0] } else if game.char_mode { [game.ch.x, game.ch.y, game.ch.z + 50.0] } else { [game.cam.x, game.cam.y, game.cam.alt] };
         self.echoing.step(&game.world, ear, dt);
         self.land.traced = self.echoing.now(right);
         self.take_ways(ear);

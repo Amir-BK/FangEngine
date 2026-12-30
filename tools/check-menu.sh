@@ -46,8 +46,8 @@ online_dir() {
   mkdir -p "$1"
   printf 'mode=online\nresolution=320x200\n' > "$1/settings.txt"
 }
-# rows of the launcher: the ten ways to play (0 arcade, 1 hardcore, 2 Battle Royale, 3 Zombie Royale, 4 online, 5 flight, 6 airlift, 7 sandbox, 8 onslaught,
-# 9 Test Map), 10 Character, 11 Settings, 12 Quit; the way last played is marked, and Enter plays it
+# rows of the launcher: the eleven ways to play (0 arcade, 1 hardcore, 2 Battle Royale, 3 Zombie Royale, 4 online, 5 flight, 6 airlift, 7 sandbox, 8 onslaught,
+# 9 Test Map, 10 Squad), 11 Character, 12 Settings, 13 Quit; the way last played is marked, and Enter plays it
 # rows of the page of servers: the servers, Your name, Password, Join, Add a server, Back
 to_servers() { k $ENTER; }
 
@@ -110,8 +110,8 @@ keys() {
 
 # Case 1: in the launcher, from arcade up to Settings, whose first page (Graphics) is open; into its rows: resolution one to the right, two down vertical
 # sync off; Tab, back to the pages, and down to Sound and screen; into its rows and down to the volume, two to the left (80 -> 70); Esc, back to the
-# launcher's rows, on Settings; four up is the sandbox, and Enter plays
-SCRIPT1=$(keys $UP $UP $ENTER $ENTER $RIGHT $DOWN $DOWN $RIGHT $TAB $DOWN $ENTER $DOWN $LEFT $LEFT $ESC $UP $UP $UP $UP $ENTER)
+# launcher's rows, on Settings; five up is the sandbox, and Enter plays
+SCRIPT1=$(keys $UP $UP $ENTER $ENTER $RIGHT $DOWN $DOWN $RIGHT $TAB $DOWN $ENTER $DOWN $LEFT $LEFT $ESC $UP $UP $UP $UP $UP $ENTER)
 FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT1" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/launcher.ppm" \
   timeout 180 "$BIN" --launcher > "$D/case1.log" 2>&1
 c1=$?
@@ -312,7 +312,7 @@ run plans "$(keys $LAUNCH)" FANG_BLUEPRINT_BUILD=1 -- --launcher & seven=$!
 write_settings "$D/royale.txt"
 run royale "$(keys $DOWN $DOWN $LAUNCH)" -- --launcher & nine=$!
 write_settings "$D/testmap.txt"
-run testmap "$(keys $UP $UP $UP $UP $LAUNCH)" -- --launcher & eight=$!
+run testmap "$(keys $UP $UP $UP $UP $UP $LAUNCH)" -- --launcher & eight=$!
 wait $six $seven $eight $nine
 write_settings "$D/undead.txt"
 run undead "$(keys $DOWN $DOWN $DOWN $LAUNCH)" -- --launcher

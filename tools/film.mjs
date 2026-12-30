@@ -2,9 +2,12 @@
 // Usage: node tools/film.mjs OUT.mp4 FPS HOLD FROM TO COMMAND [ARG ...]     TO 0: to the end of the scene, which the game says
 //   BLUR=5: a picture is the mean of so many moments in the first half of its time, as behind a film camera's shutter (light is added, not
 //   the numbers of the picture, so a bright thing keeps its brightness in its trail)     SUPER=2: the game's picture is so many times as wide and high
+//   KEYS=FILE.json: somebody plays: rows [pictures, keys, dx, dy, buttons, wheel] as for bridge/snapshot.mjs, but counted in pictures of the film; the mouse moves once a row.
+//     Without a scene that is how long it lasts too.
 //   SPANS="1-3,14-16.4": only these seconds are wanted; what lies between them is played and left black, so that the seconds of the film stay the scene's
 import { spawn } from 'node:child_process';
-import { spawnGame } from '../bridge/gameproc.mjs';
+import { readFileSync } from 'node:fs';
+import { parseScript, spawnGame } from '../bridge/gameproc.mjs';
 
 const [out, fpsText, holdText, fromText, toText, cmd, ...args] = process.argv.slice(2);
 const fps = Number(fpsText);
@@ -20,6 +23,7 @@ if (blur > 1 && !Number.isInteger(step)) {
   console.error(`film: BLUR=${blur} does not go into half a picture's ${ms} ms evenly`);
   process.exit(2);
 }
+const rows = process.env.KEYS ? parseScript(JSON.parse(readFileSync(process.env.KEYS, 'utf8'))) : [];
 let length = 0;
 let text = '';
 const game = spawnGame(cmd, args, {
@@ -36,6 +40,7 @@ const fail = (e) => {
 };
 const size = await game.ready.catch(fail);
 for (let i = 0; i < Number(holdText); i++) await game.step(0, ms).catch(fail);
+if (rows.length) length = length || rows.reduce((n, r) => n + r.frames, 0) / fps;
 if (!length) fail(new Error('the game does not say how long the scene is'));
 if (size.width % sup || size.height % sup) fail(new Error('SUPER does not go into the size of the picture'));
 const wide = size.width / sup;
@@ -78,14 +83,27 @@ const mean = () => {
   return out;
 };
 // The next picture of the film; `kept` false: only played.
+let row = 0;
+let done = 0;
+const pressed = () => {
+  while (row < rows.length && done >= rows[row].frames) {
+    row++;
+    done = 0;
+  }
+  const r = rows[row];
+  if (!r) return [0, undefined, undefined];
+  const still = { dx: 0, dy: 0, buttons: r.buttons, wheel: 0 };
+  return [r.keys, done++ === 0 ? r : still, still];
+};
 const picture = async (kept) => {
-  if (plain || !kept) return game.step(0, ms).catch(fail);
+  const [keys, mouse, still] = pressed();
+  if (plain || !kept) return game.step(keys, ms, mouse).catch(fail);
   if (blur === 1) {
-    add(await game.step(0, ms).catch(fail));
+    add(await game.step(keys, ms, mouse).catch(fail));
     return mean();
   }
-  for (let b = 0; b < blur; b++) add(await game.step(0, step).catch(fail));
-  await game.step(0, ms / 2).catch(fail);
+  for (let b = 0; b < blur; b++) add(await game.step(keys, step, b ? still : mouse).catch(fail));
+  await game.step(keys, ms / 2, still).catch(fail);
   return mean();
 };
 const from = Math.round(Number(fromText) * fps);

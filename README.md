@@ -23,6 +23,7 @@ No texture files, no recorded sounds. The last picture is a frame of the game as
 [scenes](docs/design/scenes.md) that the engine plays from text files and renders offline, with more detail and blur than in play.
 
 - [The modules](#the-modules): the engine, the world on top of it, and how they are kept apart
+- [Gameplay prototypes](#gameplay-prototypes): six kinds of game on the same engine and the same island
 - [The game](#the-game), and its [guide](world/GUIDE.md) with every key and switch
 - [Is it Rattle or Rust?](#is-it-rattle-or-rust) and [what is proved](#what-is-proved)
 - [Building and running](#building-and-running)
@@ -104,6 +105,24 @@ and those below it, never one above:
 
 ![2D lights, solved for the whole picture every frame](docs/radiance.gif)
 
+## Gameplay prototypes
+
+An engine is only shown to be one by the games it can carry, so there are several, each a proof of concept: a shooter from the shoulder, a flying game, a tactics game seen from above. They share
+the island, the people, the zombies, the vehicles, the weapons and the fire; what is new in each is mostly its rules, its camera and its screen. None is a finished game.
+
+**[Play them in the browser](https://amir-bk.github.io/FangEngine/)** (it needs WebGPU), or start `tools\play.cmd` on Windows and choose one in the launcher.
+
+| | |
+|---|---|
+| ![A parachute over a small island with one town](docs/play-royale.jpg) | ![Four fighters at the gate of a base, with their cards and buttons](docs/play-squad.jpg) |
+| **Battle Royale**: twenty jump from a biplane, a circle closes, one is left. The others are bots who loot, take cover and hunt each other. **Zombie Royale** is the same among the dead. | **Squad**: turn-based tactics after Jagged Alliance. Four hired hands against a walled base: points for each step and shot, cover that counts, interrupts, and roofs that come off where you look in. |
+| ![A helicopter on its way to a town, with its instruments](docs/play-airlift.jpg) | ![A horde between burning houses](docs/play-onslaught.jpg) |
+| **Airlift**: carry supplies between walled colonies by helicopter, with a hook on a line, a flight model that forgives little, and swarms that follow the noise you make. | **Onslaught**: a survivor-like. The gun fires by itself, each level gives a choice of three cards, and the horde beats down doors, walls and whole houses to get at you. |
+| ![A zombie has hold of the player before a police station](docs/play-survival.jpg) | ![A house burns after an aeroplane flew into it](docs/film-crash.jpg) |
+| **Survival**, Arcade or Hardcore: search houses by day, hold out by night, with a grid inventory, ballistics, building, and strangers who may be friends. Also **online**, on one shared server. | **Flight, Sandbox and Test Map**: every vehicle, item and tool of destruction laid out to be tried, and a console to call up the rest. |
+
+Smaller ones, from bricks to a 3D space shooter, are [further up](#small-programs-on-the-engine); how the modes are told apart in the code is in [docs/design/modes.md](docs/design/modes.md).
+
 ## The game
 
 `tools\play.cmd` (on Linux `bash tools/play.sh`) opens `worldvk` with a launcher for its modes:
@@ -117,6 +136,8 @@ and those below it, never one above:
   down doors, walls and whole houses ([docs/design/onslaught.md](docs/design/onslaught.md)).
 - **Airlift**: fly supplies between walled colonies with a helicopter, a hook on a line and little fuel, over towns full of zombies that follow noise
   ([docs/design/airlift.md](docs/design/airlift.md)).
+- **Squad**: four hired hands against a walled base in turns, seen from above, with action points, cover and aimed shots, to bring a captive out
+  ([docs/design/squad.md](docs/design/squad.md)).
 - **Flight**, a **Sandbox** and a **Test Map** with every vehicle and item laid out.
 
 They share one world, made from a seed:

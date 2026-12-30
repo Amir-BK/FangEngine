@@ -50,6 +50,7 @@ const SPRAY: usize = 5; // leaflets of a blade
 const LEAFLET_WIDE: [f32; SPECIES] = [0.14, 0.44, 0.16, 0.60, 0.72, 0.80, 0.16, 0.80]; // to their length: needles, oak, needles, birch, alder, aspen, needles, hazel
 const TALLEST: f32 = 10.2; // no tree is widened to be taller than this (tree_forest.glsl)
 const UNDER: [f32; 2] = [50.0, 70.0]; // the undergrowth is whole up to 150 m from the eye and gone at 210 m (renderer units)
+const SHRUB: [f32; 2] = [10.0, 22.0]; // up to 30 m from the eye it has the leaves of a plant twice as near, from 66 m on no more than a tree (renderer units)
 const UNDER_MOST: f32 = 140.0; // magnified it reaches farther, at most this far: chunks beyond 440 m have none (World::detail)
 const FEWEST: f32 = 30.0; // blades of the farthest tree
 const BARK_NEAR: f32 = 4.0; // heights from the eye up to which the bark has every twig, and then its larger branches
@@ -841,7 +842,12 @@ impl Groves {
                     if !gpu.in_view(c, 0.68 * height) {
                         continue;
                     }
-                    let away = ((c - eye).length() / height).max(0.01) * sight / farther;
+                    let mut away = ((c - eye).length() / height).max(0.01) * sight / farther;
+                    if under {
+                        // (a shrub is as many of its heights away as a tree across the road, and one still looks at it)
+                        let t = (((c - eye).length() - SHRUB[0]) / (SHRUB[1] - SHRUB[0])).max(0.0).min(1.0);
+                        away *= 0.45 + 0.55 * t;
+                    }
                     let near = FULL / away;
                     self.drawn += 1;
                     if sight < 1.0 {
