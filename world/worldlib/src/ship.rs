@@ -38,6 +38,7 @@ const BOOT: f64 = 26.0; // where her red bottom ends, and the white line above i
 const LINE: f64 = 33.0;
 const HULL_SILL: f64 = 44.0; // the windows, as housewalk has them
 const GLASS: f64 = 38.0;
+const UPPER: (f64, f64) = (GROUND_UP + 40.0, 32.0); // and in the house on deck: clear of the bulwark, which hides the foot of its walls from outside
 const TORN: f64 = 36.0; // half the hole in her side, and how high it goes above the base
 const TORN_HIGH: f64 = 98.0;
 
@@ -160,6 +161,20 @@ pub(crate) fn standing(s: &HouseSpec) -> Vec<Block> {
     let up = s.level(1) + GROUND_UP;
     out.push(block(s, 398.0, 410.0, 143.0, 177.0, up, up + 44.0));
     out
+}
+
+// The windows over the deck, before anything is made of the holes.
+pub fn reshape(h: &mut HouseWalk) {
+    if !is(h.spec.civic) || !h.rich {
+        return;
+    }
+    let foot = h.spec.level(1);
+    for c in h.cuts.iter_mut() {
+        if c.floor == 1 && c.side >= 0 && !c.door {
+            c.z0 = foot + UPPER.0;
+            c.z1 = c.z0 + UPPER.1;
+        }
+    }
 }
 
 pub fn fit(h: &mut HouseWalk) {
@@ -593,7 +608,7 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
                 let face = if side == 0 { s.front_b } else { s.front_b - s.d };
                 plate(b, fr, face + 2.2 * way, way, u - half, u + half, z0, z1, &[], pal.hex(0x17191b));
             } else if o.kind == OPEN_WINDOW {
-                crate::town::rich_window(b, fr, pal, s, side, u, s.level(1) + HULL_SILL, half, GLASS, near);
+                crate::town::rich_window(b, fr, pal, s, side, u, s.level(1) + UPPER.0, half, UPPER.1, near);
             }
         }
     }

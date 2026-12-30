@@ -145,6 +145,7 @@ fn low_sills(h: &HouseWalk, out: &mut Vec<Fault>) {
                         worst = Some((z, on));
                     }
                 };
+                stand(h.floor_z(c.floor), "floor");
                 for b in h.floors.iter() {
                     if a > b.a0 && a < b.a1 && f > b.f0 && f < b.f1 {
                         stand(b.z1, "floor");
