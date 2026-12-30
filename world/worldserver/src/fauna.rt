@@ -1,6 +1,7 @@
 //! The island's wildlife ecosystem on the server. One simulation runs inside `worldlib::fauna_sim::FaunaSim`
 //! (the same deterministic `Wildlife` code single-player uses), driven with whole-number walker coordinates.
-//! Every player is told of the animals within 3 chunks of them 15 times a second (`Tell::Fauna`).
+//! Animals live round every player, and each minds the player who is nearest to it. Every player is told of those within 3 chunks of them 15 times a
+//! second (`Tell::Fauna`). Whom a wolf or a boar bites is carried off as by a zombie, until slice 5 brings wounds (docs/design/multiplayer.md, "The stand-in").
 
 use minds::choice::Place;
 use wire::near;
@@ -9,8 +10,9 @@ use worldlib::fauna_sim::{FaunaSim, FoeSpot, Sight};
 use worldlib::walker::{Feet, SNEAKS};
 use worldlib::world::World;
 
-use crate::horde::Horde;
+use crate::horde::{Horde, UNNOTICED};
 use crate::island::Player;
+use crate::rides::Rides;
 
 /// Most animals packed into one `Tell::Fauna` message (matches `wire::tell::BEASTS_MOST`).
 const BEASTS_MOST: usize = 256;
@@ -21,32 +23,35 @@ const RUNS: u16 = 51200;
 pub struct Fauna {
     sim: FaunaSim,
     clock: u32,
+    /// Who has been bitten in this step, the same one perhaps twice.
+    pub bitten: Vec<u16>,
 }
 
 impl Fauna {
     #[unconfined]
     pub fn new(seed: u32) -> Fauna {
-        Fauna { sim: FaunaSim::new(seed), clock: 0 }
+        Fauna { sim: FaunaSim::new(seed), clock: 0, bitten: Vec::new() }
     }
 
     /// One simulation step of the island's animals, reading live players and zombies (plus fallen zombie bodies)
     /// and forwarding animal alarm/attack noises back to the horde.
     #[unconfined]
-    pub fn step(&mut self, world: &World, players: &[Player], horde: &mut Horde) {
+    pub fn step(&mut self, world: &World, players: &[Player], rides: &Rides, horde: &mut Horde) {
         self.clock = self.clock.wrapping_add(1);
+        self.bitten.clear();
         let mut sights: Vec<Sight> = Vec::new();
-        for p in players {
-            if p.here && p.placed {
-                let s = p.feet.seen();
-                sights.push(Sight {
-                    x: s.x,
-                    y: s.y,
-                    z: s.z,
-                    sneaks: p.feet.state & SNEAKS != 0,
-                    runs: s.speed > RUNS,
-                    on_foot: p.seat.dive.is_none(),
-                });
-            }
+        // (whom a zombie cannot get hold of an animal leaves alone, too: who sits in a car, and who has only just come)
+        for f in Horde::figures(players, rides).iter() {
+            sights.push(Sight {
+                who: f.who,
+                x: f.at.x,
+                y: f.at.y,
+                z: f.at.z,
+                sneaks: f.feet.state & SNEAKS != 0,
+                runs: f.speed > RUNS,
+                on_foot: !f.rides,
+                in_reach: f.since >= UNNOTICED && !f.unseen,
+            });
         }
         if sights.len() == 0 {
             return;
@@ -62,6 +67,15 @@ impl Fauna {
         for n in res.noises.iter() {
             horde.noise(Place { x: n.0[0], y: n.0[1], z: n.0[2] }, n.1);
         }
+        if !horde.standin.stay {
+            self.bitten = res.bitten;
+        }
+    }
+
+    /// How far the nearest wolf or boar is from a place, squared.
+    #[unconfined]
+    pub fn nearest(&self, at: &Place) -> u64 {
+        self.sim.nearest_biter([at.x, at.y, at.z])
     }
 
     /// A melee strike from `feet` toward `aim`. Returns the hit animal's id if any.
