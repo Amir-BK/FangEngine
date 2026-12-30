@@ -75,6 +75,7 @@ mod sights;
 mod signal;
 mod thrill;
 mod storeys;
+mod swarm;
 mod timber;
 mod treesounds;
 mod housesounds;
@@ -174,6 +175,7 @@ fn main() {
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }
     if part("rush") { rush::run(&mut c); }
+    if part("swarm") { swarm::run(&mut c); }
     if part("royale") { royale::run(&mut c); }
     if part("royaleidle") { royale::run_out(&mut c); }
     if part("royaleloot") { royale::run_loot(&mut c); }
