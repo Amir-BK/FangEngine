@@ -30,6 +30,14 @@ const MARK_OFF: f64 = 0.15; // radians: nobody farther from the line of the gun 
 const LONG_GRIP: (f64, f64, f64) = (4.0, 3.9, 6.6); // units before, beside and over its chest: the fist that holds a long gun up to aim,
 const SHORT_GRIP: (f64, f64, f64) = (13.3, 1.2, 9.3); // and a short one (measured on the figures of npcshow.rs)
 
+// Where the next round goes, when that is decided already (squad.rs): from where, and the way, which is met exactly.
+#[derive(Clone, Copy)]
+pub struct Lay {
+    pub from: [f64; 3],
+    pub yaw: f64, // over the ground, 0 east
+    pub pitch: f64,
+}
+
 pub struct Hands {
     pub weapon: u8, // weapon::*
     pub loaded: [u16; weapon::COUNT],
@@ -44,11 +52,12 @@ pub struct Hands {
     pub coming: f64,    // seconds until the blow under way lands (weapon::wind_up)
     pub bite_wait: f64, // until a zombie's next bite may land on it (survive_foes.rs counts it down)
     pub car_wait: f64,  // until the player's car may hurt it again
+    pub lay: Option<Lay>,
 }
 
 impl Hands {
     pub fn new() -> Hands {
-        Hands { weapon: weapon::FISTS, loaded: [0; weapon::COUNT], wait: 0.0, reload: 0.0, bloom: weapon::BLOOM_BASE, shot: 10.0, swung: 10.0, fall: Fall { age: LONG_AGO, hit: false, aside: 0.0, over: 0.0 }, draw: 0.0, pulled: false, coming: 0.0, bite_wait: 0.0, car_wait: 0.0 }
+        Hands { weapon: weapon::FISTS, loaded: [0; weapon::COUNT], wait: 0.0, reload: 0.0, bloom: weapon::BLOOM_BASE, shot: 10.0, swung: 10.0, fall: Fall { age: LONG_AGO, hit: false, aside: 0.0, over: 0.0 }, draw: 0.0, pulled: false, coming: 0.0, bite_wait: 0.0, car_wait: 0.0, lay: None }
     }
 
     pub(crate) fn mix(&self, m: &mut Mix) {
@@ -279,7 +288,8 @@ impl Survival {
         let cone = weapon::cone(w, n.aims, moving, n.sprints, bloom);
         n.hands.bloom = weapon::bloom_after_shot(bloom);
         n.hands.shot = 0.0;
-        let from = n.chest();
+        let lay = n.hands.lay.take();
+        let from = lay.map_or(n.chest(), |l| l.from);
         let p = n.place();
         let (fx, fy) = (-(sin(n.look) as f64), -(cos(n.look) as f64));
         let mut yaw = atan2(fy as f32, fx as f32) as f64;
@@ -295,6 +305,10 @@ impl Survival {
         let round = n.rng.next_f32() * TWO_PI;
         yaw += off * cos(round) as f64;
         pitch += off * sin(round) as f64;
+        if let Some(l) = lay {
+            yaw = l.yaw;
+            pitch = l.pitch;
+        }
         self.foes.shot(p[0], p[1], p[2], NOISE_SHOT * d.noise, self.mode.gunfire);
         self.event(EventKind::NpcShot, p[0], p[1], p[2], w as f64);
         let level = cos(pitch as f32) as f64;

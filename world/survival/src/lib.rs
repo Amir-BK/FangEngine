@@ -33,6 +33,7 @@ pub mod rush;
 pub mod senses;
 pub mod siege;
 pub mod signal;
+pub mod squad;
 pub mod camp;
 pub mod structure;
 pub mod timber;

@@ -89,6 +89,9 @@ pub fn looks(id: u32) -> Outfit {
 
 // What one is drawn in: what it wears by its bag, bandits in dark colours with bandanas/beanies, tougher survivors with helmets/boonies.
 pub fn dress(n: &Npc) -> Outfit {
+    if let Some(o) = n.wears {
+        return o;
+    }
     let mut chosen = looks(n.id);
     let bandit = n.role == survival::npc::Role::Bandit;
     if bandit {
@@ -171,7 +174,7 @@ impl NpcShow {
         // who may be seen, the nearest first
         let mut near: Vec<(f64, usize)> = Vec::new();
         for i in 0..npcs.list.len() {
-            if let Air::Aboard { .. } = npcs.list[i].air {
+            if npcs.list[i].hidden || matches!(npcs.list[i].air, Air::Aboard { .. }) {
                 continue;
             }
             let p = npcs.list[i].place();

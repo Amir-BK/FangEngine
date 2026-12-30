@@ -16,7 +16,7 @@ layer world
 chunk collide hearing manyeyes world
 beds bridge brush deck eztree falls farbuildings fardetail farforest farhouses farmap farroads felled floors foliage groundcover grove hedge logdraw logfly logs logwalk scatter
 breakwall civic civicrooms closeups clutter doors doorways flats furniture housechange housewalk indoors interior ladders oldbase oldcivic oldfurniture oldport oldshelves oldyard yardlife wallart oldtrade pieces premises ragged roofcut roofs roomlight roompaint roomuse ruindraw ruins soot spots stairlooks stairs wreck
-airbase airfield barn bunker carbox church church_looks churchyard fishers landing landmarks lighthouse lodge memorial nightlights oldshed outposts parkedcars parks paving port powerline port_cargo port_crane portside
+airbase airfield squadgrid barn bunker carbox church church_looks churchyard fishers landing landmarks lighthouse lodge memorial nightlights oldshed outposts parkedcars parks paving port powerline port_cargo port_crane portside
 portside_looks roadsigns samples screens sheds ship signfall sites skilift statues statuepark statuepark_figures statuepark_hall statuepark_poses statuepark_props statuepark_reliefs statuepark_stairs statuepark_trees street terminal things tower town townprops townsign
 transmitter walls waterfauna waterpoints wharf worldmap
 
@@ -38,7 +38,7 @@ survive_timber survive_warn survive_window survive_within
 
 # The game that puts it all together, its keys, its sounds, and the editor.
 layer game
-afar airdrop airlift airpilot blazeshow commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
+afar airdrop airlift squad squadplan squadview airpilot blazeshow commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
 pointer_rooms royale rush shared slung sounding stage survive_sounds testmap weather_sounds wordsbreak
 
 # Links that go up, still to be undone.

@@ -378,6 +378,9 @@ impl Game {
         if let Some(a) = &self.airlift {
             a.mix(&mut m);
         }
+        if let Some(q) = &self.squad {
+            q.mix(&mut m);
+        }
         if let Some(w) = &self.swarm {
             w.mix(&mut m);
         }
