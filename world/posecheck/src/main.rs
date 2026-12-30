@@ -50,9 +50,10 @@ struct Doing {
     reload: f32,
     met: bool,
     lie: bool,
+    close: bool, // beside the open door of a cupboard
 }
 
-const STANDING: Doing = Doing { pace: 0, sneak: false, aside: 0.0, rise: 0.0, raised: false, reload: -1.0, met: false, lie: false };
+const STANDING: Doing = Doing { pace: 0, sneak: false, aside: 0.0, rise: 0.0, raised: false, reload: -1.0, met: false, lie: false, close: false };
 
 struct Figure {
     ch: Character,
@@ -60,6 +61,7 @@ struct Figure {
     time: f32,
     swung: f32,
     swings: u32,
+    close: f32,
     keys: Vec<[f32; rig::NUMBERS]>,
     on: [Option<ItemId>; SLOTS], // what is fitted to the gun
 }
@@ -87,13 +89,14 @@ impl Figure {
         let mut ch = Character::new();
         ch.motion.survival = true;
         ch.place(0.0, 0.0, PI);
-        Figure { ch: ch, blend: StanceBlend::new(), time: 0.0, swung: 10.0, swings: 0, keys: keys, on: [None; SLOTS] }
+        Figure { ch: ch, blend: StanceBlend::new(), time: 0.0, swung: 10.0, swings: 0, close: 0.0, keys: keys, on: [None; SLOTS] }
     }
 
     // One step as the game has it (survive_fight.rs, pose_hands).
     fn step(&mut self, w: u8, d: &Doing) -> (Mat4, Held) {
         self.time += DT;
         self.swung += DT;
+        self.close = survive_held::drawn_in(self.close, d.close, DT);
         let ahead = (-fang::math::sin(self.ch.yaw), -fang::math::cos(self.ch.yaw));
         self.ch.sneaking = d.sneak;
         self.ch.lie.down = d.lie;
@@ -121,6 +124,7 @@ impl Figure {
             phase: self.ch.stride().unwrap_or(0.0),
             time: self.time,
             on: self.on,
+            close: self.close,
         };
         let (h, mut stance) = survive_held::arms_now(&mut self.blend, h, d.aside, d.rise, DT, false);
         if !self.keys.is_empty() {
@@ -530,6 +534,27 @@ fn check(only: &str, keys: &Vec<[f32; rig::NUMBERS]>) -> u32 {
             }
         }
         bad += worst.line(&format!("{} held", NAMES[w as usize]), false);
+        // held in, beside the open door of a cupboard, and into that and out of it again
+        let mut worst = Worst::new();
+        for pace in 0..3u8 {
+            for sneak in 0..2 {
+                let mut f = Figure::new(keys.clone());
+                let mut d = STANDING;
+                d.pace = pace;
+                d.sneak = sneak == 1;
+                for _i in 0..60 {
+                    f.step(w, &d);
+                }
+                for i in 0..480 {
+                    d.close = i % 160 < 110;
+                    d.aside = 1.2 * fang::math::sin(i as f32 / 240.0 * PI);
+                    let (_, h) = f.step(w, &d);
+                    worst.take(&f, w, &d, h, &|| format!("{}{}, step {}, looking {} degrees aside", PACES[pace as usize], if d.sneak { " bent" } else { "" }, i, (d.aside * 57.29578).round() as i32));
+                }
+                worst.was = None;
+            }
+        }
+        bad += worst.line(&format!("{} held in", NAMES[w as usize]), false);
         if gun {
             // aimed: up and down, and to the side as far as the feet lag behind; and loaded
             let mut worst = Worst::new();
@@ -779,7 +804,7 @@ fn bolt_check(only: &str) -> u32 {
     survive_held::build_parts(&mut b, weapon::MOSIN, Vec3::ZERO, x, y, on, false, 100.0);
     let mut near = 1.0e9f32;
     for i in 0..101 {
-        let h = Holding { weapon: weapon::MOSIN, aim: x, raised: true, reload: -1.0, swung: 10.0, swings: 0, met: false, shot: weapon::def(weapon::MOSIN).cooldown as f32 * i as f32 / 100.0, upm: 1.0, speed: 0.0, sprint: false, crouch: 0.0, phase: 0.0, time: 0.0, on: on };
+        let h = Holding { weapon: weapon::MOSIN, aim: x, raised: true, reload: -1.0, swung: 10.0, swings: 0, met: false, shot: weapon::def(weapon::MOSIN).cooldown as f32 * i as f32 / 100.0, upm: 1.0, speed: 0.0, sprint: false, crouch: 0.0, phase: 0.0, time: 0.0, on: on, close: 0.0 };
         let hand = survive_held::hand_motion(h, x, y);
         for t in 0..b.triangle_count() {
             let p = [b.positions[b.indices[3 * t] as usize], b.positions[b.indices[3 * t + 1] as usize], b.positions[b.indices[3 * t + 2] as usize]];
@@ -859,6 +884,14 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
             let settle = 70 + if what == "hold" { (c as i32 % 2) * 17 } else { 0 };
             for _i in 0..settle {
                 last = Some(f.step(w, &d));
+            }
+            if what == "in" {
+                // drawn in beside the open door of a cupboard, and there bent
+                d.close = true;
+                d.sneak = c == 7;
+                for _i in 0..[0, 4, 8, 12, 16, 20, 40, 60][c] {
+                    last = Some(f.step(w, &d));
+                }
             }
             if what == "blow" || what == "blow2" || what == "met" {
                 if what == "blow2" {

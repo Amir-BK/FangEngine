@@ -83,7 +83,7 @@ a rise is a section of a tower, in the old 90s.
   across a shallow hall): it takes another place, and if there is none it is left out.
 - The camera: indoors the boom is 96 back, 16 right, 14 up from a pivot 44 above the feet (58 above the floor), eased in as the figure goes in.
   The right offset gives way where a wall or door post is in its way. It shortens 8 short of any wall, floor or ceiling, and the figure is not
-  drawn (no fade) when the camera is within 28 of the pivot. Furniture stops it as walls do, and so do the frames and sills that stand out of
+  drawn (no fade) when the camera is within 28 of the pivot. Furniture stops it as walls do (its tall doors that stand open too: `leaf.rs`), and so do the frames and sills that stand out of
   the outer walls. The point it looks from is kept that far off all of them too (`HouseWalk::stand_off`): a body stands nearer to a sill than
   the camera may. What is beside the figure all the same (a sill or a frame, when one leans on the wall) the camera goes past, if it does not touch it,
   but does not come to rest there (`housewalk::Way`); before, it stopped at the first step and showed nothing but the wall. Beside a house the right

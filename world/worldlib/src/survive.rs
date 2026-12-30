@@ -683,6 +683,8 @@ impl Survival {
         self.player.in_reach = on_foot || slow;
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
+        world.leaves.clear();
+        self.fight.near = false;
         if on_foot && !self.dead && !climbing {
             self.door_guide(world, ch, dt);
             self.slip_step(world, ch, dt);
@@ -693,6 +695,9 @@ impl Survival {
             self.hide_step(world, ch, pressed & KEY_B != 0, away, dt);
             self.hid = was_hidden || self.hide.is_some();
             self.window_step(world, ch, dt);
+            self.leaf_step(world, ch, dt);
+            self.player.x = ch.x;
+            self.player.y = ch.y;
             self.hid = self.hid || self.leap.is_some();
         }
         let pressed = self.lie_step(input, pressed, clicked, world, ch, busy, dt);

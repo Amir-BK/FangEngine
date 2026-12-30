@@ -1,7 +1,7 @@
 #!/bin/bash
 # A picture of how the player holds or swings something: eight moments, each from behind, a front quarter, the right and above (world/posecheck, software renderer, 3 s).
 # Usage (Git Bash, after tools/check-poses.sh or wsl.sh EXAMPLES=posecheck tools/build-rustc.sh): bash tools/pose-sheet.sh WEAPON [WHAT] [KEYS]
-#   WEAPON bat hatchet knife fists pistol shotgun rifle ak carbine revolver sawn_off crossbow machete fire_axe crowbar sledgehammer (posecheck's names)    WHAT blow blow2 met look hold aim load lie lieup crawl flat    writes build/poses/WEAPON-WHAT.png
+#   WEAPON bat hatchet knife fists pistol shotgun rifle ak carbine revolver sawn_off crossbow machete fire_axe crowbar sledgehammer (posecheck's names)    WHAT blow blow2 met look hold in aim load lie lieup crawl flat    writes build/poses/WEAPON-WHAT.png
 #   FANG_PARTS=WORD,WORD (in the environment): what is fitted to the gun (suppressor, red_dot, scope, foregrip, bipod, big_magazine ...)
 #   FANG_BODY=1 or 2 (likewise): on the man or the woman of planar.rs (NAME-bodyN.png)
 #   bash tools/pose-sheet.sh looks   the states of dress (posecheck's "sheet looks") into build/looks-sheet.png
