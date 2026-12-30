@@ -155,7 +155,11 @@ impl Pilot {
         if j.kind == Kind::Relieve {
             // to the side of it, and a siren there; without one he hovers low and leads them himself
             let c = place(&a.pads[j.to]);
-            let aside = [c[0] + 330.0, c[1] + 60.0, c[2]];
+            let (gx, gy) = ((c[0] + 330.0) * GU, (c[1] + 60.0) * GU);
+            let seed = world.seed;
+            // (over the ground there, which may be higher than the colony's)
+            let z = Ctx::new(&seed, &mut world.cache, (gx / 1000.0).floor() as i32, (gy / 1000.0).floor() as i32).ground(gx, gy) / GU;
+            let aside = [gx / GU, gy / GU, z.max(c[2])];
             let (k, over) = self.comes(world, f, aside, if a.sirens > 0 || !a.lures.is_empty() { 60.0 } else { 25.0 });
             return k | if over && a.lures.is_empty() && a.sirens > 0 { self.press(KEY_T) } else { 0 };
         }
