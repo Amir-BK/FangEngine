@@ -41,7 +41,7 @@ const HARDER: f64 = 1200.0; // and as much more after each so many seconds
 const KEEPS: f64 = 3.0; // tanks a colony has room for
 pub const WALLS_LAST: f64 = 480.0; // seconds under a full siege: time to come from the other end of the island
 pub const PRESSED: usize = 60; // so many at the walls are a full siege,
-pub const QUIET: usize = 8; // and so few none
+pub const QUIET: usize = 12; // and so few none
 pub const QUIET_FOR: f64 = 8.0; // seconds of that and it is over
 
 #[derive(Clone)]

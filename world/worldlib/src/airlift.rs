@@ -106,7 +106,7 @@ pub struct Airlift {
     pub speed: f64, // km/h
     pub pilot: Option<Pilot>, // he plays instead of whoever sits there
     runs: u32,
-    siege: Option<(usize, usize, f64)>, // the colony, its home in the swarm, and for how long it has been quiet
+    pub siege: Option<(usize, usize, f64, bool)>, // the colony, its home in the swarm, and for how long it has been quiet
     siege_in: f64,
     wreck: f64,
     pressed: u64,
@@ -918,12 +918,10 @@ impl Airlift {
             let wall = (0..i).filter(|k| self.halves[*k] > 0.0).count();
             // (who is far away cannot see whether they are gone)
             let c = self.colonies[i].at;
-            // (nor whether they are there: at the first sight of the place they have not come yet)
-            let met = met || swarm.count(c[0] * GU, c[1] * GU, self.halves[i] * 1.5 + 60.0 * GU) >= rules::QUIET;
-            let gone = met && apart(c, me) < SEES_WALLS && swarm.pressing(wall) < rules::QUIET;
-            // and only a lure that is there draws them off
-            let led = !self.lures.is_empty() || quiet > 0.0;
-            let quiet = if gone && led { quiet + dt } else { 0.0 };
+            // (nor whether they are there: at the first sight of the place they have not come up to the wall yet)
+            let pressing = swarm.pressing(wall);
+            let met = met || pressing >= rules::QUIET || (!self.lures.is_empty() && swarm.count(c[0] * GU, c[1] * GU, self.halves[i] * 1.5 + 60.0 * GU) >= rules::QUIET);
+            let quiet = if met && apart(c, me) < SEES_WALLS && pressing < rules::QUIET { quiet + dt } else { 0.0 };
             self.siege = Some((i, home, quiet, met));
             if quiet > rules::QUIET_FOR || self.colonies[i].lost {
                 swarm.homes[home].many = 0;

@@ -99,6 +99,7 @@ struct Who {
     px: f32, // the push of those about it
     py: f32,
     speed: f32,
+    astray: f32, // seconds that it still goes some other way, as it was stuck
     timer: f32,
     mode: u8,
 }
@@ -336,7 +337,7 @@ impl Swarm {
             let timer = draw(&mut rng) * 8.0;
             let phase = draw(&mut rng);
             self.seen.push(Seen { x: x, y: y, z: z as f64, yaw: yaw, pace: 0.0, phase: phase, look: own });
-            self.who.push(Who { home: h as u32, k: k, rng: rng, ax: x, ay: y, gx: x, gy: y, vx: 0.0, vy: 0.0, px: 0.0, py: 0.0, speed: 0.0, timer: timer, mode: if stands { STANDING } else { AMBLING } });
+            self.who.push(Who { home: h as u32, k: k, rng: rng, ax: x, ay: y, gx: x, gy: y, vx: 0.0, vy: 0.0, px: 0.0, py: 0.0, speed: 0.0, astray: 0.0, timer: timer, mode: if stands { STANDING } else { AMBLING } });
             self.taken[h][k as usize] = true;
             return;
         }
@@ -459,9 +460,10 @@ impl Swarm {
             AMBLING => AMBLE,
             _ => 0.0,
         };
+        w.astray -= dt;
         if d < 20.0 {
             w.speed = 0.0;
-        } else {
+        } else if w.astray <= 0.0 {
             w.vx = (dx / d) as f32;
             w.vy = (dy / d) as f32;
         }
@@ -507,8 +509,8 @@ impl Swarm {
                 to = (x, y + my);
                 z = self.ground(world, to.0, to.1);
             }
-            // and round a house, each to the side it takes; a colony's wall they stay at
-            if z.is_none() && w.speed > 0.0 && !in_wall(&self.walls, x + mx, y + my) {
+            // and round a house, each to the side it takes, and round a colony whose wall is in their way; those who want to go in stay at it
+            if z.is_none() && w.speed > 0.0 && !in_wall(&self.walls, w.gx, w.gy) {
                 let side = if s.look & 64 != 0 { 1.0 } else { -1.0 };
                 to = (x - my * side, y + mx * side);
                 z = self.ground(world, to.0, to.1);
@@ -519,6 +521,15 @@ impl Swarm {
                 s.y = to.1;
                 s.z = z as f64;
             }
+        }
+        // held up on the way to somewhere by a wall or in a corner: along it for a while, each to its own side, and to either when that is no way either
+        if went < 0.4 * (w.speed * dt) as f64 && w.mode != LEAVING && !in_wall(&self.walls, w.gx, w.gy) {
+            let me = &mut self.who[i];
+            let left = if w.astray > 0.0 { draw(&mut me.rng) < 0.5 } else { s.look & 64 != 0 };
+            let a = atan2(w.vy, w.vx) + (1.3 + 0.8 * draw(&mut me.rng)) * if left { 1.0 } else { -1.0 };
+            me.vx = cos(a);
+            me.vy = sin(a);
+            me.astray = 3.0 + 4.0 * draw(&mut me.rng);
         }
         // a wall that was put where it stands pushes it out
         for k in 0..self.walls.len() {

@@ -14,7 +14,8 @@ use crate::harness::{input, Check};
 const STEP: f32 = 1.0 / 30.0;
 
 fn start() -> Game {
-    let mut g = Game::with_options(6, true, true, true);
+    let mut g = Game::with_options(16, true, true, true); // (480 m: the dead only walk where there is ground, and a siren falls 330 m off)
+    g.world.radius = 15;
     g.world.set_detail(16);
     g.world.set_rich(true);
     g.enable_houses();
@@ -66,6 +67,11 @@ fn plays(g: &mut Game, most: f64, done: &dyn Fn(&Game) -> bool) -> f64 {
         if trace && n % 300 == 0 {
             let a = air(g);
             let (x, y, z) = g.flight.as_ref().map_or((0.0, 0.0, 0.0), |f| f.pos_game());
+            if let (Some(q), Some(w)) = (a.siege, g.swarm.as_ref()) {
+                let c = a.colonies[q.0].at;
+                let near = |r: f64| w.count(c[0] * GU, c[1] * GU, r * GU);
+                println!("      siege {:?} half {:.0}, pressing {}, within 100 m {} 200 m {} 400 m {}, sirens {}, howling {:?} radius {} loaded {}", q, a.halves[q.0] / GU, w.pressing((0..q.0).filter(|k| a.halves[*k] > 0.0).count()), near(100.0), near(200.0), near(400.0), a.sirens, a.lures.iter().map(|l| (l.x / GU - c[0]).hypot(l.y / GU - c[1]) as i32).collect::<Vec<i32>>(), g.world.radius, (0..81).filter(|n| g.world.has((c[0] * GU / 1000.0).floor() as i32 + n % 9 - 4, (c[1] * GU / 1000.0).floor() as i32 + n / 9 - 4)).count());
+            }
             println!("      {:4} s at {:.0} {:.0} {:.0} going {:.0} km/h, fuel {:.2}, here {:?}, job {:?}, hangs {}, done {}, spares {}, {} of the dead about \"{}\"", n / 30, x / GU, y / GU, z / GU, a.speed, a.fuel, a.here, a.job.map(|j| (j.kind as u8, j.to)), a.weight() > 0.0, a.done, a.spares, g.swarm.as_ref().map_or(0, |w| w.seen.len()), a.said);
         }
         n += 1;
@@ -162,6 +168,15 @@ pub fn run(c: &mut Check) {
     let t = plays(&mut g, 400.0, &|g| air(g).done > done || crashed(g) || air(g).job.is_none());
     println!("      relieved after {:.0} s, walls {:.2} to {:.2}, \"{}\"", t, walls, air(&g).colonies[who].walls, air(&g).said);
     c.line(air(&g).colonies[who].walls < walls, "its walls are worn");
+    if std::env::var("TRACE").is_ok() {
+        let at = air(&g).colonies[who].at;
+        for q in g.swarm.as_ref().map_or(Vec::new(), |w| w.seen.clone()).iter() {
+            let (x, y) = (q.x - at[0] * GU, q.y - at[1] * GU);
+            if x.hypot(y) < 100.0 * GU {
+                println!("      left at {:.0} {:.0} pace {:.0}", x, y, q.pace);
+            }
+        }
+    }
     c.line(air(&g).done > done && !air(&g).colonies[who].siege, "a siren draws the dead off, and the walls hold");
 
     // an empty tank: it comes down by itself, and softly enough; out of a hover, and out of full speed. Down in the wild it stays there, and the next helicopter flies

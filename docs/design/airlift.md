@@ -8,8 +8,9 @@ towns. A hook picks supplies up and sets them down, and sometimes a distraction 
 
 One flies the helicopter and never leaves it. Three things pull against each other:
 
-- **Fuel.** A full tank is some 18 km with nothing on the line and 12 to 16 with a crate, at the 40 m/s the helicopter keeps up without sinking; the colonies are 3 to 8 km apart, and no job needs more than
-  65 % of a tank. Colonies fill it from their own store, in 18 seconds; one runs dry in the air, and then comes down.
+- **Fuel.** A full tank is some 23 km with nothing on the line and 15 to 20 with a crate, at the 40 m/s the helicopter keeps up without sinking; the colonies are 3 to 8 km apart, and no job needs more than
+  56 % of a tank on the way with its crate. Colonies fill it from their own store, in 18 seconds. With an empty one the helicopter comes down gently, whatever one was doing; if there is no fuel to be had there it stays,
+  and the next one flies.
 - **Noise.** A helicopter is the loudest thing on the island. Where it hovers the dead come, and they stay under it. Setting a crate down slowly over a colony brings them to its walls.
 - **The swarm.** Hundreds in a village, thousands in a town. They hold what they stand on: a crate with a crowd round it cannot be hooked. They have to be drawn away first.
 
@@ -78,6 +79,8 @@ The mode and the swarm know of each other only this: `Swarm::new(seed, homes, wa
   stick is gentler then.
 - The helicopter feels 55 % of the crate's pull. With all of it there was hardly any lift left to fly with.
 - With the line out the camera looks down on the hook, but only while one is slow: on the way one has to see where one is going.
+- A siege is over once they have been at the wall and are not any more. At first a run counted as won before they had come. Those behind the wall have to go round it, which takes a siren or two (two to five minutes).
+- One run says little: the check plays another with `DICE=n`, and it was runs 1 to 5 that found a colony nobody could reach, a helicopter left standing in the wild for good, and sieges that did not end.
 - Trying it: `FANG_CMD="airlift auto"` with `FANG_SURVIVAL=1` (without it there is no island, and so no colonies); `airlift deliver`, `fetch` or `relieve` begins with such a job. The check: `PARTS=airlift bash tools/wsl.sh
   tools/check-survival.sh`.
 
