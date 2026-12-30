@@ -1428,6 +1428,52 @@ fn check_h10(r: &mut Report) {
     );
 }
 
+// h11: auto-hover gives back what it stopped: the lever is where it was before it, unless the height was changed in hover
+fn check_h11(r: &mut Report) {
+    let g = gnd();
+    let dt = 1.0 / 60.0;
+    let lever = |p: &Plane| -> f32 { p.heli.map_or(9.0, |h| h.lever) };
+    let mut said = String::new();
+    let mut ok = true;
+    // a climb, a sink, and a climb after which it is taken down some way in hover
+    for (key, taken) in [(1.0f32, false), (-1.0, false), (1.0, true)] {
+        let mut p = heli_ready(r, &g, 150.0);
+        let mut c = HeliControls::new();
+        let fly = |r: &mut Report, p: &mut Plane, c: &HeliControls, n: i32| {
+            for _ in 0..n {
+                hstep(r, p, dt, c, &g);
+            }
+        };
+        fly(r, &mut p, &c, 240);
+        c.collective = key;
+        // (from wherever the lever is, over its notch)
+        let mut n = 0;
+        while n < 240 && lever(&p) * key < 0.1 {
+            fly(r, &mut p, &c, 1);
+            n += 1;
+        }
+        c.collective = 0.0;
+        fly(r, &mut p, &c, 180);
+        let (was, before) = (lever(&p), p.vel.y);
+        c.auto_hover = true;
+        fly(r, &mut p, &c, 240);
+        let held = p.vel.y;
+        if taken {
+            c.collective = -1.0;
+            fly(r, &mut p, &c, 60);
+            c.collective = 0.0;
+            fly(r, &mut p, &c, 120);
+        }
+        c.auto_hover = false;
+        fly(r, &mut p, &c, 180);
+        let (now, after) = (lever(&p), p.vel.y);
+        ok = ok && before * key > 0.8 && held.abs() < 0.2 && !p.crashed();
+        ok = ok && if taken { now == 0.0 && after.abs() < 0.4 } else { now == was && (after - before).abs() < 0.8 };
+        said.push_str(&format!("{}{} m/s, in hover {}, then {}; ", if taken { "taken down in hover: " } else { "" }, fx(before, 2), fx(held, 2), fx(after, 2)));
+    }
+    r.check("h11", ok, "helicopter auto-hover switched off gives back the climb or sink before it, or holds a height chosen in it", &said);
+}
+
 // k: over the mountains: full power and the stick pulled back, with the assist and without
 fn check_k(r: &mut Report) {
     let g = gnd();
@@ -1542,6 +1588,7 @@ fn main() {
     check_h8(&mut r);
     check_h9(&mut r);
     check_h10(&mut r);
+    check_h11(&mut r);
     check_k(&mut r);
     if r.fails == 0 {
         println!("ALL PASS");

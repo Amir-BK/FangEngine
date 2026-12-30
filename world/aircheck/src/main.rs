@@ -321,7 +321,26 @@ fn check_helicopter(r: &mut Report) {
     }
     let hvel = (fl(&g).plane.vel.x * fl(&g).plane.vel.x + fl(&g).plane.vel.z * fl(&g).plane.vel.z).sqrt();
     r.check("heli", hvel < 0.35 && g.in_helicopter(), "auto-hover (B) arrests flight into hover", &format!("hvel {} m/s", fx(hvel, 2)));
-    for _i in 0..900 {
+    // B again switches it off: the stick tips it forward, it keeps its way when the stick is let go, which hover would stop, and it climbs
+    // on as before hover. Then on once more, for the landing.
+    let (on, still) = (fl(&g).plane.heli.map_or(false, |h| h.auto_hover), fl(&g).plane.vel.y);
+    g.update(&input(KEY_B));
+    for _i in 0..60 {
+        g.update(&input(KEY_UP));
+    }
+    for _i in 0..180 {
+        g.update(&input(0));
+    }
+    let off = fl(&g).plane.heli.map_or(false, |h| !h.auto_hover);
+    let v = fl(&g).plane.vel;
+    let way = (v.x * v.x + v.z * v.z).sqrt();
+    r.check("heli", on && off && way > 3.0, "B again switches auto-hover off, and it flies on by hand", &format!("on {}, off {}, {} m/s", on, off, fx(way, 2)));
+    r.check("heli", still.abs() < 0.3 && v.y > 1.0, "and climbs on as before hover", &format!("{} m/s in hover, then {}", fx(still, 2), fx(v.y, 2)));
+    g.update(&input(KEY_B));
+    for _i in 0..480 {
+        g.update(&input(0));
+    }
+    for _i in 0..1800 {
         g.update(&input(KEY_CTRL));
         if fl(&g).can_leave() {
             break;
