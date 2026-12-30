@@ -521,7 +521,7 @@ impl Survival {
     // The arms for what the figure is doing, and the weapon where the posed hand then is.
     fn pose_hands(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &Boom, w: u8, snap: bool) {
         let def = weapon::def(w);
-        let eye = ch.aloft(weapon::EYE_HEIGHT, lying::EYE_UP);
+        let eye = ch.aloft(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP);
         let (origin, dir) = shot_ray(world, s.aim, eye[0], eye[1], ch.z, eye[2], &mut self.scratch);
         // the arms point from about the shoulder at what the cross-hair is on (far enough for a wall at arm's length)
         let tx = s.aim.target[0] - origin[0];
@@ -605,7 +605,7 @@ impl Survival {
         let def = weapon::def(w);
         let (px, py) = (self.player.x, self.player.y);
         self.loud_shot(NOISE_SHOT * self.tuned(w).noise);
-        let eye = ch.aloft(weapon::EYE_HEIGHT, lying::EYE_UP);
+        let eye = ch.aloft(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP);
         let (origin, dir) = shot_ray(world, s.aim, eye[0], eye[1], ch.z, eye[2], &mut self.scratch);
         let muzzle = match self.fight.held {
             Some(h) => h.muzzle(),

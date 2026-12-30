@@ -632,6 +632,7 @@ impl Survival {
         self.events.clear();
         self.fight.sent.clear();
         self.bag.round = self.mode.round;
+        self.leaning.air = ch.airborne() || ch.vaulting();
         let input = &self.lean_keys(input, dt);
         let pressed = input.keys & !self.prev_keys;
         let clicked = input.buttons & !self.prev_buttons;
@@ -1365,7 +1366,7 @@ impl Survival {
 
     pub(crate) fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
         let Aim { eye, look, .. } = Aim::from_eye(cam);
-        let chest = ch.aloft(CHEST - 10.0 * (ch.crouch as f64), lying::CHEST_UP);
+        let chest = ch.aloft(ch.z + CHEST - 10.0 * (ch.crouch as f64), lying::CHEST_UP);
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
         let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
         let from = [eye[0] + look[0] * along, eye[1] + look[1] * along, eye[2] + look[2] * along];

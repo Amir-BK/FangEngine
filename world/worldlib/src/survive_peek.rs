@@ -14,19 +14,20 @@ pub struct Leaning {
     right: bool, // and E
     held: f64,   // seconds Q has been held
     taps: bool,  // it may still be a tap
+    pub(crate) air: bool, // in a jump or over something
 }
 
 impl Leaning {
     pub fn new() -> Leaning {
-        Leaning { prev: 0, left: false, right: false, held: 0.0, taps: false }
+        Leaning { prev: 0, left: false, right: false, held: 0.0, taps: false, air: false }
     }
 }
 
 impl Survival {
-    // On one's feet, with nothing else to do with the body?
+    // On one's feet, with nothing else to do with the body? (Not in the aeroplane, falling or under the canopy: there the keys are what they are elsewhere.)
     fn may_lean(&self) -> bool {
         let p = &self.player;
-        self.mode.leans && !self.dead && p.on_foot && !p.swimming && !p.climbing && !self.lying && !self.lie_between && !self.ui_open() && !self.building.on && self.hide.is_none() && self.leap.is_none()
+        self.mode.leans && !self.leaning.air && !self.diving && !self.dead && p.on_foot && !p.swimming && !p.climbing && !self.lying && !self.lie_between && !self.ui_open() && !self.building.on && self.hide.is_none() && self.leap.is_none()
     }
 
     // Does the player aim, over the shoulder or down the sights? Then E is no use key here (the screen does not offer it).

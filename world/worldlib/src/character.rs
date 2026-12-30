@@ -1684,7 +1684,7 @@ impl Boom {
 
     // Where the eye of somebody who looks down sights is, kept off walls as the boom's pivot is.
     pub fn eye(world: &World, ch: &Character) -> [f64; 3] {
-        let p = ch.aloft(EYE_UP - EYE_LOW * (ch.crouch as f64), lying::EYE_UP);
+        let p = ch.aloft(ch.z + EYE_UP - EYE_LOW * (ch.crouch as f64), lying::EYE_UP);
         if world.houses { world.stand_off(p, WALL_GAP + 0.1) } else { p }
     }
 

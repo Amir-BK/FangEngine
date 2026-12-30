@@ -90,9 +90,9 @@ In Battle Royale and Zombie Royale (`Mode::leans`; not in survival, Onslaught, A
 - **How far.** The feet stay; the eye, the camera's pivot, the chest that shots start from and the place that others see and shoot at all go 16 units (48 cm) aside, crouched too. They go equally far, so whoever can shoot from there can be shot there. A wall lets
   one lean only as far as there is room (9 units are kept free). The camera goes to the shoulder of that side while it lasts. The view does not roll.
 - **The keys do other things too.** Aiming, over the shoulder or down the sights, both only lean, and the screen offers nothing for E. Not aiming, E does what the screen offers and leans where it offers nothing; Q leans at once while it is held, and let go within 0.2 s it was the torch.
-- **Who leans walks.** Running, lying, swimming, climbing, building or with the bag open one does not.
+- **Who leans walks.** Running, jumping, lying, swimming, climbing, building or with the bag open one does not, nor on the way down from the aeroplane, where the keys are what they are elsewhere.
 - **Gamepad.** LB and RB lean while one aims, and A rests; through a scope they still magnify.
-- **Upright nothing changes**, to the bit. `survivalcheck peek` looks for corners in the world: the wall stops the shot of one who stands upright, leaning it goes past, on both sides, in the sights and over the shoulder. A picture: `tools/pose-sheet.sh ak lean`.
+- **Upright nothing changes**, to the bit. `survivalcheck peek` looks for corners in the world: the wall stops the shot of one who stands upright, leaning it goes past, on both sides, in the sights and over the shoulder, and a bot's round finds him only there. A picture: `tools/pose-sheet.sh ak lean`.
 - **Bots do not lean.**
 
 ## As built

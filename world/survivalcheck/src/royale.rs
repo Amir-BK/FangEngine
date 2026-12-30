@@ -32,7 +32,7 @@ fn start_seeing(seed: u32, view: i32) -> (Game, bool) {
     start_as(seed, view, ROYALE)
 }
 
-fn start_as(seed: u32, view: i32, mode: mode::Mode) -> (Game, bool) {
+pub(crate) fn start_as(seed: u32, view: i32, mode: mode::Mode) -> (Game, bool) {
     let mut g = Game::with_options(worldlib::royale::VIEW, true, true, true);
     g.world.set_detail(16);
     g.world.radius = view;

@@ -2,17 +2,21 @@
 // one takes over what is in it; each kind of weapon and what heals gets a key that is free; Q and E lean out, past a corner that stops the shot of
 // one who stands upright, no farther than a wall lets one, and Q tapped is the torch and E what is offered. In survival none of it.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_D, KEY_E, KEY_Q, KEY_THRUST, KEY_UP};
-use fang::math::{cos, sin, PI};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_D, KEY_E, KEY_FIRE, KEY_Q, KEY_THRUST, KEY_UP};
+use fang::math::{atan2, cos, sin, PI};
 use survival::bag::{self, Bag, Cell, Entry, Stack, BACK, HANDS, INSIDE};
 use survival::item::{self, ItemId};
-use survival::mode::{ARCADE, ROYALE};
+use survival::npc::{Level, Nature, Role};
+use survival::npcio::Controls;
+use survival::mode::{Mode, ARCADE, ROYALE};
 use survival::weapon;
 use worldlib::character::Boom;
 use worldlib::game::Game;
 use worldlib::obstacle::Obstacle;
 use worldlib::peek::OUT;
 use worldlib::survive::{Action, EventKind, CHEST};
+use worldlib::survive_loot::Container;
+use worldlib::survive_npcs::{Driver, Newcomer};
 
 use crate::harness::{frame, input, seen, survival, survival_mut, Check};
 use crate::sights::arm;
@@ -21,8 +25,10 @@ fn game(round: bool) -> Game {
     let mut g = Game::with_options(6, true, true, false);
     g.mode = if round { ROYALE } else { ARCADE };
     g.sights_on = true;
+    g.npcs_on = true;
     g.enable_survival();
     survival_mut(&mut g).director.on = false;
+    survival_mut(&mut g).npcs.comes.on = false;
     hold(&mut g, 3, 0, 0);
     survival_mut(&mut g).loot.ground.clear(); // (what one starts with near)
     g
@@ -79,7 +85,7 @@ fn one_pack(c: &mut Check) {
     let b = &survival(&g).bag;
     let all = b.count(item::MEDKIT) == 1 && b.count(item::AMMO_9) == 40 && b.count(item::BANDAGE) == 2;
     let left = &survival(&g).loot.ground;
-    c.line(worn(b) == Some(item::HIKING_PACK) && packs(b) == 1 && all && b.hand().is_none(), "a bigger one takes its place, and what was in the old one is in it");
+    c.line(worn(b) == Some(item::HIKING_PACK) && packs(b) == 1 && all && b.hot[..2] == [Some(item::MEDKIT), Some(item::BANDAGE)] && b.hand().is_none(), "a bigger one takes its place, what was in the old one is in it, and the bandages that came in it have a key");
     c.line(left.len() == 1 && left[0].stack.item == item::DAYPACK && left[0].cargo.is_empty(), "the old one lies on the ground, empty");
     let old = left[0].id;
     act(&mut g, Action::PickUp(old));
@@ -101,6 +107,24 @@ fn one_pack(c: &mut Check) {
     act(&mut g, Action::PickUp(hiking));
     let b = &survival(&g).bag;
     c.line(held && worn(b) == Some(item::HIKING_PACK) && packs(b) == 1 && b.hand().is_none(), "with the old one in the hands too");
+    // out of a cupboard, a box or a body: all of it, one of it, and dragged
+    let mut g = game(true);
+    let small = lay(&mut g, &full(item::DAYPACK, &[(item::AMMO_9, 40, 5, 4)]));
+    act(&mut g, Action::PickUp(small));
+    let box_of = |g: &mut Game, items: &[(ItemId, u16)]| survival_mut(g).loot.container = Some(Container { title: "a box", items: items.iter().map(|i| Stack { item: i.0, count: i.1 }).collect() });
+    let left_in = |g: &Game| survival(g).loot.container.as_ref().map_or(0, |b| b.items.iter().filter(|i| i.count > 0).count());
+    box_of(&mut g, &[(item::DAYPACK, 1), (item::DAYPACK, 1)]);
+    act(&mut g, Action::Take(0));
+    act(&mut g, Action::TakeFound { index: 0, to: Cell::on(HANDS), turned: false, count: 1 });
+    act(&mut g, Action::TakeFound { index: 0, to: Cell::new(INSIDE + BACK, 0, 0), turned: false, count: 1 });
+    act(&mut g, Action::TakeAll);
+    let same = packs(&survival(&g).bag) == 1 && left_in(&g) == 2;
+    box_of(&mut g, &[(item::HIKING_PACK, 1), (item::SHOTGUN, 1), (item::MEDKIT, 1)]);
+    act(&mut g, Action::TakeAll);
+    let b = &survival(&g).bag;
+    let all = worn(b) == Some(item::HIKING_PACK) && packs(b) == 1 && b.count(item::AMMO_9) == 40 && survival(&g).loot.ground.len() == 1;
+    c.line(same && all, "out of a box too: one as large stays in it however it is taken, a larger one changes with the old");
+    c.line(b.hot[..3] == [Some(item::SHOTGUN), Some(item::MEDKIT), None] || b.hot[..3] == [Some(item::MEDKIT), Some(item::SHOTGUN), None], "and a gun and a medkit out of it have their keys");
     // as full as they get: what has no room stays in the old one
     let mut b = Bag::new();
     b.round = true;
@@ -208,10 +232,44 @@ fn corners(g: &Game, side: f64) -> Vec<(f64, f64, f32)> {
     found
 }
 
+// One round of a bot at `from` (it looks back along `yaw`) at the point `to`, the player holding `keys`: what he loses.
+fn shot_at(g: &mut Game, from: [f64; 2], yaw: f32, keys: u64, to: [f64; 3]) -> f64 {
+    hold(g, 30, keys, 0);
+    let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Regular, band: 0, number: 0, at: [from[0], from[1], 0.0], indoors: false, yaw: yaw + PI, kit: false };
+    let s = g.survival.as_mut().unwrap();
+    let id = s.npc_spawn(&g.world, who);
+    let i = s.npcs.at(id).unwrap();
+    let n = &mut s.npcs.list[i];
+    n.driver = Driver::Outside;
+    n.controls = Controls::still();
+    n.controls.aim = true;
+    n.bag.add(item::AK, 1);
+    n.hands.weapon = weapon::AK;
+    n.hands.loaded[weapon::AK as usize] = 5;
+    let mut lost = 0.0;
+    for k in 0..60 {
+        let s = survival_mut(g);
+        s.needs.health = 100.0;
+        if let Some(i) = s.npcs.at(id) {
+            let n = &mut s.npcs.list[i];
+            let c = n.chest();
+            let (dx, dy) = (to[0] - c[0], to[1] - c[1]);
+            n.look = atan2(-(dx as f32), -(dy as f32));
+            n.pitch = atan2((to[2] - c[2]) as f32, (dx * dx + dy * dy).sqrt() as f32);
+            n.controls.fire = k >= 40 && k < 42;
+        }
+        hold(g, 1, keys, 0);
+        lost += 100.0 - survival(g).needs.health;
+    }
+    survival_mut(g).npcs.list.clear();
+    survival_mut(g).needs = survival::needs::Needs::new();
+    if lost > 1.0 { lost } else { 0.0 }
+}
+
 fn past_corners(c: &mut Check, key: u64, side: f64, word: &str) {
     let mut g = game(true);
     let places = corners(&g, side);
-    let (mut tried, mut held, mut sighted, mut shoulder, mut seen_there) = (0, 0, 0, 0, 0);
+    let (mut tried, mut held, mut sighted, mut shoulder, mut seen_there, mut harmed, mut after) = (0, 0, 0, 0, 0, 0, 0);
     let mut farthest: f64 = 0.0;
     for k in 0..places.len().min(6) {
         let (x, y, yaw) = places[k * places.len() / places.len().min(6)];
@@ -240,6 +298,18 @@ fn past_corners(c: &mut Check, key: u64, side: f64, word: &str) {
         let mut near: Vec<Obstacle> = Vec::new();
         let z = g.ch.z + CHEST;
         seen_there += (g.world.sight_blocked([x + a[0] + fx, y + a[1] + fy, z], [x + a[0], y + a[1], z], &mut near).is_none() && g.world.sight_blocked([x + fx, y + fy, z], [x, y, z], &mut near).is_some()) as i32;
+        // a bot out there shoots at him: at where he stands upright, and at where he is leaning
+        // (out in the open past the corner: straight ahead is the house)
+        let far = [x + a[0] + fx * 0.75, y + a[1] + fy * 0.75];
+        let safe = shot_at(&mut g, far, yaw, 0, [x, y, z]);
+        let hit = shot_at(&mut g, far, yaw, key, [x + a[0], y + a[1], z]);
+        harmed += (safe == 0.0 && hit > 0.0) as i32;
+        // leaning first, and then a tap down the sights
+        stand(&mut g, x, y, yaw);
+        hold(&mut g, 30, key, 0);
+        hold(&mut g, 4, key, BUTTON_RIGHT);
+        hold(&mut g, 40, key, 0);
+        after += (survival(&g).sights.up && shoots(&mut g, key, 0) > 200.0) as i32;
         // over the shoulder
         stand(&mut g, x, y, yaw);
         hold(&mut g, 40, key, BUTTON_RIGHT);
@@ -250,6 +320,8 @@ fn past_corners(c: &mut Check, key: u64, side: f64, word: &str) {
     c.line(tried >= 3 && held == tried, &format!("{}: at {} corners the wall stops the shot of one who stands upright ({})", word, tried, held));
     c.line(tried >= 3 && sighted == tried && shoulder == tried, &format!("{}: leaning, it goes past the corner, down the sights ({}) and over the shoulder ({})", word, sighted, shoulder));
     c.line(tried >= 3 && seen_there == tried, &format!("{}: and there he can be seen and hit, where upright he could not ({})", word, seen_there));
+    c.line(tried >= 3 && harmed == tried, &format!("{}: a bot's round finds him there, and the wall stops it when he stands upright ({})", word, harmed));
+    c.line(tried >= 3 && after == tried, &format!("{}: leaning first and then down the sights it goes past too ({})", word, after));
     c.line(farthest < 0.5, &format!("{}: he leans all the way out, and upright he is again when the key is let go", word));
 }
 
@@ -333,8 +405,54 @@ fn leaning(c: &mut Check) {
     c.line(survival(&g).torch != was && out(&g) == 0.0, "in survival Q is the torch at once, and nobody leans");
 }
 
+// Out of the aeroplane, falling and under the canopy: the keys lean nowhere, and Q is the torch at once as elsewhere.
+fn in_the_air(c: &mut Check) {
+    let mut plain = ROYALE;
+    plain.leans = false;
+    let (_, was) = drop_in(plain);
+    let (mut g, is) = drop_in(ROYALE);
+    c.line(is.0 > 300 && is.1 == 0 && is == was, "in the aeroplane and in the air nobody leans, and Q is what it is in a round without leaning");
+    let mut i = input(0, 0);
+    i.dt = 1.0 / 30.0;
+    for _n in 0..90 {
+        frame(&mut g, &i);
+    }
+    i.keys = KEY_Q;
+    for _n in 0..30 {
+        frame(&mut g, &i);
+    }
+    c.line(g.ch.peek.out < -0.9, "and once down he leans");
+}
+
+// One drop: steps in the air, of them leaning, and how often the torch went on or off.
+fn drop_in(mode: Mode) -> (Game, (u32, u32, u32)) {
+    let (mut g, _) = crate::royale::start_as(7, 4, mode);
+    survival_mut(&mut g).npcs.ghost = true;
+    let (mut steps, mut aloft, mut leant, mut torch, mut fell) = (0u32, 0u32, 0u32, 0u32, false);
+    while steps < 6000 {
+        steps += 1;
+        let before = survival(&g).torch;
+        // (Space jumps once the coast is passed; Q and E in turn, half a second each)
+        let key = if steps % 60 < 30 { KEY_Q } else { KEY_E };
+        let jump = if g.carried().is_some() && steps % 2 == 0 { KEY_FIRE } else { 0 };
+        let mut i = input(key | jump, 0);
+        i.dt = 1.0 / 30.0;
+        frame(&mut g, &i);
+        let air = g.dive.is_some();
+        fell = fell || air;
+        if fell && !air {
+            break;
+        }
+        aloft += air as u32;
+        leant += (g.ch.peek.out != 0.0) as u32;
+        torch += (survival(&g).torch != before) as u32;
+    }
+    (g, (aloft, leant, torch))
+}
+
 pub fn run(c: &mut Check) {
     one_pack(c);
     keys(c);
     leaning(c);
+    in_the_air(c);
 }

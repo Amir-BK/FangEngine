@@ -74,10 +74,10 @@ impl Character {
         free as f32
     }
 
-    // Where a point `standing` above the feet, `lying` when flat, is with the lean.
-    pub fn aloft(&self, standing: f64, lying: f64) -> [f64; 3] {
+    // Where a point at the height `z` (`lying` above the feet when flat) over the feet is with the lean.
+    pub fn aloft(&self, z: f64, lying: f64) -> [f64; 3] {
         let a = self.peek.aside();
-        [self.x + a[0], self.y + a[1], self.lowered(self.z + standing, lying)]
+        [self.x + a[0], self.y + a[1], self.lowered(z, lying)]
     }
 
     // The hips go a little to the side and the spine bends over them; the head stays more upright. (The legs then reach for the feet: motion.rs.)
