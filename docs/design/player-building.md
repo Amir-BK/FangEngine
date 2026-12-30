@@ -421,5 +421,6 @@ One can climb through the window of a house one has built, out and in (Yoav, 202
 - **The jump key** (Space) at a window wall that has no boards and no plate, from either side. E never climbs, at any window, also in town houses, where it did when held: E nails the boards up, and one key for both is easy to mix up (Yoav, 2026-12-30). On a gamepad the right stick, pressed, is the jump key. The screen says "Space climb out of the window" or "Space climb in at the window". It takes a second, and is quiet: there is no glass.
 - **Boards shut it,** from the first one on.
 - **From above:** more than 2 m down costs health, as out of a town house, never the last of it. From the ground one gets in on the ground floor only.
-- **Not in it:** the windows of town houses are still only for going out. Zombies do not climb in at built windows.
+- **Town houses the same,** in as well as out (Yoav, 2026-12-30; `window_in`, by the rules the dead go by in `survive_sill.rs`): the ground floor only, not a police station's, not with boards on it, and not where furniture stands right behind the window, which is so at about one in three. The glass is heard 19 m off, and by the player: with the jump key that sound used to be lost.
+- **Not in it:** zombies do not climb in at built windows.
 - **Walls hold against a jump.** Who jumped under a roof or floor of their own came out through any wall of the house: at the top of the jump the head was over the wall's upper edge, and that counted as over the wall. Where something lies overhead the wall now stands up to it.

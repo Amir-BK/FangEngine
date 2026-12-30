@@ -466,7 +466,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 **What the player can do about it**
 
 - **Doors:** B bars a shut one from the inside in 2 s (9 points more than its 6) and nails it up again three times (4 points each). The screen tells which door is being beaten and how long it holds. The door E and B are about has four white corners round it, and the words say on which side it is; of two in reach the one being beaten comes first, unless one looks straight at the other.
-- **Windows** (`survive_window.rs`): the jump key goes out through one. More than 2 m down costs health, never the last of it; the glass is heard 19 m off. Not on the ground floor of a police station. A window wall of one's own is climbed through both ways ([player-building.md](player-building.md)).
+- **Windows** (`survive_window.rs`): the jump key goes out through one, and in from the street on the ground floor where nothing stands behind it. More than 2 m down costs health, never the last of it; the glass is heard 19 m off. Neither way on the ground floor of a police station. A window wall of one's own is climbed through both ways ([player-building.md](player-building.md)).
 - **Wardrobes** (`survive_hide.rs`): B hides in one. Hunters lose the trail unless they saw it; after 45 s one that stands close smells the player.
 - **V** shoves: the nearest falls, the others reel. It costs stamina.
 - **Fire bottles** (`survive_fire.rs`): a fire of 14 s, and whoever is touched by it burns on for 5 s.

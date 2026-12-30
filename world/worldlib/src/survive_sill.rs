@@ -20,7 +20,7 @@ use crate::world::World;
 pub const TAKES: f64 = 8.0; // seconds from the ground on one side to the floor on the other, whoever climbs
 const UP: f64 = 0.55; // the share of it in which it pulls itself up to the sill,
 const OVER: f64 = 0.8; // and at which it is over it
-const REACH_UP: f64 = 78.0; // a sill this high over its feet is the highest one gets hold of
+pub(crate) const REACH_UP: f64 = 78.0; // a sill this high over its feet is the highest one gets hold of
 const WIDE: f64 = 24.0; // the least a window has to be,
 const HIGH: f64 = 18.0; // each way
 const LANDS: [f64; 3] = [2.0, 10.0, 20.0]; // clear of the wall, the first that is free
@@ -99,7 +99,7 @@ impl Zombie {
 }
 
 // Is it a window that one of them could get through at all? (Before those on a police station's ground floor there are bars.)
-fn fits(h: &HouseWalk, c: &Cut) -> bool {
+pub(crate) fn fits(h: &HouseWalk, c: &Cut) -> bool {
     !c.door && c.side >= 0 && c.floor == 0 && h.spec.civic != civic::POLICE && c.hi - c.lo >= WIDE && c.z1 - c.z0 >= HIGH
 }
 

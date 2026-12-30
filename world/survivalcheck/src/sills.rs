@@ -1,15 +1,18 @@
 // The windows of a house of one's own (worldlib's survive_window.rs): in and out of them with the jump key and not with E, not through boards,
-// at a price from upstairs; and that a jump under a roof of one's own (blocks.rs) carries nobody through a wall.
+// at a price from upstairs; in at those of town houses from the street; and that a jump under a roof of one's own (blocks.rs) carries nobody through a wall.
 
 use fang::host::{KEY_E, KEY_FIRE, KEY_THRUST, KEY_UP};
 use fang::math::{cos, sin};
 use survival::building::SIDE;
 use survival::framing::{DECK, FLOOR, HIGH, HUNG, WALL, WINDOW};
 use survival::needs::Needs;
+use survival::structure::{MAX_PARTS, PLANKS};
 use worldlib::game::Game;
+use worldlib::survive::EventKind;
+use worldlib::survive_fortify::Fort;
 
 use crate::cabin::{calm, door, field, hut, piece, put, start};
-use crate::harness::{frame, input, survival, survival_mut, Check};
+use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
 
 // A lid of nine floors on the hut about (x, y); how high one stands on it.
 fn lid(g: &mut Game, x: f64, y: f64) -> f64 {
@@ -115,6 +118,95 @@ fn upstairs(c: &mut Check, x: f64, y: f64) {
     c.line((to - floor).abs() < 2.0, "from the ground one gets in on the ground floor");
 }
 
+// In at the windows of the town by the start, from the street: one lands on the floor of the house, unhurt, and is heard. Not with E, not
+// through boards, not upstairs and not through bars.
+fn town(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = false;
+    g.world.set_rich(true);
+    calm(&mut g, 0, 0, 0.0, 240);
+    let mut list = Vec::new();
+    for slot in g.world.slots.iter() {
+        for h in slot.open.iter() {
+            for q in h.cuts.iter() {
+                if q.door || q.side < 0 || list.len() >= 160 {
+                    continue;
+                }
+                let out = if q.side == 0 || q.side == 2 { -1.0 } else { 1.0 };
+                let face = if out < 0.0 { q.t0 } else { q.t1 };
+                let u = (q.lo + q.hi) * 0.5;
+                let at = |v: f64| if q.along_i { worldlib::housewalk::to_world(&h.spec, u, v) } else { worldlib::housewalk::to_world(&h.spec, v, u) };
+                list.push((at(face + out * 22.0), at(face - out * 22.0), h.spec, *q, h.floor_z(0), h.spec.civic == worldgen::civic::POLICE));
+            }
+        }
+    }
+    let (mut below, mut asked, mut tapped, mut came, mut heard, mut lost) = (0, 0, 0, 0, 0, 0.0f64);
+    let (mut wrong, mut others, mut boarded, mut shut) = (0, 0, 0, 0);
+    let mut one = None;
+    for (from, to, spec, cut, floor, police) in list.iter() {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        g.world.doors.forts.clear();
+        survival_mut(&mut g).foes.list.clear();
+        put(&mut g, from.0, from.1, dx, dy);
+        g.ch.z = g.world.footing(from.0, from.1);
+        calm(&mut g, 0, 0, 0.0, 3);
+        if survival(&g).player.indoors {
+            continue;
+        }
+        let ground = cut.floor == 0 && !police;
+        below += ground as i32;
+        let l = match survival(&g).leap_at {
+            Some(l) => l,
+            None => continue,
+        };
+        if !ground {
+            // (of an upper window it may be the one under it)
+            others += 1;
+            wrong += (*police || (l.to[2] - floor).abs() > 2.0) as i32;
+            continue;
+        }
+        wrong += !l.into as i32;
+        asked += 1;
+        go(&mut g, KEY_E, 40);
+        tapped += survival(&g).player.indoors as i32;
+        put(&mut g, from.0, from.1, dx, dy);
+        g.ch.z = g.world.footing(from.0, from.1);
+        calm(&mut g, 0, 0, 0.0, 3);
+        survival_mut(&mut g).needs = Needs::new();
+        frame(&mut g, &input(KEY_FIRE, 0));
+        heard += survival(&g).events.iter().any(|e| e.kind == EventKind::Smash) as i32;
+        for _n in 0..90 {
+            survival_mut(&mut g).foes.list.clear();
+            frame(&mut g, &input(0, 0));
+        }
+        lost = lost.max(100.0 - survival(&g).needs.health);
+        let good = survival(&g).player.indoors && (g.ch.z - floor).abs() < 3.0;
+        came += good as i32;
+        if good && one.is_none() {
+            one = Some((*from, dx, dy));
+        }
+        // and with a board over it
+        put(&mut g, from.0, from.1, dx, dy);
+        g.ch.z = g.world.footing(from.0, from.1);
+        calm(&mut g, 0, 0, 0.0, 2);
+        let mid = (((from.0 + to.0) * 0.5), ((from.1 + to.1) * 0.5));
+        g.world.add_fort(Fort { id: 0, lot_x: spec.lcx, lot_y: spec.lcy, kind: PLANKS, cut: *cut, low: false, stage: 1, hp: 4.0, whole: 4.0, planned: false, filled: [0; MAX_PARTS], progress: 0.0, on: false, x: mid.0, y: mid.1, z: cut.z0 });
+        if g.world.boarded(spec, cut) {
+            boarded += 1;
+            calm(&mut g, 0, 0, 0.0, 2);
+            shut += survival(&g).leap_at.is_none() as i32;
+        }
+    }
+    if let Some((p, dx, dy)) = one {
+        println!("      the first of them: stand at {:.0} {:.0}, looking along {:.0} {:.0}", p.0, p.1, dx, dy);
+    }
+    println!("      {} windows, {} of them on the ground floor, {} to get in at; before {} others the one under them", list.len(), below, asked, others);
+    c.line(asked * 2 >= below && asked >= 20 && wrong == 0, &format!("in at most windows of the ground floor, and at no others ({} wrong)", wrong));
+    c.line(came == asked && lost < 0.5 && heard == asked, &format!("the jump key takes one in, onto the floor: {} of {}, {:.1} health, heard {} times", came, asked, lost, heard));
+    c.line(tapped == 0, &format!("and E, held, never ({} times)", tapped));
+    c.line(boarded == asked && shut == boarded, &format!("boards shut it: {} of {}", shut, boarded));
+}
+
 // Jumps from everywhere in a roofed hut whose window is boarded up, every way, walking and running.
 fn jumps(c: &mut Check, x: f64, y: f64) {
     let mut g = start();
@@ -154,4 +246,5 @@ pub fn run(c: &mut Check) {
     climbs(c, x, y);
     upstairs(c, x, y);
     jumps(c, x, y);
+    town(c);
 }

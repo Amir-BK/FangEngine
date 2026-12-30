@@ -1,4 +1,4 @@
-// survive_window - the jump key at a window: out through it (E is for boards and all else there). The way out of a house whose doors are lost: whoever is inside has to go round by a
+// survive_window - the jump key at a window: out through it, or in (E is for boards and all else there). The way out of a house whose doors are lost: whoever is inside has to go round by a
 // door. From upstairs it costs health, and the glass is heard down the street. Nobody gets through the bars before the windows of a
 // police station's ground floor. A window wall the player built (survive_raise.rs) is climbed through both ways, while nothing is nailed on
 // it: it has no glass, so that is quiet. Ours, not ZombieGame's.
@@ -14,6 +14,7 @@ use crate::doorways::AHEAD;
 use crate::housewalk;
 use crate::survive::{EventKind, Survival};
 use crate::shelves::score_of;
+use crate::survive_sill::{fits, REACH_UP};
 use crate::world::World;
 
 const REACH: f64 = 62.0; // game units from the pane
@@ -33,6 +34,9 @@ const OWN_LANDS: [f64; 4] = [26.0, 34.0, 44.0, 56.0];
 const OWN_HIGH: f64 = 72.0; // the sill is no higher than this over the feet
 const OWN_IN: f64 = 1.0; // seconds, when one has to climb up to it
 const OWN_HEARD: f64 = 220.0; // as over a fence
+// In at a window of any other house.
+const IN_LANDS: [f64; 3] = [16.0, 24.0, 34.0]; // behind the wall
+const OVER_SILL: f64 = 14.0; // so far over the sill nothing may be in the way: a chest of drawers one goes over, a wardrobe not
 const OVER: f64 = 8.0; // so far under the sill are the feet as one goes over it, legs drawn up
 
 // A window one stands at, and where one comes down.
@@ -41,7 +45,8 @@ pub struct Leap {
     pub from: [f64; 3],
     pub to: [f64; 3],
     pub t: f64, // seconds of the jump
-    pub sill: Option<[f64; 3]>, // of a window wall the player built: the middle of its sill
+    pub sill: Option<[f64; 3]>, // the middle of its sill, where one climbs up to it or the player built it
+    pub glass: bool, // it is heard down the street
     pub into: bool, // from the open into a house
 }
 
@@ -117,10 +122,79 @@ impl Survival {
                     if s < near {
                         near = s;
                         let into = !self.player.indoors && world.indoors(x, y, z + 30.0);
-                        best = Some(Leap { from: [px, py, pz], to: [x, y, z], t: 0.0, sill: Some([b.x, b.y, sill]), into: into });
+                        best = Some(Leap { from: [px, py, pz], to: [x, y, z], t: 0.0, sill: Some([b.x, b.y, sill]), glass: false, into: into });
                     }
                 }
                 break;
+            }
+        }
+        best
+    }
+
+    // The window on the ground floor before the player who stands outside: the same that the dead get in by (survive_sill.rs).
+    fn window_in(&mut self, world: &World) -> Option<Leap> {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        if self.player.swimming {
+            return None;
+        }
+        let ccx = (px / 1000.0).floor() as i32;
+        let ccy = (py / 1000.0).floor() as i32;
+        let mut near = 1.0e12;
+        let mut best = None;
+        for k in 0..9 {
+            let slot = match world.get(ccx + k % 3 - 1, ccy + k / 3 - 1) {
+                Some(i) => i,
+                None => continue,
+            };
+            for h in world.slots[slot].open.iter() {
+                if (h.cx - px).abs() > h.reach + OWN_REACH || (h.cy - py).abs() > h.reach + OWN_REACH {
+                    continue;
+                }
+                let (a, f) = housewalk::to_local(&h.spec, px, py);
+                let floor = h.floor_z(0);
+                for c in h.cuts.iter() {
+                    if !fits(h, c) || c.z0 - pz > REACH_UP || pz > c.z0 {
+                        continue;
+                    }
+                    let (u, v) = if c.along_i { (a, f) } else { (f, a) };
+                    let forth = if c.side == 0 || c.side == 2 { 1.0 } else { -1.0 };
+                    let (face, back) = if forth > 0.0 { (c.t0, c.t1) } else { (c.t1, c.t0) };
+                    let d = (face - v) * forth;
+                    if u < c.lo - SIDE || u > c.hi + SIDE || d < 0.0 || d > OWN_REACH || world.boarded(&h.spec, c) {
+                        continue;
+                    }
+                    let at = |u: f64, v: f64| if c.along_i { housewalk::to_world(&h.spec, u, v) } else { housewalk::to_world(&h.spec, v, u) };
+                    let glass = at(u.max(c.lo).min(c.hi), face);
+                    let (gx, gy) = (glass.0 - px, glass.1 - py);
+                    if -((sin(self.gaze) as f64) * gx + (cos(self.gaze) as f64) * gy) < AHEAD * (gx * gx + gy * gy).sqrt() {
+                        continue;
+                    }
+                    let half = BODY.min((c.hi - c.lo) * 0.5);
+                    let mid = u.max(c.lo + half).min(c.hi - half);
+                    let lip = at(mid, face);
+                    let eye = c.z0 + OVER_SILL;
+                    for n in 0..IN_LANDS.len() {
+                        let (x, y) = at(mid, back + forth * IN_LANDS[n]);
+                        let (mut cx, mut cy) = (x, y);
+                        let stands = world.house_surface(x, y, floor).map_or(false, |z| (z - floor).abs() < 2.0);
+                        if !stands || !world.indoors(x, y, floor + 30.0) || world.collide_circle(&mut cx, &mut cy, BODY, floor, &mut self.scratch) {
+                            continue;
+                        }
+                        // (to the glass from where one stands, and on from there)
+                        if world.sight_blocked([px, py, eye], [lip.0, lip.1, eye], &mut self.scratch).is_some() || world.sight_blocked([lip.0, lip.1, eye], [x, y, eye], &mut self.scratch).is_some() {
+                            continue;
+                        }
+                        let (wx, wy) = (x - px, y - py);
+                        let far = (wx * wx + wy * wy).sqrt().max(1.0);
+                        if let Some(s) = score_of(d, self.facing(wx, wy, far)) {
+                            if s < near {
+                                near = s;
+                                best = Some(Leap { from: [px, py, pz], to: [x, y, floor], t: 0.0, sill: Some([lip.0, lip.1, c.z0]), glass: true, into: true });
+                            }
+                        }
+                        break;
+                    }
+                }
             }
         }
         best
@@ -133,7 +207,7 @@ impl Survival {
             return Some(l);
         }
         if !self.player.indoors {
-            return None;
+            return self.window_in(world);
         }
         let ccx = (px / 1000.0).floor() as i32;
         let ccy = (py / 1000.0).floor() as i32;
@@ -191,7 +265,7 @@ impl Survival {
                             if let Some(s) = score_of(d, self.facing(wx, wy, far)) {
                                 if s < near {
                                     near = s;
-                                    best = Some(Leap { from: [px, py, pz], to: [x, y, z], t: 0.0, sill: None, into: false });
+                                    best = Some(Leap { from: [px, py, pz], to: [x, y, z], t: 0.0, sill: None, glass: true, into: false });
                                 }
                             }
                             break;
@@ -209,18 +283,21 @@ impl Survival {
         self.sneaking = false;
         self.sights.up = false;
         ch.begin_window_vault(l.from, l.to, l.sill);
-        if l.sill.is_some() {
+        if !l.glass {
             self.foes.noise(l.from[0], l.from[1], l.from[2], OWN_HEARD);
             return;
         }
         self.foes.noise(l.from[0], l.from[1], l.from[2], HEARD);
-        self.event(EventKind::Smash, l.from[0], l.from[1], l.from[2], breaking::PLANKS as f64);
     }
 
     // Before the zombies think: the window ahead, for the prompt and the jump key (game.rs), and the jump and the landing.
     pub fn window_step(&mut self, world: &World, ch: &mut Character, dt: f64) {
         self.leap_at = None;
         if let Some(mut l) = self.leap {
+            if l.glass && l.t == 0.0 {
+                // (here and not where it begins: a step first forgets the events there were)
+                self.event(EventKind::Smash, l.from[0], l.from[1], l.from[2], breaking::PLANKS as f64);
+            }
             l.t += dt;
             let p = (l.t / l.takes()).min(1.0);
             ch.x = l.from[0] + (l.to[0] - l.from[0]) * p;

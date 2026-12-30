@@ -622,6 +622,7 @@ fn leaping(c: &mut Check) {
     let mut out = 0;
     let mut upstairs = 0;
     let mut wrong = 0;
+    let mut smashed = 0;
     for n in 0..places.len() {
         let (x, y, z, dx, dy, floor) = places[n];
         survival_mut(&mut g).needs = needs::Needs::new();
@@ -650,6 +651,7 @@ fn leaping(c: &mut Check) {
         stayed += (survival(&g).leap.is_none() && survival(&g).player.indoors) as i32;
         took += survival(&g).loot.ground.is_empty() as i32;
         frame(&mut g, &input(KEY_FIRE, 0));
+        smashed += survival(&g).events.iter().any(|e| e.kind == EventKind::Smash) as i32;
         for _k in 0..50 {
             survival_mut(&mut g).foes.list.clear();
             frame(&mut g, &input(0, 0));
@@ -670,6 +672,7 @@ fn leaping(c: &mut Check) {
     println!("      {} windows, {} to get out of, {} of them upstairs; {} times out, {} times the wrong price", places.len(), asked, upstairs, out, wrong);
     c.line(asked > 10 && upstairs > 3 && out == asked && wrong == 0, "out of a window and onto the ground, at a price from upstairs");
     println!("      E there: stayed in {} times, took what lay there {} times", stayed, took);
+    c.line(smashed == asked, &format!("the glass is heard each time ({} of {})", smashed, asked));
     c.line(stayed == asked && took * 10 >= asked * 9, "only with the jump key; E takes what lies there, and held it leads nowhere");
 }
 
