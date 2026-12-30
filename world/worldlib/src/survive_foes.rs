@@ -3930,9 +3930,15 @@ impl Survival {
                 if z.after == 0 {
                     self.foes.bite_wait = foe::BITE_GAP;
                     self.hurt_player(def.damage, z.x, z.y, z.z, bleed);
+                    if z.burn > 0.0 {
+                        self.ignite_player(3.0);
+                    }
                     self.royale_bitten();
                 } else if let Some(k) = self.npcs.at(z.after) {
                     self.npcs.list[k].hands.bite_wait = foe::BITE_GAP;
+                    if z.burn > 0.0 {
+                        self.npcs.list[k].burn = self.npcs.list[k].burn.max(3.0);
+                    }
                     self.npc_wounded(z.after, def.damage, bleed, 0, [z.x, z.y, z.z]);
                 }
             } else if z.act_t >= def.attack.lunge_time || z.moved >= def.attack.lunge_distance - 1.0e-6 {
@@ -4283,6 +4289,9 @@ impl Survival {
                     self.foes.bite_wait = foe::BITE_GAP;
                     let bleed = (self.foes.rng.next_f32() as f64) < def.bleed;
                     self.hurt_player(def.damage, z.x, z.y, z.z, bleed);
+                    if z.burn > 0.0 {
+                        self.ignite_player(3.0);
+                    }
                     self.royale_bitten();
                 }
             }

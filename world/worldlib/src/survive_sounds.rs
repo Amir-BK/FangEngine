@@ -29,7 +29,7 @@ use crate::ladders::RUNG;
 use crate::mob::Mob;
 use crate::obstacle::Obstacle;
 use crate::sounding::{ground, Emitter};
-use crate::survive::{Event, EventKind, Survival, CHEST};
+use crate::survive::{Blow, Event, EventKind, Survival, CHEST};
 use crate::survive_blaze::What;
 use crate::survive_fight::Sent;
 use crate::survive_foes::{Foes, Zombie};
@@ -776,14 +776,29 @@ impl Once {
                 };
                 self.ring(game, "blow", preset, chest, if driving { 8.0 } else { 4.0 }, 1.0);
             }
-            // hunger, thirst and bleeding hurt a little in every step: only a blow is heard
+            // hunger, thirst and bleeding hurt a little in every step: only a blow or fire is heard
             EventKind::Hurt if e.x != s.player.x || e.y != s.player.y => {
                 let me = (s.player.x, s.player.y, s.player.z + CHEST);
-                // (no zombie there: somebody's round, or his blow)
-                let person = s.npcs.on && !s.foes.list.iter().any(|z| z.alive() && flat(z.x, z.y, e.x, e.y) < 40.0);
-                self.ring(game, "blow", if person { "hit_bullet" } else { "bitten" }, me, 5.0, 1.0);
-                if !s.dead {
-                    self.ring(game, "voice", "player_hurt", me, 5.0, 1.0);
+                let bitten_here = s.foes.list.iter().any(|z| z.alive() && z.bitten && z.act_t < 0.05 && flat(z.x, z.y, e.x, e.y) < 15.0);
+                if s.blow == Blow::Fire && !bitten_here {
+                    if !s.dead && !self.rings.iter().any(|r| r.patch == "voice" && r.preset == "player_hurt" && r.age < 0.85) {
+                        self.ring(game, "voice", "player_hurt", me, 5.0, 0.75);
+                    } else {
+                        self.quiet.push((e.kind, "burns"));
+                    }
+                } else {
+                    // (no zombie there: somebody's round, or his blow)
+                    let person = s.npcs.on && !s.foes.list.iter().any(|z| z.alive() && flat(z.x, z.y, e.x, e.y) < 40.0);
+                    self.ring(game, "blow", if person { "hit_bullet" } else { "bitten" }, me, 5.0, 1.0);
+                    if !s.dead {
+                        self.ring(game, "voice", "player_hurt", me, 5.0, 1.0);
+                    }
+                }
+            }
+            EventKind::Hurt if s.blow == Blow::Fire && !s.dead => {
+                let me = (s.player.x, s.player.y, s.player.z + CHEST);
+                if !self.rings.iter().any(|r| r.patch == "voice" && r.preset == "player_hurt" && r.age < 0.9) {
+                    self.ring(game, "voice", "player_hurt", me, 5.0, 0.7);
                 }
             }
             EventKind::NpcShot => {
@@ -1578,6 +1593,13 @@ pub fn fires<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, indoors
         Some(s) => s,
         None => return,
     };
+    if !s.blaze.any() && s.fires.player_burn <= 0.0 {
+        return;
+    }
+    if s.fires.player_burn > 0.0 {
+        let size = (0.14 * (s.fires.player_burn / 1.5).min(1.0)) as f32;
+        out.push(Emitter { key: FIRE_KEY | 0xFF_FFFE, patch: "blaze", preset: "open", at: from_camera(game.ch.x, game.ch.y, game.ch.z + 35.0), motion: Vec3::ZERO, near: 2.5, gain: 0.55, reach: 0.0, passes: passes, side: None, once: None, inputs: vec![("size", size)] });
+    }
     if !s.blaze.any() {
         return;
     }

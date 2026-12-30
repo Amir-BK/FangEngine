@@ -790,7 +790,11 @@ impl Survival {
                 }
                 let d = flat_dist(z.x, z.y, p.x, p.y);
                 if p.kind == PROP_CAMPFIRE && p.on && d < FIRE_TOUCH {
-                    z.burn = z.burn.max(2.0);
+                    let was = z.burn;
+                    z.burn = was.max(4.0);
+                    if was <= 0.0 {
+                        self.events.push(crate::survive::Event { kind: EventKind::Catches, x: z.x, y: z.y, z: z.z + 30.0, amount: 0.0 });
+                    }
                 } else if p.kind == PROP_SPIKES && d < SPIKE_TOUCH {
                     spike_hit = true;
                     spike_pos = (p.x, p.y);

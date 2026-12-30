@@ -55,6 +55,7 @@ impl Survival {
                 // (it is felt once a second, not sixty times)
                 let felt = burns.floor() > (burns - dt).floor();
                 self.car_hurts(Blow::Fire, crash::SCORCHES * dt, at, false);
+                self.ignite_player(3.0);
                 if felt && !self.dead {
                     self.event(EventKind::Hurt, at.0, at.1, at.2, crash::SCORCHES);
                 }

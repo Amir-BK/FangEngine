@@ -890,6 +890,7 @@ impl Survival {
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;
+                self.fires.player_burn = self.fires.player_burn.min(2.5);
                 self.bag_open = false;
                 self.close_container();
                 self.craft.assembling = None;
