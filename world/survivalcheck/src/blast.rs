@@ -35,7 +35,7 @@ use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{SEDAN, TRUCK};
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, Cut, HouseWalk, PlanSlot};
-use worldlib::obstacle::{Obstacle, KIND_TRUNK};
+use worldlib::obstacle::{Obstacle, KIND_FENCE, KIND_TRUNK};
 use worldlib::survive::EventKind;
 use worldlib::survive_craft::CraftProp;
 use worldlib::survive_loot::Ground;
@@ -1452,6 +1452,77 @@ fn pump_run_into(c: &mut Check) {
     }
 }
 
+// The driven car at 46 km/h into `o`, coming from the side `from` and off its middle by `aside`. Whether it hit something, and whether something burns or is about to go up.
+fn run_into(g: &mut Game, o: &Obstacle, from: (f64, f64), aside: (f64, f64)) -> (bool, bool) {
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, o.x + from.0 * 200.0 + aside.0, o.y + from.1 * 200.0 + aside.1, atan2(-from.1 as f32, -from.0 as f32) as f64, SEDAN, 0);
+        if let Some(d) = cars.driven.as_mut() {
+            d.state.speed = 430.0;
+        }
+    }
+    let mut lit = false;
+    for _n in 0..100 {
+        survival_mut(g).foes.list.clear();
+        frame(g, &input(0, 0));
+        lit = lit || !survival(g).fires.burning.is_empty() || !survival(g).blasts.lit.is_empty();
+    }
+    (g.cars.as_ref().and_then(|v| v.driven).map_or(0.0, |d| d.cond.whole) < 1.0, lit)
+}
+
+// What only stands beside the pumps leaks nothing; the pump of an airfield's depot does as a station's.
+fn posts_and_depot(c: &mut Check) {
+    let (mut g, found) = at_station();
+    g.enable_cars();
+    let mut near = Vec::new();
+    let mut got = Vec::new();
+    if let Some(p) = found.first() {
+        g.world.obstacles_near(p.x, p.y, 60.0, &mut near);
+        if let Some(o) = near.iter().find(|o| o.hu == 5.0 && o.hv == 5.0).copied() {
+            // (the post is 52 from the pump, less than a car is wide: with the car's one side, so that the other passes clear of the pump)
+            let aside = ((o.x - p.x) * 0.5, (o.y - p.y) * 0.5);
+            for side in [1.0, -1.0] {
+                let from = (-p.uy * side, p.ux * side);
+                let free = (2..7).all(|n| {
+                    g.world.obstacles_near(o.x + from.0 * 60.0 * n as f64, o.y + from.1 * 60.0 * n as f64, 46.0, &mut near);
+                    near.iter().all(|q| q.rooftop)
+                });
+                if free && got.is_empty() {
+                    got.push(run_into(&mut g, &o, from, aside));
+                }
+            }
+        }
+    }
+    c.line(got == [(true, false)], "a post of the station's roof costs the car, and nothing burns");
+    let mut g = Game::with_options(6, true, true, true);
+    g.set_island(worldgen::island::DEFAULT_RADIUS);
+    g.set_sea(true);
+    g.set_roads(true);
+    g.enable_cars();
+    g.enable_survival();
+    survival_mut(&mut g).foes.nobody = true;
+    survival_mut(&mut g).newcomer = false;
+    survival_mut(&mut g).director.on = false;
+    let _ = g.teleport_airfield();
+    let mut depot = None;
+    for _n in 0..200 {
+        frame(&mut g, &input(0, 0));
+        depot = g.world.slots.iter().filter(|s| s.live).flat_map(|s| s.obs.iter()).find(|o| o.kind == KIND_FENCE && o.hu == 24.0 && o.hv == 16.0).copied();
+        if depot.is_some() {
+            break;
+        }
+    }
+    let mut got = (false, false);
+    if let Some(o) = depot {
+        g.teleport(o.x + 300.0, o.y, 0.0);
+        for _n in 0..100 {
+            frame(&mut g, &input(0, 0));
+        }
+        // (down the lane between the tanks and the bank, which it stands in at one side)
+        got = run_into(&mut g, &o, (-o.ux, -o.uy), (o.uy * 17.0, -o.ux * 17.0));
+    }
+    c.line(got == (true, true), "the pump of an airfield's depot breaks as well");
+}
+
 fn pumps(c: &mut Check) {
     let (mut g, found) = at_station();
     if found.is_empty() {
@@ -2018,6 +2089,7 @@ pub fn run(c: &mut Check) {
     house_bottle(c);
     pumps(c);
     pump_run_into(c);
+    posts_and_depot(c);
     lured(c);
     people(c);
     round_runs(c);

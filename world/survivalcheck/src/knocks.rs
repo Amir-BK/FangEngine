@@ -427,7 +427,20 @@ fn bushes(c: &mut Check) {
     }
     g.teleport(hx, hy, 0.0);
     wait(&mut g, 200);
-    c.line(away && g.world.all_there(o.x, o.y) && !bush_at(&g, o.x, o.y), "who comes back later finds it still gone");
+    let back = away && g.world.all_there(o.x, o.y) && !bush_at(&g, o.x, o.y);
+    // (and when its chunk is made again where it is, as after an edit)
+    let i = g.world.get((o.x / 1000.0).floor() as i32, (o.y / 1000.0).floor() as i32);
+    if let Some(i) = i {
+        g.world.slots[i].stale = true;
+        for _n in 0..100 {
+            quiet(&mut g, 0);
+            if !g.world.slots[i].stale {
+                break;
+            }
+        }
+    }
+    let again = i.map_or(false, |i| !g.world.slots[i].stale) && !bush_at(&g, o.x, o.y);
+    c.line(back && again, "who comes back later finds it still gone, and so does who is there when the ground is made again");
     // (another one, which has undergrowth round it only when one is there)
     let other = found[1].0;
     g.teleport(other.x + 300.0, other.y, 0.0);
