@@ -304,18 +304,35 @@ impl Game {
     }
 
     // Where the bots mean to land, and when each jumps for it: most in the town, the others anywhere near the aeroplane's way.
-    fn royale_landings(&mut self, line: &Line, dice: &mut Rng) -> Vec<([f64; 2], f64)> {
+    // Picks the best of up to 6 free spots near scattered ground guns so bots don't drop empty-handed in open fields.
+    fn royale_landings(&mut self, line: &Line, guns: &[[f64; 2]], dice: &mut Rng) -> Vec<([f64; 2], f64)> {
         let mut out: Vec<([f64; 2], f64)> = Vec::new();
         while out.len() < SEATS as usize - 1 {
             let town = dice.next_f32() < TOWN_SHARE;
             let mut to = [0.0, 0.0];
+            let mut best_score: f64 = 1.0e18;
+            let mut found = 0;
             for tries in 0..200 {
                 let (a, r) = (dice.next_f32() * TWO_PI, (if town { TOWN } else { REACH }) * GU * (dice.next_f32() as f64).sqrt());
-                to = [cos(a) as f64 * r, sin(a) as f64 * r];
-                let (when, off) = line.beside(to[0], to[1]);
-                let near = |p: &([f64; 2], f64)| (p.0[0] - to[0]).powi(2) + (p.0[1] - to[1]).powi(2) < (APART * GU) * (APART * GU);
-                if when > line.opens && when < line.shuts && (town || off < WIDE * GU) && (tries > 150 || !out.iter().any(near)) && self.royale_free(to[0], to[1]) {
-                    break;
+                let cand = [cos(a) as f64 * r, sin(a) as f64 * r];
+                let (when, off) = line.beside(cand[0], cand[1]);
+                let near = |p: &([f64; 2], f64)| (p.0[0] - cand[0]).powi(2) + (p.0[1] - cand[1]).powi(2) < (APART * GU) * (APART * GU);
+                if when > line.opens && when < line.shuts && (town || off < WIDE * GU) && (tries > 150 || !out.iter().any(near)) && self.royale_free(cand[0], cand[1]) {
+                    let mut nearest = 200.0 * GU;
+                    for g in guns.iter() {
+                        let d = ((g[0] - cand[0]).powi(2) + (g[1] - cand[1]).powi(2)).sqrt();
+                        if d < nearest {
+                            nearest = d;
+                        }
+                    }
+                    if found == 0 || nearest < best_score {
+                        best_score = nearest;
+                        to = cand;
+                    }
+                    found += 1;
+                    if found >= 6 || tries > 150 {
+                        break;
+                    }
                 }
             }
             // (out a little before it: the aeroplane's speed carries one on)
@@ -335,33 +352,42 @@ impl Game {
         self.world.load_island(); // (here, since what a new game sets up in between drops the chunks)
         let mut dice = Rng::new(seed.wrapping_mul(7919) | 1);
         let line = Line::over(&self.world, &mut dice);
-        let landings = self.royale_landings(&line, &mut dice);
         let rings = rings_of(&self.world, seed);
         let p = line.at(0.0);
         self.ch.place(p[0], p[1], line.yaw());
         self.ch.z = p[2];
         self.boom = Boom::new(line.yaw());
+        let guns: Vec<[f64; 2]> = {
+            let s = match self.survival.as_mut() {
+                Some(s) => s,
+                None => return false,
+            };
+            s.npcs_reset(seed);
+            s.loot.ground.clear();
+            s.loot.started = true; // nothing lies ready before the player
+            s.foes.nobody = s.mode.residents <= 0.0;
+            if !s.foes.nobody {
+                s.foes_everywhere(&self.world, s.mode.residents);
+                s.foes.notice = NOTICE;
+            }
+            s.npcs.on = true;
+            s.npcs.comes.on = false;
+            s.npcs.reach = 8.0 * START_R as f64; // everybody is awake, wherever the player is
+            dress(&mut s.bag);
+            s.player.x = self.ch.x;
+            s.player.y = self.ch.y;
+            s.player.z = self.ch.z;
+            s.player.yaw = self.ch.yaw;
+            s.npcs.was = [self.ch.x, self.ch.y];
+            scatter(&self.world, &mut s.loot, 0.0, 0.0, TOWN * GU, PLACES, &mut dice);
+            scatter(&self.world, &mut s.loot, 0.0, 0.0, REACH * GU, COUNTRY, &mut dice);
+            s.loot.ground.iter().filter(|g| weapon::def(item::def(g.stack.item).weapon).gun).map(|g| [g.x, g.y]).collect()
+        };
+        let landings = self.royale_landings(&line, &guns, &mut dice);
         let s = match self.survival.as_mut() {
             Some(s) => s,
             None => return false,
         };
-        s.npcs_reset(seed);
-        s.loot.ground.clear();
-        s.loot.started = true; // nothing lies ready before the player
-        s.foes.nobody = s.mode.residents <= 0.0;
-        if !s.foes.nobody {
-            s.foes_everywhere(&self.world, s.mode.residents);
-            s.foes.notice = NOTICE;
-        }
-        s.npcs.on = true;
-        s.npcs.comes.on = false;
-        s.npcs.reach = 8.0 * START_R as f64; // everybody is awake, wherever the player is
-        dress(&mut s.bag);
-        s.player.x = self.ch.x;
-        s.player.y = self.ch.y;
-        s.player.z = self.ch.z;
-        s.player.yaw = self.ch.yaw;
-        s.npcs.was = [self.ch.x, self.ch.y];
         let mix = Mix { shares: SHARES };
         for (to, when) in landings.iter() {
             let level = mix.draw(dice.next_f32() as f64);
@@ -373,8 +399,6 @@ impl Game {
                 n.before = n.feet;
             }
         }
-        scatter(&self.world, &mut s.loot, 0.0, 0.0, TOWN * GU, PLACES, &mut dice);
-        scatter(&self.world, &mut s.loot, 0.0, 0.0, REACH * GU, COUNTRY, &mut dice);
         let round = Round { seed: seed, island: island_of(seed), at: [0.0, 0.0], t: 0.0, line: line, aboard: true, rings: rings, now: royale::at(rings, 0), alive: SEATS, done: None, winner: None, struck: None, bitten: None, told: 1.0 };
         s.npcs.zone = Some(round.zone());
         s.round = Some(round);
