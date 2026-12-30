@@ -670,8 +670,24 @@ fn records_from(bytes: &[u8], from: usize) -> Option<Vec<usize>> {
     if n > 0 && at == bytes.len() { Some(ends) } else { None }
 }
 
-// A save of format 6 that the repository keeps is of the island as it was then: it is made one of this island's.
-pub fn restamp(stamp: u32, from: &str, to: &str) {
+// The nearest vehicle of the seed to a home, of the same kind and style (so the record keeps its length and its places).
+fn nearest_like(world: &mut World, home: &Home, style: u8) -> Stand {
+    for r in 0..100i32 {
+        for (dx, dy) in (-r..=r).flat_map(|y| (-r..=r).map(move |x| (x, y))).filter(|d| d.0.abs().max(d.1.abs()) == r) {
+            for n in 0..8 {
+                let there = Home { kind: home.kind, cx: home.cx + dx, cy: home.cy + dy, n: n };
+                if let Some(s) = fleet::seeded(world, &there).filter(|s| s.style == style) {
+                    return s;
+                }
+            }
+        }
+    }
+    panic!("no vehicle of kind {} and style {} on the island", home.kind, style)
+}
+
+// A save of format 6 that the repository keeps is of the island as it was then: it is made one of this island's. Its vehicles become ones that
+// this island has too, and stay where they were left; TO.was is what FROM's .was says of them, with the same done to it.
+pub fn restamp(world: &mut World, stamp: u32, from: &str, to: &str) {
     let mut bytes = std::fs::read(from).unwrap();
     assert!(&bytes[..8] == b"FANGSAVE" && bytes[8] == 6, "no save of format 6");
     // (the body starts with the graves, 16 bytes each, and the stamp comes after them)
@@ -680,11 +696,30 @@ pub fn restamp(stamp: u32, from: &str, to: &str) {
     // (and somebody was in its vehicles a moment ago: after two hours they would go home)
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let ends = (at..bytes.len() - 2).find_map(|from| records_from(&bytes, from)).expect("no vehicles in it");
-    for end in ends {
+    let was = std::fs::read_to_string(from.replace(".bin", ".was")).unwrap();
+    let mut told = String::new();
+    for (end, line) in ends.into_iter().zip(was.lines()) {
         bytes[end - 8..end].copy_from_slice(&now.to_le_bytes());
+        let mut words: Vec<String> = line.split(' ').map(String::from).collect();
+        let number = |k: usize| words[k].parse::<i32>().unwrap();
+        let home = Home { kind: number(1) as u8, cx: number(2), cy: number(3), n: number(4) as u16 };
+        let style = number(9) as u8;
+        let s = nearest_like(world, &home, style);
+        // (`record` has the layout: from the kind to the paint)
+        let half = |c: i32| ((c + 32768) as u16).to_le_bytes();
+        let laid = |h: &Home| [&[h.kind][..], &half(h.cx), &half(h.cy), &h.n.to_le_bytes()].concat();
+        let old = laid(&home);
+        let k = (at..end).rev().find(|&k| bytes[k..].starts_with(&old) && bytes[k + 8] == style).expect("another vehicle than .was says");
+        bytes[k..k + 7].copy_from_slice(&laid(&s.home));
+        bytes[k + 9..k + 11].copy_from_slice(&[s.look, s.paint]);
+        for (k, v) in [(2, s.home.cx), (3, s.home.cy), (4, s.home.n as i32), (10, s.look as i32), (11, s.paint as i32)] {
+            words[k] = v.to_string();
+        }
+        told.push_str(&format!("{}\n", words.join(" ")));
     }
     reseal(&mut bytes);
     std::fs::write(to, bytes).unwrap();
+    std::fs::write(format!("{}.was", to), told).unwrap();
 }
 
 // ---- tools/check-saves.sh
