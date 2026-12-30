@@ -180,6 +180,8 @@ pub struct Game {
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
     pub rush: Option<crate::rush::Rush>, // a run of Onslaught (rush.rs)
+    pub swarm: Option<crate::swarm::Swarm>, // the dead as one sees them from the air (Airlift),
+    pub noises: Vec<crate::swarm::Noise>, // and what they hear in this frame
     pub royale: Option<Royale>,    // battle royale (royale.rs): each life is a round
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (begin_weather)
@@ -269,6 +271,8 @@ impl Game {
             yard: None,
             royale: None,
             rush: None,
+            swarm: None,
+            noises: Vec::new(),
             traffic: None,
             skies: None,
             editor: Editor::new(),
@@ -2591,6 +2595,9 @@ impl Game {
     pub fn update_horde(&mut self, input: &Input) {
         if self.led.is_some() {
             return;
+        }
+        if let Some(w) = self.swarm.as_mut() {
+            w.step(&self.world, (input.dt as f64).min(0.1), [self.cam.x, self.cam.y, self.cam.alt], &self.noises);
         }
         let own = self.rush_input(input);
         let input = &own;
