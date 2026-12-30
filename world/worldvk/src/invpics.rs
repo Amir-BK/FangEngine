@@ -623,8 +623,9 @@ impl Picture {
         };
         // (of a portrait only the head is in the box: the rest needs no room)
         let within = |t: &Tri| {
-            let y = [place(t.p[0])[1], place(t.p[1])[1], place(t.p[2])[1]];
-            y[0].max(y[1]).max(y[2]) >= clip.0 as f32 - 1.0 && y[0].min(y[1]).min(y[2]) <= clip.1 as f32 + 1.0
+            let (p, q, r) = (place(t.p[0]), place(t.p[1]), place(t.p[2]));
+            let beside = p[0] == q[0] && q[0] == r[0] && (p[0] <= sides.0 || p[0] >= sides.1);
+            !beside && p[1].max(q[1]).max(r[1]) >= clip.0 as f32 - 1.0 && p[1].min(q[1]).min(r[1]) <= clip.1 as f32 + 1.0
         };
         if gpu.hud_room() < self.tris.iter().filter(|t| within(*t)).count() * 3 * 7 {
             return;

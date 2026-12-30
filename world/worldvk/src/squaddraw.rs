@@ -473,6 +473,7 @@ fn kit(gpu: &mut Gpu, game: &Game, q: &Squad, hud: &SurvHud) {
     if let Some(s) = &game.survival {
         hud.inventory(gpu, game, s, &crate::survhud::Layout::new(gpu.width(), gpu.height()));
     }
+    gpu.hud_top(); // (a window full of things leaves no room for four faces)
     let u = scale(q.view.size) as f32;
     let (text, small, pad) = (size(14.0 * u), size(12.0 * u), (8.0 * u) as i32);
     let head = q.kit_place(0);
