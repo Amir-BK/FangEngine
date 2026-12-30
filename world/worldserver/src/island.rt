@@ -3,6 +3,7 @@
 //! lies in the houses is in houses.rt, what lies on the ground in ground.rt, and the cars, bicycles and aircraft and who sits in them in rides.rt.
 
 use crate::dice::Dice;
+use crate::fauna::Fauna;
 use crate::fences::Fences;
 use crate::ground::{seen, Ground, Rounds};
 use crate::horde::{Horde, SEARCHING};
@@ -105,6 +106,8 @@ pub enum Work {
     Board { want: Want },
     /// Out of the vehicle it is in.
     Leave,
+    /// Field-dress an animal carcass by its id.
+    Dress { id: u32 },
 }
 
 /// An input with its number.
@@ -341,6 +344,7 @@ pub struct Island {
     /// Chunks that were not ready when somebody walked there, and were made in that very step. There should be none.
     pub late: u32,
     pub horde: Horde,
+    pub fauna: Fauna,
     /// Something is as it was again, and that has yet to be saved.
     pub renewed: bool,
     pub rides: Rides,
@@ -526,7 +530,7 @@ impl Island {
         let home = walker::home(&world);
         // (after the stamp: from here on the chunks have their cars and bicycles in them)
         world.set_fleet(true);
-        Island { rides: Rides::new(), fences: Fences::new(), world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), late: 0, renewed: false }
+        Island { rides: Rides::new(), fences: Fences::new(), world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), fauna: Fauna::new((chance & 0xffffffff) as u32), took: (0, 0, 0), late: 0, renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -1098,6 +1102,7 @@ impl Island {
         if falls {
             let (feet, aim) = (p.feet, p.aim);
             self.horde.strike(&self.world, &feet, aim, now);
+            let _ = self.fauna.strike(&feet, aim);
         }
     }
 
@@ -1198,6 +1203,31 @@ impl Island {
             Work::Move { id, from, to, turned, n } => self.drag(at, id, from, to, turned, n, now),
             Work::Drop { from } => self.drop_down(at, from, now),
             Work::Pick { id, to } => self.pick_up(at, id, to, now),
+            Work::Dress { id } => {
+                if aboard || at >= self.players.len() {
+                    return;
+                }
+                let feet = self.players[at].feet;
+                if let Some((meat, pelt)) = self.fauna.dress(&feet, id) {
+                    if at < self.players.len() {
+                        let p = &mut self.players[at];
+                        if meat > 0 {
+                            let got = carry::give(&mut p.bag, survival::item::RAW_MEAT, meat);
+                            if got < meat && p.owed.len() < 64 {
+                                p.owed.push(Owed { item: survival::item::RAW_MEAT, count: meat - got });
+                            }
+                        }
+                        if pelt > 0 {
+                            let got = carry::give(&mut p.bag, survival::item::PELT, pelt);
+                            if got < pelt && p.owed.len() < 64 {
+                                p.owed.push(Owed { item: survival::item::PELT, count: pelt - got });
+                            }
+                        }
+                        p.rebagged = true;
+                        p.busy = HANDS;
+                    }
+                }
+            }
         }
     }
 
@@ -1691,6 +1721,7 @@ impl Island {
         }
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.horde.step(&self.world, &self.players, &mut self.rides, &self.home, now);
+        self.fauna.step(&self.world, &self.players, &mut self.horde);
         self.take_away(now);
         let all = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));

@@ -3,7 +3,7 @@
 
 use wire::ask::{self, Ask};
 use wire::near;
-use wire::tell::{self, Mark, Other, Own, Piece, Roll, Tell, Zombie};
+use wire::tell::{self, Beast, Mark, Other, Own, Piece, Roll, Tell, Zombie};
 
 /// Made-up numbers, always the same ones (xorshift).
 #[derive(Drop)]
@@ -57,7 +57,10 @@ impl Dice {
     fn ask(&mut self) -> Ask
         ensures { specs.ask_short result }
     {
-        let kind = self.below(17);
+        let kind = self.below(18);
+        if kind == 17 {
+            return Ask::Dress { id: self.u32() };
+        }
         if kind == 15 {
             let (kind, area_x, area_y, n) = (self.u8(), self.u16(), self.u16(), self.u16());
             let (id, place) = (self.u32(), self.u8());
@@ -176,6 +179,20 @@ impl Dice {
         v
     }
 
+    fn beasts(&mut self, area_x: u16, area_y: u16) -> Vec<Beast>
+        ensures { length result ≤ 256 }
+    {
+        let most = if self.below(16) == 0 { 257 } else { 12 };
+        let n = self.below(most) as usize;
+        let mut v: Vec<Beast> = Vec::new();
+        'more: while v.len() < n {
+            let (id, x, y, z) = (self.u32(), self.u32(), self.u32(), self.u32());
+            let (turn, kind, state, flags) = (self.u8(), self.u8(), self.u8(), self.u8());
+            v.push(Beast { id, x: near::part(x, area_x), y: near::part(y, area_y), z: near::part_up(z), turn, kind, state, flags });
+        }
+        v
+    }
+
     fn rolls(&mut self) -> Vec<Roll>
         ensures { length result ≤ 64 }
     {
@@ -204,7 +221,12 @@ impl Dice {
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(22) {
+        match self.below(23) {
+            22 => {
+                let (step, area_x, area_y) = (self.u32(), self.u16(), self.u16());
+                let list = self.beasts(area_x, area_y);
+                return Tell::Fauna { step, area_x, area_y, list };
+            }
             21 => {
                 let (what, loud) = (self.u8(), self.u8());
                 let (x, y, z) = (self.u32(), self.u32(), self.u32());

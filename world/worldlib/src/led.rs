@@ -90,6 +90,7 @@ pub enum Wish {
     // own by its home. `place` 255: the first that is free.
     Board { id: u32, home: Home, place: u8 },
     Leave, // out of it
+    Dress { id: u32 }, // field-dress a dead animal carcass
 }
 
 // What is in a garment that one looks into where it lies, as the server says: first the garment, in the hands, then its things, each in

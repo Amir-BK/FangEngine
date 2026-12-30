@@ -4,7 +4,7 @@
 
 use crate::breaking;
 use crate::building;
-use crate::craft::{self, Output, MAX_PARTS, PROP_BARREL, PROP_CAMPFIRE, PROP_CRATE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT};
+use crate::craft::{self, Output, MAX_PARTS, PROP_BARREL, PROP_CAMPFIRE, PROP_CRATE, PROP_SNARE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT};
 use crate::item::{self, ItemId};
 
 // A crate has the room of the largest pack, and takes what that takes: the rules of the bag know it as one.
@@ -34,6 +34,7 @@ pub fn solid(kind: u8) -> Option<(f64, f64, f64)> {
 pub fn bears(kind: u8) -> f64 {
     match kind {
         PROP_SPIKES => craft::SPIKE_HP,
+        PROP_SNARE => 4.0,
         PROP_BARREL => 8.0,
         PROP_CRATE => 14.0,
         PROP_WORKBENCH => 16.0,
@@ -48,6 +49,7 @@ pub fn stuff(kind: u8) -> (u8, f64) {
         PROP_WORKBENCH => (breaking::JOINERY, 1.2),
         PROP_WORK_LIGHT => (breaking::PLATE, 1.0),
         PROP_BARREL => (breaking::PLANKS, 2.0),
+        PROP_SNARE => (breaking::PLANKS, 0.5),
         _ => (breaking::PLANKS, 1.0),
     }
 }
@@ -59,13 +61,14 @@ pub fn word(kind: u8) -> &'static str {
         PROP_SPIKES => "the spikes",
         PROP_BARREL => "the rain barrel",
         PROP_CRATE => "the crate",
+        PROP_SNARE => "the snare",
         _ => "the workbench",
     }
 }
 
 // Is E for something at it?
 pub fn used(kind: u8) -> bool {
-    kind == PROP_CAMPFIRE || kind == PROP_WORK_LIGHT || kind == PROP_BARREL || kind == PROP_CRATE
+    kind == PROP_CAMPFIRE || kind == PROP_WORK_LIGHT || kind == PROP_BARREL || kind == PROP_CRATE || kind == PROP_SNARE
 }
 
 // How much more there is in a barrel after `dt` seconds of rain this hard (0 to 1).
@@ -75,7 +78,7 @@ pub fn rained(water: f64, rain: f64, dt: f64) -> f64 {
 
 // The recipe that makes it.
 pub fn recipe_of(kind: u8) -> Option<u8> {
-    for i in 0..craft::COUNT {
+    for i in 0..craft::ALL {
         if craft::def(i as u8).out == Output::Prop(kind) {
             return Some(i as u8);
         }
@@ -90,6 +93,10 @@ pub fn gives(kind: u8, hp: f64, age: f64) -> [(ItemId, u16); MAX_PARTS] {
     let mut out = [(item::WOOD, 0); MAX_PARTS];
     if kind == PROP_CAMPFIRE {
         out[0].1 = if age <= craft::CAMPFIRE_SECONDS * 0.5 { 2 } else if age < craft::CAMPFIRE_SECONDS { 1 } else { 0 };
+        return out;
+    }
+    if kind == PROP_SNARE && hp <= bears(kind) * building::WHOLE {
+        out[0] = (item::WOOD, 1);
         return out;
     }
     if hp <= bears(kind) * building::WHOLE {

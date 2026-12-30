@@ -418,6 +418,12 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::SiegeAssault => "siege assault",
         EventKind::SiegeLull => "siege lull",
         EventKind::SiegeOver => "siege over",
+        EventKind::AnimalCall => "animal call",
+        EventKind::AnimalHit => "animal hit",
+        EventKind::AnimalDied => "animal died",
+        EventKind::AnimalDressed => "animal dressed",
+        EventKind::MeatCooked => "meat cooked",
+        EventKind::SnareSprung => "snare sprung",
     }
 }
 
@@ -833,6 +839,34 @@ impl Once {
                 self.rings[i].age = -0.45;
             }
             EventKind::NpcSays => self.quiet.push((e.kind, "the words stand over its head")),
+            EventKind::AnimalCall => {
+                let kind = e.amount as u8;
+                let (preset, near, gain, reach) = match kind {
+                    survival::fauna::DEER => ("stag", 10.0, 0.9, 140.0),
+                    survival::fauna::FOX => ("fox", 8.0, 0.8, 110.0),
+                    survival::fauna::WOLF => ("wolf", 18.0, 1.0, 260.0),
+                    survival::fauna::BOAR => ("boar", 9.0, 0.95, 110.0),
+                    survival::fauna::CROW => ("crow", 9.0, 0.75, 120.0),
+                    _ => ("fox", 6.0, 0.6, 90.0),
+                };
+                let i = self.ring(game, "fauna", preset, at, near, gain);
+                self.rings[i].reach = reach;
+            }
+            EventKind::AnimalHit => {
+                self.ring(game, "blow", "hit_bullet", at, 4.0, 0.85);
+            }
+            EventKind::AnimalDied => {
+                self.ring(game, "blow", "falls", at, 4.0, 0.8);
+            }
+            EventKind::AnimalDressed => {
+                self.ring(game, "handling", "search", at, 4.0, 0.9);
+            }
+            EventKind::MeatCooked => {
+                self.ring(game, "fauna", "sizzle", at, 4.0, 0.8);
+            }
+            EventKind::SnareSprung => {
+                self.ring(game, "handling", "put_down", at, 5.0, 0.9);
+            }
             EventKind::NpcRaid => self.quiet.push((e.kind, "the screen says it")),
             EventKind::PlayerDied => {
                 self.ring(game, "voice", "player_death", chest, 5.0, 1.0);
