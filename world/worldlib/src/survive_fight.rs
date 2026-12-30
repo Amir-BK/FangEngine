@@ -710,7 +710,31 @@ impl Survival {
             them.push(who[k]);
         }
         let mut met: Option<Struck> = None;
-        let end = match weapon::shot_hit(&targets, b, w, far * t) {
+        let hit_res = weapon::shot_hit(&targets, b, w, far * t);
+        let hit_dist = match hit_res {
+            Some((_, _, along)) => along * len,
+            None => reach * t,
+        };
+        let animal_hit = if self.wildlife.is_on() {
+            self.wildlife.ray_hit(from, d, hit_dist).filter(|&(ai, at_d, _)| {
+                let a = self.wildlife.animals[ai];
+                let hp = [from[0] + d[0] * at_d, from[1] + d[1] * at_d, from[2] + d[2] * at_d];
+                !world.blocks.shields(from, hp, a.x, a.y)
+            })
+        } else {
+            None
+        };
+        let end = if let Some((ai, at_d, head)) = animal_hit {
+            let at = [from[0] + d[0] * at_d, from[1] + d[1] * at_d, from[2] + d[2] * at_d];
+            let damage = if head { def.damage * 1.8 } else { def.damage };
+            self.hurt_animal(ai, damage, at);
+            self.fight.mark(at, true);
+            if w == weapon::CROSSBOW {
+                self.bolt_of(world, at, by);
+            }
+            at
+        } else {
+            match hit_res {
             Some((k, zone, along)) if k >= index.len() => {
                 let id = them[k - index.len()];
                 met = Some(Struck::Person(id));
@@ -758,6 +782,7 @@ impl Survival {
                 }
                 at
             }
+        }
         };
         self.npc_passed(from, end, by, met);
         self.round_past(world, from, end, def.damage, by.by);
@@ -815,6 +840,16 @@ impl Survival {
             self.person_hit(who, def.damage, false, at, &by);
             self.fight.mark(at, true);
             self.fight.met = true;
+        } else if let Some((ai, far)) = if self.wildlife.is_on() { self.wildlife.melee_hit(px, py, self.player.z, fx, fy, w) } else { None } {
+            let a = self.wildlife.animals[ai];
+            let ar = survival::fauna::def(a.kind).radius;
+            let d = far.sqrt().max(1.0);
+            let at = [a.x - (a.x - px) / d * ar * 0.6, a.y - (a.y - py) / d * ar * 0.6, a.z + survival::fauna::def(a.kind).height * 0.6];
+            if world.sight_blocked([px, py, self.player.lowered(self.player.z + CHEST, lying::CHEST_UP)], at, &mut self.scratch).is_none() {
+                self.hurt_animal(ai, def.damage, at);
+                self.fight.mark(at, true);
+                self.fight.met = true;
+            }
         } else if self.hack(world, aim, fx, fy, w) {
             self.fight.met = true;
         }
@@ -841,6 +876,26 @@ impl Survival {
             }
         }
         best.map(|i| (i, near))
+    }
+
+    // Reduces animal hp, emits AnimalHit / AnimalDied, and marks chunk depleted on kill.
+    pub fn hurt_animal(&mut self, i: usize, damage: f64, at: [f64; 3]) -> bool {
+        if i >= self.wildlife.animals.len() || !self.wildlife.animals[i].alive() {
+            return false;
+        }
+        let kind = self.wildlife.animals[i].kind;
+        let chunk = (
+            (self.wildlife.animals[i].x / 1000.0).floor() as i32,
+            (self.wildlife.animals[i].y / 1000.0).floor() as i32,
+        );
+        let killed = self.wildlife.animals[i].hurt(damage);
+        self.event(EventKind::AnimalHit, at[0], at[1], at[2], damage);
+        if killed {
+            self.wildlife.mark_depleted(chunk, kind);
+            let a = self.wildlife.animals[i];
+            self.event(EventKind::AnimalDied, a.x, a.y, a.z, kind as f64);
+        }
+        killed
     }
 
     // Both hands against whoever is close in front: they reel back, and the nearest falls over. It costs stamina, hurts nobody and is

@@ -14,10 +14,11 @@ pub const PROP_SPIKES: u8 = 2;
 pub const PROP_WORKBENCH: u8 = 3;
 pub const PROP_BARREL: u8 = 4;
 pub const PROP_CRATE: u8 = 5;
-pub const PROPS: u8 = 6;
+pub const PROP_SNARE: u8 = 6;
+pub const PROPS: u8 = 7;
 
 pub const MAX_PARTS: usize = 3;
-pub const COUNT: usize = 15;
+pub const COUNT: usize = 18;
 const MUFFLER: usize = 12; // the recipe that makes a part for a gun
 
 pub const REACH: f64 = 120.0;          // game units from player to work a blueprint or prop
@@ -82,6 +83,7 @@ pub fn prop_name(kind: u8) -> &'static str {
         PROP_WORKBENCH => "Field workbench",
         PROP_BARREL => "Rain barrel",
         PROP_CRATE => "Storage crate",
+        PROP_SNARE => "Rabbit snare",
         _ => "Prop",
     }
 }
@@ -106,9 +108,9 @@ fn make3(id: u8, key: &'static str, name: &'static str, surface: u8, out: Output
     Recipe { id: id, key: key, name: name, surface: surface, out: out, parts: [a, b, c], part_count: 3, seconds: seconds, noise: noise, outdoor_only: outdoor_only }
 }
 
-// The pipe bomb's, which only some modes have (Mode::pipe_bombs): it is after the others and not among the COUNT of them.
+// The pipe bomb's, which only some modes have (Mode::pipe_bombs): it is not among the COUNT of non-pipe recipes.
 pub const PIPE: u8 = 15;
-pub const ALL: usize = 16; // with it
+pub const ALL: usize = 19; // with it and recipes 16..19
 
 // count, nth and is_there in a mode with pipe bombs or without.
 pub fn count_with(arms: bool, pipes: bool) -> usize {
@@ -130,11 +132,15 @@ pub fn count(arms: bool) -> usize {
 
 // Recipe `i` of those there are then. (A recipe keeps its number, which is in kept bases.)
 pub fn nth(i: usize, arms: bool) -> u8 {
-    (if !arms && i >= MUFFLER { i + 1 } else { i }) as u8
+    let mut id = if !arms && i >= MUFFLER { i + 1 } else { i };
+    if id >= PIPE as usize {
+        id += 1;
+    }
+    id as u8
 }
 
 pub fn is_there(id: u8, arms: bool) -> bool {
-    (id as usize) < COUNT && (arms || id as usize != MUFFLER)
+    (id as usize) < ALL && id != PIPE && (arms || id as usize != MUFFLER)
 }
 
 // The crafting recipes. Ground recipes work anywhere flat; Table recipes work on house tables/counters/desks (or benches);
@@ -253,6 +259,29 @@ pub fn def(id: u8) -> Recipe {
             part(item::TAPE, 1, 0.0, 9.0, 0.0, -0.2),
             part(item::SHELLS, 4, 11.0, -2.0, 0.0, 0.2),
             6.0, 380.0, false,
+        ),
+        16 => make2(
+            16, "snare", "Rabbit snare", SURFACE_GROUND,
+            Output::Prop(PROP_SNARE),
+            part(item::WOOD, 1, -7.0, 0.0, 0.0, 0.1),
+            part(item::TWINE, 1, 7.0, 0.0, 0.0, -0.2),
+            1.6, 160.0, true,
+        ),
+        17 => make3(
+            17, "pelt_jacket", "Fur-lined jacket", SURFACE_TABLE,
+            Output::Item(item::JACKET, 1),
+            part(item::PELT, 2, -10.0, 0.0, 0.0, 0.1),
+            part(item::CLOTH, 2, 10.0, 0.0, 0.0, -0.1),
+            part(item::TWINE, 1, 0.0, 9.0, 0.0, 0.2),
+            3.0, 200.0, false,
+        ),
+        18 => make3(
+            18, "pelt_pack", "Pelt pack", SURFACE_BENCH,
+            Output::Item(item::FIELD_PACK, 1),
+            part(item::PELT, 3, -10.0, 0.0, 0.0, 0.0),
+            part(item::TWINE, 2, 10.0, 4.0, 0.0, 0.3),
+            part(item::WOOD, 1, 0.0, -9.0, 0.0, -0.2),
+            3.4, 240.0, false,
         ),
         _ => make2(
             12, "muffler", "Scrap suppressor", SURFACE_BENCH,

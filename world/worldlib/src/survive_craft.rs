@@ -11,7 +11,7 @@ use fang::color::Color;
 use fang::math::{cos, sin};
 use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, PLACES};
 use survival::camp;
-use survival::craft::{self, Output, MAX_PARTS, PROP_BARREL, PROP_CAMPFIRE, PROP_CRATE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT, SURFACE_BENCH, SURFACE_GROUND, SURFACE_TABLE};
+use survival::craft::{self, Output, MAX_PARTS, PROP_BARREL, PROP_CAMPFIRE, PROP_CRATE, PROP_SNARE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT, SURFACE_BENCH, SURFACE_GROUND, SURFACE_TABLE};
 use survival::item::{self, ItemId};
 use worldgen::civic;
 use worldgen::furnish::{COFFEE_TABLE, COUNTER, DESK, REMOVED, TABLE};
@@ -75,6 +75,7 @@ pub struct Craft {
     pub notice_left: f64,
     pub pending_place: Option<u8>,
     pub by_key: bool, // true when assembling started from holding E in-world
+    pub cook: Option<(u32, f64)>, // (campfire prop id, elapsed seconds)
     next_id: u32,
 }
 
@@ -93,6 +94,7 @@ impl Craft {
             notice_left: 0.0,
             pending_place: None,
             by_key: false,
+            cook: None,
             next_id: 1,
         }
     }
@@ -745,8 +747,45 @@ impl Survival {
             }
         }
 
-        // Simulate placed props (campfire, work light, spikes).
+        // Advance campfire cooking if E is held beside a lit campfire with raw meat.
+        if let Some((pid, done)) = self.craft.cook {
+            let fire = self.craft.props.iter().find(|p| p.id == pid && p.kind == PROP_CAMPFIRE && p.on).copied();
+            let valid = fire.map_or(false, |f| {
+                !struck
+                    && !self.dead
+                    && !self.ui_open()
+                    && s.keys.interact_held
+                    && self.bag.count(item::RAW_MEAT) > 0
+                    && flat_dist(px, py, f.x, f.y) <= craft::REACH + 15.0
+                    && (f.z - pz).abs() <= 55.0
+            });
+            if !valid {
+                self.craft.cook = None;
+            } else if let Some(f) = fire {
+                let next = done + s.dt;
+                if next >= survival::fauna::cook_seconds() - 1.0e-9 {
+                    if self.bag.spend(item::RAW_MEAT, 1) == 1 {
+                        let left = self.bag.add(item::COOKED_MEAT, 1);
+                        if left > 0 {
+                            let _ = self.loot.lay(f.x, f.y, f.z, Stack { item: item::COOKED_MEAT, count: left }, Vec::new());
+                        }
+                        self.foes.noise(f.x, f.y, f.z, 900.0);
+                        self.event(EventKind::MeatCooked, f.x, f.y, f.z, 1.0);
+                        self.craft.say("Cooked meat");
+                    }
+                    self.craft.cook = None;
+                } else {
+                    self.craft.cook = Some((pid, next));
+                }
+            }
+        }
+
+        // Simulate placed props (campfire, work light, spikes, snares).
         self.craft_props_step(s.dt, world);
+    }
+
+    pub fn craft_cook_progress(&self) -> Option<f64> {
+        self.craft.cook.map(|(_, d)| (d / survival::fauna::cook_seconds()).min(1.0))
     }
 
     fn craft_props_step(&mut self, dt: f64, world: &World) {
@@ -763,9 +802,35 @@ impl Survival {
                 if p.age >= craft::LIGHT_SECONDS {
                     p.on = false;
                 }
+            } else if p.kind == PROP_SNARE && !p.on && p.hp > 0.0 {
+                let prev_min = (p.age / 60.0).floor() as u32;
+                p.age += dt;
+                let cur_min = (p.age / 60.0).floor() as u32;
+                let mut caught = false;
+                for a in self.wildlife.animals.iter_mut() {
+                    if a.alive() && a.kind == crate::wildlife::RABBIT && (a.z - p.z).abs() < 25.0 && flat_dist(a.x, a.y, p.x, p.y) < 24.0 {
+                        a.hp = 0.0;
+                        a.dressed = true;
+                        a.dead_age = 999.0;
+                        caught = true;
+                        break;
+                    }
+                }
+                if !caught && cur_min > prev_min && flat_dist(self.player.x, self.player.y, p.x, p.y) > 300.0 {
+                    let near_warren = self.wildlife.animals.iter().any(|a| a.alive() && a.kind == crate::wildlife::RABBIT && flat_dist(a.x, a.y, p.x, p.y) < 600.0);
+                    let h = worldgen::hash::mix(self.seed ^ p.id, cur_min);
+                    let roll = (h >> 8) as f64 / 16777216.0;
+                    if roll < survival::fauna::snare_catch_chance(near_warren, self.clock.hour, self.rain) {
+                        caught = true;
+                    }
+                }
+                if caught {
+                    p.on = true;
+                    self.events.push(crate::survive::Event { kind: EventKind::SnareSprung, x: p.x, y: p.y, z: p.z, amount: 1.0 });
+                }
             }
             self.craft.props[p_idx] = p;
-            if p.kind == PROP_SPIKES && p.hp <= 0.0 {
+            if (p.kind == PROP_SPIKES || p.kind == PROP_SNARE) && p.hp <= 0.0 {
                 self.craft.props.remove(p_idx);
             } else {
                 p_idx += 1;
@@ -882,7 +947,36 @@ impl Survival {
                     self.craft.props[pos] = p;
                     return true;
                 }
+                if p.kind == PROP_SNARE {
+                    if p.on {
+                        let meat_left = self.bag.add(item::RAW_MEAT, 1);
+                        if meat_left > 0 {
+                            let _ = self.loot.lay(p.x, p.y, p.z, Stack { item: item::RAW_MEAT, count: meat_left }, Vec::new());
+                        }
+                        let pelt_left = self.bag.add(item::PELT, 1);
+                        if pelt_left > 0 {
+                            let _ = self.loot.lay(p.x, p.y, p.z, Stack { item: item::PELT, count: pelt_left }, Vec::new());
+                        }
+                        p.on = false;
+                        p.age = 0.0;
+                        p.hp -= 1.4;
+                        if p.hp <= 0.0 {
+                            self.craft.props.remove(pos);
+                        } else {
+                            self.craft.props[pos] = p;
+                        }
+                        self.event(EventKind::PickedUp, p.x, p.y, p.z, item::RAW_MEAT as f64);
+                        self.craft.say("Collected rabbit from snare");
+                    } else {
+                        self.craft.say("Snare is set");
+                    }
+                    return true;
+                }
                 if p.kind == PROP_CAMPFIRE {
+                    if p.on && self.bag.count(item::RAW_MEAT) > 0 {
+                        self.craft.cook = Some((p.id, 0.0));
+                        return true;
+                    }
                     if !p.on || p.age > craft::CAMPFIRE_SECONDS * 0.5 {
                         if self.bag.spend(item::WOOD, 1) == 1 {
                             p.on = true;
@@ -933,7 +1027,13 @@ impl Survival {
             if p.kind == PROP_WORK_LIGHT {
                 return Some(if p.on { "Turn off work light".to_string() } else { "Turn on work light".to_string() });
             }
+            if p.kind == PROP_SNARE {
+                return Some(if p.on { "Collect rabbit from snare".to_string() } else { "Rabbit snare (set)".to_string() });
+            }
             if p.kind == PROP_CAMPFIRE {
+                if p.on && self.bag.count(item::RAW_MEAT) > 0 {
+                    return Some("Hold E: cook raw meat".to_string());
+                }
                 return Some(if p.on { "Douse / stoke campfire".to_string() } else { "Relight campfire (1 Wood)".to_string() });
             }
         }
@@ -1125,6 +1225,25 @@ pub fn draw_craft_prop(out: &mut Batch, kind: u8, x: f64, y: f64, z: f64, yaw: f
             out.mat = MAT_PLAIN;
         }
         PROP_BARREL | PROP_CRATE => crate::survive_camp::draw_prop(out, kind, x, y, z, yaw),
+        PROP_SNARE => {
+            out.mat = MAT_WOOD;
+            prism(out, x, y, z, 1.3, 18.0, 5, true, dark_wood);
+            slab(out, x, y, z + 15.0, yaw, 6.0, 14.0, 1.6, 1.6, wood);
+            slab(out, x, y, z + 8.0, yaw, 10.0, 2.0, 1.4, 14.0, wood);
+            out.mat = MAT_PLAIN;
+            let twine = Color::rgb(186, 166, 122);
+            slab(out, x, y, z + 0.8, yaw, 10.0, 12.0, 0.8, 0.8, twine);
+            slab(out, x, y, z + 0.8, yaw + 1.57, 10.0, 12.0, 0.8, 0.8, twine);
+            if on {
+                // Caught rabbit curled inside the sprung snare.
+                let fx = -(sin(yaw) as f64);
+                let fy = -(cos(yaw) as f64);
+                let rx = x + fx * 10.0;
+                let ry = y + fy * 10.0;
+                slab(out, rx, ry, z + 0.5, yaw, 0.0, 12.0, 7.5, 6.0, Color::rgb(136, 117, 95));
+                slab(out, rx, ry, z + 2.5, yaw, 5.5, 3.0, 3.5, 3.5, Color::rgb(214, 206, 192));
+            }
+        }
         PROP_SPIKES => {
             out.mat = MAT_WOOD;
             // (slab turns the other way than a gaze does)

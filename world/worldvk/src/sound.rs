@@ -29,7 +29,7 @@ use worldlib::survive_sounds::{name_of, Once, Told};
 
 use crate::echoes::Echoing;
 
-const PATCHES: [&str; 27] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report", "crack"];
+const PATCHES: [&str; 28] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell", "timber", "house", "blast", "blaze", "report", "crack", "fauna"];
 const BACKGROUND: [&str; 5] = ["wind", "gale", "rain", "river", "flutter"]; // what steps back while a shot rings
 const IN_A_ROOM: f32 = 0.18; // how much of a step, a door or a blow the walls of a room give back; out of doors only what is loud comes back
 const AT_HAND: f32 = 1.5; // metres: nothing is between the ear and what is nearer

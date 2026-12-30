@@ -128,6 +128,20 @@ impl Survival {
             Some((_, _, s)) => s,
             None => t,
         };
+        if self.wildlife.is_on() && long > 1.0e-6 {
+            let dir = [d[0] / long, d[1] / long, d[2] / long];
+            if let Some((ai, at_d, head)) = self.wildlife.ray_hit(a, dir, long * end) {
+                let to_a = [a[0] + dir[0] * at_d, a[1] + dir[1] * at_d, a[2] + dir[2] * at_d];
+                let full = ballistics::damage(&f.round);
+                let damage = if head { full * 1.8 } else { full };
+                self.hurt_animal(ai, damage, to_a);
+                self.fight.mark(to_a, true);
+                if f.round.weapon == weapon::CROSSBOW {
+                    self.bolt_of(world, to_a, &f.by);
+                }
+                return true;
+            }
+        }
         let to = [a[0] + d[0] * end, a[1] + d[1] * end, a[2] + d[2] * end];
         // seen from the muzzle on, and by and by on its true line; what it meets it is seen to meet
         let seen = f.seen(a);

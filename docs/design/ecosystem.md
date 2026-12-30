@@ -27,3 +27,10 @@ The island already has three planar-mesh animals (`deer`, `fox`, `rabbit`) drawn
 - Safety for existing gameplay: wolves and boars never spawn inside built-up (`houses > 0`) chunks; only `Idle`, `Wander`, or `Investigate` zombies turn toward wildlife.
 - Cost: active animal cap is `96`, all neighbour queries are bounded, and zero heap allocations happen inside per-animal inner loops.
 - Default non-survival frames stay byte-identical.
+
+## As built: Waves 1–4
+
+- **Waves 1–2 (`05b76496`):** `survival::fauna`, planar models (`wolf.rs`, `boar.rs`, `crow.rs`), carcass pose (`animal.rs`), living food web (`wildlife.rs`), animals ON by default in Survival, `Blow::Animal`, and `Foes::notice_wildlife` for `Idle`/`Wander`/`Investigate` outdoor zombies.
+- **Wave 3:** Added items `RAW_MEAT` (91), `COOKED_MEAT` (92), `PELT` (93) (`item::COUNT = 94`) with proved `gamerules` sizes/stacks and 3D shapes/inventory views; `needs::consume` applies `heal` on food so cooked meat heals `10.0`. Added `PROP_SNARE` (recipe `16`, `WOOD` + `TWINE`, snaps on live rabbits or passive roll away from player) and pelt recipes `17` (`pelt_jacket`) and `18` (`pelt_pack`) while preserving recipe IDs `0..15` (`PIPE = 15`). Added `Wildlife::ray_hit` / `melee_hit` / `carcass_near`, `Survival::hurt_animal` wired into `pellet`, `strike`, and `round_step` (with crossbow bolt recovery), field-dressing carcasses (faster with knife/hatchet/machete), and campfire cooking (`RAW_MEAT` → `COOKED_MEAT` with zombie noise lure).
+- **Wave 4:** Added procedural `fangsynth` patch `sounds/fauna.patch` & `sounds/fauna.presets` (`stag`, `fox`, `wolf`, `boar`, `crow`, `sizzle`), registered in `worldvk/src/sound.rs` (`PATCHES: [&str; 28]`), and wired `EventKind::{AnimalCall, AnimalHit, AnimalDied, AnimalDressed, MeatCooked, SnareSprung}` in `survive_sounds.rs`.
+

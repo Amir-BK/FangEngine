@@ -76,17 +76,19 @@ pub struct EcoEvents {
     pub noises: Vec<([f64; 3], f64)>,
     pub player_hits: Vec<([f64; 3], f64, bool)>,
     pub zombie_lures: Vec<([f64; 3], u32)>,
+    pub calls: Vec<([f64; 3], u8)>,
 }
 
 impl EcoEvents {
     pub fn new() -> EcoEvents {
-        EcoEvents { noises: Vec::new(), player_hits: Vec::new(), zombie_lures: Vec::new() }
+        EcoEvents { noises: Vec::new(), player_hits: Vec::new(), zombie_lures: Vec::new(), calls: Vec::new() }
     }
 
     pub fn clear(&mut self) {
         self.noises.clear();
         self.player_hits.clear();
         self.zombie_lures.clear();
+        self.calls.clear();
     }
 }
 
@@ -648,6 +650,7 @@ impl Wildlife {
                         if a.anger <= 0.0 {
                             a.anger = 6.0;
                             out.noises.push(([a.x, a.y, a.z], 720.0));
+                            out.calls.push(([a.x, a.y, a.z], WOLF));
                         }
                         if d <= def.attack_range && a.attacking <= 0.0 {
                             out.player_hits.push(([a.x, a.y, a.z], def.damage, (unit(mix(a.seed, 71)) as f64) < def.bleed));
@@ -662,6 +665,7 @@ impl Wildlife {
                         if a.anger <= 0.0 {
                             a.anger = 6.0;
                             out.noises.push(([a.x, a.y, a.z], 520.0));
+                            out.calls.push(([a.x, a.y, a.z], BOAR));
                         }
                         if d <= def.attack_range && a.attacking <= 0.0 {
                             out.player_hits.push(([a.x, a.y, a.z], def.damage, (unit(mix(a.seed, 73)) as f64) < def.bleed));
@@ -722,6 +726,7 @@ impl Wildlife {
                         a.attacking = def.attack_cooldown;
                         if target.hp - def.damage <= 0.0 {
                             a.feeding = if a.kind == WOLF { 12.0 } else { 8.0 };
+                            out.calls.push(([a.x, a.y, a.z], a.kind));
                         }
                     }
                 } else {
@@ -768,6 +773,7 @@ impl Wildlife {
             if emit_alarm {
                 let radius = if a.kind == WOLF { 720.0 } else { 420.0 };
                 out.noises.push(([a.x, a.y, a.z], radius));
+                out.calls.push(([a.x, a.y, a.z], a.kind));
             }
 
             // Feeding keeps predators crouched over the carcass briefly.
@@ -839,6 +845,7 @@ impl Wildlife {
             }
             if was_calm {
                 out.noises.push(([a.x, a.y, a.z], CROW_FLUSH_NOISE));
+                out.calls.push(([a.x, a.y, a.z], CROW));
             }
         }
 
@@ -944,6 +951,99 @@ impl Wildlife {
                 animal::draw(out, a, ox, oy);
             }
         }
+    }
+
+    // First living animal struck by ray `from + t * dir` (unit dir) within `reach`: (index, t, headshot).
+    pub fn ray_hit(&self, from: [f64; 3], dir: [f64; 3], reach: f64) -> Option<(usize, f64, bool)> {
+        let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+        if len < 1.0e-9 {
+            return None;
+        }
+        let d = [dir[0] / len, dir[1] / len, dir[2] / len];
+        let flat = d[0] * d[0] + d[1] * d[1];
+        let mut best: Option<(usize, f64, bool)> = None;
+        let mut near = reach;
+        for (i, a) in self.animals.iter().enumerate() {
+            if !a.alive() {
+                continue;
+            }
+            let def = fauna::def(a.kind);
+            let r = def.radius * 1.15;
+            let h = def.height * 1.15;
+            let base = a.z + a.altitude;
+            if flat < 1.0e-9 {
+                continue;
+            }
+            let ox = from[0] - a.x;
+            let oy = from[1] - a.y;
+            let t_mid = -(ox * d[0] + oy * d[1]) / flat;
+            if t_mid < -r || t_mid > near + r {
+                continue;
+            }
+            let px = ox + d[0] * t_mid;
+            let py = oy + d[1] * t_mid;
+            let off2 = px * px + py * py;
+            if off2 > r * r {
+                continue;
+            }
+            let half = (r * r - off2).sqrt() / flat.sqrt();
+            let t_hit = (t_mid - half).max(0.0);
+            if t_hit > near {
+                continue;
+            }
+            let z_hit = from[2] + d[2] * t_hit;
+            if z_hit < base - 2.0 || z_hit > base + h {
+                continue;
+            }
+            let head = def.height >= 20.0 && z_hit >= base + h * 0.7;
+            near = t_hit;
+            best = Some((i, t_hit, head));
+        }
+        best
+    }
+
+    // Nearest living non-crow animal inside weapon `w`'s melee arc.
+    pub fn melee_hit(&self, px: f64, py: f64, pz: f64, fx: f64, fy: f64, w: u8) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        let mut near = 1.0e9;
+        for (i, a) in self.animals.iter().enumerate() {
+            if !a.alive() || a.kind == CROW || (a.z - pz).abs() >= 40.0 {
+                continue;
+            }
+            let dx = a.x - px;
+            let dy = a.y - py;
+            let d2 = dx * dx + dy * dy;
+            if d2 < near && survival::weapon::blow_reaches(w, dx, dy, fx, fy) {
+                near = d2;
+                best = Some((i, d2));
+            }
+        }
+        best
+    }
+
+    // Nearest undressed non-crow carcass within reach in front of the player.
+    pub fn carcass_near(&self, px: f64, py: f64, pz: f64, fx: f64, fy: f64) -> Option<usize> {
+        let mut best: Option<(f64, usize)> = None;
+        for (i, a) in self.animals.iter().enumerate() {
+            if a.alive() || a.dressed || a.kind == CROW || (a.z - pz).abs() > 45.0 {
+                continue;
+            }
+            let dx = a.x - px;
+            let dy = a.y - py;
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > 110.0 {
+                continue;
+            }
+            let dot = if d > 1.0 { (dx * fx + dy * fy) / d } else { 1.0 };
+            if dot < 0.25 && d > 42.0 {
+                continue;
+            }
+            let score = d - dot * 25.0;
+            if best.map_or(true, |b| score < b.0) {
+                best = Some((score, i));
+            }
+        }
+        best.map(|b| b.1)
     }
 }
 

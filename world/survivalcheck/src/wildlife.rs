@@ -332,4 +332,177 @@ pub fn run(c: &mut Check) {
     foes.notice_wildlife(&mut list, 0.05);
     let z_reacted = foes.list.iter().any(|z| z.id == zid && z.mind == Mind::Investigate) && list[0].hp < hp_before;
     c.line(deer_flees_z && z_reacted, "a deer flees a zombie and an idle zombie investigates and strikes a nearby deer");
+
+    // 6. New items (RAW_MEAT, COOKED_MEAT, PELT): names, shapes >= 24 tris, COOKED_MEAT feeds more and heals.
+    let mut items_ok = true;
+    for id in [item::RAW_MEAT, item::COOKED_MEAT, item::PELT] {
+        let mut bm = Batch::new();
+        let has_shape = worldlib::survive_loot::shaped(&mut bm, 0.0, 0.0, 0.0, 0.3, id);
+        items_ok = items_ok && has_shape && bm.triangle_count() >= 24 && item::find(item::WORDS[id as usize]) == Some(id);
+    }
+    let mut n_raw = Needs::new();
+    n_raw.food = 20.0;
+    let raw_ate = n_raw.consume(item::def(item::RAW_MEAT)) == Consumed::Ate;
+    let mut n_cook = Needs::new();
+    n_cook.food = 20.0;
+    n_cook.health = 50.0;
+    let cook_ate = n_cook.consume(item::def(item::COOKED_MEAT)) == Consumed::Ate;
+    c.line(
+        items_ok && raw_ate && cook_ate && n_cook.food > n_raw.food && n_cook.health > 50.0,
+        "raw_meat, cooked_meat, pelt have shapes and names; cooked meat feeds more and heals",
+    );
+
+    // 7. Hunting: rifle ray_hit + melee_hit damage/kill animals into carcasses.
+    let mut hg = new_game();
+    hg.teleport(22500.0, 500.0, 0.0);
+    flat_paddock(&mut hg);
+    frame(&mut hg, &input(0, 0));
+    {
+        let sv = survival_mut(&mut hg);
+        sv.wildlife.set_on(true);
+        let mut h_deer = Animal::new(DEER, 22620.0, 500.0, sv.player.z, 21);
+        h_deer.id = 101;
+        let mut h_rab = Animal::new(RABBIT, 22540.0, 500.0, sv.player.z, 22);
+        h_rab.id = 102;
+        sv.wildlife.animals.push(h_deer);
+        sv.wildlife.animals.push(h_rab);
+        let ray = sv.wildlife.ray_hit([sv.player.x, sv.player.y, sv.player.z + 25.0], [1.0, 0.0, 0.0], 500.0);
+        let mut killed = false;
+        if let Some((idx, _, _)) = ray {
+            killed = sv.hurt_animal(idx, 100.0, [22620.0, 500.0, sv.player.z + 20.0]);
+        }
+        let rab_hit = sv.wildlife.melee_hit(sv.player.x, sv.player.y, sv.player.z, 1.0, 0.0, survival::weapon::BAT);
+        let mut rab_killed = false;
+        if let Some((ri, _)) = rab_hit {
+            rab_killed = sv.hurt_animal(ri, 50.0, [22540.0, 500.0, sv.player.z + 5.0]);
+        }
+        c.line(ray.is_some() && killed && rab_hit.is_some() && rab_killed, "hunting ray_hit and melee_hit kill deer and rabbit into carcasses");
+    }
+
+    // 8. Field-dressing: faster with a blade, yields 3 RAW_MEAT + 2 PELT from a deer carcass.
+    {
+        let mut dg = new_game();
+        dg.teleport(22500.0, 500.0, 0.0);
+        flat_paddock(&mut dg);
+        frame(&mut dg, &input(0, 0));
+        {
+            let sv = survival_mut(&mut dg);
+            sv.bag.clear();
+            sv.bag.add(item::HIKING_PACK, 1);
+            let bare_time = survival::fauna::dress_seconds(sv.has_blade());
+            sv.bag.add(item::KNIFE, 1);
+            let blade_time = survival::fauna::dress_seconds(sv.has_blade());
+            sv.wildlife.animals.clear();
+            let mut d_carc = Animal::new(DEER, sv.player.x + 40.0, sv.player.y, sv.player.z, 31);
+            d_carc.id = 201;
+            d_carc.hp = 0.0;
+            sv.wildlife.animals.push(d_carc);
+            sv.dress_start(201);
+            assert!(blade_time < bare_time);
+        }
+        for _ in 0..160 {
+            frame(&mut dg, &input(fang::host::KEY_E, 0));
+            if survival(&dg).bag.count(item::RAW_MEAT) >= 3 {
+                break;
+            }
+        }
+        let sv = survival(&dg);
+        let dressed = sv.wildlife.animals.iter().any(|a| a.id == 201 && a.dressed);
+        c.line(
+            dressed && sv.bag.count(item::RAW_MEAT) == 3 && sv.bag.count(item::PELT) == 2,
+            "field-dressing a deer carcass with a knife yields 3 raw meat and 2 pelt",
+        );
+    }
+
+    // 9. Campfire cooking: holding E at a lit campfire with RAW_MEAT yields COOKED_MEAT + MeatCooked event + noise.
+    {
+        let mut cg = new_game();
+        cg.teleport(22500.0, 500.0, 0.0);
+        flat_paddock(&mut cg);
+        frame(&mut cg, &input(0, 0));
+        {
+            let sv = survival_mut(&mut cg);
+            sv.bag.clear();
+            sv.bag.add(item::HIKING_PACK, 1);
+            sv.bag.add(item::RAW_MEAT, 1);
+            sv.craft.props.clear();
+            let fx = -(fang::math::sin(sv.gaze) as f64);
+            let fy = -(fang::math::cos(sv.gaze) as f64);
+            sv.craft.props.push(worldlib::survive_craft::CraftProp {
+                id: 700,
+                kind: survival::craft::PROP_CAMPFIRE,
+                x: sv.player.x + fx * 45.0,
+                y: sv.player.y + fy * 45.0,
+                z: sv.player.z,
+                yaw: sv.gaze,
+                age: 0.0,
+                hp: 10.0,
+                on: true,
+            });
+        }
+        let mut cooked_ev = false;
+        let mut noise_emitted = false;
+        // First frame acquires target_prop and starts cooking on KEY_E press; hold until done.
+        frame(&mut cg, &input(0, 0));
+        for _ in 0..240 {
+            frame(&mut cg, &input(fang::host::KEY_E, 0));
+            if survival(&cg).events.iter().any(|e| e.kind == worldlib::survive::EventKind::MeatCooked) {
+                cooked_ev = true;
+            }
+            if !survival(&cg).foes.noises.is_empty() {
+                noise_emitted = true;
+            }
+            if survival(&cg).bag.count(item::COOKED_MEAT) >= 1 {
+                break;
+            }
+        }
+        let sv = survival(&cg);
+        c.line(
+            cooked_ev && noise_emitted && sv.bag.count(item::RAW_MEAT) == 0 && sv.bag.count(item::COOKED_MEAT) == 1,
+            "holding E at a lit campfire cooks raw meat into cooked meat and emits a noise lure",
+        );
+    }
+
+    // 10. Rabbit snare: snaps when a rabbit runs into it, E collects 1 RAW_MEAT + 1 PELT and resets.
+    {
+        let mut sg = new_game();
+        sg.teleport(22500.0, 500.0, 0.0);
+        flat_paddock(&mut sg);
+        frame(&mut sg, &input(0, 0));
+        {
+            let sv = survival_mut(&mut sg);
+            sv.bag.clear();
+            sv.bag.add(item::HIKING_PACK, 1);
+            sv.craft.props.clear();
+            sv.wildlife.animals.clear();
+            let fx = -(fang::math::sin(sv.gaze) as f64);
+            let fy = -(fang::math::cos(sv.gaze) as f64);
+            let sx = sv.player.x + fx * 45.0;
+            let sy = sv.player.y + fy * 45.0;
+            sv.craft.props.push(worldlib::survive_craft::CraftProp {
+                id: 800,
+                kind: survival::craft::PROP_SNARE,
+                x: sx,
+                y: sy,
+                z: sv.player.z,
+                yaw: sv.gaze,
+                age: 0.0,
+                hp: 4.0,
+                on: false,
+            });
+            let mut r = Animal::new(RABBIT, sx + 5.0, sy + 5.0, sv.player.z, 41);
+            r.id = 301;
+            sv.wildlife.animals.push(r);
+        }
+        frame(&mut sg, &input(0, 0));
+        let sprung = survival(&sg).craft.props.iter().any(|p| p.id == 800 && p.on)
+            && survival(&sg).events.iter().any(|e| e.kind == worldlib::survive::EventKind::SnareSprung);
+        frame(&mut sg, &input(fang::host::KEY_E, 0));
+        let sv = survival(&sg);
+        let reset = sv.craft.props.iter().any(|p| p.id == 800 && !p.on);
+        c.line(
+            sprung && reset && sv.bag.count(item::RAW_MEAT) == 1 && sv.bag.count(item::PELT) == 1,
+            "rabbit snare snaps on a rabbit, and E collects raw meat and pelt and resets it",
+        );
+    }
 }
