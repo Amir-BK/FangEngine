@@ -39,7 +39,7 @@ Sosnovka, a hamlet at -346 -1238
 Novaya Dubrava, a hamlet at 1152 115
 Vzletny, a village at -115 950
 40.6 m above the sea, dry
-29 roads, 1 runways
+30 roads, 1 runways
 ```
 
 `bins/island_map` draws the map of an island into `island.ppm` and prints its weather.
@@ -72,4 +72,4 @@ A new version may also change the island a name gives. A game that keeps things 
 ## What to know
 
 - Proved memory-safe by Rattle. That does not say that an island is a good one.
-- Many modules are ports of an earlier game of the same author, written in JavaScript, and agree with it to the last bit; comments name its files.
+- Many modules are ports of an earlier game of the same author, written in JavaScript, and agree with it to the last bit, but for the streets of the grid towns; comments name its files.

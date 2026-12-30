@@ -4,7 +4,8 @@ Written before the world had public buildings (`civic.rs`), the island and its h
 looked at again. The game's own plan of public buildings, which the network reads, is `civicplan.rs`.
 
 The network is ported (`world/worldgen/src/rivers*.rs`, `bash tools/check-rivers.sh`): the game's second pass, identical to the last
-bit to `public/rivers.js` with grid towns (`ZG_ORGANIC_TOWNS=0`). The game ships organic towns on, and that changes the network:
+bit to `public/rivers.js` with grid towns (`ZG_ORGANIC_TOWNS=0`). The grid towns' streets are not the original's (`roads.rs`, `build_town`), so
+the check gives the original ours (`tools/golden/streets.mjs`). The game ships organic towns on, and that changes the network:
 7,313 of the 22,186 compared answers then differ (`tools/golden/rivers.mjs --organic`). Nothing in our world reads it. Map:
 `bash tools/check-rivers.sh --map`. Scale: 33 units a metre, so a brook is 1.5 m wide, a stream 3 m, a river 8.4 m, a wide river
 15.6 m; a network region (8,000) is 240 m.

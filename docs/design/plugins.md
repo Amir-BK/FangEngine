@@ -6,7 +6,7 @@ or ties one down changes its row here. It goes on from the layers of `worldlib` 
 **In short**
 
 - The engine never uses the game (`tools/check-engine.sh`). Inside the game only programs use Vulkan, never the libraries.
-- Ready to be used elsewhere: `fang`, `rattlib`, `fangsynth`, `fangecho` and `flightlib`. `worldgen` is, but for one licence (below). `fangecho` still lacks a manifest. None is published.
+- Ready to be used elsewhere: `fang`, `rattlib`, `fangsynth`, `fangecho`, `flightlib` and `worldgen`. `fangecho` still lacks a manifest. None is published.
 - Next to be taken out of the game: cars, then boats and bicycles.
 - The look of the island (its streets, trees, water, weather and night) is written into the Vulkan renderer and is the hardest to separate.
 
@@ -68,7 +68,7 @@ them. They can be used from this repository.
 | Synthesiser | `fangsynth` | no | accepted with its program, not published | |
 | Walls and sound | `fangecho` | no | new on 28 December 2026, knows `fang` only; README and `examples/echocheck` are there | not tried as a package, a manifest |
 | Aircraft | `flightlib` | no | accepted with its program, not published | the names of these three are general ones, and a published name stays: decide before |
-| World from a seed | `worldgen` | no | accepted with its program, **not to be published yet** | **Licence:** the streets of the grid towns (`roads.rs`: `street`, `lay_out`) follow `build_city_street` of Cataclysm: DDA statement by statement, which is CC BY-SA 3.0 and not MIT. They must be written anew, or the owner decides otherwise. Else: its interface is `land.rs`, in metres; the game itself does not go through it, so change it when the game's world gets a new switch (`Land::island`) |
+| World from a seed | `worldgen` | no | accepted with its program, not published | The streets of the grid towns are a layout of our own since 30 December 2026; before, they followed Cataclysm: DDA (CC BY-SA 3.0). Its interface is `land.rs`, in metres; the game itself does not go through it, so change it when the game's world gets a new switch (`Land::island`) |
 | Cars | `worldlib`: `cars` `cardrive` `crashing` `drivetrain` `carmodel` `carbody` `cardents` | no | tied | they ask `World` for ground and obstacles, and `survival` for harm |
 | Boats, bicycles | `worldlib`: `boats` `bikes` and their models | no | tied | the same, and the figure that sits on them |
 | Seats, a shared fleet | `worldlib`: `ride` `fleet` | no | tied | figure, world and network at once; after the vehicles themselves |
@@ -82,7 +82,7 @@ About twenty links in `worldlib` still go up from one layer to a higher one; `la
 
 ## Order
 
-1. **The three that stand alone** (`flightlib`, `fangsynth`, `worldgen`): prepared, to be published by the owner after `fang`; `worldgen` once its licence is settled.
+1. **The three that stand alone** (`flightlib`, `fangsynth`, `worldgen`): prepared, to be published by the owner after `fang`.
 2. **Cars:** the pilot for taking something out of `worldlib`. Done when a small program drives a car over ground of its own, and the game's
    driving steps and pictures are the same bits as before.
 3. **Boats and bicycles** the same way.

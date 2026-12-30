@@ -66,7 +66,41 @@ fn original(name: &str) -> Seed {
     s
 }
 
+// worldcheck streets R SEED ...: the streets of the towns up to R regions from the middle, for tools/golden/streets.mjs.
+fn streets(args: &Vec<String>) {
+    let r = args[2].parse::<i32>().unwrap_or(0);
+    let mut o = String::new();
+    for name in args.iter().skip(3) {
+        o.push_str(&format!("S {}\n", name));
+        let seed = original(name);
+        for ty in -r..r + 1 {
+            for tx in -r..r + 1 {
+                let t = town_at(&seed, tx, ty);
+                if !t.ok {
+                    continue;
+                }
+                let g = build_town(&seed, &t);
+                o.push_str(&format!("{} {}", tx, ty));
+                for y in (ty * 40 - 20)..(ty * 40 + 21) {
+                    for x in (tx * 40 - 20)..(tx * 40 + 21) {
+                        if g.has(x, y) {
+                            o.push_str(&format!(" {},{}", x, y));
+                        }
+                    }
+                }
+                o.push('\n');
+            }
+        }
+    }
+    print!("{}", o);
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 3 && args[1] == "streets" {
+        streets(&args);
+        return;
+    }
     let mut o = Out { v: Vec::new() };
     let mut r = Stream::new();
     let look = Look::new();
