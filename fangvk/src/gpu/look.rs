@@ -1085,7 +1085,8 @@ impl Gpu {
 
     // The map of the volumetric clouds' shade that the look's shaders read. The sets are not in use.
     pub(super) fn look_shade(&mut self, view: u64) {
-        let iinfo = VkDescriptorImageInfo { sampler: self.sampler, image_view: view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        let sampler = if self.look.trample_sampler != 0 { self.look.trample_sampler } else { self.sampler };
+        let iinfo = VkDescriptorImageInfo { sampler: sampler, image_view: view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         for s in 0..self.look.set_count {
             let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: self.look.set[s], dst_binding: 3, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() };
             // SAFETY: valid device; no frame that reads the set has been recorded yet; the write and the info outlive the call
