@@ -12,7 +12,7 @@ One flies the helicopter and never leaves it. Three things pull against each oth
   56 % of a tank on the way with its crate. Colonies fill it from their own store, in 18 seconds. With an empty one the helicopter comes down gently, whatever one was doing; if there is no fuel to be had there it stays,
   and the next one flies.
 - **Noise.** A helicopter is the loudest thing on the island. Where it hovers the dead come, and they stay under it. Setting a crate down slowly over a colony brings them to its walls.
-- **The swarm.** Hundreds in a village, thousands in a town. They hold what they stand on: a crate with a crowd round it cannot be hooked. They have to be drawn away first.
+- **The swarm.** A few hundred in a town, and up to 8,000 in one out of three; 10,000 gathered in sight cost some 3 ms of the graphics card and 1 ms of a processor (1280x720, a busy machine). They hold what they stand on: a crate with a crowd round it cannot be hooked. They have to be drawn away first.
 
 ## No new places
 

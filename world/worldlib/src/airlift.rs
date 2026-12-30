@@ -367,8 +367,8 @@ impl Game {
                 }
             }
             // one town in three swarms
-            let many = (40 + 45 * t.3.max(1) as u32) * if dice.next_u32() % 3 == 0 { 5 } else { 1 };
-            homes.push(Home { x: t.1[0] * GU, y: t.1[1] * GU, r: t.2.max(60.0).min(260.0) * GU, many: many.min(4000) });
+            let many = (80 + 90 * t.3.max(1) as u32) * if dice.next_u32() % 3 == 0 { 8 } else { 1 };
+            homes.push(Home { x: t.1[0] * GU, y: t.1[1] * GU, r: t.2.max(60.0).min(260.0) * GU, many: many.min(8000) });
             out.push(Town { name: t.0.clone(), at: t.1, street: rough(best.1, best.2, 0.0) });
         }
         let walls = (0..colonies.len()).filter(|i| halves[*i] > 0.0).map(|i| Wall { x: colonies[i].at[0] * GU, y: colonies[i].at[1] * GU, half: halves[i] }).collect();

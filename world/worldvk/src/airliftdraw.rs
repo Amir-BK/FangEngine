@@ -169,15 +169,26 @@ pub fn marks(gpu: &mut Gpu, game: &Game, camera: &Camera) {
         _ => a.colonies.len(),
     };
     let half = ((3.0 * u) as i32).max(2);
-    for (i, c) in a.colonies.iter().enumerate() {
-        if i == of || c.lost || a.here == Some(i) {
+    // the nearest first: a name that would lie over another is left out, and on the way with a job only those one passes are there
+    let mut list: Vec<(f64, usize)> = (0..a.colonies.len()).map(|i| (see(&a.pads[i], 0.0).3, i)).collect();
+    list.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut named: Vec<(i32, i32, i32)> = Vec::new();
+    for (far, i) in list {
+        let c = &a.colonies[i];
+        if i == of || c.lost || a.here == Some(i) || (goal.is_some() && far > 1500.0) {
             continue;
         }
-        let (x, y, seen, far) = see(&a.pads[i], 8.0 * GU);
+        let (x, y, seen, _far) = see(&a.pads[i], 8.0 * GU);
         if seen {
-            gpu.hud_panel(x as i32 - half - 1, y as i32 - half - 1, 2 * half + 2, 2 * half + 2, PLATE, 0.6);
-            gpu.hud_panel(x as i32 - half, y as i32 - half, 2 * half, 2 * half, if low(c) { RED } else { WHITE }, 0.9);
-            middle(gpu, x as i32, y as i32 - half - 10 * text, text, SOFT, &format!("{}  {}", c.name, metres(far)));
+            let (x, y) = (x as i32, y as i32);
+            gpu.hud_panel(x - half - 1, y - half - 1, 2 * half + 2, 2 * half + 2, PLATE, 0.6);
+            gpu.hud_panel(x - half, y - half, 2 * half, 2 * half, if low(c) { RED } else { WHITE }, 0.9);
+            let words = format!("{}  {}", c.name, metres(far));
+            let wide = gpu.hud_words_width(text, &words) / 2 + 4 * text;
+            if !named.iter().any(|n| (n.0 - x).abs() < n.2 + wide && (n.1 - y).abs() < 10 * text) {
+                middle(gpu, x, y - half - 10 * text, text, SOFT, &words);
+                named.push((x, y, wide));
+            }
         }
     }
     if let Some((p, what)) = goal {
