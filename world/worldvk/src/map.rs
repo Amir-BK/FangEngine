@@ -412,6 +412,14 @@ impl MapView {
         if let (true, false, Some(r)) = (self.open, self.was_open, game.round()) {
             self.zoom = if r.now.current.r as f64 > ZOOMS[0] * METRE { 1 } else { 0 };
         }
+        // Airlift: it opens at the nearest one that shows where the job goes, or the jobs one may take
+        if let (true, false, Some(a), Some(f)) = (self.open, self.was_open, &game.airlift, &game.flight) {
+            let (x, y, _z) = f.pos_game();
+            let far = a.job.iter().chain(a.offers.iter().filter(|_| a.job.is_none())).map(|j| (a.pads[j.to].x - x).hypot(a.pads[j.to].y - y)).fold(0.0, f64::max);
+            while self.zoom + 1 < ZOOMS.len() && ZOOMS[self.zoom] * METRE < 1.1 * far {
+                self.zoom += 1;
+            }
+        }
         if !self.was_open {
             self.half = ZOOMS[self.zoom];
         }
@@ -588,6 +596,37 @@ impl MapView {
                 boat_mark(gpu, &v, at);
             }
         }
+        // Airlift: how far the tank goes, the way of the job, and the colonies (airliftdraw.rs has the rest)
+        if let (Some(a), Some(f)) = (&game.airlift, &game.flight) {
+            let (px, py, _pz) = f.pos_game();
+            let mut tris: Vec<CachedTri> = Vec::new();
+            let mut buf = TriBuf { verts: &mut tris, room: gpu.hud_room(), truncated: false };
+            ring(&mut buf, &v, [px, py, survival::airlift::reach(a.fuel, a.weight()) * METRE], 1.6 * u, WHITE);
+            let mut from = (px, py);
+            for p in a.goal().map(|g| g.0).iter().chain(a.job.iter().map(|j| &a.pads[j.to])) {
+                strip(&mut buf, &v, &Strip { x0: from.0, y0: from.1, x1: p.x, y1: p.y, hw: 0.0, kind: ROAD_RUNWAY }, 1.6 * u, WHITE);
+                from = (p.x, p.y);
+            }
+            for i in 0..tris.len() {
+                gpu.hud_triangle(tris[i].at, tris[i].color);
+            }
+            for i in 0..a.pads.len() {
+                let (c, x, y) = (&a.colonies[i], v.sx(a.pads[i].x), v.sy(a.pads[i].y));
+                let e = v.edges();
+                if x < e[0] + 9.0 * u || x > e[2] - 9.0 * u || y < e[1] + 9.0 * u || y > e[3] - 9.0 * u {
+                    continue;
+                }
+                // (a diamond: a town's mark is a square)
+                for (r, color) in [(8.5 * u, BACK), (6.5 * u, if c.lost { LINE } else if c.siege || c.stores < 0.25 { crate::ink::RED } else { WHITE })] {
+                    gpu.hud_triangle([[x - r, y], [x, y - r], [x + r, y]], [[color.r, color.g, color.b, 255]; 3]);
+                    gpu.hud_triangle([[x - r, y], [x + r, y], [x, y + r]], [[color.r, color.g, color.b, 255]; 3]);
+                }
+            }
+            for (i, _m, b) in colony_names(gpu, &v, game) {
+                gpu.hud_panel(b[0] + 1, b[1] + 1, b[2] - b[0] - 2, b[3] - b[1] - 2, BACK, 0.72);
+                gpu.hud_words(b[0] + 3, b[1] + 2, v.text, WHITE, 1.0, &a.colonies[i].name);
+            }
+        }
         // a round: the circle as it is, and the one it closes to (royale.rs)
         if let Some(r) = game.round() {
             let mut tris: Vec<CachedTri> = Vec::new();
@@ -703,9 +742,47 @@ impl MapView {
             taken.push([lx - 3, ly - 2, lx + w + 3, ly + h + 2]);
             taken.push([(x - 0.5 * z) as i32, (y - 1.3 * z) as i32, (x + 0.5 * z) as i32, y as i32]);
         }
+        // (the towns' names keep off those of Airlift's colonies)
+        for c in colony_names(gpu, v, game).iter() {
+            taken.push(c.1);
+            taken.push(c.2);
+        }
         taken
     }
 
+}
+
+// Airlift's colonies in view: which, where the mark is, and the name's rectangle: under the mark, over it or beside it, wherever no other is.
+fn colony_names(gpu: &Gpu, v: &View, game: &Game) -> Vec<(usize, [i32; 4], [i32; 4])> {
+    let mut out: Vec<(usize, [i32; 4], [i32; 4])> = Vec::new();
+    let a = match &game.airlift {
+        Some(a) => a,
+        None => return out,
+    };
+    let (r, h) = ((9.0 * v.u) as i32, 7 * v.text);
+    let mark = |i: usize| {
+        let (x, y) = (v.sx(a.pads[i].x) as i32, v.sy(a.pads[i].y) as i32);
+        [x - r, y - r, x + r, y + r]
+    };
+    for i in 0..a.pads.len() {
+        let m = mark(i);
+        if m[0] < v.x0 || m[2] > v.x0 + v.side || m[1] < v.y0 || m[3] > v.y0 + v.side {
+            continue;
+        }
+        let (x, y) = (m[0] + r, m[1] + r);
+        let w = gpu.hud_words_width(v.text, &a.colonies[i].name);
+        for (lx, ly) in [(x - w / 2, y + r + 2), (x - w / 2, y - r - h - 2), (x + r + 4, y - h / 2), (x - r - w - 4, y - h / 2)] {
+            let lx = lx.max(v.x0 + 3).min(v.x0 + v.side - w - 3);
+            let b = [lx - 3, ly - 2, lx + w + 3, ly + h + 2];
+            let meets = |t: &[i32; 4]| b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1];
+            if ly < v.y0 + 3 || ly + h > v.y0 + v.side - 3 || out.iter().any(|t| meets(&t.2)) || (0..a.pads.len()).any(|k| meets(&mark(k))) {
+                continue;
+            }
+            out.push((i, m, b));
+            break;
+        }
+    }
+    out
 }
 
 // The view's half width a frame of `dt` seconds later: the same share of the way each moment, by ratio, so that it looks as even out as in.

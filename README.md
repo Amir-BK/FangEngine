@@ -115,7 +115,9 @@ and those below it, never one above:
   ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
 - **Onslaught**, a survivor-like: a gun that fires by itself, three cards at each new level, grenades, fire bottles and air strikes, and a horde that beats
   down doors, walls and whole houses ([docs/design/onslaught.md](docs/design/onslaught.md)).
-- **Flight**, **Airlift**, a **Sandbox** and a **Test Map** with every vehicle and item laid out.
+- **Airlift**: fly supplies between walled colonies with a helicopter, a hook on a line and little fuel, over towns full of zombies that follow noise
+  ([docs/design/airlift.md](docs/design/airlift.md)).
+- **Flight**, a **Sandbox** and a **Test Map** with every vehicle and item laid out.
 
 They share one world, made from a seed:
 

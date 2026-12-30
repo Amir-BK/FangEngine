@@ -93,11 +93,6 @@ impl Console {
         m
     }
 
-    // Runs preset semicolon-separated commands (e.g. from the launcher) before the first frame.
-    pub fn run_preset(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
-        self.script(commands, game, day, look);
-    }
-
     // FANG_CMD: commands to begin with, separated by semicolons.
     pub fn start(&mut self, game: &mut Game, day: &mut Daylight, look: bool) {
         if let Ok(v) = std::env::var("FANG_CMD") {
@@ -366,6 +361,32 @@ impl Console {
                 // `onslaught later SECONDS`: it begins so far into the run; `auto`: and takes its cards by itself (for checks and pictures)
                 if arg == "auto" || arg == "later" {
                     game.rush_later(arg2.parse::<f64>().unwrap_or(0.0), arg == "auto");
+                }
+                return true;
+            }
+            "airlift" => {
+                if game.led.is_some() || game.rush.is_some() || game.royale.is_some() {
+                    self.say("not in this way to play");
+                    return false;
+                }
+                if !game.enable_airlift() {
+                    self.say("this island has too few places for colonies (it needs its roads and airfields)");
+                    return false;
+                }
+                // `airlift deliver`, `fetch` or `relieve`: with such a job already; `airlift auto`: he plays it himself (for checks and pictures; airpilot.rs)
+                let kind = match arg {
+                    "deliver" => Some(survival::airlift::Kind::Deliver),
+                    "fetch" => Some(survival::airlift::Kind::Fetch),
+                    "relieve" => Some(survival::airlift::Kind::Relieve),
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    let _ = game.airlift_take(k);
+                }
+                if let Some(a) = game.airlift.as_mut() {
+                    if arg == "auto" || arg2 == "auto" {
+                        a.pilot = Some(worldlib::airpilot::Pilot::new());
+                    }
                 }
                 return true;
             }

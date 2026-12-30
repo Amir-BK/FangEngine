@@ -45,7 +45,7 @@ Seen in the pictures of the unchanged game (`tools/room-sheet.sh`):
 5. Left in a hurry, not a hundred years ago: a chair on its side, a drawer out, papers; no jungle, no collapse. (Destruction is another branch.)
 6. Thin and deep: window frames set back in the wall, thin bars, a sill; thin eaves with a gutter. No boxes standing out.
 7. Planar and slightly angular like the new figures; patterns come from the shader, coarse enough to belong to flat faces.
-8. A room must still make sense: no window blocked, everything in reach (`tools/check-rooms.sh`).
+8. A room must still make sense: no window blocked, everything in reach, and no window low over what one stands on, be it a floor, a gallery or a stair (`tools/check-rooms.sh`).
 
 ## As built
 

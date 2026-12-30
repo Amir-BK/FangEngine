@@ -32,7 +32,7 @@ const WORLD_VARIANTS = [
   { name: 'survival', base: ['survive'], summary: 'Survival Arcade on the island: hordes, brutes, supply crates; 08:00 start, 30-min day, loot, cars, map (M)' },
   { name: 'survival-hardcore', base: ['survive'], env: { FANG_HARDCORE: '1' }, summary: 'Hardcore Survival: the same island, slow and quiet; nobody is sent after you' },
   { name: 'survival-testmap', base: ['survive'], env: { FANG_TEST_MAP: '1' }, summary: 'Test Map: a small island with every vehicle and item laid out, no zombies' },
-  { name: 'survival-airlift', base: ['survive', 'airlift'], summary: 'Survival beside the helicopter, with three rifles' },
+  { name: 'survival-airlift', base: ['survive', 'airlift'], summary: 'Airlift: supplies between walled colonies by helicopter, on little fuel' },
   { name: 'survival-night', base: ['survive'], env: { FANG_TIME: '19:30' }, summary: 'Survival from 19:30: the pack arrives soon' },
   { name: 'survival-fast', base: ['survive'], env: { FANG_DAY: '10' }, summary: 'Survival with a whole day in 10 minutes' },
   { name: 'world-flight', base: ['fly'], env: { FANG_TRAFFIC: '4' }, summary: 'Flight: starts between the An-2 and the helicopter (F boards the nearer), air traffic' },
