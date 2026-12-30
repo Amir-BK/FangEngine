@@ -275,7 +275,7 @@ in worlds without an island.
   leaves that a tree still has. By the spot alone, so a stand-in beyond the chunks has the same colour (a dead tree is a grey-brown crown there, from 1 km on).
 - **Undergrowth** (`scatter::add_undergrowth`, `Grove::under`): hazels, young birches and, in the conifer stands, young spruces, in thickets with open
   floor between them. They are drawn as the trees are, but without stand-ins: they shrink away between 150 and 210 m from the camera. The bushes of the open country are
-  hazels too. Fallen trunks with stubs of branches are part of the chunk's mesh. A walker goes through all of these.
+  hazels too. Fallen trunks with stubs of branches are part of the chunk's mesh. A walker goes through all of these; a car flattens the undergrowth and the wild bushes (`brush.rs`, `destruction.md`).
 - **Beyond the chunks** one shape, a flat one of four rings and a top that turns to the camera, takes the outline of its species in `tree_forest.glsl`. A record's fourth number holds the
   turn (3 bits), the species (3; 7 is a saguaro), the width (4) and the rank (6).
 - **Airfields**: no tree within 39 m of a runway, an apron or a track, and beyond the runway's ends trees stay under a slope

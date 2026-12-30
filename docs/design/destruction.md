@@ -152,6 +152,10 @@ Checks: `survivalcheck crash`. The console's word `wreck PERCENT` (or `wreck X Y
   while the lengths beside it lean into the gap; whoever likes walks, drives or taxis over it, zombies too. The gate's blocks,
   the bridges' rails and the port's fences stay as they are.
 - **A hedge or a shrub** bursts into leaves, which float down, lie about for some seconds and are gone; no planks (`survive_debris.rs`).
+- **A wild bush** and the young trees of a wood's floor (up to 6 m) burst into leaves too, for any car faster than 5 km/h; a slower one parts them. It costs the car up to 8 % of its speed each and nothing of its condition. The larger saplings fall over as well. A blast flattens those within its reach. What is flat stays so until the
+  world is left. It is no edit, for a drive through a wood flattens hundreds: `World::flat` keeps the last 6,000 (`brush.rs`). On foot one walks through them as before. Together each player sees only what their own picture flattened. The bushes of the deserts are part of the ground's mesh and stay.
+- **A petrol pump** that a car runs into at 26 km/h or more breaks: petrol burns at its foot, and 2.5 s later it goes up as one that was shot does, and takes the other pump along. Who backs off at once gets away with the crash; who stays loses most of their health and nearly half of the car (`Survival::pump_struck`). Slower than that nothing happens.
+  Not in a shared world, where nothing goes up yet.
 - **Road signs** (signposts, town signs, warnings, kilometre posts, those in the streets, the airfield's at its gate) give way as other small posts do (`carbox::is_sign`) and come off whole: the chunk keeps the
   triangles of each (`signfall.rs`), and the sign tumbles as a stiff body (`tumble.rs`) and lies there, up to ten of them, until the game is left. Nothing collides with it. A stub stays in the ground. A sign on two posts loses its plate with the first.
 - **A garden table** goes to pieces too. Bins, hydrants, letter boxes and benches burst as before. **What still stands**: utility poles, hand pumps, wells, the boards of petrol stations.
@@ -198,7 +202,7 @@ One rule, `blast(place, kind)`, for whatever goes up. It asks everything round t
 - **Where they are:** 47 grenades in a hundred barracks, 10 in a hundred police stations, in every second hut of an airfield's store and one time in five a charge, on every eighth dead soldier; gas bottles 1.3 to a hundred rooms, in kitchens and the back rooms of shops. In a round of the royale about ten grenades, two charges and a gas
   bottle to a hundred rooms.
 - **In hardcore** half as many of all of it, no pipe bombs, no arc in the picture while G is held, and a burning car only burns out. (My proposal; the owner has not said yet what hardcore is to have.)
-- **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into goes up, once, burns for half a minute and stays there as a black hull.
+- **Cars:** in the other modes one goes up five seconds after its engine died, for whoever shot it; the next one in a row, a metre off, keeps a quarter of its condition. Who gets out in the first seconds and runs is safe. A pump that three pistol rounds go into, or a car, goes up, once, burns for half a minute and stays there as a black hull.
 - **None in a shared world**: not on the ground, not in a crate, not on the dead.
 - **The ring shows where a thing comes to lie**, not where it first strikes: a grenade bounces and rolls some 3 m on. Thrown low along the ground it rolls up to 7.
 - `FANG_REDUCE_FLASHES=1`, the switch for gentle lightning, takes the white flash away and keeps the picture still.

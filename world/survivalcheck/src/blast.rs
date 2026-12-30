@@ -1356,7 +1356,8 @@ fn pumps_near(g: &Game) -> Vec<Obstacle> {
     list
 }
 
-fn pumps(c: &mut Check) {
+// A game beside a petrol station, and its pumps (none: there is no station within reach).
+fn at_station() -> (Game, Vec<Obstacle>) {
     let mut g = quiet();
     let (hx, hy) = (g.ch.x, g.ch.y);
     let mut found = pumps_near(&g);
@@ -1373,9 +1374,90 @@ fn pumps(c: &mut Check) {
         }
         found = pumps_near(&g);
     }
+    (g, found)
+}
+
+// A car runs into a pump: petrol burns at its foot, and a while later it goes up, with the other one. A driver who backs off at once lives; a nudge does nothing.
+fn pump_run_into(c: &mut Check) {
+    for backs in [true, false] {
+        let (mut g, found) = at_station();
+        if found.is_empty() {
+            return c.line(false, "there is a petrol station");
+        }
+        let p = found[0];
+        g.enable_cars();
+        // from the side with room, across the island
+        let mut near = Vec::new();
+        let mut from = None;
+        for side in [1.0, -1.0] {
+            let (dx, dy) = (-p.uy * side, p.ux * side);
+            let free = (2..7).all(|n| {
+                let (x, y) = (p.x + dx * 60.0 * n as f64, p.y + dy * 60.0 * n as f64);
+                g.world.obstacles_near(x, y, 46.0, &mut near);
+                near.iter().all(|q| q.rooftop)
+            });
+            if free && from.is_none() {
+                from = Some((dx, dy));
+            }
+        }
+        let (dx, dy) = match from {
+            Some(f) => f,
+            None => return c.line(false, "a car gets to the pump"),
+        };
+        let angle = atan2(-dy as f32, -dx as f32) as f64;
+        let put = |g: &mut Game, speed: f64| {
+            if let Some(cars) = g.cars.as_mut() {
+                cars.put_driven(&g.world, p.x + dx * 200.0, p.y + dy * 200.0, angle, SEDAN, 0);
+                if let Some(d) = cars.driven.as_mut() {
+                    d.state.speed = speed;
+                }
+            }
+        };
+        if backs {
+            put(&mut g, 150.0);
+            let none = goes_up_after(&mut g, 5.0);
+            c.line(none.is_none() && survival(&g).blasts.hulls.is_empty() && survival(&g).fires.burning.is_empty(), "a car that rolls against a pump does nothing to it");
+        }
+        put(&mut g, 430.0);
+        let (mut met, mut up, mut booms) = (None, None, 0);
+        let mut burns = false;
+        for n in 0..420 {
+            let s = survival_mut(&mut g);
+            s.foes.list.clear();
+            let keys = if backs && met.map_or(false, |m| n > m + 20) { fang::host::KEY_DOWN } else { 0 };
+            frame(&mut g, &input(keys, 0));
+            if met.is_none() && !survival(&g).fires.burning.is_empty() {
+                met = Some(n);
+                burns = survival(&g).blasts.hulls.is_empty();
+            }
+            let now = seen(&g, EventKind::Explodes);
+            if now > 0 && up.is_none() {
+                up = Some(n);
+            }
+            booms += now;
+        }
+        let after = match (met, up) {
+            (Some(m), Some(u)) => (u - m) as f64 / 60.0,
+            _ => 0.0,
+        };
+        let s = survival(&g);
+        let left = g.cars.as_ref().and_then(|v| v.driven).map_or(0.0, |d| d.cond.whole);
+        println!("      the driver {}: {:.0} of 100 health, {:.2} of the car", if backs { "backs off" } else { "stays" }, s.needs.health, left);
+        if backs {
+            c.line(burns && s.blasts.hulls.len() == 2 && booms >= 2 && after > 2.0 && after < 3.0, &format!("a car at 46 km/h breaks a pump: petrol burns there, {:.1} s later it goes up, and the other with it", after));
+            c.line(!s.dead && s.needs.health > 40.0, "a driver who backs off after a third of a second lives");
+        } else {
+            c.line(left < 0.7 && (s.dead || s.needs.health < 40.0), "one who stays is badly hurt, and so is the car");
+        }
+    }
+}
+
+fn pumps(c: &mut Check) {
+    let (mut g, found) = at_station();
     if found.is_empty() {
         return c.line(false, "there is a petrol station");
     }
+    let (hx, hy) = (found[0].x + 9000.0, found[0].y);
     // the player off to a side from which the first is seen
     let p = found[0];
     let mid = [p.x, p.y, p.z0 + 44.0];
@@ -1935,6 +2017,7 @@ pub fn run(c: &mut Check) {
     set_alight(c);
     house_bottle(c);
     pumps(c);
+    pump_run_into(c);
     lured(c);
     people(c);
     round_runs(c);

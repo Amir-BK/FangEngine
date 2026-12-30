@@ -52,6 +52,20 @@ impl Splinters {
         self.cracks.push(Crack { at: [o.x, o.y, ground], stuff: stuff });
     }
 
+    // A car, one's own or another's, is here now: the wild bushes under it go flat. That is this game's picture alone: they stop nobody, so
+    // the server knows nothing of them, and the drive is the same with them.
+    pub fn rolls_over(&mut self, world: &mut World, car: &CarState) {
+        let on = if car.speed < 0.0 { -1.0 } else { 1.0 };
+        let way = (cos(car.angle as f32) as f64 * on, sin(car.angle as f32) as f64 * on);
+        let list = world.car_flattens(car);
+        for b in list.iter() {
+            self.debris.rustles(world, b, way, car.speed.abs());
+        }
+        if let Some(b) = list.first() {
+            self.cracks.push(Crack { at: [b.x, b.y, b.z], stuff: breaking::LEAVES });
+        }
+    }
+
     // One's own car has gone through these in an input taken for the first time.
     pub fn went_through(&mut self, world: &mut World, broke: &[Obstacle], ride: &Ride) {
         let r = match ride {

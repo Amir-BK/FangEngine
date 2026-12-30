@@ -10,8 +10,10 @@ use fang::rng::Rng;
 use survival::breaking;
 
 use crate::airbase::{side_of, Laid};
+use crate::brush::Brush;
 use crate::carbox::{is_mesh, is_sign};
 use crate::cars::Smashed;
+use crate::eztree::HAZEL;
 use crate::grove::{self, GroveTree, Shapes};
 use crate::obstacle::Obstacle;
 use crate::mats::MAT_FOLIAGE;
@@ -33,6 +35,7 @@ const LEAF_FALL: f64 = 34.0;  // and how fast it sinks at last
 const WHIPS: f64 = 0.9; // seconds in which a length of fence still moves when it has come down
 const MOST_SIGNS: usize = 10;  // that lie about
 const SIGNS_SEEN: f64 = 9000.0; // game units
+const SAPLING: f64 = 95.0; // game units: a young tree so high falls over, a lower one goes to leaves as a bush does
 const PLATE_FOR: f64 = 4.0;   // seconds in which the second post of a sign knows that the plate has gone with the first
 const GREENS: [Color; 4] = [Color { r: 104, g: 134, b: 85 }, Color { r: 121, g: 146, b: 91 }, Color { r: 88, g: 118, b: 70 }, Color { r: 138, g: 158, b: 96 }]; // (hedge.rs's)
 
@@ -295,7 +298,7 @@ impl Debris {
     // A trunk or a post falls over from its foot at `at`, the way (ux, uy), onto ground that is `rise` higher at its end. `grown`: the
     // branching tree it is.
     pub fn fell(&mut self, at: [f64; 3], way: (f64, f64), high: f64, r: f64, tree: bool, rise: f64, grown: Option<GroveTree>) {
-        if self.felled.len() >= 4 {
+        if self.felled.len() >= 8 {
             self.felled.remove(0);
         }
         let mut shape = Batch::new();
@@ -385,6 +388,19 @@ impl Debris {
             self.fell([o.x, o.y, ground], way, high, if stuff == breaking::TREE { o.hu } else { 2.5 }, stuff == breaking::TREE, rise, grown);
         }
         ground
+    }
+
+    // A wild bush goes flat (brush.rs) before something at `speed` that goes the way `way`: it bursts into leaves, and a sapling falls over too.
+    pub fn rustles(&mut self, world: &World, b: &Brush, way: (f64, f64), speed: f64) {
+        let ground = world.footing(b.x, b.y);
+        let r = (b.high * 0.3).min(40.0);
+        let sapling = b.high >= SAPLING && b.grown.map_or(false, |t| t.species as usize != HAZEL);
+        let count = if b.grown.map_or(false, |t| t.thin <= 0.0) { 0 } else { (b.high * if sapling { 0.4 } else { 1.3 }).max(24.0).min(150.0) as usize };
+        self.bursts([b.x, b.y, ground + b.high * 0.5], (way.0, way.1), (r, r, b.high * 0.35), way, speed * 0.5, count);
+        if sapling {
+            let rise = world.footing(b.x + way.0 * b.high * 0.7, b.y + way.1 * b.high * 0.7) - ground;
+            self.fell([b.x, b.y, ground], way, b.high, 2.0, true, (rise / 0.7).max(-b.high * 0.5).min(b.high * 0.5), b.grown);
+        }
     }
 
     // `dt` seconds go by.
@@ -583,8 +599,21 @@ impl Survival {
             Some(d) => d,
             None => return,
         };
+        self.brushed(world, &cars.brushed, d.state.angle, d.state.speed);
         for i in 0..cars.smashed.len() {
             self.planks(world, &cars.smashed[i], d.state.angle, d.state.speed, d.z);
+        }
+    }
+
+    // The wild bushes that a car has gone over in this step: heard once, however many they are.
+    pub(crate) fn brushed(&mut self, world: &World, list: &Vec<Brush>, angle: f64, speed: f64) {
+        let on = if speed < 0.0 { -1.0 } else { 1.0 };
+        let way = (cos(angle as f32) as f64 * on, sin(angle as f32) as f64 * on);
+        for b in list.iter() {
+            self.debris.rustles(world, b, way, speed.abs());
+        }
+        if let Some(b) = list.first() {
+            self.event(EventKind::Smash, b.x, b.y, b.z, breaking::LEAVES as f64);
         }
     }
 

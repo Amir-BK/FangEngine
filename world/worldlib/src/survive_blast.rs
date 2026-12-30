@@ -47,6 +47,8 @@ const BOTTLE: f64 = 17.0; // a gas bottle on the ground stands so high,
 const PIERCES: f64 = 5.0; // and a round that passes this near to its middle line goes into it
 const SKIN: f64 = 1.5; // a round that comes so near a pump's box has struck it,
 const PUMP_HOLDS: f64 = 2.5; // and so many pistol rounds' damage it takes: two do not do it, three do, also from a little off
+const TORN: f64 = 2.5; // seconds until a pump that a car has run into goes up: long enough to back away from it,
+const LEAKS: f64 = 42.0; // and how wide the petrol burns at its foot until then
 const SLOW: [f64; 2] = [2.0, 4.0]; // seconds until what burning petrol reaches goes up, least and most
 const WARMS: f64 = 40.0; // what stands so near a lit campfire
 const SEATED: f64 = 55.0; // a car reaches so far round who sits in it
@@ -919,6 +921,13 @@ impl Survival {
         }
         self.blast_living(world, &b, at, from, by);
         self.blast_breaks(world, at, hit);
+        // the wild bushes round it (not those on the hill over a bunker, nor those under what goes up in the air)
+        if !world.under(at[0], at[1], at[2]) && at[2] - world.footing(at[0], at[1]) < b.reach {
+            let r = b.reach + 30.0;
+            for bush in world.flatten([at[0] - r, at[1] - r, at[0] + r, at[1] + r], |x, y, near| (x - at[0]).hypot(y - at[1]) < b.reach + near).iter() {
+                self.debris.rustles(world, bush, away(at, bush.x, bush.y), 260.0);
+            }
+        }
         self.blast_lights(sets_off, by);
         // (what is hot of it: petrol and gas set alight what they reach, a gas bottle half as far)
         let hot = match kind {
@@ -1302,6 +1311,20 @@ impl Survival {
             }
         }
         self.light(blast::FUEL, item::GAS_BOTTLE, mid, [0.0, 0.0, 0.0], left, by);
+    }
+
+    // A car has run into `o`. A pump breaks open: what runs out burns at its foot, and soon it goes up.
+    pub(crate) fn pump_struck(&mut self, world: &World, o: &Obstacle, by: u32) {
+        let mid = pump_middle(o);
+        if !is_pump(o) || self.gone_up(o) || self.blasts.lit.iter().any(|l| l.kind == blast::FUEL && apart(l.at, mid) < 20.0) {
+            return;
+        }
+        let ground = world.stand(o.x, o.y, mid[2]);
+        self.burn_at(o.x, o.y, ground, LEAKS, 1.0);
+        self.debris.burst(mid, (o.ux, o.uy), 6, o.hu, breaking::POST);
+        self.event(EventKind::Breaks, mid[0], mid[1], ground, breaking::POST as f64);
+        self.foes.noise(mid[0], mid[1], ground, breaking::CRASH);
+        self.light_pump(mid, TORN, by);
     }
 
     // One that stands or lies (a gas bottle, a pump) is to go up in `left` seconds.

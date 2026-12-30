@@ -355,6 +355,114 @@ fn standing(g: &Game, o: &Obstacle) -> bool {
     g.world.slots.iter().any(|s| s.live && s.obs.iter().any(|q| q.x == o.x && q.y == o.y && q.kind == o.kind))
 }
 
+// The wild bush at (x, y), if it stands.
+fn bush_at(g: &Game, x: f64, y: f64) -> bool {
+    g.world.slots.iter().any(|s| s.live && s.grove.under.iter().any(|t| s.cx as f64 * 1000.0 + t.x as f64 == x && s.cy as f64 * 1000.0 + t.y as f64 == y))
+}
+
+// Wild bushes go flat before a car, for little of its speed and nothing of its condition, and stay so; a car that creeps parts them; a grenade flattens those round it.
+fn bushes(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).foes.nobody = true;
+    survival_mut(&mut g).newcomer = false;
+    g.world.set_rich(true);
+    g.world.set_forest(true);
+    wait(&mut g, 200);
+    let mut found: Vec<(Obstacle, f64)> = Vec::new();
+    let mut near = Vec::new();
+    for s in g.world.slots.iter().filter(|s| s.live && s.detail) {
+        for t in s.grove.under.iter() {
+            let (x, y) = (s.cx as f64 * 1000.0 + t.x as f64, s.cy as f64 * 1000.0 + t.y as f64);
+            let z = g.world.footing(x, y);
+            for k in 0..8 {
+                let a = k as f64 * 0.785398;
+                let free = (0..9).all(|n| {
+                    let p = world_point(&CarState::at(x, y, a), -360.0 + 60.0 * n as f64, 0.0);
+                    g.world.obstacles_near(p.0, p.1, 60.0, &mut near);
+                    near.is_empty() && g.world.all_there(p.0, p.1) && (g.world.footing(p.0, p.1) - z).abs() < 60.0 && z > g.world.water(p.0, p.1)
+                });
+                if free && found.iter().all(|f| (f.0.x - x).hypot(f.0.y - y) > 400.0) {
+                    found.push((Obstacle::circle(KIND_TRUNK, x, y, 1.0, z, z + t.height as f64), a));
+                    break;
+                }
+            }
+        }
+    }
+    println!("      {} wild bushes with a free way to them", found.len());
+    if found.len() < 3 {
+        return c.line(false, "there are wild bushes to drive over");
+    }
+    let (o, a) = found[0];
+    // (put down upon it: a car that hardly moves)
+    drive_from(&mut g, &o, a, (0.0, 0.0), 30.0);
+    quiet(&mut g, 0);
+    let slow = bush_at(&g, o.x, o.y);
+    drive_from(&mut g, &o, a, (-250.0, 0.0), 500.0);
+    let whole = car(&g).1;
+    let (mut most, mut heard, mut before, mut after) = (0, 0, 0.0, 0.0);
+    for _n in 0..30 {
+        let was = car(&g).0.speed;
+        quiet(&mut g, KEY_UP);
+        heard += seen(&g, EventKind::Smash);
+        most = most.max(survival(&g).debris.others().0);
+        if before == 0.0 && !bush_at(&g, o.x, o.y) {
+            before = was;
+            after = car(&g).0.speed;
+        }
+    }
+    c.line(slow && before > 0.0 && heard > 0 && most > 20, &format!("a car that creeps parts a wild bush; at speed it bursts into {} leaves and is gone", most));
+    c.line(after > before * 0.85 && after < before && car(&g).1 == whole, &format!("the car goes on at {:.0} of {:.0} km/h, unharmed", after * KMH, before * KMH));
+    if let Some(cars) = g.cars.as_mut() {
+        cars.start_over();
+    }
+    let (hx, hy) = (g.ch.x, g.ch.y);
+    g.teleport(o.x + 60000.0, o.y, 0.0);
+    let mut away = false;
+    for _n in 0..400 {
+        quiet(&mut g, 0);
+        away = g.world.get((o.x / 1000.0).floor() as i32, (o.y / 1000.0).floor() as i32).is_none();
+        if away {
+            break;
+        }
+    }
+    g.teleport(hx, hy, 0.0);
+    wait(&mut g, 200);
+    c.line(away && g.world.all_there(o.x, o.y) && !bush_at(&g, o.x, o.y), "who comes back later finds it still gone");
+    // (another one, which has undergrowth round it only when one is there)
+    let other = found[1].0;
+    g.teleport(other.x + 300.0, other.y, 0.0);
+    wait(&mut g, 200);
+    let stands = bush_at(&g, other.x, other.y);
+    let s = &mut g;
+    let z = s.world.footing(other.x, other.y);
+    let edits = s.world.edits.removals.len();
+    if let Some(v) = s.survival.as_mut() {
+        v.blast(&mut s.world, survival::blast::GRENADE, [other.x + 40.0, other.y, z + 5.0], 0);
+    }
+    c.line(stands && !bush_at(s, other.x, other.y) && s.world.edits.removals.len() == edits, "another one stands until a grenade goes off beside it, and no edit is spent on it");
+    // the low shrubs of a wood's edge, which are ground cover
+    let mut low = Vec::new();
+    let mut spot = None;
+    for i in 0..s.world.slots.len() {
+        let ch = &s.world.slots[i];
+        if ch.live && ch.detail && spot.is_none() {
+            worldlib::groundcover::shrubs(&s.world.seed, &s.world.pal, ch, s.world.organic, [100.0, 100.0, 900.0, 900.0], 20, &mut low);
+            spot = low.first().map(|p| (ch.cx as f64 * 1000.0 + p.x, ch.cy as f64 * 1000.0 + p.y, low.len()));
+        }
+    }
+    match spot {
+        Some((x, y, n)) => {
+            let next = CarState { speed: 300.0, ..CarState::at(x, y, 0.0) };
+            let t = std::time::Instant::now();
+            let went = s.world.car_flattens(&next).iter().filter(|b| b.x == x && b.y == y && b.grown.is_none()).count();
+            let took = t.elapsed().as_secs_f64() * 1000.0;
+            let again = s.world.car_flattens(&next).iter().filter(|b| b.x == x && b.y == y).count();
+            c.line(went == 1 && again == 0, &format!("one of the {} low shrubs of a chunk goes flat too, once ({:.3} ms)", n, took));
+        }
+        None => c.line(false, "there are low shrubs"),
+    }
+}
+
 // A hedge bursts into leaves and nothing else, and is gone.
 fn hedges(c: &mut Check, g: &mut Game) {
     // (one with nothing else but hedges in the way)
@@ -503,6 +611,7 @@ pub fn run(c: &mut Check) {
     thrown(c, &mut g, false);
     shoved(c, &mut g);
     hedges(c, &mut g);
+    bushes(c);
     tables(c, &mut g);
     boards(c, &mut g, "street signs", 1);
     // (only the airfields of an island with its own roads have fences)

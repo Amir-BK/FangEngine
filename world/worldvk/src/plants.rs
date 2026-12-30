@@ -29,6 +29,7 @@ struct Resident {
     cy: i32,
     epoch: u32,
     made: u32, // Chunk::made: plants of an earlier build are made again, and drawn until then
+    trod: usize, // how many of its shrubs were flat when these were uploaded (Chunk::trod)
     batch: [Option<MeshId>; KINDS],
     turf: [[u32; RANKS]; TILES], // the same for each tile of the turf, counted from the tile's first
     span: [[f32; 2]; TILES], // the lowest and the highest foot there, renderer units
@@ -66,6 +67,7 @@ pub struct PlantField {
     slots: Vec<Resident>, // by world slot
     live: Vec<usize>,     // indices into `slots` that are currently live
     list: Vec<Plant>,
+    shrubs: Vec<Vec<Plant>>, // by world slot: its shrubs, those that go flat (worldlib's brush.rs) taken out as they do
     records: Vec<TreeInstance>,
     ranked: Vec<Vec<TreeInstance>>, // the same by rank, on their way there
 }
@@ -103,8 +105,8 @@ impl PlantField {
                 far_shapes[k] = Some(gpu.upload_mesh(&verts)?);
             }
         }
-        let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, made: 0, batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
-        Ok(PlantField { shapes: shapes, far_shapes: far_shapes, slots: vec![empty; game.world.slots.len()], live: Vec::new(), list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES] })
+        let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, made: 0, trod: 0, batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
+        Ok(PlantField { shapes: shapes, far_shapes: far_shapes, slots: vec![empty; game.world.slots.len()], live: Vec::new(), list: Vec::new(), shrubs: vec![Vec::new(); game.world.slots.len()], records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES] })
     }
 
     fn release(&mut self, gpu: &mut Gpu, i: usize) {
@@ -138,6 +140,9 @@ impl PlantField {
             if !s.live || s.cx != r.cx || s.cy != r.cy || !s.detail || r.epoch != game.world.epoch || reach(x, y, r.cx, r.cy) > far + 1000.0 {
                 self.release(gpu, i);
             } else {
+                if s.trod.len() != r.trod && r.made == s.made {
+                    self.trodden(gpu, game, i)?;
+                }
                 idx += 1;
             }
         }
@@ -172,6 +177,20 @@ impl PlantField {
         Ok(())
     }
 
+    // Some of the shrubs of the chunk in slot i have gone flat: the others are uploaded again.
+    fn trodden(&mut self, gpu: &mut Gpu, game: &Game, i: usize) -> Result<(), String> {
+        let trod = &game.world.slots[i].trod;
+        self.slots[i].trod = trod.len();
+        self.shrubs[i].retain(|p| !trod.iter().any(|t| (t.0 - p.x).abs() < 0.01 && (t.1 - p.y).abs() < 0.01));
+        if let Some(m) = self.slots[i].batch[SHRUB] {
+            gpu.release_mesh(m);
+            self.slots[i].batch[SHRUB] = None;
+        }
+        self.list.clear();
+        self.list.extend_from_slice(&self.shrubs[i]);
+        self.load(gpu, i, SHRUB)
+    }
+
     fn make(&mut self, gpu: &mut Gpu, game: &Game, i: usize) -> Result<(), String> {
         self.release(gpu, i); // those of the chunk as it was
         let ch = &game.world.slots[i];
@@ -179,9 +198,19 @@ impl PlantField {
         groundcover::crowns(&game.world.seed, &game.world.pal, ch, &mut self.list); // appends
         worldlib::hedge::leaves(&game.world.pal, ch, &mut self.list); // and so does this
         worldlib::beds::plants(&game.world.pal, ch, &mut self.list); // and this
-        self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
+        self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, trod: ch.trod.len(), batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
         self.live.push(i);
+        self.shrubs[i].clear();
+        self.shrubs[i].extend(self.list.iter().filter(|p| p.kind as usize == SHRUB));
         for k in 0..KINDS {
+            self.load(gpu, i, k)?;
+        }
+        Ok(())
+    }
+
+    // Uploads the plants of kind `k` on the list as those of slot i.
+    fn load(&mut self, gpu: &mut Gpu, i: usize, k: usize) -> Result<(), String> {
+        {
             self.records.clear();
             let mut lo = 1.0e18f64;
             let mut hi = -1.0e18f64;
@@ -217,7 +246,7 @@ impl PlantField {
                 self.slots[i].span = span;
             }
             if self.records.is_empty() {
-                continue;
+                return Ok(());
             }
             let mid = ((lo + hi) * 0.005) as f32;
             let half = ((hi - lo) * 0.005) as f32 + 1.0;
