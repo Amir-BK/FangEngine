@@ -2619,6 +2619,7 @@ impl Game {
             if let Some(c) = self.cars.as_mut() {
                 // what it ran into has been seen to; and the car learns what is crafted, for its next step
                 c.struck.clear();
+                c.met.clear();
                 c.dies.clear();
                 c.hurt = 0.0;
                 c.harm_driven(s.foes.car_cost);

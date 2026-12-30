@@ -24,6 +24,7 @@ use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
 use crate::angles::wrap64;
+use crate::brush::Brush;
 use crate::carbody;
 use crate::cardents;
 use crate::cardrive::{self, car_obstacle, ground_pose_in, hits_circle, hits_obstacle, world_point, CarState, Lets, Rooms, HALF_LENGTH, HALF_WIDTH};
@@ -35,7 +36,7 @@ use crate::convoy::{Convoy, Rolling};
 use crate::digest::Mix;
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::fleet::{Standing, CAR};
-use crate::obstacle::KIND_LOG;
+use crate::obstacle::{KIND_FENCE, KIND_LOG, KIND_STAND};
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
 use crate::housechange::{self, Raised};
@@ -399,6 +400,8 @@ pub struct Cars {
     others: Vec<Other>,
     pub smash: bool,           // fences give way (survival)
     pub smashed: Vec<Smashed>, // in this frame
+    pub brushed: Vec<Brush>,   // the wild bushes it went over in this frame,
+    pub met: Vec<Obstacle>,    // and what it ran into that no car knocks down (a petrol pump among them: survive_crash.rs)
     jolted: f64,               // of its condition the trees, lamps and logs that it met in this frame have cost it
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
     pub struck: Vec<Knock>,    // what the car ran into in this frame, for survival to carry on with (survive_crash.rs)
@@ -667,6 +670,8 @@ impl Cars {
             edits_seen: 0,
             smash: false,
             smashed: Vec::new(),
+            brushed: Vec::new(),
+            met: Vec::new(),
             jolted: 0.0,
             stuck: 0.0,
             struck: Vec::new(),
@@ -1344,7 +1349,16 @@ impl Cars {
     // What the car would run into in this frame and can go through is knocked down, and takes some of its speed.
     fn go_through(&mut self, world: &mut World, car: &mut CarState, style: u8, throttle: f64, dt: f32) {
         self.smashed.clear();
+        self.brushed.clear();
         self.jolted = 0.0;
+        if self.smash {
+            // (they cost it a little speed, and nothing of its condition)
+            let ahead = world_point(car, car.speed * (dt as f64), 0.0);
+            self.brushed = world.car_flattens(&CarState { x: ahead.0, y: ahead.1, ..*car });
+            for b in self.brushed.iter() {
+                car.speed *= b.keeps();
+            }
+        }
         let push = self.stuck > PUSHES;
         if !self.smash || (car.speed.abs() < cardrive::SMASH_FROM && !push) {
             return;
@@ -1446,6 +1460,14 @@ impl Cars {
                         // (met broadside it bends at neither end)
                         let along = (front.0 - c.state.x) * ux + (front.1 - c.state.y) * uy;
                         hit.push((c.state.x, c.state.y, c.style, if along.abs() > AT_ITS_END { along.signum() } else { 0.0 }));
+                    }
+                }
+            }
+            if v >= crash::FROM {
+                world.obstacles_near(on.0, on.1, 160.0, &mut self.scratch);
+                for o in self.scratch.iter() {
+                    if (o.kind == KIND_STAND || o.kind == KIND_FENCE) && !o.prop && hits_obstacle(&probe, o) {
+                        self.met.push(*o);
                     }
                 }
             }
@@ -1731,6 +1753,7 @@ impl Cars {
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
         self.struck.clear();
+        self.met.clear();
         self.hurt = 0.0;
         self.shake = (self.shake - dt).max(0.0);
         // with its engine dead the pedals only brake; a harmed one has less of its engine
