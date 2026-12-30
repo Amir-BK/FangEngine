@@ -34,6 +34,7 @@ const SLOW: f64 = 15.0; // km/h: who hovers so is spoken to as if landed
 const WALL_IN: f64 = 110.0; // game units: a site's wall stands so far inside its edge (outposts.rs)
 const LINE_AT: f64 = 1.2; // metres under the middle of the helicopter
 const FELT: f64 = 0.55; // of the crate's pull is felt by the helicopter: with all of it there is hardly any lift left to fly with
+const DRY_FOR: f64 = 6.0; // seconds that it stands without fuel before the next helicopter flies
 const HEARD: f64 = 420.0; // metres: the rotor, low down,
 const HEARD_UP: f64 = 250.0; // and not at all from this height on
 const LURE_HEARD: f64 = 700.0;
@@ -99,6 +100,7 @@ pub struct Airlift {
     pub said_for: f64,
     pub bad: bool, // and it is bad news
     pub doors: f64, // seconds that they have been at the doors
+    dry: f64,       // and that it has stood somewhere with an empty tank
     pub over: bool,
     pub best: u32,
     pub speed: f64, // km/h
@@ -397,6 +399,7 @@ impl Game {
             said_for: 0.0,
             bad: false,
             doors: 0.0,
+            dry: 0.0,
             over: false,
             best: 0,
             speed: 0.0,
@@ -471,6 +474,7 @@ impl Game {
         a.hook = Hook::new([p.x / GU, p.y / GU, p.z / GU + 1.0]);
         a.wreck = 0.0;
         a.doors = 0.0;
+        a.dry = 0.0;
         a.last = at;
         a.job = None;
         a.load = None;
@@ -606,6 +610,12 @@ impl Game {
             let got = a.colonies[i].pours(a.fuel, dt);
             a.fuel += got;
             a.last = i;
+        }
+        // down with an empty tank where there is none to be had: that helicopter stays there
+        a.dry = if a.landed && a.fuel <= 0.0 { a.dry + dt } else { 0.0 };
+        if a.dry > DRY_FOR {
+            self.airlift_next();
+            return;
         }
 
         // the line, the hook and the crate
@@ -893,7 +903,7 @@ impl Airlift {
             let c = &mut self.colonies[i];
             c.siege = true;
             w.homes.push(Home { x: c.at[0] * GU, y: c.at[1] * GU, r: self.halves[i] + 40.0 * GU, many: SIEGE });
-            self.siege = Some((i, w.homes.len() - 1, 0.0));
+            self.siege = Some((i, w.homes.len() - 1, 0.0, false));
             let name = c.name.clone();
             self.say(true, format!("The dead are at the walls of {}.", name));
         }
@@ -904,14 +914,17 @@ impl Airlift {
             Some(w) => w,
             None => return,
         };
-        if let Some((i, home, quiet)) = self.siege {
+        if let Some((i, home, quiet, met)) = self.siege {
             let wall = (0..i).filter(|k| self.halves[*k] > 0.0).count();
             // (who is far away cannot see whether they are gone)
-            let gone = apart(self.colonies[i].at, me) < SEES_WALLS && swarm.pressing(wall) < rules::QUIET;
-            // and only a lure that is there draws them off: at the first sight of them they have not come up yet
+            let c = self.colonies[i].at;
+            // (nor whether they are there: at the first sight of the place they have not come yet)
+            let met = met || swarm.count(c[0] * GU, c[1] * GU, self.halves[i] * 1.5 + 60.0 * GU) >= rules::QUIET;
+            let gone = met && apart(c, me) < SEES_WALLS && swarm.pressing(wall) < rules::QUIET;
+            // and only a lure that is there draws them off
             let led = !self.lures.is_empty() || quiet > 0.0;
             let quiet = if gone && led { quiet + dt } else { 0.0 };
-            self.siege = Some((i, home, quiet));
+            self.siege = Some((i, home, quiet, met));
             if quiet > rules::QUIET_FOR || self.colonies[i].lost {
                 swarm.homes[home].many = 0;
                 self.siege = None;

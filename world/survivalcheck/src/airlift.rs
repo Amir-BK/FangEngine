@@ -1,8 +1,8 @@
 // airlift - Airlift (worldlib's airlift.rs): where the colonies are and that one can land at each; whole jobs flown with nothing but the keys (airpilot.rs), from the pad to another
 // colony's yard, and one from a town; and what makes one fail: an empty tank, a crate let go too high, a wreck, the dead at the walls.
-// TRACE=1 tells what goes on every ten seconds.
+// TRACE=1 tells what goes on every ten seconds; DICE=n plays another run, with other jobs.
 
-use fang::host::{KEY_RESTART, KEY_THRUST};
+use fang::host::{KEY_RESTART, KEY_THRUST, KEY_UP};
 use survival::airlift::{self as rules, Kind};
 use worldlib::airlift::Airlift;
 use worldlib::airpilot::Pilot;
@@ -22,7 +22,10 @@ fn start() -> Game {
     g.world.large = true;
     g.set_roads(true);
     g.enable_cars();
-    let _ = g.enable_airlift();
+    let dice = std::env::var("DICE").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    for _ in 0..dice + 1 {
+        let _ = g.enable_airlift();
+    }
     g
 }
 
@@ -71,6 +74,12 @@ fn plays(g: &mut Game, most: f64, done: &dyn Fn(&Game) -> bool) -> f64 {
         a.pilot = None;
     }
     n as f64 * STEP as f64
+}
+
+fn full(g: &mut Game) {
+    if let Some(a) = g.airlift.as_mut() {
+        a.fuel = 1.0;
+    }
 }
 
 pub fn run(c: &mut Check) {
@@ -124,6 +133,7 @@ pub fn run(c: &mut Check) {
     keys(&mut g, 150, 0);
     c.line(air(&g).fuel > fuel + 0.1 && !air(&g).offers.is_empty(), "there one is given fuel, and other jobs");
     // from a town, with the dead about
+    full(&mut g);
     c.line(g.airlift_take(Kind::Fetch), "something is to be fetched from a town");
     let done = air(&g).done;
     let t = plays(&mut g, 500.0, &|g| air(g).done > done || crashed(g) || air(g).job.is_none());
@@ -141,6 +151,7 @@ pub fn run(c: &mut Check) {
     keys(&mut g, 90, 0);
     c.line(air(&g).job.is_none() && air(&g).load.is_none(), "a crate let go too high breaks, and the job is gone");
 
+    full(&mut g);
     // the dead at the walls: they wear them down, and a siren draws them off
     c.line(g.airlift_take(Kind::Relieve), "a colony is besieged");
     let who = air(&g).job.map_or(0, |j| j.to);
@@ -153,24 +164,38 @@ pub fn run(c: &mut Check) {
     c.line(air(&g).colonies[who].walls < walls, "its walls are worn");
     c.line(air(&g).done > done && !air(&g).colonies[who].siege, "a siren draws the dead off, and the walls hold");
 
-    // an empty tank: it comes down by itself, and softly enough
-    keys(&mut g, 600, KEY_THRUST);
-    let up = high(&g);
-    if let Some(a) = g.airlift.as_mut() {
-        a.fuel = 0.0;
-    }
-    for _ in 0..150 {
-        keys(&mut g, 30, KEY_THRUST);
-        if std::env::var("TRACE").is_ok() {
-            let f = g.flight.as_ref().expect("it");
-            println!("      high {:.1} vz {:.1} lever {:.2} hover {} dry {} rpm {:.0} ground {}", high(&g), f.plane.vel.y, f.plane.heli.map_or(0.0, |h| h.lever), f.ctl.assist, f.dry, f.plane.rpm, f.plane.readouts().on_ground);
+    // an empty tank: it comes down by itself, and softly enough; out of a hover, and out of full speed. Down in the wild it stays there, and the next helicopter flies
+    for fast in [false, true] {
+        if let Some(a) = g.airlift.as_mut() {
+            a.over = true;
         }
-        if stands(&g) || crashed(&g) {
-            break;
+        keys(&mut g, 1, KEY_RESTART);
+        keys(&mut g, 600, KEY_THRUST);
+        if fast {
+            keys(&mut g, 300, KEY_THRUST | KEY_UP);
+        }
+        let (up, speed) = (high(&g), air(&g).speed);
+        if let Some(a) = g.airlift.as_mut() {
+            a.fuel = 0.0;
+        }
+        keys(&mut g, 90, KEY_THRUST | if fast { KEY_UP } else { 0 });
+        let mut sinks = 0.0f32;
+        for _ in 0..9000 {
+            if stands(&g) || crashed(&g) {
+                break;
+            }
+            sinks = sinks.max(g.flight.as_ref().map_or(0.0, |f| -f.plane.vel.y));
+            keys(&mut g, 1, KEY_THRUST);
+        }
+        println!("      from {:.0} m at {:.0} km/h, sinking {:.1} m/s at most, crashed {}", up, speed, sinks, crashed(&g));
+        if fast {
+            c.line(up > 20.0 && speed > 60.0 && sinks < 5.0, "out of full speed too");
+            keys(&mut g, 300, 0);
+            c.line(air(&g).spares + 1 == rules::SPARES && air(&g).fuel > 0.9 && stands(&g), "and the next helicopter flies");
+        } else {
+            c.line(up > 20.0 && sinks < 5.0 && stands(&g), "with an empty tank one comes down, and lands");
         }
     }
-    println!("      from {:.0} m, crashed {}", up, crashed(&g));
-    c.line(up > 20.0 && stands(&g), "with an empty tank one comes down, and lands");
 
     // a wreck: the next helicopter, until there is none
     let spares = air(&g).spares;

@@ -1021,7 +1021,7 @@ impl Flight {
                     yaw: k.rudder,
                     collective: if self.dry { -1.0 } else { coll },
                     trim_notches: if self.dry { 0 } else { k.notches },
-                    auto_hover: self.ctl.assist,
+                    auto_hover: self.ctl.assist || self.dry, // (it comes down gently, whatever one was doing)
                 };
                 self.plane.step_helicopter(dt, &hc, &g);
             } else {

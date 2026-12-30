@@ -5,7 +5,7 @@ use fang::rng::Rng;
 
 // ---- fuel, in tanks
 
-pub const LASTS: f64 = 480.0; // seconds one tank lasts in level flight without a load: some 18 km
+pub const LASTS: f64 = 600.0; // seconds one tank lasts in level flight without a load: some 23 km
 const CRUISE: f64 = 38.0; // metres a second: what the helicopter keeps up without sinking
 pub const FILLS: f64 = 18.0; // seconds to fill an empty one
 pub const LOW: f64 = 0.2; // the screen warns
@@ -125,7 +125,7 @@ pub fn long(job: &Job, all: &[Colony], towns: &[[f64; 2]]) -> f64 {
     }
 }
 
-const SPARE: f64 = 0.65; // no job needs more of a full tank than this on the way with the crate
+const SPARE: f64 = 0.56; // no job needs more of a full tank than this on the way with the crate: hooking it, climbing and setting it down take a good tenth more
 
 // Up to three jobs of colony `here`, no two alike: who is worst off is asked for first, and one job of each kind if there is one.
 pub fn offers(here: usize, all: &[Colony], towns: &[[f64; 2]], dice: &mut Rng) -> Vec<Job> {
@@ -160,7 +160,7 @@ pub fn offers(here: usize, all: &[Colony], towns: &[[f64; 2]], dice: &mut Rng) -
     let mut near: Vec<(f64, usize)> = Vec::new();
     for (i, t) in towns.iter().enumerate() {
         let d = apart(at, *t);
-        if d < 0.4 * reach(1.0, WEIGHS[PARTS]) {
+        if d < 0.25 * reach(1.0, WEIGHS[PARTS]) {
             near.push((d, i));
         }
     }

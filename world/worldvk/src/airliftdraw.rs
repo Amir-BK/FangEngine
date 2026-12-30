@@ -273,7 +273,7 @@ pub fn draw(gpu: &mut Gpu, game: &Game, a: &Airlift, map: bool) {
         let head = if c.home { c.name.clone() } else { format!("{}  stores {:.0} %, fuel for {}", c.name, c.stores * 100.0, metres(rules::reach(c.fuel, 0.0))) };
         let row = 17 * text;
         let mut wide = gpu.hud_words_width(text, &head);
-        let lines: Vec<(String, String, bool)> = a.offers.iter().map(|j| (told(a, j), metres(a.long(j)), a.long(j) < rules::reach(1.0, if j.kind == Kind::Relieve { 0.0 } else { rules::WEIGHS[j.goods] }))).collect();
+        let lines: Vec<(String, String, bool)> = a.offers.iter().map(|j| (told(a, j), metres(a.long(j)), a.long(j) < rules::reach(a.fuel, if j.kind == Kind::Relieve { 0.0 } else { rules::WEIGHS[j.goods] }))).collect();
         for l in lines.iter() {
             wide = wide.max(gpu.hud_words_width(text, &l.0) + gpu.hud_words_width(text, &l.1) + 34 * text);
         }
