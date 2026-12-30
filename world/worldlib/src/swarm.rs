@@ -565,7 +565,7 @@ impl Swarm {
             }
         }
         // how wide the crowd about a noise is: wider with more of them
-        let spread = 90.0 + 7.0 * (n as f64).sqrt();
+        let spread = 90.0 + 15.0 * (n as f64).sqrt();
         self.pressed.clear();
         self.pressed.resize(self.walls.len(), 0);
         let turn = self.steps % SLICES;

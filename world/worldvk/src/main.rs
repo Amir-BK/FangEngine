@@ -76,6 +76,7 @@ mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
+mod swarmdraw; // Airlift's swarm, the dead as seen from the air
 mod shotdraw; // and of a shot: its streak, the glow and the light of its flash
 mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
@@ -678,6 +679,7 @@ struct Scene {
     // the crowd (onslaught mode)
     stand_ins: Vec<worldlib::onslaught::Figure>, // the zombies of a picture's scene (skyscene.rs)
     horde_ready: bool,
+    swarm: swarmdraw::SwarmDraw,
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
@@ -761,6 +763,7 @@ impl Scene {
             camera: camera,
             stand_ins: Vec::new(),
             horde_ready: false,
+            swarm: swarmdraw::SwarmDraw::new(),
             horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
@@ -1293,6 +1296,13 @@ impl Scene {
         }
         if game.onslaught.on || game.survival.is_some() || game.mob.is_some() || !self.stand_ins.is_empty() {
             self.draw_horde(gpu, game);
+        }
+        if let Some(n) = env_number("FANG_SWARM") {
+            swarmdraw::from_env(game, n); // a swarm without the mode, for a look at it
+        }
+        if game.swarm.is_some() {
+            let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
+            self.swarm.draw(gpu, game, &cull);
         }
         self.held.draw(gpu, game);
         self.clutter.draw(gpu, game);
