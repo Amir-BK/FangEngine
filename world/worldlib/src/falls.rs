@@ -419,11 +419,14 @@ pub fn bank_rocks(falls: &Vec<Brink>) -> Vec<(f64, f64, f64, i32)> {
     out
 }
 
-// May a boulder stand at a place in the chunk: not on a ledge nor right in front of it?
+const POOL: f64 = 240.0; // how far down the river the pool under a fall is (islerivers.rs, PLUNGE_LONG)
+
+// May a boulder stand at a place in the chunk: not on a ledge, nor in the pool below it (in a narrow brook one would fill it, and hold a swimmer
+// whom the current presses against it)?
 pub fn clear(falls: &Vec<Brink>, x: f64, y: f64) -> bool {
     for f in falls {
         let (a, s) = f.along(x, y);
-        if a > -BACK - 40.0 && a < 95.0 && s.abs() < f.half + SHOULDER + 40.0 {
+        if a > -BACK - 40.0 && a < POOL && s.abs() < f.half + SHOULDER + 40.0 {
             return false;
         }
     }

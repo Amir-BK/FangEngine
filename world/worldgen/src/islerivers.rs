@@ -1295,11 +1295,10 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool, flow: bool) ->
             continue;
         }
         let narrow_t = ((raw_half - 38.0) / 32.0).max(0.0).min(1.0);
-        let wide_t = ((raw_half - 220.0) / 180.0).max(0.0).min(1.0);
         let l = g.level(t);
         if e <= 0.0 {
             let edge_cut = 5.0 + 7.0 * narrow_t;
-            let mid_extra = 14.0 + 19.0 * narrow_t + 11.0 * wide_t;
+            let mid_extra = 14.0 + 19.0 * narrow_t; // (45 in the middle at the most: rivers are waded, water.md)
             let mut eff = -e / (0.8 * half);
             if flow && g.lip <= 0.0 {
                 let gl = g.long();
