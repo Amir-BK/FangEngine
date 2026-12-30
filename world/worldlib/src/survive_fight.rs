@@ -570,7 +570,12 @@ impl Survival {
             self.fight.held = Some(self.sights_held(s.aim, ch, boom, holding));
             return;
         }
-        if w == weapon::FISTS || boom.close {
+        let hide_for_vault = match ch.vault.active.map(|v| v.kind) {
+            Some(crate::vault::VaultKind::High) => true,
+            Some(crate::vault::VaultKind::Hurdle) | Some(crate::vault::VaultKind::Window) => ch.arms.two,
+            None => false,
+        };
+        if w == weapon::FISTS || boom.close || hide_for_vault {
             return;
         }
         let model = ch.pose(ch.x, ch.y);

@@ -11,10 +11,12 @@ use fang::math::{atan2, cos, sin, Quat, Vec3, PI};
 
 use crate::character::{wrap_angle, Character, BODY_RADIUS, SWIM_DEPTH};
 use crate::feet::SWIM_IN;
-use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_CAMP, KIND_FENCE, KIND_LOG, KIND_ROCK};
+use crate::housewalk;
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOAT, KIND_BOX, KIND_CAMP, KIND_FENCE, KIND_LOG, KIND_ROCK};
 use crate::reach::{self, Reach};
 use crate::rigdata;
 use crate::world::World;
+use worldgen::civic;
 
 const SPINE0: usize = 1;
 const SPINE1: usize = 2;
@@ -26,22 +28,22 @@ const ARM_R: [usize; 3] = [11, 12, 13];
 const LEGS: [[usize; 3]; 2] = [[14, 15, 16], [18, 19, 20]];
 
 // Jump physics (game units; 1 m ~= 33.3 units)
-pub const JUMP_VEL: f64 = 208.0;
-pub const JUMP_VEL_SPRINT: f64 = 214.0;
-pub const JUMP_GRAV: f64 = 620.0;
+pub const JUMP_VEL: f64 = 220.0;
+pub const JUMP_VEL_SPRINT: f64 = 232.0;
+pub const JUMP_GRAV: f64 = 640.0;
 pub const JUMP_BUF: f32 = 0.14;
 pub const AIR_STEER: f32 = 0.35;
-pub const LAND_DURATION: f32 = 0.28;
+pub const LAND_DURATION: f32 = 0.24;
 
 // Vault geometry & timing
 pub const VAULT_MIN_H: f64 = 16.0;
-pub const VAULT_MAX_H: f64 = 50.0;
-pub const VAULT_MAX_THICK: f64 = 46.0;
-pub const VAULT_REACH: f64 = 38.0;
+pub const VAULT_MAX_H: f64 = 52.0;
+pub const VAULT_MAX_THICK: f64 = 48.0;
+pub const VAULT_REACH: f64 = 48.0;
 pub const HURDLE_MAX_H: f64 = 34.0;
-pub const HURDLE_TIME: f32 = 0.42;
-pub const HIGH_TIME: f32 = 0.54;
-pub const WINDOW_TIME: f32 = 0.62;
+pub const HURDLE_TIME: f32 = 0.50;
+pub const HIGH_TIME: f32 = 0.62;
+pub const WINDOW_TIME: f32 = 0.66;
 
 // Stamina costs (survival)
 pub const JUMP_STAMINA: f64 = 8.0;
@@ -158,14 +160,15 @@ fn clamp_reach(sh: Vec3, target: Vec3, min_d: f32, max_d: f32) -> Vec3 {
 }
 
 fn is_vaultable_kind(kind: u8) -> bool {
-    kind == KIND_FENCE || kind == KIND_CAMP || kind == KIND_BLOCK || kind == KIND_LOG || kind == KIND_ROCK
+    kind == KIND_FENCE || kind == KIND_CAMP || kind == KIND_BLOCK || kind == KIND_LOG || kind == KIND_ROCK || kind == KIND_BOAT || kind == KIND_BOX
 }
 
-// Finds the nearest valid fence, camp prop, block, log, or low narrow rock directly ahead of `ch`.
+// Finds the nearest valid fence, camp prop, block, log, boat, low box/rock, or ground-floor open window ahead of `ch`.
 pub fn find_vault(world: &World, ch: &Character, scratch: &mut Vec<Obstacle>) -> Option<VaultTarget> {
-    world.standing_near(ch.x, ch.y, VAULT_REACH + 40.0, scratch);
+    let reach = VAULT_REACH + (ch.speed as f64) * 0.08;
+    world.standing_near(ch.x, ch.y, reach + 44.0, scratch);
     if world.logs.any() {
-        world.logs.obstacles(world, ch.x, ch.y, VAULT_REACH + 40.0, scratch);
+        world.logs.obstacles(world, ch.x, ch.y, reach + 44.0, scratch);
     }
     let mut cands: Vec<Obstacle> = Vec::new();
     for k in 0..scratch.len() {
@@ -173,9 +176,6 @@ pub fn find_vault(world: &World, ch: &Character, scratch: &mut Vec<Obstacle>) ->
         if is_vaultable_kind(o.kind) {
             cands.push(o);
         }
-    }
-    if cands.is_empty() {
-        return None;
     }
 
     let fx = -(sin(ch.yaw) as f64);
@@ -192,8 +192,9 @@ pub fn find_vault(world: &World, ch: &Character, scratch: &mut Vec<Obstacle>) ->
         let dist: f64;
         let hand_at: [f64; 3];
         let edge_u: [f64; 2];
-        let to_x: f64;
-        let to_y: f64;
+        let nx: f64;
+        let ny: f64;
+        let half_thick: f64;
 
         if o.is_box() {
             let dx = ch.x - o.x;
@@ -202,71 +203,82 @@ pub fn find_vault(world: &World, ch: &Character, scratch: &mut Vec<Obstacle>) ->
             let lv = -dx * o.uy + dy * o.ux;
             let fu = fx * o.ux + fy * o.uy;
             let fv = -fx * o.uy + fy * o.ux;
-            let (half_thick, half_width, along, across, f_across, edge, n_base) = if fv.abs() >= fu.abs() {
+            let (ht, half_width, along, across, f_across, edge, n_base) = if fv.abs() >= fu.abs() {
                 (o.hv, o.hu, lu, lv, fv, (o.ux, o.uy), (-o.uy, o.ux))
             } else {
                 (o.hu, o.hv, lv, lu, fu, (-o.uy, o.ux), (o.ux, o.uy))
             };
+            half_thick = ht;
             if 2.0 * half_thick > VAULT_MAX_THICK || along.abs() > half_width + 6.0 {
                 continue;
             }
             let sign = if across < 0.0 { 1.0 } else { -1.0 };
-            if f_across * sign < 0.45 {
+            if f_across * sign < 0.35 {
                 continue;
             }
             dist = across.abs() - half_thick - BODY_RADIUS;
-            if dist < -BODY_RADIUS || dist > VAULT_REACH {
+            if dist < -BODY_RADIUS || dist > reach {
                 continue;
             }
             let limit = (half_width - 4.0).max(0.0);
             let clamped = along.max(-limit).min(limit);
-            let nx = n_base.0 * sign;
-            let ny = n_base.1 * sign;
+            nx = n_base.0 * sign;
+            ny = n_base.1 * sign;
             hand_at = [o.x + edge.0 * clamped, o.y + edge.1 * clamped, o.top];
             edge_u = [edge.0, edge.1];
-            to_x = hand_at[0] + nx * (half_thick + BODY_RADIUS + 8.0);
-            to_y = hand_at[1] + ny * (half_thick + BODY_RADIUS + 8.0);
         } else {
-            if 2.0 * o.hu > VAULT_MAX_THICK {
+            half_thick = o.hu;
+            if 2.0 * half_thick > VAULT_MAX_THICK {
                 continue;
             }
             let vx = o.x - ch.x;
             let vy = o.y - ch.y;
             let center_d = (vx * vx + vy * vy).sqrt();
-            if center_d < 1.0e-4 || center_d > VAULT_REACH + o.hu + BODY_RADIUS {
+            if center_d < 1.0e-4 || center_d > reach + half_thick + BODY_RADIUS {
                 continue;
             }
-            if (vx * fx + vy * fy) / center_d < 0.55 {
+            if (vx * fx + vy * fy) / center_d < 0.45 {
                 continue;
             }
-            dist = center_d - o.hu - BODY_RADIUS;
-            if dist < -BODY_RADIUS || dist > VAULT_REACH {
+            dist = center_d - half_thick - BODY_RADIUS;
+            if dist < -BODY_RADIUS || dist > reach {
                 continue;
             }
             hand_at = [o.x, o.y, o.top];
             edge_u = [-fy, fx];
-            let step = o.hu + BODY_RADIUS + 8.0;
-            to_x = o.x + fx * step;
-            to_y = o.y + fy * step;
+            nx = fx;
+            ny = fy;
         }
 
         if dist >= best_dist {
             continue;
         }
-        let to_z = world.house_surface(to_x, to_y, ch.z + 24.0).unwrap_or_else(|| world.footing(to_x, to_y));
-        if to_z > ch.z + 32.0 {
-            continue;
+        let probes = [half_thick + BODY_RADIUS + 8.0, half_thick + BODY_RADIUS + 18.0, half_thick + BODY_RADIUS + 30.0];
+        let mut land: Option<(f64, f64, f64)> = None;
+        for step in probes {
+            let to_x = hand_at[0] + nx * step;
+            let to_y = hand_at[1] + ny * step;
+            let to_z = world.house_surface(to_x, to_y, ch.z + 24.0).unwrap_or_else(|| world.footing(to_x, to_y));
+            if to_z > ch.z + 32.0 {
+                continue;
+            }
+            if world.sea && world.water(to_x, to_y) - to_z > SWIM_IN {
+                continue;
+            }
+            let (mut tx, mut ty) = (to_x, to_y);
+            if world.collide_solid(&mut tx, &mut ty, BODY_RADIUS - 1.0, to_z, scratch) {
+                continue;
+            }
+            if world.sight_blocked([ch.x, ch.y, o.top + 18.0], [to_x, to_y, o.top + 46.0], scratch).is_some() {
+                continue;
+            }
+            land = Some((to_x, to_y, to_z));
+            break;
         }
-        if world.sea && world.water(to_x, to_y) - to_z > SWIM_IN {
-            continue;
-        }
-        let (mut tx, mut ty) = (to_x, to_y);
-        if world.collide_solid(&mut tx, &mut ty, BODY_RADIUS - 1.0, to_z, scratch) {
-            continue;
-        }
-        if world.sight_blocked([ch.x, ch.y, o.top + 12.0], [to_x, to_y, o.top + 44.0], scratch).is_some() {
-            continue;
-        }
+        let (to_x, to_y, to_z) = match land {
+            Some(l) => l,
+            None => continue,
+        };
         let kind = if h <= HURDLE_MAX_H || ch.speed > 170.0 {
             VaultKind::Hurdle
         } else {
@@ -285,6 +297,88 @@ pub fn find_vault(world: &World, ch: &Character, scratch: &mut Vec<Obstacle>) ->
             yaw: yaw,
             duration: duration,
         });
+    }
+
+    // Outside-to-inside ground-floor open window vault
+    if world.houses && !world.indoors(ch.x, ch.y, ch.z + 30.0) {
+        let ccx = (ch.x / 1000.0).floor() as i32;
+        let ccy = (ch.y / 1000.0).floor() as i32;
+        let win_reach = 52.0 + (ch.speed as f64) * 0.06;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                let slot = match world.get(ccx + dx, ccy + dy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                let open_len = world.slots[slot].open.len();
+                for hi in 0..open_len {
+                    let h = &world.slots[slot].open[hi];
+                    if (h.cx - ch.x).abs() > h.reach || (h.cy - ch.y).abs() > h.reach || h.spec.civic == civic::POLICE {
+                        continue;
+                    }
+                    let (a, f) = housewalk::to_local(&h.spec, ch.x, ch.y);
+                    let fz = h.floor_z(0);
+                    if (fz - ch.z).abs() > 36.0 {
+                        continue;
+                    }
+                    for c in h.cuts.iter() {
+                        if c.door || c.side < 0 || c.floor != 0 || world.boarded(&h.spec, c) {
+                            continue;
+                        }
+                        let (u, v) = if c.along_i { (a, f) } else { (f, a) };
+                        if u < c.lo - 10.0 || u > c.hi + 10.0 {
+                            continue;
+                        }
+                        let out = if c.side == 0 || c.side == 2 { -1.0 } else { 1.0 };
+                        let face = if out < 0.0 { c.t0 } else { c.t1 };
+                        let d = (v - face) * out;
+                        if d < 0.0 || d > win_reach || d >= best_dist {
+                            continue;
+                        }
+                        let mid = u.max(c.lo + BODY_RADIUS).min((c.hi - BODY_RADIUS).max(c.lo + BODY_RADIUS));
+                        let sill_v = 0.5 * (c.t0 + c.t1);
+                        let (ha, hf) = if c.along_i { (mid, sill_v) } else { (sill_v, mid) };
+                        let (hx, hy) = housewalk::to_world(&h.spec, ha, hf);
+                        let (vx, vy) = (hx - ch.x, hy - ch.y);
+                        let vd = (vx * vx + vy * vy).sqrt().max(1.0e-4);
+                        if (vx * fx + vy * fy) / vd < 0.35 {
+                            continue;
+                        }
+                        let mut land: Option<(f64, f64)> = None;
+                        for depth in [28.0, 42.0] {
+                            let w = face - out * depth;
+                            let (la, lf) = if c.along_i { (mid, w) } else { (w, mid) };
+                            let (tx, ty) = housewalk::to_world(&h.spec, la, lf);
+                            let (mut cx, mut cy) = (tx, ty);
+                            if !world.collide_solid(&mut cx, &mut cy, BODY_RADIUS - 1.0, fz, scratch) {
+                                land = Some((tx, ty));
+                                break;
+                            }
+                        }
+                        let (to_x, to_y) = match land {
+                            Some(l) => l,
+                            None => continue,
+                        };
+                        let (ea, ef) = if c.along_i { (1.0, 0.0) } else { (0.0, 1.0) };
+                        let (ex0, ey0) = housewalk::to_world(&h.spec, 0.0, 0.0);
+                        let (ex1, ey1) = housewalk::to_world(&h.spec, ea, ef);
+                        let el = ((ex1 - ex0).powi(2) + (ey1 - ey0).powi(2)).sqrt().max(1.0e-4);
+                        let yaw = atan2(-(to_x - ch.x) as f32, -(to_y - ch.y) as f32);
+                        best_dist = d;
+                        best = Some(VaultTarget {
+                            kind: VaultKind::Window,
+                            from: [ch.x, ch.y, ch.z],
+                            to: [to_x, to_y, fz],
+                            obs_top: fz + 24.0,
+                            hand_at: [hx, hy, fz + 24.0],
+                            edge_u: [(ex1 - ex0) / el, (ey1 - ey0) / el],
+                            yaw: yaw,
+                            duration: WINDOW_TIME,
+                        });
+                    }
+                }
+            }
+        }
     }
     best
 }
@@ -346,11 +440,24 @@ impl Character {
         }
     }
 
-    pub fn start_jump(&mut self, sprint: bool) {
-        let course = self.yaw + self.aside;
-        let carry = self.speed as f64;
-        self.vault.vx = -(sin(course) as f64) * carry;
-        self.vault.vy = -(cos(course) as f64) * carry;
+    pub fn start_jump(&mut self, sprint: bool, dir: Option<(f32, f32)>) {
+        if self.speed > 35.0 {
+            let course = self.yaw + self.aside;
+            let boost = if sprint { 1.12 } else { 1.10 };
+            let carry = ((self.speed as f64) * boost).min(325.0);
+            self.vault.vx = -(sin(course) as f64) * carry;
+            self.vault.vy = -(cos(course) as f64) * carry;
+            self.speed = carry as f32;
+        } else if let Some((dx, dy)) = dir {
+            let carry = 75.0f64;
+            self.vault.vx = (dx as f64) * carry;
+            self.vault.vy = (dy as f64) * carry;
+            self.yaw = atan2(-dx, -dy);
+            self.speed = carry as f32;
+        } else {
+            self.vault.vx = 0.0;
+            self.vault.vy = 0.0;
+        }
         self.vault.vz = if sprint { JUMP_VEL_SPRINT } else { JUMP_VEL };
         self.vault.air = true;
         self.vault.air_t = 0.0;
@@ -399,7 +506,14 @@ impl Character {
 
     pub fn step_jump_vertical(&mut self, dt: f32, world: &World, scratch: &mut Vec<Obstacle>) -> Option<f64> {
         let prev_z = self.z;
-        let next_vz = self.vault.vz - JUMP_GRAV * (dt as f64);
+        let g_mul = if self.vault.vz.abs() < 48.0 {
+            0.84
+        } else if self.vault.vz < 0.0 {
+            1.24
+        } else {
+            1.0
+        };
+        let next_vz = self.vault.vz - JUMP_GRAV * g_mul * (dt as f64);
         let mut next_z = prev_z + (self.vault.vz + next_vz) * 0.5 * (dt as f64);
         if self.vault.vz > 0.0
             && world.sight_blocked([self.x, self.y, prev_z + 50.0], [self.x, self.y, next_z + 54.0], scratch).is_some()
@@ -423,6 +537,7 @@ impl Character {
             self.z = gz;
             self.ground(world);
             let fall_h = (self.vault.peak_z - self.z).max(0.0);
+            self.speed = (self.vault.vx * self.vault.vx + self.vault.vy * self.vault.vy).sqrt() as f32;
             self.vault.air = false;
             self.vault.vz = 0.0;
             if !self.swimming {
@@ -563,21 +678,30 @@ impl Character {
         self.invalidate_pose();
     }
 
+    pub(crate) fn land_envelope(&self) -> f32 {
+        if self.vault.land_t <= 0.0 {
+            return 0.0;
+        }
+        let u = (self.vault.land_t / LAND_DURATION).max(0.0).min(1.0);
+        sin(u * PI) * (1.0 - 0.45 * u) * self.vault.land_strength
+    }
+
     // Brief squat and forward absorb after landing (runs before ground-foot IK so knees bend naturally).
     pub(crate) fn apply_land_compression(&self, p: &mut Pose) {
         if self.airborne() || self.vaulting() || self.vault.land_t <= 0.0 || self.motion.dead {
             return;
         }
-        let u = (self.vault.land_t / LAND_DURATION).max(0.0).min(1.0);
-        let e = sin(u * PI) * (1.0 - 0.45 * u) * self.vault.land_strength;
+        let e = self.land_envelope();
         if e <= 0.001 {
             return;
         }
         let skel = &self.skel;
-        p.root.y -= 0.19 * e;
-        reach::turn(skel, p, SPINE0, about_x(0.16 * e));
+        let horiz_w = smooth(self.speed / 200.0);
+        p.root.y -= (0.20 + 0.06 * horiz_w) * e;
+        p.root.z += 0.08 * e * horiz_w;
+        reach::turn(skel, p, SPINE0, about_x((0.18 + 0.10 * horiz_w) * e));
         reach::turn(skel, p, SPINE1, about_x(0.09 * e));
-        reach::turn(skel, p, NECK, about_x(-0.18 * e));
+        reach::turn(skel, p, NECK, about_x((-0.20 - 0.08 * horiz_w) * e));
         let unarmed = if self.arms.on { (1.0 - self.arms.weight).max(0.0) } else { 1.0 };
         if unarmed > 0.01 {
             let aw = e * unarmed;
@@ -588,178 +712,13 @@ impl Character {
         }
     }
 
-    // Multi-phase procedural vault & jump poses (replaces ground gait while airborne/vaulting).
-    pub(crate) fn apply_jump_vault(&self, p: &mut Pose) {
-        if self.motion.dead {
+    // Momentum-driven jump body pose (runs BEFORE reach::pose_arms so held weapons stay glued to both hands).
+    pub(crate) fn apply_jump_body(&self, p: &mut Pose) {
+        if self.motion.dead || self.vaulting() || self.vault.air_w <= 0.001 {
             return;
         }
         let skel = &self.skel;
         let unarmed = if self.arms.on { (1.0 - self.arms.weight).max(0.0) } else { 1.0 };
-
-        if let Some(v) = self.vault.active {
-            let p_norm = self.vault.vault_p.max(0.0).min(1.0);
-            let vw = smooth(self.vault.vault_t / 0.07) * (1.0 - smooth((p_norm - 0.90) / 0.10));
-            if vw <= 0.001 {
-                return;
-            }
-            let mut idle = Pose::new(rigdata::BONES);
-            self.clips[rigdata::CLIP_IDLE].sample_once(0.0, &mut idle);
-            let mut blended = Pose::new(rigdata::BONES);
-            Pose::blend(p, &idle, vw, &mut blended);
-            p.copy_from(&blended);
-
-            let mid = sin(p_norm * PI) * vw;
-            let hand_world = v.hand_at;
-            let hand_m = self.to_model(hand_world[0], hand_world[1], hand_world[2]);
-            let edge_world_m = {
-                let b = self.to_model(hand_world[0] + v.edge_u[0] * 10.0, hand_world[1] + v.edge_u[1] * 10.0, hand_world[2]);
-                let d = b - hand_m;
-                let flat = Vec3::new(d.x, 0.0, d.z);
-                if flat.length_sq() > 1.0e-6 { flat.normalized() } else { Vec3::new(1.0, 0.0, 0.0) }
-            };
-
-            match v.kind {
-                VaultKind::Hurdle => {
-                    p.root.y += 0.14 * mid;
-                    reach::turn(skel, p, 0, about_x(0.45 * mid).mul(about_z(0.50 * mid)).mul(about_y(-0.28 * mid)));
-                    reach::turn(skel, p, SPINE0, about_x(0.32 * mid).mul(about_z(-0.24 * mid)));
-                    reach::turn(skel, p, SPINE2, about_x(0.18 * mid).mul(about_y(0.24 * mid)));
-                    reach::turn(skel, p, NECK, about_x(-0.48 * mid));
-                    // Distinct asymmetric hurdle: left knee drives high across, right leg trails & swings clear
-                    reach::turn(skel, p, LEGS[0][0], about_x(-1.42 * mid).mul(about_z(-0.24 * mid)));
-                    reach::turn(skel, p, LEGS[0][1], about_x(1.75 * mid));
-                    reach::turn(skel, p, LEGS[0][2], about_x(0.25 * mid));
-                    reach::turn(skel, p, LEGS[1][0], about_x(-0.42 * mid).mul(about_z(-0.42 * mid)));
-                    reach::turn(skel, p, LEGS[1][1], about_x(1.38 * mid));
-                    reach::turn(skel, p, LEGS[1][2], about_x(0.38 * mid));
-
-                    // Left palm plant IK onto barrier top
-                    let plant_w = pulse(p_norm, 0.10, 0.48, 0.22) * vw;
-                    if plant_w > 0.01 {
-                        let sh_l = reach::bone_frame(skel, p, ARM_L[0]).0;
-                        let target_l = clamp_reach(sh_l, hand_m, 0.18, 0.72);
-                        let middle = reach::shoulders(skel, p);
-                        reach::arm(
-                            skel,
-                            p,
-                            ARM_L,
-                            middle,
-                            Reach {
-                                grip: target_l - middle,
-                                hand: Vec3::new(0.0, -0.35, 1.0),
-                                pole: Vec3::new(0.45, 0.30, -1.0),
-                                palm: Vec3::new(0.0, -1.0, 0.0),
-                            },
-                            plant_w,
-                        );
-                    }
-                    // Right arm counterbalance
-                    if unarmed > 0.01 {
-                        reach::turn(skel, p, ARM_R[0], about_z(-0.74 * mid * unarmed).mul(about_x(0.26 * mid * unarmed)));
-                        reach::turn(skel, p, ARM_R[1], about_x(-0.68 * mid * unarmed));
-                    }
-                }
-                VaultKind::High => {
-                    p.root.y += 0.16 * mid;
-                    reach::turn(skel, p, 0, about_x(0.68 * mid));
-                    reach::turn(skel, p, SPINE0, about_x(0.42 * mid));
-                    reach::turn(skel, p, SPINE1, about_x(0.22 * mid));
-                    reach::turn(skel, p, SPINE2, about_x(0.14 * mid));
-                    reach::turn(skel, p, NECK, about_x(-0.62 * mid));
-                    reach::turn(skel, p, HEAD, about_x(-0.28 * mid));
-                    // High kong tuck: legs swing up behind hips cleanly over the barrier
-                    reach::turn(skel, p, LEGS[0][0], about_x(-1.45 * mid));
-                    reach::turn(skel, p, LEGS[0][1], about_x(1.78 * mid));
-                    reach::turn(skel, p, LEGS[0][2], about_x(0.32 * mid));
-                    reach::turn(skel, p, LEGS[1][0], about_x(-1.28 * mid));
-                    reach::turn(skel, p, LEGS[1][1], about_x(1.62 * mid));
-                    reach::turn(skel, p, LEGS[1][2], about_x(0.36 * mid));
-
-                    // Both palms planted firmly along barrier top
-                    let plant_w = pulse(p_norm, 0.10, 0.50, 0.20) * vw;
-                    if plant_w > 0.01 {
-                        let e = if edge_world_m.x >= 0.0 { edge_world_m } else { edge_world_m * -1.0 };
-                        let sh_l = reach::bone_frame(skel, p, ARM_L[0]).0;
-                        let sh_r = reach::bone_frame(skel, p, ARM_R[0]).0;
-                        let tgt_l = clamp_reach(sh_l, hand_m + e * 0.22, 0.18, 0.72);
-                        let tgt_r = clamp_reach(sh_r, hand_m - e * 0.22, 0.18, 0.72);
-                        let middle = reach::shoulders(skel, p);
-                        reach::arm(
-                            skel,
-                            p,
-                            ARM_L,
-                            middle,
-                            Reach {
-                                grip: tgt_l - middle,
-                                hand: Vec3::new(0.0, -0.30, 1.0),
-                                pole: Vec3::new(0.45, 0.35, -1.0),
-                                palm: Vec3::new(0.0, -1.0, 0.0),
-                            },
-                            plant_w,
-                        );
-                        reach::arm(
-                            skel,
-                            p,
-                            ARM_R,
-                            middle,
-                            Reach {
-                                grip: tgt_r - middle,
-                                hand: Vec3::new(0.0, -0.30, 1.0),
-                                pole: Vec3::new(-0.45, 0.35, -1.0),
-                                palm: Vec3::new(0.0, -1.0, 0.0),
-                            },
-                            plant_w,
-                        );
-                    }
-                }
-                VaultKind::Window => {
-                    let drop_w = smooth((p_norm - 0.65) / 0.30) * vw;
-                    p.root.y += 0.10 * mid;
-                    reach::turn(skel, p, 0, about_x(0.42 * mid).mul(about_y(0.36 * mid)).mul(about_z(0.32 * mid)));
-                    reach::turn(skel, p, SPINE0, about_x(0.42 * mid));
-                    reach::turn(skel, p, SPINE2, about_x(0.28 * mid));
-                    reach::turn(skel, p, NECK, about_x(-0.48 * mid));
-                    // Staggered legs clearing sill, then extending into drop prep
-                    reach::turn(skel, p, LEGS[0][0], about_x(-1.32 * mid - 0.22 * drop_w));
-                    reach::turn(skel, p, LEGS[0][1], about_x(1.62 * mid + 0.42 * drop_w));
-                    reach::turn(skel, p, LEGS[0][2], about_x(0.25 * mid));
-                    reach::turn(skel, p, LEGS[1][0], about_x(-0.68 * mid - 0.12 * drop_w).mul(about_z(-0.22 * mid)));
-                    reach::turn(skel, p, LEGS[1][1], about_x(1.28 * mid + 0.32 * drop_w));
-                    reach::turn(skel, p, LEGS[1][2], about_x(0.30 * mid));
-
-                    // Left palm plant IK onto sill
-                    let plant_w = pulse(p_norm, 0.10, 0.44, 0.20) * vw;
-                    if plant_w > 0.01 {
-                        let sh_l = reach::bone_frame(skel, p, ARM_L[0]).0;
-                        let tgt_l = clamp_reach(sh_l, hand_m, 0.18, 0.72);
-                        let middle = reach::shoulders(skel, p);
-                        reach::arm(
-                            skel,
-                            p,
-                            ARM_L,
-                            middle,
-                            Reach {
-                                grip: tgt_l - middle,
-                                hand: Vec3::new(0.0, -0.35, 1.0),
-                                pole: Vec3::new(0.45, 0.30, -1.0),
-                                palm: Vec3::new(0.0, -1.0, 0.0),
-                            },
-                            plant_w,
-                        );
-                    }
-                    // Right arm balance flare on exit
-                    if unarmed > 0.01 {
-                        reach::turn(skel, p, ARM_R[0], about_z(-0.58 * (mid * 0.5 + drop_w * 0.8) * unarmed));
-                        reach::turn(skel, p, ARM_R[1], about_x(-0.45 * (mid * 0.5 + drop_w * 0.6) * unarmed));
-                    }
-                }
-            }
-            return;
-        }
-
-        if self.vault.air_w <= 0.001 {
-            return;
-        }
         let w = self.vault.air_w;
         let mut idle = Pose::new(rigdata::BONES);
         self.clips[rigdata::CLIP_IDLE].sample_once(0.0, &mut idle);
@@ -767,51 +726,222 @@ impl Character {
         Pose::blend(p, &idle, w, &mut blended);
         p.copy_from(&blended);
 
-        let rise = (self.vault.vz as f32 / 190.0).max(-1.0).min(1.0);
+        let horiz_w = smooth(self.speed / 200.0);
+        let rise = (self.vault.vz as f32 / 210.0).max(-1.0).min(1.0);
         let up = rise.max(0.0);
         let down = (-rise).max(0.0);
         let apex = 1.0 - rise.abs();
         let ls = self.vault.lead_side;
         let (lead, trail) = if ls >= 0.0 { (0usize, 1usize) } else { (1usize, 0usize) };
 
-        // Pelvis & spine
-        p.root.y += (0.04 * up + 0.02 * apex) * w;
-        reach::turn(skel, p, 0, about_y(0.13 * ls * up * w));
-        reach::turn(skel, p, SPINE0, about_x((0.08 * up + 0.14 * apex + 0.16 * down) * w));
-        reach::turn(skel, p, SPINE2, about_y(-0.16 * ls * up * w).mul(about_x((-0.05 * up + 0.06 * apex) * w)));
-        reach::turn(skel, p, NECK, about_x((-0.06 * apex - 0.10 * down) * w));
+        // Forward & vertical root impulse plus momentum-scaled pelvis/spine lean
+        p.root.y += (0.06 * up + 0.04 * apex) * w;
+        p.root.z += (0.07 * up + 0.10 * apex + 0.05 * down) * horiz_w * w;
+        reach::turn(skel, p, 0, about_x((0.12 * up + 0.18 * apex + 0.10 * down) * horiz_w * w).mul(about_y(0.16 * ls * up * w)));
+        reach::turn(skel, p, SPINE0, about_x((0.10 * up + 0.18 * apex + 0.18 * down) * (0.5 + 0.5 * horiz_w) * w));
+        reach::turn(skel, p, SPINE2, about_y(-0.18 * ls * up * w).mul(about_x((-0.06 * up + 0.08 * apex) * w)));
+        reach::turn(skel, p, NECK, about_x((-0.12 * up - 0.16 * apex - 0.14 * down) * w));
 
-        // Lead leg (drives up at launch, tucks at apex, opens to catch ground)
-        reach::turn(skel, p, LEGS[lead][0], about_x((-0.82 * up - 0.86 * apex - 0.36 * down) * w));
-        reach::turn(skel, p, LEGS[lead][1], about_x((1.22 * up + 1.38 * apex + 0.54 * down) * w));
-        reach::turn(skel, p, LEGS[lead][2], about_x((0.20 * up + 0.15 * apex - 0.18 * down) * w));
+        // Explosive stride-through legs (lead drives high, trail trails behind & sweeps through)
+        reach::turn(skel, p, LEGS[lead][0], about_x(((-0.88 - 0.26 * horiz_w) * up - 0.78 * apex - (0.48 + 0.16 * horiz_w) * down) * w));
+        reach::turn(skel, p, LEGS[lead][1], about_x(((1.25 + 0.15 * horiz_w) * up + 1.28 * apex + 0.62 * down) * w));
+        reach::turn(skel, p, LEGS[lead][2], about_x((0.24 * up + 0.16 * apex - 0.22 * down) * w));
 
-        // Trail leg
-        reach::turn(skel, p, LEGS[trail][0], about_x((0.30 * up - 0.34 * apex - 0.12 * down) * w));
-        reach::turn(skel, p, LEGS[trail][1], about_x((0.30 * up + 0.96 * apex + 0.36 * down) * w));
-        reach::turn(skel, p, LEGS[trail][2], about_x((0.40 * up + 0.20 * apex - 0.15 * down) * w));
+        reach::turn(skel, p, LEGS[trail][0], about_x(((0.30 + 0.34 * horiz_w) * up - 0.24 * apex + 0.12 * horiz_w * down) * w));
+        reach::turn(skel, p, LEGS[trail][1], about_x(((0.38 + 0.35 * horiz_w) * up + 1.12 * apex + 0.48 * down) * w));
+        reach::turn(skel, p, LEGS[trail][2], about_x((0.48 * up + 0.24 * apex - 0.16 * down) * w));
 
-        // Arms (scaled by unarmed so weapon IK limits stay exact)
+        // Unarmed arms only (held weapon IK runs right after in reach::pose_arms)
         if unarmed > 0.01 {
             let wu = w * unarmed;
-            // Launch drive (opposite arm forward/up, same-side arm back/out)
             if up > 0.01 {
                 let (fwd_arm, back_arm, bside) = if ls > 0.0 { (ARM_R, ARM_L, 1.0) } else { (ARM_L, ARM_R, -1.0) };
-                reach::turn(skel, p, fwd_arm[0], about_x(-0.72 * up * wu));
-                reach::turn(skel, p, fwd_arm[1], about_x(-0.72 * up * wu));
-                reach::turn(skel, p, back_arm[0], about_x(0.36 * up * wu).mul(about_z(0.24 * bside * up * wu)));
-                reach::turn(skel, p, back_arm[1], about_x(-0.32 * up * wu));
+                reach::turn(skel, p, fwd_arm[0], about_x((-0.88 - 0.18 * horiz_w) * up * wu));
+                reach::turn(skel, p, fwd_arm[1], about_x(-0.84 * up * wu));
+                reach::turn(skel, p, back_arm[0], about_x((0.46 + 0.16 * horiz_w) * up * wu).mul(about_z(0.28 * bside * up * wu)));
+                reach::turn(skel, p, back_arm[1], about_x(-0.36 * up * wu));
             }
-            // Apex & descent balance flare
             let flare = apex + down;
             if flare > 0.01 {
-                let out_z = (0.36 * apex + 0.48 * down) * wu;
-                let fwd_x = -0.26 * flare * wu;
-                let elbow = -0.50 * flare * wu;
+                let out_z = (0.34 * apex + 0.46 * down) * wu;
+                let fwd_x = -0.30 * flare * wu;
+                let elbow = -0.56 * flare * wu;
                 reach::turn(skel, p, ARM_L[0], about_z(out_z).mul(about_x(fwd_x)));
                 reach::turn(skel, p, ARM_R[0], about_z(-out_z).mul(about_x(fwd_x)));
                 reach::turn(skel, p, ARM_L[1], about_x(elbow));
                 reach::turn(skel, p, ARM_R[1], about_x(elbow));
+            }
+        }
+    }
+
+    // Bold 3-beat procedural vault poses (runs AFTER reach::pose_arms; preserves right arm on 1-handed Hurdle/Window).
+    pub(crate) fn apply_vault_pose(&self, p: &mut Pose) {
+        if self.motion.dead {
+            return;
+        }
+        let v = match self.vault.active {
+            Some(v) => v,
+            None => return,
+        };
+        let skel = &self.skel;
+        let p_norm = self.vault.vault_p.max(0.0).min(1.0);
+        let vw = smooth(self.vault.vault_t / 0.07) * (1.0 - smooth((p_norm - 0.90) / 0.10));
+        if vw <= 0.001 {
+            return;
+        }
+        let keep_right = self.arms.on && !self.arms.two && (v.kind == VaultKind::Hurdle || v.kind == VaultKind::Window);
+        let saved_r = [p.rot[10], p.rot[11], p.rot[12], p.rot[13]];
+
+        let mut idle = Pose::new(rigdata::BONES);
+        self.clips[rigdata::CLIP_IDLE].sample_once(0.0, &mut idle);
+        let mut blended = Pose::new(rigdata::BONES);
+        Pose::blend(p, &idle, vw, &mut blended);
+        p.copy_from(&blended);
+        if keep_right {
+            for k in 0..4 {
+                p.rot[10 + k] = saved_r[k];
+            }
+        }
+
+        let mid = sin(p_norm * PI) * vw;
+        let hand_world = v.hand_at;
+        let hand_m = self.to_model(hand_world[0], hand_world[1], hand_world[2]);
+        let edge_world_m = {
+            let b = self.to_model(hand_world[0] + v.edge_u[0] * 10.0, hand_world[1] + v.edge_u[1] * 10.0, hand_world[2]);
+            let d = b - hand_m;
+            let flat = Vec3::new(d.x, 0.0, d.z);
+            if flat.length_sq() > 1.0e-6 { flat.normalized() } else { Vec3::new(1.0, 0.0, 0.0) }
+        };
+
+        match v.kind {
+            VaultKind::Hurdle => {
+                p.root.y += 0.16 * mid;
+                reach::turn(skel, p, 0, about_x(0.42 * mid).mul(about_z(0.76 * mid)).mul(about_y(-0.34 * mid)));
+                reach::turn(skel, p, SPINE0, about_x(0.32 * mid).mul(about_z(-0.32 * mid)));
+                reach::turn(skel, p, SPINE2, about_x(0.16 * mid).mul(about_y(0.30 * mid)));
+                reach::turn(skel, p, NECK, about_x(-0.46 * mid));
+                // Strong lateral side-sweep hurdle legs
+                reach::turn(skel, p, LEGS[0][0], about_x(-1.35 * mid).mul(about_z(-0.28 * mid)));
+                reach::turn(skel, p, LEGS[0][1], about_x(1.55 * mid));
+                reach::turn(skel, p, LEGS[0][2], about_x(0.26 * mid));
+                reach::turn(skel, p, LEGS[1][0], about_x(-0.65 * mid).mul(about_z(-0.38 * mid)));
+                reach::turn(skel, p, LEGS[1][1], about_x(1.18 * mid));
+                reach::turn(skel, p, LEGS[1][2], about_x(0.38 * mid));
+
+                // Left palm locked firmly onto rail
+                let plant_w = pulse(p_norm, 0.08, 0.54, 0.22) * vw;
+                if plant_w > 0.01 {
+                    let sh_l = reach::bone_frame(skel, p, ARM_L[0]).0;
+                    let target_l = clamp_reach(sh_l, hand_m, 0.18, 0.72);
+                    let middle = reach::shoulders(skel, p);
+                    reach::arm(
+                        skel,
+                        p,
+                        ARM_L,
+                        middle,
+                        Reach {
+                            grip: target_l - middle,
+                            hand: Vec3::new(0.0, -0.35, 1.0),
+                            pole: Vec3::new(0.45, 0.30, -1.0),
+                            palm: Vec3::new(0.0, -1.0, 0.0),
+                        },
+                        plant_w,
+                    );
+                }
+                if !keep_right {
+                    reach::turn(skel, p, ARM_R[0], about_z(-0.85 * mid).mul(about_x(0.24 * mid)));
+                    reach::turn(skel, p, ARM_R[1], about_x(-0.62 * mid));
+                }
+            }
+            VaultKind::High => {
+                p.root.y += 0.22 * mid;
+                reach::turn(skel, p, 0, about_x(0.78 * mid));
+                reach::turn(skel, p, SPINE0, about_x(0.44 * mid));
+                reach::turn(skel, p, SPINE1, about_x(0.22 * mid));
+                reach::turn(skel, p, SPINE2, about_x(0.14 * mid));
+                reach::turn(skel, p, NECK, about_x(-0.68 * mid));
+                reach::turn(skel, p, HEAD, about_x(-0.30 * mid));
+                // Deep staggered kong knee tuck clearing between locked arms
+                reach::turn(skel, p, LEGS[0][0], about_x(-1.55 * mid));
+                reach::turn(skel, p, LEGS[0][1], about_x(1.85 * mid));
+                reach::turn(skel, p, LEGS[0][2], about_x(0.32 * mid));
+                reach::turn(skel, p, LEGS[1][0], about_x(-1.32 * mid));
+                reach::turn(skel, p, LEGS[1][1], about_x(1.68 * mid));
+                reach::turn(skel, p, LEGS[1][2], about_x(0.36 * mid));
+
+                let plant_w = pulse(p_norm, 0.08, 0.56, 0.20) * vw;
+                if plant_w > 0.01 {
+                    let e = if edge_world_m.x >= 0.0 { edge_world_m } else { edge_world_m * -1.0 };
+                    let sh_l = reach::bone_frame(skel, p, ARM_L[0]).0;
+                    let sh_r = reach::bone_frame(skel, p, ARM_R[0]).0;
+                    let tgt_l = clamp_reach(sh_l, hand_m + e * 0.22, 0.18, 0.72);
+                    let tgt_r = clamp_reach(sh_r, hand_m - e * 0.22, 0.18, 0.72);
+                    let middle = reach::shoulders(skel, p);
+                    reach::arm(
+                        skel,
+                        p,
+                        ARM_L,
+                        middle,
+                        Reach {
+                            grip: tgt_l - middle,
+                            hand: Vec3::new(0.0, -0.30, 1.0),
+                            pole: Vec3::new(0.45, 0.35, -1.0),
+                            palm: Vec3::new(0.0, -1.0, 0.0),
+                        },
+                        plant_w,
+                    );
+                    reach::arm(
+                        skel,
+                        p,
+                        ARM_R,
+                        middle,
+                        Reach {
+                            grip: tgt_r - middle,
+                            hand: Vec3::new(0.0, -0.30, 1.0),
+                            pole: Vec3::new(-0.45, 0.35, -1.0),
+                            palm: Vec3::new(0.0, -1.0, 0.0),
+                        },
+                        plant_w,
+                    );
+                }
+            }
+            VaultKind::Window => {
+                let drop_w = smooth((p_norm - 0.65) / 0.30) * vw;
+                p.root.y += 0.12 * mid;
+                reach::turn(skel, p, 0, about_x(0.40 * mid).mul(about_y(0.44 * mid)).mul(about_z(0.48 * mid)));
+                reach::turn(skel, p, SPINE0, about_x(0.48 * mid));
+                reach::turn(skel, p, SPINE2, about_x(0.34 * mid));
+                reach::turn(skel, p, NECK, about_x(-0.50 * mid));
+                reach::turn(skel, p, LEGS[0][0], about_x(-1.38 * mid - 0.22 * drop_w));
+                reach::turn(skel, p, LEGS[0][1], about_x(1.66 * mid + 0.42 * drop_w));
+                reach::turn(skel, p, LEGS[0][2], about_x(0.25 * mid));
+                reach::turn(skel, p, LEGS[1][0], about_x(-0.72 * mid - 0.12 * drop_w).mul(about_z(-0.26 * mid)));
+                reach::turn(skel, p, LEGS[1][1], about_x(1.30 * mid + 0.32 * drop_w));
+                reach::turn(skel, p, LEGS[1][2], about_x(0.30 * mid));
+
+                let plant_w = pulse(p_norm, 0.08, 0.48, 0.20) * vw;
+                if plant_w > 0.01 {
+                    let sh_l = reach::bone_frame(skel, p, ARM_L[0]).0;
+                    let tgt_l = clamp_reach(sh_l, hand_m, 0.18, 0.72);
+                    let middle = reach::shoulders(skel, p);
+                    reach::arm(
+                        skel,
+                        p,
+                        ARM_L,
+                        middle,
+                        Reach {
+                            grip: tgt_l - middle,
+                            hand: Vec3::new(0.0, -0.35, 1.0),
+                            pole: Vec3::new(0.45, 0.30, -1.0),
+                            palm: Vec3::new(0.0, -1.0, 0.0),
+                        },
+                        plant_w,
+                    );
+                }
+                if !keep_right {
+                    reach::turn(skel, p, ARM_R[0], about_z(-0.62 * (mid * 0.5 + drop_w * 0.8)));
+                    reach::turn(skel, p, ARM_R[1], about_x(-0.48 * (mid * 0.5 + drop_w * 0.6)));
+                }
             }
         }
     }

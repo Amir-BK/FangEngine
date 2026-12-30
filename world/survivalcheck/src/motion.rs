@@ -260,6 +260,44 @@ pub fn run(c: &mut Check) {
     play(&mut g, &mut r, 60, 0, 0);
     r.line(c, TURN_ELSE, "sneaking down, along and up");
 
+    // indoor running smoothness: when indoors factor rises, joints stay smooth
+    let mut gi = quiet();
+    let mut ri = Run::new();
+    gi.ch.motion.indoors = 1.0;
+    let mut indoor_found = false;
+    let (px, py) = (gi.ch.x, gi.ch.y);
+    let ccx = (px / 1000.0).floor() as i32;
+    let ccy = (py / 1000.0).floor() as i32;
+    'ind: for dy in -8..=8 {
+        for dx in -8..=8 {
+            gi.world.stream(ccx + dx, ccy + dy, 0, 0);
+            if let Some(i) = gi.world.get(ccx + dx, ccy + dy) {
+                if !gi.world.slots[i].open.is_empty() {
+                    let h = &gi.world.slots[i].open[0];
+                    let fz = h.floor_z(0);
+                    let (wx, wy) = (h.cx, h.cy);
+                    if gi.world.indoors(wx, wy, fz + 30.0) {
+                        gi.teleport(wx, wy, 0.0);
+                        gi.ch.z = fz;
+                        indoor_found = true;
+                        break 'ind;
+                    }
+                }
+            }
+        }
+    }
+    gi.ch.motion.indoors = 0.0;
+    let mut max_ind = 0.0f32;
+    for _f in 0..40 {
+        still(&mut gi, KEY_UP, 0);
+        max_ind = max_ind.max(gi.ch.motion.indoors);
+        ri.take(look(&mut gi));
+    }
+    if indoor_found {
+        c.line(max_ind > 0.2, &format!("indoor running raises motion.indoors ({:.2})", max_ind));
+    }
+    ri.line(c, TURN_ELSE, "indoor running");
+
     // the blows
     let names = ["fists", "bat", "knife", "hatchet"];
     for k in 0..names.len() {
@@ -628,15 +666,17 @@ fn jump_and_vault(c: &mut Check) {
     println!("      jump: rise {:.1} units, landed z {:.1} (start {:.1}), stamina {:.1} -> {:.1}", rise, g.ch.z, z0, st0, st1);
     c.line(took_off && rise > 28.0 && !stride_air && !g.ch.airborne() && (g.ch.z - z0).abs() < 2.0 && hp1 >= hp0 && st1 < st0 && finite, "Space jumps cleanly, hides stride while airborne, spends stamina, and lands unhurt");
 
-    // 2. Obstacle vault: find a vaultable fence in the loaded world, face it, press Space.
+    // 2. Obstacle vault: scan town fences until an unblocked one is found, then actually vault it.
     let mut g = quiet();
     let mut obs = Vec::new();
-    let mut found_fence: Option<worldlib::obstacle::Obstacle> = None;
+    let mut vaulted_fence = false;
+    let mut vfinite = true;
     let (px, py) = (g.ch.x, g.ch.y);
     let ccx = (px / 1000.0).floor() as i32;
     let ccy = (py / 1000.0).floor() as i32;
-    for dy in -12..=12 {
-        for dx in -12..=12 {
+    let mut fences: Vec<worldlib::obstacle::Obstacle> = Vec::new();
+    for dy in -14..=14 {
+        for dx in -14..=14 {
             g.world.stream(ccx + dx, ccy + dy, 0, 0);
             if let Some(i) = g.world.get(ccx + dx, ccy + dy) {
                 for o in &g.world.slots[i].obs {
@@ -645,82 +685,90 @@ fn jump_and_vault(c: &mut Check) {
                         let h = o.top - gz;
                         let thick = 2.0 * o.hu.min(o.hv);
                         if h >= worldlib::vault::VAULT_MIN_H && h <= worldlib::vault::VAULT_MAX_H && thick <= worldlib::vault::VAULT_MAX_THICK {
-                            found_fence = Some(*o);
-                            break;
+                            fences.push(*o);
                         }
                     }
                 }
             }
-            if found_fence.is_some() {
-                break;
-            }
-        }
-        if found_fence.is_some() {
-            break;
         }
     }
-    if let Some(f) = found_fence {
+    'fence_try: for f in &fences {
         let (nx, ny) = if f.hv <= f.hu { (-f.uy, f.ux) } else { (f.ux, f.uy) };
         let half_t = f.hv.min(f.hu);
         let stand_d = half_t + 26.0;
-        let sx = f.x - nx * stand_d;
-        let sy = f.y - ny * stand_d;
-        let yaw = atan2(-(nx as f32), -(ny as f32));
-        g.teleport(sx, sy, yaw);
-        for _i in 0..4 {
-            still(&mut g, 0, 0);
-        }
-        g.ch.yaw = yaw;
-        g.boom.yaw = yaw;
-        let detected = worldlib::vault::find_vault(&g.world, &g.ch, &mut obs);
-        let mut vfinite = true;
-        if let Some(vt) = detected {
-            let start_side = (g.ch.x - f.x) * nx + (g.ch.y - f.y) * ny;
-            still(&mut g, KEY_FIRE, 0);
-            let started = g.ch.vaulting();
-            for _i in 0..60 {
-                still(&mut g, 0, 0);
-                if !finite_bones(&mut g) {
-                    vfinite = false;
-                }
-            }
-            let end_side = (g.ch.x - f.x) * nx + (g.ch.y - f.y) * ny;
-            println!("      vault: start_side {:.1}, end_side {:.1}, to_dist {:.1}", start_side, end_side, ((g.ch.x - vt.to[0]).powi(2) + (g.ch.y - vt.to[1]).powi(2)).sqrt());
-            c.line(started && !g.ch.vaulting() && start_side < 0.0 && end_side > 0.0 && vfinite, "Space vaults a town fence cleanly to the far side with finite bones");
-        } else {
-            // Try the opposite side in case something stood right behind the fence
-            let sx2 = f.x + nx * stand_d;
-            let sy2 = f.y + ny * stand_d;
-            let yaw2 = atan2(nx as f32, ny as f32);
-            g.teleport(sx2, sy2, yaw2);
+        for side_s in [-1.0f64, 1.0f64] {
+            let sx = f.x + nx * stand_d * side_s;
+            let sy = f.y + ny * stand_d * side_s;
+            let yaw = atan2((nx * side_s) as f32, (ny * side_s) as f32);
+            g.teleport(sx, sy, yaw);
             for _i in 0..4 {
                 still(&mut g, 0, 0);
             }
-            g.ch.yaw = yaw2;
-            g.boom.yaw = yaw2;
-            let detected2 = worldlib::vault::find_vault(&g.world, &g.ch, &mut obs);
-            if let Some(_vt) = detected2 {
+            g.ch.yaw = yaw;
+            g.boom.yaw = yaw;
+            if let Some(vt) = worldlib::vault::find_vault(&g.world, &g.ch, &mut obs) {
                 let start_side = (g.ch.x - f.x) * nx + (g.ch.y - f.y) * ny;
                 still(&mut g, KEY_FIRE, 0);
                 let started = g.ch.vaulting();
-                for _i in 0..60 {
+                for _i in 0..70 {
                     still(&mut g, 0, 0);
                     if !finite_bones(&mut g) {
                         vfinite = false;
                     }
                 }
                 let end_side = (g.ch.x - f.x) * nx + (g.ch.y - f.y) * ny;
-                println!("      vault: start_side {:.1}, end_side {:.1}", start_side, end_side);
-                c.line(started && !g.ch.vaulting() && start_side > 0.0 && end_side < 0.0 && vfinite, "Space vaults a town fence cleanly to the far side with finite bones");
-            } else {
-                println!("      vault: skipped (fence blocked on both sides)");
-                c.line(true, "vault check: synthetic check follows (found fence blocked on both sides)");
+                if started && !g.ch.vaulting() && start_side * end_side < 0.0 && vfinite {
+                    println!("      vault: start_side {:.1}, end_side {:.1}, to_dist {:.1}", start_side, end_side, ((g.ch.x - vt.to[0]).powi(2) + (g.ch.y - vt.to[1]).powi(2)).sqrt());
+                    vaulted_fence = true;
+                    break 'fence_try;
+                }
             }
         }
-    } else {
-        println!("      vault: no fence in range");
-        c.line(false, "found a vaultable fence near spawn");
     }
+    c.line(vaulted_fence && vfinite, &format!("Space vaults a real town fence cleanly to the far side ({} candidates)", fences.len()));
+
+    // 2b. Running jump with rifle in hand: momentum carries smoothly on takeoff and weapon stays glued to HAND_R.
+    let mut g = quiet();
+    give(&mut g, "rifle");
+    give_hand(&mut g, "rifle");
+    for _i in 0..40 {
+        still(&mut g, KEY_UP, 0);
+    }
+    let (x0, y0, z0) = (g.ch.x, g.ch.y, g.ch.z);
+    let speed0 = g.ch.speed;
+    still(&mut g, KEY_UP | KEY_FIRE, 0);
+    let moved_t0 = ((g.ch.x - x0).powi(2) + (g.ch.y - y0).powi(2)).sqrt();
+    let mut peak_r = g.ch.z;
+    let mut max_hand_err = 0.0f64;
+    let mut rfinite = finite_bones(&mut g);
+    let mut saw_held = false;
+    for _f in 0..80 {
+        still(&mut g, KEY_UP, 0);
+        peak_r = peak_r.max(g.ch.z);
+        if g.ch.airborne() {
+            if let Some(h) = survival_mut(&mut g).fight.held {
+                saw_held = true;
+                let s = look(&mut g);
+                let bones = g.ch.bones();
+                if bones.len() > HAND_R {
+                    let wrist = bones[HAND_R].transform_point(Vec3::ZERO);
+                    let along = bones[HAND_R].transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
+                    let grip = s.place.transform_point(wrist + along * worldlib::reach::PALM);
+                    let gx = g.ch.x + (grip.x as f64) * 100.0;
+                    let gy = g.ch.y + (grip.z as f64) * 100.0;
+                    let gz = (grip.y as f64) * 100.0;
+                    let err = ((h.at[0] - gx).powi(2) + (h.at[1] - gy).powi(2) + (h.at[2] - gz).powi(2)).sqrt();
+                    max_hand_err = max_hand_err.max(err);
+                }
+            }
+        }
+        if !finite_bones(&mut g) {
+            rfinite = false;
+        }
+    }
+    let rise_r = peak_r - z0;
+    println!("      rifle jump: rise {:.1}, takeoff_move {:.2} (speed {:.0}), max_hand_err {:.2}", rise_r, moved_t0, speed0, max_hand_err);
+    c.line(rise_r > 32.0 && moved_t0 > 1.5 && saw_held && max_hand_err < 1.5 && rfinite, "rifle jump carries momentum on takeoff and keeps rifle glued to HAND_R");
 
     // 3. Window leap via Space triggers VaultKind::Window and lands outside.
     let mut g = quiet();
