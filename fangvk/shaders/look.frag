@@ -62,8 +62,11 @@ const int INDOOR = 64; // added to a material inside a house
 const int LIT = 32; // added to a material that can give light of its own
 #ifdef LK_TIME
 const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::batch MAT_LAMP)
-#include "night_scene.glsl"
+layout(set = LK_SET, binding = 7) uniform sampler2DShadow u_spot;
+#define SPOT_SHADOW 1
+#define ROOM_SCOPE 1
 #include "roomlight.glsl"
+#include "night_scene.glsl"
 #define WEATHER 1
 #endif
 
@@ -210,7 +213,7 @@ void main() {
 // Adapted in part from dxu/wobble-fx (d5b1d66, MIT), modified: snow forward scattering, prismatic sparkles, cyan SSS rim.
 #ifdef WEATHER
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
-        out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos, v_color), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
+        out_color = vec4(lk_haze(wx_falling(mat + INDOOR, pos, v_color), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w), 0.0);
         return;
     }
     // Close 3D organic snowdrifts and track berms (worldvk's snowmesh.rs): zero stippled edge seam.
@@ -244,9 +247,8 @@ void main() {
         float s_rim = pow(1.0 - max(dot(s_n, -view), 0.0), 2.5) * v_color.r;
         s_lit += s_light * vec3(0.68, 0.86, 1.0) * (0.18 * s_rim * s_sun);
         if (s_spec > 0.0 && s_sun > 0.0) {
-            vec3 h = normalize(l - view);
-            float s_glint = s_spec * s_sun * pow(max(dot(s_n, h), 0.0), s_gloss);
-            s_lit += s_light * s_glint;
+            float s_rough = clamp(sqrt(2.0 / (s_gloss + 2.0)), 0.08, 0.85);
+            s_lit += s_light * (s_sun * lk_ggx(s_n, -view, l, s_rough, 0.03) * (0.65 + 0.65 * s_spec));
         }
         float s_sp_max = max(s_sparkle.r, max(s_sparkle.g, s_sparkle.b));
         if (s_sp_max > 0.0 && s_sun > 0.0) {
@@ -259,7 +261,9 @@ void main() {
         }
         float s_glow;
         s_lit = nt_surface(s_lit, s_col, v_color, s_n, pos, w, view, 0.0, 36.0, GROUND, false, false, s_glow);
-        out_color = vec4(lk_finish(lk_haze(s_lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - max(s_glow, smoothstep(0.45, 1.3, s_sp_max * s_sun * 2.0)));
+        float s_amb = clamp(dot(s_col * s_around, vec3(0.30, 0.59, 0.11)) / max(dot(s_lit, vec3(0.30, 0.59, 0.11)), 1.0e-4), 0.04, 1.0);
+        s_amb *= (1.0 - smoothstep(0.05, 0.35, s_glow)) * (1.0 - lk_haze_share(dist_sp, pc.offset_fog_start.w, pc.cam_fog_end.w));
+        out_color = vec4(lk_haze(s_lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w), s_amb);
         return;
     }
 #endif
@@ -811,8 +815,7 @@ void main() {
 #ifndef PLANTS
     if (mat == WATER) {
         vec3 c = water(pos, w, view, l, pixel);
-        // the sun's glitter glows (post_bright.frag): nothing else on a lake is this bright
-        out_color = vec4(lk_finish(lk_haze(c, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - 0.7 * smoothstep(1.6, 5.0, c.g));
+        out_color = vec4(lk_haze(c, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w), 0.0);
         return;
     }
     if (mat == GROUND && pos.y < 0.0) {
@@ -858,6 +861,17 @@ void main() {
     }
     vec3 light = lk_sun(l);
     vec3 around = indoor ? lk_room(n) : lk_ambient(n) * ground_ao;
+    // Outdoor sunlit-ground bounce: dim shaded undersides under clouds, lift bounce over lying snow.
+    if (!indoor) {
+        float bounce_k = max(-n.y, 0.0) * 0.75 + (1.0 - abs(n.y)) * 0.25;
+        float shade_b = cshade >= 0.0 ? mix(0.68, 1.12, cshade) : 1.0;
+        around *= mix(1.0, shade_b, bounce_k * clamp(l.y * 2.0, 0.0, 1.0));
+#ifdef WEATHER
+        if (day.air.y > 0.0) {
+            around += vec3(0.14, 0.17, 0.21) * (day.air.y * bounce_k * max(l.y, 0.0) * (cshade >= 0.0 ? 0.5 + 0.5 * cshade : 0.8));
+        }
+#endif
+    }
 #ifdef WEATHER
     if (!indoor && snow_wrap > 0.0) {
         around *= snow_shadow_tint;
@@ -868,15 +882,34 @@ void main() {
         around *= 1.0 - 0.65 * smoothstep(5.0, 16.0, length(v_rel)) * (1.0 - day.sun.w); // (as rl_light has it for the houses it knows)
     }
 #endif
+    // Derive per-material (roughness, F0) for energy-conserving GGX + roughness-aware Sky/Room IBL.
+    bool is_foliage = mat == FOLIAGE || mat == GRASS || mat == LEAF || mat == CROWN || mat == FARCROWN;
+    float rough = 0.86;
+    float f0 = 0.03;
+    if (spec > 0.0) {
+        float base_r = clamp(pow(2.0 / (gloss + 2.0), 0.35), 0.05, 0.92);
+        rough = mix(0.88, base_r, smoothstep(0.08, 0.65, spec));
+        f0 = mat == CARPAINT ? 0.05 : mat == GLASS || mat == CARGLASS ? 0.06 : mat == ENAMEL || mat == TAILLAMP ? 0.055 : 0.04;
+    } else if (mat == ROCK || mat == BRICK || mat == SIDING || mat == PLASTER || mat == DIRT || mat == GROUND || mat == VERGE) {
+        rough = 0.90;
+        f0 = 0.025;
+    } else if (mat == WOOD || mat == BARK || mat == SHINGLE || mat == CONCRETE) {
+        rough = 0.82;
+        f0 = 0.032;
+    } else if (mat == TILE) {
+        rough = 0.58;
+        f0 = 0.04;
+    }
+    vec3 room_spec = vec3(0.0);
 #if defined(LK_TIME) && !defined(ROAD) && !defined(PLANTS)
     // in a house that is near, the light of the room, whatever it falls on (the plants of the ground stand in none)
     vec3 room;
-    float in_room = glazed ? 0.0 : rl_light(pos, n, 0.10 + wrap, room);
+    float in_room = glazed ? 0.0 : rl_light(pos, n, view, 0.10 + wrap, rough, f0, room, room_spec);
     if (in_room > 0.0) {
         around = mix(around, room, min(in_room, 1.0));
     }
 #endif
-    vec3 lit = col * (light * (diff * sun) + around);
+    vec3 lit = col * (light * (diff * sun) + around) + room_spec;
 #ifdef WEATHER
     if (!indoor && snow_wrap > 0.0 && sun > 0.0) {
         // Forward sun scattering through lying snow when looking toward the low sun.
@@ -902,21 +935,24 @@ void main() {
             lit = mix(lit, gls_env_outdoor(view, n, l, w, glass_grime), mirror);
         } else {
 #endif
-            vec3 r = reflect(view, n);
-            float down = r.y;
-            r.y = abs(r.y);
-            vec3 seen_in_it = lk_sky(r, l);
+            vec3 env_m = lk_env_rough(view, n, l, around, rough, indoor);
             if (mat >= CARPAINT && mat <= TAILLAMP) {
-                // a car is rounded: the ground shows low on its sides and the change to the sky is soft
-                seen_in_it = mix(BELOW, seen_in_it, smoothstep(-0.28, 0.06, down));
+                float down = reflect(view, n).y;
+                env_m = mix(BELOW, env_m, smoothstep(-0.28, 0.06, down));
             }
             if (mat == GLASS) { // nobody has cleaned it
-                seen_in_it = mix(seen_in_it, vec3(dot(seen_in_it, vec3(0.30, 0.59, 0.11))), 0.5) * 0.8;
+                env_m = mix(env_m, vec3(dot(env_m, vec3(0.30, 0.59, 0.11))), 0.5) * 0.8;
             }
-            lit = mix(lit, seen_in_it, mirror);
+            lit = mix(lit, env_m, mirror);
 #ifndef PLANTS
         }
 #endif
+    } else if (!is_foliage) {
+        float nv = max(dot(-view, n), 0.0);
+        float env_f = lk_fresnel(nv, f0) * (1.0 - rough) * (1.0 - rough) * 0.65;
+        if (env_f > 0.004) {
+            lit += lk_env_rough(view, n, l, around, rough, indoor) * env_f;
+        }
     }
     if (through > 0.0) {
         float back = max(dot(view, l), 0.0);
@@ -932,8 +968,9 @@ void main() {
     }
 #endif
     if (spec > 0.0 && sun > 0.0) {
-        vec3 h = normalize(l - view);
-        glint = spec * sun * pow(max(dot(n, h), 0.0), gloss);
+        float ggx = lk_ggx(n, -view, l, rough, f0);
+        float boost = mat == CARPAINT ? 1.15 : (mat == GLASS || mat == CARGLASS ? 1.55 : 0.90);
+        glint = ggx * sun * boost * mix(0.65, 1.35, clamp(spec, 0.0, 1.2));
         lit += light * glint;
     }
 #ifdef WEATHER
@@ -943,20 +980,23 @@ void main() {
         glint = max(glint, sp_max * sun * 2.0);
     }
 #endif
-    // alpha below 1 glows (post_bright.frag); the sun's point on a car's coat does not
-    float shine = mat >= CARPAINT && mat <= TAILLAMP ? 0.0 : smoothstep(0.35, 1.2, glint);
+    float glow = 0.0;
 #if defined(LK_TIME) && !defined(PLANTS)
     if (glass_out) {
         lit += gls_lamp_glints(pos, n, view, mix(140.0, 55.0, glass_grime), wet);
     }
 #endif
 #ifdef LK_TIME
-    float glow;
     lit = nt_surface(lit, col, v_color, n, pos, w, view, wet, mix(36.0, 120.0, wet), mat, indoor, shines, glow);
-    shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
+    // Exact ambient-to-total ratio stored in alpha so post_compose AO only darkens indirect/sky light.
+    float lum_amb = dot(col * around, vec3(0.30, 0.59, 0.11));
+    float lum_tot = dot(lit, vec3(0.30, 0.59, 0.11));
+    float amb_share = clamp(lum_amb / max(lum_tot, 1.0e-4), 0.04, 1.0);
+    amb_share *= (1.0 - smoothstep(0.05, 0.35, glow));
 #ifdef PLANTS
-    out_color = vec4(lk_finish(lit * v_keep + v_air), 1.0 - shine);
+    amb_share *= clamp((v_keep.r + v_keep.g + v_keep.b) * 0.333333, 0.0, 1.0);
+    out_color = vec4(lit * v_keep + v_air, amb_share);
 #else
     // with a sea the water is drawn over this and lets it through (water.frag): what lies under the sea's level has the light of
     // the way through the water already
@@ -986,7 +1026,8 @@ void main() {
         }
     }
 #endif
-    out_color = vec4(lk_finish(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
+    amb_share *= (1.0 - lk_haze_share(length(hazed), pc.offset_fog_start.w, pc.cam_fog_end.w));
+    out_color = vec4(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w), amb_share);
 #endif
 #ifdef ROAD
     out_color.a = min(length(v_normal), 1.0); // the distant road strips blend over the ground (tree.vert, road.frag)

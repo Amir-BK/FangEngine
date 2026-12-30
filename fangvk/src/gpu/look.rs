@@ -22,7 +22,10 @@ pub(super) const REACH_UP: f32 = 160.0; // how far towards the sun beyond the sq
 pub const WAKE_POINTS: usize = 26;
 const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
 const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chunks' ground thins out
-const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
+const BLOCK_SPOT: usize = BLOCK_JOIN + 4; // perspective matrix for active car headlamps / flashlight shadow map
+const BLOCK_SPOT_INFO: usize = BLOCK_SPOT + 16; // x: active 0/1, y: 1/SPOT_SIDE, zw: unused
+const BLOCK_BYTES: usize = (BLOCK_SPOT_INFO + 4) * 4;
+const SPOT_SIDE: i32 = 1024;
 const LOOK_MODULES: usize = 23;
 const LOOK_PIPES: usize = 22;
 const DAY_MODULES: usize = 15;
@@ -120,6 +123,15 @@ pub struct Look {
     pass_keep: u64,
     framebuffer: u64,
     framebuffer_keep: u64,
+    spot_image: u64,
+    spot_mem: u64,
+    spot_view: u64,
+    spot_fb: u64,
+    spot_on: bool,
+    spot_ready: bool,
+    spot_clip: [f32; 16],
+    spot_center: Vec3,
+    spot_radius: f32,
     shadow_ready: bool,
     shadow_frame: u64,
     again: bool, // the next frame is the last one drawn once more (look_again)
@@ -207,6 +219,15 @@ impl Look {
             pass_keep: 0,
             framebuffer: 0,
             framebuffer_keep: 0,
+            spot_image: 0,
+            spot_mem: 0,
+            spot_view: 0,
+            spot_fb: 0,
+            spot_on: false,
+            spot_ready: false,
+            spot_clip: [0.0f32; 16],
+            spot_center: Vec3::ZERO,
+            spot_radius: 0.0,
             shadow_ready: false,
             shadow_frame: 0,
             again: false,
@@ -566,7 +587,7 @@ impl Gpu {
         self.look.day_pipes = pipes;
         made?;
         if self.cloud.on {
-            self.cloud.create_look_pipes(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], clouds::TIMED)?;
+            self.cloud.create_look_pipes(self.device, self.pipeline_cache, self.post.scene_pass, self.samples, self.modules[2], clouds::TIMED)?;
         }
         Ok(())
     }
@@ -621,7 +642,30 @@ impl Gpu {
         vk("vkCreateSampler", r)?;
         self.look.sampler = sampler;
 
+        let (spot_image, spot_mem, spot_view) = self.create_image_sized(self.depth_format, 1, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_DEPTH_BIT, SPOT_SIDE, SPOT_SIDE)?;
+        self.look.spot_image = spot_image;
+        self.look.spot_mem = spot_mem;
+        self.look.spot_view = spot_view;
+
         self.create_shadow_pass()?;
+        let spot_views: [u64; 1] = [self.look.spot_view];
+        let spot_finfo = VkFramebufferCreateInfo {
+            s_type: STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            render_pass: self.look.pass,
+            attachment_count: 1,
+            p_attachments: spot_views.as_ptr(),
+            width: SPOT_SIDE as u32,
+            height: SPOT_SIDE as u32,
+            layers: 1,
+        };
+        let mut spot_fb: u64 = 0;
+        // SAFETY: spot_view belongs to this device and matches self.look.pass
+        let r = unsafe { vkCreateFramebuffer(self.device, &spot_finfo, null(), &mut spot_fb) };
+        vk("vkCreateFramebuffer", r)?;
+        self.look.spot_fb = spot_fb;
+
         self.create_look_set()?;
         self.create_look_pipelines()?;
         self.look.on = true;
@@ -740,11 +784,12 @@ impl Gpu {
         Ok(())
     }
 
-    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade, 4: FFT wind waves, 5: grass trample map, 6: snow deformation map) and the pipeline layout.
+    // The descriptor sets (0: shadow maps, 1: uniform block, 2: time of day, 3: cloud shade, 4: FFT wind waves, 5: grass trample map, 6: snow deformation map, 7: spot shadow map) and the pipeline layout.
     fn create_look_set(&mut self) -> Result<(), String> {
         let frames = self.active_frames();
         let fc = frames as u32;
-        let bindings: [VkDescriptorSetLayoutBinding; 7] = [
+        let bindings: [VkDescriptorSetLayoutBinding; 8] = [
+            VkDescriptorSetLayoutBinding { binding: 7, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 6, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 5, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
@@ -753,7 +798,7 @@ impl Gpu {
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
-        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 7, p_bindings: bindings.as_ptr() };
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 8, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
         // SAFETY: valid device; `bindings` outlives the call
         let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
@@ -776,7 +821,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.layout = layout;
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 5 * fc },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 6 * fc },
             VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 2 * fc },
         ];
         let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: fc, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
@@ -795,6 +840,7 @@ impl Gpu {
         self.look.set_count = frames;
 
         let iinfo = VkDescriptorImageInfo { sampler: self.look.sampler, image_view: self.look.view, image_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
+        let spinfo = VkDescriptorImageInfo { sampler: self.look.sampler, image_view: self.look.spot_view, image_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
         let day_bytes = (DAY_FLOATS * 4) as u64;
         for s in 0..frames {
             let (b, m, _f) = self.create_buffer(BLOCK_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
@@ -813,13 +859,14 @@ impl Gpu {
 
             let binfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: BLOCK_BYTES as u64 };
             let dinfo = VkDescriptorBufferInfo { buffer: db, offset: 0, range: day_bytes };
-            let writes: [VkWriteDescriptorSet; 3] = [
+            let writes: [VkWriteDescriptorSet; 4] = [
                 VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 0, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() },
                 VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 1, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &binfo, p_texel_buffer_view: null() },
                 VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 2, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &dinfo, p_texel_buffer_view: null() },
+                VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 7, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &spinfo, p_buffer_info: null(), p_texel_buffer_view: null() },
             ];
             // SAFETY: valid device; the set is not in use (nothing was recorded yet); the writes and what they point to outlive the call
-            unsafe { vkUpdateDescriptorSets(self.device, 3, writes.as_ptr(), 0, null()) };
+            unsafe { vkUpdateDescriptorSets(self.device, 4, writes.as_ptr(), 0, null()) };
         }
         // no volumetric clouds, no shade: a texel of nothing, unless create_clouds puts its map there
         let none = self.texture_create(1, 1, FORMAT_R8G8B8A8_UNORM)?;
@@ -1111,7 +1158,7 @@ impl Gpu {
         self.look.pipes = pipes;
         made?;
         if self.cloud.on {
-            self.cloud.create_look_pipes(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], clouds::LOOK)?;
+            self.cloud.create_look_pipes(self.device, self.pipeline_cache, self.post.scene_pass, self.samples, self.modules[2], clouds::LOOK)?;
         }
         Ok(())
     }
@@ -1281,17 +1328,19 @@ impl Gpu {
         att_through.dst_alpha_blend_factor = BLEND_FACTOR_ONE;
         let mut blend_through = blend;
         blend_through.p_attachments = &att_through;
-        let mut att_water = att; // the water's own light on top; its alpha says what glows
+        let mut att_water = att; // the water's own light on top; alpha attenuates underlying bed ambient_share
         att_water.blend_enable = TRUE;
         att_water.src_color_blend_factor = BLEND_FACTOR_ONE;
         att_water.dst_color_blend_factor = BLEND_FACTOR_ONE;
+        att_water.src_alpha_blend_factor = BLEND_FACTOR_ZERO;
+        att_water.dst_alpha_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
         let mut blend_water = blend;
         blend_water.p_attachments = &att_water;
-        let mut att_puff = att; // the colour comes with its alpha multiplied in; what that does to the glow is a constant of each draw (puff.rs)
+        let mut att_puff = att; // premultiplied colour over scene; alpha attenuates underlying ambient_share by puff transmittance
         att_puff.blend_enable = TRUE;
         att_puff.src_color_blend_factor = BLEND_FACTOR_ONE;
         att_puff.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
-        att_puff.src_alpha_blend_factor = BLEND_FACTOR_CONSTANT_ALPHA;
+        att_puff.src_alpha_blend_factor = BLEND_FACTOR_ZERO;
         att_puff.dst_alpha_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
         let mut blend_puff = blend;
         blend_puff.p_attachments = &att_puff;
@@ -1329,7 +1378,7 @@ impl Gpu {
             p_color_blend_state: &blend,
             p_dynamic_state: &dyn2 as *const VkPipelineDynamicStateCreateInfo as *const u8,
             layout: self.look.layout,
-            render_pass: self.render_pass,
+            render_pass: self.post.scene_pass,
             subpass: 0,
             base_pipeline_handle: 0,
             base_pipeline_index: -1,
@@ -1472,6 +1521,15 @@ impl Gpu {
 
     pub(super) fn look_day_on(&self) -> bool {
         self.look.day_on
+    }
+
+    // Current tone parameters for post_bright/post_compose: (exposure, night, shadow_strength).
+    pub(super) fn look_tone(&self) -> (f32, f32, f32) {
+        if self.look.day_on && self.look.day.len() >= 16 {
+            (self.look.day[15], self.look.day[3], self.look.day[11])
+        } else {
+            (0.47, 0.0, 1.0)
+        }
     }
 
     // The look's set for the far pass, whose own set is set 0 and was just bound.
@@ -1733,6 +1791,49 @@ impl Gpu {
         block[BLOCK_JOIN] = self.look.join[0];
         block[BLOCK_JOIN + 1] = self.look.join[1];
         block[BLOCK_JOIN + 2] = 1.0 / (self.look.map_side as f32);
+        // Active car headlamp / player flashlight perspective shadow map.
+        self.look.spot_on = false;
+        block[BLOCK_SPOT_INFO] = 0.0;
+        block[BLOCK_SPOT_INFO + 1] = 1.0 / (SPOT_SIDE as f32);
+        if self.look.day_on && self.look.day.len() >= 44 && self.look.day[39] > 0.01 {
+            let car = Vec3::new(self.look.day[36], self.look.day[37], self.look.day[38]);
+            let dir_raw = Vec3::new(self.look.day[40], self.look.day[41], self.look.day[42]);
+            let half_len = self.look.day[43];
+            let dir_len = dir_raw.length();
+            if dir_len > 1.0e-4 {
+                let fwd0 = dir_raw * (1.0 / dir_len);
+                let (origin, fwd, fov, near, far) = if half_len > 0.0 {
+                    let aim = (fwd0 + Vec3::new(0.0, -0.055, 0.0)).normalized();
+                    (car + fwd0 * half_len + Vec3::new(0.0, 0.30, 0.0), aim, 96.0f32 * (3.14159265 / 180.0), 0.15f32, 19.0f32)
+                } else {
+                    (car, fwd0, 78.0f32 * (3.14159265 / 180.0), 0.08f32, 16.5f32)
+                };
+                let r_raw = fwd.cross(Vec3::new(0.0, 1.0, 0.0));
+                let r_vec = if r_raw.length_sq() > 1.0e-6 { r_raw.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
+                let u_vec = r_vec.cross(fwd);
+                let s = 1.0 / (fov * 0.5).tan();
+                let k = far / (far - near);
+                let er = origin.dot(r_vec);
+                let eu = origin.dot(u_vec);
+                let ef = origin.dot(fwd);
+                let mut m = [0.0f32; 16];
+                m[0] = r_vec.x * s; m[4] = r_vec.y * s; m[8] = r_vec.z * s; m[12] = -er * s;
+                m[1] = u_vec.x * s; m[5] = u_vec.y * s; m[9] = u_vec.z * s; m[13] = -eu * s;
+                m[2] = fwd.x * k;   m[6] = fwd.y * k;   m[10] = fwd.z * k;  m[14] = (-ef - near) * k;
+                m[3] = fwd.x;       m[7] = fwd.y;       m[11] = fwd.z;      m[15] = -ef;
+                self.look.spot_clip = m;
+                self.look.spot_center = origin + fwd * (far * 0.5);
+                self.look.spot_radius = far * 0.55;
+                self.look.spot_on = true;
+                for j in 0..4 {
+                    block[BLOCK_SPOT + j * 4] = m[j * 4] * 0.5 + m[j * 4 + 3] * 0.5;
+                    block[BLOCK_SPOT + j * 4 + 1] = m[j * 4 + 1] * 0.5 + m[j * 4 + 3] * 0.5;
+                    block[BLOCK_SPOT + j * 4 + 2] = m[j * 4 + 2];
+                    block[BLOCK_SPOT + j * 4 + 3] = m[j * 4 + 3];
+                }
+                block[BLOCK_SPOT_INFO] = 1.0;
+            }
+        }
         if self.cloud.on {
             let v = self.cloud.for_look(self.look.origin);
             for i in 0..4 {
@@ -1904,6 +2005,87 @@ impl Gpu {
         }
         // SAFETY: recording, inside the render pass
         unsafe { vkCmdEndRenderPass(cmd) };
+        if self.look.spot_on || !self.look.spot_ready {
+            let srp = VkRenderPassBeginInfo {
+                s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                p_next: null(),
+                render_pass: self.look.pass,
+                framebuffer: self.look.spot_fb,
+                render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: SPOT_SIDE as u32, height: SPOT_SIDE as u32 } },
+                clear_value_count: 1,
+                p_clear_values: &clear,
+            };
+            let svp = VkViewport { x: 0.0, y: 0.0, width: SPOT_SIDE as f32, height: SPOT_SIDE as f32, min_depth: 0.0, max_depth: 1.0 };
+            let ssc = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: SPOT_SIDE as u32, height: SPOT_SIDE as u32 } };
+            // SAFETY: recording; spot_fb matches self.look.pass and clear value
+            unsafe {
+                vkCmdBeginRenderPass(cmd, &srp, SUBPASS_CONTENTS_INLINE);
+                vkCmdSetViewport(cmd, 0, 1, &svp);
+                vkCmdSetScissor(cmd, 0, 1, &ssc);
+            }
+            if self.look.spot_on {
+                let mut pc = [0.0f32; 32];
+                for k in 0..16 {
+                    pc[k] = self.look.spot_clip[k];
+                }
+                let mut bound = usize::MAX;
+                let mut bound_buf: u64 = 0;
+                for c in self.look.casters.iter() {
+                    if c.radius >= 0.0 {
+                        let d = c.center - self.look.spot_center;
+                        let max_d = self.look.spot_radius + c.radius;
+                        if d.length_sq() > max_d * max_d {
+                            continue;
+                        }
+                    }
+                    if let Some((wind, map)) = c.grove {
+                        if map > 1 {
+                            continue;
+                        }
+                        pc[27] = self.look.wind;
+                        for k in 0..4 {
+                            pc[28 + k] = wind[k];
+                        }
+                    }
+                    let want = if c.grove.is_some() { P_SHADOW_GROVE } else if c.people { P_SHADOW_PEOPLE } else if c.count > 0 { P_SHADOW_HORDE } else { P_SHADOW };
+                    pc[16] = c.at.x;
+                    pc[17] = c.at.y;
+                    pc[18] = c.at.z;
+                    // SAFETY: recording inside self.look.pass; caster buffers are valid; pc is FRAME_PUSH_BYTES long
+                    unsafe {
+                        if bound != want {
+                            vkCmdBindPipeline(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.pipes[want]);
+                            bound = want;
+                        }
+                        vkCmdPushConstants(cmd, self.look.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
+                        if c.count == 0 && c.block != usize::MAX {
+                            let first_vert = (c.offset / (VERTEX_BYTES as u64)) as u32;
+                            if bound_buf != c.buffer {
+                                let offs: [u64; 1] = [0];
+                                let bufs: [u64; 1] = [c.buffer];
+                                vkCmdBindVertexBuffers(cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+                                bound_buf = c.buffer;
+                            }
+                            vkCmdDraw(cmd, c.verts, 1, first_vert, 0);
+                        } else {
+                            let bufs: [u64; 2] = [c.buffer, c.inst_buffer];
+                            let offs: [u64; 2] = [c.offset, c.inst];
+                            vkCmdBindVertexBuffers(cmd, 0, if c.count > 0 { 2 } else { 1 }, bufs.as_ptr(), offs.as_ptr());
+                            if c.index_at > 0 {
+                                vkCmdBindIndexBuffer(cmd, c.buffer, c.index_at, INDEX_TYPE_UINT32);
+                                vkCmdDrawIndexed(cmd, c.verts, c.count, 0, 0, 0);
+                            } else {
+                                vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                            }
+                            bound_buf = 0;
+                        }
+                    }
+                }
+            }
+            // SAFETY: recording, inside spot render pass
+            unsafe { vkCmdEndRenderPass(cmd) };
+            self.look.spot_ready = true;
+        }
         self.marks.mark(cmd, marks::SHADOWS);
         // SAFETY: recording
         let r = unsafe { vkEndCommandBuffer(cmd) };
@@ -1942,13 +2124,18 @@ impl Gpu {
             vkDestroyDescriptorSetLayout(d, self.look.set_layout, null());
             vkDestroySampler(d, self.look.trample_sampler, null());
             vkDestroySampler(d, self.look.sampler, null());
+            vkDestroyFramebuffer(d, self.look.spot_fb, null());
             vkDestroyFramebuffer(d, self.look.framebuffer_keep, null());
             vkDestroyFramebuffer(d, self.look.framebuffer, null());
             vkDestroyRenderPass(d, self.look.pass_keep, null());
             vkDestroyRenderPass(d, self.look.pass, null());
+            vkDestroyImageView(d, self.look.spot_view, null());
+            vkDestroyImage(d, self.look.spot_image, null());
             vkDestroyImageView(d, self.look.view, null());
             vkDestroyImage(d, self.look.image, null());
         }
+        let sm = self.look.spot_mem;
+        self.free_memory(sm);
         let m = self.look.mem;
         self.free_memory(m);
         self.look = Look::off();

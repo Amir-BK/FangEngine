@@ -119,17 +119,17 @@ void main() {
         // darker underneath: each corner sees more sky or more ground
         vec3 sky = lk_ambient(corner_n) * 1.05 + lamps * 0.9;
         vec3 albedo = lk_linear(in_color.rgb);
-        v_lit = lk_finish(albedo * (sun + sky) * hb + v_haze_add);
-        v_shade = lk_finish(albedo * sky * hb + v_haze_add);
+        v_lit = albedo * (sun + sky) * hb + v_haze_add;
+        v_shade = albedo * sky * hb + v_haze_add;
         // Repurpose unused haze varyings for clouds: sun forward-scattering rim and warm fire under-glow tint.
         vec3 view_dir = rel / max(length(rel), 1.0e-4);
         float fwd = pow(max(dot(view_dir, l), 0.0), 4.0);
-        v_haze_by = min(sun * (0.28 * fwd) * hb, vec3(0.65));
+        v_haze_by = min(sun * (0.28 * fwd) * hb, vec3(1.5));
         v_haze_add = ember > 0.0 ? vec3(1.0, 0.36, 0.05) * hb : vec3(0.0);
         if (in_own.y < 0.0) {
             // breath is droplets and no dust: the light goes through it, so its far side is hardly darker, and against the sun it shines
             v_shade = mix(v_shade, v_lit, 0.75);
-            v_haze_by = min(sun * (0.10 + 0.75 * fwd) * hb, vec3(0.65));
+            v_haze_by = min(sun * (0.10 + 0.75 * fwd) * hb, vec3(1.5));
         }
     }
 

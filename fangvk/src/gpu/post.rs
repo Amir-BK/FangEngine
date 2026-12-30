@@ -21,37 +21,41 @@ use crate::faces;
 
 const RIM: f32 = 0.7; // how dark the rim of hud_words is
 
-const MODS: usize = 11;
+const MODS: usize = 13;
 const M_VERT: usize = 0;
-const M_TEXT_VERT: usize = 9;
-const M_TEXT_FRAG: usize = 10;
+const M_TEXT_VERT: usize = 11;
+const M_TEXT_FRAG: usize = 12;
 
 // the pipelines; the fragment module of pipeline k (below P_SMALL) is k + 1
-const PIPES: usize = 10;
+const PIPES: usize = 12;
 const P_DIST: usize = 0;
 const P_AO: usize = 1;
 const P_BLUR: usize = 2;
 const P_BRIGHT: usize = 3;
 const P_BLOOM: usize = 4;
 const P_COMPOSE: usize = 5;
-const P_EASU: usize = 6;
-const P_RCAS: usize = 7;
-const P_SMALL: usize = 8; // P_COMPOSE into the smaller picture
-const P_TEXT: usize = 9;
+const P_GI: usize = 6;
+const P_GI_BLUR: usize = 7;
+const P_EASU: usize = 8;
+const P_RCAS: usize = 9;
+const P_SMALL: usize = 10; // P_COMPOSE into the smaller picture
+const P_TEXT: usize = 11;
 
 // the images, and their framebuffers
-const IMAGES: usize = 8;
-const SCENE: usize = 0; // the scene's size ("full" here), RGBA8: the scene (alpha: what does not glow)
+const IMAGES: usize = 10;
+const SCENE: usize = 0; // the scene's size ("full" here), RGBA16F: linear HDR scene (alpha: ambient_share for ambient-only AO)
 const DIST: usize = 1; // full size, R32F
-const AO_A: usize = 2; // half size: the ambient occlusion, and the finished one
+const AO_A: usize = 2; // half size, RGBA8: .r = GTAO, .g = contact shadow
 const AO_B: usize = 3;
-const GLOW_A: usize = 4; // a quarter size
+const GLOW_A: usize = 4; // a quarter size, RGBA16F: linear HDR bloom
 const GLOW_B: usize = 5;
-const SMALL: usize = 6; // the finished picture at the scene's size, where that is not the frame's (else one pixel)
-const RAISED: usize = 7; // and at the frame's, before it is sharpened
+const GI_A: usize = 6; // a quarter size, RGBA16F: linear HDR SSGI color-bleed
+const GI_B: usize = 7;
+const SMALL: usize = 8; // the finished picture at the scene's size, where that is not the frame's (else one pixel)
+const RAISED: usize = 9; // and at the frame's, before it is sharpened
 
 // one descriptor set for what each draw reads
-const SETS: usize = 10;
+const SETS: usize = 13;
 const S_DEPTH: usize = 0;
 const S_AO: usize = 1;
 const S_BLUR_X: usize = 2;
@@ -60,13 +64,16 @@ const S_BRIGHT: usize = 4;
 const S_BLOOM_X: usize = 5;
 const S_BLOOM_Y: usize = 6;
 const S_COMPOSE: usize = 7;
-const S_EASU: usize = 8;
-const S_RCAS: usize = 9;
+const S_GI: usize = 8;
+const S_GI_BLUR_X: usize = 9;
+const S_GI_BLUR_Y: usize = 10;
+const S_EASU: usize = 11;
+const S_RCAS: usize = 12;
 
 const SHARP: f32 = 0.87; // post_rcas.frag's: 1 is all there is (0.2 of a stop less, as AMD's own sample has it)
 
-const BINDINGS: usize = 4;
-const POST_PUSH_BYTES: u32 = 48; // cam, size, v (see the shaders)
+const BINDINGS: usize = 5;
+const POST_PUSH_BYTES: u32 = 80; // cam, size, v, tone, sun_view (see the shaders)
 const TEXT_VERTEX_BYTES: usize = 12;
 const TEXT_MAX_VERTICES: usize = 150000;
 const TOP_VERTICES: usize = 90000; // and so many more for what lies over everything (hud_top): fifteen lines of a console right across the frame
@@ -80,6 +87,7 @@ struct TextVertex {
 
 pub struct Post {
     pub on: bool,
+    pub(super) hdr: bool,
     pub(super) scales: bool, // the scene has a pass of its own here, so it may be smaller than the frame
     depth_usage: u32, // IMAGE_USAGE_SAMPLED_BIT if the scene's depth can be read (else no ambient occlusion)
     ao: bool,
@@ -92,13 +100,17 @@ pub struct Post {
     view: [u64; IMAGES],
     target: [u64; IMAGES], // framebuffers (none for SCENE: see scene_fb)
     size: [(i32, i32); IMAGES],
+    msaa_image: u64,
+    msaa_mem: u64,
+    msaa_view: u64,
     depth_view: u64, // the depth aspect of the scene's depth image
     ao_format: u32,
-    scene_pass: u64,
+    pub(super) scene_pass: u64,
     scene_fb: u64,
     pass_dist: u64,
     pass_ao: u64,
     pass_rgba: u64,
+    pass_hdr: u64,
     pass_final: u64,
     final_fb: u64,
     nearest: u64,
@@ -112,6 +124,8 @@ pub struct Post {
     verts: Vec<TextVertex>,
     room: usize, // how many vertices the overlay may have by now
     cam: [f32; 4], // of the frame being recorded: near, far, the tangents of half the field of view
+    tone: [f32; 4], // exposure, night, shadow_strength, ssgi_strength
+    sun_view: [f32; 4], // unit sun dir in eye space (x right, y up, z ahead), w = contact shadow active
     lens: [f32; 2], // set_lens
     letters: Vec<Vec<Vec<Piece>>>, // hud_words's, cut into rectangles when they are first drawn: by font and size of pixel, by letter
 }
@@ -184,6 +198,7 @@ impl Post {
     pub fn off() -> Post {
         Post {
             on: false,
+            hdr: false,
             scales: false,
             depth_usage: 0,
             ao: false,
@@ -196,6 +211,9 @@ impl Post {
             view: [0u64; IMAGES],
             target: [0u64; IMAGES],
             size: [(0, 0); IMAGES],
+            msaa_image: 0,
+            msaa_mem: 0,
+            msaa_view: 0,
             depth_view: 0,
             ao_format: FORMAT_R8G8B8A8_UNORM,
             scene_pass: 0,
@@ -203,6 +221,7 @@ impl Post {
             pass_dist: 0,
             pass_ao: 0,
             pass_rgba: 0,
+            pass_hdr: 0,
             pass_final: 0,
             final_fb: 0,
             nearest: 0,
@@ -216,6 +235,8 @@ impl Post {
             verts: Vec::new(),
             room: TEXT_MAX_VERTICES,
             cam: [0.0; 4],
+            tone: [0.47, 0.0, 1.0, 0.0],
+            sun_view: [0.0, 0.0, 1.0, 0.0],
             lens: [0.0, 0.0],
             letters: Vec::new(),
         }
@@ -235,6 +256,7 @@ impl Gpu {
     // Before the frame's images are made: with the look on, can the depth be read by a shader at this many samples?
     pub(super) fn post_prepare(&mut self) {
         self.post.depth_usage = 0;
+        self.post.hdr = false;
         let look = match self.opts.look {
             Some(v) => v,
             None => match std::env::var("FANG_VK_LOOK") {
@@ -246,6 +268,7 @@ impl Gpu {
         if !look {
             return;
         }
+        self.post.hdr = true;
         let mut p = VkImageFormatProperties { max_extent: extent3(0, 0), max_mip_levels: 0, max_array_layers: 0, sample_counts: 0, max_resource_size: 0 };
         // SAFETY: valid physical device and out pointer
         let r = unsafe { vkGetPhysicalDeviceImageFormatProperties(self.phys, self.depth_format, IMAGE_TYPE_2D, IMAGE_TILING_OPTIMAL, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, 0, &mut p) };
@@ -262,18 +285,14 @@ impl Gpu {
         self.post.bloom = match self.opts.bloom { Some(v) => v, None => true };
         self.post.grade = match self.opts.grade { Some(v) => v, None => true };
 
-        let ao_need = FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-        self.post.ao_format = if self.format_features(FORMAT_R8_UNORM) & ao_need == ao_need {
-            FORMAT_R8_UNORM
-        } else {
-            FORMAT_R8G8B8A8_UNORM
-        };
+        self.post.ao_format = FORMAT_R8G8B8A8_UNORM;
         self.post.nearest = self.post_sampler(FILTER_NEAREST)?;
         self.post.linear = self.post_sampler(FILTER_LINEAR)?;
         self.post.scene_pass = self.post_scene_pass()?;
         self.post.pass_dist = self.post_color_pass(FORMAT_R32_SFLOAT, IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)?;
         self.post.pass_ao = self.post_color_pass(self.post.ao_format, IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)?;
         self.post.pass_rgba = self.post_color_pass(FORMAT_R8G8B8A8_UNORM, IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)?;
+        self.post.pass_hdr = self.post_color_pass(FORMAT_R16G16B16A16_SFLOAT, IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)?;
         self.post.pass_final = self.post_color_pass(FORMAT_R8G8B8A8_UNORM, IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)?;
         self.post_sets()?;
         self.post_pipelines()?;
@@ -325,7 +344,7 @@ impl Gpu {
         let msaa = self.samples > 1;
         let color = VkAttachmentDescription {
             flags: 0,
-            format: FORMAT_R8G8B8A8_UNORM,
+            format: FORMAT_R16G16B16A16_SFLOAT,
             samples: self.samples,
             load_op: ATTACHMENT_LOAD_OP_CLEAR,
             store_op: if msaa { ATTACHMENT_STORE_OP_DONT_CARE } else { ATTACHMENT_STORE_OP_STORE },
@@ -493,6 +512,8 @@ impl Gpu {
         self.post.modules[P_BRIGHT + 1] = self.shader_module(&spv::POST_BRIGHT_FRAG)?;
         self.post.modules[P_BLOOM + 1] = self.shader_module(&spv::POST_BLOOM_FRAG)?;
         self.post.modules[P_COMPOSE + 1] = self.shader_module(&spv::POST_COMPOSE_FRAG)?;
+        self.post.modules[P_GI + 1] = self.shader_module(&spv::POST_GI_FRAG)?;
+        self.post.modules[P_GI_BLUR + 1] = self.shader_module(&spv::POST_GI_BLUR_FRAG)?;
         self.post.modules[P_EASU + 1] = self.shader_module(&spv::POST_EASU_FRAG)?;
         self.post.modules[P_RCAS + 1] = self.shader_module(&spv::POST_RCAS_FRAG)?;
         self.post.modules[M_TEXT_VERT] = self.shader_module(&spv::TEXT_VERT)?;
@@ -611,6 +632,10 @@ impl Gpu {
         infos[P_DIST].render_pass = self.post.pass_dist;
         infos[P_AO].render_pass = self.post.pass_ao;
         infos[P_BLUR].render_pass = self.post.pass_ao;
+        infos[P_BRIGHT].render_pass = self.post.pass_hdr;
+        infos[P_BLOOM].render_pass = self.post.pass_hdr;
+        infos[P_GI].render_pass = self.post.pass_hdr;
+        infos[P_GI_BLUR].render_pass = self.post.pass_hdr;
         infos[P_COMPOSE].render_pass = self.post.pass_final;
         infos[P_RCAS].render_pass = self.post.pass_final;
         infos[P_TEXT].render_pass = self.post.pass_final;
@@ -630,9 +655,23 @@ impl Gpu {
         let half = ((w + 1) / 2, (h + 1) / 2);
         let quarter = ((w / 4).max(1), (h / 4).max(1));
         let (small, raised) = if self.scaled() { ((w, h), (self.width, self.height)) } else { ((1, 1), (1, 1)) };
-        self.post.size = [(w, h), (w, h), half, half, quarter, quarter, small, raised];
+        self.post.size = [(w, h), (w, h), half, half, quarter, quarter, quarter, quarter, small, raised];
+        if self.samples > 1 {
+            let (mi, mm, mv) = self.create_image_sized(FORMAT_R16G16B16A16_SFLOAT, self.samples, IMAGE_USAGE_COLOR_ATTACHMENT_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
+            self.post.msaa_image = mi;
+            self.post.msaa_mem = mm;
+            self.post.msaa_view = mv;
+        }
         for i in 0..IMAGES {
-            let format = if i == DIST { FORMAT_R32_SFLOAT } else if i == AO_A || i == AO_B { self.post.ao_format } else { FORMAT_R8G8B8A8_UNORM };
+            let format = if i == DIST {
+                FORMAT_R32_SFLOAT
+            } else if i == AO_A || i == AO_B {
+                self.post.ao_format
+            } else if i == SMALL || i == RAISED {
+                FORMAT_R8G8B8A8_UNORM
+            } else {
+                FORMAT_R16G16B16A16_SFLOAT
+            };
             let (iw, ih) = self.post.size[i];
             let (image, mem, view) = self.create_image_sized(format, 1, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, iw, ih)?;
             self.post.image[i] = image;
@@ -641,14 +680,22 @@ impl Gpu {
         }
         for i in 0..IMAGES {
             if i != SCENE {
-                let pass = if i == DIST { self.post.pass_dist } else if i == AO_A || i == AO_B { self.post.pass_ao } else { self.post.pass_rgba };
+                let pass = if i == DIST {
+                    self.post.pass_dist
+                } else if i == AO_A || i == AO_B {
+                    self.post.pass_ao
+                } else if i == SMALL || i == RAISED {
+                    self.post.pass_rgba
+                } else {
+                    self.post.pass_hdr
+                };
                 let (iw, ih) = self.post.size[i];
                 let views: [u64; 1] = [self.post.view[i]];
                 self.post.target[i] = self.post_framebuffer(pass, &views, iw, ih)?;
             }
         }
         let msaa = self.samples > 1;
-        let scene: [u64; 3] = if msaa { [self.msaa_view, self.depth_view, self.post.view[SCENE]] } else { [self.post.view[SCENE], self.depth_view, 0] };
+        let scene: [u64; 3] = if msaa { [self.post.msaa_view, self.depth_view, self.post.view[SCENE]] } else { [self.post.view[SCENE], self.depth_view, 0] };
         let pass = self.post.scene_pass;
         let count = if msaa { 3 } else { 2 };
         self.post.scene_fb = self.post_framebuffer(pass, &scene[0..count], w, h)?;
@@ -686,10 +733,18 @@ impl Gpu {
         self.post_bind(S_BRIGHT, 0, linear, v[SCENE], read);
         self.post_bind(S_BLOOM_X, 0, linear, v[GLOW_A], read);
         self.post_bind(S_BLOOM_Y, 0, linear, v[GLOW_B], read);
+        self.post_bind(S_GI, 0, linear, v[SCENE], read);
+        self.post_bind(S_GI, 1, near, v[DIST], read);
+        self.post_bind(S_GI, 2, near, v[AO_A], read);
+        self.post_bind(S_GI_BLUR_X, 0, near, v[GI_A], read);
+        self.post_bind(S_GI_BLUR_X, 2, near, v[DIST], read);
+        self.post_bind(S_GI_BLUR_Y, 0, near, v[GI_B], read);
+        self.post_bind(S_GI_BLUR_Y, 2, near, v[DIST], read);
         self.post_bind(S_COMPOSE, 0, near, v[SCENE], read);
         self.post_bind(S_COMPOSE, 1, near, v[AO_A], read);
         self.post_bind(S_COMPOSE, 2, near, v[DIST], read);
         self.post_bind(S_COMPOSE, 3, linear, v[GLOW_A], read);
+        self.post_bind(S_COMPOSE, 4, linear, v[GI_A], read);
         self.post_bind(S_EASU, 0, near, v[SMALL], read);
         self.post_bind(S_RCAS, 0, near, v[RAISED], read);
         self.post.ao_ready = false;
@@ -731,12 +786,16 @@ impl Gpu {
             vkDestroyFramebuffer(d, self.post.scene_fb, null());
             vkDestroyFramebuffer(d, self.post.final_fb, null());
             vkDestroyImageView(d, self.post.depth_view, null());
+            vkDestroyImageView(d, self.post.msaa_view, null());
+            vkDestroyImage(d, self.post.msaa_image, null());
             for i in 0..IMAGES {
                 vkDestroyFramebuffer(d, self.post.target[i], null());
                 vkDestroyImageView(d, self.post.view[i], null());
                 vkDestroyImage(d, self.post.image[i], null());
             }
         }
+        let mm = self.post.msaa_mem;
+        self.free_memory(mm);
         for i in 0..IMAGES {
             let m = self.post.mem[i];
             self.free_memory(m);
@@ -744,6 +803,9 @@ impl Gpu {
         self.post.scene_fb = 0;
         self.post.final_fb = 0;
         self.post.depth_view = 0;
+        self.post.msaa_view = 0;
+        self.post.msaa_image = 0;
+        self.post.msaa_mem = 0;
         self.post.target = [0u64; IMAGES];
         self.post.view = [0u64; IMAGES];
         self.post.image = [0u64; IMAGES];
@@ -771,17 +833,24 @@ impl Gpu {
             vkDestroyRenderPass(d, self.post.pass_dist, null());
             vkDestroyRenderPass(d, self.post.pass_ao, null());
             vkDestroyRenderPass(d, self.post.pass_rgba, null());
+            vkDestroyRenderPass(d, self.post.pass_hdr, null());
             vkDestroyRenderPass(d, self.post.pass_final, null());
         }
         self.post = Post::off();
     }
 
     // At the start of a frame: notes the camera and says which pass and framebuffer the scene is drawn in.
-    pub(super) fn post_begin(&mut self, near: f32, far: f32, tan_x: f32, tan_y: f32) -> (u64, u64) {
+    pub(super) fn post_begin(&mut self, camera: &Camera, sun: Vec3, tan_x: f32, tan_y: f32) -> (u64, u64) {
         if !self.post.on {
             return (self.render_pass, self.framebuffer);
         }
-        self.post.cam = [near, far, tan_x, tan_y];
+        self.post.cam = [camera.near, camera.far, tan_x, tan_y];
+        let (exposure, night, shadow_str) = self.look_tone();
+        self.post.tone = [exposure, night, shadow_str, 0.32];
+        let right = camera.right();
+        let up = camera.up();
+        let fwd = camera.forward();
+        self.post.sun_view = [sun.dot(right), sun.dot(up), sun.dot(fwd), if shadow_str > 0.05 { 1.0 } else { 0.0 }];
         self.post.verts.clear();
         self.post.room = TEXT_MAX_VERTICES;
         // Last frame's post passes read the images the scene is about to be drawn into. The pass's own dependency (kept as the usual
@@ -811,7 +880,15 @@ impl Gpu {
         let viewport = VkViewport { x: 0.0, y: 0.0, width: w as f32, height: h as f32, min_depth: 0.0, max_depth: 1.0 };
         let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: w as u32, height: h as u32 } };
         let c = self.post.cam;
-        let pc: [f32; 12] = [c[0], c[1], c[2], c[3], self.scene_w as f32, self.scene_h as f32, self.samples as f32, self.post.lens[1], v[0], v[1], v[2], v[3]];
+        let tn = self.post.tone;
+        let sv = self.post.sun_view;
+        let pc: [f32; 20] = [
+            c[0], c[1], c[2], c[3],
+            self.scene_w as f32, self.scene_h as f32, self.samples as f32, self.post.lens[1],
+            v[0], v[1], v[2], v[3],
+            tn[0], tn[1], tn[2], tn[3],
+            sv[0], sv[1], sv[2], sv[3],
+        ];
         let sets: [u64; 1] = [self.post.sets[set]];
         // SAFETY: recording inside the pass the pipeline was made for; the set holds every image its shader reads, in the layouts it
         // names; pc is POST_PUSH_BYTES long
@@ -827,7 +904,15 @@ impl Gpu {
 
     // A whole pass into image `target` of the chain. With `draw` false it only brings the image into the layout its readers name.
     fn post_step(&mut self, target: usize, draw: bool, pipe: usize, set: usize, v: [f32; 4]) {
-        let pass = if target == DIST { self.post.pass_dist } else if target == AO_A || target == AO_B { self.post.pass_ao } else { self.post.pass_rgba };
+        let pass = if target == DIST {
+            self.post.pass_dist
+        } else if target == AO_A || target == AO_B {
+            self.post.pass_ao
+        } else if target == SMALL || target == RAISED {
+            self.post.pass_rgba
+        } else {
+            self.post.pass_hdr
+        };
         let fb = self.post.target[target];
         let (w, h) = self.post.size[target];
         self.post_open(pass, fb, w, h, if draw { pipe } else { PIPES }, set, v);
@@ -857,15 +942,17 @@ impl Gpu {
             self.post_step(AO_A, ao, P_AO, S_AO, [0.0; 4]);
             self.post_step(AO_B, ao, P_BLUR, S_BLUR_X, [1.0, 0.0, 0.0, 0.0]);
             self.post_step(AO_A, ao, P_BLUR, S_BLUR_Y, [0.0, 1.0, 0.0, 0.0]);
+            self.post_step(GI_A, ao, P_GI, S_GI, [0.0; 4]);
+            self.post_step(GI_B, ao, P_GI_BLUR, S_GI_BLUR_X, [1.0, 0.0, 0.0, 0.0]);
+            self.post_step(GI_A, ao, P_GI_BLUR, S_GI_BLUR_Y, [0.0, 1.0, 0.0, 0.0]);
             self.post.ao_ready = true;
         }
-        let veil = if self.puffs.veils { puff::VEIL } else { 0.0 };
         let bloom = self.post.bloom;
         if bloom || !self.post.bloom_ready {
             let (qw, qh) = self.post.size[GLOW_A];
             let (tx, ty) = (1.0 / (qw as f32), 1.0 / (qh as f32));
             let spread = ((self.scene_h as f32) / 720.0).max(1.0);
-            self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [veil, 0.0, tx, ty]);
+            self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [0.0, 0.0, tx, ty]);
             for k in 0..2 {
                 let step = if k == 0 { spread } else { spread * 2.2 };
                 self.post_step(GLOW_B, bloom, P_BLOOM, S_BLOOM_X, [tx * step, 0.0, tx, ty]);
@@ -873,7 +960,8 @@ impl Gpu {
             }
             self.post.bloom_ready = true;
         }
-        let flags = [if ao { 1.0 + self.post.lens[0] } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, veil];
+        let ssgi = if ao { self.post.tone[3] } else { 0.0 };
+        let flags = [if ao { 1.0 + self.post.lens[0] } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, ssgi];
         let (pass, fb, w, h) = (self.post.pass_final, self.post.final_fb, self.width, self.height);
         if self.scaled() {
             let size = [w as f32, h as f32, SHARP, 0.0];

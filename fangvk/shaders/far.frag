@@ -500,7 +500,7 @@ void main() {
         if (ray.y >= 0.0) {
 #ifdef LOOK
             vec3 raw = lk_sky_full(ray, light, at);
-            out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+            out_color = vec4(raw, 0.0);
 #else
             out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
 #endif
@@ -539,7 +539,7 @@ void main() {
     if (!hit) {
 #ifdef LOOK
         vec3 raw = lk_sky_full(ray, light, at);
-        out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+        out_color = vec4(raw, 0.0);
 #else
         out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
 #endif
@@ -735,13 +735,13 @@ void main() {
         }
         lcol = mix(lcol, w_lit, wet);
     }
-    col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
+    col = lk_haze(lcol, p - o, light, v6.w, v7.w);
     float edge_l = length((p - o).xz);
     if (edge_l > 0.9 * radius) {
-        vec3 sky = lk_finish(lk_sky_full(ray, light, at));
+        vec3 sky = lk_sky_full(ray, light, at);
         col = mix(col, sky, smoothstep(0.9 * radius, radius, edge_l));
     }
-    out_color = vec4(col, 1.0);
+    out_color = vec4(col, 0.0);
     return;
 #endif
     lit *= mix(v8.y, 1.0, sh);
