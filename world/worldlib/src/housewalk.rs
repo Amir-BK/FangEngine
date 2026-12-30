@@ -757,6 +757,7 @@ impl HouseWalk {
         barn::reshape(&mut h);
         crate::transmitter::reshape(&mut h); // its ground floor's tall windows
         crate::church::reshape(&mut h); // and a church's
+        crate::ship::reshape(&mut h); // the freighter's over her bulwark
         h.add_stairs(plan);
         h.add_holes(doors);
         h.add_roofs(doors);

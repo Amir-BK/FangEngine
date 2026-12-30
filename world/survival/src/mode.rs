@@ -51,6 +51,9 @@ pub const ZOMBIE_ROYALE: Mode = Mode { number: 3, key: "zombie-royale", name: "Z
 // (worldlib's onslaught.rs). Nothing is built, kept, eaten or drunk. Not in ALL: no server plays it.
 pub const ONSLAUGHT: Mode = Mode { number: 4, key: "onslaught", name: "Onslaught", residents: 0.0, tanks: true, arc: false, spreads: true, markers: false, decay: 60, sway: 0.0, ..ROYALE };
 
+// Airlift (airlift.rs): supplies between the colonies by helicopter. Nobody is met on foot. Also only started by itself.
+pub const AIRLIFT: Mode = Mode { number: 5, key: "airlift", name: "Airlift", residents: 0.0, tanks: true, arc: false, spreads: true, markers: false, decay: 60, sway: 0.0, ..ROYALE };
+
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {
     ((m.number & 7) as u16) << 1

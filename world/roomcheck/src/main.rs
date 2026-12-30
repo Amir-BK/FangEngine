@@ -9,6 +9,7 @@
 //   wall    a piece that stands in a wall or a rail
 //   loot    a thing of the survival game that lies inside something built in (cell walls, a hearth), over a few rolls
 //   bare    a room with less than BARE of its floor under furniture (not one that is only gone through)
+//   sill    a window whose sill is less than SILL over a floor, a gallery or a stair's landing at its foot, or that one of them crosses
 //   roomcheck [SEEDS [NAME]]      one line for each kind of building, then ALL PASS or how many faults; SEEDS houses of each size (default 60)
 //   roomcheck list [SEEDS [NAME]] every fault, with its place
 // Build and run: bash tools/wsl.sh tools/check-rooms.sh
@@ -25,7 +26,8 @@ const STEP: f64 = 4.0;
 const POCKET: f64 = 784.0; // square units of standing room (places for a body's middle) that make a pocket: a body's own width squared
 const REACH: f64 = 30.0;
 const BARE: f64 = 0.045;
-const NAMES: [&str; 9] = ["window", "door", "pocket", "use", "back", "bare", "wall", "loot", "way"];
+const SILL: f64 = 20.0; // 60 cm: a window's sill is 26 over its storey's floor
+const NAMES: [&str; 10] = ["window", "door", "pocket", "use", "back", "bare", "wall", "loot", "way", "sill"];
 
 struct Grid {
     a0: f64,
@@ -124,6 +126,45 @@ struct Fault {
     text: String,
 }
 
+// The windows that are too low for somebody who stands before them, whatever he stands on: the storey's own floor, one put in between
+// (a gallery, a step), or a flight of stairs.
+fn low_sills(h: &HouseWalk, out: &mut Vec<Fault>) {
+    for c in h.cuts.iter() {
+        if c.door || c.side < 0 {
+            continue;
+        }
+        let back = c.side == 0 || c.side == 2; // the house is on the larger side of this wall
+        let mut worst: Option<(f64, &str)> = None;
+        for deep in [6.0, 18.0] {
+            let v = if back { c.t1 + deep } else { c.t0 - deep };
+            for n in 0..9 {
+                let u = c.lo + (c.hi - c.lo) * (n as f64 + 0.5) / 9.0;
+                let (a, f) = if c.along_i { (u, v) } else { (v, u) };
+                let mut stand = |z: f64, on: &'static str| {
+                    if z > c.z0 - SILL && z < c.z1 && worst.map(|w| z > w.0).unwrap_or(true) {
+                        worst = Some((z, on));
+                    }
+                };
+                stand(h.floor_z(c.floor), "floor");
+                for b in h.floors.iter() {
+                    if a > b.a0 && a < b.a1 && f > b.f0 && f < b.f1 {
+                        stand(b.z1, "floor");
+                    }
+                }
+                for q in h.stairs.iter() {
+                    if let Some(z) = q.surface(a, f, c.z1) {
+                        stand(z, if q.half() && (z - (q.b.z0 + q.b.z1) * 0.5).abs() < 0.5 { "landing" } else { "stairs" });
+                    }
+                }
+            }
+        }
+        if let Some((z, on)) = worst {
+            let mid = (c.lo + c.hi) * 0.5 - if c.along_i { h.a0 } else { h.f0 };
+            out.push(Fault { what: 9, text: format!("floor {} side {} at {:.0}: its sill {:.0} over the {}", c.floor, c.side, mid, c.z0 - z, on) });
+        }
+    }
+}
+
 fn look(ctx: &Ctx, seed: &Seed, bounds: &Vec<worldlib::spots::Bounds>, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
     let spec = s.spec;
     let mut slot = PlanSlot::new(seed, &spec, 0, 0);
@@ -135,6 +176,7 @@ fn look(ctx: &Ctx, seed: &Seed, bounds: &Vec<worldlib::spots::Bounds>, s: &Sampl
     worldlib::samples::fit(&mut h);
     let fitted = h.pieces.clone();
     let mut out: Vec<Fault> = Vec::new();
+    low_sills(&h, &mut out);
     let mut things = Vec::new();
     for roll in 0..12 {
         worldlib::survive_loot::lay_house(worldgen::hash::mix(roll, 7), &h, &slot.plan, &slot.pieces, bounds, &mut things);
@@ -328,7 +370,7 @@ fn main() {
         let hands: Vec<_> = names.iter().map(|name| {
             let (all, seed, ctx, bounds) = (&all, &seed, &ctx, &bounds);
             sc.spawn(move || {
-                let mut count = [0usize; 9];
+                let mut count = [0usize; 10];
                 let (mut houses, mut rooms, mut area, mut under) = (0, 0, 0.0, 0.0);
                 let mut said = String::new();
                 for s in all.iter().filter(|s| s.name == *name) {

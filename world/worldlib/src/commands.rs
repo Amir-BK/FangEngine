@@ -40,7 +40,7 @@ pub struct Command {
 pub const GROUPS: [&str; 8] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "BREAK", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
-pub const COMMANDS: [Command; 51] = [
+pub const COMMANDS: [Command; 52] = [
     Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
     Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
     Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
@@ -49,6 +49,7 @@ pub const COMMANDS: [Command; 51] = [
     Command { group: "GO", word: "markers", usage: "", when: When::Always, help: "the map's markers; a right click on the map sets one" },
     Command { group: "GO", word: "where", usage: "", when: When::Always, help: "where you are, in the units of tp X Y" },
     Command { group: "GO", word: "map", usage: "", when: When::Always, help: "open or close the map (M)" },
+    Command { group: "GO", word: "airlift", usage: "", when: When::Always, help: "supplies between the colonies, by helicopter" },
     Command { group: "DRIVE", word: "car", usage: "TYPE PAINT", when: When::Always, help: "drive a car; the paint is 0 to 7" },
     Command { group: "DRIVE", word: "bike", usage: "", when: When::Bikes, help: "a bicycle beside you" },
     Command { group: "SKY", word: "time", usage: "HH:MM", when: When::Clock, help: "set the time of day (; types a colon)" },

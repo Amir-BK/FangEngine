@@ -1873,6 +1873,23 @@ impl Gpu {
         }
     }
 
+    // The same for a shared mesh with its records in a buffer of their own (Gpu::swarm_draw).
+    pub(super) fn look_cast_swarm(&mut self, buffer: u64, offset: u64, verts: u32, inst_buffer: u64, inst: u64, list: &[HordeInstance], people: bool) {
+        if !self.look.on || list.is_empty() {
+            return;
+        }
+        let mut lo = Vec3::new(list[0].row0[3], list[0].row1[3], list[0].row2[3]);
+        let mut hi = lo;
+        for h in list.iter() {
+            let p = Vec3::new(h.row0[3], h.row1[3], h.row2[3]);
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        let center = (lo + hi) * 0.5;
+        let radius = (hi - center).length() + 1.5;
+        self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, index_at: 0, inst: inst, count: list.len() as u32, inst_buffer: inst_buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
+    }
+
     // At the end of a frame: the shadow maps' own command buffer, which the caller submits in front of the frame's.
     pub(super) fn look_record_shadows(&mut self) -> Result<VkCommandBuffer, String> {
         let slot = self.frame_slot;

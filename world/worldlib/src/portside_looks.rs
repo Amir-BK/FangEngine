@@ -11,7 +11,7 @@ use worldgen::houseplan::{OPEN_INNER, OPEN_WINDOW};
 use crate::gfx::Pal;
 use crate::housewalk::{to_world, Block, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
-use crate::portside::{flight, plan, wall_colour, wall_material, FREIGHT, GALLERY, GALLERY_FROM, HIGH_SILL, LORRY, ROOF, ROOF_BOXES};
+use crate::portside::{flight, plan, wall_colour, wall_material, FREIGHT, GALLERY, GALLERY_FROM, HIGH_GLASS, HIGH_SILL, LORRY, ROOF, ROOF_BOXES};
 use crate::stairlooks;
 use crate::town::{rich_window, Frame, HouseSpec};
 use crate::wharf;
@@ -75,7 +75,7 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
         let (side, start) = if o.along_i { (if o.at == 0.0 { 1 } else { 0 }, s.shift - s.w * 0.5) } else { (if o.at == 0.0 { 3 } else { 2 }, s.front_b - s.d) };
         let u = start + (o.from + o.to) * wharf::CELL * 0.5;
         if o.kind == OPEN_WINDOW {
-            rich_window(b, fr, pal, s, side, u, floor + HIGH_SILL, (o.to - o.from) * wharf::CELL * 0.5, 40.0, near);
+            rich_window(b, fr, pal, s, side, u, floor + HIGH_SILL, (o.to - o.from) * wharf::CELL * 0.5, HIGH_GLASS, near);
         } else if side == 0 && (u - (s.shift - s.w * 0.5 + LORRY[0])).abs() < 40.0 {
             // the sliding door stands open: the dark of the hall behind it
             b.mat = MAT_PLAIN;

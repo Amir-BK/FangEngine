@@ -115,7 +115,7 @@ impl Screen {
         let u = (h / 720.0).max(0.7);
         let left = (24.0 * u) as i32;
         let foot = (h - 46.0 * u) as i32;
-        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (turned off in the menu: the numbers)
+        let dashed = (game.airlift.is_some() && self.map.open) || self.dash.draw(gpu, game); // the instruments stand in for the numbers below (turned off in the menu: the numbers)
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();
@@ -125,7 +125,7 @@ impl Screen {
                     let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
                     measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
                 }
-                let jumps = if game.led.is_some() { game.ride_prompts().iter().any(|t| t.1 == "Jump") } else { f.airborne() };
+                let jumps = if game.led.is_some() { game.ride_prompts().iter().any(|t| t.1 == "Jump") } else { f.airborne() && game.airlift.is_none() };
                 if jumps && !self.map.open {
                     // out of the door: how far the holding of F has come
                     let done = (f.jump_progress() as f32).max(0.0).min(1.0);
@@ -141,7 +141,7 @@ impl Screen {
                 if !flies {
                 } else if f.plane.crashed() {
                     // (in a shared world the server takes who was aboard out: there is nothing to reset)
-                    if game.led.is_none() {
+                    if game.led.is_none() && game.airlift.is_none() {
                         let text = format!("Crashed: {}", f.plane.crash_reason().name());
                         banner(gpu, 0.5 * h - 50.0 * u, 21.0 * u, RED, &text);
                         prompt(gpu, (0.5 * h - 22.0 * u) as i32, u, "F", "reset");
@@ -224,7 +224,7 @@ impl Screen {
         }
         self.survival.numbers = self.numbers();
         self.survival.draw(gpu, game, self.map.open);
-        let shown = if game.rush.is_some() { 0.0 } else { 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0) };
+        let shown = if game.rush.is_some() || game.airlift.is_some() { 0.0 } else { 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0) };
         if shown <= 0.0 || self.map.open || game.pointer.shows(game) {
             return; // the map and edit mode have their own line of keys
         }

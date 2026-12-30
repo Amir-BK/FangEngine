@@ -719,8 +719,13 @@ impl Plane {
             if !ready {
                 h.collective_cmd = 0.0;
             } else if h.auto_hover {
-                h.lever = 0.0;
+                // The lever stays where it was, so that switching hover off gives back the climb, the sink or the height held before it.
+                // Who climbs or sinks in hover, or lands, has chosen another height: then it goes to its notch, which holds that one.
+                if !airborne || col_in.abs() >= 0.02 {
+                    h.lever = 0.0;
+                }
                 h.press = 0.0;
+                h.notch = 0.0;
                 if !airborne && col_in <= 0.0 {
                     h.collective_cmd = approach(h.collective_cmd, 0.0, 1.2 * STEP);
                 } else {

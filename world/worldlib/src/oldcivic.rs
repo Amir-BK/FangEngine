@@ -447,7 +447,7 @@ fn lookout(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
                 w.rib(b, side, u, [h, h + 9.0], 3.0, [k == 0 && u[0] > lo + 10.0, k == 0 && u[1] < hi - 10.0, true, true], log);
             }
         }
-        // braces on both sides of the windows, which are in the middle
+        // braces on both sides of the windows
         for k in 0..s.storeys - 1 {
             if side < 2 && k == 0 {
                 continue;

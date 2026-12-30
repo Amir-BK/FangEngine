@@ -180,6 +180,9 @@ pub struct Game {
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
     pub rush: Option<crate::rush::Rush>, // a run of Onslaught (rush.rs)
+    pub airlift: Option<crate::airlift::Airlift>, // and one of Airlift (airlift.rs)
+    pub swarm: Option<crate::swarm::Swarm>, // the dead as one sees them from the air (Airlift),
+    pub noises: Vec<crate::swarm::Noise>, // and what they hear in this frame
     pub royale: Option<Royale>,    // battle royale (royale.rs): each life is a round
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (begin_weather)
@@ -269,6 +272,9 @@ impl Game {
             yard: None,
             royale: None,
             rush: None,
+            airlift: None,
+            swarm: None,
+            noises: Vec::new(),
             traffic: None,
             skies: None,
             editor: Editor::new(),
@@ -695,6 +701,10 @@ impl Game {
     // Enter after death: a new life at the seed's start.
     fn restart_survival(&mut self) {
         self.ch.next_look();
+        if self.airlift.is_some() {
+            self.airlift_again();
+            return;
+        }
         let (x, y) = self.start_place();
         self.abandon_car();
         if self.rush.is_some() {
@@ -1332,7 +1342,7 @@ impl Game {
 
     // The figure and the camera beside the plane's parking spot of an airfield; with `fresh` a new plane is put on the spot first (after a
     // crash). The plane is placed here if this is its airfield and it has not been placed yet.
-    fn arrive_at(&mut self, af: Airfield, fresh: bool) {
+    pub(crate) fn arrive_at(&mut self, af: Airfield, fresh: bool) {
         let p = af.park_pos();
         let mut rotor = false;
         let ccx = (p.0 / 1000.0).floor() as i32;
@@ -1751,6 +1761,7 @@ impl Game {
     pub fn update(&mut self, input: &Input) {
         let left = self.stage_before(input);
         let left = if self.rush.is_some() { self.rush_keys(&left) } else { left };
+        let left = if self.airlift.is_some() { self.airlift_keys(&left) } else { left };
         self.update_own(&left);
         self.stage_after();
         self.stage_says();
@@ -1773,7 +1784,7 @@ impl Game {
         let mut again = false; // Enter after death, in survival
         if let Some(s) = &self.survival {
             // (and after a round that was won: royale.rs)
-            again = (s.dead || s.round.as_ref().map_or(false, |r| r.won())) && input.restart() && !self.prev_restart;
+            again = (s.dead || self.airlift.as_ref().map_or(false, |a| a.over) || s.round.as_ref().map_or(false, |r| r.won())) && input.restart() && !self.prev_restart;
         }
         if again {
             self.restart_survival();
@@ -2591,6 +2602,10 @@ impl Game {
     pub fn update_horde(&mut self, input: &Input) {
         if self.led.is_some() {
             return;
+        }
+        self.airlift_step();
+        if let Some(w) = self.swarm.as_mut() {
+            w.step(&self.world, (input.dt as f64).min(0.1), [self.cam.x, self.cam.y, self.cam.alt], &self.noises);
         }
         let own = self.rush_input(input);
         let input = &own;
