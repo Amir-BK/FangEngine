@@ -619,6 +619,52 @@ impl Foes {
         self.noises.push(Noise { x: x, y: y, z: z, radius: radius, carries: 1.0 });
     }
 
+    // Idle/wandering/investigating outdoor zombies turn toward nearby live non-crow animals and strike them if within melee reach.
+    // Never redirects zombies already chasing or attacking the player.
+    pub fn notice_wildlife(&mut self, animals: &mut [crate::wildlife::Animal], _dt: f64) {
+        if animals.is_empty() {
+            return;
+        }
+        const NOTICE_RANGE: f64 = 260.0;
+        const REACH: f64 = 44.0;
+        const DAMAGE: f64 = 22.0;
+        const COOLDOWN: f64 = 1.2;
+        for z in self.list.iter_mut() {
+            if !z.alive() || z.inside != OUTDOORS || z.act != Move::Free || z.knock > 0.0 || z.rung != GROUNDED {
+                continue;
+            }
+            if z.mind != Mind::Idle && z.mind != Mind::Wander && z.mind != Mind::Investigate {
+                continue;
+            }
+            let mut best: Option<(usize, f64)> = None;
+            for (i, a) in animals.iter().enumerate() {
+                if !a.alive() || a.kind == crate::wildlife::CROW || (a.z - z.z).abs() > 80.0 {
+                    continue;
+                }
+                let dx = a.x - z.x;
+                let dy = a.y - z.y;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= NOTICE_RANGE && best.map_or(true, |b| d < b.1) {
+                    best = Some((i, d));
+                }
+            }
+            if let Some((i, d)) = best {
+                let ax = animals[i].x;
+                let ay = animals[i].y;
+                z.mind = Mind::Investigate;
+                z.goal_x = ax;
+                z.goal_y = ay;
+                z.timer = 4.0;
+                if d <= REACH && z.ready <= 0.0 {
+                    animals[i].hurt(DAMAGE);
+                    z.ready = COOLDOWN;
+                    z.act = Move::Recover;
+                    z.act_t = 0.0;
+                }
+            }
+        }
+    }
+
     // A shot, which zombies hear so many times farther.
     pub fn shot(&mut self, x: f64, y: f64, z: f64, radius: f64, carries: f64) {
         self.noises.push(Noise { x: x, y: y, z: z, radius: radius, carries: carries });

@@ -684,7 +684,7 @@ fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle", "helmet", "bandana", "sunglasses"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread", "AK-47", "service rifle", "revolver", "sawn-off", "crossbow", "machete", "fire axe", "crowbar", "sledgehammer", "7.62 rounds", "5.56 rounds", ".44 rounds", "bolts", "suppressor", "scrap suppressor", "red dot sight", "rifle scope", "foregrip", "bipod", "extended magazine", "empty bottle", "canteen", "half-full canteen", "empty canteen", "grenade", "pipe bomb", "charge", "gas bottle", "helmet", "bandana", "sunglasses", "raw meat", "cooked meat", "pelt"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -980,6 +980,19 @@ pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::Item
         let top = if id == item::JAM_BREAD { Color::rgb(176, 46, 56) } else { Color::rgb(228, 194, 72) };
         slab(out, x, y, z, turn, 0.0, 10.0, 7.0, 2.4, Color::rgb(172, 124, 72));
         slab(out, x, y, z + 2.4, turn, 0.0, 8.6, 5.8, 0.8, top);
+    } else if id == item::RAW_MEAT {
+        slab(out, x, y, z, turn, 0.0, 10.0, 6.8, 2.6, Color::rgb(166, 52, 48));
+        slab(out, x, y, z + 0.4, turn, 0.0, 10.8, 7.4, 0.9, Color::rgb(218, 200, 186));
+        slab(out, x, y, z + 0.6, turn, 4.6, 2.8, 2.6, 1.4, Color::rgb(226, 220, 204));
+    } else if id == item::COOKED_MEAT {
+        slab(out, x, y, z, turn, 0.0, 10.0, 6.8, 2.6, Color::rgb(112, 62, 34));
+        slab(out, x, y, z + 2.4, turn, -2.0, 1.4, 6.0, 0.5, Color::rgb(46, 30, 22));
+        slab(out, x, y, z + 2.4, turn, 1.6, 1.4, 6.0, 0.5, Color::rgb(46, 30, 22));
+        slab(out, x, y, z + 0.6, turn, 4.6, 2.8, 2.4, 1.3, Color::rgb(218, 206, 184));
+    } else if id == item::PELT {
+        slab(out, x, y, z, turn, 0.0, 12.0, 8.8, 2.0, Color::rgb(122, 92, 66));
+        slab(out, x, y, z + 1.8, turn, 0.0, 10.8, 7.6, 1.4, Color::rgb(164, 138, 110));
+        slab(out, x, y, z + 0.8, turn, 0.0, 1.6, 9.2, 2.8, Color::rgb(176, 152, 108));
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
@@ -1828,6 +1841,8 @@ impl Survival {
                 } else if let Some(t) = self.loot.target {
                     self.use_target(t);
                     self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
+                } else if let Some(cid) = self.carcass_target {
+                    self.dress_start(cid);
                 } else if !self.raise_lacks() {
                     self.fort_undo();
                 }
@@ -1878,7 +1893,14 @@ impl Survival {
         }
         let t = match self.loot.target {
             Some(t) => t,
-            None => return self.raise_prompt(false).or_else(|| self.fort_prompt(false)),
+            None => {
+                if let Some(cid) = self.carcass_target {
+                    if let Some(a) = self.wildlife.animals.iter().find(|a| a.id == cid && !a.alive() && !a.dressed) {
+                        return Some(format!("Hold E: dress the {}{}", survival::fauna::def(a.kind).name, if self.has_blade() { " (blade)" } else { "" }));
+                    }
+                }
+                return self.raise_prompt(false).or_else(|| self.fort_prompt(false));
+            }
         };
         let mut words = String::new();
         if let Some(w) = self.loot.shelves.words(&t) {
@@ -1890,10 +1912,16 @@ impl Survival {
         Some(words)
     }
 
-    // How far the search under way is, 0 to 1.
+    // How far the search, dressing, or cooking under way is, 0 to 1.
     pub fn search_progress(&self) -> Option<f64> {
         if !self.player.on_foot {
             return None;
+        }
+        if let Some((_, done, need)) = self.dress {
+            return Some((done / need).min(1.0));
+        }
+        if let Some(p) = self.craft_cook_progress() {
+            return Some(p);
         }
         match &self.loot.search {
             Some(s) => Some((s.done / s.need).min(1.0)),

@@ -1,14 +1,16 @@
 // online - a world shared with others (docs/design/multiplayer.md): who one is and where the server is (Wishes, kept in a file of its own), the line to
 // the server (netplay), and the other players on the screen, dressed and with their names over them.
 
+use fang::batch::Batch;
 use fang::camera::Camera;
-use fang::host::Input;
-use fang::math::{tan, Vec3};
+use fang::host::{Input, KEY_E};
+use fang::math::{sin, cos, tan, Vec3};
 use fangvk::gpu::Gpu;
-use fangvk::mesh::VERTEX_BYTES;
+use fangvk::mesh::{push_batch, Vertex, VERTEX_BYTES};
 use netplay::line::Line;
 use netplay::probe;
 use netplay::{reason, Player, Session, Stage};
+use survival::fauna;
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
 use worldlib::fleet::{BIKE, BOAT, CAR};
@@ -16,7 +18,7 @@ use worldlib::boatshown::{self, Aboard};
 use worldlib::fleetair;
 use worldlib::flightshown;
 use worldlib::game::Game;
-use worldlib::led::Led;
+use worldlib::led::{Led, Wish};
 use worldlib::clothes;
 use worldlib::people::Outfit;
 use worldlib::standin::Blows;
@@ -288,6 +290,8 @@ pub struct Online {
     bag: BagView,
     notice: Option<(String, f32)>, // what the server's keeper said last, and for how many more seconds it is shown
     fleet: FleetView,
+    keys: u64,
+    fauna_verts: Vec<Vertex>,
 }
 
 impl Online {
@@ -296,7 +300,7 @@ impl Online {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
             Err(_) => 0.0,
         };
-        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None, fleet: FleetView::new() }
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None, fleet: FleetView::new(), keys: 0, fauna_verts: Vec::new() }
     }
 
     // A picture's made-up company (skyscene.rs), with no server: somebody of this name is there, under this number; the first is oneself.
@@ -377,8 +381,27 @@ impl Online {
         }
     }
 
+    fn carcass_target(&self, game: &Game) -> Option<(u32, u8)> {
+        let fx = -(sin(game.boom.yaw) as f64);
+        let fy = -(cos(game.boom.yaw) as f64);
+        self.session.flock.carcass_near(game.ch.x, game.ch.y, game.ch.z, fx, fy)
+    }
+
     // The frame's keys and mouse: the bag's window has them while it is open. What is left is for the figure.
     pub fn input(&mut self, game: &mut Game, input: &Input, width: i32, height: i32) -> Input {
+        let pressed = input.keys & !self.keys;
+        self.keys = input.keys;
+        if pressed & KEY_E != 0 {
+            if let Some(led) = game.led.as_mut() {
+                if !led.bag_open && led.placed && led.door.is_none() && led.target.is_none() {
+                    let fx = -(sin(game.boom.yaw) as f64);
+                    let fy = -(cos(game.boom.yaw) as f64);
+                    if let Some((id, _)) = self.session.flock.carcass_near(game.ch.x, game.ch.y, game.ch.z, fx, fy) {
+                        led.wishes.push(Wish::Dress { id: id });
+                    }
+                }
+            }
+        }
         match game.led.as_mut() {
             Some(led) => self.bag.input(led, &game.world, &game.ch, input, width, height),
             None => *input,
@@ -579,6 +602,13 @@ impl Online {
     // are on (Daylight::lamps_on).
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, lamps: f32, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
         self.fleet.draw(gpu, game, camera, lamps, scratch);
+        let mut batch = Batch::new();
+        self.session.flock.draw(game.ox, game.oy, &mut batch);
+        if batch.triangle_count() > 0 {
+            self.fauna_verts.clear();
+            push_batch(&batch, &mut self.fauna_verts);
+            gpu.draw_dynamic(&self.fauna_verts);
+        }
         for b in self.bodies.iter_mut() {
             let size = match b.ch.dressed() {
                 Some(m) => m.indices.len() * VERTEX_BYTES,
@@ -655,6 +685,11 @@ impl Online {
                 };
                 if let Some(text) = would(led).filter(|_| !window) {
                     screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
+                } else if !window {
+                    if let Some((_, kind)) = self.carcass_target(game) {
+                        let text = format!("Dress the {}", fauna::def(kind).name);
+                        screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
+                    }
                 }
                 self.bag.draw(gpu, led);
                 return;

@@ -26,8 +26,8 @@ size_of i =
     (cond (eqb i 52) (5, 3)
     (cond (eqb i 23) (1, 4)
     (cond (eqb i 26 || eqb i 27 || eqb i 81 || eqb i 82 || eqb i 83) (2, 2)
-    (cond (eqb i 31 || eqb i 34 || eqb i 86) (2, 2)
-    (cond (eqb i 32 || eqb i 58 || eqb i 59) (2, 1)
+    (cond (eqb i 31 || eqb i 34 || eqb i 86 || eqb i 93) (2, 2)
+    (cond (eqb i 32 || eqb i 58 || eqb i 59 || eqb i 91 || eqb i 92) (2, 1)
     (cond (eqb i 73 || eqb i 74 || eqb i 76 || eqb i 78) (2, 1)
     (cond (eqb i 41 || eqb i 87) (4, 4)
     (cond (eqb i 42) (5, 5)
@@ -221,7 +221,7 @@ stack_size i =
     (cond (eqb i 23) 5
     (cond (eqb i 25 || eqb i 26 || eqb i 27) 10
     (cond (eqb i 35 || eqb i 36 || eqb i 72) 6
-    (cond (eqb i 37 || eqb i 38 || eqb i 39 || eqb i 40) 4
+    (cond (eqb i 37 || eqb i 38 || eqb i 39 || eqb i 40 || eqb i 91 || eqb i 92 || eqb i 93) 4
     1)))))))))
 
 -- No cell of a place takes such a thing, as it is or turned.

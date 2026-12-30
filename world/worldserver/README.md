@@ -72,7 +72,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 16), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, eyes, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
+| 1 hello | protocol u16 (now 17), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, eyes, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16 (1 runs, 2 sneaks, 4 faces that way, 8 strikes; in a vehicle its bits are `ride.rs`'s), yaw u16 (65536ths of a turn), pitch u16, turn u8 (the turn it was pressed in: one of another turn than the player's counts as nothing pressed) |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
@@ -86,6 +86,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 12 open | id u32: what is in the garment that lies there? Told now, and again when it changes, until an open with 0; up to 8 at once. 0: of none any more, and nothing is told |
 | 13 board | kind u8 (0 car, 1 bicycle, 2 boat, 3 aeroplane, 4 helicopter), chunk u16, u16, which u16, id u32, place u8 (255: the first free one): into the vehicle with that record; `id` 0: into the seed's one of that kind, chunk and number (with another `id` those do not count). From a seat of the same vehicle: moving over |
 | 14 leave | nothing: out of the vehicle, if it is slow enough and there is room; out of an aircraft that flies, from any place, into the air |
+| 15 dress | carcass id u32: field-dress a dead animal within reach; meat and pelt go into the bag (or onto the ground if full) |
 
 | From the server | |
 |---|---|
@@ -111,10 +112,12 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls or flies, 5 a wreck, 6 a car that waits, solid to all but itself), x, y and heading as the bits of f64, style, look, paint u8, height u32, pitch u16, roll u16 (of a wreck, else 0), count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
 | 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something, 5 a car knocks a zombie down), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it (a zombie that is knocked down is heard by the driver too) |
 | 22 broke | how u8 (0 stands again, 1 has just been broken, 2 lies: told to who comes in), kind u8, x, y as the bits of f64: a fence, post or other thing that cars knock down, by its kind and place |
+| 23 fauna | step u32, the middle chunk u16, u16, count u16, that many animals (14 bytes each): all within 3 chunks of it, 15 times a second |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8 (its two upper bits count the blows, round and round).
 - **A zombie** (13 bytes): number u32; x, y u16 in eighths of a unit from the corner of what is told, z u16 in halves; direction u8 (256ths of a turn), kind u8, state u8 (0 stands, 1 strolls, 2 looks, 3 sees, 4 hunts, 5 draws back, 6 lunges, 7 gets its breath, 8 falls: dead, and told of for two seconds more).
+- **An animal** (14 bytes): number u32; x, y u16 in eighths of a unit from the corner of what is told, z u16 in halves; direction u8 (256ths of a turn), kind u8, state u8 (0 idle, 1 grazes, 2 walks, 3 runs, 4 attacks, 5 dead, 6 dressed), flags u8 (bit 0 stag, bits 1–3 size, bits 4–7 altitude).
 
 ## Who and where
 

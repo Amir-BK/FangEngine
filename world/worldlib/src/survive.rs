@@ -190,6 +190,12 @@ pub enum EventKind {
     SiegeOver,    // it is over: 0 beaten off, 1 broken, 2 dawn, 3 they lost the player, 4 he left them; 10 more if none got into the house
     CarDies,      // a car's engine died of what it has been through; `amount`: 1 if it is the one the player sits in
     CarBurns,     // and the player sits in it while it burns
+    AnimalCall,   // species kind (survival::fauna)
+    AnimalHit,    // damage
+    AnimalDied,   // species kind
+    AnimalDressed,// species kind
+    MeatCooked,   // 1.0
+    SnareSprung,  // 1.0
 }
 
 // What a blow to the player came from.
@@ -203,6 +209,7 @@ pub enum Blow {
     Fall,
     Blast,
     Crash, // the car they sat in stopped too fast
+    Animal,
 }
 
 #[derive(Clone, Copy)]
@@ -375,6 +382,8 @@ pub struct Survival {
     pub steady: Steady, // the breath, with ballistics (survive_steady.rs)
     pub loot: Loot,
     pub wildlife: crate::wildlife::Wildlife,
+    pub dress: Option<(u32, f64, f64)>, // (animal id, done, need) while field-dressing a carcass
+    pub carcass_target: Option<u32>,    // undressed carcass id in front of the player
     pub door: Option<DoorUse>, // the door E would work
     pub barring: Option<Barring>, // the one being barred
     pub newcomer: bool, // the first life since the game was started
@@ -499,7 +508,9 @@ impl Survival {
             sights: Sights::new(),
             steady: Steady::new(),
             loot: Loot::new(seed),
-            wildlife: crate::wildlife::Wildlife::without_animals(),
+            wildlife: crate::wildlife::Wildlife::new(),
+            dress: None,
+            carcass_target: None,
             door: None,
             barring: None,
             slip: None,
@@ -873,7 +884,55 @@ impl Survival {
             let bar = bar && !self.fort_bar_key(world, &s.aim) && !self.raise_bar() && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
-            self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
+            let shot_at = self.events.iter().find(|e| e.kind == EventKind::Shot).map(|e| [e.x, e.y, e.z]).unwrap_or([self.player.x, self.player.y, self.player.z]);
+            let mut eco_zombies = Vec::new();
+            let mut eco_bodies = Vec::new();
+            let mut eco_fires = Vec::new();
+            if self.wildlife.is_on() {
+                for z in self.foes.list.iter() {
+                    if (z.x - self.player.x).abs() > 2400.0 || (z.y - self.player.y).abs() > 2400.0 {
+                        continue;
+                    }
+                    if z.alive() {
+                        eco_zombies.push(crate::wildlife::Threat { x: z.x, y: z.y, z: z.z, kind: z.kind });
+                    } else if eco_bodies.len() < 16 {
+                        eco_bodies.push([z.x, z.y, z.z]);
+                    }
+                }
+                for p in self.craft.props.iter() {
+                    if p.kind == survival::craft::PROP_CAMPFIRE && p.on {
+                        eco_fires.push(crate::wildlife::FireSpot { x: p.x, y: p.y, z: p.z });
+                    }
+                }
+            }
+            let eco_ctx = crate::wildlife::EcoContext {
+                hour: self.clock.hour,
+                rain: self.rain,
+                shot: shot,
+                shot_at: shot_at,
+                zombies: &eco_zombies,
+                zombie_bodies: &eco_bodies,
+                fires: &eco_fires,
+            };
+            let mut eco_events = crate::wildlife::EcoEvents::new();
+            let mut eco_player = self.player;
+            if self.npcs.ghost {
+                eco_player.in_reach = false;
+            }
+            self.wildlife.step_eco(world, &eco_player, self.seed, dt, &eco_ctx, &mut self.loot, &mut eco_events);
+            for (at, radius) in eco_events.noises.iter() {
+                self.foes.noise(at[0], at[1], at[2], *radius);
+            }
+            for (at, kind) in eco_events.calls.iter() {
+                self.event(EventKind::AnimalCall, at[0], at[1], at[2], *kind as f64);
+            }
+            for (at, dmg, bleed) in eco_events.player_hits.iter() {
+                self.hurt_player_by(Blow::Animal, *dmg, *at, *bleed);
+            }
+            if self.wildlife.is_on() && !self.wildlife.animals.is_empty() {
+                self.foes.notice_wildlife(&mut self.wildlife.animals, dt);
+            }
+            self.dress_step(world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_E != 0, dt);
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
             self.course_step(&s, world);
@@ -1193,6 +1252,71 @@ impl Survival {
             self.needs.bleed();
         }
         self.event(EventKind::Hurt, from[0], from[1], from[2], damage);
+    }
+
+    pub fn has_blade(&self) -> bool {
+        self.bag.count(item::KNIFE) > 0 || self.bag.count(item::HATCHET) > 0 || self.bag.count(item::MACHETE) > 0
+    }
+
+    pub fn dress_start(&mut self, id: u32) {
+        self.dress = Some((id, 0.0, survival::fauna::dress_seconds(self.has_blade())));
+    }
+
+    fn dress_step(&mut self, world: &World, able: bool, held: bool, dt: f64) {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let (fx, fy) = (-(sin(self.gaze) as f64), -(cos(self.gaze) as f64));
+        self.carcass_target = if able && !self.dead && !self.ui_open() && self.wildlife.is_on() {
+            self.wildlife.carcass_near(px, py, pz, fx, fy).map(|i| self.wildlife.animals[i].id)
+        } else {
+            None
+        };
+        let (cid, done, need) = match self.dress {
+            Some(d) => d,
+            None => return,
+        };
+        let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != px || e.y != py));
+        if !able || !held || struck || self.dead || self.ui_open() {
+            self.dress = None;
+            return;
+        }
+        let idx = match self.wildlife.animals.iter().position(|a| a.id == cid && !a.alive() && !a.dressed) {
+            Some(i) => i,
+            None => {
+                self.dress = None;
+                return;
+            }
+        };
+        let a = self.wildlife.animals[idx];
+        let d = ((a.x - px) * (a.x - px) + (a.y - py) * (a.y - py)).sqrt();
+        if d > 125.0 || (a.z - pz).abs() > 50.0 {
+            self.dress = None;
+            return;
+        }
+        let next = done + dt;
+        if next < need - 1.0e-9 {
+            self.dress = Some((cid, next, need));
+            return;
+        }
+        self.wildlife.animals[idx].dressed = true;
+        self.wildlife.animals[idx].dead_age = 0.0;
+        let def = survival::fauna::def(a.kind);
+        if def.meat > 0 {
+            let left = self.bag.add(item::RAW_MEAT, def.meat);
+            if left > 0 {
+                let z = world.stand(a.x, a.y, a.z);
+                let _ = self.loot.lay(a.x, a.y, z, survival::bag::Stack { item: item::RAW_MEAT, count: left }, Vec::new());
+            }
+        }
+        if def.pelt > 0 {
+            let left = self.bag.add(item::PELT, def.pelt);
+            if left > 0 {
+                let z = world.stand(a.x, a.y, a.z);
+                let _ = self.loot.lay(a.x, a.y, z, survival::bag::Stack { item: item::PELT, count: left }, Vec::new());
+            }
+        }
+        self.foes.noise(a.x, a.y, a.z, 180.0);
+        self.event(EventKind::AnimalDressed, a.x, a.y, a.z, a.kind as f64);
+        self.dress = None;
     }
 
     // The weapon in hand (weapon::*).

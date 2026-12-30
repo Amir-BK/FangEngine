@@ -1,0 +1,20 @@
+# Ecosystem showcase 1: wolf pack hunting a deer herd at golden dusk, crows circling, and a campfire driving wolves back.
+island dead-signal km 10
+origin airfield
+time 17:45
+weather clear
+length 11
+
+path wolfcam -12 52 up 2.3, -2 50 up 2.2, 6 51 up 2.4
+path campcam 8 51 up 2.4, 2 49 up 2.2, -5 50 up 2.6
+
+at 0 do animals clear
+at 0.05 do animals spawn stag {-2 64} 1
+at 0.05 do animals spawn deer {1 66} 3
+at 0.05 do animals spawn wolf {-11 65} 3
+at 0.05 do animals spawn crow {0 65} 4
+at 4.8 do animals campfire {0 64}
+at 5.0 do animals spawn wolf {6 67} 2
+
+shot 0 to 5 on wolfcam look -2 65 up 0.9 lens 40 ease
+shot 5 to 11 on campcam look 0 65 up 0.9 lens 35 ease

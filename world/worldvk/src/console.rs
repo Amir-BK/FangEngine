@@ -608,6 +608,56 @@ impl Console {
             if word == "tower" && s.signal.station.is_none() {
                 s.signal.station = survive_signal::station(&game.world); // FANG_CMD comes before the first step
             }
+            if word == "animals" {
+                if rest == "clear" {
+                    s.wildlife.animals.clear();
+                    self.say("animals cleared");
+                    return true;
+                }
+                if let Some(args) = rest.strip_prefix("campfire ") {
+                    let parts: Vec<&str> = args.split_whitespace().collect();
+                    if parts.len() == 2 {
+                        if let (Ok(x), Ok(y)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>()) {
+                            s.place_campfire(&game.world, x, y);
+                            self.say("campfire lit");
+                            return true;
+                        }
+                    }
+                    self.say("animals campfire X Y");
+                    return true;
+                }
+                if let Some(args) = rest.strip_prefix("spawn ") {
+                    let parts: Vec<&str> = args.split_whitespace().collect();
+                    if parts.len() >= 3 {
+                        let spec = match parts[0] {
+                            "deer" => Some((worldlib::wildlife::DEER, false)),
+                            "stag" => Some((worldlib::wildlife::DEER, true)),
+                            "fox" => Some((worldlib::wildlife::FOX, false)),
+                            "rabbit" => Some((worldlib::wildlife::RABBIT, false)),
+                            "wolf" => Some((worldlib::wildlife::WOLF, false)),
+                            "boar" => Some((worldlib::wildlife::BOAR, false)),
+                            "crow" => Some((worldlib::wildlife::CROW, false)),
+                            _ => None,
+                        };
+                        if let (Some((kind, stag)), Ok(x), Ok(y)) = (spec, parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
+                            let mut count = 1u32;
+                            let mut dead = false;
+                            for p in &parts[3..] {
+                                if *p == "dead" {
+                                    dead = true;
+                                } else if let Ok(n) = p.parse::<u32>() {
+                                    count = n;
+                                }
+                            }
+                            let got = s.wildlife.spawn_here(&game.world, kind, x, y, count, stag, dead);
+                            self.say(&format!("spawned {}", got));
+                            return true;
+                        }
+                    }
+                    self.say("animals spawn KIND X Y [N] [dead]");
+                    return true;
+                }
+            }
             if let Some(said) = s.command(word, rest) {
                 self.say(&said);
                 return true;

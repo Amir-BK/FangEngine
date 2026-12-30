@@ -37,7 +37,7 @@ use worldlib::people::{self, Outfit};
 use worldlib::ride::{self, Aircraft, DiveRide, Flown};
 use worldlib::skydive::Dive;
 use worldlib::walker;
-use worldlib::wildlife::{Animal, DEER, FOX, RABBIT};
+use worldlib::wildlife::{Animal, BOAR, DEER, FOX, RABBIT, WOLF};
 
 use worldlib::onslaught::{self, Figure};
 use worldlib::zombie_pose;
@@ -154,7 +154,7 @@ fn animals_asked() -> [f64; 4] {
 
 impl Scene {
     // The scene "animals": WHAT 0 a hind and a stag stand, 1 they graze, 2 they walk, 3 they run, 4 to 7 the same of a fox and a rabbit; a fraction
-    // is how far through a stride. 8 and 9 a deer, 10 and 11 a fox, 12 and 13 a rabbit in eight moments of a stride, slow and at full speed.
+    // is how far through a stride. 8 and 9 a deer, 10 and 11 a fox, 12 and 13 a rabbit, 14 and 15 a wolf, 16 and 17 a boar in eight moments of a stride, slow and at full speed.
     pub fn animals(&self, game: &Game, out: &mut Vec<Animal>) {
         out.clear();
         if self.name != "animals" || !self.ready {
@@ -164,11 +164,11 @@ impl Scene {
         let (what, part) = (what.floor() as i32, what - what.floor());
         let moments = what >= 8;
         for k in 0..(if moments { 8 } else { 2 }) {
-            let small = what >= 4 && what != 8 && what != 9;
-            let kind = if moments { [DEER, FOX, RABBIT][((what - 8) / 2 % 3) as usize] } else if what < 4 { DEER } else if k == 0 { FOX } else { RABBIT };
+            let small = what >= 4 && what < 8;
+            let kind = if moments { [DEER, FOX, RABBIT, WOLF, BOAR][((what - 8) / 2 % 5) as usize] } else if what < 4 { DEER } else if k == 0 { FOX } else { RABBIT };
             let does = if moments { 2 + (what & 1) } else { what & 3 };
             // (the moments in two rows, the first four behind)
-            let wide = if kind == DEER { 2.4 } else if kind == FOX { 1.15 } else { 0.6 };
+            let wide = if kind == DEER { 2.4 } else if kind == WOLF || kind == BOAR { 1.8 } else if kind == FOX { 1.15 } else { 0.6 };
             let (on, right) = if moments { (if k < 4 { wide } else { 0.0 }, ((k & 3) as f64 - 1.5) * wide) } else if small { (0.0, [-0.75, 0.25][k]) } else { (0.0, [-1.9, 0.35][k]) };
             let at = self.point(ahead + on, right, 0.0);
             let mut a = Animal::new(kind, at[0], at[1], game.world.footing(at[0], at[1]), 7);
@@ -176,7 +176,7 @@ impl Scene {
             a.stag = k == 1 && !moments;
             a.idle = 0.4;
             a.graze = if does == 1 { 1.0 } else { 0.0 };
-            a.speed = if does == 2 { [33.0, 22.0, 26.0][kind as usize] } else if does == 3 { [219.0, 149.0, 172.0][kind as usize] } else { 0.0 };
+            a.speed = if does == 2 { [33.0, 22.0, 26.0, 36.0, 28.0][kind as usize] } else if does == 3 { [219.0, 149.0, 172.0, 205.0, 168.0][kind as usize] } else { 0.0 };
             a.alarm = if does == 3 { 1.0 } else { 0.0 };
             a.stride = (if moments { k as f64 / 8.0 } else { part + 0.35 * k as f64 }) as f32 * 6.2831855;
             out.push(a);
