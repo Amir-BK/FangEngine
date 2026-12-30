@@ -35,6 +35,7 @@ def w_neck(p):
     return ('Spine2','Neck',ss(134,139,y)) if y<141 else ('Neck','Head',ss(141,146,y))
 w_head=lambda p:('Head','Head',0.)
 w_chest=lambda p:('Spine2','Spine2',0.)
+w_pack=lambda p:('Spine1','Spine1',0.)
 SOFT={'skin','hand','beard','lip'}
 def normal(q):
     n=sum(np.cross(q[i]-q[0],q[i+1]-q[0]) for i in range(1,len(q)-1)); return n/max(np.linalg.norm(n),1e-9)

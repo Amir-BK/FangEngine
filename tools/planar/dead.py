@@ -43,7 +43,7 @@ def satchel(F,her=False):
     f=shell(grow(HERS if her else TEE,1.8))
     for s in (1,-1):
         pts=[f(s*38,104,.7),f(s*32,120,.8),V3(s*10.2,135.2,-2.2),f(s*148,125,.8)]
-        G.strip(X,pts,3.6,.7,'opt_strap',lambda p:V3(p[0]*.25,.4,p[2]+2))
+        G.strip(X,pts,3.6,.7,'opt_strap',lambda p:V3(p[0]*.25,.4,p[2]+2),w=lambda p,a=pts[-1],b=pts[-2]: B.w_pack(p) if np.linalg.norm(p-a)<np.linalg.norm(p-b) else w_trunk(p))
     put(F,X)
 def opt_cap(F,her=False):
     X=G.cap(her); retag(X,OPT_HAT); put(F,X)

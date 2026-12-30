@@ -361,12 +361,12 @@ pub fn build_with_outfit(skel: &Skeleton, outfit: &people::Outfit) -> (SkinMesh,
         b.k = (head - b.hips).length() / HIPS_TO_HEAD;
         let spine1 = b.joint("Spine1");
         let spine2 = b.joint("Spine2");
-        let bone_s2 = b.bone("Spine2");
+        let bone_s1 = b.bone("Spine1");
         let leg_z = (b.joint("LeftUpLeg").z + b.joint("RightUpLeg").z) * 0.5;
         let a = Vec3::new(0.0, spine1.y - 4.0 * b.k, leg_z - 22.0 * b.k);
         let c = Vec3::new(0.0, spine2.y + 8.0 * b.k, leg_z - 22.0 * b.k);
         let (w, d) = if o.pack == people::PACK_HIKING { (31.0, 18.0) } else { (27.0, 13.0) };
-        b.block(bone_s2, main, a, c, w, d, 0.94, 0.25, 2.0);
+        b.block(bone_s1, main, a, c, w, d, 0.94, 0.25, 2.0);
         mesh = b.mesh;
     }
     (mesh, height)

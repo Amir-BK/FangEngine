@@ -14,6 +14,7 @@ use crate::people;
 use crate::survive_fight::InHand;
 use crate::survive_held;
 
+const SPINE1: usize = 2;
 const SPINE2: usize = 3;
 const MIDDLE: f32 = 1.27; // how high the middle of a gun is, model metres
 const LOWEST: f32 = 0.68; // and its butt at least
@@ -53,8 +54,9 @@ pub fn place(ch: &Character, w: u8, second: bool) -> Option<(Vec3, Vec3, Vec3)> 
     let deep = behind(&ch.outfit) + if bow { 0.075 } else { FLAT };
     let hips = ch.skel.bind_world[0].transform_point(Vec3::ZERO).z;
     let at = Vec3::new(side * ASIDE, high, hips - deep) + along * ((BUTT - end) * 0.5 * k);
-    // from where the figure was made to where its spine is
-    let moved = bones[SPINE2].mul(&ch.skel.bind_world[SPINE2].inverse_rigid());
+    // from where the figure was made to where its spine is (Spine1 when a pack is worn so guns ride rigidly with it)
+    let bone = if ch.outfit.pack != people::PACK_NONE { SPINE1 } else { SPINE2 };
+    let moved = bones[bone].mul(&ch.skel.bind_world[bone].inverse_rigid());
     Some((moved.transform_point(at), moved.transform_dir(along).normalized(), moved.transform_dir(top).normalized()))
 }
 

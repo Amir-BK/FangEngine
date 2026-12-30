@@ -13,6 +13,7 @@ use crate::rigdata;
 pub const BASE_BONES: usize = rigdata::BONES; // 22
 pub const TOTAL_BONES: usize = 35;
 
+pub const SPINE1: usize = 2;
 pub const SPINE2: usize = 3;
 pub const NECK: usize = 4;
 pub const HEAD: usize = 5;
@@ -657,8 +658,9 @@ impl HairSim {
         let back_c = self.to_world(mats[SPINE2].transform_point(back_local), inp, met_scale);
         let back_r = 9.8 * k;
 
-        let pack_local = skel.bind_world[SPINE2].inverse_rigid().transform_point(mat_pos(&skel.bind_world[SPINE2]) + Vec3::new(0.0, 2.0 * k, -21.0 * k));
-        let pack_c = self.to_world(mats[SPINE2].transform_point(pack_local), inp, met_scale);
+        let pack_bind = mat_pos(&skel.bind_world[SPINE2]) + Vec3::new(0.0, 2.0 * k, -21.0 * k);
+        let pack_local = skel.bind_world[SPINE1].inverse_rigid().transform_point(pack_bind);
+        let pack_c = self.to_world(mats[SPINE1].transform_point(pack_local), inp, met_scale);
         let pack_r = 12.5 * k;
 
         // Capped wind vector for calm, predictable motion even in gales
