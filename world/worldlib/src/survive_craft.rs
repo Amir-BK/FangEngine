@@ -1040,6 +1040,11 @@ impl Survival {
         None
     }
 
+    pub fn place_campfire(&mut self, world: &World, x: f64, y: f64) {
+        let z = world.surface(x, y);
+        self.craft.put_prop(CraftProp { id: 0, kind: PROP_CAMPFIRE, x: x, y: y, z: z, yaw: 0.0, age: 0.0, hp: 100.0, on: true });
+    }
+
     // Console commands: `craft list`, `craft <key>`, `craft feed`, `craft finish`, `craft clear`.
     pub fn craft_command(&mut self, arg: &str) -> String {
         let trimmed = arg.trim();

@@ -1,0 +1,22 @@
+# Ecosystem showcase 2: morning food web — foxes hunting rabbits, boars rooting, deer bolting, zombies turning toward wildlife, and crows flushing.
+island dead-signal km 10
+origin airfield
+time 08:30
+weather clear
+length 11
+
+path foxcam -8 54 up 2.0, -1 53 up 1.9, 5 54 up 2.1
+path webcam 8 50 up 2.5, 16 49 up 2.6, 23 50 up 2.9
+
+zombies 3 at 22 66 within 3
+
+at 0 do animals clear
+at 0.05 do animals spawn rabbit {1 64} 3
+at 0.05 do animals spawn fox {-6 65} 2
+at 0.05 do animals spawn boar {11 65} 3
+at 0.05 do animals spawn deer {15 68} 2
+at 0.05 do animals spawn crow {9 66} 4
+at 4.5 zombies hunt 12 65
+
+shot 0 to 4.8 on foxcam look -1 65 up 0.55 lens 46 ease
+shot 4.8 to 11 on webcam look 14 66 up 0.9 lens 34 ease

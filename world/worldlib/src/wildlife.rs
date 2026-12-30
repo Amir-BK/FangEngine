@@ -279,6 +279,55 @@ impl Wildlife {
         }
     }
 
+    // Spawns a deterministic group of animals at `(x, y)` for scenes and checks, skipping underwater points.
+    pub fn spawn_here(&mut self, world: &World, kind: u8, x: f64, y: f64, count: u32, stag: bool, dead: bool) -> u32 {
+        if kind as usize >= fauna::COUNT {
+            return 0;
+        }
+        let n = count.min(12);
+        let gid = self.next_group;
+        self.next_group = self.next_group.wrapping_add(1).max(1);
+        let cx = (x / 1000.0).floor() as i32;
+        let cy = (y / 1000.0).floor() as i32;
+        let mut spawned = 0u32;
+        for k in 0..n {
+            if self.animals.len() >= MAX_ANIMALS {
+                break;
+            }
+            let (tx, ty) = if k == 0 {
+                (x, y)
+            } else {
+                let ang = ((k as f32) / (n as f32)) * TWO_PI + unit(mix(gid, k * 7 + 3)) * 0.5;
+                let off = 45.0 + 50.0 * unit(mix(gid, k * 11 + 5)) as f64;
+                (x + (cos(ang) as f64) * off, y + (sin(ang) as f64) * off)
+            };
+            let tz = world.surface(tx, ty);
+            if tz <= world.water(tx, ty) {
+                continue;
+            }
+            let mut a = Animal::new(kind, tx, ty, tz, mix(gid.wrapping_mul(131), k + 1));
+            a.id = self.next_id;
+            self.next_id = self.next_id.wrapping_add(1).max(1);
+            a.group = gid;
+            a.home = (x, y);
+            a.home_chunk = (cx, cy);
+            if kind == DEER {
+                a.stag = stag && k == 0;
+            } else {
+                a.stag = false;
+            }
+            if kind == CROW {
+                a.altitude = if dead { 180.0 + (k as f64) * 28.0 } else { 40.0 + (k as f64) * 28.0 };
+            }
+            if dead {
+                a.hp = 0.0;
+            }
+            self.animals.push(a);
+            spawned += 1;
+        }
+        spawned
+    }
+
     fn spawn_group(&mut self, world: &World, cx: i32, cy: i32, kind: u8, count: u32, ax: f64, ay: f64, az: f64, key: u32) {
         let gid = self.next_group;
         self.next_group = self.next_group.wrapping_add(1).max(1);
@@ -636,7 +685,7 @@ impl Wildlife {
             }
 
             // 5. Player detection, wolf stalking, and boar charging.
-            if !flee {
+            if !flee && player.in_reach {
                 let p_range = fauna::flee_range(a.kind, player.sneaking, player.lying, player.sprinting, player.on_foot, ctx.rain);
                 let same_level = (player.z - a.z).abs() < 350.0;
                 if a.kind == WOLF {
@@ -815,7 +864,7 @@ impl Wildlife {
 
         let mut startled = ctx.shot && shot_d < CROW_SHOT_SPOOK;
         if perched && !startled {
-            if player.sprinting && d_player < 340.0 {
+            if player.in_reach && player.sprinting && d_player < 340.0 {
                 startled = true;
             }
             if !startled {

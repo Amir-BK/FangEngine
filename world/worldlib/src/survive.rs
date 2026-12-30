@@ -915,7 +915,11 @@ impl Survival {
                 fires: &eco_fires,
             };
             let mut eco_events = crate::wildlife::EcoEvents::new();
-            self.wildlife.step_eco(world, &self.player, self.seed, dt, &eco_ctx, &mut self.loot, &mut eco_events);
+            let mut eco_player = self.player;
+            if self.npcs.ghost {
+                eco_player.in_reach = false;
+            }
+            self.wildlife.step_eco(world, &eco_player, self.seed, dt, &eco_ctx, &mut self.loot, &mut eco_events);
             for (at, radius) in eco_events.noises.iter() {
                 self.foes.noise(at[0], at[1], at[2], *radius);
             }
