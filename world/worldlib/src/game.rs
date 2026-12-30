@@ -2639,7 +2639,13 @@ impl Game {
         if let Some(w) = self.swarm.as_mut() {
             w.step(&self.world, (input.dt as f64).min(0.1), [self.cam.x, self.cam.y, self.cam.alt], &self.noises);
         }
-        let own = self.rush_input(input);
+        let mut own = self.rush_input(input);
+        if self.squad.is_some() {
+            // (the keys are the squad's, squadview.rs: nobody stands there who could use them)
+            own.keys = 0;
+            own.buttons = 0;
+            own.wheel = 0;
+        }
         let input = &own;
         self.rush_before();
         // in survival its step goes here instead: there is no onslaught but that of rush.rs, on top of it

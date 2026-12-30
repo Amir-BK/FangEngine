@@ -38,7 +38,7 @@ survive_timber survive_warn survive_window survive_within
 
 # The game that puts it all together, its keys, its sounds, and the editor.
 layer game
-afar airdrop airlift squad squadpanel squadplan squadview airpilot blazeshow commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
+afar airdrop airlift squad squadkit squadpanel squadplan squadview airpilot blazeshow commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
 pointer_rooms royale rush shared slung sounding stage survive_sounds testmap weather_sounds wordsbreak
 
 # Links that go up, still to be undone.

@@ -1,6 +1,7 @@
 // squad - Squad (docs/design/squad.md): the numbers of a fight in turns. Who the four are and who guards the place, what everything costs, how likely a shot is to hit, and
 // what they say. Pure rules: the ground, the turns and the pictures are worldlib's squad*.rs and worldvk's squaddraw.rs.
 
+use crate::fit;
 use crate::item::{self, ItemId};
 use crate::weapon;
 
@@ -22,7 +23,8 @@ pub const MENDS: f64 = 32.0; // and what a bandage gives back, times the hands t
 
 pub const SEES: f64 = 55.0; // metres: somebody who stands is seen from there,
 pub const SEES_LOW: f64 = 30.0; // and who crouches
-pub const HEARS: f64 = 70.0; // a shot
+pub const HEARS: f64 = 70.0; // a shot,
+pub const HEARS_MUFFLED: f64 = 18.0; // and one through a suppressor
 pub const THROWS: f64 = 24.0;
 pub const CLOSE: f64 = 1.6; // metres: near enough for a bandage or a rope
 pub const QUIET: u32 = 2; // rounds without anybody in sight until one walks freely again
@@ -64,15 +66,33 @@ pub fn walk(metres: f64, low: bool) -> i32 {
     ((metres * if low { LOW_PACE } else { 1.0 }).max(0.0).min(9000.0) - 0.05).ceil().max(0.0) as i32
 }
 
-// How likely the `nth` round (0, 1, 2) meets who stands there. `skill` 0..1, `exposed`: the share of the target that nothing hides, 0..1.
-pub fn chance(skill: f64, w: u8, metres: f64, aims: i32, low: bool, exposed: f64, nth: u8) -> f64 {
+// What is fitted to a gun, by its places (fit.rs).
+pub type Parts = [Option<ItemId>; fit::SLOTS];
+
+pub fn muffled(on: &Parts) -> bool {
+    on[fit::MUZZLE] == Some(item::SUPPRESSOR) || on[fit::MUZZLE] == Some(item::MUFFLER)
+}
+
+// What its sight adds to a shot at so many metres: a scope helps far off and hinders close by, a red dot helps everywhere a little.
+pub fn sight(on: &Parts, metres: f64) -> f64 {
+    match on[fit::SIGHT] {
+        Some(item::SCOPE) if metres < 8.0 => -0.06,
+        Some(item::SCOPE) => 0.14 * ((metres - 8.0) / 12.0).min(1.0),
+        Some(item::RED_DOT) => 0.07,
+        _ => 0.0,
+    }
+}
+
+// How likely the `nth` round (0, 1, 2) meets who stands there. `skill` 0..1, `on`: what is fitted, `exposed`: the share of the target that nothing hides, 0..1.
+pub fn chance(skill: f64, w: u8, on: &Parts, metres: f64, aims: i32, low: bool, exposed: f64, nth: u8) -> f64 {
     if exposed <= 0.0 {
         return 0.0;
     }
     let far = metres / good_to(w);
     let steady = aims.max(0).min(AIMS) as f64 * if weapon::def(w).magazine <= 5 { 0.12 } else { 0.08 } + if low { 0.05 } else { 0.0 };
-    let base = (skill + steady) / (1.0 + 0.8 * far * far);
-    (base * (0.25 + 0.75 * exposed.min(1.0)) - 0.11 * nth as f64).max(0.02).min(0.95)
+    let base = (skill + steady + sight(on, metres)) / (1.0 + 0.8 * far * far);
+    let kick = if on[fit::RAIL].is_some() { 0.06 } else { 0.11 };
+    (base * (0.25 + 0.75 * exposed.min(1.0)) - kick * nth as f64).max(0.02).min(0.95)
 }
 
 // Whoever has points left may act when somebody of the others comes into sight: how likely.

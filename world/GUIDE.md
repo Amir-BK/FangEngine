@@ -146,6 +146,8 @@ people in, seen from above: cut Linnet loose and bring them back to the truck. T
 
 You walk freely until somebody sees somebody. Then it goes in turns, and everything takes from the points on a person's card. After two rounds without anybody in sight you walk freely again.
 
+- **Equip:** **I** on the briefing, or its button, opens each one's bag beside the truck's stores: guns, sights, suppressors, rounds, grenades, a helmet. **Tab**, **1** to **4** or a click on a card goes to the next one, **I** is done. A
+  part goes onto the gun in the hands by a drag or a double click.
 - **Buttons:** the row at the foot of the picture has everything the chosen one can do, with its key and its price in points; what cannot be done now is dim. A click is as good as the key.
 - **Whom:** **1** to **5** or a click on somebody or their card; **Space** the next one.
 - **Go:** click the ground. In a turn the line on the ground is how far one gets, and the pointer says what the way costs. Outside a turn **Shift** and a click sends all of them.

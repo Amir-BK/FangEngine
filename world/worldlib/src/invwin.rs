@@ -113,6 +113,7 @@ pub struct View<'a> {
     pub near: Vec<Near<'a>>,   // the shown garments among them
     pub outfit: Outfit,        // of the figure
     pub mark: Cell,            // the marked cell when the window opens
+    pub whose: &'static str,   // over the figure
     pub shared: Option<Shared>, // a world shared with others: its server says what may be done (invshared.rs)
 }
 

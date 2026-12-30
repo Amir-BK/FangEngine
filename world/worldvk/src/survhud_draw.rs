@@ -668,7 +668,7 @@ impl SurvHud {
     }
 
     // The inventory window (invdraw.rs), the hotbar under it, and how one is over it.
-    fn inventory(&self, gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+    pub fn inventory(&self, gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
         let pics = match &self.pics {
             Some(p) => p,
             None => return,
@@ -685,9 +685,16 @@ impl SurvHud {
             hotbar(gpu, self.pics.as_ref(), &s.bag, true, self.hotbar_awake, l);
             return;
         }
-        let view = s.window_view(game.ch.outfit);
+        let kit = game.squad_kit();
+        let mut view = s.window_view(kit.map_or(game.ch.outfit, |k| k.look));
+        if let Some(k) = kit {
+            view.whose = k.f.name;
+        }
         let said = if self.message_left > 0.0 { Some(self.message) } else { None };
         let layout = window(gpu, &self.win, &view, pics, &s.bag, self.half, said, l);
+        if kit.is_some() {
+            return;
+        }
         bars(gpu, s, l);
         if no_other {
             crate::fortifydraw::draw_list(gpu, s, &self.win, &layout);

@@ -6,6 +6,7 @@ use fang::color::Color;
 use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_batch, Vertex};
+use survival::item;
 use survival::squad::{self as rules, METRE};
 use survival::weapon;
 use worldlib::game::Game;
@@ -13,7 +14,7 @@ use worldlib::invwin::Rect;
 use worldlib::shapes::{pt, quad_out};
 use worldlib::squad::{Phase, Squad, Unit};
 use worldlib::squadgrid::CELL;
-use worldlib::squadpanel::{scale, Spot};
+use worldlib::squadpanel::{inside, scale, Spot};
 
 use crate::ink::{self, DIM, GREY, PLATE, RED, SOFT, WHITE};
 use crate::screen::{banner, keys_at, prompt, size};
@@ -195,7 +196,11 @@ pub fn draw(gpu: &mut Gpu, game: &Game, q: &Squad, hud: &SurvHud, map: bool) {
     let text = size(14.0 * u);
     match q.phase {
         Phase::Brief => {
-            brief(gpu, q, u, text);
+            if q.kit.is_some() {
+                kit(gpu, game, q, hud);
+            } else {
+                brief(gpu, q, u, text);
+            }
             return;
         }
         Phase::Over(won) => {
@@ -330,8 +335,10 @@ fn cards(gpu: &mut Gpu, q: &Squad, hud: &SurvHud, u: f32, text: i32) {
 // What the chosen one holds and how the next shot would be.
 fn chosen(gpu: &mut Gpu, q: &Squad, hud: &SurvHud, u: f32, text: i32) {
     let k = &q.units[q.chosen];
-    let gun = match k.f.gun {
-        Some(g) if k.alive => g,
+    // (what they were given, or what they took from the truck)
+    let held = (0..item::WORDS.len()).map(|i| i as item::ItemId).find(|i| weapon::def(k.weapon).gun && item::def(*i).weapon == k.weapon);
+    let gun = match held {
+        Some(g) if k.alive && k.f.gun.is_some() => g,
         _ => return,
     };
     let r = q.gun_place();
@@ -439,11 +446,70 @@ fn pointer(gpu: &mut Gpu, _game: &Game, q: &Squad, u: f32, text: i32) {
     }
 }
 
+// "AK-47, red dot, suppressor".
+fn carries(k: &Unit) -> String {
+    let mut s = ink::capital(weapon::def(k.weapon).name);
+    for p in k.parts.iter() {
+        if let Some(p) = p {
+            s.push_str(", ");
+            s.push_str(&item::def(*p).name.to_lowercase());
+        }
+    }
+    s
+}
+
+// A button before they go: its key small under its name.
+fn choice(gpu: &mut Gpu, q: &Squad, r: Rect, name: &str, key: &str, u: f32, text: i32) {
+    let over = inside(&r, q.view.pointer);
+    let pad = (7.0 * u) as i32;
+    let small = size(12.0 * u);
+    gpu.hud_panel(r.x, r.y, r.w, r.h, if over { WHITE } else { DIM }, if over { 0.95 } else { 0.45 });
+    gpu.hud_words(r.x + pad, r.y + pad, text, if over { PLATE } else { WHITE }, 1.0, name);
+    gpu.hud_words(r.x + pad, r.y + r.h - pad - 6 * small, small, if over { PLATE } else { GREY }, 1.0, key);
+}
+
+// One bag open in survival's window, and beside it the four, to go from one to the next.
+fn kit(gpu: &mut Gpu, game: &Game, q: &Squad, hud: &SurvHud) {
+    if let Some(s) = &game.survival {
+        hud.inventory(gpu, game, s, &crate::survhud::Layout::new(gpu.width(), gpu.height()));
+    }
+    let u = scale(q.view.size) as f32;
+    let (text, small, pad) = (size(14.0 * u), size(12.0 * u), (8.0 * u) as i32);
+    let head = q.kit_place(0);
+    gpu.hud_words(head.x, head.y - 10 * text, text, WHITE, 1.0, "Squad");
+    for (n, i) in q.cards().iter().enumerate() {
+        let (k, r) = (&q.units[*i], q.kit_place(n));
+        let picked = q.kit == Some(*i);
+        let (c, soft) = if picked { (PLATE, PLATE) } else { (WHITE, GREY) };
+        gpu.hud_panel(r.x, r.y, r.w, r.h, if picked { WHITE } else { DIM }, if picked { 0.95 } else if inside(&r, q.view.pointer) { 0.6 } else { 0.35 });
+        let face = Rect { x: r.x, y: r.y, w: (56.0 * u) as i32, h: r.h };
+        gpu.hud_panel(face.x, face.y, face.w, face.h, DIM, 0.55);
+        if let Some(p) = hud.faces.get(*i) {
+            p.head(gpu, face);
+        }
+        let x = r.x + face.w + pad;
+        gpu.hud_words(x, r.y + pad, text, c, 1.0, k.f.name);
+        ends(gpu, r.x + r.w - pad, r.y + pad, text, soft, &format!("{}", n + 1));
+        gpu.hud_words(x, r.y + pad + 12 * text, small, soft, 1.0, k.f.trade);
+        let gun = ink::capital(weapon::def(k.weapon).name);
+        let parts = k.parts.iter().filter(|p| p.is_some()).count();
+        gpu.hud_words(x, r.y + r.h - pad - 7 * small, small, soft, 1.0, &if parts > 0 { format!("{} +{}", gun, parts) } else { gun });
+    }
+    choice(gpu, q, q.kit_place(4), "Done", "I", u, text);
+    // (the window's pointer lies under the cards)
+    if !q.view.system {
+        let (x, y, t) = (q.view.pointer[0] as i32, q.view.pointer[1] as i32, ((2.0 * u) as i32).max(1));
+        if x >= head.x {
+            gpu.hud_panel(x - 3 * t, y, 7 * t, t, WHITE, 1.0);
+            gpu.hud_panel(x, y - 3 * t, t, 7 * t, WHITE, 1.0);
+        }
+    }
+}
+
 fn brief(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
-    let (w, h) = (gpu.width(), gpu.height());
-    let (wide, high) = ((620.0 * u) as i32, (428.0 * u) as i32);
-    let (x, mut y) = ((w - wide) / 2, (h - high) / 2);
-    gpu.hud_panel(x, y, wide, high, PLATE, 0.86);
+    let place = q.brief_place();
+    let (x, mut y) = (place.x, place.y);
+    gpu.hud_panel(x, y, place.w, place.h, PLATE, 0.86);
     let pad = (28.0 * u) as i32;
     y += pad;
     gpu.hud_words(x + pad, y, ink::big(text), WHITE, 1.0, "Dead signal");
@@ -456,10 +522,12 @@ fn brief(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
     for k in q.units.iter().filter(|k| k.ours && k.f.gun.is_some()) {
         gpu.hud_words(x + pad, y, text, WHITE, 1.0, k.f.name);
         gpu.hud_words(x + pad + (100.0 * u) as i32, y, text, SOFT, 1.0, k.f.trade);
-        gpu.hud_words(x + pad + (250.0 * u) as i32, y, text, SOFT, 1.0, &ink::capital(weapon::def(k.weapon).name));
+        gpu.hud_words(x + pad + (250.0 * u) as i32, y, text, SOFT, 1.0, &carries(k));
         y += 13 * text;
     }
-    prompt(gpu, (h + high) / 2 - pad / 2, u, "Enter", "go");
+    let own = scale(q.view.size) as f32;
+    choice(gpu, q, q.brief_button(0), "Equip the squad", "I", own, size(14.0 * own));
+    choice(gpu, q, q.brief_button(1), "Go", "Enter", own, size(14.0 * own));
 }
 
 fn over(gpu: &mut Gpu, q: &Squad, won: bool, u: f32, text: i32) {
