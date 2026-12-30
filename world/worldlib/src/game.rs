@@ -2197,6 +2197,7 @@ impl Game {
             }
             if !held && !climbed && !obstacle_vaulting {
                 self.ch.keep_swimming(ox, oy, &self.world, dt);
+                self.ch.drift_water(&self.world, dt, &mut self.obs_scratch);
             }
             let nx = (self.ch.x / 1000.0).floor() as i32;
             let ny = (self.ch.y / 1000.0).floor() as i32;

@@ -529,6 +529,13 @@ pub fn step_on(world: &World, kind: u8, s: &BoatState, throttle: f64, steer: f64
         let k = 1.0 - 1.2 * h;
         n.vx *= k;
         n.vy *= k;
+    } else if world.seed.flow {
+        let (fx, fy) = world.flow(s.x, s.y);
+        if fx * fx + fy * fy > 1.0e-4 {
+            let nudge = if kind == FERRY { 0.22 } else { 0.42 };
+            n.x += fx * nudge * h;
+            n.y += fy * nudge * h;
+        }
     }
     // the edge of the sea that can be sailed: turned back softly
     if world.seed.island > 0 {

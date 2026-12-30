@@ -120,7 +120,7 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     }
     float deep = clamp(0.6 * smoothstep(0.0, 450.0, shore) + 0.4 * v_color.b, 0.0, 1.0);
     float clear = near * exp(-max(shore, 0.0) / 130.0) * (1.0 - smoothstep(4.0, 20.0, depth));
-    vec3 albedo = mix(lk_water_albedo(deep), bed * vec3(0.62, 0.86, 0.80), 0.85 * clear);
+    vec3 albedo = mix(lk_fresh_albedo(deep, 0.22), bed * vec3(0.56, 0.66, 0.50), 0.80 * clear);
     float lost;
     vec3 n = lk_water_normal(p, t, pixel, lost);
 #ifdef WEATHER
@@ -1013,8 +1013,11 @@ void main() {
         }
         vec3 falls = lk_sun(l) * (max(l.y, 0.0) * cshade) + lk_ambient(vec3(0.0, 1.0, 0.0));
         float sea_depth = (LK_SEA_Y - pos.y) * 100.0;
+        if (mat == GROUND) {
+            lit *= lk_sea_bed_tint(w.xz);
+        }
         float caust = lk_caustics(w.xz - l.xz * (sea_depth * 0.01 / max(l.y, 0.25)), lk.origin.z, sea_depth, pixel);
-        lit += lk_sun(l) * col * vec3(0.75, 1.05, 0.95) * (caust * cshade * max(l.y, 0.0) * 0.95);
+        lit += lk_sun(l) * col * vec3(0.58, 0.80, 0.68) * (caust * cshade * max(l.y, 0.0) * 0.72);
         lit = lk_water_under(lit, sea_depth, -view.y, falls);
     }
 #if defined(SAMPLE_MASK) && !defined(ROAD)

@@ -123,6 +123,7 @@ fn go_so(world: &World, body: &mut Character, press: &Press, strolls: bool, near
     body.collide(ox, oy, world, near);
     fleet::push_off(world, &mut body.x, &mut body.y, body.z, near);
     body.keep_swimming(ox, oy, world, STEP);
+    body.drift_water(world, STEP, near);
     if !body.swimming && body.speed > 1.0 {
         if let Some((x, y)) = doorways::guide(world, (ox, oy), (body.x, body.y), body.z, STEP as f64, near) {
             body.x = x;

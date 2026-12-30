@@ -16,10 +16,10 @@ white water are functions of the network and the time.
 
 The courses came down evenly: 12 to 16 % of the water was steeper than 5 %, as smooth ramps. With the switch:
 
-- **A fall gathers.** From a point where the river begins to come down, up to 6 pieces ahead are looked at; if they come down 2 to 4.8 m (a throw of the dice says how much)
+- **A fall gathers.** From a point where the river begins to come down, up to 8 pieces ahead are looked at; if they come down 2 to 6 m (a throw of the dice says how much)
   at 4 % or more, the points between are lowered to the level at the end, and the whole descent happens in the first piece. Below it is a level pool. 30 % of the places are left
   as they are: **rapids**. No bed is dug deeper than the 10 m that hold for the network, and no level rises anywhere: only the points between two that stay are lowered.
-- **The brink** (`Seg::lip`, `lc`, `ld`) is where in its piece the water drops, by 90 % of what the piece comes down and at most 6.3 m. There is none in or
+- **The brink** (`Seg::lip`, `lc`, `ld`) is where in its piece the water drops, by 90 % of what the piece comes down and at most 8.7 m. There is none in or
   by a lake or the sea, beside another river, or where the land beside it is too low to hold the upper water. No road crosses on a brink.
 - `Seg::level(t)` is the water's level with that step; everything asks it.
 
@@ -29,7 +29,8 @@ The courses came down evenly: 12 to 16 % of the water was steeper than 5 %, as s
 
 The ground's nodes stand 100 (3 m) apart, so a bed can only step down over a whole cell. It does that *above* the lip, and a **ledge** of rock covers it: columns 36 wide across the
 river and 70 into each bank, with a ragged lip and two steps in the face. Under the fall the bed is dug into a pool up to 2 m deeper, deep enough to swim in at nearly every fall
-(the rest of a river is waded). Boulders lie in the banks beside it, and in white water.
+(the rest of a river is waded, 45 deep at the most, however wide). Boulders lie in the banks beside it, and in white water, but none in the pool: in a narrow brook
+one would fill it, and hold a swimmer whom the current presses against it.
 
 - One stands on the ledge's exact top (`falls::top` in `World::base`), and the water has its two levels there (`falls::level` in `World::water`), not a slope between nodes.
 - Nobody gets up the face: a wall stands in it that ends 60 under the upper water, so whoever comes down the river goes over. Its middle lies behind the edge, so it pushes
@@ -67,7 +68,7 @@ are pale and opaque, but nothing moves.
 
 ## Left
 
-1. **The current carries nobody**: not swimmers, boats, things afloat or bodies. The player's step is shared with the multiplayer server and proved there, so it belongs there first.
+1. **The current carries** swimmers, deep waders (`Character::drift_water`, in the step shared with the server) and boats (`boats::step_on`), but not things afloat or bodies.
 2. The far view and the map show rivers without falls.
 3. No spray in the air: the water's pass keeps only the nearest surface.
 4. The bank right beside a ledge rises by the whole fall over one cell of the ground, up to 70 degrees, and one can run up it.

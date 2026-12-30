@@ -1991,6 +1991,20 @@ impl World {
         }
     }
 
+    // River current velocity at (gx, gy), game units per second; (0, 0) when still or flow is off.
+    pub fn flow(&self, gx: f64, gy: f64) -> (f64, f64) {
+        if !self.seed.flow || !self.rivers {
+            return (0.0, 0.0);
+        }
+        match self.cache.network(&self.seed) {
+            Some(net) => {
+                let f = net.flow_at(gx, gy);
+                (f.x, f.y)
+            }
+            None => (0.0, 0.0),
+        }
+    }
+
     // Height of what is drawn to stand on: the terrain mesh, or the road surface where there is one.
     pub fn footing(&self, gx: f64, gy: f64) -> f64 {
         let (base, lift) = self.base(gx, gy);

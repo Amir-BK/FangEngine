@@ -81,43 +81,45 @@ float foam_cover(vec2 p, float t, float thick, float pixel) {
 
 // Water that runs (docs/design/flow.md). A pattern carried along by a flow that differs from place to place would be drawn out without end, so
 // there are two of them, each carried for RUN_T seconds round its own place and then begun again, and each is out of sight when it does.
-const float RUN_T = 2.0;
+const float RUN_T = 1.6;
 
 // Streaks along the flow: noise that is smeared the way the water goes.
 float run_streaks(vec2 q, vec2 way, float pixel) {
     float sum = 0.0;
     for (int i = -2; i <= 2; i++) {
-        sum += lk_noise(q + way * (0.21 * float(i)), 4.0);
+        sum += lk_noise(q + way * (0.24 * float(i)), 4.0);
     }
-    return mix(0.5, 0.5 + (sum * 0.2 - 0.5) * 1.7, clamp(1.6 - 9.0 * pixel, 0.0, 1.0));
+    return mix(0.5, 0.5 + (sum * 0.2 - 0.5) * 1.9, clamp(1.6 - 9.0 * pixel, 0.0, 1.0));
 }
 
-// The sheet of a fall: dual-speed vertical ridged whitewater chutes with stretched foam texture and lateral rib gradient.
-// IMPORTANT: scroll speed must NOT be multiplied by spatially-varying `white`, or time skews the noise into chevron moire.
+// The sheet of a fall: accelerating dual-speed vertical ridged whitewater chutes with stretched foam texture and lateral rib gradient.
+// Uses sign-matched dominant-axis projection scaled by max(|way.x|, |way.y|) so huge world coords never amplify per-triangle jitter while keeping 45° spacing uniform.
 // Returns vec2(foam_amount, rib_slope).
 vec2 fall_threads(vec2 p, vec2 way, float h, float t, float white, float pixel) {
-    // Use the dominant world axis rather than dot(p, perp(way)) so huge world coordinates never magnify tiny per-triangle flow changes.
-    float u = abs(way.x) > abs(way.y) ? p.y : p.x;
+    float dom = max(max(abs(way.x), abs(way.y)), 0.7071);
+    float u = (abs(way.x) > abs(way.y) ? (p.y * (way.x >= 0.0 ? 1.0 : -1.0)) : (-p.x * (way.y >= 0.0 ? 1.0 : -1.0))) / dom;
     float st = mod(t, 1024.0);
-    float d1 = h * 0.90 + st * 2.5;
-    float d2 = h * 1.45 + st * 3.9;
-    float uw = u + 0.14 * (lk_noise(vec2(u * 1.5, d1 * 0.45), 1.0) - 0.5);
-    float jets = lk_noise(vec2(uw * 2.0 + 0.37, d1 * 0.25), 1.0);
-    float n1 = lk_noise(vec2(uw * 5.0, d1 * 0.70 + 7.0), 1.0);
-    float n1l = lk_noise(vec2(uw * 5.0 - 0.10, d1 * 0.70 + 7.0), 1.0);
-    float n1r = lk_noise(vec2(uw * 5.0 + 0.10, d1 * 0.70 + 7.0), 1.0);
-    float n2 = lk_noise(vec2(uw * 11.0 + 3.1, d2 * 1.05 + 19.0), 1.0);
+    float accel = 1.0 + 0.55 * clamp(white, 0.0, 1.0);
+    float d1 = h * 0.85 + st * 2.9 * accel;
+    float d2 = h * 1.55 + st * 4.5 * accel;
+    float uw = u + 0.16 * (lk_noise(vec2(u * 1.6, d1 * 0.42), 1.0) - 0.5);
+    float jets = lk_noise(vec2(uw * 2.2 + 0.37, d1 * 0.22), 1.0);
+    float n1 = lk_noise(vec2(uw * 5.6, d1 * 0.65 + 7.0), 1.0);
+    float n1l = lk_noise(vec2(uw * 5.6 - 0.10, d1 * 0.65 + 7.0), 1.0);
+    float n1r = lk_noise(vec2(uw * 5.6 + 0.10, d1 * 0.65 + 7.0), 1.0);
+    float n2 = lk_noise(vec2(uw * 13.0 + 3.1, d2 * 1.05 + 19.0), 1.0);
     float r1 = 1.0 - abs(2.0 * n1 - 1.0);
     float r2 = 1.0 - abs(2.0 * n2 - 1.0);
     r1 = r1 * r1;
     r2 = r2 * r2;
     float fine_keep = clamp(1.8 - 22.0 * pixel, 0.0, 1.0);
-    float spray = mix(0.5, lk_noise(vec2(uw * 9.0, d2 * 2.1 + 5.0), 2.0), fine_keep);
-    float lip_foam = exp(-pow((white - 0.24) / 0.14, 2.0)) * (0.45 + 0.55 * r1);
-    float plunge = smoothstep(0.68, 0.94, white);
-    float body = 0.36 * jets + 0.32 * r1 + 0.20 * r2 + 0.12 * spray;
-    float foam_out = max(max(smoothstep(0.20, 0.78, body + 0.38 * (white - 0.30)), lip_foam * 0.94), plunge);
-    float rib = (n1r - n1l) * 3.0;
+    float spray = mix(0.5, lk_noise(vec2(uw * 10.5, d2 * 2.2 + 5.0), 2.0), fine_keep);
+    float lip_foam = exp(-pow((white - 0.24) / 0.14, 2.0)) * (0.48 + 0.52 * r1);
+    float plunge = smoothstep(0.66, 0.94, white);
+    float churn_ring = exp(-pow((white - 0.86) / 0.09, 2.0)) * (0.4 + 0.6 * r2);
+    float body = 0.34 * jets + 0.32 * r1 + 0.22 * r2 + 0.12 * spray;
+    float foam_out = max(max(smoothstep(0.18, 0.76, body + 0.42 * (white - 0.28)), lip_foam * 0.96), max(plunge, churn_ring * 0.92));
+    float rib = (n1r - n1l) * 3.4;
     return vec2(clamp(foam_out, 0.0, 1.0), rib);
 }
 
@@ -304,6 +306,7 @@ void main() {
     float share = 0.5; // of the second pattern
     float foam;
     float fall_rib = 0.0;
+    float flow_gloss = 0.0;
     if (runs) {
         way = v_flow.xy / run;
         float beat = t / RUN_T + lk_noise(p + 31.0, 0.25); // (not everywhere at once)
@@ -314,10 +317,11 @@ void main() {
         share = abs(2.0 * a - 1.0);
         float streaks = mix(run_streaks(at_a, way, pixel), run_streaks(at_b, way, pixel), share);
         float white = clamp(v_flow.z, 0.0, 1.0) * smoothstep(-2.0, 10.0, depth);
-        // white water, broken along the flow; and on quiet water a thread of foam here and there
-        float torn = white * (0.02 + 1.05 * streaks) + 0.22 * white * white * white * white;
-        torn = max(torn, 0.42 * smoothstep(0.66, 0.86, streaks) * smoothstep(0.05, 0.3, run));
-        torn = max(torn, 0.33 * smoothstep(0.02, 0.2, white) * streaks);
+        // glossy current filaments visible even on calm streams, plus broken white water in rapids & confluences
+        flow_gloss = smoothstep(0.56, 0.88, streaks) * smoothstep(0.02, 0.22, run) * (1.0 - falling);
+        float torn = white * (0.04 + 1.12 * streaks) + 0.24 * white * white * white * white;
+        torn = max(torn, 0.48 * smoothstep(0.62, 0.84, streaks) * smoothstep(0.02, 0.22, run));
+        torn = max(torn, 0.36 * smoothstep(0.02, 0.2, white) * streaks);
         thick = clamp(max(thick, torn), 0.0, 1.0);
         foam = mix(foam_cover(at_a, 0.0, thick, pixel), foam_cover(at_b, 0.0, thick, pixel), share) * there;
         vec2 fall_data = fall_threads(p, way, pos.y, t, v_flow.z, pixel);
@@ -326,6 +330,7 @@ void main() {
     } else {
         foam = (thick > 0.02 && there > 0.0) ? foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there : 0.0;
     }
+    float turbid = fresh ? clamp(0.16 + 0.30 * smoothstep(0.05, 0.9, run) + 0.48 * clamp(v_flow.z, 0.0, 1.0) + 0.22 * (lk_noise(p + 19.0, 0.0625) - 0.35), 0.12, 0.95) : 0.0;
     // distant coastal surf ribbons stay readable from the air without Voronoi lace()
     if (sea && s > -20.0 && s < 420.0 && dist > 150.0) {
         float far_w = smoothstep(150.0, 320.0, dist) * (1.0 - smoothstep(850.0, 1150.0, dist));
@@ -346,9 +351,9 @@ void main() {
     }
     vec2 slope = -ripple.xz / ripple.y * smoothstep(0.0, 18.0, depth + 3.0);
     if (runs) {
-        // the faster it runs, the rougher
-        float rough = (0.05 * smoothstep(0.1, 0.6, run) + 0.30 * v_flow.z) * clamp(1.6 - 6.0 * pixel, 0.0, 1.0) * (1.0 - falling);
-        slope = slope * (1.0 + smoothstep(0.1, 0.5, run)) + rough * mix(lk_noised(at_a, 2.0).yz + 0.6 * lk_noised(at_a, 4.0).yz, lk_noised(at_b, 2.0).yz + 0.6 * lk_noised(at_b, 4.0).yz, share);
+        // the faster it runs, the rougher — with clear flow-aligned ripples even on gentle streams
+        float rough = (0.09 * smoothstep(0.02, 0.45, run) + 0.34 * v_flow.z) * clamp(1.6 - 6.0 * pixel, 0.0, 1.0) * (1.0 - falling);
+        slope = slope * (1.0 + 1.45 * smoothstep(0.02, 0.45, run)) + rough * mix(lk_noised(at_a, 2.0).yz + 0.65 * lk_noised(at_a, 4.0).yz, lk_noised(at_b, 2.0).yz + 0.65 * lk_noised(at_b, 4.0).yz, share);
     }
     slope += v_slope * (1.0 - smoothstep(8.0, 70.0, dist)) + off * hump * surf_far + wake.yz * surf_far;
 #ifdef LK_TIME
@@ -366,7 +371,7 @@ void main() {
     float below = max(depth, 0.0);
     vec3 through = vec3(1.0 - mirrored) * (1.0 - farness);
     if (fresh) {
-        through *= lk_water_through(below * (1.0 + 0.8 / max(down, 0.32)));
+        through *= lk_fresh_through(below * (1.0 + 0.8 / max(down, 0.32)), turbid);
     }
     through *= mix(vec3(1.0), vec3(0.72, 0.83, 0.88), face);
     // wet sand is darker, under the sheet too
@@ -407,17 +412,25 @@ void main() {
     r.y = abs(r.y);
     vec3 sky = lk_water_sky(r, l, w);
     vec3 glint = sun > 0.0 ? lk_water_glint(n, view, l, sun, lost) : vec3(0.0);
-    vec3 bed = lk_water_bed(p, pixel) * falls;
+    vec3 bed = (fresh ? lk_river_bed(p, pixel) : lk_water_bed(p, pixel) * lk_sea_bed_tint(p)) * falls;
     if (fresh && below < 280.0) {
-        bed += lk_sun(l) * (max(l.y, 0.0) * sun) * vec3(0.50, 0.72, 0.65) * (0.45 * lk_caustics(p - l.xz * (below * 0.01 / max(l.y, 0.25)), t, below, pixel));
+        bed += lk_sun(l) * (max(l.y, 0.0) * sun) * vec3(0.42, 0.52, 0.36) * (0.35 * lk_caustics(p - l.xz * (below * 0.01 / max(l.y, 0.25)), t, below, pixel));
     }
     vec3 seen = fresh ? bed : lk_water_under(bed, below, down, falls); // what is behind, about
     vec3 own = vec3(0.0);
     if (fresh) {
-        vec3 tint = mix(lk_water_albedo(0.0), lk_water_albedo(1.0), smoothstep(10.0, 220.0, below));
-        own = tint * falls * (1.0 - lk_water_through(below * (1.0 + 0.8 / max(down, 0.32)))) * (1.0 - farness);
+        vec3 tint = lk_fresh_albedo(smoothstep(8.0, 180.0, below), turbid);
+        own = tint * falls * (1.0 - lk_fresh_through(below * (1.0 + 0.8 / max(down, 0.32)), turbid)) * (1.0 - farness);
     }
     vec3 deep_col = lk_water_far(0.01 * shore, true, l);
+    if (fresh) {
+        deep_col = mix(deep_col, lk_fresh_albedo(0.85, turbid), 0.72 * (1.0 - smoothstep(0.5, 1.0, farness)));
+    } else {
+        // organic kelp/sandbar mottling on shallow coastal water so it never reads as uniform pristine blue
+        float coast_mod = smoothstep(750.0, 120.0, shore);
+        float patch_m = lk_noise(p + 27.0, 0.03125);
+        deep_col *= mix(vec3(1.0), mix(vec3(0.76, 0.88, 0.82), vec3(1.08, 1.06, 0.94), patch_m), 0.42 * coast_mod);
+    }
     float crest_mod = 1.0;
     if (falling < 0.5 && lost < 0.99) {
         crest_mod = exp(0.14 * lk_wave_crest(p, runs ? 0.25 * t : t) * (1.0 - lost));
@@ -425,13 +438,17 @@ void main() {
     vec3 deep = deep_col * crest_mod * falls * farness; // as far.frag has it
     vec3 lit = through * seen * wetted + (1.0 - mirrored) * (own * crest_mod + deep) + mirrored * sky + glint;
     if (runs) {
-        vec3 aero = mix(vec3(0.28, 0.68, 0.70), vec3(0.24, 0.62, 0.68), falling);
+        // natural milky pale seafoam-jade aerated water (never neon cyan)
+        vec3 aero = mix(vec3(0.38, 0.48, 0.46), vec3(0.48, 0.56, 0.56), falling);
         lit = mix(lit, aero * falls, mix(0.38 * clamp(v_flow.z, 0.0, 1.0), 0.74, falling) * (1.0 - foam));
+        lit += falls * (0.045 * flow_gloss * (1.0 - foam));
         if (falling > 0.0) {
-            lit += lk_sun(l) * ((0.35 + 0.65 * sun) * 0.36 * falling * pow(max(dot(view, l), 0.0), 2.5));
+            // backlit subsurface glow on sun-facing falling curtains
+            float sss = pow(max(dot(view, l), 0.0), 2.2);
+            lit += lk_sun(l) * ((0.40 + 0.60 * sun) * 0.46 * falling * sss) * vec3(0.82, 0.92, 0.90);
         }
     }
-    vec3 white = mix(vec3(0.80, 0.84, 0.83), vec3(0.92, 0.96, 0.98), falling) * falls;
+    vec3 white = mix(vec3(0.82, 0.85, 0.83), vec3(0.92, 0.95, 0.96), falling) * falls;
     lit = mix(lit, white, foam);
     float fs = pc.offset_fog_start.w;
     float fe = pc.cam_fog_end.w;
